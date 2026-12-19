@@ -118,3 +118,32 @@ def compare_decisions(old: list[dict], new: list[dict], sdw_cols: list[str], map
                 continue
             sdw.append(f"{a['capture']} track {a['track']} {c}: {va!r} -> {vb!r}")
     return dec, sdw
+
+
+def batch_normalized(old: list[dict], new: list[dict], sdw_cols: list[str], conf_cols=("confidence",)) -> tuple[list[dict], list[str]]:
+    """Copies of the `new` rows (keyed by capture and track like `old`) in which the confidence columns within CONF_TOL
+    and the SDW-summary columns within SDW_TOL take the value of the `old` row; every other column is left as
+    measured. The exact comparisons of the legacy-engine tests then apply unchanged to the batched measurement.
+    Returns the rows and the list of values that differed but are inside the tolerance."""
+    by_old = {(r.get("capture"), r.get("track")): r for r in old}
+    out, inside = [], []
+    for n in new:
+        o = by_old.get((n.get("capture"), n.get("track")))
+        m = dict(n)
+        if o is not None:
+            for c in conf_cols:
+                a, b = o.get(c, ""), n.get(c, "")
+                if a != b and a and b and _num(a) is not None and _num(b) is not None and abs(float(a) - float(b)) <= CONF_TOL:
+                    m[c] = a
+                    inside.append(f"{n.get('capture')} {n.get('track', '')} {c}: {a} -> {b}")
+            for c in sdw_cols:
+                a, b = o.get(c, ""), n.get(c, "")
+                if a == b:
+                    continue
+                fa, fb = _num(a), _num(b)
+                rel, ab = SDW_TOL.get(c, (None, None))
+                if rel is not None and fa is not None and fb is not None and abs(fa - fb) <= ab + rel * max(abs(fa), abs(fb)):
+                    m[c] = a
+                    inside.append(f"{n.get('capture')} {n.get('track', '')} {c}: {a} -> {b}")
+        out.append(m)
+    return out, inside
