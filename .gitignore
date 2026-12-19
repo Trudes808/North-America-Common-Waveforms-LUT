@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.sigmf-data
+
+# per-run reports and regenerated test output
+tests/results/
+**/sweep_*.csv
+**/sweep_*.json
+**/sweep_*.log
+**/lookup_regions.csv
+**/lookup_summary.json
+**/lookup_overlays/
+**/lut_regions.csv
+**/lut_summary.json
+**/sdw_*.json
