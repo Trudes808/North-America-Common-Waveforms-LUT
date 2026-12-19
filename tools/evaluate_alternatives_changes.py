@@ -259,7 +259,8 @@ def main() -> int:
          "labelled with all of them, `~A|B` (CANDIDATE, the best alternative's confidence, entry = the first alternative), and "
          "keeps that label unless stage 2 or 3 breaks the tie. Every track labelled at the base keeps its label, entry, variant, "
          "confidence and level; a tie the ladder had already settled before phase 2C (a runner-up's verifier) now records its "
-         "tie set (`alternatives`) and what settled it (`resolved_by`). Ties among more than three records stay `signal`.", ""]
+         "tie set (`alternatives`) and what settled it (`resolved_by`). Ties among more than three records stay `signal`. "
+         "(tests/data/ladder_changes.md is phase 2A's own record, against the pre-ladder runs, as generated at the base.)", ""]
     bad = 0
     for title, name in TABLES:
         lines, b = compare(title, read_at(a.base, name), read(DATA / name))
