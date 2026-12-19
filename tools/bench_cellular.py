@@ -47,11 +47,8 @@ def nr_batch(kind: str, B: int, xp) -> tuple[float, float, int, int]:
     _sync(xp)
     t1 = time.perf_counter()
     ok = sum(1 for r in res if r["cells"])
-    conf = 0
-    for r in res:
-        if r["cells"]:
-            out = s3.decode_cells(fe, r)
-            conf += int(len(out["group"]) >= s3.MIN_SSB_OK)
+    outs = s3.decode_rows(fe, res)                                               # one LLR / polar batch for all rows
+    conf = sum(int(len(o["group"]) >= s3.MIN_SSB_OK) for o in outs)
     _sync(xp)
     t2 = time.perf_counter()
     return t1 - t0, t2 - t1, ok, conf

@@ -56,20 +56,27 @@ def _frame_start(ssb: dict, hrf: int) -> float:
 
 
 def decode_cells(fe, res: dict) -> dict:
-    """PBCH of every SSB of the verified cells (batched), the agreement groups and the claim."""
-    cells = res["cells"][:MAX_CELLS]
+    """PBCH of every SSB of the verified cells of one emission row: `decode_rows` for one row."""
+    return decode_rows(fe, [res])[0]
+
+
+def decode_rows(fe, res_list: list) -> list[dict]:
+    """PBCH of every SSB of the verified cells of every emission row of a batched front end, in ONE LLR / polar batch;
+    per row: the decodes, the agreement groups and the claim."""
     todo = []
-    for ci, c in enumerate(cells):
-        for s in sorted(c["ssbs"], key=lambda d: d["log10_p"])[:MAX_SSB_PER_CELL]:
-            todo.append((ci, s))
-    out = {"n_tried": len(todo), "decoded": [], "cells": []}
+    for ri, res in enumerate(res_list):
+        for ci, c in enumerate(res["cells"][:MAX_CELLS]):
+            for s in sorted(c["ssbs"], key=lambda d: d["log10_p"])[:MAX_SSB_PER_CELL]:
+                todo.append((ri, ci, s))
+    outs = [{"n_tried": sum(1 for t in todo if t[0] == ri), "decoded": [], "cells": [], "group": [], "group_cell": -1}
+            for ri in range(len(res_list))]
     if not todo:
-        return out
-    # SSB REs from each SSB's own grid, one batch per grid
+        return outs
+    # SSB REs from each SSB's own grid, one gather per grid
     xp = xp_of(fe.grids[0].Y)
     Ys, order = [], []
     for gi, g in enumerate(fe.grids):
-        items = [(i, s) for i, (ci, s) in enumerate(todo) if s["grid"] == gi]
+        items = [(i, s) for i, (ri, ci, s) in enumerate(todo) if s["grid"] == gi]
         if not items:
             continue
         rows = xp.asarray(np.array([s["row"] for _, s in items]))
@@ -81,7 +88,7 @@ def decode_cells(fe, res: dict) -> dict:
         Ys.append(Y)
         order += [i for i, _ in items]
     Y = xp.concatenate(Ys, axis=0)
-    ss = [todo[i][1] for i in order]
+    ss = [todo[i][2] for i in order]
     pci = np.array([s["pci"] for s in ss])
     ibar = np.array([s["ibar"] for s in ss])
     lsb = np.array([(s["ibar"] & 3) if s["l_max"] == 4 else (s["ibar"] & 7) for s in ss])
@@ -90,7 +97,7 @@ def decode_cells(fe, res: dict) -> dict:
     dec = P.polar_decode_batch(llr)
     bits, ok = np.asarray(dec.bits), np.asarray(dec.ok)
     for j, i in enumerate(order):
-        ci, s = todo[i]
+        ri, ci, s = todo[i]
         rec = {"cell": ci, "pci": s["pci"], "ssb_index": s["ssb_index"], "ibar": s["ibar"], "t_s": s["t_s"], "crc": bool(ok[j])}
         if ok[j] and bits[j].any():
             abar = P.payload_abar(bits[j], s["pci"])
@@ -101,8 +108,15 @@ def decode_cells(fe, res: dict) -> dict:
         elif ok[j]:
             rec["crc"] = False
             rec["refused"] = "all-zero payload"
-        out["decoded"].append(rec)
-    # agreement groups per cell
+        outs[ri]["decoded"].append(rec)
+    for ri, res in enumerate(res_list):
+        _claim(outs[ri], res["cells"][:MAX_CELLS])
+    return outs
+
+
+def _claim(out: dict, cells: list) -> None:
+    """Agreement groups per cell (same MIB content, half frame agreeing with the DM-RS, SFN advancing with the frame
+    timing); the largest group of any cell is the claim."""
     best_group, best_ci = [], -1
     for ci, c in enumerate(cells):
         recs = [r for r in out["decoded"] if r["cell"] == ci and r["crc"] and r.get("hrf_agrees")]
@@ -136,7 +150,6 @@ def decode_cells(fe, res: dict) -> dict:
         if len(g) > len(best_group):
             best_group, best_ci = g, ci
     out["group"], out["group_cell"] = best_group, best_ci
-    return out
 
 
 def decode_nr(iq, fs: float, fc: float, handoff: dict | None = None, band_hz: float | None = None) -> DemodResult:
