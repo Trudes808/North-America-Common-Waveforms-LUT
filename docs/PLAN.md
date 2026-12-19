@@ -265,8 +265,15 @@ Measured on the GB10 on 2026-12-19 (CuPy 14.3, batch of 256 emissions of 65 536 
 | Correlation, 64 emissions against 16 templates at full length | 28 ms | - |
 | Syndromes of 1 000 000 candidate frames against 24 parity checks | 7.9 ms | - |
 
-So stage 1 fits inside real time for a fully occupied band when it has the GPU to itself, and full-length
-correlation is the expensive operation, which is why stage 2 runs on few candidates at canonical rates.
+Those are bare primitives. The complete stage-1 measurement, built from the batched DSP core
+(`nacw/core/dsp`, phase 1A, measured the same day on the same batch), costs about half a second: burst
+detection at four time scales takes about 54 ms each and the symbol-rate spectra about 116 ms. That is a
+couple of hundred times faster than the per-track code and still some fifteen times slower than a fully
+occupied 491.52 MSps band arrives. Stage 1 therefore does not run on every sample of every frame: live
+use rests on rules 6 and 7 below (a time budget, and measuring emitters once rather than every snippet),
+on the snippets being decimated to their own bandwidth, and on sharing work between the burst scales,
+which is a target of phase 1. Full-length correlation is the other expensive operation, which is why
+stage 2 runs on few candidates at canonical rates.
 
 1. **Everything is a batch.** A primitive takes `(emissions, samples)`. Emissions are bucketed by length
    (powers of two) and resampled once to the candidate waveform's canonical rate (BLE at 4 samples per

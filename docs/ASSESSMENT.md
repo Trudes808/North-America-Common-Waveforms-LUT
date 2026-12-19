@@ -134,8 +134,11 @@ Correctness notes from reading the code (none changes a reported number; each ma
 
 - **LTE "decode" is a repeated PSS/SSS identity with no CRC.** It is reported as a full pass. Under a rule
   that a pass is certain, it should count as verified until the MIB passes its CRC-16.
-- **DMR and UAT are sync-only** and are correctly marked `weak`; they need a real integrity check (DMR slot
-  type Golay + CACH, UAT Reed-Solomon) before they can confirm anything.
+- **DMR and UAT are sync-only and are not reliably marked `weak`.** DMR with three or more syncs (or two at
+  a 30 / 60 ms spacing) and UAT with two or more come back as full passes: confidence 0.97, and the decode
+  search stops there, with no integrity check behind either. They need a real one (DMR slot type Golay +
+  CACH, UAT Reed-Solomon) before they can confirm anything. (Found in the phase 0 review; an earlier
+  version of this note said they were correctly marked.)
 - **A CRC-16 pass is searched over many alignments.** With thousands of candidate positions per track, a
   single 16-bit pass is not proof. ERT's SCM already requires the BCH and a plausible id; the others
   should count check bits net of the number of alignments tried.
