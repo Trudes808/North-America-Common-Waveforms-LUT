@@ -8,6 +8,10 @@ VERIFIED (a signature found: confidence from its false-alarm bound, at most 0.99
 of >= 24 bits net of the search passed: 1.0, label written without "~"). One row per track (lut_regions.csv) with
 the SDW summary and the ladder columns (level, integrity_bits, payload, encryption, verified_by). annotate() writes
 a row into a SigMF annotation (argus:* keys as before, plus nacw:level / confidence / waveform / payload).
+Ties are named, not dropped (phase 2C): when stage 1 cannot separate two or three records the track is labelled with
+all of them, "~A|B" (CANDIDATE, the best alternative's confidence, entry = the first alternative), and the ladder tries
+to break the tie (apply_ladder); the rows gain `alternatives` (JSON, one object per record) and `resolved_by`, the
+annotations nacw:alternatives / nacw:resolved_by.
 CLI: `nacw classify`. Moved from lut_classify.py; stage modules are reached through nacw.core.registry by the
 `waveforms:` ids of the entries.
 """
@@ -21,9 +25,9 @@ import numpy as np
 from ..core import registry
 from ..core.capture import CaptureIQ
 from ..core.channels import centres_for
-from ..core.sigmf_io import ESTIMATE_PREFIX
+from ..core.sigmf_io import ALTERNATIVES_SEP, ESTIMATE_PREFIX
 from ..core.tracks import Track, build_tracks, comb_pass
-from ..core.types import Candidate, Classification, Emission, Level, Payload
+from ..core.types import Candidate, Classification, Emission, Evidence, Level, Payload
 from ..stage1_lut.band_score import Match, iq_features, pilot_grids_from_manifest
 from ..stage1_lut.decide import Match2, decide_v2
 from ..stage1_lut.descriptor_score import WEAK_FIELDS
@@ -31,7 +35,7 @@ from ..stage1_lut.measure import measure_band
 from ..stage1_lut.measure_batch import extract_backend, measure_all
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence, ladder
 
-VERSION = "nacw classify 0.3 (phase 2A evidence ladder)"
+VERSION = "nacw classify 0.4 (phase 2C: ties named, settled by the evidence ladder)"
 PREFIX = ESTIMATE_PREFIX
 
 
@@ -73,18 +77,58 @@ def _rank(level: Level, conf: float) -> tuple:
     return (int(level), conf)
 
 
-def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: int = 4, cache: dict | None = None) -> tuple:
+def _candidate(m) -> Candidate:
+    """A stage-1 match as the contract's Candidate (one alternative of a tie): entry, label (with its stage-1
+    variant), confidence under the candidate cap, the entry's waveforms, verified and contradicting fields."""
+    return Candidate(m.entry["id"], m.label, candidate_confidence(m.conf), waveforms=list(m.entry.get("waveforms", [])), variant=m.variant,
+                     verified=[Evidence(r.name, r.weight, r.membership, True, r.evidence) for r in m.verified],
+                     contradictions=[Evidence(r.name, r.weight, r.membership, False, r.evidence) for r in m.contradictions],
+                     hints={"eligible": bool(m.eligible)})
+
+
+def _set_tie(cl: Classification, alts: list[Candidate], level: Level, conf: float) -> None:
+    """An open tie: the label names every alternative still standing ("A|B", written "~A|B"), entry_id the first."""
+    cl.label = ALTERNATIVES_SEP.join(c.label for c in alts)
+    cl.entry_id, cl.variant, cl.level, cl.confidence = alts[0].entry_id, "", level, conf
+
+
+def _stage_of(level: Level, v) -> str:
+    """The stage whose result set a level: a CONFIRMED decode or a check-only verification is stage 3."""
+    return "stage2" if level == Level.VERIFIED and v is not None and v.verified else "stage3"
+
+
+def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: int = 4, cache: dict | None = None,
+                 alternatives: list | None = None) -> tuple:
     """Climb the evidence ladder for one track. The candidate waveforms are those of the chosen entry, then of the
     runners-up (confidence >= 0.2), then of any entry whose fixed channel the track sits on (a BLE advertising
     channel, 1090 MHz, a DECT carrier) whatever its band score; at most `max_protocols`. For each: its verifier, and
     its demodulator when the signature verified (or when it has no verifier). The best level wins (CONFIRMED stops
     the search); a VERIFIED or CONFIRMED waveform settles the entry that listed it. Results are cached per
     (waveform, channel) within a capture: neighbouring tracks of one emitter share them.
-    Returns (best match, Classification) where the Classification holds every stage result tried."""
+
+    A stage-1 tie (best None, `alternatives` = decide_v2's tie set, phase 2C) starts as a CANDIDATE labelled with every
+    alternative ("A|B"). Every alternative stands above the runner-up floor (it is within the margin of an eligible
+    record), so its waveforms are tried in the same order and budget as before. Then:
+      * a CONFIRMED result wins (stage 3; a waveform two alternatives list settles the first in that order, as before);
+      * exactly one alternative VERIFIED: it takes the label alone at VERIFIED (stage 2, or 3 for a check-only result);
+      * more than one VERIFIED and none confirmed: the tie stays, at VERIFIED, restricted to the verified ones (a
+        waveform that two alternatives list runs once and counts for both);
+      * none verified: the tie stays a CANDIDATE with all alternatives; a failed verification removes nothing
+        (verifiers miss at low SNR) and the evidence says which waveforms were tried and failed, or not tried;
+      * a waveform of another entry (runner-up, fixed channel) that verifies or confirms best settles the entry, as
+        before.
+    `Classification.alternatives` keeps the tie set (hints["stage2"] = what each alternative's waveforms gave) and
+    `resolved_by` the stage and waveform that settled it. Returns (best match, Classification) where the
+    Classification holds every stage result tried; the best match is None while a tie is open."""
     cl = Classification()
+    alts = list(alternatives or []) if best is None else []
     if best is not None:
         cl.label, cl.entry_id, cl.variant = best.label, best.entry["id"], best.variant
         cl.level, cl.confidence = Level.CANDIDATE, candidate_confidence(best.conf)
+    elif alts:
+        cl.alternatives = [_candidate(m) for m in alts]
+        _set_tie(cl, cl.alternatives, Level.CANDIDATE, candidate_confidence(alts[0].conf))
+        cl.evidence = "stage-1 tie: " + "; ".join(f"{c.label} {c.score:.2f}" for c in cl.alternatives)
     if t.forced_label or capiq is None or not s.get("measured"):
         return best, cl
     mm = s.get("mod", {})
@@ -100,6 +144,7 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
             if all(pr != q for q, _ in protos):
                 protos.append((pr, e))
     chosen = None                                       # (rank, waveform, entry, v, d, level, conf, why)
+    results = {}                                        # waveform -> (entry id, v, level, conf): what each tried waveform gave
     for pr, e in protos[:max_protocols]:
         m = next((x for x in matches if x.entry["id"] == e["id"]), None)
         key = None
@@ -120,17 +165,42 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
             cl.demod.append(d)
         level, conf, why = ladder(m.conf if m else 0.0, v, d)
         cl.attempts.append((pr, level))
+        results[pr] = (e["id"], v, d, level, conf)
         if level >= Level.VERIFIED and (chosen is None or _rank(level, conf) > chosen[0]):
             chosen = (_rank(level, conf), pr, e, v, d, level, conf, why)
         if level == Level.CONFIRMED:
             break
+    if alts:
+        tried = _tie_outcomes(cl.alternatives, results)
     if chosen is None:
+        if alts:
+            cl.evidence += "; stages 2 / 3: " + tried
         return best, cl
     _, pr, e, v, d, level, conf, why = chosen
+    if alts and level < Level.CONFIRMED and any(c.entry_id == e["id"] for c in cl.alternatives):
+        # alternative entry id -> its best (conf, waveform, v); a waveform two alternatives list verifies both
+        verified = {}
+        for c in cl.alternatives:
+            for w in _alt_waveforms(c):
+                if w in results and results[w][3] >= Level.VERIFIED and results[w][4] > verified.get(c.entry_id, (-1.0,))[0]:
+                    verified[c.entry_id] = (results[w][4], w, results[w][1])
+        if len(verified) > 1:                           # more than one alternative verified, none confirmed: the tie narrows
+            still = sorted((c for c in cl.alternatives if c.entry_id in verified), key=lambda c: -verified[c.entry_id][0])
+            _set_tie(cl, still, Level.VERIFIED, conf)
+            cl.verified_by = "; ".join(dict.fromkeys(f"{verified[c.entry_id][1]}: {verified[c.entry_id][2].evidence if verified[c.entry_id][2] is not None else ''}"
+                                                     for c in still))
+            cl.evidence = (f"stage-1 tie narrowed to the {len(still)} verified alternatives: " + "; ".join(f"{c.label} {verified[c.entry_id][0]:.3f}" for c in still)
+                           + "; stages 2 / 3: " + tried)
+            return None, cl
     m = next((x for x in matches if x.entry["id"] == e["id"]), None)
     if m is None:
         m = Match2(e, Match(e, 0.5, set(), [], True), 0.5, 1.0, 0.0, [], [])
         matches.append(m)
+    if alts:
+        # a tie settled by a later stage reads as a runner-up settled before phase 2C did: the stage-1 variant picked
+        # for an alternative stays in the tie set (cl.alternatives), the label takes only the demodulator's variant
+        m.variant, m.variant_evidence = "", ""
+        cl.resolved_by = f"{_stage_of(level, v)}:{pr}"
     m.conf = conf
     if d is not None and d.ok:
         m.decode = d
@@ -146,6 +216,27 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
     if d is not None:
         cl.payload, cl.encryption, cl.integrity_bits = d.payload, d.encryption, d.integrity_bits
     return m, cl
+
+
+def _alt_waveforms(c: Candidate) -> list[str]:
+    """The waveforms of an alternative that have a verifier or a demodulator (protocols_for_entry of its entry)."""
+    return protocols_for_entry(c.entry_id, {"waveforms": c.waveforms})
+
+
+def _tie_outcomes(alts: list[Candidate], results: dict) -> str:
+    """Set hints["stage2"] of every alternative (what its waveforms gave: "<waveform> verified", "... not verified",
+    "... not tried" when the budget ran out first, "no verifier") and return them as one evidence string. A waveform
+    two alternatives list ran once (under the first in the ladder's order) and counts for both."""
+    parts = []
+    for c in alts:
+        mine = _alt_waveforms(c)
+        if not mine:
+            c.hints["stage2"] = "no verifier"
+        else:
+            c.hints["stage2"] = ", ".join(f"{pr} {results[pr][3].name.lower() if results[pr][3] >= Level.VERIFIED else 'not verified'}" if pr in results
+                                          else f"{pr} not tried" for pr in mine)
+        parts.append(f"{c.label}: {c.hints['stage2']}")
+    return "; ".join(parts)
 
 
 def apply_decode(t: Track, s: dict, best, matches: list, capiq, max_protocols: int = 4, cache: dict | None = None) -> tuple:
@@ -210,14 +301,15 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     dec_cache: dict = {}
     for t in tracks:
         s = sdws.get(t.tid, empty)
-        best, matches, why = decide_v2(t, s, band, library, margin)
+        dn = decide_v2(t, s, band, library, margin)
+        best, matches, why = dn
         if attempt_decode and n_dec < max_decode_tracks:
             t1 = time.time()
-            best, cl = apply_ladder(t, s, best, matches, capiq, cache=dec_cache)
+            best, cl = apply_ladder(t, s, best, matches, capiq, cache=dec_cache, alternatives=dn.alternatives)
             t_dec += time.time() - t1
             n_dec += 1 if cl.attempts else 0
         else:
-            best, cl = apply_ladder(t, s, best, matches, None)          # no IQ given: the stage-1 candidate
+            best, cl = apply_ladder(t, s, best, matches, None, alternatives=dn.alternatives)   # no IQ given: the stage-1 candidate
         if cl.level >= Level.VERIFIED:
             why = "ok"
         for m in matches:                                               # every stage-1 candidate is capped
@@ -226,17 +318,24 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
         matches.sort(key=lambda m: -m.conf)
         top = matches[0] if matches else None
         dec = best.decode if (best is not None and cl.level >= Level.VERIFIED) else None
+        # an open stage-1 tie (no single best): labelled "~A|B" at CANDIDATE (or VERIFIED once narrowed), entry = the first
+        # alternative; its stage-1 columns (verified, contradictions) stay empty, each alternative's are in `alternatives`
+        tie = best is None and bool(cl.alternatives)
+        first = next((m for m in matches if m.entry["id"] == cl.entry_id), None) if tie else None
+        lead = best if best is not None else first
         row = {"capture": stem, "track": t.tid, "n_regions": len(t.regions), "frames_present": len({r.frame for r in t.regions}), "frames_total": t.n_frames_total,
                "fc_hz": round(t.fc, 1), "bw_hz": round(t.bw, 1), "f_lo_hz": round(t.f_lo, 1), "f_hi_hz": round(t.f_hi, 1), "duty_mask": round(t.duty, 3),
                "persistence": round(t.persistence, 3), "temporal": t.temporal, "cut": t.cut, **sdw_summary(s),
-               "estimate": label_text(cl) if best else "signal", "entry": best.entry["id"] if best else "", "variant": best.variant if best else "",
-               "confidence": round(cl.confidence, 3) if best else "", "v1_confidence": round(best.v1.conf, 3) if best else (round(top.v1.conf, 3) if top else ""),
-               "descriptor_factor": round(best.factor, 3) if best else (round(top.factor, 3) if top else ""),
-               "support": round(best.support, 3) if best else "", "verified": ";".join(r.name for r in best.verified) if best else "",
+               "estimate": label_text(cl) if (best or tie) else "signal", "entry": best.entry["id"] if best else cl.entry_id if tie else "",
+               "variant": best.variant if best else "",
+               "confidence": round(cl.confidence, 3) if (best or tie) else "",
+               "v1_confidence": round(lead.v1.conf, 3) if lead else (round(top.v1.conf, 3) if top else ""),
+               "descriptor_factor": round(lead.factor, 3) if lead else (round(top.factor, 3) if top else ""),
+               "support": round(lead.support, 3) if lead else "", "verified": ";".join(r.name for r in best.verified) if best else "",
                "contradictions": ";".join(f"{r.name}({r.membership:.2f})" for r in best.contradictions) if best else "",
                "evidence": ("; ".join(best.v1.evidence) + " | SDW: " + "; ".join(r.evidence for r in best.verified + best.contradictions if r.evidence)
-                            + (f" | variant: {best.variant_evidence}" if best.variant else "")) if best else why,
-               "level": cl.level.name.lower() if best else "detected",
+                            + (f" | variant: {best.variant_evidence}" if best.variant else "")) if best else cl.evidence if tie else why,
+               "level": cl.level.name.lower() if (best or tie) else "detected",
                "integrity_bits": round(cl.integrity_bits, 1) if cl.level >= Level.VERIFIED else "",
                "payload": cl.payload.value if cl.level >= Level.VERIFIED else Payload.NOT_ATTEMPTED.value,
                "encryption": cl.encryption if cl.level >= Level.VERIFIED else "",
@@ -247,6 +346,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
                "decode_attempts": ";".join(f"{w}:{lv.name.lower()}" for w, lv in cl.attempts),
                "runner_up": (f"{top.label} {top.conf:.2f}" if (top and (not best or top.entry['id'] != best.entry['id'])) else
                              (f"{matches[1].label} {matches[1].conf:.2f}" if best and len(matches) > 1 else "")),
+               "alternatives": alternatives_text(cl.alternatives), "resolved_by": cl.resolved_by or "",
                "_best": best, "_class": cl, "_track": t, "_sdw": s}
         rows.append(row)
     if attempt_decode and not quiet and n_dec:
@@ -257,26 +357,41 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
 
 
 def label_text(cl: Classification) -> str:
-    """The label as written: bare when CONFIRMED, "~label" for every lower level."""
+    """The label as written: bare when CONFIRMED, "~label" for every lower level; an open tie is "~A|B"."""
     return cl.label if cl.level == Level.CONFIRMED else PREFIX + cl.label
+
+
+def alternatives_text(alts: list[Candidate]) -> str:
+    """The `alternatives` report column of a stage-1 tie (empty otherwise): a JSON list, one object per alternative in
+    confidence order: entry, label (with its stage-1 variant), confidence (capped), eligible (could it have been labelled
+    alone), its verified and contradicting descriptor fields, and stage2 (what its waveforms gave, after the ladder)."""
+    if not alts:
+        return ""
+    return json.dumps([{"entry": c.entry_id, "label": c.label, "confidence": round(c.score, 3), "eligible": bool(c.hints.get("eligible")),
+                        "verified": ";".join(r.name for r in c.verified),
+                        "contradictions": ";".join(f"{r.name}({r.membership:.2f})" for r in c.contradictions),
+                        **({"stage2": c.hints["stage2"]} if c.hints.get("stage2") else {})} for c in alts], separators=(",", ":"))
 
 
 def annotate(a: dict, row: dict) -> None:
     """The estimate, ladder, decode and SDW fields of one classified track in one SigMF annotation
     (lut_classify.write_labels): the argus:* keys other tools read, as before, plus nacw:level, nacw:confidence,
-    nacw:waveform, nacw:payload (and nacw:verified_by / integrity_bits / encryption when they apply)."""
+    nacw:waveform, nacw:payload (and nacw:verified_by / integrity_bits / encryption when they apply). A stage-1 tie
+    writes its "~A|B" label in core:label, the first alternative in argus:estimate_entry, and nacw:alternatives (and
+    nacw:resolved_by once a later stage settled it)."""
     best = row["_best"]
     cl = row.get("_class")
     for k in list(a.keys()):
         if k.startswith("argus:estimate_") or k in ("argus:sdw", "argus:decode") or k.startswith("nacw:"):
             del a[k]
-    if best:
+    tie = best is None and cl is not None and bool(cl.alternatives)
+    if best or tie:
         a["core:label"] = row["estimate"]
-        a["argus:estimate_entry"] = best.entry["id"]
-        if best.variant:
+        a["argus:estimate_entry"] = best.entry["id"] if best else cl.entry_id
+        if best and best.variant:
             a["argus:estimate_variant"] = best.variant
         a["argus:estimate_confidence"] = row["confidence"]
-        a["argus:estimate_verified"] = [r.name for r in best.verified]
+        a["argus:estimate_verified"] = [r.name for r in best.verified] if best else []
         a["argus:estimate_evidence"] = row["evidence"][:600]
         if row.get("decoded"):
             a["argus:decode"] = {"protocol": best.decode.waveform_id, "evidence": best.decode.evidence[:400],

@@ -2,8 +2,10 @@
 
 Expected: the stage-1 columns of every track equal tests/data/real_regions_corrected.csv (the pre-ladder run of the
 corrected library, docs/catalog/CORRECTIONS_APPLIED.md: SDW summary of every track; entry, verified and contradicting
-fields of the tracks without a stage-2/3 result in either run), and every track equals the evidence-ladder baseline
-tests/data/real_regions_ladder.csv (label, level, confidence, ladder columns). The run of the uncorrected library at
+fields of the tracks without a stage-2/3 result in either run; the entry of a `signal` track that is a stage-1 tie now,
+"~A|B", is its first alternative's), and every track equals the evidence-ladder baseline tests/data/real_regions_ladder.csv
+(label, level, confidence, ladder columns, the tie set and what settled it; re-pinned in phase 2C, which changed only the
+21 Bluetooth BR/EDR | LE ties of the two 2.4 GHz captures: tests/data/alternatives_changes.md). The run of the uncorrected library at
 f60ea81 is kept as tests/data/real_regions_f60ea81.csv. `data` + `slow` (0.5 to 5 minutes a capture on one core); the
 100 MSps capture also needs NACW_SLOW_REAL=1. A preprocessed sweep folder whose summary points to another machine is
 read with --data-root (test_data_root_finds_the_recordings: the Austin RDS stations now confirm).

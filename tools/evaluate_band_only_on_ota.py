@@ -4,7 +4,8 @@ Every capture folder (`n320_<band>_...`) holds the raw IQ plus detector masks wr
 dino_fine_tuning/src/run_ota_detections.py (masks/<MODEL>.npz). The band of each capture is known, so
 every estimated label can be checked for *plausibility*: a label is consistent when the service it names
 can legally be on the air inside the capture span (e.g. "~FM_broadcast" inside 88-108 MHz), inconsistent
-otherwise (e.g. "~FM_broadcast" in a 2.4 GHz capture). Receiver artefacts (DC spur, spur comb) are
+otherwise (e.g. "~FM_broadcast" in a 2.4 GHz capture); a tie "~A|B" is consistent only when every alternative is.
+Receiver artefacts (DC spur, spur comb) are
 allowed everywhere. For bands that only one service may use (FM, TV, cellular downlinks) the fraction
 of continuous, correctly-sized tracks that received the label is reported as a recall proxy.
 
@@ -19,6 +20,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from nacw.core.library import entry_by_id, load_manifest
+from nacw.core.sigmf_io import estimate_labels
 from nacw.core.sigmf_io import regions_from_masks
 from nacw.pipeline.lookup import run_capture
 
@@ -64,8 +66,7 @@ def evaluate(root: Path, model: str, manifest: dict, use_iq: bool) -> dict:
         for r in rows:
             if r["estimate"] == "signal":
                 continue
-            lab = r["estimate"][1:]
-            if ARTEFACTS.match(lab) or lab in allowed:
+            if all(ARTEFACTS.match(lab) or lab in allowed for lab in estimate_labels(r["estimate"])):
                 continue
             bad.append(r)
         # recall proxy on exclusive bands
