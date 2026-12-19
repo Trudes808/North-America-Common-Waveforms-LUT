@@ -1,0 +1,65 @@
+"""Frequency and amplitude demodulation of a batch.
+
+    f = inst_freq(x, fs)                    # discriminator, Hz, N - 1 samples (the measurement form)
+    f = inst_freq(x, fs, same_length=True)  # N samples, first repeated (the decoders' form)
+    a = fm_demod(x, fs, deviation=5e3, deemph_s=75e-6)
+    e = am_envelope(x)
+
+The discriminator is `angle(x[n + 1] * conj(x[n])) * fs / 2 pi` in float32, exactly the legacy expression.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from ..backend import signal_of, xp_of
+
+
+def inst_freq(x, fs: float, same_length: bool = False):
+    """Instantaneous frequency (Hz) of every row: `(..., N - 1)`, or `(..., N)` with the first value repeated."""
+    xp = xp_of(x)
+    a = xp.angle(x[..., 1:] * xp.conj(x[..., :-1])).astype(xp.float32)
+    if same_length:
+        # the decoders' expression, rounding for rounding: (angle * fs) / (2 pi) in float32
+        d = (a * xp.float32(fs)) / xp.float32(2 * np.pi)
+        d = xp.concatenate([d[..., :1], d], axis=-1)
+    else:
+        # the measurement code's expression: angle * (fs / (2 pi))
+        d = a * xp.float32(fs / (2 * np.pi))
+    return d.astype(xp.float32)
+
+
+def deemphasis(a, fs: float, tau_s: float):
+    """Single-pole de-emphasis (75 us in the US for broadcast FM) along the last axis: y[n] = (1 - k) a[n] +
+    k y[n - 1] with k = exp(-1 / (fs tau)), unit DC gain."""
+    xp = xp_of(a)
+    k = float(np.exp(-1.0 / (fs * tau_s)))
+    sig = signal_of(a)
+    b = xp.asarray([1.0 - k], dtype=xp.float64)
+    den = xp.asarray([1.0, -k], dtype=xp.float64)
+    return sig.lfilter(b, den, a, axis=-1).astype(xp.float32)
+
+
+def fm_demod(x, fs: float, deviation: float | None = None, deemph_s: float | None = None, remove_mean: bool = False):
+    """FM demodulation: the discriminator (same length as x), optionally divided by the peak deviation (so
+    full deviation is +-1), mean-removed per row and de-emphasised."""
+    xp = xp_of(x)
+    f = inst_freq(x, fs, same_length=True)
+    if remove_mean:
+        f = f - f.mean(axis=-1, keepdims=True)
+    if deviation:
+        f = f * xp.float32(1.0 / deviation)
+    if deemph_s:
+        f = deemphasis(f, fs, deemph_s)
+    return f.astype(xp.float32)
+
+
+def am_envelope(x):
+    """|x| as float32."""
+    xp = xp_of(x)
+    return xp.abs(x).astype(xp.float32)
+
+
+def power(x):
+    """|x|^2 as float32 (computed as `abs(x) ** 2`, the legacy expression, so results match it bit for bit)."""
+    xp = xp_of(x)
+    return (xp.abs(x) ** 2).astype(xp.float32)
