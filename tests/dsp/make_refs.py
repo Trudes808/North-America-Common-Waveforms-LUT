@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Freeze the outputs of the LEGACY single-track DSP functions as test references.
 
-    python tests/dsp/make_refs.py          (from the repository root, while measure_descriptors.py and
-                                            decode_waveforms.py are still importable from there)
+    python tests/dsp/make_refs.py --out <dir>       (writes <dir>/dsp_ref_*.npz)
+    python tests/dsp/make_refs.py --check           (regenerates into a temporary folder and compares every array
+                                                     with tests/data/dsp_ref_*.npz; writes nothing)
 
-Inputs are regenerated from seeds by `_signals.py`; only the seeds, a fingerprint of each input and the
-legacy outputs are stored (tests/data/dsp_ref_*.npz). Dict-valued legacy outputs are stored as JSON strings.
-The tests never import the legacy modules, so they keep working after those files move.
+The legacy functions are the ones that moved into the package: measure_descriptors.py is
+nacw.stage1_lut.measure (still the reference of the stage-1 measurement), decode_waveforms.py's helpers are in
+nacw.core.dsp.basic, nacw.core.dsp.fsk4, nacw.core.bits, nacw.core.fec.crc and the stage-3 waveform files (collected
+below under the old names). Inputs are regenerated from seeds by `_signals.py`; only the seeds, a fingerprint of each
+input and the legacy outputs are stored (tests/data/dsp_ref_*.npz, frozen: --out defaults to a new folder, not
+tests/data). Dict-valued legacy outputs are stored as JSON strings.
 """
 from __future__ import annotations
 
@@ -25,8 +29,22 @@ sys.path.insert(0, str(ROOT))
 
 import _signals as S  # noqa: E402
 
-import decode_waveforms as dw  # noqa: E402   (legacy)
-import measure_descriptors as md  # noqa: E402   (legacy)
+from types import SimpleNamespace  # noqa: E402
+
+from nacw.stage1_lut import measure as md  # noqa: E402   (legacy measure_descriptors.py)
+from nacw.core import bits as _bits  # noqa: E402
+from nacw.core.dsp import basic as _basic, fsk4 as _fsk4  # noqa: E402
+from nacw.core.fec import crc as _crc  # noqa: E402
+from nacw.stage3_demod.waveforms import bluetooth_le as _ble, mode_s_adsb_1090 as _modes, p25_phase1 as _p25, pocsag as _pocsag  # noqa: E402
+
+# the decode_waveforms.py names used below, from where they live now
+dw = SimpleNamespace(resample=_basic.resample, lowpass=_basic.lowpass, inst_freq=_basic.inst_freq, find_bursts=_basic.find_bursts,
+                     carrier_offset=_basic.carrier_offset, center=_basic.center, slice_bits=_basic.slice_bits,
+                     find_pattern=_bits.find_pattern, int_to_bits=_bits.int_to_bits, bits_to_int=_bits.bits_to_int,
+                     dibits_to_symbols=_fsk4.dibits_to_symbols, _sync_corr=_fsk4._sync_corr,
+                     _lmr_symbols_all_phases=_fsk4._lmr_symbols_all_phases, poly_remainder=_crc.poly_remainder,
+                     crc_msb=_crc.crc_msb, P25_FS=_p25.P25_FS, P25_BCH_GEN=_p25.P25_BCH_GEN, MODES_GEN=_modes.MODES_GEN,
+                     ble_crc24=_ble.ble_crc24, POCSAG_GEN=_pocsag.POCSAG_GEN)
 
 
 def _json(o) -> np.ndarray:
@@ -287,16 +305,44 @@ def make_channelizer():
     return rec
 
 
-def main() -> int:
-    DATA.mkdir(parents=True, exist_ok=True)
-    for name, fn in (("spectral", make_spectral), ("bursts", make_bursts), ("ofdm", make_ofdm), ("rate", make_rate),
-                     ("decode", make_decode), ("channelizer", make_channelizer)):
+MAKERS = (("spectral", make_spectral), ("bursts", make_bursts), ("ofdm", make_ofdm), ("rate", make_rate),
+          ("decode", make_decode), ("channelizer", make_channelizer))
+
+
+def check(names=None) -> int:
+    """Regenerate every reference in memory and compare it with the frozen file: 0 when all arrays are identical."""
+    bad = 0
+    for name, fn in MAKERS:
+        if names and name not in names:
+            continue
         rec = fn()
-        path = DATA / f"dsp_ref_{name}.npz"
+        with np.load(DATA / f"dsp_ref_{name}.npz") as z:
+            frozen = {k: z[k] for k in z.files}
+        diff = sorted(set(rec) ^ set(frozen)) + [k for k in rec if k in frozen and not np.array_equal(rec[k], frozen[k], equal_nan=rec[k].dtype.kind in "fc")]
+        bad += len(diff)
+        print(f"dsp_ref_{name}.npz: {len(rec)} arrays, {len(diff)} differ" + (f" ({diff[:6]})" if diff else ""))
+    return 1 if bad else 0
+
+
+def main() -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--out", help="folder for the regenerated dsp_ref_*.npz")
+    g.add_argument("--check", action="store_true", help="compare with tests/data instead of writing")
+    ap.add_argument("--only", nargs="*", default=None)
+    a = ap.parse_args()
+    if a.check:
+        return check(a.only)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for name, fn in MAKERS:
+        if a.only and name not in a.only:
+            continue
+        rec = fn()
+        path = out / f"dsp_ref_{name}.npz"
         np.savez_compressed(path, **rec)
-        print(f"{path.relative_to(ROOT)}: {path.stat().st_size / 1e3:.0f} kB, {len(rec)} arrays")
-    total = sum(p.stat().st_size for p in DATA.glob("dsp_ref_*.npz"))
-    print(f"total {total / 1e6:.2f} MB")
+        print(f"{path}: {path.stat().st_size / 1e3:.0f} kB, {len(rec)} arrays")
     return 0
 
 

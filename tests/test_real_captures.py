@@ -1,9 +1,12 @@
 """The classifier on nine N320 OTA stress captures (M12-S detector masks, decoders on) reproduces f60ea81 row for row.
 
 Expected: tests/data/real_regions_f60ea81.csv, written by `lut_classify.py <OTA>/<capture> --masks M12S --no-write
---attempt-decode --quiet` at f60ea81: per track the same estimate, entry, variant, confidence, verified and
-contradicting fields, SDW summary and decoded waveform (old protocol names mapped). `data` + `slow` (0.5 to 4 minutes
-a capture on one core); the 100 MSps capture (5 minutes or more) also needs NACW_SLOW_REAL=1. A preprocessed sweep
+--attempt-decode --quiet` at f60ea81. With the legacy measurement (`--measure legacy`): per track the same estimate,
+entry, variant, confidence, verified and contradicting fields, SDW summary and decoded waveform (old protocol names
+mapped). With the batched measurement (`--measure batch`, on NumPy and, with a GPU, on CuPy): the same estimate,
+entry, variant, verified, contradicting fields and decoded waveform, the confidence within 0.005, and the SDW summary
+within its rounding tolerance (tests/_helpers.SDW_TOL). `data` + `slow` (0.5 to 4 minutes a capture on one core for
+the legacy and NumPy runs); the 100 MSps capture (5 minutes or more) also needs NACW_SLOW_REAL=1. A preprocessed sweep
 folder whose summary points to another machine is read with --data-root (test_data_root_finds_the_recordings).
 
     python -m pytest -m data tests/test_real_captures.py [NACW_SLOW_REAL=1]
@@ -16,7 +19,8 @@ import pytest
 
 from nacw import cli
 
-from tests._helpers import DATA, REGION_COLUMNS, compare_regions, ood_roots, read_rows, sdw_columns
+from nacw.core.backend import gpu_available
+from tests._helpers import DATA, REGION_COLUMNS, compare_decisions, compare_regions, ood_roots, read_rows, sdw_columns
 
 CAPTURES = ["n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1", "n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1",
             "n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1", "n320_adsb_dme_1078-1102MHz_c1090M_r24p576M_g60_ch1",
@@ -37,17 +41,32 @@ def baseline():
     return by, sdw_columns(list(rows[0]))
 
 
+ENGINES = [pytest.param(("legacy", None), id="legacy"), pytest.param(("batch", "numpy"), id="batch-numpy"),
+           pytest.param(("batch", "cupy"), id="batch-cupy", marks=pytest.mark.gpu)]
+
+
 @pytest.mark.data
 @pytest.mark.slow
+@pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("capture", PARAMS)
-def test_real_capture_matches_f60ea81(capture, ota, baseline, tmp_path):
+def test_real_capture_matches_f60ea81(capture, engine, ota, baseline, tmp_path, monkeypatch):
     by, sdw_cols = baseline
     if not (ota / capture).is_dir():
         pytest.skip(f"{capture} not in {ota}")
-    assert cli.main(["classify", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet", "--report-dir", str(tmp_path)]) == 0
+    measure, backend = engine
+    if backend == "cupy" and not gpu_available():
+        pytest.skip("no GPU")
+    if backend:
+        monkeypatch.setenv("NACW_BACKEND", backend)
+    assert cli.main(["classify", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet",
+                     "--report-dir", str(tmp_path), "--measure", measure]) == 0
     new = read_rows(tmp_path / "lut_regions.csv")
     old = by[capture]
-    assert compare_regions(old, new, REGION_COLUMNS + sdw_cols) == []
+    if measure == "legacy":
+        assert compare_regions(old, new, REGION_COLUMNS + sdw_cols) == []
+    else:
+        dec, sdw = compare_decisions(old, new, sdw_cols)
+        assert dec == [] and sdw == [], (dec, sdw)
 
 
 @pytest.mark.data

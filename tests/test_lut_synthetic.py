@@ -4,8 +4,10 @@ entry.
 
 Expected (f60ea81, tests/data/lut_synth*_f60ea81.csv): on the 189 captures of seed 1 (3 draws, 1 s, SNR 10-30 dB),
 166 exact / 3 parent / 20 signal / 0 wrong, and per capture the same label, entry, variant, confidence, verified and
-contradicting fields, SDW summary and decoded waveform (old protocol names mapped to the stage-3 ids). `slow`:
-generation takes about 7 minutes and 22 GB (set NACW_SYNTH_DIR to reuse a generation), classification about 17.
+contradicting fields, SDW summary and decoded waveform (old protocol names mapped to the stage-3 ids); with the
+batched measurement (NumPy, and CuPy with a GPU) the same decisions, the confidence within 0.005 and the SDW summary
+within its rounding tolerance. `slow`: generation takes about 7 minutes and 22 GB (set NACW_SYNTH_DIR to reuse a
+generation, which is generated once per session otherwise), classification about 17 minutes per engine on a CPU.
 
     python -m pytest -m slow tests/test_lut_synthetic.py
     python -m tests.test_lut_synthetic --out /tmp/lut_synth --draws 4 --snr 10 30 [--attempt-decode]   # report
@@ -29,7 +31,8 @@ import pytest
 from nacw import cli
 from nacw.core.library import entry_by_id, load_library
 
-from tests._helpers import DATA, REGION_COLUMNS, compare_regions, map_protocols, read_rows, sdw_columns
+from nacw.core.backend import gpu_available
+from tests._helpers import CONF_TOL, DATA, REGION_COLUMNS, compare_decisions, compare_regions, map_protocols, read_rows, sdw_columns
 
 HERE = Path(__file__).resolve().parent
 
@@ -39,8 +42,9 @@ def generate(out: Path, draws: int = 3, dur: float = 1.0, snr=(10.0, 30.0), seed
     cli.main(argv + (["--entries", *entries] if entries else []))
 
 
-def classify(out: Path, report: Path, attempt_decode: bool = True) -> None:
-    cli.main(["classify", str(out), "--no-write", "--report-dir", str(report), "--quiet"] + (["--attempt-decode"] if attempt_decode else []))
+def classify(out: Path, report: Path, attempt_decode: bool = True, measure: str | None = None) -> None:
+    cli.main(["classify", str(out), "--no-write", "--report-dir", str(report), "--quiet"] + (["--attempt-decode"] if attempt_decode else [])
+             + (["--measure", measure] if measure else []))
 
 
 def score(out: Path, report: Path) -> list[dict]:
@@ -142,23 +146,52 @@ def write_report(results: list[dict], res_dir: Path, draws: int, dur: float, snr
     return L
 
 
-@pytest.mark.slow
-def test_end_to_end_synthetic_matches_f60ea81(tmp_path_factory):
+@pytest.fixture(scope="session")
+def synth_dir(tmp_path_factory) -> Path:
+    """The 189-capture generation (seed 1, 3 draws), made once per session (or $NACW_SYNTH_DIR)."""
     reuse = os.environ.get("NACW_SYNTH_DIR")
     if reuse and (Path(reuse) / "index.json").exists():
-        out = Path(reuse)
-    else:
-        out = tmp_path_factory.mktemp("lut_synth")
-        generate(out)
-    report = tmp_path_factory.mktemp("lut_synth_report")
-    classify(out, report)
+        return Path(reuse)
+    out = tmp_path_factory.mktemp("lut_synth")
+    generate(out)
+    return out
+
+
+ENGINES = [pytest.param(("legacy", None), id="legacy"), pytest.param(("batch", "numpy"), id="batch-numpy"),
+           pytest.param(("batch", "cupy"), id="batch-cupy", marks=pytest.mark.gpu)]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("engine", ENGINES)
+def test_end_to_end_synthetic_matches_f60ea81(engine, synth_dir, tmp_path_factory, monkeypatch):
+    """legacy: every column identical to f60ea81. batch (NumPy, CuPy): the same decisions, the confidence within
+    0.005 and the SDW summary within its rounding tolerance (tests/_helpers.SDW_TOL)."""
+    measure, backend = engine
+    if backend == "cupy" and not gpu_available():
+        pytest.skip("no GPU")
+    if backend:
+        monkeypatch.setenv("NACW_BACKEND", backend)
+    out = synth_dir
+    report = tmp_path_factory.mktemp(f"lut_synth_report_{measure}_{backend}")
+    classify(out, report, measure=measure)
     new_regions = read_rows(report / "lut_regions.csv")
     old_regions = read_rows(DATA / "lut_synth_regions_f60ea81.csv")
-    assert compare_regions(old_regions, new_regions, REGION_COLUMNS + sdw_columns(list(old_regions[0]))) == []
+    sdw_cols = sdw_columns(list(old_regions[0]))
+    if measure == "legacy":
+        assert compare_regions(old_regions, new_regions, REGION_COLUMNS + sdw_cols) == []
+    else:
+        dec, sdw = compare_decisions(old_regions, new_regions, sdw_cols)
+        assert dec == [] and sdw == [], (dec, sdw)
     results = score(out, report)
     old = read_rows(DATA / "lut_synthetic_rows_f60ea81.csv")
-    assert [(r["capture"], r["entry"], r["estimate"], r["status"], r["confidence"], r["verified"], map_protocols(r["decoded"])) for r in old] == \
-           [(r["capture"], r["entry"], r["estimate"], r["status"], r["confidence"], r["verified"], r["decoded"]) for r in results]
+    key_old = [(r["capture"], r["entry"], r["estimate"], r["status"], r["verified"], map_protocols(r["decoded"])) for r in old]
+    key_new = [(r["capture"], r["entry"], r["estimate"], r["status"], r["verified"], r["decoded"]) for r in results]
+    assert key_old == key_new
+    conf = [(r["confidence"], n["confidence"]) for r, n in zip(old, results)]
+    if measure == "legacy":
+        assert all(a == b for a, b in conf)
+    else:
+        assert all((a == "") == (b == "") and (a == "" or abs(float(a) - float(b)) <= CONF_TOL) for a, b in conf)
     assert Counter(r["status"] for r in results) == Counter({"exact": 166, "signal": 20, "parent": 3})
 
 
