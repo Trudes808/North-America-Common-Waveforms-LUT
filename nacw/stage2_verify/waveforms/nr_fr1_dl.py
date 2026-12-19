@@ -227,7 +227,7 @@ class NrFr1DlVerifier(Verifier):
     oversample = 1.5
     centre_rule = "box"
     min_snr_db = -8.0
-    min_duration_s = 0.02
+    min_duration_s = 0.01
     cost = 4.0
     signature = ("SS/PBCH blocks on the OFDM symbol grid of the carrier (CP timing at 15 / 30 kHz, every symbol and "
                  "subcarrier position, a 15 kHz-shifted grid at 30 kHz): PSS detection, then SSS (336 N_ID1) and PBCH DM-RS "

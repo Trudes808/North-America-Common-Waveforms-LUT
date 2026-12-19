@@ -57,11 +57,30 @@ def _json(x):
     return json.loads(json.dumps(x))
 
 
+PHASE2A_IDS = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert", "p25_phase1",
+               "dmr", "dect", "ieee802154_oqpsk", "uat_978"}
+
+
+def _phase2a(entries: list[dict]) -> list[dict]:
+    """The entries as the frozen states know them: `waveforms:` lists cut back to the twelve phase-2A ids (the wave-2
+    packages add their ids to existing entries; that is not a correction), an emptied list dropped."""
+    out = []
+    for e in _json(entries):
+        if "waveforms" in e:
+            w = [x for x in e["waveforms"] if x in PHASE2A_IDS]
+            if w:
+                e["waveforms"] = w
+            else:
+                del e["waveforms"]
+        out.append(e)
+    return out
+
+
 def test_library_equals_corrected_frozen():
     want = json.loads((DATA / "library_corrected.json").read_text())["library"]
     new = L.load_library()
     assert [e["id"] for e in new["entries"]] == [e["id"] for e in want["entries"]]
-    assert same(want["entries"], _json(new["entries"]), "entries") == []
+    assert same(want["entries"], _phase2a(new["entries"]), "entries") == []
     assert same({k: v for k, v in want.items() if k != "entries"},
                 _json({k: v for k, v in new.items() if (not k.startswith("_") or k == "_off_air") and k != "entries"}), "top") == []
     assert new["_library_counts"] == {"extended": 55, "new": 21}
@@ -79,7 +98,7 @@ def test_difference_from_f60ea81_is_exactly_the_applied_corrections():
     assert same({k: v for k, v in old.items() if k != "entries"},
                 {k: v for k, v in new.items() if not k.startswith("_") and k != "entries"}, "top") == []
     listed = json.loads((DATA / "library_corrections_applied.json").read_text())["changes"]
-    got = flat_diff(old_with_waveforms(old["entries"]), _json(new["entries"]))
+    got = flat_diff(old_with_waveforms(old["entries"]), _phase2a(new["entries"]))
     key = lambda d: (d["entry"], d["path"])
     assert sorted(map(key, got)) == sorted(map(key, listed))
     want = {key(d): (d["old"], d["new"]) for d in listed}

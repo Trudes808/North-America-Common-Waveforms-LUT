@@ -163,7 +163,8 @@ class NrFr1DlSynth(Synth):
     verify_min_snr_db = 10.0
     confirm_min_snr_db = 10.0
 
-    def frames(self, rng, kind: str | None = None):
+    def frames(self, rng, kind: str | None = None, beams=None, half_shift: bool | None = None, pci: int | None = None):
+        """(x, truth); `kind`, `beams` (SSB indices sent), `half_shift` and `pci` force those choices (tests)."""
         kind = kind or ("tdd30" if rng.random() < 0.5 else "fdd15")
         cfg = CONFIGS[kind]
         scs, nfft = cfg["scs"], cfg["nfft"]
@@ -172,12 +173,13 @@ class NrFr1DlSynth(Synth):
         sym_per_slot = 14
         slots_per_frame = 10 * 2 ** mu
         n_sym_frame = sym_per_slot * slots_per_frame
-        pci = int(rng.integers(0, 1008))
+        pci = int(rng.integers(0, 1008)) if pci is None else int(pci)
         l_max = cfg["l_max"]
         hrf = int(rng.random() < 0.2)
         n_beams = int(rng.integers(1, l_max + 1))
-        beams = np.sort(rng.choice(l_max, n_beams, replace=False))
-        half_shift = bool(scs == 30e3 and rng.random() < 0.25)
+        beams = np.sort(rng.choice(l_max, n_beams, replace=False)) if beams is None else np.sort(np.asarray(beams))
+        hs = bool(scs == 30e3 and rng.random() < 0.25)
+        half_shift = hs if half_shift is None else bool(half_shift and scs == 30e3)
         # SSB placement: subcarrier 0 of the SSB at carrier subcarrier k_off (whole RBs + a remainder)
         k_off = int(rng.integers(0, n_sc - 240 - (1 if half_shift else 0) + 1))
         k_ssb = (2 * (k_off % 12) + (1 if half_shift else 0)) if scs == 30e3 else (k_off % 12)
@@ -236,10 +238,10 @@ class NrFr1DlSynth(Synth):
                  "occupied_bw_hz": n_sc * scs, "mib": mibf, "fc_hz": cfg["fc"]}
         return x, truth
 
-    def case(self, rng, snr_db, f_off_hz=None, t_off_s=None, kind: str | None = None) -> Case:
+    def case(self, rng, snr_db, f_off_hz=None, t_off_s=None, kind: str | None = None, **force) -> Case:
         """Synth.case with the SNR over this carrier's occupied bandwidth (that width as the box) and the case
         centred on its configuration's carrier (3.75 GHz TDD or 634.5 MHz FDD)."""
-        x, truth = self.frames(rng, kind)
+        x, truth = self.frames(rng, kind, **force)
         p_on = on_power(np.asarray(x, dtype=np.complex64))
         f_off = float(rng.uniform(-self.max_f_off_hz, self.max_f_off_hz)) if f_off_hz is None else float(f_off_hz)
         t_off = float(rng.uniform(0.0, self.max_t_off_s)) if t_off_s is None else float(t_off_s)
