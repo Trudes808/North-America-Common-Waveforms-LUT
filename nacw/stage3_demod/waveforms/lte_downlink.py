@@ -1,273 +1,439 @@
-"""LTE downlink: PSS (Zadoff-Chu) + SSS (m-sequences) -> physical cell identity, FDD/TDD, 5 ms repetition.
+"""LTE downlink: the PBCH -> MIB with its CRC-16 (proof), on top of the PSS / SSS cell identity of the verifier.
 
-Stage-3 demodulator of an LTE carrier's synchronisation signals: the three PSS roots correlated at 1.92 MSps, the
-5 ms repetition checked, the SSS decoded coherently against the PSS channel estimate under both duplex hypotheses,
-votes over the half-frames. There is no CRC: the identity is consistent, not proven. lte_candidates() finds the
-carriers inside a merged or cut box from its PSD. Moved from decode_waveforms.py (decode_lte, lte_candidates).
+Stage-3 demodulator. It takes the verifier's result (stage2_verify/waveforms/lte_downlink.py: the 1.92 MSps band, the
+PSS positions, PCI, duplex, 10 ms frame timing, carrier offset) and, without searching again, decodes the PBCH of every
+radio frame in the record (TS 36.211 6.6, 36.212 5.3.1):
+
+  * FFT (128 points, 2 samples inside the CP) of symbols 0-4 of slot 1 and 1 / 4 of slot 0 of subframe 0, carrier
+    offset removed; the central 72 subcarriers;
+  * channel estimate from the CRS (TS 36.211 6.10.1: Gold sequence c_init = 2^10 (7 (ns + 1) + l + 1)(2 PCI + 1) +
+    2 PCI + 1, m' = 104..115 for the central 6 RB whatever the bandwidth, k = 6 m + (v + PCI mod 6) mod 6; ports 0 / 1
+    in symbols 0 / 4, ports 2 / 3 in symbol 1), least squares at the pilots, averaged over the symbols around the PBCH,
+    smoothed [1 2 1] / 4 over the 3-subcarrier pilot grid and interpolated in frequency (a static channel over 1 ms);
+  * the 240 PBCH REs of a frame (symbols 0-3 of slot 1, 72 subcarriers, the REs of the CRS of 4 ports skipped in
+    symbols 0 and 1) detected under the three antenna hypotheses: 1 port (matched filter), 2 ports (SFBC, TS 36.211
+    6.3.4.3: port 0 sends (x0, x1), port 1 (-x1*, x0*) on RE pairs), 4 ports (SFBC + FSTD: ports 0 / 2 on REs 4i, 4i+1,
+    ports 1 / 3 on 4i+2, 4i+3); QPSK soft bits;
+  * for each of the 4 positions of the frame in the 40 ms period (SFN mod 4): descrambling with the PCI sequence
+    (c_init = PCI, 1920 bits, segment 480 (SFN mod 4)), rate de-matching with soft combining of the 4 repetitions of
+    the 120-bit circular buffer, tail-biting Viterbi (K 7, 133 / 171 / 165), CRC-16 with the mask of the hypothesis
+    (nacw.core.fec.lte_bch). 12 hypotheses per frame.
+
+Integrity: a frame passes when its CRC-16 checks under (ports, SFN mod 4); the claim is the largest set of n_ok frames
+that pass under ONE global hypothesis (port mask, SFN mod 4 of the first frame: 12 hypotheses) with consecutive SFNs
+and the same MIB content. Under noise the decodes of different frames are independent, so P <= 12 C(F, n_ok) 2^-16 n_ok
+for F frames decoded: integrity_bits = 16 n_ok - log2(12 C(F, n_ok) x cells tried x carriers tried)
+(`integrity_bits(16 n_ok, ways, 1)`). When fewer than 2 single frames pass, the frames of each 40 ms period are
+soft-combined under each global hypothesis (one CRC check per period, ~3 dB per doubling; -5 dB instead of 0 dB) and
+the claim counts periods: P <= 12 C(periods, n) 2^-16n + 12 C(F, 2) 2^-32 (the union with the single-frame procedure).
+`ok` needs n_ok >= 2 (one CRC-16 among 12 F checks proves little); two frames out of six give 24.5 bits, so a 60 ms
+record with two good frames confirms; ten of ten (100 ms on air) give 156 bits. The content consistency is an extra
+test, not counted. Cells: the verifier hands over up to 4 verified cells of the carrier (strongest PSS first); they
+are decoded in turn until one passes, and every cell decoded multiplies the hypotheses. Payload: the MIB is broadcast
+in the clear (payload CLEAR when decoded); there is no encryption indicator at the PHY (user data is ciphered at PDCP,
+which is not reached). Depth: D1 PSS / SSS identity, D4 MIB decoded (payload state: clear broadcast).
+
+MIB fields (TS 36.331, 24 bits MSB first): dl-Bandwidth 3 (n6, n15, n25, n50, n75, n100), phich-Duration 1, phich-
+Resource 2 (1/6, 1/2, 1, 2), systemFrameNumber 8 (the 8 MSBs; the 2 LSBs are the frame's place in the 40 ms period),
+schedulingInfoSIB1-BR-r13 5, systemInfoUnchanged-BR-r15 1, partEARFCN-r17 3 (choice + 2 bits), spare 1.
+Sources: TS 36.211 V19.3.0 6.6, 6.3.3.3, 6.3.4.3, 6.10.1, 7.1.2, 7.2; TS 36.212 V19.3.0 5.1.1, 5.1.3.1, 5.1.4.2,
+5.3.1; TS 36.331 V19.4.0 MasterInformationBlock; srsRAN_4G pbch.c / precoding.c / refsignal_dl.c (second source).
 """
 from __future__ import annotations
 
 import math
 import time
+from functools import lru_cache
 
 import numpy as np
-from scipy import signal as sps
 
-from ...core.channels import centres_for
-from ...core.dsp.basic import resample
-from ...core.types import DemodResult
-from ..base import Demodulator
+from ...core.backend import to_host
+from ...core.fec.lte_bch import BCH_A, BCH_E_NORMAL_CP, BCH_SEGMENT_BITS, bch_crc_ports, bch_decode, bch_derate, gold_sequence
+from ...core.types import DemodResult, OutOfSpan, Payload
+from ...stage2_verify.waveforms import lte_downlink as s2
+from ..base import Demodulator, integrity_bits, usable_handoff
 
-WAVEFORM_ID = "lte_downlink"
+WAVEFORM_ID = s2.WAVEFORM_ID
 
+# the sync constants live in the verifier; re-exported here (nacw/synth/scenes.py and the tests import them from here)
+LTE_FS = s2.LTE_FS
+LTE_N = s2.LTE_N
+LTE_CP = s2.LTE_CP
+LTE_SYM = s2.LTE_SYM
+LTE_HALF_FRAME = s2.LTE_HALF_FRAME
+LTE_FRAME = s2.LTE_FRAME
+LTE_M_TO_NID1 = s2.LTE_M_TO_NID1
+CENTRE_RULE = s2.CENTRE_RULE
+lte_pss_freq = s2.lte_pss_freq
+lte_place_center = s2.lte_place_center
+lte_pss_time = s2.lte_pss_time
+lte_sss_m0m1 = s2.lte_sss_m0m1
+lte_sss_freq = s2.lte_sss_freq
+lte_candidates = s2.lte_candidates
+_mseq, _S, _C, _Z = s2._mseq, s2._S, s2._C, s2._Z
 
-LTE_FS = 1.92e6
-LTE_N = 128
-LTE_CP = 9                     # normal CP at 1.92 MSps (symbols 1-6 of a slot); symbol 0 has 10
-LTE_SYM = LTE_N + LTE_CP
-LTE_HALF_FRAME = 9600          # 5 ms
-
-
-def lte_pss_freq(nid2: int) -> np.ndarray:
-    u = (25, 29, 34)[nid2]
-    n = np.arange(62)
-    d = np.where(n <= 30, np.exp(-1j * np.pi * u * n * (n + 1) / 63), np.exp(-1j * np.pi * u * (n + 1) * (n + 2) / 63))
-    return d.astype(np.complex128)
-
-
-def lte_place_center(seq62: np.ndarray, N: int) -> np.ndarray:
-    """Place 62 values on subcarriers -31..-1, 1..31 of an N-point grid (bin 0 = DC)."""
-    X = np.zeros(N, dtype=np.complex128)
-    k = np.concatenate([np.arange(-31, 0), np.arange(1, 32)])
-    X[k % N] = seq62
-    return X
-
-
-def lte_pss_time(nid2: int) -> np.ndarray:
-    return np.fft.ifft(lte_place_center(lte_pss_freq(nid2), LTE_N)) * math.sqrt(LTE_N)
-
-
-def _mseq(taps_fn) -> np.ndarray:
-    x = [0, 0, 0, 0, 1]
-    for i in range(26):
-        x.append(taps_fn(x, i))
-    return 1 - 2 * np.array(x, dtype=np.float64)
+N_RB_MAX = 110
+MIB_BANDWIDTHS = (6, 15, 25, 50, 75, 100)
+PHICH_RESOURCES = ("1/6", "1/2", "1", "2")
+SC72_BINS = np.concatenate([np.arange(-36, 0), np.arange(1, 37)])          # FFT bins of the central 72 subcarriers
+PBCH_SLOT = 1                                                               # slot 1 of subframe 0
+GLOBAL_HYPOTHESES = 12                                                      # 3 port masks x 4 positions in 40 ms
+MIN_FRAMES_OK = 2
 
 
-_S = _mseq(lambda x, i: (x[i + 2] + x[i]) % 2)
-_C = _mseq(lambda x, i: (x[i + 3] + x[i]) % 2)
-_Z = _mseq(lambda x, i: (x[i + 4] + x[i + 2] + x[i + 1] + x[i]) % 2)
+def symbol_start(ns: int, l: int) -> int:
+    """Useful-part start (1.92 MSps samples from the frame start) of symbol l of slot ns, normal CP."""
+    return s2.LTE_SLOT * ns + s2.LTE_CP0 + s2.LTE_SYM * l
 
 
-def lte_sss_m0m1(nid1: int) -> tuple[int, int]:
-    qp = nid1 // 30
-    q = (nid1 + qp * (qp + 1) // 2) // 30
-    mp = nid1 + q * (q + 1) // 2
-    m0 = mp % 31
-    m1 = (m0 + mp // 31 + 1) % 31
-    return m0, m1
+# ------------------------------------------------------------------------------------------ reference signals
+@lru_cache(maxsize=8192)
+def lte_crs_centre(pci: int, ns: int, l: int, n_cp: int = 1) -> np.ndarray:
+    """CRS values r_{l,ns}(m') of the central 6 RB (m' = 104..115), TS 36.211 6.10.1.1."""
+    c_init = 1024 * (7 * (ns + 1) + l + 1) * (2 * pci + 1) + 2 * pci + n_cp
+    c = gold_sequence(c_init, 4 * N_RB_MAX)
+    m = np.arange(104, 116)
+    r = ((1.0 - 2.0 * c[2 * m]) + 1j * (1.0 - 2.0 * c[2 * m + 1])) / math.sqrt(2.0)
+    r.setflags(write=False)
+    return r
 
 
-LTE_M_TO_NID1 = {lte_sss_m0m1(n): n for n in range(168)}
+def crs_v(port: int, ns: int, l: int) -> int:
+    if port == 0:
+        return 0 if l == 0 else 3
+    if port == 1:
+        return 3 if l == 0 else 0
+    if port == 2:
+        return 3 * (ns % 2)
+    return 3 + 3 * (ns % 2)
 
 
-def lte_sss_freq(nid1: int, nid2: int, subframe: int) -> np.ndarray:
-    m0, m1 = lte_sss_m0m1(nid1)
-    n = np.arange(31)
-    s0 = _S[(n + m0) % 31]
-    s1 = _S[(n + m1) % 31]
-    c0 = _C[(n + nid2) % 31]
-    c1 = _C[(n + nid2 + 3) % 31]
-    z0 = _Z[(n + (m0 % 8)) % 31]
-    z1 = _Z[(n + (m1 % 8)) % 31]
-    d = np.zeros(62, dtype=np.complex128)
-    if subframe == 0:
-        d[0::2] = s0 * c0
-        d[1::2] = s1 * c1 * z0
-    else:
-        d[0::2] = s1 * c0
-        d[1::2] = s0 * c1 * z1
-    return d
+def crs_subcarriers(pci: int, port: int, ns: int, l: int) -> np.ndarray:
+    """Indices 0..71 of the central-72 subcarriers that carry the CRS of `port` in symbol l of slot ns."""
+    return 6 * np.arange(12) + (crs_v(port, ns, l) + pci % 6) % 6
 
 
-def decode_lte(y: np.ndarray, fs: float, min_peaks: int = 2) -> DemodResult:
-    """PSS correlation at 1.92 MSps (3 roots), 5 ms repetition check, SSS decode (FDD: symbol before PSS; TDD: three
-    symbols before) with the PSS channel estimate -> NID1 / NID2 / PCI."""
+CRS_SYMBOLS = {0: ((0, 4), (1, 0), (1, 4)), 1: ((0, 4), (1, 0), (1, 4)), 2: ((0, 1), (1, 1)), 3: ((0, 1), (1, 1))}
+
+
+@lru_cache(maxsize=1024)
+def pbch_re(pci: int) -> tuple[np.ndarray, np.ndarray]:
+    """(symbol l of slot 1, subcarrier 0..71) of the 240 PBCH REs in mapping order (k first, then l)."""
+    ls, ks = [], []
+    for l in range(4):
+        for k in range(72):
+            if l < 2 and k % 3 == pci % 3:
+                continue
+            ls.append(l)
+            ks.append(k)
+    out = (np.array(ls), np.array(ks))
+    for a in out:
+        a.setflags(write=False)
+    return out
+
+
+@lru_cache(maxsize=1024)
+def pbch_scrambling(pci: int) -> np.ndarray:
+    """1 - 2 c(i), i = 0..1919 (TS 36.211 6.6.1, c_init = PCI, reset when SFN mod 4 = 0)."""
+    c = 1.0 - 2.0 * gold_sequence(pci, BCH_E_NORMAL_CP)
+    c.setflags(write=False)
+    return c
+
+
+# ------------------------------------------------------------------------------------------ PBCH detection
+def _grid(x: np.ndarray, f0: int, cfo: float, fs: float) -> dict:
+    """{(ns, l): (72,) received values} of the symbols needed for one frame starting at sample f0."""
+    keys = [(0, 1), (0, 4), (1, 0), (1, 1), (1, 2), (1, 3), (1, 4)]
+    st = np.array([f0 + symbol_start(ns, l) - s2.FFT_BACKOFF for ns, l in keys])
+    Y = s2._windows(x, st, cfo, fs)[:, SC72_BINS % LTE_N]
+    return {k: Y[i] for i, k in enumerate(keys)}
+
+
+def channel_estimate(Y: dict, pci: int, port: int) -> np.ndarray:
+    """(72,) channel of `port` on the central subcarriers from its CRS around the PBCH (static over the subframe)."""
+    acc = np.zeros(72, dtype=np.complex128)
+    cnt = np.zeros(72)
+    for ns, l in CRS_SYMBOLS[port]:
+        k = crs_subcarriers(pci, port, ns, l)
+        acc[k] += Y[(ns, l)][k] * np.conj(lte_crs_centre(pci, ns, l))
+        cnt[k] += 1
+    kk = np.flatnonzero(cnt)
+    h = acc[kk] / cnt[kk]
+    w = np.convolve(np.ones(len(h)), [1, 2, 1], mode="same")
+    h = np.convolve(h, [1, 2, 1], mode="same") / w                      # [1 2 1] / 4 over the pilot grid
+    f = SC72_BINS.astype(float)                                          # physical bins (DC skipped)
+    return np.interp(f, f[kk], h.real) + 1j * np.interp(f, f[kk], h.imag)
+
+
+def pbch_detect(Y: dict, pci: int) -> dict[int, np.ndarray]:
+    """QPSK soft bits (480,) of the frame's PBCH (positive = 1) under the 1-, 2- and 4-port hypotheses."""
+    ls, ks = pbch_re(pci)
+    r = np.array([Y[(1, l)][k] for l, k in zip(ls, ks)])
+    H = {p: channel_estimate(Y, pci, p)[ks] for p in range(4)}
+    out = {}
+    d1 = np.conj(H[0]) * r
+    # 2 ports, SFBC on RE pairs (2i, 2i+1): x0 = h00* r0 + h11 r1*, x1 = -h10 r0* + h01* r1 (srsRAN precoding.c)
+    r0, r1 = r[0::2], r[1::2]
+    h00, h01, h10, h11 = H[0][0::2], H[0][1::2], H[1][0::2], H[1][1::2]
+    d2 = np.empty(240, dtype=np.complex128)
+    d2[0::2] = np.conj(h00) * r0 + h11 * np.conj(r1)
+    d2[1::2] = -h10 * np.conj(r0) + np.conj(h01) * r1
+    # 4 ports: ports 0 / 2 on REs (4i, 4i+1), ports 1 / 3 on (4i+2, 4i+3)
+    q = [r[j::4] for j in range(4)]
+    g0, g2, g1, g3 = H[0][0::4], H[2][0::4], H[1][2::4], H[3][2::4]
+    d4 = np.empty(240, dtype=np.complex128)
+    d4[0::4] = np.conj(g0) * q[0] + g2 * np.conj(q[1])
+    d4[1::4] = -g2 * np.conj(q[0]) + np.conj(g0) * q[1]
+    d4[2::4] = np.conj(g1) * q[2] + g3 * np.conj(q[3])
+    d4[3::4] = -g3 * np.conj(q[2]) + np.conj(g1) * q[3]
+    for ports, d in ((1, d1), (2, d2), (4, d4)):
+        soft = np.empty(480)
+        soft[0::2] = -d.real                                              # QPSK: bit 0 -> +1 / sqrt 2
+        soft[1::2] = -d.imag
+        out[ports] = soft
+    return out
+
+
+PORT_MODES = (1, 2, 4)
+
+
+def pbch_soft120(soft: dict[int, np.ndarray], pci: int) -> np.ndarray:
+    """De-rate-matched soft values (3 port modes, 4 positions in 40 ms, 120) of one frame: descrambled with the
+    segment of each SFN mod 4, the 4 repetitions of the circular buffer combined."""
+    scr = pbch_scrambling(pci).reshape(4, BCH_SEGMENT_BITS)
+    return np.stack([bch_derate(soft[p][None, :] * scr) for p in PORT_MODES])
+
+
+def _crc_pass(soft120: np.ndarray, ports: int):
+    bits, _ = bch_decode(soft120)
+    return bits[:BCH_A].copy() if bch_crc_ports(bits, ports=(ports,)) else None
+
+
+def pbch_decode_frame(soft: dict[int, np.ndarray], pci: int) -> list[tuple[int, int, np.ndarray]]:
+    """Every (ports, SFN mod 4, 24 MIB bits) hypothesis of one frame whose CRC-16 passes (12 decodes)."""
+    S = pbch_soft120(soft, pci)
+    out = []
+    for i, ports in enumerate(PORT_MODES):
+        for s in range(4):
+            a = _crc_pass(S[i, s], ports)
+            if a is not None:
+                out.append((ports, s, a))
+    return out
+
+
+def mib_fields(a: np.ndarray, sfn_lsb: int) -> dict:
+    """The MIB (TS 36.331) of 24 bits, MSB first; SFN completed with its 2 LSBs."""
+    v = lambda i, n: int("".join(str(int(b)) for b in a[i: i + n]), 2)   # noqa: E731
+    bw = v(0, 3)
+    part = v(20, 3)
+    return {"dl_bandwidth_rb": MIB_BANDWIDTHS[bw] if bw < 6 else None, "phich_duration": ("normal", "extended")[v(3, 1)],
+            "phich_resource": PHICH_RESOURCES[v(4, 2)], "sfn": (v(6, 8) << 2) | int(sfn_lsb),
+            "sib1_br_scheduling": v(14, 5), "system_info_unchanged_br": bool(v(19, 1)),
+            "part_earfcn": {"choice": ("spare", "earfcn-LSB")[part >> 2], "bits": part & 3}, "spare": v(23, 1),
+            "mib_hex": f"{v(0, 24):06X}"}
+
+
+# ------------------------------------------------------------------------------------------ decode
+def _content_key(mf: dict) -> tuple:
+    return (mf["dl_bandwidth_rb"], mf["phich_duration"], mf["phich_resource"], mf["sib1_br_scheduling"])
+
+
+def pbch_mib(x: np.ndarray, fs: float, cell: dict) -> dict:
+    """The PBCH of every complete frame of one cell (x host at 1.92 MSps).
+
+    Single frames first: 12 hypotheses per frame; the claim is the largest set of frames passing under one global
+    hypothesis (ports, SFN of the first frame) with the same MIB content; P <= 12 C(F, n) 2^-16n. When fewer than 2
+    frames pass, the frames of each 40 ms period are soft-combined under each global hypothesis (one CRC check per
+    period and hypothesis; ~3 dB per doubling) and the claim is the number of periods passing; the union bound of
+    both procedures sets the hypothesis count. Returns the counts, `check_bits`, `ways` (2^check_bits x the bound) and
+    the MIB of the first passing frame."""
+    need_lo, need_hi = symbol_start(0, 1) - s2.FFT_BACKOFF, symbol_start(1, 4) + LTE_N
+    starts = [f for f in s2.frame_starts(cell) if f + need_lo >= 0 and f + need_hi <= len(x)]
+    pci, F = cell["pci"], len(starts)
+    out = {"frames": F, "crc_pass": 0, "n_ok": 0, "combined": False, "check_bits": 0, "ways": 1}
+    if not F:
+        return out
+    js = [(f0 - starts[0]) // LTE_FRAME for f0 in starts]
+    S = np.stack([pbch_soft120(pbch_detect(_grid(x, f0, cell["cfo_hz"], fs), pci), pci) for f0 in starts])   # (F, 3, 4, 120)
+    groups: dict = {}
+    for jf, j in enumerate(js):
+        for i, ports in enumerate(PORT_MODES):
+            for s in range(4):
+                a = _crc_pass(S[jf, i, s], ports)
+                if a is None:
+                    continue
+                out["crc_pass"] += 1
+                mf = mib_fields(a, s)
+                groups.setdefault((ports, (mf["sfn"] - j) % 1024) + _content_key(mf), {})[j] = mf
+    best = max(groups.items(), key=lambda kv: len(kv[1]), default=None)
+    n_single = len(best[1]) if best else 0
+    if n_single < MIN_FRAMES_OK and F >= 2:
+        # soft combining inside each 40 ms period, under each of the 12 global hypotheses (SFN mod 4 of frame 0)
+        cgroups: dict = {}
+        n_periods = 0
+        for i, ports in enumerate(PORT_MODES):
+            for s0 in range(4):
+                per: dict = {}
+                for jf, j in enumerate(js):
+                    per.setdefault((s0 + j) // 4, []).append(jf)
+                n_periods = max(n_periods, len(per))
+                for c, members in per.items():
+                    a = _crc_pass(S[members, i, [(s0 + js[m]) % 4 for m in members]].sum(axis=0), ports)
+                    if a is None:
+                        continue
+                    j0 = js[members[0]]
+                    mf = mib_fields(a, (s0 + j0) % 4)
+                    if (mf["sfn"] - j0) % 4 != s0 % 4:
+                        continue
+                    cgroups.setdefault((ports, (mf["sfn"] - j0) % 1024) + _content_key(mf), {})[j0] = (mf, [js[m] for m in members])
+        cbest = max(cgroups.items(), key=lambda kv: len(kv[1]), default=None)
+        n_comb = len(cbest[1]) if cbest else 0
+        if n_comb > n_single:
+            (ports, sfn0, *_), periods = cbest
+            j_first = min(periods)
+            out.update({"n_ok": n_comb, "combined": True, "check_bits": 16 * n_comb, "mib": periods[j_first][0],
+                        "tx_ports": ports, "sfn_frame0": sfn0, "frame_start_s": round((starts[0] + LTE_FRAME * j_first) / fs, 6),
+                        "mib_frames": sorted(j for p in periods.values() for j in p[1]),
+                        # P <= 12 C(periods, n) 2^-16n (combined) + 12 C(F, 2) 2^-32 (the single-frame claim it replaces)
+                        "ways": GLOBAL_HYPOTHESES * math.comb(n_periods, n_comb)
+                        + GLOBAL_HYPOTHESES * math.comb(F, MIN_FRAMES_OK) * 2 ** (16 * n_comb - 16 * MIN_FRAMES_OK)})
+            return out
+    if best:
+        (ports, sfn0, *_), frames = best
+        j_first = min(frames)
+        out.update({"n_ok": n_single, "check_bits": 16 * n_single, "ways": GLOBAL_HYPOTHESES * math.comb(F, n_single),
+                    "mib": frames[j_first], "tx_ports": ports, "sfn_frame0": sfn0, "mib_frames": sorted(frames),
+                    "frame_start_s": round((starts[0] + LTE_FRAME * j_first) / fs, 6)})
+    return out
+
+
+def decode_lte(y, fs: float, min_peaks: int = 2, handoff: dict | None = None, carriers_tried: int = 1) -> DemodResult:
+    """PSS / SSS identity (from the verifier's handoff or a fresh stage-2 search) and the MIB of every frame of each
+    verified cell, strongest PSS first, until one cell's MIB passes in >= 2 frames. `carriers_tried`: carriers whose
+    PBCH was decoded in this search so far; with the cells tried here they multiply the hypotheses netted from the
+    integrity bits."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
-    x, fsl = resample(y, fs, LTE_FS)
-    n = len(x)
-    if n < 3 * LTE_HALF_FRAME:
+    if handoff is not None and "_search" in handoff and "_front_end" in handoff:
+        fe, res = handoff["_front_end"], handoff["_search"]
+    else:
+        fe = s2.front_end(y, fs)
+        res = s2.search(fe)
+    if res is None:
+        d.evidence = "record shorter than 2 half-frames"
         d.seconds = time.time() - t0
         return d
-    x = x / (np.sqrt(np.mean(np.abs(x) ** 2)) + 1e-12)
-    pss_t = [lte_pss_time(k) for k in range(3)]
-    # normalised correlation via FFT
-    nfft = 1 << int(math.ceil(math.log2(n + LTE_N)))
-    X = np.fft.fft(x, nfft)
-    pw = np.convolve(np.abs(x) ** 2, np.ones(LTE_N), mode="full")[LTE_N - 1: LTE_N - 1 + n - LTE_N + 1]
-    best = None
-    corr = []
-    for k in range(3):
-        P = np.fft.fft(np.conj(pss_t[k][::-1]), nfft)
-        c = np.fft.ifft(X * P)[LTE_N - 1: n]                   # c[i] = sum_j x[i+j] conj(p[j])
-        c = np.abs(c[: len(pw)]) ** 2 / (pw * LTE_N + 1e-12)   # 1 for a perfect match
-        corr.append(c)
-        i = int(np.argmax(c))
-        if best is None or c[i] > best[0]:
-            best = (float(c[i]), k, i)
-    peak, nid2, i0 = best
-    d.fields = {"pss_peak": round(peak, 3), "nid2": nid2}
-    if peak < 0.08:
+    d.fields = {"nid2": res["nid2"], "pss_stat": round(res["stat"], 1), "pss_repeats": len(res["pss_pos"]),
+                "half_frame_samples": float(LTE_HALF_FRAME), "carrier_offset_hz": round(res["cfo_hz"])}
+    cells = [c for c in res.get("cells", []) if len(c["pss_pos"]) >= min_peaks]
+    if not cells:
+        d.evidence = f"no LTE cell: PSS fold log10 Pfa {res['log10_pfa']:.1f}, SSS z {res['sss_z']:.1f}"
         d.seconds = time.time() - t0
         return d
-    c = corr[nid2]
-    # all occurrences of this PSS: local maxima above half the best peak
-    cand = np.flatnonzero(c > 0.5 * peak)
-    peaks = []
-    for i in cand:
-        lo, hi = max(0, i - 20), min(len(c), i + 21)
-        if c[i] >= c[lo:hi].max():
-            peaks.append(int(i))
-    # 5 ms repetition: positions congruent to i0 modulo the half-frame. The period is measured from the peak spacings
-    # (a sample-rate error of 0.5 % moves it by 48 samples) and must lie within 1 % of 9600 samples.
-    period = float(LTE_HALF_FRAME)
-    if len(peaks) >= 3:
-        dd = np.diff(np.sort(peaks)).astype(float)
-        near = dd[(dd > 0.99 * LTE_HALF_FRAME) & (dd < 1.01 * LTE_HALF_FRAME)]
-        if len(near) >= 2:
-            period = float(np.median(near))
-    rep = [p for p in peaks if abs(((p - i0 + period / 2) % period) - period / 2) <= 6]
-    d.fields["half_frame_samples"] = round(period, 1)
-    d.n_tried = len(peaks)
-    d.fields["pss_repeats"] = len(rep)
-    if len(rep) < min_peaks:
-        d.seconds = time.time() - t0
-        return d
-    # SSS: coherent with the PSS channel estimate, two duplex hypotheses
-    kbins = np.concatenate([np.arange(-31, 0), np.arange(1, 32)]) % LTE_N
-    pss_f = lte_pss_freq(nid2)
-    votes = {}
-    for p in rep[:12]:
-        if p < 3 * LTE_SYM + 2 or p + LTE_N > n:
-            continue
-        H = np.fft.fft(x[p: p + LTE_N])[kbins] / pss_f
-        for duplex, off in (("FDD", LTE_SYM), ("TDD", 3 * LTE_SYM + 1)):
-            q = p - off
-            if q < 0:
-                continue
-            S = np.fft.fft(x[q: q + LTE_N])[kbins] / (H + 1e-9)
-            even, odd = S[0::2], S[1::2]
-            nn = np.arange(31)
-            c0 = _C[(nn + nid2) % 31]
-            c1 = _C[(nn + nid2 + 3) % 31]
-            # a residual carrier offset rotates the whole SSS symbol against the PSS channel estimate by one common
-            # phase: correlate the even half complex, take its phase as the reference for the odd half
-            sc = np.array([np.sum(even * c0 * _S[(nn + m) % 31]) for m in range(31)])
-            m_e = int(np.argmax(np.abs(sc)))
-            ref = np.exp(-1j * np.angle(sc[m_e]))
-            o = np.real(odd * c1 * _Z[(nn + (m_e % 8)) % 31] * ref)
-            so = np.array([np.sum(o * _S[(nn + m) % 31]) for m in range(31)])
-            m_o = int(np.argmax(so))
-            sca = np.abs(sc)
-            margin = min(sca[m_e] / (np.sort(sca)[-2] + 1e-9), so[m_o] / (max(np.sort(so)[-2], 1e-9)))
-            for sf, (m0, m1) in ((0, (m_e, m_o)), (5, (m_o, m_e))):
-                nid1 = LTE_M_TO_NID1.get((m0, m1))
-                if nid1 is None:
-                    continue
-                key = (nid1, duplex)
-                votes.setdefault(key, []).append(float(margin))
-    if not votes:
-        d.seconds = time.time() - t0
-        return d
-    (nid1, duplex), margins = max(votes.items(), key=lambda kv: (len(kv[1]), np.mean(kv[1])))
-    n_votes = len(margins)
-    pci = 3 * nid1 + nid2
-    d.n_ok = n_votes
-    d.fields.update({"nid1": nid1, "pci": pci, "duplex": duplex, "sss_margin": round(float(np.median(margins)), 2),
-                     "votes": {f"{k[0]}/{k[1]}": len(v) for k, v in votes.items()}})
-    total = sum(len(v) for v in votes.values())
-    d.ok = n_votes >= 2 and n_votes >= 0.6 * total and float(np.median(margins)) >= 1.6
+    d.depth = "D1"
+    d.variant = "LTE"
+    d.encryption = "not read (MIB not decoded)"
+    d.fields["cells"] = [c["pci"] for c in cells]
+    # ---- PBCH of every frame inside the record, cell after cell
+    x = to_host(fe.x)
+    chosen, mib, n_frames = cells[0], None, 0
+    for i, cell in enumerate(cells):
+        r = pbch_mib(x, fe.fs, cell)
+        n_frames += r["frames"]
+        d.n_tried += GLOBAL_HYPOTHESES * r["frames"]
+        if mib is None or r["n_ok"] > mib["n_ok"]:
+            chosen, mib = cell, r
+        if r["n_ok"] >= MIN_FRAMES_OK:
+            break
+    tried_cells = i + 1                                                  # every cell decoded counts, the one kept included
+    pci, F, n_ok = chosen["pci"], mib["frames"], mib["n_ok"]
+    d.fields.update({"nid1": chosen["nid1"], "nid2": chosen["nid2"], "pci": pci, "duplex": chosen["duplex"],
+                     "pss_stat": round(chosen["stat"], 1), "pss_repeats": len(chosen["pss_pos"]),
+                     "sss_z": round(chosen["sss_z"], 1), "carrier_offset_hz": round(chosen["cfo_hz"]),
+                     "pbch_frames": F, "pbch_crc_pass": mib["crc_pass"], "cells_tried": tried_cells})
+    d.n_ok = n_ok
+    if n_ok:
+        d.integrity_bits = integrity_bits(mib["check_bits"], mib["ways"] * tried_cells * max(int(carriers_tried), 1), 1)
+        d.fields.update(mib["mib"])
+        d.fields.update({k: mib[k] for k in ("tx_ports", "frame_start_s", "mib_frames", "sfn_frame0")})
+        d.fields["pbch_combined"] = mib["combined"]
+    d.ok = n_ok >= MIN_FRAMES_OK
     if d.ok:
-        d.evidence = f"LTE PCI {pci} (NID1 {nid1}, NID2 {nid2}, {duplex}), PSS peak {peak:.2f} repeating every 5 ms x{len(rep)}, SSS agreed {n_votes}/{total}"
-        d.variant = "LTE"
+        mf = d.fields
+        d.depth = "D4"
+        d.payload = Payload.CLEAR
+        d.encryption = "none at PHY: MIB is broadcast"
+        what = f"{n_ok} soft-combined 40 ms periods ({len(mf['mib_frames'])} frames of {F})" if mib["combined"] else f"{n_ok}/{F} frames"
+        d.evidence = (f"LTE PCI {pci} ({chosen['duplex']}), MIB CRC-16 passes in {what} under one hypothesis "
+                      f"({mf['tx_ports']} port{'s' if mf['tx_ports'] > 1 else ''}, consecutive SFN from {mf['sfn']}): "
+                      f"{mf['dl_bandwidth_rb']} RB, PHICH {mf['phich_duration']} {mf['phich_resource']}, "
+                      f"{d.integrity_bits:.1f} integrity bits" + (f" (cell {tried_cells} of {[c['pci'] for c in cells]})" if len(cells) > 1 else ""))
+    else:
+        d.evidence = (f"LTE PCI {pci} (NID1 {chosen['nid1']}, NID2 {chosen['nid2']}, {chosen['duplex']}) from PSS / SSS; "
+                      + (f"best MIB {n_ok} CRC pass(es) in {F} frames (needs {MIN_FRAMES_OK} under one hypothesis), "
+                         f"{len(cells)} cell(s) tried" if n_frames else "no complete PBCH in the record"))
     d.seconds = time.time() - t0
     return d
 
 
-CENTRE_RULE = "grid:100e3"         # the 100 kHz raster around the box centre, widened by the detector resolution (the old "lte" rule)
-
-
-def lte_candidates(cap, fc_box: float, bw_box: float, max_cands: int = 15) -> list[float]:
-    """Carrier centres inside a (possibly merged or cut) box: occupied blocks >= 1 MHz in the box's PSD, each
-    snapped to the 100 kHz raster with its neighbours; falls back to the raster around the box centre."""
-    bw = max(bw_box, 1.4e6)
-    y, fs, _ = cap.extract(fc_box, bw, oversample=1.3)
-    if len(y) < 4096:
-        return centres_for(CENTRE_RULE, fc_box, bw_box, cap.rate)
-    nseg = 1 << int(round(math.log2(max(fs / 15e3, 64))))
-    f, P = sps.welch(y[: min(len(y), 1 << 21)], fs=fs, nperseg=nseg, return_onesided=False)
-    f, P = np.fft.fftshift(f), 10 * np.log10(np.fft.fftshift(P) + 1e-30)
-    keep = np.abs(f) <= 0.5 * bw * 1.1
-    f, P = f[keep], P[keep]
-    floor = float(np.percentile(P, 10))
-    occ = P > floor + 6.0
-    bin_hz = fs / nseg
-    cands: list[float] = []
-    i, n = 0, len(occ)
-    while i < n:
-        if occ[i]:
-            j = i
-            gap = 0
-            while j < n and (occ[j] or gap < 10):
-                gap = 0 if occ[j] else gap + 1
-                j += 1
-            j -= gap
-            width = (j - i) * bin_hz
-            if width >= 1.0e6:
-                lo_edge, hi_edge = fc_box + f[i], fc_box + f[j - 1]
-                centres = [0.5 * (lo_edge + hi_edge)]
-                # a block wider than one carrier may be several merged carriers: standard widths from either edge
-                for occ_w in (4.5e6, 9.0e6, 13.5e6, 18.0e6):
-                    if width >= occ_w + 2.0e6:
-                        centres += [lo_edge + occ_w / 2, hi_edge - occ_w / 2]
-                for centre in centres:
-                    base = round(centre / 100e3) * 100e3
-                    cands += [base - 100e3, base, base + 100e3]
-            i = j
-        else:
-            i += 1
-    if not cands:
-        return centres_for(CENTRE_RULE, fc_box, bw_box, cap.rate)
-    out = []
-    for c in cands:
-        if all(abs(c - o) > 1.0 for o in out):
-            out.append(c)
-    return out[:max(max_cands, 30)]
-
-
 class LteDownlink(Demodulator):
-    """PSS / SSS cell identity of an LTE downlink carrier."""
+    """PBCH / MIB of an LTE downlink carrier (identity from the PSS / SSS verifier)."""
 
     waveform_id = WAVEFORM_ID
-    name = "LTE downlink (PSS / SSS cell identity)"
-    bandwidth_hz = 1.08e6
-    oversample = 1.8
+    name = "LTE downlink (PSS / SSS cell identity, PBCH MIB)"
+    bandwidth_hz = s2.VERIFIER.bandwidth_hz
+    oversample = s2.VERIFIER.oversample
     centre_rule = CENTRE_RULE
-    min_snr_db = 0.0
-    integrity = "none: a PSS/SSS identity repeated every 5 ms with agreeing SSS votes (no CRC until the MIB is decoded)"
-    open_fields = ("pss_peak", "nid2", "half_frame_samples", "pss_repeats", "nid1", "pci", "duplex", "sss_margin", "votes")
-    encryption = "not read yet (PSS/SSS carry no payload)"
-    sources = ("3GPP TS 36.211 sections 6.11.1-6.11.2",)
+    min_snr_db = s2.VERIFIER.min_snr_db
+    cost = 2.0
+    integrity = ("MIB CRC-16 (0x1021, port mask 0x0000 / 0xFFFF / 0x5555) in >= 2 frames (or soft-combined 40 ms periods) "
+                 "under one hypothesis (ports, SFN mod 4) with consecutive SFNs and the same MIB: 16 n_ok - log2(12 C(F, n_ok) "
+                 "x cells x carriers) bits")
+    open_fields = ("pci", "nid1", "nid2", "duplex", "carrier_offset_hz", "dl_bandwidth_rb", "phich_duration", "phich_resource",
+                   "sfn", "tx_ports", "sib1_br_scheduling", "system_info_unchanged_br", "part_earfcn", "frame_start_s")
+    encryption = "none at PHY: the MIB is broadcast in the clear (user data is ciphered at PDCP, not reached; no PHY indicator)"
+    sources = ("3GPP TS 36.211 V19.3.0 sections 6.6, 6.3.3.3, 6.3.4.3, 6.10.1, 7.2", "3GPP TS 36.212 V19.3.0 5.1.1, 5.1.3.1, 5.1.4.2, 5.3.1",
+               "3GPP TS 36.331 V19.4.0 MasterInformationBlock", "srsRAN_4G lib/src/phy/phch/pbch.c (second source)")
 
     def centres(self, em, ver=None):
-        """Carrier centres from the box's PSD (merged or cut boxes hold several carriers), not the box centre."""
-        if ver is not None and "fc_hz" in ver.handoff:
+        """The verifier's carrier when it verified one, else the carriers of the box's PSD (merged or cut boxes)."""
+        if ver is not None and ver.verified and "fc_hz" in ver.handoff:
             return [float(ver.handoff["fc_hz"])]
         return lte_candidates(em.source, em.fc, em.bw)
 
-    def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_lte(iq, fs)
+    def demod_iq(self, iq, fs, fc, ver=None, carriers_tried: int = 1):
+        return decode_lte(iq, fs, handoff=usable_handoff(ver, fc, fs), carriers_tried=carriers_tried)
+
+    def demod(self, em, ver=None):
+        """The base loop over carrier candidates, counting the carriers whose PBCH was decoded (each is another set of
+        CRC hypotheses, netted from the integrity bits of the result)."""
+        t_start = time.time()
+        if em.snr_db is not None and em.snr_db < self.min_snr_db:
+            return DemodResult(self.waveform_id, attempted=False, evidence=f"skipped (SNR {em.snr_db:.0f} dB)",
+                               seconds=time.time() - t_start)
+        best, n_pbch = None, 0
+        for fc in self.centres(em, ver):
+            try:
+                iq, fs, _ = em.extract_cached(fc, self.bandwidth_hz, self.oversample)
+            except OutOfSpan:
+                continue
+            if len(iq) < 256:
+                continue
+            try:
+                r = self.demod_iq(iq, fs, fc, ver, carriers_tried=n_pbch + 1)
+            except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture
+                r = DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
+            r.attempted = True
+            r.fields.setdefault("fc_hz", fc)
+            n_pbch += int(r.fields.get("pbch_frames", 0) > 0)
+            if best is None or (r.ok and not best.ok) or (r.ok == best.ok and (r.n_ok, r.depth) > (best.n_ok, best.depth)):
+                best = r
+            if r.ok and not r.weak:
+                break
+        if best is None:
+            return DemodResult(self.waveform_id, attempted=False, evidence="box centre not on a decodable channel")
+        best.seconds = time.time() - t_start
+        return best
 
 
 DEMODULATOR = LteDownlink()
