@@ -7,8 +7,11 @@ label (recall). It then draws negatives from the same entry with ONE property vi
 grid, 2.5x bandwidth as when two carriers merge, wrong temporal class) plus "unusual" emitters (random
 off-grid OFDM bursts, hoppers in quiet bands) and checks that NO label (or at least not that label) is
 produced (false-label rate). It runs on the band-plan view of the library (core.library.load_manifest), as the
-original script ran on the manifest. Expected (f60ea81, tests/data/lookup_f60ea81.json): recall 0.716, mislabel
-0.004, negatives labelled as the entry 0.147 at n 150, seed 1, with every per-entry count identical.
+original script ran on the manifest. Expected (corrected library, tests/data/lookup_corrected.json): recall 0.698,
+mislabel 0.003, negatives labelled as the entry 0.139 at n 150, seed 1, with every per-entry count identical. (The
+uncorrected library of f60ea81 gave 0.716 / 0.004 / 0.147, tests/data/lookup_f60ea81.json; one random stream runs
+through all entries, so a corrected range changes the draws of every later entry too: docs/catalog/CORRECTIONS_APPLIED.md
+section 4.5 has the breakdown.)
 
   python -m pytest tests/test_look_up_synthetic.py
   python -m tests.test_look_up_synthetic [--n 150] [--seed 1]        # writes tests/results/synthetic_lookup_eval.md
@@ -245,12 +248,17 @@ def summary(ev: dict) -> str:
             f"unusual labelled: {ev['unusual']}")
 
 
-def test_look_up_matches_f60ea81():
-    want = json.loads((DATA / "lookup_f60ea81.json").read_text())
+def test_look_up_matches_corrected():
+    want = json.loads((DATA / "lookup_corrected.json").read_text())
     ev = evaluate(150, 1)
-    assert summary(ev).startswith("recall 0.716, mislabel 0.004, negatives labelled-as-entry 0.147")
+    assert summary(ev).startswith("recall 0.698, mislabel 0.003, negatives labelled-as-entry 0.139")
     assert ev["tot"] == want["tot"]
-    assert ev["unusual"] == want["unusual"] and all(v == 0 for v in ev["unusual"].values())
+    assert ev["unusual"] == want["unusual"]
+    # every unusual emitter stays unlabelled except one narrow 1.3 GHz hopper of 150, whose 0.2-0.5 ms bursts the band-only
+    # look-up cannot tell from an L-band radar's 409.6 us chirped pulse since correction C038 (the classifier needs a
+    # verified pulse / PRI / period field for that non-exclusive entry)
+    assert {k: v for k, v in ev["unusual"].items() if v} == {"narrow hopper in the 1.3 GHz quiet band": 1}
+    assert dict(ev["u_lab"]) == {("narrow hopper in the 1.3 GHz quiet band", "L-band_radar_ATC"): 1}
     rows = [{**r, "neg": {k: list(v) for k, v in r["neg"].items()}} for r in ev["rows"]]
     assert rows == want["rows"]
     assert {f"{k[0]}|{k[1]}": v for k, v in ev["conf_matrix"].items()} == want["conf_matrix"]

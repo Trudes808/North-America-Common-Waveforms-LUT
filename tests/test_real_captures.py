@@ -1,9 +1,11 @@
-"""The classifier on nine N320 OTA stress captures (M12-S detector masks, decoders on) reproduces f60ea81 row for row.
+"""The classifier on nine N320 OTA stress captures (M12-S detector masks, decoders on) reproduces the pinned run row for row.
 
-Expected: tests/data/real_regions_f60ea81.csv, written by `lut_classify.py <OTA>/<capture> --masks M12S --no-write
---attempt-decode --quiet` at f60ea81: per track the same estimate, entry, variant, confidence, verified and
-contradicting fields, SDW summary and decoded waveform (old protocol names mapped). `data` + `slow` (0.5 to 4 minutes
-a capture on one core); the 100 MSps capture (5 minutes or more) also needs NACW_SLOW_REAL=1. A preprocessed sweep
+Expected: tests/data/real_regions_corrected.csv, written by `nacw classify <OTA>/<capture> --masks M12S --no-write
+--attempt-decode --quiet` with the corrected library (docs/catalog/CORRECTIONS_APPLIED.md): per track the same
+estimate, entry, variant, confidence, verified and contradicting fields, SDW summary and decoded waveform. The run of the
+uncorrected library at f60ea81 is kept as tests/data/real_regions_f60ea81.csv (old protocol names; every row that
+differs is explained in CORRECTIONS_APPLIED.md). `data` + `slow` (0.5 to 4 minutes a capture on one core); the 100 MSps
+capture (5 minutes or more) also needs NACW_SLOW_REAL=1. A preprocessed sweep
 folder whose summary points to another machine is read with --data-root (test_data_root_finds_the_recordings).
 
     python -m pytest -m data tests/test_real_captures.py [NACW_SLOW_REAL=1]
@@ -30,7 +32,7 @@ PARAMS = [pytest.param(c, id=c.split("_")[1] + "_" + c.split("_")[2]) for c in C
 
 @pytest.fixture(scope="module")
 def baseline():
-    rows = read_rows(DATA / "real_regions_f60ea81.csv")
+    rows = read_rows(DATA / "real_regions_corrected.csv")
     by = {}
     for r in rows:
         by.setdefault(r["capture"], []).append(r)
@@ -40,14 +42,14 @@ def baseline():
 @pytest.mark.data
 @pytest.mark.slow
 @pytest.mark.parametrize("capture", PARAMS)
-def test_real_capture_matches_f60ea81(capture, ota, baseline, tmp_path):
+def test_real_capture_matches_corrected(capture, ota, baseline, tmp_path):
     by, sdw_cols = baseline
     if not (ota / capture).is_dir():
         pytest.skip(f"{capture} not in {ota}")
     assert cli.main(["classify", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet", "--report-dir", str(tmp_path)]) == 0
     new = read_rows(tmp_path / "lut_regions.csv")
     old = by[capture]
-    assert compare_regions(old, new, REGION_COLUMNS + sdw_cols) == []
+    assert compare_regions(old, new, REGION_COLUMNS + sdw_cols, map_old=False) == []
 
 
 @pytest.mark.data
