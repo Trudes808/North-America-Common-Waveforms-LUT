@@ -66,3 +66,50 @@ def compare_regions(old: list[dict], new: list[dict], columns: list[str], map_ol
             if va != vb:
                 diffs.append(f"{a['capture']} track {a['track']} {c}: {va!r} -> {vb!r}")
     return diffs
+
+
+# ------------------------------------------------------------------------------------------------ batch measurement
+# Decisions of the batched measurement (stage1_lut.measure_batch) against the f60ea81 baselines: these columns must
+# be identical (confidence within CONF_TOL); the SDW summary columns may move by measurement rounding (SDW_TOL).
+DECISION_COLUMNS = ["estimate", "entry", "variant", "verified", "contradictions", "decoded"]
+CONF_TOL = 0.005
+# per summary column: (relative, absolute) tolerance; columns not listed must be identical
+SDW_TOL = {"sdw_obw99_hz": (2e-2, 0.0), "sdw_dev_hz": (1e-4, 1.0), "sdw_chirp_hz_s": (1e-3, 0.0), "sdw_snr_db": (0.0, 0.11),
+           "sdw_carrier_db": (0.0, 0.11), "sdw_edge_db": (0.0, 0.11), "sdw_hd_db": (0.0, 0.11), "sdw_env_cv": (0.0, 1.1e-3),
+           "sdw_sq_spacing": (1e-3, 0.0), "sdw_abs2_line": (1e-3, 0.0), "sdw_finst_line": (1e-3, 0.0)}
+
+
+def _num(v: str):
+    try:
+        return float(v)
+    except ValueError:
+        return None
+
+
+def compare_decisions(old: list[dict], new: list[dict], sdw_cols: list[str], map_old: bool = True) -> tuple[list[str], list[str]]:
+    """(decision differences, SDW-summary differences beyond SDW_TOL) of two lut_regions.csv tables."""
+    ko = [(r["capture"], r["track"]) for r in old]
+    kn = [(r["capture"], r["track"]) for r in new]
+    if ko != kn:
+        return [f"tracks differ: {len(ko)} old vs {len(kn)} new rows"], []
+    dec, sdw = [], []
+    for a, b in zip(old, new):
+        for c in DECISION_COLUMNS:
+            va, vb = a.get(c, ""), b.get(c, "")
+            if map_old and c == "decoded":
+                va = map_protocols(va)
+            if va != vb:
+                dec.append(f"{a['capture']} track {a['track']} {c}: {va!r} -> {vb!r}")
+        ca, cb = a.get("confidence", ""), b.get("confidence", "")
+        if (ca == "") != (cb == "") or (ca and abs(float(ca) - float(cb)) > CONF_TOL):
+            dec.append(f"{a['capture']} track {a['track']} confidence: {ca!r} -> {cb!r}")
+        for c in sdw_cols:
+            va, vb = a.get(c, ""), b.get(c, "")
+            if va == vb:
+                continue
+            fa, fb = _num(va), _num(vb)
+            rel, ab = SDW_TOL.get(c, (None, None))
+            if rel is not None and fa is not None and fb is not None and abs(fa - fb) <= ab + rel * max(abs(fa), abs(fb)):
+                continue
+            sdw.append(f"{a['capture']} track {a['track']} {c}: {va!r} -> {vb!r}")
+    return dec, sdw
