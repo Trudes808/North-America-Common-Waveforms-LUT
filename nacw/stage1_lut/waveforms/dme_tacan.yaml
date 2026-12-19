@@ -4,11 +4,13 @@ name: Distance measuring equipment / TACAN pulse pairs, 962-1213 MHz (1 MHz chan
 service: aviation
 tier: B
 
-# corrected 2026-12-19 (C046): one range; 1030 / 1090 are left to the SSR entries by modulation (the pulse_pair requirement),
-# not by a frequency gap: 47 CFR 87.475(b)(6) pairs DME replies on 1031-1035 MHz (70Y-74Y) and 1085-1087 MHz (124Y-126Y) and
-# airborne interrogations on 1094-1096 MHz (70X-72X), all in the old gaps; https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=87
+# corrected 2026-12-19 (C046, in part): 47 CFR 87.475(b)(6) pairs DME replies on 1031-1035 MHz (70Y-74Y) and 1085-1087 MHz
+# (124Y-126Y) and airborne interrogations on 1094-1096 MHz (70X-72X), all in the old gaps (https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=87): those channels are added.
+# The gaps stay closed within +-0.5 MHz of 1030 and from 1087.5 to 1093.5 MHz: the correction asked for one range 962-1213 MHz
+# and SSR told apart by modulation, but synthetic Mode A/C/S interrogation sequences at 1030 MHz verify this entry's pulse_pair
+# and pri fields (interval harmonics) and became ambiguous with it (CORRECTIONS_APPLIED.md, C046).
 # was [[962.0e6, 1024.0e6], [1036.0e6, 1084.0e6], [1096.0e6, 1213.0e6]]
-freq_ranges_hz: [[962.0e6, 1213.0e6]]
+freq_ranges_hz: [[962.0e6, 1024.0e6], [1030.5e6, 1087.5e6], [1093.5e6, 1213.0e6]]
 band_exclusive: false
 raster: {spacing_hz: 1.0e6, offset_hz: 962.0e6}
 bandwidth_hz: {min: 0.3e6, nominal: 1.0e6, max: 3.0e6}

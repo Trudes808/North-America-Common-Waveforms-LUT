@@ -117,6 +117,9 @@
 #                     DSSS vs OFDM Wi-Fi). When exactly one variant is verified the label becomes ~<label>/<suffix>.
 # synth               generator recipe for synth_lut_scenes.py (kind + parameters not implied by the descriptor).
 # source              the standard(s) the numbers come from.
+# status              off_air (with off_air_since: <date>) on an entry or a variant: a decommissioned transmitter, kept as the
+#                     record but never matched (nacw.core.library.skip_off_air; added 2026-12-19). Corrected values carry a
+#                     comment naming the correction (docs/catalog/CORRECTIONS_APPLIED.md, C001-C107), its source and the old value.
 
 
 schema_version: 1
