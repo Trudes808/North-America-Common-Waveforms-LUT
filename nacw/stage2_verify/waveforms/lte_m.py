@@ -12,9 +12,11 @@ and its MIB decode instead of duplicating them:
   VERIFIER            LteMVerifier: verified when the LTE cell verifies AND (its MIB passes with
                       schedulingInfoSIB1-BR != 0, OR the PBCH repetition test gives log10 p <= -4)
 
-False alarm: the LTE cell's own bound (lte_downlink: the PSS 5 ms fold, Erlang tail over every carrier, template and
-offset, the SSS as a condition) is the reported log10 Pfa: what this verifier adds is a property of that cell, read from
-a CRC-protected MIB (>= 24 integrity bits net, or the repetition test's exact Beta(M, 47 M) tail, when that decides).
+False alarm: the larger of the LTE cell's own bound (lte_downlink: the PSS 5 ms fold, Erlang tail over every carrier,
+template and offset, the SSS as a condition) and the bound of the LTE-M property: 2^-(net integrity bits of the
+lte_downlink MIB claim) when the MIB decided, the repetition test's exact Beta(M, 47 M) tail when that decided (the
+smaller of the two when both did). On air a 5 MHz cell (PCI 95) whose MIB passes in 2 frames with 21.7 net bits is
+verified as LTE-M (log10 Pfa -6.5), not confirmed (needs 24).
 An LTE cell whose MIB says schedulingInfoSIB1-BR = 0 and that shows no PBCH repetition is not LTE-M: not verified
 (tests/test_wf_lte_m.py). Uplink LTE-M (6-RB narrowband PUSCH with repetition and narrowband hopping) is not verified
 here: on its own it is an LTE uplink (lte_ul), see the W2-B report.
@@ -30,7 +32,7 @@ from ...core import registry
 from ...core.backend import to_host
 from ...core.lte import lte_m as LM
 from ...core.types import VerifyResult
-from ..base import Verifier
+from ..base import LOG10_2, Verifier
 
 WAVEFORM_ID = "lte_m"
 REPETITION_MAX_LOG10 = -4.0
@@ -97,8 +99,8 @@ class LteMVerifier(Verifier):
     cost = 3.0
     signature = ("the LTE cell of lte_downlink (PSS / SSS) with its MIB (CRC-16, >= 2 frames) saying schedulingInfoSIB1-BR "
                  "!= 0, or its PBCH repeated per TS 36.211 6.6.4 (coherent correlation of each PBCH symbol with its copies)")
-    false_alarm = ("the LTE cell's bound (lte_downlink PSS fold, Erlang tail) is reported; the LTE-M property is read from the "
-                   "CRC-protected MIB (>= 24 integrity bits net) or from the repetition test, log10 P(Beta(M, 47 M) > F) <= -4 "
+    false_alarm = ("max(LTE cell bound (lte_downlink PSS fold, Erlang tail), LTE-M property bound): the MIB claim's 2^-net "
+                   "integrity bits, or the repetition test log10 P(Beta(M, 47 M) > F) <= -4 "
                    "(M original / copy symbol pairs, 48 CRS-free central subcarriers each). Measured: lte_downlink cells with "
                    "schedulingInfoSIB1-BR = 0 and no repetition never verify (tests/test_wf_lte_m.py)")
     sources = ("3GPP TS 36.211 V19.3.0 6.6.4, 6.2.7", "3GPP TS 36.331 V19.4.0 MasterInformationBlock",
@@ -149,7 +151,13 @@ class LteMVerifier(Verifier):
         ev = (f"LTE-M on LTE PCI {pci}: " + (f"MIB schedulingInfoSIB1-BR {sib}" if by_mib else "")
               + ("; " if by_mib and by_rep else "") + (f"PBCH repeated ({rep['pairs']} symbol pairs, log10 p {rep['log10_p']:.1f})"
                                                        if by_rep else "") + f"; LTE cell log10 Pfa {v.log10_pfa:.1f}")
-        return self.result(v.log10_pfa, score=v.score, evidence=ev, measurements=meas, handoff=handoff)
+        # the claim is the weaker of "an LTE cell is there" and "it is LTE-M": the MIB claim's net integrity bits, or the
+        # repetition test's tail, whichever decided (the better of the two when both did)
+        lte_m_log10 = min(-d.integrity_bits * LOG10_2 if by_mib else 0.0, rep["log10_p"] if by_rep else 0.0)
+        bound = max(v.log10_pfa, lte_m_log10)
+        meas["lte_m_log10_p"] = round(lte_m_log10, 1)
+        return self.result(bound, score=v.score, evidence=ev + f"; LTE-M claim log10 p {lte_m_log10:.1f}", measurements=meas,
+                           handoff=handoff)
 
 
 VERIFIER = LteMVerifier()
