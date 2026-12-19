@@ -171,8 +171,9 @@ the three class-1 items, because no matched value needed to change, or could not
 
 ## 4. Before and after
 
-All runs on the CPU, decoders on (`--attempt-decode`), with the final library (commit of the corrected waveform files)
-against the library of f60ea81 (the parent of this work, whose outputs the `*_f60ea81` baselines hold).
+All runs on the CPU, decoders on (`--attempt-decode`): the final corrected library (waveform files as of commit
+`770b4b2`) against the library of f60ea81 (the parent of this work, `ebd0f8a`; its outputs are the `*_f60ea81`
+baselines, and its sweep run was made fresh from `ebd0f8a`).
 
 ### 4.1 Synthetic captures
 
@@ -235,7 +236,6 @@ measured).
 | `n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1` | 84 | 70 -> 70 | 4 -> 4 | 0 -> 0 |  |
 | `n320_wifi5g_5170-5190MHz_ch36_c5180M_r20M_g60_ch0` | 228 | 1 -> 1 | 1 -> 1 | 0 -> 0 |  |
 | **all** | 1932 | 284 -> 285 | 193 -> 194 | 11 -> 11 | 1 |
-
 
 ### 4.3 Real captures: the November sweep
 
