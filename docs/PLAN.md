@@ -37,12 +37,21 @@ fingerprinting (already means identifying one specific transmitter), deep look (
 |---|---|---|---|
 | detected | the detector | `signal` | - |
 | candidate | stage 1 | `~FM_broadcast` | the matcher's score, capped below the verified range |
+| candidate, tied | stage 1 | `~Bluetooth_BR_EDR\|Bluetooth_LE` | the best alternative's score, same cap; each alternative keeps its own |
 | verified | stage 2 | `~FM_broadcast` | from the false-alarm bound of the signature test, at most 0.99 |
 | **confirmed** | stage 3, integrity check passed | `FM_broadcast` (no tilde) | **1.0** |
 
+**Ties are named, not dropped.** When stage 1 cannot separate two or three records (same band, same
+measured descriptor, no verified field that favours one), the emission is labelled with all of them,
+`~A|B`, instead of falling back to `signal`. Stage 2 then runs the verifiers of every alternative and
+stage 3 the demodulator of whichever verifies: the first alternative to be verified or confirmed takes
+the label alone. A tie nobody can break stays `~A|B`, which is still more than `signal` says. A tie
+among more than three records stays `signal`.
+
 Two rules keep "confirmed" honest. A decode confirms only when the checks that passed are strong enough
 net of the search that found them: every demodulator reports `integrity_bits` (a CRC-24 is 24; two frames
-with a CRC-16 are 32; minus log2 of the alignments tried), and confirmation needs at least 24. A result
+with a CRC-16 are 32; minus log2 of the number of ways that many passes could fall among the candidates
+tried, so two CRC-16 passes among 1000 alignments count 13, not 32), and confirmation needs at least 24. A result
 that rests on a sync word alone, or on a repeated identity without a check (today's LTE cell identity,
 DMR and UAT), is verified, not confirmed, until its check is implemented.
 
@@ -415,6 +424,9 @@ Confirmed by Sage (2026-12-19):
 - The repository lives at `github.com/Trudes808/North-America-Common-Waveforms-LUT`.
 - Bulk work (implementation, research, generated documents) goes to Opus or smaller models; Fable is kept
   for the reviews that matter.
+- Build order: the 18 everyday waveforms (wave 2) first, later waves as time allows.
+- An ambiguous look-up is labelled with its alternatives (`A or B`), and the later stages break the tie
+  when one of them verifies or demodulates (section 0, evidence levels).
 
 Taken (say so if you want them otherwise):
 

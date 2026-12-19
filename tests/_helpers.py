@@ -2,7 +2,9 @@
 
 The baselines are outputs of the unmodified code of commit f60ea81 (*_f60ea81.*: the uncorrected library) or of the
 corrected library (*_corrected.*). The decode_waveforms.py protocol names in the f60ea81 files ("rds", "adsb", ...)
-are mapped to the stage-3 waveform ids before comparing; the corrected files already hold the stage-3 ids.
+are mapped to the stage-3 waveform ids before comparing; the corrected files already hold the stage-3 ids. Since
+phase 2A (the evidence ladder) the stage-1 columns of the classifier runs are compared with the *_corrected files
+(tools/evaluate_ladder_changes.py) and the *_ladder files pin the full rows.
 """
 from __future__ import annotations
 
@@ -17,6 +19,8 @@ SHARED_OOD = Path("/srv/shared/Datasets/ARGUS/OOD_captures")
 
 # lut_regions.csv columns the restructure must leave identical (sdw_seconds is a run time)
 REGION_COLUMNS = ["estimate", "entry", "variant", "confidence", "verified", "contradictions", "decoded"]
+# ... and the evidence-ladder columns pinned by the *_ladder baselines (phase 2A)
+LADDER_COLUMNS = REGION_COLUMNS + ["level", "integrity_bits", "payload", "encryption", "verified_by", "decode_attempts"]
 
 
 def ood_roots() -> list[Path]:

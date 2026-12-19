@@ -1,9 +1,47 @@
-"""ETSI DMR 4FSK: 48-bit sync patterns (BS / MS / direct mode), burst spacing.
+"""ETSI DMR bursts: slot type Golay(20,8), CACH TACT Hamming(7,4), BPTC(196,96) blocks with their CRC-CCITT / RS(12,9)
+checks -> colour code, data types, timeslot, CSBK / voice LC / PI header / data header fields, privacy state.
 
-Stage-3 demodulator of DMR bursts: 4-level discrimination at 4800 sym/s and the nine sync patterns correlated at
-every symbol phase, one sync per 27.5 ms burst; two or more syncs (three, or a 30 / 60 ms spacing, for a strong
-result) are evidence but no integrity check: the result is weak (sync-only). Moved from decode_waveforms.py
-(decode_dmr).
+Stage-3 demodulator (conventions in nacw/stage3_demod/base.py). It takes the bursts the verifier found
+(stage2_verify/waveforms/dmr.py: front end, sync hits with phase and symbol index) and, without searching again,
+slices every burst at its hit's phase with the level and DC measured on its own 24 sync symbols:
+
+  CACH (BS outbound, the 12 symbols before the burst): TACT = AT, TC, LCSS(1:0) + 3 Hamming(7,4) parity bits at CACH
+      bit positions 0, 4, 8, 12, 14, 18, 22; h0 = AT ^ TC ^ LS1, h1 = TC ^ LS1 ^ LS0, h2 = AT ^ TC ^ LS0 (MMDVM
+      firmware DMRTX.cpp createCACH; the same positions and equations in sdrtrunk CACH.java; ok-dmrlib
+      Hamming743 valid words in tests/test_wf_dmr.py). TC = timeslot of the following burst (0 = TS1).
+  slot type (data / control bursts): burst bits 98-107 and 156-165, Golay(20,8) of colour code (4) | data type (4)
+      (MMDVMHost DMRSlotType.cpp; nacw.core.fec.golay.decode2087).
+  BPTC(196,96): burst bits 0-97 and 166-263 (MMDVMHost BPTC19696.cpp; nacw.core.fec.bptc) -> 12 octets:
+      CSBK (data type 3), MBC header (4), data header (6), PI header (0), USBD (11): octets 0-9 + CRC-CCITT
+          (x^16 + x^12 + x^5 + 1, register 0, MSB first, result inverted, high octet first: MMDVMHost CRC.cpp
+          addCCITT162 / checkCCITT162, the catalogue CRC-16/GSM) XOR the data-type mask A5A5 / AAAA / CCCC / 6969 /
+          3333 (MMDVMHost DMRDefines.h, the catalog record for 3333);
+      voice LC header (1), terminator with LC (2): octets 0-8 full LC + RS(12,9) over GF(256) (0x11D, roots
+          alpha^1..3, nacw.core.fec.rs) XOR 969696 / 999999 (MMDVMHost DMRFullLC.cpp, RS129.cpp).
+  Full LC (MMDVMHost DMRLC.cpp): PF | R | FLCO(6), FID, service options (0x40 privacy: ETSI TS 102 361-2 table 7.11,
+      the catalog record; the octet is also reported raw), destination (24), source (24).
+  CSBK (MMDVMHost DMRCSBK.cpp, FID 0): LB | PF | CSBKO(6), FID; destination octets 4-6 and source 7-9 for
+      UU_V_Req, UU_Ans_Rsp, preamble, call alert (+ack), emergency, ACKU, maintenance, radio check request (reversed
+      for NACK and the radio-check answer); BS_Dwn_Act carries the BS id then the source.
+  data header (MMDVMHost DMRDataHeader.cpp): G/I 0x80, A 0x40, DPF low nibble of octet 0, destination 2-4, source 5-7.
+  PI header (dsd-fme dmr_pi.c; ok-dmrlib test vector 211002177afc730000090dda): ALGID, FID, key id, 32-bit MI,
+      destination 7-9. ALGID named per the catalog: low 3 bits 1 ARC4, 2 DES, 4 AES-128, 5 AES-256; 0x20 set = the
+      DMRA values 0x21 / 0x22 / 0x24 / 0x25 (Motorola).
+
+Integrity (`integrity_bits`): every check attempted is counted in n_tried (one Golay per data burst, one TACT per
+BS burst, one CRC / RS per BPTC block of a checked data type); a pass adds golay.decode_bits(20, 8, e) (12 bits
+clean), 3 for a clean TACT (a corrected one adds nothing and does not count as passed), 16 for a CRC-CCITT,
+rs.decode_bits(12, 9, 8, e) (24 clean) for an RS(12,9); integrity_bits = sum - log2 C(n_tried, n_ok).
+`ok` needs at least OK_MIN_BITS = 16 net of that; CONFIRMED (>= 24) needs e.g. two clean slot types, or one slot type
+with a CRC. A sync alone is never `ok` (the legacy defect: 3+ syncs came back `ok`, not weak, with no check). On air
+(2026-11 sweep, 463.9125 MHz) a Motorola base gave six CSBKs (FID 0x10, CSBKO 0x3E) with valid slot types, TACT and
+CRCs: 186 bits.
+
+Payload / encryption, only from the clear-text indicators: a PI header with a valid CRC -> encrypted (ALGID, key id);
+else a voice LC (header or terminator) with a valid RS -> its privacy bit (encrypted / clear voice); else "not read"
+(payload unknown). Depth: D2 slot types / CRCs pass, D3 ids decoded (LC, CSBK, data header, PI), D4 payload state
+read (PI header or voice LC). Not decoded: EMB / embedded LC of voice bursts B-F, the short LC of the CACH, MBC
+continuation, data blocks after a data header, vendor CSBKs (FID != 0: opcode and FID only).
 """
 from __future__ import annotations
 
@@ -11,88 +49,339 @@ import time
 
 import numpy as np
 
-from ...core.bits import int_to_bits
-from ...core.dsp.basic import center, find_bursts, inst_freq, lowpass, resample
-from ...core.dsp.fsk4 import LMR_FS, _lmr_symbols_all_phases, _sync_corr, dibits_to_symbols
-from ...core.types import DemodResult
-from ..base import Demodulator
+from ...core.backend import to_host
+from ...core.fec import bptc, golay, rs
+from ...core.fec.crc import crc16_poly
+from ...core.fec.hamming import HammingCode
+from ...core.types import DemodResult, Payload
+from ...stage2_verify.waveforms import dmr as s2
+from ..base import Demodulator, integrity_bits, usable_handoff
 
-WAVEFORM_ID = "dmr"
+WAVEFORM_ID = s2.WAVEFORM_ID
+DMR_SYNCS = s2.DMR_SYNCS                        # re-exported: nacw/synth/waveforms/dmr.py and the scenes import it here
+
+# ------------------------------------------------------------------------------------------ layouts and codes
+TACT_CODE = HammingCode(7, 4, [[0, 1, 2], [1, 2, 3], [0, 1, 3]], "Hamming(7,4) TACT")   # data AT, TC, LS1, LS0
+TACT_POS = np.array([0, 4, 8, 12, 14, 18, 22])                                         # AT TC LS1 LS0 H0 H1 H2
+CACH_PAYLOAD_POS = np.array([1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 15, 16, 17, 19, 20, 21, 23])
+LCSS_NAMES = {0: "single", 1: "first", 2: "last", 3: "continuation"}
+SLOT_TYPE_POS = np.r_[98:108, 156:166]                                                  # burst bits of the slot type
+INFO_POS = np.r_[0:98, 166:264]                                                         # the 196 BPTC bits
+DATA_TYPES = {0: "PI header", 1: "voice LC header", 2: "terminator with LC", 3: "CSBK", 4: "MBC header",
+              5: "MBC continuation", 6: "data header", 7: "rate 1/2 data", 8: "rate 3/4 data", 9: "idle",
+              10: "rate 1 data", 11: "USBD"}
+CRC_MASKS = {0: 0x6969, 3: 0xA5A5, 4: 0xAAAA, 6: 0xCCCC, 11: 0x3333}
+RS_MASKS = {1: 0x969696, 2: 0x999999}
+RS129 = rs.ReedSolomon(8, 0x11D, 1, 1, 3)
+CSBKO_NAMES = {0x04: "UU_V_Req", 0x05: "UU_Ans_Rsp", 0x07: "CT_CSBK", 0x1C: "AHOY", 0x1F: "call alert",
+               0x20: "call alert ack", 0x21: "ACKU", 0x24: "radio check", 0x26: "NACK_Rsp", 0x27: "call emergency",
+               0x28: "C_BCAST", 0x2A: "MAINT", 0x2E: "P_CLEAR", 0x30: "PV_GRANT", 0x31: "TV_GRANT",
+               0x38: "BS_Dwn_Act", 0x3D: "preamble"}
+CSBK_DST_SRC = {0x04, 0x05, 0x1F, 0x20, 0x21, 0x27, 0x2A, 0x3D}
+FLCO_NAMES = {0: "group voice", 3: "unit-to-unit voice", 4: "talker alias header", 5: "talker alias 1", 6: "talker alias 2",
+              7: "talker alias 3", 8: "GPS"}
+DPF_NAMES = {0: "UDT", 1: "response", 2: "unconfirmed", 3: "confirmed", 13: "defined short", 14: "raw short", 15: "proprietary"}
+ALG_NAMES = {1: "ARC4", 2: "DES", 4: "AES-128", 5: "AES-256"}
+OK_MIN_BITS = 16.0                     # an `ok` decode: at least this many check bits net of everything tried
+TACT_BITS = 3.0
 
 
-DMR_SYNCS = {"BS_voice": 0x755FD7DF75F7, "BS_data": 0xDFF57D75DF5D, "MS_voice": 0x7F7D5DD57DFD, "MS_data": 0xD5D7F77FD757, "MS_RC": 0x77D55F7DFD77,
-             "DM_TS1_voice": 0x5D577F7757FF, "DM_TS1_data": 0xF7FDD5DDFD55, "DM_TS2_voice": 0x7DFFD5F55D5F, "DM_TS2_data": 0xD7557F5FF7F5}
+def crc_ccitt(data: bytes) -> int:
+    """DMR CRC-CCITT: x^16 + x^12 + x^5 + 1, register 0, MSB first, inverted (CRC-16/GSM; MMDVMHost addCCITT162)."""
+    return crc16_poly(bytes(data), 0x1021, 0) ^ 0xFFFF
 
 
-def decode_dmr(y: np.ndarray, fs: float) -> DemodResult:
+def crc_block(octets10: bytes, data_type: int) -> bytes:
+    """The 12 octets of a CRC-protected block: 10 octets + (CRC XOR the data-type mask), high octet first."""
+    c = crc_ccitt(octets10[:10]) ^ CRC_MASKS[data_type]
+    return bytes(octets10[:10]) + bytes([c >> 8, c & 0xFF])
+
+
+def crc_block_ok(block12: bytes, data_type: int) -> bool:
+    return (crc_ccitt(block12[:10]) ^ CRC_MASKS[data_type]) == (block12[10] << 8 | block12[11])
+
+
+def rs_block(lc9: bytes, data_type: int) -> bytes:
+    """Full LC + RS(12,9) parity XOR the voice LC header / terminator mask."""
+    par = RS129.parity(list(lc9[:9]))
+    m = RS_MASKS[data_type]
+    return bytes(lc9[:9]) + bytes([par[0] ^ (m >> 16), par[1] ^ ((m >> 8) & 0xFF), par[2] ^ (m & 0xFF)])
+
+
+def rs_block_decode(block12: bytes, data_type: int) -> tuple[bytes | None, int]:
+    m = RS_MASKS[data_type]
+    w = list(block12[:9]) + [block12[9] ^ (m >> 16), block12[10] ^ ((m >> 8) & 0xFF), block12[11] ^ (m & 0xFF)]
+    fixed, e = RS129.decode(w)
+    return (None, -1) if fixed is None else (bytes(fixed[:9]), e)
+
+
+def tact_encode(at: int, tc: int, lcss: int) -> np.ndarray:
+    return TACT_CODE.encode([at & 1, tc & 1, (lcss >> 1) & 1, lcss & 1])
+
+
+def cach_bits(at: int, tc: int, lcss: int, payload17) -> np.ndarray:
+    """24 CACH bits: TACT at TACT_POS, the 17 short-LC payload bits at the other positions (MMDVM DMRTX.cpp)."""
+    out = np.zeros(24, dtype=np.uint8)
+    out[TACT_POS] = tact_encode(at, tc, lcss)
+    out[CACH_PAYLOAD_POS] = np.asarray(payload17, dtype=np.uint8)[:17]
+    return out
+
+
+def tact_decode(cach24) -> tuple[dict | None, int]:
+    w, e = TACT_CODE.decode(np.asarray(cach24, dtype=np.uint8)[TACT_POS])
+    if w is None:
+        return None, -1
+    return {"at": int(w[0]), "tc": int(w[1]), "lcss": int(w[2]) << 1 | int(w[3])}, e
+
+
+def bits_to_bytes(bits) -> bytes:
+    return np.packbits(np.asarray(bits, dtype=np.uint8)).tobytes()
+
+
+def bytes_to_bits(data: bytes) -> np.ndarray:
+    return np.unpackbits(np.frombuffer(bytes(data), dtype=np.uint8))
+
+
+def _id(b: bytes, i: int) -> int:
+    return b[i] << 16 | b[i + 1] << 8 | b[i + 2]
+
+
+def parse_lc(lc: bytes) -> dict:
+    flco, fid, opt = lc[0] & 0x3F, lc[1], lc[2]
+    out = {"flco": flco, "flco_name": FLCO_NAMES.get(flco, f"FLCO {flco}"), "fid": fid, "options": opt,
+           "privacy": bool(opt & 0x40), "pf": bool(lc[0] & 0x80)}
+    if flco in (0, 3):
+        out.update(dst=_id(lc, 3), src=_id(lc, 6), group=flco == 0)
+    return out
+
+
+def parse_csbk(b: bytes) -> dict:
+    op, fid = b[0] & 0x3F, b[1]
+    out = {"csbko": op, "name": CSBKO_NAMES.get(op, f"CSBKO 0x{op:02X}") if fid == 0 else f"FID 0x{fid:02X} CSBKO 0x{op:02X}",
+           "fid": fid, "lb": bool(b[0] & 0x80)}
+    if fid == 0:
+        if op in CSBK_DST_SRC or (op == 0x24 and b[3] == 0x80):
+            out.update(dst=_id(b, 4), src=_id(b, 7))
+        elif op == 0x26 or op == 0x24:
+            out.update(src=_id(b, 4), dst=_id(b, 7))
+        elif op == 0x38:
+            out.update(bs_id=_id(b, 4), src=_id(b, 7))
+        if op == 0x3D:
+            out.update(group=bool(b[2] & 0x40), data=bool(b[2] & 0x80), blocks_to_follow=b[3])
+    return out
+
+
+def parse_data_header(b: bytes) -> dict:
+    dpf = b[0] & 0x0F
+    out = {"dpf": dpf, "dpf_name": DPF_NAMES.get(dpf, f"DPF {dpf}"), "group": bool(b[0] & 0x80), "ack": bool(b[0] & 0x40)}
+    if dpf != 15:
+        out.update(dst=_id(b, 2), src=_id(b, 5))
+    return out
+
+
+def algorithm_name(algid: int) -> str:
+    base = ALG_NAMES.get(algid & 0x07, f"ALGID 0x{algid:02X}")
+    return f"{base} (DMRA 0x{algid:02X})" if algid & 0x20 else base
+
+
+def parse_pi(b: bytes) -> dict:
+    return {"algid": b[0], "algorithm": algorithm_name(b[0]), "fid": b[1], "key_id": b[2],
+            "mi": f"{b[3]:02X}{b[4]:02X}{b[5]:02X}{b[6]:02X}", "dst": _id(b, 7)}
+
+
+# ------------------------------------------------------------------------------------------ symbols -> bits
+_LV = {(0, 1): 3, (0, 0): 1, (1, 0): -1, (1, 1): -3}
+
+
+def decide(sym, level: float, dc: float) -> np.ndarray:
+    """Soft symbols -> dibit bits (2 per symbol): +3 01, +1 00, -1 10, -3 11 with thresholds 0, +-2/3 level."""
+    x = np.asarray(sym, dtype=np.float64) - dc
+    out = np.empty(2 * len(x), dtype=np.uint8)
+    out[0::2] = x < 0
+    out[1::2] = np.abs(x) > (2.0 / 3.0) * level
+    return out
+
+
+def _burst_bits(row: np.ndarray, hit: dict, n_sym: int) -> tuple[np.ndarray, np.ndarray, int]:
+    """(264 burst bits, 24 CACH bits, number of valid symbols): the hit's phase row sliced with the level and DC of
+    its own sync symbols. Symbols outside the record are marked 2."""
+    k0 = hit["sym"] - s2.SYNC_START_SYM
+    pat = s2.SYNC_SYMS[s2.SYNC_NAMES.index(hit["sync"])].astype(np.float64)
+    sy = row[hit["sym"]: hit["sym"] + s2.SYNC_SYMBOLS].astype(np.float64)
+    level = float(np.mean(sy * np.sign(pat)))
+    dc = float(np.mean(sy - level * pat / 3.0))
+    lo, hi = k0 - s2.CACH_SYMBOLS, k0 + s2.BURST_SYMBOLS
+    seg = np.zeros(hi - lo)
+    a, b = max(lo, 0), min(hi, n_sym)
+    seg[a - lo: b - lo] = row[a:b]
+    bits = decide(seg, max(level, 1e-9), dc)
+    valid = np.zeros(hi - lo, dtype=bool)
+    valid[a - lo: b - lo] = True
+    bits[np.repeat(~valid, 2)] = 2
+    return bits[2 * s2.CACH_SYMBOLS:], bits[: 2 * s2.CACH_SYMBOLS], int(valid.sum())
+
+
+# ------------------------------------------------------------------------------------------ the decoder
+def decode_dmr(y, fs: float, handoff: dict | None = None) -> DemodResult:
+    """DMR bursts of one band: from the verifier's hits (handoff) or a fresh stage-2 search."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
-    yr, fsr = resample(y, fs, LMR_FS)
-    yr = lowpass(yr, fsr, 20e3)
-    segs = find_bursts(yr, fsr, 0.5e-3, 0.02, gap_s=1e-3)
-    yr, f_off = center(yr, fsr, segs)
-    f = inst_freq(lowpass(yr, fsr, 7.5e3), fsr)
-    d.fields["carrier_offset_hz"] = round(f_off)
-    sps_ = 10
-    pats = {k: dibits_to_symbols(int_to_bits(v, 48)) for k, v in DMR_SYNCS.items()}
-    hits, times = {}, []
-    for a, b in segs[:200]:
-        fseg = f[a:b] - float(np.mean(f[a:b]))
-        d.n_tried += 1
-        found = []                                  # (time, score, name) over all phases and patterns
-        for ph, s in _lmr_symbols_all_phases(fseg, sps_):
-            for name, pat in pats.items():
-                c = _sync_corr(s, pat)
-                if len(c) == 0:
-                    continue
-                for i in np.flatnonzero(c >= 0.9):
-                    if c[i] >= c[max(0, i - 3): i + 4].max():
-                        found.append(((a + i * sps_ + ph) / fsr, float(c[i]), name))
-        found.sort()
-        merged = []                                 # one sync per burst (27.5 ms): the strongest candidate wins
-        for tt, sc, name in found:
-            if merged and tt - merged[-1][0] < 0.020:
-                if sc > merged[-1][1]:
-                    merged[-1] = (tt, sc, name)
+    if handoff is not None and "_front_end" in handoff:
+        fe, hits, soft = handoff["_front_end"], handoff.get("hits", []), handoff.get("_soft")
+    else:
+        fe = s2.front_end(y, fs)
+        hits, info = s2.search(fe)
+        hits = [h for h in hits if s2.DEV_RANGE_HZ[0] <= h.get("dev_hz", 0.0) <= s2.DEV_RANGE_HZ[1]]
+        soft = info["_soft"]
+    if soft is None:
+        soft = s2.phases_soft(fe.f, s2.DMR_SPS)
+    soft_h = to_host(soft)
+    n_sym = soft_h.shape[1]
+    d.fields["carrier_offset_hz"] = round(fe.f_off)
+    bits_ok = 0.0
+    n_tried = n_ok = 0
+    ccs: dict[int, int] = {}
+    dts: dict[str, int] = {}
+    slots: dict[str, int] = {}
+    syncs: dict[str, int] = {}
+    csbks, lcs, pis, dhs, tacts = [], [], [], [], []
+    golay_e, n_golay, n_golay_ok, n_crc, n_crc_ok, n_tact_ok = [], 0, 0, 0, 0, 0
+    for h in hits:
+        syncs[h["sync"]] = syncs.get(h["sync"], 0) + 1
+        burst, cach, _ = _burst_bits(soft_h[h["phase"]], h, n_sym)
+        slot = None
+        if h["family"] == "BS" and not np.any(cach == 2):
+            n_tried += 1
+            t, e = tact_decode(cach)
+            if t is not None and e == 0:
+                n_ok += 1
+                n_tact_ok += 1
+                bits_ok += TACT_BITS
+                slot = t["tc"] + 1
+                tacts.append(t)
+        elif h["family"] == "DM":
+            slot = 1 if "TS1" in h["sync"] else 2
+        if slot is not None:
+            slots[f"TS{slot}"] = slots.get(f"TS{slot}", 0) + 1
+        if h["sync"] not in s2.DATA_SYNCS or np.any(burst[SLOT_TYPE_POS] == 2):
+            continue
+        n_tried += 1
+        n_golay += 1
+        st = int("".join(str(int(b)) for b in burst[SLOT_TYPE_POS]), 2)
+        v, e = golay.decode2087(st)
+        if v is None:
+            continue
+        n_ok += 1
+        n_golay_ok += 1
+        golay_e.append(e)
+        bits_ok += golay.decode_bits(20, 8, e)
+        cc, dt = v >> 4, v & 0xF
+        ccs[cc] = ccs.get(cc, 0) + 1
+        dname = DATA_TYPES.get(dt, f"reserved {dt}")
+        dts[dname] = dts.get(dname, 0) + 1
+        if (dt not in CRC_MASKS and dt not in RS_MASKS) or np.any(burst[INFO_POS] == 2):
+            continue
+        n_tried += 1
+        n_crc += 1
+        data96, _, _ = bptc.bptc_decode(burst[INFO_POS])
+        blk = bits_to_bytes(data96)
+        rec = {"slot": slot, "cc": cc, "t_s": round(h["sample"] / fe.fs, 4)}
+        if dt in RS_MASKS:
+            lc, e = rs_block_decode(blk, dt)
+            if lc is None:
                 continue
-            merged.append((tt, sc, name))
-        for tt, sc, name in merged:
-            hits[name] = hits.get(name, 0) + 1
-            times.append(tt)
-    n = sum(hits.values())
-    d.n_ok = n
-    spacing = ""
-    if len(times) >= 3:
-        dt = np.diff(sorted(times))
-        med = float(np.median(dt))
-        if abs(med - 0.030) < 0.002 or abs(med - 0.060) < 0.003:
-            spacing = f", bursts every {med * 1e3:.1f} ms"
-    d.fields.update({"syncs": hits, "burst_spacing_s": (round(float(np.median(np.diff(sorted(times)))), 4) if len(times) >= 3 else None)})
-    if n >= 2:                                      # one 48-bit sync alone is never enough
-        d.ok = True
-        d.weak = n < 3 and not spacing
-        d.evidence = f"DMR sync x{n} (" + ", ".join(f"{k} x{v}" for k, v in hits.items()) + ")" + spacing
-        d.variant = "DMR"
+            bits_ok += rs.decode_bits(12, 9, 8, e)
+            lcs.append(dict(rec, kind=dname, rs_corrected=e, **parse_lc(lc)))
+        else:
+            if not crc_block_ok(blk, dt):
+                continue
+            bits_ok += 16.0
+            if dt == 0:
+                pis.append(dict(rec, **parse_pi(blk)))
+            elif dt in (3, 4):
+                csbks.append(dict(rec, kind=dname, **parse_csbk(blk)))
+            elif dt == 6:
+                dhs.append(dict(rec, **parse_data_header(blk)))
+            else:
+                dhs.append(dict(rec, kind=dname, octets=blk[:10].hex()))
+        n_ok += 1
+        n_crc_ok += 1
+    d.n_tried, d.n_ok = n_tried, n_ok
+    d.integrity_bits = integrity_bits(bits_ok, n_tried, n_ok) if n_ok else 0.0
+    ids = sorted({r[k] for r in lcs + csbks + dhs + pis for k in ("src", "dst") if k in r})
+    cc_main = max(ccs, key=ccs.get) if ccs else None
+    fams = sorted({h["family"] for h in hits})
+    d.fields.update({"colour_code": cc_main, "colour_codes": ccs, "data_types": dts, "slots": slots, "syncs": syncs,
+                     "bursts": len(hits), "slot_types_ok": f"{n_golay_ok}/{n_golay}", "blocks_ok": f"{n_crc_ok}/{n_crc}",
+                     "tact_ok": n_tact_ok, "cach": {"inbound_busy": sum(t["at"] for t in tacts),
+                                                    "lcss": {LCSS_NAMES[t["lcss"]]: sum(1 for u in tacts if u["lcss"] == t["lcss"]) for t in tacts}},
+                     "csbk": csbks[:12], "lc": lcs[:12], "pi_header": pis[:6], "data_header": dhs[:12],
+                     "ids": ids[:24], "family": "/".join(fams)})
+    d.ok = n_ok >= 1 and d.integrity_bits >= OK_MIN_BITS
+    if not d.ok:
+        d.payload, d.encryption = Payload.NOT_ATTEMPTED, "not read (no check passed)"
+        depth = "D1" if hits else ""
+    elif pis:
+        p = pis[-1]
+        d.payload = Payload.ENCRYPTED
+        d.encryption = f"PI header: {p['algorithm']}, key id 0x{p['key_id']:02X}, MI {p['mi']} (FID 0x{p['fid']:02X})"
+        depth = "D4"
+    elif lcs:
+        priv = [lc for lc in lcs if lc["privacy"]]
+        if priv:
+            d.payload = Payload.ENCRYPTED
+            d.encryption = f"privacy bit (0x40) set in the voice LC service options (FID 0x{priv[-1]['fid']:02X})"
+        else:
+            d.payload = Payload.CLEAR
+            d.encryption = "none: privacy bit clear in the voice LC service options (voice AMBE+2 not decoded)"
+        depth = "D4"
+    else:
+        d.payload = Payload.UNKNOWN
+        d.encryption = "not read (no voice LC or PI header decoded)"
+        depth = "D3" if ids else "D2"
+    d.depth = depth
+    variant = {"BS": "BS outbound (repeater)", "MS": "MS inbound", "DM": "direct mode"}
+    d.variant = "DMR " + " + ".join(variant[f] for f in fams) if fams else ""
+    if d.ok:
+        parts = [f"{n_golay_ok}/{n_golay} slot types (Golay 20,8)"]
+        if n_tact_ok:
+            parts.append(f"{n_tact_ok} TACT")
+        if n_crc:
+            parts.append(f"{n_crc_ok}/{n_crc} CRC / RS blocks")
+        dtxt = ", ".join(f"{k} x{v}" for k, v in sorted(dts.items(), key=lambda kv: -kv[1]))
+        d.evidence = (f"DMR {', '.join(parts)} pass; colour code {cc_main}; {dtxt}" + (f"; ids {ids[:4]}" if ids else "")
+                      + f" ({d.integrity_bits:.0f} integrity bits)")
+    else:
+        d.evidence = (f"{len(hits)} DMR syncs, checks {n_ok}/{n_tried} ({d.integrity_bits:.1f} bits, below {OK_MIN_BITS:.0f})"
+                      if hits else "no DMR sync")
+    d.fields["burst_spacing_s"] = (round(float(np.median(np.diff(sorted(h["sample"] for h in hits)))) / fe.fs, 4)
+                                   if len(hits) >= 3 else None)
     d.seconds = time.time() - t0
     return d
 
 
 class Dmr(Demodulator):
-    """ETSI DMR (tier II/III) burst syncs."""
+    """ETSI DMR (tier II / III): slot type, CACH TACT, CSBK / LC / PI / data header blocks."""
 
     waveform_id = WAVEFORM_ID
     name = "ETSI DMR"
-    bandwidth_hz = 15e3
-    oversample = 3.0
-    centre_rule = "box"
-    min_snr_db = 6.0
-    integrity = "none yet: 48-bit sync patterns only (slot type Golay / CACH not decoded)"
-    open_fields = ("carrier_offset_hz", "syncs", "burst_spacing_s")
-    encryption = "not read yet (privacy indicators of the PI header / voice LC are not decoded)"
-    sources = ("ETSI TS 102 361-1",)
+    bandwidth_hz = s2.VERIFIER.bandwidth_hz
+    oversample = s2.VERIFIER.oversample
+    centre_rule = s2.VERIFIER.centre_rule
+    min_snr_db = s2.VERIFIER.min_snr_db
+    integrity = ("slot type Golay(20,8) per data burst (12 bits clean), CACH TACT Hamming(7,4) (3), CRC-CCITT of CSBK / data / "
+                 "PI / MBC headers (16, masks A5A5 / CCCC / 6969 / AAAA) and RS(12,9) of the voice LC header / terminator "
+                 "(24, masks 969696 / 999999) after BPTC(196,96); net of corrections and of every check attempted")
+    open_fields = ("carrier_offset_hz", "colour_code", "colour_codes", "data_types", "slots", "syncs", "csbk", "lc",
+                   "pi_header", "data_header", "ids", "family", "burst_spacing_s")
+    encryption = ("PI header ALGID / key id (ARC4, DES, AES-128, AES-256; 0x2x DMRA / Motorola) or the privacy bit (0x40) of "
+                  "the voice LC service options, when those blocks decode; otherwise not read")
+    sources = ("ETSI TS 102 361-1 V2.5.1", "ETSI TS 102 361-2", "MMDVMHost (G4KLX) DMR*.cpp, CRC.cpp, RS129.cpp",
+               "MMDVM firmware DMRTX.cpp (CACH)", "sdrtrunk CACH.java", "dsd-fme dmr_pi.c", "ok-dmrlib test vectors")
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_dmr(iq, fs)
+        return decode_dmr(iq, fs, usable_handoff(ver, fc, fs))
 
 
 DEMODULATOR = Dmr()
+

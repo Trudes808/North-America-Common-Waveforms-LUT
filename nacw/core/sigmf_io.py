@@ -263,7 +263,7 @@ def write_labels(rows: list[dict], root_for_manifest: Path | None, annotate, exa
         mp.write_text(json.dumps(meta, indent=2) + "\n")
     # manifest.csv (root + per capture) label columns
     if root_for_manifest:
-        for mcsv in [root_for_manifest / "manifest.csv"] + sorted(root_for_manifest.glob("*/manifest.csv")):
+        for mcsv in manifest_files(root_for_manifest):
             if not mcsv.exists():
                 continue
             with open(mcsv, newline="") as f:
@@ -295,6 +295,22 @@ def write_labels(rows: list[dict], root_for_manifest: Path | None, annotate, exa
                     w.writeheader()
                     w.writerows(rws)
     return n
+
+
+def manifest_files(root: Path) -> list[Path]:
+    """The manifest.csv files whose label column write_labels refreshes: the root's, and each capture's, which
+    preprocess_dataset.py writes next to the capture's *.source.sigmf-meta, nested at <root>/<cap>/<cap>/ (the
+    legacy writers looked only one level down, at <root>/*/manifest.csv, and never found them); the one-level
+    layout is still accepted."""
+    root = Path(root)
+    found = [root / "manifest.csv"] + sorted(root.glob("*/manifest.csv"))
+    found += sorted({m.parent / "manifest.csv" for m in root.rglob("*.source.sigmf-meta")})
+    out, seen = [], set()
+    for p in found:
+        if p.exists() and p.resolve() not in seen:
+            seen.add(p.resolve())
+            out.append(p)
+    return out
 
 
 def _fmt_num(x):

@@ -1,0 +1,147 @@
+"""FLEX paging, signature: Sync 1 = A word (16-bit mode code) + marker 0xA6C6AAAA + inverted A word, 64 bits at
+1600 bit/s 2-FSK, every bit phase, both polarities, the five mode codes.
+
+Stage-2 verifier (conventions: nacw/stage2_verify/base.py; pattern: waveforms/bluetooth_le.py):
+
+  front_end(iq, fs)   76.8 kHz discriminator, bursts, per-burst DC (nacw.core.dsp.paging_fe), NumPy or CuPy
+  search(fe)          the 64-bit window code:A6C6AAAA:~code against the 5 mode codes x 2 polarities, at most 6 errors,
+                      8 bit phases, over the whole record; one hit per frame. Returns (hits, windows searched).
+  VERIFIER            FlexVerifier: verified when the hits are too many for chance.
+
+Frame layout at 1600 bit/s 2-level (sync convention: the bits in which the marker reads A6C6AAAA):
+  32 bits bit sync 1 (alternating) | A = mode code (16) | A6C6AAAA (32) | ~A (16) | 16 bits | FIW (32) || Sync 2 (25 ms
+  at the data rate) | 11 blocks of 160 ms. The 16 bits after ~A are ~A6C6 = 0x5939 on air (929.616 and 931.062 MHz,
+  2026-11-10; 929.6625 MHz, 2026-11-17); multimon-ng skips them as dotting and gen_flex.c sends dotting there. They are
+  reported (`sync1_tail`), not tested.
+The mode code names the rate of everything after the FIW: 870C 1600 sym/s 2-level, B068 1600 4-level, 7B18 3200
+2-level, DEA0 3200 4-level, 4C7C 3200 4-level (multimon-ng; the meaning of 4C7C is not in a second source).
+
+False alarm: P(>= k frames) <= (N x 10 x p)^k / k!, p = ball(64, 6) / 2^64 = 4.5e-12, N = 64-bit windows of the record
+x 8 phases (log10_pattern_pfa(64, 6, N, k, 10)). A 1 s record with one sync: N ~ 1.3e4 -> log10 Pfa ~ -6.2.
+Measured: bit rate (zero-crossing regression over the 32-bit bit sync 1; two syncs 1.875 s apart override it),
+outer deviation (mean |discriminator| over the 64 sync bits), carrier offset (PSD centroid + burst DC + the bit-sync
+mean), mode and data rate.
+
+Sources: multimon-ng demod_flex.c (commit 4b396ad): FLEX_SYNC_MARKER 0xA6C6AAAA, the 64-bit window
+code:marker:~code, the mode table {870C 1600/2, B068 1600/4, 7B18 3200/2, DEA0 3200/4, 4C7C 3200/4}, sync bits read
+inverted relative to the data bits; ITU-R M.584-2 Annex 2 (frame 1.875 s, Sync 1 + FIW at 1600 bit/s, +-4.8 kHz).
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from ...core.backend import to_host
+from ...core.bits import int_to_bits
+from ...core.dsp.fsk import FskFront, n_windows, phases_soft
+from ...core.dsp.paging_fe import bit_rate_from_crossings, find_sync_bank, paging_front_end, soft_at, whole_record
+from ..base import Verifier, log10_pattern_pfa
+
+WAVEFORM_ID = "flex"
+
+FLEX_MARKER = 0xA6C6AAAA
+FLEX_MODES = {0x870C: ("1600/2", 1600, 2), 0xB068: ("1600/4", 1600, 4), 0x7B18: ("3200/2", 3200, 2),
+              0xDEA0: ("3200/4", 3200, 4), 0x4C7C: ("3200/4", 3200, 4)}
+MODE_CODES = tuple(FLEX_MODES)
+SYNC1_RATE = 1600.0
+SPS1 = 48                           # samples per bit at 76.8 kHz
+PHASE_STEP = 6                      # 8 bit phases
+BITSYNC_BITS = 32
+SYNC_BITS = 64                      # A + marker + ~A
+TAIL_BITS = 16                      # ~A6C6 on air, dotting in multimon-ng
+FIW_OFFSET = SYNC_BITS + TAIL_BITS  # FIW starts 80 bits after the A word
+SYNC2_OFFSET = FIW_OFFSET + 32      # Sync 2 starts 112 bits after the A word
+SYNC2_S = 0.025                     # Sync 2 lasts 25 ms at the data rate (multimon-ng demod_flex.c)
+FRAME_S = 1.875
+SYNC_MAX_ERR = 6
+
+
+def sync_pattern(code: int) -> np.ndarray:
+    """The 64 bits code : A6C6AAAA : ~code, MSB first, in the sync convention."""
+    a = int_to_bits(code, 16)
+    return np.concatenate([a, int_to_bits(FLEX_MARKER, 32), 1 - a]).astype(np.uint8)
+
+
+SYNC_BANK = np.stack([sync_pattern(c) for c in MODE_CODES] + [1 - sync_pattern(c) for c in MODE_CODES])
+
+
+def front_end(iq, fs: float) -> FskFront:
+    """76.8 kHz discriminator of the channel (nacw.core.dsp.paging_fe.paging_front_end)."""
+    return paging_front_end(iq, fs)
+
+
+def search(fe: FskFront) -> tuple[list[dict], int]:
+    """Sync-1 hits (one per frame) with mode, polarity, the bit-sync DC and the outer level measured on them.
+    Returns (hits, windows searched per pattern)."""
+    sps = int(round(fe.fs / SYNC1_RATE))
+    soft = phases_soft(fe.f, sps, PHASE_STEP)
+    P = int(soft.shape[0])
+    st, en = whole_record(fe)
+    n_win = n_windows(st, en, sps, P, SYNC_BITS)
+    if soft.shape[-1] < SYNC_BITS:
+        return [], n_win
+    hits = find_sync_bank(soft > 0, SYNC_BANK, SYNC_MAX_ERR, sps, st, en, PHASE_STEP, min_sep_sym=SYNC_BITS)
+    if not hits:
+        return [], n_win
+    span = BITSYNC_BITS + SYNC_BITS + TAIL_BITS
+    v = soft_at(soft, [h["row"] for h in hits], [h["sym"] - BITSYNC_BITS for h in hits], span)
+    for h, row in zip(hits, v):
+        code = MODE_CODES[h["pattern"] % len(MODE_CODES)]
+        inv = h["pattern"] >= len(MODE_CODES)
+        sy = row[BITSYNC_BITS: BITSYNC_BITS + SYNC_BITS]
+        ref = row[: BITSYNC_BITS + SYNC_BITS]                    # bit sync + sync: balanced, its mean is the DC
+        dc = float(np.mean(ref[np.isfinite(ref)]))
+        tail = row[BITSYNC_BITS + SYNC_BITS:]
+        tail_bits = (((tail - dc) > 0) ^ inv).astype(np.uint8) if np.all(np.isfinite(tail)) else None
+        h.update({"code": code, "a_word": f"{code:04X}", "mode": FLEX_MODES[code][0], "sym_rate": FLEX_MODES[code][1],
+                  "levels": FLEX_MODES[code][2], "inverted": bool(inv), "sps": sps, "step": PHASE_STEP,
+                  "dc_hz": dc, "level_hz": float(np.mean(np.abs(sy - dc))),
+                  "sync1_tail": (f"{int(''.join(map(str, tail_bits)), 2):04X}" if tail_bits is not None else None)})
+    return hits, n_win
+
+
+class FlexVerifier(Verifier):
+    """FLEX: Sync 1 (mode code + A6C6AAAA + ~mode code) at 1600 bit/s."""
+
+    waveform_id = WAVEFORM_ID
+    name = "FLEX paging"
+    bandwidth_hz = 25e3
+    oversample = 2.0
+    centre_rule = "box"
+    min_snr_db = 6.0
+    signature = ("Sync 1: 16-bit mode code (870C / B068 / 7B18 / DEA0 / 4C7C) + marker A6C6AAAA + inverted mode code, "
+                 "64 bits (<= 6 errors) at 1600 bit/s 2-FSK, every phase and both polarities; the mode names the data rate")
+    false_alarm = ("union bound P(>= k frames) <= (10 N p(64,6))^k / k!, N = 64-bit windows x 8 phases, 10 = 5 mode "
+                   "codes x 2 polarities. Measured: 0 verified of 200 noise records (1 s) and of 55 records of the 11 "
+                   "other waveforms at 20 dB")
+    sources = ("multimon-ng demod_flex.c (4b396ad)", "ITU-R M.584-2 Annex 2")
+
+    def verify_iq(self, iq, fs, fc):
+        fe = front_end(iq, fs)
+        hits, n_win = search(fe)
+        k = len(hits)
+        meas = {"carrier_offset_hz": round(fe.f_off), "windows": n_win, "bursts": int(len(fe.start)), "frames": k}
+        if not k:
+            return self.result(None, 0.0, f"no FLEX sync 1 in {len(fe.start)} bursts", meas, {"hits": [], "_front_end": fe})
+        pfa = log10_pattern_pfa(SYNC_BITS, SYNC_MAX_ERR, max(n_win, 1), k, n_patterns=len(SYNC_BANK))
+        h0 = hits[0]
+        bi = int(np.clip(np.searchsorted(fe.start, h0["sample"], side="right") - 1, 0, max(len(fe.start) - 1, 0)))
+        dc_burst = float(fe.dc[bi]) if len(fe.dc) else 0.0
+        a = max(0, h0["sample"] - BITSYNC_BITS * h0["sps"])
+        rate_meas = bit_rate_from_crossings(to_host(fe.f[a: h0["sample"]]) - h0["dc_hz"], fe.fs, h0["sps"], min_crossings=20)
+        if k >= 2:
+            d = (hits[1]["sample"] - h0["sample"]) / fe.fs
+            n_frames = round(d / FRAME_S)
+            if n_frames >= 1 and abs(d - n_frames * FRAME_S) < 0.01:
+                rate_meas = n_frames * FRAME_S * SYNC1_RATE / d          # 3000 bits per frame / the time they took
+        meas.update({"mode": h0["mode"], "a_word": h0["a_word"], "symbol_rate_hz": h0["sym_rate"], "levels": h0["levels"],
+                     "data_rate_bps": h0["sym_rate"] * (2 if h0["levels"] == 4 else 1), "bit_rate_hz": SYNC1_RATE,
+                     "bit_rate_measured_hz": (round(rate_meas, 2) if rate_meas else None),
+                     "deviation_hz": round(h0["level_hz"]), "carrier_offset_hz": round(fe.f_off + dc_burst + h0["dc_hz"]),
+                     "inverted": h0["inverted"], "sync_errors": [h["n_err"] for h in hits[:8]], "sync1_tail": h0["sync1_tail"],
+                     "t_s": round(h0["sample"] / fe.fs, 4)})
+        ev = (f"{k} FLEX sync 1 (A={h0['a_word']}, {h0['mode']}, {h0['n_err']} errors in 64) in {n_win} windows x 10 patterns, "
+              f"deviation {meas['deviation_hz']} Hz, log10 Pfa {pfa:.1f}")
+        return self.result(pfa, score=float(k), evidence=ev, measurements=meas, handoff={"hits": hits, "_front_end": fe})
+
+
+VERIFIER = FlexVerifier()

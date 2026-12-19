@@ -1,0 +1,168 @@
+"""DECT (6.0), signature: the 32-bit S-field (16-bit preamble + sync word: RFP 0xAAAAE98A, PP 0x55551675) at
+1.152 Mbit/s GFSK, with the bursts on the 10 ms frame / 24-slot grid.
+
+Stage-2 verifier (conventions in nacw/stage2_verify/base.py, reference implementation bluetooth_le.py):
+
+  front_end(iq, fs)   resample to 4.608 MSa/s (4 samples per bit), 1.3 MHz channel filter, bursts (2 us smoothing,
+                      >= 60 us so that the 96-bit P00 short bursts count, 5 us gaps bridged), carrier centring,
+                      0.9 MHz filter, discriminator, per-burst DC removed (nacw.core.dsp.fsk), NumPy or CuPy
+  search(fe)          the RFP and the PP S-field (the PP word is the bit inverse of the RFP word, so the two patterns
+                      also cover an inverted receiver) with at most 2 bit errors at every bit phase inside the bursts,
+                      hits closer than 96 bits merged (one per packet); per hit the deviation (mean |discriminator|
+                      over the 16 sync-word bits)
+  VERIFIER            DectVerifier: verified when the S-field hits are too many for chance, strengthened by the hits
+                      that fall on the slot grid of the first one (slot = 10 ms / 24 = 416.67 us = 480 bits)
+
+False alarm: only the 16-bit sync word (0xE98A / 0x1675) is counted as evidence: the 16-bit 1010... preamble before
+it is what many FSK preambles look like, so a foreign preamble-led burst can supply it. P(>= k hits within e errors)
+<= (N 2 ball(16, e) 2^-16)^k / k! with N = 32-bit windows inside bursts x 4 phases (union / Poisson bound, the 2 for
+the two patterns), the best of e = 0, 1, 2 (k_e = hits with at most e errors over the 32 bits) times 3 for that
+choice. One S-field in an isolated burst therefore does not verify (N 2 2^-16 ~ 0.05 for one P32 burst). Slot timing: for
+hits at random times, each other hit lands within +- 2 bits of the slot grid of the first hit with probability
+q = 4 bits / 480 bits; m of the k - 1 others on the grid: P <= C(k - 1, m) q^m, multiplied in (the positions of chance
+hits are independent of their bit content). The deviation window (100-450 kHz; nominal 288 kHz, limits 202-403 kHz
+for most patterns) is an extra test, not counted. Measured: at most 1 raw S-field hit on 50 noise records (32 ms) and
+none on the other eleven waveforms' frames at 20 dB; none of the noise hits inside the deviation window.
+Sources: ETSI EN 300 175-2 V2.9.1 (1.152 Msym/s GFSK BT 0.5, 288 kHz deviation, S-field RFP / PP patterns, 24 slots
+of 480 bits in 10 ms, P32 = 420 bits, P00 = 96 bits, US carriers c = 23..27, Annex F), gr-dect2
+lib/packet_receiver_impl.h (RFP sync 0xAAAAE98A).
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from ...core.backend import to_host, xp_of
+from ...core.bits import int_to_bits
+from ...core.dsp.fsk import FskFront, find_sync, fsk_front_end, n_windows, phases_soft
+from ..base import Verifier, log10_pattern_pfa
+
+WAVEFORM_ID = "dect"
+
+DECT_FS = 4.608e6                  # 4 samples per bit at 1.152 Mbps
+DECT_SPS = 4
+DECT_BIT_RATE = 1.152e6
+DECT_SYNC_RFP = 0xAAAAE98A
+DECT_SYNC_PP = 0x55551675
+SYNC_BITS = {"RFP": int_to_bits(DECT_SYNC_RFP, 32), "PP": int_to_bits(DECT_SYNC_PP, 32)}
+SYNC_MAX_ERR = 2
+SYNC_WORD_BITS = 16                # the bits counted in the bound (the sync word after the 1010 preamble)
+SLOT_BITS = 480                    # 10 ms / 24 slots at 1.152 Mbit/s
+FRAME_BITS = 24 * SLOT_BITS
+SLOT_TOL_BITS = 2.0                # a hit within +- 2 bits of the slot grid counts as "on the grid"
+DEV_RANGE_HZ = (100e3, 450e3)
+DECT_CARRIERS = (1921.536e6, 1923.264e6, 1924.992e6, 1926.72e6, 1928.448e6)
+P32_BITS = 420                     # S 32 + A 64 + B 320 + X 4
+
+
+def front_end(iq, fs: float) -> FskFront:
+    """4.608 MSa/s, 1.3 MHz filter, bursts (2 us smoothing, >= 60 us, 5 us gaps), centring, 0.9 MHz filter, discriminator."""
+    return fsk_front_end(iq, fs, DECT_FS, pre_cut=1.3e6, smooth_s=2e-6, min_len_s=60e-6, gap_s=5e-6, post_cut=0.9e6)
+
+
+def search(fe: FskFront) -> tuple[list[dict], int]:
+    """S-field hits (RFP / PP) inside the bursts, one per packet, with their deviation. Returns (hits, windows)."""
+    soft = phases_soft(fe.f, DECT_SPS)
+    hard = soft > 0
+    hits = []
+    for kind, pat in SYNC_BITS.items():
+        for h in find_sync(hard, pat, SYNC_MAX_ERR, DECT_SPS, fe.start, fe.end, min_sep_sym=96):
+            h["kind"] = kind
+            hits.append(h)
+    hits.sort(key=lambda h: (h["sample"], h["n_err"]))
+    merged: list[dict] = []
+    for h in hits:                                     # an RFP and a PP hit of one burst cannot both be real
+        if merged and h["sample"] - merged[-1]["sample"] < 96 * DECT_SPS:
+            if h["n_err"] < merged[-1]["n_err"]:
+                merged[-1] = h
+            continue
+        merged.append(h)
+    if merged:
+        xp = xp_of(soft)
+        ph = xp.asarray(np.array([h["phase"] for h in merged]))
+        sy = xp.asarray(np.array([h["sym"] for h in merged]))
+        idx = sy[:, None] + xp.arange(16, 32)[None, :]
+        vals = to_host(xp.abs(soft[ph[:, None], xp.minimum(idx, soft.shape[1] - 1)]).mean(axis=1))
+        for h, v in zip(merged, vals):
+            h["dev_hz"] = float(v)
+    return merged, n_windows(fe.start, fe.end, DECT_SPS, DECT_SPS, 32)
+
+
+def slot_timing(hits: list[dict]) -> dict:
+    """Slot-grid coincidences relative to the first hit: per hit its offset from the grid (bits) and slot index
+    (0..23 within the frame of the first hit); m = hits within SLOT_TOL_BITS of the grid; log10 C(k - 1, m) q^m."""
+    if len(hits) < 2:
+        return {"on_grid": 0, "log10_p": 0.0, "slots": [], "residual_bits": []}
+    t0 = hits[0]["sample"] / DECT_SPS
+    res, slots = [], []
+    for h in hits[1:]:
+        d = h["sample"] / DECT_SPS - t0
+        k = round(d / SLOT_BITS)
+        res.append(d - k * SLOT_BITS)
+        slots.append(int(k % 24))
+    m = sum(1 for r in res if abs(r) <= SLOT_TOL_BITS)
+    q = 2 * SLOT_TOL_BITS / SLOT_BITS
+    n = len(res)
+    lp = (math.lgamma(n + 1) - math.lgamma(m + 1) - math.lgamma(n - m + 1)) / math.log(10) + m * math.log10(q) if m else 0.0
+    frames = [abs(r) <= SLOT_TOL_BITS and s == 0 for r, s in zip(res, slots)]
+    return {"on_grid": m, "log10_p": min(0.0, lp), "slots": slots[:24], "residual_bits": [round(r, 2) for r in res[:24]],
+            "frame_repeats": int(sum(frames))}
+
+
+def sync_log10_pfa(hits: list[dict], n_win: int) -> tuple[float, int]:
+    """Best union / Poisson bound over e = 0..SYNC_MAX_ERR on the 16-bit sync word, x (SYNC_MAX_ERR + 1) for the
+    choice: (log10 bound, e used), (0.0, -1) without hits."""
+    best, tier = 0.0, -1
+    for e in range(SYNC_MAX_ERR + 1):
+        k = sum(1 for h in hits if h["n_err"] <= e)
+        if k:
+            pf = log10_pattern_pfa(SYNC_WORD_BITS, e, max(n_win, 1), k, 2)
+            if pf < best:
+                best, tier = pf, e
+    return (min(0.0, best + math.log10(SYNC_MAX_ERR + 1)), tier) if tier >= 0 else (0.0, -1)
+
+
+class DectVerifier(Verifier):
+    """DECT S-field (RFP / PP) on the five US carriers, with slot-grid timing."""
+
+    waveform_id = WAVEFORM_ID
+    name = "DECT 6.0"
+    bandwidth_hz = 1.728e6
+    oversample = 2.0
+    centre_rule = "set:1921.536e6,1923.264e6,1924.992e6,1926.72e6,1928.448e6:0.9e6"      # DECT_CARRIERS, +- 0.9 MHz
+    min_snr_db = 0.0
+    signature = ("32-bit S-field RFP 0xAAAAE98A / PP 0x55551675 (<= 2 errors, every bit phase) at 1.152 Mbit/s GFSK, "
+                 "deviation 100-450 kHz, bursts on the 10 ms / 24-slot grid (480 bits)")
+    false_alarm = ("union / Poisson bound (N 2 ball(16, e) 2^-16)^k / k! on the 16-bit sync word only (the 1010 preamble is "
+                   "not counted), best e of 0-2 (x3), N = 32-bit windows inside bursts x 4 phases, times the slot-grid "
+                   "coincidences C(k-1, m) (4/480)^m of the other hits relative to the first; measured: <= 1 raw hit on 50 noise "
+                   "records, 0 on the other waveforms at 20 dB, none in the deviation window")
+    sources = ("ETSI EN 300 175-2 V2.9.1", "gr-dect2 lib/packet_receiver_impl.h")
+
+    def verify_iq(self, iq, fs, fc):
+        fe = front_end(iq, fs)
+        hits, n_win = search(fe)
+        good = [h for h in hits if DEV_RANGE_HZ[0] <= h.get("dev_hz", 0.0) <= DEV_RANGE_HZ[1]]
+        k = len(good)
+        pfa_sync, e = sync_log10_pfa(good, n_win)
+        tim = slot_timing(good)
+        pfa = pfa_sync + tim["log10_p"]
+        dev = float(np.median([h["dev_hz"] for h in good])) if good else None
+        kinds = {}
+        for h in good:
+            kinds[h["kind"]] = kinds.get(h["kind"], 0) + 1
+        meas = {"carrier_offset_hz": round(fe.f_off), "bursts": int(len(fe.start)), "sync_hits": len(hits), "packets": k,
+                "kinds": kinds, "windows": n_win, "deviation_hz": (round(dev) if dev else None), "bit_rate_hz": DECT_BIT_RATE,
+                "sync_errors": [h["n_err"] for h in good[:12]], "on_slot_grid": tim["on_grid"],
+                "frame_repeats": tim.get("frame_repeats", 0), "slots": tim["slots"][:12],
+                "slot_residual_bits": tim["residual_bits"][:12], "log10_pfa_sync": round(pfa_sync, 2),
+                "log10_pfa_timing": round(tim["log10_p"], 2)}
+        ev = (f"{k} S-fields ({', '.join(f'{a} x{b}' for a, b in sorted(kinds.items()))}, <= {e} errors) in {n_win} windows, "
+              f"{tim['on_grid']} of the others on the 416.7 us slot grid, deviation {meas['deviation_hz']} Hz, "
+              f"log10 Pfa {pfa:.1f}") if k else f"no S-field in {len(fe.start)} bursts"
+        return self.result(pfa if k else None, score=float(k), evidence=ev, measurements=meas,
+                           handoff={"hits": good, "_front_end": fe})
+
+
+VERIFIER = DectVerifier()

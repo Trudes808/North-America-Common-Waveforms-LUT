@@ -1,0 +1,3287 @@
+{
+ "cases": {
+  "bluetooth_le@10": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "adv_addresses": [
+     "E2:20:CC:7F:97:99"
+    ],
+    "bursts": 15,
+    "carrier_offset_hz": 49908,
+    "channel": 39,
+    "fc_hz": 2480000000.0,
+    "names": [
+     "ARGUS"
+    ],
+    "packets_tried": 9,
+    "pdu_types": {
+     "ADV_IND": 3,
+     "ADV_NONCONN_IND": 1
+    }
+   },
+   "integrity_bits": 84.1,
+   "level": "confirmed",
+   "log10_pfa": -45.2,
+   "n_ok": 4,
+   "n_tried": 19,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "1M",
+   "verified": true,
+   "weak": false
+  },
+  "bluetooth_le@15": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "adv_addresses": [
+     "C9:91:D2:6E:C4:18"
+    ],
+    "bursts": 16,
+    "carrier_offset_hz": -34024,
+    "channel": 38,
+    "fc_hz": 2426000000.0,
+    "names": [
+     "ARGUS"
+    ],
+    "packets_tried": 16,
+    "pdu_types": {
+     "ADV_IND": 10,
+     "ADV_NONCONN_IND": 6
+    }
+   },
+   "integrity_bits": 384.0,
+   "level": "confirmed",
+   "log10_pfa": -83.4,
+   "n_ok": 16,
+   "n_tried": 16,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "1M",
+   "verified": true,
+   "weak": false
+  },
+  "bluetooth_le@20": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "adv_addresses": [
+     "CD:C7:62:9B:77:B5"
+    ],
+    "bursts": 16,
+    "carrier_offset_hz": 40650,
+    "channel": 38,
+    "fc_hz": 2426000000.0,
+    "names": [
+     "ARGUS"
+    ],
+    "packets_tried": 16,
+    "pdu_types": {
+     "ADV_IND": 14,
+     "ADV_NONCONN_IND": 2
+    }
+   },
+   "integrity_bits": 384.0,
+   "level": "confirmed",
+   "log10_pfa": -83.7,
+   "n_ok": 16,
+   "n_tried": 16,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "1M",
+   "verified": true,
+   "weak": false
+  },
+  "bluetooth_le@30": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "adv_addresses": [
+     "CC:E7:7E:11:92:AC"
+    ],
+    "bursts": 18,
+    "carrier_offset_hz": 32027,
+    "channel": 37,
+    "fc_hz": 2402000000.0,
+    "names": [
+     "ARGUS"
+    ],
+    "packets_tried": 18,
+    "pdu_types": {
+     "ADV_IND": 12,
+     "ADV_NONCONN_IND": 6
+    }
+   },
+   "integrity_bits": 432.0,
+   "level": "confirmed",
+   "log10_pfa": -93.7,
+   "n_ok": 18,
+   "n_tried": 18,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "1M",
+   "verified": true,
+   "weak": false
+  },
+  "dect@10": {
+   "confidence": 1.0,
+   "depth": "D3",
+   "fields": {
+    "a_fields": [
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 15744,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 59904,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 88705,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 98304,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 115584,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 134784,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 152063,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 167423,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 169344,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 184703,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 194303,
+      "ta": 0
+     }
+    ],
+    "bursts": 39,
+    "carrier_offset_hz": -5217,
+    "fc_hz": 1924992000.0,
+    "kinds": {
+     "RFP": 11
+    },
+    "qt": 0,
+    "rfpi": [
+     "2220CC7F97"
+    ],
+    "syncs": 28,
+    "ta": {
+     "Ct": 4,
+     "Nt": 7
+    }
+   },
+   "integrity_bits": 138.9,
+   "level": "confirmed",
+   "log10_pfa": -62.9,
+   "n_ok": 11,
+   "n_tried": 56,
+   "ok": true,
+   "pass": true,
+   "payload": "unknown",
+   "variant": "RFP",
+   "verified": true,
+   "weak": false
+  },
+  "dect@15": {
+   "confidence": 1.0,
+   "depth": "D3",
+   "fields": {
+    "a_fields": [
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 2305,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 4224,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 11904,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 15744,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 25344,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 27264,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 36864,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 44545,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 50304,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 57984,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 65664,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 67584,
+      "ta": 3
+     }
+    ],
+    "bursts": 39,
+    "carrier_offset_hz": -39633,
+    "fc_hz": 1924992000.0,
+    "kinds": {
+     "RFP": 37
+    },
+    "qt": 0,
+    "rfpi": [
+     "8991D26EC4"
+    ],
+    "syncs": 39,
+    "ta": {
+     "Ct": 14,
+     "Nt": 23
+    }
+   },
+   "integrity_bits": 517.6,
+   "level": "confirmed",
+   "log10_pfa": -114.4,
+   "n_ok": 37,
+   "n_tried": 78,
+   "ok": true,
+   "pass": true,
+   "payload": "unknown",
+   "variant": "RFP",
+   "verified": true,
+   "weak": false
+  },
+  "dect@20": {
+   "confidence": 1.0,
+   "depth": "D3",
+   "fields": {
+    "a_fields": [
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 2304,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 6144,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 15744,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 17664,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 19584,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 21505,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 27264,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 36864,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 42624,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 50304,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 54144,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 63744,
+      "ta": 0
+     }
+    ],
+    "bursts": 43,
+    "carrier_offset_hz": -1032,
+    "fc_hz": 1924992000.0,
+    "kinds": {
+     "RFP": 43
+    },
+    "qt": 0,
+    "rfpi": [
+     "4DC7629B77"
+    ],
+    "syncs": 43,
+    "ta": {
+     "Ct": 23,
+     "Nt": 20
+    }
+   },
+   "integrity_bits": 605.5,
+   "level": "confirmed",
+   "log10_pfa": -126.2,
+   "n_ok": 43,
+   "n_tried": 86,
+   "ok": true,
+   "pass": true,
+   "payload": "unknown",
+   "variant": "RFP",
+   "verified": true,
+   "weak": false
+  },
+  "dect@30": {
+   "confidence": 1.0,
+   "depth": "D3",
+   "fields": {
+    "a_fields": [
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 2304,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 11904,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 15744,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 25344,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 29184,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 34944,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 42624,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 52223,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 61823,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 69504,
+      "ta": 3
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 73344,
+      "ta": 0
+     },
+     {
+      "ba": 0,
+      "inverted": false,
+      "kind": "RFP",
+      "q1": 0,
+      "sample": 81024,
+      "ta": 3
+     }
+    ],
+    "bursts": 36,
+    "carrier_offset_hz": -37002,
+    "fc_hz": 1924992000.0,
+    "kinds": {
+     "RFP": 36
+    },
+    "qt": 0,
+    "rfpi": [
+     "8CE77E1192"
+    ],
+    "syncs": 36,
+    "ta": {
+     "Ct": 21,
+     "Nt": 15
+    }
+   },
+   "integrity_bits": 507.4,
+   "level": "confirmed",
+   "log10_pfa": -105.4,
+   "n_ok": 36,
+   "n_tried": 72,
+   "ok": true,
+   "pass": true,
+   "payload": "unknown",
+   "variant": "RFP",
+   "verified": true,
+   "weak": false
+  },
+  "dmr@10": {
+   "confidence": 0.99,
+   "depth": "D1",
+   "fields": {
+    "blocks_ok": "0/0",
+    "burst_spacing_s": 0.03,
+    "bursts": 9,
+    "cach": {
+     "inbound_busy": 0,
+     "lcss": {
+      "first": 1
+     }
+    },
+    "carrier_offset_hz": -386,
+    "colour_code": null,
+    "colour_codes": {},
+    "csbk": [],
+    "data_header": [],
+    "data_types": {},
+    "family": "BS",
+    "fc_hz": 460000000.0,
+    "ids": [],
+    "lc": [],
+    "pi_header": [],
+    "slot_types_ok": "0/0",
+    "slots": {
+     "TS2": 1
+    },
+    "syncs": {
+     "BS_voice": 9
+    },
+    "tact_ok": 1
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -53.4,
+   "n_ok": 1,
+   "n_tried": 9,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "DMR BS outbound (repeater)",
+   "verified": true,
+   "weak": false
+  },
+  "dmr@15": {
+   "confidence": 0.99,
+   "depth": "D1",
+   "fields": {
+    "blocks_ok": "0/1",
+    "burst_spacing_s": 0.03,
+    "bursts": 9,
+    "cach": {
+     "inbound_busy": 0,
+     "lcss": {
+      "continuation": 1,
+      "last": 1
+     }
+    },
+    "carrier_offset_hz": 386,
+    "colour_code": 10,
+    "colour_codes": {
+     "0": 1,
+     "10": 3,
+     "3": 1
+    },
+    "csbk": [],
+    "data_header": [],
+    "data_types": {
+     "MBC continuation": 1,
+     "reserved 14": 3,
+     "voice LC header": 1
+    },
+    "family": "BS",
+    "fc_hz": 460000000.0,
+    "ids": [],
+    "lc": [],
+    "pi_header": [],
+    "slot_types_ok": "5/9",
+    "slots": {
+     "TS1": 2
+    },
+    "syncs": {
+     "BS_data": 9
+    },
+    "tact_ok": 2
+   },
+   "integrity_bits": 7.1,
+   "level": "verified",
+   "log10_pfa": -53.4,
+   "n_ok": 7,
+   "n_tried": 19,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "DMR BS outbound (repeater)",
+   "verified": true,
+   "weak": false
+  },
+  "dmr@20": {
+   "confidence": 0.99,
+   "depth": "D1",
+   "fields": {
+    "blocks_ok": "0/0",
+    "burst_spacing_s": 0.03,
+    "bursts": 9,
+    "cach": {
+     "inbound_busy": 0,
+     "lcss": {
+      "continuation": 1
+     }
+    },
+    "carrier_offset_hz": -294,
+    "colour_code": null,
+    "colour_codes": {},
+    "csbk": [],
+    "data_header": [],
+    "data_types": {},
+    "family": "BS",
+    "fc_hz": 460000000.0,
+    "ids": [],
+    "lc": [],
+    "pi_header": [],
+    "slot_types_ok": "0/0",
+    "slots": {
+     "TS2": 1
+    },
+    "syncs": {
+     "BS_voice": 9
+    },
+    "tact_ok": 1
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -53.4,
+   "n_ok": 1,
+   "n_tried": 9,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "DMR BS outbound (repeater)",
+   "verified": true,
+   "weak": false
+  },
+  "dmr@30": {
+   "confidence": 0.99,
+   "depth": "D1",
+   "fields": {
+    "blocks_ok": "0/0",
+    "burst_spacing_s": 0.03,
+    "bursts": 9,
+    "cach": {
+     "inbound_busy": 0,
+     "lcss": {
+      "first": 2,
+      "single": 1
+     }
+    },
+    "carrier_offset_hz": 430,
+    "colour_code": 8,
+    "colour_codes": {
+     "8": 1
+    },
+    "csbk": [],
+    "data_header": [],
+    "data_types": {
+     "idle": 1
+    },
+    "family": "BS",
+    "fc_hz": 460000000.0,
+    "ids": [],
+    "lc": [],
+    "pi_header": [],
+    "slot_types_ok": "1/9",
+    "slots": {
+     "TS2": 3
+    },
+    "syncs": {
+     "BS_data": 9
+    },
+    "tact_ok": 3
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -53.4,
+   "n_ok": 4,
+   "n_tried": 18,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "DMR BS outbound (repeater)",
+   "verified": true,
+   "weak": false
+  },
+  "flex@10": {
+   "confidence": 0.9697,
+   "depth": "D1",
+   "fields": {
+    "capcodes": [],
+    "carrier_offset_hz": -797,
+    "fc_hz": 929500000.0,
+    "frames": [
+     {
+      "a_word": "870C",
+      "blocks": 1,
+      "checksum_ok": false,
+      "constant_words": 0,
+      "fiw_bch_ok": true,
+      "fiw_ok": false,
+      "inverted": false,
+      "mode": "1600/2",
+      "phases": {
+       "A": {}
+      },
+      "t_s": 0.3325,
+      "timing_offset_samples": 10,
+      "words_ok": 0,
+      "words_tried": 8
+     }
+    ]
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -5.9,
+   "n_ok": 0,
+   "n_tried": 9,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "",
+   "verified": true,
+   "weak": false
+  },
+  "flex@15": {
+   "confidence": 0.9697,
+   "depth": "D1",
+   "fields": {
+    "capcodes": [],
+    "carrier_offset_hz": 575,
+    "fc_hz": 929500000.0,
+    "frames": [
+     {
+      "a_word": "870C",
+      "blocks": 1,
+      "checksum_ok": false,
+      "constant_words": 0,
+      "fiw_bch_ok": true,
+      "fiw_ok": false,
+      "inverted": false,
+      "mode": "1600/2",
+      "phases": {
+       "A": {}
+      },
+      "t_s": 0.3325,
+      "timing_offset_samples": 10,
+      "words_ok": 0,
+      "words_tried": 8
+     }
+    ]
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -5.9,
+   "n_ok": 0,
+   "n_tried": 9,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "",
+   "verified": true,
+   "weak": false
+  },
+  "flex@20": {
+   "confidence": 0.9697,
+   "depth": "D1",
+   "fields": {
+    "capcodes": [],
+    "carrier_offset_hz": -1074,
+    "fc_hz": 929500000.0,
+    "frames": [
+     {
+      "a_word": "870C",
+      "blocks": 1,
+      "checksum_ok": false,
+      "constant_words": 0,
+      "fiw_bch_ok": true,
+      "fiw_ok": false,
+      "inverted": false,
+      "mode": "1600/2",
+      "phases": {
+       "A": {}
+      },
+      "t_s": 0.3325,
+      "timing_offset_samples": -10,
+      "words_ok": 0,
+      "words_tried": 8
+     }
+    ]
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -5.9,
+   "n_ok": 0,
+   "n_tried": 9,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "",
+   "verified": true,
+   "weak": false
+  },
+  "flex@30": {
+   "confidence": 0.9697,
+   "depth": "D1",
+   "fields": {
+    "capcodes": [],
+    "carrier_offset_hz": 766,
+    "fc_hz": 929500000.0,
+    "frames": [
+     {
+      "a_word": "870C",
+      "blocks": 1,
+      "checksum_ok": false,
+      "constant_words": 0,
+      "fiw_bch_ok": true,
+      "fiw_ok": false,
+      "inverted": false,
+      "mode": "1600/2",
+      "phases": {
+       "A": {}
+      },
+      "t_s": 0.3325,
+      "timing_offset_samples": 10,
+      "words_ok": 0,
+      "words_tried": 8
+     }
+    ]
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -5.9,
+   "n_ok": 0,
+   "n_tried": 9,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "",
+   "verified": true,
+   "weak": false
+  },
+  "fm_broadcast@10": {
+   "confidence": 0.99,
+   "depth": "",
+   "fields": {
+    "blocks_ok": 0,
+    "carrier_offset_hz": 2539,
+    "fc_hz": 98100000.0,
+    "groups": 0,
+    "mpx_rate_hz": 228000.0,
+    "pilot": true
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -12.0,
+   "n_ok": 0,
+   "n_tried": 2318,
+   "ok": false,
+   "pass": false,
+   "payload": "not_attempted",
+   "variant": "",
+   "verified": true,
+   "weak": false
+  },
+  "fm_broadcast@15": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "blocks_ok": 45,
+    "callsign": "WWYR",
+    "carrier_offset_hz": 875,
+    "fc_hz": 98100000.0,
+    "group_types": {
+     "0A": 5,
+     "2A": 6
+    },
+    "groups": 11,
+    "mpx_rate_hz": 228000.0,
+    "pi": "9141",
+    "pi_codes": {
+     "9141": 11
+    },
+    "pilot": true,
+    "ps": "KARG    ",
+    "pty": 10,
+    "pty_name": "Country",
+    "radiotext_segments": {
+     "0": "ARGU",
+     "11": "GUS ",
+     "12": "LUT ",
+     "13": "CLAS",
+     "14": "SIFI",
+     "15": "ER A"
+    },
+    "tp": 1
+   },
+   "integrity_bits": 342.3,
+   "level": "confirmed",
+   "log10_pfa": -140.1,
+   "n_ok": 11,
+   "n_tried": 2318,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "stereo",
+   "verified": true,
+   "weak": false
+  },
+  "fm_broadcast@20": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "blocks_ok": 45,
+    "callsign": "WBKG",
+    "carrier_offset_hz": -597,
+    "fc_hz": 98100000.0,
+    "group_types": {
+     "0A": 5,
+     "2A": 5
+    },
+    "groups": 10,
+    "mpx_rate_hz": 228000.0,
+    "pi": "5856",
+    "pi_codes": {
+     "5856": 10
+    },
+    "pilot": true,
+    "ps": "KARG    ",
+    "pty": 10,
+    "pty_name": "Country",
+    "radiotext_segments": {
+     "0": "ARGU",
+     "1": "S LU",
+     "2": "T CL",
+     "3": "ASSI"
+    },
+    "tp": 1
+   },
+   "integrity_bits": 310.0,
+   "level": "confirmed",
+   "log10_pfa": -140.1,
+   "n_ok": 10,
+   "n_tried": 2318,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "stereo",
+   "verified": true,
+   "weak": false
+  },
+  "fm_broadcast@30": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "blocks_ok": 45,
+    "callsign": "WXVY",
+    "carrier_offset_hz": 2328,
+    "fc_hz": 98100000.0,
+    "group_types": {
+     "0A": 5,
+     "2A": 5
+    },
+    "groups": 10,
+    "mpx_rate_hz": 228000.0,
+    "pi": "939E",
+    "pi_codes": {
+     "939E": 10
+    },
+    "pilot": true,
+    "ps": "KARG    ",
+    "pty": 10,
+    "pty_name": "Country",
+    "radiotext_segments": {
+     "0": "ARGU",
+     "1": "S LU",
+     "2": "T CL",
+     "3": "ASSI"
+    },
+    "tp": 1
+   },
+   "integrity_bits": 310.0,
+   "level": "confirmed",
+   "log10_pfa": -140.1,
+   "n_ok": 10,
+   "n_tried": 2318,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "stereo",
+   "verified": true,
+   "weak": false
+  },
+  "ieee802154_oqpsk@10": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "bursts": 13,
+    "carrier_offset_hz": 2246,
+    "fc_hz": 2425000000.0,
+    "frames": [
+     {
+      "chip_err_mean": 0.03,
+      "dst": "0000",
+      "len": 19,
+      "pan": "2240",
+      "security": {
+       "enabled": false
+      },
+      "seq": 0,
+      "src": "66C2",
+      "t_s": 0.001001,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.01,
+      "dst": "0000",
+      "len": 48,
+      "pan": "2240",
+      "security": {
+       "enabled": false
+      },
+      "seq": 1,
+      "src": "9769",
+      "t_s": 0.003012,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.01,
+      "dst": "0000",
+      "len": 36,
+      "pan": "2240",
+      "security": {
+       "enabled": false
+      },
+      "seq": 2,
+      "src": "9C80",
+      "t_s": 0.006447,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 16,
+      "pan": "2240",
+      "security": {
+       "enabled": false
+      },
+      "seq": 3,
+      "src": "E7EA",
+      "t_s": 0.009393,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.04,
+      "dst": "0000",
+      "len": 41,
+      "pan": "2240",
+      "security": {
+       "enabled": false
+      },
+      "seq": 4,
+      "src": "D6C3",
+      "t_s": 0.01319,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.42,
+      "dst": "0000",
+      "len": 30,
+      "pan": "2240",
+      "security": {
+       "enabled": false
+      },
+      "seq": 5,
+      "src": "B278",
+      "t_s": 0.017093,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.03,
+      "dst": "0000",
+      "len": 15,
+      "pan": "2240",
+      "security": {
+       "enabled": false
+      },
+      "seq": 6,
+      "src": "4961",
+      "t_s": 0.020125,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.02,
+      "dst": "0000",
+      "len": 45,
+      "pan": "2240",
+      "security": {
+       "enabled": false
+      },
+      "seq": 7,
+      "src": "E0F3",
+      "t_s": 0.022449,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.01,
+      "dst": "0000",
+      "len": 43,
+      "pan": "2240",
+      "security": {
+       "enabled": false
+      },
+      "seq": 8,
+      "src": "568E",
+      "t_s": 0.027864,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.03,
+      "dst": "0000",
+      "len": 37,
+      "pan": "2240",
+      "security": {
+       "enabled": false
+      },
+      "seq": 9,
+      "src": "E869",
+      "t_s": 0.030912,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.02,
+      "dst": "0000",
+      "len": 29,
+      "pan": "2240",
+      "security": {
+       "enabled": false
+      },
+      "seq": 10,
+      "src": "7CF2",
+      "t_s": 0.036026,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.2,
+      "dst": "0000",
+      "len": 20,
+      "pan": "2240",
+      "security": {
+       "enabled": false
+      },
+      "seq": 11,
+      "src": "C29E",
+      "t_s": 0.039542,
+      "type": "data",
+      "version": 0
+     }
+    ],
+    "frames_secured": 0,
+    "pans": [
+     "2240"
+    ],
+    "security_levels": []
+   },
+   "integrity_bits": 208.0,
+   "level": "confirmed",
+   "log10_pfa": -181.6,
+   "n_ok": 13,
+   "n_tried": 13,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "O-QPSK 2.4 GHz",
+   "verified": true,
+   "weak": false
+  },
+  "ieee802154_oqpsk@15": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "bursts": 12,
+    "carrier_offset_hz": 1083,
+    "fc_hz": 2425000000.0,
+    "frames": [
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 35,
+      "pan": "89DF",
+      "security": {
+       "enabled": false
+      },
+      "seq": 0,
+      "src": "3730",
+      "t_s": 0.001001,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 39,
+      "pan": "89DF",
+      "security": {
+       "enabled": false
+      },
+      "seq": 1,
+      "src": "9A22",
+      "t_s": 0.006189,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 35,
+      "pan": "89DF",
+      "security": {
+       "enabled": false
+      },
+      "seq": 2,
+      "src": "E15C",
+      "t_s": 0.008859,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 37,
+      "pan": "89DF",
+      "security": {
+       "enabled": false
+      },
+      "seq": 3,
+      "src": "4FB7",
+      "t_s": 0.013118,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 20,
+      "pan": "89DF",
+      "security": {
+       "enabled": false
+      },
+      "seq": 4,
+      "src": "C524",
+      "t_s": 0.016099,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 42,
+      "pan": "89DF",
+      "security": {
+       "enabled": false
+      },
+      "seq": 5,
+      "src": "25E8",
+      "t_s": 0.020799,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 39,
+      "pan": "89DF",
+      "security": {
+       "enabled": false
+      },
+      "seq": 6,
+      "src": "9C18",
+      "t_s": 0.02424,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 33,
+      "pan": "89DF",
+      "security": {
+       "enabled": false
+      },
+      "seq": 7,
+      "src": "DE42",
+      "t_s": 0.028921,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 40,
+      "pan": "89DF",
+      "security": {
+       "enabled": false
+      },
+      "seq": 8,
+      "src": "D7FA",
+      "t_s": 0.033052,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 30,
+      "pan": "89DF",
+      "security": {
+       "enabled": false
+      },
+      "seq": 9,
+      "src": "2036",
+      "t_s": 0.038491,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 17,
+      "pan": "89DF",
+      "security": {
+       "enabled": false
+      },
+      "seq": 10,
+      "src": "00C3",
+      "t_s": 0.040807,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 25,
+      "pan": "89DF",
+      "security": {
+       "enabled": false
+      },
+      "seq": 11,
+      "src": "6BEB",
+      "t_s": 0.044459,
+      "type": "data",
+      "version": 0
+     }
+    ],
+    "frames_secured": 0,
+    "pans": [
+     "89DF"
+    ],
+    "security_levels": []
+   },
+   "integrity_bits": 192.0,
+   "level": "confirmed",
+   "log10_pfa": -167.3,
+   "n_ok": 12,
+   "n_tried": 12,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "O-QPSK 2.4 GHz",
+   "verified": true,
+   "weak": false
+  },
+  "ieee802154_oqpsk@20": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "bursts": 13,
+    "carrier_offset_hz": -26993,
+    "fc_hz": 2425000000.0,
+    "frames": [
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 43,
+      "pan": "4D29",
+      "security": {
+       "enabled": false
+      },
+      "seq": 0,
+      "src": "42F5",
+      "t_s": 0.001001,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 21,
+      "pan": "4D29",
+      "security": {
+       "enabled": false
+      },
+      "seq": 1,
+      "src": "DDDD",
+      "t_s": 0.006431,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 24,
+      "pan": "4D29",
+      "security": {
+       "enabled": false
+      },
+      "seq": 2,
+      "src": "B93E",
+      "t_s": 0.009713,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 39,
+      "pan": "4D29",
+      "security": {
+       "enabled": false
+      },
+      "seq": 3,
+      "src": "A207",
+      "t_s": 0.013165,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 15,
+      "pan": "4D29",
+      "security": {
+       "enabled": false
+      },
+      "seq": 4,
+      "src": "B54D",
+      "t_s": 0.015642,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 27,
+      "pan": "4D29",
+      "security": {
+       "enabled": false
+      },
+      "seq": 5,
+      "src": "9084",
+      "t_s": 0.017545,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 41,
+      "pan": "4D29",
+      "security": {
+       "enabled": false
+      },
+      "seq": 6,
+      "src": "03DE",
+      "t_s": 0.021588,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 47,
+      "pan": "4D29",
+      "security": {
+       "enabled": false
+      },
+      "seq": 7,
+      "src": "CFD8",
+      "t_s": 0.024498,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 28,
+      "pan": "4D29",
+      "security": {
+       "enabled": false
+      },
+      "seq": 8,
+      "src": "FA79",
+      "t_s": 0.03019,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 39,
+      "pan": "4D29",
+      "security": {
+       "enabled": false
+      },
+      "seq": 9,
+      "src": "5A98",
+      "t_s": 0.033324,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 39,
+      "pan": "4D29",
+      "security": {
+       "enabled": false
+      },
+      "seq": 10,
+      "src": "3445",
+      "t_s": 0.036823,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 38,
+      "pan": "4D29",
+      "security": {
+       "enabled": false
+      },
+      "seq": 11,
+      "src": "CE77",
+      "t_s": 0.041602,
+      "type": "data",
+      "version": 0
+     }
+    ],
+    "frames_secured": 0,
+    "pans": [
+     "4D29"
+    ],
+    "security_levels": []
+   },
+   "integrity_bits": 208.0,
+   "level": "confirmed",
+   "log10_pfa": -181.6,
+   "n_ok": 13,
+   "n_tried": 13,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "O-QPSK 2.4 GHz",
+   "verified": true,
+   "weak": false
+  },
+  "ieee802154_oqpsk@30": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "bursts": 12,
+    "carrier_offset_hz": 7038,
+    "fc_hz": 2425000000.0,
+    "frames": [
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 47,
+      "pan": "8C64",
+      "security": {
+       "enabled": false
+      },
+      "seq": 0,
+      "src": "B5CC",
+      "t_s": 0.001001,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 45,
+      "pan": "8C64",
+      "security": {
+       "enabled": false
+      },
+      "seq": 1,
+      "src": "3186",
+      "t_s": 0.006388,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 36,
+      "pan": "8C64",
+      "security": {
+       "enabled": false
+      },
+      "seq": 2,
+      "src": "07FD",
+      "t_s": 0.010834,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 36,
+      "pan": "8C64",
+      "security": {
+       "enabled": false
+      },
+      "seq": 3,
+      "src": "4C8C",
+      "t_s": 0.014453,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 26,
+      "pan": "8C64",
+      "security": {
+       "enabled": false
+      },
+      "seq": 4,
+      "src": "39F3",
+      "t_s": 0.01867,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 36,
+      "pan": "8C64",
+      "security": {
+       "enabled": false
+      },
+      "seq": 5,
+      "src": "1D24",
+      "t_s": 0.022872,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 27,
+      "pan": "8C64",
+      "security": {
+       "enabled": false
+      },
+      "seq": 6,
+      "src": "31CB",
+      "t_s": 0.025881,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 17,
+      "pan": "8C64",
+      "security": {
+       "enabled": false
+      },
+      "seq": 7,
+      "src": "09DB",
+      "t_s": 0.027975,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 36,
+      "pan": "8C64",
+      "security": {
+       "enabled": false
+      },
+      "seq": 8,
+      "src": "B23B",
+      "t_s": 0.030431,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 36,
+      "pan": "8C64",
+      "security": {
+       "enabled": false
+      },
+      "seq": 9,
+      "src": "A374",
+      "t_s": 0.03295,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 45,
+      "pan": "8C64",
+      "security": {
+       "enabled": false
+      },
+      "seq": 10,
+      "src": "B968",
+      "t_s": 0.037247,
+      "type": "data",
+      "version": 0
+     },
+     {
+      "chip_err_mean": 0.0,
+      "dst": "0000",
+      "len": 49,
+      "pan": "8C64",
+      "security": {
+       "enabled": false
+      },
+      "seq": 11,
+      "src": "4683",
+      "t_s": 0.041728,
+      "type": "data",
+      "version": 0
+     }
+    ],
+    "frames_secured": 0,
+    "pans": [
+     "8C64"
+    ],
+    "security_levels": []
+   },
+   "integrity_bits": 192.0,
+   "level": "confirmed",
+   "log10_pfa": -167.3,
+   "n_ok": 12,
+   "n_tried": 12,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "O-QPSK 2.4 GHz",
+   "verified": true,
+   "weak": false
+  },
+  "itron_ert@10": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "bursts": 1,
+    "carrier_offset_hz": 12065,
+    "chip_rate_hz": 32774.2,
+    "fc_hz": 915000000.0,
+    "meters": [
+     {
+      "id": 8979250,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 2
+     },
+     {
+      "id": 40365871,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 6
+     },
+     {
+      "id": 58272914,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 5
+     },
+     {
+      "id": 30802591,
+      "kind": "SCM+",
+      "packets": 1,
+      "type": 156
+     },
+     {
+      "id": 65918860,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 15
+     },
+     {
+      "id": 37160216,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 14
+     }
+    ],
+    "packets": [
+     {
+      "chip_rate_hz": 32773.2,
+      "consumption": 9899108,
+      "id": 8979250,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 2
+     },
+     {
+      "chip_rate_hz": 32773.2,
+      "consumption": 15572796,
+      "id": 40365871,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 6
+     },
+     {
+      "chip_rate_hz": 32798.0,
+      "consumption": 7444618,
+      "id": 58272914,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 5
+     },
+     {
+      "chip_rate_hz": 32775.2,
+      "consumption": 8596348,
+      "crc_form": "legacy^1D0F",
+      "id": 30802591,
+      "inverted": false,
+      "kind": "SCM+",
+      "tamper": 0,
+      "type": 156
+     },
+     {
+      "chip_rate_hz": 32763.1,
+      "consumption": 5173530,
+      "id": 65918860,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 15
+     },
+     {
+      "chip_rate_hz": 32778.7,
+      "consumption": 9925322,
+      "id": 37160216,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 14
+     }
+    ],
+    "sync_hits": 6
+   },
+   "integrity_bits": 93.2,
+   "level": "confirmed",
+   "log10_pfa": -16.2,
+   "n_ok": 6,
+   "n_tried": 7,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "ERT_meter",
+   "verified": true,
+   "weak": false
+  },
+  "itron_ert@15": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "bursts": 7,
+    "carrier_offset_hz": -3762,
+    "chip_rate_hz": 32768.9,
+    "fc_hz": 915000000.0,
+    "meters": [
+     {
+      "id": 36143109,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 9
+     },
+     {
+      "id": 6313188,
+      "kind": "SCM+",
+      "packets": 1,
+      "type": 156
+     },
+     {
+      "id": 1453243,
+      "kind": "SCM+",
+      "packets": 1,
+      "type": 156
+     },
+     {
+      "id": 2973206,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 12
+     },
+     {
+      "id": 14470695,
+      "kind": "SCM+",
+      "packets": 1,
+      "type": 156
+     },
+     {
+      "id": 21970347,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 10
+     },
+     {
+      "id": 26502005,
+      "kind": "SCM+",
+      "packets": 1,
+      "type": 156
+     }
+    ],
+    "packets": [
+     {
+      "chip_rate_hz": 32767.0,
+      "consumption": 12865776,
+      "id": 36143109,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 9
+     },
+     {
+      "chip_rate_hz": 32770.6,
+      "consumption": 7793313,
+      "crc_form": "legacy^1D0F",
+      "id": 6313188,
+      "inverted": false,
+      "kind": "SCM+",
+      "tamper": 0,
+      "type": 156
+     },
+     {
+      "chip_rate_hz": 32769.7,
+      "consumption": 14858078,
+      "crc_form": "legacy^1D0F",
+      "id": 1453243,
+      "inverted": false,
+      "kind": "SCM+",
+      "tamper": 0,
+      "type": 156
+     },
+     {
+      "chip_rate_hz": 32768.9,
+      "consumption": 11670632,
+      "id": 2973206,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 12
+     },
+     {
+      "chip_rate_hz": 32768.3,
+      "consumption": 11603454,
+      "crc_form": "legacy^1D0F",
+      "id": 14470695,
+      "inverted": false,
+      "kind": "SCM+",
+      "tamper": 0,
+      "type": 156
+     },
+     {
+      "chip_rate_hz": 32769.8,
+      "consumption": 14951748,
+      "id": 21970347,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 10
+     },
+     {
+      "chip_rate_hz": 32768.3,
+      "consumption": 15945374,
+      "crc_form": "legacy^1D0F",
+      "id": 26502005,
+      "inverted": false,
+      "kind": "SCM+",
+      "tamper": 0,
+      "type": 156
+     }
+    ],
+    "sync_hits": 7
+   },
+   "integrity_bits": 103.6,
+   "level": "confirmed",
+   "log10_pfa": -25.2,
+   "n_ok": 7,
+   "n_tried": 11,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "ERT_meter",
+   "verified": true,
+   "weak": false
+  },
+  "itron_ert@20": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "bursts": 6,
+    "carrier_offset_hz": -2326,
+    "chip_rate_hz": 32769.0,
+    "fc_hz": 915000000.0,
+    "meters": [
+     {
+      "id": 20227490,
+      "kind": "SCM+",
+      "packets": 1,
+      "type": 156
+     },
+     {
+      "id": 23088916,
+      "kind": "SCM+",
+      "packets": 1,
+      "type": 156
+     },
+     {
+      "id": 16266903,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 6
+     },
+     {
+      "id": 64308172,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 12
+     },
+     {
+      "id": 56703991,
+      "kind": "SCM+",
+      "packets": 1,
+      "type": 156
+     },
+     {
+      "id": 52491924,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 3
+     }
+    ],
+    "packets": [
+     {
+      "chip_rate_hz": 32768.3,
+      "consumption": 13104978,
+      "crc_form": "legacy^1D0F",
+      "id": 20227490,
+      "inverted": false,
+      "kind": "SCM+",
+      "tamper": 0,
+      "type": 156
+     },
+     {
+      "chip_rate_hz": 32769.2,
+      "consumption": 1494814,
+      "crc_form": "legacy^1D0F",
+      "id": 23088916,
+      "inverted": false,
+      "kind": "SCM+",
+      "tamper": 0,
+      "type": 156
+     },
+     {
+      "chip_rate_hz": 32766.4,
+      "consumption": 11751839,
+      "id": 16266903,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 6
+     },
+     {
+      "chip_rate_hz": 32768.9,
+      "consumption": 11275283,
+      "id": 64308172,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 12
+     },
+     {
+      "chip_rate_hz": 32769.1,
+      "consumption": 3514583,
+      "crc_form": "legacy^1D0F",
+      "id": 56703991,
+      "inverted": false,
+      "kind": "SCM+",
+      "tamper": 0,
+      "type": 156
+     },
+     {
+      "chip_rate_hz": 32769.1,
+      "consumption": 7780003,
+      "id": 52491924,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 3
+     }
+    ],
+    "sync_hits": 6
+   },
+   "integrity_bits": 89.6,
+   "level": "confirmed",
+   "log10_pfa": -21.6,
+   "n_ok": 6,
+   "n_tried": 9,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "ERT_meter",
+   "verified": true,
+   "weak": false
+  },
+  "itron_ert@30": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "bursts": 7,
+    "carrier_offset_hz": 6430,
+    "chip_rate_hz": 32768.6,
+    "fc_hz": 915000000.0,
+    "meters": [
+     {
+      "id": 36803950,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 14
+     },
+     {
+      "id": 45146201,
+      "kind": "SCM+",
+      "packets": 1,
+      "type": 156
+     },
+     {
+      "id": 2661407,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 14
+     },
+     {
+      "id": 20289780,
+      "kind": "SCM+",
+      "packets": 1,
+      "type": 156
+     },
+     {
+      "id": 7689689,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 3
+     },
+     {
+      "id": 6962067,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 7
+     },
+     {
+      "id": 63963847,
+      "kind": "SCM",
+      "packets": 1,
+      "type": 14
+     }
+    ],
+    "packets": [
+     {
+      "chip_rate_hz": 32768.6,
+      "consumption": 9605294,
+      "id": 36803950,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 14
+     },
+     {
+      "chip_rate_hz": 32768.8,
+      "consumption": 11698514,
+      "crc_form": "legacy^1D0F",
+      "id": 45146201,
+      "inverted": false,
+      "kind": "SCM+",
+      "tamper": 0,
+      "type": 156
+     },
+     {
+      "chip_rate_hz": 32768.6,
+      "consumption": 16419352,
+      "id": 2661407,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 14
+     },
+     {
+      "chip_rate_hz": 32767.8,
+      "consumption": 9903221,
+      "crc_form": "legacy^1D0F",
+      "id": 20289780,
+      "inverted": false,
+      "kind": "SCM+",
+      "tamper": 0,
+      "type": 156
+     },
+     {
+      "chip_rate_hz": 32768.1,
+      "consumption": 10958215,
+      "id": 7689689,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 3
+     },
+     {
+      "chip_rate_hz": 32768.9,
+      "consumption": 324120,
+      "id": 6962067,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 7
+     },
+     {
+      "chip_rate_hz": 32768.4,
+      "consumption": 5167814,
+      "id": 63963847,
+      "inverted": false,
+      "kind": "SCM",
+      "tamper_enc": 0,
+      "tamper_phy": 0,
+      "type": 14
+     }
+    ],
+    "sync_hits": 7
+   },
+   "integrity_bits": 106.8,
+   "level": "confirmed",
+   "log10_pfa": -25.3,
+   "n_ok": 7,
+   "n_tried": 9,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "ERT_meter",
+   "verified": true,
+   "weak": false
+  },
+  "lte_downlink@10": {
+   "confidence": 0.99,
+   "depth": "D1",
+   "fields": {
+    "carrier_offset_hz": 576,
+    "cells": [
+     66
+    ],
+    "cells_tried": 1,
+    "duplex": "FDD",
+    "fc_hz": 751000000.0,
+    "half_frame_samples": 9600.0,
+    "nid1": 22,
+    "nid2": 0,
+    "pbch_crc_pass": 0,
+    "pbch_frames": 3,
+    "pci": 66,
+    "pss_repeats": 6,
+    "pss_stat": 305.3,
+    "sss_z": 14.9
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -81.5,
+   "n_ok": 0,
+   "n_tried": 36,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "LTE",
+   "verified": true,
+   "weak": false
+  },
+  "lte_downlink@15": {
+   "confidence": 0.99,
+   "depth": "D1",
+   "fields": {
+    "carrier_offset_hz": 570,
+    "cells": [
+     271
+    ],
+    "cells_tried": 1,
+    "duplex": "FDD",
+    "fc_hz": 751000000.0,
+    "half_frame_samples": 9600.0,
+    "nid1": 90,
+    "nid2": 1,
+    "pbch_crc_pass": 0,
+    "pbch_frames": 3,
+    "pci": 271,
+    "pss_repeats": 6,
+    "pss_stat": 323.2,
+    "sss_z": 15.0
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -88.1,
+   "n_ok": 0,
+   "n_tried": 36,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "LTE",
+   "verified": true,
+   "weak": false
+  },
+  "lte_downlink@20": {
+   "confidence": 0.99,
+   "depth": "D1",
+   "fields": {
+    "carrier_offset_hz": 85,
+    "cells": [
+     152
+    ],
+    "cells_tried": 1,
+    "duplex": "FDD",
+    "fc_hz": 751000000.0,
+    "half_frame_samples": 9600.0,
+    "nid1": 50,
+    "nid2": 2,
+    "pbch_crc_pass": 0,
+    "pbch_frames": 3,
+    "pci": 152,
+    "pss_repeats": 6,
+    "pss_stat": 346.1,
+    "sss_z": 14.1
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -95.1,
+   "n_ok": 0,
+   "n_tried": 36,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "LTE",
+   "verified": true,
+   "weak": false
+  },
+  "lte_downlink@30": {
+   "confidence": 0.99,
+   "depth": "D1",
+   "fields": {
+    "carrier_offset_hz": 640,
+    "cells": [
+     278
+    ],
+    "cells_tried": 1,
+    "duplex": "FDD",
+    "fc_hz": 751000000.0,
+    "half_frame_samples": 9600.0,
+    "nid1": 92,
+    "nid2": 2,
+    "pbch_crc_pass": 0,
+    "pbch_frames": 3,
+    "pci": 278,
+    "pss_repeats": 6,
+    "pss_stat": 348.8,
+    "sss_z": 14.4
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -96.1,
+   "n_ok": 0,
+   "n_tried": 36,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "LTE",
+   "verified": true,
+   "weak": false
+  },
+  "mode_s_adsb_1090@10": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "callsigns": [
+     "N0314",
+     "N0426",
+     "N0707",
+     "N109",
+     "N12437",
+     "N14002",
+     "N1764",
+     "N1977",
+     "N3819",
+     "N39712",
+     "N67515",
+     "N691"
+    ],
+    "carrier_offset_hz": -42977,
+    "corrected": 5,
+    "df_counts": {
+     "11": 8,
+     "17": 35
+    },
+    "fc_hz": 1090000000.0,
+    "icao": [
+     "A000BC",
+     "A00047",
+     "A0003B",
+     "A000DD",
+     "A0008F",
+     "A00077",
+     "A000DA",
+     "A0004B",
+     "A000C3",
+     "A00045",
+     "A000AC",
+     "A0009F"
+    ],
+    "messages_tried": 46,
+    "n_preambles": 66
+   },
+   "integrity_bits": 927.1,
+   "level": "confirmed",
+   "log10_pfa": -304.6,
+   "n_ok": 43,
+   "n_tried": 46,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "ModeS",
+   "verified": true,
+   "weak": false
+  },
+  "mode_s_adsb_1090@15": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "callsigns": [
+     "N04249",
+     "N0684",
+     "N075",
+     "N0919",
+     "N142",
+     "N210",
+     "N393",
+     "N4885",
+     "N5306",
+     "N5483",
+     "N5822",
+     "N6164"
+    ],
+    "carrier_offset_hz": 83831,
+    "corrected": 0,
+    "df_counts": {
+     "11": 16,
+     "17": 56
+    },
+    "fc_hz": 1090000000.0,
+    "icao": [
+     "A000E5",
+     "A00012",
+     "A00005",
+     "A0009F",
+     "A00052",
+     "A00089",
+     "A000F8",
+     "A00077",
+     "A00059",
+     "A00060",
+     "A0003C",
+     "A000B3"
+    ],
+    "messages_tried": 72,
+    "n_preambles": 92
+   },
+   "integrity_bits": 1616.0,
+   "level": "confirmed",
+   "log10_pfa": -699.2,
+   "n_ok": 72,
+   "n_tried": 72,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "ModeS",
+   "verified": true,
+   "weak": false
+  },
+  "mode_s_adsb_1090@20": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "callsigns": [
+     "N0014",
+     "N1576",
+     "N17978",
+     "N18586",
+     "N191",
+     "N2779",
+     "N2964",
+     "N3381",
+     "N3878",
+     "N475",
+     "N52175",
+     "N763"
+    ],
+    "carrier_offset_hz": 24630,
+    "corrected": 0,
+    "df_counts": {
+     "11": 15,
+     "17": 54
+    },
+    "fc_hz": 1090000000.0,
+    "icao": [
+     "A000D5",
+     "A00022",
+     "A000CC",
+     "A000FD",
+     "A0005D",
+     "A0006E",
+     "A000BF",
+     "A0004C",
+     "A0006D",
+     "A000B7",
+     "A00007",
+     "A000B2"
+    ],
+    "messages_tried": 69,
+    "n_preambles": 86
+   },
+   "integrity_bits": 1551.0,
+   "level": "confirmed",
+   "log10_pfa": -670.8,
+   "n_ok": 69,
+   "n_tried": 69,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "ModeS",
+   "verified": true,
+   "weak": false
+  },
+  "mode_s_adsb_1090@30": {
+   "confidence": 1.0,
+   "depth": "D4",
+   "fields": {
+    "callsigns": [
+     "N0348",
+     "N07343",
+     "N090",
+     "N11358",
+     "N1622",
+     "N22227",
+     "N24882",
+     "N2871",
+     "N3294",
+     "N3516",
+     "N380",
+     "N5028"
+    ],
+    "carrier_offset_hz": -91544,
+    "corrected": 0,
+    "df_counts": {
+     "11": 13,
+     "17": 61
+    },
+    "fc_hz": 1090000000.0,
+    "icao": [
+     "A000B5",
+     "A0002E",
+     "A0005B",
+     "A00095",
+     "A0006F",
+     "A000D6",
+     "A00034",
+     "A0007F",
+     "A000BA",
+     "A0002C",
+     "A000FC",
+     "A00039"
+    ],
+    "messages_tried": 74,
+    "n_preambles": 100
+   },
+   "integrity_bits": 1685.0,
+   "level": "confirmed",
+   "log10_pfa": -716.7,
+   "n_ok": 74,
+   "n_tried": 74,
+   "ok": true,
+   "pass": true,
+   "payload": "clear",
+   "variant": "ModeS",
+   "verified": true,
+   "weak": false
+  },
+  "p25_phase1@10": {
+   "confidence": 1.0,
+   "depth": "D2",
+   "fields": {
+    "carrier_offset_hz": -171,
+    "duids": {
+     "HDU": 1,
+     "LDU1": 2
+    },
+    "fc_hz": 460000000.0,
+    "frame_syncs": 3,
+    "nac": "224",
+    "nid_ok": 3,
+    "nids": [
+     {
+      "duid": "LDU1",
+      "n": 2,
+      "nac": "224"
+     },
+     {
+      "duid": "HDU",
+      "n": 1,
+      "nac": "224"
+     }
+    ]
+   },
+   "integrity_bits": 122.6,
+   "level": "confirmed",
+   "log10_pfa": -12.3,
+   "n_ok": 3,
+   "n_tried": 6,
+   "ok": true,
+   "pass": true,
+   "payload": "unknown",
+   "variant": "P25 phase 1 C4FM",
+   "verified": true,
+   "weak": false
+  },
+  "p25_phase1@15": {
+   "confidence": 1.0,
+   "depth": "D2",
+   "fields": {
+    "carrier_offset_hz": -544,
+    "duids": {
+     "LDU1": 2,
+     "LDU2": 1
+    },
+    "fc_hz": 460000000.0,
+    "frame_syncs": 3,
+    "nac": "89E",
+    "nid_ok": 3,
+    "nids": [
+     {
+      "duid": "LDU1",
+      "n": 2,
+      "nac": "89E"
+     },
+     {
+      "duid": "LDU2",
+      "n": 1,
+      "nac": "89E"
+     }
+    ]
+   },
+   "integrity_bits": 139.7,
+   "level": "confirmed",
+   "log10_pfa": -11.5,
+   "n_ok": 3,
+   "n_tried": 6,
+   "ok": true,
+   "pass": true,
+   "payload": "unknown",
+   "variant": "P25 phase 1 C4FM",
+   "verified": true,
+   "weak": false
+  },
+  "p25_phase1@20": {
+   "confidence": 1.0,
+   "depth": "D2",
+   "fields": {
+    "carrier_offset_hz": -790,
+    "duids": {
+     "HDU": 1,
+     "LDU2": 2
+    },
+    "fc_hz": 460000000.0,
+    "frame_syncs": 3,
+    "nac": "4D2",
+    "nid_ok": 3,
+    "nids": [
+     {
+      "duid": "LDU2",
+      "n": 2,
+      "nac": "4D2"
+     },
+     {
+      "duid": "HDU",
+      "n": 1,
+      "nac": "4D2"
+     }
+    ]
+   },
+   "integrity_bits": 127.6,
+   "level": "confirmed",
+   "log10_pfa": -11.5,
+   "n_ok": 3,
+   "n_tried": 6,
+   "ok": true,
+   "pass": true,
+   "payload": "unknown",
+   "variant": "P25 phase 1 C4FM",
+   "verified": true,
+   "weak": false
+  },
+  "p25_phase1@30": {
+   "confidence": 1.0,
+   "depth": "D2",
+   "fields": {
+    "carrier_offset_hz": 44,
+    "duids": {
+     "HDU": 1,
+     "LDU2": 2
+    },
+    "fc_hz": 460000000.0,
+    "frame_syncs": 3,
+    "nac": "8C6",
+    "nid_ok": 3,
+    "nids": [
+     {
+      "duid": "LDU2",
+      "n": 2,
+      "nac": "8C6"
+     },
+     {
+      "duid": "HDU",
+      "n": 1,
+      "nac": "8C6"
+     }
+    ]
+   },
+   "integrity_bits": 127.6,
+   "level": "confirmed",
+   "log10_pfa": -11.5,
+   "n_ok": 3,
+   "n_tried": 6,
+   "ok": true,
+   "pass": true,
+   "payload": "unknown",
+   "variant": "P25 phase 1 C4FM",
+   "verified": true,
+   "weak": false
+  },
+  "pocsag@10": {
+   "confidence": 1.0,
+   "depth": "D3",
+   "fields": {
+    "addresses": [
+     {
+      "func": 1,
+      "n": 1,
+      "ric": 1671801
+     },
+     {
+      "func": 1,
+      "n": 1,
+      "ric": 311075
+     },
+     {
+      "func": 3,
+      "n": 1,
+      "ric": 1582414
+     },
+     {
+      "func": 1,
+      "n": 1,
+      "ric": 1072950
+     }
+    ],
+    "batches": 3,
+    "baud": 512.0,
+    "carrier_offset_hz": 1182,
+    "codewords": 47,
+    "codewords_ok": 47,
+    "constant_words": 0,
+    "fc_hz": 929500000.0,
+    "idle": 31,
+    "inverted": false,
+    "message_codewords": 12,
+    "syncs": 3,
+    "transmissions": 1
+   },
+   "integrity_bits": 517.0,
+   "level": "confirmed",
+   "log10_pfa": -21.2,
+   "n_ok": 47,
+   "n_tried": 47,
+   "ok": true,
+   "pass": true,
+   "payload": "unknown",
+   "variant": "POCSAG 512",
+   "verified": true,
+   "weak": false
+  },
+  "pocsag@15": {
+   "confidence": 1.0,
+   "depth": "D3",
+   "fields": {
+    "addresses": [
+     {
+      "func": 1,
+      "n": 1,
+      "ric": 1303776
+     },
+     {
+      "func": 1,
+      "n": 1,
+      "ric": 1727837
+     },
+     {
+      "func": 3,
+      "n": 1,
+      "ric": 281651
+     },
+     {
+      "func": 2,
+      "n": 1,
+      "ric": 1688294
+     },
+     {
+      "func": 1,
+      "n": 1,
+      "ric": 2010441
+     }
+    ],
+    "batches": 3,
+    "baud": 1200.0,
+    "carrier_offset_hz": -88,
+    "codewords": 47,
+    "codewords_ok": 47,
+    "constant_words": 0,
+    "fc_hz": 929500000.0,
+    "idle": 29,
+    "inverted": false,
+    "message_codewords": 13,
+    "syncs": 3,
+    "transmissions": 1
+   },
+   "integrity_bits": 517.0,
+   "level": "confirmed",
+   "log10_pfa": -21.6,
+   "n_ok": 47,
+   "n_tried": 47,
+   "ok": true,
+   "pass": true,
+   "payload": "unknown",
+   "variant": "POCSAG 1200",
+   "verified": true,
+   "weak": false
+  },
+  "pocsag@20": {
+   "confidence": 1.0,
+   "depth": "D3",
+   "fields": {
+    "addresses": [
+     {
+      "func": 2,
+      "n": 1,
+      "ric": 810225
+     },
+     {
+      "func": 0,
+      "n": 1,
+      "ric": 1984792
+     },
+     {
+      "func": 3,
+      "n": 1,
+      "ric": 1302331
+     },
+     {
+      "func": 3,
+      "n": 1,
+      "ric": 414345
+     }
+    ],
+    "batches": 3,
+    "baud": 512.0,
+    "carrier_offset_hz": 833,
+    "codewords": 47,
+    "codewords_ok": 47,
+    "constant_words": 0,
+    "fc_hz": 929500000.0,
+    "idle": 34,
+    "inverted": false,
+    "message_codewords": 9,
+    "syncs": 3,
+    "transmissions": 1
+   },
+   "integrity_bits": 517.0,
+   "level": "confirmed",
+   "log10_pfa": -21.2,
+   "n_ok": 47,
+   "n_tried": 47,
+   "ok": true,
+   "pass": true,
+   "payload": "unknown",
+   "variant": "POCSAG 512",
+   "verified": true,
+   "weak": false
+  },
+  "pocsag@30": {
+   "confidence": 1.0,
+   "depth": "D3",
+   "fields": {
+    "addresses": [
+     {
+      "func": 0,
+      "n": 1,
+      "ric": 1035077
+     },
+     {
+      "func": 0,
+      "n": 1,
+      "ric": 84129
+     },
+     {
+      "func": 3,
+      "n": 1,
+      "ric": 1865747
+     },
+     {
+      "func": 0,
+      "n": 1,
+      "ric": 2063257
+     },
+     {
+      "func": 2,
+      "n": 1,
+      "ric": 890588
+     },
+     {
+      "func": 0,
+      "n": 1,
+      "ric": 598103
+     }
+    ],
+    "batches": 3,
+    "baud": 1200.0,
+    "carrier_offset_hz": 1481,
+    "codewords": 47,
+    "codewords_ok": 47,
+    "constant_words": 0,
+    "fc_hz": 929500000.0,
+    "idle": 30,
+    "inverted": false,
+    "message_codewords": 11,
+    "syncs": 3,
+    "transmissions": 1
+   },
+   "integrity_bits": 517.0,
+   "level": "confirmed",
+   "log10_pfa": -21.6,
+   "n_ok": 47,
+   "n_tried": 47,
+   "ok": true,
+   "pass": true,
+   "payload": "unknown",
+   "variant": "POCSAG 1200",
+   "verified": true,
+   "weak": false
+  },
+  "uat_978@10": {
+   "confidence": 0.99,
+   "depth": "D1",
+   "fields": {
+    "address_qualifiers": {},
+    "addresses": [],
+    "bursts": 14,
+    "callsigns": [],
+    "carrier_offset_hz": 23017,
+    "fc_hz": 978000000.0,
+    "frames": {},
+    "payload_types": {},
+    "positions": [],
+    "rs_errors": [],
+    "sync_hits": 14,
+    "uplink_stations": []
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -39.5,
+   "n_ok": 0,
+   "n_tried": 30,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "",
+   "verified": true,
+   "weak": false
+  },
+  "uat_978@15": {
+   "confidence": 0.99,
+   "depth": "D1",
+   "fields": {
+    "address_qualifiers": {},
+    "addresses": [],
+    "bursts": 14,
+    "callsigns": [],
+    "carrier_offset_hz": 2246,
+    "fc_hz": 978000000.0,
+    "frames": {},
+    "payload_types": {},
+    "positions": [],
+    "rs_errors": [],
+    "sync_hits": 14,
+    "uplink_stations": []
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -40.1,
+   "n_ok": 0,
+   "n_tried": 21,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "",
+   "verified": true,
+   "weak": false
+  },
+  "uat_978@20": {
+   "confidence": 0.99,
+   "depth": "D1",
+   "fields": {
+    "address_qualifiers": {},
+    "addresses": [],
+    "bursts": 12,
+    "callsigns": [],
+    "carrier_offset_hz": -20659,
+    "fc_hz": 978000000.0,
+    "frames": {},
+    "payload_types": {},
+    "positions": [],
+    "rs_errors": [],
+    "sync_hits": 12,
+    "uplink_stations": []
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -33.8,
+   "n_ok": 0,
+   "n_tried": 27,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "",
+   "verified": true,
+   "weak": false
+  },
+  "uat_978@30": {
+   "confidence": 0.99,
+   "depth": "D1",
+   "fields": {
+    "address_qualifiers": {},
+    "addresses": [],
+    "bursts": 16,
+    "callsigns": [],
+    "carrier_offset_hz": 8808,
+    "fc_hz": 978000000.0,
+    "frames": {},
+    "payload_types": {},
+    "positions": [],
+    "rs_errors": [],
+    "sync_hits": 16,
+    "uplink_stations": []
+   },
+   "integrity_bits": 0.0,
+   "level": "verified",
+   "log10_pfa": -45.9,
+   "n_ok": 0,
+   "n_tried": 21,
+   "ok": false,
+   "pass": true,
+   "payload": "not_attempted",
+   "variant": "",
+   "verified": true,
+   "weak": false
+  }
+ },
+ "seed": 1,
+ "snrs": [
+  10.0,
+  15.0,
+  20.0,
+  30.0
+ ]
+}
