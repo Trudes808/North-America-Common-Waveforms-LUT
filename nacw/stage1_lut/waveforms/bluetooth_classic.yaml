@@ -26,6 +26,7 @@ variants:
   - {id: br, suffix: BR, descriptor: {modulation: [fsk]}}
   - {id: edr, suffix: EDR, descriptor: {modulation: [psk, fsk]}}
 requires: [raster, bandwidth, burst]
+waveforms: [bluetooth_classic]
 
 synth: {kind: bt_classic, slot_s: 625.0e-6, packet_slots: [1, 3, 5], h: 0.32, bt: 0.5, hop: true}
 sweep: {default: false}

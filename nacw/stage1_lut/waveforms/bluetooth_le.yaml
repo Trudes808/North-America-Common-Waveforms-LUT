@@ -29,7 +29,7 @@ variants:
   - {id: le1m, suffix: 1M, descriptor: {symbol_rate_hz: [{value: 1.0e6, tol: 0.02}]}}
   - {id: le2m, suffix: 2M, descriptor: {symbol_rate_hz: [{value: 2.0e6, tol: 0.02}]}}
 requires: [raster, bandwidth, burst]
-waveforms: [bluetooth_le]
+waveforms: [ble_beacons_trackers, bluetooth_le]     # the beacon / tracker formats first: they confirm on the same decode when present
 
 synth: {kind: ble_adv, h: 0.5, bt: 0.5, adv_interval_s: [0.02, 0.3], pdu_bytes: [10, 47], scan_req_prob: 0.3}
 sweep: {default: false}
