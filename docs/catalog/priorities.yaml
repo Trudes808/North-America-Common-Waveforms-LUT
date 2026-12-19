@@ -1,0 +1,454 @@
+# Build wave for every waveform id of docs/catalog/0[1-8]_*.yaml (docs/PLAN.md section 5).
+#
+# Written by `tools/dev/build_catalog_tables.py --derive-priorities`: the `waves` map is the rule's result
+# (function rule_wave in that script) with the three hand-curated sections below applied on top. Edit
+# off_the_air, duplicates or moved_by_hand, then re-derive; do not edit `waves` by hand.
+#
+# Waves: 0 = not built: off the air; 1 = exists today, becomes three-stage; 2 = everywhere, every day; 3 = outdoor and roadside;
+#        4 = site specific; 5 = from the sky; 6 = named, not decoded.
+#
+# The rule, in order: a decoder exists today -> 1; a satellite among the platforms, or balloon only -> 5;
+# unintentional emitter / leakage / jammer / booster -> 6; no sync word, no integrity check and no analog content -> 6;
+# radar or sounder -> 4; common, digital, strong or moderate, at >= 10 site types including >= 3 of home,
+# office, urban, suburban -> 2; common or occasional, not below the noise, at >= 5 site types including >= 2
+# outdoor ones -> 3; everything else -> 4.
+
+off_the_air:   # wave 0: shut down in the 50 states; the map lists them greyed, nothing is built
+  gsm_legacy: "No GSM expected in the 50 states after T-Mobile shut its 2G network on 2026-08-03 (AT&T ended 2G in 2017); US territories not confirmed."
+  umts_wcdma_legacy: "AT&T (2022-02), T-Mobile (2022-07) and the Puerto Rico carriers (by 2025-07) have shut UMTS; Guam / CNMI may still have WCDMA."
+  dsrc_80211p: "Illegal to operate after 2026-12-13 (the 5.9 GHz ITS band went to C-V2X); leftover roadside units or factory OBUs possible for a while."
+  opensky: "Statewide networks replaced (New York cancelled 2009, Pennsylvania moved to P25 phase 2 by 2021); remaining private systems unconfirmed."
+  radiosonde_lms6: "No longer in NWS synoptic use (the NWS flies DFM-17, RS41-NG and RS41-SG); other US users not confirmed."
+  omnipod_eros_433: "Insulet discontinued Omnipod Eros in the US at the end of 2023; only leftover pods with DIY users remain (DASH and Omnipod 5 use BLE)."
+
+duplicates:    # same waveform described twice ('family/id'); the map shows `same_as` and folds this one into it
+  08/microwave_oven: {same_as: 05/microwave_oven, why: "same emitter, same id in two files"}
+  08/superdarn_hf_radar: {same_as: 02/superdarn_hf_radar, why: "same radars, same id in two files"}
+  08/sincgars_vhf_fh: {same_as: 02/sincgars_vhf_fh, why: "same radio, same id in two files"}
+  08/level_probing_radar_6ghz: {same_as: 02/level_probing_radar_6ghz, why: "same gauges, same id in two files"}
+  06/part15_fm_microtransmitter: {same_as: 01/part15_fm_microtransmitter, why: "same devices, same id in two files (prevalence differs: 01 occasional, 06 common)"}
+  03/codar_seasonde: {same_as: 02/codar_hf_ocean_radar, why: "same HF ocean radars (SeaSonde / WERA / LERA)"}
+  08/hf_ocean_radar_fmicw: {same_as: 02/codar_hf_ocean_radar, why: "same HF ocean radars (SeaSonde / WERA / LERA)"}
+  02/hf_oth_radar_rothr: {same_as: 03/oth_radar, why: "03/oth_radar covers ROTHR (AN/TPS-71) plus foreign OTH spill-over"}
+  08/ionosonde_digisonde: {same_as: 02/hf_ionosonde_chirpsounder, why: "02 covers Digisonde vertical sounders and oblique chirp sounders"}
+  08/mil_hf_ale_2g: {same_as: 03/ale_2g, why: "same MIL-STD-188-141 2G ALE waveform"}
+  01/wireless_mic_2g4: {same_as: 05/wireless_mic_2g4_digital, why: "same 2.4 GHz digital microphones; 05 has the sources"}
+  05/upcs_1g9_pro_audio_intercom: {same_as: 01/dect_band_pro_audio, why: "same DECT-PHY pro audio / intercom in 1920-1930 MHz"}
+  03/auditory_assistance_72_76: {same_as: 01/assistive_listening_fm, why: "same 72-76 MHz assistive listening systems"}
+  03/broadcast_rpu: {same_as: 01/rpu_remote_pickup, why: "same broadcast remote pickup links"}
+  08/part18_rf_heating: {same_as: 06/part18_ism_rf_heating, why: "same Part 18 RF heating emitters"}
+  08/rf_eas_retail_8mhz: {same_as: 06/eas_rf_8_2mhz, why: "same retail 8.2 MHz anti-theft gates"}
+  03/mas_900: {same_as: 04/fixed_mas_900, why: "same Part 101 900 MHz MAS (prevalence differs: 03 common, 04 occasional)"}
+  01/catv_qam_leakage: {same_as: 08/catv_docsis_leakage, why: "same cable plant leakage; 08 also covers DOCSIS and in-home coax"}
+  04/iot_ntn: {same_as: 02/skylo_nb_ntn, why: "same 3GPP NB-IoT / LTE-M NTN service (prevalence differs: 02 common, 04 occasional)"}
+  02/d2c_cellular_from_satellite: {same_as: 04/starlink_d2c_lte, why: "02 is the umbrella record; 04 splits it into starlink_d2c_lte and ast_spacemobile_d2c"}
+  04/atg_broadband_2g4: {same_as: 02/air_to_ground_broadband, why: "same Gogo / ATG links, identical band list"}
+
+moved_by_hand: # rule result overridden after review; `rule` is what the rule gave
+  eas_same_afsk: {rule: 3, wave: 2, why: "PLAN section 5 wave 2 names SAME; it rides on every broadcast station's audio"}
+  hd_radio_fm: {rule: 3, wave: 2, why: "PLAN section 5 wave 2 names HD Radio"}
+  wifi_eht_80211be: {rule: 3, wave: 2, why: "PLAN section 5 wave 2: EHT recognised from the preamble on the same OFDM chain as HE"}
+  wifi_awdl_apple: {rule: 4, wave: 2, why: "a Wi-Fi MAC-layer recognition on the wave-2 Wi-Fi chain; common indoors (rule gave 4: few outdoor sites)"}
+  wifi_direct_nan: {rule: 3, wave: 2, why: "a Wi-Fi MAC-layer recognition on the wave-2 Wi-Fi chain; common indoors"}
+  atsc3_tv: {rule: 2, wave: 4, why: "PLAN section 5 names ATSC 3.0 in wave 4 (bootstrap is cheap to verify, L1 / LDPC decode is very high complexity); the rule gave 2 because it is common and strong"}
+  cbrs_3550: {rule: 2, wave: 4, why: "PLAN section 5 wave 4: CBRS specifics (the wave-2 LTE / NR chains already decode the carriers)"}
+  ssr_mode_ac_reply_1090: {rule: 2, wave: 3, why: "PLAN section 5 wave 3 names Mode A/C (no integrity check; confirmation by structure only)"}
+  dcs_cdcss: {rule: 2, wave: 3, why: "PLAN section 5 wave 3: analog FM with CTCSS / DCS"}
+  federal_lmr_p25: {rule: 2, wave: 3, why: "P25 phase 1 / analog FM in federal bands: same receiver as p25_phase1_c4fm, outdoor, mostly encrypted"}
+  lora_us915: {rule: 2, wave: 3, why: "PLAN section 5 wave 3 names LoRa"}
+  zwave_908: {rule: 4, wave: 3, why: "PLAN section 5 wave 3 names Z-Wave (rule gave 4: listed at 3 site types)"}
+  wireless_mic_uhf: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: wireless microphones"}
+  bas_eng_cofdm_video: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: ENG links"}
+  vor: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: VOR / ILS"}
+  ils_localizer: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: VOR / ILS"}
+  marine_vhf: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: marine DSC and voice"}
+  rail_eot_hot: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: rail"}
+  rail_atcs: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: rail"}
+  aar_rail_voice: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: rail"}
+  dji_droneid_ocusync: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: DJI DroneID"}
+  remote_id_astm_f3411: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: drone Remote ID"}
+  dji_ocusync_link: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: drone links"}
+  drone_wifi_link: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: drone links"}
+  analog_video_fpv: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: drone links"}
+  expresslrs_2g4: {rule: 3, wave: 4, why: "PLAN section 5 wave 4: drone links (RC control)"}
+  cospas_sarsat_406_fgb: {rule: 3, wave: 5, why: "PLAN section 5 wave 5 names Cospas-Sarsat beacons (a ground transmitter of a satellite system)"}
+  cospas_sarsat_406_sgb: {rule: 4, wave: 5, why: "PLAN section 5 wave 5 names Cospas-Sarsat beacons"}
+  globalstar_simplex_uplink: {rule: 6, wave: 5, why: "uplink of a satellite system, built with Globalstar (PLAN section 5 wave 5)"}
+  inmarsat_terminal_uplink: {rule: 6, wave: 5, why: "uplink of a satellite system, built with Inmarsat (PLAN section 5 wave 5; rule gave 6: no sync in the record)"}
+  goes_dcs_dcp_uplink: {rule: 3, wave: 5, why: "uplink of a satellite system, built with GOES (PLAN section 5 wave 5)"}
+  aero_telemetry_irig106: {rule: 3, wave: 4, why: "flight-test ranges, airframe plants and launch sites: site specific (rule gave 3: listed at outdoor sites)"}
+  argos_ptt: {rule: 4, wave: 5, why: "uplink of a satellite system (Argos / Kineis)"}
+
+waves:
+  # ---- wave 0: not built: off the air
+  radiosonde_lms6: 0   # 02; off the air (rule 5)
+  opensky: 0   # 03; off the air (rule 6)
+  gsm_legacy: 0   # 04; off the air (rule 4)
+  umts_wcdma_legacy: 0   # 04; off the air (rule 4)
+  dsrc_80211p: 0   # 04; off the air (rule 4)
+  omnipod_eros_433: 0   # 06; off the air (rule 4)
+  # ---- wave 1: exists today, becomes three-stage
+  fm_broadcast: 1   # 01; rule: a decoder exists today
+  uat_978_adsb: 1   # 02; rule: a decoder exists today
+  ssr_adsb_1090: 1   # 02; rule: a decoder exists today
+  paging_pocsag: 1   # 03; rule: a decoder exists today
+  p25_phase1_c4fm: 1   # 03; rule: a decoder exists today
+  dmr: 1   # 03; rule: a decoder exists today
+  paging_flex: 1   # 03; rule: a decoder exists today
+  lte_dl: 1   # 04; rule: a decoder exists today
+  dect_6_0: 1   # 05; rule: a decoder exists today
+  bluetooth_le: 1   # 05; rule: a decoder exists today
+  ieee802154_oqpsk_2g4: 1   # 05; rule: a decoder exists today
+  itron_ert_900: 1   # 06; rule: a decoder exists today
+  # ---- wave 2: everywhere, every day
+  atsc_tv: 2   # 01; rule: common, digital, at most site types including homes, offices and towns
+  hd_radio_fm: 2   # 01; moved by hand from rule 3
+  noaa_weather_radio: 2   # 01; rule: common, digital, at most site types including homes, offices and towns
+  eas_same_afsk: 2   # 01; moved by hand from rule 3
+  lte_m: 2   # 04; rule: common, digital, at most site types including homes, offices and towns
+  nr_fr1_dl: 2   # 04; rule: common, digital, at most site types including homes, offices and towns
+  lte_ul: 2   # 04; rule: common, digital, at most site types including homes, offices and towns
+  nr_ul: 2   # 04; rule: common, digital, at most site types including homes, offices and towns
+  bluetooth_classic: 2   # 05; rule: common, digital, at most site types including homes, offices and towns
+  wifi_80211b_dsss: 2   # 05; rule: common, digital, at most site types including homes, offices and towns
+  wifi_direct_nan: 2   # 05; moved by hand from rule 3
+  wifi_eht_80211be: 2   # 05; moved by hand from rule 3
+  wifi_he_80211ax: 2   # 05; rule: common, digital, at most site types including homes, offices and towns
+  wifi_ht_80211n: 2   # 05; rule: common, digital, at most site types including homes, offices and towns
+  wifi_ofdm_80211ag: 2   # 05; rule: common, digital, at most site types including homes, offices and towns
+  ble_beacons_trackers: 2   # 05; rule: common, digital, at most site types including homes, offices and towns
+  wifi_awdl_apple: 2   # 05; moved by hand from rule 4
+  wifi_vht_80211ac: 2   # 05; rule: common, digital, at most site types including homes, offices and towns
+  # ---- wave 3: outdoor and roadside
+  am_broadcast: 3   # 01; rule: common or occasional outdoors
+  hd_radio_am: 3   # 01; rule: common or occasional outdoors
+  wwv_time_signal: 3   # 01; rule: common or occasional outdoors
+  shortwave_broadcast_hf: 3   # 01; rule: common or occasional outdoors
+  part15_fm_microtransmitter: 3   # 01; rule: common or occasional outdoors
+  hf_ssb_voice_aero_marine: 3   # 02; rule: common or occasional outdoors
+  hfdl: 3   # 02; rule: common or occasional outdoors
+  air_band_voice: 3   # 02; rule: common or occasional outdoors
+  acars_vhf: 3   # 02; rule: common or occasional outdoors
+  vdl2_136975: 3   # 02; rule: common or occasional outdoors
+  ais: 3   # 02; rule: common or occasional outdoors
+  uhf_military_air_voice: 3   # 02; rule: common or occasional outdoors
+  air_to_ground_broadband: 3   # 02; rule: common or occasional outdoors
+  dme: 3   # 02; rule: common or occasional outdoors
+  tacan: 3   # 02; rule: common or occasional outdoors
+  uat_978_ground_uplink: 3   # 02; rule: common or occasional outdoors
+  ssr_interrogation_1030: 3   # 02; rule: common or occasional outdoors
+  ssr_mode_ac_reply_1090: 3   # 02; moved by hand from rule 2
+  cw_morse: 3   # 03; rule: common or occasional outdoors
+  hf_ssb_voice: 3   # 03; rule: common or occasional outdoors
+  rtty_baudot_45: 3   # 03; rule: common or occasional outdoors
+  psk31: 3   # 03; rule: common or occasional outdoors
+  ft8: 3   # 03; rule: common or occasional outdoors
+  js8call: 3   # 03; rule: common or occasional outdoors
+  ale_2g: 3   # 03; rule: common or occasional outdoors
+  ft4: 3   # 03; rule: common or occasional outdoors
+  hf_winlink_digital: 3   # 03; rule: common or occasional outdoors
+  sstv: 3   # 03; rule: common or occasional outdoors
+  ctcss: 3   # 03; rule: common or occasional outdoors
+  dtmf_selcall: 3   # 03; rule: common or occasional outdoors
+  lmr_analog_nbfm: 3   # 03; rule: common or occasional outdoors
+  mdc1200: 3   # 03; rule: common or occasional outdoors
+  cb_radio_27mhz: 3   # 03; rule: common or occasional outdoors
+  amateur_fm_repeaters: 3   # 03; rule: common or occasional outdoors
+  two_tone_paging: 3   # 03; rule: common or occasional outdoors
+  aprs_ax25_1200: 3   # 03; rule: common or occasional outdoors
+  dcs_cdcss: 3   # 03; moved by hand from rule 2
+  federal_lmr_p25: 3   # 03; moved by hand from rule 2
+  dstar: 3   # 03; rule: common or occasional outdoors
+  ysf_c4fm: 3   # 03; rule: common or occasional outdoors
+  fleetsync: 3   # 03; rule: common or occasional outdoors
+  nxdn: 3   # 03; rule: common or occasional outdoors
+  p25_phase1_lsm: 3   # 03; rule: common or occasional outdoors
+  p25_phase2_tdma_outbound: 3   # 03; rule: common or occasional outdoors
+  scada_telemetry_narrowband: 3   # 03; rule: common or occasional outdoors
+  event_rental_two_way: 3   # 03; rule: common or occasional outdoors
+  murs_151: 3   # 03; rule: common or occasional outdoors
+  onsite_paging: 3   # 03; rule: common or occasional outdoors
+  frs_gmrs: 3   # 03; rule: common or occasional outdoors
+  p25_phase2_tdma_inbound: 3   # 03; rule: common or occasional outdoors
+  nbiot: 3   # 04; rule: common or occasional outdoors
+  public_safety_4940: 3   # 04; rule: common or occasional outdoors
+  cv2x_pc5: 3   # 04; rule: common or occasional outdoors
+  fixed_microwave_6ghz: 3   # 04; rule: common or occasional outdoors
+  wisp_ptp_5ghz_proprietary_tdma: 3   # 05; rule: common or occasional outdoors
+  uwb_802154z_hrp: 3   # 05; rule: common or occasional outdoors
+  fixed_code_ook_remotes: 3   # 06; rule: common or occasional outdoors
+  rke_keyfob_315_433: 3   # 06; rule: common or occasional outdoors
+  tpms_315_433: 3   # 06; rule: common or occasional outdoors
+  consumer_433_sensors_misc: 3   # 06; rule: common or occasional outdoors
+  amazon_sidewalk_fsk_900: 3   # 06; rule: common or occasional outdoors
+  landis_gyr_gridstream_900: 3   # 06; rule: common or occasional outdoors
+  lora_us915: 3   # 06; moved by hand from rule 2
+  meshtastic_lora_us: 3   # 06; rule: common or occasional outdoors
+  neptune_r900_900: 3   # 06; rule: common or occasional outdoors
+  sik_rfd900_telemetry: 3   # 06; rule: common or occasional outdoors
+  ssn_mesh_fhss_900: 3   # 06; rule: common or occasional outdoors
+  toll_title21_sego_ata: 3   # 06; rule: common or occasional outdoors
+  uhf_rfid_gen2_reader_900: 3   # 06; rule: common or occasional outdoors
+  wisun_sun_fsk_900: 3   # 06; rule: common or occasional outdoors
+  elster_rex_ealan_900: 3   # 06; rule: common or occasional outdoors
+  rail_aei_tags_915: 3   # 06; rule: common or occasional outdoors
+  badger_orion_endpoint_fhss_900: 3   # 06; rule: common or occasional outdoors
+  zwave_908: 3   # 06; moved by hand from rule 4
+  toll_iag_tdm_915: 3   # 06; rule: common or occasional outdoors
+  badger_orion_916: 3   # 06; rule: common or occasional outdoors
+  mil_hf_ale_2g: 3   # 08; rule: common or occasional outdoors
+  # ---- wave 4: site specific
+  drm30_hf: 4   # 01; rule: rare, below the noise or at few site types
+  rpu_remote_pickup: 4   # 01; rule: rare, below the noise or at few site types
+  iem_ifb_fm_stereo: 4   # 01; rule: rare, below the noise or at few site types
+  atsc3_tv: 4   # 01; moved by hand from rule 2
+  wireless_mic_uhf: 4   # 01; moved by hand from rule 3
+  assistive_listening_fm: 4   # 01; rule: rare, below the noise or at few site types
+  fm6_lptv_87_75: 4   # 01; rule: rare, below the noise or at few site types
+  bas_eng_cofdm_video: 4   # 01; moved by hand from rule 3
+  tv_5g_broadcast: 4   # 01; rule: rare, below the noise or at few site types
+  wireless_mic_digital: 4   # 01; rule: rare, below the noise or at few site types
+  aural_stl_950: 4   # 01; rule: rare, below the noise or at few site types
+  dect_band_pro_audio: 4   # 01; rule: rare, below the noise or at few site types
+  hf_ionosonde_chirpsounder: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  hf_radiofax: 4   # 02; rule: rare, below the noise or at few site types
+  mf_hf_dsc: 4   # 02; rule: rare, below the noise or at few site types
+  hf_ionospheric_heater_haarp: 4   # 02; rule: rare, below the noise or at few site types
+  codar_hf_ocean_radar: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  hf_oth_radar_rothr: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  superdarn_hf_radar: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  sincgars_vhf_fh: 4   # 02; rule: rare, below the noise or at few site types
+  marker_beacon_75: 4   # 02; rule: rare, below the noise or at few site types
+  vor: 4   # 02; moved by hand from rule 3
+  gbas_vdb: 4   # 02; rule: rare, below the noise or at few site types
+  ils_localizer: 4   # 02; moved by hand from rule 3
+  elt_121_5_243: 4   # 02; rule: rare, below the noise or at few site types
+  marine_vhf: 4   # 02; moved by hand from rule 3
+  vhf_dsc_ch70: 4   # 02; rule: rare, below the noise or at few site types
+  ils_glideslope: 4   # 02; rule: rare, below the noise or at few site types
+  dropsonde_rd41: 4   # 02; rule: rare, below the noise or at few site types
+  flight_termination_system: 4   # 02; rule: rare, below the noise or at few site types
+  uhf_radar_420_450: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  wind_profiler_449_915: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  marine_uhf_onboard: 4   # 02; rule: rare, below the noise or at few site types
+  link16_jtids: 4   # 02; rule: rare, below the noise or at few site types
+  avionics_ramp_test_960_1215: 4   # 02; rule: rare, below the noise or at few site types
+  l_band_radar: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  aero_telemetry_irig106: 4   # 02; moved by hand from rule 3
+  space_uplink_2025_sgls: 4   # 02; rule: rare, below the noise or at few site types
+  asr_airport_surveillance_radar: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  nexrad_wsr88d: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  marine_radar_s_band: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  military_s_band_radar_3100_3650: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  racon_s_band: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  spn43_carrier_atc_radar: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  radio_altimeter_4200: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  aeromacs_5091: 4   # 02; rule: rare, below the noise or at few site types
+  dfs_radar_test_types_5ghz: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  range_instrumentation_radar_c_band: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  c_band_weather_radar_commercial: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  tdwr_5600: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  level_probing_radar_6ghz: 4   # 02; rule: radar or sounder: pulse / sweep parameters, site specific
+  olivia_mfsk: 4   # 03; rule: rare, below the noise or at few site types
+  wspr: 4   # 03; rule: rare, below the noise or at few site types
+  freedv_hf: 4   # 03; rule: rare, below the noise or at few site types
+  codar_seasonde: 4   # 03; rule: radar or sounder: pulse / sweep parameters, site specific
+  oth_radar: 4   # 03; rule: radar or sounder: pulse / sweep parameters, site specific
+  broadcast_rpu: 4   # 03; rule: rare, below the noise or at few site types
+  rcrs_72_75mhz: 4   # 03; rule: rare, below the noise or at few site types
+  wildlife_telemetry: 4   # 03; rule: rare, below the noise or at few site types
+  part15_49mhz: 4   # 03; rule: rare, below the noise or at few site types
+  auditory_assistance_72_76: 4   # 03; rule: rare, below the noise or at few site types
+  m17: 4   # 03; rule: rare, below the noise or at few site types
+  packet_9600_g3ruh: 4   # 03; rule: rare, below the noise or at few site types
+  dpmr: 4   # 03; rule: rare, below the noise or at few site types
+  edacs_9600: 4   # 03; rule: rare, below the noise or at few site types
+  motorola_smartnet_3600: 4   # 03; rule: rare, below the noise or at few site types
+  mpt1327: 4   # 03; rule: rare, below the noise or at few site types
+  paging_golay_gsc: 4   # 03; rule: rare, below the noise or at few site types
+  aar_rail_voice: 4   # 03; moved by hand from rule 3
+  rail_defect_detector: 4   # 03; rule: rare, below the noise or at few site types
+  lojack_svr: 4   # 03; rule: rare, below the noise or at few site types
+  amts_217_220: 4   # 03; rule: rare, below the noise or at few site types
+  rail_acses: 4   # 03; rule: rare, below the noise or at few site types
+  amateur_atv: 4   # 03; rule: rare, below the noise or at few site types
+  ltr_standard: 4   # 03; rule: rare, below the noise or at few site types
+  rtk_gnss_uhf: 4   # 03; rule: rare, below the noise or at few site types
+  tetra: 4   # 03; rule: rare, below the noise or at few site types
+  rail_dpu_locotrol: 4   # 03; rule: rare, below the noise or at few site types
+  rail_eot_hot: 4   # 03; moved by hand from rule 3
+  rail_atcs: 4   # 03; moved by hand from rule 3
+  paging_reflex: 4   # 03; rule: rare, below the noise or at few site types
+  cdma2000_1x_evdo_legacy: 4   # 04; rule: rare, below the noise or at few site types
+  cbrs_3550: 4   # 04; moved by hand from rule 2
+  laa_5g: 4   # 04; rule: rare, below the noise or at few site types
+  baby_monitor_analog_av_sender: 4   # 05; rule: rare, below the noise or at few site types
+  cordless_phone_legacy: 4   # 05; rule: rare, below the noise or at few site types
+  ieee802154_subghz_915: 4   # 05; rule: rare, below the noise or at few site types
+  wifi_halow_80211ah: 4   # 05; rule: rare, below the noise or at few site types
+  dect_nr_plus: 4   # 05; rule: rare, below the noise or at few site types
+  upcs_1g9_pro_audio_intercom: 4   # 05; rule: rare, below the noise or at few site types
+  mban_2360_medradio: 4   # 05; rule: rare, below the noise or at few site types
+  dji_droneid_ocusync: 4   # 05; moved by hand from rule 3
+  analog_video_fpv: 4   # 05; moved by hand from rule 3
+  ble_esl_pawr: 4   # 05; rule: rare, below the noise or at few site types
+  ble_le_audio_auracast: 4   # 05; rule: rare, below the noise or at few site types
+  dji_ocusync_link: 4   # 05; moved by hand from rule 3
+  dji_wifi_droneid_legacy: 4   # 05; rule: rare, below the noise or at few site types
+  drone_wifi_link: 4   # 05; moved by hand from rule 3
+  expresslrs_2g4: 4   # 05; moved by hand from rule 3
+  ieee802154_tsch_wirelesshart_isa100: 4   # 05; rule: rare, below the noise or at few site types
+  nordic_esb_2g4_gfsk: 4   # 05; rule: rare, below the noise or at few site types
+  rc_2g4_fhss_gfsk: 4   # 05; rule: rare, below the noise or at few site types
+  remote_id_astm_f3411: 4   # 05; moved by hand from rule 3
+  spektrum_dsm_2g4: 4   # 05; rule: rare, below the noise or at few site types
+  xbox_wireless_gip_80211: 4   # 05; rule: rare, below the noise or at few site types
+  hf_rfid_nfc_13_56: 4   # 06; rule: rare, below the noise or at few site types
+  toy_rc_27_49mhz: 4   # 06; rule: rare, below the noise or at few site types
+  keeloq_hcs_remotes: 4   # 06; rule: rare, below the noise or at few site types
+  ceiling_fan_remotes_303: 4   # 06; rule: rare, below the noise or at few site types
+  garage_secplus_v1: 4   # 06; rule: rare, below the noise or at few site types
+  garage_secplus_v2: 4   # 06; rule: rare, below the noise or at few site types
+  x10_rf_310: 4   # 06; rule: rare, below the noise or at few site types
+  alarm_sensors_ook_misc: 4   # 06; rule: rare, below the noise or at few site types
+  enocean_erp1_315: 4   # 06; rule: rare, below the noise or at few site types
+  fireplace_remote_proflame2_315: 4   # 06; rule: rare, below the noise or at few site types
+  jasco_choice_alert_318: 4   # 06; rule: rare, below the noise or at few site types
+  interlogix_319: 4   # 06; rule: rare, below the noise or at few site types
+  security_sensor_honeywell_345: 4   # 06; rule: rare, below the noise or at few site types
+  dish_uhf_remote: 4   # 06; rule: rare, below the noise or at few site types
+  expresslrs_900: 4   # 06; rule: rare, below the noise or at few site types
+  lutron_clear_connect_433: 4   # 06; rule: rare, below the noise or at few site types
+  somfy_rts_433: 4   # 06; rule: rare, below the noise or at few site types
+  dash7_iso18000_7_433: 4   # 06; rule: rare, below the noise or at few site types
+  dsc_433: 4   # 06; rule: rare, below the noise or at few site types
+  simplisafe_gen3_433: 4   # 06; rule: rare, below the noise or at few site types
+  simplisafe_v2_433: 4   # 06; rule: rare, below the noise or at few site types
+  acurite_433: 4   # 06; rule: rare, below the noise or at few site types
+  ambient_f007th_433: 4   # 06; rule: rare, below the noise or at few site types
+  directv_rf_remote_433: 4   # 06; rule: rare, below the noise or at few site types
+  lacrosse_tx141_433: 4   # 06; rule: rare, below the noise or at few site types
+  oregon_scientific_433: 4   # 06; rule: rare, below the noise or at few site types
+  kidde_smoke_interconnect_434: 4   # 06; rule: rare, below the noise or at few site types
+  amazon_sidewalk_css_900: 4   # 06; rule: rare, below the noise or at few site types
+  analog_fm_audio_900: 4   # 06; rule: rare, below the noise or at few site types
+  master_meter_dialog3g_915: 4   # 06; rule: rare, below the noise or at few site types
+  mueller_hotrod_900: 4   # 06; rule: rare, below the noise or at few site types
+  uhf_rfid_gen2_tag_backscatter: 4   # 06; rule: rare, below the noise or at few site types
+  sigfox_us_rc2: 4   # 06; rule: rare, below the noise or at few site types
+  tbs_crossfire_900: 4   # 06; rule: rare, below the noise or at few site types
+  lr_fhss_us915: 4   # 06; rule: rare, below the noise or at few site types
+  davis_vantage_915: 4   # 06; rule: rare, below the noise or at few site types
+  enocean_902: 4   # 06; rule: rare, below the noise or at few site types
+  consumer_915_sensors_misc: 4   # 06; rule: rare, below the noise or at few site types
+  govee_subg_fsk_912: 4   # 06; rule: rare, below the noise or at few site types
+  powerg_915: 4   # 06; rule: rare, below the noise or at few site types
+  lacrosse_view_915: 4   # 06; rule: rare, below the noise or at few site types
+  chamberlain_cwpirc_915: 4   # 06; rule: rare, below the noise or at few site types
+  fineoffset_ecowitt_915: 4   # 06; rule: rare, below the noise or at few site types
+  insteon_915: 4   # 06; rule: rare, below the noise or at few site types
+  medtronic_minimed_916: 4   # 06; rule: rare, below the noise or at few site types
+  honeywell_activlink_916: 4   # 06; rule: rare, below the noise or at few site types
+  ionosonde_digisonde: 4   # 08; rule: radar or sounder: pulse / sweep parameters, site specific
+  mil_hf_188_110_serial: 4   # 08; rule: rare, below the noise or at few site types
+  hf_ocean_radar_fmicw: 4   # 08; rule: radar or sounder: pulse / sweep parameters, site specific
+  motus_wildlife_tags: 4   # 08; rule: rare, below the noise or at few site types
+  navy_900mhz_air_search_radar: 4   # 08; rule: radar or sounder: pulse / sweep parameters, site specific
+  # ---- wave 5: from the sky
+  sirius_xm: 5   # 01; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  dvbs2_cband_satellite_feeds: 5   # 01; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  amateur_satellites_iss: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  orbcomm: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  meteor_m_lrpt: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  mil_uhf_satcom_legacy: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  muos_wcdma: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  radiosonde_dfm: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  radiosonde_imet: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  radiosonde_rs41: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  argos_ptt: 5   # 02; moved by hand from rule 4
+  goes_dcs_dcp_uplink: 5   # 02; moved by hand from rule 3
+  cospas_sarsat_406_fgb: 5   # 02; moved by hand from rule 3
+  cospas_sarsat_406_sgb: 5   # 02; moved by hand from rule 4
+  goes_dcpc_downlink: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  d2c_cellular_from_satellite: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  gps_l5: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  beidou_b2_b3: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  galileo_e5: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  gps_l2c: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  gps_military_py_m: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  glonass_fdma: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  galileo_e6: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  inmarsat_bgan_fbb_sbb: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  inmarsat_stdc: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  lband_gnss_correction_services: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  ligado_skyterra_l_band: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  skylo_nb_ntn: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  cospas_sarsat_l_band_downlink: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  inmarsat_aero_classic: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  beidou_b1: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  gps_l1c: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  galileo_e1_os: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  gps_l1: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  sbas_l1: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  globalstar_simplex_uplink: 5   # 02; moved by hand from rule 6
+  iridium: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  inmarsat_terminal_uplink: 5   # 02; moved by hand from rule 6
+  goes_grb: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  goes_cda_telemetry: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  goes_hrit: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  l_band_hrpt_polar: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  space_s_band_2200: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  dmsp_wsfm_sband_db: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  globalstar_2480: 5   # 02; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  ast_spacemobile_d2c: 5   # 04; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  iot_ntn: 5   # 04; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  starlink_d2c_lte: 5   # 04; rule: a satellite system (downlink, or terminal and downlink together), or a balloon-borne sonde
+  # ---- wave 6: named, not decoded
+  catv_qam_leakage: 6   # 01; rule: unintentional emitter, leakage, jammer or booster
+  wmas_wideband_audio: 6   # 01; rule: no sync word, no integrity check, no analog content
+  sirius_xm_terrestrial: 6   # 01; rule: no sync word, no integrity check, no analog content
+  wireless_mic_2g4: 6   # 01; rule: no sync word, no integrity check, no analog content
+  counter_uas_and_jammers: 6   # 02; rule: unintentional emitter, leakage, jammer or booster
+  gnss_jammer: 6   # 02; rule: unintentional emitter, leakage, jammer or booster
+  gnss_repeater_spoofer: 6   # 02; rule: unintentional emitter, leakage, jammer or booster
+  uas_cnpc_5030: 6   # 02; rule: no sync word, no integrity check, no analog content
+  industrial_remote_control: 6   # 03; rule: no sync word, no integrity check, no analog content
+  rail_ptc_itcr: 6   # 03; rule: no sync word, no integrity check, no analog content
+  medradio_mics: 6   # 03; rule: no sync word, no integrity check, no analog content
+  wmts_608: 6   # 03; rule: no sync word, no integrity check, no analog content
+  aar_900_mciot: 6   # 03; rule: no sync word, no integrity check, no analog content
+  sensus_flexnet: 6   # 03; rule: no sync word, no integrity check, no analog content
+  mas_900: 6   # 03; rule: no sync word, no integrity check, no analog content
+  tvws_white_space: 6   # 04; rule: no sync word, no integrity check, no analog content
+  cell_booster_oscillation: 6   # 04; rule: unintentional emitter, leakage, jammer or booster
+  atg_broadband_2g4: 6   # 04; rule: no sync word, no integrity check, no analog content
+  fixed_mas_900: 6   # 04; rule: no sync word, no integrity check, no analog content
+  fixed_microwave_2ghz_legacy: 6   # 04; rule: no sync word, no integrity check, no analog content
+  wimax_3650_legacy: 6   # 04; rule: no sync word, no integrity check, no analog content
+  fixed_microwave_cband_oconus: 6   # 04; rule: no sync word, no integrity check, no analog content
+  ant_antplus_2g4: 6   # 05; rule: no sync word, no integrity check, no analog content
+  baby_monitor_2g4_digital_fhss: 6   # 05; rule: no sync word, no integrity check, no analog content
+  esl_2g4_proprietary_retail: 6   # 05; rule: no sync word, no integrity check, no analog content
+  gaming_audio_2g4_proprietary: 6   # 05; rule: no sync word, no integrity check, no analog content
+  microwave_oven: 6   # 05; rule: unintentional emitter, leakage, jammer or booster
+  wireless_intercom_2g4_5g: 6   # 05; rule: no sync word, no integrity check, no analog content
+  wireless_mic_2g4_digital: 6   # 05; rule: no sync word, no integrity check, no analog content
+  whdi_5g_wireless_hdmi: 6   # 05; rule: no sync word, no integrity check, no analog content
+  wireless_video_5g_ofdm_zero_latency: 6   # 05; rule: no sync word, no integrity check, no analog content
+  wisp_cambium_epmp_pmp450: 6   # 05; rule: no sync word, no integrity check, no analog content
+  wisp_ubiquiti_ltu_mimosa_tarana: 6   # 05; rule: no sync word, no integrity check, no analog content
+  fpv_digital_video_non_dji: 6   # 05; rule: no sync word, no integrity check, no analog content
+  part18_ism_rf_heating: 6   # 06; rule: unintentional emitter, leakage, jammer or booster
+  eas_rf_8_2mhz: 6   # 06; rule: unintentional emitter, leakage, jammer or booster
+  industrial_fhss_data_radio_900: 6   # 06; rule: no sync word, no integrity check, no analog content
+  motorola_dtr_dlr_900: 6   # 06; rule: no sync word, no integrity check, no analog content
+  xbee_900hp_digimesh: 6   # 06; rule: no sync word, no integrity check, no analog content
+  zwave_lr_912: 6   # 06; rule: no sync word, no integrity check, no analog content
+  vdsl2_gfast_leakage: 6   # 08; rule: unintentional emitter, leakage, jammer or booster
+  homeplug_av_powerline: 6   # 08; rule: unintentional emitter, leakage, jammer or booster
+  catv_docsis_leakage: 6   # 08; rule: unintentional emitter, leakage, jammer or booster
+  rf_eas_retail_8mhz: 6   # 08; rule: unintentional emitter, leakage, jammer or booster
+  part18_rf_heating: 6   # 08; rule: unintentional emitter, leakage, jammer or booster
+  moca_coax_leakage: 6   # 08; rule: unintentional emitter, leakage, jammer or booster
+  illegal_swept_jammer: 6   # 08; rule: unintentional emitter, leakage, jammer or booster
+  inovonics_echostream: 6   # 08; rule: no sync word, no integrity check, no analog content
