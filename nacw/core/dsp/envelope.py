@@ -23,7 +23,7 @@ import numpy as np
 from ..backend import on_gpu, xp_of
 from ._util import fft_of
 from .peaks import find_peaks, select_greedy
-from .ragged import ragged_median, ragged_percentile, segment_percentile, sort_masked, sorted_segments
+from .ragged import ragged_median, segment_percentile, sort_masked, sorted_segments, top_percentiles
 from .segments import pad_ragged, run_labels, runs, segment_sum
 
 ENV_GRID_S = 10e-6
@@ -271,9 +271,7 @@ def modulation_moments(a, p, on, max_n: int = 1 << 21) -> dict:
     del d, d2
     std = xp.sqrt(var)
     pm = xp.where(sel, p.astype(xp.float64), 0.0).sum(axis=1) / nn
-    s, cnt = sort_masked(p.astype(xp.float32), sel)
-    p999 = ragged_percentile(s, cnt, 99.9)
-    del s
+    p999 = top_percentiles(p.astype(xp.float32), sel, (99.9,))[0]
     papr = _db32(p999, xp).astype(xp.float64) - _db32(pm.astype(xp.float32), xp).astype(xp.float64)
     return {"env_cv": std / xp.maximum(ma, 1e-9), "env_kurt": m4 / xp.maximum(var * var, 1e-18) - 3.0,
             "papr_db": papr, "sel": sel, "n": n}

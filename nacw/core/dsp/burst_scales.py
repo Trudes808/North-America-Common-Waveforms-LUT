@@ -28,7 +28,8 @@ import numpy as np
 from ..backend import xp_of
 from ._util import flat, per_row, unflat
 from .bursts import Bursts, _first_in_runs, _f32_below, _streak, round7
-from .segments import pad_ragged, row_percentiles, runs, runs_to_mask, segment_max, segment_median, segment_sum
+from .ragged import segment_median_fast, top_percentiles
+from .segments import pad_ragged, row_percentiles, runs, runs_to_mask, segment_max, segment_sum
 
 
 class ScaleResults(dict):
@@ -121,7 +122,7 @@ def _runs_stage(ps, nl, w, min_margin_db, peak_margin_db, xp):
     B, N = ps.shape
     given = nl > 0
     if bool(given.all()):
-        p995 = row_percentiles(ps, (99.5,))[0].astype(xp.float32)
+        p995 = top_percentiles(ps, None, (99.5,))[0].astype(xp.float32)        # exact, without sorting whole rows
         p20 = xp.zeros(B, dtype=xp.float32)
     else:
         p20, p995 = (v.astype(xp.float32) for v in row_percentiles(ps, (20, 99.5)))
@@ -152,7 +153,7 @@ def _runs_stage(ps, nl, w, min_margin_db, peak_margin_db, xp):
     okp = pk >= peak_lin[row]
     row, s, e, pk = row[okp], s[okp], e[okp], pk[okp]
     L = e - s
-    med = segment_median(ps, row, s, e).astype(xp.float64)
+    med = segment_median_fast(ps, row, s, e).astype(xp.float64)
     half = xp.where(L >= 3, 0.5 * med, 0.5 * pk).astype(xp.float32)
     ext_l = _streak(ps, row, s - 1, -1, xp.minimum(w, s), half, xp)
     ext_r = _streak(ps, row, e, +1, xp.minimum(w, N - e), half, xp)
@@ -209,7 +210,10 @@ def _pack(grow, ga, gb, mdb, pdb, thr_db, duty, on, B, fs, toff, bshape, max_bur
     st = xp.where(valid, round7(toff[:, None] + A / fs, xp), np.nan)
     du = xp.where(valid, round7((Bp - A) / fs, xp), np.nan)
     U = lambda v: None if v is None else unflat(v, bshape)  # noqa: E731
-    return Bursts(U(A), U(Bp), U(st), U(du), U(Mp), U(Pp), U(cnt_k), U(duty), U(thr_db), U(on), float(fs))
+    out = Bursts(U(A), U(Bp), U(st), U(du), U(Mp), U(Pp), U(cnt_k), U(duty), U(thr_db), U(on), float(fs))
+    # the same bursts flat, grouped by row (no padding): row, start_s, dur_s, mean_db, peak_db
+    out.flat = (grow, round7(toff[grow] + ga / fs, xp), round7((gb - ga) / fs, xp), mdb, pdb)
+    return out
 
 
 def detect_burst_scales(p, fs: float, noise_lin, scales: dict, t_offset=0.0, masks=(), max_bursts: int | None = None,

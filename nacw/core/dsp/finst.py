@@ -25,9 +25,9 @@ from ..backend import to_host, xp_of
 from .cyclo import Lines
 from .fm import inst_freq
 from .peaks import find_peaks
-from .ragged import (bincount_rows, histogram_bins, ragged_percentile, segment_median_sorted, sort_masked,
-                     sorted_flat_segments, uniform_reflect)
-from .segments import run_labels, runs, segment_median
+from .ragged import (bincount_rows, histogram_bins, segment_median_fast, segment_median_sorted, sorted_flat_segments,
+                     top_percentiles, uniform_reflect)
+from .segments import run_labels, runs
 from .spectral import find_lines, psd_welch
 
 MAX_ON = 1 << 21
@@ -73,12 +73,100 @@ def _run_smooth_exact_np(fic, row, s, L, w):
     return out
 
 
+_KSRC = r"""
+extern "C" __global__ void run_box(const float* x, const int* lab, const long long* rs, const long long* rl,
+                                   const long long* rrow, const long long* w, long long M, long long n, float* y) {
+    long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= n) return;
+    int r = lab[t];
+    if (r < 0) { y[t] = x[t]; return; }
+    long long b = rrow[r];
+    long long wr = w[b];
+    if (wr <= 1) { y[t] = x[t]; return; }
+    long long s = rs[r], L = rl[r];
+    long long j = (t - b * M) - s;
+    long long lo = j - wr / 2;
+    const float* xr = x + b * M + s;
+    double acc = 0.0;
+    for (long long k = 0; k < wr; k++) {
+        long long q = lo + k;
+        q = q < 0 ? 0 : (q >= L ? L - 1 : q);
+        acc += (double)xr[q];
+    }
+    y[t] = (float)(acc / (double)wr);
+}
+
+extern "C" __global__ void level_hist(const float* x, const unsigned char* use, const float* first, const float* last,
+                                      const double* denom, const float* edges, long long M, int nb,
+                                      unsigned long long* counts, long long per_block) {
+    // one block per (row, chunk): NumPy's histogram bin rule, counts in shared memory, then added to the row
+    extern __shared__ unsigned int h[];
+    long long b = blockIdx.y;
+    long long c0 = (long long)blockIdx.x * per_block;
+    for (int i = threadIdx.x; i < nb; i += blockDim.x) h[i] = 0;
+    __syncthreads();
+    const float* xr = x + b * M;
+    const unsigned char* ur = use + b * M;
+    const float* er = edges + b * (nb + 1);
+    float f0 = first[b], f1 = last[b];
+    double dn = denom[b];
+    long long c1 = c0 + per_block < M ? c0 + per_block : M;
+    for (long long i = c0 + threadIdx.x; i < c1; i += blockDim.x) {
+        if (!ur[i]) continue;
+        float v = xr[i];
+        if (!(v >= f0 && v <= f1)) continue;
+        float d = __fsub_rn(v, f0);
+        double fi = __dmul_rn(__ddiv_rn((double)d, dn), (double)nb);
+        long long k = (long long)fi;
+        if (k == nb) k = nb - 1;
+        if (k < 0) k = 0;
+        if (k > nb - 1) k = nb - 1;
+        if (v < er[k]) k -= 1;
+        if (k < 0) k = 0;
+        if (v >= er[k + 1] && k != nb - 1) k += 1;
+        atomicAdd(&h[k], 1u);
+    }
+    __syncthreads();
+    for (int i = threadIdx.x; i < nb; i += blockDim.x) if (h[i]) atomicAdd(&counts[b * nb + i], (unsigned long long)h[i]);
+}
+"""
+_KMOD = None
+
+
+def _kmod():
+    global _KMOD
+    if _KMOD is None:
+        import cupy as cp
+        _KMOD = cp.RawModule(code=_KSRC, options=("--std=c++14",))
+    return _KMOD
+
+
+def _run_smooth_gpu(fic, row, s, L, lab, w):
+    """CuPy: the per-run running mean as one kernel (every output sums its window, clamped to its run, in double)."""
+    import cupy as cp
+    B, M = fic.shape
+    x = cp.ascontiguousarray(fic, dtype=cp.float32)
+    lab32 = cp.ascontiguousarray(lab.astype(cp.int32))
+    y = cp.empty_like(x)
+    n = B * M
+    k = _kmod().get_function("run_box")
+    k(((n + 255) // 256,), (256,), (x, lab32, cp.ascontiguousarray(s.astype(cp.int64)), cp.ascontiguousarray(L.astype(cp.int64)),
+                                    cp.ascontiguousarray(row.astype(cp.int64)), cp.ascontiguousarray(w.astype(cp.int64)),
+                                    cp.int64(M), cp.int64(n), y))
+    return y
+
+
 def _run_smooth(fic, row, s, L, lab, w, xp):
     """Per-run running mean of width w[row] with the run's edge samples repeated, on the (B, M) array fic (zero
     outside runs); `lab` the flat run label of every sample (-1 outside). NumPy: bit-exact with ndimage
     (`_run_smooth_exact_np`); CuPy: window sums from one float64 cumulative sum per row."""
     if xp is np:
         return _run_smooth_exact_np(fic, row, s, L, w)
+    return _run_smooth_gpu(fic, row, s, L, lab, w)
+
+
+def _run_smooth_cumsum(fic, row, s, L, lab, w, xp):
+    """The first CuPy formulation (window sums from one float64 cumulative sum per row); kept as a reference."""
     B, M = fic.shape
     c = xp.concatenate([xp.zeros((B, 1)), xp.cumsum(fic, axis=1, dtype=xp.float64)], axis=1).reshape(-1)
     flat = xp.nonzero(lab >= 0)[0]
@@ -132,7 +220,7 @@ def finst_features(yt, fst: float, bw, on, fi=None, max_on: int = MAX_ON, lines:
                     "has_chirp": xp.zeros(B, dtype=bool), "fsm": None, "inrun": None,
                     "lines": Lines(xp.full((B, 4), np.nan), xp.full((B, 4), np.nan), xp.zeros(B, dtype=xp.int64))})
         return out
-    med = segment_median(fi, row, s, s + L)
+    med = segment_median_fast(fi, row, s, s + L)
     lab = run_labels(row, s, s + L, (B, M), xp)
     inr = (lab >= 0).reshape(B, M)
     labc = xp.maximum(lab, 0)
@@ -145,10 +233,7 @@ def finst_features(yt, fst: float, bw, on, fi=None, max_on: int = MAX_ON, lines:
     mean = xp.where(inr, f64, 0.0).sum(axis=1) / nn
     std = xp.sqrt(xp.where(inr, (f64 - mean[:, None]) ** 2, 0.0).sum(axis=1) / nn)
     del f64
-    srt, cnt = sort_masked(xp.abs(fsm), inr)
-    out["p90"] = ragged_percentile(srt, cnt, 90)
-    out["p99"] = ragged_percentile(srt, cnt, 99)
-    del srt
+    out["p90"], out["p99"] = top_percentiles(xp.abs(fsm), inr, (90, 99))
     out["dev_std"] = std
     out["fsm"], out["inrun"] = fsm, inr
     # ---- chirp slope of the long runs
@@ -278,11 +363,23 @@ def level_histogram(fsm, inrun, lim_h):
     lim_h = np.asarray(lim_h, dtype=np.float64)
     edges_h = np.stack([np.linspace(-L, L, 82, dtype=np.float32) for L in lim_h])
     lim32 = xp.asarray(lim_h.astype(np.float32))
-    X = xp.where(inrun & (xp.abs(fsm) <= lim32[:, None]), fsm, xp.float32(np.inf))
     first = xp.asarray((-lim_h).astype(np.float32))
-    idx = histogram_bins(X, first, lim32, xp.asarray(edges_h), 81, denom=xp.asarray(lim_h - (-lim_h)))
-    idx = xp.where(xp.isfinite(X), idx, -1)
-    h = bincount_rows(idx, 81)
+    if xp is not np:                                  # one pass: bins and block-local counts in one kernel
+        import cupy as cp
+        x = cp.ascontiguousarray(fsm, dtype=cp.float32)
+        use = cp.ascontiguousarray((inrun & (cp.abs(fsm) <= lim32[:, None])).astype(cp.uint8))
+        M = x.shape[1]
+        h = cp.zeros((B, 81), dtype=cp.uint64)
+        per = 1 << 16
+        k = _kmod().get_function("level_hist")
+        k(((M + per - 1) // per, B), (256,), (x, use, first, lim32, cp.asarray(lim_h - (-lim_h)), cp.asarray(edges_h),
+                                             cp.int64(M), np.int32(81), h, cp.int64(per)), shared_mem=81 * 4)
+        h = h.astype(cp.int64)
+    else:
+        X = xp.where(inrun & (xp.abs(fsm) <= lim32[:, None]), fsm, xp.float32(np.inf))
+        idx = histogram_bins(X, first, lim32, xp.asarray(edges_h), 81, denom=xp.asarray(lim_h - (-lim_h)))
+        idx = xp.where(xp.isfinite(X), idx, -1)
+        h = bincount_rows(idx, 81)
     hs = uniform_reflect(h, 3)
     pmin = (xp.float32(0.08) * hs.max(axis=1)).astype(xp.float32)
     pk = find_peaks(hs.astype(xp.float64), prominence=pmin.astype(xp.float64), distance=4)

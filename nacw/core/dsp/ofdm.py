@@ -58,6 +58,21 @@ class OfdmCP:
         return out
 
 
+_ABS2 = None
+
+
+def _abs2_kernel():
+    """|x|^2 of complex64 as float32 in one pass, each product and the sum rounded separately (no fused
+    multiply-add), i.e. the value `X.real * X.real + X.imag * X.imag` has."""
+    global _ABS2
+    if _ABS2 is None:
+        import cupy as cp
+        _ABS2 = cp.ElementwiseKernel("complex64 x", "float32 p",
+                                     "p = __fadd_rn(__fmul_rn(x.real(), x.real()), __fmul_rn(x.imag(), x.imag()))",
+                                     "nacw_abs2_rn")
+    return _ABS2
+
+
 def cp_autocorr(y, fs: float, bw=None, max_tu_s: float = 6e-3, max_n: int = 1 << 22) -> OfdmCP:
     """Cyclic-prefix autocorrelation metric of every row of `(..., N)` y (see the module docstring). `bw` (the
     emission's bandwidth, scalar or per row) sets the shortest lag searched, 3 / bw; None searches from
@@ -80,15 +95,29 @@ def cp_autocorr(y, fs: float, bw=None, max_tu_s: float = 6e-3, max_n: int = 1 <<
         n = max_n
     y2 = y2.astype(xp.complex64)
     yf = y2 - y2.mean(axis=1, keepdims=True)
-    nfft = next_pow2(2 * n)
-    X = F.fft(yf, n=nfft, axis=1)
-    R = F.ifft((X.real * X.real + X.imag * X.imag).astype(xp.complex64), axis=1)[:, : n // 2]
-    del X
-    R0 = xp.abs(R[:, :1])
-    r = (xp.abs(R) / xp.where(R0 > 0, R0, 1)).astype(xp.float32)
+    hi = int(min(max_tu_s * fs, n // 2 - 1))
+    if xp is np:                                   # the legacy arithmetic (bit-exact with ofdm_cp)
+        nfft = next_pow2(2 * n)
+        X = F.fft(yf, n=nfft, axis=1)
+        R = F.ifft((X.real * X.real + X.imag * X.imag).astype(xp.complex64), axis=1)[:, : n // 2]
+        del X
+        R0 = xp.abs(R[:, :1])
+        r = (xp.abs(R) / xp.where(R0 > 0, R0, 1)).astype(xp.float32)
+    else:
+        # GPU: the same autocorrelation with the smallest wrap-free length (lags < n / 2 need n + n / 2 points),
+        # |X|^2 in one pass, and the inverse as a real FFT of that real spectrum (R = conj(rfft(|X|^2)) / nfft;
+        # |R| / |R(0)| does not see the scale or the conjugate). Only the lags searched are kept.
+        nfft = next_pow2(n + n // 2)
+        X = F.fft(yf, n=nfft, axis=1)
+        p = _abs2_kernel()(X)
+        del X
+        Rh = F.rfft(p, axis=1)[:, : max(hi + 1, 1)]
+        del p
+        R0 = xp.abs(Rh[:, :1])
+        r = (xp.abs(Rh) / xp.where(R0 > 0, R0, 1)).astype(xp.float32)
+        del Rh
     bwr = per_row(bw, B, xp)
     lo = (xp.maximum(3.0 / xp.maximum(bwr, 1.0), 1e-6) * fs).astype(xp.int64) + 1
-    hi = int(min(max_tu_s * fs, n // 2 - 1))
     measured = (R0[:, 0] > 0) & (hi > lo + 8)
     L = xp.maximum(hi - lo, 0)
     Lmax = int(L.max())

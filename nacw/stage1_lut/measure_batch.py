@@ -37,12 +37,11 @@ import time
 
 import numpy as np
 
-from ..core.backend import default_xp, on_gpu, to_host
+from ..core.backend import default_xp, to_host
 from ..core.capture import CaptureIQ
 from ..core.channelizer import Channelizer
 from ..core.dsp import burst_scales, envelope, finst, intervals
 from ..core.dsp import fm as dfm
-from ..core.dsp.bursts import timing_stats
 from ..core.dsp.cyclo import rate_spectra
 from ..core.dsp.ofdm import cp_autocorr
 from ..core.dsp.segments import compact, row_percentiles
@@ -137,6 +136,7 @@ class _Timer:
 
     def __init__(self, sink: dict | None, xp):
         self.sink = sink
+        self.gpu = sink is not None and on_gpu_xp(xp)
         self.sync = (lambda: xp.cuda.Device().synchronize()) if (sink is not None and on_gpu_xp(xp)) else (lambda: None)
 
     @contextlib.contextmanager
@@ -145,11 +145,17 @@ class _Timer:
             yield
             return
         self.sync()
+        nvtx = None
+        if self.gpu:
+            from cupy.cuda import nvtx
+            nvtx.RangePush(name)
         t = time.perf_counter()
         try:
             yield
         finally:
             self.sync()
+            if nvtx is not None:
+                nvtx.RangePop()
             self.sink[name] = self.sink.get(name, 0.0) + time.perf_counter() - t
 
 
@@ -256,49 +262,59 @@ def _lines_list(freq, snr, cnt, i) -> list:
     return [[float(freq[i, k]), _npround(snr[i, k], 1)] for k in range(int(cnt[i]))]
 
 
-def _timing_dict(T: dict, i: int) -> dict:
-    """The legacy timing_stats dict of row i from host copies of a TimingStats (shares recomputed with Python's
-    round from the counts, as the legacy code rounds them)."""
-    n = int(T["n"][i])
-    out = {"n": n}
-    if n == 0:
+class _FlatTable:
+    """One burst scale of a batch on the host, flat and grouped by row (no padding to the longest row): gates,
+    per-row legacy timing statistics, the legacy burst lists and on-times."""
+
+    def __init__(self, b, B: int):
+        self.row, self.st, self.du, self.mn, self.pk = (np.asarray(_h(v)) for v in b.flat)
+        self.duty, self.thr_db = _h(b.duty), _h(b.thr_db)
+        self.B = B
+        self._index()
+
+    def _index(self):
+        self.count = np.bincount(self.row, minlength=self.B).astype(np.int64) if self.row.size else np.zeros(self.B, dtype=np.int64)
+        self.off = np.cumsum(self.count) - self.count
+
+    def keep(self, mask: np.ndarray) -> None:
+        self.row, self.st, self.du, self.mn, self.pk = (a[mask] for a in (self.row, self.st, self.du, self.mn, self.pk))
+        self._index()
+
+    def _sl(self, i: int, limit: int | None = None) -> slice:
+        n = int(self.count[i]) if limit is None else min(int(self.count[i]), limit)
+        return slice(int(self.off[i]), int(self.off[i]) + n)
+
+    def timing(self, max_lag: float) -> list[dict]:
+        """The legacy timing_stats of every row, one call per row on the host. The tables are small and ragged
+        (most tracks have a handful of bursts, a few have thousands): this is exact and measured faster than the
+        padded batch primitive `dsp.bursts.timing_stats` (30-250x slower on these tables, because every row is
+        padded to the longest list; bucketed by length it is still about 2x slower)."""
+        out = []
+        for i in range(self.B):
+            sl = self._sl(i)
+            n = sl.stop - sl.start
+            out.append(legacy.timing_stats(np.stack([self.st[sl], self.du[sl]], axis=1).tolist() if n else [], max_lag=max_lag))
         return out
-    for q in ("p10", "p50", "p90"):
-        out[f"dur_{q}"] = float(T["dur"][q][i])
-    out["dur_min"], out["dur_max"] = float(T["dur"]["min"][i]), float(T["dur"]["max"][i])
-    if n >= 3:
-        n_multi = sum(n - k for k in range(1, min(30, n)))
-        for key, nref in (("pri", n), ("pri_multi", n_multi), ("gap", n)):
-            d = T[key]
-            out[key] = [{"value": float(d["value"][i, j]), "count": int(d["count"][i, j]),
-                         "share": round(float(int(d["count"][i, j])) / max(nref, 1), 3)} for j in range(int(d["k"][i]))]
-        d = T["pri_by_dur"]
-        out["pri_by_dur"] = [{"dur": float(d["dur"][i, j]), "n": int(d["n"][i, j]), "value": float(d["value"][i, j]),
-                              "count": int(d["count"][i, j]), "share": round(float(int(d["count"][i, j])) / max(int(d["n"][i, j]), 1), 3)}
-                             for j in range(int(d["k"][i]))]
-    return out
 
+    def burst_list(self, i: int, limit: int) -> list:
+        sl = self._sl(i, limit)
+        return [[float(a), float(b), round(float(c), 1), round(float(d), 1)]
+                for a, b, c, d in zip(self.st[sl], self.du[sl], self.mn[sl], self.pk[sl])]
 
-def _host_timing(ts) -> dict:
-    g = lambda d: {k: _h(v) for k, v in d.items()}  # noqa: E731
-    return {"n": _h(ts.n), "dur": g(ts.dur), "pri": g(ts.pri), "pri_multi": g(ts.pri_multi), "gap": g(ts.gap),
-            "pri_by_dur": g(ts.pri_by_dur)}
+    def on_s(self, i: int) -> float:
+        return round(float(sum(float(v) for v in self.du[self._sl(i)])), 6)
 
-
-def _host_bursts(b) -> dict:
-    return {"start_s": _h(b.start_s), "dur_s": _h(b.dur_s), "mean_db": _h(b.mean_db), "peak_db": _h(b.peak_db),
-            "count": _h(b.count), "duty": _h(b.duty), "thr_db": _h(b.thr_db)}
-
-
-def _burst_list(H: dict, i: int, limit: int | None = None) -> list:
-    n = int(H["count"][i]) if limit is None else min(int(H["count"][i]), limit)
-    st, du, mn, pk = H["start_s"][i], H["dur_s"][i], H["mean_db"][i], H["peak_db"][i]
-    return [[float(st[k]), float(du[k]), round(float(mn[k]), 1), round(float(pk[k]), 1)] for k in range(n)]
-
-
-def _on_s(H: dict, i: int) -> float:
-    du = H["dur_s"][i]
-    return round(float(sum(float(du[k]) for k in range(int(H["count"][i])))), 6)
+    def padded(self, limit: int):
+        """(start_s, dur_s) of the first `limit` bursts of every row, NaN padded (B, K)."""
+        K = max(1, min(int(self.count.max()) if self.B else 1, limit))
+        st = np.full((self.B, K), np.nan)
+        du = np.full((self.B, K), np.nan)
+        if self.row.size:
+            j = np.arange(self.row.size) - self.off[self.row]
+            m = j < K
+            st[self.row[m], j[m]] = self.st[m]
+            du[self.row[m], j[m]] = self.du[m]
+        return st, du
 
 
 def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_fm: bool, xp, T) -> list[dict]:
@@ -357,6 +373,9 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
         own = np.array([(t.persistence < 0.75 or t.duty < 0.5) and bw <= 5e6 for t, bw in zip(tr, bws)])
         on_c = on_band
         duty_c = _h(coarse.duty)
+        # the burst tables are small: gates and timing statistics run on the host (NumPy, batched), where they cost
+        # microseconds per operation instead of a kernel launch each
+        Hf, Hc, Hp, Hfr = (_FlatTable(b, B) for b in (fine, coarse, packet, frame))
         if own.any():
             iv_row, iv_lo, iv_hi, m_row, m_i0, m_i1 = [], [], [], [], [], []
             for i in np.flatnonzero(own):
@@ -370,28 +389,23 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
                         m_row.append(i)
                         m_i0.append(i0)
                         m_i1.append(i1)
-            ivr = xp.asarray(np.array(iv_row, dtype=np.int64))
-            ivl = xp.asarray(np.array(iv_lo, dtype=np.float64))
-            ivh = xp.asarray(np.array(iv_hi, dtype=np.float64))
+            ivr = np.array(iv_row, dtype=np.int64)
+            ivl = np.array(iv_lo, dtype=np.float64)
+            ivh = np.array(iv_hi, dtype=np.float64)
             gate = intervals.interval_mask(xp.asarray(np.array(m_row, dtype=np.int64)), xp.asarray(np.array(m_i0, dtype=np.int64)),
                                            xp.asarray(np.array(m_i1, dtype=np.int64)), (B, Nt), xp)
-            own_d = xp.asarray(own)
-            on_c = on_band & (gate | ~own_d[:, None])
-
-            def gated(b):
-                keep = intervals.bursts_in(b.start_s, b.dur_s, b.count, ivr, ivl, ivh, B) | ~own_d[:, None]
-                return intervals.select_bursts(b, keep)
-            fine, coarse, packet, frame = gated(fine), gated(coarse), gated(packet), gated(frame)
+            on_c = on_band & (gate | ~xp.asarray(own)[:, None])
+            for H in (Hf, Hc, Hp, Hfr):
+                H.keep(intervals.bursts_in_flat(H.row, H.st, H.du, ivr, ivl, ivh, B) | ~own[H.row])
             duty_c = np.where(own, _h(on_c.mean(axis=1)), duty_c)
-        ts_f = timing_stats(fine, max_lag=0.05, tie="legacy")
-        ts_c = timing_stats(coarse, tie="legacy")
-        ts_p = timing_stats(packet, tie="legacy")
-        ts_fr = timing_stats(frame, tie="legacy")
+        Tf = Hf.timing(0.05)
+        Tc, Tp, Tfr = Hc.timing(0.5), Hp.timing(0.5), Hfr.timing(0.5)
         sums = envelope.SegmentSums(pw)
-        gd, ga, n_gd, n_ga = envelope.gap_depth(pw, fs, fine.start_s, fine.dur_s, fine.count, xp.full(B, t0), nl_w, sums=sums)
-        ocv, n_ocv = envelope.on_cv(pw, fs, fine.start_s, fine.dur_s, fine.count, xp.full(B, t0))
-        Hf, Hc, Hp, Hfr = _host_bursts(fine), _host_bursts(coarse), _host_bursts(packet), _host_bursts(frame)
-        Tf, Tc, Tp, Tfr = _host_timing(ts_f), _host_timing(ts_c), _host_timing(ts_p), _host_timing(ts_fr)
+        f_st, f_du = (xp.asarray(a) for a in Hf.padded(3000))   # gap depth / on-CV look at the first 3000 / 2000 bursts
+        f_n = xp.asarray(Hf.count)
+        gd, ga, n_gd, n_ga = envelope.gap_depth(pw, fs, f_st, f_du, f_n, xp.full(B, t0), nl_w, sums=sums)
+        ocv, n_ocv = envelope.on_cv(pw, fs, f_st, f_du, f_n, xp.full(B, t0))
+        del f_st, f_du, f_n
         gd, ga, n_gd, n_ga, ocv, n_ocv = (_h(v) for v in (gd, ga, n_gd, n_ga, ocv, n_ocv))
         per, per_h, per_n = (_h(v) for v in envelope.envelope_periods(on_band, fst, p))
         # the coarse gate at the wide rate (nearest earlier tight sample) and the fallbacks of the legacy code
@@ -401,14 +415,14 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
         on_t = xp.where((on_c.sum(axis=1) < 128)[:, None], True, on_c)
     for i, s in enumerate(sdws):
         s["own_regions_only"] = bool(own[i])
-        s["fine"] = {"duty": round(float(Hf["duty"][i]), 4), "thr_db": round(float(Hf["thr_db"][i]), 1), "fs_hz": fs,
-                     "on_s": _on_s(Hf, i), **_timing_dict(Tf, i)}
-        s["coarse"] = {"duty": round(float(duty_c[i]), 4), "thr_db": round(float(Hc["thr_db"][i]), 1), "fs_hz": fst,
-                       "on_s": _on_s(Hc, i), **_timing_dict(Tc, i)}
-        s["frame"] = {"duty": round(float(Hfr["duty"][i]), 4), "on_s": _on_s(Hfr, i), **_timing_dict(Tfr, i)}
-        s["packet"] = {"duty": round(float(Hp["duty"][i]), 4), "on_s": _on_s(Hp, i), **_timing_dict(Tp, i)}
+        s["fine"] = {"duty": round(float(Hf.duty[i]), 4), "thr_db": round(float(Hf.thr_db[i]), 1), "fs_hz": fs,
+                     "on_s": Hf.on_s(i), **Tf[i]}
+        s["coarse"] = {"duty": round(float(duty_c[i]), 4), "thr_db": round(float(Hc.thr_db[i]), 1), "fs_hz": fst,
+                       "on_s": Hc.on_s(i), **Tc[i]}
+        s["frame"] = {"duty": round(float(Hfr.duty[i]), 4), "on_s": Hfr.on_s(i), **Tfr[i]}
+        s["packet"] = {"duty": round(float(Hp.duty[i]), 4), "on_s": Hp.on_s(i), **Tp[i]}
         fw = s["fine"]
-        if int(Hf["count"][i]) < 3 or n_gd[i] == 0:
+        if int(Hf.count[i]) < 3 or n_gd[i] == 0:
             fw["gap_depth_db"], fw["gap_above_noise_db"] = 0.0, 99.0
         else:
             fw["gap_depth_db"] = round(float(gd[i]), 1)
@@ -416,11 +430,11 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
         width_ratio = (fw["dur_p90"] / max(fw["dur_p10"], 1e-9)) if fw.get("dur_p10") else 99.0
         fw["width_ratio"] = round(float(width_ratio), 2)
         fw["on_cv"] = round(float(ocv[i]), 3) if n_ocv[i] > 0 else 99.0
-        fw["is_pulse_structure"] = int(Hf["count"][i]) >= 3 and fw.get("dur_p50", 1.0) < 20e-6 and fw["gap_depth_db"] >= 5.0 and \
+        fw["is_pulse_structure"] = int(Hf.count[i]) >= 3 and fw.get("dur_p50", 1.0) < 20e-6 and fw["gap_depth_db"] >= 5.0 and \
             fw["gap_above_noise_db"] <= 5.0 and width_ratio <= 3.5 and fw["on_cv"] <= 0.3
         s["cut"] = tr[i].cut
-        fw["bursts"] = _burst_list(Hf, i, 4000)
-        s["coarse"]["bursts"] = _burst_list(Hc, i, 4000)
+        fw["bursts"] = Hf.burst_list(i, 4000)
+        s["coarse"]["bursts"] = Hc.burst_list(i, 4000)
         s["periods"] = [[round(float(per[i, k]), 7), round(float(per_h[i, k]), 3)] for k in range(int(per_n[i]))]
     del Hf, Hc, Hp, Hfr, Tf, Tc, Tp, Tfr
 

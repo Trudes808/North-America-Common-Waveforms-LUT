@@ -57,3 +57,15 @@ def select_bursts(b: Bursts, keep) -> Bursts:
     cnt = keep.sum(axis=1).astype(xp.int64)
     return Bursts(c(b.a, -1), c(b.b, -1), c(b.start_s, np.nan), c(b.dur_s, np.nan), c(b.mean_db, np.nan),
                   c(b.peak_db, np.nan), cnt, b.duty, b.thr_db, b.on, b.fs)
+
+
+def bursts_in_flat(row, start_s, dur_s, iv_row, iv_lo, iv_hi, n_rows: int):
+    """`bursts_in` for a flat burst list (row-grouped, any order inside a row): one bool per burst."""
+    xp = xp_of(start_s)
+    cnt = xp.bincount(iv_row, minlength=n_rows).astype(xp.int64) if iv_row.shape[0] else xp.zeros(n_rows, dtype=xp.int64)
+    off = xp.cumsum(cnt) - cnt
+    s = start_s.astype(xp.float64)
+    e = s + dur_s.astype(xp.float64)
+    n_lo = segmented_searchsorted(iv_lo.astype(xp.float64), off, cnt, e, row, side="left")
+    n_hi = segmented_searchsorted(iv_hi.astype(xp.float64), off, cnt, s, row, side="right")
+    return n_lo > n_hi

@@ -155,6 +155,14 @@ def _interp_blocks(med, w, M: int, xp):
     return out
 
 
+def _interp(med, w, M: int, xp):
+    """_interp_blocks, as one CUDA kernel on CuPy (bit-identical, see peaks_gpu)."""
+    if xp is not np:
+        from . import peaks_gpu
+        return peaks_gpu.interp_blocks(med, w, M)
+    return _interp_blocks(med, w, M, xp)
+
+
 def baseline(P_db, w, n_valid=None):
     """The legacy block-median baseline of every row: medians of consecutive blocks of `w` samples (at least
     8; a trailing partial block is ignored), linearly interpolated between block centres and held constant
@@ -174,7 +182,7 @@ def baseline(P_db, w, n_valid=None):
         else:
             med = xp.median(P2[:, : nb * w].reshape(B, nb, w), axis=2)
             w_eff = w
-        out = _interp_blocks(med, xp.full(B, w_eff, dtype=xp.int64), M, xp)
+        out = _interp(med, xp.full(B, w_eff, dtype=xp.int64), M, xp)
         return unflat(out.astype(P2.dtype), bshape)
     wr = xp.maximum(per_row(w, B, xp, xp.int64), 8)
     nv = xp.full(B, M, dtype=xp.int64) if n_valid is None else xp.minimum(per_row(n_valid, B, xp, xp.int64), M)
@@ -191,7 +199,7 @@ def baseline(P_db, w, n_valid=None):
     nbmax = int(nb.max())
     medp = xp.full((B, nbmax), np.nan, dtype=xp.float64)
     medp[rows, kk] = med
-    out = _interp_blocks(medp, wr, M, xp)
+    out = _interp(medp, wr, M, xp)
     return unflat(out.astype(P2.dtype), bshape)
 
 
