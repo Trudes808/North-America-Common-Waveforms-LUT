@@ -1,0 +1,318 @@
+"""The live scheduler (pipeline.scheduler) with stub stages: gate, one pending entry per channel and parameter set,
+order, budget, back-off, parking, the ceiling rule, spot checks, merge on verify, snippets, restart.
+
+Stage 1 (measure_track, decide_v2) and the ladder (cascade.apply_ladder) are replaced by stubs driven by a table
+keyed by the box centre: what stage 1 measures there and what the ladder reaches for a given window of signal."""
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+
+import numpy as np
+import pytest
+
+from nacw.core.types import Classification, DemodResult, Level, VerifyResult
+from nacw.pipeline import cascade, scheduler
+from nacw.pipeline.ledger import Ledger
+from nacw.pipeline.scheduler import Detection, LiveClassifier, LiveConfig
+from nacw.stage1_lut.band_score import Decision
+
+LIB = {"entries": []}
+
+
+class Src:
+    """A recording that holds everything (geometry only: the stubs never cut IQ)."""
+
+    rate, fc, duration = 20e6, 100e6, 1000.0
+
+    def extract(self, *a, **k):  # pragma: no cover
+        raise AssertionError("stubs do not extract")
+
+
+@dataclass
+class FakeMatch:
+    entry: dict
+    conf: float = 0.8
+    variant: str = ""
+    decode: object = None
+
+    @property
+    def label(self):
+        return self.entry["label"]
+
+
+class World:
+    """spec[fc_mhz] = {label, waveform, snr, cls, dev, burst, duty, need_s (window that verifies / confirms), level
+    (reached with need_s), sleep_s (cost per attempt), channel (Hz) or None}. `phase` switches a spot to its 'later'
+    descriptor (a new emitter on the same footprint)."""
+
+    def __init__(self, spec):
+        self.spec = spec
+        self.calls = []                  # (fc_mhz, window_s, level)
+        self.measures = []
+        self.later = set()
+
+    def key(self, fc):
+        return min(self.spec, key=lambda k: abs(k * 1e6 - fc))
+
+    def measure_track(self, t, view, want_fm=True):
+        k = self.key(t.fc)
+        s = dict(self.spec[k], **(self.spec[k].get("later", {}) if k in self.later else {}))
+        self.measures.append(k)
+        return {"measured": True, "fc_hz": t.fc, "fs_hz": 1e6, "mod": {"snr_db": s.get("snr", 20.0), "class": s.get("cls", "fsk"), "class_conf": 0.9,
+                                                                   "dev_est_hz": s.get("dev", 100e3)},
+                "lines": {}, "coarse": {"dur_p50": s.get("burst", 1e-3), "duty": s.get("duty", 0.2), "bursts": []}, "ofdm": {}}
+
+    def decide_v2(self, t, sdw, band, library, margin):
+        k = self.key(t.fc)
+        s = dict(self.spec[k], **(self.spec[k].get("later", {}) if k in self.later else {}))
+        if s.get("label") is None:
+            return Decision(None, [], "no entry passes")
+        m = FakeMatch({"id": s["label"].lower(), "label": s["label"], "waveforms": [s["waveform"]] if s.get("waveform") else []})
+        return Decision(m, [m], "ok")
+
+    def apply_ladder(self, t, s, best, matches, capiq, max_protocols=4, cache=None, alternatives=None):
+        k = self.key(t.fc)
+        sp = dict(self.spec[k], **(self.spec[k].get("later", {}) if k in self.later else {}))
+        time.sleep(sp.get("sleep_s", 0.0))
+        win = capiq.duration
+        lvl = Level[sp.get("level", "CONFIRMED")] if win >= sp.get("need_s", 0.0) - 1e-9 else Level.CANDIDATE
+        w = sp["waveform"]
+        cl = Classification(label=sp["label"], level=lvl, confidence={3: 1.0, 2: 0.97}.get(int(lvl), 0.8), entry_id=sp["label"].lower(),
+                            waveform_id=w if lvl >= Level.VERIFIED else "", attempts=[(w, lvl)])
+        cl.verify.append(VerifyResult(w, True, lvl >= Level.VERIFIED, handoff={"fc_hz": sp.get("channel", k * 1e6)}, seconds=sp.get("sleep_s", 0.0)))
+        if lvl == Level.CONFIRMED:
+            cl.demod.append(DemodResult(w, True, True, integrity_bits=40, fields={"fc_hz": sp.get("channel", k * 1e6), "pi": "2D2F", "adv_addresses": ["x"]}))
+        self.calls.append((k, round(win, 4), lvl.name))
+        return best, cl
+
+
+@pytest.fixture
+def world(monkeypatch):
+    def make(spec):
+        w = World(spec)
+        monkeypatch.setattr(scheduler, "measure_track", w.measure_track)
+        monkeypatch.setattr(scheduler, "decide_v2", w.decide_v2)
+        monkeypatch.setattr(cascade, "apply_ladder", w.apply_ladder)
+        return w
+    return make
+
+
+SRC = Src()
+
+
+def det(fc_mhz, bw_khz, t0, frame, dur=1e-3, look="A", src=SRC, kind="recording"):
+    f = fc_mhz * 1e6
+    return Detection(f - bw_khz * 500, f + bw_khz * 500, t0, dur, src, 0.0, kind, frame, bin_hz=20e3, row_s=1e-4, frame_s=0.02,
+                     look=look, rate=20e6, fc_cap=100e6)
+
+
+def run(live, frames, budget_s, t0=0.0, dt=0.02, look="A"):
+    """Submit each frame's detections at its time and step with the budget."""
+    for i, dets in enumerate(frames):
+        now = t0 + (i + 1) * dt
+        live.submit(dets, now, look)
+        live.step(budget_s)
+    return t0 + len(frames) * dt
+
+
+def test_one_pending_entry_per_channel_and_parameter_set(world):
+    w = world({100.0: {"label": "FM_broadcast", "waveform": "fm_broadcast", "need_s": 0.0}})
+    live = LiveClassifier(LIB)
+    for i in range(20):                                   # 20 detections of one emitter before any work
+        live.submit([det(100.0, 200, i * 0.02, i)], (i + 1) * 0.02, "A")
+    pend = [e for e in live.ledger.entries.values() if e.state == "pending"]
+    assert len(pend) == 1 and pend[0].detections == 20 and len(live._evidence[pend[0].eid]) == 20
+    live.step(10.0)
+    assert len(w.measures) == 1 and len(w.calls) == 1   # measured once, decoded once
+    e = next(iter(live.ledger.entries.values()))
+    assert e.state == "settled" and e.level == Level.CONFIRMED and e.identity == {"pi": "2D2F"}   # no device addresses kept
+
+
+def test_decoded_once_then_explained_for_free(world):
+    w = world({100.0: {"label": "FM_broadcast", "waveform": "fm_broadcast"}})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0))
+    run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(200)], 1.0)
+    assert len(w.calls) == 1 and len(w.measures) == 1
+    labs = [live.labels[i] for i in sorted(live.labels)]
+    assert labs[-1].label == "~FM_broadcast" and labs[-1].status == "explained" and labs[-1].entry_level == "confirmed"
+    assert labs[-1].confidence <= 0.95 and labs[-1].explained_by == [next(iter(live.ledger.entries))]
+    assert sum(lab.status == "explained" for lab in labs) >= 198
+
+
+def test_order_always_on_and_strong_first_weak_and_rare_last(world):
+    w = world({100.0: {"label": "A", "waveform": "fm_broadcast", "snr": 25.0, "sleep_s": 0.01},     # always on, strong
+               101.0: {"label": "B", "waveform": "fm_broadcast", "snr": -5.0, "sleep_s": 0.01},     # seen once, weak
+               102.0: {"label": "C", "waveform": "fm_broadcast", "snr": 3.0, "sleep_s": 0.01}})     # always on, weaker
+    live = LiveClassifier(LIB, config=LiveConfig(intake_share=1.0))
+    for i in range(10):
+        f = [det(100.0, 200, 0.02 * i, i), det(102.0, 200, 0.02 * i, i)] + ([det(101.0, 200, 0.02 * i, i)] if i == 9 else [])
+        live.submit(f, (i + 1) * 0.02, "A")
+    live.step(100.0)
+    assert [k for k, _, _ in w.calls] == [100.0, 102.0, 101.0]
+
+
+def test_order_cheap_verifier_first(world):
+    w = world({100.0: {"label": "A", "waveform": "lte_downlink"}, 102.0: {"label": "C", "waveform": "fm_broadcast"}})
+    live = LiveClassifier(LIB, config=LiveConfig(intake_share=1.0))
+    for i in range(10):
+        live.submit([det(100.0, 200, 0.02 * i, i), det(102.0, 200, 0.02 * i, i)], (i + 1) * 0.02, "A")
+    live.cost.wf["lte_downlink"] = [5, 50.0, 3, 5]       # learned: LTE costs 50 s per signal-second here
+    live.cost.wf["fm_broadcast"] = [5, 1.0, 3, 5]
+    live.step(100.0)
+    assert [k for k, _, _ in w.calls] == [102.0, 100.0]
+
+
+def test_score_formula_terms(world):
+    world({100.0: {"label": "A", "waveform": "fm_broadcast", "snr": 25.0}, 101.0: {"label": "B", "waveform": "fm_broadcast", "snr": 25.0}})
+    live = LiveClassifier(LIB, config=LiveConfig(intake_share=1.0))
+    for i in range(10):
+        live.submit([det(100.0, 200, 0.02 * i, i)] + ([det(101.0, 200, 0.02 * i, i)] if i == 0 else []), (i + 1) * 0.02, "A")
+    while live._intake_items():
+        live._run(live._intake_items()[0])
+    a = next(e for e in live.ledger.entries.values() if e.label == "A")
+    b = next(e for e in live.ledger.entries.values() if e.label == "B")
+    sa, va, pa, ca = live.score(a)
+    sb, vb, pb, cb = live.score(b)
+    assert va == pytest.approx(1.0) and vb == pytest.approx(0.55) and sa > sb        # persistence 1 vs 1 / 10
+    live.cost.learn_attempt("fm_broadcast", 10.0, 0.1, False)                           # learned cost raises C
+    assert live.score(a)[3] > ca
+
+
+def test_budget_credit_deferral_and_overrun(world):
+    w = world({100.0: {"label": "A", "waveform": "fm_broadcast", "sleep_s": 0.05}})
+    live = LiveClassifier(LIB, config=LiveConfig(max_credit_s=1.0))
+    live.cost.stage1_s = 0.0
+    live.cost.wf["fm_broadcast"] = [1, 0.5, 1, 1]       # learned 0.5 s per signal-second: 0.075 s for the 0.15 s window
+    live.submit([det(100.0, 200, 0.18, 0)], 0.2, "A")     # 0.2 s of the recording exist: the 0.15 s window is ready
+    live.step(0.01)                                       # intake only (stage 1 is cheap); the attempt cannot fit 0.01 s
+    assert w.calls == [] and live.stats["deferred"] >= 1
+    n = 0
+    while not w.calls and n < 20:
+        live.submit([det(100.0, 200, 0.2 + 0.02 * n, n + 1)], 0.22 + 0.02 * n, "A")
+        live.step(0.01)
+        n += 1
+    assert len(w.calls) == 1 and 6 <= n <= 9               # ran once about 0.075 s of credit had accumulated
+    assert live.credit < 0.045                             # the attempt (0.05 s) was paid from the credit
+
+
+def test_overrun_is_counted_and_paid_back(world):
+    world({100.0: {"label": "A", "waveform": "fm_broadcast", "sleep_s": 0.08}})
+    live = LiveClassifier(LIB, config=LiveConfig(max_credit_s=0.05))
+    live.cost.stage1_s = 0.0
+    live.submit([det(100.0, 200, 0.0, 0)], 0.2, "A")
+    live.step(0.05)                                        # stage 1; the attempt (prior 0.45 s) waits for a full credit
+    live.step(0.05)                                        # full credit: it runs, and overruns (0.08 s > 0.05 s)
+    assert live.stats["overruns"] == 1 and live.credit < 0
+    d = live.step(0.01)
+    assert d["items"] == 0                                 # still in debt: no work
+
+
+def test_backoff_growing_windows_then_park(world):
+    w = world({100.0: {"label": "A", "waveform": "fm_broadcast", "need_s": 99.0}})   # never verifies
+    cfg = LiveConfig(max_attempts=3, backoff_s=0.2, first_window_s=0.02, window_growth=4.0, max_window_s=1.0, spot_check_every=0)
+    live = LiveClassifier(LIB, config=cfg)
+    end = run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(150)], 10.0)
+    wins = [x[1] for x in w.calls]
+    assert len(wins) == 3 and wins[0] == pytest.approx(0.15) and wins[1] == pytest.approx(0.6) and wins[2] == pytest.approx(1.0)
+    ts = [a["t"] for a in next(iter(live.ledger.entries.values())).attempts]
+    assert ts[1] - ts[0] >= 0.2 - 1e-9 and ts[2] - ts[1] >= 0.4 - 1e-9          # back-off 0.2 s x 2^k
+    e = next(iter(live.ledger.entries.values()))
+    assert e.state == "parked" and "attempts failed" in e.note
+    n = len(w.calls)
+    run(live, [[det(100.0, 200, end + 0.02 * i, 150 + i)] for i in range(50)], 10.0, t0=end)
+    assert len(w.calls) == n and live.labels[max(live.labels)].label == "~A"        # parked: explains, costs nothing
+
+
+def test_more_signal_confirms_on_a_later_attempt(world):
+    w = world({100.0: {"label": "A", "waveform": "fm_broadcast", "need_s": 0.5}})
+    live = LiveClassifier(LIB, config=LiveConfig(backoff_s=0.05))
+    run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(60)], 10.0)
+    assert [x[2] for x in w.calls] == ["CANDIDATE", "CONFIRMED"] and w.calls[1][1] > w.calls[0][1]
+    assert next(iter(live.ledger.entries.values())).state == "settled"
+
+
+def test_verified_settles_only_when_the_waveform_cannot_do_better(world, monkeypatch):
+    from nacw.core import registry
+    w = world({100.0: {"label": "A", "waveform": "fm_broadcast", "level": "VERIFIED"},
+               200.0: {"label": "B", "waveform": "lte_downlink", "level": "VERIFIED"}})
+    monkeypatch.setattr(registry.demodulator("lte_downlink"), "ceiling", Level.VERIFIED, raising=False)
+    live = LiveClassifier(LIB, config=LiveConfig(backoff_s=0.05, max_attempts=3))
+    run(live, [[det(100.0, 200, 0.02 * i, i), det(200.0, 200, 0.02 * i, i)] for i in range(80)], 10.0)
+    by = {e.label: e for e in live.ledger.entries.values()}
+    assert by["B"].state == "settled" and len(by["B"].attempts) == 1 and "cannot do better" in by["B"].note
+    assert by["A"].state == "settled" and len(by["A"].attempts) == 3 and "not confirmed in 3 attempts" in by["A"].note
+    assert by["A"].level == Level.VERIFIED
+
+
+def test_spot_check_catches_a_new_emitter_on_the_same_footprint(world):
+    w = world({100.0: {"label": "A", "waveform": "fm_broadcast", "cls": "fsk", "dev": 250e3, "burst": 0.3e-3, "duty": 0.05,
+                       "later": {"label": "B", "waveform": "bluetooth_le", "dev": 150e3, "burst": 2e-3}}})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=10))
+    end = run(live, [[det(100.0, 1000, 0.02 * i, i)] for i in range(30)], 10.0)
+    assert len(live.ledger) == 1 and live.stats["spot_ok"] >= 1
+    w.later.add(100.0)                                     # another waveform starts using the same footprint
+    run(live, [[det(100.0, 1000, end + 0.02 * i, 30 + i)] for i in range(40)], 10.0, t0=end)
+    labels = sorted(e.label for e in live.ledger.entries.values())
+    assert labels == ["A", "B"] and live.stats["spot_new"] == 1                     # exactly one new entry
+
+
+def test_merge_on_verify_same_channel(world):
+    world({100.0: {"label": "FM", "waveform": "fm_broadcast", "channel": 100.1e6},
+           100.25: {"label": "FM", "waveform": "fm_broadcast", "channel": 100.1e6}})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0))
+    end = run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(10)], 10.0)
+    run(live, [[det(100.25, 60, end + 0.02 * i, 10 + i)] for i in range(10)], 10.0, t0=end)   # not inside the channel
+    assert len(live.ledger) == 1 and live.stats["merged_on_verify"] == 1
+    e = next(iter(live.ledger.entries.values()))
+    assert len(e.footprints) == 2 and e.channel == (100.1e6, 240e3)
+
+
+def test_retune_new_band_works_old_band_free(world):
+    w = world({100.0: {"label": "A", "waveform": "fm_broadcast"}, 900.0: {"label": "B", "waveform": "fm_broadcast"}})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0))
+    end = run(live, [[det(100.0, 200, 0.02 * i, i, look="A")] for i in range(20)], 10.0, look="A")
+    n_a = len(w.calls)
+    end = run(live, [[det(900.0, 200, end + 0.02 * i, i, look="B")] for i in range(20)], 10.0, t0=end, look="B")
+    assert len(w.calls) == n_a + 1                         # the new band produced work
+    n_b, m_b = len(w.calls), len(w.measures)
+    run(live, [[det(100.0, 200, end + 0.02 * i, i, look="A")] for i in range(20)], 10.0, t0=end, look="A")
+    assert len(w.calls) == n_b and len(w.measures) == m_b  # back to band A: nothing to do
+
+
+def test_restart_keeps_what_was_learned(world, tmp_path):
+    w = world({100.0: {"label": "A", "waveform": "fm_broadcast"}})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0))
+    run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(10)], 10.0)
+    path = live.ledger.save(tmp_path / "ledger.json")
+    n = len(w.calls)
+    live2 = LiveClassifier(LIB, ledger=Ledger.load(path), config=LiveConfig(spot_check_every=0))
+    run(live2, [[det(100.0, 200, 0.02 * i, i)] for i in range(10)], 10.0)
+    assert len(w.calls) == n and live2.stats["explained"] == 10
+
+
+def test_no_candidate_parks_unknown_and_explains_later(world):
+    w = world({100.0: {"label": None}})
+    live = LiveClassifier(LIB, config=LiveConfig(split_wide=False, spot_check_every=0))
+    run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(30)], 10.0)
+    e = next(iter(live.ledger.entries.values()))
+    assert e.state == "parked" and e.label_text == "signal" and w.calls == [] and len(w.measures) == 1
+    assert live.labels[max(live.labels)].status == "explained"
+
+
+def test_snippets_bounded_and_never_joined(world):
+    from nacw.core.capture import SnippetSource
+    w = world({100.0: {"label": "A", "waveform": "fm_broadcast", "need_s": 99.0}})
+    cfg = LiveConfig(max_snippets_per_entry=3, max_snippet_bytes=3 * 2000 * 8, max_snippets_per_attempt=2, backoff_s=0.0, max_attempts=3)
+    live = LiveClassifier(LIB, config=cfg)
+    for i in range(10):
+        src = SnippetSource(np.zeros(2000, np.complex64), 1e6, 100e6)
+        live.submit([Detection(99.9e6, 100.1e6, 0.02 * i, src.duration, src, 0.02 * i, "snippet", i, 20e3, 1e-4, 0.02, "A", 20e6, 100e6)],
+                    0.02 * (i + 1), "A")
+    eid = next(iter(live.ledger.entries))
+    ev = live._evidence[eid]
+    assert len(ev) == 3 and sum(x.nbytes() for x in ev) <= cfg.max_snippet_bytes    # bounded per entry and overall
+    live.step(10.0)
+    wins = [x[1] for x in w.calls]
+    assert wins and all(x == pytest.approx(0.002) for x in wins)                    # each snippet alone: 2000 / 1 MSps
+    assert len(w.calls) <= 4

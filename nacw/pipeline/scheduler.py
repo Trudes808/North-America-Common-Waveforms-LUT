@@ -1,0 +1,1090 @@
+"""The live loop (PLAN 3.6): label channels, not packets.
+
+`LiveClassifier` takes detections as they come (`submit`), works a backlog inside a time budget (`step`) and keeps
+what it found in a `Ledger`. It does not care where detections come from: a recording replayed in time order
+(`Detection.kind == "recording"`, IQ cut from a `CaptureIQ` or any IQSource that holds more than the box) or one
+in-memory snippet per detection, as ARGUS delivers them (`kind == "snippet"`, a `SnippetSource` per detection).
+
+    live = LiveClassifier(library)
+    live.submit(detections, now)         # cheap: the geometry gate only, never a measurement or a decode
+    live.step(budget_s)                  # works the backlog until the budget is spent (checked between attempts)
+    live.idle()                          # nothing left that can be worked now
+    live.snapshot()                      # ledger + counters (JSON-able)
+
+The gate, cheapest first
+  1. Box geometry against settled and parked entries (`Ledger.geometry_match`, no measurement): the detection is
+     explained, labelled "~<entry label>" with `explained_by`, and costs nothing. Every `spot_check_every`-th
+     explained detection of an entry (or one per `spot_check_interval_s`) is measured anyway: a box with a settled
+     entry's footprint can still be another waveform (a 1 MHz BR/EDR burst on a BLE advertising channel).
+  2. A box with a pending entry's footprint joins it (one pending entry per channel and parameter set).
+  3. Anything else becomes a pending entry, `unmeasured`. Its first work item is the stage-1 measurement and look-up
+     (`intake`), then the novelty test with the descriptor (`Ledger.novelty`): an entry that explains it absorbs it
+     (and learns the new footprint), otherwise it stays pending with its parameter set and stage-1 candidates.
+
+The backlog (stage 2 / 3, `pipeline.cascade.apply_ladder` on a window of the entry's signal) is ordered by one
+formula, the expected channels labelled per second of work:
+
+      score = V x P / C
+      V = novelty x (0.5 + 0.5 x persistence)     novelty 1 for a spot no settled entry labels, 0.5 for a second look;
+                                                  persistence = frames with a detection / frames since first seen
+                                                  (an always-on emitter: one decode labels the channel for good)
+      P = 1 - prod_w (1 - p_w),  p_w = logistic((SNR - min_snr_w) / 3 dB) x (wins_w + 1) / (tries_w + 2) x 0.7^attempt
+      C = sum_w learned seconds per second of signal of waveform w x the window of the next attempt (CostModel:
+          exponential average of the times this scheduler measured; prior: the stage class's `cost`)
+
+Stage-1 intake (and spot checks, stale re-checks) has first claim on `intake_share` of the time spent in a step; the
+backlog takes the rest and whatever intake leaves. Splitting wide boxes into sub-channels (`pipeline.subchannels`)
+runs only when neither has anything ready, and children stay behind ordinary work.
+
+Budget: `step(budget_s)` adds the budget to a credit (unused budget carries over, up to `max_credit_s`) and starts
+an item only when its expected cost fits the credit (an item that cannot fit even a full credit runs when the credit
+is full). Verifiers are not interruptible, so the budget is checked between items: an item that runs past the credit
+leaves a debt that the next steps pay back (an overrun, counted). Items that wait for credit are counted as deferred;
+entries that leave the backlog unworked (bounded backlog, expired evidence) are counted as dropped.
+
+More signal over time: attempt k of a pending entry presents a window of first_window x growth^k (at least the
+verifiers' min_duration_s x 1.5, at most max_window_s). On a recording it is one contiguous window of the same
+band, ending near the newest detection, never past the time the replay has reached (causal), never across two
+sources. On snippets it is a bounded set of snippets (`max_snippets_per_entry` per entry, `max_snippet_bytes` over
+all entries), each handed to the stages alone: snippets are never joined (zero-filled gaps let demodulators
+"confirm" frames read from zeros). What snippets cannot do (RDS over seconds, two BR/EDR packets of one LAP, a 40 ms
+LTE MIB when a snippet holds one 21 ms frame) stays unsolved until the snipper can be tasked for a longer cut
+(PLAN idea 6).
+
+Failure: an attempt that reaches nothing is retried after a back-off (backoff_s x 2^k of stream time) when the next
+window would present clearly more signal, up to max_attempts; then the entry is parked: an unknown (or a candidate
+that never verified) that keeps its parameter set and explains later detections, so it does not eat the budget for
+ever. A VERIFIED result settles when the waveform's ceiling is VERIFIED; otherwise the entry stays pending for more
+signal and settles at VERIFIED when the attempts are spent.
+
+Labels: a detection the ledger explains is written "~label" (an estimate) naming the entry; only a detection whose
+own IQ passed a demodulator (the confirming attempt's window was that detection's own window) is written bare at 1.0.
+"""
+from __future__ import annotations
+
+import math
+import time
+from collections import deque
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ..core import registry
+from ..core.capture import SnippetSource
+from ..core.tracks import Region, Track, _track_stats
+from ..core.types import Level, OutOfSpan
+from ..stage1_lut.band_score import iq_features, pilot_grids_from_manifest
+from ..stage1_lut.decide import decide_v2
+from ..stage1_lut.measure import measure_band, measure_track
+from . import cascade
+from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
+from .ledger import Entry, Footprint, Ledger, Params, compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling
+
+
+# =========================================================================================== inputs and outputs
+@dataclass
+class Detection:
+    """One detector box in one frame. Times are stream seconds (a replay that loops or retunes keeps counting);
+    `src_t0` is the stream time of sample 0 of `source`, so the box sits at t0 - src_t0 inside the source."""
+
+    f_lo: float
+    f_hi: float
+    t0: float
+    dur: float
+    source: object = None                 # an IQSource (CaptureIQ, SnippetSource, ...), or None (geometry only)
+    src_t0: float = 0.0
+    kind: str = "recording"               # recording: the source holds more than the box; snippet: only its own cut
+    frame: int = 0
+    bin_hz: float = 0.0
+    row_s: float = 0.0
+    frame_s: float = 0.0
+    look: str = ""                        # the tuned band (capture name, or centre / rate)
+    rate: float = 0.0                     # sample rate of the tuned band (the detector's input)
+    fc_cap: float = 0.0                   # centre of the tuned band
+    data_path: object = None              # recording file (band-only IQ features of stage 1), optional
+    dtype: str = ""
+    parent: str = ""                      # sub-channel: entry id of the wide box it was cut from
+    det_id: int = -1
+    meta: dict = field(default_factory=dict)
+
+    @property
+    def fc(self) -> float:
+        return 0.5 * (self.f_lo + self.f_hi)
+
+    @property
+    def bw(self) -> float:
+        return self.f_hi - self.f_lo
+
+    @property
+    def end(self) -> float:
+        return self.t0 + self.dur
+
+    def nbytes(self) -> int:
+        iq = getattr(self.source, "iq", None)
+        return int(iq.nbytes) if (self.kind == "snippet" and iq is not None) else 0
+
+
+@dataclass
+class DetectionLabel:
+    """What a detection is labelled with. `label` is "~<entry label>" for a detection the ledger explains (an
+    estimate that names its entries in `explained_by`; `entry_level` is the level the entry proved) and bare only for
+    a detection whose own IQ passed a demodulator (`status` own_decode, confidence 1.0)."""
+
+    det_id: int
+    label: str = "signal"
+    status: str = "pending"               # explained | pending | own_decode | dropped
+    entry_level: str = "detected"         # the level of the entry that labels it
+    confidence: float = 0.0
+    explained_by: list = field(default_factory=list)
+    library_entry: str = ""
+    t: float = 0.0
+
+
+@dataclass
+class LiveConfig:
+    margin: float = 0.10                  # stage-1 ambiguity margin (as nacw classify)
+    max_protocols: int = 4                # waveforms one attempt may try (as nacw classify)
+    spot_check_every: int = 50            # measure every Nth explained detection of an entry anyway (0: never)
+    spot_check_interval_s: float | None = None   # ... or at most one per entry per this many stream seconds
+    intake_share: float = 0.5             # share of a step's time that stage-1 intake may claim first
+    max_credit_s: float = 30.0            # unused budget carried over, at most this
+    first_window_s: float = 0.02          # attempt 0 window (at least)
+    window_growth: float = 4.0            # x per attempt
+    max_window_s: float = 1.0
+    max_attempts: int = 3
+    backoff_s: float = 0.2                # stream seconds before attempt k+1: backoff_s x 2^k
+    measure_window_s: float = 0.25        # stage-1 intake measures at most this much of a pending entry's detections
+    measure_pad_s: float = 1e-3           # around the boxes measured
+    max_evidence: int = 64                # detections kept per pending entry (references; no IQ for recordings)
+    max_snippets_per_entry: int = 8       # snippets (with their IQ) kept per pending entry
+    max_snippet_bytes: int = 256 << 20    # IQ kept over all pending entries
+    max_snippets_per_attempt: int = 2     # snippets handed to the stages per attempt (each alone)
+    max_pending: int = 5000               # bounded backlog: the lowest-scored pending entries beyond this are dropped
+    stale_after_s: float = 60.0
+    expire_after_s: float | None = None
+    split_wide: bool = True               # background splitting of wide / unexplained boxes (pipeline.subchannels)
+    split_ratio: float = 4.0              # a box this many times wider than the widest channel of the records there
+    max_children: int = 24
+    max_child_work_s: float = 20.0        # stage 1 + 2 + 3 seconds spent on one parent's children per split
+    resplit_after_s: float | None = None  # split a parent again after this many stream seconds (None: once)
+    keep_labels: bool = True              # keep every detection's label (replay); a live wrapper pops them
+    persistence_min_frames: int = 4       # persistence of a new entry counts at least this many frames
+
+
+class WindowSource:
+    """An IQSource over [w0, w1) of another source (local time: 0 = w0). Stages and stage-1 measurement see only
+    this window, whatever they ask for."""
+
+    def __init__(self, base, w0: float, w1: float):
+        self.base, self.w0, self.w1 = base, max(0.0, float(w0)), float(w1)
+        self.rate, self.fc = base.rate, base.fc
+
+    @property
+    def duration(self) -> float:
+        return max(0.0, self.w1 - self.w0)
+
+    def extract(self, f_center: float, bw: float, oversample: float = 2.5, t0: float = 0.0, t1: float | None = None):
+        a = self.w0 + max(0.0, t0)
+        b = self.w1 if t1 is None else min(self.w0 + t1, self.w1)
+        y, fs, ts = self.base.extract(f_center, bw, oversample, a, max(a, b))
+        return y, fs, ts - self.w0
+
+
+# =========================================================================================== learned costs
+class CostModel:
+    """Seconds of work, learned from what the scheduler measures: stage-1 seconds per measurement, and per waveform
+    stage-2 + 3 seconds per second of signal presented (exponential average, alpha). Priors from the stage class's
+    relative `cost` until a waveform has been timed."""
+
+    def __init__(self, alpha: float = 0.3, prior_s_per_s: float = 3.0, prior_stage1_s: float = 0.5, floor_s: float = 0.02):
+        self.alpha, self.prior_s_per_s, self.floor_s = alpha, prior_s_per_s, floor_s
+        self.stage1_s = prior_stage1_s
+        self.n_stage1 = 0
+        self.wf: dict[str, list] = {}       # waveform -> [n timed, seconds per signal-second, wins, tries]
+
+    def _row(self, w: str) -> list:
+        if w not in self.wf:
+            obj = registry.verifier(w) or registry.demodulator(w)
+            self.wf[w] = [0, self.prior_s_per_s * float(getattr(obj, "cost", 1.0) or 1.0), 0, 0]
+        return self.wf[w]
+
+    def attempt_s(self, waveforms: list[str], window_s: float) -> float:
+        return sum(max(self.floor_s, self._row(w)[1] * window_s) for w in waveforms) if waveforms else self.floor_s
+
+    def learn_attempt(self, w: str, seconds: float, window_s: float, won: bool) -> None:
+        r = self._row(w)
+        x = seconds / max(window_s, 1e-3)
+        r[1] = x if r[0] == 0 else (1 - self.alpha) * r[1] + self.alpha * x
+        r[0] += 1
+        r[3] += 1
+        r[2] += 1 if won else 0
+
+    def learn_stage1(self, seconds: float) -> None:
+        self.stage1_s = seconds if self.n_stage1 == 0 else (1 - self.alpha) * self.stage1_s + self.alpha * seconds
+        self.n_stage1 += 1
+
+    def p_success(self, w: str, snr_db: float | None, attempt: int) -> float:
+        r = self._row(w)
+        obj = registry.verifier(w) or registry.demodulator(w)
+        min_snr = float(getattr(obj, "min_snr_db", 0.0) or 0.0)
+        p_snr = 1.0 / (1.0 + math.exp(-((snr_db if snr_db is not None else min_snr) - min_snr) / 3.0))
+        return p_snr * (r[2] + 1.0) / (r[3] + 2.0) * 0.7 ** attempt
+
+    def table(self) -> dict:
+        return {"stage1_s": round(self.stage1_s, 4), "n_stage1": self.n_stage1,
+                "waveforms": {w: {"timed": r[0], "s_per_signal_s": round(r[1], 3), "wins": r[2], "tries": r[3]} for w, r in sorted(self.wf.items())}}
+
+
+def ladder_waveforms(t: Track, best, matches: list, rate: float, max_protocols: int = 4) -> list[str]:
+    """The waveforms apply_ladder would try for this track, in its order (same rule: the chosen entry, runners-up at
+    confidence >= 0.2, entries whose fixed channel the box sits on), at most max_protocols."""
+    order = ([best.entry] if best else []) + [m.entry for m in matches if m.conf >= 0.2 and (not best or m.entry["id"] != best.entry["id"])]
+    for m in matches:
+        if m.entry not in order and m.entry.get("waveforms") and any(
+                cascade._fixed_channel(pr) and cascade.centre_for(pr, t.fc, t.bw, rate) for pr in cascade.protocols_for_entry(m.entry["id"], m.entry)):
+            order.append(m.entry)
+    protos: list[str] = []
+    for e in order:
+        for pr in cascade.protocols_for_entry(e["id"], e):
+            if pr not in protos:
+                protos.append(pr)
+    return protos[:max_protocols]
+
+
+def _min_duration(waveforms: list[str]) -> float:
+    return max([float(getattr(registry.verifier(w), "min_duration_s", 0.0) or 0.0) for w in waveforms] + [0.0])
+
+
+# =========================================================================================== the live classifier
+class LiveClassifier:
+    """The live loop behind one small API (module docstring)."""
+
+    def __init__(self, library: dict, ledger: Ledger | None = None, config: LiveConfig | None = None, splitter=None):
+        self.library = library
+        self.cfg = config or LiveConfig()
+        self.ledger = ledger or Ledger(stale_after_s=self.cfg.stale_after_s, expire_after_s=self.cfg.expire_after_s)
+        self.cost = CostModel()
+        self.grids = pilot_grids_from_manifest(library)
+        self.now = 0.0
+        self.credit = 0.0
+        self.labels: dict[int, DetectionLabel] = {}
+        self._next_det = 0
+        self._evidence: dict[str, deque] = {}        # pending entry -> recent detections (bounded)
+        self._members: dict[str, list] = {}          # entry -> detection ids labelled pending on it (keep_labels)
+        self._s1: dict[str, tuple] = {}              # measured pending entry -> (track, sdw, decision)
+        self._next_ok: dict[str, float] = {}         # pending entry -> stream time of its next attempt
+        self._frame0: dict[str, int] = {}            # entry -> look frame counter at first sighting
+        self._last_frame: dict[str, tuple] = {}      # entry -> (look, frame) last counted
+        self._explained_n: dict[str, int] = {}       # entry -> explained detections since the last spot check
+        self._last_spot: dict[str, float] = {}
+        self._spots: deque = deque(maxlen=1000)      # (detection, entry id) to measure (oldest dropped beyond 1000)
+        self._rechecks: dict[str, Detection] = {}    # stale settled entry -> the detection that saw it again
+        self._split_queue: dict[str, float] = {}     # parent entry -> stream time it was queued
+        self._split_done: dict[str, float] = {}
+        self._child_work: dict[str, float] = {}      # parent -> seconds spent on its children
+        self.look_frames: dict[str, int] = {}
+        self._band: dict[str, dict] = {}             # look -> {(eid, t): (t, dur, fc, bw, duty)} recent coarse bursts
+        self.splitter = splitter
+        self.stats = {k: 0 for k in ("detections", "explained", "joined", "new_entries", "measured", "merged_into_entry",
+                                      "merged_pending", "attempts", "verified", "confirmed", "settled", "parked", "children_dropped",
+                                      "spot_checks", "spot_ok", "spot_other", "spot_new", "rechecks", "reopened", "deferred",
+                                      "overruns", "dropped", "steps", "splits", "children", "merged_on_verify")}
+        self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0}
+        self.overrun_s = 0.0
+        self.trace: list[dict] = []                  # one row per worked item (replay reports)
+
+    # ------------------------------------------------------------------ submit: the gate without measurement
+    def submit(self, detections: list[Detection], now: float | None = None, look: str | None = None) -> list[DetectionLabel]:
+        """Take one frame's detections. Never measures or decodes: explained detections are labelled at once, the
+        rest join or open pending entries. `look` (optional) counts a frame of that band even without detections."""
+        if now is None:
+            now = max([d.end for d in detections] + [self.now])
+        self.now = max(self.now, float(now))
+        for lk in ({look} if look else set()) | {d.look for d in detections}:
+            self.look_frames[lk] = self.look_frames.get(lk, 0) + 1
+        out = []
+        for d in detections:
+            d.det_id = self._next_det
+            self._next_det += 1
+            d.meta.setdefault("look_frame", self.look_frames.get(d.look, 0))
+            self.stats["detections"] += 1
+            out.append(self._gate(d))
+        return out
+
+    def _count_frame(self, e: Entry, d: Detection) -> bool:
+        key = (d.look, d.meta.get("look_frame", d.frame))
+        new = self._last_frame.get(e.eid) != key
+        self._last_frame[e.eid] = key
+        return new
+
+    def _label(self, d: Detection, lab: DetectionLabel) -> DetectionLabel:
+        lab.t = self.now
+        if self.cfg.keep_labels:
+            self.labels[d.det_id] = lab
+        return lab
+
+    def _explained_label(self, d: Detection, hits: list[Entry]) -> DetectionLabel:
+        e = hits[0]
+        labels = list(dict.fromkeys(h.label for h in hits if h.label != "signal"))
+        text = e.label_text
+        if len(labels) > 1:                          # several waveforms share this footprint: name them all
+            text = "~" + "|".join(labels)
+        elif text != "signal" and not text.startswith("~"):
+            text = "~" + text                        # an inherited label is an estimate, never bare
+        return DetectionLabel(d.det_id, text, "explained", e.level.name.lower(), min(e.confidence, CANDIDATE_CONF_CAP),
+                              [h.eid for h in hits], e.library_entry)
+
+    def _gate(self, d: Detection) -> DetectionLabel:
+        led = self.ledger
+        hits = led.geometry_match(d.f_lo, d.f_hi, d.bin_hz, ("settled", "parked"))
+        if hits:
+            e = hits[0]
+            was_stale = led.touch(e, self.now, self._count_frame(e, d))
+            self.stats["explained"] += 1
+            if was_stale and e.eid not in self._rechecks:
+                self._rechecks[e.eid] = d
+            else:
+                self._maybe_spot(d, e)
+            if e.parent and e.parent in led.entries:
+                led.entries[e.parent].children["seen_again"] = led.entries[e.parent].children.get("seen_again", 0) + 1
+            self._maybe_resplit(e)
+            return self._label(d, self._explained_label(d, hits))
+        pend = led.geometry_match(d.f_lo, d.f_hi, d.bin_hz, ("pending",))
+        if pend:
+            e = pend[0]
+            led.touch(e, self.now, self._count_frame(e, d))
+            self._join(e, d)
+            self.stats["joined"] += 1
+            return self._label(d, DetectionLabel(d.det_id, self._pending_text(e), "pending", e.level.name.lower(), e.confidence, [e.eid], e.library_entry))
+        e = Entry(led.new_id(), [Footprint(d.f_lo, d.f_hi, d.bin_hz)], Params(d.fc, d.bw), look=d.look, first_seen=self.now,
+                  last_seen=self.now, detections=1, frames=1, parent=d.parent, kind="child" if d.parent else "detection")
+        led.add(e)
+        self._frame0[e.eid] = d.meta.get("look_frame", 0)
+        self._last_frame[e.eid] = (d.look, d.meta.get("look_frame", d.frame))
+        self._evidence[e.eid] = deque()
+        self._join(e, d)
+        self.stats["new_entries"] += 1
+        return self._label(d, DetectionLabel(d.det_id, "signal", "pending", "detected", 0.0, [e.eid], ""))
+
+    @staticmethod
+    def _pending_text(e: Entry) -> str:
+        return e.label_text if e.level >= Level.CANDIDATE else "signal"
+
+    def _join(self, e: Entry, d: Detection) -> None:
+        ev = self._evidence.setdefault(e.eid, deque())
+        ev.append(d)
+        while len(ev) > self.cfg.max_evidence:
+            ev.popleft()
+        if d.kind == "snippet":
+            snips = [x for x in ev if x.kind == "snippet"]
+            while len(snips) > self.cfg.max_snippets_per_entry:
+                ev.remove(snips.pop(0))
+            self._bound_snippet_bytes()
+        if self.cfg.keep_labels:
+            self._members.setdefault(e.eid, []).append(d.det_id)
+
+    def _bound_snippet_bytes(self) -> None:
+        total = sum(x.nbytes() for ev in self._evidence.values() for x in ev)
+        if total <= self.cfg.max_snippet_bytes:
+            return
+        old = sorted(((x.t0, eid, x) for eid, ev in self._evidence.items() for x in ev if x.kind == "snippet" and len(ev) > 1), key=lambda z: z[0])
+        for _, eid, x in old:
+            if total <= self.cfg.max_snippet_bytes:
+                break
+            self._evidence[eid].remove(x)
+            total -= x.nbytes()
+
+    def _maybe_spot(self, d: Detection, e: Entry) -> None:
+        n = self._explained_n.get(e.eid, 0) + 1
+        self._explained_n[e.eid] = n
+        due = self.cfg.spot_check_every and n >= self.cfg.spot_check_every
+        if self.cfg.spot_check_interval_s is not None:
+            due = due or self.now - self._last_spot.get(e.eid, -math.inf) >= self.cfg.spot_check_interval_s
+        if due and d.source is not None:
+            self._explained_n[e.eid] = 0
+            self._last_spot[e.eid] = self.now
+            self._spots.append((d, e.eid))
+
+    def _maybe_resplit(self, e: Entry) -> None:
+        r = self.cfg.resplit_after_s
+        if r is not None and e.eid in self._split_done and self.now - self._split_done[e.eid] >= r and e.eid not in self._split_queue:
+            self._split_queue[e.eid] = self.now
+
+    # ------------------------------------------------------------------ the work queues
+    def _intake_items(self) -> list[tuple]:
+        items = [("recheck", eid) for eid in self._rechecks]
+        led = self.ledger
+        unm = [e for e in led.entries.values() if e.state == "pending" and e.stage == "unmeasured"]
+        unm.sort(key=lambda e: (e.kind == "child", self._spot_labelled(e), -e.detections, e.first_seen))
+        items += [("measure", e.eid) for e in unm]
+        items += [("spot", i) for i in range(min(1, len(self._spots)))]
+        return items
+
+    def _spot_labelled(self, e: Entry) -> bool:
+        """A settled entry (candidate or better) already labels most of this entry's box: a second look."""
+        for o in self.ledger.overlap(e.f_lo, e.f_hi, ("settled",)):
+            if o.eid != e.eid and o.level >= Level.CANDIDATE:
+                ov = min(o.f_hi, e.f_hi) - max(o.f_lo, e.f_lo)
+                if ov >= 0.5 * max(e.f_hi - e.f_lo, 1.0):
+                    return True
+        return False
+
+    def persistence(self, e: Entry) -> float:
+        """Frames with a detection of the entry / frames of its band since it was first seen (at least
+        persistence_min_frames: an emitter seen once, just now, is not yet known to be always on)."""
+        frames = max(self.cfg.persistence_min_frames, self.look_frames.get(e.look, 1) - self._frame0.get(e.eid, 0) + 1)
+        return min(1.0, e.frames / frames)
+
+    def _next_window(self, e: Entry) -> float:
+        k = len(e.attempts)
+        base = max(self.cfg.first_window_s, 1.5 * _min_duration(e.waveforms))
+        return min(self.cfg.max_window_s, base * self.cfg.window_growth ** k)
+
+    def score(self, e: Entry) -> tuple[float, float, float, float]:
+        """(score, V, P, C) of a measured pending entry: expected channels labelled per second of work."""
+        novelty = 0.5 if self._spot_labelled(e) else 1.0
+        v = novelty * (0.5 + 0.5 * self.persistence(e))
+        k = len(e.attempts)
+        q = 1.0
+        for w in e.waveforms:
+            q *= 1.0 - self.cost.p_success(w, e.params.snr_db, k)
+        p = 1.0 - q
+        c = self.cost.attempt_s(e.waveforms, self._window_s_estimate(e))
+        return v * p / max(c, 1e-3), v, p, c
+
+    def _window_s_estimate(self, e: Entry) -> float:
+        ev = self._evidence.get(e.eid)
+        if ev and all(x.kind == "snippet" for x in ev):
+            return sum(x.dur for x in list(ev)[-self.cfg.max_snippets_per_attempt:])
+        return self._next_window(e)
+
+    def _backlog_items(self) -> list[tuple]:
+        out = []
+        for e in self.ledger.entries.values():
+            if e.state != "pending" or e.stage != "measured":
+                continue
+            if self._next_ok.get(e.eid, -math.inf) > self.now or not self._ready(e):
+                continue
+            if e.kind == "child" and e.parent and self._child_work.get(e.parent, 0.0) >= self.cfg.max_child_work_s:
+                self._drop_child(e, "child work cap of the parent reached")
+                continue
+            s = self.score(e)[0]
+            out.append((e.kind == "child", -s, e.eid))
+        out.sort()
+        return [("attempt", eid) for _, _, eid in out]
+
+    def idle(self) -> bool:
+        """Nothing can be worked now: no intake, no attempt due, no split queued."""
+        return not self._intake_items() and not self._backlog_items() and not (self.cfg.split_wide and self._split_queue)
+
+    def backlog(self) -> dict:
+        """Lengths of the queues (pending entries by stage, spot checks, re-checks, splits, waiting on back-off)."""
+        pend = [e for e in self.ledger.entries.values() if e.state == "pending"]
+        return {"unmeasured": sum(e.stage == "unmeasured" for e in pend), "measured": sum(e.stage == "measured" for e in pend),
+                "waiting": sum(e.stage == "measured" and (self._next_ok.get(e.eid, -math.inf) > self.now or not self._ready(e)) for e in pend),
+                "spots": len(self._spots),
+                "rechecks": len(self._rechecks), "splits": len(self._split_queue)}
+
+    def _estimate(self, item: tuple) -> float:
+        kind, key = item
+        if kind in ("measure", "spot"):
+            return self.cost.stage1_s
+        if kind == "recheck":
+            e = self.ledger.entries.get(key)
+            return self.cost.attempt_s([e.waveform_id] if e and e.waveform_id else [], 0.05) if e else 0.0
+        if kind == "attempt":
+            e = self.ledger.entries[key]
+            return self.cost.attempt_s(e.waveforms, self._window_s_estimate(e))
+        return self.cost.stage1_s
+
+    # ------------------------------------------------------------------ step: work inside the budget
+    def step(self, budget_s: float) -> dict:
+        """Work the queues until the budget (plus carried credit) is spent. Returns what was done in this step."""
+        self.stats["steps"] += 1
+        self.credit = min(self.credit + float(budget_s), self.cfg.max_credit_s)
+        done = {"items": 0, "intake_s": 0.0, "backlog_s": 0.0, "split_s": 0.0, "deferred": 0, "overrun": False}
+        if len(self.ledger.entries) and self.cfg.max_pending:
+            self._bound_backlog()
+        intake: deque = deque()
+        back: deque = deque()
+        while self.credit > 0:
+            intake = deque(x for x in intake if self._valid(x)) or deque(self._intake_items())
+            back = deque(x for x in back if self._valid(x)) or deque(self._backlog_items())
+            spent = done["intake_s"] + done["backlog_s"]
+            if intake and (not back or done["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
+                q, bucket = intake, "intake_s"
+            elif back:
+                q, bucket = back, "backlog_s"
+            elif self.cfg.split_wide and self._split_queue and self.splitter is not None:
+                q, bucket = deque([("split", min(self._split_queue, key=self._split_queue.get))]), "split_s"
+            else:
+                break
+            item = q[0]
+            est = self._estimate(item)
+            if est > self.credit and self.credit < self.cfg.max_credit_s:
+                done["deferred"] += 1
+                self.stats["deferred"] += 1
+                break
+            q.popleft()
+            t0 = time.perf_counter()
+            self._run(item)
+            dt = time.perf_counter() - t0
+            if item[0] != "attempt":                     # intake, spot checks, re-checks and splits change the queues
+                intake, back = deque(), deque()
+            self.credit -= dt
+            done[bucket] += dt
+            done["items"] += 1
+            if self.credit < 0:
+                done["overrun"] = True
+                self.stats["overruns"] += 1
+                self.overrun_s += -self.credit
+                break
+        if self.ledger.expire_after_s is not None:
+            self.ledger.expire(self.now)
+        return done
+
+    def _valid(self, item: tuple) -> bool:
+        """Is a queued item still worth running (its entry still in the state that queued it)?"""
+        kind, key = item
+        if kind == "spot":
+            return bool(self._spots)
+        if kind == "recheck":
+            return key in self._rechecks
+        e = self.ledger.entries.get(key)
+        if e is None or e.state != "pending":
+            return False
+        if kind == "measure":
+            return e.stage == "unmeasured"
+        return e.stage == "measured" and self._next_ok.get(key, -math.inf) <= self.now and self._ready(e)
+
+    def _run(self, item: tuple) -> None:
+        kind, key = item
+        t0 = time.perf_counter()
+        if kind == "measure":
+            self._intake(key)
+        elif kind == "spot":
+            d, eid = self._spots.popleft()
+            self._spot_check(d, eid)
+        elif kind == "recheck":
+            self._recheck(key, self._rechecks.pop(key))
+        elif kind == "attempt":
+            self._attempt(key)
+        elif kind == "split":
+            self._split(key)
+        self.trace.append({"t": round(self.now, 4), "item": kind, "entry": key if isinstance(key, str) else "", "s": round(time.perf_counter() - t0, 4)})
+
+    def _bound_backlog(self) -> None:
+        pend = [e for e in self.ledger.entries.values() if e.state == "pending"]
+        if len(pend) <= self.cfg.max_pending:
+            return
+        ranked = sorted(pend, key=lambda e: (e.stage == "measured" and self.score(e)[0]) or e.detections * 1e-6)
+        for e in ranked[: len(pend) - self.cfg.max_pending]:
+            self.stats["dropped"] += 1
+            self._forget(e.eid)
+            self.ledger.remove(e.eid)
+
+    # ------------------------------------------------------------------ stage 1: intake, spot checks
+    def _windowed(self, dets: list[Detection]) -> tuple:
+        """(source view, local regions, capture regions, offset) for measuring these detections of one source."""
+        src = dets[-1].source
+        dets = [x for x in dets if x.source is src]
+        pad = self.cfg.measure_pad_s
+        loc0 = min(x.t0 for x in dets) - dets[-1].src_t0
+        loc1 = max(x.end for x in dets) - dets[-1].src_t0
+        if dets[-1].kind == "snippet":
+            w0, w1 = 0.0, src.duration
+        else:
+            w0, w1 = max(0.0, loc0 - pad), min(src.duration, loc1 + pad)
+        view = WindowSource(src, w0, w1)
+        regs, cregs = [], []
+        for x in dets:
+            lt = x.t0 - x.src_t0
+            regs.append(Region(x.look, x.f_lo, x.f_hi, lt - w0, x.dur, x.meta.get("look_frame", x.frame), x.rate or src.rate, x.fc_cap or src.fc,
+                               x.bin_hz, x.row_s or x.dur, x.frame_s or max(x.dur, 1e-6)))
+            cregs.append(Region(x.look, x.f_lo, x.f_hi, lt, x.dur, x.meta.get("look_frame", x.frame),
+                                x.rate or src.rate, x.fc_cap or src.fc, x.bin_hz, x.row_s or x.dur, x.frame_s or max(x.dur, 1e-6)))
+        return view, regs, cregs, dets
+
+    def _measure(self, dets: list[Detection]) -> tuple:
+        """Stage 1 on these detections (one source): (track, sdw, decision, seconds). The track is built from the
+        detections as build_tracks would (band edges, duty, persistence over the frames they span, temporal class)."""
+        t0 = time.perf_counter()
+        view, regs, cregs, dets = self._windowed(dets)
+        frames = max(1, max(r.frame for r in regs) - min(r.frame for r in regs) + 1)
+        t = Track(0, regs)
+        t.core = list(regs)
+        _track_stats(t, frames)
+        if dets[-1].kind == "recording" and dets[-1].data_path is not None:
+            ct = Track(0, cregs)
+            ct.core = list(cregs)
+            _track_stats(ct, frames)
+            try:
+                t.iq = iq_features(ct, dets[-1].data_path, dets[-1].dtype, self.grids)
+            except Exception as ex:  # noqa: BLE001
+                t.iq = {"error": f"{type(ex).__name__}: {str(ex)[:80]}"}
+        try:
+            sdw = measure_track(t, view)
+        except (OutOfSpan, ValueError, IndexError) as ex:
+            sdw = {"measured": False, "error": f"{type(ex).__name__}: {str(ex)[:120]}"}
+        band = self._band_stats(dets[-1].look, t, sdw, dets[-1].src_t0 + view.w0)
+        dn = decide_v2(t, sdw, band, self.library, self.cfg.margin)
+        dt = time.perf_counter() - t0
+        self.cost.learn_stage1(dt)
+        return t, sdw, dn, dt, band
+
+    def _band_stats(self, look: str, t: Track, sdw: dict, offset: float) -> dict:
+        """Hop / ACK / advertising-triplet statistics of a band from the coarse bursts of the recent measurements in
+        it (the file pipeline's measure_band over a whole capture; here over the last few seconds measured)."""
+        b = self._band.setdefault(look, {})
+        if sdw.get("measured"):
+            duty = sdw["coarse"].get("duty", 1.0)
+            for x in sdw["coarse"].get("bursts", [])[:400]:
+                ta = round(offset + x[0], 6)
+                b[(round(t.fc, -3), ta)] = (ta, x[1], t.fc, t.bw, duty)
+        if len(b) > 6000:
+            for k in sorted(b, key=lambda k: b[k][0])[: len(b) - 5000]:
+                del b[k]
+        if len(b) < 6:
+            return {}
+        by_fc: dict = {}
+        for ta, dur, fc, bw, duty in b.values():
+            by_fc.setdefault((fc, bw), [duty, []])[1].append([ta, dur])
+        fake = []
+        for i, ((fc, bw), (duty, bursts)) in enumerate(by_fc.items()):
+            tt = Track(i, [], fc=fc, bw=bw)
+            fake.append((tt, {"measured": True, "coarse": {"duty": duty, "bursts": bursts}}))
+        ts = [v[0] for v in b.values()]
+        return measure_band(fake, max(max(ts) - min(ts), 1e-3))
+
+    def _intake(self, eid: str) -> None:
+        led = self.ledger
+        e = led.entries.get(eid)
+        if e is None or e.state != "pending" or e.stage != "unmeasured":
+            return
+        ev = [x for x in self._evidence.get(eid, []) if x.source is not None]
+        if not ev:
+            e.stage = "measured"
+            self._park(e, "no IQ to measure")
+            return
+        newest = ev[-1]
+        ev = [x for x in ev if x.source is newest.source and newest.end - x.t0 <= self.cfg.measure_window_s]
+        t, sdw, dn, dt, band = self._measure(ev)
+        self.stats["measured"] += 1
+        self.seconds["children" if e.kind == "child" else "stage1"] += dt
+        if e.kind == "child":
+            self._child_work[e.parent] = self._child_work.get(e.parent, 0.0) + dt
+        e.stage1_s += dt
+        e.params = params_from_sdw(sdw, t.f_lo, t.f_hi, t.temporal)
+        bin_hz = newest.bin_hz
+        # the novelty test with the descriptor: an entry that explains it absorbs it
+        hit = led.novelty(t.f_lo, t.f_hi, bin_hz, e.params, ("settled", "parked"), exclude=(eid,))
+        if hit is not None:
+            self._fold(e, hit, "merged_into_entry")
+            return
+        other = led.novelty(t.f_lo, t.f_hi, bin_hz, e.params, ("pending",), exclude=(eid,))
+        if other is not None and other.stage == "measured" and other.kind == e.kind:
+            self._fold(e, other, "merged_pending")
+            return
+        e.stage = "measured"
+        self._s1[eid] = (t, sdw, band)
+        self._set_stage1(e, t, dn, newest.rate or newest.source.rate)
+        if not e.waveforms:
+            if e.level >= Level.CANDIDATE:
+                self._settle(e, f"stage 1 only: no verifier or demodulator for {e.label}")
+            else:
+                self._park(e, f"no stage-1 candidate ({dn[2]})")
+        if self._wants_split(e, t):
+            self._split_queue.setdefault(eid, self.now)
+
+    def _set_stage1(self, e: Entry, t: Track, dn, rate: float) -> None:
+        best, matches, why = dn
+        alts = dn.alternatives
+        e.waveforms = ladder_waveforms(t, best, matches, rate, self.cfg.max_protocols)
+        if best is not None:
+            e.label, e.library_entry, e.level, e.confidence = best.label, best.entry["id"], Level.CANDIDATE, candidate_confidence(best.conf)
+        elif alts:
+            e.alternatives = [m.label for m in alts]
+            e.label, e.library_entry = "|".join(e.alternatives), alts[0].entry["id"]
+            e.level, e.confidence = Level.CANDIDATE, candidate_confidence(alts[0].conf)
+        else:
+            e.label, e.level, e.confidence = "signal", Level.DETECTED, 0.0
+            e.note = str(why)[:200]
+        self._relabel_members(e)
+
+    def _wants_split(self, e: Entry, t: Track) -> bool:
+        """A box with no stage-1 candidate, or several times wider than the widest channel of the records whose band
+        holds it (the background splitter's trigger; attempts that all failed are added by _park)."""
+        if not self.cfg.split_wide or e.kind == "child":
+            return False
+        if e.level < Level.CANDIDATE:
+            return True
+        widest = 0.0
+        for x in self.library["entries"]:
+            if x.get("kind") == "cross_track" or "bandwidth_hz" not in x:
+                continue
+            if any(lo <= e.params.fc_hz <= hi for lo, hi in x.get("freq_ranges_hz", [])):
+                widest = max(widest, float(x["bandwidth_hz"]["max"]) * max(1, int(x.get("raster_multiples") or 1)))
+        return widest > 0 and e.params.bw_hz >= self.cfg.split_ratio * widest
+
+    def _spot_check(self, d: Detection, eid: str) -> None:
+        led = self.ledger
+        e = led.entries.get(eid)
+        if e is None:
+            return
+        t, sdw, dn, dt, band = self._measure([d])
+        self.stats["spot_checks"] += 1
+        self.seconds["spot"] += dt
+        p = params_from_sdw(sdw, t.f_lo, t.f_hi, t.temporal)
+        hit = led.novelty(d.f_lo, d.f_hi, d.bin_hz, p, ("settled", "parked"))
+        if hit is not None:
+            if hit.eid == eid or hit.label == e.label:
+                self.stats["spot_ok"] += 1
+                e.params = merge_params(e.params, p) if e.params.n < 32 else e.params
+            else:
+                self.stats["spot_other"] += 1
+                self._label(d, self._explained_label(d, [hit]))
+            return
+        # something with new parameters on this footprint: one new pending entry, measured
+        self.stats["spot_new"] += 1
+        n = Entry(led.new_id(), [Footprint(d.f_lo, d.f_hi, d.bin_hz)], p, stage="measured", look=d.look, first_seen=self.now,
+                  last_seen=self.now, detections=1, frames=1, stage1_s=dt, parent=d.parent, kind="child" if d.parent else "detection",
+                  note=f"spot check of {eid}: " + "; ".join(compare_params(p, e.params, led.tol))[:160])
+        led.add(n)
+        self._frame0[n.eid] = d.meta.get("look_frame", 0)
+        self._evidence[n.eid] = deque([d])
+        self._s1[n.eid] = (t, sdw, band)
+        self._set_stage1(n, t, dn, d.rate or d.source.rate)
+        self._label(d, DetectionLabel(d.det_id, self._pending_text(n), "pending", n.level.name.lower(), n.confidence, [n.eid], n.library_entry))
+        if not n.waveforms:
+            if n.level >= Level.CANDIDATE:
+                self._settle(n, "stage 1 only (spot check)")
+            else:
+                self._park(n, "no stage-1 candidate (spot check)")
+
+    # ------------------------------------------------------------------ stages 2 / 3
+    def _windows(self, e: Entry) -> list[tuple]:
+        """The signal the next attempt presents: [(source view, window_s, own detection or None, detection ids)]."""
+        ev = [x for x in self._evidence.get(e.eid, []) if x.source is not None]
+        if not ev:
+            return []
+        k = len(e.attempts)
+        if ev[-1].kind == "snippet":
+            snips = [x for x in ev if x.kind == "snippet"][::-1]
+            pick = snips[k * self.cfg.max_snippets_per_attempt: (k + 1) * self.cfg.max_snippets_per_attempt] or snips[: self.cfg.max_snippets_per_attempt]
+            return [(WindowSource(x.source, 0.0, x.source.duration), x.source.duration, x, [x.det_id]) for x in pick]
+        newest = ev[-1]
+        src = newest.source
+        L = self._next_window(e)
+        pad = self.cfg.measure_pad_s
+        loc_now = min(src.duration, self.now - newest.src_t0)            # causal: nothing after the time reached
+        end = max(min(loc_now, newest.end - newest.src_t0 + 0.5 * L), 0.0)
+        start = max(0.0, end - L)
+        own = newest if (newest.t0 - newest.src_t0 - pad <= start + 1e-9 and newest.end - newest.src_t0 + pad >= end - 1e-9) else None
+        ids = [x.det_id for x in ev if x.source is src and start <= x.t0 - x.src_t0 and x.end - x.src_t0 <= end]
+        return [(WindowSource(src, start, end), end - start, own, ids)]
+
+    def _ready(self, e: Entry) -> bool:
+        """A recording window of the next attempt's length exists before the time reached (or the source holds no
+        more): an attempt never presents less signal than its waveforms need while waiting would give it."""
+        ev = self._evidence.get(e.eid)
+        if not ev or ev[-1].kind == "snippet" or ev[-1].source is None:
+            return True
+        x = ev[-1]
+        avail = min(x.source.duration, self.now - x.src_t0)
+        return avail >= self._next_window(e) - 1e-9 or avail >= x.source.duration - 1e-9
+
+    def _attempt(self, eid: str) -> None:
+        led = self.ledger
+        e = led.entries.get(eid)
+        if e is None or e.state != "pending":
+            return
+        t, sdw, band = self._s1[eid]
+        wins = self._windows(e)
+        k = len(e.attempts)
+        best_cl, best_win, secs = None, None, 0.0
+        for view, win_s, own, ids in wins:
+            dn = decide_v2(t, sdw, band, self.library, self.cfg.margin)        # fresh matches: the ladder edits them
+            t0 = time.perf_counter()
+            best, cl = cascade.apply_ladder(t, sdw, dn[0], dn[1], view, self.cfg.max_protocols, None, dn.alternatives)
+            dt = time.perf_counter() - t0
+            secs += dt
+            for w, lv in cl.attempts:
+                ws = sum(r.seconds for r in cl.verify if r.waveform_id == w) + sum(r.seconds for r in cl.demod if r.waveform_id == w)
+                self.cost.learn_attempt(w, ws, win_s, lv >= Level.VERIFIED)
+            if best_cl is None or (int(cl.level), cl.confidence) > (int(best_cl.level), best_cl.confidence):
+                best_cl, best_win = cl, (view, win_s, own, ids)
+            if cl.level == Level.CONFIRMED:
+                break
+        self.stats["attempts"] += 1
+        self.seconds["children" if e.kind == "child" else "stage23"] += secs
+        if e.kind == "child":
+            self._child_work[e.parent] = self._child_work.get(e.parent, 0.0) + secs
+        e.stage23_s += secs
+        cl = best_cl
+        if cl is None:                                   # nothing to present
+            e.attempts.append({"t": round(self.now, 4), "window_s": 0.0, "level": "none", "seconds": 0.0, "why": "no IQ"})
+            self._park(e, "no IQ for an attempt")
+            return
+        view, win_s, own, ids = best_win
+        e.attempts.append({"t": round(self.now, 4), "window_s": round(win_s, 4), "level": cl.level.name.lower(), "seconds": round(secs, 3),
+                           "waveforms": ";".join(f"{w}:{lv.name.lower()}" for w, lv in cl.attempts), "why": (cl.evidence or "")[:160]})
+        if cl.level >= Level.VERIFIED:
+            self._verified(e, cl, own if cl.level == Level.CONFIRMED else None)
+            return
+        # nothing verified: back off while the next window shows clearly more signal, then park
+        if k + 1 < self.cfg.max_attempts and self._more_signal(e, win_s):
+            self._next_ok[eid] = self.now + self.cfg.backoff_s * 2 ** k
+            return
+        self._park(e, "attempts failed: " + (e.attempts[-1].get("waveforms") or "nothing tried"))
+
+    def _more_signal(self, e: Entry, last_window_s: float) -> bool:
+        ev = self._evidence.get(e.eid, [])
+        if ev and ev[-1].kind == "snippet":
+            return len([x for x in ev if x.kind == "snippet"]) > (len(e.attempts)) * self.cfg.max_snippets_per_attempt
+        if not ev:
+            return False
+        nxt = self._next_window(e)
+        src = ev[-1].source
+        return nxt >= 1.5 * last_window_s and src is not None and src.duration >= 1.2 * last_window_s
+
+    def _channel_of(self, cl) -> tuple | None:
+        w = cl.waveform_id
+        fc = None
+        for v in cl.verify:
+            if v.waveform_id == w and v.verified and "fc_hz" in v.handoff:
+                fc = float(v.handoff["fc_hz"])
+        for d in cl.demod:
+            if d.waveform_id == w and d.ok and "fc_hz" in d.fields:
+                fc = float(d.fields["fc_hz"])
+        obj = registry.verifier(w) or registry.demodulator(w)
+        if fc is None or obj is None:
+            return None
+        rule = getattr(obj, "centre_rule", "box").split(":")[0]
+        width = float(getattr(obj, "bandwidth_hz", 0.0) or 0.0)
+        if rule == "box" or width <= 0:
+            return None                                  # the waveform has no channel of its own: keep the footprints
+        return (fc, width)
+
+    def _verified(self, e: Entry, cl, own: Detection | None) -> None:
+        led = self.ledger
+        ch = self._channel_of(cl)
+        if ch is not None:
+            other = led.same_channel(cl.waveform_id, ch[0], exclude=e.eid)
+            if other is not None:
+                # merge on verify: the same waveform on the same channel is the same entry, seen with another box
+                for fp in e.footprints:
+                    other.add_footprint(fp.f_lo, fp.f_hi, fp.bin_hz, tol=led.tol)
+                other.detections += e.detections
+                other.stage23_s += e.stage23_s
+                other.stage1_s += e.stage1_s
+                if cl.level > other.level:
+                    self._apply_cl(other, cl, ch)
+                    if other.level == Level.CONFIRMED:
+                        other.state = "settled"
+                self.stats["merged_on_verify"] += 1
+                self._fold_members(e, other)
+                self._forget(e.eid)
+                led.remove(e.eid)
+                return
+        self._apply_cl(e, cl, ch)
+        self.stats["verified" if cl.level == Level.VERIFIED else "confirmed"] += 1
+        if own is not None and cl.level == Level.CONFIRMED:
+            self._label(own, DetectionLabel(own.det_id, e.label, "own_decode", "confirmed", 1.0, [e.eid], e.library_entry))
+        if cl.level == Level.CONFIRMED:
+            self._settle(e, "confirmed")
+        elif waveform_ceiling(cl.waveform_id) <= Level.VERIFIED:
+            self._settle(e, f"verified; {cl.waveform_id} cannot do better by design")
+        elif len(e.attempts) < self.cfg.max_attempts and self._more_signal(e, e.attempts[-1]["window_s"]):
+            self._next_ok[e.eid] = self.now + self.cfg.backoff_s * 2 ** (len(e.attempts) - 1)
+            self._relabel_members(e)
+        else:
+            self._settle(e, f"verified; not confirmed in {len(e.attempts)} attempts")
+
+    def _apply_cl(self, e: Entry, cl, ch) -> None:
+        e.label, e.library_entry, e.waveform_id = cl.label, cl.entry_id, cl.waveform_id
+        e.level, e.confidence = cl.level, cl.confidence
+        e.alternatives = [c.label for c in cl.alternatives] if cl.alternatives and "|" in cl.label else []
+        e.resolved_by, e.verified_by = cl.resolved_by or "", (cl.verified_by or "")[:300]
+        e.integrity_bits = cl.integrity_bits
+        e.payload, e.encryption = cl.payload.value, (cl.encryption or "")[:200]
+        d = next((x for x in cl.demod if x.waveform_id == cl.waveform_id and x.ok), None)
+        if d is not None:
+            e.identity = keep_identity(d.fields)
+        if ch is not None:
+            e.channel = ch
+
+    # ------------------------------------------------------------------ state changes
+    def _settle(self, e: Entry, why: str) -> None:
+        e.state, e.note = "settled", why
+        self.stats["settled"] += 1
+        self._done_pending(e)
+
+    def _park(self, e: Entry, why: str) -> None:
+        if e.kind == "child":
+            self._drop_child(e, why)
+            return
+        e.state, e.note = "parked", why
+        self.stats["parked"] += 1
+        self._done_pending(e)
+        if self.cfg.split_wide and e.eid not in self._split_done:
+            self._split_queue.setdefault(e.eid, self.now)
+
+    def _drop_child(self, e: Entry, why: str) -> None:
+        """A sub-channel that verified nothing leaves the ledger (no comb of unknowns); its parent keeps the count."""
+        p = self.ledger.entries.get(e.parent)
+        if p is not None:
+            dropped = p.children.setdefault("dropped", [])
+            if len(dropped) < 64:
+                dropped.append({"fc_mhz": round(e.params.fc_hz / 1e6, 6), "bw_khz": round(e.params.bw_hz / 1e3, 2),
+                                "stage1": e.label_text, "why": why[:120]})
+        self.stats["children_dropped"] += 1
+        self._relabel_members(e, dropped=True)
+        self._forget(e.eid)
+        self.ledger.remove(e.eid)
+
+    def _done_pending(self, e: Entry) -> None:
+        self._evidence.pop(e.eid, None)
+        self._s1.pop(e.eid, None)
+        self._next_ok.pop(e.eid, None)
+        self._relabel_members(e)
+        if e.kind == "child" and e.parent in self.ledger.entries and e.level >= Level.VERIFIED:
+            p = self.ledger.entries[e.parent]
+            lab = p.children.setdefault("labelled", [])
+            lab.append({"entry": e.eid, "fc_mhz": round(e.fc / 1e6, 6), "label": e.label_text, "level": e.level.name.lower()})
+        if self.cfg.keep_labels and e.state != "pending":
+            self._members.pop(e.eid, None)
+
+    def _relabel_members(self, e: Entry, dropped: bool = False) -> None:
+        if not self.cfg.keep_labels:
+            return
+        text = "signal" if dropped or e.level < Level.CANDIDATE else ("~" + e.label)
+        for i in self._members.get(e.eid, []):
+            lab = self.labels.get(i)
+            if lab is None or lab.status == "own_decode":
+                continue
+            lab.label, lab.entry_level = text, ("detected" if dropped else e.level.name.lower())
+            lab.confidence = 0.0 if dropped else min(e.confidence, CANDIDATE_CONF_CAP)
+            lab.explained_by, lab.library_entry = ([] if dropped else [e.eid]), e.library_entry
+            lab.status = "dropped" if dropped else ("explained" if e.state != "pending" else "pending")
+
+    def _fold_members(self, e: Entry, into: Entry) -> None:
+        if not self.cfg.keep_labels:
+            return
+        for i in self._members.pop(e.eid, []):
+            lab = self.labels.get(i)
+            if lab is not None and lab.status != "own_decode":
+                lab.label = "~" + into.label if into.level >= Level.CANDIDATE else "signal"
+                lab.entry_level, lab.confidence, lab.explained_by = into.level.name.lower(), min(into.confidence, CANDIDATE_CONF_CAP), [into.eid]
+                lab.library_entry, lab.status = into.library_entry, ("explained" if into.state != "pending" else "pending")
+            if into.state == "pending":
+                self._members.setdefault(into.eid, []).append(i)
+
+    def _fold(self, e: Entry, into: Entry, stat: str) -> None:
+        """A pending entry the novelty test explains: its boxes become footprints of the entry that explains it."""
+        for fp in e.footprints:
+            into.add_footprint(fp.f_lo, fp.f_hi, fp.bin_hz, tol=self.ledger.tol)
+        into.detections += e.detections
+        into.frames += e.frames
+        into.last_seen = max(into.last_seen, e.last_seen)
+        into.stage1_s += e.stage1_s
+        if into.state == "pending":
+            ev = self._evidence.setdefault(into.eid, deque())
+            for x in self._evidence.get(e.eid, []):
+                ev.append(x)
+            while len(ev) > self.cfg.max_evidence:
+                ev.popleft()
+        self.stats[stat] += 1
+        self._fold_members(e, into)
+        self._forget(e.eid)
+        self.ledger.remove(e.eid)
+
+    def _forget(self, eid: str) -> None:
+        for d in (self._evidence, self._s1, self._next_ok, self._frame0, self._last_frame, self._explained_n, self._last_spot,
+                  self._split_queue, self._members):
+            d.pop(eid, None)
+        self._rechecks.pop(eid, None)
+
+    # ------------------------------------------------------------------ ageing: the cheap re-check
+    def _recheck(self, eid: str, d: Detection) -> None:
+        """A stale settled entry seen again: its own waveform's verifier on a short window around the detection.
+        Verified as before: fresh again. Otherwise the entry is re-opened (pending, measured) for the full ladder."""
+        e = self.ledger.entries.get(eid)
+        if e is None:
+            return
+        self.stats["rechecks"] += 1
+        t0 = time.perf_counter()
+        ok = False
+        ver = registry.verifier(e.waveform_id) if e.waveform_id else None
+        if ver is not None and d.source is not None:
+            L = max(self.cfg.first_window_s, 1.5 * _min_duration([e.waveform_id]))
+            loc1 = min(d.source.duration, d.end - d.src_t0 + 0.5 * L)
+            view = WindowSource(d.source, max(0.0, loc1 - L), loc1)
+            from ..core.types import Emission
+            em = Emission(source=view, f_lo=d.f_lo, f_hi=d.f_hi, snr_db=e.params.snr_db)
+            try:
+                v = ver.verify(em)
+                ok = bool(v.verified)
+            except Exception:  # noqa: BLE001
+                ok = False
+        elif e.level <= Level.CANDIDATE:
+            ok = True                                    # nothing to re-check beyond the geometry
+        dt = time.perf_counter() - t0
+        self.seconds["recheck"] += dt
+        e.stage23_s += dt
+        e.stale = False
+        if ok:
+            e.note = (e.note + "; re-checked")[-200:]
+            return
+        self.stats["reopened"] += 1
+        e.state, e.stage, e.note = "pending", "measured", "re-opened: stale and its signature not found again"
+        e.attempts = []
+        self._evidence[eid] = deque([d])
+        t, sdw, dn, dts, band = self._measure([d])
+        self.seconds["recheck"] += dts
+        self._s1[eid] = (t, sdw, band)
+        self._set_stage1(e, t, dn, d.rate or d.source.rate)
+        if not e.waveforms:
+            self._settle(e, "re-opened: stage 1 only")
+
+    # ------------------------------------------------------------------ background splitting
+    def _split(self, eid: str) -> None:
+        self._split_queue.pop(eid, None)
+        e = self.ledger.entries.get(eid)
+        if e is None or self.splitter is None:
+            return
+        t0 = time.perf_counter()
+        kids, summary = self.splitter(self, e)
+        dt = time.perf_counter() - t0
+        self.seconds["split"] += dt
+        self._split_done[eid] = self.now
+        self._child_work[eid] = 0.0
+        self.stats["splits"] += 1
+        s = e.children
+        s["splits"] = s.get("splits", 0) + 1
+        s["split_s"] = round(s.get("split_s", 0.0) + dt, 3)
+        s["found"] = s.get("found", 0) + len(kids)
+        s["method"] = summary.get("method", "")
+        s["last"] = {k: v for k, v in summary.items() if k != "method"}
+        if kids:
+            self.stats["children"] += len(kids)
+            self.submit(kids, self.now)
+
+    # ------------------------------------------------------------------ outputs
+    def snapshot(self) -> dict:
+        """The ledger (JSON form), the counters, the seconds spent per kind of work and the learned costs."""
+        return {"now": round(self.now, 4), "ledger": self.ledger.to_json(), "stats": dict(self.stats),
+                "seconds": {k: round(v, 3) for k, v in self.seconds.items()}, "overrun_s": round(self.overrun_s, 3),
+                "credit_s": round(self.credit, 3), "backlog": self.backlog(), "costs": self.cost.table()}
+
+    def pop_labels(self) -> list[DetectionLabel]:
+        out = list(self.labels.values())
+        self.labels.clear()
+        return out
+
+
+def snippet_detection(iq, rate: float, fc: float, f_lo: float, f_hi: float, t0: float, frame: int = 0, look: str = "",
+                      bin_hz: float = 0.0, row_s: float = 0.0, frame_s: float = 0.0, look_rate: float = 0.0, look_fc: float = 0.0) -> Detection:
+    """One ARGUS-style detection: its own snippet (IQ at `rate` centred on `fc`, starting at stream time t0)."""
+    src = SnippetSource(np.asarray(iq), rate, fc)
+    return Detection(f_lo, f_hi, t0, src.duration, src, t0, "snippet", frame, bin_hz or (f_hi - f_lo) / 8, row_s, frame_s, look,
+                     look_rate or rate, look_fc or fc)
