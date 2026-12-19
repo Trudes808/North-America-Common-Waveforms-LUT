@@ -42,6 +42,15 @@ def ble_adv_bits(pdu: bytes, channel: int) -> np.ndarray:
     return np.concatenate([pre, aa, body ^ w])
 
 
+def ble_adv_bits_air(pdu: bytes, channel: int) -> np.ndarray:
+    """ble_adv_bits with the preamble of the standard (Core 5.4 Vol 6 Part B 2.1.1): its last bit differs from the
+    access address's first, 0 1 0 1 0 1 0 1 for 0x8E89BED6, as seen on air. ble_adv_bits (kept for the pinned scenes)
+    sends the complement, whose last bit equals the AA's first, despite its comment."""
+    b = ble_adv_bits(pdu, channel)
+    b[:8] = 1 - b[:8]
+    return b
+
+
 # ------------------------------------------------------------------------------------------ test transmitter
 
 
@@ -67,7 +76,7 @@ class BluetoothLeSynth(Synth):
         t, n = 0.001, 0
         while t < dur - 0.01:
             pdu = ble_adv_pdu(mac, 0 if rng.random() < 0.7 else 2, "ARGUS", rng, int(rng.integers(0, 10)))
-            sym = ble_adv_bits(pdu, ch).astype(np.float64) * 2 - 1
+            sym = ble_adv_bits_air(pdu, ch).astype(np.float64) * 2 - 1
             place(buf, _sm.cpm(sym, 1e6, self.fs, 0.5, 0.5, 2), self.fs, t)
             t += float(rng.uniform(0.004, 0.02))
             n += 1

@@ -184,3 +184,12 @@ def test_viterbi_fsm_toy():
     cost = (out[None, :, :] != y[:, None, None]).astype(float)
     path, tot = viterbi.viterbi_fsm(cost, ns, start=0)
     assert np.array_equal(path, u) and tot == 0
+
+
+def test_ble_air_preamble():
+    """The LE 1M preamble alternates into the access address (0x8E89BED6: LSB 0, preamble 01010101 on air)."""
+    from nacw.stage2_verify.waveforms import bluetooth_le as s2
+    from nacw.synth.waveforms.bluetooth_le import ble_adv_bits_air, ble_adv_pdu
+    b = ble_adv_bits_air(ble_adv_pdu(bytes(6), 0, "X"), 37)
+    assert b[:8].tolist() == [0, 1, 0, 1, 0, 1, 0, 1] and b[7] != b[8]
+    assert np.array_equal(b[:40], s2.SYNC_BITS)
