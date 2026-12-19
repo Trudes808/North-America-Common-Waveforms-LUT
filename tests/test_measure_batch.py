@@ -35,8 +35,6 @@ from tests._sdw_compare import compare
 
 # Known exceedances of the class tolerance: (case, snr, backend or "*", field-path prefix) -> cause.
 KNOWN = {
-    ("zigbee", "*", "*", "lines.quad"): "y^4 spectrum: two lines of near-equal height at +-2 MHz (and their neighbour bins); "
-                                        "1e-6 differences of the Welch PSD change which is strongest",
     ("*", "*", "*", "fine.bursts"): "burst mean / peak level rounded to 0.1 dB from a float64 (batch) vs float32 (legacy) mean",
     ("*", "*", "*", "fine.n"): "the fine scale (unsmoothed below 15 MSps, 5 samples at 50 MSps) moves by one burst at the "
                                "threshold: Channelizer.extract_many differs from the legacy extract by up to 4e-7 "
