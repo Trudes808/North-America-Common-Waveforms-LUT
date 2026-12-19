@@ -4,10 +4,12 @@ name: Secondary surveillance radar replies / ADS-B extended squitter at 1090 MHz
 service: aviation
 tier: A
 
-freq_ranges_hz: [[1088.0e6, 1092.0e6]]
+# corrected 2026-12-19 (C011): Mode S replies are 1090 +-1 MHz (Annex 10 Vol IV 3.1.2.2.1) but Mode A/C replies may be
+# 1090 +-3 MHz (3.1.1.2.2), https://www.caam.gov.my/wp-content/uploads/2021/07/CAD-10-VOL-IV-Aeronautical-Telecommunication-Surveillance-and-Collision-Avoidance-Systems.pdf; was [[1088.0e6, 1092.0e6]] and a 1.2 MHz tolerance
+freq_ranges_hz: [[1087.0e6, 1093.0e6]]
 band_exclusive: true
 channel_centers_hz: [1090.0e6]
-channel_tolerance_hz: 1.2e6                              # transponders are +-1 MHz by spec (ICAO Annex 10)
+channel_tolerance_hz: 3.0e6                              # Mode A/C replies +-3 MHz, Mode S +-1 MHz (ICAO Annex 10 Vol IV)
 bandwidth_hz: {min: 1.0e6, nominal: 3.0e6, max: 8.0e6}   # PPM main lobe ~2 MHz; detector boxes are wider at low rates
 
 temporal: bursty
@@ -37,4 +39,4 @@ sweep:
   rates_hz: [24.576e6]
   gain_start_db: 45
 
-source: "ICAO Annex 10 Vol IV Ch 3 (SSR replies at 1090 +-1 MHz: Mode A/C 0.45 us pulses on a 1.45 us grid in 20.3 us frames; Mode S PPM, 1 us chips of 0.5 us pulses, 8 us preamble + 56/112 bits = 64/120 us); RTCA DO-260B (1090ES ADS-B = DF17/18 112-bit squitters, 2 per second per aircraft)"
+source: "ICAO Annex 10 Vol IV Ch 3 (SSR replies at 1090 MHz, Mode S +-1 MHz (3.1.2.2.1), Mode A/C +-3 MHz (3.1.1.2.2): Mode A/C 0.45 us pulses on a 1.45 us grid in 20.3 us frames; Mode S PPM, 1 us chips of 0.5 us pulses, 8 us preamble + 56/112 bits = 64/120 us); RTCA DO-260B (1090ES ADS-B = DF17/18 112-bit squitters: airborne position and airborne velocity every 0.4-0.6 s each, identification every 4.8-5.2 s, status types TC29 0.8 /s, TC31 0.4 /s, TC28 0.2 /s, plus the DF11 acquisition squitter every 0.8-1.2 s: about 5-6 squitters per second per airborne aircraft; Annex 10 Vol IV 3.1.2.8.5.2 / 3.1.2.8.6.4 and junzis/the-1090mhz-riddle, corrected 2026-12-19 C012)"

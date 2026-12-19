@@ -7,13 +7,16 @@ catch_all: true                       # generic entry: ACARS etc. take precedenc
 
 freq_ranges_hz: [[118.0e6, 136.975e6]]
 band_exclusive: true
-raster: {spacing_hz: 25.0e3, offset_hz: 118.0e6}
+# corrected 2026-12-19 (C019): 8.33 kHz assignments are permitted for enroute (company) stations and flight test in
+# 128.8125-132.125 / 136.4875-137 MHz (47 CFR 87.137 note 17, 87.263(a)(1)) and offset-carrier enroute systems sit up to +-8 kHz
+# from the channel centre (87.263(a)(2)), https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=87; the 25 kHz ATC grid is a subset of the 25/3 kHz one; was spacing 25.0e3
+raster: {spacing_hz: 8333.3333, offset_hz: 118.0e6}
 bandwidth_hz: {min: 4.0e3, nominal: 7.0e3, max: 12.0e3}
 
 temporal: either                      # ATIS / AWOS loops are continuous, voice is bursty
 burst_s: {min: 0.3, max: 30.0}
 iq_signature: peaked
-modulation: AM DSB voice, 25 kHz channels (8.33 kHz spacing not used in the US)
+modulation: AM DSB voice, 25 kHz channels for ATC; 8.33 kHz optional for enroute company stations and flight test in 128.8125-132.125 / 136.4875-137 MHz; offset-carrier enroute systems up to +-8 kHz (47 CFR 87.137, 87.263)
 descriptor:
   modulation: [am]
   envelope: am
@@ -30,4 +33,4 @@ sweep:
   rates_hz: [20.0e6]
   gain_start_db: 45
 
-source: "ICAO Annex 10 Vol III Part II Ch 2 (VHF AM DSB voice 118-136.975 MHz, 25 kHz channel spacing in the US, audio 300-2500 Hz); 47 CFR 87.173"
+source: "ICAO Annex 10 Vol III Part II Ch 2 (VHF AM DSB voice 118-136.975 MHz, 25 kHz channel spacing for ATC in the US, audio 300-2500 Hz); 47 CFR 87.173; 47 CFR 87.137 note 17 and 87.263(a) (8.33 kHz assignments and offset carriers on enroute channels)"
