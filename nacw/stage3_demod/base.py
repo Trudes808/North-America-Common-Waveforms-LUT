@@ -27,7 +27,7 @@ import math
 import time
 
 from ..core.channels import centres_for
-from ..core.types import DemodResult, Emission, OutOfSpan, VerifyResult
+from ..core.types import DemodResult, Emission, Level, OutOfSpan, VerifyResult
 
 
 def integrity_bits(check_bits: float, n_tried: int, n_ok: int = 1) -> float:
@@ -63,6 +63,7 @@ class Demodulator:
     centre_rule: str = "box"
     min_snr_db: float = 0.0
     cost: float = 1.0
+    ceiling: Level | None = None      # the best level this waveform can reach by design (None: derived, see pipeline.ledger)
 
     # what the catalog table says about this demodulator
     integrity: str = ""               # the check that proves a decode
