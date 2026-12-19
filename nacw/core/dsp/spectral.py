@@ -57,7 +57,8 @@ _POW64 = None
 def _power64(X, xp):
     """|X|^2 in float64 of a complex64 spectrum (one fused pass on CuPy). The legacy `_welch` goes through
     scipy.signal.welch, whose float64 window promotes the data to complex128, so its periodogram never overflows;
-    squaring complex64 in float32 does once |X| passes 1.8e19 (the y^4 spectrum of a strong int16-scaled emitter)."""
+    squaring complex64 in float32 does once |X| passes 1.8e19 (the y^4 spectrum of a strong int16-scaled emitter).
+    psd_welch keeps the float32 power (unchanged results) and uses this only for a chunk that overflowed."""
     if xp is np:
         p = np.square(X.real, dtype=np.float64)
         p += np.square(X.imag, dtype=np.float64)
@@ -126,7 +127,9 @@ def psd_welch(x, fs: float, nfft: int | None = None, overlap: float = 0.5, windo
             seg = seg - seg.mean(axis=-1, keepdims=True)
         seg = seg * win
         X = F.rfft(seg, axis=-1) if onesided else F.fft(seg, axis=-1)
-        p = _power64(X, xp)              # float64: |X|^2 of strong y^4 spectra overflows float32 (scipy works in float64)
+        p = X.real * X.real + X.imag * X.imag          # float32, as phase 1A (bit-identical for every finite case)
+        if X.dtype in (xp.complex64,) and not bool(xp.isfinite(p).all()):
+            p = _power64(X, xp)                         # overflowed: the whole chunk in float64, as scipy computes it
         if cnt is not None:
             k = xp.arange(s0, s0 + ns, dtype=xp.int64)[None, :, None]
             p = xp.where(k < cnt[:, None, None], p, 0)
