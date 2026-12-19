@@ -24,6 +24,11 @@ P(>= k_sfd) <= (2 N 17 / 2^16 x 697 / 2^16)^k_sfd / k_sfd!. log10_pfa = the smal
 Measured, not counted: the chip-rate error (median over the PPDUs), the carrier offset, their difference in ppm on
 PPDUs of >= 500 us with SERVICE b2 (locked clocks: one oscillator for chips and carrier), the despread SNR.
 Measured on the negative sets: see the class attribute `false_alarm`.
+The carrier offset is known only modulo 1 MHz: Barker-11 has a nearly flat spectrum, so a carrier k MHz away still
+despreads (the symbol phase advances k full turns per symbol and differential detection sees none). A cut on a
+2.4 GHz channel therefore also decodes the DSSS PPDUs of the channels 5 and 10 MHz away (seen on air: the same
+emitters decoded on every 5 MHz cut of the wide looks); the channel comes from the detector box (box rule) and,
+for beacons, from their DS Parameter Set element (`ds_channels` in stage 3).
 
 Sources: IEEE 802.11-2020 Clause 15 / 16 via the catalog record wifi_80211b_dsss (docs/catalog/05_wifi_bt_154_drones.yaml)
 and its reference receiver sinhavikashk/Wifi-SSID-Detection-using-SDR wifi_dsss_rx.m (long SFD, CRC-16, SIGNAL);

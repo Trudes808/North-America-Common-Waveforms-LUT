@@ -21,6 +21,7 @@ from collections import Counter
 from . import mac
 
 MAX_LIST = 16
+NO_BODY_DATA = (4, 12)          # Null and QoS Null data subtypes: no frame body, nothing to protect
 
 
 class FrameSummary:
@@ -40,6 +41,7 @@ class FrameSummary:
         self.rsn = {}                                  # bssid -> {"pairwise": [...], "akm": [...], "group": ...}
         self.protected = 0
         self.unprotected_data = 0
+        self.null_data = 0
         self.vendor_ouis = Counter()
         self.capabilities = Counter()                  # HT / VHT / HE / EHT elements seen in beacons / probes
         self.phy = Counter()
@@ -65,8 +67,10 @@ class FrameSummary:
             self.bssids[bssid] += 1
         if h.protected:
             self.protected += 1
+        elif h.ftype == mac.TYPE_DATA and h.subtype not in NO_BODY_DATA and h.body_end > h.body_start:
+            self.unprotected_data += 1                 # a data MPDU with a body in the clear (body not kept)
         elif h.ftype == mac.TYPE_DATA:
-            self.unprotected_data += 1
+            self.null_data += 1
         body = pf.body or {}
         el = body.get("elements") or {}
         if el:
@@ -114,7 +118,8 @@ class FrameSummary:
         top = lambda c: [k for k, _ in c.most_common(MAX_LIST)]  # noqa: E731
         out = {"mpdus_fcs_ok": self.n, "frame_kinds": dict(self.kinds.most_common()),
                "n_bssids": len(self.bssids), "n_transmitters": len(self.transmitters), "bssids": top(self.bssids),
-               "ssids": top(self.ssids), "protected_mpdus": self.protected, "unprotected_data_mpdus": self.unprotected_data}
+               "ssids": top(self.ssids), "protected_mpdus": self.protected, "unprotected_data_mpdus": self.unprotected_data,
+               "null_data_mpdus": self.null_data}
         if self.channels:
             out["ds_channels"] = dict(self.channels.most_common())
         if self.countries:
@@ -155,17 +160,16 @@ class FrameSummary:
         return "; ".join(parts)
 
     def payload(self):
-        """Payload state from the protocol's own indicators: encrypted when every data MPDU read had the
-        Protected bit; clear when unprotected data MPDUs were seen (their bodies are not kept); none when only
-        management / control frames were read."""
+        """Payload state from the protocol's own indicators: clear when data MPDUs with a body were seen without
+        the Protected bit (their bodies are not kept); encrypted when protected MPDUs were read and no clear data;
+        none when only management, control and Null data frames were read."""
         from ..types import Payload
-        n_data = self.kinds.get("data", 0)
         if self.unprotected_data:
             return Payload.CLEAR
-        if n_data and self.protected:
+        if self.protected:
             return Payload.ENCRYPTED
         if self.n:
-            return Payload.NONE if not self.protected else Payload.ENCRYPTED
+            return Payload.NONE
         return Payload.NOT_ATTEMPTED
 
 
