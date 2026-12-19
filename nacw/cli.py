@@ -28,7 +28,7 @@ import numpy as np
 from .core import registry
 from .core.capture import CaptureIQ
 from .core.library import DEFAULT_LIBRARY, check_manifest, load_library, load_manifest
-from .core.sigmf_io import collect_inputs, regions_from_masks, regions_from_preprocessed, regions_from_sigmf, write_labels
+from .core.sigmf_io import ALTERNATIVES_SEP, collect_inputs, regions_from_masks, regions_from_preprocessed, regions_from_sigmf, write_labels
 from .core.tracks import build_tracks
 from .core.types import Emission
 from .pipeline import cascade, lookup
@@ -74,12 +74,16 @@ def cmd_classify(a) -> int:
     summ = {"tool": cascade.VERSION, "library": library.get("_library_path"), "input": str(inp), "tracks": len(all_rows), "attempt_decode": a.attempt_decode,
             "decoded": Counter(r["decoded"] for r in all_rows if r.get("decoded")).most_common(),
             "confirmed": Counter(r["decoded"] for r in all_rows if r.get("level") == "confirmed").most_common(),
-            "labelled": sum(v for k, v in labels.items() if k != "signal"), "labels": dict(labels.most_common()),
+            "labelled": sum(v for k, v in labels.items() if k != "signal"),
+            "tied": sum(v for k, v in labels.items() if ALTERNATIVES_SEP in k),                   # open stage-1 ties "~A|B"
+            "resolved": sum(1 for r in all_rows if r.get("resolved_by")),                        # ties a later stage settled
+            "labels": dict(labels.most_common()),
             "levels": dict(Counter(r.get("level", "") for r in all_rows).most_common()),
             "measured": sum(1 for r in all_rows if r.get("sdw_measured")), "annotations_written": n_written, "seconds": round(time.time() - t_all, 1)}
     (report_dir / "lut_summary.json").write_text(json.dumps(summ, indent=1) + "\n")
     if not a.quiet:
-        print(f"tracks {summ['tracks']}, labelled {summ['labelled']} ({summ['levels']}): {summ['labels']} -> {report_dir / 'lut_regions.csv'}"
+        print(f"tracks {summ['tracks']}, labelled {summ['labelled']} ({summ['levels']}; {summ['tied']} tied, {summ['resolved']} ties settled): "
+              f"{summ['labels']} -> {report_dir / 'lut_regions.csv'}"
               + (f"; {n_written} annotations updated" if n_written else ""))
     return 0
 
@@ -149,7 +153,7 @@ def cmd_lookup(a) -> int:
                  "iq_features": not a.no_iq})
     (report_dir / "lookup_summary.json").write_text(json.dumps(summ, indent=1) + "\n")
     if not a.quiet:
-        print(f"tracks {summ['tracks']}, labelled {summ['labelled']}: {summ['labels']}  -> {report_dir / 'lookup_regions.csv'}"
+        print(f"tracks {summ['tracks']}, labelled {summ['labelled']} ({summ['tied']} tied): {summ['labels']}  -> {report_dir / 'lookup_regions.csv'}"
               + (f"; {n_written} annotations updated" if n_written else ""))
     return 0
 
