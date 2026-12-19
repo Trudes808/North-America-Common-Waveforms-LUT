@@ -18,7 +18,7 @@ STAGE2 = Path(registry.__file__).resolve().parents[1] / "stage2_verify" / "wavef
 SYNTH = Path(registry.__file__).resolve().parents[1] / "synth" / "waveforms"
 TWELVE = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert", "p25_phase1", "dmr",
           "dect", "ieee802154_oqpsk", "uat_978"}
-WAVE2 = {"bluetooth_classic", "ble_beacons_trackers"}           # wave 2 adds ids package by package: the twelve plus these
+WAVE2 = {"bluetooth_classic", "ble_beacons_trackers", "bluetooth_le_data"}           # wave 2 adds ids package by package: the twelve plus these
 
 
 def test_registry_lists_the_twelve_demodulators():

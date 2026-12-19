@@ -37,6 +37,7 @@ class BleBeaconsTrackersVerifier(Verifier):
     """The bluetooth_le advertising signature, reported for the beacon / tracker formats."""
 
     waveform_id = WAVEFORM_ID
+    rides_on = BASE_ID                  # a format inside bluetooth_le's packets: the same signature, by design
     name = "BLE beacon / tracker advertising (on LE 1M advertising)"
     bandwidth_hz = 2e6                  # = bluetooth_le's (tests/test_wf_ble_beacons_trackers.py checks they agree)
     oversample = 2.0

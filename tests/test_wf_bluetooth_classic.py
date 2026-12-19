@@ -289,3 +289,30 @@ def test_neighbour_channel_bursts_are_dropped():
     em.f_lo, em.f_hi = c.fc_hz + 0.5e6, c.fc_hz + 1.5e6                  # the box of the next channel up
     v = registry.verifier("bluetooth_classic").verify(em)
     assert v.handoff.get("fc_hz") == c.fc_hz + 1e6 and not v.verified, v.evidence
+
+
+@pytest.mark.gpu
+def test_search_and_decode_numpy_equal_cupy():
+    """The same hits (position, phase, polarity, errors, LAP, preamble / trailer, header region) and the same decoded
+    fields on CuPy as on NumPy."""
+    import cupy as cp
+    from nacw.core import registry
+    from nacw.core.backend import free_pools
+    c = sy.SYNTH.case(np.random.default_rng(31), 15.0)
+    em = emission(c)
+    f = s2.VERIFIER.centres(em)[0]
+    iq, fs, _ = em.extract_cached(f, s2.VERIFIER.bandwidth_hz, s2.VERIFIER.oversample)
+    try:
+        vn, vg = s2.VERIFIER.verify_iq(iq, fs, f), s2.VERIFIER.verify_iq(cp.asarray(iq), fs, f)
+        key = ("sample", "phase", "pol", "n_err", "lap", "pre_err", "trl_err", "hdr")
+        assert [tuple(h[k] for k in key) for h in vn.handoff["hits"]] == [tuple(h[k] for k in key) for h in vg.handoff["hits"]]
+        assert vn.log10_pfa == pytest.approx(vg.log10_pfa, abs=1e-6)
+        for v in (vn, vg):
+            v.handoff.update(fc_hz=f, fs_hz=fs)
+        dem = registry.demodulator("bluetooth_classic")
+        dn, dg = dem.demod_iq(iq, fs, f, vn), dem.demod_iq(cp.asarray(iq), fs, f, vg)
+        for k in ("laps", "uap", "packet_types", "edr_packets", "payload_crc", "fhs"):
+            assert dn.fields[k] == dg.fields[k], k
+        assert dn.integrity_bits == pytest.approx(dg.integrity_bits)
+    finally:
+        free_pools()
