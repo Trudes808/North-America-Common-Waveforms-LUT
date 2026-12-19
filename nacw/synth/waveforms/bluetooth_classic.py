@@ -153,7 +153,8 @@ def gfsk(bits: np.ndarray, fs: float, h: float) -> np.ndarray:
 
 
 def edr_tail(n_sym: int, fs: float, rng, order: int = 4) -> np.ndarray:
-    """5 us guard, then DPSK symbols (pi/4-DQPSK for order 4, 8DPSK for 8) at 1 Msym/s, RRC 0.4, unit power."""
+    """5 us guard (unmodulated carrier: the burst does not stop), then DPSK symbols (pi/4-DQPSK for order 4, 8DPSK for 8)
+    at 1 Msym/s, RRC 0.4, unit power."""
     sps = int(round(fs / 1e6))
     if order == 4:
         dphi = rng.choice([np.pi / 4, 3 * np.pi / 4, -np.pi / 4, -3 * np.pi / 4], n_sym)
@@ -163,9 +164,9 @@ def edr_tail(n_sym: int, fs: float, rng, order: int = 4) -> np.ndarray:
     up = np.zeros(n_sym * sps, dtype=np.complex128)
     up[::sps] = sym
     h = _sm.rrc(0.4, sps)
-    x = np.convolve(up, h, mode="full")
-    x = x / np.sqrt(np.mean(np.abs(x[len(h): -len(h)]) ** 2))
-    return np.concatenate([np.zeros(int(5e-6 * fs), dtype=np.complex64), x.astype(np.complex64)])
+    x = np.convolve(up, h, mode="same")                    # symbol 0 at full amplitude at the guard's end
+    x = x / np.sqrt(np.mean(np.abs(x) ** 2))
+    return np.concatenate([np.ones(int(5e-6 * fs), dtype=np.complex64), x.astype(np.complex64)])
 
 
 def packet_iq(lap: int, uap: int, clk: int, ptype: int, lt_addr: int, fs: float, h: float, rng, seqn: int = 0,
@@ -176,7 +177,8 @@ def packet_iq(lap: int, uap: int, clk: int, ptype: int, lt_addr: int, fs: float,
         bits.append(payload_bits(ptype, uap, clk, rng, fhs=fhs))
     x = gfsk(np.concatenate(bits), fs, h)
     if edr:
-        x = np.concatenate([x, edr_tail(int(rng.integers(40, 200)), fs, rng, 4 if edr == 2 else 8)])
+        tail = edr_tail(int(rng.integers(40, 200)), fs, rng, 4 if edr == 2 else 8)
+        x = np.concatenate([x, tail * x[-1] / abs(x[-1])])
     return x
 
 

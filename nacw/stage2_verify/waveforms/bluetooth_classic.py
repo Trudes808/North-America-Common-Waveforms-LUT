@@ -1,8 +1,8 @@
 """Bluetooth BR/EDR (Classic), signature: the 64-bit sync word of the access code is a codeword of the expurgated
 (64,30) block code under a PN overlay, so a window that is (nearly) a valid sync word gives the piconet's LAP blind.
 
-  front_end(iq, fs)   resample to 4 MSps (4 samples per symbol), 0.6 MHz channel filter, bursts, carrier centring,
-                      discriminator, per-burst DC removed (nacw.core.dsp.fsk), on NumPy or CuPy
+  front_end(iq, fs)   resample to 4 MSps (4 samples per symbol), 0.65 MHz channel filter, bursts, discriminator, each
+                      burst's own carrier offset removed (bursts more than 250 kHz off the channel dropped), NumPy or CuPy
   search(fe)          the 40-bit syndrome of every 64-bit window at the 4 bit phases and both polarities (byte tables,
                       nacw.core.fec.window_code), looked up among the syndromes of <= 3 bit errors; the corrected word
                       gives the LAP; then the 4-bit preamble and trailer around it, the 54 header bits after it and the
@@ -41,7 +41,11 @@ from functools import lru_cache
 import numpy as np
 
 from ...core.backend import to_host, xp_of
-from ...core.dsp.fsk import FskFront, fsk_front_end, in_bursts, n_windows, phases_soft
+from ...core.dsp.fm import inst_freq
+from ...core.dsp.bursts import find_segments
+from ...core.dsp.fsk import FskFront, in_bursts, lowpass, n_windows, phases_soft
+from ...core.dsp.resample import resample_to
+from ...core.dsp.segments import run_labels, segment_median
 from ...core.fec.window_code import byte_tables, error_table, lookup, sliding_words, window_syndromes
 from ..base import LOG10_2, Verifier, log10_ball
 
@@ -67,6 +71,7 @@ DEV_RANGE_HZ = (50e3, 290e3)
 SLOT_S = 625e-6
 CHANNELS_HZ = tuple(2402e6 + 1e6 * k for k in range(79))
 MAX_BOX_HZ = 4e6
+MAX_BURST_OFFSET_HZ = 250e3
 
 
 # ------------------------------------------------------------------------------------------ the sync-word code
@@ -174,9 +179,34 @@ def hop_channels(fc_box: float, bw_box: float) -> list[float]:
 
 # ------------------------------------------------------------------------------------------ front end and search
 def front_end(iq, fs: float) -> FskFront:
-    """4 MSps, 0.7 MHz channel filter, bursts (4 us smoothing, >= 60 us: an ID packet is 68 us), centring,
-    0.6 MHz filter, discriminator, per-burst DC removed."""
-    return fsk_front_end(iq, fs, BT_FS, pre_cut=0.7e6, smooth_s=4e-6, min_len_s=60e-6, gap_s=2e-6, post_cut=0.6e6)
+    """4 MSps, 0.65 MHz channel filter, bursts (4 us smoothing, >= 60 us: an ID packet is 68 us), discriminator, each
+    burst's median frequency removed. No common centring: the hop channel is known to the raster, and a centroid would
+    follow a stronger neighbour (a BLE advertising channel 1 MHz away moved it by 0.6 MHz on air). Bursts whose median
+    lies more than MAX_BURST_OFFSET_HZ off the channel are dropped: a transmitter on the next channel, not this one
+    (the spec allows +-75 kHz initial offset and +-40 kHz drift)."""
+    xp = xp_of(iq)
+    y, fs2 = resample_to(iq, fs, BT_FS, method="poly")
+    y = lowpass(y, fs2, 0.65e6)
+    st, en, cnt = find_segments(y, fs2, 4e-6, 60e-6, margin_db=8.0, gap_s=2e-6)
+    k = int(to_host(cnt))
+    n = int(y.shape[-1])
+    f = inst_freq(y, fs2, same_length=True)
+    start = to_host(st)[:k].astype(np.int64)
+    end = to_host(en)[:k].astype(np.int64)
+    if k == 0:
+        return FskFront(y, fs2, xp.zeros(n, dtype=xp.float32), start, end, 0.0, np.zeros(0), False)
+    row = xp.zeros(k, dtype=xp.int64)
+    s_x, e_x = xp.asarray(start), xp.asarray(end)
+    med = segment_median(f[None, :], row, s_x, e_x)
+    keep_x = xp.abs(med) <= MAX_BURST_OFFSET_HZ
+    lab = run_labels(row, s_x, e_x, (1, n), xp)
+    labc = xp.maximum(lab, 0)
+    f = xp.where((lab >= 0) & keep_x[labc], f - med[labc], 0).astype(xp.float32)
+    keep = to_host(keep_x).astype(bool)
+    dcv = to_host(med).astype(np.float64)[keep]
+    start, end = start[keep], end[keep]
+    off = float(np.median(dcv)) if len(dcv) else 0.0
+    return FskFront(y, fs2, f, start, end, off, dcv, bool(len(start) == 1 and start[0] == 0 and end[0] == n))
 
 
 def _gather(soft, rows: np.ndarray, syms: np.ndarray, lo: int, hi: int):
@@ -242,7 +272,8 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
         cand.append({"sample": int(sample[j]), "phase": int(ph_h[j]), "sym": int(sy_h[j]), "pol": int(pol_h[j]),
                      "n_err": int(wt_tab[idx_h[j]]), "lap": lap_of(fixed), "pre_err": pre_err, "trl_err": trl_err,
                      "id_packet": bool(id_pkt), "has_header": bool(has_hdr), "hdr": hdr_int, "hdr_bad": hdr_bad,
-                     "dev_hz": float(dev[j]), "_margin": margin})
+                     "dev_hz": float(dev[j]), "burst_us": round((burst_end - int(sample[j])) / BT_FS * 1e6 + 4.0, 1),
+                     "_margin": margin})
     cand.sort(key=lambda h: h["sample"])
     hits: list[dict] = []
     for h in cand:                                    # one hit per packet and LAP: adjacent phases of one packet

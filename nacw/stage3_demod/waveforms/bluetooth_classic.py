@@ -17,9 +17,13 @@ syndrome search) and, without searching again:
   3. with the UAP and the clock: TYPE, LT_ADDR, FLOW / ARQN / SEQN of every agreeing header, and the CRC-16
      (initialised with the UAP) of every DM1 / DH1 / DM3 / DH3 / DM5 / DH5 / FHS payload, 16 bits each, net of the
      packets tried; an FHS gives the whole BD_ADDR (LAP, UAP, NAP) and the class of device.
-  4. EDR: a header of an EDR-capable type followed, after the 5 us guard, by a differential-PSK segment: the envelope
-     varies (root-raised-cosine, not constant like GFSK) and the symbol-spaced phase steps cluster on odd multiples of
-     pi/4 (|E e^{j4 dphi}| near 1: pi/4-DQPSK, 2 Mbit/s) or on multiples of pi/4 (|E e^{j8 dphi}| near 1, 8DPSK).
+  4. CLK6: c0 and c0 + 32 explain the headers equally (step 2), with two UAPs; a payload CRC that passes under one
+     settles it, else the packet structure does: a burst too short for a payload must be NULL / POLL, one longer than
+     a slot a multi-slot type, one with a DPSK tail an EDR type (the two readings differ by TYPE XOR 2: NULL / POLL
+     against FHS / DM1). Unsettled, both UAPs are reported ("D5|03") and no type is read.
+  5. EDR: after the GFSK header and the 5 us guard, a differential-PSK segment: its envelope varies (root-raised
+     cosine), GFSK's does not. With the header read, the TYPE gives the rate (2-DH1 / 2-DH3 / 2-DH5 / 2-EVx: 2 Mbit/s;
+     3-DHx / 3-EVx: 3 Mbit/s); without it, the packet counts as EDR of unknown rate.
 
 ok = some LAP is on >= 2 distinct packets. integrity_bits = the best LAP's sync + HEC + CRC bits, each net of its
 own search. Encryption is not signalled in the baseband (LMP switches E0 / AES-CCM on): `not read`; the payload is
@@ -49,6 +53,11 @@ TYPE_NAMES = ("NULL", "POLL", "FHS", "DM1", "DH1/2-DH1", "HV1", "HV2/2-EV3", "HV
 # ACL payloads with a CRC: (payload-header bytes, FEC 2/3, max body bytes)
 ACL = {3: (1, True, 17), 4: (1, False, 27), 10: (2, True, 121), 11: (2, False, 183), 14: (2, True, 224), 15: (2, False, 339)}
 EDR_TYPES = {4, 6, 7, 8, 10, 11, 12, 13, 14, 15}
+EDR_RATE = {4: 2, 6: 2, 10: 2, 12: 2, 14: 2, 8: 3, 7: 3, 11: 3, 13: 3, 15: 3}     # 2-DH1, 2-EV3, ... / 3-DH1, 3-EV3, ...
+MULTI_SLOT = {10, 11, 12, 13, 14, 15}
+HEADER_ONLY_US = 140.0                 # access code + header = 126 us: a burst this short has no payload (NULL / POLL)
+ONE_SLOT_MAX_US = 380.0                # the longest 1-slot packet is 366 us
+EDR_WINDOW_US = (132.0, 172.0)         # after the 5 us guard: 40 DPSK symbols
 HDR_START = 68                         # sync word 64 + trailer 4: the header's first bit after the sync word's first
 PAY_START = HDR_START + s2.HDR_BITS    # 122
 MAX_PAYLOAD_BITS = 2745 - 126          # DH5 / 5 slots
@@ -220,15 +229,23 @@ def recover_uap(pk: list[dict]) -> dict | None:
     return {"c0": c, "uaps": (uap, uap2), "m": m, "k": k, "bits": max(0.0, bits), "agree": agree, "slots": s.tolist()}
 
 
-def _hypothesis(agree: list[dict], slots: list[int], c0: int, uap: int, pb, valid) -> dict:
-    """Header fields and payload CRCs of the agreeing packets under one (first clock, UAP) hypothesis."""
-    types, lts, fhs, ok_n, tried, crc_ok = {}, {}, [], 0, 0, set()
+def _hypothesis(agree: list[dict], slots: list[int], c0: int, uap: int, pb, valid, dpsk: list[bool]) -> dict:
+    """Header fields, payload CRCs and the structure of the agreeing packets under one (first clock, UAP) hypothesis.
+    Structure: a burst too short for any payload must be NULL / POLL, a burst longer than one slot a multi-slot type,
+    a DPSK tail an EDR type; `violations` counts the packets that break one of these."""
+    types, lts, fhs, ok_n, tried, crc_ok, bad, edr = {}, {}, [], 0, 0, set(), 0, {2: 0, 3: 0}
     for j, (p, sl) in enumerate(zip(agree, slots)):
         c6 = (c0 + sl) % 64
         hd = p["h18"] ^ int(_w18()[c6])
         lt, ty = hd & 7, (hd >> 3) & 0xF
         types[TYPE_NAMES[ty]] = types.get(TYPE_NAMES[ty], 0) + 1
         lts[lt] = lts.get(lt, 0) + 1
+        dur = p.get("burst_us", 0.0)
+        bad += ((dur < HEADER_ONLY_US and ty not in (0, 1)) or (dur > ONE_SLOT_MAX_US and ty not in MULTI_SLOT)
+                or (dpsk[j] and ty not in EDR_TYPES))
+        if dpsk[j] and ty in EDR_RATE:
+            edr[EDR_RATE[ty]] += 1
+            continue
         r = _payload(pb[j], valid[j], ty, uap, c6) if pb is not None else None
         if r is not None:
             tried += 1
@@ -237,44 +254,42 @@ def _hypothesis(agree: list[dict], slots: list[int], c0: int, uap: int, pb, vali
                 crc_ok.add(j)
                 if r.get("fhs"):
                     fhs.append(r["fhs"])
-    return {"types": types, "lts": lts, "fhs": fhs, "ok": ok_n, "tried": tried, "crc_ok": crc_ok, "c0": c0, "uap": uap}
+    return {"types": types, "lts": lts, "fhs": fhs, "ok": ok_n, "tried": tried, "crc_ok": crc_ok, "c0": c0, "uap": uap,
+            "violations": int(bad), "edr": edr}
+
+
+def choose_hypothesis(hyp: list[dict], n: int) -> tuple[dict | None, str]:
+    """The CLK6 hypothesis that payload CRCs or, failing those, the packet structure single out; (None, "") when
+    neither does (both UAPs are then reported)."""
+    if hyp[0]["ok"] != hyp[1]["ok"]:
+        return (hyp[0] if hyp[0]["ok"] > hyp[1]["ok"] else hyp[1]), "payload CRC"
+    v0, v1 = hyp[0]["violations"], hyp[1]["violations"]
+    lo, hi = min(v0, v1), max(v0, v1)
+    if hi - lo >= 2 and lo <= 0.1 * n:
+        return (hyp[0] if v0 < v1 else hyp[1]), "packet structure"
+    return None, ""
 
 
 def _edr_stats(y, starts: np.ndarray) -> list[dict]:
-    """Envelope variation and DPSK phase-step statistics after the header (126 us + 6 us guard) and, for reference,
-    in the access code, for packets starting at `starts` (samples at FS). One gather on the backend."""
+    """Envelope variation (std / mean of |y|) in the DPSK window after the header (EDR_WINDOW_US from the packet start)
+    and, for reference, over the sync word, for packets whose sync word starts at `starts` (samples at FS). One gather
+    on the backend. GFSK has a constant envelope; root-raised-cosine DPSK does not (synthetic: CV 0.05 against 0.53-0.57)."""
     xp = xp_of(y)
     n = int(y.shape[-1])
-    L = 40 * SPS
-    off_pay = int((126 + 6) * SPS) - 4 * SPS       # the hits are at the sync word: the packet began 4 symbols earlier
-    a = xp.asarray(starts.astype(np.int64))
-    idx_p = xp.clip(a[:, None] + off_pay + xp.arange(L)[None, :], 0, n - 1)
-    idx_h = xp.clip(a[:, None] + xp.arange(64 * SPS)[None, :], 0, n - 1)
-    yp, yh = y[idx_p], y[idx_h]
-    ep, eh = xp.abs(yp), xp.abs(yh)
+    a = xp.asarray(starts.astype(np.int64)) - 4 * SPS                    # the packet began 4 symbols before the sync word
+    w0, w1 = int(EDR_WINDOW_US[0] * SPS), int(EDR_WINDOW_US[1] * SPS)
+    idx_p = xp.clip(a[:, None] + xp.arange(w0, w1)[None, :], 0, n - 1)
+    idx_h = xp.clip(a[:, None] + 4 * SPS + xp.arange(64 * SPS)[None, :], 0, n - 1)
+    ep, eh = xp.abs(y[idx_p]), xp.abs(y[idx_h])
     cv_p = ep.std(axis=1) / xp.maximum(ep.mean(axis=1), 1e-12)
     cv_h = eh.std(axis=1) / xp.maximum(eh.mean(axis=1), 1e-12)
-    a4, a8 = [], []
-    for ph in range(SPS):
-        z = yp[:, ph + SPS::SPS] * xp.conj(yp[:, ph:-SPS:SPS][:, : yp[:, ph + SPS::SPS].shape[1]])
-        u = z / xp.maximum(xp.abs(z), 1e-12)
-        a4.append(xp.abs((u ** 4).mean(axis=1)))
-        a8.append(xp.abs((u ** 8).mean(axis=1)))
-    a4 = xp.max(xp.stack(a4), axis=0)
-    a8 = xp.max(xp.stack(a8), axis=0)
-    out = to_host(xp.stack([cv_p, cv_h, a4, a8]))
-    return [{"cv_pay": float(out[0, i]), "cv_hdr": float(out[1, i]), "a4": float(out[2, i]), "a8": float(out[3, i])} for i in range(len(starts))]
+    out = to_host(xp.stack([cv_p, cv_h]))
+    return [{"cv_pay": float(out[0, i]), "cv_hdr": float(out[1, i])} for i in range(len(starts))]
 
 
-def edr_rate(st: dict) -> int:
-    """2 or 3 (Mbit/s) when the segment after the header is DPSK, else 0 (BR, or nothing sent)."""
-    if st["cv_pay"] < max(0.12, 2.0 * st["cv_hdr"]):
-        return 0
-    if st["a4"] >= 0.5 and st["a4"] > st["a8"] - 0.1:
-        return 2
-    if st["a8"] >= 0.5:
-        return 3
-    return 0
+def is_dpsk(st: dict, burst_us: float) -> bool:
+    """A differential-PSK segment after the header: the burst covers the analysis window and its envelope varies."""
+    return burst_us >= EDR_WINDOW_US[1] and st["cv_pay"] >= max(0.15, 3.0 * st["cv_hdr"])
 
 
 def decode_classic(y, fs: float, channel: int, handoff: dict | None = None) -> DemodResult:
@@ -292,7 +307,7 @@ def decode_classic(y, fs: float, channel: int, handoff: dict | None = None) -> D
     soft = s2.phases_soft(fe.f, SPS)
     best = None                                     # (bits, lap, k, detail)
     lap_rows = {}
-    uaps, types, lts, fhs_list, edr_counts = {}, {}, {}, [], {2: 0, 3: 0}
+    uaps, types, lts, fhs_list, edr_counts = {}, {}, {}, [], {2: 0, 3: 0, "dpsk": 0}
     n_crc_ok = n_crc_tried = 0
     for lap, hs in by_lap.items():
         dp = s2.distinct_packets(hs)[:MAX_K]
@@ -310,7 +325,8 @@ def decode_classic(y, fs: float, channel: int, handoff: dict | None = None) -> D
                     pk.append(dict(h, h18=h18, hdr_bad=bad))
         rec = recover_uap(pk) if not s2.is_iac(lap) else None
         st = _edr_stats(fe.y, np.array([p["sample"] for p in pk])) if pk else []
-        edr_of = [edr_rate(x) for x in st]
+        dpsk = [is_dpsk(x, p.get("burst_us", 0.0)) for x, p in zip(st, pk)]
+        resolved = None
         if rec is not None and rec["bits"] >= UAP_MIN_BITS:
             hec_net = rec["bits"]
             agree = [pk[i] for i in rec["agree"]]
@@ -319,10 +335,14 @@ def decode_classic(y, fs: float, channel: int, handoff: dict | None = None) -> D
                                       PAY_START, PAY_START + MAX_PAYLOAD_BITS))
             pb = (vals > 0).astype(np.uint8)
             pb[np.array([p["pol"] for p in agree]) == 1] ^= 1
-            hyp = [_hypothesis(agree, slots, rec["c0"] + 32 * i, rec["uaps"][i], pb, vals != 0) for i in (0, 1)]
+            dp_a = [dpsk[i] for i in rec["agree"]]
+            hyp = [_hypothesis(agree, slots, rec["c0"] + 32 * i, rec["uaps"][i], pb, vals != 0, dp_a) for i in (0, 1)]
             tried = hyp[0]["tried"] + hyp[1]["tried"]
-            if hyp[0]["ok"] != hyp[1]["ok"]:
-                hy = hyp[0] if hyp[0]["ok"] > hyp[1]["ok"] else hyp[1]
+            n_crc_tried += tried
+            hy, how = choose_hypothesis(hyp, len(agree))
+            row["hec_agree"] = f"{rec['m']}/{rec['k']}"
+            if hy is not None:
+                resolved = hy
                 uaps[f"{lap:06X}"] = f"{hy['uap']:02X}"
                 for kk, vv in hy["types"].items():
                     types[kk] = types.get(kk, 0) + vv
@@ -330,21 +350,19 @@ def decode_classic(y, fs: float, channel: int, handoff: dict | None = None) -> D
                     lts[kk] = lts.get(kk, 0) + vv
                 fhs_list += hy["fhs"]
                 n_crc_ok += hy["ok"]
-                crc_net = integrity_bits(16 * hy["ok"], tried, hy["ok"])
-                row.update({"uap": f"{hy['uap']:02X}", "hec_agree": f"{rec['m']}/{rec['k']}", "payload_crc": f"{hy['ok']}/{hy['tried']}"})
-                crc_pass = {rec["agree"][j] for j in hy["crc_ok"]}
-            else:                                     # CLK6 unresolved: both UAPs, no type read (they differ too)
-                row.update({"uap": f"{rec['uaps'][0]:02X}|{rec['uaps'][1]:02X}", "hec_agree": f"{rec['m']}/{rec['k']}"})
+                if hy["ok"]:
+                    crc_net = integrity_bits(16 * hy["ok"], tried, hy["ok"])
+                for r_, n_ in hy["edr"].items():
+                    edr_counts[r_] += n_
+                row.update({"uap": f"{hy['uap']:02X}", "clk6_from": how, "payload_crc": f"{hy['ok']}/{hy['tried']}",
+                            "structure_violations": f"{hy['violations']}/{len(agree)} vs {max(h['violations'] for h in hyp)}"})
+            else:                                     # CLK6 unresolved: both UAPs; types differ between them, not read
+                row.update({"uap": f"{rec['uaps'][0]:02X}|{rec['uaps'][1]:02X}"})
                 uaps[f"{lap:06X}"] = row["uap"]
-                crc_pass = set()
-            n_crc_tried += tried
-        else:
-            if pk:
-                row["hec_agree"] = f"{rec['m']}/{rec['k']}" if rec else "-"
-            crc_pass = set()
-        for i, rate in enumerate(edr_of):              # a DPSK tail after the header of a packet whose BR CRC did not pass
-            if rate and i not in crc_pass:
-                edr_counts[rate] += 1
+        elif pk:
+            row["hec_agree"] = f"{rec['m']}/{rec['k']}" if rec else "-"
+        if resolved is None:
+            edr_counts["dpsk"] += sum(dpsk)
         row["bits"] = round(net_sync + hec_net + crc_net, 1)
         lap_rows[f"{lap:06X}"] = row
         if k >= 2 and (best is None or row["bits"] > best[0]):
@@ -359,7 +377,7 @@ def decode_classic(y, fs: float, channel: int, handoff: dict | None = None) -> D
         d.ok = True
         d.n_ok = k
         d.integrity_bits = float(bits)
-        d.variant = "EDR" if (edr_counts[2] + edr_counts[3]) else "BR"
+        d.variant = "EDR" if sum(edr_counts.values()) else "BR"
         d.payload = Payload.UNKNOWN
         d.encryption = "not read: the BR/EDR baseband header carries no encryption indicator (LMP switches E0 / AES-CCM on)"
         d.depth = "D3" if (uaps or fhs_list) else "D2"
@@ -370,8 +388,8 @@ def decode_classic(y, fs: float, channel: int, handoff: dict | None = None) -> D
             extra.append(f"{n_crc_ok} payload CRC-16 pass")
         if fhs_list:
             extra.append(f"{len(fhs_list)} FHS")
-        if edr_counts[2] + edr_counts[3]:
-            extra.append(f"EDR packets 2M x{edr_counts[2]} 3M x{edr_counts[3]}")
+        if sum(edr_counts.values()):
+            extra.append(f"EDR packets 2M x{edr_counts[2]} 3M x{edr_counts[3]} rate unknown x{edr_counts['dpsk']}")
         d.evidence = (f"LAP on {k} distinct packets (best of {len(lap_rows)} LAPs, {sum(1 for r in lap_rows.values() if r['distinct'] >= 2)} "
                       f"repeated): {bits:.0f} integrity bits" + ("; " + ", ".join(extra) if extra else ""))
     else:
