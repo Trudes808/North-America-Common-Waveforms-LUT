@@ -18,4 +18,4 @@ descriptor:
 
 sweep: {default: false, antenna_group: low, centers_hz: [611.0e6], rates_hz: [10.0e6]}
 
-source: "47 CFR 95 Subpart I (WMTS: 608-614, 1395-1400, 1427-1432 MHz; narrowband FSK telemetry, proprietary)"
+source: "47 CFR 95 Subpart H (WMTS; Subpart I is MedRadio, corrected 2026-12-19 C105: 608-614, 1395-1400, 1427-1432 MHz; narrowband FSK telemetry, proprietary)"

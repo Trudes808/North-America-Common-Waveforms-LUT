@@ -13,7 +13,7 @@ temporal: either                      # a 30 s transmission is continuous inside
 burst_s: {min: 0.3, max: 30.0}
 iq_signature: peaked
 descriptor:
-  modulation: [am, ssb]
+  modulation: [am, ssb, fm]          # C079: FM is permitted on CB (constant envelope, +-2 kHz; research record 03/cb_radio_27mhz); was [am, ssb]
   envelope: am
   spectral: {carrier_line: true, rolloff: smooth}
 requires: [bandwidth]
@@ -22,4 +22,4 @@ notes: AM / SSB voice, highway traffic; raster has gaps (27.045, 27.095, 27.145,
 synth: {kind: am_voice, audio_bw_hz: 3.0e3, mod_depth: 0.8, ptt: true}
 sweep: {default: false, antenna_group: low, centers_hz: [27.2e6], rates_hz: [5.0e6], gain_start_db: 30}
 
-source: "47 CFR 95 Subpart D (40 channels 26.965-27.405 MHz, 10 kHz spacing, AM 4 W / SSB 12 W PEP)"
+source: "47 CFR 95 Subpart D (40 channels 26.965-27.405 MHz, 10 kHz spacing, AM 4 W / SSB 12 W PEP, FM +-2 kHz)"

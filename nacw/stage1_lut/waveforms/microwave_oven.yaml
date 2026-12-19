@@ -21,4 +21,4 @@ notes: Drifting, chirping, off any channel grid; identified by the 8.3 ms mains 
 synth: {kind: magnetron, sweep_hz: 10.0e6, mains_hz: 60.0}
 sweep: {default: false}
 
-source: "47 CFR 18 (ISM 2400-2500 MHz); measurements in the literature (consumer magnetrons: noise-like emission ~2450-2465 MHz sweeping 5-20 MHz with the half-wave rectified mains, on-off at 60 Hz or 120 Hz, duty ~0.5)"
+source: "47 CFR 18 (ISM 2400-2500 MHz: 18.301, 2450 MHz +- 50 MHz; 18.305(a) permits unlimited radiated energy inside that band, so the oven can be the strongest 2.4 GHz signal indoors, corrected 2026-12-19 C092); measurements in the literature (consumer magnetrons: noise-like emission ~2450-2465 MHz sweeping 5-20 MHz with the half-wave rectified mains, on-off at 60 Hz or 120 Hz, duty ~0.5)"

@@ -4,7 +4,13 @@ name: Distance measuring equipment / TACAN pulse pairs, 962-1213 MHz (1 MHz chan
 service: aviation
 tier: B
 
-freq_ranges_hz: [[962.0e6, 1024.0e6], [1036.0e6, 1084.0e6], [1096.0e6, 1213.0e6]]
+# corrected 2026-12-19 (C046, in part): 47 CFR 87.475(b)(6) pairs DME replies on 1031-1035 MHz (70Y-74Y) and 1085-1087 MHz
+# (124Y-126Y) and airborne interrogations on 1094-1096 MHz (70X-72X), all in the old gaps (https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=87): those channels are added.
+# The gaps stay closed within +-0.5 MHz of 1030 and from 1087.5 to 1093.5 MHz: the correction asked for one range 962-1213 MHz
+# and SSR told apart by modulation, but synthetic Mode A/C/S interrogation sequences at 1030 MHz verify this entry's pulse_pair
+# and pri fields (interval harmonics) and became ambiguous with it (CORRECTIONS_APPLIED.md, C046).
+# was [[962.0e6, 1024.0e6], [1036.0e6, 1084.0e6], [1096.0e6, 1213.0e6]]
+freq_ranges_hz: [[962.0e6, 1024.0e6], [1030.5e6, 1087.5e6], [1093.5e6, 1213.0e6]]
 band_exclusive: false
 raster: {spacing_hz: 1.0e6, offset_hz: 962.0e6}
 bandwidth_hz: {min: 0.3e6, nominal: 1.0e6, max: 3.0e6}
@@ -24,8 +30,10 @@ descriptor:
     duty: {min: 0.0, max: 0.05}
 requires: [raster, bandwidth, temporal]
 requires_fields: [pulse_pair]         # shares 960-1215 MHz with UAT, SSR and TACAN: the 12 / 30 us pairs must be seen
+notes: "DME channel 17X replies on 978 MHz (paired with VHF 108.00) and DME test stations use 978 / 979 MHz, so DME pulse pairs
+  can share the uat_978 channel (47 CFR 87, https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=87; added 2026-12-19, C047)"
 
-synth: {kind: dme_pairs, spacing_s: 12.0e-6, pairs_per_s: [100, 2700]}
+synth: {kind: dme_pairs, spacing_s: 12.0e-6, pairs_per_s: [100, 3600]}     # C048: TACAN / VORTAC beacons send >= 3600 pp/s (Rec. ITU-R M.2013); was [100, 2700]
 sweep: {default: false}
 
-source: "ICAO Annex 10 Vol I 3.5 (DME: 962-1213 MHz, 1 MHz channels; Gaussian pulses 3.5 us half-amplitude width, pulse pairs spaced 12 us (X) or 30/36 us (Y); transponder output ~2700 pulse pairs/s including squitter; interrogators 5-150 pp/s); RTCA DO-189"
+source: "ICAO Annex 10 Vol I 3.5 (DME: 962-1213 MHz, 1 MHz channels, including replies on 1031-1035 / 1085-1087 MHz and interrogations on 1094-1096 MHz per 47 CFR 87.475(b)(6); Gaussian pulses 3.5 us half-amplitude width, pulse pairs spaced 12 us (X) or 30/36 us (Y); transponder output ~2700 pulse pairs/s including squitter; interrogators 5-150 pp/s); TACAN / VORTAC beacons a constant >= 3600 pp/s including ~900 pp/s of reference groups (Rec. ITU-R M.2013, https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.2013-0-201201-I!!PDF-E.pdf); RTCA DO-189"

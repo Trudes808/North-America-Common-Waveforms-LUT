@@ -7,7 +7,9 @@ parent: air_band_voice
 
 freq_ranges_hz: [[129.1e6, 131.9e6]]
 band_exclusive: false
-channel_centers_hz: [129.125e6, 130.025e6, 130.450e6, 131.125e6, 131.550e6, 131.725e6, 131.825e6]
+# corrected 2026-12-19 (C101): adds 131.450 MHz, one of the 47 CFR 87.173 DLT channels (131.450 / 131.550 / 131.725 / 131.825),
+# https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=87
+channel_centers_hz: [129.125e6, 130.025e6, 130.450e6, 131.125e6, 131.450e6, 131.550e6, 131.725e6, 131.825e6]
 bandwidth_hz: {min: 4.0e3, nominal: 8.0e3, max: 14.0e3}
 
 temporal: bursty
@@ -24,4 +26,4 @@ requires: [channels, bandwidth, burst]
 synth: {kind: am_msk, bitrate: 2400.0, burst_s: [0.1, 0.8]}
 sweep: {default: false}
 
-source: "ARINC 618 (ACARS: AM carrier with 2400 bps MSK, tones 1200/2400 Hz, message blocks up to 220 characters); US frequencies 129.125, 130.025, 130.450, 131.125, 131.550 MHz"
+source: "ARINC 618 (ACARS: AM carrier with 2400 bps MSK, tones 1200/2400 Hz, message blocks up to 220 characters); US frequencies 129.125, 130.025, 130.450, 131.125, 131.550 MHz; 47 CFR 87.137 note 5 (emission 13K0A2D) and 87.173 DLT channels 131.450 / 131.550 / 131.725 / 131.825 MHz"

@@ -1,14 +1,27 @@
-"""The per-entry library (nacw/stage1_lut/waveforms/) loads to exactly what the two-file library of f60ea81 did.
+"""The per-entry library (nacw/stage1_lut/waveforms/): the corrected library, and its exact difference from f60ea81.
 
-The frozen JSON files were written by the unmodified manifest_io.py of f60ea81; the git test re-reads the two
-original YAML files from history when the repository has them. The only intended difference is the rename of the
-per-entry `decode: [<protocol>]` lists to `waveforms: [<stage-3 id>]` (plus the list on every entry the old decoder
-registry served), which `old_with_waveforms` applies to the old side.
+Frozen states in tests/data:
+  library_f60ea81.json / manifest_f60ea81.json      what the two-file library of commit f60ea81 loaded to (unmodified
+                                                     manifest_io.py): the library before the research corrections
+  library_corrected.json / manifest_corrected.json  the corrected library (docs/catalog/CORRECTIONS_APPLIED.md), as
+                                                     nacw.core.library loads it
+  library_corrections_applied.json                  every leaf that differs between the two (entry, key path, old value,
+                                                     new value) with the corrections responsible
+
+The packaged library must load to the corrected state exactly, and its difference from f60ea81 must be exactly the
+listed corrections: a change that is not a listed correction, or a listed correction that is missing, fails. The
+split itself (two files of f60ea81 -> one file per entry, commit PRE_CORRECTION) is still checked from git history.
+`decode: [<protocol>]` of the old files is `waveforms: [<stage-3 id>]` here (old_with_waveforms applies the rename).
 """
 from __future__ import annotations
 
+import io
 import json
+import re
+import shutil
 import subprocess
+import tarfile
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -17,32 +30,93 @@ from nacw.core import library as L
 from tools.dev.split_library import LIBRARY, MANIFEST, old_with_waveforms, same, verify
 
 DATA = Path(__file__).resolve().parent / "data"
+ROOT = Path(__file__).resolve().parents[1]
+PRE_CORRECTION = "ebd0f8a"          # the per-entry library as split from f60ea81, before the corrections
+ABSENT = "<absent>"
 
 
-def test_library_equals_f60ea81_frozen():
-    old = json.loads((DATA / "library_f60ea81.json").read_text())["library"]
+def flat_diff(old_entries: list[dict], new_entries: list[dict]) -> list[dict]:
+    """Every leaf that differs between two entry lists: {entry, path ("a/b/c"), old, new}; dicts are walked key by key,
+    lists and scalars are compared whole (type included), a missing key or entry is "<absent>"."""
+    out = []
+    ob, nb = {e["id"]: e for e in old_entries}, {e["id"]: e for e in new_entries}
+
+    def rec(eid, path, a, b):
+        if isinstance(a, dict) and isinstance(b, dict):
+            for k in list(a) + [k for k in b if k not in a]:
+                rec(eid, path + [k], a.get(k, ABSENT), b.get(k, ABSENT))
+        elif type(a) is not type(b) or a != b:
+            out.append({"entry": eid, "path": "/".join(path), "old": a, "new": b})
+
+    for eid in list(ob) + [i for i in nb if i not in ob]:
+        rec(eid, [], ob.get(eid, ABSENT), nb.get(eid, ABSENT))
+    return out
+
+
+def _json(x):
+    return json.loads(json.dumps(x))
+
+
+def test_library_equals_corrected_frozen():
+    want = json.loads((DATA / "library_corrected.json").read_text())["library"]
     new = L.load_library()
-    assert [e["id"] for e in new["entries"]] == [e["id"] for e in old["entries"]]
-    assert same(old_with_waveforms(old["entries"]), new["entries"], "entries") == []
-    assert same({k: v for k, v in old.items() if k != "entries"},
-                {k: v for k, v in new.items() if not k.startswith("_") and k != "entries"}, "top") == []
+    assert [e["id"] for e in new["entries"]] == [e["id"] for e in want["entries"]]
+    assert same(want["entries"], _json(new["entries"]), "entries") == []
+    assert same({k: v for k, v in want.items() if k != "entries"},
+                _json({k: v for k, v in new.items() if (not k.startswith("_") or k == "_off_air") and k != "entries"}), "top") == []
     assert new["_library_counts"] == {"extended": 55, "new": 21}
 
 
-def test_band_plan_view_equals_f60ea81_manifest():
+def test_band_plan_view_equals_corrected_frozen():
+    want = json.loads((DATA / "manifest_corrected.json").read_text())["manifest"]
+    assert same(want["entries"], _json(L.load_manifest()["entries"]), "entries") == []
+
+
+def test_difference_from_f60ea81_is_exactly_the_applied_corrections():
+    old = json.loads((DATA / "library_f60ea81.json").read_text())["library"]
+    new = L.load_library()
+    assert [e["id"] for e in new["entries"]] == [e["id"] for e in old["entries"]]       # nothing added, removed or reordered
+    assert same({k: v for k, v in old.items() if k != "entries"},
+                {k: v for k, v in new.items() if not k.startswith("_") and k != "entries"}, "top") == []
+    listed = json.loads((DATA / "library_corrections_applied.json").read_text())["changes"]
+    got = flat_diff(old_with_waveforms(old["entries"]), _json(new["entries"]))
+    key = lambda d: (d["entry"], d["path"])
+    assert sorted(map(key, got)) == sorted(map(key, listed))
+    want = {key(d): (d["old"], d["new"]) for d in listed}
+    for d in got:
+        assert same(list(want[key(d)]), [d["old"], d["new"]], f"{d['entry']}/{d['path']}") == []
+    applied = set(re.findall(r"\bC\d{3}\b", (ROOT / "docs" / "catalog" / "CORRECTIONS_APPLIED.md").read_text()))
+    assert all(d["corrections"] and set(d["corrections"]) <= applied for d in listed)
+
+
+def test_band_plan_difference_from_f60ea81_is_the_band_plan_part_of_the_corrections():
     old = json.loads((DATA / "manifest_f60ea81.json").read_text())["manifest"]
     new = L.load_manifest()
-    assert same(old["entries"], new["entries"], "entries") == []
+    band_plan_ids = {e["id"] for e in old["entries"]}
+    listed = json.loads((DATA / "library_corrections_applied.json").read_text())["changes"]
+    want = sorted((d["entry"], d["path"]) for d in listed
+                  if d["entry"] in band_plan_ids and d["path"].split("/")[0] not in L._DESCRIPTOR_LAYER_KEYS + ("_off_air_variants",))
+    got = sorted((d["entry"], d["path"]) for d in flat_diff(old["entries"], _json(new["entries"])))
+    assert got == want
 
 
-def test_library_equals_f60ea81_from_git():
-    root = Path(__file__).resolve().parents[1]
+def test_split_from_f60ea81_from_git():
+    """The two files of f60ea81 load to library_f60ea81.json, and the per-entry folder of PRE_CORRECTION (the split
+    before the corrections) loads to exactly what they do, apart from decode -> waveforms."""
     try:
-        texts = [subprocess.run(["git", "-C", str(root), "show", f"f60ea81:{n}"], check=True, capture_output=True, text=True).stdout
+        texts = [subprocess.run(["git", "-C", str(ROOT), "show", f"f60ea81:{n}"], check=True, capture_output=True, text=True).stdout
                  for n in (MANIFEST, LIBRARY)]
+        tar = subprocess.run(["git", "-C", str(ROOT), "archive", PRE_CORRECTION, "nacw/stage1_lut/waveforms"], check=True, capture_output=True).stdout
     except (OSError, subprocess.CalledProcessError):
-        pytest.skip("commit f60ea81 is not in this repository")
-    assert verify(L.DEFAULT_LIBRARY, *texts) == []
+        pytest.skip(f"commits f60ea81 / {PRE_CORRECTION} are not in this repository")
+    with tempfile.TemporaryDirectory() as td:
+        tarfile.open(fileobj=io.BytesIO(tar)).extractall(td, filter="data")
+        assert verify(Path(td) / "nacw" / "stage1_lut" / "waveforms", *texts) == []
+        (Path(td) / MANIFEST).write_text(texts[0])
+        (Path(td) / LIBRARY).write_text(texts[1])
+        old = L.load_library(Path(td) / MANIFEST, Path(td) / LIBRARY)
+    frozen = json.loads((DATA / "library_f60ea81.json").read_text())["library"]
+    assert same(frozen["entries"], _json(old["entries"]), "entries") == []
 
 
 def test_library_checks_clean(capsys):
@@ -56,3 +130,33 @@ def test_every_entry_file_starts_with_its_id():
         if p.name == L.INDEX_FILE:
             continue
         assert p.read_text().splitlines()[0] == f"id: {p.stem}", p.name
+
+
+def test_off_air_entries_and_variants_are_never_matched(tmp_path):
+    """An entry or a variant marked `status: off_air` stays in its file as the record, but neither loader returns it for
+    matching: the entry is listed under `_off_air`, the variant moves to the entry's `_off_air_variants`."""
+    lib = tmp_path / "waveforms"
+    shutil.copytree(L.DEFAULT_LIBRARY, lib)
+    p = lib / "gps_l1.yaml"                                   # an entry of the band plan: both views hold it
+    p.write_text(p.read_text() + "\nstatus: off_air\noff_air_since: 2030-01-01\n")
+    p = lib / "lmr_800_trunked.yaml"
+    text = p.read_text()
+    assert text.count("{id: edacs, suffix: EDACS, ") == 1
+    p.write_text(text.replace("{id: edacs, suffix: EDACS, ", "{id: edacs, suffix: EDACS, status: off_air, off_air_since: 2030-01-01, "))
+    before, after = L.load_library(), L.load_library(None, lib)
+    assert [e["id"] for e in after["entries"]] == [e["id"] for e in before["entries"] if e["id"] != "gps_l1"]
+    assert after["_off_air"] == ["gps_l1"] and "gps_l1" not in before["_off_air"]
+    lmr = L.entry_by_id(after)["lmr_800_trunked"]
+    assert [v["id"] for v in lmr["variants"]] == [v["id"] for v in L.entry_by_id(before)["lmr_800_trunked"]["variants"] if v["id"] != "edacs"]
+    assert [(v["id"], v["status"], v["off_air_since"]) for v in lmr["_off_air_variants"]] == [("edacs", "off_air", "2030-01-01")]
+    band_plan = L.load_manifest(lib)
+    assert "gps_l1" not in {e["id"] for e in band_plan["entries"]} and band_plan["_off_air"] == ["gps_l1"]
+    assert len(band_plan["entries"]) == len(L.load_manifest()["entries"]) - 1
+
+
+def test_noaa_apt_is_off_the_air():
+    """C067: NOAA-15 / 18 / 19 were decommissioned in 2025; the APT variant of vhf_satellite_137 is kept as the record."""
+    e = L.entry_by_id(L.load_library())["vhf_satellite_137"]
+    assert [v["id"] for v in e["variants"]] == ["lrpt", "orbcomm"]
+    assert [(v["id"], v["status"], v["off_air_since"]) for v in e["_off_air_variants"]] == [("apt", "off_air", "2025-08-19")]
+    assert "status: off_air, off_air_since: 2025-08-19" in (L.DEFAULT_LIBRARY / "vhf_satellite_137.yaml").read_text()

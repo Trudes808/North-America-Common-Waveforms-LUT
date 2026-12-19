@@ -1,14 +1,17 @@
-"""What the evidence ladder changed: every report row whose label, level or confidence moved from the f60ea81 baseline,
-by category and count, with the reason. Writes tests/data/ladder_changes.md.
+"""What the evidence ladder changed: every report row whose label, level or confidence moved from the pre-ladder run of
+the same library, by category and count, with the reason. Writes tests/data/ladder_changes.md.
 
     python -m tools.evaluate_ladder_changes [--out tests/data/ladder_changes.md]
 
-Inputs (tests/data): decode_f60ea81.json vs decode_ladder.json (the decoder round trip), lut_synth_regions_f60ea81.csv
-vs lut_synth_regions_ladder.csv (all tracks of the 189 synthetic captures), real_regions_f60ea81.csv vs
-real_regions_ladder.csv (the nine N320 stress captures). A f60ea81 row stands for level "decoded" when its decoder
-passed (confidence 0.97, 0.86 for a sync-only result) and "candidate" otherwise. Also checks that the stage-1 columns
-(sdw_*, and for rows without a stage-2/3 result in either run entry, verified, contradictions) did not move; the
-old 'verified' column carried the stage-3 token 'decode', which is stripped before comparing.
+Inputs (tests/data): decode_f60ea81.json vs decode_ladder.json (the decoder round trip: the decoders did not change
+between f60ea81 and the corrected library), lut_synth_regions_corrected.csv vs lut_synth_regions_ladder.csv (all tracks
+of the 189 synthetic captures of the corrected library), real_regions_corrected.csv vs real_regions_ladder.csv (the nine
+N320 stress captures), lut_synthetic_rows_corrected.csv vs lut_synthetic_rows_ladder.csv (the scores). The *_corrected
+files are the pre-ladder code on the corrected library (phase 2B), so only the ladder's own changes show. A pre-ladder
+row stands for level "decoded" when its decoder passed (confidence 0.97, 0.86 for a sync-only result) and "candidate"
+otherwise. Also checks that the stage-1 columns (sdw_*, and for rows without a stage-2/3 result in either run entry,
+verified, contradictions) did not move; the old 'verified' column carried the stage-3 token 'decode', which is
+stripped before comparing.
 """
 from __future__ import annotations
 
@@ -62,7 +65,7 @@ def category(o: dict, n: dict) -> tuple[str, str]:
         return f"decoded -> confirmed ({new_wf(n)})", how
     if o_dec and n_lvl == "verified":
         return (f"decoded -> verified ({new_wf(n)})",
-                f"f60ea81 decode had {'no' if old_wf(o) in ('dmr', 'uat_978', 'lte_downlink') else 'a weaker'} integrity check; "
+                f"pre-ladder decode had {'no' if old_wf(o) in ('dmr', 'uat_978', 'lte_downlink') else 'a weaker'} integrity check; "
                 f"now {n.get('integrity_bits') or 0} bits net (< 24): {n.get('decode_summary') or n.get('verified_by', '')[:120]}")
     if o_dec and n_lvl in ("candidate", "detected", ""):
         return f"decoded -> candidate ({old_wf(o)})", f"verifier did not verify: {n.get('decode_attempts', '')}"
@@ -81,7 +84,7 @@ def compare_regions(old: list[dict], new: list[dict], title: str) -> tuple[list[
     ko = [(r["capture"], r["track"]) for r in old]
     kn = [(r["capture"], r["track"]) for r in new]
     if ko != kn:
-        return [f"## {title}", "", f"**track lists differ** ({len(ko)} f60ea81 rows, {len(kn)} ladder rows)", ""], ["track lists differ"]
+        return [f"## {title}", "", f"**track lists differ** ({len(ko)} pre-ladder rows, {len(kn)} ladder rows)", ""], ["track lists differ"]
     cats: dict[str, list] = defaultdict(list)
     stage1 = []
     sdw = [c for c in old[0] if c.startswith("sdw_") and c != "sdw_seconds"]
@@ -111,7 +114,7 @@ def compare_regions(old: list[dict], new: list[dict], title: str) -> tuple[list[
     L.append("")
     detail = [c for c in cats if not c.startswith("candidate: confidence capped")]
     if detail:
-        L += ["Rows other than the 0.95 cap:", "", "| capture | track | f60ea81 | ladder | level | why |", "|---|---|---|---|---|---|"]
+        L += ["Rows other than the 0.95 cap:", "", "| capture | track | pre-ladder | ladder | level | why |", "|---|---|---|---|---|---|"]
         for cat in sorted(detail):
             for o, n, why in cats[cat]:
                 L.append(f"| {o['capture'][:60]} | {o['track']} | {o['estimate']} {o['confidence']} {o.get('decoded', '')} | "
@@ -152,7 +155,7 @@ def compare_decode(old: dict, new: dict) -> list[str]:
 def compare_scores(old: list[dict], new: list[dict]) -> list[str]:
     """The per-capture score rows of the 189 synthetic captures (tests/test_lut_synthetic.py score())."""
     L = ["## 189 synthetic captures, scored against their truth (lut_synthetic_rows)", "",
-         "| status | f60ea81 | ladder |", "|---|---|---|"]
+         "| status | pre-ladder (corrected) | ladder |", "|---|---|---|"]
     co, cn = Counter(r["status"] for r in old), Counter(r["status"] for r in new)
     for k in ("exact", "parent", "signal", "wrong", "none"):
         L.append(f"| {k} | {co.get(k, 0)} | {cn.get(k, 0)} |")
@@ -174,8 +177,11 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(DATA / "ladder_changes.md"))
     a = ap.parse_args()
-    L = ["# Ladder changes: phase 2A against the pinned f60ea81 outputs", "",
+    L = ["# Ladder changes: phase 2A against the pre-ladder outputs of the same (corrected) library", "",
          "_Generated by `python -m tools.evaluate_ladder_changes` from the pinned baselines in tests/data._", "",
+         "Baselines: tests/data/*_corrected.* (pre-ladder code, corrected library, phase 2B) against tests/data/*_ladder.* "
+         "(this phase on the same library); the decoder round trip against decode_f60ea81.json (decoders unchanged in 2B). "
+         "A row's f60ea81 / pre-ladder 'decoded' state is level 'decoded'.", "",
          "What moves on purpose: a CANDIDATE never reads above 0.95; a decode with an integrity check of >= 24 bits net of the "
          "search is CONFIRMED (1.0, label written without `~`); a sync word or a repeated identity without a check (the legacy "
          "DMR, UAT and LTE 'decodes') is VERIFIED (confidence from the verifier's false-alarm bound, 0.95-0.99). Stage-1 columns "
@@ -183,8 +189,8 @@ def main() -> int:
     all_s1 = []
     if (DATA / "decode_ladder.json").exists():
         L += compare_decode(json.loads((DATA / "decode_f60ea81.json").read_text())["cases"], json.loads((DATA / "decode_ladder.json").read_text())["cases"])
-    for title, old_p, new_p in (("189 synthetic captures, every track (lut_synth_regions)", "lut_synth_regions_f60ea81.csv", "lut_synth_regions_ladder.csv"),
-                                ("Nine N320 stress captures (real_regions)", "real_regions_f60ea81.csv", "real_regions_ladder.csv")):
+    for title, old_p, new_p in (("189 synthetic captures of the corrected library, every track (lut_synth_regions)", "lut_synth_regions_corrected.csv", "lut_synth_regions_ladder.csv"),
+                                ("Nine N320 stress captures (real_regions)", "real_regions_corrected.csv", "real_regions_ladder.csv")):
         if not (DATA / new_p).exists():
             L += [f"## {title}", "", f"{new_p} not pinned yet.", ""]
             continue
@@ -192,7 +198,7 @@ def main() -> int:
         L += lines + [f"Stage-1 columns: {'unchanged' if not s1 else f'{len(s1)} differences'}.", ""] + [f"- {x}" for x in s1[:50]] + [""]
         all_s1 += s1
     if (DATA / "lut_synthetic_rows_ladder.csv").exists():
-        L += compare_scores(read(DATA / "lut_synthetic_rows_f60ea81.csv"), read(DATA / "lut_synthetic_rows_ladder.csv"))
+        L += compare_scores(read(DATA / "lut_synthetic_rows_corrected.csv"), read(DATA / "lut_synthetic_rows_ladder.csv"))
     Path(a.out).write_text("\n".join(L) + "\n")
     print(f"wrote {a.out}; stage-1 differences: {len(all_s1)}")
     return 0 if not all_s1 else 1

@@ -36,4 +36,4 @@ sweep:
     - {fc_hz: 575.0e6, rate_hz: 20.0e6, tag: upper_edgecut}
   gain_start_db: 40
 
-source: "ATSC A/53 Part 2 (8-VSB, symbol rate 10.762238 Msym/s = 4.5 MHz x 684/286, pilot at lower edge + 309.441 kHz, RRC roll-off 0.0575, segment 832 symbols = 77.3 us, field 313 segments = 24.2 ms)"
+source: "ATSC A/53 Part 2 (8-VSB, symbol rate 10.762238 Msym/s = 4.5 MHz x 684/286, pilot at lower edge + 309.441 kHz, RRC roll-off 0.0576 against the 10.762 MHz symbol rate (the same 620 kHz transition is alpha 0.1152 for the complex-baseband RRC at fsym/2 = 5.381 MHz, GNU Radio file_atsc_tx; corrected 2026-12-19 C097), segment 832 symbols = 77.3 us, field 313 segments = 24.2 ms)"

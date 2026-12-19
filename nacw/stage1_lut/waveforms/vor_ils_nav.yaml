@@ -5,7 +5,10 @@ service: aviation
 tier: B
 
 freq_ranges_hz: [[108.0e6, 117.975e6]]
-band_exclusive: true
+# corrected 2026-12-19 (C084): not band-exclusive: GBAS VDB D8PSK bursts (14K0G7DET) share 108.025-117.950 MHz and must not be
+# forced into the VOR / ILS label (FAA Order 6050.32B, https://www.faa.gov/documentLibrary/media/Order/6050.32B_with_Changes_1_2_3.pdf);
+# was true, so requires_descriptors now defaults to 1 (a verified tone set)
+band_exclusive: false
 raster: {spacing_hz: 50.0e3, offset_hz: 108.0e6}
 bandwidth_hz: {min: 6.0e3, nominal: 20.0e3, max: 30.0e3}
 
@@ -20,7 +23,7 @@ variants:
   - {id: vor, suffix: VOR, descriptor: {spectral: {am_tones_hz: [30.0, 9960.0]}}}
   - {id: ils, suffix: ILS, descriptor: {spectral: {am_tones_hz: [90.0, 150.0]}}}
 requires: [bandwidth, temporal]
-notes: AM carrier with 30 Hz / 9960 Hz FM subcarrier (VOR) and 90/150 Hz tones (ILS); continuous.
+notes: AM carrier with 30 Hz / 9960 Hz FM subcarrier (VOR) and 90/150 Hz tones (ILS); continuous. GBAS VDB D8PSK bursts share the band.
 
 synth: {kind: am_tones, tones_hz: [30.0, 9960.0, 1020.0], depth: [0.3, 0.3, 0.1]}
 sweep: {default: false, antenna_group: low, centers_hz: [113.0e6], rates_hz: [10.0e6], gain_start_db: 45}

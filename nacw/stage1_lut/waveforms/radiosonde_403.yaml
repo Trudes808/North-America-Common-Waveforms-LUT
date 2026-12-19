@@ -1,11 +1,13 @@
 id: radiosonde_403
 new: true
 label: Radiosonde_403
-name: "NWS radiosondes (Vaisala RS41: 400-406 MHz, GFSK 4800 bps, during balloon flights)"
+name: "NWS radiosondes (Vaisala RS41-NG / RS41-SG: GFSK 4800 bps; Graw DFM-17: Manchester 2-FSK 2500 Bd; 400.15-406 MHz, during balloon flights)"
 service: meteorology
 tier: C
 
-freq_ranges_hz: [[400.0e6, 406.0e6]]
+# corrected 2026-12-19 (C032): METEOROLOGICAL AIDS is 400.15-406 MHz; 400.05-400.15 MHz is standard frequency and time
+# satellite (47 CFR 2.106); was [[400.0e6, 406.0e6]]
+freq_ranges_hz: [[400.15e6, 406.0e6]]
 band_exclusive: false
 bandwidth_hz: {min: 6.0e3, nominal: 10.0e3, max: 20.0e3}
 
@@ -14,10 +16,14 @@ iq_signature: peaked
 descriptor:
   modulation: [fsk]
   envelope: constant
-  symbol_rate_hz: [{value: 4800.0, tol: 0.02}]
+  # C031: the NWS also flies the Graw DFM-17 (2500 Bd Manchester 2-FSK, 1250 bit/s), https://www.weather.gov/upperair/factsheet; was [4800.0]
+  symbol_rate_hz: [{value: 4800.0, tol: 0.02, note: RS41}, {value: 2500.0, tol: 0.02, note: DFM-17 Manchester}]
   deviation_hz: {peak_min: 1.8e3, peak_max: 3.0e3}
   timing: {period_s: [{value: 1.0, tol: 0.01, note: one frame per second}]}
+variants:
+  - {id: rs41, suffix: RS41, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}]}}
+  - {id: dfm, suffix: DFM, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 2500.0, tol: 0.02}]}}
 
 sweep: {default: false}
 
-source: "Vaisala RS41 data sheet (400.15-406 MHz, GFSK, 4800 bps, +-2.4 kHz, 1 Hz frames of 320 bytes); 47 CFR 2.106 (meteorological aids 400.15-406)"
+source: "NWS upper-air fact sheet (NWS flies Vaisala RS41-NG, RS41-SG and Graw DFM-17, 400-405.9 MHz); Vaisala RS41 data sheet (400.15-406 MHz, GFSK, 4800 bps, +-2.4 kHz, 1 Hz frames of 320 bytes); Graw DFM-17 (2500 Bd Manchester 2-FSK, 1250 bit/s); 47 CFR 2.106 (meteorological aids 400.15-406)"

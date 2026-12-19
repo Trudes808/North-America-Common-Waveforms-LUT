@@ -38,4 +38,4 @@ sweep:
     - {fc_hz: 103.0e6, rate_hz: 10.0e6, tag: upper_half}
   gain_start_db: 40
 
-source: "47 CFR 73.310/73.317/73.322 (200 kHz channels, +-75 kHz deviation, 19 kHz pilot, 57 kHz RDS subcarrier); NRSC-4 (RBDS); NRSC-5-D (HD Radio IBOC)"
+source: "47 CFR 73.310/73.317/73.322 (200 kHz channels, +-75 kHz deviation, 19 kHz pilot, 57 kHz RDS subcarrier); NRSC-4 (RBDS); NRSC-5-E (2023, current; HD Radio IBOC)"

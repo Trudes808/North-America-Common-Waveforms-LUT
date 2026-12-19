@@ -7,7 +7,9 @@ tier: C
 freq_ranges_hz: [[1574.0e6, 1577.0e6]]
 band_exclusive: true
 channel_centers_hz: [1575.42e6]
-bandwidth_hz: {min: 1.8e6, nominal: 2.046e6, max: 20.5e6}
+# corrected 2026-12-19 (C001): max 30.69 MHz for GPS III / IIIF (IS-GPS-200N 3.3.1.1; 20.46 MHz for IIR / IIR-M / IIF), https://www.gps.gov/sites/default/files/2025-07/IS-GPS-200N.pdf;
+# was max 20.5e6
+bandwidth_hz: {min: 1.8e6, nominal: 2.046e6, max: 30.69e6}
 
 temporal: continuous
 iq_signature: flat_top
@@ -20,4 +22,4 @@ notes: Listed so sweeps can include a known-empty look; any energy here is inter
 
 sweep: {default: false, antenna_group: high, centers_hz: [1575.42e6], rates_hz: [10.0e6], gain_start_db: 60}
 
-source: "IS-GPS-200 (L1 C/A: BPSK 1.023 Mchip/s at 1575.42 MHz, received at about -130 dBm, below the thermal floor of a wideband receiver); IS-GPS-800 (L1C BOC(1,1)); GLONASS ICD (L1 1598.0625-1605.375 MHz, 562.5 kHz FDMA raster, 0.511 Mchip/s)"
+source: "IS-GPS-200 (L1 C/A: BPSK 1.023 Mchip/s at 1575.42 MHz, received at -128.5 dBm minimum (-158.5 dBW, 3 dBi linear antenna, > 5 deg) to about -123 dBm maximum (-153 dBW), some IIR-M / IIF components up to -120 dBm (IS-GPS-200N, corrected 2026-12-19 C003), below the thermal floor of a wideband receiver; transmitted bandwidth 30.69 MHz for GPS III / IIIF, 20.46 MHz for IIR / IIR-M / IIF); IS-GPS-800 (L1C BOC(1,1)); GLONASS ICD (L1 1598.0625-1605.375 MHz, 562.5 kHz FDMA raster, 0.511 Mchip/s)"

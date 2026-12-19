@@ -1,12 +1,12 @@
 """The classifier on nine N320 OTA stress captures (M12-S detector masks, evidence ladder on).
 
-Expected: the stage-1 columns of every track equal f60ea81 (tests/data/real_regions_f60ea81.csv, written by
-`lut_classify.py <OTA>/<capture> --masks M12S --no-write --attempt-decode --quiet` at f60ea81: SDW summary of every
-track; entry, verified and contradicting fields of the tracks without a stage-2/3 result in either run), and every
-track equals the evidence-ladder baseline tests/data/real_regions_ladder.csv (label, level, confidence, ladder
-columns). `data` + `slow` (0.5 to 5 minutes a capture on one core); the 100 MSps capture also needs NACW_SLOW_REAL=1.
-A preprocessed sweep folder whose summary points to another machine is read with --data-root
-(test_data_root_finds_the_recordings: the Austin RDS stations now confirm).
+Expected: the stage-1 columns of every track equal tests/data/real_regions_corrected.csv (the pre-ladder run of the
+corrected library, docs/catalog/CORRECTIONS_APPLIED.md: SDW summary of every track; entry, verified and contradicting
+fields of the tracks without a stage-2/3 result in either run), and every track equals the evidence-ladder baseline
+tests/data/real_regions_ladder.csv (label, level, confidence, ladder columns). The run of the uncorrected library at
+f60ea81 is kept as tests/data/real_regions_f60ea81.csv. `data` + `slow` (0.5 to 5 minutes a capture on one core); the
+100 MSps capture also needs NACW_SLOW_REAL=1. A preprocessed sweep folder whose summary points to another machine is
+read with --data-root (test_data_root_finds_the_recordings: the Austin RDS stations now confirm).
 
     python -m pytest -m data tests/test_real_captures.py [NACW_SLOW_REAL=1]
 """
@@ -41,7 +41,7 @@ def _by_capture(path):
 
 @pytest.fixture(scope="module")
 def baseline():
-    return _by_capture(DATA / "real_regions_f60ea81.csv")[0], _by_capture(DATA / "real_regions_ladder.csv")
+    return _by_capture(DATA / "real_regions_corrected.csv")[0], _by_capture(DATA / "real_regions_ladder.csv")
 
 
 @pytest.mark.data

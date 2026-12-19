@@ -1,8 +1,10 @@
 """Helpers of the tests: where the baselines and the real captures are, and how a classifier report is compared.
 
-The f60ea81 baselines are outputs of the unmodified code of commit f60ea81 (the decode_waveforms.py protocol names in
-them, "rds", "adsb", ..., are mapped to the stage-3 waveform ids before comparing); since phase 2A their stage-1 columns
-are compared (tools/evaluate_ladder_changes.py) and the *_ladder baselines pin the full rows.
+The baselines are outputs of the unmodified code of commit f60ea81 (*_f60ea81.*: the uncorrected library) or of the
+corrected library (*_corrected.*). The decode_waveforms.py protocol names in the f60ea81 files ("rds", "adsb", ...)
+are mapped to the stage-3 waveform ids before comparing; the corrected files already hold the stage-3 ids. Since
+phase 2A (the evidence ladder) the stage-1 columns of the classifier runs are compared with the *_corrected files
+(tools/evaluate_ladder_changes.py) and the *_ladder files pin the full rows.
 """
 from __future__ import annotations
 

@@ -6,8 +6,10 @@ explicitly: `-m slow` (end-to-end synthetic run, measurement at 30 / 12 dB), `-m
 The 100 MSps real capture also needs NACW_SLOW_REAL=1. NACW_SYNTH_DIR reuses an existing 189-capture synthetic
 generation (seed 1, 3 draws) instead of generating 22 GB under the pytest temporary folder.
 
-Expected values come from the unmodified code of commit f60ea81 (tests/data/*_f60ea81.*); tests/_helpers.py holds
-the comparison helpers.
+Expected values come from the unmodified code of commit f60ea81 (tests/data/*_f60ea81.*) and, for the tests that
+classify with the waveform library, from the corrected library (tests/data/*_corrected.*, docs/catalog/
+CORRECTIONS_APPLIED.md; the f60ea81 files there describe the uncorrected library and are kept for comparison).
+tests/_helpers.py holds the comparison helpers.
 """
 from __future__ import annotations
 

@@ -8,6 +8,10 @@ PyYAML implements YAML 1.1, where "98.0e6" is a *string* (the exponent needs a s
 string is coerced to a number after loading. Users can therefore write 98e6, 98.0e6 or 98.0e+6 interchangeably.
 Given file paths instead of a folder, both read the two-file layout of the original repository
 (common_ota_waveforms_manifest_usa.yaml + lut_library_usa.yaml) exactly as before the split.
+
+An entry or a variant marked `status: off_air` (with `off_air_since: <date>`: a decommissioned transmitter, kept in
+its file as a record rather than deleted) is never matched: both loaders leave such entries out of `entries` (they are
+listed under the library's `_off_air`) and move such variants from `variants` to the entry's `_off_air_variants`.
 """
 from __future__ import annotations
 
@@ -36,6 +40,29 @@ def _coerce(x):
 
 
 REQUIRED_ENTRY_KEYS = ("id", "label", "tier", "freq_ranges_hz", "temporal")
+OFF_AIR = "off_air"         # `status` of a decommissioned entry or variant: kept as a record, never matched
+
+
+def _is_off_air(x) -> bool:
+    return isinstance(x, dict) and x.get("status") == OFF_AIR
+
+
+def skip_off_air(m: dict) -> dict:
+    """Take what is off the air out of what stage 1 matches: entries marked `status: off_air` leave `entries` (listed
+    by id under `_off_air`), variants marked so move from `variants` to the entry's `_off_air_variants`. In place."""
+    keep, gone = [], []
+    for e in m["entries"]:
+        if _is_off_air(e):
+            gone.append(e["id"])
+            continue
+        vs = e.get("variants")
+        if isinstance(vs, list) and any(_is_off_air(v) for v in vs):
+            e["variants"] = [v for v in vs if not _is_off_air(v)]
+            e["_off_air_variants"] = [v for v in vs if _is_off_air(v)]
+        keep.append(e)
+    m["entries"] = keep
+    m["_off_air"] = gone
+    return m
 
 # the packaged library: <id>.yaml per entry plus _index.yaml (top-level keys and the entry order)
 DEFAULT_LIBRARY = Path(__file__).resolve().parents[1] / "stage1_lut" / "waveforms"
@@ -69,7 +96,7 @@ def load_manifest(path: str | Path | None = None) -> dict:
             bw = e["bandwidth_hz"]
             bw.setdefault("nominal", 0.5 * (bw["min"] + bw["max"]))
     m["_path"] = str(Path(path).resolve())
-    return m
+    return skip_off_air(m)
 
 
 def entry_by_id(manifest: dict) -> dict:
@@ -153,6 +180,7 @@ def load_library(manifest_path: str | Path | None = None, library_path: str | Pa
                 else:
                     e[k] = v
             n_ext += 1
+    skip_off_air(m)
     _library_defaults(m["entries"])
     m["_library_path"] = str(lib_path.resolve())
     m["_library_counts"] = {"extended": n_ext, "new": n_new}
@@ -222,6 +250,7 @@ def _load_folder(folder: Path, band_plan: bool) -> dict:
         entries.append(e)
     m["entries"] = entries
     m["_path"] = str(folder.resolve())
+    skip_off_air(m)
     if band_plan:
         return m
     _library_defaults(m["entries"])

@@ -1,24 +1,31 @@
 id: l_band_radar
 label: L-band_radar_ATC
-name: Long-range air route surveillance radar (ARSR / FPS), 1215-1400 MHz
+name: Long-range air route surveillance radar (ARSR / FPS), 1215-1390 MHz
 service: radar
 tier: B
 
-freq_ranges_hz: [[1215.0e6, 1400.0e6]]
+# corrected 2026-12-19 (C039): US radars end at 1390 MHz (US radiolocation allocation and FAA / DoD use; 1395-1400 MHz is
+# WMTS), NTIA quantitative assessment, https://www.ntia.doc.gov/files/ntia/publications/ntia_quant_assessment_report-no_appendices.pdf;
+# was [[1215.0e6, 1400.0e6]]
+freq_ranges_hz: [[1215.0e6, 1390.0e6]]
 band_exclusive: false
 bandwidth_hz: {min: 0.5e6, nominal: 2.0e6, max: 10.0e6}
 
 temporal: bursty
-burst_s: {min: 1.0e-6, max: 200.0e-6}
+burst_s: {min: 1.0e-6, max: 410.0e-6}                    # C038: 409.6 us long chirps (FPS-117 class); was max 200e-6
 iq_signature: pulsed
 descriptor:
   modulation: [pulse, css]
   envelope: pulsed
   timing:
-    pulse_s: {min: 1.0e-6, max: 160.0e-6}
-    pri_s: [{min: 2.0e-3, max: 4.0e-3, note: 250-500 Hz PRF}]
-    period_s: [{min: 8.0, max: 15.0, note: antenna rotation}]
-    duty: {min: 0.0, max: 0.1}
+    # corrected 2026-12-19 (C035-C038), Rec. ITU-R M.1463-3 (https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1463-3-201502-I!!PDF-E.pdf) and the NTIA 1215-1240 MHz compendium
+    # (https://www.ntia.gov/files/ntia/publications/compendium/1215.00-1240.00_01MAY15.pdf): pulses up to 409.6 us (was 160 us),
+    # 200-748 pps (was 250-500 Hz), rotation 10-12 s en-route / 4-5 s tactical (was 8-15 s), duty up to ~0.5 for
+    # solid-state radars (was 0.1)
+    pulse_s: {min: 1.0e-6, max: 410.0e-6}
+    pri_s: [{min: 1.34e-3, max: 5.0e-3, note: 200-748 pps (FAA en-route 279-380 pps)}]
+    period_s: [{min: 10.0, max: 12.0, note: 5-6 rpm en-route rotation}, {min: 4.0, max: 5.0, note: 12-15 rpm tactical rotation}]
+    duty: {min: 0.0, max: 0.5}
 requires: [bandwidth, burst]
 notes: Pulses arrive in beam-sweeps every 4-12 s, so a 20 ms frame shows either nothing or a pulse train.
 
@@ -30,4 +37,4 @@ sweep:
   rates_hz: [25.0e6]
   gain_start_db: 50
 
-source: "FAA ARSR-4 / CARSR (1215-1400 MHz long-range air-route surveillance: PRF ~300-400 Hz staggered, pulse 2 us (short) and ~60-150 us chirp (long), 5 rpm scans); 47 CFR 2.106 (1215-1400 radiolocation / radionavigation)"
+source: "FAA ARSR-4 / CARSR (1215-1390 MHz in the US, long-range air-route surveillance: PRF ~300-400 Hz staggered, 5 rpm scans); Rec. ITU-R M.1463-3 (200-748 pps; dual-carrier chirps 88.8 / 58.8 us (0.77 MHz) on ARSR-4 class, 115.5 / 17.5 us (1.2 MHz) on CARSR class, 51.2 / 409.6 us (1.25 / 0.625 MHz) on FPS-117 class, 2-6 us unmodulated on legacy tube radars; solid-state radars up to ~50 % duty; corrected 2026-12-19 C040); 47 CFR 2.106 (1215-1400 radiolocation / radionavigation)"
