@@ -94,10 +94,13 @@ def cumsum0(x, dtype=None):
 
 
 def segment_sum(x, row, start, end, dtype=None):
-    """Sum of `x[row, start:end]` for every segment (float64 accumulation)."""
+    """Sum of `x[row, start:end]` for every segment (float64 accumulation: a cumulative sum on NumPy, one warp
+    per segment on CuPy, so the last bits differ between backends)."""
     xp = xp_of(x)
     if row.size == 0:
         return xp.zeros(0, dtype=dtype or xp.float64)
+    if on_gpu(x) and dtype is None and x.dtype in (xp.float32, xp.float64):
+        return _seg_reduce_gpu(x, row, start, end, 0)
     c = cumsum0(x, dtype)
     return c[row, end] - c[row, start]
 
@@ -108,6 +111,57 @@ def segment_mean(x, row, start, end):
     return segment_sum(x, row, start, end) / n
 
 
+_SEG_SRC = r"""
+#include <math_constants.h>
+template <typename T>
+__device__ void seg_reduce(const T* x, const long long* s, const long long* e, long long n_seg, int op, double* out) {
+    long long warp = ((long long)blockIdx.x * blockDim.x + threadIdx.x) >> 5;
+    int lane = threadIdx.x & 31;
+    if (warp >= n_seg) return;                      // whole warps leave together
+    long long a = s[warp], b = e[warp];
+    double acc = op == 0 ? 0.0 : (op == 1 ? -CUDART_INF : CUDART_INF);
+    for (long long i = a + lane; i < b; i += 32) {
+        double v = (double)x[i];
+        acc = op == 0 ? acc + v : (op == 1 ? fmax(acc, v) : fmin(acc, v));
+    }
+    for (int o = 16; o > 0; o >>= 1) {
+        double t = __shfl_down_sync(0xffffffffu, acc, o);
+        acc = op == 0 ? acc + t : (op == 1 ? fmax(acc, t) : fmin(acc, t));
+    }
+    if (lane == 0) out[warp] = acc;
+}
+extern "C" __global__ void seg_reduce_f32(const float* x, const long long* s, const long long* e, long long n, int op, double* out)
+{ seg_reduce<float>(x, s, e, n, op, out); }
+extern "C" __global__ void seg_reduce_f64(const double* x, const long long* s, const long long* e, long long n, int op, double* out)
+{ seg_reduce<double>(x, s, e, n, op, out); }
+"""
+_SEG_MOD = None
+
+
+def _seg_reduce_gpu(x, row, start, end, op: int):
+    """One warp per segment over the flat (B * N) array: 0 sum, 1 max, 2 min; float64 result (exact for max /
+    min of float32 data; the sum is accumulated in float64)."""
+    import cupy as cp
+    global _SEG_MOD
+    if _SEG_MOD is None:
+        _SEG_MOD = cp.RawModule(code=_SEG_SRC, options=("--std=c++14",))
+    B, N = x.shape
+    xf = cp.ascontiguousarray(x)
+    if xf.dtype not in (cp.float32, cp.float64):
+        xf = xf.astype(cp.float32)
+    R = int(row.shape[0])
+    out = cp.empty(R, dtype=cp.float64)
+    if R == 0:
+        return out
+    fs = (row * N + start).astype(cp.int64)
+    fe = (row * N + cp.maximum(end, start)).astype(cp.int64)
+    k = _SEG_MOD.get_function("seg_reduce_f32" if xf.dtype == cp.float32 else "seg_reduce_f64")
+    threads = 256
+    blocks = (R * 32 + threads - 1) // threads
+    k((blocks,), (threads,), (xf, fs, fe, cp.int64(R), cp.int32(op), out))
+    return out
+
+
 def _segment_extreme(x, row, start, end, op: str):
     xp = xp_of(x)
     R = row.shape[0]
@@ -116,6 +170,9 @@ def _segment_extreme(x, row, start, end, op: str):
         return xp.zeros(0, dtype=x.dtype)
     B, N = x.shape
     ok = end > start
+    if on_gpu(x) and x.dtype in (xp.float32, xp.float64):
+        out = _seg_reduce_gpu(x, row, start, end, 1 if op == "max" else 2)
+        return xp.where(ok, out, fill).astype(x.dtype)
     if not on_gpu(x):
         # NumPy: one reduceat over interleaved [start, end) boundaries of the flat array
         flatx = np.concatenate([x.reshape(-1), x.reshape(-1)[:1]])
@@ -200,3 +257,37 @@ def compact(x, mask, k: int | None = None, fill=0):
     ok = p < k
     y[rows[ok], p[ok]] = x[rows[ok], cols[ok]]
     return y, xp.minimum(count, k)
+
+
+def row_percentiles(x, qs):
+    """`[np.percentile(row, q) for q in qs]` (method "linear", each q a Python scalar) for every row of a `(B, N)`
+    array, with NumPy's arithmetic: index (N - 1) * (q / 100), weight = its fractional part as a Python float, so
+    float32 rows are interpolated in float32 exactly as the legacy calls did. Returns a list of `(B,)` arrays. On
+    CuPy the rows are sorted once, by one global sort of packed (row, value) keys (several times faster than
+    CuPy's row-wise sort)."""
+    xp = xp_of(x)
+    B, N = x.shape
+    if not on_gpu(x):
+        return [np.percentile(x, q, axis=1) for q in qs]
+    if x.dtype == xp.float32:
+        keys = (xp.arange(B, dtype=xp.uint64)[:, None] << xp.uint64(32)) | float_order_key(x, xp).astype(xp.uint64)
+        xs = key_to_float(xp.sort(keys.reshape(-1)) & xp.uint64(0xFFFFFFFF), xp).reshape(B, N)
+    else:
+        xs = xp.sort(x, axis=1)
+    out = []
+    for q in qs:
+        vi = (N - 1) * float(np.true_divide(q, 100))
+        if vi >= N - 1:
+            out.append(xs[:, -1].copy())
+            continue
+        prev = int(np.floor(vi))
+        g = float(vi - prev)
+        a, b = xs[:, prev], xs[:, prev + 1]
+        d = b - a
+        out.append((b - d * xs.dtype.type(1.0 - g)) if g >= 0.5 else (a + d * xs.dtype.type(g)))
+    return out
+
+
+def row_percentile(x, q: float):
+    """`np.percentile(row, q)` of every row (see `row_percentiles`)."""
+    return row_percentiles(x, [q])[0]

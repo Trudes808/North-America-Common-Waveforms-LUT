@@ -331,3 +331,23 @@ def test_fm_gpu_equal_numpy(cp):
     bg = cp.asarray(b)
     assert np.allclose(cp.asnumpy(fm.inst_freq(bg, fs)), fm.inst_freq(b, fs), atol=1e-2)
     assert rel_err(cp.asnumpy(fm.fm_demod(bg, fs, 5e3, 75e-6)), fm.fm_demod(b, fs, 5e3, 75e-6)) < 1e-5
+
+
+# ------------------------------------------------------------------------------------------------ row percentiles
+def test_row_percentiles_numpy_is_np_percentile():
+    rng = np.random.default_rng(19)
+    x = rng.random((5, 1001)).astype(np.float32)
+    for q, got in zip((0, 10, 20, 50, 99.5, 99.9, 100), segments.row_percentiles(x, (0, 10, 20, 50, 99.5, 99.9, 100))):
+        assert np.array_equal(got, np.percentile(x, q, axis=1))
+        assert np.array_equal(got, [np.percentile(r, q) for r in x])          # the legacy scalar call
+
+
+@pytest.mark.gpu
+def test_row_percentiles_gpu_exact(cp):
+    rng = np.random.default_rng(20)
+    for dt in (np.float32, np.float64):
+        x = (rng.standard_normal((6, 4097)) * 10).astype(dt)
+        x[0] = 3.0                                                              # ties
+        qs = (0, 10, 20, 50, 99.5, 99.9, 100)
+        for q, got in zip(qs, segments.row_percentiles(cp.asarray(x), qs)):
+            assert np.array_equal(cp.asnumpy(got), np.percentile(x, q, axis=1)), (dt, q)

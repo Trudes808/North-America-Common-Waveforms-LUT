@@ -67,8 +67,15 @@ def xcorr_bank(x, templates, normalize: bool = True, lengths=None, max_bytes: in
         for t0 in range(0, T, tb):
             P = X[:, None, :] * Tf[None, t0: t0 + tb, :]
             r = F.ifft(P, axis=-1) if cplx else F.irfft(P, n=nfft, axis=-1)
-            c = xp.abs(r[..., :W])
+            del P
+            c = out[b0: b0 + bb, t0: t0 + tb]
+            xp.abs(r[..., :W], out=c)
+            del r
             if normalize:
+                if len(groups) == 1:                  # one template length: one in-place pass
+                    den = win[L if lengths is None else lens[0]][:, None, :] * tn[None, t0: t0 + tb, None]
+                    c /= xp.where(den > 0, den, np.inf)
+                    continue
                 for ln, members in groups.items():
                     sel = [i - t0 for i in members if t0 <= i < t0 + tb]
                     if not sel:
@@ -76,7 +83,6 @@ def xcorr_bank(x, templates, normalize: bool = True, lengths=None, max_bytes: in
                     si = xp.asarray(sel)
                     den = win[ln][:, None, :] * tn[si + t0][None, :, None]
                     c[:, si] = c[:, si] / xp.where(den > 0, den, np.inf)
-            out[b0: b0 + bb, t0: t0 + tb] = c
     return unflat(out, bshape)
 
 

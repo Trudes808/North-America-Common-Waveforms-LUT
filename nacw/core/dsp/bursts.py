@@ -35,7 +35,7 @@ from ..backend import to_host, xp_of
 from ._util import flat, per_row, unflat
 from .filters import smooth_box
 from .peaks import select_greedy
-from .segments import pad_ragged, runs, runs_to_mask, segment_max, segment_median, segment_sum
+from .segments import pad_ragged, row_percentiles, runs, runs_to_mask, segment_max, segment_median, segment_sum
 
 _MAX_GATHER = 1 << 24          # elements of the run-edge gather done at once
 
@@ -139,8 +139,7 @@ def _detect_rows(p2, fs, nl, w, merge_gap, min_len, min_margin_db, peak_margin_d
     ps = smooth_box(p2, w, mode="nearest") if w > 1 else p2
 
     # ---- thresholds (legacy dtypes: float64 with a given noise level, float32 from the percentile)
-    q = xp.percentile(ps, xp.asarray([20.0, 99.5]) if xp is not np else [20.0, 99.5], axis=1).astype(xp.float32)
-    p20, p995 = q[0], q[1]
+    p20, p995 = (v.astype(xp.float32) for v in row_percentiles(ps, (20, 99.5)))
     p99_db32 = (xp.float32(10.0) * xp.log10(xp.maximum(p995, xp.float32(1e-30)))).astype(xp.float32)
     given = nl > 0
     nd64 = 10.0 * xp.log10(xp.maximum(nl, 1e-30))
@@ -160,18 +159,17 @@ def _detect_rows(p2, fs, nl, w, merge_gap, min_len, min_margin_db, peak_margin_d
     else:
         peak_lin = xp.zeros(B, dtype=xp.float64)
 
-    # ---- hysteresis: runs above the low threshold that contain a sample above the high one
+    # ---- hysteresis: runs above the low threshold that contain a sample above the high one, i.e. whose
+    #      maximum is above it (the same maximum is the run's peak below)
     above_low = ps > _f32_below(off_lin, xp)[:, None]
-    high = ps > _f32_below(thr_lin, xp)[:, None]
     rl = runs(above_low)
     del above_low
-    n_high = segment_sum(high, rl.row, rl.start, rl.end)
-    del high
-    keep = n_high > 0
+    mx = segment_max(ps, rl.row, rl.start, rl.end)
+    keep = mx > _f32_below(thr_lin, xp)[rl.row]
     row, s, e = rl.row[keep], rl.start[keep], rl.end[keep]
 
     # ---- peak filter (float32 maxima against the legacy-dtype threshold)
-    pk = segment_max(ps, row, s, e).astype(xp.float64)
+    pk = mx[keep].astype(xp.float64)
     okp = pk >= peak_lin[row]
     row, s, e, pk = row[okp], s[okp], e[okp], pk[okp]
 
@@ -241,7 +239,7 @@ def detect_bursts(p, fs: float, noise_lin, smooth_s: float, merge_gap_s: float, 
         ga, gb, mdb, pdb = (xp.concatenate([pt[i] for pt in parts]) for i in (2, 3, 4, 5))
         thr_db, duty, on = (xp.concatenate([pt[i] for pt in parts]) for i in (6, 7, 8))
     cnt = xp.bincount(grow, minlength=B).astype(xp.int64) if grow.shape[0] else xp.zeros(B, dtype=xp.int64)
-    K = max_bursts
+    K = max_bursts if max_bursts is not None else (int(cnt.max()) if B else 0)     # one host sync
     A, cnt_k = pad_ragged(ga, grow, cnt, K, fill=-1)
     Bp, _ = pad_ragged(gb, grow, cnt, K, fill=-1)
     Mp, _ = pad_ragged(mdb, grow, cnt, K, fill=np.nan)
@@ -269,8 +267,7 @@ def find_segments(y, fs: float, smooth_s: float, min_len_s: float, margin_db: fl
     w = max(1, int(round(smooth_s * fs)))
     if w > 1:
         p = smooth_box(p, w, mode="constant")
-    q = xp.percentile(p, xp.asarray([10.0, 99.9]) if xp is not np else [10.0, 99.9], axis=1).astype(xp.float32)
-    floor, p999 = q[0].astype(xp.float64), q[1].astype(xp.float64)
+    floor, p999 = (v.astype(xp.float64) for v in row_percentiles(p, (10, 99.9)))
     thr = floor * 10 ** (margin_db / 10)
     on = p > thr[:, None].astype(xp.float32)
     whole = (p999 <= thr) | (on.mean(axis=1) > 0.9)
