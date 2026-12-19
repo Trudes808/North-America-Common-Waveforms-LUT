@@ -1,0 +1,161 @@
+"""ATSC 1.0 (8-VSB) television, signature: the field sync (PN511) at the segment timing the segment syncs give.
+
+Stage-2 verifier (conventions in nacw/stage2_verify/base.py, reference implementation bluetooth_le.py):
+
+  front_end(iq, fs)   nacw.core.dsp.vsb.vsb_front_end on every row: pilot (frequency, phase, level), carrier
+                      removal, VSB matched filter at 2 fsym, segment sync and symbol clock (832-symbol period, tracked
+                      over the whole window), the segment-aligned symbol stream, per-segment PN511 correlations,
+                      echo profile, unequalised levels
+  search(fe)          every field sync of the window at once: the per-segment PN511 correlations folded modulo 313
+                      (nacw.core.dsp.vsb_eq.field_phase), then the sign of every PN511 symbol of every field-sync
+                      segment at that phase against the sequence (`pn511_agreement`), the field parity of each from
+                      its middle PN63 (it must alternate), batched over rows
+  VERIFIER            AtscTvVerifier: verified when the PN511 agreements are too many for chance
+
+False alarm: under noise or any emission without the sequence, the sign of each PN511 symbol agrees with the template
+with probability 1/2, independently (the real part of white noise through the VSB matched filter is uncorrelated at
+the symbol instants: (g * g)(m T) = r(m T) j^m is imaginary at odd m and zero at even m != 0). k agreements out of
+n = 511 x field syncs: P <= P(Bin(n, 1/2) >= k) x H, H = the hypotheses searched: 313 field phases x 1664 segment
+phases at 2 samples per symbol x the symbol-clock hypotheses (one per sample of drift over the window within +-200
+ppm, at least 1). The pilot, the segment-sync comb (comb_z) and the field-parity alternation are measured and
+reported, not counted. Needs one whole field sync in the window (>= 24.3 ms); the window is capped at MAX_WINDOW_S.
+Sources: ATSC A/53 Part 2 through GNU Radio gr-dtv (atsc_consts.h, atsc_field_sync_mux_impl.cc, atsc_pnXXX_impl.h), as
+the catalog record atsc_tv; sequences in nacw.core.seq.atsc (checked against the catalog hex).
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from ...core.backend import to_host, xp_of
+from ...core.dsp import vsb
+from ...core.dsp import vsb_eq
+from ..base import Verifier
+
+WAVEFORM_ID = "atsc_tv"
+MAX_WINDOW_S = 1.0                  # longest window analysed (the demodulator decodes the same window)
+MIN_WINDOW_S = 0.0245               # one field (24.2 ms) and a segment
+CHUNK_SEGMENTS = 32                 # segment-sync tracking block (8 lost the timing of a weak real station)
+MAX_PPM = 200.0
+# US TV channel centres after the repack (47 CFR 73.603): 2-4 (54-72), 5-6 (76-88), 7-13 (174-216), 14-36 (470-608 MHz)
+CHANNEL_CENTRES_HZ = tuple([57e6 + 6e6 * i for i in range(3)] + [79e6, 85e6] + [177e6 + 6e6 * i for i in range(7)]
+                           + [473e6 + 6e6 * i for i in range(23)])
+CENTRE_RULE = "set:" + ",".join(f"{f:.0f}" for f in CHANNEL_CENTRES_HZ) + ":1.5e6"
+
+
+def front_end(iq, fs: float):
+    """The 8-VSB front end on (N,) or (B, N) complex baseband (the 6 MHz channel centred), at most MAX_WINDOW_S."""
+    xp = xp_of(iq)
+    x = iq if iq.ndim == 2 else iq[None, :]
+    n = min(int(x.shape[-1]), int(MAX_WINDOW_S * fs))
+    return vsb.vsb_front_end(xp.ascontiguousarray(x[:, :n]), fs, chunk_segments=CHUNK_SEGMENTS)
+
+
+def hypotheses(n_samples2: int) -> float:
+    """H of the bound: 313 field phases x 1664 segment phases x clock hypotheses over n_samples2 samples at 2 fsym."""
+    clock = max(1.0, 2 * MAX_PPM * 1e-6 * float(n_samples2))
+    return 313.0 * 2 * vsb.SEGMENT_SYMBOLS * clock
+
+
+def search(fe) -> list[dict]:
+    """Every row of a front end: field phase, PN511 sign agreements over every field sync, parities, the bound.
+    Array work on the backend for the whole batch; one host transfer of a few numbers per row at the end."""
+    xp = xp_of(fe.symbols)
+    S = int(fe.n_segments)
+    fp = vsb_eq.field_phase(fe.fieldsync.segment_corr)
+    k, n, per = vsb_eq.pn511_agreement(fe.symbols, S, fp.phase)
+    # field parity of every field sync at the phase: sign of the middle PN63 against the outer two
+    _, t63 = vsb.field_templates(xp)
+    B = fe.symbols.shape[0]
+    K = -(-S // vsb.FIELD_SEGMENTS)
+    segs = fp.phase[:, None] + vsb.FIELD_SEGMENTS * xp.arange(K)[None, :]
+    inside = segs < S
+    yr = fe.symbols.real[:, : S * vsb.SEGMENT_SYMBOLS]
+    yr = yr - yr.mean(axis=1, keepdims=True)
+    base = xp.clip(segs, 0, S - 1) * vsb.SEGMENT_SYMBOLS
+    q = []
+    for s0 in vsb.PN63_STARTS:
+        pos = base[:, :, None] + s0 + xp.arange(vsb.PN63_LEN)[None, None, :]
+        q.append((xp.take_along_axis(yr, pos.reshape(B, -1), axis=1).reshape(B, K, -1) * t63).sum(axis=2))
+    par = xp.where(inside, (q[1] * (q[0] + q[2]) < 0).astype(xp.int64), -1)
+    host = to_host(xp.stack([fp.phase.astype(xp.float64), fp.score.astype(xp.float64), fp.second.astype(xp.float64),
+                             fp.n_fields.astype(xp.float64), k.astype(xp.float64), n.astype(xp.float64)], axis=1))
+    per_h, par_h = to_host(per), to_host(par)
+    pl = fe.pilot
+    pil = to_host(xp.stack([xp.asarray(pl.offset_hz, dtype=xp.float64), xp.asarray(pl.snr_db, dtype=xp.float64),
+                            xp.asarray(fe.comb_z, dtype=xp.float64), xp.asarray(fe.clock_ppm, dtype=xp.float64),
+                            xp.asarray(fe.mer_db, dtype=xp.float64), xp.asarray(fe.pn511_psr_db, dtype=xp.float64)], axis=1))
+    echo_d, echo_r = to_host(fe.echo_delay_us), to_host(fe.echo_rel_db)
+    n2 = int(fe.symbols.shape[-1]) * 2
+    H = hypotheses(n2)
+    out = []
+    for b in range(B):
+        ph, sc, sec, nf, kk, nn = host[b]
+        pars = [int(v) for v in par_h[b] if v >= 0]
+        alt = all(pars[i] != pars[i + 1] for i in range(len(pars) - 1)) if len(pars) > 1 else None
+        tail = vsb_eq.log10_binom_tail_half(int(nn), int(kk)) if nn > 0 else 0.0
+        lp = min(0.0, tail + math.log10(H)) if nn > 0 else 0.0
+        out.append({"field_phase": int(ph), "fold_score": float(sc), "fold_second": float(sec), "n_fields": int(nf),
+                    "agree": int(kk), "compared": int(nn), "agree_per_field": [int(v) for v in per_h[b] if v >= 0],
+                    "parities": pars, "parity0": (pars[0] if pars else -1), "parity_alternates": alt,
+                    "log10_tail": tail, "log10_hyp": math.log10(H), "log10_pfa": lp,
+                    "pilot_offset_hz": float(pil[b, 0]), "pilot_snr_db": float(pil[b, 1]), "comb_z": float(pil[b, 2]),
+                    "clock_ppm": float(pil[b, 3]), "mer_unequalised_db": float(pil[b, 4]), "pn511_psr_db": float(pil[b, 5]),
+                    "echo_delay_us": [round(float(v), 2) for v in echo_d[b] if np.isfinite(v)],
+                    "echo_rel_db": [round(float(v), 1) for v in echo_r[b] if np.isfinite(v)], "n_segments": S})
+    return out
+
+
+class AtscTvVerifier(Verifier):
+    """8-VSB field sync (PN511) at the segment-sync timing on a 6 MHz TV channel."""
+
+    waveform_id = WAVEFORM_ID
+    name = "ATSC 1.0 television (8-VSB field sync)"
+    bandwidth_hz = 6.0e6
+    oversample = 1.1
+    centre_rule = CENTRE_RULE                      # the 35 channel centres, box centre within 1.5 MHz
+    min_snr_db = -10.0
+    min_duration_s = MIN_WINDOW_S
+    cost = 20.0
+    signature = ("PN511 of every field sync (313-segment period) at the timing of the +5 -5 -5 +5 segment syncs (832 "
+                 "symbols at 10.762 Msym/s), signs of all 511 x fields symbols against the sequence; pilot, segment comb, "
+                 "PN63 field-parity alternation and echo profile measured")
+    false_alarm = ("P(Bin(511 x fields, 1/2) >= agreements) x 313 field phases x 1664 segment phases x clock hypotheses "
+                   "(+-200 ppm drift over the window, one per sample at 2 fsym); signs of noise through the VSB matched "
+                   "filter are independent at the symbol instants; pilot / comb / parity not counted")
+    sources = ("ATSC A/53 Part 2 (via GNU Radio gr-dtv atsc_consts.h, atsc_field_sync_mux_impl.cc, atsc_pnXXX_impl.h)",
+               "47 CFR 73.682(d)")
+
+    def centres(self, em, cand=None):
+        """TV channels the box covers by at least half a channel (3 MHz), nearest the box centre first: detector boxes
+        of adjacent stations merge into n x 6 MHz, and a narrow box (an ATSC pilot alone, a wireless microphone) is
+        never given the whole channel's verdict."""
+        lo, hi = em.fc - 0.5 * em.bw, em.fc + 0.5 * em.bw
+        cov = [c for c in CHANNEL_CENTRES_HZ if min(hi, c + 3e6) - max(lo, c - 3e6) >= 3e6]
+        return sorted(cov, key=lambda c: abs(c - em.fc))
+
+    def verify_iq(self, iq, fs, fc):
+        fe = front_end(iq, fs)
+        r = search(fe)[0]
+        ok_field = r["compared"] > 0
+        lp = r["log10_pfa"] if ok_field else None
+        meas = {k: r[k] for k in ("pilot_offset_hz", "pilot_snr_db", "comb_z", "clock_ppm", "mer_unequalised_db",
+                                  "pn511_psr_db", "echo_delay_us", "echo_rel_db", "n_fields", "agree", "compared",
+                                  "parities", "parity_alternates", "fold_score")}
+        meas.update({"symbol_rate_hz": vsb.SYMBOL_RATE * (1 + r["clock_ppm"] * 1e-6), "window_s": round(r["n_segments"] * 832 / vsb.SYMBOL_RATE, 4),
+                     "log10_tail": round(r["log10_tail"], 1), "log10_hypotheses": round(r["log10_hyp"], 2)})
+        for k in ("pilot_offset_hz", "pilot_snr_db", "comb_z", "clock_ppm", "mer_unequalised_db", "pn511_psr_db", "fold_score"):
+            meas[k] = round(float(meas[k]), 3) if np.isfinite(meas[k]) else None
+        if ok_field:
+            ev = (f"PN511 {r['agree']}/{r['compared']} signs over {r['n_fields']} field syncs (field phase {r['field_phase']}, "
+                  f"parities {''.join(map(str, r['parities'][:8]))}), comb z {r['comb_z']:.1f}, pilot "
+                  f"{r['pilot_offset_hz']:+.0f} Hz at {r['pilot_snr_db']:.1f} dB, log10 Pfa {lp:.1f}")
+        else:
+            ev = "no whole field sync in the window"
+        handoff = {"field_phase": r["field_phase"], "parity0": r["parity0"], "n_fields": r["n_fields"],
+                   "n_segments": r["n_segments"], "_front_end": fe}
+        return self.result(lp, score=float(r["agree"] - r["compared"] / 2), evidence=ev, measurements=meas, handoff=handoff)
+
+
+VERIFIER = AtscTvVerifier()
