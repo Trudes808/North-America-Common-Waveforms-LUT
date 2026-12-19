@@ -1,0 +1,1574 @@
+family: "Broadcast, time / standard-frequency, satellite radio, broadcast auxiliary (USA; Canada and Mexico parked as future work)"
+researched: 2026-12-19
+scope_note: "USA only after the 2026-12-19 scope change. `ca` / `mx` keys hold only what was confirmed before the change, otherwise `future`. 47 CFR text was read through the eCFR versioner API (snapshot 2026-10-01); the canonical section URLs are cited."
+waveforms:
+
+  # =====================================================================================================
+  # AM (MEDIUM WAVE) RADIO
+  # =====================================================================================================
+  - id: am_broadcast
+    name: "AM broadcast, analog (medium wave, full-carrier DSB), incl. TIS/HAR, Part 15 AM and C-QUAM stereo leftovers"
+    existing_entry: am_broadcast
+    standards: ["47 CFR 73 Subpart A", "NRSC-1 (ANSI/EIA-549-1988) audio pre-emphasis and 10 kHz audio bandwidth (named in 47 CFR 73.44(e), 73.128(c))",
+                "47 CFR 73.128 (C-QUAM compatible quadrature AM stereo, 25 Hz pilot)"]
+    regulation: {us: "47 CFR 73.14, 73.44, 73.128, 73.1545(a), 73.1560(a), 73.1570(b)(1); Part 15: 15.219 (100 mW, 3 m antenna), 15.221 (carrier current / campus); TIS: Part 90 (section not opened)",
+                 ca: future, mx: "CRT (ex-IFT, dissolved 2025-10-17) Disposicion Tecnica IFT-001-2015 (title seen on the IFT archive page; body not opened)"}
+    bands_mhz: {us: [[0.535, 1.705]], ca: future, mx: future}
+    channel: {raster_khz: 10, bandwidth_khz: [10, 20.4],
+              notes: "117 carriers 540..1700 kHz in 10 kHz steps (47 CFR 73.14). Travelers' Information Stations also use 530 kHz. Emission must be -25 dB beyond +-10.2 kHz (73.44), so occupied width is at most 20.4 kHz; most stations now run 5-7 kHz audio (10-14 kHz wide)."}
+    prevalence: {us: common, ca: future, mx: future, note: "Every US market. X410 tunes from 1 MHz, so only 1000-1700 kHz is reachable; N320 (3 MHz) cannot see it."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural, roadside, indoor_home, indoor_office, coastal_port, at_sea, rail, airport, tower_site, military_range]
+    platform: ground_fixed
+    rx_level: strong
+    us_activity: "continuous 24/7 for most stations; daytime-only and reduced-night-power stations change at local sunrise/sunset; distant co-channel skywave appears at night"
+    lut:
+      modulation: "AM double sideband with full carrier (A3E). Optional C-QUAM stereo: L-R on carrier phase with a 25 Hz pilot."
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: null
+      mod_depth: "<=100 % negative peaks, <=125 % positive peaks (47 CFR 73.1570(b)(1)); C-QUAM phase modulation up to 1.25 rad, 100 % L-R = +-0.785 rad"
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null}
+      spectral_marks: ["carrier line on the 10 kHz grid, tolerance +-20 Hz (47 CFR 73.1545(a))",
+                       "sidebands are mirror images about the carrier (upper/lower sideband conjugate symmetry)",
+                       "C-QUAM only: 25 Hz +-0.1 Hz pilot phase-modulating the carrier +-0.05 rad (5 % L-R injection)",
+                       "MDCL stations (permitted by 73.1560(a)): carrier level varies with programme, so the carrier line is not constant",
+                       "HD Radio hybrid stations add OFDM sidebands out to +-14.7 kHz: see hd_radio_am"]
+      emission_designator: "A3E (e.g. 20K0A3E for 10 kHz audio; exact designator per station not checked)"
+    verify:
+      sync: []
+      matched_filter: "none (analog); channel filter +-5 to +-10 kHz about the carrier"
+      known_structure: ["carrier frequency = n x 10 kHz within +-20 Hz", "envelope carries speech / music (0.05-10 kHz); no data framing",
+                        "USB and LSB carry the same audio: correlation of demodulated USB and LSB close to 1 (separates AM from SSB, C-QUAM and digital)",
+                        "subaudible telemetry tones allowed up to 6 % modulation (73.1570(b)(1)(ii))",
+                        "EAS / SAME AFSK bursts ride on the audio: see eas_same_afsk"]
+      measurable: ["carrier offset from the 10 kHz raster", "modulation depth statistics (negative peaks never beyond 100 %)", "audio bandwidth (5, 6, 7.5 or 10.2 kHz)",
+                   "sideband symmetry coefficient", "25 Hz component in carrier phase (C-QUAM)", "presence of NRSC-5 sidebands"]
+    demod:
+      chain: "tune carrier -> carrier PLL (synchronous) or envelope detector -> 75 us NRSC de-emphasis -> audio; C-QUAM: divide Q by I-derived cosine after PLL -> L-R, detect 25 Hz pilot"
+      integrity: ["none (analog). Confirmation is statistical: carrier on raster + sideband symmetry + speech/music envelope; a decoded SAME header or co-located NRSC-5 SIS proves station identity"]
+      open_fields: ["programme audio", "EAS / SAME headers when sent", "C-QUAM stereo indicator (25 Hz pilot)"]
+      encryption: "none; analog audio in the clear"
+      min_snr_db: 10
+      min_snr_basis: "carrier detection works far below 0 dB in a 10 kHz channel; 10 dB is for intelligible envelope audio (estimate)"
+      min_capture_ms: 100
+      complexity: low
+    references_impl: ["https://github.com/gnuradio/gnuradio (gr-analog am_demod)"]
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.14", supports: "band 535-1705 kHz, 117 carriers 540-1700 kHz, 10 kHz steps"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.44", supports: "emission mask: -25 dB from 10.2 to 20 kHz, -35 dB 20-30 kHz"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.128", supports: "C-QUAM: phase relation, 25 Hz pilot +-0.05 rad, 1.25 rad limit, 0.785 rad = 100 % L-R"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.1545", supports: "carrier tolerance +-20 Hz"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.1570", supports: "modulation limits 100 % / 125 %, telemetry tones 6 %"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.1560", supports: "MDCL control technology permitted on notification"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-15.219", supports: "Part 15 AM: 510-1705 kHz, 100 mW input, 3 m antenna+lead"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-15.221", supports: "carrier-current and campus AM 525-1705 kHz"}
+      - {url: "https://en.wikipedia.org/wiki/Travelers%27_information_station", supports: "TIS on 530 kHz and 1610-1700 kHz (secondary on 540-1600)"}
+      - {url: "https://en.wikipedia.org/wiki/C-QUAM", supports: "a handful of C-QUAM stations remained on air in North America (as of 2014)"}
+    unverified: ["emission_designator", "NRSC-1 75 us pre-emphasis value", "current count of C-QUAM stations (latest figure opened is 2014)", "TIS rule section number"]
+    notes: "Variants a classifier should expect: (1) licensed AM station, (2) TIS / highway advisory radio: 10 W class, looped voice message, 530 kHz or 1610-1700 kHz, strongest at roadside, airport and coastal_port sites,
+            (3) Part 15 AM hobby / real-estate / campus transmitters: very weak, any 10 kHz channel, mostly 1610-1700 kHz, (4) C-QUAM stereo: rare. All four share the same receiver."
+
+  - id: hd_radio_am
+    name: "HD Radio AM (NRSC-5 IBOC): hybrid MA1 and all-digital MA3"
+    existing_entry: null
+    standards: ["NRSC-5-E (2023)", "iBiquity/Xperi SY_IDD_1012s rev G (Layer 1 AM)", "SY_IDD_1020s rev K (SIS transport)", "SY_IDD_1017s rev I (audio transport)", "SY_SSS_1082s (AM transmission specs)"]
+    regulation: {us: "47 CFR 73.402-73.404 (hybrid AM IBOC; all-digital AM permitted by the 2020 Report and Order in MB Docket 19-311)", ca: future, mx: future}
+    bands_mhz: {us: [[0.535, 1.705]], ca: future, mx: future}
+    channel: {raster_khz: 10, bandwidth_khz: [29.4, 18.9, 9.8],
+              notes: "Hybrid MA1 occupies +-14.717 kHz about the analog carrier (29.4 kHz); all-digital MA3 enhanced +-9.448 kHz (18.9 kHz), core-only +-4.906 kHz (9.8 kHz). Reduced-digital-bandwidth hybrid is signalled by the RDBI bit."}
+    prevalence: {us: occasional, ca: future, mx: future,
+                 note: "Hybrid AM IBOC is on a minority of stations (mostly large-market 50 kW stations, many daytime-only for digital); all-digital MA3 on a handful (WWFD/WSHE 820 kHz first; five stations have tried it, some reverted)."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural, roadside, indoor_home, tower_site]
+    platform: ground_fixed
+    rx_level: moderate
+    us_activity: "continuous while the station runs IBOC; some hybrid stations switch the digital carriers off at night"
+    lut:
+      modulation: "OFDM. Hybrid MA1: primary sidebands 64-QAM, secondary and PIDS 16-QAM, tertiary QPSK (under the analog audio), reference subcarriers BPSK. Analog AM carrier and audio remain in the centre (5 or 8 kHz audio, flagged by AABI)."
+      symbol_rate_hz: 172.27
+      bit_rate_bps: null
+      deviation_hz: null
+      ofdm: {scs_hz: 181.6864, cp_us: 301.0, fft_size: 256, n_used: 162, symbol_us: 5805.0,
+             note: "scs = 1488375/8192 Hz exactly; CP = 7/128 of Tu (Tu 5.504 ms); FFT 256 at 46511.72 Sa/s (nrsc5); n_used = subcarriers +-1..81 in MA1"}
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: 1486.08, slot_ms: 185.76, superframe_ms: null, hop: null,
+               note: "L1 frame = 256 symbols = 65536/44100 s; L1 block = 32 symbols = 185.76 ms (8 blocks per frame, 3-bit block count)"}
+      spectral_marks: ["MA1 subcarrier groups (Hz from carrier): reference +-181.7; tertiary +-363.4..4723.8 (subcarriers 2-26); PIDS +-4905.5 (27) and +-9629 (53); secondary +-5087.2..9447.7 (28-52); primary +-10356.1..14716.6 (57-81)",
+                       "MA3 all-digital: no analog audio; primary +-363.4..4723.8, PIDS +-4905.5, secondary +5087.2..9447.7, tertiary -5087.2..-9447.7; unmodulated-looking carrier remains at centre",
+                       "flat-topped OFDM shoulders 10.4-14.7 kHz either side of an AM carrier is the classic hybrid signature"]
+      emission_designator: null
+    verify:
+      sync: [{name: "L1 system-control sync pattern on the two BPSK reference subcarriers (+-1)", value_hex: null, bits: 11,
+              as_symbols: "32-bit system control data sequence per L1 block, one bit per OFDM symbol, differentially encoded; sync bits at fixed positions: bits 31:25 = 0110010, bit 22 = 1, bit 17 = 0, bits 10:9 = 11",
+              position: "every L1 block (32 OFDM symbols)", period_ms: 185.76}]
+      matched_filter: "OFDM: cyclic-prefix correlation at lag Tu = 5.504 ms (256 samples at 46511.72 Sa/s), CP 14 samples; pulse-shaped symbols"
+      known_structure: ["system control word fields: PLI (bit 24), HPPI (20), AABI analog audio bandwidth 5/8 kHz (19), RDBI (16), block count BC2:0 (14:12), service mode SMI4:0 (5:1), four even-parity bits (23, 18, 11, 0)",
+                        "PIDS logical channel: one 80-bit SIS PDU per L1 block", "diversity delay: digital 3 L1 frames (4.458 s); analog audio delayed 4.5 frames (6.687 s)"]
+      measurable: ["subcarrier spacing 181.686 Hz", "symbol period 5.805 ms (CP autocorrelation peak at 5.504 ms)", "sideband edges +-10.356 / +-14.717 kHz", "block period 185.76 ms from reference-subcarrier sync", "service mode (MA1 vs MA3) from SMI"]
+    demod:
+      chain: "channelise 46.5 kSa/s -> CP correlation (symbol timing, fine CFO) -> FFT 256 -> BPSK reference subcarriers +-1: differential decode, find 11 sync bits -> block count, service mode -> equalise ->
+              PIDS 16-QAM -> deinterleave -> Viterbi -> descramble -> 80-bit SIS PDU CRC-12; audio: P1/P3 64-QAM/16-QAM/QPSK -> deinterleave -> Viterbi -> L2 PDU -> RS(96,88) header -> HDC audio packets (CRC-8)"
+      integrity: ["system-control even parity bits (4 per 32-bit word)", "SIS PDU CRC-12: g(x) = x^12 + x^11 + x^3 + x + 1 over the 80-bit PDU",
+                  "audio PDU header Reed-Solomon RS(96,88) over GF(256), field poly 0x11D (nrsc5 frame.c)", "audio packet CRC-8: g(x) = x^8 + x^5 + x^4 + 1"]
+      open_fields: ["SIS: station ID number (country code + FCC facility ID), short station name (call sign), station slogan / long name, station location (lat / lon / altitude), ALFN (absolute frame number = GPS-referenced time), service information (programme types), emergency alert messages",
+                    "PSD (ID3-style title / artist)", "HDC audio (decodable in open source)"]
+      encryption: "Normally none. Conditional access is defined per programme: Access bit in the audio-PDU header expansion (Program Type Indication, expansion ID 010) = 1 marks a CA programme; when scrambled, the first <=64 bytes
+                   of each audio packet are encrypted (SY_IDD_1017s 5.2.4). SIS and PSD stay in the clear."
+      min_snr_db: 12
+      min_snr_basis: "estimate for 16-QAM PIDS with rate-1/3-class coding; primary 64-QAM audio needs more (about 20 dB)"
+      min_capture_ms: 1500
+      complexity: high
+    references_impl: ["https://github.com/theori-io/nrsc5 (src/sync.c, src/pids.c, src/frame.c, src/defines.h; AM supported with --am at 46512 Sa/s)"]
+    sources:
+      - {url: "https://www.nrscstandards.org/standards-and-guidelines/documents/standards/nrsc-5-e/NRSC-5-E_reference_documents.pdf", supports: "SY_IDD_1012s: AM system parameters table, spectral summary tables 5-1 / 5-2, system control bit allocations table 11-1, QAM order per sideband; SY_IDD_1020s: SIS PDU 80 bits and CRC-12; SY_IDD_1017s: CRC-8, access bit, encryption"}
+      - {url: "https://www.nrscstandards.org/standards-and-guidelines/documents/standards/nrsc-5-e/nrsc-5-e.pdf", supports: "NRSC-5-E document list and revisions"}
+      - {url: "https://github.com/theori-io/nrsc5/blob/master/src/defines.h", supports: "FFT 256 / CP 14, PIDS index 27 and 53, partition starts 2 / 28 / 57, P1 / P3 frame lengths"}
+      - {url: "https://github.com/theori-io/nrsc5/blob/master/src/frame.c", supports: "RS codeword length 96, 8 roots, GF poly 0x11d; CRC-8 table (0x31)"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.404", supports: "hybrid AM and all-digital AM authorised; power reduction rules"}
+      - {url: "https://en.wikipedia.org/wiki/HD_Radio", supports: "all-digital AM stations: five have operated, MA3 enhanced / core-only modes"}
+    unverified: ["min_snr_db", "outer PIDS subcarrier frequency 9629 Hz (computed 53 x 181.686; index from nrsc5)", "number of hybrid AM IBOC stations currently on air"]
+    notes: "Same Layer 2 and above as hd_radio_fm; only Layer 1 differs. The analog host is a normal am_broadcast signal, so a hybrid station yields two labels on one channel."
+
+  # =====================================================================================================
+  # FM RADIO
+  # =====================================================================================================
+  - id: fm_broadcast
+    name: "FM broadcast, analog: mono / stereo multiplex, RDS (RBDS) and SCA subcarriers; full-power, LPFM, translators, boosters"
+    existing_entry: fm_broadcast
+    standards: ["47 CFR 73 Subpart B", "IEC 62106 (RDS); US RBDS: NRSC-4-B (2011), superseded by IEC 62106-9:2021", "NRSC-4-A (2005) contains the full baseband coding text and annexes used here", "RDS2: IEC 62106 ed. 2018+ (extra subcarriers; no US deployment found)"]
+    regulation: {us: "47 CFR 73.201, 73.310, 73.317, 73.319 (SCA), 73.322 (stereo), 73.1545(b), 73.1570(b)(2); LPFM 73.811; translators / boosters 74.1201-74.1235", ca: future,
+                 mx: "CRT (ex-IFT) Disposicion Tecnica IFT-002-2016 (title seen; body not opened)"}
+    bands_mhz: {us: [[87.9, 107.9]], ca: future, mx: future}
+    channel: {raster_khz: 200, bandwidth_khz: [180, 240, 256],
+              notes: "100 channels 88.1..107.9 MHz (channels 201-300) on odd 100 kHz; emissions 120-240 kHz from carrier must be -25 dB (73.317), i.e. occupied bandwidth <= 240 kHz. Carson width for 75 kHz deviation and 53 kHz baseband = 256 kHz."}
+    prevalence: {us: common, ca: future, mx: future, note: "The strongest and densest VHF signals at almost every US site. RDS is on most commercial stations; SCA 67 / 92 kHz is now uncommon (radio reading services, a few data / foreign-language leases)."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural, roadside, indoor_home, indoor_office, indoor_industrial, indoor_medical, airport, coastal_port, at_sea, rail, military_range, event_venue, tower_site]
+    platform: ground_fixed
+    rx_level: strong
+    us_activity: "continuous 24/7"
+    lut:
+      modulation: "Wideband FM (F3E / F8E). Composite baseband: L+R 50 Hz-15 kHz, 19 kHz pilot, L-R DSB-SC on 38 kHz (23-53 kHz), RDS DSB-SC BPSK on 57 kHz, optional SCAs 53-99 kHz (usually 67 and 92 kHz)."
+      symbol_rate_hz: 1187.5
+      bit_rate_bps: 1187.5
+      deviation_hz: [75000, 82500]
+      deviation_note: "100 % = +-75 kHz; up to 110 % (+-82.5 kHz) allowed when SCAs are carried (73.1570(b)(2)). Pilot injection 8-10 % (+-6.0..7.5 kHz). RDS injection +-1.0..7.5 kHz, recommended +-2.0 kHz. Pre-emphasis 75 us."
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: 87.58, slot_ms: 21.89, superframe_ms: null, hop: null, note: "RDS group = 104 bits = 87.58 ms (11.4 groups/s); block = 26 bits = 21.89 ms"}
+      spectral_marks: ["19 kHz +-2 Hz pilot in the FM-demodulated baseband (stereo stations)", "38 kHz suppressed (<1 %) stereo subcarrier, phase-locked to twice the pilot",
+                       "RDS: 57 kHz +-6 Hz suppressed-carrier hump about +-2.4 kHz wide, locked to the 3rd pilot harmonic in phase or quadrature (+-10 deg)",
+                       "SCA FM subcarriers at 67 kHz and / or 92 kHz when present", "carrier tolerance +-2 kHz (+-3 kHz for <=10 W transmitters)",
+                       "HD Radio hybrid stations add OFDM sidebands at +-129..198 kHz: see hd_radio_fm"]
+      emission_designator: "F8E (stereo with subcarriers), F3E (mono); typical designator strings not checked"
+    verify:
+      sync: [{name: "RDS offset word A (block 1)", value_hex: "0FC", bits: 10, as_symbols: "0011111100, XORed onto the 10-bit checkword", position: "block 1 of every group", period_ms: 87.58},
+             {name: "RDS offset word B (block 2)", value_hex: "198", bits: 10, as_symbols: "0110011000", position: "block 2", period_ms: 87.58},
+             {name: "RDS offset word C (block 3, version A groups)", value_hex: "168", bits: 10, as_symbols: "0101101000", position: "block 3", period_ms: 87.58},
+             {name: "RDS offset word C' (block 3, version B groups)", value_hex: "350", bits: 10, as_symbols: "1101010000", position: "block 3 of type B groups", period_ms: 87.58},
+             {name: "RDS offset word D (block 4)", value_hex: "1B4", bits: 10, as_symbols: "0110110100", position: "block 4", period_ms: 87.58},
+             {name: "RDS offset word E (MMBS / legacy US paging multiplex only)", value_hex: "000", bits: 10, as_symbols: "0000000000", position: "MMBS blocks", period_ms: null}]
+      syndromes:
+        generator_polynomial: "g(x) = x^10 + x^8 + x^7 + x^5 + x^4 + x^3 + 1 (0x5B9); (26,16) shortened cyclic code; checkword = (x^10 * m(x) mod g(x)) XOR offset word"
+        parity_matrix_syndromes: {A: "3D8", B: "3D4", C: "25C", "C'": "3CC", D: "258", note: "syndrome s = y H with the Annex B matrix (NRSC-4-A Table B.1)"}
+        polynomial_division_syndromes: {A: "17F", B: "00E", C: "12F", "C'": "2EC", D: "297", note: "x^10 * d(x) mod g(x) for a whole 26-bit block shifted through the divider (NRSC-4-A Table C.1); these are the constants gr-rds uses (383, 14, 303, 748, 663)"}
+      matched_filter: "RDS: biphase (Manchester) symbol with cosine spectral shaping, i.e. matched filter = one shaped biphase symbol of 1/1187.5 s; FM audio: 75 us de-emphasis, 15 kHz low-pass"
+      known_structure: ["RDS clock = 57 kHz / 48 = 1187.5 bit/s +-0.125; data differentially encoded (output = previous XOR input), then biphase coded",
+                        "group = 4 blocks x 26 bits (16 information + 10 check), MSB first, no gaps between groups; offsets in order A B C(or C') D",
+                        "block 1 always PI; block 2 = group type (4 bits) + version B0 + TP + PTY (5 bits) + 5 group-specific bits",
+                        "group 0A / 0B: PS name 8 chars (2 per group) and AFs; 2A / 2B: RadioText 64 / 32 chars; 4A: clock time (MJD + UTC + offset); 3A: ODA registration; 8A: TMC; 10A: PTYN; 14A: EON",
+                        "PI repeats 11.4 times per second: a constant 16-bit word every 104 bits is itself a strong test",
+                        "US PI from call sign (NRSC-4-A D.6.1): value = 676*L2 + 26*L3 + L4 (A=0..Z=25, last three letters) + 4096 for K... or + 21672 for W...; exceptions: PI of form p0qr -> Apqr, pq00 -> AFpq; PI first nibble C = Canada, F = Mexico",
+                        "stereo: 38 kHz subcarrier zero crossings coincide with pilot zero crossings (positive slope)"]
+      measurable: ["peak deviation (p99 of instantaneous frequency)", "19 kHz pilot presence and frequency error (+-2 Hz)", "pilot injection 8-10 %", "RDS bit rate 1187.5 and 57 kHz = 3 x pilot",
+                   "SCA carriers at 67 / 92 kHz", "L-R energy in 23-53 kHz", "carrier offset from the 200 kHz raster (+-2 kHz)"]
+    demod:
+      chain: "channel filter 200 kHz -> FM discriminator (>=228 kSa/s composite) -> (a) 15 kHz LPF + de-emphasis = L+R; (b) pilot PLL -> x2 -> coherent 38 kHz demod = L-R; (c) x3 -> 57 kHz coherent or Costas demod -> matched biphase filter ->
+              symbol timing (1187.5 Bd) -> differential decode -> 26-bit sliding syndrome -> block / group sync -> group parser; (d) optional SCA: bandpass 67 / 92 kHz -> second FM discriminator"
+      integrity: ["RDS block checkword: 10-bit CRC with g(x) = 0x5B9 plus offset word; valid when syndrome equals the expected offset syndrome; corrects bursts up to 5 bits",
+                  "block sync declared when two valid offset syndromes are found n x 26 bits apart in the right cyclic order (Annex C); a classifier should require >= 3 consecutive valid blocks (false-alarm probability per random 26-bit window is 5/1024)",
+                  "PI code repeated in every group; PS / RT segments repeat"]
+      open_fields: ["PI (station identity; maps to call sign in the USA)", "PS (8-character name / scrolling text)", "PTY (US RBDS programme-type table)", "TP / TA", "RT RadioText (title / artist)", "CT clock time (if sent)", "AF alternative frequencies",
+                    "RT+ tags, ODA applications, TMC (8A) messages", "programme audio; EAS / SAME bursts on the audio (see eas_same_afsk)", "SCA audio (reading services) where present"]
+      encryption: "Audio and basic RDS are in the clear. Commercial RDS-TMC traffic feeds may use the ISO 14819-6 conditional-access scheme (encrypted location codes; indicator is in the 3A ODA / 8A system groups); not verified for current US feeds."
+      min_snr_db: 12
+      min_snr_basis: "FM threshold about 10-12 dB CNR in 200 kHz for clean composite; RDS block sync usually still holds a few dB below audio threshold (estimate)"
+      min_capture_ms: 300
+      min_capture_note: "pilot detection needs about 20 ms; RDS sync needs >= 3 blocks (66 ms) plus loop settling; a full PS name needs four 0A groups (typically 0.5-2 s); RadioText up to about 10 s"
+      complexity: medium
+    references_impl: ["https://github.com/bastibl/gr-rds (lib/decoder_impl.cc, lib/constants.h, lib/parser_impl.cc)", "https://github.com/windytan/redsea (not opened; widely used RDS decoder)"]
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.201", supports: "88-108 MHz, 100 channels of 200 kHz, 88.1-107.9 MHz"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.317", supports: "emission mask (-25 dB at 120-240 kHz), 75 us pre-emphasis"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.319", supports: "SCA subcarriers 53-99 kHz (stereo) / 20-99 kHz (mono), injection limits"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.322", supports: "pilot 19 kHz +-2 Hz at 8-10 %, 38 kHz DSB-SC, 23-53 kHz"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.1570", supports: "100 % = 75 kHz deviation, 110 % (82.5 kHz) with SCAs"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.1545", supports: "FM carrier tolerance +-2000 Hz (+-3000 Hz <= 10 W)"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.811", supports: "LPFM 100 W ERP at 30 m HAAT"}
+      - {url: "https://www.nrscstandards.org/standards-and-guidelines/documents/archive/nrsc-4-a-standard-2005.pdf", supports: "57 kHz +-6 Hz, phase lock, injection, 1187.5 bit/s, differential + biphase coding, block / group structure, g(x)"}
+      - {url: "https://nrscstandards.org/standards-and-guidelines/documents/archive/nrsc-4-a-annexes-2005.pdf", supports: "offset words (Table A.1), syndromes (Tables B.1, C.1), sync procedure, PI <-> call letter conversion (D.6.1)"}
+      - {url: "https://www.nrscstandards.org/standards-and-guidelines/documents/archive/nrsc-4-b-standard-2005.pdf", supports: "NRSC-4-B (2011) is the IEC-62106-referencing US edition"}
+      - {url: "https://github.com/bastibl/gr-rds/blob/maint-3.10/lib/constants.h", supports: "offset words 252, 408, 360, 436, 848 and division syndromes 383, 14, 303, 663, 748"}
+      - {url: "https://github.com/bastibl/gr-rds/blob/maint-3.10/lib/decoder_impl.cc", supports: "polynomial 0x5B9, syndrome calculation and sync state machine"}
+      - {url: "https://en.wikipedia.org/wiki/Radio_Data_System", supports: "RDS2 features; section flagged as outdated, no deployment listed"}
+      - {url: "https://en.wikipedia.org/wiki/Subsidiary_communications_authority", supports: "SCA normally at 67 and 92 kHz; reading services, paging, data"}
+    unverified: ["emission_designator", "RDS2 on-air use in the USA (none found; the three extra subcarriers 66.5 / 71.25 / 76 kHz are from memory)", "TMC encryption status of current US feeds", "min_snr_db"]
+    notes: "LPFM (100 W), FM translators (<=250 W) and boosters use exactly this waveform and usually relay the parent station's RDS PI. Part 15 micro-transmitters and FM6 audio carriers have their own records
+            (part15_fm_microtransmitter, fm6_lptv_87_75). Canada's CRTC and Mexico use the same 200 kHz raster (not re-verified; future work)."
+
+  - id: hd_radio_fm
+    name: "HD Radio FM (NRSC-5 IBOC): hybrid MP1, extended hybrid MP2 / MP3 / MP11, all-digital MP5 / MP6"
+    existing_entry: "fm_broadcast (variant hd_hybrid)"
+    standards: ["NRSC-5-E (2023)", "SY_IDD_1011s rev H (Layer 1 FM)", "SY_IDD_1014s rev K (Layer 2)", "SY_IDD_1017s rev I (audio transport)", "SY_IDD_1020s rev K (SIS)", "SY_IDD_1085s (PSD)", "SY_SSS_1026s rev H (FM transmission specs)"]
+    regulation: {us: "47 CFR 73.402-73.404 (hybrid IBOC; total digital ERP up to -14 dBc, up to -10 dBc on showing; asymmetric sidebands)", ca: future, mx: future}
+    bands_mhz: {us: [[87.9, 107.9]], ca: future, mx: future}
+    channel: {raster_khz: 200, bandwidth_khz: [396.8],
+              notes: "Digital sidebands sit outside the host FM signal: MP1 at +-(129.361..198.402) kHz, 69.041 kHz each. Extended hybrid adds inner partitions down to +-122.457 kHz (1 partition), +-115.553 kHz (2) or +-101.744 kHz (4)."}
+    prevalence: {us: common, ca: "in use (Wikipedia, uncited; CRTC policy allows HD Radio)", mx: "in use near the US border and in Mexico City (Wikipedia IBOC article)",
+                 note: "Roughly a quarter to a third of FM stations in large and medium US markets; rare in small markets. MP1 and MP3 are the modes normally on air. All-digital FM (MP5 / MP6) is not in regular US use."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural, roadside, indoor_home, indoor_office, tower_site, event_venue]
+    platform: ground_fixed
+    rx_level: moderate
+    us_activity: "continuous 24/7 alongside the analog host"
+    lut:
+      modulation: "OFDM, QPSK data subcarriers, BPSK (on the I=Q diagonal) reference subcarriers; total digital power 20 dB (up to 10 dB) below the analog carrier; upper and lower sidebands may differ by up to 10 dB"
+      symbol_rate_hz: 344.53
+      bit_rate_bps: null
+      deviation_hz: null
+      ofdm: {scs_hz: 363.3728, cp_us: 150.5, fft_size: 2048, n_used: 382, symbol_us: 2902.5,
+             note: "scs = 1488375/4096 Hz exactly; CP = 7/128 of Tu (Tu 2.752 ms); Ts = (135/128)(4096/1488375) s; FFT 2048 / CP 112 at 744187.5 Sa/s (nrsc5); n_used = 2 x 191 in MP1"}
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: 1486.08, slot_ms: 92.88, superframe_ms: null, hop: null,
+               note: "L1 frame = 512 symbols = 65536/44100 s (frame rate 0.6729 Hz); L1 block = 32 symbols = 92.88 ms (16 blocks per frame); block pair 185.76 ms"}
+      spectral_marks: ["two flat OFDM blocks at +-129.4..198.4 kHz from the FM carrier (subcarriers +-356..+-546)",
+                       "reference subcarriers every 19 subcarriers: +-(356 + 19k), k = 0..10 (i.e. +-356, 375, ... 527, 546), about 6.904 kHz apart",
+                       "extended hybrid: sidebands start at subcarrier +-337 (MP2), +-318 (MP3) or +-280 (MP11)"]
+      emission_designator: null
+    verify:
+      sync: [{name: "L1 system-control sync pattern on every reference subcarrier", value_hex: null, bits: 11,
+              as_symbols: "32-bit system control data sequence per L1 block, one bit per OFDM symbol, DBPSK (differential in time, constellation 0 -> -1-j, 1 -> +1+j); sync bits: 31:25 = 0110010, bit 22 = 1, bit 17 = 0, bits 10:9 = 11",
+              position: "every L1 block on each of the 22 (MP1) reference subcarriers", period_ms: 92.88}]
+      matched_filter: "OFDM: cyclic-prefix correlation at lag 2048 samples (744187.5 Sa/s), CP 112 samples with raised-cosine tapering"
+      known_structure: ["primary system-control word: SCI (bit 24), RSID1:0 reference-subcarrier ID (21:20), ASM1 (19), block count BC3:0 (15:12), ASM0 (8), primary service mode PSMI5:0 (6:1), parity bits 23 / 18 / 11 / 0 (even)",
+                        "PSMI values: MP1 = 000001, MP2 = 000010, MP3 = 000011, MP5 = 000101, MP6 = 000110, MP11 = 001011, MP1X = 010100",
+                        "each partition = 18 QPSK data subcarriers + 1 reference; 10 partitions per sideband in MP1",
+                        "logical channels: P1 146176 bits per L1 frame (MP1), PIDS 80 bits per L1 block, P3 4608 bits per block pair (MP3 / MP11)",
+                        "scrambler x^11 + x^2 + 1, reset to 0111 1111 111 at each transfer frame; convolutional mother code rate 1/3 K = 7, generators 133 / 171 / 165 octal, punctured",
+                        "digital audio is delayed 3 L1 frames (4.458 s) against the analog audio for blend"]
+      measurable: ["subcarrier spacing 363.373 Hz", "symbol period 2.9025 ms (CP autocorrelation at 2.752 ms)", "sideband edges 129.361 / 198.402 kHz", "reference-subcarrier comb spacing 6.904 kHz",
+                   "L1 block period 92.88 ms", "digital-to-analog power ratio (-20 to -10 dBc)", "sideband asymmetry", "service mode from PSMI"]
+    demod:
+      chain: "channelise 744187.5 Sa/s -> notch / ignore analog FM -> CP correlation (symbol timing, fractional CFO) -> FFT 2048 -> search reference subcarriers for the DBPSK sync pattern (integer CFO, block boundary) -> decode BC, PSMI ->
+              channel estimate from reference subcarriers -> QPSK soft bits -> deinterleave -> Viterbi (K = 7) -> descramble -> L2 PDUs -> PIDS: SIS (CRC-12); P1 / P3: audio PDUs (RS header, CRC-8 packets) -> HDC decode; AAS / LOT data"
+      integrity: ["system-control parity bits and the 11 sync bits on every reference subcarrier (22-fold repetition in MP1)", "SIS PDU CRC-12: g(x) = x^12 + x^11 + x^3 + x + 1",
+                  "audio PDU header RS(96,88), GF(256) poly 0x11D", "audio packet CRC-8: g(x) = x^8 + x^5 + x^4 + 1", "AAS data: HDLC-like framing with FCS-16 (RFC 1662 is cited by NRSC-5; detail not opened)"]
+      open_fields: ["SIS: station ID (country + FCC facility ID), short name (call sign with -FM), slogan / long name, location, ALFN time, service information (HD1..HD8 programme types), emergency alerts",
+                    "PSD per programme: title, artist, album (ID3)", "AAS / LOT: station logo, album art, traffic and weather images (where not access-controlled)", "HDC audio for HD1..HDn (open-source decoder exists; codec itself is proprietary)"]
+      encryption: "Usually none for audio. Conditional access is defined: Access bit = 1 in the audio-PDU Program Type header expansion marks a CA programme, and CA audio may have the first <= 64 bytes of each packet encrypted;
+                   SIS, PSD and L1 control are always clear. Some data services (subscription traffic) are access-controlled."
+      min_snr_db: 6
+      min_snr_basis: "QPSK with rate 2/5 coding and frequency / time diversity; estimate of Cd/No-equivalent SNR in the sideband bandwidth for SIS decode"
+      min_capture_ms: 1600
+      min_capture_note: "sync pattern lock needs 2-3 L1 blocks (about 0.3 s); a full SIS station name typically needs several blocks to a few frames (1.5-5 s); audio needs >= 1 L1 frame plus interleaver depth"
+      complexity: high
+    references_impl: ["https://github.com/theori-io/nrsc5 (src/acquire.c, src/sync.c, src/decode.c, src/pids.c, src/frame.c)"]
+    sources:
+      - {url: "https://www.nrscstandards.org/standards-and-guidelines/documents/standards/nrsc-5-e/NRSC-5-E_reference_documents.pdf", supports: "SY_IDD_1011s: FM system parameters (3.5), spectral tables 5-1 / 5-2, PSM bit mapping (6-2), scrambler (8.2), convolutional generators (table 9-2), system control data sequence (11.2, table 11-1), reference constellation (table 12-18); SY_IDD_1020s CRC-12 and MSG IDs; SY_IDD_1017s CRC-8, access bit, encryption"}
+      - {url: "https://www.nrscstandards.org/standards-and-guidelines/documents/standards/nrsc-5-e/nrsc-5-e.pdf", supports: "standard text; list of new NRSC-5-E service modes"}
+      - {url: "https://github.com/theori-io/nrsc5/blob/master/src/sync.c", supports: "sync needle 0110010 x x 1 x x x x 0 ... 1 1, reference search at LB_START + 19 i and UB_END - 19 i, PSMI extraction"}
+      - {url: "https://github.com/theori-io/nrsc5/blob/master/src/defines.h", supports: "FFT 2048, CP 112, 546 edge subcarrier, P1 frame 146176 bits, PIDS 80 bits, partition width 19"}
+      - {url: "https://github.com/theori-io/nrsc5/blob/master/src/pids.c", supports: "CRC-12 implementation"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.404", supports: "-14 dBc default limit, -10 dBc maximum, asymmetric sidebands"}
+      - {url: "https://en.wikipedia.org/wiki/In-band_on-channel", supports: "Mexico border-zone and Mexico City HD Radio stations; CRTC allows HD Radio"}
+    unverified: ["share of US FM stations running IBOC", "min_snr_db", "AAS framing check (FCS-16)", "cp_us (computed 7/128 x 2.752 ms)"]
+    notes: "The existing library carries this as fm_broadcast.hd_sidebands with scs 363.37 Hz and cp 0.15 ms, which is right. A separate record is justified because the receiver shares nothing with the analog FM chain.
+            Correlating against the known sync bits on all reference subcarriers at once gives a very cheap GPU verification (22 parallel DBPSK streams, 32-symbol period)."
+
+  - id: fm6_lptv_87_75
+    name: "FM6: analog FM audio carrier at 87.75 MHz transmitted with an ATSC 3.0 channel-6 LPTV signal ('Franken-FM')"
+    existing_entry: null
+    standards: ["analog FM as fm_broadcast", "ATSC A/321 + A/322 for the accompanying TV signal (reduced bandwidth)"]
+    regulation: {us: "47 CFR 74.790(m) (no analog NTSC LPTV), 74.790(o) (FM6 LPTV stations: must have held an STA on 2022-06-07, must run ATSC 3.0, FM6 only on 87.75 MHz, non-interference, no new entrants)", ca: none, mx: none}
+    bands_mhz: {us: [[87.65, 87.85]], ca: none, mx: none}
+    channel: {raster_khz: null, bandwidth_khz: [200], notes: "Single carrier at 87.75 MHz (the former NTSC channel-6 aural carrier), inside TV channel 6 (82-88 MHz). The ATSC 3.0 signal occupies the lower part of the channel with a reduced carrier count."}
+    prevalence: {us: rare, ca: none, mx: none, note: "14 grandfathered LPTV stations (13 in the July 2023 Report and Order plus WVOA-LD), e.g. KZNO-LD Big Bear Lake, KRPE-LD San Diego, KBKF-LD San Jose, KEFM-LD Sacramento, KXDP-LD Denver, WEYS-LD Miami. No new ones can be authorised."}
+    us_sites: [outdoor_urban, outdoor_suburban, roadside, indoor_home]
+    platform: ground_fixed
+    rx_level: moderate
+    us_activity: "continuous 24/7 in the 14 markets only"
+    lut:
+      modulation: "Wideband FM (mono or stereo multiplex) exactly as fm_broadcast, adjacent to an ATSC 3.0 OFDM block"
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: [75000]
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null}
+      spectral_marks: ["FM carrier at 87.75 MHz: 150 kHz below the lowest standard FM channel (87.9 / 88.1 MHz) and off the 200 kHz raster", "ATSC 3.0 OFDM block immediately below it in 82-87.5 MHz with bootstrap every frame", "19 kHz pilot if stereo"]
+      emission_designator: null
+    verify:
+      sync: []
+      matched_filter: "as fm_broadcast"
+      known_structure: ["centre frequency must be 87.75 MHz (operation on 87.7 MHz is prohibited)", "co-located ATSC 3.0 signal in the same 6 MHz channel is mandatory (rule requires at least one video stream whenever the station operates)"]
+      measurable: ["carrier at 87.750 MHz", "FM deviation", "pilot / RDS presence", "ATSC 3.0 bootstrap in 82-88 MHz"]
+    demod:
+      chain: "as fm_broadcast (discriminator -> stereo / RDS decode); in parallel run the atsc3_tv bootstrap detector on channel 6"
+      integrity: ["RDS block syndromes if the station sends RDS; otherwise none (analog)"]
+      open_fields: ["programme audio", "RDS if present", "EAS / SAME (FM6 stations are subject to Part 11)"]
+      encryption: "none"
+      min_snr_db: 12
+      min_capture_ms: 300
+      complexity: low
+    references_impl: ["https://github.com/bastibl/gr-rds"]
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.790", supports: "paragraphs (m) and (o): analog LPTV ended; FM6 conditions, 87.75 MHz only, ATSC 3.0 required"}
+      - {url: "https://en.wikipedia.org/wiki/Channel_6_radio_stations_in_the_United_States", supports: "14 authorised FM6 stations, station list, July 20 2023 Report and Order"}
+    unverified: ["occupied width / carrier-reduction setting of the ATSC 3.0 signal that shares the channel", "which FM6 stations transmit stereo or RDS"]
+    notes: "This is the only surviving 'analog TV channel 6 audio' emission in the USA. Analog NTSC itself is gone: LPTV and translators may no longer operate in analog (74.790(m))."
+
+  - id: part15_fm_microtransmitter
+    name: "Unlicensed Part 15 FM micro-transmitters in 88-108 MHz (car FM modulators, drive-in / parking-lot audio, holiday light shows, in-building audio)"
+    existing_entry: null
+    standards: ["analog FM as fm_broadcast (no standard; consumer devices copy the broadcast stereo multiplex)"]
+    regulation: {us: "47 CFR 15.239 (200 kHz band inside 88-108 MHz, 250 uV/m at 3 m average)", ca: future, mx: future}
+    bands_mhz: {us: [[88.0, 108.0]], ca: future, mx: future}
+    channel: {raster_khz: 100, bandwidth_khz: [200], notes: "User-selected frequency; consumer units step in 100 kHz (some 50 kHz), so they often sit on even tenths (e.g. 88.0, 107.8 MHz) that no licensed US station uses, or at the band edges 87.7-88.3 / 107.5-107.9 MHz."}
+    prevalence: {us: occasional, ca: future, mx: future, note: "Detectable only within tens of metres: 250 uV/m at 3 m is about 19 nW EIRP. Non-compliant (over-power) units and pirate FM stations look the same but are far stronger."}
+    us_sites: [indoor_home, indoor_office, roadside, event_venue, outdoor_suburban, outdoor_urban]
+    platform: [ground_fixed, ground_mobile]
+    rx_level: weak
+    us_activity: "on demand: while a vehicle with an FM modulator passes, during a drive-in / church / light-show event, or continuously for in-building audio feeds"
+    lut:
+      modulation: "Wideband FM, usually stereo multiplex with 19 kHz pilot, sometimes mono; deviation often below broadcast practice"
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: [22500, 75000]
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null}
+      spectral_marks: ["carrier off the odd-100-kHz US raster or on a locally vacant channel", "poor frequency stability (drift of several kHz) and pilot frequency error far beyond the +-2 Hz broadcast tolerance",
+                       "no HD sidebands; RDS usually absent (a few car transmitters send a fixed PS)", "level changes quickly with vehicle motion"]
+      emission_designator: null
+    verify:
+      sync: []
+      matched_filter: "as fm_broadcast"
+      known_structure: ["same composite baseband as broadcast FM when stereo", "no station identification"]
+      measurable: ["carrier frequency versus raster", "carrier drift", "pilot frequency error", "received level versus time (Doppler / fading of a passing car)", "absence of RDS PI that maps to a US call sign"]
+    demod:
+      chain: "as fm_broadcast"
+      integrity: ["none (analog)"]
+      open_fields: ["audio (phone / music player output, drive-in movie sound, event audio)"]
+      encryption: "none"
+      min_snr_db: 12
+      min_capture_ms: 100
+      complexity: low
+    references_impl: []
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-15.239", supports: "200 kHz emission band within 88-108 MHz, 250 uV/m at 3 m"}
+    unverified: ["tuning step and typical deviation of consumer units", "EIRP conversion (computed from the field-strength limit)", "RDS on consumer transmitters"]
+    notes: "Separating it from fm_broadcast is a stage-2 job: off-raster or even-tenth carrier, unstable pilot, weak and time-varying level, no RDS PI. Pirate FM broadcasters (unlicensed, watts to kilowatts, common in New York, Boston, Miami) are the
+            same waveform at broadcast strength on vacant raster channels; they can only be told apart by checking the frequency against the FCC licence database."
+
+  - id: eas_same_afsk
+    name: "EAS / SAME header and end-of-message bursts (audio-layer AFSK on AM, FM, TV audio and NOAA Weather Radio)"
+    existing_entry: null
+    standards: ["47 CFR 11.31 (EAS protocol)", "NWS Instruction 10-1712 (NWR SAME), April 20 2022"]
+    regulation: {us: "47 CFR Part 11 (11.31 protocol; EAS participants: AM, FM, TV, cable, SDARS, DBS)", ca: "not used on broadcast (Weatheradio Canada, the only SAME user, shut down March 2026)", mx: "SAME tones are used by the SASMEX / SARMEX VHF alert network (Wikipedia)"}
+    bands_mhz: {us: "rides on the audio of am_broadcast, fm_broadcast, atsc_tv audio services, sirius_xm channels and noaa_weather_radio", ca: none, mx: future}
+    channel: {raster_khz: null, bandwidth_khz: [3], notes: "Audio-band signal 1.5-2.1 kHz; RF bandwidth is that of the host carrier."}
+    prevalence: {us: common, ca: none, mx: future, note: "Every broadcast station sends at least a Required Weekly Test; NWR sends a weekly test and every warning. Bursts are short, so a random 1 s capture rarely contains one."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural, roadside, indoor_home, indoor_office, coastal_port, at_sea, tower_site]
+    platform: ground_fixed
+    rx_level: strong
+    us_activity: "bursty: header x3 (about 1-4 s each) at alert start and EOM x3 at the end; weekly tests per station, monthly tests, real alerts (weather season dependent)"
+    lut:
+      modulation: "Audio FSK (AFSK), phase-continuous, non-coherent, on the host's audio channel"
+      symbol_rate_hz: 520.83
+      bit_rate_bps: 520.83
+      deviation_hz: null
+      afsk: {mark_hz: 2083.3, space_hz: 1562.5, bit_ms: 1.92, note: "mark = exactly 4 cycles per bit, space = exactly 3 cycles per bit; on NWR the AFSK deviates the carrier +-4.0..5.0 kHz (>= 80 % modulation)"}
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: [600, 5200], duty: null, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null,
+               note: "preamble 16 bytes (245.8 ms) + header up to 252 more bytes (268 bytes maximum = 4.12 s); three bursts separated by 1 s pauses; EOM burst = preamble + NNNN = 20 bytes = 307 ms"}
+      spectral_marks: ["two audio tones 2083.3 Hz and 1562.5 Hz", "EAS attention signal after the headers: 853 Hz + 960 Hz together for 8-25 s (broadcast); NWR uses a single 1050 Hz tone for 8-10 s"]
+      emission_designator: null
+    verify:
+      sync: [{name: "Preamble", value_hex: "AB x 16", bits: 128, as_symbols: "byte 10101011 sent least-significant bit first, i.e. on-air bit order 1,1,0,1,0,1,0,1 per byte", position: "start of every header and EOM burst", period_ms: null},
+             {name: "Header start", value_hex: "5A435A43 ('ZCZC')", bits: 32, as_symbols: "ASCII, 8th bit 0, LSB first", position: "immediately after the preamble", period_ms: null},
+             {name: "End of message", value_hex: "4E4E4E4E ('NNNN')", bits: 32, as_symbols: "ASCII, LSB first", position: "after the preamble of each EOM burst", period_ms: null}]
+      matched_filter: "two tone correlators (2083.3 / 1562.5 Hz) over one 1.92 ms bit; no start / stop bits"
+      known_structure: ["header: ZCZC-ORG-EEE-PSSCCC(-PSSCCC up to 31)+TTTT-JJJHHMM-LLLLLLLL-", "ORG is one of EAS, CIV, WXR, PEP", "EEE from the event-code table in 47 CFR 11.31(e) (RWT, RMT, NPT, TOR, SVR, FFW ...)",
+                        "PSSCCC: P subdivision digit, SS state FIPS, CCC county FIPS", "TTTT valid time in 15 / 30 minute steps; JJJHHMM day-of-year and UTC", "LLLLLLLL 8-character station / NWS office ID (e.g. KCLE/NWS)",
+                        "each burst sent three times with 1 s gaps; receivers accept on 2-of-3 agreement"]
+      measurable: ["bit rate 520.83", "tone pair 2083.3 / 1562.5 Hz (ratio 4:3)", "triple repetition at about 1 s spacing", "attention tones 853 + 960 Hz or 1050 Hz"]
+    demod:
+      chain: "host demod (AM envelope / FM discriminator / NBFM discriminator / digital audio decode) -> band-pass 1.2-2.4 kHz -> mark / space correlators -> bit clock recovery on the 0xAB preamble -> byte sync on 0xAB then 'ZCZC' or 'NNNN' -> ASCII parse -> 2-of-3 vote"
+      integrity: ["no CRC: integrity is the triple transmission (bitwise 2-of-3 majority) plus the fixed field grammar (dashes, '+', digit fields, known ORG / EEE codes)"]
+      open_fields: ["originator", "event code", "up to 31 location (FIPS) codes", "valid duration", "issue time (UTC)", "sender ID (station call sign or NWS office)"]
+      encryption: "none (never encrypted)"
+      min_snr_db: 10
+      min_snr_basis: "non-coherent 2-FSK at 520 Bd in about 3 kHz audio after the host demodulator; estimate"
+      min_capture_ms: 5500
+      min_capture_note: "one full header burst is up to 4.1 s; 2-of-3 voting needs about 10-14 s; opportunistic, since bursts are rare"
+      complexity: low
+    references_impl: ["https://github.com/EliasOenal/multimon-ng (demod_eas.c)", "https://github.com/cuppa-joe/dsame (not opened)"]
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-11.31", supports: "520.83 bit/s, mark 2083.3 Hz, space 1562.5 Hz, 1.92 ms, preamble 16 x AB hex, header format, 853 + 960 Hz attention signal 8-25 s, ORG and EEE code tables"}
+      - {url: "https://www.weather.gov/media/directives/010_pdfs/pd01017012curr.pdf", supports: "NWSI 10-1712: LSB first, 8th bit zero, no start / stop bits, phase-continuous, three repetitions with 1 s pause, 268-byte maximum, 1050 Hz WAT 8-10 s, deviation +-4 to +-5 kHz"}
+      - {url: "https://github.com/EliasOenal/multimon-ng/blob/master/demod_eas.c", supports: "decoder constants (mark / space / baud, 0xAB preamble, ZCZC / NNNN, 268-byte limit, 2-of-3 message compare)"}
+      - {url: "https://en.wikipedia.org/wiki/Specific_Area_Message_Encoding", supports: "SAME used by SASMEX in Mexico; Weatheradio Canada (discontinued) used it from 2004"}
+    unverified: ["min_snr_db", "typical weekly test schedule"]
+    notes: "Not an RF waveform on its own: implement it as a sub-decoder that any analog-audio demodulator (AM, FM, NBFM, TV audio) can call. A decoded header gives the transmitting station's ID in clear text, which makes it a strong confirmation for the host waveform."
+
+  - id: noaa_weather_radio
+    name: "NOAA Weather Radio All Hazards (NWR): continuous NBFM voice with SAME bursts and 1050 Hz alarm tone"
+    existing_entry: noaa_weather_radio
+    standards: ["NWS Instruction 10-1712 (SAME)", "NWS NWR transmitter specifications (not opened)"]
+    regulation: {us: "Federal (NTIA-assigned) stations, 162.400-162.550 MHz; 47 CFR Part 11 uses the same SAME codes", ca: "none: Weatheradio Canada (same seven channels, about 225-230 transmitters) was shut down, final transmitters off 2026-03-31",
+                 mx: "SARMEX / SASMEX alert transmitters use the same seven channels (Wikipedia; not verified further)"}
+    bands_mhz: {us: [[162.3875, 162.5625]], ca: none, mx: future}
+    channel: {raster_khz: 25, bandwidth_khz: [16], notes: "Seven channels: 162.400, 162.425, 162.450, 162.475, 162.500, 162.525, 162.550 MHz."}
+    prevalence: {us: common, ca: none, mx: future, note: "About 1,030 transmitters (2020 figure) covering most of the US population; at least one channel is receivable at nearly every US site, often two or three."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural, roadside, indoor_home, indoor_office, airport, coastal_port, at_sea, rail, military_range, tower_site]
+    platform: ground_fixed
+    rx_level: moderate
+    us_activity: "continuous 24/7: synthesised-voice forecast cycle of a few minutes; SAME + 1050 Hz bursts on warnings and the weekly test"
+    lut:
+      modulation: "Narrowband FM voice (F3E), 6 dB/octave pre-emphasis; SAME AFSK and 1050 Hz tone at >= 80 % modulation"
+      symbol_rate_hz: null
+      bit_rate_bps: 520.83
+      deviation_hz: [1000, 5000]
+      deviation_note: "voice 20-90 % (+-1.0..4.5 kHz), peaks to +-5.0 kHz; SAME and the 1050 Hz tone at +-4.0..5.0 kHz"
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null, note: "carrier is continuous; SAME bursts as in eas_same_afsk; 1050 Hz WAT lasts 8-10 s, 1-3 s after the third header"}
+      spectral_marks: ["continuous NBFM carrier on one of seven fixed 25 kHz-spaced frequencies", "no CTCSS, no pilot", "1050 Hz +-0.3 % audio tone during alerts", "AFSK tones 2083.3 / 1562.5 Hz in the demodulated audio during SAME bursts"]
+      emission_designator: "16K0F3E (assumed)"
+    verify:
+      sync: [{name: "SAME preamble", value_hex: "AB x 16", bits: 128, as_symbols: "LSB first; see eas_same_afsk", position: "start of each of the three header and three EOM bursts", period_ms: null}]
+      matched_filter: "NBFM channel filter 12.5-16 kHz; audio 300-3000 Hz"
+      known_structure: ["always-on carrier (a 24 h continuous broadcast is unusual in 162 MHz)", "voice cycle repeats every 3-8 minutes", "SAME message: preamble + header x3, optional 1050 Hz tone, voice message (<= 2 min), preamble + NNNN x3",
+                        "ORG is WXR for NWS-originated messages; sender ID is the NWS office (e.g. KCLE/NWS)"]
+      measurable: ["channel centre (one of seven)", "peak deviation <= 5 kHz", "duty 100 %", "speech-band audio only", "1050 Hz tone", "SAME bit rate 520.83"]
+    demod:
+      chain: "channelise 25 kHz -> FM discriminator -> de-emphasis -> voice; tone detector (1050 Hz); SAME sub-decoder (eas_same_afsk)"
+      integrity: ["voice: none; SAME: triple repetition (2-of-3) and field grammar"]
+      open_fields: ["voice forecast (text recoverable only by speech recognition)", "SAME: event, county FIPS list, duration, issue time, NWS office ID", "1050 Hz warning alarm"]
+      encryption: "none"
+      min_snr_db: 10
+      min_capture_ms: 100
+      min_capture_note: "carrier + NBFM classification in 100 ms; SAME only when a burst happens (see eas_same_afsk)"
+      complexity: low
+    references_impl: ["https://github.com/EliasOenal/multimon-ng (demod_eas.c)"]
+    sources:
+      - {url: "https://www.weather.gov/media/directives/010_pdfs/pd01017012curr.pdf", supports: "SAME over NWR: AFSK parameters, deviation, pre-emphasis, 1050 Hz WAT, message sequence"}
+      - {url: "https://en.wikipedia.org/wiki/NOAA_Weather_Radio", supports: "seven frequencies 162.400-162.550 MHz, about 1,032 stations (January 2020), SARMEX uses the same channels"}
+      - {url: "https://www.radioworld.com/news-and-business/headlines/canada-to-shut-down-its-vhf-weather-radio-service", supports: "Weatheradio Canada shutdown effective March 16 2026, about 225 transmitters, 162.400-162.550 MHz"}
+      - {url: "https://en.wikipedia.org/wiki/Weatheradio_Canada", supports: "all Canadian transmitters shut down in the early hours of March 31 2026; SAME used 2004-2026"}
+    unverified: ["emission_designator", "transmitter powers", "current (2026) NWR station count"]
+    notes: "Existing library entry is correct. Near the Canadian border a US sensor no longer sees Canadian weather channels (previously the same seven frequencies). Marine VHF channel numbers WX1-WX7 map onto these frequencies."
+
+  # =====================================================================================================
+  # TELEVISION
+  # =====================================================================================================
+  - id: atsc_tv
+    name: "ATSC 1.0 digital television (8-VSB): full-power, Class A, LPTV, translators, DTS"
+    existing_entry: "atsc_tv_uhf (the existing library splits the same waveform by band: atsc_tv_uhf, atsc_tv_vhf_high, atsc_tv_vhf_low)"
+    standards: ["ATSC A/53 Part 2 (RF / transmission: 8-VSB)", "ATSC A/53 Parts 1-6", "ATSC A/65C (PSIP)", "ATSC A/52 (AC-3 audio)", "ISO/IEC 13818-1 (MPEG-2 TS)"]
+    regulation: {us: "47 CFR 73.603 (channels), 73.682(d) (A/52, A/53, A/65C incorporated by reference), 73.622 (table of allotments), Part 74 Subpart G (LPTV / translators)", ca: "ATSC used; 600 MHz transition completed January 2022 (Wikipedia; details future)",
+                 mx: "ATSC used (Wikipedia); CRT (ex-IFT) Disposicion Tecnica IFT-013-2016 (title seen; body not opened)"}
+    bands_mhz: {us: [[54, 72], [76, 88], [174, 216], [470, 608]], ca: future, mx: future}
+    channel: {raster_khz: 6000, bandwidth_khz: [5381, 6000],
+              notes: "US channels 2-36 after the 600 MHz repack: 2-4 = 54-72, 5-6 = 76-88, 7-13 = 174-216, 14-36 = 470-608 MHz; channel 37 (608-614) is radio astronomy / WMTS. Channel N lower edge: 54 + 6(N-2) for 2-4, 76 + 6(N-5) for 5-6, 174 + 6(N-7) for 7-13, 470 + 6(N-14) for 14-36."}
+    prevalence: {us: common, ca: future, mx: future, note: "Still the dominant US TV waveform in late 2026 (ATSC 3.0 stations simulcast in 1.0). Low-VHF (2-6) carries few stations; UHF 14-36 is densely packed after the repack."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural, roadside, indoor_home, indoor_office, indoor_industrial, airport, coastal_port, at_sea, rail, military_range, event_venue, tower_site]
+    platform: ground_fixed
+    rx_level: strong
+    us_activity: "continuous 24/7"
+    lut:
+      modulation: "8-VSB: trellis-coded 8-level vestigial sideband (levels +-1, +-3, +-5, +-7) with a small in-phase pilot at the suppressed-carrier frequency"
+      symbol_rate_hz: 10762237.76
+      symbol_rate_note: "4.5 MHz x 684 / 286"
+      bit_rate_bps: 19392658
+      rolloff: 0.1152
+      rolloff_note: "root-raised-cosine with 11.52 % excess bandwidth referred to fsym/2 = 5.381 MHz; transition regions 620 kHz wide at each channel edge"
+      deviation_hz: null
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: 48.394, slot_ms: 0.077306, superframe_ms: null, hop: null,
+               note: "data segment = 832 symbols = 77.306 us (12935.38 Hz); data field = 313 segments = 24.197 ms (41.33 Hz); frame = 2 fields = 48.394 ms"}
+      spectral_marks: ["pilot tone 309.441 kHz above the lower channel edge (exactly (6 MHz - fsym/2)/2 = 309 440.6 Hz), about 11-12 dB above the data spectral density in a 30 kHz bandwidth",
+                       "flat 5.38 MHz spectrum with steep RRC edges", "symbol-rate line at 10.762238 MHz in |x|^2 after VSB-to-complex handling; segment-rate line at 12 935.4 Hz"]
+      emission_designator: null
+    verify:
+      sync: [{name: "Data segment sync", value_hex: "9 (binary 1001)", bits: 4, as_symbols: "+5, -5, -5, +5 (two-level)", position: "first 4 symbols of every 832-symbol segment", period_ms: 0.077306},
+             {name: "Field sync PN511", value_hex: "017FCAAE66889E1D7D353B3A458F2147CF514C31043F0540CFEEA966377B4A4E717434FB15BCDAED96DC92E397A3584DF12BC6508C1EFD6AC991DC2D06C0901C (511 bits MSB first, one zero pad bit appended)",
+              bits: 511, as_symbols: "binary 1 -> +5, 0 -> -5; generator x^9 + x^7 + x^6 + x^4 + x^3 + x + 1, preload 010000000", position: "symbols 5-515 of the first segment of every field", period_ms: 24.197},
+             {name: "Field sync PN63 (three repetitions)", value_hex: null, bits: 63,
+              as_symbols: "111001001011011101100110101011111100000100001100010100111101000; generator x^6 + x + 1, preload 100111; sent three times (symbols 516-704); the middle PN63 is inverted in every second field",
+              position: "after PN511 in the field sync segment", period_ms: 24.197},
+             {name: "VSB mode ID", value_hex: "0A5F5A", bits: 24, as_symbols: "0000 1010 0101 1111 0101 1010 for 8-VSB, two-level", position: "symbols 705-728 of the field sync segment", period_ms: 24.197}]
+      matched_filter: "root-raised-cosine, alpha 0.1152 at fsym/2 (complex-baseband VSB filter); pilot PLL (FPLL) for carrier recovery"
+      known_structure: ["field sync segment = 4 (segment sync) + 511 + 3 x 63 + 24 (mode) + 92 (reserved; usually PN63 continuation) + 12 (precode: last 12 symbols of the previous segment) = 832 symbols, all two-level except the precode",
+                        "312 data segments per field, each 4 sync + 828 symbols = one 207-byte RS block at rate 2/3 trellis",
+                        "FEC chain: randomiser (x^16 + x^13 + x^12 + x^11 + x^7 + x^6 + x^3 + x + 1, preset 0xF180 at field start) -> RS(207,187) t = 10 -> convolutional byte interleaver (52 branches, M = 4) -> 12 interleaved rate-2/3 trellis encoders",
+                        "the middle-PN63 polarity gives the field parity (field 1 / field 2)", "MPEG-2 TS 188-byte packets at 19.392658 Mbit/s; the 0x47 sync byte is removed before RS coding and restored in the receiver"]
+      measurable: ["pilot frequency offset from the channel edge (309.441 kHz)", "symbol rate 10.762238 MBd", "segment period 77.306 us", "field period 24.197 ms", "PN511 correlation peak and its echo profile (multipath / DTS)", "8-level eye / MER after equalisation"]
+    demod:
+      chain: "tune channel -> pilot FPLL (carrier) -> RRC matched filter -> symbol timing (segment-sync correlator, 832-symbol period) -> field sync (PN511 / PN63 correlation) -> adaptive equaliser trained on PN511 then decision-directed ->
+              12-way trellis (Viterbi) decode -> convolutional de-interleave -> RS(207,187) -> de-randomise -> MPEG-2 TS -> PSI / PSIP section parser (CRC-32)"
+      integrity: ["RS(207,187) over GF(256), field polynomial 0x11D, 20 parity bytes (corrects 10 byte errors per segment)", "MPEG-TS sync byte 0x47 cadence and continuity counters",
+                  "PSI / PSIP section CRC-32 (MPEG-2 polynomial 0x04C11DB7)", "PN511 correlation peak > threshold is itself an unambiguous waveform proof"]
+      open_fields: ["PSIP on PID 0x1FFB: MGT (table 0xC7), TVCT (0xC8: short station name, major.minor virtual channels, TSID, service locations), STT (0xCD: GPS time), RRT (0xCA), EIT (0xCB: programme guide), ETT (0xCC)",
+                    "PAT / PMT (programme map, stream types)", "all video (MPEG-2, some H.264) and AC-3 audio services", "closed captions (CEA-608 / 708)", "EAS audio / crawl in programme content"]
+      encryption: "None for free-to-air broadcast: PSIP and programme streams are clear. If a service were scrambled it would show in the 2-bit transport_scrambling_control field of each TS packet header (00 = clear) and a CA descriptor in the PMT."
+      min_snr_db: 15
+      min_snr_basis: "ATSC threshold of visibility is about 15 dB C/N (the gr-atsc3 README also cites about 15 dB S/N for ATSC 1.0); PN511 detection alone works below 0 dB with one field of integration"
+      min_capture_ms: 50
+      min_capture_note: "one field (24.2 ms) contains one PN511; two fields give field parity; RS / TS / PSIP proof needs equaliser convergence, typically 100-500 ms, and a TVCT (repeats every 400 ms)"
+      complexity: high
+    references_impl: ["https://github.com/gnuradio/gnuradio (gr-dtv/lib/atsc: atsc_pnXXX_impl.h, atsc_field_sync_mux_impl.cc, atsc_fs_checker_impl.cc, atsc_sync_impl.cc, atsc_equalizer, atsc_viterbi_decoder, atsc_rs_decoder, atsc_derandomizer)",
+                      "https://github.com/tsduck/tsduck (TS / PSIP analysis)"]
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.603", supports: "channel table 2-36 (37 reserved for radio astronomy)"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.682", supports: "A/52, A/53, A/65C are the mandatory transmission standards"}
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/lib/atsc/atsc_pnXXX_impl.h", supports: "PN511 and PN63 sequences (generator polynomials and preloads re-derived by fitting an LFSR to these arrays)"}
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/lib/atsc/atsc_field_sync_mux_impl.cc", supports: "field sync segment layout: segment sync 1001, PN511, 3 x PN63 with middle toggled in field 2, 24-bit mode ID, 92 reserved, 12 precode"}
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/include/gnuradio/dtv/atsc_consts.h", supports: "symbol rate 4.5e6/286*684, 832-symbol segment, 312 data segments per field, RS 207 / 187"}
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/lib/atsc/atsc_randomize.h", supports: "randomiser preload 0xF180 (stored bit-reversed), feedback mask"}
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/lib/atsc/atsc_rs_encoder_impl.cc", supports: "RS over GF(256) poly 0x11d, 20 roots, first root 0"}
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/lib/atsc/atsc_interleaver_impl.cc", supports: "interleaver I = 52, J = 4"}
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/lib/atsc/atsc_trellis_encoder_impl.h", supports: "12 trellis encoders"}
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/examples/file_atsc_tx.grc", supports: "RRC alpha 0.1152 at symbol_rate/2; pilot frequency (6 MHz - symbol_rate/2)/2"}
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/examples/README.atsc", supports: "transport stream rate 19.392658 Mbit/s"}
+      - {url: "https://github.com/drmpeg/gr-atsc3/blob/master/lib/atsc3_defines.h", supports: "randomiser polynomial written out: 1 + x + x^3 + x^6 + x^7 + x^11 + x^12 + x^13 + x^16"}
+      - {url: "https://github.com/tsduck/tsduck/blob/master/src/libtsduck/dtv/signalization/tsTID.h", supports: "ATSC PSIP table IDs 0xC7-0xCD"}
+    unverified: ["pilot amplitude (+1.25 on the +-7 scale) and the 11-12 dB pilot prominence", "PSIP base PID 0x1FFB (from memory of A/65)", "TVCT repetition interval", "min_snr_db"]
+    notes: "ATSC A/53 PDFs on atsc.org returned HTTP 403 to automated fetches, so constants were taken from GNU Radio's implementation and cross-checked numerically. Distributed transmission (DTS / SFN) stations show several PN511 peaks within
+            tens of microseconds. Co-channel stations from adjacent markets may carry small deliberate pilot offsets. One GPU correlator bank over PN511 (per 6 MHz channel) is the cheapest stage-2 test."
+
+  - id: atsc3_tv
+    name: "ATSC 3.0 / NextGen TV (bootstrap + OFDM, LDPC, PLPs)"
+    existing_entry: atsc3_tv
+    standards: ["ATSC A/321 (System Discovery and Signaling: bootstrap; latest edition seen in search results is A/321:2026-04)", "ATSC A/322 (Physical Layer Protocol)", "ATSC A/330 (ALP), A/331 (signaling, delivery: ROUTE / MMTP, LLS)", "ATSC A/360 (Security and Service Protection), A/362 (DRM recommended practice)"]
+    regulation: {us: "47 CFR 73.682(f) and 73.3801 / 73.6029 / 74.782 (voluntary ATSC 3.0 with ATSC 1.0 simulcast; 'substantially similar' rule sunsets 2027-07-17); FCC 25-72 Fifth FNPRM (Oct 2025) proposes ending mandatory simulcast, pending",
+                 ca: "experimental only (Humber Polytechnic VBA257, Toronto, per Wikipedia)", mx: future}
+    bands_mhz: {us: [[54, 72], [76, 88], [174, 216], [470, 608]], ca: future, mx: future}
+    channel: {raster_khz: 6000, bandwidth_khz: [5833, 5509, 4500],
+              notes: "Same 6 MHz channels as ATSC 1.0. Occupied width = (carriers - 1) x spacing: 5.833 MHz with no carrier reduction down to 5.509 MHz at maximum reduction; the bootstrap is 4.5 MHz wide."}
+    prevalence: {us: common, ca: rare, mx: future,
+                 note: "On air in 80-90+ US markets covering about 76 % of the population (ATSC, July 2026); all top-25 markets. Usually one or two 'lighthouse' RF channels per market shared by several stations, so far fewer RF channels than ATSC 1.0."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural, roadside, indoor_home, indoor_office, airport, coastal_port, event_venue, tower_site]
+    platform: ground_fixed
+    rx_level: strong
+    us_activity: "continuous 24/7"
+    lut:
+      modulation: "CP-OFDM, non-uniform constellations QPSK to 4096-QAM with LDPC + BCH (or CRC) coding per PLP; optional LDM, MISO / TDCFS; preceded by a robust bootstrap in every frame"
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: null
+      ofdm: {scs_hz: [843.75, 421.875, 210.9375], cp_us: [27.78, 55.56, 74.07, 111.11, 148.15, 222.22, 296.30, 351.85, 444.44, 527.78, 592.59, 703.70], fft_size: [8192, 16384, 32768],
+             n_used: [6913, 13825, 27649], symbol_us: [1185.19, 2370.37, 4740.74],
+             note: "baseband sample rate 6.912 MSa/s for 6 MHz (0.384 MHz x (bsr_coefficient + 16), bsr_coefficient = 2). Guard intervals GI1..GI12 = 192, 384, 512, 768, 1024, 1536, 2048, 2432, 3072, 3648, 4096, 4864 samples.
+                    Carrier counts for reduction coefficient 0..4: 8K 6913 / 6817 / 6721 / 6625 / 6529; 16K 13825 / 13633 / 13441 / 13249 / 13057; 32K 27649 / 27265 / 26881 / 26497 / 26113. symbol_us is Tu only."}
+      bootstrap: {sample_rate_hz: 6144000, fft_size: 2048, scs_hz: 3000, n_symbols: 4, symbol_us: 500, symbol_samples: 3072, bandwidth_khz: 4500,
+                  structure: "symbol 0 is C-A-B (C = 520 samples copied from the end of A, A = 2048, B = 504 samples of A frequency-shifted by +1 subcarrier); symbols 1-3 are B-C-A (B shifted by -1 subcarrier); the last symbol is sign-inverted to mark the bootstrap end",
+                  sequence: "frequency domain: Zadoff-Chu root q = 137, length N_ZC = 1499, z(k) = exp(-j pi q k (k+1) / 1499), multiplied by a +-1 PN sequence, mapped to 1498 subcarriers symmetric about a nulled DC",
+                  pn: "16-bit LFSR, g(x) = x^16 + x^15 + x^14 + x + 1, seed 0x019D for major version 0 / minor version 0 (seeds for minor 1..7: 0x00ED, 0x01E8, 0x00E8, 0x00FB, 0x0021, 0x0054, 0x00EC); register is not reset between the 4 symbols",
+                  signalling: "symbols 1-3 each carry 8 bits as a Gray-coded cyclic time shift relative to the previous symbol: symbol 1 = ea_wake_up_1, min_time_to_next (5 bits), system_bandwidth (2 bits, 00 = 6 MHz); symbol 2 = ea_wake_up_2, bsr_coefficient (7 bits); symbol 3 = preamble_structure (8 bits: FFT size, guard interval, pilot pattern and L1-Basic FEC mode of the preamble)"}
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: [50, 5000], slot_ms: null, superframe_ms: null, hop: null,
+               note: "bootstrap (2 ms) starts every frame; frame length is signalled in 5 ms units (time-aligned mode) and is typically 100-250 ms on US stations; min_time_to_next in the bootstrap gives the distance to the next frame of the same version"}
+      spectral_marks: ["flat-topped OFDM, no pilot tone (distinguishes it from 8-VSB)", "bootstrap: a 2 ms, 4.5 MHz wide constant-amplitude (CAZAC) burst repeating at the frame rate, visibly narrower than the 5.83 MHz payload",
+                       "CP autocorrelation at 1.185 / 2.370 / 4.741 ms", "scattered + continual + edge pilots boosted above data"]
+      emission_designator: null
+    verify:
+      sync: [{name: "Bootstrap symbol 0 (major version 0, minor 0)", value_hex: null, bits: null,
+              as_symbols: "time-domain 3072-sample symbol generated from ZC root 137 (N = 1499) x PN (g = x^16 + x^15 + x^14 + x + 1, seed 0x019D) at 6.144 MSa/s; correlate against the regenerated waveform or use the C-A-B delayed-correlation detector (lags 2048 and 2568 samples)",
+              position: "start of every frame", period_ms: "frame length (50-5000)"}]
+      matched_filter: "bootstrap: cross-correlation with the known symbol 0 (processing gain about 33 dB) or the C-A-B autocorrelation; payload: CP correlation at Tu"
+      known_structure: ["frame = bootstrap (4 symbols, 2 ms) + preamble symbol(s) carrying L1-Basic then L1-Detail + one or more subframes (each with its own FFT size, guard interval, pilot pattern) ",
+                        "L1-Basic is exactly 200 bits including a 32-bit CRC, BCH (168 parity bits) + 16200-bit LDPC, one of 7 protection modes signalled by the bootstrap's preamble_structure",
+                        "L1 scrambler reuses the ATSC 1.0 randomiser polynomial 1 + x + x^3 + x^6 + x^7 + x^11 + x^12 + x^13 + x^16 (register preset 0x18F in gr-atsc3's bit order)",
+                        "scattered pilot patterns SPa_b with a in {3, 4, 6, 8, 12, 16, 24, 32} (frequency spacing Dx) and b in {2, 4} (time spacing Dy)", "LDPC code lengths 16200 and 64800, rates 2/15 .. 13/15",
+                        "optional TxID: a low-level spread sequence injected under the first preamble symbol to identify each SFN transmitter (A/322 Annex N)",
+                        "A/321:2026-04 adds a bootstrap major version 1 (ZC root 197, different PN seeds) for the 5G Broadcast / ATSC 3.0 TDM mode (seen in gr-atsc3, June 2026); ordinary broadcasts use major version 0"]
+      measurable: ["bootstrap period = frame length", "bootstrap bandwidth 4.5 MHz and duration 2.0 ms", "decoded bootstrap fields (EA wake-up bits, system bandwidth, sample-rate coefficient, preamble structure)", "FFT size and guard interval from CP correlation", "occupied bandwidth (carrier reduction)", "pilot pattern"]
+    demod:
+      chain: "resample to 6.144 MSa/s -> bootstrap detection (C-A-B correlator) -> coarse time / CFO -> ZC x PN correlation, decode cyclic shifts of symbols 1-3 -> resample 6.912 MSa/s -> preamble OFDM demod with parameters from preamble_structure ->
+              pilots, channel estimate -> L1-Basic (demap, LDPC, BCH, descramble, CRC-32) -> L1-Detail (CRC-32) -> per-PLP: frequency / time de-interleave, demap NUC, LDPC + BCH -> baseband packets -> ALP -> IP / UDP -> LLS (SLT, SystemTime) and ROUTE / MMTP services"
+      integrity: ["bootstrap correlation peak plus consistent Gray-coded shifts (8 bits x 3 symbols)", "L1-Basic CRC-32 over 168 information bits and L1-Detail CRC-32 (gr-atsc3 computes both with register init 0xFFFFFFFF and constant 0x00210801)",
+                  "BCH (12-error-correcting, 168 parity bits) or CRC-32 outer code + LDPC per FEC frame", "upper layers: LLS tables are gzip-compressed XML (gzip CRC-32), ROUTE / MMTP object checks"]
+      open_fields: ["bootstrap: emergency-alert wake-up bits, bandwidth, version, time to next frame", "L1-Basic / L1-Detail: frame and subframe structure, FFT / GI / pilots, number of PLPs, per-PLP modulation, code rate, time interleaver, optional time information (L1D_time_sec / msec / usec / nsec)",
+                    "LLS: Service List Table (service names, major.minor channel numbers, BSID), SystemTime, Advanced Emergency Information", "service signaling (S-TSID / MPD or MMT) and any unencrypted audio / video (HEVC, AC-4)"]
+      encryption: "Physical layer, L1 signaling and LLS / service signaling are always clear. Programme content is optionally protected per service under A/360: MPEG Common Encryption of the media segments with Widevine DRM licences administered by the
+                   ATSC 3.0 Security Authority (A3SA); many major-network US stations turned this on from 2023. It shows as protected-service signaling (content-protection descriptors in the service signaling) while the transport still decodes; the essence is then undecodable
+                   without device keys. Signal signing (authentication) may also be present and does not hide anything."
+      min_snr_db: -6
+      min_snr_basis: "the bootstrap is designed to be detected well below 0 dB SNR; L1-Basic mode 1 decodes near 0 dB; payload PLPs need anything from about -5 dB to more than 25 dB depending on ModCod (typical US 256-QAM service about 15-18 dB)"
+      min_capture_ms: 300
+      min_capture_note: "at least one full frame (typically 100-250 ms; worst case 5 s) to contain a bootstrap plus preamble; two frames to confirm the period"
+      complexity: very_high
+    references_impl: ["https://github.com/drmpeg/gr-atsc3 (transmitter: lib/bootstrap_cc_impl.cc, lib/framemapper_cc_impl.cc, lib/pilotgenerator_cc_impl.cc, lib/params.h)", "https://github.com/jjustman/libatsc3 (upper layers: ALP / LLS / ROUTE / MMT; not opened)"]
+    sources:
+      - {url: "https://github.com/drmpeg/gr-atsc3/blob/master/lib/bootstrap_cc_impl.cc", supports: "ZC root 137, length 1499, PN LFSR taps and seed table, 2048 FFT, B = 504 / C = 520 samples, C-A-B and B-C-A assembly, Gray-coded cyclic shifts, sign inversion of the last symbol, 9/8 resampling to 6.912 MSa/s, signalling bytes"}
+      - {url: "https://github.com/drmpeg/gr-atsc3/blob/master/lib/bootstrap_cc_impl.h", supports: "BOOTSTRAP_FFT_SIZE 2048, B_SIZE 504, C_SIZE 520, 4 symbols, ZADOFF_CHU_LENGTH 1499, BSR_COEFFICIENT 2"}
+      - {url: "https://github.com/drmpeg/gr-atsc3/blob/master/include/atsc3/atsc3_config.h", supports: "guard-interval set (192..4864 samples), FFT sizes 8K / 16K / 32K, scattered pilot patterns SP3_2..SP32_4, bootstrap major / minor versions"}
+      - {url: "https://github.com/drmpeg/gr-atsc3/blob/master/lib/params.h", supports: "carrier-count table per FFT size and reduction coefficient"}
+      - {url: "https://github.com/drmpeg/gr-atsc3/blob/master/lib/framemapper_cc_impl.cc", supports: "L1-Basic field list, CRC-32 routine and constant, 168 BCH parity bits, L1 scrambler"}
+      - {url: "https://github.com/drmpeg/gr-atsc3/blob/master/lib/atsc3_defines.h", supports: "6912 samples per ms at 6 MHz, bootstrap = 13824 samples at 6.912 MSa/s, scrambler polynomial"}
+      - {url: "https://docs.fcc.gov/public/attachments/FCC-25-72A1.pdf", supports: "ATSC 3.0 launched in more than 80-90 markets with more than 70 % of population (Oct 2025); A3SA DRM encryption of 3.0 signals and viewer complaints; NAB petition for 2028 / 2030 ATSC 1.0 sunset; rulemaking open"}
+      - {url: "https://www.tvtechnology.com/amp/news/atsc-30-deployments-where-and-when-will-nextgen-tv-be-available", supports: "76 % of the US within reach of an ATSC 3.0 signal (ATSC, July 2026); market list updated 2026-09-15"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.6029", supports: "simulcast requirement and the 2027-07-17 sunset of 'substantially similar'"}
+      - {url: "https://en.wikipedia.org/wiki/ATSC_3.0", supports: "LDPC / OFDM overview, encryption by major broadcast groups from 2023, Canadian experimental station"}
+    unverified: ["L1 CRC-32 generator (taken from the gr-atsc3 constant 0x00210801; A/322 text not opened)", "frame length range 50-5000 ms and typical US frame lengths", "symbol 0 delayed-correlation lags", "TxID details", "how A/360 protection is flagged in SLT / service signaling (exact attribute)",
+                 "min_snr_db values", "whether the FCC adopted a final ATSC 1.0 sunset order after April 2026 (search budget ran out)", "bootstrap major version 1 being normative in A/321:2026-04"]
+    notes: "atsc.org PDFs (A/321, A/322, A/360) returned HTTP 403 to automated fetches; all bootstrap constants come from gr-atsc3, whose README states it is validated against the ATSC verification suite.
+            Stage-2 on a GPU: generate the single 3072-sample symbol-0 template once and correlate; detection alone proves ATSC 3.0, and the three shift values give bandwidth and preamble parameters without any FEC."
+
+  - id: tv_5g_broadcast
+    name: "5G Broadcast (3GPP LTE-based terrestrial broadcast, FeMBMS) on LPTV channels: experimental"
+    existing_entry: null
+    standards: ["3GPP TS 36.211 / 36.213 / 36.331 Release 14-17 (MBMS-dedicated cell, CAS, PMCH)", "ETSI TS 103 720 (5G Broadcast system)"]
+    regulation: {us: "experimental / STA only as far as could be confirmed (LPTV operators petitioned the FCC in 2025 to allow it on LPTV); status in late 2026 not confirmed", ca: future, mx: future}
+    bands_mhz: {us: [[470, 608]], ca: future, mx: future}
+    channel: {raster_khz: 6000, bandwidth_khz: [5000, 6000], notes: "Fits inside one 6 MHz TV channel (5 MHz LTE numerology, or the Release 17 6 MHz PMCH bandwidth)."}
+    prevalence: {us: rare, ca: future, mx: future, note: "A few experimental LPTV transmitters (first was WWOO-LD near Boston). Listed so the classifier has a name for an LTE-like downlink that appears on a TV channel."}
+    us_sites: [outdoor_urban, outdoor_suburban]
+    platform: ground_fixed
+    rx_level: moderate
+    us_activity: "continuous while a trial is running"
+    lut:
+      modulation: "LTE downlink OFDM, broadcast only (no uplink): Cell Acquisition Subframe (CAS) with PSS / SSS / PBCH at 15 kHz spacing, PMCH subframes with long-CP numerologies"
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: null
+      ofdm: {scs_hz: [15000, 7500, 2500, 1250, 370.37], cp_us: [16.7, 33.3, 100, 200, 300], fft_size: null, n_used: null, symbol_us: null, note: "values from memory of 3GPP Rel-14 / 16; not opened"}
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: 10, slot_ms: 1, superframe_ms: 40, hop: null, note: "one CAS subframe every 40 ms; all other subframes are PMCH"}
+      spectral_marks: ["LTE-shaped flat OFDM about 4.5-5.4 MHz wide on a TV channel, no 8-VSB pilot, no ATSC 3.0 bootstrap", "PSS / SSS in the centre 1.08 MHz once per 40 ms"]
+      emission_designator: null
+    verify:
+      sync: [{name: "LTE PSS", value_hex: null, bits: 62, as_symbols: "length-63 Zadoff-Chu, roots 25 / 29 / 34 (centre element punctured)", position: "CAS subframe", period_ms: 40}]
+      matched_filter: "PSS cross-correlation at 1.92 MSa/s"
+      known_structure: ["CAS carries PSS, SSS, PBCH (MIB-MBMS) and SIB1-MBMS", "no cell-specific reference signals outside the CAS"]
+      measurable: ["PSS period 40 ms (instead of 5 ms in ordinary LTE)", "occupied bandwidth", "CP length"]
+    demod:
+      chain: "as an LTE cell search limited to the CAS: PSS -> SSS -> PBCH (MIB-MBMS, CRC-16) -> SIB1-MBMS; PMCH decode needs MCCH configuration"
+      integrity: ["PBCH CRC-16 (cell-identity masked), PDSCH / PMCH CRC-24"]
+      open_fields: ["physical cell ID", "MIB-MBMS (bandwidth, numerology)", "SIB1-MBMS, MCCH (service list)"]
+      encryption: "broadcast control is clear; service content may be protected at the application layer"
+      min_snr_db: 0
+      min_capture_ms: 80
+      complexity: very_high
+    references_impl: ["https://github.com/srsran/srsRAN_4G (srsMBMS components; not opened)"]
+    sources:
+      - {url: "https://github.com/drmpeg/gr-atsc3/commits/master/lib/bootstrap_cc_impl.cc", supports: "June 2026 commit 'Add new 5G Broadcast / ATSC 3.0 TDM bootstrap generation and selection' (evidence that a combined mode now exists)"}
+    unverified: ["every numeric field in this record (3GPP documents were not opened)", "US regulatory status and on-air stations in late 2026", "bands actually used"]
+    notes: "Low-confidence placeholder: keep it out of stage 1 scoring until confirmed; the cellular-family record for LTE holds the authoritative PSS / SSS / PBCH constants."
+
+  - id: catv_qam_leakage
+    name: "Cable-TV plant leakage: ITU-T J.83 Annex B 64-QAM / 256-QAM channels (and DOCSIS carriers) radiating from coax indoors"
+    existing_entry: null
+    standards: ["ITU-T J.83 Annex B (SCTE 07)", "CEA-542 cable channel plan", "CableLabs DOCSIS 3.0 / 3.1 (not detailed here)"]
+    regulation: {us: "47 CFR 76.605, 76.609-76.617 (signal leakage limits, aeronautical band monitoring); section texts not opened", ca: future, mx: future}
+    bands_mhz: {us: [[54, 1002]], ca: future, mx: future}
+    channel: {raster_khz: 6000, bandwidth_khz: [6000], notes: "Contiguous 6 MHz channels across the cable downstream band; not aligned with the over-the-air UHF raster above channel 13."}
+    prevalence: {us: occasional, ca: future, mx: future, note: "Only where the antenna is within metres of damaged or loose coax (homes, apartment and office buildings, utility poles). Looks like dozens of equal-level, perfectly contiguous 6 MHz QAM blocks, including in bands where no broadcast exists (108-174, 216-470 MHz)."}
+    us_sites: [indoor_home, indoor_office, indoor_medical, outdoor_suburban, outdoor_urban]
+    platform: ground_fixed
+    rx_level: weak
+    us_activity: "continuous 24/7"
+    lut:
+      modulation: "Single-carrier 64-QAM or 256-QAM, trellis-coded, RS(128,122) over GF(128), convolutional interleaver"
+      symbol_rate_hz: [5056941, 5360537]
+      bit_rate_bps: [26970352, 38810701]
+      rolloff: [0.18, 0.12]
+      deviation_hz: null
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null, note: "FEC frame = 60 RS blocks (64-QAM) or 88 RS blocks (256-QAM) followed by a frame-sync trailer"}
+      spectral_marks: ["flat 6 MHz blocks with no pilot, edge to edge across tens of channels", "symbol-rate lines at 5.056941 or 5.360537 MHz after a fourth-power or envelope nonlinearity"]
+      emission_designator: null
+    verify:
+      sync: [{name: "64-QAM FEC frame sync trailer", value_hex: "75 2C 0D 6C (four 7-bit symbols)", bits: 28, as_symbols: "followed by a 4-bit interleaver control word and 10 reserved zero bits (42-bit trailer)", position: "after every 60 RS(128,122) blocks, in the RS symbol stream (after trellis decoding)", period_ms: null},
+             {name: "256-QAM FEC frame sync trailer", value_hex: "71E84DD4", bits: 32, as_symbols: "followed by a 4-bit control word and 4 reserved bits (40-bit trailer)", position: "after every 88 RS(128,122) blocks", period_ms: null}]
+      matched_filter: "root-raised-cosine alpha 0.18 (64-QAM) or 0.12 (256-QAM)"
+      known_structure: ["symbol rates are exact: 5.056941 MBd (64-QAM) and 5.360537 MBd (256-QAM)", "default interleaver I = 128, J = 4 (control word 6)"]
+      measurable: ["symbol rate", "roll-off", "QAM order from constellation / kurtosis", "contiguity of many identical carriers"]
+    demod:
+      chain: "RRC -> blind equaliser (CMA) -> carrier recovery -> QAM slicer -> trellis decode -> frame sync -> de-interleave -> RS(128,122) -> de-randomise -> MPEG-TS (checksum-based packet sync) or DOCSIS MAC"
+      integrity: ["RS(128,122) over GF(128)", "MPEG-TS parity-checksum packet framing (J.83B replaces the 0x47 sync byte by a checksum)"]
+      open_fields: ["PAT / PMT / SI of clear QAM services; DOCSIS MAC management messages"]
+      encryption: "Almost all video services are scrambled (CableCARD / vendor conditional access; shown by the TS transport_scrambling_control bits != 00) and DOCSIS user data uses BPI+; PSI tables and MAC management are clear."
+      min_snr_db: 22
+      min_snr_basis: "about 22 dB for 64-QAM and 28 dB for 256-QAM at the FEC threshold; leakage is normally far too weak, so expect stage-2 (symbol-rate) confirmation only"
+      min_capture_ms: 50
+      complexity: high
+    references_impl: ["https://github.com/gnuradio/gnuradio (gr-dtv/lib/catv, examples catv_tx_64qam.grc / catv_tx_256qam.grc)"]
+    sources:
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/examples/catv_tx_64qam.grc", supports: "symbol rate 5056941, RRC alpha 0.18"}
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/examples/catv_tx_256qam.grc", supports: "symbol rate 5360537, RRC alpha 0.12"}
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/examples/README.catv", supports: "TS rates 26.970352 and 38.810701 Mbit/s, interleaver control-word table, default I = 128 J = 4"}
+      - {url: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/lib/catv/catv_frame_sync_enc_bb_impl.cc", supports: "frame sync trailers 0x75 0x2C 0x0D 0x6C (64-QAM, after 60 blocks) and 0x71 0xE8 0x4D 0xD4 (256-QAM, after 88 blocks)"}
+    unverified: ["Part 76 leakage rule sections", "cable band upper edge (1002 MHz is typical; 1218 MHz on DOCSIS 3.1 plants)", "min_snr_db", "channel-plan frequencies"]
+    notes: "Not a broadcast emission in the regulatory sense, but it is what a wideband indoor sensor next to a cable drop actually sees, and it is easily mislabelled as ATSC (same 6 MHz width, no pilot). It may belong to another family's file as well; kept here because
+            it shares the TV raster and the ATSC decoder back end (MPEG-TS)."
+
+  # =====================================================================================================
+  # TIME / STANDARD FREQUENCY
+  # =====================================================================================================
+  - id: wwv_time_signal
+    name: "WWV (Fort Collins, Colorado) and WWVH (Kauai, Hawaii) HF time and frequency stations"
+    existing_entry: wwv_time_signal
+    standards: ["NIST Special Publication 432 (2002 edition)", "NIST SP 250-67 (not opened)"]
+    regulation: {us: "Federal stations operated by NIST (NTIA assignment); standard-frequency bands 2.5 / 5 / 10 / 15 / 20 / 25 MHz", ca: "CHU (3330 / 7850 / 14670 kHz) closed 2026-06-22 (see out_of_scope)", mx: "no HF time station (XEQK 1350 kHz is an ordinary AM station; its 'hora exacta' format is not a time code)"}
+    bands_mhz: {us: [[2.495, 2.505], [4.995, 5.005], [9.995, 10.005], [14.995, 15.005], [19.995, 20.005], [24.995, 25.005]], ca: none, mx: none}
+    channel: {raster_khz: null, bandwidth_khz: [10], notes: "Carriers exactly on 2.5, 5, 10, 15, 20, 25 MHz (WWV) and 2.5, 5, 10, 15 MHz (WWVH). Voice audio extends to a few kHz; tick sidebands at +-1000 / +-1200 Hz."}
+    prevalence: {us: common, ca: future, mx: future, note: "Receivable across the USA on at least one frequency at any hour (5 MHz at night, 10 / 15 MHz by day); 20 / 25 MHz depend on the solar cycle. WWV and WWVH overlap on 2.5-15 MHz and are told apart by tick tone, announcer and timing of the voice ID."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural, roadside, indoor_home, coastal_port, at_sea, military_range, tower_site]
+    platform: ground_fixed
+    rx_level: moderate
+    us_activity: "continuous 24/7 on all frequencies"
+    lut:
+      modulation: "AM double sideband with full carrier: second ticks, standard audio tones, voice, and a 100 Hz subcarrier carrying a 1 bit/s BCD (IRIG-H style) time code"
+      symbol_rate_hz: 1
+      bit_rate_bps: 1
+      deviation_hz: null
+      mod_depth: "50 % steady tones, 50 % BCD time code, 100 % second pulses and minute / hour markers, 75 % voice"
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: 60000, slot_ms: 1000, superframe_ms: 3600000, hop: null, note: "1 s tick period; 60 s time-code frame; hourly schedule of tones and announcements"}
+      spectral_marks: ["carrier at an exact standard frequency (transmitted accuracy parts in 10^13; received Doppler a fraction of a hertz)", "sidebands at +-100 Hz (time code)", "+-1000 Hz ticks (WWV) or +-1200 Hz ticks (WWVH)",
+                       "+-500 / +-600 Hz alternating minute tones, +-440 Hz once an hour", "radiated power 10 kW on 5 / 10 / 15 MHz, 2.5 kW on 2.5 / 20 / 25 MHz (WWV); WWVH 10 kW on 5 / 10 / 15 MHz, 5 kW on 2.5 MHz"]
+      emission_designator: null
+    verify:
+      sync: [{name: "Second tick", value_hex: null, bits: null, as_symbols: "5 ms burst = 5 cycles of 1000 Hz (WWV) or 6 cycles of 1200 Hz (WWVH), with 10 ms of silence before and 25 ms after (40 ms protected zone)",
+              position: "start of every second except seconds 29 and 59", period_ms: 1000},
+             {name: "Minute marker", value_hex: null, bits: null, as_symbols: "800 ms of 1000 Hz (WWV) or 1200 Hz (WWVH); first pulse of each hour is 800 ms of 1500 Hz", position: "second 0 of every minute", period_ms: 60000},
+             {name: "BCD position markers", value_hex: null, bits: null, as_symbols: "770 ms pulses of 100 Hz at seconds 9, 19, 29, 39, 49, 59; no pulse in second 0 (frame reference 'hole')", position: "100 Hz subcarrier", period_ms: 10000}]
+      matched_filter: "tick: 5 ms gated 1000 / 1200 Hz tone; time code: 100 Hz envelope low-passed to about 10 Hz"
+      known_structure: ["BCD on 100 Hz: each second carries one pulse starting 30 ms after the second; 170 ms = 0, 470 ms = 1, 770 ms = marker",
+                        "bit map (seconds): 2 DST, 3 leap-second warning, 4-7 year units, 10-13 minute units, 15-17 minute tens, 20-23 hour units, 25-26 hour tens, 30-33 day-of-year units, 35-38 day tens, 40-41 day hundreds, 50 UT1 sign, 51-54 year tens, 55 DST, 56-58 UT1 magnitude (0.1 s); LSB first within each group",
+                        "voice time announcement each minute (WWV male voice about 7.5 s before the minute; WWVH female voice about 15 s before)", "500 / 600 Hz tones alternate by minute; 440 Hz in minute 2 (WWV) / minute 1 (WWVH), omitted in the first hour of the UTC day",
+                        "HamSCI / NIST ionospheric test signal in minute 8 (WWV) and minute 48 (WWVH) since 2021-11-15"]
+      measurable: ["carrier frequency error (sub-Hz)", "tick period 1.000 s and tick tone (1000 vs 1200 Hz)", "100 Hz subcarrier and pulse widths 170 / 470 / 770 ms", "tone schedule", "tick time-of-arrival (propagation delay)"]
+    demod:
+      chain: "tune carrier -> synchronous AM detector (carrier PLL) -> (a) matched filter for the 5 ms tick -> second epoch; (b) 100 Hz band-pass -> envelope -> pulse-width slicer -> 60-bit frame aligned on the second-0 hole and the 770 ms markers -> BCD decode; (c) audio for tones / voice"
+      integrity: ["no CRC or parity: validate by the six position markers per minute, BCD digit range checks, and minute-to-minute increment consistency (two consecutive frames)"]
+      open_fields: ["UTC minute, hour, day of year, year (2 digits)", "DUT1 correction", "DST and leap-second flags", "station identity (WWV vs WWVH from the tick tone / voice)", "voice bulletins (geophysical alerts, marine storm warnings)"]
+      encryption: "none"
+      min_snr_db: 0
+      min_snr_basis: "carrier and tick detection work near 0 dB in a 3 kHz bandwidth with second-synchronous averaging; time-code pulse-width decode needs about 10 dB in a 100 Hz-centred narrow filter (estimates)"
+      min_capture_ms: 2000
+      min_capture_note: "2-3 s proves the 1 s tick structure; a full time decode needs 60 s (120 s for a consistency check)"
+      complexity: low
+    references_impl: ["ntpd refclock_wwv (NTP driver 36; not opened)"]
+    sources:
+      - {url: "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication432e2002.pdf", supports: "modulation depths, tick format (5 ms, 1000 / 1200 Hz, 40 ms protected zone, omitted at seconds 29 and 59), minute / hour markers, 100 Hz BCD code pulse widths, bit table 3.13, powers, tones"}
+      - {url: "https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv", supports: "current frequencies and powers incl. 25 MHz at 2.5 kW; double-sideband AM; minute-8 test signal since November 15 2021"}
+      - {url: "https://en.wikipedia.org/wiki/WWV_(radio_station)", supports: "25 MHz back on the air since April 2014 (experimental)"}
+      - {url: "https://en.wikipedia.org/wiki/CHU_(radio_station)", supports: "CHU closed June 22 2026"}
+      - {url: "https://en.wikipedia.org/wiki/XEQK-AM", supports: "XEQK history; time format, not a coded time station"}
+    unverified: ["voice announcement timing offsets (7.5 s / 15 s) and the 440 Hz minute numbers (from memory; SP 432 text for these lines was not extracted)", "min_snr_db", "WWVH powers in 2026 (SP 432 is the 2002 edition)"]
+    notes: "Foreign standard-frequency stations share the same carriers and can be heard under WWV in the USA (e.g. BPM China on 2.5 / 5 / 10 / 15 MHz); their tick formats differ. WWVB (60 kHz) is below the SDR range: see out_of_scope."
+
+  # =====================================================================================================
+  # SHORTWAVE BROADCASTING
+  # =====================================================================================================
+  - id: shortwave_broadcast_hf
+    name: "HF (shortwave) broadcasting, analog AM double sideband"
+    existing_entry: shortwave_broadcast_hf
+    standards: ["ITU Radio Regulations Appendix 11 (DSB system specification)", "47 CFR 73 Subpart F (International Broadcast Stations)"]
+    regulation: {us: "47 CFR 73.701-73.788; 73.702(f) bands; 73.756 DSB system specifications; 73.1545(d) tolerance 0.0015 %", ca: future, mx: future}
+    bands_mhz: {us: [[5.9, 6.2], [7.3, 7.4], [9.4, 9.9], [11.6, 12.1], [13.57, 13.87], [15.1, 15.8], [17.48, 17.9], [18.9, 19.02], [21.45, 21.85], [25.67, 26.1]], ca: future, mx: future}
+    channel: {raster_khz: 5, bandwidth_khz: [9, 10], notes: "Carriers on integer multiples of 5 kHz; nominal spacing 10 kHz with 5 kHz interleaving; audio 150 Hz-4.5 kHz, necessary bandwidth <= 9 kHz (47 CFR 73.756). Foreign stations also use 7.2-7.3 and 7.4-7.45 MHz (Regions 1 / 3) and the tropical bands."}
+    prevalence: {us: common, ca: future, mx: future,
+                 note: "Dozens of carriers audible at any US site with an HF antenna, strongest after dark on 5.9-9.9 MHz. US private stations (WWCR, WRMI, WBCQ, WINB, WMLK, WJHR, WRNO, WTWW and others) plus skywave from Cuba, China (via relays), Europe and others. Some US stations also operate just outside the bands listed."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural, indoor_home, coastal_port, at_sea, military_range, tower_site]
+    platform: ground_fixed
+    rx_level: moderate
+    us_activity: "scheduled blocks of hours per frequency; band occupancy follows propagation (low bands at night, high bands by day); seasonal schedule changes in March and October"
+    lut:
+      modulation: "AM double sideband, full carrier (A3E); a few stations use reduced-carrier or single-sideband (WJHR transmits USB); some run carrier-controlled (DCC) modulation"
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: null
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null}
+      spectral_marks: ["carrier on a 5 kHz multiple, tolerance 0.0015 % (e.g. +-143 Hz at 9.5 MHz; in practice within a few hertz)", "symmetric sidebands to +-4.5 kHz", "selective fading notches sweeping through the sidebands", "interval signals / top-of-hour IDs"]
+      emission_designator: "9K00A3E (assumed from the 9 kHz necessary bandwidth)"
+    verify:
+      sync: []
+      matched_filter: "none (analog); +-5 kHz channel filter"
+      known_structure: ["carrier on the 5 kHz raster", "transmission start / stop on the hour or half hour", "some programmes embed digital text or images as audio tones (MFSK32 'radiogram' segments) inside the AM audio"]
+      measurable: ["carrier offset from the 5 kHz grid", "audio bandwidth (4.5-5 kHz)", "sideband symmetry", "fading rate / depth", "carrier-to-sideband ratio (DCC)"]
+    demod:
+      chain: "carrier PLL (synchronous detection, selectable sideband to beat selective fading) -> audio"
+      integrity: ["none (analog)"]
+      open_fields: ["programme audio; station ID by voice only"]
+      encryption: "none"
+      min_snr_db: 10
+      min_capture_ms: 100
+      complexity: low
+    references_impl: ["https://github.com/gnuradio/gnuradio (gr-analog)"]
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.702", supports: "HF broadcasting bands 5,900-26,100 kHz list; 7,200-7,300 and 7,400-7,450 kHz are not broadcasting in Region 2"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.756", supports: "DSB: 10 kHz spacing with 5 kHz interleave, carriers on 5 kHz multiples, audio 4.5 kHz, necessary bandwidth 9 kHz"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.1545", supports: "international broadcast carrier tolerance 0.0015 %"}
+      - {url: "https://en.wikipedia.org/wiki/Shortwave_broadcasting_in_the_United_States", supports: "list of US private shortwave stations; WJHR uses upper sideband; WTWW closure and relaunch"}
+    unverified: ["emission_designator", "status of US government (USAGM / VOA) HF transmissions in 2026", "which US stations are currently active"]
+    notes: "Existing entry is right but lacks 18.9-19.02 and 25.67-26.1 MHz and lists 7.2-7.45 MHz (in Region 2 only 7.3-7.4 MHz is broadcasting; 7.2-7.3 MHz is amateur in the USA, although foreign broadcasters are heard there)."
+
+  - id: drm30_hf
+    name: "Digital Radio Mondiale (DRM30) on HF"
+    existing_entry: null
+    standards: ["ETSI ES 201 980 V4.2.1 (2021-01)", "ITU-R BS.1514"]
+    regulation: {us: "47 CFR 73.758 (DRM is the required standard for digitally modulated HF broadcasting; 10 kHz emission on the 5 kHz raster, tolerance 10 Hz)", ca: future, mx: future}
+    bands_mhz: {us: [[5.9, 6.2], [7.3, 7.4], [9.4, 9.9], [11.6, 12.1], [13.57, 13.87], [15.1, 15.8], [17.48, 17.9], [21.45, 21.85]], ca: future, mx: future}
+    channel: {raster_khz: 5, bandwidth_khz: [4.5, 5, 9, 10, 18, 20], notes: "Spectrum occupancy 0-5 = 4.5 / 5 / 9 / 10 / 18 / 20 kHz; US rules specify a 10 kHz emission (occupancy 3)."}
+    prevalence: {us: rare, ca: future, mx: future, note: "One US station (WINB, Red Lion PA) has transmitted DRM regularly; otherwise occasional skywave from abroad (Europe, Asia, Brazil / Kuwait tests). Expect at most a few hours per day on one or two frequencies."}
+    us_sites: [outdoor_rural, outdoor_suburban, coastal_port, at_sea]
+    platform: ground_fixed
+    rx_level: weak
+    us_activity: "scheduled hours only"
+    lut:
+      modulation: "COFDM; MSC cells 16-QAM or 64-QAM (optionally hierarchical), SDC 4-QAM / 16-QAM, FAC 4-QAM; multi-level coding with punctured convolutional codes"
+      symbol_rate_hz: [37.5, 37.5, 50, 60]
+      bit_rate_bps: null
+      deviation_hz: null
+      ofdm: {scs_hz: [41.667, 46.875, 68.182, 107.143], cp_us: [2667, 5333, 5333, 7333], fft_size: null, n_used: [229, 207, 139, 89], symbol_us: [26667, 26667, 20000, 16667],
+             note: "robustness modes A, B, C, D: Tu = 24, 21.33, 14.67, 9.33 ms; Tg/Tu = 1/9, 1/4, 4/11, 11/14; 15, 15, 20, 24 symbols per 400 ms frame. n_used is for the 10 kHz occupancy (carriers -114..114, -103..103, -69..69, -44..44; mode A leaves -1, 0, +1 unused; B / C / D leave 0 unused). Elementary period T = 83.33 us (12 kHz)."}
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: 400, slot_ms: null, superframe_ms: 1200, hop: null, note: "transmission frame 400 ms; super frame = 3 frames (FAC identity field cycles 00 / 01 / 10)"}
+      spectral_marks: ["flat rectangular 10 kHz block with no carrier", "three boosted continuous pilots (frequency references) at +750 Hz, +2250 Hz and +3000 Hz from the reference (DC) frequency: carriers 18 / 54 / 72 (mode A), 16 / 48 / 64 (B), 11 / 33 / 44 (C), 7 / 21 / 28 (D)",
+                       "in half-channel modes (occupancy 0 / 1) the signal sits entirely above the reference frequency"]
+      emission_designator: null
+    verify:
+      sync: [{name: "Frequency reference pilots", value_hex: null, bits: null, as_symbols: "three unmodulated-looking tones at 750 / 2250 / 3000 Hz above the reference frequency, power gain 2, present in every symbol", position: "all symbols", period_ms: null},
+             {name: "Time reference cells", value_hex: null, bits: null, as_symbols: "known-phase cells in the first OFDM symbol of every transmission frame (cell table in ES 201 980 clause 8.4.3; not transcribed)", position: "first symbol of each 400 ms frame", period_ms: 400}]
+      matched_filter: "guard-interval correlation at lag Tu (24 / 21.33 / 14.67 / 9.33 ms) identifies the robustness mode"
+      known_structure: ["FAC block per frame: channel parameters (robustness / spectrum occupancy, interleaver depth, MSC and SDC modes, number of services) + service parameters (service ID, language, audio / data flag, audio CA indication, data CA indication), CRC-8",
+                        "SDC block once per super frame: multiplex description, label (station name), time and date, alternative frequencies, announcement support; CRC-16",
+                        "gain reference (scattered) pilots on a regular lattice in every symbol"]
+      measurable: ["robustness mode from Tu / Tg", "spectrum occupancy (bandwidth)", "pilot tones at 750 / 2250 / 3000 Hz", "frame period 400 ms"]
+    demod:
+      chain: "resample 12 or 48 kSa/s -> guard-interval correlation (mode, symbol timing, fractional CFO) -> integer CFO from the three frequency pilots -> frame sync on time reference cells -> channel estimation from gain references -> FAC (4-QAM, Viterbi, CRC-8) -> SDC (CRC-16) -> MSC de-interleave, multi-level decode -> audio (AAC / xHE-AAC) and data"
+      integrity: ["FAC CRC-8: G(x) = x^8 + x^4 + x^3 + x^2 + 1", "SDC CRC-16: G(x) = x^16 + x^12 + x^5 + 1", "audio frame CRCs"]
+      open_fields: ["FAC: robustness mode, bandwidth, service IDs, language, CA flags", "SDC: station label, time / date, frequency lists", "audio and text messages, Journaline data"]
+      encryption: "Clear-text indicator exists: FAC 'Audio CA indication' and 'Data CA indication' bits (1 = conditional access used; details in SDC data entity type 2). Broadcast DRM is normally unencrypted."
+      min_snr_db: 12
+      min_snr_basis: "about 10-17 dB depending on mode and QAM order (mode B 64-QAM typically needs about 15-17 dB; FAC decodes several dB lower); estimate"
+      min_capture_ms: 1300
+      min_capture_note: "one super frame (1.2 s) contains FAC x3 and one SDC block; mode detection needs about 100-200 ms"
+      complexity: high
+    references_impl: ["https://sourceforge.net/projects/drm/ (Dream DRM receiver; not opened)"]
+    sources:
+      - {url: "https://www.etsi.org/deliver/etsi_es/201900_201999/201980/04.02.01_60/es_201980v040201p.pdf", supports: "OFDM parameter tables 2 and 47, spectrum occupancy table 48, carrier ranges table 49, unused carriers table 50, frequency reference carriers table 51 and power gain, FAC / SDC CRC polynomials, FAC identity and CA indication fields"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-73.758", supports: "DRM mandated for digital HF broadcasting in the USA; 10 kHz bandwidth, 10 Hz tolerance, QAM / OFDM"}
+      - {url: "https://en.wikipedia.org/wiki/Shortwave_broadcasting_in_the_United_States", supports: "WINB listed among US private shortwave stations"}
+    unverified: ["WINB DRM schedule and whether it is still on air in late 2026", "min_snr_db", "symbol_rate values (computed 1/Ts)"]
+    notes: "Rare in the USA but cheap to recognise: no carrier, 10 kHz flat block, three pilot tones at fixed audio offsets. DRM+ (mode E, 100 kHz, VHF) is not used in North America."
+
+  # =====================================================================================================
+  # SATELLITE RADIO (SDARS)
+  # =====================================================================================================
+  - id: sirius_xm
+    name: "SiriusXM satellite downlinks (SDARS 2320-2345 MHz): Sirius-band and XM-band TDM QPSK carriers from geostationary satellites"
+    existing_entry: "sirius_xm (the existing entry merges satellite and terrestrial; split here because the receivers differ: single-carrier QPSK vs COFDM)"
+    standards: ["proprietary (no public air-interface standard)", "US 9,036,720 B2 (Sirius XM hierarchical overlay patent: describes the legacy Sirius-band TDM / COFDM frame)",
+                "US 8,391,132 (Sirius XM: TDM / COFDM receiver, PN sync per cluster frame)", "US 6,956,814 (Sirius: early / late time-diversity TDM streams)", "US 7,123,875 (XM: 6-slot band plan, ensembles A / B)",
+                "NAB engineering statement on XM and Sirius technical parameters (Meintel, Sgrignoli & Wallace, 2007-03-16)"]
+    regulation: {us: "47 CFR 25.202(a)(6) (2320-2345 MHz space-to-Earth), 25.202(e) (0.002 % frequency tolerance), 25.214(c) (two 12.5 MHz assignments 2320.0-2332.5 and 2332.5-2345.0 MHz; telemetry beacons allowed inside them; feeder uplinks 7025-7075 MHz)",
+                 ca: future, mx: future}
+    bands_mhz: {us: [[2320.0, 2324.1], [2328.4, 2332.5], [2332.5, 2336.2], [2341.3, 2345.0]], ca: future, mx: future}
+    channel: {raster_khz: null, bandwidth_khz: [4167, 1840],
+              notes: "Sirius band 2320.0-2332.5 MHz is cut into three ~4.167 MHz paths (two satellite TDM carriers at the band edges, COFDM repeater block in the middle: 2324.1-2328.4 MHz per FCC 07-215). XM band 2332.5-2345.0 MHz: satellite segments of ~3.7 MHz at both ends (2332.5-2336.2 and 2341.3-2345.0) each carrying two ~1.8 MHz TDM carriers (one per satellite per ensemble), repeater block 2336.2-2341.3 MHz in the middle.
+                     Centre frequencies quoted by the existing library (2322.293, 2330.207, 2333.4725, 2344.0275 MHz) could not be confirmed from any opened source."}
+    prevalence: {us: common, ca: future, mx: future,
+                 note: "Continuous nationwide coverage from four operating GEO satellites (FY2025 10-K / July 2026 FCC filing): Sirius-band FM-5 at 86.15 W and SXM-10 at 116.15 W; XM-band SXM-9 at 85.15 W and XM-5 at 115.25 W (SXM-11, launched 2026-06-28, is to replace XM-5 once on station). Spares: SXM-8, SXM-7 (limited); FM-6 being de-orbited; XM-3 de-orbited Nov 2025. The Sirius HEO constellation (FM-1..3) is retired."}
+    us_sites: [sky_view, outdoor_rural, outdoor_suburban, outdoor_urban, roadside, airport, coastal_port, at_sea, rail, military_range, tower_site]
+    platform: satellite
+    rx_level: weak
+    us_activity: "continuous 24/7"
+    lut:
+      modulation: "single-carrier TDM QPSK (both systems). Sirius band: one carrier per satellite, two satellites on different frequencies at the two band edges, same programme stream with time diversity. XM band: two carriers per satellite (ensembles A and B), four satellite carriers in total."
+      symbol_rate_hz: [3758400, 1640000]
+      symbol_rate_note: "Sirius band: 3.7584 MSym/s derived from US 9,036,720 (1275 physical frames x 1024 QPSK symbols per transmission frame, 2.878676471 transmission frames per second; equals the stated 7.5168 Mbit/s legacy rate / 2 bits per symbol). XM band: 1.64 MSym/s is the existing-library value, not confirmed."
+      bit_rate_bps: [4400000, 2048000]
+      bit_rate_note: "NAB 2007 table: Sirius 4.4 Mbit/s per carrier (one carrier per satellite); XM 2.048 Mbit/s per carrier, two per satellite (4.096 Mbit/s total)"
+      rolloff: null
+      deviation_hz: null
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: 347.38, slot_ms: 0.27245, superframe_ms: 4168.7, hop: null,
+               note: "Sirius-band: physical frame = 1024 QPSK symbols (24 unmodulated CAZAC symbols + 8 service-channel symbols + data) = 272.45 us; transmission frame = 1275 physical frames = 1/2.878676471 s = 347.38 ms; time-diversity delay = 12 transmission frames = 4.16868 s (US 9,036,720). XM framing not public."}
+      spectral_marks: ["Sirius band: two flat ~4.2 MHz QPSK carriers at the band edges and the COFDM repeater block between them (where a repeater is in range)",
+                       "XM band: four ~1.8 MHz QPSK carriers, two at each band edge (2332.5-2336.2 and 2341.3-2345.0 MHz), OFDM repeater block 2336.2-2341.3 MHz in the middle",
+                       "satellite carriers are weak on an omni antenna (vehicle receivers use an active patch with LNA); Doppler negligible (GEO)",
+                       "possible narrow telemetry beacons inside each 12.5 MHz assignment (25.214(c)(3))"]
+      emission_designator: null
+    verify:
+      sync: [{name: "Sirius-band TDM CAZAC block", value_hex: null, bits: null, as_symbols: "24 unmodulated CAZAC symbols in every 1024-symbol physical frame; sequence values not public. Detect blindly: symbol-domain autocorrelation at a lag of 1024 symbols (272.45 us) shows the repeated block.",
+              position: "every physical frame", period_ms: 0.27245},
+             {name: "Sirius TDM PN sync", value_hex: null, bits: 255, as_symbols: "255-bit PN sync sequence once per cluster frame, five cluster frames per TDM frame (US 8,391,132); sequence not public", position: "per cluster frame", period_ms: null},
+             {name: "Sirius TDM delay pattern", value_hex: null, bits: 8, as_symbols: "default delay pattern '10111101' signalled in the TDM header (US 9,036,720)", position: "TDM header (48 bits) + SC/CS field (16 bits)", period_ms: null}]
+      matched_filter: "root-raised-cosine assumed; roll-off not published (about 0.1 inferred from 4.167 MHz occupancy / 3.7584 MSym/s)"
+      known_structure: ["each satellite path carries the same programme multiplex: the early and late streams are offset by a fixed time-diversity delay (about 4.17 s on the Sirius band)",
+                        "TDM physical frame 1024 symbols with 24 CAZAC + 8 service-channel symbols", "transmission frame 1275 physical frames (347.38 ms), 2.878676471 per second",
+                        "terrestrial repeaters re-broadcast the same multiplex as COFDM: see sirius_xm_terrestrial"]
+      measurable: ["symbol rate (cyclostationary line at 3.7584 MHz or ~1.64 MHz)", "carrier positions relative to 2320 / 2332.5 / 2345 MHz", "1024-symbol periodicity (CAZAC block) on the Sirius band",
+                   "cross-correlation of the two Sirius satellite carriers' demodulated symbol streams at a lag of about 4.17 s (same data, time diversity): a strong stage-2 proof", "QPSK constellation after carrier recovery"]
+    demod:
+      chain: "channelise each carrier -> RRC matched filter -> symbol timing -> QPSK carrier recovery -> blind frame sync on the 1024-symbol CAZAC repetition -> (no public FEC / transport description beyond this point)"
+      integrity: ["no public CRC or FEC description for the downlink; NAB lists RS(128,120) for Sirius and RS(255,223) for XM as 'satellite FEC (uplink)'",
+                  "practical proof without decoding: CAZAC periodicity + time-diversity cross-correlation between the two satellites + carrier positions"]
+      open_fields: ["none confirmed: programme metadata (channel labels, song titles) are carried inside the proprietary transport; whether any of it is in the clear is not documented"]
+      encryption: "Subscription conditional access (receiver key management and content decryption per US 9,036,720; radio ID / ESN required). No public clear-text indicator: treat the payload as undecodable; stop at symbol-level confirmation."
+      min_snr_db: 3
+      min_snr_basis: "estimate: QPSK with strong FEC; detection by cyclostationary symbol-rate line works below 0 dB with 10-100 ms integration"
+      min_capture_ms: 20
+      min_capture_note: "symbol-rate line and CAZAC periodicity in a few ms; time-diversity cross-correlation needs about 4.5-5 s of capture on both Sirius carriers"
+      complexity: medium
+    references_impl: []
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-25.214", supports: "two 12.5 MHz SDARS assignments, telemetry beacons, feeder uplinks 7025-7075 MHz, repeater 12 kW EIRP / 13 dB PAPR"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-25.202", supports: "2320-2345 MHz SDARS, 0.002 % tolerance, repeater out-of-band limits"}
+      - {url: "local copy research/dl_broadcast/nab_xm_sirius.txt (NAB-commissioned engineering statement by Meintel, Sgrignoli & Wallace, 2007-03-16, filed in the XM / Sirius merger proceeding; original URL not recorded)", supports: "Table 1: TDM QPSK, carriers per satellite, 4.2 / 1.8 MHz widths, 4.4 / 2.048 Mbit/s, RS codes, repeater widths 4.1 / 5.2 MHz, band split"}
+      - {url: "https://docs.fcc.gov/public/attachments/FCC-07-215A1.pdf", supports: "repeaters in the middle of each band: 2324.1-2328.4 MHz (Sirius) and 2336.2-2341.3 MHz (XM)"}
+      - {url: "https://patents.google.com/patent/US9036720", supports: "7.5168 Mbit/s legacy rate, 4.167 MHz per path, 1024-symbol TDM physical frame with 24 CAZAC + 8 service symbols, 1275 physical frames per transmission frame, 2.878676471 frames/s, 12-frame (4.16868 s) diversity delay, 48-bit TDM header, delay pattern 10111101, content decryption in receiver"}
+      - {url: "https://patents.google.com/patent/US8391132", supports: "two QPSK satellite + one DQPSK COFDM terrestrial signal; 255-bit PN sync per cluster frame (opened by a research sub-agent)"}
+      - {url: "https://www.sec.gov/Archives/edgar/data/908937/000090893726000006/siri-20251231.htm", supports: "fleet: FM-5 + SXM-10 on Sirius frequencies, XM-5 + SXM-9 on XM frequencies; SXM-8 and FM-6 spares; XM-3 de-orbited Nov 2025; over 1,000 terrestrial repeaters (opened by a research sub-agent)"}
+      - {url: "https://www.fcc.report/IBFS/SAT-LOA-20260727-00312/38f945269303cb104176171d48373c78.pdf", supports: "orbital slots 85.15 / 86.15 / 115.25 / 116.15 W; SXM-12 to replace FM-5 (2027) (opened by a research sub-agent)"}
+      - {url: "https://www.fcc.report/IBFS/SAT-LOA-20260727-00312/fd3a45269303cb104176171d48373c6d.pdf", supports: "Schedule S: 4.5 MHz and 1.84 MHz transmission bandwidths; FM-6 being de-orbited (opened by a research sub-agent)"}
+      - {url: "https://spaceflightnow.com/2026/06/28/live-coverage-spacex-to-launch-7-5-ton-siriusxm-satellite-as-part-of-constellation-refresh/", supports: "SXM-11 launch 2026-06-28 (opened by a research sub-agent)"}
+    unverified: ["XM symbol rate 1.64 MSym/s", "roll-off", "exact centre frequency of every satellite carrier", "whether SXM-11 has replaced XM-5 by late 2026", "FEC of the downlink", "whether any metadata is unencrypted", "min_snr_db"]
+    notes: "Stage-1 key: band 2320-2345 MHz is exclusive to SDARS, so occupancy alone is strong evidence. A 'demodulation' here can only reach QPSK symbols and frame structure; full confirmation comes from the CAZAC periodicity and the time-diversity correlation, not from decoded content.
+            Some open-source projects reverse-engineer SiriusXM receiver hardware (serial protocol of tuner modules), not the air interface."
+
+  - id: sirius_xm_terrestrial
+    name: "SiriusXM terrestrial repeaters (COFDM, pi/4-DQPSK) in the centre of each SDARS band"
+    existing_entry: "sirius_xm (terrestrial part)"
+    standards: ["proprietary", "US 9,036,720 B2 (legacy COFDM: 1000 data + 2 phase-reference carriers + DC null, 2048 IFFT)", "US 8,391,132 (DQPSK COFDM, 1000+ carriers)", "NAB 2007 engineering statement"]
+    regulation: {us: "47 CFR 25.214(d) (<= 12 kW average EIRP, PAPR <= 13 dB, higher power absent WCS notice), 25.202(h) (repeater out-of-band 90 + 10 log P dB in 1 MHz above 2 W EIRP)", ca: future, mx: future}
+    bands_mhz: {us: [[2324.1, 2328.4], [2336.2, 2341.3]], ca: future, mx: future}
+    channel: {raster_khz: null, bandwidth_khz: [4100, 5200],
+              notes: "Sirius repeater block 2324.1-2328.4 MHz (centre 2326.25 MHz), signal about 4.1 MHz wide; XM repeater block 2336.2-2341.3 MHz (centre 2338.75 MHz), about 5.2 MHz in total (XM's two ensembles A and B may be two separate OFDM carriers inside it: unconfirmed)."}
+    prevalence: {us: common, ca: future, mx: future, note: "Over 1,000 repeaters across the US (FY2025 10-K); concentrated in large metro areas, urban canyons, tunnels and along some highways. 2008 snapshot: XM about 794, Sirius about 124."}
+    us_sites: [outdoor_urban, outdoor_suburban, roadside, tower_site, indoor_office, indoor_home, event_venue]
+    platform: ground_fixed
+    rx_level: strong
+    us_activity: "continuous 24/7"
+    lut:
+      modulation: "COFDM, pi/4-DQPSK on every data subcarrier (differential in time), two phase-reference carriers"
+      symbol_rate_hz: 3670
+      symbol_rate_note: "Sirius: 1275 OFDM symbols per 347.38 ms transmission frame = 3670 symbols/s, i.e. one OFDM symbol per TDM physical frame (272.45 us); the patent says 'approximately 4 kHz'"
+      bit_rate_bps: null
+      deviation_hz: null
+      ofdm: {scs_hz: null, cp_us: null, fft_size: 2048, n_used: 1003, symbol_us: 272.45,
+             note: "1000 data carriers + 2 phase-reference carriers + 1 DC null (US 9,036,720). Subcarrier spacing about 4.1 kHz and guard about 30 us follow if the 1003 bins fill ~4.1 MHz (derived, unverified). XM numerology not public."}
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: 347.38, slot_ms: null, superframe_ms: null, hop: null, note: "Sirius COFDM physical frame = 1000 symbols per the patent wording (1,275,000 data carriers per transmission frame); same transmission-frame timing as the satellite TDM"}
+      spectral_marks: ["flat OFDM block centred on 2326.25 MHz (Sirius) or 2338.75 MHz (XM), between the satellite carriers", "strong (tens of dB above the satellite carriers) near a repeater", "two phase-reference carriers", "no single-carrier symbol-rate line"]
+      emission_designator: null
+    verify:
+      sync: [{name: "Sirius COFDM PN sync", value_hex: null, bits: 255, as_symbols: "a 255-bit PN sync sequence is embedded in each of the three Sirius signals (US 8,391,132); mapping onto the OFDM grid not public", position: null, period_ms: null}]
+      matched_filter: "OFDM: guard-interval (cyclic-prefix) correlation at lag Tu; differential detection between consecutive symbols"
+      known_structure: ["1003 active bins of a 2048 FFT", "pi/4-DQPSK data: phase differences between consecutive symbols cluster at +-45 / +-135 degrees", "carries the same multiplex as the satellite TDM (Sirius band) with its own delay"]
+      measurable: ["occupied bandwidth 4.1 / 5.2 MHz", "OFDM symbol period ~272 us and CP length from CP autocorrelation", "subcarrier spacing", "pi/4-DQPSK phase-difference histogram", "centre frequency 2326.25 / 2338.75 MHz"]
+    demod:
+      chain: "channelise -> CP correlation (timing, fractional CFO) -> FFT 2048 -> locate the phase-reference carriers (integer CFO) -> differential demod per subcarrier -> pi/4-DQPSK soft bits -> (proprietary deinterleave / FEC / transport, not public)"
+      integrity: ["none public; confirmation = band + OFDM numerology + DQPSK phase-difference statistics"]
+      open_fields: ["none confirmed"]
+      encryption: "Same conditional access as sirius_xm: content encrypted for subscribers; no public clear-text indicator."
+      min_snr_db: 6
+      min_snr_basis: "estimate for differential QPSK OFDM; detection by CP correlation works near 0 dB"
+      min_capture_ms: 10
+      complexity: medium
+    references_impl: []
+    sources:
+      - {url: "https://docs.fcc.gov/public/attachments/FCC-07-215A1.pdf", supports: "repeater blocks 2324.1-2328.4 MHz (Sirius) and 2336.2-2341.3 MHz (XM)"}
+      - {url: "https://patents.google.com/patent/US9036720", supports: "1000 data carriers, 2 phase-reference carriers, 1 DC null, 2048 IFFT, ~4 kHz FFT symbol rate, guard interval appended, pi/4-DQPSK, 1275 frames per transmission frame at 2.878676471 /s"}
+      - {url: "https://patents.google.com/patent/US8391132", supports: "differentially encoded COFDM terrestrial signal with 1000 or more carriers; 255-bit PN sync (opened by a research sub-agent)"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-25.214", supports: "12 kW average EIRP and 13 dB PAPR limit"}
+      - {url: "https://www.nab.org/documents/newsRoom/pdfs/021408_SDARS.pdf", supports: "2008 repeater counts: XM about 794, Sirius about 124 (opened by a research sub-agent)"}
+      - {url: "https://www.sigidwiki.com/wiki/XM_Satellite_Radio", supports: "XM terrestrial 'COFDM: DQPSK' (secondary; opened by a research sub-agent)"}
+    unverified: ["subcarrier spacing and guard interval (derived)", "XM terrestrial numerology and whether it is one or two OFDM carriers", "current repeater locations", "min_snr_db"]
+    notes: "Indoors in a city the repeater block is often the only SDARS signal visible. Distinguish from 2.3 GHz WCS (band 30 LTE / n30 at 2305-2315 / 2350-2360 MHz) by band: SDARS repeaters never leave 2320-2345 MHz."
+
+  # =====================================================================================================
+  # BROADCAST AUXILIARY: WIRELESS MICROPHONES, IN-EAR MONITORS, WMAS, INTERCOM, ASSISTIVE LISTENING
+  # =====================================================================================================
+  - id: wireless_mic_uhf
+    name: "Analog FM wireless microphones (handheld / bodypack / plug-on; also analog cue, IFB and intercom links): Part 74 Subpart H LPAS, Part 15.236, Part 90.265(b)"
+    existing_entry: wireless_mic_uhf
+    standards: ["47 CFR 74.801-74.882 (LPAS)", "47 CFR 15.236 (unlicensed wireless microphones)", "47 CFR 90.265(b) (VHF wireless microphones for Part 90 eligibles)",
+                "ETSI EN 300 422-1 V2.2.1 section 4.2.4.2.2 Figure 1 (analog mask, incorporated by reference)"]
+    regulation: {us: "74.802 (LPAS bands), 74.861 (power, +-75 kHz max deviation, 0.005 % tolerance, <=200 kHz), 74.832 (eligibility incl. large venues and professional sound companies), 15.236 (unlicensed: TV channels, 614-616, 657-663 MHz), 90.265(b) (16 VHF frequencies 169.445-171.905 MHz)",
+                 ca: future, mx: future}
+    bands_mhz: {us: [[54, 72], [76, 88], [169.4, 172.0], [174, 216], [470, 608], [614, 616], [653, 663], [941.5, 944], [944, 952], [952.85, 956.25], [956.45, 959.85], [1435, 1525], [6875, 6900], [7100, 7125]], ca: future, mx: future}
+    channel: {raster_khz: 25, bandwidth_khz: [100, 200],
+              notes: "In TV channels and the 600 MHz duplex gap the carrier must sit an integer multiple of 25 kHz from the band edge and occupy <= 200 kHz (74.802(c), 15.236(f)). Licensed LPAS (Part 74): 653-657 MHz and 941.5-960 / 1435-1525 / 6875-6900 / 7100-7125 MHz;
+                     unlicensed (Part 15): TV channels 2-36 where vacant, 614-616 MHz (600 MHz guard band) and 657-663 MHz. The 617-652 / 663-698 MHz 600 MHz mobile bands are no longer usable. Part 90 VHF: 54 kHz or 200 kHz wide."}
+    prevalence: {us: common, ca: future, mx: future,
+                 note: "Every theatre, house of worship, school auditorium, hotel ballroom, conference centre, TV studio, stadium and touring production; hundreds of carriers at a large event. Analog FM is still the bulk of the installed base (Sennheiser ew G4, Shure SLX / BLX / ULX, Audio-Technica, Lectrosonics) alongside digital (wireless_mic_digital)."}
+    us_sites: [event_venue, indoor_office, indoor_medical, outdoor_urban, outdoor_suburban, indoor_home]
+    platform: [ground_mobile, ground_fixed]
+    rx_level: moderate
+    us_activity: "event-driven: rehearsals and performances, services (weekends), meetings during business hours, live TV / news production; continuous during an event"
+    lut:
+      modulation: "Wideband analog FM (F3E) with a compander (about 2:1) and an ultrasonic pilot / tone-key tone added to the audio"
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: [24000, 48000]
+      deviation_note: "Sennheiser ew G4: nominal +-24 kHz, peak +-48 kHz; rules allow up to +-75 kHz (74.861(e)(3))"
+      power_note: "Part 15: 50 mW EIRP in TV bands, 20 mW EIRP in 614-616 / 657-663 MHz; Part 74: 50 mW EIRP VHF TV bands, 250 mW conducted 470-608 MHz, 20 mW EIRP 653-657 MHz, 1 W 941.5-960 MHz, 250 mW 1435-1525 MHz; Part 90: 50 mW"
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null, note: "continuous carrier while the transmitter is on (carrier stays up during silence)"}
+      spectral_marks: ["single constant-envelope carrier, 100-200 kHz occupied, on a 25 kHz grid offset from the TV channel edge", "many carriers inside one or a few vacant TV channels at intermodulation-free (non-uniform) spacings",
+                       "ultrasonic pilot / tone key near 32 kHz in the demodulated baseband (Shure tone key, Sennheiser pilot tone)", "frequency tolerance 0.005 % (+-25 kHz at 500 MHz)"]
+      emission_designator: "F3E (e.g. 200KF3E / 110KF3E; per-product designators not checked)"
+    verify:
+      sync: []
+      matched_filter: "none (analog); FM discriminator over +-100 kHz"
+      known_structure: ["tone key / pilot: inaudible tone (about 32 kHz) on the audio; Shure uses it to carry battery and transmitter data", "compander: expanded audio has speech / music statistics; raw discriminator audio is strongly compressed",
+                        "IFB / cue variants use the same FM with mono programme audio; Lectrosonics Digital Hybrid Wireless puts a digitally encoded audio signal on an FM carrier (not decodable as plain FM audio)"]
+      measurable: ["carrier frequency mod 25 kHz relative to the TV channel edge", "peak deviation (p99 of instantaneous frequency) 24-75 kHz", "presence and frequency of an ultrasonic tone (25-35 kHz) in the discriminator output",
+                   "constant envelope", "co-located carrier sets that avoid 3rd-order intermodulation products"]
+    demod:
+      chain: "channelise 250 kHz -> FM discriminator -> measure / remove the 32 kHz pilot -> 1:2 expander (approximation of HDX / proprietary compander) -> de-emphasis -> audio"
+      integrity: ["none (analog); proof is the pilot tone + deviation range + speech after expansion"]
+      open_fields: ["audio (speech / vocals / instrument)", "tone-key data (battery state, transmitter type) in proprietary format"]
+      encryption: "none (analog). Digital-hybrid systems are not encrypted but need the proprietary decoder."
+      min_snr_db: 12
+      min_capture_ms: 50
+      complexity: low
+    references_impl: ["https://github.com/gnuradio/gnuradio (gr-analog FM demodulation)"]
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.802", supports: "LPAS bands incl. 653-657, 941.5-960, 1435-1525, 6875-6900, 7100-7125 MHz; 25 kHz offset rule; 200 kHz maximum"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.861", supports: "power limits per band, +-75 kHz maximum deviation, 0.005 % tolerance, ETSI EN 300 422-1 masks, WMAS limits"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.832", supports: "eligibility: broadcasters, networks, cable, film / TV producers, large venues, professional sound companies"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-15.236", supports: "unlicensed mics: TV channels, 614-616 and 657-663 MHz; 50 / 20 mW EIRP; 25 kHz offsets, 200 kHz, 0.005 %"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-90.265", supports: "16 VHF wireless-microphone frequencies 169.445-171.905 MHz, 54 / 200 kHz, 50 mW"}
+      - {url: "https://www.sennheiser.com/globalassets/digizuite/40941-en-ew_g4_specifications_manufacturer_declarations_06_2025.pdf", supports: "wideband FM, nominal / peak deviation +-24 / +-48 kHz, HDX compander, pilot-tone squelch, US frequency ranges"}
+      - {url: "https://www.shure.com/en-US/insights/squelch-circuitry-technology-in-wireless-audio-systems", supports: "tone-key squelch carries battery / transmitter data; 32 kHz tone on ULX (seen in search-result text only; page body not readable)"}
+    unverified: ["pilot / tone-key frequency (about 32 kHz; exact value per vendor not confirmed)", "compander ratio", "emission_designator", "min_snr_db"]
+    notes: "Stage 2 separates analog mics from narrowband LMR (12.5 kHz, CTCSS < 260 Hz) and from digital mics (non-constant envelope, symbol-rate line). The 608-614 MHz (channel 37) slot is WMTS / radio astronomy, never mics. A sensor at an event sees dozens to hundreds of these within 470-608 MHz."
+
+  - id: wireless_mic_digital
+    name: "Digital UHF wireless microphones (Shure ULX-D / Axient Digital / SLX-D / QLX-D, Sennheiser EW-DX / Digital 6000 / 9000, Sony DWX, Audio-Technica, Lectrosonics): proprietary single-carrier links <= 200 kHz"
+    existing_entry: "wireless_mic_uhf (digital variant)"
+    standards: ["proprietary per vendor", "ETSI EN 300 422-1 V2.2.1 Figure 2 (digital mask, incorporated by reference in 74.861 / 15.236)"]
+    regulation: {us: "same as wireless_mic_uhf: 47 CFR 74 Subpart H and 15.236", ca: future, mx: future}
+    bands_mhz: {us: [[470, 608], [614, 616], [653, 663], [941.5, 960], [1435, 1525]], ca: future, mx: future}
+    channel: {raster_khz: 25, bandwidth_khz: [125, 165, 200],
+              notes: "Shure ULX-D grant: 165KD1E, 470-534 MHz (G50 band), 20 mW. Sennheiser EW-DX: 200 kHz occupied, 146 equidistant channels per tuning range in standard mode and 293 in Link Density mode. Shure Axient Digital: High Density mode packs 47 channels per 6 MHz (vs 17 standard), about 125 kHz spacing."}
+    prevalence: {us: common, ca: future, mx: future, note: "Now the default for new professional, touring, broadcast and corporate installs; same venues as analog mics."}
+    us_sites: [event_venue, indoor_office, indoor_medical, outdoor_urban]
+    platform: [ground_mobile, ground_fixed]
+    rx_level: moderate
+    us_activity: "event-driven, as wireless_mic_uhf"
+    lut:
+      modulation: "proprietary digital, linear single-carrier (FCC emission class D1E on ULX-D, G1E / G1D on Sony DWX): not constant-envelope, unlike analog mics"
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: null
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null, note: "continuous; end-to-end audio latency 1.9 ms (EW-DX), 2.0 / 2.9 ms (Axient Digital standard / high density)"}
+      spectral_marks: ["flat, steep-sided carrier 125-200 kHz wide on the 25 kHz grid", "no ultrasonic pilot (no FM)", "envelope fluctuation and a symbol-rate cyclostationary line, which analog FM lacks"]
+      emission_designator: "165KD1E (Shure ULX-D); G1E / G1D (Sony DWX)"
+    verify:
+      sync: [{name: "proprietary frame sync", value_hex: null, bits: null, as_symbols: "not public", position: null, period_ms: null}]
+      matched_filter: "unknown (assume RRC; estimate roll-off from the spectrum edges)"
+      known_structure: ["single carrier per microphone, frequency-coordinated like analog mics", "AES-256 encryption available on Shure ULX-D / Axient Digital and Sennheiser EW-DX"]
+      measurable: ["occupied bandwidth", "symbol rate (cyclostationary line)", "constellation order after blind equalisation", "envelope PAPR (non-constant)", "carrier frequency on the 25 kHz grid"]
+    demod:
+      chain: "channelise -> blind symbol-rate estimation -> blind equaliser / carrier recovery -> constellation classification; no public framing, codec or FEC, so stop here"
+      integrity: ["none public; confirmation = band + 25 kHz grid + 125-200 kHz linear single carrier + stable symbol rate + no FM pilot"]
+      open_fields: ["none (proprietary audio codec; Sennheiser SePAC)"]
+      encryption: "Optional AES-256 on most professional systems; no public indicator, and the audio is undecodable even when unencrypted (proprietary codec)."
+      min_snr_db: 10
+      min_capture_ms: 20
+      complexity: medium
+    references_impl: []
+    sources:
+      - {url: "https://fccid.io/DD4ULXD1G50", supports: "ULX-D bodypack grants: Part 74 / 74H / 15C, 470-534 MHz, 0.02 W, emission 165KD1E"}
+      - {url: "https://www.sennheiser.com/globalassets/digizuite/40835-en-ew-dx_sk_product_specification_v1.3_en.pdf", supports: "EW-DX: 200 kHz occupied bandwidth, 1.9 ms latency, AES-256, 10 mW ERP, UHF ranges incl. 470.2-607.8 MHz, LD mode"}
+      - {url: "https://www.shure.com/americas/products/wireless-systems/axient-digital", supports: "Axient Digital: AES-256, latency 2.0 / 2.9 ms, 17 / 47 channels per 6 MHz (standard / high density) (search-result text)"}
+      - {url: "https://www.mixonline.com/technology/review-shure-axient-digital-wireless", supports: "125 kHz channel spacing in High Density mode (secondary; search-result text)"}
+      - {url: "https://pro.sony/en_AU/pdf/dwt-b03r", supports: "Sony DWT-B03R emission type G1E or G1D, WiDIF-HP interface (search-result text)"}
+    unverified: ["modulation type of every product", "symbol rates", "Axient Digital occupied bandwidth", "min_snr_db"]
+    notes: "Classification target is 'digital wireless microphone' as a class, not vendor; a vendor guess can be attempted from bandwidth (165 vs 200 kHz) and tuning ranges. Shure ULX-D / Axient Digital 'Shure proprietary digital'; Sennheiser and Sony publish no modulation either."
+
+  - id: wmas_wideband_audio
+    name: "Wireless Multichannel Audio Systems (WMAS): wideband bidirectional multicarrier TDMA/TDD audio (Sennheiser Spectera and successors)"
+    existing_entry: null
+    standards: ["proprietary", "47 CFR 15.236 and 74.861 WMAS provisions (FCC rules effective 2024; 89 FR 83798, Oct. 18 2024)", "ETSI EN 300 422-1 V2.2.1 Figure 3 (WMAS mask)"]
+    regulation: {us: "15.236(c), (d)(1)(ii)-(iii), (f)(2): unlicensed WMAS only in TV channels and 657-663 MHz, <= 6 MHz inside a single TV channel, >= 3 audio channels per MHz, 50 mW EIRP (<= 1 MHz) or 100 mW EIRP (> 1 MHz). 74.861(d)(4)(iii), (e)(5): licensed WMAS up to 6 MHz in TV bands, 4 MHz in 653-657 MHz, up to 20 MHz in the other LPAS bands (941.5-960, 1435-1525 MHz)",
+                 ca: future, mx: future}
+    bands_mhz: {us: [[470, 608], [653, 663], [941.5, 960], [1435, 1525]], ca: future, mx: future}
+    channel: {raster_khz: 6000, bandwidth_khz: [6000], notes: "In the TV bands the WMAS channel must fall entirely within one 6 MHz TV channel (2-36), i.e. it aligns with the TV raster. Spectera: 6 MHz (US) or 8 MHz RF channel; UHF 470-608 MHz and 1G4 1435-1525 MHz in the US (630-698 / 1350-1400 MHz are licensed elsewhere)."}
+    prevalence: {us: rare, ca: future, mx: future, note: "Emerging since 2024-2025 at large productions (Broadway, touring, broadcast, houses of worship with large mic counts). Expect growth; one RF channel replaces dozens of narrowband mics and IEMs."}
+    us_sites: [event_venue, indoor_office]
+    platform: [ground_fixed, ground_mobile]
+    rx_level: moderate
+    us_activity: "event-driven (rehearsals, performances, productions)"
+    lut:
+      modulation: "multicarrier (OFDM-type), TDMA, TDD; one base station serves up to 128 mobile devices / 128 audio links in one RF channel, downlink (IEM / control) and uplink (mics) in time slots"
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: null
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: null, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null,
+               note: "TDD frame not published; audio link modes give the latency budget: 0.7 ms (stereo ultra-low latency) to 15.2 ms (OPUS max link density); 11 link modes; codecs OPUS, SeDAC, PCM; each link uses 0.78-25 % of the RF carrier"}
+      spectral_marks: ["flat ~6 MHz multicarrier block exactly inside one vacant TV channel", "TDD: downlink / uplink bursts alternate, so the block is not continuous like ATSC", "no 8-VSB pilot, no ATSC 3.0 bootstrap"]
+      emission_designator: null
+    verify:
+      sync: [{name: "proprietary", value_hex: null, bits: null, as_symbols: "not public", position: null, period_ms: null}]
+      matched_filter: "unknown; CP correlation if the multicarrier is CP-OFDM (to be measured)"
+      known_structure: ["single RF channel, bidirectional, TDMA / TDD", "must be outside the protected contour of a co-channel TV station (4 km beyond it), so a 6 MHz OFDM block on a channel used by a local TV station is not WMAS"]
+      measurable: ["occupied bandwidth (6 MHz)", "alignment with TV channel edges", "TDD burst period and duty", "uplink vs downlink power steps (mobiles are 10-50 mW, base up to 100 mW)", "subcarrier spacing / CP from CP autocorrelation"]
+    demod:
+      chain: "channelise 6 MHz -> burst detection -> CP / subcarrier-spacing estimation -> stop (no public framing)"
+      integrity: ["none public"]
+      open_fields: ["none"]
+      encryption: "AES-256 (CTR mode) end-to-end on Spectera; no public indicator."
+      min_snr_db: null
+      min_capture_ms: 50
+      complexity: high
+    references_impl: []
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-15.236", supports: "WMAS definition, bands, 6 MHz inside one TV channel, 3 audio channels per MHz, 50 / 100 / 20 mW EIRP"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.861", supports: "licensed WMAS: 6 MHz TV bands, 4 MHz in 653-657 MHz, 20 MHz elsewhere, ETSI Figure 3 mask"}
+      - {url: "https://sennheiser.com/globalassets/digizuite/49306-en-spectera_basestation_product_specification_v1.5_en.pdf", supports: "Spectera base station: multicarrier / TDMA / TDD, 6 or 8 MHz, up to 128 mobiles and links per RF channel, UHF 470-608 / 630-698 MHz and 1G4 ranges, audio link mode table (latency 0.7-15.2 ms), AES-256 CTR, 10-100 mW"}
+      - {url: "https://sennheiser.com/globalassets/digizuite/49903-en-spectera-system-architects-specification-de.pdf", supports: "bidirectional multicarrier / TDMA / TDD WMAS, single RF carrier, AES-256 end-to-end"}
+    unverified: ["subcarrier spacing / FFT size / TDD frame period", "other vendors' WMAS products on sale in the US by late 2026", "min_snr_db"]
+    notes: "Classifier risk: a WMAS block looks like a TV signal at stage 1. Stage-2 discriminators: TDD burstiness, no ATSC sync structures, channel normally vacant in the TV licence database."
+
+  - id: iem_ifb_fm_stereo
+    name: "Wireless in-ear monitors (IEM) and IFB / cue receivers: analog wideband FM stereo multiplex (19 kHz pilot) or FM mono in the UHF TV band"
+    existing_entry: null
+    standards: ["proprietary; FM stereo multiplex with 19 kHz MPX pilot (same baseband structure as broadcast FM, 47 CFR 73.322 analogue)", "47 CFR 74 Subpart H / 15.236 frequency and power rules as wireless_mic_uhf"]
+    regulation: {us: "as wireless_mic_uhf (74.802, 74.861, 15.236); IFB / cue also in LPAS bands 26.100-26.480, 161.625-161.775, 450-451 and 455-456 MHz (74.802(a))", ca: future, mx: future}
+    bands_mhz: {us: [[470, 608], [614, 616], [653, 663], [941.5, 960], [26.1, 26.48], [161.625, 161.775], [450, 451], [455, 456]], ca: future, mx: future}
+    channel: {raster_khz: 25, bandwidth_khz: [200], notes: "200 kHz maximum like microphones; stereo IEM transmitters run continuously from the stage / monitor position."}
+    prevalence: {us: common, ca: future, mx: future, note: "Most concerts, touring productions, houses of worship with a band, broadcast studios (IFB to presenters). Fewer carriers than mics but higher power (up to 50-100 mW) and continuous."}
+    us_sites: [event_venue, outdoor_urban, indoor_office]
+    platform: [ground_fixed, ground_mobile]
+    rx_level: moderate
+    us_activity: "event-driven: continuous during rehearsals and shows / broadcasts"
+    lut:
+      modulation: "wideband FM stereo multiplex: L+R baseband, 19 kHz pilot, L-R DSB-SC on 38 kHz (MPX), plus compander; IFB variants are FM mono"
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: [24000, 48000]
+      deviation_note: "Sennheiser ew IEM G4: nominal +-24 kHz, peak +-48 kHz, MPX pilot 19 kHz at +-5 kHz deviation"
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null}
+      spectral_marks: ["single constant-envelope FM carrier in 470-608 MHz with the broadcast-style 19 kHz pilot in the demodulated baseband", "no RDS, no 57 kHz subcarrier, peak deviation about 48 kHz instead of 75 kHz"]
+      emission_designator: null
+    verify:
+      sync: []
+      matched_filter: "as fm_broadcast stereo decoder"
+      known_structure: ["19 kHz pilot at +-5 kHz deviation (about 10 % of peak) and 38 kHz L-R DSB-SC phase-locked to it", "audio is the stage monitor mix (often dry vocals / click track)"]
+      measurable: ["19 kHz pilot presence and level relative to peak deviation", "38 kHz L-R energy", "peak deviation 40-50 kHz", "carrier on the 25 kHz grid in a TV channel"]
+    demod:
+      chain: "channelise 250 kHz -> FM discriminator -> pilot PLL at 19 kHz -> stereo decode (as fm_broadcast) -> expander -> audio"
+      integrity: ["none (analog); the 19 kHz pilot in a UHF TV-band carrier is the proof"]
+      open_fields: ["monitor mix audio, talkback, click track"]
+      encryption: "none (analog). Digital IEM systems (e.g. Shure Axient / PSM digital, WMAS) are proprietary and listed under wireless_mic_digital / wmas_wideband_audio."
+      min_snr_db: 15
+      min_capture_ms: 50
+      complexity: low
+    references_impl: ["https://github.com/bastibl/gr-rds (stereo-multiplex front end)"]
+    sources:
+      - {url: "https://www.sennheiser.com/globalassets/digizuite/40941-en-ew_g4_specifications_manufacturer_declarations_06_2025.pdf", supports: "SR IEM G4: wideband FM stereo (MPX pilot tone), MPX pilot 19 kHz / +-5 kHz, nominal / peak deviation +-24 / +-48 kHz, HDX compander, 50 mW max"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.802", supports: "LPAS bands incl. 26.1-26.48, 161.625-161.775, 450-451, 455-456 MHz used for cue / IFB"}
+    unverified: ["Shure PSM series multiplex parameters", "IFB product deviation and bands", "whether IEMs are certified under 74H / 15.236 as 'wireless microphones' (assumed)"]
+    notes: "Useful negative test against fm_broadcast and part15_fm_microtransmitter: same multiplex, but carrier in 470-608 / 941-960 MHz and no RDS."
+
+  - id: dect_band_pro_audio
+    name: "DECT-PHY professional audio in the US 1920-1930 MHz UPCS band: conference-room wireless microphones, wireless intercom beltpacks, drive-thru headsets"
+    existing_entry: "dect_6_0 (same physical layer; listed here for the audio / intercom site mapping)"
+    standards: ["ETSI EN 300 175-2 V2.9.1 (DECT physical layer)", "47 CFR 15.323 (1920-1930 MHz UPCS etiquette)", "vendor-specific MAC / audio layers"]
+    regulation: {us: "47 CFR Part 15 Subpart D, 15.323 (emission bandwidth < 2.5 MHz, listen-before-talk 10 ms for 10 ms frames, acknowledgement within 1 s)", ca: future, mx: future}
+    bands_mhz: {us: [[1920, 1930]], ca: future, mx: future}
+    channel: {raster_khz: 1728, bandwidth_khz: [1728],
+              notes: "Five DECT carriers fall inside 1920-1930 MHz on the DECT 1.728 MHz grid: 1921.536, 1923.264, 1924.992, 1926.720, 1928.448 MHz (EN 300 175-2 Annex F carrier tables)."}
+    prevalence: {us: common, ca: future, mx: future,
+                 note: "Conference-room table / gooseneck mics (e.g. Shure Microflex Wireless, Sennheiser SpeechLine Digital Wireless), production intercom beltpacks (e.g. Clear-Com FreeSpeak II, Riedel Bolero), quick-service-restaurant drive-thru headsets. Product attributions from general knowledge; the PHY facts are from the standard."}
+    us_sites: [indoor_office, event_venue, roadside, indoor_industrial, indoor_medical]
+    platform: [ground_fixed, ground_mobile]
+    rx_level: moderate
+    us_activity: "business hours (meetings, drive-thru opening hours) and event-driven (productions); base stations send a beacon slot continuously"
+    lut:
+      modulation: "GFSK, BT 0.5, nominal peak deviation 288 kHz, 1.152 MSym/s (DECT)"
+      symbol_rate_hz: 1152000
+      bit_rate_bps: 1152000
+      deviation_hz: [288000]
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: 0.368, duty: null, frame_ms: 10, slot_ms: 0.41667, superframe_ms: 160, hop: null,
+               note: "frame 11 520 symbols = 10 ms, 24 full slots of 480 symbols (normally 0-11 base-to-portable, 12-23 portable-to-base, duplex pair 5 ms apart); basic packet P32 = 420 or 424 symbols (0.365 / 0.368 ms) = 32-symbol S-field + 388-symbol D-field + 4-symbol Z-field; multiframe 160 ms"}
+      spectral_marks: ["TDMA bursts on the five 1.728 MHz-spaced carriers inside 1920-1930 MHz", "duplex bursts exactly 5 ms apart", "a base station with many beltpacks / mics fills several slots per frame on several carriers"]
+      emission_designator: null
+    verify:
+      sync: [{name: "DECT S-field, RFP (base) transmissions", value_hex: "AAAAE98A", bits: 32, as_symbols: "1010 1010 1010 1010 1110 1001 1000 1010, s0 first", position: "start of every RFP burst", period_ms: 10},
+             {name: "DECT S-field, PP (portable) transmissions", value_hex: "55551675", bits: 32, as_symbols: "0101 0101 0101 0101 0001 0110 0111 0101 (inverse of the RFP pattern)", position: "start of every PP burst", period_ms: 10}]
+      matched_filter: "Gaussian (BT 0.5) frequency pulse; FM discriminator + symbol timing at 1.152 MHz"
+      known_structure: ["S-field (32) + A-field (64, with 16-bit R-CRC) + B-field + X-field per slot (EN 300 175-3; see dect_6_0)", "base burst on slot k is answered by the portable on slot k + 12 (5 ms later)"]
+      measurable: ["carrier on the five-carrier grid", "1.152 MSym/s", "deviation about 288 kHz", "10 ms frame and 5 ms duplex spacing", "S-field polarity (base vs portable)"]
+    demod:
+      chain: "as dect_6_0: burst detect -> GFSK discriminator -> S-field correlation -> A-field (RFPI / identities, CRC) -> B-field audio (vendor codec, often encrypted)"
+      integrity: ["A-field R-CRC 16 bits and X-field CRC (EN 300 175-3; constants carried in the dect_6_0 record)"]
+      open_fields: ["A-field identities and system information (RFPI) when the device uses standard DECT MAC", "slot / carrier occupancy (number of active beltpacks or mics)"]
+      encryption: "Audio usually encrypted (DECT standard cipher or vendor AES); no clear-text audio. Vendor MAC layers may deviate from standard DECT, so A-field parsing can fail even when the S-field matches."
+      min_snr_db: 10
+      min_capture_ms: 20
+      complexity: medium
+    references_impl: ["https://github.com/pavelyazev/gr-dect2 (DECT PHY receiver; not opened in this family's research)"]
+    sources:
+      - {url: "https://www.etsi.org/deliver/etsi_en/300100_300199/30017502/02.09.01_60/en_30017502v020901p.pdf", supports: "1 152 ksymbol/s, 11 520-symbol 10 ms frame, 24 full slots, S-field patterns, 288 kHz deviation, Annex F carrier tables incl. 1 921,536-1 928,448 MHz"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-15.323", supports: "1920-1930 MHz band, emission bandwidth < 2.5 MHz, monitoring and acknowledgement etiquette"}
+    unverified: ["product attributions (Shure MXW, Sennheiser SpeechLine DW, Clear-Com FreeSpeak II, Riedel Bolero, drive-thru headsets) and which of them keep the standard DECT MAC", "encryption per product"]
+    notes: "Physical layer identical to DECT 6.0 cordless phones (family 05); stage 3 distinguishes them only by identities / MAC content. Clear-Com and others also sell 900 MHz FHSS and 2.4 / 5 GHz intercoms (not researched here)."
+
+  - id: wireless_mic_2g4
+    name: "2.4 GHz digital wireless microphones and camera-mic kits (e.g. Shure GLX-D, Sennheiser XS Wireless Digital, Line 6, RODE Wireless GO, DJI Mic, Audio-Technica System 10)"
+    existing_entry: "ism_2g4_proprietary_gfsk (generic 2.4 GHz proprietary class)"
+    standards: ["proprietary", "47 CFR 15.247 / 15.249 (assumed authorisation rules for 2.4 GHz ISM devices)"]
+    regulation: {us: "Part 15 ISM 2400-2483.5 MHz (rule section per product not checked)", ca: future, mx: future}
+    bands_mhz: {us: [[2400, 2483.5]], ca: future, mx: future}
+    channel: {raster_khz: null, bandwidth_khz: null, notes: "proprietary frequency-agile narrowband links; parameters not found in opened sources"}
+    prevalence: {us: common, ca: future, mx: future, note: "Very common with content creators, small venues, schools and houses of worship because no frequency coordination is needed."}
+    us_sites: [event_venue, indoor_office, indoor_home, outdoor_urban]
+    platform: ground_mobile
+    rx_level: weak
+    us_activity: "on demand (recording, presentations, performances)"
+    lut:
+      modulation: null
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: null
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: null, frame_ms: null, slot_ms: null, superframe_ms: null, hop: "frequency-agile / hopping (product-specific)"}
+      spectral_marks: ["short periodic bursts at a fixed frame rate (low-latency audio), several fixed or hopping channels inside 2400-2483.5 MHz"]
+      emission_designator: null
+    verify:
+      sync: []
+      matched_filter: null
+      known_structure: ["continuous periodic burst train while the mic is on (audio streaming), unlike bursty Wi-Fi / BLE advertising"]
+      measurable: ["burst period and length", "per-burst bandwidth", "hop set", "symbol rate / FSK deviation"]
+    demod:
+      chain: "not attempted (no public framing); classify at stage 2 by periodic burst train + bandwidth"
+      integrity: []
+      open_fields: []
+      encryption: "unknown; proprietary"
+      min_snr_db: null
+      min_capture_ms: 100
+      complexity: high
+    references_impl: []
+    sources: []
+    unverified: ["every technical field: no product specification was opened (manufacturer pages were not reachable and the search budget ran out)"]
+    notes: "Placeholder so the catalog has a class name for these emitters; stage-1 signature to be filled from captures. Family 05 (2.4 GHz proprietary GFSK) may own the PHY."
+
+  - id: assistive_listening_fm
+    name: "FM assistive listening systems (hearing assistance in theatres, places of worship, courtrooms, classrooms, tour-guide systems): 72-76 MHz Part 15 and 216-217 MHz LPRS"
+    existing_entry: null
+    standards: ["47 CFR 15.237 (72.0-73.0, 74.6-74.8, 75.2-76.0 MHz auditory assistance devices)", "47 CFR Part 95 Subpart J LPRS (95.2103 definition, 95.2163 channels, 95.2179 masks)"]
+    regulation: {us: "15.237: auditory assistance only, emission within 200 kHz, 80 mV/m at 3 m (average); LPRS 216-217 MHz: standard 25 kHz, extra 50 kHz and narrowband 5 kHz channels", ca: future, mx: future}
+    bands_mhz: {us: [[72.0, 73.0], [74.6, 74.8], [75.2, 76.0], [216.0, 217.0]], ca: future, mx: future}
+    channel: {raster_khz: [25, 50, 5], bandwidth_khz: [200, 25, 50, 5],
+              notes: "72-76 MHz: most products use 17 channels between 72.1 and 75.8 MHz, up to 200 kHz wide (wide-band) or narrower. LPRS: standard channels 1-40 at 216.0125-216.9875 MHz (25 kHz), extra-band 41-60 at 216.025-216.975 MHz (50 kHz), narrowband 61-260 at 216.0025-216.9975 MHz (5 kHz); channels 19, 20, 50 and 151-160 reserved for law-enforcement tracking; 216.750-217.000 MHz also AMTS network control."}
+    prevalence: {us: common, ca: future, mx: future, note: "Required in many US assembly areas (ADA); present in most theatres, arenas, large churches, courtrooms and lecture halls. 72 MHz is the dominant legacy band; 216 MHz used by several product lines."}
+    us_sites: [event_venue, indoor_office, indoor_medical]
+    platform: ground_fixed
+    rx_level: moderate
+    us_activity: "event-driven: during performances, services, court sessions and lectures; often left on continuously in permanent installs"
+    lut:
+      modulation: "analog FM (mono speech / programme audio); wide-band variants at 72-76 MHz, narrow-band FM on 25 / 50 kHz LPRS channels"
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: null
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null}
+      spectral_marks: ["single constant-envelope carrier in 72-76 MHz (inside the gap between TV channels 4 and 5) or 216-217 MHz", "low power: 80 mV/m at 3 m is about 2 mW EIRP (computed), so usually only within or near the building"]
+      emission_designator: null
+    verify:
+      sync: []
+      matched_filter: "none (analog)"
+      known_structure: ["carrier inside the 15.237 sub-bands (72.0-73.0, 74.6-74.8, 75.2-76.0) or on an LPRS channel centre", "audio = the venue's PA / programme feed (so it correlates with the room sound and with the venue's wireless mics)"]
+      measurable: ["carrier frequency vs the 17-channel 72-76 MHz plan or the LPRS channel tables", "deviation / occupied bandwidth (wide vs narrow)", "constant envelope", "speech-band audio"]
+    demod:
+      chain: "channelise (200 kHz or 25 kHz) -> FM discriminator -> de-emphasis -> audio"
+      integrity: ["none (analog)"]
+      open_fields: ["venue programme audio"]
+      encryption: "none (analog); digital systems in 2.4 GHz / Wi-Fi (e.g. Auracast, app-based) are not covered here"
+      min_snr_db: 12
+      min_capture_ms: 50
+      complexity: low
+    references_impl: []
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-15.237", supports: "72.0-73.0, 74.6-74.8, 75.2-76.0 MHz, auditory assistance only, 200 kHz band, 80 mV/m at 3 m"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-95.2163", supports: "LPRS channel tables 216.0025-216.9975 MHz, law-enforcement tracking channels, AMTS segment"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-95.2103", supports: "LPRS purpose includes auditory assistance and health-care communications"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-95.2179", supports: "LPRS emission masks for 5 / 25 / 50 / 250 kHz channels"}
+      - {url: "https://en.wikipedia.org/wiki/Assistive_listening_device", supports: "most FM assistive listening devices use seventeen channels between 72.1 and 75.8 MHz"}
+    unverified: ["deviation of typical products", "the 17-channel centre frequencies", "ADA requirement wording", "share of 216 MHz vs 72 MHz installs"]
+    notes: "Same 72-76 MHz band also holds Part 90 fixed / mobile and 72 MHz R/C model control (other families). Infrared and induction-loop (AFILS, audio-frequency magnetic) hearing systems are not RF in the SDR's range: see out_of_scope."
+
+  # =====================================================================================================
+  # BROADCAST AUXILIARY: ENG / TV PICKUP, STL, REMOTE PICKUP
+  # =====================================================================================================
+  - id: bas_eng_cofdm_video
+    name: "TV broadcast auxiliary video links: ENG trucks, news helicopters, wireless (RF) cameras and wireless video assist: DVB-T COFDM (2K) and proprietary narrow-band COFDM"
+    existing_entry: null
+    standards: ["ETSI EN 300 744 V1.6.2 (DVB-T)", "vendor modes: Domo UMVL and narrow-band (NB) COFDM, Vislink LMS-T, DVB-T2 on newer units", "47 CFR 74 Subpart F (TV BAS), 74.870 (wireless video assist)"]
+    regulation: {us: "74.602 (TV pickup / STL / relay bands: 2 GHz Band A A1r-A7r 2025.5-2109.5 MHz in 12 MHz channels plus 25 kHz data-return-link channels 2025.0-2025.5 and 2109.5-2110.0 MHz; 2450-2483.5 MHz shared with ISM; 6425-6525 MHz; 6875-7125 MHz in 25 MHz channels; 12.7-13.25 GHz), 74.637 (emission masks), 74.870 (wireless video assist: <= 6 MHz in TV channels 8-12 and 14-36, 250 mW ERP, scheduled productions only)",
+                 ca: future, mx: future}
+    bands_mhz: {us: [[2025.0, 2110.0], [2450.0, 2483.5], [6425.0, 6525.0], [6875.0, 7125.0], [180.0, 210.0], [470.0, 608.0]], ca: future, mx: future}
+    channel: {raster_khz: [12000, 17000, 25000, 6000], bandwidth_khz: [8000, 7000, 6000, 2500, 1250, 625],
+              notes: "2 GHz: A1r 2025.5-2037.5, A2r 2037.5-2049.5, A3r 2049.5-2061.5, A4 2061.5-2073.5, A5r 2073.5-2085.5, A6r 2085.5-2097.5, A7r 2097.5-2109.5 MHz. 2.4 GHz: 2450-2467 and 2467-2483.5 MHz. 7 GHz: 6875-6900 ... 7100-7125 MHz (10 x 25 MHz). Transmitters select 8 / 7 / 6 MHz DVB-T or 2.5 / 1.25 / 0.625 MHz narrow-band modes inside these channels.
+                     Wireless video assist (film / TV sets) uses up to 6 MHz inside one TV channel 8-12 (180-210 MHz) or 14-36."}
+    prevalence: {us: occasional, ca: future, mx: future,
+                 note: "Still used for news helicopters, stadium / golf / parade RF cameras and large live events; much day-to-day truck ENG has moved to bonded cellular (LiveU, TVU, Dejero), so occupancy is event-driven. 2 GHz is the main helicopter / truck band; 6.5 / 7 GHz for longer hops and cameras at events."}
+    us_sites: [event_venue, outdoor_urban, outdoor_suburban, roadside, tower_site, airport]
+    platform: [ground_mobile, aircraft, ground_fixed]
+    rx_level: moderate
+    us_activity: "on demand: breaking news, traffic, sports and scheduled live events; wireless video assist only during scheduled productions"
+    lut:
+      modulation: "DVB-T COFDM, 2K mode (1705 carriers), QPSK / 16-QAM / 64-QAM, inner code rate 1/2-7/8, guard 1/4-1/32; narrow-band proprietary COFDM (QPSK / 16-QAM / BPSK / 8PSK, rate 1/3 or 2/3, guard 1/8 or 1/16); some DVB-T2"
+      symbol_rate_hz: [4464.29, 3906.25, 3348.21]
+      symbol_rate_note: "these are the 2K subcarrier spacings (1/Tu) for 8 / 7 / 6 MHz; OFDM symbol rate = 1 / (Tu (1 + GI))"
+      bit_rate_bps: [3732000, 31668000]
+      bit_rate_note: "Domo SOLO7 DVB-T range (6 MHz QPSK 1/2 GI 1/4 to 8 MHz 64-QAM 7/8 GI 1/32); NB modes 144 kbit/s to 4.879 Mbit/s"
+      deviation_hz: null
+      ofdm: {scs_hz: [4464.29, 3906.25, 3348.21], cp_us: [56, 28, 14, 7, 64, 74.67], fft_size: 2048, n_used: 1705, symbol_us: [224, 256, 298.67],
+             note: "elementary period T = 7/64 us (8 MHz), 1/8 us (7 MHz), 7/48 us (6 MHz); Tu = 2048 T; occupied (K-1)/Tu = 7.61 / 6.66 / 5.71 MHz. cp_us lists GI 1/4, 1/8, 1/16, 1/32 at 8 MHz, then GI 1/4 at 7 and 6 MHz."}
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: [19.04, 21.76, 25.39], slot_ms: null, superframe_ms: null, hop: null,
+               note: "frame = 68 OFDM symbols, super-frame = 4 frames; frame_ms given for 8 / 7 / 6 MHz with GI 1/4"}
+      spectral_marks: ["flat COFDM block 5.71-7.61 MHz wide (or 0.6-2.5 MHz NB) centred in a 12 MHz (2 GHz) or 25 MHz (7 GHz) BAS channel", "boosted continual pilots (45 in 2K) visible as faint lines in a long average",
+                       "2 GHz downlinks from helicopters move in Doppler / level with aircraft motion", "25 kHz data-return-link (DRL) carriers at 2025.0-2025.5 / 2109.5-2110.0 MHz for camera control"]
+      emission_designator: null
+    verify:
+      sync: [{name: "DVB-T TPS synchronisation word", value_hex: "35EE (frames 1 and 3) / CA11 (frames 2 and 4)", bits: 16, as_symbols: "s1-s16 = 0011010111101110 or its inverse 1100101000010001, DBPSK in time on all 17 TPS carriers (2K)", position: "TPS bits 1-16 of each 68-symbol frame", period_ms: "one frame (19-25 ms)"},
+             {name: "DVB-T pilot reference sequence", value_hex: null, bits: null, as_symbols: "PRBS x^11 + x^2 + 1, register initialised to all ones, one value per carrier starting at the first active carrier; sets the BPSK sign of every continual / scattered pilot and the TPS initial phase", position: "every symbol (scattered pilots every 12th carrier, shifted by 3 per symbol; 45 continual pilots at fixed indices)", period_ms: null}]
+      matched_filter: "OFDM: guard-interval correlation at lag Tu (224 / 256 / 298.67 us); correlation with the known continual-pilot comb after FFT"
+      known_structure: ["TPS: 68 bits per frame = 1 init + 16 sync + 37 information (length indicator, frame number, constellation, hierarchy, HP / LP code rates, guard interval, transmission mode, cell ID) + 14 parity of BCH(67,53, t = 2), h(x) = x^14 + x^9 + x^8 + x^6 + x^5 + x^4 + x^2 + x + 1",
+                        "outer code RS(204,188, t = 8); energy dispersal PRBS 1 + x^14 + x^15; inner convolutional mother code rate 1/2, K = 7, G1 = 171 oct, G2 = 133 oct, punctured",
+                        "MPEG-2 TS payload: H.264 / HEVC video from the camera encoder"]
+      measurable: ["occupied bandwidth (5.71 / 6.66 / 7.61 MHz or NB widths)", "Tu and guard from CP correlation", "continual-pilot comb", "TPS-decoded mode, constellation, code rate, guard", "channel position in the 2 GHz A1r-A7r or 7 GHz plan"]
+    demod:
+      chain: "channelise -> CP correlation (mode, GI, timing, fractional CFO) -> FFT 2048 -> integer CFO from continual pilots -> TPS (DBPSK over 17 carriers, sync word, BCH) -> channel estimation from scattered pilots -> demap -> inner deinterleave -> Viterbi -> outer deinterleave -> RS(204,188) -> de-randomise -> MPEG-TS -> PSI (PAT / PMT, CRC-32) -> video"
+      integrity: ["TPS BCH(67,53) and the alternating TPS sync word", "RS(204,188) per TS packet", "PSI section CRC-32 (0x04C11DB7)"]
+      open_fields: ["TPS: constellation, code rate, guard interval, 2K / 8K mode, cell ID", "TS PSI: programme / service IDs (often the encoder's default service name)", "video and audio if not scrambled"]
+      encryption: "Optional link scrambling (vendor AES or BISS) on the transport stream; indicator: TS transport_scrambling_control bits != 00 while the PSI stays clear. Narrow-band / UMVL / LMS-T modes are proprietary and not decodable."
+      min_snr_db: 5
+      min_snr_basis: "estimate: QPSK rate 1/2 decodes at a few dB C/N; 64-QAM 7/8 needs about 20 dB. TPS / CP detection works near 0 dB"
+      min_capture_ms: 100
+      min_capture_note: "one DVB-T frame (19-25 ms) contains a full TPS block; four frames (about 100 ms) cover both sync-word polarities"
+      complexity: high
+    references_impl: ["https://github.com/gnuradio/gnuradio (gr-dtv DVB-T transmitter blocks)", "https://github.com/drmpeg/gr-dvbt (receiver; not opened)"]
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.602", supports: "TV BAS bands and channels, A1r-A7r 2 GHz plan, DRL channels, 2450-2483.5 MHz ISM sharing, 6875-7125 MHz"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.637", supports: "emission limits for FM / digital / VSB TV auxiliary"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.870", supports: "wireless video assist: 6 MHz in channels 8-12 / 14-36, 250 mW ERP, scheduled productions only"}
+      - {url: "https://www.etsi.org/deliver/etsi_en/300700_300799/300744/01.06.02_60/en_300744v010602p.pdf", supports: "2K numerology, elementary period per bandwidth, 68-symbol frame, 45 continual pilots, 17 TPS carriers, TPS sync words, BCH(67,53) polynomial, pilot PRBS, RS(204,188), 1 + x^14 + x^15 randomiser, 171 / 133 octal code"}
+      - {url: "https://www.broadcastrental.com/api/download-file/32766", supports: "Domo SOLO7 (July 2018): DVB-T 8 / 7 / 6 MHz, QPSK-64QAM, FEC 1/2-7/8, GI 1/4-1/32, 3.732-31.668 Mbit/s; NB 2.5 / 1.25 / 0.625 MHz modes; UMVL; bands 200 MHz-8.9 GHz (opened by a research sub-agent; text in scratchpad solo.txt)"}
+      - {url: "https://www.tvtechnology.com/broadcast-engineering/eng-trucks-evolve-with-changing-wireless-landscape", supports: "2016: microwave ENG not dead, bonded cellular in trucks, LTE trials in 2 GHz BAS (secondary)"}
+    unverified: ["which DVB-T bandwidth US 2 GHz users select inside the 12 MHz channels", "share of DVB-T vs proprietary / DVB-T2 on air in 2026", "Vislink parameters (data sheets blocked)", "encryption support per product", "WVAD equipment and modulation", "min_snr_db"]
+    notes: "TV STL / ICR fixed links (2 GHz, 6.875-7.125 GHz, 12.7-13.25 GHz) are point-to-point: single-carrier QAM IP radios (QPSK to 1024-QAM) or DVB-T-based ASI links in older gear (vendor sheets seen only in search results). Off-beam they are below the noise; treat a continuous wide QAM carrier in 6875-7125 MHz near a TV tower as a likely TV STL.
+            Unlicensed 5 GHz camera links (e.g. Teradek) belong to family 05."
+
+  - id: aural_stl_950
+    name: "Aural studio-transmitter links (STL) and intercity relays at 944-952 MHz: analog composite FM and digital QAM"
+    existing_entry: null
+    standards: ["47 CFR 74 Subpart E (aural broadcast auxiliary)", "vendor equipment: Moseley PCL 6000 series (analog), Moseley Starlink SL9003Q (digital), others"]
+    regulation: {us: "74.502(b) (944-952 MHz in 25 kHz segments, stacked up to 300 kHz, up to 20 segments / 500 kHz for one station's programme; 942-944 MHz grandfathered), 74.535 (FM and digital emission masks)", ca: future, mx: future}
+    bands_mhz: {us: [[944.0, 952.0], [942.0, 944.0]], ca: future, mx: future}
+    channel: {raster_khz: 25, bandwidth_khz: [110, 200, 250, 300, 500], notes: "segment centres 944.0125 + n x 0.025 MHz; an odd number of stacked segments is centred on a listed frequency, an even number between two"}
+    prevalence: {us: occasional, ca: future, mx: future, note: "Radio World (Sept 2025): still used by 'perhaps thousands' of US radio stations as primary or backup STL, increasingly replaced by IP links. One-way, continuous, highly directional (yagi / grid) from the studio roof to the transmitter site."}
+    us_sites: [tower_site, outdoor_urban, outdoor_suburban]
+    platform: ground_fixed
+    rx_level: weak
+    us_activity: "continuous 24/7 (on-air programme feed)"
+    lut:
+      modulation: "analog: direct FM of the full FM-stereo composite (or mono audio) plus optional subcarriers; digital: single-carrier 16 / 32 / 64-QAM"
+      symbol_rate_hz: null
+      bit_rate_bps: [1024000, 1536000, 2048000]
+      bit_rate_note: "SL9003Q payloads: 2-ch linear audio 32 kHz sampling + data = 1024 kbit/s, 48 kHz = 1536 kbit/s, 4-ch = 2048 kbit/s"
+      deviation_hz: [50000, 40000]
+      deviation_note: "PCL 6010: +-50 kHz for 100 % composite, +-40 kHz mono; MUX subcarriers add +-5 / +-7.5 kHz"
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null}
+      spectral_marks: ["analog composite: FM carrier with the station's stereo multiplex as baseband (19 kHz pilot, 38 kHz L-R, often 57 kHz RDS) plus MUX subcarriers at 110 kHz (control) and 185 kHz (second programme); mono STLs use 26 kHz (control) and 67 kHz (programme) subcarriers",
+                       "digital: flat QAM carrier 200 / 250 / 300 / 500 kHz wide on the 25 kHz grid"]
+      emission_designator: "500F9 (PCL composite), 110F3 / 110F9 / 230F9 (PCL mono), 200KD7W / 250KD7W / 300KD7W (SL9003Q)"
+    verify:
+      sync: []
+      matched_filter: "analog: FM discriminator, 0-200 kHz baseband; digital: RRC (roll-off not published)"
+      known_structure: ["analog composite STL baseband = the FM station's own multiplex: decoding RDS PI from it names the station", "MUX subcarriers 110 / 185 kHz above the 0-80 kHz composite (standard baseband) or composite up to 110 kHz (extended)",
+                        "SL9003Q: coherent QAM with Reed-Solomon (t = 8) and a 20-tap adaptive equaliser; menu example shows 280.5 kBd"]
+      measurable: ["carrier on the 944.0125 + n x 0.025 MHz grid", "occupied bandwidth", "FM vs QAM envelope", "19 kHz pilot / RDS in the discriminator output", "subcarrier tones at 26 / 67 / 110 / 185 kHz"]
+    demod:
+      chain: "analog: channelise 500 kHz -> FM discriminator -> composite -> fm_broadcast stereo / RDS chain; subcarriers: band-pass + FM / FSK demod. Digital: blind QAM demod to symbols; framing proprietary"
+      integrity: ["analog: RDS block syndromes when the composite carries RDS", "digital: Reed-Solomon (parameters beyond t = 8 not published)"]
+      open_fields: ["programme audio and RDS of the parent FM station (analog composite)", "remote-control / telemetry subcarrier tones"]
+      encryption: "none on analog; digital STLs proprietary but not normally encrypted (not confirmed)"
+      min_snr_db: 15
+      min_capture_ms: 300
+      complexity: medium
+    references_impl: []
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.502", supports: "944-952 MHz 25 kHz segments, 300 / 500 kHz limits, 942-944 MHz grandfathering"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.535", supports: "FM and digital emission masks for aural BAS"}
+      - {url: "https://www.steampoweredradio.com/pdf/moseley/manuals/Moseley%20PCL-6000%20Series%20Studio%20Transmitter%20Link%20Manual%20Rev%20B.pdf", supports: "PCL 6010: direct FM, +-50 kHz composite / +-40 kHz mono, subcarriers 110 / 185 kHz (26 / 67 kHz mono), emissions 500F9, 110F3, 110F9, 230F9 (opened by a research sub-agent; text in scratchpad pcl.txt)"}
+      - {url: "https://bh.hallikainen.org/uploads/harold/MoseleySL9003Q.pdf", supports: "SL9003Q: 16 / 32 / 64-QAM, RS t = 8, 20-tap equaliser, 200 / 250 / 300 / 500 kHz, 200KD7W-300KD7W, payload table, 280.5 kBd example (opened by a research sub-agent; text in scratchpad sl.txt)"}
+      - {url: "https://www.radioworld.com/news-and-business/news-makers/theres-room-for-both-ip-and-950-mhz-links", supports: "950 MHz STLs still used by perhaps thousands of US stations (Sept 2025)"}
+    unverified: ["symbol rates of digital STLs", "other vendors' (GatesAir Intraplex HD Link, MaxxKonnect) modulation", "digital STL encryption", "min_snr_db"]
+    notes: "Highly directional: a sensor sees a strong STL only near the studio roof or the transmitter tower (tower_site). Analog composite STLs give a free identity proof via the RDS PI they carry."
+
+  - id: rpu_remote_pickup
+    name: "Broadcast remote pickup (RPU) links: analog FM programme audio / cue on 25-26, 152-153, 160-161, 166 / 170 and 450 / 455 MHz"
+    existing_entry: null
+    standards: ["47 CFR 74 Subpart D (remote pickup broadcast stations)"]
+    regulation: {us: "74.402 (channel list), 74.462 (authorised bandwidth and deviation per band; 25 kHz-or-narrower emissions follow the 90.210 masks)", ca: future, mx: future}
+    bands_mhz: {us: [[25.87, 26.47], [152.8625, 153.3575], [160.86, 161.40], [161.625, 161.775], [166.25, 166.25], [170.15, 170.15], [450.0, 451.0], [455.0, 456.0]], ca: future, mx: future}
+    channel: {raster_khz: [6.25, 7.5, 25, 50], bandwidth_khz: [12.5, 25, 50, 100],
+              notes: "Authorised bandwidth / max deviation: 25.87-26.03 MHz 40 / 10 kHz; 26.07-26.47 MHz 20 / 5; 152.8625-153.3575 MHz 30 or 60 / 5 or 10 (no new > 30 kHz); 160.86-161.40 MHz 60 / 10; 161.625-161.775 MHz 30 / 5; 166.25 and 170.15 MHz 12.5 / 5;
+                     450.00625-450.025 etc. up to 12.5 / 1.5; 450.03125-450.61875 and 455.03125-455.61875 MHz up to 25 / 5 (6.25 kHz segments, up to 8 stacked); 450.6375-450.8625 and 455.6375-455.8625 MHz 25-50 / 10 (25 kHz segments); 450.900, 450.950, 455.900, 455.950 MHz 50-100 / 35."}
+    prevalence: {us: rare, ca: future, mx: future, note: "Legacy: most remote broadcasts now use IP audio codecs over cellular. Still found with some radio stations (sports remotes, emergency backup) and as cue / talkback; no 2025-2026 usage source found."}
+    us_sites: [event_venue, outdoor_urban, outdoor_suburban, roadside, tower_site]
+    platform: [ground_mobile, ground_fixed]
+    rx_level: moderate
+    us_activity: "on demand: remote broadcasts (sports, promotions), emergencies"
+    lut:
+      modulation: "analog FM (F3E) programme audio, wider than LMR (up to 100 kHz with +-35 kHz deviation at 450.9 / 455.9 MHz); AM and data emissions permitted"
+      symbol_rate_hz: null
+      bit_rate_bps: null
+      deviation_hz: [1500, 5000, 10000, 35000]
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null, note: "continuous during a remote; cue channels push-to-talk"}
+      spectral_marks: ["FM carrier in the RPU segments wider than a 12.5 kHz LMR channel (25 / 50 / 100 kHz) with broadcast-quality (15 kHz) audio", "no CTCSS / DCS normally"]
+      emission_designator: "F3E (e.g. 25K0F3E / 50K0F3E / 100KF3E; not checked)"
+    verify:
+      sync: []
+      matched_filter: "none (analog)"
+      known_structure: ["programme-quality audio (music, wideband speech) on a land-mobile-like frequency", "frequency on one of the 74.402 channel centres or stacked-segment midpoints"]
+      measurable: ["carrier on the 74.402 list", "occupied bandwidth 25-100 kHz", "audio bandwidth > 3 kHz (distinguishes it from LMR voice)", "deviation per 74.462"]
+    demod:
+      chain: "channelise -> FM discriminator -> de-emphasis -> audio (compare with the on-air FM / AM station to identify it)"
+      integrity: ["none (analog); identity by matching audio with a broadcast station"]
+      open_fields: ["programme audio, cue / talkback"]
+      encryption: "none"
+      min_snr_db: 12
+      min_capture_ms: 100
+      complexity: low
+    references_impl: []
+    sources:
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.402", supports: "RPU channel list: HF, VHF segments, UHF 6.25 / 25 / 50 kHz segments and stacking rules"}
+      - {url: "https://www.ecfr.gov/current/title-47/section-74.462", supports: "authorised bandwidth and maximum deviation per band, permitted emissions"}
+      - {url: "https://bh.hallikainen.org/uploads/harold/MartiRpt30.pdf", supports: "Marti RPT-30 10F3 / 25F3 / 50F3 modes (seen in search-result text by a research sub-agent; not opened)"}
+    unverified: ["current (2026) use of RPU", "product deviations (Marti RPT-25 100 kHz / +-22.5 kHz from search-result text)", "emission_designator"]
+    notes: "Separating RPU from LMR is a stage-2 audio-bandwidth test: RPU carries 7.5-15 kHz programme audio and sits on the 74.402 grid."
+
+  # =====================================================================================================
+  # SATELLITE BROADCAST DISTRIBUTION (C-BAND)
+  # =====================================================================================================
+  - id: dvbs2_cband_satellite_feeds
+    name: "C-band satellite broadcast distribution (network radio / TV feeds to affiliates, cable programming): DVB-S2 / DVB-S downlinks 4.0-4.2 GHz and teleport uplinks 5.925-6.425 GHz"
+    existing_entry: null
+    standards: ["ETSI EN 302 307-1 (DVB-S2)", "ETSI EN 300 421 (DVB-S, legacy carriers)", "47 CFR Part 25 (FSS)"]
+    regulation: {us: "FSS (space-to-Earth) 3700-4200 MHz with footnote NG182: in CONUS incumbent FSS in 3700-4160 MHz is subject to 25.138 and Part 27 subpart O (the C-band transition moved satellite services to the upper part of the band); FSS (Earth-to-space) 5925-6425 MHz", ca: future, mx: future}
+    bands_mhz: {us: [[4000, 4200], [5925, 6425]], ca: future, mx: future}
+    channel: {raster_khz: null, bandwidth_khz: [36000],
+              notes: "Transponders of 36 MHz (24 per satellite with polarisation reuse) carry one wide multiplex or several narrow SCPC / MCPC carriers (radio networks use carriers of a few hundred kHz to a few MHz). After the 2020-2023 C-band transition CONUS downlinks sit above 4000 MHz (3700-3980 MHz is now flexible-use 5G)."}
+    prevalence: {us: common, ca: future, mx: future, note: "Every TV and radio station and cable headend still has receive dishes, though many feeds have moved to IP / fibre. Signals are only usable with a dish; on an omni antenna the downlink is below the noise floor."}
+    us_sites: [sky_view, tower_site]
+    platform: [satellite, ground_fixed]
+    rx_level: below_noise
+    us_activity: "continuous 24/7 (downlinks); uplinks continuous from teleports and network origination centres"
+    lut:
+      modulation: "DVB-S2: QPSK / 8PSK / 16APSK / 32APSK with LDPC + BCH, framed by a pi/2-BPSK physical-layer header; legacy DVB-S QPSK with RS + convolutional code"
+      symbol_rate_hz: null
+      symbol_rate_note: "per carrier, from about 0.1 MBd (radio SCPC) to about 30 MBd (full transponder)"
+      bit_rate_bps: null
+      rolloff: [0.35, 0.25, 0.20]
+      deviation_hz: null
+      ofdm: null
+      spreading: null
+      timing: {burst_ms: null, duty: 1.0, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null,
+               note: "PLFRAME = 90-symbol PLHEADER + N x 90-symbol slots (+ optional 36-symbol pilot blocks); FECFRAME 64 800 bits (normal) or 16 200 bits (short)"}
+      spectral_marks: ["RRC-shaped single carriers inside 36 MHz transponders on the C-band 20 MHz transponder raster (alternating polarisation)", "uplinks: the same carriers at 5925-6425 MHz near a teleport (strong, low elevation off-beam leakage only)"]
+      emission_designator: null
+    verify:
+      sync: [{name: "DVB-S2 PLHEADER start-of-frame (SOF)", value_hex: "18D2E82", bits: 26, as_symbols: "26 pi/2-BPSK symbols, MSB first", position: "start of every PLFRAME", period_ms: null},
+             {name: "DVB-S2 PLS code", value_hex: "scrambling mask 719D83C953422DFA", bits: 64, as_symbols: "7-bit PLS (5-bit MODCOD + short-frame flag + pilots flag) encoded by a first-order Reed-Muller (32,6) generator {0x55555555, 0x33333333, 0x0F0F0F0F, 0x00FF00FF, 0x0000FFFF, 0xFFFFFFFF} with bit interleaving / complementing by the last PLS bit, XORed with the 64-bit mask, sent as 64 pi/2-BPSK symbols; 128 possible codewords", position: "symbols 27-90 of every PLHEADER", period_ms: null}]
+      matched_filter: "root-raised-cosine, roll-off 0.20 / 0.25 / 0.35"
+      known_structure: ["PLHEADER every PLFRAME: correlate on SOF, then decode MODCOD by maximum-likelihood over the 128 PLS codewords", "pilot blocks of 36 symbols every 16 slots when the pilot flag is set", "MPEG-TS or generic streams in BBFRAMEs with an 80-bit BBHEADER (CRC-8)"]
+      measurable: ["symbol rate (cyclostationary line)", "roll-off from the spectral edges", "PLFRAME period from SOF correlation", "MODCOD from PLS decoding"]
+    demod:
+      chain: "dish + LNB required for downlinks -> RRC -> timing -> SOF correlation -> PLS decode -> pilot-aided carrier recovery -> descramble PL -> demap -> LDPC + BCH -> BBFRAME -> MPEG-TS -> PSI / SI"
+      integrity: ["BBHEADER CRC-8", "BCH outer code per FECFRAME", "MPEG-TS PSI CRC-32"]
+      open_fields: ["MODCOD / frame type", "PSI / SI (network and service names, PIDs) in clear", "unencrypted feeds"]
+      encryption: "Many distribution feeds are scrambled (BISS or vendor conditional access); indicator: TS transport_scrambling_control != 00 with CA descriptors in the PMT. PSI and the physical layer stay clear."
+      min_snr_db: -2
+      min_snr_basis: "DVB-S2 QPSK 1/4 operates near -2 dB Es/N0 (estimate); not reachable on an omni antenna for downlinks"
+      min_capture_ms: 10
+      complexity: high
+    references_impl: ["https://github.com/SatDump/SatDump (plugins/dvb_support/dvbs2/s2_defs.h, dvbs2_pl_sync.cpp; constants taken from LeanDVB)", "https://github.com/pabr/leansdr (not opened)"]
+    sources:
+      - {url: "https://github.com/SatDump/SatDump/blob/master/plugins/dvb_support/dvbs2/s2_defs.h", supports: "SOF 0x18D2E82 (26 symbols, pi/2-BPSK), PLS Reed-Muller generator rows, 64-bit scrambling mask 0x719D83C953422DFA, 128 PLS codewords"}
+      - {url: "https://www.fcc.gov/engineering-technology/policy-and-rules-division/general/radio-spectrum-allocation (FCC Table of Frequency Allocations, 2026 edition; local text research/dl00/fcctable_2026.txt)", supports: "3700-4200 MHz FSS with NG182 (incumbent FSS in 3700-4160 MHz subject to 25.138 and Part 27 subpart O); 5925-6425 MHz FSS uplink"}
+    unverified: ["exact post-transition downlink edge (4000 MHz) and 3980-4000 MHz guard band", "36 MHz transponder / 20 MHz raster", "pilot-block length and period, BBHEADER size, FECFRAME sizes and roll-off set (standard values from memory; EN 302 307-1 not opened)", "min_snr_db"]
+    notes: "Listed because it is a broadcast emission that a US tower_site sensor with a dish (or near a teleport uplink) will see; on a plain omni antenna expect nothing from the downlink. DBS (DirecTV / DISH, 12.2-12.7 GHz) and Ku-band SNG uplinks are out of range: see out_of_scope."
+
+out_of_scope:
+  - {name: "WWVB 60 kHz (Fort Collins, CO)", reason: "below the SDR range (1 MHz minimum). Format for reference: 70 kW ERP carrier reduced by 17 dB at the start of each UTC second for 0.2 s (0), 0.5 s (1) or 0.8 s (marker); BPSK time code added on the carrier since 2012 (Wikipedia WWVB)."}
+  - {name: "CHU (Ottawa) 3330 / 7850 / 14670 kHz time station", reason: "off the air: the National Research Council closed CHU on 2026-06-22 (final announcement 14:10 UTC). Its Bell-103 FSK time code will no longer be seen."}
+  - {name: "AM broadcast 530-1000 kHz on the X410 and 530-1700 kHz on the N320", reason: "below the tuning range of the radio (X410 from 1 MHz, N320 from 3 MHz); 1000-1700 kHz is in range on the X410 (am_broadcast)."}
+  - {name: "Direct broadcast satellite TV (DirecTV, DISH) 12.2-12.7 GHz", reason: "above 7.2 GHz. Indoors, the LNB intermediate frequency (950-2150 MHz) can leak from poor coax like CATV leakage; not researched."}
+  - {name: "TV BAS / CARS 12.7-13.25 GHz, aural and TV STL 17.7-19.7 GHz, Ku-band (14.0-14.5 GHz) satellite news-gathering uplinks", reason: "above 7.2 GHz"}
+  - {name: "Audio-frequency induction loops (hearing loops) and infrared assistive listening", reason: "induction loops are baseband magnetic fields below about 10 kHz; infrared systems use optical carriers, not RF"}
+  - {name: "SDARS feeder uplinks 7025-7075 MHz", reason: "in range but only near the SiriusXM uplink earth stations; point-to-space beams, normally below noise elsewhere (no record written)"}
+
+corrections_to_existing:
+  - {id: wireless_mic_uhf, field: "freq_ranges_hz", was: "[[470e6, 608e6], [614e6, 698e6], [941.5e6, 960e6]]", should_be: "[[54e6,72e6],[76e6,88e6],[169.4e6,172e6],[174e6,216e6],[470e6,608e6],[614e6,616e6],[653e6,663e6],[941.5e6,960e6],[1435e6,1525e6]] (617-652 / 663-698 MHz are 600 MHz mobile; only the 614-616 MHz guard band and the 653-663 MHz duplex gap remain)", source: "https://www.ecfr.gov/current/title-47/section-15.236"}
+  - {id: wireless_mic_uhf, field: "deviation_hz.peak_max", was: "60e3", should_be: "75e3 (rule maximum; typical products +-48 kHz peak)", source: "https://www.ecfr.gov/current/title-47/section-74.861"}
+  - {id: sirius_xm, field: "channel_centers_hz (manifest)", was: "[2322.293e6, 2326.25e6, 2330.207e6, 2333.4725e6, 2338.75e6, 2344.0275e6]", should_be: "keep 2326.25e6 and 2338.75e6 (centres of the repeater blocks 2324.1-2328.4 and 2336.2-2341.3 MHz); the four satellite centres are unconfirmed (XM has four ~1.8 MHz satellite carriers, not two)", source: "https://docs.fcc.gov/public/attachments/FCC-07-215A1.pdf"}
+  - {id: sirius_xm, field: "synth.symbol_rate_hz", was: "1.64e6 (single value)", should_be: "Sirius-band satellite carriers 3.7584e6 (derived from US 9,036,720); 1.64e6 only for the XM band and unconfirmed", source: "https://patents.google.com/patent/US9036720"}
+  - {id: atsc3_tv, field: "descriptor.ofdm.cp_s", was: "[27.8e-6, 55.6e-6, 83.3e-6, 111.1e-6, 166.7e-6, 222.2e-6, 277.8e-6, 333.3e-6, 388.9e-6, 444.4e-6, 527.8e-6]", should_be: "[27.78e-6, 55.56e-6, 74.07e-6, 111.11e-6, 148.15e-6, 222.22e-6, 296.30e-6, 351.85e-6, 444.44e-6, 527.78e-6, 592.59e-6, 703.70e-6] (GI1-GI12 = 192 ... 4864 samples at 6.912 MSa/s)", source: "https://github.com/drmpeg/gr-atsc3/blob/master/include/atsc3/atsc3_config.h"}
+  - {id: atsc3_tv, field: "timing.period_s (frame length)", was: "50-250 ms", should_be: "frame length is signalled (time-aligned frames in 5 ms units); 100-250 ms typical on US stations, longer allowed (upper bound not confirmed)", source: "https://github.com/drmpeg/gr-atsc3/blob/master/lib/bootstrap_cc_impl.cc"}
+  - {id: atsc_tv_uhf, field: "source (RRC roll-off 0.0575)", was: "0.0575", should_be: "state the convention: alpha = 0.1152 for the complex-baseband RRC at fsym/2 = 5.381 MHz (GNU Radio file_atsc_tx); 0.0576 is the same 620 kHz transition expressed against the full 10.762 MHz symbol rate", source: "https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/examples/file_atsc_tx.grc"}
+  - {id: wwv_time_signal, field: "freq_ranges_hz (manifest) / source", was: "2.5, 5, 10, 15, 20 MHz", should_be: "add 25 MHz (WWV, 2.5 kW, back on air since 2014); WWVH uses 2.5 / 5 / 10 / 15 MHz only", source: "https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv"}
+  - {id: shortwave_broadcast_hf, field: "freq_ranges_hz", was: "includes [7.2e6, 7.45e6]; lacks 18.9-19.02 and 25.67-26.1 MHz", should_be: "[7.3e6, 7.4e6] for Region 2 broadcasting (foreign stations still audible in 7.2-7.3 / 7.4-7.45 MHz); add [18.9e6, 19.02e6] and [25.67e6, 26.1e6]", source: "https://www.ecfr.gov/current/title-47/section-73.702"}
+  - {id: fm_broadcast, field: "source", was: "NRSC-5-D (HD Radio IBOC)", should_be: "NRSC-5-E (2023) is current", source: "https://www.nrscstandards.org/standards-and-guidelines/documents/standards/nrsc-5-e/nrsc-5-e.pdf"}
+  - {id: am_broadcast, field: "source (HD AM sidebands)", was: "digital sidebands +-(5..15) kHz", should_be: "MA1 hybrid: tertiary +-0.36..4.72 kHz (under the analog audio), secondary +-5.09..9.45 kHz, primary +-10.36..14.72 kHz, PIDS at +-4.91 / +-9.63 kHz", source: "https://www.nrscstandards.org/standards-and-guidelines/documents/standards/nrsc-5-e/NRSC-5-E_reference_documents.pdf"}
+
+gaps:
+  - "SiriusXM: exact satellite carrier centre frequencies, XM-band symbol rate / framing, COFDM subcarrier spacing and guard interval, any clear-text metadata; no public air-interface document exists."
+  - "Digital wireless microphones (Shure, Sennheiser, Sony, Audio-Technica, Lectrosonics): modulation, symbol rate and framing are proprietary; FCC test reports on fccid.io were blocked (HTTP 403)."
+  - "2.4 GHz wireless microphones (GLX-D, RODE, DJI, Sennheiser XS-D): no specification could be opened; record is a placeholder."
+  - "WMAS (Sennheiser Spectera): subcarrier spacing, FFT size and TDD frame period not published; other vendors' US WMAS products not checked."
+  - "ENG / TV pickup: which DVB-T bandwidth US 2 GHz users choose inside 12 MHz channels; current share of microwave vs bonded cellular; Vislink data sheets returned HTTP 403."
+  - "TV STL / ICR fixed microwave (2 / 7 / 13 GHz): no opened primary source; only noted inside bas_eng_cofdm_video."
+  - "Wireless intercom beyond DECT (900 MHz FHSS, 2.4 GHz, 5 GHz Clear-Com Edge, UHF analog Telex / RTS beltpacks) and sports-officials' radios: not researched (web-search budget exhausted)."
+  - "Remote pickup (RPU): no 2025-2026 evidence of remaining use."
+  - "Assistive listening: deviation and channel plan of typical 72 MHz / 216 MHz products; ADA requirement text not opened."
+  - "Pilot / tone-key frequency of analog wireless mics (about 32 kHz) not confirmed from a vendor specification."
+  - "5G Broadcast on US LPTV (tv_5g_broadcast) status in late 2026 and all of its numerology (3GPP not opened)."
+  - "Final FCC decision on the ATSC 1.0 simulcast sunset after the 2025 Fifth FNPRM."
+  - "DAB / DAB+ is not used in the USA (not verified with a source; no record written)."
+  - "DBS LNB IF leakage (950-2150 MHz) indoors: plausible but not researched."
+  - "TV white space devices (Part 15 Subpart H, 6 MHz-class OFDM links in vacant TV channels, mostly rural broadband): no physical-layer record in this family; they can be confused with ATSC 3.0 and WMAS at stage 1."
