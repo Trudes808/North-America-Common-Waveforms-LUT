@@ -1,7 +1,8 @@
 """Helpers of the tests: where the baselines and the real captures are, and how a classifier report is compared.
 
-The baselines are outputs of the unmodified code of commit f60ea81. The decode_waveforms.py protocol names in them
-("rds", "adsb", ...) are mapped to the stage-3 waveform ids before comparing.
+The f60ea81 baselines are outputs of the unmodified code of commit f60ea81 (the decode_waveforms.py protocol names in
+them, "rds", "adsb", ..., are mapped to the stage-3 waveform ids before comparing); since phase 2A their stage-1 columns
+are compared (tools/evaluate_ladder_changes.py) and the *_ladder baselines pin the full rows.
 """
 from __future__ import annotations
 
@@ -16,6 +17,8 @@ SHARED_OOD = Path("/srv/shared/Datasets/ARGUS/OOD_captures")
 
 # lut_regions.csv columns the restructure must leave identical (sdw_seconds is a run time)
 REGION_COLUMNS = ["estimate", "entry", "variant", "confidence", "verified", "contradictions", "decoded"]
+# ... and the evidence-ladder columns pinned by the *_ladder baselines (phase 2A)
+LADDER_COLUMNS = REGION_COLUMNS + ["level", "integrity_bits", "payload", "encryption", "verified_by", "decode_attempts"]
 
 
 def ood_roots() -> list[Path]:

@@ -54,7 +54,7 @@ class DectSynth(Synth):
     duration_s = 0.032
     max_f_off_hz = 50e3             # EN 300 175-2: carrier within +- 50 kHz
     max_t_off_s = 1e-3
-    verify_min_snr_db = 10.0
+    verify_min_snr_db = 15.0
     confirm_min_snr_db = 15.0
 
     def frames(self, rng):
