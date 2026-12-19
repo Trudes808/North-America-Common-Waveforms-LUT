@@ -1,0 +1,114 @@
+"""Internal helpers shared by the DSP primitives (not part of the public API).
+
+Batch convention: every primitive takes arrays of shape `(..., N)`; internally the leading axes are flattened to
+one batch axis `(B, N)` with `flat()` and restored with `unflat()`. Per-row parameters are scalars or arrays of
+the batch shape, turned into `(B,)` device arrays by `per_row()`.
+
+FFTs go through `fft_of(x)`: `scipy.fft` on NumPy and `cupyx.scipy.fft` on CuPy. On this platform (CuPy 14.3,
+CUDA 13) `cupy.fft.ifft` / `irfft` first offer the transform to nvmath-python, whose plan fails with
+CUFFT_INTERNAL_ERROR on every call (about 5 ms and a warning each time) before CuPy falls back to its own plan;
+`cupyx.scipy.fft` goes straight to cuFFT and returns identical values.
+"""
+from __future__ import annotations
+
+import math
+from functools import lru_cache
+
+import numpy as np
+
+from ..backend import HAVE_CUPY, on_gpu, xp_of
+
+if HAVE_CUPY:
+    import cupy as _cp
+else:  # pragma: no cover
+    _cp = None
+
+
+def fft_of(a):
+    """scipy.fft or cupyx.scipy.fft, matching `a`."""
+    if on_gpu(a):
+        import cupyx.scipy.fft as f
+        return f
+    import scipy.fft as f
+    return f
+
+
+def flat(x):
+    """`(..., N)` -> `((B, N) view or copy, batch_shape)`."""
+    if x.ndim == 0:
+        return x.reshape(1, 1), ()
+    shape = x.shape[:-1]
+    return x.reshape((int(np.prod(shape, dtype=np.int64)), x.shape[-1])), shape
+
+
+def unflat(y, batch_shape):
+    """`(B, ...)` -> `(*batch_shape, ...)`."""
+    return y.reshape(tuple(batch_shape) + tuple(y.shape[1:]))
+
+
+def per_row(v, B: int, xp, dtype=np.float64):
+    """A scalar or an array of the batch shape as a `(B,)` array of `dtype` in `xp` (no copy when possible)."""
+    if np.isscalar(v) or (hasattr(v, "ndim") and v.ndim == 0):
+        return xp.full((B,), v, dtype=dtype)
+    a = xp.asarray(v, dtype=dtype).reshape(-1)
+    if a.size == 1:
+        return xp.full((B,), a.reshape(()), dtype=dtype) if xp is np else xp.broadcast_to(a, (B,)).copy()
+    if a.size != B:
+        raise ValueError(f"per-row parameter has {a.size} values for a batch of {B}")
+    return a
+
+
+def is_scalar(v) -> bool:
+    return np.isscalar(v) or (hasattr(v, "ndim") and v.ndim == 0) or (hasattr(v, "size") and v.size == 1)
+
+
+def scalar(v) -> float:
+    """A host float from a scalar-like value (a device scalar costs one sync)."""
+    return float(v.reshape(()) if hasattr(v, "reshape") else v)
+
+
+def db(x, xp=None):
+    xp = xp or xp_of(x)
+    return 10.0 * xp.log10(xp.maximum(x, 1e-30))
+
+
+def next_pow2(n: int) -> int:
+    return 1 << int(math.ceil(math.log2(max(int(n), 1))))
+
+
+def as_index(a, xp):
+    return a.astype(xp.int64, copy=False)
+
+
+@lru_cache(maxsize=64)
+def _window_host(name, n: int) -> np.ndarray:
+    import scipy.signal as sps
+    return sps.get_window(name, n, fftbins=True)
+
+
+def window(name, n: int, xp, dtype=np.float32):
+    """A scipy.signal.get_window window (periodic, as Welch uses) in namespace `xp`."""
+    key = name if isinstance(name, (str, tuple)) else None
+    if key is None:                                  # an explicit array
+        return xp.asarray(name, dtype=dtype)
+    w = _window_host(key, int(n)).astype(dtype)
+    return w if xp is np else xp.asarray(w)
+
+
+def gather_rows(x, idx):
+    """`x[b, idx[b, j]]` for a `(B, N)` array and `(B, K)` indices (clipped into range)."""
+    xp = xp_of(x)
+    return xp.take_along_axis(x, xp.clip(idx, 0, x.shape[-1] - 1), axis=-1)
+
+
+def float_order_key(v, xp):
+    """uint32 keys whose unsigned order is the order of the float32 values (for packed sort keys)."""
+    b = v.astype(xp.float32).view(xp.uint32)
+    neg = (b >> 31).astype(bool)
+    return xp.where(neg, ~b, b | xp.uint32(0x80000000))
+
+
+def key_to_float(k, xp):
+    k = k.astype(xp.uint32)
+    pos = (k >> 31).astype(bool)
+    return xp.where(pos, k & xp.uint32(0x7FFFFFFF), ~k).view(xp.float32)
