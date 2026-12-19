@@ -34,4 +34,4 @@ sweep:
     - {fc_hz: 920.0e6, rate_hz: 12.5e6, tag: narrow}
   gain_start_db: 45
 
-source: "47 CFR 15.247 (902-928 MHz FHSS / digital modulation); IEEE 802.15.4-2020 SUN FSK (Wi-SUN FAN: 2-FSK 50 kbps +-12.5 kHz on 200 kHz channels, 150 kbps +-37.5 kHz on 400 kHz channels, FHSS); Itron ERT (AMR meters: Manchester OOK, 32.768 kchip/s, 910-920 MHz hopping \"bubble-up\"); EPCglobal Gen2 (UHF RFID readers 902-928 MHz: CW with PR-ASK / DSB-ASK commands 40-640 kbps, 250 / 500 kHz channels)"
+source: "47 CFR 15.247 (902-928 MHz FHSS / digital modulation); IEEE 802.15.4-2020 SUN FSK (Wi-SUN FAN, North American mode 1b: 2-FSK 50 kbps with modulation index 1.0 (+-25 kHz) on 200 kHz channels (+-12.5 kHz, h 0.5, is mode 1a, used in Europe; SiliconLabs wisun-br-linux ws_regdb.c, corrected 2026-12-19 C086), 150 kbps +-37.5 kHz on 400 kHz channels, FHSS); Itron ERT (AMR meters: Manchester OOK, 32.768 kchip/s, 910-920 MHz hopping \"bubble-up\"); EPCglobal Gen2 (UHF RFID readers 902-928 MHz: CW with PR-ASK / DSB-ASK PIE commands 26.7-128 kbps (Tari 6.25-25 us), 250 / 500 kHz channels; 40-640 kHz is the tag backscatter link frequency (corrected 2026-12-19 C087))"
