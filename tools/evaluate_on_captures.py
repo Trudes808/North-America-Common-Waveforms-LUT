@@ -5,8 +5,8 @@ with the synthetic run.
             [--out tests/results/lut_real_eval.md]
 
 Real captures have no ground truth, so every label is checked for plausibility against the capture span (the
-service must be allowed inside the span) and the share of labels that carry at least one verified descriptor
-field is reported. For each label the distributions of the measured parameters (symbol-rate line, OFDM subcarrier
+service must be allowed inside the span; for a stage-1 tie "~A|B", every alternative must be) and the share of labels
+that carry at least one verified descriptor field is reported. For each label the distributions of the measured parameters (symbol-rate line, OFDM subcarrier
 spacing, burst length, interval, gap) are tabulated next to the same label's synthetic distribution.
 """
 from __future__ import annotations
@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 
 from nacw.core.library import load_library
+from nacw.core.sigmf_io import ALTERNATIVES_SEP, estimate_labels
 
 RESULTS = Path(__file__).resolve().parents[1] / "tests" / "results"      # report outputs (git-ignored)
 
@@ -79,7 +80,7 @@ def main() -> int:
     for r in rows:
         by_cap[r["capture"]].append(r)
     L = [f"# {a.title}", "", f"Reports: {', '.join(f'`{r}`' for r in a.report)} ({len(rows)} tracks in {len(by_cap)} captures).", "",
-         "| capture | tracks | measured | labelled | with verified SDW | decoded | inconsistent | labels |", "|---|---|---|---|---|---|---|---|"]
+         "| capture | tracks | measured | labelled | of them tied | with verified SDW | decoded | inconsistent | labels |", "|---|---|---|---|---|---|---|---|---|"]
     tot = Counter()
     bad = []
     label_rows = defaultdict(list)
@@ -90,18 +91,21 @@ def main() -> int:
         ver = [r for r in lab if r["verified"]]
         inc = []
         for r in lab:
-            base = r["estimate"][1:].split("/")[0]
-            if allowed is not None and not ARTEFACTS.match(base) and base not in allowed:
+            bases = [x.split("/")[0] for x in estimate_labels(r["estimate"])]          # every alternative of a tie
+            if allowed is not None and any(not ARTEFACTS.match(b) and b not in allowed for b in bases):
                 inc.append(r)
+        tied = sum(1 for r in lab if ALTERNATIVES_SEP in r["estimate"])
         c = Counter(r["estimate"] for r in lab)
         meas = sum(1 for r in rs if r.get("sdw_measured") == "True")
         dec = [r for r in rs if r.get("decoded")]
-        L.append(f"| `{cap[:60]}` | {len(rs)} | {meas} | {len(lab)} | {len(ver)} | {len(dec)} | {len(inc)} | {', '.join(f'{k} {v}' for k, v in c.most_common(6))} |")
-        tot.update({"tracks": len(rs), "measured": meas, "labelled": len(lab), "verified": len(ver), "decoded": len(dec), "inconsistent": len(inc)})
+        L.append(f"| `{cap[:60]}` | {len(rs)} | {meas} | {len(lab)} | {tied} | {len(ver)} | {len(dec)} | {len(inc)} | "
+                 + ", ".join(f"{k} {v}" for k, v in c.most_common(6)).replace(ALTERNATIVES_SEP, "\\" + ALTERNATIVES_SEP) + " |")
+        tot.update({"tracks": len(rs), "measured": meas, "labelled": len(lab), "tied": tied, "verified": len(ver), "decoded": len(dec), "inconsistent": len(inc)})
         bad += [(cap, r) for r in inc]
         for r in lab:
             label_rows[r["estimate"].split("/")[0]].append(r)
-    L += ["", f"Totals: {tot['tracks']} tracks, {tot['measured']} measured, {tot['labelled']} labelled, {tot['verified']} with at least one verified descriptor field, "
+    L += ["", f"Totals: {tot['tracks']} tracks, {tot['measured']} measured, {tot['labelled']} labelled ({tot['tied']} of them stage-1 ties), "
+          f"{tot['verified']} with at least one verified descriptor field, "
           f"{tot['decoded']} with a passing protocol decode, {tot['inconsistent']} inconsistent with the capture span "
           f"(precision by plausibility {1 - tot['inconsistent'] / max(tot['labelled'], 1):.3f})."]
     dec_rows = [r for r in rows if r.get("decoded")]
@@ -128,7 +132,7 @@ def main() -> int:
         for r in label_rows[lab]:
             vc.update(v for v in r["verified"].split(";") if v)
             cc.update(v.split("(")[0] for v in r["contradictions"].split(";") if v)
-        L.append(f"| {lab} | {len(label_rows[lab])} | {', '.join(f'{k} {v}' for k, v in vc.most_common())} | {', '.join(f'{k} {v}' for k, v in cc.most_common())} |")
+        L.append(f"| {lab.replace(ALTERNATIVES_SEP, chr(92) + ALTERNATIVES_SEP)} | {len(label_rows[lab])} | {', '.join(f'{k} {v}' for k, v in vc.most_common())} | {', '.join(f'{k} {v}' for k, v in cc.most_common())} |")
     # parameter distributions: real vs synthetic
     syn = defaultdict(list)
     sp = Path(a.synthetic)

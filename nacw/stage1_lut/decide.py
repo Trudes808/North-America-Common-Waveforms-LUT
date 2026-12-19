@@ -3,16 +3,24 @@
 decide_v2() scores every library entry against one track and its SDW, applies the tier thresholds, the required
 features and descriptor fields, the weak-signal and weak-field rules and the ambiguity margin, and picks the variant
 (P25 vs DMR, LTE vs NR, ...) when exactly one is verified. Moved unchanged from lut_classify.py.
+
+Ties are named, not dropped (phase 2C). Where the rule cannot separate the best eligible record from others (a record
+within the margin that the 0.15 support tie-break does not settle), decide_v2 returns no winner, as before, and the
+tie set in `Decision.alternatives`: the best eligible record plus every record that blocks it under the same rule
+(choose()), at most MAX_ALTERNATIVES, in confidence order. Later stages (pipeline.cascade.apply_ladder) try to break
+the tie. A record that could not be labelled alone (`Match2.eligible` False: weak and unverified, a required field or
+strong descriptor missing, below the tier threshold) only ever appears next to an eligible best.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from ..core.tracks import Track
-from .band_score import THRESH, Match, score_entry
+from .band_score import MAX_ALTERNATIVES, THRESH, Decision, Match, score_entry
 from .descriptor_score import WEAK_FIELDS, combine, descriptor_score
 
 LOW_SNR_DB = 6.0        # below this a label needs verified descriptor evidence (or a decode): no band-only guesses on weak signals
+SUPPORT_TIE_BREAK = 0.15  # clearly more verified descriptor weight settles a tie inside the margin
 
 
 @dataclass
@@ -27,10 +35,58 @@ class Match2:
     variant: str = ""
     variant_evidence: str = ""
     decode: object = None
+    eligible: bool | None = None        # could this record be labelled alone (set by decide_v2)
 
     @property
     def label(self) -> str:
         return self.entry["label"] + (f"/{self.variant}" if self.variant else "")
+
+
+def _blocks(best, m, margin: float) -> bool:
+    """Does record `m` keep `best` from winning under the rule of choose(): within the margin, a labelable tier,
+    not a catch-all against a specific best, and `best` does not have clearly more verified support."""
+    if m.entry["id"] == best.entry["id"]:
+        return False
+    if not (best.entry.get("catch_all") or not m.entry.get("catch_all")):
+        return False                    # specific entries beat catch-alls
+    if not (m.conf >= best.conf - margin and m.entry["tier"] in THRESH):
+        return False
+    return not best.support >= m.support + SUPPORT_TIE_BREAK
+
+
+def choose(matches: list, eligible: list, margin: float) -> tuple:
+    """The winner rule of decide_v2 on scored records (matches in confidence order, eligible a subset of them):
+    (winner, [], "ok") or, when the rule finds a record it cannot separate from the best, (None, alternatives, why).
+
+    The winner, when there is one, is chosen exactly as before: the best eligible record (specific before catch-all,
+    then by confidence), replaced along the way by a record within the margin that has clearly more verified support.
+    Where the old rule stopped at the first blocker ("ambiguous: A vs B"), the tie set is the best at that point plus
+    every record that blocks it (_blocks: same margin, tier test, catch-all rule and support tie-break). Ties among more
+    than MAX_ALTERNATIVES records return no alternatives ("ambiguous among N")."""
+    eligible = sorted(eligible, key=lambda m: (m.entry.get("catch_all", False), -m.conf))
+    best = eligible[0]
+    blocked = False
+    for m in matches:
+        if m.entry["id"] == best.entry["id"]:
+            continue
+        if best.entry.get("catch_all") or not m.entry.get("catch_all"):
+            if m.conf >= best.conf - margin and m.entry["tier"] in THRESH:
+                # verified evidence breaks ties: clearly more verified descriptor weight wins
+                if best.support >= m.support + SUPPORT_TIE_BREAK:
+                    continue
+                if m.support >= best.support + SUPPORT_TIE_BREAK and m in eligible:
+                    best = m
+                    continue
+                blocked = True
+                break
+    if not blocked:
+        return best, [], "ok"
+    alts = [best] + [m for m in matches if m is not best and _blocks(best, m, margin)]
+    alts.sort(key=lambda m: -m.conf)
+    names = " vs ".join(f"{m.entry['label']} {m.conf:.2f}" for m in alts)
+    if len(alts) > MAX_ALTERNATIVES:
+        return None, [], f"ambiguous among {len(alts)}: {names}"
+    return None, alts, f"ambiguous: {names}"
 
 
 def pick_variant(e: dict, s: dict, band: dict) -> tuple[str, str]:
@@ -48,13 +104,15 @@ def pick_variant(e: dict, s: dict, band: dict) -> tuple[str, str]:
     return "", ""
 
 
-def decide_v2(t: Track, s: dict, band: dict, library: dict, margin: float) -> tuple[Match2 | None, list[Match2], str]:
+def decide_v2(t: Track, s: dict, band: dict, library: dict, margin: float) -> Decision:
+    """(best match or None, every scored match in confidence order, why), plus `.alternatives`: the tie set when the
+    rule could not separate two or three records (best is then None, as before). See choose()."""
     if t.forced_label:
         e = next(x for x in library["entries"] if x.get("kind") == "cross_track")
         fake = dict(e)
         fake["label"] = t.forced_label
         m1 = Match(fake, 0.95, {"comb"}, [t.forced_evidence], True)
-        return Match2(fake, m1, 0.95, 1.0, 0.0, [], []), [], "ok"
+        return Decision(Match2(fake, m1, 0.95, 1.0, 0.0, [], [], eligible=True), [], "ok")
     matches = []
     for e in library["entries"]:
         m1 = score_entry(t, e)
@@ -92,9 +150,11 @@ def decide_v2(t: Track, s: dict, band: dict, library: dict, margin: float) -> tu
         return (m.v1.requires_ok or (_strong(m) >= 3.0 and not any(r.membership < 0.6 for r in m.contradictions))) \
             and m.conf >= thr and _n_strong(m) >= int(m.entry.get("requires_descriptors", 0)) and _fields_ok(m)
     eligible = [m for m in matches if _eligible(m)]
+    for m in matches:
+        m.eligible = any(m is x for x in eligible)
     if not eligible:
         if not matches:
-            return None, matches, "no entry passes"
+            return Decision(None, matches, "no entry passes")
         b = matches[0]
         why = f"best {b.entry['label']} {b.conf:.2f}"
         if _weak_unverified(b):
@@ -105,20 +165,11 @@ def decide_v2(t: Track, s: dict, band: dict, library: dict, margin: float) -> tu
             why += " (no strong verified descriptor)"
         elif not _fields_ok(b):
             why += f" (needs {', '.join(b.entry.get('requires_fields', []))})"
-        return None, matches, why
-    eligible.sort(key=lambda m: (m.entry.get("catch_all", False), -m.conf))
-    best = eligible[0]
-    for m in matches:
-        if m.entry["id"] == best.entry["id"]:
-            continue
-        if best.entry.get("catch_all") or not m.entry.get("catch_all"):
-            if m.conf >= best.conf - margin and m.entry["tier"] in THRESH:
-                # verified evidence breaks ties: clearly more verified descriptor weight wins
-                if best.support >= m.support + 0.15:
-                    continue
-                if m.support >= best.support + 0.15 and m in eligible:
-                    best = m
-                    continue
-                return None, matches, f"ambiguous: {best.entry['label']} {best.conf:.2f} vs {m.entry['label']} {m.conf:.2f}"
+        return Decision(None, matches, why)
+    best, alts, why = choose(matches, eligible, margin)
+    if best is None:
+        for m in alts:
+            m.variant, m.variant_evidence = pick_variant(m.entry, s, band)
+        return Decision(None, matches, why, alts)
     best.variant, best.variant_evidence = pick_variant(best.entry, s, band)
-    return best, matches, "ok"
+    return Decision(best, matches, "ok")

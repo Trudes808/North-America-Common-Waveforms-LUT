@@ -22,6 +22,15 @@ from .capture import _DTYPES
 from .tracks import Region
 
 ESTIMATE_PREFIX = "~"           # an estimated label is written "~<label>"; the detector's own label stays "signal"
+ALTERNATIVES_SEP = "|"          # a stage-1 tie names its records "~A|B" (one prefix, in confidence order)
+
+
+def estimate_labels(text: str) -> list[str]:
+    """The labels an estimate names: "~A|B" -> ["A", "B"], "~A/LTE" -> ["A/LTE"], "A" (confirmed) -> ["A"],
+    "signal" or "" -> []."""
+    if not text or text == "signal":
+        return []
+    return [x for x in text[len(ESTIMATE_PREFIX):].split(ALTERNATIVES_SEP) if x] if text.startswith(ESTIMATE_PREFIX) else [text]
 
 
 # =========================================================================================== recordings
