@@ -1,0 +1,27 @@
+id: frs_gmrs
+label: FRS_GMRS
+name: FRS / GMRS personal radios, 462.5500-462.7250 and 467.5500-467.7250 MHz
+service: personal_radio
+tier: B
+parent: lmr_uhf_450
+
+freq_ranges_hz: [[462.54e6, 462.74e6], [467.54e6, 467.74e6]]
+band_exclusive: true
+raster: {spacing_hz: 12.5e3, offset_hz: 462.5625e6}
+bandwidth_hz: {min: 5.0e3, nominal: 11.0e3, max: 20.0e3}
+
+temporal: bursty
+burst_s: {min: 0.3, max: 30.0}
+iq_signature: peaked
+descriptor:
+  modulation: [fm]
+  envelope: constant
+  deviation_hz: {peak_min: 1.5e3, peak_max: 6.0e3}
+  spectral: {rolloff: smooth}
+  timing: {burst_s: {min: 0.3, max: 30.0}}
+requires: [raster, bandwidth, burst]
+
+synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 2.5e3, ptt: true, ctcss_hz: 100.0}
+sweep: {default: false}
+
+source: "47 CFR 95 Subpart B (FRS: 22 channels, 12.5 kHz, +-2.5 kHz) and Subpart E (GMRS: 25 kHz, +-5 kHz, repeater inputs 467.550-467.725 MHz); channel centres 462.5625 + 0.025 k (1-7), 467.5625 + 0.025 k (8-14), 462.5500 + 0.025 k (15-22)"

@@ -1,0 +1,23 @@
+id: ism_315
+label: Keyfob_TPMS_315MHz
+name: 315 MHz key fobs, garage remotes, tyre-pressure sensors (ASK / FSK bursts)
+service: unlicensed
+tier: B
+
+freq_ranges_hz: [[314.5e6, 315.5e6]]
+band_exclusive: false
+bandwidth_hz: {min: 10.0e3, nominal: 60.0e3, max: 400.0e3}
+
+temporal: bursty
+burst_s: {min: 5.0e-3, max: 1.0}
+iq_signature: peaked
+descriptor:
+  modulation: [pulse, fsk]
+  envelope: pulsed
+  timing: {burst_s: {min: 2.0e-3, max: 300.0e-3}, pri_s: [{min: 20.0e-3, max: 500.0e-3, note: repeats}]}
+requires: [bandwidth, burst]
+
+synth: {kind: ook_burst, bitrate: [1000.0, 10000.0], bits: [24, 200], repeats: [3, 8], repeat_gap_s: [0.01, 0.1]}
+sweep: {default: false, antenna_group: low, centers_hz: [315.0e6], rates_hz: [5.0e6], gain_start_db: 50}
+
+source: "47 CFR 15.231 (315 MHz key fobs, garage remotes, TPMS: OOK / ASK or FSK, 1-10 kbps, repeated bursts)"

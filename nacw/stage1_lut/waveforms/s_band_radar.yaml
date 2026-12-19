@@ -1,0 +1,27 @@
+id: s_band_radar
+label: S-band_radar
+name: Airport surveillance / weather radar (ASR-9/11, NEXRAD), 2700-3000 MHz
+service: radar
+tier: B
+
+freq_ranges_hz: [[2700.0e6, 3000.0e6]]
+band_exclusive: false
+bandwidth_hz: {min: 0.5e6, nominal: 2.0e6, max: 10.0e6}
+
+temporal: bursty
+burst_s: {min: 0.5e-6, max: 100.0e-6}
+iq_signature: pulsed
+descriptor:
+  modulation: [pulse, css]
+  envelope: pulsed
+  timing:
+    pulse_s: {min: 0.7e-6, max: 5.0e-6}
+    pri_s: [{min: 0.75e-3, max: 3.2e-3, note: 310-1330 Hz PRF}]
+    period_s: [{min: 4.0, max: 6.0, note: ASR rotation}]
+    duty: {min: 0.0, max: 0.05}
+requires: [bandwidth, burst]
+
+synth: {kind: radar_pulses, pw_s: 1.0e-6, pri_s: 0.9e-3, scan_s: 4.8, beam_s: 0.02}
+sweep: {default: false, antenna_group: high, centers_hz: [2800.0e6], rates_hz: [200.0e6], gain_start_db: 45}
+
+source: "FAA ASR-9 (2.7-2.9 GHz: 1.0 us pulses, PRF ~1000-1200 Hz staggered, 12.5 rpm = 4.8 s scan, ~1.4 deg beam -> ~20 ms illumination), ASR-11 (1 us short + 89 us NLFM long pulse), NOAA WSR-88D NEXRAD (2.7-3.0 GHz: 1.57 / 4.7 us pulses, PRF 318-1304 Hz, slow volume scans)"

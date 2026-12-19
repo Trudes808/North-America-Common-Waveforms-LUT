@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Unit test of the cross-track spur-comb pass (`common_waveforms_look_up.comb_pass`) on synthetic track sets.
+"""Unit test of the cross-track spur-comb pass (`core.tracks.comb_pass`) on synthetic track sets.
 
 Cases: the N320 bench comb (1.000 MHz teeth at x.27 MHz, painted 6-10 bins wide, flickering in the mask) inside
 the 850 MHz uplink band next to real uplink blobs; a 5 MHz paging capture with five teeth next to two strong real
@@ -7,35 +6,43 @@ pagers; a dense uplink band of a hundred narrow bursty tracks (no comb may form 
 its 200 kHz raster (no comb). The classifier's `explained` set is evidence-based and tested separately; here it is
 the set of tracks with strong evidence (the pagers).
 
-    python3 tests/test_comb_pass.py [--seeds 20]
+Expected (f60ea81): 61 / 61 cases pass with 20 seeds, and the seed-0 messages are those of the original script.
+
+    python -m pytest tests/test_comb_pass.py
+    python -m tests.test_comb_pass [--seeds 20]
 """
 from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-import common_waveforms_look_up as lk  # noqa: E402
-import manifest_io as mio  # noqa: E402
+from nacw.core.library import load_library
+from nacw.core.tracks import Region, Track, comb_pass
+
+# the seed-0 lines of the original script's output at f60ea81
+SEED0_F60EA81 = [
+    "ok   uplink_850 seed 0: 850 uplink: 10 forced of 10 teeth (['spur_comb_1MHz']), stray half-step line clean",
+    "ok   dense_uplink seed 0: dense uplink: 0 forced",
+    "ok   fm_band seed 0: FM band: 0 forced of 14 weak stations",
+    "ok   paging seed 0: paging 929: 5 forced ([0, 1, 2, 3, 4]), pagers [5, 6] clean",
+]
 
 
 def mk(tid: int, fc: float, bw: float, pers: float, rate: float, fc_cap: float, snr: float = 5.0, obw: float | None = None,
-       temporal: str = "bursty") -> lk.Track:
+       temporal: str = "bursty") -> Track:
     bin_hz = rate / 1024
-    r = lk.Region("t", fc - bw / 2, fc + bw / 2, 0.0, 1e-3, 0, rate, fc_cap, bin_hz, 2e-5, 1e-2)
-    t = lk.Track(tid, [r], [r], fc, bw, fc - bw / 2, fc + bw / 2, 0.5, pers, 1e-3, 1.0, 47, temporal)
+    r = Region("t", fc - bw / 2, fc + bw / 2, 0.0, 1e-3, 0, rate, fc_cap, bin_hz, 2e-5, 1e-2)
+    t = Track(tid, [r], [r], fc, bw, fc - bw / 2, fc + bw / 2, 0.5, pers, 1e-3, 1.0, 47, temporal)
     t.iq = {"snr_db": snr, "obw99_hz": obw if obw is not None else 2.5 * bw, "line": False}
     return t
 
 
-def run(tracks: list[lk.Track], manifest: dict, explained: set | None = None) -> dict[int, str]:
+def run(tracks: list[Track], manifest: dict, explained: set | None = None) -> dict[int, str]:
     for t in tracks:
         t.forced_label = ""
-    lk.comb_pass(tracks, manifest, explained or set())
+    comb_pass(tracks, manifest, explained or set())
     return {t.tid: t.forced_label for t in tracks if t.forced_label}
 
 
@@ -96,22 +103,33 @@ def case_fm_band(manifest: dict, rng: np.random.Generator) -> tuple[bool, str]:
     return not forced, f"FM band: {len(forced)} forced of {len(tracks) - len(strong)} weak stations"
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--seeds", type=int, default=20)
-    a = ap.parse_args()
-    manifest = mio.load_library()
+def run_all(seeds: int = 20) -> tuple[list[tuple], list[str]]:
+    """(results [(case, seed, ok, message)], printed lines) of the original script."""
+    manifest = load_library()
     results = []
-    for seed in range(a.seeds):
+    for seed in range(seeds):
         rng = np.random.default_rng(seed)
         results.append(("uplink_850", seed) + case_uplink_850(manifest, rng))
         results.append(("dense_uplink", seed) + case_dense_uplink(manifest, rng))
         results.append(("fm_band", seed) + case_fm_band(manifest, rng))
     results.append(("paging", 0) + case_paging(manifest))
+    lines = [f"{'ok  ' if ok else 'FAIL'} {name} seed {seed}: {msg}" for name, seed, ok, msg in results if not ok or seed == 0]
+    return results, lines
+
+
+def test_comb_pass_matches_f60ea81():
+    results, lines = run_all(20)
+    assert sum(1 for r in results if r[2]) == len(results) == 61
+    assert lines == SEED0_F60EA81
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seeds", type=int, default=20)
+    a = ap.parse_args()
+    results, lines = run_all(a.seeds)
     n_ok = sum(1 for r in results if r[2])
-    for name, seed, ok, msg in results:
-        if not ok or seed == 0:
-            print(f"{'ok  ' if ok else 'FAIL'} {name} seed {seed}: {msg}")
+    print("\n".join(lines))
     print(f"{n_ok}/{len(results)} passed")
     return 0 if n_ok == len(results) else 1
 

@@ -1,0 +1,33 @@
+id: l_band_radar
+label: L-band_radar_ATC
+name: Long-range air route surveillance radar (ARSR / FPS), 1215-1400 MHz
+service: radar
+tier: B
+
+freq_ranges_hz: [[1215.0e6, 1400.0e6]]
+band_exclusive: false
+bandwidth_hz: {min: 0.5e6, nominal: 2.0e6, max: 10.0e6}
+
+temporal: bursty
+burst_s: {min: 1.0e-6, max: 200.0e-6}
+iq_signature: pulsed
+descriptor:
+  modulation: [pulse, css]
+  envelope: pulsed
+  timing:
+    pulse_s: {min: 1.0e-6, max: 160.0e-6}
+    pri_s: [{min: 2.0e-3, max: 4.0e-3, note: 250-500 Hz PRF}]
+    period_s: [{min: 8.0, max: 15.0, note: antenna rotation}]
+    duty: {min: 0.0, max: 0.1}
+requires: [bandwidth, burst]
+notes: Pulses arrive in beam-sweeps every 4-12 s, so a 20 ms frame shows either nothing or a pulse train.
+
+synth: {kind: radar_pulses, pw_s: 2.0e-6, pri_s: 2.9e-3, scan_s: 12.0, beam_s: 0.035}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [1350.0e6]
+  rates_hz: [25.0e6]
+  gain_start_db: 50
+
+source: "FAA ARSR-4 / CARSR (1215-1400 MHz long-range air-route surveillance: PRF ~300-400 Hz staggered, pulse 2 us (short) and ~60-150 us chirp (long), 5 rpm scans); 47 CFR 2.106 (1215-1400 radiolocation / radionavigation)"

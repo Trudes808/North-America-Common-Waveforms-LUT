@@ -1,0 +1,30 @@
+id: cell_600_dl
+label: cellular_downlink_600
+name: Cellular downlink, 600 MHz band (NR n71 / LTE B71), 617-652 MHz
+service: cellular
+tier: A
+
+freq_ranges_hz: [[617.0e6, 652.0e6]]
+band_exclusive: true
+bandwidth_hz: {min: 1.0e6, nominal: 10.0e6, max: 35.0e6}
+
+temporal: continuous
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [15.0e3], cp_s: [4.69e-6, 5.21e-6]}
+  spectral: {carrier_line: false, rolloff: steep}
+  timing: {period_s: [{value: 1.0e-3, tol: 0.02, note: subframe}, {value: 10.0e-3, tol: 0.02, note: frame}], duty: {min: 0.95, max: 1.0}}
+requires: [bandwidth, temporal]
+waveforms: [lte_downlink]
+
+synth: {kind: ofdm_continuous, scs_hz: 15.0e3, cp_s: 4.69e-6, bw_hz: [4.5e6, 9.0e6, 18.0e6], subframe: true, lte_sync: true, raster_hz: 100.0e3}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [634.5e6]
+  rates_hz: [40.0e6]
+  gain_start_db: 40
+
+source: "3GPP TS 36.101 Table 5.5-1 (band 71 DL 617-652 MHz); TS 38.101-1 (n71, 15 kHz SCS, 5/10/15/20 MHz carriers); TS 36.211 / 38.211 (OFDM numerology: 15 kHz, Tu 66.67 us, normal CP 4.69 us / 5.21 us first symbol, 1 ms subframes, 10 ms frames); 47 CFR 27 Subpart N"

@@ -1,0 +1,34 @@
+id: bluetooth_le
+label: Bluetooth_LE
+name: Bluetooth Low Energy (2 MHz channels 2402 + 2k MHz; advertising on 2402 / 2426 / 2480)
+service: unlicensed
+tier: B
+
+freq_ranges_hz: [[2401.0e6, 2481.0e6]]
+band_exclusive: false
+raster: {spacing_hz: 2.0e6, offset_hz: 2402.0e6}
+bandwidth_hz: {min: 1.3e6, nominal: 2.0e6, max: 2.7e6}
+
+temporal: bursty
+burst_s: {min: 0.08e-3, max: 2.5e-3}
+iq_signature: peaked
+descriptor:
+  modulation: [fsk]
+  envelope: constant
+  mod_index: [0.5]
+  symbol_rate_hz: [{value: 1.0e6, tol: 0.02, note: LE 1M}, {value: 2.0e6, tol: 0.02, note: LE 2M}]
+  deviation_hz: {peak_min: 200.0e3, peak_max: 320.0e3}
+  timing:
+    burst_s: {min: 40.0e-6, max: 2.5e-3}
+    gap_s: [{value: 150.0e-6, tol: 0.1, note: T_IFS}]
+  hop: {spacing_hz: 2.0e6, channels: 40, set_hz: [2402.0e6, 2426.0e6, 2480.0e6]}
+variants:
+  - {id: le1m, suffix: 1M, descriptor: {symbol_rate_hz: [{value: 1.0e6, tol: 0.02}]}}
+  - {id: le2m, suffix: 2M, descriptor: {symbol_rate_hz: [{value: 2.0e6, tol: 0.02}]}}
+requires: [raster, bandwidth, burst]
+waveforms: [bluetooth_le]
+
+synth: {kind: ble_adv, h: 0.5, bt: 0.5, adv_interval_s: [0.02, 0.3], pdu_bytes: [10, 47], scan_req_prob: 0.3}
+sweep: {default: false}
+
+source: "Bluetooth Core Specification 5.4 Vol 6 Part A/B (LE 1M: GFSK BT 0.5, modulation index 0.45-0.55 (+-250 kHz), 1 Msym/s; LE 2M: 2 Msym/s +-500 kHz; 40 channels of 2 MHz at 2402 + 2 k MHz, advertising channels 37/38/39 = 2402 / 2426 / 2480 MHz; advertising PDU 2-37 (legacy) / up to 255 bytes payload -> 80..376 us at 1M; T_IFS 150 us; advertising interval 20 ms..10.24 s plus 0..10 ms random; connection interval 7.5 ms..4 s)"

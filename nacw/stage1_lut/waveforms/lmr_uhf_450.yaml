@@ -1,0 +1,37 @@
+id: lmr_uhf_450
+label: Narrowband_UHF_450-470
+name: Narrowband UHF 450-470 MHz (business / public safety land mobile, GMRS/FRS when its grid cannot be verified)
+service: land_mobile
+tier: B
+catch_all: true                       # generic entry: specific entries in the same band take precedence
+
+freq_ranges_hz: [[450.0e6, 470.0e6]]
+band_exclusive: false
+bandwidth_hz: {min: 5.0e3, nominal: 11.0e3, max: 25.0e3}
+
+temporal: either
+burst_s: {min: 0.2, max: 60.0}
+iq_signature: peaked
+descriptor:
+  modulation: [fm, fsk]
+  envelope: constant
+  deviation_hz: {peak_min: 1.0e3, peak_max: 6.0e3}
+  spectral: {rolloff: smooth}
+variants:
+  - {id: analog_fm, suffix: analog_FM, descriptor: {modulation: [fm], deviation_hz: {peak_min: 1.5e3, peak_max: 6.0e3}}}
+  - {id: p25, suffix: P25, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}], mod_index: [0.75]}}
+  - {id: dmr, suffix: DMR, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}], mod_index: [0.81], timing: {pri_s: [{value: 60.0e-3, tol: 0.03}], burst_s: {min: 25.0e-3, max: 30.0e-3}}}}
+  - {id: nxdn, suffix: NXDN, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 2400.0, tol: 0.02}, {value: 4800.0, tol: 0.02}], mod_index: [0.875]}}
+requires: [bandwidth]
+requires_descriptors: 0            # deliberately coarse catch-all: the band + timing label stands; descriptors add the variant
+waveforms: [p25_phase1, dmr]
+
+synth: {kind: lmr_mix, kinds: [nbfm_voice, c4fm, dmr_sub, dmr_bs], channel_hz: 12.5e3}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [460.0e6]
+  rates_hz: [25.0e6]
+  gain_start_db: 45
+
+source: "47 CFR 90 (450-470 MHz, 12.5 / 6.25 kHz channel plan); TIA-102.BAAA-A (P25); ETSI TS 102 361-1 (DMR); NXDN TS 1-A"

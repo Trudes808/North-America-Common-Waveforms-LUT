@@ -1,0 +1,22 @@
+id: drone_link_ofdm
+new: true
+label: Drone_control_video_OFDM
+name: "Drone control / video links (DJI OcuSync-style OFDM, 10 / 20 / 40 MHz, hopping)"
+service: unlicensed
+tier: C
+
+freq_ranges_hz: [[2400.0e6, 2483.5e6], [5725.0e6, 5850.0e6]]
+band_exclusive: false
+bandwidth_hz: {min: 8.0e6, nominal: 10.0e6, max: 40.0e6}
+
+temporal: bursty
+burst_s: {min: 0.5e-3, max: 10.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  timing: {burst_s: {min: 0.5e-3, max: 10.0e-3}}
+
+sweep: {default: false}
+
+source: "FCC equipment authorisations (DJI OcuSync 2/3: OFDM 10 / 20 / 40 MHz, proprietary numerology, frequency hopping in 2.4 and 5.8 GHz); 47 CFR 15.247"

@@ -1,0 +1,2589 @@
+{
+ "source": "manifest_io.load_manifest('common_ota_waveforms_manifest_usa.yaml') at f60ea81",
+ "manifest": {
+  "schema_version": 1,
+  "region": "USA",
+  "name": "common_ota_waveforms_usa",
+  "updated": "2026-11-09",
+  "defaults": {
+   "dur_s": 1.0,
+   "gain_start_db": 35,
+   "max_gb": 1.0
+  },
+  "entries": [
+   {
+    "id": "receiver_dc_spur",
+    "label": "DC_spur_LO_leakage",
+    "name": "Receiver DC / LO leakage spur at the capture centre",
+    "service": "receiver_artifact",
+    "tier": "A",
+    "relative_to_capture_center": true,
+    "freq_ranges_hz": [
+     [
+      -1.0,
+      1.0
+     ]
+    ],
+    "bandwidth_bins": {
+     "min": 1,
+     "max": 4
+    },
+    "temporal": "continuous",
+    "iq_signature": "peaked",
+    "band_exclusive": false,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "notes": "Zero-IF / low-IF receivers leak a carrier at DC. The detector flags it on purpose (every emission is a signal); the look-up names it so it can be filtered downstream.",
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "receiver_spur_comb",
+    "label": "spur_comb",
+    "name": "Regular comb of narrow persistent spurs (reference / clock harmonics, e.g. 1.000 MHz grid)",
+    "service": "receiver_artifact",
+    "tier": "A",
+    "kind": "cross_track",
+    "freq_ranges_hz": [
+     [
+      0.0,
+      1000000000000.0
+     ]
+    ],
+    "comb": {
+     "min_lines": 5,
+     "max_width_bins": 6,
+     "max_width_hz": 300000.0,
+     "min_persistence": 0.5,
+     "second_best_factor": 3.0,
+     "background_persistence_ratio": 0.8,
+     "spacings_hz": [
+      500000.0,
+      1000000.0,
+      2000000.0,
+      2500000.0,
+      5000000.0,
+      10000000.0
+     ],
+     "tolerance_bins": 2.5,
+     "min_fill": 0.5,
+     "min_fill_small": 0.8
+    },
+    "bandwidth_bins": {
+     "min": 1,
+     "max": 6
+    },
+    "temporal": "continuous",
+    "iq_signature": "peaked",
+    "band_exclusive": false,
+    "requires": [],
+    "notes": "Five or more narrow lines (<= 6 bins or 300 kHz in the mask, present in at least half the frames) on one exact spacing, nearly gap-free when short, at least three times as many as the densest off-grid residue of that spacing holds (a dense uplink band or an FM band on its 200 kHz raster fails this), are labelled \"~spur_comb_<spacing>MHz\" with the nominal spacing; tracks a band catch-all labels are still candidates, only tracks with physical-layer evidence (pilot, rate, decode) are exempt. Seen on the N320 bench at 1.000 MHz spacing with teeth at x.27 MHz from 839 to 932 MHz (850 uplink, LMR 800, ISM 900, paging 929); absent from terminated-input recordings of the same receiver without the reference.",
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "fm_broadcast",
+    "label": "FM_broadcast",
+    "name": "FM broadcast radio (WFM stereo, optional HD Radio IBOC sidebands)",
+    "service": "broadcast",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      87800000.0,
+      108000000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 200000.0,
+     "offset_hz": 87900000.0
+    },
+    "bandwidth_hz": {
+     "min": 120000.0,
+     "nominal": 200000.0,
+     "max": 460000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "any",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "modulation": "WFM (75 kHz deviation, 19 kHz pilot, 57 kHz RDS) + OFDM IBOC sidebands at +-129..198 kHz",
+    "notes": "Adjacent stations 200 kHz apart can merge into one wider detector box; such boxes are not labelled.",
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      98000000.0
+     ],
+     "rates_hz": [
+      24576000.0,
+      50000000.0
+     ],
+     "looks": [
+      {
+       "fc_hz": 103000000.0,
+       "rate_hz": 10000000.0,
+       "tag": "upper_half"
+      }
+     ],
+     "gain_start_db": 40
+    }
+   },
+   {
+    "id": "noaa_weather_radio",
+    "label": "NOAA_weather_radio",
+    "name": "NOAA Weather Radio (NWR) continuous NBFM voice",
+    "service": "broadcast",
+    "tier": "A",
+    "parent": "lmr_vhf_high",
+    "freq_ranges_hz": [
+     [
+      162390000.0,
+      162560000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     162400000.0,
+     162425000.0,
+     162450000.0,
+     162475000.0,
+     162500000.0,
+     162525000.0,
+     162550000.0
+    ],
+    "bandwidth_hz": {
+     "min": 6000.0,
+     "nominal": 16000.0,
+     "max": 40000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "modulation": "NBFM 5 kHz deviation, 24 h continuous (1050 Hz alert tone, SAME bursts)",
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      162490000.0
+     ],
+     "rates_hz": [
+      5000000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "atsc_tv_uhf",
+    "label": "ATSC_TV",
+    "name": "ATSC digital television, UHF channels 14-36 (470-608 MHz, post-repack)",
+    "service": "broadcast",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      470000000.0,
+      608000000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 6000000.0,
+     "offset_hz": 473000000.0
+    },
+    "raster_multiples": 6,
+    "bandwidth_hz": {
+     "min": 4800000.0,
+     "nominal": 5600000.0,
+     "max": 6200000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "flat_top_pilot",
+    "pilot_grids": [
+     {
+      "grid_offset_hz": 470000000.0,
+      "spacing_hz": 6000000.0,
+      "pilot_offset_hz": 309441.0,
+      "band_hz": [
+       470000000.0,
+       608000000.0
+      ]
+     }
+    ],
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "notes": "Channel 37 (608-614) is radio astronomy. A 6 MHz box exactly on the TV grid is TV; the pilot spike (when IQ is available) separates ATSC 1.0 (8-VSB) from ATSC 3.0 (OFDM).",
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      530000000.0
+     ],
+     "rates_hz": [
+      100000000.0
+     ],
+     "looks": [
+      {
+       "fc_hz": 515000000.0,
+       "rate_hz": 31250000.0,
+       "tag": "lower"
+      },
+      {
+       "fc_hz": 575000000.0,
+       "rate_hz": 20000000.0,
+       "tag": "upper_edgecut"
+      }
+     ],
+     "gain_start_db": 40
+    }
+   },
+   {
+    "id": "atsc_tv_vhf_high",
+    "label": "ATSC_TV",
+    "name": "ATSC digital television, VHF-high channels 7-13 (174-216 MHz)",
+    "service": "broadcast",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      174000000.0,
+      216000000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 6000000.0,
+     "offset_hz": 177000000.0
+    },
+    "raster_multiples": 6,
+    "bandwidth_hz": {
+     "min": 4800000.0,
+     "nominal": 5600000.0,
+     "max": 6200000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "flat_top_pilot",
+    "pilot_grids": [
+     {
+      "grid_offset_hz": 174000000.0,
+      "spacing_hz": 6000000.0,
+      "pilot_offset_hz": 309441.0,
+      "band_hz": [
+       174000000.0,
+       216000000.0
+      ]
+     }
+    ],
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      195000000.0
+     ],
+     "rates_hz": [
+      50000000.0
+     ],
+     "gain_start_db": 40
+    }
+   },
+   {
+    "id": "atsc_tv_vhf_low",
+    "label": "ATSC_TV",
+    "name": "ATSC digital television, VHF-low channels 2-6 (54-72, 76-88 MHz)",
+    "service": "broadcast",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      54000000.0,
+      72000000.0
+     ],
+     [
+      76000000.0,
+      88000000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     57000000.0,
+     63000000.0,
+     69000000.0,
+     79000000.0,
+     85000000.0
+    ],
+    "bandwidth_hz": {
+     "min": 4800000.0,
+     "nominal": 5600000.0,
+     "max": 6200000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "flat_top_pilot",
+    "pilot_grids": [
+     {
+      "grid_offset_hz": 54000000.0,
+      "spacing_hz": 6000000.0,
+      "pilot_offset_hz": 309441.0,
+      "band_hz": [
+       54000000.0,
+       72000000.0
+      ]
+     },
+     {
+      "grid_offset_hz": 76000000.0,
+      "spacing_hz": 6000000.0,
+      "pilot_offset_hz": 309441.0,
+      "band_hz": [
+       76000000.0,
+       88000000.0
+      ]
+     }
+    ],
+    "band_exclusive": true,
+    "requires": [
+     "channels",
+     "bandwidth",
+     "temporal"
+    ],
+    "notes": "Few stations remain on low-VHF; 82-88 MHz (channel 6) may also carry \"Franken-FM\" analog audio at 87.75 MHz.",
+    "sweep": {
+     "default": false,
+     "antenna_group": "low",
+     "centers_hz": [
+      71000000.0
+     ],
+     "rates_hz": [
+      40000000.0
+     ],
+     "gain_start_db": 40
+    }
+   },
+   {
+    "id": "am_broadcast",
+    "label": "AM_broadcast",
+    "name": "AM (medium-wave) broadcast, 530-1700 kHz",
+    "service": "broadcast",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      525000.0,
+      1705000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 10000.0,
+     "offset_hz": 540000.0
+    },
+    "bandwidth_hz": {
+     "min": 6000.0,
+     "nominal": 10000.0,
+     "max": 20000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "notes": "Below the N320 tuning range (3 MHz); the X410 tunes to 1 MHz so only the upper half is reachable.",
+    "sweep": {
+     "default": false,
+     "antenna_group": "low",
+     "centers_hz": [
+      1300000.0
+     ],
+     "rates_hz": [
+      5000000.0
+     ],
+     "gain_start_db": 30
+    }
+   },
+   {
+    "id": "wwv_time_signal",
+    "label": "WWV_time_signal",
+    "name": "WWV / WWVH standard time and frequency stations",
+    "service": "broadcast",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      2490000.0,
+      2510000.0
+     ],
+     [
+      4990000.0,
+      5010000.0
+     ],
+     [
+      9990000.0,
+      10010000.0
+     ],
+     [
+      14990000.0,
+      15010000.0
+     ],
+     [
+      19990000.0,
+      20010000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     2500000.0,
+     5000000.0,
+     10000000.0,
+     15000000.0,
+     20000000.0
+    ],
+    "bandwidth_hz": {
+     "min": 1000.0,
+     "nominal": 6000.0,
+     "max": 12000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "notes": "AM with 500/600 Hz tones and BCD time code; strong at night via skywave. X410 only.",
+    "sweep": {
+     "default": false,
+     "antenna_group": "low",
+     "centers_hz": [
+      10000000.0
+     ],
+     "rates_hz": [
+      5000000.0
+     ],
+     "gain_start_db": 30
+    }
+   },
+   {
+    "id": "cb_radio_27mhz",
+    "label": "CB_radio_27MHz",
+    "name": "Citizens Band radio, 40 channels 26.965-27.405 MHz",
+    "service": "personal_radio",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      26960000.0,
+      27410000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 10000.0,
+     "offset_hz": 26965000.0
+    },
+    "bandwidth_hz": {
+     "min": 3000.0,
+     "nominal": 8000.0,
+     "max": 12000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.3,
+     "max": 30.0
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "notes": "AM / SSB voice, highway traffic; raster has gaps (27.045, 27.095, 27.145, 27.195, 27.255 are not CB channels but are still on the 10 kHz grid).",
+    "sweep": {
+     "default": false,
+     "antenna_group": "low",
+     "centers_hz": [
+      27200000.0
+     ],
+     "rates_hz": [
+      5000000.0
+     ],
+     "gain_start_db": 30
+    }
+   },
+   {
+    "id": "vor_ils_nav",
+    "label": "VOR_ILS_nav",
+    "name": "VHF aeronautical navigation beacons (VOR, ILS localizer) 108-118 MHz",
+    "service": "aviation",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      108000000.0,
+      117975000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 50000.0,
+     "offset_hz": 108000000.0
+    },
+    "bandwidth_hz": {
+     "min": 6000.0,
+     "nominal": 20000.0,
+     "max": 30000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "notes": "AM carrier with 30 Hz / 9960 Hz FM subcarrier (VOR) and 90/150 Hz tones (ILS); continuous.",
+    "sweep": {
+     "default": false,
+     "antenna_group": "low",
+     "centers_hz": [
+      113000000.0
+     ],
+     "rates_hz": [
+      10000000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "air_band_voice",
+    "label": "Air_band_AM_voice",
+    "name": "VHF aeronautical voice (tower, approach, ATIS, unicom) 118-137 MHz",
+    "service": "aviation",
+    "tier": "B",
+    "catch_all": true,
+    "freq_ranges_hz": [
+     [
+      118000000.0,
+      136975000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 25000.0,
+     "offset_hz": 118000000.0
+    },
+    "bandwidth_hz": {
+     "min": 4000.0,
+     "nominal": 7000.0,
+     "max": 12000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.3,
+     "max": 30.0
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "modulation": "AM DSB voice, 25 kHz channels (8.33 kHz spacing not used in the US)",
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      127500000.0
+     ],
+     "rates_hz": [
+      20000000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "acars_vhf",
+    "label": "ACARS",
+    "name": "ACARS aircraft datalink (MSK 2400 bps) on fixed VHF channels",
+    "service": "aviation",
+    "tier": "B",
+    "parent": "air_band_voice",
+    "freq_ranges_hz": [
+     [
+      129100000.0,
+      131900000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     129125000.0,
+     130025000.0,
+     130450000.0,
+     131125000.0,
+     131550000.0,
+     131725000.0,
+     131825000.0
+    ],
+    "bandwidth_hz": {
+     "min": 4000.0,
+     "nominal": 8000.0,
+     "max": 14000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 0.1,
+     "max": 1.5
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": false,
+    "requires": [
+     "channels",
+     "bandwidth",
+     "burst"
+    ],
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "ssr_adsb_1090",
+    "label": "ADS-B_Mode-S_1090",
+    "name": "Secondary surveillance radar replies / ADS-B extended squitter at 1090 MHz",
+    "service": "aviation",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      1088000000.0,
+      1092000000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     1090000000.0
+    ],
+    "channel_tolerance_hz": 1200000.0,
+    "bandwidth_hz": {
+     "min": 1000000.0,
+     "nominal": 3000000.0,
+     "max": 8000000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 2e-05,
+     "max": 0.002
+    },
+    "iq_signature": "pulsed",
+    "band_exclusive": true,
+    "requires": [
+     "channels",
+     "bandwidth",
+     "temporal"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      1091000000.0
+     ],
+     "rates_hz": [
+      24576000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "ssr_interrogation_1030",
+    "label": "SSR_interrogation_1030",
+    "name": "Secondary surveillance radar interrogations (Mode A/C/S uplink) at 1030 MHz",
+    "service": "aviation",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      1028000000.0,
+      1032000000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     1030000000.0
+    ],
+    "channel_tolerance_hz": 300000.0,
+    "bandwidth_hz": {
+     "min": 1000000.0,
+     "nominal": 3000000.0,
+     "max": 8000000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 1e-06,
+     "max": 0.001
+    },
+    "iq_signature": "pulsed",
+    "band_exclusive": true,
+    "requires": [
+     "channels",
+     "bandwidth",
+     "temporal"
+    ],
+    "sweep": {
+     "default": false,
+     "antenna_group": "low",
+     "centers_hz": [
+      1030000000.0
+     ],
+     "rates_hz": [
+      24576000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "dme_tacan",
+    "label": "DME_TACAN",
+    "name": "Distance measuring equipment / TACAN pulse pairs, 962-1213 MHz (1 MHz channels)",
+    "service": "aviation",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      962000000.0,
+      1024000000.0
+     ],
+     [
+      1036000000.0,
+      1084000000.0
+     ],
+     [
+      1096000000.0,
+      1213000000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 1000000.0,
+     "offset_hz": 962000000.0
+    },
+    "bandwidth_hz": {
+     "min": 300000.0,
+     "nominal": 1000000.0,
+     "max": 3000000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 1e-06,
+     "max": 5e-05
+    },
+    "iq_signature": "pulsed",
+    "band_exclusive": false,
+    "requires": [
+     "raster",
+     "bandwidth",
+     "temporal"
+    ],
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "marine_vhf",
+    "label": "Marine_VHF",
+    "name": "Marine VHF radiotelephone (ch 01-88), 156-162 MHz",
+    "service": "maritime",
+    "tier": "B",
+    "parent": "lmr_vhf_high",
+    "freq_ranges_hz": [
+     [
+      156000000.0,
+      157450000.0
+     ],
+     [
+      160600000.0,
+      162050000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 25000.0,
+     "offset_hz": 156025000.0
+    },
+    "bandwidth_hz": {
+     "min": 6000.0,
+     "nominal": 12000.0,
+     "max": 18000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.3,
+     "max": 30.0
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "notes": "Weather broadcasts on NWR frequencies are a separate entry (noaa_weather_radio).",
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "ais",
+    "label": "AIS",
+    "name": "Automatic Identification System (ships), 161.975 / 162.025 MHz GMSK bursts",
+    "service": "maritime",
+    "tier": "A",
+    "parent": "marine_vhf",
+    "freq_ranges_hz": [
+     [
+      161950000.0,
+      162050000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     161975000.0,
+     162025000.0
+    ],
+    "bandwidth_hz": {
+     "min": 8000.0,
+     "nominal": 14000.0,
+     "max": 25000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 0.02,
+     "max": 0.03
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "burst"
+    ],
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "lmr_vhf_high",
+    "label": "Narrowband_VHF_150-174",
+    "name": "Narrowband VHF-high 150-174 MHz (land mobile, railroad 160-161, MURS, NOAA/marine when their own entries cannot be verified)",
+    "service": "land_mobile",
+    "tier": "B",
+    "catch_all": true,
+    "freq_ranges_hz": [
+     [
+      150800000.0,
+      174000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 5000.0,
+     "nominal": 11000.0,
+     "max": 25000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.2,
+     "max": 60.0
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": false,
+    "requires": [
+     "bandwidth"
+    ],
+    "notes": "7.5 / 12.5 kHz rasters differ by sub-band so no raster is checked; label stays coarse.",
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      162000000.0
+     ],
+     "rates_hz": [
+      25000000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "lmr_uhf_450",
+    "label": "Narrowband_UHF_450-470",
+    "name": "Narrowband UHF 450-470 MHz (business / public safety land mobile, GMRS/FRS when its grid cannot be verified)",
+    "service": "land_mobile",
+    "tier": "B",
+    "catch_all": true,
+    "freq_ranges_hz": [
+     [
+      450000000.0,
+      470000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 5000.0,
+     "nominal": 11000.0,
+     "max": 25000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.2,
+     "max": 60.0
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": false,
+    "requires": [
+     "bandwidth"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      460000000.0
+     ],
+     "rates_hz": [
+      25000000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "frs_gmrs",
+    "label": "FRS_GMRS",
+    "name": "FRS / GMRS personal radios, 462.5500-462.7250 and 467.5500-467.7250 MHz",
+    "service": "personal_radio",
+    "tier": "B",
+    "parent": "lmr_uhf_450",
+    "freq_ranges_hz": [
+     [
+      462540000.0,
+      462740000.0
+     ],
+     [
+      467540000.0,
+      467740000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 12500.0,
+     "offset_hz": 462562500.0
+    },
+    "bandwidth_hz": {
+     "min": 5000.0,
+     "nominal": 11000.0,
+     "max": 20000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 0.3,
+     "max": 30.0
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "raster",
+     "bandwidth",
+     "burst"
+    ],
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "public_safety_700",
+    "label": "P25_700MHz_public_safety",
+    "name": "700 MHz public safety narrowband (P25 trunking), 769-775 base / 799-805 mobile",
+    "service": "land_mobile",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      769000000.0,
+      775000000.0
+     ],
+     [
+      799000000.0,
+      805000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 6000.0,
+     "nominal": 11000.0,
+     "max": 25000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.2,
+     "max": 60.0
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "modulation": "P25 Phase 1 C4FM 12.5 kHz / Phase 2 TDMA",
+    "sweep": {
+     "default": false,
+     "antenna_group": "low",
+     "centers_hz": [
+      772000000.0
+     ],
+     "rates_hz": [
+      10000000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "lmr_800_trunked",
+    "label": "LMR_800MHz_trunked",
+    "name": "800 MHz trunked land mobile (P25 / EDACS / analog), 851-869 base, 806-824 mobile",
+    "service": "land_mobile",
+    "tier": "B",
+    "catch_all": true,
+    "freq_ranges_hz": [
+     [
+      851000000.0,
+      869000000.0
+     ],
+     [
+      806000000.0,
+      824000000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 12500.0,
+     "offset_hz": 851012500.0
+    },
+    "bandwidth_hz": {
+     "min": 6000.0,
+     "nominal": 12000.0,
+     "max": 30000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.2,
+     "max": 60.0
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      860000000.0
+     ],
+     "rates_hz": [
+      25000000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "paging_929",
+    "label": "Pager_FLEX_POCSAG_929",
+    "name": "One-way paging (FLEX / POCSAG), 929-932 MHz, high power",
+    "service": "paging",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      929000000.0,
+      932000000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 25000.0,
+     "offset_hz": 929012500.0
+    },
+    "bandwidth_hz": {
+     "min": 10000.0,
+     "nominal": 20000.0,
+     "max": 35000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.05,
+     "max": 20.0
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "notes": "4-level FSK, often the strongest narrowband signal in a city; 152 MHz / 454 MHz paging also exists.",
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      930300000.0
+     ],
+     "rates_hz": [
+      5000000.0
+     ],
+     "gain_start_db": 40
+    }
+   },
+   {
+    "id": "cell_600_dl",
+    "label": "cellular_downlink_600",
+    "name": "Cellular downlink, 600 MHz band (NR n71 / LTE B71), 617-652 MHz",
+    "service": "cellular",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      617000000.0,
+      652000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 1000000.0,
+     "nominal": 10000000.0,
+     "max": 35000000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      634500000.0
+     ],
+     "rates_hz": [
+      40000000.0
+     ],
+     "gain_start_db": 40
+    }
+   },
+   {
+    "id": "cell_600_ul",
+    "label": "cellular_uplink_600",
+    "name": "Cellular uplink, 600 MHz band (NR n71 / LTE B71), 663-698 MHz",
+    "service": "cellular",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      663000000.0,
+      698000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 100000.0,
+     "nominal": 2000000.0,
+     "max": 35000000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.0005,
+     "max": 1.0
+    },
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "sweep": {
+     "default": false,
+     "antenna_group": "low",
+     "centers_hz": [
+      680500000.0
+     ],
+     "rates_hz": [
+      40000000.0
+     ],
+     "gain_start_db": 50
+    }
+   },
+   {
+    "id": "cell_700_dl",
+    "label": "cellular_downlink_700",
+    "name": "Cellular downlink, 700 MHz (LTE B12/B17 728-746, B13 746-756, B14 FirstNet 758-768)",
+    "service": "cellular",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      728000000.0,
+      757000000.0
+     ],
+     [
+      758000000.0,
+      768000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 1000000.0,
+     "nominal": 9000000.0,
+     "max": 30000000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      748000000.0
+     ],
+     "rates_hz": [
+      40000000.0
+     ],
+     "looks": [
+      {
+       "fc_hz": 742000000.0,
+       "rate_hz": 31250000.0,
+       "tag": "b12_b13"
+      }
+     ],
+     "gain_start_db": 40
+    }
+   },
+   {
+    "id": "cell_700_ul",
+    "label": "cellular_uplink_700",
+    "name": "Cellular uplink, 700 MHz (LTE B12/B17 698-716, B13 777-787, B14 788-798)",
+    "service": "cellular",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      698000000.0,
+      716000000.0
+     ],
+     [
+      777000000.0,
+      798000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 100000.0,
+     "nominal": 1500000.0,
+     "max": 20000000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.0005,
+     "max": 1.0
+    },
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      707000000.0
+     ],
+     "rates_hz": [
+      20000000.0
+     ],
+     "gain_start_db": 50
+    }
+   },
+   {
+    "id": "cell_850_dl",
+    "label": "cellular_downlink_850",
+    "name": "Cellular downlink, 850 MHz (LTE/NR band 5 / n5), 869-894 MHz",
+    "service": "cellular",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      869000000.0,
+      894000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 1000000.0,
+     "nominal": 9000000.0,
+     "max": 25000000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      881500000.0
+     ],
+     "rates_hz": [
+      25000000.0,
+      50000000.0
+     ],
+     "looks": [
+      {
+       "fc_hz": 890000000.0,
+       "rate_hz": 12500000.0,
+       "tag": "upper_edgecut"
+      }
+     ],
+     "gain_start_db": 40
+    }
+   },
+   {
+    "id": "cell_850_ul",
+    "label": "cellular_uplink_850",
+    "name": "Cellular uplink, 850 MHz (LTE/NR band 5 / n5), 824-849 MHz",
+    "service": "cellular",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      824000000.0,
+      849000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 100000.0,
+     "nominal": 1500000.0,
+     "max": 25000000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.0005,
+     "max": 1.0
+    },
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      836500000.0
+     ],
+     "rates_hz": [
+      25000000.0
+     ],
+     "looks": [
+      {
+       "fc_hz": 830000000.0,
+       "rate_hz": 10240000.0,
+       "tag": "narrow"
+      },
+      {
+       "fc_hz": 845000000.0,
+       "rate_hz": 61440000.0,
+       "tag": "wide_ul_dl"
+      }
+     ],
+     "gain_start_db": 50
+    }
+   },
+   {
+    "id": "cell_1900_dl",
+    "label": "cellular_downlink_1900",
+    "name": "Cellular downlink, PCS 1900 (LTE/NR band 2 / 25 / n25), 1930-1995 MHz",
+    "service": "cellular",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      1930000000.0,
+      1995000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 1000000.0,
+     "nominal": 9000000.0,
+     "max": 40000000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "high",
+     "centers_hz": [
+      1960000000.0
+     ],
+     "rates_hz": [
+      61440000.0
+     ],
+     "gain_start_db": 40
+    }
+   },
+   {
+    "id": "cell_1900_ul",
+    "label": "cellular_uplink_1900",
+    "name": "Cellular uplink, PCS 1900 (band 2 / 25), 1850-1915 MHz",
+    "service": "cellular",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      1850000000.0,
+      1915000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 100000.0,
+     "nominal": 1500000.0,
+     "max": 40000000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.0005,
+     "max": 1.0
+    },
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "sweep": {
+     "default": false,
+     "antenna_group": "high",
+     "centers_hz": [
+      1882500000.0
+     ],
+     "rates_hz": [
+      61440000.0
+     ],
+     "gain_start_db": 50
+    }
+   },
+   {
+    "id": "cell_aws_dl",
+    "label": "cellular_downlink_AWS",
+    "name": "Cellular downlink, AWS 2100 (LTE/NR band 4 / 66 / n66), 2110-2200 MHz",
+    "service": "cellular",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      2110000000.0,
+      2200000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 1000000.0,
+     "nominal": 9000000.0,
+     "max": 45000000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "high",
+     "centers_hz": [
+      2132000000.0
+     ],
+     "rates_hz": [
+      50000000.0
+     ],
+     "gain_start_db": 40
+    }
+   },
+   {
+    "id": "cell_aws_ul",
+    "label": "cellular_uplink_AWS",
+    "name": "Cellular uplink, AWS (band 4 / 66), 1710-1780 MHz",
+    "service": "cellular",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      1710000000.0,
+      1780000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 100000.0,
+     "nominal": 1500000.0,
+     "max": 45000000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.0005,
+     "max": 1.0
+    },
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "sweep": {
+     "default": false,
+     "antenna_group": "high",
+     "centers_hz": [
+      1745000000.0
+     ],
+     "rates_hz": [
+      100000000.0
+     ],
+     "gain_start_db": 50
+    }
+   },
+   {
+    "id": "cell_2500_tdd",
+    "label": "cellular_TDD_2500",
+    "name": "Cellular TDD, 2.5 GHz (LTE B41 / NR n41, BRS/EBS), 2496-2690 MHz",
+    "service": "cellular",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      2496000000.0,
+      2690000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 4000000.0,
+     "nominal": 20000000.0,
+     "max": 100000000.0
+    },
+    "temporal": "tdd",
+    "burst_s": {
+     "min": 0.0005,
+     "max": 0.005
+    },
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "high",
+     "centers_hz": [
+      2545000000.0,
+      2640000000.0
+     ],
+     "rates_hz": [
+      100000000.0
+     ],
+     "gain_start_db": 40
+    }
+   },
+   {
+    "id": "cbrs_3550",
+    "label": "CBRS_3.5GHz_TDD",
+    "name": "Citizens Broadband Radio Service (LTE B48 / NR n48, TDD), 3550-3700 MHz",
+    "service": "cellular",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      3550000000.0,
+      3700000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 4000000.0,
+     "nominal": 20000000.0,
+     "max": 40000000.0
+    },
+    "temporal": "tdd",
+    "burst_s": {
+     "min": 0.0005,
+     "max": 0.005
+    },
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "high",
+     "centers_hz": [
+      3625000000.0
+     ],
+     "rates_hz": [
+      200000000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "cell_cband_tdd",
+    "label": "cellular_TDD_C-band",
+    "name": "Cellular TDD, 3.45 GHz and C-band (NR n77), 3450-3550 and 3700-3980 MHz",
+    "service": "cellular",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      3450000000.0,
+      3550000000.0
+     ],
+     [
+      3700000000.0,
+      3980000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 10000000.0,
+     "nominal": 60000000.0,
+     "max": 100000000.0
+    },
+    "temporal": "tdd",
+    "burst_s": {
+     "min": 0.0005,
+     "max": 0.005
+    },
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth"
+    ],
+    "sweep": {
+     "default": true,
+     "antenna_group": "high",
+     "centers_hz": [
+      3500000000.0,
+      3800000000.0,
+      3900000000.0
+     ],
+     "rates_hz": [
+      200000000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "dect_6_0",
+    "label": "DECT_6.0_cordless",
+    "name": "DECT 6.0 cordless phones, 1920-1930 MHz (5 carriers, 1.728 MHz, TDMA 10 ms frames)",
+    "service": "unlicensed",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      1920000000.0,
+      1930000000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     1921536000.0,
+     1923264000.0,
+     1924992000.0,
+     1926720000.0,
+     1928448000.0
+    ],
+    "bandwidth_hz": {
+     "min": 1000000.0,
+     "nominal": 1400000.0,
+     "max": 1900000.0
+    },
+    "temporal": "either",
+    "burst_s": {
+     "min": 0.0003,
+     "max": 0.0005
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "channels",
+     "bandwidth"
+    ],
+    "sweep": {
+     "default": false,
+     "antenna_group": "high",
+     "centers_hz": [
+      1925000000.0
+     ],
+     "rates_hz": [
+      12500000.0
+     ],
+     "gain_start_db": 50
+    }
+   },
+   {
+    "id": "ism_900_generic",
+    "label": "ISM_900MHz_device",
+    "name": "902-928 MHz ISM devices (FHSS utility meters, sensors, Wi-Fi HaLow, RFID)",
+    "service": "unlicensed",
+    "tier": "B",
+    "catch_all": true,
+    "freq_ranges_hz": [
+     [
+      902000000.0,
+      928000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 20000.0,
+     "nominal": 200000.0,
+     "max": 2000000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 0.0002,
+     "max": 2.0
+    },
+    "iq_signature": "any",
+    "band_exclusive": false,
+    "requires": [
+     "bandwidth",
+     "temporal"
+    ],
+    "notes": "Coarse catch-all. The look-up prefers the specific entries (LoRa, Z-Wave) when their grids match.",
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      915000000.0
+     ],
+     "rates_hz": [
+      30720000.0
+     ],
+     "looks": [
+      {
+       "fc_hz": 920000000.0,
+       "rate_hz": 12500000.0,
+       "tag": "narrow"
+      }
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "lora_us915",
+    "label": "LoRa_US915",
+    "name": "LoRa / LoRaWAN US902-928 (125 kHz uplink channels, 500 kHz uplink / downlink channels)",
+    "service": "unlicensed",
+    "tier": "B",
+    "parent": "ism_900_generic",
+    "freq_ranges_hz": [
+     [
+      902000000.0,
+      928000000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 200000.0,
+     "offset_hz": 902300000.0
+    },
+    "channel_centers_hz": [
+     903000000.0,
+     904600000.0,
+     906200000.0,
+     907800000.0,
+     909400000.0,
+     911000000.0,
+     912600000.0,
+     914200000.0,
+     923300000.0,
+     923900000.0,
+     924500000.0,
+     925100000.0,
+     925700000.0,
+     926300000.0,
+     926900000.0,
+     927500000.0
+    ],
+    "bandwidth_sets_hz": [
+     [
+      100000.0,
+      160000.0
+     ],
+     [
+      200000.0,
+      300000.0
+     ],
+     [
+      400000.0,
+      600000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 100000.0,
+     "nominal": 125000.0,
+     "max": 600000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 0.02,
+     "max": 3.0
+    },
+    "iq_signature": "chirp",
+    "band_exclusive": false,
+    "requires": [
+     "raster",
+     "bandwidth",
+     "burst"
+    ],
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "zwave_908",
+    "label": "Z-Wave_908",
+    "name": "Z-Wave home automation, 908.42 MHz (9.6/40 kbps) and 916.0 MHz (100 kbps)",
+    "service": "unlicensed",
+    "tier": "B",
+    "parent": "ism_900_generic",
+    "freq_ranges_hz": [
+     [
+      908300000.0,
+      908550000.0
+     ],
+     [
+      915850000.0,
+      916150000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     908420000.0,
+     916000000.0
+    ],
+    "bandwidth_hz": {
+     "min": 20000.0,
+     "nominal": 60000.0,
+     "max": 250000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 0.001,
+     "max": 0.06
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": false,
+    "requires": [
+     "channels",
+     "bandwidth",
+     "burst"
+    ],
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "wifi_2g4",
+    "label": "WiFi_2.4GHz",
+    "name": "IEEE 802.11 b/g/n/ax at 2.4 GHz (channels 1-11, 20 MHz; HT40 bonding)",
+    "service": "unlicensed",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      2400000000.0,
+      2483500000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     2412000000.0,
+     2417000000.0,
+     2422000000.0,
+     2427000000.0,
+     2432000000.0,
+     2437000000.0,
+     2442000000.0,
+     2447000000.0,
+     2452000000.0,
+     2457000000.0,
+     2462000000.0
+    ],
+    "bandwidth_sets_hz": [
+     [
+      14000000.0,
+      22000000.0
+     ],
+     [
+      34000000.0,
+      42000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 14000000.0,
+     "nominal": 18000000.0,
+     "max": 42000000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 3e-05,
+     "max": 0.01
+    },
+    "iq_signature": "flat_top",
+    "band_exclusive": false,
+    "requires": [
+     "channels",
+     "bandwidth"
+    ],
+    "notes": "Most networks sit on channels 1, 6, 11 (2412/2437/2462). A 10 or 20 MHz OFDM burst OFF this channel plan (video links, drones) stays \"signal\".",
+    "sweep": {
+     "default": true,
+     "antenna_group": "high",
+     "centers_hz": [
+      2437000000.0
+     ],
+     "rates_hz": [
+      100000000.0
+     ],
+     "looks": [
+      {
+       "fc_hz": 2450000000.0,
+       "rate_hz": 200000000.0,
+       "tag": "wide"
+      },
+      {
+       "fc_hz": 2412000000.0,
+       "rate_hz": 40000000.0,
+       "tag": "ch1"
+      },
+      {
+       "fc_hz": 2462000000.0,
+       "rate_hz": 20000000.0,
+       "tag": "ch11"
+      },
+      {
+       "fc_hz": 2442000000.0,
+       "rate_hz": 61440000.0,
+       "tag": "oddrate"
+      },
+      {
+       "fc_hz": 2425000000.0,
+       "rate_hz": 12500000.0,
+       "tag": "between_ch3_ch5"
+      }
+     ],
+     "gain_start_db": 35
+    }
+   },
+   {
+    "id": "bluetooth_classic",
+    "label": "Bluetooth_BR_EDR",
+    "name": "Bluetooth BR/EDR (1 MHz channels 2402-2480, 625 us slots, 1600 hops/s)",
+    "service": "unlicensed",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      2401000000.0,
+      2481000000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 1000000.0,
+     "offset_hz": 2402000000.0
+    },
+    "bandwidth_hz": {
+     "min": 600000.0,
+     "nominal": 1000000.0,
+     "max": 1400000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 0.0001,
+     "max": 0.0032
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": false,
+    "requires": [
+     "raster",
+     "bandwidth",
+     "burst"
+    ],
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "bluetooth_le",
+    "label": "Bluetooth_LE",
+    "name": "Bluetooth Low Energy (2 MHz channels 2402 + 2k MHz; advertising on 2402 / 2426 / 2480)",
+    "service": "unlicensed",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      2401000000.0,
+      2481000000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 2000000.0,
+     "offset_hz": 2402000000.0
+    },
+    "bandwidth_hz": {
+     "min": 1300000.0,
+     "nominal": 2000000.0,
+     "max": 2700000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 8e-05,
+     "max": 0.0025
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": false,
+    "requires": [
+     "raster",
+     "bandwidth",
+     "burst"
+    ],
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "zigbee_802154",
+    "label": "Zigbee_802.15.4",
+    "name": "IEEE 802.15.4 / Zigbee / Thread, channels 11-26 (2405 + 5 (k-11) MHz, 2 MHz OQPSK)",
+    "service": "unlicensed",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      2403000000.0,
+      2482000000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 5000000.0,
+     "offset_hz": 2405000000.0
+    },
+    "bandwidth_hz": {
+     "min": 1600000.0,
+     "nominal": 2200000.0,
+     "max": 3200000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 0.0003,
+     "max": 0.005
+    },
+    "iq_signature": "flat_top",
+    "band_exclusive": false,
+    "requires": [
+     "raster",
+     "bandwidth",
+     "burst"
+    ],
+    "notes": "Shares the 2 MHz-wide / on-grid look with BLE where the 5 MHz and 2 MHz grids coincide (2405, 2415, 2425 ... are odd-MHz so they do NOT coincide with the even-MHz BLE grid).",
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "microwave_oven",
+    "label": "Microwave_oven",
+    "name": "Consumer microwave oven magnetron leakage (2.45 GHz, 60 Hz half-wave duty)",
+    "service": "incidental",
+    "tier": "C",
+    "freq_ranges_hz": [
+     [
+      2430000000.0,
+      2475000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 3000000.0,
+     "nominal": 15000000.0,
+     "max": 40000000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 0.005,
+     "max": 0.012
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": false,
+    "requires": [
+     "bandwidth",
+     "burst"
+    ],
+    "notes": "Drifting, chirping, off any channel grid; identified by the 8.3 ms mains half-cycle period.",
+    "sweep": {
+     "default": false
+    }
+   },
+   {
+    "id": "wifi_5g",
+    "label": "WiFi_5GHz",
+    "name": "IEEE 802.11 a/n/ac/ax at 5 GHz (U-NII-1/2A/2C/3; 20/40/80/160 MHz)",
+    "service": "unlicensed",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      5150000000.0,
+      5350000000.0
+     ],
+     [
+      5470000000.0,
+      5730000000.0
+     ],
+     [
+      5725000000.0,
+      5850000000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     5180000000.0,
+     5200000000.0,
+     5220000000.0,
+     5240000000.0,
+     5260000000.0,
+     5280000000.0,
+     5300000000.0,
+     5320000000.0,
+     5500000000.0,
+     5520000000.0,
+     5540000000.0,
+     5560000000.0,
+     5580000000.0,
+     5600000000.0,
+     5620000000.0,
+     5640000000.0,
+     5660000000.0,
+     5680000000.0,
+     5700000000.0,
+     5720000000.0,
+     5745000000.0,
+     5765000000.0,
+     5785000000.0,
+     5805000000.0,
+     5825000000.0,
+     5190000000.0,
+     5230000000.0,
+     5270000000.0,
+     5310000000.0,
+     5510000000.0,
+     5550000000.0,
+     5590000000.0,
+     5630000000.0,
+     5670000000.0,
+     5710000000.0,
+     5755000000.0,
+     5795000000.0,
+     5210000000.0,
+     5290000000.0,
+     5530000000.0,
+     5610000000.0,
+     5690000000.0,
+     5775000000.0,
+     5250000000.0,
+     5570000000.0
+    ],
+    "bandwidth_sets_hz": [
+     [
+      14000000.0,
+      22000000.0
+     ],
+     [
+      34000000.0,
+      42000000.0
+     ],
+     [
+      70000000.0,
+      84000000.0
+     ],
+     [
+      150000000.0,
+      165000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 14000000.0,
+     "nominal": 18000000.0,
+     "max": 165000000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 3e-05,
+     "max": 0.01
+    },
+    "iq_signature": "flat_top",
+    "band_exclusive": false,
+    "requires": [
+     "channels",
+     "bandwidth"
+    ],
+    "notes": "Bonded (40/80/160 MHz) transmissions are centred between the 20 MHz channels, so the channel list carries every bonding centre; the bandwidth set must agree with the centre type.",
+    "sweep": {
+     "default": true,
+     "antenna_group": "high",
+     "centers_hz": [
+      5200000000.0
+     ],
+     "rates_hz": [
+      100000000.0
+     ],
+     "looks": [
+      {
+       "fc_hz": 5180000000.0,
+       "rate_hz": 20000000.0,
+       "tag": "ch36"
+      },
+      {
+       "fc_hz": 5500000000.0,
+       "rate_hz": 200000000.0,
+       "tag": "unii2e"
+      },
+      {
+       "fc_hz": 5775000000.0,
+       "rate_hz": 62500000.0,
+       "tag": "unii3"
+      }
+     ],
+     "gain_start_db": 40
+    }
+   },
+   {
+    "id": "wifi_6e",
+    "label": "WiFi_6GHz",
+    "name": "IEEE 802.11ax/be Wi-Fi 6E / 7 at 6 GHz (U-NII-5..8, 5925-7125 MHz; 20 MHz centres 5950 + 5 ch)",
+    "service": "unlicensed",
+    "tier": "A",
+    "freq_ranges_hz": [
+     [
+      5925000000.0,
+      7125000000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 20000000.0,
+     "offset_hz": 5955000000.0
+    },
+    "bandwidth_sets_hz": [
+     [
+      14000000.0,
+      22000000.0
+     ],
+     [
+      34000000.0,
+      42000000.0
+     ],
+     [
+      70000000.0,
+      84000000.0
+     ],
+     [
+      150000000.0,
+      165000000.0
+     ],
+     [
+      300000000.0,
+      325000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 14000000.0,
+     "nominal": 18000000.0,
+     "max": 325000000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 3e-05,
+     "max": 0.01
+    },
+    "iq_signature": "flat_top",
+    "band_exclusive": false,
+    "requires": [
+     "raster",
+     "bandwidth"
+    ],
+    "notes": "X410 only (N320 tunes to 6 GHz). Low-power indoor APs; mostly empty outdoors.",
+    "radio_min": "x410",
+    "sweep": {
+     "default": false,
+     "antenna_group": "high",
+     "centers_hz": [
+      6000000000.0,
+      6500000000.0
+     ],
+     "rates_hz": [
+      200000000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "ism_433",
+    "label": "ISM_433MHz_remote",
+    "name": "433 MHz remote controls, sensors, TPMS (OOK / FSK bursts around 433.92 MHz)",
+    "service": "unlicensed",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      433050000.0,
+      434790000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 10000.0,
+     "nominal": 100000.0,
+     "max": 500000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 0.005,
+     "max": 1.0
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": false,
+    "requires": [
+     "bandwidth",
+     "burst"
+    ],
+    "sweep": {
+     "default": false,
+     "antenna_group": "low",
+     "centers_hz": [
+      433920000.0
+     ],
+     "rates_hz": [
+      5000000.0
+     ],
+     "gain_start_db": 50
+    }
+   },
+   {
+    "id": "ism_315",
+    "label": "Keyfob_TPMS_315MHz",
+    "name": "315 MHz key fobs, garage remotes, tyre-pressure sensors (ASK / FSK bursts)",
+    "service": "unlicensed",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      314500000.0,
+      315500000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 10000.0,
+     "nominal": 60000.0,
+     "max": 400000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 0.005,
+     "max": 1.0
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": false,
+    "requires": [
+     "bandwidth",
+     "burst"
+    ],
+    "sweep": {
+     "default": false,
+     "antenna_group": "low",
+     "centers_hz": [
+      315000000.0
+     ],
+     "rates_hz": [
+      5000000.0
+     ],
+     "gain_start_db": 50
+    }
+   },
+   {
+    "id": "l_band_radar",
+    "label": "L-band_radar_ATC",
+    "name": "Long-range air route surveillance radar (ARSR / FPS), 1215-1400 MHz",
+    "service": "radar",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      1215000000.0,
+      1400000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 500000.0,
+     "nominal": 2000000.0,
+     "max": 10000000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 1e-06,
+     "max": 0.0002
+    },
+    "iq_signature": "pulsed",
+    "band_exclusive": false,
+    "requires": [
+     "bandwidth",
+     "burst"
+    ],
+    "notes": "Pulses arrive in beam-sweeps every 4-12 s, so a 20 ms frame shows either nothing or a pulse train.",
+    "sweep": {
+     "default": true,
+     "antenna_group": "low",
+     "centers_hz": [
+      1350000000.0
+     ],
+     "rates_hz": [
+      25000000.0
+     ],
+     "gain_start_db": 50
+    }
+   },
+   {
+    "id": "s_band_radar",
+    "label": "S-band_radar",
+    "name": "Airport surveillance / weather radar (ASR-9/11, NEXRAD), 2700-3000 MHz",
+    "service": "radar",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      2700000000.0,
+      3000000000.0
+     ]
+    ],
+    "bandwidth_hz": {
+     "min": 500000.0,
+     "nominal": 2000000.0,
+     "max": 10000000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 5e-07,
+     "max": 0.0001
+    },
+    "iq_signature": "pulsed",
+    "band_exclusive": false,
+    "requires": [
+     "bandwidth",
+     "burst"
+    ],
+    "sweep": {
+     "default": false,
+     "antenna_group": "high",
+     "centers_hz": [
+      2800000000.0
+     ],
+     "rates_hz": [
+      200000000.0
+     ],
+     "gain_start_db": 45
+    }
+   },
+   {
+    "id": "sirius_xm",
+    "label": "SiriusXM_satellite_radio",
+    "name": "SiriusXM satellite digital audio radio (satellite + terrestrial repeaters), 2320-2345 MHz",
+    "service": "satellite",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      2320000000.0,
+      2345000000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     2322293000.0,
+     2326250000.0,
+     2330207000.0,
+     2333472500.0,
+     2338750000.0,
+     2344027500.0
+    ],
+    "bandwidth_hz": {
+     "min": 1500000.0,
+     "nominal": 4000000.0,
+     "max": 5000000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "channels",
+     "bandwidth",
+     "temporal"
+    ],
+    "notes": "Satellite downlinks are weak at ground level; the OFDM terrestrial repeaters (2326.25 / 2338.75) are strong in cities.",
+    "sweep": {
+     "default": true,
+     "antenna_group": "high",
+     "centers_hz": [
+      2332500000.0
+     ],
+     "rates_hz": [
+      31250000.0
+     ],
+     "gain_start_db": 50
+    }
+   },
+   {
+    "id": "iridium",
+    "label": "Iridium_L-band",
+    "name": "Iridium satellite phone downlink/uplink, 1616-1626.5 MHz (41.667 kHz channels, 8.28 ms bursts)",
+    "service": "satellite",
+    "tier": "B",
+    "freq_ranges_hz": [
+     [
+      1616000000.0,
+      1626500000.0
+     ]
+    ],
+    "raster": {
+     "spacing_hz": 41667.0,
+     "offset_hz": 1616000000.0
+    },
+    "bandwidth_hz": {
+     "min": 25000.0,
+     "nominal": 38000.0,
+     "max": 50000.0
+    },
+    "temporal": "bursty",
+    "burst_s": {
+     "min": 0.006,
+     "max": 0.01
+    },
+    "iq_signature": "peaked",
+    "band_exclusive": true,
+    "requires": [
+     "bandwidth",
+     "burst"
+    ],
+    "sweep": {
+     "default": false,
+     "antenna_group": "high",
+     "centers_hz": [
+      1621250000.0
+     ],
+     "rates_hz": [
+      12500000.0
+     ],
+     "gain_start_db": 55
+    }
+   },
+   {
+    "id": "gps_l1",
+    "label": "GPS_L1",
+    "name": "GPS L1 C/A (1575.42 MHz, 2.046 MHz) - below the noise floor, not detectable by an energy detector",
+    "service": "satellite",
+    "tier": "C",
+    "freq_ranges_hz": [
+     [
+      1574000000.0,
+      1577000000.0
+     ]
+    ],
+    "channel_centers_hz": [
+     1575420000.0
+    ],
+    "bandwidth_hz": {
+     "min": 1800000.0,
+     "nominal": 2046000.0,
+     "max": 20500000.0
+    },
+    "temporal": "continuous",
+    "iq_signature": "flat_top",
+    "band_exclusive": true,
+    "requires": [
+     "channels",
+     "bandwidth",
+     "temporal"
+    ],
+    "notes": "Listed so sweeps can include a known-empty look; any energy here is interference or a repeater.",
+    "sweep": {
+     "default": false,
+     "antenna_group": "high",
+     "centers_hz": [
+      1575420000.0
+     ],
+     "rates_hz": [
+      10000000.0
+     ],
+     "gain_start_db": 60
+    }
+   }
+  ]
+ }
+}

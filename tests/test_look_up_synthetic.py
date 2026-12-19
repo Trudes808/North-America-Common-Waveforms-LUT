@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Synthetic accuracy test of the common-waveform look-up (matcher logic only, no detector, no IQ).
+"""Synthetic accuracy test of the band-only look-up (stage1_lut.band_score.decide; matcher logic only, no detector, no IQ).
 
 For every labelable manifest entry (tier A/B) this draws tracks that obey the entry's physics (band,
 channel raster, bandwidth set, duty / persistence, burst length), quantised to a random capture geometry
@@ -7,23 +6,30 @@ channel raster, bandwidth set, duty / persistence, burst length), quantised to a
 label (recall). It then draws negatives from the same entry with ONE property violated (off band, off
 grid, 2.5x bandwidth as when two carriers merge, wrong temporal class) plus "unusual" emitters (random
 off-grid OFDM bursts, hoppers in quiet bands) and checks that NO label (or at least not that label) is
-produced (false-label rate). Results: tests/results/synthetic_lookup_eval.md
+produced (false-label rate). It runs on the band-plan view of the library (core.library.load_manifest), as the
+original script ran on the manifest. Expected (f60ea81, tests/data/lookup_f60ea81.json): recall 0.716, mislabel
+0.004, negatives labelled as the entry 0.147 at n 150, seed 1, with every per-entry count identical.
 
-  python3 tests/test_look_up_synthetic.py [--n 150] [--seed 1]
+  python -m pytest tests/test_look_up_synthetic.py
+  python -m tests.test_look_up_synthetic [--n 150] [--seed 1]        # writes tests/results/synthetic_lookup_eval.md
 """
 from __future__ import annotations
 
 import argparse
-import sys
+import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
 import numpy as np
 
+from nacw.core.library import entry_by_id, load_manifest
+from nacw.core.tracks import Region, build_tracks
+from nacw.integrations.argus.geometry import frame_geometry
+from nacw.stage1_lut.band_score import decide
+
+from tests._helpers import DATA
+
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-import manifest_io as mio  # noqa: E402
-import common_waveforms_look_up as lk  # noqa: E402
 
 RATES = [5.0e6, 10.0e6, 12.5e6, 20.0e6, 24.576e6, 25.0e6, 31.25e6, 50.0e6, 61.44e6, 100.0e6, 200.0e6, 245.76e6]
 
@@ -54,7 +60,7 @@ def pick_bw(rng, e):
 def make_track(rng, fc, bw, temporal, burst_range, rate=None):
     """Quantise to a capture geometry and build a Track with one representative region per frame."""
     rate = rate or float(rng.choice([r for r in RATES if r >= 1.3 * bw] or [RATES[-1]]))
-    geo = mio.frame_geometry(rate)
+    geo = frame_geometry(rate)
     bin_hz, row_s, frame_s = geo["bin_hz"], geo["row_s"], geo["frame_s"]
     fc_cap = fc + rng.uniform(-0.38, 0.38) * rate
     # quantised edges with +-1 bin noise
@@ -68,14 +74,14 @@ def make_track(rng, fc, bw, temporal, burst_range, rate=None):
         pres = rng.uniform(0.85, 1.0)
         for k in range(n_frames):
             if rng.random() < pres or k == 0:
-                regions.append(lk.Region("syn", f_lo, f_hi, k * frame_s, frame_s, k, rate, fc_cap, bin_hz, row_s, frame_s))
+                regions.append(Region("syn", f_lo, f_hi, k * frame_s, frame_s, k, rate, fc_cap, bin_hz, row_s, frame_s))
     elif temporal == "tdd":
         # 5 ms TDD frames: ~3.5 ms downlink slots separated by ~1.5 ms uplink gaps, every frame
         for k in range(n_frames):
             t0 = 0.0
             while t0 < frame_s - 1e-6:
                 dur = min(rng.uniform(3.0e-3, 4.0e-3), frame_s - t0)
-                regions.append(lk.Region("syn", f_lo, f_hi, k * frame_s + t0, dur, k, rate, fc_cap, bin_hz, row_s, frame_s))
+                regions.append(Region("syn", f_lo, f_hi, k * frame_s + t0, dur, k, rate, fc_cap, bin_hz, row_s, frame_s))
                 t0 += 5.0e-3
     else:  # bursty
         pres = rng.uniform(0.1, 0.9)
@@ -85,32 +91,28 @@ def make_track(rng, fc, bw, temporal, burst_range, rate=None):
                 dur = float(np.exp(rng.uniform(np.log(bmin), np.log(bmax))))
                 dur = max(row_s, np.ceil(dur / row_s) * row_s)
                 if dur >= frame_s:  # a transmission longer than the frame fills whole frames
-                    regions.append(lk.Region("syn", f_lo, f_hi, k * frame_s, frame_s, k, rate, fc_cap, bin_hz, row_s, frame_s))
+                    regions.append(Region("syn", f_lo, f_hi, k * frame_s, frame_s, k, rate, fc_cap, bin_hz, row_s, frame_s))
                     continue
                 nb = int(rng.integers(1, 4))
                 for j in range(nb):
                     if k * frame_s + j * dur * 2 + dur <= (k + 1) * frame_s:
-                        regions.append(lk.Region("syn", f_lo, f_hi, k * frame_s + j * dur * 2, dur, k, rate, fc_cap, bin_hz, row_s, frame_s))
-    tracks = lk.build_tracks(regions, n_frames)
+                        regions.append(Region("syn", f_lo, f_hi, k * frame_s + j * dur * 2, dur, k, rate, fc_cap, bin_hz, row_s, frame_s))
+    tracks = build_tracks(regions, n_frames)
     return tracks[0]
 
 
 def label_of(track, manifest):
-    best, _, why = lk.decide(track, manifest)
+    best, _, why = decide(track, manifest)
     return (best.label if best else None), why
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--n", type=int, default=150)
-    ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--manifest", default=str(HERE.parent / "common_ota_waveforms_manifest_usa.yaml"))
-    ap.add_argument("--out", default=str(HERE / "results" / "synthetic_lookup_eval.md"))
-    a = ap.parse_args()
+def evaluate(n: int = 150, seed: int = 1, manifest=None) -> dict:
+    """Positives, single-violation negatives and unusual emitters per labelable entry (the original script's loops)."""
+    a = argparse.Namespace(n=n, seed=seed)
     rng = np.random.default_rng(a.seed)
-    m = mio.load_manifest(a.manifest)
+    m = load_manifest(manifest)
     entries = [e for e in m["entries"] if e["tier"] in ("A", "B") and not e.get("relative_to_capture_center") and e.get("kind") != "cross_track"]
-    by_id = mio.entry_by_id(m)
+    by_id = entry_by_id(m)
     parent_label = {e["label"]: by_id[e["parent"]]["label"] for e in entries if e.get("parent")}
     rows = []
     tot = Counter()
@@ -200,6 +202,12 @@ def main():
             if lab is not None:
                 unusual[name] += 1
                 u_lab[(name, lab)] += 1
+    return {"rows": rows, "tot": dict(tot), "unusual": unusual, "u_lab": u_lab, "conf_matrix": conf_matrix, "entries": entries, "n": a.n, "seed": a.seed}
+
+
+def write_report(ev: dict, out: Path) -> None:
+    rows, tot, unusual, u_lab, conf_matrix, entries = ev["rows"], ev["tot"], ev["unusual"], ev["u_lab"], ev["conf_matrix"], ev["entries"]
+    a = argparse.Namespace(n=ev["n"], seed=ev["seed"], out=out)
     # ---------------- report
     L = ["# Synthetic look-up test", "",
          f"{len(entries)} labelable entries, {a.n} positives and {a.n} single-violation negatives each (seed {a.seed}); tracks quantised to a random capture rate "
@@ -229,8 +237,35 @@ def main():
             L.append(f"| {t_} | {p_} | {n_} |")
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text("\n".join(L) + "\n")
-    print(f"\nrecall {tot['hit'] / tot['pos']:.3f}, mislabel {tot['other'] / tot['pos']:.3f}, negatives labelled-as-entry {tot['neg_same'] / max(tot['neg'], 1):.3f}, "
-          f"unusual labelled: {unusual}\nwrote {a.out}")
+
+
+def summary(ev: dict) -> str:
+    tot = ev["tot"]
+    return (f"recall {tot['hit'] / tot['pos']:.3f}, mislabel {tot['other'] / tot['pos']:.3f}, negatives labelled-as-entry {tot['neg_same'] / max(tot['neg'], 1):.3f}, "
+            f"unusual labelled: {ev['unusual']}")
+
+
+def test_look_up_matches_f60ea81():
+    want = json.loads((DATA / "lookup_f60ea81.json").read_text())
+    ev = evaluate(150, 1)
+    assert summary(ev).startswith("recall 0.716, mislabel 0.004, negatives labelled-as-entry 0.147")
+    assert ev["tot"] == want["tot"]
+    assert ev["unusual"] == want["unusual"] and all(v == 0 for v in ev["unusual"].values())
+    rows = [{**r, "neg": {k: list(v) for k, v in r["neg"].items()}} for r in ev["rows"]]
+    assert rows == want["rows"]
+    assert {f"{k[0]}|{k[1]}": v for k, v in ev["conf_matrix"].items()} == want["conf_matrix"]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--n", type=int, default=150)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--manifest", default=None, help="band plan: a waveforms folder or a manifest YAML (default: the packaged library's band-plan view)")
+    ap.add_argument("--out", default=str(HERE / "results" / "synthetic_lookup_eval.md"))
+    a = ap.parse_args()
+    ev = evaluate(a.n, a.seed, a.manifest)
+    write_report(ev, Path(a.out))
+    print(f"\n{summary(ev)}\nwrote {a.out}")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,33 @@
+id: cbrs_3550
+label: CBRS_3.5GHz_TDD
+name: Citizens Broadband Radio Service (LTE B48 / NR n48, TDD), 3550-3700 MHz
+service: cellular
+tier: B
+
+freq_ranges_hz: [[3550.0e6, 3700.0e6]]
+band_exclusive: true
+bandwidth_hz: {min: 4.0e6, nominal: 20.0e6, max: 40.0e6}
+
+temporal: tdd
+burst_s: {min: 0.5e-3, max: 5.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [30.0e3, 15.0e3], cp_s: [2.34e-6, 2.86e-6, 4.69e-6]}
+  spectral: {carrier_line: false, rolloff: steep}
+  timing: {period_s: [{value: 2.5e-3, tol: 0.02}, {value: 5.0e-3, tol: 0.02}], duty: {min: 0.5, max: 0.9}}
+variants:
+  - {id: nr30, suffix: NR_30kHz, descriptor: {ofdm: {scs_hz: [30.0e3], cp_s: [2.34e-6, 2.86e-6]}}}
+  - {id: lte15, suffix: LTE_15kHz, descriptor: {ofdm: {scs_hz: [15.0e3], cp_s: [4.69e-6]}}}
+requires: [bandwidth]
+
+synth: {kind: ofdm_tdd, scs_hz: 30.0e3, cp_s: 2.34e-6, bw_hz: [9.5e6, 19.0e6], pattern: DDDSU, slot_s: 0.5e-3}
+sweep:
+  default: true
+  antenna_group: high
+  centers_hz: [3625.0e6]
+  rates_hz: [200.0e6]
+  gain_start_db: 45
+
+source: "47 CFR 96 (CBRS 3550-3700 MHz, 10 MHz channels, GAA/PAL); 3GPP TS 38.101-1 (n48, 30 kHz SCS) and TS 36.101 (band 48 LTE TDD, 15 kHz); deployment: TDD patterns DDDSU (2.5 ms) or DDDSUUDDDD (5 ms)"

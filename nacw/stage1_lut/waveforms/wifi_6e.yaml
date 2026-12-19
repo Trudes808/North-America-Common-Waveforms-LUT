@@ -1,0 +1,29 @@
+id: wifi_6e
+label: WiFi_6GHz
+name: IEEE 802.11ax/be Wi-Fi 6E / 7 at 6 GHz (U-NII-5..8, 5925-7125 MHz; 20 MHz centres 5950 + 5 ch)
+service: unlicensed
+tier: A
+
+freq_ranges_hz: [[5925.0e6, 7125.0e6]]
+band_exclusive: false
+raster: {spacing_hz: 20.0e6, offset_hz: 5955.0e6}        # 20 MHz channels 1, 5, 9 ... 233; bonded centres fall on 10 MHz offsets
+bandwidth_hz: {min: 14.0e6, nominal: 18.0e6, max: 325.0e6}
+bandwidth_sets_hz: [[14.0e6, 22.0e6], [34.0e6, 42.0e6], [70.0e6, 84.0e6], [150.0e6, 165.0e6], [300.0e6, 325.0e6]]
+
+temporal: bursty
+burst_s: {min: 30.0e-6, max: 10.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [78.125e3, 312.5e3], cp_s: [0.8e-6, 1.6e-6, 3.2e-6]}
+  spectral: {rolloff: steep}
+  timing: {burst_s: {min: 28.0e-6, max: 5.5e-3}, gap_s: [{value: 16.0e-6, tol: 0.3}], period_s: [{value: 102.4e-3, tol: 0.01}]}
+requires: [raster, bandwidth]
+notes: X410 only (N320 tunes to 6 GHz). Low-power indoor APs; mostly empty outdoors.
+
+synth: {kind: wifi_ofdm, bw_hz: [20.0e6, 80.0e6], scs_hz: 78.125e3, beacon_s: 102.4e-3, sifs_s: 16.0e-6, ack_s: [28.0e-6, 44.0e-6], packet_s: [0.1e-3, 3.0e-3], load: [0.05, 0.4]}
+sweep: {default: false, antenna_group: high, centers_hz: [6000.0e6, 6500.0e6], rates_hz: [200.0e6], gain_start_db: 45}
+radio_min: x410
+
+source: "IEEE 802.11ax-2021 / 802.11be (6 GHz: HE / EHT only, 78.125 kHz subcarriers with a legacy 312.5 kHz preamble; 20-320 MHz; channels at 5955 + 20 k MHz); 47 CFR 15.407 (U-NII-5..8, 5925-7125 MHz)"

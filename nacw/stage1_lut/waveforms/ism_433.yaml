@@ -1,0 +1,23 @@
+id: ism_433
+label: ISM_433MHz_remote
+name: 433 MHz remote controls, sensors, TPMS (OOK / FSK bursts around 433.92 MHz)
+service: unlicensed
+tier: B
+
+freq_ranges_hz: [[433.05e6, 434.79e6]]
+band_exclusive: false
+bandwidth_hz: {min: 10.0e3, nominal: 100.0e3, max: 500.0e3}
+
+temporal: bursty
+burst_s: {min: 5.0e-3, max: 1.0}
+iq_signature: peaked
+descriptor:
+  modulation: [pulse, fsk]
+  envelope: pulsed
+  timing: {burst_s: {min: 2.0e-3, max: 300.0e-3}, pri_s: [{min: 20.0e-3, max: 500.0e-3, note: repeats}]}
+requires: [bandwidth, burst]
+
+synth: {kind: ook_burst, bitrate: [1000.0, 10000.0], bits: [24, 200], repeats: [3, 8], repeat_gap_s: [0.01, 0.1]}
+sweep: {default: false, antenna_group: low, centers_hz: [433.92e6], rates_hz: [5.0e6], gain_start_db: 50}
+
+source: "47 CFR 15.231 / 15.240 (433.05-434.79 MHz remote controls, sensors, TPMS: OOK / ASK or 2-FSK, 1-20 kbps, bursts of 10-200 ms repeated several times)"

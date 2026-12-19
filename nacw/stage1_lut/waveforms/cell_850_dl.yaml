@@ -1,0 +1,32 @@
+id: cell_850_dl
+label: cellular_downlink_850
+name: Cellular downlink, 850 MHz (LTE/NR band 5 / n5), 869-894 MHz
+service: cellular
+tier: A
+
+freq_ranges_hz: [[869.0e6, 894.0e6]]
+band_exclusive: true
+bandwidth_hz: {min: 1.0e6, nominal: 9.0e6, max: 25.0e6}
+
+temporal: continuous
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [15.0e3], cp_s: [4.69e-6, 5.21e-6]}
+  spectral: {carrier_line: false, rolloff: steep}
+  timing: {period_s: [{value: 1.0e-3, tol: 0.02}, {value: 10.0e-3, tol: 0.02}], duty: {min: 0.95, max: 1.0}}
+requires: [bandwidth, temporal]
+waveforms: [lte_downlink]
+
+synth: {kind: ofdm_continuous, scs_hz: 15.0e3, cp_s: 4.69e-6, bw_hz: [4.5e6, 9.0e6, 18.0e6], subframe: true, lte_sync: true, raster_hz: 100.0e3}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [881.5e6]
+  rates_hz: [25.0e6, 50.0e6]
+  looks:
+    - {fc_hz: 890.0e6, rate_hz: 12.5e6, tag: upper_edgecut}
+  gain_start_db: 40
+
+source: "3GPP TS 36.101 (band 5 DL 869-894, band 26 DL 859-894 MHz); TS 38.101-1 (n5); 47 CFR 22 Subpart H"

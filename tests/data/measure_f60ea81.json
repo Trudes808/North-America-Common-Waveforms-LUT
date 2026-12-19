@@ -1,0 +1,273 @@
+{
+ "source": "tests/test_measure_synthetic.py at f60ea81 (seed 1): printed summary line per case without the seconds",
+ "snr": {
+  "20": {
+   "ble": {
+    "pass": true,
+    "line": "[ ok ] ble      fs 10 MSps bw 2000 kHz bursty      -> class fsk (0.8) snr 20.4 cv 0.1584 dev99 342426.1 lvl 3 | ofdm None/None | abs2 [] finst [[999660.4919433594, 8.4]] sq 1000022.9 | fine n54 p50 0.0002379 | coarse n54 p50 0.000238 pri [(0.00045, 0.5), (0.022796, 0.13)] gap [(0.00015, 0.5), (0.0232298, 0.111)] | periods [(0.0234, 0.124)] bydur [(0.000176, 0.09002, 27), (0.000176, 0.11298, 27)]",
+    "fails": []
+   },
+   "wifi": {
+    "pass": true,
+    "line": "[ ok ] wifi     fs 50 MSps bw 20000 kHz bursty      -> class ofdm (1.0) snr 20.1 cv 0.5211 dev99 9184890.0 lvl 2 | ofdm 3.2e-06/8.021984732824427e-07 | abs2 [] finst [] sq None | fine n2258 p50 3.06e-05 | coarse n414 p50 9.78e-05 pri [(0.0007711, 0.034), (0.0005494, 0.031)] gap [(9.9e-06, 0.237)] | periods [] bydur [(0.000289, 0.09719, 33), (0.000225, 0.16722, 19)]",
+    "fails": []
+   },
+   "lte_dl": {
+    "pass": true,
+    "line": "[ ok ] lte_dl   fs 25 MSps bw 9000 kHz continuous  -> class ofdm (0.88) snr 20.3 cv 0.5223 dev99 4146008.2 lvl 1 | ofdm 6.664e-05/4.691700680272104e-06 | abs2 [] finst [] sq None | fine n35789 p50 5.7e-06 | coarse n1 p50 0.2999993 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "nr_tdd": {
+    "pass": true,
+    "line": "[ ok ] nr_tdd   fs 50 MSps bw 18000 kHz continuous  -> class ofdm (0.88) snr 20.2 cv 0.5226 dev99 8291586.5 lvl 1 | ofdm 3.332e-05/2.345850340136052e-06 | abs2 [] finst [] sq None | fine n4283 p50 3.43e-05 | coarse n121 p50 0.0018194 pri [(0.0024971, 0.992)] gap [(0.0006778, 0.992)] | periods [(0.0025, 0.974), (0.00499, 0.962)] bydur [(0.001819, 0.0025, 120), (0.001819, 0.00499, 120)]",
+    "fails": []
+   },
+   "fm": {
+    "pass": true,
+    "line": "[ ok ] fm       fs 5 MSps bw 200 kHz continuous  -> class fm (0.7) snr 20.8 cv 0.1236 dev99 46725.9 lvl 1 | ofdm None/None | abs2 [] finst [] sq None | fine n1 p50 0.5999984 | coarse n1 p50 0.6 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "fm_hd": {
+    "pass": true,
+    "line": "[ ok ] fm_hd    fs 5 MSps bw 400 kHz continuous  -> class fm (0.7) snr 30.9 cv 0.0807 dev99 41958.4 lvl 1 | ofdm None/None | abs2 [] finst [] sq None | fine n1 p50 0.5999992 | coarse n1 p50 0.6 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "nbfm": {
+    "pass": true,
+    "line": "[ ok ] nbfm     fs 2 MSps bw 12.5 kHz continuous  -> class fm (0.7) snr 20.1 cv 0.1555 dev99 1574.2 lvl 1 | ofdm None/None | abs2 [] finst [] sq None | fine n1 p50 0.599984 | coarse n1 p50 0.6 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "am": {
+    "pass": true,
+    "line": "[ ok ] am       fs 2 MSps bw 6 kHz continuous  -> class am (0.7) snr 20.0 cv 0.2323 dev99 306.4 lvl 1 | ofdm None/None | abs2 [] finst [] sq None | fine n38 p50 0.011392 | coarse n2 p50 0.299488 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "vor": {
+    "pass": true,
+    "line": "[ ok ] vor      fs 2 MSps bw 22 kHz continuous  -> class am (0.7) snr 20.8 cv 0.3266 dev99 812.6 lvl 1 | ofdm None/None | abs2 [[1022.3388671875, 22.1]] finst [[1022.3388671875, 8.9]] sq 1030.0 | fine n279 p50 0.000592 | coarse n1 p50 0.6 pri [] gap [] | periods [(9.6e-05, 0.86), (0.03344, 0.821)] bydur []",
+    "fails": []
+   },
+   "c4fm": {
+    "pass": true,
+    "line": "[ ok ] c4fm     fs 2 MSps bw 12.5 kHz continuous  -> class fsk (0.8) snr 20.1 cv 0.1551 dev99 2169.5 lvl 4 | ofdm None/None | abs2 [] finst [[4798.88916015625, 11.8]] sq None | fine n1 p50 0.599984 | coarse n1 p50 0.6 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "pocsag": {
+    "pass": true,
+    "line": "[ ok ] pocsag   fs 2 MSps bw 12.5 kHz continuous  -> class fsk (0.8) snr 20.1 cv 0.1557 dev99 7733.7 lvl 2 | ofdm None/None | abs2 [] finst [[8399.96337890625, 14.3]] sq 17990.1 | fine n2 p50 0.29998400000000003 | coarse n1 p50 0.6 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "dect": {
+    "pass": true,
+    "line": "[ ok ] dect     fs 10 MSps bw 1500 kHz bursty      -> class fsk (0.8) snr 20.6 cv 0.129 dev99 362982.1 lvl 3 | ofdm None/None | abs2 [[34198.760986328125, 15.7]] finst [[1152000.4272460938, 24.9]] sq 1152000.4 | fine n61 p50 0.0003644 | coarse n60 p50 0.0003644 pri [(0.01, 0.983)] gap [(0.0096356, 0.983)] | periods [(0.01, 0.885), (0.02, 0.869)] bydur [(0.000364, 0.01, 60), (0.000364, 0.02, 60)]",
+    "fails": []
+   },
+   "adsb": {
+    "pass": true,
+    "line": "[ ok ] adsb     fs 25 MSps bw 3000 kHz bursty      -> class pulse (0.8) snr 16.6 cv 0.7506 dev99 1807670.2 lvl 1 | ofdm None/None | abs2 [[1999473.5717773438, 12.1]] finst [] sq 5999612.8 | fine n5499 p50 5e-07 | coarse n62 p50 0.0001208 pri [(0.0094171, 0.081), (0.0035882, 0.065)] gap [(0.0092962, 0.065), (0.0113562, 0.065)] | periods [] bydur []",
+    "fails": []
+   },
+   "dme": {
+    "pass": true,
+    "line": "[ ok ] dme      fs 10 MSps bw 600 kHz bursty      -> class pulse (0.8) snr 23.0 cv 0.7413 dev99 349087.3 lvl 1 | ofdm 1.2e-05/None | abs2 [] finst [] sq None | fine n1211 p50 4e-06 | coarse n722 p50 1.76e-05 pri [(1.2e-05, 0.127), (0.0006104, 0.046)] gap [(7.2e-06, 0.162), (0.0009296, 0.058)] | periods [] bydur []",
+    "fails": []
+   },
+   "lora": {
+    "pass": true,
+    "line": "[ ok ] lora     fs 2 MSps bw 125 kHz bursty      -> class css (0.8) snr 20.7 cv 0.1394 dev99 61519.6 lvl 1 | ofdm 0.001024/None | abs2 [] finst [[124992.37060546875, 15.8]] sq 166015.6 | fine n7 p50 0.041216 | coarse n7 p50 0.041216 pri [] gap [] | periods [(0.134248, 0.255)] bydur []",
+    "fails": []
+   },
+   "vsb": {
+    "pass": true,
+    "line": "[ ok ] vsb      fs 25 MSps bw 6000 kHz continuous  -> class vsb (0.7) snr 20.3 cv 0.4408 dev99 2852614.8 lvl 1 | ofdm None/None | abs2 [] finst [[1736116.4093017578, 8.8]] sq 10763931.3 | fine n50290 p50 4e-06 | coarse n1 p50 0.2999541 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "zigbee": {
+    "pass": true,
+    "line": "[ ok ] zigbee   fs 10 MSps bw 2500 kHz bursty      -> class fsk (0.8) snr 20.3 cv 0.1396 dev99 582133.5 lvl 5 | ofdm None/None | abs2 [] finst [[1999950.4089355469, 22.7]] sq 2000122.1 | fine n68 p50 0.0004545 | coarse n68 p50 0.0004547 pri [(0.001919, 0.074), (0.023585, 0.059)] gap [(0.0001916, 0.5), (0.0232322, 0.059)] | periods [] bydur [(0.000353, 0.11765, 34), (0.001728, 0.13952, 11)]",
+    "fails": []
+   }
+  },
+  "30": {
+   "ble": {
+    "pass": true,
+    "line": "[ ok ] ble      fs 10 MSps bw 2000 kHz bursty      -> class fsk (0.8) snr 30.4 cv 0.0613 dev99 354692.8 lvl 9 | ofdm None/None | abs2 [] finst [[999660.4919433594, 8.7]] sq 1000022.9 | fine n54 p50 0.00023799999999999998 | coarse n54 p50 0.0002378 pri [(0.00045, 0.5), (0.022796, 0.13)] gap [(0.00015, 0.5), (0.0232298, 0.111)] | periods [(0.0234, 0.129), (0.0899, 0.125)] bydur [(0.000176, 0.09002, 27), (0.000176, 0.11298, 27)]",
+    "fails": []
+   },
+   "wifi": {
+    "pass": true,
+    "line": "[ ok ] wifi     fs 50 MSps bw 20000 kHz bursty      -> class ofdm (1.0) snr 29.7 cv 0.521 dev99 9136100.0 lvl 2 | ofdm 3.2e-06/8.021984732824427e-07 | abs2 [[24500083.923339844, 10.9]] finst [] sq None | fine n482 p50 9.135e-05 | coarse n414 p50 9.765e-05 pri [(0.0007711, 0.034), (0.0005494, 0.031)] gap [(1e-05, 0.234)] | periods [] bydur [(0.000289, 0.09719, 33), (0.000225, 0.16722, 19)]",
+    "fails": []
+   },
+   "lte_dl": {
+    "pass": true,
+    "line": "[ ok ] lte_dl   fs 25 MSps bw 9000 kHz continuous  -> class ofdm (0.88) snr 30.3 cv 0.5223 dev99 4135351.0 lvl 1 | ofdm 6.664e-05/4.691700680272104e-06 | abs2 [] finst [] sq None | fine n5675 p50 3.7e-05 | coarse n1 p50 0.2999993 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "nr_tdd": {
+    "pass": true,
+    "line": "[ ok ] nr_tdd   fs 50 MSps bw 18000 kHz continuous  -> class ofdm (0.88) snr 30.2 cv 0.5225 dev99 8265178.5 lvl 1 | ofdm 3.332e-05/2.345850340136052e-06 | abs2 [] finst [] sq None | fine n259 p50 0.0007418 | coarse n121 p50 0.0018194 pri [(0.0024972, 0.992)] gap [(0.0006778, 0.992)] | periods [(0.0025, 0.973), (0.00499, 0.961)] bydur [(0.001819, 0.0025, 120), (0.001819, 0.00499, 120)]",
+    "fails": []
+   },
+   "fm": {
+    "pass": true,
+    "line": "[ ok ] fm       fs 5 MSps bw 200 kHz continuous  -> class fm (0.7) snr 30.8 cv 0.0395 dev99 46379.7 lvl 1 | ofdm None/None | abs2 [] finst [[114002.22778320312, 18.2]] sq None | fine n1 p50 0.5999984 | coarse n1 p50 0.6 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "fm_hd": {
+    "pass": true,
+    "line": "[ ok ] fm_hd    fs 5 MSps bw 400 kHz continuous  -> class fm (0.7) snr 40.9 cv 0.0715 dev99 41827.1 lvl 1 | ofdm None/None | abs2 [] finst [] sq None | fine n1 p50 0.5999992 | coarse n1 p50 0.6 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "nbfm": {
+    "pass": true,
+    "line": "[ ok ] nbfm     fs 2 MSps bw 12.5 kHz continuous  -> class fm (0.7) snr 30.1 cv 0.05 dev99 1497.9 lvl 1 | ofdm None/None | abs2 [] finst [] sq None | fine n1 p50 0.599984 | coarse n1 p50 0.6 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "am": {
+    "pass": true,
+    "line": "[ ok ] am       fs 2 MSps bw 6 kHz continuous  -> class am (0.7) snr 30.0 cv 0.18 dev99 94.5 lvl 1 | ofdm None/None | abs2 [] finst [] sq None | fine n2 p50 0.299456 | coarse n1 p50 0.6 pri [] gap [] | periods [(0.014464, 0.132)] bydur []",
+    "fails": []
+   },
+   "vor": {
+    "pass": true,
+    "line": "[ ok ] vor      fs 2 MSps bw 22 kHz continuous  -> class am (0.7) snr 30.8 cv 0.3102 dev99 251.4 lvl 1 | ofdm None/None | abs2 [[1022.3388671875, 24.5]] finst [[1022.3388671875, 9.0]] sq 1014.7 | fine n1 p50 0.6 | coarse n1 p50 0.6 pri [] gap [] | periods [(9.6e-05, 0.937), (0.03344, 0.894)] bydur []",
+    "fails": []
+   },
+   "c4fm": {
+    "pass": true,
+    "line": "[ ok ] c4fm     fs 2 MSps bw 12.5 kHz continuous  -> class fsk (0.8) snr 30.0 cv 0.05 dev99 2012.9 lvl 4 | ofdm None/None | abs2 [] finst [[9590.14892578125, 22.0]] sq None | fine n1 p50 0.599984 | coarse n1 p50 0.6 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "pocsag": {
+    "pass": true,
+    "line": "[ ok ] pocsag   fs 2 MSps bw 12.5 kHz continuous  -> class fsk (0.8) snr 29.9 cv 0.0502 dev99 8554.7 lvl 2 | ofdm None/None | abs2 [] finst [[3601.07421875, 18.0]] sq 17990.1 | fine n1 p50 0.599984 | coarse n1 p50 0.6 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "dect": {
+    "pass": true,
+    "line": "[ ok ] dect     fs 10 MSps bw 1500 kHz bursty      -> class fsk (0.8) snr 30.6 cv 0.0465 dev99 355872.4 lvl 3 | ofdm None/None | abs2 [[37097.930908203125, 18.4]] finst [[1152000.4272460938, 26.6]] sq 1152000.4 | fine n61 p50 0.0003646 | coarse n60 p50 0.0003644 pri [(0.01, 0.983)] gap [(0.0096356, 0.983)] | periods [(0.01, 0.914), (0.02, 0.899)] bydur [(0.000364, 0.01, 60), (0.000364, 0.02, 60)]",
+    "fails": []
+   },
+   "adsb": {
+    "pass": true,
+    "line": "[ ok ] adsb     fs 25 MSps bw 3000 kHz bursty      -> class pulse (0.8) snr 26.3 cv 0.914 dev99 1816927.9 lvl 5 | ofdm None/None | abs2 [[1998901.3671875, 13.4]] finst [] sq 4000377.7 | fine n5499 p50 5e-07 | coarse n62 p50 0.00012035 pri [(0.0094171, 0.081), (0.0035872, 0.065)] gap [(0.0092963, 0.065), (0.0113563, 0.065)] | periods [] bydur []",
+    "fails": []
+   },
+   "dme": {
+    "pass": true,
+    "line": "[ ok ] dme      fs 10 MSps bw 600 kHz bursty      -> class pulse (0.8) snr 32.6 cv 0.8619 dev99 319617.3 lvl 1 | ofdm 1.2e-05/None | abs2 [] finst [] sq None | fine n1210 p50 4.4e-06 | coarse n605 p50 1.76e-05 pri [(0.0007948, 0.053), (0.0006096, 0.051)] gap [(0.0009296, 0.069), (0.0007384, 0.056)] | periods [] bydur []",
+    "fails": []
+   },
+   "lora": {
+    "pass": true,
+    "line": "[ ok ] lora     fs 2 MSps bw 125 kHz bursty      -> class css (0.8) snr 30.6 cv 0.0449 dev99 60961.1 lvl 1 | ofdm 0.001024/None | abs2 [] finst [[124992.37060546875, 19.3]] sq 166015.6 | fine n7 p50 0.041214 | coarse n7 p50 0.041216 pri [] gap [] | periods [(0.134248, 0.257)] bydur []",
+    "fails": []
+   },
+   "vsb": {
+    "pass": true,
+    "line": "[ ok ] vsb      fs 25 MSps bw 6000 kHz continuous  -> class vsb (0.7) snr 30.3 cv 0.4336 dev99 2834113.0 lvl 1 | ofdm None/None | abs2 [] finst [[1736116.4093017578, 10.3]] sq 10763931.3 | fine n15282 p50 1.36e-05 | coarse n1 p50 0.2999541 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "zigbee": {
+    "pass": true,
+    "line": "[ ok ] zigbee   fs 10 MSps bw 2500 kHz bursty      -> class fsk (0.8) snr 30.0 cv 0.046 dev99 533755.3 lvl 9 | ofdm None/None | abs2 [] finst [[1999950.4089355469, 22.8]] sq 2000122.1 | fine n68 p50 0.0004545 | coarse n68 p50 0.0004545 pri [(0.001919, 0.074), (0.0235852, 0.059)] gap [(0.0001918, 0.5), (0.0232322, 0.059)] | periods [] bydur [(0.000353, 0.11765, 34), (0.001728, 0.13952, 11)]",
+    "fails": []
+   }
+  },
+  "12": {
+   "ble": {
+    "pass": true,
+    "line": "[ ok ] ble      fs 10 MSps bw 2000 kHz bursty      -> class fsk (0.8) snr 12.4 cv 0.3493 dev99 381129.5 lvl 2 | ofdm None/None | abs2 [] finst [] sq 1000022.9 | fine n1442 p50 5e-07 | coarse n54 p50 0.0002384 pri [(0.00045, 0.5), (0.0227962, 0.13)] gap [(0.0001496, 0.389), (0.0232296, 0.111)] | periods [] bydur [(0.000176, 0.09002, 27), (0.000176, 0.11298, 27)]",
+    "fails": []
+   },
+   "wifi": {
+    "pass": true,
+    "line": "[ ok ] wifi     fs 50 MSps bw 20000 kHz bursty      -> class ofdm (1.0) snr 12.2 cv 0.5217 dev99 9428618.0 lvl 2 | ofdm 3.2e-06/8.021984732824427e-07 | abs2 [] finst [] sq None | fine n53044 p50 1e-06 | coarse n414 p50 9.815e-05 pri [(0.000771, 0.034), (0.0005493, 0.031)] gap [(9.6e-06, 0.21)] | periods [] bydur [(0.000289, 0.09719, 33), (0.000226, 0.16722, 19)]",
+    "fails": []
+   },
+   "lte_dl": {
+    "pass": true,
+    "line": "[ ok ] lte_dl   fs 25 MSps bw 9000 kHz continuous  -> class ofdm (0.86) snr 12.3 cv 0.5224 dev99 4205525.0 lvl 1 | ofdm 6.664e-05/4.691700680272104e-06 | abs2 [] finst [] sq None | fine n185170 p50 6e-07 | coarse n1 p50 0.2999993 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "nr_tdd": {
+    "pass": true,
+    "line": "[ ok ] nr_tdd   fs 50 MSps bw 18000 kHz continuous  -> class ofdm (0.85) snr 12.2 cv 0.5226 dev99 8408212.0 lvl 1 | ofdm 3.332e-05/2.345850340136052e-06 | abs2 [] finst [] sq None | fine n110183 p50 8e-07 | coarse n121 p50 0.0018197 pri [(0.0024972, 0.992)] gap [(0.0006775, 0.992)] | periods [(0.0025, 0.953), (0.00499, 0.941)] bydur [(0.00182, 0.0025, 120), (0.00182, 0.00499, 120)]",
+    "fails": []
+   },
+   "fm": {
+    "pass": true,
+    "line": "[ ok ] fm       fs 5 MSps bw 200 kHz continuous  -> class fm (0.5) snr 12.9 cv 0.2904 dev99 48157.9 lvl 1 | ofdm None/None | abs2 [] finst [] sq None | fine n21498 p50 1.44e-05 | coarse n1 p50 0.6 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "fm_hd": {
+    "pass": true,
+    "line": "[ ok ] fm_hd    fs 5 MSps bw 400 kHz continuous  -> class fm (0.7) snr 22.9 cv 0.1209 dev99 42616.1 lvl 1 | ofdm None/None | abs2 [] finst [] sq None | fine n1 p50 0.5999992 | coarse n1 p50 0.6 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "nbfm": {
+    "pass": true,
+    "line": "[ ok ] nbfm     fs 2 MSps bw 12.5 kHz continuous  -> class fm (0.5) snr 12.1 cv 0.349 dev99 2048.2 lvl 1 | ofdm None/None | abs2 [] finst [] sq None | fine n998 p50 8e-05 | coarse n4 p50 0.11782400000000001 pri [] gap [(6.4e-05, 0.75)] | periods [] bydur []",
+    "fails": []
+   },
+   "am": {
+    "pass": true,
+    "line": "[ ok ] am       fs 2 MSps bw 6 kHz continuous  -> class am (0.7) snr 12.2 cv 0.3748 dev99 867.0 lvl 1 | ofdm 0.001376/None | abs2 [] finst [] sq None | fine n530 p50 0.000192 | coarse n43 p50 0.009024 pri [(0.01024, 0.07)] gap [(0.000192, 0.233), (0.000128, 0.186)] | periods [] bydur []",
+    "fails": []
+   },
+   "vor": {
+    "pass": true,
+    "line": "[ ok ] vor      fs 2 MSps bw 22 kHz continuous  -> class am (0.7) snr 12.8 cv 0.3911 dev99 2427.0 lvl 1 | ofdm None/None | abs2 [[1022.3388671875, 18.6]] finst [[1022.3388671875, 8.6]] sq 1030.0 | fine n2090 p50 9.6e-05 | coarse n5 p50 0.072224 pri [] gap [] | periods [(9.6e-05, 0.614), (0.000192, 0.479)] bydur []",
+    "fails": []
+   },
+   "c4fm": {
+    "pass": false,
+    "line": "[FAIL] c4fm     fs 2 MSps bw 12.5 kHz continuous  -> class fm (0.5) snr 12.2 cv 0.3472 dev99 2801.1 lvl 1 | ofdm None/None | abs2 [] finst [] sq None | fine n1019 p50 8e-05 | coarse n6 p50 0.06961600000000001 pri [] gap [] | periods [] bydur []",
+    "fails": [
+     "class fm != fsk",
+     "finst line 4800.0 (or harmonic / y^2 spacing) not in [] / None",
+     "levels 1 != 4"
+    ]
+   },
+   "pocsag": {
+    "pass": true,
+    "line": "[ ok ] pocsag   fs 2 MSps bw 12.5 kHz continuous  -> class fsk (0.8) snr 12.2 cv 0.3487 dev99 6426.7 lvl 2 | ofdm None/None | abs2 [] finst [] sq 17990.1 | fine n1014 p50 8e-05 | coarse n3 p50 0.09568 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "dect": {
+    "pass": true,
+    "line": "[ ok ] dect     fs 10 MSps bw 1500 kHz bursty      -> class fsk (0.8) snr 12.6 cv 0.2973 dev99 382915.1 lvl 3 | ofdm None/None | abs2 [[34198.760986328125, 11.0]] finst [[1152200.698852539, 19.4]] sq 1152000.4 | fine n3879 p50 2e-06 | coarse n60 p50 0.0003648 pri [(0.01, 0.983)] gap [(0.0096352, 0.983)] | periods [(0.01, 0.852), (0.02, 0.838)] bydur [(0.000365, 0.01, 60), (0.000365, 0.02, 60)]",
+    "fails": []
+   },
+   "adsb": {
+    "pass": false,
+    "line": "[FAIL] adsb     fs 25 MSps bw 3000 kHz bursty      -> class am (0.7) snr 8.8 cv 0.5736 dev99 1827488.2 lvl 1 | ofdm None/None | abs2 [[2000856.3995361328, 8.4]] finst [] sq 6000089.6 | fine n896 p50 4e-07 | coarse n62 p50 0.00011335 pri [(0.0094218, 0.081), (0.0035931, 0.065)] gap [(0.0093046, 0.065), (0.0113613, 0.065)] | periods [] bydur []",
+    "fails": [
+     "class am != pulse",
+     "fine pri 1e-06 not in []"
+    ]
+   },
+   "dme": {
+    "pass": true,
+    "line": "[ ok ] dme      fs 10 MSps bw 600 kHz bursty      -> class pulse (0.8) snr 15.0 cv 0.6432 dev99 354119.7 lvl 1 | ofdm 1.2e-05/None | abs2 [] finst [] sq None | fine n1215 p50 3.6e-06 | coarse n727 p50 1.76e-05 pri [(1.2e-05, 0.096), (0.0006096, 0.045)] gap [(7.2e-06, 0.164), (0.0009292, 0.058)] | periods [] bydur []",
+    "fails": []
+   },
+   "lora": {
+    "pass": true,
+    "line": "[ ok ] lora     fs 2 MSps bw 125 kHz bursty      -> class css (0.8) snr 12.7 cv 0.3203 dev99 63852.4 lvl 1 | ofdm 0.001024/None | abs2 [] finst [[124992.37060546875, 9.1]] sq None | fine n5228 p50 1.4e-05 | coarse n7 p50 0.041216 pri [] gap [] | periods [(0.134248, 0.254)] bydur []",
+    "fails": []
+   },
+   "vsb": {
+    "pass": true,
+    "line": "[ ok ] vsb      fs 25 MSps bw 6000 kHz continuous  -> class am (0.7) snr 12.4 cv 0.4701 dev99 2960677.0 lvl 1 | ofdm None/None | abs2 [] finst [] sq 10763931.3 | fine n129523 p50 4e-07 | coarse n1 p50 0.2999541 pri [] gap [] | periods [] bydur []",
+    "fails": []
+   },
+   "zigbee": {
+    "pass": true,
+    "line": "[ ok ] zigbee   fs 10 MSps bw 2500 kHz bursty      -> class fsk (0.8) snr 12.4 cv 0.3204 dev99 652334.0 lvl 3 | ofdm None/None | abs2 [] finst [[1999950.4089355469, 21.0]] sq 2000122.1 | fine n14878 p50 7e-07 | coarse n68 p50 0.0004554 pri [(0.0019188, 0.074), (0.0235842, 0.059)] gap [(0.0001912, 0.5), (0.0232318, 0.059)] | periods [] bydur [(0.000353, 0.11765, 34), (0.001728, 0.13952, 11)]",
+    "fails": []
+   }
+  }
+ }
+}

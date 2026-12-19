@@ -1,0 +1,22 @@
+id: ism_remotes_300_400
+new: true
+label: Remote_control_300-400MHz
+name: "Other 300-400 MHz unlicensed remotes and sensors (345 MHz security sensors, 390 MHz garage openers, 310 / 318 / 390 MHz fobs)"
+service: unlicensed
+tier: C
+
+freq_ranges_hz: [[300.0e6, 314.0e6], [316.0e6, 400.0e6]]
+band_exclusive: false
+bandwidth_hz: {min: 5.0e3, nominal: 50.0e3, max: 300.0e3}
+
+temporal: bursty
+burst_s: {min: 2.0e-3, max: 300.0e-3}
+iq_signature: pulsed
+descriptor:
+  modulation: [pulse, fsk]
+  envelope: pulsed
+  timing: {burst_s: {min: 2.0e-3, max: 300.0e-3}}
+
+sweep: {default: false}
+
+source: "47 CFR 15.231 (periodic operation 40.66-40.70 MHz and above 70 MHz); common products (Honeywell 5800 series 345 MHz FSK, Chamberlain Security+ 390 MHz OOK)"

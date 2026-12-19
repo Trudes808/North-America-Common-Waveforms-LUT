@@ -1,0 +1,29 @@
+id: lora_us915
+label: LoRa_US915
+name: LoRa / LoRaWAN US902-928 (125 kHz uplink channels, 500 kHz uplink / downlink channels)
+service: unlicensed
+tier: B
+parent: ism_900_generic              # coarser label that is still correct when the LoRa grid cannot be verified
+
+freq_ranges_hz: [[902.0e6, 928.0e6]]
+band_exclusive: false
+raster: {spacing_hz: 200.0e3, offset_hz: 902.3e6}        # 64 x 125 kHz uplink channels 902.3-914.9
+channel_centers_hz: [903.0e6, 904.6e6, 906.2e6, 907.8e6, 909.4e6, 911.0e6, 912.6e6, 914.2e6,   # 8 x 500 kHz UL
+                     923.3e6, 923.9e6, 924.5e6, 925.1e6, 925.7e6, 926.3e6, 926.9e6, 927.5e6]   # 8 x 500 kHz DL
+bandwidth_hz: {min: 100.0e3, nominal: 125.0e3, max: 600.0e3}
+bandwidth_sets_hz: [[100.0e3, 160.0e3], [200.0e3, 300.0e3], [400.0e3, 600.0e3]]
+
+temporal: bursty
+burst_s: {min: 20.0e-3, max: 3.0}
+iq_signature: chirp
+descriptor:
+  modulation: [css]
+  envelope: constant
+  chirp: [{bw_hz: 125.0e3, sf: [7, 8, 9, 10]}, {bw_hz: 500.0e3, sf: [7, 8, 9, 10, 11, 12]}]
+  timing: {burst_s: {min: 20.0e-3, max: 400.0e-3}}
+requires: [raster, bandwidth, burst]
+
+synth: {kind: lora, bw_hz: [125.0e3, 500.0e3], sf: [7, 8, 9, 10], payload_symbols: [20, 120]}
+sweep: {default: false}
+
+source: "LoRa Alliance RP002-1.0.4 (US902-928: 64 uplink channels of 125 kHz at 902.3 + 0.2 k MHz, 8 uplink channels of 500 kHz at 903.0 + 1.6 k MHz, 8 downlink channels of 500 kHz at 923.3 + 0.6 k MHz; SF7-SF10 uplink, dwell time <= 400 ms); Semtech AN1200.22 (CSS: symbol = 2^SF / BW, chirp slope = BW^2 / 2^SF, preamble 8 up-chirps + 2.25 down-chirps)"

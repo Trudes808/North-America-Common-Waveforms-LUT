@@ -1,0 +1,29 @@
+id: amateur_2m
+new: true
+label: Amateur_2m
+name: "Amateur 144-148 MHz (FM repeaters, APRS 144.390, SSB/CW 144.1-144.3)"
+service: amateur
+tier: B
+
+freq_ranges_hz: [[144.0e6, 148.0e6]]
+band_exclusive: true
+raster: {spacing_hz: 5.0e3, offset_hz: 144.0e6}
+bandwidth_hz: {min: 2.0e3, nominal: 12.0e3, max: 20.0e3}
+
+temporal: either
+burst_s: {min: 0.2, max: 60.0}
+iq_signature: peaked
+descriptor:
+  modulation: [fm, ssb]
+  envelope: constant
+  deviation_hz: {peak_min: 1.5e3, peak_max: 6.0e3}
+variants:
+  - {id: fm_voice, suffix: FM, descriptor: {modulation: [fm]}}
+  - {id: aprs, suffix: APRS, descriptor: {modulation: [fm], spectral: {fm_tones_hz: [1200.0, 2200.0]}, symbol_rate_hz: [{value: 1200.0, tol: 0.03}], timing: {burst_s: {min: 0.2, max: 2.0}}}}
+requires: [bandwidth]
+waveforms: [p25_phase1, dmr]
+
+synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 4.0e3, ptt: true}
+sweep: {default: false, antenna_group: low, centers_hz: [146.0e6], rates_hz: [5.0e6]}
+
+source: "47 CFR 97.301/97.305; ARRL 2 m band plan (FM simplex/repeaters 144.5-148 MHz, 15/20 kHz spacing; APRS 144.390 MHz: Bell 202 AFSK 1200 bps, 1200/2200 Hz, in NBFM)"

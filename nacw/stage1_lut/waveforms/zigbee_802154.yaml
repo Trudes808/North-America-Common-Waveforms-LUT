@@ -1,0 +1,31 @@
+id: zigbee_802154
+label: Zigbee_802.15.4
+name: IEEE 802.15.4 / Zigbee / Thread, channels 11-26 (2405 + 5 (k-11) MHz, 2 MHz OQPSK)
+service: unlicensed
+tier: B
+
+freq_ranges_hz: [[2403.0e6, 2482.0e6]]
+band_exclusive: false
+raster: {spacing_hz: 5.0e6, offset_hz: 2405.0e6}
+bandwidth_hz: {min: 1.6e6, nominal: 2.2e6, max: 3.2e6}
+
+temporal: bursty
+burst_s: {min: 0.3e-3, max: 5.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [fsk, psk]
+  envelope: constant
+  mod_index: [0.5]
+  symbol_rate_hz: [{value: 2.0e6, tol: 0.02, note: chip rate}]
+  timing:
+    burst_s: {min: 0.3e-3, max: 4.4e-3}
+    gap_s: [{value: 192.0e-6, tol: 0.15, note: turnaround before ACK}]
+requires: [raster, bandwidth, burst]
+waveforms: [ieee802154_oqpsk]
+notes: Shares the 2 MHz-wide / on-grid look with BLE where the 5 MHz and 2 MHz grids coincide
+  (2405, 2415, 2425 ... are odd-MHz so they do NOT coincide with the even-MHz BLE grid).
+
+synth: {kind: oqpsk_burst, chip_rate_hz: 2.0e6, frame_bytes: [11, 127], ack_prob: 0.5, rate_per_s: [2, 40]}
+sweep: {default: false}
+
+source: "IEEE 802.15.4-2020 Clause 12 (O-QPSK PHY 2450 MHz: 2 Mchip/s with half-sine pulse shaping (MSK-equivalent), 62.5 ksym/s, 250 kbps; channels 11-26 at 2405 + 5 (k-11) MHz; SHR 5 bytes + PHR 1 byte, PSDU <= 127 bytes -> frames 352 us (ACK, 11 bytes) .. 4.256 ms; aTurnaroundTime 12 symbols = 192 us; backoff slot 320 us)"

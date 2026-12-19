@@ -1,8 +1,12 @@
-#!/usr/bin/env python3
-"""Unit test of measure_descriptors.py: synthetic emissions with known parameters are written as ci16 SigMF
-captures, wrapped in detector-like boxes, measured, and the recovered parameters compared with the truth.
+"""Unit test of the SDW measurement (stage1_lut.measure): synthetic emissions with known parameters are written as
+ci16 SigMF captures, wrapped in detector-like boxes, measured, and the recovered parameters compared with the truth.
 
-    python3 tests/test_measure_synthetic.py [--snr 20] [--keep] [--only ble wifi]
+Expected (f60ea81, tests/data/measure_f60ea81.json): 17 / 17 cases pass at 20 and 30 dB, 15 / 17 at 12 dB (C4FM and
+ADS-B fail), and every case's printed summary line (class, SNR, deviation, OFDM, rate lines, bursts, intervals,
+periods) is identical. 20 dB is in the fast set, 30 and 12 dB are `slow`.
+
+    python -m pytest tests/test_measure_synthetic.py [-m slow]
+    python -m tests.test_measure_synthetic [--snr 20] [--keep] [--only ble wifi]
 """
 from __future__ import annotations
 
@@ -14,13 +18,15 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+import pytest
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-import common_waveforms_look_up as lk  # noqa: E402
-import manifest_io as mio  # noqa: E402
-import measure_descriptors as md  # noqa: E402
-import synth_modulators as sm  # noqa: E402
+from nacw.core.capture import CaptureIQ
+from nacw.core.tracks import Region, Track, build_tracks
+from nacw.integrations.argus.geometry import frame_geometry
+from nacw.stage1_lut.measure import measure_track
+from nacw.synth import modulators as sm
+
+from tests._helpers import DATA
 
 
 def write_capture(x: np.ndarray, fs: float, fc: float, out_dir: Path, stem: str) -> Path:
@@ -45,19 +51,19 @@ def place(buf: np.ndarray, sig: np.ndarray, fs: float, f_off: float, t0: float, 
     buf[n0: n0 + n] += (amp * sig[:n] * np.exp(2j * np.pi * f_off * t)).astype(np.complex64)
 
 
-def make_track(fs: float, fc: float, f_lo: float, f_hi: float, dur: float, on_times: list[tuple[float, float]] | None, cols: int = 1024) -> lk.Track:
+def make_track(fs: float, fc: float, f_lo: float, f_hi: float, dur: float, on_times: list[tuple[float, float]] | None, cols: int = 1024) -> Track:
     """Detector-like regions: one per frame (continuous) or one per burst, quantised to the frame geometry."""
-    geo = mio.frame_geometry(fs, cols)
+    geo = frame_geometry(fs, cols)
     regs = []
     n_frames = int(dur / geo["frame_s"])
     if on_times is None:
         for f in range(n_frames):
-            regs.append(lk.Region("synth", f_lo, f_hi, f * geo["frame_s"], geo["frame_s"], f, fs, fc, geo["bin_hz"], geo["row_s"], geo["frame_s"]))
+            regs.append(Region("synth", f_lo, f_hi, f * geo["frame_s"], geo["frame_s"], f, fs, fc, geo["bin_hz"], geo["row_s"], geo["frame_s"]))
     else:
         for t0, d in on_times:
             f = int(t0 // geo["frame_s"])
-            regs.append(lk.Region("synth", f_lo, f_hi, t0, max(d, geo["row_s"]), f, fs, fc, geo["bin_hz"], geo["row_s"], geo["frame_s"]))
-    tracks = lk.build_tracks(regs, max(n_frames, 1))
+            regs.append(Region("synth", f_lo, f_hi, t0, max(d, geo["row_s"]), f, fs, fc, geo["bin_hz"], geo["row_s"], geo["frame_s"]))
+    tracks = build_tracks(regs, max(n_frames, 1))
     return max(tracks, key=lambda t: len(t.regions))
 
 
@@ -275,8 +281,8 @@ def run_case(name: str, snr_db: float, out_dir: Path, rng) -> tuple[dict, dict, 
     f_lo = math.floor((f_lo - (fc - fs / 2)) / bin_hz) * bin_hz + (fc - fs / 2)
     f_hi = math.ceil((f_hi - (fc - fs / 2)) / bin_hz) * bin_hz + (fc - fs / 2)
     track = make_track(fs, fc, f_lo, f_hi, dur, on)
-    cap = md.CaptureIQ(path, "ci16_le", fs, fc)
-    sdw = md.measure_track(track, cap)
+    cap = CaptureIQ(path, "ci16_le", fs, fc)
+    sdw = measure_track(track, cap)
     return truth, sdw, {"fs": fs, "bw": bw, "f_off": f_off, "temporal": track.temporal, "n_regions": len(track.regions)}
 
 
@@ -364,6 +370,39 @@ def check(name: str, truth: dict, s: dict) -> list[str]:
     return fails
 
 
+def summary_line(name: str, info: dict, sdw: dict, fails: list[str]) -> str:
+    """The script's printed line for one case, without the run time."""
+    m = sdw.get("mod", {})
+    return (f"[{'FAIL' if fails else ' ok '}] {name:8s} fs {info['fs']/1e6:g} MSps bw {info['bw']/1e3:g} kHz {info['temporal']:11s} -> class {m.get('class')} ({m.get('class_conf')}) "
+            f"snr {m.get('snr_db')} cv {m.get('env_cv')} dev99 {m.get('dev_p99_hz')} lvl {m.get('n_levels')} | ofdm {sdw['ofdm'].get('tu_s')}/{sdw['ofdm'].get('cp_s')} | "
+            f"abs2 {sdw['lines'].get('abs2', [])[:1]} finst {sdw['lines'].get('finst', [])[:1]} sq {sdw['lines'].get('sq_spacing_hz')} | "
+            f"fine n{sdw['fine'].get('n')} p50 {sdw['fine'].get('dur_p50')} | coarse n{sdw['coarse'].get('n')} p50 {sdw['coarse'].get('dur_p50')} pri {[(round(p['value'],7), p['share']) for p in sdw['coarse'].get('pri', [])[:2]]} "
+            f"gap {[(round(p['value'],7), p['share']) for p in sdw['coarse'].get('gap', [])[:2]]} | periods {[(p, h) for p, h in sdw.get('periods', [])[:2]]} "
+            f"bydur {[(round(r['dur'],6), round(r['value'],5), r['n']) for r in sdw['coarse'].get('pri_by_dur', [])[:2]]}")
+
+
+def run_all(snr: float, out_dir: Path, seed: int = 1, names=None) -> dict:
+    """{case: {"pass", "line", "fails", "seconds"}} with the seeding of the original script."""
+    rng = np.random.default_rng(seed)
+    sm.set_seed(seed)
+    res = {}
+    for name in names or list(CASES):
+        truth, sdw, info = run_case(name, snr, out_dir, rng)
+        fails = check(name, truth, sdw)
+        res[name] = {"pass": not fails, "line": summary_line(name, info, sdw, fails), "fails": fails, "seconds": sdw.get("seconds")}
+    return res
+
+
+@pytest.mark.parametrize("snr,n_pass", [pytest.param(20.0, 17, id="20dB"), pytest.param(30.0, 17, id="30dB", marks=pytest.mark.slow),
+                                        pytest.param(12.0, 15, id="12dB", marks=pytest.mark.slow)])
+def test_measure_matches_f60ea81(snr, n_pass, tmp_path):
+    want = json.loads((DATA / "measure_f60ea81.json").read_text())["snr"][f"{snr:g}"]
+    got = run_all(snr, tmp_path)
+    assert sum(r["pass"] for r in got.values()) == n_pass
+    for name, r in got.items():
+        assert (r["pass"], r["line"], r["fails"]) == (want[name]["pass"], want[name]["line"], want[name]["fails"]), name
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--snr", type=float, default=20.0)
@@ -372,25 +411,14 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
-    rng = np.random.default_rng(a.seed)
-    sm.set_seed(a.seed)
     out_dir = Path(a.out) if a.out else Path(tempfile.mkdtemp(prefix="lut_measure_"))
-    names = a.only or list(CASES)
-    n_fail = 0
-    for name in names:
-        truth, sdw, info = run_case(name, a.snr, out_dir, rng)
-        fails = check(name, truth, sdw)
-        n_fail += bool(fails)
-        m = sdw.get("mod", {})
-        print(f"[{'FAIL' if fails else ' ok '}] {name:8s} fs {info['fs']/1e6:g} MSps bw {info['bw']/1e3:g} kHz {info['temporal']:11s} -> class {m.get('class')} ({m.get('class_conf')}) "
-              f"snr {m.get('snr_db')} cv {m.get('env_cv')} dev99 {m.get('dev_p99_hz')} lvl {m.get('n_levels')} | ofdm {sdw['ofdm'].get('tu_s')}/{sdw['ofdm'].get('cp_s')} | "
-              f"abs2 {sdw['lines'].get('abs2', [])[:1]} finst {sdw['lines'].get('finst', [])[:1]} sq {sdw['lines'].get('sq_spacing_hz')} | "
-              f"fine n{sdw['fine'].get('n')} p50 {sdw['fine'].get('dur_p50')} | coarse n{sdw['coarse'].get('n')} p50 {sdw['coarse'].get('dur_p50')} pri {[(round(p['value'],7), p['share']) for p in sdw['coarse'].get('pri', [])[:2]]} "
-              f"gap {[(round(p['value'],7), p['share']) for p in sdw['coarse'].get('gap', [])[:2]]} | periods {[(p, h) for p, h in sdw.get('periods', [])[:2]]} "
-              f"bydur {[(round(r['dur'],6), round(r['value'],5), r['n']) for r in sdw['coarse'].get('pri_by_dur', [])[:2]]} | {sdw.get('seconds')} s")
-        for f in fails:
+    res = run_all(a.snr, out_dir, a.seed, a.only)
+    for name, r in res.items():
+        print(f"{r['line']} | {r['seconds']} s")
+        for f in r["fails"]:
             print(f"        - {f}")
-    print(f"{len(names) - n_fail}/{len(names)} cases pass at {a.snr} dB")
+    n_fail = sum(1 for r in res.values() if not r["pass"])
+    print(f"{len(res) - n_fail}/{len(res)} cases pass at {a.snr} dB")
     if not a.keep:
         import shutil
         shutil.rmtree(out_dir, ignore_errors=True)

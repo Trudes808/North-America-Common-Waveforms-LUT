@@ -1,0 +1,24 @@
+id: receiver_dc_spur
+label: DC_spur_LO_leakage
+name: Receiver DC / LO leakage spur at the capture centre
+service: receiver_artifact
+tier: A
+
+relative_to_capture_center: true      # freq_ranges are offsets from the capture centre frequency
+freq_ranges_hz: [[-1.0, 1.0]]         # placeholder; the look-up uses +-1.5 detector bins around 0 Hz
+band_exclusive: false
+bandwidth_bins: {min: 1, max: 4}      # in detector frequency bins (rate / columns)
+
+temporal: continuous
+iq_signature: peaked
+descriptor:
+  modulation: [cw, fm]                 # a line with the receiver's phase noise measures as cw or narrow fm
+  envelope: constant
+  spectral: {carrier_line: true}
+requires: [bandwidth, temporal]
+notes: Zero-IF / low-IF receivers leak a carrier at DC. The detector flags it on purpose (every
+  emission is a signal); the look-up names it so it can be filtered downstream.
+
+sweep: {default: false}
+
+source: "receiver (LO leakage / DC offset of a direct-conversion front end)"

@@ -1,0 +1,21 @@
+id: wmts_608
+new: true
+label: WMTS_medical_telemetry
+name: "Wireless Medical Telemetry Service (608-614 MHz, hospitals)"
+service: medical
+tier: C
+
+freq_ranges_hz: [[608.0e6, 614.0e6], [1395.0e6, 1400.0e6], [1427.0e6, 1432.0e6]]
+band_exclusive: true
+bandwidth_hz: {min: 6.0e3, nominal: 25.0e3, max: 1.5e6}
+
+temporal: either
+burst_s: {min: 1.0e-3, max: 60.0}
+iq_signature: any
+descriptor:
+  modulation: [fsk]
+  envelope: constant
+
+sweep: {default: false, antenna_group: low, centers_hz: [611.0e6], rates_hz: [10.0e6]}
+
+source: "47 CFR 95 Subpart I (WMTS: 608-614, 1395-1400, 1427-1432 MHz; narrowband FSK telemetry, proprietary)"

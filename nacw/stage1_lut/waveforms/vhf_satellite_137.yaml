@@ -1,0 +1,28 @@
+id: vhf_satellite_137
+new: true
+label: VHF_satellite_137
+name: "137-138 MHz satellite downlinks (NOAA APT, Meteor LRPT, Orbcomm)"
+service: satellite
+tier: B
+
+freq_ranges_hz: [[137.0e6, 138.0e6]]
+band_exclusive: true
+bandwidth_hz: {min: 8.0e3, nominal: 30.0e3, max: 80.0e3}
+
+temporal: either
+burst_s: {min: 0.05, max: 1000.0}
+iq_signature: any
+descriptor:
+  modulation: [fm, psk]
+  envelope: constant
+variants:
+  - {id: apt, suffix: NOAA_APT, descriptor: {modulation: [fm], deviation_hz: {peak_min: 12.0e3, peak_max: 20.0e3}, spectral: {fm_tones_hz: [2400.0]}}}
+  - {id: lrpt, suffix: Meteor_LRPT, descriptor: {modulation: [psk], symbol_rate_hz: [{value: 72.0e3, tol: 0.02}]}}
+  - {id: orbcomm, suffix: Orbcomm, descriptor: {modulation: [psk], symbol_rate_hz: [{value: 4800.0, tol: 0.03}]}}
+requires: [bandwidth]
+requires_descriptors: 0
+
+synth: {kind: psk_burst, order: 2, differential: true, symbol_rate_hz: 4800.0, rolloff: 0.4, burst_s: [0.1, 1.0]}
+sweep: {default: true, antenna_group: low, centers_hz: [137.5e6], rates_hz: [2.0e6]}
+
+source: "NOAA KLM User's Guide (APT: 137.1 / 137.62 / 137.9125 MHz, FM +-17 kHz of a 2400 Hz AM subcarrier, ~34 kHz wide, during 10-15 min passes); Meteor-M LRPT (137.1 / 137.9 MHz, QPSK 72 ksym/s); Orbcomm FCC filings (137.2-137.8 MHz downlinks, SDPSK 4800 bps)"

@@ -1,0 +1,38 @@
+id: lmr_vhf_high
+label: Narrowband_VHF_150-174
+name: Narrowband VHF-high 150-174 MHz (land mobile, railroad 160-161, MURS, NOAA/marine when their own entries cannot be verified)
+service: land_mobile
+tier: B
+catch_all: true                       # generic entry: specific entries in the same band take precedence
+
+freq_ranges_hz: [[150.8e6, 174.0e6]]
+band_exclusive: false
+bandwidth_hz: {min: 5.0e3, nominal: 11.0e3, max: 25.0e3}
+
+temporal: either
+burst_s: {min: 0.2, max: 60.0}
+iq_signature: peaked
+descriptor:
+  modulation: [fm, fsk]
+  envelope: constant
+  deviation_hz: {peak_min: 1.0e3, peak_max: 6.0e3}
+  spectral: {rolloff: smooth}
+variants:
+  - {id: analog_fm, suffix: analog_FM, descriptor: {modulation: [fm], deviation_hz: {peak_min: 1.5e3, peak_max: 6.0e3}}}
+  - {id: p25, suffix: P25, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}], mod_index: [0.75], deviation_hz: {peak_min: 1.5e3, peak_max: 2.2e3}}}
+  - {id: dmr, suffix: DMR, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}], mod_index: [0.81], timing: {pri_s: [{value: 60.0e-3, tol: 0.03, note: 2-slot TDMA}], burst_s: {min: 25.0e-3, max: 30.0e-3}}}}
+  - {id: nxdn, suffix: NXDN, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 2400.0, tol: 0.02}, {value: 4800.0, tol: 0.02}], mod_index: [0.875]}}
+requires: [bandwidth]
+requires_descriptors: 0            # deliberately coarse catch-all: the band + timing label stands; descriptors add the variant
+waveforms: [p25_phase1, dmr]
+notes: 7.5 / 12.5 kHz rasters differ by sub-band so no raster is checked; label stays coarse.
+
+synth: {kind: lmr_mix, kinds: [nbfm_voice, c4fm, dmr_sub, dmr_bs], channel_hz: 12.5e3}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [162.0e6]
+  rates_hz: [25.0e6]        # covers marine, AIS, NWR, LMR and railroad in one look
+  gain_start_db: 45
+
+source: "47 CFR 90 (150.8-174 MHz, 12.5 / 25 kHz channels, NBFM 11K0F3E +-2.5 kHz, 16K0F3E +-5 kHz); TIA-102.BAAA-A (P25 Phase 1 C4FM: 4800 sym/s 4-level FSK, deviations +-600 / +-1800 Hz); ETSI TS 102 361-1 (DMR: 4FSK 4800 sym/s, deviations +-648 / +-1944 Hz, 2-slot TDMA, 30 ms slots); NXDN TS 1-A (4FSK 2400 / 4800 sym/s)"

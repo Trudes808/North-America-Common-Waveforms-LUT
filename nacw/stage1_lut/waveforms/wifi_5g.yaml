@@ -1,0 +1,51 @@
+id: wifi_5g
+label: WiFi_5GHz
+name: IEEE 802.11 a/n/ac/ax at 5 GHz (U-NII-1/2A/2C/3; 20/40/80/160 MHz)
+service: unlicensed
+tier: A
+
+freq_ranges_hz: [[5150.0e6, 5350.0e6], [5470.0e6, 5730.0e6], [5725.0e6, 5850.0e6]]
+band_exclusive: false
+# 20 MHz centres 5000 + 5 ch (ch 36..64, 100..144, 149..165); 40/80/160 MHz bonded centres as per 802.11 Annex E
+channel_centers_hz: [5180.0e6, 5200.0e6, 5220.0e6, 5240.0e6, 5260.0e6, 5280.0e6, 5300.0e6, 5320.0e6,
+                     5500.0e6, 5520.0e6, 5540.0e6, 5560.0e6, 5580.0e6, 5600.0e6, 5620.0e6, 5640.0e6, 5660.0e6, 5680.0e6, 5700.0e6, 5720.0e6,
+                     5745.0e6, 5765.0e6, 5785.0e6, 5805.0e6, 5825.0e6,
+                     5190.0e6, 5230.0e6, 5270.0e6, 5310.0e6, 5510.0e6, 5550.0e6, 5590.0e6, 5630.0e6, 5670.0e6, 5710.0e6, 5755.0e6, 5795.0e6,  # 40 MHz
+                     5210.0e6, 5290.0e6, 5530.0e6, 5610.0e6, 5690.0e6, 5775.0e6,                                                              # 80 MHz
+                     5250.0e6, 5570.0e6]                                                                                                     # 160 MHz
+bandwidth_hz: {min: 14.0e6, nominal: 18.0e6, max: 165.0e6}
+bandwidth_sets_hz: [[14.0e6, 22.0e6], [34.0e6, 42.0e6], [70.0e6, 84.0e6], [150.0e6, 165.0e6]]
+
+temporal: bursty
+burst_s: {min: 30.0e-6, max: 10.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [312.5e3, 78.125e3], cp_s: [0.8e-6, 0.4e-6, 1.6e-6, 3.2e-6]}
+  spectral: {carrier_line: false, rolloff: steep}
+  timing:
+    burst_s: {min: 28.0e-6, max: 5.5e-3}
+    gap_s: [{value: 16.0e-6, tol: 0.3, note: SIFS before ACK}]
+    period_s: [{value: 102.4e-3, tol: 0.01, note: beacon interval}]
+    duty: {min: 0.0, max: 0.95}
+variants:
+  - {id: ofdm_legacy, suffix: OFDM, descriptor: {ofdm: {scs_hz: [312.5e3], cp_s: [0.8e-6, 0.4e-6]}}}
+  - {id: he, suffix: HE_ax, descriptor: {ofdm: {scs_hz: [78.125e3], cp_s: [0.8e-6, 1.6e-6, 3.2e-6]}}}
+requires: [channels, bandwidth]
+notes: Bonded (40/80/160 MHz) transmissions are centred between the 20 MHz channels, so the channel
+  list carries every bonding centre; the bandwidth set must agree with the centre type.
+
+synth: {kind: wifi_ofdm, bw_hz: [20.0e6, 40.0e6, 80.0e6], beacon_s: 102.4e-3, sifs_s: 16.0e-6, ack_s: [28.0e-6, 44.0e-6], packet_s: [0.1e-3, 3.0e-3], load: [0.05, 0.5]}
+sweep:
+  default: true
+  antenna_group: high
+  centers_hz: [5200.0e6]
+  rates_hz: [100.0e6]
+  looks:
+    - {fc_hz: 5180.0e6, rate_hz: 20.0e6, tag: ch36}
+    - {fc_hz: 5500.0e6, rate_hz: 200.0e6, tag: unii2e}
+    - {fc_hz: 5775.0e6, rate_hz: 62.5e6, tag: unii3}
+  gain_start_db: 40
+
+source: "IEEE 802.11-2020 Clause 17 / 19 / 21 / 27 (OFDM 20 / 40 / 80 / 160 MHz: 312.5 kHz subcarriers, Tu 3.2 us, GI 0.8 / 0.4 us; HE 78.125 kHz, Tu 12.8 us, GI 0.8 / 1.6 / 3.2 us), Clause 10 (SIFS 16 us, slot 9 us), Annex E (U-NII channels 36-177 at 5180 + 5 k MHz); 47 CFR 15.407"

@@ -1,0 +1,23 @@
+id: analog_video_fpv
+new: true
+label: Analog_FM_video
+name: "Analogue FM video links (5.8 GHz FPV / 2.4 GHz wireless cameras)"
+service: unlicensed
+tier: C
+
+freq_ranges_hz: [[2400.0e6, 2483.5e6], [5645.0e6, 5945.0e6]]
+band_exclusive: false
+bandwidth_hz: {min: 12.0e6, nominal: 20.0e6, max: 30.0e6}
+
+temporal: continuous
+iq_signature: peaked
+descriptor:
+  modulation: [fm]
+  envelope: constant
+  deviation_hz: {peak_min: 3.0e6, peak_max: 12.0e6}
+  spectral: {fm_tones_hz: [15.734e3]}
+  timing: {period_s: [{value: 63.556e-6, tol: 0.01, note: NTSC line}, {value: 16.683e-3, tol: 0.01, note: NTSC field}]}
+
+sweep: {default: false}
+
+source: "47 CFR 15.247 / 97.303 (5.8 GHz FPV: FM video, 40 channels e.g. \"raceband\" 5658 + 37 k MHz; PAL/NTSC 15.734 kHz line rate, 59.94 / 60 Hz field rate)"

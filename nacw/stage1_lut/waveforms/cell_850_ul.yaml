@@ -1,0 +1,32 @@
+id: cell_850_ul
+label: cellular_uplink_850
+name: Cellular uplink, 850 MHz (LTE/NR band 5 / n5), 824-849 MHz
+service: cellular
+tier: A
+
+freq_ranges_hz: [[824.0e6, 849.0e6]]
+band_exclusive: true
+bandwidth_hz: {min: 100.0e3, nominal: 1.5e6, max: 25.0e6}
+
+temporal: either
+burst_s: {min: 0.5e-3, max: 1.0}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: linear
+  ofdm: {scs_hz: [15.0e3], cp_s: [4.69e-6, 5.21e-6]}
+  timing: {burst_s: {min: 0.45e-3, max: 60.0e-3}, pri_s: [{value: 1.0e-3, tol: 0.03}, {value: 0.5e-3, tol: 0.05}], duty: {min: 0.0, max: 0.6}}
+requires: [bandwidth]
+
+synth: {kind: scfdma_bursts, scs_hz: 15.0e3, cp_s: 4.69e-6, bw_hz: [0.18e6, 1.08e6, 4.5e6], subframe_s: 1.0e-3}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [836.5e6]
+  rates_hz: [25.0e6]
+  looks:
+    - {fc_hz: 830.0e6, rate_hz: 10.24e6, tag: narrow}
+    - {fc_hz: 845.0e6, rate_hz: 61.44e6, tag: wide_ul_dl}
+  gain_start_db: 50
+
+source: "3GPP TS 36.101 (band 5 UL 824-849, band 26 UL 814-849 MHz); TS 36.211"

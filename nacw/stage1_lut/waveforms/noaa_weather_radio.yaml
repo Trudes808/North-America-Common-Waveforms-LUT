@@ -1,0 +1,32 @@
+id: noaa_weather_radio
+label: NOAA_weather_radio
+name: NOAA Weather Radio (NWR) continuous NBFM voice
+service: broadcast
+tier: A
+parent: lmr_vhf_high
+
+freq_ranges_hz: [[162.39e6, 162.56e6]]
+band_exclusive: true
+channel_centers_hz: [162.400e6, 162.425e6, 162.450e6, 162.475e6, 162.500e6, 162.525e6, 162.550e6]
+bandwidth_hz: {min: 6.0e3, nominal: 16.0e3, max: 40.0e3}
+
+temporal: continuous
+iq_signature: peaked
+modulation: NBFM 5 kHz deviation, 24 h continuous (1050 Hz alert tone, SAME bursts)
+descriptor:
+  modulation: [fm]
+  envelope: constant
+  deviation_hz: {peak_min: 2.0e3, peak_max: 6.0e3}
+  spectral: {rolloff: smooth, fm_tones_hz: []}
+  timing: {duty: {min: 0.98, max: 1.0}}
+requires: [bandwidth, temporal]
+
+synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 5.0e3, continuous: true}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [162.49e6]                # between two NWR channels: keeps the receiver DC spur off the stations
+  rates_hz: [5.0e6]
+  gain_start_db: 45
+
+source: "NWS NWR specification (7 channels 162.400-162.550 MHz, NBFM +-5 kHz, synthesized voice; 1050 Hz WAT tone; SAME AFSK 520.83 bps, mark 2083.3 Hz / space 1562.5 Hz, NWSI 10-1712)"

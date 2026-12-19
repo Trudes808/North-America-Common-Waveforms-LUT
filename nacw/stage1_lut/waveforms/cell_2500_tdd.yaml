@@ -1,0 +1,34 @@
+id: cell_2500_tdd
+label: cellular_TDD_2500
+name: Cellular TDD, 2.5 GHz (LTE B41 / NR n41, BRS/EBS), 2496-2690 MHz
+service: cellular
+tier: A
+
+freq_ranges_hz: [[2496.0e6, 2690.0e6]]
+band_exclusive: true
+bandwidth_hz: {min: 4.0e6, nominal: 20.0e6, max: 100.0e6}
+
+temporal: tdd
+burst_s: {min: 0.5e-3, max: 5.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [30.0e3, 15.0e3], cp_s: [2.34e-6, 2.86e-6, 4.69e-6]}
+  spectral: {carrier_line: false, rolloff: steep}
+  timing: {period_s: [{value: 5.0e-3, tol: 0.02, note: TDD pattern}, {value: 2.5e-3, tol: 0.02, note: TDD sub-period}], duty: {min: 0.5, max: 0.9}}
+variants:
+  - {id: nr30, suffix: NR_30kHz, descriptor: {ofdm: {scs_hz: [30.0e3], cp_s: [2.34e-6, 2.86e-6]}}}
+  - {id: lte15, suffix: LTE_15kHz, descriptor: {ofdm: {scs_hz: [15.0e3], cp_s: [4.69e-6]}}}
+requires: [bandwidth]
+waveforms: [lte_downlink]
+
+synth: {kind: ofdm_tdd, scs_hz: 30.0e3, cp_s: 2.34e-6, bw_hz: [38.0e6, 58.0e6, 95.0e6], pattern: DDDSUUDDDD, slot_s: 0.5e-3}
+sweep:
+  default: true
+  antenna_group: high
+  centers_hz: [2545.0e6, 2640.0e6]
+  rates_hz: [100.0e6]
+  gain_start_db: 40
+
+source: "3GPP TS 38.101-1 (n41 2496-2690 MHz, 30 kHz SCS, up to 100 MHz carriers; TS 38.211: 30 kHz, Tu 33.33 us, normal CP 2.34 us / 2.86 us first symbol, 0.5 ms slots); TS 36.101 (band 41 LTE TDD, 15 kHz, 20 MHz, uplink-downlink configuration 2 = 5 ms period); deployment: T-Mobile n41 TDD pattern DDDSUUDDDD (5 ms) with 2.5 ms sub-period; 47 CFR 27 Subpart M"

@@ -1,0 +1,23 @@
+id: gps_l1
+label: GPS_L1
+name: GPS L1 C/A (1575.42 MHz, 2.046 MHz) - below the noise floor, not detectable by an energy detector
+service: satellite
+tier: C
+
+freq_ranges_hz: [[1574.0e6, 1577.0e6]]
+band_exclusive: true
+channel_centers_hz: [1575.42e6]
+bandwidth_hz: {min: 1.8e6, nominal: 2.046e6, max: 20.5e6}
+
+temporal: continuous
+iq_signature: flat_top
+descriptor:
+  modulation: [noise, psk]
+  envelope: gaussian
+  symbol_rate_hz: [{value: 1.023e6, tol: 0.02, note: C/A chip rate (not measurable below the floor)}]
+requires: [channels, bandwidth, temporal]
+notes: Listed so sweeps can include a known-empty look; any energy here is interference or a repeater.
+
+sweep: {default: false, antenna_group: high, centers_hz: [1575.42e6], rates_hz: [10.0e6], gain_start_db: 60}
+
+source: "IS-GPS-200 (L1 C/A: BPSK 1.023 Mchip/s at 1575.42 MHz, received at about -130 dBm, below the thermal floor of a wideband receiver); IS-GPS-800 (L1C BOC(1,1)); GLONASS ICD (L1 1598.0625-1605.375 MHz, 562.5 kHz FDMA raster, 0.511 Mchip/s)"

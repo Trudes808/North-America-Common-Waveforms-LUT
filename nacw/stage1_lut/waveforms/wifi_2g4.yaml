@@ -1,0 +1,49 @@
+id: wifi_2g4
+label: WiFi_2.4GHz
+name: IEEE 802.11 b/g/n/ax at 2.4 GHz (channels 1-11, 20 MHz; HT40 bonding)
+service: unlicensed
+tier: A
+
+freq_ranges_hz: [[2400.0e6, 2483.5e6]]
+band_exclusive: false
+channel_centers_hz: [2412.0e6, 2417.0e6, 2422.0e6, 2427.0e6, 2432.0e6, 2437.0e6, 2442.0e6, 2447.0e6, 2452.0e6, 2457.0e6, 2462.0e6]
+bandwidth_hz: {min: 14.0e6, nominal: 18.0e6, max: 42.0e6}
+bandwidth_sets_hz: [[14.0e6, 22.0e6], [34.0e6, 42.0e6]]  # 20 MHz (OFDM 16.6 MHz occupied; DSSS 22) and 40 MHz
+
+temporal: bursty
+burst_s: {min: 30.0e-6, max: 10.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm, psk]
+  envelope: gaussian
+  ofdm: {scs_hz: [312.5e3, 78.125e3], cp_s: [0.8e-6, 0.4e-6, 1.6e-6, 3.2e-6]}
+  symbol_rate_hz: [{value: 11.0e6, tol: 0.02, note: DSSS chip rate (11b beacons and ACKs)}]
+  spectral: {carrier_line: false, rolloff: steep}
+  timing:
+    burst_s: {min: 28.0e-6, max: 5.5e-3}
+    gap_s: [{value: 10.0e-6, tol: 0.3, note: SIFS before ACK}]
+    period_s: [{value: 102.4e-3, tol: 0.01, note: beacon interval}]
+    duty: {min: 0.0, max: 0.95}
+variants:
+  - {id: dsss, suffix: DSSS_11b, descriptor: {modulation: [psk], symbol_rate_hz: [{value: 11.0e6, tol: 0.02}]}}
+  - {id: ofdm_legacy, suffix: OFDM, descriptor: {modulation: [ofdm], ofdm: {scs_hz: [312.5e3], cp_s: [0.8e-6, 0.4e-6]}}}
+  - {id: he, suffix: HE_ax, descriptor: {modulation: [ofdm], ofdm: {scs_hz: [78.125e3], cp_s: [0.8e-6, 1.6e-6, 3.2e-6]}}}
+requires: [channels, bandwidth]
+notes: Most networks sit on channels 1, 6, 11 (2412/2437/2462). A 10 or 20 MHz OFDM burst OFF this
+  channel plan (video links, drones) stays "signal".
+
+synth: {kind: wifi_ofdm, bw_hz: [20.0e6, 40.0e6], beacon_s: 102.4e-3, sifs_s: 10.0e-6, ack_s: [28.0e-6, 44.0e-6], packet_s: [0.1e-3, 3.0e-3], load: [0.05, 0.5]}
+sweep:
+  default: true
+  antenna_group: high
+  centers_hz: [2437.0e6]
+  rates_hz: [100.0e6]
+  looks:
+    - {fc_hz: 2450.0e6, rate_hz: 200.0e6, tag: wide}
+    - {fc_hz: 2412.0e6, rate_hz: 40.0e6, tag: ch1}
+    - {fc_hz: 2462.0e6, rate_hz: 20.0e6, tag: ch11}
+    - {fc_hz: 2442.0e6, rate_hz: 61.44e6, tag: oddrate}
+    - {fc_hz: 2425.0e6, rate_hz: 12.5e6, tag: between_ch3_ch5}
+  gain_start_db: 35
+
+source: "IEEE 802.11-2020 Clause 15/16 (DSSS/HR: 11 Mchip/s Barker / CCK, 22 MHz, 1-2 Mbps long preamble 192 us), Clause 17 (OFDM: 312.5 kHz subcarriers, Tu 3.2 us, GI 0.8 us; 20 MHz), Clause 19/21 (HT/VHT 20/40 MHz, short GI 0.4 us), Clause 27 (HE: 78.125 kHz, Tu 12.8 us, GI 0.8 / 1.6 / 3.2 us); Clause 10 (SIFS 10 us, slot 20 / 9 us, ACK 14 bytes); 11.1.3 (beacon interval, 100 TU = 102.4 ms by default); Annex E (channels 1-11 at 2412 + 5 k MHz)"

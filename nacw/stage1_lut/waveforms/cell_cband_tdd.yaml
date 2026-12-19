@@ -1,0 +1,30 @@
+id: cell_cband_tdd
+label: cellular_TDD_C-band
+name: Cellular TDD, 3.45 GHz and C-band (NR n77), 3450-3550 and 3700-3980 MHz
+service: cellular
+tier: A
+
+freq_ranges_hz: [[3450.0e6, 3550.0e6], [3700.0e6, 3980.0e6]]
+band_exclusive: true
+bandwidth_hz: {min: 10.0e6, nominal: 60.0e6, max: 100.0e6}
+
+temporal: tdd
+burst_s: {min: 0.5e-3, max: 5.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [30.0e3], cp_s: [2.34e-6, 2.86e-6]}
+  spectral: {carrier_line: false, rolloff: steep}
+  timing: {period_s: [{value: 2.5e-3, tol: 0.02, note: DDDSU}, {value: 5.0e-3, tol: 0.02}], duty: {min: 0.55, max: 0.9}}
+requires: [bandwidth]
+
+synth: {kind: ofdm_tdd, scs_hz: 30.0e3, cp_s: 2.34e-6, bw_hz: [58.0e6, 95.0e6], pattern: DDDSU, slot_s: 0.5e-3}
+sweep:
+  default: true
+  antenna_group: high
+  centers_hz: [3500.0e6, 3800.0e6, 3900.0e6]
+  rates_hz: [200.0e6]
+  gain_start_db: 45
+
+source: "3GPP TS 38.101-1 (n77 3300-4200 MHz, 30 kHz SCS, 100 MHz carriers); 47 CFR 27 Subpart P (3.45 GHz band 3450-3550) and Subpart Q (C-band 3700-3980); deployment: Verizon / AT&T C-band TDD pattern DDDSU (2.5 ms), 3.45 GHz (AT&T, Dish) n77"

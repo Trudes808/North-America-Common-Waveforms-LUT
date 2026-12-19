@@ -1,0 +1,26 @@
+id: tdwr_5600
+new: true
+label: TDWR_weather_radar
+name: "Terminal Doppler Weather Radar (5600-5650 MHz, near major airports; shares the Wi-Fi DFS band)"
+service: radar
+tier: C
+
+freq_ranges_hz: [[5600.0e6, 5650.0e6]]
+band_exclusive: true
+bandwidth_hz: {min: 0.5e6, nominal: 1.5e6, max: 3.0e6}
+
+temporal: bursty
+burst_s: {min: 0.8e-6, max: 1.5e-6}
+iq_signature: pulsed
+descriptor:
+  modulation: [pulse]
+  envelope: pulsed
+  timing:
+    pulse_s: {min: 0.8e-6, max: 1.5e-6}
+    pri_s: [{min: 0.5e-3, max: 1.1e-3, note: 900-2000 Hz PRF}]
+    duty: {min: 0.0, max: 0.01}
+
+synth: {kind: radar_pulses, pw_s: 1.1e-6, pri_s: 0.6e-3, scan_s: 6.0, beam_s: 0.01}
+sweep: {default: false, antenna_group: high, centers_hz: [5625.0e6], rates_hz: [50.0e6]}
+
+source: "FAA TDWR specification (5600-5650 MHz, 1.1 us pulses, PRF 1000-2000 Hz, 0.55 deg beam, scans of several minutes); 47 CFR 15.407(h) (DFS)"

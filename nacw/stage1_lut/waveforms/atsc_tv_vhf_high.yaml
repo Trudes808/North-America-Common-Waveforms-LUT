@@ -1,0 +1,32 @@
+id: atsc_tv_vhf_high
+label: ATSC_TV
+name: ATSC digital television, VHF-high channels 7-13 (174-216 MHz)
+service: broadcast
+tier: A
+
+freq_ranges_hz: [[174.0e6, 216.0e6]]
+band_exclusive: true
+raster: {spacing_hz: 6.0e6, offset_hz: 177.0e6}
+bandwidth_hz: {min: 4.8e6, nominal: 5.6e6, max: 6.2e6}
+raster_multiples: 6                   # adjacent channels often merge into one detector box: accept n x 6 MHz on the grid
+pilot_grids: [{grid_offset_hz: 174.0e6, spacing_hz: 6.0e6, pilot_offset_hz: 309.441e3, band_hz: [174.0e6, 216.0e6]}]
+
+temporal: continuous
+iq_signature: flat_top_pilot
+descriptor:
+  modulation: [vsb]
+  envelope: linear
+  symbol_rate_hz: [{value: 10.762238e6, tol: 0.005}, {value: 12935.4, tol: 0.01, note: data-segment rate line}]
+  spectral: {carrier_line: true, rolloff: steep}
+  timing: {period_s: [{value: 77.306e-6, tol: 0.01}, {value: 24.197e-3, tol: 0.01}], duty: {min: 0.98, max: 1.0}}
+requires: [bandwidth, temporal]
+
+synth: {kind: vsb8}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [195.0e6]
+  rates_hz: [50.0e6]
+  gain_start_db: 40
+
+source: "ATSC A/53 Part 2 (as atsc_tv_uhf)"

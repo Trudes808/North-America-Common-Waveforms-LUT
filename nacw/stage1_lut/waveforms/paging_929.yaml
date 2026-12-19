@@ -1,0 +1,36 @@
+id: paging_929
+label: Pager_FLEX_POCSAG_929
+name: One-way paging (FLEX / POCSAG), 929-932 MHz, high power
+service: paging
+tier: A
+
+freq_ranges_hz: [[929.0e6, 932.0e6]]
+band_exclusive: true
+raster: {spacing_hz: 25.0e3, offset_hz: 929.0125e6}
+bandwidth_hz: {min: 10.0e3, nominal: 20.0e3, max: 35.0e3}
+
+temporal: either                      # busy paging transmitters key for many seconds
+burst_s: {min: 0.05, max: 20.0}
+iq_signature: peaked
+descriptor:
+  modulation: [fsk]
+  envelope: constant
+  symbol_rate_hz: [{value: 1600.0, tol: 0.02, note: FLEX}, {value: 3200.0, tol: 0.02, note: FLEX 4-FSK 6400 bps}, {value: 1200.0, tol: 0.02, note: POCSAG}, {value: 2400.0, tol: 0.02, note: POCSAG}, {value: 512.0, tol: 0.02, note: POCSAG}]
+  deviation_hz: {peak_min: 3.5e3, peak_max: 6.0e3}
+  timing: {period_s: [{value: 1.875, tol: 0.01, note: FLEX frame}]}
+variants:
+  - {id: flex, suffix: FLEX, descriptor: {symbol_rate_hz: [{value: 1600.0, tol: 0.02}, {value: 3200.0, tol: 0.02}]}}
+  - {id: pocsag, suffix: POCSAG, descriptor: {symbol_rate_hz: [{value: 1200.0, tol: 0.02}, {value: 2400.0, tol: 0.02}, {value: 512.0, tol: 0.02}]}}
+requires: [bandwidth]
+waveforms: [pocsag, flex]
+notes: 4-level FSK, often the strongest narrowband signal in a city; 152 MHz / 454 MHz paging also exists.
+
+synth: {kind: paging, codecs: [pocsag1200, pocsag2400, pocsag512, flex1600], burst_s: [0.4, 3.0], rate_per_s: [0.5, 2.0]}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [930.3e6]                 # half a channel off the 25 kHz paging raster
+  rates_hz: [5.0e6]
+  gain_start_db: 40
+
+source: "FLEX protocol (Motorola, 1993; ITU-R M.584-2 Annex 3): 2-FSK 1600 bps and 4-FSK 1600 / 3200 sym/s (3200 / 6400 bps), deviations +-4.8 kHz (outer) / +-1.6 kHz (inner), 25 kHz channels, frames of 1.875 s, 128 frames per 4-minute cycle; POCSAG (CCIR Radiopaging Code No. 1, ITU-R M.584): 2-FSK 512 / 1200 / 2400 bps, +-4.5 kHz, 17-codeword batches"

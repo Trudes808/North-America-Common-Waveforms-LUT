@@ -1,0 +1,38 @@
+id: lmr_800_trunked
+label: LMR_800MHz_trunked
+name: 800 MHz trunked land mobile (P25 / EDACS / analog), 851-869 base, 806-824 mobile
+service: land_mobile
+tier: B
+catch_all: true                       # generic entry: specific entries in the same band take precedence
+
+freq_ranges_hz: [[851.0e6, 869.0e6], [806.0e6, 824.0e6]]
+band_exclusive: true
+raster: {spacing_hz: 12.5e3, offset_hz: 851.0125e6}
+bandwidth_hz: {min: 6.0e3, nominal: 12.0e3, max: 30.0e3}
+
+temporal: either
+burst_s: {min: 0.2, max: 60.0}
+iq_signature: peaked
+descriptor:
+  modulation: [fm, fsk]
+  envelope: constant
+  deviation_hz: {peak_min: 1.0e3, peak_max: 6.0e3}
+variants:
+  - {id: analog_fm, suffix: analog_FM, descriptor: {modulation: [fm], deviation_hz: {peak_min: 2.0e3, peak_max: 6.0e3}}}
+  - {id: p25, suffix: P25, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}], mod_index: [0.75]}}
+  - {id: edacs, suffix: EDACS, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 9600.0, tol: 0.02}]}}
+  - {id: smartnet, suffix: SmartNet, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 3600.0, tol: 0.02}]}}
+  - {id: nxdn, suffix: NXDN, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 2400.0, tol: 0.02}]}}
+requires: [bandwidth]
+requires_descriptors: 0            # deliberately coarse catch-all: the band + timing label stands; descriptors add the variant
+waveforms: [p25_phase1, dmr]
+
+synth: {kind: lmr_mix, kinds: [c4fm, nbfm_voice, fsk2_control, dmr_bs], channel_hz: 25.0e3}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [860.0e6]
+  rates_hz: [25.0e6]
+  gain_start_db: 45
+
+source: "47 CFR 90 Subpart S (806-824 / 851-869 MHz, 25 / 12.5 kHz); TIA-102 (P25); EDACS (GE/Ericsson: 9600 bps 2-FSK control channel); Motorola Type II SmartNet/SmartZone (3600 bps 2-FSK control channel); NXDN; LTE band 26 (T-Mobile, ex-Sprint ESMR 814-824 / 859-869 MHz) matches cell_850_*"

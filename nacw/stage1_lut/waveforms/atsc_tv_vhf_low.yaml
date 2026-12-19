@@ -1,0 +1,27 @@
+id: atsc_tv_vhf_low
+label: ATSC_TV
+name: ATSC digital television, VHF-low channels 2-6 (54-72, 76-88 MHz)
+service: broadcast
+tier: B
+
+freq_ranges_hz: [[54.0e6, 72.0e6], [76.0e6, 88.0e6]]
+band_exclusive: true
+channel_centers_hz: [57.0e6, 63.0e6, 69.0e6, 79.0e6, 85.0e6]
+bandwidth_hz: {min: 4.8e6, nominal: 5.6e6, max: 6.2e6}
+pilot_grids: [{grid_offset_hz: 54.0e6, spacing_hz: 6.0e6, pilot_offset_hz: 309.441e3, band_hz: [54.0e6, 72.0e6]}, {grid_offset_hz: 76.0e6, spacing_hz: 6.0e6, pilot_offset_hz: 309.441e3, band_hz: [76.0e6, 88.0e6]}]
+
+temporal: continuous
+iq_signature: flat_top_pilot
+descriptor:
+  modulation: [vsb]
+  envelope: linear
+  symbol_rate_hz: [{value: 10.762238e6, tol: 0.005}, {value: 12935.4, tol: 0.01, note: data-segment rate line}]
+  spectral: {carrier_line: true, rolloff: steep}
+  timing: {period_s: [{value: 77.306e-6, tol: 0.01}, {value: 24.197e-3, tol: 0.01}], duty: {min: 0.98, max: 1.0}}
+requires: [channels, bandwidth, temporal]
+notes: Few stations remain on low-VHF; 82-88 MHz (channel 6) may also carry "Franken-FM" analog audio at 87.75 MHz.
+
+synth: {kind: vsb8}
+sweep: {default: false, antenna_group: low, centers_hz: [71.0e6], rates_hz: [40.0e6], gain_start_db: 40}
+
+source: "ATSC A/53 Part 2 (as atsc_tv_uhf)"
