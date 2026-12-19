@@ -38,12 +38,13 @@ KNOWN = {
     ("zigbee", "*", "*", "lines.quad"): "y^4 spectrum: two lines of near-equal height at +-2 MHz (and their neighbour bins); "
                                         "1e-6 differences of the Welch PSD change which is strongest",
     ("*", "*", "*", "fine.bursts"): "burst mean / peak level rounded to 0.1 dB from a float64 (batch) vs float32 (legacy) mean",
-    ("*", "*", "cupy", "fine.n"): "CuPy: smoothed power differs from ndimage's running sum by one float32 ulp in ~1e-6 of "
-                                  "the samples; at 12 dB a fine-scale burst at the threshold appears or merges",
-    ("*", "*", "cupy", "fine."): "CuPy: follows from a changed fine-scale burst count (counts, on-time, interval peaks)",
-    ("*", "*", "cupy", "packet.on_s"): "CuPy: one burst edge moves by a sample (smoothing ulp)",
-    ("*", "*", "cupy", "coarse.on_s"): "CuPy: one burst edge moves by a sample (smoothing ulp)",
-    ("*", "*", "*", "packet.on_s"): "the sum of the durations moves by 1e-6 when one burst edge moves by a sample",
+    ("*", "*", "*", "fine.n"): "the fine scale (unsmoothed below 15 MSps, 5 samples at 50 MSps) moves by one burst at the "
+                               "threshold: Channelizer.extract_many differs from the legacy extract by up to 4e-7 "
+                               "(multi-row inverse FFT) and, on CuPy, the smoothing kernel by one float32 ulp in ~1e-6 "
+                               "of the samples",
+    ("*", "*", "*", "fine."): "follows from a fine-scale burst count changed by one (counts of interval peaks, on-time)",
+    ("*", "*", "*", "packet.on_s"): "one burst edge moved by a sample (same input differences); the sum moves by 1e-6",
+    ("*", "*", "*", "coarse.on_s"): "one burst edge moved by a sample (same input differences); the sum moves by 1e-6",
     ("*", "*", "cupy", "mod.dev_"): "CuPy: per-run discriminator smoothing differs from ndimage in the last float32 bit",
 }
 
