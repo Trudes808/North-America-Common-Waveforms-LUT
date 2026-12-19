@@ -175,6 +175,10 @@ class Classification:
     verify: list[VerifyResult] = field(default_factory=list)
     demod: list[DemodResult] = field(default_factory=list)
     evidence: str = ""
+    integrity_bits: float = 0.0                            # of the demodulator result behind the level
+    encryption: str = ""                                   # the protocol's indicator as read, or why not
+    verified_by: str = ""                                  # "<waveform id>: <the verifier's evidence>"
+    attempts: list = field(default_factory=list)           # [(waveform id, level reached)] in the order tried
 
     def as_annotation(self) -> dict[str, Any]:
         """SigMF annotation fields. An estimate keeps the `~` prefix; only a CONFIRMED label is written bare."""
@@ -187,6 +191,12 @@ class Classification:
             out["nacw:waveform"] = self.waveform_id
         if self.payload != Payload.NOT_ATTEMPTED:
             out["nacw:payload"] = self.payload.value
+        if self.level >= Level.VERIFIED and self.verified_by:
+            out["nacw:verified_by"] = self.verified_by[:300]
+        if self.level == Level.CONFIRMED:
+            out["nacw:integrity_bits"] = round(self.integrity_bits, 1)
+        if self.encryption:
+            out["nacw:encryption"] = self.encryption[:200]
         if self.evidence:
             out["nacw:evidence"] = self.evidence
         return out

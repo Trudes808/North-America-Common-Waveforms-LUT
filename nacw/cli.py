@@ -3,7 +3,7 @@
     nacw classify <input> [--masks M12S] [--attempt-decode] ...   the classifier (stage 1 + stage 3), lut_regions.csv
     nacw lookup <input> [--masks M12S] ...                        the band-only look-up (v1), lookup_regions.csv
     nacw measure <input> [--masks M12S] [--out sdw.json]          signal descriptor words of every track
-    nacw decode <capture>.sigmf-meta --protocol <id> --fc <Hz>    one stage-3 demodulator on one band
+    nacw decode <capture>.sigmf-meta --protocol <id> --fc <Hz>    one waveform's verifier + demodulator on one band
     nacw synth --out <dir> [--draws 3] ...                        synthetic captures from the library recipes
     nacw check-library                                            consistency check of the waveform library
 
@@ -73,11 +73,14 @@ def cmd_classify(a) -> int:
     labels = Counter(r["estimate"] for r in all_rows)
     summ = {"tool": cascade.VERSION, "library": library.get("_library_path"), "input": str(inp), "tracks": len(all_rows), "attempt_decode": a.attempt_decode,
             "decoded": Counter(r["decoded"] for r in all_rows if r.get("decoded")).most_common(),
+            "confirmed": Counter(r["decoded"] for r in all_rows if r.get("level") == "confirmed").most_common(),
             "labelled": sum(v for k, v in labels.items() if k != "signal"), "labels": dict(labels.most_common()),
+            "levels": dict(Counter(r.get("level", "") for r in all_rows).most_common()),
             "measured": sum(1 for r in all_rows if r.get("sdw_measured")), "annotations_written": n_written, "seconds": round(time.time() - t_all, 1)}
     (report_dir / "lut_summary.json").write_text(json.dumps(summ, indent=1) + "\n")
     if not a.quiet:
-        print(f"tracks {summ['tracks']}, labelled {summ['labelled']}: {summ['labels']} -> {report_dir / 'lut_regions.csv'}" + (f"; {n_written} annotations updated" if n_written else ""))
+        print(f"tracks {summ['tracks']}, labelled {summ['labelled']} ({summ['levels']}): {summ['labels']} -> {report_dir / 'lut_regions.csv'}"
+              + (f"; {n_written} annotations updated" if n_written else ""))
     return 0
 
 
@@ -95,7 +98,8 @@ def add_classify(sub) -> None:
     ap.add_argument("--margin", type=float, default=0.10)
     ap.add_argument("--max-tracks", type=int, default=600, help="measure at most this many tracks per capture")
     ap.add_argument("--report-dir", default=None)
-    ap.add_argument("--attempt-decode", action="store_true", help="run the stage-3 demodulators on plausible tracks; a pass settles the label")
+    ap.add_argument("--attempt-decode", action="store_true", help="climb the evidence ladder: the stage-2 verifiers of the plausible waveforms, "
+                    "then the stage-3 demodulators of the verified ones; a verified or confirmed waveform settles the label")
     ap.add_argument("--max-decode-tracks", type=int, default=400, help="decode at most this many tracks per capture")
     ap.add_argument("--data-root", action="append", default=None, help=DATA_ROOT_HELP)
     ap.add_argument("--quiet", action="store_true")
@@ -217,23 +221,36 @@ def add_measure(sub) -> None:
 
 # =========================================================================================== decode (decode_waveforms.py)
 def cmd_decode(a) -> int:
+    """Stages 2 and 3 of one waveform on one band: the verifier, then (when it verified, or with --no-verify) the
+    demodulator on its handoff; prints both results and the level the ladder gives. Exit 0 when CONFIRMED."""
+    from .pipeline.confidence import ladder
     wid = LEGACY_PROTOCOLS.get(a.protocol, a.protocol)
-    dem = registry.demodulator(wid)
+    ver, dem = registry.verifier(wid), registry.demodulator(wid)
     meta = json.loads(Path(a.meta).read_text())
     g = meta["global"]
     data = Path(a.meta).with_name(Path(a.meta).name[: -len(".sigmf-meta")] + ".sigmf-data")
     cap = CaptureIQ(data, g.get("core:datatype", "cf32_le"), float(g["core:sample_rate"]), float(meta["captures"][0]["core:frequency"]))
-    bw = a.bw or dem.bandwidth_hz
-    d = dem.demod(Emission(source=cap, f_lo=a.fc - 0.5 * bw, f_hi=a.fc + 0.5 * bw, t0=a.t0 or 0.0, t1=a.t1))
-    print(json.dumps({"waveform_id": d.waveform_id, "ok": d.ok, "weak": d.weak, "n_ok": d.n_ok, "n_tried": d.n_tried, "variant": d.variant,
-                      "integrity_bits": round(d.integrity_bits, 1), "payload": d.payload.value, "evidence": d.evidence,
-                      "fields": d.fields, "seconds": round(d.seconds, 2)}, indent=1, default=str))
-    return 0 if d.ok else 1
+    bw = a.bw or (ver or dem).bandwidth_hz
+    em = Emission(source=cap, f_lo=a.fc - 0.5 * bw, f_hi=a.fc + 0.5 * bw, t0=a.t0 or 0.0, t1=a.t1)
+    v = None if (a.no_verify or ver is None) else ver.verify(em)
+    d = dem.demod(em, v) if (dem is not None and (v is None or v.verified)) else None
+    level, conf, why = ladder(0.0, v, d)
+    out = {"waveform_id": wid, "level": level.name.lower(), "confidence": conf, "why": why}
+    if v is not None:
+        out["verify"] = {"verified": v.verified, "log10_pfa": None if v.log10_pfa is None else round(v.log10_pfa, 2), "score": v.score,
+                         "evidence": v.evidence, "measurements": v.measurements, "seconds": round(v.seconds, 2)}
+    if d is not None:
+        out["demod"] = {"ok": d.ok, "weak": d.weak, "n_ok": d.n_ok, "n_tried": d.n_tried, "variant": d.variant, "depth": d.depth,
+                        "integrity_bits": round(d.integrity_bits, 1), "payload": d.payload.value, "encryption": d.encryption,
+                        "evidence": d.evidence, "fields": d.fields, "seconds": round(d.seconds, 2)}
+    print(json.dumps(out, indent=1, default=str))
+    return 0 if level.name == "CONFIRMED" else 1
 
 
 def add_decode(sub) -> None:
-    ap = sub.add_parser("decode", help="run one stage-3 demodulator on one band of a capture",
-                        description="Run one stage-3 demodulator on the band around --fc of a SigMF capture and print its result.\n\n"
+    ap = sub.add_parser("decode", help="run one waveform's verifier and demodulator on one band of a capture",
+                        description="Run one waveform's stage-2 verifier and stage-3 demodulator on the band around --fc of a SigMF capture "
+                                    "and print both results and the evidence level.\n\n"
                                     "    nacw decode <capture>.sigmf-meta --fc 1090e6 --bw 4e6 --protocol mode_s_adsb_1090\n"
                                     "    nacw decode <capture>.sigmf-meta --fc 98.1e6 --bw 240e3 --protocol fm_broadcast",
                         formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -244,6 +261,7 @@ def add_decode(sub) -> None:
     ap.add_argument("--bw", type=float, default=None, help="emission width (Hz, default: the demodulator's band)")
     ap.add_argument("--t0", type=float, default=0.0)
     ap.add_argument("--t1", type=float, default=None)
+    ap.add_argument("--no-verify", action="store_true", help="run the demodulator alone (its own search), without the verifier")
     ap.set_defaults(func=cmd_decode)
 
 
