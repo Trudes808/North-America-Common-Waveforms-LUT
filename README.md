@@ -1,0 +1,64 @@
+# North-America-Common-Waveforms-LUT
+
+Identify the common wireless waveforms in a wideband capture, then prove it.
+
+A detector (ARGUS, or any tool that draws boxes on a spectrogram) says *there is a signal here*. This
+library says what it is, in three stages of rising cost and rising certainty:
+
+| Stage | Folder | Question | Result |
+|---|---|---|---|
+| 1. Look-up | [`nacw/stage1_lut/`](nacw/stage1_lut/) | Which known waveforms have these parameters in this band? | candidates |
+| 2. Signature verification | [`nacw/stage2_verify/`](nacw/stage2_verify/) | Does it carry that waveform's sync word, pilots, rates and timing? | verified |
+| 3. Demodulation | [`nacw/stage3_demod/`](nacw/stage3_demod/) | Does it decode, and does the integrity check pass? | **confirmed**, with the open fields and the state of the payload (clear, encrypted, proprietary) |
+
+Stage 1 is an ELINT-style library match: a signal descriptor word is measured from the IQ of each
+detection (band, width, modulation class, symbol rate, OFDM numerology, burst and frame timing, tones)
+and scored against records taken from the open standards. Stages 2 and 3 are per waveform. A waveform is
+one id used as a file name in every stage folder, so the code for a single waveform is easy to find and to
+lift out:
+
+```
+nacw/stage1_lut/waveforms/<id>.yaml     the record
+nacw/stage2_verify/waveforms/<id>.py    its signature
+nacw/stage3_demod/waveforms/<id>.py     its receiver
+nacw/synth/waveforms/<id>.py            a reference transmitter for the tests
+```
+
+The same code runs on NumPy and, through CuPy, on the GPU, including directly on device memory handed
+over by ARGUS's signal snipper.
+
+**Scope today: the United States**, every site type (indoor, outdoor, coastal, airports, rail, ranges,
+venues, tower sites) and everything that arrives from space. Canada and Mexico are future work.
+
+## Where things are
+
+| | |
+|---|---|
+| [`docs/PLAN.md`](docs/PLAN.md) | The plan, the US waveform map, architecture, phases, open decisions |
+| [`docs/ASSESSMENT.md`](docs/ASSESSMENT.md) | State of the code when it left ARGUS-RFAI-Dataset (2026-12-19) |
+| [`docs/catalog/`](docs/catalog/) | Sourced research records behind the waveform map |
+| [`docs/history/`](docs/history/) | The November 2026 experiment notes and the original README |
+| `nacw/core/` | Contracts (`types.py`), NumPy / CuPy backend, shared DSP and FEC, capture and SigMF readers |
+| `nacw/pipeline/` | The cascade and the confidence rules |
+| `nacw/integrations/argus/` | The ARGUS adapter |
+| `tools/` | Sweep collector, figures, evaluations |
+| `tests/` | pytest; `-m "not slow and not data"` for the quick set |
+
+## Setup
+
+```bash
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -e ".[dev]"            # CPU
+uv pip install --python .venv/bin/python -e ".[dev,gpu]"        # + CuPy for CUDA 13 (cupy-cuda12x on CUDA 12)
+.venv/bin/python -m pytest -q -m "not slow and not data"
+```
+
+Real-capture tests look for recordings under `NACW_DATA` (on the lab machine:
+`/srv/shared/Datasets/ARGUS/OOD_captures`). The library never writes into a dataset unless asked to label it.
+
+## Origin
+
+Split on 2026-12-19, with history, from `DataCollectionScripts/` of
+[ARGUS-RFAI-Dataset](https://github.com/Trudes808/ARGUS-RFAI-Dataset) (last commit there that contains this
+code: `b9ca17c`). The detector it is built to follow is in
+[Holohub-Signal-Detection](https://github.com/Trudes808/Holohub-Signal-Detection).
