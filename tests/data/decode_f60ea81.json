@@ -1,0 +1,1771 @@
+{
+ "source": "tests/test_decode_synthetic.py logic at f60ea81 (seed 1, reps 1)",
+ "cases": {
+  "adsb@10": {
+   "pass": true,
+   "note": "12/68 aircraft",
+   "ok": true,
+   "weak": false,
+   "n_ok": 42,
+   "n_tried": 328,
+   "variant": "ModeS",
+   "evidence": "42 Mode S frames with valid parity (DF11 x7, DF17 x35), 39 aircraft incl. N0314, N0426, N0707",
+   "fields": {
+    "icao": [
+     "A000BC",
+     "A00047",
+     "A0003B",
+     "A000DD",
+     "A0008F",
+     "A00077",
+     "A000DA",
+     "A0004B",
+     "A000C3",
+     "A000AC",
+     "A0009F",
+     "A000E9"
+    ],
+    "df_counts": {
+     "17": 35,
+     "11": 7
+    },
+    "callsigns": [
+     "N0314",
+     "N0426",
+     "N0707",
+     "N109",
+     "N12437",
+     "N14002",
+     "N1764",
+     "N1977",
+     "N203",
+     "N3819",
+     "N67515",
+     "N691"
+    ],
+    "n_preambles": 393,
+    "corrected": 5
+   }
+  },
+  "adsb@15": {
+   "pass": true,
+   "note": "12/66 aircraft",
+   "ok": true,
+   "weak": false,
+   "n_ok": 68,
+   "n_tried": 594,
+   "variant": "ModeS",
+   "evidence": "68 Mode S frames with valid parity (DF11 x15, DF17 x53), 62 aircraft incl. N0684, N075, N0919",
+   "fields": {
+    "icao": [
+     "A000E5",
+     "A00012",
+     "A00005",
+     "A0009F",
+     "A00052",
+     "A00089",
+     "A000F8",
+     "A00077",
+     "A00059",
+     "A00060",
+     "A0003C",
+     "A000B3"
+    ],
+    "df_counts": {
+     "17": 53,
+     "11": 15
+    },
+    "callsigns": [
+     "N0684",
+     "N075",
+     "N0919",
+     "N142",
+     "N210",
+     "N393",
+     "N4885",
+     "N5306",
+     "N5483",
+     "N5822",
+     "N6164",
+     "N74307"
+    ],
+    "n_preambles": 761,
+    "corrected": 0
+   }
+  },
+  "adsb@20": {
+   "pass": true,
+   "note": "12/62 aircraft",
+   "ok": true,
+   "weak": false,
+   "n_ok": 69,
+   "n_tried": 593,
+   "variant": "ModeS",
+   "evidence": "69 Mode S frames with valid parity (DF11 x15, DF17 x54), 62 aircraft incl. N0014, N1576, N17978",
+   "fields": {
+    "icao": [
+     "A000D5",
+     "A00022",
+     "A000CC",
+     "A000FD",
+     "A0005D",
+     "A0006E",
+     "A000BF",
+     "A0004C",
+     "A0006D",
+     "A000B7",
+     "A00007",
+     "A000B2"
+    ],
+    "df_counts": {
+     "17": 54,
+     "11": 15
+    },
+    "callsigns": [
+     "N0014",
+     "N1576",
+     "N17978",
+     "N18586",
+     "N191",
+     "N2779",
+     "N2964",
+     "N3381",
+     "N3878",
+     "N475",
+     "N52175",
+     "N763"
+    ],
+    "n_preambles": 778,
+    "corrected": 0
+   }
+  },
+  "adsb@30": {
+   "pass": true,
+   "note": "12/60 aircraft",
+   "ok": true,
+   "weak": false,
+   "n_ok": 74,
+   "n_tried": 612,
+   "variant": "ModeS",
+   "evidence": "74 Mode S frames with valid parity (DF11 x13, DF17 x61), 60 aircraft incl. N0348, N07343, N090",
+   "fields": {
+    "icao": [
+     "A000B5",
+     "A0002E",
+     "A0005B",
+     "A00095",
+     "A0006F",
+     "A000D6",
+     "A00034",
+     "A0007F",
+     "A000BA",
+     "A0002C",
+     "A000FC",
+     "A00039"
+    ],
+    "df_counts": {
+     "17": 61,
+     "11": 13
+    },
+    "callsigns": [
+     "N0348",
+     "N07343",
+     "N090",
+     "N11358",
+     "N1622",
+     "N22227",
+     "N24882",
+     "N2871",
+     "N3294",
+     "N3516",
+     "N380",
+     "N5028"
+    ],
+    "n_preambles": 808,
+    "corrected": 0
+   }
+  },
+  "rds@10": {
+   "pass": false,
+   "note": "PI None vs 301C, groups 0, PS None",
+   "ok": false,
+   "weak": false,
+   "n_ok": 0,
+   "n_tried": 11,
+   "variant": "",
+   "evidence": "",
+   "fields": {
+    "pilot_db": -15.9,
+    "groups": 0,
+    "blocks_ok": 16
+   }
+  },
+  "rds@15": {
+   "pass": true,
+   "note": "PI 9141 vs 9141, groups 11, PS KARG    ",
+   "ok": true,
+   "weak": false,
+   "n_ok": 11,
+   "n_tried": 11,
+   "variant": "",
+   "evidence": "RDS PI 9141 (WWYR), 11 groups (0A x5, 2A x6), PS 'KARG'",
+   "fields": {
+    "pilot_db": -14.4,
+    "groups": 11,
+    "blocks_ok": 45,
+    "pi": "9141",
+    "callsign": "WWYR",
+    "pty": 10,
+    "group_types": {
+     "2A": 6,
+     "0A": 5
+    },
+    "ps": "KARG    "
+   }
+  },
+  "rds@20": {
+   "pass": true,
+   "note": "PI 5856 vs 5856, groups 10, PS KARG    ",
+   "ok": true,
+   "weak": false,
+   "n_ok": 10,
+   "n_tried": 11,
+   "variant": "",
+   "evidence": "RDS PI 5856 (WBKG), 10 groups (0A x5, 2A x5), PS 'KARG'",
+   "fields": {
+    "pilot_db": -13.4,
+    "groups": 10,
+    "blocks_ok": 44,
+    "pi": "5856",
+    "callsign": "WBKG",
+    "pty": 10,
+    "group_types": {
+     "0A": 5,
+     "2A": 5
+    },
+    "ps": "KARG    "
+   }
+  },
+  "rds@30": {
+   "pass": true,
+   "note": "PI 939E vs 939E, groups 10, PS KARG    ",
+   "ok": true,
+   "weak": false,
+   "n_ok": 10,
+   "n_tried": 11,
+   "variant": "",
+   "evidence": "RDS PI 939E (WXVY), 10 groups (0A x5, 2A x5), PS 'KARG'",
+   "fields": {
+    "pilot_db": -12.8,
+    "groups": 10,
+    "blocks_ok": 43,
+    "pi": "939E",
+    "callsign": "WXVY",
+    "pty": 10,
+    "group_types": {
+     "2A": 5,
+     "0A": 5
+    },
+    "ps": "KARG    "
+   }
+  },
+  "ble_adv@10": {
+   "pass": true,
+   "note": "2/15 PDUs, ['E2:20:CC:7F:97:99'], names ['ARGUS']",
+   "ok": true,
+   "weak": false,
+   "n_ok": 2,
+   "n_tried": 66,
+   "variant": "1M",
+   "evidence": "2 LE advertising PDUs with valid CRC on ch 39 (ADV_IND x2), 1 advertisers, names ARGUS",
+   "fields": {
+    "carrier_offset_hz": 49914,
+    "channel": 39,
+    "adv_addresses": [
+     "E2:20:CC:7F:97:99"
+    ],
+    "pdu_types": {
+     "ADV_IND": 2
+    },
+    "names": [
+     "ARGUS"
+    ],
+    "bursts": 15
+   }
+  },
+  "ble_adv@15": {
+   "pass": true,
+   "note": "16/16 PDUs, ['C9:91:D2:6E:C4:18'], names ['ARGUS']",
+   "ok": true,
+   "weak": false,
+   "n_ok": 16,
+   "n_tried": 30,
+   "variant": "1M",
+   "evidence": "16 LE advertising PDUs with valid CRC on ch 38 (ADV_IND x10, ADV_NONCONN_IND x6), 1 advertisers, names ARGUS",
+   "fields": {
+    "carrier_offset_hz": -34025,
+    "channel": 38,
+    "adv_addresses": [
+     "C9:91:D2:6E:C4:18"
+    ],
+    "pdu_types": {
+     "ADV_IND": 10,
+     "ADV_NONCONN_IND": 6
+    },
+    "names": [
+     "ARGUS"
+    ],
+    "bursts": 16
+   }
+  },
+  "ble_adv@20": {
+   "pass": true,
+   "note": "16/16 PDUs, ['CD:C7:62:9B:77:B5'], names ['ARGUS']",
+   "ok": true,
+   "weak": false,
+   "n_ok": 16,
+   "n_tried": 23,
+   "variant": "1M",
+   "evidence": "16 LE advertising PDUs with valid CRC on ch 38 (ADV_IND x14, ADV_NONCONN_IND x2), 1 advertisers, names ARGUS",
+   "fields": {
+    "carrier_offset_hz": 40632,
+    "channel": 38,
+    "adv_addresses": [
+     "CD:C7:62:9B:77:B5"
+    ],
+    "pdu_types": {
+     "ADV_IND": 14,
+     "ADV_NONCONN_IND": 2
+    },
+    "names": [
+     "ARGUS"
+    ],
+    "bursts": 16
+   }
+  },
+  "ble_adv@30": {
+   "pass": true,
+   "note": "18/18 PDUs, ['CC:E7:7E:11:92:AC'], names ['ARGUS']",
+   "ok": true,
+   "weak": false,
+   "n_ok": 18,
+   "n_tried": 18,
+   "variant": "1M",
+   "evidence": "18 LE advertising PDUs with valid CRC on ch 37 (ADV_IND x12, ADV_NONCONN_IND x6), 1 advertisers, names ARGUS",
+   "fields": {
+    "carrier_offset_hz": 32025,
+    "channel": 37,
+    "adv_addresses": [
+     "CC:E7:7E:11:92:AC"
+    ],
+    "pdu_types": {
+     "ADV_IND": 12,
+     "ADV_NONCONN_IND": 6
+    },
+    "names": [
+     "ARGUS"
+    ],
+    "bursts": 18
+   }
+  },
+  "lte@10": {
+   "pass": true,
+   "note": "PCI 66 vs 66 (FDD, peak 0.233)",
+   "ok": true,
+   "weak": false,
+   "n_ok": 6,
+   "n_tried": 6,
+   "variant": "LTE",
+   "evidence": "LTE PCI 66 (NID1 22, NID2 0, FDD), PSS peak 0.23 repeating every 5 ms x6, SSS agreed 6/8",
+   "fields": {
+    "pss_peak": 0.233,
+    "nid2": 0,
+    "half_frame_samples": 9600.0,
+    "pss_repeats": 6,
+    "nid1": 22,
+    "pci": 66,
+    "duplex": "FDD",
+    "sss_margin": 4.92,
+    "votes": {
+     "22/FDD": 6,
+     "158/TDD": 1,
+     "139/TDD": 1
+    }
+   }
+  },
+  "lte@15": {
+   "pass": true,
+   "note": "PCI 271 vs 271 (FDD, peak 0.244)",
+   "ok": true,
+   "weak": false,
+   "n_ok": 6,
+   "n_tried": 6,
+   "variant": "LTE",
+   "evidence": "LTE PCI 271 (NID1 90, NID2 1, FDD), PSS peak 0.24 repeating every 5 ms x6, SSS agreed 6/9",
+   "fields": {
+    "pss_peak": 0.244,
+    "nid2": 1,
+    "half_frame_samples": 9600.0,
+    "pss_repeats": 6,
+    "nid1": 90,
+    "pci": 271,
+    "duplex": "FDD",
+    "sss_margin": 8.73,
+    "votes": {
+     "90/FDD": 6,
+     "107/TDD": 1,
+     "23/TDD": 1,
+     "97/TDD": 1
+    }
+   }
+  },
+  "lte@20": {
+   "pass": true,
+   "note": "PCI 152 vs 152 (FDD, peak 0.253)",
+   "ok": true,
+   "weak": false,
+   "n_ok": 6,
+   "n_tried": 6,
+   "variant": "LTE",
+   "evidence": "LTE PCI 152 (NID1 50, NID2 2, FDD), PSS peak 0.25 repeating every 5 ms x6, SSS agreed 6/7",
+   "fields": {
+    "pss_peak": 0.253,
+    "nid2": 2,
+    "half_frame_samples": 9600.0,
+    "pss_repeats": 6,
+    "nid1": 50,
+    "pci": 152,
+    "duplex": "FDD",
+    "sss_margin": 14.21,
+    "votes": {
+     "50/FDD": 6,
+     "154/TDD": 1
+    }
+   }
+  },
+  "lte@30": {
+   "pass": true,
+   "note": "PCI 278 vs 278 (FDD, peak 0.249)",
+   "ok": true,
+   "weak": false,
+   "n_ok": 6,
+   "n_tried": 6,
+   "variant": "LTE",
+   "evidence": "LTE PCI 278 (NID1 92, NID2 2, FDD), PSS peak 0.25 repeating every 5 ms x6, SSS agreed 6/8",
+   "fields": {
+    "pss_peak": 0.249,
+    "nid2": 2,
+    "half_frame_samples": 9600.0,
+    "pss_repeats": 6,
+    "nid1": 92,
+    "pci": 278,
+    "duplex": "FDD",
+    "sss_margin": 14.87,
+    "votes": {
+     "92/FDD": 6,
+     "119/TDD": 1,
+     "71/TDD": 1
+    }
+   }
+  },
+  "pocsag@10": {
+   "pass": true,
+   "note": "512 bps -> 512.0, 4/4 RICs, 48 cw",
+   "ok": true,
+   "weak": false,
+   "n_ok": 48,
+   "n_tried": 48,
+   "variant": "POCSAG",
+   "evidence": "POCSAG 512 bps: 3 sync, 48/48 codewords pass BCH (31 idle), 4 addresses e.g. RIC 1671801",
+   "fields": {
+    "carrier_offset_hz": 1182,
+    "baud": 512.0,
+    "syncs": 3,
+    "codewords_ok": 48,
+    "codewords": 48,
+    "idle": 31,
+    "addresses": [
+     {
+      "ric": 1671801,
+      "func": 1,
+      "n": 1
+     },
+     {
+      "ric": 311075,
+      "func": 1,
+      "n": 1
+     },
+     {
+      "ric": 1582414,
+      "func": 3,
+      "n": 1
+     },
+     {
+      "ric": 1072950,
+      "func": 1,
+      "n": 1
+     }
+    ],
+    "inverted": false
+   }
+  },
+  "pocsag@15": {
+   "pass": true,
+   "note": "1200 bps -> 1200.0, 5/6 RICs, 48 cw",
+   "ok": true,
+   "weak": false,
+   "n_ok": 48,
+   "n_tried": 48,
+   "variant": "POCSAG",
+   "evidence": "POCSAG 1200 bps: 3 sync, 48/48 codewords pass BCH (30 idle), 5 addresses e.g. RIC 1303776",
+   "fields": {
+    "carrier_offset_hz": -88,
+    "baud": 1200.0,
+    "syncs": 3,
+    "codewords_ok": 48,
+    "codewords": 48,
+    "idle": 30,
+    "addresses": [
+     {
+      "ric": 1303776,
+      "func": 1,
+      "n": 1
+     },
+     {
+      "ric": 1727837,
+      "func": 1,
+      "n": 1
+     },
+     {
+      "ric": 281651,
+      "func": 3,
+      "n": 1
+     },
+     {
+      "ric": 1688294,
+      "func": 2,
+      "n": 1
+     },
+     {
+      "ric": 2010441,
+      "func": 1,
+      "n": 1
+     }
+    ],
+    "inverted": false
+   }
+  },
+  "pocsag@20": {
+   "pass": true,
+   "note": "512 bps -> 512.0, 4/4 RICs, 48 cw",
+   "ok": true,
+   "weak": false,
+   "n_ok": 48,
+   "n_tried": 48,
+   "variant": "POCSAG",
+   "evidence": "POCSAG 512 bps: 3 sync, 48/48 codewords pass BCH (35 idle), 4 addresses e.g. RIC 810225",
+   "fields": {
+    "carrier_offset_hz": 833,
+    "baud": 512.0,
+    "syncs": 3,
+    "codewords_ok": 48,
+    "codewords": 48,
+    "idle": 35,
+    "addresses": [
+     {
+      "ric": 810225,
+      "func": 2,
+      "n": 1
+     },
+     {
+      "ric": 1984792,
+      "func": 0,
+      "n": 1
+     },
+     {
+      "ric": 1302331,
+      "func": 3,
+      "n": 1
+     },
+     {
+      "ric": 414345,
+      "func": 3,
+      "n": 1
+     }
+    ],
+    "inverted": false
+   }
+  },
+  "pocsag@30": {
+   "pass": true,
+   "note": "1200 bps -> 1200.0, 6/6 RICs, 48 cw",
+   "ok": true,
+   "weak": false,
+   "n_ok": 48,
+   "n_tried": 48,
+   "variant": "POCSAG",
+   "evidence": "POCSAG 1200 bps: 3 sync, 48/48 codewords pass BCH (30 idle), 6 addresses e.g. RIC 1035077",
+   "fields": {
+    "carrier_offset_hz": 1481,
+    "baud": 1200.0,
+    "syncs": 3,
+    "codewords_ok": 48,
+    "codewords": 48,
+    "idle": 30,
+    "addresses": [
+     {
+      "ric": 1035077,
+      "func": 0,
+      "n": 1
+     },
+     {
+      "ric": 84129,
+      "func": 0,
+      "n": 1
+     },
+     {
+      "ric": 1865747,
+      "func": 3,
+      "n": 1
+     },
+     {
+      "ric": 2063257,
+      "func": 0,
+      "n": 1
+     },
+     {
+      "ric": 890588,
+      "func": 2,
+      "n": 1
+     },
+     {
+      "ric": 598103,
+      "func": 0,
+      "n": 1
+     }
+    ],
+    "inverted": false
+   }
+  },
+  "flex@10": {
+   "pass": true,
+   "note": "cycle/frame 2/16 vs 2/16",
+   "ok": true,
+   "weak": false,
+   "n_ok": 1,
+   "n_tried": 1,
+   "variant": "FLEX",
+   "evidence": "FLEX sync A=870C (1600/2), FIW passes BCH + checksum: cycle 2, frame 16",
+   "fields": {
+    "carrier_offset_hz": -797,
+    "frames": [
+     {
+      "mode": "1600/2",
+      "a_word": "870C",
+      "cycle": 2,
+      "frame": 16,
+      "checksum_ok": true,
+      "inverted": false,
+      "t_s": 0.3425
+     }
+    ]
+   }
+  },
+  "flex@15": {
+   "pass": true,
+   "note": "cycle/frame 8/72 vs 8/72",
+   "ok": true,
+   "weak": false,
+   "n_ok": 1,
+   "n_tried": 1,
+   "variant": "FLEX",
+   "evidence": "FLEX sync A=870C (1600/2), FIW passes BCH + checksum: cycle 8, frame 72",
+   "fields": {
+    "carrier_offset_hz": 575,
+    "frames": [
+     {
+      "mode": "1600/2",
+      "a_word": "870C",
+      "cycle": 8,
+      "frame": 72,
+      "checksum_ok": true,
+      "inverted": false,
+      "t_s": 0.3425
+     }
+    ]
+   }
+  },
+  "flex@20": {
+   "pass": true,
+   "note": "cycle/frame 4/99 vs 4/99",
+   "ok": true,
+   "weak": false,
+   "n_ok": 1,
+   "n_tried": 1,
+   "variant": "FLEX",
+   "evidence": "FLEX sync A=870C (1600/2), FIW passes BCH + checksum: cycle 4, frame 99",
+   "fields": {
+    "carrier_offset_hz": -1074,
+    "frames": [
+     {
+      "mode": "1600/2",
+      "a_word": "870C",
+      "cycle": 4,
+      "frame": 99,
+      "checksum_ok": true,
+      "inverted": false,
+      "t_s": 0.3425
+     }
+    ]
+   }
+  },
+  "flex@30": {
+   "pass": true,
+   "note": "cycle/frame 8/115 vs 8/115",
+   "ok": true,
+   "weak": false,
+   "n_ok": 1,
+   "n_tried": 1,
+   "variant": "FLEX",
+   "evidence": "FLEX sync A=870C (1600/2), FIW passes BCH + checksum: cycle 8, frame 115",
+   "fields": {
+    "carrier_offset_hz": 766,
+    "frames": [
+     {
+      "mode": "1600/2",
+      "a_word": "870C",
+      "cycle": 8,
+      "frame": 115,
+      "checksum_ok": true,
+      "inverted": false,
+      "t_s": 0.3425
+     }
+    ]
+   }
+  },
+  "ert@10": {
+   "pass": true,
+   "note": "1/8 meters (SCM)",
+   "ok": true,
+   "weak": false,
+   "n_ok": 1,
+   "n_tried": 1,
+   "variant": "ERT_meter",
+   "evidence": "1 ERT SCM packets pass the checksum: SCM id 65918860 (type 15)",
+   "fields": {
+    "carrier_offset_hz": 12065,
+    "packets": [
+     {
+      "kind": "SCM",
+      "id": 65918860,
+      "type": 15,
+      "tamper_phy": 0,
+      "tamper_enc": 0,
+      "consumption": 5173530
+     }
+    ],
+    "bursts": 1,
+    "chip_rate_hz": null
+   }
+  },
+  "ert@15": {
+   "pass": true,
+   "note": "7/7 meters (SCM, SCM+)",
+   "ok": true,
+   "weak": false,
+   "n_ok": 7,
+   "n_tried": 7,
+   "variant": "ERT_meter",
+   "evidence": "7 ERT SCM/SCM+ packets pass the checksum: SCM id 36143109 (type 9), SCM+ id 6313188 (type 156), SCM+ id 1453243 (type 156)",
+   "fields": {
+    "carrier_offset_hz": -3762,
+    "packets": [
+     {
+      "kind": "SCM",
+      "id": 36143109,
+      "type": 9,
+      "tamper_phy": 0,
+      "tamper_enc": 0,
+      "consumption": 12865776
+     },
+     {
+      "kind": "SCM+",
+      "id": 6313188,
+      "type": 156,
+      "consumption": 7793313,
+      "tamper": 0,
+      "crc_form": "ccitt^1D0F"
+     },
+     {
+      "kind": "SCM+",
+      "id": 1453243,
+      "type": 156,
+      "consumption": 14858078,
+      "tamper": 0,
+      "crc_form": "ccitt^1D0F"
+     },
+     {
+      "kind": "SCM",
+      "id": 2973206,
+      "type": 12,
+      "tamper_phy": 0,
+      "tamper_enc": 0,
+      "consumption": 11670632
+     },
+     {
+      "kind": "SCM+",
+      "id": 14470695,
+      "type": 156,
+      "consumption": 11603454,
+      "tamper": 0,
+      "crc_form": "ccitt^1D0F"
+     },
+     {
+      "kind": "SCM",
+      "id": 21970347,
+      "type": 10,
+      "tamper_phy": 0,
+      "tamper_enc": 0,
+      "consumption": 14951748
+     },
+     {
+      "kind": "SCM+",
+      "id": 26502005,
+      "type": 156,
+      "consumption": 15945374,
+      "tamper": 0,
+      "crc_form": "ccitt^1D0F"
+     }
+    ],
+    "bursts": 7,
+    "chip_rate_hz": null
+   }
+  },
+  "ert@20": {
+   "pass": true,
+   "note": "6/6 meters (SCM, SCM+)",
+   "ok": true,
+   "weak": false,
+   "n_ok": 6,
+   "n_tried": 6,
+   "variant": "ERT_meter",
+   "evidence": "6 ERT SCM/SCM+ packets pass the checksum: SCM+ id 20227490 (type 156), SCM+ id 23088916 (type 156), SCM id 16266903 (type 6)",
+   "fields": {
+    "carrier_offset_hz": -2326,
+    "packets": [
+     {
+      "kind": "SCM+",
+      "id": 20227490,
+      "type": 156,
+      "consumption": 13104978,
+      "tamper": 0,
+      "crc_form": "ccitt^1D0F"
+     },
+     {
+      "kind": "SCM+",
+      "id": 23088916,
+      "type": 156,
+      "consumption": 1494814,
+      "tamper": 0,
+      "crc_form": "ccitt^1D0F"
+     },
+     {
+      "kind": "SCM",
+      "id": 16266903,
+      "type": 6,
+      "tamper_phy": 0,
+      "tamper_enc": 0,
+      "consumption": 11751839
+     },
+     {
+      "kind": "SCM",
+      "id": 64308172,
+      "type": 12,
+      "tamper_phy": 0,
+      "tamper_enc": 0,
+      "consumption": 11275283
+     },
+     {
+      "kind": "SCM+",
+      "id": 56703991,
+      "type": 156,
+      "consumption": 3514583,
+      "tamper": 0,
+      "crc_form": "ccitt^1D0F"
+     },
+     {
+      "kind": "SCM",
+      "id": 52491924,
+      "type": 3,
+      "tamper_phy": 0,
+      "tamper_enc": 0,
+      "consumption": 7780003
+     }
+    ],
+    "bursts": 6,
+    "chip_rate_hz": null
+   }
+  },
+  "ert@30": {
+   "pass": true,
+   "note": "7/7 meters (SCM, SCM+)",
+   "ok": true,
+   "weak": false,
+   "n_ok": 7,
+   "n_tried": 7,
+   "variant": "ERT_meter",
+   "evidence": "7 ERT SCM/SCM+ packets pass the checksum: SCM id 36803950 (type 14), SCM+ id 45146201 (type 156), SCM id 2661407 (type 14)",
+   "fields": {
+    "carrier_offset_hz": 6430,
+    "packets": [
+     {
+      "kind": "SCM",
+      "id": 36803950,
+      "type": 14,
+      "tamper_phy": 0,
+      "tamper_enc": 0,
+      "consumption": 9605294
+     },
+     {
+      "kind": "SCM+",
+      "id": 45146201,
+      "type": 156,
+      "consumption": 11698514,
+      "tamper": 0,
+      "crc_form": "ccitt^1D0F"
+     },
+     {
+      "kind": "SCM",
+      "id": 2661407,
+      "type": 14,
+      "tamper_phy": 0,
+      "tamper_enc": 0,
+      "consumption": 16419352
+     },
+     {
+      "kind": "SCM+",
+      "id": 20289780,
+      "type": 156,
+      "consumption": 9903221,
+      "tamper": 0,
+      "crc_form": "ccitt^1D0F"
+     },
+     {
+      "kind": "SCM",
+      "id": 7689689,
+      "type": 3,
+      "tamper_phy": 0,
+      "tamper_enc": 0,
+      "consumption": 10958215
+     },
+     {
+      "kind": "SCM",
+      "id": 6962067,
+      "type": 7,
+      "tamper_phy": 0,
+      "tamper_enc": 0,
+      "consumption": 324120
+     },
+     {
+      "kind": "SCM",
+      "id": 63963847,
+      "type": 14,
+      "tamper_phy": 0,
+      "tamper_enc": 0,
+      "consumption": 5167814
+     }
+    ],
+    "bursts": 7,
+    "chip_rate_hz": null
+   }
+  },
+  "p25@10": {
+   "pass": false,
+   "note": "NAC set() vs 224, syncs 2",
+   "ok": false,
+   "weak": true,
+   "n_ok": 0,
+   "n_tried": 1,
+   "variant": "",
+   "evidence": "P25 frame sync x2 but no NID passes BCH: not accepted",
+   "fields": {
+    "carrier_offset_hz": -171,
+    "frame_syncs": 2,
+    "nid_ok": 0,
+    "nids": []
+   }
+  },
+  "p25@15": {
+   "pass": true,
+   "note": "NAC {'89E'} vs 89E, syncs 3",
+   "ok": true,
+   "weak": false,
+   "n_ok": 2,
+   "n_tried": 1,
+   "variant": "P25",
+   "evidence": "P25 frame sync x3, 2 NID pass BCH(63,16): NAC 89E (LDU1 x2)",
+   "fields": {
+    "carrier_offset_hz": -544,
+    "frame_syncs": 3,
+    "nid_ok": 2,
+    "nids": [
+     {
+      "nac": "89E",
+      "duid": "LDU1",
+      "n": 2
+     }
+    ]
+   }
+  },
+  "p25@20": {
+   "pass": true,
+   "note": "NAC {'4D2'} vs 4D2, syncs 3",
+   "ok": true,
+   "weak": false,
+   "n_ok": 3,
+   "n_tried": 1,
+   "variant": "P25",
+   "evidence": "P25 frame sync x3, 3 NID pass BCH(63,16): NAC 4D2 (LDU2 x2, HDU x1)",
+   "fields": {
+    "carrier_offset_hz": -790,
+    "frame_syncs": 3,
+    "nid_ok": 3,
+    "nids": [
+     {
+      "nac": "4D2",
+      "duid": "LDU2",
+      "n": 2
+     },
+     {
+      "nac": "4D2",
+      "duid": "HDU",
+      "n": 1
+     }
+    ]
+   }
+  },
+  "p25@30": {
+   "pass": true,
+   "note": "NAC {'8C6'} vs 8C6, syncs 3",
+   "ok": true,
+   "weak": false,
+   "n_ok": 3,
+   "n_tried": 1,
+   "variant": "P25",
+   "evidence": "P25 frame sync x3, 3 NID pass BCH(63,16): NAC 8C6 (LDU2 x2, HDU x1)",
+   "fields": {
+    "carrier_offset_hz": 44,
+    "frame_syncs": 3,
+    "nid_ok": 3,
+    "nids": [
+     {
+      "nac": "8C6",
+      "duid": "LDU2",
+      "n": 2
+     },
+     {
+      "nac": "8C6",
+      "duid": "HDU",
+      "n": 1
+     }
+    ]
+   }
+  },
+  "dmr@10": {
+   "pass": true,
+   "note": "{'BS_voice': 9} of 9 bursts, spacing 0.03",
+   "ok": true,
+   "weak": false,
+   "n_ok": 9,
+   "n_tried": 1,
+   "variant": "DMR",
+   "evidence": "DMR sync x9 (BS_voice x9), bursts every 30.0 ms",
+   "fields": {
+    "carrier_offset_hz": -386,
+    "syncs": {
+     "BS_voice": 9
+    },
+    "burst_spacing_s": 0.03
+   }
+  },
+  "dmr@15": {
+   "pass": true,
+   "note": "{'BS_data': 9} of 9 bursts, spacing 0.03",
+   "ok": true,
+   "weak": false,
+   "n_ok": 9,
+   "n_tried": 9,
+   "variant": "DMR",
+   "evidence": "DMR sync x9 (BS_data x9), bursts every 30.0 ms",
+   "fields": {
+    "carrier_offset_hz": 387,
+    "syncs": {
+     "BS_data": 9
+    },
+    "burst_spacing_s": 0.03
+   }
+  },
+  "dmr@20": {
+   "pass": true,
+   "note": "{'BS_voice': 9} of 9 bursts, spacing 0.03",
+   "ok": true,
+   "weak": false,
+   "n_ok": 9,
+   "n_tried": 9,
+   "variant": "DMR",
+   "evidence": "DMR sync x9 (BS_voice x9), bursts every 30.0 ms",
+   "fields": {
+    "carrier_offset_hz": -295,
+    "syncs": {
+     "BS_voice": 9
+    },
+    "burst_spacing_s": 0.03
+   }
+  },
+  "dmr@30": {
+   "pass": true,
+   "note": "{'BS_data': 9} of 9 bursts, spacing 0.03",
+   "ok": true,
+   "weak": false,
+   "n_ok": 9,
+   "n_tried": 9,
+   "variant": "DMR",
+   "evidence": "DMR sync x9 (BS_data x9), bursts every 30.0 ms",
+   "fields": {
+    "carrier_offset_hz": 430,
+    "syncs": {
+     "BS_data": 9
+    },
+    "burst_spacing_s": 0.03
+   }
+  },
+  "dect@10": {
+   "pass": true,
+   "note": "11/39 A-fields, RFPI ['2220CC7F97'] vs 2220CC7F97",
+   "ok": true,
+   "weak": false,
+   "n_ok": 11,
+   "n_tried": 39,
+   "variant": "",
+   "evidence": "DECT 11 A-fields pass the R-CRC (RFP x11), RFPI 2220CC7F97",
+   "fields": {
+    "carrier_offset_hz": -5217,
+    "bursts": 39,
+    "syncs": 53,
+    "kinds": {
+     "RFP": 11
+    },
+    "ta": {
+     "3": 6,
+     "0": 5
+    },
+    "rfpi": [
+     "2220CC7F97"
+    ]
+   }
+  },
+  "dect@15": {
+   "pass": true,
+   "note": "39/39 A-fields, RFPI ['8991D26EC4'] vs 8991D26EC4",
+   "ok": true,
+   "weak": false,
+   "n_ok": 39,
+   "n_tried": 39,
+   "variant": "",
+   "evidence": "DECT 39 A-fields pass the R-CRC (RFP x39), RFPI 8991D26EC4",
+   "fields": {
+    "carrier_offset_hz": -39633,
+    "bursts": 39,
+    "syncs": 51,
+    "kinds": {
+     "RFP": 39
+    },
+    "ta": {
+     "3": 23,
+     "0": 16
+    },
+    "rfpi": [
+     "8991D26EC4"
+    ]
+   }
+  },
+  "dect@20": {
+   "pass": true,
+   "note": "43/43 A-fields, RFPI ['4DC7629B77'] vs 4DC7629B77",
+   "ok": true,
+   "weak": false,
+   "n_ok": 43,
+   "n_tried": 43,
+   "variant": "",
+   "evidence": "DECT 43 A-fields pass the R-CRC (RFP x43), RFPI 4DC7629B77",
+   "fields": {
+    "carrier_offset_hz": -1032,
+    "bursts": 43,
+    "syncs": 43,
+    "kinds": {
+     "RFP": 43
+    },
+    "ta": {
+     "3": 20,
+     "0": 23
+    },
+    "rfpi": [
+     "4DC7629B77"
+    ]
+   }
+  },
+  "dect@30": {
+   "pass": true,
+   "note": "36/36 A-fields, RFPI ['8CE77E1192'] vs 8CE77E1192",
+   "ok": true,
+   "weak": false,
+   "n_ok": 36,
+   "n_tried": 36,
+   "variant": "",
+   "evidence": "DECT 36 A-fields pass the R-CRC (RFP x36), RFPI 8CE77E1192",
+   "fields": {
+    "carrier_offset_hz": -37002,
+    "bursts": 36,
+    "syncs": 36,
+    "kinds": {
+     "RFP": 36
+    },
+    "ta": {
+     "3": 15,
+     "0": 21
+    },
+    "rfpi": [
+     "8CE77E1192"
+    ]
+   }
+  },
+  "zigbee@10": {
+   "pass": true,
+   "note": "8/13 frames, PAN {'2240'} vs 2240",
+   "ok": true,
+   "weak": false,
+   "n_ok": 8,
+   "n_tried": 13,
+   "variant": "",
+   "evidence": "8 802.15.4 frames pass the FCS (data x8), PAN 2240",
+   "fields": {
+    "bursts": 13,
+    "frames": [
+     {
+      "len": "36",
+      "type": "data",
+      "seq": 2,
+      "chip_err_mean": 0.39,
+      "pan": "2240",
+      "dst": "0000",
+      "src": "9C80"
+     },
+     {
+      "len": "16",
+      "type": "data",
+      "seq": 3,
+      "chip_err_mean": 0.0,
+      "pan": "2240",
+      "dst": "0000",
+      "src": "E7EA"
+     },
+     {
+      "len": "41",
+      "type": "data",
+      "seq": 4,
+      "chip_err_mean": 0.37,
+      "pan": "2240",
+      "dst": "0000",
+      "src": "D6C3"
+     },
+     {
+      "len": "30",
+      "type": "data",
+      "seq": 5,
+      "chip_err_mean": 0.05,
+      "pan": "2240",
+      "dst": "0000",
+      "src": "B278"
+     },
+     {
+      "len": "15",
+      "type": "data",
+      "seq": 6,
+      "chip_err_mean": 0.3,
+      "pan": "2240",
+      "dst": "0000",
+      "src": "4961"
+     },
+     {
+      "len": "45",
+      "type": "data",
+      "seq": 7,
+      "chip_err_mean": 0.28,
+      "pan": "2240",
+      "dst": "0000",
+      "src": "E0F3"
+     },
+     {
+      "len": "37",
+      "type": "data",
+      "seq": 9,
+      "chip_err_mean": 0.26,
+      "pan": "2240",
+      "dst": "0000",
+      "src": "E869"
+     },
+     {
+      "len": "17",
+      "type": "data",
+      "seq": 12,
+      "chip_err_mean": 0.0,
+      "pan": "2240",
+      "dst": "0000",
+      "src": "63EA"
+     }
+    ]
+   }
+  },
+  "zigbee@15": {
+   "pass": true,
+   "note": "12/12 frames, PAN {'89DF'} vs 89DF",
+   "ok": true,
+   "weak": false,
+   "n_ok": 12,
+   "n_tried": 12,
+   "variant": "",
+   "evidence": "12 802.15.4 frames pass the FCS (data x12), PAN 89DF",
+   "fields": {
+    "bursts": 12,
+    "frames": [
+     {
+      "len": "35",
+      "type": "data",
+      "seq": 0,
+      "chip_err_mean": 0.01,
+      "pan": "89DF",
+      "dst": "0000",
+      "src": "3730"
+     },
+     {
+      "len": "39",
+      "type": "data",
+      "seq": 1,
+      "chip_err_mean": 0.0,
+      "pan": "89DF",
+      "dst": "0000",
+      "src": "9A22"
+     },
+     {
+      "len": "35",
+      "type": "data",
+      "seq": 2,
+      "chip_err_mean": 0.0,
+      "pan": "89DF",
+      "dst": "0000",
+      "src": "E15C"
+     },
+     {
+      "len": "37",
+      "type": "data",
+      "seq": 3,
+      "chip_err_mean": 0.0,
+      "pan": "89DF",
+      "dst": "0000",
+      "src": "4FB7"
+     },
+     {
+      "len": "20",
+      "type": "data",
+      "seq": 4,
+      "chip_err_mean": 0.0,
+      "pan": "89DF",
+      "dst": "0000",
+      "src": "C524"
+     },
+     {
+      "len": "42",
+      "type": "data",
+      "seq": 5,
+      "chip_err_mean": 0.0,
+      "pan": "89DF",
+      "dst": "0000",
+      "src": "25E8"
+     },
+     {
+      "len": "39",
+      "type": "data",
+      "seq": 6,
+      "chip_err_mean": 0.0,
+      "pan": "89DF",
+      "dst": "0000",
+      "src": "9C18"
+     },
+     {
+      "len": "33",
+      "type": "data",
+      "seq": 7,
+      "chip_err_mean": 0.0,
+      "pan": "89DF",
+      "dst": "0000",
+      "src": "DE42"
+     },
+     {
+      "len": "40",
+      "type": "data",
+      "seq": 8,
+      "chip_err_mean": 0.0,
+      "pan": "89DF",
+      "dst": "0000",
+      "src": "D7FA"
+     },
+     {
+      "len": "30",
+      "type": "data",
+      "seq": 9,
+      "chip_err_mean": 0.0,
+      "pan": "89DF",
+      "dst": "0000",
+      "src": "2036"
+     },
+     {
+      "len": "17",
+      "type": "data",
+      "seq": 10,
+      "chip_err_mean": 0.03,
+      "pan": "89DF",
+      "dst": "0000",
+      "src": "00C3"
+     },
+     {
+      "len": "25",
+      "type": "data",
+      "seq": 11,
+      "chip_err_mean": 0.0,
+      "pan": "89DF",
+      "dst": "0000",
+      "src": "6BEB"
+     }
+    ]
+   }
+  },
+  "zigbee@20": {
+   "pass": true,
+   "note": "13/13 frames, PAN {'4D29'} vs 4D29",
+   "ok": true,
+   "weak": false,
+   "n_ok": 13,
+   "n_tried": 13,
+   "variant": "",
+   "evidence": "13 802.15.4 frames pass the FCS (data x13), PAN 4D29",
+   "fields": {
+    "bursts": 13,
+    "frames": [
+     {
+      "len": "43",
+      "type": "data",
+      "seq": 0,
+      "chip_err_mean": 0.0,
+      "pan": "4D29",
+      "dst": "0000",
+      "src": "42F5"
+     },
+     {
+      "len": "21",
+      "type": "data",
+      "seq": 1,
+      "chip_err_mean": 0.0,
+      "pan": "4D29",
+      "dst": "0000",
+      "src": "DDDD"
+     },
+     {
+      "len": "24",
+      "type": "data",
+      "seq": 2,
+      "chip_err_mean": 0.0,
+      "pan": "4D29",
+      "dst": "0000",
+      "src": "B93E"
+     },
+     {
+      "len": "39",
+      "type": "data",
+      "seq": 3,
+      "chip_err_mean": 0.0,
+      "pan": "4D29",
+      "dst": "0000",
+      "src": "A207"
+     },
+     {
+      "len": "15",
+      "type": "data",
+      "seq": 4,
+      "chip_err_mean": 0.0,
+      "pan": "4D29",
+      "dst": "0000",
+      "src": "B54D"
+     },
+     {
+      "len": "27",
+      "type": "data",
+      "seq": 5,
+      "chip_err_mean": 0.0,
+      "pan": "4D29",
+      "dst": "0000",
+      "src": "9084"
+     },
+     {
+      "len": "41",
+      "type": "data",
+      "seq": 6,
+      "chip_err_mean": 0.0,
+      "pan": "4D29",
+      "dst": "0000",
+      "src": "03DE"
+     },
+     {
+      "len": "47",
+      "type": "data",
+      "seq": 7,
+      "chip_err_mean": 0.0,
+      "pan": "4D29",
+      "dst": "0000",
+      "src": "CFD8"
+     },
+     {
+      "len": "28",
+      "type": "data",
+      "seq": 8,
+      "chip_err_mean": 0.0,
+      "pan": "4D29",
+      "dst": "0000",
+      "src": "FA79"
+     },
+     {
+      "len": "39",
+      "type": "data",
+      "seq": 9,
+      "chip_err_mean": 0.0,
+      "pan": "4D29",
+      "dst": "0000",
+      "src": "5A98"
+     },
+     {
+      "len": "39",
+      "type": "data",
+      "seq": 10,
+      "chip_err_mean": 0.0,
+      "pan": "4D29",
+      "dst": "0000",
+      "src": "3445"
+     },
+     {
+      "len": "38",
+      "type": "data",
+      "seq": 11,
+      "chip_err_mean": 0.0,
+      "pan": "4D29",
+      "dst": "0000",
+      "src": "CE77"
+     }
+    ]
+   }
+  },
+  "zigbee@30": {
+   "pass": true,
+   "note": "12/12 frames, PAN {'8C64'} vs 8C64",
+   "ok": true,
+   "weak": false,
+   "n_ok": 12,
+   "n_tried": 12,
+   "variant": "",
+   "evidence": "12 802.15.4 frames pass the FCS (data x12), PAN 8C64",
+   "fields": {
+    "bursts": 12,
+    "frames": [
+     {
+      "len": "47",
+      "type": "data",
+      "seq": 0,
+      "chip_err_mean": 0.0,
+      "pan": "8C64",
+      "dst": "0000",
+      "src": "B5CC"
+     },
+     {
+      "len": "45",
+      "type": "data",
+      "seq": 1,
+      "chip_err_mean": 0.0,
+      "pan": "8C64",
+      "dst": "0000",
+      "src": "3186"
+     },
+     {
+      "len": "36",
+      "type": "data",
+      "seq": 2,
+      "chip_err_mean": 0.0,
+      "pan": "8C64",
+      "dst": "0000",
+      "src": "07FD"
+     },
+     {
+      "len": "36",
+      "type": "data",
+      "seq": 3,
+      "chip_err_mean": 0.0,
+      "pan": "8C64",
+      "dst": "0000",
+      "src": "4C8C"
+     },
+     {
+      "len": "26",
+      "type": "data",
+      "seq": 4,
+      "chip_err_mean": 0.0,
+      "pan": "8C64",
+      "dst": "0000",
+      "src": "39F3"
+     },
+     {
+      "len": "36",
+      "type": "data",
+      "seq": 5,
+      "chip_err_mean": 0.0,
+      "pan": "8C64",
+      "dst": "0000",
+      "src": "1D24"
+     },
+     {
+      "len": "27",
+      "type": "data",
+      "seq": 6,
+      "chip_err_mean": 0.0,
+      "pan": "8C64",
+      "dst": "0000",
+      "src": "31CB"
+     },
+     {
+      "len": "17",
+      "type": "data",
+      "seq": 7,
+      "chip_err_mean": 0.0,
+      "pan": "8C64",
+      "dst": "0000",
+      "src": "09DB"
+     },
+     {
+      "len": "36",
+      "type": "data",
+      "seq": 8,
+      "chip_err_mean": 0.0,
+      "pan": "8C64",
+      "dst": "0000",
+      "src": "B23B"
+     },
+     {
+      "len": "36",
+      "type": "data",
+      "seq": 9,
+      "chip_err_mean": 0.0,
+      "pan": "8C64",
+      "dst": "0000",
+      "src": "A374"
+     },
+     {
+      "len": "45",
+      "type": "data",
+      "seq": 10,
+      "chip_err_mean": 0.0,
+      "pan": "8C64",
+      "dst": "0000",
+      "src": "B968"
+     },
+     {
+      "len": "49",
+      "type": "data",
+      "seq": 11,
+      "chip_err_mean": 0.0,
+      "pan": "8C64",
+      "dst": "0000",
+      "src": "4683"
+     }
+    ]
+   }
+  },
+  "uat@10": {
+   "pass": true,
+   "note": "{'ADS-B': 13} of 14",
+   "ok": true,
+   "weak": false,
+   "n_ok": 13,
+   "n_tried": 14,
+   "variant": "",
+   "evidence": "UAT sync x13 (ADS-B x13) (long ADS-B)",
+   "fields": {
+    "carrier_offset_hz": 38906,
+    "bursts": 14,
+    "syncs": {
+     "ADS-B": 13
+    },
+    "payload_bits_p50": 348
+   }
+  },
+  "uat@15": {
+   "pass": true,
+   "note": "{'ADS-B': 14} of 14",
+   "ok": true,
+   "weak": false,
+   "n_ok": 14,
+   "n_tried": 14,
+   "variant": "",
+   "evidence": "UAT sync x14 (ADS-B x14) (short ADS-B)",
+   "fields": {
+    "carrier_offset_hz": 14445,
+    "bursts": 14,
+    "syncs": {
+     "ADS-B": 14
+    },
+    "payload_bits_p50": 278
+   }
+  },
+  "uat@20": {
+   "pass": true,
+   "note": "{'ADS-B': 12} of 12",
+   "ok": true,
+   "weak": false,
+   "n_ok": 12,
+   "n_tried": 12,
+   "variant": "",
+   "evidence": "UAT sync x12 (ADS-B x12) (long ADS-B)",
+   "fields": {
+    "carrier_offset_hz": -16526,
+    "bursts": 12,
+    "syncs": {
+     "ADS-B": 12
+    },
+    "payload_bits_p50": 349
+   }
+  },
+  "uat@30": {
+   "pass": true,
+   "note": "{'ADS-B': 16} of 16",
+   "ok": true,
+   "weak": false,
+   "n_ok": 16,
+   "n_tried": 16,
+   "variant": "",
+   "evidence": "UAT sync x16 (ADS-B x16) (short ADS-B)",
+   "fields": {
+    "carrier_offset_hz": 15583,
+    "bursts": 16,
+    "syncs": {
+     "ADS-B": 16
+    },
+    "payload_bits_p50": 205
+   }
+  }
+ }
+}

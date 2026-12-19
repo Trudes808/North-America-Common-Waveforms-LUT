@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Sweep a USRP over the common US waveforms and store short SigMF snippets of each look.
 
-The sweep is planned from common_ota_waveforms_manifest_usa.yaml: every entry with `sweep.default: true`
+The sweep is planned from the band plan of the waveform library (nacw/stage1_lut/waveforms; the former
+common_ota_waveforms_manifest_usa.yaml): every entry with `sweep.default: true`
 contributes its centre frequencies x sample rates (plus explicit `looks`). The captures reproduce the
 conventions of the N320 stress set used to validate the detector (Holohub-Signal-Detection,
 applications/usrp_wideband_signal_detection): ci16 SigMF pairs, one folder per capture,
@@ -10,19 +11,19 @@ with the band label, expected waveforms, probe statistics and overflow count in 
 
 Examples
   # whole default plan (46 looks, ~1 s each), auto gain, device auto-discovered
-  python3 collect_common_waveforms.py --out ~/captures/site_a --site "roof, Austin TX" --antenna "discone"
+  python -m tools.collect_common_waveforms --out ~/captures/site_a --site "roof, Austin TX" --antenna "discone"
   # only FM + TV, all default rates
-  python3 collect_common_waveforms.py --out ~/captures/fm_tv --entries fm_broadcast,atsc_tv_uhf
+  python -m tools.collect_common_waveforms --out ~/captures/fm_tv --entries fm_broadcast,atsc_tv_uhf
   # fixed frequencies at fixed rates (the manifest only supplies labels / expected waveforms)
-  python3 collect_common_waveforms.py --out ~/captures/custom --freqs 98e6,881.5e6,2437e6 --rates 25e6,100e6
+  python -m tools.collect_common_waveforms --out ~/captures/custom --freqs 98e6,881.5e6,2437e6 --rates 25e6,100e6
   # one rate for the whole default plan, 0.5 s each, two antennas (ch1 below 1.5 GHz, ch0 above)
-  python3 collect_common_waveforms.py --out ~/captures/s --rates 50e6 --dur 0.5 --channel-below 1 --channel-above 0
+  python -m tools.collect_common_waveforms --out ~/captures/s --rates 50e6 --dur 0.5 --channel-below 1 --channel-above 0
   # just print the plan / survey the power per look without saving IQ
-  python3 collect_common_waveforms.py --list ;  python3 collect_common_waveforms.py --survey --out ~/captures/survey
+  python -m tools.collect_common_waveforms --list ;  python -m tools.collect_common_waveforms --survey --out ~/captures/survey
 
 Requirements: UHD 4.x with the `rx_samples_to_file` example (ships in <prefix>/lib/uhd/examples) or the
-UHD Python module (`import uhd`), numpy, PyYAML. Run as a user that may open the radio (sudo for X4xx
-DPDK/raw sockets). /dev/shm is used as staging when it is large enough, so a slow disk cannot overflow
+UHD Python module (`import uhd`), numpy, PyYAML, and this repository (run from its root). Run as a user that may
+open the radio (sudo for X4xx DPDK/raw sockets). /dev/shm is used as staging when it is large enough, so a slow disk cannot overflow
 the stream; set --no-shm to write directly to --out.
 """
 from __future__ import annotations
@@ -43,11 +44,9 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import manifest_io as mio  # noqa: E402
+from nacw.core.library import load_library, load_manifest
+from nacw.integrations import usrp_rates as ur
 
-HERE = Path(__file__).resolve().parent
-DEFAULT_MANIFEST = HERE / "common_ota_waveforms_manifest_usa.yaml"
 VERSION = "collect_common_waveforms.py 1.0 (ARGUS-RFAI-Dataset)"
 
 
@@ -159,13 +158,13 @@ def _split(s: str) -> list[str]:
 
 
 def finalize_plan(looks: list[Look], radio: str, a: argparse.Namespace) -> list[Look]:
-    spec = mio.RADIOS.get(radio, mio.RADIOS["generic"])
+    spec = ur.RADIOS.get(radio, ur.RADIOS["generic"])
     out = []
     for lk in looks:
         if not (spec["tune_min"] <= lk.fc_hz <= spec["tune_max"]):
             print(f"   skip {lk.entry_id} @ {lk.fc_hz / 1e6:g} MHz: outside the {radio} tuning range", file=sys.stderr)
             continue
-        r, mcr, n = mio.snap_rate(lk.rate_req_hz, radio)
+        r, mcr, n = ur.snap_rate(lk.rate_req_hz, radio)
         if abs(r - lk.rate_req_hz) / lk.rate_req_hz > 0.02:
             print(f"   note {lk.entry_id}: rate {lk.rate_req_hz / 1e6:g} -> {r / 1e6:g} MSps on the {radio}", file=sys.stderr)
         lk.rate_hz, lk.mcr_hz, lk.decim = r, mcr, n
@@ -229,7 +228,7 @@ def discover_radio(args: str) -> tuple[str, dict]:
             pass
     if not info:
         return "generic", {}
-    return mio.radio_key(info.get("product") or info.get("type") or ""), info
+    return ur.radio_key(info.get("product") or info.get("type") or ""), info
 
 
 def iq_stats(path: Path, max_samps: int = 4_000_000) -> dict:
@@ -359,7 +358,7 @@ class Radio:
 def probe_gain(radio: Radio, lk: Look, gain: float, stage: Path, a: argparse.Namespace, adjust: bool = True) -> tuple[float, dict]:
     """0.2 s probes: lower the gain when peak > 0.5 FS, raise it when rms < -40 dBFS (max 3 steps).
     adjust=False measures once at the given gain and leaves it alone (fixed-gain --survey)."""
-    spec = mio.RADIOS.get(radio.key, mio.RADIOS["generic"])
+    spec = ur.RADIOS.get(radio.key, ur.RADIOS["generic"])
     gmax = a.gain_max if a.gain_max is not None else spec["max_gain"]
     hist = []
     for _ in range(3 if adjust else 1):
@@ -424,7 +423,7 @@ def write_meta(path: Path, lk: Look, gain: float, dur_s: float, st: dict, stats:
 
 
 def stem_for(lk: Look, radio: Radio, gain: float) -> str:
-    return f"{radio.key}_{lk.band_label()}_c{mio.hz_tag(lk.fc_hz)}_r{mio.hz_tag(lk.rate_hz)}_g{gain:g}_ch{lk.channel}"
+    return f"{radio.key}_{lk.band_label()}_c{ur.hz_tag(lk.fc_hz)}_r{ur.hz_tag(lk.rate_hz)}_g{gain:g}_ch{lk.channel}"
 
 
 def print_plan(looks: list[Look], radio_key: str):
@@ -441,8 +440,8 @@ def print_plan(looks: list[Look], radio_key: str):
 # --------------------------------------------------------------------------------------------- main
 def parse_args(argv=None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--library", default=None, help="descriptor library (lut_library_usa.yaml): plan from the merged library, which adds the entries defined only there")
-    ap.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
+    ap.add_argument("--library", default=None, help="plan from the whole library (a waveforms folder, e.g. nacw/stage1_lut/waveforms, or a two-file library YAML), which adds the entries the band plan lacks")
+    ap.add_argument("--manifest", default=None, help="band plan: a waveforms folder or a manifest YAML (default: the band-plan view of the packaged library)")
     ap.add_argument("--out", default=None, help="output root (one folder per capture)")
     sel = ap.add_argument_group("what to capture")
     sel.add_argument("--entries", help="comma-separated manifest entry ids (default: entries with sweep.default true)")
@@ -454,7 +453,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     sel.add_argument("--max-gb", type=float, default=1.0, help="cap each capture to this many GB (shortens --dur at high rates)")
     rad = ap.add_argument_group("radio")
     rad.add_argument("--args", default="", help='UHD device args, e.g. "addr=192.168.10.2" (default: auto-discover)')
-    rad.add_argument("--radio", default="auto", choices=["auto"] + sorted(mio.RADIOS), help="radio family for rate snapping (default: discover)")
+    rad.add_argument("--radio", default="auto", choices=["auto"] + sorted(ur.RADIOS), help="radio family for rate snapping (default: discover)")
     rad.add_argument("--channel", type=int, default=0)
     rad.add_argument("--channel-below", type=int, default=None, help="RX channel for looks below --split-hz (e.g. a VHF/UHF antenna)")
     rad.add_argument("--channel-above", type=int, default=None, help="RX channel for looks at/above --split-hz (e.g. a 2.4/5 GHz antenna)")
@@ -479,7 +478,7 @@ def parse_args(argv=None) -> argparse.Namespace:
 
 def main(argv=None) -> int:
     a = parse_args(argv)
-    m = mio.load_library(a.manifest, a.library) if a.library else mio.load_manifest(a.manifest)
+    m = load_library(a.manifest, a.library) if a.library else load_manifest(a.manifest)
     if a.freqs and not a.entries and not a.tier and not a.all:
         looks = plan_from_freqs(m, a)
     else:

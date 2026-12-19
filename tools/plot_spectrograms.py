@@ -1,14 +1,13 @@
-#!/usr/bin/env python3
 """Spectrograms of the test captures with the detector's boxes and the LUT labels (and decodes) drawn on top.
 
-    python3 tests/plot_lut_spectrograms.py --report <dir with lut_regions.csv> <capture source> [...] [--select ...]
+    python -m tools.plot_spectrograms --report <dir with lut_regions.csv> <capture source> [...] [--select ...]
             [--out tests/results/spectrograms] [--montage synth.jpg --ncols 3]
 
-The capture sources are what lut_classify.py read (a <dir>_preprocessed folder, a folder of SigMF captures, or a
+The capture sources are what `nacw classify` read (a <dir>_preprocessed folder, a folder of SigMF captures, or a
 capture folder with --masks M12S); the report is the lut_regions.csv that run produced. Tracks are rebuilt exactly as
 the classifier built them and joined to the report rows by track id, so every panel shows the detector's regions
 (thin boxes), the classifier's label on each labelled track, and "[decoded]" on tracks whose protocol decoder
-passed. The rendering (one-hue waterfall, categorical boxes, per-panel legend) is plot_look_up_overlays.py's.
+passed. The rendering (one-hue waterfall, categorical boxes, per-panel legend) is tools/plot_overlays.py's.
 """
 from __future__ import annotations
 
@@ -21,10 +20,10 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-import common_waveforms_look_up as lk  # noqa: E402
-import plot_look_up_overlays as plo  # noqa: E402
+from nacw.core.tracks import Track, build_tracks
+from tools import plot_overlays as plo
+
+RESULTS = Path(__file__).resolve().parents[1] / "tests" / "results"      # report outputs (git-ignored)
 
 
 def load_rows(report_dirs: list[str]) -> dict[str, dict[int, dict]]:
@@ -36,8 +35,8 @@ def load_rows(report_dirs: list[str]) -> dict[str, dict[int, dict]]:
     return out
 
 
-def labelled_tracks(cap: dict, rows: dict[int, dict]) -> list[tuple[lk.Track, str, float]]:
-    tracks = lk.build_tracks(cap["regions"], cap["n_frames"])
+def labelled_tracks(cap: dict, rows: dict[int, dict]) -> list[tuple[Track, str, float]]:
+    tracks = build_tracks(cap["regions"], cap["n_frames"])
     out = []
     for t in tracks:
         r = rows.get(t.tid)
@@ -54,12 +53,12 @@ def labelled_tracks(cap: dict, rows: dict[int, dict]) -> list[tuple[lk.Track, st
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("inputs", nargs="+", help="capture sources (see lut_classify.py)")
+    ap.add_argument("inputs", nargs="+", help="capture sources (see nacw classify)")
     ap.add_argument("--report", nargs="+", required=True, help="report dir(s) holding lut_regions.csv")
     ap.add_argument("--masks", default=None)
     ap.add_argument("--cols", type=int, default=None)
     ap.add_argument("--select", nargs="*", default=None, help="capture name patterns (regex); panel order follows the patterns")
-    ap.add_argument("--out", default=str(HERE / "results" / "spectrograms"))
+    ap.add_argument("--out", default=str(RESULTS / "spectrograms"))
     ap.add_argument("--max-frames", type=int, default=16)
     ap.add_argument("--render-cols", type=int, default=1024)
     ap.add_argument("--texts-per-label", type=int, default=6)

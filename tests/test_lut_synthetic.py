@@ -1,9 +1,15 @@
-#!/usr/bin/env python3
-"""Synthetic end-to-end test of the LUT classification: generate captures for every library entry that has a
-recipe, classify them from their ground-truth boxes, and score labels and descriptor verification per entry.
+"""Synthetic end-to-end test of the classifier: generate captures for every library entry that has a recipe, classify
+them from their ground-truth boxes (detector bypassed, decoders on), and score labels and descriptor verification per
+entry.
 
-    python3 tests/test_lut_synthetic.py --out /tmp/lut_synth --draws 4 --snr 10 30
-    python3 tests/test_lut_synthetic.py --out /tmp/lut_synth --reuse        # score an existing generation
+Expected (f60ea81, tests/data/lut_synth*_f60ea81.csv): on the 189 captures of seed 1 (3 draws, 1 s, SNR 10-30 dB),
+166 exact / 3 parent / 20 signal / 0 wrong, and per capture the same label, entry, variant, confidence, verified and
+contradicting fields, SDW summary and decoded waveform (old protocol names mapped to the stage-3 ids). `slow`:
+generation takes about 7 minutes and 22 GB (set NACW_SYNTH_DIR to reuse a generation), classification about 17.
+
+    python -m pytest -m slow tests/test_lut_synthetic.py
+    python -m tests.test_lut_synthetic --out /tmp/lut_synth --draws 4 --snr 10 30 [--attempt-decode]   # report
+    python -m tests.test_lut_synthetic --out /tmp/lut_synth --reuse        # score an existing generation
 
 Writes tests/results/lut_synthetic_eval.md and lut_synthetic_rows.csv (one row per synthetic capture with the
 measured SDW summary next to the truth, for the synthetic-vs-real comparison).
@@ -13,47 +19,39 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import subprocess
+import os
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+import pytest
+
+from nacw import cli
+from nacw.core.library import entry_by_id, load_library
+
+from tests._helpers import DATA, REGION_COLUMNS, compare_regions, map_protocols, read_rows, sdw_columns
+
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-import manifest_io as mio  # noqa: E402
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--draws", type=int, default=4)
-    ap.add_argument("--dur", type=float, default=1.0)
-    ap.add_argument("--snr", nargs=2, type=float, default=[10.0, 30.0])
-    ap.add_argument("--entries", nargs="*", default=None)
-    ap.add_argument("--seed", type=int, default=1)
-    ap.add_argument("--reuse", action="store_true", help="do not regenerate; classify / score what is in --out")
-    ap.add_argument("--no-classify", action="store_true", help="score the existing report only")
-    ap.add_argument("--attempt-decode", action="store_true", help="pass --attempt-decode to lut_classify.py and score the decodes")
-    ap.add_argument("--results", default=str(HERE / "results"))
-    a = ap.parse_args()
-    out = Path(a.out).expanduser()
-    res_dir = Path(a.results)
-    res_dir.mkdir(parents=True, exist_ok=True)
-    py = sys.executable
-    if not a.reuse:
-        cmd = [py, str(HERE.parent / "synth_lut_scenes.py"), "--out", str(out), "--draws", str(a.draws), "--dur", str(a.dur), "--snr", str(a.snr[0]), str(a.snr[1]), "--seed", str(a.seed)]
-        if a.entries:
-            cmd += ["--entries", *a.entries]
-        subprocess.run(cmd, check=True)
-    if not a.no_classify:
-        subprocess.run([py, str(HERE.parent / "lut_classify.py"), str(out), "--no-write", "--report-dir", str(out / "report"), "--quiet"] + (["--attempt-decode"] if a.attempt_decode else []), check=True)
-    lib = mio.load_library()
-    by_id = mio.entry_by_id(lib)
+def generate(out: Path, draws: int = 3, dur: float = 1.0, snr=(10.0, 30.0), seed: int = 1, entries=None) -> None:
+    argv = ["synth", "--out", str(out), "--draws", str(draws), "--dur", str(dur), "--snr", str(snr[0]), str(snr[1]), "--seed", str(seed)]
+    cli.main(argv + (["--entries", *entries] if entries else []))
+
+
+def classify(out: Path, report: Path, attempt_decode: bool = True) -> None:
+    cli.main(["classify", str(out), "--no-write", "--report-dir", str(report), "--quiet"] + (["--attempt-decode"] if attempt_decode else []))
+
+
+def score(out: Path, report: Path) -> list[dict]:
+    """One row per synthetic capture: the track that overlaps the emission most, its label and SDW next to the truth."""
+    lib = load_library()
+    by_id = entry_by_id(lib)
     truths = {}
     for tp in out.glob("*.truth.json"):
         t = json.loads(tp.read_text())
         truths[tp.name[: -len(".truth.json")]] = t
-    rows = list(csv.DictReader(open(out / "report" / "lut_regions.csv")))
+    rows = list(csv.DictReader(open(report / "lut_regions.csv")))
     # the track that overlaps the emission most (synthetic captures hold one emission; the DC spur may add a track)
     per_cap: dict[str, list[dict]] = defaultdict(list)
     for r in rows:
@@ -81,9 +79,16 @@ def main() -> int:
                         "sdw_burst_ms": r["sdw_burst_ms"] if r else "", "sdw_pri_ms": r["sdw_pri_ms"] if r else "", "sdw_gap_us": r["sdw_gap_us"] if r else "", "sdw_period_ms": r["sdw_period_ms"] if r else "",
                         "sdw_chirp_hz_s": r["sdw_chirp_hz_s"] if r else "", "sdw_dev_hz": r["sdw_dev_hz"] if r else "", "sdw_pulse_us": r["sdw_pulse_us"] if r else "",
                         "decoded": (r.get("decoded", "") if r else ""), "decode_summary": (r.get("decode_summary", "") if r else "")[:300],
-                        "decode_attempts": (r.get("decode_attempts", "") if r else ""), "decodable": ";".join(by_id[t["entry"]].get("decode", [])),
+                        "decode_attempts": (r.get("decode_attempts", "") if r else ""), "decodable": ";".join(by_id[t["entry"]].get("waveforms", [])),
                         "truth_params": json.dumps(t.get("params", {}), default=str)[:300],
                         "evidence": (r["evidence"] if r else "")[:500]})
+    return results
+
+
+def write_report(results: list[dict], res_dir: Path, draws: int, dur: float, snr, seed: int, attempt_decode: bool) -> list[str]:
+    res_dir.mkdir(parents=True, exist_ok=True)
+    lib = load_library()
+    by_id = entry_by_id(lib)
     with open(res_dir / "lut_synthetic_rows.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(results[0].keys()))
         w.writeheader()
@@ -101,8 +106,8 @@ def main() -> int:
     tot = Counter(r["status"] for r in results)
     n = len(results)
     L = ["# LUT classification on synthetic captures", "",
-         f"{n} synthetic captures ({a.draws} draws per entry, {a.dur} s, SNR {a.snr[0]:g}-{a.snr[1]:g} dB, seed {a.seed}), classified from their ground-truth boxes "
-         f"(detector bypassed) by `lut_classify.py` with `{Path(lib['_library_path']).name}`.", "",
+         f"{n} synthetic captures ({draws} draws per entry, {dur} s, SNR {snr[0]:g}-{snr[1]:g} dB, seed {seed}), classified from their ground-truth boxes "
+         f"(detector bypassed) by `nacw classify` with the `{Path(lib['_library_path']).name}` library.", "",
          "| outcome | captures | share |", "|---|---|---|"]
     for k in ("exact", "parent", "signal", "wrong", "none"):
         L.append(f"| {k} | {tot.get(k, 0)} | {100 * tot.get(k, 0) / max(n, 1):.1f} % |")
@@ -111,7 +116,7 @@ def main() -> int:
     if dec_rows:
         L += ["", f"Decode attempted on the {len(dec_rows)} captures of entries with decoders: {len(dec_ok)} decoded "
               f"({', '.join(f'{k} {v}' for k, v in Counter(r['decoded'] for r in dec_ok).most_common())}); "
-              f"{sum(1 for r in dec_ok if r['status'] == 'exact')} of them labelled exactly." if a.attempt_decode else
+              f"{sum(1 for r in dec_ok if r['status'] == 'exact')} of them labelled exactly." if attempt_decode else
               f"{len(dec_rows)} captures belong to entries with decoders (run with --attempt-decode to score them)."]
     L += ["", "exact = the entry's own label (variant suffixes allowed); parent = the parent / child entry's label; signal = left unlabelled; wrong = another label.", "",
           "| entry | draws | exact | parent | signal | wrong | decoded | verified descriptor fields (count over draws) |", "|---|---|---|---|---|---|---|---|"]
@@ -122,20 +127,63 @@ def main() -> int:
     for eid in sorted(per):
         c = per[eid]
         vs = ", ".join(f"{k} {v}" for k, v in ver[eid].most_common())
-        dec = (f"{n_dec[eid]}" if by_id[eid].get("decode") else "-")
+        dec = (f"{n_dec[eid]}" if by_id[eid].get("waveforms") else "-")
         L.append(f"| {eid} | {n_ver[eid]} | {c.get('exact', 0)} | {c.get('parent', 0)} | {c.get('signal', 0)} | {c.get('wrong', 0) + c.get('none', 0)} | {dec} | {vs} |")
     wrong = [r for r in results if r["status"] in ("wrong",)]
     if wrong:
         L += ["", "Wrong labels:", ""]
         for r in wrong:
             L.append(f"- {r['capture']}: {r['estimate']} ({r['confidence']}) for {r['label']}: {r['evidence'][:200]}")
-    if a.attempt_decode and dec_rows:
+    if attempt_decode and dec_rows:
         L += ["", "## Decodes", "", "| capture | SNR dB | label | decoded | summary |", "|---|---|---|---|---|"]
         for r in sorted(dec_rows, key=lambda r: (r["entry"], r["snr_db"])):
             L.append(f"| {r['capture'][:70]} | {r['snr_db']} | {r['estimate']} | {r['decoded'] or '-'} | {r['decode_summary'][:140] or r['decode_attempts']} |")
     (res_dir / "lut_synthetic_eval.md").write_text("\n".join(L) + "\n")
+    return L
+
+
+@pytest.mark.slow
+def test_end_to_end_synthetic_matches_f60ea81(tmp_path_factory):
+    reuse = os.environ.get("NACW_SYNTH_DIR")
+    if reuse and (Path(reuse) / "index.json").exists():
+        out = Path(reuse)
+    else:
+        out = tmp_path_factory.mktemp("lut_synth")
+        generate(out)
+    report = tmp_path_factory.mktemp("lut_synth_report")
+    classify(out, report)
+    new_regions = read_rows(report / "lut_regions.csv")
+    old_regions = read_rows(DATA / "lut_synth_regions_f60ea81.csv")
+    assert compare_regions(old_regions, new_regions, REGION_COLUMNS + sdw_columns(list(old_regions[0]))) == []
+    results = score(out, report)
+    old = read_rows(DATA / "lut_synthetic_rows_f60ea81.csv")
+    assert [(r["capture"], r["entry"], r["estimate"], r["status"], r["confidence"], r["verified"], map_protocols(r["decoded"])) for r in old] == \
+           [(r["capture"], r["entry"], r["estimate"], r["status"], r["confidence"], r["verified"], r["decoded"]) for r in results]
+    assert Counter(r["status"] for r in results) == Counter({"exact": 166, "signal": 20, "parent": 3})
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--draws", type=int, default=4)
+    ap.add_argument("--dur", type=float, default=1.0)
+    ap.add_argument("--snr", nargs=2, type=float, default=[10.0, 30.0])
+    ap.add_argument("--entries", nargs="*", default=None)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--reuse", action="store_true", help="do not regenerate; classify / score what is in --out")
+    ap.add_argument("--no-classify", action="store_true", help="score the existing report only")
+    ap.add_argument("--attempt-decode", action="store_true", help="run the stage-3 demodulators and score the decodes")
+    ap.add_argument("--results", default=str(HERE / "results"))
+    a = ap.parse_args()
+    out = Path(a.out).expanduser()
+    if not a.reuse:
+        generate(out, a.draws, a.dur, a.snr, a.seed, a.entries)
+    if not a.no_classify:
+        classify(out, out / "report", a.attempt_decode)
+    results = score(out, out / "report")
+    L = write_report(results, Path(a.results), a.draws, a.dur, a.snr, a.seed, a.attempt_decode)
     print("\n".join(L[:12]))
-    print(f"wrote {res_dir / 'lut_synthetic_eval.md'}")
+    print(f"wrote {Path(a.results) / 'lut_synthetic_eval.md'}")
     return 0
 
 

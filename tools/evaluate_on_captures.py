@@ -1,8 +1,7 @@
-#!/usr/bin/env python3
-"""Score a lut_classify.py run on real captures (a sweep or the stress set) and compare its measured parameters
+"""Score a classifier run (`nacw classify`) on real captures (a sweep or the stress set) and compare its measured parameters
 with the synthetic run.
 
-    python3 tests/evaluate_lut_on_captures.py --report <dir with lut_regions.csv> [--synthetic tests/results/lut_synthetic_rows.csv]
+    python -m tools.evaluate_on_captures --report <dir with lut_regions.csv> [--synthetic tests/results/lut_synthetic_rows.csv]
             [--out tests/results/lut_real_eval.md]
 
 Real captures have no ground truth, so every label is checked for plausibility against the capture span (the
@@ -21,9 +20,9 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-import manifest_io as mio  # noqa: E402
+from nacw.core.library import load_library
+
+RESULTS = Path(__file__).resolve().parents[1] / "tests" / "results"      # report outputs (git-ignored)
 
 ARTEFACTS = re.compile(r"^(DC_spur_LO_leakage|spur_comb_.*)$")
 STEM_RE = re.compile(r"_c(?P<fc>[0-9p.]+)M_r(?P<rate>[0-9p.]+)M")
@@ -67,12 +66,12 @@ def dist(vals: list[float]) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--report", required=True, nargs="+", help="directories holding lut_regions.csv from lut_classify.py")
-    ap.add_argument("--synthetic", default=str(HERE / "results" / "lut_synthetic_rows.csv"))
-    ap.add_argument("--out", default=str(HERE / "results" / "lut_real_eval.md"))
+    ap.add_argument("--report", required=True, nargs="+", help="directories holding lut_regions.csv from nacw classify")
+    ap.add_argument("--synthetic", default=str(RESULTS / "lut_synthetic_rows.csv"))
+    ap.add_argument("--out", default=str(RESULTS / "lut_real_eval.md"))
     ap.add_argument("--title", default="LUT classification on real captures")
     a = ap.parse_args()
-    lib = mio.load_library()
+    lib = load_library()
     rows = []
     for rd in a.report:
         rows += list(csv.DictReader(open(Path(rd) / "lut_regions.csv")))

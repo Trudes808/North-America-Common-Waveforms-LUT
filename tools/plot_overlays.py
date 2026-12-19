@@ -1,10 +1,9 @@
-#!/usr/bin/env python3
 """Draw each capture as a waterfall with the detector's boxes and the look-up's "~labels" on top.
 
-    python3 plot_look_up_overlays.py <dir>_preprocessed                       # preprocess_dataset.py output
-    python3 plot_look_up_overlays.py <capture>.sigmf-meta [...]               # any annotated SigMF (soft_label.py output)
-    python3 plot_look_up_overlays.py <capture folder | folder of captures> --masks M12S
-    python3 plot_look_up_overlays.py <root> --masks M12S --select fm_broadcast_88 hdtv_uhf_499 ism2g4_2387 \
+    python -m tools.plot_overlays <dir>_preprocessed                       # preprocess_dataset.py output
+    python -m tools.plot_overlays <capture>.sigmf-meta [...]               # any annotated SigMF (soft_label.py output)
+    python -m tools.plot_overlays <capture folder | folder of captures> --masks M12S
+    python -m tools.plot_overlays <root> --masks M12S --select fm_broadcast_88 hdtv_uhf_499 ism2g4_2387 \
             --montage bands.png --ncols 3
 
 One PNG per capture (`<out>/<capture>__<source>.png`) and, with --montage, one figure that tiles the selected
@@ -14,8 +13,8 @@ run_ota_detections.py sample 12 frames of a capture, preprocess_dataset.py cover
 single-hue ramp (darker = stronger), every detected region is a thin box, and the estimated label is written
 once per tracked emission. Unlabelled detections keep a gray box and no text: they are "signal".
 
-The labels come from common_waveforms_look_up.py, run here on the same regions (so the figure always reflects
-the current manifest), or with --written-labels from the `core:label` already stored in the annotations.
+The labels come from the band-only look-up (nacw.pipeline.lookup, formerly common_waveforms_look_up.py), run here on
+the same regions (so the figure always reflects the current band plan), or with --written-labels from the `core:label` already stored in the annotations.
 """
 from __future__ import annotations
 
@@ -29,10 +28,11 @@ from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-import common_waveforms_look_up as lk  # noqa: E402
-import manifest_io as mio  # noqa: E402
+from nacw.core.capture import _DTYPES, read_iq
+from nacw.core.library import load_manifest
+from nacw.core.sigmf_io import ESTIMATE_PREFIX, regions_from_masks, regions_from_preprocessed, regions_from_sigmf
+from nacw.core.tracks import Track, build_tracks
+from nacw.pipeline.lookup import run_capture
 
 # ------------------------------------------------------------------------------------------------ palette
 # Light chart surface and ink; the waterfall is the one-hue blue ramp (near-surface -> dark = weak -> strong), and
@@ -71,7 +71,7 @@ def _frames_all(cap: dict) -> list[int]:
     FS = cap["geometry"]["frame_samples"]
     n = cap["n_frames"]
     if cap.get("data_path"):
-        bps = lk._DTYPES.get(cap["dtype"], lk._DTYPES["cf32_le"])[2]
+        bps = _DTYPES.get(cap["dtype"], _DTYPES["cf32_le"])[2]
         n_data = int(np.ceil(cap["data_path"].stat().st_size / bps / FS))
         n = min(max(n, 1), n_data) if n_data else n
     return list(range(n))
@@ -82,7 +82,7 @@ def collect_inputs(paths: list[str], masks: str | None, cols: int | None) -> lis
     out: list[tuple[str, dict]] = []
 
     def add_masks(d: Path):
-        caps = lk.regions_from_masks(d, masks)
+        caps = regions_from_masks(d, masks)
         z = np.load(d / "masks" / f"{masks}.npz")
         for stem, cap in caps.items():
             cap["frames"] = [int(i) for i in z["frame_index"]]
@@ -103,7 +103,7 @@ def collect_inputs(paths: list[str], masks: str | None, cols: int | None) -> lis
             else:
                 print(f"   skip {p}: not a folder", file=sys.stderr)
         elif p.is_file() and p.name.endswith(".sigmf-meta"):
-            for stem, cap in lk.regions_from_sigmf(p, cols).items():
+            for stem, cap in regions_from_sigmf(p, cols).items():
                 cap["frames"] = _frames_all(cap)
                 cap["source"] = "annotations"
                 out.append((stem, cap))
@@ -114,7 +114,7 @@ def collect_inputs(paths: list[str], masks: str | None, cols: int | None) -> lis
                     det = json.loads((p / "preprocess_summary.json").read_text()).get("detector", "")
                 except (OSError, json.JSONDecodeError):
                     pass
-                for stem, cap in lk.regions_from_preprocessed(p, cols).items():
+                for stem, cap in regions_from_preprocessed(p, cols).items():
                     cap["frames"] = _frames_all(cap)
                     cap["source"] = f"preprocess {det}".strip()
                     out.append((stem, cap))
@@ -123,7 +123,7 @@ def collect_inputs(paths: list[str], masks: str | None, cols: int | None) -> lis
                 if not metas:
                     print(f"   skip {p}: no *.sigmf-meta", file=sys.stderr)
                 for mp in metas:
-                    for stem, cap in lk.regions_from_sigmf(mp, cols).items():
+                    for stem, cap in regions_from_sigmf(mp, cols).items():
                         cap["frames"] = _frames_all(cap)
                         cap["source"] = "annotations"
                         out.append((stem, cap))
@@ -133,16 +133,16 @@ def collect_inputs(paths: list[str], masks: str | None, cols: int | None) -> lis
 
 
 # ------------------------------------------------------------------------------------------------ labels
-def label_tracks(stem: str, cap: dict, manifest: dict, use_iq: bool, margin: float, written: bool) -> list[tuple[lk.Track, str, float]]:
+def label_tracks(stem: str, cap: dict, manifest: dict, use_iq: bool, margin: float, written: bool) -> list[tuple[Track, str, float]]:
     """-> [(track, label or 'signal', confidence)]"""
     if written:
-        tracks = lk.build_tracks(cap["regions"], cap["n_frames"])
+        tracks = build_tracks(cap["regions"], cap["n_frames"])
         res = []
         for t in tracks:
-            c = Counter(r.det_label for r in t.regions if r.det_label.startswith(lk.ESTIMATE_PREFIX))
+            c = Counter(r.det_label for r in t.regions if r.det_label.startswith(ESTIMATE_PREFIX))
             res.append((t, c.most_common(1)[0][0] if c else "signal", float("nan")))
         return res
-    _, rows = lk.run_capture(stem, cap, manifest, use_iq, margin)
+    _, rows = run_capture(stem, cap, manifest, use_iq, margin)
     return [(r["_track"], r["estimate"], float(r["confidence"]) if r["confidence"] != "" else float("nan")) for r in rows]
 
 
@@ -159,7 +159,7 @@ def waterfall_strips(cap: dict, frames: list[int], strip_rows: int, cols_out: in
     win = np.hanning(nfft).astype(np.float32)
     strips = []
     for f in frames:
-        x = lk.read_iq(cap["data_path"], cap["dtype"], f * FS, FS)
+        x = read_iq(cap["data_path"], cap["dtype"], f * FS, FS)
         n = len(x) // nfft
         P = np.full((rows, nfft), np.nan, dtype=np.float32)
         if n:
@@ -194,14 +194,14 @@ def band_title(stem: str, cap: dict) -> str:
     return str(g.get("argus:band_label") or _SUFFIX.sub("", stem))
 
 
-def colours_for(labelled: list[tuple[lk.Track, str, float]]) -> dict:
+def colours_for(labelled: list[tuple[Track, str, float]]) -> dict:
     """Label -> box colour for one panel: the seven slots in fixed order, most frequent label first; the rest black."""
     counts = Counter(lab for _, lab, _ in labelled if lab != "signal")
     order = sorted(counts, key=lambda k: (-counts[k], k))
     return {lab: LABEL_SLOTS[i] for i, lab in enumerate(order[: len(LABEL_SLOTS)])}
 
 
-def draw_panel(ax, lax, stem: str, cap: dict, labelled: list[tuple[lk.Track, str, float]], max_frames: int,
+def draw_panel(ax, lax, stem: str, cap: dict, labelled: list[tuple[Track, str, float]], max_frames: int,
                cols_out: int, small: bool, cax=None, texts_per_label: int = 6):
     import matplotlib.patches as mpatches
     from matplotlib.colors import LinearSegmentedColormap
@@ -338,9 +338,9 @@ def _quantize(path: Path, colours: int = 256):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("inputs", nargs="+", help="<dir>_preprocessed | <capture>.sigmf-meta | folder(s) of SigMF | capture folder(s) with --masks")
-    ap.add_argument("--manifest", default=str(lk.DEFAULT_MANIFEST))
+    ap.add_argument("--manifest", default=None, help="band plan: a waveforms folder or a manifest YAML (default: the band-plan view of the packaged library)")
     ap.add_argument("--masks", default=None, help="model name: read masks/<model>.npz (run_ota_detections.py layout)")
-    ap.add_argument("--cols", type=int, default=None, help="detector mask columns for annotation inputs (see common_waveforms_look_up.py)")
+    ap.add_argument("--cols", type=int, default=None, help="detector mask columns for annotation inputs (see nacw lookup)")
     ap.add_argument("--out", default=None, help="output folder (default: lookup_overlays/ next to the first input)")
     ap.add_argument("--select", nargs="*", default=None, help="only captures whose name matches one of these patterns (regex); panels follow this order")
     ap.add_argument("--written-labels", action="store_true", help="use the core:label already written by the look-up instead of re-running it")
@@ -365,7 +365,7 @@ def main(argv=None) -> int:
     plt.rcParams.update({"font.family": "sans-serif", "font.sans-serif": ["DejaVu Sans", "Liberation Sans", "Arial"], "savefig.facecolor": SURFACE,
                          "figure.facecolor": SURFACE})
 
-    manifest = mio.load_manifest(a.manifest)
+    manifest = load_manifest(a.manifest)
     caps = collect_inputs(a.inputs, a.masks, a.cols)
     # the same capture may appear in several inputs (a re-run of the detector): keep the one with the most regions
     best = {}

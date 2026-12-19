@@ -1,5 +1,4 @@
-#!/usr/bin/env python3
-"""Score common_waveforms_look_up.py on the N320 OTA stress captures.
+"""Score the band-only look-up (`nacw lookup`, formerly common_waveforms_look_up.py) on the N320 OTA stress captures.
 
 Every capture folder (`n320_<band>_...`) holds the raw IQ plus detector masks written by
 dino_fine_tuning/src/run_ota_detections.py (masks/<MODEL>.npz). The band of each capture is known, so
@@ -9,21 +8,21 @@ otherwise (e.g. "~FM_broadcast" in a 2.4 GHz capture). Receiver artefacts (DC sp
 allowed everywhere. For bands that only one service may use (FM, TV, cellular downlinks) the fraction
 of continuous, correctly-sized tracks that received the label is reported as a recall proxy.
 
-  python3 tests/evaluate_look_up_on_ota.py --root ~/Datasets/ARGUS/OOD_captures/OTA --models M12S M13S M7S \
+  python -m tools.evaluate_band_only_on_ota --root ~/Datasets/ARGUS/OOD_captures/OTA --models M12S M13S M7S \
         --out tests/results/ota_lookup_eval.md
 """
 from __future__ import annotations
 
 import argparse
 import re
-import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))
-import manifest_io as mio  # noqa: E402
-import common_waveforms_look_up as lk  # noqa: E402
+from nacw.core.library import entry_by_id, load_manifest
+from nacw.core.sigmf_io import regions_from_masks
+from nacw.pipeline.lookup import run_capture
+
+RESULTS = Path(__file__).resolve().parents[1] / "tests" / "results"      # report outputs (git-ignored)
 
 ARTEFACTS = re.compile(r"^(DC_spur_LO_leakage|spur_comb_.*)$")
 
@@ -51,14 +50,14 @@ RECALL_TARGETS = [
 
 
 def evaluate(root: Path, model: str, manifest: dict, use_iq: bool) -> dict:
-    by_id = mio.entry_by_id(manifest)
+    by_id = entry_by_id(manifest)
     res = {"model": model, "captures": [], "labels": Counter(), "inconsistent": [], "n_tracks": 0, "n_labelled": 0, "n_consistent": 0}
     for d in sorted(p for p in root.glob("n320_*") if p.is_dir() and (p / "masks" / f"{model}.npz").exists()):
-        caps = lk.regions_from_masks(d, model)
+        caps = regions_from_masks(d, model)
         stem, cap = next(iter(caps.items()))
         f_lo, f_hi = cap["fc"] - cap["rate"] / 2, cap["fc"] + cap["rate"] / 2
         allowed = plausible_labels(manifest, f_lo, f_hi)
-        tracks, rows = lk.run_capture(stem, cap, manifest, use_iq, 0.10)
+        tracks, rows = run_capture(stem, cap, manifest, use_iq, 0.10)
         c = Counter(r["estimate"] for r in rows)
         n_lab = sum(v for k, v in c.items() if k != "signal")
         bad = []
@@ -126,11 +125,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=str(Path.home() / "Datasets/ARGUS/OOD_captures/OTA"))
     ap.add_argument("--models", nargs="+", default=["M12S"])
-    ap.add_argument("--manifest", default=str(HERE.parent / "common_ota_waveforms_manifest_usa.yaml"))
+    ap.add_argument("--manifest", default=None, help="band plan: a waveforms folder or a manifest YAML (default: the band-plan view of the packaged library)")
     ap.add_argument("--no-iq", action="store_true")
-    ap.add_argument("--out", default=str(HERE / "results" / "ota_lookup_eval.md"))
+    ap.add_argument("--out", default=str(RESULTS / "ota_lookup_eval.md"))
     a = ap.parse_args()
-    m = mio.load_manifest(a.manifest)
+    m = load_manifest(a.manifest)
     results = [evaluate(Path(a.root).expanduser(), mdl, m, not a.no_iq) for mdl in a.models]
     write_md(results, Path(a.out), Path(a.root).expanduser(), not a.no_iq)
 

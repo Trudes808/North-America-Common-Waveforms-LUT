@@ -1,0 +1,1539 @@
+{
+ "source": "tests/test_look_up_synthetic.py logic at f60ea81 (n 150, seed 1)",
+ "rows": [
+  {
+   "id": "fm_broadcast",
+   "label": "FM_broadcast",
+   "tier": "A",
+   "temporal": "continuous",
+   "requires": "bandwidth,temporal",
+   "hit": 145,
+   "none": 5,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "wrong_temporal": [
+     39,
+     0,
+     0
+    ],
+    "off_grid": [
+     37,
+     21,
+     0
+    ],
+    "merged_bw": [
+     37,
+     14,
+     0
+    ],
+    "off_band": [
+     37,
+     0,
+     1
+    ]
+   }
+  },
+  {
+   "id": "noaa_weather_radio",
+   "label": "NOAA_weather_radio",
+   "tier": "A",
+   "temporal": "continuous",
+   "requires": "bandwidth,temporal",
+   "hit": 132,
+   "none": 16,
+   "other": 1,
+   "coarse": 1,
+   "neg": {
+    "off_grid": [
+     44,
+     32,
+     0
+    ],
+    "wrong_temporal": [
+     36,
+     0,
+     0
+    ],
+    "off_band": [
+     40,
+     0,
+     8
+    ],
+    "merged_bw": [
+     30,
+     20,
+     0
+    ]
+   }
+  },
+  {
+   "id": "atsc_tv_uhf",
+   "label": "ATSC_TV",
+   "tier": "A",
+   "temporal": "continuous",
+   "requires": "bandwidth,temporal",
+   "hit": 150,
+   "none": 0,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_grid": [
+     43,
+     0,
+     0
+    ],
+    "merged_bw": [
+     39,
+     0,
+     0
+    ],
+    "wrong_temporal": [
+     35,
+     0,
+     0
+    ],
+    "off_band": [
+     33,
+     1,
+     13
+    ]
+   }
+  },
+  {
+   "id": "atsc_tv_vhf_high",
+   "label": "ATSC_TV",
+   "tier": "A",
+   "temporal": "continuous",
+   "requires": "bandwidth,temporal",
+   "hit": 147,
+   "none": 3,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     39,
+     0,
+     0
+    ],
+    "wrong_temporal": [
+     43,
+     0,
+     0
+    ],
+    "off_grid": [
+     40,
+     0,
+     0
+    ],
+    "merged_bw": [
+     28,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "atsc_tv_vhf_low",
+   "label": "ATSC_TV",
+   "tier": "B",
+   "temporal": "continuous",
+   "requires": "channels,bandwidth,temporal",
+   "hit": 134,
+   "none": 16,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "wrong_temporal": [
+     40,
+     0,
+     0
+    ],
+    "off_band": [
+     36,
+     0,
+     0
+    ],
+    "off_grid": [
+     47,
+     0,
+     0
+    ],
+    "merged_bw": [
+     27,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "am_broadcast",
+   "label": "AM_broadcast",
+   "tier": "B",
+   "temporal": "continuous",
+   "requires": "bandwidth,temporal",
+   "hit": 135,
+   "none": 14,
+   "other": 1,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     29,
+     0,
+     0
+    ],
+    "merged_bw": [
+     39,
+     30,
+     0
+    ],
+    "wrong_temporal": [
+     40,
+     0,
+     0
+    ],
+    "off_grid": [
+     42,
+     42,
+     0
+    ]
+   }
+  },
+  {
+   "id": "wwv_time_signal",
+   "label": "WWV_time_signal",
+   "tier": "B",
+   "temporal": "continuous",
+   "requires": "bandwidth,temporal",
+   "hit": 73,
+   "none": 77,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_grid": [
+     41,
+     0,
+     0
+    ],
+    "off_band": [
+     38,
+     0,
+     0
+    ],
+    "wrong_temporal": [
+     35,
+     0,
+     0
+    ],
+    "merged_bw": [
+     36,
+     11,
+     0
+    ]
+   }
+  },
+  {
+   "id": "cb_radio_27mhz",
+   "label": "CB_radio_27MHz",
+   "tier": "B",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 137,
+   "none": 13,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_grid": [
+     40,
+     39,
+     0
+    ],
+    "off_band": [
+     33,
+     0,
+     0
+    ],
+    "merged_bw": [
+     45,
+     36,
+     0
+    ]
+   }
+  },
+  {
+   "id": "vor_ils_nav",
+   "label": "VOR_ILS_nav",
+   "tier": "B",
+   "temporal": "continuous",
+   "requires": "bandwidth,temporal",
+   "hit": 141,
+   "none": 9,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     40,
+     27,
+     1
+    ],
+    "off_band": [
+     48,
+     0,
+     16
+    ],
+    "wrong_temporal": [
+     41,
+     0,
+     0
+    ],
+    "off_grid": [
+     21,
+     19,
+     0
+    ]
+   }
+  },
+  {
+   "id": "air_band_voice",
+   "label": "Air_band_AM_voice",
+   "tier": "B",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 140,
+   "none": 9,
+   "other": 1,
+   "coarse": 0,
+   "neg": {
+    "off_grid": [
+     36,
+     33,
+     0
+    ],
+    "merged_bw": [
+     36,
+     31,
+     0
+    ],
+    "off_band": [
+     34,
+     0,
+     6
+    ]
+   }
+  },
+  {
+   "id": "acars_vhf",
+   "label": "ACARS",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "channels,bandwidth,burst",
+   "hit": 0,
+   "none": 3,
+   "other": 0,
+   "coarse": 147,
+   "neg": {
+    "off_grid": [
+     32,
+     0,
+     0
+    ],
+    "merged_bw": [
+     37,
+     0,
+     0
+    ],
+    "wrong_temporal": [
+     44,
+     0,
+     0
+    ],
+    "off_band": [
+     37,
+     0,
+     9
+    ]
+   }
+  },
+  {
+   "id": "ssr_adsb_1090",
+   "label": "ADS-B_Mode-S_1090",
+   "tier": "A",
+   "temporal": "bursty",
+   "requires": "channels,bandwidth,temporal",
+   "hit": 137,
+   "none": 13,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     36,
+     7,
+     0
+    ],
+    "off_grid": [
+     35,
+     1,
+     0
+    ],
+    "off_band": [
+     40,
+     0,
+     12
+    ],
+    "wrong_temporal": [
+     39,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "ssr_interrogation_1030",
+   "label": "SSR_interrogation_1030",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "channels,bandwidth,temporal",
+   "hit": 62,
+   "none": 88,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     29,
+     1,
+     0
+    ],
+    "off_grid": [
+     49,
+     0,
+     0
+    ],
+    "wrong_temporal": [
+     36,
+     0,
+     0
+    ],
+    "off_band": [
+     36,
+     0,
+     12
+    ]
+   }
+  },
+  {
+   "id": "dme_tacan",
+   "label": "DME_TACAN",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "raster,bandwidth,temporal",
+   "hit": 145,
+   "none": 5,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     37,
+     0,
+     6
+    ],
+    "merged_bw": [
+     36,
+     10,
+     0
+    ],
+    "off_grid": [
+     42,
+     1,
+     0
+    ],
+    "wrong_temporal": [
+     35,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "marine_vhf",
+   "label": "Marine_VHF",
+   "tier": "B",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 139,
+   "none": 11,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     32,
+     25,
+     0
+    ],
+    "off_grid": [
+     39,
+     38,
+     0
+    ],
+    "off_band": [
+     42,
+     0,
+     14
+    ]
+   }
+  },
+  {
+   "id": "ais",
+   "label": "AIS",
+   "tier": "A",
+   "temporal": "bursty",
+   "requires": "bandwidth,burst",
+   "hit": 48,
+   "none": 30,
+   "other": 1,
+   "coarse": 71,
+   "neg": {
+    "merged_bw": [
+     43,
+     12,
+     0
+    ],
+    "off_band": [
+     33,
+     0,
+     2
+    ],
+    "wrong_temporal": [
+     32,
+     0,
+     0
+    ],
+    "off_grid": [
+     42,
+     12,
+     0
+    ]
+   }
+  },
+  {
+   "id": "lmr_vhf_high",
+   "label": "Narrowband_VHF_150-174",
+   "tier": "B",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 26,
+   "none": 99,
+   "other": 25,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     32,
+     0,
+     9
+    ],
+    "merged_bw": [
+     27,
+     4,
+     3
+    ]
+   }
+  },
+  {
+   "id": "lmr_uhf_450",
+   "label": "Narrowband_UHF_450-470",
+   "tier": "B",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 26,
+   "none": 124,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     38,
+     2,
+     0
+    ],
+    "off_band": [
+     41,
+     0,
+     1
+    ]
+   }
+  },
+  {
+   "id": "frs_gmrs",
+   "label": "FRS_GMRS",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "raster,bandwidth,burst",
+   "hit": 0,
+   "none": 131,
+   "other": 0,
+   "coarse": 19,
+   "neg": {
+    "off_band": [
+     38,
+     0,
+     0
+    ],
+    "off_grid": [
+     38,
+     0,
+     0
+    ],
+    "wrong_temporal": [
+     41,
+     0,
+     0
+    ],
+    "merged_bw": [
+     33,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "public_safety_700",
+   "label": "P25_700MHz_public_safety",
+   "tier": "B",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 144,
+   "none": 6,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     40,
+     29,
+     0
+    ],
+    "off_band": [
+     34,
+     0,
+     1
+    ]
+   }
+  },
+  {
+   "id": "lmr_800_trunked",
+   "label": "LMR_800MHz_trunked",
+   "tier": "B",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 142,
+   "none": 7,
+   "other": 1,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     46,
+     33,
+     0
+    ],
+    "off_band": [
+     31,
+     0,
+     3
+    ],
+    "off_grid": [
+     33,
+     31,
+     0
+    ]
+   }
+  },
+  {
+   "id": "paging_929",
+   "label": "Pager_FLEX_POCSAG_929",
+   "tier": "A",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 142,
+   "none": 8,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_grid": [
+     38,
+     37,
+     0
+    ],
+    "merged_bw": [
+     26,
+     16,
+     0
+    ],
+    "off_band": [
+     43,
+     0,
+     8
+    ]
+   }
+  },
+  {
+   "id": "cell_600_dl",
+   "label": "cellular_downlink_600",
+   "tier": "A",
+   "temporal": "continuous",
+   "requires": "bandwidth,temporal",
+   "hit": 123,
+   "none": 27,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "wrong_temporal": [
+     46,
+     0,
+     0
+    ],
+    "merged_bw": [
+     32,
+     14,
+     0
+    ],
+    "off_band": [
+     24,
+     0,
+     5
+    ]
+   }
+  },
+  {
+   "id": "cell_600_ul",
+   "label": "cellular_uplink_600",
+   "tier": "A",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 133,
+   "none": 17,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     37,
+     0,
+     7
+    ],
+    "merged_bw": [
+     39,
+     17,
+     0
+    ]
+   }
+  },
+  {
+   "id": "cell_700_dl",
+   "label": "cellular_downlink_700",
+   "tier": "A",
+   "temporal": "continuous",
+   "requires": "bandwidth,temporal",
+   "hit": 132,
+   "none": 18,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "wrong_temporal": [
+     39,
+     0,
+     0
+    ],
+    "merged_bw": [
+     46,
+     13,
+     0
+    ],
+    "off_band": [
+     30,
+     0,
+     10
+    ]
+   }
+  },
+  {
+   "id": "cell_700_ul",
+   "label": "cellular_uplink_700",
+   "tier": "A",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 130,
+   "none": 20,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     39,
+     0,
+     1
+    ],
+    "merged_bw": [
+     37,
+     13,
+     0
+    ]
+   }
+  },
+  {
+   "id": "cell_850_dl",
+   "label": "cellular_downlink_850",
+   "tier": "A",
+   "temporal": "continuous",
+   "requires": "bandwidth,temporal",
+   "hit": 125,
+   "none": 25,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     36,
+     11,
+     0
+    ],
+    "off_band": [
+     44,
+     0,
+     14
+    ],
+    "wrong_temporal": [
+     35,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "cell_850_ul",
+   "label": "cellular_uplink_850",
+   "tier": "A",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 129,
+   "none": 21,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     35,
+     0,
+     7
+    ],
+    "merged_bw": [
+     38,
+     12,
+     0
+    ]
+   }
+  },
+  {
+   "id": "cell_1900_dl",
+   "label": "cellular_downlink_1900",
+   "tier": "A",
+   "temporal": "continuous",
+   "requires": "bandwidth,temporal",
+   "hit": 131,
+   "none": 19,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     31,
+     0,
+     6
+    ],
+    "merged_bw": [
+     30,
+     11,
+     0
+    ],
+    "wrong_temporal": [
+     53,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "cell_1900_ul",
+   "label": "cellular_uplink_1900",
+   "tier": "A",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 133,
+   "none": 17,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     34,
+     0,
+     2
+    ],
+    "merged_bw": [
+     32,
+     15,
+     0
+    ]
+   }
+  },
+  {
+   "id": "cell_aws_dl",
+   "label": "cellular_downlink_AWS",
+   "tier": "A",
+   "temporal": "continuous",
+   "requires": "bandwidth,temporal",
+   "hit": 139,
+   "none": 11,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     28,
+     0,
+     5
+    ],
+    "merged_bw": [
+     47,
+     20,
+     0
+    ],
+    "wrong_temporal": [
+     38,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "cell_aws_ul",
+   "label": "cellular_uplink_AWS",
+   "tier": "A",
+   "temporal": "either",
+   "requires": "bandwidth",
+   "hit": 132,
+   "none": 18,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     37,
+     0,
+     3
+    ],
+    "merged_bw": [
+     40,
+     20,
+     0
+    ]
+   }
+  },
+  {
+   "id": "cell_2500_tdd",
+   "label": "cellular_TDD_2500",
+   "tier": "A",
+   "temporal": "tdd",
+   "requires": "bandwidth",
+   "hit": 128,
+   "none": 22,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "wrong_temporal": [
+     39,
+     0,
+     0
+    ],
+    "off_band": [
+     30,
+     0,
+     3
+    ],
+    "merged_bw": [
+     40,
+     18,
+     0
+    ]
+   }
+  },
+  {
+   "id": "cbrs_3550",
+   "label": "CBRS_3.5GHz_TDD",
+   "tier": "B",
+   "temporal": "tdd",
+   "requires": "bandwidth",
+   "hit": 120,
+   "none": 30,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "wrong_temporal": [
+     33,
+     0,
+     0
+    ],
+    "merged_bw": [
+     43,
+     12,
+     0
+    ],
+    "off_band": [
+     34,
+     0,
+     5
+    ]
+   }
+  },
+  {
+   "id": "cell_cband_tdd",
+   "label": "cellular_TDD_C-band",
+   "tier": "A",
+   "temporal": "tdd",
+   "requires": "bandwidth",
+   "hit": 137,
+   "none": 13,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     43,
+     0,
+     0
+    ],
+    "wrong_temporal": [
+     38,
+     0,
+     0
+    ],
+    "merged_bw": [
+     39,
+     13,
+     0
+    ]
+   }
+  },
+  {
+   "id": "dect_6_0",
+   "label": "DECT_6.0_cordless",
+   "tier": "B",
+   "temporal": "either",
+   "requires": "channels,bandwidth",
+   "hit": 144,
+   "none": 6,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     42,
+     0,
+     5
+    ],
+    "merged_bw": [
+     34,
+     0,
+     0
+    ],
+    "off_grid": [
+     31,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "ism_900_generic",
+   "label": "ISM_900MHz_device",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "bandwidth,temporal",
+   "hit": 64,
+   "none": 86,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     40,
+     10,
+     0
+    ],
+    "off_band": [
+     33,
+     0,
+     7
+    ],
+    "wrong_temporal": [
+     38,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "lora_us915",
+   "label": "LoRa_US915",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "raster,bandwidth,burst",
+   "hit": 5,
+   "none": 144,
+   "other": 0,
+   "coarse": 1,
+   "neg": {
+    "wrong_temporal": [
+     35,
+     0,
+     0
+    ],
+    "merged_bw": [
+     41,
+     0,
+     0
+    ],
+    "off_band": [
+     45,
+     0,
+     7
+    ],
+    "off_grid": [
+     29,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "zwave_908",
+   "label": "Z-Wave_908",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "channels,bandwidth,burst",
+   "hit": 94,
+   "none": 31,
+   "other": 0,
+   "coarse": 25,
+   "neg": {
+    "off_band": [
+     34,
+     0,
+     7
+    ],
+    "wrong_temporal": [
+     37,
+     0,
+     0
+    ],
+    "merged_bw": [
+     42,
+     10,
+     0
+    ],
+    "off_grid": [
+     37,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "wifi_2g4",
+   "label": "WiFi_2.4GHz",
+   "tier": "A",
+   "temporal": "bursty",
+   "requires": "channels,bandwidth",
+   "hit": 108,
+   "none": 42,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_grid": [
+     40,
+     0,
+     0
+    ],
+    "merged_bw": [
+     33,
+     4,
+     0
+    ],
+    "off_band": [
+     43,
+     0,
+     2
+    ],
+    "wrong_temporal": [
+     34,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "bluetooth_classic",
+   "label": "Bluetooth_BR_EDR",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "raster,bandwidth,burst",
+   "hit": 117,
+   "none": 33,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "wrong_temporal": [
+     44,
+     0,
+     0
+    ],
+    "merged_bw": [
+     47,
+     0,
+     7
+    ],
+    "off_grid": [
+     27,
+     1,
+     0
+    ],
+    "off_band": [
+     32,
+     0,
+     4
+    ]
+   }
+  },
+  {
+   "id": "bluetooth_le",
+   "label": "Bluetooth_LE",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "raster,bandwidth,burst",
+   "hit": 91,
+   "none": 56,
+   "other": 3,
+   "coarse": 0,
+   "neg": {
+    "off_grid": [
+     40,
+     0,
+     3
+    ],
+    "merged_bw": [
+     42,
+     0,
+     0
+    ],
+    "wrong_temporal": [
+     27,
+     0,
+     0
+    ],
+    "off_band": [
+     41,
+     0,
+     3
+    ]
+   }
+  },
+  {
+   "id": "zigbee_802154",
+   "label": "Zigbee_802.15.4",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "raster,bandwidth,burst",
+   "hit": 92,
+   "none": 58,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "wrong_temporal": [
+     47,
+     0,
+     0
+    ],
+    "off_band": [
+     36,
+     0,
+     2
+    ],
+    "off_grid": [
+     36,
+     0,
+     0
+    ],
+    "merged_bw": [
+     31,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "wifi_5g",
+   "label": "WiFi_5GHz",
+   "tier": "A",
+   "temporal": "bursty",
+   "requires": "channels,bandwidth",
+   "hit": 86,
+   "none": 64,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "wrong_temporal": [
+     46,
+     0,
+     0
+    ],
+    "merged_bw": [
+     38,
+     2,
+     0
+    ],
+    "off_grid": [
+     34,
+     2,
+     0
+    ],
+    "off_band": [
+     32,
+     0,
+     2
+    ]
+   }
+  },
+  {
+   "id": "wifi_6e",
+   "label": "WiFi_6GHz",
+   "tier": "A",
+   "temporal": "bursty",
+   "requires": "raster,bandwidth",
+   "hit": 79,
+   "none": 71,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     40,
+     6,
+     0
+    ],
+    "wrong_temporal": [
+     32,
+     0,
+     0
+    ],
+    "off_band": [
+     42,
+     0,
+     0
+    ],
+    "off_grid": [
+     36,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "ism_433",
+   "label": "ISM_433MHz_remote",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "bandwidth,burst",
+   "hit": 21,
+   "none": 129,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "wrong_temporal": [
+     41,
+     0,
+     0
+    ],
+    "merged_bw": [
+     45,
+     1,
+     0
+    ],
+    "off_band": [
+     36,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "ism_315",
+   "label": "Keyfob_TPMS_315MHz",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "bandwidth,burst",
+   "hit": 22,
+   "none": 128,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "off_band": [
+     37,
+     0,
+     0
+    ],
+    "merged_bw": [
+     38,
+     2,
+     0
+    ],
+    "wrong_temporal": [
+     43,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "l_band_radar",
+   "label": "L-band_radar_ATC",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "bandwidth,burst",
+   "hit": 128,
+   "none": 22,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     46,
+     9,
+     0
+    ],
+    "off_band": [
+     37,
+     0,
+     1
+    ],
+    "wrong_temporal": [
+     31,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "s_band_radar",
+   "label": "S-band_radar",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "bandwidth,burst",
+   "hit": 131,
+   "none": 19,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     41,
+     12,
+     0
+    ],
+    "wrong_temporal": [
+     42,
+     0,
+     0
+    ],
+    "off_band": [
+     33,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "sirius_xm",
+   "label": "SiriusXM_satellite_radio",
+   "tier": "B",
+   "temporal": "continuous",
+   "requires": "channels,bandwidth,temporal",
+   "hit": 120,
+   "none": 30,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     42,
+     7,
+     0
+    ],
+    "wrong_temporal": [
+     38,
+     0,
+     0
+    ],
+    "off_band": [
+     38,
+     0,
+     8
+    ],
+    "off_grid": [
+     32,
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "id": "iridium",
+   "label": "Iridium_L-band",
+   "tier": "B",
+   "temporal": "bursty",
+   "requires": "bandwidth,burst",
+   "hit": 141,
+   "none": 9,
+   "other": 0,
+   "coarse": 0,
+   "neg": {
+    "merged_bw": [
+     39,
+     22,
+     0
+    ],
+    "off_grid": [
+     44,
+     38,
+     0
+    ],
+    "off_band": [
+     29,
+     0,
+     3
+    ],
+    "wrong_temporal": [
+     38,
+     0,
+     0
+    ]
+   }
+  }
+ ],
+ "tot": {
+  "pos": 7650,
+  "hit": 5480,
+  "coarse": 264,
+  "other": 33,
+  "neg": 6320,
+  "neg_same": 930,
+  "neg_other": 254
+ },
+ "unusual": {
+  "drone OFDM 10/20 MHz off-grid at 2.4 GHz": 0,
+  "narrow hopper in the 1.3 GHz quiet band": 0,
+  "40 MHz OFDM at 5.9 GHz": 0,
+  "continuous 2 MHz carrier at 1.5 GHz": 0
+ },
+ "u_lab": {},
+ "conf_matrix": {
+  "NOAA_weather_radio|Marine_VHF": 1,
+  "AM_broadcast|DC_spur_LO_leakage": 1,
+  "Air_band_AM_voice|VOR_ILS_nav": 1,
+  "AIS|NOAA_weather_radio": 1,
+  "Narrowband_VHF_150-174|Marine_VHF": 23,
+  "Narrowband_VHF_150-174|NOAA_weather_radio": 2,
+  "LMR_800MHz_trunked|DC_spur_LO_leakage": 1,
+  "Bluetooth_LE|Zigbee_802.15.4": 3
+ }
+}
