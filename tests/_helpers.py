@@ -19,8 +19,9 @@ SHARED_OOD = Path("/srv/shared/Datasets/ARGUS/OOD_captures")
 
 # lut_regions.csv columns the restructure must leave identical (sdw_seconds is a run time)
 REGION_COLUMNS = ["estimate", "entry", "variant", "confidence", "verified", "contradictions", "decoded"]
-# ... and the evidence-ladder columns pinned by the *_ladder baselines (phase 2A)
-LADDER_COLUMNS = REGION_COLUMNS + ["level", "integrity_bits", "payload", "encryption", "verified_by", "decode_attempts"]
+# ... and the evidence-ladder columns pinned by the *_ladder baselines (phase 2A), with the stage-1 tie set and what
+# settled it (phase 2C)
+LADDER_COLUMNS = REGION_COLUMNS + ["level", "integrity_bits", "payload", "encryption", "verified_by", "decode_attempts", "alternatives", "resolved_by"]
 
 
 def ood_roots() -> list[Path]:

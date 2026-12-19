@@ -11,7 +11,9 @@ original script ran on the manifest. Expected (corrected library, tests/data/loo
 mislabel 0.003, negatives labelled as the entry 0.139 at n 150, seed 1, with every per-entry count identical. (The
 uncorrected library of f60ea81 gave 0.716 / 0.004 / 0.147, tests/data/lookup_f60ea81.json; one random stream runs
 through all entries, so a corrected range changes the draws of every later entry too: docs/catalog/CORRECTIONS_APPLIED.md
-section 4.5 has the breakdown.)
+section 4.5 has the breakdown.) Since phase 2C a look-up that cannot separate two or three labels names them all
+("~A|B"); the counts above are unchanged (a tie is no single label) and `split` divides each outcome further: labelled
+(exact / parent / other), a tie that names the entry (or its parent), a tie that does not, none (SPLIT_EXPECTED).
 
   python -m pytest tests/test_look_up_synthetic.py
   python -m tests.test_look_up_synthetic [--n 150] [--seed 1]        # writes tests/results/synthetic_lookup_eval.md
@@ -109,6 +111,12 @@ def label_of(track, manifest):
     return (best.label if best else None), why
 
 
+def decision_of(track, manifest):
+    """(single label or None, the labels of a tie, why)."""
+    dn = decide(track, manifest)
+    return (dn.best.label if dn.best else None), [m.label for m in dn.alternatives], dn.why
+
+
 def evaluate(n: int = 150, seed: int = 1, manifest=None) -> dict:
     """Positives, single-violation negatives and unusual emitters per labelable entry (the original script's loops)."""
     a = argparse.Namespace(n=n, seed=seed)
@@ -120,6 +128,7 @@ def evaluate(n: int = 150, seed: int = 1, manifest=None) -> dict:
     rows = []
     tot = Counter()
     conf_matrix = Counter()
+    split = Counter()            # positives: exact / parent / other / tie_with_entry / tie_without_entry / none; negatives and unusual: ties
     for e in entries:
         temporal = e["temporal"]
         burst = (e.get("burst_s") or {"min": 1e-4, "max": 1e-2})
@@ -129,11 +138,18 @@ def evaluate(n: int = 150, seed: int = 1, manifest=None) -> dict:
         for _ in range(a.n):
             tmode = temporal if temporal != "either" else rng.choice(["continuous", "bursty"])
             t = make_track(rng, pick_fc(rng, e), pick_bw(rng, e), tmode, burst_range)
-            lab, _ = label_of(t, m)
+            lab, alts, _ = decision_of(t, m)
             if lab == e["label"]:
                 hit += 1
             elif lab is None:
                 none += 1
+                if not alts:
+                    split["pos_none"] += 1
+                elif e["label"] in alts or parent_label.get(e["label"]) in alts:
+                    split["pos_tie_with_entry"] += 1
+                else:
+                    split["pos_tie_without_entry"] += 1
+                    split[f"pos_tie_without_entry:{e['id']}"] += 1
             elif lab == parent_label.get(e["label"]):
                 coarse += 1          # the generic parent (e.g. ISM_900MHz_device for LoRa) is still correct
             else:
@@ -165,7 +181,9 @@ def evaluate(n: int = 150, seed: int = 1, manifest=None) -> dict:
                 if temporal == "either":
                     continue
             t = make_track(rng, fc, bw, tmode, burst_range)
-            lab, _ = label_of(t, m)
+            lab, alts, _ = decision_of(t, m)
+            if alts:
+                split["neg_tie_with_entry" if e["label"] in alts else "neg_tie_without_entry"] += 1
             neg[kind][0] += 1
             if lab == e["label"]:
                 neg[kind][1] += 1
@@ -201,11 +219,15 @@ def evaluate(n: int = 150, seed: int = 1, manifest=None) -> dict:
                 t = make_track(rng, rng.uniform(5880e6, 5920e6), 40e6, "bursty", (0.5e-3, 5e-3))
             else:
                 t = make_track(rng, rng.uniform(1450e6, 1520e6), 2e6, "continuous", (1, 1))
-            lab, _ = label_of(t, m)
+            lab, alts, _ = decision_of(t, m)
+            if alts:
+                split["unusual_tie"] += 1
             if lab is not None:
                 unusual[name] += 1
                 u_lab[(name, lab)] += 1
-    return {"rows": rows, "tot": dict(tot), "unusual": unusual, "u_lab": u_lab, "conf_matrix": conf_matrix, "entries": entries, "n": a.n, "seed": a.seed}
+    split["pos_exact"], split["pos_parent"], split["pos_other"] = tot["hit"], tot["coarse"], tot["other"]
+    return {"rows": rows, "tot": dict(tot), "unusual": unusual, "u_lab": u_lab, "conf_matrix": conf_matrix, "entries": entries, "n": a.n, "seed": a.seed,
+            "split": dict(split)}
 
 
 def write_report(ev: dict, out: Path) -> None:
@@ -219,7 +241,10 @@ def write_report(ev: dict, out: Path) -> None:
          "`wrong_temporal` (continuous <-> bursty).", "",
          f"**Positives:** exact label {tot['hit'] / tot['pos']:.3f} ({tot['hit']}/{tot['pos']}), generic parent label {tot['coarse'] / tot['pos']:.3f}, "
          f"mislabelled as another entry {tot['other'] / tot['pos']:.3f} ({tot['other']}); the rest stay \"signal\".  ",
-         f"**Negatives:** labelled as the violated entry {tot['neg_same'] / max(tot['neg'], 1):.3f} ({tot['neg_same']}/{tot['neg']}), labelled as some other entry {tot['neg_other'] / max(tot['neg'], 1):.3f}.", "",
+         f"**Negatives:** labelled as the violated entry {tot['neg_same'] / max(tot['neg'], 1):.3f} ({tot['neg_same']}/{tot['neg']}), labelled as some other entry {tot['neg_other'] / max(tot['neg'], 1):.3f}.  ",
+         f"**Ties** (\"~A|B\", counted above as no label): positives {ev['split'].get('pos_tie_with_entry', 0)} naming the entry or its parent, "
+         f"{ev['split'].get('pos_tie_without_entry', 0)} not; negatives {ev['split'].get('neg_tie_with_entry', 0)} naming the violated entry, "
+         f"{ev['split'].get('neg_tie_without_entry', 0)} not; unusual emitters {ev['split'].get('unusual_tie', 0)}.", "",
          "Low recall for narrow channels (NBFM voice, pagers, AIS) is expected at coarse capture rates: a 12 kHz channel at 200 MSps is a one-bin box and its raster cannot be checked, "
          "so the look-up keeps \"signal\" unless the band alone identifies the service.", "",
          "| entry | tier | temporal | requires | recall | parent label | mislabelled | off_band | off_grid | merged_bw | wrong_temporal |", "|---|---|---|---|---|---|---|---|---|---|---|"]
@@ -248,9 +273,16 @@ def summary(ev: dict) -> str:
             f"unusual labelled: {ev['unusual']}")
 
 
+# phase 2C: of the 2001 positives without a single label, 136 are ties that name the entry and none a tie without it;
+# 12 of the 6331 negatives are ties (6 name the violated entry); no unusual emitter is a tie
+SPLIT_EXPECTED = {"pos_exact": 5343, "pos_parent": 282, "pos_other": 24, "pos_tie_with_entry": 136, "pos_none": 1865,
+                  "neg_tie_with_entry": 6, "neg_tie_without_entry": 6}
+
+
 def test_look_up_matches_corrected():
     want = json.loads((DATA / "lookup_corrected.json").read_text())
     ev = evaluate(150, 1)
+    assert ev["split"] == SPLIT_EXPECTED                                   # labelled / tie with the entry / tie without / none
     assert summary(ev).startswith("recall 0.698, mislabel 0.003, negatives labelled-as-entry 0.139")
     assert ev["tot"] == want["tot"]
     assert ev["unusual"] == want["unusual"]
