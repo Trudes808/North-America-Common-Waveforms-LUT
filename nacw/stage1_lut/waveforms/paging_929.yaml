@@ -33,4 +33,4 @@ sweep:
   rates_hz: [5.0e6]
   gain_start_db: 40
 
-source: "FLEX protocol (Motorola, 1993; ITU-R M.584-2 Annex 3): 2-FSK 1600 bps and 4-FSK 1600 / 3200 sym/s (3200 / 6400 bps), deviations +-4.8 kHz (outer) / +-1.6 kHz (inner), 25 kHz channels, frames of 1.875 s, 128 frames per 4-minute cycle; POCSAG (CCIR Radiopaging Code No. 1, ITU-R M.584): 2-FSK 512 / 1200 / 2400 bps, +-4.5 kHz, 17-codeword batches"
+source: "FLEX protocol (Motorola, 1993; ITU-R M.584-2 Annex 2 (FLEX-TD; there is no Annex 3, corrected 2026-12-19 C102)): 2-FSK 1600 bps and 4-FSK 1600 / 3200 sym/s (3200 / 6400 bps), deviations +-4.8 kHz (outer) / +-1.6 kHz (inner), 25 kHz channels, frames of 1.875 s, 128 frames per 4-minute cycle; POCSAG (CCIR Radiopaging Code No. 1, ITU-R M.584-2 Annex 1): 2-FSK 512 / 1200 / 2400 bps, +-4.5 kHz, 17-codeword batches"
