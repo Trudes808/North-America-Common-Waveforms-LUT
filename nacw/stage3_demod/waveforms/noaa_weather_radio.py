@@ -102,7 +102,7 @@ def decode_nwr(iq, fs: float, fc: float, handoff: dict | None = None) -> DemodRe
     if good:
         d.payload = Payload.CLEAR
         d.encryption = "none: analog NBFM voice and SAME are never encrypted (the audio is not kept)"
-        d.variant = "SAME" if m is not None else ("WAT" if d.fields["wat_present"] else "voice")
+        d.variant = "SAME" if m is not None else ("WAT" if d.fields["wat_present"] else "")      # plain voice: no variant
     d.seconds = time.time() - t0
     return d
 
