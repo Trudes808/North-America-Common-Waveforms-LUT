@@ -1,110 +1,31 @@
-#!/usr/bin/env python3
 """Signal descriptor words (SDW): measure the physical-layer parameters of a detected emission from the IQ.
 
 The comms analogue of an ELINT pulse descriptor word. For every tracked emission (detector boxes grouped across
-frames, as in common_waveforms_look_up.py) the band is extracted from the capture IQ and measured without any
-knowledge of the library: envelope and timing at two scales, periodicities, OFDM cyclic-prefix structure,
-symbol-rate lines, modulation-class features, FM/AM demodulated tones. lut_classify.py then matches the SDW
-against the library descriptors.
+frames, core.tracks) the band is extracted from the capture IQ and measured without any knowledge of the library:
+envelope and timing at two scales, periodicities, OFDM cyclic-prefix structure, symbol-rate lines, modulation-class
+features, FM/AM demodulated tones. stage1_lut.descriptor_score then matches the SDW against the library descriptors.
 
-    python3 measure_descriptors.py <capture>.sigmf-meta            # SDW of every annotated region group
-    python3 measure_descriptors.py <capture folder> --masks M12S
-    python3 measure_descriptors.py <dir>_preprocessed --select fm_broadcast --out sdw.json
+    nacw measure <capture>.sigmf-meta            # SDW of every annotated region group
+    nacw measure <capture folder> --masks M12S
+    nacw measure <dir>_preprocessed --select fm_broadcast --out sdw.json
 
-Every SDW field says whether it was measured; unmeasured fields are neutral in the matcher.
+Every SDW field says whether it was measured; unmeasured fields are neutral in the matcher. Moved from
+measure_descriptors.py (CaptureIQ is now core.capture, the CLI nacw.cli).
 """
 from __future__ import annotations
 
-import argparse
-import json
 import math
-import sys
 import time
-from pathlib import Path
 
 import numpy as np
 from scipy import signal as sps
 from scipy import ndimage
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-import common_waveforms_look_up as lk  # noqa: E402
-import manifest_io as mio  # noqa: E402
+from ..core.capture import CaptureIQ
+from ..core.tracks import Track
 
 VERSION = "measure_descriptors.py 0.1 (lut_classification_experiment)"
-MAX_SAMPLES = 64 << 20          # samples of a capture analysed per track (0.26 s at 250 MSps, the whole second below 64 MSps)
-CHUNK = 1 << 20                 # overlap-save FFT chunk
-GUARD = 1 << 13                 # samples discarded at both ends of every chunk (brick-wall filter wrap-around)
 ENV_GRID_S = 10e-6              # on/off envelope grid for periodicity analysis
-
-
-# =========================================================================================== capture + band extraction
-class CaptureIQ:
-    """Memory-mapped access to a SigMF recording, plus cached chunk FFTs for band extraction."""
-
-    def __init__(self, path: Path, dtype: str, rate: float, fc: float, max_samples: int = MAX_SAMPLES):
-        self.path, self.dtype, self.rate, self.fc = Path(path), dtype, float(rate), float(fc)
-        np_t, per, bps = lk._DTYPES.get(dtype, lk._DTYPES["cf32_le"])
-        self.np_t, self.per, self.bps = np_t, per, bps
-        self.n_total = self.path.stat().st_size // bps
-        self.n = int(min(self.n_total, max_samples))
-        self._mm = np.memmap(self.path, dtype=np_t, mode="r")
-        self._ffts: dict[int, np.ndarray] = {}
-        self.hop = CHUNK - 2 * GUARD
-        self.n_chunks = max(1, int(math.ceil(self.n / self.hop)))
-
-    def read(self, start: int, count: int) -> np.ndarray:
-        start = max(0, min(start, self.n_total))
-        count = max(0, min(count, self.n_total - start))
-        if self.per == 2:
-            raw = self._mm[2 * start: 2 * (start + count)]
-            return raw[0::2].astype(np.float32) + 1j * raw[1::2].astype(np.float32)
-        return np.asarray(self._mm[start: start + count]).astype(np.complex64)
-
-    def chunk_fft(self, k: int) -> np.ndarray:
-        """FFT of chunk k: input samples [k*hop - GUARD, k*hop - GUARD + CHUNK), zero padded outside the window."""
-        if k in self._ffts:
-            return self._ffts[k]
-        s = k * self.hop - GUARD
-        buf = np.zeros(CHUNK, dtype=np.complex64)
-        a, b = max(s, 0), min(s + CHUNK, self.n)
-        if b > a:
-            buf[a - s: b - s] = self.read(a, b - a)
-        X = np.fft.fft(buf).astype(np.complex64)
-        if len(self._ffts) > 96:
-            self._ffts.pop(next(iter(self._ffts)))
-        self._ffts[k] = X
-        return X
-
-    def extract(self, f_abs_center: float, bw: float, oversample: float = 2.5, t0: float = 0.0, t1: float | None = None):
-        """Band-pass + mix + decimate by overlap-save FFT: returns (y complex64, fs, t_start_s)."""
-        q = 1
-        target = oversample * bw
-        while self.rate / (q * 2) >= target and q * 2 <= CHUNK // 32:
-            q *= 2
-        fs = self.rate / q
-        M = CHUNK // q
-        k_off = int(round((f_abs_center - self.fc) / self.rate * CHUNK))
-        n0 = int(t0 * self.rate)
-        n1 = self.n if t1 is None else int(min(t1 * self.rate, self.n))
-        k_first, k_last = n0 // self.hop, max(n0, n1 - 1) // self.hop
-        out = []
-        for k in range(k_first, k_last + 1):
-            X = np.roll(self.chunk_fft(k), -k_off)
-            Y = np.concatenate([X[: M // 2], X[-M // 2:]])
-            y = (np.fft.ifft(Y) / q).astype(np.complex64)
-            # the bin shift mixes relative to the chunk start; rotate so the mixer phase is continuous in absolute time
-            # (otherwise every chunk boundary carries a phase jump of 2 pi k_off hop / CHUNK)
-            s = k * self.hop - GUARD
-            y *= np.complex64(np.exp(-2j * np.pi * k_off * s / CHUNK))
-            g = GUARD // q
-            out.append(y[g: M - g] if M > 2 * g else y)
-        y = np.concatenate(out) if out else np.zeros(0, dtype=np.complex64)
-        start_sample = k_first * self.hop
-        # trim to [n0, n1)
-        a = (n0 - start_sample) // q
-        b = a + (n1 - n0) // q
-        return y[max(a, 0): max(b, 0)], fs, n0 / self.rate
 
 
 # =========================================================================================== small helpers
@@ -699,7 +620,7 @@ def hd_sidebands(y: np.ndarray, fs: float) -> dict:
 
 
 # =========================================================================================== per track
-def _region_intervals(track: lk.Track, margin_s: float) -> np.ndarray:
+def _region_intervals(track: Track, margin_s: float) -> np.ndarray:
     iv = np.array(sorted((r.t0 - margin_s, r.t0 + r.dur + margin_s) for r in track.regions), dtype=np.float64)
     merged = [list(iv[0])]
     for a, b in iv[1:]:
@@ -733,7 +654,7 @@ def _bursts_in(bursts: list, iv: np.ndarray) -> list:
     return out
 
 
-def measure_track(track: lk.Track, cap: CaptureIQ, want_fm: bool = True) -> dict:
+def measure_track(track: Track, cap: CaptureIQ, want_fm: bool = True) -> dict:
     t_start = time.time()
     bw = max(track.bw, 2 * track.bin_hz)
     fc = track.fc
@@ -825,7 +746,7 @@ def measure_track(track: lk.Track, cap: CaptureIQ, want_fm: bool = True) -> dict
 
 
 # =========================================================================================== band level
-def measure_band(track_sdws: list[tuple[lk.Track, dict]], span_s: float) -> dict:
+def measure_band(track_sdws: list[tuple[Track, dict]], span_s: float) -> dict:
     """Deinterleave the coarse bursts of every bursty track of a capture: hop statistics, SIFS+ACK pairs,
     advertising-channel triplets."""
     rows = []
@@ -872,56 +793,9 @@ def measure_band(track_sdws: list[tuple[lk.Track, dict]], span_s: float) -> dict
     return out
 
 
-# =========================================================================================== CLI
 def _json_default(o):
     if isinstance(o, (np.floating, np.integer)):
         return o.item()
     if isinstance(o, np.ndarray):
         return o.tolist()
     return str(o)
-
-
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("input")
-    ap.add_argument("--masks", default=None)
-    ap.add_argument("--cols", type=int, default=None)
-    ap.add_argument("--select", nargs="*", default=None, help="only tracks whose id is listed, or captures matching these substrings")
-    ap.add_argument("--max-tracks", type=int, default=0)
-    ap.add_argument("--out", default=None, help="JSON output (default: sdw.json next to the input)")
-    a = ap.parse_args(argv)
-    inp = Path(a.input).expanduser()
-    if a.masks:
-        caps = lk.regions_from_masks(inp, a.masks)
-    elif inp.is_file():
-        caps = lk.regions_from_sigmf(inp, a.cols)
-    else:
-        caps = lk.regions_from_preprocessed(inp, a.cols)
-    result = {}
-    for stem, cap in caps.items():
-        if a.select and not any(s in stem for s in a.select):
-            continue
-        if not cap.get("data_path"):
-            print(f"skip {stem}: no IQ", file=sys.stderr)
-            continue
-        tracks = lk.build_tracks(cap["regions"], cap["n_frames"])
-        ciq = CaptureIQ(cap["data_path"], cap["dtype"], cap["rate"], cap["fc"])
-        done = []
-        for t in tracks[: a.max_tracks or None]:
-            s = measure_track(t, ciq)
-            done.append((t, s))
-            m = s.get("mod", {})
-            print(f"{stem} track {t.tid}: {t.fc / 1e6:.4f} MHz bw {t.bw / 1e3:.1f} kHz {t.temporal}: class {m.get('class')} ({m.get('class_conf')}), "
-                  f"snr {m.get('snr_db')} dB, cv {m.get('env_cv')}, dev {m.get('dev_p99_hz')} Hz, ofdm {s['ofdm'].get('scs_hz', '')} lines {s['lines'].get('abs2', [])[:1]} "
-                  f"{s['lines'].get('finst', [])[:1]} coarse n {s['coarse'].get('n')} p50 {s['coarse'].get('dur_p50')} pri {s['coarse'].get('pri', [])[:2]} ({s['seconds']} s)", flush=True)
-        band = measure_band(done, ciq.n / ciq.rate)
-        result[stem] = {"tracks": {t.tid: s for t, s in done}, "band": band}
-        print(f"{stem}: band {band}")
-    out = Path(a.out) if a.out else (inp.parent if inp.is_file() else inp) / "sdw.json"
-    out.write_text(json.dumps(result, default=_json_default))
-    print(f"wrote {out}")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
