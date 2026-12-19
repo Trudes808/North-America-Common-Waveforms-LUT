@@ -1,0 +1,98 @@
+"""Sliding-window syndrome search for a linear (or affine) block code on 64-bit windows, on NumPy or CuPy.
+
+A sync word that is a codeword (Bluetooth BR/EDR's access code, any BCH sync) is found blind by computing, at every
+bit position of every phase row, the syndrome of the 64-bit window that starts there and looking it up in the table
+of syndromes of the correctable error patterns:
+
+    tabs = byte_tables(lin_syndrome)               # (8, 256) uint64: the syndrome map, one byte of the window at a time
+    words = sliding_words(bits)                    # (..., n - 63) uint64, bit k of word i = bits[..., i + k]
+    syn = window_syndromes(words, tabs) ^ offset   # affine codes: offset = the syndrome of the code's zero word
+    hit, idx = lookup(syn, sorted_syndromes)       # idx into the sorted table (its error patterns / weights)
+
+`lin_syndrome(word: int) -> int` is the linear syndrome map (Python ints, bit k = window bit k); it is evaluated
+256 x 8 times on the host, once, and the tables are cached by the caller. Every step is a vectorised integer
+operation (shifts, gathers, XOR, searchsorted), so a whole capture's windows are checked without a host round trip.
+"""
+from __future__ import annotations
+
+from itertools import combinations
+
+import numpy as np
+
+from ..backend import xp_of
+
+
+def byte_tables(lin_syndrome, width: int = 64) -> np.ndarray:
+    """(width / 8, 256) uint64: row j, column b = lin_syndrome(b << 8 j). The syndrome of a word is the XOR of the
+    rows indexed by its bytes (linearity)."""
+    nb = width // 8
+    t = np.zeros((nb, 256), dtype=np.uint64)
+    for j in range(nb):
+        for b in range(256):
+            t[j, b] = np.uint64(int(lin_syndrome(b << (8 * j))))
+    return t
+
+
+def error_table(lin_syndrome, max_err: int, width: int = 64, positions=None):
+    """The syndromes of every error pattern of weight <= max_err (over `positions`, default all bits), sorted:
+    (syndromes uint64, weights int8, patterns uint64). Raises when two patterns share a syndrome (the code cannot
+    correct that many errors)."""
+    pos = list(range(width)) if positions is None else list(positions)
+    syn, wt, pat = [], [], []
+    for e in range(max_err + 1):
+        for c in combinations(pos, e):
+            err = 0
+            for p in c:
+                err |= 1 << p
+            syn.append(int(lin_syndrome(err)))
+            wt.append(e)
+            pat.append(err)
+    s = np.array(syn, dtype=np.uint64)
+    o = np.argsort(s, kind="stable")
+    s, w, p = s[o], np.array(wt, dtype=np.int8)[o], np.array(pat, dtype=np.uint64)[o]
+    if len(np.unique(s)) != len(s):
+        raise ValueError(f"two error patterns of weight <= {max_err} share a syndrome")
+    return s, w, p
+
+
+def sliding_words(bits, width: int = 64):
+    """bits (..., n) 0/1 -> (..., n - width + 1) uint64 words, bit k of word i = bits[..., i + k] (the first bit in
+    time is the least significant). width a multiple of 8, at most 64."""
+    xp = xp_of(bits)
+    if width % 8 or not 0 < width <= 64:
+        raise ValueError("width must be a multiple of 8, at most 64")
+    b = bits.astype(xp.uint64)
+    n = b.shape[-1]
+    m8 = n - 7
+    if n < width:
+        return xp.zeros(b.shape[:-1] + (0,), dtype=xp.uint64)
+    b8 = xp.zeros(b.shape[:-1] + (m8,), dtype=xp.uint64)
+    for k in range(8):
+        b8 |= b[..., k: k + m8] << xp.uint64(k)
+    m = n - width + 1
+    w = xp.zeros(b.shape[:-1] + (m,), dtype=xp.uint64)
+    for j in range(width // 8):
+        w |= b8[..., 8 * j: 8 * j + m] << xp.uint64(8 * j)
+    return w
+
+
+def window_syndromes(words, tables):
+    """Syndromes (uint64) of the words through the byte tables of `byte_tables`."""
+    xp = xp_of(words)
+    t = xp.asarray(tables)
+    s = xp.zeros(words.shape, dtype=xp.uint64)
+    for j in range(t.shape[0]):
+        s ^= t[j][((words >> xp.uint64(8 * j)) & xp.uint64(0xFF)).astype(xp.int64)]
+    return s
+
+
+def lookup(syn, sorted_syndromes):
+    """(found bool, index into the sorted table) for every syndrome."""
+    xp = xp_of(syn)
+    tab = xp.asarray(sorted_syndromes)
+    i = xp.minimum(xp.searchsorted(tab, syn), tab.shape[0] - 1)
+    return tab[i] == syn, i
+
+
+def popcount64(v: int) -> int:
+    return bin(int(v)).count("1")
