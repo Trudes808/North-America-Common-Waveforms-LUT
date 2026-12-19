@@ -7,6 +7,19 @@ the cascade reports the emission as CONFIRMED. It also says what it learned abou
 encrypted according to the protocol's own indicator, proprietary, or not attempted.
 
 One file per waveform in `waveforms/`, named by the waveform id, each with a module-level `DEMODULATOR`.
+
+Conventions (the reference implementation is `waveforms/bluetooth_le.py`):
+
+  * After a verifier ran, `demod(em, ver)` decodes the band the verifier cut (`Emission.extract_cached`) at the
+    carrier, phase and sync positions of `ver.handoff`: no second search. Without `ver` it still works on its
+    own, by calling the same waveform's stage-2 search (`from ...stage2_verify.waveforms import <id> as s2`;
+    call `s2.<function>` through the module so tests can count searches).
+  * `ok` = an integrity check passed; `integrity_bits` = the check bits of the frames that passed, net of
+    log2 of every alignment / hypothesis tried (`integrity_bits()` below; Golay / RS / Hamming decodes count
+    their bits net of the corrections made: `nacw.core.fec.*.decode_bits`). The cascade confirms only when
+    `ok and not weak and integrity_bits >= 24` (pipeline.confidence.CONFIRM_MIN_INTEGRITY_BITS).
+  * `payload` / `encryption` only from the protocol's own clear-text indicator; "not read" when the field that
+    carries it was not decoded. `depth`: D1 physical, D2 link (checks pass), D3 content, D4 payload state.
 """
 from __future__ import annotations
 
@@ -14,13 +27,28 @@ import math
 import time
 
 from ..core.channels import centres_for
-from ..core.types import DemodResult, Emission, VerifyResult
+from ..core.types import DemodResult, Emission, OutOfSpan, VerifyResult
 
 
-def integrity_bits(check_bits: float, n_tried: int) -> float:
-    """DemodResult.integrity_bits: the check bits of the frames that passed (a CRC-24 is 24, two CRC-16 frames 32)
-    net of the alignments / candidates tried (log2 n_tried), floored at 0."""
-    return max(0.0, float(check_bits) - math.log2(max(int(n_tried), 1)))
+def integrity_bits(check_bits: float, n_tried: int, n_ok: int = 1) -> float:
+    """DemodResult.integrity_bits: the check bits of the n_ok frames that passed (a CRC-24 is 24, two CRC-16 frames
+    32) net of the search: log2 of the number of ways n_ok passes could fall among the n_tried candidate frames /
+    alignments / hypotheses checked, log2 C(n_tried, n_ok) (log2 n_tried for one frame). Then
+    2^-integrity_bits bounds the probability that random candidates pass that often. Floored at 0."""
+    n = max(int(n_tried), 1)
+    k = min(max(int(n_ok), 1), n)
+    log2_ways = (math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)) / math.log(2)
+    return max(0.0, float(check_bits) - log2_ways)
+
+
+def usable_handoff(ver: VerifyResult | None, fc: float, fs: float) -> dict | None:
+    """The verifier's handoff when it verified this very band (same carrier and rate), else None (search again)."""
+    if ver is None or not ver.verified:
+        return None
+    h = ver.handoff
+    if abs(float(h.get("fc_hz", float("nan"))) - fc) > 1e-3 or abs(float(h.get("fs_hz", float("nan"))) - fs) > 1e-6 * max(fs, 1.0):
+        return None
+    return h
 
 
 class Demodulator:
@@ -43,7 +71,8 @@ class Demodulator:
     sources: tuple[str, ...] = ()
 
     def centres(self, em: Emission, ver: VerifyResult | None = None) -> list[float]:
-        if ver is not None and "fc_hz" in ver.handoff:
+        """The verifier's carrier when it verified one, else the carrier candidates of the box."""
+        if ver is not None and ver.verified and "fc_hz" in ver.handoff:
             return [float(ver.handoff["fc_hz"])]
         return centres_for(self.centre_rule, em.fc, em.bw, em.source.rate)
 
@@ -60,7 +89,10 @@ class Demodulator:
                                seconds=time.time() - t_start)
         best: DemodResult | None = None
         for fc in self.centres(em, ver):
-            iq, fs, _ = em.extract(fc, self.bandwidth_hz, self.oversample)
+            try:
+                iq, fs, _ = em.extract_cached(fc, self.bandwidth_hz, self.oversample)
+            except OutOfSpan:
+                continue
             if len(iq) < 256:
                 continue
             try:

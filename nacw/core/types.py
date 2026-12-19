@@ -87,6 +87,14 @@ class Emission:
         return self.source.extract(self.fc if f_center is None else f_center, self.bw if bw is None else bw,
                                    oversample, self.t0 if t0 is None else t0, self.t1 if t1 is None else t1)
 
+    def extract_cached(self, f_center: float, bw: float, oversample: float = 2.5):
+        """`extract` over the emission's own time window, remembered in `cache`: a verifier and the demodulator of
+        the same waveform cut the same band once (stage 2 hands its band to stage 3 without a second extraction)."""
+        key = ("extract", float(f_center), float(bw), float(oversample), self.t0, self.t1)
+        if key not in self.cache:
+            self.cache[key] = self.extract(f_center, bw, oversample)
+        return self.cache[key]
+
 
 @dataclass
 class Evidence:
@@ -149,6 +157,7 @@ class DemodResult:
     variant: str = ""
     evidence: str = ""
     seconds: float = 0.0
+    depth: str = ""                                        # D1 physical, D2 link (checks pass), D3 content, D4 payload state
 
 
 @dataclass

@@ -1,6 +1,8 @@
-"""The registry finds the twelve stage-3 demodulators, the library names only those, and every stage-3 waveform file
-can be lifted out with nacw/core: it imports nothing but nacw.core, nacw.stage3_demod.base, numpy, scipy and the
-standard library (checked on the source, so a lazy import inside a function counts too)."""
+"""The registry finds the twelve verifiers, demodulators and test transmitters, the library names only those, and every
+waveform can be lifted out with nacw/core (checked on the source, so a lazy import inside a function counts too):
+  * a stage-2 file imports nacw.core, nacw.stage2_verify.base, numpy, scipy and the standard library;
+  * a stage-3 file also nacw.stage3_demod.base and the SAME waveform's stage-2 module;
+  * a synth file also nacw.synth.modulators, nacw.synth.waveforms._base and the same waveform's stage-2 / 3 modules."""
 from __future__ import annotations
 
 import ast
@@ -12,6 +14,8 @@ from nacw.core.library import load_library
 from nacw.stage3_demod.base import Demodulator
 
 STAGE3 = Path(registry.__file__).resolve().parents[1] / "stage3_demod" / "waveforms"
+STAGE2 = Path(registry.__file__).resolve().parents[1] / "stage2_verify" / "waveforms"
+SYNTH = Path(registry.__file__).resolve().parents[1] / "synth" / "waveforms"
 TWELVE = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert", "p25_phase1", "dmr",
           "dect", "ieee802154_oqpsk", "uat_978"}
 
@@ -19,7 +23,9 @@ TWELVE = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "p
 def test_registry_lists_the_twelve_demodulators():
     cov = registry.coverage()
     assert {w for w, c in cov.items() if c["demod"]} == TWELVE
+    assert {w for w, c in cov.items() if c["verify"]} == TWELVE
     assert {w for w, c in cov.items() if c["synth"]} == TWELVE
+    assert all(registry.synth(w) is not None and registry.verifier(w) is not None for w in TWELVE)
     for w in TWELVE:
         d = registry.demodulator(w)
         assert isinstance(d, Demodulator) and d.waveform_id == w
@@ -41,20 +47,46 @@ def _absolute(module: str, node: ast.ImportFrom) -> str:
     return ".".join(base + ([node.module] if node.module else []))
 
 
-def test_stage3_waveform_files_import_only_core_base_numpy_scipy_stdlib():
-    allowed_pkgs = ("numpy", "scipy", "__future__")
-    for p in sorted(STAGE3.glob("*.py")):
+def _imports(p: Path, module: str) -> list[str]:
+    out = []
+    for node in ast.walk(ast.parse(p.read_text())):
+        if isinstance(node, ast.Import):
+            out += [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            base = _absolute(module, node)
+            out.append(base)
+            if node.module is None or base in ("nacw.stage2_verify.waveforms", "nacw.stage3_demod.waveforms", "nacw.synth.waveforms", "nacw.synth"):
+                out += [f"{base}.{a.name}" for a in node.names]       # from ...stage2_verify.waveforms import dmr
+    return out
+
+
+def _common_ok(name: str) -> bool:
+    top = name.split(".")[0]
+    return name == "nacw.core" or name.startswith("nacw.core.") or top in ("numpy", "scipy", "__future__") or top in sys.stdlib_module_names
+
+
+def _check_folder(folder: Path, pkg: str, allowed_extra) -> None:
+    for p in sorted(folder.glob("*.py")):
         if p.name == "__init__.py":
             continue
-        module = f"nacw.stage3_demod.waveforms.{p.stem}"
-        for node in ast.walk(ast.parse(p.read_text())):
-            names = []
-            if isinstance(node, ast.Import):
-                names = [a.name for a in node.names]
-            elif isinstance(node, ast.ImportFrom):
-                names = [_absolute(module, node)]
-            for name in names:
-                top = name.split(".")[0]
-                ok = (name == "nacw.stage3_demod.base" or name.startswith("nacw.core.") or name == "nacw.core"
-                      or top in allowed_pkgs or top in sys.stdlib_module_names)
-                assert ok, f"{p.name} imports {name}"
+        module = f"{pkg}.{p.stem}"
+        for name in _imports(p, module):
+            ok = _common_ok(name) or name in allowed_extra(p.stem)
+            assert ok, f"{p.name} imports {name}"
+
+
+def test_stage3_waveform_files_import_only_core_base_their_stage2_numpy_scipy_stdlib():
+    _check_folder(STAGE3, "nacw.stage3_demod.waveforms",
+                  lambda wid: {"nacw.stage3_demod.base", f"nacw.stage2_verify.waveforms.{wid}", "nacw.stage2_verify.waveforms"})
+
+
+def test_stage2_waveform_files_import_only_core_base_numpy_scipy_stdlib():
+    _check_folder(STAGE2, "nacw.stage2_verify.waveforms", lambda wid: {"nacw.stage2_verify.base"})
+
+
+def test_synth_waveform_files_import_only_core_modulators_and_their_own_stages():
+    _check_folder(SYNTH, "nacw.synth.waveforms",
+                  lambda wid: {"nacw.synth.modulators", "nacw.synth", "nacw.synth.waveforms._base", "nacw.synth.waveforms",
+                               f"nacw.stage2_verify.waveforms.{wid}", f"nacw.stage3_demod.waveforms.{wid}",
+                               "nacw.stage2_verify.waveforms", "nacw.stage3_demod.waveforms"}
+                  if not wid.startswith("_") else {"nacw.synth.waveforms"})

@@ -23,3 +23,16 @@ def ota():
     if root is None:
         pytest.skip("OOD_captures/OTA not found (/srv/shared/Datasets/ARGUS/OOD_captures or $NACW_DATA)")
     return root
+
+
+def pytest_collection_modifyitems(config, items):
+    """`gpu` tests run only when CuPy reaches a device and NACW_TEST_GPU is not 0 (as in tests/dsp)."""
+    import os
+
+    from nacw.core.backend import gpu_available
+    if os.environ.get("NACW_TEST_GPU", "1") != "0" and gpu_available():
+        return
+    skip = pytest.mark.skip(reason="no usable GPU (or NACW_TEST_GPU=0)")
+    for item in items:
+        if "gpu" in item.keywords:
+            item.add_marker(skip)
