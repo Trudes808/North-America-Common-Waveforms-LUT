@@ -87,9 +87,11 @@ class RsBatch:
         xp = xp_of(words)
         P, n = words.shape
         H = _syndrome_matrix_host(self.poly, self.fcr, self.nroots, int(n))
-        bits = xp.unpackbits(xp.ascontiguousarray(words.astype(xp.uint8)), axis=1)     # MSB first per byte
+        sh = xp.arange(8, dtype=xp.uint8)[::-1]
+        bits = ((words.astype(xp.uint8)[:, :, None] >> sh) & 1).reshape(P, 8 * n)     # MSB first per byte
         sb = gf2.syndromes(bits, H if xp is np else _dev_H(self.poly, self.fcr, self.nroots, int(n)))
-        return xp.packbits(sb.astype(xp.uint8), axis=1).astype(xp.int32)
+        w = (1 << sh.astype(xp.int32))
+        return (sb.reshape(P, self.nroots, 8).astype(xp.int32) * w).sum(axis=2).astype(xp.int32)
 
     def decode(self, words):
         """Decode every row. Returns (corrected words (P, n) uint8, n_err (P,) int32: symbols corrected, -1 = failure)."""

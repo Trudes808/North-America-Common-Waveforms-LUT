@@ -84,7 +84,9 @@ def decode_window(fe, field_phase: int, parity0: int, row: int = 0) -> dict:
     k_ok = xp.asarray(ks)[idx][ok]
     ts = fec_atsc.derandomize(pk_ok[:, :187][None], to_host(k_ok))[0] if int(ok.sum()) else xp.zeros((0, 188), dtype=xp.uint8)
     mer = to_host(eq.mer_db[0])
-    return {"ts": to_host(ts), "n_err": to_host(nerr[ok]).astype(int), "packet": to_host(k_ok).astype(int),
+    merk = to_host(eq.mer_known_db[0])
+    return {"mer_known_db_median": float(np.median(merk[merk > -90])) if (merk > -90).any() else None,
+            "ts": to_host(ts), "n_err": to_host(nerr[ok]).astype(int), "packet": to_host(k_ok).astype(int),
             "n_complete": int(to_host(comp.sum())), "n_const": int(to_host((comp & const).sum())), "n_tried": int(idx.size),
             "n_ok": int(to_host(ok.sum())), "n_failed": int(idx.size - int(to_host(ok.sum()))),
             "mer_db_median": float(np.median(mer[np.isfinite(mer) & (mer > -90)])) if (mer > -90).any() else None,
@@ -255,12 +257,14 @@ def demod_front_end(fe, handoff: dict | None, row: int = 0) -> DemodResult:
     d.integrity_bits = integrity_bits(bits, d.n_tried, n_ok) if n_ok else 0.0
     f = {"packets_complete": w["n_complete"], "packets_tried": n_tried, "packets_rs_ok": n_ok, "packets_rs_failed": w["n_failed"],
          "packets_corrected": int((w["n_err"] > 0).sum()), "bytes_corrected": int(w["n_err"].sum()),
-         "constant_words": w["n_const"], "mer_equalised_db": (round(w["mer_db_median"], 1) if w["mer_db_median"] is not None else None),
+         "constant_words": w["n_const"], "mer_equalised_db": (round(w["mer_known_db_median"], 1) if w["mer_known_db_median"] is not None else None),
+         "mer_decision_db": (round(w["mer_db_median"], 1) if w["mer_db_median"] is not None else None),
          "eq_blocks": w["eq_blocks"], "eq_taps": w["eq_taps"], "field_phase": phase, "parity0": par0}
     d.fields = f
     if n_ok == 0:
         d.depth = "D1"
-        d.evidence = (f"equalised MER {f['mer_equalised_db']} dB, 0 of {n_tried} RS(207,187) packets decode")
+        d.evidence = (f"equalised MER {f['mer_equalised_db']} dB on the known sync symbols, 0 of {n_tried} RS(207,187) "
+                      f"packets decode")
         d.seconds = time.time() - t0
         return d
     ts = w["ts"]
@@ -320,7 +324,7 @@ class AtscTv(Demodulator):
                  "two packets needed")
     open_fields = ("tsid", "tvct_tsid", "virtual_channels", "system_time_utc", "gps_utc_offset_s", "pat_programs", "pids",
                    "tables", "psip_sections_crc_ok", "packets_rs_ok", "packets_corrected", "bytes_corrected",
-                   "mer_equalised_db", "transport_error_flags")
+                   "mer_equalised_db", "mer_decision_db", "transport_error_flags")
     encryption = "transport_scrambling_control of every RS-checked TS packet (00 = clear) and the TVCT access_controlled flag"
     sources = ("ATSC A/53 Part 2 via GNU Radio gr-dtv (trellis, interleaver, RS, randomiser)", "ATSC A/65 via tsduck (VCT, STT, MGT)",
                "ISO/IEC 13818-1 (TS, PAT, CRC-32)")

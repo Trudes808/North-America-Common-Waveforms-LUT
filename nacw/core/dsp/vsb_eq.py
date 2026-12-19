@@ -201,6 +201,8 @@ class Equalized:
     phase: object          # (B, S) float32 residual carrier phase removed per segment (rad)
     n_taps: int = 0
     n_blocks: int = 0
+    mer_known_db: object = None   # (B, S) float32 per block (copied to its segments): output against the KNOWN symbols
+                                  # (field and segment syncs), not against slicer decisions (those lock and flatter)
 
 
 def _blocks(phase_h, n_segments: int):
@@ -238,9 +240,10 @@ def equalize(ys, n_segments: int, phase, parity0, n_post: int = 96, n_pre: int =
     valid = xp.zeros((B, S), dtype=bool)
     mer = xp.full((B, S), -99.0, dtype=xp.float32)
     phs = xp.zeros((B, S), dtype=xp.float32)
+    merk = xp.full((B, S), -99.0, dtype=xp.float32)
     blocks = _blocks(ph_h, S)
     if not blocks:
-        return Equalized(out, valid, mer, phs, nl, 0)
+        return Equalized(out, valid, mer, phs, nl, 0, merk)
     # normalised streams: mean removed, E|Re| scaled to the 8-level mean |a| = 4
     z = ys[:, :N].astype(xp.complex64)
     z = z - z.mean(axis=1, keepdims=True)
@@ -321,10 +324,14 @@ def equalize(ys, n_segments: int, phase, parity0, n_post: int = 96, n_pre: int =
         err = (((ys_ - ds_) ** 2) * data).sum(axis=2)
         pw = ((ds_ ** 2) * data).sum(axis=2)
         merb = (10 * xp.log10(xp.maximum(pw, 1e-9) / xp.maximum(err, 1e-9))).astype(xp.float32)
+        ek = xp.where(km, (y - kv) ** 2, 0).sum(axis=1)
+        pk = xp.where(km, kv ** 2, 0).sum(axis=1)
+        mkb = (10 * xp.log10(xp.maximum(pk, 1e-9) / xp.maximum(ek, 1e-9))).astype(xp.float32)
         for i, (r, s0, s1, _) in enumerate(bl):
             n_ = s1 - s0
             out[r, s0:s1] = ys_[i, :n_]
             mer[r, s0:s1] = merb[i, :n_]
+            merk[r, s0:s1] = mkb[i]
             phs[r, s0:s1] = rot[i, :n_]
             valid[r, s0:s1] = True
-    return Equalized(out, valid, mer, phs, nl, len(blocks))
+    return Equalized(out, valid, mer, phs, nl, len(blocks), merk)
