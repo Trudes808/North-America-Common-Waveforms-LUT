@@ -21,6 +21,7 @@ pbch_nr_pbch_msg_pack (tests/test_wf_nr_fr1_dl.py).
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 import numpy as np
 
@@ -95,13 +96,28 @@ def pbch_llr(Y, pci, ibar):
     return llr, nv
 
 
+@lru_cache(maxsize=8192)
+def _bit_scrambling(pci: int, v: int) -> np.ndarray:
+    s = (1.0 - 2.0 * np.asarray(gold_c(int(pci), PBCH_E, offset=PBCH_E * int(v))).astype(np.float32))
+    s.setflags(write=False)
+    return s
+
+
+@lru_cache(maxsize=4096)
+def _payload_scrambling(pci: int) -> np.ndarray:
+    c = np.asarray(gold_c(int(pci), 4 * PAYLOAD_M + 32))
+    c.setflags(write=False)
+    return c
+
+
 def descramble_llr(llr, pci, ssb_lsb):
     """TS 38.211 7.3.3.1: flip the LLR sign where c(i + v 864) = 1, c_init = PCI, v = the SSB index LSBs."""
     xp = xp_of(llr)
     pci = np.asarray(pci, dtype=np.int64)
     v = np.asarray(ssb_lsb, dtype=np.int64)
-    c = np.stack([np.asarray(gold_c(int(p), PBCH_E, offset=PBCH_E * int(o))) for p, o in zip(pci, v)]) if len(pci) else np.zeros((0, PBCH_E), np.uint8)
-    s = xp.asarray(1.0 - 2.0 * c.astype(np.float32))
+    if not len(pci):
+        return llr
+    s = xp.asarray(np.stack([_bit_scrambling(int(p), int(o)) for p, o in zip(pci, v)]))
     return llr * s
 
 
@@ -120,7 +136,7 @@ def payload_descramble(ap: np.ndarray, pci: int) -> np.ndarray:
     """TS 38.212 7.1.2 inverse on the host: a (32,) from the decoded a' (32,), reading v from the unscrambled 3rd / 2nd
     SFN LSBs first."""
     v = 2 * int(ap[UNSCRAMBLED[0]]) + int(ap[UNSCRAMBLED[1]])
-    c = np.asarray(gold_c(int(pci), 4 * PAYLOAD_M + 32))
+    c = _payload_scrambling(int(pci))
     s = np.zeros(32, dtype=np.uint8)
     j = 0
     for i in range(32):
