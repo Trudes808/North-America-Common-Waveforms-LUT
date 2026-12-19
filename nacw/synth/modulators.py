@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Baseband modulators for the synthetic library scenes (synth_lut_scenes.py) and the measurement unit tests.
+"""Baseband modulators for the synthetic library scenes (synth.scenes) and the measurement unit tests.
 
 Every function returns a complex64 baseband signal at the sample rate it is given (or the rate it reports), with
 unit mean power over the "on" samples. Nothing here depends on the library; the scene generator maps the library
@@ -80,7 +80,7 @@ def fm_mod(audio: np.ndarray, fs: float, dev_hz: float) -> np.ndarray:
 def fm_stereo(fs: float, dur: float, audio_bw_hz: float = 15e3, pilot: bool = True, rds: bool = True, hd: bool = False,
               dev_hz: float = 75e3, rng=None, rds_bits: np.ndarray | None = None) -> np.ndarray:
     """FM broadcast: L+R, 19 kHz pilot, 38 kHz DSB-SC L-R, 57 kHz RDS BPSK 1187.5 bps; optional NRSC-5 sidebands.
-    rds_bits: a real RDS group stream (decode_waveforms.rds_groups) coded per the standard (differential + biphase);
+    rds_bits: a real RDS group stream (synth.waveforms.fm_broadcast.rds_groups) coded per the standard (differential + biphase);
     without it the subcarrier carries random NRZ bits (shape only)."""
     rng = rng or RNG
     n = int(dur * fs)
@@ -92,8 +92,8 @@ def fm_stereo(fs: float, dur: float, audio_bw_hz: float = 15e3, pilot: bool = Tr
         mpx += 0.09 * np.sin(2 * np.pi * 19e3 * t)
         mpx += 0.45 * lmr * np.sin(2 * np.pi * 38e3 * t)
     if rds and rds_bits is not None:
-        import decode_waveforms as dw
-        bb = dw.rds_baseband(fs, dur, rds_bits, int(rng.integers(0, len(rds_bits))))[:n]
+        from .waveforms.fm_broadcast import rds_baseband
+        bb = rds_baseband(fs, dur, rds_bits, int(rng.integers(0, len(rds_bits))))[:n]
         mpx += 0.05 * bb * np.sin(2 * np.pi * 57e3 * t[: len(bb)])
     elif rds:
         bits = rng.integers(0, 2, int(dur * 1187.5) + 2) * 2 - 1

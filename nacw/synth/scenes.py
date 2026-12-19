@@ -1,31 +1,42 @@
 #!/usr/bin/env python3
 """Synthetic captures for every library entry, generated from its own descriptor and `synth` recipe.
 
-    python3 synth_lut_scenes.py --out /tmp/lut_synth --draws 3 --snr 10 30
-    python3 synth_lut_scenes.py --out /tmp/lut_synth --entries fm_broadcast bluetooth_le --draws 5 --dur 0.5
+    nacw synth --out /tmp/lut_synth --draws 3 --snr 10 30
+    nacw synth --out /tmp/lut_synth --entries fm_broadcast bluetooth_le --draws 5 --dur 0.5
 
 Each draw is one SigMF capture (ci16) holding one emission of the entry at a random legal channel, a random capture
 rate the entry's sweep would use, a random in-band SNR, on AWGN (or a real quiet-band recording with --background),
 plus the ground-truth boxes written as annotations in the detector's frame geometry (so lut_classify.py can read
 the capture directly, bypassing the detector) and a `<stem>.truth.json`. The emissions follow the standard's
 numbers (symbol rates, numerology, timing) from the descriptor; the recipe only adds what the descriptor does not
-say (audio model, packet lengths, traffic).
+say (audio model, packet lengths, traffic). The protocol frames come from the encoders in synth/waveforms/<id>.py.
+Moved from synth_lut_scenes.py (its CLI is `nacw synth`).
 """
 from __future__ import annotations
 
-import argparse
 import json
 import math
-import sys
 from pathlib import Path
 
 import numpy as np
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
-import decode_waveforms as dw  # noqa: E402
-import manifest_io as mio  # noqa: E402
-import synth_modulators as sm  # noqa: E402
+from ..core.fec.crc import crc16_kermit
+from ..integrations.argus.geometry import frame_geometry
+from ..integrations.usrp_rates import snap_rate
+from ..stage3_demod.waveforms.bluetooth_le import BLE_ADV_CHANNELS
+from . import modulators as sm
+from .waveforms.bluetooth_le import ble_adv_bits, ble_adv_pdu
+from .waveforms.dect import dect_packet_bits
+from .waveforms.dmr import dmr_burst_symbols
+from .waveforms.flex import flex_frame_bits
+from .waveforms.fm_broadcast import rds_groups
+from .waveforms.ieee802154_oqpsk import oqpsk_chips_waveform, zigbee_chips, zigbee_frame_bytes, zigbee_ppdu_symbols
+from .waveforms.itron_ert import ert_manchester_chips, scm_packet, scmplus_packet
+from .waveforms.lte_downlink import lte_sync_overwrite
+from .waveforms.mode_s_adsb_1090 import modes_ppm_waveform, modes_random_message
+from .waveforms.p25_phase1 import p25_frame_symbols
+from .waveforms.pocsag import pocsag_stream
+from .waveforms.uat_978 import uat_frame_bits
 
 DEFAULT_RATES = [5e6, 10e6, 12.5e6, 20e6, 25e6, 31.25e6, 50e6]
 
@@ -64,7 +75,7 @@ def r_fm_stereo(e, d, syn, rng, dur):
     hd = rng.random() < float(syn.get("hd_prob", 0.3))
     pi = int(rng.integers(0x1000, 0xFFFF))
     ps = "K" + "".join(chr(int(c)) for c in rng.integers(65, 91, 3)) + " FM "
-    rds_bits = dw.rds_groups(pi, ps, int(rng.integers(1, 30)), 40, rng) if syn.get("rds", True) else None
+    rds_bits = rds_groups(pi, ps, int(rng.integers(1, 30)), 40, rng) if syn.get("rds", True) else None
     x = sm.fm_stereo(fs_e, dur, float(syn.get("audio_bw_hz", 15e3)), bool(syn.get("pilot", True)), bool(syn.get("rds", True)), hd, rng=rng, rds_bits=rds_bits)
     return x, fs_e, (400e3 if hd else 190e3), None, {"hd": hd, "rds_pi": f"{pi:04X}", "rds_ps": ps.strip()}
 
@@ -120,7 +131,7 @@ def r_ofdm_continuous(e, d, syn, rng, dur):
     sym_fn = None
     if syn.get("lte_sync"):
         nid1, nid2 = int(rng.integers(0, 168)), int(rng.integers(0, 3))
-        sym_fn = dw.lte_sync_overwrite(nid1, nid2, N, scs, cp)
+        sym_fn = lte_sync_overwrite(nid1, nid2, N, scs, cp)
         params.update({"pci": 3 * nid1 + nid2, "nid1": nid1, "nid2": nid2})
     if syn.get("raster_hz"):
         params["raster_hz"] = float(syn["raster_hz"])
@@ -232,7 +243,7 @@ def r_fsk_burst(e, d, syn, rng, dur):
             for sl in slots:
                 t0 = t + sl * slot
                 if codec == "dect":
-                    b = dw.dect_packet_bits(sl < nslots // 2, rfpi if rng.random() < 0.5 else None, rng).astype(np.float64) * 2 - 1
+                    b = dect_packet_bits(sl < nslots // 2, rfpi if rng.random() < 0.5 else None, rng).astype(np.float64) * 2 - 1
                 else:
                     b = sm.fsk_bits(bits, levels, rng=rng)
                 x = sm.cpm(b, rs, fs_e, h, bt, levels)
@@ -262,7 +273,7 @@ def r_fsk_burst(e, d, syn, rng, dur):
         for t0, dl in on:
             nb = int(dl * rs) + 1
             if codec == "uat":
-                b = dw.uat_frame_bits(nb > 3000, nb, rng).astype(np.float64) * 2 - 1
+                b = uat_frame_bits(nb > 3000, nb, rng).astype(np.float64) * 2 - 1
             else:
                 b = sm.fsk_bits(nb, levels, rng=rng)
             x = sm.cpm(b, rs, fs_e, h, bt, levels)
@@ -284,7 +295,7 @@ def r_lmr_mix(e, d, syn, rng, dur):
         for t0, dl in on:
             n_frames = max(1, int(dl / 0.180))
             duids = [0] + [5, 10] * n_frames
-            sym = np.concatenate([dw.p25_frame_symbols(nac, du, 800, rng) for du in duids[:n_frames]])
+            sym = np.concatenate([p25_frame_symbols(nac, du, 800, rng) for du in duids[:n_frames]])
             x = sm.cpm(sym, rs, fs_e, 0.75, None, 4)
             _place(buf, x[: int(dl * fs_e)], fs_e, t0)
         return buf, fs_e, 12.5e3, on, {"kind": "c4fm", "nac": f"{nac:03X}"}
@@ -296,7 +307,7 @@ def r_lmr_mix(e, d, syn, rng, dur):
         k = 0
         while t + 0.0275 < dur:
             name = "MS_voice" if kind == "dmr_sub" else ("BS_voice" if k % 2 == 0 else "BS_data")
-            x = sm.cpm(dw.dmr_burst_symbols(name, rng), rs, fs_e, 0.81, None, 4)
+            x = sm.cpm(dmr_burst_symbols(name, rng), rs, fs_e, 0.81, None, 4)
             _place(buf, x[: int(0.0275 * fs_e)], fs_e, t)
             on.append((t, 0.0275))
             t += step
@@ -347,8 +358,8 @@ def r_adsb_ppm(e, d, syn, rng, dur):
     on = burst_schedule(rng, dur, rate, lambda: 120e-6 if rng.random() < 0.7 else 64e-6)
     fleet = [int(v) for v in rng.integers(0xA00000, 0xAFFFFF, int(rng.integers(2, 8)))]
     for t0, dl in on:
-        bits = dw.modes_random_message(rng, _rng_choice(rng, fleet), long=dl > 100e-6)
-        msg = dw.modes_ppm_waveform(fs_e, bits)
+        bits = modes_random_message(rng, _rng_choice(rng, fleet), long=dl > 100e-6)
+        msg = modes_ppm_waveform(fs_e, bits)
         _place(buf, msg * float(rng.uniform(0.3, 1.0)), fs_e, t0)
     return buf, fs_e, 4e6, on, {"rate_per_s": rate, "icao": [f"{v:06X}" for v in fleet]}
 
@@ -426,8 +437,8 @@ def r_oqpsk_burst(e, d, syn, rng, dur):
     seq = int(rng.integers(0, 256))
     while t < dur - 0.01:
         nb = int(rng.integers(fb[0], fb[1] + 1))
-        psdu = dw.zigbee_frame_bytes(bytes(int(v) for v in rng.integers(0, 256, max(nb - 11, 0))), seq, pan, int(rng.integers(0, 0xFFF0)), int(rng.integers(1, 0xFFF0)))
-        x = dw.oqpsk_chips_waveform(fs_e, dw.zigbee_chips(dw.zigbee_ppdu_symbols(psdu)), cr)
+        psdu = zigbee_frame_bytes(bytes(int(v) for v in rng.integers(0, 256, max(nb - 11, 0))), seq, pan, int(rng.integers(0, 0xFFF0)), int(rng.integers(1, 0xFFF0)))
+        x = oqpsk_chips_waveform(fs_e, zigbee_chips(zigbee_ppdu_symbols(psdu)), cr)
         dl = len(x) / fs_e
         _place(buf, x, fs_e, t)
         on.append((t, dl))
@@ -435,8 +446,8 @@ def r_oqpsk_burst(e, d, syn, rng, dur):
         if rng.random() < float(syn.get("ack_prob", 0.5)):
             t += 192e-6
             ack = bytes([0x02, 0x00, seq & 0xFF])
-            ack = ack + dw.crc16_kermit(ack).to_bytes(2, "little")
-            xa = dw.oqpsk_chips_waveform(fs_e, dw.zigbee_chips(dw.zigbee_ppdu_symbols(ack)), cr)
+            ack = ack + crc16_kermit(ack).to_bytes(2, "little")
+            xa = oqpsk_chips_waveform(fs_e, zigbee_chips(zigbee_ppdu_symbols(ack)), cr)
             _place(buf, xa, fs_e, t)
             on.append((t, len(xa) / fs_e))
             t += len(xa) / fs_e
@@ -473,14 +484,14 @@ def r_ble_adv(e, d, syn, rng, dur):
     interval = float(_pick(rng, syn.get("adv_interval_s", [0.02, 1.0]), 0.1))
     pdu = int(_pick(rng, syn.get("pdu_bytes", [10, 47]), 30))
     fc_adv = float(_rng_choice(rng, [2402e6, 2426e6, 2480e6]))
-    channel = dw.BLE_ADV_CHANNELS[fc_adv]
+    channel = BLE_ADV_CHANNELS[fc_adv]
     mac = bytes(int(v) for v in rng.integers(0, 256, 6))
     mac = bytes([mac[0] | 0xC0]) + mac[1:]
     name = _rng_choice(rng, ["", "", "ARGUS-" + str(int(rng.integers(100, 999))), "Tile", "LE-Headset"])
     on, t = [], 0.003
     while t + 1e-3 < dur:
-        pdu_bytes = dw.ble_adv_pdu(mac, 0 if rng.random() < 0.7 else 2, name, rng, max(0, min(pdu - 9 - (len(name) + 2 if name else 0), 20)))
-        bits = dw.ble_adv_bits(pdu_bytes, channel).astype(np.float64) * 2 - 1
+        pdu_bytes = ble_adv_pdu(mac, 0 if rng.random() < 0.7 else 2, name, rng, max(0, min(pdu - 9 - (len(name) + 2 if name else 0), 20)))
+        bits = ble_adv_bits(pdu_bytes, channel).astype(np.float64) * 2 - 1
         dl = len(bits) / rs
         _place(buf, sm.cpm(bits, rs, fs_e, float(syn.get("h", 0.5)), float(syn.get("bt", 0.5))), fs_e, t)
         on.append((t, dl))
@@ -522,7 +533,7 @@ def r_paging(e, d, syn, rng, dur):
     if codec.startswith("flex"):
         rs, h = 1600.0, 2 * 4.8e3 / 1600.0
         cyc, frm = int(rng.integers(0, 15)), int(rng.integers(0, 128))
-        bits = np.concatenate([dw.flex_frame_bits(cyc, (frm + k) % 128, rng) for k in range(int(math.ceil(dur / 1.875)) + 1)])
+        bits = np.concatenate([flex_frame_bits(cyc, (frm + k) % 128, rng) for k in range(int(math.ceil(dur / 1.875)) + 1)])
         off = int(rng.integers(0, 3000))
         bits = bits[off: off + int(dur * rs) + 2]
         x = sm.cpm(bits.astype(np.float64) * 2 - 1, rs, fs_e, h, None, 2)
@@ -534,7 +545,7 @@ def r_paging(e, d, syn, rng, dur):
     rics = []
     for t0, dl in on:
         n_batches = max(1, int((dl * rs - 576) / 544))
-        bits, r = dw.pocsag_stream(rng, n_batches)
+        bits, r = pocsag_stream(rng, n_batches)
         rics += r
         x = sm.cpm(bits.astype(np.float64) * 2 - 1, rs, fs_e, h, None, 2)
         _place(buf, x[: int(dl * fs_e)], fs_e, t0)
@@ -553,9 +564,9 @@ def r_ism900_mix(e, d, syn, rng, dur):
     t = float(rng.uniform(0.005, 0.2))
     while t < dur - 0.02:
         eid = int(rng.integers(1, 2 ** 26))
-        bits = dw.scm_packet(eid, int(rng.integers(0, 16)), int(rng.integers(0, 2 ** 24))) if rng.random() < 0.6 else dw.scmplus_packet(eid, 0x9C, int(rng.integers(0, 2 ** 24)))
+        bits = scm_packet(eid, int(rng.integers(0, 16)), int(rng.integers(0, 2 ** 24))) if rng.random() < 0.6 else scmplus_packet(eid, 0x9C, int(rng.integers(0, 2 ** 24)))
         ids.append(eid)
-        x = np.repeat(dw.ert_manchester_chips(bits), 16).astype(np.complex64)
+        x = np.repeat(ert_manchester_chips(bits), 16).astype(np.complex64)
         _place(buf, x, fs_e, t)
         on.append((t, len(x) / fs_e))
         t += len(x) / fs_e + float(rng.uniform(0.05, 0.4))
@@ -617,7 +628,7 @@ def capture_rate(e: dict, rng, bw: float, rates_arg) -> float:
     rates = [min(r, MAX_RATE) for r in rates]
     rates = [r for r in rates if r >= 1.3 * bw] or [r for r in DEFAULT_RATES + [MAX_RATE] if r >= 1.3 * bw] or [MAX_RATE]
     r = float(_rng_choice(rng, rates))
-    return mio.snap_rate(r, "n320")[0]
+    return snap_rate(r, "n320")[0]
 
 
 def write_sigmf(x: np.ndarray, fs: float, fc: float, path_stem: Path, annotations: list, extra: dict):
@@ -632,7 +643,7 @@ def write_sigmf(x: np.ndarray, fs: float, fc: float, path_stem: Path, annotation
 
 
 def truth_annotations(fs: float, fc: float, f_lo: float, f_hi: float, dur: float, on, cols: int = 1024) -> list:
-    geo = mio.frame_geometry(fs, cols)
+    geo = frame_geometry(fs, cols)
     bin_hz = geo["bin_hz"]
     cap_lo = fc - fs / 2
     lo = cap_lo + math.floor((f_lo - cap_lo) / bin_hz) * bin_hz
@@ -699,45 +710,3 @@ def generate(e: dict, rng, out: Path, draw: int, dur: float, snr_range, rates_ar
     write_sigmf(cap, rate, fc, out / stem, anns, {"argus:synthetic_entry": e["id"], "argus:synthetic_snr_db": round(snr_db, 1)})
     (out / f"{stem}.truth.json").write_text(json.dumps(truth, indent=1, default=float))
     return truth
-
-
-def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--library", default=str(mio.DEFAULT_LIBRARY))
-    ap.add_argument("--entries", nargs="*", default=None)
-    ap.add_argument("--draws", type=int, default=3)
-    ap.add_argument("--dur", type=float, default=1.0)
-    ap.add_argument("--snr", nargs=2, type=float, default=[10.0, 30.0])
-    ap.add_argument("--rates", nargs="*", default=None, help="capture rates in Hz (default: the entry's sweep rates)")
-    ap.add_argument("--background", default=None, help="a real recording (.sigmf-data) used as the noise floor at its own rate")
-    ap.add_argument("--seed", type=int, default=1)
-    a = ap.parse_args(argv)
-    rng = np.random.default_rng(a.seed)
-    sm.set_seed(a.seed)
-    lib = mio.load_library(None, a.library)
-    out = Path(a.out).expanduser()
-    out.mkdir(parents=True, exist_ok=True)
-    background, bg_rate = None, None
-    if a.background:
-        bp = Path(a.background).expanduser()
-        meta = json.loads(bp.with_suffix(".sigmf-meta").read_text())
-        bg_rate = float(meta["global"]["core:sample_rate"])
-        raw = np.fromfile(bp, dtype="<i2", count=2 * int(min(a.dur + 0.1, 1.0) * bg_rate))
-        background = (raw[0::2].astype(np.float32) + 1j * raw[1::2].astype(np.float32)).astype(np.complex64)
-        background /= max(float(np.sqrt(np.mean(np.abs(background) ** 2))), 1e-9)
-    entries = [e for e in lib["entries"] if e.get("synth") and (not a.entries or e["id"] in a.entries)]
-    index = []
-    for e in entries:
-        for k in range(a.draws):
-            tr = generate(e, rng, out, k, a.dur, a.snr, a.rates, background, bg_rate)
-            if tr:
-                index.append(tr)
-                print(f"{e['id']:24s} draw {k}: {tr['rate_hz'] / 1e6:g} MSps, {tr['f_emission_hz'] / 1e6:.3f} MHz, bw {tr['bw_hz'] / 1e3:.4g} kHz, SNR {tr['snr_db']:.0f} dB, {tr['n_bursts']} bursts", flush=True)
-    (out / "index.json").write_text(json.dumps(index, indent=1, default=float))
-    print(f"{len(index)} captures -> {out}")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -1,0 +1,318 @@
+"""Command line: `nacw <command>` or `python -m nacw.cli <command>`.
+
+    nacw classify <input> [--masks M12S] [--attempt-decode] ...   the classifier (stage 1 + stage 3), lut_regions.csv
+    nacw lookup <input> [--masks M12S] ...                        the band-only look-up (v1), lookup_regions.csv
+    nacw measure <input> [--masks M12S] [--out sdw.json]          signal descriptor words of every track
+    nacw decode <capture>.sigmf-meta --protocol <id> --fc <Hz>    one stage-3 demodulator on one band
+    nacw synth --out <dir> [--draws 3] ...                        synthetic captures from the library recipes
+    nacw check-library                                            consistency check of the waveform library
+
+Inputs: a preprocess_dataset.py snippet folder (<dir>_preprocessed; add --data-root or $NACW_DATA when its
+recordings moved), a SigMF capture (.sigmf-meta) or a folder of them, a capture folder with --masks <model>
+(run_ota_detections.py masks/<model>.npz), or a folder of such capture folders. The options of each command are those
+of the script it replaces (lut_classify.py, common_waveforms_look_up.py, measure_descriptors.py,
+decode_waveforms.py, synth_lut_scenes.py).
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+
+from .core import registry
+from .core.capture import CaptureIQ
+from .core.library import DEFAULT_LIBRARY, check_manifest, load_library, load_manifest
+from .core.sigmf_io import collect_inputs, regions_from_masks, regions_from_preprocessed, regions_from_sigmf, write_labels
+from .core.tracks import build_tracks
+from .core.types import Emission
+from .pipeline import cascade, lookup
+from .stage1_lut import measure as md
+
+# decode_waveforms.py protocol names (accepted by `nacw decode --protocol` as aliases of the stage-3 ids)
+LEGACY_PROTOCOLS = {"adsb": "mode_s_adsb_1090", "rds": "fm_broadcast", "ble_adv": "bluetooth_le", "lte": "lte_downlink",
+                    "pocsag": "pocsag", "flex": "flex", "ert": "itron_ert", "p25": "p25_phase1", "dmr": "dmr", "dect": "dect",
+                    "zigbee": "ieee802154_oqpsk", "uat": "uat_978"}
+DATA_ROOT_HELP = ("folder to search for <capture>.sigmf-data when a snippet folder's preprocess_summary.json points to a folder "
+                  "that does not exist here (repeatable; $NACW_DATA adds more, os.pathsep-separated)")
+
+
+# =========================================================================================== classify (lut_classify.py)
+def cmd_classify(a) -> int:
+    library = load_library(a.manifest, a.library)
+    if Path(library.get("_library_path", "")).is_file():
+        print("note: a two-file library is read as before the split; its decode: lists are not stage-3 waveform ids "
+              "and are not tried (the per-entry library names them in waveforms:)", file=sys.stderr)
+    inp = Path(a.input).expanduser()
+    caps, default_report, can_write = collect_inputs(inp, a.masks, a.cols, a.data_root)
+    report_dir = Path(a.report_dir) if a.report_dir else default_report
+    report_dir.mkdir(parents=True, exist_ok=True)
+    all_rows = []
+    t_all = time.time()
+    for stem, cap in caps.items():
+        if a.select and not any(s in stem for s in a.select):
+            continue
+        t0 = time.time()
+        tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode, a.max_decode_tracks)
+        all_rows.extend(rows)
+        (report_dir / f"sdw_{stem}.json").write_text(json.dumps({"tracks": sdws, "band": band}, default=cascade._json_default))
+        if not a.quiet:
+            c = Counter(r["estimate"] for r in rows)
+            print(f"{stem}: {len(cap['regions'])} regions -> {len(tracks)} tracks in {time.time() - t0:.0f} s; " + ", ".join(f"{k} {v}" for k, v in c.most_common()), flush=True)
+    n_written = write_labels(all_rows, inp if inp.is_dir() else None, cascade.annotate) if (can_write and not a.no_write) else 0
+    fields = [k for k in all_rows[0].keys() if not k.startswith("_")] if all_rows else ["capture"]
+    with open(report_dir / "lut_regions.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(all_rows)
+    labels = Counter(r["estimate"] for r in all_rows)
+    summ = {"tool": cascade.VERSION, "library": library.get("_library_path"), "input": str(inp), "tracks": len(all_rows), "attempt_decode": a.attempt_decode,
+            "decoded": Counter(r["decoded"] for r in all_rows if r.get("decoded")).most_common(),
+            "labelled": sum(v for k, v in labels.items() if k != "signal"), "labels": dict(labels.most_common()),
+            "measured": sum(1 for r in all_rows if r.get("sdw_measured")), "annotations_written": n_written, "seconds": round(time.time() - t_all, 1)}
+    (report_dir / "lut_summary.json").write_text(json.dumps(summ, indent=1) + "\n")
+    if not a.quiet:
+        print(f"tracks {summ['tracks']}, labelled {summ['labelled']}: {summ['labels']} -> {report_dir / 'lut_regions.csv'}" + (f"; {n_written} annotations updated" if n_written else ""))
+    return 0
+
+
+def add_classify(sub) -> None:
+    ap = sub.add_parser("classify", help="classify detector tracks (stage 1 + stage 3)", description=cascade.__doc__,
+                        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("input")
+    ap.add_argument("--library", default=str(DEFAULT_LIBRARY), help="waveforms folder (default: the packaged library) or a two-file library YAML")
+    ap.add_argument("--manifest", default=None, help="manifest YAML of a two-file library")
+    ap.add_argument("--masks", default=None)
+    ap.add_argument("--cols", type=int, default=None)
+    ap.add_argument("--select", nargs="*", default=None, help="only captures whose name contains one of these substrings")
+    ap.add_argument("--no-measure", action="store_true", help="v1 scoring only (no SDW)")
+    ap.add_argument("--no-write", action="store_true")
+    ap.add_argument("--margin", type=float, default=0.10)
+    ap.add_argument("--max-tracks", type=int, default=600, help="measure at most this many tracks per capture")
+    ap.add_argument("--report-dir", default=None)
+    ap.add_argument("--attempt-decode", action="store_true", help="run the stage-3 demodulators on plausible tracks; a pass settles the label")
+    ap.add_argument("--max-decode-tracks", type=int, default=400, help="decode at most this many tracks per capture")
+    ap.add_argument("--data-root", action="append", default=None, help=DATA_ROOT_HELP)
+    ap.add_argument("--quiet", action="store_true")
+    ap.set_defaults(func=cmd_classify)
+
+
+# =========================================================================================== lookup (common_waveforms_look_up.py)
+def cmd_lookup(a) -> int:
+    m = load_manifest(a.manifest)
+    if a.check_manifest:
+        return check_manifest(m)
+    if not a.input:
+        a._parser.error("input is required")
+    inp = Path(a.input).expanduser()
+    if a.masks:
+        caps = regions_from_masks(inp, a.masks)
+        report_dir = Path(a.report_dir) if a.report_dir else inp
+        can_write = False
+    elif inp.is_file() and inp.name.endswith(".sigmf-meta"):
+        caps = regions_from_sigmf(inp, a.cols)
+        report_dir = Path(a.report_dir) if a.report_dir else inp.parent
+        can_write = True
+    elif inp.is_dir():
+        caps = regions_from_preprocessed(inp, a.cols, a.data_root)
+        report_dir = Path(a.report_dir) if a.report_dir else inp
+        can_write = True
+    else:
+        a._parser.error(f"cannot read {inp}")
+    report_dir.mkdir(parents=True, exist_ok=True)
+    all_rows: list[dict] = []
+    for stem, cap in caps.items():
+        tracks, rows = lookup.run_capture(stem, cap, m, not a.no_iq, a.margin)
+        all_rows.extend(rows)
+        if not a.quiet:
+            c = Counter(r["estimate"] for r in rows)
+            print(f"{stem}: {len(cap['regions'])} regions -> {len(tracks)} tracks; " + ", ".join(f"{k} {v}" for k, v in c.most_common()))
+    n_written = 0
+    if can_write and not a.no_write:
+        n_written = write_labels(all_rows, inp if inp.is_dir() else None, lookup.annotate_v1, exact_key_first=True)
+    fields = [k for k in all_rows[0].keys() if not k.startswith("_")] if all_rows else ["capture"]
+    with open(report_dir / "lookup_regions.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        w.writerows(all_rows)
+    summ = lookup.summarize(all_rows)
+    summ.update({"tool": lookup.VERSION, "manifest": Path(m["_path"]).name, "input": str(inp), "annotations_written": n_written,
+                 "iq_features": not a.no_iq})
+    (report_dir / "lookup_summary.json").write_text(json.dumps(summ, indent=1) + "\n")
+    if not a.quiet:
+        print(f"tracks {summ['tracks']}, labelled {summ['labelled']}: {summ['labels']}  -> {report_dir / 'lookup_regions.csv'}"
+              + (f"; {n_written} annotations updated" if n_written else ""))
+    return 0
+
+
+def add_lookup(sub) -> None:
+    ap = sub.add_parser("lookup", help="band-only look-up (v1): band, width, raster, timing, PSD shape", description=lookup.__doc__,
+                        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("input", nargs="?", help="<dir>_preprocessed | <capture>.sigmf-meta | <capture folder> (with --masks)")
+    ap.add_argument("--manifest", default=None, help="band plan: a waveforms folder or a manifest YAML (default: the band-plan view of the packaged library)")
+    ap.add_argument("--masks", default=None, help="model name: read <input>/masks/<model>.npz (run_ota_detections.py layout)")
+    ap.add_argument("--cols", type=int, default=None, help="detector mask columns (default: 1024 for the fine-tuned DINO, app FFT size for coherent_power)")
+    ap.add_argument("--no-iq", action="store_true", help="do not read the raw IQ for spectral-shape features")
+    ap.add_argument("--no-write", action="store_true", help="report only; leave the SigMF metadata untouched")
+    ap.add_argument("--margin", type=float, default=0.10, help="ambiguity margin between the two best entries")
+    ap.add_argument("--report-dir", default=None, help="where to write lookup_regions.csv / lookup_summary.json (default: next to the input)")
+    ap.add_argument("--check-manifest", action="store_true")
+    ap.add_argument("--data-root", action="append", default=None, help=DATA_ROOT_HELP)
+    ap.add_argument("--quiet", action="store_true")
+    ap.set_defaults(func=cmd_lookup, _parser=ap)
+
+
+# =========================================================================================== measure (measure_descriptors.py)
+def cmd_measure(a) -> int:
+    inp = Path(a.input).expanduser()
+    if a.masks:
+        caps = regions_from_masks(inp, a.masks)
+    elif inp.is_file():
+        caps = regions_from_sigmf(inp, a.cols)
+    else:
+        caps = regions_from_preprocessed(inp, a.cols, a.data_root)
+    result = {}
+    for stem, cap in caps.items():
+        if a.select and not any(s in stem for s in a.select):
+            continue
+        if not cap.get("data_path"):
+            print(f"skip {stem}: no IQ", file=sys.stderr)
+            continue
+        tracks = build_tracks(cap["regions"], cap["n_frames"])
+        ciq = CaptureIQ(cap["data_path"], cap["dtype"], cap["rate"], cap["fc"])
+        done = []
+        for t in tracks[: a.max_tracks or None]:
+            s = md.measure_track(t, ciq)
+            done.append((t, s))
+            m = s.get("mod", {})
+            print(f"{stem} track {t.tid}: {t.fc / 1e6:.4f} MHz bw {t.bw / 1e3:.1f} kHz {t.temporal}: class {m.get('class')} ({m.get('class_conf')}), "
+                  f"snr {m.get('snr_db')} dB, cv {m.get('env_cv')}, dev {m.get('dev_p99_hz')} Hz, ofdm {s['ofdm'].get('scs_hz', '')} lines {s['lines'].get('abs2', [])[:1]} "
+                  f"{s['lines'].get('finst', [])[:1]} coarse n {s['coarse'].get('n')} p50 {s['coarse'].get('dur_p50')} pri {s['coarse'].get('pri', [])[:2]} ({s['seconds']} s)", flush=True)
+        band = md.measure_band(done, ciq.n / ciq.rate)
+        result[stem] = {"tracks": {t.tid: s for t, s in done}, "band": band}
+        print(f"{stem}: band {band}")
+    out = Path(a.out) if a.out else (inp.parent if inp.is_file() else inp) / "sdw.json"
+    out.write_text(json.dumps(result, default=md._json_default))
+    print(f"wrote {out}")
+    return 0
+
+
+def add_measure(sub) -> None:
+    ap = sub.add_parser("measure", help="signal descriptor words (SDW) of every track", description=md.__doc__,
+                        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("input")
+    ap.add_argument("--masks", default=None)
+    ap.add_argument("--cols", type=int, default=None)
+    ap.add_argument("--select", nargs="*", default=None, help="only tracks whose id is listed, or captures matching these substrings")
+    ap.add_argument("--max-tracks", type=int, default=0)
+    ap.add_argument("--out", default=None, help="JSON output (default: sdw.json next to the input)")
+    ap.add_argument("--data-root", action="append", default=None, help=DATA_ROOT_HELP)
+    ap.set_defaults(func=cmd_measure)
+
+
+# =========================================================================================== decode (decode_waveforms.py)
+def cmd_decode(a) -> int:
+    wid = LEGACY_PROTOCOLS.get(a.protocol, a.protocol)
+    dem = registry.demodulator(wid)
+    meta = json.loads(Path(a.meta).read_text())
+    g = meta["global"]
+    data = Path(a.meta).with_name(Path(a.meta).name[: -len(".sigmf-meta")] + ".sigmf-data")
+    cap = CaptureIQ(data, g.get("core:datatype", "cf32_le"), float(g["core:sample_rate"]), float(meta["captures"][0]["core:frequency"]))
+    bw = a.bw or dem.bandwidth_hz
+    d = dem.demod(Emission(source=cap, f_lo=a.fc - 0.5 * bw, f_hi=a.fc + 0.5 * bw, t0=a.t0 or 0.0, t1=a.t1))
+    print(json.dumps({"waveform_id": d.waveform_id, "ok": d.ok, "weak": d.weak, "n_ok": d.n_ok, "n_tried": d.n_tried, "variant": d.variant,
+                      "integrity_bits": round(d.integrity_bits, 1), "payload": d.payload.value, "evidence": d.evidence,
+                      "fields": d.fields, "seconds": round(d.seconds, 2)}, indent=1, default=str))
+    return 0 if d.ok else 1
+
+
+def add_decode(sub) -> None:
+    ap = sub.add_parser("decode", help="run one stage-3 demodulator on one band of a capture",
+                        description="Run one stage-3 demodulator on the band around --fc of a SigMF capture and print its result.\n\n"
+                                    "    nacw decode <capture>.sigmf-meta --fc 1090e6 --bw 4e6 --protocol mode_s_adsb_1090\n"
+                                    "    nacw decode <capture>.sigmf-meta --fc 98.1e6 --bw 240e3 --protocol fm_broadcast",
+                        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("meta")
+    ap.add_argument("--protocol", required=True, choices=sorted(set(registry.available("demod")) | set(LEGACY_PROTOCOLS)),
+                    help="stage-3 waveform id (the decode_waveforms.py protocol names are accepted too)")
+    ap.add_argument("--fc", type=float, required=True, help="emission centre (Hz)")
+    ap.add_argument("--bw", type=float, default=None, help="emission width (Hz, default: the demodulator's band)")
+    ap.add_argument("--t0", type=float, default=0.0)
+    ap.add_argument("--t1", type=float, default=None)
+    ap.set_defaults(func=cmd_decode)
+
+
+# =========================================================================================== synth (synth_lut_scenes.py)
+def cmd_synth(a) -> int:
+    from .synth import modulators as sm
+    from .synth.scenes import generate
+    rng = np.random.default_rng(a.seed)
+    sm.set_seed(a.seed)
+    lib = load_library(None, a.library)
+    out = Path(a.out).expanduser()
+    out.mkdir(parents=True, exist_ok=True)
+    background, bg_rate = None, None
+    if a.background:
+        bp = Path(a.background).expanduser()
+        meta = json.loads(bp.with_suffix(".sigmf-meta").read_text())
+        bg_rate = float(meta["global"]["core:sample_rate"])
+        raw = np.fromfile(bp, dtype="<i2", count=2 * int(min(a.dur + 0.1, 1.0) * bg_rate))
+        background = (raw[0::2].astype(np.float32) + 1j * raw[1::2].astype(np.float32)).astype(np.complex64)
+        background /= max(float(np.sqrt(np.mean(np.abs(background) ** 2))), 1e-9)
+    entries = [e for e in lib["entries"] if e.get("synth") and (not a.entries or e["id"] in a.entries)]
+    index = []
+    for e in entries:
+        for k in range(a.draws):
+            tr = generate(e, rng, out, k, a.dur, a.snr, a.rates, background, bg_rate)
+            if tr:
+                index.append(tr)
+                print(f"{e['id']:24s} draw {k}: {tr['rate_hz'] / 1e6:g} MSps, {tr['f_emission_hz'] / 1e6:.3f} MHz, bw {tr['bw_hz'] / 1e3:.4g} kHz, SNR {tr['snr_db']:.0f} dB, {tr['n_bursts']} bursts", flush=True)
+    (out / "index.json").write_text(json.dumps(index, indent=1, default=float))
+    print(f"{len(index)} captures -> {out}")
+    return 0
+
+
+def add_synth(sub) -> None:
+    from .synth import scenes
+    ap = sub.add_parser("synth", help="synthetic captures from the library's synth recipes", description=scenes.__doc__,
+                        formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--library", default=str(DEFAULT_LIBRARY))
+    ap.add_argument("--entries", nargs="*", default=None)
+    ap.add_argument("--draws", type=int, default=3)
+    ap.add_argument("--dur", type=float, default=1.0)
+    ap.add_argument("--snr", nargs=2, type=float, default=[10.0, 30.0])
+    ap.add_argument("--rates", nargs="*", default=None, help="capture rates in Hz (default: the entry's sweep rates)")
+    ap.add_argument("--background", default=None, help="a real recording (.sigmf-data) used as the noise floor at its own rate")
+    ap.add_argument("--seed", type=int, default=1)
+    ap.set_defaults(func=cmd_synth)
+
+
+# =========================================================================================== check-library
+def cmd_check_library(a) -> int:
+    return check_manifest(load_library(a.manifest, a.library))
+
+
+def add_check_library(sub) -> None:
+    ap = sub.add_parser("check-library", help="check every library entry (tiers, temporal classes, ranges, requires)")
+    ap.add_argument("--library", default=str(DEFAULT_LIBRARY), help="waveforms folder (default: the packaged library) or a two-file library YAML")
+    ap.add_argument("--manifest", default=None, help="manifest YAML of a two-file library")
+    ap.set_defaults(func=cmd_check_library)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="nacw", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="command", required=True)
+    for add in (add_classify, add_lookup, add_measure, add_decode, add_synth, add_check_library):
+        add(sub)
+    a = ap.parse_args(argv)
+    return a.func(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -10,8 +10,17 @@ One file per waveform in `waveforms/`, named by the waveform id, each with a mod
 """
 from __future__ import annotations
 
+import math
+import time
+
 from ..core.channels import centres_for
 from ..core.types import DemodResult, Emission, VerifyResult
+
+
+def integrity_bits(check_bits: float, n_tried: int) -> float:
+    """DemodResult.integrity_bits: the check bits of the frames that passed (a CRC-24 is 24, two CRC-16 frames 32)
+    net of the alignments / candidates tried (log2 n_tried), floored at 0."""
+    return max(0.0, float(check_bits) - math.log2(max(int(n_tried), 1)))
 
 
 class Demodulator:
@@ -43,9 +52,12 @@ class Demodulator:
         raise NotImplementedError
 
     def demod(self, em: Emission, ver: VerifyResult | None = None) -> DemodResult:
-        """Try each carrier candidate; return the first full decode, else the best partial result."""
+        """Try each carrier candidate; return the first full decode, else the best partial result. `seconds` of the
+        result is the time of the whole call (extraction and every candidate)."""
+        t_start = time.time()
         if em.snr_db is not None and em.snr_db < self.min_snr_db:
-            return DemodResult(self.waveform_id, attempted=False, evidence=f"skipped (SNR {em.snr_db:.0f} dB)")
+            return DemodResult(self.waveform_id, attempted=False, evidence=f"skipped (SNR {em.snr_db:.0f} dB)",
+                               seconds=time.time() - t_start)
         best: DemodResult | None = None
         for fc in self.centres(em, ver):
             iq, fs, _ = em.extract(fc, self.bandwidth_hz, self.oversample)
@@ -61,4 +73,7 @@ class Demodulator:
                 best = r
             if r.ok and not r.weak:
                 break
-        return best or DemodResult(self.waveform_id, attempted=False, evidence="box centre not on a decodable channel")
+        if best is None:
+            return DemodResult(self.waveform_id, attempted=False, evidence="box centre not on a decodable channel")
+        best.seconds = time.time() - t_start
+        return best
