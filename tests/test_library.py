@@ -57,11 +57,29 @@ def _json(x):
     return json.loads(json.dumps(x))
 
 
+def _wired(entries, pinned):
+    """Entries with the `waveforms:` lists of the pinned run: a later phase may only ADD waveform ids to an entry
+    (the stage-2 / 3 wiring, not a stage-1 field), so new ids are dropped here and checked in the test."""
+    pin = {e["id"]: e.get("waveforms") for e in pinned}
+    out = []
+    for e in entries:
+        e = dict(e)
+        was = pin.get(e["id"])
+        if "waveforms" in e:
+            assert was is None or e["waveforms"][: len(was)] == was, f"{e['id']}: pinned waveforms reordered or removed"
+            if was is None:
+                del e["waveforms"]
+            else:
+                e["waveforms"] = list(was)
+        out.append(e)
+    return out
+
+
 def test_library_equals_corrected_frozen():
     want = json.loads((DATA / "library_corrected.json").read_text())["library"]
     new = L.load_library()
     assert [e["id"] for e in new["entries"]] == [e["id"] for e in want["entries"]]
-    assert same(want["entries"], _json(new["entries"]), "entries") == []
+    assert same(want["entries"], _json(_wired(new["entries"], want["entries"])), "entries") == []
     assert same({k: v for k, v in want.items() if k != "entries"},
                 _json({k: v for k, v in new.items() if (not k.startswith("_") or k == "_off_air") and k != "entries"}), "top") == []
     assert new["_library_counts"] == {"extended": 55, "new": 21}
@@ -79,7 +97,8 @@ def test_difference_from_f60ea81_is_exactly_the_applied_corrections():
     assert same({k: v for k, v in old.items() if k != "entries"},
                 {k: v for k, v in new.items() if not k.startswith("_") and k != "entries"}, "top") == []
     listed = json.loads((DATA / "library_corrections_applied.json").read_text())["changes"]
-    got = flat_diff(old_with_waveforms(old["entries"]), _json(new["entries"]))
+    pinned = json.loads((DATA / "library_corrected.json").read_text())["library"]["entries"]
+    got = flat_diff(old_with_waveforms(old["entries"]), _json(_wired(new["entries"], pinned)))
     key = lambda d: (d["entry"], d["path"])
     assert sorted(map(key, got)) == sorted(map(key, listed))
     want = {key(d): (d["old"], d["new"]) for d in listed}

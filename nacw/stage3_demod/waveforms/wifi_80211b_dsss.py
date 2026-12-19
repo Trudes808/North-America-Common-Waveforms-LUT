@@ -27,7 +27,7 @@ from collections import Counter
 import numpy as np
 
 from ...core.types import DemodResult
-from ...core.wifi import dsss_cck, mac
+from ...core.wifi import dsss_cck, mac, ofdm_verify
 from ...core.wifi.frames import FrameSummary
 from ...stage2_verify.waveforms import wifi_80211b_dsss as s2
 from ..base import Demodulator, integrity_bits, usable_handoff
@@ -116,6 +116,11 @@ class Wifi80211bDsss(Demodulator):
                    "rsn", "capability_elements", "phy_rates", "plcp", "channel", "carrier_offset_hz")
     encryption = "Protected Frame bit of each MPDU; Privacy capability and RSN cipher / AKM suites of beacons and probe responses"
     sources = s2.VERIFIER.sources + ("IEEE 802.11-2020 9.2.4 (MAC header, FCS), 9.4.2 (elements)",)
+
+    def centres(self, em, ver=None):
+        if ver is not None and ver.verified and "fc_hz" in ver.handoff:
+            return [float(ver.handoff["fc_hz"])]
+        return ofdm_verify.channel_centres(em.fc, em.bw, tuple(sorted(s2.CHANNELS)))
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode(iq, fs, s2.CHANNELS.get(round(fc / 1e6) * 1e6), usable_handoff(ver, fc, fs))

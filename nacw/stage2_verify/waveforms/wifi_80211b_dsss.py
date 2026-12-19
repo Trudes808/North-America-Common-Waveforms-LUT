@@ -37,7 +37,7 @@ import math
 
 import numpy as np
 
-from ...core.wifi import dsss_burst
+from ...core.wifi import dsss_burst, ofdm_verify
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_poisson_tail
 
 WAVEFORM_ID = "wifi_80211b_dsss"
@@ -86,7 +86,7 @@ class Wifi80211bVerifier(Verifier):
     name = "Wi-Fi 802.11b DSSS / HR-DSSS"
     bandwidth_hz = 20e6
     oversample = 1.0                  # a 20 MSps capture as it is; wider ones decimated by a power of two
-    centre_rule = "set:" + ",".join(f"{f:.0f}" for f in sorted(CHANNELS)) + ":3e6"
+    centre_rule = ofdm_verify.CENTRE_RULE  # the channels come from centres(): a box narrower than a channel holds none
     min_snr_db = -10.0
     min_duration_s = 200e-6
     cost = 3.0
@@ -101,6 +101,12 @@ class Wifi80211bVerifier(Verifier):
     sources = ("IEEE 802.11-2020 Clause 15 (DSSS PHY), Clause 16 (HR/DSSS PHY)",
                "catalog wifi_80211b_dsss; sinhavikashk/Wifi-SSID-Detection-using-SDR wifi_dsss_rx.m",
                "on-air check: OTA 2026-11-03 2462 MHz capture (short SFD, DQPSK header, long SFD, scrambler, FCS)")
+
+    def centres(self, em, cand=None):
+        return ofdm_verify.channel_centres(em.fc, em.bw, tuple(sorted(CHANNELS)))
+
+    def verify(self, em, cand=None):
+        return ofdm_verify.verify_emission(self, em, cand)
 
     def verify_iq(self, iq, fs, fc):
         rec = search(iq, fs)

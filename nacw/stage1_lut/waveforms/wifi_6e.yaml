@@ -22,6 +22,10 @@ descriptor:
 requires: [raster, bandwidth]
 notes: X410 only (N320 tunes to 6 GHz). Low-power indoor APs; mostly empty outdoors.
 
+# stage 2 / 3 (wave 2, W2-A): the OFDM generations share one PPDU front end (nacw/core/wifi/ppdu.py); the
+# cascade tries the first few in this order (most common first) and stops at a confirmation
+waveforms: [wifi_he_80211ax, wifi_eht_80211be]
+
 synth: {kind: wifi_ofdm, bw_hz: [20.0e6, 80.0e6], scs_hz: 78.125e3, beacon_s: 102.4e-3, sifs_s: 16.0e-6, ack_s: [28.0e-6, 44.0e-6], packet_s: [0.1e-3, 3.0e-3], load: [0.05, 0.4]}
 sweep: {default: false, antenna_group: high, centers_hz: [6000.0e6, 6500.0e6], rates_hz: [200.0e6], gain_start_db: 45}
 radio_min: x410
