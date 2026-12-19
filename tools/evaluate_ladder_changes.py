@@ -68,12 +68,18 @@ def category(o: dict, n: dict) -> tuple[str, str]:
                 f"pre-ladder decode had {'no' if old_wf(o) in ('dmr', 'uat_978', 'lte_downlink') else 'a weaker'} integrity check; "
                 f"now {n.get('integrity_bits') or 0} bits net (< 24): {n.get('decode_summary') or n.get('verified_by', '')[:120]}")
     if o_dec and n_lvl in ("candidate", "detected", ""):
+        if old_wf(o) == "lte_downlink" and o["capture"].startswith("synth_"):
+            return (f"decoded -> candidate ({old_wf(o)})",
+                    "PSS fold at exactly 5 ms (9600 samples at 1.92 MSps) smeared: the scenes resample with a ratio limited to "
+                    "denominator 64 (modulators.resample_to), so their 5 ms period is up to 0.5 % off (real cells hold it to "
+                    "0.05 ppm); the pre-ladder decoder measured the period from single PSS peaks")
         return f"decoded -> candidate ({old_wf(o)})", f"verifier did not verify: {n.get('decode_attempts', '')}"
     if not o_dec and n_lvl == "confirmed":
         where = "unlabelled box" if o["estimate"] == "signal" else f"stage-1 {o['estimate']} {o['confidence']}"
         return f"newly confirmed ({new_wf(n)})", f"{where}; " + n.get("decode_summary", "")[:120]
     if not o_dec and n_lvl == "verified":
-        where = ("unlabelled box on the waveform's channel (fixed-channel rule), the channel's signature verified: " if o["estimate"] == "signal"
+        where = ("box left unlabelled by stage 1 (the waveform came from a runner-up entry or the fixed-channel rule), signature verified: "
+                 if o["estimate"] == "signal"
                  else f"stage-1 {o['estimate']} {o['confidence']}, signature verified: ")
         return f"newly verified ({new_wf(n)})", where + n.get("verified_by", "").split(": ", 1)[-1][:110]
     return "other", f"{o['estimate']} -> {n['estimate']} ({n_lvl})"
@@ -140,7 +146,7 @@ def compare_decode(old: dict, new: dict) -> list[str]:
         elif name == "lte_downlink":
             why = "PSS / SSS identity only (no PBCH in the scenes): verified, MIB needed to confirm"
         elif name == "flex" and now == "verified":
-            why = "the scenes' FIW is in the pre-2A bit convention (complement, LSB first): sync verified, FIW / blocks fail"
+            why = "the scenes' FIW uses the pre-2A reading (sync polarity, MSB first; on air it is the complement, LSB first): sync verified, FIW / blocks fail"
         elif now == "confirmed" and was.startswith("decoded"):
             why = f"check passed, {n.get('integrity_bits')} bits net"
         elif now == "confirmed":
