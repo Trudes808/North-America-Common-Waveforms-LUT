@@ -2,10 +2,14 @@
 them from their ground-truth boxes (detector bypassed, decoders on), and score labels and descriptor verification per
 entry.
 
-Expected (f60ea81, tests/data/lut_synth*_f60ea81.csv): on the 189 captures of seed 1 (3 draws, 1 s, SNR 10-30 dB),
-166 exact / 3 parent / 20 signal / 0 wrong, and per capture the same label, entry, variant, confidence, verified and
-contradicting fields, SDW summary and decoded waveform (old protocol names mapped to the stage-3 ids). `slow`:
-generation takes about 7 minutes and 22 GB (set NACW_SYNTH_DIR to reuse a generation), classification about 17.
+Expected (corrected library, tests/data/lut_synth*_corrected.csv): on the 189 captures of seed 1 (3 draws, 1 s, SNR
+10-30 dB), 163 exact / 2 parent / 23 signal / 0 wrong, plus one capture that holds no emission (the LoRa recipe drew
+no burst inside its 1 s: `n_bursts` 0, scored `none`), and per capture the same label, entry, variant, confidence,
+verified and contradicting fields, SDW summary and decoded waveform. The captures are generated from each entry's own descriptor,
+so the corrected library generates a different set from the one of f60ea81 (tests/data/lut_synth*_f60ea81.csv: 166
+exact / 3 parent / 20 signal / 0 wrong, kept for comparison; docs/catalog/CORRECTIONS_APPLIED.md compares the two and
+the f60ea81 set classified with the corrected library). `slow`: generation takes about 7 minutes and 22 GB (set
+NACW_SYNTH_DIR to reuse a generation of the corrected library), classification about 17.
 
     python -m pytest -m slow tests/test_lut_synthetic.py
     python -m tests.test_lut_synthetic --out /tmp/lut_synth --draws 4 --snr 10 30 [--attempt-decode]   # report
@@ -29,7 +33,7 @@ import pytest
 from nacw import cli
 from nacw.core.library import entry_by_id, load_library
 
-from tests._helpers import DATA, REGION_COLUMNS, compare_regions, map_protocols, read_rows, sdw_columns
+from tests._helpers import DATA, REGION_COLUMNS, compare_regions, read_rows, sdw_columns
 
 HERE = Path(__file__).resolve().parent
 
@@ -143,23 +147,28 @@ def write_report(results: list[dict], res_dir: Path, draws: int, dur: float, snr
 
 
 @pytest.mark.slow
-def test_end_to_end_synthetic_matches_f60ea81(tmp_path_factory):
+def test_end_to_end_synthetic_matches_corrected(tmp_path_factory):
+    pinned = read_rows(DATA / "lut_synthetic_rows_corrected.csv")
     reuse = os.environ.get("NACW_SYNTH_DIR")
     if reuse and (Path(reuse) / "index.json").exists():
         out = Path(reuse)
+        stems = sorted(p.name[: -len(".truth.json")] for p in out.glob("*.truth.json"))
+        if stems != sorted(r["capture"] for r in pinned):
+            pytest.fail(f"NACW_SYNTH_DIR={reuse} holds another generation (another library or seed): regenerate it with `nacw synth`")
     else:
         out = tmp_path_factory.mktemp("lut_synth")
         generate(out)
     report = tmp_path_factory.mktemp("lut_synth_report")
     classify(out, report)
     new_regions = read_rows(report / "lut_regions.csv")
-    old_regions = read_rows(DATA / "lut_synth_regions_f60ea81.csv")
-    assert compare_regions(old_regions, new_regions, REGION_COLUMNS + sdw_columns(list(old_regions[0]))) == []
+    old_regions = read_rows(DATA / "lut_synth_regions_corrected.csv")
+    assert compare_regions(old_regions, new_regions, REGION_COLUMNS + sdw_columns(list(old_regions[0])), map_old=False) == []
     results = score(out, report)
-    old = read_rows(DATA / "lut_synthetic_rows_f60ea81.csv")
-    assert [(r["capture"], r["entry"], r["estimate"], r["status"], r["confidence"], r["verified"], map_protocols(r["decoded"])) for r in old] == \
+    assert [(r["capture"], r["entry"], r["estimate"], r["status"], r["confidence"], r["verified"], r["decoded"]) for r in pinned] == \
            [(r["capture"], r["entry"], r["estimate"], r["status"], r["confidence"], r["verified"], r["decoded"]) for r in results]
-    assert Counter(r["status"] for r in results) == Counter({"exact": 166, "signal": 20, "parent": 3})
+    assert Counter(r["status"] for r in results) == Counter({"exact": 163, "signal": 23, "parent": 2, "none": 1})
+    assert not any(r["status"] == "wrong" for r in results)
+    assert all(int(r["n_bursts"]) == 0 for r in results if r["status"] == "none")     # nothing was transmitted there
 
 
 def main() -> int:

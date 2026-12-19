@@ -1,28 +1,32 @@
 id: amateur_70cm
 new: true
 label: Amateur_70cm
-name: "Amateur 420-450 MHz (FM repeaters 440-450, digital voice, ATV)"
+name: "Amateur 420-450 MHz (FM repeaters 440-450, digital voice, ATV, weak-signal 432.0-432.4)"
 service: amateur
 tier: B
 
 freq_ranges_hz: [[420.0e6, 450.0e6]]
 band_exclusive: false
-bandwidth_hz: {min: 2.0e3, nominal: 12.0e3, max: 25.0e3}
+# corrected 2026-12-19 (C050): weak-signal segment 432.00-432.40 MHz (EME, CW, SSB, beacons, FT8 432.174, WSPR 432.300, MSK144
+# 432.360 MHz; ARRL band plan, WSJT-X FrequencyList.cpp, 47 CFR 97.203(d)): bandwidth from 6 Hz (was min 2.0e3), SSB and CW
+# classes and a weak_signal variant. Not band-exclusive (requires_descriptors 1): a narrow line still needs a strong field
+bandwidth_hz: {min: 6.0, nominal: 12.0e3, max: 25.0e3}
 
 temporal: either
 burst_s: {min: 0.2, max: 60.0}
 iq_signature: peaked
 descriptor:
-  modulation: [fm, fsk]
+  modulation: [fm, fsk, ssb, cw]
   envelope: constant
   deviation_hz: {peak_min: 1.0e3, peak_max: 6.0e3}
 variants:
   - {id: fm_voice, suffix: FM, descriptor: {modulation: [fm]}}
   - {id: digital_voice, suffix: digital_voice, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}]}}
+  - {id: weak_signal, suffix: weak_signal, descriptor: {modulation: [ssb, cw, fsk], envelope: linear}}
 requires: [bandwidth]
 waveforms: [p25_phase1, dmr]
 
 synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 4.0e3, ptt: true}
 sweep: {default: false, antenna_group: low, centers_hz: [445.0e6], rates_hz: [12.5e6]}
 
-source: "47 CFR 97; ARRL 70 cm band plan (repeaters 442-445 / 447-450 MHz outputs, 25 kHz; D-STAR GMSK 4800 bps; C4FM/YSF 4800 sym/s; DMR)"
+source: "47 CFR 97; ARRL 70 cm band plan (https://www.arrl.org/band-plan: 442-445 and 447-450 MHz repeater inputs and outputs (local option) with +-5 MHz splits, 25 kHz; 438-444 MHz ATV repeater input / links, 420-426 and 426-432 MHz ATV, 446.000 national simplex; weak-signal 432.00-432.40 MHz (EME 432.00-432.07, CW 432.07-432.10, calling 432.100, mixed 432.10-432.30, beacons 432.30-432.40); corrected 2026-12-19 C050, C052; D-STAR GMSK 4800 bps; C4FM/YSF 4800 sym/s; DMR)"

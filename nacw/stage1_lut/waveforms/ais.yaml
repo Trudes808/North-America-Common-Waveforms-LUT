@@ -1,13 +1,15 @@
 id: ais
 label: AIS
-name: Automatic Identification System (ships), 161.975 / 162.025 MHz GMSK bursts
+name: Automatic Identification System (ships), 161.975 / 162.025 MHz GMSK bursts (msg 27 also on 156.775 / 156.825 MHz)
 service: maritime
 tier: A
 parent: marine_vhf                   # AIS is a maritime-mobile service: the marine label is a correct coarse fallback
 
-freq_ranges_hz: [[161.95e6, 162.05e6]]
+# corrected 2026-12-19 (C062): adds channels 75 / 76 (156.775 / 156.825 MHz, 'AIS 3' / 'AIS 4', message 27 only; 47 CFR 80.393,
+# https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=80); was [[161.95e6, 162.05e6]] / [161.975e6, 162.025e6]
+freq_ranges_hz: [[161.95e6, 162.05e6], [156.7625e6, 156.7875e6], [156.8125e6, 156.8375e6]]
 band_exclusive: true
-channel_centers_hz: [161.975e6, 162.025e6]
+channel_centers_hz: [161.975e6, 162.025e6, 156.775e6, 156.825e6]
 bandwidth_hz: {min: 8.0e3, nominal: 14.0e3, max: 25.0e3}
 
 temporal: bursty
@@ -20,11 +22,11 @@ descriptor:
   symbol_rate_hz: [{value: 9600.0, tol: 0.02}]
   deviation_hz: {peak_min: 1.8e3, peak_max: 3.2e3}
   timing:
-    burst_s: {min: 20.0e-3, max: 28.0e-3}
+    burst_s: {min: 16.0e-3, max: 28.0e-3}     # C061: message 27 uses 160 bits (~17 ms) of its slot (M.1371-5 Annex 4); was min 20.0e-3
     pri_s: [{value: 26.667e-3, tol: 0.02, note: slot}]
 requires: [bandwidth, burst]
 
 synth: {kind: fsk_burst, symbol_rate_hz: 9600.0, h: 0.5, bt: 0.4, burst_bits: [256], slot_s: 26.667e-3, rate_per_s: [1, 20]}
 sweep: {default: false}
 
-source: "ITU-R M.1371-5 Annex 2 (AIS: GMSK BT 0.4, modulation index 0.5, 9600 bps, 25 kHz channels 161.975 / 162.025 MHz, 2250 slots per minute of 26.667 ms, one message = 256 bits = 26.67 ms)"
+source: "ITU-R M.1371-6 (02/2026, in force; physical layer unchanged from M.1371-5; adds message 28 (single-slot AtoN) and AMRD messages 60-63; message 27 renamed AIS satellite broadcast message) Annex 2 (AIS: GMSK BT 0.4, modulation index 0.5, 9600 bps, 25 kHz channels 161.975 / 162.025 MHz, 2250 slots per minute of 26.667 ms; one slot = 256 bits = 26.67 ms, the RF burst (ramp + training + flags + 168 data bits + FCS) ends about 24.2-25.1 ms after slot start, long packets span up to 5 slots; message 27 = 160 bits, ~17 ms); 47 CFR 80.393 (AIS 3 / AIS 4 = 156.775 / 156.825 MHz, message 27); corrected 2026-12-19 C061-C064"

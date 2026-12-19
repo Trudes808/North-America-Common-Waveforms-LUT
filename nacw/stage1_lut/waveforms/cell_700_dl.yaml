@@ -1,10 +1,13 @@
 id: cell_700_dl
 label: cellular_downlink_700
-name: Cellular downlink, 700 MHz (LTE B12/B17 728-746, B13 746-756, B14 FirstNet 758-768)
+name: Cellular downlink, 700 MHz (LTE B29 SDL 717-728, B12/B17 728-746, B13 746-756, B103 757-758, B14 FirstNet 758-768)
 service: cellular
 tier: A
 
-freq_ranges_hz: [[728.0e6, 757.0e6], [758.0e6, 768.0e6]]
+# corrected 2026-12-19 (CORRECTIONS_APPLIED C006): adds 717-728 MHz (band 29 / n29 supplemental downlink, lower 700 D / E
+# blocks) and 757-758 MHz (band 103, upper 700 A block); was [[728.0e6, 757.0e6], [758.0e6, 768.0e6]]. Source: 3GPP TS 36.101
+# Table 5.5-1, https://www.etsi.org/deliver/etsi_ts/136100_136199/136101/19.06.00_60/ts_136101v190600p.pdf
+freq_ranges_hz: [[717.0e6, 728.0e6], [728.0e6, 757.0e6], [757.0e6, 768.0e6]]
 band_exclusive: true
 bandwidth_hz: {min: 1.0e6, nominal: 9.0e6, max: 30.0e6}
 
@@ -29,4 +32,4 @@ sweep:
     - {fc_hz: 742.0e6, rate_hz: 31.25e6, tag: b12_b13}
   gain_start_db: 40
 
-source: "3GPP TS 36.101 Table 5.5-1 (bands 12 DL 729-746, 13 DL 746-756, 14 DL 758-768, 17 DL 734-746, 29 SDL 717-728 MHz); TS 38.101-1 (n12/n14/n29/n71); 47 CFR 27 Subpart F; FirstNet (band 14, LTE 10 MHz)"
+source: "3GPP TS 36.101 Table 5.5-1 (bands 12 DL 729-746, 13 DL 746-756, 14 DL 758-768, 17 DL 734-746, 29 SDL 717-728, 103 DL 757-758 MHz); TS 38.101-1 (n12/n14/n29/n71); 47 CFR 27 Subpart F; FirstNet (band 14, LTE 10 MHz)"

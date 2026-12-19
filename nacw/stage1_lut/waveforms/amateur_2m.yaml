@@ -1,7 +1,7 @@
 id: amateur_2m
 new: true
 label: Amateur_2m
-name: "Amateur 144-148 MHz (FM repeaters, APRS 144.390, SSB/CW 144.1-144.3)"
+name: "Amateur 144-148 MHz (FM repeaters, APRS 144.390, CW from 144.0, weak-signal SSB 144.1-144.3, beacons 144.275-144.3)"
 service: amateur
 tier: B
 
@@ -26,4 +26,4 @@ waveforms: [p25_phase1, dmr]
 synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 4.0e3, ptt: true}
 sweep: {default: false, antenna_group: low, centers_hz: [146.0e6], rates_hz: [5.0e6]}
 
-source: "47 CFR 97.301/97.305; ARRL 2 m band plan (FM simplex/repeaters 144.5-148 MHz, 15/20 kHz spacing; APRS 144.390 MHz: Bell 202 AFSK 1200 bps, 1200/2200 Hz, in NBFM)"
+source: "47 CFR 97.301/97.305; ARRL 2 m band plan (FM simplex/repeaters 144.5-148 MHz, 15/20 kHz spacing; APRS 144.390 MHz: Bell 202 AFSK 1200 bps, 1200/2200 Hz, in NBFM; CW from 144.0 (EME CW 144.00-144.05, CW 144.05-144.10), weak-signal SSB 144.10-144.30 (calling 144.200), beacons 144.275-144.300, digital weak-signal defaults FT8 144.174, FT4 144.170, MSK144 144.150, Q65 144.180, WSPR 144.489 MHz (WSJT-X FrequencyList.cpp); 47 CFR 97.305(c)(4)(iii)). Weak-signal modes narrower than 2 kHz (CW, FT8, WSPR) are not matched: see CORRECTIONS_APPLIED C044"

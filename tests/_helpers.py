@@ -1,7 +1,8 @@
 """Helpers of the tests: where the baselines and the real captures are, and how a classifier report is compared.
 
-The baselines are outputs of the unmodified code of commit f60ea81. The decode_waveforms.py protocol names in them
-("rds", "adsb", ...) are mapped to the stage-3 waveform ids before comparing.
+The baselines are outputs of the unmodified code of commit f60ea81 (*_f60ea81.*: the uncorrected library) or of the
+corrected library (*_corrected.*). The decode_waveforms.py protocol names in the f60ea81 files ("rds", "adsb", ...)
+are mapped to the stage-3 waveform ids before comparing; the corrected files already hold the stage-3 ids.
 """
 from __future__ import annotations
 

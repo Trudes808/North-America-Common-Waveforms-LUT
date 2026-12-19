@@ -14,16 +14,22 @@ bandwidth_hz: {min: 100.0e3, nominal: 125.0e3, max: 600.0e3}
 bandwidth_sets_hz: [[100.0e3, 160.0e3], [200.0e3, 300.0e3], [400.0e3, 600.0e3]]
 
 temporal: bursty
+# corrected 2026-12-19 (C027): LoRa outside the LoRaWAN plan uses 250 kHz SF7-SF12 (Meshtastic, LongFast SF11, bursts up to
+# ~2.1 s; https://github.com/meshtastic/firmware/blob/master/src/mesh/MeshRadio.h) and 500 kHz SF5-SF6 (ExpressLRS, implicit
+# header, 3-30 ms bursts; https://github.com/ExpressLRS/ExpressLRS/blob/master/src/src/common.cpp): the descriptor's chirp set and
+# burst range are widened (was 125 kHz SF7-10 / 500 kHz SF7-12, bursts 20-400 ms). The band-plan burst_s below keeps its 20 ms
+# floor: lowered to 3 ms it lifted this entry's band-only score on short unverified bursts in 902-928 MHz enough to make
+# ISM_900MHz_device labels ambiguous (real ism900 capture), while a verified chirp already carries a 3-15 ms burst
 burst_s: {min: 20.0e-3, max: 3.0}
 iq_signature: chirp
 descriptor:
   modulation: [css]
   envelope: constant
-  chirp: [{bw_hz: 125.0e3, sf: [7, 8, 9, 10]}, {bw_hz: 500.0e3, sf: [7, 8, 9, 10, 11, 12]}]
-  timing: {burst_s: {min: 20.0e-3, max: 400.0e-3}}
+  chirp: [{bw_hz: 125.0e3, sf: [7, 8, 9, 10]}, {bw_hz: 250.0e3, sf: [7, 8, 9, 10, 11, 12]}, {bw_hz: 500.0e3, sf: [5, 6, 7, 8, 9, 10, 11, 12]}]
+  timing: {burst_s: {min: 3.0e-3, max: 2.1}}
 requires: [raster, bandwidth, burst]
 
 synth: {kind: lora, bw_hz: [125.0e3, 500.0e3], sf: [7, 8, 9, 10], payload_symbols: [20, 120]}
 sweep: {default: false}
 
-source: "LoRa Alliance RP002-1.0.4 (US902-928: 64 uplink channels of 125 kHz at 902.3 + 0.2 k MHz, 8 uplink channels of 500 kHz at 903.0 + 1.6 k MHz, 8 downlink channels of 500 kHz at 923.3 + 0.6 k MHz; SF7-SF10 uplink, dwell time <= 400 ms); Semtech AN1200.22 (CSS: symbol = 2^SF / BW, chirp slope = BW^2 / 2^SF, preamble 8 up-chirps + 2.25 down-chirps)"
+source: "LoRa Alliance RP002-1.0.4 (US902-928: 64 uplink channels of 125 kHz at 902.3 + 0.2 k MHz, 8 uplink channels of 500 kHz at 903.0 + 1.6 k MHz, 8 downlink channels of 500 kHz at 923.3 + 0.6 k MHz; SF7-SF10 uplink, dwell time <= 400 ms); Semtech AN1200.22 (CSS: symbol = 2^SF / BW, chirp slope = BW^2 / 2^SF, preamble 8 up-chirps + 2.25 down-chirps); Meshtastic (250 kHz SF7-SF12, LongFast SF11 / 250 kHz, bursts up to ~2.1 s) and ExpressLRS (500 kHz SF5-SF6, 3-30 ms bursts) share the band off the LoRaWAN grid"

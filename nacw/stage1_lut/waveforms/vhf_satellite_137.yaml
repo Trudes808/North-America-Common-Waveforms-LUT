@@ -1,13 +1,15 @@
 id: vhf_satellite_137
 new: true
 label: VHF_satellite_137
-name: "137-138 MHz satellite downlinks (NOAA APT, Meteor LRPT, Orbcomm)"
+name: "137-138 MHz satellite downlinks (Meteor LRPT, Orbcomm; NOAA APT until 2025)"
 service: satellite
 tier: B
 
 freq_ranges_hz: [[137.0e6, 138.0e6]]
 band_exclusive: true
-bandwidth_hz: {min: 8.0e3, nominal: 30.0e3, max: 80.0e3}
+# corrected 2026-12-19 (C065): LRPT occupies ~110-120 kHz (72-80 ksym/s, RRC 0.5-0.6) and WMO OSCAR lists 150 kHz
+# (https://space.oscar.wmo.int/satellites/view/meteor_m_n2_4); was max 80.0e3
+bandwidth_hz: {min: 8.0e3, nominal: 30.0e3, max: 150.0e3}
 
 temporal: either
 burst_s: {min: 0.05, max: 1000.0}
@@ -16,8 +18,12 @@ descriptor:
   modulation: [fm, psk]
   envelope: constant
 variants:
-  - {id: apt, suffix: NOAA_APT, descriptor: {modulation: [fm], deviation_hz: {peak_min: 12.0e3, peak_max: 20.0e3}, spectral: {fm_tones_hz: [2400.0]}}}
-  - {id: lrpt, suffix: Meteor_LRPT, descriptor: {modulation: [psk], symbol_rate_hz: [{value: 72.0e3, tol: 0.02}]}}
+  # C067: NOAA-15 / 18 / 19 were decommissioned in 2025 (NOAA-18 2025-06-06, NOAA-19 2025-08-13, NOAA-15 2025-08-19; https://www.nesdis.noaa.gov/news/legacy-orbit-noaa-decommissions-the-poes-satellite-constellation);
+  # the APT variant is kept as the record and never matched (core.library.skip_off_air)
+  - {id: apt, suffix: NOAA_APT, status: off_air, off_air_since: 2025-08-19, descriptor: {modulation: [fm], deviation_hz: {peak_min: 12.0e3, peak_max: 20.0e3}, spectral: {fm_tones_hz: [2400.0]}}}
+  # C066: 72 ksym/s QPSK / OQPSK or the 80 ksym/s OQPSK mode with interleaver (SatDump resources/pipelines/Meteor-M.json,
+  # https://github.com/SatDump/SatDump); was [72.0e3]
+  - {id: lrpt, suffix: Meteor_LRPT, descriptor: {modulation: [psk], symbol_rate_hz: [{value: 72.0e3, tol: 0.02}, {value: 80.0e3, tol: 0.02}]}}
   - {id: orbcomm, suffix: Orbcomm, descriptor: {modulation: [psk], symbol_rate_hz: [{value: 4800.0, tol: 0.03}]}}
 requires: [bandwidth]
 requires_descriptors: 0
@@ -25,4 +31,4 @@ requires_descriptors: 0
 synth: {kind: psk_burst, order: 2, differential: true, symbol_rate_hz: 4800.0, rolloff: 0.4, burst_s: [0.1, 1.0]}
 sweep: {default: true, antenna_group: low, centers_hz: [137.5e6], rates_hz: [2.0e6]}
 
-source: "NOAA KLM User's Guide (APT: 137.1 / 137.62 / 137.9125 MHz, FM +-17 kHz of a 2400 Hz AM subcarrier, ~34 kHz wide, during 10-15 min passes); Meteor-M LRPT (137.1 / 137.9 MHz, QPSK 72 ksym/s); Orbcomm FCC filings (137.2-137.8 MHz downlinks, SDPSK 4800 bps)"
+source: "NOAA KLM User's Guide (APT: 137.1 / 137.62 / 137.9125 MHz, FM +-17 kHz of a 2400 Hz AM subcarrier, ~34 kHz wide, during 10-15 min passes; off the air since the 2025 POES decommissioning, NESDIS); Meteor-M LRPT (137.1 / 137.9 MHz, QPSK or OQPSK 72 ksym/s, or OQPSK 80 ksym/s, ~110-120 kHz occupied, 150 kHz in OSCAR); Orbcomm FCC filings (137.2-137.8 MHz downlinks, SDPSK 4800 bps)"

@@ -24,4 +24,4 @@ requires: [raster, bandwidth, burst]
 synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 2.5e3, ptt: true, ctcss_hz: 100.0}
 sweep: {default: false}
 
-source: "47 CFR 95 Subpart B (FRS: 22 channels, 12.5 kHz, +-2.5 kHz) and Subpart E (GMRS: 25 kHz, +-5 kHz, repeater inputs 467.550-467.725 MHz); channel centres 462.5625 + 0.025 k (1-7), 467.5625 + 0.025 k (8-14), 462.5500 + 0.025 k (15-22)"
+source: "47 CFR 95 Subpart B (FRS: 22 channels, 12.5 kHz, +-2.5 kHz) and Subpart E (GMRS: 25 kHz channel spacing with a 20 kHz authorised bandwidth, 12.5 kHz on the 467 MHz interstitials (corrected 2026-12-19 C099), +-5 kHz, repeater inputs 467.550-467.725 MHz); channel centres 462.5625 + 0.025 k (1-7), 467.5625 + 0.025 k (8-14), 462.5500 + 0.025 k (15-22)"

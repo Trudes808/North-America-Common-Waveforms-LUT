@@ -14,12 +14,14 @@ temporal: either
 burst_s: {min: 0.2, max: 60.0}
 iq_signature: peaked
 descriptor:
-  modulation: [fm, fsk]
+  modulation: [fm, fsk, psk]         # C013: psk added (P25 LSM simulcast); was [fm, fsk]
   envelope: constant
   deviation_hz: {peak_min: 1.0e3, peak_max: 6.0e3}
 variants:
   - {id: analog_fm, suffix: analog_FM, descriptor: {modulation: [fm], deviation_hz: {peak_min: 2.0e3, peak_max: 6.0e3}}}
-  - {id: p25, suffix: P25, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}], mod_index: [0.75]}}
+  # corrected 2026-12-19 (C013): P25 phase 1 simulcast (LSM / CQPSK) on these channels measures as psk with a linear envelope,
+  # so the P25 variant is labelled by its 4800 sym/s rate whatever the class (research record 03/p25_phase1_lsm); was modulation [fsk]
+  - {id: p25, suffix: P25, descriptor: {modulation: [fsk, psk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}], mod_index: [0.75]}}
   - {id: edacs, suffix: EDACS, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 9600.0, tol: 0.02}]}}
   - {id: smartnet, suffix: SmartNet, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 3600.0, tol: 0.02}]}}
   - {id: nxdn, suffix: NXDN, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 2400.0, tol: 0.02}]}}
@@ -35,4 +37,4 @@ sweep:
   rates_hz: [25.0e6]
   gain_start_db: 45
 
-source: "47 CFR 90 Subpart S (806-824 / 851-869 MHz, 25 / 12.5 kHz); TIA-102 (P25); EDACS (GE/Ericsson: 9600 bps 2-FSK control channel); Motorola Type II SmartNet/SmartZone (3600 bps 2-FSK control channel); NXDN; LTE band 26 (T-Mobile, ex-Sprint ESMR 814-824 / 859-869 MHz) matches cell_850_*"
+source: "47 CFR 90 Subpart S (806-824 / 851-869 MHz, 25 / 12.5 kHz); TIA-102 (P25; C4FM, and LSM / CQPSK simulcast that measures as psk); EDACS (GE/Ericsson: 9600 bps 2-FSK control channel); Motorola Type II SmartNet/SmartZone (3600 bps 2-FSK control channel); NXDN; LTE band 26 (T-Mobile, ex-Sprint ESMR 814-824 / 859-869 MHz) matches cell_850_*"

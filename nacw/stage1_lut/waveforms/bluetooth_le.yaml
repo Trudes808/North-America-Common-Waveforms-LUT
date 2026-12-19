@@ -17,7 +17,10 @@ descriptor:
   envelope: constant
   mod_index: [0.5]
   symbol_rate_hz: [{value: 1.0e6, tol: 0.02, note: LE 1M}, {value: 2.0e6, tol: 0.02, note: LE 2M}]
-  deviation_hz: {peak_min: 200.0e3, peak_max: 320.0e3}
+  # corrected 2026-12-19 (C017): LE 1M minimum 185 kHz; LE 2M nominal +-500 kHz (minimum 370 kHz), which a 320 kHz ceiling
+  # rejected (Core 6.0 Vol 6 Part A, https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-60/out/en/low-energy-controller/physical-layer-specification.html);
+  # was {peak_min: 200.0e3, peak_max: 320.0e3}
+  deviation_hz: {peak_min: 185.0e3, peak_max: 550.0e3}
   timing:
     burst_s: {min: 40.0e-6, max: 2.5e-3}
     gap_s: [{value: 150.0e-6, tol: 0.1, note: T_IFS}]

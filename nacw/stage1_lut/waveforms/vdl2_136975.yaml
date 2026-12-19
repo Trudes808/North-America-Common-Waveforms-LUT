@@ -8,21 +8,24 @@ tier: B
 freq_ranges_hz: [[136.6e6, 137.0e6]]
 band_exclusive: false
 channel_centers_hz: [136.975e6, 136.725e6, 136.775e6, 136.825e6, 136.875e6, 136.925e6]
-bandwidth_hz: {min: 12.0e3, nominal: 19.0e3, max: 25.0e3}
+# corrected 2026-12-19 (C076, C075): nominal occupied width 10.5 ksym/s x (1 + 0.6) = 16.8 kHz (was 19.0e3); maximum burst
+# 4.16 s = 2^17 bits at 31.5 kbit/s (was 0.3 s; typical bursts are far shorter), ETSI EN 301 841-1 6.2,
+# https://www.etsi.org/deliver/etsi_en/301800_301899/30184101/01.03.01_60/en_30184101v010301p.pdf
+bandwidth_hz: {min: 12.0e3, nominal: 16.8e3, max: 25.0e3}
 
 temporal: bursty
-burst_s: {min: 3.0e-3, max: 300.0e-3}
+burst_s: {min: 3.0e-3, max: 4.16}
 iq_signature: flat_top
 descriptor:
   modulation: [psk]
   envelope: linear
   symbol_rate_hz: [{value: 10.5e3, tol: 0.02}]
   spectral: {carrier_line: false, rolloff: smooth}
-  timing: {burst_s: {min: 3.0e-3, max: 300.0e-3}}
+  timing: {burst_s: {min: 3.0e-3, max: 4.16}}
 requires: [channels, bandwidth]
 requires_descriptors: 1
 
 synth: {kind: psk_burst, order: 8, differential: true, symbol_rate_hz: 10.5e3, rolloff: 0.6, burst_s: [0.005, 0.1]}
 sweep: {default: false, antenna_group: low, centers_hz: [136.85e6], rates_hz: [1.0e6]}
 
-source: "ICAO Annex 10 Vol III Part I Ch 6 (VDL Mode 2: D8PSK, 10.5 ksym/s = 31.5 kbps, raised-cosine alpha 0.6, 25 kHz channels, CSMA); RTCA DO-281"
+source: "ICAO Annex 10 Vol III Part I Ch 6 (VDL Mode 2: D8PSK, 10.5 ksym/s = 31.5 kbps, raised-cosine alpha 0.6, 25 kHz channels, CSMA; necessary bandwidth 14 kHz (14K0G1DE)); ETSI EN 301 841-1 6.2 (maximum burst 4.16 s); RTCA DO-281"
