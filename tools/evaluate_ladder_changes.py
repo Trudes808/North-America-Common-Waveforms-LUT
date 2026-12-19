@@ -11,7 +11,9 @@ files are the pre-ladder code on the corrected library (phase 2B), so only the l
 row stands for level "decoded" when its decoder passed (confidence 0.97, 0.86 for a sync-only result) and "candidate"
 otherwise. Also checks that the stage-1 columns (sdw_*, and for rows without a stage-2/3 result in either run entry,
 verified, contradictions) did not move; the old 'verified' column carried the stage-3 token 'decode', which is
-stripped before comparing.
+stripped before comparing. Since phase 2C a track that was `signal` because stage 1 could not separate two or three
+records is labelled with all of them ("~A|B", entry = the first alternative): for exactly those rows the entry is not
+compared (its verified and contradictions columns stay empty and are), and the check lists them.
 """
 from __future__ import annotations
 
@@ -44,9 +46,21 @@ def new_wf(r: dict) -> str:
     return vb.split(":")[0] if vb else ""
 
 
+def md_cell(x) -> str:
+    """A value inside a markdown table cell: a tie label "~A|B" keeps its bar escaped."""
+    return str(x).replace("|", "\\|")
+
+
+def is_tie(r: dict) -> bool:
+    """An open stage-1 tie: the label names two or three records, "~A|B" (phase 2C)."""
+    return "|" in r.get("estimate", "")
+
+
 def category(o: dict, n: dict) -> tuple[str, str]:
     """(category, reason) of one row pair; '' when nothing moved."""
     o_dec, n_lvl = bool(o.get("decoded")), n.get("level", "")
+    if o["estimate"] == "signal" and is_tie(n):
+        return f"signal -> tie ({n_lvl})", "stage 1 could not separate the records; the label names them all (phase 2C)"
     same_label = o["estimate"].lstrip("~") == n["estimate"].lstrip("~")
     same_conf = o["confidence"] == n["confidence"]
     if not o_dec and n_lvl in ("candidate", "detected", ""):
@@ -93,6 +107,7 @@ def compare_regions(old: list[dict], new: list[dict], title: str) -> tuple[list[
         return [f"## {title}", "", f"**track lists differ** ({len(ko)} pre-ladder rows, {len(kn)} ladder rows)", ""], ["track lists differ"]
     cats: dict[str, list] = defaultdict(list)
     stage1 = []
+    ties = []                                           # rows whose entry moved because stage 1 now names its tie
     sdw = [c for c in old[0] if c.startswith("sdw_") and c != "sdw_seconds"]
     for o, n in zip(old, new):
         for c in sdw:
@@ -100,7 +115,10 @@ def compare_regions(old: list[dict], new: list[dict], title: str) -> tuple[list[
                 stage1.append(f"{o['capture']} track {o['track']} {c}: {o.get(c)!r} -> {n.get(c)!r}")
         untouched = not o.get("decoded") and n.get("level") in ("candidate", "detected", "")
         if untouched:
-            for c in ("entry", "contradictions"):
+            tie = o["estimate"] == "signal" and not o.get("entry") and is_tie(n)
+            if tie:
+                ties.append(f"{o['capture']} track {o['track']}: signal -> {n['estimate']} (entry {n.get('entry')!r})")
+            for c in (("contradictions",) if tie else ("entry", "contradictions")):
                 if o.get(c, "") != n.get(c, ""):
                     stage1.append(f"{o['capture']} track {o['track']} {c}: {o.get(c)!r} -> {n.get(c)!r}")
             if strip_decode(o.get("verified", "")) != n.get("verified", ""):
@@ -124,8 +142,11 @@ def compare_regions(old: list[dict], new: list[dict], title: str) -> tuple[list[
         for cat in sorted(detail):
             for o, n, why in cats[cat]:
                 L.append(f"| {o['capture'][:60]} | {o['track']} | {o['estimate']} {o['confidence']} {o.get('decoded', '')} | "
-                         f"{n['estimate']} {n['confidence']} | {n.get('level')} | {why[:160].replace('|', '/')} |")
+                         f"{md_cell(n['estimate'])} {n['confidence']} | {n.get('level')} | {why[:160].replace('|', '/')} |")
         L.append("")
+    if ties:
+        L += [f"Rows whose entry moved on purpose: {len(ties)} `signal` rows of the pre-ladder run are stage-1 ties now (phase 2C); "
+              "the stage-1 check compares their verified and contradicting fields, not their entry:", ""] + [f"- {x}" for x in ties] + [""]
     return L, stage1
 
 
@@ -163,7 +184,7 @@ def compare_scores(old: list[dict], new: list[dict]) -> list[str]:
     L = ["## 189 synthetic captures, scored against their truth (lut_synthetic_rows)", "",
          "| status | pre-ladder (corrected) | ladder |", "|---|---|---|"]
     co, cn = Counter(r["status"] for r in old), Counter(r["status"] for r in new)
-    for k in ("exact", "parent", "signal", "wrong", "none"):
+    for k in ("exact", "parent", "tie", "signal", "wrong", "none"):
         L.append(f"| {k} | {co.get(k, 0)} | {cn.get(k, 0)} |")
     lv = Counter(r.get("level", "") for r in new)
     L += ["", "Levels reached by the scored track: " + ", ".join(f"{k} {v}" for k, v in lv.most_common()) + ".", ""]

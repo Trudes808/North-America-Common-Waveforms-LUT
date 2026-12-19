@@ -44,9 +44,11 @@ fingerprinting (already means identifying one specific transmitter), deep look (
 **Ties are named, not dropped.** When stage 1 cannot separate two or three records (same band, same
 measured descriptor, no verified field that favours one), the emission is labelled with all of them,
 `~A|B`, instead of falling back to `signal`. Stage 2 then runs the verifiers of every alternative and
-stage 3 the demodulator of whichever verifies: the first alternative to be verified or confirmed takes
-the label alone. A tie nobody can break stays `~A|B`, which is still more than `signal` says. A tie
-among more than three records stays `signal`.
+stage 3 the demodulator of whichever verifies. A confirmed alternative takes the label alone; so does
+the only alternative to verify. When two verify and neither confirms, the tie narrows to those two and
+moves up to verified. A failed verification removes nothing (verifiers miss at low SNR), so a tie
+nobody can break stays `~A|B`, which is still more than `signal` says. A tie among more than three
+records stays `signal`. The row keeps the tie set (`alternatives`) and what broke it (`resolved_by`).
 
 Two rules keep "confirmed" honest. A decode confirms only when the checks that passed are strong enough
 net of the search that found them: every demodulator reports `integrity_bits` (a CRC-24 is 24; two frames

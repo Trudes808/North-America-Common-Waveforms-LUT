@@ -179,12 +179,24 @@ class Classification:
     encryption: str = ""                                   # the protocol's indicator as read, or why not
     verified_by: str = ""                                  # "<waveform id>: <the verifier's evidence>"
     attempts: list = field(default_factory=list)           # [(waveform id, level reached)] in the order tried
+    # a stage-1 tie (phase 2C): the records stage 1 could not separate, in confidence order (entry_id, label, score =
+    # stage-1 confidence, waveforms; hints["stage2"] = what the later stages found for it). While the tie is open the
+    # label names them all, "A|B" (written "~A|B"), and entry_id is the first one's. Kept when a later stage settles it.
+    alternatives: list[Candidate] = field(default_factory=list)
+    resolved_by: str | None = None                         # "stage2:<waveform id>" / "stage3:<waveform id>" that broke the tie
 
     def as_annotation(self) -> dict[str, Any]:
-        """SigMF annotation fields. An estimate keeps the `~` prefix; only a CONFIRMED label is written bare."""
+        """SigMF annotation fields. An estimate keeps the `~` prefix; only a CONFIRMED label is written bare. A stage-1
+        tie adds nacw:alternatives (one {entry, label, confidence, waveforms, stage2} per record) and, once a later
+        stage settled it, nacw:resolved_by."""
         bare = self.level == Level.CONFIRMED
         out = {"core:label": self.label if (bare or self.label == "signal") else "~" + self.label,
                "nacw:level": self.level.name.lower(), "nacw:confidence": round(self.confidence, 4)}
+        if self.alternatives:
+            out["nacw:alternatives"] = [{"entry": c.entry_id, "label": c.label, "confidence": round(c.score, 4), "waveforms": list(c.waveforms),
+                                         **({"stage2": c.hints["stage2"]} if c.hints.get("stage2") else {})} for c in self.alternatives]
+        if self.resolved_by:
+            out["nacw:resolved_by"] = self.resolved_by
         if self.entry_id:
             out["nacw:entry"] = self.entry_id
         if self.waveform_id:
