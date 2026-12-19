@@ -6,7 +6,7 @@
 
 Each draw is one SigMF capture (ci16) holding one emission of the entry at a random legal channel, a random capture
 rate the entry's sweep would use, a random in-band SNR, on AWGN (or a real quiet-band recording with --background),
-plus the ground-truth boxes written as annotations in the detector's frame geometry (so lut_classify.py can read
+plus the ground-truth boxes written as annotations in the detector's frame geometry (so `nacw classify` can read
 the capture directly, bypassing the detector) and a `<stem>.truth.json`. The emissions follow the standard's
 numbers (symbol rates, numerology, timing) from the descriptor; the recipe only adds what the descriptor does not
 say (audio model, packet lengths, traffic). The protocol frames come from the encoders in synth/waveforms/<id>.py.

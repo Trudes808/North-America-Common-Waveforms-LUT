@@ -11,7 +11,7 @@ from ...stage3_demod.waveforms.lte_downlink import lte_pss_freq, lte_sss_freq
 
 
 def lte_sync_overwrite(nid1: int, nid2: int, n_fft: int, scs_hz: float, cp_s: float):
-    """For synth_modulators.ofdm(sym_fn=...): a function (symbol index -> {bin: value}) that writes PSS / SSS into
+    """For synth.modulators.ofdm(sym_fn=...): a function (symbol index -> {bin: value}) that writes PSS / SSS into
     symbols 6 / 5 of subframes 0 and 5 (FDD, normal CP: 14 symbols per 1 ms subframe, 140 per frame)."""
     pss = lte_pss_freq(nid2)
     sss = {0: lte_sss_freq(nid1, nid2, 0), 5: lte_sss_freq(nid1, nid2, 5)}
