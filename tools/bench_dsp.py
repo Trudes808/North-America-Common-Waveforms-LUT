@@ -241,8 +241,9 @@ def main(argv=None) -> int:
                         lg = time_legacy(name, legacy, host, a.legacy_rows)
                     msgs = sorted({str(w.message)[:90] for w in wlist if "nvmath" in str(w.message) or "cuFFT" in str(w.message)})
                 fmt = lambda v: "-" if v is None else (f"{v:.2f}" if v < 100 else f"{v:.0f}")  # noqa: E731
-                sp_c = f"{c_ / g:.0f}x" if (g and c_) else "-"
-                sp_l = f"{lg / g:.0f}x" if (g and lg) else "-"
+                ratio = lambda r: f"{r:.2f}x" if r < 1 else (f"{r:.1f}x" if r < 10 else f"{r:.0f}x")  # noqa: E731
+                sp_c = ratio(c_ / g) if (g and c_) else "-"
+                sp_l = ratio(lg / g) if (g and lg) else "-"
                 line = f"| {name} | {B} x {N} | {fmt(g)} | {fmt(c_)} | {fmt(lg)} | {sp_c} | {sp_l} |"
                 print(line, flush=True)
                 for m in msgs:
