@@ -63,6 +63,46 @@ def tight_scales(fst: float) -> dict:
             "frame": dict(smooth_s=max(8e-6, 3.0 / fst), merge_gap_s=2e-3, min_len_s=0.5e-3, min_len_samples=4, peak_margin_db=7.0)}
 
 
+# =========================================================================================== fallbacks
+# A batch that raises is measured track by track with the legacy measure_track (production default: fall back and
+# warn on stderr). Every fallback is counted here so that tests and the benchmark can require that none happened;
+# NACW_MEASURE_STRICT=1 (or `strict()`) makes both fallback sites re-raise instead.
+FALLBACKS: dict = {"batches": 0, "tracks": 0, "events": []}
+_STRICT: list[bool] = []
+
+
+def reset_fallbacks() -> None:
+    FALLBACKS["batches"], FALLBACKS["tracks"] = 0, 0
+    FALLBACKS["events"] = []
+
+
+def fallback_count() -> int:
+    """Batches measured by the legacy fallback since the last `reset_fallbacks()`."""
+    return int(FALLBACKS["batches"])
+
+
+def strict_mode() -> bool:
+    if _STRICT:
+        return _STRICT[-1]
+    return os.environ.get("NACW_MEASURE_STRICT", "").strip() not in ("", "0", "false", "no")
+
+
+@contextlib.contextmanager
+def strict(on: bool = True):
+    """Inside the block a failing batch raises instead of falling back to measure_track."""
+    _STRICT.append(bool(on))
+    try:
+        yield
+    finally:
+        _STRICT.pop()
+
+
+def _record_fallback(site: str, n_tracks: int, ex: Exception, stem: str = "") -> None:
+    FALLBACKS["batches"] += 1
+    FALLBACKS["tracks"] += int(n_tracks)
+    FALLBACKS["events"].append({"site": site, "stem": stem, "tracks": int(n_tracks), "error": f"{type(ex).__name__}: {str(ex)[:200]}"})
+
+
 # =========================================================================================== engine selection
 _OVERRIDE: list[str] = []
 
@@ -119,8 +159,11 @@ def measure_all(tracks: list[Track], cap, quiet: bool = True, stem: str = "", t_
                 print(f"   {stem}: measured {i + 1}/{len(tracks)} tracks ({time.time() - t_start:.0f} s)", flush=True)
         return sdws
     try:
-        sdws = measure_tracks(tracks, cap, timings=timings)
+        sdws = measure_tracks(tracks, cap, timings=timings, stem=stem)
     except Exception as ex:  # noqa: BLE001  (a failure outside the batches: measure the legacy way)
+        if strict_mode():
+            raise
+        _record_fallback("measure_all", len(tracks), ex, stem)
         print(f"measure_all: batch measurement failed ({type(ex).__name__}: {str(ex)[:200]}); using measure_track",
               file=sys.stderr)
         with engine("legacy"):
@@ -179,11 +222,11 @@ def _band(track: Track) -> tuple[float, float]:
 
 
 def measure_tracks(tracks: list[Track], cap, want_fm: bool = True, xp=None, max_batch_samples: int = MAX_BATCH_SAMPLES,
-                   timings: dict | None = None, fallback: bool = True) -> dict[int, dict]:
+                   timings: dict | None = None, fallback: bool = True, stem: str = "") -> dict[int, dict]:
     """The SDW of every track (see the module docstring), `{tid: sdw}` in track order. `xp` is the backend (default:
     the capture's, else `default_xp()`); `timings` (a dict) receives seconds per measurement part, the device
     synchronised around every part. A batch that raises falls back to `measure_track` for its tracks (with a
-    warning on stderr) unless `fallback=False`."""
+    warning on stderr, counted in FALLBACKS) unless `fallback=False` or strict mode (NACW_MEASURE_STRICT=1)."""
     if xp is None:
         if isinstance(cap, Channelizer):
             xp = cap.xp
@@ -212,8 +255,9 @@ def measure_tracks(tracks: list[Track], cap, want_fm: bool = True, xp=None, max_
             try:
                 res = _measure_batch(part, ch, cap_rate=ch.rate, cap_fc=ch.fc, want_fm=want_fm, xp=xp, T=T)
             except Exception as ex:  # noqa: BLE001
-                if not fallback:
+                if not fallback or strict_mode():
                     raise
+                _record_fallback("measure_tracks", len(part), ex, stem)
                 print(f"measure_tracks: batch of {len(part)} tracks failed ({type(ex).__name__}: {str(ex)[:200]}); "
                       f"measuring them one by one with measure_track", file=sys.stderr)
                 res = []

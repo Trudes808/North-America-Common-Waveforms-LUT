@@ -20,8 +20,9 @@ do not run). Parts:
 
 The legacy breakdown times the legacy module functions (outermost call only, so a Welch inside rate_lines counts
 as rate_lines). On CuPy the device is synchronised before every reading, and a first untimed run warms up the
-kernels and the FFT plans (`--repeat` runs are timed after it; the best is reported). Writes into the report
-files only, never into a dataset.
+kernels and the FFT plans (`--repeat` runs are timed after it; the best is reported). Every batch run counts the
+batches that fell back to the legacy measure_track (measure_batch.FALLBACKS); the tool prints them and exits with
+status 1 when there is any. Writes into the report files only, never into a dataset.
 """
 from __future__ import annotations
 
@@ -95,6 +96,7 @@ def load(path: Path, masks: str | None):
 
 def run_mode(mode: str, cap: dict, tracks: list, repeat: int) -> dict:
     parts: dict = {}
+    fallbacks = (0, [])
     if mode == "legacy":
         ciq = CaptureIQ(cap["data_path"], cap["dtype"], cap["rate"], cap["fc"])
         t = time.perf_counter()
@@ -117,6 +119,7 @@ def run_mode(mode: str, cap: dict, tracks: list, repeat: int) -> dict:
             p: dict = {}
             if mode == "cupy":
                 xp.cuda.Device().synchronize()
+            mb.reset_fallbacks()
             t = time.perf_counter()
             mb.measure_tracks(tracks, ciq, xp=xp, timings=p)
             if mode == "cupy":
@@ -125,14 +128,18 @@ def run_mode(mode: str, cap: dict, tracks: list, repeat: int) -> dict:
             ciq.free()
             del ciq
             free_pools()
+            fb = (mb.fallback_count(), list(mb.FALLBACKS["events"]))
+            if fb[0] > fallbacks[0]:
+                fallbacks = fb                                  # the worst run (warm-up included) is reported
             if mode == "cupy" and k == 0:
-                continue                                    # warm-up
+                continue                                        # warm-up
             if best is None or tot < best[0]:
                 best = (tot, p)
         total, parts = best
     parts = {k: round(v, 3) for k, v in parts.items()}
     parts["other"] = round(max(total - sum(v for k, v in parts.items() if k != "other"), 0.0), 3)
-    return {"total_s": round(total, 3), "tracks": len(tracks), "tracks_per_s": round(len(tracks) / max(total, 1e-9), 2), "parts": parts}
+    return {"total_s": round(total, 3), "tracks": len(tracks), "tracks_per_s": round(len(tracks) / max(total, 1e-9), 2), "parts": parts,
+            "fallbacks": fallbacks[0], "fallback_events": fallbacks[1]}
 
 
 def main(argv=None) -> int:
@@ -154,7 +161,8 @@ def main(argv=None) -> int:
             for m in modes:
                 r = run_mode(m, cap, tracks, a.repeat)
                 results[stem][m] = r
-                print(f"{stem}: {m:6s} {r['total_s']:8.2f} s  {r['tracks']} tracks  {r['tracks_per_s']:8.1f} tracks/s  {r['parts']}", flush=True)
+                print(f"{stem}: {m:6s} {r['total_s']:8.2f} s  {r['tracks']} tracks  {r['tracks_per_s']:8.1f} tracks/s  "
+                      f"fallbacks {r['fallbacks']}  {r['parts']}", flush=True)
     L = ["| capture | tracks | " + " | ".join(f"{m} s" for m in modes) + " | " + " | ".join(f"{m} tracks/s" for m in modes)
          + (" | legacy / cupy" if "legacy" in modes and "cupy" in modes else "") + " |",
          "|---|---:|" + "---:|" * (2 * len(modes)) + ("---:|" if "legacy" in modes and "cupy" in modes else "")]
@@ -176,13 +184,18 @@ def main(argv=None) -> int:
     L += ["", "Seconds per part, summed over the captures:", "", "| part | " + " | ".join(modes) + " |", "|---|" + "---:|" * len(modes)]
     for p in PARTS:
         L.append(f"| {p} | " + " | ".join(f"{sum(r[m]['parts'].get(p, 0.0) for r in results.values()):.2f}" for m in modes) + " |")
+    fb = {(stem, m): r[m] for stem, r in results.items() for m in modes if m != "legacy" and r[m]["fallbacks"]}
+    L += ["", f"Batches that fell back to measure_track: {sum(v['fallbacks'] for v in fb.values())}"]
+    for (stem, m), r in fb.items():
+        for e in r["fallback_events"]:
+            L.append(f"- {stem} {m}: batch of {e['tracks']} tracks, {e['error']}")
     text = "\n".join(L) + "\n"
     print(text)
     if a.out:
         Path(a.out).write_text(text)
     if a.json:
         Path(a.json).write_text(json.dumps(results, indent=1))
-    return 0
+    return 1 if fb else 0                       # a batch timing that includes legacy fallbacks is not a batch timing
 
 
 if __name__ == "__main__":

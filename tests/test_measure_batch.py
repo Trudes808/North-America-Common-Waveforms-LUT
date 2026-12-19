@@ -223,3 +223,39 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def test_fallbacks_are_counted_and_strict_mode_raises(tmp_path, monkeypatch):
+    """A batch that raises is measured with measure_track and counted (FALLBACKS); strict mode re-raises at both
+    sites. The end-to-end tests and tools/bench_stage1.py rely on this count being 0."""
+    rng = np.random.default_rng(5)
+    sm.set_seed(5)
+    _, t1, cap, _ = T.make_case("nbfm", 20.0, tmp_path, rng)
+    ciq = CaptureIQ(cap.path, cap.dtype, cap.rate, cap.fc, backend="numpy")
+
+    def boom(*a, **k):
+        raise RuntimeError("injected")
+    monkeypatch.delenv("NACW_MEASURE_STRICT", raising=False)
+    monkeypatch.setattr(mb, "_measure_batch", boom)
+    mb.reset_fallbacks()
+    out = mb.measure_tracks([t1], ciq, xp=np)
+    assert out[t1.tid]["measured"] and mb.fallback_count() == 1 and mb.FALLBACKS["tracks"] == 1
+    assert "RuntimeError: injected" in mb.FALLBACKS["events"][0]["error"]
+    with mb.strict():
+        with pytest.raises(RuntimeError):
+            mb.measure_tracks([t1], ciq, xp=np)
+    monkeypatch.setenv("NACW_MEASURE_STRICT", "1")
+    with pytest.raises(RuntimeError):
+        mb.measure_tracks([t1], ciq, xp=np)
+    monkeypatch.delenv("NACW_MEASURE_STRICT")
+    # a failure outside the batches (measure_all's own fallback)
+    monkeypatch.setattr(mb, "measure_tracks", boom)
+    mb.reset_fallbacks()
+    with mb.engine("batch"):
+        res = mb.measure_all([t1], ciq, stem="cap")
+    assert res[t1.tid]["measured"] and mb.fallback_count() == 1 and mb.FALLBACKS["events"][0]["site"] == "measure_all"
+    with mb.engine("batch"), mb.strict():
+        with pytest.raises(RuntimeError):
+            mb.measure_all([t1], ciq)
+    mb.reset_fallbacks()
+    assert mb.fallback_count() == 0 and mb.FALLBACKS["events"] == []
