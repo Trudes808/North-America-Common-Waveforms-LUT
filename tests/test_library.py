@@ -8,6 +8,7 @@ registry served), which `old_with_waveforms` applies to the old side.
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -56,3 +57,25 @@ def test_every_entry_file_starts_with_its_id():
         if p.name == L.INDEX_FILE:
             continue
         assert p.read_text().splitlines()[0] == f"id: {p.stem}", p.name
+
+
+def test_off_air_entries_and_variants_are_never_matched(tmp_path):
+    """An entry or a variant marked `status: off_air` stays in its file as the record, but neither loader returns it for
+    matching: the entry is listed under `_off_air`, the variant moves to the entry's `_off_air_variants`."""
+    lib = tmp_path / "waveforms"
+    shutil.copytree(L.DEFAULT_LIBRARY, lib)
+    p = lib / "gps_l1.yaml"                                   # an entry of the band plan: both views hold it
+    p.write_text(p.read_text() + "\nstatus: off_air\noff_air_since: 2030-01-01\n")
+    p = lib / "lmr_800_trunked.yaml"
+    text = p.read_text()
+    assert text.count("{id: edacs, suffix: EDACS, ") == 1
+    p.write_text(text.replace("{id: edacs, suffix: EDACS, ", "{id: edacs, suffix: EDACS, status: off_air, off_air_since: 2030-01-01, "))
+    before, after = L.load_library(), L.load_library(None, lib)
+    assert [e["id"] for e in after["entries"]] == [e["id"] for e in before["entries"] if e["id"] != "gps_l1"]
+    assert after["_off_air"] == ["gps_l1"] and "gps_l1" not in before["_off_air"]
+    lmr = L.entry_by_id(after)["lmr_800_trunked"]
+    assert [v["id"] for v in lmr["variants"]] == [v["id"] for v in L.entry_by_id(before)["lmr_800_trunked"]["variants"] if v["id"] != "edacs"]
+    assert [(v["id"], v["status"], v["off_air_since"]) for v in lmr["_off_air_variants"]] == [("edacs", "off_air", "2030-01-01")]
+    band_plan = L.load_manifest(lib)
+    assert "gps_l1" not in {e["id"] for e in band_plan["entries"]} and band_plan["_off_air"] == ["gps_l1"]
+    assert len(band_plan["entries"]) == len(L.load_manifest()["entries"]) - 1
