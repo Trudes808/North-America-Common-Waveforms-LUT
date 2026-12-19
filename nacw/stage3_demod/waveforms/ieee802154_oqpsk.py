@@ -1,9 +1,29 @@
-"""IEEE 802.15.4 O-QPSK 2 Mchip/s: preamble / SFD chip despreading, PHR, FCS CRC-16 -> addresses.
+"""IEEE 802.15.4 O-QPSK 2 Mchip/s: PHR, PSDU, FCS CRC-16 -> frame type, PAN, addresses, MAC security state.
 
-Stage-3 demodulator of 2.4 GHz 802.15.4 (Zigbee, Thread): differential (MSK-view) chips at every chip phase, the
-preamble and SFD found by symbol despreading, the PHR length and the PSDU checked by its FCS; the MAC header gives
-frame type, sequence, PAN and addresses. The reference chip table is derived by running the ideal modulator
-(oqpsk_chips_waveform), which therefore lives here. Moved from decode_waveforms.py (decode_zigbee).
+Stage-3 demodulator of 2.4 GHz 802.15.4 (Zigbee, Thread). It takes the frames the verifier found (stage2_verify/
+waveforms/ieee802154_oqpsk.py: front end, preamble + SFD hits with chip phase and polarity) and, without searching
+again, despreads the PHR and the PSDU at that chip phase and polarity (nearest of the 16 differential chip sequences,
+ignoring each symbol's first chip, which depends on the previous symbol), reads the 7-bit length and checks the FCS
+(CRC-16/KERMIT, x^16 + x^12 + x^5 + 1, reflected, init 0). The MAC header of a passing frame gives frame type,
+sequence number, PAN and addresses (frame versions 2003 / 2006 and the 2015 PAN-ID rules), and the payload state
+from the protocol's own clear-text indicator: the Frame Control's Security Enabled bit (b3, 0x0008) and, when set, the
+auxiliary security header after the addressing fields (Security Control: level bits 0-2 - 0 none, 1-3 MIC-32/64/128,
+4 ENC, 5-7 ENC-MIC-32/64/128 -, key identifier mode bits 3-4, frame-counter suppression bit 5; 4-byte frame counter;
+key identifier of 0 / 1 / 5 / 9 bytes). Without a verifier result it runs the stage-2 front end and search itself.
+
+Integrity: 16 FCS bits per passing frame, net of the frames tried (one alignment per preamble + SFD hit):
+integrity_bits(16 n_ok, n_tried, n_ok). One frame (16 bits) stays VERIFIED; two passing frames confirm. A PSDU of
+zeros passes a zero-init CRC whatever its length, so all-zero PSDUs are tried but never pass.
+Payload: ENCRYPTED (level named) when a passing frame's Security Enabled bit is set with a level that includes
+encryption (4-7); CLEAR otherwise: MAC payload not MAC-encrypted (MIC-only levels authenticate in the clear).
+Upper-layer security (Zigbee NWK frame control 0x0200, Thread MLE) is not read and is said so.
+Legacy defect fixed here: the old decoder netted 16 n_ok bits against log2 of the number of bursts (not of the frames
+tried, and as if one frame had passed), so a single CRC-16 frame in a capture of a few bursts confirmed.
+
+Sources: IEEE 802.15.4-2020 clause 12 (PHY), 7.2 (MAC frame format: Frame Control bits, PAN ID compression,
+7.2.10 FCS), 9.4 (auxiliary security header, security levels); Linux include/net/ieee802154_netdev.h (aux security
+header: level 3 bits, key id mode 2 bits); gr-ieee802-15-4 (a210b11) lib/packet_sink.cc - the catalog record
+ieee802154_oqpsk_2g4.
 """
 from __future__ import annotations
 
@@ -11,164 +31,187 @@ import time
 
 import numpy as np
 
-from ...core.bits import find_pattern
-from ...core.dsp.basic import find_bursts, lowpass, resample
+from ...core.backend import to_host, xp_of
 from ...core.fec.crc import crc16_kermit
 from ...core.types import DemodResult, Payload
-from ..base import Demodulator, integrity_bits
+from ...stage2_verify.waveforms import ieee802154_oqpsk as s2
+from ..base import Demodulator, integrity_bits, usable_handoff
 
-WAVEFORM_ID = "ieee802154_oqpsk"
+WAVEFORM_ID = s2.WAVEFORM_ID
 
+# moved to stage 2 (the verifier builds its template from them); re-exported for the encoders and the scenes
+ZB_CHIP_RATE = s2.ZB_CHIP_RATE
+ZB_FS = s2.ZB_FS
+ZB_C0 = s2.ZB_C0
+zigbee_chip_table = s2.zigbee_chip_table
+ZB_CHIPS = s2.ZB_CHIPS
+oqpsk_chips_waveform = s2.oqpsk_chips_waveform
+_zb_diff_chips = s2._zb_diff_chips
+_zb_diff_table = s2._zb_diff_table
+zb_diff_table = s2.zb_diff_table
+ZB_DIFF = s2.ZB_DIFF_TABLE
 
-ZB_CHIP_RATE = 2e6
-ZB_FS = 8e6                        # 4 samples per chip
-ZB_C0 = "11011001110000110101001000101110"
-
-
-def zigbee_chip_table() -> np.ndarray:
-    """16 x 32 chips: symbols 1-7 = symbol 0 rotated right by 4 chips each; 8-15 = 0-7 with odd chips inverted."""
-    c0 = np.array([int(ch) for ch in ZB_C0], dtype=np.uint8)
-    rows = [np.roll(c0, 4 * s) for s in range(8)]
-    odd = np.array([i % 2 for i in range(32)], dtype=np.uint8)
-    rows += [r ^ odd for r in rows]
-    return np.array(rows, dtype=np.uint8)
-
-
-ZB_CHIPS = zigbee_chip_table()
-
-
-def oqpsk_chips_waveform(fs: float, chips01: np.ndarray, chip_rate: float = ZB_CHIP_RATE) -> np.ndarray:
-    """O-QPSK half-sine: even chips on I, odd chips on Q delayed by one chip (IEEE 802.15.4-2006 6.5.2)."""
-    sps_ = max(2, int(round(fs / chip_rate)))
-    c = chips01.astype(np.float64) * 2 - 1
-    i_ch, q_ch = c[0::2], c[1::2]
-    n = len(i_ch)
-    hs = np.sin(np.pi * np.arange(2 * sps_) / (2 * sps_))
-    ui = np.zeros(n * 2 * sps_ + 2 * sps_)
-    uq = np.zeros_like(ui)
-    ui[: n * 2 * sps_: 2 * sps_] = i_ch
-    uq[: len(q_ch) * 2 * sps_: 2 * sps_] = q_ch[: n]
-    xi = np.convolve(ui, hs, mode="full")[: len(ui)]
-    xq = np.convolve(uq, hs, mode="full")[: len(uq)]
-    xq = np.roll(xq, sps_)
-    x = (xi + 1j * xq).astype(np.complex64)
-    x = x[: n * 2 * sps_ + sps_]
-    return resample(x, chip_rate * sps_, fs)[0] if abs(chip_rate * sps_ - fs) > 1e-6 * fs else x
-
-
-def _zb_diff_chips(y: np.ndarray, sps_: int, ph: int) -> np.ndarray:
-    """MSK-view differential chips: sign of the phase advance over one chip period, at chip phase ph."""
-    a = y[ph + sps_:: sps_]
-    b = y[ph: len(y) - sps_: sps_]
-    n = min(len(a), len(b))
-    return (np.angle(a[:n] * np.conj(b[:n])) > 0).astype(np.uint8)
-
-
-def _zb_diff_table() -> np.ndarray:
-    """The 16 symbols as the decoder sees them (differential chips), derived by running the ideal modulator."""
-    rows = []
-    sps_ = 4
-    for s in range(16):
-        chips = np.concatenate([ZB_CHIPS[s], ZB_CHIPS[s], ZB_CHIPS[s]])
-        x = oqpsk_chips_waveform(ZB_FS, chips)
-        dc = _zb_diff_chips(x, sps_, 0)
-        rows.append(dc[32: 64])                      # the middle repetition: steady state
-    return np.array(rows, dtype=np.uint8)
-
-
-ZB_DIFF = None
-
-
-def zb_diff_table() -> np.ndarray:
-    global ZB_DIFF
-    if ZB_DIFF is None:
-        ZB_DIFF = _zb_diff_table()
-    return ZB_DIFF
+FRAME_TYPES = {0: "beacon", 1: "data", 2: "ack", 3: "cmd", 4: "reserved", 5: "multipurpose", 6: "fragment", 7: "extended"}
+SEC_LEVELS = {0: "none", 1: "MIC-32", 2: "MIC-64", 3: "MIC-128", 4: "ENC", 5: "ENC-MIC-32", 6: "ENC-MIC-64", 7: "ENC-MIC-128"}
+KEY_ID_LEN = {0: 0, 1: 1, 2: 5, 3: 9}
+MAX_SYMBOLS = 2 + 2 * 127
 
 
 def _zb_symbols_from_diff(dc: np.ndarray, start: int, n_sym: int) -> tuple[np.ndarray, np.ndarray]:
     """Nearest-symbol decisions (ignoring the first chip of every symbol, which depends on the previous symbol)."""
     T = zb_diff_table()
-    out, errs = [], []
-    for k in range(n_sym):
-        seg = dc[start + 32 * k: start + 32 * k + 32]
-        if len(seg) < 32:
-            break
-        e = np.count_nonzero(T[:, 1:] != seg[None, 1:], axis=1)
-        out.append(int(np.argmin(e)))
-        errs.append(int(e.min()))
-    return np.array(out, dtype=np.int64), np.array(errs, dtype=np.int64)
+    seg = dc[start: start + 32 * n_sym]
+    n = len(seg) // 32
+    if n == 0:
+        return np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.int64)
+    S = seg[: 32 * n].reshape(n, 32)
+    e = (S[:, None, 1:] != T[None, :, 1:]).sum(axis=2)
+    return np.argmin(e, axis=1).astype(np.int64), e.min(axis=1).astype(np.int64)
 
 
-def decode_zigbee(y: np.ndarray, fs: float) -> DemodResult:
+def _pan_presence(fcf: int) -> tuple[bool, bool]:
+    """(destination PAN present, source PAN present) from the Frame Control (802.15.4-2020 7.2.2.6 / table 7-2)."""
+    dam, sam, comp, ver = (fcf >> 10) & 3, (fcf >> 14) & 3, (fcf >> 6) & 1, (fcf >> 12) & 3
+    if ver < 2:
+        return dam != 0, sam != 0 and not comp
+    if dam == 0 and sam == 0:
+        return bool(comp), False
+    if dam and not sam:
+        return not comp, False
+    if sam and not dam:
+        return False, not comp
+    if dam == 3 and sam == 3:
+        return not comp, False
+    return True, not comp
+
+
+def parse_mac(psdu: bytes) -> dict:
+    """MAC header fields of a passing PSDU: type, sequence, PAN, addresses, and the security state."""
+    fcf = int.from_bytes(psdu[:2], "little")
+    ftype = fcf & 7
+    fr: dict = {"len": len(psdu), "type": FRAME_TYPES.get(ftype, str(ftype)), "version": (fcf >> 12) & 3}
+    i = 2
+    if not ((fcf >> 8) & 1 and fr["version"] == 2):
+        fr["seq"] = psdu[2] if len(psdu) > 4 else None
+        i = 3
+    dam, sam = (fcf >> 10) & 3, (fcf >> 14) & 3
+    dpan, span = _pan_presence(fcf)
+    body = psdu[:-2]
+    try:
+        if dpan:
+            fr["pan"] = f"{int.from_bytes(body[i: i + 2], 'little'):04X}"
+            i += 2
+        if dam in (2, 3):
+            n = 2 if dam == 2 else 8
+            fr["dst"] = body[i: i + n][::-1].hex().upper()
+            i += n
+        if span:
+            fr["src_pan"] = f"{int.from_bytes(body[i: i + 2], 'little'):04X}"
+            fr.setdefault("pan", fr["src_pan"])
+            i += 2
+        if sam in (2, 3):
+            n = 2 if sam == 2 else 8
+            fr["src"] = body[i: i + n][::-1].hex().upper()
+            i += n
+    except IndexError:
+        pass
+    sec = {"enabled": bool((fcf >> 3) & 1)}
+    if sec["enabled"]:
+        if i < len(body):
+            sc = body[i]
+            lvl, kim, fcs_supp = sc & 7, (sc >> 3) & 3, (sc >> 5) & 1
+            sec.update({"level": lvl, "level_name": SEC_LEVELS[lvl], "key_id_mode": kim})
+            j = i + 1
+            if not fcs_supp and j + 4 <= len(body):
+                sec["frame_counter"] = int.from_bytes(body[j: j + 4], "little")
+                j += 4
+            kl = KEY_ID_LEN[kim]
+            if kl and j + kl <= len(body):
+                sec["key_index"] = body[j + kl - 1]
+                if kl > 1:
+                    sec["key_source"] = body[j: j + kl - 1][::-1].hex().upper()
+        else:
+            sec["level"] = None                                   # header cut short: the level was not read
+    fr["security"] = sec
+    return fr
+
+
+def _gather_chips(chips, hits: list[dict]) -> np.ndarray:
+    """(n_hits, 32 x MAX_SYMBOLS) differential chips after each preamble + SFD (polarity applied), 2 past the end."""
+    xp = xp_of(chips)
+    if not hits:
+        return np.zeros((0, 32 * MAX_SYMBOLS), dtype=np.uint8)
+    P, n = chips.shape
+    rows = xp.asarray(np.array([h["row"] for h in hits], dtype=np.int64))
+    st = xp.asarray(np.array([h["chip"] + s2.PHR_OFFSET for h in hits], dtype=np.int64))
+    idx = st[:, None] + xp.arange(32 * MAX_SYMBOLS)[None, :]
+    v = chips[rows[:, None], xp.clip(idx, 0, n - 1)].astype(xp.uint8)
+    inv = xp.asarray(np.array([h["inverted"] for h in hits], dtype=bool))
+    v = xp.where(inv[:, None], 1 - v, v)
+    v = xp.where(idx < n, v, 2)
+    return to_host(v).astype(np.uint8)
+
+
+def decode_zigbee(y, fs: float, handoff: dict | None = None) -> DemodResult:
+    """802.15.4 frames: from the verifier's preamble + SFD hits (handoff) or a fresh stage-2 search."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
-    yr, fsr = resample(y, fs, ZB_FS)
-    yr = lowpass(yr, fsr, 1.5e6)
-    sps_ = 4
-    segs = find_bursts(yr, fsr, 4e-6, 200e-6, gap_s=4e-6)
-    T = zb_diff_table()
-    pre = np.tile(T[0], 2)
+    if handoff is not None and "_front_end" in handoff:
+        fe, hits = handoff["_front_end"], handoff.get("hits", [])
+    else:
+        fe = s2.front_end(y, fs)
+        hits, _ = s2.search(fe)
+    chips = s2.diff_chips(fe.y)
+    C = _gather_chips(chips, hits)
     frames, n_ok = [], 0
-    for a, b in segs[:400]:
+    for h, row in zip(hits, C):
         d.n_tried += 1
-        done = []
-        for ph in range(sps_):
-            dc = _zb_diff_chips(yr[a:b], sps_, ph)
-            for inv in (False, True):
-                dd = 1 - dc if inv else dc
-                for p in find_pattern(dd, pre, 4):
-                    # walk the preamble to the SFD
-                    syms, errs = _zb_symbols_from_diff(dd, p, 12)
-                    k = 0
-                    while k < len(syms) and syms[k] == 0:
-                        k += 1
-                    if k + 2 > len(syms) or syms[k] != 7 or syms[k + 1] != 10:
-                        continue
-                    start = p + 32 * (k + 2)
-                    if any(abs(start * sps_ + ph - q) < 16 * sps_ for q in done):      # the same frame seen from an earlier preamble symbol / phase
-                        continue
-                    hdr, _ = _zb_symbols_from_diff(dd, start, 2)
-                    if len(hdr) < 2:
-                        continue
-                    length = (hdr[0] | (hdr[1] << 4)) & 0x7F
-                    if length < 5:
-                        continue
-                    body, errs_b = _zb_symbols_from_diff(dd, start + 64, 2 * length)
-                    if len(body) < 2 * length:
-                        continue
-                    psdu = bytes(int(body[2 * i] | (body[2 * i + 1] << 4)) for i in range(length))
-                    if crc16_kermit(psdu[:-2]) != int.from_bytes(psdu[-2:], "little"):
-                        continue
-                    done.append(start * sps_ + ph)
-                    n_ok += 1
-                    fcf = int.from_bytes(psdu[:2], "little")
-                    fr = {"len": length, "type": ("beacon", "data", "ack", "cmd")[fcf & 7] if (fcf & 7) < 4 else str(fcf & 7), "seq": psdu[2] if length > 2 else None,
-                          "chip_err_mean": round(float(np.mean(errs_b)), 2)}
-                    dam, sam = (fcf >> 10) & 3, (fcf >> 14) & 3
-                    i = 3
-                    if dam:
-                        fr["pan"] = f"{int.from_bytes(psdu[i: i + 2], 'little'):04X}"
-                        i += 2
-                        fr["dst"] = psdu[i: i + (2 if dam == 2 else 8)][::-1].hex().upper()
-                        i += 2 if dam == 2 else 8
-                    if sam:
-                        if not (fcf >> 6) & 1:
-                            i += 2
-                        fr["src"] = psdu[i: i + (2 if sam == 2 else 8)][::-1].hex().upper()
-                    frames.append(fr)
+        hdr, _ = _zb_symbols_from_diff(row, 0, 2)
+        if len(hdr) < 2 or (row[:64] == 2).any():
+            continue
+        length = int(hdr[0] | (hdr[1] << 4)) & 0x7F
+        if length < 5 or (row[64: 64 + 64 * length] == 2).any():
+            continue
+        body, errs = _zb_symbols_from_diff(row, 64, 2 * length)
+        psdu = bytes(int(body[2 * i] | (body[2 * i + 1] << 4)) for i in range(length))
+        if not any(psdu) or crc16_kermit(psdu[:-2]) != int.from_bytes(psdu[-2:], "little"):
+            continue
+        n_ok += 1
+        fr = parse_mac(psdu)
+        fr["chip_err_mean"] = round(float(np.mean(errs)), 2)
+        fr["t_s"] = round(h["sample"] / fe.fs, 6)
+        frames.append(fr)
     d.n_ok = n_ok
-    d.fields = {"bursts": len(segs), "frames": frames[:12]}
+    d.integrity_bits = integrity_bits(16 * n_ok, d.n_tried, n_ok) if n_ok else 0.0
+    pans = sorted({fr["pan"] for fr in frames if fr.get("pan")})
+    secured = [fr for fr in frames if fr["security"]["enabled"]]
+    levels = sorted({fr["security"].get("level") for fr in secured if fr["security"].get("level") is not None})
+    d.fields = {"carrier_offset_hz": round(fe.f_off), "bursts": int(len(fe.start)), "frames": frames[:12], "pans": pans,
+                "frames_secured": len(secured), "security_levels": [SEC_LEVELS[v] for v in levels]}
     if n_ok >= 1:
         d.ok = True
         kinds = {}
         for fr in frames:
             kinds[fr["type"]] = kinds.get(fr["type"], 0) + 1
-        pans = sorted({fr.get("pan", "") for fr in frames if fr.get("pan")})
-        d.evidence = f"{n_ok} 802.15.4 frames pass the FCS (" + ", ".join(f"{k} x{v}" for k, v in kinds.items()) + ")" + (f", PAN {', '.join(pans[:2])}" if pans else "")
-    d.integrity_bits = integrity_bits(16 * n_ok, d.n_tried)            # FCS (CRC-16) per frame
-    if d.ok:
-        d.payload = Payload.CLEAR
+        enc = [v for v in levels if v >= 4]
+        if enc:
+            d.payload = Payload.ENCRYPTED
+            kim = sorted({fr["security"].get("key_id_mode") for fr in secured if fr["security"].get("level") in enc})
+            d.encryption = (f"MAC Security Enabled with level {', '.join(f'{v} ({SEC_LEVELS[v]})' for v in enc)}, key id mode "
+                            f"{', '.join(str(k) for k in kim)} on {len(secured)} of {n_ok} frames")
+        else:
+            d.payload = Payload.CLEAR
+            d.encryption = ((f"MAC security level {', '.join(f'{v} ({SEC_LEVELS[v]})' for v in levels)} on {len(secured)} of "
+                             f"{n_ok} frames: authenticated, not encrypted") if secured else
+                            f"MAC Security Enabled = 0 on all {n_ok} frames (upper-layer security, e.g. Zigbee NWK, not read)")
+        d.depth = "D4"
+        d.variant = "O-QPSK 2.4 GHz"
+        d.evidence = (f"{n_ok} 802.15.4 frame(s) pass the FCS of {d.n_tried} tried ("
+                      + ", ".join(f"{k} x{v}" for k, v in kinds.items()) + ")" + (f", PAN {', '.join(pans[:2])}" if pans else "")
+                      + f"; {d.payload.value}; {d.integrity_bits:.0f} integrity bits")
+    else:
+        d.depth = "D1" if hits else ""
+        d.evidence = f"{len(hits)} preamble + SFD, no frame passes the FCS" if hits else "no preamble + SFD"
     d.seconds = time.time() - t0
     return d
 
@@ -178,17 +221,18 @@ class Ieee802154Oqpsk(Demodulator):
 
     waveform_id = WAVEFORM_ID
     name = "IEEE 802.15.4 O-QPSK 2.4 GHz (Zigbee / Thread)"
-    bandwidth_hz = 2.5e6
-    oversample = 2.0
-    centre_rule = "raster:5e6:2405e6:1.6e6"
+    bandwidth_hz = s2.VERIFIER.bandwidth_hz
+    oversample = s2.VERIFIER.oversample
+    centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = 4.0
-    integrity = "FCS (CRC-16/KERMIT) over the PSDU after preamble + SFD"
-    open_fields = ("bursts", "frames")
-    encryption = "not read yet (the FCF security-enabled bit is not checked; MAC header fields are read in the clear)"
-    sources = ("IEEE 802.15.4-2020 Clause 12",)
+    integrity = "FCS (CRC-16/KERMIT) over the PSDU after preamble + SFD: 16 bits per passing frame net of the frames tried"
+    open_fields = ("carrier_offset_hz", "bursts", "frames", "pans", "frames_secured", "security_levels")
+    encryption = ("MAC Frame Control Security Enabled bit (0x0008) and the auxiliary security header's level (4-7 include "
+                  "encryption) and key identifier mode; upper-layer (Zigbee NWK / Thread MLE) security is not read")
+    sources = ("IEEE 802.15.4-2020 clauses 7, 9, 12", "gr-ieee802-15-4 lib/packet_sink.cc (a210b11)")
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_zigbee(iq, fs)
+        return decode_zigbee(iq, fs, usable_handoff(ver, fc, fs))
 
 
 DEMODULATOR = Ieee802154Oqpsk()

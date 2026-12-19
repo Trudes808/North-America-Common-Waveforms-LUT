@@ -1,0 +1,222 @@
+"""IEEE 802.15.4 O-QPSK 2.4 GHz (Zigbee, Thread), signature: preamble (8 zero symbols) + SFD 0xA7 by chip-sequence
+correlation, 2 Mchip/s.
+
+Stage-2 verifier (conventions: nacw/stage2_verify/base.py; pattern: waveforms/bluetooth_le.py):
+
+  front_end(iq, fs)   8 MSps, 1.5 MHz channel filter, bursts (4 us smoothing, >= 200 us, 4 us gaps bridged), carrier
+                      centring (PSD centroid) (nacw.core.dsp.fsk.fsk_front_end), NumPy or CuPy
+  diff_chips(y)       the MSK view of O-QPSK: sign of the phase advance over one chip period (4 samples), at the four
+                      chip phases: (4, n_chips) 0/1 on the backend of y
+  search(fe)          the 319 differential chips of preamble + SFD (10 symbols x 32 chips, minus the first chip, which
+                      depends on what came before), at most 80 chip errors of which at most 20 in the 64 SFD chips,
+                      every chip phase, both polarities, over the whole record; hits closer than the shortest
+                      PPDU (704 chips) are one frame, and a hit inside the PPDU of a better one (its span from the
+                      PHR length that follows the SFD) is dropped: a run of zero symbols inside a frame (short address
+                      0x0000) or of any symbol s <= 7 (symbol 0 rotated by 4 s chips) mimics the preamble.
+                      Returns (hits, windows searched).
+  VERIFIER            Ieee802154Verifier: verified when the frames are too many for chance.
+
+The chip table (symbol 0 = 11011001110000110101001000101110; symbols 1-7 = symbol 0 rotated right by 4 chips each;
+8-15 = 0-7 with the odd chips inverted; even chips on I, odd on Q delayed by one chip, half-sine pulses) is the
+standard's; the differential (MSK-view) table and the preamble + SFD template are derived by running the ideal
+modulator `oqpsk_chips_waveform` (which therefore lives here). The derived table equals the CHIP_MAPPING of
+gr-ieee802-15-4 lib/packet_sink.cc (commit a210b11) on the 30 chips it compares (tests/test_wf_ieee802154_oqpsk.py).
+
+False alarm: P(>= k frames) <= (2 N p)^k / k!, p = ball(319, 80) / 2^319 = 10^-19.1, N = 319-chip windows of the
+record x 4 chip phases, 2 polarities (log10_pattern_pfa(319, 80, N, k, 2)). One frame in a 30 ms record:
+N ~ 2.4e5 -> log10 Pfa -13.4; one frame in 1 s: -11.9.
+Measured: carrier offset (front end + the residual mean phase advance over the template chips), chip errors per
+frame, the chip rate searched (2 Mchip/s, the template's).
+
+Sources: IEEE 802.15.4-2020 clause 12 (O-QPSK PHY: chip table, SFD 0xA7, preamble of 8 zero symbols, 2 Mchip/s);
+gr-ieee802-15-4 (a210b11) examples/ieee802_15_4_OQPSK_PHY.grc and lib/packet_sink.cc - the catalog record
+ieee802154_oqpsk_2g4.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from ...core.backend import to_host, xp_of
+from ...core.dsp.basic import resample
+from ...core.dsp.fsk import FskFront, fsk_front_end, n_windows
+from ...core.dsp.paging_fe import find_sync_bank, whole_record
+from ..base import Verifier, log10_pattern_pfa
+
+WAVEFORM_ID = "ieee802154_oqpsk"
+
+ZB_CHIP_RATE = 2e6
+ZB_FS = 8e6                        # 4 samples per chip
+ZB_SPS = 4
+ZB_C0 = "11011001110000110101001000101110"
+ZB_PRE_SFD_SYMBOLS = (0,) * 8 + (7, 10)                   # preamble + SFD 0xA7 (low nibble first)
+SYNC_MAX_ERR = 80
+SFD_MAX_ERR = 20                   # ... of which at most 20 in the 64 SFD chips (a frame's own zero symbols are no SFD)
+MIN_PPDU_CHIPS = 704               # the shortest PPDU (imm-ACK, 352 us): hits closer than this are one frame
+
+
+def zigbee_chip_table() -> np.ndarray:
+    """16 x 32 chips: symbols 1-7 = symbol 0 rotated right by 4 chips each; 8-15 = 0-7 with odd chips inverted."""
+    c0 = np.array([int(ch) for ch in ZB_C0], dtype=np.uint8)
+    rows = [np.roll(c0, 4 * s) for s in range(8)]
+    odd = np.array([i % 2 for i in range(32)], dtype=np.uint8)
+    rows += [r ^ odd for r in rows]
+    return np.array(rows, dtype=np.uint8)
+
+
+ZB_CHIPS = zigbee_chip_table()
+
+
+def oqpsk_chips_waveform(fs: float, chips01: np.ndarray, chip_rate: float = ZB_CHIP_RATE) -> np.ndarray:
+    """O-QPSK half-sine: even chips on I, odd chips on Q delayed by one chip (IEEE 802.15.4-2006 6.5.2)."""
+    sps_ = max(2, int(round(fs / chip_rate)))
+    c = chips01.astype(np.float64) * 2 - 1
+    i_ch, q_ch = c[0::2], c[1::2]
+    n = len(i_ch)
+    hs = np.sin(np.pi * np.arange(2 * sps_) / (2 * sps_))
+    ui = np.zeros(n * 2 * sps_ + 2 * sps_)
+    uq = np.zeros_like(ui)
+    ui[: n * 2 * sps_: 2 * sps_] = i_ch
+    uq[: len(q_ch) * 2 * sps_: 2 * sps_] = q_ch[: n]
+    xi = np.convolve(ui, hs, mode="full")[: len(ui)]
+    xq = np.convolve(uq, hs, mode="full")[: len(uq)]
+    xq = np.roll(xq, sps_)
+    x = (xi + 1j * xq).astype(np.complex64)
+    x = x[: n * 2 * sps_ + sps_]
+    return resample(x, chip_rate * sps_, fs)[0] if abs(chip_rate * sps_ - fs) > 1e-6 * fs else x
+
+
+def _zb_diff_chips(y: np.ndarray, sps_: int, ph: int) -> np.ndarray:
+    """MSK-view differential chips: sign of the phase advance over one chip period, at chip phase ph (host)."""
+    a = y[ph + sps_:: sps_]
+    b = y[ph: len(y) - sps_: sps_]
+    n = min(len(a), len(b))
+    return (np.angle(a[:n] * np.conj(b[:n])) > 0).astype(np.uint8)
+
+
+def _zb_diff_table() -> np.ndarray:
+    """The 16 symbols as the decoder sees them (differential chips), derived by running the ideal modulator."""
+    rows = []
+    for s in range(16):
+        chips = np.concatenate([ZB_CHIPS[s], ZB_CHIPS[s], ZB_CHIPS[s]])
+        x = oqpsk_chips_waveform(ZB_FS, chips)
+        dc = _zb_diff_chips(x, ZB_SPS, 0)
+        rows.append(dc[32: 64])                      # the middle repetition: steady state
+    return np.array(rows, dtype=np.uint8)
+
+
+def _sync_template() -> np.ndarray:
+    """Differential chips 1 .. 319 of preamble + SFD (chip 0 depends on what precedes the frame)."""
+    sy = list(ZB_PRE_SFD_SYMBOLS) + [0]
+    x = oqpsk_chips_waveform(ZB_FS, ZB_CHIPS[np.array(sy)].ravel())
+    return _zb_diff_chips(x, ZB_SPS, 0)[1: 32 * len(ZB_PRE_SFD_SYMBOLS)].astype(np.uint8)
+
+
+ZB_DIFF_TABLE = _zb_diff_table()
+SYNC_TEMPLATE = _sync_template()                  # 319 chips
+SYNC_BANK = np.stack([SYNC_TEMPLATE, 1 - SYNC_TEMPLATE])
+PHR_OFFSET = len(SYNC_TEMPLATE)                   # the PHR starts this many chips after a hit's first chip
+
+
+def zb_diff_table() -> np.ndarray:
+    return ZB_DIFF_TABLE
+
+
+def front_end(iq, fs: float) -> FskFront:
+    """8 MSps, 1.5 MHz channel filter, bursts, centring (fsk_front_end without a post filter; `y` is used)."""
+    return fsk_front_end(iq, fs, ZB_FS, pre_cut=1.5e6, smooth_s=4e-6, min_len_s=200e-6, gap_s=4e-6, post_cut=None, dc="none")
+
+
+def diff_products(y):
+    """y[n + 4] conj(y[n]): the phase advance over one chip at every sample (backend of y)."""
+    xp = xp_of(y)
+    return y[ZB_SPS:] * xp.conj(y[:-ZB_SPS])
+
+
+def diff_chips(y):
+    """(4, n_chips) differential chips at the four chip phases: 1 where the phase advances over one chip."""
+    z = diff_products(y)
+    n = (int(z.shape[-1])) // ZB_SPS
+    if n <= 0:
+        return xp_of(y).zeros((ZB_SPS, 0), dtype=xp_of(y).uint8)
+    return (z[: n * ZB_SPS].reshape(n, ZB_SPS).T.imag > 0).astype(xp_of(y).uint8)
+
+
+def search(fe: FskFront) -> tuple[list[dict], int]:
+    """Preamble + SFD hits (one per frame) with their chip errors and residual carrier offset. Returns (hits,
+    windows searched per polarity)."""
+    chips = diff_chips(fe.y)
+    st, en = whole_record(fe)
+    n_win = n_windows(st, en, ZB_SPS, ZB_SPS, len(SYNC_TEMPLATE))
+    if chips.shape[-1] < len(SYNC_TEMPLATE):
+        return [], n_win
+    hits = find_sync_bank(chips, SYNC_BANK, SYNC_MAX_ERR, ZB_SPS, st, en, 1, min_sep_sym=MIN_PPDU_CHIPS)
+    if not hits:
+        return [], n_win
+    xp = xp_of(fe.y)
+    z = diff_products(fe.y)
+    n_t = len(SYNC_TEMPLATE)
+    idx = xp.asarray(np.array([h["sample"] for h in hits], dtype=np.int64))[:, None] + xp.arange(n_t + 64)[None, :] * ZB_SPS
+    ang = to_host(xp.angle(z[xp.clip(idx, 0, z.shape[-1] - 1)]).astype(xp.float64))
+    cand = []
+    for h, a in zip(hits, ang):
+        inv = h["pattern"] == 1
+        sfd_err = int(np.count_nonzero(((a[n_t - 64: n_t] > 0) ^ inv) != SYNC_TEMPLATE[-64:]))
+        if sfd_err > SFD_MAX_ERR:
+            continue
+        want = (2.0 * SYNC_TEMPLATE - 1.0) * (math.pi / 2) * (-1.0 if inv else 1.0)
+        r = np.angle(np.exp(1j * (a[:n_t] - want)))
+        phr = ((a[n_t:] > 0) ^ inv).astype(np.uint8).reshape(2, 32)
+        s0, s1 = (int(np.argmin((ZB_DIFF_TABLE[:, 1:] != phr[k, 1:]).sum(axis=1))) for k in range(2))
+        length = (s0 | (s1 << 4)) & 0x7F
+        span = 32 * (12 + 2 * length) if length >= 5 else MIN_PPDU_CHIPS
+        h.update({"inverted": bool(inv), "chip": h["sym"], "sfd_err": sfd_err, "span_chips": span,
+                  "residual_hz": float(np.median(r) / (2 * math.pi) * ZB_CHIP_RATE)})
+        cand.append(h)
+    # a frame cannot start inside another: best hits first, drop the hits inside an accepted hit's PPDU (its PHR length)
+    out: list[dict] = []
+    for h in sorted(cand, key=lambda q: (q["n_err"], q["sample"])):
+        if any(o["sample"] <= h["sample"] < o["sample"] + o["span_chips"] * ZB_SPS or
+               h["sample"] <= o["sample"] < h["sample"] + h["span_chips"] * ZB_SPS for o in out):
+            continue
+        out.append(h)
+    out.sort(key=lambda q: q["sample"])
+    return out, n_win
+
+
+class Ieee802154Verifier(Verifier):
+    """IEEE 802.15.4 O-QPSK at 2.4 GHz: preamble + SFD by differential chip correlation."""
+
+    waveform_id = WAVEFORM_ID
+    name = "IEEE 802.15.4 O-QPSK 2.4 GHz (Zigbee / Thread)"
+    bandwidth_hz = 2.5e6
+    oversample = 2.0
+    centre_rule = "raster:5e6:2405e6:1.6e6"
+    min_snr_db = 4.0
+    signature = ("preamble (8 x symbol 0) + SFD 0xA7 as 319 MSK-view differential chips at 2 Mchip/s (<= 80 chip errors), "
+                 "every chip phase, both polarities")
+    false_alarm = ("union bound P(>= k frames) <= (2 N p(319,80))^k / k!, N = 319-chip windows of the record x 4 "
+                   "chip phases. Measured: 0 verified of 200 noise records (30 ms) and of 55 records of the 11 other "
+                   "waveforms at 20 dB")
+    sources = ("IEEE 802.15.4-2020 clause 12", "gr-ieee802-15-4 lib/packet_sink.cc (a210b11)")
+
+    def verify_iq(self, iq, fs, fc):
+        fe = front_end(iq, fs)
+        hits, n_win = search(fe)
+        k = len(hits)
+        meas = {"carrier_offset_hz": round(fe.f_off), "frames": k, "windows": n_win, "bursts": int(len(fe.start)),
+                "chip_rate_hz": ZB_CHIP_RATE}
+        if not k:
+            return self.result(None, 0.0, f"no preamble + SFD in {len(fe.start)} bursts", meas, {"hits": [], "_front_end": fe})
+        pfa = log10_pattern_pfa(len(SYNC_TEMPLATE), SYNC_MAX_ERR, max(n_win, 1), k, n_patterns=2)
+        res = float(np.median([h["residual_hz"] for h in hits]))
+        meas.update({"carrier_offset_hz": round(fe.f_off + res), "chip_errors": [h["n_err"] for h in hits[:12]],
+                     "inverted": hits[0]["inverted"], "t_s": round(hits[0]["sample"] / fe.fs, 6)})
+        med = int(np.median([h["n_err"] for h in hits]))
+        ev = (f"{k} preamble + SFD 0xA7 (<= {SYNC_MAX_ERR} of 319 chip errors, median {med}) "
+              f"in {n_win} windows x 2 polarities, log10 Pfa {pfa:.1f}")
+        return self.result(pfa, score=float(k), evidence=ev, measurements=meas, handoff={"hits": hits, "_front_end": fe})
+
+
+VERIFIER = Ieee802154Verifier()
