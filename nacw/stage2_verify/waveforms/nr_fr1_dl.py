@@ -4,8 +4,10 @@ Stage-2 verifier (see nacw/stage2_verify/base.py for the conventions; the search
 
   cut(em)             the detector box (at least SSB_MIN_BAND_HZ wide) over the first MAX_RECORD_S of the emission
   front_end(iq, fs)   per SCS hypothesis (30 kHz above 3 GHz; 15 and 30 kHz below): Fourier resampling to nfft x SCS,
-                      CP timing and fractional carrier offset of the 0.5 ms CP pattern, the FFT of every symbol; at 30
-                      kHz a second grid shifted by 15 kHz (an SSB half a subcarrier off the carrier grid, k_SSB odd)
+                      CP timing and fractional carrier offset of the 0.5 ms CP pattern, the FFT of every symbol; two
+                      timing hypotheses (the box's dominant transmitter, and the best CP-metric peak of another timing
+                      family: on air an NR cell beside an unsynchronised LTE carrier was missed without it); at 30 kHz
+                      each also shifted by 15 kHz (an SSB half a subcarrier off the carrier grid, k_SSB odd)
   search(fe)          the 64 strongest PSS hypotheses of every grid (any symbol, any subcarrier position, 3 N_ID2),
                       each refined: PSS channel-window fraction, SSS (336 N_ID1) and PBCH DM-RS (8 i_SSB') coherent
                       with the PSS channel; SSBs grouped by PCI (duplicates within 2 subcarriers of one symbol
@@ -50,8 +52,10 @@ CUT_OVERSAMPLE = 1.1
 K_MAX = 64                       # PSS candidates refined per grid and emission
 MIN_SSB = 2
 STRONG_LOG10 = -2.0              # an SSB counts towards MIN_SSB when N_cand x its p <= 1e-2
+KEEP_LOG10 = -1.0                # refined candidates weaker than this never enter a cell (they cannot lower a bound)
 VERIFY_LOG10 = -4.0
 MAX_CELLS = 4
+N_TIMINGS = 2                    # OFDM timing hypotheses per SCS (the box's dominant transmitter and one other family)
 
 
 # ------------------------------------------------------------------------------------------ helpers
@@ -111,11 +115,12 @@ def front_end(iq, fs: float, fc: float, band_hz: float | None = None) -> NrFront
     span = float(fs) if band is None else min(float(fs), band)          # columns that hold the cut band
     for scs in scs_hypotheses(fc):
         xr, fs_g, _, _ = S.to_grid_rate(x, fs, scs, band_hz=band)
-        g = S.nr_grid(xr, fs_g, scs, resampled=True, band_hz=span)
-        grids.append(g)
-        if scs == 30e3:
-            grids.append(S.nr_grid(xr, fs_g, scs, half_shift=True, cfo_hz=g.cfo_hz, start=g.start, resampled=True,
-                                   band_hz=span))
+        for ti, (st, cfo, met) in enumerate(S.timing_hypotheses(xr, scs, fs_g, N_TIMINGS)):
+            for half in ((False, True) if scs == 30e3 else (False,)):
+                g = S.nr_grid(xr, fs_g, scs, half_shift=half, cfo_hz=cfo, start=st, resampled=True, band_hz=span)
+                g.cp_metric = met
+                g.timing = ti
+                grids.append(g)
         del xr
     return NrFront(grids, float(fc), float(fs), int(x.shape[0]))
 
@@ -132,7 +137,13 @@ def _ssb_records(fe: NrFront):
         cfo = to_host(g.cfo_hz).reshape(-1)
         start = to_host(g.start).reshape(-1)
         case, l_max = S.ssb_case(g.scs, fe.fc)
-        for i in range(len(r.row)):
+        lpc = np.array([S.log10_product_p(a, b) for a, b in zip(r.log10_p_sss, r.log10_p_dmrs)])
+        keep = np.flatnonzero(lpc <= KEEP_LOG10)
+        best_row = {}
+        for i in range(len(r.row)):                                  # the best of each row is kept for the report
+            if int(r.row[i]) not in best_row or lpc[i] < lpc[best_row[int(r.row[i])]]:
+                best_row[int(r.row[i])] = i
+        for i in sorted(set(keep.tolist()) | set(best_row.values())):
             row = int(r.row[i])
             idx, hrf = S.ibar_to_index(int(r.ibar[i]), l_max)
             t_cp = (start[row] + g.sym_cp_start[int(r.sym[i])]) / g.fs
@@ -142,18 +153,20 @@ def _ssb_records(fe: NrFront):
                          "pci": 3 * int(r.nid1[i]) + int(r.nid2[i]), "ibar": int(r.ibar[i]), "ssb_index": int(idx),
                          "hrf": int(hrf), "l_max": l_max, "case": case, "t_s": float(t_cp), "f_ssb_hz": float(f_ssb),
                          "f_pss": float(r.f_pss[i]), "c_sss": float(r.c_sss[i]), "c_dmrs": float(r.c_dmrs[i]),
-                         "log10_p": S.log10_product_p(r.log10_p_sss[i], r.log10_p_dmrs[i]), "log10_p_pss": float(r.log10_p_pss[i]),
+                         "log10_p": float(lpc[i]), "log10_p_pss": float(r.log10_p_pss[i]),
                          "log10_p_sss": float(r.log10_p_sss[i]), "log10_p_dmrs": float(r.log10_p_dmrs[i]), "cand": i,
                          "q": float(r.q[i])})
     return recs, n_pos, n_cand
 
 
 def _dedupe(recs: list) -> list:
-    """One SSB per (row, symbol, scs): within 2 subcarriers (or the other half-shift grid) keep the best."""
+    """One SSB per place: the same row and SCS, within half a symbol in time and 2 subcarriers in frequency (the
+    half-shift grid and the other timing hypothesis see the same SSB): keep the best."""
     out = []
     for r in sorted(recs, key=lambda d: d["log10_p"]):
-        if any(o["row"] == r["row"] and o["scs"] == r["scs"] and o["sym"] == r["sym"] and abs(o["k0"] - r["k0"]) <= 2
-               for o in out):
+        T = 0.5 / r["scs"]
+        if any(o["row"] == r["row"] and o["scs"] == r["scs"] and abs(o["t_s"] - r["t_s"]) < T
+               and abs(o["f_ssb_hz"] - r["f_ssb_hz"]) <= 2.0 * r["scs"] for o in out):
             continue
         out.append(r)
     return out

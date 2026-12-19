@@ -131,6 +131,17 @@ def log10_beta_tail(a: int, b: int, x: float) -> float:
     return min(0.0, (m + math.log(sum(math.exp(t - m) for t in terms))) / math.log(10))
 
 
+def log10_beta_tail_vec(a: int, b: int, x: np.ndarray) -> np.ndarray:
+    """`log10_beta_tail` over a host array (the a terms of the binomial sum in log space)."""
+    x = np.clip(np.asarray(x, dtype=np.float64), 1e-300, 1.0 - 1e-16)
+    n = a + b - 1
+    j = np.arange(a, dtype=np.float64)
+    lc = np.array([math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1) for k in range(a)])
+    t = lc[None, :] + j[None, :] * np.log(x)[:, None] + (n - j)[None, :] * np.log1p(-x)[:, None]
+    m = t.max(axis=1)
+    return np.minimum(0.0, (m + np.log(np.exp(t - m[:, None]).sum(axis=1))) / math.log(10))
+
+
 def log10_beta1_tail(n_minus_1: int, c: float) -> float:
     """log10 P(Beta(1, n - 1) > c) = (n - 1) log10(1 - c)."""
     c = min(max(float(c), 0.0), 1.0 - 1e-300)
@@ -231,6 +242,51 @@ def nr_grid(x, fs: float, scs: float, half_shift: bool = False, cfo_hz=None, sta
     nb = col_hi - col_lo - SSB_SC + 1
     return NrGrid(Y, float(scs), float(fs_g), nfft, pat, st, cfo, met, bool(half_shift), valid, max(nb, 0),
                   col_lo=col_lo, col_hi=col_hi, sym_cp_start=np.asarray(lay.cp_start))
+
+
+def timing_hypotheses(x, scs: float, fs: float, n: int = 2):
+    """Up to n OFDM timings of the rows of x (B, N) at nfft x scs: the CP-pattern timing of the strongest
+    transmitter (cp_sync) and the best timing of another family (CP metric peak whose position modulo the symbol is
+    more than 2 CPs from the first's): an SSB of a transmitter that is not time-aligned with the box's dominant one
+    (an NR cell beside an unsynchronised LTE carrier) is found on its own grid. -> [(start (B,), cfo (B,), metric (B,))];
+    each with its own fractional carrier offset (carriers on different raster points have subcarrier grids offset by
+    a fraction of the SCS), from the CP lag products of its own CP windows."""
+    xp = xp_of(x)
+    nfft = int(round(fs / scs))
+    pat = cp_pattern(scs, nfft, fs)
+    cs = orx.cp_sync(x, nfft, pat, fs, return_metric=n > 1)
+    out = [(cs.start, cs.cfo_hz, cs.metric)]
+    if n < 2:
+        return out
+    lam = to_host(cs.lam).reshape(x.shape[0], -1)
+    P = lam.shape[1]
+    sym = nfft + pat[1]
+    st = to_host(cs.start).reshape(-1)
+    pos = np.arange(P)
+    starts2 = np.zeros(x.shape[0], dtype=np.int64)
+    for b in range(x.shape[0]):
+        dm = np.abs(((pos - st[b]) % sym + sym // 2) % sym - sym // 2)               # distance modulo the symbol
+        cand = np.where(dm > 2 * pat[1], lam[b], -np.inf)
+        starts2[b] = int(np.argmax(cand))
+    st2 = xp.asarray(starts2)
+    out.append((st2, cp_cfo(x, st2, nfft, pat, fs), cs.metric))
+    return out
+
+
+def cp_cfo(x, start, nfft: int, pat: tuple, fs: float):
+    """Fractional carrier offset (B,) at a given CP-pattern start (B,): -angle(sum over every CP window of
+    x[n] conj(x[n + nfft])) fs / (2 pi nfft) (van de Beek's estimator at a fixed timing)."""
+    xp = xp_of(x)
+    B, N = x.shape
+    P = sum(pat) + nfft * len(pat)
+    lay = orx.symbol_layout(len(pat), nfft, pat)
+    off = np.concatenate([lay.cp_start[i] + np.arange(pat[i]) for i in range(len(pat))])       # CP samples of one period
+    n_per = max((N - nfft - int(to_host(start).max())) // P, 1)
+    rel = (np.arange(n_per)[:, None] * P + off[None, :]).reshape(-1)
+    idx = xp.asarray(start).reshape(B, 1).astype(xp.int64) + xp.asarray(rel)[None, :]
+    idx = xp.clip(idx, 0, N - nfft - 1)
+    g = (xp.take_along_axis(x, idx, axis=1) * xp.conj(xp.take_along_axis(x, idx + nfft, axis=1))).sum(axis=1)
+    return (-xp.angle(g).astype(xp.float64) * (float(fs) / (2.0 * np.pi * nfft)))
 
 
 # ------------------------------------------------------------------------------------------ PSS pre-detection
@@ -424,9 +480,9 @@ def refine(g: NrGrid, c: Candidates) -> Refined:
     c_dmrs = xp.take_along_axis(cd_all, ibar[:, None], axis=1)[:, 0]
     H = {k_: to_host(v) for k_, v in dict(row=c.row, sym=c.sym, k0=c.k0, nid2=c.nid2, q=c.q, f=f_pss, tap=tap,
                                          nid1=nid1, cs=c_sss, ib=ibar, cd=c_dmrs).items()}
-    lp = np.array([min(0.0, math.log10(PSS_LEN) + log10_beta_tail(W_TAPS, PSS_LEN - W_TAPS, f)) for f in H["f"]])
-    ls = np.array([min(0.0, math.log10(N_ID1) + log10_beta1_tail(PSS_LEN - 1, v)) for v in H["cs"]])
-    ld = np.array([min(0.0, math.log10(N_IBAR) + log10_beta_tail(2, 2 * half - 2, v)) for v in H["cd"]])
+    lp = np.minimum(0.0, math.log10(PSS_LEN) + log10_beta_tail_vec(W_TAPS, PSS_LEN - W_TAPS, H["f"]))
+    ls = np.minimum(0.0, math.log10(N_ID1) + log10_beta_tail_vec(1, PSS_LEN - 1, H["cs"]))
+    ld = np.minimum(0.0, math.log10(N_IBAR) + log10_beta_tail_vec(2, 2 * half - 2, H["cd"]))
     return Refined(H["row"].astype(np.int64), H["sym"].astype(np.int64), H["k0"].astype(np.int64),
                    H["nid2"].astype(np.int64), H["q"].astype(np.float64), H["f"].astype(np.float64),
                    H["tap"].astype(np.int64), H["nid1"].astype(np.int64), H["cs"].astype(np.float64),
@@ -450,4 +506,4 @@ def cell_bound(log10_p_sorted: np.ndarray, log10_n_pos: float) -> tuple[float, i
 
 __all__ = ["PSS_LEN", "W_TAPS", "N_BLOCKS", "K_SSB_PSS", "SSB_SC", "cp_pattern", "ssb_case", "ssb_first_symbols",
            "symbol_offset", "ibar_to_index", "log10_beta_tail", "log10_beta1_tail", "log10_product_p", "NrGrid", "grid_rate",
-           "to_grid_rate", "nr_grid", "pss_predetect", "Candidates", "pss_candidates", "Refined", "refine", "cell_bound"]
+           "to_grid_rate", "nr_grid", "timing_hypotheses", "cp_cfo", "pss_predetect", "Candidates", "pss_candidates", "Refined", "refine", "cell_bound"]
