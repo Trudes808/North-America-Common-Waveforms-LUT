@@ -51,6 +51,25 @@ def psd_freqs(nperseg: int, fs: float, onesided: bool, xp=np):
     return f if xp is np else xp.asarray(f)
 
 
+_POW64 = None
+
+
+def _power64(X, xp):
+    """|X|^2 in float64 of a complex64 spectrum (one fused pass on CuPy). The legacy `_welch` goes through
+    scipy.signal.welch, whose float64 window promotes the data to complex128, so its periodogram never overflows;
+    squaring complex64 in float32 does once |X| passes 1.8e19 (the y^4 spectrum of a strong int16-scaled emitter)."""
+    if xp is np:
+        p = np.square(X.real, dtype=np.float64)
+        p += np.square(X.imag, dtype=np.float64)
+        return p
+    global _POW64
+    if _POW64 is None:
+        import cupy as cp
+        _POW64 = cp.ElementwiseKernel("T x", "float64 p", "double xr = (double)x.real(), xi = (double)x.imag(); p = xr * xr + xi * xi",
+                                      "nacw_power64")
+    return _POW64(X)
+
+
 def psd_welch(x, fs: float, nfft: int | None = None, overlap: float = 0.5, window="hann",
               onesided: bool | None = None, detrend: bool | str = False, n_valid=None, db: bool = False,
               max_bytes: int = 1 << 29, nperseg: int | None = None, noverlap: int | None = None):
@@ -107,7 +126,7 @@ def psd_welch(x, fs: float, nfft: int | None = None, overlap: float = 0.5, windo
             seg = seg - seg.mean(axis=-1, keepdims=True)
         seg = seg * win
         X = F.rfft(seg, axis=-1) if onesided else F.fft(seg, axis=-1)
-        p = (X.real * X.real + X.imag * X.imag)
+        p = _power64(X, xp)              # float64: |X|^2 of strong y^4 spectra overflows float32 (scipy works in float64)
         if cnt is not None:
             k = xp.arange(s0, s0 + ns, dtype=xp.int64)[None, :, None]
             p = xp.where(k < cnt[:, None, None], p, 0)
