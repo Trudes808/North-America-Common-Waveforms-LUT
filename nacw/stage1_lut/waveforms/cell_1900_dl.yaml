@@ -18,6 +18,8 @@ descriptor:
   timing: {period_s: [{value: 1.0e-3, tol: 0.02}, {value: 10.0e-3, tol: 0.02}], duty: {min: 0.95, max: 1.0}}
 requires: [bandwidth, temporal]
 waveforms: [lte_downlink]
+notes: "1990-1995 MHz (PCS G block) also carries SpaceX Starlink Direct-to-Cell LTE from LEO satellites (weak, Doppler-shifted,
+  PLMN 310-830 / 210), not only terrestrial carriers. Added 2026-12-19 (C095), https://arxiv.org/html/2506.00283v8"
 
 synth: {kind: ofdm_continuous, scs_hz: 15.0e3, cp_s: 4.69e-6, bw_hz: [4.5e6, 9.0e6, 18.0e6], subframe: true, lte_sync: true, raster_hz: 100.0e3}
 sweep:

@@ -1,10 +1,12 @@
 id: cell_aws_dl
 label: cellular_downlink_AWS
-name: Cellular downlink, AWS 2100 (LTE/NR band 4 / 66 / n66), 2110-2200 MHz
+name: Cellular downlink, AWS 2100 (LTE/NR band 4 / 66 / n66), 2110-2200 MHz, and band 70 / n70 (H block + AWS-4), 1995-2020 MHz
 service: cellular
 tier: A
 
-freq_ranges_hz: [[2110.0e6, 2200.0e6]]
+# corrected 2026-12-19 (C007): adds 1995-2020 MHz (band 70 / n70 DL: PCS H block 1995-2000 + AWS-4 2000-2020), which no entry
+# covered (cell_1900_dl ends at 1995 MHz); was [[2110.0e6, 2200.0e6]]. Source: 3GPP TS 36.101 Table 5.5-1, https://www.etsi.org/deliver/etsi_ts/136100_136199/136101/19.06.00_60/ts_136101v190600p.pdf
+freq_ranges_hz: [[1995.0e6, 2020.0e6], [2110.0e6, 2200.0e6]]
 band_exclusive: true
 bandwidth_hz: {min: 1.0e6, nominal: 9.0e6, max: 45.0e6}
 
@@ -27,4 +29,4 @@ sweep:
   rates_hz: [50.0e6]
   gain_start_db: 40
 
-source: "3GPP TS 36.101 (band 4 DL 2110-2155, band 66 DL 2110-2200 MHz); TS 38.101-1 (n66); 47 CFR 27 Subpart L"
+source: "3GPP TS 36.101 (band 4 DL 2110-2155, band 66 DL 2110-2200, band 70 DL 1995-2020 MHz); TS 38.101-1 (n66); 47 CFR 27 Subpart L"

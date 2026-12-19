@@ -170,7 +170,11 @@ order:
   # Downlinks are always on (reference signals / SSB) -> continuous flat-top carriers of 1.4-20 MHz (LTE)
   # or 5-100 MHz (NR). Uplinks are bursty partial-band allocations from handsets, low duty.
   # LTE and NR at 15 kHz subcarrier spacing share the same cyclic-prefix structure (4.69 us normal CP, 1 ms
-  # subframes, 10 ms frames) and cannot be told apart without decoding; the TDD mid-bands are NR at 30 kHz.
+  # subframes, 10 ms frames); the TDD mid-bands are mostly NR at 30 kHz. They can be told apart from the sync
+  # structure without decoding (stage 2): LTE PSS/SSS = 62 subcarriers centred on the carrier DC every 5 ms, an empty
+  # DC subcarrier and a CRS comb every 6 subcarriers; NR SSB = a 240-subcarrier block on the GSCN raster (usually
+  # off-centre) every 20 ms, no DC null. CBRS band 48 and some band 41 carriers are LTE TDD at 15 kHz.
+  # (Corrected 2026-12-19, C106: 3GPP TS 38.211, https://www.etsi.org/deliver/etsi_ts/138200_138299/138211/19.05.00_60/ts_138211v190500p.pdf)
   - cell_600_dl
   - cell_600_ul
   - cell_700_dl
