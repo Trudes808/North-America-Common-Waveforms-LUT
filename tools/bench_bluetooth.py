@@ -90,7 +90,7 @@ def bench(wid: str, seconds: float, backend: str, repeats: int) -> dict:
     if backend == "cupy":
         free_pools()
     return {"wid": wid, "seconds": seconds, "backend": backend, "t2": t2, "t3": t3, "verified": v.verified, "ok": d.ok,
-            "packets": v.measurements.get("packets"), "samples": int(y.shape[-1])}
+            "packets": v.measurements.get("packets", v.measurements.get("link_packets")), "samples": int(y.shape[-1])}
 
 
 def main(argv=None) -> int:
