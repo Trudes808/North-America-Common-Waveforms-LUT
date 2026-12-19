@@ -15,7 +15,10 @@ iq_signature: flat_top
 descriptor:
   modulation: [ofdm]
   envelope: gaussian
-  ofdm: {scs_hz: [843.75, 421.875, 210.9375], cp_s: [27.8e-6, 55.6e-6, 83.3e-6, 111.1e-6, 166.7e-6, 222.2e-6, 277.8e-6, 333.3e-6, 388.9e-6, 444.4e-6, 527.8e-6]}
+  # corrected 2026-12-19 (C029): guard intervals GI1-GI12 = 192 ... 4864 samples at 6.912 MSa/s (gr-atsc3 atsc3_config.h,
+  # https://github.com/drmpeg/gr-atsc3/blob/master/include/atsc3/atsc3_config.h); was [27.8, 55.6, 83.3, 111.1, 166.7, 222.2,
+  # 277.8, 333.3, 388.9, 444.4, 527.8] us
+  ofdm: {scs_hz: [843.75, 421.875, 210.9375], cp_s: [27.78e-6, 55.56e-6, 74.07e-6, 111.11e-6, 148.15e-6, 222.22e-6, 296.30e-6, 351.85e-6, 444.44e-6, 527.78e-6, 592.59e-6, 703.70e-6]}
   spectral: {carrier_line: false, rolloff: steep}
   timing: {period_s: [{min: 50.0e-3, max: 250.0e-3, note: frame length (bootstrap every frame)}], duty: {min: 0.98, max: 1.0}}
 requires: [bandwidth, temporal]
@@ -24,4 +27,4 @@ requires_descriptors: 1
 synth: {kind: ofdm_continuous, scs_hz: 843.75, cp_s: 222.2e-6, bw_hz: 5.83e6}
 sweep: {default: false, antenna_group: low, centers_hz: [530.0e6], rates_hz: [50.0e6]}
 
-source: "ATSC A/322 (physical layer: 6.912 MHz sampling, FFT 8K/16K/32K -> subcarrier spacing 843.75 / 421.875 / 210.9375 Hz, guard intervals 192..3648 samples = 27.8..527.8 us); ATSC A/321 (bootstrap: 4 symbols of 500 us at 4.5 MHz bandwidth at every frame start, frames 50..250 ms)"
+source: "ATSC A/322 (physical layer: 6.912 MHz sampling, FFT 8K/16K/32K -> subcarrier spacing 843.75 / 421.875 / 210.9375 Hz, guard intervals GI1-GI12 192..4864 samples = 27.78..703.70 us, gr-atsc3); ATSC A/321 (bootstrap: 4 symbols of 500 us at 4.5 MHz bandwidth at every frame start, frames 50..250 ms)"

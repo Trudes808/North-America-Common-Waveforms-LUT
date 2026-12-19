@@ -4,9 +4,11 @@ name: WWV / WWVH standard time and frequency stations
 service: broadcast
 tier: B
 
-freq_ranges_hz: [[2.49e6, 2.51e6], [4.99e6, 5.01e6], [9.99e6, 10.01e6], [14.99e6, 15.01e6], [19.99e6, 20.01e6]]
+# corrected 2026-12-19 (C049): adds 25 MHz (WWV, 2.5 kW, back on air since 2014; WWVH uses 2.5 / 5 / 10 / 15 MHz only),
+# https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv
+freq_ranges_hz: [[2.49e6, 2.51e6], [4.99e6, 5.01e6], [9.99e6, 10.01e6], [14.99e6, 15.01e6], [19.99e6, 20.01e6], [24.99e6, 25.01e6]]
 band_exclusive: true
-channel_centers_hz: [2.5e6, 5.0e6, 10.0e6, 15.0e6, 20.0e6]
+channel_centers_hz: [2.5e6, 5.0e6, 10.0e6, 15.0e6, 20.0e6, 25.0e6]
 bandwidth_hz: {min: 1.0e3, nominal: 6.0e3, max: 12.0e3}
 
 temporal: continuous
@@ -22,4 +24,4 @@ notes: AM with 500/600 Hz tones and BCD time code; strong at night via skywave. 
 synth: {kind: am_tones, tones_hz: [100.0, 500.0, 1000.0], tick: true}
 sweep: {default: false, antenna_group: low, centers_hz: [10.0e6], rates_hz: [5.0e6], gain_start_db: 30}
 
-source: "NIST SP 432 (WWV/WWVH: AM carriers 2.5/5/10/15/20 MHz, 100 Hz BCD subcarrier, 440/500/600 Hz tones, 1000 Hz (WWV) / 1200 Hz (WWVH) second ticks of 5 ms, voice announcements)"
+source: "NIST SP 432 (WWV/WWVH: AM carriers 2.5/5/10/15/20 MHz, WWV also 25 MHz (NIST, since 2014), 100 Hz BCD subcarrier, 440/500/600 Hz tones, 1000 Hz (WWV) / 1200 Hz (WWVH) second ticks of 5 ms, voice announcements)"

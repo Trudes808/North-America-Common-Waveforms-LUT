@@ -22,4 +22,4 @@ notes: Below the N320 tuning range (3 MHz); the X410 tunes to 1 MHz so only the 
 synth: {kind: am_voice, audio_bw_hz: 5.0e3, mod_depth: 0.6}
 sweep: {default: false, antenna_group: low, centers_hz: [1.3e6], rates_hz: [5.0e6], gain_start_db: 30}
 
-source: "47 CFR 73.44 (10 kHz channels 540-1700 kHz, +-10.2 kHz occupied); NRSC-5-D (HD AM MA1: digital sidebands +-(5..15) kHz, 181.7 Hz subcarrier spacing)"
+source: "47 CFR 73.44 (10 kHz channels 540-1700 kHz, +-10.2 kHz occupied); NRSC-5-E (HD AM MA1 hybrid: tertiary +-0.36..4.72 kHz under the analog audio, secondary +-5.09..9.45 kHz, primary +-10.36..14.72 kHz, PIDS at +-4.91 / +-9.63 kHz, 181.7 Hz subcarrier spacing; corrected 2026-12-19 C098)"
