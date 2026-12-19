@@ -316,3 +316,25 @@ def test_search_and_decode_numpy_equal_cupy():
         assert dn.integrity_bits == pytest.approx(dg.integrity_bits)
     finally:
         free_pools()
+
+
+def test_neighbouring_tracks_share_the_band_search(monkeypatch):
+    """Two boxes on one channel of one source search once; another source, or another channel, searches again."""
+    from nacw.core import registry
+    from nacw.core.capture import SnippetSource
+    from nacw.core.dsp.recent import RecentResults
+    from nacw.core.types import Emission
+    monkeypatch.setattr(s2, "_RECENT", RecentResults(2))
+    calls = []
+    real = s2.search
+    monkeypatch.setattr(s2, "search", lambda fe: calls.append(1) or real(fe))
+    c = sy.SYNTH.case(np.random.default_rng(12), 20.0)
+    src = SnippetSource(c.iq, c.fs, c.fc_hz)
+    v1 = registry.verifier("bluetooth_classic").verify(Emission(src, c.fc_hz - 0.4e6, c.fc_hz + 0.5e6))
+    v2 = registry.verifier("bluetooth_classic").verify(Emission(src, c.fc_hz - 0.5e6, c.fc_hz + 0.4e6))
+    assert len(calls) == 1 and v1.verified and v2.verified and v1.handoff is not v2.handoff
+    del v2.handoff["_front_end"]                                         # the cascade drops these: the cached copy keeps its own
+    d = registry.demodulator("bluetooth_classic").demod(Emission(src, c.fc_hz - 0.5e6, c.fc_hz + 0.5e6), v1)
+    assert d.ok and len(calls) == 1
+    registry.verifier("bluetooth_classic").verify(Emission(SnippetSource(c.iq, c.fs, c.fc_hz), c.fc_hz - 0.5e6, c.fc_hz + 0.5e6))
+    assert len(calls) == 2

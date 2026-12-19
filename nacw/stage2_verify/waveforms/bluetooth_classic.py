@@ -41,6 +41,7 @@ bluetooth_packet.c: PN, generator, Barker, btbb_gen_syncword tables, which these
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 from functools import lru_cache
 
@@ -53,6 +54,7 @@ from ...core.dsp.fsk import FskFront, in_bursts, lowpass, n_windows, phases_soft
 from ...core.dsp.resample import resample_to
 from ...core.dsp.segments import run_labels, segment_median
 from ...core.fec.window_code import byte_tables, error_table, lookup, sliding_words, window_syndromes
+from ...core.dsp.recent import RecentResults
 from ..base import LOG10_2, Verifier, log10_ball
 
 WAVEFORM_ID = "bluetooth_classic"
@@ -357,6 +359,9 @@ def bound(hits: list[dict], n_win: int, max_k: int = 8) -> tuple[float | None, s
 
 
 # ------------------------------------------------------------------------------------------ the verifier
+_RECENT = RecentResults(size=2)          # neighbouring tracks on one channel share the band's search (core/dsp/recent.py)
+
+
 class BluetoothClassicVerifier(Verifier):
     """BR/EDR access codes on one 1 MHz hop channel: the sync word as a codeword of the expurgated (64,30) code."""
 
@@ -378,6 +383,16 @@ class BluetoothClassicVerifier(Verifier):
 
     def centres(self, em, cand=None):
         return hop_channels(em.fc, em.bw)
+
+    def verify(self, em, cand=None):
+        """Base-class verify, remembered per (capture, time window, channels, SNR skip): the result depends on nothing
+        else, so a second track on the same channel gets a copy instead of a second search."""
+        key = (em.t0, em.t1, tuple(self.centres(em, cand)), em.snr_db is not None and em.snr_db < self.min_snr_db)
+        r = _RECENT.get(em.source, key)
+        if r is None:
+            r = super().verify(em, cand)
+            _RECENT.put(em.source, key, r)
+        return dataclasses.replace(r, handoff=dict(r.handoff), measurements=dict(r.measurements))
 
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
