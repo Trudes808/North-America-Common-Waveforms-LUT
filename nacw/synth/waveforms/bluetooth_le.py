@@ -56,7 +56,7 @@ class BluetoothLeSynth(Synth):
     max_f_off_hz = 60e3
     max_t_off_s = 2e-3
     verify_min_snr_db = 10.0
-    confirm_min_snr_db = 10.0
+    confirm_min_snr_db = 15.0
 
     def frames(self, rng):
         dur = 0.2

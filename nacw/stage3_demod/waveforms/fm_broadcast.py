@@ -1,38 +1,41 @@
-"""FM broadcast RDS: 57 kHz BPSK 1187.5 bps, biphase, block syndromes (offset words), PI / PTY / PS.
+"""FM broadcast RDS / RBDS: groups from the verifier's block chains -> PI (call sign), PTY, TP, group types, PS, RadioText.
 
-Stage-3 demodulator of an FM broadcast station: FM demodulation, the RDS subcarrier recovered against the 19 kHz
-pilot, biphase + differential decoding and block synchronisation by the 10-bit syndromes of the offset words; a
-group (four blocks in sequence) is the integrity unit. Moved from decode_waveforms.py (decode_rds).
+Stage-3 demodulator (conventions in nacw/stage3_demod/base.py). The verifier (stage2_verify/waveforms/fm_broadcast.py)
+recovers the RDS bit stream (57 kHz subcarrier locked to 3 x the pilot, biphase + differential decoding at the
+achieved multiplex rate) and finds the chains of valid offset words; this module reads the complete groups out of
+those chains without searching again: four blocks A, B, C|C', D in sequence. Without a verifier result it runs the
+stage-2 front end and search itself.
+
+Integrity: each block carries a 10-bit check word (g(x) = 0x5B9 plus its offset word), so a complete group is 40
+check bits; net of every alignment tried (26-bit windows x 2 clock hypotheses): integrity_bits(40 groups, n_tried,
+groups). One group stays `weak` (VERIFIED): at least two groups are needed to confirm.
+Fields: PI (RBDS call sign, NRSC-4-A D.6.1: K = 4096 + 676 L2 + 26 L3 + L4, W = 21672 + ...), PTY (RBDS table),
+TP, group types, PS (0A / 0B, two characters per group, segment address in B), RadioText (2A: four characters,
+2B: two, segment address in B). RDS is broadcast in the clear (payload CLEAR); ODA / TMC content (3A / 8A) is not read.
+Legacy defect fixed: the old decoder overwrote the rate resample() achieved with 228e3 (now FmFront.fs_mpx).
 """
 from __future__ import annotations
 
-import math
 import time
 
 import numpy as np
-from scipy import signal as sps
 
 from ...core.bits import bits_to_int
-from ...core.dsp.basic import inst_freq, lowpass, resample
-from ...core.fec.crc import poly_remainder
 from ...core.types import DemodResult, Payload
-from ..base import Demodulator, integrity_bits
+from ...stage2_verify.waveforms import fm_broadcast as s2
+from ..base import Demodulator, integrity_bits, usable_handoff
 
-WAVEFORM_ID = "fm_broadcast"
+WAVEFORM_ID = s2.WAVEFORM_ID
+RDS_GEN = s2.RDS_GEN
+RDS_OFFSETS = s2.RDS_OFFSETS
+RDS_SEQ = s2.RDS_SEQ
+RDS_BIT_RATE = s2.RDS_BIT_RATE
 
-
-RDS_GEN = 0x5B9                                                 # x^10 + x^8 + x^7 + x^5 + x^4 + x^3 + 1
-RDS_OFFSETS = {"A": 0x0FC, "B": 0x198, "C": 0x168, "C'": 0x350, "D": 0x1B4}
-RDS_SEQ = {"A": ("B",), "B": ("C", "C'"), "C": ("D",), "C'": ("D",), "D": ("A",)}
-RDS_BIT_RATE = 1187.5
-
-
-def _lowpass_complex(x: np.ndarray, fs: float, f_shift: float, bw: float, decim: int) -> np.ndarray:
-    t = np.arange(len(x)) / fs
-    z = x * np.exp(-2j * np.pi * f_shift * t)
-    h = sps.firwin(int(4 * fs / bw) | 1, bw, fs=fs)
-    z = sps.lfilter(h, 1.0, z)
-    return z[::decim]
+RBDS_PTY = {0: "None", 1: "News", 2: "Information", 3: "Sports", 4: "Talk", 5: "Rock", 6: "Classic Rock", 7: "Adult Hits",
+            8: "Soft Rock", 9: "Top 40", 10: "Country", 11: "Oldies", 12: "Soft", 13: "Nostalgia", 14: "Jazz",
+            15: "Classical", 16: "Rhythm and Blues", 17: "Soft Rhythm and Blues", 18: "Language", 19: "Religious Music",
+            20: "Religious Talk", 21: "Personality", 22: "Public", 23: "College", 29: "Weather", 30: "Emergency Test",
+            31: "Emergency"}
 
 
 def rds_pi_to_callsign(pi: int) -> str:
@@ -46,108 +49,94 @@ def rds_pi_to_callsign(pi: int) -> str:
     return first + chr(65 + n // 676) + chr(65 + (n // 26) % 26) + chr(65 + n % 26)
 
 
-def decode_rds(y: np.ndarray, fs: float) -> DemodResult:
-    """FM demodulate the station, recover the 57 kHz BPSK stream, biphase + differential decode, block sync by
-    syndromes. Returns PI, PTY, group types and the PS name when all four segments were received."""
+def _chr(v: int) -> str:
+    v &= 0xFF
+    return chr(v) if 0x20 <= v < 0x7F else "?"
+
+
+def parse_groups(bits: np.ndarray, chains) -> list[dict]:
+    """Complete groups (A, B, C|C', D consecutive in a chain) as dicts of their four 16-bit information words."""
+    out = []
+    for start, seq in chains:
+        names = list(seq)
+        b = 0
+        while b + 3 < len(names):
+            if names[b] == "A" and names[b + 1] == "B" and names[b + 2] in ("C", "C'") and names[b + 3] == "D":
+                i = int(start) + 26 * b
+                w = [bits_to_int(bits[i + 26 * j: i + 26 * j + 16]) for j in range(4)]
+                out.append({"pos": i, "A": w[0], "B": w[1], "C": w[2], "D": w[3], "c_prime": names[b + 2] == "C'"})
+                b += 4
+            else:
+                b += 1
+    return out
+
+
+def decode_rds(y, fs: float, handoff: dict | None = None) -> DemodResult:
+    """RDS groups from the verifier's chains (handoff) or a fresh stage-2 front end + search: PI, PTY, group types, PS."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
-    if fs < 300e3 or len(y) < int(0.2 * fs):
-        return d
-    mpx = inst_freq(lowpass(y, fs, 110e3), fs)
-    mpx -= float(np.mean(mpx))
-    m228, fsr = resample(mpx, fs, 228e3)
-    fsr = 228e3
-    t = np.arange(len(m228)) / fsr
-    # RDS subcarrier to baseband (complex), 4.8 kHz wide
-    r = m228 * np.exp(-2j * np.pi * 57e3 * t)
-    h = sps.firwin(301, 3.0e3, fs=fsr)
-    r = sps.lfilter(h, 1.0, r)[150:]
-    # pilot-locked carrier: the 57 kHz subcarrier is the third harmonic of the 19 kHz pilot
-    p = m228 * np.exp(-2j * np.pi * 19e3 * t)
-    hp = sps.firwin(801, 400.0, fs=fsr)
-    p = sps.lfilter(hp, 1.0, p)[150:]
-    n = min(len(r), len(p))
-    r, p = r[:n], p[:n]
-    pilot_db = 10 * np.log10(np.mean(np.abs(p) ** 2) / max(np.mean(np.abs(m228) ** 2), 1e-12) + 1e-12)
-    if np.mean(np.abs(p) ** 2) > 1e-6 * np.mean(np.abs(m228) ** 2):
-        ph = np.angle(p)
-        z = r * np.exp(-3j * ph)
+    if handoff is not None and "_rds_bits" in handoff:
+        fe = handoff.get("_front_end")
+        bits = np.asarray(handoff["_rds_bits"])
+        chains = handoff.get("chains", [])
+        n_align = int(handoff.get("n_alignments", 1))
+        pilot = bool(handoff.get("pilot"))
     else:
-        z = r
-    # residual constant frequency / phase: squaring estimate
-    z2 = z * z
-    nfft = 1 << int(math.ceil(math.log2(len(z2))))
-    Z = np.abs(np.fft.fft(z2, nfft))
-    k = int(np.argmax(Z))
-    f2 = k / nfft * fsr
-    if f2 > fsr / 2:
-        f2 -= fsr
-    if abs(f2) > 50.0:                    # pilot lock failed: correct the residual frequency
-        z = z * np.exp(-1j * np.pi * f2 * np.arange(len(z)) / fsr)
-    theta = 0.5 * np.angle(np.mean(z * z))
-    b = np.real(z * np.exp(-1j * theta)).astype(np.float32)
-    # biphase: bit k = sign(sum first half - sum second half) at the best clock phase
-    L = 192
-    nb = (len(b) - L) // L
-    best = None
-    for off in range(0, L, 6):
-        seg = b[off: off + nb * L].reshape(nb, L)
-        v = seg[:, :96].sum(axis=1) - seg[:, 96:].sum(axis=1)
-        q = float(np.mean(np.abs(v))) / (float(np.std(v)) + 1e-9)
-        eye = float(np.percentile(np.abs(v), 20)) / (float(np.percentile(np.abs(v), 80)) + 1e-9)
-        score = eye
-        if best is None or score > best[0]:
-            best = (score, off, v)
-    _, off, v = best
-    raw = (v > 0).astype(np.uint8)
-    bits = raw[1:] ^ raw[:-1]
-    # block sync: syndrome of every 26-bit window equals the offset word of a valid block
-    offs_by_val = {v_: k_ for k_, v_ in RDS_OFFSETS.items()}
-    synd = np.full(len(bits), -1, dtype=np.int32)
-    for i in range(0, len(bits) - 26):
-        synd[i] = poly_remainder(bits[i: i + 26], RDS_GEN, 10)
-    names = [offs_by_val.get(int(s), "") for s in synd]
-    groups, pi_votes, ptys, gtypes, ps_segs = 0, {}, {}, {}, {}
-    i = 0
-    n_blocks_ok = 0
-    while i < len(bits) - 26 * 4:
-        if names[i] == "A" and names[i + 26] == "B" and names[i + 52] in ("C", "C'") and names[i + 78] == "D":
-            A = bits_to_int(bits[i: i + 16])
-            B = bits_to_int(bits[i + 26: i + 42])
-            C = bits_to_int(bits[i + 52: i + 68])
-            D = bits_to_int(bits[i + 78: i + 94])
-            groups += 1
-            n_blocks_ok += 4
-            pi_votes[A] = pi_votes.get(A, 0) + 1
-            gt = f"{B >> 12}{'B' if (B >> 11) & 1 else 'A'}"
-            gtypes[gt] = gtypes.get(gt, 0) + 1
-            pty = (B >> 5) & 0x1F
-            ptys[pty] = ptys.get(pty, 0) + 1
-            if (B >> 12) == 0:
-                seg = B & 0x3
-                ps_segs[seg] = chr((D >> 8) & 0x7F) + chr(D & 0x7F)
-            i += 104
-        else:
-            if names[i] in RDS_OFFSETS:
-                n_blocks_ok += 1
-            i += 1
-    d.n_tried = max(nb // 104, 1)
-    d.n_ok = groups
-    d.fields = {"pilot_db": round(float(pilot_db), 1), "groups": groups, "blocks_ok": n_blocks_ok}
-    if groups >= 2:
+        fe = s2.front_end(y, fs)
+        r = s2.search(fe)
+        bits = r["_rds_bits"]
+        chains = [[s, [s2.OFFSET_NAMES[i] for i in seq]] for s, seq in r["chains"]]
+        n_align = int(r["n_windows"]) * s2.RDS_CLOCK_HYP
+        pilot = r["pilot"] is not None
+    groups = parse_groups(bits, chains)
+    n = len(groups)
+    pi_votes, ptys, gtypes, ps_segs, rt_segs, tp = {}, {}, {}, {}, {}, {}
+    for g in groups:
+        A, B, C, D = g["A"], g["B"], g["C"], g["D"]
+        pi_votes[A] = pi_votes.get(A, 0) + 1
+        gt_num, ver_b = B >> 12, (B >> 11) & 1
+        gt = f"{gt_num}{'B' if ver_b else 'A'}"
+        gtypes[gt] = gtypes.get(gt, 0) + 1
+        pty = (B >> 5) & 0x1F
+        ptys[pty] = ptys.get(pty, 0) + 1
+        tp[(B >> 10) & 1] = tp.get((B >> 10) & 1, 0) + 1
+        if gt_num == 0:
+            ps_segs[B & 0x3] = _chr(D >> 8) + _chr(D)
+        elif gt_num == 2:
+            seg = B & 0xF
+            rt_segs[seg] = (_chr(C >> 8) + _chr(C) + _chr(D >> 8) + _chr(D)) if not ver_b else (_chr(D >> 8) + _chr(D))
+    d.n_tried = max(n_align, 1)
+    d.n_ok = n
+    d.fields = {"mpx_rate_hz": (fe.fs_mpx if fe is not None else None), "pilot": pilot, "groups": n,
+                "blocks_ok": int(sum(len(seq) for _, seq in chains))}
+    if fe is not None:
+        d.fields["carrier_offset_hz"] = round(fe.f_off)
+    d.integrity_bits = integrity_bits(40 * n, d.n_tried, n)
+    if n >= 1:
         pi = max(pi_votes.items(), key=lambda kv: kv[1])[0]
         pty = max(ptys.items(), key=lambda kv: kv[1])[0]
-        d.ok = True
         call = rds_pi_to_callsign(pi)
-        d.fields.update({"pi": f"{pi:04X}", "callsign": call, "pty": pty, "group_types": gtypes})
+        d.ok = True
+        d.weak = n < 2 or pi_votes[pi] < 2
+        d.fields.update({"pi": f"{pi:04X}", "callsign": call, "pty": pty, "pty_name": RBDS_PTY.get(pty, ""),
+                         "tp": int(max(tp.items(), key=lambda kv: kv[1])[0]), "group_types": gtypes,
+                         "pi_codes": {f"{k:04X}": v for k, v in pi_votes.items()}})
         ps = "".join(ps_segs.get(s, "??") for s in range(4)) if len(ps_segs) >= 2 else ""
         if ps:
             d.fields["ps"] = ps
-        d.evidence = f"RDS PI {pi:04X}" + (f" ({call})" if call else "") + f", {groups} groups ({', '.join(f'{k} x{v}' for k, v in sorted(gtypes.items()))})" + (f", PS '{ps.strip()}'" if ps else "")
-        d.variant = ""
-    d.integrity_bits = integrity_bits(4 * 10 * groups, d.n_tried)      # 10-bit block syndrome x 4 blocks per group
-    if d.ok:
+        if rt_segs:
+            d.fields["radiotext_segments"] = {int(k): v for k, v in sorted(rt_segs.items())}
+        d.evidence = (f"RDS PI {pi:04X}" + (f" ({call})" if call else "") + f", {n} groups pass 4 x 10-bit checks ("
+                      + ", ".join(f"{k} x{v}" for k, v in sorted(gtypes.items())) + ")" + (f", PS '{ps.strip()}'" if ps else "")
+                      + (" (one group: not confirmed)" if d.weak else ""))
+        d.variant = "stereo" if pilot else "mono"
         d.payload = Payload.CLEAR
+        d.encryption = "none: RDS groups are broadcast in the clear (ODA / TMC content not read)"
+        d.depth = "D4"
+    else:
+        d.depth = "D1" if chains else ""
+        d.evidence = (f"{d.fields['blocks_ok']} RDS blocks in sync but no complete group" if chains
+                      else ("19 kHz pilot, no RDS block chain" if pilot else "no RDS block chain"))
     d.seconds = time.time() - t0
     return d
 
@@ -157,17 +146,19 @@ class FmBroadcast(Demodulator):
 
     waveform_id = WAVEFORM_ID
     name = "FM broadcast (RDS / RBDS)"
-    bandwidth_hz = 240e3
-    oversample = 1.6
-    centre_rule = "raster:200e3:87.9e6"
-    min_snr_db = 8.0
-    integrity = "RDS block syndromes: four 26-bit blocks in A-B-C/C'-D order, each with its offset word; two groups needed"
-    open_fields = ("pilot_db", "groups", "blocks_ok", "pi", "callsign", "pty", "group_types", "ps")
-    encryption = "none: RDS is broadcast in the clear"
-    sources = ("NRSC-4-B (RBDS)", "IEC 62106 (RDS)", "47 CFR 73.310 / 73.322")
+    bandwidth_hz = s2.VERIFIER.bandwidth_hz
+    oversample = s2.VERIFIER.oversample
+    centre_rule = s2.VERIFIER.centre_rule
+    min_snr_db = 0.0
+    integrity = ("RDS block check words (10 bits, g(x) = 0x5B9 + offset word) of complete groups A B C|C' D: 40 bits per "
+                 "group net of the 26-bit alignments x 2 clock hypotheses; two groups needed to confirm")
+    open_fields = ("carrier_offset_hz", "mpx_rate_hz", "pilot", "groups", "blocks_ok", "pi", "callsign", "pty", "pty_name", "tp",
+                   "group_types", "pi_codes", "ps", "radiotext_segments")
+    encryption = "none: RDS is broadcast in the clear (ODA / TMC conditional access is not read)"
+    sources = ("IEC 62106 / NRSC-4-A (RDS / RBDS), Annex D.6.1 (PI <-> call sign)", "47 CFR 73.322")
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_rds(iq, fs)
+        return decode_rds(iq, fs, usable_handoff(ver, fc, fs))
 
 
 DEMODULATOR = FmBroadcast()
