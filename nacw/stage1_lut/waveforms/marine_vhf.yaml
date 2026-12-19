@@ -1,0 +1,31 @@
+id: marine_vhf
+label: Marine_VHF
+name: Marine VHF radiotelephone (ch 01-88), 156-162 MHz
+service: maritime
+tier: B
+parent: lmr_vhf_high
+
+freq_ranges_hz: [[156.0e6, 157.45e6], [160.6e6, 162.05e6]]
+band_exclusive: true                  # 156-157.45 / 160.6-162.025 MHz are maritime mobile only
+raster: {spacing_hz: 25.0e3, offset_hz: 156.025e6}
+bandwidth_hz: {min: 6.0e3, nominal: 12.0e3, max: 18.0e3}
+
+temporal: either
+burst_s: {min: 0.3, max: 30.0}
+iq_signature: peaked
+descriptor:
+  modulation: [fm]
+  envelope: constant
+  deviation_hz: {peak_min: 2.0e3, peak_max: 6.0e3}
+  spectral: {rolloff: smooth}
+  timing: {burst_s: {min: 0.3, max: 30.0}}
+variants:
+  - {id: voice, suffix: voice, descriptor: {modulation: [fm]}}
+  - {id: dsc, suffix: DSC, descriptor: {symbol_rate_hz: [{value: 1200.0, tol: 0.03}]}}
+requires: [bandwidth]
+notes: Weather broadcasts on NWR frequencies are a separate entry (noaa_weather_radio).
+
+synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 4.0e3, ptt: true}
+sweep: {default: false}
+
+source: "ITU-R M.1084 / RR Appendix 18 (156.050-162.025 MHz, 25 kHz channels, 16K0F3E NBFM +-5 kHz; ch 70 DSC: 1200 bd FSK of a 1700 +-400 Hz subcarrier); 47 CFR 80"

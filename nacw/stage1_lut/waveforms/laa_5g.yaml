@@ -1,0 +1,28 @@
+id: laa_5g
+new: true
+label: LTE-LAA_NR-U_5GHz
+name: "Licensed-assisted access / NR-U in the 5 GHz U-NII bands (20 MHz LTE/NR carriers with listen-before-talk bursts)"
+service: cellular
+tier: B
+
+freq_ranges_hz: [[5150.0e6, 5250.0e6], [5725.0e6, 5850.0e6]]
+band_exclusive: false
+raster: {spacing_hz: 20.0e6, offset_hz: 5180.0e6}
+bandwidth_hz: {min: 17.0e6, nominal: 18.0e6, max: 20.0e6}
+
+temporal: bursty
+burst_s: {min: 1.0e-3, max: 10.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [15.0e3, 30.0e3], cp_s: [4.69e-6, 2.34e-6]}
+  spectral: {rolloff: steep}
+  timing: {burst_s: {min: 1.0e-3, max: 10.0e-3}, pri_s: [{value: 1.0e-3, tol: 0.03, note: subframe}]}
+requires: [bandwidth, burst]
+requires_descriptors: 1
+
+synth: {kind: ofdm_tdd, scs_hz: 15.0e3, cp_s: 4.69e-6, bw_hz: [18.0e6], pattern: DDDDDDDDUU, slot_s: 1.0e-3}
+sweep: {default: false}
+
+source: "3GPP TS 36.101 (band 46, 5150-5925 MHz, 20 MHz carriers on the Wi-Fi channel raster); TS 36.213 (LAA: LBT, maximum channel occupancy 8 / 10 ms); TS 38.101-1 (n46 NR-U, 15 / 30 kHz)"

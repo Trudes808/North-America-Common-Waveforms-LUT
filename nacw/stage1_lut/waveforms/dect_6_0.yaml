@@ -1,0 +1,31 @@
+id: dect_6_0
+label: DECT_6.0_cordless
+name: DECT 6.0 cordless phones, 1920-1930 MHz (5 carriers, 1.728 MHz, TDMA 10 ms frames)
+service: unlicensed
+tier: B
+
+freq_ranges_hz: [[1920.0e6, 1930.0e6]]
+band_exclusive: true
+channel_centers_hz: [1921.536e6, 1923.264e6, 1924.992e6, 1926.720e6, 1928.448e6]
+bandwidth_hz: {min: 1.0e6, nominal: 1.4e6, max: 1.9e6}
+
+temporal: either                      # base-station dummy bearer is persistent (one slot per 10 ms)
+burst_s: {min: 0.3e-3, max: 0.5e-3}
+iq_signature: peaked
+descriptor:
+  modulation: [fsk]
+  envelope: constant
+  mod_index: [0.5]
+  symbol_rate_hz: [{value: 1.152e6, tol: 0.02}]
+  deviation_hz: {peak_min: 230.0e3, peak_max: 350.0e3}
+  timing:
+    burst_s: {min: 0.08e-3, max: 0.8e-3}
+    pri_s: [{value: 10.0e-3, tol: 0.02, note: frame}, {value: 416.7e-6, tol: 0.03, note: slot}]
+    period_s: [{value: 10.0e-3, tol: 0.02, note: frame}]
+requires: [channels, bandwidth]
+waveforms: [dect]
+
+synth: {kind: fsk_burst, symbol_rate_hz: 1.152e6, h: 0.5, bt: 0.5, burst_bits: [420], frame_s: 10.0e-3, slots_per_frame: 24, active_slots: [1, 4], codec: dect}
+sweep: {default: false, antenna_group: high, centers_hz: [1925.0e6], rates_hz: [12.5e6], gain_start_db: 50}
+
+source: "ETSI EN 300 175-2/-3 (DECT: GFSK BT 0.5, +-288 kHz, 1.152 Mbit/s, 10 ms frames of 24 slots = 416.7 us, full-slot burst 420 bits = 364.6 us; carriers 1.728 MHz apart); 47 CFR 15 Subpart D (UPCS 1920-1930 MHz: 5 carriers 1921.536 + k x 1.728 MHz); a fixed part keeps a dummy bearer on one slot of every frame"

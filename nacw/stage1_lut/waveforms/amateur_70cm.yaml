@@ -1,0 +1,28 @@
+id: amateur_70cm
+new: true
+label: Amateur_70cm
+name: "Amateur 420-450 MHz (FM repeaters 440-450, digital voice, ATV)"
+service: amateur
+tier: B
+
+freq_ranges_hz: [[420.0e6, 450.0e6]]
+band_exclusive: false
+bandwidth_hz: {min: 2.0e3, nominal: 12.0e3, max: 25.0e3}
+
+temporal: either
+burst_s: {min: 0.2, max: 60.0}
+iq_signature: peaked
+descriptor:
+  modulation: [fm, fsk]
+  envelope: constant
+  deviation_hz: {peak_min: 1.0e3, peak_max: 6.0e3}
+variants:
+  - {id: fm_voice, suffix: FM, descriptor: {modulation: [fm]}}
+  - {id: digital_voice, suffix: digital_voice, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}]}}
+requires: [bandwidth]
+waveforms: [p25_phase1, dmr]
+
+synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 4.0e3, ptt: true}
+sweep: {default: false, antenna_group: low, centers_hz: [445.0e6], rates_hz: [12.5e6]}
+
+source: "47 CFR 97; ARRL 70 cm band plan (repeaters 442-445 / 447-450 MHz outputs, 25 kHz; D-STAR GMSK 4800 bps; C4FM/YSF 4800 sym/s; DMR)"

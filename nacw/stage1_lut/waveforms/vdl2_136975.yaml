@@ -1,0 +1,28 @@
+id: vdl2_136975
+new: true
+label: VDL_Mode2
+name: "VHF Digital Link Mode 2 (ACARS over AVLC, D8PSK 31.5 kbps)"
+service: aviation
+tier: B
+
+freq_ranges_hz: [[136.6e6, 137.0e6]]
+band_exclusive: false
+channel_centers_hz: [136.975e6, 136.725e6, 136.775e6, 136.825e6, 136.875e6, 136.925e6]
+bandwidth_hz: {min: 12.0e3, nominal: 19.0e3, max: 25.0e3}
+
+temporal: bursty
+burst_s: {min: 3.0e-3, max: 300.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [psk]
+  envelope: linear
+  symbol_rate_hz: [{value: 10.5e3, tol: 0.02}]
+  spectral: {carrier_line: false, rolloff: smooth}
+  timing: {burst_s: {min: 3.0e-3, max: 300.0e-3}}
+requires: [channels, bandwidth]
+requires_descriptors: 1
+
+synth: {kind: psk_burst, order: 8, differential: true, symbol_rate_hz: 10.5e3, rolloff: 0.6, burst_s: [0.005, 0.1]}
+sweep: {default: false, antenna_group: low, centers_hz: [136.85e6], rates_hz: [1.0e6]}
+
+source: "ICAO Annex 10 Vol III Part I Ch 6 (VDL Mode 2: D8PSK, 10.5 ksym/s = 31.5 kbps, raised-cosine alpha 0.6, 25 kHz channels, CSMA); RTCA DO-281"

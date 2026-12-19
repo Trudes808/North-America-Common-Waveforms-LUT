@@ -1,0 +1,24 @@
+id: microwave_oven
+label: Microwave_oven
+name: Consumer microwave oven magnetron leakage (2.45 GHz, 60 Hz half-wave duty)
+service: incidental
+tier: C                               # too easily confused with Wi-Fi / video-link bursts: informational only
+
+freq_ranges_hz: [[2430.0e6, 2475.0e6]]
+band_exclusive: false
+bandwidth_hz: {min: 3.0e6, nominal: 15.0e6, max: 40.0e6}
+
+temporal: bursty
+burst_s: {min: 5.0e-3, max: 12.0e-3}                     # ~8.3 ms on / 8.3 ms off
+iq_signature: peaked
+descriptor:
+  modulation: [noise]
+  envelope: pulsed
+  timing: {period_s: [{value: 16.667e-3, tol: 0.02, note: 60 Hz}, {value: 8.333e-3, tol: 0.02, note: 120 Hz}], duty: {min: 0.3, max: 0.7}}
+requires: [bandwidth, burst]
+notes: Drifting, chirping, off any channel grid; identified by the 8.3 ms mains half-cycle period.
+
+synth: {kind: magnetron, sweep_hz: 10.0e6, mains_hz: 60.0}
+sweep: {default: false}
+
+source: "47 CFR 18 (ISM 2400-2500 MHz); measurements in the literature (consumer magnetrons: noise-like emission ~2450-2465 MHz sweeping 5-20 MHz with the half-wave rectified mains, on-off at 60 Hz or 120 Hz, duty ~0.5)"

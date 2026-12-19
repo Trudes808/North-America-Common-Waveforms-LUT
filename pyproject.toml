@@ -27,6 +27,9 @@ nacw = ["stage1_lut/waveforms/*.yaml", "stage1_lut/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
+# the fast set by default; `-m slow`, `-m data` or `-m "slow or data"` on the command line replaces this selection
+addopts = ["-m", "not slow and not data"]
 markers = [
   "gpu: needs CuPy and a CUDA device",
   "slow: generates or reads full captures (minutes)",

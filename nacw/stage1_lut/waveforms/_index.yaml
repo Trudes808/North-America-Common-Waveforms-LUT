@@ -1,0 +1,253 @@
+# Waveform library index: top-level keys and the order of the per-entry files
+# ===========================================================================
+# One file per library entry in this folder, named by its id (<id>.yaml) and self-contained: identity and label,
+# where it lives (bands, raster, widths), what it looks like (temporal class, descriptor, variants, the stage-3
+# `waveforms` that may confirm it), how it is tested (synth recipe, sweep plan) and its sources.
+# nacw.core.library.load_library() reads them in the `order` below; load_manifest() returns their band-plan view
+# (the entries of the original manifest without the descriptor layer), which the band-only look-up reads.
+#
+# Written by tools/dev/split_library.py from the two files of commit f60ea81, whose headers follow unchanged:
+# common_ota_waveforms_manifest_usa.yaml (the band plan, 55 entries) and lut_library_usa.yaml (the descriptor layer over
+# them plus 21 entries marked `new: true`). Their `decode: [<protocol>]` lists are now
+# `waveforms: [<stage-3 id>]` (nacw/stage3_demod/waveforms/<id>.py), and every entry a decoder served lists it.
+# The library's `extends:` key is gone: there is nothing left to extend.
+#
+# ---------------------------------------------------------------- common_ota_waveforms_manifest_usa.yaml
+# Common over-the-air waveforms, USA
+# ===================================
+# One entry per emission type that a wideband receiver (USRP X410 1 MHz-7.2 GHz, N320 3 MHz-6 GHz)
+# will commonly see somewhere in the United States. Two consumers read this file:
+#
+#   collect_common_waveforms.py  uses the `sweep` block of every entry to plan a capture sweep
+#                                (centre frequency x sample rate "looks") in a new environment.
+#   common_waveforms_look_up.py  uses the physical-layer facts (band, channel raster, bandwidth,
+#                                temporal behaviour, spectral shape) to attach a coarse estimated label
+#                                ("~FM_broadcast") to detector regions that match one entry closely.
+#
+# Conventions
+#   * All frequencies in Hz, bandwidths in Hz, times in seconds. Write floats with a decimal point
+#     (98.0e6, not 98e6: YAML 1.1 parses the latter as a string).
+#   * freq_ranges_hz   : where the emission may legally / practically sit (absolute RF). A region must
+#                        lie inside one of these ranges to match.
+#   * raster           : channel-centre raster, fc = offset_hz + k * spacing_hz (k integer). Only
+#                        checked when the detector's frequency resolution is fine enough.
+#   * channel_centers_hz: explicit list of channel centres (used instead of / in addition to raster).
+#   * bandwidth_hz     : {min, nominal, max} of the OCCUPIED width a detector box will show
+#                        (e.g. an LTE 10 MHz carrier occupies ~9 MHz; FM with HD Radio sidebands ~400 kHz).
+#   * temporal         : continuous | bursty | either | tdd
+#                        continuous = on for the whole frame in every frame (broadcast, downlinks);
+#                        bursty     = packets / pulses / voice, low duty;  tdd = persistent with
+#                        periodic sub-frame gaps;  either = control channels vs voice, unknown.
+#   * burst_s          : {min, max} duration of one burst (bursty / tdd / either only).
+#   * iq_signature     : flat_top | flat_top_pilot | peaked | chirp | pulsed | any
+#                        shape of the in-band PSD when the raw IQ is available to the look-up.
+#   * tier             : A = label on a confident match; B = label only on a confident match AND when
+#                        the distinguishing features (raster / channel plan / bandwidth set) were
+#                        actually verified; C = informational only, never auto-labelled.
+#   * band_exclusive   : true when, in the US, nothing else is normally transmitted in freq_ranges_hz
+#                        (broadcast FM, TV channels, licensed cellular blocks). Lets the look-up label
+#                        on band + bandwidth + temporal evidence alone.
+#   * requires         : features that must be positively verified (not merely "unresolvable") before a
+#                        label is emitted: any of raster, channels, bandwidth, temporal, burst, iq.
+#   * sweep            : default looks for the collector. centers_hz x rates_hz (cartesian) plus
+#                        optional explicit looks [{fc_hz, rate_hz, tag}]. `default: false` entries are
+#                        only captured when selected with --entries / --tier / --all.
+#                        antenna_group low (< 1.5 GHz) / high (>= 1.5 GHz) selects the RX channel when
+#                        --channel-below / --channel-above are given.
+#
+# Sources (checked 2026-11): 47 CFR Part 73 (broadcast), 47 CFR Part 15 (unlicensed), 47 CFR Part 27/
+# 24/22 (cellular blocks), 3GPP TS 36.101 / 38.101-1 (LTE/NR bands), IEEE 802.11-2020 Annex E
+# (Wi-Fi channel plans), Bluetooth Core 5.4 Vol 6 Part B (BLE channels), IEEE 802.15.4 (Zigbee
+# channel 11-26 plan), LoRa Alliance RP002 (US902-928), ARINC 618 (ACARS), ICAO Annex 10 (SSR/DME),
+# NOAA NWR frequency list, ATSC A/53 (8-VSB pilot at lower edge + 309.441 kHz), ETSI EN 300 175 (DECT).
+
+#
+# ---------------------------------------------------------------- lut_library_usa.yaml
+# LUT library, USA: physical-layer descriptors of the common over-the-air waveforms
+# ==================================================================================
+# A descriptor layer on top of common_ota_waveforms_manifest_usa.yaml (which keeps the bands, rasters, box
+# widths, temporal classes and sweep plans). manifest_io.load_library() merges the two: an entry here with an
+# `id` that exists in the manifest adds its `descriptor`, `variants`, `synth` and `source` to that entry (and
+# may override manifest fields); an entry with `new: true` is defined here in full. The merged library is what
+# lut_classify.py matches against and what synth_lut_scenes.py generates from.
+#
+# The descriptor is the comms analogue of an ELINT emitter record: the parameters of the standard that a
+# receiver can measure from the IQ of one emission without decoding it. Every value comes from the open
+# standard named in `source`; where a value is a deployment convention rather than a standard it says so.
+#
+# Descriptor fields (all optional; a field that is absent is simply not tested):
+#   modulation        list of classes the emission may show. Vocabulary (what measure_descriptors.py can tell apart):
+#                       fm    analogue frequency modulation (WFM/NBFM; constant envelope, continuous instantaneous frequency)
+#                       am    amplitude modulation with carrier (AM voice, VOR, OOK readers)        ssb  suppressed carrier
+#                       fsk   the frequency-shift family: 2/4-FSK, GFSK, CPFSK, MSK, GMSK (constant envelope, discrete
+#                             instantaneous-frequency levels, symbol-rate line in the frequency transitions)
+#                       psk   linear single carrier: PSK/DPSK/QAM/DSSS chips (symbol-rate line in |y|^2)
+#                       ofdm  cyclic-prefix multicarrier (OFDM/OFDMA/SC-FDMA; CP autocorrelation peak at Tu)
+#                       vsb   8-VSB (pilot at the lower edge + symbol-rate line)
+#                       css   chirp spread spectrum (LoRa; linear instantaneous-frequency ramps)
+#                       pulse pulsed / on-off keyed: PPM, radar, OOK remotes (envelope is the information)
+#                       cw    a bare carrier or spur            noise  noise-like / spread below the floor
+#   envelope          constant | linear | gaussian | pulsed | am    amplitude statistics expected inside a burst
+#   symbol_rate_hz    [{value, tol, note}]  symbol or chip rates (relative tol, default 0.02). The matcher derives
+#                     where the rate shows up from the modulation class (|y|^2 line for psk/vsb/pulse, frequency-
+#                     transition line for fsk, y^2 line spacing 2*h*Rs for fsk with mod_index) and allows aliasing.
+#   mod_index         [h values] for the fsk family (2 * peak deviation / symbol rate)
+#   deviation_hz      {peak_min, peak_max}  peak instantaneous-frequency deviation (fm/fsk)
+#   ofdm              {scs_hz: [..], cp_s: [..], note}  subcarrier spacings (Tu = 1/scs) and cyclic prefixes
+#   chirp             [{bw_hz, sf: [..]}] LoRa-style chirps: slope = bw^2 / 2^sf Hz/s, symbol 2^sf / bw s
+#   timing            pulse_s {min,max}  fine-scale pulse width (0.25 us smoothing, 2 us merge gap)
+#                     burst_s {min,max}  coarse-scale burst length (5 us smoothing, 100 us merge gap); default = manifest burst_s
+#                     pri_s   [{value|min/max, tol, note}]  start-to-start intervals (either scale); harmonics accepted
+#                     gap_s   [{value, tol, note}]  end-to-start gaps between consecutive bursts (SIFS, T_IFS, turnaround)
+#                     period_s [{value, tol, note}] frame / beacon / scan periods from the envelope autocorrelation
+#                     pulse_pair_s [{value, tol}]   DME-style pulse pairs
+#                     duty {min,max}
+#   spectral          carrier_line true|false   a discrete line at the carrier (AM, OOK, pilots)
+#                     fm_tones_hz [..]   tones expected in the FM-demodulated baseband (19 kHz pilot, 57 kHz RDS, 1200/2200 AFSK)
+#                     am_tones_hz [..]   tones expected in the AM envelope (VOR 30/9960 Hz, ACARS 1200/2400, WWV 100/1000)
+#                     hd_sidebands {offset_hz: [lo, hi], scs_hz, cp_s}   NRSC-5 digital sidebands beside an analogue carrier
+#                     rolloff steep|smooth
+#   hop               {rate_hz, dwell_s, channels, spacing_hz, set_hz: [..]}  band-level hopping statistics
+#   weights           {field: w} evidence weights (defaults: symbol_rate 3, ofdm 3, chirp 3, pri 2, period 2, gap 2,
+#                     pulse 2, pulse_pair 3, modulation 2, deviation 1, fm_tones 3, am_tones 2, carrier_line 1, hop 2)
+#   requires_descriptors  minimum number of verified descriptor fields before a label is emitted (default 1 for
+#                     shared bands, 0 for band_exclusive entries)
+#   requires_fields   descriptor fields that must be verified before this entry is labelled (e.g. [pulse_pair] for DME)
+# variants            [{id, suffix, descriptor}] sub-types of one entry (P25 vs DMR vs analogue voice, LTE vs NR,
+#                     DSSS vs OFDM Wi-Fi). When exactly one variant is verified the label becomes ~<label>/<suffix>.
+# synth               generator recipe for synth_lut_scenes.py (kind + parameters not implied by the descriptor).
+# source              the standard(s) the numbers come from.
+
+
+schema_version: 1
+region: USA
+name: "lut_library_usa"            # merged library name (the band plan alone was common_ota_waveforms_usa)
+updated: 2026-11-09            # band plan; descriptor layer 2026-11-10; split into per-entry files from f60ea81
+defaults:
+  dur_s: 1.0            # seconds per capture (capped by --max-gb)
+  gain_start_db: 35     # starting gain for the automatic probe
+  max_gb: 1.0           # per-capture size cap (ci16 => 4 bytes/sample)
+
+order:
+
+  # ------------------------------------------------------------------ receiver artefacts ------------
+  - receiver_dc_spur
+  - receiver_spur_comb
+
+  # ------------------------------------------------------------------ broadcast -----------------------
+  - fm_broadcast
+  - noaa_weather_radio
+  - atsc_tv_uhf
+  - atsc_tv_vhf_high
+  - atsc_tv_vhf_low
+  - am_broadcast
+  - wwv_time_signal
+  - cb_radio_27mhz
+
+  # ------------------------------------------------------------------ aviation ------------------------
+  - vor_ils_nav
+  - air_band_voice
+  - acars_vhf
+  - ssr_adsb_1090
+  - ssr_interrogation_1030
+  - dme_tacan
+
+  # ------------------------------------------------------------------ maritime / LMR -----------------
+  - marine_vhf
+  - ais
+
+  # The LMR bands carry analogue NBFM and the digital voice standards side by side. The descriptor of each
+  # band entry is the union; the variants are the protocols, each identified by its symbol rate (measured in the
+  # frequency transitions of the constant-envelope signal) and, for TDMA, its slot timing.
+  - lmr_vhf_high
+  - lmr_uhf_450
+  - frs_gmrs
+  - public_safety_700
+  - lmr_800_trunked
+  - paging_929
+
+  # ------------------------------------------------------------------ cellular (licensed, exclusive) --
+  # Downlinks are always on (reference signals / SSB) -> continuous flat-top carriers of 1.4-20 MHz (LTE)
+  # or 5-100 MHz (NR). Uplinks are bursty partial-band allocations from handsets, low duty.
+  # LTE and NR at 15 kHz subcarrier spacing share the same cyclic-prefix structure (4.69 us normal CP, 1 ms
+  # subframes, 10 ms frames) and cannot be told apart without decoding; the TDD mid-bands are NR at 30 kHz.
+  - cell_600_dl
+  - cell_600_ul
+  - cell_700_dl
+  - cell_700_ul
+  - cell_850_dl
+  - cell_850_ul
+  - cell_1900_dl
+  - cell_1900_ul
+  - cell_aws_dl
+  - cell_aws_ul
+  - cell_2500_tdd
+  - cbrs_3550
+  - cell_cband_tdd
+  - dect_6_0
+
+  # ------------------------------------------------------------------ 900 MHz ISM --------------------
+  - ism_900_generic
+  - lora_us915
+  - zwave_908
+
+  # ------------------------------------------------------------------ 2.4 GHz ISM --------------------
+  - wifi_2g4
+  - bluetooth_classic
+  - bluetooth_le
+  - zigbee_802154
+  - microwave_oven
+
+  # ------------------------------------------------------------------ 5 / 6 GHz unlicensed -----------
+  - wifi_5g
+  - wifi_6e
+
+  # ------------------------------------------------------------------ short-range / remote control ----
+  - ism_433
+  - ism_315
+
+  # ------------------------------------------------------------------ radar / satellite --------------
+  - l_band_radar
+  - s_band_radar
+  - sirius_xm
+  - iridium
+  - gps_l1
+
+  # ================================================================== added by the descriptor layer (new: true)
+
+  # ------------------------------------------------------------------ broadcast -----------------------
+  - atsc3_tv
+  - shortwave_broadcast_hf
+
+  # ------------------------------------------------------------------ aviation -----------------------
+  - vdl2_136975
+  - uat_978
+  - radio_altimeter_4200
+
+  # ------------------------------------------------------------------ maritime -----------------------
+  - vhf_satellite_137
+
+  # ------------------------------------------------------------------ land mobile --------------------
+  - murs_151
+  - amateur_2m
+  - amateur_70cm
+  - wmts_608
+  - wireless_mic_uhf
+  - radiosonde_403
+
+  # ------------------------------------------------------------------ cellular -----------------------
+  - wcs_2300
+  - laa_5g
+
+  # ------------------------------------------------------------------ unlicensed ---------------------
+  - ism_2g4_proprietary_gfsk
+  - analog_video_fpv
+  - drone_link_ofdm
+  - ism_remotes_300_400
+
+  # ------------------------------------------------------------------ radar --------------------------
+  - tdwr_5600
+
+  # ------------------------------------------------------------------ satellite ----------------------
+  - inmarsat_l_band
+  - globalstar_2480

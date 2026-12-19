@@ -1,0 +1,26 @@
+id: shortwave_broadcast_hf
+new: true
+label: Shortwave_AM_broadcast
+name: "International HF broadcasting (AM, 5 kHz channels in the ITU HF broadcast bands)"
+service: broadcast
+tier: B
+
+freq_ranges_hz: [[5.9e6, 6.2e6], [7.2e6, 7.45e6], [9.4e6, 9.9e6], [11.6e6, 12.1e6], [13.57e6, 13.87e6], [15.1e6, 15.8e6], [17.48e6, 17.9e6], [21.45e6, 21.85e6]]
+band_exclusive: true
+raster: {spacing_hz: 5.0e3, offset_hz: 0.0}
+bandwidth_hz: {min: 6.0e3, nominal: 9.0e3, max: 11.0e3}
+
+temporal: continuous
+iq_signature: peaked
+descriptor:
+  modulation: [am]
+  envelope: am
+  spectral: {carrier_line: true, rolloff: smooth}
+  timing: {duty: {min: 0.95, max: 1.0}}
+requires: [bandwidth, temporal]
+requires_descriptors: 0
+
+synth: {kind: am_voice, audio_bw_hz: 4.5e3, mod_depth: 0.7}
+sweep: {default: false, antenna_group: low, centers_hz: [9.65e6, 15.45e6], rates_hz: [1.0e6]}
+
+source: "ITU Radio Regulations Art. 5 (HF broadcasting bands); ITU-R BS.640 (AM, 5 kHz spacing)"

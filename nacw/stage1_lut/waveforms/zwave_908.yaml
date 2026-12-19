@@ -1,0 +1,27 @@
+id: zwave_908
+label: Z-Wave_908
+name: Z-Wave home automation, 908.42 MHz (9.6/40 kbps) and 916.0 MHz (100 kbps)
+service: unlicensed
+tier: B
+parent: ism_900_generic
+
+freq_ranges_hz: [[908.3e6, 908.55e6], [915.85e6, 916.15e6]]
+band_exclusive: false
+channel_centers_hz: [908.42e6, 916.0e6]
+bandwidth_hz: {min: 20.0e3, nominal: 60.0e3, max: 250.0e3}
+
+temporal: bursty
+burst_s: {min: 1.0e-3, max: 60.0e-3}
+iq_signature: peaked
+descriptor:
+  modulation: [fsk]
+  envelope: constant
+  symbol_rate_hz: [{value: 9600.0, tol: 0.03, note: R1}, {value: 40.0e3, tol: 0.03, note: R2}, {value: 100.0e3, tol: 0.03, note: R3}]
+  deviation_hz: {peak_min: 15.0e3, peak_max: 35.0e3}
+  timing: {burst_s: {min: 2.0e-3, max: 60.0e-3}}
+requires: [channels, bandwidth, burst]
+
+synth: {kind: fsk_burst, symbol_rate_hz: 40.0e3, h: 1.0, bt: null, burst_bits: [100, 512], rate_per_s: [1, 10]}
+sweep: {default: false}
+
+source: "ITU-T G.9959 (Z-Wave: US 908.40 MHz R1 9.6 kbps / R2 40 kbps FSK +-20 kHz, 916.00 MHz R3 100 kbps GFSK +-29 kHz; frames up to 64 bytes; beam frames up to 1.1 s)"

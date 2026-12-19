@@ -1,0 +1,30 @@
+id: sirius_xm
+label: SiriusXM_satellite_radio
+name: SiriusXM satellite digital audio radio (satellite + terrestrial repeaters), 2320-2345 MHz
+service: satellite
+tier: B
+
+freq_ranges_hz: [[2320.0e6, 2345.0e6]]
+band_exclusive: true
+channel_centers_hz: [2322.293e6, 2326.25e6, 2330.207e6, 2333.4725e6, 2338.75e6, 2344.0275e6]
+bandwidth_hz: {min: 1.5e6, nominal: 4.0e6, max: 5.0e6}
+
+temporal: continuous
+iq_signature: flat_top
+descriptor:
+  modulation: [psk, ofdm]
+  envelope: gaussian
+  spectral: {rolloff: steep}
+  timing: {duty: {min: 0.98, max: 1.0}}
+requires: [channels, bandwidth, temporal]
+notes: Satellite downlinks are weak at ground level; the OFDM terrestrial repeaters (2326.25 / 2338.75) are strong in cities.
+
+synth: {kind: psk_continuous, order: 4, symbol_rate_hz: 1.64e6, rolloff: 0.2}
+sweep:
+  default: true
+  antenna_group: high
+  centers_hz: [2332.5e6]
+  rates_hz: [31.25e6]
+  gain_start_db: 50
+
+source: "47 CFR 25 (SDARS 2320-2345 MHz); SiriusXM FCC filings (satellite TDM carriers QPSK, ~1.84 / 4.2 MHz; terrestrial repeaters COFDM). Carrier widths and numerology are proprietary: the band and continuity are the evidence."

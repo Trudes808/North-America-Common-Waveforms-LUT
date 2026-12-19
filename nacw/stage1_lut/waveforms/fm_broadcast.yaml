@@ -1,0 +1,41 @@
+id: fm_broadcast
+label: FM_broadcast
+name: FM broadcast radio (WFM stereo, optional HD Radio IBOC sidebands)
+service: broadcast
+tier: A
+
+freq_ranges_hz: [[87.8e6, 108.0e6]]
+band_exclusive: true
+raster: {spacing_hz: 200.0e3, offset_hz: 87.9e6}     # 87.9, 88.1 ... 107.9 MHz (odd 100 kHz)
+bandwidth_hz: {min: 120.0e3, nominal: 200.0e3, max: 460.0e3}  # analog ~180 kHz; + HD sidebands to ~400 kHz
+
+temporal: continuous
+iq_signature: any                     # analog WFM averages peaked, HD Radio hybrids flat: shape is not diagnostic
+modulation: WFM (75 kHz deviation, 19 kHz pilot, 57 kHz RDS) + OFDM IBOC sidebands at +-129..198 kHz
+descriptor:
+  modulation: [fm]
+  envelope: constant
+  deviation_hz: {peak_min: 20.0e3, peak_max: 90.0e3}      # +-75 kHz programme peaks; measured p99 of |f_inst|
+  spectral:
+    fm_tones_hz: [19.0e3]                                   # stereo pilot (every stereo station; RDS at 57 kHz is suppressed-carrier, a hump not a line)
+    hd_sidebands: {offset_hz: [129.4e3, 198.4e3], scs_hz: 363.37, cp_s: 0.15e-3, note: "NRSC-5 hybrid MP1: OFDM, 2.902 ms symbols (Tu 2.752 ms)"}
+    rolloff: smooth
+  timing: {duty: {min: 0.98, max: 1.0}}
+variants:
+  - {id: analog, suffix: analog, descriptor: {spectral: {fm_tones_hz: [19.0e3]}}}
+  - {id: hd_hybrid, suffix: HD, descriptor: {spectral: {hd_sidebands: {offset_hz: [129.4e3, 198.4e3], scs_hz: 363.37, cp_s: 0.15e-3}}}}
+requires: [bandwidth, temporal]
+waveforms: [fm_broadcast]
+notes: Adjacent stations 200 kHz apart can merge into one wider detector box; such boxes are not labelled.
+
+synth: {kind: fm_stereo, audio_bw_hz: 15.0e3, pilot: true, rds: true, hd_prob: 0.4}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [98.0e6]
+  rates_hz: [24.576e6, 50.0e6]
+  looks:
+    - {fc_hz: 103.0e6, rate_hz: 10.0e6, tag: upper_half}
+  gain_start_db: 40
+
+source: "47 CFR 73.310/73.317/73.322 (200 kHz channels, +-75 kHz deviation, 19 kHz pilot, 57 kHz RDS subcarrier); NRSC-4 (RBDS); NRSC-5-D (HD Radio IBOC)"

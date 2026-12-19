@@ -1,0 +1,28 @@
+id: murs_151
+new: true
+label: MURS
+name: "Multi-Use Radio Service (5 channels, NBFM)"
+service: land_mobile
+tier: B
+parent: lmr_vhf_high
+
+freq_ranges_hz: [[151.8e6, 151.96e6], [154.55e6, 154.62e6]]
+band_exclusive: false
+channel_centers_hz: [151.82e6, 151.88e6, 151.94e6, 154.57e6, 154.6e6]
+channel_tolerance_hz: 2.0e3
+bandwidth_hz: {min: 6.0e3, nominal: 11.25e3, max: 20.0e3}
+
+temporal: either
+burst_s: {min: 0.3, max: 30.0}
+iq_signature: peaked
+descriptor:
+  modulation: [fm]
+  envelope: constant
+  deviation_hz: {peak_min: 1.5e3, peak_max: 5.5e3}
+requires: [channels, bandwidth]
+waveforms: [p25_phase1]
+
+synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 2.5e3, ptt: true}
+sweep: {default: false}
+
+source: "47 CFR 95 Subpart J (MURS: 151.820 / 151.880 / 151.940 MHz 11.25 kHz; 154.570 / 154.600 MHz 20 kHz; FM, 2 W)"

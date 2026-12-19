@@ -1,0 +1,37 @@
+id: ism_900_generic
+label: ISM_900MHz_device
+name: 902-928 MHz ISM devices (FHSS utility meters, sensors, Wi-Fi HaLow, RFID)
+service: unlicensed
+tier: B
+catch_all: true                       # generic entry: specific entries in the same band take precedence
+
+freq_ranges_hz: [[902.0e6, 928.0e6]]
+band_exclusive: false
+bandwidth_hz: {min: 20.0e3, nominal: 200.0e3, max: 2.0e6}
+
+temporal: bursty
+burst_s: {min: 0.2e-3, max: 2.0}
+iq_signature: any
+descriptor:
+  modulation: [fsk, pulse, am, psk]
+  envelope: constant
+variants:
+  - {id: wisun_fsk, suffix: SUN-FSK, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 50.0e3, tol: 0.03}, {value: 100.0e3, tol: 0.03}, {value: 150.0e3, tol: 0.03}, {value: 200.0e3, tol: 0.03}], mod_index: [0.5, 1.0]}}
+  - {id: ert_meter, suffix: ERT_meter, descriptor: {modulation: [pulse, am], symbol_rate_hz: [{value: 32.768e3, tol: 0.03, note: Manchester chips}], timing: {burst_s: {min: 2.0e-3, max: 15.0e-3}}}}
+  - {id: rfid_reader, suffix: RFID_reader, descriptor: {modulation: [am], spectral: {carrier_line: true}, timing: {burst_s: {min: 5.0e-3, max: 400.0e-3}}}}
+requires: [bandwidth, temporal]
+requires_descriptors: 0            # deliberately coarse catch-all: the band + timing label stands; descriptors add the variant
+waveforms: [itron_ert]
+notes: Coarse catch-all. The look-up prefers the specific entries (LoRa, Z-Wave) when their grids match.
+
+synth: {kind: ism900_mix, kinds: [sun_fsk, ert, ert], symbol_rate_hz: 50.0e3, h: 1.0, bt: 0.5, burst_bits: [400, 2000], rate_per_s: [2, 30]}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [915.0e6]
+  rates_hz: [30.72e6]
+  looks:
+    - {fc_hz: 920.0e6, rate_hz: 12.5e6, tag: narrow}
+  gain_start_db: 45
+
+source: "47 CFR 15.247 (902-928 MHz FHSS / digital modulation); IEEE 802.15.4-2020 SUN FSK (Wi-SUN FAN: 2-FSK 50 kbps +-12.5 kHz on 200 kHz channels, 150 kbps +-37.5 kHz on 400 kHz channels, FHSS); Itron ERT (AMR meters: Manchester OOK, 32.768 kchip/s, 910-920 MHz hopping \"bubble-up\"); EPCglobal Gen2 (UHF RFID readers 902-928 MHz: CW with PR-ASK / DSB-ASK commands 40-640 kbps, 250 / 500 kHz channels)"

@@ -1,0 +1,33 @@
+id: bluetooth_classic
+label: Bluetooth_BR_EDR
+name: Bluetooth BR/EDR (1 MHz channels 2402-2480, 625 us slots, 1600 hops/s)
+service: unlicensed
+tier: B
+
+freq_ranges_hz: [[2401.0e6, 2481.0e6]]
+band_exclusive: false
+raster: {spacing_hz: 1.0e6, offset_hz: 2402.0e6}
+bandwidth_hz: {min: 0.6e6, nominal: 1.0e6, max: 1.4e6}
+
+temporal: bursty
+burst_s: {min: 0.1e-3, max: 3.2e-3}                      # 1-, 3-, 5-slot packets
+iq_signature: peaked
+descriptor:
+  modulation: [fsk, psk]
+  envelope: constant
+  mod_index: [0.28, 0.35]
+  symbol_rate_hz: [{value: 1.0e6, tol: 0.02}]
+  deviation_hz: {peak_min: 120.0e3, peak_max: 200.0e3}
+  timing:
+    burst_s: {min: 60.0e-6, max: 2.9e-3}
+    pri_s: [{value: 625.0e-6, tol: 0.03, note: slot}, {value: 1.25e-3, tol: 0.03, note: 2 slots}, {value: 312.5e-6, tol: 0.03, note: half slot (inquiry)}]
+  hop: {rate_hz: 1600.0, spacing_hz: 1.0e6, channels: 79}
+variants:
+  - {id: br, suffix: BR, descriptor: {modulation: [fsk]}}
+  - {id: edr, suffix: EDR, descriptor: {modulation: [psk, fsk]}}
+requires: [raster, bandwidth, burst]
+
+synth: {kind: bt_classic, slot_s: 625.0e-6, packet_slots: [1, 3, 5], h: 0.32, bt: 0.5, hop: true}
+sweep: {default: false}
+
+source: "Bluetooth Core Specification 5.4 Vol 2 Part A (BR: GFSK BT 0.5, modulation index 0.28-0.35, 1 Msym/s; EDR: pi/4-DQPSK 2 Mbps / 8DPSK 3 Mbps payload after a GFSK header, RRC alpha 0.4; 79 channels 2402 + k MHz; 625 us slots, 1600 hops/s; packets 1 / 3 / 5 slots = 366 / 1622 / 2870 us max; inquiry/page ID packets 68 us at 3200 hops/s)"

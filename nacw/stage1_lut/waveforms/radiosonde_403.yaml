@@ -1,0 +1,23 @@
+id: radiosonde_403
+new: true
+label: Radiosonde_403
+name: "NWS radiosondes (Vaisala RS41: 400-406 MHz, GFSK 4800 bps, during balloon flights)"
+service: meteorology
+tier: C
+
+freq_ranges_hz: [[400.0e6, 406.0e6]]
+band_exclusive: false
+bandwidth_hz: {min: 6.0e3, nominal: 10.0e3, max: 20.0e3}
+
+temporal: continuous
+iq_signature: peaked
+descriptor:
+  modulation: [fsk]
+  envelope: constant
+  symbol_rate_hz: [{value: 4800.0, tol: 0.02}]
+  deviation_hz: {peak_min: 1.8e3, peak_max: 3.0e3}
+  timing: {period_s: [{value: 1.0, tol: 0.01, note: one frame per second}]}
+
+sweep: {default: false}
+
+source: "Vaisala RS41 data sheet (400.15-406 MHz, GFSK, 4800 bps, +-2.4 kHz, 1 Hz frames of 320 bytes); 47 CFR 2.106 (meteorological aids 400.15-406)"

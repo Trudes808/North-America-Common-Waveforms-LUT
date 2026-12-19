@@ -1,0 +1,21 @@
+id: wireless_mic_uhf
+new: true
+label: Wireless_microphone_UHF
+name: "UHF wireless microphones in the TV white spaces (analogue FM or digital, 200 kHz channels)"
+service: unlicensed
+tier: C
+
+freq_ranges_hz: [[470.0e6, 608.0e6], [614.0e6, 698.0e6], [941.5e6, 960.0e6]]
+band_exclusive: false
+bandwidth_hz: {min: 100.0e3, nominal: 200.0e3, max: 300.0e3}
+
+temporal: continuous
+iq_signature: any
+descriptor:
+  modulation: [fm, psk, fsk]
+  envelope: constant
+  deviation_hz: {peak_min: 20.0e3, peak_max: 60.0e3}
+
+sweep: {default: false}
+
+source: "47 CFR 74 Subpart H / 15.236 (200 kHz channels in vacant TV channels; FM +-45 kHz companded, or digital PSK/FSK ~200 kHz)"

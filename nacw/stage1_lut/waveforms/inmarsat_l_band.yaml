@@ -1,0 +1,21 @@
+id: inmarsat_l_band
+new: true
+label: Inmarsat_L-band
+name: "Inmarsat L-band downlinks (1525-1559 MHz: Std-C, BGAN, aero)"
+service: satellite
+tier: C
+
+freq_ranges_hz: [[1525.0e6, 1559.0e6]]
+band_exclusive: true
+bandwidth_hz: {min: 1.0e3, nominal: 20.0e3, max: 250.0e3}
+
+temporal: continuous
+iq_signature: flat_top
+descriptor:
+  modulation: [psk]
+  envelope: linear
+  symbol_rate_hz: [{value: 1200.0, tol: 0.02}, {value: 33.6e3, tol: 0.02}, {value: 151.2e3, tol: 0.02}, {value: 10.5e3, tol: 0.02}]
+
+sweep: {default: false, antenna_group: high, centers_hz: [1542.0e6], rates_hz: [40.0e6]}
+
+source: "Inmarsat system definition (Std-C: BPSK 1200 sym/s; BGAN: QPSK / 16-QAM 33.6 / 151.2 ksym/s in 200 kHz channels; Classic Aero: 600 / 1200 / 10500 bps); 47 CFR 25"

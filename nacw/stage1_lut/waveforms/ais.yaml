@@ -1,0 +1,30 @@
+id: ais
+label: AIS
+name: Automatic Identification System (ships), 161.975 / 162.025 MHz GMSK bursts
+service: maritime
+tier: A
+parent: marine_vhf                   # AIS is a maritime-mobile service: the marine label is a correct coarse fallback
+
+freq_ranges_hz: [[161.95e6, 162.05e6]]
+band_exclusive: true
+channel_centers_hz: [161.975e6, 162.025e6]
+bandwidth_hz: {min: 8.0e3, nominal: 14.0e3, max: 25.0e3}
+
+temporal: bursty
+burst_s: {min: 20.0e-3, max: 30.0e-3}                    # one 26.67 ms TDMA slot (256 bits at 9600 bps)
+iq_signature: peaked
+descriptor:
+  modulation: [fsk]
+  envelope: constant
+  mod_index: [0.5]
+  symbol_rate_hz: [{value: 9600.0, tol: 0.02}]
+  deviation_hz: {peak_min: 1.8e3, peak_max: 3.2e3}
+  timing:
+    burst_s: {min: 20.0e-3, max: 28.0e-3}
+    pri_s: [{value: 26.667e-3, tol: 0.02, note: slot}]
+requires: [bandwidth, burst]
+
+synth: {kind: fsk_burst, symbol_rate_hz: 9600.0, h: 0.5, bt: 0.4, burst_bits: [256], slot_s: 26.667e-3, rate_per_s: [1, 20]}
+sweep: {default: false}
+
+source: "ITU-R M.1371-5 Annex 2 (AIS: GMSK BT 0.4, modulation index 0.5, 9600 bps, 25 kHz channels 161.975 / 162.025 MHz, 2250 slots per minute of 26.667 ms, one message = 256 bits = 26.67 ms)"

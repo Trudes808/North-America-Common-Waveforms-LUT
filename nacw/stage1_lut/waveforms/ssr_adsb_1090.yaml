@@ -1,0 +1,40 @@
+id: ssr_adsb_1090
+label: ADS-B_Mode-S_1090
+name: Secondary surveillance radar replies / ADS-B extended squitter at 1090 MHz
+service: aviation
+tier: A
+
+freq_ranges_hz: [[1088.0e6, 1092.0e6]]
+band_exclusive: true
+channel_centers_hz: [1090.0e6]
+channel_tolerance_hz: 1.2e6                              # transponders are +-1 MHz by spec (ICAO Annex 10)
+bandwidth_hz: {min: 1.0e6, nominal: 3.0e6, max: 8.0e6}   # PPM main lobe ~2 MHz; detector boxes are wider at low rates
+
+temporal: bursty
+burst_s: {min: 20.0e-6, max: 2.0e-3}                     # 64 / 120 us messages; a detector box often spans several
+iq_signature: pulsed
+descriptor:
+  modulation: [pulse]
+  envelope: pulsed
+  symbol_rate_hz: [{value: 2.0e6, tol: 0.03, note: PPM pulse-position grid (0.5 us) line in |y|^2}]
+  spectral: {rolloff: smooth}
+  timing:
+    pulse_s: {min: 0.3e-6, max: 0.75e-6}
+    burst_s: {min: 15.0e-6, max: 130.0e-6}
+    pri_s: [{value: 1.0e-6, tol: 0.05, note: chip}, {value: 0.5e-6, tol: 0.1, note: half chip}, {value: 1.45e-6, tol: 0.05, note: Mode A/C pulse grid}]
+    duty: {min: 0.0, max: 0.2}
+variants:
+  - {id: mode_s, suffix: ModeS, descriptor: {timing: {burst_s: {min: 55.0e-6, max: 130.0e-6}}}}
+  - {id: mode_ac, suffix: ModeAC, descriptor: {timing: {burst_s: {min: 15.0e-6, max: 25.0e-6}, pri_s: [{value: 1.45e-6, tol: 0.05}]}}}
+requires: [channels, bandwidth, temporal]
+waveforms: [mode_s_adsb_1090]
+
+synth: {kind: adsb_ppm, rate_per_s: [20, 300]}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [1091.0e6]                # 1 MHz off 1090 so the DC spur does not sit on the replies
+  rates_hz: [24.576e6]
+  gain_start_db: 45
+
+source: "ICAO Annex 10 Vol IV Ch 3 (SSR replies at 1090 +-1 MHz: Mode A/C 0.45 us pulses on a 1.45 us grid in 20.3 us frames; Mode S PPM, 1 us chips of 0.5 us pulses, 8 us preamble + 56/112 bits = 64/120 us); RTCA DO-260B (1090ES ADS-B = DF17/18 112-bit squitters, 2 per second per aircraft)"

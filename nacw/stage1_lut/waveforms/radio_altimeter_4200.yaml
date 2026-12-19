@@ -1,0 +1,22 @@
+id: radio_altimeter_4200
+new: true
+label: Radio_altimeter_4.3GHz
+name: "Aircraft radio altimeter (FMCW or pulsed, 4.2-4.4 GHz; only when an aircraft is overhead)"
+service: aviation
+tier: C
+
+freq_ranges_hz: [[4200.0e6, 4400.0e6]]
+band_exclusive: true
+bandwidth_hz: {min: 20.0e6, nominal: 100.0e6, max: 200.0e6}
+
+temporal: either
+burst_s: {min: 1.0e-3, max: 60.0}
+iq_signature: any
+descriptor:
+  modulation: [css, pulse]
+  envelope: constant
+  timing: {period_s: [{min: 5.0e-3, max: 25.0e-3, note: FMCW sweep period}]}
+
+sweep: {default: false, antenna_group: high, centers_hz: [4300.0e6], rates_hz: [245.76e6]}
+
+source: "RTCA DO-155 / ITU-R M.2059 (radio altimeters 4200-4400 MHz: FMCW sweeps of 100-200 MHz at 50-200 Hz, or pulsed 20-100 ns)"

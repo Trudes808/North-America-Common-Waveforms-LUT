@@ -1,0 +1,39 @@
+id: atsc_tv_uhf
+label: ATSC_TV
+name: ATSC digital television, UHF channels 14-36 (470-608 MHz, post-repack)
+service: broadcast
+tier: A
+
+freq_ranges_hz: [[470.0e6, 608.0e6]]
+band_exclusive: true
+raster: {spacing_hz: 6.0e6, offset_hz: 473.0e6}     # channel N centre = 473 + 6 (N - 14) MHz
+bandwidth_hz: {min: 4.8e6, nominal: 5.6e6, max: 6.2e6}  # 8-VSB occupies 5.38 MHz; ATSC 3.0 OFDM ~5.83 MHz
+raster_multiples: 6                   # adjacent channels often merge into one detector box: accept n x 6 MHz on the grid
+pilot_grids: [{grid_offset_hz: 470.0e6, spacing_hz: 6.0e6, pilot_offset_hz: 309.441e3, band_hz: [470.0e6, 608.0e6]}]  # 8-VSB pilot: lower edge + 309.441 kHz
+
+temporal: continuous
+iq_signature: flat_top_pilot        # ATSC 1.0 pilot at lower edge + 309.441 kHz; ATSC 3.0 is flat_top
+descriptor:
+  modulation: [vsb]
+  envelope: linear
+  symbol_rate_hz: [{value: 10.762238e6, tol: 0.005, note: 8-VSB symbol rate}, {value: 12935.4, tol: 0.01, note: data-segment rate (832 symbols) line in |y|^2}]
+  spectral: {carrier_line: true, rolloff: steep}
+  timing:
+    period_s: [{value: 77.306e-6, tol: 0.01, note: data segment}, {value: 24.197e-3, tol: 0.01, note: data field}]
+    duty: {min: 0.98, max: 1.0}
+requires: [bandwidth, temporal]
+notes: Channel 37 (608-614) is radio astronomy. A 6 MHz box exactly on the TV grid is TV; the pilot
+  spike (when IQ is available) separates ATSC 1.0 (8-VSB) from ATSC 3.0 (OFDM).
+
+synth: {kind: vsb8}
+sweep:
+  default: true
+  antenna_group: low
+  centers_hz: [530.0e6]
+  rates_hz: [100.0e6]
+  looks:
+    - {fc_hz: 515.0e6, rate_hz: 31.25e6, tag: lower}
+    - {fc_hz: 575.0e6, rate_hz: 20.0e6, tag: upper_edgecut}
+  gain_start_db: 40
+
+source: "ATSC A/53 Part 2 (8-VSB, symbol rate 10.762238 Msym/s = 4.5 MHz x 684/286, pilot at lower edge + 309.441 kHz, RRC roll-off 0.0575, segment 832 symbols = 77.3 us, field 313 segments = 24.2 ms)"

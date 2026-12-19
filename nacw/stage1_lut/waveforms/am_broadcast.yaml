@@ -1,0 +1,25 @@
+id: am_broadcast
+label: AM_broadcast
+name: AM (medium-wave) broadcast, 530-1700 kHz
+service: broadcast
+tier: B
+
+freq_ranges_hz: [[0.525e6, 1.705e6]]
+band_exclusive: true
+raster: {spacing_hz: 10.0e3, offset_hz: 0.54e6}
+bandwidth_hz: {min: 6.0e3, nominal: 10.0e3, max: 20.0e3}
+
+temporal: continuous
+iq_signature: peaked
+descriptor:
+  modulation: [am]
+  envelope: am
+  spectral: {carrier_line: true, rolloff: smooth}
+  timing: {duty: {min: 0.98, max: 1.0}}
+requires: [bandwidth, temporal]
+notes: Below the N320 tuning range (3 MHz); the X410 tunes to 1 MHz so only the upper half is reachable.
+
+synth: {kind: am_voice, audio_bw_hz: 5.0e3, mod_depth: 0.6}
+sweep: {default: false, antenna_group: low, centers_hz: [1.3e6], rates_hz: [5.0e6], gain_start_db: 30}
+
+source: "47 CFR 73.44 (10 kHz channels 540-1700 kHz, +-10.2 kHz occupied); NRSC-5-D (HD AM MA1: digital sidebands +-(5..15) kHz, 181.7 Hz subcarrier spacing)"

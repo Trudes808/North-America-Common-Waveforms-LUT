@@ -1,0 +1,28 @@
+id: vor_ils_nav
+label: VOR_ILS_nav
+name: VHF aeronautical navigation beacons (VOR, ILS localizer) 108-118 MHz
+service: aviation
+tier: B
+
+freq_ranges_hz: [[108.0e6, 117.975e6]]
+band_exclusive: true
+raster: {spacing_hz: 50.0e3, offset_hz: 108.0e6}
+bandwidth_hz: {min: 6.0e3, nominal: 20.0e3, max: 30.0e3}
+
+temporal: continuous
+iq_signature: peaked
+descriptor:
+  modulation: [am]
+  envelope: am
+  spectral: {carrier_line: true, am_tones_hz: [30.0, 9960.0, 1020.0, 90.0, 150.0], rolloff: smooth}
+  timing: {duty: {min: 0.98, max: 1.0}}
+variants:
+  - {id: vor, suffix: VOR, descriptor: {spectral: {am_tones_hz: [30.0, 9960.0]}}}
+  - {id: ils, suffix: ILS, descriptor: {spectral: {am_tones_hz: [90.0, 150.0]}}}
+requires: [bandwidth, temporal]
+notes: AM carrier with 30 Hz / 9960 Hz FM subcarrier (VOR) and 90/150 Hz tones (ILS); continuous.
+
+synth: {kind: am_tones, tones_hz: [30.0, 9960.0, 1020.0], depth: [0.3, 0.3, 0.1]}
+sweep: {default: false, antenna_group: low, centers_hz: [113.0e6], rates_hz: [10.0e6], gain_start_db: 45}
+
+source: "ICAO Annex 10 Vol I 3.3 (VOR: carrier AM 30 Hz variable phase + 9960 Hz subcarrier FM +-480 Hz by 30 Hz reference, 1020 Hz ident), 3.1 (ILS localizer 90/150 Hz AM, glide path 329.15-335 MHz); 47 CFR 87 (108-117.95 MHz, 50 kHz channels)"

@@ -1,0 +1,25 @@
+id: wcs_2300
+new: true
+label: cellular_WCS_2.3GHz
+name: "AT&T WCS band 30 LTE (DL 2350-2360, UL 2305-2315 MHz)"
+service: cellular
+tier: B
+
+freq_ranges_hz: [[2305.0e6, 2315.0e6], [2350.0e6, 2360.0e6]]
+band_exclusive: true
+bandwidth_hz: {min: 4.0e6, nominal: 9.0e6, max: 9.5e6}
+
+temporal: either
+burst_s: {min: 0.45e-3, max: 60.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [15.0e3], cp_s: [4.69e-6, 5.21e-6]}
+  spectral: {rolloff: steep}
+requires: [bandwidth]
+
+synth: {kind: ofdm_continuous, scs_hz: 15.0e3, cp_s: 4.69e-6, bw_hz: [9.0e6], subframe: true}
+sweep: {default: false, antenna_group: high, centers_hz: [2355.0e6], rates_hz: [12.5e6]}
+
+source: "3GPP TS 36.101 (band 30: UL 2305-2315, DL 2350-2360 MHz, 10 MHz); 47 CFR 27 Subpart D"

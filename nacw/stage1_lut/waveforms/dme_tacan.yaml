@@ -1,0 +1,31 @@
+id: dme_tacan
+label: DME_TACAN
+name: Distance measuring equipment / TACAN pulse pairs, 962-1213 MHz (1 MHz channels)
+service: aviation
+tier: B
+
+freq_ranges_hz: [[962.0e6, 1024.0e6], [1036.0e6, 1084.0e6], [1096.0e6, 1213.0e6]]
+band_exclusive: false
+raster: {spacing_hz: 1.0e6, offset_hz: 962.0e6}
+bandwidth_hz: {min: 0.3e6, nominal: 1.0e6, max: 3.0e6}
+
+temporal: bursty
+burst_s: {min: 1.0e-6, max: 50.0e-6}
+iq_signature: pulsed
+descriptor:
+  modulation: [pulse]
+  envelope: pulsed
+  spectral: {rolloff: smooth}
+  timing:
+    pulse_s: {min: 2.5e-6, max: 4.8e-6}
+    burst_s: {min: 2.5e-6, max: 5.0e-6}
+    pulse_pair_s: [{value: 12.0e-6, tol: 0.04}, {value: 30.0e-6, tol: 0.04}, {value: 36.0e-6, tol: 0.04}]
+    pri_s: [{value: 12.0e-6, tol: 0.04, note: X pair}, {value: 30.0e-6, tol: 0.04, note: Y pair}, {value: 36.0e-6, tol: 0.04}]
+    duty: {min: 0.0, max: 0.05}
+requires: [raster, bandwidth, temporal]
+requires_fields: [pulse_pair]         # shares 960-1215 MHz with UAT, SSR and TACAN: the 12 / 30 us pairs must be seen
+
+synth: {kind: dme_pairs, spacing_s: 12.0e-6, pairs_per_s: [100, 2700]}
+sweep: {default: false}
+
+source: "ICAO Annex 10 Vol I 3.5 (DME: 962-1213 MHz, 1 MHz channels; Gaussian pulses 3.5 us half-amplitude width, pulse pairs spaced 12 us (X) or 30/36 us (Y); transponder output ~2700 pulse pairs/s including squitter; interrogators 5-150 pp/s); RTCA DO-189"
