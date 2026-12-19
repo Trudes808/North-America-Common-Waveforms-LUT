@@ -108,17 +108,24 @@ def fir_filter(x, h, mode: str = "same", max_bytes: int = 1 << 30):
     return unflat(out, bshape)
 
 
-def smooth_box(x, w: int, mode: str = "nearest", total: bool = False):
+def smooth_box(x, w: int, mode: str = "nearest", total: bool = False, max_bytes: int = 1 << 28):
     """Running mean of every row over a window of `w` samples centred like `scipy.ndimage.uniform_filter1d`
     (and `np.convolve(row, ones(w) / w, "same")`): output i averages `x[i - w // 2 : i - w // 2 + w]`.
     Edges: `mode="nearest"` repeats the edge sample (ndimage), `"constant"` pads with zeros (np.convolve).
-    Computed from a float64 cumulative sum; `total=True` returns the window sum instead of the mean."""
+    Computed from a float64 cumulative sum (rows in pieces of at most `max_bytes` of float64 work space);
+    `total=True` returns the window sum instead of the mean."""
     xp = xp_of(x)
     w = int(w)
     if w <= 1:
         return x.copy()
     x2, bshape = flat(x)
     B, N = x2.shape
+    step = max(1, int(max_bytes // max(16 * (N + w + 1), 1)))
+    if B > step:
+        out = xp.empty_like(x2)
+        for i in range(0, B, step):
+            out[i: i + step] = smooth_box(x2[i: i + step], w, mode, total, max_bytes)
+        return unflat(out, bshape)
     lp, rp = w // 2, (w - 1) // 2
     if mode == "nearest":
         left = xp.broadcast_to(x2[:, :1], (B, lp))

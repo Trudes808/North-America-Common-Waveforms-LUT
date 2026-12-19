@@ -64,23 +64,24 @@ def runs_to_mask(row, start, end, shape, xp=None):
         base = row * (N + 1)
         xp.add.at(acc, (base + start)[ok], 1)
         xp.add.at(acc, (base + end)[ok], -1)
-    return (xp.cumsum(acc.reshape(B, N + 1), axis=1)[:, :N] > 0)
+    return (xp.cumsum(acc.reshape(B, N + 1), axis=1, dtype=xp.int32)[:, :N] > 0)
 
 
 def run_labels(row, start, end, shape, xp=None):
-    """Flat `(B * N,)` int64 array: the index of the run each sample belongs to, -1 outside runs. Runs must be
-    disjoint and in row-major order (as `runs()` returns them)."""
+    """Flat `(B * N,)` int32 array (int64 past 2^31 - 1 runs): the index of the run each sample belongs to, -1
+    outside runs. Runs must be disjoint and in row-major order (as `runs()` returns them)."""
     xp = xp or xp_of(row)
     B, N = shape
-    acc = xp.zeros(B * N + 1, dtype=xp.int64)
     R = row.shape[0]
+    dt = xp.int32 if R < (1 << 31) - 1 else xp.int64
+    acc = xp.zeros(B * N + 1, dtype=dt)
     if R:
-        ids = xp.arange(1, R + 1, dtype=xp.int64)
+        ids = xp.arange(1, R + 1, dtype=dt)
         ok = end > start
         base = row * N
         xp.add.at(acc, (base + start)[ok], ids[ok])
         xp.add.at(acc, (base + end)[ok], -ids[ok])
-    return xp.cumsum(acc[:-1]) - 1
+    return xp.cumsum(acc[:-1], dtype=dt) - 1
 
 
 def cumsum0(x, dtype=None):

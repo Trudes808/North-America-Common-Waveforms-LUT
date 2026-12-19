@@ -126,6 +126,13 @@ def make_bursts():
     fb["tones"] = (S.fingerprint(x), dw.find_bursts(x, fsx, 1e-4, 1e-3), fsx, dict(smooth_s=1e-4, min_len_s=1e-3))
     o, fso = S.ofdm_signal(41, gap_every=4)
     fb["ofdm_gaps"] = (S.fingerprint(o), dw.find_bursts(o, fso, 20e-6, 50e-6, gap_s=10e-6), fso, dict(smooth_s=20e-6, min_len_s=50e-6, gap_s=10e-6))
+    # gap bridging on the burst rows (real envelopes: |y|^2 = p)
+    for nm, kw in (("packets", dict(smooth_s=1e-6, min_len_s=2e-6, gap_s=5e-6)),
+                   ("pairs", dict(smooth_s=0.5e-6, min_len_s=1e-6, gap_s=10e-6)),
+                   ("pulses", dict(smooth_s=0.1e-6, min_len_s=0.2e-6, gap_s=0.4e-6)),
+                   ("mixed", dict(smooth_s=2e-6, min_len_s=30e-6, gap_s=50e-6, margin_db=6.0))):
+        env = np.sqrt(rows[names.index(nm)]).astype(np.float32)
+        fb[f"rows_{nm}"] = (S.fingerprint(env), dw.find_bursts(env, fs, **kw), fs, kw)
     for k, (fp, segs, fsv, kw) in fb.items():
         rec[f"fb__{k}__fp"] = fp
         rec[f"fb__{k}__segs"] = np.array(segs, dtype=np.int64).reshape(-1, 2)

@@ -35,8 +35,10 @@ def fft_of(a):
 
 def flat(x):
     """`(..., N)` -> `((B, N) view or copy, batch_shape)`."""
+    if x.ndim == 0:
+        return x.reshape(1, 1), ()
     shape = x.shape[:-1]
-    return x.reshape((-1, x.shape[-1]) if x.ndim else (1, 1)), shape
+    return x.reshape((int(np.prod(shape, dtype=np.int64)), x.shape[-1])), shape
 
 
 def unflat(y, batch_shape):
