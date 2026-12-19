@@ -108,9 +108,10 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
     A stage-1 tie (best None, `alternatives` = decide_v2's tie set, phase 2C) starts as a CANDIDATE labelled with every
     alternative ("A|B"). Every alternative stands above the runner-up floor (it is within the margin of an eligible
     record), so its waveforms are tried in the same order and budget as before. Then:
-      * a CONFIRMED result wins (stage 3);
+      * a CONFIRMED result wins (stage 3; a waveform two alternatives list settles the first in that order, as before);
       * exactly one alternative VERIFIED: it takes the label alone at VERIFIED (stage 2, or 3 for a check-only result);
-      * more than one VERIFIED and none confirmed: the tie stays, at VERIFIED, restricted to the verified ones;
+      * more than one VERIFIED and none confirmed: the tie stays, at VERIFIED, restricted to the verified ones (a
+        waveform that two alternatives list runs once and counts for both);
       * none verified: the tie stays a CANDIDATE with all alternatives; a failed verification removes nothing
         (verifiers miss at low SNR) and the evidence says which waveforms were tried and failed, or not tried;
       * a waveform of another entry (runner-up, fixed channel) that verifies or confirms best settles the entry, as
@@ -169,21 +170,24 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         if level == Level.CONFIRMED:
             break
     if alts:
-        tried = _tie_outcomes(cl.alternatives, protos, results)
+        tried = _tie_outcomes(cl.alternatives, results)
     if chosen is None:
         if alts:
             cl.evidence += "; stages 2 / 3: " + tried
         return best, cl
     _, pr, e, v, d, level, conf, why = chosen
     if alts and level < Level.CONFIRMED and any(c.entry_id == e["id"] for c in cl.alternatives):
-        verified = {}                                   # alternative entry id -> its best (conf, waveform, v)
-        for w, (eid, vv, _dd, lv, cf) in results.items():
-            if lv >= Level.VERIFIED and any(c.entry_id == eid for c in cl.alternatives) and cf > verified.get(eid, (-1.0,))[0]:
-                verified[eid] = (cf, w, vv)
+        # alternative entry id -> its best (conf, waveform, v); a waveform two alternatives list verifies both
+        verified = {}
+        for c in cl.alternatives:
+            for w in _alt_waveforms(c):
+                if w in results and results[w][3] >= Level.VERIFIED and results[w][4] > verified.get(c.entry_id, (-1.0,))[0]:
+                    verified[c.entry_id] = (results[w][4], w, results[w][1])
         if len(verified) > 1:                           # more than one alternative verified, none confirmed: the tie narrows
             still = sorted((c for c in cl.alternatives if c.entry_id in verified), key=lambda c: -verified[c.entry_id][0])
             _set_tie(cl, still, Level.VERIFIED, conf)
-            cl.verified_by = "; ".join(f"{verified[c.entry_id][1]}: {verified[c.entry_id][2].evidence if verified[c.entry_id][2] is not None else ''}" for c in still)
+            cl.verified_by = "; ".join(dict.fromkeys(f"{verified[c.entry_id][1]}: {verified[c.entry_id][2].evidence if verified[c.entry_id][2] is not None else ''}"
+                                                     for c in still))
             cl.evidence = (f"stage-1 tie narrowed to the {len(still)} verified alternatives: " + "; ".join(f"{c.label} {verified[c.entry_id][0]:.3f}" for c in still)
                            + "; stages 2 / 3: " + tried)
             return None, cl
@@ -213,12 +217,18 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
     return m, cl
 
 
-def _tie_outcomes(alts: list[Candidate], protos: list, results: dict) -> str:
+def _alt_waveforms(c: Candidate) -> list[str]:
+    """The waveforms of an alternative that have a verifier or a demodulator (protocols_for_entry of its entry)."""
+    return protocols_for_entry(c.entry_id, {"waveforms": c.waveforms})
+
+
+def _tie_outcomes(alts: list[Candidate], results: dict) -> str:
     """Set hints["stage2"] of every alternative (what its waveforms gave: "<waveform> verified", "... not verified",
-    "... not tried" when the budget ran out first, "no verifier") and return them as one evidence string."""
+    "... not tried" when the budget ran out first, "no verifier") and return them as one evidence string. A waveform
+    two alternatives list ran once (under the first in the ladder's order) and counts for both."""
     parts = []
     for c in alts:
-        mine = [pr for pr, e in protos if e["id"] == c.entry_id]
+        mine = _alt_waveforms(c)
         if not mine:
             c.hints["stage2"] = "no verifier"
         else:

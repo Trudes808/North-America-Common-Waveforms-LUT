@@ -399,3 +399,50 @@ def test_band_only_lookup_annotation_of_a_tie():
     lookup.annotate_v1(a, {"_best": None, "_alternatives": [], "estimate": "signal", "evidence": ""})
     assert a["core:label"] == "signal" and "nacw:alternatives" not in a and "argus:estimate_entry" not in a
     assert lookup.summarize([{"capture": "c", "estimate": "~A|B"}, {"capture": "c", "estimate": "signal"}])["tied"] == 1
+
+
+# ----------------------------------------------------------------------------------------------- baselines
+def test_stage1_check_skips_only_the_entry_of_a_new_tie():
+    from tools.evaluate_ladder_changes import compare_regions as stage1_check
+    old = [{"capture": "c", "track": "0", "estimate": "signal", "entry": "", "confidence": "", "verified": "", "contradictions": "", "decoded": "", "sdw_class": "fsk"},
+           {"capture": "c", "track": "1", "estimate": "signal", "entry": "", "confidence": "", "verified": "", "contradictions": "", "decoded": "", "sdw_class": "fsk"}]
+    new = [dict(old[0], estimate="~A|B", entry="a", confidence="0.86", level="candidate", alternatives="[]"),
+           dict(old[1], estimate="~A", entry="a", confidence="0.86", level="candidate")]
+    lines, s1 = stage1_check(old, new, "t")
+    assert s1 == ["c track 1 entry: '' -> 'a'"]                      # a single new label is still a stage-1 change
+    assert any("c track 0: signal -> ~A|B" in x for x in lines)
+    new[0]["verified"] = "symbol_rate"
+    assert "c track 0 verified: '' -> 'symbol_rate'" in stage1_check(old, new, "t")[1]
+
+
+def test_pinned_ladder_baselines_keep_every_labelled_row():
+    """The re-pinned *_ladder files against those of phase 2A (git BASE): no labelled row moved; signal rows became ties
+    or, already settled by the ladder, now record their tie set."""
+    from collections import Counter
+
+    from tests._helpers import DATA
+    from tools import evaluate_alternatives_changes as T
+    try:
+        T.read_at(T.BASE, "real_regions_ladder.csv")
+    except Exception:                                                    # noqa: BLE001  (no git history here)
+        pytest.skip(f"git revision {T.BASE} not available")
+    for name in ("real_regions_ladder.csv", "lut_synth_regions_ladder.csv"):
+        old, new = T.read_at(T.BASE, name), T.read(DATA / name)
+        assert [(r["capture"], r["track"]) for r in old] == [(r["capture"], r["track"]) for r in new]
+        cats = Counter(T.category(o, n)[0] for o, n in zip(old, new))
+        assert not [c for c in cats if "must not" in c or "check" in c], cats
+        assert all(c.startswith("signal -> tie") or c.startswith("labelled before, unchanged") for c in cats if c), cats
+
+
+def test_ladder_a_waveform_two_alternatives_list_counts_for_both(stub):
+    # a catch-all and a specific record that list the same waveform: it runs once, and its verification breaks nothing
+    alts = [_m2("lmr", 0.90, waveforms=["p25"]), _m2("murs", 0.88, waveforms=["p25"])]
+    stub["table"] = {"p25": (_ver("p25", False), None)}
+    best, cl = _run(alts)
+    assert stub["calls"] == ["p25"] and [c.hints["stage2"] for c in cl.alternatives] == ["p25 not verified", "p25 not verified"]
+    stub["table"] = {"p25": (_ver("p25", True), None)}
+    best, cl = _run([_m2("lmr", 0.90, waveforms=["p25"]), _m2("murs", 0.88, waveforms=["p25"])])
+    assert best is None and cl.level == Level.VERIFIED and cl.label == "LMR|MURS" and cl.resolved_by is None
+    stub["table"] = {"p25": (_ver("p25", True), _dem("p25", 40.0))}
+    best, cl = _run([_m2("lmr", 0.90, waveforms=["p25"]), _m2("murs", 0.88, waveforms=["p25"])])
+    assert best.entry["id"] == "lmr" and cl.level == Level.CONFIRMED and cl.resolved_by == "stage3:p25"   # as before: the first entry
