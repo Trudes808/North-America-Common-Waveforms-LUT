@@ -15,13 +15,16 @@ descriptor:
   modulation: [pulse, css]
   envelope: pulsed
   timing:
-    pulse_s: {min: 0.7e-6, max: 5.0e-6}
+    # corrected 2026-12-19 (C042, C041): ASR-11 long pulse 89 us (NTIA TR-13-490, https://its.ntia.gov/publications/download/13-490.pdf;
+    # was max 5.0e-6) and ASR-11 maximum duty 9.34 % (Rec. ITU-R M.1464-2,
+    # https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1464-2-201502-I!!PDF-E.pdf; was max 0.05)
+    pulse_s: {min: 0.7e-6, max: 89.0e-6}
     pri_s: [{min: 0.75e-3, max: 3.2e-3, note: 310-1330 Hz PRF}]
     period_s: [{min: 4.0, max: 6.0, note: ASR rotation}]
-    duty: {min: 0.0, max: 0.05}
+    duty: {min: 0.0, max: 0.0934}
 requires: [bandwidth, burst]
 
 synth: {kind: radar_pulses, pw_s: 1.0e-6, pri_s: 0.9e-3, scan_s: 4.8, beam_s: 0.02}
 sweep: {default: false, antenna_group: high, centers_hz: [2800.0e6], rates_hz: [200.0e6], gain_start_db: 45}
 
-source: "FAA ASR-9 (2.7-2.9 GHz: 1.0 us pulses, PRF ~1000-1200 Hz staggered, 12.5 rpm = 4.8 s scan, ~1.4 deg beam -> ~20 ms illumination), ASR-11 (1 us short + 89 us NLFM long pulse), NOAA WSR-88D NEXRAD (2.7-3.0 GHz: 1.57 / 4.7 us pulses, PRF 318-1304 Hz, slow volume scans)"
+source: "FAA ASR-9 (2.7-2.9 GHz: 1.0 us pulses, PRF ~1000-1200 Hz staggered, 12.5 rpm = 4.8 s scan, ~1.4 deg beam -> ~20 ms illumination), ASR-11 (1 us short + 89 us linear FM long pulse, 2 MHz chirp, compression 89, on two carriers >= 30 MHz apart, maximum duty 9.34 %: NTIA TR-13-490, ITU-R M.1464-2; corrected 2026-12-19 C043), NOAA WSR-88D NEXRAD (2.7-3.0 GHz: 1.57 / 4.7 us pulses, PRF 318-1304 Hz, slow volume scans)"
