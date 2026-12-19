@@ -17,6 +17,7 @@ descriptor:
   ofdm: {scs_hz: [15.0e3], cp_s: [4.69e-6, 5.21e-6]}
   timing: {burst_s: {min: 0.45e-3, max: 60.0e-3}, pri_s: [{value: 1.0e-3, tol: 0.03}, {value: 0.5e-3, tol: 0.05}], duty: {min: 0.0, max: 0.6}}
 requires: [bandwidth]
+waveforms: [lte_ul, nr_ul]
 
 synth: {kind: scfdma_bursts, scs_hz: 15.0e3, cp_s: 4.69e-6, bw_hz: [0.18e6, 1.08e6, 4.5e6], subframe_s: 1.0e-3}
 sweep:

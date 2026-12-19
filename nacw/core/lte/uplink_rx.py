@@ -1,0 +1,820 @@
+"""Uplink receive engine shared by the LTE (SC-FDMA) and NR (CP-OFDM / DFT-s-OFDM) uplink verifiers.
+
+A UE uplink is a set of short bursts (1 ms subframes / NR slots) inside a band, each with its own timing (timing
+advance and path) and its own resource blocks. The engine finds them and tests every OFDM symbol for a reference
+signal, without knowing the carrier, the cell or the grant:
+
+    seg   = find_segments(iq, fs, band_hz)                 # active time segments (sub-band energy, 0.5 ms smoothing)
+    fe    = front_end(iq, fs, band_hz, scs, seg)            # per segment: CP timing + grid offset, symbol grid (B, S, K)
+    hyp   = allocation_hypotheses(fe)                       # per symbol: (k0, M) from the occupied subcarriers
+    st    = rs_scores(fe, hyp, bank, comb)                  # per hypothesis and template: -ln p of the RS test
+    cst   = comb_scores(fe, hyp)                            # per hypothesis: -ln p of "the other comb is empty"
+
+Numerology (TS 36.211 5.6 Table 5.6-1, TS 38.211 5.3.1): at fs = nfft x SCS, N_CP = 144 nfft / 2048 samples and
+16 kappa Tc = nfft 2^mu / 128 more on the first symbol of every 0.5 ms (LTE: 160 / 144 Ts). Everything is resampled
+to such a rate (nfft a power of two >= 128) so the CPs are whole samples.
+
+The RS test (`rs_scores`), per symbol, allocation hypothesis (k0, M) and template t (a base sequence of the family,
+length L = M, or M / 2 on a comb): the received values on the L subcarriers keep only their phase, each is given an
+independent Rayleigh magnitude (E R^2 = 1, from a seeded generator), and the result is multiplied by conj(t) and
+transformed by an L-point IDFT. A reference signal r = e^(j alpha n) t(n) through a channel of delay spread tau gives
+a channel impulse response at tap -alpha L / 2 pi: its energy falls in a window of W = max(2, ceil(2 us x B) + 1) taps
+(B = L x spacing x SCS the bandwidth the RS spans). The statistic is F = the largest fraction of the energy in W
+circularly consecutive taps. Under the null the phases are independent and uniform (noise, DFT-spread or OFDM data
+random relative to the template), so the randomised inputs are exactly i.i.d. circular Gaussian whatever the
+magnitudes were (a coloured background, a fading channel, constant-modulus data); the taps are then i.i.d., their
+energy fractions Dirichlet(1, ..., 1) and a window sum Beta(W, L - W); with the union over the L window positions
+
+    p0 = min(1, L x P(Beta(W, L - W) > F)),   P(Beta(W, L - W) > F) = P(Bin(L - 1, F) <= W - 1)
+
+computed exactly in logarithms (`log_beta_sf`). Without the random magnitudes (phases alone) the Beta law is not a
+bound: measured on 3e6 noise trials it under-states the tail 7x at L = 12 and 14x at L = 6 (p = 1e-5); the
+randomisation costs about 1 dB (E R = 0.89). p0 is super-uniform under the null; independent symbols combine by
+the Erlang tail of sum(-ln p0) (`log10_gamma_tail`). The verifiers count every template, allocation, symbol
+position and segment they search on top of it.
+
+The comb test (`comb_scores`) is the F test of the energy on one half of the subcarriers (every 2nd) against the
+other half: R = mean |y|^2 on the other comb / mean |y|^2 on the RS comb, P(F(2L, 2L) <= R) under the null.
+
+Batched: segments are rows; symbols, hypotheses and templates are array axes; NumPy or CuPy (`xp_of`). The
+allocation edges and the small per-hypothesis score matrices move to the host (a few kB) for the pattern logic.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+import numpy as np
+
+from ..backend import to_host, xp_of
+from ..types import OutOfSpan
+from ..dsp._util import fft_of
+from ..dsp.ofdm_rx import cp_sync, extract_symbols, symbol_layout
+from ..dsp.resample import resample_to
+
+DELAY_WINDOW_S = 2.0e-6        # channel delay spread + timing error the RS window absorbs
+SEG_MAX_S = 8.0e-3             # longer active runs are cut into pieces of this length (timing is re-acquired per piece)
+SEG_OVERLAP_S = 0.6e-3         # overlap of the pieces (a slot and a symbol: an RS pair 0.5 ms apart is in one piece)
+SEG_PAD_S = 0.15e-3            # margin before / after an active run (the CP of the first symbol)
+SEG_MIN_S = 0.3e-3             # shorter runs are ignored (fewer than 4 symbols)
+SEG_GAP_S = 0.3e-3             # active runs closer than this are merged
+SMOOTH_S = 0.5e-3              # activity smoothing (one LTE slot)
+ACT_SIGMA = 3.5                # activity threshold above the floor, in standard deviations of the smoothed noise
+MAX_SEGMENTS = 24              # segments analysed per band (the strongest)
+OCC_SIGMA = 4.0                # occupied-subcarrier threshold (standard deviations of the averaged noise power)
+MAX_HYP_PER_SYMBOL = 16
+COMB_SPREAD = 0.35             # participation ratio of the RS comb's energy (comb_scores)
+
+
+# ============================================================================================ numerology
+@dataclass(frozen=True)
+class Numerology:
+    scs: float
+    nfft: int
+    cp: tuple                 # CP lengths of the symbols of 0.5 ms (the first one long)
+
+    @property
+    def fs(self) -> float:
+        return self.nfft * self.scs
+
+    @property
+    def n_half(self) -> int:
+        return len(self.cp)
+
+    @property
+    def period(self) -> int:
+        """Samples in 0.5 ms."""
+        return int(sum(self.cp)) + self.n_half * self.nfft
+
+    @property
+    def sym_len(self) -> int:
+        """Samples of a symbol with the normal (short) CP."""
+        return self.nfft + int(self.cp[1])
+
+
+def numerology(scs: float, nfft: int) -> Numerology:
+    """CP pattern of 0.5 ms at fs = nfft x scs (TS 38.211 5.3.1; at 15 kHz equal to TS 36.211 Table 5.6-1)."""
+    mu = int(round(math.log2(scs / 15e3)))
+    if nfft < 128 or nfft & (nfft - 1):
+        raise ValueError("nfft must be a power of two >= 128 (whole-sample CPs)")
+    short = 144 * nfft // 2048
+    long_ = short + (nfft << mu) // 128
+    return Numerology(float(scs), int(nfft), (long_,) + (short,) * ((7 << mu) - 1))
+
+
+def canonical_nfft(band_hz: float, scs: float, min_nfft: int = 128) -> int:
+    """Smallest power-of-two FFT whose rate nfft x scs covers band_hz."""
+    n = int(min_nfft)
+    while n * scs < band_hz:
+        n *= 2
+    return n
+
+
+# ============================================================================================ p-values
+def log_beta_sf(F, W: int, L: int):
+    """ln P(Beta(W, L - W) > F) (host arrays): the binomial form P(Bin(L - 1, F) <= W - 1), summed in logs."""
+    F = np.clip(np.asarray(F, dtype=np.float64), 1e-300, 1.0 - 1e-16)
+    i = np.arange(int(W), dtype=np.float64)
+    lc = math.lgamma(L) - np.array([math.lgamma(k + 1) + math.lgamma(L - k) for k in range(int(W))])
+    t = lc + i * np.log(F)[..., None] + (L - 1 - i) * np.log1p(-F)[..., None]
+    m = t.max(axis=-1)
+    return m + np.log(np.exp(t - m[..., None]).sum(axis=-1))
+
+
+def rs_lambda(F, W: int, L: int):
+    """-ln p0 of the RS test: p0 = min(1, L P(Beta(W, L - W) > F)) (union over the L window positions); exact for
+    circular Gaussian inputs, which `rs_scores` makes of any input with independent uniform phases (see there)."""
+    lp = math.log(L) + log_beta_sf(F, W, L)
+    return np.clip(-lp, 0.0, 1e4)
+
+
+@lru_cache(maxsize=64)
+def _rayleigh(n_rows: int, L: int, key: tuple) -> np.ndarray:
+    """Independent Rayleigh magnitudes (E R^2 = 1), (n_rows, L) float32, from a generator seeded by the call's key
+    (the same values on NumPy and on CuPy, run after run)."""
+    import zlib
+    rng = np.random.default_rng([zlib.crc32(repr(key).encode()), n_rows, L])
+    return np.sqrt(rng.exponential(1.0, (n_rows, L))).astype(np.float32)
+
+
+def rs_window(L: int, spacing: int, scs: float) -> int:
+    """Taps of the RS window: the delay spread DELAY_WINDOW_S over the RS bandwidth L x spacing x scs."""
+    return int(min(max(2, math.ceil(DELAY_WINDOW_S * L * spacing * scs) + 1), max(2, L // 3)))
+
+
+def log_f_cdf(R, d: int):
+    """ln P(F(d, d) <= R) (host): the regularized incomplete beta I_{R / (1 + R)}(d / 2, d / 2)."""
+    from scipy import special
+    R = np.clip(np.asarray(R, dtype=np.float64), 0.0, None)
+    x = R / (1.0 + R)
+    v = special.betainc(0.5 * d, 0.5 * d, x)
+    out = np.log(np.maximum(v, 1e-300))
+    # far tail: I_x(a, a) ~ x^a (1-x)^a / (a B(a, a)) for small x (betainc underflows first)
+    a = 0.5 * d
+    small = v < 1e-250
+    if np.any(small):
+        lb = 2 * math.lgamma(a) - math.lgamma(2 * a)
+        out = np.where(small, a * np.log(np.maximum(x, 1e-300)) + a * np.log1p(-x) - math.log(a) - lb, out)
+    return out
+
+
+@lru_cache(maxsize=256)
+def _gamma_quantile(p: float, n: int) -> float:
+    """p-quantile of the mean of n unit exponentials (Gamma(n) / n)."""
+    from scipy import stats
+    return float(stats.gamma.ppf(p, n) / n)
+
+
+# ============================================================================================ activity segments
+@dataclass
+class Segments:
+    start: np.ndarray          # (n,) int64 first sample (native rate)
+    stop: np.ndarray           # (n,) int64 one past the last sample
+    score: np.ndarray          # (n,) float  excess energy (ranking)
+    n_runs: int                # active runs found before the cap
+    floor: float               # noise power per window and sub-band group (diagnostic)
+    em: np.ndarray = None      # (n,) row of the batch each segment comes from (find_segments_batch)
+
+
+def _moving_mean(a, w: int, axis: int = 0):
+    xp = xp_of(a)
+    if w <= 1:
+        return a
+    c = xp.cumsum(a, axis=axis, dtype=xp.float64)
+    z = xp.zeros_like(xp.take(c, [0], axis=axis))
+    c = xp.concatenate([z, c], axis=axis)
+    n = a.shape[axis]
+    hi = xp.take(c, xp.arange(w, n + 1), axis=axis)
+    lo = xp.take(c, xp.arange(0, n - w + 1), axis=axis)
+    return ((hi - lo) / w).astype(xp.float32)
+
+
+def find_segments(iq, fs: float, band_hz: float, max_segments: int = MAX_SEGMENTS, sigma: float = ACT_SIGMA) -> Segments:
+    """Time segments where some 180 kHz sub-band of the band holds energy above the noise floor (smoothed over
+    SMOOTH_S). Floor: the 20th percentile over time of each sub-band, then the 25th percentile over sub-bands (bursty
+    signals leave quiet time, continuous ones leave quiet sub-bands at the margins of the cut). Runs are merged,
+    padded, cut into pieces of at most SEG_MAX_S, and the `max_segments` strongest are kept, in time order."""
+    xp = xp_of(iq)
+    F = fft_of(iq)
+    n_a = 1 << max(4, int(round(math.log2(max(fs / 15e3, 16)))))
+    T = len(iq) // n_a
+    empty = Segments(np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros(0), 0, 0.0)
+    if T < 8:
+        return empty
+    X = F.fft(iq[: T * n_a].reshape(T, n_a).astype(xp.complex64), axis=1)
+    P = (X.real ** 2 + X.imag ** 2).astype(xp.float32)
+    f = np.fft.fftfreq(n_a, 1.0 / fs)
+    use = np.flatnonzero(np.abs(f) <= 0.5 * min(band_hz, 0.92 * fs))
+    use = use[np.argsort(f[use])]
+    P = xp.take(P, xp.asarray(use), axis=1)
+    g = max(1, int(round(180e3 / (fs / n_a))))
+    n_g = max(1, P.shape[1] // g)
+    g = min(g, P.shape[1])
+    G = P[:, : n_g * g].reshape(T, n_g, g).mean(axis=2)
+    w = max(1, int(round(SMOOTH_S * fs / n_a)))
+    w = min(w, T)
+    Gs = _moving_mean(G, w, axis=0)                                  # (T - w + 1, n_g)
+    floor_g = xp.percentile(Gs, 20, axis=0)
+    floor = float(xp.percentile(floor_g, 25)) / _gamma_quantile(0.2, g * w)     # the mean noise power
+    if not floor > 0:
+        return empty
+    thr = floor * (1.0 + sigma / math.sqrt(g * w))
+    ex = (Gs / floor).max(axis=1)
+    act = to_host((Gs > thr).any(axis=1))
+    exh = to_host(ex)
+    act_w = np.zeros(T, dtype=bool)
+    act_w[w // 2: w // 2 + len(act)] = act
+    exw = np.zeros(T)
+    exw[w // 2: w // 2 + len(exh)] = exh
+    d = np.diff(np.concatenate([[0], act_w.astype(np.int8), [0]]))
+    st, sp = np.flatnonzero(d == 1), np.flatnonzero(d == -1)
+    runs = []
+    gap = SEG_GAP_S * fs / n_a
+    for a, b in zip(st, sp):
+        if runs and a - runs[-1][1] < gap:
+            runs[-1][1] = b
+        else:
+            runs.append([a, b])
+    out = []
+    pad, smin, smax, ov = (int(round(v * fs)) for v in (SEG_PAD_S, SEG_MIN_S, SEG_MAX_S, SEG_OVERLAP_S))
+    N = len(iq)
+    for a, b in runs:
+        s0, s1 = a * n_a, b * n_a
+        if s1 - s0 < smin:
+            continue
+        s0, s1 = max(0, s0 - pad), min(N, s1 + pad)
+        p = s0
+        while True:
+            e = min(s1, p + smax)
+            sc = float(np.sum(np.maximum(exw[p // n_a: max(p // n_a + 1, e // n_a)] - 1.0, 0.0)))
+            out.append((p, e, sc))
+            if e >= s1:
+                break
+            p = e - ov
+    n_runs = len(out)
+    if not out:
+        return Segments(np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros(0), 0, floor)
+    out.sort(key=lambda r: -r[2])
+    out = sorted(out[: int(max_segments)], key=lambda r: r[0])
+    a = np.array(out)
+    return Segments(a[:, 0].astype(np.int64), a[:, 1].astype(np.int64), a[:, 2], n_runs, floor,
+                    np.zeros(len(a), dtype=np.int64))
+
+
+def find_segments_batch(iq2, fs: float, band_hz: float, max_segments: int = MAX_SEGMENTS) -> Segments:
+    """find_segments of every row of a (E, N) batch, concatenated (`em` = row)."""
+    parts = [find_segments(iq2[e], fs, band_hz, max_segments) for e in range(iq2.shape[0])]
+    em = np.concatenate([np.full(len(p.start), e, dtype=np.int64) for e, p in enumerate(parts)]) if parts else np.zeros(0, np.int64)
+    cat = lambda k: np.concatenate([getattr(p, k) for p in parts]) if parts else np.zeros(0)  # noqa: E731
+    return Segments(cat("start").astype(np.int64), cat("stop").astype(np.int64), cat("score"),
+                    int(sum(p.n_runs for p in parts)), float(np.median([p.floor for p in parts])) if parts else 0.0, em)
+
+
+# ============================================================================================ front end
+@dataclass
+class UlFront:
+    num: Numerology
+    fs: float                  # the canonical rate actually reached (Fourier resampling)
+    bins: np.ndarray           # (K,) signed subcarrier bins of the grid columns (host, ascending)
+    grid: object               # (B, S, K) complex64 FFT grid of every segment (xp)
+    valid: np.ndarray          # (B, S) bool: window inside the segment and energy present (host)
+    sym_t: np.ndarray          # (B, S) float: capture time (s, from the band's first sample) of each symbol's useful start
+    pat_idx: np.ndarray        # (S,) int: index of each symbol inside its 0.5 ms CP pattern (0 = long CP)
+    seg_t0: np.ndarray         # (B,) float: segment start (s)
+    seg_t1: np.ndarray         # (B,) float
+    cfo_hz: np.ndarray         # (B,) float: grid offset removed (fractional CFO, |.| <= scs / 2)
+    cp_metric: np.ndarray      # (B,) float: CP correlation coefficient at the chosen timing
+    floor: float               # noise power per RE of the grid
+    seg: Segments = None
+    meta: dict = field(default_factory=dict)
+
+    @property
+    def B(self) -> int:
+        return int(self.grid.shape[0])
+
+    @property
+    def S(self) -> int:
+        return int(self.grid.shape[1])
+
+    @property
+    def K(self) -> int:
+        return int(self.grid.shape[2])
+
+
+def front_end(iq, fs: float, band_hz: float, scs: float, seg: Segments | None = None, nfft: int | None = None,
+              max_segments: int = MAX_SEGMENTS) -> UlFront | None:
+    """Cut the active segments, resample each to nfft x scs, find its CP timing and grid offset (cp_sync, van de
+    Beek over the 0.5 ms CP pattern), and extract its symbol grid (FFT windows CP / 2 inside the CP, the grid offset
+    removed, the subcarriers inside band_hz). None when no segment was found."""
+    xp = xp_of(iq)
+    band_hz = float(min(band_hz, 0.95 * fs))
+    if seg is None:
+        seg = find_segments(iq, fs, band_hz, max_segments) if iq.ndim == 1 else find_segments_batch(iq, fs, band_hz, max_segments)
+    if len(seg.start) == 0:
+        return None
+    rows = seg.em if seg.em is not None else np.zeros(len(seg.start), dtype=np.int64)
+    nfft = nfft or canonical_nfft(band_hz, scs)
+    num = numerology(scs, nfft)
+    fs_c = num.fs
+    lens = seg.stop - seg.start
+    Ln = int(lens.max())
+    Lc = int(round(Ln * fs_c / fs))
+    if Lc < 3 * num.period // num.n_half:
+        return None
+    B = len(seg.start)
+    X = xp.zeros((B, Ln), dtype=xp.complex64)
+    for i, (a, b) in enumerate(zip(seg.start, seg.stop)):
+        X[i, : b - a] = iq[a:b] if iq.ndim == 1 else iq[int(rows[i]), a:b]
+    if abs(fs - fs_c) > 1e-9 * fs_c:
+        Y, fs_act = resample_to(X, fs, fs_c, method="fft", n_out=Lc)
+    else:
+        Y, fs_act = X, fs
+    Y = Y.astype(xp.complex64)
+    # zero the padding (Fourier resampling rings into it)
+    nvalid = np.minimum(np.round(lens * fs_act / fs).astype(np.int64), Y.shape[1])
+    mask = xp.arange(Y.shape[1])[None, :] < xp.asarray(nvalid)[:, None]
+    Y = xp.where(mask, Y, 0).astype(xp.complex64)
+    cs = cp_sync(Y, nfft, num.cp, fs_act)
+    start = to_host(cs.start).astype(np.int64) - num.period            # one pattern earlier: no symbol is lost
+    cfo = to_host(cs.cfo_hz).astype(np.float64)
+    n_per = Y.shape[1] // num.period + 2
+    n_sym = num.n_half * n_per
+    kmax = int(math.floor(0.5 * band_hz / scs))
+    kmax = min(kmax, nfft // 2 - 1)
+    bins = np.arange(-kmax, kmax + 1, dtype=np.int64)
+    backoff = int(num.cp[1]) // 2
+    grid, valid = extract_symbols(Y, start, n_sym, nfft, num.cp, cfo_hz=cfo, fs=fs_act, first=0, backoff=backoff,
+                                  used_bins=bins)
+    e = (grid.real ** 2 + grid.imag ** 2).sum(axis=-1)
+    lay = symbol_layout(n_sym, nfft, num.cp, 0)
+    useful = start[:, None] + lay.useful_start[None, :]
+    inside = (useful - backoff >= 0) & (useful + nfft <= nvalid[:, None])
+    v = to_host(valid) & inside & (to_host(e) > 0)
+    # crop to the symbols some segment holds
+    any_v = np.flatnonzero(v.any(axis=0))
+    if len(any_v) == 0:
+        return None
+    s0, s1 = int(any_v[0]), int(any_v[-1]) + 1
+    s0 -= s0 % num.n_half                                               # keep the pattern phase of column 0
+    grid, v, useful = grid[:, s0:s1], v[:, s0:s1], useful[:, s0:s1]
+    pat_idx = (np.arange(s0, s1) % num.n_half).astype(np.int64)
+    seg_t0 = seg.start / fs
+    sym_t = seg_t0[:, None] + useful / fs_act
+    # noise floor per RE: low percentiles over symbols, then over subcarriers
+    E = (grid.real ** 2 + grid.imag ** 2).astype(xp.float32).reshape(-1, grid.shape[-1])
+    rows = np.flatnonzero(v.reshape(-1))
+    fl_k = xp.percentile(xp.take(E, xp.asarray(rows), axis=0), 20, axis=0)
+    floor = float(xp.percentile(fl_k, 25)) / -math.log(0.8)          # one RE's power is exponential: mean = p20 / 0.223
+    fe = UlFront(num, fs_act, bins, grid, v, sym_t, pat_idx, seg_t0, seg.stop / fs, cfo, to_host(cs.metric).astype(float),
+                 max(floor, 1e-30), seg, {"nfft": nfft, "band_hz": band_hz, "useful": useful})
+    return fe
+
+
+# ============================================================================================ allocation hypotheses
+@dataclass
+class Hypotheses:
+    b: np.ndarray              # (H,) segment
+    s: np.ndarray              # (H,) symbol
+    k0: np.ndarray             # (H,) first subcarrier (column of the grid)
+    M: np.ndarray              # (H,) allocation width in subcarriers
+    n_per_symbol: np.ndarray   # (B, S) hypotheses of each symbol
+
+    def __len__(self):
+        return len(self.b)
+
+
+def _runs(mask_h: np.ndarray, min_len: int):
+    """(lo, hi) runs of True in a 1-D host mask, holes of <= 2 False closed, runs shorter than min_len dropped."""
+    m = mask_h.copy()
+    m[1:-1] |= m[:-2] & m[2:]
+    m[1:-2] |= m[:-3] & m[3:]
+    m[2:-1] |= m[:-3] & m[3:]
+    d = np.diff(np.concatenate([[0], m.astype(np.int8), [0]]))
+    st, sp = np.flatnonzero(d == 1), np.flatnonzero(d == -1)
+    return [(int(a), int(b)) for a, b in zip(st, sp) if b - a >= min_len]
+
+
+def occupied(fe: UlFront, n_avg: int | None = None):
+    """Occupied-subcarrier masks: per symbol (average over the n_avg symbols around it, default one 0.5 ms pattern,
+    and over 3 subcarriers), and per segment (all its valid symbols). Host (B, S, K) and (B, K) bool."""
+    xp = xp_of(fe.grid)
+    n_avg = n_avg or fe.num.n_half
+    E = (fe.grid.real ** 2 + fe.grid.imag ** 2).astype(xp.float32)
+    vx = xp.asarray(fe.valid).astype(xp.float32)
+    E = E * vx[:, :, None]
+    h = n_avg // 2
+    Ep = xp.concatenate([xp.zeros((fe.B, h, fe.K), xp.float32), E, xp.zeros((fe.B, n_avg - h - 1, fe.K), xp.float32)], axis=1)
+    Vp = xp.concatenate([xp.zeros((fe.B, h), xp.float32), vx, xp.zeros((fe.B, n_avg - h - 1), xp.float32)], axis=1)
+    Es = _moving_mean(Ep, n_avg, axis=1) * n_avg
+    Vs = _moving_mean(Vp, n_avg, axis=1) * n_avg
+    Es = Es / xp.maximum(Vs, 1)[:, :, None]
+    Es3 = _moving_mean(xp.concatenate([Es[:, :, :1], Es, Es[:, :, -1:]], axis=2), 3, axis=2)
+    thr = fe.floor * (1.0 + OCC_SIGMA / xp.sqrt(xp.maximum(Vs, 1) * 3.0))
+    m_sym = Es3 > thr[:, :, None]
+    nv = xp.maximum(vx.sum(axis=1), 1)
+    Eseg = E.sum(axis=1) / nv[:, None]
+    Eseg3 = _moving_mean(xp.concatenate([Eseg[:, :1], Eseg, Eseg[:, -1:]], axis=1), 3, axis=1)
+    m_seg = Eseg3 > (fe.floor * (1.0 + OCC_SIGMA / xp.sqrt(nv * 3.0)))[:, None]
+    return to_host(m_sym), to_host(m_seg)
+
+
+def allocation_hypotheses(fe: UlFront, allowed_M, jitter_small: int = 2, small_M: int = 24, min_run: int = 6,
+                          max_per_symbol: int = MAX_HYP_PER_SYMBOL) -> Hypotheses:
+    """(k0, M) hypotheses of every valid symbol: for every run of occupied subcarriers (the symbol's 0.5 ms
+    neighbourhood, and the whole segment) and every allowed width M within 8 subcarriers of the run width (or the
+    largest allowed width below it), the allocation aligned on the run's low edge, on its high edge and centred;
+    widths <= small_M (table sequences, no tolerance to a shift) also +-jitter_small subcarriers."""
+    allowed = np.asarray(sorted(int(m) for m in allowed_M))
+    m_sym, m_seg = occupied(fe)
+    K = fe.K
+    seg_runs = [_runs(m_seg[b], min_run) for b in range(fe.B)]
+    bb, ss, kk, mm = [], [], [], []
+    nps = np.zeros((fe.B, fe.S), dtype=np.int64)
+    cache: dict = {}
+    for b in range(fe.B):
+        for s in np.flatnonzero(fe.valid[b]):
+            runs = _runs(m_sym[b, s], min_run)
+            key = (tuple(runs), tuple(seg_runs[b]))
+            if key not in cache:
+                hy = []
+                for lo, hi in list(dict.fromkeys(runs + seg_runs[b])):
+                    w = hi - lo
+                    ms = allowed[(allowed >= w - 8) & (allowed <= w + 8)]
+                    if len(ms) == 0:
+                        below = allowed[allowed <= w + 8]
+                        ms = below[-1:] if len(below) else ms
+                    for M in ms:
+                        M = int(M)
+                        if M > K:
+                            continue
+                        starts = {lo, hi - M, (lo + hi - M) // 2}
+                        if M <= small_M:
+                            starts = {k + d for k in starts for d in range(-jitter_small, jitter_small + 1)}
+                        for k0 in sorted(starts):
+                            k0 = min(max(int(k0), 0), K - M)
+                            hy.append((k0, M))
+                hy = list(dict.fromkeys(hy))[:max_per_symbol]
+                cache[key] = hy
+            for k0, M in cache[key]:
+                bb.append(b)
+                ss.append(int(s))
+                kk.append(k0)
+                mm.append(M)
+            nps[b, s] = len(cache[key])
+    a = lambda v: np.asarray(v, dtype=np.int64)  # noqa: E731
+    return Hypotheses(a(bb), a(ss), a(kk), a(mm), nps)
+
+
+# ============================================================================================ RS tests
+@dataclass
+class RsScores:
+    lam: np.ndarray            # (H, T) -ln p0 per hypothesis and template (host)
+    tap: np.ndarray            # (H, T) first tap of the best window
+    frac: np.ndarray           # (H, T) energy fraction in the best window
+    twin: np.ndarray           # (H, T) energy fraction in the window half the taps away (= frac for a comb-2 input)
+    L: np.ndarray              # (H,) RS length
+    W: np.ndarray              # (H,) window
+    T: int                     # label columns (templates of a width a hypothesis does not have keep lam 0)
+    n_templates: np.ndarray    # (H,) templates of each hypothesis' width
+
+
+def _gather_cols(grid, b, s, cols):
+    """grid[b[h], s[h], cols[h, :]] -> (H, L)."""
+    xp = xp_of(grid)
+    B, S, K = grid.shape
+    flat = grid.reshape(B * S, K)
+    rows = xp.asarray(b * S + s)
+    return xp.take_along_axis(flat[rows], xp.asarray(cols), axis=1)
+
+
+def rs_scores(fe: UlFront, hyp: Hypotheses, bank, n_labels: int, spacing: int = 1, offset: int = 0,
+              max_elems: int = 1 << 23) -> RsScores:
+    """The RS test of every hypothesis against every template of its width. `bank(M)` -> (templates (T_M, L) host
+    complex, labels (T_M,) column of each template in a common label space of n_labels) for values on subcarriers
+    k0 + offset + spacing n, n < L. Columns a width does not have keep lam 0. Host score matrices."""
+    xp = xp_of(fe.grid)
+    F = fft_of(fe.grid)
+    H = len(hyp)
+    Ts = {int(M): bank(int(M)) for M in np.unique(hyp.M)} if H else {}
+    lam = np.zeros((H, n_labels))
+    tap = np.zeros((H, n_labels), dtype=np.int64)
+    frac = np.zeros((H, n_labels))
+    twin = np.zeros((H, n_labels))
+    Lh = np.zeros(H, dtype=np.int64)
+    Wh = np.zeros(H, dtype=np.int64)
+    nT = np.zeros(H, dtype=np.int64)
+    for M, (tpl_h, lab) in Ts.items():
+        idx = np.flatnonzero(hyp.M == M)
+        T, L = tpl_h.shape
+        lab = np.asarray(lab, dtype=np.int64)
+        W = rs_window(L, spacing, fe.num.scs)
+        tpl = xp.asarray(np.conj(tpl_h).astype(np.complex64))
+        cols = hyp.k0[idx, None] + offset + spacing * np.arange(L)[None, :]
+        ok = cols.max(axis=1) < fe.K
+        Lh[idx], Wh[idx], nT[idx] = L, W, T
+        step = max(1, max_elems // (T * L))
+        for c0 in range(0, len(idx), step):
+            ii = idx[c0: c0 + step]
+            Y = _gather_cols(fe.grid, hyp.b[ii], hyp.s[ii], np.minimum(cols[c0: c0 + step], fe.K - 1))
+            Yn = Y / (xp.abs(Y) + np.float32(1e-20))
+            Yn = Yn * xp.asarray(_rayleigh(len(ii), L, ("rs", int(M), spacing, offset, int(c0))))
+            Z = F.ifft(Yn[:, None, :] * tpl[None, :, :], axis=-1)
+            P = (Z.real ** 2 + Z.imag ** 2).astype(xp.float32)
+            tot = P.sum(axis=-1, keepdims=True)
+            P = P / xp.maximum(tot, np.float32(1e-30))
+            Pc = xp.concatenate([P, P[..., : W - 1]], axis=-1) if W > 1 else P
+            C = xp.cumsum(Pc, axis=-1, dtype=xp.float32)
+            C = xp.concatenate([xp.zeros(C.shape[:-1] + (1,), xp.float32), C], axis=-1)
+            S_ = C[..., W: W + L] - C[..., 0: L]
+            best = xp.argmax(S_, axis=-1)
+            Fv = xp.take_along_axis(S_, best[..., None], axis=-1)[..., 0]
+            Tv = xp.take_along_axis(S_, ((best + L // 2) % L)[..., None], axis=-1)[..., 0]
+            Fh, bh = to_host(Fv).astype(np.float64), to_host(best).astype(np.int64)
+            okc = ok[c0: c0 + step]
+            Fh[~okc] = 0.0
+            lh = rs_lambda(Fh, W, L)
+            lh[~okc] = 0.0
+            frac[np.ix_(ii, lab)] = Fh
+            twin[np.ix_(ii, lab)] = to_host(Tv).astype(np.float64)
+            tap[np.ix_(ii, lab)] = bh
+            lam[np.ix_(ii, lab)] = lh
+    return RsScores(lam, tap, frac, twin, Lh, Wh, n_labels, nT)
+
+
+def comb_scores(fe: UlFront, hyp: Hypotheses):
+    """-ln p of "one comb carries the energy, the other is empty" for every hypothesis and both combs: (H, 2) host
+    (column c: the RS on subcarriers k0 + c + 2n, the other comb k0 + 1 - c + 2n), and the energy ratio (H, 2). The
+    RS comb must carry its energy spread over its subcarriers (participation ratio (sum e)^2 / (L sum e^2) >=
+    COMB_SPREAD: about 1 for a flat RS, 0.5 for Rayleigh fading or noise, n / L for n tones): a narrowband signal or a
+    tone sitting on one comb is not a comb reference signal (a condition: it only removes detections)."""
+    xp = xp_of(fe.grid)
+    H = len(hyp)
+    lam = np.zeros((H, 2))
+    ratio = np.ones((H, 2))
+    for M in np.unique(hyp.M):
+        idx = np.flatnonzero(hyp.M == M)
+        L = int(M) // 2
+        if L < 3:
+            continue
+        cols = hyp.k0[idx, None] + np.arange(2 * L)[None, :]
+        Y = _gather_cols(fe.grid, hyp.b[idx], hyp.s[idx], np.minimum(cols, fe.K - 1))
+        P = (Y.real ** 2 + Y.imag ** 2).astype(xp.float32)
+        e0 = to_host(P[:, 0::2].sum(axis=1)).astype(np.float64)
+        e1 = to_host(P[:, 1::2].sum(axis=1)).astype(np.float64)
+        q0 = to_host((P[:, 0::2] ** 2).sum(axis=1)).astype(np.float64)
+        q1 = to_host((P[:, 1::2] ** 2).sum(axis=1)).astype(np.float64)
+        for c, (rs, other, q) in enumerate(((e0, e1, q0), (e1, e0, q1))):
+            R = other / np.maximum(rs, 1e-30)
+            ratio[idx, c] = R
+            spread = rs * rs / np.maximum(L * q, 1e-30) >= COMB_SPREAD
+            lam[idx, c] = np.where(spread, np.clip(-log_f_cdf(R, 2 * L), 0.0, 1e4), 0.0)
+    return lam, ratio
+
+
+def best_per_symbol(fe: UlFront, hyp: Hypotheses, lam: np.ndarray):
+    """max over the hypotheses of each symbol: (B, S, T) best -ln p and (B, S, T) index of the hypothesis."""
+    T = lam.shape[1]
+    out = np.zeros((fe.B, fe.S, T))
+    arg = np.full((fe.B, fe.S, T), -1, dtype=np.int64)
+    if len(hyp) == 0:
+        return out, arg
+    key = hyp.b * fe.S + hyp.s
+    flat = out.reshape(-1, T)
+    farg = arg.reshape(-1, T)
+    for h in range(len(hyp)):
+        k = key[h]
+        better = lam[h] > flat[k]
+        flat[k] = np.where(better, lam[h], flat[k])
+        farg[k] = np.where(better, h, farg[k])
+    return out, arg
+
+
+@lru_cache(maxsize=8)
+def allowed_widths(max_rb: int) -> tuple:
+    """Subcarrier widths 12 n with n = 2^a 3^b 5^c <= max_rb (DFT-spread allocations: TS 36.213 8.1.1 / TS 38.214
+    6.1.2.2, the transform-precoder sizes of TS 36.211 5.3.3 / TS 38.211 6.3.1.4)."""
+    out = []
+    for n in range(1, max_rb + 1):
+        m = n
+        for p in (2, 3, 5):
+            while m % p == 0:
+                m //= p
+        if m == 1:
+            out.append(12 * n)
+    return tuple(out)
+
+
+# ============================================================================================ combination of symbols
+def log10_gamma_tail(k: int, x: float) -> float:
+    """log10 P(sum of k unit exponentials > x) (the Erlang tail; the same as stage2_verify.base.log10_gamma_tail)."""
+    k = int(k)
+    if x <= 0:
+        return 0.0
+    terms = [i * math.log(x) - math.lgamma(i + 1) for i in range(k)]
+    mx = max(terms)
+    lse = mx + math.log(sum(math.exp(t - mx) for t in terms))
+    return min(0.0, (-x + lse) / math.log(10))
+
+
+def log10_comb(n: int, k: int) -> float:
+    n, k = int(n), int(k)
+    if k < 0 or k > n:
+        return 0.0
+    return (math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)) / math.log(10)
+
+
+def disjoint_greedy(items, t_of, min_sep: float):
+    """Greedy selection, strongest first, of items whose symbol times (t_of(item) -> iterable of times) are all at
+    least min_sep from the times already taken (overlapping segments hold the same symbols twice)."""
+    taken: list = []
+    out = []
+    for it in items:
+        ts = list(t_of(it))
+        if all(abs(t - u) >= min_sep for t in ts for u in taken):
+            out.append(it)
+            taken += ts
+    return out
+
+
+# ============================================================================================ D1: one slot de-spread
+QAM_SCHEMES = (("qpsk", 0.7071), ("16qam", 0.3162), ("64qam", 0.1543), ("256qam", 0.0767))   # half min distance
+
+
+def refine_allocation(fe: UlFront, b: int, symbols, k0: int, M: int, reach: int = 3) -> int:
+    """The allocation start within +-reach subcarriers that holds the most energy of the given symbols (the data
+    symbols fill exactly the allocated subcarriers)."""
+    xp = xp_of(fe.grid)
+    ss = [int(s) for s in symbols if 0 <= int(s) < fe.S and fe.valid[b, int(s)]]
+    if not ss:
+        return k0
+    E = to_host((xp.abs(fe.grid[b][xp.asarray(np.array(ss))]) ** 2).sum(axis=0)).astype(np.float64)
+    c = np.concatenate([[0.0], np.cumsum(E)])
+    best, arg = -1.0, k0
+    for k in range(max(0, k0 - reach), min(fe.K - M, k0 + reach) + 1):
+        e = c[k + M] - c[k]
+        if e > best:
+            best, arg = e, k
+    return arg
+
+
+def cyclic_shift_of(fe: UlFront, b: int, s_rs: int, k0: int, rs_values, spacing: int = 1, offset: int = 0) -> int:
+    """n_cs (0..11) of a reference symbol: the IDFT peak of y conj(rbar), tap -n_cs L / 12 (the delay rounded away)."""
+    L = len(rs_values)
+    cols = k0 + offset + spacing * np.arange(L)
+    y = to_host(fe.grid[b, s_rs, np.minimum(cols, fe.K - 1)]).astype(np.complex128)
+    z = np.abs(np.fft.ifft(y * np.conj(np.asarray(rs_values)))) ** 2
+    return int(round(-int(np.argmax(z)) * 12.0 / (L * spacing))) % 12
+
+
+def slot_symbols(fe: UlFront, b: int, s_rs: int, s_data, k0: int, M: int, rs_values, spacing: int = 1, offset: int = 0,
+                 n_cs: int = 0, dft_spread: bool = True, keep_taps: int | None = None):
+    """Equalised data of one slot from its reference symbol: the channel is the RS symbol times conj(rs_values) on its
+    subcarriers (k0 + offset + spacing n), the cyclic shift n_cs / 12 removed, smoothed by keeping the first
+    keep_taps channel taps (and the last ones: a slightly early window), interpolated across the comb; the data
+    symbols s_data are equalised (ZF) and, for DFT-spread uplinks, IDFT-de-spread (TS 36.211 5.3.3 / 38.211 6.3.1.4
+    inverted). Returns (n_data, M) complex host values at unit mean power, or None."""
+    xp = xp_of(fe.grid)
+    L = len(rs_values)
+    cols = k0 + offset + spacing * np.arange(L)
+    if cols.max() >= fe.K or k0 + M > fe.K:
+        return None
+    y = to_host(fe.grid[b, s_rs, cols]).astype(np.complex128)
+    h = y * np.conj(np.asarray(rs_values)) * np.exp(-2j * np.pi * n_cs * np.arange(L) * spacing / 12.0)
+    z = np.fft.ifft(h)
+    keep_taps = keep_taps or max(4, L // 24)
+    keep = np.zeros(L, dtype=bool)
+    keep[:keep_taps] = True
+    keep[-keep_taps:] = True
+    hs = np.fft.fft(np.where(keep, z, 0))
+    kk = np.arange(M)
+    if spacing > 1:
+        pos = offset + spacing * np.arange(L)
+        hs = np.interp(kk, pos, hs.real) + 1j * np.interp(kk, pos, hs.imag)
+    s_data = [int(s) for s in s_data if 0 <= int(s) < fe.S and fe.valid[b, int(s)]]
+    if not s_data:
+        return None
+    Y = to_host(fe.grid[b][xp.asarray(np.array(s_data))][:, k0: k0 + M]).astype(np.complex128)
+    X = Y / np.where(np.abs(hs) > 1e-12, hs, 1e-12)[None, :]
+    d = np.fft.ifft(X, axis=1) * math.sqrt(M) if dft_spread else X
+    # every symbol carries its own phase: the transmitter's phase reference is the symbol start at ITS carrier centre
+    # (TS 36.211 5.6 / 38.211 5.3.1), unknown here, so symbol l is rotated by 2 pi f_c u_l / fs (plus the half-subcarrier
+    # shift for LTE); remove it blindly by the fourth-power phase (square QAM has E d^4 < 0), modulo 90 degrees
+    rot = np.angle(-np.sum(d ** 4, axis=1)) / 4.0
+    d = d * np.exp(-1j * rot)[:, None]
+    p = np.mean(np.abs(d) ** 2)
+    return d / math.sqrt(p) if p > 0 else None
+
+
+@lru_cache(maxsize=64)
+def _evm_fingerprint(snr_db_rounded: float) -> dict:
+    """Expected decision EVMs (against every order) of each QAM order with Gaussian noise at this SNR (Monte Carlo,
+    fixed seed, 4096 symbols)."""
+    from ..dsp import qam
+    from ..dsp.ofdm_rx import decision_evm
+    rng = np.random.default_rng(12345)
+    sig = 10 ** (-snr_db_rounded / 20.0)
+    out = {}
+    for name, _ in QAM_SCHEMES:
+        m = qam.SCHEMES[name]
+        x = qam.map_bits(rng.integers(0, 2, 4096 * m).astype(np.uint8), name, order="3gpp")
+        y = x + sig * (rng.standard_normal(4096) + 1j * rng.standard_normal(4096)).astype(np.complex64) / math.sqrt(2)
+        y = y / np.sqrt(np.mean(np.abs(y) ** 2))
+        out[name] = np.array([float(decision_evm(y, n2, order="3gpp")) for n2, _ in QAM_SCHEMES])
+    return out
+
+
+def modulation_of(d, snr_db: float | None = None) -> dict:
+    """The data constellation of equalised, unit-power symbols (QPSK .. 256QAM, TS 36.211 7.1 / 38.211 5.1 maps). With
+    an SNR estimate: the order whose expected decision EVMs (against all four orders, `_evm_fingerprint`) are nearest
+    to the measured ones, named only when it is clearly nearer than the next (ratio 0.6); without one: the lowest
+    order whose decision EVM is below half its own half minimum distance."""
+    from ..dsp.ofdm_rx import decision_evm
+    if d is None or d.size < 12:
+        return {"modulation": "unknown"}
+    y = np.asarray(d, dtype=np.complex64).reshape(-1)
+    ev = np.array([float(decision_evm(y, name, order="3gpp")) for name, _ in QAM_SCHEMES])
+    out = {"evm": {name: round(float(v), 3) for (name, _), v in zip(QAM_SCHEMES, ev)}}
+    if snr_db is None:
+        out["modulation"] = next((name for (name, half), v in zip(QAM_SCHEMES, ev) if v < 0.5 * half), "unknown")
+        return out
+    # the effective SNR of the equalised symbols is below the energy SNR (channel-estimate error): fit it, <= energy SNR
+    top = int(np.clip(round(snr_db) + 1, 1, 40))
+    best = {}
+    for s_db in range(0, top + 1):
+        fp = _evm_fingerprint(float(s_db))
+        for n, _ in QAM_SCHEMES:
+            dd = float(np.sqrt(np.mean((fp[n] - ev) ** 2)))
+            if n not in best or dd < best[n][0]:
+                best[n] = (dd, s_db)
+    dist = sorted((v[0], n) for n, v in best.items())
+    out["modulation"] = dist[0][1] if dist[0][0] < 0.6 * dist[1][0] else "unknown"
+    out["snr_db"] = round(float(snr_db), 1)
+    out["effective_snr_db"] = best[dist[0][1]][1]
+    return out
+
+
+def allocation_snr_db(fe: UlFront, b: int, symbols, k0: int, M: int) -> float:
+    """Per-RE SNR of an allocation: mean energy on its subcarriers over the given symbols against the noise floor."""
+    xp = xp_of(fe.grid)
+    ss = [int(s) for s in symbols if 0 <= int(s) < fe.S and fe.valid[b, int(s)]]
+    if not ss:
+        return 0.0
+    e = float(to_host((xp.abs(fe.grid[b][xp.asarray(np.array(ss))][:, k0: k0 + M]) ** 2).mean()))
+    return 10 * math.log10(max(e / fe.floor - 1.0, 1e-3))
+
+
+# ============================================================================================ emission helpers
+MAX_CUT_SAMPLES = 8e6             # samples of the cut's rate analysed for activity (whole 1 s up to ~7 MHz boxes)
+LTE_GRID_OFFSETS_HZ = (2500.0, 7500.0, 12500.0)      # (100 kHz raster + 7.5 kHz) mod 15 kHz
+NR_GRID_OFFSETS_HZ = (0.0, 5000.0, 10000.0)          # 100 kHz raster, no half-subcarrier shift
+
+
+def cut_bandwidth(box_bw: float) -> float:
+    """Band to cut around a detector box: the box plus max(25 %, 360 kHz) on each side."""
+    bw = max(float(box_bw), 180e3)
+    return min(bw + 2.0 * max(0.25 * bw, 360e3), 100e6)
+
+
+def cut(em, oversample: float = 1.25):
+    """(iq, fs, t0, band_hz) of the analysed band of an emission, cached in em.cache (the demodulator reuses it)."""
+    band = cut_bandwidth(em.bw)
+    dur = em.source.duration if em.t1 is None else em.t1 - em.t0
+    dur = min(dur, MAX_CUT_SAMPLES / (oversample * band))
+    key = ("ul_cut", float(em.fc), band, float(oversample), em.t0, round(dur, 6))
+    if key not in em.cache:
+        try:
+            iq, fs, t0 = em.extract(em.fc, band, oversample, t0=em.t0, t1=em.t0 + dur)
+        except OutOfSpan:                              # a snippet cut tight around the box: no margin to add
+            band = max(float(em.bw), 180e3)
+            iq, fs, t0 = em.extract(em.fc, band, oversample, t0=em.t0, t1=em.t0 + dur)
+        em.cache[key] = (iq, fs, t0, band)
+    return em.cache[key]
+
+
+def dl_cells(em, cand=None, rat: str = "lte") -> list[dict]:
+    """The paired downlink cells handed over by the cascade (convention: cand.hints["dl_cells"] or
+    em.meta["dl_cells"], dicts with rat, pci, fc_hz, frame_start_s, scs_hz, duplex; optional cfo_hz)."""
+    cells = []
+    for src in ((cand.hints if cand is not None else {}), getattr(em, "meta", {}) or {}):
+        for c in src.get("dl_cells", []) or []:
+            if str(c.get("rat", "lte")).lower() == rat and c.get("pci") is not None:
+                cells.append(c)
+    return cells
+
+
+def lo_ppm(cells: list[dict]):
+    """Receiver LO error (ppm) from a paired downlink cell's measured carrier offset, when it carries one."""
+    v = [float(c["cfo_hz"]) / float(c["fc_hz"]) * 1e6 for c in cells if c.get("cfo_hz") is not None and c.get("fc_hz")]
+    return float(np.median(v)) if v else None
+
+
+def grid_offset(fc_hz: float, cfo_hz: float, scs: float = 15e3, ppm=None) -> dict:
+    """Absolute subcarrier-grid offset (fc + measured grid offset) mod the SCS, LO error removed when known; the nearest
+    LTE (raster + 7.5 kHz) and NR (raster) values."""
+    f = (fc_hz + cfo_hz - (0.0 if ppm is None else ppm * 1e-6 * fc_hz)) % scs
+    dist = lambda ref: min(min(abs(f - r), scs - abs(f - r)) for r in ref)  # noqa: E731
+    d_lte, d_nr = dist(LTE_GRID_OFFSETS_HZ), dist(NR_GRID_OFFSETS_HZ)
+    return {"grid_offset_hz": round(f, 1), "grid_lte_like_hz": round(d_lte, 1), "grid_nr_like_hz": round(d_nr, 1),
+            "grid_class": ("LTE (half-subcarrier shift)" if d_lte < d_nr else "NR (no shift)") if scs == 15e3 else "",
+            "lo_calibrated": ppm is not None}
