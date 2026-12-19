@@ -174,6 +174,7 @@ def stf_candidates(x2, block: int = 1 << 20):
     E, N = x2.shape
     L, W, S = STF_LAG, STF_WIN, STF_SMOOTH
     ov = 1024
+    block = int(min(block, max(N - ov, 1)))                            # a short row is one block of its own length
     nb = max(1, int(math.ceil(max(N - ov, 1) / block)))
     starts = np.arange(nb, dtype=np.int64) * block
     Lb = block + ov
