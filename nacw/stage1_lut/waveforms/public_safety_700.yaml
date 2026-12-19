@@ -17,7 +17,9 @@ descriptor:
   envelope: constant
   deviation_hz: {peak_min: 1.0e3, peak_max: 6.0e3}
 variants:
-  - {id: p25p1, suffix: P25_Phase1, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}], mod_index: [0.75]}}
+  # corrected 2026-12-19 (C013): P25 phase 1 simulcast (LSM / CQPSK) on these channels measures as psk with a linear envelope,
+  # so the P25 variant is labelled by its 4800 sym/s rate whatever the class (research record 03/p25_phase1_lsm); was modulation [fsk]
+  - {id: p25p1, suffix: P25_Phase1, descriptor: {modulation: [fsk, psk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}], mod_index: [0.75]}}
   - {id: p25p2, suffix: P25_Phase2, descriptor: {modulation: [psk, fsk], symbol_rate_hz: [{value: 6000.0, tol: 0.02}], timing: {pri_s: [{value: 60.0e-3, tol: 0.03}], burst_s: {min: 25.0e-3, max: 30.0e-3}}}}
   - {id: analog_fm, suffix: analog_FM, descriptor: {modulation: [fm]}}
 requires: [bandwidth]
@@ -25,4 +27,4 @@ requires: [bandwidth]
 synth: {kind: lmr_mix, kinds: [c4fm, c4fm, nbfm_voice], channel_hz: 12.5e3}
 sweep: {default: false, antenna_group: low, centers_hz: [772.0e6], rates_hz: [10.0e6], gain_start_db: 45}
 
-source: "47 CFR 90 Subpart R (769-775 / 799-805 MHz narrowband, 6.25 kHz raster, 12.5 kHz channels); TIA-102.BAAA-A (P25 Phase 1 C4FM 4800 sym/s); TIA-102.BBAB (P25 Phase 2: 2-slot TDMA, 12 kbps, outbound H-DQPSK 6000 sym/s, 30 ms slots in a 360 ms superframe); band 14 (758-768 / 788-798 MHz) is FirstNet LTE and matches cell_700_*"
+source: "47 CFR 90 Subpart R (769-775 / 799-805 MHz narrowband, 6.25 kHz raster, 12.5 kHz channels); TIA-102.BAAA-A (P25 Phase 1 C4FM 4800 sym/s; LSM / CQPSK simulcast at the same rate measures as psk); TIA-102.BBAB (P25 Phase 2: 2-slot TDMA, 12 kbps, outbound H-DQPSK 6000 sym/s, 30 ms slots in a 360 ms superframe); band 14 (758-768 / 788-798 MHz) is FirstNet LTE and matches cell_700_*"

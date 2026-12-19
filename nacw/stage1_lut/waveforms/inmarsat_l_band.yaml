@@ -14,8 +14,14 @@ iq_signature: flat_top
 descriptor:
   modulation: [psk]
   envelope: linear
-  symbol_rate_hz: [{value: 1200.0, tol: 0.02}, {value: 33.6e3, tol: 0.02}, {value: 151.2e3, tol: 0.02}, {value: 10.5e3, tol: 0.02}]
+  # corrected 2026-12-19 (C069): Std-C 1200; Aero 600, 1200, 4200 (8.4 kbit/s OQPSK), 5250 (10.5 kbit/s OQPSK: 10.5e3 was the bit
+  # rate); BGAN forward 8.4, 33.6, 84, 151.2, 168 kBd and return 16.8 / 67.2 kBd (SatDump Inmarsat.json; ETSI TS 102 744-2-1,
+  # https://www.etsi.org/deliver/etsi_ts/102700_102799/1027440201/01.01.01_60/ts_1027440201v010101p.pdf); was [1200, 33.6e3, 151.2e3, 10.5e3]
+  symbol_rate_hz: [{value: 1200.0, tol: 0.02, note: Std-C / Aero}, {value: 600.0, tol: 0.02, note: Aero}, {value: 4200.0, tol: 0.02, note: Aero 8.4 kbit/s OQPSK},
+                   {value: 5250.0, tol: 0.02, note: Aero 10.5 kbit/s OQPSK}, {value: 8.4e3, tol: 0.02, note: BGAN fwd}, {value: 16.8e3, tol: 0.02, note: BGAN rtn},
+                   {value: 33.6e3, tol: 0.02, note: BGAN fwd}, {value: 67.2e3, tol: 0.02, note: BGAN rtn}, {value: 84.0e3, tol: 0.02, note: BGAN fwd},
+                   {value: 151.2e3, tol: 0.02, note: BGAN fwd}, {value: 168.0e3, tol: 0.02, note: BGAN fwd}]
 
 sweep: {default: false, antenna_group: high, centers_hz: [1542.0e6], rates_hz: [40.0e6]}
 
-source: "Inmarsat system definition (Std-C: BPSK 1200 sym/s; BGAN: QPSK / 16-QAM 33.6 / 151.2 ksym/s in 200 kHz channels; Classic Aero: 600 / 1200 / 10500 bps); 47 CFR 25"
+source: "Inmarsat system definition (Std-C: BPSK 1200 sym/s; Classic Aero: 600 / 1200 / 8400 / 10500 bps, the last two OQPSK at 4200 / 5250 sym/s); BGAN (ETSI TS 102 744-2-1): forward QPSK / 16 / 32 / 64-QAM at 8.4-168 kBd, RRC 0.25 (0.13), 80 ms frames; return 16-QAM / pi/4-QPSK bursts in 5 / 20 / 80 ms slots, bearers 10.5-189.84 kHz in 200 kHz channels (corrected 2026-12-19 C071); 47 CFR 25"

@@ -16,7 +16,9 @@ descriptor:
   envelope: gaussian
   ofdm: {scs_hz: [30.0e3, 15.0e3], cp_s: [2.34e-6, 2.86e-6, 4.69e-6]}
   spectral: {carrier_line: false, rolloff: steep}
-  timing: {period_s: [{value: 2.5e-3, tol: 0.02}, {value: 5.0e-3, tol: 0.02}], duty: {min: 0.5, max: 0.9}}
+  # corrected 2026-12-19 (C004): LTE band 48 uses CBRS Alliance UL/DL configuration 1 or 2, both with a 5 ms switch period (5 ms
+  # first); 2.5 ms kept for NR n48, whose pattern the research record lists as unverified; was [2.5e-3, 5.0e-3]
+  timing: {period_s: [{value: 5.0e-3, tol: 0.02, note: LTE configuration 1 / 2}, {value: 2.5e-3, tol: 0.02, note: NR DDDSU (unverified for n48)}], duty: {min: 0.5, max: 0.9}}
 variants:
   - {id: nr30, suffix: NR_30kHz, descriptor: {ofdm: {scs_hz: [30.0e3], cp_s: [2.34e-6, 2.86e-6]}}}
   - {id: lte15, suffix: LTE_15kHz, descriptor: {ofdm: {scs_hz: [15.0e3], cp_s: [4.69e-6]}}}
@@ -30,4 +32,4 @@ sweep:
   rates_hz: [200.0e6]
   gain_start_db: 45
 
-source: "47 CFR 96 (CBRS 3550-3700 MHz, 10 MHz channels, GAA/PAL); 3GPP TS 38.101-1 (n48, 30 kHz SCS) and TS 36.101 (band 48 LTE TDD, 15 kHz); deployment: TDD patterns DDDSU (2.5 ms) or DDDSUUDDDD (5 ms)"
+source: "47 CFR 96 (CBRS 3550-3700 MHz, 10 MHz channels, GAA/PAL); 3GPP TS 38.101-1 (n48, 30 kHz SCS) and TS 36.101 (band 48 LTE TDD, 15 kHz); deployment: LTE band 48 CBRS Alliance mandatory UL/DL configuration 1 (DSUUDDSUUD) or 2 (DSUDDDSUDD), both 5 ms switch periodicity, phase synchronised; NR n48 aligned to those (pattern unverified); PAL only in 3550-3650, GAA 3550-3700 (47 CFR 96.11) (CBRS standards overview, Rao and Yallapragada 2020, https://oregon.chapters.comsoc.org/wp-content/uploads/sites/71/2021/01/CBRS-Standards-and-Commercialization-Rao-Yallapragada-Sept-15_2020.pdf)"

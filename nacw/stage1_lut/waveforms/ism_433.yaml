@@ -20,4 +20,4 @@ requires: [bandwidth, burst]
 synth: {kind: ook_burst, bitrate: [1000.0, 10000.0], bits: [24, 200], repeats: [3, 8], repeat_gap_s: [0.01, 0.1]}
 sweep: {default: false, antenna_group: low, centers_hz: [433.92e6], rates_hz: [5.0e6], gain_start_db: 50}
 
-source: "47 CFR 15.231 / 15.240 (433.05-434.79 MHz remote controls, sensors, TPMS: OOK / ASK or 2-FSK, 1-20 kbps, bursts of 10-200 ms repeated several times)"
+source: "47 CFR 15.231 (any frequency above 70 MHz outside the restricted bands: 433.92 MHz remotes and sensors, periodic sensors such as weather stations and TPMS under 15.231(e); OOK / ASK or 2-FSK, 1-20 kbps, bursts of 10-200 ms repeated several times). 15.240 covers only shipping-container RFID in 433.5-434.5 MHz at ports, rail terminals and warehouses; 433.05-434.79 MHz is the ITU Region 1 ISM band with no US status. US emitters cluster within about +-0.3 MHz of 433.92 MHz (Somfy RTS 433.42 MHz, Lutron Clear Connect 431-437 MHz, Kidde 434.3 MHz are the exceptions) (corrected 2026-12-19 C103)"

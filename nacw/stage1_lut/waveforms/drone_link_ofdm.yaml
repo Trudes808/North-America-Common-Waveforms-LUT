@@ -7,7 +7,10 @@ tier: C
 
 freq_ranges_hz: [[2400.0e6, 2483.5e6], [5725.0e6, 5850.0e6]]
 band_exclusive: false
-bandwidth_hz: {min: 8.0e6, nominal: 10.0e6, max: 40.0e6}
+# corrected 2026-12-19 (C053, C054): narrow FHSS uplink and 3 MHz modes exist (min 1.4 MHz, was 8.0e6; tmbinc ocusync2 README,
+# https://raw.githubusercontent.com/tmbinc/random/master/dji/ocusync2/README.md); OcuSync numerology 15 kHz subcarriers, CP 72 / 80
+# or 144 / 160 samples (4.69 / 5.21 us), DroneID bursts every 600 ms (https://github.com/RUB-SysSec/DroneSecurity src/helpers.py, Packet.py)
+bandwidth_hz: {min: 1.4e6, nominal: 10.0e6, max: 40.0e6}
 
 temporal: bursty
 burst_s: {min: 0.5e-3, max: 10.0e-3}
@@ -15,8 +18,9 @@ iq_signature: flat_top
 descriptor:
   modulation: [ofdm]
   envelope: gaussian
-  timing: {burst_s: {min: 0.5e-3, max: 10.0e-3}}
+  ofdm: {scs_hz: [15.0e3], cp_s: [4.69e-6, 5.21e-6]}
+  timing: {burst_s: {min: 0.5e-3, max: 10.0e-3}, period_s: [{value: 0.6, tol: 0.02, note: DroneID burst period}]}
 
 sweep: {default: false}
 
-source: "FCC equipment authorisations (DJI OcuSync 2/3: OFDM 10 / 20 / 40 MHz, proprietary numerology, frequency hopping in 2.4 and 5.8 GHz); 47 CFR 15.247"
+source: "FCC equipment authorisations (DJI OcuSync 2/3: OFDM 10 / 20 / 40 MHz, frequency hopping in 2.4 and 5.8 GHz, narrow FHSS uplink and 3 MHz modes); RUB-SysSec DroneSecurity (OcuSync: 15 kHz subcarriers, 1024-FFT at 15.36 MSps / 2048 at 30.72 MSps, CP 72/80 or 144/160 samples; DroneID every 600 ms, Zadoff-Chu roots 600 / 147 for stage 2); 47 CFR 15.247"

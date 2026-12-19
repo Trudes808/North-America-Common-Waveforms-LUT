@@ -1,7 +1,8 @@
 """Helpers of the tests: where the baselines and the real captures are, and how a classifier report is compared.
 
-The baselines are outputs of the unmodified code of commit f60ea81. The decode_waveforms.py protocol names in them
-("rds", "adsb", ...) are mapped to the stage-3 waveform ids before comparing.
+The baselines are outputs of the unmodified code of commit f60ea81 (*_f60ea81.*: the uncorrected library) or of the
+corrected library (*_corrected.*). The decode_waveforms.py protocol names in the f60ea81 files ("rds", "adsb", ...)
+are mapped to the stage-3 waveform ids before comparing; the corrected files already hold the stage-3 ids.
 """
 from __future__ import annotations
 
@@ -69,7 +70,7 @@ def compare_regions(old: list[dict], new: list[dict], columns: list[str], map_ol
 
 
 # ------------------------------------------------------------------------------------------------ batch measurement
-# Decisions of the batched measurement (stage1_lut.measure_batch) against the f60ea81 baselines: these columns must
+# Decisions of the batched measurement (stage1_lut.measure_batch) against the pinned baselines: these columns must
 # be identical (confidence within CONF_TOL); the SDW summary columns may move by measurement rounding (SDW_TOL).
 DECISION_COLUMNS = ["estimate", "entry", "variant", "verified", "contradictions", "decoded"]
 CONF_TOL = 0.005

@@ -26,4 +26,4 @@ synth: {kind: wifi_ofdm, bw_hz: [20.0e6, 80.0e6], scs_hz: 78.125e3, beacon_s: 10
 sweep: {default: false, antenna_group: high, centers_hz: [6000.0e6, 6500.0e6], rates_hz: [200.0e6], gain_start_db: 45}
 radio_min: x410
 
-source: "IEEE 802.11ax-2021 / 802.11be (6 GHz: HE / EHT only, 78.125 kHz subcarriers with a legacy 312.5 kHz preamble; 20-320 MHz; channels at 5955 + 20 k MHz); 47 CFR 15.407 (U-NII-5..8, 5925-7125 MHz)"
+source: "IEEE 802.11ax-2021 / 802.11be (6 GHz: HE / EHT only, 78.125 kHz subcarriers with a legacy 312.5 kHz preamble; 20-320 MHz, EHT 320 MHz with FFT 4096 at the same 78.125 kHz spacing (ns-3 eht-phy.cc; C020); channels at 5955 + 20 k MHz, channel 2 at 5935 MHz, preferred scanning channels where channel mod 16 = 5); 47 CFR 15.407 (U-NII-5..8, 5925-7125 MHz; device classes: LPI 5 dBm/MHz / 30 dBm, standard power and fixed client under AFC in U-NII-5 / U-NII-7 23 dBm/MHz / 36 dBm, VLP -5 dBm/MHz / 14 dBm outdoors allowed, geofenced variable-power AP 11 dBm/MHz / 24 dBm in U-NII-5 / U-NII-7; corrected 2026-12-19 C021)"

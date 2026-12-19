@@ -1,12 +1,13 @@
-"""The classifier on nine N320 OTA stress captures (M12-S detector masks, decoders on) reproduces f60ea81 row for row.
+"""The classifier on nine N320 OTA stress captures (M12-S detector masks, decoders on) reproduces the pinned run row for row.
 
-Expected: tests/data/real_regions_f60ea81.csv, written by `lut_classify.py <OTA>/<capture> --masks M12S --no-write
---attempt-decode --quiet` at f60ea81. With the legacy measurement (`--measure legacy`): per track the same estimate,
-entry, variant, confidence, verified and contradicting fields, SDW summary and decoded waveform (old protocol names
-mapped). With the batched measurement (`--measure batch`, on NumPy and, with a GPU, on CuPy): the same estimate,
-entry, variant, verified, contradicting fields and decoded waveform, the confidence within 0.005, and the SDW summary
-within its rounding tolerance (tests/_helpers.SDW_TOL). `data` + `slow` (0.5 to 4 minutes a capture on one core for
-the legacy and NumPy runs); the 100 MSps capture (5 minutes or more) also needs NACW_SLOW_REAL=1. A preprocessed sweep
+Expected: tests/data/real_regions_corrected.csv, written by `nacw classify <OTA>/<capture> --masks M12S --no-write
+--attempt-decode --quiet` with the corrected library (docs/catalog/CORRECTIONS_APPLIED.md): per track the same
+estimate, entry, variant, confidence, verified and contradicting fields, SDW summary and decoded waveform with the legacy
+measurement (`--measure legacy`); with the batched measurement (`--measure batch`, NumPy and, with a GPU, CuPy) the
+same decisions, the confidence within 0.005 and the SDW summary within its rounding tolerance. The run of the
+uncorrected library at f60ea81 is kept as tests/data/real_regions_f60ea81.csv (old protocol names; every row that
+differs is explained in CORRECTIONS_APPLIED.md). `data` + `slow` (0.5 to 4 minutes a capture on one core); the 100 MSps
+capture (5 minutes or more) also needs NACW_SLOW_REAL=1. A preprocessed sweep
 folder whose summary points to another machine is read with --data-root (test_data_root_finds_the_recordings).
 
     python -m pytest -m data tests/test_real_captures.py [NACW_SLOW_REAL=1]
@@ -34,13 +35,16 @@ PARAMS = [pytest.param(c, id=c.split("_")[1] + "_" + c.split("_")[2]) for c in C
 
 @pytest.fixture(scope="module")
 def baseline():
-    rows = read_rows(DATA / "real_regions_f60ea81.csv")
+    rows = read_rows(DATA / "real_regions_corrected.csv")
     by = {}
     for r in rows:
         by.setdefault(r["capture"], []).append(r)
     return by, sdw_columns(list(rows[0]))
 
 
+# the stage-1 measurement engine: legacy (measure_track per track) must reproduce every column; batch
+# (stage1_lut.measure_batch, NumPy and, with a GPU, CuPy) the same decisions, the confidence within 0.005 and the SDW
+# summary within its rounding tolerance (tests/_helpers.SDW_TOL)
 ENGINES = [pytest.param(("legacy", None), id="legacy"), pytest.param(("batch", "numpy"), id="batch-numpy"),
            pytest.param(("batch", "cupy"), id="batch-cupy", marks=pytest.mark.gpu)]
 
@@ -49,7 +53,7 @@ ENGINES = [pytest.param(("legacy", None), id="legacy"), pytest.param(("batch", "
 @pytest.mark.slow
 @pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("capture", PARAMS)
-def test_real_capture_matches_f60ea81(capture, engine, ota, baseline, tmp_path, monkeypatch):
+def test_real_capture_matches_corrected(capture, engine, ota, baseline, tmp_path, monkeypatch):
     by, sdw_cols = baseline
     if not (ota / capture).is_dir():
         pytest.skip(f"{capture} not in {ota}")
@@ -63,9 +67,9 @@ def test_real_capture_matches_f60ea81(capture, engine, ota, baseline, tmp_path, 
     new = read_rows(tmp_path / "lut_regions.csv")
     old = by[capture]
     if measure == "legacy":
-        assert compare_regions(old, new, REGION_COLUMNS + sdw_cols) == []
+        assert compare_regions(old, new, REGION_COLUMNS + sdw_cols, map_old=False) == []
     else:
-        dec, sdw = compare_decisions(old, new, sdw_cols)
+        dec, sdw = compare_decisions(old, new, sdw_cols, map_old=False)
         assert dec == [] and sdw == [], (dec, sdw)
 
 

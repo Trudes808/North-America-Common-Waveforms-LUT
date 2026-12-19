@@ -16,7 +16,9 @@ iq_signature: peaked
 descriptor:
   modulation: [fsk]
   envelope: constant
-  symbol_rate_hz: [{value: 9600.0, tol: 0.03, note: R1}, {value: 40.0e3, tol: 0.03, note: R2}, {value: 100.0e3, tol: 0.03, note: R3}]
+  # corrected 2026-12-19 (C082): R1 is Manchester coded, 9.6 kbit/s but 19.2 kbaud on air (ITU-T G.9959 Table 7-2,
+  # https://www.itu.int/rec/T-REC-G.9959-201501-I); was 9600.0 (R1)
+  symbol_rate_hz: [{value: 19.2e3, tol: 0.03, note: R1 Manchester chips}, {value: 40.0e3, tol: 0.03, note: R2}, {value: 100.0e3, tol: 0.03, note: R3}]
   deviation_hz: {peak_min: 15.0e3, peak_max: 35.0e3}
   timing: {burst_s: {min: 2.0e-3, max: 60.0e-3}}
 requires: [channels, bandwidth, burst]
@@ -24,4 +26,4 @@ requires: [channels, bandwidth, burst]
 synth: {kind: fsk_burst, symbol_rate_hz: 40.0e3, h: 1.0, bt: null, burst_bits: [100, 512], rate_per_s: [1, 10]}
 sweep: {default: false}
 
-source: "ITU-T G.9959 (Z-Wave: US 908.40 MHz R1 9.6 kbps / R2 40 kbps FSK +-20 kHz, 916.00 MHz R3 100 kbps GFSK +-29 kHz; frames up to 64 bytes; beam frames up to 1.1 s)"
+source: "ITU-T G.9959 (Z-Wave: US 908.40 MHz R1 9.6 kbps Manchester = 19.2 kbaud on air (Table 7-2) / R2 40 kbps FSK +-20 kHz, 916.00 MHz R3 100 kbps GFSK +-29 kHz; frames up to 64 bytes (R3 up to 170 bytes); beam frames up to 1.1 s)"

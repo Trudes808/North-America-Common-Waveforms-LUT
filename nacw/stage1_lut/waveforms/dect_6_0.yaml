@@ -17,7 +17,9 @@ descriptor:
   envelope: constant
   mod_index: [0.5]
   symbol_rate_hz: [{value: 1.152e6, tol: 0.02}]
-  deviation_hz: {peak_min: 230.0e3, peak_max: 350.0e3}
+  # corrected 2026-12-19 (C080): EN 300 175-2 5.4.3: case A 259-403 kHz, case B 202-403 kHz, nominal 288 kHz (https://www.etsi.org/deliver/etsi_en/300100_300199/30017502/02.09.01_60/en_30017502v020901p.pdf);
+  # was {peak_min: 230.0e3, peak_max: 350.0e3}
+  deviation_hz: {peak_min: 202.0e3, peak_max: 403.0e3}
   timing:
     burst_s: {min: 0.08e-3, max: 0.8e-3}
     pri_s: [{value: 10.0e-3, tol: 0.02, note: frame}, {value: 416.7e-6, tol: 0.03, note: slot}]
@@ -28,4 +30,4 @@ waveforms: [dect]
 synth: {kind: fsk_burst, symbol_rate_hz: 1.152e6, h: 0.5, bt: 0.5, burst_bits: [420], frame_s: 10.0e-3, slots_per_frame: 24, active_slots: [1, 4], codec: dect}
 sweep: {default: false, antenna_group: high, centers_hz: [1925.0e6], rates_hz: [12.5e6], gain_start_db: 50}
 
-source: "ETSI EN 300 175-2/-3 (DECT: GFSK BT 0.5, +-288 kHz, 1.152 Mbit/s, 10 ms frames of 24 slots = 416.7 us, full-slot burst 420 bits = 364.6 us; carriers 1.728 MHz apart); 47 CFR 15 Subpart D (UPCS 1920-1930 MHz: 5 carriers 1921.536 + k x 1.728 MHz); a fixed part keeps a dummy bearer on one slot of every frame"
+source: "ETSI EN 300 175-2/-3 (DECT: GFSK BT 0.5, +-288 kHz, 1.152 Mbit/s, 10 ms frames of 24 slots = 416.7 us, full-slot burst 420 bits = 364.6 us; carriers 1.728 MHz apart); 47 CFR 15 Subpart D (UPCS 1920-1930 MHz: 5 carriers 1921.536 + k x 1.728 MHz, EN 300 175-2 Annex F carriers c = 23..27); a fixed part keeps a dummy bearer on one slot of every frame; deviation case A 259-403 kHz / case B 202-403 kHz (EN 300 175-2 5.4.3); sync words RFP 0xAAAAE98A / PP 0x55551675 (stage 2) (corrected 2026-12-19 C080, C081)"

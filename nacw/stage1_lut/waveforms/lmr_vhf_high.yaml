@@ -21,7 +21,9 @@ variants:
   - {id: analog_fm, suffix: analog_FM, descriptor: {modulation: [fm], deviation_hz: {peak_min: 1.5e3, peak_max: 6.0e3}}}
   - {id: p25, suffix: P25, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}], mod_index: [0.75], deviation_hz: {peak_min: 1.5e3, peak_max: 2.2e3}}}
   - {id: dmr, suffix: DMR, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}], mod_index: [0.81], timing: {pri_s: [{value: 60.0e-3, tol: 0.03, note: 2-slot TDMA}], burst_s: {min: 25.0e-3, max: 30.0e-3}}}}
-  - {id: nxdn, suffix: NXDN, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 2400.0, tol: 0.02}, {value: 4800.0, tol: 0.02}], mod_index: [0.875]}}
+  # corrected 2026-12-19 (C014): modulation index 0.875 holds for the 2400 sym/s mode only; the 4800 sym/s mode deviates +-2400 Hz
+  # (index 1.0) (research record 03/nxdn, NXDN TS 1-A); was mod_index [0.875]
+  - {id: nxdn, suffix: NXDN, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 2400.0, tol: 0.02}, {value: 4800.0, tol: 0.02}], mod_index: [0.875, 1.0]}}
 requires: [bandwidth]
 requires_descriptors: 0            # deliberately coarse catch-all: the band + timing label stands; descriptors add the variant
 waveforms: [p25_phase1, dmr]
@@ -35,4 +37,4 @@ sweep:
   rates_hz: [25.0e6]        # covers marine, AIS, NWR, LMR and railroad in one look
   gain_start_db: 45
 
-source: "47 CFR 90 (150.8-174 MHz, 12.5 / 25 kHz channels, NBFM 11K0F3E +-2.5 kHz, 16K0F3E +-5 kHz); TIA-102.BAAA-A (P25 Phase 1 C4FM: 4800 sym/s 4-level FSK, deviations +-600 / +-1800 Hz); ETSI TS 102 361-1 (DMR: 4FSK 4800 sym/s, deviations +-648 / +-1944 Hz, 2-slot TDMA, 30 ms slots); NXDN TS 1-A (4FSK 2400 / 4800 sym/s)"
+source: "47 CFR 90 (150.8-174 MHz, 12.5 / 25 kHz channels, NBFM 11K0F3E +-2.5 kHz, 16K0F3E +-5 kHz); TIA-102.BAAA-A (P25 Phase 1 C4FM: 4800 sym/s 4-level FSK, deviations +-600 / +-1800 Hz); ETSI TS 102 361-1 (DMR: 4FSK 4800 sym/s, deviations +-648 / +-1944 Hz, 2-slot TDMA, 30 ms slots); NXDN TS 1-A (4FSK 2400 sym/s at h 0.875, 4800 sym/s at +-2400 Hz, h 1.0)"

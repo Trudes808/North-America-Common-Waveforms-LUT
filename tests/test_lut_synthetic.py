@@ -2,12 +2,16 @@
 them from their ground-truth boxes (detector bypassed, decoders on), and score labels and descriptor verification per
 entry.
 
-Expected (f60ea81, tests/data/lut_synth*_f60ea81.csv): on the 189 captures of seed 1 (3 draws, 1 s, SNR 10-30 dB),
-166 exact / 3 parent / 20 signal / 0 wrong, and per capture the same label, entry, variant, confidence, verified and
-contradicting fields, SDW summary and decoded waveform (old protocol names mapped to the stage-3 ids); with the
-batched measurement (NumPy, and CuPy with a GPU) the same decisions, the confidence within 0.005 and the SDW summary
-within its rounding tolerance. `slow`: generation takes about 7 minutes and 22 GB (set NACW_SYNTH_DIR to reuse a
-generation, which is generated once per session otherwise), classification about 17 minutes per engine on a CPU.
+Expected (corrected library, tests/data/lut_synth*_corrected.csv): on the 189 captures of seed 1 (3 draws, 1 s, SNR
+10-30 dB), 163 exact / 2 parent / 23 signal / 0 wrong, plus one capture that holds no emission (the LoRa recipe drew
+no burst inside its 1 s: `n_bursts` 0, scored `none`), and per capture the same label, entry, variant, confidence,
+verified and contradicting fields, SDW summary and decoded waveform. The captures are generated from each entry's own descriptor,
+so the corrected library generates a different set from the one of f60ea81 (tests/data/lut_synth*_f60ea81.csv: 166
+exact / 3 parent / 20 signal / 0 wrong, kept for comparison; docs/catalog/CORRECTIONS_APPLIED.md compares the two and
+the f60ea81 set classified with the corrected library). `slow`: generation takes about 7 minutes and 22 GB (set
+NACW_SYNTH_DIR to reuse a generation of the corrected library), classification about 17 minutes per measurement
+engine on a CPU. The batched measurement (`--measure batch`, NumPy and, with a GPU, CuPy) must give the same
+decisions, the confidence within 0.005 and the SDW summary within its rounding tolerance.
 
     python -m pytest -m slow tests/test_lut_synthetic.py
     python -m tests.test_lut_synthetic --out /tmp/lut_synth --draws 4 --snr 10 30 [--attempt-decode]   # report
@@ -32,7 +36,7 @@ from nacw import cli
 from nacw.core.library import entry_by_id, load_library
 
 from nacw.core.backend import gpu_available
-from tests._helpers import CONF_TOL, DATA, REGION_COLUMNS, compare_decisions, compare_regions, map_protocols, read_rows, sdw_columns
+from tests._helpers import CONF_TOL, DATA, REGION_COLUMNS, compare_decisions, compare_regions, read_rows, sdw_columns
 
 HERE = Path(__file__).resolve().parent
 
@@ -148,51 +152,58 @@ def write_report(results: list[dict], res_dir: Path, draws: int, dur: float, snr
 
 @pytest.fixture(scope="session")
 def synth_dir(tmp_path_factory) -> Path:
-    """The 189-capture generation (seed 1, 3 draws), made once per session (or $NACW_SYNTH_DIR)."""
+    """The 189-capture generation of the corrected library (seed 1, 3 draws): $NACW_SYNTH_DIR, else made once per
+    session."""
+    pinned = read_rows(DATA / "lut_synthetic_rows_corrected.csv")
     reuse = os.environ.get("NACW_SYNTH_DIR")
     if reuse and (Path(reuse) / "index.json").exists():
-        return Path(reuse)
+        out = Path(reuse)
+        stems = sorted(p.name[: -len(".truth.json")] for p in out.glob("*.truth.json"))
+        if stems != sorted(r["capture"] for r in pinned):
+            pytest.fail(f"NACW_SYNTH_DIR={reuse} holds another generation (another library or seed): regenerate it with `nacw synth`")
+        return out
     out = tmp_path_factory.mktemp("lut_synth")
     generate(out)
     return out
 
 
+# legacy: every column as pinned; batch (NumPy, CuPy with a GPU): the same decisions, the confidence within 0.005 and the
+# SDW summary within its rounding tolerance (tests/_helpers.SDW_TOL)
 ENGINES = [pytest.param(("legacy", None), id="legacy"), pytest.param(("batch", "numpy"), id="batch-numpy"),
            pytest.param(("batch", "cupy"), id="batch-cupy", marks=pytest.mark.gpu)]
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("engine", ENGINES)
-def test_end_to_end_synthetic_matches_f60ea81(engine, synth_dir, tmp_path_factory, monkeypatch):
-    """legacy: every column identical to f60ea81. batch (NumPy, CuPy): the same decisions, the confidence within
-    0.005 and the SDW summary within its rounding tolerance (tests/_helpers.SDW_TOL)."""
+def test_end_to_end_synthetic_matches_corrected(engine, synth_dir, tmp_path_factory, monkeypatch):
     measure, backend = engine
     if backend == "cupy" and not gpu_available():
         pytest.skip("no GPU")
     if backend:
         monkeypatch.setenv("NACW_BACKEND", backend)
+    pinned = read_rows(DATA / "lut_synthetic_rows_corrected.csv")
     out = synth_dir
     report = tmp_path_factory.mktemp(f"lut_synth_report_{measure}_{backend}")
     classify(out, report, measure=measure)
     new_regions = read_rows(report / "lut_regions.csv")
-    old_regions = read_rows(DATA / "lut_synth_regions_f60ea81.csv")
+    old_regions = read_rows(DATA / "lut_synth_regions_corrected.csv")
     sdw_cols = sdw_columns(list(old_regions[0]))
     if measure == "legacy":
-        assert compare_regions(old_regions, new_regions, REGION_COLUMNS + sdw_cols) == []
+        assert compare_regions(old_regions, new_regions, REGION_COLUMNS + sdw_cols, map_old=False) == []
     else:
-        dec, sdw = compare_decisions(old_regions, new_regions, sdw_cols)
+        dec, sdw = compare_decisions(old_regions, new_regions, sdw_cols, map_old=False)
         assert dec == [] and sdw == [], (dec, sdw)
     results = score(out, report)
-    old = read_rows(DATA / "lut_synthetic_rows_f60ea81.csv")
-    key_old = [(r["capture"], r["entry"], r["estimate"], r["status"], r["verified"], map_protocols(r["decoded"])) for r in old]
-    key_new = [(r["capture"], r["entry"], r["estimate"], r["status"], r["verified"], r["decoded"]) for r in results]
-    assert key_old == key_new
-    conf = [(r["confidence"], n["confidence"]) for r, n in zip(old, results)]
+    assert [(r["capture"], r["entry"], r["estimate"], r["status"], r["verified"], r["decoded"]) for r in pinned] == \
+           [(r["capture"], r["entry"], r["estimate"], r["status"], r["verified"], r["decoded"]) for r in results]
+    conf = [(r["confidence"], n["confidence"]) for r, n in zip(pinned, results)]
     if measure == "legacy":
         assert all(a == b for a, b in conf)
     else:
         assert all((a == "") == (b == "") and (a == "" or abs(float(a) - float(b)) <= CONF_TOL) for a, b in conf)
-    assert Counter(r["status"] for r in results) == Counter({"exact": 166, "signal": 20, "parent": 3})
+    assert Counter(r["status"] for r in results) == Counter({"exact": 163, "signal": 23, "parent": 2, "none": 1})
+    assert not any(r["status"] == "wrong" for r in results)
+    assert all(int(r["n_bursts"]) == 0 for r in results if r["status"] == "none")     # nothing was transmitted there
 
 
 def main() -> int:

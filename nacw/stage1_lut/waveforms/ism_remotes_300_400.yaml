@@ -19,4 +19,4 @@ descriptor:
 
 sweep: {default: false}
 
-source: "47 CFR 15.231 (periodic operation 40.66-40.70 MHz and above 70 MHz); common products (Honeywell 5800 series 345 MHz FSK, Chamberlain Security+ 390 MHz OOK)"
+source: "47 CFR 15.231 (periodic operation 40.66-40.70 MHz and above 70 MHz); common products (Honeywell 5800 series 345 MHz OOK, Manchester coded, half-bit 136 us, 64-bit packets, preamble 0xFFFE (rtl_433 honeywell.c, corrected 2026-12-19 C093), Chamberlain Security+ 390 MHz OOK)"
