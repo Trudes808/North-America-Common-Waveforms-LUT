@@ -50,7 +50,8 @@ among more than three records stays `signal`.
 
 Two rules keep "confirmed" honest. A decode confirms only when the checks that passed are strong enough
 net of the search that found them: every demodulator reports `integrity_bits` (a CRC-24 is 24; two frames
-with a CRC-16 are 32; minus log2 of the alignments tried), and confirmation needs at least 24. A result
+with a CRC-16 are 32; minus log2 of the number of ways that many passes could fall among the candidates
+tried, so two CRC-16 passes among 1000 alignments count 13, not 32), and confirmation needs at least 24. A result
 that rests on a sync word alone, or on a repeated identity without a check (today's LTE cell identity,
 DMR and UAT), is verified, not confirmed, until its check is implemented.
 
