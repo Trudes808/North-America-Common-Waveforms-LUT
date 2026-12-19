@@ -63,3 +63,36 @@ def power(x):
     """|x|^2 as float32 (computed as `abs(x) ** 2`, the legacy expression, so results match it bit for bit)."""
     xp = xp_of(x)
     return (xp.abs(x) ** 2).astype(xp.float32)
+
+
+def fm_demod_lines(yt, fst: float, on=None, max_lines: int = 10):
+    """The legacy `fm_demod_lines` on every row: lines (>= 10 dB, above 20 Hz) in the spectrum of the
+    discriminator output (19 kHz pilot, CTCSS, subcarriers). Inside a partial `on` mask the discriminator is
+    zeroed outside and the mean of its non-zero values removed; otherwise the plain mean is removed.
+    Returns `(freq, snr_db, count)` from `spectral.find_lines`."""
+    from .spectral import find_lines, psd_welch
+    xp = xp_of(yt)
+    fi = inst_freq(yt, fst)
+    if on is not None:
+        onr = on[..., 1:]
+        partial = (on.any(axis=-1) & ~on.all(axis=-1))[..., None]
+        g = xp.where(onr, fi, xp.float32(0.0))
+        nz = g != 0
+        m_nz = xp.where(nz, g, 0).sum(axis=-1, keepdims=True, dtype=xp.float64) / xp.maximum(nz.sum(axis=-1, keepdims=True), 1)
+        gated = xp.where(nz, g - m_nz.astype(xp.float32), g)
+        plain = fi - fi.mean(axis=-1, keepdims=True, dtype=xp.float64).astype(xp.float32)
+        fi = xp.where(partial, gated, plain).astype(xp.float32)
+    else:
+        fi = fi - fi.mean(axis=-1, keepdims=True, dtype=xp.float64).astype(xp.float32)
+    f, P = psd_welch(fi, fst, db=True)
+    return find_lines(f, P, 20.0, fst / 2, min_snr_db=10.0, max_lines=max_lines)
+
+
+def am_env_lines(y, fs: float, max_lines: int = 10):
+    """The legacy `am_env_lines`: lines (>= 10 dB, above 20 Hz) in the spectrum of the mean-removed envelope."""
+    from .spectral import find_lines, psd_welch
+    xp = xp_of(y)
+    a = am_envelope(y)
+    a = a - a.mean(axis=-1, keepdims=True, dtype=xp.float64).astype(xp.float32)
+    f, P = psd_welch(a, fs, db=True)
+    return find_lines(f, P, 20.0, fs / 2, min_snr_db=10.0, max_lines=max_lines)
