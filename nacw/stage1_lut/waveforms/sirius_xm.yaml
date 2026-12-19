@@ -19,6 +19,9 @@ descriptor:
 requires: [channels, bandwidth, temporal]
 notes: Satellite downlinks are weak at ground level; the OFDM terrestrial repeaters (2326.25 / 2338.75) are strong in cities.
 
+# 2026-12-19 (C026, text only): Sirius-band satellite carriers run 3.7584 Msym/s (derived from US 9,036,720,
+# https://patents.google.com/patent/US9036720); 1.64 Msym/s is the XM band only, and unconfirmed. The recipe keeps one rate for
+# all six centres: 3.7584 Msym/s (4.5 MHz) at the XM centre 2344.0275 MHz would cross the 2345 MHz band edge
 synth: {kind: psk_continuous, order: 4, symbol_rate_hz: 1.64e6, rolloff: 0.2}
 sweep:
   default: true
@@ -27,4 +30,4 @@ sweep:
   rates_hz: [31.25e6]
   gain_start_db: 50
 
-source: "47 CFR 25 (SDARS 2320-2345 MHz); SiriusXM FCC filings (satellite TDM carriers QPSK, ~1.84 / 4.2 MHz; terrestrial repeaters COFDM). Carrier widths and numerology are proprietary: the band and continuity are the evidence."
+source: "47 CFR 25 (SDARS 2320-2345 MHz); SiriusXM FCC filings (satellite TDM carriers QPSK, ~1.84 / 4.2 MHz; terrestrial repeaters COFDM; repeater blocks 2324.1-2328.4 and 2336.2-2341.3 MHz, FCC 07-215); Sirius-band satellite carriers 3.7584 Msym/s (US 9,036,720); XM 1.64 Msym/s unconfirmed. The four satellite carrier centres listed are unconfirmed (research record 01/sirius_xm, unverified). Carrier widths and numerology are proprietary: the band and continuity are the evidence."
