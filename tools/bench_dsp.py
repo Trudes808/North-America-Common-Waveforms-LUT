@@ -5,6 +5,7 @@ as the CPU baseline where they exist.
     python tools/bench_dsp.py                       # full grid: B = 64, 256, 1024 x N = 16384, 65536, 262144
     python tools/bench_dsp.py --quick               # B = 64 x N = 16384, 65536
     python tools/bench_dsp.py --only psd_welch detect_bursts --batches 256 --lengths 65536
+    python tools/bench_dsp.py --extras-only         # GF(2) frame checks and the channelizer
 
 Every cell times the whole batch; batches whose working set would exceed --budget-gb are processed in pieces
 (that is what a caller has to do too). GPU times are the median of --repeats runs after one warm-up, with the
@@ -196,6 +197,81 @@ def time_legacy(name, legacy, host, n_rows):
     return (time.perf_counter() - t0) / k * B * 1e3
 
 
+def extras(use_gpu: bool, repeats: int, cpu: bool) -> None:
+    """GF(2) frame checks and the channelizer, which do not fit the (B, N) grid."""
+    from nacw.core import channelizer as chz
+    from nacw.core.fec import gf2
+    rng = np.random.default_rng(5)
+    print("\n| extra | size | GPU ms | NumPy ms | legacy ms | GPU vs NumPy | GPU vs legacy |")
+    print("|---|---|---:|---:|---:|---:|---:|")
+    backends = ([("cp", __import__("cupy"))] if use_gpu else []) + ([("np", np)] if cpu else [])
+
+    def timed(fn, xp, reps):
+        fn()
+        _sync(xp)
+        ts = []
+        for _ in range(reps):
+            t0 = time.perf_counter()
+            fn()
+            _sync(xp)
+            ts.append(time.perf_counter() - t0)
+        return statistics.median(ts) * 1e3
+
+    def row(name, size, res, leg=None):
+        g, c = res.get("cp"), res.get("np")
+        r = lambda v: f"{v:.2f}x" if v < 1 else (f"{v:.1f}x" if v < 10 else f"{v:.0f}x")  # noqa: E731
+        f = lambda v: "-" if v is None else (f"{v:.2f}" if v < 100 else f"{v:.0f}")  # noqa: E731
+        print(f"| {name} | {size} | {f(g)} | {f(c)} | {f(leg)} | {r(c / g) if g and c else '-'} | {r(leg / g) if g and leg else '-'} |", flush=True)
+
+    # CRC-24 (Mode S) of 10^6 frames of 112 bits, and BCH(63,16) syndromes of 10^6 P25 NIDs
+    frames = rng.integers(0, 2, (1_000_000, 112)).astype(np.uint8)
+    nids = rng.integers(0, 2, (1_000_000, 63)).astype(np.uint8)
+    for name, data, fn in (("crc_batch CRC-24 Mode S", frames, lambda b: gf2.crc_batch(b, 0x1FFF409, 24)),
+                           ("poly_remainder BCH(63,16)", nids, lambda b: gf2.poly_remainder_batch(b, 0xCD930BDD3B2B, 47))):
+        res = {}
+        for tag, xp in backends:
+            d = data if xp is np else xp.asarray(data)
+            res[tag] = timed(lambda: fn(d), xp, repeats if xp is not np else 1)
+            del d
+        leg = None
+        if HAVE_LEGACY and cpu:
+            k = 2000
+            t0 = time.perf_counter()
+            for i in range(k):
+                (_dw.poly_remainder(data[i], 0x1FFF409, 24) if data is frames else _dw.poly_remainder(data[i], 0xCD930BDD3B2B, 47))
+            leg = (time.perf_counter() - t0) / k * len(data) * 1e3
+        row(name, f"{len(data)} x {data.shape[1]} bits", res, leg)
+    del frames, nids
+    # channelizer: 128 bands (25 kHz .. 5 MHz) out of 0.25 s at 50 MSps held in memory
+    rate, n = 50e6, int(0.25 * 50e6)
+    cap = ((rng.standard_normal(n, dtype=np.float32) + 1j * rng.standard_normal(n, dtype=np.float32)) * np.float32(0.7)).astype(np.complex64)
+    bws = np.geomspace(25e3, 5e6, 128)
+    fcs = rng.uniform(-20e6, 20e6, 128)
+    reqs = [(float(f), float(b)) for f, b in zip(fcs, bws)]
+    res = {}
+    for tag, xp in backends:
+        src = cap if xp is np else xp.asarray(cap)
+        def go():
+            ch = chz.Channelizer.from_array(src, rate, 0.0, xp=xp, cache_bytes=1 << 30)
+            return ch.extract_many(reqs)
+        res[tag] = timed(go, xp, max(1, repeats // 2) if xp is not np else 1)
+        del src
+        if xp is not np:
+            xp.get_default_memory_pool().free_all_blocks()
+    leg = None
+    if HAVE_LEGACY and cpu:
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "cap.sigmf-data"
+            cap.tofile(path)
+            ciq = _md.CaptureIQ(path, "cf32_le", rate, 0.0)
+            t0 = time.perf_counter()
+            for f, b in reqs:
+                ciq.extract(f, b)
+            leg = (time.perf_counter() - t0) * 1e3
+    row("Channelizer.extract_many 128 bands", "0.25 s at 50 MSps (12.5 M samples)", res, leg)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--batches", type=int, nargs="*", default=[64, 256, 1024])
@@ -208,6 +284,8 @@ def main(argv=None) -> int:
     ap.add_argument("--legacy-rows", type=int, default=4)
     ap.add_argument("--no-cpu", action="store_true")
     ap.add_argument("--no-gpu", action="store_true")
+    ap.add_argument("--extras", action="store_true", help="also time the GF(2) checks and the channelizer")
+    ap.add_argument("--extras-only", action="store_true")
     a = ap.parse_args(argv)
     if a.quick:
         a.batches, a.lengths = [64], [16384, 65536]
@@ -219,6 +297,9 @@ def main(argv=None) -> int:
         print(f"# GPU: {cp.cuda.runtime.getDeviceProperties(dev.id)['name'].decode()}, CuPy {cp.__version__}")
     print(f"# NumPy {np.__version__}; legacy baseline {'on' if HAVE_LEGACY else 'not importable'}; budget {a.budget_gb} GB per piece")
     budget = a.budget_gb * (1 << 30)
+    if a.extras_only:
+        extras(use_gpu, a.repeats, not a.no_cpu)
+        return 0
     cs = cases()
     names = [n for n in cs if a.only is None or n in a.only]
     rows_out = []
@@ -250,6 +331,8 @@ def main(argv=None) -> int:
                     print(f"<!-- warning in {name} {B}x{N}: {m} -->", flush=True)
                 rows_out.append((name, B, N, g, c_, lg))
             del host
+    if a.extras:
+        extras(use_gpu, a.repeats, not a.no_cpu)
     return 0
 
 
