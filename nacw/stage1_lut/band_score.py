@@ -2,8 +2,9 @@
 
 score_entry() runs the band gate, bandwidth, temporal class, burst length, channel raster / plan and spectral-shape
 tests of one library entry against one track and returns a Match (confidence, verified features, evidence);
-decide() picks the label of the band-only look-up. iq_features() measures the in-band PSD shape, 99 % width, centroid
-and grid pilots the tests use. Moved unchanged from common_waveforms_look_up.py.
+decide() picks the label of the band-only look-up, or names the tie (Decision.alternatives, at most MAX_ALTERNATIVES)
+when it cannot separate two or three labels. iq_features() measures the in-band PSD shape, 99 % width, centroid and
+grid pilots the tests use. Moved unchanged from common_waveforms_look_up.py; the tie set is phase 2C.
 """
 from __future__ import annotations
 
@@ -153,10 +154,34 @@ class Match:
     verified: set
     evidence: list
     requires_ok: bool
+    eligible: bool | None = None        # could this record be labelled alone (set by decide)
 
     @property
     def label(self) -> str:
         return self.entry["label"]
+
+
+class Decision(tuple):
+    """What a stage-1 decision returns: the tuple (best, matches, why) the callers unpack, as before, plus
+    `alternatives`: when the rule could not separate two or three records, best is None and `alternatives` holds them
+    (the best eligible record and every record that blocks it, in confidence order); otherwise it is empty."""
+
+    def __new__(cls, best, matches, why, alternatives=()):
+        self = super().__new__(cls, (best, matches, why))
+        self.alternatives = list(alternatives)
+        return self
+
+    @property
+    def best(self):
+        return self[0]
+
+    @property
+    def matches(self):
+        return self[1]
+
+    @property
+    def why(self) -> str:
+        return self[2]
 
 
 def _gauss(d: float, s: float, floor: float = 0.0) -> float:
@@ -415,27 +440,43 @@ def score_entry(t: Track, e: dict) -> Match | None:
 
 
 THRESH = {"A": 0.75, "B": 0.85}
+MAX_ALTERNATIVES = 3    # a tie among more records than this stays unlabelled ("ambiguous among N"); decide_v2 too
 
 
-def decide(t: Track, manifest: dict, margin: float = 0.10) -> tuple[Match | None, list[Match], str]:
+def decide(t: Track, manifest: dict, margin: float = 0.10) -> Decision:
+    """The band-only rule: (best or None, matches, why), plus `.alternatives` when the best eligible record cannot be
+    separated from records of other labels within the margin (best is then None, as before): the best and one record
+    per blocking label (its highest scoring), at most MAX_ALTERNATIVES, in confidence order."""
     if t.forced_label:
         e = next(x for x in manifest["entries"] if x.get("kind") == "cross_track")
         fake = dict(e)
         fake["label"] = t.forced_label
-        return Match(fake, 0.95, {"comb"}, [t.forced_evidence], True), [], "ok"
+        return Decision(Match(fake, 0.95, {"comb"}, [t.forced_evidence], True, eligible=True), [], "ok")
     matches = [m for m in (score_entry(t, e) for e in manifest["entries"]) if m is not None]
     matches.sort(key=lambda m: -m.conf)
     eligible = [m for m in matches if m.requires_ok and m.entry["tier"] in THRESH and m.conf >= THRESH[m.entry["tier"]]]
+    for m in matches:
+        m.eligible = any(m is x for x in eligible)
     if not eligible:
         why = "no entry passes" if not matches else f"best {matches[0].label} {matches[0].conf:.2f}" + ("" if matches[0].requires_ok else " (required features unverified)")
-        return None, matches, why
+        return Decision(None, matches, why)
     # specific entries beat catch-alls
     eligible.sort(key=lambda m: (m.entry.get("catch_all", False), -m.conf))
     best = eligible[0]
-    for m in matches:
+
+    def blocks(m) -> bool:
         if m.label == best.label or m is best:
-            continue
-        if best.entry.get("catch_all") or not m.entry.get("catch_all"):
-            if m.conf >= best.conf - margin and m.entry["tier"] in THRESH:
-                return None, matches, f"ambiguous: {best.label} {best.conf:.2f} vs {m.label} {m.conf:.2f}"
-    return best, matches, "ok"
+            return False
+        return (best.entry.get("catch_all") or not m.entry.get("catch_all")) and m.conf >= best.conf - margin and m.entry["tier"] in THRESH
+
+    if not any(blocks(m) for m in matches):
+        return Decision(best, matches, "ok")
+    alts = [best]
+    for m in matches:                                   # confidence order: the first record of each label is its best
+        if blocks(m) and all(m.label != a.label for a in alts):
+            alts.append(m)
+    alts.sort(key=lambda m: -m.conf)
+    names = " vs ".join(f"{m.label} {m.conf:.2f}" for m in alts)
+    if len(alts) > MAX_ALTERNATIVES:
+        return Decision(None, matches, f"ambiguous among {len(alts)}: {names}")
+    return Decision(None, matches, f"ambiguous: {names}", alts)
