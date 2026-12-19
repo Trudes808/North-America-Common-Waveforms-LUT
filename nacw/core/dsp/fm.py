@@ -11,12 +11,17 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..backend import signal_of, xp_of
+from ..backend import on_gpu, signal_of, xp_of
 
 
 def inst_freq(x, fs: float, same_length: bool = False):
     """Instantaneous frequency (Hz) of every row: `(..., N - 1)`, or `(..., N)` with the first value repeated."""
     xp = xp_of(x)
+    if on_gpu(x) and x.ndim >= 1 and x.shape[-1] >= 2:          # one fused pass (see _kernels.py)
+        from ._kernels import inst_freq_gpu
+        x2 = xp.ascontiguousarray(x.reshape(-1, x.shape[-1]).astype(xp.complex64, copy=False))
+        d = inst_freq_gpu(x2, fs, decode=same_length)
+        return d.reshape(x.shape[:-1] + (d.shape[-1],))
     a = xp.angle(x[..., 1:] * xp.conj(x[..., :-1])).astype(xp.float32)
     if same_length:
         # the decoders' expression, rounding for rounding: (angle * fs) / (2 pi) in float32

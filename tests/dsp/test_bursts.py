@@ -1,7 +1,6 @@
 """bursts.py against the frozen legacy detect_bursts / timing_stats / find_bursts outputs; batch == rows; CuPy == NumPy."""
 from __future__ import annotations
 
-from collections import Counter
 
 import numpy as np
 import pytest

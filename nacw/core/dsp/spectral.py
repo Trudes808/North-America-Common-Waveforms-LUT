@@ -26,7 +26,8 @@ import numpy as np
 
 from ..backend import to_host, xp_of
 from ._util import db as _db
-from ._util import fft_of, flat, is_scalar, per_row, scalar, unflat, window
+from ._util import fft_of, flat, is_scalar, per_row, scalar, unflat
+from ._util import window as _get_window
 from .peaks import find_peaks, select_greedy
 from .segments import compact, segment_median
 
@@ -50,13 +51,17 @@ def psd_freqs(nperseg: int, fs: float, onesided: bool, xp=np):
     return f if xp is np else xp.asarray(f)
 
 
-def psd_welch(x, fs: float, nperseg: int | None = None, noverlap: int | None = None, window_name="hann",
+def psd_welch(x, fs: float, nfft: int | None = None, overlap: float = 0.5, window="hann",
               onesided: bool | None = None, detrend: bool | str = False, n_valid=None, db: bool = False,
-              max_bytes: int = 1 << 29):
+              max_bytes: int = 1 << 29, nperseg: int | None = None, noverlap: int | None = None):
     """Welch power spectral density of every row of `(..., N)` x. Returns `(f (F,), P (..., F))`, P linear
-    (V^2/Hz) or in dB with `db=True`. `nperseg=None` applies the legacy rule (`legacy_nperseg`), which returns
-    an empty spectrum below 64 samples. `detrend="constant"` removes each segment's mean (scipy's default, used
-    by the legacy carrier-offset estimator); the measurement code used `detrend=False`."""
+    (V^2/Hz) or in dB with `db=True`. `nfft` (alias `nperseg`) is the segment length; None applies the legacy
+    rule (`legacy_nperseg`), which returns an empty spectrum below 64 samples. Segments overlap by
+    `int(nfft * overlap)` samples (or `noverlap`; the legacy 50 % is nfft // 2). `window` is a
+    scipy.signal.get_window name or an array. `detrend="constant"` removes each segment's mean (scipy's default,
+    used by the legacy carrier-offset estimator); the measurement code used `detrend=False`."""
+    if nperseg is None:
+        nperseg = nfft
     xp = xp_of(x)
     F = fft_of(x)
     x2, bshape = flat(x)
@@ -71,12 +76,14 @@ def psd_welch(x, fs: float, nperseg: int | None = None, noverlap: int | None = N
     nperseg = min(int(nperseg), N)
     if nperseg <= 0:
         return xp.zeros(0), unflat(xp.zeros((B, 0), dtype=xp.float32), bshape)
-    noverlap = nperseg // 2 if noverlap is None else int(noverlap)
+    if noverlap is None:
+        noverlap = nperseg // 2 if overlap == 0.5 else int(nperseg * overlap)
+    noverlap = int(noverlap)
     step = nperseg - noverlap
     nseg = (N - nperseg) // step + 1
-    win_h = window(window_name, nperseg, np, np.float64)
+    win_h = _get_window(window, nperseg, np, np.float64)
     scale = 1.0 / (fs * float(np.sum(win_h * win_h)))
-    win = window(window_name, nperseg, xp, np.float32)
+    win = _get_window(window, nperseg, xp, np.float32)
     nf = nperseg // 2 + 1 if onesided else nperseg
     dt = xp.complex64 if cplx else xp.float32
     xs = x2.astype(dt, copy=False)
@@ -208,7 +215,7 @@ def find_lines(f, P_db, fmin, fmax, min_snr_db: float = 8.0, max_lines: int = 4,
     base = baseline(P2, max(8, M // 300) if base_w is None else base_w)
     snr = (P2.astype(xp.float64) - base.astype(xp.float64))
     af = xp.abs(f)
-    df = abs(float(to_host(f[1] - f[0]))) if M > 1 else 1.0
+    df = xp.abs(f[1] - f[0])                          # stays on the device
     shared = is_scalar(fmin) and is_scalar(fmax) and is_scalar(exclude_dc_hz)
     if shared:
         sel = (af >= scalar(fmin)) & (af <= scalar(fmax)) & (af > scalar(exclude_dc_hz))

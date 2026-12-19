@@ -133,18 +133,24 @@ def test_peaks_gpu_equal_numpy(cp):
 
 
 # ------------------------------------------------------------------------------------------------ filters
-def test_fir_filter_equals_np_convolve():
+@pytest.mark.parametrize("method", ["auto", "fft"])
+def test_fir_filter_equals_np_convolve(method):
     rng = np.random.default_rng(11)
     x = (rng.standard_normal((4, 5000)) + 1j * rng.standard_normal((4, 5000))).astype(np.complex64)
     h = filters.lowpass_taps(97, 0.1, 1.0)
-    y = filters.fir_filter(x, h)
+    y = filters.fir_filter(x, h, method=method)
     for b in range(4):
         assert rel_err(y[b], np.convolve(x[b], h, "same")) < 2e-6
     xr = x.real.copy()
     for mode in ("same", "full", "valid"):
-        y = filters.fir_filter(xr, h, mode)
+        y = filters.fir_filter(xr, h, mode, method=method)
         for b in range(4):
             assert rel_err(y[b], np.convolve(xr[b], h, mode)) < 2e-6
+    # per-row taps and a batch split into pieces
+    hb = np.stack([filters.lowpass_taps(97, c, 1.0) for c in (0.05, 0.1, 0.2, 0.3)])
+    y = filters.fir_filter(x, hb, method=method, max_bytes=1)
+    for b in range(4):
+        assert rel_err(y[b], np.convolve(x[b], hb[b], "same")) < 2e-6
     # taps longer than the row
     assert rel_err(filters.fir_filter(xr[:, :50], h), np.stack([np.convolve(r, h, "same") for r in xr[:, :50]])) < 2e-6
 
@@ -211,7 +217,8 @@ def test_filters_gpu_equal_numpy(cp):
     rng = np.random.default_rng(14)
     x = (rng.standard_normal((5, 20000)) + 1j * rng.standard_normal((5, 20000))).astype(np.complex64)
     h = filters.lowpass_taps(97, 0.1, 1.0)
-    assert rel_err(cp.asnumpy(filters.fir_filter(cp.asarray(x), cp.asarray(h))), filters.fir_filter(x, h)) < 2e-6
+    for method in ("auto", "fft"):
+        assert rel_err(cp.asnumpy(filters.fir_filter(cp.asarray(x), cp.asarray(h), method=method)), filters.fir_filter(x, h)) < 2e-6
     p = (np.abs(x) ** 2).astype(np.float32)
     for mode in ("nearest", "constant"):
         assert rel_err(cp.asnumpy(filters.smooth_box(cp.asarray(p), 37, mode)), filters.smooth_box(p, 37, mode)) < 1e-6

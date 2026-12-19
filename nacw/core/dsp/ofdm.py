@@ -58,8 +58,12 @@ class OfdmCP:
         return out
 
 
-def cp_autocorr(y, fs: float, bw, max_tu_s: float = 6e-3, max_n: int = 1 << 22) -> OfdmCP:
-    """Cyclic-prefix autocorrelation metric of every row of `(..., N)` y (see the module docstring)."""
+def cp_autocorr(y, fs: float, bw=None, max_tu_s: float = 6e-3, max_n: int = 1 << 22) -> OfdmCP:
+    """Cyclic-prefix autocorrelation metric of every row of `(..., N)` y (see the module docstring). `bw` (the
+    emission's bandwidth, scalar or per row) sets the shortest lag searched, 3 / bw; None searches from
+    max(3 / fs, 1 us)."""
+    if bw is None:
+        bw = fs
     xp = xp_of(y)
     F = fft_of(y)
     y2, bshape = flat(y)

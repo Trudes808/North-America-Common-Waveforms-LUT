@@ -46,17 +46,18 @@ def _lines(z, fs, fmin, fmax, max_lines, keep_spectrum, **kw):
     return Lines(fr, sn, ct, f if keep_spectrum else None, P if keep_spectrum else None)
 
 
-def rate_spectra(y, fs: float, bw, on=None, which=("abs2", "sq", "quad"), keep_spectra: bool = False) -> dict:
+def rate_spectra(y, fs: float, bw=None, on=None, which=("abs2", "sq", "quad"), keep_spectra: bool = False) -> dict:
     """The legacy `rate_lines` on every row of `(..., N)` complex y: lines of |y|^2 (mean removed, one-sided,
     above max(50 Hz, bw / 50), 4 lines), y^2 (two-sided, 6 lines) and y^4 (two-sided, 4 lines), plus the spacing
-    of the two strongest y^2 / y^4 lines. `bw` may be per row. Rows shorter than 4096 samples are not measured."""
+    of the two strongest y^2 / y^4 lines. `bw` may be per row (None: the |y|^2 search starts at 50 Hz). Rows
+    shorter than 4096 samples are not measured."""
     xp = xp_of(y)
     y2, bshape = flat(y)
     B, N = y2.shape
     out = {"measured": unflat(xp.full(B, N >= 4096), bshape)}
     if N < 4096:
         return out
-    fmin = xp.maximum(50.0, per_row(bw, B, xp) / 50.0)
+    fmin = xp.maximum(50.0, per_row(0.0 if bw is None else bw, B, xp) / 50.0)
     fmax = fs / 2
     yy = y2.astype(xp.complex64) if on is None else xp.where(on.reshape(B, N), y2, 0).astype(xp.complex64)
     if "abs2" in which:
@@ -129,7 +130,7 @@ def finst_transitions(yt, fst: float, on=None):
     return unflat(d, bshape), unflat(measured & (d.shape[-1] > 0), bshape)
 
 
-def finst_rate_spectrum(yt, fst: float, bw, on=None, keep_spectrum: bool = False) -> Lines:
+def finst_rate_spectrum(yt, fst: float, bw=None, on=None, keep_spectrum: bool = False) -> Lines:
     """The legacy `finst_lines`: lines of the spectrum of the mean-removed frequency-transition series
     (`finst_transitions`) above max(50 Hz, bw / 50), when at least 1024 transitions are non-zero; count 0
     otherwise."""
@@ -142,7 +143,7 @@ def finst_rate_spectrum(yt, fst: float, bw, on=None, keep_spectrum: bool = False
     mean = xp.where(nz, d2, 0).sum(axis=1, dtype=xp.float64) / xp.maximum(nnz, 1)
     d2 = xp.where(nz, d2 - mean[:, None].astype(xp.float32), 0).astype(xp.float32)
     use = measured.reshape(-1) & (nnz >= 1024)
-    L = _lines(d2, fst, xp.maximum(50.0, per_row(bw, B, xp) / 50.0), fst / 2, 4, keep_spectrum)
+    L = _lines(d2, fst, xp.maximum(50.0, per_row(0.0 if bw is None else bw, B, xp) / 50.0), fst / 2, 4, keep_spectrum)
     cnt = xp.where(use, L.count, 0)
     return Lines(unflat(L.freq, bshape), unflat(L.snr_db, bshape), unflat(cnt, bshape), L.f,
                  None if L.P_db is None else unflat(L.P_db, bshape))

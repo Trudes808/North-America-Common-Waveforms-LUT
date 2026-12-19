@@ -61,6 +61,11 @@ class Bursts:
     on: object           # (..., N) bool, the burst mask
     fs: float = 0.0
 
+    @property
+    def power(self):
+        """Mean power of every burst in dB (the legacy third column); alias of mean_db."""
+        return self.mean_db
+
     def row(self, i) -> list[list[float]]:
         """The legacy list `[[start_s, dur_s, mean_db, peak_db], ...]` of row i (host copy)."""
         n = int(to_host(self.count)[i])

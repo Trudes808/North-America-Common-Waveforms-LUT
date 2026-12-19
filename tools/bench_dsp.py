@@ -18,7 +18,6 @@ Check that no other compute job is on the GPU first: nvidia-smi --query-compute-
 from __future__ import annotations
 
 import argparse
-import math
 import statistics
 import sys
 import time
@@ -101,7 +100,7 @@ def cases():
     c["detect_bursts"] = (lambda d, xp: bursts.detect_bursts(d["p"], FS, 1.0, **BURST_KW),
                           (lambda r: _md.detect_bursts(r["p"], FS, 1.0, t_offset=0.0, **BURST_KW)) if HAVE_LEGACY else None, 64, ("p",))
     c["timing_stats"] = (lambda d, xp: bursts.timing_stats(d["bursts"]),
-                         (lambda r: _md.timing_stats(r["blist"])) if HAVE_LEGACY else None, 8, ("p",))
+                         (lambda r: _md.timing_stats(r["blist"])) if HAVE_LEGACY else None, 64, ("p",))
     c["find_segments"] = (lambda d, xp: bursts.find_segments(d["x"], FS, 4e-6, 10e-6, gap_s=10e-6),
                           (lambda r: _dw.find_bursts(r["x"], FS, 4e-6, 10e-6, gap_s=10e-6)) if HAVE_LEGACY else None, 64, ("x",))
     c["xcorr_bank_16x256"] = (lambda d, xp: correlate.xcorr_bank(d["x"], TEMPLATES if xp is np else xp.asarray(TEMPLATES)), None, 200, ("x",))
@@ -128,10 +127,9 @@ def _sync(xp):
         xp.cuda.Device().synchronize()
 
 
-def _prepare(name, host, xp, rows=None):
-    """Backend inputs for a case; `rows` slices the batch."""
-    sl = slice(None) if rows is None else rows
-    d = {k: (v[sl] if xp is np else xp.asarray(v[sl])) for k, v in host.items() if k in ("x", "p", "bits", "soft")}
+def _prepare(name, host, xp, keys=("x", "p", "bits", "soft")):
+    """Backend inputs for a case (only the arrays it uses are moved to the device)."""
+    d = {k: (v if xp is np else xp.asarray(v)) for k, v in host.items() if k in keys}
     if name == "find_lines":
         d["f"], d["P"] = spectral.psd_welch(d["x"], FS, db=True)
     if name == "timing_stats":
@@ -161,10 +159,10 @@ def _slice_bursts(b, i, n):
     return bursts.Bursts(**kw)
 
 
-def time_backend(name, fn, host, xp, factor, budget, repeats):
+def time_backend(name, fn, host, xp, factor, budget, repeats, keys):
     B, N = host["x"].shape
     rows = max(1, int(budget // max(N * factor, 1)))
-    d = _prepare(name, host, xp)
+    d = _prepare(name, host, xp, keys)
     _sync(xp)
     if xp is not np:
         _run_chunked(fn, d, xp, rows)                       # warm-up: plans, kernels
@@ -230,14 +228,15 @@ def main(argv=None) -> int:
         for N in a.lengths:
             host = make_inputs(B, N)
             for name in names:
-                fn, legacy, factor, _ = cs[name]
+                fn, legacy, factor, keys = cs[name]
+                keys = tuple(keys) + (("p",) if name == "timing_stats" else ())
                 g = c_ = lg = None
                 with warnings.catch_warnings(record=True) as wlist:
                     warnings.simplefilter("always")
                     if use_gpu:
-                        g, _ = time_backend(name, fn, host, cp, factor, budget, a.repeats)
+                        g, _ = time_backend(name, fn, host, cp, factor, budget, a.repeats, keys)
                     if not a.no_cpu and B * N <= a.cpu_max_samples:
-                        c_, _ = time_backend(name, fn, host, np, factor, budget, 3 if B * N < (1 << 22) else 1)
+                        c_, _ = time_backend(name, fn, host, np, factor, budget, 3 if B * N < (1 << 22) else 1, keys)
                     if legacy is not None and not a.no_cpu:
                         lg = time_legacy(name, legacy, host, a.legacy_rows)
                     msgs = sorted({str(w.message)[:90] for w in wlist if "nvmath" in str(w.message) or "cuFFT" in str(w.message)})

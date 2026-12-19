@@ -17,7 +17,7 @@ from fractions import Fraction
 
 import numpy as np
 
-from ..backend import signal_of, xp_of
+from ..backend import on_gpu, signal_of, xp_of
 from ._util import fft_of, flat, per_row, unflat
 
 
@@ -29,6 +29,10 @@ def mix(x, f_shift, fs: float, phase0=0.0, n0: int = 0):
     B, N = x2.shape
     f = per_row(f_shift, B, xp) / float(fs)
     p0 = per_row(phase0, B, xp) / (2 * np.pi)
+    if on_gpu(x2):                                   # one fused pass (same arithmetic, see _kernels.py)
+        from ._kernels import mix_gpu
+        xc = xp.ascontiguousarray(x2.astype(xp.complex64, copy=False))
+        return unflat(mix_gpu(xc, f.astype(xp.float64), p0.astype(xp.float64), int(n0)), bshape)
     n = xp.arange(n0, n0 + N, dtype=xp.float64)[None, :]
     cyc = f[:, None] * n + p0[:, None]
     cyc -= xp.floor(cyc)
