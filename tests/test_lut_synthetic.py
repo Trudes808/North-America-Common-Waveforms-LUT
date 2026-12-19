@@ -2,14 +2,16 @@
 them from their ground-truth boxes (detector bypassed, decoders on), and score labels and descriptor verification per
 entry.
 
-Expected (corrected library, tests/data/lut_synth*_corrected.csv): on the 189 captures of seed 1 (3 draws, 1 s, SNR
-10-30 dB), 163 exact / 2 parent / 23 signal / 0 wrong, plus one capture that holds no emission (the LoRa recipe drew
-no burst inside its 1 s: `n_bursts` 0, scored `none`), and per capture the same label, entry, variant, confidence,
-verified and contradicting fields, SDW summary and decoded waveform. The captures are generated from each entry's own descriptor,
-so the corrected library generates a different set from the one of f60ea81 (tests/data/lut_synth*_f60ea81.csv: 166
-exact / 3 parent / 20 signal / 0 wrong, kept for comparison; docs/catalog/CORRECTIONS_APPLIED.md compares the two and
-the f60ea81 set classified with the corrected library). `slow`: generation takes about 7 minutes and 22 GB (set
-NACW_SYNTH_DIR to reuse a generation of the corrected library), classification about 17.
+Expected, on the 189 captures of the corrected library (seed 1, 3 draws, 1 s, SNR 10-30 dB): the stage-1 columns of
+every track equal tests/data/lut_synth_regions_corrected.csv (the pre-ladder run of the corrected library: SDW summary
+of every track; entry, verified and contradicting fields of the tracks without a stage-2/3 result in either run),
+every track equals the evidence-ladder baseline tests/data/lut_synth_regions_ladder.csv (label, level, confidence,
+ladder columns) and every capture's score row equals tests/data/lut_synthetic_rows_ladder.csv; 0 wrong labels; the one
+capture scored `none` holds no emission (the LoRa recipe drew no burst inside its 1 s). A CONFIRMED label is written
+without `~` and scores as exact. The captures are generated from each entry's own descriptor, so the corrected library
+generates a different set from the one of f60ea81 (tests/data/lut_synth*_f60ea81.csv, kept; docs/catalog/
+CORRECTIONS_APPLIED.md compares the two). `slow`: generation takes about 7 minutes and 22 GB (set NACW_SYNTH_DIR to reuse
+a generation of the corrected library), classification about 20.
 
     python -m pytest -m slow tests/test_lut_synthetic.py
     python -m tests.test_lut_synthetic --out /tmp/lut_synth --draws 4 --snr 10 30 [--attempt-decode]   # report
@@ -33,7 +35,8 @@ import pytest
 from nacw import cli
 from nacw.core.library import entry_by_id, load_library
 
-from tests._helpers import DATA, REGION_COLUMNS, compare_regions, read_rows, sdw_columns
+from tests._helpers import DATA, LADDER_COLUMNS, compare_regions, read_rows, sdw_columns
+from tools.evaluate_ladder_changes import compare_regions as stage1_check
 
 HERE = Path(__file__).resolve().parent
 
@@ -74,9 +77,10 @@ def score(out: Path, report: Path) -> list[dict]:
         want = "~" + e["label"]
         got = r["estimate"] if r else "no track"
         base = got.split("/")[0]
+        base = base if base.startswith("~") or base in ("signal", "no track") else "~" + base     # CONFIRMED labels are bare
         status = "exact" if base == want else ("parent" if (r and r.get("entry") and (by_id.get(r["entry"], {}).get("id") == e.get("parent") or e["id"] == by_id.get(r["entry"], {}).get("parent"))) else ("signal" if got == "signal" else ("none" if not r else "wrong")))
         results.append({"capture": stem, "entry": t["entry"], "label": want, "snr_db": round(t["snr_db"], 1), "rate_hz": t["rate_hz"], "bw_hz": t["bw_hz"], "n_bursts": t["n_bursts"],
-                        "estimate": got, "status": status, "confidence": r["confidence"] if r else "", "v1_confidence": r["v1_confidence"] if r else "",
+                        "estimate": got, "status": status, "level": r.get("level", "") if r else "", "confidence": r["confidence"] if r else "", "v1_confidence": r["v1_confidence"] if r else "",
                         "descriptor_factor": r["descriptor_factor"] if r else "", "verified": r["verified"] if r else "", "contradictions": r["contradictions"] if r else "",
                         "sdw_class": r["sdw_class"] if r else "", "sdw_snr_db": r["sdw_snr_db"] if r else "", "sdw_finst_line": r["sdw_finst_line"] if r else "", "sdw_abs2_line": r["sdw_abs2_line"] if r else "",
                         "sdw_sq_spacing": r["sdw_sq_spacing"] if r else "", "sdw_ofdm_scs_hz": r["sdw_ofdm_scs_hz"] if r else "", "sdw_ofdm_cp_us": r["sdw_ofdm_cp_us"] if r else "",
@@ -146,9 +150,12 @@ def write_report(results: list[dict], res_dir: Path, draws: int, dur: float, snr
     return L
 
 
+RESULT_COLUMNS = ["capture", "entry", "estimate", "status", "level", "confidence", "verified", "decoded"]
+
+
 @pytest.mark.slow
-def test_end_to_end_synthetic_matches_corrected(tmp_path_factory):
-    pinned = read_rows(DATA / "lut_synthetic_rows_corrected.csv")
+def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(tmp_path_factory):
+    pinned = read_rows(DATA / "lut_synthetic_rows_ladder.csv")
     reuse = os.environ.get("NACW_SYNTH_DIR")
     if reuse and (Path(reuse) / "index.json").exists():
         out = Path(reuse)
@@ -161,12 +168,12 @@ def test_end_to_end_synthetic_matches_corrected(tmp_path_factory):
     report = tmp_path_factory.mktemp("lut_synth_report")
     classify(out, report)
     new_regions = read_rows(report / "lut_regions.csv")
-    old_regions = read_rows(DATA / "lut_synth_regions_corrected.csv")
-    assert compare_regions(old_regions, new_regions, REGION_COLUMNS + sdw_columns(list(old_regions[0])), map_old=False) == []
+    _, s1 = stage1_check(read_rows(DATA / "lut_synth_regions_corrected.csv"), new_regions, "synthetic")
+    assert s1 == []
+    old_regions = read_rows(DATA / "lut_synth_regions_ladder.csv")
+    assert compare_regions(old_regions, new_regions, LADDER_COLUMNS + sdw_columns(list(old_regions[0])), map_old=False) == []
     results = score(out, report)
-    assert [(r["capture"], r["entry"], r["estimate"], r["status"], r["confidence"], r["verified"], r["decoded"]) for r in pinned] == \
-           [(r["capture"], r["entry"], r["estimate"], r["status"], r["confidence"], r["verified"], r["decoded"]) for r in results]
-    assert Counter(r["status"] for r in results) == Counter({"exact": 163, "signal": 23, "parent": 2, "none": 1})
+    assert [tuple(r[c] for c in RESULT_COLUMNS) for r in pinned] == [tuple(str(r[c]) for c in RESULT_COLUMNS) for r in results]
     assert not any(r["status"] == "wrong" for r in results)
     assert all(int(r["n_bursts"]) == 0 for r in results if r["status"] == "none")     # nothing was transmitted there
 

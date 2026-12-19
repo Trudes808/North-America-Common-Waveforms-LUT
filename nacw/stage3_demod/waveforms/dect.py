@@ -1,8 +1,20 @@
-"""DECT: S-field sync (RFP / PP), A-field R-CRC -> header / RFPI.
+"""DECT (6.0): A-field R-CRC after the verifier's S-field hits -> header (TA, Q1, BA), RFPI from NT identity tails.
 
-Stage-3 demodulator of DECT (6.0) bursts: GFSK discrimination at 1.152 Mbit/s, the fixed-part and portable-part
-S-field syncs at every bit phase and polarity, and the A-field checked by its 16-bit R-CRC; identity (TA = 3) headers
-give the RFPI. Moved from decode_waveforms.py (decode_dect).
+Stage-3 demodulator (conventions in nacw/stage3_demod/base.py). The verifier (stage2_verify/waveforms/dect.py) finds
+the RFP / PP S-fields at their bit phase; this module reads the 64-bit A-field that follows each one (no second
+search) and checks its R-CRC: g(x) = x^16 + x^10 + x^8 + x^7 + x^3 + 1 (0x0589), init 0, final XOR 0x0001, over
+a0-a47 (EN 300 175-3 6.2.5.2; gr-dect2 packet_decoder_impl.cc calc_rcrc). Two hypotheses per hit: the bits as
+received and inverted (a spectrally inverted receiver turns an RFP burst into a PP-looking one).
+
+Header a0-a7 (EN 300 175-3 7.1.2): TA a0-a2 (0/1 Ct, 2 Nt on connectionless, 3 Nt identities, 4 Qt system
+information, 5 escape, 6 Mt MAC control, 7 Pt paging / first PP transmission), Q1 a3, BA a4-a6 (B-field
+identification), Q2 a7. TA = 3 tails a8-a47 carry the 40-bit RFPI (RFP bursts) / identity.
+
+Integrity: 16 check bits per A-field that passes, net of every hypothesis tried (2 per hit): integrity_bits(16 n_ok,
+n_tried, n_ok). One A-field stays `weak` (VERIFIED); two or more may confirm.
+Not done: the B-field X-CRC (4 bits over sampled bits, descrambling by frame number) is not checked, and the
+B-field (voice / data) is not read. Encryption has no per-burst flag in DECT: it is switched on by an MT
+"encryption control" message, which is not decoded here, so the encryption state is "not read".
 """
 from __future__ import annotations
 
@@ -10,71 +22,105 @@ import time
 
 import numpy as np
 
-from ...core.bits import bits_to_int, find_pattern, int_to_bits
-from ...core.dsp.basic import center, find_bursts, inst_freq, lowpass, remove_dc, resample, slice_bits
+from ...core.backend import to_host, xp_of
+from ...core.bits import bits_to_int
 from ...core.fec.crc import crc_msb
-from ...core.types import DemodResult
-from ..base import Demodulator, integrity_bits
+from ...core.fec.gf2 import crc_value
+from ...core.types import DemodResult, Payload
+from ...stage2_verify.waveforms import dect as s2
+from ..base import Demodulator, integrity_bits, usable_handoff
 
-WAVEFORM_ID = "dect"
-
-
-DECT_FS = 4.608e6                  # 4 samples per bit at 1.152 Mbps
-DECT_SYNC_RFP = 0xAAAAE98A
-DECT_SYNC_PP = 0x55551675
+WAVEFORM_ID = s2.WAVEFORM_ID
+DECT_FS = s2.DECT_FS
+DECT_SYNC_RFP = s2.DECT_SYNC_RFP
+DECT_SYNC_PP = s2.DECT_SYNC_PP
 DECT_RCRC_GEN = 0x0589             # x^16 + x^10 + x^8 + x^7 + x^3 + 1
-DECT_P32_BITS = 420                # S 32 + A 64 + B 320 + X 4
+DECT_RCRC_XOROUT = 0x0001
+DECT_P32_BITS = s2.P32_BITS        # S 32 + A 64 + B 320 + X 4
+TA_NAMES = {0: "Ct", 1: "Ct", 2: "Nt_cl", 3: "Nt", 4: "Qt", 5: "escape", 6: "Mt", 7: "Pt"}
 
 
 def dect_rcrc(bits48: np.ndarray) -> int:
-    return crc_msb(bits48, DECT_RCRC_GEN, 16, 0, 0) ^ 0x0001
+    return crc_msb(bits48, DECT_RCRC_GEN, 16, 0, 0) ^ DECT_RCRC_XOROUT
 
 
-def decode_dect(y: np.ndarray, fs: float) -> DemodResult:
+def _afields(soft, hits: list[dict]) -> np.ndarray:
+    """The 64 A-field bits after every hit's S-field, at the hit's phase: (hits, 64) uint8 host, 2 = past the record."""
+    xp = xp_of(soft)
+    if not hits:
+        return np.zeros((0, 64), dtype=np.uint8)
+    P, n_sym = soft.shape
+    ph = xp.asarray(np.array([h["phase"] for h in hits]))
+    sy = xp.asarray(np.array([h["sym"] + 32 for h in hits]))
+    idx = sy[:, None] + xp.arange(64)[None, :]
+    vals = soft[ph[:, None], xp.minimum(idx, n_sym - 1)]
+    bits = to_host((vals > 0).astype(xp.uint8))
+    bits[to_host(idx >= n_sym)] = 2
+    return bits
+
+
+def decode_dect(y, fs: float, handoff: dict | None = None) -> DemodResult:
+    """A-fields after the verifier's S-field hits (handoff) or after a fresh stage-2 front end + search."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
-    yr, fsr = resample(y, fs, DECT_FS)
-    yr = lowpass(yr, fsr, 1.3e6)
-    segs = find_bursts(yr, fsr, 2e-6, 150e-6, gap_s=5e-6)
-    yr, f_off = center(yr, fsr, segs)
-    f = inst_freq(lowpass(yr, fsr, 0.9e6), fsr)
-    d.fields["carrier_offset_hz"] = round(f_off)
-    sps_ = 4
-    pats = {"RFP": int_to_bits(DECT_SYNC_RFP, 32), "PP": int_to_bits(DECT_SYNC_PP, 32)}
-    kinds, rfpis, tas, n_sync = {}, {}, {}, 0
-    n_ok = 0
-    for a, b in segs[:400]:
-        fseg = remove_dc(f[a:b])
-        done = []                                   # sample positions of decoded packets (one per 420 bits)
-        for ph in range(sps_):
-            bits = slice_bits(fseg, sps_, ph, 0, (b - a) // sps_)
-            for inv in (False, True):
-                bb = 1 - bits if inv else bits
-                for kind, pat in pats.items():
-                    for p in find_pattern(bb, pat, 1):
-                        samp = p * sps_ + ph
-                        if p + 32 + 64 > len(bb) or any(abs(samp - q) < 400 * sps_ for q in done):
-                            continue
-                        n_sync += 1
-                        a48 = bb[p + 32: p + 80]
-                        crc_rx = bits_to_int(bb[p + 80: p + 96])
-                        if dect_rcrc(a48) == crc_rx:
-                            n_ok += 1
-                            done.append(samp)
-                            kinds[kind] = kinds.get(kind, 0) + 1
-                            ta = bits_to_int(a48[:3])
-                            tas[ta] = tas.get(ta, 0) + 1
-                            if ta == 3:
-                                rfpi = bits_to_int(a48[8:48])
-                                rfpis[f"{rfpi:010X}"] = rfpis.get(f"{rfpi:010X}", 0) + 1
-        d.n_tried += 1
-    d.n_ok = n_ok
-    d.fields.update({"bursts": len(segs), "syncs": n_sync, "kinds": kinds, "ta": {str(k): v for k, v in tas.items()}, "rfpi": list(rfpis)[:4]})
-    if n_ok >= 1:
-        d.ok = True
-        d.evidence = f"DECT {n_ok} A-fields pass the R-CRC (" + ", ".join(f"{k} x{v}" for k, v in kinds.items()) + ")" + (f", RFPI {list(rfpis)[0]}" if rfpis else "")
-        d.variant = ""
-    d.integrity_bits = integrity_bits(16 * n_ok, d.n_tried)            # R-CRC per A-field
+    if handoff is not None and "_front_end" in handoff:
+        fe, hits = handoff["_front_end"], handoff.get("hits", [])
+    else:
+        fe = s2.front_end(y, fs)
+        found, _ = s2.search(fe)
+        hits = [h for h in found if s2.DEV_RANGE_HZ[0] <= h.get("dev_hz", 0.0) <= s2.DEV_RANGE_HZ[1]]
+    d.fields["carrier_offset_hz"] = round(fe.f_off)
+    soft = s2.phases_soft(fe.f, s2.DECT_SPS)
+    a = _afields(soft, hits)
+    full = ~(a == 2).any(axis=1)
+    cand = np.concatenate([a[full], 1 - a[full]]).astype(np.uint8)          # as received, then inverted
+    which = [(i, inv) for inv in (False, True) for i in np.flatnonzero(full)]
+    d.n_tried = int(len(cand))
+    ok = np.zeros(len(cand), dtype=bool)
+    if len(cand):
+        crc = crc_value(cand[:, :48], DECT_RCRC_GEN, 16, init=0, xorout=DECT_RCRC_XOROUT)
+        rx = np.array([bits_to_int(r[48:64]) for r in cand], dtype=np.uint64)
+        ok = to_host(crc).astype(np.uint64) == rx
+    kinds, tas, rfpis, qt, done = {}, {}, {}, 0, set()
+    afields = []
+    for j in np.flatnonzero(ok):
+        i, inv = which[j]
+        if i in done:
+            continue
+        done.add(i)
+        h = hits[i]
+        kind = h["kind"] if not inv else {"RFP": "PP", "PP": "RFP"}[h["kind"]]
+        a48 = cand[j][:48]
+        hdr = bits_to_int(a48[:8])
+        ta = hdr >> 5
+        kinds[kind] = kinds.get(kind, 0) + 1
+        tas[TA_NAMES[ta]] = tas.get(TA_NAMES[ta], 0) + 1
+        if ta == 3:
+            rf = f"{bits_to_int(a48[8:48]):010X}"
+            rfpis[rf] = rfpis.get(rf, 0) + 1
+        if ta == 4:
+            qt += 1
+        afields.append({"sample": h["sample"], "kind": kind, "ta": ta, "q1": (hdr >> 4) & 1, "ba": (hdr >> 1) & 7,
+                        "inverted": bool(inv)})
+    n = len(done)
+    d.n_ok = n
+    d.ok = n >= 1
+    d.weak = n < 2
+    d.fields.update({"bursts": int(len(fe.start)), "syncs": len(hits), "kinds": kinds, "ta": tas,
+                     "rfpi": [k for k, _ in sorted(rfpis.items(), key=lambda kv: -kv[1])][:4], "qt": qt,
+                     "a_fields": afields[:12]})
+    d.integrity_bits = integrity_bits(16 * n, max(d.n_tried, 1), n)
+    if d.ok:
+        d.evidence = (f"DECT {n} A-fields pass the R-CRC (" + ", ".join(f"{k} x{v}" for k, v in sorted(kinds.items())) + "; "
+                      + ", ".join(f"{k} x{v}" for k, v in sorted(tas.items())) + ")"
+                      + (f", RFPI {d.fields['rfpi'][0]}" if rfpis else "") + (" (one A-field: not confirmed)" if d.weak else ""))
+        d.variant = "RFP" if "RFP" in kinds else "PP"
+        d.payload = Payload.UNKNOWN
+        d.encryption = "not read: DECT has no per-burst flag (MT encryption-control messages are not decoded)"
+        d.depth = "D3"
+    else:
+        d.depth = "D1" if hits else ""
+        d.evidence = f"{len(hits)} S-fields, no A-field passes the R-CRC"
     d.seconds = time.time() - t0
     return d
 
@@ -84,17 +130,19 @@ class Dect(Demodulator):
 
     waveform_id = WAVEFORM_ID
     name = "DECT 6.0"
-    bandwidth_hz = 1.728e6
-    oversample = 2.0
-    centre_rule = "set:1921.536e6,1923.264e6,1924.992e6,1926.72e6,1928.448e6:0.9e6"
-    min_snr_db = 6.0
-    integrity = "A-field R-CRC (16 bits) after an RFP / PP S-field sync"
-    open_fields = ("carrier_offset_hz", "bursts", "syncs", "kinds", "ta", "rfpi")
-    encryption = "not read yet (DSC / CCM ciphering of the B-field is not examined)"
-    sources = ("ETSI EN 300 175-2", "ETSI EN 300 175-3")
+    bandwidth_hz = s2.VERIFIER.bandwidth_hz
+    oversample = s2.VERIFIER.oversample
+    centre_rule = s2.VERIFIER.centre_rule
+    min_snr_db = 0.0
+    integrity = ("A-field R-CRC-16 (0x0589, init 0, XOR 0x0001, over a0-a47) after an RFP / PP S-field: 16 bits per A-field "
+                 "net of the hypotheses (2 per hit: as received and inverted); two A-fields to confirm")
+    open_fields = ("carrier_offset_hz", "bursts", "syncs", "kinds", "ta", "rfpi", "qt", "a_fields")
+    encryption = ("not read: no per-burst flag; ciphering is switched on by MT encryption-control messages, which are not "
+                  "decoded (the B-field is not read)")
+    sources = ("ETSI EN 300 175-2 V2.9.1", "ETSI EN 300 175-3 V2.9.1 (A-field, R-CRC, TA codes)", "gr-dect2 packet_decoder_impl.cc")
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_dect(iq, fs)
+        return decode_dect(iq, fs, usable_handoff(ver, fc, fs))
 
 
 DEMODULATOR = Dect()

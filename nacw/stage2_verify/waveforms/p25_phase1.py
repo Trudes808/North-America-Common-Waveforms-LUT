@@ -1,0 +1,286 @@
+"""APCO P25 phase 1 C4FM, signature: the 48-bit frame sync 0x5575F5FF77FF at 4800 sym/s, 4-level FSK (+-600 / +-1800 Hz).
+
+Stage-2 verifier (conventions in nacw/stage2_verify/base.py, pattern in bluetooth_le.py):
+
+  front_end(iq, fs)   resample to 48 kSps (10 samples per symbol), 20 kHz channel filter, bursts, carrier centring,
+                      7.5 kHz filter, discriminator, the mean frequency of each burst removed (nacw.core.dsp.fsk), on
+                      NumPy or CuPy
+  search(fe)          mid-symbol means at the 10 sampling phases; each symbol sliced into its two dibit bits (sign: the
+                      first bit, 1 for a negative level; magnitude: the second bit, 1 for an outer level, threshold =
+                      the mean |frequency| of the burst symbols at that phase, which is the 1200 Hz boundary of
+                      equiprobable C4FM levels); the 48 bits of the frame sync (24 outer symbols) searched with at most
+                      SYNC_MAX_ERR bit errors at every symbol position and phase inside the bursts, for both polarities
+                      (nacw.core.dsp.correlate.hard_pattern_search); hits of one frame merged
+  VERIFIER            P25Phase1Verifier: verified when the hits are too many for chance, with the deviation of their
+                      sync symbols (outer level 1000-2800 Hz) and the frame structure measured
+
+False alarm: a window matches when its 24 sign bits and 24 magnitude bits differ from the sync in at most K = 4 places.
+Under noise or a foreign signal, a sign bit matches with probability r_eff = max(r, 1 - r) and a magnitude bit (always
+1 in the sync) with q_eff = max(q, 1/2), r and q being the fractions of negative and of outer decisions measured in
+the bursts (for an equiprobable 4-level signal or noise both are <= 1/2, and p = V(48, 4) / 2^48 = 10^-9.12; a
+2-level FSK at the outer deviation gives q -> 1 and leaves only the 24 sign bits). N = windows inside bursts x 10
+phases x 2 polarities; P(>= k distinct hits) <= (N p)^k / k!. Timing coincidence: P25 data units are whole numbers
+of 36-dibit microslots (HDU 396, LDU1 / LDU2 864, TDU 72, TDULC 216, TSDU 180 / 288 / 360 dibits), so consecutive
+frames of one transmission start 360 m samples apart; for chance hits that happens within +-3 samples with probability
+7 / 360 per spacing, so m aligned spacings among k - 1 multiply the bound by C(k - 1, m) (7 / 360)^m.
+Measured (2026-12): on 200 noise records of 0.5 s (9.5 M windows) the best window had 7 bit errors (the bound
+expects 0.5 windows <= 6); on the frames of the eleven other waveforms at 20 dB on this channel (5 cases each) the
+best windows had 5 errors (POCSAG / FLEX: 2-level FSK, q = 0.74-0.86, so q_eff weakens their windows to the sign
+bits; their deviation, 4.5-4.8 kHz, is also outside the outer-level range), 7 (Itron ERT), 8 (DMR: its syncs are
+>= 9 sign bits from this one), >= 9 for the others; no hit with <= 4 errors anywhere.
+Measurements: carrier offset, symbol rate from the spacing of the farthest hits of one burst, outer / inner
+deviation and their ratio (nominal 1800 / 600 Hz = 3), sync spacings and the data units they fit, the status dibit
+inside the NID. The NID BCH stays in stage 3.
+
+Sources: TIA-102.BAAA-A 8.1 (frame sync, Table 8-1), 9.2 (symbol mapping and deviation, Table 9-1), 8.2 / 8.4 (status
+symbols every 70 bits, data-unit lengths); op25 frame_sync_magics.h (P25_FRAME_SYNC_MAGIC 0x5575F5FF77FF),
+p25_framer.cc (max_frame_lengths HDU 792, TDU 144, TSDU 720 bits); MMDVMHost P25Defines.h (HDR 99, LDU 216, TERM 18,
+TERMLC 54, TSDU 45 bytes; status bits 70 / 71, every 72 bits).
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from ...core.backend import to_host, xp_of
+from ...core.dsp.correlate import hard_pattern_search
+from ...core.dsp.fsk import FskFront, fsk_front_end, in_bursts, lowpass, n_windows, phases_soft
+from ...core.dsp.segments import run_labels, segment_mean
+from ...core.dsp.sync import segments_mask
+from ..base import Verifier, log10_poisson_tail
+
+WAVEFORM_ID = "p25_phase1"
+
+P25_FS = 0x5575F5FF77FF                 # frame sync, 24 dibits of +3 (01) / -3 (11)
+P25_SYMBOL_RATE = 4800.0
+P25_RATE = 48000.0                      # front-end rate: 10 samples per symbol
+P25_SPS = 10
+DIBIT_LEVEL = np.array([1.0, 3.0, -1.0, -3.0])        # dibit 00 -> +1, 01 -> +3, 10 -> -1, 11 -> -3
+FS_DIBITS = np.array([(P25_FS >> (46 - 2 * i)) & 3 for i in range(24)], dtype=np.int64)
+FS_SYMBOLS = DIBIT_LEVEL[FS_DIBITS]                     # +-3
+FS_SIGN = (FS_SYMBOLS < 0).astype(np.uint8)            # first bit of each sync dibit
+SYNC_LEN = 24                                          # symbols
+SYNC_MAX_ERR = 4                                       # of the 48 bits
+STATUS_PERIOD = 36                                     # a status dibit closes every 36-dibit microslot
+DEV_OUTER_HZ, DEV_INNER_HZ = 1800.0, 600.0
+OUTER_RANGE_HZ = (1000.0, 2800.0)
+MERGE_SYM = 12                                         # hits closer than this are one frame
+GRID_TOL = 3                                           # samples
+P_GRID = (2 * GRID_TOL + 1) / (STATUS_PERIOD * P25_SPS)
+DISC_CUT_HZ = 2.9e3                                    # post-discriminator low-pass
+DU_DIBITS = {72: "TDU", 180: "TSDU1", 216: "TDULC", 288: "TSDU2", 360: "TSDU3", 396: "HDU", 864: "LDU"}
+
+
+def front_end(iq, fs: float) -> FskFront:
+    """48 kSps, 20 kHz channel filter, bursts (2 ms smoothing, >= 10 ms), centring, 7.5 kHz filter, discriminator,
+    2.9 kHz post-discriminator low-pass (the C4FM receive filter passes 0-2880 Hz, TIA-102.BAAA-A 9.4: on the
+    synthetic frames it cuts the NID bit errors at 10 dB from 7 % to 0.3 %), each burst's mean frequency removed (the
+    mean, not the median: the median of a 4-level signal falls anywhere in the gap between the +-600 Hz levels)."""
+    fe = fsk_front_end(iq, fs, P25_RATE, pre_cut=20e3, smooth_s=2e-3, min_len_s=10e-3, gap_s=5e-3, post_cut=7.5e3,
+                       dc="none")
+    fe.f = lowpass(fe.f, fe.fs, DISC_CUT_HZ)
+    k = len(fe.start)
+    if k:
+        xp = xp_of(fe.f)
+        row = xp.zeros(k, dtype=xp.int64)
+        s_x, e_x = xp.asarray(fe.start), xp.asarray(fe.end)
+        mean = segment_mean(fe.f[None, :].astype(xp.float64), row, s_x, e_x)
+        lab = run_labels(row, s_x, e_x, (1, fe.n), xp)
+        fe.f = xp.where(lab >= 0, fe.f - mean[xp.maximum(lab, 0)], 0).astype(xp.float32)
+        fe.dc = to_host(mean).astype(np.float64)
+    return fe
+
+
+def _pick(group: list[int], sample, phase, sym, pol, err) -> dict:
+    g = np.asarray(group)
+    best = g[err[g] == err[g].min()]
+    j = int(best[len(best) // 2])
+    return {"sample": int(sample[j]), "phase": int(phase[j]), "sym": int(sym[j]), "pol": int(pol[j]), "n_err": int(err[j]),
+            "n_phases_hit": len(g)}
+
+
+def search(fe: FskFront) -> tuple[list[dict], int, dict]:
+    """Frame-sync hits inside the bursts, one per frame: (hits, windows searched, slicer statistics). A hit is
+    {sample, phase, sym, pol (+1 / -1), n_err, n_phases_hit}; sample = sym * 10 + phase at 48 kSps. The statistics
+    hold q / r (fractions of outer / negative decisions per phase), the magnitude threshold per phase (Hz) and the
+    soft symbols under "_soft" (backend array (10, n_sym))."""
+    soft = phases_soft(fe.f, P25_SPS)
+    xp = xp_of(soft)
+    P, n_sym = int(soft.shape[0]), int(soft.shape[1])
+    stats = {"q": [0.0] * P, "r": [0.5] * P, "thr_hz": [0.0] * P, "_soft": soft}
+    if n_sym < SYNC_LEN + 1 or len(fe.start) == 0:
+        return [], 0, stats
+    k = len(fe.start)
+    on = segments_mask(xp.asarray(fe.start)[None, :], xp.asarray(fe.end)[None, :], xp.asarray(np.array([k])), fe.n)[0]
+    centre = xp.arange(n_sym)[None, :] * P25_SPS + xp.arange(P)[:, None] + P25_SPS // 2
+    sym_on = on[xp.minimum(centre, fe.n - 1)].astype(xp.float32)
+    a = xp.abs(soft)
+    cnt = xp.maximum(sym_on.sum(axis=1), 1.0)
+    thr = (a * sym_on).sum(axis=1) / cnt
+    sign = (soft < 0).astype(xp.uint8)
+    mag = (a > thr[:, None]).astype(xp.uint8)
+    q = (mag * sym_on).sum(axis=1) / cnt
+    r = (sign * sym_on).sum(axis=1) / cnt
+    stats.update(q=[float(v) for v in to_host(q)], r=[float(v) for v in to_host(r)], thr_hz=[float(v) for v in to_host(thr)])
+    bank = xp.asarray(np.stack([FS_SIGN, 1 - FS_SIGN]))
+    _, es = hard_pattern_search(sign, bank)                                   # (P, 2, W)
+    _, em = hard_pattern_search(mag, xp.asarray(np.ones(SYNC_LEN, dtype=np.uint8)))      # (P, W)
+    tot = es.astype(xp.int32) + em.astype(xp.int32)[:, None, :]
+    ph_i, pol_i, sy_i = xp.nonzero(tot <= SYNC_MAX_ERR)
+    n_win = n_windows(fe.start, fe.end, P25_SPS, P, SYNC_LEN)
+    if int(ph_i.shape[0]) == 0:
+        return [], n_win, stats
+    err = to_host(tot[ph_i, pol_i, sy_i]).astype(np.int64)
+    phase, pol, sym = (to_host(v).astype(np.int64) for v in (ph_i, pol_i, sy_i))
+    sample = sym * P25_SPS + phase
+    keep = in_bursts(sample, SYNC_LEN * P25_SPS, fe.start, fe.end)
+    phase, pol, sym, err, sample = phase[keep], pol[keep], sym[keep], err[keep], sample[keep]
+    pol = np.where(pol == 0, 1, -1)
+    order = np.argsort(sample, kind="stable")
+    hits, group = [], []
+    for j in order:
+        if group and sample[j] - sample[group[0]] >= MERGE_SYM * P25_SPS:
+            hits.append(_pick(group, sample, phase, sym, pol, err))
+            group = []
+        group.append(int(j))
+    if group:
+        hits.append(_pick(group, sample, phase, sym, pol, err))
+    _measure_hits(hits, soft, stats["thr_hz"])
+    return hits, n_win, stats
+
+
+def _measure_hits(hits: list[dict], soft, thr: list[float], n_after: int = 96) -> None:
+    """Outer level of the sync symbols, inner level of the symbols after it (Hz), the status dibit inside the NID,
+    from one host copy of (hits, 24 + n_after) soft symbols."""
+    if not hits:
+        return
+    xp = xp_of(soft)
+    n_sym = int(soft.shape[1])
+    ph = xp.asarray(np.array([h["phase"] for h in hits]))
+    sy = xp.asarray(np.array([h["sym"] for h in hits]))
+    idx = sy[:, None] + xp.arange(SYNC_LEN + n_after)[None, :]
+    blk = to_host(soft[ph[:, None], xp.minimum(idx, n_sym - 1)]).astype(np.float64)
+    valid = to_host(idx < n_sym)
+    for h, s, v in zip(hits, blk, valid):
+        outer = float(np.mean(s[:SYNC_LEN] * FS_SYMBOLS * h["pol"]) / 3.0)
+        h["dev_outer_hz"] = outer
+        rest = s[SYNC_LEN:][v[SYNC_LEN:]] * h["pol"]
+        z = rest * (3.0 / outer) if outer > 0 else rest
+        inner = np.abs(rest[np.abs(z) < 2.0])
+        h["dev_inner_hz"] = float(np.mean(inner)) if len(inner) >= 8 else None
+        if v[STATUS_PERIOD - 1] and outer > 0:
+            zs = s[STATUS_PERIOD - 1] * h["pol"] * 3.0 / outer
+            h["status_dibit"] = int(np.argmin(np.abs(zs - DIBIT_LEVEL)))
+
+
+def window_log10_p(q: float, r: float, max_err: int = SYNC_MAX_ERR) -> float:
+    """log10 P(one window matches the 48 sync bits with at most max_err errors) when sign bits match with
+    probability max(r, 1 - r) and magnitude bits with max(q, 1/2) (independent bits)."""
+    ps = 1.0 - max(r, 1.0 - r)
+    pm = 1.0 - max(q, 0.5)
+    tot = 0.0
+    for a in range(max_err + 1):
+        pa = math.comb(SYNC_LEN, a) * ps ** a * (1 - ps) ** (SYNC_LEN - a)
+        for b in range(max_err + 1 - a):
+            tot += pa * math.comb(SYNC_LEN, b) * pm ** b * (1 - pm) ** (SYNC_LEN - b)
+    return math.log10(max(tot, 1e-300))
+
+
+def frame_structure(hits: list[dict], start: np.ndarray, end: np.ndarray) -> dict:
+    """Spacings (symbols) of consecutive hits inside one burst, how many lie on the 36-dibit microslot grid, the data
+    units they fit, and the symbol rate from the farthest pair of one burst."""
+    spac, on_grid, units, rate_pair = [], 0, {}, None
+    if not hits:
+        return {"spacings_sym": [], "on_grid": 0, "pairs": 0, "data_units": {}, "symbol_rate_hz": None}
+    smp = np.array([h["sample"] for h in hits], dtype=np.int64)
+    burst = np.searchsorted(start, smp, side="right") - 1
+    pairs = 0
+    for i in range(1, len(hits)):
+        if burst[i] != burst[i - 1]:
+            continue
+        pairs += 1
+        d = int(smp[i] - smp[i - 1])
+        spac.append(round(d / P25_SPS, 1))
+        m = round(d / (STATUS_PERIOD * P25_SPS))
+        if m >= 2 and abs(d - m * STATUS_PERIOD * P25_SPS) <= GRID_TOL:
+            on_grid += 1
+            name = DU_DIBITS.get(m * STATUS_PERIOD, f"{m} microslots")
+            units[name] = units.get(name, 0) + 1
+    for b in np.unique(burst):
+        sel = smp[burst == b]
+        if len(sel) >= 2 and (rate_pair is None or sel[-1] - sel[0] > rate_pair[1] - rate_pair[0]):
+            rate_pair = (int(sel[0]), int(sel[-1]))
+    rate = None
+    if rate_pair is not None and rate_pair[1] - rate_pair[0] >= 20 * P25_SPS:
+        d = rate_pair[1] - rate_pair[0]
+        rate = round(round(d / P25_SPS) / (d / P25_RATE), 1)
+    return {"spacings_sym": spac[:16], "on_grid": on_grid, "pairs": pairs, "data_units": units, "symbol_rate_hz": rate}
+
+
+class P25Phase1Verifier(Verifier):
+    """P25 phase 1 C4FM: 48-bit frame sync (<= 4 bit errors) with C4FM deviation, frame structure measured."""
+
+    waveform_id = WAVEFORM_ID
+    name = "APCO P25 phase 1 (C4FM)"
+    bandwidth_hz = 15e3
+    oversample = 3.0
+    centre_rule = "box"
+    min_snr_db = 6.0
+    signature = ("48-bit frame sync 0x5575F5FF77FF (24 outer dibits, <= 4 of 48 bit errors) at 4800 sym/s, 4-level FSK "
+                 "with outer deviation 1000-2800 Hz (nominal +-1800 / +-600 Hz); sync spacing on the 36-dibit microslot grid")
+    false_alarm = ("union bound P(>= k frames) <= (N p)^k / k!, N = 24-symbol windows inside bursts x 10 phases x 2 "
+                   "polarities, p = P(<= 4 of 48 bits differ) with sign bits matching w.p. max(r, 1 - r) and magnitude "
+                   "bits w.p. max(q, 1/2) measured on the bursts (V(48,4) / 2^48 = 10^-9.1 for 4-level C4FM or noise); "
+                   "x C(k - 1, m) (7 / 360)^m for m spacings on the microslot grid; measured: best window 7 errors on 200 "
+                   "noise records of 0.5 s (9.5 M windows), 5 on POCSAG / FLEX frames (2-level FSK, q 0.74-0.86), >= 7 on "
+                   "the other waveforms at 20 dB")
+    sources = ("TIA-102.BAAA-A 8.1, 8.2, 9.2", "op25 frame_sync_magics.h / p25_framer.cc", "MMDVMHost P25Defines.h")
+
+    def verify_iq(self, iq, fs, fc):
+        fe = front_end(iq, fs)
+        hits, n_win, st = search(fe)
+        good = [h for h in hits if OUTER_RANGE_HZ[0] <= h.get("dev_outer_hz", 0.0) <= OUTER_RANGE_HZ[1]]
+        k = len(good)
+        q_eff, r_eff = max(st["q"] + [0.5]), max(max(v, 1 - v) for v in st["r"])
+        lp = window_log10_p(q_eff, r_eff)
+        fstruct = frame_structure(good, fe.start, fe.end)
+        pfa = None
+        if k:
+            lam = math.log10(max(n_win, 1) * 2.0) + lp
+            pfa = log10_poisson_tail(lam, k)
+            m = fstruct["on_grid"]
+            if m:
+                pfa += math.log10(math.comb(k - 1, m)) + m * math.log10(P_GRID)
+        outer = [h["dev_outer_hz"] for h in good]
+        inner = [h["dev_inner_hz"] for h in good if h.get("dev_inner_hz")]
+        do = float(np.median(outer)) if outer else None
+        di = float(np.median(inner)) if inner else None
+        burst_dc = 0.0
+        if good and len(fe.dc):
+            bi = np.searchsorted(fe.start, np.array([h["sample"] for h in good]), side="right") - 1
+            burst_dc = float(np.mean(fe.dc[np.clip(bi, 0, len(fe.dc) - 1)]))
+        status = {}
+        for h in good:
+            if "status_dibit" in h:
+                key = f"{h['status_dibit']:02b}"
+                status[key] = status.get(key, 0) + 1
+        meas = {"carrier_offset_hz": round(fe.f_off + burst_dc), "frame_syncs": k, "sync_hits": len(hits), "windows": n_win,
+                "bursts": int(len(fe.start)), "symbol_rate_hz": fstruct["symbol_rate_hz"],
+                "deviation_outer_hz": None if do is None else round(do), "deviation_inner_hz": None if di is None else round(di),
+                "deviation_ratio": None if not (do and di) else round(do / di, 2),
+                "sync_spacings_sym": fstruct["spacings_sym"], "spacings_on_microslot_grid": fstruct["on_grid"],
+                "spacing_pairs": fstruct["pairs"], "data_units_by_spacing": fstruct["data_units"],
+                "status_dibits_in_nid": status, "outer_fraction": round(q_eff, 3), "window_log10_p": round(lp, 2),
+                "sync_errors": [h["n_err"] for h in good[:16]], "polarity": (good[0]["pol"] if good else None)}
+        if k:
+            ev = (f"{k} frame syncs 5575F5FF77FF (<= {SYNC_MAX_ERR}/48 errors) in {n_win} windows x 2 polarities, deviation "
+                  f"{meas['deviation_outer_hz']} / {meas['deviation_inner_hz']} Hz, {fstruct['on_grid']}/{fstruct['pairs']} "
+                  f"spacings on the microslot grid, log10 Pfa {pfa:.1f}")
+        else:
+            ev = f"no P25 frame sync in {len(fe.start)} bursts ({len(hits)} hits outside the deviation range)"
+        return self.result(pfa, score=float(k), evidence=ev, measurements=meas,
+                           handoff={"hits": good, "_front_end": fe, "_soft": st["_soft"], "thr_hz": st["thr_hz"]})
+
+
+VERIFIER = P25Phase1Verifier()

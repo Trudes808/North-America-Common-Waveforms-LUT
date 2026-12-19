@@ -1,8 +1,35 @@
-"""FLEX: 1600 bps sync (A word + 0xA6C6AAAA marker), Frame Information Word BCH + checksum, cycle / frame.
+"""FLEX: frame information word (cycle / frame) and block 0 after Sync 2 (BIW, address words -> capcodes).
 
-Stage-3 demodulator of FLEX pagers: 2-FSK discrimination at 1600 bps, the sync-1 marker with its A word and
-complement, and the frame information word checked by BCH(31,21) + parity (its nibble checksum is reported). Moved
-from decode_waveforms.py (decode_flex).
+Stage-3 demodulator of FLEX pagers. It takes the Sync-1 hits of the verifier (stage2_verify/waveforms/flex.py: front
+end, bit phase, polarity, mode, the DC and outer level measured on the sync) and, without searching again:
+
+  * reads the 32-bit frame information word 80 bits after the A word (1600 bit/s 2-level), in the DATA convention
+    (the complement of the sync bits, multimon-ng demod_flex.c: sync bit = sym < 2, data bit = sym > 1) and LSB first
+    (read_2fsk shifts each bit in at the top); BCH(31,21) + even parity uncorrected, then the 4-bit checksum (the
+    nibbles of bits 0-19 plus bit 20 sum to 0xF), cycle (bits 4-7), frame (bits 8-14), fix3 (bits 15-20);
+  * skips Sync 2 (25 ms at the data rate) and slices the data at the rate and levels the mode code names
+    (1600 / 3200 sym/s, 2 or 4 levels; 4-level: bit a = the upper half, bit b = an inner level, threshold 2/3 of the
+    outer level), symbol timing refined by the eye energy over block 0 (not by any check);
+  * de-interleaves the phases (1600/2: A; 1600/4: A, B; 3200/2: A, C; 3200/4: A, B, C, D; at 3200 sym/s even symbols
+    carry A / B and odd ones C / D) and the blocks (block b, word w, bit i is data bit 256 b + 8 i + w of its phase:
+    8 words of 32 bits sent bit by bit across the words), and checks every word by BCH(31,21) + parity;
+  * reads each phase's block information word (word 0: checksum, address start bits 8-9 + 1, vector start bits 10-15)
+    and the short addresses between them (capcode = word - 0x8000). Blocks are decoded up to the end of the address
+    field (block 0 at least); vector and message words are not read: message content is not retained.
+
+Integrity: FIW 11 + 4 bits (BCH + parity, checksum), BIW 11 + 4, any other word 11 bits, each only when it passes
+uncorrected; the all-0 / all-1 words (the idle fill on air, and what a constant tone produces) are neither tried nor
+counted. integrity_bits(sum, n_tried, n_ok) over every word read. One FIW alone is 15 bits: VERIFIED, not confirmed;
+block 0 confirms.
+Payload: FLEX has no encryption indicator -> Payload.UNKNOWN, "no indicator in the protocol; message content not
+retained".
+Legacy defect fixed here: the old decoder read the FIW in the sync polarity and MSB first, so its cycle / frame were
+the complement of the true fields read backwards and the nibble checksum (reported, not required) passed by chance
+(1 in 16); on air both 929.616 and 931.062 MHz now give checksum 0xF and cycle 12 (the minute of the hour / 4).
+Sources: multimon-ng demod_flex.c, gen_flex.c, bch.c (commit 4b396ad): bit order and polarity, FIW / BIW / vector
+layouts, Sync 2 = 25 ms, the phase and block interleave (read_data index ((c >> 5) & ~7) | (c & 7)), capcode =
+address word - 0x8000, BCH(31,21) over GF(2^5) x^5 + x^2 + 1 (the POCSAG generator 0x769) with the first bit sent as
+the highest-degree coefficient, even parity in bit 31.
 """
 from __future__ import annotations
 
@@ -10,92 +37,224 @@ import time
 
 import numpy as np
 
-from ...core.bits import bits_to_int, find_pattern, hamming, int_to_bits
-from ...core.dsp.basic import center, find_bursts, inst_freq, lowpass, remove_dc, resample
-from ...core.dsp.paging import PAGING_FS, _paging_bits_all_phases
+from ...core.backend import to_host, xp_of
 from ...core.fec.bch import bch3121_check
 from ...core.types import DemodResult, Payload
-from ..base import Demodulator, integrity_bits
+from ...stage2_verify.waveforms import flex as s2
+from ..base import Demodulator, integrity_bits, usable_handoff
 
-WAVEFORM_ID = "flex"
+WAVEFORM_ID = s2.WAVEFORM_ID
+FLEX_MARKER = s2.FLEX_MARKER
+FLEX_MODES = s2.FLEX_MODES
+PHASE_WORDS = 88
+BLOCK_BITS = 256                    # per phase: 8 words x 32 bits
+MODE_PHASES = {(1600, 2): "A", (1600, 4): "AB", (3200, 2): "AC", (3200, 4): "ABCD"}
+SLICE_THRESHOLD = 2.0 / 3.0         # multimon-ng SLICE_THRESHOLD
+_W32 = (1 << np.arange(31, -1, -1, dtype=np.uint64)).astype(np.uint64)
+_I21 = (1 << np.arange(21, dtype=np.uint64)).astype(np.uint64)
 
 
-FLEX_MARKER = 0xA6C6AAAA
-FLEX_MODES = {0x870C: ("1600/2", 1600, 2), 0xB068: ("1600/4", 1600, 4), 0x7B18: ("3200/2", 3200, 2), 0xDEA0: ("3200/4", 3200, 4), 0x4C7C: ("3200/4", 3200, 4)}
+def flex_checksum_ok(v: int) -> bool:
+    """FIW / BIW / vector checksum: the nibbles of bits 0-19 plus bit 20 sum to 0xF (mod 16)."""
+    return ((sum((v >> s) & 0xF for s in (0, 4, 8, 12, 16)) + ((v >> 20) & 1)) & 0xF) == 0xF
 
 
-def decode_flex(y: np.ndarray, fs: float) -> DemodResult:
+def flex_words(bits: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(n, 32) data bits in arrival order -> (cw32 as the POCSAG-convention integer: the first bit is the MSB, for
+    bch3121_check; info: the 21 information bits, first bit = bit 0, as multimon-ng stores them)."""
+    b = bits.astype(np.uint64)
+    return (b * _W32[None, :]).sum(axis=1), (b[:, :21] * _I21[None, :]).sum(axis=1)
+
+
+def _sym_means(f, n0: float, spsd: float, n_sym: int, offsets) -> np.ndarray:
+    """Mean of f over the middle half of n_sym symbol periods starting at n0 + k spsd + offset, for every offset:
+    host (len(offsets), n_sym), NaN where a symbol runs past the record."""
+    xp = xp_of(f)
+    N = int(f.shape[-1])
+    w0, w1 = int(spsd // 4), int(round(spsd - spsd // 4))
+    base = xp.asarray(np.floor(n0 + np.arange(n_sym) * spsd).astype(np.int64))
+    o = xp.asarray(np.asarray(offsets, dtype=np.int64))[:, None, None]
+    idx = base[None, :, None] + o + xp.arange(w0, w1)[None, None, :]
+    ok = (idx >= 0) & (idx < N)
+    v = xp.where(ok, f[xp.clip(idx, 0, N - 1)], 0).astype(xp.float64)
+    m = v.sum(axis=-1) / xp.maximum(ok.sum(axis=-1), 1)
+    return to_host(xp.where(ok.all(axis=-1), m, np.nan))
+
+
+def _phase_streams(a: np.ndarray, b: np.ndarray, sym_rate: int, levels: int) -> dict[str, np.ndarray]:
+    """Per-phase data bits indexed by the block bit counter."""
+    if sym_rate == 1600:
+        st = {"A": a, "B": b}
+    else:
+        st = {"A": a[0::2], "B": b[0::2], "C": a[1::2], "D": b[1::2]}
+    return {p: st[p] for p in MODE_PHASES[(sym_rate, levels)]}
+
+
+def _decode_frame(fe, h: dict) -> dict:
+    """FIW + blocks of one Sync-1 hit. Returns the frame record with its integrity counts."""
+    sgn = -1.0 if h["inverted"] else 1.0                     # u = sgn (soft - dc): sync bit = u > 0, data bit a = u < 0
+    dc, lvl = h["dc_hz"], h["level_hz"]
+    fr = {"t_s": round(h["sample"] / fe.fs, 4), "mode": h["mode"], "a_word": h["a_word"], "inverted": h["inverted"],
+          "fiw_ok": False, "words_ok": 0, "words_tried": 0, "constant_words": 0, "blocks": 0, "phases": {},
+          "_bits": 0.0, "_tried": 0, "_ok": 0}
+    soft = s2.phases_soft(fe.f, h["sps"], h["step"])
+    fiw = s2.soft_at(soft, [h["row"]], [h["sym"] + s2.FIW_OFFSET], 32)[0]
+    if np.all(np.isfinite(fiw)):
+        bits = (sgn * (fiw - dc) < 0).astype(np.uint8)[None, :]
+        cw, info = flex_words(bits)
+        cw, v = int(cw[0]), int(info[0])
+        fr["_tried"] += 1
+        bch = bch3121_check(cw)
+        ck = flex_checksum_ok(v)
+        fr.update({"fiw_bch_ok": bch, "checksum_ok": ck})
+        if bch and ck:
+            fr.update({"fiw_ok": True, "cycle": (v >> 4) & 0xF, "frame": (v >> 8) & 0x7F, "fix3": (v >> 15) & 0x3F})
+            fr["_bits"] += 15.0
+            fr["_ok"] += 1
+    # ---- data after Sync 2 at the mode's rate and levels
+    R, L = h["sym_rate"], h["levels"]
+    spsd = fe.fs / R
+    n0 = (h["sym"] + s2.SYNC2_OFFSET) * h["sps"] + h["phase"] + s2.SYNC2_S * fe.fs
+    per_block = BLOCK_BITS * (R // 1600)
+    offs = np.arange(-int(spsd // 2), int(spsd // 2) + 1)
+    m0 = _sym_means(fe.f, n0, spsd, per_block, offs)
+    ok_rows = np.isfinite(m0).all(axis=1)
+    if not ok_rows.any():
+        return fr
+    energy = np.where(ok_rows, np.nanmean((m0 - dc) ** 2, axis=1), -np.inf)
+    off = int(offs[int(np.argmax(energy))])
+    fr["timing_offset_samples"] = off
+    n_avail = int((fe.n - (n0 + off)) // spsd)
+    blocks_avail = min(11, n_avail // per_block)
+    if blocks_avail < 1:
+        return fr
+
+    def slice_blocks(nb: int):
+        m = _sym_means(fe.f, n0 + off, spsd, nb * per_block, [0])[0]
+        u = sgn * (m - dc)
+        a = (u < 0).astype(np.uint8)
+        if L == 4:
+            outer = np.abs(u[np.abs(u) >= SLICE_THRESHOLD * lvl])
+            o = float(np.median(outer)) if len(outer) >= 16 else lvl
+            b = (np.abs(u) < SLICE_THRESHOLD * o).astype(np.uint8)
+        else:
+            b = np.zeros_like(a)
+        return _phase_streams(a, b, R, L)
+
+    def words_of(stream: np.ndarray, blk: int) -> np.ndarray:
+        return stream[BLOCK_BITS * blk: BLOCK_BITS * (blk + 1)].reshape(32, 8).T          # (8 words, 32 bits)
+
+    streams = slice_blocks(1)
+    need = 1
+    biws = {}
+    for p, st in streams.items():
+        w = words_of(st, 0)
+        cw, info = flex_words(w[:1])
+        biw, cw0 = int(info[0]), int(cw[0])
+        if cw0 not in (0, 0xFFFFFFFF) and bch3121_check(cw0) and flex_checksum_ok(biw):
+            ao, vo = ((biw >> 8) & 3) + 1, (biw >> 10) & 0x3F
+            biws[p] = (biw, ao, vo)
+            if ao <= vo and vo + (vo - ao) <= PHASE_WORDS:
+                need = max(need, (vo - 1) // 8 + 1)
+    nb = min(need, blocks_avail)
+    if nb > 1:
+        streams = slice_blocks(nb)
+    fr["blocks"] = nb
+    for p, st in streams.items():
+        w = np.concatenate([words_of(st, blk) for blk in range(nb)])
+        cw, info = flex_words(w)
+        caps, longw = [], []
+        rec = {}
+        for i, (c, v) in enumerate(zip(cw.tolist(), info.tolist())):
+            if c in (0, 0xFFFFFFFF):
+                fr["constant_words"] += 1
+                continue
+            fr["_tried"] += 1
+            fr["words_tried"] += 1
+            if not bch3121_check(c):
+                continue
+            if i == 0:
+                if not flex_checksum_ok(v):
+                    continue                          # a BIW whose checksum fails is a failed word
+                fr["_bits"] += 4.0
+            fr["_bits"] += 11.0
+            fr["_ok"] += 1
+            fr["words_ok"] += 1
+            if p in biws:
+                _, ao, vo = biws[p]
+                if ao <= i < vo:
+                    if 0x8001 <= v <= 0x1E0000:
+                        caps.append(v - 0x8000)           # short address
+                    else:
+                        longw.append(f"{v:06X}")          # a word of a long (two-word) address: reported raw
+        if p in biws:
+            biw, ao, vo = biws[p]
+            rec = {"biw": f"{biw:06X}", "address_start": ao, "vector_start": vo, "capcodes": caps}
+            if longw:
+                rec["long_address_words"] = longw
+        fr["phases"][p] = rec
+    return fr
+
+
+def decode_flex(y, fs: float, handoff: dict | None = None) -> DemodResult:
+    """FLEX frames: from the verifier's Sync-1 hits (handoff) or a fresh stage-2 search."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
-    yr, fsr = resample(y, fs, PAGING_FS)
-    yr = lowpass(yr, fsr, 30e3)
-    segs = find_bursts(yr, fsr, 2e-3, 0.08)
-    yr, f_off = center(yr, fsr, segs)
-    f = inst_freq(lowpass(yr, fsr, 10e3), fsr)
-    d.fields["carrier_offset_hz"] = round(f_off)
-    marker = int_to_bits(FLEX_MARKER, 32)
-    sps_ = 48
-    found = []
-    for a, b in segs[:20]:
-        fseg = remove_dc(f[a:b])
-        for ph, inv, bits in _paging_bits_all_phases(fseg, sps_):
-            for p in find_pattern(bits, marker, 3):
-                if p < 16 or p + 32 + 16 + 16 + 32 > len(bits):
-                    continue
-                A = bits[p - 16: p]
-                Abar = bits[p + 32: p + 48]
-                if hamming(A, 1 - Abar) > 3:
-                    continue
-                aw = bits_to_int(A)
-                mode = min(FLEX_MODES.items(), key=lambda kv: bin(kv[0] ^ aw).count("1"))
-                if bin(mode[0] ^ aw).count("1") > 3:
-                    continue
-                fiw = bits_to_int(bits[p + 48 + 16: p + 48 + 48])
-                if not bch3121_check(fiw):
-                    continue
-                w = fiw >> 11
-                chk = (sum((w >> sh) & 0xF for sh in (0, 4, 8, 12, 16)) + ((w >> 20) & 1)) & 0xF
-                cyc, frm = (w >> 4) & 0xF, (w >> 8) & 0x7F
-                if cyc > 14:                       # BCH(31,21) + parity is the integrity check; the nibble checksum is reported
-                    continue
-                found.append({"mode": mode[1][0], "a_word": f"{aw:04X}", "cycle": cyc, "frame": frm, "checksum_ok": chk == 0xF, "inverted": inv,
-                              "t_s": round((a + (p + ph) * sps_) / fsr, 4)})
-                break
-            if found:
-                break
-        if found:
-            break
-    d.n_tried = len(segs)
-    d.n_ok = len(found)
-    d.ok = bool(found)
-    d.fields["frames"] = found[:4]
+    if handoff is not None and "_front_end" in handoff:
+        fe, hits = handoff["_front_end"], handoff.get("hits", [])
+    else:
+        fe = s2.front_end(y, fs)
+        hits, _ = s2.search(fe)
+    d.fields["carrier_offset_hz"] = round(fe.f_off)
+    frames = [_decode_frame(fe, h) for h in hits[:4]]
+    bits = sum(f.pop("_bits") for f in frames)
+    n_tried = sum(f.pop("_tried") for f in frames)
+    n_ok = sum(f.pop("_ok") for f in frames)
+    d.n_ok, d.n_tried = n_ok, n_tried
+    d.integrity_bits = integrity_bits(bits, n_tried, n_ok) if n_ok else 0.0
+    caps = sorted({c for f in frames for ph in f["phases"].values() for c in ph.get("capcodes", [])})
+    d.fields.update({"frames": frames, "capcodes": caps[:24]})
+    fiw = next((f for f in frames if f["fiw_ok"]), None)
+    d.ok = n_ok >= 1 and d.integrity_bits >= 11.0
     if d.ok:
-        fr = found[0]
-        d.evidence = f"FLEX sync A={fr['a_word']} ({fr['mode']}), FIW passes BCH{' + checksum' if fr['checksum_ok'] else ''}: cycle {fr['cycle']}, frame {fr['frame']}"
-        d.variant = "FLEX"
-    d.integrity_bits = integrity_bits(11 * len(found), d.n_tried)      # BCH(31,21) + parity of the FIW
-    if d.ok:
-        d.payload = Payload.CLEAR
+        f0 = fiw or frames[0]
+        d.variant = f"FLEX {f0['mode']}"
+        words_ok = sum(f["words_ok"] for f in frames)
+        d.evidence = (f"FLEX A={f0['a_word']} ({f0['mode']})"
+                      + (f": FIW passes BCH + checksum, cycle {fiw['cycle']} frame {fiw['frame']}" if fiw else ": FIW fails")
+                      + f"; {words_ok}/{sum(f['words_tried'] for f in frames)} block words pass BCH(31,21) + parity uncorrected"
+                      + (f", capcodes {', '.join(str(c) for c in caps[:4])}" if caps else "")
+                      + f"; {d.integrity_bits:.0f} integrity bits")
+        d.payload = Payload.UNKNOWN
+        d.encryption = "no indicator in the protocol; message content not retained"
+        d.depth = "D3" if (fiw or caps) else "D2"
+    else:
+        d.depth = "D1" if hits else ""
+        d.evidence = ((f"{len(hits)} sync 1; FIW {'passes' if fiw else 'fails'}, "
+                       f"{sum(f['words_ok'] for f in frames)}/{sum(f['words_tried'] for f in frames)} block words pass: "
+                       f"{d.integrity_bits:.0f} integrity bits") if hits else "no FLEX sync 1")
     d.seconds = time.time() - t0
     return d
 
 
 class Flex(Demodulator):
-    """FLEX paging (sync 1 and the frame information word)."""
+    """FLEX paging: frame information word and block 0 (BIW, addresses)."""
 
     waveform_id = WAVEFORM_ID
     name = "FLEX paging"
-    bandwidth_hz = 25e3
-    oversample = 2.0
-    centre_rule = "box"
+    bandwidth_hz = s2.VERIFIER.bandwidth_hz
+    oversample = s2.VERIFIER.oversample
+    centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = 6.0
-    integrity = "BCH(31,21) + even parity of the frame information word after a sync-1 marker with matching A / not-A words"
-    open_fields = ("carrier_offset_hz", "frames")
-    encryption = "none in the protocol (only sync and frame information are decoded)"
-    sources = ("ITU-R M.584-2 Annex 3 (FLEX)",)
+    integrity = ("BCH(31,21) + even parity uncorrected on the FIW (+ its 4-bit checksum) and on every word of block 0 (and "
+                 "of the blocks holding the address field), 11 bits per passing word (+4 for a FIW / BIW checksum), net of "
+                 "the words tried; constant all-0 / all-1 words excluded")
+    open_fields = ("carrier_offset_hz", "frames", "capcodes")
+    encryption = "no indicator in the protocol: payload UNKNOWN, vector / message words are not decoded or retained"
+    sources = ("multimon-ng demod_flex.c, gen_flex.c, bch.c (4b396ad)", "ITU-R M.584-2 Annex 2")
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_flex(iq, fs)
+        return decode_flex(iq, fs, usable_handoff(ver, fc, fs))
 
 
 DEMODULATOR = Flex()
