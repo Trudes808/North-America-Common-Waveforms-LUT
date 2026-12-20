@@ -329,7 +329,11 @@ def pss_predetect(g: NrGrid):
         Eb = xp.maximum(Eb, floor * (e - a))
         for r in range(3):
             C = F.ifft(Yf * T[r, b][None, None, :], axis=-1)
-            q[:, :, r, :] += ((C.real ** 2 + C.imag ** 2) / Eb).astype(xp.float32)
+            # ((C.real ** 2 + C.imag ** 2) / Eb), the same float32 operations in the same order, without the temporaries
+            m = xp.multiply(C.real, C.real)
+            m += xp.multiply(C.imag, C.imag)
+            m /= Eb
+            q[:, :, r, :] += m
     ok = (k - K_SSB_PSS >= g.col_lo) & (k - K_SSB_PSS + SSB_SC <= g.col_hi)
     q *= ok[None, None, None, :].astype(xp.float32)
     q *= g.valid[:, :, None, None].astype(xp.float32)
