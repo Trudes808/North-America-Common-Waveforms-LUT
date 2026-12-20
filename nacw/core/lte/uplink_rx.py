@@ -42,12 +42,14 @@ allocation edges and the small per-hypothesis score matrices move to the host (a
 from __future__ import annotations
 
 import math
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from functools import lru_cache
 
 import numpy as np
 
 from ..backend import to_host, xp_of
+from ..memo import source_memo
 from ..types import OutOfSpan
 from ..dsp._util import fft_of
 from ..dsp.ofdm_rx import cp_sync, extract_symbols, symbol_layout
@@ -275,6 +277,27 @@ def find_segments(iq, fs: float, band_hz: float, max_segments: int = MAX_SEGMENT
                     np.zeros(len(a), dtype=np.int64))
 
 
+_SEGMENTS: OrderedDict = OrderedDict()        # (id(iq), ...) -> (iq, Segments): the last few cuts' segments
+
+
+def _segments(iq, fs: float, band_hz: float, max_segments: int, spans) -> Segments:
+    """find_segments of a 1-D cut, remembered for the last few cut arrays: LTE and NR uplink (each of its numerologies)
+    ask for the segments of the same cut with the same band (emission_cut hands them the same array), and the result
+    does not depend on the numerology. The array is held while its entry lives, so its id names it. Segments are
+    read, never edited, by the front end and the searches."""
+    sp = None if spans is None else tuple((int(a), int(b)) for a, b in spans)
+    key = (id(iq), tuple(iq.shape), float(fs), float(band_hz), int(max_segments), sp)
+    hit = _SEGMENTS.get(key)
+    if hit is not None and hit[0] is iq:
+        _SEGMENTS.move_to_end(key)
+        return hit[1]
+    seg = find_segments(iq, fs, band_hz, max_segments, spans=spans)
+    _SEGMENTS[key] = (iq, seg)
+    while len(_SEGMENTS) > 8:
+        _SEGMENTS.popitem(last=False)
+    return seg
+
+
 def find_segments_batch(iq2, fs: float, band_hz: float, max_segments: int = MAX_SEGMENTS) -> Segments:
     """find_segments of every row of a (E, N) batch, concatenated (`em` = row)."""
     parts = [find_segments(iq2[e], fs, band_hz, max_segments) for e in range(iq2.shape[0])]
@@ -326,9 +349,9 @@ def front_end(iq, fs: float, band_hz: float, scs: float, seg: Segments | None = 
     if seg is None and spans is not None:
         if iq.ndim != 1:
             raise ValueError("spans need a 1-D record")
-        seg = find_segments(iq, fs, band_hz, max_segments, spans=spans)
+        seg = _segments(iq, fs, band_hz, max_segments, spans)
     if seg is None:
-        seg = find_segments(iq, fs, band_hz, max_segments) if iq.ndim == 1 else find_segments_batch(iq, fs, band_hz, max_segments)
+        seg = _segments(iq, fs, band_hz, max_segments, None) if iq.ndim == 1 else find_segments_batch(iq, fs, band_hz, max_segments)
     if len(seg.start) == 0:
         return None
     rows = seg.em if seg.em is not None else np.zeros(len(seg.start), dtype=np.int64)
@@ -801,12 +824,18 @@ def cut(em, oversample: float = 1.25):
     dur = min(dur, MAX_CUT_SAMPLES / (oversample * band))
     key = ("ul_cut", float(em.fc), band, float(oversample), em.t0, round(dur, 6))
     if key not in em.cache:
-        try:
-            iq, fs, t0 = em.extract(em.fc, band, oversample, t0=em.t0, t1=em.t0 + dur)
-        except OutOfSpan:                              # a snippet cut tight around the box: no margin to add
-            band = max(float(em.bw), 180e3)
-            iq, fs, t0 = em.extract(em.fc, band, oversample, t0=em.t0, t1=em.t0 + dur)
-        em.cache[key] = (iq, fs, t0, band)
+        # the same cut for every uplink waveform of a track (LTE, NR): kept on the recording, so both get one array
+        memo = source_memo(em.source, "ul_cut", 4)
+        hit = memo.get(key)
+        if hit is None:
+            try:
+                iq, fs, t0 = em.extract(em.fc, band, oversample, t0=em.t0, t1=em.t0 + dur)
+            except OutOfSpan:                              # a snippet cut tight around the box: no margin to add
+                band = max(float(em.bw), 180e3)
+                iq, fs, t0 = em.extract(em.fc, band, oversample, t0=em.t0, t1=em.t0 + dur)
+            hit = (iq, fs, t0, band)
+            memo.put(key, hit)
+        em.cache[key] = hit
     return em.cache[key]
 
 
