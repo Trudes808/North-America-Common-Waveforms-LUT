@@ -131,6 +131,7 @@ class NoaaWeatherRadio(Demodulator):
     name = "NOAA Weather Radio (WAT, SAME)"
     bandwidth_hz = s2.VERIFIER.bandwidth_hz
     oversample = s2.VERIFIER.oversample
+    min_duration_s = s2.VERIFIER.min_duration_s      # cut what the verifier cut (Emission.extract_cached min_s)
     centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = 0.0
     integrity = ("none in the analog voice; SAME header: 2-of-3 repetition agreement (Chernoff tail, 2 bits per agreeing "

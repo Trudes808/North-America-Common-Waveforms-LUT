@@ -19,6 +19,8 @@ import numpy as np
 from .types import OutOfSpan
 
 MAX_SAMPLES = 64 << 20          # samples of a capture analysed per track (0.26 s at 250 MSps, the whole second below 64 MSps)
+LONG_MAX_SAMPLES = 1 << 30      # CaptureIQ.whole(): a recording read past max_samples, at most 2.2 s at 491.52 MSps
+LONG_CACHE_BYTES = 256 << 20    # ... with a bounded chunk cache: its narrow bands are cut in one pass each
 CHUNK = 1 << 20                 # overlap-save FFT chunk
 GUARD = 1 << 13                 # samples discarded at both ends of every chunk (brick-wall filter wrap-around)
 
@@ -62,15 +64,19 @@ class CaptureIQ:
     """Memory-mapped access to a SigMF recording, plus cached chunk FFTs for band extraction.
 
     `backend`: None / "legacy" (the legacy overlap-save code below), "numpy" or "cupy" (a Channelizer on that
-    backend serves `extract`, which still returns NumPy arrays; `extract_device` returns the backend's arrays)."""
+    backend serves `extract`, which still returns NumPy arrays; `extract_device` returns the backend's arrays).
+    `cache_bytes`: the channelizer's chunk cache (default: the whole analysed recording)."""
 
     BACKENDS = (None, "legacy", "numpy", "cupy")
 
-    def __init__(self, path: Path, dtype: str, rate: float, fc: float, max_samples: int = MAX_SAMPLES, backend: str | None = None):
+    def __init__(self, path: Path, dtype: str, rate: float, fc: float, max_samples: int = MAX_SAMPLES, backend: str | None = None,
+                 cache_bytes: int | None = None):
         if backend not in self.BACKENDS:
             raise ValueError(f"CaptureIQ backend {backend!r}: use None, 'legacy', 'numpy' or 'cupy'")
         self.backend = backend
         self.max_samples = int(max_samples)
+        self._cache_bytes = cache_bytes
+        self._whole: CaptureIQ | None = None
         self._channelizers: dict = {}
         self.path, self.dtype, self.rate, self.fc = Path(path), dtype, float(rate), float(fc)
         np_t, per, bps = _DTYPES.get(dtype, _DTYPES["cf32_le"])
@@ -86,6 +92,20 @@ class CaptureIQ:
     def duration(self) -> float:
         """Seconds extract() can reach (the analysed part of the recording: at most max_samples)."""
         return self.n / self.rate
+
+    def whole(self) -> "CaptureIQ":
+        """This recording read past `max_samples`, to its end (at most LONG_MAX_SAMPLES), on the same backend: where a
+        stage whose signature needs a longer window than the analysed part holds cuts its narrow band from
+        (core.types.Emission.extract_cached `min_s`; the analysed part of a 1 s recording at 491.52 MSps is 0.137 s).
+        Itself when nothing lies beyond the analysed part. Created once, with a bounded chunk cache: each band is cut in
+        one pass over the recording and the wideband work keeps its own reader."""
+        n_long = min(self.n_total, LONG_MAX_SAMPLES)
+        if self.n >= n_long:
+            return self
+        if self._whole is None:
+            self._whole = CaptureIQ(self.path, self.dtype, self.rate, self.fc, max_samples=n_long, backend=self.backend,
+                                    cache_bytes=LONG_CACHE_BYTES)
+        return self._whole
 
     def read(self, start: int, count: int) -> np.ndarray:
         start = max(0, min(start, self.n_total))
@@ -125,7 +145,7 @@ class CaptureIQ:
                 xp = default_xp()
         ch = self._channelizers.get(xp.__name__)
         if ch is None:
-            cache = (self.n_chunks + 2) * CHUNK * 8
+            cache = (self.n_chunks + 2) * CHUNK * 8 if self._cache_bytes is None else int(self._cache_bytes)
             dtype = self.dtype if self.dtype in DTYPES else "cf32_le"
             ch = Channelizer.from_file(self.path, dtype, self.rate, self.fc, xp=xp, max_samples=self.max_samples,
                                        cache_bytes=cache)
@@ -140,11 +160,14 @@ class CaptureIQ:
         return self.channelizer().extract(f_abs_center, bw, oversample, t0, t1)
 
     def free(self) -> None:
-        """Drop the cached chunk spectra (legacy and channelizer)."""
+        """Drop the cached chunk spectra (legacy and channelizer, and those of whole())."""
         self._ffts.clear()
         for ch in self._channelizers.values():
             ch.free()
         self._channelizers.clear()
+        if self._whole is not None:
+            self._whole.free()
+            self._whole = None
 
     def extract(self, f_abs_center: float, bw: float, oversample: float = 2.5, t0: float = 0.0, t1: float | None = None):
         """Band-pass + mix + decimate by overlap-save FFT: returns (y complex64, fs, t_start_s)."""

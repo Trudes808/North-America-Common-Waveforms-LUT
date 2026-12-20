@@ -147,6 +147,7 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         SNR) does not use one of the `max_protocols` tries, which count the waveforms actually run;
       * `coexist=True`: once the track is VERIFIED or CONFIRMED as one record, that record's `coexist:` waveforms are
         tried too (own evidence, outside the budget) and listed in `Classification.coexist`, the label unchanged;
+      * with a support no stage is skipped on the stage-1 SNR (phase 6G; _stages_cached);
       * `pool` (phase 6B, pipeline.boxes.ResultPool): every whole-band result tried is added to it (before any
         restriction), so that each detector box can be labelled from its own events afterwards (label_boxes)."""
     cl = Classification()
@@ -263,15 +264,24 @@ def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict
     """(v, d, ran) of one waveform for one track: the per-capture cache keyed by (waveform, channel) for the
     fixed-channel waveforms (as before), else run_stages on the track's box. `ran`: the waveform did not skip. With a
     support (file mode) the Emission carries the track's own time in meta["spans"] (read only by box-rule verifiers
-    that choose segments of their record, the uplinks; never by a cached fixed-channel waveform)."""
+    that choose segments of their record, the uplinks; never by a cached fixed-channel waveform), and no SNR: a stage
+    is not skipped on the stage-1 SNR in file mode (phase 6G). That SNR takes its noise floor beside the box, which in
+    a busy band is another emitter (2.4 GHz Bluetooth packets 9-23 dB over the band's floor next to a Wi-Fi network
+    measured 0 dB or less, and BR/EDR's 3 dB gate skipped them); a file has no time budget, and each stage's own
+    search and bound decide. The live loop and --band-evidence (support None) keep the gate."""
     key = None
     if cache is not None and _fixed_channel(pr):
-        cands = centre_for(pr, t.fc, t.bw, capiq.rate)
-        key = (pr, cands[0]) if cands else None
+        st = _stage(pr)
+        if getattr(st, "all_channels", False):              # every channel the box covers (phase 6G): keyed by all of them
+            cands = st.centres(Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi))
+            key = (pr, tuple(cands)) if cands else None
+        else:
+            cands = centre_for(pr, t.fc, t.bw, capiq.rate)
+            key = (pr, cands[0]) if cands else None
     if key is not None and key in cache:
         v, d = cache[key]
     else:
-        em = Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=snr, track_id=t.tid,
+        em = Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=snr if support is None else None, track_id=t.tid,
                       meta={"spans": support.spans()} if support is not None else {})
         cand = Candidate(e["id"], e.get("label", ""), float(m.conf) if m else 0.0, waveforms=[pr])
         v, d = run_stages(pr, em, cand)
