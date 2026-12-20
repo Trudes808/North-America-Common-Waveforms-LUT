@@ -2,8 +2,9 @@
 (M12-S masks), played three times as continuing time with a budget large enough that wall-clock noise cannot change
 what gets worked (1000 x real time), splitting off.
 
-Pinned (tests/data/live_replay_fm.json): the channels the ledger holds at VERIFIED and CONFIRMED and the RDS PI codes
-of the confirmed ones; the last loop is fully explained by the ledger and costs no stage-2 / 3 attempt.
+Pinned (tests/data/live_replay_fm.json): the channels the ledger holds at VERIFIED and CONFIRMED (the stations' own
+entries, not their co-resident HD Radio entries) and the RDS PI codes of the confirmed ones; the last loop is fully
+explained by the ledger and costs no stage-2 / 3 attempt.
 
     python -m pytest -m data tests/test_live_replay_real.py
 """
@@ -28,7 +29,8 @@ def run_fm(ota):
     caps, _, _ = collect_inputs(ota / CAPTURE, "M12S", None)
     live = LiveClassifier(lib, config=LiveConfig(split_wide=False, max_credit_s=1e6))
     res = replay(live, [Play(CAPTURE, caps[CAPTURE], 3)], 1000.0)
-    entries = [e for e in live.ledger.entries.values() if e.level.name in ("VERIFIED", "CONFIRMED")]
+    # the stations' own entries; the co-resident HD Radio entries on the same channels (round 2) are pinned by the sweep test
+    entries = [e for e in live.ledger.entries.values() if e.level.name in ("VERIFIED", "CONFIRMED") and e.kind != "sibling"]
     return {"verified": sorted(round(e.fc / 1e6, 4) for e in entries if e.level.name == "VERIFIED"),
             "confirmed": {f"{e.fc / 1e6:.4f}": e.identity.get("pi") for e in sorted(entries, key=lambda e: e.fc) if e.level.name == "CONFIRMED"},
             "last_loop": {k: res.plays[-1][k] for k in ("detections", "explained_frac", "attempts")}}, live

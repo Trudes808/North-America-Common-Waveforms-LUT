@@ -468,3 +468,234 @@ New tests: 34.
   - `classify_split/` (`nacw classify --split-wide` on LMR)
   - `DESIGN.md`
 - Commits: d21b6a6, 26c1e1a, 2bcf0a6, c750bf8, 0c5e5fd, 7d87a97, efe357e, plus this report (a79f49e and its fix-up).
+
+---
+
+# Round 2 (after the merge into main): coexisting waveforms, the split rule, spot checks with the verifier, real FM stacks
+
+- **Base and commits.** Main (`8936d84`, which holds the broadcast package) was merged into `phase4s-live-ledger`; the
+  merge was a fast-forward. Four commits on top: `4d995c5`, `17ab473`, plus this report and its test counts.
+- **Hash correction.** My round-1 hand-back message named the last commit `ea3f7d1`. That hash does not exist; the
+  last round-1 commit was `9c68e71`.
+- **Conditions.** Nothing pushed, installed or written under `/srv/shared`; nothing of mine still running. NumPy
+  throughout, with OpenBLAS limited to 4 threads for the ATSC runs. Machine shared, so timings are noisy.
+
+## What changed in behaviour on the real captures
+
+- **FM, sweep look 85.7–110.3 MHz** (the HD Radio recording of the broadcast report).
+  - The ledger ends with **analog station and HD Radio sidebands as two entries on one channel**:
+    - KUT 90.5: RDS PI 9995 confirmed, and HD Radio confirmed with call sign KUT;
+    - KVLR 92.5: both confirmed, HD call sign KVLR;
+    - KKMJ 95.5: both confirmed, HD universal short name KKMJ;
+    - KLBJ 93.7 and 103.5: HD Radio verified only.
+  - The ten analog-only stations hold `hd_radio_fm` as tried and absent, among them 98.1, which the broadcast test also
+    finds analog-only.
+  - SAME is absent everywhere (no alert in the recording) and is re-probed every 600 s.
+  - The analog entries' levels and PI codes are unchanged.
+  - This replay is pinned as a `data` test; two runs gave identical ledgers.
+- **FM, OTA stress capture.** HD Radio is confirmed at 90.5 (KUT) and 95.5, and verified at 92.5, 93.7 and 103.5.
+  The 28 pinned file rows are still all at the same level.
+- **ATSC (K32OJ-D, sweep look 565–585 MHz).**
+  - Confirmed on the first attempt: 37 ms window, 67,040 integrity bits.
+  - Identity: TSID 1, virtual channels 32.1 / 32.2 / 32.3, all K32OJ-D.
+  - Then free: loops 2 and 3 are 100 % explained with no attempt.
+  - The detections come from the batch-b preprocessed folder (`lut_sweep_2026-11-10_b_preprocessed_m12s`). The batch-a
+    folder holds no detections for this look.
+- **LMR 800.**
+  - P25 channels no longer probe DMR and the reverse (39 probes in round 1, 0 now).
+  - Identity follow-ups gave the control channel at 851.3875 MHz its full system identity: NAC 137, WACN BEE09,
+    system 13E, RFSS 1, site 7.
+  - Still 13 confirmed sub-channels: 12 P25 and the DMR repeater.
+- **2.4 GHz full (100 MSps).** The splitting work dropped from 66 s to 41 s and the backlog now finishes (item 2). The
+  6 pinned BLE rows are still at the same level.
+- **LTE 700 and 2.4 GHz narrow.** Unchanged: 7 of 7 and 2 of 2 file rows at the same level.
+- **Spot checks with the verifier** opened no false entry on any real capture (item 3).
+
+## 1. Marking which waveforms coexist
+
+- **New record fields** (`nacw/stage1_lut/waveforms/*.yaml`):
+  - `coexist:` names the waveforms of the record's `waveforms:` list that are present **together with** its main
+    waveform;
+  - `coexist_rare:` names those of them that are on air only now and then.
+
+| record | `coexist` | `coexist_rare` |
+|---|---|---|
+| `fm_broadcast` | `[hd_radio_fm, eas_same_afsk]` | `[eas_same_afsk]` |
+| `noaa_weather_radio` | `[eas_same_afsk]` | `[eas_same_afsk]` |
+| `am_broadcast` | `[eas_same_afsk]` | `[eas_same_afsk]` |
+
+  `bluetooth_le` is left alone. The Bluetooth package will want beacons and LE connections marked as coexisting there.
+- **Loader** (`nacw/core/library.py`):
+  - both keys join `LIBRARY_ONLY_KEYS`, so they are dropped from the band-plan view, like `waveforms`;
+  - `check_coexist` runs for every record in `_load_folder`. It requires lists of distinct ids, `coexist` within
+    `waveforms`, and `coexist_rare` within `coexist`, and raises `ValueError` otherwise;
+  - `coexisting(e)` returns both lists.
+- **Frozen-library tests** (`tests/test_library.py`). `_phase2a_waveforms` now cuts `coexist` and `coexist_rare` back to
+  the phase-2A ids, exactly as it cuts `waveforms`. Both fields name only wave-2 ids today, so they are dropped before
+  the comparison with the frozen files. All 9 library tests pass.
+- **Scheduler.**
+  - After an entry settles (any level ≥ CANDIDATE), only its record's `coexist` waveforms are probed.
+  - Alternatives stay with the ladder. The live ladder no longer tries `coexist` waveforms: it sees each record with
+    them removed from `waveforms`. The AM record therefore settles at CANDIDATE (nothing left for the ladder) and SAME
+    is probed afterwards.
+  - An absent rare waveform is re-probed after `rare_retry_s` = 600 s, keyed by the record's `coexist_rare` instead of
+    by name. Any other absent one is never re-probed (`coexist_retry_s = None`).
+  - A sibling found at VERIFIED is re-probed with a growing window, up to 3 attempts. In round 1 it stayed at 0.18 s,
+    which is why HD Radio was only verified.
+  - File mode is unchanged: `cascade.py` was not touched.
+
+## 2. Splitting only wide or unmatched boxes by default
+
+- **Rule.** A parked candidate box is split only if it also meets the width ratio (4 × the widest channel of the
+  records whose band holds it). Boxes with no candidate are still split.
+- **Switch.** Round 1's broader rule is behind `LiveConfig.split_parked_candidates` and the replay flag
+  `--split-parked-candidates`.
+- **2.4 GHz full, 100 MSps.** Both runs used 3 loops at 100× real time and ran side by side under the same load.
+
+| rule | parents split | children | dropped | labelled | split + children work | total work | explained at submit, loop 3 | unmeasured at the end |
+|---|---|---|---|---|---|---|---|---|
+| round 1 (`--split-parked-candidates`) | 84 | 469 | 319 | 0 | 6.4 + 60.0 = **66.4 s** | 268 s | 57 % | 173 |
+| round 2 (default) | 53 | 261 | 154 | 0 | 5.1 + 36.1 = **41.2 s** | 212 s | 74 % | 0 |
+
+- The remaining 53 splits are boxes of 2 MHz or more with no candidate. Their children still verify nothing, because
+  BR/EDR has no verifier on main.
+- Stage 1 ran at about 45 s per loop in both runs, against 17 s in round 1. Three 100 MSps replays shared the CPU, so
+  the absolute seconds are noisy; the two rows are comparable with each other.
+
+## 3. A spot check that can see a different waveform with the same descriptor
+
+- **Mechanism.** When a spot check lands on a settled entry whose waveform has a verifier, and the detection measured at
+  least `spot_verify_margin_db` = 6 dB above that verifier's `min_snr_db`, the verifier (stage 2 only) runs on a window
+  ending at the detection.
+  - The window is as long as the one that last verified the entry, and at least `spot_verify_min_s` = 0.2 s, because a
+    P25 frame sync comes every 180 ms.
+- **What decides.**
+  - When the verifier can test the detection, it decides; the descriptor test decides only when it cannot.
+  - A detection that does not verify, but that another entry of the same footprint's stack does verify, belongs to
+    that entry.
+  - Two consecutive misses open one pending entry.
+- **Supporting changes.**
+  - An entry opened by a spot check is judged only on its own signal: its attempt windows never reach more than
+    `first_pad_s` = 50 ms before its first detection.
+  - The same waveform on the same footprint is merged on verify, also for waveforms with the box rule. A false open is
+    counted when the new entry merges back into the entry it was opened from.
+- **Synthetic LMR** (`tools/evaluate_live_spotcheck.py`; 5 seeds per row).
+  - A P25 entry settles on a 12.5 kHz channel; at 2 s a newcomer takes the channel for 6 s.
+  - The boxes have 1–2 bins at 24.4 kHz, so every newcomer detection is explained by the P25 entry until a spot check
+    looks.
+  - Spot checks run every 50 explained detections, about one per second.
+
+| newcomer | SNR | with the verifier (default): own entry, delay, what it became | descriptor only (round 1) |
+|---|---|---|---|
+| DMR | 20 dB | **5/5**, 1.28–1.46 s, DMR confirmed | 4/5, 0.3–3.3 s; 4 false opens |
+| DMR | 30 dB | **5/5**, 1.28–1.46 s, DMR confirmed | 4/5, 0.28–3.78 s |
+| analog FM | 20 dB | **5/5**, 1.28 s, parked (`signal` or `~LMR`) | 5/5, 0.28–0.3 s; 1 false open |
+| analog FM | 30 dB | **5/5**, 1.28 s, parked (`~LMR/analog_FM` and others) | 5/5, 0.28–0.3 s; 1 false open |
+| POCSAG | 20 dB | **5/5**, 0.30–0.36 s, parked `~LMR` | 5/5, 0.3–0.38 s; 2 false opens |
+| POCSAG | 30 dB | **5/5**, 0.30–0.36 s, parked `~LMR` | 5/5, 0.3–0.38 s |
+| P25 again (the same emitter) | 20 dB | **0 opens** | opens in 5 of 5 runs, 24 false opens |
+| P25 again (the same emitter) | 30 dB | **0 opens** | opens in 4 of 5 runs, 12 false opens |
+
+- **Delay.** It is the time to the next scheduled spot check, plus one frame for the confirming check. Here that is
+  about 1.3 s, set by the spot cadence.
+  - In descriptor-only mode the delays are shorter only because a false suspect from the P25 phase was often still
+    pending when the newcomer arrived.
+  - The verifier costs about 10 ms per run here.
+- **Real captures** (the round-2 replays):
+
+| capture | verifier runs | too weak to test | spot-verify opens | false opens | verifier seconds |
+|---|---|---|---|---|---|
+| 2.4 GHz full | 24 | 4 | 0 | 0 | 9.0 s |
+| 2.4 GHz narrow | 5 | 8 | 0 | 0 | 1.1 s |
+| ATSC | 2 | 0 | 0 | 0 | 1.3 s |
+| sweep FM | 8 | 3 | 0 | 0 | 0.7 s |
+| OTA FM | 1 | 15 | 0 | 0 | 0.1 s |
+| LMR 800 | 0 | – | – | – | – |
+| LTE 700 | 0 | – | – | – | – |
+
+  - BLE on 0.2 s windows of 100 MSps costs about 0.4 s per run. The ATSC verifier on 0.2 s costs about 0.7 s, five
+    times the 37 ms window that confirmed the station.
+  - **Not solved on real LMR.** The P25 channels are children of a split. The detector keeps drawing the merged
+    2.7 MHz box, which the parent entry explains, so the children are never seen again and never spot-checked. A
+    newcomer on one of those channels is only found by splitting again (`resplit_after_s`, off by default).
+
+## 4. The stacks on real FM, and ATSC
+
+| run | detections per loop | explained at submit, loops 1/2/3 | attempts | stage 1 | stages 2 / 3 | co-resident probes | spot checks | follow-ups |
+|---|---|---|---|---|---|---|---|---|
+| sweep FM, 3 loops, 20× | 761 | 17 / 44 / 100 % | 43 / 15 / 0 | 2.6 s | 6.5 s | 65 tried, 5 found, 54 absent; 2.6 s | 2.0 s, of which 0.7 s verifier | 2 runs, 0 fields, 0.35 s |
+| ATSC, 3 loops, 20× | 74 | 92 / 100 / 100 % | 1 / 0 / 0 | 0.7 s | 0.4 s | | 1.5 s, of which 1.3 s verifier | |
+
+- **Ledger, sweep FM.** Analog stations:
+  - confirmed: 90.5 (9995), 92.5 (48A3 KVLR), 93.7 (2D2F KLBJ), 94.7 (114F KAMX), 95.5 (2BA9 KKMJ);
+  - verified: 89.5, 92.9, 96.3, 96.7, 98.1, 98.9, 100.7, 101.5, 103.5, 105.9.
+  - HD Radio entries are as listed in the first section of this round.
+- **Pinned.** `tests/data/live_replay_fm_sweep.json` and `test_fm_sweep_stacks_pinned_to_their_ledger` (`data` + `slow`,
+  1000× budget). Two runs gave identical results.
+- **ATSC ledger.**
+  - E000002, `ATSC_TV/8vsb`, confirmed, settled: TSID 1 and the three virtual channels. Virtual channels are now kept
+    as small dicts of their scalar fields, not strings.
+  - E000001: a 78 kHz box at 575.0 MHz, parked as `signal` (a centre-of-capture artefact).
+  - This replay ran once and is not pinned.
+- **Identity fields added to the ledger's allowlist.**
+  - HD Radio: `call_sign`, `short_name`, `universal_short_name`, `facility_id`, `country`;
+  - ATSC: `tsid`, `tvct_tsid`, `virtual_channels`;
+  - RDS: `ps`;
+  - SAME: `sender`, `originator` (the station, not the message).
+- **An observation for the broadcast package.** On the OTA FM capture the HD Radio demodulator reports `facility_id 21`
+  (KUT's) at 95.5 MHz as well as at 90.5 MHz, on two different windows. That is the demodulator's output, not the
+  ledger's; it may deserve a look.
+
+## 5. Identity depth (optional, done)
+
+- **What it does.** A confirmed entry whose demodulator lists identity fields (allowlist ∩ `open_fields`) that the entry
+  does not have yet gets up to `identity_followups` = 2 follow-up decodes.
+  - They run at the lowest priority, behind co-resident probes and before sub-channel children.
+  - The window grows ×4 from the confirming one, up to 1 s.
+  - A follow-up adds fields only; level and label stay.
+- **Results.**
+
+| capture | follow-ups | fields added | cost |
+|---|---|---|---|
+| LMR | 21 | 4 (WACN, system, RFSS, site of the control channel) | 1.2 s |
+| OTA FM | 2 | 0 | 0.4 s |
+| sweep FM | 2 | 0 | 0.4 s |
+
+- **The bound matters.** The P25 voice channels keep asking: WACN and system are only ever sent on the control channel.
+
+## Existing files changed this round
+
+| file | change |
+|---|---|
+| `nacw/core/library.py` | `coexist` / `coexist_rare` in `LIBRARY_ONLY_KEYS`; `check_coexist` (called from `_load_folder`); `coexisting` |
+| `nacw/stage1_lut/waveforms/fm_broadcast.yaml`, `noaa_weather_radio.yaml`, `am_broadcast.yaml` | two lines each: `coexist:` and `coexist_rare:` |
+| `tests/test_library.py` | `_phase2a_waveforms` treats the two fields like `waveforms:` |
+
+- My own files from round 1 also changed:
+  - `nacw/pipeline/scheduler.py` and `ledger.py`;
+  - `tools/evaluate_live_replay.py` (the flags `--split-parked-candidates` and `--no-spot-verify`);
+  - `tests/test_live_scheduler.py` and `test_live_replay_real.py`.
+- New files:
+  - `tools/evaluate_live_spotcheck.py`;
+  - `tests/data/live_replay_fm_sweep.json`.
+- Not touched: `cascade.py`, `capture.py`, the stage files, the real-capture tests and the `*_ladder` baselines.
+
+## Tests this round
+
+- **New tests:** 6.
+  - In `test_live_scheduler.py`: alternatives not probed and coexisting waveforms not laddered; library `coexist`
+    validation; spot check runs the verifier and opens on two misses; identity follow-ups within the bound.
+  - In `test_live_replay_real.py`: the sweep-FM stacks pin (`data`).
+  - Two existing stub tests were updated for the `coexist` marker.
+- **Suites:** see the table appended below.
+
+## Not finished
+
+- **Spot checks on split children.** They are never re-detected, so the verifier never checks them on real LMR (item 3
+  above). Periodic re-splitting is the way in; it is off by default and was not measured.
+- **ATSC pin.** The ATSC replay ran once and is not pinned. The sweep-FM replay is the pinned one.
+- **SAME** was never present in these recordings. The 600 s re-probe was exercised only in the stub test.
+- **NOAA ceiling.** The NOAA weather radio record still keeps its demodulator's derived ceiling (CONFIRMED). Without a
+  SAME header a NOAA entry settles at VERIFIED only after 3 attempts. Declaring `ceiling = VERIFIED` would end that
+  early, but the class can confirm when a header is present, so I left it.
+- **Real-time figures:** not in this round, as agreed.
