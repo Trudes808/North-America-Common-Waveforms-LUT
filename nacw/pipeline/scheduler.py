@@ -1205,6 +1205,9 @@ class LiveClassifier:
         best_cl, best_win, secs = None, None, 0.0
         for view, win_s, own, ids in wins:
             dn = self._ladder_view(decide_v2(t, sdw, band, self.library, self.cfg.margin))   # fresh matches: the ladder edits them
+            if (e.level == Level.VERIFIED and e.waveform_id and not e.alternatives
+                    and any(e.waveform_id in m.entry.get("waveforms", []) for m in dn[1])):
+                dn = self._only(dn, e.waveform_id)        # verified, waiting for more signal: only its waveform is tried again
             t0 = time.perf_counter()
             best, cl = cascade.apply_ladder(t, sdw, dn[0], dn[1], view, self.cfg.max_protocols, None, dn.alternatives)
             dt = time.perf_counter() - t0
@@ -1635,6 +1638,17 @@ class LiveClassifier:
         for m in matches:
             co = set(m.entry.get("coexist") or [])
             cp[id(m)] = replace(m, entry={**m.entry, "waveforms": [w for w in m.entry.get("waveforms", []) if w not in co]}) if co else m
+        from ..stage1_lut.band_score import Decision
+        return Decision(cp[id(best)] if best is not None else None, [cp[id(m)] for m in matches], why,
+                        [cp.get(id(m), m) for m in dn.alternatives])
+
+    def _only(self, dn, w: str):
+        """The stage-1 decision with every record's `waveforms:` cut to `w` (or to nothing): an entry that verified `w` and
+        waits for more signal to confirm it does not try the other waveforms again (on 700 MHz an LTE carrier verified
+        at attempt 0 tried NR at 7-27 s of work per second of signal on every later attempt)."""
+        from dataclasses import replace
+        best, matches, why = dn
+        cp = {id(m): replace(m, entry={**m.entry, "waveforms": [x for x in m.entry.get("waveforms", []) if x == w]}) for m in matches}
         from ..stage1_lut.band_score import Decision
         return Decision(cp[id(best)] if best is not None else None, [cp[id(m)] for m in matches], why,
                         [cp.get(id(m), m) for m in dn.alternatives])
