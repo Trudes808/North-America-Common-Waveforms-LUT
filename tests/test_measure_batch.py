@@ -118,6 +118,44 @@ def test_batch_of_several_tracks_equals_one_at_a_time(tmp_path):
         assert compare(a, b) == [], t.tid
 
 
+@pytest.mark.parametrize("backend", ["numpy", pytest.param("cupy", marks=pytest.mark.gpu)])
+@pytest.mark.parametrize("case", ["ble", "nbfm"])
+def test_windows_match_measure_track_on_a_window_source(case, backend, tmp_path):
+    """measure_windows (the live loop's batched stage 1): every track measured on its own window of the recording gives
+    what measure_track gives on WindowSource(recording, w0, w1), within the SDW tolerances (and the known exceedances of
+    the whole-capture comparison); windows of equal decimation and length share a batch, and per-row window starts keep
+    every row's times local to its own window."""
+    from nacw.core.tracks import Region, build_tracks
+    from nacw.pipeline.scheduler import WindowSource
+    xp = np
+    if backend == "cupy":
+        if not gpu_available():
+            pytest.skip("no GPU")
+        import cupy as xp
+    rng = np.random.default_rng(7)
+    sm.set_seed(7)
+    _, t1, cap, _ = T.make_case(case, 20.0, tmp_path, rng)
+    leg = CaptureIQ(cap.path, cap.dtype, cap.rate, cap.fc)
+    ch = CaptureIQ(cap.path, cap.dtype, cap.rate, cap.fc, backend=backend).channelizer(xp)
+    geo = T.frame_geometry(cap.rate, 1024)
+    items = []
+    for w0, w1 in ((0.0123, 0.0623), (0.2011, 0.2511), (0.3, 0.38)):
+        # two detector boxes inside the window, in window time (the regions the live loop builds)
+        regs = [Region("synth", t1.f_lo, t1.f_hi, a, d, 0, cap.rate, cap.fc, geo["bin_hz"], geo["row_s"], geo["frame_s"])
+                for a, d in ((0.002, 0.006), (0.5 * (w1 - w0), 0.01))]
+        items.append((build_tracks(regs, 1)[0], w0, w1))
+    got = mb.measure_windows(items, ch)
+    for (t, w0, w1), new in zip(items, got):
+        old = measure_track(t, WindowSource(leg, w0, w1))
+        a = json.loads(json.dumps(old, default=_plain))
+        b = json.loads(json.dumps(new, default=_plain))
+        bad = [d for d in compare(a, b) if known(case, 20.0, backend, d[0]) is None]
+        assert bad == [], (w0, bad[:5])
+        assert b["t0_s"] == a["t0_s"] and b["n_samples"] == a["n_samples"]
+    one = mb.measure_windows(items[1:2], ch)[0]                      # alone or in a batch: the same dict
+    assert compare(json.loads(json.dumps(one, default=_plain)), json.loads(json.dumps(got[1], default=_plain))) == []
+
+
 def test_engine_selection(monkeypatch):
     monkeypatch.delenv("NACW_MEASURE", raising=False)
     assert mb.current_engine() == "batch"

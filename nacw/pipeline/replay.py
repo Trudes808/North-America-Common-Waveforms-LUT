@@ -77,7 +77,7 @@ def replay(live: LiveClassifier, plays: list[Play], budget_fraction: float, t_st
         frames, frame_s, dur = frames_of(cap)
         for loop in range(p.loops):
             if capiq is not None:
-                capiq._ffts.clear()                     # no chunk FFT carried from an earlier play or loop
+                capiq.free()                            # no chunk FFT carried from an earlier play or loop (legacy or channelizer)
             offset = now
             before = dict(live.stats), dict(live.seconds)
             t_play = time.perf_counter()

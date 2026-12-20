@@ -70,11 +70,13 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core import registry
-from ..core.capture import SnippetSource
+from ..core.capture import CaptureIQ, SnippetSource
+from ..core.channelizer import Channelizer
 from ..core.tracks import Region, Track, _track_stats
 from ..core.types import Level, OutOfSpan
 from ..stage1_lut.band_score import iq_features, pilot_grids_from_manifest
 from ..stage1_lut.decide import decide_v2
+from ..stage1_lut import measure_batch as mb
 from ..stage1_lut.measure import measure_band, measure_track
 from . import cascade
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
@@ -144,6 +146,9 @@ class DetectionLabel:
 @dataclass
 class LiveConfig:
     margin: float = 0.10                  # stage-1 ambiguity margin (as nacw classify)
+    measure_engine: str | None = None     # stage-1 measurement: "batch" (stage1_lut.measure_batch, NumPy or CuPy per
+                                          # NACW_BACKEND), "legacy" (measure_track per entry); None follows NACW_MEASURE
+    measure_batch_max: int = 256          # pending entries measured together in one batched stage-1 call
     max_protocols: int = 4                # waveforms one attempt may try (as nacw classify)
     spot_check_every: int = 50            # measure every Nth explained detection of an entry anyway (0: never)
     spot_check_interval_s: float | None = None   # ... or at most one per entry per this many stream seconds
@@ -216,6 +221,8 @@ class CostModel:
         self.alpha, self.prior_s_per_s, self.floor_s = alpha, prior_s_per_s, floor_s
         self.stage1_s = prior_stage1_s
         self.n_stage1 = 0
+        self.stage1_batch_s = prior_stage1_s      # wall seconds of one batched stage-1 call (the batch engine)
+        self.n_stage1_batch = 0
         self.wf: dict[str, list] = {}       # waveform -> [n timed, seconds per signal-second, wins, tries]
 
     def _row(self, w: str) -> list:
@@ -239,6 +246,10 @@ class CostModel:
         self.stage1_s = seconds if self.n_stage1 == 0 else (1 - self.alpha) * self.stage1_s + self.alpha * seconds
         self.n_stage1 += 1
 
+    def learn_stage1_batch(self, seconds: float) -> None:
+        self.stage1_batch_s = seconds if self.n_stage1_batch == 0 else (1 - self.alpha) * self.stage1_batch_s + self.alpha * seconds
+        self.n_stage1_batch += 1
+
     def p_success(self, w: str, snr_db: float | None, attempt: int) -> float:
         r = self._row(w)
         obj = registry.verifier(w) or registry.demodulator(w)
@@ -247,7 +258,8 @@ class CostModel:
         return p_snr * (r[2] + 1.0) / (r[3] + 2.0) * 0.7 ** attempt
 
     def table(self) -> dict:
-        return {"stage1_s": round(self.stage1_s, 4), "n_stage1": self.n_stage1,
+        return {"stage1_s": round(self.stage1_s, 4), "n_stage1": self.n_stage1, "stage1_batch_s": round(self.stage1_batch_s, 4),
+                "n_stage1_batch": self.n_stage1_batch,
                 "waveforms": {w: {"timed": r[0], "s_per_signal_s": round(r[1], 3), "wins": r[2], "tries": r[3]} for w, r in sorted(self.wf.items())}}
 
 
@@ -301,6 +313,7 @@ class LiveClassifier:
         self._evidence: dict[str, deque] = {}        # pending entry -> recent detections (bounded)
         self._members: dict[str, list] = {}          # entry -> detection ids labelled pending on it (keep_labels)
         self._s1: dict[str, tuple] = {}              # measured pending entry -> (track, sdw, decision)
+        self._pre: dict[str, tuple] = {}             # unmeasured entry -> (detections measured, stage-1 result measured ahead)
         self._next_ok: dict[str, float] = {}         # pending entry -> stream time of its next attempt
         self._frame0: dict[str, int] = {}            # entry -> look frame counter at first sighting
         self._last_frame: dict[str, tuple] = {}      # entry -> (look, frame) last counted
@@ -327,7 +340,7 @@ class LiveClassifier:
                                       "spot_verify_weak", "spot_verify_opens", "spot_false_opens", "rechecks", "reopened", "deferred",
                                       "siblings_tried", "siblings_found", "siblings_absent", "followups",
                                       "followup_fields",
-                                      "overruns", "dropped", "steps", "splits", "children", "merged_on_verify")}
+                                      "overruns", "dropped", "steps", "splits", "children", "merged_on_verify", "stage1_batches")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0}
         self.overrun_s = 0.0
@@ -466,10 +479,7 @@ class LiveClassifier:
     # ------------------------------------------------------------------ the work queues
     def _intake_items(self) -> list[tuple]:
         items = [("recheck", eid) for eid in self._rechecks]
-        led = self.ledger
-        unm = [e for e in led.entries.values() if e.state == "pending" and e.stage == "unmeasured"]
-        unm.sort(key=lambda e: (e.kind == "child", self._spot_labelled(e), -e.detections, e.first_seen))
-        items += [("measure", e.eid) for e in unm]
+        items += [("measure", e.eid) for e in self._unmeasured()]
         items += [("spot", i) for i in range(min(1, len(self._spots)))]
         return items
 
@@ -551,6 +561,10 @@ class LiveClassifier:
 
     def _estimate(self, item: tuple) -> float:
         kind, key = item
+        if kind == "measure" and key not in self._pre and self.cost.n_stage1_batch:
+            ev = [x for x in self._evidence.get(key, ()) if x.source is not None]
+            if ev and self._batchable(ev):
+                return max(self.cost.stage1_s, self.cost.stage1_batch_s)   # this item measures a batch (_prefetch)
         if kind in ("measure", "spot"):
             return self.cost.stage1_s
         if kind == "recheck":
@@ -693,10 +707,27 @@ class LiveClassifier:
                                 x.rate or src.rate, x.fc_cap or src.fc, x.bin_hz, x.row_s or x.dur, x.frame_s or max(x.dur, 1e-6)))
         return view, regs, cregs, dets
 
-    def _measure(self, dets: list[Detection]) -> tuple:
-        """Stage 1 on these detections (one source): (track, sdw, decision, seconds). The track is built from the
-        detections as build_tracks would (band edges, duty, persistence over the frames they span, temporal class)."""
-        t0 = time.perf_counter()
+    def _engine(self) -> str:
+        """The stage-1 measurement engine: LiveConfig.measure_engine, else measure_batch.current_engine()."""
+        return self.cfg.measure_engine or mb.current_engine()
+
+    @staticmethod
+    def _channelizer_of(src):
+        """The Channelizer a batched measurement cuts windows of `src` from: a recording (CaptureIQ, its channelizer on
+        the default backend) or a Channelizer itself; None for anything else (a snippet is measured the legacy way)."""
+        if isinstance(src, CaptureIQ):
+            return src.channelizer()
+        if isinstance(src, Channelizer):
+            return src
+        return None
+
+    def _batchable(self, dets: list[Detection]) -> bool:
+        return self._engine() == "batch" and dets[-1].kind == "recording" and self._channelizer_of(dets[-1].source) is not None
+
+    def _track_of(self, dets: list[Detection]) -> tuple:
+        """(track, source view, detections) of these detections (one source): the track built as build_tracks would
+        (band edges, duty, persistence over the frames they span, temporal class), its regions in view time, and the
+        band-only IQ features of a recording."""
         view, regs, cregs, dets = self._windowed(dets)
         frames = max(1, max(r.frame for r in regs) - min(r.frame for r in regs) + 1)
         t = Track(0, regs)
@@ -710,15 +741,94 @@ class LiveClassifier:
                 t.iq = iq_features(ct, dets[-1].data_path, dets[-1].dtype, self.grids)
             except Exception as ex:  # noqa: BLE001
                 t.iq = {"error": f"{type(ex).__name__}: {str(ex)[:80]}"}
+        return t, view, dets
+
+    @staticmethod
+    def _legacy_sdw(t: Track, view) -> dict:
         try:
-            sdw = measure_track(t, view)
+            return measure_track(t, view)
         except (OutOfSpan, ValueError, IndexError) as ex:
-            sdw = {"measured": False, "error": f"{type(ex).__name__}: {str(ex)[:120]}"}
+            return {"measured": False, "error": f"{type(ex).__name__}: {str(ex)[:120]}"}
+
+    def _sdw_one(self, t: Track, view, dets: list[Detection]) -> dict:
+        """The SDW of one track on its view: the batched measurement (a batch of one) when the engine is batch and the
+        source is a recording, else measure_track."""
+        if self._batchable(dets) and isinstance(view, WindowSource):
+            return mb.measure_windows([(t, view.w0, view.w1)], self._channelizer_of(view.base),
+                                      fallback=lambda i: self._legacy_sdw(t, view))[0]
+        return self._legacy_sdw(t, view)
+
+    def _measure(self, dets: list[Detection], pre: tuple | None = None) -> tuple:
+        """Stage 1 on these detections (one source): (track, sdw, decision, seconds, band). `pre`: (track, view,
+        detections, sdw, seconds) measured ahead in a batch (_prefetch); its seconds are this entry's share."""
+        t0 = time.perf_counter()
+        if pre is not None:
+            t, view, dets, sdw, dt_pre = pre
+        else:
+            t, view, dets = self._track_of(dets)
+            sdw, dt_pre = self._sdw_one(t, view, dets), 0.0
         band = self._band_stats(dets[-1].look, t, sdw, dets[-1].src_t0 + view.w0)
         dn = decide_v2(t, sdw, band, self.library, self.cfg.margin)
-        dt = time.perf_counter() - t0
+        dt = time.perf_counter() - t0 + dt_pre
         self.cost.learn_stage1(dt)
         return t, sdw, dn, dt, band
+
+    def _intake_evidence(self, eid: str) -> list[Detection]:
+        """The detections intake measures for a pending entry: the newest and those of its source within
+        measure_window_s before it (empty: no IQ)."""
+        ev = [x for x in self._evidence.get(eid, []) if x.source is not None]
+        if not ev:
+            return []
+        newest = ev[-1]
+        return [x for x in ev[:-1] if x.source is newest.source and newest.end - x.t0 <= self.cfg.measure_window_s] + [newest]
+
+    def _unmeasured(self) -> list[Entry]:
+        """Unmeasured pending entries in intake order (children last, second looks after first ones, most seen first)."""
+        unm = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured"]
+        unm.sort(key=lambda e: (e.kind == "child", self._spot_labelled(e), -e.detections, e.first_seen))
+        return unm
+
+    def _prefetched(self, eid: str, ev: list[Detection]) -> tuple | None:
+        """The stage-1 result of this entry measured ahead in a batch, if its evidence is still what was measured;
+        else, with the batch engine, measure it now in one batch with the other unmeasured entries (_prefetch)."""
+        key = tuple(x.det_id for x in ev)
+        p = self._pre.pop(eid, None)
+        if p is not None and p[0] == key:
+            return p[1]
+        if not self._batchable(ev):
+            return None
+        self._prefetch(eid)
+        p = self._pre.pop(eid, None)
+        return p[1] if p is not None and p[0] == key else None
+
+    def _prefetch(self, first: str) -> None:
+        """Measure entry `first` and the next unmeasured entries (intake order, at most measure_batch_max in all) in
+        batched calls, one per recording (stage1_lut.measure_batch.measure_windows: each on its own window, windows
+        of equal length in one batch). Results wait in _pre, keyed by the detections measured; an entry whose
+        evidence changed before its turn is measured again. Each entry is charged its share of the batch's time."""
+        order = [first] + [e.eid for e in self._unmeasured() if e.eid != first and e.eid not in self._pre]
+        jobs: dict[int, list] = {}
+        n = 0
+        for eid in order:
+            if n >= max(1, self.cfg.measure_batch_max):
+                break
+            ev = self._intake_evidence(eid)
+            if not ev or not self._batchable(ev):
+                continue
+            t0 = time.perf_counter()
+            t, view, dets = self._track_of(ev)
+            jobs.setdefault(id(view.base), []).append((eid, tuple(x.det_id for x in ev), t, view, dets, time.perf_counter() - t0))
+            n += 1
+        for grp in jobs.values():
+            t0 = time.perf_counter()
+            base = grp[0][3].base
+            sdws = mb.measure_windows([(t, view.w0, view.w1) for _, _, t, view, _, _ in grp], self._channelizer_of(base),
+                                      fallback=lambda i, g=grp: self._legacy_sdw(g[i][2], g[i][3]))
+            dt = time.perf_counter() - t0
+            self.cost.learn_stage1_batch(dt + sum(j[5] for j in grp))
+            self.stats["stage1_batches"] += 1
+            for (eid, key, t, view, dets, dt_track), sdw in zip(grp, sdws):
+                self._pre[eid] = (key, (t, view, dets, sdw, dt_track + dt / len(grp)))
 
     def _band_stats(self, look: str, t: Track, sdw: dict, offset: float) -> dict:
         """Hop / ACK / advertising-triplet statistics of a band from the coarse bursts of the recent measurements in
@@ -749,14 +859,13 @@ class LiveClassifier:
         e = led.entries.get(eid)
         if e is None or e.state != "pending" or e.stage != "unmeasured":
             return
-        ev = [x for x in self._evidence.get(eid, []) if x.source is not None]
+        ev = self._intake_evidence(eid)
         if not ev:
             e.stage = "measured"
             self._park(e, "no IQ to measure")
             return
         newest = ev[-1]
-        ev = [x for x in ev[:-1] if x.source is newest.source and newest.end - x.t0 <= self.cfg.measure_window_s] + [newest]
-        t, sdw, dn, dt, band = self._measure(ev)
+        t, sdw, dn, dt, band = self._measure(ev, self._prefetched(eid, ev))
         self.stats["measured"] += 1
         self.seconds["children" if e.kind == "child" else "stage1"] += dt
         if e.kind == "child":
@@ -1222,7 +1331,7 @@ class LiveClassifier:
 
     def _forget(self, eid: str) -> None:
         for d in (self._evidence, self._s1, self._next_ok, self._frame0, self._last_frame, self._explained_n, self._last_spot,
-                  self._split_queue, self._members, self._last_det, self._spot_origin, self._follow_queue):
+                  self._split_queue, self._members, self._last_det, self._spot_origin, self._follow_queue, self._pre):
             d.pop(eid, None)
         for k in [k for k in self._sib_queue if k[0] == eid]:
             del self._sib_queue[k]
