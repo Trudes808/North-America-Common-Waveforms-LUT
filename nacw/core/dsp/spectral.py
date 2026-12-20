@@ -127,7 +127,8 @@ def psd_welch(x, fs: float, nfft: int | None = None, overlap: float = 0.5, windo
             seg = seg - seg.mean(axis=-1, keepdims=True)
         seg = seg * win
         X = F.rfft(seg, axis=-1) if onesided else F.fft(seg, axis=-1)
-        p = X.real * X.real + X.imag * X.imag          # float32, as phase 1A (bit-identical for every finite case)
+        with np.errstate(over="ignore", invalid="ignore"):           # an overflow is detected and redone below
+            p = X.real * X.real + X.imag * X.imag      # float32, as phase 1A (bit-identical for every finite case)
         if X.dtype in (xp.complex64,) and not bool(xp.isfinite(p).all()):
             p = _power64(X, xp)                         # overflowed: the whole chunk in float64, as scipy computes it
         if cnt is not None:
