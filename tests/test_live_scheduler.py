@@ -461,3 +461,27 @@ def test_identity_followups_fill_missing_fields_within_a_bound(world):
     assert e.level == Level.CONFIRMED and e.identity.get("callsign") == "KLBJ" and e.identity["pi"] == "2D2F"
     assert 1 <= len(fol) <= 2 and fol[-1]["window_s"] >= 0.5 and len(w.calls) == 1           # the ladder ran once
     assert live.stats["followups"] == len(fol) and live.stats["followup_fields"] >= 1
+
+
+def test_children_over_their_parents_work_cap_are_dropped_while_the_backlog_is_listed(world, monkeypatch):
+    """Listing the backlog drops the sub-channels of a parent whose children used up their work cap. Dropping removes
+    ledger entries; the listing must not iterate the ledger while they go (the 800 MHz replay crashed here)."""
+    from nacw.pipeline.ledger import Entry, Footprint, Params
+    live = LiveClassifier(LIB)
+    led = live.ledger
+    parent = Entry(led.new_id(), [Footprint(851.0e6, 853.7e6, 24.4e3)], Params(852.35e6, 2.7e6), state="parked", stage="measured")
+    led.add(parent)
+    kids = []
+    for k in range(3):
+        f = 851.2e6 + 0.5e6 * k
+        e = Entry(led.new_id(), [Footprint(f - 6.25e3, f + 6.25e3, 24.4e3)], Params(f, 12.5e3), state="pending", stage="measured",
+                  parent=parent.eid, kind="child")
+        led.add(e)
+        kids.append(e.eid)
+    monkeypatch.setattr(live, "_ready", lambda e: True)
+    live._child_work[parent.eid] = live.cfg.max_child_work_s + 1.0
+    items = live._backlog_items()                      # RuntimeError before the fix: dictionary changed size during iteration
+    assert items == []
+    assert all(k not in led.entries for k in kids) and parent.eid in led.entries
+    assert live.stats["children_dropped"] == 3
+
