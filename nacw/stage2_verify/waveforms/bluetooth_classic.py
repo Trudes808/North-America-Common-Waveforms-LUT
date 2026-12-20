@@ -52,7 +52,7 @@ from ...core.dsp.bursts import find_segments
 from ...core.dsp.fsk import FskFront, in_bursts, lowpass, n_windows, phases_soft
 from ...core.dsp.resample import resample_to
 from ...core.dsp.segments import run_labels, segment_median
-from ...core.fec.window_code import byte_tables, error_table, lookup, sliding_words, window_syndromes
+from ...core.fec.window_code import byte_tables, error_table, integer_xp, lookup, sliding_words, window_syndromes
 from ...core.dsp.recent import RecentResults
 from ...core.events import burst_event, burst_index
 from ..base import LOG10_2, Verifier, log10_ball
@@ -237,15 +237,17 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
     n_win = n_windows(fe.start, fe.end, BT_SPS, N_PHASES, 64) * 2
     if soft.shape[1] < 64 or len(fe.start) == 0:
         return [], n_win
-    words = sliding_words((soft > 0).astype(xp.uint8))
-    syn = window_syndromes(words, tabs) ^ xp.uint64(off)
+    bits = (soft > 0).astype(xp.uint8)
+    ix = integer_xp(xp, int(bits.size))                                  # the integer search on the GPU when there is one
+    words = sliding_words(ix.asarray(bits))
+    syn = window_syndromes(words, tabs) ^ ix.uint64(off)
     f0, i0 = lookup(syn, syn_tab)
-    f1, i1 = lookup(syn ^ xp.uint64(ones), syn_tab)
-    ph, sy = xp.nonzero(f0 | f1)
+    f1, i1 = lookup(syn ^ ix.uint64(ones), syn_tab)
+    ph, sy = ix.nonzero(f0 | f1)
     if int(ph.shape[0]) == 0:
         return [], n_win
-    pol = (~f0[ph, sy]).astype(xp.uint8)
-    idx = xp.where(pol == 0, i0[ph, sy], i1[ph, sy])
+    pol = (~f0[ph, sy]).astype(ix.uint8)
+    idx = ix.where(pol == 0, i0[ph, sy], i1[ph, sy])
     w = words[ph, sy]
     ph_h, sy_h, pol_h = to_host(ph).astype(np.int64), to_host(sy).astype(np.int64), to_host(pol).astype(np.int64)
     idx_h, w_h = to_host(idx).astype(np.int64), to_host(w)
