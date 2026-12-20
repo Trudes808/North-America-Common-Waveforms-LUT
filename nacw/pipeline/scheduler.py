@@ -150,8 +150,14 @@ class LiveConfig:
     measure_engine: str | None = None     # stage-1 measurement: "batch" (stage1_lut.measure_batch, NumPy or CuPy per
                                           # NACW_BACKEND), "legacy" (measure_track per entry); None follows NACW_MEASURE
     measure_batch_max: int = 256          # pending entries measured together in one batched stage-1 call
-    measure_quantize: bool = True         # batch engine: a stage-1 window starts earlier so that its length is on a grid of
-                                          # 4-7 x 2^k samples (at most 25 % longer): windows of one decimation share a batch
+    measure_min_batch: int = 32           # a stage-1 batch takes at least this many waiting entries, whatever the credit (phase 7S
+                                          # round 2: bulk batches measure several times more per second than batches of one)
+    measure_windows: str = "pow2"         # batch engine, the length of a stage-1 window: "pow2" (2^k samples of the measured
+                                          # band, k between log2 of measure_min_samples and of measure_max_samples: the newest
+                                          # part of a long evidence, a short one lengthened backwards), "grid" (round 1: 4-7 x
+                                          # 2^k base-rate samples, at most 25 % longer, capped at measure_max_samples), "exact"
+    measure_min_samples: int = 1 << 12    # (phase 7S round 2: windows of one decimation and length share a batch; on 2.4 GHz
+    measure_max_samples: int | None = 1 << 20   # at 100 MSps the first loop's 370 new entries held 245M samples in 107 batches)
     max_protocols: int = 4                # waveforms one attempt may try (as nacw classify)
     spot_check_every: int = 50            # measure every Nth explained detection of an entry anyway (0: never)
     spot_check_interval_s: float | None = None   # ... or at most one per entry per this many stream seconds
@@ -318,6 +324,19 @@ def quantized_window(w0: float, w1: float, rate: float) -> tuple[float, float]:
     m = -(-need // (1 << k))                     # ceil: 4..8
     n_len = m << k
     n0 = max(0, n1 - n_len)
+    return (n0 + 0.5) / rate, (n1 + 0.5) / rate
+
+
+def pow2_window(w0: float, w1: float, rate: float, q: int, min_samples: int, max_samples: int | None) -> tuple[float, float]:
+    """[w0, w1) as 2^k samples of a band decimated by q, 2^k the power of two that holds the window, at least min_samples
+    and at most max_samples: a short window starts earlier, a long one keeps its newest part; it still ends where it
+    ended (causal), never before 0, on sample boundaries (times half a sample inside, as quantized_window)."""
+    n1 = int(w1 * rate)
+    need = max(1, -(-(n1 - int(w0 * rate)) // q))                      # samples of the decimated band
+    k = max(int(min_samples), 1 << int(math.ceil(math.log2(need))))
+    if max_samples:
+        k = min(k, int(max_samples))
+    n0 = max(0, n1 - k * q)
     return (n0 + 0.5) / rate, (n1 + 0.5) / rate
 
 
@@ -779,8 +798,19 @@ class LiveClassifier:
             w0, w1 = 0.0, src.duration
         else:
             w0, w1 = max(0.0, loc0 - pad), min(src.duration, loc1 + pad)
-            if self.cfg.measure_quantize and self._batchable(dets):
-                w0, w1 = quantized_window(w0, w1, src.rate)
+            if self._batchable(dets):
+                from ..core.channelizer import decimation
+                bw = max(max(x.f_hi for x in dets) - min(x.f_lo for x in dets), 2.0 * max(x.bin_hz for x in dets))
+                q = decimation(src.rate, bw, 2.5)                             # the measured (wide) band's decimation
+                if self.cfg.measure_windows == "pow2":
+                    w0, w1 = pow2_window(w0, w1, src.rate, q, self.cfg.measure_min_samples, self.cfg.measure_max_samples)
+                else:
+                    cap = self.cfg.measure_max_samples
+                    if cap and w1 - w0 > cap * q / src.rate:                  # the newest part of the evidence only
+                        w0 = w1 - cap * q / src.rate
+                    if self.cfg.measure_windows == "grid":
+                        w0, w1 = quantized_window(w0, w1, src.rate)
+                dets = [x for x in dets[:-1] if x.end - x.src_t0 > w0] + [dets[-1]]
         view = WindowSource(src, w0, w1)
         regs, cregs = [], []
         for x in dets:
@@ -899,6 +929,10 @@ class LiveClassifier:
         order = [first] + [e.eid for e in self._unmeasured() if e.eid != first and e.eid not in self._pre]
         cap = self.cfg.measure_batch_max if self.cost.n_stage1_batch else min(16, self.cfg.measure_batch_max)
         cap = max(1, min(cap, int(max(self.credit, 0.0) / max(self.cost.stage1_entry_s, 1e-3)) if self.credit < self.cfg.max_credit_s else cap))
+        # a batch costs ~50 ms of launches per group whatever its size: batches of one or two (all a frame's credit pays for at
+        # 1x) measure a fifth of what the same seconds measure in bulk, so a batch takes at least measure_min_batch entries
+        # and the debt it leaves is paid back by the next steps (counted as an overrun)
+        cap = max(cap, min(self.cfg.measure_min_batch, self.cfg.measure_batch_max))
         jobs: dict[int, list] = {}
         n = 0
         for eid in order:
