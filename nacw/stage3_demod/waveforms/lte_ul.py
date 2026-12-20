@@ -18,6 +18,8 @@ downlink PDCCH, scrambled by the UE's C-RNTI) and the PUSCH scrambling sequence 
 floor(n_s / 2) 2^9 + N_ID_cell); PRACH has no CRC. So `ok` is always False, `integrity_bits` 0, the payload is not
 attempted and the encryption indicator is "not read" (user data is ciphered at PDCP, above the PHY, which carries no
 indicator). Depth D1 when the symbols were de-spread, else none (measurements only).
+Events (phase 5F): none, no check passes (`events` = [], `search` = {"tried": the slot pairs tested}); the
+verifier's events are the evidence.
 """
 from __future__ import annotations
 
@@ -78,6 +80,7 @@ def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = Non
             d.depth = "D1" if f.get("modulation", "unknown") != "unknown" else ""
     d.fields = f
     d.n_tried = int(res.pairs_tested)
+    d.events, d.search = [], {"tried": d.n_tried}                  # no check passes: nothing to list
     if res.best and res.log10_pfa <= -4.0:
         d.evidence = (f"LTE PUSCH: {f.get('subframes_detected', 0)} subframe(s), {f['n_rb_seen']} RB, DM-RS group(s) "
                       f"{f.get('dmrs_groups')}" + (f" (PCI mod 30 = {f['pci_mod_30']})" if "pci_mod_30" in f else ", group hopping")
@@ -103,6 +106,7 @@ class LteUl(Demodulator):
                    "grid_offset_hz", "grid_class", "modulation")
     encryption = ENCRYPTION
     sources = s2.VERIFIER.sources
+    evidence_form = "events"          # no check passes (VERIFIED is the ceiling): an empty event list
 
     def demod_iq(self, iq, fs, fc, ver=None):
         h = usable_handoff(ver, fc, fs)
@@ -115,7 +119,7 @@ class LteUl(Demodulator):
         if em.snr_db is not None and em.snr_db < self.min_snr_db:
             return DemodResult(self.waveform_id, attempted=False, evidence=f"skipped (SNR {em.snr_db:.0f} dB)")
         try:
-            iq, fs, _, band = s2.cut(em, self.oversample)
+            iq, fs, ts, band = s2.cut(em, self.oversample)
         except OutOfSpan:
             return DemodResult(self.waveform_id, attempted=False, evidence="band outside the source")
         h = usable_handoff(ver, em.fc, fs)
@@ -125,6 +129,7 @@ class LteUl(Demodulator):
         except Exception as ex:  # noqa: BLE001
             r = DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
         r.fields.setdefault("fc_hz", em.fc)
+        self.place(r, em.fc, float(ts or 0.0), len(iq), fs)
         r.seconds = time.time() - t_start
         return r
 

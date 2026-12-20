@@ -13,6 +13,12 @@ NR sequences / pattern logic nacw.core.nr.uplink:
                       {0,3,6,9} (type A l0 = 2 / 3 with pos1..pos3, type B) (nr.uplink.search_pusch)
   VERIFIER            NrUlVerifier: verified when the bound is <= 1e-4
 
+Events (phase 5F): one per pattern match that enters the bound (nr.uplink.match_records): from the CP start of its
+first DM-RS symbol to the end of its last (the part of the slot the pattern pins down; the slot start is not known)
+and its allocation's own subcarriers (absolute frequency); stats = its class (numerology, form, DM-RS symbols) and
+statistic, the bound of any set of them is nr.uplink.classes_bound with the N_k of every class of the whole search in
+`search`; log10_p = the match's own p (its hypotheses x labels, as a slot passing alone).
+
 Forms: DFT-s-OFDM (transform precoding): every pattern symbol a comb whose other half is empty (p <= 0.01) carrying a
 low-PAPR sequence (p <= 1e-3 with its hypotheses counted), one group u for the slot (v free) or any label per symbol
 (group hopping). CP-OFDM: the comb with the other half empty in every pattern symbol (p <= 1e-3 counted) - only in an
@@ -36,7 +42,7 @@ import time
 
 from ...core.lte.uplink_rx import cut, dl_cells, grid_offset, lo_ppm
 from ...core.nr import uplink as N
-from ...core.types import OutOfSpan, VerifyResult
+from ...core.types import Event, OutOfSpan, VerifyResult
 from ..base import Verifier
 
 WAVEFORM_ID = "nr_ul"
@@ -46,6 +52,13 @@ def search(iq, fs: float, fc_hz: float = 0.0, band_hz: float | None = None, comb
     """The NR PUSCH DM-RS search of one band at 15 and 30 kHz (the function the demodulator calls on its own)."""
     band = min(0.95 * fs, band_hz or 0.9 * fs)
     return N.search_pusch(iq, fs, band, fc_hz=fc_hz, comb_form=comb_form)
+
+
+def match_events(res: N.NrSearch) -> list[Event]:
+    """One Event per pattern match of the search (times relative to the band cut, absolute frequencies): kind "slot",
+    log10_p its own p, group its class, stats what classes_bound reads."""
+    return [Event(r["t0_s"], r["t1_s"], r["f_lo_hz"], r["f_hi_hz"], kind="slot", log10_p=r["log10_p"], group=r["cls"],
+                  stats={"cls": r["cls"], "k": r["k"], "x": r["x"]}) for r in res.records]
 
 
 def measurements(res: N.NrSearch, fc_hz: float, ppm=None, pcis=()) -> dict:
@@ -106,6 +119,15 @@ class NrUlVerifier(Verifier):
                "3GPP TS 38.214 6.1.2.2 (DFT-s-OFDM widths 2^a 3^b 5^c)",
                "srsRAN_4G lib/src/phy/common/zc_sequence.c (second source of Tables 5.2.2.2-1..-4)")
 
+    evidence_form = "events"          # one event per DM-RS pattern match (a PUSCH slot): its DM-RS span, its allocation
+
+    def bound_events(self, events, search):
+        """nr.uplink.classes_bound over these matches with the classes of the whole search (search["classes"]: N_k of
+        every class searched): the search's bound over all of them, a track's own slots over a subset."""
+        if not events or not search:
+            return None
+        return N.classes_bound([e.stats for e in events], search)[0]
+
     def verify(self, em, cand=None):
         t_start = time.time()
         if em.snr_db is not None and em.snr_db < self.min_snr_db:
@@ -127,6 +149,7 @@ class NrUlVerifier(Verifier):
         r.handoff.setdefault("fc_hz", em.fc)
         r.handoff.setdefault("fs_hz", fs)
         r.handoff["band_hz"] = band
+        self.place(r, em.fc, float(t0 or 0.0), len(iq), fs)
         r.seconds = time.time() - t_start
         return r
 
@@ -135,17 +158,19 @@ class NrUlVerifier(Verifier):
 
     def _verify_band(self, iq, fs, fc, band, pcis=(), ppm=None, t0: float = 0.0):
         if len(iq) < self.min_duration_s * fs:
-            return self.result(None, evidence=f"record shorter than {self.min_duration_s * 1e3:.1f} ms")
+            return self.result(None, evidence=f"record shorter than {self.min_duration_s * 1e3:.1f} ms", events=[])
         comb_form = N.in_fdd_uplink_band(fc)
         res = search(iq, fs, fc, band, comb_form)
         meas = measurements(res, fc, ppm, pcis)
         meas["comb_form_enabled"] = comb_form
         handoff = {"_search": res, "band_hz": band, "t0_s": t0, "comb_form": comb_form}
-        pfa = res.log10_pfa
+        events, size = match_events(res), dict(res.size)
+        # the bound of every match found (= the search's); no match: nothing found (0)
+        pfa = self.bound_events(events, size) if events else res.log10_pfa
         meas["log10_pfa"] = round(pfa, 1)
         if not res.best:
             return self.result(None, evidence="no NR DM-RS comb pattern (no active segment, or no comb symbol)",
-                               measurements=meas, handoff=handoff)
+                               measurements=meas, handoff=handoff, events=events, search=size)
         b = res.best
         if pfa <= -4.0:
             ev = (f"NR PUSCH DM-RS at {b['scs_hz'] / 1e3:.0f} kHz: {res.form}, offsets {b['pattern']}, {b['n_rb']} RB at "
@@ -154,7 +179,7 @@ class NrUlVerifier(Verifier):
         else:
             ev = (f"no NR DM-RS slot: best {res.form} at {b['scs_hz'] / 1e3:.0f} kHz, log10 Pfa {pfa:.1f}"
                   + ("" if comb_form else " (CP-OFDM comb form off outside FDD uplink bands)"))
-        return self.result(pfa, score=-pfa, evidence=ev, measurements=meas, handoff=handoff)
+        return self.result(pfa, score=-pfa, evidence=ev, measurements=meas, handoff=handoff, events=events, search=size)
 
 
 VERIFIER = NrUlVerifier()

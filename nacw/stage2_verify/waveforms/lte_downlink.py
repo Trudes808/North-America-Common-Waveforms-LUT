@@ -15,6 +15,12 @@ Stage-2 verifier (see nacw/stage2_verify/base.py for the conventions):
                       timing; up to 4 verified cells, strongest PSS first
   VERIFIER            LteDownlinkVerifier: verified when the fold bound is <= 1e-4 AND the SSS decodes (z >= 6)
 
+Evidence (phase 5F): "window". The PSS fold (CFAR-normalised over the neighbouring offsets, the largest of the K terms
+dropped) and the SSS summed over the half-frames are statements about the whole analysed record (the first
+MAX_RECORD_S of the cut): a verified result lists one window event over that record (search["window_s"]) on the
+central 1.08 MHz, log10_p = the bound, identity = the cell (PCI, NID1, NID2, duplex). An LTE carrier is an always-on
+track, which owns the window.
+
 False alarm (the bound): under noise the normalised correlation power c of one 128-sample window is Beta(1, N-1)
 (N = effective dimension, >= 62 for the PSS band), so (N-1) c / (N c_mean) is dominated by a unit exponential and the
 sum of K disjoint half-frames by an Erlang(K) variable. The statistic is x = K F(m) / ref(m), F the fold at offset m,
@@ -396,6 +402,14 @@ class LteDownlinkVerifier(Verifier):
                    "verified, lowest bound -0.5 (DECT, 5 ms TDD bursts)")
     sources = ("3GPP TS 36.211 V19.3.0 sections 4, 6.11.1, 6.11.2, 6.12", "3GPP TS 36.101 5.7.3 (100 kHz raster)")
 
+    evidence_form = "window"          # the PSS fold and the SSS sum are statements about the whole analysed record
+
+    def bound_events(self, events, search):
+        """The window's bound when the window event is in the set (the fold is not divisible into half-frames: its CFAR
+        reference and the SSS sum are measured on the whole record), else None."""
+        ps = [e.log10_p for e in events if e.window and e.log10_p is not None]
+        return min(ps) if ps else None
+
     def centres(self, em, cand=None):
         """Carrier centres from the box's PSD (merged or cut boxes hold several carriers), not the box centre."""
         return lte_candidates(em.source, em.fc, em.bw)
@@ -418,6 +432,7 @@ class LteDownlinkVerifier(Verifier):
                 meas["frame_start_s"] = round(fst[0] / fe.fs, 6)
         handoff = {"_front_end": fe, "_search": res, "nid2": res["nid2"], "cfo_hz": round(res["cfo_hz"], 1),
                    "pss_pos": list(res["pss_pos"]), "fs_lte": fe.fs}
+        size = {"window_s": len(fe.x) / fe.fs}                        # the record the fold and the SSS analysed
         if res["cells"]:
             pcis = [c["pci"] for c in res["cells"]]
             meas["cells"] = pcis
@@ -426,10 +441,13 @@ class LteDownlinkVerifier(Verifier):
             ev = (f"LTE PSS root {PSS_ROOTS[res['nid2']]} (NID2 {res['nid2']}) at one offset modulo 5 ms over {K} half-frames "
                   f"(x {x:.0f}, log10 Pfa {pfa:.1f}), SSS z {res['sss_z']:.1f} -> PCI {res['pci']} (NID1 {res['nid1']}, "
                   f"{res['duplex']}), CFO {res['cfo_hz']:.0f} Hz" + (f"; cells {pcis}" if len(pcis) > 1 else ""))
-            return self.result(pfa, score=x, evidence=ev, measurements=meas, handoff=handoff)
+            idn = {"pci": int(res["pci"]), "nid1": int(res["nid1"]), "nid2": int(res["nid2"]), "duplex": res["duplex"]}
+            events = [self.window_event(fc, 0.0, size["window_s"], log10_p=pfa, identity=idn)]
+            return self.result(self.bound_events(events, size), score=x, evidence=ev, measurements=meas, handoff=handoff,
+                               events=events, search=size)
         why = (f"PSS fold x {x:.1f} over {K} half-frames (log10 Pfa {pfa:.1f})" +
                ("" if not pss_ok else f", SSS not decoded (z {res['sss_z']:.1f} < {SSS_MIN_Z:g})"))
-        return self.result(None, score=x, evidence=why, measurements=meas, handoff=handoff)
+        return self.result(None, score=x, evidence=why, measurements=meas, handoff=handoff, search=size)
 
 
 VERIFIER = LteDownlinkVerifier()

@@ -20,6 +20,11 @@ advance with the frame timing implied by each SSB's index, symbol and half frame
 (`ok`), e.g. 2 of 10 give 48 - 11.6 = 36.4 bits. The agreement is an extra condition, not counted. A decoded payload
 that is all zeros is refused (the all-zero word is a valid codeword of every linear code).
 
+Events (phase 5F): one per SSB of the claim (its CRC-24C passed and it agrees with the others): its 4 symbols and
+240 subcarriers (absolute frequency), bits 24, identity the cell (PCI, NID1, NID2); `ssb_check` turns any subset
+into (24 n - log2 C(8 n_tried, n), n >= 2, False) with the SSBs decoded in the whole search (search["tried"] = 8 x
+n_tried, the list paths checked).
+
 Payload: the MIB is broadcast in the clear (CLEAR when decoded); there is no encryption indicator at the PHY (user data
 is ciphered at PDCP, not reached). k_SSB > 23 says the cell has no CORESET#0 / SIB1 (typical of NSA cells). Depth:
 D1 SSB identity, D4 MIB decoded. Sources: TS 38.211 V19.5.0 7.3.3, 7.4.1.4, 7.4.3; TS 38.212 V19.4.0 7.1 (local
@@ -33,6 +38,7 @@ import time
 import numpy as np
 
 from ...core.backend import to_host, xp_of
+from ...core.events import span_event
 from ...core.nr import pbch as P
 from ...core.nr import ssb as S
 from ...core.types import DemodResult, OutOfSpan, Payload
@@ -98,7 +104,8 @@ def decode_rows(fe, res_list: list) -> list[dict]:
     bits, ok = np.asarray(dec.bits), np.asarray(dec.ok)
     for j, i in enumerate(order):
         ri, ci, s = todo[i]
-        rec = {"cell": ci, "pci": s["pci"], "ssb_index": s["ssb_index"], "ibar": s["ibar"], "t_s": s["t_s"], "crc": bool(ok[j])}
+        rec = {"cell": ci, "pci": s["pci"], "ssb_index": s["ssb_index"], "ibar": s["ibar"], "t_s": s["t_s"], "crc": bool(ok[j]),
+               "t1_s": s.get("t1_s", s["t_s"]), "f_ssb_hz": s.get("f_ssb_hz", 0.0), "scs": s.get("scs", 30e3)}
         if ok[j] and bits[j].any():
             abar = P.payload_abar(bits[j], s["pci"])
             m = P.mib_fields(abar, s["l_max"])
@@ -152,6 +159,23 @@ def _claim(out: dict, cells: list) -> None:
     out["group"], out["group_cell"] = best_group, best_ci
 
 
+def ssb_check(events, search: dict) -> tuple[float, bool, bool]:
+    """(integrity bits, ok, weak) of a set of agreeing SSB decodes (24 check bits each) netted with the list paths of
+    every SSB decoded in the whole search (search["tried"] = POLAR_L x SSBs decoded): 24 n - log2 C(tried, n), ok with
+    >= MIN_SSB_OK. The whole result and a track's own subset both come from here."""
+    n = len(events)
+    if not n:
+        return 0.0, False, False
+    return integrity_bits(sum(float(e.bits) for e in events), max(int(search.get("tried", n)), n), n), n >= MIN_SSB_OK, False
+
+
+def ssb_events(group: list, cell: dict, fc: float) -> list:
+    """One Event per SSB of the claim (times relative to the cut, absolute frequencies), 24 bits each."""
+    idn = {"pci": int(cell["pci"]), "nid1": int(cell["nid1"]), "nid2": int(cell["nid2"])}
+    return [span_event(r["t_s"], r["t1_s"], fc + r["f_ssb_hz"], S.SSB_SC * r["scs"], "SSB", bits=24.0, identity=dict(idn))
+            for r in group]
+
+
 def decode_nr(iq, fs: float, fc: float, handoff: dict | None = None, band_hz: float | None = None) -> DemodResult:
     """SSB cells (from the verifier's handoff or a fresh stage-2 search) and the MIB of every SSB."""
     t0 = time.time()
@@ -182,13 +206,15 @@ def decode_nr(iq, fs: float, fc: float, handoff: dict | None = None, band_hz: fl
                 "half_subcarrier_ssb": cell["half_shift"], "pbch_decoded": r["n_tried"],
                 "pbch_crc_pass": sum(1 for x in r["decoded"] if x["crc"]), "cells": r["cells"]}
     d.n_ok = len(g)
+    d.events = ssb_events(g, cell, fc)
+    d.search = {"tried": P.POLAR_L * max(r["n_tried"], 1), "ssbs_decoded": r["n_tried"]}
     if g:
         a = g[0]
         d.fields.update(a["mib"])
         d.fields.update({"frame_start_s": round(a["frame_start_s"], 6), "sfn": a["mib"]["sfn"],
                          "ssb_indices": sorted({x["ssb_index"] for x in g}), "n_ssb_agree": len(g)})
-        d.integrity_bits = integrity_bits(24 * len(g), P.POLAR_L * max(r["n_tried"], 1), len(g))
-    d.ok = len(g) >= MIN_SSB_OK
+        d.integrity_bits = ssb_check(d.events, d.search)[0]
+    d.ok = ssb_check(d.events, d.search)[1]
     if d.ok:
         mf = d.fields
         d.depth = "D4"
@@ -224,6 +250,12 @@ class NrFr1Dl(Demodulator):
     encryption = "none at PHY: the MIB is broadcast in the clear (user data is ciphered at PDCP, not reached; no PHY indicator)"
     sources = ("3GPP TS 38.211 V19.5.0 7.3.3, 7.4.1.4, 7.4.3", "3GPP TS 38.212 V19.4.0 7.1, 5.3.1", "3GPP TS 38.213 V19.5.0 4.1",
                "3GPP TS 38.331 MIB (layout as in the catalog record nr_fr1_dl and srsRAN_4G)", "srsRAN_4G pbch_nr.c (second source)")
+    evidence_form = "events"          # one event per agreeing SSB decode (CRC-24C, 24 bits)
+    min_checks = MIN_SSB_OK
+
+    def check_events(self, events, search):
+        """ssb_check: 24 n - log2 C(8 n_tried, n) with the whole search's decodes, ok with >= 2 SSBs."""
+        return ssb_check(events, search)
 
     def demod_iq(self, iq, fs, fc, ver=None, band_hz=None):
         return decode_nr(iq, fs, fc, handoff=usable_handoff(ver, fc, fs), band_hz=band_hz)
@@ -234,7 +266,7 @@ class NrFr1Dl(Demodulator):
             return DemodResult(self.waveform_id, attempted=False, evidence=f"skipped (SNR {em.snr_db:.0f} dB)",
                                seconds=time.time() - t_start)
         try:
-            iq, fs, fc, band = s2.cut(em)
+            iq, fs, fc, band, ts = s2.cut_placed(em)
         except OutOfSpan as ex:
             return DemodResult(self.waveform_id, attempted=False, evidence=f"skipped ({str(ex)[:80]})")
         try:
@@ -243,6 +275,7 @@ class NrFr1Dl(Demodulator):
             r = DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
         r.attempted = True
         r.fields.setdefault("fc_hz", fc)
+        self.place(r, fc, ts, len(iq), fs)
         r.seconds = time.time() - t_start
         return r
 

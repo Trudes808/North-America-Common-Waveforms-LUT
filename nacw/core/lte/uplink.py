@@ -36,6 +36,12 @@ with P the pairs tested, c the (allocation hypotheses of one symbol) x (of the o
 K <= 16 and the two forms plus log10(2 x 16). With a paired downlink PCI the group u = PCI mod 30 (Delta_ss = 0) is
 tried with 4 label pairs instead of 120 and the smaller bound kept (+ log10 3 for the three forms).
 
+Phase 5F: the bound is computed by `pairs_bound` over a list of slot-pair records (`PuschSearch.pairs`: every pair (s,
+s + 7) whose same-group statistic X_u or group-hopping statistic is positive, with its DM-RS symbol times, its
+subframe span and its allocation) and the size of the whole search (`PuschSearch.size`: P, sum c, max c, the hinted
+groups), so the bound of any subset of the pairs (a track's own subframes) comes from the same code with the penalty
+of the whole search; over all the pairs it is the search's bound.
+
 The cell from the uplink alone (`pci_from_hopping`): with group hopping on, the group of every slot is
 (f_gh(ns) + PCI mod 30) mod 30 with f_gh from c_init = floor(PCI / 30); the detected slots' groups and times select
 the PCI (17 x 20 x 30 hypotheses, bounded like a pattern match). On air (700 MHz uplink, 2026-11-10) it returns PCI 208
@@ -233,6 +239,8 @@ class PuschSearch:
     detections: list = field(default_factory=list)    # every subframe passing on its own (dicts), time order
     pucch_like: int = 0
     labels_hint: tuple = ()
+    pairs: list = field(default_factory=list)         # every slot pair entering the bound (pair_records), time order
+    size: dict = field(default_factory=dict)          # the size of the whole search (pairs_bound)
 
 
 def full_band_lambda(sc, comb_ratio):
@@ -297,10 +305,58 @@ def _describe(fe, hyp, sc, arg, b, s, jA, jB, lam_pair, log10_p_local, fc_hz):
     return out
 
 
+def pairs_bound(pairs, size: dict) -> dict:
+    """The bound of `pusch_bound` over a set of slot-pair records (PuschSearch.pairs, or the `stats` of the verifier's
+    events: "x" {u: X_u > 0}, "xh" the group-hopping statistic, "t" the two DM-RS symbol times, "key" the pair's place
+    in the search, for ties) and the size of the WHOLE search (`size`: "pairs" P, "count_sum" sum c, "count_max" max c,
+    "groups_hint", "min_sep_s"): same u over the K best disjoint pairs of one group, group hopping over the best pair,
+    the hinted groups, + log10(forms) (module docstring). Over every pair of the search it is the search's bound.
+    Returns {"log10_pfa", "form", "witness" ((u, [records]) of the same-u / hint forms), "hop" (the best hopping
+    record or None), "b_hop"}."""
+    P, csum, cmax = int(size["pairs"]), float(size["count_sum"]), float(size["count_max"])
+    min_sep = float(size["min_sep_s"])
+    hint = tuple(size.get("groups_hint") or ())
+    n_per_group = 4                                                        # v of each slot
+    by_u: dict = {}
+    for r in pairs:
+        for u, x in r["x"].items():
+            by_u.setdefault(int(u), []).append((float(x), r))
+
+    def same_u(groups):
+        n_lab = n_per_group * len(groups)
+        best = (0.0, None)
+        for u in groups:
+            cand = sorted(by_u.get(u, ()), key=lambda xr: (-xr[0], -xr[1]["key"]))[: 4 * K_MAX]
+            chosen = rx.disjoint_greedy(cand, lambda xr: xr[1]["t"], min_sep)[:K_MAX]
+            acc = 0.0
+            for K, (x, r) in enumerate(chosen, start=1):
+                acc += x
+                if K == 1:
+                    bnd = math.log10(n_lab * csum) + rx.log10_gamma_tail(2, acc)
+                else:
+                    bnd = math.log10(n_lab) + rx.log10_comb(P, K) + K * math.log10(cmax) + rx.log10_gamma_tail(2 * K, acc)
+                if bnd < best[0]:
+                    best = (bnd, (u, [r for _, r in chosen[:K]]))
+        return best
+
+    b_same, w_same = same_u(range(N_GROUPS))
+    b_same = min(0.0, b_same + math.log10(K_MAX))
+    hop = max(pairs, key=lambda r: (r["xh"], -r["key"]), default=None)
+    xh = float(hop["xh"]) if hop is not None else 0.0
+    b_hop = min(0.0, math.log10(N_LABELS ** 2 * csum) + rx.log10_gamma_tail(2, xh))
+    forms = [(b_same, "same u", w_same), (b_hop, "group hopping", None)]
+    if hint:
+        b_hint, w_hint = same_u(hint)
+        forms.append((min(0.0, b_hint + math.log10(K_MAX)), "PCI hint", w_hint))
+    bnd, form, w = min(forms, key=lambda f: f[0])
+    return {"log10_pfa": min(0.0, bnd + math.log10(len(forms))), "form": form, "witness": w,
+            "hop": hop if xh > 0 else None, "b_hop": b_hop}
+
+
 def pusch_bound(fe, hyp, sc, comb_ratio, groups_hint=(), fc_hz: float = 0.0, local_max_log10: float = -5.0) -> PuschSearch:
     """The PUSCH DM-RS pairs of a front end and their false-alarm bound (see the module docstring). `comb_ratio`:
     (H,) odd / even comb energy of every hypothesis (uplink_rx.comb_scores); `groups_hint`: sequence groups u to try
-    first (a paired downlink's PCI mod 30)."""
+    first (a paired downlink's PCI mod 30). The bound is `pairs_bound` over every pair record (`res.pairs`)."""
     res = PuschSearch(fe, hyp, sc)
     Lam, arg, Lu, vbest, X, valid, cnt, exA, exB = _pair_tables(fe, hyp, full_band_lambda(sc, comb_ratio))
     if X.shape[1] == 0 or not valid.any():
@@ -326,64 +382,38 @@ def pusch_bound(fe, hyp, sc, comb_ratio, groups_hint=(), fc_hz: float = 0.0, loc
     def labels(b, s, u):
         return 2 * u + int(vbest[b, s, u]), 2 * u + int(vbest[b, s + D, u])
 
-    def same_u(groups):
-        n_lab = n_per_group * len(groups)
-        best = (0.0, None)
-        for u in groups:
-            v = Xe[:, :, u]
-            flat = np.argsort(v, axis=None)[::-1][: 4 * K_MAX]
-            cand = [(int(bi), int(si), float(v[bi, si])) for bi, si in zip(*np.unravel_index(flat, v.shape)) if v[bi, si] > 0]
-            chosen = rx.disjoint_greedy(cand, pair_times, 0.5 * sym_len_s)[:K_MAX]
-            acc = 0.0
-            for K, (bi, si, x) in enumerate(chosen, start=1):
-                acc += x
-                if K == 1:
-                    bnd = math.log10(n_lab * csum) + rx.log10_gamma_tail(2, acc)
-                else:
-                    bnd = math.log10(n_lab) + rx.log10_comb(P, K) + K * math.log10(cmax) + rx.log10_gamma_tail(2 * K, acc)
-                if bnd < best[0]:
-                    best = (bnd, (u, chosen[:K]))
-        return best
+    def hop_labels(b, s):
+        uA = int(np.argmax(np.where(exA[b, s], 0.0, Lu[b, s])))
+        uB = int(np.argmax(np.where(exB[b, s], 0.0, Lu[b, s + D])))
+        return 2 * uA + int(vbest[b, s, uA]), 2 * uB + int(vbest[b, s + D, uB])
 
-    b_same, w_same = same_u(range(N_GROUPS))
-    b_same = min(0.0, b_same + math.log10(K_MAX))
     # group hopping: the best label of each DM-RS symbol on its own (60 x 60 label pairs)
     A = np.where(exA, 0.0, Lu[:, :-D]).max(axis=2)
     Bq = np.where(exB, 0.0, Lu[:, D:]).max(axis=2)
     bal = (np.minimum(A, Bq) >= BALANCE * 0.5 * (A + Bq))
     Xh = np.where(valid & bal, np.where((A > 0) & (Bq > 0), A + Bq, 0.0), 0.0)
-    bi, si = np.unravel_index(int(np.argmax(Xh)), Xh.shape)
-    b_hop = min(0.0, math.log10(N_LABELS ** 2 * csum) + rx.log10_gamma_tail(2, float(Xh[bi, si])))
-    forms = [(b_same, "same u", w_same), (b_hop, "group hopping", None)]
+    # every pair with a positive statistic: what the bound is made of (and the verifier's events)
+    ubest = Xe.argmax(axis=2)
+    xbest = np.take_along_axis(Xe, ubest[:, :, None], axis=2)[:, :, 0]
+    res.size = {"pairs": P, "count_sum": csum, "count_max": cmax, "groups_hint": [int(u) for u in groups_hint],
+                "min_sep_s": 0.5 * sym_len_s}
+    res.pairs = pair_records(fe, hyp, arg, Xe, Xh, xbest, ubest, cnt, valid, labels, hop_labels, fc_hz)
+    out = pairs_bound(res.pairs, res.size)
     if groups_hint:
-        b_hint, w_hint = same_u(tuple(groups_hint))
-        forms.append((min(0.0, b_hint + math.log10(K_MAX)), "PCI hint", w_hint))
         res.labels_hint = tuple(groups_hint)
-    bnd, form, w = min(forms, key=lambda f: f[0])
-    res.log10_pfa = min(0.0, bnd + math.log10(len(forms)))
+    res.log10_pfa, form, w = out["log10_pfa"], out["form"], out["witness"]
     res.form = form
     if w is not None and form != "group hopping":
         u, chosen = w
-        res.best = [_describe(fe, hyp, sc, arg, b, s, *labels(b, s, u), x,
-                              math.log10(n_per_group * N_GROUPS * cnt[b, s]) + rx.log10_gamma_tail(2, x), fc_hz)
-                    for b, s, x in chosen]
+        res.best = [_describe(fe, hyp, sc, arg, r["b"], r["s"], *labels(r["b"], r["s"], u), r["x"][u],
+                              math.log10(n_per_group * N_GROUPS * cnt[r["b"], r["s"]]) + rx.log10_gamma_tail(2, r["x"][u]), fc_hz)
+                    for r in chosen]
         res.form = f"{form}, {len(chosen)} subframe(s)"
-    elif Xh[bi, si] > 0:
-        uA = int(np.argmax(np.where(exA[bi, si], 0.0, Lu[bi, si])))
-        uB = int(np.argmax(np.where(exB[bi, si], 0.0, Lu[bi, si + D])))
-        jA, jB = 2 * uA + int(vbest[bi, si, uA]), 2 * uB + int(vbest[bi, si + D, uB])
-        res.best = [_describe(fe, hyp, sc, arg, bi, si, jA, jB, Xh[bi, si], b_hop, fc_hz)]
+    elif out["hop"] is not None:
+        r = out["hop"]
+        res.best = [_describe(fe, hyp, sc, arg, r["b"], r["s"], *hop_labels(r["b"], r["s"]), r["xh"], out["b_hop"], fc_hz)]
     # every subframe that passes on its own (its own pair count), for the measurements and the LTE-M helper
-    ubest = Xe.argmax(axis=2)
-    xbest = np.take_along_axis(Xe, ubest[:, :, None], axis=2)[:, :, 0]
-    items = []
-    for b, s in zip(*np.nonzero(valid & ((xbest > 0) | (Xh > 0)))):
-        c = cnt[b, s]
-        lp_same = math.log10(n_per_group * N_GROUPS * c) + rx.log10_gamma_tail(2, xbest[b, s]) if xbest[b, s] > 0 else 0.0
-        lp_hop = math.log10(N_LABELS ** 2 * c) + rx.log10_gamma_tail(2, Xh[b, s]) if Xh[b, s] > 0 else 0.0
-        lp = min(lp_same, lp_hop) + math.log10(2)
-        if lp <= local_max_log10:
-            items.append((int(b), int(s), lp, lp_same <= lp_hop))
+    items = [(r["b"], r["s"], r["log10_p"], r["same"]) for r in res.pairs if r["log10_p"] <= local_max_log10]
     items.sort(key=lambda t: t[2])
     keep = rx.disjoint_greedy(items, pair_times, 0.5 * sym_len_s)
     dets = []
@@ -392,13 +422,47 @@ def pusch_bound(fe, hyp, sc, comb_ratio, groups_hint=(), fc_hz: float = 0.0, loc
             jA, jB = labels(b, s, int(ubest[b, s]))
             x = xbest[b, s]
         else:
-            uA = int(np.argmax(np.where(exA[b, s], 0.0, Lu[b, s])))
-            uB = int(np.argmax(np.where(exB[b, s], 0.0, Lu[b, s + D])))
-            jA, jB = 2 * uA + int(vbest[b, s, uA]), 2 * uB + int(vbest[b, s + D, uB])
+            jA, jB = hop_labels(b, s)
             x = Xh[b, s]
         dets.append(_describe(fe, hyp, sc, arg, b, s, jA, jB, x, lp, fc_hz))
     res.detections = sorted(dets, key=lambda d: d["t_subframe_s"])
     return res
+
+
+def pair_records(fe, hyp, arg, Xe, Xh, xbest, ubest, cnt, valid, labels, hop_labels, fc_hz: float) -> list[dict]:
+    """One record per slot pair (s, s + 7) with a positive same-group statistic (some X_u) or group-hopping statistic,
+    in search order: what `pairs_bound` reads ("x" {u: X_u}, "xh", "t" the DM-RS symbol times, "key"), its own
+    per-subframe p ("log10_p": 4 x 30 [or 60^2] x c labels and hypotheses of the pair, Erlang(2) tail, x 2 forms; "same":
+    the same-group form is the better), where its energy is ("t0_s", "t1_s": the subframe, from 3 symbols before the
+    first DM-RS to 3 symbols after the second, s from the start of the band; "f_lo_hz", "f_hi_hz": the outer edges of
+    the allocated subcarriers of both slots, absolute, at the pair's best labels) and "u" (the best group, -1 for a
+    group-hopping pair)."""
+    D = SLOT_SYMBOLS
+    num = fe.num
+    n_per_group = 4
+    pre = (num.cp[0] + DMRS_SYMBOL * num.nfft + DMRS_SYMBOL * num.cp[1]) / fe.fs        # slot start -> DM-RS useful start
+    post = ((SLOT_SYMBOLS - DMRS_SYMBOL) * num.nfft + (SLOT_SYMBOLS - DMRS_SYMBOL - 1) * num.cp[1]) / fe.fs
+    Sx = Xe.shape[1]
+    out = []
+    for b, s in zip(*np.nonzero(valid & ((xbest > 0) | (Xh > 0)))):
+        b, s = int(b), int(s)
+        c = cnt[b, s]
+        lp_same = math.log10(n_per_group * N_GROUPS * c) + rx.log10_gamma_tail(2, xbest[b, s]) if xbest[b, s] > 0 else 0.0
+        lp_hop = math.log10(N_LABELS ** 2 * c) + rx.log10_gamma_tail(2, Xh[b, s]) if Xh[b, s] > 0 else 0.0
+        same = lp_same <= lp_hop
+        xs = {int(u): float(Xe[b, s, u]) for u in np.flatnonzero(Xe[b, s] > 0)}
+        jA, jB = labels(b, s, int(ubest[b, s])) if xs else hop_labels(b, s)
+        edges = []
+        for ss, j in ((s, jA), (s + D, jB)):
+            h = int(arg[b, ss, j])
+            f0 = fc_hz + float(fe.bins[int(hyp.k0[h])]) * num.scs + float(fe.cfo_hz[b])      # lowest subcarrier centre
+            edges += [f0 - 0.5 * num.scs, f0 + (int(hyp.M[h]) - 0.5) * num.scs]
+        ta, tb = float(fe.sym_t[b, s]), float(fe.sym_t[b, s + D])
+        out.append({"b": b, "s": s, "key": b * Sx + s, "x": xs, "xh": float(Xh[b, s]), "t": (ta, tb),
+                    "log10_p": min(lp_same, lp_hop) + math.log10(2), "same": bool(same),
+                    "u": int(ubest[b, s]) if xs else -1, "t0_s": ta - pre, "t1_s": tb + post,
+                    "f_lo_hz": min(edges), "f_hi_hz": max(edges)})
+    return out
 
 
 def search_pusch(iq, fs: float, band_hz: float, fc_hz: float = 0.0, pci_hint=None, max_segments: int = rx.MAX_SEGMENTS,
