@@ -8,23 +8,23 @@
      "E2:20:CC:7F:97:99"
     ],
     "bursts": 15,
-    "carrier_offset_hz": 49908,
+    "carrier_offset_hz": 46604,
     "channel": 39,
     "fc_hz": 2480000000.0,
     "names": [
      "ARGUS"
     ],
-    "packets_tried": 9,
+    "packets_tried": 15,
     "pdu_types": {
-     "ADV_IND": 3,
+     "ADV_IND": 4,
      "ADV_NONCONN_IND": 1
     }
    },
-   "integrity_bits": 84.1,
+   "integrity_bits": 101.5,
    "level": "confirmed",
-   "log10_pfa": -45.2,
-   "n_ok": 4,
-   "n_tried": 19,
+   "log10_pfa": -78.1,
+   "n_ok": 5,
+   "n_tried": 36,
    "ok": true,
    "pass": true,
    "payload": "clear",
@@ -40,7 +40,7 @@
      "C9:91:D2:6E:C4:18"
     ],
     "bursts": 16,
-    "carrier_offset_hz": -34024,
+    "carrier_offset_hz": -33712,
     "channel": 38,
     "fc_hz": 2426000000.0,
     "names": [
@@ -72,7 +72,7 @@
      "CD:C7:62:9B:77:B5"
     ],
     "bursts": 16,
-    "carrier_offset_hz": 40650,
+    "carrier_offset_hz": 41417,
     "channel": 38,
     "fc_hz": 2426000000.0,
     "names": [
@@ -104,7 +104,7 @@
      "CC:E7:7E:11:92:AC"
     ],
     "bursts": 18,
-    "carrier_offset_hz": 32027,
+    "carrier_offset_hz": 32015,
     "channel": 37,
     "fc_hz": 2402000000.0,
     "names": [

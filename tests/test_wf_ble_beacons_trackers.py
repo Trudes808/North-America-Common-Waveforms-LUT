@@ -77,6 +77,9 @@ def test_plain_advertising_is_not_a_beacon():
     c = BLE.case(np.random.default_rng(3), 25.0)
     d = registry.demodulator("ble_beacons_trackers").demod(emission(c), None)
     assert not d.ok and d.fields["pdus_crc_ok"] > 0
+    v = registry.verifier("ble_beacons_trackers").verify(emission(c))     # the BLE signature is there, no format marker
+    assert not v.verified and v.log10_pfa < -4 and v.measurements["format_markers"] == {}, v.evidence
+    assert registry.verifier("bluetooth_le").verify(emission(c)).verified
 
 
 def test_round_trip_names_the_families():
