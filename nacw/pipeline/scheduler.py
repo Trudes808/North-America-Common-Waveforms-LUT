@@ -81,8 +81,8 @@ from ..stage1_lut import measure_batch as mb
 from ..stage1_lut.measure import measure_band, measure_track
 from . import cascade
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
-from .ledger import (CARRIER_MAX_HZ, Entry, Footprint, Ledger, Params, carrier_channel, compare_params, keep_identity, merge_params,
-                     params_from_sdw, waveform_ceiling)
+from .ledger import (CARRIER_MAX_HZ, WAVEFORM_CLASS, Entry, Footprint, Ledger, Params, carrier_channel, class_contradictions,
+                     compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling)
 
 
 # =========================================================================================== inputs and outputs
@@ -405,7 +405,7 @@ class LiveClassifier:
                                       "siblings_tried", "siblings_found", "siblings_absent", "followups",
                                       "followup_fields",
                                       "overruns", "dropped", "steps", "splits", "children", "merged_on_verify", "stage1_batches",
-                                      "stage1_earlier", "carrier_explained", "merged_into_carrier", "child_checks", "child_check_ok",
+                                      "stage1_earlier", "carrier_explained", "merged_into_carrier", "merged_into_channel", "child_checks", "child_check_ok",
                                       "child_check_weak", "child_check_misses", "child_reopened", "child_check_runs",
                                       "children_stopped", "linked_verified", "linked_confirmed", "linked_searches", "linked_own")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
@@ -1527,14 +1527,28 @@ class LiveClassifier:
     def _absorb_fragments(self, c: Entry) -> None:
         """A verified licensed carrier (ledger.carrier_channel) takes in the unknown entries inside its band: pieces of
         it the detector drew before it was verified (pending or parked, `signal`, no live sub-channels, every footprint
-        inside the band). Their boxes become its footprints and their detections its own."""
-        if not carrier_channel(c):
+        inside the band). Their boxes become its footprints and their detections its own. A verified shared channel
+        (ledger.WAVEFORM_CLASS: Wi-Fi) takes in the unknown wide fragments inside it whose descriptor agrees with the
+        waveform's class (Entry.class_fragment, class_contradictions)."""
+        if carrier_channel(c):
+            lo, hi = c.carrier[0] - 0.5 * c.carrier[1], c.carrier[0] + 0.5 * c.carrier[1]
+            for o in self.ledger.overlap(lo, hi, ("pending", "parked")):
+                if (o.eid != c.eid and o.kind == "detection" and o.level < Level.CANDIDATE and not self._live_children(o)
+                        and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in o.footprints)):
+                    self._fold(o, c, "merged_into_carrier")
             return
-        lo, hi = c.carrier[0] - 0.5 * c.carrier[1], c.carrier[0] + 0.5 * c.carrier[1]
-        for o in self.ledger.overlap(lo, hi, ("pending", "parked")):
-            if (o.eid != c.eid and o.kind == "detection" and o.level < Level.CANDIDATE and not self._live_children(o)
-                    and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in o.footprints)):
-                self._fold(o, c, "merged_into_carrier")
+        if c.waveform_id in WAVEFORM_CLASS and c.channel and c.level >= Level.VERIFIED:
+            lo, hi = c.channel[0] - 0.5 * c.channel[1], c.channel[0] + 0.5 * c.channel[1]
+            for o in self.ledger.overlap(lo, hi, ("pending", "parked")):
+                if o.eid != c.eid and self._class_fragment_of(o, c):
+                    self._fold(o, c, "merged_into_channel")
+
+    def _class_fragment_of(self, o: Entry, c: Entry) -> bool:
+        """An unknown entry (below CANDIDATE, a detection, no live sub-channels, not waiting on an attempt) every box
+        of which is a wide fragment of shared channel `c` and whose descriptor agrees with c's waveform class."""
+        return (o.kind == "detection" and o.level < Level.CANDIDATE and not self._live_children(o)
+                and all(c.class_fragment(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in o.footprints)
+                and not class_contradictions(o.params, c.waveform_id, self.ledger.tol))
 
     def _live_children(self, e: Entry) -> bool:
         """A split parent whose sub-channels are still in the ledger (a parent whose children were all dropped is a box
@@ -1549,6 +1563,15 @@ class LiveClassifier:
         cars = [c for c in self.ledger.entries.values() if c.eid != e.eid and carrier_channel(c) and c.state in ("settled", "pending")
                 and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in e.footprints)]
         return max(cars, key=lambda c: (int(c.level), c.detections), default=None)
+
+    def _channel_holding(self, e: Entry) -> Entry | None:
+        """The verified shared channel (WAVEFORM_CLASS) of which an unknown entry is a wide fragment (_class_fragment_of),
+        or None."""
+        if e.level >= Level.CANDIDATE or e.kind != "detection" or not self.ledger.tol.wide_fragment_hz:
+            return None
+        chs = [c for c in self.ledger.entries.values() if c.eid != e.eid and c.waveform_id in WAVEFORM_CLASS and c.channel
+               and c.level >= Level.VERIFIED and c.state in ("settled", "pending") and self._class_fragment_of(e, c)]
+        return max(chs, key=lambda c: (int(c.level), c.detections), default=None)
 
     def _maybe_child_check(self, d: Detection, e: Entry) -> None:
         """A split parent seen again (the detector keeps drawing the merged box, never its sub-channels): every
@@ -1652,6 +1675,10 @@ class LiveClassifier:
         car = self._carrier_holding(e)
         if car is not None:                              # an unknown piece of a verified licensed carrier is the carrier
             self._fold(e, car, "merged_into_carrier")
+            return
+        ch = self._channel_holding(e)
+        if ch is not None:                               # an unknown wide piece of a verified Wi-Fi channel, of its class
+            self._fold(e, ch, "merged_into_channel")
             return
         self._reach(e, "parked")
         e.state, e.note = "parked", why

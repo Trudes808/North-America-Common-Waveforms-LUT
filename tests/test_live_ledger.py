@@ -54,6 +54,28 @@ def test_novelty_footprint_channel_and_descriptor():
     assert led.novelty(98.3e6, 98.5e6, 24e3, outside) is None
 
 
+def test_wide_fragment_of_a_wifi_channel_is_compared_with_the_waveform_class():
+    """Phase 7S round 2: a box 3 MHz or wider inside a verified Wi-Fi channel and narrower than a packet is compared with
+    the waveform's class (OFDM: modulation group and sub-carrier spacing), not with what the entry's first box measured."""
+    led = Ledger()
+    w = _entry(led, 2427e6, 2447e6, 98e3, level=Level.VERIFIED, label="WiFi_2.4GHz", waveform_id="wifi_ofdm_80211ag",
+               params={"mod_class": "fm", "class_conf": 0.7, "snr_db": 18.0, "burst_s": 0.9e-3, "duty": 0.2})
+    w.channel = (2437e6, 20e6)
+    piece = Params(2433e6, 6e6, mod_class="ofdm", class_conf=1.0, snr_db=20.0, ofdm_scs_hz=312.5e3, burst_s=0.1e-3, duty=0.1)
+    assert led.novelty(2430e6, 2436e6, 98e3, piece) is w
+    off = Ledger(Tolerances(wide_fragment_hz=None))                               # the rule switched off: the first box's
+    off.add(w)                                                                    # class ("fm") keeps the OFDM piece apart
+    assert off.novelty(2430e6, 2436e6, 98e3, piece) is None
+    other = Params(2433e6, 6e6, mod_class="fsk", class_conf=0.8, snr_db=26.0)    # a confident single-carrier box: not this class
+    assert led.novelty(2430e6, 2436e6, 98e3, other) is None
+    spacing = Params(2433e6, 6e6, mod_class="ofdm", class_conf=1.0, snr_db=20.0, ofdm_scs_hz=892e3)
+    assert led.novelty(2430e6, 2436e6, 98e3, spacing) is None
+    whole = Params(2437e6, 18e6, mod_class="ofdm", class_conf=1.0, snr_db=20.0, burst_s=0.1e-3, duty=0.1)
+    assert led.novelty(2428e6, 2446e6, 98e3, whole) is None                       # a whole packet's box: compared as before
+    bt = Params(2433e6, 1e6, mod_class="ofdm", class_conf=1.0, snr_db=20.0)
+    assert led.novelty(2432.5e6, 2433.5e6, 98e3, bt) is None                      # narrow (Bluetooth-like) boxes: left alone
+
+
 def test_compare_params_fields():
     tol = Tolerances()
     ble = Params(2426e6, 1e6, mod_class="fsk", class_conf=0.8, snr_db=20, dev_hz=250e3, burst_s=0.3e-3, duty=0.05)
