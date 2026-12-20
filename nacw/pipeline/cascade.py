@@ -181,8 +181,10 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         results[pr] = (e["id"], v, d, level, conf)
         # file mode: a track groups boxes by frequency, so it can hold two emitters (an advertiser and a hopper crossing
         # its channel); among the waveforms at the best level, the one whose own events lie in most of its boxes wins,
-        # and a CONFIRMED waveform ends the search only when it explains at least half of them
-        share = support.share(_events(v) + _events(d)) if (support is not None and level >= Level.VERIFIED) else 1.0
+        # and a CONFIRMED waveform ends the search only when it explains at least half of them. An always-on track (a
+        # station, a carrier: it owns its whole band) is labelled as before, by the first waveform to confirm
+        share = (support.share(_events(v) + _events(d)) if (support is not None and level >= Level.VERIFIED and not support.always_on)
+                 else 1.0)
         rank = _rank(level, conf) if support is None else (int(level), round(share, 6), conf)
         if level >= Level.VERIFIED and (chosen is None or rank > chosen[0]):
             chosen = (rank, pr, e, v, d, level, conf, why)

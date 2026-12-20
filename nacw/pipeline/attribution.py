@@ -92,6 +92,8 @@ class Support:
     window_fraction: float = WINDOW_FRACTION
     _cover: list = field(default_factory=list, repr=False)   # merged region time spans (unpadded) inside the analysed time
     _index: tuple | None = field(default=None, repr=False)   # boxes sorted by start (owns)
+    core_boxes: list = field(default_factory=list, repr=False)   # the regions that define the track's band (not absorbed
+                                                                 # edge fragments), padded: what share() counts
 
     @property
     def always_on(self) -> bool:
@@ -119,7 +121,8 @@ class Support:
         tot = sum(b - a for a, b in obs)
         cov = sum(b - a for a, b in cover) / tot if tot > 0 else 0.0
         boxes = [(r.t0 - pt, r.t0 + r.dur + pt, r.f_lo - pf, r.f_hi + pf) for r in regs]
-        return cls(boxes, (t.f_lo - pf, t.f_hi + pf), obs, min(1.0, cov), pt, pf, window_fraction, cover)
+        core = [(r.t0 - pt, r.t0 + r.dur + pt, r.f_lo - pf, r.f_hi + pf) for r in (getattr(t, "core", None) or regs)]
+        return cls(boxes, (t.f_lo - pf, t.f_hi + pf), obs, min(1.0, cov), pt, pf, window_fraction, cover, core_boxes=core)
 
     def _near(self, t0: float, t1: float) -> list:
         """The boxes whose time span meets [t0, t1] (boxes sorted by start once; a bisection instead of a scan)."""
@@ -135,8 +138,9 @@ class Support:
         """Fraction of the track's analysed boxes that hold at least one of these (own) events, in time and in
         frequency: how much of the track a waveform explains. A track is a set of detector boxes grouped by frequency,
         so one channel's track can hold two emitters (an advertiser and a hopper crossing its channel); the ladder
-        labels it with the waveform that explains most of its boxes (cascade.apply_ladder)."""
-        seen = {b for b in self.boxes if _overlap_len((b[0], b[1]), self.observed) > 0}
+        labels it with the waveform that explains most of its boxes (cascade.apply_ladder). Counted over the track's
+        core regions (the edge fragments a continuous host absorbed are not counted)."""
+        seen = {b for b in (self.core_boxes or self.boxes) if _overlap_len((b[0], b[1]), self.observed) > 0}
         if not seen or not events:
             return 0.0
         hit = set()
