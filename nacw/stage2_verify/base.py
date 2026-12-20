@@ -171,12 +171,14 @@ class Verifier:
             r.seconds = time.time() - t_start
             return r
         best: VerifyResult | None = None
+        short = None                                   # seconds of the longest cut too short for the signature
         for fc in self.centres(em, cand):
             try:
-                iq, fs, ts = em.extract_cached(fc, self.bandwidth_hz, self.oversample)
+                iq, fs, ts = em.extract_cached(fc, self.bandwidth_hz, self.oversample, min_s=self.min_duration_s)
             except OutOfSpan:
                 continue
             if len(iq) < 256 or len(iq) < self.min_duration_s * fs:
+                short = max(short or 0.0, len(iq) / fs if fs else 0.0)
                 continue
             try:
                 r = self.verify_iq(iq, fs, fc)
@@ -191,7 +193,8 @@ class Verifier:
             if r.verified:
                 break
         if best is None:
-            best = self.skipped("box centre not on a channel of this waveform")
+            best = self.skipped("box centre not on a channel of this waveform" if short is None else
+                                f"a cut of {short:.3f} s, the signature needs {self.min_duration_s:g} s")
         best.seconds = time.time() - t_start
         return best
 

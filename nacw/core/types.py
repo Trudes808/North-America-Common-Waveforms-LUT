@@ -87,12 +87,23 @@ class Emission:
         return self.source.extract(self.fc if f_center is None else f_center, self.bw if bw is None else bw,
                                    oversample, self.t0 if t0 is None else t0, self.t1 if t1 is None else t1)
 
-    def extract_cached(self, f_center: float, bw: float, oversample: float = 2.5):
+    def extract_cached(self, f_center: float, bw: float, oversample: float = 2.5, min_s: float = 0.0):
         """`extract` over the emission's own time window, remembered in `cache`: a verifier and the demodulator of
-        the same waveform cut the same band once (stage 2 hands its band to stage 3 without a second extraction)."""
+        the same waveform cut the same band once (stage 2 hands its band to stage 3 without a second extraction).
+
+        `min_s`: the seconds of signal the asking stage needs (its `min_duration_s`). An emission over the whole
+        recording (t1 None) whose source analyses only part of it (a CaptureIQ past max_samples: 0.137 s of a 491.52 MSps
+        second) gets this band cut from the whole recording instead (`source.whole()`) when the analysed part is
+        shorter than `min_s`; the longer cut replaces the short one under the same key, so the demodulator decodes the
+        band the verifier saw. A window given explicitly (t1 set: a live detection, a snippet) is never extended."""
         key = ("extract", float(f_center), float(bw), float(oversample), self.t0, self.t1)
         if key not in self.cache:
             self.cache[key] = self.extract(f_center, bw, oversample)
+        y, fs, _ = self.cache[key]
+        if min_s > 0 and self.t1 is None and len(y) < min_s * fs and callable(getattr(self.source, "whole", None)):
+            src = self.source.whole()
+            if src is not self.source:
+                self.cache[key] = src.extract(f_center, bw, oversample, self.t0, None)
         return self.cache[key]
 
 

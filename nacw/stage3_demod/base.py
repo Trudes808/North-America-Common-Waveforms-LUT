@@ -71,6 +71,7 @@ class Demodulator:
     oversample: float = 2.0
     centre_rule: str = "box"
     min_snr_db: float = 0.0
+    min_duration_s: float = 0.0       # seconds of signal the decode needs (Emission.extract_cached min_s)
     cost: float = 1.0
     ceiling: Level | None = None      # the best level this waveform can reach by design (None: derived, see pipeline.ledger)
 
@@ -135,7 +136,7 @@ class Demodulator:
         best: DemodResult | None = None
         for fc in self.centres(em, ver):
             try:
-                iq, fs, ts = em.extract_cached(fc, self.bandwidth_hz, self.oversample)
+                iq, fs, ts = em.extract_cached(fc, self.bandwidth_hz, self.oversample, min_s=self.min_duration_s)
             except OutOfSpan:
                 continue
             if len(iq) < 256:
