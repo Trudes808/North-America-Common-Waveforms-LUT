@@ -85,7 +85,7 @@ def main(argv=None) -> int:
     pinned = read_rows(Path(a.pinned))
     caps = list(dict.fromkeys(r["capture"] for r in regions))
     old_cols = [c for c in LADDER_COLUMNS if c not in BOX_COLUMNS]
-    sdw = sdw_columns(list(pinned[0]))
+    sdw = sdw_columns(list(pinned[0])) if pinned else []
     bad = []
     for cap in caps:
         old = [r for r in pinned if r["capture"] == cap]
