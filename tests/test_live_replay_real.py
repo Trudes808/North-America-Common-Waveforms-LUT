@@ -44,3 +44,43 @@ def test_fm_replay_pinned_to_its_ledger(ota):
     assert got["confirmed"] == pin["confirmed"]
     assert got["verified"] == pin["verified"]
     assert got["last_loop"]["explained_frac"] == 1.0 and got["last_loop"]["attempts"] == 0
+
+
+SWEEP_PRE = "lut_sweep_2026-11-10_preprocessed_m12s"
+SWEEP_FM = "n320_fm_broadcast_85.712-110.288MHz_c98M_r24p576M_g40_ch1"
+PIN_SWEEP = DATA / "live_replay_fm_sweep.json"
+
+
+def run_fm_sweep():
+    """The 2026-11-10 sweep FM look (snippet detections of the M12-S detector, the recording found under the sweep
+    folder), three loops at 1000 x real time: the analog stations, their HD Radio sidebands as entries of their own on
+    the same channel (phase 4S round 2: `coexist:`), and what was tried and found absent."""
+    from tests._helpers import ood_roots
+    from nacw.core.library import DEFAULT_LIBRARY, load_library
+    from nacw.core.sigmf_io import collect_inputs
+    from nacw.pipeline.replay import Play, replay
+    from nacw.pipeline.scheduler import LiveClassifier, LiveConfig
+    pre = next((r / SWEEP_PRE for r in ood_roots() if (r / SWEEP_PRE).is_dir()), None)
+    if pre is None:
+        return None, None
+    caps, _, _ = collect_inputs(pre, None, None, [pre.parent / "lut_sweep_2026-11-10"])
+    lib = load_library(None, str(DEFAULT_LIBRARY))
+    live = LiveClassifier(lib, config=LiveConfig(split_wide=False, max_credit_s=1e6))
+    replay(live, [Play(SWEEP_FM, caps[SWEEP_FM], 3)], 1000.0)
+    es = sorted(live.ledger.entries.values(), key=lambda e: e.fc)
+    main = [e for e in es if e.kind != "sibling" and e.waveform_id == "fm_broadcast"]
+    return {"stations": {f"{e.fc / 1e6:.1f}": [e.level.name.lower(), e.identity.get("pi", "")] for e in main},
+            "hd_radio": {f"{e.fc / 1e6:.1f}": [e.level.name.lower(), e.identity.get("call_sign") or e.identity.get("universal_short_name") or ""]
+                         for e in es if e.kind == "sibling" and e.waveform_id == "hd_radio_fm"},
+            "hd_radio_absent": sorted(f"{e.fc / 1e6:.1f}" for e in main if "hd_radio_fm" in e.absent)}, live
+
+
+@pytest.mark.data
+@pytest.mark.slow
+def test_fm_sweep_stacks_pinned_to_their_ledger():
+    got, live = run_fm_sweep()
+    if got is None:
+        pytest.skip(f"{SWEEP_PRE} not found")
+    pin = json.loads(PIN_SWEEP.read_text())
+    assert got == pin
+    assert {"90.5", "95.5"} <= {k for k, v in got["hd_radio"].items() if v[0] == "confirmed"}    # KUT and KKMJ by HD Radio

@@ -48,7 +48,10 @@ LEDGER_VERSION = "nacw ledger 1 (phase 4S)"
 
 # network and station identities a demodulator reports that the ledger may keep; nothing else of DemodResult.fields
 IDENTITY_FIELDS = ("pci", "nid1", "nid2", "duplex", "dl_bandwidth_rb", "tx_ports",          # LTE cell
-                   "pi", "callsign", "pi_codes", "pty", "pty_name",                          # RDS station
+                   "pi", "callsign", "pi_codes", "pty", "pty_name", "ps",                    # RDS station (PS: its name)
+                   "call_sign", "short_name", "universal_short_name", "facility_id", "country",  # HD Radio SIS station identity
+                   "tsid", "tvct_tsid", "virtual_channels",                                  # ATSC transport and its PSIP channels
+                   "sender", "originator",                                                   # SAME: the station sending (not the message)
                    "nac", "wacn", "system_id", "rfss_id", "site_id",                         # P25 system
                    "colour_code", "colour_codes",                                            # DMR
                    "rfpi",                                                                   # DECT base
@@ -407,7 +410,9 @@ def keep_identity(fields: dict | None) -> dict:
         if v is None or v == "" or v == []:
             continue
         if isinstance(v, (list, tuple)):
-            v = [x if isinstance(x, (int, float, str)) else str(x) for x in list(v)[:8]]
+            v = [x if isinstance(x, (int, float, str)) else
+                 ({kk: vv for kk, vv in x.items() if isinstance(vv, (int, float, str, bool))} if isinstance(x, dict) else str(x))
+                 for x in list(v)[:8]]
         elif not isinstance(v, (int, float, str, bool)):
             v = str(v)[:80]
         out[k] = v
