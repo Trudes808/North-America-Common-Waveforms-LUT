@@ -415,17 +415,22 @@ def test_stage1_check_skips_only_the_entry_of_a_new_tie():
     assert "c track 0 verified: '' -> 'symbol_rate'" in stage1_check(old, new, "t")[1]
 
 
+PRE_5F = "421a3f9"          # the ladder baselines just before phase 5F (own-evidence attribution)
+
+
 def test_pinned_ladder_baselines_keep_every_labelled_row():
-    """The re-pinned *_ladder files against those of phase 2A (git BASE): no labelled row moved; signal rows became ties
-    or, already settled by the ladder, now record their tie set."""
+    """The *_ladder files as pinned before phase 5F (git 421a3f9: phase 5F relabels rows on purpose, from each track's own
+    evidence, tests/data/own_evidence_changes.md) against those of phase 2A (git BASE): no labelled row moved; signal
+    rows became ties or, already settled by the ladder, now record their tie set."""
     from collections import Counter
 
     from tests._helpers import DATA
     from tools import evaluate_alternatives_changes as T
     try:
         T.read_at(T.BASE, "real_regions_ladder.csv")
+        T.read_at(PRE_5F, "real_regions_ladder.csv")
     except Exception:                                                    # noqa: BLE001  (no git history here)
-        pytest.skip(f"git revision {T.BASE} not available")
+        pytest.skip(f"git revision {T.BASE} or {PRE_5F} not available")
     phase2a = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert",
                "p25_phase1", "dmr", "dect", "ieee802154_oqpsk", "uat_978"}
 
@@ -434,7 +439,7 @@ def test_pinned_ladder_baselines_keep_every_labelled_row():
         return bool(w) and w not in phase2a
 
     for name in ("real_regions_ladder.csv", "lut_synth_regions_ladder.csv"):
-        old, new = T.read_at(T.BASE, name), T.read(DATA / name)
+        old, new = T.read_at(T.BASE, name), T.read_at(PRE_5F, name)
         assert [(r["capture"], r["track"]) for r in old] == [(r["capture"], r["track"]) for r in new]
         cats = Counter(T.category(o, n)[0] for o, n in zip(old, new) if not wave2(n))
         assert not [c for c in cats if "must not" in c or "check" in c], cats

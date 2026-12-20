@@ -12,7 +12,9 @@ Categories (a row is in exactly one):
     old level is listed in the new row's `in_band`, or its own events were too few);
   * gained a level because a try was freed: the waveform that set the new level was not tried before (a skipped
     waveform no longer uses one of the four tries);
-  * gained a level, other cause (the Bluetooth LE record order, a stopgap removed, a coexisting waveform);
+  * gained a level, the waveform was tried before: a stopgap removed (the BR/EDR 1.6 MHz box and 10 % share rules,
+    the Wi-Fi 12 MHz box rule: the old decode_attempts list a waveform that skipped as a candidate), its own evidence
+    now read where the band's was refused, or the Bluetooth LE record order;
   * changed label at the same level.
 No column of a changes file or pinned file carries a network name or a device address: decode summaries are written
 only for the waveforms whose summary holds none (PIN_SUMMARY), the rest are left empty as the baselines always did for
@@ -67,12 +69,15 @@ def lvl(r: dict) -> int:
 
 
 def waveform_of(r: dict) -> str:
-    """The waveform that set a row's level: the decoded one, else the one named in verified_by."""
-    return r.get("decoded") or (r.get("verified_by", "").split(":")[0] if r.get("verified_by") else "")
+    """The waveform that set a row's level: the decoded one, else the one named in verified_by (beacon formats are
+    read from bluetooth_le's packets: counted as bluetooth_le)."""
+    w = r.get("decoded") or (r.get("verified_by", "").split(":")[0] if r.get("verified_by") else "")
+    return "bluetooth_le" if w == "ble_beacons_trackers" else w
 
 
 def tried(r: dict) -> list[str]:
-    return [x.split(":")[0] for x in (r.get("decode_attempts") or "").split(";") if x]
+    out = [x.split(":")[0] for x in (r.get("decode_attempts") or "").split(";") if x]
+    return out + (["bluetooth_le"] if "ble_beacons_trackers" in out else [])
 
 
 def category(o: dict, n: dict) -> tuple[str, str]:
@@ -88,8 +93,8 @@ def category(o: dict, n: dict) -> tuple[str, str]:
         return "lost a level: the evidence was in band", why
     if lvl(n) > lvl(o):
         if w_new and w_new not in tried(o):
-            return "gained a level: a try was freed (or a waveform newly listed)", f"{w_new} {n['level']}, not tried before ({o.get('decode_attempts')})"
-        return "gained a level, other cause", f"{w_new} {n['level']} (before {w_old or '-'} {o['level']})"
+            return "gained a level: a try was freed", f"{w_new} {n['level']}, not tried before ({o.get('decode_attempts')})"
+        return "gained a level, tried before (stopgap removed, record order)", f"{w_new} {n['level']} (before {w_old or '-'} {o['level']})"
     return "changed label at the same level", f"{w_old or '-'} -> {w_new or '-'}"
 
 
@@ -104,8 +109,8 @@ def compare(title: str, old: list[dict], new: list[dict]) -> list[str]:
         per[o["capture"]][cat] += 1
         if cat != "kept its label and level" or why:
             rows[cat].append((o, n, why))
-    cats = ["kept its label and level", "lost a level: the evidence was in band", "gained a level: a try was freed (or a waveform newly listed)",
-            "gained a level, other cause", "changed label at the same level"]
+    cats = ["kept its label and level", "lost a level: the evidence was in band", "gained a level: a try was freed",
+            "gained a level, tried before (stopgap removed, record order)", "changed label at the same level"]
     L = [f"## {title}", "", f"{len(old)} rows.", "", "| capture | " + " | ".join(cats) + " |", "|---" * (len(cats) + 1) + "|"]
     for cap in sorted(per):
         L.append(f"| {cap[:64]} | " + " | ".join(str(per[cap].get(c, 0)) for c in cats) + " |")
