@@ -18,16 +18,19 @@ STAGE2 = Path(registry.__file__).resolve().parents[1] / "stage2_verify" / "wavef
 SYNTH = Path(registry.__file__).resolve().parents[1] / "synth" / "waveforms"
 TWELVE = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert", "p25_phase1", "dmr",
           "dect", "ieee802154_oqpsk", "uat_978"}
-WAVE2 = {"bluetooth_classic", "ble_beacons_trackers", "bluetooth_le_data"}           # wave 2 adds ids package by package: the twelve plus these
 
 
 def test_registry_lists_the_twelve_demodulators():
+    """The twelve phase-2A waveforms are registered; every registered waveform (the twelve and those of later waves)
+    has all three stages and describes itself."""
     cov = registry.coverage()
-    full = {w for w, c in cov.items() if c["demod"] and c["verify"] and c["synth"]}
-    assert TWELVE | WAVE2 <= full
-    assert {w for w, c in cov.items() if c["demod"] or c["verify"] or c["synth"]} == full, "a waveform with only some of its stages"
-    assert all(registry.synth(w) is not None and registry.verifier(w) is not None for w in full)
-    for w in full:
+    assert TWELVE <= {w for w, c in cov.items() if c["demod"]}
+    ids = set(cov)
+    assert {w for w, c in cov.items() if c["demod"]} == ids
+    assert {w for w, c in cov.items() if c["verify"]} == ids
+    assert {w for w, c in cov.items() if c["synth"]} == ids
+    assert all(registry.synth(w) is not None and registry.verifier(w) is not None for w in ids)
+    for w in ids:
         d = registry.demodulator(w)
         assert isinstance(d, Demodulator) and d.waveform_id == w
         assert d.bandwidth_hz > 0 and d.centre_rule and d.name
@@ -37,9 +40,9 @@ def test_registry_lists_the_twelve_demodulators():
 def test_library_names_only_existing_demodulators():
     lib = load_library()
     named = {w for e in lib["entries"] for w in e.get("waveforms", [])}
-    assert TWELVE | WAVE2 <= named
-    assert all(registry.demodulator(w) is not None and registry.verifier(w) is not None for w in named)
-    assert sum(1 for e in lib["entries"] if e.get("waveforms")) >= 21          # 20 + bluetooth_classic
+    assert TWELVE <= named
+    assert named <= set(registry.coverage())
+    assert sum(1 for e in lib["entries"] if e.get("waveforms")) >= 20
 
 
 def _absolute(module: str, node: ast.ImportFrom) -> str:

@@ -22,6 +22,7 @@ descriptor:
     period_s: [{value: 77.306e-6, tol: 0.01, note: data segment}, {value: 24.197e-3, tol: 0.01, note: data field}]
     duty: {min: 0.98, max: 1.0}
 requires: [bandwidth, temporal]
+waveforms: [atsc_tv]                # 8-VSB field sync (stage 2), RS / TS / PSIP (stage 3); ATSC 3.0 has none
 notes: Channel 37 (608-614) is radio astronomy. A 6 MHz box exactly on the TV grid is TV; the pilot
   spike (when IQ is available) separates ATSC 1.0 (8-VSB) from ATSC 3.0 (OFDM).
 

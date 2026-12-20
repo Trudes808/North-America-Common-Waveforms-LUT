@@ -57,18 +57,20 @@ def _json(x):
     return json.loads(json.dumps(x))
 
 
+PHASE2A_IDS = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert",
+               "p25_phase1", "dmr", "dect", "ieee802154_oqpsk", "uat_978"}
+
+
 def _phase2a_waveforms(entries: list[dict]) -> list[dict]:
-    """The entries with `waveforms:` cut to the twelve ids of phase 2A: the wave-2 packages add their ids to the records
-    (checked by tests/test_registry.py), every other field must stay exactly as frozen."""
-    keep = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert", "p25_phase1", "dmr",
-            "dect", "ieee802154_oqpsk", "uat_978"}
+    """The entries with their `waveforms:` lists cut back to the twelve phase-2A ids (the frozen states predate the
+    wave-2 waveforms, which only add ids to these lists; a list left empty is dropped, as the frozen entry has none)."""
     out = []
     for e in entries:
         e = dict(e)
         if "waveforms" in e:
-            w = [x for x in e["waveforms"] if x in keep]
-            if w:
-                e["waveforms"] = w
+            keep = [w for w in e["waveforms"] if w in PHASE2A_IDS]
+            if keep:
+                e["waveforms"] = keep
             else:
                 del e["waveforms"]
         out.append(e)
@@ -79,7 +81,7 @@ def test_library_equals_corrected_frozen():
     want = json.loads((DATA / "library_corrected.json").read_text())["library"]
     new = L.load_library()
     assert [e["id"] for e in new["entries"]] == [e["id"] for e in want["entries"]]
-    assert same(want["entries"], _phase2a_waveforms(_json(new["entries"])), "entries") == []
+    assert same(want["entries"], _json(_phase2a_waveforms(new["entries"])), "entries") == []
     assert same({k: v for k, v in want.items() if k != "entries"},
                 _json({k: v for k, v in new.items() if (not k.startswith("_") or k == "_off_air") and k != "entries"}), "top") == []
     assert new["_library_counts"] == {"extended": 55, "new": 21}
@@ -97,7 +99,7 @@ def test_difference_from_f60ea81_is_exactly_the_applied_corrections():
     assert same({k: v for k, v in old.items() if k != "entries"},
                 {k: v for k, v in new.items() if not k.startswith("_") and k != "entries"}, "top") == []
     listed = json.loads((DATA / "library_corrections_applied.json").read_text())["changes"]
-    got = flat_diff(old_with_waveforms(old["entries"]), _phase2a_waveforms(_json(new["entries"])))
+    got = flat_diff(old_with_waveforms(old["entries"]), _json(_phase2a_waveforms(new["entries"])))
     key = lambda d: (d["entry"], d["path"])
     assert sorted(map(key, got)) == sorted(map(key, listed))
     want = {key(d): (d["old"], d["new"]) for d in listed}
