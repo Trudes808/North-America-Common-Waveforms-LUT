@@ -1,0 +1,500 @@
+"""LTE uplink reference signals and the PUSCH DM-RS search (SC-FDMA, TS 36.211 clause 5), plus the per-subframe
+detection list the LTE-M uplink test builds on.
+
+Sequences (TS 36.211 V19.3.0):
+  * 5.5.1: r_{u,v}^(alpha)(n) = e^(j alpha n) rbar_{u,v}(n); groups u = 0..29; for M_sc >= 3 x 12 rbar(n) =
+    x_q(n mod N_ZC), x_q(m) = exp(-j pi q m (m + 1) / N_ZC), N_ZC the largest prime < M_sc, q = floor(qbar + 1/2) +
+    v (-1)^floor(2 qbar), qbar = N_ZC (u + 1) / 31 (5.5.1.1); v = 0, 1 for M_sc >= 6 x 12, else v = 0; for M_sc =
+    12 and 24 rbar(n) = exp(j phi(n) pi / 4) with phi from Tables 5.5.1.2-1 / 5.5.1.2-2 (5.5.1.2). The tables were
+    read from the standard's text and are equal, entry for entry, to srsRAN_4G lib/src/phy/common/zc_sequence.c
+    (zc_sequence_lte_phi_M_sc_12 / _24; checked 2026-12-19, tests/engines/test_uplink.py).
+  * 5.5.1.3: u = (f_gh(ns) + f_ss) mod 30, f_gh(ns) = (sum_{i<8} c(8 ns + i) 2^i) mod 30 with c_init = floor(n_ID / 30)
+    when group hopping is enabled; f_ss(PUSCH) = (N_ID_cell + Delta_ss) mod 30 (Delta_ss = 0 unless configured).
+  * 5.5.1.4: v = c(ns) with c_init = floor(n_ID / 30) 2^5 + f_ss(PUSCH) when sequence hopping is enabled (>= 6 RB).
+  * 5.5.2.1.1: alpha = 2 pi n_cs / 12, n_cs = (n_DMRS(1) + n_DMRS(2) + n_PN(ns)) mod 12, n_PN(ns) = sum_{i<8}
+    c(8 x 7 ns + i) 2^i with c_init = floor(N_ID / 30) 2^5 + ((N_ID + Delta_ss) mod 30); n_DMRS(1) from Table
+    5.5.2.1.1-2 (cyclicShift 0..7 -> 0 2 3 4 6 8 9 10), n_DMRS(2) from Table 5.5.2.1.1-1 (0 6 3 4 2 8 10 9). srsRAN
+    refsignal_ul.c computes c_init and n_PN the same way.
+  * 5.5.2.1.2: the PUSCH DM-RS occupies symbol l = 3 of each slot (normal CP), i.e. symbols 3 and 10 of the subframe,
+    on exactly the PUSCH subcarriers. 5.5.2.2.2 Table 5.5.2.2.2-1: PUCCH DM-RS in symbols 2, 3, 4 (formats 1 / 1a / 1b)
+    or 1, 5 (formats 2 / 3); the other PUCCH symbols also carry cyclically shifted base sequences of length 12.
+  * 5.6: subcarrier k of the allocation at (k + 1/2) 15 kHz from the carrier centre (k counted from -N_sc / 2), CP
+    160 / 144 Ts; 5.3.3 / 36.213 8.1: the PUSCH width is 12 x 2^a 3^b 5^c subcarriers.
+
+Search (`search_pusch`): the uplink engine (nacw.core.lte.uplink_rx) gives, for every OFDM symbol of every active
+segment and every allocation hypothesis, lambda = -ln p0 of the full-band DM-RS test against the 60 labels j = 2u + v
+(30 for widths below 6 RB). A PUSCH subframe is two symbols exactly one slot (7 symbols) apart that both pass, with
+the same label (group hopping off: one u for the subframe) or any labels (group hopping on). Symbols whose
+neighbours pass the same label too (every symbol a base sequence: PUCCH formats 1 / 2, NR PUCCH format 1) are not
+PUSCH DM-RS and are excluded (counted as `pucch_like`). The bound of the best evidence, the union over everything
+searched (`pusch_bound`):
+
+    same u, K disjoint subframes:  log10(60 x C(P, K) x c_max^K) + log10 P(Erlang(2K) > sum of the K best pairs)
+    group hopping, one subframe:   log10(60^2 x sum_pairs c) + log10 P(Erlang(2) > best pair)
+
+with P the pairs tested, c the (allocation hypotheses of one symbol) x (of the other) of each pair, the minimum over
+K <= 16 and the two forms plus log10(2 x 16). With a paired downlink PCI the group u = PCI mod 30 (Delta_ss = 0) is
+tried with 4 label pairs instead of 120 and the smaller bound kept (+ log10 3 for the three forms).
+
+The cell from the uplink alone (`pci_from_hopping`): with group hopping on, the group of every slot is
+(f_gh(ns) + PCI mod 30) mod 30 with f_gh from c_init = floor(PCI / 30); the detected slots' groups and times select
+the PCI (17 x 20 x 30 hypotheses, bounded like a pattern match). On air (700 MHz uplink, 2026-11-10) it returns PCI 208
+with every slot explained (40 of 40, log10 p -55), the cell the downlink verifier confirmed by its MIB at 739 MHz.
+
+Limits: a 1-RB allocation (12 values) cannot pass the per-symbol gate (see uplink_rx: the Rayleigh randomisation
+that makes the null exact caps the evidence of 12 values near p = 1e-4); consecutive subframes of one group leave
+the slot parity of a pair ambiguous (t_subframe_s may be one slot early); ul-DMRS-IFDMA (comb DM-RS) and sTTI are not
+searched.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+import numpy as np
+
+from ..seq.gold import gold_c
+from . import uplink_rx as rx
+
+SCS = 15e3
+SLOT_SYMBOLS = 7
+DMRS_SYMBOL = 3                          # in each slot, normal CP
+N_GROUPS = 30
+N_LABELS = 60                            # j = 2 u + v
+MAX_RB = 110
+ALLOWED_M = rx.allowed_widths(MAX_RB)
+N_DMRS1 = (0, 2, 3, 4, 6, 8, 9, 10)      # Table 5.5.2.1.1-2, cyclicShift -> n_DMRS(1)
+N_DMRS2 = (0, 6, 3, 4, 2, 8, 10, 9)      # Table 5.5.2.1.1-1, cyclic shift field 000..111 -> n_DMRS,0(2)
+PUCCH_DMRS_SYMBOLS = {"1": (2, 3, 4), "2": (1, 5), "3": (1, 5), "4": (3,)}
+K_MAX = 16                               # subframes combined at most in the bound
+NEIGHBOUR_P = 1e-5                       # a neighbour symbol passing the same label below this p: not PUSCH
+SYMBOL_P = 1e-3                          # each DM-RS symbol of a pair passes on its own (its hypotheses counted)
+BALANCE = 0.25                           # ... and holds at least this share of the pair's mean evidence
+COMB_RATIO = 4.0                         # a full-band DM-RS symbol: energy ratio of the two combs within 1/4..4
+TWIN_RATIO = 0.5                         # ... and no twin peak half the taps away (a comb-2 signal has one)
+
+PHI_12_ROWS = (
+    "-1 1 3 -3 3 3 1 1 3 1 -3 3",
+    "1 1 3 3 3 -1 1 -3 -3 1 -3 3",
+    "1 1 -3 -3 -3 -1 -3 -3 1 -3 1 -1",
+    "-1 1 1 1 1 -1 -3 -3 1 -3 3 -1",
+    "-1 3 1 -1 1 -1 -3 -1 1 -1 1 3",
+    "1 -3 3 -1 -1 1 1 -1 -1 3 -3 1",
+    "-1 3 -3 -3 -3 3 1 -1 3 3 -3 1",
+    "-3 -1 -1 -1 1 -3 3 -1 1 -3 3 1",
+    "1 -3 3 1 -1 -1 -1 1 1 3 -1 1",
+    "1 -3 -1 3 3 -1 -3 1 1 1 1 1",
+    "-1 3 -1 1 1 -3 -3 -1 -3 -3 3 -1",
+    "3 1 -1 -1 3 3 -3 1 3 1 3 3",
+    "1 -3 1 1 -3 1 1 1 -3 -3 -3 1",
+    "3 3 -3 3 -3 1 1 3 -1 -3 3 3",
+    "-3 1 -1 -3 -1 3 1 3 3 3 -1 1",
+    "3 -1 1 -3 -1 -1 1 1 3 1 -1 -3",
+    "1 3 1 -1 1 3 3 3 -1 -1 3 -1",
+    "-3 1 1 3 -3 3 -3 -3 3 1 3 -1",
+    "-3 3 1 1 -3 1 -3 -3 -1 -1 1 -3",
+    "-1 3 1 3 1 -1 -1 3 -3 -1 -3 -1",
+    "-1 -3 1 1 1 1 3 1 -1 1 -3 -1",
+    "-1 3 -1 1 -3 -3 -3 -3 -3 1 -1 -3",
+    "1 1 -3 -3 -3 -3 -1 3 -3 1 -3 3",
+    "1 1 -1 -3 -1 -3 1 -1 1 3 -1 1",
+    "1 1 3 1 3 3 -1 1 -1 -3 -3 1",
+    "1 -3 3 3 1 3 3 1 -3 -1 -1 3",
+    "1 3 -3 -3 3 -3 1 -1 -1 3 -1 -3",
+    "-3 -1 -3 -1 -3 3 1 -1 1 3 -3 -3",
+    "-1 3 -3 3 -1 3 3 -3 3 3 -1 -1",
+    "3 -3 -3 -1 -1 -3 -1 3 -3 3 1 -1",
+)
+PHI_24_ROWS = (
+    "-1 3 1 -3 3 -1 1 3 -3 3 1 3 -3 3 1 1 -1 1 3 -3 3 -3 -1 -3",
+    "-3 3 -3 -3 -3 1 -3 -3 3 -1 1 1 1 3 1 -1 3 -3 -3 1 3 1 1 -3",
+    "3 -1 3 3 1 1 -3 3 3 3 3 1 -1 3 -1 1 1 -1 -3 -1 -1 1 3 3",
+    "-1 -3 1 1 3 -3 1 1 -3 -1 -1 1 3 1 3 1 -1 3 1 1 -3 -1 -3 -1",
+    "-1 -1 -1 -3 -3 -1 1 1 3 3 -1 3 -1 1 -1 -3 1 -1 -3 -3 1 -3 -1 -1",
+    "-3 1 1 3 -1 1 3 1 -3 1 -3 1 1 -1 -1 3 -1 -3 3 -3 -3 -3 1 1",
+    "1 1 -1 -1 3 -3 -3 3 -3 1 -1 -1 1 -1 1 1 -1 -3 -1 1 -1 3 -1 -3",
+    "-3 3 3 -1 -1 -3 -1 3 1 3 1 3 1 1 -1 3 1 -1 1 3 -3 -1 -1 1",
+    "-3 1 3 -3 1 -1 -3 3 -3 3 -1 -1 -1 -1 1 -3 -3 -3 1 -3 -3 -3 1 -3",
+    "1 1 -3 3 3 -1 -3 -1 3 -3 3 3 3 -1 1 1 -3 1 -1 1 1 -3 1 1",
+    "-1 1 -3 -3 3 -1 3 -1 -1 -3 -3 -3 -1 -3 -3 1 -1 1 3 3 -1 1 -1 3",
+    "1 3 3 -3 -3 1 3 1 -1 -3 -3 -3 3 3 -3 3 3 -1 -3 3 -1 1 -3 1",
+    "1 3 3 1 1 1 -1 -1 1 -3 3 -1 1 1 -3 3 3 -1 -3 3 -3 -1 -3 -1",
+    "3 -1 -1 -1 -1 -3 -1 3 3 1 -1 1 3 3 3 -1 1 1 -3 1 3 -1 -3 3",
+    "-3 -3 3 1 3 1 -3 3 1 3 1 1 3 3 -1 -1 -3 1 -3 -1 3 1 1 3",
+    "-1 -1 1 -3 1 3 -3 1 -1 -3 -1 3 1 3 1 -1 -3 -3 -1 -1 -3 -3 -3 -1",
+    "-1 -3 3 -1 -1 -1 -1 1 1 -3 3 1 3 3 1 -1 1 -3 1 -3 1 1 -3 -1",
+    "1 3 -1 3 3 -1 -3 1 -1 -3 3 3 3 -1 1 1 3 -1 -3 -1 3 -1 -1 -1",
+    "1 1 1 1 1 -1 3 -1 -3 1 1 3 -3 1 -3 -1 1 1 -3 -3 3 1 1 -3",
+    "1 3 3 1 -1 -3 3 -1 3 3 3 -3 1 -1 1 -1 -3 -1 1 3 -1 3 -3 -3",
+    "-1 -3 3 -3 -3 -3 -1 -1 -3 -1 -3 3 1 3 -3 -1 3 -1 1 -1 3 -3 1 -1",
+    "-3 -3 1 1 -1 1 -1 1 -1 3 1 -3 -1 1 -1 1 -1 -1 3 3 -3 -1 1 -3",
+    "-3 -1 -3 3 1 -1 -3 -1 -3 -3 3 -3 3 -3 -1 1 3 1 -3 1 3 3 -1 -3",
+    "-1 -1 -1 -1 3 3 3 1 3 3 -3 1 3 -1 3 -1 3 3 -3 3 1 -1 3 3",
+    "1 -1 3 3 -1 -3 3 -3 -1 -1 3 -1 3 -1 -1 1 1 1 1 -1 -1 -3 -1 3",
+    "1 -1 1 -1 3 -1 3 1 1 -1 -1 -3 1 1 -3 1 3 -3 1 1 -3 -3 -1 -1",
+    "-3 -1 1 3 1 1 -3 -1 -1 -3 3 -3 3 1 -3 3 -3 1 -1 1 -3 1 1 1",
+    "-1 -3 3 3 1 1 3 -1 -3 -1 -1 -1 3 1 -3 -3 -1 3 -3 -1 -3 -1 -3 -1",
+    "-1 -3 -1 -1 1 -3 -1 -1 1 -1 -3 1 1 -3 1 -3 -3 3 1 1 -1 3 -1 -1",
+    "1 1 -1 -1 -3 -1 3 -1 3 -1 1 3 1 -1 3 1 3 -3 -3 1 -1 -1 1 3",
+)
+PHI_12 = np.array([[int(v) for v in r.split()] for r in PHI_12_ROWS], dtype=np.int8)
+PHI_24 = np.array([[int(v) for v in r.split()] for r in PHI_24_ROWS], dtype=np.int8)
+for _a in (PHI_12, PHI_24):
+    _a.setflags(write=False)
+
+
+# ============================================================================================ sequences
+def largest_prime_below(m: int) -> int:
+    n = int(m) - 1
+    while n > 1:
+        if all(n % p for p in range(2, int(math.isqrt(n)) + 1)):
+            return n
+        n -= 1
+    raise ValueError("no prime below m")
+
+
+def zc_q(u: int, v: int, n_zc: int) -> int:
+    """q = floor(qbar + 1/2) + v (-1)^floor(2 qbar), qbar = N_ZC (u + 1) / 31, in exact integer arithmetic."""
+    num = int(n_zc) * (int(u) + 1)
+    return (2 * num + 31) // 62 + int(v) * (-1) ** ((2 * num) // 31)
+
+
+@lru_cache(maxsize=4096)
+def base_sequence(u: int, v: int, m_sc: int) -> np.ndarray:
+    """rbar_{u,v}(n), n < m_sc (TS 36.211 5.5.1.1 / 5.5.1.2): complex128, read-only."""
+    u, v, m_sc = int(u), int(v), int(m_sc)
+    if m_sc == 12:
+        r = np.exp(1j * np.pi / 4 * PHI_12[u].astype(np.float64))
+    elif m_sc == 24:
+        r = np.exp(1j * np.pi / 4 * PHI_24[u].astype(np.float64))
+    elif m_sc >= 36:
+        if v and m_sc < 72:
+            raise ValueError("v = 1 exists only for >= 6 RB")
+        n_zc = largest_prime_below(m_sc)
+        q = zc_q(u, v, n_zc)
+        m = np.arange(m_sc) % n_zc
+        r = np.exp(-1j * np.pi * ((q * m * (m + 1)) % (2 * n_zc)) / n_zc)
+    else:
+        raise ValueError(f"no LTE base sequence of length {m_sc}")
+    r.setflags(write=False)
+    return r
+
+
+@lru_cache(maxsize=256)
+def bank(m_sc: int):
+    """(templates (T, m_sc) complex64, labels j = 2u + v (T,)) of every base sequence of this width."""
+    vs = (0, 1) if m_sc >= 72 else (0,)
+    lab = np.array([2 * u + v for u in range(N_GROUPS) for v in vs], dtype=np.int64)
+    tpl = np.stack([base_sequence(j // 2, j % 2, m_sc) for j in lab]).astype(np.complex64)
+    tpl.setflags(write=False)
+    lab.setflags(write=False)
+    return tpl, lab
+
+
+def _c(c_init: int, n: int) -> np.ndarray:
+    return np.asarray(gold_c(int(c_init), int(n))).astype(np.int64)
+
+
+def f_gh(n_id: int) -> np.ndarray:
+    """Group-hopping pattern f_gh(ns), ns = 0..19 (5.5.1.3, enabled), c_init = floor(n_ID / 30)."""
+    c = _c(int(n_id) // 30, 8 * 20)
+    return (c.reshape(20, 8) @ (1 << np.arange(8))) % 30
+
+
+def n_pn(n_id: int, delta_ss: int = 0) -> np.ndarray:
+    """n_PN(ns), ns = 0..19 (5.5.2.1.1): c_init = floor(N_ID / 30) 2^5 + ((N_ID + Delta_ss) mod 30)."""
+    c = _c((int(n_id) // 30) * 32 + (int(n_id) + int(delta_ss)) % 30, 8 * SLOT_SYMBOLS * 20)
+    return c.reshape(20, 8 * SLOT_SYMBOLS)[:, :8] @ (1 << np.arange(8))
+
+
+def v_hop(n_id: int, delta_ss: int = 0) -> np.ndarray:
+    """Sequence-hopping v(ns), ns = 0..19 (5.5.1.4): c_init = floor(n_ID / 30) 2^5 + f_ss(PUSCH)."""
+    return _c((int(n_id) // 30) * 32 + (int(n_id) + int(delta_ss)) % 30, 20)
+
+
+def group_of(pci: int, ns: int, group_hopping: bool = False, delta_ss: int = 0) -> int:
+    """PUSCH DM-RS sequence group u in slot ns."""
+    fgh = int(f_gh(pci)[ns % 20]) if group_hopping else 0
+    return (fgh + (int(pci) + int(delta_ss)) % 30) % 30
+
+
+# ============================================================================================ PUSCH search
+@dataclass
+class PuschSearch:
+    fe: object                         # uplink_rx.UlFront (or None)
+    hyp: object                        # uplink_rx.Hypotheses
+    sc: object                         # uplink_rx.RsScores
+    log10_pfa: float = 0.0
+    form: str = ""                     # "same-u x K" / "group hopping" / "PCI hint"
+    pairs_tested: int = 0
+    count_sum: int = 0
+    best: list = field(default_factory=list)          # the subframes behind the bound (dicts)
+    detections: list = field(default_factory=list)    # every subframe passing on its own (dicts), time order
+    pucch_like: int = 0
+    labels_hint: tuple = ()
+
+
+def full_band_lambda(sc, comb_ratio):
+    """-ln p0 of the full-band test, zeroed where the symbol is not a full-band one: one comb holding 4 times the energy
+    of the other (`comb_ratio` (H,) = odd / even), or a twin peak half the taps away (both mark a comb-2 RS: an NR
+    DM-RS or an SRS, not an LTE PUSCH DM-RS)."""
+    full = (comb_ratio >= 1.0 / COMB_RATIO) & (comb_ratio <= COMB_RATIO)
+    return np.where(full[:, None] & (sc.twin < TWIN_RATIO * sc.frac), sc.lam, 0.0)
+
+
+def _pair_tables(fe, hyp, lam):
+    """Per symbol: best -ln p0 of every label (B, S, 60) and of every group (max over v, (B, S, 30)); per pair (s,
+    s + 7): the group sum X, the pair validity, the hypothesis count and the per-side exclusions (a neighbour symbol
+    passing the same group: PUCCH-like; the side not passing on its own)."""
+    Lam, arg = rx.best_per_symbol(fe, hyp, lam)                           # (B, S, 60)
+    nh = hyp.n_per_symbol
+    B, S, T = Lam.shape
+    L2 = Lam.reshape(B, S, N_GROUPS, 2)
+    Lu, vbest = L2.max(axis=3), L2.argmax(axis=3)
+    D = SLOT_SYMBOLS
+    if S <= D:
+        z = np.zeros((B, 0, N_GROUPS))
+        zb = np.zeros((B, 0, N_GROUPS), bool)
+        return Lam, arg, Lu, vbest, z, np.zeros((B, 0), bool), np.zeros((B, 0)), zb, zb
+    nb = np.zeros_like(Lu)
+    nb[:, 1:] = np.maximum(nb[:, 1:], Lu[:, :-1])
+    nb[:, :-1] = np.maximum(nb[:, :-1], Lu[:, 1:])
+    thr = -math.log(NEIGHBOUR_P)
+    weak = np.log(np.maximum(nh, 1) * N_LABELS / SYMBOL_P)[:, :, None]   # the symbol passes on its own, all counted
+    X = Lu[:, :-D] + Lu[:, D:]
+    exA = (nb[:, :-D] > thr) | (Lu[:, :-D] < weak[:, :-D])
+    exB = (nb[:, D:] > thr) | (Lu[:, D:] < weak[:, D:])
+    valid = (nh[:, :-D] > 0) & (nh[:, D:] > 0)
+    cnt = (nh[:, :-D] * nh[:, D:]).astype(np.float64)
+    return Lam, arg, Lu, vbest, X, valid, cnt, exA, exB
+
+
+def _describe(fe, hyp, sc, arg, b, s, jA, jB, lam_pair, log10_p_local, fc_hz):
+    """One PUSCH subframe: times, allocation of both slots, labels, cyclic shifts."""
+    out = {"segment": int(b), "u": int(jA) // 2, "v": [int(jA) % 2, int(jB) % 2], "lambda": round(float(lam_pair), 2),
+           "log10_p": round(float(log10_p_local), 2)}
+    if jB // 2 != jA // 2:
+        out["u_slot1"] = int(jB) // 2
+    num = fe.num
+    slots = []
+    for ss, j in ((s, jA), (s + SLOT_SYMBOLS, jB)):
+        h = int(arg[b, ss, j])
+        k0, M = int(hyp.k0[h]), int(hyp.M[h])
+        L, W = int(sc.L[h]), int(sc.W[h])
+        centre = -(int(sc.tap[h, j]) + 0.5 * (W - 1)) * 12.0 / L          # ifft puts e^(j alpha n) at tap -alpha L / 2 pi
+        f_lo = fc_hz + float(fe.bins[k0]) * num.scs + float(fe.cfo_hz[b])
+        slots.append({"t_s": round(float(fe.sym_t[b, ss]), 7), "k0": k0, "n_rb": M // 12, "n_cs": int(round(centre)) % 12,
+                      "f_lo_hz": round(f_lo, 1), "frac": round(float(sc.frac[h, j]), 3), "hyp": h, "label": int(j)})
+    t_dmrs = slots[0]["t_s"]
+    out["t_subframe_s"] = round(t_dmrs - (num.cp[0] + DMRS_SYMBOL * num.nfft + DMRS_SYMBOL * num.cp[1]) / fe.fs, 7)
+    out["slots"] = slots
+    out["n_rb"] = slots[0]["n_rb"]
+    out["k0"] = slots[0]["k0"]
+    out["f_lo_hz"] = slots[0]["f_lo_hz"]
+    out["n_cs"] = [slots[0]["n_cs"], slots[1]["n_cs"]]
+    out["hopping_rb"] = slots[0]["k0"] != slots[1]["k0"] or slots[0]["n_rb"] != slots[1]["n_rb"]
+    return out
+
+
+def pusch_bound(fe, hyp, sc, comb_ratio, groups_hint=(), fc_hz: float = 0.0, local_max_log10: float = -5.0) -> PuschSearch:
+    """The PUSCH DM-RS pairs of a front end and their false-alarm bound (see the module docstring). `comb_ratio`:
+    (H,) odd / even comb energy of every hypothesis (uplink_rx.comb_scores); `groups_hint`: sequence groups u to try
+    first (a paired downlink's PCI mod 30)."""
+    res = PuschSearch(fe, hyp, sc)
+    Lam, arg, Lu, vbest, X, valid, cnt, exA, exB = _pair_tables(fe, hyp, full_band_lambda(sc, comb_ratio))
+    if X.shape[1] == 0 or not valid.any():
+        return res
+    D = SLOT_SYMBOLS
+    P = int(valid.sum())
+    csum = float(cnt[valid].sum())
+    cmax = float(cnt[valid].max())
+    res.pairs_tested, res.count_sum = P, int(csum)
+    unbal = (Lu[:, :-D] < BALANCE * 0.5 * X) | (Lu[:, D:] < BALANCE * 0.5 * X)
+    excl = exA | exB | unbal
+    Xe = np.where(valid[:, :, None] & ~excl, X, 0.0)
+    weak = -math.log(SYMBOL_P)
+    pucch = valid[:, :, None] & excl & (Lu[:, :-D] >= weak) & (Lu[:, D:] >= weak) & (X > 2 * -math.log(1e-6))
+    res.pucch_like = int(np.sum(pucch.any(axis=2)))
+    sym_len_s = fe.num.sym_len / fe.fs
+    n_per_group = 4                                                        # v of each slot
+
+    def pair_times(item):
+        b, s = item[0], item[1]
+        return (fe.sym_t[b, s], fe.sym_t[b, s + D])
+
+    def labels(b, s, u):
+        return 2 * u + int(vbest[b, s, u]), 2 * u + int(vbest[b, s + D, u])
+
+    def same_u(groups):
+        n_lab = n_per_group * len(groups)
+        best = (0.0, None)
+        for u in groups:
+            v = Xe[:, :, u]
+            flat = np.argsort(v, axis=None)[::-1][: 4 * K_MAX]
+            cand = [(int(bi), int(si), float(v[bi, si])) for bi, si in zip(*np.unravel_index(flat, v.shape)) if v[bi, si] > 0]
+            chosen = rx.disjoint_greedy(cand, pair_times, 0.5 * sym_len_s)[:K_MAX]
+            acc = 0.0
+            for K, (bi, si, x) in enumerate(chosen, start=1):
+                acc += x
+                if K == 1:
+                    bnd = math.log10(n_lab * csum) + rx.log10_gamma_tail(2, acc)
+                else:
+                    bnd = math.log10(n_lab) + rx.log10_comb(P, K) + K * math.log10(cmax) + rx.log10_gamma_tail(2 * K, acc)
+                if bnd < best[0]:
+                    best = (bnd, (u, chosen[:K]))
+        return best
+
+    b_same, w_same = same_u(range(N_GROUPS))
+    b_same = min(0.0, b_same + math.log10(K_MAX))
+    # group hopping: the best label of each DM-RS symbol on its own (60 x 60 label pairs)
+    A = np.where(exA, 0.0, Lu[:, :-D]).max(axis=2)
+    Bq = np.where(exB, 0.0, Lu[:, D:]).max(axis=2)
+    bal = (np.minimum(A, Bq) >= BALANCE * 0.5 * (A + Bq))
+    Xh = np.where(valid & bal, np.where((A > 0) & (Bq > 0), A + Bq, 0.0), 0.0)
+    bi, si = np.unravel_index(int(np.argmax(Xh)), Xh.shape)
+    b_hop = min(0.0, math.log10(N_LABELS ** 2 * csum) + rx.log10_gamma_tail(2, float(Xh[bi, si])))
+    forms = [(b_same, "same u", w_same), (b_hop, "group hopping", None)]
+    if groups_hint:
+        b_hint, w_hint = same_u(tuple(groups_hint))
+        forms.append((min(0.0, b_hint + math.log10(K_MAX)), "PCI hint", w_hint))
+        res.labels_hint = tuple(groups_hint)
+    bnd, form, w = min(forms, key=lambda f: f[0])
+    res.log10_pfa = min(0.0, bnd + math.log10(len(forms)))
+    res.form = form
+    if w is not None and form != "group hopping":
+        u, chosen = w
+        res.best = [_describe(fe, hyp, sc, arg, b, s, *labels(b, s, u), x,
+                              math.log10(n_per_group * N_GROUPS * cnt[b, s]) + rx.log10_gamma_tail(2, x), fc_hz)
+                    for b, s, x in chosen]
+        res.form = f"{form}, {len(chosen)} subframe(s)"
+    elif Xh[bi, si] > 0:
+        uA = int(np.argmax(np.where(exA[bi, si], 0.0, Lu[bi, si])))
+        uB = int(np.argmax(np.where(exB[bi, si], 0.0, Lu[bi, si + D])))
+        jA, jB = 2 * uA + int(vbest[bi, si, uA]), 2 * uB + int(vbest[bi, si + D, uB])
+        res.best = [_describe(fe, hyp, sc, arg, bi, si, jA, jB, Xh[bi, si], b_hop, fc_hz)]
+    # every subframe that passes on its own (its own pair count), for the measurements and the LTE-M helper
+    ubest = Xe.argmax(axis=2)
+    xbest = np.take_along_axis(Xe, ubest[:, :, None], axis=2)[:, :, 0]
+    items = []
+    for b, s in zip(*np.nonzero(valid & ((xbest > 0) | (Xh > 0)))):
+        c = cnt[b, s]
+        lp_same = math.log10(n_per_group * N_GROUPS * c) + rx.log10_gamma_tail(2, xbest[b, s]) if xbest[b, s] > 0 else 0.0
+        lp_hop = math.log10(N_LABELS ** 2 * c) + rx.log10_gamma_tail(2, Xh[b, s]) if Xh[b, s] > 0 else 0.0
+        lp = min(lp_same, lp_hop) + math.log10(2)
+        if lp <= local_max_log10:
+            items.append((int(b), int(s), lp, lp_same <= lp_hop))
+    items.sort(key=lambda t: t[2])
+    keep = rx.disjoint_greedy(items, pair_times, 0.5 * sym_len_s)
+    dets = []
+    for b, s, lp, same in keep:
+        if same:
+            jA, jB = labels(b, s, int(ubest[b, s]))
+            x = xbest[b, s]
+        else:
+            uA = int(np.argmax(np.where(exA[b, s], 0.0, Lu[b, s])))
+            uB = int(np.argmax(np.where(exB[b, s], 0.0, Lu[b, s + D])))
+            jA, jB = 2 * uA + int(vbest[b, s, uA]), 2 * uB + int(vbest[b, s + D, uB])
+            x = Xh[b, s]
+        dets.append(_describe(fe, hyp, sc, arg, b, s, jA, jB, x, lp, fc_hz))
+    res.detections = sorted(dets, key=lambda d: d["t_subframe_s"])
+    return res
+
+
+def search_pusch(iq, fs: float, band_hz: float, fc_hz: float = 0.0, pci_hint=None, max_segments: int = rx.MAX_SEGMENTS,
+                 fe=None) -> PuschSearch:
+    """Front end at 15 kHz (or the given one), allocation hypotheses, the DM-RS test against every LTE base
+    sequence, and the PUSCH pairs with their bound. `pci_hint`: PCIs of the paired LTE downlink (u = PCI mod 30)."""
+    if fe is None:
+        fe = rx.front_end(iq, fs, band_hz, SCS, max_segments=max_segments)
+    if fe is None:
+        return PuschSearch(None, None, None)
+    hyp = rx.allocation_hypotheses(fe, ALLOWED_M)
+    sc = rx.rs_scores(fe, hyp, bank, N_LABELS)
+    _, ratio = rx.comb_scores(fe, hyp)
+    groups = tuple(sorted({int(p) % 30 for p in pci_hint})) if pci_hint else ()
+    return pusch_bound(fe, hyp, sc, ratio[:, 0], groups, fc_hz)
+
+
+def pusch_transmissions(iq, fs: float, band_hz: float | None = None, fc_hz: float = 0.0, pci_hint=None,
+                        max_log10_p: float = -5.0, max_segments: int = rx.MAX_SEGMENTS) -> list[list[dict]]:
+    """LTE-M helper: the PUSCH subframes of every emission of a batch.
+
+    iq: (N,) or (E, N) complex baseband at fs, centred at fc_hz (NumPy or CuPy); band_hz defaults to 0.9 fs. Returns,
+    per emission, a list (time order) of dicts, one per detected subframe:
+      t_subframe_s   start of the subframe (s from the row's first sample; the DM-RS of slot 0 minus 3 symbols)
+      k0, n_rb       first subcarrier (column of the 15 kHz grid of the row, see `grid_bins`) and RBs of slot 0
+      rb_start       (k0 - rb_phase) // 12, RBs counted from the lowest whole RB of the row's grid (rb_phase = k0 mod 12
+                     of the strongest detection of the row: one RB numbering per row)
+      f_lo_hz        absolute frequency of the lowest allocated subcarrier (fc_hz + bin x 15 kHz + grid offset)
+      u, v           DM-RS sequence group / base sequence number (same label in both slots)
+      n_cs           [slot 0, slot 1] cyclic shift estimate (0..11, relative to the CP timing)
+      slots          per slot: t_s, k0, n_rb, n_cs, f_lo_hz, frac (energy fraction in the RS window)
+      lambda         -ln of the product of the two symbol p-values; log10_p its Erlang(2) tail x 60 x the pair's
+                     allocation hypotheses (a per-subframe statistic, NOT the search-wide bound of `pusch_bound`)
+    Only subframes with log10_p <= max_log10_p. One front end over the whole batch (segments of all rows)."""
+    xp_iq = iq if iq.ndim == 2 else iq[None, :]
+    E = int(xp_iq.shape[0])
+    band = 0.9 * fs if band_hz is None else band_hz
+    fe = rx.front_end(xp_iq, fs, band, SCS, max_segments=max_segments * E)
+    out: list[list[dict]] = [[] for _ in range(E)]
+    if fe is None:
+        return out
+    hyp = rx.allocation_hypotheses(fe, ALLOWED_M)
+    sc = rx.rs_scores(fe, hyp, bank, N_LABELS)
+    _, ratio = rx.comb_scores(fe, hyp)
+    groups = tuple(sorted({int(p) % 30 for p in (pci_hint or ())}))
+    res = pusch_bound(fe, hyp, sc, ratio[:, 0], groups, fc_hz, local_max_log10=max_log10_p)
+    for d in res.detections:
+        out[int(fe.seg.em[d["segment"]])].append(d)
+    for e, dets in enumerate(out):
+        if not dets:
+            continue
+        ref = min(dets, key=lambda d: d["log10_p"])
+        phase = ref["k0"] % 12
+        for d in dets:
+            d["rb_start"] = (d["k0"] - phase) // 12
+            d["rb_phase"] = phase
+    return out
+
+
+# ============================================================================================ the cell from group hopping
+@lru_cache(maxsize=1)
+def _fgh_table() -> np.ndarray:
+    """f_gh(ns) of the 17 hopping patterns (c_init = floor(PCI / 30) = 0..16), (17, 20)."""
+    return np.stack([f_gh(30 * g) for g in range(17)])
+
+
+def pci_from_hopping(detections: list[dict], delta_ss: int = 0, slot_s: float = 0.5e-3, top: int = 3) -> dict | None:
+    """The PCI a UE's DM-RS group sequence implies when group hopping is on (TS 36.211 5.5.1.3: u(ns) = (f_gh(ns) +
+    (PCI + Delta_ss) mod 30) mod 30, f_gh from c_init = floor(PCI / 30)): every detected slot gives (time, u); for
+    each of the 17 patterns and 20 slot numbers of the first slot, the f_ss explaining most slots. 17 x 20 x 30 =
+    10 200 hypotheses; log10_p = log10(10 200) + log10 P(Bin(n, 1/30) >= matches) bounds a chance fit. The slot
+    numbers come from the slot times (one cell's UEs: timing-advance differences above 0.25 ms would misplace a slot)."""
+    from math import comb, log10
+    obs = [(sl["t_s"], sl["label"] // 2) for d in detections for sl in d.get("slots", [])]
+    if len(obs) < 4:
+        return None
+    t0 = min(t for t, _ in obs)
+    n = np.array([int(round((t - t0) / slot_s)) for t, _ in obs])
+    u = np.array([x for _, x in obs])
+    keep = {}
+    for i, (ni, ui) in enumerate(zip(n, u)):
+        keep.setdefault(ni, ui)                         # one observation per slot (overlapping boxes repeat slots)
+    n = np.array(list(keep.keys()))
+    u = np.array(list(keep.values()))
+    F = _fgh_table()
+    cands = []
+    for g in range(17):
+        for ns0 in range(20):
+            fss = (u - F[g, (ns0 + n) % 20]) % 30
+            cnt = np.bincount(fss, minlength=30)
+            f = int(np.argmax(cnt))
+            pci = 30 * g + (f - delta_ss) % 30
+            if pci < 504:
+                cands.append((int(cnt[f]), pci, ns0))
+    cands.sort(key=lambda c: -c[0])
+    N, m = len(n), cands[0][0]
+    tail = sum(comb(N, k) * (1 / 30) ** k * (29 / 30) ** (N - k) for k in range(m, N + 1))
+    return {"slots": N, "best": [{"pci": p, "matches": k, "slot_of_first": ns} for k, p, ns in cands[:top]],
+            "log10_p": round(min(0.0, log10(17 * 20 * 30) + log10(max(tail, 1e-300))), 1)}

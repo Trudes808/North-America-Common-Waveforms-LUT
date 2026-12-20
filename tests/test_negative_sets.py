@@ -50,8 +50,15 @@ def test_noise_many_seeds(wid):
         _assert_negative(wid, noise_case(wid, np.random.default_rng(900 + i)), f"noise seed {900 + i}")
 
 
+def overlap(target: str, source: str) -> bool:
+    """A pair whose frames legitimately belong to both waveforms (an LTE-M cell is an LTE cell): declared by either
+    test transmitter's `overlaps` tuple. Such a pair is not a negative; each declaring waveform tests the real
+    boundary in its own tests/test_wf_<id>.py (e.g. lte_m must not confirm an LTE cell whose MIB names no SIB1-BR)."""
+    return (target in getattr(registry.synth(source), "overlaps", ())) or (source in getattr(registry.synth(target), "overlaps", ()))
+
+
 def _pairs():
-    return [(t, s) for t in WAVEFORMS for s in WAVEFORMS if s != t]
+    return [(t, s) for t in WAVEFORMS for s in WAVEFORMS if s != t and not overlap(t, s)]
 
 
 @pytest.mark.slow
@@ -64,7 +71,7 @@ def test_other_waveforms(target, source):
 @pytest.mark.parametrize("wid", WAVEFORMS)
 def test_other_waveforms_fast(wid):
     """One foreign source per target in the quick set (the next waveform in the list)."""
-    others = [w for w in WAVEFORMS if w != wid]
+    others = [w for w in WAVEFORMS if w != wid and not overlap(wid, w)]
     if not others:
         pytest.skip("only one waveform has a test transmitter")
     src = others[WAVEFORMS.index(wid) % len(others)]

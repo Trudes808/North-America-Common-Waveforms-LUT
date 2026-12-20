@@ -20,6 +20,7 @@ descriptor:
   # https://arxiv.org/html/2310.11000); 2.5 ms (DDDSU) kept as the alternative; was [2.5e-3 DDDSU, 5.0e-3]
   timing: {period_s: [{value: 5.0e-3, tol: 0.02, note: DDDSUUDDDD}, {value: 2.5e-3, tol: 0.02, note: DDDSU (alternative)}], duty: {min: 0.55, max: 0.9}}
 requires: [bandwidth]
+waveforms: [nr_fr1_dl, nr_ul]
 
 synth: {kind: ofdm_tdd, scs_hz: 30.0e3, cp_s: 2.34e-6, bw_hz: [58.0e6, 95.0e6], pattern: DDDSU, slot_s: 0.5e-3}
 sweep:

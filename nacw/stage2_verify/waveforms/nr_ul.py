@@ -1,0 +1,160 @@
+"""5G NR uplink, signature: PUSCH DM-RS configuration type 1, a comb of every 2nd subcarrier (the other comb empty) in
+2 to 4 symbols of a 14-symbol slot at the positions of TS 38.211 Table 6.4.1.1.3-3, at 15 or 30 kHz with the NR CP.
+
+Stage-2 verifier (see nacw/stage2_verify/base.py for the conventions); the engine is nacw.core.lte.uplink_rx and the
+NR sequences / pattern logic nacw.core.nr.uplink:
+
+  cut(em)             as lte_ul (the box plus margins, at most 8e6 samples)
+  search(iq, fs, fc, band_hz)
+                      for SCS 15 and 30 kHz: active segments, CP timing and grid offset, the symbol grid, allocation
+                      hypotheses (any whole number of RB), per symbol the comb F test on both combs and the low-PAPR
+                      sequence test on the comb (NR Tables 5.2.2.2-1..-4 / Zadoff-Chu, 60 labels, M_ZC = M / 2), then
+                      the slot patterns of DM-RS offsets {0,4}..{0,10}, {0,3,6}, {0,4,7}, {0,4,8}, {0,5,9}, {0,5,10},
+                      {0,3,6,9} (type A l0 = 2 / 3 with pos1..pos3, type B) (nr.uplink.search_pusch)
+  VERIFIER            NrUlVerifier: verified when the bound is <= 1e-4
+
+Forms: DFT-s-OFDM (transform precoding): every pattern symbol a comb whose other half is empty (p <= 0.01) carrying a
+low-PAPR sequence (p <= 1e-3 with its hypotheses counted), one group u for the slot (v free) or any label per symbol
+(group hopping). CP-OFDM: the comb with the other half empty in every pattern symbol (p <= 1e-3 counted) - only in an
+FDD uplink band (663-716, 777-798, 814-849, 1695-1780, 1850-1915, 2305-2315 MHz), because the NR downlink's PDSCH DM-RS
+is the same comb at the same positions: in a TDD band a CP-OFDM uplink is not claimed (stays a candidate), a DFT-s-OFDM
+one is (the downlink has no Zadoff-Chu comb). Every pattern symbol holds >= 1/4 of the mean evidence (one strong SRS
+symbol plus chance is not a slot).
+
+What separates it from lte_ul: the comb (an LTE PUSCH DM-RS fills every subcarrier: it fails the comb test, and the
+comb low-PAPR test does not count without the comb); the positions (an LTE SRS is one comb symbol per subframe, at
+its end: no pattern of two); the NR length-6 / 12 / 18 / 24 tables. Residual: an LTE uplink with ul-DMRS-IFDMA
+(Rel-13, comb DM-RS in symbols 3 and 10, rare) matches pattern {0, 7} (NR type A l0 = 2 with d = 10..12, pos1).
+
+False alarm: see `NrUlVerifier.false_alarm`.
+Sources: 3GPP TS 38.211 V19.5.0 5.2.2 (Tables 5.2.2.2-1..-4, equal to srsRAN_4G zc_sequence.c), 5.3.1, 6.3.1.4,
+6.4.1.1.1, 6.4.1.1.3 (Tables 6.4.1.1.3-1, -3); TS 38.214 6.1.2.2 (DFT-s-OFDM widths); TS 38.101-1 Table 5.2-1 (bands).
+"""
+from __future__ import annotations
+
+import time
+
+from ...core.lte.uplink_rx import cut, dl_cells, grid_offset, lo_ppm
+from ...core.nr import uplink as N
+from ...core.types import OutOfSpan, VerifyResult
+from ..base import Verifier
+
+WAVEFORM_ID = "nr_ul"
+
+
+def search(iq, fs: float, fc_hz: float = 0.0, band_hz: float | None = None, comb_form: bool | None = None) -> N.NrSearch:
+    """The NR PUSCH DM-RS search of one band at 15 and 30 kHz (the function the demodulator calls on its own)."""
+    band = min(0.95 * fs, band_hz or 0.9 * fs)
+    return N.search_pusch(iq, fs, band, fc_hz=fc_hz, comb_form=comb_form)
+
+
+def measurements(res: N.NrSearch, fc_hz: float, ppm=None, pcis=()) -> dict:
+    m = {"comb_form_enabled": None, "slots_detected": len(res.slots)}
+    if not res.best:
+        return m
+    b = res.best
+    scs = b["scs_hz"]
+    m.update({"scs_hz": scs, "form": res.form, "dmrs_pattern": b["pattern"], "n_rb": b["n_rb"],
+              "f_lo_hz": b["f_lo_hz"], "f_hi_hz": round(b["f_lo_hz"] + 12 * b["n_rb"] * scs, 1)})
+    if b["form"].startswith("dft-s"):
+        m["transform_precoding"] = True
+        us = sorted({s["u"] for s in b["symbols"] if s["u"] is not None})
+        m["dmrs_groups"] = us
+        if b["form"] == "dft-s same u" and us:
+            m["pci_mod_30"] = us[0]                      # u = n_ID mod 30 (n_ID = the cell id unless nPUSCH-Identity)
+    m["slots"] = [{"t_s": d["t_s"], "form": d["form"], "pattern": d["pattern"], "n_rb": d["n_rb"], "u": d["u"],
+                   "f_lo_hz": d["f_lo_hz"], "log10_p": d["log10_p"]} for d in res.slots[:16]]
+    fe = res.per_scs[scs][0]
+    seg = b["segment"]
+    m.update(grid_offset(fc_hz, float(fe.cfo_hz[seg]), scs, ppm))
+    m["cp_metric"] = round(float(fe.cp_metric[seg]), 3)
+    if pcis:
+        m["paired_pci_groups"] = sorted({int(p) % 30 for p in pcis})
+    return m
+
+
+class NrUlVerifier(Verifier):
+    """NR PUSCH DM-RS comb patterns of a slot (DFT-s-OFDM anywhere, CP-OFDM in FDD uplink bands) at 15 / 30 kHz."""
+
+    waveform_id = WAVEFORM_ID
+    name = "5G NR uplink (PUSCH DM-RS comb, 15 / 30 kHz)"
+    bandwidth_hz = 4.5e6
+    oversample = 1.25
+    centre_rule = "box"
+    min_snr_db = -10.0
+    min_duration_s = 0.0015
+    cost = 4.0
+    signature = ("PUSCH DM-RS configuration type 1: every 2nd subcarrier of the allocation, the other comb empty, in 2-4 "
+                 "symbols of a 14-symbol slot at offsets of TS 38.211 Table 6.4.1.1.3-3 (type A l0 = 2 / 3 + pos1..pos3, "
+                 "type B), at 15 or 30 kHz with the NR CP; DFT-s-OFDM: an NR low-PAPR sequence on the comb (30 groups); "
+                 "CP-OFDM (Gold DM-RS, not searchable blind): the comb alone, in FDD uplink bands only")
+    false_alarm = (
+        "Per symbol and hypothesis (allocation x comb): comb F test p = P(F(2L, 2L) <= other / RS comb energy) (exact "
+        "for Gaussian data; measured 0.0101 at p = 0.01 on 2e5 noise trials); low-PAPR test on the comb as lte_ul "
+        "(Rayleigh-randomised phases, Beta(W, L-W) window bound, measured <= 1.0 x). A pattern symbol counts when its "
+        "own p <= 1e-3 x (2 combs x its allocation hypotheses [x 60 labels]) and it holds >= 1/4 of the mean evidence. "
+        "Per class (SCS, form, pattern length k): N_k = sum over segments, first symbols and the 13 patterns of "
+        "prod(2 x hypotheses of each symbol) x (30 x 2^k same group | 60^k group hopping | 1 comb only); "
+        "log10 Pfa = min over classes of log10 N_k + log10 P(Erlang(k) > the class's best sum) + log10(classes "
+        "searched, <= 18). MEASURED (2026-12-19): 300 noise records and 200 with every symbol searched (comb form on): "
+        "0 verified, lowest bound 0.0; the 13 other synthetic waveforms at 20 dB, 5 cases each: 0 verified, lowest 0.0 "
+        "(before the comb-spread condition the comb form verified 8 narrowband FSK / FM waveforms: a tone on one comb); "
+        "LTE uplink frames incl. SRS, 40 cases at 10 and 25 dB: 0 verified, lowest 0.0; real downlink boxes: 0 verified; "
+        "the comb form forced on in the C-band TDD look verified the NR downlink's PDSCH DM-RS on 4 of 12 boxes (bound "
+        "down to -156): hence FDD uplink bands only")
+    sources = ("3GPP TS 38.211 V19.5.0 5.2.2, 5.3.1, 6.3.1.4, 6.4.1.1.1, 6.4.1.1.3",
+               "3GPP TS 38.214 6.1.2.2 (DFT-s-OFDM widths 2^a 3^b 5^c)",
+               "srsRAN_4G lib/src/phy/common/zc_sequence.c (second source of Tables 5.2.2.2-1..-4)")
+
+    def verify(self, em, cand=None):
+        t_start = time.time()
+        if em.snr_db is not None and em.snr_db < self.min_snr_db:
+            r = self.skipped(f"SNR {em.snr_db:.0f} dB")
+            r.seconds = time.time() - t_start
+            return r
+        try:
+            iq, fs, t0, band = cut(em, self.oversample)
+        except OutOfSpan:
+            r = self.skipped("band outside the source")
+            r.seconds = time.time() - t_start
+            return r
+        cells = dl_cells(em, cand, "nr")
+        try:
+            r = self._verify_band(iq, fs, em.fc, band, [c["pci"] for c in cells], lo_ppm(cells), t0)
+        except Exception as ex:  # noqa: BLE001
+            r = VerifyResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
+        r.attempted = True
+        r.handoff.setdefault("fc_hz", em.fc)
+        r.handoff.setdefault("fs_hz", fs)
+        r.handoff["band_hz"] = band
+        r.seconds = time.time() - t_start
+        return r
+
+    def verify_iq(self, iq, fs, fc):
+        return self._verify_band(iq, fs, fc, min(self.bandwidth_hz, 0.9 * fs))
+
+    def _verify_band(self, iq, fs, fc, band, pcis=(), ppm=None, t0: float = 0.0):
+        if len(iq) < self.min_duration_s * fs:
+            return self.result(None, evidence=f"record shorter than {self.min_duration_s * 1e3:.1f} ms")
+        comb_form = N.in_fdd_uplink_band(fc)
+        res = search(iq, fs, fc, band, comb_form)
+        meas = measurements(res, fc, ppm, pcis)
+        meas["comb_form_enabled"] = comb_form
+        handoff = {"_search": res, "band_hz": band, "t0_s": t0, "comb_form": comb_form}
+        pfa = res.log10_pfa
+        meas["log10_pfa"] = round(pfa, 1)
+        if not res.best:
+            return self.result(None, evidence="no NR DM-RS comb pattern (no active segment, or no comb symbol)",
+                               measurements=meas, handoff=handoff)
+        b = res.best
+        if pfa <= -4.0:
+            ev = (f"NR PUSCH DM-RS at {b['scs_hz'] / 1e3:.0f} kHz: {res.form}, offsets {b['pattern']}, {b['n_rb']} RB at "
+                  f"{b['f_lo_hz'] / 1e6:.4f} MHz" + (f", group u {meas.get('dmrs_groups')}" if meas.get("dmrs_groups") else "")
+                  + f", {len(res.slots)} slot(s) passing alone (log10 Pfa {pfa:.1f})")
+        else:
+            ev = (f"no NR DM-RS slot: best {res.form} at {b['scs_hz'] / 1e3:.0f} kHz, log10 Pfa {pfa:.1f}"
+                  + ("" if comb_form else " (CP-OFDM comb form off outside FDD uplink bands)"))
+        return self.result(pfa, score=-pfa, evidence=ev, measurements=meas, handoff=handoff)
+
+
+VERIFIER = NrUlVerifier()
