@@ -186,3 +186,32 @@ def test_a_hopper_crossing_the_advertising_channel_does_not_relabel_the_advertis
     tried = dict(cl.attempts)
     assert tried["bluetooth_classic"] == Level.CONFIRMED and list(tried).index("bluetooth_classic") < list(tried).index("bluetooth_le")
     assert cl.waveform_id == "bluetooth_le" and cl.level == Level.CONFIRMED and cl.label.startswith("Bluetooth_LE")
+
+
+def test_cli_classify_own_evidence_and_the_band_evidence_switch(scene, tmp_path):
+    """`nacw classify` on the scene written as a SigMF recording with one annotation per burst (the advertiser's and the
+    hopper's boxes on 2426 MHz form one track, as a detector's would): the default run labels from own evidence and
+    writes the in_band / coexist columns; --band-evidence reproduces the ladder before phase 5F (no in_band, no
+    coexist) on the same tracks."""
+    import csv
+    import json
+
+    from nacw import cli
+    src, truth = scene
+    stem = "scene_2g4"
+    (tmp_path / f"{stem}.sigmf-data").write_bytes(np.asarray(src.iq, dtype=np.complex64).tobytes())
+    anns = [{"core:sample_start": int(a * FS), "core:sample_count": max(1, int((b - a) * FS)), "core:freq_lower_edge": info["f"] - 0.5 * info["bw"],
+             "core:freq_upper_edge": info["f"] + 0.5 * info["bw"], "core:label": "signal"} for info in truth.values() for a, b in info["bursts"]]
+    (tmp_path / f"{stem}.sigmf-meta").write_text(json.dumps({"global": {"core:datatype": "cf32_le", "core:sample_rate": FS, "core:version": "1.0.0"},
+                                                             "captures": [{"core:sample_start": 0, "core:frequency": FC}], "annotations": anns}))
+    rows = {}
+    for mode, extra in (("own", []), ("band", ["--band-evidence"])):
+        assert cli.main(["classify", str(tmp_path / f"{stem}.sigmf-meta"), "--attempt-decode", "--no-write", "--quiet",
+                         "--report-dir", str(tmp_path / mode)] + extra) == 0
+        with open(tmp_path / mode / "lut_regions.csv", newline="") as f:
+            rows[mode] = list(csv.DictReader(f))
+    assert [r["track"] for r in rows["own"]] == [r["track"] for r in rows["band"]]
+    assert all(r["in_band"] == "" and r["coexist"] == "" for r in rows["band"])
+    assert all("in_band" in r and "coexist" in r for r in rows["own"])
+    wifi = [r for r in rows["own"] if float(r["bw_hz"]) > 10e6]
+    assert wifi and wifi[0]["estimate"].startswith("WiFi_2.4GHz") and wifi[0]["level"] == "confirmed", wifi[0]
