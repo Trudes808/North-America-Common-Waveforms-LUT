@@ -196,6 +196,9 @@ class LiveConfig:
     max_children: int = 24
     max_child_work_s: float = 20.0        # stage 1 + 2 + 3 seconds spent on one parent's children per split
     child_stop_after: int = 3             # a parent's remaining children are dropped after this many in a row (0: never)
+    identity_links: bool = True           # an attempt's lone BR/EDR / LE-data packets are scored against identities other entries
+                                          # confirmed (phase 6B hooks: Verifier.bound_linked, Demodulator.check_linked)
+    linked_ungated: bool = True           # ... searching a waveform skipped on the stage-1 SNR again without that gate
     split_share: float = 0.0              # splits run ahead of other work while they have used less than this share of the
                                           # budget given so far (else only when nothing else is ready). Off: at 0.05 on LMR 800
                                           # at 1x the children it found starved in the intake queue (0 of 13, against 12 of 13)
@@ -379,6 +382,7 @@ class LiveClassifier:
         self._child_miss: dict[str, int] = {}        # child -> consecutive checks that missed its signature
         self._child_rank: dict[str, tuple] = {}      # child entry -> (0 raster / 1 blind, -energy): the likely ones first
         self._won_view: dict[str, object] = {}       # entry -> the window its best verifying attempt ran on (coexist probes)
+        self._known: dict[str, dict] = {}            # identity-linked waveform -> {identity: [info, entries that confirmed it]}
         self._child_drops: dict[str, int] = {}       # split parent -> its children dropped in a row
         self._rechecks: dict[str, Detection] = {}    # stale settled entry -> the detection that saw it again
         self._split_queue: dict[str, float] = {}     # parent entry -> stream time it was queued
@@ -403,9 +407,10 @@ class LiveClassifier:
                                       "overruns", "dropped", "steps", "splits", "children", "merged_on_verify", "stage1_batches",
                                       "stage1_earlier", "carrier_explained", "merged_into_carrier", "child_checks", "child_check_ok",
                                       "child_check_weak", "child_check_misses", "child_reopened", "child_check_runs",
-                                      "children_stopped")}
+                                      "children_stopped", "linked_verified", "linked_confirmed", "linked_searches", "linked_own")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0, "child_checks": 0.0}
+        self.linked_s = 0.0                          # of stage23: the identity-linked searches and decodes (_linked)
         self.overrun_s = 0.0
         self.trace: list[dict] = []                  # one row per worked item (replay reports)
         self.spot_log: list[dict] = []               # spot checks that found new parameters (what contradicted)
@@ -1266,6 +1271,9 @@ class LiveClassifier:
                 dn = self._only(dn, e.waveform_id)        # verified, waiting for more signal: only its waveform is tried again
             t0 = time.perf_counter()
             best, cl = cascade.apply_ladder(t, sdw, dn[0], dn[1], view, self.cfg.max_protocols, None, dn.alternatives)
+            if self.cfg.identity_links and cl.level < Level.CONFIRMED:
+                cl = self._linked(e, t, sdw, dn, view, cl) or cl
+            self._learn_identities(e, cl)
             dt = time.perf_counter() - t0
             secs += dt
             for w, lv in cl.attempts:
@@ -1308,6 +1316,109 @@ class LiveClassifier:
         nxt = self._next_window(e)
         src = ev[-1].source
         return nxt >= 1.5 * last_window_s and src is not None and src.duration >= 1.2 * last_window_s
+
+    # ------------------------------------------------------------------ identity-linked evidence (phase 6B hooks, live)
+    def _learn_identities(self, e: Entry, cl) -> None:
+        """Identities (a BR/EDR piconet's LAP, an LE link's access address and CRCInit) the confirmed results of an attempt
+        name (Demodulator.confirmed_identities), with the entries that confirmed them. Kept in memory only: they are device
+        and link identities, never written to the ledger or a report."""
+        for d in cl.demod:
+            dem = registry.demodulator(d.waveform_id)
+            if not d.events or not getattr(dem, "identity_linked", False):
+                continue
+            for g, info in dem.confirmed_identities(d.events, d.search).items():
+                self._known.setdefault(d.waveform_id, {}).setdefault(g, [info, set()])[1].add(e.eid)
+
+    def _linked(self, e: Entry, t: Track, sdw: dict, dn, view, cl):
+        """An attempt that verified nothing of an identity-linked waveform (BR/EDR, LE data: a lone packet on a new hop
+        channel) while other entries have confirmed identities of that waveform: its events are re-scored against those
+        identities (Verifier.bound_linked; with a verified figure, the demodulator on it and Demodulator.check_linked),
+        as the file pipeline scores a box (pipeline.boxes._linked: the linked figure carries a factor 2 for the choice,
+        the integrity bits one bit; an entry never vouches for itself). A waveform the ladder skipped on the stage-1 SNR
+        is searched again without that gate first (`linked_ungated`; file mode's rule since phase 6G: in a busy band
+        the floor beside a box is often another emitter, and Bluetooth packets well over the band's floor measured 0 dB);
+        a result that verifies on its own events then stands as its own. Returns the upgraded Classification, or None."""
+        from dataclasses import replace
+        from ..core.types import Emission
+        from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
+        from .confidence import ladder
+        best = None
+        em = Emission(source=view, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=None, track_id=t.tid)
+        for w, _ in list(cl.attempts):
+            ver, dem = registry.verifier(w), registry.demodulator(w)
+            if ver is None or dem is None or not getattr(dem, "identity_linked", False):
+                continue
+            known = {g: x[0] for g, x in self._known.get(w, {}).items() if x[1] - {e.eid}}
+            if not known:
+                continue
+            n_known = len(self._known[w])
+            m = next((x for x in dn[1] if w in x.entry.get("waveforms", [])), None)
+            v = next((x for x in cl.verify if x.waveform_id == w), None)
+            d = None
+            if v is not None and v.verified:
+                continue                                 # its own result stands (the ladder read it)
+            if (v is None or not v.attempted) and self.cfg.linked_ungated:
+                t0 = time.perf_counter()
+                try:
+                    with blas_threads(1):
+                        v = ver.verify(em)
+                        d = dem.demod(em, v) if v.verified else None
+                except Exception:  # noqa: BLE001
+                    v = None
+                self.stats["linked_searches"] += 1
+                self.linked_s += time.perf_counter() - t0
+                if v is not None and v.verified:          # verified on its own events
+                    self.stats["linked_own"] += 1
+                    level, conf, why = ladder(float(m.conf) if m is not None else 0.0, v, d)
+                    if best is None or (int(level), conf) > (int(best[0]), best[1]):
+                        best = (level, conf, why, w, v, d, m, "own")
+                    continue
+            if v is None or not v.events:
+                continue
+            lv = [x for x in v.events if x.group in known]
+            if not lv:
+                continue
+            p = ver.bound_linked(lv, v.search, known, n_known)
+            p = None if p is None else min(0.0, p + math.log10(2.0))
+            if p is None or p > VERIFY_MAX_LOG10_PFA:
+                continue
+            self.stats["linked_verified"] += 1
+            v2 = replace(v, verified=True, log10_pfa=p, events=list(lv), handoff=dict(v.handoff),
+                         evidence=f"identity-linked: {len(lv)} events of {n_known} known identities, log10 Pfa {p:.1f}")
+            d2 = None
+            t0 = time.perf_counter()
+            try:
+                with blas_threads(1):
+                    d = dem.demod(em, v2)
+            except Exception:  # noqa: BLE001
+                d = None
+            self.linked_s += time.perf_counter() - t0
+            if d is not None and d.events:
+                ld = [x for x in d.events if x.group in known]
+                if ld:
+                    bits, ok, weak = dem.check_linked(ld, d.search, known, n_known)
+                    bits = max(0.0, bits - 1.0) if ok else 0.0
+                    d2 = replace(d, ok=ok, weak=bool(weak), integrity_bits=float(bits), n_ok=len(ld), events=list(ld), fields={},
+                                 evidence=f"identity-linked: {len(ld)} checks of {n_known} known identities, {bits:.0f} integrity bits")
+            level, conf, why = ladder(float(m.conf) if m is not None else 0.0, v2, d2)
+            self.stats["linked_confirmed"] += int(level == Level.CONFIRMED)
+            if best is None or (int(level), conf) > (int(best[0]), best[1]):
+                best = (level, conf, why, w, v2, d2, m, "linked")
+        if best is None or (int(best[0]), best[1]) <= (int(cl.level), cl.confidence):
+            return None
+        level, conf, why, w, v2, d2, m, how = best
+        cl.verify.append(v2)
+        if d2 is not None:
+            cl.demod.append(d2)
+        cl.attempts.append((w, level))
+        cl.level, cl.confidence, cl.waveform_id, cl.evidence = level, conf, w, why
+        if m is not None:
+            cl.label, cl.entry_id, cl.variant = m.label, m.entry.get("id", ""), (d2.variant if (how == "own" and d2 is not None and d2.ok and d2.variant) else "")
+        cl.alternatives, cl.resolved_by = [], (f"identity-linked:{w}" if how == "linked" else f"ungated:{w}")
+        cl.verified_by = f"{w}: {(d2 if (d2 is not None and d2.ok) else v2).evidence}"
+        if d2 is not None and d2.ok:
+            cl.payload, cl.encryption, cl.integrity_bits = d2.payload, d2.encryption, d2.integrity_bits
+        return cl
 
     def _channel_of(self, cl) -> tuple | None:
         """(centre, width) of the channel a verified or confirmed result places the entry on, or None (box-rule waveforms)."""
