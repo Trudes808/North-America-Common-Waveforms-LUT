@@ -117,10 +117,14 @@ def split_box(source, f_lo: float, f_hi: float, t0: float = 0.0, t1: float | Non
         floor = min(floor, float(np.median(P[out_b])))
     idx = np.where(inb)[0]
     Pb = P[idx]
+    # valleys are looked for on a spectrum smoothed to half the narrowest channel of the records (1 / 64 of the box
+    # blind): a null narrower than a channel (OFDM's DC sub-carrier) is not a gap between two signals
+    w_s = max(1, int(round(0.5 * min([r["width"] for r in recs], default=bw / 32.0) / (fs / nfft))))
+    Ps = 10 * np.log10(np.convolve(10 ** (Pb / 10), np.ones(w_s) / w_s, mode="same") + 1e-30) if w_s > 1 else Pb
     occ = Pb > floor + occ_db
     runs = []
-    for a, b in _runs(occ, close=1):
-        runs += _split_at_valleys(Pb, a, b, valley_db)
+    for a, b in _runs(occ, close=max(1, w_s)):
+        runs += _split_at_valleys(Ps, a, b, valley_db)
     df = fs / nfft
     summary.update({"floor_db": round(floor, 1), "runs": len(runs)})
     one_signal = len(runs) == 1 and (runs[0][1] - runs[0][0]) >= one_signal_frac * len(idx)
@@ -162,13 +166,13 @@ def split_box(source, f_lo: float, f_hi: float, t0: float = 0.0, t1: float | Non
     # 3. blind: runs no raster channel explains (never the single run of one wide signal)
     if not one_signal:
         for a, b in runs:
-            if used[a:b].mean() >= 0.5:
+            if used[a:b].any():
                 continue
             kids.append({"f_lo": float(f[idx[a]]), "f_hi": float(f[idx[b - 1]] + df), "method": "blind", "energy_db": float(Pb[a:b].max() - floor)})
     # 4. on / off times per child, from the rows of its own band
     row_s = nfft / fs
     out = []
-    for k in sorted(kids, key=lambda k: -k["energy_db"]):
+    for k in sorted(kids, key=lambda k: (k["method"] == "blind", -k["energy_db"])):
         if any(abs(0.5 * (k["f_lo"] + k["f_hi"]) - 0.5 * (o["f_lo"] + o["f_hi"])) < 0.25 * (k["f_hi"] - k["f_lo"]) for o in out):
             continue                                     # two records on one raster point: one child
         m = (f >= k["f_lo"]) & (f <= k["f_hi"])

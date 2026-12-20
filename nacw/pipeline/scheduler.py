@@ -304,6 +304,7 @@ class LiveClassifier:
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0, "siblings": 0.0}
         self.overrun_s = 0.0
         self.trace: list[dict] = []                  # one row per worked item (replay reports)
+        self.spot_log: list[dict] = []               # spot checks that found new parameters (what contradicted)
 
     # ------------------------------------------------------------------ submit: the gate without measurement
     def submit(self, detections: list[Detection], now: float | None = None, look: str | None = None, count_frame: bool = True) -> list[DetectionLabel]:
@@ -793,6 +794,9 @@ class LiveClassifier:
             return
         # something with new parameters on this footprint: one new pending entry, measured
         self.stats["spot_new"] += 1
+        if len(self.spot_log) < 200:
+            self.spot_log.append({"t": round(self.now, 4), "entry": eid, "label": e.label, "fc_mhz": round(d.fc / 1e6, 4), "bw_khz": round(d.bw / 1e3, 1),
+                                  "why": "; ".join(compare_params(p, e.params, led.tol)) or "geometry"})
         n = Entry(led.new_id(), [Footprint(d.f_lo, d.f_hi, d.bin_hz)], p, stage="measured", look=d.look, first_seen=self.now,
                   last_seen=self.now, detections=1, frames=1, stage1_s=dt, parent=d.parent, kind="child" if d.parent else "detection",
                   note=f"spot check of {eid}: " + "; ".join(compare_params(p, e.params, led.tol))[:160])

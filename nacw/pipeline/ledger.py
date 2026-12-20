@@ -12,7 +12,8 @@ Two tests decide whether a detection is something the ledger already knows:
   * `geometry_match` (no measurement): the detection's box has the same footprint as one an entry was seen with,
     centre and width within the tolerances of `Tolerances` (bins of the detector, or a fraction of the width).
   * `novelty` (with the detection's stage-1 descriptor): an entry explains a measured detection when the box is the
-    same footprint or lies inside the entry's channel, and no descriptor field contradicts the entry's parameter set
+    same footprint, lies inside the entry's channel, or is a fragment of one of its footprints (inside it, with edges
+    that are no edges: the power does not drop across them), and no descriptor field contradicts the entry's parameter set
     (modulation class, deviation, symbol-rate line, burst length, OFDM sub-carrier spacing, occupied bandwidth). A
     field measured on one side only is neutral. The tolerances are chosen from data (docs/dev/reports, phase 4S).
 
@@ -95,6 +96,7 @@ class Params:
     burst_s: float | None = None          # median burst length (coarse scale)
     duty: float | None = None             # fraction of the window on (coarse scale)
     ofdm_scs_hz: float | None = None      # OFDM sub-carrier spacing (cyclic-prefix correlation)
+    edge_db: float | None = None          # power drop across the box edges: small when the emission runs past the box
     temporal: str | None = None           # track temporal class
     n: int = 1                            # measurements behind these values
 
@@ -134,6 +136,8 @@ def params_from_sdw(sdw: dict | None, f_lo: float, f_hi: float, temporal: str | 
         p.duty = float(c["duty"])
     if o.get("scs_hz") and o.get("peaks") and o["peaks"][0].get("ratio", 0) >= 6:
         p.ofdm_scs_hz = float(o["scs_hz"])
+    if m.get("edge_drop_db") is not None:
+        p.edge_db = float(m["edge_drop_db"])
     return p
 
 
@@ -148,6 +152,9 @@ class Tolerances:
     bw_bins: float = 3.0                  # geometry: |delta width| <= max(bw_bins x bin, bw_frac x width)
     bw_frac: float = 0.35
     channel_slack_bins: float = 1.0       # a box inside an entry's channel (+- this many bins) is a fragment of it
+    fragment_edge_db: float | None = 3.0  # a box inside a footprint whose edges are no edges (power drop across them below
+                                          # this) is a fragment of that emission; None: fragments only inside a channel
+    fragment_obw_ratio: float | None = 1.5   # ... or whose occupied bandwidth is this many times its box (runs past it)
     class_min_conf: float = 0.6           # classes contradict only when both are at least this confident ...
     class_min_snr_db: float = 10.0        # ... and both measured at this SNR or better
     class_groups: tuple = (("fm", "fsk", "cw"), ("psk",), ("ofdm",), ("am",), ("pulse",), ("css",), ("vsb",))
@@ -175,9 +182,10 @@ def _group(cls: str | None, tol: Tolerances) -> int | None:
     return None
 
 
-def compare_params(a: Params, b: Params, tol: Tolerances = TOLERANCES) -> list[str]:
+def compare_params(a: Params, b: Params, tol: Tolerances = TOLERANCES, fragment: bool = False) -> list[str]:
     """The descriptor fields on which two parameter sets contradict each other (empty = compatible). Geometry is
-    not compared here (geometry_match / Entry.holds)."""
+    not compared here (Entry.relation). `fragment`: `a` is measured on a box cut out of `b`'s emission, so its
+    occupied bandwidth says nothing."""
     out = []
     snr_a, snr_b = a.snr_db if a.snr_db is not None else -99.0, b.snr_db if b.snr_db is not None else -99.0
     ga, gb = _group(a.mod_class, tol), _group(b.mod_class, tol)
@@ -198,7 +206,7 @@ def compare_params(a: Params, b: Params, tol: Tolerances = TOLERANCES) -> list[s
             out.append(f"burst {a.burst_s * 1e3:.3g} vs {b.burst_s * 1e3:.3g} ms")
     if a.ofdm_scs_hz and b.ofdm_scs_hz and abs(a.ofdm_scs_hz - b.ofdm_scs_hz) > tol.scs_tol * max(a.ofdm_scs_hz, b.ofdm_scs_hz):
         out.append(f"OFDM spacing {a.ofdm_scs_hz:.0f} vs {b.ofdm_scs_hz:.0f} Hz")
-    if a.obw_hz and b.obw_hz and min(snr_a, snr_b) >= tol.obw_min_snr_db:
+    if a.obw_hz and b.obw_hz and min(snr_a, snr_b) >= tol.obw_min_snr_db and not fragment:
         r = max(a.obw_hz, b.obw_hz) / max(min(a.obw_hz, b.obw_hz), 1.0)
         if r > tol.obw_ratio:
             out.append(f"OBW {a.obw_hz / 1e3:.0f} vs {b.obw_hz / 1e3:.0f} kHz")
@@ -312,6 +320,40 @@ class Entry:
         s = tol.channel_slack_bins * bin_hz
         return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s
 
+    def in_footprint(self, f_lo: float, f_hi: float, bin_hz: float, params: Params | None, tol: Tolerances = TOLERANCES) -> bool:
+        """Part of the same emission as one of the entry's footprints: a narrower box inside it whose edges are no
+        edges (the power does not drop across them, or its occupied bandwidth runs past the box), or a wider box
+        holding it when the footprint's own edges were no edges (the entry was first seen as a fragment)."""
+        if tol.fragment_edge_db is None:
+            return False
+
+        def cut(p: Params | None, width: float) -> bool:
+            if p is None:
+                return False
+            if p.edge_db is not None and p.edge_db < tol.fragment_edge_db:
+                return True
+            return bool(tol.fragment_obw_ratio and p.obw_hz and p.obw_hz >= tol.fragment_obw_ratio * width)
+
+        w = f_hi - f_lo
+        for fp in self.footprints:
+            s = tol.channel_slack_bins * max(bin_hz, fp.bin_hz)
+            if f_lo >= fp.f_lo - s and f_hi <= fp.f_hi + s and w < fp.bw and cut(params, w):
+                return True
+            if f_lo <= fp.f_lo + s and f_hi >= fp.f_hi - s and w > fp.bw and fp is self.footprints[0] and cut(self.params, fp.bw):
+                return True
+        return False
+
+    def relation(self, f_lo: float, f_hi: float, bin_hz: float, params: Params | None = None, tol: Tolerances = TOLERANCES) -> str | None:
+        """How a box relates to the entry: "footprint" (same shape), "channel" (inside the channel a stage placed the
+        entry on), "fragment" (inside a footprint, edges that are no edges), or None."""
+        if self.same_footprint(f_lo, f_hi, bin_hz, tol):
+            return "footprint"
+        if self.in_channel(f_lo, f_hi, bin_hz, tol):
+            return "channel"
+        if self.in_footprint(f_lo, f_hi, bin_hz, params, tol):
+            return "fragment"
+        return None
+
     def add_footprint(self, f_lo: float, f_hi: float, bin_hz: float, max_n: int = 16, tol: Tolerances = TOLERANCES) -> None:
         for fp in self.footprints:
             dfc, dbw = tol.geometry_tol(max(bin_hz, fp.bin_hz), max(f_hi - f_lo, fp.bw))
@@ -424,9 +466,10 @@ class Ledger:
         for e in self.overlap(f_lo, f_hi, states):
             if e.eid in exclude:
                 continue
-            if not (e.same_footprint(f_lo, f_hi, bin_hz, self.tol) or e.in_channel(f_lo, f_hi, bin_hz, self.tol)):
+            rel = e.relation(f_lo, f_hi, bin_hz, params, self.tol)
+            if rel is None:
                 continue
-            if compare_params(params, e.params, self.tol):
+            if compare_params(params, e.params, self.tol, fragment=rel != "footprint"):
                 continue
             if best is None or (int(e.level), e.detections) > (int(best.level), best.detections):
                 best = e
