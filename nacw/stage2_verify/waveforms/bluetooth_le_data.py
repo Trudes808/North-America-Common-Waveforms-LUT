@@ -1,0 +1,150 @@
+"""Bluetooth LE beyond legacy 1M advertising, signature: LE 1M and LE 2M packets with any access address (connections on
+the data channels, secondary advertising), found blind and checked by the CRC initialisation value distinct packets of
+one access address share.
+
+The bluetooth_le verifier tests the advertising access address 0x8E89BED6 at 1 Msym/s on 37 / 38 / 39; a connection uses
+its own random AA and CRCInit on the 37 data channels, very often at 2 Msym/s (LE 2M). Both are unknown to a passive
+receiver, but each packet carries them: the AA after the preamble, the CRCInit by running the CRC-24 register backwards
+from the received CRC over the received PDU (nacw/core/ble/le_phy.py). Two DIFFERENT PDUs (header or payload differ:
+the sequence bits of a central / peripheral exchange are enough) that imply the same CRCInit agree on 24 bits that a
+random burst matches with probability 2^-24 per pair; identical copies are counted once (a repeated burst agrees with
+itself). On air (2026-11 captures) these are LE 2M connection events: empty PDUs 44 us long in pairs 194 us apart
+(T_IFS 150 us), deviation 300-500 kHz.
+
+  front_end(iq, fs, rate)   4 samples per symbol at 1 or 2 Msym/s, channel filter, bursts, each burst's offset removed
+  search(fe, rate, channel) preambles (8 / 16 alternating bits, <= 1 error), AA, de-whitened header, CRCInit
+  VERIFIER                  verified when some AA's distinct PDUs agree on one CRCInit (or the advertising AA's PDUs pass
+                            CRC-24 with 0x555555 at 2 Msym/s; at 1 Msym/s that is bluetooth_le's signature) beyond chance
+
+False alarm. A link of k distinct PDUs agreeing on one CRCInit: P <= sum over AA groups g of C(n_g, k) 2^(-24 (k - 1)),
+n_g the distinct PDUs of group g with a complete CRC (every group and every k-subset is a chance); the AA repeat is not
+counted (a structured source repeats its own bits). The advertising AA at 2M: k CRC passes with the known CRCInit among
+n candidates: C(n, k) 2^(-24 k). Both rates are tried: + log10 2.
+Sources: Bluetooth Core Specification 6.0 Vol 6 Part A (LE 2M: 2 Msym/s, +-500 kHz), Part B 2.1-2.4 (preamble, AA,
+data-channel PDU, CRC); Sniffle (CRCInit recovery from a packet), via nacw/core/ble/le_phy.py.
+"""
+from __future__ import annotations
+
+import dataclasses
+import math
+
+import numpy as np
+
+from ...core.ble import le_phy
+from ...core.dsp.recent import RecentResults
+from ..base import LOG10_2, Verifier
+
+WAVEFORM_ID = "bluetooth_le_data"
+RATES = (2e6, 1e6)
+MAX_BOX_HZ = 4e6
+DEV_RANGE_HZ = {1e6: (90e3, 350e3), 2e6: (200e3, 700e3)}
+
+
+def le_channels(fc_box: float, bw_box: float) -> list[float]:
+    """The 2 MHz LE channel a box can mean (the nearest within 0.7 MHz of its centre); none for a box wider than 4 MHz."""
+    if bw_box > MAX_BOX_HZ:
+        return []
+    k = int(round((fc_box - 2402e6) / 2e6))
+    f = 2402e6 + 2e6 * k
+    return [f] if 0 <= k <= 39 and abs(fc_box - f) <= 0.7e6 else []
+
+
+def front_end(iq, fs: float, rate: float):
+    return le_phy.le_front_end(iq, fs, rate)
+
+
+def search(fe, rate: float, channel: int):
+    return le_phy.le_packets(fe, rate, channel)
+
+
+def _log10_sum_comb(sizes: list[int], k: int) -> float:
+    terms = [math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1) for n in sizes if n >= k]
+    if not terms:
+        return 0.0
+    m = max(terms)
+    return (m + math.log(sum(math.exp(t - m) for t in terms))) / math.log(10)
+
+
+def links(packets: list, rate: float) -> tuple[dict, float | None, str]:
+    """(confirmed links {AA: detail}, the bound of the best one, which kind). Packets outside the deviation window
+    of the rate are left out (a measurement, not counted)."""
+    lo, hi = DEV_RANGE_HZ[rate]
+    good = [p for p in packets if lo <= p.dev_hz <= hi and (rate > 1.5e6 or p.aa != le_phy.ADV_AA)]   # 1M advertising: bluetooth_le's
+    conf = le_phy.confirmed_links(good)
+    sizes = []
+    for aa, ps in le_phy.group_by_aa(good).items():
+        if aa != le_phy.ADV_AA:
+            sizes.append(len({p.extra.get("pdu") for p in ps if p.crc_init is not None}))
+    n_adv = sum(1 for p in good if p.aa == le_phy.ADV_AA and p.crc_init is not None)
+    best, kind = None, ""
+    for aa, v in conf.items():
+        k = v["agree"]
+        if aa == le_phy.ADV_AA:
+            b = (math.lgamma(n_adv + 1) - math.lgamma(k + 1) - math.lgamma(n_adv - k + 1)) / math.log(10) - 24 * k * LOG10_2
+            kd = f"advertising AA, {k} PDUs pass CRC-24 (0x555555)"
+        else:
+            b = _log10_sum_comb(sizes, k) - 24 * (k - 1) * LOG10_2
+            kd = f"one AA, {k} distinct PDUs on one CRCInit"
+        if best is None or b < best:
+            best, kind = b, kd
+    return conf, best, kind
+
+
+_RECENT = RecentResults(size=2)          # neighbouring tracks on one channel share the band's search (core/dsp/recent.py)
+
+
+class BluetoothLeDataVerifier(Verifier):
+    """LE 1M / LE 2M packets with any AA on one 2 MHz LE channel: CRCInit agreement of distinct PDUs."""
+
+    waveform_id = WAVEFORM_ID
+    name = "Bluetooth LE connections and LE 2M (any access address)"
+    bandwidth_hz = 3e6
+    oversample = 2.0
+    centre_rule = "box"                # snapped to the 2 MHz LE raster by centres() (no fixed-channel rule: see bluetooth_classic)
+    min_snr_db = 6.0
+    signature = ("LE 1M / 2M preamble (8 / 16 alternating bits, <= 1 error) + access address; distinct PDUs of one AA imply "
+                 "one CRCInit (CRC-24 run backwards); deviation 90-350 kHz (1M) / 200-700 kHz (2M)")
+    false_alarm = ("sum over AA groups of C(n_g, k) 2^-24(k-1) for k distinct PDUs on one CRCInit (the AA repeat not counted); "
+                   "advertising AA: C(n, k) 2^-24k; + log10 2 for the two rates")
+    sources = ("Bluetooth Core Specification 6.0 Vol 6 Part A 3, Part B 2.1-2.4, 3.1", "Sniffle (CRCInit recovery)")
+
+    def centres(self, em, cand=None):
+        return le_channels(em.fc, em.bw)
+
+    def verify(self, em, cand=None):
+        """Base-class verify, remembered per (capture, time window, channels, SNR skip): the result depends on nothing
+        else, so a second track on the same channel gets a copy instead of a second search."""
+        key = (em.t0, em.t1, tuple(self.centres(em, cand)), em.snr_db is not None and em.snr_db < self.min_snr_db)
+        r = _RECENT.get(em.source, key)
+        if r is None:
+            r = super().verify(em, cand)
+            _RECENT.put(em.source, key, r)
+        return dataclasses.replace(r, handoff=dict(r.handoff), measurements=dict(r.measurements))
+
+    def verify_iq(self, iq, fs, fc):
+        ch = le_phy.channel_index(fc)
+        best = None
+        for rate in RATES:
+            fe = front_end(iq, fs, rate)
+            pk, n_win = search(fe, rate, ch)
+            conf, b, kind = links(pk, rate)
+            pfa = None if b is None else min(0.0, b + LOG10_2)
+            cand = (pfa, rate, fe, pk, n_win, conf, kind)
+            if best is None or (pfa is not None and (best[0] is None or pfa < best[0])):
+                best = cand
+        pfa, rate, fe, pk, n_win, conf, kind = best
+        n_link_pk = sum(v["agree"] for v in conf.values())
+        devs = [p.dev_hz for p in pk if p.aa in conf]
+        meas = {"rate_hz": rate, "channel_index": ch, "candidates": len(pk), "links": len(conf), "link_packets": n_link_pk,
+                "windows": n_win, "bursts": int(len(fe.start)), "deviation_hz": round(float(np.median(devs))) if devs else None,
+                "bound": kind}
+        if conf:
+            ev = (f"LE {rate / 1e6:.0f}M: {len(conf)} access addresses with distinct PDUs on one CRCInit ({n_link_pk} PDUs), "
+                  f"deviation {meas['deviation_hz']} Hz, bound: {kind}, log10 Pfa {pfa:.1f}")
+        else:
+            ev = f"no LE access address with two distinct PDUs on one CRCInit ({len(pk)} preambles, 1M and 2M tried)"
+        return self.result(pfa if conf else None, score=float(n_link_pk), evidence=ev, measurements=meas,
+                           handoff={"rate_hz": rate, "channel_index": ch, "windows": n_win, "_front_end": fe, "_packets": pk})
+
+
+VERIFIER = BluetoothLeDataVerifier()
