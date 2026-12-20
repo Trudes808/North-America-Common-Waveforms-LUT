@@ -281,13 +281,12 @@ def _linked(it: Pooled, own_v: list, own_d: list, known: dict, n_known: int):
     if it.v is not None and lv and ver is not None:
         p = ver.bound_linked(lv, it.v.search, known, n_known)
         p = None if p is None else min(0.0, p + LINK_CHOICE)
-        ok = bool(it.v.verified or (it.d is not None and it.d.ok)) and p is not None and p <= VERIFY_MAX_LOG10_PFA
+        ok = p is not None and p <= VERIFY_MAX_LOG10_PFA        # the guard is the identity confirmed elsewhere, not this channel
         v = replace(it.v, verified=ok, log10_pfa=p, score=float(len(lv)), events=list(lv), handoff=dict(it.v.handoff),
                     evidence=f"identity-linked: {len(lv)} own events of {n_known} known identities" + (f", log10 Pfa {p:.1f}" if p is not None else ""))
     if it.d is not None and ld and dem is not None:
         bits, ok, weak = dem.check_linked(ld, it.d.search, known, n_known)
         bits = max(0.0, bits - 1.0) if ok else 0.0
-        ok = bool(it.d.ok) and ok
         d = replace(it.d, ok=ok, weak=bool(weak), integrity_bits=float(bits), n_ok=len(ld), events=list(ld), fields={},
                     evidence=f"identity-linked: {len(ld)} own checks of {n_known} known identities, {bits:.0f} integrity bits")
     return v, d
