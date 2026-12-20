@@ -2,7 +2,7 @@
 formats that ride on its packets (`ble_beacons_trackers`), so that either waveform's files plus nacw/core are enough
 to lift it out.
 
-    fe = front_end(iq, fs)                         # 8 MSps, filters, bursts, discriminator, per-burst DC
+    fe = front_end(iq, fs)                         # 8 MSps, filters, bursts (hysteresis), discriminator, per-burst DC
     hits, n_win = search(fe)                       # preamble + access address 0x8E89BED6, <= 2 errors, 2 preamble forms
     r = signature(iq, fs, fc, log10_pattern_pfa)   # the bluetooth_le signature test: bound, measurements, handoff
     pdus, n_tried = adv_pdus(fe, hits, channel)    # [(hit index, PDU bytes = header + payload)] whose CRC-24 passes
@@ -20,7 +20,12 @@ import numpy as np
 
 from ..backend import to_host, xp_of
 from ..bits import bits_lsb_to_bytes, bytes_to_bits_lsb, int_to_bits
-from ..dsp.fsk import FskFront, find_sync, fsk_front_end, n_windows, phases_soft
+from ..dsp.fm import inst_freq
+from ..dsp.fsk import FskFront, find_sync, lowpass, n_windows, phases_soft
+from ..dsp.hysteresis import find_segments_hysteresis
+from ..dsp.resample import resample_to
+from ..dsp.segments import run_labels, segment_median
+from ..dsp.sync import center, segments_mask
 from ..fec.gf2 import crc_value
 
 ADV_AA = 0x8E89BED6
@@ -43,12 +48,37 @@ PDU_TYPES = {0: "ADV_IND", 1: "ADV_DIRECT_IND", 2: "ADV_NONCONN_IND", 3: "SCAN_R
 MAX_BODY_BITS = 16 + 8 * 255 + 24
 CRC_INIT = 0x555555
 CRC_POLY = 0x00065B
+BURST_HIGH_DB, BURST_LOW_DB = 8.0, 4.0    # a burst rises above floor + 8 dB somewhere and lasts while above floor + 4 dB
 
 
 # ------------------------------------------------------------------------------------------ front end and search
 def front_end(iq, fs: float) -> FskFront:
-    """8 MSps, 1.1 MHz channel filter, bursts (4 us smoothing, >= 40 us), centring, 0.75 MHz filter, discriminator."""
-    return fsk_front_end(iq, fs, FS, pre_cut=1.1e6, smooth_s=4e-6, min_len_s=40e-6, gap_s=2e-6, post_cut=0.75e6)
+    """8 MSps, 1.1 MHz channel filter, bursts (4 us smoothing, >= 40 us, hysteresis 8 / 4 dB over the floor), centring,
+    0.75 MHz filter, discriminator, per-burst DC removed. The chain of nacw.core.dsp.fsk.fsk_front_end with its burst
+    finder replaced by nacw.core.dsp.hysteresis: the single 8 dB line cut packets at 7-9 dB SNR into fragments shorter
+    than the sync word, so verification fell from 20 / 20 at 6 dB to 3 / 20 at 8 dB (tests/test_wf_bluetooth_le.py)."""
+    xp = xp_of(iq)
+    y, fs2 = resample_to(iq, fs, FS, method="poly")
+    y = lowpass(y, fs2, 1.1e6)
+    st, en, cnt = find_segments_hysteresis(y, fs2, 4e-6, 40e-6, high_db=BURST_HIGH_DB, low_db=BURST_LOW_DB, gap_s=2e-6)
+    n = int(y.shape[-1])
+    on = segments_mask(st[None, :], en[None, :], xp.asarray(cnt).reshape(1), n)[0]
+    y, off = center(y, fs2, on=on)
+    y = lowpass(y, fs2, 0.75e6)
+    k = int(to_host(cnt))
+    start = to_host(st)[:k].astype(np.int64)
+    end = to_host(en)[:k].astype(np.int64)
+    whole = k == 1 and start[0] == 0 and end[0] == n
+    f = inst_freq(y, fs2, same_length=True)
+    dcv = np.zeros(k)
+    if k:
+        row = xp.zeros(k, dtype=xp.int64)
+        s_x, e_x = xp.asarray(start), xp.asarray(end)
+        med = segment_median(f[None, :], row, s_x, e_x)
+        lab = run_labels(row, s_x, e_x, (1, n), xp)
+        f = xp.where(lab >= 0, f - med[xp.maximum(lab, 0)], 0).astype(xp.float32)
+        dcv = to_host(med).astype(np.float64)
+    return FskFront(y, fs2, f, start, end, float(to_host(off)), dcv, whole)
 
 
 def search(fe: FskFront) -> tuple[list[dict], int]:

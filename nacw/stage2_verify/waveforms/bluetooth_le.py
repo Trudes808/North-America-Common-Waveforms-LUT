@@ -3,8 +3,9 @@
 Reference implementation of a stage-2 verifier (see nacw/stage2_verify/base.py for the conventions). The receive chain
 is nacw/core/ble/adv_phy.py, shared with the formats that ride on these packets (ble_beacons_trackers):
 
-  front_end(iq, fs)   resample to 8 MSps (8 samples per bit), channel filter, bursts, carrier centring, discriminator,
-                      per-burst DC removal (nacw.core.dsp.fsk), on NumPy or CuPy
+  front_end(iq, fs)   resample to 8 MSps (8 samples per bit), channel filter, bursts (hysteresis: above floor + 8 dB
+                      somewhere, kept while above floor + 4 dB), carrier centring, discriminator, per-burst DC removal,
+                      on NumPy or CuPy
   search(fe)          the 40-bit preamble + access address, at most 2 bit errors, at every bit phase inside the
                       bursts (two preambles: the standard's and the complement the pre-2A test encoder sends);
                       one hit per packet
@@ -34,7 +35,8 @@ BLE_BIT_RATE = adv_phy.BIT_RATE
 
 
 def front_end(iq, fs: float) -> FskFront:
-    """8 MSps, 1.1 MHz channel filter, bursts (4 us smoothing, >= 40 us), centring, 0.75 MHz filter, discriminator."""
+    """8 MSps, 1.1 MHz channel filter, bursts (4 us smoothing, >= 40 us, hysteresis 8 / 4 dB), centring, 0.75 MHz
+    filter, discriminator (nacw/core/ble/adv_phy.py)."""
     return adv_phy.front_end(iq, fs)
 
 
