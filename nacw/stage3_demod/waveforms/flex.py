@@ -31,7 +31,9 @@ search (64-bit windows x 8 phases, search["windows"]):
 ONE frame: FIW and the 8 words of block 0 (1600/2) is 107 + 34.37 - log2 N, 128.2 at N = 9136 (the test
 transmitter's 0.75 s case), 121.8 at N = 7.7e5 (a 60 s capture); the FIW alone in a frame of n_f = 9 words read is
 15 - log2 9 + 34.37 - log2 N: 33.0 at N = 9136, 26.6 at N = 7.7e5 (24 is reached up to n_f = 56 at 60 s), where the
-integrity form gave 15 - log2 9 = 11.8 (a FIW alone was VERIFIED at most; with its sync it confirms).
+integrity form gave 15 - log2 9 = 11.8. Round 3, the floor of the stage-3 base (JOINT_MIN_CHECK_BITS = 16): a FIW
+alone (15 - log2 n_f < 16) gets no sync term and counts as before, 11.8 here, VERIFIED at most; a FIW and one more word
+of its frame (42.0) or two block words (38.0) pass the floor.
 Events (phase 5F): one per word that passes, with its bits (15 FIW, 15 BIW, 11), the FIW over its 32 bits, a block
 word over its 160 ms block (the words of a block are interleaved bit by bit across it), on the frame's carrier;
 group = its frame, stats["check_tries"] = n_f, the hit's sync term (log10_p) on the frame's first passing word only

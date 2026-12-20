@@ -16,7 +16,9 @@ of their PPM validity under noise, the test being symmetric in the two half chip
 the N preamble candidates of the verifier's search (search["windows"]) are worth
     sum (c + 34.0) - log2 C(N, k)  bits;
 a message handed on but not accepted (PPM-valid on 75 % of its bits, more failing than the verifier allows) has no
-located sync and counts c alone, net of the same window penalty. ONE clean DF17 is worth 58.0 - log2 N: 52.6 at
+located sync and counts c alone, net of log2 C(tried, n) over every message tried (round 3: as do messages whose
+check, net of its hypotheses, is below JOINT_MIN_CHECK_BITS = 16; a DF17 / DF11 parity, 24 / 17, is above it).
+ONE clean DF17 is worth 58.0 - log2 N: 52.6 at
 N = 43 (the test transmitter's 0.12 s case at 22 dB), 43.7 at N = 20000 (MAX_CANDIDATES, a capture full of replies);
 before, 24 - log2(messages tried) = 19.1 at the case's 30, below 24 for any one message among two or more. ok stays:
 a DF17/18, or two DF11 (one DF11 reaches 45.6 bits at N = 43 but stays not ok).
@@ -184,7 +186,7 @@ class ModeSAdsb1090(Demodulator):
         DF11 among them."""
         if not events:
             return 0.0, False, False
-        bits = joint_from(events, search.get("windows", len(events)))
+        bits = joint_from(events, search.get("windows", len(events)), search.get("tried", len(events)))
         dfs = [e.stats.get("df") for e in events]
         return bits, any(x in (17, 18) for x in dfs) or sum(1 for x in dfs if x == 11) >= 2, False
 

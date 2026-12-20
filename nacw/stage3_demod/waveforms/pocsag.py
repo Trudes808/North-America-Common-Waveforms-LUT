@@ -21,8 +21,10 @@ verifier's search (32-bit windows x bit phases x 2 polarities x 3 rates, search[
     sum over batches (11 j - log2 C(n_b, j) - log2 p) - log2 C(N, K)  bits.
 ONE full batch (16 of 16) is worth 176 + 22.95 - log2 N: 182.8 at N = 72058 (the test transmitter's 1.1 s case),
 177.0 at N = 4.0e6 (a 60 s capture); before, 176 - log2 C(n_tried, 16), 176 when it is the only batch read. A part of
-a batch with its sync: 3 codewords 30.7 bits (2: 21.9) at N = 72058, where the integrity form gave 33 - log2
-C(n_tried, 3), 19.0 at the 47 codewords of a three-batch transmission.
+a batch with its sync: 3 codewords 30.7 bits at N = 72058, where the integrity form gave 33 - log2 C(n_tried, 3), 19.0
+at the 47 codewords of a three-batch transmission. Round 3, the floor of the stage-3 base (JOINT_MIN_CHECK_BITS = 16,
+on 11 j - log2 C(n_b, j)): three codewords of a batch pass it, one or two do not and count alone net of the codewords
+tried (2 codewords: 15.1 bits, no sync term).
 Events (phase 5F): one per codeword that passes (11 bits), over its 32 bits, on the carrier of its transmission; group
 = its batch, stats["check_tries"] = n_b, and the batch's sync term (log10_p) on its first passing codeword only;
 search = {"tried": the codewords read, "windows": N}; check_events: the joint form per batch (joint_packets) with the

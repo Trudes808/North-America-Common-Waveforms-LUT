@@ -21,9 +21,11 @@ bits are fair coins under noise): p = 2 ball(21, 2) / 2^21 per window for the SC
 whatever the hit's own errors; its check (c = 16) was tried at m = 1 (SCM) or 2 (SCM+: the two CRC forms) hypotheses
 there. The N windows are those of the verifier's whole search, n21 + n24 (21-bit windows for SCM, 24-bit for SCM+, the
 rows' bits at the chosen offset; overlapping pieces twice): C(n21, k21) C(n24, k24) <= C(N, k), so k packets are worth
-sum (c - log2 m - log2 p) - log2 C(N, k). One SCM packet: 28.1 - log2 N, one SCM+ 29.8 - log2 N: 17.3 / 19.0 bits in
-the 0.25 s test record (N = 1814) where the integrity form gave 16 - log2(16 tried) = 12.0; two SCM packets 56.3 -
-log2 C(N, 2) = 35.6 there. The joint form is the better one while N < 2^12 x tried (packets' own bursts give ~200
+sum (c - log2 m - log2 p) - log2 C(N, k). One SCM packet: 28.1 - log2 N (17.3 bits in the 0.25 s test record, N =
+1814) where the integrity form gave 16 - log2(16 tried) = 12.0; two SCM packets 56.3 - log2 C(N, 2) = 35.6 there.
+Round 3, the floor of the stage-3 base (JOINT_MIN_CHECK_BITS = 16): an SCM packet's check sits on it (16 - log2 1) and
+keeps its sync term; an SCM+ packet's (16 - log2 2 = 15) is below it, so SCM+ counts its check alone, 16 - log2 C(tried,
+n), until the legacy ^0x1D0F hypothesis is dropped. The joint form is the better one while N < 2^12 x tried (packets' own bursts give ~200
 windows each): a cut full of foreign bursts (N up to 400 rows x 60 ms) is where it is not. One packet stays `weak`
 (VERIFIED) whatever its bits (it never reaches 24: that needs N <= 17); two or more may confirm.
 Events (phase 5F): one per packet whose check passes (16 bits, its sync term in log10_p and stats["check_tries"]), over

@@ -4,8 +4,12 @@ On each waveform's test transmitter case at 22 dB: (a) the demodulator's events 
 stats["check_tries"] its module docstring states; (b) the bits of one event, and of one packet, restricted with
 pipeline.attribution.restrict_demod, equal the documented formula; (c) one packet reaches 24 bits where the docstring
 says it does. POCSAG and FLEX check several words per located packet (a batch, a frame): the sync term is counted once
-per packet and the window penalty counts packets (core.joint_packets). EAS / SAME is not converted (its message rule
-already gives one decoded header ~157 bits; see the report of the conversion).
+per packet and the window penalty counts packets (core.joint_packets). Round 3, the floor (stage3_demod.base,
+JOINT_MIN_CHECK_BITS = 16): a packet's sync term is credited only when its own checks net of their hypotheses reach 16
+bits; below, its words count alone net of log2 C(tried, n) over the whole search. One POCSAG codeword (7.0) or two
+(15.1), and a FLEX FIW alone (15 - log2 n_f) stay below; three POCSAG codewords, a FIW and one more word of its frame,
+and every Mode S parity (24 / 17) pass it. EAS / SAME is not converted (its message rule already gives one decoded
+header ~157 bits; see the report of the conversion).
 
     python -m pytest tests/test_joint_g2.py
 """
@@ -25,7 +29,8 @@ from nacw.stage2_verify.base import log10_pattern_p
 from nacw.stage2_verify.waveforms import flex as flex2
 from nacw.stage2_verify.waveforms import mode_s_adsb_1090 as ms2
 from nacw.stage2_verify.waveforms import pocsag as pg2
-from nacw.stage3_demod.base import integrity_from
+from nacw.core.joint_packets import packet_check_bits
+from nacw.stage3_demod.base import JOINT_MIN_CHECK_BITS, integrity_from
 from nacw.stage3_demod.waveforms import pocsag as pg3
 
 from tests._stages import run_stages
@@ -111,26 +116,31 @@ def test_pocsag_one_sync_term_per_batch():
 def test_pocsag_one_codeword_one_batch_and_parts_of_it():
     _, d = _run("pocsag")
     n = d.search["windows"]
+    tried = d.search["tried"]
     es = next(iter(_batches(d).values()))
     a = -es[0].log10_p * L2
-    one = restrict_demod(d, [es[0]], "box")                      # the codeword carrying the sync
-    assert one.integrity_bits == pytest.approx(11.0 - math.log2(16) + a - math.log2(n), abs=1e-9)
+    one = restrict_demod(d, [es[0]], "box")                      # the codeword carrying the sync: 11 - log2 16 < floor
+    assert packet_check_bits([es[0]]) == pytest.approx(7.0) and 7.0 < JOINT_MIN_CHECK_BITS
+    assert one.integrity_bits == pytest.approx(integrity_from([11.0], tried), abs=1e-9)   # its word alone (7.0 at 16)
     assert not one.ok                                            # two codewords needed
     whole = restrict_demod(d, es, "box")                         # ONE packet: 11 j - log2 C(16, j) + a - log2 N
     j = len(es)
     assert whole.integrity_bits == pytest.approx(11.0 * j - _lg2c(16, j) + a - math.log2(n), abs=1e-9)
     assert whole.ok and whole.integrity_bits >= CONFIRM_MIN_INTEGRITY_BITS
     three, two = restrict_demod(d, es[:3], "box"), restrict_demod(d, es[:2], "box")
-    assert three.integrity_bits == pytest.approx(33.0 - _lg2c(16, 3) + a - math.log2(n), abs=1e-9)
-    assert three.integrity_bits >= CONFIRM_MIN_INTEGRITY_BITS > two.integrity_bits     # 30.7 / 21.9 (docstring)
+    assert packet_check_bits(es[:3]) >= JOINT_MIN_CHECK_BITS > packet_check_bits(es[:2])   # 23.9 / 15.1
+    assert three.integrity_bits == pytest.approx(33.0 - _lg2c(16, 3) + a - math.log2(n), abs=1e-9)     # 30.7
+    assert two.integrity_bits == pytest.approx(integrity_from([11.0, 11.0], tried), abs=1e-9)          # 15.1 at 16
+    assert three.integrity_bits >= CONFIRM_MIN_INTEGRITY_BITS > two.integrity_bits
     rest = restrict_demod(d, es[1:4], "box")                     # without the sync-carrying codeword: the words alone
-    assert rest.integrity_bits == pytest.approx(max(0.0, 33.0 - _lg2c(16, 3) - math.log2(n)), abs=1e-9)
+    assert rest.integrity_bits == pytest.approx(integrity_from([11.0] * 3, tried), abs=1e-9)
 
 
 def test_pocsag_window_penalty_counts_batches_not_codewords():
     _, d = _run("pocsag")
     n = d.search["windows"]
     by = _batches(d)
+    assert all(packet_check_bits(es) >= JOINT_MIN_CHECK_BITS for es in by.values())     # full batches: all credited
     total = sum(packet_bits(es) for es in by.values())
     assert d.integrity_bits == pytest.approx(total - _lg2c(n, len(by)), abs=1e-9)
     assert len(d.events) > len(by)
@@ -152,26 +162,28 @@ def test_flex_one_sync_term_per_frame():
     assert -flex2.HIT_LOG10_P * L2 == pytest.approx(34.37, abs=0.01)
 
 
-def test_flex_fiw_alone_confirms_with_its_sync():
+def test_flex_fiw_alone_stays_below_the_floor_one_more_word_confirms():
     v, d = _run("flex")
-    n = d.search["windows"]
+    n, tried = d.search["windows"], d.search["tried"]
     es = _batches(d)[0]
     fiw = es[0]
-    assert fiw.kind == "FIW"
+    assert fiw.kind == "FIW" and len(es) > 1
     n_f = fiw.stats["check_tries"]
-    r = restrict_demod(d, [fiw], "box")
-    want = 15.0 - math.log2(n_f) - flex2.HIT_LOG10_P * L2 - math.log2(n)     # 33.0 at N = 9136, n_f = 9 (docstring)
-    assert r.integrity_bits == pytest.approx(want, abs=1e-9)
-    assert r.ok and r.integrity_bits >= CONFIRM_MIN_INTEGRITY_BITS
-    assert integrity_from([15.0], d.search["tried"]) < CONFIRM_MIN_INTEGRITY_BITS    # before: VERIFIED at most
-    assert ladder(0.5, v, r)[0] == Level.CONFIRMED
+    r = restrict_demod(d, [fiw], "box")                          # 15 - log2 n_f < 16: no sync term, the integrity form
+    assert packet_check_bits([fiw]) < JOINT_MIN_CHECK_BITS
+    assert r.integrity_bits == pytest.approx(integrity_from([15.0], tried), abs=1e-9)    # 11.8 at 9 words tried
+    assert r.integrity_bits < CONFIRM_MIN_INTEGRITY_BITS and ladder(0.5, v, r)[0] == Level.VERIFIED
+    two = restrict_demod(d, es[:2], "box")                       # the FIW and one more word of its frame pass the floor
+    c2 = es[0].bits + es[1].bits - _lg2c(n_f, 2)
+    assert c2 >= JOINT_MIN_CHECK_BITS
+    assert two.integrity_bits == pytest.approx(c2 - flex2.HIT_LOG10_P * L2 - math.log2(n), abs=1e-9)   # 42.0 (n_f 9)
+    assert two.ok and ladder(0.5, v, two)[0] == Level.CONFIRMED
     whole = restrict_demod(d, es, "box")                         # ONE frame: sum c - log2 C(n_f, j) + 34.37 - log2 N
     want = sum(e.bits for e in es) - _lg2c(n_f, len(es)) - flex2.HIT_LOG10_P * L2 - math.log2(n)
     assert whole.integrity_bits == pytest.approx(want, abs=1e-9)
-    if len(es) > 1:                                              # a block word without the frame's sync-carrying FIW
-        w = restrict_demod(d, [es[-1]], "box")
-        assert w.integrity_bits == pytest.approx(max(0.0, es[-1].bits - math.log2(n_f) - math.log2(n)), abs=1e-9)
-        assert not w.ok
+    w = restrict_demod(d, [es[-1]], "box")                       # a block word without the frame's sync-carrying FIW
+    assert w.integrity_bits == pytest.approx(integrity_from([es[-1].bits], tried), abs=1e-9)
+    assert not w.ok
 
 
 # ------------------------------------------------------------------------------------------------ without a handoff
@@ -202,12 +214,20 @@ def test_joint_packets_per_packet_and_window_penalty():
     pa = 55.0 - _lg2c(16, 5) - lp * L2
     pb = 22.0 - _lg2c(8, 2) - (lp - 1.0) * L2
     assert packet_bits(a) == pytest.approx(pa) and packet_bits(b) == pytest.approx(pb)
-    assert joint_packets(a + b, n) == pytest.approx(pa + pb - _lg2c(n, 2))
-    assert joint_packets(a[1:], n) == pytest.approx(max(0.0, 44.0 - _lg2c(16, 4) - math.log2(n)))   # no sync term
+    assert packet_check_bits(a) >= JOINT_MIN_CHECK_BITS and packet_check_bits(b) >= JOINT_MIN_CHECK_BITS  # 42.9 / 17.2
+    assert joint_packets(a + b, n, 64) == pytest.approx(pa + pb - _lg2c(n, 2))
+    assert joint_packets(a[1:], n, 64) == pytest.approx(integrity_from([11.0] * 4, 64))   # no sync term: the words alone
     assert joint_packets([], n) == 0.0
-    loose = [Event(0.0, 1.0, 0.0, 1.0, bits=11.0), Event(0.0, 1.0, 0.0, 1.0, bits=11.0)]           # no group: own packets
-    assert joint_packets(loose, n) == pytest.approx(max(0.0, 22.0 - _lg2c(n, 2)))
-    # one event per packet with check_tries = n: exactly the base joint form
+    loose = [Event(0.0, 1.0, 0.0, 1.0, bits=11.0), Event(0.0, 1.0, 0.0, 1.0, bits=11.0)]           # no group, no sync
+    assert joint_packets(loose, n, 64) == pytest.approx(integrity_from([11.0, 11.0], 64))
+    # below the floor: packet b with one codeword (11 - log2 8 = 8) loses its sync term; a keeps it; the two parts add
+    b1 = [_ev(1, lp=lp - 1.0, n=8)]
+    assert joint_packets(a + b1, n, 64) == pytest.approx(pa - math.log2(n) + integrity_from([11.0], 64))
+    assert joint_packets(a + b1, n, 64, min_check_bits=8.0) == pytest.approx(pa + (11.0 - 3.0 - (lp - 1.0) * L2) - _lg2c(n, 2))
+    # one event per packet with check_tries = n: exactly the base joint form, floor included
     from nacw.stage3_demod.base import joint_from
-    single = [_ev(0, lp=lp), _ev(1, lp=lp)]
-    assert joint_packets(single, n) == pytest.approx(joint_from(single, n))
+    single = [_ev(0, lp=lp), _ev(1, lp=lp)]                      # 11 - 4 = 7 each: below the floor
+    assert joint_packets(single, n, 64) == pytest.approx(joint_from(single, n, 64))
+    assert joint_packets(single, n, 64) == pytest.approx(integrity_from([11.0] * 2, 64))
+    strong = [_ev(0, bits=24.0, lp=lp, n=3), _ev(1, bits=24.0, lp=lp, n=3)]
+    assert joint_packets(strong, n, 64) == pytest.approx(joint_from(strong, n, 64))
