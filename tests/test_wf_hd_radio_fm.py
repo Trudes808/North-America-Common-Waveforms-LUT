@@ -337,6 +337,7 @@ def _sweep():
                      meta["captures"][0]["core:frequency"])
 
 
+@pytest.mark.data
 @pytest.mark.skipif(not SWEEP.exists(), reason="real capture not available")
 def test_real_capture_kkmj_kut_and_an_analog_station():
     from nacw.core.types import Emission
