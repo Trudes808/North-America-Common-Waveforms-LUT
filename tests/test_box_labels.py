@@ -297,3 +297,14 @@ def test_annotation_carries_the_box_label_and_the_track_row():
     assert "nacw:verified_by" not in a1 and a1["nacw:track"]["verified_by"] == "wa: x"
     assert a2["core:label"] == "A" and "nacw:box" not in a2 and a2["nacw:verified_by"] == "wa: x"
     assert row["boxes_confirmed"] == 1 and row["boxes_candidate"] == 1
+
+
+def test_event_coverage_counts_boxed_unboxed_and_unanalysed_events():
+    """Phase 6B report numbers: where the pooled events lie relative to the detector, and what an event in a frame the
+    detector did not analyse would reach as a box of its own (two checks in one burst: confirmed)."""
+    t = _track([_reg(0.0101)])
+    v, d = _result("wa", [0.0101, 0.0201, FRAME + 0.004, FRAME + 0.0042], tried=8)
+    pool = _pool(("wa", E_A, (v, d), "ladder"))
+    cov = bx.event_coverage(pool, OBS, [t])["wa"]
+    assert (cov["boxed"], cov["no_box"], cov["unanalysed"]) == (1, 1, 2)
+    assert cov["pseudo_boxes"] == 1 and cov["as_box"] == {"confirmed:wa": 1}       # the two overlapping events: one box

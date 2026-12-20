@@ -16,7 +16,8 @@ each box is labelled on its own:
     penalty) and laddered; the best wins (level, then the track's own waveform, then a ladder waveform before a
     coexisting one, then confidence and own events); the others reaching verified are listed in `also`. Evidence of
     any pooled waveform counts, not only of those the box's own track tried: a box whose track stage 1 never named
-    (a PPDU burst on a Wi-Fi channel) is labelled by the PPDUs the channel's search placed inside it.
+    (a PPDU burst on a Wi-Fi channel) is labelled by the PPDUs the channel's search placed inside it. An event the
+    detector split over several boxes (inside none of them whole, inside their union: `_Cover`) is owned by each piece.
   * Identity-linked evidence (Bluetooth BR/EDR LAPs, LE data links): a waveform whose demodulator names the identities
     its events confirm (Demodulator.confirmed_identities) re-scores a box's own events against the identities
     confirmed elsewhere in the recording (Verifier.bound_linked, Demodulator.check_linked; K = the number of known
