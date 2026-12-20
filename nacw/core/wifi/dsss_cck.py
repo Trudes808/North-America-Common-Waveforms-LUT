@@ -196,7 +196,12 @@ def _demod_rate(y, fs: float, pp: list, rate: float) -> list:
     h = xp.einsum("bnd,bn->bd", xp.conj(R), X)                           # (B, D)
     lam = EQ_RIDGE * xp.real(xp.trace(G, axis1=1, axis2=2)) / D
     G = G + lam[:, None, None] * xp.eye(D, dtype=G.dtype)[None]
-    w = xp.linalg.solve(G, h[:, :, None])[:, :, 0]                       # (B, D)
+    if xp is np:                                                         # a small batched solve: one BLAS thread (core.blas)
+        from ..blas import blas_threads
+        with blas_threads(1):
+            w = xp.linalg.solve(G, h[:, :, None])[:, :, 0]               # (B, D)
+    else:
+        w = xp.linalg.solve(G, h[:, :, None])[:, :, 0]
     res = xp.where(okm[:, :, 0], (R @ w[:, :, None])[:, :, 0] - X, 0)
     n_tr_b = xp.maximum(okm[:, :, 0].sum(axis=1), 1)
     snr_tr = 10 * xp.log10(1.0 / xp.maximum((xp.abs(res) ** 2).sum(axis=1) / n_tr_b, 1e-12))

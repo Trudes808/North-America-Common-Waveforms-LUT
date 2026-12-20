@@ -70,6 +70,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core import registry
+from ..core.blas import blas_threads
 from ..core.capture import CaptureIQ, SnippetSource
 from ..core.channelizer import Channelizer
 from ..core.tracks import Region, Track, _track_stats
@@ -1184,7 +1185,8 @@ class LiveClassifier:
         from ..core.types import Emission
         t0 = time.perf_counter()
         try:
-            v = ver.verify(Emission(source=view, f_lo=lo, f_hi=hi, snr_db=snr))
+            with blas_threads(1):                     # as cascade.run_stages
+                v = ver.verify(Emission(source=view, f_lo=lo, f_hi=hi, snr_db=snr))
             state = "verified" if v.verified else ("missed" if v.attempted else "untested")
             why = "" if state != "missed" else f"{e.waveform_id} signature not found at {snr:.0f} dB on {view.duration * 1e3:.0f} ms"
         except Exception as ex:  # noqa: BLE001
@@ -1659,7 +1661,8 @@ class LiveClassifier:
             from ..core.types import Emission
             em = Emission(source=view, f_lo=d.f_lo, f_hi=d.f_hi, snr_db=e.params.snr_db)
             try:
-                v = ver.verify(em)
+                with blas_threads(1):
+                    v = ver.verify(em)
                 ok = bool(v.verified)
             except Exception:  # noqa: BLE001
                 ok = False
