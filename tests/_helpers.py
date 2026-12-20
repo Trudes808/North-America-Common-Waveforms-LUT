@@ -22,10 +22,11 @@ SHARED_OOD = Path("/srv/shared/Datasets/ARGUS/OOD_captures")
 # lut_regions.csv columns the restructure must leave identical (sdw_seconds is a run time)
 REGION_COLUMNS = ["estimate", "entry", "variant", "confidence", "verified", "contradictions", "decoded"]
 # ... and the evidence-ladder columns pinned by the *_ladder baselines (phase 2A), with the stage-1 tie set and what
-# settled it (phase 2C), and (phase 5F) what the band holds outside the track's own regions and the coexisting
-# waveforms tried on it
+# settled it (phase 2C), (phase 5F) what the band holds outside the track's own regions and the coexisting
+# waveforms tried on it, and (phase 6B) how many of the track's boxes reach each level on their own and their labels
+BOX_COLUMNS = ["boxes_confirmed", "boxes_verified", "boxes_candidate", "boxes_detected", "box_labels"]
 LADDER_COLUMNS = REGION_COLUMNS + ["level", "integrity_bits", "payload", "encryption", "verified_by", "decode_attempts", "alternatives", "resolved_by",
-                                   "in_band", "coexist"]
+                                   "in_band", "coexist"] + BOX_COLUMNS
 
 
 def ood_roots() -> list[Path]:
@@ -246,3 +247,21 @@ def batch_normalized(old: list[dict], new: list[dict], sdw_cols: list[str], conf
                 inside.append(f"{n.get('capture')} {n.get('track', '')} alternatives: stage-2 texts within the rule")
         out.append(m)
     return out, inside
+
+
+# ------------------------------------------------------------------------------------------------ box summary (phase 6B)
+def box_summary(box_rows: list[dict]) -> list[dict]:
+    """The compact box summary of lut_boxes.csv rows: boxes counted by capture, level, label and how they were labelled
+    (the form of tests/data/real_boxes_summary.csv; pipeline.boxes.summary_rows)."""
+    from collections import Counter
+    lv_rank = {"confirmed": 3, "verified": 2, "candidate": 1, "detected": 0}
+    c = Counter((r["capture"], r["level"], r["label"], r["how"]) for r in box_rows)
+    return [{"capture": k[0], "level": k[1], "label": k[2], "how": k[3], "boxes": str(n)}
+            for k, n in sorted(c.items(), key=lambda kv: (kv[0][0], -lv_rank.get(kv[0][1], 0), kv[0][2], kv[0][3]))]
+
+
+def compare_box_summary(old: list[dict], new: list[dict]) -> list[str]:
+    """Differences of two box summaries (keyed by capture, level, label, how)."""
+    ko = {(r["capture"], r["level"], r["label"], r["how"]): r["boxes"] for r in old}
+    kn = {(r["capture"], r["level"], r["label"], r["how"]): r["boxes"] for r in new}
+    return [f"{k}: {ko.get(k, '0')} -> {kn.get(k, '0')} boxes" for k in sorted(set(ko) | set(kn)) if ko.get(k, "0") != kn.get(k, "0")]

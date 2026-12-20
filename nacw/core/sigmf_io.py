@@ -255,27 +255,33 @@ def collect_inputs(inp: Path, masks: str | None, cols: int | None, data_roots: l
 def write_labels(rows: list[dict], root_for_manifest: Path | None, annotate, exact_key_first: bool = False) -> int:
     """Write the estimated labels into the SigMF annotations referenced by the rows' track regions and refresh the
     label column of the manifest.csv files under root_for_manifest. `annotate(a, row)` sets the label fields of one
-    annotation (the band-only look-up and the classifier write different ones); the detector's own label is kept
+    annotation (the band-only look-up and the classifier write different ones; `annotate(a, row, region=r)` when it
+    takes the region: since phase 6B the classifier writes each box's own label); the detector's own label is kept
     in argus:detector_label. exact_key_first: match manifest.csv rows by their exact (file, sample_start,
     freq_lower_edge) key before the 1 Hz tolerance search (the band-only look-up did; the classifier did not)."""
+    import inspect
+    per_region = "region" in inspect.signature(annotate).parameters     # phase 6B: each region's own box label
     by_meta: dict[Path, list] = defaultdict(list)
     for row in rows:
         for r in row["_track"].regions:
             if r.meta_path is None or r.ann_index is None:
                 continue
-            by_meta[r.meta_path].append((r.ann_index, row))
+            by_meta[r.meta_path].append((r.ann_index, row, r))
     n = 0
     label_by_key = {}
     for mp, items in by_meta.items():
         meta = json.loads(mp.read_text())
         anns = meta.get("annotations", [])
-        for idx, row in items:
+        for idx, row, reg in items:
             if idx >= len(anns):
                 continue
             a = anns[idx]
             orig = a.get("argus:detector_label", a.get("core:label", ""))
             a["argus:detector_label"] = orig
-            annotate(a, row)
+            if per_region:
+                annotate(a, row, region=reg)
+            else:
+                annotate(a, row)
             label_by_key[(mp.name[: -len(".sigmf-meta")], str(a.get("core:sample_start", 0)), str(a.get("core:freq_lower_edge")))] = a["core:label"]
             n += 1
         mp.write_text(json.dumps(meta, indent=2) + "\n")

@@ -122,5 +122,7 @@ def test_write_labels_annotations_and_nested_manifest(tmp_path):
     assert ann["nacw:payload"] == "clear" and not ann["core:label"].startswith("~")
     assert ann["argus:decode"]["protocol"] == "bluetooth_le" and ann["argus:detector_label"] == "signal"
     assert ann["argus:estimate_confidence"] == 1.0
+    # phase 6B: the annotation's label is its own box's; the track's row is nacw:track
+    assert ann["nacw:box"]["how"] in ("own events", "identity-linked") and ann["nacw:track"]["level"] == "confirmed"
     with open(cap / "manifest.csv", newline="") as f:
         assert next(csv.DictReader(f))["label"] == ann["core:label"]
