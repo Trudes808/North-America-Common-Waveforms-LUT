@@ -199,7 +199,7 @@ def box_report(capture, report, tmp_path_factory):
         w.writeheader()
         for t in tracks:
             r = rows[str(t.tid)]
-            for k, reg in enumerate(sorted(t.regions, key=lambda x: x.t0)):
+            for k, reg in enumerate(sorted(t.regions, key=lambda x: (x.t0, x.f_lo))):
                 lab, lv, how = r["estimate"], r["level"], "always-on track"
                 if lv == "confirmed" and k == 1:
                     lab, lv, how = "~FM_broadcast/stereo", "candidate", "track estimate"

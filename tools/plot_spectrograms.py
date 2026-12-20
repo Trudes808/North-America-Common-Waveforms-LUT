@@ -183,7 +183,8 @@ class Item:
 
 
 def load_boxes(report_dirs: list[str]) -> dict[str, dict[tuple, dict]]:
-    """capture -> (track, t0 us, f_lo Hz) -> lut_boxes.csv row (phase 6B: one row per detector box)."""
+    """capture -> (track, box) -> lut_boxes.csv row (phase 6B: one row per detector box; `box` is the region's place in
+    its track ordered by start time, then lower edge, as pipeline.boxes numbers them)."""
     out: dict[str, dict[tuple, dict]] = defaultdict(dict)
     for rd in report_dirs:
         path = Path(rd).expanduser() / "lut_boxes.csv"
@@ -191,12 +192,16 @@ def load_boxes(report_dirs: list[str]) -> dict[str, dict[tuple, dict]]:
             continue
         with open(path, newline="") as f:
             for r in csv.DictReader(f):
-                out[r["capture"]][box_key(int(r["track"]), float(r["t0_s"]), float(r["f_lo_hz"]))] = r
+                out[r["capture"]][(int(r["track"]), int(r["box"]))] = r
     return out
 
 
-def box_key(track: int, t0: float, f_lo: float) -> tuple:
-    return (int(track), int(round(t0 * 1e6)), int(round(f_lo)))
+def box_of(rows: dict[tuple, dict], track: int, k: int, region) -> dict | None:
+    """The lut_boxes.csv row of a track's k-th region, checked against the region's start (within 1 us)."""
+    r = rows.get((int(track), int(k)))
+    if r is not None and abs(float(r["t0_s"]) - region.t0) <= 1e-6 and abs(float(r["f_lo_hz"]) - region.f_lo) <= 1.0:
+        return r
+    return None
 
 
 def box_level(row: dict | None) -> str:
@@ -219,8 +224,8 @@ def stage_items(cap: dict, rows: dict[str, dict], box_rows: dict[tuple, dict] | 
                   parse_in_band((r or {}).get("in_band")), parse_coexist((r or {}).get("coexist")))
         if box_rows is not None:
             it.boxes = []
-            for reg in t.regions:
-                b = box_rows.get(box_key(t.tid, reg.t0, reg.f_lo))
+            for k, reg in enumerate(sorted(t.regions, key=lambda x: (x.t0, x.f_lo))):
+                b = box_of(box_rows, t.tid, k, reg)
                 blv = box_level(b)
                 it.boxes.append((reg, blv, (b or {}).get("label") or "signal" if blv != "detected" else "signal", (b or {}).get("how", "")))
         out.append(it)
