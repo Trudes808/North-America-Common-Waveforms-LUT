@@ -426,13 +426,12 @@ def test_pinned_ladder_baselines_keep_every_labelled_row():
         T.read_at(T.BASE, "real_regions_ladder.csv")
     except Exception:                                                    # noqa: BLE001  (no git history here)
         pytest.skip(f"git revision {T.BASE} not available")
-    phase2a = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert", "p25_phase1",
-               "dmr", "dect", "ieee802154_oqpsk", "uat_978"}
+    phase2a = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert",
+               "p25_phase1", "dmr", "dect", "ieee802154_oqpsk", "uat_978"}
 
-    def wave2(n):
-        """A row settled by a wave-2 waveform (verified or confirmed by an id outside the twelve of phase 2A): the
-        wave-2 packages re-pin those rows and list them in their reports."""
-        return n["level"] in ("verified", "confirmed") and n.get("verified_by", "").split(":")[0] not in phase2a
+    def wave2(r):          # a later wave's waveform reached this row's level (its own re-pin lists the row)
+        w = (r.get("verified_by") or "").split(":")[0] or (r.get("decoded") or "")
+        return bool(w) and w not in phase2a
 
     for name in ("real_regions_ladder.csv", "lut_synth_regions_ladder.csv"):
         old, new = T.read_at(T.BASE, name), T.read(DATA / name)

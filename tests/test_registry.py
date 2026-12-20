@@ -21,14 +21,16 @@ TWELVE = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "p
 
 
 def test_registry_lists_the_twelve_demodulators():
-    """The twelve phase-2A waveforms, plus every wave-2 waveform: each with all three stage files."""
+    """The twelve phase-2A waveforms are registered; every registered waveform (the twelve and those of later waves)
+    has all three stages and describes itself."""
     cov = registry.coverage()
-    demods = {w for w, c in cov.items() if c["demod"]}
-    assert TWELVE <= demods
-    assert {w for w, c in cov.items() if c["verify"]} == demods
-    assert {w for w, c in cov.items() if c["synth"]} == demods
-    assert all(registry.synth(w) is not None and registry.verifier(w) is not None for w in demods)
-    for w in demods:
+    assert TWELVE <= {w for w, c in cov.items() if c["demod"]}
+    ids = set(cov)
+    assert {w for w, c in cov.items() if c["demod"]} == ids
+    assert {w for w, c in cov.items() if c["verify"]} == ids
+    assert {w for w, c in cov.items() if c["synth"]} == ids
+    assert all(registry.synth(w) is not None and registry.verifier(w) is not None for w in ids)
+    for w in ids:
         d = registry.demodulator(w)
         assert isinstance(d, Demodulator) and d.waveform_id == w
         assert d.bandwidth_hz > 0 and d.centre_rule and d.name
@@ -38,7 +40,8 @@ def test_registry_lists_the_twelve_demodulators():
 def test_library_names_only_existing_demodulators():
     lib = load_library()
     named = {w for e in lib["entries"] for w in e.get("waveforms", [])}
-    assert TWELVE <= named <= set(registry.available("demod"))
+    assert TWELVE <= named
+    assert named <= set(registry.coverage())
     assert sum(1 for e in lib["entries"] if e.get("waveforms")) >= 20
 
 
