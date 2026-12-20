@@ -51,10 +51,13 @@ def integrity_from(bits, n_tried: int) -> float:
 
 
 def usable_handoff(ver: VerifyResult | None, fc: float, fs: float) -> dict | None:
-    """The verifier's handoff when it verified this very band (same carrier and rate), else None (search again)."""
+    """The verifier's handoff when it verified this very band (same carrier and rate), else None (search again). A
+    result over several channels (Verifier.merge_channels) hands over each verified channel's own."""
     if ver is None or not ver.verified:
         return None
     h = ver.handoff
+    per = h.get("_per_channel") or {}
+    h = next((x for c, x in per.items() if abs(float(c) - fc) <= 1e-3), h)
     if abs(float(h.get("fc_hz", float("nan"))) - fc) > 1e-3 or abs(float(h.get("fs_hz", float("nan"))) - fs) > 1e-6 * max(fs, 1.0):
         return None
     return h
@@ -88,11 +91,53 @@ class Demodulator:
     occupied_hz: float = 0.0
     min_checks: int = 1               # passed checks the default check_events needs for `ok`
 
+    # phase 6G, as the verifier's: with `all_channels` a verifier result over several channels (handoff["channels"]) is
+    # decoded on every one of them and the decodes merged (merge_channels); otherwise on its first channel only
+    all_channels: bool = False
+    search_constants: tuple[str, ...] = ()
+
+    def verified_channels(self, ver: VerifyResult | None) -> list[float] | None:
+        """The carriers stage 3 decodes after a verification: every verified channel (all_channels, a merged result), else
+        the verifier's one carrier; None without a verified result."""
+        if ver is None or not ver.verified or "fc_hz" not in ver.handoff:
+            return None
+        if self.all_channels and ver.handoff.get("channels"):
+            return [float(c) for c in ver.handoff["channels"]]
+        return [float(ver.handoff["fc_hz"])]
+
     def centres(self, em: Emission, ver: VerifyResult | None = None) -> list[float]:
-        """The verifier's carrier when it verified one, else the carrier candidates of the box."""
-        if ver is not None and ver.verified and "fc_hz" in ver.handoff:
-            return [float(ver.handoff["fc_hz"])]
+        """The verifier's carrier(s) when it verified, else the carrier candidates of the box."""
+        ch = self.verified_channels(ver)
+        if ch is not None:
+            return ch
         return centres_for(self.centre_rule, em.fc, em.bw, em.source.rate)
+
+    def channel_summary(self, r: DemodResult) -> dict:
+        """What fields["channels"] lists for one decoded channel besides its counts (waveforms add their own figures)."""
+        return {}
+
+    def merge_search(self, searches: list[dict]) -> dict:
+        """The tries of one decode over several channels: every count summed, `search_constants` kept."""
+        from ..stage2_verify.base import merge_search
+        return merge_search(searches, self.search_constants)
+
+    def merge_channels(self, results: list[DemodResult]) -> DemodResult:
+        """One result for the decodes of several verified channels (in the verifier's order, each placed in the source):
+        every passed check of every channel, the tries of all of them (merge_search), check_events over the union; the
+        first channel that decoded (else the first) keeps its fields, payload, encryption, variant and depth, and
+        fields["channels"] lists each channel's own figures."""
+        from dataclasses import replace
+        lead = next((r for r in results if r.ok), results[0])
+        events = [e for r in results for e in (r.events or [])]
+        search = self.merge_search([r.search for r in results if r.search])
+        bits, ok, weak = self.check_events(events, search)
+        chans = [{"fc_hz": float(r.fields.get("fc_hz", 0.0)), "ok": bool(r.ok), "integrity_bits": round(float(r.integrity_bits), 1),
+                  "n_ok": int(r.n_ok), "n_tried": int(r.n_tried), **self.channel_summary(r)} for r in results]
+        fields = dict(lead.fields, channels=chans)
+        ev = (f"{len(results)} channels decoded (" + ", ".join(f"{c['fc_hz'] / 1e6:.3f} MHz {c['n_ok']}/{c['n_tried']}" for c in chans)
+              + f"), {bits:.1f} integrity bits net of all; {lead.fields.get('fc_hz', 0.0) / 1e6:.3f} MHz: {lead.evidence}")
+        return replace(lead, ok=bool(ok), weak=bool(weak), integrity_bits=float(bits), n_ok=sum(r.n_ok for r in results),
+                       n_tried=sum(r.n_tried for r in results), events=events, search=search, fields=fields, evidence=ev)
 
     def demod_iq(self, iq, fs: float, fc: float, ver: VerifyResult | None = None) -> DemodResult:
         """Demodulate one extracted band (complex baseband at `fs`, carrier nominally at 0 Hz)."""
@@ -134,6 +179,9 @@ class Demodulator:
             return DemodResult(self.waveform_id, attempted=False, evidence=f"skipped (SNR {em.snr_db:.0f} dB)",
                                seconds=time.time() - t_start)
         best: DemodResult | None = None
+        chans = self.verified_channels(ver)
+        every = chans is not None and len(chans) > 1          # a merged verification: decode each of its channels
+        done: list[DemodResult] = []
         for fc in self.centres(em, ver):
             try:
                 iq, fs, ts = em.extract_cached(fc, self.bandwidth_hz, self.oversample, min_s=self.min_duration_s)
@@ -148,10 +196,13 @@ class Demodulator:
             r.attempted = True
             r.fields.setdefault("fc_hz", fc)
             self.place(r, fc, float(ts or 0.0), len(iq), fs)
+            done.append(r)
             if best is None or (r.ok and not best.ok) or (r.ok == best.ok and r.n_ok > best.n_ok):
                 best = r
-            if r.ok and not r.weak:
+            if r.ok and not r.weak and not every:
                 break
+        if every and len(done) > 1:
+            best = self.merge_channels(done)
         if best is None:
             return DemodResult(self.waveform_id, attempted=False, evidence="box centre not on a decodable channel")
         best.seconds = time.time() - t_start

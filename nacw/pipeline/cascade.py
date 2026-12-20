@@ -256,8 +256,13 @@ def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict
     that choose segments of their record, the uplinks; never by a cached fixed-channel waveform)."""
     key = None
     if cache is not None and _fixed_channel(pr):
-        cands = centre_for(pr, t.fc, t.bw, capiq.rate)
-        key = (pr, cands[0]) if cands else None
+        st = _stage(pr)
+        if getattr(st, "all_channels", False):              # every channel the box covers (phase 6G): keyed by all of them
+            cands = st.centres(Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi))
+            key = (pr, tuple(cands)) if cands else None
+        else:
+            cands = centre_for(pr, t.fc, t.bw, capiq.rate)
+            key = (pr, cands[0]) if cands else None
     if key is not None and key in cache:
         v, d = cache[key]
     else:

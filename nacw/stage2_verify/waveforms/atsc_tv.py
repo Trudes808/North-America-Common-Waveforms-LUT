@@ -151,6 +151,14 @@ class AtscTvVerifier(Verifier):
                "47 CFR 73.682(d)")
 
     evidence_form = "events"            # one event per field sync (every 24.2 ms): its PN511 signs agreeing / compared
+    # a detector box over adjacent stations (n x 6 MHz) is searched on every TV channel it covers and each station that
+    # verifies is reported on its own channel (phase 6G; base Verifier.merge_channels): the merged bound pools the field
+    # syncs of the verified channels with the hypotheses of every channel searched (log10 counts add)
+    all_channels = True
+
+    def channel_summary(self, r):
+        m = r.measurements or {}
+        return {k: m.get(k) for k in ("agree", "compared", "pilot_snr_db", "mer_unequalised_db", "clock_ppm", "n_fields")}
 
     def bound_events(self, events, search):
         """P(Bin(511 x fields, 1/2) >= agreements) x H over these field syncs, H the hypotheses of the whole search
