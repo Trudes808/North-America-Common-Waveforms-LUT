@@ -49,6 +49,8 @@ class World:
     def __init__(self, spec):
         self.spec = spec
         self.calls = []                  # (fc_mhz, window_s, level)
+        self.sib_calls = []              # (fc_mhz, waveform, window_s, level)
+        self.now_fn = lambda: 0.0
         self.measures = []
         self.later = set()
 
@@ -68,7 +70,8 @@ class World:
         s = dict(self.spec[k], **(self.spec[k].get("later", {}) if k in self.later else {}))
         if s.get("label") is None:
             return Decision(None, [], "no entry passes")
-        m = FakeMatch({"id": s["label"].lower(), "label": s["label"], "waveforms": [s["waveform"]] if s.get("waveform") else []})
+        wfs = s.get("waveforms") or ([s["waveform"]] if s.get("waveform") else [])
+        m = FakeMatch({"id": s["label"].lower(), "label": s["label"], "waveforms": wfs})
         return Decision(m, [m], "ok")
 
     def apply_ladder(self, t, s, best, matches, capiq, max_protocols=4, cache=None, alternatives=None):
@@ -86,6 +89,18 @@ class World:
         self.calls.append((k, round(win, 4), lvl.name))
         return best, cl
 
+    def run_stages(self, w, em, cand=None):
+        """Co-resident waveforms: spec[fc]["siblings"][w] = {level, need_s, from_t (stream time it is on air)}."""
+        k = self.key(em.fc)
+        sp = self.spec[k].get("siblings", {}).get(w, {})
+        win = em.source.duration
+        on = self.now_fn() >= sp.get("from_t", 0.0) and win >= sp.get("need_s", 0.0) - 1e-9 and sp.get("level")
+        lvl = Level[sp["level"]] if on else Level.CANDIDATE
+        self.sib_calls.append((k, w, round(win, 4), lvl.name))
+        v = VerifyResult(w, True, lvl >= Level.VERIFIED, log10_pfa=-8.0 if lvl >= Level.VERIFIED else None, handoff={"fc_hz": k * 1e6})
+        d = DemodResult(w, True, lvl == Level.CONFIRMED, integrity_bits=40.0 if lvl == Level.CONFIRMED else 0.0, fields={"fc_hz": k * 1e6})
+        return v, d
+
 
 @pytest.fixture
 def world(monkeypatch):
@@ -94,6 +109,7 @@ def world(monkeypatch):
         monkeypatch.setattr(scheduler, "measure_track", w.measure_track)
         monkeypatch.setattr(scheduler, "decide_v2", w.decide_v2)
         monkeypatch.setattr(cascade, "apply_ladder", w.apply_ladder)
+        monkeypatch.setattr(cascade, "run_stages", w.run_stages)
         return w
     return make
 
@@ -210,7 +226,7 @@ def test_overrun_is_counted_and_paid_back(world):
 
 def test_backoff_growing_windows_then_park(world):
     w = world({100.0: {"label": "A", "waveform": "fm_broadcast", "need_s": 99.0}})   # never verifies
-    cfg = LiveConfig(max_attempts=3, backoff_s=0.2, first_window_s=0.02, window_growth=4.0, max_window_s=1.0, spot_check_every=0)
+    cfg = LiveConfig(max_attempts=3, backoff_s=0.2, first_window_s=0.02, window_growth=4.0, max_window_s=1.0, spot_check_every=0, split_wide=False)
     live = LiveClassifier(LIB, config=cfg)
     end = run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(150)], 10.0)
     wins = [x[1] for x in w.calls]
@@ -303,7 +319,7 @@ def test_no_candidate_parks_unknown_and_explains_later(world):
 def test_snippets_bounded_and_never_joined(world):
     from nacw.core.capture import SnippetSource
     w = world({100.0: {"label": "A", "waveform": "fm_broadcast", "need_s": 99.0}})
-    cfg = LiveConfig(max_snippets_per_entry=3, max_snippet_bytes=3 * 2000 * 8, max_snippets_per_attempt=2, backoff_s=0.0, max_attempts=3)
+    cfg = LiveConfig(max_snippets_per_entry=3, max_snippet_bytes=3 * 2000 * 8, max_snippets_per_attempt=2, backoff_s=0.0, max_attempts=3, split_wide=False)
     live = LiveClassifier(LIB, config=cfg)
     for i in range(10):
         src = SnippetSource(np.zeros(2000, np.complex64), 1e6, 100e6)
@@ -316,3 +332,47 @@ def test_snippets_bounded_and_never_joined(world):
     wins = [x[1] for x in w.calls]
     assert wins and all(x == pytest.approx(0.002) for x in wins)                    # each snippet alone: 2000 / 1 MSps
     assert len(w.calls) <= 4
+
+
+def test_coresident_waveforms_after_settling(world):
+    """An FM station confirmed through RDS: the other waveforms its record lists are tried afterwards, at low priority.
+    One verifies (stands in for HD Radio sidebands): its own stack entry. One is absent (stands in for SAME, on air only
+    during an alert): tried with growing windows, remembered as absent, re-tried on its slow schedule, found when on."""
+    w = world({100.0: {"label": "FM_broadcast", "waveform": "fm_broadcast", "waveforms": ["fm_broadcast", "lte_downlink", "pocsag", "dmr"],
+                       "siblings": {"lte_downlink": {"level": "VERIFIED"}, "pocsag": {"level": "CONFIRMED", "from_t": 3.0}}}})
+    from nacw.core import registry
+    cfg = LiveConfig(spot_check_every=0, split_wide=False, backoff_s=0.05, sibling_retry_s={"pocsag": 1.0})
+    live = LiveClassifier(LIB, config=cfg)
+    w.now_fn = lambda: live.now
+    assert registry.verifier("lte_downlink") and registry.demodulator("pocsag")
+    run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(100)], 10.0)          # 2 s
+    by = {e.waveform_id or e.label: e for e in live.ledger.entries.values()}
+    main = next(e for e in live.ledger.entries.values() if e.kind != "sibling")
+    assert len(w.calls) == 1 and main.level == Level.CONFIRMED                          # the ladder ran once
+    hd = by["lte_downlink"]
+    assert hd.kind == "sibling" and hd.parent == main.eid and hd.level == Level.VERIFIED and hd.label == "FM_broadcast/lte_downlink"
+    assert set(main.absent) == {"pocsag", "dmr"}                                         # tried, absent
+    tried = [c for c in w.sib_calls if c[1] == "dmr"]
+    assert len(tried) == 3 and tried[0][2] < tried[1][2] < tried[2][2]                   # growing windows, then never again
+    n_pocsag = sum(c[1] == "pocsag" for c in w.sib_calls)
+    assert {e.eid for e in live.ledger.stack(100e6)} == {main.eid, hd.eid}
+    lab = live.labels[max(live.labels)]
+    assert lab.label == "~FM_broadcast" and lab.coresident == ["~FM_broadcast/lte_downlink"] and set(lab.explained_by) == {main.eid, hd.eid}
+    run(live, [[det(100.0, 200, 2.0 + 0.02 * i, 100 + i)] for i in range(150)], 10.0, t0=2.0)     # 2 s .. 5 s: the alert starts at 3 s
+    assert sum(c[1] == "dmr" for c in w.sib_calls) == 3                                    # no schedule for it: not re-tried
+    later = [c for c in w.sib_calls if c[1] == "pocsag"][n_pocsag:]
+    assert 1 <= len(later) <= 4 and later[-1][3] == "CONFIRMED"                            # slow schedule, then found
+    assert "pocsag" not in main.absent and len(live.ledger.stack(100e6)) == 3
+
+
+def test_coresident_waveforms_wait_behind_ordinary_work(world):
+    w = world({100.0: {"label": "FM_broadcast", "waveform": "fm_broadcast", "waveforms": ["fm_broadcast", "lte_downlink"],
+                       "siblings": {"lte_downlink": {"level": "VERIFIED"}}},
+               101.0: {"label": "B", "waveform": "fm_broadcast"}})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False))
+    w.now_fn = lambda: live.now
+    run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(10)], 0.0)                     # nothing worked yet
+    live.submit([det(101.0, 200, 0.2, 10)], 0.22, "A")
+    live.step(10.0)
+    seq = [t["item"] for t in live.trace if t["item"] in ("attempt", "sibling")]
+    assert seq == ["attempt", "attempt", "sibling"]

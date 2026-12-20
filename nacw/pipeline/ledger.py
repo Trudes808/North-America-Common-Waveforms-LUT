@@ -274,6 +274,8 @@ class Entry:
     parent: str = ""                                       # sub-channel: the entry of the wide box it was cut from
     children: dict = field(default_factory=dict)           # wide box: summary of its sub-channels
     kind: str = "detection"                                # detection | child
+    reached: dict = field(default_factory=dict)            # level / state -> stream time first reached (time to label)
+    absent: dict = field(default_factory=dict)             # co-resident waveforms tried and not found: {waveform: {t, n, why}}
 
     # ------------------------------------------------------------------ geometry
     @property
@@ -431,12 +433,10 @@ class Ledger:
         return best
 
     def same_channel(self, waveform_id: str, centre_hz: float, exclude: str = "") -> Entry | None:
-        """A settled entry already holding this waveform on this channel (merge-on-verify)."""
-        for e in self.entries.values():
-            if e.eid != exclude and e.waveform_id == waveform_id and e.channel and e.state != "pending" \
-                    and abs(e.channel[0] - centre_hz) <= max(1.0, 0.02 * e.channel[1]):
-                return e
-        return None
+        """An entry that already verified this waveform on this channel (merge-on-verify), the best level first."""
+        hits = [e for e in self.entries.values() if e.eid != exclude and e.waveform_id == waveform_id and e.channel
+                and e.level >= Level.VERIFIED and abs(e.channel[0] - centre_hz) <= max(1.0, 0.02 * e.channel[1])]
+        return max(hits, key=lambda e: (int(e.level), e.detections), default=None)
 
     # ------------------------------------------------------------------ ageing
     def touch(self, e: Entry, now: float, new_frame: bool = True) -> bool:
@@ -512,6 +512,7 @@ class Ledger:
                              "payload": e.payload if e.level >= Level.VERIFIED else "", "detections": e.detections, "attempts": len(e.attempts),
                              "work_s": round(e.stage1_s + e.stage23_s, 2), "first_seen_s": round(e.first_seen, 3), "last_seen_s": round(e.last_seen, 3),
                              "parent": e.parent, "children": json.dumps(e.children, default=str) if e.children else "", "kind": e.kind,
+                             "absent": ";".join(f"{w}x{a.get('n', 1)}" for w, a in sorted(e.absent.items())),
                              "note": e.note[:200]})
         return rows
 
@@ -525,7 +526,8 @@ class Ledger:
         return path
 
     def to_markdown(self, path=None, states: tuple = ("settled", "parked", "pending")) -> str:
-        cols = ["spot_lo_mhz", "spot_hi_mhz", "stack", "entry", "fc_mhz", "bw_khz", "label", "level", "state", "identity", "detections", "attempts", "work_s", "parent"]
+        cols = ["spot_lo_mhz", "spot_hi_mhz", "stack", "entry", "fc_mhz", "bw_khz", "label", "level", "state", "identity", "detections", "attempts", "work_s",
+                "parent", "absent"]
         rows = self.table_rows(states)
         lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
         prev = None

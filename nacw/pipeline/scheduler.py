@@ -138,6 +138,7 @@ class DetectionLabel:
     explained_by: list = field(default_factory=list)
     library_entry: str = ""
     t: float = 0.0
+    coresident: list = field(default_factory=list)       # labels of the other waveforms found at the same time on this channel
 
 
 @dataclass
@@ -169,6 +170,10 @@ class LiveConfig:
     resplit_after_s: float | None = None  # split a parent again after this many stream seconds (None: once)
     keep_labels: bool = True              # keep every detection's label (replay); a live wrapper pops them
     persistence_min_frames: int = 4       # persistence of a new entry counts at least this many frames
+    iq_horizon_s: float | None = 5.0      # IQ older than this (stream seconds) is gone (a receiver's ring buffer); None: kept
+    siblings: bool = True                 # after an entry settles, try the other waveforms its library record lists
+    sibling_retry_s: dict = field(default_factory=lambda: {"eas_same_afsk": 600.0})   # rare events: re-try an absent one
+    sibling_retry_default_s: float | None = None                                       # every other absent one (None: never)
 
 
 class WindowSource:
@@ -284,23 +289,31 @@ class LiveClassifier:
         self._child_work: dict[str, float] = {}      # parent -> seconds spent on its children
         self.look_frames: dict[str, int] = {}
         self._band: dict[str, dict] = {}             # look -> {(eid, t): (t, dur, fc, bw, duty)} recent coarse bursts
+        if splitter is None and self.cfg.split_wide:
+            from .subchannels import split_entry
+            splitter = split_entry
         self.splitter = splitter
+        self._last_det: dict[str, Detection] = {}    # entry -> its newest detection (what a split cuts)
+        self._sib_queue: dict[tuple, float] = {}     # (settled entry, co-resident waveform) -> stream time it is due
+        self._records = {x["id"]: x for x in library.get("entries", []) if "id" in x}   # library records by id (+ seen in decisions)
         self.stats = {k: 0 for k in ("detections", "explained", "joined", "new_entries", "measured", "merged_into_entry",
                                       "merged_pending", "attempts", "verified", "confirmed", "settled", "parked", "children_dropped",
                                       "spot_checks", "spot_ok", "spot_other", "spot_new", "rechecks", "reopened", "deferred",
+                                      "siblings_tried", "siblings_found", "siblings_absent",
                                       "overruns", "dropped", "steps", "splits", "children", "merged_on_verify")}
-        self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0}
+        self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0, "siblings": 0.0}
         self.overrun_s = 0.0
         self.trace: list[dict] = []                  # one row per worked item (replay reports)
 
     # ------------------------------------------------------------------ submit: the gate without measurement
-    def submit(self, detections: list[Detection], now: float | None = None, look: str | None = None) -> list[DetectionLabel]:
+    def submit(self, detections: list[Detection], now: float | None = None, look: str | None = None, count_frame: bool = True) -> list[DetectionLabel]:
         """Take one frame's detections. Never measures or decodes: explained detections are labelled at once, the
-        rest join or open pending entries. `look` (optional) counts a frame of that band even without detections."""
+        rest join or open pending entries. `look` (optional) counts a frame of that band even without detections;
+        count_frame False for detections that are not a new frame (sub-channels cut from an earlier one)."""
         if now is None:
             now = max([d.end for d in detections] + [self.now])
         self.now = max(self.now, float(now))
-        for lk in ({look} if look else set()) | {d.look for d in detections}:
+        for lk in (({look} if look else set()) | {d.look for d in detections}) if count_frame else ():
             self.look_frames[lk] = self.look_frames.get(lk, 0) + 1
         out = []
         for d in detections:
@@ -324,21 +337,27 @@ class LiveClassifier:
         return lab
 
     def _explained_label(self, d: Detection, hits: list[Entry]) -> DetectionLabel:
-        e = hits[0]
-        labels = list(dict.fromkeys(h.label for h in hits if h.label != "signal"))
+        ids = {h.eid for h in hits}
+        co = [h for h in hits if h.kind == "sibling" and h.parent in ids]      # found at the same time: not alternatives
+        main = [h for h in hits if h not in co] or hits
+        e = main[0]
+        labels = list(dict.fromkeys(h.label for h in main if h.label != "signal"))
         text = e.label_text
-        if len(labels) > 1:                          # several waveforms share this footprint: name them all
+        if len(labels) > 1:                          # several emitters share this footprint: name them all
             text = "~" + "|".join(labels)
         elif text != "signal" and not text.startswith("~"):
             text = "~" + text                        # an inherited label is an estimate, never bare
         return DetectionLabel(d.det_id, text, "explained", e.level.name.lower(), min(e.confidence, CANDIDATE_CONF_CAP),
-                              [h.eid for h in hits], e.library_entry)
+                              [h.eid for h in hits], e.library_entry, coresident=[h.label_text for h in co])
 
     def _gate(self, d: Detection) -> DetectionLabel:
         led = self.ledger
         hits = led.geometry_match(d.f_lo, d.f_hi, d.bin_hz, ("settled", "parked"))
         if hits:
             e = hits[0]
+            for h in hits:
+                self._last_det[h.eid] = d
+                self._due_siblings(h)
             was_stale = led.touch(e, self.now, self._count_frame(e, d))
             self.stats["explained"] += 1
             if was_stale and e.eid not in self._rechecks:
@@ -352,6 +371,7 @@ class LiveClassifier:
         pend = led.geometry_match(d.f_lo, d.f_hi, d.bin_hz, ("pending",))
         if pend:
             e = pend[0]
+            self._last_det[e.eid] = d
             led.touch(e, self.now, self._count_frame(e, d))
             self._join(e, d)
             self.stats["joined"] += 1
@@ -359,6 +379,7 @@ class LiveClassifier:
         e = Entry(led.new_id(), [Footprint(d.f_lo, d.f_hi, d.bin_hz)], Params(d.fc, d.bw), look=d.look, first_seen=self.now,
                   last_seen=self.now, detections=1, frames=1, parent=d.parent, kind="child" if d.parent else "detection")
         led.add(e)
+        self._last_det[e.eid] = d
         self._frame0[e.eid] = d.meta.get("look_frame", 0)
         self._last_frame[e.eid] = (d.look, d.meta.get("look_frame", d.frame))
         self._evidence[e.eid] = deque()
@@ -469,9 +490,15 @@ class LiveClassifier:
                 self._drop_child(e, "child work cap of the parent reached")
                 continue
             s = self.score(e)[0]
-            out.append((e.kind == "child", -s, e.eid))
-        out.sort()
-        return [("attempt", eid) for _, _, eid in out]
+            out.append((2 if e.kind == "child" else 0, -s, "attempt", e.eid))
+        for (eid, w), due in self._sib_queue.items():                 # co-resident waveforms: behind ordinary work
+            e = self.ledger.entries.get(eid)
+            if e is None or due > self.now or not self._sib_ready(e, w):
+                continue
+            p = self.cost.p_success(w, e.params.snr_db, int(e.absent.get(w, {}).get("n", 0)))
+            out.append((1, -0.5 * p / max(self.cost.attempt_s([w], self._sib_window(e, w)), 1e-3), "sibling", (eid, w)))
+        out.sort(key=lambda x: (x[0], x[1]))
+        return [(k, key) for _, _, k, key in out]
 
     def idle(self) -> bool:
         """Nothing can be worked now: no intake, no attempt due, no split queued."""
@@ -495,6 +522,9 @@ class LiveClassifier:
         if kind == "attempt":
             e = self.ledger.entries[key]
             return self.cost.attempt_s(e.waveforms, self._window_s_estimate(e))
+        if kind == "sibling":
+            e = self.ledger.entries.get(key[0])
+            return self.cost.attempt_s([key[1]], self._sib_window(e, key[1])) if e else 0.0
         return self.cost.stage1_s
 
     # ------------------------------------------------------------------ step: work inside the budget
@@ -546,6 +576,8 @@ class LiveClassifier:
     def _valid(self, item: tuple) -> bool:
         """Is a queued item still worth running (its entry still in the state that queued it)?"""
         kind, key = item
+        if kind == "sibling":
+            return self._valid_sibling(key)
         if kind == "spot":
             return bool(self._spots)
         if kind == "recheck":
@@ -556,6 +588,10 @@ class LiveClassifier:
         if kind == "measure":
             return e.stage == "unmeasured"
         return e.stage == "measured" and self._next_ok.get(key, -math.inf) <= self.now and self._ready(e)
+
+    def _valid_sibling(self, key: tuple) -> bool:
+        e = self.ledger.entries.get(key[0])
+        return key in self._sib_queue and self._sib_queue[key] <= self.now and e is not None and self._sib_ready(e, key[1])
 
     def _run(self, item: tuple) -> None:
         kind, key = item
@@ -571,7 +607,10 @@ class LiveClassifier:
             self._attempt(key)
         elif kind == "split":
             self._split(key)
-        self.trace.append({"t": round(self.now, 4), "item": kind, "entry": key if isinstance(key, str) else "", "s": round(time.perf_counter() - t0, 4)})
+        elif kind == "sibling":
+            self._sibling(*key)
+        self.trace.append({"t": round(self.now, 4), "item": kind, "entry": key if isinstance(key, str) else (key[0] if kind == "sibling" else ""),
+                           "s": round(time.perf_counter() - t0, 4)})
 
     def _bound_backlog(self) -> None:
         pend = [e for e in self.ledger.entries.values() if e.state == "pending"]
@@ -689,6 +728,9 @@ class LiveClassifier:
         self._s1[eid] = (t, sdw, band)
         self._set_stage1(e, t, dn, newest.rate or newest.source.rate)
         if not e.waveforms:
+            if e.kind == "child":
+                self._drop_child(e, f"stage 1 only ({e.label_text}): nothing to verify")
+                return
             if e.level >= Level.CANDIDATE:
                 self._settle(e, f"stage 1 only: no verifier or demodulator for {e.label}")
             else:
@@ -699,10 +741,15 @@ class LiveClassifier:
     def _set_stage1(self, e: Entry, t: Track, dn, rate: float) -> None:
         best, matches, why = dn
         alts = dn.alternatives
+        for m in matches:
+            self._records.setdefault(m.entry.get("id", ""), m.entry)
         e.waveforms = ladder_waveforms(t, best, matches, rate, self.cfg.max_protocols)
+        self._reach(e, "measured")
         if best is not None:
+            self._reach(e, "candidate")
             e.label, e.library_entry, e.level, e.confidence = best.label, best.entry["id"], Level.CANDIDATE, candidate_confidence(best.conf)
         elif alts:
+            self._reach(e, "candidate")
             e.alternatives = [m.label for m in alts]
             e.label, e.library_entry = "|".join(e.alternatives), alts[0].entry["id"]
             e.level, e.confidence = Level.CANDIDATE, candidate_confidence(alts[0].conf)
@@ -762,9 +809,14 @@ class LiveClassifier:
                 self._park(n, "no stage-1 candidate (spot check)")
 
     # ------------------------------------------------------------------ stages 2 / 3
+    def _usable(self, e: Entry) -> list[Detection]:
+        """The evidence whose IQ still exists (iq_horizon_s)."""
+        h = self.cfg.iq_horizon_s
+        return [x for x in self._evidence.get(e.eid, []) if x.source is not None and (h is None or x.end >= self.now - h)]
+
     def _windows(self, e: Entry) -> list[tuple]:
         """The signal the next attempt presents: [(source view, window_s, own detection or None, detection ids)]."""
-        ev = [x for x in self._evidence.get(e.eid, []) if x.source is not None]
+        ev = self._usable(e)
         if not ev:
             return []
         k = len(e.attempts)
@@ -779,6 +831,8 @@ class LiveClassifier:
         loc_now = min(src.duration, self.now - newest.src_t0)            # causal: nothing after the time reached
         end = max(min(loc_now, newest.end - newest.src_t0 + 0.5 * L), 0.0)
         start = max(0.0, end - L)
+        if self.cfg.iq_horizon_s is not None:
+            start = max(start, self.now - self.cfg.iq_horizon_s - newest.src_t0)
         own = newest if (newest.t0 - newest.src_t0 - pad <= start + 1e-9 and newest.end - newest.src_t0 + pad >= end - 1e-9) else None
         ids = [x.det_id for x in ev if x.source is src and start <= x.t0 - x.src_t0 and x.end - x.src_t0 <= end]
         return [(WindowSource(src, start, end), end - start, own, ids)]
@@ -786,11 +840,15 @@ class LiveClassifier:
     def _ready(self, e: Entry) -> bool:
         """A recording window of the next attempt's length exists before the time reached (or the source holds no
         more): an attempt never presents less signal than its waveforms need while waiting would give it."""
-        ev = self._evidence.get(e.eid)
-        if not ev or ev[-1].kind == "snippet" or ev[-1].source is None:
-            return True
+        ev = self._usable(e)
+        if not ev:
+            return False                                 # its IQ is gone: wait until it is detected again
         x = ev[-1]
+        if x.kind == "snippet":
+            return True
         avail = min(x.source.duration, self.now - x.src_t0)
+        if self.cfg.iq_horizon_s is not None:
+            avail = min(avail, self.cfg.iq_horizon_s)
         return avail >= self._next_window(e) - 1e-9 or avail >= x.source.duration - 1e-9
 
     def _attempt(self, eid: str) -> None:
@@ -877,10 +935,15 @@ class LiveClassifier:
                 other.detections += e.detections
                 other.stage23_s += e.stage23_s
                 other.stage1_s += e.stage1_s
+                if other.state == "pending":
+                    ev = self._evidence.setdefault(other.eid, deque())
+                    ev.extend(x for x in self._evidence.get(e.eid, []) if x not in ev)
+                    while len(ev) > self.cfg.max_evidence:
+                        ev.popleft()
                 if cl.level > other.level:
                     self._apply_cl(other, cl, ch)
-                    if other.level == Level.CONFIRMED:
-                        other.state = "settled"
+                    if other.level == Level.CONFIRMED and other.state == "pending":
+                        self._settle(other, "confirmed (merged on verify)")
                 self.stats["merged_on_verify"] += 1
                 self._fold_members(e, other)
                 self._forget(e.eid)
@@ -900,7 +963,11 @@ class LiveClassifier:
         else:
             self._settle(e, f"verified; not confirmed in {len(e.attempts)} attempts")
 
+    def _reach(self, e: Entry, what: str) -> None:
+        e.reached.setdefault(what, round(self.now, 4))
+
     def _apply_cl(self, e: Entry, cl, ch) -> None:
+        self._reach(e, cl.level.name.lower())
         e.label, e.library_entry, e.waveform_id = cl.label, cl.entry_id, cl.waveform_id
         e.level, e.confidence = cl.level, cl.confidence
         e.alternatives = [c.label for c in cl.alternatives] if cl.alternatives and "|" in cl.label else []
@@ -915,14 +982,20 @@ class LiveClassifier:
 
     # ------------------------------------------------------------------ state changes
     def _settle(self, e: Entry, why: str) -> None:
+        self._reach(e, "settled")
         e.state, e.note = "settled", why
         self.stats["settled"] += 1
         self._done_pending(e)
+        if self.cfg.siblings and e.kind != "sibling" and e.level >= Level.VERIFIED:
+            for w in self._siblings_of(e):
+                if w not in e.absent:
+                    self._sib_queue.setdefault((e.eid, w), self.now)
 
     def _park(self, e: Entry, why: str) -> None:
         if e.kind == "child":
             self._drop_child(e, why)
             return
+        self._reach(e, "parked")
         e.state, e.note = "parked", why
         self.stats["parked"] += 1
         self._done_pending(e)
@@ -1000,8 +1073,10 @@ class LiveClassifier:
 
     def _forget(self, eid: str) -> None:
         for d in (self._evidence, self._s1, self._next_ok, self._frame0, self._last_frame, self._explained_n, self._last_spot,
-                  self._split_queue, self._members):
+                  self._split_queue, self._members, self._last_det):
             d.pop(eid, None)
+        for k in [k for k in self._sib_queue if k[0] == eid]:
+            del self._sib_queue[k]
         self._rechecks.pop(eid, None)
 
     # ------------------------------------------------------------------ ageing: the cheap re-check
@@ -1046,6 +1121,111 @@ class LiveClassifier:
         if not e.waveforms:
             self._settle(e, "re-opened: stage 1 only")
 
+    # ------------------------------------------------------------------ co-resident waveforms of a settled entry
+    def _siblings_of(self, e: Entry) -> list[str]:
+        """The other waveforms the entry's library record lists (with a verifier or demodulator) that the stack at its
+        spot does not hold yet: all can be true at once (an FM station's RDS, its HD Radio sidebands, SAME bursts)."""
+        rec = self._records.get(e.library_entry)
+        if rec is None:
+            return []
+        held = {x.waveform_id for x in self.ledger.overlap(e.f_lo, e.f_hi, ("settled", "parked", "pending"))
+                if x.waveform_id and (x.eid == e.eid or x.parent == e.eid or (x.channel and e.channel and abs(x.channel[0] - e.channel[0]) < 1.0))}
+        return [w for w in cascade.protocols_for_entry(rec["id"], rec) if w not in held]
+
+    def _retry_s(self, w: str) -> float | None:
+        return self.cfg.sibling_retry_s.get(w, self.cfg.sibling_retry_default_s)
+
+    def _due_siblings(self, e: Entry) -> None:
+        """An absent co-resident waveform on a slow schedule (rare events: SAME is on air only during an alert)."""
+        if not self.cfg.siblings or e.state != "settled" or not e.absent:
+            return
+        for w, a in e.absent.items():
+            r = self._retry_s(w)
+            if r is not None and (e.eid, w) not in self._sib_queue and self.now - float(a.get("t", 0.0)) >= r:
+                self._sib_queue[(e.eid, w)] = self.now
+
+    def _sib_window(self, e: Entry | None, w: str) -> float:
+        n = int((e.absent.get(w, {}) if e else {}).get("n", 0))
+        base = max(self.cfg.first_window_s, 1.5 * _min_duration([w]))
+        return min(self.cfg.max_window_s, base * self.cfg.window_growth ** min(n, self.cfg.max_attempts - 1))
+
+    def _sib_ready(self, e: Entry, w: str) -> bool:
+        d = self._last_det.get(e.eid)
+        if d is None or d.source is None:
+            return False
+        h = self.cfg.iq_horizon_s
+        if h is not None and d.end < self.now - h:
+            return False
+        if d.kind == "snippet":
+            return True
+        avail = min(d.source.duration, self.now - d.src_t0, h if h is not None else math.inf)
+        return avail >= self._sib_window(e, w) - 1e-9 or avail >= d.source.duration - 1e-9
+
+    def _sibling(self, eid: str, w: str) -> None:
+        """Try one co-resident waveform on the channel of a settled entry: its own stack entry when it verifies or
+        confirms, "tried, absent" (with back-off for more signal, then the slow schedule) when it does not."""
+        from ..core.types import Candidate, Emission
+        from .confidence import ladder
+        self._sib_queue.pop((eid, w), None)
+        e = self.ledger.entries.get(eid)
+        d = self._last_det.get(eid)
+        if e is None or d is None or d.source is None:
+            return
+        L = self._sib_window(e, w)
+        if d.kind == "snippet":
+            view = WindowSource(d.source, 0.0, d.source.duration)
+        else:
+            end = max(0.0, min(d.source.duration, self.now - d.src_t0, d.end - d.src_t0 + 0.5 * L))
+            start = max(0.0, end - L)
+            if self.cfg.iq_horizon_s is not None:
+                start = max(start, self.now - self.cfg.iq_horizon_s - d.src_t0)
+            view = WindowSource(d.source, start, end)
+        lo, hi = (e.channel[0] - 0.5 * e.channel[1], e.channel[0] + 0.5 * e.channel[1]) if e.channel else (e.f_lo, e.f_hi)
+        em = Emission(source=view, f_lo=lo, f_hi=hi, snr_db=e.params.snr_db, track_id=None)
+        t0 = time.perf_counter()
+        v, dd = cascade.run_stages(w, em, Candidate(e.library_entry, e.label, min(e.confidence, 0.95), waveforms=[w]))
+        dt = time.perf_counter() - t0
+        self.seconds["siblings"] += dt
+        self.stats["siblings_tried"] += 1
+        level, conf, why = ladder(0.0, v, dd)
+        self.cost.learn_attempt(w, dt, view.duration, level >= Level.VERIFIED)
+        a = e.absent.get(w, {})
+        n = int(a.get("n", 0)) + 1
+        if level >= Level.VERIFIED:
+            e.absent.pop(w, None)
+            sib = next((x for x in self.ledger.entries.values() if x.kind == "sibling" and x.parent == eid and x.waveform_id == w), None)
+            rec = self._records.get(e.library_entry, {})
+            ch = None
+            obj = registry.verifier(w) or registry.demodulator(w)
+            fc = (v.handoff.get("fc_hz") if (v is not None and v.verified) else None) or ((dd.fields or {}).get("fc_hz") if dd is not None and dd.ok else None)
+            if fc is not None and obj is not None and getattr(obj, "centre_rule", "box").split(":")[0] != "box" and getattr(obj, "bandwidth_hz", 0):
+                ch = (float(fc), float(obj.bandwidth_hz))
+            if sib is None:
+                self.stats["siblings_found"] += 1
+                sib = self.ledger.add(Entry(self.ledger.new_id(), [Footprint(fp.f_lo, fp.f_hi, fp.bin_hz, fp.n) for fp in e.footprints], Params(**vars(e.params)),
+                                            state="settled", stage="measured", channel=ch or e.channel, label=f"{rec.get('label', e.label.split('/')[0])}/{w}",
+                                            library_entry=e.library_entry, look=e.look, first_seen=self.now, last_seen=self.now, kind="sibling", parent=eid))
+            if level > sib.level:
+                sib.level, sib.confidence, sib.waveform_id = level, conf, w
+                sib.verified_by = (f"{w}: {v.evidence}" if v is not None else f"{w}: {dd.evidence if dd else ''}")[:300]
+                if dd is not None and dd.ok:
+                    sib.identity, sib.payload, sib.encryption, sib.integrity_bits = keep_identity(dd.fields), dd.payload.value, (dd.encryption or "")[:200], dd.integrity_bits
+                self._reach(sib, level.name.lower())
+            sib.attempts.append({"t": round(self.now, 4), "window_s": round(view.duration, 4), "level": level.name.lower(), "seconds": round(dt, 3), "why": why[:160]})
+            sib.stage23_s += dt
+            sib.note = f"co-resident with {eid}: {why}"[:200]
+            self._reach(sib, "settled")
+            if level == Level.VERIFIED and waveform_ceiling(w) > Level.VERIFIED and len(sib.attempts) < self.cfg.max_attempts:
+                e.absent.pop(w, None)
+                self._sib_queue[(eid, w)] = self.now + self.cfg.backoff_s * 2 ** (len(sib.attempts) - 1)   # more signal may confirm it
+            return
+        e.absent[w] = {"t": round(self.now, 4), "n": n, "why": why[:120]}
+        self.stats["siblings_absent"] += 1
+        if n < self.cfg.max_attempts and L < self.cfg.max_window_s:
+            self._sib_queue[(eid, w)] = self.now + self.cfg.backoff_s * 2 ** (n - 1)
+        elif self._retry_s(w) is not None:
+            self._sib_queue[(eid, w)] = self.now + float(self._retry_s(w))
+
     # ------------------------------------------------------------------ background splitting
     def _split(self, eid: str) -> None:
         self._split_queue.pop(eid, None)
@@ -1067,7 +1247,7 @@ class LiveClassifier:
         s["last"] = {k: v for k, v in summary.items() if k != "method"}
         if kids:
             self.stats["children"] += len(kids)
-            self.submit(kids, self.now)
+            self.submit(kids, self.now, count_frame=False)
 
     # ------------------------------------------------------------------ outputs
     def snapshot(self) -> dict:
