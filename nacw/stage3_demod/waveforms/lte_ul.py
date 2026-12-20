@@ -60,12 +60,12 @@ def despread_subframe(res: U.PuschSearch, det: dict) -> dict:
     return rx.modulation_of(np.concatenate(out), float(np.mean(snrs)))
 
 
-def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = None, pcis=()) -> DemodResult:
+def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = None, pcis=(), spans=None) -> DemodResult:
     t0 = time.time()
     if handoff is not None and "_search" in handoff:
         res = handoff["_search"]
     else:
-        res = s2.search(iq, fs, fc, band, pci_hint=list(pcis) or None)
+        res = s2.search(iq, fs, fc, band, pci_hint=list(pcis) or None, spans=spans)
     d = DemodResult(WAVEFORM_ID, attempted=True, ok=False, integrity_bits=0.0, payload=Payload.NOT_ATTEMPTED,
                     encryption=ENCRYPTION, variant="LTE")
     f = s2.measurements(res, fc, None, pcis)
@@ -125,7 +125,8 @@ class LteUl(Demodulator):
         h = usable_handoff(ver, em.fc, fs)
         cells = s2.dl_cells(em, None, "lte")
         try:
-            r = demod_band(iq, fs, em.fc, band, h, [c["pci"] for c in cells])
+            r = demod_band(iq, fs, em.fc, band, h, [c["pci"] for c in cells],
+                           s2.cut_spans(em, float(ts or 0.0), len(iq), fs))
         except Exception as ex:  # noqa: BLE001
             r = DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
         r.fields.setdefault("fc_hz", em.fc)

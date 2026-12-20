@@ -466,11 +466,13 @@ def pair_records(fe, hyp, arg, Xe, Xh, xbest, ubest, cnt, valid, labels, hop_lab
 
 
 def search_pusch(iq, fs: float, band_hz: float, fc_hz: float = 0.0, pci_hint=None, max_segments: int = rx.MAX_SEGMENTS,
-                 fe=None) -> PuschSearch:
+                 fe=None, spans=None) -> PuschSearch:
     """Front end at 15 kHz (or the given one), allocation hypotheses, the DM-RS test against every LTE base
-    sequence, and the PUSCH pairs with their bound. `pci_hint`: PCIs of the paired LTE downlink (u = PCI mod 30)."""
+    sequence, and the PUSCH pairs with their bound. `pci_hint`: PCIs of the paired LTE downlink (u = PCI mod 30).
+    `spans`: sample intervals of iq the segments are taken in (file mode: the track's own time; the bound's P and
+    hypothesis counts are then those of the pairs inside them)."""
     if fe is None:
-        fe = rx.front_end(iq, fs, band_hz, SCS, max_segments=max_segments)
+        fe = rx.front_end(iq, fs, band_hz, SCS, max_segments=max_segments, spans=spans)
     if fe is None:
         return PuschSearch(None, None, None)
     hyp = rx.allocation_hypotheses(fe, ALLOWED_M)

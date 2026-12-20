@@ -190,11 +190,16 @@ def _moving_mean(a, w: int, axis: int = 0):
     return ((hi - lo) / w).astype(xp.float32)
 
 
-def find_segments(iq, fs: float, band_hz: float, max_segments: int = MAX_SEGMENTS, sigma: float = ACT_SIGMA) -> Segments:
+def find_segments(iq, fs: float, band_hz: float, max_segments: int = MAX_SEGMENTS, sigma: float = ACT_SIGMA,
+                  spans=None) -> Segments:
     """Time segments where some 180 kHz sub-band of the band holds energy above the noise floor (smoothed over
     SMOOTH_S). Floor: the 20th percentile over time of each sub-band, then the 25th percentile over sub-bands (bursty
     signals leave quiet time, continuous ones leave quiet sub-bands at the margins of the cut). Runs are merged,
-    padded, cut into pieces of at most SEG_MAX_S, and the `max_segments` strongest are kept, in time order."""
+    padded, cut into pieces of at most SEG_MAX_S, and the `max_segments` strongest are kept, in time order.
+
+    `spans` (file mode, a track's own time): sorted, disjoint (start, stop) sample intervals of iq; activity counts only
+    inside them and every segment is clipped to them (pieces shorter than SEG_MIN_S dropped), so the strongest-segment
+    selection runs on that time alone (the floor is still measured on the whole cut). None: the whole cut."""
     xp = xp_of(iq)
     F = fft_of(iq)
     n_a = 1 << max(4, int(round(math.log2(max(fs / 15e3, 16)))))
@@ -227,6 +232,11 @@ def find_segments(iq, fs: float, band_hz: float, max_segments: int = MAX_SEGMENT
     act_w[w // 2: w // 2 + len(act)] = act
     exw = np.zeros(T)
     exw[w // 2: w // 2 + len(exh)] = exh
+    if spans is not None:                                            # activity inside the given time only
+        inside = np.zeros(T, dtype=bool)
+        for a, b in spans:
+            inside[max(0, int(a) // n_a): min(T, -(-int(b) // n_a))] = True
+        act_w &= inside
     d = np.diff(np.concatenate([[0], act_w.astype(np.int8), [0]]))
     st, sp = np.flatnonzero(d == 1), np.flatnonzero(d == -1)
     runs = []
@@ -244,14 +254,17 @@ def find_segments(iq, fs: float, band_hz: float, max_segments: int = MAX_SEGMENT
         if s1 - s0 < smin:
             continue
         s0, s1 = max(0, s0 - pad), min(N, s1 + pad)
-        p = s0
-        while True:
-            e = min(s1, p + smax)
-            sc = float(np.sum(np.maximum(exw[p // n_a: max(p // n_a + 1, e // n_a)] - 1.0, 0.0)))
-            out.append((p, e, sc))
-            if e >= s1:
-                break
-            p = e - ov
+        pieces = [(s0, s1)] if spans is None else [(max(s0, int(x)), min(s1, int(y))) for x, y in spans
+                                                   if min(s1, int(y)) - max(s0, int(x)) >= smin]
+        for s0, s1 in pieces:
+            p = s0
+            while True:
+                e = min(s1, p + smax)
+                sc = float(np.sum(np.maximum(exw[p // n_a: max(p // n_a + 1, e // n_a)] - 1.0, 0.0)))
+                out.append((p, e, sc))
+                if e >= s1:
+                    break
+                p = e - ov
     n_runs = len(out)
     if not out:
         return Segments(np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros(0), 0, floor)
@@ -303,12 +316,17 @@ class UlFront:
 
 
 def front_end(iq, fs: float, band_hz: float, scs: float, seg: Segments | None = None, nfft: int | None = None,
-              max_segments: int = MAX_SEGMENTS) -> UlFront | None:
+              max_segments: int = MAX_SEGMENTS, spans=None) -> UlFront | None:
     """Cut the active segments, resample each to nfft x scs, find its CP timing and grid offset (cp_sync, van de
     Beek over the 0.5 ms CP pattern), and extract its symbol grid (FFT windows CP / 2 inside the CP, the grid offset
-    removed, the subcarriers inside band_hz). None when no segment was found."""
+    removed, the subcarriers inside band_hz). None when no segment was found. `spans`: the segments are taken only
+    inside these sample intervals of a 1-D iq (find_segments; file mode, a track's own time)."""
     xp = xp_of(iq)
     band_hz = float(min(band_hz, 0.95 * fs))
+    if seg is None and spans is not None:
+        if iq.ndim != 1:
+            raise ValueError("spans need a 1-D record")
+        seg = find_segments(iq, fs, band_hz, max_segments, spans=spans)
     if seg is None:
         seg = find_segments(iq, fs, band_hz, max_segments) if iq.ndim == 1 else find_segments_batch(iq, fs, band_hz, max_segments)
     if len(seg.start) == 0:
@@ -790,6 +808,27 @@ def cut(em, oversample: float = 1.25):
             iq, fs, t0 = em.extract(em.fc, band, oversample, t0=em.t0, t1=em.t0 + dur)
         em.cache[key] = (iq, fs, t0, band)
     return em.cache[key]
+
+
+def cut_spans(em, t_start: float, n: int, fs: float):
+    """File mode: the track's own time `em.meta["spans"]` ((t0, t1) s in the SOURCE, set by the pipeline when it labels
+    a track from its own evidence) as sample intervals of a cut of n samples at fs starting at t_start: clipped to the
+    cut, merged, sorted. None without spans (the whole cut is searched, as in the live loop and the tests); [] when no
+    span falls inside the cut."""
+    sp = (getattr(em, "meta", None) or {}).get("spans")
+    if sp is None:
+        return None
+    out: list = []
+    for a, b in sorted((float(a), float(b)) for a, b in sp):
+        i0 = max(0, int(math.floor((a - t_start) * fs)))
+        i1 = min(int(n), int(math.ceil((b - t_start) * fs)))
+        if i1 <= i0:
+            continue
+        if out and i0 <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], i1)
+        else:
+            out.append([i0, i1])
+    return [(a, b) for a, b in out]
 
 
 def dl_cells(em, cand=None, rat: str = "lte") -> list[dict]:

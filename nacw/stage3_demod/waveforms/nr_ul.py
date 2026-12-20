@@ -56,12 +56,12 @@ def despread_slot(res: N.NrSearch, slot: dict) -> dict:
     return rx.modulation_of(np.concatenate(out), float(np.mean(snrs))) if out else {"modulation": "unknown"}
 
 
-def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = None) -> DemodResult:
+def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = None, spans=None) -> DemodResult:
     t0 = time.time()
     if handoff is not None and "_search" in handoff:
         res = handoff["_search"]
     else:
-        res = s2.search(iq, fs, fc, band, N.in_fdd_uplink_band(fc))
+        res = s2.search(iq, fs, fc, band, N.in_fdd_uplink_band(fc), spans=spans)
     d = DemodResult(WAVEFORM_ID, attempted=True, ok=False, integrity_bits=0.0, payload=Payload.NOT_ATTEMPTED,
                     encryption=ENCRYPTION, variant="NR")
     f = s2.measurements(res, fc)
@@ -115,7 +115,7 @@ class NrUl(Demodulator):
             return DemodResult(self.waveform_id, attempted=False, evidence="band outside the source")
         h = usable_handoff(ver, em.fc, fs)
         try:
-            r = demod_band(iq, fs, em.fc, band, h)
+            r = demod_band(iq, fs, em.fc, band, h, rx.cut_spans(em, float(ts or 0.0), len(iq), fs))
         except Exception as ex:  # noqa: BLE001
             r = DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
         r.fields.setdefault("fc_hz", em.fc)

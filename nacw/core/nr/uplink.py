@@ -383,14 +383,17 @@ def _pattern_eval(fe, hyp, Lam, Lc, comb_form: bool):
 
 
 def search_pusch(iq, fs: float, band_hz: float, fc_hz: float = 0.0, scs_list=SCS_LIST, comb_form: bool | None = None,
-                 max_segments: int = rx.MAX_SEGMENTS, fronts: dict | None = None, local_max_log10: float = -5.0) -> NrSearch:
+                 max_segments: int = rx.MAX_SEGMENTS, fronts: dict | None = None, local_max_log10: float = -5.0,
+                 spans=None) -> NrSearch:
     """The NR PUSCH DM-RS search of one band at every numerology of scs_list (see the module docstring). `fronts`:
-    {scs: UlFront} computed already (the LTE search shares its 15 kHz front end)."""
+    {scs: UlFront} computed already (the LTE search shares its 15 kHz front end). `spans`: sample intervals of iq the
+    segments are taken in (file mode: the track's own time; N_k and the classes are then those of the search inside
+    them)."""
     comb_form = in_fdd_uplink_band(fc_hz) if comb_form is None else bool(comb_form)
     out = NrSearch()
     classes: dict = {}
     for scs in scs_list:
-        fe = (fronts or {}).get(scs) or rx.front_end(iq, fs, band_hz, scs, max_segments=max_segments)
+        fe = (fronts or {}).get(scs) or rx.front_end(iq, fs, band_hz, scs, max_segments=max_segments, spans=spans)
         if fe is None:
             continue
         hyp = rx.allocation_hypotheses(fe, ALLOWED_M, min_run=6)
