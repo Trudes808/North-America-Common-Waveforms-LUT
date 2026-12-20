@@ -1,6 +1,6 @@
 """Command line: `nacw <command>` or `python -m nacw.cli <command>`.
 
-    nacw classify <input> [--masks M12S] [--attempt-decode] ...   the classifier (stage 1 + stage 3), lut_regions.csv
+    nacw classify <input> [--masks M12S] [--attempt-decode] ...   the classifier (stage 1 + stage 3), lut_regions.csv, lut_boxes.csv
     nacw lookup <input> [--masks M12S] ...                        the band-only look-up (v1), lookup_regions.csv
     nacw measure <input> [--masks M12S] [--out sdw.json]          signal descriptor words of every track
     nacw decode <capture>.sigmf-meta --protocol <id> --fc <Hz>    one waveform's verifier + demodulator on one band
@@ -63,7 +63,8 @@ def cmd_classify(a) -> int:
         t0 = time.time()
         with mb.engine(a.measure):
             tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode,
-                                                           a.max_decode_tracks, band_evidence=a.band_evidence)
+                                                           a.max_decode_tracks, band_evidence=a.band_evidence,
+                                                           box_estimates=not a.no_box_estimates)
         all_rows.extend(rows)
         if a.split_wide:
             from .pipeline.subchannels import split_capture
@@ -78,6 +79,11 @@ def cmd_classify(a) -> int:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         w.writerows(all_rows + split_rows)
+    box_rows = [b.row(r["capture"], r["estimate"], r.get("level", "")) for r in all_rows for b in r.get("_boxes", [])]
+    with open(report_dir / "lut_boxes.csv", "w", newline="") as f:          # phase 6B: one row per detector box
+        w = csv.DictWriter(f, fieldnames=list(box_rows[0]) if box_rows else ["capture"], extrasaction="ignore")
+        w.writeheader()
+        w.writerows(box_rows)
     labels = Counter(r["estimate"] for r in all_rows)
     summ = {"tool": cascade.VERSION, "library": library.get("_library_path"), "input": str(inp), "tracks": len(all_rows), "attempt_decode": a.attempt_decode,
             "decoded": Counter(r["decoded"] for r in all_rows if r.get("decoded")).most_common(),
@@ -87,12 +93,15 @@ def cmd_classify(a) -> int:
             "resolved": sum(1 for r in all_rows if r.get("resolved_by")),                        # ties a later stage settled
             "labels": dict(labels.most_common()),
             "levels": dict(Counter(r.get("level", "") for r in all_rows).most_common()),
+            "boxes": len(box_rows), "box_levels": dict(Counter(b["level"] for b in box_rows).most_common()),
+            "box_how": dict(Counter(b["how"] for b in box_rows).most_common()),
+            "box_stats": {stem: cap.get("box_stats") for stem, cap in caps.items() if cap.get("box_stats") is not None},
             "measured": sum(1 for r in all_rows if r.get("sdw_measured")), "annotations_written": n_written, "seconds": round(time.time() - t_all, 1),
             **({"split_children": len(split_rows), "split_labelled": Counter(r["level"] for r in split_rows)} if a.split_wide else {})}
     (report_dir / "lut_summary.json").write_text(json.dumps(summ, indent=1) + "\n")
     if not a.quiet:
         print(f"tracks {summ['tracks']}, labelled {summ['labelled']} ({summ['levels']}; {summ['tied']} tied, {summ['resolved']} ties settled): "
-              f"{summ['labels']} -> {report_dir / 'lut_regions.csv'}"
+              f"{summ['labels']} -> {report_dir / 'lut_regions.csv'}; boxes {summ['boxes']} ({summ['box_levels']}) -> lut_boxes.csv"
               + (f"; {n_written} annotations updated" if n_written else ""))
     return 0
 
@@ -118,6 +127,9 @@ def add_classify(sub) -> None:
                     help="label a track from whatever its verifiers find in its band over the whole recording, every skipped "
                          "waveform using one of the four tries, no coexisting waveforms (the ladder before phase 5F; by default "
                          "a track is labelled only from the evidence inside its own detector regions)")
+    ap.add_argument("--no-box-estimates", action="store_true",
+                    help="lut_boxes.csv: a box of a bursty track without evidence of its own stays `signal` (default: it takes the "
+                         "track's label as a candidate estimate, `~label`, how = track estimate)")
     ap.add_argument("--measure", choices=mb.ENGINES, default=None,
                     help="SDW measurement: batch (all tracks at once, NumPy or CuPy per NACW_BACKEND) or legacy (measure_track "
                          "per track); default $NACW_MEASURE, else batch")

@@ -208,6 +208,14 @@ class Verifier:
             return min(ps) if ps else None
         return poisson_bound([e.log10_p for e in events], search.get("n", 1.0)) if events else None
 
+    def bound_linked(self, events: list[Event], search: dict, known: dict, n_known: int) -> float | None:
+        """Identity-linked evidence (phase 6B, the file pipeline's box labels; see nacw/pipeline/boxes.py): log10 Pfa of
+        these events re-scored against identities (Event.group: a LAP, an access address) confirmed elsewhere in the
+        recording, `known` {identity: what the waveform needs to check it} of `n_known` in all; only the events whose
+        identity is known count. A packet that must carry one of n_known known identities is far less likely by chance
+        than one with any identity. Default: no identity-linked scoring (None)."""
+        return None
+
     def window_event(self, fc: float, t0: float, t1: float, **kw) -> Event:
         """The one event of a "window" result: the analysed window [t0, t1) on the channel at fc."""
         w = self.occupied_hz or self.bandwidth_hz

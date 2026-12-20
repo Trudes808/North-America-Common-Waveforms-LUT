@@ -6,7 +6,9 @@ fields of the tracks without a stage-2/3 result in either run; the entry of a `s
 "~A|B", is its first alternative's), and every track equals the evidence-ladder baseline tests/data/real_regions_ladder.csv
 (label, level, confidence, ladder columns, the tie set and what settled it, and since phase 5F the in_band and coexist
 columns; re-pinned in phase 5F, when each track became labelled from its own evidence: tests/data/own_evidence_changes.md;
-phase 2C's ties: tests/data/alternatives_changes.md). The run of the uncorrected library at
+phase 2C's ties: tests/data/alternatives_changes.md; since phase 6B the per-track box counts boxes_* and box_labels), and the
+box summary of the run (lut_boxes.csv counted by level, label and how each box was labelled) equals
+tests/data/real_boxes_summary.csv. The run of the uncorrected library at
 f60ea81 is kept as tests/data/real_regions_f60ea81.csv. `data` + `slow` (0.5 to 5 minutes a capture on one core); the
 100 MSps capture also needs NACW_SLOW_REAL=1. A preprocessed sweep folder whose summary points to another machine is
 read with --data-root (test_data_root_finds_the_recordings: the Austin RDS stations now confirm).
@@ -35,7 +37,8 @@ from nacw import cli
 from nacw.core.backend import gpu_available
 from nacw.stage1_lut import measure_batch as mb
 
-from tests._helpers import DATA, LADDER_COLUMNS, batch_normalized, compare_regions, ood_roots, pinned_summaries_only, read_rows, sdw_columns
+from tests._helpers import (DATA, LADDER_COLUMNS, batch_normalized, box_summary, compare_box_summary, compare_regions, ood_roots,
+                            pinned_summaries_only, read_rows, sdw_columns)
 from tools.evaluate_ladder_changes import compare_regions as stage1_check
 
 CAPTURES = ["n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1", "n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1",
@@ -61,6 +64,24 @@ def baseline():
     return _by_capture(DATA / "real_regions_corrected.csv")[0], _by_capture(DATA / "real_regions_ladder.csv")
 
 
+@pytest.fixture(scope="module")
+def boxes_pinned():
+    by = {}
+    for r in read_rows(DATA / "real_boxes_summary.csv"):
+        by.setdefault(r["capture"], []).append(r)
+    return by
+
+
+def _check_boxes(capture, tmp_path, pinned):
+    """Phase 6B: the box summary of the run (lut_boxes.csv: boxes by level, label and how) equals the pinned one, and
+    every box row belongs to a track of the run."""
+    boxes = read_rows(tmp_path / "lut_boxes.csv")
+    tracks = {r["track"] for r in read_rows(tmp_path / "lut_regions.csv")}
+    assert boxes and {b["track"] for b in boxes} <= tracks
+    diffs = compare_box_summary(pinned.get(capture, []), box_summary(boxes))
+    assert diffs == [], "\n".join(diffs)
+
+
 ENGINES = [pytest.param(("legacy", None), id="legacy"), pytest.param(("batch", "numpy"), id="batch-numpy"),
            pytest.param(("batch", "cupy"), id="batch-cupy", marks=pytest.mark.gpu)]
 
@@ -69,7 +90,7 @@ ENGINES = [pytest.param(("legacy", None), id="legacy"), pytest.param(("batch", "
 @pytest.mark.slow
 @pytest.mark.parametrize("engine", ENGINES)
 @pytest.mark.parametrize("capture", PARAMS)
-def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, baseline, tmp_path, monkeypatch):
+def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, baseline, boxes_pinned, tmp_path, monkeypatch):
     old_by, (lad_by, sdw_cols) = baseline
     if not (ota / capture).is_dir():
         pytest.skip(f"{capture} not in {ota}")
@@ -93,6 +114,7 @@ def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, b
         diffs = compare_regions(lad_by[capture], pinned_summaries_only(lad_by[capture], new),
                                 LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
         assert diffs == [], "\n".join(diffs)
+        _check_boxes(capture, tmp_path, boxes_pinned)
         return
     assert mb.fallback_count() == 0, mb.FALLBACKS["events"]           # every batch was measured by the batch path
     new_s1, _ = batch_normalized(old_by[capture], new, sdw_cols)
@@ -102,6 +124,7 @@ def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, b
     new_lad = pinned_summaries_only(lad_by[capture], new_lad)
     diffs = compare_regions(lad_by[capture], new_lad, LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
     assert diffs == [], "\n".join(diffs)
+    _check_boxes(capture, tmp_path, boxes_pinned)
 
 
 def _time_phases(monkeypatch) -> dict:

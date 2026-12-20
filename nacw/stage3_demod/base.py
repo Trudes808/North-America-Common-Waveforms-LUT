@@ -29,6 +29,8 @@ import time
 from ..core.channels import centres_for
 from ..core.types import DemodResult, Emission, Event, Level, OutOfSpan, VerifyResult
 
+CONFIRM_BITS = 24.0                  # pipeline.confidence.CONFIRM_MIN_INTEGRITY_BITS (an identity is confirmed at this)
+
 
 def integrity_bits(check_bits: float, n_tried: int, n_ok: int = 1) -> float:
     """DemodResult.integrity_bits: the check bits of the n_ok frames that passed (a CRC-24 is 24, two CRC-16 frames
@@ -154,6 +156,21 @@ class Demodulator:
             return (max(w), True, False) if w else (0.0, False, False)
         bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
         return bits, len(events) >= self.min_checks, False
+
+    # phase 6B (file mode labels every box, nacw/pipeline/boxes.py): a waveform that confirms only across packets (one
+    # LAP on distinct packets, one access address on distinct PDUs) names the identities its events confirm, and a box
+    # holding a single packet of a known identity is re-scored against them (Verifier.bound_linked, check_linked)
+    identity_linked: bool = False
+
+    def confirmed_identities(self, events: list[Event], search: dict) -> dict:
+        """{identity: what check_linked needs} of the identities these events confirm on their own (at least
+        CONFIRM_BITS net of the whole search). Default: none."""
+        return {}
+
+    def check_linked(self, events: list[Event], search: dict, known: dict, n_known: int) -> tuple[float, bool, bool]:
+        """(integrity bits, ok, weak) of these events re-scored against `known` identities confirmed elsewhere in the
+        recording (n_known of them; the bits are net of log2 n_known per event and of the whole search). Default: none."""
+        return 0.0, False, False
 
     def window_event(self, fc: float, t0: float, t1: float, **kw) -> Event:
         """The one event of a "window" result: the analysed window [t0, t1) on the channel at fc."""

@@ -20,6 +20,10 @@ support) and "also present" (the `coexist` column: HD Radio on an FM station, LT
 track's frequency extent in every lane it reached, in its level's colour, so an eye run down one frequency sees where it
 stops. The legend under the lanes groups the labels by level with counts; the subtitle carries the tally.
 `--colour-by label` draws the earlier figure (one colour per label, "[decoded x]").
+`--box-levels` (phase 6B): every box takes the colour of its OWN level (lut_boxes.csv, written next to lut_regions.csv by
+`nacw classify`): the label is written per track and box label, the first four lanes show each box extent at its own
+level, the subtitle carries the tally in boxes and in tracks, and the legend counts boxes per label and how they were
+labelled (own events, identity-linked, always-on track, track estimate).
 
 Live mode (`--ledger`): the snapshot `nacw live` or tools/evaluate_live_replay.py writes (ledger.json, or replay.json
 holding it). Instead of the lanes, the stack per spot: every ledger entry of the panel's band as a bar at its channel,
@@ -167,6 +171,7 @@ class Item:
     f_hi: float
     in_band: list = field(default_factory=list)
     coexist: list = field(default_factory=list)
+    boxes: list | None = None            # --box-levels: [(region, level, label, how)] of the track's own boxes
 
     @property
     def child(self) -> bool:
@@ -177,15 +182,53 @@ class Item:
         return 0.5 * (self.f_lo + self.f_hi)
 
 
-def stage_items(cap: dict, rows: dict[str, dict]) -> list[Item]:
+def load_boxes(report_dirs: list[str]) -> dict[str, dict[tuple, dict]]:
+    """capture -> (track, box) -> lut_boxes.csv row (phase 6B: one row per detector box; `box` is the region's place in
+    its track ordered by start time, then lower edge, as pipeline.boxes numbers them)."""
+    out: dict[str, dict[tuple, dict]] = defaultdict(dict)
+    for rd in report_dirs:
+        path = Path(rd).expanduser() / "lut_boxes.csv"
+        if not path.is_file():
+            continue
+        with open(path, newline="") as f:
+            for r in csv.DictReader(f):
+                out[r["capture"]][(int(r["track"]), int(r["box"]))] = r
+    return out
+
+
+def box_of(rows: dict[tuple, dict], track: int, k: int, region) -> dict | None:
+    """The lut_boxes.csv row of a track's k-th region, checked against the region's start (within 1 us)."""
+    r = rows.get((int(track), int(k)))
+    if r is not None and abs(float(r["t0_s"]) - region.t0) <= 1e-6 and abs(float(r["f_lo_hz"]) - region.f_lo) <= 1.0:
+        return r
+    return None
+
+
+def box_level(row: dict | None) -> str:
+    """A lut_boxes.csv row's level (a tie when its label names alternatives below verified)."""
+    if row is None:
+        return "detected"
+    return level_of({"estimate": row.get("label") or "signal", "level": row.get("level", "")})
+
+
+def stage_items(cap: dict, rows: dict[str, dict], box_rows: dict[tuple, dict] | None = None) -> list[Item]:
+    """One Item per track (and per sub-channel row); with `box_rows` (--box-levels) each track's boxes carry their
+    own level and label from lut_boxes.csv (a box missing there is drawn unlabelled)."""
     tracks = build_tracks(cap["regions"], cap["n_frames"])
     by_tid = {str(t.tid): t for t in tracks}
     out = []
     for t in tracks:
         r = rows.get(str(t.tid))
         lv = level_of(r)
-        out.append(Item(str(t.tid), t, None, (r or {}).get("estimate") or "signal" if lv != "detected" else "signal", lv, t.f_lo, t.f_hi,
-                        parse_in_band((r or {}).get("in_band")), parse_coexist((r or {}).get("coexist"))))
+        it = Item(str(t.tid), t, None, (r or {}).get("estimate") or "signal" if lv != "detected" else "signal", lv, t.f_lo, t.f_hi,
+                  parse_in_band((r or {}).get("in_band")), parse_coexist((r or {}).get("coexist")))
+        if box_rows is not None:
+            it.boxes = []
+            for k, reg in enumerate(sorted(t.regions, key=lambda x: (x.t0, x.f_lo))):
+                b = box_of(box_rows, t.tid, k, reg)
+                blv = box_level(b)
+                it.boxes.append((reg, blv, (b or {}).get("label") or "signal" if blv != "detected" else "signal", (b or {}).get("how", "")))
+        out.append(it)
     for key, r in rows.items():
         if "." not in key:
             continue
@@ -211,6 +254,18 @@ def tally(items: list[Item]) -> dict:
     return {"tracks": cnt(tr), "children": cnt(ch)}
 
 
+def box_tally(items: list[Item]) -> dict:
+    c = Counter(lv for it in items for _, lv, _, _ in (it.boxes or []))
+    return {"confirmed": c["confirmed"], "verified": c["verified"], "candidate_or_tie": c["candidate"] + c["tie"], "tie": c["tie"],
+            "unlabelled": c["detected"], "n": sum(c.values())}
+
+
+def box_tally_text(items: list[Item]) -> str:
+    a = box_tally(items)
+    return (f"{a['n']} box{'es' if a['n'] != 1 else ''}: {a['confirmed']} confirmed · {a['verified']} verified · {a['candidate_or_tie']} "
+            f"candidate or tie" + (f" ({a['tie']} tie)" if a["tie"] else "") + f" · {a['unlabelled']} unlabelled")
+
+
 def tally_text(items: list[Item]) -> str:
     t = tally(items)
     a = t["tracks"]
@@ -230,6 +285,24 @@ def _counted(labels: Counter, kids: Counter) -> str:
         n, m = labels[k], kids[k]
         parts.append(f"{k} ({n})" if not m else (f"{k} ({m} sub-ch.)" if not n else f"{k} ({n} + {m} sub-ch.)"))
     return ", ".join(parts)
+
+
+def box_legend(items: list[Item]) -> list[tuple[str | None, str]]:
+    """--box-levels: the box labels that reached each level with box counts, unlabelled boxes, how the boxes were
+    labelled, then the two extra lanes (track columns)."""
+    lines = []
+    for lv in ("confirmed", "verified", "tie", "candidate"):
+        lab = Counter(bare(l_) for it in items for _, x, l_, _ in (it.boxes or []) if x == lv)
+        if lab:
+            lines.append((lv, f"{lv}: " + ", ".join(f"{k} ({n})" for k, n in sorted(lab.items(), key=lambda kv: (-kv[1], kv[0])))))
+    n_un = sum(1 for it in items for _, x, _, _ in (it.boxes or []) if x == "detected")
+    if n_un:
+        lines.append(("detected", f"unlabelled: {n_un} box{'es' if n_un != 1 else ''}"))
+    how = Counter(h for it in items for _, x, _, h in (it.boxes or []) if x != "detected" and h)
+    if how:
+        lines.append((None, "boxes labelled by: " + ", ".join(f"{h} ({n})" for h, n in how.most_common())))
+    lines += [x for x in stage_legend(items) if x[0] is None]
+    return lines or [("detected", "no detections")]
 
 
 def stage_legend(items: list[Item]) -> list[tuple[str | None, str]]:
@@ -370,24 +443,39 @@ def lane_axes_chrome(lx, names: list[str], small: bool, xlabel: bool = True):
 
 
 def draw_stage_lanes(lx, items: list[Item], small: bool, dpi: float):
-    """One row per lane (LANES); a bar over each track's frequency extent in every lane it reached, in its level colour."""
+    """One row per lane (LANES); a bar over each track's frequency extent in every lane it reached, in its level colour.
+    --box-levels: the first four lanes get a bar per distinct box extent at the box's own level (the in-band and
+    also-present lanes stay the track's columns)."""
     lane_axes_chrome(lx, list(LANES), small)
     min_w = min_width_mhz(lx, dpi)
     order = sorted(items, key=lambda it: (RANK[it.level], it.level == "tie", -(it.f_hi - it.f_lo)))   # higher levels, then narrower, on top
-    for it in order:
-        lo, hi = it.f_lo / 1e6, it.f_hi / 1e6
-        rows = [(0, "detected")]
-        for k, need in ((1, 1), (2, 2), (3, 3)):
-            if RANK[it.level] >= need:
-                rows.append((k, it.level))
-        if it.in_band:
-            rows.append((4, best_level(it.in_band)))
-        if it.coexist:
-            rows.append((5, best_level(it.coexist)))
-        for k, lv in rows:
-            wide = (hi - lo) >= 3 * min_w                  # a surface edge keeps neighbouring and stacked bars apart
-            _bar(lx, lo, hi, k + 0.16, 0.68, STYLE[lv]["colour"], min_w, zorder=2 + RANK[lv] * 0.1, alpha=0.95 if lv != "detected" else 0.75,
-                 edgecolor=plo.SURFACE if wide else "none", linewidth=0.35 if wide else 0.0)
+    bars = []                                          # (lo, hi, lane, level) in drawing order
+    if any(it.boxes is not None for it in items):
+        ext = {(round(r.f_lo / 1e6, 4), round(r.f_hi / 1e6, 4), lv) for it in items for r, lv, _, _ in (it.boxes or [])}
+        for f0, f1, lv in sorted(ext, key=lambda x: (RANK[x[2]], x[2] == "tie", -(x[1] - x[0]))):
+            bars += [(f0, f1, 0, "detected")] + [(f0, f1, k, lv) for k, need in ((1, 1), (2, 2), (3, 3)) if RANK[lv] >= need]
+        for it in order:
+            lo, hi = it.f_lo / 1e6, it.f_hi / 1e6
+            if it.in_band:
+                bars.append((lo, hi, 4, best_level(it.in_band)))
+            if it.coexist:
+                bars.append((lo, hi, 5, best_level(it.coexist)))
+    else:
+        for it in order:
+            lo, hi = it.f_lo / 1e6, it.f_hi / 1e6
+            rows = [(0, "detected")]
+            for k, need in ((1, 1), (2, 2), (3, 3)):
+                if RANK[it.level] >= need:
+                    rows.append((k, it.level))
+            if it.in_band:
+                rows.append((4, best_level(it.in_band)))
+            if it.coexist:
+                rows.append((5, best_level(it.coexist)))
+            bars += [(lo, hi, k, lv) for k, lv in rows]
+    for lo, hi, k, lv in bars:
+        wide = (hi - lo) >= 3 * min_w                  # a surface edge keeps neighbouring and stacked bars apart
+        _bar(lx, lo, hi, k + 0.16, 0.68, STYLE[lv]["colour"], min_w, zorder=2 + RANK[lv] * 0.1, alpha=0.95 if lv != "detected" else 0.75,
+             edgecolor=plo.SURFACE if wide else "none", linewidth=0.35 if wide else 0.0)
 
 
 def draw_stage_panel(cell: dict, stem: str, cap: dict, items: list[Item], max_frames: int, cols_out: int, small: bool, texts_per_label: int,
@@ -397,10 +485,26 @@ def draw_stage_panel(cell: dict, stem: str, cap: dict, items: list[Item], max_fr
     frames = plo._pick_frames(cap["frames"], max_frames)
     wf = plo.draw_waterfall(ax, cap, frames, cols_out, span)
     anchors = []
+    boxed = [(it, r, lv, lab) for it in items for r, lv, lab, _ in (it.boxes or [])]
+    if boxed:                                          # --box-levels: every box in its own level's colour
+        groups: dict = defaultdict(list)
+        for it, r, lv, lab in sorted(boxed, key=lambda x: (RANK[x[2]], x[2] == "tie")):
+            rect = plo.region_rect(r, wf)
+            if rect is None:
+                continue
+            st = STYLE[lv]
+            plo.draw_box(ax, rect, st["colour"], st["lw"], alpha=0.95 if lv != "detected" else 0.65, ls=st["ls"], zorder=3 + RANK[lv] * 0.1)
+            if lv != "detected":
+                groups[(it.key, lab, lv)].append((r, rect))
+        for (_, lab, lv), rs in groups.items():
+            anchors.append((float(np.mean([0.5 * (r.f_lo + r.f_hi) for r, _ in rs])) / 1e6, min(x[1] for _, x in rs),
+                            max(x[1] + x[3] for _, x in rs), lab, len(rs), lv))
     for it in sorted(items, key=lambda it: RANK[it.level]):
         st = STYLE[it.level]
         z = 3 + RANK[it.level] * 0.1
         ys = []
+        if it.boxes is not None:
+            continue
         if not it.child:
             for r in it.track.regions:
                 rect = plo.region_rect(r, wf)
@@ -422,7 +526,8 @@ def draw_stage_panel(cell: dict, stem: str, cap: dict, items: list[Item], max_fr
     plo.write_track_texts(ax, anchors, texts_per_label, fs_txt, chip=lambda lv: (tint(STYLE[lv]["colour"], 0.28), STYLE[lv]["colour"]),
                           min_dx=min_dx)
     plo.axes_chrome(ax, wf, small, xlabels=lx is None)
-    panel_header(ax, plo.band_title(stem, cap), [subtitle(cap, frames, span), tally_text(items)], small)
+    heads = [subtitle(cap, frames, span)] + ([box_tally_text(items)] if boxed or any(it.boxes is not None for it in items) else []) + [tally_text(items)]
+    panel_header(ax, plo.band_title(stem, cap), heads, small)
     if lx is not None:
         draw_stage_lanes(lx, items, small, dpi)
     draw_legend(lax, wrapped, fs_leg)
@@ -661,6 +766,9 @@ def main(argv=None) -> int:
                                                                  "tools/evaluate_live_replay.py); entries are matched to captures by look, else by frequency")
     ap.add_argument("--colour-by", choices=("level", "label"), default="level",
                     help="level (default): boxes by evidence level, stage lanes, legend by level; label: the earlier figure")
+    ap.add_argument("--box-levels", action="store_true",
+                    help="file mode, phase 6B: colour every box by its OWN level (lut_boxes.csv beside each report's lut_regions.csv) "
+                         "instead of its track's, and write the tally in boxes as well as tracks")
     ap.add_argument("--masks", default=None)
     ap.add_argument("--cols", type=int, default=None)
     ap.add_argument("--select", nargs="*", default=None, help="capture name patterns (regex); panel order follows the patterns")
@@ -690,6 +798,7 @@ def main(argv=None) -> int:
     plt.rcParams.update({"font.family": "sans-serif", "font.sans-serif": ["DejaVu Sans", "Liberation Sans", "Arial"], "savefig.facecolor": plo.SURFACE,
                          "figure.facecolor": plo.SURFACE})
     rows = load_rows(a.report) if a.report else {}
+    box_rows = load_boxes(a.report) if (a.report and a.box_levels) else None
     led_entries, tol = load_ledger(a.ledger) if a.ledger else ([], None)
     caps = plo.collect_inputs(a.inputs, a.masks, a.cols)
     best = {}
@@ -736,18 +845,18 @@ def main(argv=None) -> int:
             c = Counter(entry_level(e) for e in es)
             print(f"{key}: {len(es)} ledger entries; " + ", ".join(f"{k} {c[k]}" for k in LEVELS if c[k]), flush=True)
         else:
-            its = stage_items(cap, rows[stem])
+            its = stage_items(cap, rows[stem], box_rows.get(stem, {}) if box_rows is not None else None)
             if sp:
                 its = [it for it in its if it.f_hi > sp[0] and it.f_lo < sp[1]]
             data[key] = its
-            print(f"{key}: {len(cap['regions'])} regions -> {tally_text(its)}", flush=True)
+            print(f"{key}: {len(cap['regions'])} regions -> {tally_text(its)}" + (f"; {box_tally_text(its)}" if box_rows is not None else ""), flush=True)
     if a.only_labelled and mode != "ledger":
         panels = [p_ for p_ in panels if any(it.level != "detected" for it in data[p_[0]])]
 
     def legend_lines(key):
         if mode == "ledger":
             return ledger_legend(data[key]) + ledger_key_lines()
-        return stage_legend(data[key])
+        return box_legend(data[key]) if box_rows is not None else stage_legend(data[key])
 
     def stack_of(key, cap, sp, panel_w):
         width = (sp[1] - sp[0]) if sp else cap["rate"]
@@ -771,7 +880,7 @@ def main(argv=None) -> int:
                 draw_stage_panel(cell, stem, cap, data[key], a.max_frames, cols_out, small, a.texts_per_label, dpi, wrapped, sp)
 
     stacks = {}
-    n_head = 3 if mode == "ledger" else 2                  # subtitle lines above each panel
+    n_head = 3 if (mode == "ledger" or box_rows is not None) else 2      # subtitle lines above each panel
     if not a.no_single:
         for pan in panels:
             key, stem, cap, sp = pan
@@ -817,6 +926,8 @@ def main(argv=None) -> int:
                     cell[k].axis("off")
         if mode == "ledger":
             title = a.title or "Live ledger: what each spot holds after the replay (stack per spot under each waterfall)"
+        elif box_rows is not None:
+            title = a.title or f"How far each detection got: every box by its own evidence level, stage lanes under each panel ({caps[0][1]['source']})"
         else:
             title = a.title or f"How far each detection got: boxes by evidence level, stage lanes under each panel ({caps[0][1]['source']})"
         fig.text(0.5, 1 - 0.22 / fig.get_size_inches()[1], title, ha="center", va="top", fontsize=10, color=plo.INK, fontweight=600)
