@@ -32,6 +32,12 @@ requires: [channels, bandwidth]
 notes: Most networks sit on channels 1, 6, 11 (2412/2437/2462). A 10 or 20 MHz OFDM burst OFF this
   channel plan (video links, drones) stays "signal".
 
+# stage 2 / 3 (wave 2, W2-A). The cascade gives a track four tries and a waveform that skips (narrow box, cut
+# below 20 MSps) still uses one, so the list is short: with every Wi-Fi id listed, Bluetooth LE and 802.15.4
+# were pushed out of two real ties. The non-HT demodulator reports the other formats and the AWDL / P2P / NAN
+# frames of the channel in its fields; every Wi-Fi id runs on its own through `nacw decode --protocol`.
+waveforms: [wifi_ofdm_80211ag, wifi_80211b_dsss]
+
 synth: {kind: wifi_ofdm, bw_hz: [20.0e6, 40.0e6], beacon_s: 102.4e-3, sifs_s: 10.0e-6, ack_s: [28.0e-6, 44.0e-6], packet_s: [0.1e-3, 3.0e-3], load: [0.05, 0.5]}
 sweep:
   default: true

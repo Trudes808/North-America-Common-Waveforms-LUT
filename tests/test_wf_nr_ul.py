@@ -1,0 +1,114 @@
+"""5G NR uplink: what the verifier claims and what it must not, by numerology, waveform and band.
+
+  * DFT-s-OFDM PUSCH verifies at 15 kHz (FDD uplink band) and 30 kHz (n41 TDD), with the DM-RS offsets, the width and
+    the group (= the cell id mod 30); CP-OFDM verifies in an FDD uplink band by its comb alone;
+  * the same CP-OFDM frames in a TDD band do not verify (the downlink PDSCH DM-RS is the same comb);
+  * a downlink-like slot (Gold QPSK comb DM-RS with the other comb empty at l0 = 2 + 7 + 11, OFDM data around it) in
+    a TDD band does not verify;
+  * LTE PUSCH frames do not verify NR (several seeds); an LTE SRS train neither (tested in test_wf_lte_ul);
+  * the demodulator never passes, de-spreads DFT-s-OFDM and names its constellation (D1).
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from nacw.core.types import Payload
+from nacw.stage2_verify.waveforms import nr_ul as s2
+from nacw.stage3_demod.waveforms import nr_ul as s3
+from nacw.synth.waveforms import lte_ul as lte_sy
+from nacw.synth.waveforms import nr_ul as sy
+from nacw.synth.waveforms._base import Case, add_noise, emission
+
+ORDERS = {2: "qpsk", 4: "16qam", 6: "64qam"}
+
+
+def _seed(pred, start=0):
+    for s in range(start, start + 600):
+        t = sy.SYNTH.frames(np.random.default_rng(s))[1]
+        if pred(t):
+            return s
+    raise AssertionError("no seed")
+
+
+def _case(pred, snr=20.0):
+    return sy.SYNTH.case(np.random.default_rng(_seed(pred)), snr)
+
+
+def test_dft_s_ofdm_verifies_at_15_and_30_khz():
+    for scs, fc in ((15e3, None), (30e3, sy.TDD_CARRIER_HZ)):
+        case = _case(lambda t: t["waveform"] == "dft-s" and t["scs_hz"] == scs and t["n_rb"] >= 4 and not t["group_hopping"]
+                     and (fc is None or t["carrier_hz"] == fc))
+        v = s2.VERIFIER.verify(emission(case))
+        assert v.verified and v.log10_pfa < -10, v.evidence
+        m = v.measurements
+        assert m["scs_hz"] == scs and m["n_rb"] == case.truth["n_rb"]
+        if m["form"].startswith("dft-s same u"):
+            assert m["pci_mod_30"] == case.truth["pci"] % 30
+        if fc is not None:
+            assert not m["comb_form_enabled"] and m["form"].startswith("dft-s")
+        offs = {"pos1": (11,), "pos2": (7, 11), "pos3": (5, 8, 11)}[case.truth["additional"]]
+        full = [0] + [o - case.truth["l0"] for o in offs]
+        assert set(m["dmrs_pattern"]) <= set(full)
+
+
+def test_cp_ofdm_verifies_in_an_fdd_uplink_band_only():
+    case = _case(lambda t: t["waveform"] == "cp-ofdm" and t["n_rb"] >= 4)
+    v = s2.VERIFIER.verify(emission(case))
+    assert v.verified and v.measurements["comb_form_enabled"], v.evidence
+    tdd = Case(case.iq, case.fs, sy.TDD_CARRIER_HZ, case.bw_hz, case.truth)
+    v2 = s2.VERIFIER.verify(emission(tdd))
+    assert not v2.verified and not v2.measurements["comb_form_enabled"]
+
+
+def _gold_qpsk(c_init, n):
+    from nacw.core.seq.gold import gold_c
+    c = np.asarray(gold_c(int(c_init), 2 * n)).astype(float)
+    return ((1 - 2 * c[0::2]) + 1j * (1 - 2 * c[1::2])) / math.sqrt(2)
+
+
+def test_downlink_like_comb_slots_do_not_verify_in_a_tdd_band():
+    """PDSCH-like slots: Gold QPSK DM-RS on the even comb, the odd comb empty, at symbols 2, 7, 11 of each 30 kHz
+    slot, OFDM QPSK data in the other symbols, every slot (a continuous downlink)."""
+    rng = np.random.default_rng(8)
+    n_rb, M = 20, 240
+    G_slots = []
+    for slot in range(20):
+        G = np.zeros((14, 12 * 24), dtype=np.complex128)
+        for l in range(14):
+            if l in (2, 7, 11):
+                G[l, 24: 24 + M: 2] = math.sqrt(2) * _gold_qpsk((2 ** 17 * (14 * slot + l + 1) * 201 + 200) % 2 ** 31, M // 2)
+            else:
+                G[l, 24: 24 + M] = sy.qam(rng.integers(0, 2, 2 * M), 2)
+        cps = [36 + (8 if l == 0 else 0) for l in range(14)]
+        G_slots.append(np.concatenate([sy.ofdm_symbol(G[l], cps[l]) for l in range(14)]) / math.sqrt(sy.NFFT))
+    x = np.concatenate(G_slots)
+    x = (x * np.exp(-2j * np.pi * (24 + 120 - 144) * 30e3 * np.arange(len(x)) / 15.36e6)).astype(np.complex64)
+    case = Case(add_noise(x, 15.36e6, M * 30e3, 25.0, rng), 15.36e6, sy.TDD_CARRIER_HZ, M * 30e3, {})
+    v = s2.VERIFIER.verify(emission(case))
+    assert not v.verified, v.evidence
+    fdd = Case(case.iq, case.fs, 1745e6, case.bw_hz, {})                         # where no downlink exists: claimed
+    assert s2.VERIFIER.verify(emission(fdd)).verified
+
+
+def test_lte_pusch_frames_do_not_verify_nr():
+    for k in range(12):
+        case = lte_sy.SYNTH.case(np.random.default_rng(400 + k), 25.0)
+        v = s2.VERIFIER.verify(emission(case))
+        assert not v.verified, v.evidence
+
+
+def test_demodulator_never_confirms_and_reads_dft_s_ofdm():
+    for order in (2, 4, 6):
+        case = _case(lambda t: t["waveform"] == "dft-s" and t["order"] == order and t["n_rb"] >= 6 and not t["group_hopping"], 30.0)
+        em = emission(case)
+        v = s2.VERIFIER.verify(em)
+        d = s3.DEMODULATOR.demod(em, v)
+        assert not d.ok and d.integrity_bits == 0 and d.payload == Payload.NOT_ATTEMPTED
+        assert d.encryption.startswith("not read")
+        if v.measurements["form"].startswith("dft-s"):
+            assert d.depth == "D1" and d.fields["modulation"] == ORDERS[order], d.fields
+    case = _case(lambda t: t["waveform"] == "cp-ofdm" and t["n_rb"] >= 4)
+    d = s3.DEMODULATOR.demod(emission(case), None)
+    assert not d.ok and str(d.fields.get("modulation", "")).startswith("unknown")
