@@ -2,7 +2,7 @@
 ladder columns moved from the baselines at the start of the package, by category and per capture, the seven
 Bluetooth rows of the wave-2D report, and the always-on captures. Writes tests/data/own_evidence_changes.md.
 
-    python -m tools.evaluate_own_evidence_changes [--base 421a3f9] [--out tests/data/own_evidence_changes.md]
+    python -m tools.evaluate_own_evidence_changes [--base 82e52c2] [--out tests/data/own_evidence_changes.md]
     python -m tools.evaluate_own_evidence_changes --runs <before dir> <after dir>    # two folders of classifier reports
     python -m tools.evaluate_own_evidence_changes --pin <tests/data/real_regions_ladder.csv> <report dir> ...   # re-pin
 
@@ -32,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / "tests" / "data"
-BASE = "421a3f9"           # the branch start (main fb7b3ff + the batched stage-1 measurement)
+BASE = "82e52c2"           # phase1b-stage1-batch with its corrected baselines (merged into this branch)
 PIN_COLUMNS = ["capture", "track", "estimate", "entry", "variant", "confidence", "verified", "contradictions", "decoded", "level",
                "integrity_bits", "payload", "encryption", "verified_by", "decode_attempts", "decode_summary", "alternatives", "resolved_by",
                "in_band", "coexist"]
