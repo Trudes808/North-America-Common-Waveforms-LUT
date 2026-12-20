@@ -143,6 +143,9 @@ class Verifier:
         whole-band result and a track's own subset both come from here, with the whole search's penalty. Default: the
         Poisson form over the events' log10_p terms, N = search["n"] (poisson_bound). Waveforms whose bound has another
         form (groups, a binomial tail, extra conditions) override it; None = the subset cannot verify."""
+        if self.evidence_form == "window":            # a window result: its window event carries the whole bound
+            ps = [e.log10_p for e in events if e.window and e.log10_p is not None]
+            return min(ps) if ps else None
         return poisson_bound([e.log10_p for e in events], search.get("n", 1.0)) if events else None
 
     def window_event(self, fc: float, t0: float, t1: float, **kw) -> Event:
@@ -157,7 +160,7 @@ class Verifier:
             r.events = [e.shifted(t_start) for e in r.events]
         elif self.evidence_form == "window" and r.attempted:
             dur = min(float(r.search.get("window_s", n / fs)), n / fs) if fs else 0.0
-            r.events = [self.window_event(fc, t_start, t_start + dur)]
+            r.events = [self.window_event(fc, t_start, t_start + dur, log10_p=r.log10_pfa)]
         return r
 
     def verify(self, em: Emission, cand: Candidate | None = None) -> VerifyResult:

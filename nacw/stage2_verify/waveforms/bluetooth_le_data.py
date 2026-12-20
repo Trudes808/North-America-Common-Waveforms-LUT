@@ -32,6 +32,7 @@ import numpy as np
 
 from ...core.ble import le_phy
 from ...core.dsp.recent import RecentResults
+from ...core.events import burst_event, burst_index
 from ..base import LOG10_2, Verifier
 
 WAVEFORM_ID = "bluetooth_le_data"
@@ -65,17 +66,31 @@ def _log10_sum_comb(sizes: list[int], k: int) -> float:
     return (m + math.log(sum(math.exp(t - m) for t in terms))) / math.log(10)
 
 
-def links(packets: list, rate: float) -> tuple[dict, float | None, str]:
-    """(confirmed links {AA: detail}, the bound of the best one, which kind). Packets outside the deviation window
-    of the rate are left out (a measurement, not counted)."""
+def good_packets(packets: list, rate: float) -> list:
+    """The packets that count: deviation inside the rate's window (a measurement, not counted), and not the 1M
+    advertising AA (that is bluetooth_le's signature)."""
     lo, hi = DEV_RANGE_HZ[rate]
-    good = [p for p in packets if lo <= p.dev_hz <= hi and (rate > 1.5e6 or p.aa != le_phy.ADV_AA)]   # 1M advertising: bluetooth_le's
-    conf = le_phy.confirmed_links(good)
+    return [p for p in packets if lo <= p.dev_hz <= hi and (rate > 1.5e6 or p.aa != le_phy.ADV_AA)]
+
+
+def search_size(good: list) -> dict:
+    """The size of the whole search the bound is net of: the distinct-PDU count n_g of every AA group searched, and the
+    advertising-AA candidates (phase 5F: a track's own subset keeps these)."""
     sizes = []
     for aa, ps in le_phy.group_by_aa(good).items():
         if aa != le_phy.ADV_AA:
             sizes.append(len({p.extra.get("pdu") for p in ps if p.crc_init is not None}))
-    n_adv = sum(1 for p in good if p.aa == le_phy.ADV_AA and p.crc_init is not None)
+    return {"sizes": sizes, "n_adv": sum(1 for p in good if p.aa == le_phy.ADV_AA and p.crc_init is not None)}
+
+
+def links(packets: list, rate: float, size: dict | None = None, filtered: bool = False) -> tuple[dict, float | None, str]:
+    """(confirmed links {AA: detail}, the bound of the best one, which kind). Packets outside the deviation window
+    of the rate are left out (a measurement, not counted). `size` (search_size of the whole search) defaults to the
+    packets' own; `filtered`: the packets are good_packets already."""
+    good = packets if filtered else good_packets(packets, rate)
+    conf = le_phy.confirmed_links(good)
+    size = size if size is not None else search_size(good)
+    sizes, n_adv = size["sizes"], size["n_adv"]
     best, kind = None, ""
     for aa, v in conf.items():
         k = v["agree"]
@@ -88,6 +103,18 @@ def links(packets: list, rate: float) -> tuple[dict, float | None, str]:
         if best is None or b < best:
             best, kind = b, kd
     return conf, best, kind
+
+
+def packet_events(fe, packets: list, fc: float, rate: float) -> list:
+    """One Event per counted packet with a CRCInit (phase 5F): its burst, on the burst's own carrier (the channel + its
+    median offset), 1 or 2 MHz wide at LE 1M / 2M; the packet itself in stats (in-process: links() reads it)."""
+    out = []
+    for p in packets:
+        i = burst_index(fe.start, fe.end, p.sample)
+        f = fc + (float(fe.dc[i]) if 0 <= i < len(fe.dc) else 0.0)
+        out.append(burst_event(fe.start, fe.end, fe.fs, i, p.sample, f, 1e6 * round(rate / 1e6), f"LE {rate / 1e6:.0f}M packet",
+                               min_s=(8 * (le_phy.MAX_PDU + 10)) / rate, group=p.aa, stats={"packet": p}))
+    return out
 
 
 _RECENT = RecentResults(size=2)          # neighbouring tracks on one channel share the band's search (core/dsp/recent.py)
@@ -108,8 +135,18 @@ class BluetoothLeDataVerifier(Verifier):
                    "advertising AA: C(n, k) 2^-24k; + log10 2 for the two rates")
     sources = ("Bluetooth Core Specification 6.0 Vol 6 Part A 3, Part B 2.1-2.4, 3.1", "Sniffle (CRCInit recovery)")
 
+    evidence_form = "events"           # one event per counted packet with a CRCInit; the bound regroups them by AA
+
     def centres(self, em, cand=None):
         return le_channels(em.fc, em.bw)
+
+    def bound_events(self, events, search):
+        """links() over these packets, the AA groups' sizes of the whole search (search: sizes, n_adv), + log10 2 for
+        the two rates; None when no AA has two distinct PDUs on one CRCInit among them."""
+        if not events:
+            return None
+        conf, b, _ = links([e.stats["packet"] for e in events], search.get("rate", 2e6), size=search, filtered=True)
+        return min(0.0, b + LOG10_2) if (conf and b is not None) else None
 
     def verify(self, em, cand=None):
         """Base-class verify, remembered per (capture, time window, channels, SNR skip): the result depends on nothing
@@ -127,12 +164,15 @@ class BluetoothLeDataVerifier(Verifier):
         for rate in RATES:
             fe = front_end(iq, fs, rate)
             pk, n_win = search(fe, rate, ch)
-            conf, b, kind = links(pk, rate)
-            pfa = None if b is None else min(0.0, b + LOG10_2)
-            cand = (pfa, rate, fe, pk, n_win, conf, kind)
+            good = good_packets(pk, rate)
+            size = dict(search_size(good), rate=rate)
+            events = packet_events(fe, [p for p in good if p.crc_init is not None], fc, rate)
+            conf, _, kind = links(good, rate, size=size, filtered=True)
+            pfa = self.bound_events(events, size)
+            cand = (pfa, rate, fe, pk, n_win, conf, kind, events, size)
             if best is None or (pfa is not None and (best[0] is None or pfa < best[0])):
                 best = cand
-        pfa, rate, fe, pk, n_win, conf, kind = best
+        pfa, rate, fe, pk, n_win, conf, kind, events, size = best
         n_link_pk = sum(v["agree"] for v in conf.values())
         devs = [p.dev_hz for p in pk if p.aa in conf]
         meas = {"rate_hz": rate, "channel_index": ch, "candidates": len(pk), "links": len(conf), "link_packets": n_link_pk,
@@ -144,7 +184,8 @@ class BluetoothLeDataVerifier(Verifier):
         else:
             ev = f"no LE access address with two distinct PDUs on one CRCInit ({len(pk)} preambles, 1M and 2M tried)"
         return self.result(pfa if conf else None, score=float(n_link_pk), evidence=ev, measurements=meas,
-                           handoff={"rate_hz": rate, "channel_index": ch, "windows": n_win, "_front_end": fe, "_packets": pk})
+                           handoff={"rate_hz": rate, "channel_index": ch, "windows": n_win, "_front_end": fe, "_packets": pk},
+                           events=events, search=size)
 
 
 VERIFIER = BluetoothLeDataVerifier()

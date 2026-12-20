@@ -103,6 +103,9 @@ class Demodulator:
         integrity form (integrity_from), ok with at least min_checks passes; waveforms with other rules override it."""
         if not events:
             return 0.0, False, False
+        if self.evidence_form == "window":            # a window result: its window event carries the whole figure
+            w = [e.bits for e in events if e.window]
+            return (max(w), True, False) if w else (0.0, False, False)
         bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
         return bits, len(events) >= self.min_checks, False
 

@@ -14,6 +14,8 @@ result to one track, and the file-mode ladder (budget, in-band and coexist colum
 from __future__ import annotations
 
 import math
+
+import numpy as np
 from types import SimpleNamespace
 
 import pytest
@@ -264,3 +266,51 @@ def test_coexist_needs_a_settled_track(stub):
 def test_classification_annotation_is_unchanged_without_the_new_fields():
     cl = Classification(label="X", level=Level.VERIFIED, confidence=0.97)
     assert "nacw:in_band" not in cl.as_annotation() and "nacw:coexist" not in cl.as_annotation()
+
+
+# ----------------------------------------------------------------------------------------------- every waveform
+# Every waveform with a verifier or a demodulator declares how its result relates to time (phase 5F), and its
+# whole-band figures come from the same code the attribution uses on a subset: on its own test frames at 20 dB, the
+# verifier's log10 Pfa is bound_events(all its events) and the demodulator's (integrity bits, ok, weak) is
+# check_events(all its events); every event lies inside the cut and on the case's band.
+from nacw.core import registry  # noqa: E402
+from tests._stages import WAVEFORMS, run_stages  # noqa: E402
+
+ALL_IDS = sorted(set(registry.available("verify")) | set(registry.available("demod")))
+
+
+@pytest.mark.parametrize("wid", ALL_IDS)
+def test_every_waveform_declares_its_evidence_form(wid):
+    for obj in (registry.verifier(wid), registry.demodulator(wid)):
+        if obj is not None:
+            assert obj.evidence_form in ("events", "window"), f"{wid} {type(obj).__name__} declares no evidence_form"
+
+
+def _check_events(r, case, what):
+    dur = len(case.iq) / case.fs
+    for e in r.events:
+        assert -1e-3 <= e.t0 <= e.t1 <= dur + 1e-3, (what, e)
+        assert e.f_hi > e.f_lo, (what, e)
+        assert e.f_lo < case.fc_hz + case.bw_hz + 25e6 and e.f_hi > case.fc_hz - case.bw_hz - 25e6, (what, e, case.fc_hz)
+
+
+@pytest.mark.parametrize("wid", sorted(WAVEFORMS))
+def test_whole_band_figures_come_from_the_event_bound(wid):
+    sy = registry.synth(wid)
+    case = sy.case(np.random.default_rng(5150 + sum(map(ord, wid))), 20.0)
+    v, d, lvl, _ = run_stages(wid, case)
+    ver, dem = registry.verifier(wid), registry.demodulator(wid)
+    if v is not None and v.attempted:
+        if ver.evidence_form == "events" or v.events is not None:
+            assert v.events is not None, f"{wid}: the verifier lists no events"
+            _check_events(v, case, "verify")
+        if ver.evidence_form == "events" and v.verified:
+            b = ver.bound_events(v.events, v.search)
+            assert b is not None and b == pytest.approx(v.log10_pfa, abs=1e-6), (wid, b, v.log10_pfa)
+    if d is not None and d.ok:
+        if dem.evidence_form == "events" or d.events is not None:
+            assert d.events is not None and d.events, f"{wid}: the demodulator lists no events"
+            _check_events(d, case, "demod")
+        if dem.evidence_form == "events":
+            bits, ok, weak = dem.check_events(d.events, d.search)
+            assert bits == pytest.approx(d.integrity_bits, abs=1e-6) and ok == d.ok and weak == d.weak, (wid, bits, ok, weak, d.integrity_bits, d.weak)
