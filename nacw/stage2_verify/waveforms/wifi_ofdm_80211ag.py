@@ -1,0 +1,64 @@
+"""Wi-Fi non-HT OFDM (802.11a / g), signature: the shared OFDM PPDU front end (nacw.core.wifi.ppdu), and the non-HT format.
+
+What this verifier proves about each PPDU it counts (non_ht in nacw.core.wifi.ofdm_verify):
+non-HT PPDUs: RATE in L-SIG is one of the eight legacy rates; at 6 Mbps the symbols after L-SIG are BPSK, not
+QBPSK, and not an RL-SIG repetition; and the SERVICE field of the first two DATA symbols, after the descrambler
+seeded from its first 7 bits, has its 9 reserved bits zero.
+
+The front end (shared by the five generations, computed once per band cut): L-STF plateaus (lag-16 repetition)
+with a lag-64 pre-test, timing on the L-LTF, two channel-blind L-LTF tests (the long symbols repeat, the channel
+they give is compact in time: multi-antenna transmitters send the legacy fields with cyclic shifts that defeat
+a time-domain template), L-SIG decoded with a free-end Viterbi, format statistics weighted by tone SNR.
+
+False alarm (nacw.core.wifi.ofdm_verify): the larger of two union / Poisson bounds over the k passing PPDUs,
+P(>= k) <= (N 2^-b)^k / k!: noise or a non-Wi-Fi emission (N = L-SIG decodes, b = L-SIG 9 bits + the format's
+checks) and a Wi-Fi PPDU of another format (N = PPDUs in the class, b = the format's checks alone). The bits are
+listed there; their chance rates were measured on random LLRs. The L-LTF tests are required but not counted.
+
+    search(iq, fs)   the shared front end of this band (cached: every Wi-Fi OFDM verifier of an emission reuses it)
+    VERIFIER         verified when the bound <= 10^-4; measurements: formats, SNR, CFO and the format's fields
+"""
+from __future__ import annotations
+
+from ...core.wifi import ofdm_verify
+from ..base import Verifier
+
+WAVEFORM_ID = "wifi_ofdm_80211ag"
+GROUP = "non_ht"
+
+
+def search(iq, fs: float):
+    """The PPDUs of one 20 MHz band cut (nacw.core.wifi.ppdu.front_end, cached per array)."""
+    return ofdm_verify.cached_front_end(iq, fs)
+
+
+class WifiNonHtVerifier(Verifier):
+    """Wi-Fi non-HT OFDM (802.11a / g): non-HT PPDUs on a 20 MHz channel (or a 20 MHz sub-channel of a wider one)."""
+
+    waveform_id = WAVEFORM_ID
+    name = "Wi-Fi non-HT OFDM (802.11a / g)"
+    bandwidth_hz = 20e6
+    oversample = 1.0
+    centre_rule = ofdm_verify.CENTRE_RULE
+    min_snr_db = 0.0
+    signature = "L-STF / L-LTF (channel-blind: lag-64 repetition, compact channel), L-SIG (parity, RATE, reserved, tail), non-HT format (no QBPSK, no RL-SIG at 6 Mbps), SERVICE reserved bits zero"
+    false_alarm = ("max of two Poisson / union bounds over the k passing PPDUs: (N_lsig 2^-%d)^k / k! (noise, non-Wi-Fi) and "
+                   "(N_class 2^-%d)^k / k! (another Wi-Fi format); L-LTF repetition / compactness required, not counted"
+                   % (ofdm_verify.BITS_A[GROUP], ofdm_verify.BITS_B[GROUP]))
+    sources = ("IEEE 802.11-2020 Clause 17 (OFDM PHY: L-STF, L-LTF, L-SIG, SERVICE, scrambler)", "gr-ieee802-11 (sequences, rates, scrambler)")
+
+    def centres(self, em, cand=None):
+        return ofdm_verify.channel_centres(em.fc, em.bw)
+
+    def verify(self, em, cand=None):
+        return ofdm_verify.verify_emission(self, em, cand)
+
+    def verify_iq(self, iq, fs, fc):
+        search(iq, fs)                                    # the front end (cached; ofdm_verify reads the same entry)
+        r = ofdm_verify.verify_format(iq, fs, GROUP, "non-HT")
+        r["handoff"]["channel_mhz"] = round(fc / 1e6, 3)
+        return self.result(r["log10_pfa"], score=r["score"], evidence=r["evidence"], measurements=r["measurements"],
+                           handoff=r["handoff"])
+
+
+VERIFIER = WifiNonHtVerifier()

@@ -6,7 +6,9 @@ result, the full search), against
   * the synthetic frames of each of the other waveforms at 20 dB, centred on this waveform's channel (`-m slow`;
     one sample pair per source in the quick set).
 Zero false verifications, zero false demodulator passes (ok), zero confirmations. A failure here is a bug in the
-verifier or demodulator, not a test to loosen.
+verifier or demodulator, not a test to loosen. The one exception is declared by the source's transmitter: frames that
+ARE emissions of the target as well (`SYNTH.also_valid_as`: NAN and AWDL action frames are 802.11 non-HT PPDUs, which
+the non-HT verifier rightly verifies) are not a negative case for that target.
 
     python -m pytest -m slow tests/test_negative_sets.py [-k dmr]
 """
@@ -57,8 +59,12 @@ def overlap(target: str, source: str) -> bool:
     return (target in getattr(registry.synth(source), "overlaps", ())) or (source in getattr(registry.synth(target), "overlaps", ()))
 
 
+def _also(source: str) -> tuple:
+    return tuple(getattr(registry.synth(source), "also_valid_as", ()))
+
+
 def _pairs():
-    return [(t, s) for t in WAVEFORMS for s in WAVEFORMS if s != t and not overlap(t, s)]
+    return [(t, s) for t in WAVEFORMS for s in WAVEFORMS if s != t and not overlap(t, s) and t not in _also(s)]
 
 
 @pytest.mark.slow
@@ -71,7 +77,7 @@ def test_other_waveforms(target, source):
 @pytest.mark.parametrize("wid", WAVEFORMS)
 def test_other_waveforms_fast(wid):
     """One foreign source per target in the quick set (the next waveform in the list)."""
-    others = [w for w in WAVEFORMS if w != wid and not overlap(wid, w)]
+    others = [w for w in WAVEFORMS if w != wid and not overlap(wid, w) and wid not in _also(w)]
     if not others:
         pytest.skip("only one waveform has a test transmitter")
     src = others[WAVEFORMS.index(wid) % len(others)]
