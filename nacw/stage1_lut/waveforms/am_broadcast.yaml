@@ -17,6 +17,7 @@ descriptor:
   spectral: {carrier_line: true, rolloff: smooth}
   timing: {duty: {min: 0.98, max: 1.0}}
 requires: [bandwidth, temporal]
+waveforms: [eas_same_afsk]          # EAS / SAME headers in the AM audio
 notes: Below the N320 tuning range (3 MHz); the X410 tunes to 1 MHz so only the upper half is reachable.
 
 synth: {kind: am_voice, audio_bw_hz: 5.0e3, mod_depth: 0.6}

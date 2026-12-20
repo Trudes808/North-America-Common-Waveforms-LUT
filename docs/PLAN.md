@@ -320,6 +320,42 @@ decoded fields per snippet; a way for the classifier to ask the snipper's ring b
 wider cut of one track (RDS, FLEX and an LTE MIB need tens of milliseconds to a second of one emitter);
 a per-frame noise-floor estimate alongside the snippets.
 
+### 3.6 Two operating modes: live labels channels, a file labels detections
+
+**Live: label channels, not packets.** Inside ARGUS the classifier does not try to decode every detection.
+It collects candidates from the whole band and works through them, keeping a **channel ledger**: for
+every spot in frequency, the stack of waveforms found there, each with the parameters it was found with
+and the level it reached. Work goes only to what the ledger cannot yet explain.
+
+1. Every detection is first compared with the ledger at its frequency. If a settled entry there has the
+   same parameter set (centre, bandwidth, modulation class, symbol rate, deviation, burst length), the
+   detection is counted against that entry and no stage-2 or stage-3 work is spent on it.
+2. A detection the ledger does not explain becomes, or joins, a pending entry in the backlog. A pending
+   entry is held once per channel and parameter set, however many detections arrive for it.
+3. The backlog is worked inside the time budget, ordered by how much of the band a success would label
+   per second of GPU time. An always-on FM station or LTE cell is decoded once, marked, and left alone.
+4. An entry that fails is retried with back-off (more signal, better SNR) and then parked as an unknown
+   with its measured parameters.
+5. Once the backlog is clear, new work appears only when a detection has a different parameter set from
+   everything the ledger holds at that spot, or when the receiver tunes to a band the ledger has not seen.
+   In a band like 2.4 GHz ISM the stack keeps growing: Bluetooth LE, BR/EDR, Wi-Fi, 802.15.4 and other
+   IoT waveforms, each on every channel they are seen on.
+
+**Wide detections are split in the background.** A box wider than any candidate's channel, or one that
+nothing matched, is cut into possible sub-channels at the lowest priority: first along the channel
+rasters of the records in that band, then blind, by valleys in its spectrum and by its on and off times.
+Each sub-channel becomes a detection of its own and goes through the same ledger. This is what lets the
+P25 channels inside one merged 2.7 MHz box at 800 MHz be found.
+
+**File: label every detection.** On a recording there is no time budget. Every detection is taken through
+the stages on its own bursts, and the ledger only shares work, it never skips a detection. Today's
+`nacw classify` is this mode without the per-detection time support, which is still to be built.
+
+**What a ledger label is worth.** The entry ("this channel holds this waveform") carries the level that
+was proven, up to confirmed. A detection that inherits its label from an entry is written as an estimate
+(`~label`, with the entry it came from); only a detection that itself passed a demodulator is written
+bare at 1.0.
+
 ## 4. Phases
 
 | Phase | Content | Proof | State |
@@ -377,7 +413,7 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
 
 Ranked by what they add.
 
-1. **An emitter memory.** Classify emitters once and remember them (frequency, identity, last seen). Most
+1. **An emitter memory** (now the live operating model, section 3.6). Classify emitters once and remember them (frequency, identity, last seen). Most
    of the band-time is the same broadcast stations and cells; this frees the GPU for what is new, and
    turns the output into a list of emitters with a "new since yesterday" view.
 2. **Identities checked against public records.** Decoded call signs, cell identities and network codes,
@@ -429,6 +465,10 @@ Confirmed by Sage (2026-12-19):
 - Build order: the 18 everyday waveforms (wave 2) first, later waves as time allows.
 - An ambiguous look-up is labelled with its alternatives (`A or B`), and the later stages break the tie
   when one of them verifies or demodulates (section 0, evidence levels).
+- Live operation labels channels, not packets: an emitter is detected, decoded once and remembered, and
+  further work is spent only on a detection with a new parameter set in that band or on a newly tuned
+  band, so a band ends up with a stack of classifications. Wide detections are split into sub-channels
+  as a background option. A file mode that labels every detection comes later (section 3.6).
 
 Taken (say so if you want them otherwise):
 
@@ -438,6 +478,8 @@ Taken (say so if you want them otherwise):
 - The sweep collector moved here with the manifest it is driven by; ARGUS-RFAI-Dataset keeps only the
   N320 stress-matrix scripts.
 - Confirmation needs at least 24 integrity bits net of the search.
+- In live mode a detection labelled from the ledger is written as an estimate that names its entry; only a
+  detection that itself passed a demodulator is written at 1.0 (section 3.6).
 
 Yours:
 

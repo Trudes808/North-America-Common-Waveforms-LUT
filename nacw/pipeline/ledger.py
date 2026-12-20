@@ -1,0 +1,599 @@
+"""The channel ledger of the live mode (PLAN 3.6): what has been found where, keyed by absolute RF.
+
+An `Entry` says "this spot in frequency holds this waveform": the box shapes it was seen with (`footprints`), the
+channel a verifier or demodulator placed it on (`channel`), the parameter set it was found with (`Params`, from the
+stage-1 descriptor), the classification and the level proven, its state (`pending`, `settled`, `parked`) and its
+history (first / last seen, detections, attempts and their cost). Entries may overlap: querying a frequency returns
+the stack (2426 MHz can hold BLE advertising channel 38, a BR/EDR hop channel, a 20 MHz Wi-Fi channel and an 802.15.4
+channel at once).
+
+Two tests decide whether a detection is something the ledger already knows:
+
+  * `geometry_match` (no measurement): the detection's box has the same footprint as one an entry was seen with,
+    centre and width within the tolerances of `Tolerances` (bins of the detector, or a fraction of the width).
+  * `novelty` (with the detection's stage-1 descriptor): an entry explains a measured detection when the box is the
+    same footprint, lies inside the entry's channel, or is a fragment of one of its footprints (inside it, with edges
+    that are no edges: the power does not drop across them), and no descriptor field contradicts the entry's parameter set
+    (modulation class, deviation, symbol-rate line, burst length, OFDM sub-carrier spacing, occupied bandwidth). A
+    field measured on one side only is neutral. The tolerances are chosen from data (docs/dev/reports, phase 4S).
+
+Settled means no more stage-2 or stage-3 work for the detections an entry explains: CONFIRMED settles; VERIFIED
+settles when the waveform cannot do better (`waveform_ceiling`: a property the stage classes declare, `ceiling`,
+defaulting to CONFIRMED when the waveform has a demodulator and VERIFIED when it has only a verifier); a CANDIDATE
+with nothing to try settles at CANDIDATE. An entry whose attempts failed is `parked` (an unknown, or a candidate that
+never verified) and still explains later detections with its parameter set.
+
+Ageing: an entry not seen for `stale_after_s` becomes stale and is re-checked cheaply the next time it is seen;
+expiry (`expire_after_s`) is off by default. `save` / `load` keep what was learned across a restart (JSON);
+`table_rows`, `to_csv` and `to_markdown` list what is at each frequency, stacks grouped per channel.
+
+Identify, do not intercept: `identity` keeps only network and station identifiers a demodulator already reported
+(IDENTITY_FIELDS: cell identity, RDS PI / call sign, P25 NAC / WACN / system, DMR colour code, PAN ids, ...); device
+addresses, names and payload are never kept.
+"""
+from __future__ import annotations
+
+import csv
+import json
+import math
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+from ..core import registry
+from ..core.sigmf_io import ALTERNATIVES_SEP, ESTIMATE_PREFIX
+from ..core.types import Level
+
+STATES = ("pending", "settled", "parked")
+LEDGER_VERSION = "nacw ledger 1 (phase 4S)"
+
+# network and station identities a demodulator reports that the ledger may keep; nothing else of DemodResult.fields
+IDENTITY_FIELDS = ("pci", "nid1", "nid2", "duplex", "dl_bandwidth_rb", "tx_ports",          # LTE cell
+                   "pi", "callsign", "pi_codes", "pty", "pty_name",                          # RDS station
+                   "nac", "wacn", "system_id", "rfss_id", "site_id",                         # P25 system
+                   "colour_code", "colour_codes",                                            # DMR
+                   "rfpi",                                                                   # DECT base
+                   "pans",                                                                   # 802.15.4 PAN ids
+                   "channel", "mode", "baud", "chip_rate_hz", "variant")                     # PHY facts
+
+
+# =========================================================================================== waveform ceilings
+def waveform_ceiling(waveform_id: str) -> Level:
+    """The best level a waveform can reach by design: the stage classes may declare `ceiling` (a Level); otherwise
+    CONFIRMED when it has a demodulator, VERIFIED when it has only a verifier, CANDIDATE when it has neither."""
+    dem, ver = registry.demodulator(waveform_id), registry.verifier(waveform_id)
+    for obj in (dem, ver):
+        c = getattr(obj, "ceiling", None) if obj is not None else None
+        if c is not None:
+            return Level(c)
+    if dem is not None:
+        return Level.CONFIRMED
+    if ver is not None:
+        return Level.VERIFIED
+    return Level.CANDIDATE
+
+
+def ceiling_of(waveforms: list[str]) -> Level:
+    """The best level any of these waveforms can reach (CANDIDATE when the list is empty)."""
+    return max((waveform_ceiling(w) for w in waveforms), default=Level.CANDIDATE)
+
+
+# =========================================================================================== parameter set
+@dataclass
+class Params:
+    """The parameter set of a detection or an entry: geometry of the box plus the stage-1 descriptor fields that
+    separate waveforms sharing a spot. None = not measured (neutral in comparisons)."""
+
+    fc_hz: float
+    bw_hz: float
+    centroid_hz: float | None = None      # power centroid (absolute Hz), SNR >= 6 dB only
+    obw_hz: float | None = None           # 99 % occupied bandwidth, SNR >= 6 dB only
+    snr_db: float | None = None
+    mod_class: str | None = None          # stage-1 coarse class (fm, fsk, psk, ofdm, am, cw, pulse, css, vsb, noise)
+    class_conf: float | None = None
+    dev_hz: float | None = None           # FM / FSK deviation estimate
+    rate_hz: float | None = None          # strongest symbol-rate line (|y|^2 or instantaneous-frequency transitions)
+    rate_snr_db: float | None = None
+    burst_s: float | None = None          # median burst length (coarse scale)
+    duty: float | None = None             # fraction of the window on (coarse scale)
+    ofdm_scs_hz: float | None = None      # OFDM sub-carrier spacing (cyclic-prefix correlation)
+    edge_db: float | None = None          # power drop across the box edges: small when the emission runs past the box
+    temporal: str | None = None           # track temporal class
+    n: int = 1                            # measurements behind these values
+
+    def to_dict(self) -> dict:
+        return {k: (round(v, 6) if isinstance(v, float) else v) for k, v in asdict(self).items() if v is not None}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> Params:
+        return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+
+
+def params_from_sdw(sdw: dict | None, f_lo: float, f_hi: float, temporal: str | None = None) -> Params:
+    """The parameter set of a box from its stage-1 descriptor (measure.measure_track output); geometry only when the
+    descriptor is missing or not measured."""
+    p = Params(0.5 * (f_lo + f_hi), f_hi - f_lo, temporal=temporal)
+    if not sdw or not sdw.get("measured"):
+        return p
+    m, L, c, o = sdw.get("mod", {}), sdw.get("lines", {}), sdw.get("coarse", {}), sdw.get("ofdm", {})
+    snr = max(float(m.get("snr_db", -99.0) or -99.0), float(m.get("snr_tight_db", -99.0) or -99.0))
+    p.snr_db = round(snr, 1) if snr > -99 else None
+    p.mod_class = m.get("class")
+    p.class_conf = m.get("class_conf")
+    if snr >= 6.0:
+        if m.get("obw99_hz"):
+            p.obw_hz = float(m["obw99_hz"])
+        if m.get("centroid_hz") is not None:
+            p.centroid_hz = float(sdw.get("fc_hz", p.fc_hz)) + float(m["centroid_hz"])
+    if p.mod_class in ("fm", "fsk") and m.get("dev_est_hz"):
+        p.dev_hz = float(m["dev_est_hz"])
+    lines = [(f, s) for f, s in (L.get("abs2") or [])[:1] + (L.get("finst") or [])[:1]]
+    if lines:
+        f, s = max(lines, key=lambda x: x[1])
+        p.rate_hz, p.rate_snr_db = abs(float(f)), float(s)
+    if c.get("dur_p50"):
+        p.burst_s = float(c["dur_p50"])
+    if c.get("duty") is not None:
+        p.duty = float(c["duty"])
+    if o.get("scs_hz") and o.get("peaks") and o["peaks"][0].get("ratio", 0) >= 6:
+        p.ofdm_scs_hz = float(o["scs_hz"])
+    if m.get("edge_drop_db") is not None:
+        p.edge_db = float(m["edge_drop_db"])
+    return p
+
+
+@dataclass
+class Tolerances:
+    """When two parameter sets describe the same emitter. Chosen from data (phase 4S report: repeated detections of
+    one emitter on the real captures must match their own entry, detections of other waveforms at the same spot on
+    synthetic mixtures must not)."""
+
+    fc_bins: float = 2.0                  # geometry: |delta centre| <= max(fc_bins x bin, fc_frac x width)
+    fc_frac: float = 0.25
+    bw_bins: float = 3.0                  # geometry: |delta width| <= max(bw_bins x bin, bw_frac x width)
+    bw_frac: float = 0.35
+    channel_slack_bins: float = 1.0       # a box inside an entry's channel (+- this many bins) is a fragment of it
+    fragment_edge_db: float | None = None # a box inside a footprint whose edges are no edges (power drop across them below
+                                          # this) is a fragment of that emission; None (default, from data: 3 dB absorbed
+                                          # other waveforms on 2.4 GHz): fragments only inside a verified channel
+    fragment_obw_ratio: float | None = 1.5   # ... or whose occupied bandwidth is this many times its box (runs past it)
+    class_min_conf: float = 0.6           # classes contradict only when both are at least this confident ...
+    class_min_snr_db: float = 10.0        # ... and both measured at this SNR or better
+    class_groups: tuple = (("fm", "fsk", "cw", "am", "psk"), ("ofdm",), ("pulse",), ("css",), ("vsb",))   # single-carrier classes
+                                          # flip on one burst (an 802.15.4 frame measured "am"); keeping them apart separated nothing
+    dev_ratio: float = 1.25               # deviation: contradiction when the ratio exceeds this (both fm / fsk)
+    dev_min_snr_db: float = 10.0
+    rate_tol: float = 0.03                # symbol-rate lines: contradiction when both strong and further apart
+    rate_min_line_db: float = 15.0
+    burst_ratio: float = 4.0              # burst length: contradiction when both bursty and the ratio exceeds this
+    burst_max_duty: float = 0.5
+    scs_tol: float = 0.05                 # OFDM sub-carrier spacing
+    obw_ratio: float = 2.0                # occupied bandwidth: contradiction when both measured >= 10 dB SNR
+    obw_min_snr_db: float = 10.0
+
+    def geometry_tol(self, bin_hz: float, bw_hz: float) -> tuple[float, float]:
+        return max(self.fc_bins * bin_hz, self.fc_frac * bw_hz), max(self.bw_bins * bin_hz, self.bw_frac * bw_hz)
+
+
+TOLERANCES = Tolerances()
+
+
+def _group(cls: str | None, tol: Tolerances) -> int | None:
+    for i, g in enumerate(tol.class_groups):
+        if cls in g:
+            return i
+    return None
+
+
+def compare_params(a: Params, b: Params, tol: Tolerances = TOLERANCES, fragment: bool = False) -> list[str]:
+    """The descriptor fields on which two parameter sets contradict each other (empty = compatible). Geometry is
+    not compared here (Entry.relation). `fragment`: `a` is measured on a box cut out of `b`'s emission, so its
+    occupied bandwidth says nothing."""
+    out = []
+    snr_a, snr_b = a.snr_db if a.snr_db is not None else -99.0, b.snr_db if b.snr_db is not None else -99.0
+    ga, gb = _group(a.mod_class, tol), _group(b.mod_class, tol)
+    if (ga is not None and gb is not None and ga != gb and (a.class_conf or 0) >= tol.class_min_conf
+            and (b.class_conf or 0) >= tol.class_min_conf and min(snr_a, snr_b) >= tol.class_min_snr_db):
+        out.append(f"class {a.mod_class} vs {b.mod_class}")
+    if a.dev_hz and b.dev_hz and min(snr_a, snr_b) >= tol.dev_min_snr_db:
+        r = max(a.dev_hz, b.dev_hz) / max(min(a.dev_hz, b.dev_hz), 1e-9)
+        if r > tol.dev_ratio:
+            out.append(f"deviation {a.dev_hz / 1e3:.1f} vs {b.dev_hz / 1e3:.1f} kHz")
+    if (a.rate_hz and b.rate_hz and (a.rate_snr_db or 0) >= tol.rate_min_line_db and (b.rate_snr_db or 0) >= tol.rate_min_line_db
+            and abs(a.rate_hz - b.rate_hz) > tol.rate_tol * max(a.rate_hz, b.rate_hz)):
+        out.append(f"rate line {a.rate_hz:.0f} vs {b.rate_hz:.0f} Hz")
+    if (a.burst_s and b.burst_s and (a.duty if a.duty is not None else 1.0) <= tol.burst_max_duty
+            and (b.duty if b.duty is not None else 1.0) <= tol.burst_max_duty):
+        r = max(a.burst_s, b.burst_s) / max(min(a.burst_s, b.burst_s), 1e-12)
+        if r > tol.burst_ratio:
+            out.append(f"burst {a.burst_s * 1e3:.3g} vs {b.burst_s * 1e3:.3g} ms")
+    if a.ofdm_scs_hz and b.ofdm_scs_hz and abs(a.ofdm_scs_hz - b.ofdm_scs_hz) > tol.scs_tol * max(a.ofdm_scs_hz, b.ofdm_scs_hz):
+        out.append(f"OFDM spacing {a.ofdm_scs_hz:.0f} vs {b.ofdm_scs_hz:.0f} Hz")
+    if a.obw_hz and b.obw_hz and min(snr_a, snr_b) >= tol.obw_min_snr_db and not fragment:
+        r = max(a.obw_hz, b.obw_hz) / max(min(a.obw_hz, b.obw_hz), 1.0)
+        if r > tol.obw_ratio:
+            out.append(f"OBW {a.obw_hz / 1e3:.0f} vs {b.obw_hz / 1e3:.0f} kHz")
+    return out
+
+
+def merge_params(old: Params, new: Params) -> Params:
+    """An entry's parameter set after one more measurement: running means of the numeric fields (the class of the
+    more confident measurement), counts kept. Geometry is not merged (footprints keep it)."""
+    out = Params(**asdict(old))
+    w0, w1 = old.n / (old.n + 1.0), 1.0 / (old.n + 1.0)
+    for k in ("centroid_hz", "obw_hz", "snr_db", "dev_hz", "burst_s", "duty", "ofdm_scs_hz"):
+        a, b = getattr(old, k), getattr(new, k)
+        setattr(out, k, b if a is None else a if b is None else w0 * a + w1 * b)
+    if new.rate_hz and (old.rate_hz is None or (new.rate_snr_db or 0) > (old.rate_snr_db or 0)):
+        out.rate_hz, out.rate_snr_db = new.rate_hz, new.rate_snr_db
+    if new.mod_class and (old.mod_class in (None, "unknown") or (new.class_conf or 0) > (old.class_conf or 0)):
+        out.mod_class, out.class_conf = new.mod_class, new.class_conf
+    out.n = old.n + 1
+    return out
+
+
+# =========================================================================================== entries
+@dataclass
+class Footprint:
+    """A box shape an entry was seen with (absolute Hz) and the detector resolution it was drawn at."""
+
+    f_lo: float
+    f_hi: float
+    bin_hz: float
+    n: int = 1
+
+    @property
+    def fc(self) -> float:
+        return 0.5 * (self.f_lo + self.f_hi)
+
+    @property
+    def bw(self) -> float:
+        return self.f_hi - self.f_lo
+
+
+@dataclass
+class Entry:
+    eid: str
+    footprints: list[Footprint]
+    params: Params
+    state: str = "pending"                 # pending | settled | parked
+    stage: str = "unmeasured"              # pending entries: unmeasured (no stage 1 yet) | measured
+    channel: tuple | None = None           # (centre Hz, width Hz) placed by a verifier / demodulator, or None
+    label: str = "signal"                  # bare label ("FM_broadcast", "A|B" for an open tie); written via label_text
+    library_entry: str = ""
+    waveform_id: str = ""
+    level: Level = Level.DETECTED
+    confidence: float = 0.0
+    alternatives: list = field(default_factory=list)      # labels of an open stage-1 tie
+    resolved_by: str = ""
+    verified_by: str = ""
+    integrity_bits: float = 0.0
+    identity: dict = field(default_factory=dict)
+    payload: str = "not_attempted"
+    encryption: str = ""
+    waveforms: list = field(default_factory=list)          # waveforms stage 1 lets the ladder try
+    note: str = ""                                         # why the entry is in its state (parked: what failed)
+    look: str = ""                                         # the tuned band it was found in
+    first_seen: float = 0.0
+    last_seen: float = 0.0
+    detections: int = 0
+    frames: int = 0
+    attempts: list = field(default_factory=list)           # [{t, window_s, level, seconds, waveforms, why}]
+    stage1_s: float = 0.0
+    stage23_s: float = 0.0
+    stale: bool = False
+    parent: str = ""                                       # sub-channel: the entry of the wide box it was cut from
+    children: dict = field(default_factory=dict)           # wide box: summary of its sub-channels
+    kind: str = "detection"                                # detection | child
+    reached: dict = field(default_factory=dict)            # level / state -> stream time first reached (time to label)
+    absent: dict = field(default_factory=dict)             # co-resident waveforms tried and not found: {waveform: {t, n, why}}
+
+    # ------------------------------------------------------------------ geometry
+    @property
+    def f_lo(self) -> float:
+        lo = [fp.f_lo for fp in self.footprints]
+        if self.channel:
+            lo.append(self.channel[0] - 0.5 * self.channel[1])
+        return min(lo)
+
+    @property
+    def f_hi(self) -> float:
+        hi = [fp.f_hi for fp in self.footprints]
+        if self.channel:
+            hi.append(self.channel[0] + 0.5 * self.channel[1])
+        return max(hi)
+
+    @property
+    def fc(self) -> float:
+        return self.channel[0] if self.channel else self.params.fc_hz
+
+    def same_footprint(self, f_lo: float, f_hi: float, bin_hz: float, tol: Tolerances = TOLERANCES) -> bool:
+        fc, bw = 0.5 * (f_lo + f_hi), f_hi - f_lo
+        for fp in self.footprints:
+            dfc, dbw = tol.geometry_tol(max(bin_hz, fp.bin_hz), max(bw, fp.bw))
+            if abs(fc - fp.fc) <= dfc and abs(bw - fp.bw) <= dbw:
+                return True
+        return False
+
+    def in_channel(self, f_lo: float, f_hi: float, bin_hz: float, tol: Tolerances = TOLERANCES) -> bool:
+        """The box lies inside the entry's channel (a fragment of what the channel holds)."""
+        if not self.channel:
+            return False
+        c, w = self.channel
+        s = tol.channel_slack_bins * bin_hz
+        return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s
+
+    def in_footprint(self, f_lo: float, f_hi: float, bin_hz: float, params: Params | None, tol: Tolerances = TOLERANCES) -> bool:
+        """Part of the same emission as one of the entry's footprints: a narrower box inside it whose edges are no
+        edges (the power does not drop across them, or its occupied bandwidth runs past the box), or a wider box
+        holding it when the footprint's own edges were no edges (the entry was first seen as a fragment)."""
+        if tol.fragment_edge_db is None:
+            return False
+
+        def cut(p: Params | None, width: float) -> bool:
+            if p is None:
+                return False
+            if p.edge_db is not None and p.edge_db < tol.fragment_edge_db:
+                return True
+            return bool(tol.fragment_obw_ratio and p.obw_hz and p.obw_hz >= tol.fragment_obw_ratio * width)
+
+        w = f_hi - f_lo
+        for fp in self.footprints:
+            s = tol.channel_slack_bins * max(bin_hz, fp.bin_hz)
+            if f_lo >= fp.f_lo - s and f_hi <= fp.f_hi + s and w < fp.bw and cut(params, w):
+                return True
+            if f_lo <= fp.f_lo + s and f_hi >= fp.f_hi - s and w > fp.bw and fp is self.footprints[0] and cut(self.params, fp.bw):
+                return True
+        return False
+
+    def relation(self, f_lo: float, f_hi: float, bin_hz: float, params: Params | None = None, tol: Tolerances = TOLERANCES) -> str | None:
+        """How a box relates to the entry: "footprint" (same shape), "channel" (inside the channel a stage placed the
+        entry on), "fragment" (inside a footprint, edges that are no edges), or None."""
+        if self.same_footprint(f_lo, f_hi, bin_hz, tol):
+            return "footprint"
+        if self.in_channel(f_lo, f_hi, bin_hz, tol):
+            return "channel"
+        if self.in_footprint(f_lo, f_hi, bin_hz, params, tol):
+            return "fragment"
+        return None
+
+    def add_footprint(self, f_lo: float, f_hi: float, bin_hz: float, max_n: int = 16, tol: Tolerances = TOLERANCES) -> None:
+        for fp in self.footprints:
+            dfc, dbw = tol.geometry_tol(max(bin_hz, fp.bin_hz), max(f_hi - f_lo, fp.bw))
+            if abs(0.5 * (f_lo + f_hi) - fp.fc) <= dfc and abs((f_hi - f_lo) - fp.bw) <= dbw:
+                fp.n += 1
+                return
+        if len(self.footprints) >= max_n:
+            self.footprints.remove(min(self.footprints, key=lambda x: x.n))
+        self.footprints.append(Footprint(f_lo, f_hi, bin_hz))
+
+    # ------------------------------------------------------------------ label
+    @property
+    def label_text(self) -> str:
+        """The entry's label as written: bare when CONFIRMED, "~label" below, "signal" when nothing was found."""
+        if self.level <= Level.DETECTED or self.label == "signal":
+            return "signal"
+        return self.label if self.level == Level.CONFIRMED else ESTIMATE_PREFIX + self.label
+
+    @property
+    def settled(self) -> bool:
+        return self.state == "settled"
+
+    # ------------------------------------------------------------------ serialisation
+    def to_dict(self) -> dict:
+        d = {k: v for k, v in asdict(self).items() if k not in ("footprints", "params")}
+        d["level"] = self.level.name.lower()
+        d["footprints"] = [[round(fp.f_lo, 1), round(fp.f_hi, 1), round(fp.bin_hz, 2), fp.n] for fp in self.footprints]
+        d["params"] = self.params.to_dict()
+        d["channel"] = list(self.channel) if self.channel else None
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> Entry:
+        d = dict(d)
+        fps = [Footprint(*fp) for fp in d.pop("footprints")]
+        params = Params.from_dict(d.pop("params"))
+        lvl = Level[str(d.pop("level")).upper()]
+        ch = d.pop("channel", None)
+        e = cls(eid=d.pop("eid"), footprints=fps, params=params, level=lvl, channel=tuple(ch) if ch else None,
+                **{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
+        return e
+
+
+def keep_identity(fields: dict | None) -> dict:
+    """The network / station identities of a demodulator's fields (IDENTITY_FIELDS only; short values only)."""
+    out = {}
+    for k in IDENTITY_FIELDS:
+        v = (fields or {}).get(k)
+        if v is None or v == "" or v == []:
+            continue
+        if isinstance(v, (list, tuple)):
+            v = [x if isinstance(x, (int, float, str)) else str(x) for x in list(v)[:8]]
+        elif not isinstance(v, (int, float, str, bool)):
+            v = str(v)[:80]
+        out[k] = v
+    return out
+
+
+# =========================================================================================== the ledger
+class Ledger:
+    """Entries keyed by absolute RF; stacks per spot; the geometry and novelty tests; ageing; save / load."""
+
+    def __init__(self, tol: Tolerances | None = None, stale_after_s: float = 60.0, expire_after_s: float | None = None):
+        self.entries: dict[str, Entry] = {}
+        self.tol = tol or TOLERANCES
+        self.stale_after_s = float(stale_after_s)
+        self.expire_after_s = expire_after_s
+        self._next = 0
+
+    # ------------------------------------------------------------------ bookkeeping
+    def new_id(self) -> str:
+        self._next += 1
+        return f"E{self._next:06d}"
+
+    def add(self, e: Entry) -> Entry:
+        self.entries[e.eid] = e
+        return e
+
+    def remove(self, eid: str) -> Entry | None:
+        return self.entries.pop(eid, None)
+
+    def __len__(self) -> int:
+        return len(self.entries)
+
+    def __iter__(self):
+        return iter(sorted(self.entries.values(), key=lambda e: (e.fc, e.eid)))
+
+    # ------------------------------------------------------------------ queries
+    def overlap(self, f_lo: float, f_hi: float, states: tuple = STATES) -> list[Entry]:
+        """Entries whose span overlaps [f_lo, f_hi] (any of the given states)."""
+        return [e for e in self.entries.values() if e.state in states and e.f_lo < f_hi and e.f_hi > f_lo]
+
+    def stack(self, f_hz: float, states: tuple = STATES) -> list[Entry]:
+        """What the ledger holds at one frequency: every entry whose span contains it, best level first."""
+        return sorted((e for e in self.entries.values() if e.state in states and e.f_lo <= f_hz <= e.f_hi),
+                      key=lambda e: (-int(e.level), -e.detections, e.eid))
+
+    def geometry_match(self, f_lo: float, f_hi: float, bin_hz: float, states: tuple = ("settled", "parked")) -> list[Entry]:
+        """Entries (of the given states) one of whose footprints is this box: the gate without measurement. Best
+        level first, then the most often seen."""
+        hits = [e for e in self.overlap(f_lo, f_hi, states) if e.same_footprint(f_lo, f_hi, bin_hz, self.tol)]
+        return sorted(hits, key=lambda e: (-int(e.level), -e.detections, e.eid))
+
+    def novelty(self, f_lo: float, f_hi: float, bin_hz: float, params: Params, states: tuple = STATES,
+                exclude: tuple = ()) -> Entry | None:
+        """The entry that explains a measured detection, or None (the detection is new): same footprint or inside the
+        entry's channel, and no contradicting descriptor field. Among several, the best level, then the one with
+        the most detections."""
+        best = None
+        for e in self.overlap(f_lo, f_hi, states):
+            if e.eid in exclude:
+                continue
+            rel = e.relation(f_lo, f_hi, bin_hz, params, self.tol)
+            if rel is None:
+                continue
+            if compare_params(params, e.params, self.tol, fragment=rel != "footprint"):
+                continue
+            if best is None or (int(e.level), e.detections) > (int(best.level), best.detections):
+                best = e
+        return best
+
+    def same_channel(self, waveform_id: str, centre_hz: float, exclude: str = "") -> Entry | None:
+        """An entry that already verified this waveform on this channel (merge-on-verify), the best level first."""
+        hits = [e for e in self.entries.values() if e.eid != exclude and e.waveform_id == waveform_id and e.channel
+                and e.level >= Level.VERIFIED and abs(e.channel[0] - centre_hz) <= max(1.0, 0.02 * e.channel[1])]
+        return max(hits, key=lambda e: (int(e.level), e.detections), default=None)
+
+    # ------------------------------------------------------------------ ageing
+    def touch(self, e: Entry, now: float, new_frame: bool = True) -> bool:
+        """Count one detection of an entry at `now`. Returns True when the entry was stale (not seen for
+        stale_after_s): the caller re-checks it cheaply."""
+        was_stale = e.state == "settled" and e.detections > 0 and now - e.last_seen > self.stale_after_s
+        if was_stale:
+            e.stale = True
+        e.detections += 1
+        e.frames += 1 if new_frame else 0
+        e.last_seen = max(e.last_seen, now)
+        return was_stale
+
+    def expire(self, now: float) -> list[str]:
+        """Remove entries not seen for expire_after_s (off when None). Returns the removed ids."""
+        if self.expire_after_s is None:
+            return []
+        gone = [k for k, e in self.entries.items() if e.state != "pending" and now - e.last_seen > self.expire_after_s]
+        for k in gone:
+            del self.entries[k]
+        return gone
+
+    # ------------------------------------------------------------------ save / load
+    def to_json(self) -> dict:
+        return {"version": LEDGER_VERSION, "next": self._next, "tolerances": asdict(self.tol),
+                "stale_after_s": self.stale_after_s, "expire_after_s": self.expire_after_s,
+                "entries": [e.to_dict() for e in self]}
+
+    def save(self, path) -> Path:
+        path = Path(path)
+        path.write_text(json.dumps(self.to_json(), indent=1, default=_json_default) + "\n")
+        return path
+
+    @classmethod
+    def from_json(cls, d: dict) -> Ledger:
+        tol = Tolerances(**{k: (tuple(tuple(g) for g in v) if k == "class_groups" else v) for k, v in d.get("tolerances", {}).items()
+                            if k in Tolerances.__dataclass_fields__})
+        led = cls(tol, d.get("stale_after_s", 60.0), d.get("expire_after_s"))
+        for x in d.get("entries", []):
+            led.add(Entry.from_dict(x))
+        led._next = max([int(d.get("next", 0))] + [int(e.eid[1:]) for e in led.entries.values() if e.eid[1:].isdigit()])
+        return led
+
+    @classmethod
+    def load(cls, path) -> Ledger:
+        return cls.from_json(json.loads(Path(path).read_text()))
+
+    # ------------------------------------------------------------------ the table "what is at each frequency"
+    def channels(self, states: tuple = ("settled", "parked", "pending")) -> list[list[Entry]]:
+        """Entries grouped into spots: overlapping spans chain into one group, sorted by frequency."""
+        es = sorted((e for e in self.entries.values() if e.state in states), key=lambda e: (e.f_lo, e.f_hi))
+        groups: list[list[Entry]] = []
+        hi = -math.inf
+        for e in es:
+            if groups and e.f_lo < hi:
+                groups[-1].append(e)
+                hi = max(hi, e.f_hi)
+            else:
+                groups.append([e])
+                hi = e.f_hi
+        return groups
+
+    def table_rows(self, states: tuple = ("settled", "parked", "pending")) -> list[dict]:
+        rows = []
+        for gi, g in enumerate(self.channels(states)):
+            lo, hi = min(e.f_lo for e in g), max(e.f_hi for e in g)
+            for e in sorted(g, key=lambda x: (-int(x.level), x.fc)):
+                rows.append({"spot": gi, "spot_lo_mhz": round(lo / 1e6, 6), "spot_hi_mhz": round(hi / 1e6, 6), "stack": len(g),
+                             "entry": e.eid, "fc_mhz": round(e.fc / 1e6, 6), "bw_khz": round((e.channel[1] if e.channel else e.params.bw_hz) / 1e3, 2),
+                             "label": e.label_text, "level": e.level.name.lower(), "confidence": round(e.confidence, 3),
+                             "state": e.state + (" (stale)" if e.stale else ""), "library_entry": e.library_entry, "waveform": e.waveform_id,
+                             "alternatives": ALTERNATIVES_SEP.join(e.alternatives), "identity": json.dumps(e.identity, default=str) if e.identity else "",
+                             "payload": e.payload if e.level >= Level.VERIFIED else "", "detections": e.detections, "attempts": len(e.attempts),
+                             "work_s": round(e.stage1_s + e.stage23_s, 2), "first_seen_s": round(e.first_seen, 3), "last_seen_s": round(e.last_seen, 3),
+                             "parent": e.parent, "children": json.dumps(e.children, default=str) if e.children else "", "kind": e.kind,
+                             "absent": ";".join(f"{w}x{a.get('n', 1)}" for w, a in sorted(e.absent.items())),
+                             "note": e.note[:200]})
+        return rows
+
+    def to_csv(self, path, states: tuple = ("settled", "parked", "pending")) -> Path:
+        rows = self.table_rows(states)
+        path = Path(path)
+        with open(path, "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(rows[0]) if rows else ["spot"])
+            w.writeheader()
+            w.writerows(rows)
+        return path
+
+    def to_markdown(self, path=None, states: tuple = ("settled", "parked", "pending")) -> str:
+        cols = ["spot_lo_mhz", "spot_hi_mhz", "stack", "entry", "fc_mhz", "bw_khz", "label", "level", "state", "identity", "detections", "attempts", "work_s",
+                "parent", "absent"]
+        rows = self.table_rows(states)
+        lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+        prev = None
+        for r in rows:
+            spot = r["spot"]
+            vals = [("" if (spot == prev and c in ("spot_lo_mhz", "spot_hi_mhz", "stack")) else str(r[c])).replace("|", "\\|") for c in cols]
+            lines.append("| " + " | ".join(vals) + " |")
+            prev = spot
+        text = "\n".join(lines) + "\n"
+        if path is not None:
+            Path(path).write_text(text)
+        return text
+
+
+def _json_default(o):
+    try:
+        import numpy as np
+        if isinstance(o, (np.floating, np.integer)):
+            return o.item()
+        if isinstance(o, np.ndarray):
+            return o.tolist()
+    except ImportError:  # pragma: no cover
+        pass
+    return str(o)

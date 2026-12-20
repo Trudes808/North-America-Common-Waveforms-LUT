@@ -426,10 +426,17 @@ def test_pinned_ladder_baselines_keep_every_labelled_row():
         T.read_at(T.BASE, "real_regions_ladder.csv")
     except Exception:                                                    # noqa: BLE001  (no git history here)
         pytest.skip(f"git revision {T.BASE} not available")
+    phase2a = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert",
+               "p25_phase1", "dmr", "dect", "ieee802154_oqpsk", "uat_978"}
+
+    def wave2(r):          # a later wave's waveform reached this row's level (its own re-pin lists the row)
+        w = (r.get("verified_by") or "").split(":")[0] or (r.get("decoded") or "")
+        return bool(w) and w not in phase2a
+
     for name in ("real_regions_ladder.csv", "lut_synth_regions_ladder.csv"):
         old, new = T.read_at(T.BASE, name), T.read(DATA / name)
         assert [(r["capture"], r["track"]) for r in old] == [(r["capture"], r["track"]) for r in new]
-        cats = Counter(T.category(o, n)[0] for o, n in zip(old, new))
+        cats = Counter(T.category(o, n)[0] for o, n in zip(old, new) if not wave2(n))
         assert not [c for c in cats if "must not" in c or "check" in c], cats
         assert all(c.startswith("signal -> tie") or c.startswith("labelled before, unchanged") for c in cats if c), cats
 
