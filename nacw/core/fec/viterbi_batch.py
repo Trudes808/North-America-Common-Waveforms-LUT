@@ -26,6 +26,7 @@ from functools import lru_cache
 import numpy as np
 
 from ..backend import on_gpu, xp_of
+from ..blas import blas_threads
 from .gf2 import _on_xp
 
 WIFI_K = 7
@@ -62,14 +63,15 @@ def _forward_numpy(llr3, ps, sign, start0: bool):
     dec = np.empty((T, B, S), dtype=np.uint8)
     # branch metric of (s', b): sum_i sign[s', b, i] * llr[t, i]  ->  (B, S, 2) per step as one product
     sg = sign.reshape(S * 2, n).T                                        # (n, 2S)
-    for t in range(T):
-        bm = (llr3[:, t, :] @ sg).reshape(B, S, 2)
-        cand = pm[:, ps] + bm                                            # (B, S, 2)
-        ch = cand[:, :, 1] > cand[:, :, 0]
-        dec[t] = ch
-        pm = np.where(ch, cand[:, :, 1], cand[:, :, 0])
-        if t & 31 == 31:
-            pm -= pm[:, :1]                                              # the GPU kernel's renormalisation
+    with blas_threads(1):                       # one small product per step: 20 BLAS threads cost 100x under load
+        for t in range(T):
+            bm = (llr3[:, t, :] @ sg).reshape(B, S, 2)
+            cand = pm[:, ps] + bm                                        # (B, S, 2)
+            ch = cand[:, :, 1] > cand[:, :, 0]
+            dec[t] = ch
+            pm = np.where(ch, cand[:, :, 1], cand[:, :, 0])
+            if t & 31 == 31:
+                pm -= pm[:, :1]                                          # the GPU kernel's renormalisation
     return dec, pm
 
 

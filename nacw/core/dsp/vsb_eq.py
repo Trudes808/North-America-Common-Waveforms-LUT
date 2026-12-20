@@ -226,7 +226,17 @@ def equalize(ys, n_segments: int, phase, parity0, n_post: int = 96, n_pre: int =
              ridge: float = 1e-2, max_blocks: int = 12) -> Equalized:
     """Block least-squares equaliser of the symbol stream ys (B, >= S * 832) complex (from the front end) with the field
     syncs at segments phase + 313 k (`phase` (B,), `parity0` (B,) the parity of the first one; parities alternate).
-    Every block of every row is solved in one batch (`max_blocks` at a time). See the module docstring."""
+    Every block of every row is solved in one batch (`max_blocks` at a time). See the module docstring. On the host the
+    normal equations and the batched solves (291 x 291) run on one BLAS thread (core.blas.blas_threads): with the
+    machine's 20 they took up to 99 s per capture on a loaded host instead of 4 (phase 7S round 2)."""
+    if xp_of(ys) is np:
+        from ..blas import blas_threads
+        with blas_threads(1):
+            return _equalize(ys, n_segments, phase, parity0, n_post, n_pre, dd_iters, ridge, max_blocks)
+    return _equalize(ys, n_segments, phase, parity0, n_post, n_pre, dd_iters, ridge, max_blocks)
+
+
+def _equalize(ys, n_segments: int, phase, parity0, n_post: int, n_pre: int, dd_iters: int, ridge: float, max_blocks: int) -> Equalized:
     xp = xp_of(ys)
     F = fft_of(ys)
     B = ys.shape[0]

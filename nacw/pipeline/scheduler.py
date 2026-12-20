@@ -70,6 +70,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core import registry
+from ..core.blas import blas_threads
 from ..core.capture import CaptureIQ, SnippetSource
 from ..core.channelizer import Channelizer
 from ..core.tracks import Region, Track, _track_stats
@@ -80,8 +81,8 @@ from ..stage1_lut import measure_batch as mb
 from ..stage1_lut.measure import measure_band, measure_track
 from . import cascade
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
-from .ledger import (CARRIER_MAX_HZ, Entry, Footprint, Ledger, Params, carrier_channel, compare_params, keep_identity, merge_params,
-                     params_from_sdw, waveform_ceiling)
+from .ledger import (CARRIER_MAX_HZ, WAVEFORM_CLASS, Entry, Footprint, Ledger, Params, carrier_channel, class_disagreements,
+                     compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling)
 
 
 # =========================================================================================== inputs and outputs
@@ -150,8 +151,17 @@ class LiveConfig:
     measure_engine: str | None = None     # stage-1 measurement: "batch" (stage1_lut.measure_batch, NumPy or CuPy per
                                           # NACW_BACKEND), "legacy" (measure_track per entry); None follows NACW_MEASURE
     measure_batch_max: int = 256          # pending entries measured together in one batched stage-1 call
-    measure_quantize: bool = True         # batch engine: a stage-1 window starts earlier so that its length is on a grid of
-                                          # 4-7 x 2^k samples (at most 25 % longer): windows of one decimation share a batch
+    measure_min_batch: int = 32           # a stage-1 batch takes at least this many waiting entries, whatever the credit (phase 7S
+                                          # round 2: bulk batches measure several times more per second than batches of one)
+    measure_max_debt_s: float = 1.0       # ... with at most this much debt at what bulk batches cost per entry
+    measure_debt_skip_inside: bool = True # ... and past the credit, not a box inside a measured pending entry (a carrier's
+                                          # fragments wait to be folded when it settles instead of being measured and tried)
+    measure_windows: str = "pow2"         # batch engine, the length of a stage-1 window: "pow2" (2^k samples of the measured
+                                          # band, k between log2 of measure_min_samples and of measure_max_samples: the newest
+                                          # part of a long evidence, a short one lengthened backwards), "grid" (round 1: 4-7 x
+                                          # 2^k base-rate samples, at most 25 % longer, capped at measure_max_samples), "exact"
+    measure_min_samples: int = 1 << 12    # (phase 7S round 2: windows of one decimation and length share a batch; on 2.4 GHz
+    measure_max_samples: int | None = 1 << 20   # at 100 MSps the first loop's 370 new entries held 245M samples in 107 batches)
     max_protocols: int = 4                # waveforms one attempt may try (as nacw classify)
     spot_check_every: int = 50            # measure every Nth explained detection of an entry anyway (0: never)
     spot_check_interval_s: float | None = None   # ... or at most one per entry per this many stream seconds
@@ -188,6 +198,13 @@ class LiveConfig:
                                           # cost half the work and labelled nothing)
     max_children: int = 24
     max_child_work_s: float = 20.0        # stage 1 + 2 + 3 seconds spent on one parent's children per split
+    child_stop_after: int = 3             # a parent's remaining children are dropped after this many in a row (0: never)
+    identity_links: bool = True           # an attempt's lone BR/EDR / LE-data packets are scored against identities other entries
+                                          # confirmed (phase 6B hooks: Verifier.bound_linked, Demodulator.check_linked)
+    linked_ungated: bool = True           # ... searching a waveform skipped on the stage-1 SNR again without that gate
+    split_share: float = 0.0              # splits run ahead of other work while they have used less than this share of the
+                                          # budget given so far (else only when nothing else is ready). Off: at 0.05 on LMR 800
+                                          # at 1x the children it found starved in the intake queue (0 of 13, against 12 of 13)
     resplit_after_s: float | None = None  # split a parent again after this many stream seconds (None: once)
     keep_labels: bool = True              # keep every detection's label (replay); a live wrapper pops them
     persistence_min_frames: int = 4       # persistence of a new entry counts at least this many frames
@@ -233,6 +250,7 @@ class CostModel:
         self.n_stage1_batch = 0
         self.decide_s = 0.005                     # an entry measured ahead in a batch: the rest of its intake (look-up)
         self.stage1_entry_s = 0.05                # batched stage 1: seconds per entry of a batch (the batch is sized by it)
+        self.stage1_bulk_s: float | None = None   # ... of batches of BULK_N entries or more (launches amortised): the debt bound
         self.wf: dict[str, list] = {}       # waveform -> [n timed, seconds per signal-second, wins, tries]
 
     def _row(self, w: str) -> list:
@@ -259,10 +277,14 @@ class CostModel:
     def learn_decide(self, seconds: float) -> None:
         self.decide_s = (1 - self.alpha) * self.decide_s + self.alpha * seconds
 
+    BULK_N = 16
+
     def learn_stage1_batch(self, seconds: float, n: int = 1) -> None:
         self.stage1_batch_s = seconds if self.n_stage1_batch == 0 else (1 - self.alpha) * self.stage1_batch_s + self.alpha * seconds
         x = seconds / max(n, 1)
         self.stage1_entry_s = x if self.n_stage1_batch == 0 else (1 - self.alpha) * self.stage1_entry_s + self.alpha * x
+        if n >= self.BULK_N:
+            self.stage1_bulk_s = x if self.stage1_bulk_s is None else (1 - self.alpha) * self.stage1_bulk_s + self.alpha * x
         self.n_stage1_batch += 1
 
     def p_success(self, w: str, snr_db: float | None, attempt: int) -> float:
@@ -321,6 +343,19 @@ def quantized_window(w0: float, w1: float, rate: float) -> tuple[float, float]:
     return (n0 + 0.5) / rate, (n1 + 0.5) / rate
 
 
+def pow2_window(w0: float, w1: float, rate: float, q: int, min_samples: int, max_samples: int | None) -> tuple[float, float]:
+    """[w0, w1) as 2^k samples of a band decimated by q, 2^k the power of two that holds the window, at least min_samples
+    and at most max_samples: a short window starts earlier, a long one keeps its newest part; it still ends where it
+    ended (causal), never before 0, on sample boundaries (times half a sample inside, as quantized_window)."""
+    n1 = int(w1 * rate)
+    need = max(1, -(-(n1 - int(w0 * rate)) // q))                      # samples of the decimated band
+    k = max(int(min_samples), 1 << int(math.ceil(math.log2(need))))
+    if max_samples:
+        k = min(k, int(max_samples))
+    n0 = max(0, n1 - k * q)
+    return (n0 + 0.5) / rate, (n1 + 0.5) / rate
+
+
 def _min_duration(waveforms: list[str]) -> float:
     return max([float(getattr(registry.verifier(w), "min_duration_s", 0.0) or 0.0) for w in waveforms] + [0.0])
 
@@ -353,6 +388,10 @@ class LiveClassifier:
         self._child_n: dict[str, int] = {}           # split parent -> sightings since its last child check
         self._child_rr: dict[str, int] = {}          # split parent -> round-robin position among its children
         self._child_miss: dict[str, int] = {}        # child -> consecutive checks that missed its signature
+        self._child_rank: dict[str, tuple] = {}      # child entry -> (0 raster / 1 blind, -energy): the likely ones first
+        self._won_view: dict[str, object] = {}       # entry -> the window its best verifying attempt ran on (coexist probes)
+        self._known: dict[str, dict] = {}            # identity-linked waveform -> {identity: [info, entries that confirmed it]}
+        self._child_drops: dict[str, int] = {}       # split parent -> its children dropped in a row
         self._rechecks: dict[str, Detection] = {}    # stale settled entry -> the detection that saw it again
         self._split_queue: dict[str, float] = {}     # parent entry -> stream time it was queued
         self._split_done: dict[str, float] = {}
@@ -374,10 +413,12 @@ class LiveClassifier:
                                       "siblings_tried", "siblings_found", "siblings_absent", "followups",
                                       "followup_fields",
                                       "overruns", "dropped", "steps", "splits", "children", "merged_on_verify", "stage1_batches",
-                                      "stage1_earlier", "carrier_explained", "merged_into_carrier", "child_checks", "child_check_ok",
-                                      "child_check_weak", "child_check_misses", "child_reopened", "child_check_runs")}
+                                      "stage1_earlier", "carrier_explained", "merged_into_carrier", "merged_into_channel", "child_checks", "child_check_ok",
+                                      "child_check_weak", "child_check_misses", "child_reopened", "child_check_runs",
+                                      "children_stopped", "linked_verified", "linked_confirmed", "linked_searches", "linked_own")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0, "child_checks": 0.0}
+        self.linked_s = 0.0                          # of stage23: the identity-linked searches and decodes (_linked)
         self.overrun_s = 0.0
         self.trace: list[dict] = []                  # one row per worked item (replay reports)
         self.spot_log: list[dict] = []               # spot checks that found new parameters (what contradicted)
@@ -488,6 +529,9 @@ class LiveClassifier:
         e = Entry(led.new_id(), [Footprint(d.f_lo, d.f_hi, d.bin_hz)], Params(d.fc, d.bw), look=d.look, first_seen=self.now,
                   last_seen=self.now, detections=1, frames=1, parent=d.parent, kind="child" if d.parent else "detection")
         led.add(e)
+        if d.parent:                                     # how likely the splitter found a channel: raster first, then energy
+            self._child_rank[e.eid] = (0 if str(d.meta.get("split", "")).startswith("raster") else 1,
+                                       -float(d.meta.get("energy_db") or 0.0) - 10.0 * float(d.meta.get("on_frac") or 0.0))
         self._last_det[e.eid] = d
         self._frame0[e.eid] = d.meta.get("look_frame", 0)
         self._last_frame[e.eid] = (d.look, d.meta.get("look_frame", d.frame))
@@ -603,7 +647,11 @@ class LiveClassifier:
                 self._drop_child(e, "child work cap of the parent reached")
                 continue
             s = self.score(e)[0]
-            out.append((2 if e.kind == "child" else 0, -s, "attempt", e.eid))
+            if e.kind == "child":                         # children: the likely ones first (raster, energy), then the score
+                r = self._child_rank.get(e.eid, (1, 0.0))
+                out.append((2 + 0.5 * r[0] + 1e-3 * max(min(r[1], 0.0), -400.0), -s, "attempt", e.eid))
+            else:
+                out.append((0, -s, "attempt", e.eid))
         for (eid, w), due in self._sib_queue.items():                 # co-resident waveforms: behind ordinary work
             e = self.ledger.entries.get(eid)
             if e is None or due > self.now or not self._sib_ready(e, w):
@@ -674,7 +722,12 @@ class LiveClassifier:
             # fair share over the whole run (a per-step share would let intake take every step's first item and starve the
             # backlog whenever a step's budget fits one item)
             spent = self._share["intake_s"] + self._share["backlog_s"]
-            if intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
+            split_due = self.cfg.split_wide and self._split_queue and self.splitter is not None
+            if split_due and (intake or back) and self.seconds["split"] < self.cfg.split_share * self._budget_total:
+                # a split is cheap (a spectrogram of one box) and it is what finds sub-channels: it does not wait until
+                # nothing else is left (on LMR 800 at 1x it never ran), it takes up to split_share of the budget first
+                q, bucket = deque([("split", min(self._split_queue, key=self._split_queue.get))]), "split_s"
+            elif intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
                 q, bucket = intake, "intake_s"
             elif back:
                 q, bucket = back, "backlog_s"
@@ -779,8 +832,19 @@ class LiveClassifier:
             w0, w1 = 0.0, src.duration
         else:
             w0, w1 = max(0.0, loc0 - pad), min(src.duration, loc1 + pad)
-            if self.cfg.measure_quantize and self._batchable(dets):
-                w0, w1 = quantized_window(w0, w1, src.rate)
+            if self._batchable(dets):
+                from ..core.channelizer import decimation
+                bw = max(max(x.f_hi for x in dets) - min(x.f_lo for x in dets), 2.0 * max(x.bin_hz for x in dets))
+                q = decimation(src.rate, bw, 2.5)                             # the measured (wide) band's decimation
+                if self.cfg.measure_windows == "pow2":
+                    w0, w1 = pow2_window(w0, w1, src.rate, q, self.cfg.measure_min_samples, self.cfg.measure_max_samples)
+                else:
+                    cap = self.cfg.measure_max_samples
+                    if cap and w1 - w0 > cap * q / src.rate:                  # the newest part of the evidence only
+                        w0 = w1 - cap * q / src.rate
+                    if self.cfg.measure_windows == "grid":
+                        w0, w1 = quantized_window(w0, w1, src.rate)
+                dets = [x for x in dets[:-1] if x.end - x.src_t0 > w0] + [dets[-1]]
         view = WindowSource(src, w0, w1)
         regs, cregs = [], []
         for x in dets:
@@ -871,7 +935,7 @@ class LiveClassifier:
     def _unmeasured(self) -> list[Entry]:
         """Unmeasured pending entries in intake order (children last, second looks after first ones, most seen first)."""
         unm = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured"]
-        unm.sort(key=lambda e: (e.kind == "child", self._spot_labelled(e), -e.detections, e.first_seen))
+        unm.sort(key=lambda e: (e.kind == "child", self._child_rank.get(e.eid, (0, 0.0)), self._spot_labelled(e), -e.detections, e.first_seen))
         return unm
 
     def _prefetched(self, eid: str, ev: list[Detection]) -> tuple | None:
@@ -899,11 +963,24 @@ class LiveClassifier:
         order = [first] + [e.eid for e in self._unmeasured() if e.eid != first and e.eid not in self._pre]
         cap = self.cfg.measure_batch_max if self.cost.n_stage1_batch else min(16, self.cfg.measure_batch_max)
         cap = max(1, min(cap, int(max(self.credit, 0.0) / max(self.cost.stage1_entry_s, 1e-3)) if self.credit < self.cfg.max_credit_s else cap))
+        # a batch costs ~50 ms of launches per group whatever its size: batches of one or two (all a frame's credit pays for at
+        # 1x) measure a fifth of what the same seconds measure in bulk, so a batch takes at least measure_min_batch entries
+        # and the debt it leaves is paid back by the next steps (counted as an overrun); at most measure_max_debt_s of debt
+        # at the learned seconds per entry (under load a batch of 32 took 2-5 s, and the stream waited for the debt)
+        # (the bound uses what bulk batches cost per entry: small batches cost several times more per entry, and sizing
+        # the minimum by them kept every batch small; before any bulk batch the minimum is taken whole, once)
+        paid = cap
+        bulk = self.cost.stage1_bulk_s
+        k = int((max(self.credit, 0.0) + self.cfg.measure_max_debt_s) / max(bulk, 1e-3)) if bulk is not None else self.cfg.measure_min_batch
+        cap = max(cap, min(self.cfg.measure_min_batch, self.cfg.measure_batch_max, k))
+        holders = self._measured_holders() if (cap > paid and self.cfg.measure_debt_skip_inside) else []
         jobs: dict[int, list] = {}
         n = 0
         for eid in order:
             if n >= cap:
                 break
+            if n >= paid and eid != first and holders and self._held(eid, holders):
+                continue                                  # past the credit, a box inside a measured pending entry waits
             ev = self._intake_evidence(eid)
             if not ev or not self._batchable(ev):
                 continue
@@ -921,6 +998,23 @@ class LiveClassifier:
             self.stats["stage1_batches"] += 1
             for (eid, key, t, view, dets, dt_track), sdw in zip(grp, sdws):
                 self._pre[eid] = (key, (t, view, dets, sdw, dt_track + dt / len(grp)))
+
+    def _measured_holders(self) -> list:
+        """(f_lo, f_hi, slack) of the widest box of every pending entry already measured at CANDIDATE or better: an
+        unmeasured box inside one is likely a fragment of it, settled for free when that entry verifies (a carrier's
+        band, _absorb_fragments) or not at all."""
+        out = []
+        for o in self.ledger.entries.values():
+            if o.state == "pending" and o.level >= Level.CANDIDATE and o.eid in self._s1 and o.footprints:
+                fp = max(o.footprints, key=lambda f: f.bw)
+                out.append((fp.f_lo, fp.f_hi, self.ledger.tol.channel_slack_bins * fp.bin_hz))
+        return out
+
+    def _held(self, eid: str, holders: list) -> bool:
+        e = self.ledger.entries.get(eid)
+        if e is None or not e.footprints:
+            return False
+        return any(all(fp.f_lo >= lo - s and fp.f_hi <= hi + s and fp.bw < hi - lo for fp in e.footprints) for lo, hi, s in holders)
 
     def _band_stats(self, look: str, t: Track, sdw: dict, offset: float) -> dict:
         """Hop / ACK / advertising-triplet statistics of a band from the coarse bursts of the recent measurements in
@@ -1130,7 +1224,8 @@ class LiveClassifier:
         from ..core.types import Emission
         t0 = time.perf_counter()
         try:
-            v = ver.verify(Emission(source=view, f_lo=lo, f_hi=hi, snr_db=snr))
+            with blas_threads(1):                     # as cascade.run_stages
+                v = ver.verify(Emission(source=view, f_lo=lo, f_hi=hi, snr_db=snr))
             state = "verified" if v.verified else ("missed" if v.attempted else "untested")
             why = "" if state != "missed" else f"{e.waveform_id} signature not found at {snr:.0f} dB on {view.duration * 1e3:.0f} ms"
         except Exception as ex:  # noqa: BLE001
@@ -1210,6 +1305,9 @@ class LiveClassifier:
                 dn = self._only(dn, e.waveform_id)        # verified, waiting for more signal: only its waveform is tried again
             t0 = time.perf_counter()
             best, cl = cascade.apply_ladder(t, sdw, dn[0], dn[1], view, self.cfg.max_protocols, None, dn.alternatives)
+            if self.cfg.identity_links and cl.level < Level.CONFIRMED:
+                cl = self._linked(e, t, sdw, dn, view, cl) or cl
+            self._learn_identities(e, cl)
             dt = time.perf_counter() - t0
             secs += dt
             for w, lv in cl.attempts:
@@ -1230,6 +1328,8 @@ class LiveClassifier:
             self._park(e, "no IQ for an attempt")
             return
         view, win_s, own, ids = best_win
+        if cl.level >= Level.VERIFIED:
+            self._won_view[eid] = view                   # the signal it verified on: its coexisting waveforms are probed there first
         e.attempts.append({"t": round(self.now, 4), "window_s": round(win_s, 4), "level": cl.level.name.lower(), "seconds": round(secs, 3),
                            "waveforms": ";".join(f"{w}:{lv.name.lower()}" for w, lv in cl.attempts), "why": (cl.evidence or "")[:160]})
         if cl.level >= Level.VERIFIED:
@@ -1250,6 +1350,109 @@ class LiveClassifier:
         nxt = self._next_window(e)
         src = ev[-1].source
         return nxt >= 1.5 * last_window_s and src is not None and src.duration >= 1.2 * last_window_s
+
+    # ------------------------------------------------------------------ identity-linked evidence (phase 6B hooks, live)
+    def _learn_identities(self, e: Entry, cl) -> None:
+        """Identities (a BR/EDR piconet's LAP, an LE link's access address and CRCInit) the confirmed results of an attempt
+        name (Demodulator.confirmed_identities), with the entries that confirmed them. Kept in memory only: they are device
+        and link identities, never written to the ledger or a report."""
+        for d in cl.demod:
+            dem = registry.demodulator(d.waveform_id)
+            if not d.events or not getattr(dem, "identity_linked", False):
+                continue
+            for g, info in dem.confirmed_identities(d.events, d.search).items():
+                self._known.setdefault(d.waveform_id, {}).setdefault(g, [info, set()])[1].add(e.eid)
+
+    def _linked(self, e: Entry, t: Track, sdw: dict, dn, view, cl):
+        """An attempt that verified nothing of an identity-linked waveform (BR/EDR, LE data: a lone packet on a new hop
+        channel) while other entries have confirmed identities of that waveform: its events are re-scored against those
+        identities (Verifier.bound_linked; with a verified figure, the demodulator on it and Demodulator.check_linked),
+        as the file pipeline scores a box (pipeline.boxes._linked: the linked figure carries a factor 2 for the choice,
+        the integrity bits one bit; an entry never vouches for itself). A waveform the ladder skipped on the stage-1 SNR
+        is searched again without that gate first (`linked_ungated`; file mode's rule since phase 6G: in a busy band
+        the floor beside a box is often another emitter, and Bluetooth packets well over the band's floor measured 0 dB);
+        a result that verifies on its own events then stands as its own. Returns the upgraded Classification, or None."""
+        from dataclasses import replace
+        from ..core.types import Emission
+        from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
+        from .confidence import ladder
+        best = None
+        em = Emission(source=view, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=None, track_id=t.tid)
+        for w, _ in list(cl.attempts):
+            ver, dem = registry.verifier(w), registry.demodulator(w)
+            if ver is None or dem is None or not getattr(dem, "identity_linked", False):
+                continue
+            known = {g: x[0] for g, x in self._known.get(w, {}).items() if x[1] - {e.eid}}
+            if not known:
+                continue
+            n_known = len(self._known[w])
+            m = next((x for x in dn[1] if w in x.entry.get("waveforms", [])), None)
+            v = next((x for x in cl.verify if x.waveform_id == w), None)
+            d = None
+            if v is not None and v.verified:
+                continue                                 # its own result stands (the ladder read it)
+            if (v is None or not v.attempted) and self.cfg.linked_ungated:
+                t0 = time.perf_counter()
+                try:
+                    with blas_threads(1):
+                        v = ver.verify(em)
+                        d = dem.demod(em, v) if v.verified else None
+                except Exception:  # noqa: BLE001
+                    v = None
+                self.stats["linked_searches"] += 1
+                self.linked_s += time.perf_counter() - t0
+                if v is not None and v.verified:          # verified on its own events
+                    self.stats["linked_own"] += 1
+                    level, conf, why = ladder(float(m.conf) if m is not None else 0.0, v, d)
+                    if best is None or (int(level), conf) > (int(best[0]), best[1]):
+                        best = (level, conf, why, w, v, d, m, "own")
+                    continue
+            if v is None or not v.events:
+                continue
+            lv = [x for x in v.events if x.group in known]
+            if not lv:
+                continue
+            p = ver.bound_linked(lv, v.search, known, n_known)
+            p = None if p is None else min(0.0, p + math.log10(2.0))
+            if p is None or p > VERIFY_MAX_LOG10_PFA:
+                continue
+            self.stats["linked_verified"] += 1
+            v2 = replace(v, verified=True, log10_pfa=p, events=list(lv), handoff=dict(v.handoff),
+                         evidence=f"identity-linked: {len(lv)} events of {n_known} known identities, log10 Pfa {p:.1f}")
+            d2 = None
+            t0 = time.perf_counter()
+            try:
+                with blas_threads(1):
+                    d = dem.demod(em, v2)
+            except Exception:  # noqa: BLE001
+                d = None
+            self.linked_s += time.perf_counter() - t0
+            if d is not None and d.events:
+                ld = [x for x in d.events if x.group in known]
+                if ld:
+                    bits, ok, weak = dem.check_linked(ld, d.search, known, n_known)
+                    bits = max(0.0, bits - 1.0) if ok else 0.0
+                    d2 = replace(d, ok=ok, weak=bool(weak), integrity_bits=float(bits), n_ok=len(ld), events=list(ld), fields={},
+                                 evidence=f"identity-linked: {len(ld)} checks of {n_known} known identities, {bits:.0f} integrity bits")
+            level, conf, why = ladder(float(m.conf) if m is not None else 0.0, v2, d2)
+            self.stats["linked_confirmed"] += int(level == Level.CONFIRMED)
+            if best is None or (int(level), conf) > (int(best[0]), best[1]):
+                best = (level, conf, why, w, v2, d2, m, "linked")
+        if best is None or (int(best[0]), best[1]) <= (int(cl.level), cl.confidence):
+            return None
+        level, conf, why, w, v2, d2, m, how = best
+        cl.verify.append(v2)
+        if d2 is not None:
+            cl.demod.append(d2)
+        cl.attempts.append((w, level))
+        cl.level, cl.confidence, cl.waveform_id, cl.evidence = level, conf, w, why
+        if m is not None:
+            cl.label, cl.entry_id, cl.variant = m.label, m.entry.get("id", ""), (d2.variant if (how == "own" and d2 is not None and d2.ok and d2.variant) else "")
+        cl.alternatives, cl.resolved_by = [], (f"identity-linked:{w}" if how == "linked" else f"ungated:{w}")
+        cl.verified_by = f"{w}: {(d2 if (d2 is not None and d2.ok) else v2).evidence}"
+        if d2 is not None and d2.ok:
+            cl.payload, cl.encryption, cl.integrity_bits = d2.payload, d2.encryption, d2.integrity_bits
+        return cl
 
     def _channel_of(self, cl) -> tuple | None:
         """(centre, width) of the channel a verified or confirmed result places the entry on, or None (box-rule waveforms)."""
@@ -1327,6 +1530,8 @@ class LiveClassifier:
                 while len(ev) > self.cfg.max_evidence:
                     ev.popleft()
             if cl.level > other.level:
+                if e.eid in self._won_view:
+                    self._won_view[other.eid] = self._won_view[e.eid]
                 self._apply_cl(other, cl, ch)
                 other.carrier = self._carrier_of(cl, other, ch) or other.carrier
                 if other.level == Level.CONFIRMED and other.state == "pending":
@@ -1356,14 +1561,28 @@ class LiveClassifier:
     def _absorb_fragments(self, c: Entry) -> None:
         """A verified licensed carrier (ledger.carrier_channel) takes in the unknown entries inside its band: pieces of
         it the detector drew before it was verified (pending or parked, `signal`, no live sub-channels, every footprint
-        inside the band). Their boxes become its footprints and their detections its own."""
-        if not carrier_channel(c):
+        inside the band). Their boxes become its footprints and their detections its own. A verified shared channel
+        (ledger.WAVEFORM_CLASS: Wi-Fi) takes in the unknown wide fragments inside it whose descriptor agrees with the
+        waveform's class (Entry.class_fragment, class_disagreements)."""
+        if carrier_channel(c):
+            lo, hi = c.carrier[0] - 0.5 * c.carrier[1], c.carrier[0] + 0.5 * c.carrier[1]
+            for o in self.ledger.overlap(lo, hi, ("pending", "parked")):
+                if (o.eid != c.eid and o.kind == "detection" and o.level < Level.CANDIDATE and not self._live_children(o)
+                        and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in o.footprints)):
+                    self._fold(o, c, "merged_into_carrier")
             return
-        lo, hi = c.carrier[0] - 0.5 * c.carrier[1], c.carrier[0] + 0.5 * c.carrier[1]
-        for o in self.ledger.overlap(lo, hi, ("pending", "parked")):
-            if (o.eid != c.eid and o.kind == "detection" and o.level < Level.CANDIDATE and not self._live_children(o)
-                    and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in o.footprints)):
-                self._fold(o, c, "merged_into_carrier")
+        if c.waveform_id in WAVEFORM_CLASS and c.channel and c.level >= Level.VERIFIED:
+            lo, hi = c.channel[0] - 0.5 * c.channel[1], c.channel[0] + 0.5 * c.channel[1]
+            for o in self.ledger.overlap(lo, hi, ("pending", "parked")):
+                if o.eid != c.eid and self._class_fragment_of(o, c):
+                    self._fold(o, c, "merged_into_channel")
+
+    def _class_fragment_of(self, o: Entry, c: Entry) -> bool:
+        """An unknown entry (below CANDIDATE, a detection, no live sub-channels, not waiting on an attempt) every box
+        of which is a wide fragment of shared channel `c` and whose descriptor agrees with c's waveform class."""
+        return (o.kind == "detection" and o.level < Level.CANDIDATE and not self._live_children(o)
+                and all(c.class_fragment(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in o.footprints)
+                and not class_disagreements(o.params, c.waveform_id, min(fp.bw for fp in o.footprints), self.ledger.tol))
 
     def _live_children(self, e: Entry) -> bool:
         """A split parent whose sub-channels are still in the ledger (a parent whose children were all dropped is a box
@@ -1378,6 +1597,15 @@ class LiveClassifier:
         cars = [c for c in self.ledger.entries.values() if c.eid != e.eid and carrier_channel(c) and c.state in ("settled", "pending")
                 and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in e.footprints)]
         return max(cars, key=lambda c: (int(c.level), c.detections), default=None)
+
+    def _channel_holding(self, e: Entry) -> Entry | None:
+        """The verified shared channel (WAVEFORM_CLASS) of which an unknown entry is a wide fragment (_class_fragment_of),
+        or None."""
+        if e.level >= Level.CANDIDATE or e.kind != "detection" or not self.ledger.tol.wide_fragment_hz:
+            return None
+        chs = [c for c in self.ledger.entries.values() if c.eid != e.eid and c.waveform_id in WAVEFORM_CLASS and c.channel
+               and c.level >= Level.VERIFIED and c.state in ("settled", "pending") and self._class_fragment_of(e, c)]
+        return max(chs, key=lambda c: (int(c.level), c.detections), default=None)
 
     def _maybe_child_check(self, d: Detection, e: Entry) -> None:
         """A split parent seen again (the detector keeps drawing the merged box, never its sub-channels): every
@@ -1482,6 +1710,10 @@ class LiveClassifier:
         if car is not None:                              # an unknown piece of a verified licensed carrier is the carrier
             self._fold(e, car, "merged_into_carrier")
             return
+        ch = self._channel_holding(e)
+        if ch is not None:                               # an unknown wide piece of a verified Wi-Fi channel, of its class
+            self._fold(e, ch, "merged_into_channel")
+            return
         self._reach(e, "parked")
         e.state, e.note = "parked", why
         self.stats["parked"] += 1
@@ -1490,8 +1722,10 @@ class LiveClassifier:
                 (e.level < Level.CANDIDATE or self._wide(e) or self.cfg.split_parked_candidates):
             self._split_queue.setdefault(e.eid, self.now)
 
-    def _drop_child(self, e: Entry, why: str) -> None:
-        """A sub-channel that verified nothing leaves the ledger (no comb of unknowns); its parent keeps the count."""
+    def _drop_child(self, e: Entry, why: str, stop: bool = True) -> None:
+        """A sub-channel that verified nothing leaves the ledger (no comb of unknowns); its parent keeps the count. After
+        child_stop_after children of one parent are dropped in a row (none verified in between), the parent's remaining
+        pending children are dropped too: the likely channels are worked first, so the rest are the unlikely ones."""
         p = self.ledger.entries.get(e.parent)
         if p is not None:
             dropped = p.children.setdefault("dropped", [])
@@ -1501,13 +1735,25 @@ class LiveClassifier:
         self.stats["children_dropped"] += 1
         self._relabel_members(e, dropped=True)
         self._forget(e.eid)
+        self._child_rank.pop(e.eid, None)
         self.ledger.remove(e.eid)
+        if p is None or not stop or not self.cfg.child_stop_after:
+            return
+        n = self._child_drops.get(p.eid, 0) + 1
+        self._child_drops[p.eid] = n
+        if n >= self.cfg.child_stop_after:
+            rest = [x for x in self.ledger.entries.values() if x.kind == "child" and x.parent == p.eid and x.state == "pending"]
+            for x in rest:
+                self.stats["children_stopped"] += 1
+                self._drop_child(x, f"stopped: {n} of its parent's children dropped in a row", stop=False)
 
     def _done_pending(self, e: Entry) -> None:
         self._evidence.pop(e.eid, None)
         self._s1.pop(e.eid, None)
         self._next_ok.pop(e.eid, None)
         self._relabel_members(e)
+        if e.kind == "child" and e.level >= Level.VERIFIED:
+            self._child_drops.pop(e.parent, None)        # a child verified: the parent's run of drops starts again
         if e.kind == "child" and e.parent in self.ledger.entries and e.level >= Level.VERIFIED:
             p = self.ledger.entries[e.parent]
             lab = p.children.setdefault("labelled", [])
@@ -1561,7 +1807,7 @@ class LiveClassifier:
 
     def _forget(self, eid: str) -> None:
         for d in (self._evidence, self._s1, self._next_ok, self._frame0, self._last_frame, self._explained_n, self._last_spot,
-                  self._split_queue, self._members, self._last_det, self._spot_origin, self._follow_queue, self._pre):
+                  self._split_queue, self._members, self._last_det, self._spot_origin, self._follow_queue, self._pre, self._won_view):
             d.pop(eid, None)
         for k in [k for k in self._sib_queue if k[0] == eid]:
             del self._sib_queue[k]
@@ -1587,7 +1833,8 @@ class LiveClassifier:
             from ..core.types import Emission
             em = Emission(source=view, f_lo=d.f_lo, f_hi=d.f_hi, snr_db=e.params.snr_db)
             try:
-                v = ver.verify(em)
+                with blas_threads(1):
+                    v = ver.verify(em)
                 ok = bool(v.verified)
             except Exception:  # noqa: BLE001
                 ok = False
@@ -1662,6 +1909,13 @@ class LiveClassifier:
             if r is not None and (e.eid, w) not in self._sib_queue and self.now - float(a.get("t", 0.0)) >= r:
                 self._sib_queue[(e.eid, w)] = self.now
 
+    def _iq_gone(self, view, d: Detection) -> bool:
+        """A remembered window of a recording is past the IQ horizon (or of another source than the newest detection)."""
+        if not isinstance(view, WindowSource) or view.base is not d.source:
+            return True
+        h = self.cfg.iq_horizon_s
+        return h is not None and d.src_t0 + view.w0 < self.now - h
+
     def _sib_window(self, e: Entry | None, w: str) -> float:
         n = int((e.absent.get(w, {}) if e else {}).get("n", 0))
         if e is not None and not n:                                        # found before at VERIFIED: a longer window next
@@ -1693,8 +1947,14 @@ class LiveClassifier:
         if e is None or d is None or d.source is None:
             return
         L = self._sib_window(e, w)
+        won = self._won_view.get(eid)
+        first = w not in e.absent and not any(x.kind == "sibling" and x.parent == eid and x.waveform_id == w for x in self.ledger.entries.values())
+        if won is not None and not self._iq_gone(won, d):
+            L = max(L, won.duration)
         if d.kind == "snippet":
             view = WindowSource(d.source, 0.0, d.source.duration)
+        elif first and won is not None and not self._iq_gone(won, d):
+            view = won                                   # the first probe: the window the carrier itself verified (or confirmed) on
         else:
             end = max(0.0, min(d.source.duration, self.now - d.src_t0, d.end - d.src_t0 + 0.5 * L))
             start = max(0.0, end - L)
