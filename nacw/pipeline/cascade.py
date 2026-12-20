@@ -39,6 +39,7 @@ import time
 import numpy as np
 
 from ..core import registry
+from ..core.blas import blas_threads
 from ..core.capture import CaptureIQ
 from ..core.channels import centres_for
 from ..core.sigmf_io import ALTERNATIVES_SEP, ESTIMATE_PREFIX
@@ -77,12 +78,17 @@ def _fixed_channel(waveform_id: str) -> bool:
 def run_stages(waveform_id: str, em: Emission, cand: Candidate | None = None):
     """Stage 2 then stage 3 of one waveform on one emission: (VerifyResult | None, DemodResult | None). The
     demodulator runs on a verified result (with its handoff), or alone when the waveform has no verifier yet. The
-    in-process handoff entries (keys starting with "_": front-end arrays) are dropped afterwards."""
+    in-process handoff entries (keys starting with "_": front-end arrays) are dropped afterwards.
+
+    Both stages run with one BLAS thread (phase 7S, core/blas.py): their linear algebra is small (an equaliser's
+    solve, a Viterbi's branch metrics per step) and OpenBLAS's 20 threads spin against each other and the machine's
+    load on it (a (512 x 2) @ (2 x 128) product: 19 us on one thread, 2.9 ms on 20 at load 46)."""
     ver_obj, dem_obj = registry.verifier(waveform_id), registry.demodulator(waveform_id)
-    v = ver_obj.verify(em, cand) if ver_obj is not None else None
-    d = None
-    if dem_obj is not None and (v is None or v.verified):
-        d = dem_obj.demod(em, v)
+    with blas_threads(1):
+        v = ver_obj.verify(em, cand) if ver_obj is not None else None
+        d = None
+        if dem_obj is not None and (v is None or v.verified):
+            d = dem_obj.demod(em, v)
     if v is not None:
         for k in [k for k in v.handoff if k.startswith("_")]:
             del v.handoff[k]

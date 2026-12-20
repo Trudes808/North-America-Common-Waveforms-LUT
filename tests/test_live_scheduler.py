@@ -543,3 +543,18 @@ def test_spot_checks_take_at_most_their_share_of_the_budget(world, monkeypatch):
     assert live.stats["spot_checks"] >= 1
     assert live.seconds["spot"] <= 0.1 * budget + 0.05                 # one check may start just under the share
     assert len(live._spots) > 0                                         # the rest wait
+
+
+def test_pow2_windows_end_where_they_ended_and_share_lengths():
+    """Phase 7S round 2: a stage-1 window is 2^k samples of its measured band (between the floor and the cap), ending
+    where its evidence ends: two windows of one decimation and nearby lengths get the same length (one batch)."""
+    from nacw.pipeline.scheduler import pow2_window
+    rate, q = 100e6, 64
+    a = pow2_window(0.30, 0.3123, rate, q, 1 << 12, 1 << 20)
+    b = pow2_window(0.41, 0.4245, rate, q, 1 << 12, 1 << 20)
+    na, nb = int(a[1] * rate) - int(a[0] * rate), int(b[1] * rate) - int(b[0] * rate)
+    assert na == nb == (1 << 15) * q and int(a[1] * rate) == int(0.3123 * rate)          # ends where it ended
+    c = pow2_window(0.0, 0.9, rate, q, 1 << 12, 1 << 10)                                 # long evidence: the newest part
+    assert int(c[1] * rate) - int(c[0] * rate) == (1 << 10) * q
+    d = pow2_window(0.0, 0.001, rate, q, 1 << 12, 1 << 20)                               # near the start: never before 0
+    assert d[0] > 0 and int(d[0] * rate) == 0

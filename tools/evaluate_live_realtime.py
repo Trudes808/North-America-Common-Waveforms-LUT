@@ -45,7 +45,7 @@ BANDS = {"fm_sweep": ("sweep", "fm_broadcast_85"),
          "ism100": ("ota", "n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0"),
          "lmr800": ("sweep", "lmr_800"),
          "fm_ota": ("ota", "n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1")}
-WORK = ("stage1", "stage23", "spot", "spot_verify", "recheck", "split", "children", "siblings", "followups")
+WORK = ("stage1", "stage23", "spot", "spot_verify", "recheck", "split", "children", "siblings", "followups", "child_checks")
 
 
 def load_band(name: str) -> tuple[str, dict]:
@@ -70,12 +70,13 @@ def machine() -> dict:
     return {"loadavg": [round(x, 2) for x in os.getloadavg()], "gpu_compute_apps": gpu or "none", "time": time.strftime("%H:%M:%S")}
 
 
-def run(stem: str, cap: dict, budget: float, loops: int, engine: str, max_credit: float | None = None, split: bool = True):
+def run(stem: str, cap: dict, budget: float, loops: int, engine: str, max_credit: float | None = None, split: bool = True,
+        overrides: dict | None = None):
     from nacw.core.library import DEFAULT_LIBRARY, load_library
     from nacw.pipeline.replay import Play, replay
     from nacw.pipeline.scheduler import LiveClassifier, LiveConfig
     lib = load_library(None, str(DEFAULT_LIBRARY))
-    kw = {"split_wide": split, "measure_engine": engine}
+    kw = {"split_wide": split, "measure_engine": engine, **(overrides or {})}
     if max_credit is not None:
         kw["max_credit_s"] = max_credit
     live = LiveClassifier(lib, config=LiveConfig(**kw))
@@ -227,20 +228,30 @@ def main(argv=None) -> int:
     ap.add_argument("--loops", type=int, default=10)
     ap.add_argument("--reference-budget", type=float, default=1000.0)
     ap.add_argument("--engine", default=None, choices=["batch", "legacy"], help="stage-1 engine (default: NACW_MEASURE, else batch)")
+    ap.add_argument("--config", nargs="*", default=[], help="LiveConfig overrides key=value (Python literals) for the budgeted runs")
+    ap.add_argument("--reference-from", default=None, help="realtime.json of an earlier run: reuse its reference channels per band")
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    import ast
+    overrides = {k: ast.literal_eval(v) for k, v in (x.split("=", 1) for x in a.config)}
+    earlier = json.loads(Path(a.reference_from).read_text()) if a.reference_from else {}
     results = {}
     for band in a.band:
         stem, cap = load_band(band)
-        live, res, wall, m = run(stem, cap, a.reference_budget, 3, a.engine, max_credit=1e6)
-        refs = reference_channels(live)
-        results[band] = {"stem": stem, "refs": refs, "reference": {"budget": a.reference_budget, "wall_s": round(wall, 1), "machine": m,
-                                                                  "seconds": {k: round(v, 2) for k, v in live.seconds.items()}},
-                         "budgets": {}}
-        print(f"{band}: reference {len(refs)} channels verified / confirmed, wall {wall:.0f} s", flush=True)
+        if band in earlier:
+            refs = earlier[band]["refs"]
+            results[band] = {"stem": stem, "refs": refs, "reference": dict(earlier[band]["reference"], from_file=a.reference_from), "budgets": {}}
+        else:
+            live, res, wall, m = run(stem, cap, a.reference_budget, 3, a.engine, max_credit=1e6)
+            refs = reference_channels(live)
+            results[band] = {"stem": stem, "refs": refs, "reference": {"budget": a.reference_budget, "wall_s": round(wall, 1), "machine": m,
+                                                                      "seconds": {k: round(v, 2) for k, v in live.seconds.items()}},
+                             "budgets": {}}
+        results[band]["config"] = overrides
+        print(f"{band}: reference {len(refs)} channels verified / confirmed ({results[band]['reference'].get('from_file') or 'this run'})", flush=True)
         for b in a.budgets:
-            live, res, wall, m = run(stem, cap, b, a.loops, a.engine)
+            live, res, wall, m = run(stem, cap, b, a.loops, a.engine, overrides=overrides)
             s = summarise(live, res, wall, m, refs, b)
             results[band]["budgets"][f"{b:g}"] = s
             d = out / band / f"{b:g}x"

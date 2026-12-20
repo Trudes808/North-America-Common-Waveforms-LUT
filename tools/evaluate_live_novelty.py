@@ -37,7 +37,8 @@ from nacw.core.capture import SnippetSource
 from nacw.core.library import DEFAULT_LIBRARY, load_library
 from nacw.core.sigmf_io import collect_inputs
 from nacw.core.tracks import build_tracks
-from nacw.pipeline.ledger import Entry, Footprint, Params, Tolerances, compare_params
+from nacw.core.types import Level
+from nacw.pipeline.ledger import WAVEFORM_CLASS, Entry, Footprint, Params, Tolerances, class_disagreements, compare_params
 from nacw.pipeline.scheduler import Detection, LiveClassifier, LiveConfig
 
 LADDER = Path(__file__).resolve().parents[1] / "tests" / "data" / "real_regions_ladder.csv"
@@ -243,21 +244,34 @@ CHANNEL_RULES = {"fm_broadcast": ("raster:200e3:87.9e6", 240e3), "bluetooth_le":
                  "ieee802154_oqpsk": ("raster:5e6:2405e6:1.6e6", 2.5e6), "mode_s_adsb_1090": ("fixed:1090e6", 4e6), "uat_978": ("fixed:978e6", 1.3e6)}
 
 
+# phase 7S round 2: a verified Wi-Fi track's entry gets its 20 MHz channel (as the live loop places it on verification,
+# scheduler._channel_of) and its waveform, so that the shared-channel rule (Entry.class_fragment) is measured; off with
+# --channels basic (the phase 4S evaluation)
+WIFI_CENTRES = [2412e6 + 5e6 * k for k in range(11)] + [5180e6 + 20e6 * k for k in range(8)] + [5745e6 + 20e6 * k for k in range(5)]
+SHARED = {"on": True}
+
+
 def _entry(fp, params: dict, channel=None) -> Entry:
-    e = Entry("E", [Footprint(*fp)], Params.from_dict(params), state="settled", channel=channel)
+    ch, w = channel if (channel and isinstance(channel[0], tuple)) else (channel, "")
+    e = Entry("E", [Footprint(*fp)], Params.from_dict(params), state="settled", channel=ch, waveform_id=w,
+              level=Level.VERIFIED if w else Level.DETECTED)
     return e
 
 
 def explains(e: Entry, d: dict, tol: Tolerances) -> tuple[bool, bool, list]:
-    """(geometry gate, novelty test, contradictions) of entry e for detection row d."""
+    """(geometry gate, novelty test, contradictions) of entry e for detection row d (Ledger.novelty's rules)."""
     p = Params.from_dict(d["params"])
     rel = e.relation(d["f_lo"], d["f_hi"], d["bin"], p, tol)
-    con = compare_params(p, e.params, tol, fragment=rel not in (None, "footprint"))
+    if rel == "channel" and e.class_fragment(d["f_lo"], d["f_hi"], d["bin"], tol):
+        con = class_disagreements(p, e.waveform_id, d["f_hi"] - d["f_lo"], tol)
+    else:
+        con = compare_params(p, e.params, tol, fragment=rel not in (None, "footprint"))
     return rel == "footprint", rel is not None and not con, con if rel is not None else ["geometry"]
 
 
 def real_channel(ent: dict):
-    """The channel a verified / confirmed file-mode track would give its entry (waveforms with a channel rule)."""
+    """The channel a verified / confirmed file-mode track would give its entry (waveforms with a channel rule; with
+    the shared channels on, a Wi-Fi waveform's 20 MHz channel and the waveform: ((centre, width), waveform))."""
     if ent.get("level") not in ("verified", "confirmed"):
         return None
     for w, (rule, width) in CHANNEL_RULES.items():
@@ -265,6 +279,13 @@ def real_channel(ent: dict):
             c = centres_for(rule, ent["fc"], ent["bw"], ent.get("rate", 25e6))
             if c:
                 return (c[0], width)
+    if SHARED["on"]:
+        vb = ent.get("verified_by", "")
+        w = next((w for w in WAVEFORM_CLASS if vb.startswith(w + ":") or f"{w}:{ent['level']}" in ent.get("decode_attempts", "")), None)
+        if w:
+            c = min(WIFI_CENTRES, key=lambda x: abs(x - ent["fc"]))
+            if abs(c - ent["fc"]) <= 10e6:
+                return ((c, 20e6), w)
     return None
 
 
@@ -382,6 +403,8 @@ def main(argv=None) -> int:
     a3.add_argument("--synth", default=None)
     a3.add_argument("--tol", nargs="*", default=[], help="Tolerances fields to override, key=value")
     a3.add_argument("--out", default=None)
+    a3.add_argument("--channels", choices=("shared", "basic"), default="shared",
+                    help="shared (default): verified Wi-Fi tracks' entries get their channel and waveform; basic: phase 4S")
     a = ap.parse_args(argv)
     if a.cmd == "measure-real":
         measure_real(Path(a.out), a.captures, a.max_regions)
@@ -391,7 +414,8 @@ def main(argv=None) -> int:
         kw = {}
         for kv in a.tol:
             k, v = kv.split("=")
-            kw[k] = float(v)
+            kw[k] = None if v.lower() == "none" else float(v)
+        SHARED["on"] = a.channels == "shared"
         res = evaluate(a.real, a.synth, Tolerances(**kw))
         text = json.dumps(res, indent=1, default=str)
         if a.out:

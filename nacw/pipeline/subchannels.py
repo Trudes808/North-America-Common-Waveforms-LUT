@@ -216,7 +216,8 @@ def split_entry(live, e) -> tuple[list, dict]:
     for k in kids:
         dets.append(Detection(k["f_lo"], k["f_hi"], d.src_t0 + k["t0"], max(k["dur"], 1e-4), src, d.src_t0, d.kind, d.frame,
                               max(summ["res_hz"], 1.0), d.row_s, d.frame_s, d.look, d.rate, d.fc_cap, d.data_path, d.dtype, parent=e.eid,
-                              meta={"split": k["method"], "on_frac": k.get("on_frac"), "look_frame": d.meta.get("look_frame", d.frame)}))
+                              meta={"split": k["method"], "on_frac": k.get("on_frac"), "energy_db": k.get("energy_db"),
+                                    "look_frame": d.meta.get("look_frame", d.frame)}))
     return dets, summ
 
 

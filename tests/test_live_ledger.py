@@ -54,6 +54,39 @@ def test_novelty_footprint_channel_and_descriptor():
     assert led.novelty(98.3e6, 98.5e6, 24e3, outside) is None
 
 
+def test_wide_fragment_of_a_wifi_channel_is_compared_with_the_waveform_class():
+    """Phase 7S round 2: a box 3 MHz or wider inside a verified Wi-Fi channel and narrower than a packet is compared with
+    the waveform's class (OFDM: modulation group and sub-carrier spacing), not with what the entry's first box measured."""
+    led = Ledger()
+    w = _entry(led, 2427e6, 2447e6, 98e3, level=Level.VERIFIED, label="WiFi_2.4GHz", waveform_id="wifi_ofdm_80211ag",
+               params={"mod_class": "fm", "class_conf": 0.7, "snr_db": 18.0, "burst_s": 0.9e-3, "duty": 0.2})
+    w.channel = (2437e6, 20e6)
+    piece = Params(2433e6, 6e6, mod_class="ofdm", class_conf=1.0, snr_db=20.0, ofdm_scs_hz=312.5e3, burst_s=0.1e-3, duty=0.1)
+    assert led.novelty(2430e6, 2436e6, 98e3, piece) is w
+    off = Ledger(Tolerances(wide_fragment_hz=None))                               # the rule switched off: the first box's
+    off.add(w)                                                                    # class ("fm") keeps the OFDM piece apart
+    assert off.novelty(2430e6, 2436e6, 98e3, piece) is None
+    other = Params(2433e6, 6e6, mod_class="fsk", class_conf=0.8, snr_db=26.0)    # a confident single-carrier box: not this class
+    assert led.novelty(2430e6, 2436e6, 98e3, other) is None
+    spacing = Params(2433e6, 6e6, mod_class="ofdm", class_conf=1.0, snr_db=20.0, ofdm_scs_hz=892e3)
+    assert led.novelty(2430e6, 2436e6, 98e3, spacing) is None
+    whole = Params(2437e6, 18e6, mod_class="ofdm", class_conf=1.0, snr_db=20.0, burst_s=0.1e-3, duty=0.1)
+    assert led.novelty(2428e6, 2446e6, 98e3, whole) is None                       # a whole packet's box: compared as before
+    bt = Params(2433e6, 1e6, mod_class="ofdm", class_conf=1.0, snr_db=20.0)
+    assert led.novelty(2432.5e6, 2433.5e6, 98e3, bt) is None                      # narrow (Bluetooth-like) boxes: left alone
+    noise = Params(2433e6, 4e6, mod_class="noise", class_conf=0.5, snr_db=19.0)  # no class shown (a wide Bluetooth box on
+    assert led.novelty(2431e6, 2435e6, 98e3, noise) is None                       # the real capture): not absorbed
+    weak = Params(2433e6, 6e6, mod_class="ofdm", class_conf=1.0, snr_db=6.0)
+    assert led.novelty(2430e6, 2436e6, 98e3, weak) is None                        # a class below 10 dB shows nothing
+    d = _entry(led, 2452e6, 2472e6, 98e3, level=Level.CONFIRMED, label="WiFi_2.4GHz", waveform_id="wifi_80211b_dsss",
+               params={"mod_class": "am", "class_conf": 0.7, "snr_db": 12.0})
+    d.channel = (2462e6, 20e6)
+    sc = Params(2460e6, 6e6, mod_class="fsk", class_conf=0.8, snr_db=13.0)       # 802.11b: single carrier, 5 MHz or wider
+    assert led.novelty(2457e6, 2463e6, 98e3, sc) is d
+    ble = Params(2460e6, 3.5e6, mod_class="fsk", class_conf=0.8, snr_db=20.0)    # a Bluetooth-wide box of the same group
+    assert led.novelty(2458.3e6, 2461.8e6, 98e3, ble) is None
+
+
 def test_compare_params_fields():
     tol = Tolerances()
     ble = Params(2426e6, 1e6, mod_class="fsk", class_conf=0.8, snr_db=20, dev_hz=250e3, burst_s=0.3e-3, duty=0.05)
