@@ -37,12 +37,15 @@ Integrity (phase 6B round 2, the joint form of nacw/stage3_demod/base.py per bur
 check is tied to the burst the verifier LOCATED by its 48-bit sync (<= 5 errors, any of the 9 patterns: p =
 9 V(48, 5) / 2^48 per window, s = -log2 p = 23.95 bits, the verifier event's log10_p, stage2 HIT_LOG10_P; the grid
 statistic of the verifier's bound is not used). The checks of one burst are one joint event: C = the sum of its passed
-checks' bits; a burst whose own checks reach CONFIRM_BITS (24: a slot type with a CRC or RS block) carries its sync
-term, and k such bursts among the N windows of the verifier's whole search (every symbol position x 10 phases,
+checks' bits; a burst whose own checks reach the floor JOINT_MIN_CHECK_BITS (16, stage3_demod.base: a CRC-CCITT, or
+an RS(12,9) with a slot type of <= 2 corrections or a clean TACT) carries its sync term, and k such bursts among the N windows of the verifier's whole search (every symbol position x 10 phases,
 stage2 record_windows) are worth sum (C + 23.95) - log2 C(N, k); the checks of the other bursts (an idle burst's slot
-type and TACT, 15 bits; a lone TACT) are counted as before, sum - log2 C(n_tried, n), and added. Why 24: a burst with
-a genuine sync and random content (the scenes' bursts) passes the slot type a third of the time; with the sync term
-those would confirm (lmr_joint, min_check_bits). One CSBK burst of a repeater (slot type 12 + CRC 16 + TACT 3 = 31)
+type and TACT, 15 bits; a lone TACT) are counted as before, sum - log2 C(n_tried, n), and added. Why a floor: a burst with
+a genuine sync and random content (the scenes' bursts) passes the slot type a third of the time; credited with its
+sync, a record of such bursts would confirm (41 to 106 bits on the random-payload records of
+tests/test_joint_payload_g3.py); at the floor random content is credited with 2^-18.1 per burst (2^-26.3 at the 24 of
+round 2), and a slot type with one to three corrections and a CRC (17.6 to 23.6 check bits) is credited (28.4 to 34.4
+bits in 0.2 s), where round 2 counted it alone (13.7 to 19.7). One CSBK burst of a repeater (slot type 12 + CRC 16 + TACT 3 = 31)
 is worth 31 + 23.95 - log2 N: 40.5 bits at N = 22000 (the test transmitter's 0.45 s), 39.4 at N = 47760 (1 s, the
 on-air base below); before, 31 - log2 C(n_tried, 3): 18.5 among the test transmitter's 34 checks, 21.3 among the 18 of
 the on-air second. `ok` needs at least OK_MIN_BITS = 16 of that figure. A sync alone is never `ok` (the legacy defect:
@@ -409,7 +412,7 @@ class Dmr(Demodulator):
     min_snr_db = s2.VERIFIER.min_snr_db
     integrity = ("slot type Golay(20,8) per data burst (12 bits clean), CACH TACT Hamming(7,4) (3), CRC-CCITT of CSBK / data / "
                  "PI / MBC headers (16, masks A5A5 / CCCC / 6969 / AAAA) and RS(12,9) of the voice LC header / terminator "
-                 "(24, masks 969696 / 999999) after BPTC(196,96); net of corrections; a burst whose checks reach 24 bits "
+                 "(24, masks 969696 / 999999) after BPTC(196,96); net of corrections; a burst whose checks reach 16 bits "
                  "counts with its 48-bit sync (23.95 bits) net of the windows of the sync search, the others net of every "
                  "check attempted")
     open_fields = ("carrier_offset_hz", "colour_code", "colour_codes", "data_types", "slots", "syncs", "csbk", "lc",
@@ -422,7 +425,7 @@ class Dmr(Demodulator):
     joint_form = True                   # per burst: the slot type event carries the burst's sync term (module docstring)
 
     def check_events(self, events, search):
-        """The joint form per burst (nacw/core/lmr_joint.py: the bursts whose own checks reach CONFIRM_BITS with their
+        """The joint form per burst (nacw/core/lmr_joint.py: the bursts whose own checks reach JOINT_MIN_CHECK_BITS with their
         sync term, net of log2 C(N windows, bursts); the other bursts' checks net of log2 C(checks tried, passed));
         ok when that is at least OK_MIN_BITS (a sync alone, or one TACT, never is)."""
         if not events:

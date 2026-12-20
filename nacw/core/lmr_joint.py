@@ -18,15 +18,17 @@ the null (independent random bits) the packets are distinct windows, so the prod
 together; each bracket is floored at 0 (a bound above 1 says nothing). A packet's checks never add more than one sync
 term and C(N, k) never counts a packet twice.
 
-min_check_bits. The joint form's null is noise or a foreign signal: random bits at the sync AND in the packet. A
+min_check_bits: both callers pass the floor of stage3_demod.base, JOINT_MIN_CHECK_BITS = 16 (its notes "Two nulls,
+and the floor"). The joint form's null is noise or a foreign signal: random bits at the sync AND in the packet. A
 transmitter that sends the genuine sync around content that is not a valid packet (the scenes' DMR bursts: a sync and
 a random payload) passes the sync test at every packet; there the checks are the only evidence, and a check that random
-content passes with probability 2^-c lets K such packets confirm with probability about K 2^-c. A BLE CRC-24 at 3 bit
-phases has c = 22.4 (the reference conversion); P25's NID alone has c >= 21.7 (BCH(63,16) + parity, <= 6 corrections),
-so P25 asks nothing more (0). DMR's checks are short (TACT 3 bits, a slot type with 3 corrections 1.6: a third of
-random words pass it) and the sync term would confirm a record of syncs with random payloads at once
-(tests/test_wf_dmr.py::test_sync_only_bursts_verify_but_never_confirm), so DMR asks CONFIRM_BITS of a burst's own
-checks (a slot type with a CRC-CCITT or RS(12,9) block): a burst below it is counted as before, check bits only.
+content passes with probability 2^-c lets K such packets confirm with probability about K 2^-c. DMR's checks are short
+(TACT 3 bits, a slot type with 3 corrections 1.6: a third of random words pass it) and the sync term would confirm a
+record of syncs with random payloads at once (tests/test_wf_dmr.py::test_sync_only_bursts_verify_but_never_confirm);
+at the floor a DMR burst needs a CRC-CCITT, or an RS(12,9) with a slot type of <= 2 corrections or a clean TACT, which
+random content gives with 2^-18.1 per burst (tests/test_joint_payload_g3.py); P25's NID alone has c >= 21.7
+(BCH(63,16) + parity, <= 6 corrections: 2^-22.9 per random frame with a defined DUID), above the floor. A packet below
+the floor is counted as before, check bits only.
 """
 from __future__ import annotations
 

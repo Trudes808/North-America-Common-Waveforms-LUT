@@ -26,8 +26,8 @@ band_log10_p; the microslot-grid factor of the verifier's bound is not used): s 
 little above 1/2), down to 9.3 for 2-level FSK (sign bits only). The checks of one frame are one joint event: C = the
 sum of its passed checks' bits, and k such frames among the N windows of the verifier's whole search (24-symbol windows
 inside the bursts x 10 phases, search()'s second value) are worth sum (C + s) - log2 C(N, k). The NID alone is >= 21.7
-bits, as a BLE CRC-24 at 3 phases (22.4), so every frame with a passed NID carries its sync term (lmr_joint
-min_check_bits 0). One frame of the test transmitter (N about 23000 windows in its 0.5 s, s = 27.0) whose only check is
+bits, as a BLE CRC-24 at 3 phases (22.4), so every frame with a passed NID carries its sync term (above the floor
+JOINT_MIN_CHECK_BITS = 16 of stage3_demod.base: random content passes a NID with 2^-22.9 per frame). One frame of the test transmitter (N about 23000 windows in its 0.5 s, s = 27.0) whose only check is
 a clean NID is worth 48 + 27.0 - 14.5 = 60.5 bits (before: 48 - log2 7 = 45.2 among its 7 checks); a NID with 6
 corrections 21.7 + 27.0 - 14.5 = 34.2, where the integrity form gave 21.7 - log2(tried), never 24; a control-channel
 TSDU with its NID and one TSBK 76.4 (before 55.8 among 25 checks).
