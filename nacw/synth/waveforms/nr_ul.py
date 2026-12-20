@@ -25,12 +25,16 @@ import math
 
 import numpy as np
 
-from ...core.nr.uplink import PHI
+from ...core.nr.uplink import CP_COMB_MIN_M, PHI
 from ...core.seq.gold import gold_c
 from ._base import Case, Synth, add_noise, frac_delay, on_power
 
 NFFT = 512
 WIDTHS_DFTS = (1, 2, 3, 4, 5, 6, 8, 9, 10, 12, 15, 16, 18, 20)
+# the verifier's scope: since the 2-RB rule (core.nr.uplink CP_COMB_MIN_M) a 1-RB allocation is never claimed (its 6 comb
+# REs give no defensible bound; 1-RB DFT-s-OFDM has only the comb-only form). A draw of 1 RB becomes 2 (the random stream
+# is unchanged): 1-RB draws made the detection curve the share of >= 2-RB draws per SNR step, 0.8-1.0 in no order.
+MIN_RB = CP_COMB_MIN_M // 12
 CARRIERS = {15e3: (25, 683.0e6), 30e3: (24, 1745.0e6)}      # n71 / n66 uplink centres (100 kHz raster)
 TDD_CARRIER_HZ = 2593.5e6                                     # n41
 DMRS_POS = {"pos1": (11,), "pos2": (7, 11), "pos3": (5, 8, 11)}
@@ -108,7 +112,7 @@ def slot_grid(waveform: str, n_rb_car: int, rb0: int, n_rb: int, pci: int, slot:
 
 
 class NrUlSynth(Synth):
-    """One NR UE: PUSCH in 2..6 of 20 slots, DFT-s-OFDM (allocation 2^a 3^b 5^c RB) or CP-OFDM (1..20 RB), 15 kHz
+    """One NR UE: PUSCH in 2..6 of 20 slots, DFT-s-OFDM (allocation 2^a 3^b 5^c RB) or CP-OFDM (2..20 RB; MIN_RB), 15 kHz
     (n71) or 30 kHz (n66, or n41 for DFT-s-OFDM), DM-RS type A l0 2 / 3 with 1..3 additional symbols, a random cell id,
     a static channel (gain + echo inside the CP). The case is centred on the allocation, box = its width, SNR per RE."""
 
@@ -129,7 +133,7 @@ class NrUlSynth(Synth):
         n_rb_car, fc = CARRIERS[scs]
         fs = NFFT * scs
         pci = int(rng.integers(0, 1008))
-        n_rb = int(rng.choice(WIDTHS_DFTS)) if waveform == "dft-s" else int(rng.integers(1, 21))
+        n_rb = max(MIN_RB, int(rng.choice(WIDTHS_DFTS)) if waveform == "dft-s" else int(rng.integers(1, 21)))
         if scs == 30e3 and waveform == "dft-s" and n_rb >= 3 and rng.random() < 0.5:
             fc = TDD_CARRIER_HZ                  # (1-2 RB DFT-s-OFDM is not verifiable without the comb-only form)
         rb0 = int(rng.integers(0, n_rb_car - n_rb + 1))
