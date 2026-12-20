@@ -377,6 +377,7 @@ class LiveClassifier:
         self._child_rr: dict[str, int] = {}          # split parent -> round-robin position among its children
         self._child_miss: dict[str, int] = {}        # child -> consecutive checks that missed its signature
         self._child_rank: dict[str, tuple] = {}      # child entry -> (0 raster / 1 blind, -energy): the likely ones first
+        self._won_view: dict[str, object] = {}       # entry -> the window its best verifying attempt ran on (coexist probes)
         self._child_drops: dict[str, int] = {}       # split parent -> its children dropped in a row
         self._rechecks: dict[str, Detection] = {}    # stale settled entry -> the detection that saw it again
         self._split_queue: dict[str, float] = {}     # parent entry -> stream time it was queued
@@ -1283,6 +1284,8 @@ class LiveClassifier:
             self._park(e, "no IQ for an attempt")
             return
         view, win_s, own, ids = best_win
+        if cl.level >= Level.VERIFIED:
+            self._won_view[eid] = view                   # the signal it verified on: its coexisting waveforms are probed there first
         e.attempts.append({"t": round(self.now, 4), "window_s": round(win_s, 4), "level": cl.level.name.lower(), "seconds": round(secs, 3),
                            "waveforms": ";".join(f"{w}:{lv.name.lower()}" for w, lv in cl.attempts), "why": (cl.evidence or "")[:160]})
         if cl.level >= Level.VERIFIED:
@@ -1380,6 +1383,8 @@ class LiveClassifier:
                 while len(ev) > self.cfg.max_evidence:
                     ev.popleft()
             if cl.level > other.level:
+                if e.eid in self._won_view:
+                    self._won_view[other.eid] = self._won_view[e.eid]
                 self._apply_cl(other, cl, ch)
                 other.carrier = self._carrier_of(cl, other, ch) or other.carrier
                 if other.level == Level.CONFIRMED and other.state == "pending":
@@ -1628,7 +1633,7 @@ class LiveClassifier:
 
     def _forget(self, eid: str) -> None:
         for d in (self._evidence, self._s1, self._next_ok, self._frame0, self._last_frame, self._explained_n, self._last_spot,
-                  self._split_queue, self._members, self._last_det, self._spot_origin, self._follow_queue, self._pre):
+                  self._split_queue, self._members, self._last_det, self._spot_origin, self._follow_queue, self._pre, self._won_view):
             d.pop(eid, None)
         for k in [k for k in self._sib_queue if k[0] == eid]:
             del self._sib_queue[k]
@@ -1729,6 +1734,13 @@ class LiveClassifier:
             if r is not None and (e.eid, w) not in self._sib_queue and self.now - float(a.get("t", 0.0)) >= r:
                 self._sib_queue[(e.eid, w)] = self.now
 
+    def _iq_gone(self, view, d: Detection) -> bool:
+        """A remembered window of a recording is past the IQ horizon (or of another source than the newest detection)."""
+        if not isinstance(view, WindowSource) or view.base is not d.source:
+            return True
+        h = self.cfg.iq_horizon_s
+        return h is not None and d.src_t0 + view.w0 < self.now - h
+
     def _sib_window(self, e: Entry | None, w: str) -> float:
         n = int((e.absent.get(w, {}) if e else {}).get("n", 0))
         if e is not None and not n:                                        # found before at VERIFIED: a longer window next
@@ -1760,8 +1772,14 @@ class LiveClassifier:
         if e is None or d is None or d.source is None:
             return
         L = self._sib_window(e, w)
+        won = self._won_view.get(eid)
+        first = w not in e.absent and not any(x.kind == "sibling" and x.parent == eid and x.waveform_id == w for x in self.ledger.entries.values())
+        if won is not None and not self._iq_gone(won, d):
+            L = max(L, won.duration)
         if d.kind == "snippet":
             view = WindowSource(d.source, 0.0, d.source.duration)
+        elif first and won is not None and not self._iq_gone(won, d):
+            view = won                                   # the first probe: the window the carrier itself verified (or confirmed) on
         else:
             end = max(0.0, min(d.source.duration, self.now - d.src_t0, d.end - d.src_t0 + 0.5 * L))
             start = max(0.0, end - L)
