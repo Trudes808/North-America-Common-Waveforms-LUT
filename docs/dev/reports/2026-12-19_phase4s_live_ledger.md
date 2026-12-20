@@ -1,6 +1,6 @@
 # Phase 4S: the live operating mode (channel ledger, backlog with a budget, sub-channel splitting)
 
-Worktree `/home/sat3737/Documents/NACW-LUT-phase4s-live`, branch `phase4s-live-ledger`, eight commits on `84a02a0` (seven of code, one report). Nothing was
+Worktree `/home/sat3737/Documents/NACW-LUT-phase4s-live`, branch `phase4s-live-ledger`, nine commits on `84a02a0` (seven of code, two of this report). Nothing was
 pushed or installed. Nothing was written under `/srv/shared`. Nothing of mine is still running. All timings were taken on
 NumPy (`NACW_BACKEND=numpy`) while four other agents shared the machine (load average about 20). They are noisy.
 
