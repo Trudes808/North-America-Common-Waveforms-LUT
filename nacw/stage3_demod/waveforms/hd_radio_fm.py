@@ -18,6 +18,9 @@ block alignment comes from the reference subcarriers, not from the CRC, so the b
 that is constant (all zero / all one, or the bare scrambler sequence) never counts. ok needs two passes; three are
 needed to reach 24 net bits (a 1 s record holds about ten blocks). The station identity repeated across PDUs is
 evidence for the fields, not extra check bits.
+Events (phase 5F): one per PDU whose CRC passed (12 bits), spanning its L1 block (32 OFDM symbols from the block start
+at the verifier's symbol timing) and both sidebands (+-199 kHz around the station), identity the SIS station fields
+it carried (facility ID, country, call sign, short name); pdu_check counts the band and any subset.
 The CRC used is the one on air (16-bit register, x^16 + x^11 + x^3 + x + 1, truncated, XOR 0x955; gr-nrsc5 / nrsc5);
 the CRC written in 1020s 4.11 (x^12 + x^11 + x^3 + x + 1) is also computed and reported (`crc_text_ok`): on the Austin
 captures it passed on none of the PDUs the on-air check passed.
@@ -34,10 +37,11 @@ import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.dsp import nrsc5 as N
+from ...core.events import span_event
 from ...core.fec import nrsc5_pids as P
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import hd_radio_fm as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, integrity_from, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 CHECK_BITS = 12
@@ -102,7 +106,30 @@ def _accumulate(msgs: list[dict], f: dict) -> None:
             f["emergency_alert_pdus"] = f.get("emergency_alert_pdus", 0) + 1
 
 
-def decode_hd(iq, fs: float, handoff: dict | None = None) -> DemodResult:
+def pdu_check(events, tried: int) -> tuple[float, bool, bool]:
+    """(integrity bits, ok, weak) of a set of PDUs that passed (one Event each, CHECK_BITS): their bits net of the L1
+    blocks tried in the whole record (integrity_from); ok with MIN_OK passes, weak below 24 net bits. decode_hd and
+    HdRadioFm.check_events (a track's own PDUs) count through here."""
+    if not events:
+        return 0.0, False, False
+    bits = integrity_from([e.bits for e in events], tried)
+    ok = len(events) >= MIN_OK
+    return bits, ok, ok and bits < 24
+
+
+def _station_identity(sis: dict) -> dict:
+    """The station identity fields (IDENTITY_FIELDS) one SIS PDU carried: facility ID and country, call sign and short
+    name."""
+    out = {}
+    for m in sis.get("messages", []) if sis.get("type") == 0 else []:
+        if m.get("msg_id") == 0:
+            out.update(country=m["country"], facility_id=int(m["facility_id"]))
+        elif m.get("msg_id") == 1:
+            out.update(call_sign=m["call_sign"], short_name=m["short_name"])
+    return out
+
+
+def decode_hd(iq, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
     t_start = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is None:
@@ -137,6 +164,8 @@ def decode_hd(iq, fs: float, handoff: dict | None = None) -> DemodResult:
         pbs.append(N.pm_soft_bits(Y, int(h["shift"]), s0, N.ref_symbols_abs(r), bc))
     pos = P.pids_positions()
     decoded = P.decode_pids_batch(np.array([pb.soft.reshape(-1)[pos] for pb in pbs]).reshape(-1, P.PIDS_B))
+    events = []
+    t0_z = float(h["t0"])
     for pb, res in zip(pbs, decoded):
         bc = pb.bc
         n_tried += 1
@@ -149,6 +178,9 @@ def decode_hd(iq, fs: float, handoff: dict | None = None) -> DemodResult:
         info = {"bc": bc, "crc_ok": bool(good), "mer_db": [round(float(x), 1) for x in pb.mer_db]}
         if good:
             sis = res["sis"]
+            a = (t0_z + pb.block_start * N.NSYM) / fe.fs                  # symbol s starts at t0 + s x 2160 (z samples)
+            events.append(span_event(a, a + N.BLKSZ * N.NSYM / fe.fs, fc, s2.CHANNEL_HZ, "PIDS PDU", bits=float(CHECK_BITS),
+                                     identity=_station_identity(sis), stats={"bc": int(bc)}))
             info["msgs"] = [m.get("msg") for m in sis.get("messages", [])] if sis.get("type") == 0 else ["llds"]
             if sis.get("type") == 0:
                 _accumulate(sis["messages"], fields)
@@ -179,9 +211,8 @@ def decode_hd(iq, fs: float, handoff: dict | None = None) -> DemodResult:
     d.fields = fields
     d.n_tried = n_tried
     d.n_ok = n_ok
-    d.integrity_bits = integrity_bits(CHECK_BITS * n_ok, n_tried, n_ok) if n_ok else 0.0
-    d.ok = n_ok >= MIN_OK
-    d.weak = d.ok and d.integrity_bits < 24
+    d.events, d.search = events, {"tried": n_tried}
+    d.integrity_bits, d.ok, d.weak = pdu_check(events, n_tried)
     d.variant = mode or ""
     d.payload = Payload.PROPRIETARY
     progs = fields.get("audio_programs", {})
@@ -232,8 +263,15 @@ class HdRadioFm(Demodulator):
     sources = ("NRSC-5-E / SY_IDD_1011s rev H (8.2, 9.3, 10.2.4, 10.4.1, 12.2, 12.3)", "SY_IDD_1020s rev K (4, 4.1-4.6, 4.11)",
                "theori-io/nrsc5 decode.c, pids.c", "argilo/gr-nrsc5 sis_encoder_impl.cc, l1_fm_encoder_impl.cc")
 
+    evidence_form = "events"            # one event per PDU whose CRC passed (12 bits, its L1 block); two for ok, 24 bits net
+    min_checks = MIN_OK
+
+    def check_events(self, events, search):
+        """pdu_check over these PDUs with the L1 blocks tried in the whole record."""
+        return pdu_check(events, int(search.get("tried", len(events))))
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_hd(iq, fs, usable_handoff(ver, fc, fs))
+        return decode_hd(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = HdRadioFm()

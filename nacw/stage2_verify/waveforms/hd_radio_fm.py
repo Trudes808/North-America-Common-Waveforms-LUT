@@ -22,6 +22,11 @@ nacw/core/dsp/nrsc5.py (constants and their two sources are listed there):
                       record is longer, a second look on up to 1.5 s (weak stations: KLBJ in the OTA stress capture)
   VERIFIER            HdRadioFmVerifier: verified when the agreement count is too high for chance
 
+Evidence form (phase 5F): "window". The agreement count is one statistic over every OFDM symbol of the analysed window
+(0.35 s, or 1.5 s on a second look) at the hypothesis chosen on that whole window: one window event over the analysed
+time (search["window_s"]) spanning both sidebands' outer edges (+-199 kHz around the station), its agreements /
+checks in stats; bound_events gives the binomial tail x the hypotheses of the whole search.
+
 False alarm: under circular noise the decisions are independent fair coins (differential phases of independent
 uniform phases are independent and uniform; theta from sum D^2 does not see the signs), so the agreement count of one
 hypothesis is Binomial(n, 1/2). log10_pfa = log10 P(Bin(n, 1/2) >= A) + log10(2160 x 21 x 32 x 2 x 3 x 2): every
@@ -62,6 +67,7 @@ SET_NAMES = ("both", "lower", "upper")          # the standard's sidebands; RF: 
 RF_NAME = {"lower": "rf_upper", "upper": "rf_lower"}
 GUARD_SC = (560, 576)                # |subcarrier| range of the guard bins used for the noise floor (inside the kept band)
 MIN_SYMBOLS = 40
+CHANNEL_HZ = 2 * 199e3              # an event's band: the two PM sidebands' outer edges (+-198.4 kHz) around the station
 
 
 def front_end(iq, fs: float, max_s: float | None = VERIFY_WINDOW_S) -> N.Nrsc5Front:
@@ -217,13 +223,28 @@ class HdRadioFmVerifier(Verifier):
     sources = ("NRSC-5-E / SY_IDD_1011s rev H (3.5, 5.2, 11.2, 11.3, 12.2, 12.3, 13.2, 14.2.2)",
                "theori-io/nrsc5 acquire.c, sync.c, defines.h", "argilo/gr-nrsc5 l1_fm_encoder_impl.cc")
 
+    evidence_form = "window"            # one agreement count over the OFDM symbols of the analysed window
+    occupied_hz = CHANNEL_HZ
+
+    def bound_events(self, events, search):
+        """log10 P(Bin(n, 1/2) >= agreements) of the best hypothesis (the window event's stats) x the hypotheses of the
+        whole search (search["log10_hyp"] = LOG10_N_HYP), capped at 0; None without the window event."""
+        w = [e for e in events if e.window and "agree" in e.stats]
+        if not w:
+            return None
+        n, a = int(w[0].stats["n"]), int(w[0].stats["agree"])
+        tail = N.log10_binom_tail(n, a) if n > 0 else 0.0
+        return min(0.0, tail + float(search.get("log10_hyp", LOG10_N_HYP)))
+
     def verify_iq(self, iq, fs, fc):
         r, fe, window, looks = search_looks(iq, fs)
         if not r.get("ok"):
             return self.result(None, evidence=f"too short for the sync search ({r.get('n_sym', 0)} OFDM symbols)",
-                               measurements={"ofdm_symbols": r.get("n_sym", 0)})
+                               measurements={"ofdm_symbols": r.get("n_sym", 0)}, search={"window_s": window})
         best, per = r["best"], r["per_sideband"]
-        pfa = best["log10_pfa"]
+        events = [self.window_event(fc, 0.0, window, stats={"agree": int(best["agree"]), "n": int(best["n"]), "set": best["set"]})]
+        size = {"log10_hyp": LOG10_N_HYP, "window_s": window}
+        pfa = self.bound_events(events, size)
         cfo_z = r["cfo_hz"] + best["shift"] * N.DF
         psmi = r["psmi"]
         mode = N.PSMI_NAMES.get(psmi, f"PSMI {psmi}") if psmi is not None else None
@@ -255,7 +276,7 @@ class HdRadioFmVerifier(Verifier):
                    "side_rate": [per["lower"]["rate"], per["upper"]["rate"]],
                    "sides_verified": [bool(side_ok["lower"]), bool(side_ok["upper"])],
                    "n_hypotheses_log10": LOG10_N_HYP}
-        return self.result(pfa, score=-pfa, evidence=ev, measurements=meas, handoff=handoff)
+        return self.result(pfa, score=-pfa, evidence=ev, measurements=meas, handoff=handoff, events=events, search=size)
 
 
 VERIFIER = HdRadioFmVerifier()

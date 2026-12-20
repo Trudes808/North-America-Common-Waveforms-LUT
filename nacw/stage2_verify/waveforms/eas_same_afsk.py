@@ -26,6 +26,9 @@ host row (the bit timing of a burst is chosen from |soft| only, independent of t
 k = the hits of the host row with the most hits (hits of two host rows at the same burst are not counted twice);
 P(>= k hits) <= (2 N p)^k / k!. One hit among a few thousand windows is 10^-8. An EOM carries nothing beyond its sync:
 it verifies, stage 3 cannot confirm it.
+Events (phase 5F): one per burst whose sync matched, on every host row: the burst's span in the host audio, the host's
+channel around the cut's centre (NBFM 20 kHz, AM 9 kHz, FM broadcast 200 kHz), the host row and sync word in stats;
+bound_events takes k = the hits of the best host row among the events given and N of the whole search.
 Sources: 47 CFR 11.31(a)(1), (c); NWSI 10-1712 A.1.1-A.1.2, A.2.4, A.2.12; multimon-ng demod_eas.c (constants, the
 0xAB / ZCZC / NNNN framing, LSB first).
 """
@@ -40,8 +43,9 @@ from ...core.backend import xp_of
 from ...core.dsp import same
 from ...core.dsp._util import flat
 from ...core.dsp.same_audio import am_audio, fm_audio
+from ...core.events import span_event
 from ...core.types import Candidate, Emission, OutOfSpan, VerifyResult
-from ..base import Verifier, _better, log10_pattern_pfa
+from ..base import LOG10_2, Verifier, _better, log10_pattern_p, log10_pattern_pfa
 
 WAVEFORM_ID = "eas_same_afsk"
 
@@ -52,6 +56,7 @@ NBFM_CUT_HZ = 10e3
 AM_CUT_HZ = 4.5e3
 WFM_CUT_HZ = 110e3
 FM_BAND = (87.7e6, 108.1e6)
+HOST_CHANNEL_HZ = {"fm": 2 * NBFM_CUT_HZ, "am": 2 * AM_CUT_HZ, "wfm": 200e3}     # an event's band, per host demodulation
 
 
 @dataclass
@@ -97,6 +102,25 @@ def bound(ss: same.SameSearch, fe: EasFront, b: int = 0) -> tuple[float, int, in
     return pfa, k, int(per_host.argmax())
 
 
+def burst_events(ss: same.SameSearch, fe: EasFront, b: int, fc: float) -> list:
+    """One Event per burst of emission b whose sync matched (phase 5F), on every host row: the burst [start, end) of
+    the host audio (sample / fs_audio from the cut's start: every filter is zero-phase), the host's channel at fc
+    (HOST_CHANNEL_HZ), log10_p = one window matching either sync pattern (2 V(60, 4) / 2^60, for reading: the bound is
+    EasSameAfskVerifier.bound_events), stats = host demodulation, sync word, sync errors."""
+    if ss.bursts.n == 0:
+        return []
+    H = len(fe.hosts)
+    idx = np.nonzero(((ss.bursts.row // H) == b) & (ss.kind > 0))[0]
+    lp = log10_pattern_p(same.SYNC_CHECKED, same.SYNC_MAX_ERR) + LOG10_2
+    out = []
+    for i in idx[np.argsort(ss.bursts.start[idx], kind="stable")]:
+        h = fe.hosts[int(ss.bursts.row[i]) % H]
+        out.append(span_event(ss.bursts.start[i] / ss.fs, ss.bursts.end[i] / ss.fs, fc, HOST_CHANNEL_HZ[h], "SAME burst",
+                              log10_p=lp, stats={"host": h, "sync": "ZCZC" if ss.kind[i] == 1 else "NNNN",
+                                                 "errors": int(ss.n_err[i])}))
+    return out
+
+
 def host_cut(em: Emission) -> tuple[str, float, float]:
     """("narrow" | "wide", bandwidth, oversample) for a detector box."""
     if em.bw >= WIDE_BOX_HZ:
@@ -130,19 +154,35 @@ class EasSameAfskVerifier(Verifier):
                    "NWR voice cases held one AFSK-like burst, no sync); speech-like programme audio on AM and NBFM, 0 verified")
     sources = ("47 CFR 11.31(a)(1), (c)", "NWSI 10-1712 (April 2022) A.1-A.2", "multimon-ng demod_eas.c")
 
+    evidence_form = "events"            # one event per burst whose sync matched, on every host row
+
+    def bound_events(self, events, search):
+        """bound() over a set of burst events: (2 N p)^k / k!, k = the events of the host row with the most of them, N =
+        the sync windows of every burst and host row of the whole search (search["n_pos"]). None for no event."""
+        per: dict = {}
+        for e in events:
+            per[e.stats.get("host")] = per.get(e.stats.get("host"), 0) + 1
+        k = max(per.values(), default=0)
+        if k == 0:
+            return None
+        return log10_pattern_pfa(same.SYNC_CHECKED, same.SYNC_MAX_ERR, max(int(search.get("n_pos", 1)), 1), k, n_patterns=2)
+
     def verify_iq(self, iq, fs, fc, host: str = "narrow"):
         fe = front_end(iq, fs, host)
         ss = search(fe)
-        return self.result_of(fe, ss, 0, host)
+        return self.result_of(fe, ss, 0, host, fc)
 
-    def result_of(self, fe: EasFront, ss: same.SameSearch, b: int, host: str):
-        """The VerifyResult of emission b of a batched front end and search."""
+    def result_of(self, fe: EasFront, ss: same.SameSearch, b: int, host: str, fc: float = 0.0):
+        """The VerifyResult of emission b of a batched front end and search (events at the cut's centre fc)."""
         H = len(fe.hosts)
-        pfa, k, best = bound(ss, fe, b)
+        _, k, best = bound(ss, fe, b)
         mine = (ss.bursts.row // H) == b if ss.bursts.n else np.zeros(0, dtype=bool)
         hit = mine & (ss.kind > 0)
         n_hdr, n_eom = int((mine & (ss.kind == 1)).sum()), int((mine & (ss.kind == 2)).sum())
         n_pos = int(np.maximum(ss.count_host[mine] - same.SYNC_LEN + 1, 0).sum()) if ss.bursts.n else 0
+        events = burst_events(ss, fe, b, fc)
+        size = {"n_pos": n_pos, "n": 2 * max(n_pos, 1)}
+        pfa = self.bound_events(events, size)
         t, pauses = [], np.zeros(0)
         if best >= 0:
             on = hit & (ss.bursts.row % H == best)
@@ -160,7 +200,7 @@ class EasSameAfskVerifier(Verifier):
             f"no SAME preamble + ZCZC / NNNN in {int(mine.sum())} AFSK-like bursts ({'/'.join(fe.hosts)} audio)"
         handoff = {"host": host, "cut_bw_hz": self._cut(host)[0], "cut_oversample": self._cut(host)[1],
                    "_front_end": fe, "_same": ss, "_row": b}
-        return self.result(pfa if k else None, score=float(k), evidence=ev, measurements=meas, handoff=handoff)
+        return self.result(pfa, score=float(k), evidence=ev, measurements=meas, handoff=handoff, events=events, search=size)
 
     @staticmethod
     def _cut(host: str):
@@ -173,7 +213,7 @@ class EasSameAfskVerifier(Verifier):
         best = None
         for fc in host_centres(em, host):
             try:
-                iq, fs, _ = em.extract_cached(fc, bw, os_)
+                iq, fs, ts = em.extract_cached(fc, bw, os_)
             except OutOfSpan:
                 continue
             if len(iq) < 256 or len(iq) < self.min_duration_s * fs:
@@ -185,6 +225,7 @@ class EasSameAfskVerifier(Verifier):
             r.attempted = True
             r.handoff.setdefault("fc_hz", fc)
             r.handoff.setdefault("fs_hz", fs)
+            self.place(r, fc, float(ts or 0.0), len(iq), fs)
             if best is None or _better(r, best):
                 best = r
             if r.verified:
