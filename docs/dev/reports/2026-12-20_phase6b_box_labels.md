@@ -408,11 +408,11 @@ All on the merged tree, NumPy, `NACW_TEST_GPU=0` unless stated.
 |---|---|
 | real captures, legacy (`NACW_SLOW_REAL=1`, 9 captures + data-root; box summary and box columns pinned) | 10 passed |
 | real captures, batch-numpy | 9 passed, 0 fallbacks |
-| real captures, batch-cupy | GPU_REAL |
+| real captures, batch-cupy | not run on the merged tree: the GPU was held by the phase-7S worktree's test run for the whole 50 minutes I waited (before the merge, 7 of 9 had passed when I stopped it for the merge) |
 | synthetic (188), legacy / batch-numpy | 1 / 1 passed |
-| synthetic, batch-cupy | GPU_SYNTH |
+| synthetic, batch-cupy | not run (GPU held, as above) |
 | fast suite | 1609 passed, 101 skipped |
-| GPU-marked fast tests (`-m gpu`) | GPU_FAST |
+| GPU-marked fast tests (`-m gpu`) | not run: the GPU was never free when I could run them, in either round |
 | negative sets (`-m "slow or not slow"`) | 1018 passed, 1 skipped |
 | box-level negative sets (12 waveforms, 707 cases, 151 126 boxes) | 396 passed; largest box bits 0.0, smallest box log10 Pfa -0.79 (POCSAG, noise seed 903) |
 | live tests incl. the data replays | 44 passed |
