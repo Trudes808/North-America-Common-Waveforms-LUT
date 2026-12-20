@@ -91,7 +91,8 @@ def collect_inputs(paths: list[str], masks: str | None, cols: int | None) -> lis
 
     for p in paths:
         p = Path(p).expanduser()
-        if masks:
+        preprocessed = p.is_dir() and (p / "preprocess_summary.json").exists()       # read as such even with --masks
+        if masks and not preprocessed:
             if (p / "masks" / f"{masks}.npz").exists():
                 add_masks(p)
             elif p.is_dir():
@@ -147,29 +148,50 @@ def label_tracks(stem: str, cap: dict, manifest: dict, use_iq: bool, margin: flo
 
 
 # ------------------------------------------------------------------------------------------------ waterfall
-def waterfall_strips(cap: dict, frames: list[int], strip_rows: int, cols_out: int) -> tuple[list[np.ndarray], int]:
-    """One (strip_rows, cols) dB array per frame: Hann FFT of every detector row, rows averaged, bins max-pooled."""
-    geo = cap["geometry"]
-    FS = int(geo["frame_samples"])
-    rows = int(geo.get("rows", 512))
-    nfft = FS // rows
-    q = max(1, nfft // cols_out)
-    cols = nfft // q
+def span_bins(cap: dict, span: tuple[float, float] | None, cols_out: int) -> tuple[int, int, int]:
+    """(FFT length, first bin, end bin) of the waterfall: the detector rows' FFT over the whole band, or for a window
+    `span` (absolute Hz) an FFT long enough to give it about cols_out bins (at least 16 rows per frame)."""
+    FS = int(cap["geometry"]["frame_samples"])
+    nfft = FS // int(cap["geometry"].get("rows", 512))
+    if span is None:
+        return nfft, 0, nfft
+    rate, fc = cap["rate"], cap["fc"]
+    frac = max((span[1] - span[0]) / rate, 1e-9)
+    while nfft * frac < cols_out and nfft * 2 <= FS // 16:
+        nfft *= 2
+    b0 = int(np.clip(np.floor((span[0] - (fc - rate / 2)) / rate * nfft), 0, nfft - 1))
+    b1 = int(np.clip(np.ceil((span[1] - (fc - rate / 2)) / rate * nfft), b0 + 1, nfft))
+    return nfft, b0, b1
+
+
+def waterfall_strips(cap: dict, frames: list[int], strip_rows: int, cols_out: int,
+                     span: tuple[float, float] | None = None) -> tuple[list[np.ndarray], int]:
+    """One (strip_rows, cols) dB array per frame: Hann FFT of every detector row, rows averaged, bins max-pooled.
+    span (absolute Hz): only that window of the band, with a longer FFT (fewer, longer rows) when the detector rows'
+    bins would give it fewer than cols_out columns."""
+    FS = int(cap["geometry"]["frame_samples"])
+    nfft, b0, b1 = span_bins(cap, span, cols_out)
+    rows = FS // nfft
+    width = b1 - b0
+    q = max(1, width // cols_out)
+    cols = width // q
     p = max(1, rows // strip_rows)
     win = np.hanning(nfft).astype(np.float32)
     strips = []
     for f in frames:
         x = read_iq(cap["data_path"], cap["dtype"], f * FS, FS)
-        n = len(x) // nfft
-        P = np.full((rows, nfft), np.nan, dtype=np.float32)
+        n = min(len(x) // nfft, rows)
+        P = np.full((rows, width), np.nan, dtype=np.float32)
         if n:
             X = np.fft.fft(x[: n * nfft].reshape(n, nfft) * win, axis=1)
-            P[:n] = np.fft.fftshift((X.real ** 2 + X.imag ** 2).astype(np.float32), axes=1)
+            P[:n] = np.fft.fftshift((X.real ** 2 + X.imag ** 2).astype(np.float32), axes=1)[:, b0:b1]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            P = np.nanmean(P[: (rows // p) * p].reshape(rows // p, p, nfft), axis=1)          # time: mean
+            P = np.nanmean(P[: (rows // p) * p].reshape(rows // p, p, width), axis=1)          # time: mean
             if q > 1:
                 P = np.nanmax(P[:, : cols * q].reshape(P.shape[0], cols, q), axis=2)          # frequency: max
+        if P.shape[0] != strip_rows:                     # a long FFT left fewer rows than a strip has: repeat them
+            P = P[(np.arange(strip_rows) * P.shape[0]) // strip_rows]
         strips.append(10 * np.log10(P + 1e-12))
     return strips, cols
 
@@ -201,18 +223,19 @@ def colours_for(labelled: list[tuple[Track, str, float]]) -> dict:
     return {lab: LABEL_SLOTS[i] for i, lab in enumerate(order[: len(LABEL_SLOTS)])}
 
 
-def draw_panel(ax, lax, stem: str, cap: dict, labelled: list[tuple[Track, str, float]], max_frames: int,
-               cols_out: int, small: bool, cax=None, texts_per_label: int = 6):
-    import matplotlib.patches as mpatches
+FONTS_SMALL = (6, 6.5, 5.5, 6)          # tick, axis label, track text, legend: montage panels
+FONTS_LARGE = (7, 7.5, 6.5, 7)          # single-capture figures
+
+
+def draw_waterfall(ax, cap: dict, frames: list[int], cols_out: int, span: tuple[float, float] | None = None) -> dict:
+    """Draw the stacked one-hue waterfall of `frames` into `ax` (only the window `span`, absolute Hz, when given);
+    -> the geometry the boxes are placed with (y_top: frame -> first image row, strip_rows, frame_s, n_rows,
+    f_lo_m / f_hi_m in MHz, im)."""
     from matplotlib.colors import LinearSegmentedColormap
 
-    fs_tick, fs_lab, fs_txt, fs_leg = (6, 6.5, 5.5, 6) if small else (7, 7.5, 6.5, 7)
-    frames = _pick_frames(cap["frames"], max_frames)
-    geo = cap["geometry"]
-    frame_s = geo["frame_s"]
+    frame_s = cap["geometry"]["frame_s"]
     strip_rows = _strip_rows_for(len(frames))
-    strips, cols = waterfall_strips(cap, frames, strip_rows, cols_out)
-    colour_of = colours_for(labelled)
+    strips, cols = waterfall_strips(cap, frames, strip_rows, cols_out, span)
     # stack with a two-row surface gap wherever consecutive strips are not consecutive frames
     blocks, y_top, y = [], {}, 0
     for k, (f, s) in enumerate(zip(frames, strips)):
@@ -229,9 +252,113 @@ def draw_panel(ax, lax, stem: str, cap: dict, labelled: list[tuple[Track, str, f
     cmap.set_bad(SURFACE)
     rate, fc = cap["rate"], cap["fc"]
     f_lo_m, f_hi_m = (fc - rate / 2) / 1e6, (fc + rate / 2) / 1e6
+    if span is not None:                                   # the columns cover whole FFT bins: the edges of those bins
+        nf, b0, b1 = span_bins(cap, span, cols_out)
+        q = max(1, (b1 - b0) // cols_out)
+        f_lo_m = (fc - rate / 2 + b0 * rate / nf) / 1e6
+        f_hi_m = (fc - rate / 2 + (b0 + cols * q) * rate / nf) / 1e6
     im = ax.imshow(img, cmap=cmap, vmin=vmin, vmax=vmax, aspect="auto", interpolation="antialiased",
                    extent=[f_lo_m, f_hi_m, img.shape[0], 0], origin="upper")
     ax.set_facecolor(SURFACE)
+    if span is not None:
+        f_lo_m, f_hi_m = span[0] / 1e6, span[1] / 1e6
+    return {"y_top": y_top, "strip_rows": strip_rows, "frame_s": frame_s, "n_rows": img.shape[0], "f_lo_m": f_lo_m, "f_hi_m": f_hi_m,
+            "im": im, "frames": frames}
+
+
+def region_rect(r, wf: dict, f_lo: float | None = None, f_hi: float | None = None) -> tuple[float, float, float, float] | None:
+    """(x MHz, y0 row, width MHz, height rows) of a detector region on the waterfall, or None when its frame is not
+    shown. f_lo / f_hi (Hz) replace the region's frequency extent (a sub-channel drawn over its parent's time)."""
+    frame_s, strip_rows = wf["frame_s"], wf["strip_rows"]
+    f = int(np.floor(r.t0 / frame_s + 1e-9))
+    if f not in wf["y_top"]:
+        return None
+    y0 = wf["y_top"][f] + (r.t0 - f * frame_s) / frame_s * strip_rows
+    h = max(r.dur / frame_s * strip_rows, 0.6)
+    lo = r.f_lo if f_lo is None else f_lo
+    hi = r.f_hi if f_hi is None else f_hi
+    return lo / 1e6, y0, (hi - lo) / 1e6, h
+
+
+def draw_box(ax, rect, colour: str, lw: float, alpha: float = 0.95, ls="-", zorder: float = 3):
+    import matplotlib.patches as mpatches
+    x, y0, w, h = rect
+    ax.add_patch(mpatches.Rectangle((x, y0), w, h, fill=False, edgecolor=colour, linewidth=lw, alpha=alpha, linestyle=ls, zorder=zorder))
+
+
+def write_track_texts(ax, anchors: list, texts_per_label: int, fontsize: float, chip=None, min_dx: float = 0.0):
+    """Text on at most `texts_per_label` tracks of each label (the most visible ones); the colour and the legend
+    identify the rest. Neighbours alternate between the bottom and the top of the track. anchors: (x MHz, y top,
+    y bottom, label text, regions shown, key); chip(key) -> (face, edge) of the text's box (default: surface, none).
+    min_dx (MHz, 0 = off): a text closer than this to the previous text on the same side is left out (no overlap)."""
+    keep = []
+    for lab in {a[3] for a in anchors}:
+        keep += sorted((a for a in anchors if a[3] == lab), key=lambda a: -a[4])[: max(0, texts_per_label)]
+    keep = sorted(keep, key=lambda a: a[:5])
+    if min_dx > 0:                       # alternate sides; drop a text that would overlap the last one on its side
+        placed, last = [], [-np.inf, -np.inf]
+        for a in keep:
+            side = len(placed) % 2
+            if a[0] - last[side] < min_dx:
+                side = 1 - side
+                if a[0] - last[side] < min_dx:
+                    continue
+            last[side] = a[0]
+            placed.append((side, a))
+        keep = [a for _, a in placed]
+        sides = [s for s, _ in placed]
+    else:
+        sides = [i % 2 for i in range(len(keep))]
+    for i, a in zip(sides, keep):
+        x, ya, yb, lab = a[:4]
+        fc_, ec_ = chip(a[5]) if chip is not None else (SURFACE, "none")
+        box = dict(boxstyle="round,pad=0.15", fc=fc_, ec=ec_, alpha=0.8 if chip is None else 0.88, linewidth=0.6)
+        if i % 2 == 0:
+            ax.text(x, yb, lab, rotation=90, ha="center", va="bottom", fontsize=fontsize, color=INK, clip_on=True, zorder=5, bbox=box)
+        else:
+            ax.text(x, ya, lab, rotation=90, ha="center", va="top", fontsize=fontsize, color=INK, clip_on=True, zorder=5, bbox=box)
+
+
+def axes_chrome(ax, wf: dict, small: bool, xlabels: bool = True):
+    """Limits, frame-start ticks, axis labels and recessive spines of a waterfall axes."""
+    fs_tick, fs_lab = (FONTS_SMALL if small else FONTS_LARGE)[:2]
+    frames, y_top, strip_rows, frame_s = wf["frames"], wf["y_top"], wf["strip_rows"], wf["frame_s"]
+    ax.set_xlim(wf["f_lo_m"], wf["f_hi_m"])
+    ax.set_ylim(wf["n_rows"], 0)
+    ticks = [y_top[f] + strip_rows / 2 for f in frames]
+    step = max(1, int(np.ceil(len(frames) / (6 if small else 12))))
+    ax.set_yticks(ticks[::step])
+    ax.set_yticklabels([f"{f * frame_s * 1e3:.0f}" for f in frames[::step]])
+    ax.set_ylabel("frame start (ms)", fontsize=fs_lab, color=INK2)
+    if xlabels:
+        ax.set_xlabel("frequency (MHz)", fontsize=fs_lab, color=INK2)
+    else:
+        ax.tick_params(labelbottom=False)
+    ax.tick_params(labelsize=fs_tick, colors=MUTED, length=2.5, width=0.6)
+    for sp in ax.spines.values():
+        sp.set_color(AXIS)
+        sp.set_linewidth(0.6)
+
+
+def draw_colorbar(ax, cax, im, small: bool):
+    fs_tick, fs_lab = (FONTS_SMALL if small else FONTS_LARGE)[:2]
+    cb = ax.figure.colorbar(im, cax=cax)
+    cb.set_label("dB (relative)", fontsize=fs_lab, color=INK2)
+    cb.ax.tick_params(labelsize=fs_tick, colors=MUTED, length=2.5, width=0.6)
+    cb.outline.set_edgecolor(AXIS)
+    cb.outline.set_linewidth(0.6)
+
+
+def draw_panel(ax, lax, stem: str, cap: dict, labelled: list[tuple[Track, str, float]], max_frames: int,
+               cols_out: int, small: bool, cax=None, texts_per_label: int = 6):
+    import matplotlib.patches as mpatches
+
+    fs_tick, fs_lab, fs_txt, fs_leg = FONTS_SMALL if small else FONTS_LARGE
+    frames = _pick_frames(cap["frames"], max_frames)
+    wf = draw_waterfall(ax, cap, frames, cols_out)
+    im = wf["im"]
+    colour_of = colours_for(labelled)
+    rate, fc = cap["rate"], cap["fc"]
     # boxes
     counts: Counter = Counter()
     anchors = []
@@ -241,41 +368,15 @@ def draw_panel(ax, lax, stem: str, cap: dict, labelled: list[tuple[Track, str, f
         counts[lab] += 1
         ys = []
         for r in t.regions:
-            f = int(np.floor(r.t0 / frame_s + 1e-9))
-            if f not in y_top:
+            rect = region_rect(r, wf)
+            if rect is None:
                 continue
-            y0 = y_top[f] + (r.t0 - f * frame_s) / frame_s * strip_rows
-            h = max(r.dur / frame_s * strip_rows, 0.6)
-            ax.add_patch(mpatches.Rectangle((r.f_lo / 1e6, y0), r.bw / 1e6, h, fill=False, edgecolor=colour, linewidth=lw,
-                                            alpha=0.95 if lab != "signal" else 0.8, zorder=3))
-            ys.append((y0, y0 + h))
+            draw_box(ax, rect, colour, lw, alpha=0.95 if lab != "signal" else 0.8)
+            ys.append((rect[1], rect[1] + rect[3]))
         if lab != "signal" and ys:
-            anchors.append((t.fc / 1e6, min(a for a, _ in ys), max(b for _, b in ys), lab, len(ys)))
-    # text on at most `texts_per_label` tracks of each label (the most visible ones); the colour and the legend
-    # identify the rest. Neighbours alternate between the bottom and the top of the track.
-    keep = []
-    for lab in {a[3] for a in anchors}:
-        keep += sorted((a for a in anchors if a[3] == lab), key=lambda a: -a[4])[: max(0, texts_per_label)]
-    for i, (x, ya, yb, lab, _) in enumerate(sorted(keep)):
-        if i % 2 == 0:
-            ax.text(x, yb, lab, rotation=90, ha="center", va="bottom", fontsize=fs_txt, color=INK, clip_on=True, zorder=5,
-                    bbox=dict(boxstyle="round,pad=0.15", fc=SURFACE, ec="none", alpha=0.8))
-        else:
-            ax.text(x, ya, lab, rotation=90, ha="center", va="top", fontsize=fs_txt, color=INK, clip_on=True, zorder=5,
-                    bbox=dict(boxstyle="round,pad=0.15", fc=SURFACE, ec="none", alpha=0.8))
-    # axes chrome
-    ax.set_xlim(f_lo_m, f_hi_m)
-    ax.set_ylim(img.shape[0], 0)
-    ticks = [y_top[f] + strip_rows / 2 for f in frames]
-    step = max(1, int(np.ceil(len(frames) / (6 if small else 12))))
-    ax.set_yticks(ticks[::step])
-    ax.set_yticklabels([f"{f * frame_s * 1e3:.0f}" for f in frames[::step]])
-    ax.set_ylabel("frame start (ms)", fontsize=fs_lab, color=INK2)
-    ax.set_xlabel("frequency (MHz)", fontsize=fs_lab, color=INK2)
-    ax.tick_params(labelsize=fs_tick, colors=MUTED, length=2.5, width=0.6)
-    for sp in ax.spines.values():
-        sp.set_color(AXIS)
-        sp.set_linewidth(0.6)
+            anchors.append((t.fc / 1e6, min(a for a, _ in ys), max(b for _, b in ys), lab, len(ys), lab))
+    write_track_texts(ax, anchors, texts_per_label, fs_txt)
+    axes_chrome(ax, wf, small)
     n_lab = sum(v for k, v in counts.items() if k != "signal")
     ax.set_title(band_title(stem, cap), fontsize=fs_lab + 1.5, color=INK, loc="left", pad=14 if small else 16, fontweight=600)
     ax.text(0, 1.012, f"{fc / 1e6:.3f} MHz centre · {rate / 1e6:g} MSps · {cap['source']} · {len(frames)} of {len(cap['frames'])} frames shown · "
@@ -295,33 +396,50 @@ def draw_panel(ax, lax, stem: str, cap: dict, labelled: list[tuple[Track, str, f
     lax.legend(handles, texts, loc="upper left", ncol=3 if small else 4, fontsize=fs_leg, frameon=False, handlelength=1.3,
                handleheight=0.9, columnspacing=1.2, borderaxespad=0, labelcolor=INK2)
     if cax is not None:
-        cb = ax.figure.colorbar(im, cax=cax)
-        cb.set_label("dB (relative)", fontsize=fs_lab, color=INK2)
-        cb.ax.tick_params(labelsize=fs_tick, colors=MUTED, length=2.5, width=0.6)
-        cb.outline.set_edgecolor(AXIS)
-        cb.outline.set_linewidth(0.6)
+        draw_colorbar(ax, cax, im, small)
     return counts
 
 
-def _layout(fig, ncols: int, nrows: int, panel_w: float, panel_h: float, colorbar: bool, top: float = 0.3):
-    """Manual grid: per cell a plot axes, a legend axes below it, optionally a colour-bar axes to the right."""
-    left, right, bottom = 0.75, 0.25 + (0.55 if colorbar else 0.0), 0.2
-    gap_x, gap_y, legend_h, title_h = 0.75, 0.45, 0.62, 0.45
+def grid_layout(fig, ncols: int, nrows: int, panel_w: float, panel_h: float, colorbar: bool, top: float = 0.3,
+                lanes_h=0.0, legend_h=0.62, title_h: float = 0.45, left: float = 0.75, gap_x: float = 0.75,
+                fit_legend: bool = False) -> list[dict]:
+    """Manual grid: per cell a plot axes ("ax"), optionally a strip of lanes under it sharing its frequency axis
+    ("lanes"; the x tick labels then move below the lanes), a legend axes below ("legend"), optionally a colour-bar
+    axes to the right ("cax"). lanes_h and legend_h are inches, one value for all rows or a list with one per row.
+    fit_legend: the cell holds the x labels and the whole legend (legends filled top-down to their height); without
+    it the x labels take the top of the gap between rows, as in the original layout."""
+    right, bottom = 0.25 + (0.55 if colorbar else 0.0), 0.2
+    gap_y, lane_gap, xlab_h = 0.45, 0.05, 0.38
+    lanes_r = list(lanes_h) if isinstance(lanes_h, (list, tuple)) else [float(lanes_h)] * nrows
+    legend_r = list(legend_h) if isinstance(legend_h, (list, tuple)) else [float(legend_h)] * nrows
     cell_w = panel_w + gap_x
-    cell_h = panel_h + legend_h + title_h + gap_y
+    if fit_legend:
+        gap_y = xlab_h + 0.3
+    cell_h = [panel_h + (lanes_r[r] + lane_gap if lanes_r[r] else 0.0) + legend_r[r] + title_h + gap_y for r in range(nrows)]
     W = left + ncols * cell_w - gap_x + right
-    H = top + nrows * cell_h - gap_y + bottom
+    H = top + sum(cell_h) - (gap_y - (xlab_h if fit_legend else 0.0)) + bottom
     fig.set_size_inches(W, H)
     cells = []
     for i in range(nrows * ncols):
         r, c = divmod(i, ncols)
         x0 = left + c * cell_w
-        y_plot_bottom = H - top - r * cell_h - title_h - panel_h
+        y_cell_top = H - top - sum(cell_h[:r])
+        y_plot_bottom = y_cell_top - title_h - panel_h
         ax = fig.add_axes([x0 / W, y_plot_bottom / H, panel_w / W, panel_h / H])
-        lax = fig.add_axes([x0 / W, (y_plot_bottom - 0.38 - legend_h) / H, panel_w / W, legend_h / H])
+        y = y_plot_bottom
+        lanes = None
+        if lanes_r[r]:
+            y -= lane_gap + lanes_r[r]
+            lanes = fig.add_axes([x0 / W, y / H, panel_w / W, lanes_r[r] / H], sharex=ax)
+        lax = fig.add_axes([x0 / W, (y - xlab_h - legend_r[r]) / H, panel_w / W, max(legend_r[r], 0.01) / H])
         cax = fig.add_axes([(x0 + panel_w + 0.08) / W, y_plot_bottom / H, 0.12 / W, panel_h / H]) if colorbar else None
-        cells.append((ax, lax, cax))
+        cells.append({"ax": ax, "lanes": lanes, "legend": lax, "cax": cax})
     return cells
+
+
+def _layout(fig, ncols: int, nrows: int, panel_w: float, panel_h: float, colorbar: bool, top: float = 0.3):
+    """Manual grid: per cell a plot axes, a legend axes below it, optionally a colour-bar axes to the right."""
+    return [(c["ax"], c["legend"], c["cax"]) for c in grid_layout(fig, ncols, nrows, panel_w, panel_h, colorbar, top)]
 
 
 def _quantize(path: Path, colours: int = 256):
