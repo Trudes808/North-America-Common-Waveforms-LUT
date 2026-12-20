@@ -1,16 +1,26 @@
-"""Phase 6B round 2: the track rows that changed against the pinned baseline, by category, and the re-pin.
+"""Phase 6B: the track rows that changed against the pinned baseline, by category, and the re-pin.
 
     python -m tools.evaluate_box_rows --runs <report dir> [...] [--pinned tests/data/real_regions_ladder.csv]
-            [--summary tests/data/real_boxes_summary.csv] [--changes tests/data/box_rows_changes.md] [--write-pinned]
+            [--summary tests/data/real_boxes_summary.csv] [--changes tests/data/box_rows_changes_round3.md]
+            [--title "Phase 6B round 3"] [--follow tests/data/box_rows_changes.md] [--write-pinned]
 
 Each report dir holds lut_regions.csv and lut_boxes.csv of `nacw classify --attempt-decode` (the legacy stage-1 engine
 for a re-pin: the engine the baselines are pinned with). Every pinned column (tests/_helpers.LADDER_COLUMNS, the
 decode summary, the SDW summary) is compared; a changed row is put in one category:
-  * "label from its boxes: other waveform" / "... higher level" / "... was unlabelled or candidate" (label_source boxes);
+  * "label from its boxes: no longer" (the baseline's label came from its boxes, the run's does not: round 3's band
+    rule or the airtime x bandwidth weighting);
+  * "label from its boxes: label or level changed" (both from the boxes, another label or level);
+  * "label from its boxes: same label and level (texts, bits)" (both from the boxes: the share of the area in
+    verified_by, the bits of the boxes that still carry the label);
+  * "label from its boxes: other waveform or variant" / "... higher level" / "... was unlabelled or candidate"
+    (label_source boxes, the baseline's not);
   * "joint form: verified -> confirmed" (same label, the level rose with the integrity bits);
+  * "joint form: confirmed -> verified" (same label, the level fell with them: round 3's floor);
   * "joint form / Wi-Fi spans: bits and texts" (same label and level; integrity bits, verified_by, decode summary);
-  * "box columns only" (boxes_*, box_labels, box_minority);
+  * "box columns only" (boxes_*, box_labels, box_minority, label_share, box_contains);
   * "other" (anything else: listed in full, should be empty).
+--follow names an earlier changes file: every row of its section "label from its boxes: was unlabelled or candidate"
+is listed with the baseline's and the run's label, the confirmed boxes and the run's label_share and box_contains.
 The SDW summary is never re-pinned from a run. With --write-pinned every changed row takes the run's values in the
 ladder columns and the decode summary (pinned only for the waveforms whose summary names no device, SUMMARY_WAVEFORMS);
 the box summary of the run's captures is rewritten.
@@ -43,20 +53,62 @@ def category(old: dict, new: dict, cols: list[str]) -> str | None:
     diff = [c for c in cols if (old.get(c) or "") != (new.get(c) or "")]
     if not diff:
         return None
-    if new.get("label_source") == "boxes":
+    if old.get("label_source") == "boxes" and new.get("label_source") != "boxes":
+        return "label from its boxes: no longer"
+    if old.get("label_source") == "boxes" and new.get("label_source") == "boxes" and \
+            (old.get("estimate") != new.get("estimate") or old.get("level") != new.get("level")):
+        return "label from its boxes: label or level changed"
+    if old.get("label_source") == "boxes" and new.get("label_source") == "boxes":
+        return "label from its boxes: same label and level (texts, bits)"
+    if new.get("label_source") == "boxes" and old.get("label_source") != "boxes":
         if old.get("level") in ("detected", "candidate", ""):
             return "label from its boxes: was unlabelled or candidate"
-        if _bare(old["estimate"]).split("/")[0] != _bare(new["estimate"]).split("/")[0]:
-            return "label from its boxes: other waveform"
+        if _bare(old["estimate"]) != _bare(new["estimate"]):
+            return "label from its boxes: other waveform or variant"
         return "label from its boxes: higher level"
     if set(diff) <= set(BOX_COLUMNS):
         return "box columns only"
     if _bare(old["estimate"]).split("/")[0] == _bare(new["estimate"]).split("/")[0] and RANK.get(new["level"], 0) > RANK.get(old["level"], 0) \
             and old["level"] == "verified" and new["level"] == "confirmed":
         return "joint form: verified -> confirmed"
+    if _bare(old["estimate"]).split("/")[0] == _bare(new["estimate"]).split("/")[0] and old["level"] == "confirmed" \
+            and new["level"] == "verified":
+        return "joint form: confirmed -> verified"
     if old.get("estimate") == new.get("estimate") and old.get("level") == new.get("level") and set(diff) <= set(TEXT) | set(BOX_COLUMNS):
         return "joint form / Wi-Fi spans: bits and texts"
     return "other"
+
+
+def follow(path: Path, old_by: dict, new_by: dict) -> list[str]:
+    """The rows of an earlier changes file's section "label from its boxes: was unlabelled or candidate": the baseline's
+    label (then) and the run's (now), with the confirmed boxes of each and the run's label_share and box_contains."""
+    sec = "## label from its boxes: was unlabelled or candidate"
+    keys, on = [], False
+    for line in path.read_text().splitlines():
+        if line.startswith("## "):
+            on = line.startswith(sec)
+            continue
+        if on and line.startswith("| ") and not line.startswith("| capture"):
+            c = [x.strip() for x in line.strip("|").split("|")]
+            keys.append((c[0], c[1]))
+    if not keys:
+        return []
+    out = [f"## followed: the {len(keys)} rows of {path.name}, \"{sec[3:]}\"", "",
+           "Then: the baseline's label, level, bits and confirmed boxes. Now: the run's, with label_source, label_share "
+           "(boxes carrying the label / boxes carrying anything, and their share of the airtime x bandwidth) and "
+           "box_contains (confirmed or verified events narrower than their boxes).", "",
+           "| capture | track | then | confirmed boxes then | now | source now | label_share | box_contains |",
+           "|---|---|---|---|---|---|---|---|"]
+    tally = Counter()
+    for k in keys:
+        o, n = old_by.get(k, {}), new_by.get(k, {})
+        same = _bare(o.get("estimate", "")) == _bare(n.get("estimate", "")) and o.get("level") == n.get("level")
+        tally["same label and level" if same else f"now {n.get('level', 'missing')}"] += 1
+        out.append(f"| {k[0]} | {k[1]} | {o.get('estimate')} {o.get('level')} {o.get('integrity_bits') or '-'} | "
+                   f"{o.get('boxes_confirmed') or 0} | {n.get('estimate')} {n.get('level')} {n.get('integrity_bits') or '-'} | "
+                   f"{n.get('label_source') or '-'} | {n.get('label_share') or '-'} | {n.get('box_contains') or '-'} |")
+    out += ["", "Tally: " + ", ".join(f"{k} {v}" for k, v in sorted(tally.items())), ""]
+    return out
 
 
 def main(argv=None) -> int:
@@ -65,6 +117,8 @@ def main(argv=None) -> int:
     ap.add_argument("--pinned", default=str(ROOT / "tests/data/real_regions_ladder.csv"))
     ap.add_argument("--summary", default=str(ROOT / "tests/data/real_boxes_summary.csv"))
     ap.add_argument("--changes", default=None)
+    ap.add_argument("--title", default="Phase 6B round 3")
+    ap.add_argument("--follow", default=None, help="an earlier changes file whose box-labelled rows to follow")
     ap.add_argument("--write-pinned", action="store_true")
     a = ap.parse_args(argv)
     regions, boxes = [], []
@@ -118,9 +172,9 @@ def main(argv=None) -> int:
         print(f"| {cap} | {o['confirmed']} / {o['verified']} | {n['confirmed']} / {n['verified']} | {ob['confirmed']} / {ob['verified']} | "
               f"{nbx['confirmed']} / {nbx['verified']} |")
     if a.changes:
-        md = ["# Phase 6B round 2: track rows that changed", "",
-              "Generated by tools/evaluate_box_rows.py against the baseline before round 2. Columns: the label as written and "
-              "the level, before -> after; the integrity bits before -> after.", ""]
+        md = [f"# {a.title}: track rows that changed", "",
+              f"Generated by tools/evaluate_box_rows.py against the baseline before {a.title.split(': ')[0]}. Columns: the "
+              "label as written and the level, before -> after; the integrity bits before -> after.", ""]
         for cat in sorted(by_cat):
             md.append(f"## {cat} ({by_cat[cat]})")
             md.append("")
@@ -131,6 +185,8 @@ def main(argv=None) -> int:
                     md.append(f"| {cap} | {tr} | {o.get('estimate')} {o.get('level')} | {n.get('estimate')} {n.get('level')} | "
                               f"{o.get('integrity_bits') or '-'} -> {n.get('integrity_bits') or '-'} |")
             md.append("")
+        if a.follow:
+            md += follow(Path(a.follow), {(r["capture"], r["track"]): r for r in pinned}, new_by)
         Path(a.changes).write_text("\n".join(md) + "\n")
     if a.write_pinned:
         if any(c[2] == "other" for c in changes):

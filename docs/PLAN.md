@@ -58,8 +58,11 @@ that rests on a sync word alone, or on a repeated identity without a check (toda
 DMR and UAT), is verified, not confirmed, until its check is implemented. Since phase 6B a check that passed on a
 packet the verifier located counts together with that packet's sync term (the joint form,
 `nacw/stage3_demod/base.py`: sum of check bits minus log2 of the hypotheses at that position minus log2 of the sync's
-per-window probability, net of log2 C(windows, packets)); a sync word with no passing check still confirms nothing.
-One BLE advertising PDU is worth about 34 bits that way, one 802.15.4 frame about 56, one DF17 about 44.
+per-window probability, net of log2 C(windows, packets)); a sync word with no passing check still confirms nothing,
+and the sync term is credited only to a packet whose own checks reach 16 bits net of their alignments
+(`JOINT_MIN_CHECK_BITS`: a transmitter can send its genuine sync around content that is no packet); a weaker packet
+counts its checks alone, as before. One BLE advertising PDU is worth about 34 bits that way, one 802.15.4 frame about
+56, one DF17 about 44; a FLEX frame information word alone (15 bits) no longer confirms.
 
 Every stage-3 result also states what it learned about the payload: `clear`, `encrypted` (only when the
 protocol's own clear-text indicator says so, with the algorithm or key id it named), `encrypted_inferred`
@@ -389,9 +392,13 @@ each region's SigMF annotation): the events inside that box, from any search of 
 search's penalty; Bluetooth BR/EDR and LE data re-score a lone packet against the piconets and links confirmed elsewhere
 in the recording (identity-linked); a box of an always-on track takes the track's label and level; a box of a bursty
 track without evidence of its own takes the track's label as a candidate estimate (`--no-box-estimates`: `signal`).
-The track row gains its box counts, and (round 2) a bursty track's label follows its boxes: the waveform most of its
-own-evidence boxes carry, at the best level they reach (the other waveforms in `box_minority`); always-on tracks keep
-the ladder's label. In file mode the Wi-Fi searches decode every frame inside the detector's boxes (the PSDU cap
+A waveform labels a box only when its own events there cover at least 0.3 of the box's width (round 3); narrower
+verified or confirmed events are the box's contents (`contains`: a 2 MHz parent box over P25 channels reads "contains
+P25", not P25), and a box holding nothing but contents is reported as such (`how = contains`, drawn dashed).
+The track row gains its box counts, and a bursty track's label follows its boxes: the waveform whose labelled boxes
+hold most of the airtime x bandwidth, at the best level they reach (`label_share`: boxes carrying it, boxes carrying
+anything, its share of the area; the other waveforms in `box_minority`, contents in `box_contains`); always-on tracks
+keep the ladder's label. In file mode the Wi-Fi searches decode every frame inside the detector's boxes (the PSDU cap
 applies to the others), and `--split-wide` sub-channel results label the boxes of their parent track.
 
 **What a ledger label is worth.** The entry ("this channel holds this waveform") carries the level that
