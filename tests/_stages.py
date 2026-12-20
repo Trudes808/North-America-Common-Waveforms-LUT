@@ -56,6 +56,14 @@ def noise_case(target: str, rng, duration_s: float | None = None) -> Case:
     return Case(noise_only(n, rng), fs, sy.fc_hz, sy.bw_hz, {"source": "noise"}, -math.inf)
 
 
+def rides_on(child: str, parent: str) -> bool:
+    """True when `child` is a format carried inside `parent`'s packets (its verifier declares `rides_on`): the
+    parent's signature is the child's, so the child verifies on the parent's frames by design (only its demodulator
+    can tell them apart), and the child's frames are the parent's waveform."""
+    v = registry.verifier(child)
+    return v is not None and getattr(v, "rides_on", None) == parent
+
+
 def confirmed(level) -> bool:
     return level == Level.CONFIRMED
 
