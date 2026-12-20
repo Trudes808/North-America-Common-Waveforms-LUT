@@ -268,6 +268,10 @@ def real_channel(ent: dict):
     return None
 
 
+def _labels(text: str) -> set:
+    return {x.split("/")[0] for x in text.lstrip("~").split("|") if x}
+
+
 def evaluate(real_files: list[str], synth_file: str | None, tol: Tolerances, examples: int = 8) -> dict:
     out = {"tolerances": asdict(tol), "real": {}, "synthetic": {}}
     # (a) real: an emitter's later detections against its own entry
@@ -307,7 +311,8 @@ def evaluate(real_files: list[str], synth_file: str | None, tol: Tolerances, exa
             for A in lab_tracks:
                 eA = _entry(A["fp"], A["params"], real_channel(A))
                 for B in lab_tracks:
-                    if B is A or B["label"] == A["label"] or abs(A["fc"] - B["fc"]) > 0.5 * max(A["bw"], B["bw"]):
+                    # different waveforms by the file pipeline: label sets with no record in common ("~A|B" and "~B" share B)
+                    if B is A or _labels(A["label"]) & _labels(B["label"]) or abs(A["fc"] - B["fc"]) > 0.5 * max(A["bw"], B["bw"]):
                         continue
                     for d in by_track[B["track"]] + [{"f_lo": B["fp"][0], "f_hi": B["fp"][1], "bin": B["fp"][2], "params": B["params"]}]:
                         geom, nov, con = explains(eA, d, tol)
@@ -340,8 +345,11 @@ def evaluate(real_files: list[str], synth_file: str | None, tol: Tolerances, exa
                 for A in rs:
                     eA = _entry(A["fp"], A["entry"]["params"])
                     selfm = [explains(eA, d, tol) for d in A["dets"][1:]]
+                    w0 = A["fp"][1] - A["fp"][0]
+                    main = [explains(eA, d, tol) for d in A["dets"][1:] if 0.5 * w0 <= d["f_hi"] - d["f_lo"] <= 2 * w0]
                     key = f"{g} {snr:.0f}dB {A['waveform']}"
-                    o = {"self_n": len(selfm), "self_match": sum(g_ or n_ for g_, n_, _ in selfm)}
+                    o = {"self_n": len(selfm), "self_match": sum(g_ or n_ for g_, n_, _ in selfm),
+                         "main_n": len(main), "main_match": sum(g_ or n_ for g_, n_, _ in main)}
                     for B in rs:
                         if B is A:
                             continue
@@ -354,6 +362,8 @@ def evaluate(real_files: list[str], synth_file: str | None, tol: Tolerances, exa
         bg = sum(x["geom"] for v in out["synthetic"].values() for k, x in v.items() if k.startswith("vs_"))
         ba = sum(x["absorbed"] for v in out["synthetic"].values() for k, x in v.items() if k.startswith("vs_"))
         out["synth_self_match"] = round(sm_ / max(sn, 1), 4)
+        out["synth_self_match_main_boxes"] = round(sum(v["main_match"] for v in out["synthetic"].values())
+                                                   / max(sum(v["main_n"] for v in out["synthetic"].values()), 1), 4)
         out["synth_cross"] = {"n": bn, "geometry_same": bg, "absorbed": ba}
     return out
 

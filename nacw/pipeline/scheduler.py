@@ -147,6 +147,8 @@ class LiveConfig:
     max_protocols: int = 4                # waveforms one attempt may try (as nacw classify)
     spot_check_every: int = 50            # measure every Nth explained detection of an entry anyway (0: never)
     spot_check_interval_s: float | None = None   # ... or at most one per entry per this many stream seconds
+    spot_confirm: int = 2                 # consecutive spot checks of an entry that must find new parameters before a new
+                                          # entry opens (one burst's descriptor contradicts its own entry 3-6 % of the time)
     intake_share: float = 0.5             # share of a step's time that stage-1 intake may claim first
     max_credit_s: float = 30.0            # unused budget carried over, at most this
     first_window_s: float = 0.02          # attempt 0 window (at least)
@@ -298,13 +300,14 @@ class LiveClassifier:
         self._records = {x["id"]: x for x in library.get("entries", []) if "id" in x}   # library records by id (+ seen in decisions)
         self.stats = {k: 0 for k in ("detections", "explained", "joined", "new_entries", "measured", "merged_into_entry",
                                       "merged_pending", "attempts", "verified", "confirmed", "settled", "parked", "children_dropped",
-                                      "spot_checks", "spot_ok", "spot_other", "spot_new", "rechecks", "reopened", "deferred",
+                                      "spot_checks", "spot_ok", "spot_other", "spot_new", "spot_suspect", "rechecks", "reopened", "deferred",
                                       "siblings_tried", "siblings_found", "siblings_absent",
                                       "overruns", "dropped", "steps", "splits", "children", "merged_on_verify")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0, "siblings": 0.0}
         self.overrun_s = 0.0
         self.trace: list[dict] = []                  # one row per worked item (replay reports)
         self.spot_log: list[dict] = []               # spot checks that found new parameters (what contradicted)
+        self._spot_suspect: dict[str, int] = {}      # entry -> consecutive spot checks that found new parameters
 
     # ------------------------------------------------------------------ submit: the gate without measurement
     def submit(self, detections: list[Detection], now: float | None = None, look: str | None = None, count_frame: bool = True) -> list[DetectionLabel]:
@@ -785,6 +788,7 @@ class LiveClassifier:
         p = params_from_sdw(sdw, t.f_lo, t.f_hi, t.temporal)
         hit = led.novelty(d.f_lo, d.f_hi, d.bin_hz, p, ("settled", "parked"))
         if hit is not None:
+            self._spot_suspect.pop(eid, None)
             if hit.eid == eid or hit.label == e.label:
                 self.stats["spot_ok"] += 1
                 e.params = merge_params(e.params, p) if e.params.n < 32 else e.params
@@ -792,7 +796,15 @@ class LiveClassifier:
                 self.stats["spot_other"] += 1
                 self._label(d, self._explained_label(d, [hit]))
             return
-        # something with new parameters on this footprint: one new pending entry, measured
+        # something with new parameters on this footprint: once it is seen again by the next spot check, one new entry
+        n_sus = self._spot_suspect.get(eid, 0) + 1
+        if n_sus < self.cfg.spot_confirm:
+            self._spot_suspect[eid] = n_sus
+            self.stats["spot_suspect"] += 1
+            self._explained_n[eid] = max(self.cfg.spot_check_every - 1, 0)      # check the next detection of it
+            self._last_spot[eid] = -math.inf
+            return
+        self._spot_suspect.pop(eid, None)
         self.stats["spot_new"] += 1
         if len(self.spot_log) < 200:
             self.spot_log.append({"t": round(self.now, 4), "entry": eid, "label": e.label, "fc_mhz": round(d.fc / 1e6, 4), "bw_khz": round(d.bw / 1e3, 1),

@@ -369,7 +369,7 @@ def test_coresident_waveforms_wait_behind_ordinary_work(world):
     w = world({100.0: {"label": "FM_broadcast", "waveform": "fm_broadcast", "waveforms": ["fm_broadcast", "lte_downlink"],
                        "siblings": {"lte_downlink": {"level": "VERIFIED"}}},
                101.0: {"label": "B", "waveform": "fm_broadcast"}})
-    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False))
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False, intake_share=1.0))
     w.now_fn = lambda: live.now
     run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(10)], 0.0)                     # nothing worked yet
     live.submit([det(101.0, 200, 0.2, 10)], 0.22, "A")

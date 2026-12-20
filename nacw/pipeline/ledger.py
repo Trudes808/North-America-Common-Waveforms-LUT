@@ -148,17 +148,19 @@ class Tolerances:
     synthetic mixtures must not)."""
 
     fc_bins: float = 2.0                  # geometry: |delta centre| <= max(fc_bins x bin, fc_frac x width)
-    fc_frac: float = 0.15
+    fc_frac: float = 0.25
     bw_bins: float = 3.0                  # geometry: |delta width| <= max(bw_bins x bin, bw_frac x width)
     bw_frac: float = 0.35
     channel_slack_bins: float = 1.0       # a box inside an entry's channel (+- this many bins) is a fragment of it
-    fragment_edge_db: float | None = 3.0  # a box inside a footprint whose edges are no edges (power drop across them below
-                                          # this) is a fragment of that emission; None: fragments only inside a channel
+    fragment_edge_db: float | None = None # a box inside a footprint whose edges are no edges (power drop across them below
+                                          # this) is a fragment of that emission; None (default, from data: 3 dB absorbed
+                                          # other waveforms on 2.4 GHz): fragments only inside a verified channel
     fragment_obw_ratio: float | None = 1.5   # ... or whose occupied bandwidth is this many times its box (runs past it)
     class_min_conf: float = 0.6           # classes contradict only when both are at least this confident ...
     class_min_snr_db: float = 10.0        # ... and both measured at this SNR or better
-    class_groups: tuple = (("fm", "fsk", "cw"), ("psk",), ("ofdm",), ("am",), ("pulse",), ("css",), ("vsb",))
-    dev_ratio: float = 1.45               # deviation: contradiction when the ratio exceeds this (both fm / fsk)
+    class_groups: tuple = (("fm", "fsk", "cw", "am", "psk"), ("ofdm",), ("pulse",), ("css",), ("vsb",))   # single-carrier classes
+                                          # flip on one burst (an 802.15.4 frame measured "am"); keeping them apart separated nothing
+    dev_ratio: float = 1.25               # deviation: contradiction when the ratio exceeds this (both fm / fsk)
     dev_min_snr_db: float = 10.0
     rate_tol: float = 0.03                # symbol-rate lines: contradiction when both strong and further apart
     rate_min_line_db: float = 15.0

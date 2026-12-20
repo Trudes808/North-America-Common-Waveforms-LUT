@@ -48,7 +48,7 @@ def test_novelty_footprint_channel_and_descriptor():
     assert led.novelty(98.0e6, 98.2e6, 24e3, same) is st
     frag = Params(98.06e6, 48e3, mod_class="unknown", snr_db=-3.0)                # a weak fragment inside the channel
     assert led.novelty(98.036e6, 98.084e6, 24e3, frag) is st
-    other = Params(98.1e6, 200e3, mod_class="psk", class_conf=0.8, snr_db=20.0)   # another waveform on the same box
+    other = Params(98.1e6, 200e3, mod_class="ofdm", class_conf=0.8, snr_db=20.0)  # another waveform on the same box
     assert led.novelty(98.0e6, 98.2e6, 24e3, other) is None
     outside = Params(98.4e6, 200e3, mod_class="fm", class_conf=0.7, snr_db=22.0)
     assert led.novelty(98.3e6, 98.5e6, 24e3, outside) is None

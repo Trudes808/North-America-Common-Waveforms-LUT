@@ -8,7 +8,6 @@ an 802.15.4 network on channel 15 (2425 MHz), boxes from the truth at the resolu
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 from nacw.core.capture import SnippetSource
 from nacw.core.library import DEFAULT_LIBRARY, load_library
@@ -71,7 +70,6 @@ def play(live, frames, look, budget_fraction=50.0, frame_s=0.02):
         live.step(budget_fraction * frame_s)
 
 
-@pytest.mark.slow
 def test_owner_scenario_synthetic():
     rng = np.random.default_rng(7)
     lib = load_library(None, str(DEFAULT_LIBRARY))
