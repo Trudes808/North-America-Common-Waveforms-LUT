@@ -112,8 +112,12 @@ def compare(title: str, old: list[dict], new: list[dict]) -> list[str]:
     cats = ["kept its label and level", "lost a level: the evidence was in band", "gained a level: a try was freed",
             "gained a level, tried before (stopgap removed, record order)", "changed label at the same level"]
     L = [f"## {title}", "", f"{len(old)} rows.", "", "| capture | " + " | ".join(cats) + " |", "|---" * (len(cats) + 1) + "|"]
+    quiet = [cap for cap in per if set(per[cap]) <= {cats[0]}] if len(per) > 20 else []
     for cap in sorted(per):
-        L.append(f"| {cap[:64]} | " + " | ".join(str(per[cap].get(c, 0)) for c in cats) + " |")
+        if cap not in quiet:
+            L.append(f"| {cap[:64]} | " + " | ".join(str(per[cap].get(c, 0)) for c in cats) + " |")
+    if quiet:
+        L.append(f"| ({len(quiet)} other captures: every row kept its label and level) | {sum(per[c][cats[0]] for c in quiet)} | 0 | 0 | 0 | 0 |")
     tot = Counter()
     for c in per.values():
         tot.update(c)
