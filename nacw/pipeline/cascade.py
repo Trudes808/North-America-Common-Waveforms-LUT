@@ -138,7 +138,8 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
       * `skips_use_tries=False`: a waveform that skips (no channel for the box, a cut that cannot hold it, below its
         SNR) does not use one of the `max_protocols` tries, which count the waveforms actually run;
       * `coexist=True`: once the track is VERIFIED or CONFIRMED as one record, that record's `coexist:` waveforms are
-        tried too (own evidence, outside the budget) and listed in `Classification.coexist`, the label unchanged."""
+        tried too (own evidence, outside the budget) and listed in `Classification.coexist`, the label unchanged;
+      * with a support no stage is skipped on the stage-1 SNR (phase 6G; _stages_cached)."""
     cl = Classification()
     alts = list(alternatives or []) if best is None else []
     if best is not None:
@@ -253,7 +254,11 @@ def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict
     """(v, d, ran) of one waveform for one track: the per-capture cache keyed by (waveform, channel) for the
     fixed-channel waveforms (as before), else run_stages on the track's box. `ran`: the waveform did not skip. With a
     support (file mode) the Emission carries the track's own time in meta["spans"] (read only by box-rule verifiers
-    that choose segments of their record, the uplinks; never by a cached fixed-channel waveform)."""
+    that choose segments of their record, the uplinks; never by a cached fixed-channel waveform), and no SNR: a stage
+    is not skipped on the stage-1 SNR in file mode (phase 6G). That SNR takes its noise floor beside the box, which in
+    a busy band is another emitter (2.4 GHz Bluetooth packets 9-23 dB over the band's floor next to a Wi-Fi network
+    measured 0 dB or less, and BR/EDR's 3 dB gate skipped them); a file has no time budget, and each stage's own
+    search and bound decide. The live loop and --band-evidence (support None) keep the gate."""
     key = None
     if cache is not None and _fixed_channel(pr):
         st = _stage(pr)
@@ -266,7 +271,7 @@ def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict
     if key is not None and key in cache:
         v, d = cache[key]
     else:
-        em = Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=snr, track_id=t.tid,
+        em = Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=snr if support is None else None, track_id=t.tid,
                       meta={"spans": support.spans()} if support is not None else {})
         cand = Candidate(e["id"], e.get("label", ""), float(m.conf) if m else 0.0, waveforms=[pr])
         v, d = run_stages(pr, em, cand)

@@ -172,6 +172,23 @@ def test_a_continuous_station_keeps_its_label_and_level():
     assert own.verified_by == band.verified_by and own.in_band == []
 
 
+def test_file_mode_does_not_skip_a_stage_on_the_stage_1_snr(scene):
+    """Phase 6G (item 5): in a busy band stage 1 takes its noise floor beside the box, where another emitter sits, and
+    measured 0 dB or less for BR/EDR packets 9-23 dB above the band's floor (100 MSps 2.4 GHz tracks 112 and 211, two
+    open BR/EDR | LE ties); the verifiers' SNR gate (BR/EDR 3 dB) then skipped them. File mode no longer gates a stage
+    on the stage-1 SNR; the live loop and --band-evidence (support None) keep the gate."""
+    src, truth = scene
+    hop = truth["bluetooth_classic"]
+    t = _track([_region(a, b, hop["f"], hop["bw"]) for a, b in hop["bursts"]], 0)
+    e = {x["id"]: x for x in load_library()["entries"]}["bluetooth_classic"]
+    ms = [Match2(e, Match(e, 0.8, set(), [], True), 0.8, 1.0, 0.0, [], [])]
+    s = {"measured": True, "mod": {"snr_db": -6.0}}                                # what stage 1 measured beside Wi-Fi
+    _, own = cascade.apply_ladder(t, s, ms[0], ms, src, cache={}, support=Support.of(t, [(0.0, DUR)]), skips_use_tries=False)
+    assert own.waveform_id == "bluetooth_classic" and own.level == Level.CONFIRMED, (own.attempts, own.evidence)
+    _, gated = cascade.apply_ladder(t, s, ms[0], ms, src, cache={})
+    assert gated.level == Level.CANDIDATE and gated.verify[0].evidence.startswith("skipped (SNR"), gated.verify[0].evidence
+
+
 def test_a_hopper_crossing_the_advertising_channel_does_not_relabel_the_advertiser(scene):
     """A detector groups boxes by frequency: the advertiser's track on 2426 MHz also holds the boxes of the BR/EDR
     packets that hopped onto that channel. BR/EDR is tried first and confirms on those boxes of its own, but explains
