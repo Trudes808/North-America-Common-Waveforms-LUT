@@ -226,6 +226,7 @@ class CostModel:
         self.stage1_batch_s = prior_stage1_s      # wall seconds of one batched stage-1 call (the batch engine)
         self.n_stage1_batch = 0
         self.decide_s = 0.005                     # an entry measured ahead in a batch: the rest of its intake (look-up)
+        self.stage1_entry_s = 0.05                # batched stage 1: seconds per entry of a batch (the batch is sized by it)
         self.wf: dict[str, list] = {}       # waveform -> [n timed, seconds per signal-second, wins, tries]
 
     def _row(self, w: str) -> list:
@@ -252,8 +253,10 @@ class CostModel:
     def learn_decide(self, seconds: float) -> None:
         self.decide_s = (1 - self.alpha) * self.decide_s + self.alpha * seconds
 
-    def learn_stage1_batch(self, seconds: float) -> None:
+    def learn_stage1_batch(self, seconds: float, n: int = 1) -> None:
         self.stage1_batch_s = seconds if self.n_stage1_batch == 0 else (1 - self.alpha) * self.stage1_batch_s + self.alpha * seconds
+        x = seconds / max(n, 1)
+        self.stage1_entry_s = x if self.n_stage1_batch == 0 else (1 - self.alpha) * self.stage1_entry_s + self.alpha * x
         self.n_stage1_batch += 1
 
     def p_success(self, w: str, snr_db: float | None, attempt: int) -> float:
@@ -265,7 +268,7 @@ class CostModel:
 
     def table(self) -> dict:
         return {"stage1_s": round(self.stage1_s, 4), "n_stage1": self.n_stage1, "stage1_batch_s": round(self.stage1_batch_s, 4),
-                "n_stage1_batch": self.n_stage1_batch, "decide_s": round(self.decide_s, 4),
+                "n_stage1_batch": self.n_stage1_batch, "decide_s": round(self.decide_s, 4), "stage1_entry_s": round(self.stage1_entry_s, 4),
                 "waveforms": {w: {"timed": r[0], "s_per_signal_s": round(r[1], 3), "wins": r[2], "tries": r[3]} for w, r in sorted(self.wf.items())}}
 
 
@@ -611,7 +614,7 @@ class LiveClassifier:
         if kind == "measure" and self.cost.n_stage1_batch:
             ev = [x for x in self._evidence.get(key, ()) if x.source is not None]
             if ev and self._batchable(ev):
-                return max(self.cost.stage1_s, self.cost.stage1_batch_s)   # this item measures a batch (_prefetch)
+                return self.cost.stage1_entry_s            # this item measures a batch sized to the credit (_prefetch)
         if kind in ("measure", "spot"):
             return self.cost.stage1_s
         if kind == "recheck":
@@ -856,15 +859,18 @@ class LiveClassifier:
         return p[1] if p is not None else None
 
     def _prefetch(self, first: str) -> None:
-        """Measure entry `first` and the next unmeasured entries (intake order, at most measure_batch_max in all) in
-        batched calls, one per recording (stage1_lut.measure_batch.measure_windows: each on its own window, windows
-        of equal length in one batch). Results wait in _pre, keyed by the detections measured; an entry whose
-        evidence changed before its turn is measured again. Each entry is charged its share of the batch's time."""
+        """Measure entry `first` and the next unmeasured entries (intake order) in batched calls, one per recording
+        (stage1_lut.measure_batch.measure_windows: each on its own window, windows of equal length in one batch), as
+        many as the credit pays for at the learned seconds per entry (at most measure_batch_max; the first batch, before
+        anything is learned, at most 16). Results wait in _pre (with the detections measured); each entry is charged
+        its share of the batch's time."""
         order = [first] + [e.eid for e in self._unmeasured() if e.eid != first and e.eid not in self._pre]
+        cap = self.cfg.measure_batch_max if self.cost.n_stage1_batch else min(16, self.cfg.measure_batch_max)
+        cap = max(1, min(cap, int(max(self.credit, 0.0) / max(self.cost.stage1_entry_s, 1e-3)) if self.credit < self.cfg.max_credit_s else cap))
         jobs: dict[int, list] = {}
         n = 0
         for eid in order:
-            if n >= max(1, self.cfg.measure_batch_max):
+            if n >= cap:
                 break
             ev = self._intake_evidence(eid)
             if not ev or not self._batchable(ev):
@@ -879,7 +885,7 @@ class LiveClassifier:
             sdws = mb.measure_windows([(t, view.w0, view.w1) for _, _, t, view, _, _ in grp], self._channelizer_of(base),
                                       fallback=lambda i, g=grp: self._legacy_sdw(g[i][2], g[i][3]))
             dt = time.perf_counter() - t0
-            self.cost.learn_stage1_batch(dt + sum(j[5] for j in grp))
+            self.cost.learn_stage1_batch(dt + sum(j[5] for j in grp), len(grp))
             self.stats["stage1_batches"] += 1
             for (eid, key, t, view, dets, dt_track), sdw in zip(grp, sdws):
                 self._pre[eid] = (key, (t, view, dets, sdw, dt_track + dt / len(grp)))

@@ -167,7 +167,7 @@ def backlog_series(res, points: int = 12) -> list[dict]:
 def summarise(live, res, wall: float, m: dict, refs: list[dict], budget: float) -> dict:
     stream = max(res.frames[-1]["t"] if res.frames else 0.0, live.now)
     secs = {k: round(live.seconds.get(k, 0.0), 3) for k in WORK}
-    work = sum(v for k, v in secs.items() if k != "spot_verify")              # spot_verify is inside spot
+    work = sum(secs.values())                                                 # spot_verify (a spot check's verifier) is apart from spot
     loops = [{"loop": p["loop"], "explained": p["explained_frac"], "attempts": p["attempts"], "measured": p["measured"],
               "stage1_s": p["stage1_s"], "stage23_s": p["stage23_s"], "children_s": p["children_s"], "wall_s": p["wall_s"]} for p in res.plays]
     return {"budget": budget, "stream_s": round(stream, 3), "wall_s": round(wall, 2), "machine": m,
@@ -200,7 +200,7 @@ def md(results: dict) -> str:
         for b, s in runs["budgets"].items():
             f, lat, c = s["fraction"], s["latency"], s["coverage"]
             lm = lambda k: f"{lat[k].get('median_s', '-')} / {lat[k].get('max_s', '-')}"  # noqa: E731
-            L.append(f"| {b} x | {verdict(s)} | {s['work_fraction']:.2f} | {f['stage1']:.3f} | {f['stage23']:.3f} | {f['spot']:.3f} | "
+            L.append(f"| {b} x | {verdict(s)} | {s['work_fraction']:.2f} | {f['stage1']:.3f} | {f['stage23']:.3f} | {f['spot'] + f['spot_verify']:.3f} | "
                      f"{f['split'] + f['children']:.3f} | {f['siblings'] + f['followups']:.3f} | {s['overrun_s']:.2f} | {lm('candidate')} | "
                      f"{lm('verified')} | {lm('confirmed')} | {c['reached']}/{c['reference']} | {c['all_by_s'] if c['all_by_s'] is not None else 'never'} | "
                      f"{s['pending_end']['n']} | {s['loops'][-1]['explained']:.3f} | {s['machine']['loadavg'][0]} |")

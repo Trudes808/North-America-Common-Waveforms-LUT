@@ -294,6 +294,23 @@ class HostBands:
         return [(to_host(y), fs, ts) for y, fs, ts in self.ch.extract_many(requests, strict=strict)]
 
 
+_PLAN_CACHE: list = []
+
+
+def _plan_cache(xp, size: int = 256) -> None:
+    """Keep more cuFFT plans (CuPy's default is 16): one batch of live windows uses a few dozen FFT shapes, and a batch of
+    another length evicted them all (measured on the 100 MSps capture: 5-10 % of a batch's time was plan creation)."""
+    if _PLAN_CACHE or not on_gpu_xp(xp):
+        return
+    try:
+        c = xp.fft.config.get_plan_cache()
+        if c.get_size() < size:
+            c.set_size(size)
+    except Exception:  # noqa: BLE001
+        pass
+    _PLAN_CACHE.append(True)
+
+
 def measure_windows(items: list, ch: Channelizer, want_fm: bool = True, max_batch_samples: int = MAX_BATCH_SAMPLES,
                     timings: dict | None = None, fallback=None, stem: str = "", small_on_host: bool = True) -> list[dict]:
     """The SDW of tracks measured each on its own time window of one source (the live loop: every new entry over the
@@ -308,6 +325,7 @@ def measure_windows(items: list, ch: Channelizer, want_fm: bool = True, max_batc
     12 ms per window plus 0.4 us per sample (GB10, phase 7S): with `small_on_host` a group of at most SMALL_ROWS
     windows and SMALL_SAMPLES wide-band samples is measured with the NumPy code on bands the device cut (HostBands)."""
     xp = ch.xp
+    _plan_cache(xp)
     T = _Timer(timings, xp)
     host = HostBands(ch) if (small_on_host and on_gpu_xp(xp)) else None
     plans = []
