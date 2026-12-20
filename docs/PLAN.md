@@ -345,7 +345,21 @@ and the level it reached. Work goes only to what the ledger cannot yet explain.
 nothing matched, is cut into possible sub-channels at the lowest priority: first along the channel
 rasters of the records in that band, then blind, by valleys in its spectrum and by its on and off times.
 Each sub-channel becomes a detection of its own and goes through the same ledger. This is what lets the
-P25 channels inside one merged 2.7 MHz box at 800 MHz be found.
+P25 channels inside one merged 2.7 MHz box at 800 MHz be found. A box that already has a candidate is
+split only when it is also several times wider than that candidate's channel.
+
+**Waveforms that coexist are separate entries.** A record names the waveforms that are present together
+with its main one (`coexist:`): an FM station's HD Radio sidebands and the SAME bursts in its audio,
+LTE-M on an LTE cell, HT, Wi-Fi Direct and AWDL frames on a Wi-Fi channel. After the main waveform
+settles, each of these is probed at low priority and becomes its own entry in the channel's stack, or is
+remembered as tried and absent. Ones that are on air only now and then (`coexist_rare:`, SAME) are
+probed again on a slow schedule. Alternatives (P25 or DMR on a land-mobile channel) are not probed this
+way: the ladder already decides between them.
+
+**Catching a newcomer on a known channel.** Every fiftieth explained detection of an entry is measured
+anyway, and when it is strong enough the entry's own verifier runs on it. Two misses in a row open a new
+entry. This is what separates a DMR or analog signal arriving on a channel that was P25, where the
+stage-1 descriptor cannot.
 
 **File: label every detection.** On a recording there is no time budget. Every detection is taken through
 the stages on its own bursts, and the ledger only shares work, it never skips a detection. Today's

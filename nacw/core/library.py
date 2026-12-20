@@ -115,8 +115,11 @@ def entries_covering(manifest: dict, fc_hz: float) -> list[dict]:
 
 
 # --------------------------------------------------------------------------------------------- LUT library
-# keys of the descriptor layer (the former lut_library_usa.yaml); `waveforms` replaced its `decode`
-LIBRARY_ONLY_KEYS = ("new", "descriptor", "variants", "synth", "source", "requires_descriptors", "waveforms")
+# keys of the descriptor layer (the former lut_library_usa.yaml); `waveforms` replaced its `decode`. `coexist` names
+# waveforms present together with the record's main one (an FM station's HD Radio sidebands and the SAME bursts in its
+# audio; LTE-M on an LTE cell; HT, Wi-Fi Direct and AWDL frames on a Wi-Fi channel), not instead of it; they need not be in
+# `waveforms:` (the file pipeline tries only that list); `coexist_rare` those of them that are on air only now and then
+LIBRARY_ONLY_KEYS = ("new", "descriptor", "variants", "synth", "source", "requires_descriptors", "waveforms", "coexist", "coexist_rare")
 # keys a band-plan entry never had: dropped from the band-plan view
 _DESCRIPTOR_LAYER_KEYS = LIBRARY_ONLY_KEYS + ("requires_fields", "weights")
 DESCRIPTOR_WEIGHTS = {"symbol_rate": 3.0, "ofdm": 3.0, "chirp": 3.0, "pri": 2.0, "period": 2.0, "gap": 2.0, "pulse": 2.0,
@@ -231,6 +234,7 @@ def _load_folder(folder: Path, band_plan: bool) -> dict:
         for k in REQUIRED_ENTRY_KEYS:
             if k not in e:
                 raise ValueError(f"{p}: entry {eid} lacks '{k}'")
+        check_coexist(e, p)
         if e.get("new"):
             n_new += 1
             if band_plan:
@@ -257,6 +261,28 @@ def _load_folder(folder: Path, band_plan: bool) -> dict:
     m["_library_path"] = str(folder.resolve())
     m["_library_counts"] = {"extended": n_ext, "new": n_new}
     return m
+
+
+def check_coexist(e: dict, where="") -> None:
+    """`coexist:` is a list of distinct waveform ids that are not the record's main waveform (the first of
+    `waveforms:`); they may also be in `waveforms:` (then the file pipeline's ladder tries them too) or only here (then
+    only the live ledger probes them). `coexist_rare:` is a subset of `coexist:`."""
+    co, rare, wf = e.get("coexist"), e.get("coexist_rare"), e.get("waveforms") or []
+    for name, lst in (("coexist", co), ("coexist_rare", rare)):
+        if lst is None:
+            continue
+        if not isinstance(lst, list) or not all(isinstance(w, str) for w in lst) or len(set(lst)) != len(lst):
+            raise ValueError(f"{where}: entry {e.get('id')}: {name} must be a list of distinct waveform ids")
+    if co and wf and wf[0] in co and len(wf) > 1:
+        raise ValueError(f"{where}: entry {e.get('id')}: coexist names {wf[0]}, the first (main) waveform of its waveforms list")
+    bad = [w for w in (rare or []) if w not in (co or [])]
+    if bad:
+        raise ValueError(f"{where}: entry {e.get('id')}: coexist_rare {bad} not in its coexist list")
+
+
+def coexisting(e: dict) -> tuple[list[str], list[str]]:
+    """(waveforms present together with the record's main one, those of them on air only now and then)."""
+    return list(e.get("coexist") or []), list(e.get("coexist_rare") or [])
 
 
 def descriptor_fields(e: dict) -> list[str]:

@@ -48,7 +48,10 @@ LEDGER_VERSION = "nacw ledger 1 (phase 4S)"
 
 # network and station identities a demodulator reports that the ledger may keep; nothing else of DemodResult.fields
 IDENTITY_FIELDS = ("pci", "nid1", "nid2", "duplex", "dl_bandwidth_rb", "tx_ports",          # LTE cell
-                   "pi", "callsign", "pi_codes", "pty", "pty_name",                          # RDS station
+                   "pi", "callsign", "pi_codes", "pty", "pty_name", "ps",                    # RDS station (PS: its name)
+                   "call_sign", "short_name", "universal_short_name", "facility_id", "country",  # HD Radio SIS station identity
+                   "tsid", "tvct_tsid", "virtual_channels",                                  # ATSC transport and its PSIP channels
+                   "sender", "originator",                                                   # SAME: the station sending (not the message)
                    "nac", "wacn", "system_id", "rfss_id", "site_id",                         # P25 system
                    "colour_code", "colour_codes",                                            # DMR
                    "rfpi",                                                                   # DECT base
@@ -151,7 +154,8 @@ class Tolerances:
     fc_frac: float = 0.25
     bw_bins: float = 3.0                  # geometry: |delta width| <= max(bw_bins x bin, bw_frac x width)
     bw_frac: float = 0.35
-    channel_slack_bins: float = 1.0       # a box inside an entry's channel (+- this many bins) is a fragment of it
+    channel_slack_bins: float = 1.0       # a box inside an entry's channel (+- this many bins) is a fragment of it ...
+    channel_min_frac: float = 0.15        # ... when at least this share of the channel wide (FM fragments 0.2; BLE in Wi-Fi 0.05)
     fragment_edge_db: float | None = None # a box inside a footprint whose edges are no edges (power drop across them below
                                           # this) is a fragment of that emission; None (default, from data: 3 dB absorbed
                                           # other waveforms on 2.4 GHz): fragments only inside a verified channel
@@ -315,12 +319,13 @@ class Entry:
         return False
 
     def in_channel(self, f_lo: float, f_hi: float, bin_hz: float, tol: Tolerances = TOLERANCES) -> bool:
-        """The box lies inside the entry's channel (a fragment of what the channel holds)."""
+        """The box lies inside the entry's channel and is not much narrower than it (a fragment of what the channel
+        holds: a 1 MHz Bluetooth burst inside a 20 MHz Wi-Fi channel is not one)."""
         if not self.channel:
             return False
         c, w = self.channel
         s = tol.channel_slack_bins * bin_hz
-        return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s
+        return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s and (f_hi - f_lo) >= tol.channel_min_frac * w
 
     def in_footprint(self, f_lo: float, f_hi: float, bin_hz: float, params: Params | None, tol: Tolerances = TOLERANCES) -> bool:
         """Part of the same emission as one of the entry's footprints: a narrower box inside it whose edges are no
@@ -407,7 +412,9 @@ def keep_identity(fields: dict | None) -> dict:
         if v is None or v == "" or v == []:
             continue
         if isinstance(v, (list, tuple)):
-            v = [x if isinstance(x, (int, float, str)) else str(x) for x in list(v)[:8]]
+            v = [x if isinstance(x, (int, float, str)) else
+                 ({kk: vv for kk, vv in x.items() if isinstance(vv, (int, float, str, bool))} if isinstance(x, dict) else str(x))
+                 for x in list(v)[:8]]
         elif not isinstance(v, (int, float, str, bool)):
             v = str(v)[:80]
         out[k] = v

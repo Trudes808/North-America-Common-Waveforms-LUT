@@ -63,16 +63,19 @@ PHASE2A_IDS = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink
 
 def _phase2a_waveforms(entries: list[dict]) -> list[dict]:
     """The entries with their `waveforms:` lists cut back to the twelve phase-2A ids (the frozen states predate the
-    wave-2 waveforms, which only add ids to these lists; a list left empty is dropped, as the frozen entry has none)."""
+    wave-2 waveforms, which only add ids to these lists; a list left empty is dropped, as the frozen entry has none).
+    `coexist:` / `coexist_rare:` (phase 4S, round 2: which of those waveforms are present together) are treated the
+    same way: they only name wave-2 ids today, so they are cut to nothing and dropped."""
     out = []
     for e in entries:
         e = dict(e)
-        if "waveforms" in e:
-            keep = [w for w in e["waveforms"] if w in PHASE2A_IDS]
-            if keep:
-                e["waveforms"] = keep
-            else:
-                del e["waveforms"]
+        for key in ("waveforms", "coexist", "coexist_rare"):
+            if key in e:
+                keep = [w for w in e[key] if w in PHASE2A_IDS]
+                if keep:
+                    e[key] = keep
+                else:
+                    del e[key]
         out.append(e)
     return out
 
