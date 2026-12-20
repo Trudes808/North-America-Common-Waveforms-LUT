@@ -75,6 +75,22 @@ def carrier_channel(e) -> bool:
     return bool(e.carrier) and e.waveform_id in CARRIER_MAX_HZ and e.level >= Level.VERIFIED
 
 
+# Shared channels (phase 7S round 2): a verified Wi-Fi channel is no carrier (Bluetooth and 802.15.4 hop through it),
+# but a box inside it at least Tolerances.wide_fragment_hz wide and narrower than a packet (fragment_max_frac of the
+# channel) is a piece of the Wi-Fi emission when its own descriptor shows the WAVEFORM's class (class_disagreements):
+# not compared with what the entry's first box measured (an entry verified as 802.11 OFDM whose first box measured "fm",
+# "am" or "psk" kept OFDM pieces apart: 13 boxes 3 MHz or wider were parked as unknowns on the 2.4 GHz capture). The
+# class must be shown, not merely not contradicted: on the real 2.4 GHz capture Bluetooth boxes are drawn up to 4.6 MHz
+# wide and measure "fsk" or "noise", and "no contradiction" let 13 of them join Wi-Fi entries. Per waveform: the classes
+# that show it, the OFDM sub-carrier spacings that show it (a measured spacing is evidence on its own), and the least
+# width of a box it explains -- 802.11b's class group (single carrier) is Bluetooth's and 802.15.4's too, so a DSSS
+# fragment must be wider than any box of theirs (5 MHz).
+_WIFI_OFDM = (("ofdm",), (312500.0, 78125.0), 0.0)
+WAVEFORM_CLASS = {"wifi_80211b_dsss": (("psk",), (), 5.0e6),
+                  **{w: _WIFI_OFDM for w in ("wifi_ofdm_80211ag", "wifi_ht_80211n", "wifi_vht_80211ac", "wifi_he_80211ax",
+                                             "wifi_eht_80211be", "wifi_awdl_apple", "wifi_direct_nan")}}
+
+
 # =========================================================================================== waveform ceilings
 def waveform_ceiling(waveform_id: str) -> Level:
     """The best level a waveform can reach by design: the stage classes may declare `ceiling` (a Level); otherwise
@@ -189,6 +205,8 @@ class Tolerances:
     scs_tol: float = 0.05                 # OFDM sub-carrier spacing
     obw_ratio: float = 2.0                # occupied bandwidth: contradiction when both measured >= 10 dB SNR
     obw_min_snr_db: float = 10.0
+    wide_fragment_hz: float | None = 3.0e6   # a box this wide or wider inside a verified shared channel (WAVEFORM_CLASS) ...
+    fragment_max_frac: float = 0.7        # ... and narrower than this share of it is compared with the waveform's class
 
     def geometry_tol(self, bin_hz: float, bw_hz: float) -> tuple[float, float]:
         return max(self.fc_bins * bin_hz, self.fc_frac * bw_hz), max(self.bw_bins * bin_hz, self.bw_frac * bw_hz)
@@ -233,6 +251,26 @@ def compare_params(a: Params, b: Params, tol: Tolerances = TOLERANCES, fragment:
         if r > tol.obw_ratio:
             out.append(f"OBW {a.obw_hz / 1e3:.0f} vs {b.obw_hz / 1e3:.0f} kHz")
     return out
+
+
+def class_disagreements(a: Params, waveform_id: str, width_hz: float, tol: Tolerances = TOLERANCES) -> list[str]:
+    """Why a wide fragment (width_hz) does not show a waveform's class (WAVEFORM_CLASS); empty = it does. It shows it
+    with an OFDM sub-carrier spacing of the waveform, or with a class of the waveform's group measured confidently
+    (class_min_conf) at class_min_snr_db or better (the conditions under which compare_params trusts a class); a
+    measured spacing that is not the waveform's, or a box narrower than the waveform's least width, disagrees."""
+    classes, scs, min_w = WAVEFORM_CLASS[waveform_id]
+    snr = a.snr_db if a.snr_db is not None else -99.0
+    if width_hz < min_w:
+        return [f"{width_hz / 1e6:.1f} MHz, narrower than a {waveform_id} fragment ({min_w / 1e6:.0f} MHz)"]
+    if a.ofdm_scs_hz and scs:
+        if any(abs(a.ofdm_scs_hz - s) <= tol.scs_tol * max(a.ofdm_scs_hz, s) for s in scs):
+            return []
+        return [f"OFDM spacing {a.ofdm_scs_hz:.0f} Hz vs {waveform_id}"]
+    ga = _group(a.mod_class, tol)
+    if ga is not None and (a.class_conf or 0) >= tol.class_min_conf and snr >= tol.class_min_snr_db \
+            and ga in {_group(c, tol) for c in classes}:
+        return []
+    return [f"class {a.mod_class} ({a.class_conf or 0:.1f}, {snr:.0f} dB) does not show {waveform_id} ({'/'.join(classes)})"]
 
 
 def merge_params(old: Params, new: Params) -> Params:
@@ -309,19 +347,31 @@ class Entry:
     absent: dict = field(default_factory=dict)             # co-resident waveforms tried and not found: {waveform: {t, n, why}}
 
     # ------------------------------------------------------------------ geometry
-    @property
-    def f_lo(self) -> float:
-        lo = [fp.f_lo for fp in self.footprints]
+    def span(self) -> tuple[float, float]:
+        """(f_lo, f_hi): the footprints and the channel. Cached until a footprint is added or replaced (add_footprint
+        counts its changes in `_fpv`) or the channel changes (phase 7S round 2: the gate asks every entry's span for
+        every detection, 7 M times in 5 s of the 100 MSps capture)."""
+        fps = self.footprints
+        key = (len(fps), self.__dict__.get("_fpv", 0), self.channel)
+        c = self.__dict__.get("_span")
+        if c is not None and c[0] == key:
+            return c[1]
+        lo = [fp.f_lo for fp in fps]
+        hi = [fp.f_hi for fp in fps]
         if self.channel:
             lo.append(self.channel[0] - 0.5 * self.channel[1])
-        return min(lo)
+            hi.append(self.channel[0] + 0.5 * self.channel[1])
+        v = (min(lo), max(hi))
+        self.__dict__["_span"] = (key, v)
+        return v
+
+    @property
+    def f_lo(self) -> float:
+        return self.span()[0]
 
     @property
     def f_hi(self) -> float:
-        hi = [fp.f_hi for fp in self.footprints]
-        if self.channel:
-            hi.append(self.channel[0] + 0.5 * self.channel[1])
-        return max(hi)
+        return self.span()[1]
 
     @property
     def fc(self) -> float:
@@ -343,6 +393,15 @@ class Entry:
         c, w = self.channel
         s = tol.channel_slack_bins * bin_hz
         return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s and (f_hi - f_lo) >= tol.channel_min_frac * w
+
+    def class_fragment(self, f_lo: float, f_hi: float, bin_hz: float, tol: Tolerances = TOLERANCES) -> bool:
+        """The box is a wide fragment of a verified shared channel (WAVEFORM_CLASS): inside the channel, at least
+        wide_fragment_hz wide and narrower than fragment_max_frac of it. Such a box is compared with the waveform's
+        class (class_disagreements), not with the entry's measured parameters."""
+        if not tol.wide_fragment_hz or self.level < Level.VERIFIED or self.waveform_id not in WAVEFORM_CLASS or not self.channel:
+            return False
+        w = f_hi - f_lo
+        return self.in_channel(f_lo, f_hi, bin_hz, tol) and tol.wide_fragment_hz <= w < tol.fragment_max_frac * self.channel[1]
 
     def in_carrier(self, f_lo: float, f_hi: float, bin_hz: float, tol: Tolerances = TOLERANCES) -> bool:
         """The box lies inside the occupied band of a verified licensed carrier (carrier_channel), any width."""
@@ -397,6 +456,7 @@ class Entry:
         if len(self.footprints) >= max_n:
             self.footprints.remove(min(self.footprints, key=lambda x: x.n))
         self.footprints.append(Footprint(f_lo, f_hi, bin_hz))
+        self.__dict__["_fpv"] = self.__dict__.get("_fpv", 0) + 1
 
     # ------------------------------------------------------------------ label
     @property
@@ -483,7 +543,13 @@ class Ledger:
     # ------------------------------------------------------------------ queries
     def overlap(self, f_lo: float, f_hi: float, states: tuple = STATES) -> list[Entry]:
         """Entries whose span overlaps [f_lo, f_hi] (any of the given states)."""
-        return [e for e in self.entries.values() if e.state in states and e.f_lo < f_hi and e.f_hi > f_lo]
+        out = []
+        for e in self.entries.values():
+            if e.state in states:
+                lo, hi = e.span()
+                if lo < f_hi and hi > f_lo:
+                    out.append(e)
+        return out
 
     def stack(self, f_hz: float, states: tuple = STATES) -> list[Entry]:
         """What the ledger holds at one frequency: every entry whose span contains it, best level first."""
@@ -500,7 +566,7 @@ class Ledger:
         """Verified licensed carriers (carrier_channel; settled, or verified and waiting to confirm) whose occupied band
         holds this box: the gate explains a fragment of a carrier without measuring it. Best level first, then the most
         often seen."""
-        hits = [e for e in self.entries.values() if e.state in states and e.in_carrier(f_lo, f_hi, bin_hz, self.tol)]
+        hits = [e for e in self.entries.values() if e.carrier and e.state in states and e.in_carrier(f_lo, f_hi, bin_hz, self.tol)]
         return sorted(hits, key=lambda e: (-int(e.level), -e.detections, e.eid))
 
     def novelty(self, f_lo: float, f_hi: float, bin_hz: float, params: Params, states: tuple = STATES,
@@ -516,8 +582,12 @@ class Ledger:
             if rel is None:
                 continue
             # inside a licensed carrier's band a box is the carrier, whatever one narrow piece of it measures (an OFDM
-            # fragment of 100 kHz measures as cw or fsk); everywhere else a contradicting field keeps it apart
-            if rel != "carrier" and compare_params(params, e.params, self.tol, fragment=rel != "footprint"):
+            # fragment of 100 kHz measures as cw or fsk); a wide piece of a shared channel is compared with the
+            # waveform's class; everywhere else a contradicting field keeps it apart
+            if rel == "channel" and e.class_fragment(f_lo, f_hi, bin_hz, self.tol):
+                if class_disagreements(params, e.waveform_id, f_hi - f_lo, self.tol):
+                    continue
+            elif rel != "carrier" and compare_params(params, e.params, self.tol, fragment=rel != "footprint"):
                 continue
             if best is None or (int(e.level), e.detections) > (int(best.level), best.detections):
                 best = e
