@@ -153,7 +153,7 @@ class LiveConfig:
     measure_batch_max: int = 256          # pending entries measured together in one batched stage-1 call
     measure_min_batch: int = 32           # a stage-1 batch takes at least this many waiting entries, whatever the credit (phase 7S
                                           # round 2: bulk batches measure several times more per second than batches of one)
-    measure_max_debt_s: float = 0.5       # ... with at most this much debt at the learned seconds per entry
+    measure_max_debt_s: float = 1.0       # ... with at most this much debt at what bulk batches cost per entry
     measure_debt_skip_inside: bool = True # ... and past the credit, not a box inside a measured pending entry (a carrier's
                                           # fragments wait to be folded when it settles instead of being measured and tried)
     measure_windows: str = "pow2"         # batch engine, the length of a stage-1 window: "pow2" (2^k samples of the measured
@@ -250,6 +250,7 @@ class CostModel:
         self.n_stage1_batch = 0
         self.decide_s = 0.005                     # an entry measured ahead in a batch: the rest of its intake (look-up)
         self.stage1_entry_s = 0.05                # batched stage 1: seconds per entry of a batch (the batch is sized by it)
+        self.stage1_bulk_s: float | None = None   # ... of batches of BULK_N entries or more (launches amortised): the debt bound
         self.wf: dict[str, list] = {}       # waveform -> [n timed, seconds per signal-second, wins, tries]
 
     def _row(self, w: str) -> list:
@@ -276,10 +277,14 @@ class CostModel:
     def learn_decide(self, seconds: float) -> None:
         self.decide_s = (1 - self.alpha) * self.decide_s + self.alpha * seconds
 
+    BULK_N = 16
+
     def learn_stage1_batch(self, seconds: float, n: int = 1) -> None:
         self.stage1_batch_s = seconds if self.n_stage1_batch == 0 else (1 - self.alpha) * self.stage1_batch_s + self.alpha * seconds
         x = seconds / max(n, 1)
         self.stage1_entry_s = x if self.n_stage1_batch == 0 else (1 - self.alpha) * self.stage1_entry_s + self.alpha * x
+        if n >= self.BULK_N:
+            self.stage1_bulk_s = x if self.stage1_bulk_s is None else (1 - self.alpha) * self.stage1_bulk_s + self.alpha * x
         self.n_stage1_batch += 1
 
     def p_success(self, w: str, snr_db: float | None, attempt: int) -> float:
@@ -962,8 +967,11 @@ class LiveClassifier:
         # 1x) measure a fifth of what the same seconds measure in bulk, so a batch takes at least measure_min_batch entries
         # and the debt it leaves is paid back by the next steps (counted as an overrun); at most measure_max_debt_s of debt
         # at the learned seconds per entry (under load a batch of 32 took 2-5 s, and the stream waited for the debt)
+        # (the bound uses what bulk batches cost per entry: small batches cost several times more per entry, and sizing
+        # the minimum by them kept every batch small; before any bulk batch the minimum is taken whole, once)
         paid = cap
-        k = int((max(self.credit, 0.0) + self.cfg.measure_max_debt_s) / max(self.cost.stage1_entry_s, 1e-3))
+        bulk = self.cost.stage1_bulk_s
+        k = int((max(self.credit, 0.0) + self.cfg.measure_max_debt_s) / max(bulk, 1e-3)) if bulk is not None else self.cfg.measure_min_batch
         cap = max(cap, min(self.cfg.measure_min_batch, self.cfg.measure_batch_max, k))
         holders = self._measured_holders() if (cap > paid and self.cfg.measure_debt_skip_inside) else []
         jobs: dict[int, list] = {}
