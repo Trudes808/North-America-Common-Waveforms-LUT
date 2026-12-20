@@ -13,7 +13,7 @@ import time
 from collections import Counter, defaultdict
 
 from ...core.types import DemodResult, Payload
-from ...core.wifi import ofdm_verify, psdu, special
+from ...core.wifi import ofdm_demod, ofdm_verify, psdu, special
 from ...core.wifi.frames import FrameSummary
 from ...stage2_verify.waveforms import wifi_direct_nan as s2
 from ..base import Demodulator, usable_handoff
@@ -36,7 +36,8 @@ def decode(iq, fs: float, fc: float, handoff: dict | None = None) -> DemodResult
         fe = s2.search(iq, fs)
         idx = sorted(special.evidence(fe, s2.PROTOCOLS)["hits"])
     d = DemodResult(WAVEFORM_ID)
-    res = psdu.decode(fe, idx[:MAX_PSDUS])
+    spans = handoff.get("box_spans") if handoff is not None else None      # file mode: every PSDU inside a detector box
+    res = psdu.decode(fe, ofdm_demod.pick_in_spans(fe, idx, MAX_PSDUS, spans, order=lambda fe_, ix, n: ix[:n]))
     s = FrameSummary()
     kinds = Counter()
     bodies = defaultdict(Counter)
