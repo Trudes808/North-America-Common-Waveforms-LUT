@@ -399,9 +399,9 @@ New tests: 34.
 
 | run | commit | result |
 |---|---|---|
-| fast suite (`pytest -q`, `NACW_BACKEND=numpy NACW_TEST_GPU=0`) | `7d87a97` | **915 passed**, 67 skipped (the GPU tests), 161 deselected. Main gives 882 + 33 of mine; the 34th is the data test |
-| `pytest -m "slow or not slow" tests/test_negative_sets.py` | `0c5e5fd` | **168 passed**. The later commits do not touch stage code |
-| `pytest -m data tests/test_live_replay_real.py` | `7d87a97` | 1 passed (19 s) |
+| fast suite (`pytest -q`, `NACW_BACKEND=numpy NACW_TEST_GPU=0`) | `efe357e` | **915 passed**, 67 skipped (the GPU tests), 161 deselected. Main gives 882 + 33 of mine; the 34th is the data test |
+| `pytest -m "slow or not slow" tests/test_negative_sets.py` | `7d87a97` | **168 passed**. The later commit touches only a tool |
+| `pytest -m data tests/test_live_replay_real.py` | `efe357e` | 1 passed (19 s) |
 | `test_real_captures` | | not run. I changed nothing on its path except the `ceiling` class attribute |
 
 ## Choices you might want otherwise
@@ -467,4 +467,4 @@ New tests: 34.
   - `file/all.json` (file-mode baselines)
   - `classify_split/` (`nacw classify --split-wide` on LMR)
   - `DESIGN.md`
-- Commits: d21b6a6, 26c1e1a, 2bcf0a6, c750bf8, 0c5e5fd, 7d87a97, 4b5dd45, plus this report.
+- Commits: d21b6a6, 26c1e1a, 2bcf0a6, c750bf8, 0c5e5fd, 7d87a97, efe357e, plus this report (a79f49e and its fix-up).
