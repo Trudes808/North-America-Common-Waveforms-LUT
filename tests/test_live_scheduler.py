@@ -71,7 +71,8 @@ class World:
         if s.get("label") is None:
             return Decision(None, [], "no entry passes")
         wfs = s.get("waveforms") or ([s["waveform"]] if s.get("waveform") else [])
-        m = FakeMatch({"id": s["label"].lower(), "label": s["label"], "waveforms": wfs})
+        m = FakeMatch({"id": s["label"].lower(), "label": s["label"], "waveforms": wfs,
+                       **({"coexist": s["coexist"]} if "coexist" in s else {}), **({"coexist_rare": s["coexist_rare"]} if "coexist_rare" in s else {})})
         return Decision(m, [m], "ok")
 
     def apply_ladder(self, t, s, best, matches, capiq, max_protocols=4, cache=None, alternatives=None):
@@ -92,6 +93,11 @@ class World:
     def run_stages(self, w, em, cand=None):
         """Co-resident waveforms: spec[fc]["siblings"][w] = {level, need_s, from_t (stream time it is on air)}."""
         k = self.key(em.fc)
+        if w == self.spec[k].get("waveform") and "followup_fields" in self.spec[k]:            # an identity follow-up decode
+            self.sib_calls.append((k, w, round(em.source.duration, 4), "FOLLOWUP"))
+            ff = self.spec[k]["followup_fields"]
+            return (VerifyResult(w, True, True, log10_pfa=-8.0),
+                    DemodResult(w, True, True, integrity_bits=40.0, fields=ff(em.source.duration) if callable(ff) else dict(ff)))
         sp = self.spec[k].get("siblings", {}).get(w, {})
         win = em.source.duration
         on = self.now_fn() >= sp.get("from_t", 0.0) and win >= sp.get("need_s", 0.0) - 1e-9 and sp.get("level")
@@ -339,9 +345,10 @@ def test_coresident_waveforms_after_settling(world):
     One verifies (stands in for HD Radio sidebands): its own stack entry. One is absent (stands in for SAME, on air only
     during an alert): tried with growing windows, remembered as absent, re-tried on its slow schedule, found when on."""
     w = world({100.0: {"label": "FM_broadcast", "waveform": "fm_broadcast", "waveforms": ["fm_broadcast", "lte_downlink", "pocsag", "dmr"],
+                       "coexist": ["lte_downlink", "pocsag", "dmr"], "coexist_rare": ["pocsag"],
                        "siblings": {"lte_downlink": {"level": "VERIFIED"}, "pocsag": {"level": "CONFIRMED", "from_t": 3.0}}}})
     from nacw.core import registry
-    cfg = LiveConfig(spot_check_every=0, split_wide=False, backoff_s=0.05, sibling_retry_s={"pocsag": 1.0})
+    cfg = LiveConfig(spot_check_every=0, split_wide=False, backoff_s=0.05, rare_retry_s=1.0)
     live = LiveClassifier(LIB, config=cfg)
     w.now_fn = lambda: live.now
     assert registry.verifier("lte_downlink") and registry.demodulator("pocsag")
@@ -366,7 +373,7 @@ def test_coresident_waveforms_after_settling(world):
 
 
 def test_coresident_waveforms_wait_behind_ordinary_work(world):
-    w = world({100.0: {"label": "FM_broadcast", "waveform": "fm_broadcast", "waveforms": ["fm_broadcast", "lte_downlink"],
+    w = world({100.0: {"label": "FM_broadcast", "waveform": "fm_broadcast", "waveforms": ["fm_broadcast", "lte_downlink"], "coexist": ["lte_downlink"],
                        "siblings": {"lte_downlink": {"level": "VERIFIED"}}},
                101.0: {"label": "B", "waveform": "fm_broadcast"}})
     live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False, intake_share=1.0))
@@ -376,3 +383,80 @@ def test_coresident_waveforms_wait_behind_ordinary_work(world):
     live.step(10.0)
     seq = [t["item"] for t in live.trace if t["item"] in ("attempt", "sibling")]
     assert seq == ["attempt", "attempt", "sibling"]
+
+
+def test_alternatives_are_not_probed_and_coexisting_ones_are_not_laddered(world):
+    """A record listing P25 or DMR (alternatives, no `coexist:`): nothing is probed after the entry settles. A record
+    whose `coexist:` names a waveform: the ladder of the live loop does not try it; it is probed after settling."""
+    w = world({100.0: {"label": "LMR", "waveform": "p25_phase1", "waveforms": ["p25_phase1", "dmr"]},
+               200.0: {"label": "AM", "waveforms": ["pocsag"], "coexist": ["pocsag"], "coexist_rare": ["pocsag"],
+                       "siblings": {"pocsag": {"level": "CONFIRMED"}}}})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False))
+    w.now_fn = lambda: live.now
+    run(live, [[det(100.0, 12, 0.02 * i, i), det(200.0, 10, 0.02 * i, i)] for i in range(40)], 10.0)
+    lmr = next(e for e in live.ledger.entries.values() if e.label == "LMR")
+    am = next(e for e in live.ledger.entries.values() if e.label == "AM")
+    assert lmr.state == "settled" and live._siblings_of(lmr) == [] and not any(c[1] == "dmr" for c in w.sib_calls)
+    assert am.waveforms == [] and am.state == "settled" and am.level == Level.CANDIDATE    # nothing for the ladder to try
+    assert [c[1] for c in w.sib_calls if c[0] == 200.0] == ["pocsag"]                     # the co-resident one was probed
+    assert any(e.kind == "sibling" and e.parent == am.eid for e in live.ledger.entries.values())
+    assert all(k != 200.0 for k, _, _ in w.calls)                                         # and never by the ladder
+
+
+def test_library_coexist_field_is_validated(tmp_path):
+    import pytest as _pt
+    from nacw.core.library import check_coexist, coexisting
+    check_coexist({"id": "x", "waveforms": ["a", "b"], "coexist": ["b"], "coexist_rare": ["b"]})
+    assert coexisting({"coexist": ["b"], "coexist_rare": ["b"]}) == (["b"], ["b"])
+    with _pt.raises(ValueError):
+        check_coexist({"id": "x", "waveforms": ["a"], "coexist": ["b"]})                  # not in waveforms
+    with _pt.raises(ValueError):
+        check_coexist({"id": "x", "waveforms": ["a", "b"], "coexist": ["b"], "coexist_rare": ["a"]})   # rare not in coexist
+    with _pt.raises(ValueError):
+        check_coexist({"id": "x", "waveforms": ["a", "b"], "coexist": "b"})               # not a list
+
+
+def test_spot_check_runs_the_verifier_and_opens_an_entry_when_it_misses_twice(world, monkeypatch):
+    """Same descriptor, different waveform (a DMR newcomer on a P25 channel): the descriptor test cannot see it; the
+    entry's verifier on a strong spot-checked detection can. One miss is not enough; two in a row open one entry."""
+    from nacw.core import registry
+    w = world({851.0: {"label": "P25", "waveform": "p25_phase1", "snr": 25.0, "later": {"label": "DMR", "waveform": "dmr"}}})
+    real = registry.verifier
+    calls = []
+
+    class FakeVer:
+        min_snr_db, min_duration_s, cost = 6.0, 0.0, 1.0
+
+        def __init__(self, wid):
+            self.waveform_id = wid
+
+        def verify(self, em, cand=None):
+            calls.append(em.source.duration)
+            on_air = "dmr" if 851.0 in w.later else "p25_phase1"
+            return VerifyResult(self.waveform_id, True, self.waveform_id == on_air)
+
+    monkeypatch.setattr(registry, "verifier", lambda wid: FakeVer(wid) if wid in ("p25_phase1", "dmr") else real(wid))
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=10, split_wide=False))
+    end = run(live, [[det(851.0, 25, 0.02 * i, i)] for i in range(60)], 10.0)
+    assert live.stats["spot_verify_runs"] >= 3 and live.stats["spot_verify_opens"] == 0 and len(live.ledger) == 1
+    assert all(L >= 0.2 - 1e-9 for L in calls)                                           # a window long enough for a P25 sync
+    w.later.add(851.0)
+    run(live, [[det(851.0, 25, end + 0.02 * i, 60 + i)] for i in range(60)], 10.0, t0=end)
+    labels = sorted(e.label for e in live.ledger.entries.values())
+    assert labels == ["DMR", "P25"] and live.stats["spot_verify_opens"] == 1 and live.stats["spot_suspect"] >= 1
+    live.cfg.spot_verify = False                                                           # the descriptor alone would not have
+
+
+def test_identity_followups_fill_missing_fields_within_a_bound(world):
+    """A confirmed FM entry without a call sign: up to identity_followups longer decodes, lowest priority, until its
+    demodulator's identity fields are filled; the level and label do not change."""
+    w = world({100.0: {"label": "FM_broadcast", "waveform": "fm_broadcast",
+                       "followup_fields": lambda dur: {"pi": "2D2F", "callsign": "KLBJ"} if dur >= 0.5 else {"pi": "2D2F"}}})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False, identity_followups=2, backoff_s=0.05))
+    w.now_fn = lambda: live.now
+    run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(100)], 10.0)
+    e = next(iter(live.ledger.entries.values()))
+    fol = [a for a in e.attempts if a.get("followup")]
+    assert e.level == Level.CONFIRMED and e.identity.get("callsign") == "KLBJ" and e.identity["pi"] == "2D2F"
+    assert 1 <= len(fol) <= 2 and fol[-1]["window_s"] >= 0.5 and len(w.calls) == 1           # the ladder ran once
+    assert live.stats["followups"] == len(fol) and live.stats["followup_fields"] >= 1

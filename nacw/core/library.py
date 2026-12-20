@@ -115,8 +115,10 @@ def entries_covering(manifest: dict, fc_hz: float) -> list[dict]:
 
 
 # --------------------------------------------------------------------------------------------- LUT library
-# keys of the descriptor layer (the former lut_library_usa.yaml); `waveforms` replaced its `decode`
-LIBRARY_ONLY_KEYS = ("new", "descriptor", "variants", "synth", "source", "requires_descriptors", "waveforms")
+# keys of the descriptor layer (the former lut_library_usa.yaml); `waveforms` replaced its `decode`. `coexist` names the
+# waveforms of `waveforms:` that are present together with the record's main one (an FM station's HD Radio sidebands and
+# the SAME bursts in its audio), not instead of it; `coexist_rare` those of them that are on air only now and then
+LIBRARY_ONLY_KEYS = ("new", "descriptor", "variants", "synth", "source", "requires_descriptors", "waveforms", "coexist", "coexist_rare")
 # keys a band-plan entry never had: dropped from the band-plan view
 _DESCRIPTOR_LAYER_KEYS = LIBRARY_ONLY_KEYS + ("requires_fields", "weights")
 DESCRIPTOR_WEIGHTS = {"symbol_rate": 3.0, "ofdm": 3.0, "chirp": 3.0, "pri": 2.0, "period": 2.0, "gap": 2.0, "pulse": 2.0,
@@ -231,6 +233,7 @@ def _load_folder(folder: Path, band_plan: bool) -> dict:
         for k in REQUIRED_ENTRY_KEYS:
             if k not in e:
                 raise ValueError(f"{p}: entry {eid} lacks '{k}'")
+        check_coexist(e, p)
         if e.get("new"):
             n_new += 1
             if band_plan:
@@ -257,6 +260,25 @@ def _load_folder(folder: Path, band_plan: bool) -> dict:
     m["_library_path"] = str(folder.resolve())
     m["_library_counts"] = {"extended": n_ext, "new": n_new}
     return m
+
+
+def check_coexist(e: dict, where="") -> None:
+    """`coexist:` lists waveforms of the record's own `waveforms:` (each once); `coexist_rare:` some of `coexist:`."""
+    co, rare, wf = e.get("coexist"), e.get("coexist_rare"), e.get("waveforms") or []
+    for name, lst, within in (("coexist", co, wf), ("coexist_rare", rare, co or [])):
+        if lst is None:
+            continue
+        if not isinstance(lst, list) or not all(isinstance(w, str) for w in lst) or len(set(lst)) != len(lst):
+            raise ValueError(f"{where}: entry {e.get('id')}: {name} must be a list of distinct waveform ids")
+        bad = [w for w in lst if w not in within]
+        if bad:
+            raise ValueError(f"{where}: entry {e.get('id')}: {name} {bad} not in its "
+                             + ("waveforms" if name == "coexist" else "coexist") + " list")
+
+
+def coexisting(e: dict) -> tuple[list[str], list[str]]:
+    """(waveforms present together with the record's main one, those of them on air only now and then)."""
+    return list(e.get("coexist") or []), list(e.get("coexist_rare") or [])
 
 
 def descriptor_fields(e: dict) -> list[str]:

@@ -21,6 +21,8 @@ descriptor:
   timing: {duty: {min: 0.98, max: 1.0}}
 requires: [bandwidth, temporal]
 waveforms: [noaa_weather_radio, eas_same_afsk]   # NBFM signature (verified ceiling); SAME headers confirm
+coexist: [eas_same_afsk]               # SAME bursts in the voice channel, together with it
+coexist_rare: [eas_same_afsk]          # alerts and weekly tests only
 
 synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 5.0e3, continuous: true}
 sweep:
