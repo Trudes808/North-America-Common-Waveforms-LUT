@@ -9,12 +9,15 @@ False alarm: k matching PPDUs among the n headers decoded, P(>= k) <= (n sum_j 2
 protocol's patterns (the smallest has 56 fixed bits), on top of the PHY tests of the front end.
 The channel is a measurement: P2P discovery uses channels 1 / 6 / 11 and NAN channel 6 and 149, but groups operate on any channel, so every Wi-Fi channel is searched.
 
+Events (phase 5F): one per matching PPDU, from its L-STF start to its end per L-SIG, on its 20 MHz channel
+(nacw.core.wifi.special.hit_events); bound_events is the bound above over any set of them, n of the whole search.
+
     search(iq, fs)   the shared front end of this band (cached; the five OFDM generation verifiers use the same one)
 """
 from __future__ import annotations
 
 from ...core.wifi import ofdm_verify, special
-from ..base import Verifier, log10_poisson_tail
+from ..base import Verifier
 
 WAVEFORM_ID = "wifi_direct_nan"
 PROTOCOLS = special.PROTOCOLS[WAVEFORM_ID]
@@ -39,8 +42,14 @@ class WifiDirectNanVerifier(Verifier):
     false_alarm = "(n sum_j 2^-bits_j)^k / k! over the n decoded MPDU headers and the protocol's fixed-field patterns (56 bits at least)"
     sources = ("Wi-Fi Alliance P2P Technical Specification (DIRECT- SSID, P2P IE OUI type 9)", "Wi-Fi Alliance NAN Specification via opendroneid-core-c wifi.c (SDF, cluster ID, OUI type 0x13)", "Linux include/linux/ieee80211.h (WLAN_OUI_TYPE_WFA_P2P)", "on air: DIRECT- group beacons with the P2P element and valid FCS on 2437 MHz")
 
+    evidence_form = "events"            # one event per PPDU whose first octets match (special.hit_events)
+
     def centres(self, em, cand=None):
         return ofdm_verify.channel_centres(em.fc, em.bw)
+
+    def bound_events(self, events, search):
+        """(n p)^k / k! over these matching PPDUs, n = the headers decoded in the whole search (special.bound_events)."""
+        return special.bound_events(events, search)
 
     def verify(self, em, cand=None):
         return ofdm_verify.verify_emission(self, em, cand)
@@ -49,7 +58,9 @@ class WifiDirectNanVerifier(Verifier):
         fe = search(iq, fs)
         ev = special.evidence(fe, PROTOCOLS)
         k = ev["k"]
-        pfa = log10_poisson_tail(ev["log10_lam"], k) if k else None
+        events = special.hit_events(fe, ev["hits"], fc, PROTOCOLS)
+        srch = special.search_of(ev)
+        pfa = self.bound_events(events, srch)
         idx = sorted(ev["hits"])
         meas = {"ppdus": int(fe.n), "headers_decoded": ev["n"], "matches": ev["kinds"],
                 "channel_mhz": round(fc / 1e6, 3), "social_channel": round(fc / 1e6) in SOCIAL_MHZ}
@@ -60,7 +71,8 @@ class WifiDirectNanVerifier(Verifier):
         else:
             evid = f"no Wi-Fi Direct / NAN structure in {ev['n']} non-HT headers ({fe.n} PPDUs) on {fc / 1e6:.0f} MHz"
         return self.result(pfa, score=float(k), evidence=evid, measurements=meas,
-                           handoff={"_fe": fe, "ppdus": idx, "kinds": {int(i): ev["hits"][i] for i in idx}})
+                           handoff={"_fe": fe, "ppdus": idx, "kinds": {int(i): ev["hits"][i] for i in idx}},
+                           events=events, search=srch)
 
 
 VERIFIER = WifiDirectNanVerifier()

@@ -14,6 +14,11 @@ files on these triples):
   EHT     the U-SIG CRC-4 (same definition; no EHT PPDU was on air in the captures)
 A single CRC-4 or CRC-8 never confirms: the cascade needs >= 24 bits net, so three HT / VHT PPDUs or six HE / EHT
 PPDUs that all pass. Stage 3 reads only management bodies and headers ("identify, do not intercept").
+
+Events (phase 5F): one per signalling-field CRC that passed (group "sig", its PPDU, SIG_BITS) and one per MPDU whose
+FCS passed (group "fcs", its PPDU's span, 32 bits), placed as ofdm_verify.ppdu_events. `check_events` turns any set
+of them into (integrity bits, ok, weak): per check, the bits net of log2 C(tried in the whole search, passed), summed;
+ok when the sum reaches the demodulator's CONFIRM_BITS.
 """
 from __future__ import annotations
 
@@ -27,6 +32,7 @@ from .frames import FrameSummary
 
 SIG_BITS = {"ht": 8, "vht": 8, "he": 4, "eht": 4}
 MAX_PSDUS = 96                 # DATA fields decoded per emission (management first: lowest rate, shortest)
+CHECKS = (("sig", "signalling CRC"), ("fcs", "FCS"))      # the two checks, in the order their bits are summed
 
 
 def _pick(fe, idx: list, max_n: int) -> list:
@@ -40,17 +46,20 @@ def _pick(fe, idx: list, max_n: int) -> list:
     return i[order[:max_n]].tolist()
 
 
-def confirm(fe, group: str, idx_pass: list | None = None, max_psdus: int = MAX_PSDUS) -> dict:
-    """The checks of a format group on the front end's PPDUs: SIG CRC triple, FCS triple, decoded MPDUs."""
+def confirm(fe, group: str, idx_pass: list | None = None, max_psdus: int = MAX_PSDUS, fc: float = 0.0) -> dict:
+    """The checks of a format group on the front end's PPDUs: SIG CRC triple, FCS triple, decoded MPDUs; `events`
+    (every check that passed, placed around the cut's centre fc) and `search` (the checks tried) for check_events."""
     ev = ofdm_verify.format_evidence(fe, group)
     out = {"group": group, "n_class": ev["n_class"], "k_sig": ev["k"], "sig": None, "fcs": None, "results": [],
-           "summary": FrameSummary()}
+           "summary": FrameSummary(), "events": [], "search": {}}
     if group in SIG_BITS:
         if group in ("ht", "vht"):
             # count the CRC-8 alone; tail and reserved bits are required (already in the pass mask)
             out["sig"] = (SIG_BITS[group], ev["n_class"], ev["k"])
         else:
             out["sig"] = (SIG_BITS[group], ev["n_class"], ev["k"])
+        out["events"] += ofdm_verify.ppdu_events(fe, ev["idx"], fc, kind="SIG", bits=SIG_BITS[group], group="sig")
+        out["search"]["sig_tried"] = int(ev["n_class"])
     decodable = []
     if group == "non_ht":
         decodable = ev["idx"] if idx_pass is None else idx_pass
@@ -65,7 +74,33 @@ def confirm(fe, group: str, idx_pass: list | None = None, max_psdus: int = MAX_P
         for r in res:
             for m in r.mpdus:
                 out["summary"].add(m, r.kind, rate_mbps=None, t_s=r.t_s)
+        out["events"] += ofdm_verify.ppdu_events(fe, [r.index for r in res for _ in r.mpdus], fc, kind="MPDU",
+                                                 bits=32.0, group="fcs")
+        out["search"]["fcs_tried"] = int(tried)
+    out["search"]["tried"] = sum(int(t[1]) for t in (out["sig"], out["fcs"]) if t is not None)
     return out
+
+
+def integrity_parts(events: list, search: dict) -> list:
+    """[(check, passed, tried, net bits)] of the checks (CHECKS order) that passed among `events`: the check bits of
+    the passes net of log2 C(tried, passed), tried = that check's count in the whole search (confirm's `search`)."""
+    from ...stage3_demod.base import integrity_from
+    out = []
+    for g, _ in CHECKS:
+        b = [e.bits for e in events if e.group == g]
+        if b:
+            n = int(search.get(f"{g}_tried", len(b)))
+            out.append((g, len(b), n, integrity_from(b, n)))
+    return out
+
+
+def check_events(events: list, search: dict, confirm_bits: float) -> tuple:
+    """(integrity bits, ok, weak) of a set of passed checks: integrity_parts summed, ok when the sum reaches
+    confirm_bits (one CRC-4 / CRC-8 alone never does), never weak. The whole band and a track's own subset."""
+    bits = 0.0
+    for _, _, _, net in integrity_parts(events, search):
+        bits += net
+    return bits, bool(bits >= confirm_bits), False
 
 
 def sig_fields(fe, group: str, ev_idx: list) -> dict:
