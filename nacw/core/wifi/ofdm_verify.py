@@ -55,7 +55,7 @@ ALL_CHANNELS = CH_2G4 + CH_5G + CH_6G
 SET_RULE = "set:" + ",".join(f"{c:.0f}" for c in ALL_CHANNELS) + ":3e6"
 CENTRE_RULE = "box"            # the pipeline's rule; the stage classes override centres() with channel_centres()
 MAX_CENTRES = 4
-MIN_BOX_HZ = 12e6              # a 20 MHz OFDM / 22 MHz DSSS PPDU occupies 16.6 / ~18 MHz: narrower boxes are not one
+MIN_BOX_HZ = 0.0               # phase 5F: no width rule (W2-A refused boxes under 12 MHz; own-evidence attribution replaced it)
 
 
 def channel_centres(fc_box: float, bw_box: float, channels=ALL_CHANNELS, max_n: int = MAX_CENTRES,
@@ -63,9 +63,9 @@ def channel_centres(fc_box: float, bw_box: float, channels=ALL_CHANNELS, max_n: 
     """20 MHz channel centres a detector box may hold: every channel whose centre lies inside the box less 8 MHz
     on each side (at least +-3 MHz around the box centre), nearest to the box centre first, at most max_n. Every
     20 MHz sub-channel of a wider PPDU carries the legacy preamble and the signalling fields, so any of them
-    serves the verifier. A box narrower than `min_box_hz` holds no Wi-Fi PPDU: no centre (its emission is not
-    tested against the channel it happens to sit in: the band is cut over the whole capture, so a narrow Bluetooth
-    box would otherwise inherit the channel's Wi-Fi verdict)."""
+    serves the verifier. A box narrower than `min_box_hz` gets no centre (0 since phase 5F: W2-A refused boxes under
+    12 MHz because the band is cut over the whole capture and a narrow Bluetooth box inherited the channel's Wi-Fi
+    verdict; the file pipeline now labels a box only from the PPDUs inside its own regions)."""
     if bw_box < min_box_hz:
         return []
     tol = max(0.5 * bw_box - 8e6, 3e6)
