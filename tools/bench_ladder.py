@@ -10,6 +10,7 @@ tests/test_real_captures.py runs it; NACW_BACKEND set per engine), with timers a
 
     measure    stage1_lut.measure_all (the stage-1 measurement of every track)
     ladder     pipeline.cascade.apply_ladder (stages 2 / 3 of every track, attribution and coexist included)
+    boxes      pipeline.cascade.add_box_labels (phase 6B: every detector box labelled from the pooled events; absent before)
     verify     every Verifier.verify call, per waveform: calls, calls that ran (not skipped), seconds (own time: a stage
                call made inside another is charged to the inner one), seconds of signal cut for it (the length of
                every band it extracted from the recording, cached cuts not counted again)
@@ -108,7 +109,7 @@ def instrumented(sync):
         clock.cut(len(y), fs)
         return y, fs, ts
     Emission.extract = extract
-    phases = {"measure_s": 0.0, "ladder_s": 0.0}
+    phases = {"measure_s": 0.0, "ladder_s": 0.0, "boxes_s": 0.0}
 
     def timed(fn, key):
         def w(*a, **k):
@@ -120,9 +121,11 @@ def instrumented(sync):
                 sync()
                 phases[key] += time.perf_counter() - t
         return w
-    saved_c = (cascade.measure_all, cascade.apply_ladder)
+    saved_c = (cascade.measure_all, cascade.apply_ladder, getattr(cascade, "add_box_labels", None))
     cascade.measure_all = timed(cascade.measure_all, "measure_s")
     cascade.apply_ladder = timed(cascade.apply_ladder, "ladder_s")
+    if saved_c[2] is not None:
+        cascade.add_box_labels = timed(saved_c[2], "boxes_s")
     try:
         yield clock, phases
     finally:
@@ -132,7 +135,9 @@ def instrumented(sync):
             else:
                 setattr(o, meth, own)
         Emission.extract = ext
-        cascade.measure_all, cascade.apply_ladder = saved_c
+        cascade.measure_all, cascade.apply_ladder = saved_c[:2]
+        if saved_c[2] is not None:
+            cascade.add_box_labels = saved_c[2]
 
 
 def check_rows(capture: str, measure: str, report: Path) -> list[str]:
@@ -149,16 +154,24 @@ def check_rows(capture: str, measure: str, report: Path) -> list[str]:
     old_by = by_capture(DATA / "real_regions_corrected.csv")[0]
     lad_by, sdw_cols = by_capture(DATA / "real_regions_ladder.csv")
     new = read_rows(report / "lut_regions.csv")
+    box_diffs = []
+    if (DATA / "real_boxes_summary.csv").exists():                 # phase 6B: the pinned box summary, as the test checks it
+        from tests._helpers import box_summary, compare_box_summary
+        pinned = [r for r in read_rows(DATA / "real_boxes_summary.csv") if r["capture"] == capture]
+        boxes = read_rows(report / "lut_boxes.csv") if (report / "lut_boxes.csv").exists() else []
+        tracks = {r["track"] for r in new}
+        box_diffs = compare_box_summary(pinned, box_summary(boxes)) if boxes else ["no lut_boxes.csv"]
+        box_diffs += [] if {b["track"] for b in boxes} <= tracks else ["box rows of unknown tracks"]
     if measure == "legacy":
         _, s1 = stage1_check(old_by[capture], new, capture)
         diffs = compare_regions(lad_by[capture], pinned_summaries_only(lad_by[capture], new), LADDER_COLUMNS + ["decode_summary"] + sdw_cols,
                                 map_old=False)
-        return s1 + diffs
+        return s1 + diffs + box_diffs
     new_s1, _ = batch_normalized(old_by[capture], new, sdw_cols)
     _, s1 = stage1_check(old_by[capture], new_s1, capture)
     new_lad, _ = batch_normalized(lad_by[capture], new, sdw_cols)
     new_lad = pinned_summaries_only(lad_by[capture], new_lad)
-    return s1 + compare_regions(lad_by[capture], new_lad, LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
+    return s1 + compare_regions(lad_by[capture], new_lad, LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False) + box_diffs
 
 
 def run_one(ota: Path, capture: str, engine: str, scratch: Path, profile_dir: Path | None) -> dict:
@@ -202,7 +215,8 @@ def run_one(ota: Path, capture: str, engine: str, scratch: Path, profile_dir: Pa
     fb = mb.fallback_count() if measure == "batch" else 0
     stages = {f"{w}/{s}": {k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()} for (w, s), r in sorted(clock.rows.items())}
     return {"capture": capture, "engine": engine, "total_s": round(total, 2), "measure_s": round(phases["measure_s"], 2),
-            "ladder_s": round(phases["ladder_s"], 2), "stages_s": round(sum(r["s"] for r in clock.rows.values()), 2),
+            "ladder_s": round(phases["ladder_s"], 2), "boxes_s": round(phases["boxes_s"], 2),
+            "stages_s": round(sum(r["s"] for r in clock.rows.values()), 2),
             "pinned_ok": not diffs and fb == 0, "diffs": diffs[:50], "n_diffs": len(diffs), "fallbacks": fb, "stages": stages,
             "report": str(report)}
 
@@ -211,17 +225,18 @@ def table(results: list[dict]) -> str:
     engines = list(dict.fromkeys(r["engine"] for r in results))
     caps = list(dict.fromkeys(r["capture"] for r in results))
     by = {(r["capture"], r["engine"]): r for r in results}
-    L = ["## Per capture (seconds: measurement / ladder / whole run; pinned rows reproduced?)", "",
+    L = ["## Per capture (seconds: measurement / ladder / box labels / whole run; pinned rows reproduced?)", "",
          "| capture | " + " | ".join(engines) + " |", "|---|" + "---|" * len(engines)]
     for c in caps:
         cells = []
         for e in engines:
             r = by.get((c, e))
-            cells.append("" if r is None else f"{r['measure_s']:.1f} / {r['ladder_s']:.1f} / {r['total_s']:.1f} "
+            cells.append("" if r is None else f"{r['measure_s']:.1f} / {r['ladder_s']:.1f} / {r.get('boxes_s', 0.0):.2f} / {r['total_s']:.1f} "
                          f"{'ok' if r['pinned_ok'] else 'DIFF ' + str(r['n_diffs']) + (' fb ' + str(r['fallbacks']) if r['fallbacks'] else '')}")
         L.append(f"| {c[:44]} | " + " | ".join(cells) + " |")
     L.append("| **sum** | " + " | ".join(f"{sum(by[(c, e)]['measure_s'] for c in caps if (c, e) in by):.1f} / "
                                         f"{sum(by[(c, e)]['ladder_s'] for c in caps if (c, e) in by):.1f} / "
+                                        f"{sum(by[(c, e)].get('boxes_s', 0.0) for c in caps if (c, e) in by):.2f} / "
                                         f"{sum(by[(c, e)]['total_s'] for c in caps if (c, e) in by):.1f}" for e in engines) + " |")
     L += ["", "## Per waveform and stage (own seconds; calls / ran; seconds of signal cut; s per signal-second)", ""]
     for e in engines:
@@ -270,7 +285,7 @@ def main(argv=None) -> int:
             r = run_one(ota, cap, e, scratch, Path(a.profile) if a.profile else None)
             results.append(r)
             top = sorted(r["stages"].items(), key=lambda kv: -kv[1]["s"])[:4]
-            print(f"{n:10s} {e:12s} measure {r['measure_s']:7.1f}  ladder {r['ladder_s']:7.1f}  total {r['total_s']:7.1f}  "
+            print(f"{n:10s} {e:12s} measure {r['measure_s']:7.1f}  ladder {r['ladder_s']:7.1f}  boxes {r['boxes_s']:5.2f}  total {r['total_s']:7.1f}  "
                   f"{'pinned ok' if r['pinned_ok'] else 'PINNED DIFF ' + str(r['n_diffs'])}  top: "
                   + ", ".join(f"{k} {v['s']:.1f}" for k, v in top), flush=True)
             for d in r["diffs"][:5]:
