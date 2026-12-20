@@ -21,7 +21,7 @@ import numpy as np
 from ...core.ble import le_phy
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import bluetooth_le_data as s2
-from ..base import Demodulator, usable_handoff
+from ..base import CONFIRM_BITS, Demodulator, integrity_bits, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 LLID = {1: "empty / L2CAP continuation", 2: "L2CAP start", 3: "LL control"}
@@ -57,7 +57,7 @@ def decode_le_data(y, fs: float, fc: float, handoff: dict | None = None) -> Demo
                 best = (r, p_, nw, b_, c_, k_, fe_)
         rate, pk, n_win, b, conf, kind, fe = best
     good = s2.good_packets(pk, rate)
-    d.search = dict(s2.search_size(good), rate=rate)
+    d.search = dict(s2.search_size(good), rate=rate, n_win=int(n_win))
     d.events = s2.packet_events(fe, [p for p in good if p.crc_init is not None], fc, rate) if fe is not None else []
     d.n_tried = len(pk)
     fields = {"channel_index": ch, "phy": f"LE {rate / 1e6:.0f}M", "links": {}, "candidates": len(pk)}
@@ -115,6 +115,37 @@ class BluetoothLeData(Demodulator):
 
     def check_events(self, events, search):
         return link_check(events, search)
+
+    # phase 6B: a link confirms only across PDUs (distinct PDUs of one AA on one CRCInit); once its AA and CRCInit are
+    # confirmed somewhere in the recording, one PDU passing its CRC under them is evidence of its own (pipeline/boxes.py)
+    identity_linked = True
+
+    def confirmed_identities(self, events, search):
+        """{AA: CRCInit} of the links these packets confirm on their own: k distinct PDUs on one CRCInit, 24 (k - 1)
+        bits net of log2 sum_g C(n_g, k) over every AA group of the whole search (link_check's figure per link), at
+        least CONFIRM_BITS. The advertising AA (its CRCInit is the standard's) names no link: never."""
+        if not events:
+            return {}
+        conf = le_phy.confirmed_links([e.stats["packet"] for e in events])
+        out = {}
+        for aa, v in conf.items():
+            if aa == le_phy.ADV_AA:
+                continue
+            k = v["agree"]
+            bits = (24 * (k - 1) * s2.LOG10_2 - s2._log10_sum_comb(search.get("sizes", []), k)) / s2.LOG10_2
+            if k >= 2 and bits >= CONFIRM_BITS:
+                out[aa] = v["crc_init"]
+        return out
+
+    def check_linked(self, events, search, known, n_known):
+        """k distinct PDUs of known links passing their CRC-24 under the known CRCInit (s2.linked_pdus): each carries
+        a 32-bit AA that must be one of n_known and a CRC-24, 56 - log2 n_known bits, net of log2 C(N, k) over the
+        windows N of the whole search (integrity_bits); ok with one."""
+        pk = s2.linked_pdus(events, known)
+        if not pk:
+            return 0.0, False, False
+        k = len(pk)
+        return integrity_bits(k * (56.0 - math.log2(max(int(n_known), 1))), int(search.get("n_win", k)), k), True, False
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_le_data(iq, fs, fc, usable_handoff(ver, fc, fs))

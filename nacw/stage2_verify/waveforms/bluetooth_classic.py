@@ -55,7 +55,7 @@ from ...core.dsp.segments import run_labels, segment_median
 from ...core.fec.window_code import byte_tables, error_table, integer_xp, lookup, sliding_words, window_syndromes
 from ...core.dsp.recent import RecentResults
 from ...core.events import burst_event, burst_index
-from ..base import LOG10_2, Verifier, log10_ball
+from ..base import LOG10_2, Verifier, log10_ball, poisson_bound
 
 WAVEFORM_ID = "bluetooth_classic"
 
@@ -416,6 +416,18 @@ class BluetoothClassicVerifier(Verifier):
             return None
         pfa, _, _ = bound(hits_of(events), int(search.get("n", 1)))
         return pfa
+
+    def bound_linked(self, events, search, known, n_known):
+        """Identity-linked (phase 6B): the access codes among these whose LAP is one of the n_known LAPs confirmed
+        elsewhere in the recording. Such a window must also match one of n_known 24-bit LAPs: each distinct packet's term
+        is hit_log10_p(h) x n_known / 2^24, and k of them among the N windows of the whole search are bounded by the
+        Poisson form (poisson_bound). None without such a packet."""
+        by: dict = {}
+        for h in hits_of(events):
+            if h["lap"] in known and not is_iac(h["lap"]):
+                by.setdefault(h["lap"], []).append(h)
+        ps = [hit_log10_p(h) - 24 * LOG10_2 + math.log10(max(int(n_known), 1)) for hs in by.values() for h in distinct_packets(hs)]
+        return poisson_bound(ps, float(search.get("n", 1))) if ps else None
 
     def verify(self, em, cand=None):
         """Base-class verify, remembered per (capture, time window, channels, SNR skip): the result depends on nothing
