@@ -393,6 +393,17 @@ def test_band_cover_is_the_union_of_the_events_bands_over_the_box_width():
     assert bx.band_cover(evs[:1], 2401.1e6, 2401.3e6) == pytest.approx(1.0)                # the box inside the event
 
 
+def test_an_event_narrower_than_the_detector_bin_counts_one_bin_wide():
+    """No box is narrower than the detector's bin: a 7.6 kHz DMR burst explains the one-bin (97.7 kHz) box around it,
+    covers a third of a three-bin box, and stays the contents of a 2.1 MHz box over a trunked system."""
+    dmr = [_pk(0.01, band=(460.0e6 - 3.8e3, 460.0e6 + 3.8e3))]
+    one_bin = 25e6 / 256
+    assert bx.band_cover(dmr, 460.0e6 - one_bin / 2, 460.0e6 + one_bin / 2) == pytest.approx(0.078, abs=1e-3)
+    assert bx.band_cover(dmr, 460.0e6 - one_bin / 2, 460.0e6 + one_bin / 2, one_bin) == pytest.approx(1.0)
+    assert bx.band_cover(dmr, 460.0e6 - 1.5 * one_bin, 460.0e6 + 1.5 * one_bin, one_bin) == pytest.approx(1 / 3)
+    assert bx.band_cover(dmr, 459.0e6, 461.1e6, one_bin) < bx.BAND_COVER_MIN
+
+
 def test_a_narrow_event_inside_a_wide_box_is_its_contents_not_its_label():
     """A 1 MHz packet inside a 20 MHz burst box (a BLE packet in a Wi-Fi PPDU box) is the box's contents: the box is
     reported `contains`, never labelled by it; the same packet in a box of its own width labels it."""

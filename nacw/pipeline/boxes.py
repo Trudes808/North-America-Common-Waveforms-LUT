@@ -316,14 +316,24 @@ def _linked(it: Pooled, own_v: list, own_d: list, known: dict, n_known: int):
     return v, d
 
 
-def band_cover(events: list, f_lo: float, f_hi: float) -> float:
+def band_cover(events: list, f_lo: float, f_hi: float, min_hz: float = 0.0) -> float:
     """The fraction of the box's width [f_lo, f_hi] the union of these events' bands covers (round 3: a waveform
     labels a box only from BAND_COVER_MIN up; a 1 MHz packet inside a 22 MHz burst box, or twelve 12.5 kHz channels in
-    a 2.7 MHz merged box, are the box's contents, not its label)."""
+    a 2.7 MHz merged box, are the box's contents, not its label). An event narrower than min_hz (the detector's bin:
+    no box is narrower) counts as min_hz wide about its centre, so a 12.5 kHz DMR burst explains the one-bin 98 kHz box
+    the detector drew around it."""
     w = f_hi - f_lo
     if w <= 0:
         return 1.0 if events else 0.0
-    iv = sorted((max(e.f_lo, f_lo), min(e.f_hi, f_hi)) for e in events if min(e.f_hi, f_hi) > max(e.f_lo, f_lo))
+
+    def span(e):
+        lo, hi = float(e.f_lo), float(e.f_hi)
+        if hi - lo < min_hz:
+            c = 0.5 * (lo + hi)
+            lo, hi = c - 0.5 * min_hz, c + 0.5 * min_hz
+        return max(lo, f_lo), min(hi, f_hi)
+
+    iv = sorted(x for x in map(span, events) if x[1] > x[0])
     tot, cur = 0.0, None
     for a, z in iv:
         if cur is None or a > cur[1]:
@@ -479,7 +489,7 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
         n_ev = max(len(o["v"]), len(o["d"]))
         mine = 1 if (track_cl is not None and it.waveform == track_cl.waveform_id) else 0
         rank = (int(level), mine, 1 if it.role == "ladder" else 0, round(conf, 6), n_ev)
-        cov = band_cover(o["v"] + o["d"], reg.f_lo, reg.f_hi)
+        cov = band_cover(o["v"] + o["d"], reg.f_lo, reg.f_hi, float(getattr(reg, "bin_hz", 0.0) or 0.0))
         b.covers[it.waveform] = max(b.covers.get(it.waveform, 0.0), cov)
         if cov < BAND_COVER_MIN:                            # it is inside the box, not the box: contents
             if level >= Level.VERIFIED:
