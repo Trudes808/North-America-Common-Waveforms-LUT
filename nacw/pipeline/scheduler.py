@@ -153,6 +153,9 @@ class LiveConfig:
     measure_batch_max: int = 256          # pending entries measured together in one batched stage-1 call
     measure_min_batch: int = 32           # a stage-1 batch takes at least this many waiting entries, whatever the credit (phase 7S
                                           # round 2: bulk batches measure several times more per second than batches of one)
+    measure_max_debt_s: float = 0.5       # ... with at most this much debt at the learned seconds per entry
+    measure_debt_skip_inside: bool = True # ... and past the credit, not a box inside a measured pending entry (a carrier's
+                                          # fragments wait to be folded when it settles instead of being measured and tried)
     measure_windows: str = "pow2"         # batch engine, the length of a stage-1 window: "pow2" (2^k samples of the measured
                                           # band, k between log2 of measure_min_samples and of measure_max_samples: the newest
                                           # part of a long evidence, a short one lengthened backwards), "grid" (round 1: 4-7 x
@@ -957,13 +960,19 @@ class LiveClassifier:
         cap = max(1, min(cap, int(max(self.credit, 0.0) / max(self.cost.stage1_entry_s, 1e-3)) if self.credit < self.cfg.max_credit_s else cap))
         # a batch costs ~50 ms of launches per group whatever its size: batches of one or two (all a frame's credit pays for at
         # 1x) measure a fifth of what the same seconds measure in bulk, so a batch takes at least measure_min_batch entries
-        # and the debt it leaves is paid back by the next steps (counted as an overrun)
-        cap = max(cap, min(self.cfg.measure_min_batch, self.cfg.measure_batch_max))
+        # and the debt it leaves is paid back by the next steps (counted as an overrun); at most measure_max_debt_s of debt
+        # at the learned seconds per entry (under load a batch of 32 took 2-5 s, and the stream waited for the debt)
+        paid = cap
+        k = int((max(self.credit, 0.0) + self.cfg.measure_max_debt_s) / max(self.cost.stage1_entry_s, 1e-3))
+        cap = max(cap, min(self.cfg.measure_min_batch, self.cfg.measure_batch_max, k))
+        holders = self._measured_holders() if (cap > paid and self.cfg.measure_debt_skip_inside) else []
         jobs: dict[int, list] = {}
         n = 0
         for eid in order:
             if n >= cap:
                 break
+            if n >= paid and eid != first and holders and self._held(eid, holders):
+                continue                                  # past the credit, a box inside a measured pending entry waits
             ev = self._intake_evidence(eid)
             if not ev or not self._batchable(ev):
                 continue
@@ -981,6 +990,23 @@ class LiveClassifier:
             self.stats["stage1_batches"] += 1
             for (eid, key, t, view, dets, dt_track), sdw in zip(grp, sdws):
                 self._pre[eid] = (key, (t, view, dets, sdw, dt_track + dt / len(grp)))
+
+    def _measured_holders(self) -> list:
+        """(f_lo, f_hi, slack) of the widest box of every pending entry already measured at CANDIDATE or better: an
+        unmeasured box inside one is likely a fragment of it, settled for free when that entry verifies (a carrier's
+        band, _absorb_fragments) or not at all."""
+        out = []
+        for o in self.ledger.entries.values():
+            if o.state == "pending" and o.level >= Level.CANDIDATE and o.eid in self._s1 and o.footprints:
+                fp = max(o.footprints, key=lambda f: f.bw)
+                out.append((fp.f_lo, fp.f_hi, self.ledger.tol.channel_slack_bins * fp.bin_hz))
+        return out
+
+    def _held(self, eid: str, holders: list) -> bool:
+        e = self.ledger.entries.get(eid)
+        if e is None or not e.footprints:
+            return False
+        return any(all(fp.f_lo >= lo - s and fp.f_hi <= hi + s and fp.bw < hi - lo for fp in e.footprints) for lo, hi, s in holders)
 
     def _band_stats(self, look: str, t: Track, sdw: dict, offset: float) -> dict:
         """Hop / ACK / advertising-triplet statistics of a band from the coarse bursts of the recent measurements in

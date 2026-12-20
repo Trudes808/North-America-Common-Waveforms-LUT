@@ -347,19 +347,31 @@ class Entry:
     absent: dict = field(default_factory=dict)             # co-resident waveforms tried and not found: {waveform: {t, n, why}}
 
     # ------------------------------------------------------------------ geometry
-    @property
-    def f_lo(self) -> float:
-        lo = [fp.f_lo for fp in self.footprints]
+    def span(self) -> tuple[float, float]:
+        """(f_lo, f_hi): the footprints and the channel. Cached until a footprint is added or replaced (add_footprint
+        counts its changes in `_fpv`) or the channel changes (phase 7S round 2: the gate asks every entry's span for
+        every detection, 7 M times in 5 s of the 100 MSps capture)."""
+        fps = self.footprints
+        key = (len(fps), self.__dict__.get("_fpv", 0), self.channel)
+        c = self.__dict__.get("_span")
+        if c is not None and c[0] == key:
+            return c[1]
+        lo = [fp.f_lo for fp in fps]
+        hi = [fp.f_hi for fp in fps]
         if self.channel:
             lo.append(self.channel[0] - 0.5 * self.channel[1])
-        return min(lo)
+            hi.append(self.channel[0] + 0.5 * self.channel[1])
+        v = (min(lo), max(hi))
+        self.__dict__["_span"] = (key, v)
+        return v
+
+    @property
+    def f_lo(self) -> float:
+        return self.span()[0]
 
     @property
     def f_hi(self) -> float:
-        hi = [fp.f_hi for fp in self.footprints]
-        if self.channel:
-            hi.append(self.channel[0] + 0.5 * self.channel[1])
-        return max(hi)
+        return self.span()[1]
 
     @property
     def fc(self) -> float:
@@ -444,6 +456,7 @@ class Entry:
         if len(self.footprints) >= max_n:
             self.footprints.remove(min(self.footprints, key=lambda x: x.n))
         self.footprints.append(Footprint(f_lo, f_hi, bin_hz))
+        self.__dict__["_fpv"] = self.__dict__.get("_fpv", 0) + 1
 
     # ------------------------------------------------------------------ label
     @property
@@ -530,7 +543,13 @@ class Ledger:
     # ------------------------------------------------------------------ queries
     def overlap(self, f_lo: float, f_hi: float, states: tuple = STATES) -> list[Entry]:
         """Entries whose span overlaps [f_lo, f_hi] (any of the given states)."""
-        return [e for e in self.entries.values() if e.state in states and e.f_lo < f_hi and e.f_hi > f_lo]
+        out = []
+        for e in self.entries.values():
+            if e.state in states:
+                lo, hi = e.span()
+                if lo < f_hi and hi > f_lo:
+                    out.append(e)
+        return out
 
     def stack(self, f_hz: float, states: tuple = STATES) -> list[Entry]:
         """What the ledger holds at one frequency: every entry whose span contains it, best level first."""
@@ -547,7 +566,7 @@ class Ledger:
         """Verified licensed carriers (carrier_channel; settled, or verified and waiting to confirm) whose occupied band
         holds this box: the gate explains a fragment of a carrier without measuring it. Best level first, then the most
         often seen."""
-        hits = [e for e in self.entries.values() if e.state in states and e.in_carrier(f_lo, f_hi, bin_hz, self.tol)]
+        hits = [e for e in self.entries.values() if e.carrier and e.state in states and e.in_carrier(f_lo, f_hi, bin_hz, self.tol)]
         return sorted(hits, key=lambda e: (-int(e.level), -e.detections, e.eid))
 
     def novelty(self, f_lo: float, f_hi: float, bin_hz: float, params: Params, states: tuple = STATES,
