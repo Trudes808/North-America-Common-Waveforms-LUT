@@ -47,6 +47,7 @@ SCS_LIST = (15e3, 30e3)
 N_GROUPS = 30
 N_LABELS = 60
 MAX_RB = 273
+CP_COMB_MIN_M = 24                                        # the CP-OFDM comb form: at least 2 RB (W2-B coordinator)
 ALLOWED_M = tuple(12 * n for n in range(1, MAX_RB + 1))   # CP-OFDM: any width; DFT-s-OFDM: 2^a 3^b 5^c (all tested)
 PATTERNS = ((0, 4), (0, 5), (0, 6), (0, 7), (0, 8), (0, 9), (0, 10),
             (0, 3, 6), (0, 4, 7), (0, 4, 8), (0, 5, 9), (0, 5, 10), (0, 3, 6, 9))
@@ -276,7 +277,9 @@ def _symbol_tables(fe, hyp, sc, lam_comb, comb_ok_lambda):
         arg[k] = np.where(better, i, arg[k])
     Lc = np.zeros(B * S)
     argc = np.full(B * S, -1, dtype=np.int64)
-    lc = lam_comb.reshape(-1)
+    # the comb-only (CP-OFDM) form needs >= CP_COMB_MIN_M subcarriers: with 1 RB (6 REs per comb) a 15 kHz OFDM data
+    # symbol seen on the 30 kHz grid passed the comb test (one false verification in the 189 synthetic captures)
+    lc = np.where(np.repeat(hyp.M >= CP_COMB_MIN_M, 2), lam_comb.reshape(-1), 0.0)
     for i in range(H * 2):
         k = key[i]
         if lc[i] > Lc[k]:
