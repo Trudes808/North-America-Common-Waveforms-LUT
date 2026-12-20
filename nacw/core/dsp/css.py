@@ -86,3 +86,35 @@ def log10_p_window(x, M: int):
     lp = math.log10(M) - 2 * (M - 1) * xp.log10(1 + u) + xp.log10(1 + 2 * x / (1 + u))
     return xp.minimum(lp, 0.0)
 
+
+
+def noise_variance(z, nfft: int = 256):
+    """Per-sample noise power of a channel: the 30th percentile over frequency of its time-averaged periodogram (a
+    signal that holds fewer than 70 % of the bins does not move it; one that holds more raises it, which only makes
+    `window_purity` stricter)."""
+    xp = xp_of(z)
+    n = (z.shape[-1] // nfft) * nfft
+    if n < nfft:
+        return float(to_host_scalar(xp.mean(xp.abs(z) ** 2))) if z.shape[-1] else 0.0
+    X = fft_of(z).fft(z[:n].reshape(-1, nfft), axis=-1)
+    P = xp.mean(X.real ** 2 + X.imag ** 2, axis=0) / nfft
+    return float(to_host_scalar(xp.percentile(P, 30)))
+
+
+def to_host_scalar(a) -> float:
+    return float(a.get()) if hasattr(a, "get") else float(a)
+
+
+def window_purity(P, am, var: float):
+    """Share of a window's signal power (its power over the noise of its 2^sf folded bins, each 2 x OS x 2^sf x var) that
+    lies in the peak bin and its two neighbours: about 0.5-0.9 for a LoRa symbol whatever the SNR (one tone, split by the
+    wrap into two partial tones), well under that for a signal whose dechirped power spreads over many bins (a strong FSK,
+    FM or pulsed signal that only partly follows the chirp). 0 when the window holds no power over the noise."""
+    xp = xp_of(P)
+    M = P.shape[-1]
+    nf = 2.0 * OS * M * var
+    r = xp.arange(P.shape[0])
+    am = xp.asarray(am)
+    pk = P[r, am] + P[r, (am - 1) % M] + P[r, (am + 1) % M] - 3.0 * nf
+    ex = xp.sum(P, axis=-1) - M * nf
+    return xp.where(ex > 0, pk / xp.maximum(ex, 1e-30), 0.0)

@@ -8,24 +8,30 @@ Stage-2 verifier (conventions: nacw/stage2_verify/base.py; front end: nacw/core/
   search(iq, fs)      the cut's carrier from its spectrum (the box centre when no band stands out); for every bandwidth
                       BW in 62.5 / 125 / 250 / 500 kHz the cut at 2 x BW, and for every SF 5..12 whose symbol fits the
                       record 4 times: windows of one symbol at 8 offsets of the symbol grid, folded dechirp spectra,
-                      each window's p-value under noise (css.window_scores); a HIT is a window with log10 p <= -3; a RUN
-                      is >= 3 consecutive hits on one grid. Runs of one emission found under several grids or
-                      hypotheses are one packet (the best bound kept); a run of data symbols that starts 2.25 symbols
-                      after a run ending in preamble + sync word, on the grid shifted by a quarter symbol, is the same
-                      packet. Returns (packets, search size).
+                      each window's p-value under noise (css.window_scores) and its purity (css.window_purity: share of
+                      its power over the noise in the peak bin +-1); a HIT is a window with log10 p <= -3 and purity
+                      >= 0.45; a RUN is >= 3 consecutive hits on one grid. Runs of one emission found under several grids
+                      or hypotheses are one packet (the band it occupies picks the bandwidth, then the best bound); a
+                      run of data symbols after a framed run's preamble / sync windows joins it. A packet counts only
+                      when LoRa-structured: a frame (preamble + SFD) or >= 16 data symbols. Returns (packets, size).
   frame(...)          inside a packet: preamble (>= 4 identical symbols), sync word (the next two symbols, 8 x nibble
                       bins after the preamble bin), SFD (the next two windows dechirp as down-chirps) -> where the data
                       symbols start, for stage 3.
   VERIFIER            LoraVerifier: verified when the Poisson bound over the packets is below 1e-4.
 
-False alarm (noise: the folded FFT bins of white Gaussian noise are i.i.d. Gamma(2); css.log10_p_window is exact for one
-window and takes the union over its 2^SF bins). A packet of n windows whose p-values multiply to pi has, at one start
-position and length, probability log10_gamma_tail(n, -ln pi) (the product of n independent uniform p-values; each window
-p is floored at 1e-12 so that no single window carries the packet). Over the search: poisson_bound with N = sum over the
-hypotheses (BW, SF, 8 grid offsets) of W^2 (start positions x run lengths, W the windows of that hypothesis). What other
-waveforms do not have: a tone, FSK, OOK or a noise-like (OFDM, DSSS) signal dechirps into a spread spectrum, not one bin;
-a chirp of the same slope that is not cyclically shifted by data would only make one long run of identical bins (it is
-reported as a preamble, still LoRa-like); measured on the negative sets (tests/test_negative_sets.py).
+False alarm, noise: the folded FFT bins of white Gaussian noise are i.i.d. Gamma(2); css.log10_p_window is exact for one
+window and takes the union over its 2^SF bins (measured on 1.3e5 noise windows: 0.0096 of them at p <= 0.01). A packet of
+n windows whose p-values multiply to pi has, at one start position and length, probability log10_gamma_tail(n, -ln pi)
+(the product of n independent uniform p-values). Over the search: poisson_bound with N = sum over the hypotheses (BW, SF,
+8 grid offsets) of W^2 (start positions x run lengths, W the windows of that hypothesis). The purity gate and the
+structure rule only remove hits, so the bound holds as stated.
+Other waveforms: a strong signal that follows the chirp for part of a window (FM with tone modulation, FSK, pulses) beats
+the noise model, so the noise bound alone does not protect against it (without the two rules below 7 of the 31 other test
+transmitters verified at 20 dB: BR/EDR, DMR, FLEX, FM broadcast, HD Radio, ERT, Mode S). What they do not have: (1) a
+dechirped symbol is ONE tone, so most of a window's power over the noise sits in the peak bin and its neighbours (purity
+0.42-0.9 for LoRa at -5 to 30 dB; most foreign hits 0.3 or less); (2) a LoRa packet is a frame (identical up-chirps, then
+two down-chirps) or a long run of data symbols. Measured on the negative sets (tests/test_negative_sets.py: 0 of 31 at 20
+dB, 0 of 25 noise records) and on the real ISM 900 tracks (none of the 9.6 kbit/s FSK hopper's bursts verifies).
 
 Measured: bandwidth, SF, symbol count, carrier offset (spectrum), preamble length, sync word, SFD.
 
@@ -54,6 +60,8 @@ HIT_LOG10_P = -3.0                # a window is a hit at or below this
 RUN_MIN = 3                       # windows in a run
 WINDOW_FLOOR = -300.0             # numerical floor of a window's log10 p inside a packet bound
 PRE_MIN = 4                       # identical symbols that make a preamble
+PURITY_MIN = 0.45                 # css.window_purity of a hit (LoRa symbols: 5th percentile 0.42-0.44, median 0.7-0.8)
+LONG_RUN = 16                     # data symbols an unframed run needs
 SYNC_WORDS = {0x34: "LoRaWAN public", 0x12: "private / plain LoRa", 0x2B: "Meshtastic"}
 
 
@@ -131,7 +139,7 @@ def _hypotheses(n_cut: int, fs: float):
             yield bw, sf
 
 
-def frame(z, sf: int, grid: int, am: np.ndarray, lp: np.ndarray, a: int, b: int):
+def frame(z, sf: int, grid: int, am: np.ndarray, lp: np.ndarray, a: int, b: int, var: float = 0.0):
     """Preamble / sync word / SFD inside a run [a, b) of windows on grid offset `grid` (windows of OS * 2^sf samples):
     returns a dict, with "data_start" (sample of z) when the SFD was found."""
     M = 1 << sf
@@ -164,8 +172,10 @@ def frame(z, sf: int, grid: int, am: np.ndarray, lp: np.ndarray, a: int, b: int)
         return out
     st = np.concatenate([cands, cands + N])
     Pd = css.folded_spectra(z, sf, xp.asarray(st), ref=css.base_upchirp_ref(sf, xp))
-    _, lpd = css.window_scores(Pd)
+    amd, lpd = css.window_scores(Pd)
+    pud = to_host(css.window_purity(Pd, amd, var)).reshape(2, len(cands))
     lpd = to_host(lpd).reshape(2, len(cands))
+    lpd = np.where(pud >= PURITY_MIN, lpd, 0.0)             # a down-chirp window must be pure too
     k = int(np.argmin(lpd.max(axis=0)))
     if float(lpd[:, k].max()) > HIT_LOG10_P:
         return out
@@ -194,9 +204,11 @@ def search(iq, fs: float, hyps=None):
     packets: list[dict] = []
     n_search = 0.0
     zs: dict = {}
+    var: dict = {}
     for bw, sf in (hyps or list(_hypotheses(iq.shape[-1], fs))):
         if bw not in zs:
             zs[bw] = css.to_chip_rate(iq, fs, f_off, bw)
+            var[bw] = css.noise_variance(zs[bw][0])
         z, fz = zs[bw]
         M = 1 << sf
         N = css.OS * M
@@ -208,20 +220,33 @@ def search(iq, fs: float, hyps=None):
         starts = xp.asarray(np.concatenate([o + N * np.arange(W) for o in offs]))
         P = css.folded_spectra(z, sf, starts)
         am_d, lp_d = css.window_scores(P)
+        pur = to_host(css.window_purity(P, am_d, var[bw])).reshape(GRID, W)
         am = to_host(am_d).reshape(GRID, W).astype(np.int64)
         lp = to_host(lp_d).reshape(GRID, W).astype(np.float64)
         for g, o in enumerate(offs):
-            for a, b in _runs(lp[g] <= HIT_LOG10_P, RUN_MIN):
+            for a, b in _runs((lp[g] <= HIT_LOG10_P) & (pur[g] >= PURITY_MIN), RUN_MIN):
                 packets.append({"bw": bw, "sf": sf, "fs_z": fz, "grid": int(o), "w0": a, "w1": b, "t0": (o + a * N) / fz,
                                 "t1": (o + b * N) / fz, "lp": lp[g, a:b].copy(), "am": am[g, a:b].copy(),
                                 "log10_p": packet_log10_p(lp[g, a:b]), "_am_row": am[g], "_lp_row": lp[g]})
     packets = _dedupe(packets, _occupancy_of(iq, fs, f_off))
     for p in packets:                                     # frame sync on the kept runs
         z = zs[p["bw"]][0]
-        p["frame"] = frame(z, p["sf"], p["grid"], p.pop("_am_row"), p.pop("_lp_row"), p["w0"], p["w1"])
+        p["frame"] = frame(z, p["sf"], p["grid"], p.pop("_am_row"), p.pop("_lp_row"), p["w0"], p["w1"], var[p["bw"]])
     packets = _link(packets)
+    n_runs = len(packets)
+    packets = [p for p in packets if lora_structured(p)]
     packets.sort(key=lambda p: p["log10_p"])
-    return packets, {"n": n_search, "f_off": f_off, "_z": {bw: v for bw, v in zs.items()}}
+    return packets, {"n": n_search, "f_off": f_off, "_z": {bw: v for bw, v in zs.items()}, "runs": n_runs}
+
+
+def lora_structured(p: dict) -> bool:
+    """What makes a run of dechirped windows a LoRa packet and not a strong signal that follows the chirp for a while: a
+    frame (>= PRE_MIN identical symbols, then two down-chirp windows: the SFD), or a run of at least LONG_RUN data symbols
+    (not one repeated value)."""
+    if p["frame"].get("sfd"):
+        return True
+    am = np.asarray(p["am"])
+    return len(am) >= LONG_RUN and float(np.mean(am[1:] == am[:-1])) <= 0.5
 
 
 def _occupancy_of(iq, fs: float, f_off: float):
@@ -333,8 +358,10 @@ class LoraVerifier(Verifier):
                  "halves folded) puts its power in one of 2^SF bins, at one BW (62.5 / 125 / 250 / 500 kHz) and SF (5-12), "
                  "on one symbol grid; inside a run the preamble, sync word and the 2.25 down-chirps")
     false_alarm = ("per window: union over 2^SF bins of P(Gamma(2) / mean of 2^SF - 1 other Gamma(2) > x) (exact for white "
-                   "noise); per packet: gamma tail of the product of its window p-values (each floored at 1e-12); "
-                   "poisson_bound over the packets with N = sum over BW x SF x 8 grid offsets of W^2 (starts x lengths)")
+                   "noise); per packet: gamma tail of the product of its window p-values; poisson_bound over the packets "
+                   "with N = sum over BW x SF x 8 grid offsets of W^2 (starts x lengths). Other waveforms: hits need purity "
+                   ">= 0.45 and a packet a frame (preamble + SFD) or >= 16 data symbols; 0 verified of 31 other test "
+                   "transmitters at 20 dB and of 25 noise records")
     sources = ("Semtech AN1200.22 LoRa modulation basics", "LoRa Alliance RP002-1.0.4 US902-928",
                "gr-lora_sdr (EPFL): modulate_impl.cc, fft_demod_impl.cc")
     evidence_form = "events"            # one event per LoRa packet (run of dechirped symbols), log10_p its own bound
