@@ -38,7 +38,7 @@ from nacw.core.library import DEFAULT_LIBRARY, load_library
 from nacw.core.sigmf_io import collect_inputs
 from nacw.core.tracks import build_tracks
 from nacw.core.types import Level
-from nacw.pipeline.ledger import WAVEFORM_CLASS, Entry, Footprint, Params, Tolerances, class_contradictions, compare_params
+from nacw.pipeline.ledger import WAVEFORM_CLASS, Entry, Footprint, Params, Tolerances, class_disagreements, compare_params
 from nacw.pipeline.scheduler import Detection, LiveClassifier, LiveConfig
 
 LADDER = Path(__file__).resolve().parents[1] / "tests" / "data" / "real_regions_ladder.csv"
@@ -263,7 +263,7 @@ def explains(e: Entry, d: dict, tol: Tolerances) -> tuple[bool, bool, list]:
     p = Params.from_dict(d["params"])
     rel = e.relation(d["f_lo"], d["f_hi"], d["bin"], p, tol)
     if rel == "channel" and e.class_fragment(d["f_lo"], d["f_hi"], d["bin"], tol):
-        con = class_contradictions(p, e.waveform_id, tol)
+        con = class_disagreements(p, e.waveform_id, d["f_hi"] - d["f_lo"], tol)
     else:
         con = compare_params(p, e.params, tol, fragment=rel not in (None, "footprint"))
     return rel == "footprint", rel is not None and not con, con if rel is not None else ["geometry"]

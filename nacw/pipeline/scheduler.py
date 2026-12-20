@@ -81,7 +81,7 @@ from ..stage1_lut import measure_batch as mb
 from ..stage1_lut.measure import measure_band, measure_track
 from . import cascade
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
-from .ledger import (CARRIER_MAX_HZ, WAVEFORM_CLASS, Entry, Footprint, Ledger, Params, carrier_channel, class_contradictions,
+from .ledger import (CARRIER_MAX_HZ, WAVEFORM_CLASS, Entry, Footprint, Ledger, Params, carrier_channel, class_disagreements,
                      compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling)
 
 
@@ -1529,7 +1529,7 @@ class LiveClassifier:
         it the detector drew before it was verified (pending or parked, `signal`, no live sub-channels, every footprint
         inside the band). Their boxes become its footprints and their detections its own. A verified shared channel
         (ledger.WAVEFORM_CLASS: Wi-Fi) takes in the unknown wide fragments inside it whose descriptor agrees with the
-        waveform's class (Entry.class_fragment, class_contradictions)."""
+        waveform's class (Entry.class_fragment, class_disagreements)."""
         if carrier_channel(c):
             lo, hi = c.carrier[0] - 0.5 * c.carrier[1], c.carrier[0] + 0.5 * c.carrier[1]
             for o in self.ledger.overlap(lo, hi, ("pending", "parked")):
@@ -1548,7 +1548,7 @@ class LiveClassifier:
         of which is a wide fragment of shared channel `c` and whose descriptor agrees with c's waveform class."""
         return (o.kind == "detection" and o.level < Level.CANDIDATE and not self._live_children(o)
                 and all(c.class_fragment(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in o.footprints)
-                and not class_contradictions(o.params, c.waveform_id, self.ledger.tol))
+                and not class_disagreements(o.params, c.waveform_id, min(fp.bw for fp in o.footprints), self.ledger.tol))
 
     def _live_children(self, e: Entry) -> bool:
         """A split parent whose sub-channels are still in the ledger (a parent whose children were all dropped is a box
