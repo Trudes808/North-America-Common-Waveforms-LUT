@@ -16,6 +16,9 @@ syncs with no check). Fields (dump978 uat_decode.c): payload type code and addre
 (bytes 1-3), state vector latitude / longitude / altitude / NIC (bytes 4-11), mode status callsign base-40 and
 emitter category (bytes 17-22, payload types 1 and 3); uplink header: ground-station latitude / longitude, position
 valid, UTC coupled, application data valid, slot ID, TIS-B site ID (bytes 0-7).
+Events (phase 5F): one per frame that decodes (its RS decode bits; an uplink's six blocks together), over the frame
+(sync + 240 / 384 / 4416 bits) on its own carrier, never its address; search = the hypotheses tried; the base
+check_events (one frame is ok).
 Payload: UAT has no encryption (DO-282B; catalog: "None. Anonymous mode hides identity, not content"): clear when a
 frame decodes.
 """
@@ -29,7 +32,7 @@ from ...core.backend import to_host, xp_of
 from ...core.fec import uat_fec
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import uat_978 as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, integrity_bits, usable_handoff  # noqa: F401  (integrity_bits: the figure check_events gives)
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 UAT_RATE = s2.UAT_RATE
@@ -145,8 +148,12 @@ def _hypotheses(pattern: str) -> list[tuple[str, bool]]:
     return [("uplink", False), ("adsb", True)]
 
 
-def decode_uat(y, fs: float, handoff: dict | None = None) -> DemodResult:
-    """UAT frames: from the verifier's sync hits (handoff) or a fresh stage-2 front end + search."""
+FRAME_DATA_BITS = {"basic": uat_fec.BASIC_BITS, "long": uat_fec.LONG_BITS, "uplink": uat_fec.UPLINK_BITS}
+
+
+def decode_uat(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+    """UAT frames: from the verifier's sync hits (handoff) or a fresh stage-2 front end + search. Every frame that
+    decodes is one event (its RS decode bits, its frame, its carrier at fc + the measured offset)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -168,6 +175,7 @@ def decode_uat(y, fs: float, handoff: dict | None = None) -> DemodResult:
     types: dict[int, int] = {}
     kinds: dict[str, int] = {}
     calls, positions, stations, rs_err = set(), [], [], []
+    passed, pbits, plen = [], [], []
     for r, (i, o) in enumerate(rows):
         if i in done:
             continue
@@ -189,6 +197,9 @@ def decode_uat(y, fs: float, handoff: dict | None = None) -> DemodResult:
             done.add(i)
             n_ok += 1
             check_bits += res.check_bits
+            passed.append(hits[i])
+            pbits.append(float(res.check_bits))
+            plen.append(s2.SYNC_LEN + FRAME_DATA_BITS.get(res.kind, uat_fec.LONG_BITS))
             rs_err.append(sum(res.errors))
             kinds[res.kind] = kinds.get(res.kind, 0) + 1
             if res.kind == "uplink":
@@ -208,8 +219,10 @@ def decode_uat(y, fs: float, handoff: dict | None = None) -> DemodResult:
                 kinds["inverted"] = kinds.get("inverted", 0) + 1
             break
     d.n_ok = n_ok
-    d.ok = n_ok >= 1
-    d.integrity_bits = integrity_bits(check_bits, d.n_tried, n_ok)
+    d.events = s2.hit_events(fe, passed, fc, kind="frame", bits=pbits, n_bits=plen)
+    d.search = {"tried": d.n_tried}
+    # = integrity_bits(check_bits, n_tried, n_ok), ok with one frame: the band and any subset alike
+    d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     d.fields.update({"addresses": [k for k, _ in sorted(addrs.items(), key=lambda kv: -kv[1])[:16]],
                      "address_qualifiers": quals, "payload_types": types, "frames": kinds, "callsigns": sorted(calls)[:12],
                      "positions": positions, "uplink_stations": stations, "rs_errors": rs_err[:32],
@@ -246,9 +259,10 @@ class Uat978(Demodulator):
                    "positions", "uplink_stations", "rs_errors", "sync_hits", "bursts")
     encryption = "none: UAT ADS-B, TIS-B / ADS-R and FIS-B uplinks are broadcast in the clear"
     sources = ("mutability/dump978 fec.c, uat_decode.c", "RTCA DO-282B (through dump978)")
+    evidence_form = "events"            # one event per frame that passes Reed-Solomon (its decode bits); the base form
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_uat(iq, fs, usable_handoff(ver, fc, fs))
+        return decode_uat(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = Uat978()

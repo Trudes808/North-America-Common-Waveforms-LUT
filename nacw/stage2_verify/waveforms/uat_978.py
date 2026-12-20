@@ -25,6 +25,10 @@ below 0.1 here). One consistent occurrence is never enough on its own (the Inmar
            burst start, burst length within FRAME_LEN_TOL bits of a UAT frame): the windows are only those at the
            burst starts, N_f = bursts x (2 FRAME_START_TOL + 1) x 4 phases: P <= (4 N_f p(36, FRAMED_MAX_ERR))^k / k!
   log10 Pfa = min(A, B) + log10 2 (either path may decide). The deviation, rate and length tests are extra, not counted.
+Events (phase 5F): one per consistent sync (the only hits the bound counts): its frame (the frame class its burst
+length names, else the detected burst holding it, at most an uplink frame), on its own carrier (the burst's DC + the
+DC measured on the sync), OCCUPIED_HZ wide; stats = framed / errors, so bound_events = `bound` over any subset (path
+A needs two of its syncs, path B one framed sync) with the windows and bursts of the whole search.
 
 Measured: on noise (75 seeds x 50 ms) 1 sync hit in all, none consistent; on the other eleven waveforms' frames at
 20 dB on 978 MHz (3 cases each) no sync hit at all; UAT frames sent at 1.0 Mbit/s (BLE's rate) fail the bit-rate test
@@ -49,6 +53,7 @@ from ...core.dsp.filters import moving_sum
 from ...core.dsp.fsk import FskFront, find_sync, lowpass, n_windows
 from ...core.dsp.resample import resample_to
 from ...core.dsp.segments import run_labels, segment_median, segment_sum
+from ...core.events import burst_index, span_event
 from ..base import LOG10_2, Verifier, log10_pattern_pfa
 
 WAVEFORM_ID = "uat_978"
@@ -79,6 +84,7 @@ BURST_PAD_BITS = 16                             # search this far outside the de
 FRAME_START_TOL = 6                             # bits between the burst start and the sync
 FRAME_LEN_TOL = 10                              # bits between the burst length and a UAT frame length
 MIN_SEP_SYM = 200                               # one hit per transmission
+OCCUPIED_HZ = 1.3e6                             # an event's band: the UAT receive channel (bandwidth_hz)
 
 
 @dataclass
@@ -268,6 +274,42 @@ def bound(hits: list[dict], n_win: int, n_bursts: int) -> tuple[float | None, st
     return p + LOG10_2, why
 
 
+def frame_span(fe: UatFront, h: dict, n_bits: int | None = None) -> tuple[int, int]:
+    """[a, b) samples at fe.fs of hit h's frame from its sync: n_bits (sync included) when given, else the length of
+    its frame class, else to the end of the detected burst holding it (at most an uplink frame; a long ADS-B frame
+    when it lies in none), clipped to the record."""
+    a = int(h["sample"])
+    if n_bits is None and h.get("frame_class"):
+        n_bits = FRAME_BITS[h["frame_class"]]
+    if n_bits is not None:
+        b = a + int(n_bits) * UAT_SPS
+    else:
+        i = burst_index(fe.det_start, fe.det_end, a + BURST_PAD_BITS * UAT_SPS)
+        b = int(fe.det_end[i]) if i >= 0 else a + FRAME_BITS["long"] * UAT_SPS
+        b = min(b, a + FRAME_BITS["uplink"] * UAT_SPS)
+    a = min(max(a, 0), int(fe.n))
+    return a, max(min(b, int(fe.n)), a + 1)
+
+
+def hit_offset_hz(fe: UatFront, h: dict) -> float:
+    """A hit's carrier relative to the cut's centre: the DC removed from its (padded) burst + the DC of its sync."""
+    i = burst_index(fe.start, fe.end, int(h["sample"]))
+    return (float(fe.dc[i]) if 0 <= i < len(fe.dc) else float(fe.f_off)) + float(h.get("dc_hz", 0.0))
+
+
+def hit_events(fe: UatFront, hits: list[dict], fc: float, kind: str = "frame", bits: list[float] | None = None,
+               n_bits: list[int] | None = None) -> list:
+    """One Event per hit: its frame (frame_span), its carrier, OCCUPIED_HZ wide; stats = what `bound` reads."""
+    out = []
+    for j, h in enumerate(hits):
+        a, b = frame_span(fe, h, n_bits[j] if n_bits is not None else None)
+        out.append(span_event(a / fe.fs, b / fe.fs, fc + hit_offset_hz(fe, h), OCCUPIED_HZ, kind,
+                              bits=float(bits[j]) if bits is not None else 0.0,
+                              stats={"consistent": bool(h.get("consistent")), "framed": bool(h.get("framed")),
+                                     "n_err": int(h["n_err"]), "pattern": h.get("pattern", "")}))
+    return out
+
+
 class Uat978Verifier(Verifier):
     """UAT ADS-B and ground-uplink sync words with the bit rate, deviation and framing of UAT."""
 
@@ -287,11 +329,21 @@ class Uat978Verifier(Verifier):
                    "consistent; the other 11 waveforms at 20 dB: no hit")
     sources = ("mutability/dump978 uat.h, dump978.c", "RTCA DO-282B (through dump978)")
 
+    evidence_form = "events"            # one event per consistent sync (its frame, its carrier); stats for both paths
+
+    def bound_events(self, events, search):
+        """`bound` (path A: >= 2 consistent syncs anywhere; path B: >= 1 framed) over these syncs, with the windows and
+        the detected bursts of the whole search (search["n"], search["n_bursts"]); None when neither path holds."""
+        return bound([dict(e.stats) for e in events], int(search.get("n", 1)), int(search.get("n_bursts", 0)))[0]
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         hits, n_win = search(fe)
-        pfa, why = bound(hits, n_win, len(fe.det_start))
+        _, why = bound(hits, n_win, len(fe.det_start))
         cons = [h for h in hits if h["consistent"]]
+        events = hit_events(fe, cons, fc, kind="sync")
+        size = {"n": int(n_win), "n_bursts": int(len(fe.det_start))}
+        pfa = self.bound_events(events, size)           # = bound(hits, ...): only consistent hits count in it
         kinds: dict[str, int] = {}
         for h in cons:
             key = h["frame_class"] or h["pattern"]
@@ -309,7 +361,7 @@ class Uat978Verifier(Verifier):
         else:
             ev = f"no UAT sync in {len(fe.start)} bursts"
         return self.result(pfa, score=float(len(cons)), evidence=ev, measurements=meas,
-                           handoff={"hits": hits, "_front_end": fe})
+                           handoff={"hits": hits, "_front_end": fe}, events=events, search=size)
 
 
 VERIFIER = Uat978Verifier()

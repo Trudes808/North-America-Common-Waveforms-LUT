@@ -20,7 +20,9 @@ end, bit phase, polarity, mode, the DC and outer level measured on the sync) and
 Integrity: FIW 11 + 4 bits (BCH + parity, checksum), BIW 11 + 4, any other word 11 bits, each only when it passes
 uncorrected; the all-0 / all-1 words (the idle fill on air, and what a constant tone produces) are neither tried nor
 counted. integrity_bits(sum, n_tried, n_ok) over every word read. One FIW alone is 15 bits: VERIFIED, not confirmed;
-block 0 confirms.
+block 0 confirms. Events (phase 5F): one per word that passes, with its bits (15 FIW, 15 BIW, 11), the FIW over its
+32 bits, a block word over its 160 ms block (the words of a block are interleaved bit by bit across it), on the
+frame's carrier; search = the words tried; check_events: the integrity form, ok with >= 11 bits.
 Payload: FLEX has no encryption indicator -> Payload.UNKNOWN, "no indicator in the protocol; message content not
 retained".
 Legacy defect fixed here: the old decoder read the FIW in the sync polarity and MSB first, so its cycle / frame were
@@ -39,9 +41,10 @@ import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.fec.bch import bch3121_check
+from ...core.events import span_event
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import flex as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 FLEX_MARKER = s2.FLEX_MARKER
@@ -96,7 +99,7 @@ def _decode_frame(fe, h: dict) -> dict:
     dc, lvl = h["dc_hz"], h["level_hz"]
     fr = {"t_s": round(h["sample"] / fe.fs, 4), "mode": h["mode"], "a_word": h["a_word"], "inverted": h["inverted"],
           "fiw_ok": False, "words_ok": 0, "words_tried": 0, "constant_words": 0, "blocks": 0, "phases": {},
-          "_bits": 0.0, "_tried": 0, "_ok": 0}
+          "_bits": 0.0, "_tried": 0, "_ok": 0, "_events": []}
     soft = s2.phases_soft(fe.f, h["sps"], h["step"])
     fiw = s2.soft_at(soft, [h["row"]], [h["sym"] + s2.FIW_OFFSET], 32)[0]
     if np.all(np.isfinite(fiw)):
@@ -111,6 +114,8 @@ def _decode_frame(fe, h: dict) -> dict:
             fr.update({"fiw_ok": True, "cycle": (v >> 4) & 0xF, "frame": (v >> 8) & 0x7F, "fix3": (v >> 15) & 0x3F})
             fr["_bits"] += 15.0
             fr["_ok"] += 1
+            a = (h["sym"] + s2.FIW_OFFSET) * h["sps"] + h["phase"]
+            fr["_events"].append((a, a + 32 * h["sps"], "FIW", 15.0))
     # ---- data after Sync 2 at the mode's rate and levels
     R, L = h["sym_rate"], h["levels"]
     spsd = fe.fs / R
@@ -180,6 +185,9 @@ def _decode_frame(fe, h: dict) -> dict:
             fr["_bits"] += 11.0
             fr["_ok"] += 1
             fr["words_ok"] += 1
+            blk = i // 8                              # word i of the phase lies in block i // 8, interleaved across it
+            a = n0 + off + blk * per_block * spsd
+            fr["_events"].append((a, a + per_block * spsd, "BIW" if i == 0 else "block word", 15.0 if i == 0 else 11.0))
             if p in biws:
                 _, ao, vo = biws[p]
                 if ao <= i < vo:
@@ -196,8 +204,9 @@ def _decode_frame(fe, h: dict) -> dict:
     return fr
 
 
-def decode_flex(y, fs: float, handoff: dict | None = None) -> DemodResult:
-    """FLEX frames: from the verifier's Sync-1 hits (handoff) or a fresh stage-2 search."""
+def decode_flex(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+    """FLEX frames: from the verifier's Sync-1 hits (handoff) or a fresh stage-2 search. Every word that passes is one
+    event (its bits, its span, the frame's carrier at fc + the measured offset)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -207,15 +216,25 @@ def decode_flex(y, fs: float, handoff: dict | None = None) -> DemodResult:
         hits, _ = s2.search(fe)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
     frames = [_decode_frame(fe, h) for h in hits[:4]]
-    bits = sum(f.pop("_bits") for f in frames)
+    events = []
+    for h, f in zip(hits, frames):
+        fh = fc + s2.hit_offset_hz(fe, h)
+        for a, b, kind, wb in f.pop("_events"):
+            a = min(max(int(round(a)), 0), int(fe.n))
+            b = min(max(int(round(b)), a + 1), max(int(fe.n), a + 1))
+            events.append(span_event(a / fe.fs, b / fe.fs, fh, s2.OCCUPIED_HZ, kind, bits=wb))
     n_tried = sum(f.pop("_tried") for f in frames)
     n_ok = sum(f.pop("_ok") for f in frames)
+    for f in frames:
+        f.pop("_bits")
     d.n_ok, d.n_tried = n_ok, n_tried
-    d.integrity_bits = integrity_bits(bits, n_tried, n_ok) if n_ok else 0.0
+    d.events, d.search = events, {"tried": n_tried}
+    # = integrity_bits(sum of the words' bits, n_tried, n_ok), ok with >= 11 bits: the band and any subset alike
+    d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(events, d.search)
     caps = sorted({c for f in frames for ph in f["phases"].values() for c in ph.get("capcodes", [])})
     d.fields.update({"frames": frames, "capcodes": caps[:24]})
     fiw = next((f for f in frames if f["fiw_ok"]), None)
-    d.ok = n_ok >= 1 and d.integrity_bits >= 11.0
+    d.ok = ok
     if d.ok:
         f0 = fiw or frames[0]
         d.variant = f"FLEX {f0['mode']}"
@@ -252,9 +271,19 @@ class Flex(Demodulator):
     open_fields = ("carrier_offset_hz", "frames", "capcodes")
     encryption = "no indicator in the protocol: payload UNKNOWN, vector / message words are not decoded or retained"
     sources = ("multimon-ng demod_flex.c, gen_flex.c, bch.c (4b396ad)", "ITU-R M.584-2 Annex 2")
+    evidence_form = "events"            # one event per word that passes BCH(31,21) + parity (FIW / BIW with checksum)
+    OK_MIN_BITS = 11.0
+
+    def check_events(self, events, search):
+        """The integrity form over these words (their bits net of log2 C(words tried in the whole search, passed));
+        ok with at least OK_MIN_BITS (one clean word)."""
+        if not events:
+            return 0.0, False, False
+        bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
+        return bits, bits >= self.OK_MIN_BITS, False
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_flex(iq, fs, usable_handoff(ver, fc, fs))
+        return decode_flex(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = Flex()

@@ -11,6 +11,10 @@ Stage-2 verifier (see nacw/stage2_verify/base.py for the conventions):
                       once, the PPM test of its 112 data bits against the preamble's pulse level; one message per
                       preamble (no overlap)
   VERIFIER            ModeSVerifier: verified when the PPM-valid messages are too many for chance
+  msg_events(fe, ..)  one core.types.Event per accepted message (phase 5F): preamble + data block (8 + 56 / 112 us),
+                      on its own carrier (the energy-weighted discriminator over its pulses: transponders may be
+                      +-1 MHz off), OCCUPIED_HZ wide, term LOG10_Q; bound_events = the Poisson form (N = candidates).
+                      The ICAO address is a device address and is never an event identity.
 
 The PPM test of one bit: the stronger half chip is at least PPM_MIN_HI of the preamble pulse level (and at most
 1 / PPM_MIN_HI of it) and at least PPM_MIN_RATIO times the weaker one. The DF (first 5 bits, first half chip
@@ -37,6 +41,7 @@ from ...core.backend import to_host, xp_of
 from ...core.dsp.filters import moving_sum
 from ...core.dsp.fsk import lowpass
 from ...core.dsp.resample import resample_to
+from ...core.events import span_event
 from ..base import Verifier, log10_poisson_tail
 
 WAVEFORM_ID = "mode_s_adsb_1090"
@@ -59,6 +64,7 @@ N_LONG, N_SHORT = 112, 56
 MODES_DF_PLAUSIBLE = (0, 4, 5, 11, 16, 17, 18, 19, 20, 21, 24)
 P_BIT = 0.5                            # bound on P(a noise bit passes the PPM test | a preamble candidate)
 MAX_CANDIDATES = 20000
+OCCUPIED_HZ = 2.6e6                    # an event's band: the receive low-pass of the front end (0.5 us pulses)
 
 
 def log10_binom_tail(n: int, k: int, p: float) -> float:
@@ -196,6 +202,43 @@ def carrier_offset(fe: ModeSFront, msgs: list[dict]) -> float:
     return float(np.angle(complex(to_host(zz)))) * fe.fs / (2 * np.pi)
 
 
+def msg_offsets_hz(fe: ModeSFront, msgs: list[dict]) -> list[float]:
+    """Each message's carrier relative to the cut's centre: carrier_offset's energy-weighted discriminator over the
+    samples of that message alone (fe.f_off when none is above its threshold); one gather, one transfer."""
+    if not msgs:
+        return []
+    xp = xp_of(fe.y)
+    n = fe.n
+    spans = [(int(m["sample"]), min(int(m["sample"]) + DATA_OFFSET + int(m["n_bits"]) * BIT, n - 1)) for m in msgs]
+    lens = np.array([max(b - a, 0) for a, b in spans], dtype=np.int64)
+    if not lens.sum():
+        return [float(fe.f_off)] * len(msgs)
+    idx = np.concatenate([np.arange(a, a + ln) for (a, _), ln in zip(spans, lens)])
+    thr = np.repeat(np.array([0.25 * float(m["level"]) / HALF for m in msgs]), lens)
+    ix = xp.asarray(idx)
+    z = xp.where(fe.m[ix] >= xp.asarray(thr), fe.y[ix + 1] * xp.conj(fe.y[ix]), 0)
+    zs = to_host(z).astype(np.complex128)
+    out = []
+    pos = 0
+    for ln in lens.tolist():
+        zz = complex(zs[pos: pos + ln].sum()) if ln else 0j
+        pos += ln
+        out.append(float(np.angle(zz)) * fe.fs / (2 * np.pi) if zz != 0 else float(fe.f_off))
+    return out
+
+
+def msg_events(fe: ModeSFront, msgs: list[dict], fc: float, kind: str = "message", log10_p: float | None = None,
+               bits: list[float] | None = None, stats: list[dict] | None = None) -> list:
+    """One Event per message: its preamble and data block, its carrier (msg_offsets_hz), OCCUPIED_HZ wide."""
+    out = []
+    for j, (m, f) in enumerate(zip(msgs, msg_offsets_hz(fe, msgs))):
+        a = int(m["sample"])
+        b = max(min(a + DATA_OFFSET + int(m["n_bits"]) * BIT, fe.n), a + 1)
+        out.append(span_event(a / fe.fs, b / fe.fs, fc + f, OCCUPIED_HZ, kind, log10_p=log10_p,
+                              bits=float(bits[j]) if bits is not None else 0.0, stats=dict(stats[j]) if stats else {}))
+    return out
+
+
 class ModeSVerifier(Verifier):
     """Mode S replies / 1090ES squitters: four-pulse preamble and a valid PPM data block."""
 
@@ -214,12 +257,24 @@ class ModeSVerifier(Verifier):
                    "none accepted; DF plausibility not counted")
     sources = ("ICAO Annex 10 Vol IV 3.1.2.1", "RTCA DO-260B", "dump1090 mode_s.c")
 
+    evidence_form = "events"            # one event per accepted message (its 64-176 us, its carrier), term LOG10_Q
+
+    def bound_events(self, events, search):
+        """(N q)^k / k! over these k messages, N the preamble candidates of the whole search: the base Poisson form over
+        their equal terms LOG10_Q, computed as log10_poisson_tail(log10 N + LOG10_Q, k) (the same figure to the last bit)."""
+        if not events:
+            return None
+        return log10_poisson_tail(math.log10(max(search.get("n", 1), 1)) + LOG10_Q, len(events))
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         msgs, n_cand = search(fe)
         acc = [m for m in msgs if m["accepted"]]
         k = len(acc)
-        pfa = log10_poisson_tail(math.log10(max(n_cand, 1)) + LOG10_Q, k) if k else None
+        events = msg_events(fe, acc, fc, log10_p=LOG10_Q)
+        size = {"n": max(n_cand, 1)}
+        # (N q)^k / k! = log10_poisson_tail(log10 N + LOG10_Q, k): bound_events of all the accepted messages
+        pfa = self.bound_events(events, size) if k else None
         f_off = carrier_offset(fe, msgs) if k else 0.0
         fe.f_off = f_off
         dfs: dict[int, int] = {}
@@ -235,7 +290,7 @@ class ModeSVerifier(Verifier):
         else:
             ev = f"no PPM-valid message after {n_cand} preamble candidates"
         return self.result(pfa, score=float(k), evidence=ev, measurements=meas,
-                           handoff={"messages": msgs, "candidates": n_cand, "_front_end": fe})
+                           handoff={"messages": msgs, "candidates": n_cand, "_front_end": fe}, events=events, search=size)
 
 
 VERIFIER = ModeSVerifier()

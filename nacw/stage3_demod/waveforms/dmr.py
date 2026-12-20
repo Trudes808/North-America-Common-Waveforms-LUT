@@ -36,6 +36,10 @@ rs.decode_bits(12, 9, 8, e) (24 clean) for an RS(12,9); integrity_bits = sum - l
 with a CRC. A sync alone is never `ok` (the legacy defect: 3+ syncs came back `ok`, not weak, with no check). On air
 (2026-11 sweep, 463.9125 MHz) a Motorola base gave six CSBKs (FID 0x10, CSBKO 0x3E) with valid slot types, TACT and
 CRCs: 186 bits.
+Events (phase 5F): one per check that passed, in the order counted: a TACT over its CACH (the 12 symbols before the
+burst), a slot type or a CRC / RS block over its 27.5 ms burst, on the burst's carrier, with its bits and the colour
+code read; search = the checks tried; check_events (the integrity form, ok >= OK_MIN_BITS) gives the figure of the
+band and of any subset.
 
 Payload / encryption, only from the clear-text indicators: a PI header with a valid CRC -> encrypted (ALGID, key id);
 else a voice LC (header or terminator) with a valid RS -> its privacy bit (encrypted / clear voice); else "not read"
@@ -53,9 +57,10 @@ from ...core.backend import to_host
 from ...core.fec import bptc, golay, rs
 from ...core.fec.crc import crc16_poly
 from ...core.fec.hamming import HammingCode
+from ...core.events import span_event
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import dmr as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 DMR_SYNCS = s2.DMR_SYNCS                        # re-exported: nacw/synth/waveforms/dmr.py and the scenes import it here
@@ -222,8 +227,9 @@ def _burst_bits(row: np.ndarray, hit: dict, n_sym: int) -> tuple[np.ndarray, np.
 
 
 # ------------------------------------------------------------------------------------------ the decoder
-def decode_dmr(y, fs: float, handoff: dict | None = None) -> DemodResult:
-    """DMR bursts of one band: from the verifier's hits (handoff) or a fresh stage-2 search."""
+def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+    """DMR bursts of one band: from the verifier's hits (handoff) or a fresh stage-2 search. Every check that passes is
+    one event (its CACH or burst, the burst's carrier at fc + the measured offset, its bits)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -246,9 +252,12 @@ def decode_dmr(y, fs: float, handoff: dict | None = None) -> DemodResult:
     syncs: dict[str, int] = {}
     csbks, lcs, pis, dhs, tacts = [], [], [], [], []
     golay_e, n_golay, n_golay_ok, n_crc, n_crc_ok, n_tact_ok = [], 0, 0, 0, 0, 0
+    events = []
     for h in hits:
         syncs[h["sync"]] = syncs.get(h["sync"], 0) + 1
         burst, cach, _ = _burst_bits(soft_h[h["phase"]], h, n_sym)
+        a, b = s2.burst_span(fe, h["sample"])
+        f_burst = fc + s2.burst_offset_hz(fe, h["sample"])
         slot = None
         if h["family"] == "BS" and not np.any(cach == 2):
             n_tried += 1
@@ -259,6 +268,8 @@ def decode_dmr(y, fs: float, handoff: dict | None = None) -> DemodResult:
                 bits_ok += TACT_BITS
                 slot = t["tc"] + 1
                 tacts.append(t)
+                c0 = max(int(h["sample"]) - (s2.SYNC_START_SYM + s2.CACH_SYMBOLS) * s2.DMR_SPS, 0)
+                events.append(span_event(c0 / fe.fs, max(a, c0 + 1) / fe.fs, f_burst, s2.OCCUPIED_HZ, "TACT", bits=TACT_BITS))
         elif h["family"] == "DM":
             slot = 1 if "TS1" in h["sync"] else 2
         if slot is not None:
@@ -276,6 +287,8 @@ def decode_dmr(y, fs: float, handoff: dict | None = None) -> DemodResult:
         golay_e.append(e)
         bits_ok += golay.decode_bits(20, 8, e)
         cc, dt = v >> 4, v & 0xF
+        events.append(span_event(a / fe.fs, b / fe.fs, f_burst, s2.OCCUPIED_HZ, "slot type", bits=float(golay.decode_bits(20, 8, e)),
+                                 identity={"colour_code": int(cc)}))
         ccs[cc] = ccs.get(cc, 0) + 1
         dname = DATA_TYPES.get(dt, f"reserved {dt}")
         dts[dname] = dts.get(dname, 0) + 1
@@ -291,11 +304,13 @@ def decode_dmr(y, fs: float, handoff: dict | None = None) -> DemodResult:
             if lc is None:
                 continue
             bits_ok += rs.decode_bits(12, 9, 8, e)
+            blk_bits = float(rs.decode_bits(12, 9, 8, e))
             lcs.append(dict(rec, kind=dname, rs_corrected=e, **parse_lc(lc)))
         else:
             if not crc_block_ok(blk, dt):
                 continue
             bits_ok += 16.0
+            blk_bits = 16.0
             if dt == 0:
                 pis.append(dict(rec, **parse_pi(blk)))
             elif dt in (3, 4):
@@ -306,8 +321,12 @@ def decode_dmr(y, fs: float, handoff: dict | None = None) -> DemodResult:
                 dhs.append(dict(rec, kind=dname, octets=blk[:10].hex()))
         n_ok += 1
         n_crc_ok += 1
+        events.append(span_event(a / fe.fs, b / fe.fs, f_burst, s2.OCCUPIED_HZ, dname, bits=blk_bits,
+                                 identity={"colour_code": int(cc)}))
     d.n_tried, d.n_ok = n_tried, n_ok
-    d.integrity_bits = integrity_bits(bits_ok, n_tried, n_ok) if n_ok else 0.0
+    d.events, d.search = events, {"tried": n_tried}
+    # = integrity_bits(bits_ok, n_tried, n_ok), ok >= OK_MIN_BITS: the band and a track's own checks count alike
+    d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(events, d.search)
     ids = sorted({r[k] for r in lcs + csbks + dhs + pis for k in ("src", "dst") if k in r})
     cc_main = max(ccs, key=ccs.get) if ccs else None
     fams = sorted({h["family"] for h in hits})
@@ -317,7 +336,7 @@ def decode_dmr(y, fs: float, handoff: dict | None = None) -> DemodResult:
                                                     "lcss": {LCSS_NAMES[t["lcss"]]: sum(1 for u in tacts if u["lcss"] == t["lcss"]) for t in tacts}},
                      "csbk": csbks[:12], "lc": lcs[:12], "pi_header": pis[:6], "data_header": dhs[:12],
                      "ids": ids[:24], "family": "/".join(fams)})
-    d.ok = n_ok >= 1 and d.integrity_bits >= OK_MIN_BITS
+    d.ok = ok
     if not d.ok:
         d.payload, d.encryption = Payload.NOT_ATTEMPTED, "not read (no check passed)"
         depth = "D1" if hits else ""
@@ -378,9 +397,18 @@ class Dmr(Demodulator):
                   "the voice LC service options, when those blocks decode; otherwise not read")
     sources = ("ETSI TS 102 361-1 V2.5.1", "ETSI TS 102 361-2", "MMDVMHost (G4KLX) DMR*.cpp, CRC.cpp, RS129.cpp",
                "MMDVM firmware DMRTX.cpp (CACH)", "sdrtrunk CACH.java", "dsd-fme dmr_pi.c", "ok-dmrlib test vectors")
+    evidence_form = "events"            # one event per check that passed (TACT, slot type, CRC / RS block) with its bits
+
+    def check_events(self, events, search):
+        """The integrity form over these checks (their bits net of log2 C(checks tried in the whole search, passed));
+        ok when that is at least OK_MIN_BITS (a sync alone, or one TACT, never is)."""
+        if not events:
+            return 0.0, False, False
+        bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
+        return bits, bits >= OK_MIN_BITS, False
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_dmr(iq, fs, usable_handoff(ver, fc, fs))
+        return decode_dmr(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = Dmr()

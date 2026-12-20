@@ -13,6 +13,9 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py, pattern in bluetoot
                       (nacw.core.dsp.correlate.hard_pattern_search); hits of one frame merged
   VERIFIER            P25Phase1Verifier: verified when the hits are too many for chance, with the deviation of their
                       sync symbols (outer level 1000-2800 Hz) and the frame structure measured
+  hit_events(fe, ..)  one core.types.Event per frame sync (phase 5F): its frame (from the sync to the next sync of the
+                      same burst, or the burst's end, at most one LDU), on the burst's own carrier, OCCUPIED_HZ wide;
+                      stats = sample and burst, so bound_events recounts the microslot-grid spacings of any subset
 
 False alarm: a window matches when its 24 sign bits and 24 magnitude bits differ from the sync in at most K = 4 places.
 Under noise or a foreign signal, a sign bit matches with probability r_eff = max(r, 1 - r) and a magnitude bit (always
@@ -48,7 +51,8 @@ from ...core.dsp.correlate import hard_pattern_search
 from ...core.dsp.fsk import FskFront, fsk_front_end, in_bursts, lowpass, n_windows, phases_soft
 from ...core.dsp.segments import run_labels, segment_mean
 from ...core.dsp.sync import segments_mask
-from ..base import Verifier, log10_poisson_tail
+from ...core.events import span_event
+from ..base import LOG10_2, Verifier, log10_poisson_tail
 
 WAVEFORM_ID = "p25_phase1"
 
@@ -70,6 +74,8 @@ GRID_TOL = 3                                           # samples
 P_GRID = (2 * GRID_TOL + 1) / (STATUS_PERIOD * P25_SPS)
 DISC_CUT_HZ = 2.9e3                                    # post-discriminator low-pass
 DU_DIBITS = {72: "TDU", 180: "TSDU1", 216: "TDULC", 288: "TSDU2", 360: "TSDU3", 396: "HDU", 864: "LDU"}
+OCCUPIED_HZ = 8.1e3                                    # an event's band: emission designator 8K10F1E (C4FM)
+MAX_FRAME_DIBITS = 864                                 # the longest data unit (LDU)
 
 
 def front_end(iq, fs: float) -> FskFront:
@@ -218,6 +224,63 @@ def frame_structure(hits: list[dict], start: np.ndarray, end: np.ndarray) -> dic
     return {"spacings_sym": spac[:16], "on_grid": on_grid, "pairs": pairs, "data_units": units, "symbol_rate_hz": rate}
 
 
+def grid_spacings(hs: list[dict]) -> int:
+    """frame_structure's `on_grid` from hits carrying their burst index ("burst"): consecutive hits of one burst
+    whose spacing is m >= 2 microslots within +-GRID_TOL samples."""
+    n = 0
+    for a, b in zip(hs, hs[1:]):
+        if a["burst"] != b["burst"]:
+            continue
+        d = int(b["sample"] - a["sample"])
+        m = round(d / (STATUS_PERIOD * P25_SPS))
+        if m >= 2 and abs(d - m * STATUS_PERIOD * P25_SPS) <= GRID_TOL:
+            n += 1
+    return n
+
+
+def bound_of(hs: list[dict], n_win: int, lp: float) -> float | None:
+    """The module bound over these frame syncs (sorted by sample): (2 N p)^k / k! with p = 10^lp the window
+    probability measured on the whole band, x C(k - 1, m) (7 / 360)^m for the m spacings on the microslot grid."""
+    k = len(hs)
+    if not k:
+        return None
+    pfa = log10_poisson_tail(math.log10(max(n_win, 1) * 2.0) + lp, k)
+    m = grid_spacings(hs)
+    if m:
+        pfa += math.log10(math.comb(k - 1, m)) + m * math.log10(P_GRID)
+    return pfa
+
+
+def frame_end(fe: FskFront, hits: list[dict], i: int, max_dibits: int = MAX_FRAME_DIBITS) -> int:
+    """End sample of hit i's frame: the next hit of its burst, else the burst's end, at most max_dibits symbols."""
+    h = hits[i]
+    b = int(np.searchsorted(fe.start, h["sample"], side="right")) - 1
+    end = int(fe.end[b]) if 0 <= b < len(fe.end) and h["sample"] < fe.end[b] else h["sample"] + 72 * P25_SPS
+    if i + 1 < len(hits) and hits[i + 1]["sample"] < end:
+        end = hits[i + 1]["sample"]
+    return int(min(end, h["sample"] + max_dibits * P25_SPS, fe.n))
+
+
+def burst_offset_hz(fe: FskFront, sample: int) -> float:
+    """The carrier of the burst holding `sample` relative to the cut's centre: the front end's offset + that burst's
+    mean frequency (removed by the front end)."""
+    b = int(np.searchsorted(fe.start, sample, side="right")) - 1
+    return float(fe.f_off) + (float(fe.dc[b]) if 0 <= b < len(fe.dc) else 0.0)
+
+
+def hit_events(fe: FskFront, hits: list[dict], fc: float, lp: float) -> list:
+    """One Event per frame sync (hits sorted by sample): its frame (frame_end), its burst's carrier, OCCUPIED_HZ wide,
+    term 2 x 10^lp (both polarities), stats = sample, burst index, errors, polarity."""
+    out = []
+    for i, h in enumerate(hits):
+        b = int(np.searchsorted(fe.start, h["sample"], side="right")) - 1
+        a = int(h["sample"])
+        out.append(span_event(a / fe.fs, max(frame_end(fe, hits, i), a + 1) / fe.fs, fc + burst_offset_hz(fe, a), OCCUPIED_HZ,
+                              "frame sync", log10_p=lp + LOG10_2,
+                              stats={"sample": a, "burst": b, "n_err": int(h["n_err"]), "pol": int(h["pol"])}))
+    return out
+
+
 class P25Phase1Verifier(Verifier):
     """P25 phase 1 C4FM: 48-bit frame sync (<= 4 bit errors) with C4FM deviation, frame structure measured."""
 
@@ -237,6 +300,14 @@ class P25Phase1Verifier(Verifier):
                    "the other waveforms at 20 dB")
     sources = ("TIA-102.BAAA-A 8.1, 8.2, 9.2", "op25 frame_sync_magics.h / p25_framer.cc", "MMDVMHost P25Defines.h")
 
+    evidence_form = "events"            # one event per frame sync (its frame, its burst's carrier); stats for the grid
+
+    def bound_events(self, events, search):
+        """bound_of over these frame syncs, with the windows of the whole search and the window probability measured
+        on the whole band (search["log10_p"])."""
+        hs = sorted((dict(e.stats) for e in events), key=lambda h: h["sample"])
+        return bound_of(hs, int(search.get("n", 1)), float(search.get("log10_p", 0.0)))
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         hits, n_win, st = search(fe)
@@ -245,13 +316,10 @@ class P25Phase1Verifier(Verifier):
         q_eff, r_eff = max(st["q"] + [0.5]), max(max(v, 1 - v) for v in st["r"])
         lp = window_log10_p(q_eff, r_eff)
         fstruct = frame_structure(good, fe.start, fe.end)
-        pfa = None
-        if k:
-            lam = math.log10(max(n_win, 1) * 2.0) + lp
-            pfa = log10_poisson_tail(lam, k)
-            m = fstruct["on_grid"]
-            if m:
-                pfa += math.log10(math.comb(k - 1, m)) + m * math.log10(P_GRID)
+        events = hit_events(fe, good, fc, lp)
+        size = {"n": int(n_win), "log10_p": lp}
+        # (2 N p)^k / k! x C(k - 1, m) (7 / 360)^m, m = fstruct["on_grid"]: bound_events of all the frame syncs
+        pfa = self.bound_events(events, size) if k else None
         outer = [h["dev_outer_hz"] for h in good]
         inner = [h["dev_inner_hz"] for h in good if h.get("dev_inner_hz")]
         do = float(np.median(outer)) if outer else None
@@ -280,7 +348,8 @@ class P25Phase1Verifier(Verifier):
         else:
             ev = f"no P25 frame sync in {len(fe.start)} bursts ({len(hits)} hits outside the deviation range)"
         return self.result(pfa, score=float(k), evidence=ev, measurements=meas,
-                           handoff={"hits": good, "_front_end": fe, "_soft": st["_soft"], "thr_hz": st["thr_hz"]})
+                           handoff={"hits": good, "_front_end": fe, "_soft": st["_soft"], "thr_hz": st["thr_hz"]},
+                           events=events, search=size)
 
 
 VERIFIER = P25Phase1Verifier()

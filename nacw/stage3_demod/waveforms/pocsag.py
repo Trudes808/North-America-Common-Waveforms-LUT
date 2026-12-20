@@ -11,6 +11,8 @@ search itself and decodes every chain the search returns.
 Integrity: 11 check bits (10 BCH + parity) per codeword that passes without correction, net of the codewords tried:
 integrity_bits(11 n_ok, n_tried, n_ok). The all-zero and all-one words are valid codewords that a constant tone or a
 stuck slicer produce, so they are neither tried nor counted. `ok` needs two passing codewords and 16 bits.
+Events (phase 5F): one per codeword that passes (11 bits), over its 32 bits, on the carrier of its transmission;
+search = the codewords tried; check_events applies the two-codeword / 16-bit rule to any subset.
 Payload: POCSAG has no encryption indicator; message content is not decoded -> Payload.UNKNOWN, encryption "no
 indicator in the protocol; message content not retained".
 Legacy defect fixed here: the old decoder kept the best of every (segment, rate, phase, polarity) hypothesis by its
@@ -25,9 +27,10 @@ import time
 import numpy as np
 
 from ...core.fec.bch import BCH3121_GEN, bch3121_check
+from ...core.events import span_event
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import pocsag as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 POCSAG_GEN = BCH3121_GEN         # BCH(31,21) generator (core.fec.bch)
@@ -44,8 +47,9 @@ def _words(bits: np.ndarray) -> np.ndarray:
     return (bits.astype(np.uint64) * _W32[None, :]).sum(axis=1)
 
 
-def decode_pocsag(y, fs: float, handoff: dict | None = None) -> DemodResult:
-    """POCSAG batches: from the verifier's chains (handoff) or a fresh stage-2 search."""
+def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+    """POCSAG batches: from the verifier's chains (handoff) or a fresh stage-2 search. Every codeword that passes is
+    one event (11 bits, its 32 bits, the transmission's carrier at fc + the measured offset)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -59,6 +63,7 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None) -> DemodResult:
     n_ok = n_tried = n_idle = n_msg = n_degen = n_batches = 0
     rates = {}
     inverted = None
+    events = []
     for c in chains[:64]:
         key = (c["sps"], c["step"])
         if key not in soft_cache:
@@ -67,6 +72,8 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None) -> DemodResult:
         starts = [s + 32 for s in c["syncs"]]
         v = s2.soft_at(soft, [c["row"]] * len(starts), starts, 16 * 32)
         c_ok = 0
+        f_c = fc + s2.carrier_offset_hz(fe, int(c["sample"]))
+        sps, ph = int(c["sps"]), int(c["sample"]) - int(c["sym"]) * int(c["sps"])
         for b in range(len(starts)):
             row = v[b]
             n_full = int(np.isfinite(row).sum() // 32)
@@ -84,6 +91,9 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None) -> DemodResult:
                     continue
                 n_ok += 1
                 c_ok += 1
+                a = (starts[b] + 32 * j) * sps + ph
+                events.append(span_event(a / fe.fs, min(a + 32 * sps, max(int(fe.n), a + 1)) / fe.fs, f_c, s2.OCCUPIED_HZ,
+                                         "codeword", bits=11.0))
                 if cw == POCSAG_IDLE:
                     n_idle += 1
                 elif (cw >> 31) & 1:
@@ -97,7 +107,9 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None) -> DemodResult:
             if inverted is None:
                 inverted = c["inverted"]
     d.n_ok, d.n_tried = n_ok, n_tried
-    d.integrity_bits = integrity_bits(11 * n_ok, n_tried, n_ok)
+    d.events, d.search = events, {"tried": n_tried}
+    # = integrity_bits(11 n_ok, n_tried, n_ok), ok with >= 2 codewords and >= 16 bits: the band and any subset alike
+    d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(events, d.search)
     rate = max(rates, key=rates.get) if rates else (chains[0]["rate"] if chains else None)
     d.fields.update({"baud": rate, "syncs": int(sum(len(c["syncs"]) for c in chains[:64])), "batches": n_batches,
                      "codewords_ok": n_ok, "codewords": n_tried, "idle": n_idle, "message_codewords": n_msg,
@@ -105,7 +117,7 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None) -> DemodResult:
                      "addresses": [{"ric": r, "func": fn, "n": n}
                                    for (r, fn), n in sorted(addrs.items(), key=lambda kv: -kv[1])[:12]],
                      "inverted": inverted, "transmissions": len(chains)})
-    d.ok = n_ok >= OK_MIN_CODEWORDS and d.integrity_bits >= OK_MIN_BITS
+    d.ok = ok
     if d.ok:
         d.variant = f"POCSAG {rate:g}"
         d.evidence = (f"POCSAG {rate:g} bit/s: {n_batches} batch(es), {n_ok}/{n_tried} codewords pass BCH(31,21) + parity "
@@ -136,9 +148,18 @@ class Pocsag(Demodulator):
                    "addresses", "inverted")
     encryption = "no indicator in the protocol: payload UNKNOWN, message content is not decoded or retained"
     sources = ("ITU-R M.584-2 Annex 1", "multimon-ng pocsag.c (4b396ad)")
+    evidence_form = "events"            # one event per codeword that passes BCH(31,21) + parity (11 bits)
+
+    def check_events(self, events, search):
+        """The integrity form over these codewords (11 bits each net of log2 C(codewords tried in the whole search,
+        passed)); ok with at least OK_MIN_CODEWORDS of them and OK_MIN_BITS."""
+        if not events:
+            return 0.0, False, False
+        bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
+        return bits, len(events) >= OK_MIN_CODEWORDS and bits >= OK_MIN_BITS, False
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_pocsag(iq, fs, usable_handoff(ver, fc, fs))
+        return decode_pocsag(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = Pocsag()

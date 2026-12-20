@@ -16,6 +16,8 @@ measures the chip rate per burst, integrates the Manchester chips at the best of
 
 Integrity: 16 check bits per packet, net of every hypothesis tried (one per SCM hit, two per SCM+ hit):
 integrity_bits(16 n_ok, n_tried, n_ok). One packet stays `weak` (VERIFIED); two or more may confirm.
+Events (phase 5F): one per packet whose check passes (16 bits), over its 96 / 128 bits on its own carrier; the meter
+id is a device address and is never an identity. search = the hypotheses tried; check_events: weak below two.
 Payload: SCM / SCM+ carry no encryption (readings in the clear). IDM / NetIDM (0x16A31C) are not decoded.
 Legacy defect fixed: the evidence looked a meter's type up by id only; it now uses (kind, id).
 """
@@ -29,7 +31,7 @@ from ...core.bits import bits_to_int
 from ...core.fec.crc import crc16_ccitt_false, crc16_poly
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import itron_ert as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, integrity_bits, usable_handoff  # noqa: F401  (integrity_bits: the figure check_events gives)
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 ERT_CHIP_RATE = s2.ERT_CHIP_RATE
@@ -78,8 +80,9 @@ def meter_summary(pkts: list[dict], limit: int = 3) -> str:
     return ", ".join(parts)
 
 
-def decode_ert(y, fs: float, handoff: dict | None = None) -> DemodResult:
-    """SCM / SCM+ packets at the verifier's hits (handoff) or after a fresh stage-2 front end + search."""
+def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+    """SCM / SCM+ packets at the verifier's hits (handoff) or after a fresh stage-2 front end + search. Every packet
+    whose check passes is one event (16 bits, its span, its carrier at fc + the measured offset)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_bits" in handoff:
@@ -90,7 +93,7 @@ def decode_ert(y, fs: float, handoff: dict | None = None) -> DemodResult:
         hits = [h for h in found if h["manchester"] >= s2.MANCHESTER_MIN]
         rows_bits = info["_bits"]
     d.fields["carrier_offset_hz"] = round(fe.f_off)
-    pkts = []
+    pkts, passed = [], []
     for h in hits:
         b = np.asarray(rows_bits[h["row"]], dtype=np.uint8)
         if h["inv"]:
@@ -110,10 +113,13 @@ def decode_ert(y, fs: float, handoff: dict | None = None) -> DemodResult:
             r["chip_rate_hz"] = h["chip_rate_hz"]
             r["inverted"] = h["inv"]
             pkts.append(r)
+            passed.append(h)
     n = len(pkts)
     d.n_ok = n
-    d.ok = n >= 1
-    d.weak = n < 2
+    d.events = s2.hit_events(fe, passed, fc, kind="packet", bits=16.0)
+    d.search = {"tried": max(d.n_tried, 1)}
+    # = integrity_bits(16 n, max(n_tried, 1), n), ok with one packet, weak below two: the band and any subset alike
+    d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     meters = {}
     for p in pkts:
         meters.setdefault((p["kind"], p["id"]), {"kind": p["kind"], "id": p["id"], "type": p["type"], "packets": 0})
@@ -121,7 +127,6 @@ def decode_ert(y, fs: float, handoff: dict | None = None) -> DemodResult:
     rates = [h["chip_rate_hz"] for h in hits]
     d.fields.update({"packets": pkts[:12], "meters": list(meters.values())[:12], "bursts": int(len(fe.start)),
                      "sync_hits": len(hits), "chip_rate_hz": (round(float(np.median(rates)), 1) if rates else None)})
-    d.integrity_bits = integrity_bits(16 * n, max(d.n_tried, 1), n)
     if d.ok:
         kinds = sorted({p["kind"] for p in pkts})
         d.evidence = (f"{n} ERT {'/'.join(kinds)} packets pass the checksum: " + meter_summary(pkts)
@@ -152,9 +157,16 @@ class ItronErt(Demodulator):
     open_fields = ("carrier_offset_hz", "packets", "meters", "bursts", "sync_hits", "chip_rate_hz")
     encryption = "none: SCM / SCM+ readings are sent in the clear"
     sources = ("bemasher/rtlamr scm/scm.go, scmplus/scmplus.go", "merbanan/rtl_433 src/devices/ert_scm.c, scmplus.c")
+    evidence_form = "events"            # one event per packet whose BCH / CRC-16 passes (16 bits); weak below two
+
+    def check_events(self, events, search):
+        """The integrity form over these packets (16 bits each net of the hypotheses of the whole search); ok with
+        one, weak (VERIFIED only) with fewer than two."""
+        bits, ok, _ = super().check_events(events, search)
+        return bits, ok, len(events) < 2
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_ert(iq, fs, usable_handoff(ver, fc, fs))
+        return decode_ert(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = ItronErt()

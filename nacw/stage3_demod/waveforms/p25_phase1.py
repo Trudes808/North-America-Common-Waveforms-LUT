@@ -18,6 +18,10 @@ Integrity, per frame, every check counted net of the corrections it made and of 
     corrections (nacw.core.fec.rs.decode_bits); the inner Golay / Hamming words are decoded but not counted.
   integrity_bits = sum of the passing checks - log2 C(checks tried, checks passed), one NID per verifier hit and one
   check per block / RS word attempted (integrity_bits() of nacw/stage3_demod/base.py).
+  Events (phase 5F): one per check that passed, in the order counted (NID, each TSBK, PDU header, RS word), over its
+  frame (the sync to the end of the data unit its DUID names) on the burst's carrier, with its bits; the NID carries the
+  NAC, a network / RFSS status TSBK its WACN / system / RFSS / site as identity. search = the checks tried;
+  check_events: the integrity form, ok with one NID among the events.
 Payload: ALGID of the HDU / LDU2 (0x80 clear, anything else encrypted: 0x81 DES-OFB, 0x84 AES-256, 0xAA ADP), else the
 P (protected) bit of the service options of an LDU1 / TDULC link control, else on a control channel the protected bit
 of the TSBKs (the signalling itself; a grant's service options are reported as the granted call's protection); "not
@@ -41,9 +45,10 @@ from ...core.backend import to_host, xp_of
 from ...core.fec import golay, hamming
 from ...core.fec import p25_fec as pf
 from ...core.fec.rs import decode_bits as rs_decode_bits
+from ...core.events import span_event
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import p25_phase1 as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 P25_FS = s2.P25_FS
@@ -58,6 +63,9 @@ TSBK_NAMES = {0x00: "GRP_V_CH_GRANT", 0x02: "GRP_V_CH_GRANT_UPDT", 0x03: "GRP_V_
               0x39: "SCCB", 0x3A: "RFSS_STS_BCST", 0x3B: "NET_STS_BCST", 0x3C: "ADJ_STS_BCST", 0x3D: "IDEN_UP"}
 FRAME_SYM = 864                    # longest data unit (LDU), dibits with status
 ES_STARTS = (288, 472, 656, 840, 1024, 1208)        # LDU link-control / encryption-sync words, bits after the NID
+DU_SPAN_DIBITS = {0: 396, 3: 72, 5: 864, 10: 864, 12: 180, 15: 216}  # a data unit's length (TSDU: 180 / 288 / 360 by blocks)
+TSDU_DIBITS = (180, 288, 360)
+STATUS_IDENTITY = ("wacn", "system_id", "rfss_id", "site_id")         # network / RFSS status TSBKs (3B / 3A)
 RS_MAX = {(36, 20): 6, (24, 12): 5, (24, 16): 3}     # corrections accepted (t = 8 / 6 / 4; op25 accepts 7 / 5 / 3)
 
 
@@ -296,8 +304,9 @@ def decode_tdulc(data: np.ndarray) -> tuple[dict | None, int, float]:
 
 
 # ------------------------------------------------------------------------------------------ the demodulator
-def decode_p25(y, fs: float, handoff: dict | None = None) -> DemodResult:
-    """P25 frames of one band: from the verifier's sync hits (handoff) or a fresh stage-2 search."""
+def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+    """P25 frames of one band: from the verifier's sync hits (handoff) or a fresh stage-2 search. Every check that
+    passes is one event (its frame, the burst's carrier at fc + the measured offset, its bits)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -315,6 +324,15 @@ def decode_p25(y, fs: float, handoff: dict | None = None) -> DemodResult:
     nids, duids, tsbks, pdus, hdus, ess, lcs = {}, {}, [], [], [], [], []
     n_tried = n_ok = n_nid = 0
     check_bits = 0.0
+    events = []
+
+    def add(h: dict, duid: int, kind: str, bits: float, identity: dict | None = None, n_blocks: int = 1) -> None:
+        a = int(h["sample"])
+        du = TSDU_DIBITS[min(max(n_blocks, 1), 3) - 1] if duid == 7 else DU_SPAN_DIBITS.get(duid, 72)
+        b = max(min(a + du * s2.P25_SPS, int(fe.n)), a + 1)
+        events.append(span_event(a / fe.fs, b / fe.fs, fc + s2.burst_offset_hz(fe, a), s2.OCCUPIED_HZ, kind, bits=float(bits),
+                                 identity=dict(identity or {})))
+
     for h, fr in zip(hits, frames):
         z = normalise(fr)
         if z is None:
@@ -337,18 +355,25 @@ def decode_p25(y, fs: float, handoff: dict | None = None) -> DemodResult:
         duids[name] = duids.get(name, 0) + 1
         if duid == 7:
             ts, tr, ok = decode_tsdu(data)
+            add(h, duid, "NID", pf.nid_decode_bits(e), {"nac": f"{nac:03X}"}, n_blocks=tr)
             n_tried += tr
             n_ok += ok
             check_bits += 16.0 * ok
             tsbks += ts
+            for t in ts:
+                idn = {k: t[k] for k in STATUS_IDENTITY if k in t} if t.get("mfid") == "00" and t.get("opcode") in ("3B", "3A") else {}
+                add(h, duid, "TSBK", 16.0, idn, n_blocks=tr)
         elif duid == 12:
+            add(h, duid, "NID", pf.nid_decode_bits(e), {"nac": f"{nac:03X}"})
             ph, tr = decode_pdu_header(data)
             n_tried += tr
             if ph is not None:
                 n_ok += 1
                 check_bits += 16.0
                 pdus.append(ph)
+                add(h, duid, "PDU header", 16.0)
         elif duid in (0, 5, 10, 15) and _long_enough(data, duid):
+            add(h, duid, "NID", pf.nid_decode_bits(e), {"nac": f"{nac:03X}"})
             fn = {0: decode_hdu, 15: decode_tdulc}.get(duid)
             res, e_rs, bits = fn(data) if fn else decode_ldu(data, duid)
             n_tried += 1
@@ -357,11 +382,16 @@ def decode_p25(y, fs: float, handoff: dict | None = None) -> DemodResult:
                 check_bits += bits
                 res["rs_errors"] = e_rs
                 (hdus if duid == 0 else ess if duid == 10 else lcs).append(res)
+                add(h, duid, {0: "HDU", 10: "LDU2", 5: "LDU1", 15: "TDULC"}[duid] + " RS", bits)
+        else:
+            add(h, duid, "NID", pf.nid_decode_bits(e), {"nac": f"{nac:03X}"})
     d.n_tried, d.n_ok = n_tried, n_ok
-    d.integrity_bits = integrity_bits(check_bits, n_tried, n_ok) if n_ok else 0.0
+    d.events, d.search = events, {"tried": n_tried}
+    # = integrity_bits(check_bits, n_tried, n_ok), ok with one NID: the band and a track's own checks count alike
+    d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(events, d.search)
     _fields(d, hits, nids, duids, tsbks, pdus, hdus, ess, lcs, n_nid)
     _payload(d, tsbks, hdus, ess, lcs)
-    if n_nid:
+    if ok:
         d.ok = True
         d.variant = "P25 phase 1 C4FM" + (" control channel" if tsbks else "")
         nac = d.fields["nac"]
@@ -382,7 +412,8 @@ def decode_p25(y, fs: float, handoff: dict | None = None) -> DemodResult:
         d.evidence = ev
         d.depth = "D4" if d.payload in (Payload.CLEAR, Payload.ENCRYPTED) else ("D3" if (tsbks or pdus or lcs) else "D2")
     elif len(hits) >= 2:
-        # frame syncs without one passing NID are reported but do not count as a decode
+        # frame syncs without one passing NID are reported but do not count as a decode (a statement about the whole
+        # band's syncs: no passed check, so no event, carries it)
         d.ok, d.weak = False, True
         d.evidence = f"P25 frame sync x{len(hits)} but no NID passes BCH(63,16): not accepted"
         d.depth = "D1"
@@ -509,9 +540,18 @@ class P25Phase1(Demodulator):
                   "protected flag; 'not read' otherwise")
     sources = ("TIA-102.BAAA-A", "TIA-102.AABB / AABC", "op25 p25p1_fdma.cc", "MMDVMHost P25Data.cpp / P25Trellis.cpp",
                "sdrtrunk module/decode/p25/phase1")
+    evidence_form = "events"            # one event per check that passed (NID, TSBK, PDU header, RS word) with its bits
+
+    def check_events(self, events, search):
+        """The integrity form over these checks (their bits net of log2 C(checks tried in the whole search, passed));
+        ok when one of them is a NID (BCH(63,16) passed on a frame of this subset)."""
+        if not events:
+            return 0.0, False, False
+        bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
+        return bits, any(e.kind == "NID" for e in events), False
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_p25(iq, fs, usable_handoff(ver, fc, fs))
+        return decode_p25(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = P25Phase1()
