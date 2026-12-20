@@ -34,7 +34,7 @@ from nacw import cli
 from nacw.core.backend import gpu_available
 from nacw.stage1_lut import measure_batch as mb
 
-from tests._helpers import DATA, LADDER_COLUMNS, batch_normalized, compare_regions, ood_roots, read_rows, sdw_columns
+from tests._helpers import DATA, LADDER_COLUMNS, batch_normalized, compare_regions, ood_roots, pinned_summaries_only, read_rows, sdw_columns
 from tools.evaluate_ladder_changes import compare_regions as stage1_check
 
 CAPTURES = ["n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1", "n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1",
@@ -95,6 +95,7 @@ def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, b
     _, s1 = stage1_check(old_by[capture], new_s1, capture)
     assert s1 == [], "\n".join(s1)
     new_lad, _ = batch_normalized(lad_by[capture], new, sdw_cols)
+    new_lad = pinned_summaries_only(lad_by[capture], new_lad)
     diffs = compare_regions(lad_by[capture], new_lad, LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
     assert diffs == [], "\n".join(diffs)
 

@@ -149,6 +149,8 @@ def main(argv=None) -> int:
     ap.add_argument("--loops", type=int, default=3)
     ap.add_argument("--budget-fraction", type=float, default=20.0)
     ap.add_argument("--split-wide", action="store_true")
+    ap.add_argument("--split-parked-candidates", action="store_true", help="round 1's rule: also split parked candidate boxes that are not wide")
+    ap.add_argument("--no-spot-verify", action="store_true", help="spot checks compare the descriptor only")
     ap.add_argument("--drain-s", type=float, default=5.0)
     ap.add_argument("--file-json", default=None, help="file-mode results of earlier runs ({stem: {...}}), reused")
     ap.add_argument("--run-file-mode", action="store_true", help="run the file pipeline on each capture (minutes per capture)")
@@ -179,7 +181,8 @@ def main(argv=None) -> int:
                 print(f"file mode: {stem}", flush=True)
                 file_json[stem] = file_mode(stem, cap, lib)
         (out / "file_mode.json").write_text(json.dumps(file_json, default=str))
-    live = LiveClassifier(lib, config=LiveConfig(split_wide=a.split_wide))
+    live = LiveClassifier(lib, config=LiveConfig(split_wide=a.split_wide, split_parked_candidates=a.split_parked_candidates,
+                                                 spot_verify=not a.no_spot_verify))
     res = replay(live, [Play(s, c, a.loops) for s, c in caps], a.budget_fraction, quiet=False, drain_s=a.drain_s)
     live.ledger.save(out / "ledger.json")
     live.ledger.to_csv(out / "ledger.csv")

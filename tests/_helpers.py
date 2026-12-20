@@ -193,6 +193,21 @@ def alternatives_diff(a: str, b: str) -> str | None:
 TEXT_RULE_COLUMNS = ("verified_by", "decode_summary")
 
 
+def pinned_summaries_only(old: list[dict], new: list[dict], column: str = "decode_summary") -> list[dict]:
+    """Copies of the `new` rows with `column` blanked wherever the pinned (`old`) row holds none. The baselines leave the
+    decode summary of some confirmed rows empty on purpose (Wi-Fi: it would put network names read off the air into the
+    repository), so that column is compared only where a summary is pinned; `verified_by` stays checked on every row."""
+    by_old = {(r.get("capture"), r.get("track")): r for r in old}
+    out = []
+    for n in new:
+        o = by_old.get((n.get("capture"), n.get("track")))
+        m = dict(n)
+        if o is not None and not o.get(column, ""):
+            m[column] = ""
+        out.append(m)
+    return out
+
+
 def batch_normalized(old: list[dict], new: list[dict], sdw_cols: list[str], conf_cols=("confidence",)) -> tuple[list[dict], list[str]]:
     """Copies of the `new` rows (keyed by capture and track like `old`) in which the confidence columns within CONF_TOL
     and the SDW-summary columns within SDW_TOL take the value of the `old` row; every other column is left as

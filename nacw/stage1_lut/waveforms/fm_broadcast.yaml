@@ -26,6 +26,8 @@ variants:
   - {id: hd_hybrid, suffix: HD, descriptor: {spectral: {hd_sidebands: {offset_hz: [129.4e3, 198.4e3], scs_hz: 363.37, cp_s: 0.15e-3}}}}
 requires: [bandwidth, temporal]
 waveforms: [fm_broadcast, hd_radio_fm, eas_same_afsk]   # pilot / RDS; NRSC-5 sidebands (own waveform, analog label kept); SAME
+coexist: [hd_radio_fm, eas_same_afsk]   # present together with the analog station (not alternatives): HD sidebands, SAME in its audio
+coexist_rare: [eas_same_afsk]          # on air only now and then (alerts, weekly tests): absent is re-probed on a slow schedule
 notes: Adjacent stations 200 kHz apart can merge into one wider detector box; such boxes are not labelled.
 
 synth: {kind: fm_stereo, audio_bw_hz: 15.0e3, pilot: true, rds: true, hd_prob: 0.4}

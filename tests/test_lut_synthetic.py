@@ -46,7 +46,7 @@ from nacw.core.library import entry_by_id, load_library
 from nacw.core.sigmf_io import ALTERNATIVES_SEP, estimate_labels
 from nacw.stage1_lut import measure_batch as mb
 
-from tests._helpers import DATA, LADDER_COLUMNS, batch_normalized, compare_regions, read_rows, sdw_columns
+from tests._helpers import DATA, LADDER_COLUMNS, batch_normalized, compare_regions, pinned_summaries_only, read_rows, sdw_columns
 from tools.evaluate_ladder_changes import compare_regions as stage1_check
 
 HERE = Path(__file__).resolve().parent
@@ -242,6 +242,7 @@ def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(engine, synth_d
         _, s1 = stage1_check(corrected, batch_normalized(corrected, new_regions, sdw_cols)[0], "synthetic")
         assert s1 == [], "\n".join(s1)
         new_lad, _ = batch_normalized(old_regions, new_regions, sdw_cols)
+        new_lad = pinned_summaries_only(old_regions, new_lad)
         diffs = compare_regions(old_regions, new_lad, LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
         assert diffs == [], "\n".join(diffs)
         res_n, _ = batch_normalized(pinned, [{k: str(v) for k, v in r.items()} for r in results], [])
