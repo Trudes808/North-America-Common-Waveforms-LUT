@@ -128,6 +128,10 @@ class BoxLabel:
     n_split: int = 0                                  # own events the detector split over several boxes (pieces)
     evidence: str = ""
     also: list = field(default_factory=list)          # [(waveform, Level)] other waveforms at verified or above
+    owned: dict = field(default_factory=dict)         # waveform -> (own verifier events, own demodulator events), any level
+    bits: float = 0.0                                 # integrity bits of the box's own (or linked) checks, when it verified
+    payload: str = "not_attempted"                    # the payload state / encryption the box's demodulator read
+    encryption: str = ""
     linked: dict = field(default_factory=dict)        # identity-linked: {"waveform", "known", "events"}
 
     def row(self, capture: str, track_label: str, track_level: str) -> dict:
@@ -383,6 +387,10 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
     if not own:
         return b
     box_own_ids = {i: {id(e) for e in o["v"] + o["d"]} for i, o in own.items()}
+    for i, o in own.items():
+        w = pool.items[i].waveform
+        nv, nd = b.owned.get(w, (0, 0))
+        b.owned[w] = (max(nv, len(o["v"])), max(nd, len(o["d"])))
     results = []          # (rank, item, v, d, level, conf, why, how, n_events, linked, pooled index)
     for i, o in own.items():
         it = pool.items[i]
@@ -420,6 +428,10 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
     kinds = {e.kind for e in (v.events if v is not None and v.events else []) + (d.events if d is not None and d.events else []) if e.kind}
     b.evidence = f"{n_ev} own {next(iter(kinds)) if len(kinds) == 1 else 'event'}{'s' if n_ev != 1 else ''}; {why}"
     b.linked = linked
+    if d is not None and d.ok:
+        b.bits = float(d.integrity_bits)
+        b.payload = d.payload.value if hasattr(d.payload, "value") else str(d.payload)
+        b.encryption = d.encryption or ""
     seen = {it.waveform}
     for r in results[1:]:
         if r[4] >= Level.VERIFIED and r[1].waveform not in seen:
@@ -520,3 +532,49 @@ def event_coverage(pool: ResultPool, observed: list[tuple[float, float]] | None,
             res[w]["as_box"] = {f"{k[0]}:{k[1]}": n for k, n in lv.most_common()}
             res[w]["pseudo_boxes"] = len(merged)
     return res
+
+
+def box_event_counts(boxes: dict[int, list[BoxLabel]]) -> dict:
+    """Per waveform: the boxes holding at least one of its located events (a verifier event: a sync, an L-SIG) and
+    the boxes holding at least one of its passed checks (a demodulator event: a CRC, an FCS), whatever level they
+    reach (phase 6B round 2 report numbers)."""
+    out: dict[str, dict] = {}
+    for bs in boxes.values():
+        for b in bs:
+            for w, (nv, nd) in b.owned.items():
+                c = out.setdefault(w, {"located": 0, "checked": 0})
+                c["located"] += nv > 0
+                c["checked"] += nd > 0
+    return out
+
+
+# ----------------------------------------------------------------------------------------------- the track follows its boxes
+def from_boxes(boxes: list[BoxLabel], track_waveform: str = "") -> dict | None:
+    """Phase 6B round 2: what a track's own-evidence boxes say (boxes labelled from their own events or identity-linked,
+    at verified or above): the waveform most of them carry (ties: the best level, then the track's own waveform), the
+    best level and best box of that waveform, the counts, and the minority waveforms {waveform: boxes}. None without
+    such boxes."""
+    from collections import Counter
+    ev = [b for b in boxes if b.how in (HOW_OWN, HOW_LINKED) and b.level >= Level.VERIFIED and b.waveform]
+    if not ev:
+        return None
+    cnt = Counter(b.waveform for b in ev)
+    best_lv = {w: max(int(b.level) for b in ev if b.waveform == w) for w in cnt}
+    w = max(cnt, key=lambda x: (cnt[x], best_lv[x], x == track_waveform, x))
+    best = max((b for b in ev if b.waveform == w), key=lambda b: (int(b.level), b.confidence, b.bits))
+    return {"waveform": w, "count": cnt[w], "n": len(ev), "level": Level(best_lv[w]), "best": best,
+            "minority": {x: n for x, n in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0])) if x != w}}
+
+
+def minority_text(res: dict | None) -> str:
+    """The `box_minority` column: the other waveforms a track's own-evidence boxes carry, "waveform:boxes" by count."""
+    return ";".join(f"{w}:{n}" for w, n in (res or {}).get("minority", {}).items())
+
+
+def retarget_estimates(boxes: list[BoxLabel], label: str, entry: str, conf: float) -> None:
+    """The boxes of a track without evidence of their own (track estimate, or none) take the track's new label as a
+    candidate estimate (the track's label changed to what its own-evidence boxes carry)."""
+    for b in boxes:
+        if b.how in (HOW_TRACK, HOW_NONE) and b.level <= Level.CANDIDATE:
+            b.label, b.level, b.confidence, b.waveform, b.entry, b.how = written(label, Level.CANDIDATE), Level.CANDIDATE, min(conf, CANDIDATE_CONF_CAP), "", entry, HOW_TRACK
+            b.evidence = ("no own evidence; " if not b.n_events else "own events below verified; ") + "the track's label (from its boxes) as an estimate"

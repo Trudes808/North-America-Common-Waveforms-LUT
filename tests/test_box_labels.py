@@ -346,3 +346,41 @@ def test_identity_hooks_of_the_bluetooth_waveforms(wid):
         assert dem.check_linked([e], d.search, {case.truth["aa"]: case.truth["crc_init"] ^ 1}, 1) == (0.0, False, False)
     assert ver.bound_linked(d.events, d.search, {}, 1) is None and dem.check_linked(d.events, d.search, {}, 1) == (0.0, False, False)
     assert CONFIRM_BITS == 24.0
+
+
+# ----------------------------------------------------------------------------------------------- the track follows its boxes
+def _box(level, waveform, how=bx.HOW_OWN, label=None, conf=0.97, bits=0.0):
+    b = bx.BoxLabel(_reg(0.0101), 0, 0, label or ("X_" + waveform), level, conf, waveform, "rec_" + waveform, how)
+    b.bits = bits
+    return b
+
+
+def test_from_boxes_takes_the_waveform_most_own_evidence_boxes_carry():
+    bs = [_box(Level.CONFIRMED, "wa", bits=30.0), _box(Level.VERIFIED, "wb"), _box(Level.VERIFIED, "wb"),
+          _box(Level.CANDIDATE, "", how=bx.HOW_TRACK), _box(Level.CONFIRMED, "wb", how=bx.HOW_LINKED, bits=40.0)]
+    res = bx.from_boxes(bs, "wa")
+    assert res["waveform"] == "wb" and res["count"] == 3 and res["n"] == 4 and res["level"] == Level.CONFIRMED
+    assert res["best"].bits == 40.0 and bx.minority_text(res) == "wa:1"
+    assert bx.from_boxes([_box(Level.CANDIDATE, "", how=bx.HOW_TRACK)]) is None
+    tie = [_box(Level.VERIFIED, "wa"), _box(Level.VERIFIED, "wb")]
+    assert bx.from_boxes(tie, "wb")["waveform"] == "wb" and bx.from_boxes(tie, "wa")["waveform"] == "wa"
+
+
+def test_a_track_follows_its_boxes_and_never_loses_a_level_to_its_own_waveform():
+    t = _track([_reg(0.0101), _reg(0.0201), _reg(2 * FRAME + 0.0101)], tid=5)
+    cl = Classification(label="A", level=Level.CONFIRMED, confidence=1.0, waveform_id="wa", entry_id="rec_a")
+    row = {"capture": "cap", "track": 5, "estimate": "A", "level": "confirmed", "entry": "rec_a", "variant": "", "confidence": 1.0,
+           "integrity_bits": 30.0, "payload": "clear", "encryption": "", "verified_by": "wa: x", "decoded": "wa", "decode_summary": "s",
+           "decode_fields": "{}", "alternatives": "", "resolved_by": "", "_class": cl}
+    bs = [_box(Level.CONFIRMED, "wb", label="B/1M", bits=40.0), _box(Level.CONFIRMED, "wb", label="B/1M", bits=41.0),
+          _box(Level.VERIFIED, "wa", label="~A"), _box(Level.CANDIDATE, "", how=bx.HOW_TRACK, label="~A")]
+    assert cascade.follow_boxes(row, bx.from_boxes(bs, "wa"), bs)
+    assert (row["estimate"], row["level"], row["entry"], row["decoded"], row["integrity_bits"], row["decode_summary"]) == \
+        ("B/1M", "confirmed", "rec_wb", "wb", 41.0, "")
+    assert row["verified_by"].startswith("wb: boxes: 2 of 3 own-evidence boxes") and cl.waveform_id == "wb"
+    assert bs[3].label == "~B/1M" and bs[3].how == bx.HOW_TRACK                     # the estimate follows the new label
+    # the same waveform at a lower level: nothing changes; at a higher level: the level rises
+    row2 = dict(row, estimate="~B/1M", level="verified", _class=Classification(label="B/1M", level=Level.VERIFIED, waveform_id="wb"))
+    assert not cascade.follow_boxes(row2, bx.from_boxes([_box(Level.VERIFIED, "wb")], "wb"), [])
+    assert cascade.follow_boxes(row2, bx.from_boxes([_box(Level.CONFIRMED, "wb", bits=33.0)], "wb"), [])
+    assert row2["estimate"] == "B/1M" and row2["level"] == "confirmed"

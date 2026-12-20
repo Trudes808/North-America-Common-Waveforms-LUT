@@ -521,6 +521,7 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
     no box, in frames the detector did not analyse, and what those would reach as boxes of their own)."""
     from .boxes import HOW_INHERIT, BoxLabel, event_coverage, label_boxes, track_counts, written
     t0 = time.time()
+    cap_ctx = {"pool": pool, "obs": obs, "s1_conf": s1_conf, "band_evidence": band_evidence, "estimates": estimates}
     if band_evidence:
         by_tid = {}
         for t, r in zip(tracks, rows):
@@ -531,12 +532,19 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
                              for k, reg in enumerate(sorted(t.regions, key=lambda x: (x.t0, x.f_lo)))]
     else:
         by_tid = label_boxes(tracks, rows, pool, obs, s1_conf, estimate=estimates)
+    from .attribution import Support
+    from .boxes import from_boxes, minority_text
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
+        res = None if band_evidence else from_boxes(bs, r["_class"].waveform_id if r.get("_class") is not None else "")
+        moved = res is not None and t.regions and not Support.of(t, obs).always_on and follow_boxes(r, res, bs)
         r.update(track_counts(bs))
+        r["box_minority"] = minority_text(res)
+        r["label_source"] = "boxes" if moved else ""
         r["_boxes"] = bs
         r["_box_of"] = {id(b.region): b for b in bs}
-    stats = {"seconds": round(time.time() - t0, 3), "pooled": len(pool) if pool is not None else 0}
+    from .boxes import box_event_counts
+    stats = {"seconds": round(time.time() - t0, 3), "pooled": len(pool) if pool is not None else 0, "box_events": box_event_counts(by_tid)}
     if pool is not None and len(pool):
         t1 = time.time()
         stats["events"] = event_coverage(pool, obs, tracks)
@@ -544,7 +552,51 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
     if not quiet:
         n = sum(len(v) for v in by_tid.values())
         print(f"   {stem}: {n} boxes labelled in {stats['seconds']:.1f} s ({stats['pooled']} pooled results)", flush=True)
+    stats["_ctx"] = cap_ctx
     return stats
+
+
+def follow_boxes(row: dict, res: dict, boxes: list) -> bool:
+    """Phase 6B round 2: a track (not always-on) takes the waveform most of its own-evidence boxes carry, at the best
+    level those boxes reach (pipeline.boxes.from_boxes), where that differs from the ladder's label (the 5F rule: the
+    waveform whose own events lie in most boxes) or reaches a higher level; the same waveform never loses a level. The
+    row's label, entry, variant, level, confidence, integrity bits, payload, encryption, verified_by and decoded follow
+    the boxes (the decode summary and fields of the old label are cleared); the track's boxes without evidence of their
+    own take the new label as an estimate. Returns True when the row changed."""
+    from .boxes import bare, retarget_estimates, written
+    cl = row.get("_class")
+    lv_t = Level[row["level"].upper()] if row.get("level") else Level.DETECTED
+    w_t = cl.waveform_id if (cl is not None and lv_t >= Level.VERIFIED) else ""
+    w, lvl, b = res["waveform"], Level(res["level"]), res["best"]
+    if w == w_t and lvl <= lv_t:
+        return False
+    same = w == w_t
+    lab = bare(row["estimate"]) if same else bare(b.label)
+    row["estimate"] = written(lab, lvl)
+    if not same:
+        row["entry"], row["variant"] = b.entry, (lab.split("/", 1)[1] if "/" in lab else "")
+        row["decode_summary"], row["decode_fields"] = "", ""
+        if row.get("alternatives"):                     # a stage-1 tie the boxes settle
+            row["resolved_by"] = f"boxes:{w}"
+    row["level"], row["confidence"] = lvl.name.lower(), round(b.confidence, 3)
+    row["integrity_bits"] = round(b.bits, 1) if b.bits else ""
+    row["payload"], row["encryption"] = b.payload, b.encryption
+    row["decoded"] = w if lvl == Level.CONFIRMED else ""
+    row["verified_by"] = (f"{w}: boxes: {res['count']} of {res['n']} own-evidence boxes carry it, best {lvl.name.lower()}: {b.evidence}")[:300]
+    if cl is not None:
+        cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id = lab, lvl, b.confidence, w, row["entry"]
+        cl.verified_by, cl.integrity_bits, cl.encryption = row["verified_by"], b.bits, b.encryption
+    retarget_estimates(boxes, lab, row["entry"], res["count"] / max(res["n"], 1))
+    return True
+
+
+def relabel_boxes(stem: str, cap: dict, tracks: list, rows: list[dict], quiet: bool = True) -> None:
+    """Label the boxes again with the pool as it is now (phase 6B round 2: after `--split-wide` added the sub-channels'
+    results, split_capture(pool=...)), so a parent's boxes take the sub-channel events inside them."""
+    ctx = (cap.get("box_stats") or {}).get("_ctx")
+    if not ctx or ctx["band_evidence"]:
+        return
+    cap["box_stats"] = add_box_labels(stem, tracks, rows, ctx["pool"], ctx["obs"], ctx["s1_conf"], False, quiet, ctx["estimates"])
 
 
 def label_text(cl: Classification) -> str:
@@ -619,15 +671,15 @@ def annotate(a: dict, row: dict, region=None) -> None:
 def _annotate_track(a: dict, row: dict, best, cl) -> None:
     """annotate() of the track's row (the annotation before phase 6B)."""
     tie = best is None and cl is not None and bool(cl.alternatives)
-    if best or tie:
+    if best or tie or row.get("label_source") == "boxes":
         a["core:label"] = row["estimate"]
-        a["argus:estimate_entry"] = best.entry["id"] if best else cl.entry_id
+        a["argus:estimate_entry"] = best.entry["id"] if best else (cl.entry_id if cl is not None else row.get("entry", ""))
         if best and best.variant:
             a["argus:estimate_variant"] = best.variant
         a["argus:estimate_confidence"] = row["confidence"]
         a["argus:estimate_verified"] = [r.name for r in best.verified] if best else []
         a["argus:estimate_evidence"] = row["evidence"][:600]
-        if row.get("decoded"):
+        if row.get("decoded") and best is not None and best.decode is not None and row.get("label_source") != "boxes":
             a["argus:decode"] = {"protocol": best.decode.waveform_id, "evidence": best.decode.evidence[:400],
                                  "fields": json.loads(json.dumps(best.decode.fields, default=_json_default))}
         if cl is not None:

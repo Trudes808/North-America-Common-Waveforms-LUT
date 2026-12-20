@@ -234,10 +234,12 @@ def wants_split(row: dict, library: dict, split_ratio: float = 4.0) -> bool:
 
 
 def split_capture(stem: str, cap: dict, tracks: list, rows: list[dict], library: dict, margin: float = 0.10, attempt_decode: bool = True,
-                  window_s: float = 0.5, max_children: int = 24, split_ratio: float = 4.0) -> list[dict]:
+                  window_s: float = 0.5, max_children: int = 24, split_ratio: float = 4.0, pool=None) -> list[dict]:
     """`nacw classify --split-wide`: cut every qualifying track into sub-channels (split_box over the first window_s of
     its recording span) and classify each child on its own (stage 1, and the ladder with attempt_decode) over its own
-    on-time. Returns extra rows (track "<parent>.<k>", the split method in `evidence`); the parent rows are untouched."""
+    on-time. Returns extra rows (track "<parent>.<k>", the split method in `evidence`); the parent rows are untouched.
+    `pool` (phase 6B round 2, pipeline.boxes.ResultPool): every child's stage results are added to it, so the parent's
+    boxes can be labelled from the sub-channel events inside them (cascade.relabel_boxes)."""
     from ..core.capture import CaptureIQ
     from ..core.tracks import Region, Track, _track_stats
     from ..stage1_lut.decide import decide_v2
@@ -267,7 +269,7 @@ def split_capture(stem: str, cap: dict, tracks: list, rows: list[dict], library:
             except Exception as ex:  # noqa: BLE001
                 s = {"measured": False, "error": str(ex)[:80]}
             dn = decide_v2(ct, s, {}, library, margin)
-            best, cl = cascade.apply_ladder(ct, s, dn[0], dn[1], capiq if attempt_decode else None, alternatives=dn.alternatives)
+            best, cl = cascade.apply_ladder(ct, s, dn[0], dn[1], capiq if attempt_decode else None, alternatives=dn.alternatives, pool=pool)
             lab = cascade.label_text(cl) if (best is not None or cl.alternatives) else "signal"
             out.append({"capture": stem, "track": ct.tid, "n_regions": 1, "fc_hz": round(ct.fc, 1), "bw_hz": round(ct.bw, 1), "f_lo_hz": round(ct.f_lo, 1),
                         "f_hi_hz": round(ct.f_hi, 1), "estimate": lab, "entry": cl.entry_id if lab != "signal" else "",
