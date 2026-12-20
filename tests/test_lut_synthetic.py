@@ -234,7 +234,8 @@ def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(engine, synth_d
     if measure == "legacy":
         _, s1 = stage1_check(corrected, new_regions, "synthetic")
         assert s1 == [], "\n".join(s1)
-        diffs = compare_regions(old_regions, new_regions, LADDER_COLUMNS + sdw_cols, map_old=False)
+        diffs = compare_regions(old_regions, pinned_summaries_only(old_regions, new_regions),
+                                LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
         assert diffs == [], "\n".join(diffs)
         assert [tuple(r[c] for c in RESULT_COLUMNS) for r in pinned] == [tuple(str(r[c]) for c in RESULT_COLUMNS) for r in results]
     else:

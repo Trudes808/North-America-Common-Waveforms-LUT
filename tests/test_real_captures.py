@@ -88,7 +88,10 @@ def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, b
     if measure == "legacy":
         _, s1 = stage1_check(old_by[capture], new, capture)
         assert s1 == [], "\n".join(s1)
-        diffs = compare_regions(lad_by[capture], new, LADDER_COLUMNS + sdw_cols, map_old=False)
+        # the decode summary is compared wherever one is pinned (the Wi-Fi rows leave it empty on purpose), so a re-pin
+        # of the ladder columns cannot leave the summary of a row behind
+        diffs = compare_regions(lad_by[capture], pinned_summaries_only(lad_by[capture], new),
+                                LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
         assert diffs == [], "\n".join(diffs)
         return
     assert mb.fallback_count() == 0, mb.FALLBACKS["events"]           # every batch was measured by the batch path
