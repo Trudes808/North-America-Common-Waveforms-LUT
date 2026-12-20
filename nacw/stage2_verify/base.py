@@ -27,7 +27,7 @@ import math
 import time
 
 from ..core.channels import centres_for
-from ..core.types import Candidate, Emission, OutOfSpan, VerifyResult
+from ..core.types import Candidate, Emission, Level, OutOfSpan, VerifyResult
 
 VERIFY_MAX_LOG10_PFA = -4.0           # a verifier claims "verified" only below this false-alarm bound
 LOG10_2 = math.log10(2.0)
@@ -94,6 +94,7 @@ class Verifier:
     min_snr_db: float = 0.0           # below this the signature cannot be found: skip, do not fail
     min_duration_s: float = 0.0
     cost: float = 1.0                 # relative GPU cost, used to order work inside a time budget
+    ceiling: Level | None = None      # the best level this waveform can reach by design (None: derived, see pipeline.ledger)
 
     # what the catalog table says about this verifier
     signature: str = ""               # the thing that is correlated or measured, in words
