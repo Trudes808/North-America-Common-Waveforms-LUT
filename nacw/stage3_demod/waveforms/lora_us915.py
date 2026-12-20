@@ -252,8 +252,8 @@ def packet_bits(r: dict) -> float:
 
 def decode_lora(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
     d = DemodResult(WAVEFORM_ID)
-    if handoff is not None and "packets" in handoff and "_z" in handoff:
-        packets, f_off, zs = handoff["packets"], handoff["f_off"], handoff["_z"]
+    if handoff is not None and "_packets" in handoff and "_z" in handoff:
+        packets, f_off, zs = handoff["_packets"], handoff["f_off"], handoff["_z"]
     else:
         packets, size = s2.search(y, fs)
         f_off, zs = size["f_off"], size["_z"]

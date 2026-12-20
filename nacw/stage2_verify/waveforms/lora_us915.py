@@ -371,9 +371,9 @@ class LoraVerifier(Verifier):
         f_off = size["f_off"]
         events = packet_events(packets, fc, f_off)
         search_size = {"n": float(size["n"])}
-        meas = {"carrier_offset_hz": round(f_off), "packets": len(packets)}
+        meas = {"carrier_offset_hz": round(f_off), "packets": len(packets), "dechirp_runs": int(size.get("runs", 0))}
         if not packets:
-            return self.result(None, 0.0, "no dechirped symbol run", meas, {"packets": [], "f_off": f_off},
+            return self.result(None, 0.0, "no dechirped symbol run", meas, {"_packets": [], "f_off": f_off},
                                events=events, search=search_size)
         best = packets[0]
         fr = best["frame"]
@@ -387,7 +387,7 @@ class LoraVerifier(Verifier):
               + (f", preamble of {fr['preamble']}" if fr.get("preamble") else "")
               + (f", sync word 0x{sw:02X} ({SYNC_WORDS.get(sw, 'other')})" if sw is not None else "")
               + (", SFD" if fr.get("sfd") else "") + f"; {len(packets)} packet(s), log10 Pfa {pfa:.1f}")
-        handoff = {"packets": packets, "f_off": f_off, "_z": size["_z"]}
+        handoff = {"_packets": packets, "f_off": f_off, "packets": len(packets), "runs": size["runs"], "_z": size["_z"]}
         return self.result(pfa, score=float(-pfa), evidence=ev, measurements=meas, handoff=handoff, events=events,
                            search=search_size)
 
