@@ -61,8 +61,12 @@ HOW_INHERIT = "track label"    # --band-evidence: every box takes its track's la
 HOW_CONTAINS = "contains"      # round 3: no waveform explains the box's band, but its time holds verified events of one
 HOWS = (HOW_OWN, HOW_LINKED, HOW_ALWAYS_ON, HOW_TRACK, HOW_NONE, HOW_INHERIT, HOW_CONTAINS)
 
-BAND_COVER_MIN = 0.5           # round 3: a waveform labels a box only when its own events in the box cover at least this
-                               # fraction of the box's width (union of their bands); less, they are the box's contents
+BAND_COVER_MIN = 0.3           # round 3: a waveform labels a box only when its own events in the box cover at least this
+                               # fraction of the box's width (union of their bands); less, they are the box's contents.
+                               # From the 100 MSps 2.4 GHz capture: 1 MHz Bluetooth events cover >= 0.5 of boxes 0.7-1.9
+                               # MHz wide (the packet), 0.3-0.5 of boxes 2.0-3.2 MHz wide (149 boxes, 140 holding no other
+                               # waveform, 93 one event: one packet whose mask box its skirts widen), 0.1-0.3 of 3.5-7 MHz
+                               # boxes and < 0.1 of the 13-29 MHz Wi-Fi-wide ones; 0.5 would make 149 single packets contents
 
 BOX_ESTIMATE = True          # a box without own evidence of a labelled, not always-on track: the track's label as a
                              # candidate estimate (True) or `signal` (False); chosen from the data (phase 6B report)
