@@ -510,6 +510,11 @@ New tests: 34.
   6 pinned BLE rows are still at the same level.
 - **LTE 700 and 2.4 GHz narrow.** Unchanged: 7 of 7 and 2 of 2 file rows at the same level.
 - **Spot checks with the verifier** opened no false entry on any real capture (item 3).
+- **After main `2d164c9` (Wi-Fi, cellular):**
+  - every LTE cell of the 700 MHz capture holds an LTE entry and an LTE-M entry, and the file pipeline labels LTE
+    again (34 pinned rows of that capture re-pinned);
+  - Wi-Fi channel 6 of the 2.4 GHz sweep look holds non-HT OFDM with HT, Wi-Fi Direct and AWDL entries of its own.
+  - See the addendum.
 
 ## 1. Marking which waveforms coexist
 
@@ -670,6 +675,9 @@ New tests: 34.
 | `nacw/core/library.py` | `coexist` / `coexist_rare` in `LIBRARY_ONLY_KEYS`; `check_coexist` (called from `_load_folder`); `coexisting` |
 | `nacw/stage1_lut/waveforms/fm_broadcast.yaml`, `noaa_weather_radio.yaml`, `am_broadcast.yaml` | two lines each: `coexist:` and `coexist_rare:` |
 | `tests/test_library.py` | `_phase2a_waveforms` treats the two fields like `waveforms:` |
+| `nacw/stage1_lut/waveforms/cell_600_dl.yaml`, `cell_700_dl.yaml`, `cell_850_dl.yaml`, `cell_1900_dl.yaml`, `cell_aws_dl.yaml` | `waveforms:` reordered to LTE first; `coexist: [lte_m]` |
+| `nacw/stage1_lut/waveforms/wifi_2g4.yaml`, `wifi_5g.yaml`, `wifi_6e.yaml` | `coexist:` lines (the `waveforms:` lists unchanged) |
+| `tests/data/real_regions_ladder.csv` | re-pin of the 34 rows of the 700 MHz downlink capture only, commit `7642158` (addendum) |
 
 - My own files from round 1 also changed:
   - `nacw/pipeline/scheduler.py` and `ledger.py`;
@@ -680,14 +688,122 @@ New tests: 34.
   - `tests/data/live_replay_fm_sweep.json`.
 - Not touched: `cascade.py`, `capture.py`, the stage files, the real-capture tests and the `*_ladder` baselines.
 
+## Addendum: main at `2d164c9` (Wi-Fi and cellular merged): more coexisting waveforms
+
+Main `2d164c9` was merged (`8ff149c`) before the final runs.
+
+### Cellular
+
+- **Records.** On the five FDD downlink records (`cell_600_dl`, `cell_700_dl`, `cell_850_dl`, `cell_1900_dl`,
+  `cell_aws_dl`), `waveforms:` is now `[lte_downlink, lte_m, nr_fr1_dl]` (LTE first), with `coexist: [lte_m]`.
+- **Live ledger, 700 MHz capture.** Each cell is now two entries on its channel:
+
+| cell | LTE entry | LTE-M entry |
+|---|---|---|
+| PCI 208 (739.0 MHz) | confirmed | confirmed |
+| PCI 319 (751.0 MHz) | confirmed | confirmed |
+| PCI 95 (731.5 MHz) | verified | verified (the LTE-M entry carries PCI 95, 25 RB) |
+
+  - The LTE-M probes cost 2.3 s for 9 probes, about 0.26 s each, against 59 s of stage-2 / 3 work in the run.
+    lte_m reuses the MIB decode, as the cellular report says.
+  - This run reached 82 % explained at submit in loop 3, not 100 %. The children of 16 split no-candidate boxes were
+    still being worked (25 s), on a loaded machine.
+- **File pipeline.** The label is LTE again. The rows of the 700 MHz capture in `tests/data/real_regions_ladder.csv` were
+  re-pinned in commit `7642158`, on their own: 34 rows of that capture only.
+
+| tracks | before | after |
+|---|---|---|
+| 40, 41 | `cellular_downlink_700/LTE-M`, variant LTE-M, decoded `lte_m`, `decode_attempts` `lte_m:confirmed`, `verified_by` / `decode_summary` / `encryption` from lte_m | `cellular_downlink_700/LTE`, variant LTE, decoded `lte_downlink`, `lte_downlink:confirmed`, `verified_by` / `decode_summary` / `encryption` from lte_downlink (PCI 208 / 319, MIB CRC-16 10/10 frames) |
+| 18–22 | label already `~cellular_downlink_700/LTE` (verified); `decode_attempts` `lte_m:verified;lte_downlink:verified;…` | the same label; `lte_downlink:verified;lte_m:verified;…` |
+| 4–11, 14–17, 23–30, 32, 34–39 (27 tracks) | `lte_m:candidate;lte_downlink:candidate;…` | `lte_downlink:candidate;lte_m:candidate;…` |
+
+  - Tracks 18–22 were not labelled LTE-M in the pinned file, as the cellular report says they would be. Their label
+    did not change; only the order of their tries did.
+  - The stage-1 columns are unchanged.
+  - `pytest -m data tests/test_real_captures.py -k cell700` passes (4 min 46 s).
+
+### Wi-Fi
+
+- **Records.**
+
+| record | `coexist` |
+|---|---|
+| `wifi_2g4` | `[wifi_ht_80211n, wifi_direct_nan, wifi_awdl_apple]` |
+| `wifi_5g` | `[wifi_he_80211ax, wifi_vht_80211ac, wifi_ht_80211n, wifi_awdl_apple]` |
+| `wifi_6e` | `[wifi_eht_80211be]` |
+
+  - **5 GHz.** I judged that both HE and VHT belong in `coexist`. A 5 GHz BSS sends non-HT beacons and, besides them,
+    whichever PPDU generations its clients use, so neither identifies the channel instead of non-HT. The live ladder
+    of a 5 GHz entry therefore tries non-HT only, and probes HE, VHT, HT and AWDL after the entry settles.
+  - **6 GHz.** EHT rides on an HE channel.
+  - The `waveforms:` lists and the file pipeline's four-try budget are unchanged.
+- **Loader rule changed.** `coexist:` may now name waveforms that are not in `waveforms:`: those are probed only by the
+  live ledger. It may not name the record's main (first) waveform unless that is its only one, as on the AM record. The
+  `coexist ⊆ waveforms` rule from earlier this round is gone; the stub test was changed to match.
+- **Entries now get channels from their verifiers.** Wi-Fi, and also LTE, name their channels through their own
+  `centres()`, not through a raster rule. `_channelized` now treats an overridden `centres()` as channel placement.
+  - Wi-Fi entries get a 20 MHz channel and LTE entries a 1.08 MHz carrier.
+  - Two boxes that verify the same Wi-Fi channel merge on verify. Before this, channel 6 was two OFDM entries with two
+    copies of its siblings.
+  - To keep Bluetooth or 802.15.4 boxes from counting as fragments of a 20 MHz channel, a box now counts as part of a
+    channel only if it is at least 15 % of the channel's width (`channel_min_frac`). FM fragments are 20 %, BLE in
+    Wi-Fi 5 %.
+- **Replay, 2.4 GHz sweep look at 100 MSps.** 2 loops at 100×; 1084 detections per loop; explained at submit 49 %, then
+  93 %.
+  - **The stack on channel 6 (2437 MHz):**
+    - `WiFi_2.4GHz/OFDM` confirmed: 8 footprints, 155 detections;
+    - with confirmed entries of its own for `wifi_ht_80211n`, `wifi_direct_nan` and `wifi_awdl_apple`.
+  - Elsewhere: OFDM confirmed on 2462; 802.11b DSSS confirmed with channels 3, 8 and 10 from their boxes; BLE confirmed
+    on 37, 38 and 39.
+  - **Caveat on 802.11b channels.** The Wi-Fi report notes that DSSS decodes several 5 MHz steps from its true channel,
+    so these channel numbers are only as good as the boxes. No 802.11b entry landed on channel 6 in this run, although
+    the file run of the Wi-Fi report confirms 802.11b in the look.
+  - **Cost:**
+    - stage 1: 15 s;
+    - stages 2 / 3: 30 s;
+    - co-resident probes: 20.5 s for 44 probes (3 found, 39 absent: HT, Direct and AWDL tried on every other Wi-Fi
+      entry);
+    - spot-check verifier: 4.8 s;
+    - splits: 4.3 s, plus 30.5 s on children;
+    - total: 106 s of work.
+  - One spot-check open on this look was a false open, merged back on verify. It came from the descriptor test, not the
+    verifier: a 2.1 MHz box on BLE channel 39 measured an OBW of 4.3 MHz, against 1.1 MHz for the entry.
+- **Who owns splitting a wide Wi-Fi box.**
+  - `nacw/core/wifi/ofdm_verify.channel_centres` cuts a Wi-Fi candidate box into up to four 20 MHz channels inside the
+    verifier, during the ladder. The verifier stops at the first channel that verifies.
+  - The background splitter cuts boxes with no candidate, boxes at least 4 × the widest channel of their records (for
+    Wi-Fi at 2.4 GHz, 42 MHz, so at least 168 MHz), and, only with `split_parked_candidates`, parked candidate boxes.
+  - So with the round-2 defaults they no longer both cut the same box. A Wi-Fi candidate box that the verifier could not
+    place is parked and not split, unless it is 168 MHz wide or more.
+  - **Recommendation.** The verifier should own the Wi-Fi channel structure of a Wi-Fi candidate box: it knows the
+    bonding rules, and any 20 MHz sub-channel serves. The splitter should own boxes no record claims, and boxes wide
+    enough to hold several services.
+  - **The one gap.** The verifier returns only the first channel that verifies. A box over two BSSs on different
+    channels gives one entry, and the second BSS gets its own entry only from a detection of its own.
+
 ## Tests this round
 
-- **New tests:** 6.
+- **New tests:** 5.
   - In `test_live_scheduler.py`: alternatives not probed and coexisting waveforms not laddered; library `coexist`
     validation; spot check runs the verifier and opens on two misses; identity follow-ups within the bound.
-  - In `test_live_replay_real.py`: the sweep-FM stacks pin (`data`).
-  - Two existing stub tests were updated for the `coexist` marker.
-- **Suites:** see the table appended below.
+  - In `test_live_replay_real.py` (`data`): the sweep-FM stacks pin.
+- **Tests changed.**
+  - Two stub tests were updated for the `coexist` marker.
+  - The round-1 FM pin test now counts the stations' own entries only. Since the HD Radio entries arrived, they shared
+    the stations' channels and overwrote their PI codes in the pin's dict. Its pinned file is unchanged.
+
+| run | tree | result |
+|---|---|---|
+| fast suite (`pytest -q`, `NACW_BACKEND=numpy NACW_TEST_GPU=0`) | final, main `2d164c9` merged | **1271 passed**, 86 skipped, 812 deselected (7.5 min, under load) |
+| fast suite | before the second merge (main `8936d84`) | 1067 passed, 73 skipped, 278 deselected |
+| `pytest -m "slow or not slow" tests/test_negative_sets.py` | main `8936d84` + round-2 code (`17ab473`) | **288 passed** (5 min) |
+| the same | final, main `2d164c9` merged | see below |
+| `pytest -m data tests/test_live_replay_real.py` | final | **2 passed**: the FM OTA pin of round 1 and the sweep-FM stacks pin, both stable |
+| `pytest -m data tests/test_real_captures.py -k cell700` | after the re-pin | **1 passed** |
+
+- With `OPENBLAS_NUM_THREADS=4` set, `tests/dsp/test_channelizer.py::test_extract_matches_legacy_numpy[cf32_le]` fails
+  (relative error 1.15e-5 against 1e-5). It passes without that variable on the same tree. It tests the DSP
+  channelizer, which this package does not touch. The counts above are without the variable.
 
 ## Not finished
 
@@ -699,3 +815,7 @@ New tests: 34.
   SAME header a NOAA entry settles at VERIFIED only after 3 attempts. Declaring `ceiling = VERIFIED` would end that
   early, but the class can confirm when a header is present, so I left it.
 - **Real-time figures:** not in this round, as agreed.
+- **802.11b channels in the ledger** come from the boxes. The DSSS carrier offset is known only modulo 1 MHz, and DSSS
+  decodes several 5 MHz steps from its channel, so these channel numbers are as good as the boxes.
+- **A box over two Wi-Fi BSSs** gives one entry (the verifier stops at the first channel); the second BSS needs a
+  detection of its own.
