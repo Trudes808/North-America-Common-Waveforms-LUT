@@ -117,4 +117,4 @@ def window_purity(P, am, var: float):
     am = xp.asarray(am)
     pk = P[r, am] + P[r, (am - 1) % M] + P[r, (am + 1) % M] - 3.0 * nf
     ex = xp.sum(P, axis=-1) - M * nf
-    return xp.where(ex > 0, pk / xp.maximum(ex, 1e-30), 0.0)
+    return xp.where(ex > 0, pk / xp.where(ex > 0, ex, 1.0), 0.0)
