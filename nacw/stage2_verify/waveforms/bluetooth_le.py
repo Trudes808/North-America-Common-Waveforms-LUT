@@ -1,6 +1,7 @@
 """Bluetooth LE advertising (LE 1M), signature: the preamble + advertising access address 0x8E89BED6 at 1 Mbit/s GFSK.
 
-Reference implementation of a stage-2 verifier (see nacw/stage2_verify/base.py for the conventions):
+Reference implementation of a stage-2 verifier (see nacw/stage2_verify/base.py for the conventions). The receive chain
+is nacw/core/ble/adv_phy.py, shared with the formats that ride on these packets (ble_beacons_trackers):
 
   front_end(iq, fs)   resample to 8 MSps (8 samples per bit), channel filter, bursts, carrier centring, discriminator,
                       per-burst DC removal (nacw.core.dsp.fsk), on NumPy or CuPy
@@ -17,57 +18,30 @@ Sources: Bluetooth Core Specification 5.4 Vol 6 Part B 2.1 (preamble, access add
 """
 from __future__ import annotations
 
-import numpy as np
-
-from ...core.backend import to_host, xp_of
-from ...core.bits import bytes_to_bits_lsb
-from ...core.dsp.fsk import FskFront, find_sync, fsk_front_end, n_windows, phases_soft
+from ...core.ble import adv_phy
+from ...core.ble.adv_phy import (AA_BITS, DEV_RANGE_HZ, LEGACY_PREAMBLE_BITS, PREAMBLE_BITS, SYNC_BANK,  # noqa: F401
+                                 SYNC_BITS, SYNC_MAX_ERR)
+from ...core.dsp.fsk import FskFront, phases_soft  # noqa: F401  (stage 3 slices through this module)
 from ..base import Verifier, log10_pattern_pfa
 
 WAVEFORM_ID = "bluetooth_le"
 
-BLE_ADV_AA = 0x8E89BED6
-BLE_ADV_CHANNELS = {2402e6: 37, 2426e6: 38, 2480e6: 39}
-BLE_FS = 8e6                          # 8 samples per bit
-BLE_SPS = 8
-BLE_BIT_RATE = 1e6
-AA_BITS = bytes_to_bits_lsb(BLE_ADV_AA.to_bytes(4, "little"))                         # air order, LSB first
-# the preamble alternates and its last bit differs from the access address's first (Core 5.4 Vol 6 Part B 2.1.1: 0xAA
-# for an AA whose LSB is 0, sent LSB first: 0 1 0 1 0 1 0 1, then AA 0 1 1 0 ...); checked on air (2026-12-19: 8314
-# access addresses in the ism2g4 stress capture, none with the other preamble)
-PREAMBLE_BITS = np.array([(i + int(AA_BITS[0])) % 2 for i in range(8)], dtype=np.uint8)
-# the pre-phase-2A test encoder (synth ble_adv_bits, used by the pinned scenes) sends the complement of that preamble
-LEGACY_PREAMBLE_BITS = 1 - PREAMBLE_BITS
-SYNC_BITS = np.concatenate([PREAMBLE_BITS, AA_BITS])                                     # 40 bits
-SYNC_BANK = (SYNC_BITS, np.concatenate([LEGACY_PREAMBLE_BITS, AA_BITS]))
-SYNC_MAX_ERR = 2
-DEV_RANGE_HZ = (120e3, 420e3)
+BLE_ADV_AA = adv_phy.ADV_AA
+BLE_ADV_CHANNELS = adv_phy.ADV_CHANNELS
+BLE_FS = adv_phy.FS                   # 8 samples per bit
+BLE_SPS = adv_phy.SPS
+BLE_BIT_RATE = adv_phy.BIT_RATE
 
 
 def front_end(iq, fs: float) -> FskFront:
     """8 MSps, 1.1 MHz channel filter, bursts (4 us smoothing, >= 40 us), centring, 0.75 MHz filter, discriminator."""
-    return fsk_front_end(iq, fs, BLE_FS, pre_cut=1.1e6, smooth_s=4e-6, min_len_s=40e-6, gap_s=2e-6, post_cut=0.75e6)
+    return adv_phy.front_end(iq, fs)
 
 
 def search(fe: FskFront) -> tuple[list[dict], int]:
     """Preamble + access-address hits inside the bursts, one per packet, with the deviation of their AA bits.
     Returns (hits, windows searched)."""
-    soft = phases_soft(fe.f, BLE_SPS)
-    hits = []
-    for pat in SYNC_BANK:                         # the air preamble and the legacy test encoder's (counted: 2 patterns)
-        for h in find_sync(soft > 0, pat, SYNC_MAX_ERR, BLE_SPS, fe.start, fe.end, min_sep_sym=80):
-            if all(abs(h["sample"] - o["sample"]) >= 80 * BLE_SPS for o in hits):
-                hits.append(h)
-    hits.sort(key=lambda h: h["sample"])
-    if hits:
-        xp = xp_of(soft)
-        ph = xp.asarray(np.array([h["phase"] for h in hits]))
-        sy = xp.asarray(np.array([h["sym"] for h in hits]))
-        idx = sy[:, None] + xp.arange(8, 40)[None, :]
-        vals = to_host(xp.abs(soft[ph[:, None], xp.minimum(idx, soft.shape[1] - 1)]).mean(axis=1))
-        for h, v in zip(hits, vals):
-            h["dev_hz"] = float(v)
-    return hits, n_windows(fe.start, fe.end, BLE_SPS, BLE_SPS, len(SYNC_BITS))
+    return adv_phy.search(fe)
 
 
 class BluetoothLeVerifier(Verifier):
@@ -85,19 +59,8 @@ class BluetoothLeVerifier(Verifier):
     sources = ("Bluetooth Core Specification 5.4 Vol 6 Part B 2.1",)
 
     def verify_iq(self, iq, fs, fc):
-        fe = front_end(iq, fs)
-        hits, n_win = search(fe)
-        good = [h for h in hits if DEV_RANGE_HZ[0] <= h.get("dev_hz", 0.0) <= DEV_RANGE_HZ[1]]
-        k = len(good)
-        pfa = log10_pattern_pfa(len(SYNC_BITS), SYNC_MAX_ERR, max(n_win, 1), max(k, 1), n_patterns=len(SYNC_BANK)) if k else 0.0
-        dev = float(np.median([h["dev_hz"] for h in good])) if good else None
-        meas = {"carrier_offset_hz": round(fe.f_off), "packets": k, "sync_hits": len(hits), "windows": n_win,
-                "bursts": int(len(fe.start)), "deviation_hz": (round(dev) if dev else None), "bit_rate_hz": BLE_BIT_RATE,
-                "sync_errors": [h["n_err"] for h in good[:12]]}
-        ev = (f"{k} packets with preamble + AA 8E89BED6 (<= {SYNC_MAX_ERR} errors) in {n_win} windows, deviation "
-              f"{meas['deviation_hz']} Hz, log10 Pfa {pfa:.1f}") if k else f"no access address in {len(fe.start)} bursts"
-        return self.result(pfa if k else None, score=float(k), evidence=ev, measurements=meas,
-                           handoff={"hits": good, "_front_end": fe, "channel": BLE_ADV_CHANNELS.get(fc, 37)})
+        pfa, score, ev, meas, handoff = adv_phy.signature(iq, fs, fc, log10_pattern_pfa, search_fn=search, front_end_fn=front_end)
+        return self.result(pfa, score=score, evidence=ev, measurements=meas, handoff=handoff)
 
 
 VERIFIER = BluetoothLeVerifier()

@@ -58,10 +58,18 @@ def test_continuity_presence_is_named_but_not_a_tracker():
 
 
 def test_rides_on_bluetooth_le():
+    """The same cut, and the same receive chain (nacw/core/ble/adv_phy.py), imported by both waveforms' files: neither
+    reaches the other through the registry, so either lifts out with nacw/core."""
+    import inspect
+    from nacw.stage2_verify.waveforms import bluetooth_le as ble2
+    from nacw.stage3_demod.waveforms import ble_beacons_trackers as b3
+    from nacw.stage3_demod.waveforms import bluetooth_le as ble3
     ble = registry.verifier("bluetooth_le")
     v = s2.VERIFIER
     assert (v.bandwidth_hz, v.oversample, v.centre_rule) == (ble.bandwidth_hz, ble.oversample, ble.centre_rule)
-    assert s2.base().__name__ == "nacw.stage2_verify.waveforms.bluetooth_le"
+    for mod in (s2, b3, ble2, ble3):
+        src = inspect.getsource(mod)
+        assert "adv_phy" in src and "registry" not in src.split('"""', 2)[2], mod.__name__
 
 
 def test_plain_advertising_is_not_a_beacon():

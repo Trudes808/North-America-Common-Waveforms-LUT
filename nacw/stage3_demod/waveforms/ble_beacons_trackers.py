@@ -1,9 +1,8 @@
 """BLE beacon and item-tracker formats: the bluetooth_le advertising decode, then the AD structures and the family.
 
 From the verifier's hits (the bluetooth_le signature, stage2_verify/waveforms/ble_beacons_trackers.py) the PDUs are
-read with bluetooth_le's receiver pieces (its bit gather at the hit's phase and the two neighbouring phases, its
-channel whitening and its CRC-24, reached through the registry, not copied), and every PDU whose CRC-24 passes is
-parsed by nacw.core.ble: PDU type, advertiser address type (public / random static / resolvable private /
+read by the advertising receiver both waveforms share (nacw/core/ble/adv_phy.py: bit gather at the hit's phase and the
+two neighbouring phases, channel whitening, CRC-24), and every PDU whose CRC-24 passes is parsed by nacw.core.ble: PDU type, advertiser address type (public / random static / resolvable private /
 non-resolvable private), AD structures, and the beacon or tracker family named by the company id, service UUID and
 frame type (nacw/core/ble/families.py, with the source of each format).
 
@@ -14,49 +13,15 @@ whether a format's identifier is static, rotating or encrypted is stated from it
 """
 from __future__ import annotations
 
-import importlib
 import time
 
-import numpy as np
-
-from ...core import registry
-from ...core.ble import adv_data, families
-from ...core.bits import bits_lsb_to_bytes
+from ...core.ble import adv_data, adv_phy, families
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import ble_beacons_trackers as s2
 from ..base import Demodulator, integrity_bits, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 ADV_CHANNELS = {2402e6: 37, 2426e6: 38, 2480e6: 39}
-
-
-def base3():
-    """The bluetooth_le stage-3 module (bit gather, whitening, CRC-24)."""
-    return importlib.import_module(type(registry.demodulator(s2.BASE_ID)).__module__)
-
-
-def adv_pdus(fe, hits: list[dict], channel: int) -> tuple[list[bytes], int]:
-    """(PDU bytes of every packet whose CRC-24 passes, PDUs tried): bluetooth_le's decode, keeping the bytes."""
-    b3 = base3()
-    soft = b3.s2.phases_soft(fe.f, b3.s2.BLE_SPS)
-    bits, rows = b3._gather(soft, hits, (0, -1, 1))
-    w = b3.ble_whitening_seq(channel, b3.MAX_BODY_BITS)
-    out, tried, done = [], 0, set()
-    for r, (i, _) in enumerate(rows):
-        if i in done:
-            continue
-        tried += 1
-        body = bits[r]
-        if body[15] == 2:
-            continue
-        dw = (body ^ w).astype(np.uint8)
-        hdr = bits_lsb_to_bytes(dw[:16])
-        n_pdu = 16 + 8 * hdr[1]
-        if n_pdu + 24 > b3.MAX_BODY_BITS or body[n_pdu + 23] == 2 or not b3._crc_ok(dw[:n_pdu], dw[n_pdu: n_pdu + 24]):
-            continue
-        done.add(i)
-        out.append(bytes(bits_lsb_to_bytes(dw[:n_pdu])))
-    return out, tried
 
 
 def decode_beacons(y, fs: float, channel: int, handoff: dict | None = None) -> DemodResult:
@@ -67,11 +32,11 @@ def decode_beacons(y, fs: float, channel: int, handoff: dict | None = None) -> D
     else:
         fe = s2.front_end(y, fs)
         hits, _ = s2.search(fe)
-    pdus, tried = adv_pdus(fe, hits, channel)
+    pdus, tried = adv_phy.adv_pdus(fe, hits, channel)
     fam_n, fam_id, addr_types, examples = {}, {}, {}, {}
     advertisers, tracker_adv = set(), set()
     n_fam = 0
-    for raw in pdus:
+    for _, raw in pdus:
         p = adv_data.parse_pdu(raw)
         if not p.adv_addr:
             continue

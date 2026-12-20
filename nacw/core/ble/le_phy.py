@@ -24,6 +24,7 @@ from functools import lru_cache
 import numpy as np
 
 from ..backend import to_host, xp_of
+from . import adv_phy
 from ..dsp.bursts import find_segments
 from ..dsp.fm import inst_freq
 from ..dsp.fsk import FskFront, in_bursts, lowpass, n_windows, phases_soft
@@ -54,13 +55,9 @@ def channel_index(f_hz: float) -> int | None:
 
 @lru_cache(maxsize=40)
 def whitening(channel: int, n: int = 8 * (MAX_PDU + 3)) -> np.ndarray:
-    """x^7 + x^4 + 1, position 0 = 1, positions 1..6 = channel index MSB..LSB, output from position 6."""
-    r = [1] + [(channel >> (5 - i)) & 1 for i in range(6)]
-    out = np.zeros(n, dtype=np.uint8)
-    for i in range(n):
-        o = r[6]
-        out[i] = o
-        r = [o, r[0], r[1], r[2], r[3] ^ o, r[4], r[5]]
+    """x^7 + x^4 + 1, position 0 = 1, positions 1..6 = channel index MSB..LSB, output from position 6 (the advertising
+    receiver's sequence, nacw/core/ble/adv_phy.py; read-only)."""
+    out = adv_phy._whitening_n(int(channel), int(n))
     out.setflags(write=False)
     return out
 
