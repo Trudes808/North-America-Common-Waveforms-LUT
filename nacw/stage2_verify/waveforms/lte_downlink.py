@@ -225,6 +225,43 @@ def lte_candidates(cap, fc_box: float, bw_box: float, max_cands: int = MAX_CARRI
     return out[:min(max_cands, 30)]
 
 
+def occupied_block(cap, fc: float, span_hz: float, t0: float = 0.0, t1: float | None = None, min_db: float = 3.0,
+                   near_hz: float = 150e3) -> tuple[float, float] | None:
+    """(lo, hi) absolute Hz of the occupied block of the PSD (lte_candidates' method: bins above the 10th percentile +
+    `min_db`, gaps of up to 10 bins bridged) that holds the occupied bin nearest `fc` (within `near_hz`: an LTE carrier
+    leaves its DC subcarrier empty), searched over `span_hz` centred on it; None when there is none. The live loop sizes a
+    verified carrier's channel with it when no MIB gave the bandwidth (a weak 5 MHz carrier sits 4-6 dB above the
+    floor, under lte_candidates' 6 dB)."""
+    try:
+        y, fs, _ = cap.extract(fc, span_hz, oversample=1.3, t0=t0, t1=t1)
+    except OutOfSpan:
+        return None
+    y = to_host(y)
+    if len(y) < 4096:
+        return None
+    nseg = 1 << int(round(math.log2(max(fs / 15e3, 64))))
+    f, P = scipy_welch_twosided(y[: min(len(y), 1 << 21)], fs, nseg)
+    f, P = np.fft.fftshift(f), 10 * np.log10(np.fft.fftshift(P) + 1e-30)
+    keep = np.abs(f) <= 0.5 * span_hz
+    f, P = f[keep], P[keep]
+    occ = P > float(np.percentile(P, 10)) + float(min_db)
+    near = np.flatnonzero(occ & (np.abs(f) <= near_hz))
+    if not len(near):
+        return None
+    k = int(near[np.argmin(np.abs(f[near]))])
+    lo, hi, gap = k, k, 0
+    while lo > 0 and (occ[lo - 1] or gap < 10):
+        gap = 0 if occ[lo - 1] else gap + 1
+        lo -= 1
+    lo += gap
+    gap = 0
+    while hi < len(occ) - 1 and (occ[hi + 1] or gap < 10):
+        gap = 0 if occ[hi + 1] else gap + 1
+        hi += 1
+    hi -= gap
+    return fc + float(f[lo]), fc + float(f[hi])
+
+
 def carrier_candidates(em) -> list[float]:
     """lte_candidates of an emission's box, computed once per recording and box (every track of a carrier, the
     verifier and the demodulator, LTE-M through the LTE verifier, ask for the same box's centres)."""

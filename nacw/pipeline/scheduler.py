@@ -80,7 +80,8 @@ from ..stage1_lut import measure_batch as mb
 from ..stage1_lut.measure import measure_band, measure_track
 from . import cascade
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
-from .ledger import Entry, Footprint, Ledger, Params, compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling
+from .ledger import (CARRIER_MAX_HZ, Entry, Footprint, Ledger, Params, carrier_channel, compare_params, keep_identity, merge_params,
+                     params_from_sdw, waveform_ceiling)
 
 
 # =========================================================================================== inputs and outputs
@@ -157,6 +158,8 @@ class LiveConfig:
     spot_verify: bool = True              # a spot check also runs the entry's verifier on a strong detection (stage 2 only)
     spot_verify_margin_db: float = 6.0    # "strong": measured SNR at least this far above the verifier's min_snr_db
     spot_verify_min_s: float = 0.2        # the verifier's window: at least this long (a P25 frame sync comes every 180 ms)
+    child_check_every: int = 50           # every Nth sighting of a split parent, one of its settled sub-channels is checked by
+                                          # its own verifier on a window ending at that sighting (0: never)
     spot_confirm: int = 2                 # consecutive spot checks of an entry that must find new parameters before a new
                                           # entry opens (one burst's descriptor contradicts its own entry 3-6 % of the time)
     intake_share: float = 0.5             # share of a step's time that stage-1 intake may claim first
@@ -343,6 +346,10 @@ class LiveClassifier:
         self._explained_n: dict[str, int] = {}       # entry -> explained detections since the last spot check
         self._last_spot: dict[str, float] = {}
         self._spots: deque = deque(maxlen=1000)      # (detection, entry id) to measure (oldest dropped beyond 1000)
+        self._child_checks: deque = deque(maxlen=200)  # (parent's detection, settled child entry id) to verify
+        self._child_n: dict[str, int] = {}           # split parent -> sightings since its last child check
+        self._child_rr: dict[str, int] = {}          # split parent -> round-robin position among its children
+        self._child_miss: dict[str, int] = {}        # child -> consecutive checks that missed its signature
         self._rechecks: dict[str, Detection] = {}    # stale settled entry -> the detection that saw it again
         self._split_queue: dict[str, float] = {}     # parent entry -> stream time it was queued
         self._split_done: dict[str, float] = {}
@@ -364,9 +371,10 @@ class LiveClassifier:
                                       "siblings_tried", "siblings_found", "siblings_absent", "followups",
                                       "followup_fields",
                                       "overruns", "dropped", "steps", "splits", "children", "merged_on_verify", "stage1_batches",
-                                      "stage1_earlier")}
+                                      "stage1_earlier", "carrier_explained", "merged_into_carrier", "child_checks", "child_check_ok",
+                                      "child_check_weak", "child_check_misses", "child_reopened", "child_check_runs")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
-                        "siblings": 0.0, "followups": 0.0}
+                        "siblings": 0.0, "followups": 0.0, "child_checks": 0.0}
         self.overrun_s = 0.0
         self.trace: list[dict] = []                  # one row per worked item (replay reports)
         self.spot_log: list[dict] = []               # spot checks that found new parameters (what contradicted)
@@ -446,6 +454,9 @@ class LiveClassifier:
     def _gate(self, d: Detection) -> DetectionLabel:
         led = self.ledger
         hits = led.geometry_match(d.f_lo, d.f_hi, d.bin_hz, ("settled", "parked"))
+        if not hits:
+            hits = led.carrier_match(d.f_lo, d.f_hi, d.bin_hz)        # a fragment of a verified licensed carrier
+            self.stats["carrier_explained"] += 1 if hits else 0
         if hits:
             e = hits[0]
             for h in hits:
@@ -460,6 +471,7 @@ class LiveClassifier:
             if e.parent and e.parent in led.entries:
                 led.entries[e.parent].children["seen_again"] = led.entries[e.parent].children.get("seen_again", 0) + 1
             self._maybe_resplit(e)
+            self._maybe_child_check(d, e)
             return self._label(d, self._explained_label(d, hits))
         pend = led.geometry_match(d.f_lo, d.f_hi, d.bin_hz, ("pending",))
         if pend:
@@ -529,6 +541,7 @@ class LiveClassifier:
         items = [("recheck", eid) for eid in self._rechecks]
         items += [("measure", e.eid) for e in self._unmeasured()]
         items += [("spot", i) for i in range(min(1, len(self._spots)))]
+        items += [("child", i) for i in range(min(1, len(self._child_checks)))]
         return items
 
     def _spot_labelled(self, e: Entry) -> bool:
@@ -617,6 +630,9 @@ class LiveClassifier:
                 return self.cost.stage1_entry_s            # this item measures a batch sized to the credit (_prefetch)
         if kind in ("measure", "spot"):
             return self.cost.stage1_s
+        if kind == "child":
+            c = self.ledger.entries.get(self._child_checks[0][1]) if self._child_checks else None
+            return self.cost.attempt_s([c.waveform_id], self.cfg.spot_verify_min_s) if (c is not None and c.waveform_id) else 0.0
         if kind == "recheck":
             e = self.ledger.entries.get(key)
             return self.cost.attempt_s([e.waveform_id] if e and e.waveform_id else [], 0.05) if e else 0.0
@@ -691,6 +707,8 @@ class LiveClassifier:
             return key in self._follow_queue and self._follow_queue[key] <= self.now and e is not None and self._follow_ready(e)
         if kind == "spot":
             return bool(self._spots)
+        if kind == "child":
+            return bool(self._child_checks)
         if kind == "recheck":
             return key in self._rechecks
         e = self.ledger.entries.get(key)
@@ -712,6 +730,9 @@ class LiveClassifier:
         elif kind == "spot":
             d, eid = self._spots.popleft()
             self._spot_check(d, eid)
+        elif kind == "child":
+            d, cid = self._child_checks.popleft()
+            self._child_check(d, cid)
         elif kind == "recheck":
             self._recheck(key, self._rechecks.pop(key))
         elif kind == "attempt":
@@ -1075,7 +1096,7 @@ class LiveClassifier:
             else:
                 self._park(n, "no stage-1 candidate (spot check)")
 
-    def _spot_verify(self, e: Entry, d: Detection, p: Params) -> tuple[str, str]:
+    def _spot_verify(self, e: Entry, d: Detection, p: Params, bucket: str = "spot_verify") -> tuple[str, str]:
         """("verified" | "missed" | "untested", why). Runs the entry waveform's verifier (stage 2 only) on a window as long as
         the one that last verified the entry, ending at the detection, when the detection measured at least
         spot_verify_margin_db above the verifier's min_snr_db (window at least spot_verify_min_s). A detection too weak (or
@@ -1104,8 +1125,8 @@ class LiveClassifier:
         except Exception as ex:  # noqa: BLE001
             state, why = "untested", f"verifier error {type(ex).__name__}"
         dt = time.perf_counter() - t0
-        self.seconds["spot_verify"] += dt
-        self.stats["spot_verify_runs"] += 1
+        self.seconds[bucket] += dt
+        self.stats["spot_verify_runs" if bucket == "spot_verify" else "child_check_runs"] += 1
         return state, why
 
     # ------------------------------------------------------------------ stages 2 / 3
@@ -1217,6 +1238,7 @@ class LiveClassifier:
         return nxt >= 1.5 * last_window_s and src is not None and src.duration >= 1.2 * last_window_s
 
     def _channel_of(self, cl) -> tuple | None:
+        """(centre, width) of the channel a verified or confirmed result places the entry on, or None (box-rule waveforms)."""
         w = cl.waveform_id
         fc = None
         for v in cl.verify:
@@ -1232,6 +1254,41 @@ class LiveClassifier:
         if not _channelized(obj) or width <= 0:
             return None                                  # the waveform has no channel of its own: keep the footprints
         return (fc, width)
+
+    def _carrier_of(self, cl, e: Entry, ch) -> tuple | None:
+        """(centre, occupied width) of a licensed carrier (ledger.CARRIER_MAX_HZ) the result verified, else None: an LTE
+        cell whose MIB was read dl_bandwidth_rb x 180 kHz; otherwise the widest of the verifier's band, the band centred on
+        the carrier that a detector box of the entry spans, and (LTE) the occupied block of the band around it
+        (_occupied_width); at most the waveform's widest carrier."""
+        w = cl.waveform_id
+        cap = CARRIER_MAX_HZ.get(w)
+        if cap is None or ch is None:
+            return None
+        fc, width = ch
+        d = next((x for x in cl.demod if x.waveform_id == w and x.ok), None)
+        rb = (d.fields or {}).get("dl_bandwidth_rb") if (d is not None and w == "lte_downlink") else None
+        if rb:
+            return (fc, max(width, min(cap, float(rb) * 180e3)))
+        span = [2.0 * min(fc - fp.f_lo, fp.f_hi - fc) for fp in e.footprints if fp.f_lo <= fc <= fp.f_hi]
+        span.append(self._occupied_width(e, w, fc, cap))
+        return (fc, max([width] + [min(cap, x) for x in span]))
+
+    def _occupied_width(self, e: Entry, w: str, fc: float, cap: float) -> float:
+        """The symmetric width around `fc` of the occupied block of the band that holds it, from the PSD of the newest
+        detection's source over the last 50 ms (LTE carriers whose MIB was not read; the entry may have been born from a
+        fragment, whose box says nothing of the carrier's width). 0 when it cannot be measured."""
+        if w != "lte_downlink":
+            return 0.0
+        d = self._last_det.get(e.eid)
+        if d is None or d.source is None or d.kind == "snippet":
+            return 0.0
+        from ..stage2_verify.waveforms.lte_downlink import occupied_block
+        end = max(0.0, min(d.source.duration, self.now - d.src_t0, d.end - d.src_t0))
+        try:
+            blk = occupied_block(WindowSource(d.source, max(0.0, end - 0.05), end), fc, cap)
+        except Exception:  # noqa: BLE001
+            return 0.0
+        return 0.0 if blk is None else 2.0 * min(fc - blk[0], blk[1] - fc)
 
     def _verified(self, e: Entry, cl, own: Detection | None) -> None:
         led = self.ledger
@@ -1257,14 +1314,18 @@ class LiveClassifier:
                     ev.popleft()
             if cl.level > other.level:
                 self._apply_cl(other, cl, ch)
+                other.carrier = self._carrier_of(cl, other, ch) or other.carrier
                 if other.level == Level.CONFIRMED and other.state == "pending":
                     self._settle(other, "confirmed (merged on verify)")
             self.stats["merged_on_verify"] += 1
             self._fold_members(e, other)
             self._forget(e.eid)
             led.remove(e.eid)
+            self._absorb_fragments(other)
             return
         self._apply_cl(e, cl, ch)
+        e.carrier = self._carrier_of(cl, e, ch) or e.carrier
+        self._absorb_fragments(e)
         self.stats["verified" if cl.level == Level.VERIFIED else "confirmed"] += 1
         if own is not None and cl.level == Level.CONFIRMED:
             self._label(own, DetectionLabel(own.det_id, e.label, "own_decode", "confirmed", 1.0, [e.eid], e.library_entry))
@@ -1277,6 +1338,96 @@ class LiveClassifier:
             self._relabel_members(e)
         else:
             self._settle(e, f"verified; not confirmed in {len(e.attempts)} attempts")
+
+    def _absorb_fragments(self, c: Entry) -> None:
+        """A verified licensed carrier (ledger.carrier_channel) takes in the unknown entries inside its band: pieces of
+        it the detector drew before it was verified (pending or parked, `signal`, no live sub-channels, every footprint
+        inside the band). Their boxes become its footprints and their detections its own."""
+        if not carrier_channel(c):
+            return
+        lo, hi = c.carrier[0] - 0.5 * c.carrier[1], c.carrier[0] + 0.5 * c.carrier[1]
+        for o in self.ledger.overlap(lo, hi, ("pending", "parked")):
+            if (o.eid != c.eid and o.kind == "detection" and o.level < Level.CANDIDATE and not self._live_children(o)
+                    and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in o.footprints)):
+                self._fold(o, c, "merged_into_carrier")
+
+    def _live_children(self, e: Entry) -> bool:
+        """A split parent whose sub-channels are still in the ledger (a parent whose children were all dropped is a box
+        like any other)."""
+        return bool(e.children) and any(x.parent == e.eid for x in self.ledger.entries.values())
+
+    def _carrier_holding(self, e: Entry) -> Entry | None:
+        """The verified licensed carrier whose band holds every box of an unknown entry (level below CANDIDATE, not a
+        split parent), or None."""
+        if e.level >= Level.CANDIDATE or e.kind != "detection" or self._live_children(e):
+            return None
+        cars = [c for c in self.ledger.entries.values() if c.eid != e.eid and carrier_channel(c) and c.state in ("settled", "pending")
+                and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in e.footprints)]
+        return max(cars, key=lambda c: (int(c.level), c.detections), default=None)
+
+    def _maybe_child_check(self, d: Detection, e: Entry) -> None:
+        """A split parent seen again (the detector keeps drawing the merged box, never its sub-channels): every
+        child_check_every-th sighting queues a check of one of its settled children (in turn), so a newcomer on a
+        sub-channel is found as a spot check finds one on an ordinary entry."""
+        lab = e.children.get("labelled") if e.children else None
+        if not lab or not self.cfg.child_check_every or d.source is None:
+            return
+        n = self._child_n.get(e.eid, 0) + 1
+        self._child_n[e.eid] = n
+        if n < self.cfg.child_check_every:
+            return
+        kids = list(dict.fromkeys(k["entry"] for k in lab if k.get("entry") in self.ledger.entries
+                                  and self.ledger.entries[k["entry"]].state == "settled"))
+        miss = [k for k in kids if self._child_miss.get(k)]
+        if not kids:
+            return
+        self._child_n[e.eid] = 0
+        if miss:                                         # a child that missed is checked again first
+            cid = miss[0]
+        else:
+            i = self._child_rr.get(e.eid, 0)
+            cid = kids[i % len(kids)]
+            self._child_rr[e.eid] = i + 1
+        self._child_checks.append((d, cid))
+
+    def _child_check(self, d: Detection, cid: str) -> None:
+        """The parent's detection cut to the child's channel is measured (stage 1: is the channel on at that moment?)
+        and, when strong enough, the child's own verifier runs on a window ending there (_spot_verify, stage 2 only). A
+        channel that is off or too weak tells nothing (a P25 voice channel is idle between calls). Found: nothing to do.
+        Missed spot_confirm times in a row: the child is re-opened (pending, measured on that cut) for the full ladder."""
+        c = self.ledger.entries.get(cid)
+        if c is None or c.state != "settled":
+            return
+        self.stats["child_checks"] += 1
+        lo, hi = (c.channel[0] - 0.5 * c.channel[1], c.channel[0] + 0.5 * c.channel[1]) if c.channel else (c.f_lo, c.f_hi)
+        dc = Detection(lo, hi, d.t0, d.dur, d.source, d.src_t0, d.kind, d.frame, min(d.bin_hz, hi - lo), d.row_s, d.frame_s, d.look,
+                       d.rate, d.fc_cap, d.data_path, d.dtype, parent=c.parent, det_id=d.det_id, meta=dict(d.meta))
+        t, sdw, dn, dts, band = self._measure([dc])
+        self.seconds["child_checks"] += dts
+        p = params_from_sdw(sdw, t.f_lo, t.f_hi, t.temporal)
+        state, why = self._spot_verify(c, dc, p, bucket="child_checks")
+        if state != "missed":
+            self._child_miss.pop(cid, None)
+            self.stats["child_check_ok" if state == "verified" else "child_check_weak"] += 1
+            return
+        self.stats["child_check_misses"] += 1
+        n = self._child_miss.get(cid, 0) + 1
+        if n < self.cfg.spot_confirm:
+            self._child_miss[cid] = n
+            par = self.ledger.entries.get(c.parent)
+            if par is not None:
+                self._child_n[par.eid] = max(self.cfg.child_check_every - 1, 0)   # check it again at the parent's next sighting
+            return
+        self._child_miss.pop(cid, None)
+        self.stats["child_reopened"] += 1
+        c.state, c.stage, c.note = "pending", "measured", f"re-opened: {why}"[:200]
+        c.attempts = []
+        self._evidence[cid] = deque([dc])
+        self._last_det[cid] = dc
+        self._s1[cid] = (t, sdw, band)
+        self._set_stage1(c, t, dn, dc.rate or dc.source.rate)
+        if not c.waveforms:
+            self._drop_child(c, "re-opened: stage 1 only")
 
     def _reach(self, e: Entry, what: str) -> None:
         e.reached.setdefault(what, round(self.now, 4))
@@ -1299,6 +1450,7 @@ class LiveClassifier:
     def _settle(self, e: Entry, why: str) -> None:
         self._reach(e, "settled")
         e.state, e.note = "settled", why
+        self._absorb_fragments(e)                        # pieces of a carrier that arrived while it waited to confirm
         self.stats["settled"] += 1
         self._done_pending(e)
         if self.cfg.siblings and e.kind != "sibling" and e.level >= Level.CANDIDATE:
@@ -1311,6 +1463,10 @@ class LiveClassifier:
     def _park(self, e: Entry, why: str) -> None:
         if e.kind == "child":
             self._drop_child(e, why)
+            return
+        car = self._carrier_holding(e)
+        if car is not None:                              # an unknown piece of a verified licensed carrier is the carrier
+            self._fold(e, car, "merged_into_carrier")
             return
         self._reach(e, "parked")
         e.state, e.note = "parked", why
@@ -1396,6 +1552,8 @@ class LiveClassifier:
         for k in [k for k in self._sib_queue if k[0] == eid]:
             del self._sib_queue[k]
         self._rechecks.pop(eid, None)
+        for d in (self._child_n, self._child_rr, self._child_miss):
+            d.pop(eid, None)
 
     # ------------------------------------------------------------------ ageing: the cheap re-check
     def _recheck(self, eid: str, d: Detection) -> None:
