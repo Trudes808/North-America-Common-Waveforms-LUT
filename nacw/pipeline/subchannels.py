@@ -218,3 +218,61 @@ def split_entry(live, e) -> tuple[list, dict]:
                               max(summ["res_hz"], 1.0), d.row_s, d.frame_s, d.look, d.rate, d.fc_cap, d.data_path, d.dtype, parent=e.eid,
                               meta={"split": k["method"], "on_frac": k.get("on_frac"), "look_frame": d.meta.get("look_frame", d.frame)}))
     return dets, summ
+
+
+def wants_split(row: dict, library: dict, split_ratio: float = 4.0) -> bool:
+    """File pipeline: split a track that no stage labelled (`signal`, or a candidate whose stages all failed), or one
+    several times wider than the widest channel of the records whose band holds it."""
+    if row.get("level") in ("detected", "") or (row.get("level") == "candidate" and row.get("decode_attempts") and ":verified" not in row["decode_attempts"]
+                                                and ":confirmed" not in row["decode_attempts"]):
+        return True
+    widest = 0.0
+    for x in library["entries"]:
+        if x.get("kind") != "cross_track" and "bandwidth_hz" in x and any(lo <= row["fc_hz"] <= hi for lo, hi in x.get("freq_ranges_hz", [])):
+            widest = max(widest, float(x["bandwidth_hz"]["max"]) * max(1, int(x.get("raster_multiples") or 1)))
+    return widest > 0 and row["bw_hz"] >= split_ratio * widest
+
+
+def split_capture(stem: str, cap: dict, tracks: list, rows: list[dict], library: dict, margin: float = 0.10, attempt_decode: bool = True,
+                  window_s: float = 0.5, max_children: int = 24, split_ratio: float = 4.0) -> list[dict]:
+    """`nacw classify --split-wide`: cut every qualifying track into sub-channels (split_box over the first window_s of
+    its recording span) and classify each child on its own (stage 1, and the ladder with attempt_decode) over its own
+    on-time. Returns extra rows (track "<parent>.<k>", the split method in `evidence`); the parent rows are untouched."""
+    from ..core.capture import CaptureIQ
+    from ..core.tracks import Region, Track, _track_stats
+    from ..stage1_lut.decide import decide_v2
+    from ..stage1_lut.measure import measure_track
+    from . import cascade
+    if not cap.get("data_path"):
+        return []
+    capiq = CaptureIQ(cap["data_path"], cap["dtype"], cap["rate"], cap["fc"])
+    by_tid = {t.tid: t for t in tracks}
+    out = []
+    for r in rows:
+        t = by_tid.get(r["track"])
+        if t is None or t.forced_label or not wants_split(r, library, split_ratio):
+            continue
+        t0 = min(x.t0 for x in t.regions)
+        kids, summ = split_box(capiq, t.f_lo, t.f_hi, t0, min(capiq.duration, t0 + window_s), library, max_children, min_ratio=split_ratio)
+        r0 = t.regions[0]
+        for k, c in enumerate(kids):
+            reg = Region(stem, c["f_lo"], c["f_hi"], c["t0"], max(c["dur"], r0.row_s), r0.frame, r0.rate, r0.fc_cap, max(summ["res_hz"], 1.0),
+                         r0.row_s, r0.frame_s)
+            ct = Track(0, [reg])
+            ct.core = [reg]
+            _track_stats(ct, 1)
+            ct.tid = f"{t.tid}.{k}"
+            try:
+                s = measure_track(ct, capiq)
+            except Exception as ex:  # noqa: BLE001
+                s = {"measured": False, "error": str(ex)[:80]}
+            dn = decide_v2(ct, s, {}, library, margin)
+            best, cl = cascade.apply_ladder(ct, s, dn[0], dn[1], capiq if attempt_decode else None, alternatives=dn.alternatives)
+            lab = cascade.label_text(cl) if (best is not None or cl.alternatives) else "signal"
+            out.append({"capture": stem, "track": ct.tid, "n_regions": 1, "fc_hz": round(ct.fc, 1), "bw_hz": round(ct.bw, 1), "f_lo_hz": round(ct.f_lo, 1),
+                        "f_hi_hz": round(ct.f_hi, 1), "estimate": lab, "entry": cl.entry_id if lab != "signal" else "",
+                        "confidence": round(cl.confidence, 3) if lab != "signal" else "", "level": cl.level.name.lower() if lab != "signal" else "detected",
+                        "integrity_bits": round(cl.integrity_bits, 1) if cl.level >= 2 else "", "verified_by": cl.verified_by[:300] if cl.level >= 2 else "",
+                        "decode_attempts": ";".join(f"{w}:{lv.name.lower()}" for w, lv in cl.attempts),
+                        "evidence": f"sub-channel {k} of track {t.tid} ({c['method']}, on {c.get('on_frac', '')})", "sdw_measured": bool(s.get("measured"))})
+    return out

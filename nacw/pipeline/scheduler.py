@@ -308,6 +308,7 @@ class LiveClassifier:
         self.trace: list[dict] = []                  # one row per worked item (replay reports)
         self.spot_log: list[dict] = []               # spot checks that found new parameters (what contradicted)
         self._spot_suspect: dict[str, int] = {}      # entry -> consecutive spot checks that found new parameters
+        self._share = {"intake_s": 0.0, "backlog_s": 0.0}   # time spent per queue (the intake share is kept over the run)
 
     # ------------------------------------------------------------------ submit: the gate without measurement
     def submit(self, detections: list[Detection], now: float | None = None, look: str | None = None, count_frame: bool = True) -> list[DetectionLabel]:
@@ -544,8 +545,10 @@ class LiveClassifier:
         while self.credit > 0:
             intake = deque(x for x in intake if self._valid(x)) or deque(self._intake_items())
             back = deque(x for x in back if self._valid(x)) or deque(self._backlog_items())
-            spent = done["intake_s"] + done["backlog_s"]
-            if intake and (not back or done["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
+            # fair share over the whole run (a per-step share would let intake take every step's first item and starve the
+            # backlog whenever a step's budget fits one item)
+            spent = self._share["intake_s"] + self._share["backlog_s"]
+            if intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
                 q, bucket = intake, "intake_s"
             elif back:
                 q, bucket = back, "backlog_s"
@@ -567,6 +570,8 @@ class LiveClassifier:
                 intake, back = deque(), deque()
             self.credit -= dt
             done[bucket] += dt
+            if bucket in self._share:
+                self._share[bucket] = 0.999 * self._share[bucket] + dt          # slowly forgetting totals
             done["items"] += 1
             if self.credit < 0:
                 done["overrun"] = True
@@ -710,7 +715,7 @@ class LiveClassifier:
             self._park(e, "no IQ to measure")
             return
         newest = ev[-1]
-        ev = [x for x in ev if x.source is newest.source and newest.end - x.t0 <= self.cfg.measure_window_s]
+        ev = [x for x in ev[:-1] if x.source is newest.source and newest.end - x.t0 <= self.cfg.measure_window_s] + [newest]
         t, sdw, dn, dt, band = self._measure(ev)
         self.stats["measured"] += 1
         self.seconds["children" if e.kind == "child" else "stage1"] += dt
@@ -762,10 +767,22 @@ class LiveClassifier:
             e.note = str(why)[:200]
         self._relabel_members(e)
 
+    def _splittable(self, e: Entry) -> bool:
+        """Wide enough to hold more than one channel: at least twice the narrowest channel of the records whose band
+        holds it (or, where no record has a raster there, 16 detector bins). A channel-sized box is not split."""
+        bw = e.params.bw_hz
+        widths = [float(x["bandwidth_hz"].get("nominal", x["bandwidth_hz"]["max"])) for x in self.library["entries"]
+                  if x.get("raster") and "bandwidth_hz" in x and x.get("kind") != "cross_track"
+                  and any(lo < e.f_hi and hi > e.f_lo for lo, hi in x.get("freq_ranges_hz", []))]
+        if widths:
+            return bw >= 2.0 * min(widths)
+        return bw >= 16.0 * max(fp.bin_hz for fp in e.footprints)
+
     def _wants_split(self, e: Entry, t: Track) -> bool:
         """A box with no stage-1 candidate, or several times wider than the widest channel of the records whose band
-        holds it (the background splitter's trigger; attempts that all failed are added by _park)."""
-        if not self.cfg.split_wide or e.kind == "child":
+        holds it (the background splitter's trigger; attempts that all failed are added by _park). Never a box too
+        narrow to hold two channels (_splittable)."""
+        if not self.cfg.split_wide or e.kind == "child" or not self._splittable(e):
             return False
         if e.level < Level.CANDIDATE:
             return True
@@ -1015,7 +1032,7 @@ class LiveClassifier:
         e.state, e.note = "parked", why
         self.stats["parked"] += 1
         self._done_pending(e)
-        if self.cfg.split_wide and e.eid not in self._split_done:
+        if self.cfg.split_wide and e.eid not in self._split_done and self._splittable(e):
             self._split_queue.setdefault(e.eid, self.now)
 
     def _drop_child(self, e: Entry, why: str) -> None:

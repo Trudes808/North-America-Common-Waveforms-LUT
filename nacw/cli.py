@@ -6,6 +6,7 @@
     nacw decode <capture>.sigmf-meta --protocol <id> --fc <Hz>    one waveform's verifier + demodulator on one band
     nacw synth --out <dir> [--draws 3] ...                        synthetic captures from the library recipes
     nacw check-library                                            consistency check of the waveform library
+    nacw live <capture> [<capture> ...] --report-dir <dir>        replay recordings through the live loop (ledger, budget)
 
 Inputs: a preprocess_dataset.py snippet folder (<dir>_preprocessed; add --data-root or $NACW_DATA when its
 recordings moved), a SigMF capture (.sigmf-meta) or a folder of them, a capture folder with --masks <model>
@@ -53,6 +54,7 @@ def cmd_classify(a) -> int:
     report_dir = Path(a.report_dir) if a.report_dir else default_report
     report_dir.mkdir(parents=True, exist_ok=True)
     all_rows = []
+    split_rows: list[dict] = []                 # --split-wide: sub-channel rows (report only, never written into annotations)
     t_all = time.time()
     for stem, cap in caps.items():
         if a.select and not any(s in stem for s in a.select):
@@ -60,6 +62,9 @@ def cmd_classify(a) -> int:
         t0 = time.time()
         tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode, a.max_decode_tracks)
         all_rows.extend(rows)
+        if a.split_wide:
+            from .pipeline.subchannels import split_capture
+            split_rows.extend(split_capture(stem, cap, tracks, rows, library, a.margin, a.attempt_decode))
         (report_dir / f"sdw_{stem}.json").write_text(json.dumps({"tracks": sdws, "band": band}, default=cascade._json_default))
         if not a.quiet:
             c = Counter(r["estimate"] for r in rows)
@@ -69,7 +74,7 @@ def cmd_classify(a) -> int:
     with open(report_dir / "lut_regions.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
-        w.writerows(all_rows)
+        w.writerows(all_rows + split_rows)
     labels = Counter(r["estimate"] for r in all_rows)
     summ = {"tool": cascade.VERSION, "library": library.get("_library_path"), "input": str(inp), "tracks": len(all_rows), "attempt_decode": a.attempt_decode,
             "decoded": Counter(r["decoded"] for r in all_rows if r.get("decoded")).most_common(),
@@ -79,7 +84,8 @@ def cmd_classify(a) -> int:
             "resolved": sum(1 for r in all_rows if r.get("resolved_by")),                        # ties a later stage settled
             "labels": dict(labels.most_common()),
             "levels": dict(Counter(r.get("level", "") for r in all_rows).most_common()),
-            "measured": sum(1 for r in all_rows if r.get("sdw_measured")), "annotations_written": n_written, "seconds": round(time.time() - t_all, 1)}
+            "measured": sum(1 for r in all_rows if r.get("sdw_measured")), "annotations_written": n_written, "seconds": round(time.time() - t_all, 1),
+            **({"split_children": len(split_rows), "split_labelled": Counter(r["level"] for r in split_rows)} if a.split_wide else {})}
     (report_dir / "lut_summary.json").write_text(json.dumps(summ, indent=1) + "\n")
     if not a.quiet:
         print(f"tracks {summ['tracks']}, labelled {summ['labelled']} ({summ['levels']}; {summ['tied']} tied, {summ['resolved']} ties settled): "
@@ -106,6 +112,8 @@ def add_classify(sub) -> None:
                     "then the stage-3 demodulators of the verified ones; a verified or confirmed waveform settles the label")
     ap.add_argument("--max-decode-tracks", type=int, default=400, help="decode at most this many tracks per capture")
     ap.add_argument("--data-root", action="append", default=None, help=DATA_ROOT_HELP)
+    ap.add_argument("--split-wide", action="store_true", help="also cut unlabelled or very wide tracks into sub-channels (pipeline.subchannels) "
+                    "and classify each child; child rows (track <parent>.<k>) are added to lut_regions.csv only")
     ap.add_argument("--quiet", action="store_true")
     ap.set_defaults(func=cmd_classify)
 
@@ -327,10 +335,60 @@ def add_check_library(sub) -> None:
     ap.set_defaults(func=cmd_check_library)
 
 
+# =========================================================================================== live (phase 4S)
+def cmd_live(a) -> int:
+    """Replay recordings through the live loop in time order (pipeline.replay) and write the ledger."""
+    from .pipeline.ledger import Ledger
+    from .pipeline.replay import Play, replay, summary_counts
+    from .pipeline.scheduler import LiveClassifier, LiveConfig
+    library = load_library(None, a.library)
+    plays = []
+    for inp in a.inputs:
+        caps, _, _ = collect_inputs(Path(inp).expanduser(), a.masks, a.cols, a.data_root)
+        for stem, cap in caps.items():
+            if not a.select or any(s in stem for s in a.select):
+                plays.append(Play(stem, cap, a.loops))
+    if not plays:
+        print("nothing to play", file=sys.stderr)
+        return 1
+    led = Ledger.load(a.ledger_in) if a.ledger_in else None
+    live = LiveClassifier(library, ledger=led, config=LiveConfig(split_wide=a.split_wide, spot_check_every=a.spot_check_every))
+    res = replay(live, plays, a.budget_fraction, quiet=a.quiet, drain_s=a.drain_s)
+    out = Path(a.report_dir).expanduser()
+    out.mkdir(parents=True, exist_ok=True)
+    live.ledger.save(out / "ledger.json")
+    live.ledger.to_csv(out / "ledger.csv")
+    live.ledger.to_markdown(out / "ledger.md")
+    (out / "live_replay.json").write_text(json.dumps({"frames": res.frames, "plays": res.plays, "snapshot": live.snapshot()}, default=str))
+    if not a.quiet:
+        print(f"{sum(p['detections'] for p in res.plays)} detections in {len(res.plays)} plays, {res.wall_s:.0f} s; ledger {summary_counts(live)} -> {out}")
+    return 0
+
+
+def add_live(sub) -> None:
+    ap = sub.add_parser("live", help="replay recordings through the live loop (ledger, backlog, budget); writes the ledger",
+                        description=cmd_live.__doc__)
+    ap.add_argument("inputs", nargs="+", help="capture folders (with --masks) or snippet folders, played in order (a retune each)")
+    ap.add_argument("--masks", default="M12S")
+    ap.add_argument("--cols", type=int, default=None)
+    ap.add_argument("--select", nargs="*", default=None)
+    ap.add_argument("--data-root", action="append", default=None, help=DATA_ROOT_HELP)
+    ap.add_argument("--library", default=str(DEFAULT_LIBRARY))
+    ap.add_argument("--loops", type=int, default=1, help="play each capture this many times as continuing time")
+    ap.add_argument("--budget-fraction", type=float, default=1.0, help="work per frame as a fraction of the frame's real time")
+    ap.add_argument("--split-wide", action=argparse.BooleanOptionalAction, default=True, help="background splitting of wide detections")
+    ap.add_argument("--spot-check-every", type=int, default=50)
+    ap.add_argument("--drain-s", type=float, default=0.0, help="keep working this many stream seconds after the last play")
+    ap.add_argument("--ledger-in", default=None, help="start from a saved ledger (a restart keeps what was learned)")
+    ap.add_argument("--report-dir", required=True)
+    ap.add_argument("--quiet", action="store_true")
+    ap.set_defaults(func=cmd_live)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="nacw", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
-    for add in (add_classify, add_lookup, add_measure, add_decode, add_synth, add_check_library):
+    for add in (add_classify, add_lookup, add_measure, add_decode, add_synth, add_check_library, add_live):
         add(sub)
     a = ap.parse_args(argv)
     return a.func(a)
