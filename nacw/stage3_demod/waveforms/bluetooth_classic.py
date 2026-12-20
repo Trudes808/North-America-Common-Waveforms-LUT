@@ -43,7 +43,7 @@ from ...core.backend import to_host, xp_of
 from ...core.fec.gf2 import crc_value
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import bluetooth_classic as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import CONFIRM_BITS, Demodulator, integrity_bits, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 SPS = s2.BT_SPS
@@ -317,6 +317,23 @@ def lap_bits(hs: list[dict], n_win: int, crc_tried: int) -> tuple[float, int, di
     return float(net), k, rec
 
 
+def linked_bits(hs: list[dict], n_win: int, n_known: int, crc_tried: int) -> float:
+    """Integrity bits of the packets of one LAP that is among n_known LAPs confirmed elsewhere in the recording (phase
+    6B): each distinct packet's sync word is a codeword (-log2 p_i, the verifier's term) whose 24-bit LAP must equal a
+    known one (24 - log2 n_known); k of them among the n_win windows of the whole search: minus log2 C(n_win, k)
+    (integrity_bits); plus the payload CRCs that passed, net of the payloads tried for that LAP (as lap_bits)."""
+    dp = s2.distinct_packets(hs)[:MAX_K]
+    k = len(dp)
+    if not k:
+        return 0.0
+    sync = sum(-s2.hit_log10_p(h) / s2.LOG10_2 + 24.0 - math.log2(max(int(n_known), 1)) for h in dp)
+    net = integrity_bits(sync, n_win, k)
+    ok = sum(1 for h in hs if h.get("crc_ok"))
+    if ok:
+        net += integrity_bits(16 * ok, max(crc_tried, ok), ok)
+    return float(net)
+
+
 def decode_classic(y, fs: float, channel: int, handoff: dict | None = None, fc: float | None = None) -> DemodResult:
     """Every LAP on one channel: from the verifier's hits (handoff) or a fresh stage-2 search. Events: every access code
     of a LAP (its burst, its carrier, the LAP as the group, `crc_ok` when its payload CRC passed); search: the windows
@@ -507,6 +524,36 @@ class BluetoothClassic(Demodulator):
             bits, k, _ = lap_bits(hs, int(search.get("n", 1)), int(search.get("crc_tried", {}).get(lap, 0)))
             if k >= 2 and (best is None or round(bits, 1) > best):
                 best = round(bits, 1)
+        return (float(best), True, False) if best is not None else (0.0, False, False)
+
+    # phase 6B: a piconet confirms only across packets (one LAP on distinct packets); once its LAP is confirmed
+    # somewhere in the recording, one packet carrying it is evidence of its own (nacw/pipeline/boxes.py)
+    identity_linked = True
+
+    def confirmed_identities(self, events, search):
+        """{LAP: None} of the LAPs these access codes confirm (lap_bits: >= 2 distinct packets, >= CONFIRM_BITS net of
+        the whole search's windows). Inquiry access codes are shared by every device and name no piconet: never."""
+        by: dict = {}
+        for e in events:
+            if e.group is not None and not s2.is_iac(e.group):
+                by.setdefault(e.group, []).append(dict(e.stats))
+        out = {}
+        for lap, hs in by.items():
+            bits, k, _ = lap_bits(hs, int(search.get("n", 1)), int(search.get("crc_tried", {}).get(lap, 0)))
+            if k >= 2 and bits >= CONFIRM_BITS:
+                out[lap] = None
+        return out
+
+    def check_linked(self, events, search, known, n_known):
+        """linked_bits of the best known LAP among these access codes; ok with one distinct packet of a known LAP."""
+        by: dict = {}
+        for e in events:
+            if e.group in known and not s2.is_iac(e.group):
+                by.setdefault(e.group, []).append(dict(e.stats))
+        best = None
+        for lap, hs in by.items():
+            bits = linked_bits(hs, int(search.get("n", 1)), n_known, int(search.get("crc_tried", {}).get(lap, 0)))
+            best = bits if best is None else max(best, bits)
         return (float(best), True, False) if best is not None else (0.0, False, False)
 
     def demod_iq(self, iq, fs, fc, ver=None):

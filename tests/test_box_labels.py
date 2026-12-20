@@ -1,0 +1,284 @@
+"""File mode labels every detection box (phase 6B), on stub results: pipeline.boxes.
+
+  * each box takes the events inside it (attribution.Support of one box), with the whole search's penalty;
+  * evidence of a waveform the box's own track never tried labels the box (the pool is the capture's);
+  * the best waveform wins (level, the track's waveform, a ladder try before a coexisting one), the rest is `also`;
+  * a box of an always-on track takes the track's label and level; a box of a bursty track without own evidence takes
+    the track's label as a candidate estimate, or `signal` with estimate=False; a box of an unlabelled track stays
+    `signal`;
+  * identity-linked scoring (stub waveform): a box's lone packet of an identity confirmed elsewhere is re-scored
+    against the known identities, never against an identity only the box itself confirms (leave the box out);
+  * the per-track count columns, the pinned summary rows, lut_boxes.csv rows and the per-region annotation.
+"""
+from __future__ import annotations
+
+import math
+from types import SimpleNamespace
+
+import pytest
+
+from nacw.core import registry
+from nacw.core.tracks import Region, Track
+from nacw.core.types import Classification, DemodResult, Event, Level, VerifyResult
+from nacw.pipeline import boxes as bx
+from nacw.pipeline import cascade
+from nacw.stage2_verify.base import Verifier, poisson_bound
+from nacw.stage3_demod.base import CONFIRM_BITS, Demodulator, integrity_bits, integrity_from
+
+ROW, BIN, FRAME = 50e-6, 100e3, 0.0256
+OBS = [(k * FRAME, (k + 1) * FRAME) for k in (0, 2, 4, 6)]
+CH = (2401.5e6, 2402.5e6)
+P1 = math.log10(2 * 821 / 2 ** 40)
+
+
+def _reg(t0, dur=0.0004, band=CH):
+    return Region("cap", band[0], band[1], t0, dur, int(t0 // FRAME), 100e6, 2.44e9, BIN, ROW, FRAME)
+
+
+def _track(regs, tid=0):
+    t = Track(tid, list(regs))
+    t.f_lo, t.f_hi = min(r.f_lo for r in regs), max(r.f_hi for r in regs)
+    t.fc, t.bw = 0.5 * (t.f_lo + t.f_hi), t.f_hi - t.f_lo
+    t.core = list(regs)
+    return t
+
+
+def _pk(t0, dur=376e-6, band=CH, **kw):
+    return Event(t0, t0 + dur, band[0], band[1], kind="packet", **kw)
+
+
+def _result(w, times, n=2e6, tried=None, band=CH, bits=24.0):
+    evs = [_pk(t, band=band, log10_p=P1) for t in times]
+    tried = tried if tried is not None else len(times)
+    v = VerifyResult(w, attempted=True, verified=True, log10_pfa=poisson_bound([e.log10_p for e in evs], n), evidence="v",
+                     events=evs, search={"n": n})
+    d = DemodResult(w, attempted=True, ok=True, n_ok=len(times), n_tried=tried, integrity_bits=integrity_from([bits] * len(times), tried),
+                    evidence="d", events=[_pk(t, band=band, bits=bits) for t in times], search={"tried": tried})
+    return v, d
+
+
+def _row(t, level="detected", label="", waveform="", entry="", conf=""):
+    cl = Classification(label=label or "signal", level=Level[level.upper()], waveform_id=waveform, entry_id=entry)
+    est = "signal" if level == "detected" else (label if level == "confirmed" else "~" + label)
+    return {"capture": "cap", "track": t.tid, "estimate": est, "level": level, "entry": entry, "confidence": conf, "_class": cl}
+
+
+E_A = {"id": "rec_a", "label": "A"}
+E_B = {"id": "rec_b", "label": "B"}
+
+
+def _pool(*items):
+    p = bx.ResultPool()
+    for w, e, (v, d), role in items:
+        p.add(w, e, v, d, role)
+    return p
+
+
+# ----------------------------------------------------------------------------------------------- own events per box
+def test_each_box_takes_the_events_inside_it_with_the_whole_search_penalty():
+    t = _track([_reg(0.0101), _reg(0.0201), _reg(2 * FRAME + 0.0101)])
+    v, d = _result("wa", [0.0101, 0.0201, 0.0202 + 0.0004, 4 * FRAME + 0.005], tried=40)
+    pool = _pool(("wa", E_A, (v, d), "ladder"))
+    out = bx.label_boxes([t], [_row(t, "confirmed", "A", "wa", "rec_a", 1.0)], pool, OBS, estimate=False)[0]
+    assert [b.how for b in out] == [bx.HOW_OWN, bx.HOW_OWN, bx.HOW_NONE]
+    b0 = out[0]
+    assert b0.level == Level.VERIFIED and b0.waveform == "wa" and b0.n_events == 1 and b0.label == "~A"
+    # one CRC-24 among the 40 checks of the whole search: 24 - log2 40 bits, below CONFIRM_BITS
+    assert b0.evidence.startswith("1 own packet") and integrity_bits(24, 40, 1) < CONFIRM_BITS
+    assert b0.confidence < 1.0
+    assert out[2].label == "signal" and out[2].level == Level.DETECTED
+    # the bound of the box's one packet is the Poisson form with N of the whole search
+    sup = bx.box_support(t.regions[0], OBS)
+    own = [e for e in v.events if sup.owns(e)]
+    assert len(own) == 1 and poisson_bound([P1], 2e6) > v.log10_pfa
+
+
+def test_two_checks_in_one_box_confirm_it():
+    t = _track([_reg(0.0101, dur=0.0012)])
+    pool = _pool(("wa", E_A, _result("wa", [0.0101, 0.0106, 4 * FRAME + 0.005], tried=6), "ladder"))
+    b, = bx.label_boxes([t], [_row(t, "confirmed", "A", "wa", "rec_a", 1.0)], pool, OBS)[0]
+    assert b.level == Level.CONFIRMED and b.label == "A" and b.confidence == 1.0 and b.n_events == 2
+
+
+def test_a_waveform_the_track_never_tried_labels_its_box():
+    """The pool is the capture's: a PPDU burst whose track stage 1 never named is labelled by the channel's search."""
+    t = _track([_reg(0.0101)], tid=7)
+    pool = _pool(("wb", E_B, _result("wb", [0.0101, 0.0105], tried=2), "ladder"))
+    b, = bx.label_boxes([t], [_row(t)], pool, OBS)[7]
+    assert b.waveform == "wb" and b.entry == "rec_b" and b.label == "~B" and b.how == bx.HOW_OWN
+
+
+def test_the_best_waveform_wins_and_the_others_are_also():
+    t = _track([_reg(0.0101, dur=0.0012)])
+    conf2 = _result("wb", [0.0101, 0.0106], tried=2)           # confirmed in the box
+    ver1 = _result("wa", [0.0101], tried=50)                   # verified only
+    pool = _pool(("wa", E_A, ver1, "ladder"), ("wb", E_B, conf2, "ladder"))
+    b, = bx.label_boxes([t], [_row(t, "verified", "A", "wa", "rec_a", 0.97)], pool, OBS)[0]
+    assert b.waveform == "wb" and b.level == Level.CONFIRMED and b.also == [("wa", Level.VERIFIED)]
+    # same level: the track's own waveform first, then a ladder try before a coexisting waveform
+    pool = _pool(("wb", E_B, _result("wb", [0.0101], tried=50), "ladder"), ("wa", E_A, _result("wa", [0.0101], tried=50), "ladder"))
+    b, = bx.label_boxes([t], [_row(t, "verified", "A", "wa", "rec_a", 0.97)], pool, OBS)[0]
+    assert b.waveform == "wa" and b.also == [("wb", Level.VERIFIED)]
+    pool = _pool(("wc", E_A, _result("wc", [0.0101], tried=50), "coexist"), ("wb", E_B, _result("wb", [0.0101], tried=50), "ladder"))
+    b, = bx.label_boxes([t], [_row(t)], pool, OBS)[0]
+    assert b.waveform == "wb"
+
+
+def test_the_pool_keeps_each_result_once():
+    v, d = _result("wa", [0.0101, 0.0201])
+    pool = bx.ResultPool()
+    pool.add("wa", E_A, v, d, "coexist")
+    pool.add("wa", E_A, VerifyResult("wa", attempted=True, events=list(v.events), search=dict(v.search)),
+             DemodResult("wa", attempted=True, events=list(d.events), search=dict(d.search)), "ladder")
+    assert len(pool) == 1 and pool.items[0].role == "ladder"
+    pool.add("wa", E_A, VerifyResult("wa", attempted=False), None)          # nothing placed: not kept
+    assert len(pool) == 1
+
+
+# ----------------------------------------------------------------------------------------------- boxes without own evidence
+def test_always_on_track_boxes_take_its_label_and_level():
+    regs = [_reg(k * FRAME, FRAME, (2401e6, 2403e6)) for k in (0, 2, 4, 6)]
+    t = _track(regs)
+    out = bx.label_boxes([t], [_row(t, "verified", "FM", "wf", "fm", 0.97)], bx.ResultPool(), OBS)[0]
+    assert {(b.label, b.level, b.how, b.confidence) for b in out} == {("~FM", Level.VERIFIED, bx.HOW_ALWAYS_ON, 0.97)}
+
+
+def test_bursty_track_boxes_without_evidence_are_an_estimate_or_signal():
+    t = _track([_reg(0.0101), _reg(0.0201)], tid=3)
+    row = _row(t, "confirmed", "A", "wa", "rec_a", 1.0)
+    out = bx.label_boxes([t], [row], bx.ResultPool(), OBS, stage1_conf={3: 0.82})[3]
+    assert {(b.label, b.level, b.how, b.confidence) for b in out} == {("~A", Level.CANDIDATE, bx.HOW_TRACK, 0.82)}
+    out = bx.label_boxes([t], [row], bx.ResultPool(), OBS, estimate=False)[3]
+    assert {(b.label, b.level, b.how) for b in out} == {("signal", Level.DETECTED, bx.HOW_NONE)}
+    out = bx.label_boxes([t], [_row(t)], bx.ResultPool(), OBS)[3]                 # an unlabelled track
+    assert {b.label for b in out} == {"signal"}
+
+
+# ----------------------------------------------------------------------------------------------- identity-linked
+class _LinkVerifier(Verifier):
+    waveform_id = "wl"
+    evidence_form = "events"
+
+    def bound_linked(self, events, search, known, n_known):
+        ps = [e.log10_p - 6.0 + math.log10(n_known) for e in events if e.group in known]
+        return poisson_bound(ps, search.get("n", 1)) if ps else None
+
+
+class _LinkDemod(Demodulator):
+    """A stub that confirms an identity with two checks of it (like a LAP on two distinct packets)."""
+
+    waveform_id = "wl"
+    evidence_form = "events"
+    identity_linked = True
+
+    def check_events(self, events, search):
+        by = {}
+        for e in events:
+            by.setdefault(e.group, []).append(e)
+        best = [integrity_from([e.bits for e in es], search.get("tried", 1)) for es in by.values() if len(es) >= 2]
+        return (max(best), True, False) if best else (integrity_from([e.bits for e in events], search.get("tried", 1)) if events else 0.0, False, False)
+
+    def confirmed_identities(self, events, search):
+        by = {}
+        for e in events:
+            by.setdefault(e.group, []).append(e)
+        return {g: None for g, es in by.items() if len(es) >= 2 and integrity_from([e.bits for e in es], search.get("tried", 1)) >= CONFIRM_BITS}
+
+    def check_linked(self, events, search, known, n_known):
+        es = [e for e in events if e.group in known]
+        return (integrity_bits(sum(e.bits + 20 - math.log2(n_known) for e in es), search.get("tried", 1), len(es)), True, False) if es else (0.0, False, False)
+
+
+@pytest.fixture
+def linked(monkeypatch):
+    ver, dem = _LinkVerifier(), _LinkDemod()
+    real_v, real_d = registry.verifier, registry.demodulator
+    monkeypatch.setattr(registry, "verifier", lambda w: ver if w == "wl" else real_v(w))
+    monkeypatch.setattr(registry, "demodulator", lambda w: dem if w == "wl" else real_d(w))
+    return ver, dem
+
+
+def _link_result(packets, n=1e4, tried=10):
+    """packets: [(t0, group)] -> a whole-band (v, d) whose demodulator confirms the groups seen twice."""
+    ev = [_pk(t, log10_p=-12.0, group=g) for t, g in packets]
+    dv = [_pk(t, bits=16.0, group=g) for t, g in packets]
+    v = VerifyResult("wl", attempted=True, verified=True, log10_pfa=poisson_bound([e.log10_p for e in ev], n), events=ev, search={"n": n})
+    bits, ok, weak = _LinkDemod().check_events(dv, {"tried": tried})
+    d = DemodResult("wl", attempted=True, ok=ok, integrity_bits=bits, events=dv, search={"tried": tried})
+    return v, d
+
+
+def test_a_lone_packet_of_a_known_identity_is_linked(linked):
+    # identity 1 confirmed by two packets in frame 4 (no box there); the box holds one packet of it, and one of identity 2
+    v, d = _link_result([(4 * FRAME + 0.002, 1), (4 * FRAME + 0.006, 1), (0.0101, 1), (0.0201, 2)])
+    pool = _pool(("wl", E_A, (v, d), "ladder"))
+    ids = bx.Identities(pool)
+    assert ids.known == {"wl": {1: None}} and ids.n("wl") == 1
+    t = _track([_reg(0.0101), _reg(0.0201)])
+    b1, b2 = bx.label_boxes([t], [_row(t)], pool, OBS)[0]
+    assert integrity_from([16.0], 10) < CONFIRM_BITS                             # alone: one 16-bit check among 10
+    assert b1.how == bx.HOW_LINKED and b1.level == Level.CONFIRMED and b1.linked == {"waveform": "wl", "known": 1, "events": 1}
+    assert b2.how == bx.HOW_OWN and b2.level < Level.CONFIRMED                    # identity 2 is known nowhere
+
+
+def test_a_box_cannot_vouch_for_its_own_identity(linked):
+    """Identity 3 is confirmed only by the two packets inside one box: they confirm the box on their own, but a third
+    box holding identity 3 alone is linked only because the evidence outside IT confirms 3; and a box holding one of
+    two packets that confirm 3 between them is not linked (leave the box out: one packet remains)."""
+    v, d = _link_result([(0.0101, 3), (0.0201, 3)])
+    pool = _pool(("wl", E_A, (v, d), "ladder"))
+    assert bx.Identities(pool).known == {"wl": {3: None}}
+    t = _track([_reg(0.0101), _reg(0.0201)])
+    out = bx.label_boxes([t], [_row(t)], pool, OBS)[0]
+    assert all(b.how == bx.HOW_OWN and b.level < Level.CONFIRMED for b in out)
+    v, d = _link_result([(0.0101, 3), (0.0201, 3), (2 * FRAME + 0.0101, 3)])
+    pool = _pool(("wl", E_A, (v, d), "ladder"))
+    t = _track([_reg(0.0101), _reg(0.0201), _reg(2 * FRAME + 0.0101)])
+    out = bx.label_boxes([t], [_row(t)], pool, OBS)[0]
+    assert [b.how for b in out] == [bx.HOW_LINKED] * 3
+
+
+def test_known_identities_count_in_the_linked_figure(linked):
+    """More known identities, a weaker link: the bound grows by log10 n_known, the bits shrink by log2 n_known."""
+    ver, dem = linked
+    ev = [_pk(0.0101, log10_p=-12.0, group=5)]
+    assert ver.bound_linked(ev, {"n": 1e4}, {5: None}, 64) == pytest.approx(ver.bound_linked(ev, {"n": 1e4}, {5: None}, 1) + math.log10(64))
+    assert ver.bound_linked(ev, {"n": 1e4}, {6: None}, 1) is None
+    b1 = dem.check_linked([_pk(0.0101, bits=16.0, group=5)], {"tried": 100}, {5: None}, 1)[0]
+    b64 = dem.check_linked([_pk(0.0101, bits=16.0, group=5)], {"tried": 100}, {5: None}, 64)[0]
+    assert b1 - b64 == pytest.approx(6.0)
+
+
+# ----------------------------------------------------------------------------------------------- outputs
+def test_track_counts_and_summary_rows():
+    t = _track([_reg(0.0101, dur=0.0012), _reg(0.0201), _reg(2 * FRAME + 0.0101)], tid=2)
+    pool = _pool(("wa", E_A, _result("wa", [0.0101, 0.0106, 4 * FRAME + 0.002], tried=6), "ladder"))
+    out = bx.label_boxes([t], [_row(t, "confirmed", "A", "wa", "rec_a", 1.0)], pool, OBS)
+    c = bx.track_counts(out[2])
+    assert c == {"boxes_confirmed": 1, "boxes_verified": 0, "boxes_candidate": 2, "boxes_detected": 0,
+                 "box_labels": "candidate:~A:2;confirmed:A:1"}
+    rows = bx.summary_rows("cap", out)
+    assert rows == [{"capture": "cap", "level": "confirmed", "label": "A", "how": bx.HOW_OWN, "boxes": 1},
+                    {"capture": "cap", "level": "candidate", "label": "~A", "how": bx.HOW_TRACK, "boxes": 2}]
+    r = out[2][0].row("cap", "A", "confirmed")
+    assert (r["label"], r["level"], r["how"], r["own_events"], r["track_label"], r["box"]) == ("A", "confirmed", bx.HOW_OWN, 2, "A", 0)
+
+
+def test_annotation_carries_the_box_label_and_the_track_row():
+    t = _track([_reg(0.0101, dur=0.0012), _reg(0.0201)], tid=4)
+    pool = _pool(("wa", E_A, _result("wa", [0.0101, 0.0106, 4 * FRAME + 0.002], tried=6), "ladder"))
+    cl = Classification(label="A", level=Level.CONFIRMED, confidence=1.0, waveform_id="wa", entry_id="rec_a", verified_by="wa: x")
+    row = {"capture": "cap", "track": 4, "estimate": "A", "level": "confirmed", "entry": "rec_a", "confidence": 1.0, "evidence": "",
+           "_class": cl, "_best": SimpleNamespace(entry={"id": "rec_a"}, variant="", verified=[], decode=None), "_sdw": {}, "_track": t}
+    cascade.add_box_labels("cap", [t], [row], pool, OBS, {4: 0.8})
+    b0, b1 = row["_boxes"]
+    a0, a1, a2 = {}, {}, {}
+    cascade.annotate(a0, row, region=b0.region)
+    cascade.annotate(a1, row, region=b1.region)
+    cascade.annotate(a2, row)                                                     # no region: the track's row, as before
+    assert a0["core:label"] == "A" and a0["nacw:level"] == "confirmed" and a0["nacw:box"]["how"] == bx.HOW_OWN
+    assert a1["core:label"] == "~A" and a1["nacw:level"] == "candidate" and a1["nacw:confidence"] == 0.8
+    assert a1["nacw:track"]["label"] == "A" and a1["nacw:track"]["level"] == "confirmed" and a1["nacw:track"]["track"] == 4
+    assert "nacw:verified_by" not in a1 and a1["nacw:track"]["verified_by"] == "wa: x"
+    assert a2["core:label"] == "A" and "nacw:box" not in a2 and a2["nacw:verified_by"] == "wa: x"
+    assert row["boxes_confirmed"] == 1 and row["boxes_candidate"] == 1

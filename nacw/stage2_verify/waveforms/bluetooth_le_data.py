@@ -33,7 +33,7 @@ import numpy as np
 from ...core.ble import le_phy
 from ...core.dsp.recent import RecentResults
 from ...core.events import burst_event, burst_index
-from ..base import LOG10_2, Verifier
+from ..base import LOG10_2, Verifier, poisson_bound
 
 WAVEFORM_ID = "bluetooth_le_data"
 RATES = (2e6, 1e6)
@@ -105,6 +105,21 @@ def links(packets: list, rate: float, size: dict | None = None, filtered: bool =
     return conf, best, kind
 
 
+def linked_pdus(events: list, known: dict) -> list:
+    """The distinct PDUs (identical copies once) among these packet events whose AA is a known link's (not the
+    advertising AA) and whose implied CRCInit is that link's (phase 6B: its CRC-24 passes under the known CRCInit)."""
+    seen, out = set(), []
+    for e in events:
+        p = e.stats.get("packet")
+        if p is None or p.aa == le_phy.ADV_AA or p.aa not in known or p.crc_init is None or p.crc_init != known[p.aa]:
+            continue
+        key = (p.aa, p.extra.get("pdu"))
+        if key not in seen:
+            seen.add(key)
+            out.append(p)
+    return out
+
+
 def packet_events(fe, packets: list, fc: float, rate: float) -> list:
     """One Event per counted packet with a CRCInit (phase 5F): its burst, on the burst's own carrier (the channel + its
     median offset), 1 or 2 MHz wide at LE 1M / 2M; the packet itself in stats (in-process: links() reads it)."""
@@ -148,6 +163,14 @@ class BluetoothLeDataVerifier(Verifier):
         conf, b, _ = links([e.stats["packet"] for e in events], search.get("rate", 2e6), size=search, filtered=True)
         return min(0.0, b + LOG10_2) if (conf and b is not None) else None
 
+    def bound_linked(self, events, search, known, n_known):
+        """Identity-linked (phase 6B): the PDUs among these whose access address is one of the n_known links confirmed
+        elsewhere in the recording and whose CRC-24 passes under that link's CRCInit (the CRCInit they imply is the
+        link's). By chance a window matches one of n_known 32-bit AAs and then a CRC-24: n_known 2^-56 per window; k
+        distinct PDUs among the windows of the whole search (search["n_win"]): the Poisson form. None without one."""
+        ps = [math.log10(max(int(n_known), 1)) - 56 * LOG10_2 for _ in linked_pdus(events, known)]
+        return poisson_bound(ps, float(search.get("n_win", 1))) if ps else None
+
     def verify(self, em, cand=None):
         """Base-class verify, remembered per (capture, time window, channels, SNR skip): the result depends on nothing
         else, so a second track on the same channel gets a copy instead of a second search."""
@@ -165,7 +188,7 @@ class BluetoothLeDataVerifier(Verifier):
             fe = front_end(iq, fs, rate)
             pk, n_win = search(fe, rate, ch)
             good = good_packets(pk, rate)
-            size = dict(search_size(good), rate=rate)
+            size = dict(search_size(good), rate=rate, n_win=n_win)
             events = packet_events(fe, [p for p in good if p.crc_init is not None], fc, rate)
             conf, _, kind = links(good, rate, size=size, filtered=True)
             pfa = self.bound_events(events, size)

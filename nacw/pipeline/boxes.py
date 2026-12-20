@@ -1,0 +1,388 @@
+"""File mode labels every detection box (phase 6B): a label and an evidence level for each detector region, from the
+events inside that box.
+
+Phase 5F labels a track (a detector's boxes grouped by frequency) from the events inside its own regions. A track can
+hold many emissions (the 227 PPDU bursts of a Wi-Fi channel, a hopper's packets on an advertiser's channel), so here
+each box is labelled on its own:
+
+  * `ResultPool`: every whole-band stage result the ladder produced in the capture (verifier and demodulator, before
+    any restriction), with the record it was tried under and its role (a ladder try or a coexisting waveform).
+    run_capture fills it through cascade.apply_ladder(pool=...).
+  * `box_support(region, observed)`: attribution.Support built for ONE box (the region padded by PAD_ROWS rows and
+    PAD_BINS bins, the analysed time, the same ownership test). A single box is always-on only when it covers half of
+    the analysed time itself, so a window event (a pilot line, a PSS fold) is never a short box's own.
+  * `label_boxes(...)`: for every box, every pooled result whose events the box owns is restricted to those events
+    (attribution.restrict_verify / restrict_demod: the waveform's own bound and integrity bits with the WHOLE search's
+    penalty) and laddered; the best wins (level, then the track's own waveform, then a ladder waveform before a
+    coexisting one, then confidence and own events); the others reaching verified are listed in `also`. Evidence of
+    any pooled waveform counts, not only of those the box's own track tried: a box whose track stage 1 never named
+    (a PPDU burst on a Wi-Fi channel) is labelled by the PPDUs the channel's search placed inside it.
+  * Identity-linked evidence (Bluetooth BR/EDR LAPs, LE data links): a waveform whose demodulator names the identities
+    its events confirm (Demodulator.confirmed_identities) re-scores a box's own events against the identities
+    confirmed elsewhere in the recording (Verifier.bound_linked, Demodulator.check_linked; K = the number of known
+    identities enters both). An identity counts for a box only when the evidence OUTSIDE the box still confirms it
+    (leave the box out: the box's packet cannot vouch for itself). The better of the box's own figure and the linked
+    one is taken, the linked one carrying a factor 2 (one bit) for the choice.
+  * Boxes without own evidence at verified or above: a box of an always-on track (a slice of a station or carrier,
+    attribution.Support.always_on) takes the track's label and level ("always-on track"); a box of any other track
+    takes the track's label as a candidate estimate ("track estimate", `~label`, at most CANDIDATE) when the track has
+    a label, else stays `signal` (see BOX_ESTIMATE and docs of label_boxes for the choice).
+
+Each box gets a `BoxLabel`; cascade.run_capture writes them to lut_boxes.csv, counts them per track in lut_regions.csv
+(boxes_confirmed / _verified / _candidate / _detected, box_labels) and annotate() writes each region's own label.
+"""
+from __future__ import annotations
+
+import bisect
+import math
+from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
+
+from ..core import registry
+from ..core.sigmf_io import ESTIMATE_PREFIX
+from ..core.types import DemodResult, Event, Level, VerifyResult
+from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
+from .attribution import PAD_BINS, PAD_ROWS, Support, restrict_demod, restrict_verify
+from .confidence import CANDIDATE_CONF_CAP, ladder
+
+HOW_OWN = "own events"
+HOW_LINKED = "identity-linked"
+HOW_ALWAYS_ON = "always-on track"
+HOW_TRACK = "track estimate"
+HOW_NONE = "none"
+HOW_INHERIT = "track label"    # --band-evidence: every box takes its track's label and level (before phase 6B)
+HOWS = (HOW_OWN, HOW_LINKED, HOW_ALWAYS_ON, HOW_TRACK, HOW_NONE, HOW_INHERIT)
+
+BOX_ESTIMATE = True          # a box without own evidence of a labelled, not always-on track: the track's label as a
+                             # candidate estimate (True) or `signal` (False); chosen from the data (phase 6B report)
+LINK_CHOICE = math.log10(2.0)   # the better of own and identity-linked figures is taken: a factor 2 on the linked one
+LONG_EVENT_S = 0.05          # events longer than this are checked against every box (not through the time index)
+
+
+# ----------------------------------------------------------------------------------------------- the pool
+@dataclass
+class Pooled:
+    """One whole-band result of the capture: the waveform, the record it was tried under, its role ("ladder" or
+    "coexist") and the raw verifier / demodulator results (events in the source, search of the whole channel)."""
+
+    waveform: str
+    entry: dict
+    role: str
+    v: VerifyResult | None
+    d: DemodResult | None
+
+
+def _sig(r) -> tuple | None:
+    if r is None or r.events is None:
+        return None
+    return tuple((round(e.t0, 9), round(e.t1, 9), round(e.f_lo, 1), round(e.f_hi, 1), bool(e.window)) for e in r.events)
+
+
+class ResultPool:
+    """The stage results of one capture, each once (a box-rule waveform returns a copy of its channel's result to
+    every track on the channel and re-runs its demodulator: those are recognised by their events)."""
+
+    def __init__(self):
+        self.items: list[Pooled] = []
+        self._at: dict = {}
+
+    def add(self, waveform: str, entry: dict | None, v, d, role: str = "ladder") -> None:
+        if not any(r is not None and r.events for r in (v, d)):
+            return
+        key = (waveform, _sig(v), _sig(d))
+        i = self._at.get(key)
+        if i is None:
+            self._at[key] = len(self.items)
+            self.items.append(Pooled(waveform, dict(entry or {}), role, v, d))
+        elif role == "ladder" and self.items[i].role != "ladder":
+            self.items[i] = replace(self.items[i], role="ladder", entry=dict(entry or {}))
+
+    def __len__(self) -> int:
+        return len(self.items)
+
+
+# ----------------------------------------------------------------------------------------------- one box
+def box_support(region, observed: list[tuple[float, float]] | None, pad_rows: float = PAD_ROWS, pad_bins: float = PAD_BINS) -> Support:
+    """attribution.Support of one detector region (a track of one box)."""
+    t = SimpleNamespace(regions=[region], core=[region], f_lo=region.f_lo, f_hi=region.f_hi)
+    return Support.of(t, observed, pad_rows, pad_bins)
+
+
+@dataclass
+class BoxLabel:
+    """What one detector box is: its label as written ("X" confirmed, "~X" estimate, "signal"), level, confidence, the
+    waveform and record behind it, how it was labelled (HOWS), its own events and the other waveforms its own events
+    verify or confirm."""
+
+    region: object
+    track: int
+    box: int
+    label: str = "signal"
+    level: Level = Level.DETECTED
+    confidence: float = 0.0
+    waveform: str = ""
+    entry: str = ""
+    how: str = HOW_NONE
+    n_events: int = 0
+    evidence: str = ""
+    also: list = field(default_factory=list)          # [(waveform, Level)] other waveforms at verified or above
+    linked: dict = field(default_factory=dict)        # identity-linked: {"waveform", "known", "events"}
+
+    def row(self, capture: str, track_label: str, track_level: str) -> dict:
+        r = self.region
+        return {"capture": capture, "track": self.track, "box": self.box, "frame": r.frame, "t0_s": round(r.t0, 7),
+                "t1_s": round(r.t0 + r.dur, 7), "f_lo_hz": round(r.f_lo, 1), "f_hi_hz": round(r.f_hi, 1), "label": self.label,
+                "level": self.level.name.lower(), "confidence": round(self.confidence, 4) if self.level > Level.DETECTED else "",
+                "waveform": self.waveform, "entry": self.entry, "how": self.how, "own_events": self.n_events,
+                "evidence": self.evidence[:240], "also": ";".join(f"{w}:{Level(lv).name.lower()}" for w, lv in self.also),
+                "track_label": track_label, "track_level": track_level,
+                "annotation": r.ann_index if getattr(r, "ann_index", None) is not None else ""}
+
+
+def written(label: str, level: Level) -> str:
+    """A label as written: bare when CONFIRMED, "~label" below, "signal" for nothing."""
+    if level <= Level.DETECTED or label in ("", "signal"):
+        return "signal"
+    return label if level == Level.CONFIRMED else ESTIMATE_PREFIX + label
+
+
+def bare(label: str) -> str:
+    return label[len(ESTIMATE_PREFIX):] if label.startswith(ESTIMATE_PREFIX) else label
+
+
+# ----------------------------------------------------------------------------------------------- the event index
+class _Index:
+    """Every event of the pool, sorted by start time: (item, "v" | "d", event); long events kept apart."""
+
+    def __init__(self, pool: ResultPool):
+        rows = []
+        self.long = []
+        for i, it in enumerate(pool.items):
+            for which, r in (("v", it.v), ("d", it.d)):
+                for e in (r.events or []) if r is not None else []:
+                    if e.window or (e.t1 - e.t0) > LONG_EVENT_S:
+                        self.long.append((i, which, e))
+                    else:
+                        rows.append((e.t0, i, which, e))
+        rows.sort(key=lambda x: x[0])
+        self.t0 = [x[0] for x in rows]
+        self.rows = rows
+
+    def near(self, t0: float, t1: float, f_lo: float, f_hi: float):
+        j = bisect.bisect_left(self.t0, t0 - LONG_EVENT_S)
+        k = bisect.bisect_right(self.t0, t1)
+        for _, i, which, e in self.rows[j:k]:
+            if e.t1 >= t0 and e.f_hi >= f_lo and e.f_lo <= f_hi:
+                yield i, which, e
+        for i, which, e in self.long:
+            if e.t1 >= t0 and e.t0 <= t1 and e.f_hi >= f_lo and e.f_lo <= f_hi:
+                yield i, which, e
+
+
+# ----------------------------------------------------------------------------------------------- identities
+class Identities:
+    """The identities each identity-linked waveform's results confirm across the recording (stage 3, >= 24 bits net):
+    {waveform: {identity: info}}, and which pooled results confirm each (for leaving a box out)."""
+
+    def __init__(self, pool: ResultPool):
+        self.known: dict[str, dict] = {}
+        self.by: dict[tuple, list[int]] = {}
+        for i, it in enumerate(pool.items):
+            dem = registry.demodulator(it.waveform)
+            if dem is None or it.d is None or not it.d.events or not getattr(dem, "identity_linked", False):
+                continue
+            for g, info in dem.confirmed_identities(it.d.events, it.d.search).items():
+                self.known.setdefault(it.waveform, {}).setdefault(g, info)
+                self.by.setdefault((it.waveform, g), []).append(i)
+
+    def n(self, waveform: str) -> int:
+        return len(self.known.get(waveform, {}))
+
+    def outside(self, pool: ResultPool, waveform: str, groups: set, box_own: dict) -> dict:
+        """The identities among `groups` that the evidence outside one box still confirms (box_own: pooled item ->
+        the ids of the events the box owns in it)."""
+        dem = registry.demodulator(waveform)
+        out = {}
+        mine_all = self.known.get(waveform, {})
+        for g in groups:
+            if g not in mine_all:
+                continue
+            info = mine_all[g]
+            for i in self.by.get((waveform, g), []):
+                mine = box_own.get(i)
+                if not mine:
+                    out[g] = info
+                    break
+                d = pool.items[i].d
+                rest = [e for e in d.events if e.group == g and id(e) not in mine]
+                if g in dem.confirmed_identities(rest, d.search):
+                    out[g] = info
+                    break
+        return out
+
+
+def _linked(it: Pooled, own_v: list, own_d: list, known: dict, n_known: int):
+    """(v, d) of a box's own events of one identity-linked waveform re-scored against the known identities, or None."""
+    ver, dem = registry.verifier(it.waveform), registry.demodulator(it.waveform)
+    lv = [e for e in own_v if e.group in known]
+    ld = [e for e in own_d if e.group in known]
+    if not lv and not ld:
+        return None
+    v = d = None
+    if it.v is not None and lv and ver is not None:
+        p = ver.bound_linked(lv, it.v.search, known, n_known)
+        p = None if p is None else min(0.0, p + LINK_CHOICE)
+        ok = bool(it.v.verified or (it.d is not None and it.d.ok)) and p is not None and p <= VERIFY_MAX_LOG10_PFA
+        v = replace(it.v, verified=ok, log10_pfa=p, score=float(len(lv)), events=list(lv), handoff=dict(it.v.handoff),
+                    evidence=f"identity-linked: {len(lv)} own events of {n_known} known identities" + (f", log10 Pfa {p:.1f}" if p is not None else ""))
+    if it.d is not None and ld and dem is not None:
+        bits, ok, weak = dem.check_linked(ld, it.d.search, known, n_known)
+        bits = max(0.0, bits - 1.0) if ok else 0.0
+        ok = bool(it.d.ok) and ok
+        d = replace(it.d, ok=ok, weak=bool(weak), integrity_bits=float(bits), n_ok=len(ld), events=list(ld), fields={},
+                    evidence=f"identity-linked: {len(ld)} own checks of {n_known} known identities, {bits:.0f} integrity bits")
+    return v, d
+
+
+# ----------------------------------------------------------------------------------------------- label the boxes
+def _label_for(it: Pooled, d, track_cl) -> str:
+    """The record label of a pooled waveform: the track's own label when the box confirms the track's waveform under
+    the track's record, else the record's label with the demodulator's variant."""
+    if track_cl is not None and it.waveform == track_cl.waveform_id and it.entry.get("id") == track_cl.entry_id:
+        return bare(track_cl.label)
+    lab = it.entry.get("label") or it.waveform
+    var = d.variant if (d is not None and d.ok and d.variant) else ""
+    return lab + (f"/{var}" if var else "")
+
+
+def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observed: list[tuple[float, float]] | None,
+                stage1_conf: dict | None = None, estimate: bool | None = None) -> dict[int, list[BoxLabel]]:
+    """track id -> [BoxLabel] of its regions (in time order). `rows` are run_capture's (with `_class`, `level`,
+    `estimate`); `stage1_conf` {track id: candidate confidence of the track's stage-1 record} for the estimates.
+
+    The choice for a box without own evidence (`estimate`, default BOX_ESTIMATE): the track's label is a statement
+    about the emissions the track groups; a box of a station or carrier (always-on) is a slice of that emission and
+    takes the label and level; a box of any other track is a member of what stage 1 measured, so it takes the track's
+    label as an estimate at CANDIDATE (the PLAN 3.6 rule: a detection that inherits a label is written `~label`), never
+    verified or confirmed. `estimate=False` leaves those boxes `signal`."""
+    est = BOX_ESTIMATE if estimate is None else estimate
+    pool = pool or ResultPool()
+    idx = _Index(pool)
+    ids = Identities(pool)
+    row_of = {r["track"]: r for r in rows}
+    s1 = stage1_conf or {}
+    out: dict[int, list[BoxLabel]] = {}
+    for t in tracks:
+        row = row_of.get(t.tid)
+        cl = row.get("_class") if row else None
+        t_level = Level[row["level"].upper()] if row and row.get("level") else Level.DETECTED
+        t_label = bare(row["estimate"]) if row and row.get("estimate") not in (None, "", "signal") else ""
+        tsup = Support.of(t, observed) if t.regions else None
+        regs = sorted(t.regions, key=lambda r: (r.t0, r.f_lo))
+        labs = []
+        for k, reg in enumerate(regs):
+            b = _one_box(reg, t.tid, k, pool, idx, ids, observed, cl)
+            if b.level < Level.VERIFIED or (tsup is not None and tsup.always_on and b.level < t_level):
+                if tsup is not None and tsup.always_on and t_level > Level.DETECTED and t_label:
+                    b = replace(b, label=written(t_label, t_level), level=t_level, confidence=float(row["confidence"] or 0.0),
+                                waveform=cl.waveform_id if cl else "", entry=row.get("entry", ""), how=HOW_ALWAYS_ON,
+                                evidence=f"slice of an always-on track (coverage {tsup.coverage:.2f})")
+                elif est and t_level > Level.DETECTED and t_label:
+                    conf = min(float(s1.get(t.tid, row.get("confidence") or 0.0) or 0.0), CANDIDATE_CONF_CAP)
+                    b = replace(b, label=written(t_label, Level.CANDIDATE), level=Level.CANDIDATE, confidence=conf,
+                                waveform="", entry=row.get("entry", ""), how=HOW_TRACK,
+                                evidence=("no own evidence; " if not b.n_events else "own events below verified; ") + "the track's label as an estimate")
+                else:
+                    b = replace(b, label="signal", level=Level.DETECTED, confidence=0.0, waveform="", entry="", how=HOW_NONE)
+            labs.append(b)
+        out[t.tid] = labs
+    return out
+
+
+def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identities, observed, track_cl) -> BoxLabel:
+    """The best own evidence of one box over the pool (identity-linked where it helps)."""
+    b = BoxLabel(reg, tid, k)
+    pt, pf = PAD_ROWS * float(reg.row_s), PAD_BINS * float(reg.bin_hz)
+    cand: dict[int, dict] = {}
+    for i, which, e in idx.near(reg.t0 - pt, reg.t0 + reg.dur + pt, reg.f_lo - pf, reg.f_hi + pf):
+        cand.setdefault(i, {"v": [], "d": []})[which].append(e)
+    if not cand:
+        return b
+    lo = min(e.t0 for c in cand.values() for es in c.values() for e in es)
+    hi = max(e.t1 for c in cand.values() for es in c.values() for e in es)
+    near_obs = [(a, z) for a, z in (observed or []) if z >= lo and a <= hi] if observed is not None else None
+    sup = box_support(reg, near_obs if near_obs else (observed if observed is not None else None))
+    own: dict[int, dict] = {}
+    for i, c in cand.items():
+        ov, od = [e for e in c["v"] if sup.owns(e)], [e for e in c["d"] if sup.owns(e)]
+        if ov or od:
+            own[i] = {"v": ov, "d": od}
+    if not own:
+        return b
+    box_own_ids = {i: {id(e) for e in o["v"] + o["d"]} for i, o in own.items()}
+    results = []          # (rank, item, v, d, level, conf, why, how, n_events, linked)
+    for i, o in own.items():
+        it = pool.items[i]
+        v = it.v
+        if v is not None and v.events is not None:
+            v = v if len(o["v"]) == len(v.events) else restrict_verify(v, o["v"], "own box")
+        d = it.d
+        if d is not None and d.events is not None:
+            d = d if len(o["d"]) == len(d.events) else restrict_demod(d, o["d"], "own box")
+        level, conf, why = ladder(0.0, v, d)
+        how, linked = HOW_OWN, {}
+        if level < Level.CONFIRMED and ids.n(it.waveform):
+            groups = {e.group for e in o["v"] + o["d"] if e.group is not None}
+            known = ids.outside(pool, it.waveform, groups, box_own_ids)
+            if known:
+                lk = _linked(it, o["v"], o["d"], known, ids.n(it.waveform))
+                if lk is not None:
+                    l_level, l_conf, l_why = ladder(0.0, *lk)
+                    if (l_level, l_conf) > (level, conf):
+                        v, d = lk
+                        level, conf, why, how = l_level, l_conf, l_why, HOW_LINKED
+                        linked = {"waveform": it.waveform, "known": ids.n(it.waveform), "events": len(lk[0].events if lk[0] else lk[1].events)}
+        n_ev = len({(round(e.t0, 7), round(e.f_lo)) for e in o["v"] + o["d"]})
+        mine = 1 if (track_cl is not None and it.waveform == track_cl.waveform_id) else 0
+        rank = (int(level), mine, 1 if it.role == "ladder" else 0, round(conf, 6), n_ev)
+        results.append((rank, it, v, d, level, conf, why, how, n_ev, linked))
+    results.sort(key=lambda x: x[0], reverse=True)
+    rank, it, v, d, level, conf, why, how, n_ev, linked = results[0]
+    b.n_events = n_ev
+    if level < Level.VERIFIED:
+        return b
+    b.label = written(_label_for(it, d, track_cl), level)
+    b.level, b.confidence, b.waveform, b.entry, b.how = level, conf, it.waveform, it.entry.get("id", ""), how
+    kinds = {e.kind for e in (v.events if v is not None and v.events else []) + (d.events if d is not None and d.events else []) if e.kind}
+    b.evidence = f"{n_ev} own {next(iter(kinds)) if len(kinds) == 1 else 'event'}{'s' if n_ev != 1 else ''}; {why}"
+    b.linked = linked
+    seen = {it.waveform}
+    for r in results[1:]:
+        if r[4] >= Level.VERIFIED and r[1].waveform not in seen:
+            seen.add(r[1].waveform)
+            b.also.append((r[1].waveform, r[4]))
+    return b
+
+
+# ----------------------------------------------------------------------------------------------- summaries
+COUNT_LEVELS = ("confirmed", "verified", "candidate", "detected")
+
+
+def track_counts(boxes: list[BoxLabel]) -> dict:
+    """The per-track columns of lut_regions.csv: boxes at each level, and the box labels with counts
+    ("level:label:n" joined by ";", most first)."""
+    from collections import Counter
+    c = Counter(b.level.name.lower() for b in boxes)
+    labs = Counter((b.level.name.lower(), b.label) for b in boxes)
+    order = sorted(labs.items(), key=lambda kv: (-kv[1], -int(Level[kv[0][0].upper()]), kv[0][1]))
+    out = {f"boxes_{lv}": c.get(lv, 0) for lv in COUNT_LEVELS}
+    out["box_labels"] = ";".join(f"{lv}:{lab}:{n}" for (lv, lab), n in order)
+    return out
+
+
+def summary_rows(capture: str, boxes: dict[int, list[BoxLabel]]) -> list[dict]:
+    """The compact pinned summary of one capture: boxes counted by level, label and how they were labelled."""
+    from collections import Counter
+    c = Counter((b.level.name.lower(), b.label, b.how) for bs in boxes.values() for b in bs)
+    return [{"capture": capture, "level": lv, "label": lab, "how": how, "boxes": n}
+            for (lv, lab, how), n in sorted(c.items(), key=lambda kv: (-int(Level[kv[0][0].upper()]), kv[0][1], kv[0][2]))]

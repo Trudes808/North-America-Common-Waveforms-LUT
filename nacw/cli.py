@@ -1,6 +1,6 @@
 """Command line: `nacw <command>` or `python -m nacw.cli <command>`.
 
-    nacw classify <input> [--masks M12S] [--attempt-decode] ...   the classifier (stage 1 + stage 3), lut_regions.csv
+    nacw classify <input> [--masks M12S] [--attempt-decode] ...   the classifier (stage 1 + stage 3), lut_regions.csv, lut_boxes.csv
     nacw lookup <input> [--masks M12S] ...                        the band-only look-up (v1), lookup_regions.csv
     nacw measure <input> [--masks M12S] [--out sdw.json]          signal descriptor words of every track
     nacw decode <capture>.sigmf-meta --protocol <id> --fc <Hz>    one waveform's verifier + demodulator on one band
@@ -78,6 +78,11 @@ def cmd_classify(a) -> int:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         w.writerows(all_rows + split_rows)
+    box_rows = [b.row(r["capture"], r["estimate"], r.get("level", "")) for r in all_rows for b in r.get("_boxes", [])]
+    with open(report_dir / "lut_boxes.csv", "w", newline="") as f:          # phase 6B: one row per detector box
+        w = csv.DictWriter(f, fieldnames=list(box_rows[0]) if box_rows else ["capture"], extrasaction="ignore")
+        w.writeheader()
+        w.writerows(box_rows)
     labels = Counter(r["estimate"] for r in all_rows)
     summ = {"tool": cascade.VERSION, "library": library.get("_library_path"), "input": str(inp), "tracks": len(all_rows), "attempt_decode": a.attempt_decode,
             "decoded": Counter(r["decoded"] for r in all_rows if r.get("decoded")).most_common(),
@@ -87,12 +92,14 @@ def cmd_classify(a) -> int:
             "resolved": sum(1 for r in all_rows if r.get("resolved_by")),                        # ties a later stage settled
             "labels": dict(labels.most_common()),
             "levels": dict(Counter(r.get("level", "") for r in all_rows).most_common()),
+            "boxes": len(box_rows), "box_levels": dict(Counter(b["level"] for b in box_rows).most_common()),
+            "box_how": dict(Counter(b["how"] for b in box_rows).most_common()),
             "measured": sum(1 for r in all_rows if r.get("sdw_measured")), "annotations_written": n_written, "seconds": round(time.time() - t_all, 1),
             **({"split_children": len(split_rows), "split_labelled": Counter(r["level"] for r in split_rows)} if a.split_wide else {})}
     (report_dir / "lut_summary.json").write_text(json.dumps(summ, indent=1) + "\n")
     if not a.quiet:
         print(f"tracks {summ['tracks']}, labelled {summ['labelled']} ({summ['levels']}; {summ['tied']} tied, {summ['resolved']} ties settled): "
-              f"{summ['labels']} -> {report_dir / 'lut_regions.csv'}"
+              f"{summ['labels']} -> {report_dir / 'lut_regions.csv'}; boxes {summ['boxes']} ({summ['box_levels']}) -> lut_boxes.csv"
               + (f"; {n_written} annotations updated" if n_written else ""))
     return 0
 
