@@ -182,3 +182,46 @@ def test_ledger_figure(capture, tmp_path):
     assert by_fc[-350000] == "settled" and by_fc[-200000] == "parked" and by_fc[-50000] == "pending"
     text = " ".join(t for _, t in ps.ledger_legend(es))
     assert "ABCD" not in text and "[coexisting]" in text and "[sub-ch.]" in text
+
+
+@pytest.fixture(scope="module")
+def box_report(capture, report, tmp_path_factory):
+    """The report plus a lut_boxes.csv (phase 6B): the confirmed track's two boxes at two different levels, the
+    unlabelled track's first box confirmed on its own events, every other box at its track's level."""
+    import shutil
+    cap = regions_from_sigmf(capture, None)[STEM]
+    tracks = sorted(build_tracks(cap["regions"], cap["n_frames"]), key=lambda t: t.fc)
+    d = tmp_path_factory.mktemp("boxrep")
+    shutil.copy(report / "lut_regions.csv", d / "lut_regions.csv")
+    rows = ps.load_rows([str(report)])[STEM]
+    with open(d / "lut_boxes.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["capture", "track", "box", "t0_s", "f_lo_hz", "label", "level", "how"])
+        w.writeheader()
+        for t in tracks:
+            r = rows[str(t.tid)]
+            for k, reg in enumerate(sorted(t.regions, key=lambda x: x.t0)):
+                lab, lv, how = r["estimate"], r["level"], "always-on track"
+                if lv == "confirmed" and k == 1:
+                    lab, lv, how = "~FM_broadcast/stereo", "candidate", "track estimate"
+                if lv == "detected" and k == 0:
+                    lab, lv, how = "Bluetooth_BR_EDR/BR", "confirmed", "identity-linked"
+                w.writerow({"capture": STEM, "track": t.tid, "box": k, "t0_s": round(reg.t0, 7), "f_lo_hz": round(reg.f_lo, 1),
+                            "label": lab, "level": lv, "how": how})
+    return d
+
+
+def test_box_levels_figure(capture, box_report, tmp_path):
+    out = tmp_path / "out"
+    assert ps.main([str(capture), "--report", str(box_report), "--box-levels", "--out", str(out), "--dpi", "40", "--montage", "m.png",
+                    "--montage-dpi", "40"]) == 0
+    assert (out / f"{STEM}.png").exists() and (out / "m.png").exists()
+    cap = regions_from_sigmf(capture, None)[STEM]
+    items = ps.stage_items(cap, ps.load_rows([str(box_report)])[STEM], ps.load_boxes([str(box_report)])[STEM])
+    assert all(it.boxes is not None and len(it.boxes) == len(it.track.regions) for it in items if not it.child)
+    assert ps.box_tally_text(items) == "10 boxes: 2 confirmed · 2 verified · 5 candidate or tie (2 tie) · 1 unlabelled"
+    lines = dict((t.split(":")[0], t) for _, t in ps.box_legend(items))
+    assert lines["confirmed"] == "confirmed: Bluetooth_BR_EDR/BR (1), FM_broadcast/stereo (1)"
+    assert lines["boxes labelled by"].startswith("boxes labelled by: always-on track (7)") and "identity-linked (1)" in lines["boxes labelled by"]
+    assert "ABCD" not in " ".join(t for _, t in ps.box_legend(items))
+    # without --box-levels the same report draws tracks as before
+    assert all(it.boxes is None for it in ps.stage_items(cap, ps.load_rows([str(box_report)])[STEM]))
