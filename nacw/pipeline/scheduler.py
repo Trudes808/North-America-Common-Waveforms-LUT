@@ -194,6 +194,10 @@ class LiveConfig:
                                           # cost half the work and labelled nothing)
     max_children: int = 24
     max_child_work_s: float = 20.0        # stage 1 + 2 + 3 seconds spent on one parent's children per split
+    child_stop_after: int = 3             # a parent's remaining children are dropped after this many in a row (0: never)
+    split_share: float = 0.0              # splits run ahead of other work while they have used less than this share of the
+                                          # budget given so far (else only when nothing else is ready). Off: at 0.05 on LMR 800
+                                          # at 1x the children it found starved in the intake queue (0 of 13, against 12 of 13)
     resplit_after_s: float | None = None  # split a parent again after this many stream seconds (None: once)
     keep_labels: bool = True              # keep every detection's label (replay); a live wrapper pops them
     persistence_min_frames: int = 4       # persistence of a new entry counts at least this many frames
@@ -372,6 +376,8 @@ class LiveClassifier:
         self._child_n: dict[str, int] = {}           # split parent -> sightings since its last child check
         self._child_rr: dict[str, int] = {}          # split parent -> round-robin position among its children
         self._child_miss: dict[str, int] = {}        # child -> consecutive checks that missed its signature
+        self._child_rank: dict[str, tuple] = {}      # child entry -> (0 raster / 1 blind, -energy): the likely ones first
+        self._child_drops: dict[str, int] = {}       # split parent -> its children dropped in a row
         self._rechecks: dict[str, Detection] = {}    # stale settled entry -> the detection that saw it again
         self._split_queue: dict[str, float] = {}     # parent entry -> stream time it was queued
         self._split_done: dict[str, float] = {}
@@ -394,7 +400,8 @@ class LiveClassifier:
                                       "followup_fields",
                                       "overruns", "dropped", "steps", "splits", "children", "merged_on_verify", "stage1_batches",
                                       "stage1_earlier", "carrier_explained", "merged_into_carrier", "child_checks", "child_check_ok",
-                                      "child_check_weak", "child_check_misses", "child_reopened", "child_check_runs")}
+                                      "child_check_weak", "child_check_misses", "child_reopened", "child_check_runs",
+                                      "children_stopped")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0, "child_checks": 0.0}
         self.overrun_s = 0.0
@@ -507,6 +514,9 @@ class LiveClassifier:
         e = Entry(led.new_id(), [Footprint(d.f_lo, d.f_hi, d.bin_hz)], Params(d.fc, d.bw), look=d.look, first_seen=self.now,
                   last_seen=self.now, detections=1, frames=1, parent=d.parent, kind="child" if d.parent else "detection")
         led.add(e)
+        if d.parent:                                     # how likely the splitter found a channel: raster first, then energy
+            self._child_rank[e.eid] = (0 if str(d.meta.get("split", "")).startswith("raster") else 1,
+                                       -float(d.meta.get("energy_db") or 0.0) - 10.0 * float(d.meta.get("on_frac") or 0.0))
         self._last_det[e.eid] = d
         self._frame0[e.eid] = d.meta.get("look_frame", 0)
         self._last_frame[e.eid] = (d.look, d.meta.get("look_frame", d.frame))
@@ -622,7 +632,11 @@ class LiveClassifier:
                 self._drop_child(e, "child work cap of the parent reached")
                 continue
             s = self.score(e)[0]
-            out.append((2 if e.kind == "child" else 0, -s, "attempt", e.eid))
+            if e.kind == "child":                         # children: the likely ones first (raster, energy), then the score
+                r = self._child_rank.get(e.eid, (1, 0.0))
+                out.append((2 + 0.5 * r[0] + 1e-3 * max(min(r[1], 0.0), -400.0), -s, "attempt", e.eid))
+            else:
+                out.append((0, -s, "attempt", e.eid))
         for (eid, w), due in self._sib_queue.items():                 # co-resident waveforms: behind ordinary work
             e = self.ledger.entries.get(eid)
             if e is None or due > self.now or not self._sib_ready(e, w):
@@ -693,7 +707,12 @@ class LiveClassifier:
             # fair share over the whole run (a per-step share would let intake take every step's first item and starve the
             # backlog whenever a step's budget fits one item)
             spent = self._share["intake_s"] + self._share["backlog_s"]
-            if intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
+            split_due = self.cfg.split_wide and self._split_queue and self.splitter is not None
+            if split_due and (intake or back) and self.seconds["split"] < self.cfg.split_share * self._budget_total:
+                # a split is cheap (a spectrogram of one box) and it is what finds sub-channels: it does not wait until
+                # nothing else is left (on LMR 800 at 1x it never ran), it takes up to split_share of the budget first
+                q, bucket = deque([("split", min(self._split_queue, key=self._split_queue.get))]), "split_s"
+            elif intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
                 q, bucket = intake, "intake_s"
             elif back:
                 q, bucket = back, "backlog_s"
@@ -901,7 +920,7 @@ class LiveClassifier:
     def _unmeasured(self) -> list[Entry]:
         """Unmeasured pending entries in intake order (children last, second looks after first ones, most seen first)."""
         unm = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured"]
-        unm.sort(key=lambda e: (e.kind == "child", self._spot_labelled(e), -e.detections, e.first_seen))
+        unm.sort(key=lambda e: (e.kind == "child", self._child_rank.get(e.eid, (0, 0.0)), self._spot_labelled(e), -e.detections, e.first_seen))
         return unm
 
     def _prefetched(self, eid: str, ev: list[Detection]) -> tuple | None:
@@ -1524,8 +1543,10 @@ class LiveClassifier:
                 (e.level < Level.CANDIDATE or self._wide(e) or self.cfg.split_parked_candidates):
             self._split_queue.setdefault(e.eid, self.now)
 
-    def _drop_child(self, e: Entry, why: str) -> None:
-        """A sub-channel that verified nothing leaves the ledger (no comb of unknowns); its parent keeps the count."""
+    def _drop_child(self, e: Entry, why: str, stop: bool = True) -> None:
+        """A sub-channel that verified nothing leaves the ledger (no comb of unknowns); its parent keeps the count. After
+        child_stop_after children of one parent are dropped in a row (none verified in between), the parent's remaining
+        pending children are dropped too: the likely channels are worked first, so the rest are the unlikely ones."""
         p = self.ledger.entries.get(e.parent)
         if p is not None:
             dropped = p.children.setdefault("dropped", [])
@@ -1535,13 +1556,25 @@ class LiveClassifier:
         self.stats["children_dropped"] += 1
         self._relabel_members(e, dropped=True)
         self._forget(e.eid)
+        self._child_rank.pop(e.eid, None)
         self.ledger.remove(e.eid)
+        if p is None or not stop or not self.cfg.child_stop_after:
+            return
+        n = self._child_drops.get(p.eid, 0) + 1
+        self._child_drops[p.eid] = n
+        if n >= self.cfg.child_stop_after:
+            rest = [x for x in self.ledger.entries.values() if x.kind == "child" and x.parent == p.eid and x.state == "pending"]
+            for x in rest:
+                self.stats["children_stopped"] += 1
+                self._drop_child(x, f"stopped: {n} of its parent's children dropped in a row", stop=False)
 
     def _done_pending(self, e: Entry) -> None:
         self._evidence.pop(e.eid, None)
         self._s1.pop(e.eid, None)
         self._next_ok.pop(e.eid, None)
         self._relabel_members(e)
+        if e.kind == "child" and e.level >= Level.VERIFIED:
+            self._child_drops.pop(e.parent, None)        # a child verified: the parent's run of drops starts again
         if e.kind == "child" and e.parent in self.ledger.entries and e.level >= Level.VERIFIED:
             p = self.ledger.entries[e.parent]
             lab = p.children.setdefault("labelled", [])
