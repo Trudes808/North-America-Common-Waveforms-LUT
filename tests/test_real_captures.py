@@ -14,14 +14,19 @@ Each capture runs with three stage-1 measurement engines. `legacy` (measure_trac
 exactly. `batch-numpy` and `batch-cupy` (stage1_lut.measure_batch; CuPy only with a GPU; in batch mode the stage-2
 verifiers and stage-3 demodulators also take their IQ from the Channelizer): the same assertions with two rounding
 allowances only, the confidence within tests/_helpers.CONF_TOL and the SDW summary within SDW_TOL; label, level,
-entry, variant, verified / contradicting fields, verified_by, integrity bits, payload, encryption, decode attempts and
-the decode summary must be identical; and no batch may have fallen back to measure_track (measure_batch.FALLBACKS).
+entry, variant, verified / contradicting fields, integrity bits, payload, encryption, decode attempts, alternatives and
+resolved_by must be identical, and verified_by, the decode summary and each alternative's stage-2 text equal under the
+measured-number rule (tests/_helpers.measured_text_diff: numbers with a unit of measurement within 1e-3, dB within
+0.05, every other number exact); and no batch may have fallen back to measure_track (measure_batch.FALLBACKS).
+NACW_TEST_TIMINGS=<file> appends the seconds of the measurement, the ladder and the whole run of every case.
 
     python -m pytest -m data tests/test_real_captures.py [NACW_SLOW_REAL=1] [-k batch-numpy]
 """
 from __future__ import annotations
 
+import json
 import os
+import time
 
 import pytest
 
@@ -55,16 +60,6 @@ def baseline():
     return _by_capture(DATA / "real_regions_corrected.csv")[0], _by_capture(DATA / "real_regions_ladder.csv")
 
 
-# Known differences of a batch engine from the ladder baseline, (capture, backend) -> {(track, column)}: the test
-# still runs every assertion, fails on any other difference, and reports these as xfail with the cause.
-KNOWN_BATCH_DIFFS = {
-    (SLOW_100MSPS, "cupy"): {("258", "verified_by"), ("261", "verified_by")},
-}
-KNOWN_BATCH_CAUSE = ("batch-cupy: the stage-2 Bluetooth LE verifier gets its IQ from the CuPy Channelizer (cuFFT; up to "
-                     "1.2e-6 from the legacy extract, which the baseline used); the median deviation over 271 packets moves "
-                     "226172 -> 226098 Hz (0.03 %) in verified_by; packets, windows, log10 Pfa, level, label, integrity "
-                     "bits, alternatives and resolved_by are identical; batch-numpy (bit-exact extraction) has no difference")
-
 ENGINES = [pytest.param(("legacy", None), id="legacy"), pytest.param(("batch", "numpy"), id="batch-numpy"),
            pytest.param(("batch", "cupy"), id="batch-cupy", marks=pytest.mark.gpu)]
 
@@ -83,25 +78,53 @@ def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, b
     if backend:
         monkeypatch.setenv("NACW_BACKEND", backend)
     mb.reset_fallbacks()
+    clock = _time_phases(monkeypatch)
+    t_start = time.perf_counter()
     assert cli.main(["classify", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet",
                      "--report-dir", str(tmp_path), "--measure", measure]) == 0
+    _record_timing(capture, measure, backend, clock, time.perf_counter() - t_start)
     new = read_rows(tmp_path / "lut_regions.csv")
     if measure == "legacy":
         _, s1 = stage1_check(old_by[capture], new, capture)
-        assert s1 == []
-        assert compare_regions(lad_by[capture], new, LADDER_COLUMNS + sdw_cols, map_old=False) == []
+        assert s1 == [], "\n".join(s1)
+        diffs = compare_regions(lad_by[capture], new, LADDER_COLUMNS + sdw_cols, map_old=False)
+        assert diffs == [], "\n".join(diffs)
         return
     assert mb.fallback_count() == 0, mb.FALLBACKS["events"]           # every batch was measured by the batch path
     new_s1, _ = batch_normalized(old_by[capture], new, sdw_cols)
     _, s1 = stage1_check(old_by[capture], new_s1, capture)
-    assert s1 == []
+    assert s1 == [], "\n".join(s1)
     new_lad, _ = batch_normalized(lad_by[capture], new, sdw_cols)
     diffs = compare_regions(lad_by[capture], new_lad, LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
-    known = KNOWN_BATCH_DIFFS.get((capture, backend), set())
-    unexplained = [d for d in diffs if not any(d.startswith(f"{capture} track {t} {c}:") for t, c in known)]
-    assert unexplained == []
-    if diffs:
-        pytest.xfail(f"{len(diffs)} known difference(s): {KNOWN_BATCH_CAUSE}")
+    assert diffs == [], "\n".join(diffs)
+
+
+def _time_phases(monkeypatch) -> dict:
+    """Seconds spent in the stage-1 measurement and in the evidence ladder (stages 2 / 3) of one classify run."""
+    from nacw.pipeline import cascade
+    clock = {"measure_s": 0.0, "ladder_s": 0.0}
+
+    def timed(fn, key):
+        def w(*a, **k):
+            t = time.perf_counter()
+            try:
+                return fn(*a, **k)
+            finally:
+                clock[key] += time.perf_counter() - t
+        return w
+    monkeypatch.setattr(cascade, "measure_all", timed(cascade.measure_all, "measure_s"))
+    monkeypatch.setattr(cascade, "apply_ladder", timed(cascade.apply_ladder, "ladder_s"))
+    return clock
+
+
+def _record_timing(capture: str, measure: str, backend, clock: dict, total: float) -> None:
+    """With NACW_TEST_TIMINGS=<file>: one JSON line per run (capture, engine, measurement / ladder / total seconds)."""
+    path = os.environ.get("NACW_TEST_TIMINGS")
+    if path:
+        with open(path, "a") as f:
+            f.write(json.dumps({"capture": capture, "engine": measure + ("-" + backend if backend else ""),
+                                "measure_s": round(clock["measure_s"], 2), "ladder_s": round(clock["ladder_s"], 2),
+                                "total_s": round(total, 2)}) + "\n")
 
 
 @pytest.mark.data

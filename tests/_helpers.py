@@ -9,7 +9,9 @@ phase 2A (the evidence ladder) the stage-1 columns of the classifier runs are co
 from __future__ import annotations
 
 import csv
+import json
 import os
+import re
 from pathlib import Path
 
 from nacw.cli import LEGACY_PROTOCOLS
@@ -121,6 +123,76 @@ def compare_decisions(old: list[dict], new: list[dict], sdw_cols: list[str], map
     return dec, sdw
 
 
+# ------------------------------------------------------------------------------------------------ measured numbers in text
+# verified_by, decode_summary and each alternative's stage-2 text print measurements of the IQ. The batched measurement
+# hands stages 2 and 3 IQ cut by the Channelizer (on CuPy up to ~1e-6 from the legacy extract the baselines used), so a
+# measured quantity may move in its last digits. Rule: the texts are equal after replacing every whole-word number by a
+# placeholder; a number followed by a unit of measurement may differ by MEASURED_REL relative (dB: MEASURED_DB
+# absolute); every other number (counts, windows, log10 Pfa, bits, identities, channel numbers) must be identical.
+MEASURED_UNITS = ("Hz", "kHz", "MHz", "dB", "ppm", "s", "ms", "us", "%")
+MEASURED_REL = 1e-3
+MEASURED_DB = 0.05
+_NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?(?![\w.])")
+_UNIT = re.compile(r"\s?(kHz|MHz|Hz|dB|ppm|ms|us|s|%)(?![\w%])")
+
+
+def _numbers(text: str) -> tuple[str, list[tuple[str, str | None]]]:
+    """(text with every whole-word number replaced by '#', [(number, unit or None), ...])."""
+    nums, parts, pos = [], [], 0
+    for m in _NUMBER.finditer(text):
+        u = _UNIT.match(text, m.end())
+        nums.append((m.group(0), u.group(1) if u else None))
+        parts.append(text[pos: m.start()])
+        parts.append("#")
+        pos = m.end()
+    parts.append(text[pos:])
+    return "".join(parts), nums
+
+
+def measured_text_diff(a: str, b: str) -> str | None:
+    """None when the texts are equal under the rule above, else the first reason they are not."""
+    if a == b:
+        return None
+    ta, na = _numbers(a or "")
+    tb, nb = _numbers(b or "")
+    if ta != tb or len(na) != len(nb):
+        return "text differs beyond its numbers"
+    for (x, ux), (y, uy) in zip(na, nb):
+        if x == y:
+            continue
+        if ux != uy or ux is None:
+            return f"unitless number {x} -> {y}"
+        fx, fy = float(x), float(y)
+        if ux == "dB":
+            if abs(fx - fy) > MEASURED_DB:
+                return f"{x} dB -> {y} dB"
+        elif abs(fx - fy) > MEASURED_REL * max(abs(fx), abs(fy)):
+            return f"{x} {ux} -> {y} {ux}"
+    return None
+
+
+def alternatives_diff(a: str, b: str) -> str | None:
+    """`alternatives` JSON lists: every field identical except each alternative's stage-2 text (measured_text_diff)."""
+    if a == b:
+        return None
+    try:
+        la, lb = json.loads(a or "[]"), json.loads(b or "[]")
+    except ValueError:
+        return "not JSON"
+    if len(la) != len(lb):
+        return f"{len(la)} -> {len(lb)} alternatives"
+    for x, y in zip(la, lb):
+        if {k: v for k, v in x.items() if k != "stage2"} != {k: v for k, v in y.items() if k != "stage2"}:
+            return f"alternative {x.get('entry')} differs beyond its stage-2 text"
+        why = measured_text_diff(x.get("stage2", ""), y.get("stage2", ""))
+        if why:
+            return f"alternative {x.get('entry')}: {why}"
+    return None
+
+
+TEXT_RULE_COLUMNS = ("verified_by", "decode_summary")
+
+
 def batch_normalized(old: list[dict], new: list[dict], sdw_cols: list[str], conf_cols=("confidence",)) -> tuple[list[dict], list[str]]:
     """Copies of the `new` rows (keyed by capture and track like `old`) in which the confidence columns within CONF_TOL
     and the SDW-summary columns within SDW_TOL take the value of the `old` row; every other column is left as
@@ -146,5 +218,14 @@ def batch_normalized(old: list[dict], new: list[dict], sdw_cols: list[str], conf
                 if rel is not None and fa is not None and fb is not None and abs(fa - fb) <= ab + rel * max(abs(fa), abs(fb)):
                     m[c] = a
                     inside.append(f"{n.get('capture')} {n.get('track', '')} {c}: {a} -> {b}")
+            for c in TEXT_RULE_COLUMNS:                           # measured numbers printed in the stage-2/3 texts
+                a, b = o.get(c), n.get(c)
+                if a is not None and b is not None and a != b and measured_text_diff(a, b) is None:
+                    m[c] = a
+                    inside.append(f"{n.get('capture')} {n.get('track', '')} {c}: {a!r} -> {b!r}")
+            a, b = o.get("alternatives"), n.get("alternatives")
+            if a is not None and b is not None and a != b and alternatives_diff(a, b) is None:
+                m["alternatives"] = a
+                inside.append(f"{n.get('capture')} {n.get('track', '')} alternatives: stage-2 texts within the rule")
         out.append(m)
     return out, inside

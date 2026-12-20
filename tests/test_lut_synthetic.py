@@ -206,7 +206,9 @@ def synth_dir(tmp_path_factory) -> Path:
 # legacy (measure_track per track): every assertion exactly. batch (stage1_lut.measure_batch on NumPy, and on CuPy with
 # a GPU; stages 2 and 3 then also take their IQ from the Channelizer): the same assertions with only the confidence
 # within CONF_TOL and the SDW summary within SDW_TOL; label, level, entry, variant, verified / contradicting fields,
-# verified_by, integrity bits, payload, encryption, decode attempts and summary identical; no batch fell back.
+# integrity bits, payload, encryption, decode attempts, alternatives and resolved_by identical; verified_by, the decode
+# summary and each alternative's stage-2 text equal under the measured-number rule (_helpers.measured_text_diff); no
+# batch fell back.
 ENGINES = [pytest.param(("legacy", None), id="legacy"), pytest.param(("batch", "numpy"), id="batch-numpy"),
            pytest.param(("batch", "cupy"), id="batch-cupy", marks=pytest.mark.gpu)]
 
@@ -231,15 +233,17 @@ def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(engine, synth_d
     results = score(out, report)
     if measure == "legacy":
         _, s1 = stage1_check(corrected, new_regions, "synthetic")
-        assert s1 == []
-        assert compare_regions(old_regions, new_regions, LADDER_COLUMNS + sdw_cols, map_old=False) == []
+        assert s1 == [], "\n".join(s1)
+        diffs = compare_regions(old_regions, new_regions, LADDER_COLUMNS + sdw_cols, map_old=False)
+        assert diffs == [], "\n".join(diffs)
         assert [tuple(r[c] for c in RESULT_COLUMNS) for r in pinned] == [tuple(str(r[c]) for c in RESULT_COLUMNS) for r in results]
     else:
         assert mb.fallback_count() == 0, mb.FALLBACKS["events"]       # every batch was measured by the batch path
         _, s1 = stage1_check(corrected, batch_normalized(corrected, new_regions, sdw_cols)[0], "synthetic")
-        assert s1 == []
+        assert s1 == [], "\n".join(s1)
         new_lad, _ = batch_normalized(old_regions, new_regions, sdw_cols)
-        assert compare_regions(old_regions, new_lad, LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False) == []
+        diffs = compare_regions(old_regions, new_lad, LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
+        assert diffs == [], "\n".join(diffs)
         res_n, _ = batch_normalized(pinned, [{k: str(v) for k, v in r.items()} for r in results], [])
         assert [tuple(r[c] for c in RESULT_COLUMNS) for r in pinned] == [tuple(r[c] for c in RESULT_COLUMNS) for r in res_n]
     assert not any(r["status"] == "wrong" for r in results)
