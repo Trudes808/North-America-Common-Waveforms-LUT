@@ -163,6 +163,9 @@ class LiveConfig:
     spot_confirm: int = 2                 # consecutive spot checks of an entry that must find new parameters before a new
                                           # entry opens (one burst's descriptor contradicts its own entry 3-6 % of the time)
     intake_share: float = 0.5             # share of a step's time that stage-1 intake may claim first
+    check_share: float = 0.1              # spot checks and child checks (re-examining what is settled) take at most this
+                                          # share of the budget given so far; they wait while it is used up (phase 7S: on
+                                          # LMR 800 at 2x real time they took the whole stream and splitting never ran)
     max_credit_s: float = 30.0            # unused budget carried over, at most this
     first_window_s: float = 0.02          # attempt 0 window (at least)
     window_growth: float = 4.0            # x per attempt
@@ -382,6 +385,7 @@ class LiveClassifier:
         self._spot_origin: dict[str, tuple] = {}     # entry opened by a spot check -> (entry checked, by what, stream time)
         self._share = {"intake_s": 0.0, "backlog_s": 0.0}   # time spent per queue (the intake share is kept over the run)
         self.warm_up_s = 0.0
+        self._budget_total = 0.0                     # seconds of budget given to step() so far (check_share)
 
     # ------------------------------------------------------------------ warm-up
     def warm_up(self, source) -> float:
@@ -540,9 +544,15 @@ class LiveClassifier:
     def _intake_items(self) -> list[tuple]:
         items = [("recheck", eid) for eid in self._rechecks]
         items += [("measure", e.eid) for e in self._unmeasured()]
-        items += [("spot", i) for i in range(min(1, len(self._spots)))]
-        items += [("child", i) for i in range(min(1, len(self._child_checks)))]
+        if self._checks_allowed():
+            items += [("spot", i) for i in range(min(1, len(self._spots)))]
+            items += [("child", i) for i in range(min(1, len(self._child_checks)))]
         return items
+
+    def _checks_allowed(self) -> bool:
+        """Spot and child checks have used less than check_share of the budget given so far."""
+        used = self.seconds["spot"] + self.seconds["spot_verify"] + self.seconds["child_checks"]
+        return used <= self.cfg.check_share * self._budget_total
 
     def _spot_labelled(self, e: Entry) -> bool:
         """A settled entry (candidate or better) already labels most of this entry's box: a second look."""
@@ -651,6 +661,7 @@ class LiveClassifier:
     def step(self, budget_s: float) -> dict:
         """Work the queues until the budget (plus carried credit) is spent. Returns what was done in this step."""
         self.stats["steps"] += 1
+        self._budget_total += float(budget_s)
         self.credit = min(self.credit + float(budget_s), self.cfg.max_credit_s)
         done = {"items": 0, "intake_s": 0.0, "backlog_s": 0.0, "split_s": 0.0, "deferred": 0, "overrun": False}
         if len(self.ledger.entries) and self.cfg.max_pending:

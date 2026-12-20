@@ -524,3 +524,22 @@ def test_a_split_parent_seen_again_checks_its_settled_children(world, monkeypatc
     run(live, [[det(851.0, 2000, end + 0.02 * i, 20 + i)] for i in range(7)], 10.0, t0=end)
     assert live.stats["child_check_misses"] == 2 and live.stats["child_reopened"] == 1      # the 2nd miss re-opens it
     assert len(w.calls) > n0                                                                # ... and the ladder runs on it again
+
+
+def test_spot_checks_take_at_most_their_share_of_the_budget(world, monkeypatch):
+    """Phase 7S: spot and child checks re-examine what is settled; on a tight budget they take at most check_share of
+    the budget given so far and wait otherwise (they took the whole stream on LMR 800 at 2x real time)."""
+    world({100.0: {"label": "FM_broadcast", "waveform": "fm_broadcast"}})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=1, spot_verify=False, split_wide=False, check_share=0.1))
+    real = live._spot_check
+
+    def slow(d, eid):
+        time.sleep(0.01)
+        live.seconds["spot"] += 0.01
+        return real(d, eid)
+    monkeypatch.setattr(live, "_spot_check", slow)
+    run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(100)], 0.02)
+    budget = 100 * 0.02
+    assert live.stats["spot_checks"] >= 1
+    assert live.seconds["spot"] <= 0.1 * budget + 0.05                 # one check may start just under the share
+    assert len(live._spots) > 0                                         # the rest wait
