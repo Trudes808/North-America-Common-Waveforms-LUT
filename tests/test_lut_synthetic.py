@@ -16,7 +16,11 @@ generates a different set from the one of f60ea81 (tests/data/lut_synth*_f60ea81
 CORRECTIONS_APPLIED.md compares the two). `slow`: generation takes about 7 minutes and 22 GB (set NACW_SYNTH_DIR to reuse
 a generation of the corrected library), classification about 20.
 
-    python -m pytest -m slow tests/test_lut_synthetic.py
+Each run uses one of three stage-1 measurement engines: `legacy` (every assertion exactly) and the batched
+measurement on NumPy and on CuPy (the confidence within tests/_helpers.CONF_TOL and the SDW summary within SDW_TOL,
+everything else identical, and no batch fallen back to measure_track; see the test).
+
+    python -m pytest -m slow tests/test_lut_synthetic.py [-k batch-numpy]
     python -m tests.test_lut_synthetic --out /tmp/lut_synth --draws 4 --snr 10 30 [--attempt-decode]   # report
     python -m tests.test_lut_synthetic --out /tmp/lut_synth --reuse        # score an existing generation
     python -m tests.test_lut_synthetic --out $NACW_SYNTH_DIR --reuse --report <dir> [--no-classify]   # report elsewhere
@@ -37,10 +41,12 @@ from pathlib import Path
 import pytest
 
 from nacw import cli
+from nacw.core.backend import gpu_available
 from nacw.core.library import entry_by_id, load_library
 from nacw.core.sigmf_io import ALTERNATIVES_SEP, estimate_labels
+from nacw.stage1_lut import measure_batch as mb
 
-from tests._helpers import DATA, LADDER_COLUMNS, compare_regions, read_rows, sdw_columns
+from tests._helpers import DATA, LADDER_COLUMNS, batch_normalized, compare_regions, pinned_summaries_only, read_rows, sdw_columns
 from tools.evaluate_ladder_changes import compare_regions as stage1_check
 
 HERE = Path(__file__).resolve().parent
@@ -51,8 +57,9 @@ def generate(out: Path, draws: int = 3, dur: float = 1.0, snr=(10.0, 30.0), seed
     cli.main(argv + (["--entries", *entries] if entries else []))
 
 
-def classify(out: Path, report: Path, attempt_decode: bool = True) -> None:
-    cli.main(["classify", str(out), "--no-write", "--report-dir", str(report), "--quiet"] + (["--attempt-decode"] if attempt_decode else []))
+def classify(out: Path, report: Path, attempt_decode: bool = True, measure: str | None = None) -> None:
+    cli.main(["classify", str(out), "--no-write", "--report-dir", str(report), "--quiet"] + (["--attempt-decode"] if attempt_decode else [])
+             + (["--measure", measure] if measure else []))
 
 
 def open_alternatives(r: dict) -> list[dict]:
@@ -179,8 +186,10 @@ def write_report(results: list[dict], res_dir: Path, draws: int, dur: float, snr
 RESULT_COLUMNS = ["capture", "entry", "estimate", "status", "level", "confidence", "verified", "decoded", "alternatives", "resolved_by"]
 
 
-@pytest.mark.slow
-def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(tmp_path_factory):
+@pytest.fixture(scope="session")
+def synth_dir(tmp_path_factory) -> Path:
+    """The 189-capture generation of the corrected library (seed 1, 3 draws): $NACW_SYNTH_DIR, else made once per
+    session (the three measurement engines below share it)."""
     pinned = read_rows(DATA / "lut_synthetic_rows_ladder.csv")
     reuse = os.environ.get("NACW_SYNTH_DIR")
     if reuse and (Path(reuse) / "index.json").exists():
@@ -188,18 +197,57 @@ def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(tmp_path_factor
         stems = sorted(p.name[: -len(".truth.json")] for p in out.glob("*.truth.json"))
         if stems != sorted(r["capture"] for r in pinned):
             pytest.fail(f"NACW_SYNTH_DIR={reuse} holds another generation (another library or seed): regenerate it with `nacw synth`")
-    else:
-        out = tmp_path_factory.mktemp("lut_synth")
-        generate(out)
-    report = tmp_path_factory.mktemp("lut_synth_report")
-    classify(out, report)
+        return out
+    out = tmp_path_factory.mktemp("lut_synth")
+    generate(out)
+    return out
+
+
+# legacy (measure_track per track): every assertion exactly. batch (stage1_lut.measure_batch on NumPy, and on CuPy with
+# a GPU; stages 2 and 3 then also take their IQ from the Channelizer): the same assertions with only the confidence
+# within CONF_TOL and the SDW summary within SDW_TOL; label, level, entry, variant, verified / contradicting fields,
+# integrity bits, payload, encryption, decode attempts, alternatives and resolved_by identical; verified_by, the decode
+# summary and each alternative's stage-2 text equal under the measured-number rule (_helpers.measured_text_diff); no
+# batch fell back.
+ENGINES = [pytest.param(("legacy", None), id="legacy"), pytest.param(("batch", "numpy"), id="batch-numpy"),
+           pytest.param(("batch", "cupy"), id="batch-cupy", marks=pytest.mark.gpu)]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("engine", ENGINES)
+def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(engine, synth_dir, tmp_path_factory, monkeypatch):
+    measure, backend = engine
+    if backend == "cupy" and not gpu_available():
+        pytest.skip("no GPU")
+    if backend:
+        monkeypatch.setenv("NACW_BACKEND", backend)
+    pinned = read_rows(DATA / "lut_synthetic_rows_ladder.csv")
+    out = synth_dir
+    report = tmp_path_factory.mktemp(f"lut_synth_report_{measure}_{backend}")
+    mb.reset_fallbacks()
+    classify(out, report, measure=measure)
     new_regions = read_rows(report / "lut_regions.csv")
-    _, s1 = stage1_check(read_rows(DATA / "lut_synth_regions_corrected.csv"), new_regions, "synthetic")
-    assert s1 == []
+    corrected = read_rows(DATA / "lut_synth_regions_corrected.csv")
     old_regions = read_rows(DATA / "lut_synth_regions_ladder.csv")
-    assert compare_regions(old_regions, new_regions, LADDER_COLUMNS + sdw_columns(list(old_regions[0])), map_old=False) == []
+    sdw_cols = sdw_columns(list(old_regions[0]))
     results = score(out, report)
-    assert [tuple(r[c] for c in RESULT_COLUMNS) for r in pinned] == [tuple(str(r[c]) for c in RESULT_COLUMNS) for r in results]
+    if measure == "legacy":
+        _, s1 = stage1_check(corrected, new_regions, "synthetic")
+        assert s1 == [], "\n".join(s1)
+        diffs = compare_regions(old_regions, pinned_summaries_only(old_regions, new_regions),
+                                LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
+        assert diffs == [], "\n".join(diffs)
+        assert [tuple(r[c] for c in RESULT_COLUMNS) for r in pinned] == [tuple(str(r[c]) for c in RESULT_COLUMNS) for r in results]
+    else:
+        assert mb.fallback_count() == 0, mb.FALLBACKS["events"]       # every batch was measured by the batch path
+        _, s1 = stage1_check(corrected, batch_normalized(corrected, new_regions, sdw_cols)[0], "synthetic")
+        assert s1 == [], "\n".join(s1)
+        new_lad, _ = batch_normalized(old_regions, new_regions, sdw_cols)
+        new_lad = pinned_summaries_only(old_regions, new_lad)
+        diffs = compare_regions(old_regions, new_lad, LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
+        assert diffs == [], "\n".join(diffs)
+        res_n, _ = batch_normalized(pinned, [{k: str(v) for k, v in r.items()} for r in results], [])
+        assert [tuple(r[c] for c in RESULT_COLUMNS) for r in pinned] == [tuple(r[c] for c in RESULT_COLUMNS) for r in res_n]
     assert not any(r["status"] == "wrong" for r in results)
     assert all(int(r["n_bursts"]) == 0 for r in results if r["status"] == "none")     # nothing was transmitted there
 

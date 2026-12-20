@@ -1,7 +1,11 @@
 """Where an emission's IQ comes from: a SigMF recording on disk or one in-memory snippet.
 
 CaptureIQ memory-maps a recording and cuts bands out of it by overlap-save FFT (moved unchanged from
-measure_descriptors.py, plus `duration`); SnippetSource is the same contract over one complex array already in
+measure_descriptors.py, plus `duration`). With `backend="numpy"` or `"cupy"` the same `extract()` is served by a
+`core.channelizer.Channelizer` on that backend (chunk spectra computed once and cached for the whole recording,
+results copied to the host so callers see the same NumPy arrays), and `channelizer()` hands the channelizer itself
+to batched code that keeps the bands on the device (stage1_lut.measure_batch). `backend=None` (or "legacy") is the
+legacy NumPy path, unchanged. SnippetSource is the same contract over one complex array already in
 memory (an ARGUS detector snippet): mix, FIR low-pass, decimate. Both satisfy core.types.IQSource.
 read_iq / psd_db are the raw reader and Welch PSD of the band-only look-up (from common_waveforms_look_up.py).
 """
@@ -55,9 +59,19 @@ def psd_db(x: np.ndarray, nfft: int) -> np.ndarray:
 
 # =========================================================================================== capture + band extraction
 class CaptureIQ:
-    """Memory-mapped access to a SigMF recording, plus cached chunk FFTs for band extraction."""
+    """Memory-mapped access to a SigMF recording, plus cached chunk FFTs for band extraction.
 
-    def __init__(self, path: Path, dtype: str, rate: float, fc: float, max_samples: int = MAX_SAMPLES):
+    `backend`: None / "legacy" (the legacy overlap-save code below), "numpy" or "cupy" (a Channelizer on that
+    backend serves `extract`, which still returns NumPy arrays; `extract_device` returns the backend's arrays)."""
+
+    BACKENDS = (None, "legacy", "numpy", "cupy")
+
+    def __init__(self, path: Path, dtype: str, rate: float, fc: float, max_samples: int = MAX_SAMPLES, backend: str | None = None):
+        if backend not in self.BACKENDS:
+            raise ValueError(f"CaptureIQ backend {backend!r}: use None, 'legacy', 'numpy' or 'cupy'")
+        self.backend = backend
+        self.max_samples = int(max_samples)
+        self._channelizers: dict = {}
         self.path, self.dtype, self.rate, self.fc = Path(path), dtype, float(rate), float(fc)
         np_t, per, bps = _DTYPES.get(dtype, _DTYPES["cf32_le"])
         self.np_t, self.per, self.bps = np_t, per, bps
@@ -96,8 +110,48 @@ class CaptureIQ:
         self._ffts[k] = X
         return X
 
+    def channelizer(self, xp=None):
+        """The `core.channelizer.Channelizer` of this recording on namespace `xp` (default: this capture's backend,
+        else `backend.default_xp()`), created once per namespace with a chunk cache that holds the whole analysed
+        recording (every band of a capture, and a later look at one of them, reuse the chunk spectra)."""
+        from .backend import default_xp
+        from .channelizer import CHUNK, DTYPES, Channelizer
+        if xp is None:
+            if self.backend == "cupy":
+                import cupy as xp
+            elif self.backend == "numpy":
+                xp = np
+            else:
+                xp = default_xp()
+        ch = self._channelizers.get(xp.__name__)
+        if ch is None:
+            cache = (self.n_chunks + 2) * CHUNK * 8
+            dtype = self.dtype if self.dtype in DTYPES else "cf32_le"
+            ch = Channelizer.from_file(self.path, dtype, self.rate, self.fc, xp=xp, max_samples=self.max_samples,
+                                       cache_bytes=cache)
+            self._channelizers[xp.__name__] = ch
+        return ch
+
+    def extract_device(self, f_abs_center: float, bw: float, oversample: float = 2.5, t0: float = 0.0, t1: float | None = None):
+        """`extract` on the channelizer's backend (CuPy arrays when the backend is "cupy"); the legacy path when the
+        backend is legacy."""
+        if self.backend in (None, "legacy"):
+            return self.extract(f_abs_center, bw, oversample, t0, t1)
+        return self.channelizer().extract(f_abs_center, bw, oversample, t0, t1)
+
+    def free(self) -> None:
+        """Drop the cached chunk spectra (legacy and channelizer)."""
+        self._ffts.clear()
+        for ch in self._channelizers.values():
+            ch.free()
+        self._channelizers.clear()
+
     def extract(self, f_abs_center: float, bw: float, oversample: float = 2.5, t0: float = 0.0, t1: float | None = None):
         """Band-pass + mix + decimate by overlap-save FFT: returns (y complex64, fs, t_start_s)."""
+        if self.backend not in (None, "legacy"):
+            from .backend import to_host
+            y, fs, ts = self.channelizer().extract(f_abs_center, bw, oversample, t0, t1)
+            return to_host(y), fs, ts
         q = 1
         target = oversample * bw
         while self.rate / (q * 2) >= target and q * 2 <= CHUNK // 32:

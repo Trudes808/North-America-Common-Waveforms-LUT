@@ -322,14 +322,18 @@ def _log_edges(lo: float, hi: float, per_decade: int) -> np.ndarray:
 
 
 def log_hist_peaks(v, valid, lo: float, hi: float, n_ref, per_decade: int = 60, min_count: int = 3,
-                   min_share: float = 0.03, max_peaks: int = 6):
+                   min_share: float = 0.03, max_peaks: int = 6, tie: str = "higher"):
     """The legacy `_log_hist_peaks` on every row of `(B, M)` values `v` (entries where `valid`): peaks of a
     log-spaced histogram, strongest first, at least 3 bins apart, each with the median of the values in its
     3-bin window. Returns `(value, count, share)` arrays `(B, max_peaks)` (NaN / 0 padding) and the number of
     peaks (B,). Among bins with equal counts the higher bin is taken first (the legacy order there follows
-    NumPy's unstable argsort)."""
+    NumPy's unstable argsort). `tie="legacy"` reproduces that order exactly: the histograms (small) are copied
+    to the host and ranked by `np.argsort(h)[::-1]` row by row, as the legacy code ranks them."""
     xp = xp_of(v)
     B, M = v.shape
+    if M == 0:                                       # no values in any row (e.g. one-burst duration classes)
+        return (xp.full((B, max_peaks), np.nan), xp.zeros((B, max_peaks), dtype=xp.int64),
+                xp.full((B, max_peaks), np.nan), xp.zeros(B, dtype=xp.int64))
     edges_h = _log_edges(lo, hi, per_decade)
     edges = xp.asarray(edges_h) if xp is not np else edges_h
     nb = len(edges_h) - 1
@@ -344,7 +348,14 @@ def log_hist_peaks(v, valid, lo: float, hi: float, n_ref, per_decade: int = 60, 
     h = xp.bincount(flat_idx, minlength=B * nb).reshape(B, nb) if flat_idx.shape[0] else xp.zeros((B, nb), dtype=xp.int64)
     need = xp.maximum(min_count, (min_share * n_ref).astype(xp.int64))
     cand = (h >= need[:, None]) & (nsel >= min_count)[:, None]
-    pk, npk = select_greedy(h.astype(xp.float64), cand, max_peaks, sep=3.0, tie="last")
+    if tie == "legacy":
+        hh = to_host(h)
+        order = np.argsort(hh, axis=1)[:, ::-1]                 # the legacy ranking, row by row
+        prio = np.empty(hh.shape, dtype=np.float64)
+        np.put_along_axis(prio, order, np.broadcast_to(np.arange(nb, 0, -1, dtype=np.float64), hh.shape), axis=1)
+        pk, npk = select_greedy(prio if xp is np else xp.asarray(prio), cand, max_peaks, sep=3.0, tie="last")
+    else:
+        pk, npk = select_greedy(h.astype(xp.float64), cand, max_peaks, sep=3.0, tie="last")
     okp = pk >= 0
     pkc = xp.maximum(pk, 0)
     cnt = xp.where(okp, xp.take_along_axis(h, pkc, axis=1), 0)
@@ -443,11 +454,13 @@ class TimingStats:
         return out
 
 
-def timing_stats(bursts=None, start_s=None, dur_s=None, count=None, n_ref=None, max_lag: float = 0.5) -> TimingStats:
+def timing_stats(bursts=None, start_s=None, dur_s=None, count=None, n_ref=None, max_lag: float = 0.5,
+                 tie: str = "higher") -> TimingStats:
     """`measure_descriptors.timing_stats` on every row: burst-length percentiles; peaks of the consecutive
     start-to-start intervals (pri), of the intervals to up to 29 later bursts (pri_multi), of the end-to-start
     gaps (gap), and of the intervals within each burst-duration class (pri_by_dur: a beacon among random
-    packets). Takes a `Bursts` or padded `start_s`, `dur_s`, `count`."""
+    packets). Takes a `Bursts` or padded `start_s`, `dur_s`, `count`. `tie="legacy"` ranks histogram bins with equal
+    counts in the legacy (NumPy argsort) order, see `log_hist_peaks`."""
     if bursts is not None:
         start_s, dur_s, count = bursts.start_s, bursts.dur_s, bursts.count
     xp = xp_of(start_s)
@@ -484,16 +497,16 @@ def timing_stats(bursts=None, start_s=None, dur_s=None, count=None, n_ref=None, 
         d1 = xp.zeros((B, K - 1), dtype=xp.float64) if K > 1 else xp.zeros((B, 0))
         d1[:] = st[:, 1:] - st[:, :-1]
         ok1 = (j[:, 1:] < n[:, None]) & ge3[:, None]
-        ts.pri = pack(*log_hist_peaks(d1, ok1, 2e-7, max_lag, nref))
+        ts.pri = pack(*log_hist_peaks(d1, ok1, 2e-7, max_lag, nref, tie=tie))
         dm, okm = _lag_diffs(st, n, 30, xp)
         okm &= ge3[:, None]
         n_multi = okm.sum(axis=1)
-        ts.pri_multi = pack(*log_hist_peaks(dm, okm, 2e-7, max_lag, n_multi, min_share=0.02))
+        ts.pri_multi = pack(*log_hist_peaks(dm, okm, 2e-7, max_lag, n_multi, min_share=0.02, tie=tie))
         ends = st + du
         gaps = st[:, 1:] - ends[:, :-1]
         okg = ok1 & (gaps > 0)
-        ts.gap = pack(*log_hist_peaks(gaps, okg, 2e-7, max_lag, nref, min_count=3))
-        ts.pri_by_dur = _pri_by_dur(st, du, n, ge3, max_lag, xp)
+        ts.gap = pack(*log_hist_peaks(gaps, okg, 2e-7, max_lag, nref, min_count=3, tie=tie))
+        ts.pri_by_dur = _pri_by_dur(st, du, n, ge3, max_lag, xp, tie)
     else:
         empty = {"value": xp.zeros((B, 0)), "count": xp.zeros((B, 0), dtype=xp.int64), "share": xp.zeros((B, 0)), "k": xp.zeros(B, dtype=xp.int64)}
         ts.pri = ts.pri_multi = ts.gap = dict(empty)
@@ -505,7 +518,7 @@ def timing_stats(bursts=None, start_s=None, dur_s=None, count=None, n_ref=None, 
     return ts
 
 
-def _pri_by_dur(st, du, n, ge3, max_lag, xp):
+def _pri_by_dur(st, du, n, ge3, max_lag, xp, tie: str = "higher"):
     """Duration classes (sorted durations, a new class when a duration exceeds 1.3x the first of the current
     class), then interval peaks within every class of >= 4 bursts; top 8 by count."""
     B, K = st.shape
@@ -547,7 +560,7 @@ def _pri_by_dur(st, du, n, ge3, max_lag, xp):
     Sv, _ = pad_ragged(vst, vrow, csize, fill=np.nan)                       # (B*C, Kc)
     dd, okd = _lag_diffs(Sv, csize, 8, xp)
     okd &= (csize >= 4)[:, None] & xp.repeat(ge3, C)[:, None]
-    value, cnt, share, k = log_hist_peaks(dd, okd, 1e-4, max_lag, csize, min_count=3, min_share=0.3, max_peaks=P)
+    value, cnt, share, k = log_hist_peaks(dd, okd, 1e-4, max_lag, csize, min_count=3, min_share=0.3, max_peaks=P, tie=tie)
     # class median duration: middle of the class's block of sorted durations
     first = xp.argmax(is_start[:, None, :] & (cls_sorted[:, None, :] == xp.arange(C)[None, :, None]), axis=2)  # (B, C)
     cs = csize.reshape(B, C)

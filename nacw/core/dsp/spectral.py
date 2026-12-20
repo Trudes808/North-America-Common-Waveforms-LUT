@@ -51,6 +51,26 @@ def psd_freqs(nperseg: int, fs: float, onesided: bool, xp=np):
     return f if xp is np else xp.asarray(f)
 
 
+_POW64 = None
+
+
+def _power64(X, xp):
+    """|X|^2 in float64 of a complex64 spectrum (one fused pass on CuPy). The legacy `_welch` goes through
+    scipy.signal.welch, whose float64 window promotes the data to complex128, so its periodogram never overflows;
+    squaring complex64 in float32 does once |X| passes 1.8e19 (the y^4 spectrum of a strong int16-scaled emitter).
+    psd_welch keeps the float32 power (unchanged results) and uses this only for a chunk that overflowed."""
+    if xp is np:
+        p = np.square(X.real, dtype=np.float64)
+        p += np.square(X.imag, dtype=np.float64)
+        return p
+    global _POW64
+    if _POW64 is None:
+        import cupy as cp
+        _POW64 = cp.ElementwiseKernel("T x", "float64 p", "double xr = (double)x.real(), xi = (double)x.imag(); p = xr * xr + xi * xi",
+                                      "nacw_power64")
+    return _POW64(X)
+
+
 def psd_welch(x, fs: float, nfft: int | None = None, overlap: float = 0.5, window="hann",
               onesided: bool | None = None, detrend: bool | str = False, n_valid=None, db: bool = False,
               max_bytes: int = 1 << 29, nperseg: int | None = None, noverlap: int | None = None):
@@ -107,7 +127,10 @@ def psd_welch(x, fs: float, nfft: int | None = None, overlap: float = 0.5, windo
             seg = seg - seg.mean(axis=-1, keepdims=True)
         seg = seg * win
         X = F.rfft(seg, axis=-1) if onesided else F.fft(seg, axis=-1)
-        p = (X.real * X.real + X.imag * X.imag)
+        with np.errstate(over="ignore", invalid="ignore"):           # an overflow is detected and redone below
+            p = X.real * X.real + X.imag * X.imag      # float32, as phase 1A (bit-identical for every finite case)
+        if X.dtype in (xp.complex64,) and not bool(xp.isfinite(p).all()):
+            p = _power64(X, xp)                         # overflowed: the whole chunk in float64, as scipy computes it
         if cnt is not None:
             k = xp.arange(s0, s0 + ns, dtype=xp.int64)[None, :, None]
             p = xp.where(k < cnt[:, None, None], p, 0)
@@ -155,6 +178,14 @@ def _interp_blocks(med, w, M: int, xp):
     return out
 
 
+def _interp(med, w, M: int, xp):
+    """_interp_blocks, as one CUDA kernel on CuPy (bit-identical, see peaks_gpu)."""
+    if xp is not np:
+        from . import peaks_gpu
+        return peaks_gpu.interp_blocks(med, w, M)
+    return _interp_blocks(med, w, M, xp)
+
+
 def baseline(P_db, w, n_valid=None):
     """The legacy block-median baseline of every row: medians of consecutive blocks of `w` samples (at least
     8; a trailing partial block is ignored), linearly interpolated between block centres and held constant
@@ -174,7 +205,7 @@ def baseline(P_db, w, n_valid=None):
         else:
             med = xp.median(P2[:, : nb * w].reshape(B, nb, w), axis=2)
             w_eff = w
-        out = _interp_blocks(med, xp.full(B, w_eff, dtype=xp.int64), M, xp)
+        out = _interp(med, xp.full(B, w_eff, dtype=xp.int64), M, xp)
         return unflat(out.astype(P2.dtype), bshape)
     wr = xp.maximum(per_row(w, B, xp, xp.int64), 8)
     nv = xp.full(B, M, dtype=xp.int64) if n_valid is None else xp.minimum(per_row(n_valid, B, xp, xp.int64), M)
@@ -191,7 +222,7 @@ def baseline(P_db, w, n_valid=None):
     nbmax = int(nb.max())
     medp = xp.full((B, nbmax), np.nan, dtype=xp.float64)
     medp[rows, kk] = med
-    out = _interp_blocks(medp, wr, M, xp)
+    out = _interp(medp, wr, M, xp)
     return unflat(out.astype(P2.dtype), bshape)
 
 

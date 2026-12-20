@@ -31,7 +31,8 @@ from ..core.types import Candidate, Classification, Emission, Evidence, Level, P
 from ..stage1_lut.band_score import Match, iq_features, pilot_grids_from_manifest
 from ..stage1_lut.decide import Match2, decide_v2
 from ..stage1_lut.descriptor_score import WEAK_FIELDS
-from ..stage1_lut.measure import measure_band, measure_track
+from ..stage1_lut.measure import measure_band
+from ..stage1_lut.measure_batch import extract_backend, measure_all
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence, ladder
 
 VERSION = "nacw classify 0.4 (phase 2C: ties named, settled by the evidence ladder)"
@@ -272,7 +273,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     tracks = build_tracks(cap["regions"], cap["n_frames"])
     capiq = None
     if cap.get("data_path"):
-        capiq = CaptureIQ(cap["data_path"], cap["dtype"], cap["rate"], cap["fc"])
+        capiq = CaptureIQ(cap["data_path"], cap["dtype"], cap["rate"], cap["fc"], backend=extract_backend())
         grids = pilot_grids_from_manifest(library)
         for t in tracks[:max_tracks]:
             try:
@@ -281,13 +282,8 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
                 t.iq = {"error": f"{type(ex).__name__}: {str(ex)[:80]}"}
     sdws: dict[int, dict] = {}
     if measure and capiq is not None:
-        for i, t in enumerate(tracks[:max_tracks]):
-            try:
-                sdws[t.tid] = measure_track(t, capiq)
-            except Exception as ex:  # noqa: BLE001
-                sdws[t.tid] = {"measured": False, "error": f"{type(ex).__name__}: {str(ex)[:120]}"}
-            if not quiet and (i + 1) % 50 == 0:
-                print(f"   {stem}: measured {i + 1}/{min(len(tracks), max_tracks)} tracks ({time.time() - t0:.0f} s)", flush=True)
+        # NACW_MEASURE / --measure: legacy (measure_track per track) or batch (measure_tracks, NumPy or CuPy)
+        sdws = measure_all(tracks[:max_tracks], capiq, quiet=quiet, stem=stem, t_start=t0)
     band = measure_band([(t, sdws[t.tid]) for t in tracks if t.tid in sdws], capiq.n / capiq.rate if capiq else 1.0) if sdws else {}
     empty = {"measured": False}
     # first pass: which tracks are explained on physical-layer evidence (never comb candidates). A band label alone

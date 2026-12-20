@@ -195,11 +195,20 @@ def find_peaks(x, height=None, distance=None, prominence=None, n_valid=None, ret
     mask = local_maxima(x2, nv)
     if height is not None:
         mask &= x2 >= per_row(height, B, xp, x2.dtype)[:, None]
+    gpu = xp is not np
     if distance is not None:
-        mask = _distance_select(x2, mask, distance, nv)
+        if gpu:                                        # one thread per row (peaks_gpu), same rule and ties
+            from . import peaks_gpu
+            mask = peaks_gpu.distance_select(x2, mask, distance)
+        else:
+            mask = _distance_select(x2, mask, distance, nv)
     prom = None
     if prominence is not None or return_prominence:
-        prom = prominences(x2, mask, nv)
+        if gpu:                                        # one thread per peak (peaks_gpu)
+            from . import peaks_gpu
+            prom = peaks_gpu.prominences(x2, mask, nv)
+        else:
+            prom = prominences(x2, mask, nv)
         if prominence is not None:
             mask &= prom >= per_row(prominence, B, xp, xp.float64)[:, None]
     mask = mask.reshape(shape)
@@ -215,6 +224,9 @@ def select_greedy(values, valid, k: int, coord=None, sep=0.0, tie: str = "first"
     values (a reversed stable sort), `"first"` the lower."""
     xp = xp_of(values)
     B, M = values.shape
+    if xp is not np:                                   # one thread per row (peaks_gpu), same rule and ties
+        from . import peaks_gpu
+        return peaks_gpu.select_greedy(values, valid, k, coord=coord, sep=sep, tie=tie)
     idx = xp.full((B, max(k, 0)), -1, dtype=xp.int64)
     if M == 0 or k <= 0:
         return idx, xp.zeros(B, dtype=xp.int64)

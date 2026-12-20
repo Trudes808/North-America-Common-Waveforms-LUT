@@ -261,6 +261,12 @@ CASES = {
 
 
 def run_case(name: str, snr_db: float, out_dir: Path, rng) -> tuple[dict, dict, dict]:
+    truth, track, cap, info = make_case(name, snr_db, out_dir, rng)
+    return truth, measure_track(track, cap), info
+
+
+def make_case(name: str, snr_db: float, out_dir: Path, rng) -> tuple[dict, Track, CaptureIQ, dict]:
+    """The case's capture (written as ci16 SigMF), its detector-like track and the truth, without measuring."""
     fn, fs, bw, dur = CASES[name][:4]
     snr_db += CASES[name][4] if len(CASES[name]) > 4 else 0.0
     sig, on, truth = fn(fs, dur, rng)
@@ -282,8 +288,7 @@ def run_case(name: str, snr_db: float, out_dir: Path, rng) -> tuple[dict, dict, 
     f_hi = math.ceil((f_hi - (fc - fs / 2)) / bin_hz) * bin_hz + (fc - fs / 2)
     track = make_track(fs, fc, f_lo, f_hi, dur, on)
     cap = CaptureIQ(path, "ci16_le", fs, fc)
-    sdw = measure_track(track, cap)
-    return truth, sdw, {"fs": fs, "bw": bw, "f_off": f_off, "temporal": track.temporal, "n_regions": len(track.regions)}
+    return truth, track, cap, {"fs": fs, "bw": bw, "f_off": f_off, "temporal": track.temporal, "n_regions": len(track.regions)}
 
 
 def near(x, v, tol=0.03):

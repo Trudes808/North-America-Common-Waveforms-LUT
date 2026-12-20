@@ -34,6 +34,7 @@ from .core.tracks import build_tracks
 from .core.types import Emission
 from .pipeline import cascade, lookup
 from .stage1_lut import measure as md
+from .stage1_lut import measure_batch as mb
 
 # decode_waveforms.py protocol names (accepted by `nacw decode --protocol` as aliases of the stage-3 ids)
 LEGACY_PROTOCOLS = {"adsb": "mode_s_adsb_1090", "rds": "fm_broadcast", "ble_adv": "bluetooth_le", "lte": "lte_downlink",
@@ -60,7 +61,8 @@ def cmd_classify(a) -> int:
         if a.select and not any(s in stem for s in a.select):
             continue
         t0 = time.time()
-        tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode, a.max_decode_tracks)
+        with mb.engine(a.measure):
+            tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode, a.max_decode_tracks)
         all_rows.extend(rows)
         if a.split_wide:
             from .pipeline.subchannels import split_capture
@@ -111,6 +113,9 @@ def add_classify(sub) -> None:
     ap.add_argument("--attempt-decode", action="store_true", help="climb the evidence ladder: the stage-2 verifiers of the plausible waveforms, "
                     "then the stage-3 demodulators of the verified ones; a verified or confirmed waveform settles the label")
     ap.add_argument("--max-decode-tracks", type=int, default=400, help="decode at most this many tracks per capture")
+    ap.add_argument("--measure", choices=mb.ENGINES, default=None,
+                    help="SDW measurement: batch (all tracks at once, NumPy or CuPy per NACW_BACKEND) or legacy (measure_track "
+                         "per track); default $NACW_MEASURE, else batch")
     ap.add_argument("--data-root", action="append", default=None, help=DATA_ROOT_HELP)
     ap.add_argument("--split-wide", action="store_true", help="also cut unlabelled or very wide tracks into sub-channels (pipeline.subchannels) "
                     "and classify each child; child rows (track <parent>.<k>) are added to lut_regions.csv only")
@@ -200,10 +205,13 @@ def cmd_measure(a) -> int:
             print(f"skip {stem}: no IQ", file=sys.stderr)
             continue
         tracks = build_tracks(cap["regions"], cap["n_frames"])
-        ciq = CaptureIQ(cap["data_path"], cap["dtype"], cap["rate"], cap["fc"])
+        with mb.engine(a.measure):
+            ciq = CaptureIQ(cap["data_path"], cap["dtype"], cap["rate"], cap["fc"], backend=mb.extract_backend())
+            todo = tracks[: a.max_tracks or None]
+            batch = mb.measure_all(todo, ciq) if mb.current_engine() == "batch" else None
         done = []
-        for t in tracks[: a.max_tracks or None]:
-            s = md.measure_track(t, ciq)
+        for t in todo:
+            s = batch[t.tid] if batch is not None else md.measure_track(t, ciq)
             done.append((t, s))
             m = s.get("mod", {})
             print(f"{stem} track {t.tid}: {t.fc / 1e6:.4f} MHz bw {t.bw / 1e3:.1f} kHz {t.temporal}: class {m.get('class')} ({m.get('class_conf')}), "
@@ -227,6 +235,9 @@ def add_measure(sub) -> None:
     ap.add_argument("--select", nargs="*", default=None, help="only tracks whose id is listed, or captures matching these substrings")
     ap.add_argument("--max-tracks", type=int, default=0)
     ap.add_argument("--out", default=None, help="JSON output (default: sdw.json next to the input)")
+    ap.add_argument("--measure", choices=mb.ENGINES, default=None,
+                    help="batch (all tracks at once, NumPy or CuPy per NACW_BACKEND) or legacy (measure_track per track); "
+                         "default $NACW_MEASURE, else batch")
     ap.add_argument("--data-root", action="append", default=None, help=DATA_ROOT_HELP)
     ap.set_defaults(func=cmd_measure)
 
