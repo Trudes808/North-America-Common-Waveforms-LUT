@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""Is live mode real time? Replay bands through the live loop at a budget of B x real time and report what it costs and
+how long the ledger takes to fill (PLAN 3.6; phase 7S).
+
+    python tools/evaluate_live_realtime.py --out <dir> [--band fm_sweep lte700 ism100 lmr800] [--budgets 0.5 1 2]
+           [--loops 10] [--reference-budget 1000] [--engine batch|legacy]
+
+Each band is played `--loops` times as continuing stream time (a looped recording presents the same IQ again: what
+loop k shows is the backlog of the earlier loops being worked, not new signal), with the default LiveConfig
+(splitting on), the stage-1 engine `--engine` (NACW_BACKEND picks NumPy or CuPy), and the budget of each frame
+B x the stream time since the previous frame (unused budget carries over up to max_credit_s, so a band whose
+detections come in a few frames still gets the whole second of every loop). A reference run of the same band at
+`--reference-budget` x real time (credit unbounded, 3 loops) gives the ledger the band ends with when time is no object.
+
+Per band and budget:
+  cost        seconds of each kind of work (stage 1, stages 2 / 3, spot checks and their verifier, re-checks, splits,
+              split children, co-resident probes, identity follow-ups) as a fraction of the stream time; overruns
+  latency     stream seconds from an entry's first sighting to candidate, verified and confirmed (median, worst)
+  coverage    the reference ledger's verified / confirmed channels: when the run first held each at the same level (stream
+              time from the start), how many were never reached, and the time by which every one of them was
+  backlog     pending entries over the stream (unmeasured, measured and due, waiting for back-off or a longer window)
+  pending     what is still pending when the stream ends, and why
+Writes <dir>/<band>/<budget>/{summary.json, ledger.md} and <dir>/realtime.md (the tables). Timings are wall clock
+on this machine: the load average and the GPU's other processes are recorded at the start of every run.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import statistics
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+OOD = Path("/srv/shared/Datasets/ARGUS/OOD_captures")
+SWEEP = (OOD / "lut_sweep_2026-11-10_preprocessed_m12s", OOD / "lut_sweep_2026-11-10")
+BANDS = {"fm_sweep": ("sweep", "fm_broadcast_85"),
+         "lte700": ("ota", "n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1"),
+         "ism100": ("ota", "n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0"),
+         "lmr800": ("sweep", "lmr_800"),
+         "fm_ota": ("ota", "n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1")}
+WORK = ("stage1", "stage23", "spot", "spot_verify", "recheck", "split", "children", "siblings", "followups")
+
+
+def load_band(name: str) -> tuple[str, dict]:
+    from nacw.core.sigmf_io import collect_inputs
+    kind, key = BANDS[name]
+    if kind == "sweep":
+        caps, _, _ = collect_inputs(SWEEP[0], None, None, [SWEEP[1]])
+        stem = next(s for s in caps if key in s)
+        return stem, caps[stem]
+    caps, _, _ = collect_inputs(OOD / "OTA" / key, "M12S", None)
+    return next(iter(caps.items()))
+
+
+def machine() -> dict:
+    """Load average and the processes on the GPU (other than the desktop's), for the record."""
+    gpu = ""
+    try:
+        gpu = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader"],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+    except Exception:  # noqa: BLE001
+        gpu = "nvidia-smi not available"
+    return {"loadavg": [round(x, 2) for x in os.getloadavg()], "gpu_compute_apps": gpu or "none", "time": time.strftime("%H:%M:%S")}
+
+
+def run(stem: str, cap: dict, budget: float, loops: int, engine: str, max_credit: float | None = None, split: bool = True):
+    from nacw.core.library import DEFAULT_LIBRARY, load_library
+    from nacw.pipeline.replay import Play, replay
+    from nacw.pipeline.scheduler import LiveClassifier, LiveConfig
+    lib = load_library(None, str(DEFAULT_LIBRARY))
+    kw = {"split_wide": split, "measure_engine": engine}
+    if max_credit is not None:
+        kw["max_credit_s"] = max_credit
+    live = LiveClassifier(lib, config=LiveConfig(**kw))
+    m = machine()
+    t0 = time.perf_counter()
+    res = replay(live, [Play(stem, cap, loops)], budget)
+    return live, res, time.perf_counter() - t0, m
+
+
+def _q(v: list[float]) -> dict:
+    return {"n": len(v), "median_s": round(statistics.median(v), 3), "max_s": round(max(v), 3)} if v else {"n": 0}
+
+
+def latency(live) -> dict:
+    out = {}
+    for what in ("candidate", "verified", "confirmed"):
+        out[what] = _q([e.reached[what] - e.first_seen for e in live.ledger.entries.values() if what in e.reached and e.kind != "sibling"])
+    out["siblings_found"] = _q([e.reached[e.level.name.lower()] - live.ledger.entries[e.parent].first_seen
+                                for e in live.ledger.entries.values() if e.kind == "sibling" and e.parent in live.ledger.entries
+                                and e.level.name.lower() in e.reached])
+    return out
+
+
+def reference_channels(ref) -> list[dict]:
+    """The reference ledger's channels at VERIFIED or CONFIRMED: (waveform, centre, half width, level, kind)."""
+    from nacw.core.types import Level
+    out = []
+    for e in ref.ledger.entries.values():
+        if e.level >= Level.VERIFIED and e.waveform_id:
+            half = 0.5 * (e.channel[1] if e.channel else e.params.bw_hz)
+            out.append({"eid": e.eid, "waveform": e.waveform_id, "fc": e.fc, "half": max(half, 1.0), "level": e.level.name.lower(),
+                        "kind": e.kind, "label": e.label_text})
+    return sorted(out, key=lambda r: r["fc"])
+
+
+def coverage(live, refs: list[dict]) -> dict:
+    """When the run first held each reference channel at its level (stream time from the start of the run)."""
+    from nacw.core.types import Level
+    times, missing = [], []
+    for r in refs:
+        lv = Level[r["level"].upper()]
+        hits = [e for e in live.ledger.entries.values() if e.waveform_id == r["waveform"] and e.level >= lv and e.kind == r["kind"]
+                and abs(e.fc - r["fc"]) <= max(r["half"], 0.5 * (e.channel[1] if e.channel else e.params.bw_hz))]
+        t = min((e.reached.get(r["level"], math.inf) for e in hits), default=math.inf)
+        if math.isfinite(t):
+            times.append(t)
+        else:
+            missing.append(f"{r['label']} {r['fc'] / 1e6:.4f} MHz ({r['level']}{', ' + r['kind'] if r['kind'] != 'detection' else ''})")
+    return {"reference": len(refs), "reached": len(times), "all_by_s": round(max(times), 3) if times and not missing else None,
+            "median_s": round(statistics.median(times), 3) if times else None, "last_s": round(max(times), 3) if times else None,
+            "missing": missing}
+
+
+def pending_at_end(live) -> dict:
+    """What is pending when the stream ends, by reason."""
+    why = Counter()
+    rows = []
+    for e in live.ledger.entries.values():
+        if e.state != "pending":
+            continue
+        if e.stage == "unmeasured":
+            r = "unmeasured (intake behind)"
+        elif live._next_ok.get(e.eid, -math.inf) > live.now:
+            r = "measured, back-off for more signal"
+        elif not live._ready(e):
+            r = "measured, waiting for a longer window (or its IQ is gone)"
+        else:
+            r = "measured, due, not worked (budget)"
+        r = ("child: " if e.kind == "child" else "") + r
+        why[r] += 1
+        rows.append({"entry": e.eid, "fc_mhz": round(e.fc / 1e6, 4), "label": e.label_text, "kind": e.kind, "why": r,
+                     "attempts": len(e.attempts), "waveforms": ";".join(e.waveforms)})
+    queues = {"siblings_due": sum(1 for (_, _), due in live._sib_queue.items() if due <= live.now),
+              "siblings_later": sum(1 for (_, _), due in live._sib_queue.items() if due > live.now),
+              "followups": len(live._follow_queue), "splits": len(live._split_queue), "spot_checks": len(live._spots)}
+    return {"by_reason": dict(why.most_common()), "queues": queues, "examples": rows[:12], "n": len(rows)}
+
+
+def backlog_series(res, points: int = 12) -> list[dict]:
+    fr = res.frames
+    if not fr:
+        return []
+    step = max(1, len(fr) // points)
+    keep = fr[::step] + ([fr[-1]] if (len(fr) - 1) % step else [])
+    return [{"t": f["t"], "unmeasured": f["pending_unmeasured"], "measured": f["pending_measured"], "waiting": f["waiting"],
+             "entries": f["entries"], "settled": f["settled"], "credit_s": f["credit_s"]} for f in keep]
+
+
+def summarise(live, res, wall: float, m: dict, refs: list[dict], budget: float) -> dict:
+    stream = max(res.frames[-1]["t"] if res.frames else 0.0, live.now)
+    secs = {k: round(live.seconds.get(k, 0.0), 3) for k in WORK}
+    work = sum(v for k, v in secs.items() if k != "spot_verify")              # spot_verify is inside spot
+    loops = [{"loop": p["loop"], "explained": p["explained_frac"], "attempts": p["attempts"], "measured": p["measured"],
+              "stage1_s": p["stage1_s"], "stage23_s": p["stage23_s"], "children_s": p["children_s"], "wall_s": p["wall_s"]} for p in res.plays]
+    return {"budget": budget, "stream_s": round(stream, 3), "wall_s": round(wall, 2), "machine": m,
+            "work_s": round(work, 3), "work_fraction": round(work / max(stream, 1e-9), 3),
+            "fraction": {k: round(v / max(stream, 1e-9), 4) for k, v in secs.items()}, "seconds": secs,
+            "overrun_s": round(live.overrun_s, 3), "overruns": live.stats["overruns"], "deferred": live.stats["deferred"],
+            "stats": {k: live.stats[k] for k in ("detections", "explained", "measured", "attempts", "confirmed", "verified", "settled",
+                                                   "parked", "spot_checks", "splits", "children", "children_dropped", "stage1_batches",
+                                                   "siblings_tried", "followups")},
+            "latency": latency(live), "coverage": coverage(live, refs), "backlog": backlog_series(res), "pending_end": pending_at_end(live),
+            "loops": loops, "costs": live.cost.table()}
+
+
+def verdict(s: dict) -> str:
+    c, p = s["coverage"], s["pending_end"]
+    due = sum(v for k, v in p["by_reason"].items() if "unmeasured" in k or "due" in k)
+    ok = not c["missing"] and due == 0 and s["loops"][-1]["explained"] >= 0.99
+    return "real time" if ok else "not real time"
+
+
+def md(results: dict) -> str:
+    L = ["# Live mode against real time", ""]
+    for band, runs in results.items():
+        ref = runs.get("reference", {})
+        L += [f"## {band}: {runs['stem']}", "",
+              f"Reference ({ref.get('budget', '')} x, 3 loops): {len(runs['refs'])} verified / confirmed channels.", "",
+              "| budget | verdict | work / stream | stage 1 | stages 2/3 | spot | split + children | siblings + follow-ups | overrun s | "
+              "candidate med / max s | verified med / max s | confirmed med / max s | reference reached | all by s | pending at end | last loop explained | load |",
+              "|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|---:|---|---:|---|"]
+        for b, s in runs["budgets"].items():
+            f, lat, c = s["fraction"], s["latency"], s["coverage"]
+            lm = lambda k: f"{lat[k].get('median_s', '-')} / {lat[k].get('max_s', '-')}"  # noqa: E731
+            L.append(f"| {b} x | {verdict(s)} | {s['work_fraction']:.2f} | {f['stage1']:.3f} | {f['stage23']:.3f} | {f['spot']:.3f} | "
+                     f"{f['split'] + f['children']:.3f} | {f['siblings'] + f['followups']:.3f} | {s['overrun_s']:.2f} | {lm('candidate')} | "
+                     f"{lm('verified')} | {lm('confirmed')} | {c['reached']}/{c['reference']} | {c['all_by_s'] if c['all_by_s'] is not None else 'never'} | "
+                     f"{s['pending_end']['n']} | {s['loops'][-1]['explained']:.3f} | {s['machine']['loadavg'][0]} |")
+        L.append("")
+        for b, s in runs["budgets"].items():
+            L += [f"### {band} at {b} x", "", f"stream {s['stream_s']} s, wall {s['wall_s']} s, stage-1 batches {s['stats']['stage1_batches']}, "
+                  f"measured {s['stats']['measured']}, attempts {s['stats']['attempts']}, deferred {s['deferred']}, overruns {s['overruns']}", "",
+                  "Backlog (pending entries): " + "; ".join(f"t {x['t']:.1f}: {x['unmeasured']} unmeasured, {x['measured']} measured "
+                                                          f"({x['waiting']} waiting)" for x in s["backlog"]), "",
+                  "Pending at the end: " + (json.dumps(s["pending_end"]["by_reason"]) if s["pending_end"]["n"] else "none")
+                  + f"; queues {json.dumps(s['pending_end']['queues'])}", ""]
+            if s["coverage"]["missing"]:
+                L += ["Reference channels not reached: " + "; ".join(s["coverage"]["missing"][:20]), ""]
+            L += ["Per loop: " + "; ".join(f"{x['loop']}: {100 * x['explained']:.0f} % explained, {x['attempts']} attempts, "
+                                          f"{x['measured']} measured" for x in s["loops"]), ""]
+    return "\n".join(L) + "\n"
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--band", nargs="*", default=["fm_sweep", "lte700", "ism100", "lmr800"], choices=list(BANDS))
+    ap.add_argument("--budgets", nargs="*", type=float, default=[0.5, 1.0, 2.0])
+    ap.add_argument("--loops", type=int, default=10)
+    ap.add_argument("--reference-budget", type=float, default=1000.0)
+    ap.add_argument("--engine", default=None, choices=["batch", "legacy"], help="stage-1 engine (default: NACW_MEASURE, else batch)")
+    a = ap.parse_args(argv)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    results = {}
+    for band in a.band:
+        stem, cap = load_band(band)
+        live, res, wall, m = run(stem, cap, a.reference_budget, 3, a.engine, max_credit=1e6)
+        refs = reference_channels(live)
+        results[band] = {"stem": stem, "refs": refs, "reference": {"budget": a.reference_budget, "wall_s": round(wall, 1), "machine": m,
+                                                                  "seconds": {k: round(v, 2) for k, v in live.seconds.items()}},
+                         "budgets": {}}
+        print(f"{band}: reference {len(refs)} channels verified / confirmed, wall {wall:.0f} s", flush=True)
+        for b in a.budgets:
+            live, res, wall, m = run(stem, cap, b, a.loops, a.engine)
+            s = summarise(live, res, wall, m, refs, b)
+            results[band]["budgets"][f"{b:g}"] = s
+            d = out / band / f"{b:g}x"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "summary.json").write_text(json.dumps(s, indent=1, default=str))
+            live.ledger.to_markdown(d / "ledger.md")
+            print(f"{band} {b:g}x: {verdict(s)}; work {s['work_fraction']:.2f} of the stream ({json.dumps(s['fraction'])}); coverage "
+                  f"{s['coverage']['reached']}/{s['coverage']['reference']} by {s['coverage']['all_by_s']}; pending {s['pending_end']['by_reason']}; "
+                  f"load {m['loadavg']}", flush=True)
+            (out / "realtime.json").write_text(json.dumps(results, indent=1, default=str))
+            (out / "realtime.md").write_text(md(results))
+    print(md(results))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

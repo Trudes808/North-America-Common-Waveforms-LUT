@@ -149,6 +149,8 @@ class LiveConfig:
     measure_engine: str | None = None     # stage-1 measurement: "batch" (stage1_lut.measure_batch, NumPy or CuPy per
                                           # NACW_BACKEND), "legacy" (measure_track per entry); None follows NACW_MEASURE
     measure_batch_max: int = 256          # pending entries measured together in one batched stage-1 call
+    measure_quantize: bool = True         # batch engine: a stage-1 window starts earlier so that its length is on a grid of
+                                          # 4-7 x 2^k samples (at most 25 % longer): windows of one decimation share a batch
     max_protocols: int = 4                # waveforms one attempt may try (as nacw classify)
     spot_check_every: int = 50            # measure every Nth explained detection of an entry anyway (0: never)
     spot_check_interval_s: float | None = None   # ... or at most one per entry per this many stream seconds
@@ -223,6 +225,7 @@ class CostModel:
         self.n_stage1 = 0
         self.stage1_batch_s = prior_stage1_s      # wall seconds of one batched stage-1 call (the batch engine)
         self.n_stage1_batch = 0
+        self.decide_s = 0.005                     # an entry measured ahead in a batch: the rest of its intake (look-up)
         self.wf: dict[str, list] = {}       # waveform -> [n timed, seconds per signal-second, wins, tries]
 
     def _row(self, w: str) -> list:
@@ -246,6 +249,9 @@ class CostModel:
         self.stage1_s = seconds if self.n_stage1 == 0 else (1 - self.alpha) * self.stage1_s + self.alpha * seconds
         self.n_stage1 += 1
 
+    def learn_decide(self, seconds: float) -> None:
+        self.decide_s = (1 - self.alpha) * self.decide_s + self.alpha * seconds
+
     def learn_stage1_batch(self, seconds: float) -> None:
         self.stage1_batch_s = seconds if self.n_stage1_batch == 0 else (1 - self.alpha) * self.stage1_batch_s + self.alpha * seconds
         self.n_stage1_batch += 1
@@ -259,7 +265,7 @@ class CostModel:
 
     def table(self) -> dict:
         return {"stage1_s": round(self.stage1_s, 4), "n_stage1": self.n_stage1, "stage1_batch_s": round(self.stage1_batch_s, 4),
-                "n_stage1_batch": self.n_stage1_batch,
+                "n_stage1_batch": self.n_stage1_batch, "decide_s": round(self.decide_s, 4),
                 "waveforms": {w: {"timed": r[0], "s_per_signal_s": round(r[1], 3), "wins": r[2], "tries": r[3]} for w, r in sorted(self.wf.items())}}
 
 
@@ -290,6 +296,20 @@ def _channelized(obj) -> bool:
     from ..stage3_demod.base import Demodulator
     base = Verifier if isinstance(obj, Verifier) else Demodulator if isinstance(obj, Demodulator) else None
     return base is not None and type(obj).centres is not base.centres
+
+
+def quantized_window(w0: float, w1: float, rate: float) -> tuple[float, float]:
+    """[w0, w1) moved to sample boundaries and lengthened backwards to the next length on the grid m x 2^k samples
+    (m = 4..7: at most 25 % longer), never before 0. Two windows of one source on the same grid length cut bands of the
+    same length at every decimation, so the batched stage 1 measures them in one batch; the window still ends where it
+    ended (causal). The returned times sit half a sample inside the boundaries (int(t x rate) is the sample exactly)."""
+    n1 = int(w1 * rate)
+    need = max(1, n1 - int(w0 * rate))
+    k = max(0, need.bit_length() - 3)
+    m = -(-need // (1 << k))                     # ceil: 4..8
+    n_len = m << k
+    n0 = max(0, n1 - n_len)
+    return (n0 + 0.5) / rate, (n1 + 0.5) / rate
 
 
 def _min_duration(waveforms: list[str]) -> float:
@@ -340,7 +360,8 @@ class LiveClassifier:
                                       "spot_verify_weak", "spot_verify_opens", "spot_false_opens", "rechecks", "reopened", "deferred",
                                       "siblings_tried", "siblings_found", "siblings_absent", "followups",
                                       "followup_fields",
-                                      "overruns", "dropped", "steps", "splits", "children", "merged_on_verify", "stage1_batches")}
+                                      "overruns", "dropped", "steps", "splits", "children", "merged_on_verify", "stage1_batches",
+                                      "stage1_earlier")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0}
         self.overrun_s = 0.0
@@ -349,6 +370,30 @@ class LiveClassifier:
         self._spot_suspect: dict[str, int] = {}      # entry -> consecutive spot checks that found new parameters
         self._spot_origin: dict[str, tuple] = {}     # entry opened by a spot check -> (entry checked, by what, stream time)
         self._share = {"intake_s": 0.0, "backlog_s": 0.0}   # time spent per queue (the intake share is kept over the run)
+        self.warm_up_s = 0.0
+
+    # ------------------------------------------------------------------ warm-up
+    def warm_up(self, source) -> float:
+        """Compile what the batched stage 1 runs on the device (CuPy kernels, FFT plans) before the stream starts, on
+        windows of `source` (a recording): a live receiver does this at start-up, so the first frames do not pay for
+        it. Nothing reaches the ledger or the learned costs. Returns the seconds it took (also `warm_up_s`)."""
+        t0 = time.perf_counter()
+        ch = self._channelizer_of(source) if self._engine() == "batch" else None
+        if ch is not None:
+            from ..core.tracks import Region
+            dur = min(0.05, 0.5 * ch.duration)
+            for frac, n in ((1 / 64, 4), (1 / 8, 2), (1 / 512, 1)):
+                bw = max(frac * ch.rate, 1e3)
+                regs = [Region("warm-up", ch.fc - 0.5 * bw, ch.fc + 0.5 * bw, 0.1 * dur, 0.5 * dur, 0, ch.rate, ch.fc, bw / 8, dur / 64, dur)]
+                t = Track(0, regs)
+                t.core = list(regs)
+                _track_stats(t, 1)
+                try:
+                    mb.measure_windows([(t, 0.0, dur)] * n, ch)
+                except Exception:  # noqa: BLE001  (a warm-up that fails changes nothing)
+                    pass
+        self.warm_up_s = time.perf_counter() - t0
+        return self.warm_up_s
 
     # ------------------------------------------------------------------ submit: the gate without measurement
     def submit(self, detections: list[Detection], now: float | None = None, look: str | None = None, count_frame: bool = True) -> list[DetectionLabel]:
@@ -561,7 +606,9 @@ class LiveClassifier:
 
     def _estimate(self, item: tuple) -> float:
         kind, key = item
-        if kind == "measure" and key not in self._pre and self.cost.n_stage1_batch:
+        if kind == "measure" and key in self._pre:
+            return self.cost.decide_s                                     # measured ahead: the look-up is left
+        if kind == "measure" and self.cost.n_stage1_batch:
             ev = [x for x in self._evidence.get(key, ()) if x.source is not None]
             if ev and self._batchable(ev):
                 return max(self.cost.stage1_s, self.cost.stage1_batch_s)   # this item measures a batch (_prefetch)
@@ -697,6 +744,8 @@ class LiveClassifier:
             w0, w1 = 0.0, src.duration
         else:
             w0, w1 = max(0.0, loc0 - pad), min(src.duration, loc1 + pad)
+            if self.cfg.measure_quantize and self._batchable(dets):
+                w0, w1 = quantized_window(w0, w1, src.rate)
         view = WindowSource(src, w0, w1)
         regs, cregs = [], []
         for x in dets:
@@ -769,6 +818,8 @@ class LiveClassifier:
             sdw, dt_pre = self._sdw_one(t, view, dets), 0.0
         band = self._band_stats(dets[-1].look, t, sdw, dets[-1].src_t0 + view.w0)
         dn = decide_v2(t, sdw, band, self.library, self.cfg.margin)
+        if pre is not None:
+            self.cost.learn_decide(time.perf_counter() - t0)
         dt = time.perf_counter() - t0 + dt_pre
         self.cost.learn_stage1(dt)
         return t, sdw, dn, dt, band
@@ -789,17 +840,20 @@ class LiveClassifier:
         return unm
 
     def _prefetched(self, eid: str, ev: list[Detection]) -> tuple | None:
-        """The stage-1 result of this entry measured ahead in a batch, if its evidence is still what was measured;
-        else, with the batch engine, measure it now in one batch with the other unmeasured entries (_prefetch)."""
-        key = tuple(x.det_id for x in ev)
+        """The stage-1 result of this entry measured ahead in a batch; else, with the batch engine, measure it now in
+        one batch with the other unmeasured entries (_prefetch). A result measured in an earlier step, before more
+        detections of the entry arrived, is used as it is (counted in stats["stage1_earlier"]): the work is done, and
+        the detections it was measured on are the entry's own; the novelty test and the attempts see the new ones."""
         p = self._pre.pop(eid, None)
-        if p is not None and p[0] == key:
+        if p is not None:
+            if p[0] != tuple(x.det_id for x in ev):
+                self.stats["stage1_earlier"] += 1
             return p[1]
         if not self._batchable(ev):
             return None
         self._prefetch(eid)
         p = self._pre.pop(eid, None)
-        return p[1] if p is not None and p[0] == key else None
+        return p[1] if p is not None else None
 
     def _prefetch(self, first: str) -> None:
         """Measure entry `first` and the next unmeasured entries (intake order, at most measure_batch_max in all) in

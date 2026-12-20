@@ -37,6 +37,7 @@ class ReplayResult:
     frames: list = field(default_factory=list)       # one row per frame: time, detections, explained, backlog, work
     plays: list = field(default_factory=list)        # one row per play (capture x loop): totals
     wall_s: float = 0.0
+    warm_up_s: float = 0.0
 
 
 def frames_of(cap: dict) -> tuple[list[tuple[int, float, list]], float, float]:
@@ -64,16 +65,32 @@ def detections_of(regions: list, src, src_t0: float, look: str, cap: dict) -> li
             for r in regions]
 
 
+def _backend(live: LiveClassifier) -> str | None:
+    """The CaptureIQ backend of a play: the channelizer's ("numpy" / "cupy") with the batch engine, legacy otherwise."""
+    from ..stage1_lut.measure_batch import engine, extract_backend
+    with engine(live._engine()):
+        return extract_backend()
+
+
 def replay(live: LiveClassifier, plays: list[Play], budget_fraction: float, t_start: float | None = None, quiet: bool = True,
-           drain_s: float = 0.0) -> ReplayResult:
+           drain_s: float = 0.0, warm_up: bool = True) -> ReplayResult:
     """Play the captures in order (each `loops` times) through `live`. `drain_s`: after the last play, keep stepping
-    for this many more stream seconds without detections (the backlog after the band goes quiet)."""
+    for this many more stream seconds without detections (the backlog after the band goes quiet). `warm_up`: compile
+    the device code of the batched stage 1 on the first recording before the stream starts (LiveClassifier.warm_up,
+    as a receiver does at start-up; its seconds are in `ReplayResult.warm_up_s`, outside the budget)."""
     res = ReplayResult()
+    if warm_up and plays and plays[0].cap.get("data_path"):
+        c = plays[0].cap
+        w = CaptureIQ(c["data_path"], c["dtype"], c["rate"], c["fc"])
+        res.warm_up_s = live.warm_up(w)
+        w.free()
     t_all = time.perf_counter()
     now = live.now if t_start is None else t_start
     for pi, p in enumerate(plays):
         cap = p.cap
-        capiq = CaptureIQ(cap["data_path"], cap["dtype"], cap["rate"], cap["fc"]) if cap.get("data_path") else None
+        # the batch engine cuts every band (stage 1 and stages 2 / 3) from the recording's channelizer, as the file pipeline
+        # does (one chunk-spectrum cache, on the GPU with CuPy); the legacy engine keeps the legacy extraction
+        capiq = CaptureIQ(cap["data_path"], cap["dtype"], cap["rate"], cap["fc"], backend=_backend(live)) if cap.get("data_path") else None
         frames, frame_s, dur = frames_of(cap)
         for loop in range(p.loops):
             if capiq is not None:

@@ -275,17 +275,41 @@ def measure_tracks(tracks: list[Track], cap, want_fm: bool = True, xp=None, max_
     return {t.tid: out[t.tid] for t in tracks}
 
 
+SMALL_ROWS = 2                 # measure_windows: a group of at most this many windows ...
+SMALL_SAMPLES = 1 << 17        # ... of at most this many wide-band samples in all is measured on NumPy (see below)
+
+
+class HostBands:
+    """A channelizer seen from NumPy: plans as `ch`, its bands cut by `ch` (on the device, from its cached chunk
+    spectra) and handed over as host arrays, so a batch can be measured with the NumPy code without a second chunk
+    cache on the host."""
+
+    def __init__(self, ch: Channelizer):
+        self.ch, self.xp, self.rate, self.fc = ch, np, ch.rate, ch.fc
+
+    def plan(self, *a, **k):
+        return self.ch.plan(*a, **k)
+
+    def extract_many(self, requests, strict: bool = False) -> list:
+        return [(to_host(y), fs, ts) for y, fs, ts in self.ch.extract_many(requests, strict=strict)]
+
+
 def measure_windows(items: list, ch: Channelizer, want_fm: bool = True, max_batch_samples: int = MAX_BATCH_SAMPLES,
-                    timings: dict | None = None, fallback=None, stem: str = "") -> list[dict]:
+                    timings: dict | None = None, fallback=None, stem: str = "", small_on_host: bool = True) -> list[dict]:
     """The SDW of tracks measured each on its own time window of one source (the live loop: every new entry over the
     few detections it was seen in). `items` is a list of `(track, w0, w1)`: the window [w0, w1) in the channelizer's
     seconds, the track's regions in window time (0 = w0). Each result is what `measure.measure_track(track,
     WindowSource(source, w0, w1))` returns (pipeline.scheduler.WindowSource: the window seen as a source of its own,
     `t0_s` and the burst times local to it). Windows of equal decimations and lengths share one batch; the others are
     batches of their own. A batch that raises is measured with `fallback(i)` (the legacy measurement of item i) when
-    given, else re-raises; fallbacks are counted in FALLBACKS as for measure_tracks."""
+    given, else re-raises; fallbacks are counted in FALLBACKS as for measure_tracks.
+
+    On CuPy a batch costs some 45 ms of kernel launches and host round trips whatever its size, the NumPy code about
+    12 ms per window plus 0.4 us per sample (GB10, phase 7S): with `small_on_host` a group of at most SMALL_ROWS
+    windows and SMALL_SAMPLES wide-band samples is measured with the NumPy code on bands the device cut (HostBands)."""
     xp = ch.xp
     T = _Timer(timings, xp)
+    host = HostBands(ch) if (small_on_host and on_gpu_xp(xp)) else None
     plans = []
     for i, (t, w0, w1) in enumerate(items):
         fc, bw = _band(t)
@@ -298,9 +322,11 @@ def measure_windows(items: list, ch: Channelizer, want_fm: bool = True, max_batc
         step = max(1, int(max_batch_samples // max(1, key[2])))
         for k in range(0, len(its), step):
             part = its[k: k + step]
+            small = host is not None and len(part) <= SMALL_ROWS and len(part) * key[2] <= SMALL_SAMPLES
+            c, x = (host, np) if small else (ch, xp)
             t0 = time.time()
             try:
-                res = _measure_batch(part, ch, cap_rate=ch.rate, cap_fc=ch.fc, want_fm=want_fm, xp=xp, T=T)
+                res = _measure_batch(part, c, cap_rate=ch.rate, cap_fc=ch.fc, want_fm=want_fm, xp=x, T=_Timer(timings, x) if small else T)
             except Exception as ex:  # noqa: BLE001
                 if fallback is None or strict_mode():
                     raise
