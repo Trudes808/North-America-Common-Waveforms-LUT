@@ -474,7 +474,14 @@ New tests: 34.
 # Round 2 (after the merge into main): coexisting waveforms, the split rule, spot checks with the verifier, real FM stacks
 
 - **Base and commits.** Main (`8936d84`, which holds the broadcast package) was merged into `phase4s-live-ledger`; the
-  merge was a fast-forward. Four commits on top: `4d995c5`, `17ab473`, plus this report and its test counts.
+  merge was a fast-forward. Then, in order:
+  - `4d995c5` and `17ab473`: round-2 code;
+  - `e3c1e58`: the FM pin counts the stations' own entries;
+  - `8ff149c`: merge of main `2d164c9` (Wi-Fi, cellular);
+  - `231914b`: cellular and Wi-Fi `coexist`;
+  - `7642158`: re-pin of the 700 MHz rows;
+  - `4319cc9`: entries take their channel from a verifier's own `centres()`;
+  - `01831f1` and later: this report.
 - **Hash correction.** My round-1 hand-back message named the last commit `ea3f7d1`. That hash does not exist; the
   last round-1 commit was `9c68e71`.
 - **Conditions.** Nothing pushed, installed or written under `/srv/shared`; nothing of mine still running. NumPy
@@ -519,8 +526,8 @@ New tests: 34.
 ## 1. Marking which waveforms coexist
 
 - **New record fields** (`nacw/stage1_lut/waveforms/*.yaml`):
-  - `coexist:` names the waveforms of the record's `waveforms:` list that are present **together with** its main
-    waveform;
+  - `coexist:` names the waveforms present **together with** the record's main waveform. They may also be in
+    `waveforms:`, in which case the file pipeline tries them too;
   - `coexist_rare:` names those of them that are on air only now and then.
 
 | record | `coexist` | `coexist_rare` |
@@ -532,8 +539,9 @@ New tests: 34.
   `bluetooth_le` is left alone. The Bluetooth package will want beacons and LE connections marked as coexisting there.
 - **Loader** (`nacw/core/library.py`):
   - both keys join `LIBRARY_ONLY_KEYS`, so they are dropped from the band-plan view, like `waveforms`;
-  - `check_coexist` runs for every record in `_load_folder`. It requires lists of distinct ids, `coexist` within
-    `waveforms`, and `coexist_rare` within `coexist`, and raises `ValueError` otherwise;
+  - `check_coexist` runs for every record in `_load_folder`. It requires lists of distinct ids and `coexist_rare`
+    within `coexist`, and raises `ValueError` otherwise. The rule that `coexist` must lie within `waveforms` was dropped
+    after the Wi-Fi merge (see the addendum);
   - `coexisting(e)` returns both lists.
 - **Frozen-library tests** (`tests/test_library.py`). `_phase2a_waveforms` now cuts `coexist` and `coexist_rare` back to
   the phase-2A ids, exactly as it cuts `waveforms`. Both fields name only wave-2 ids today, so they are dropped before
