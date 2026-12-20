@@ -57,6 +57,7 @@ import numpy as np
 from ...core.backend import to_host
 from ...core.fec.lte_bch import BCH_A, BCH_E_NORMAL_CP, BCH_SEGMENT_BITS, bch_crc_ports, bch_decode, bch_derate, gold_sequence
 from ...core.events import span_event
+from ...core.memo import copy_result, source_memo
 from ...core.types import DemodResult, OutOfSpan, Payload
 from ...stage2_verify.waveforms import lte_downlink as s2
 from ..base import Demodulator, integrity_bits, usable_handoff
@@ -462,12 +463,28 @@ class LteDownlink(Demodulator):
         """The verifier's carrier when it verified one, else the carriers of the box's PSD (merged or cut boxes)."""
         if ver is not None and ver.verified and "fc_hz" in ver.handoff:
             return [float(ver.handoff["fc_hz"])]
-        return lte_candidates(em.source, em.fc, em.bw)
+        return s2.carrier_candidates(em)
 
     def demod_iq(self, iq, fs, fc, ver=None, carriers_tried: int = 1):
         return decode_lte(iq, fs, handoff=usable_handoff(ver, fc, fs), carriers_tried=carriers_tried, fc=fc)
 
     def demod(self, em, ver=None):
+        """_demod, remembered per recording for a verifier result the LTE verifier's memo handed out
+        (ver.handoff["_memo"]): LTE-M decodes the MIB of the cell lte_downlink just decoded, on the same emission."""
+        key0 = ver.handoff.get("_memo") if ver is not None else None
+        if key0 is None:
+            return self._demod(em, ver)
+        t0 = time.time()
+        memo = source_memo(em.source, WAVEFORM_ID + "/demod", 8)
+        key = (key0, bool(ver.verified), float(em.f_lo), float(em.f_hi), em.t0, em.t1, em.snr_db)
+        hit = memo.get(key)
+        if hit is None:
+            hit = self._demod(em, ver)
+            memo.put(key, hit)
+            return copy_result(hit)
+        return copy_result(hit, seconds=time.time() - t0)
+
+    def _demod(self, em, ver=None):
         """The base loop over carrier candidates, counting the carriers whose PBCH was decoded (each is another set of
         CRC hypotheses, netted from the integrity bits of the result)."""
         t_start = time.time()
