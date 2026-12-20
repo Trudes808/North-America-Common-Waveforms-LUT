@@ -513,8 +513,8 @@ class LiveClassifier:
 
     def _backlog_items(self) -> list[tuple]:
         out = []
-        for e in self.ledger.entries.values():
-            if e.state != "pending" or e.stage != "measured":
+        for e in list(self.ledger.entries.values()):     # a copy: _drop_child below removes entries from the ledger
+            if e.eid not in self.ledger.entries or e.state != "pending" or e.stage != "measured":
                 continue
             if self._next_ok.get(e.eid, -math.inf) > self.now or not self._ready(e):
                 continue
