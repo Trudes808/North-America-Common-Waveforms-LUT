@@ -68,10 +68,10 @@ n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~Bluetooth_LE,tr
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~Bluetooth_LE/1M,track estimate,156
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~Bluetooth_LE/2M,track estimate,10
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,detected,signal,none,1391
+n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1,confirmed,LoRa_US915/62.5 kHz SF7,own events,2
 n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1,candidate,~ISM_900MHz_device,track estimate,33
 n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1,candidate,~ISM_900MHz_device/ERT_meter,track estimate,6
 n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1,candidate,~ISM_900MHz_device/RFID_reader,track estimate,23
-n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1,candidate,~LoRa_US915,track estimate,2
 n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1,candidate,~spur_comb_1MHz,always-on track,1166
 n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1,candidate,~spur_comb_1MHz,track estimate,774
 n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1,detected,signal,none,107
