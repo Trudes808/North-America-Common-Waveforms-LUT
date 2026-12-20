@@ -159,3 +159,24 @@ def test_file_mode_searches_the_tracks_own_spans():
         quiet = s2.VERIFIER.verify(em)
         assert em.meta["spans"] and not quiet.verified and not quiet.events, quiet.evidence
         assert s2.VERIFIER.verify(emission(case)).log10_pfa == whole.log10_pfa  # no spans: the whole record, as before
+
+
+def test_one_rb_allocations_are_outside_the_scope(monkeypatch):
+    """The 2-RB rule: a 1-RB allocation (6 REs per comb) is never claimed, in either waveform, however strong. The test
+    transmitter therefore draws at least MIN_RB (phase 6G: its 1-RB draws made the detection curve read 1.0 / 0.8 /
+    0.9 at 5-10 / 15 / 20-30 dB, the share of >= 2-RB draws per SNR step)."""
+    monkeypatch.setattr(sy, "MIN_RB", 1)
+    for form in ("cp-ofdm", "dft-s"):
+        case = _case(lambda t: t["n_rb"] == 1 and t["waveform"] == form and t["carrier_hz"] != sy.TDD_CARRIER_HZ, 30.0)
+        assert not s2.VERIFIER.verify(emission(case)).verified
+
+
+def test_detection_does_not_fall_with_snr():
+    """The detection curve's own seeds (tests/test_detection_curves.py), 6 per step: every case verifies from 5 dB."""
+    import zlib
+    for snr in (5.0, 10.0, 15.0, 20.0, 25.0, 30.0):
+        for k in range(6):
+            case = sy.SYNTH.case(np.random.default_rng(zlib.crc32(f"nr_ul/{snr}/{k}".encode())), snr)
+            assert case.truth["n_rb"] >= sy.MIN_RB
+            v = s2.VERIFIER.verify(emission(case))
+            assert v.verified, (snr, k, case.truth["n_rb"], v.evidence)

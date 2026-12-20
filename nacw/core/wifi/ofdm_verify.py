@@ -55,6 +55,7 @@ ALL_CHANNELS = CH_2G4 + CH_5G + CH_6G
 SET_RULE = "set:" + ",".join(f"{c:.0f}" for c in ALL_CHANNELS) + ":3e6"
 CENTRE_RULE = "box"            # the pipeline's rule; the stage classes override centres() with channel_centres()
 MAX_CENTRES = 4
+MAX_CENTRES_ALL = 16           # a verifier that reports every channel of its box (all_channels) tries them all (phase 6G)
 MIN_BOX_HZ = 0.0               # phase 5F: no width rule (W2-A refused boxes under 12 MHz; own-evidence attribution replaced it)
 
 
@@ -149,7 +150,9 @@ def box_spans(boxes, fc: float, t_start: float) -> list[tuple[float, float]]:
 def verify_emission(ver, em, cand=None):
     """Verifier.verify with the band cut shared between the Wi-Fi verifiers of one source (see band_cut): the
     same carrier loop, first verified result else the lowest bound. Cuts below 20 MSps cannot hold the channel.
-    Every result is placed in the source (Verifier.place: event times move by the cut's start time)."""
+    Every result is placed in the source (Verifier.place: event times move by the cut's start time). A verifier with
+    `all_channels` (the OFDM generations, phase 6G) tries every 20 MHz channel of the box and reports every one that
+    verifies (Verifier.merge_channels): a box over two networks is credited with both."""
     import time
     from ..types import VerifyResult
     t0 = time.time()
@@ -158,6 +161,7 @@ def verify_emission(ver, em, cand=None):
         r.seconds = time.time() - t0
         return r
     best = None
+    tried, verified = [], []
     for fc in ver.centres(em, cand):
         iq, fs, ts = band_cut(em, fc, ver.bandwidth_hz, ver.oversample)
         if iq is None or fs < MIN_FS or len(iq) < 256 or len(iq) < ver.min_duration_s * fs:
@@ -172,12 +176,17 @@ def verify_emission(ver, em, cand=None):
         if em.meta.get("boxes"):                            # file mode: the detector's boxes on this channel (cut's time)
             r.handoff["box_spans"] = box_spans(em.meta["boxes"], fc, float(ts or 0.0))
         ver.place(r, fc, float(ts or 0.0), len(iq), fs)
+        tried.append(r)
         if best is None or (r.verified and not best.verified) or (
                 r.verified == best.verified and (r.log10_pfa if r.log10_pfa is not None else 0.0)
                 < (best.log10_pfa if best.log10_pfa is not None else 0.0)):
             best = r
         if r.verified:
-            break
+            verified.append(r)
+            if not getattr(ver, "all_channels", False):
+                break
+    if len(verified) > 1:
+        best = ver.merge_channels(verified, tried)
     if best is None:
         best = ver.skipped("box narrower than a Wi-Fi channel, or no 20 MHz channel inside it at >= 20 MSps")
     best.seconds = time.time() - t0

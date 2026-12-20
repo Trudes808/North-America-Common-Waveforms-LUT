@@ -83,10 +83,11 @@ class WifiHe(Demodulator):
     sources = s2.VERIFIER.sources
     evidence_form = "events"            # one event per signalling-field CRC / MPDU FCS that passed
 
+    all_channels = True                 # every channel a merged verification found is decoded (phase 6G)
+
     def centres(self, em, ver=None):
-        if ver is not None and ver.verified and "fc_hz" in ver.handoff:
-            return [float(ver.handoff["fc_hz"])]
-        return ofdm_verify.channel_centres(em.fc, em.bw)
+        ch = self.verified_channels(ver)
+        return ch if ch is not None else ofdm_verify.channel_centres(em.fc, em.bw)
 
     def check_events(self, events, search):
         return check_events(events, search)

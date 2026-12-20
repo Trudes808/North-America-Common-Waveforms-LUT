@@ -352,11 +352,14 @@ class AtscTv(Demodulator):
                "ISO/IEC 13818-1 (TS, PAT, CRC-32)")
 
     evidence_form = "events"            # one event per RS-checked TS packet (its decode bits); two needed to confirm
+    all_channels = True                 # every station a merged verification found is decoded on its own channel
 
     def centres(self, em, ver=None):
-        if ver is not None and ver.verified and "fc_hz" in ver.handoff:
-            return [float(ver.handoff["fc_hz"])]
-        return s2.VERIFIER.centres(em)
+        ch = self.verified_channels(ver)
+        return ch if ch is not None else s2.VERIFIER.centres(em)
+
+    def channel_summary(self, r):
+        return {k: r.fields.get(k) for k in ("mer_equalised_db", "mer_decision_db")}
 
     def check_events(self, events, search):
         """The integrity form over these packets net of the packets tried in the window; one packet alone is weak."""

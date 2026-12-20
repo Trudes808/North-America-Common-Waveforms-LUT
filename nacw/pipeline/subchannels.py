@@ -250,6 +250,7 @@ def split_capture(stem: str, cap: dict, tracks: list, rows: list[dict], library:
     capiq = CaptureIQ(cap["data_path"], cap["dtype"], cap["rate"], cap["fc"])
     by_tid = {t.tid: t for t in tracks}
     out = []
+    dec_cache: dict = {}            # fixed-channel results per (waveform, channel), shared by the children as in the cascade
     for r in rows:
         t = by_tid.get(r["track"])
         if t is None or t.forced_label or not wants_split(r, library, split_ratio):
@@ -269,7 +270,8 @@ def split_capture(stem: str, cap: dict, tracks: list, rows: list[dict], library:
             except Exception as ex:  # noqa: BLE001
                 s = {"measured": False, "error": str(ex)[:80]}
             dn = decide_v2(ct, s, {}, library, margin)
-            best, cl = cascade.apply_ladder(ct, s, dn[0], dn[1], capiq if attempt_decode else None, alternatives=dn.alternatives, pool=pool)
+            best, cl = cascade.apply_ladder(ct, s, dn[0], dn[1], capiq if attempt_decode else None, cache=dec_cache,
+                                            alternatives=dn.alternatives, pool=pool)
             lab = cascade.label_text(cl) if (best is not None or cl.alternatives) else "signal"
             out.append({"capture": stem, "track": ct.tid, "n_regions": 1, "fc_hz": round(ct.fc, 1), "bw_hz": round(ct.bw, 1), "f_lo_hz": round(ct.f_lo, 1),
                         "f_hi_hz": round(ct.f_hi, 1), "estimate": lab, "entry": cl.entry_id if lab != "signal" else "",

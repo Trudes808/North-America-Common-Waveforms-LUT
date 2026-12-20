@@ -100,6 +100,18 @@ def _mid_means(f2, sps: int, idx0, n_sym: int, xp):
     return xp.where(ok, v, 0).mean(axis=2)
 
 
+def _mid_means_at(f2, sps: int, p: int, n_sym: int, xp):
+    """_mid_means with one start `p` for every row: when every period lies inside the rows, the middle halves are a
+    strided view of f2, copied to the layout _mid_means gathers into (B, n_sym, sps - 2 (sps // 4)) and averaged over
+    the same axis, so the means are the same numbers without the index arrays and the gather; else _mid_means."""
+    B, N = f2.shape
+    a, b = sps // 4, sps - sps // 4
+    if n_sym <= 0 or p < 0 or p + (n_sym - 1) * sps + b > N:
+        return _mid_means(f2, sps, xp.full(B, int(p), dtype=xp.int64), n_sym, xp)
+    v = f2[:, p: p + n_sym * sps].reshape(B, n_sym, sps)[:, :, a:b]
+    return xp.ascontiguousarray(v).mean(axis=2)
+
+
 def slice_bits(f, sps: int, phase=0, start=0, n_bits: int | None = None, invert=False, soft: bool = False):
     """The legacy `slice_bits` on every row of `(..., N)` f: the mean over the middle half of each bit period
     starting at `start + phase` (both per row), bit = mean > 0. Returns `(bits (..., n_bits) uint8, count (...))`
@@ -134,7 +146,7 @@ def slice_all_phases(f, sps: int, step: int = 1, n_sym: int | None = None):
     phases = np.arange(0, sps, max(1, int(step)))
     if n_sym is None:
         n_sym = max((N - sps) // sps, 0)
-    out = xp.stack([_mid_means(f2, sps, xp.full(B, int(p), dtype=xp.int64), int(n_sym), xp) for p in phases], axis=1)
+    out = xp.stack([_mid_means_at(f2, sps, int(p), int(n_sym), xp) for p in phases], axis=1)
     return unflat(out.astype(f2.dtype if f2.dtype in (xp.float32, xp.float64) else xp.float32), bshape)
 
 

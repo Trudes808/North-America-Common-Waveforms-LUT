@@ -130,9 +130,69 @@ class Verifier:
     evidence_form: str = ""
     occupied_hz: float = 0.0          # where one event's energy lies (default bandwidth_hz): the window event's band
 
+    # a box over several channels of this waveform (adjacent TV stations merged into one detector box, a box over two
+    # Wi-Fi networks; phase 6G): with `all_channels` every carrier candidate is tried and every channel that verifies
+    # is reported, in one result (merge_channels); otherwise the first channel that verifies ends the search
+    all_channels: bool = False
+    search_constants: tuple[str, ...] = ()   # keys of VerifyResult.search that are not sizes (merge_search keeps them)
+
     def centres(self, em: Emission, cand: Candidate | None = None) -> list[float]:
         """Carrier centres worth trying for this detector box."""
         return centres_for(self.centre_rule, em.fc, em.bw, em.source.rate)
+
+    def merge_search(self, searches: list[dict]) -> dict:
+        """The size of one search over several channels: every size summed (counts of windows, candidates or tries add
+        under the union bound; log10 hypothesis counts add because each channel chose its own), the keys named in
+        `search_constants` kept as they are (equal in every channel)."""
+        return merge_search(searches, self.search_constants)
+
+    def channel_summary(self, r: VerifyResult) -> dict:
+        """What measurements["channels"] lists for one verified channel besides its centre and bound (waveforms add
+        their own figures)."""
+        return {}
+
+    def distinct_channels(self, verified: list[VerifyResult]) -> list[tuple[VerifyResult, list[Event]]]:
+        """Each verified channel with the events it adds: best bound first, an event that overlaps in time and band one
+        already kept from another channel is the same emission seen in a neighbouring cut and is not counted twice; a
+        channel left with no event of its own is dropped. Returned in the centre order. (On the 100 MSps 2.4 GHz
+        capture no Wi-Fi PPDU passes in two of the overlapping 5 MHz-raster cuts; this guards the bound all the same.)"""
+        kept: list[tuple[VerifyResult, list[Event]]] = []
+        for r in sorted(verified, key=lambda r: 0.0 if r.log10_pfa is None else r.log10_pfa):
+            prior = [e for _, evs in kept for e in evs]
+            own = [e for e in (r.events or []) if not any(e.t0 < x.t1 and x.t0 < e.t1 and e.f_lo < x.f_hi and x.f_lo < e.f_hi
+                                                         for x in prior)]
+            if own or not r.events:
+                kept.append((r, own))
+        order = {id(r): i for i, r in enumerate(verified)}
+        return sorted(kept, key=lambda k: order[id(k[0])])
+
+    def merge_channels(self, verified: list[VerifyResult], tried: list[VerifyResult]) -> VerifyResult:
+        """One result for a box whose `verified` channels (in centre order; each already placed in the source) passed
+        among the `tried` ones: the events of every verified channel (an emission seen in two cuts once: distinct_channels),
+        the search of every
+        channel tried, so the bound of the whole and of any track's subset (bound_events) carries the penalty of the
+        whole search. The first of them keeps the handoff, the measurements and its evidence; measurements["channels"]
+        and handoff["channels"] list every one, handoff["_per_channel"] their own handoffs (stage 3 decodes each with
+        its own, usable_handoff)."""
+        kept = self.distinct_channels(verified)
+        if len(kept) == 1:
+            return kept[0][0]
+        verified = [r for r, _ in kept]
+        first = verified[0]
+        events = [e for _, evs in kept for e in evs]
+        search = self.merge_search([r.search for r in tried if r.search])
+        lp = self.bound_events(events, search)
+        if lp is None or lp > VERIFY_MAX_LOG10_PFA:
+            return first
+        chans = [{"fc_hz": float(r.handoff.get("fc_hz", 0.0)), "log10_pfa": None if r.log10_pfa is None else round(r.log10_pfa, 1),
+                  "score": r.score, **self.channel_summary(r)} for r in verified]
+        meas = dict(first.measurements, channels=chans)
+        handoff = dict(first.handoff, channels=[c["fc_hz"] for c in chans],
+                       _per_channel={float(r.handoff.get("fc_hz", 0.0)): r.handoff for r in verified})
+        ev = (f"{len(verified)} channels verified (" + ", ".join(f"{c['fc_hz'] / 1e6:.3f} MHz log10 Pfa {c['log10_pfa']}" for c in chans)
+              + f"), log10 Pfa {lp:.1f} over the {len(tried)} searched; {first.handoff.get('fc_hz', 0.0) / 1e6:.3f} MHz: {first.evidence}")
+        return VerifyResult(self.waveform_id, attempted=True, verified=True, score=float(sum(r.score for r in verified)),
+                            log10_pfa=float(lp), measurements=meas, handoff=handoff, evidence=ev, events=events, search=search)
 
     def verify_iq(self, iq, fs: float, fc: float) -> VerifyResult:
         """Test the signature in one band (complex baseband at `fs`, carrier nominally at 0 Hz)."""
@@ -179,12 +239,16 @@ class Verifier:
             r.seconds = time.time() - t_start
             return r
         best: VerifyResult | None = None
+        short = None                                   # seconds of the longest cut too short for the signature
+        tried: list[VerifyResult] = []
+        verified: list[VerifyResult] = []
         for fc in self.centres(em, cand):
             try:
-                iq, fs, ts = em.extract_cached(fc, self.bandwidth_hz, self.oversample)
+                iq, fs, ts = em.extract_cached(fc, self.bandwidth_hz, self.oversample, min_s=self.min_duration_s)
             except OutOfSpan:
                 continue
             if len(iq) < 256 or len(iq) < self.min_duration_s * fs:
+                short = max(short or 0.0, len(iq) / fs if fs else 0.0)
                 continue
             try:
                 r = self.verify_iq(iq, fs, fc)
@@ -194,12 +258,18 @@ class Verifier:
             r.handoff.setdefault("fc_hz", fc)
             r.handoff.setdefault("fs_hz", fs)
             self.place(r, fc, float(ts or 0.0), len(iq), fs)
+            tried.append(r)
             if best is None or _better(r, best):
                 best = r
             if r.verified:
-                break
+                verified.append(r)
+                if not self.all_channels:
+                    break
+        if len(verified) > 1:
+            best = self.merge_channels(verified, tried)
         if best is None:
-            best = self.skipped("box centre not on a channel of this waveform")
+            best = self.skipped("box centre not on a channel of this waveform" if short is None else
+                                f"a cut of {short:.3f} s, the signature needs {self.min_duration_s:g} s")
         best.seconds = time.time() - t_start
         return best
 
@@ -214,6 +284,19 @@ class Verifier:
 
     def skipped(self, why: str) -> VerifyResult:
         return VerifyResult(self.waveform_id, attempted=False, evidence=f"skipped ({why})")
+
+
+def merge_search(searches: list[dict], constants: tuple[str, ...] = ()) -> dict:
+    """Verifier.merge_search / Demodulator.merge_search: numbers summed over the channels, `constants` and anything
+    that is not a number kept from the first channel that has it."""
+    out: dict = {}
+    for s in searches:
+        for k, v in (s or {}).items():
+            if k not in constants and isinstance(v, (int, float)) and not isinstance(v, bool):
+                out[k] = out.get(k, 0) + v
+            else:
+                out.setdefault(k, v)
+    return out
 
 
 def _better(a: VerifyResult, b: VerifyResult) -> bool:

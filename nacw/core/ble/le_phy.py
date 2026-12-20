@@ -30,7 +30,7 @@ from ..dsp.fm import inst_freq
 from ..dsp.fsk import FskFront, in_bursts, lowpass, n_windows, phases_soft
 from ..dsp.resample import resample_to
 from ..dsp.segments import run_labels, segment_median
-from ..fec.window_code import sliding_words
+from ..fec.window_code import integer_xp, sliding_words
 
 CRC_POLY = 0x00065B
 ADV_AA = 0x8E89BED6
@@ -62,9 +62,9 @@ def whitening(channel: int, n: int = 8 * (MAX_PDU + 3)) -> np.ndarray:
     return out
 
 
-def crc_init_from(pdu_bits: np.ndarray, crc_bits: np.ndarray) -> int:
+def crc_init_from_bitwise(pdu_bits: np.ndarray, crc_bits: np.ndarray) -> int:
     """The CRCInit a packet was sent with: the CRC-24 register run backwards from the received CRC (register position 23
-    first on air) over the PDU bits in reverse."""
+    first on air) over the PDU bits in reverse, one bit per step (the reference of crc_init_from)."""
     r = 0
     for b in crc_bits:
         r = (r << 1) | int(b)
@@ -72,6 +72,40 @@ def crc_init_from(pdu_bits: np.ndarray, crc_bits: np.ndarray) -> int:
         fb = r & 1                                       # the polynomial's x^0 term: bit 0 after a step is the feedback
         r ^= CRC_POLY if fb else 0
         r = (r >> 1) | (((fb ^ int(b)) & 1) << 23)
+    return r
+
+
+@lru_cache(maxsize=1)
+def _back_table() -> tuple:
+    """The backward step is r' = (r >> 1) ^ (r & 1) Q ^ (b << 23), Q = (CRC_POLY >> 1) | 1 << 23 (CRC_POLY has its x^0 bit,
+    so the XOR clears bit 0 before the shift). Eight steps: r8 = (r >> 8) ^ T[r & 0xFF] ^ (input byte << 16), T[v] the
+    eight zero-input steps from v (bits 8-23 of r and the input bits never reach bit 0 within eight steps, so they
+    never feed back). Integer arithmetic: the same register as the bitwise loop."""
+    q = (CRC_POLY >> 1) | (1 << 23)
+    t = []
+    for v in range(256):
+        r = v
+        for _ in range(8):
+            r = (r >> 1) ^ (q if r & 1 else 0)
+        t.append(r)
+    return tuple(t), q
+
+
+def crc_init_from(pdu_bits: np.ndarray, crc_bits: np.ndarray) -> int:
+    """crc_init_from_bitwise, eight bits per step (_back_table); the same integer."""
+    T, q = _back_table()
+    r = 0
+    for b in crc_bits:
+        r = (r << 1) | int(b)
+    rev = np.asarray(pdu_bits, dtype=np.uint8)[::-1]
+    n8 = len(rev) // 8
+    if n8:
+        # input bit j of a group (processed j-th) ends at register position 16 + j
+        by = np.packbits(rev[: 8 * n8].reshape(n8, 8), axis=1, bitorder="little").reshape(-1).tolist()
+        for v in by:
+            r = (r >> 8) ^ T[r & 0xFF] ^ (v << 16)
+    for b in rev[8 * n8:]:
+        r = (r >> 1) ^ (q if r & 1 else 0) ^ (int(b) << 23)
     return r
 
 
@@ -137,12 +171,14 @@ def le_packets(fe: FskFront, rate: float, channel: int, max_pre_err: int = 1) ->
     n_win = n_windows(fe.start, fe.end, SPS, SPS, n_pre + 32)
     if soft.shape[1] < n_pre + 64 or len(fe.start) == 0:
         return [], n_win
-    w = sliding_words((soft > 0).astype(xp.uint8), width=16)
-    m = xp.uint64((1 << n_pre) - 1)
-    alt = xp.uint64(0x5555) & m
+    bits = (soft > 0).astype(xp.uint8)
+    ix = integer_xp(xp, int(bits.size))                                  # the integer search on the GPU when there is one
+    w = sliding_words(ix.asarray(bits), width=16)
+    m = ix.uint64((1 << n_pre) - 1)
+    alt = ix.uint64(0x5555) & m
     pre = w & m
     ok = (_popcount16(pre ^ alt) <= max_pre_err) | (_popcount16(pre ^ (alt ^ m)) <= max_pre_err)
-    ph, sy = xp.nonzero(ok)
+    ph, sy = ix.nonzero(ok)
     ph, sy = to_host(ph).astype(np.int64), to_host(sy).astype(np.int64)
     sample = sy * SPS + ph
     keep = in_bursts(sample, (n_pre + 32 + 16) * SPS, fe.start, fe.end)

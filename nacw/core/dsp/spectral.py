@@ -154,6 +154,64 @@ def psd_welch(x, fs: float, nfft: int | None = None, overlap: float = 0.5, windo
     return psd_freqs(nperseg, fs, onesided, xp), unflat(P, bshape)
 
 
+# ------------------------------------------------------------------------------------------------ scipy's welch, batched
+_SCIPY_WELCH_EXACT: list[bool] = []
+
+
+def scipy_welch_twosided(x, fs: float, nperseg: int, max_bytes: int = 1 << 27):
+    """`scipy.signal.welch(x, fs=fs, nperseg=nperseg, return_onesided=False)` of a 1-d complex NumPy array, bit for
+    bit, with the segments transformed as batches. SciPy 1.18 computes welch through ShortTimeFFT.stft_detrend, which
+    detrends and transforms one segment per Python iteration (17 us a segment: 0.3 s for 2^21 samples in 128-sample
+    segments); here the same segments (the same padding, `k_offset` and hop), the same per-segment mean removal, the
+    same scaled window and the same FFT run on a 2-d view, the spectrogram is laid out as SciPy lays it out (frequency
+    x segment) and averaged along the same axis. The first call checks the result against scipy.signal.welch on a
+    random record and every later call falls back to scipy when that check failed (another SciPy version)."""
+    import scipy.signal as sps
+    x = np.asarray(x)
+    if not _SCIPY_WELCH_EXACT:
+        rng = np.random.default_rng(0)
+        z = (rng.standard_normal(5003) + 1j * rng.standard_normal(5003)).astype(np.complex64) + np.complex64(0.3)
+        try:
+            ok = all(np.array_equal(sps.welch(z, fs=2.0, nperseg=n, return_onesided=False)[1], _welch_twosided(z, 2.0, n, max_bytes)[1])
+                     for n in (64, 128, 4096))
+        except Exception:  # noqa: BLE001  (SciPy internals moved)
+            ok = False
+        _SCIPY_WELCH_EXACT.append(bool(ok))
+    if x.ndim != 1 or not np.iscomplexobj(x) or int(nperseg) > x.shape[-1] or not _SCIPY_WELCH_EXACT[0]:
+        return sps.welch(x, fs=fs, nperseg=nperseg, return_onesided=False)
+    return _welch_twosided(x, fs, int(nperseg), max_bytes)
+
+
+def _welch_twosided(x, fs: float, nperseg: int, max_bytes: int):
+    """The body of scipy_welch_twosided (scipy.signal.csd(x, x) with its defaults: periodic Hann, noverlap nperseg // 2,
+    detrend "constant", density scaling, mean over segments, the result cast to the input's complex type, real part)."""
+    from scipy.signal import ShortTimeFFT, get_window
+    import scipy.fft as sfft
+    n = x.shape[-1]
+    noverlap = nperseg // 2
+    sft = ShortTimeFFT(get_window("hann_periodic", nperseg), nperseg - noverlap, fs, fft_mode="twosided", mfft=nperseg,
+                       scale_to="psd", phase_shift=None)
+    hop, m = sft.hop, sft.m_num
+    p1, k_offset = (n - noverlap) // hop, nperseg // 2
+    n1 = p1 * hop
+    k0 = -sft.m_num_mid + k_offset
+    k1 = k0 + n1 + m
+    i0, i1 = max(k0, 0), min(k1, n)
+    x1 = np.pad(x[i0:i1], [(-min(k0, 0), max(k1 - n, 0))], mode="constant", constant_values=(0, 0))
+    nseg = len(range(0, n1, hop))
+    wc = sft.win.conj()
+    S = np.zeros((sft.f_pts, nseg), dtype=complex)
+    step = max(1, int(max_bytes) // (16 * m))
+    for s0 in range(0, nseg, step):
+        s1 = min(nseg, s0 + step)
+        seg = np.lib.stride_tricks.as_strided(x1[s0 * hop:], shape=(s1 - s0, m), strides=(hop * x1.itemsize, x1.itemsize))
+        seg = seg - np.mean(seg, axis=-1, keepdims=True)
+        S[:, s0:s1] = sfft.fft(seg * wc, m, axis=-1).T
+    P = S.real ** 2 + S.imag ** 2
+    P = P.mean(axis=-1) if P.shape[-1] > 1 else np.reshape(P, P.shape[:-1])
+    return sft.f, P.astype(np.result_type(x, np.complex64)).real
+
+
 # ------------------------------------------------------------------------------------------------ baseline
 def _interp_blocks(med, w, M: int, xp):
     """np.interp(arange(M), (arange(nb) + 0.5) * w, med) for every row; `med` (B, nb) with NaN padding past

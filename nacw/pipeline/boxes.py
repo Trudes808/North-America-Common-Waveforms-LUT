@@ -43,7 +43,8 @@ from ..core import registry
 from ..core.sigmf_io import ESTIMATE_PREFIX
 from ..core.types import DemodResult, Event, Level, VerifyResult
 from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
-from .attribution import PAD_BINS, PAD_ROWS, TIME_EPS, Support, _intersect, _merge, freq_overlaps, restrict_demod, restrict_verify
+from .attribution import (PAD_BINS, PAD_ROWS, TIME_EPS, Support, _intersect, _merge, freq_overlaps, own_channel_payload,
+                          restrict_demod, restrict_verify)
 from .confidence import CANDIDATE_CONF_CAP, ladder
 
 HOW_OWN = "own events"
@@ -432,6 +433,9 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
         b.bits = float(d.integrity_bits)
         b.payload = d.payload.value if hasattr(d.payload, "value") else str(d.payload)
         b.encryption = d.encryption or ""
+        pe = own_channel_payload(d, own[i_best]["d"])          # a result merged over channels: the box's own channel's
+        if pe is not None:
+            b.payload, b.encryption = pe[0].value, pe[1]
     seen = {it.waveform}
     for r in results[1:]:
         if r[4] >= Level.VERIFIED and r[1].waveform not in seen:

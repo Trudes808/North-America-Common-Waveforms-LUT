@@ -275,6 +275,91 @@ def measure_tracks(tracks: list[Track], cap, want_fm: bool = True, xp=None, max_
     return {t.tid: out[t.tid] for t in tracks}
 
 
+SMALL_ROWS = 2                 # measure_windows: a group of at most this many windows ...
+SMALL_SAMPLES = 1 << 17        # ... of at most this many wide-band samples in all is measured on NumPy (see below)
+
+
+class HostBands:
+    """A channelizer seen from NumPy: plans as `ch`, its bands cut by `ch` (on the device, from its cached chunk
+    spectra) and handed over as host arrays, so a batch can be measured with the NumPy code without a second chunk
+    cache on the host."""
+
+    def __init__(self, ch: Channelizer):
+        self.ch, self.xp, self.rate, self.fc = ch, np, ch.rate, ch.fc
+
+    def plan(self, *a, **k):
+        return self.ch.plan(*a, **k)
+
+    def extract_many(self, requests, strict: bool = False) -> list:
+        return [(to_host(y), fs, ts) for y, fs, ts in self.ch.extract_many(requests, strict=strict)]
+
+
+_PLAN_CACHE: list = []
+
+
+def _plan_cache(xp, size: int = 256) -> None:
+    """Keep more cuFFT plans (CuPy's default is 16): one batch of live windows uses a few dozen FFT shapes, and a batch of
+    another length evicted them all (measured on the 100 MSps capture: 5-10 % of a batch's time was plan creation)."""
+    if _PLAN_CACHE or not on_gpu_xp(xp):
+        return
+    try:
+        c = xp.fft.config.get_plan_cache()
+        if c.get_size() < size:
+            c.set_size(size)
+    except Exception:  # noqa: BLE001
+        pass
+    _PLAN_CACHE.append(True)
+
+
+def measure_windows(items: list, ch: Channelizer, want_fm: bool = True, max_batch_samples: int = MAX_BATCH_SAMPLES,
+                    timings: dict | None = None, fallback=None, stem: str = "", small_on_host: bool = True) -> list[dict]:
+    """The SDW of tracks measured each on its own time window of one source (the live loop: every new entry over the
+    few detections it was seen in). `items` is a list of `(track, w0, w1)`: the window [w0, w1) in the channelizer's
+    seconds, the track's regions in window time (0 = w0). Each result is what `measure.measure_track(track,
+    WindowSource(source, w0, w1))` returns (pipeline.scheduler.WindowSource: the window seen as a source of its own,
+    `t0_s` and the burst times local to it). Windows of equal decimations and lengths share one batch; the others are
+    batches of their own. A batch that raises is measured with `fallback(i)` (the legacy measurement of item i) when
+    given, else re-raises; fallbacks are counted in FALLBACKS as for measure_tracks.
+
+    On CuPy a batch costs some 45 ms of kernel launches and host round trips whatever its size, the NumPy code about
+    12 ms per window plus 0.4 us per sample (GB10, phase 7S): with `small_on_host` a group of at most SMALL_ROWS
+    windows and SMALL_SAMPLES wide-band samples is measured with the NumPy code on bands the device cut (HostBands)."""
+    xp = ch.xp
+    _plan_cache(xp)
+    T = _Timer(timings, xp)
+    host = HostBands(ch) if (small_on_host and on_gpu_xp(xp)) else None
+    plans = []
+    for i, (t, w0, w1) in enumerate(items):
+        fc, bw = _band(t)
+        plans.append((t, fc, bw, ch.plan(fc, bw, 2.5, w0, w1), ch.plan(fc, bw, 1.15, w0, w1), float(w0), float(w1), i))
+    groups: dict[tuple, list] = {}
+    for item in plans:
+        groups.setdefault((item[3].q, item[4].q, item[3].n_out, item[4].n_out), []).append(item)
+    out: list = [None] * len(items)
+    for key, its in groups.items():
+        step = max(1, int(max_batch_samples // max(1, key[2])))
+        for k in range(0, len(its), step):
+            part = its[k: k + step]
+            small = host is not None and len(part) <= SMALL_ROWS and len(part) * key[2] <= SMALL_SAMPLES
+            c, x = (host, np) if small else (ch, xp)
+            t0 = time.time()
+            try:
+                res = _measure_batch(part, c, cap_rate=ch.rate, cap_fc=ch.fc, want_fm=want_fm, xp=x, T=_Timer(timings, x) if small else T)
+            except Exception as ex:  # noqa: BLE001
+                if fallback is None or strict_mode():
+                    raise
+                _record_fallback("measure_windows", len(part), ex, stem)
+                print(f"measure_windows: batch of {len(part)} windows failed ({type(ex).__name__}: {str(ex)[:200]}); "
+                      f"measuring them one by one with measure_track", file=sys.stderr)
+                res = [fallback(it[7]) for it in part]
+            dt = round((time.time() - t0) / max(len(part), 1), 2)
+            for it, s in zip(part, res):
+                if "seconds" in s or s.get("measured"):
+                    s["seconds"] = dt
+                out[it[7]] = s
+    return out
+
+
 # =========================================================================================== one batch
 def _stacked(views, xp):
     """The rows returned by extract_many as one (B, n) array: the shared buffer itself when the rows are
@@ -362,15 +447,19 @@ class _FlatTable:
 
 
 def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_fm: bool, xp, T) -> list[dict]:
-    """The SDWs of one batch of tracks whose wide and tight bands have equal rates and lengths."""
+    """The SDWs of one batch of tracks whose wide and tight bands have equal rates and lengths. An item is
+    (track, fc, bw, wide plan, tight plan[, w0, w1, ...]): with a window, the band is cut from [w0, w1) of the source and
+    times are local to the window (t0 of row i = its cut's start - w0), as measure_track sees a WindowSource."""
     B = len(items)
     tr = [it[0] for it in items]
     fcs = [it[1] for it in items]
     bws = [it[2] for it in items]
+    wins = [(it[5], it[6]) if len(it) > 5 else (0.0, None) for it in items]
     pw0, pt0 = items[0][3], items[0][4]
-    fs, fst, N, Nt, t0 = pw0.fs, pt0.fs, pw0.n_out, pt0.n_out, pw0.t_start
-    sdws = [{"version": VERSION, "fc_hz": fc, "bw_box_hz": t.bw, "fs_hz": fs, "t0_s": t0, "n_samples": int(N)}
-            for t, fc in zip(tr, fcs)]
+    fs, fst, N, Nt = pw0.fs, pt0.fs, pw0.n_out, pt0.n_out
+    t0s = np.array([it[3].t_start - w0 for it, (w0, _) in zip(items, wins)], dtype=np.float64)   # per row (whole capture: all equal)
+    sdws = [{"version": VERSION, "fc_hz": fc, "bw_box_hz": t.bw, "fs_hz": fs, "t0_s": float(t0s[i]), "n_samples": int(N)}
+            for i, (t, fc) in enumerate(zip(tr, fcs))]
     if N < 1024:
         for s in sdws:
             s["measured"] = False
@@ -380,7 +469,8 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
 
     # ---------------------------------------------------------------- extraction (one pass over the chunk spectra)
     with T("extraction"):
-        res = ch.extract_many([(fc, bw, 2.5) for fc, bw in zip(fcs, bws)] + [(fc, bw, 1.15) for fc, bw in zip(fcs, bws)])
+        res = ch.extract_many([(fc, bw, 2.5, w0, w1) for fc, bw, (w0, w1) in zip(fcs, bws, wins)]
+                              + [(fc, bw, 1.15, w0, w1) for fc, bw, (w0, w1) in zip(fcs, bws, wins)])
         Y = _stacked([r[0] for r in res[:B]], xp)
         Yt = _stacked([r[0] for r in res[B:]], xp)
         del res
@@ -400,7 +490,7 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
     nl_psd = xp.asarray(np.array(noise_lin))
     for i, s in enumerate(sdws):
         s["measured"] = True
-        s["t1_s"] = t0 + N / fs
+        s["t1_s"] = float(t0s[i]) + N / fs
         s["noise_from"] = "p5" if p5_rows[i] else "outer"
         s["noise_psd_db"] = round(noise_db[i], 1)
         s["fc_cap_hz"] = cap_fc
@@ -408,10 +498,11 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
 
     # ---------------------------------------------------------------- bursts at four scales, own-region gates
     with T("bursts"):
+        toff = xp.asarray(t0s)
         pw = dfm.power(Y)
         p = dfm.power(Yt)
-        fine = burst_scales.detect_burst_scales(pw, fs, nl_w, {"fine": FINE}, t_offset=t0)["fine"]
-        tight = burst_scales.detect_burst_scales(p, fst, nl_t, tight_scales(fst), t_offset=t0, masks=("coarse",))
+        fine = burst_scales.detect_burst_scales(pw, fs, nl_w, {"fine": FINE}, t_offset=toff)["fine"]
+        tight = burst_scales.detect_burst_scales(p, fst, nl_t, tight_scales(fst), t_offset=toff, masks=("coarse",))
         coarse, packet, frame = tight["coarse"], tight["packet"], tight["frame"]
         on_band = coarse.on
         own = np.array([(t.persistence < 0.75 or t.duty < 0.5) and bw <= 5e6 for t, bw in zip(tr, bws)])
@@ -428,7 +519,7 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
                     iv_row.append(i)
                     iv_lo.append(a)
                     iv_hi.append(b)
-                    i0, i1 = int(max((a - t0) * fst, 0)), int(min((b - t0) * fst, Nt))
+                    i0, i1 = int(max((a - t0s[i]) * fst, 0)), int(min((b - t0s[i]) * fst, Nt))
                     if i1 > i0:
                         m_row.append(i)
                         m_i0.append(i0)
@@ -447,8 +538,8 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
         sums = envelope.SegmentSums(pw)
         f_st, f_du = (xp.asarray(a) for a in Hf.padded(3000))   # gap depth / on-CV look at the first 3000 / 2000 bursts
         f_n = xp.asarray(Hf.count)
-        gd, ga, n_gd, n_ga = envelope.gap_depth(pw, fs, f_st, f_du, f_n, xp.full(B, t0), nl_w, sums=sums)
-        ocv, n_ocv = envelope.on_cv(pw, fs, f_st, f_du, f_n, xp.full(B, t0))
+        gd, ga, n_gd, n_ga = envelope.gap_depth(pw, fs, f_st, f_du, f_n, toff, nl_w, sums=sums)
+        ocv, n_ocv = envelope.on_cv(pw, fs, f_st, f_du, f_n, toff)
         del f_st, f_du, f_n
         gd, ga, n_gd, n_ga, ocv, n_ocv = (_h(v) for v in (gd, ga, n_gd, n_ga, ocv, n_ocv))
         per, per_h, per_n = (_h(v) for v in envelope.envelope_periods(on_band, fst, p))

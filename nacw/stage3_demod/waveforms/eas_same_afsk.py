@@ -123,6 +123,7 @@ class EasSameAfsk(Demodulator):
     name = "EAS / SAME header decode"
     bandwidth_hz = s2.VERIFIER.bandwidth_hz
     oversample = s2.VERIFIER.oversample
+    min_duration_s = s2.VERIFIER.min_duration_s      # cut what the verifier cut (Emission.extract_cached min_s)
     centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = 0.0
     integrity = ("no CRC: header grammar (about 158 bits for a header of any length) + the 2-of-3 repetition agreement "

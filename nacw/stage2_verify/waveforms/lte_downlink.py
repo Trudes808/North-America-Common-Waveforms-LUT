@@ -46,15 +46,17 @@ samples at 1.92 MSps); 36.101 5.7.3 (100 kHz raster). Moved from the legacy deco
 from __future__ import annotations
 
 import math
+import time
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import signal as sps
 
 from ...core.backend import to_host, xp_of
 from ...core.channels import centres_for
 from ...core.dsp.correlate import xcorr_bank
 from ...core.dsp.resample import resample_to
+from ...core.dsp.spectral import scipy_welch_twosided
+from ...core.memo import copy_result, source_memo
 from ...core.types import OutOfSpan
 from ..base import Verifier, log10_gamma_tail
 
@@ -183,7 +185,7 @@ def lte_candidates(cap, fc_box: float, bw_box: float, max_cands: int = MAX_CARRI
     if len(y) < 4096:
         return centres_for(CENTRE_RULE, fc_box, bw_box, cap.rate)
     nseg = 1 << int(round(math.log2(max(fs / 15e3, 64))))
-    f, P = sps.welch(y[: min(len(y), nmax)], fs=fs, nperseg=nseg, return_onesided=False)
+    f, P = scipy_welch_twosided(y[: min(len(y), nmax)], fs, nseg)          # scipy.signal.welch, bit for bit, batched
     f, P = np.fft.fftshift(f), 10 * np.log10(np.fft.fftshift(P) + 1e-30)
     keep = np.abs(f) <= 0.5 * bw * 1.1
     f, P = f[keep], P[keep]
@@ -221,6 +223,55 @@ def lte_candidates(cap, fc_box: float, bw_box: float, max_cands: int = MAX_CARRI
         if all(abs(c - o) > 1.0 for o in out):
             out.append(c)
     return out[:min(max_cands, 30)]
+
+
+def occupied_block(cap, fc: float, span_hz: float, t0: float = 0.0, t1: float | None = None, min_db: float = 3.0,
+                   near_hz: float = 150e3) -> tuple[float, float] | None:
+    """(lo, hi) absolute Hz of the occupied block of the PSD (lte_candidates' method: bins above the 10th percentile +
+    `min_db`, gaps of up to 10 bins bridged) that holds the occupied bin nearest `fc` (within `near_hz`: an LTE carrier
+    leaves its DC subcarrier empty), searched over `span_hz` centred on it; None when there is none. The live loop sizes a
+    verified carrier's channel with it when no MIB gave the bandwidth (a weak 5 MHz carrier sits 4-6 dB above the
+    floor, under lte_candidates' 6 dB)."""
+    try:
+        y, fs, _ = cap.extract(fc, span_hz, oversample=1.3, t0=t0, t1=t1)
+    except OutOfSpan:
+        return None
+    y = to_host(y)
+    if len(y) < 4096:
+        return None
+    nseg = 1 << int(round(math.log2(max(fs / 15e3, 64))))
+    f, P = scipy_welch_twosided(y[: min(len(y), 1 << 21)], fs, nseg)
+    f, P = np.fft.fftshift(f), 10 * np.log10(np.fft.fftshift(P) + 1e-30)
+    keep = np.abs(f) <= 0.5 * span_hz
+    f, P = f[keep], P[keep]
+    occ = P > float(np.percentile(P, 10)) + float(min_db)
+    near = np.flatnonzero(occ & (np.abs(f) <= near_hz))
+    if not len(near):
+        return None
+    k = int(near[np.argmin(np.abs(f[near]))])
+    lo, hi, gap = k, k, 0
+    while lo > 0 and (occ[lo - 1] or gap < 10):
+        gap = 0 if occ[lo - 1] else gap + 1
+        lo -= 1
+    lo += gap
+    gap = 0
+    while hi < len(occ) - 1 and (occ[hi + 1] or gap < 10):
+        gap = 0 if occ[hi + 1] else gap + 1
+        hi += 1
+    hi -= gap
+    return fc + float(f[lo]), fc + float(f[hi])
+
+
+def carrier_candidates(em) -> list[float]:
+    """lte_candidates of an emission's box, computed once per recording and box (every track of a carrier, the
+    verifier and the demodulator, LTE-M through the LTE verifier, ask for the same box's centres)."""
+    memo = source_memo(em.source, "lte_candidates", 256)
+    key = (float(em.fc), float(em.bw))
+    hit = memo.get(key)
+    if hit is None:
+        hit = tuple(lte_candidates(em.source, em.fc, em.bw))
+        memo.put(key, hit)
+    return list(hit)
 
 
 # ------------------------------------------------------------------------------------------ front end and search
@@ -412,7 +463,22 @@ class LteDownlinkVerifier(Verifier):
 
     def centres(self, em, cand=None):
         """Carrier centres from the box's PSD (merged or cut boxes hold several carriers), not the box centre."""
-        return lte_candidates(em.source, em.fc, em.bw)
+        return carrier_candidates(em)
+
+    def verify(self, em, cand=None):
+        """The base loop over the carrier centres, remembered per recording and emission (box, window, SNR): LTE-M
+        runs this verifier (and the demodulator) on the emission lte_downlink was just given, and gets the same result
+        without the search (handoff["_memo"] names it, so the demodulator's result is shared too). The result does
+        not depend on `cand` (the centres come from the box's PSD)."""
+        t0 = time.time()
+        memo = source_memo(em.source, WAVEFORM_ID + "/verify", 8)
+        key = (float(em.f_lo), float(em.f_hi), em.t0, em.t1, em.snr_db)
+        hit = memo.get(key)
+        if hit is None:
+            hit = super().verify(em, cand)
+            memo.put(key, hit)
+            return copy_result(hit, handoff={**hit.handoff, "_memo": key})
+        return copy_result(hit, handoff={**hit.handoff, "_memo": key}, seconds=time.time() - t0)
 
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)

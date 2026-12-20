@@ -70,15 +70,18 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core import registry
-from ..core.capture import SnippetSource
+from ..core.capture import CaptureIQ, SnippetSource
+from ..core.channelizer import Channelizer
 from ..core.tracks import Region, Track, _track_stats
 from ..core.types import Level, OutOfSpan
 from ..stage1_lut.band_score import iq_features, pilot_grids_from_manifest
 from ..stage1_lut.decide import decide_v2
+from ..stage1_lut import measure_batch as mb
 from ..stage1_lut.measure import measure_band, measure_track
 from . import cascade
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
-from .ledger import Entry, Footprint, Ledger, Params, compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling
+from .ledger import (CARRIER_MAX_HZ, Entry, Footprint, Ledger, Params, carrier_channel, compare_params, keep_identity, merge_params,
+                     params_from_sdw, waveform_ceiling)
 
 
 # =========================================================================================== inputs and outputs
@@ -144,15 +147,25 @@ class DetectionLabel:
 @dataclass
 class LiveConfig:
     margin: float = 0.10                  # stage-1 ambiguity margin (as nacw classify)
+    measure_engine: str | None = None     # stage-1 measurement: "batch" (stage1_lut.measure_batch, NumPy or CuPy per
+                                          # NACW_BACKEND), "legacy" (measure_track per entry); None follows NACW_MEASURE
+    measure_batch_max: int = 256          # pending entries measured together in one batched stage-1 call
+    measure_quantize: bool = True         # batch engine: a stage-1 window starts earlier so that its length is on a grid of
+                                          # 4-7 x 2^k samples (at most 25 % longer): windows of one decimation share a batch
     max_protocols: int = 4                # waveforms one attempt may try (as nacw classify)
     spot_check_every: int = 50            # measure every Nth explained detection of an entry anyway (0: never)
     spot_check_interval_s: float | None = None   # ... or at most one per entry per this many stream seconds
     spot_verify: bool = True              # a spot check also runs the entry's verifier on a strong detection (stage 2 only)
     spot_verify_margin_db: float = 6.0    # "strong": measured SNR at least this far above the verifier's min_snr_db
     spot_verify_min_s: float = 0.2        # the verifier's window: at least this long (a P25 frame sync comes every 180 ms)
+    child_check_every: int = 50           # every Nth sighting of a split parent, one of its settled sub-channels is checked by
+                                          # its own verifier on a window ending at that sighting (0: never)
     spot_confirm: int = 2                 # consecutive spot checks of an entry that must find new parameters before a new
                                           # entry opens (one burst's descriptor contradicts its own entry 3-6 % of the time)
     intake_share: float = 0.5             # share of a step's time that stage-1 intake may claim first
+    check_share: float = 0.1              # spot checks and child checks (re-examining what is settled) take at most this
+                                          # share of the budget given so far; they wait while it is used up (phase 7S: on
+                                          # LMR 800 at 2x real time they took the whole stream and splitting never ran)
     max_credit_s: float = 30.0            # unused budget carried over, at most this
     first_window_s: float = 0.02          # attempt 0 window (at least)
     window_growth: float = 4.0            # x per attempt
@@ -216,6 +229,10 @@ class CostModel:
         self.alpha, self.prior_s_per_s, self.floor_s = alpha, prior_s_per_s, floor_s
         self.stage1_s = prior_stage1_s
         self.n_stage1 = 0
+        self.stage1_batch_s = prior_stage1_s      # wall seconds of one batched stage-1 call (the batch engine)
+        self.n_stage1_batch = 0
+        self.decide_s = 0.005                     # an entry measured ahead in a batch: the rest of its intake (look-up)
+        self.stage1_entry_s = 0.05                # batched stage 1: seconds per entry of a batch (the batch is sized by it)
         self.wf: dict[str, list] = {}       # waveform -> [n timed, seconds per signal-second, wins, tries]
 
     def _row(self, w: str) -> list:
@@ -239,6 +256,15 @@ class CostModel:
         self.stage1_s = seconds if self.n_stage1 == 0 else (1 - self.alpha) * self.stage1_s + self.alpha * seconds
         self.n_stage1 += 1
 
+    def learn_decide(self, seconds: float) -> None:
+        self.decide_s = (1 - self.alpha) * self.decide_s + self.alpha * seconds
+
+    def learn_stage1_batch(self, seconds: float, n: int = 1) -> None:
+        self.stage1_batch_s = seconds if self.n_stage1_batch == 0 else (1 - self.alpha) * self.stage1_batch_s + self.alpha * seconds
+        x = seconds / max(n, 1)
+        self.stage1_entry_s = x if self.n_stage1_batch == 0 else (1 - self.alpha) * self.stage1_entry_s + self.alpha * x
+        self.n_stage1_batch += 1
+
     def p_success(self, w: str, snr_db: float | None, attempt: int) -> float:
         r = self._row(w)
         obj = registry.verifier(w) or registry.demodulator(w)
@@ -247,7 +273,8 @@ class CostModel:
         return p_snr * (r[2] + 1.0) / (r[3] + 2.0) * 0.7 ** attempt
 
     def table(self) -> dict:
-        return {"stage1_s": round(self.stage1_s, 4), "n_stage1": self.n_stage1,
+        return {"stage1_s": round(self.stage1_s, 4), "n_stage1": self.n_stage1, "stage1_batch_s": round(self.stage1_batch_s, 4),
+                "n_stage1_batch": self.n_stage1_batch, "decide_s": round(self.decide_s, 4), "stage1_entry_s": round(self.stage1_entry_s, 4),
                 "waveforms": {w: {"timed": r[0], "s_per_signal_s": round(r[1], 3), "wins": r[2], "tries": r[3]} for w, r in sorted(self.wf.items())}}
 
 
@@ -280,6 +307,20 @@ def _channelized(obj) -> bool:
     return base is not None and type(obj).centres is not base.centres
 
 
+def quantized_window(w0: float, w1: float, rate: float) -> tuple[float, float]:
+    """[w0, w1) moved to sample boundaries and lengthened backwards to the next length on the grid m x 2^k samples
+    (m = 4..7: at most 25 % longer), never before 0. Two windows of one source on the same grid length cut bands of the
+    same length at every decimation, so the batched stage 1 measures them in one batch; the window still ends where it
+    ended (causal). The returned times sit half a sample inside the boundaries (int(t x rate) is the sample exactly)."""
+    n1 = int(w1 * rate)
+    need = max(1, n1 - int(w0 * rate))
+    k = max(0, need.bit_length() - 3)
+    m = -(-need // (1 << k))                     # ceil: 4..8
+    n_len = m << k
+    n0 = max(0, n1 - n_len)
+    return (n0 + 0.5) / rate, (n1 + 0.5) / rate
+
+
 def _min_duration(waveforms: list[str]) -> float:
     return max([float(getattr(registry.verifier(w), "min_duration_s", 0.0) or 0.0) for w in waveforms] + [0.0])
 
@@ -301,12 +342,17 @@ class LiveClassifier:
         self._evidence: dict[str, deque] = {}        # pending entry -> recent detections (bounded)
         self._members: dict[str, list] = {}          # entry -> detection ids labelled pending on it (keep_labels)
         self._s1: dict[str, tuple] = {}              # measured pending entry -> (track, sdw, decision)
+        self._pre: dict[str, tuple] = {}             # unmeasured entry -> (detections measured, stage-1 result measured ahead)
         self._next_ok: dict[str, float] = {}         # pending entry -> stream time of its next attempt
         self._frame0: dict[str, int] = {}            # entry -> look frame counter at first sighting
         self._last_frame: dict[str, tuple] = {}      # entry -> (look, frame) last counted
         self._explained_n: dict[str, int] = {}       # entry -> explained detections since the last spot check
         self._last_spot: dict[str, float] = {}
         self._spots: deque = deque(maxlen=1000)      # (detection, entry id) to measure (oldest dropped beyond 1000)
+        self._child_checks: deque = deque(maxlen=200)  # (parent's detection, settled child entry id) to verify
+        self._child_n: dict[str, int] = {}           # split parent -> sightings since its last child check
+        self._child_rr: dict[str, int] = {}          # split parent -> round-robin position among its children
+        self._child_miss: dict[str, int] = {}        # child -> consecutive checks that missed its signature
         self._rechecks: dict[str, Detection] = {}    # stale settled entry -> the detection that saw it again
         self._split_queue: dict[str, float] = {}     # parent entry -> stream time it was queued
         self._split_done: dict[str, float] = {}
@@ -327,15 +373,42 @@ class LiveClassifier:
                                       "spot_verify_weak", "spot_verify_opens", "spot_false_opens", "rechecks", "reopened", "deferred",
                                       "siblings_tried", "siblings_found", "siblings_absent", "followups",
                                       "followup_fields",
-                                      "overruns", "dropped", "steps", "splits", "children", "merged_on_verify")}
+                                      "overruns", "dropped", "steps", "splits", "children", "merged_on_verify", "stage1_batches",
+                                      "stage1_earlier", "carrier_explained", "merged_into_carrier", "child_checks", "child_check_ok",
+                                      "child_check_weak", "child_check_misses", "child_reopened", "child_check_runs")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
-                        "siblings": 0.0, "followups": 0.0}
+                        "siblings": 0.0, "followups": 0.0, "child_checks": 0.0}
         self.overrun_s = 0.0
         self.trace: list[dict] = []                  # one row per worked item (replay reports)
         self.spot_log: list[dict] = []               # spot checks that found new parameters (what contradicted)
         self._spot_suspect: dict[str, int] = {}      # entry -> consecutive spot checks that found new parameters
         self._spot_origin: dict[str, tuple] = {}     # entry opened by a spot check -> (entry checked, by what, stream time)
         self._share = {"intake_s": 0.0, "backlog_s": 0.0}   # time spent per queue (the intake share is kept over the run)
+        self.warm_up_s = 0.0
+        self._budget_total = 0.0                     # seconds of budget given to step() so far (check_share)
+
+    # ------------------------------------------------------------------ warm-up
+    def warm_up(self, source) -> float:
+        """Compile what the batched stage 1 runs on the device (CuPy kernels, FFT plans) before the stream starts, on
+        windows of `source` (a recording): a live receiver does this at start-up, so the first frames do not pay for
+        it. Nothing reaches the ledger or the learned costs. Returns the seconds it took (also `warm_up_s`)."""
+        t0 = time.perf_counter()
+        ch = self._channelizer_of(source) if self._engine() == "batch" else None
+        if ch is not None:
+            from ..core.tracks import Region
+            dur = min(0.05, 0.5 * ch.duration)
+            for frac, n in ((1 / 64, 4), (1 / 8, 2), (1 / 512, 1)):
+                bw = max(frac * ch.rate, 1e3)
+                regs = [Region("warm-up", ch.fc - 0.5 * bw, ch.fc + 0.5 * bw, 0.1 * dur, 0.5 * dur, 0, ch.rate, ch.fc, bw / 8, dur / 64, dur)]
+                t = Track(0, regs)
+                t.core = list(regs)
+                _track_stats(t, 1)
+                try:
+                    mb.measure_windows([(t, 0.0, dur)] * n, ch)
+                except Exception:  # noqa: BLE001  (a warm-up that fails changes nothing)
+                    pass
+        self.warm_up_s = time.perf_counter() - t0
+        return self.warm_up_s
 
     # ------------------------------------------------------------------ submit: the gate without measurement
     def submit(self, detections: list[Detection], now: float | None = None, look: str | None = None, count_frame: bool = True) -> list[DetectionLabel]:
@@ -385,6 +458,9 @@ class LiveClassifier:
     def _gate(self, d: Detection) -> DetectionLabel:
         led = self.ledger
         hits = led.geometry_match(d.f_lo, d.f_hi, d.bin_hz, ("settled", "parked"))
+        if not hits:
+            hits = led.carrier_match(d.f_lo, d.f_hi, d.bin_hz)        # a fragment of a verified licensed carrier
+            self.stats["carrier_explained"] += 1 if hits else 0
         if hits:
             e = hits[0]
             for h in hits:
@@ -399,6 +475,7 @@ class LiveClassifier:
             if e.parent and e.parent in led.entries:
                 led.entries[e.parent].children["seen_again"] = led.entries[e.parent].children.get("seen_again", 0) + 1
             self._maybe_resplit(e)
+            self._maybe_child_check(d, e)
             return self._label(d, self._explained_label(d, hits))
         pend = led.geometry_match(d.f_lo, d.f_hi, d.bin_hz, ("pending",))
         if pend:
@@ -466,12 +543,16 @@ class LiveClassifier:
     # ------------------------------------------------------------------ the work queues
     def _intake_items(self) -> list[tuple]:
         items = [("recheck", eid) for eid in self._rechecks]
-        led = self.ledger
-        unm = [e for e in led.entries.values() if e.state == "pending" and e.stage == "unmeasured"]
-        unm.sort(key=lambda e: (e.kind == "child", self._spot_labelled(e), -e.detections, e.first_seen))
-        items += [("measure", e.eid) for e in unm]
-        items += [("spot", i) for i in range(min(1, len(self._spots)))]
+        items += [("measure", e.eid) for e in self._unmeasured()]
+        if self._checks_allowed():
+            items += [("spot", i) for i in range(min(1, len(self._spots)))]
+            items += [("child", i) for i in range(min(1, len(self._child_checks)))]
         return items
+
+    def _checks_allowed(self) -> bool:
+        """Spot and child checks have used less than check_share of the budget given so far."""
+        used = self.seconds["spot"] + self.seconds["spot_verify"] + self.seconds["child_checks"]
+        return used <= self.cfg.check_share * self._budget_total
 
     def _spot_labelled(self, e: Entry) -> bool:
         """A settled entry (candidate or better) already labels most of this entry's box: a second look."""
@@ -551,8 +632,17 @@ class LiveClassifier:
 
     def _estimate(self, item: tuple) -> float:
         kind, key = item
+        if kind == "measure" and key in self._pre:
+            return self.cost.decide_s                                     # measured ahead: the look-up is left
+        if kind == "measure" and self.cost.n_stage1_batch:
+            ev = [x for x in self._evidence.get(key, ()) if x.source is not None]
+            if ev and self._batchable(ev):
+                return self.cost.stage1_entry_s            # this item measures a batch sized to the credit (_prefetch)
         if kind in ("measure", "spot"):
             return self.cost.stage1_s
+        if kind == "child":
+            c = self.ledger.entries.get(self._child_checks[0][1]) if self._child_checks else None
+            return self.cost.attempt_s([c.waveform_id], self.cfg.spot_verify_min_s) if (c is not None and c.waveform_id) else 0.0
         if kind == "recheck":
             e = self.ledger.entries.get(key)
             return self.cost.attempt_s([e.waveform_id] if e and e.waveform_id else [], 0.05) if e else 0.0
@@ -571,6 +661,7 @@ class LiveClassifier:
     def step(self, budget_s: float) -> dict:
         """Work the queues until the budget (plus carried credit) is spent. Returns what was done in this step."""
         self.stats["steps"] += 1
+        self._budget_total += float(budget_s)
         self.credit = min(self.credit + float(budget_s), self.cfg.max_credit_s)
         done = {"items": 0, "intake_s": 0.0, "backlog_s": 0.0, "split_s": 0.0, "deferred": 0, "overrun": False}
         if len(self.ledger.entries) and self.cfg.max_pending:
@@ -627,6 +718,8 @@ class LiveClassifier:
             return key in self._follow_queue and self._follow_queue[key] <= self.now and e is not None and self._follow_ready(e)
         if kind == "spot":
             return bool(self._spots)
+        if kind == "child":
+            return bool(self._child_checks)
         if kind == "recheck":
             return key in self._rechecks
         e = self.ledger.entries.get(key)
@@ -648,6 +741,9 @@ class LiveClassifier:
         elif kind == "spot":
             d, eid = self._spots.popleft()
             self._spot_check(d, eid)
+        elif kind == "child":
+            d, cid = self._child_checks.popleft()
+            self._child_check(d, cid)
         elif kind == "recheck":
             self._recheck(key, self._rechecks.pop(key))
         elif kind == "attempt":
@@ -683,6 +779,8 @@ class LiveClassifier:
             w0, w1 = 0.0, src.duration
         else:
             w0, w1 = max(0.0, loc0 - pad), min(src.duration, loc1 + pad)
+            if self.cfg.measure_quantize and self._batchable(dets):
+                w0, w1 = quantized_window(w0, w1, src.rate)
         view = WindowSource(src, w0, w1)
         regs, cregs = [], []
         for x in dets:
@@ -693,10 +791,27 @@ class LiveClassifier:
                                 x.rate or src.rate, x.fc_cap or src.fc, x.bin_hz, x.row_s or x.dur, x.frame_s or max(x.dur, 1e-6)))
         return view, regs, cregs, dets
 
-    def _measure(self, dets: list[Detection]) -> tuple:
-        """Stage 1 on these detections (one source): (track, sdw, decision, seconds). The track is built from the
-        detections as build_tracks would (band edges, duty, persistence over the frames they span, temporal class)."""
-        t0 = time.perf_counter()
+    def _engine(self) -> str:
+        """The stage-1 measurement engine: LiveConfig.measure_engine, else measure_batch.current_engine()."""
+        return self.cfg.measure_engine or mb.current_engine()
+
+    @staticmethod
+    def _channelizer_of(src):
+        """The Channelizer a batched measurement cuts windows of `src` from: a recording (CaptureIQ, its channelizer on
+        the default backend) or a Channelizer itself; None for anything else (a snippet is measured the legacy way)."""
+        if isinstance(src, CaptureIQ):
+            return src.channelizer()
+        if isinstance(src, Channelizer):
+            return src
+        return None
+
+    def _batchable(self, dets: list[Detection]) -> bool:
+        return self._engine() == "batch" and dets[-1].kind == "recording" and self._channelizer_of(dets[-1].source) is not None
+
+    def _track_of(self, dets: list[Detection]) -> tuple:
+        """(track, source view, detections) of these detections (one source): the track built as build_tracks would
+        (band edges, duty, persistence over the frames they span, temporal class), its regions in view time, and the
+        band-only IQ features of a recording."""
         view, regs, cregs, dets = self._windowed(dets)
         frames = max(1, max(r.frame for r in regs) - min(r.frame for r in regs) + 1)
         t = Track(0, regs)
@@ -710,15 +825,102 @@ class LiveClassifier:
                 t.iq = iq_features(ct, dets[-1].data_path, dets[-1].dtype, self.grids)
             except Exception as ex:  # noqa: BLE001
                 t.iq = {"error": f"{type(ex).__name__}: {str(ex)[:80]}"}
+        return t, view, dets
+
+    @staticmethod
+    def _legacy_sdw(t: Track, view) -> dict:
         try:
-            sdw = measure_track(t, view)
+            return measure_track(t, view)
         except (OutOfSpan, ValueError, IndexError) as ex:
-            sdw = {"measured": False, "error": f"{type(ex).__name__}: {str(ex)[:120]}"}
+            return {"measured": False, "error": f"{type(ex).__name__}: {str(ex)[:120]}"}
+
+    def _sdw_one(self, t: Track, view, dets: list[Detection]) -> dict:
+        """The SDW of one track on its view: the batched measurement (a batch of one) when the engine is batch and the
+        source is a recording, else measure_track."""
+        if self._batchable(dets) and isinstance(view, WindowSource):
+            return mb.measure_windows([(t, view.w0, view.w1)], self._channelizer_of(view.base),
+                                      fallback=lambda i: self._legacy_sdw(t, view))[0]
+        return self._legacy_sdw(t, view)
+
+    def _measure(self, dets: list[Detection], pre: tuple | None = None) -> tuple:
+        """Stage 1 on these detections (one source): (track, sdw, decision, seconds, band). `pre`: (track, view,
+        detections, sdw, seconds) measured ahead in a batch (_prefetch); its seconds are this entry's share."""
+        t0 = time.perf_counter()
+        if pre is not None:
+            t, view, dets, sdw, dt_pre = pre
+        else:
+            t, view, dets = self._track_of(dets)
+            sdw, dt_pre = self._sdw_one(t, view, dets), 0.0
         band = self._band_stats(dets[-1].look, t, sdw, dets[-1].src_t0 + view.w0)
         dn = decide_v2(t, sdw, band, self.library, self.cfg.margin)
-        dt = time.perf_counter() - t0
+        if pre is not None:
+            self.cost.learn_decide(time.perf_counter() - t0)
+        dt = time.perf_counter() - t0 + dt_pre
         self.cost.learn_stage1(dt)
         return t, sdw, dn, dt, band
+
+    def _intake_evidence(self, eid: str) -> list[Detection]:
+        """The detections intake measures for a pending entry: the newest and those of its source within
+        measure_window_s before it (empty: no IQ)."""
+        ev = [x for x in self._evidence.get(eid, []) if x.source is not None]
+        if not ev:
+            return []
+        newest = ev[-1]
+        return [x for x in ev[:-1] if x.source is newest.source and newest.end - x.t0 <= self.cfg.measure_window_s] + [newest]
+
+    def _unmeasured(self) -> list[Entry]:
+        """Unmeasured pending entries in intake order (children last, second looks after first ones, most seen first)."""
+        unm = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured"]
+        unm.sort(key=lambda e: (e.kind == "child", self._spot_labelled(e), -e.detections, e.first_seen))
+        return unm
+
+    def _prefetched(self, eid: str, ev: list[Detection]) -> tuple | None:
+        """The stage-1 result of this entry measured ahead in a batch; else, with the batch engine, measure it now in
+        one batch with the other unmeasured entries (_prefetch). A result measured in an earlier step, before more
+        detections of the entry arrived, is used as it is (counted in stats["stage1_earlier"]): the work is done, and
+        the detections it was measured on are the entry's own; the novelty test and the attempts see the new ones."""
+        p = self._pre.pop(eid, None)
+        if p is not None:
+            if p[0] != tuple(x.det_id for x in ev):
+                self.stats["stage1_earlier"] += 1
+            return p[1]
+        if not self._batchable(ev):
+            return None
+        self._prefetch(eid)
+        p = self._pre.pop(eid, None)
+        return p[1] if p is not None else None
+
+    def _prefetch(self, first: str) -> None:
+        """Measure entry `first` and the next unmeasured entries (intake order) in batched calls, one per recording
+        (stage1_lut.measure_batch.measure_windows: each on its own window, windows of equal length in one batch), as
+        many as the credit pays for at the learned seconds per entry (at most measure_batch_max; the first batch, before
+        anything is learned, at most 16). Results wait in _pre (with the detections measured); each entry is charged
+        its share of the batch's time."""
+        order = [first] + [e.eid for e in self._unmeasured() if e.eid != first and e.eid not in self._pre]
+        cap = self.cfg.measure_batch_max if self.cost.n_stage1_batch else min(16, self.cfg.measure_batch_max)
+        cap = max(1, min(cap, int(max(self.credit, 0.0) / max(self.cost.stage1_entry_s, 1e-3)) if self.credit < self.cfg.max_credit_s else cap))
+        jobs: dict[int, list] = {}
+        n = 0
+        for eid in order:
+            if n >= cap:
+                break
+            ev = self._intake_evidence(eid)
+            if not ev or not self._batchable(ev):
+                continue
+            t0 = time.perf_counter()
+            t, view, dets = self._track_of(ev)
+            jobs.setdefault(id(view.base), []).append((eid, tuple(x.det_id for x in ev), t, view, dets, time.perf_counter() - t0))
+            n += 1
+        for grp in jobs.values():
+            t0 = time.perf_counter()
+            base = grp[0][3].base
+            sdws = mb.measure_windows([(t, view.w0, view.w1) for _, _, t, view, _, _ in grp], self._channelizer_of(base),
+                                      fallback=lambda i, g=grp: self._legacy_sdw(g[i][2], g[i][3]))
+            dt = time.perf_counter() - t0
+            self.cost.learn_stage1_batch(dt + sum(j[5] for j in grp), len(grp))
+            self.stats["stage1_batches"] += 1
+            for (eid, key, t, view, dets, dt_track), sdw in zip(grp, sdws):
+                self._pre[eid] = (key, (t, view, dets, sdw, dt_track + dt / len(grp)))
 
     def _band_stats(self, look: str, t: Track, sdw: dict, offset: float) -> dict:
         """Hop / ACK / advertising-triplet statistics of a band from the coarse bursts of the recent measurements in
@@ -749,14 +951,13 @@ class LiveClassifier:
         e = led.entries.get(eid)
         if e is None or e.state != "pending" or e.stage != "unmeasured":
             return
-        ev = [x for x in self._evidence.get(eid, []) if x.source is not None]
+        ev = self._intake_evidence(eid)
         if not ev:
             e.stage = "measured"
             self._park(e, "no IQ to measure")
             return
         newest = ev[-1]
-        ev = [x for x in ev[:-1] if x.source is newest.source and newest.end - x.t0 <= self.cfg.measure_window_s] + [newest]
-        t, sdw, dn, dt, band = self._measure(ev)
+        t, sdw, dn, dt, band = self._measure(ev, self._prefetched(eid, ev))
         self.stats["measured"] += 1
         self.seconds["children" if e.kind == "child" else "stage1"] += dt
         if e.kind == "child":
@@ -906,7 +1107,7 @@ class LiveClassifier:
             else:
                 self._park(n, "no stage-1 candidate (spot check)")
 
-    def _spot_verify(self, e: Entry, d: Detection, p: Params) -> tuple[str, str]:
+    def _spot_verify(self, e: Entry, d: Detection, p: Params, bucket: str = "spot_verify") -> tuple[str, str]:
         """("verified" | "missed" | "untested", why). Runs the entry waveform's verifier (stage 2 only) on a window as long as
         the one that last verified the entry, ending at the detection, when the detection measured at least
         spot_verify_margin_db above the verifier's min_snr_db (window at least spot_verify_min_s). A detection too weak (or
@@ -935,8 +1136,8 @@ class LiveClassifier:
         except Exception as ex:  # noqa: BLE001
             state, why = "untested", f"verifier error {type(ex).__name__}"
         dt = time.perf_counter() - t0
-        self.seconds["spot_verify"] += dt
-        self.stats["spot_verify_runs"] += 1
+        self.seconds[bucket] += dt
+        self.stats["spot_verify_runs" if bucket == "spot_verify" else "child_check_runs"] += 1
         return state, why
 
     # ------------------------------------------------------------------ stages 2 / 3
@@ -1004,6 +1205,9 @@ class LiveClassifier:
         best_cl, best_win, secs = None, None, 0.0
         for view, win_s, own, ids in wins:
             dn = self._ladder_view(decide_v2(t, sdw, band, self.library, self.cfg.margin))   # fresh matches: the ladder edits them
+            if (e.level == Level.VERIFIED and e.waveform_id and not e.alternatives
+                    and any(e.waveform_id in m.entry.get("waveforms", []) for m in dn[1])):
+                dn = self._only(dn, e.waveform_id)        # verified, waiting for more signal: only its waveform is tried again
             t0 = time.perf_counter()
             best, cl = cascade.apply_ladder(t, sdw, dn[0], dn[1], view, self.cfg.max_protocols, None, dn.alternatives)
             dt = time.perf_counter() - t0
@@ -1048,6 +1252,7 @@ class LiveClassifier:
         return nxt >= 1.5 * last_window_s and src is not None and src.duration >= 1.2 * last_window_s
 
     def _channel_of(self, cl) -> tuple | None:
+        """(centre, width) of the channel a verified or confirmed result places the entry on, or None (box-rule waveforms)."""
         w = cl.waveform_id
         fc = None
         for v in cl.verify:
@@ -1063,6 +1268,41 @@ class LiveClassifier:
         if not _channelized(obj) or width <= 0:
             return None                                  # the waveform has no channel of its own: keep the footprints
         return (fc, width)
+
+    def _carrier_of(self, cl, e: Entry, ch) -> tuple | None:
+        """(centre, occupied width) of a licensed carrier (ledger.CARRIER_MAX_HZ) the result verified, else None: an LTE
+        cell whose MIB was read dl_bandwidth_rb x 180 kHz; otherwise the widest of the verifier's band, the band centred on
+        the carrier that a detector box of the entry spans, and (LTE) the occupied block of the band around it
+        (_occupied_width); at most the waveform's widest carrier."""
+        w = cl.waveform_id
+        cap = CARRIER_MAX_HZ.get(w)
+        if cap is None or ch is None:
+            return None
+        fc, width = ch
+        d = next((x for x in cl.demod if x.waveform_id == w and x.ok), None)
+        rb = (d.fields or {}).get("dl_bandwidth_rb") if (d is not None and w == "lte_downlink") else None
+        if rb:
+            return (fc, max(width, min(cap, float(rb) * 180e3)))
+        span = [2.0 * min(fc - fp.f_lo, fp.f_hi - fc) for fp in e.footprints if fp.f_lo <= fc <= fp.f_hi]
+        span.append(self._occupied_width(e, w, fc, cap))
+        return (fc, max([width] + [min(cap, x) for x in span]))
+
+    def _occupied_width(self, e: Entry, w: str, fc: float, cap: float) -> float:
+        """The symmetric width around `fc` of the occupied block of the band that holds it, from the PSD of the newest
+        detection's source over the last 50 ms (LTE carriers whose MIB was not read; the entry may have been born from a
+        fragment, whose box says nothing of the carrier's width). 0 when it cannot be measured."""
+        if w != "lte_downlink":
+            return 0.0
+        d = self._last_det.get(e.eid)
+        if d is None or d.source is None or d.kind == "snippet":
+            return 0.0
+        from ..stage2_verify.waveforms.lte_downlink import occupied_block
+        end = max(0.0, min(d.source.duration, self.now - d.src_t0, d.end - d.src_t0))
+        try:
+            blk = occupied_block(WindowSource(d.source, max(0.0, end - 0.05), end), fc, cap)
+        except Exception:  # noqa: BLE001
+            return 0.0
+        return 0.0 if blk is None else 2.0 * min(fc - blk[0], blk[1] - fc)
 
     def _verified(self, e: Entry, cl, own: Detection | None) -> None:
         led = self.ledger
@@ -1088,14 +1328,18 @@ class LiveClassifier:
                     ev.popleft()
             if cl.level > other.level:
                 self._apply_cl(other, cl, ch)
+                other.carrier = self._carrier_of(cl, other, ch) or other.carrier
                 if other.level == Level.CONFIRMED and other.state == "pending":
                     self._settle(other, "confirmed (merged on verify)")
             self.stats["merged_on_verify"] += 1
             self._fold_members(e, other)
             self._forget(e.eid)
             led.remove(e.eid)
+            self._absorb_fragments(other)
             return
         self._apply_cl(e, cl, ch)
+        e.carrier = self._carrier_of(cl, e, ch) or e.carrier
+        self._absorb_fragments(e)
         self.stats["verified" if cl.level == Level.VERIFIED else "confirmed"] += 1
         if own is not None and cl.level == Level.CONFIRMED:
             self._label(own, DetectionLabel(own.det_id, e.label, "own_decode", "confirmed", 1.0, [e.eid], e.library_entry))
@@ -1108,6 +1352,96 @@ class LiveClassifier:
             self._relabel_members(e)
         else:
             self._settle(e, f"verified; not confirmed in {len(e.attempts)} attempts")
+
+    def _absorb_fragments(self, c: Entry) -> None:
+        """A verified licensed carrier (ledger.carrier_channel) takes in the unknown entries inside its band: pieces of
+        it the detector drew before it was verified (pending or parked, `signal`, no live sub-channels, every footprint
+        inside the band). Their boxes become its footprints and their detections its own."""
+        if not carrier_channel(c):
+            return
+        lo, hi = c.carrier[0] - 0.5 * c.carrier[1], c.carrier[0] + 0.5 * c.carrier[1]
+        for o in self.ledger.overlap(lo, hi, ("pending", "parked")):
+            if (o.eid != c.eid and o.kind == "detection" and o.level < Level.CANDIDATE and not self._live_children(o)
+                    and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in o.footprints)):
+                self._fold(o, c, "merged_into_carrier")
+
+    def _live_children(self, e: Entry) -> bool:
+        """A split parent whose sub-channels are still in the ledger (a parent whose children were all dropped is a box
+        like any other)."""
+        return bool(e.children) and any(x.parent == e.eid for x in self.ledger.entries.values())
+
+    def _carrier_holding(self, e: Entry) -> Entry | None:
+        """The verified licensed carrier whose band holds every box of an unknown entry (level below CANDIDATE, not a
+        split parent), or None."""
+        if e.level >= Level.CANDIDATE or e.kind != "detection" or self._live_children(e):
+            return None
+        cars = [c for c in self.ledger.entries.values() if c.eid != e.eid and carrier_channel(c) and c.state in ("settled", "pending")
+                and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in e.footprints)]
+        return max(cars, key=lambda c: (int(c.level), c.detections), default=None)
+
+    def _maybe_child_check(self, d: Detection, e: Entry) -> None:
+        """A split parent seen again (the detector keeps drawing the merged box, never its sub-channels): every
+        child_check_every-th sighting queues a check of one of its settled children (in turn), so a newcomer on a
+        sub-channel is found as a spot check finds one on an ordinary entry."""
+        lab = e.children.get("labelled") if e.children else None
+        if not lab or not self.cfg.child_check_every or d.source is None:
+            return
+        n = self._child_n.get(e.eid, 0) + 1
+        self._child_n[e.eid] = n
+        if n < self.cfg.child_check_every:
+            return
+        kids = list(dict.fromkeys(k["entry"] for k in lab if k.get("entry") in self.ledger.entries
+                                  and self.ledger.entries[k["entry"]].state == "settled"))
+        miss = [k for k in kids if self._child_miss.get(k)]
+        if not kids:
+            return
+        self._child_n[e.eid] = 0
+        if miss:                                         # a child that missed is checked again first
+            cid = miss[0]
+        else:
+            i = self._child_rr.get(e.eid, 0)
+            cid = kids[i % len(kids)]
+            self._child_rr[e.eid] = i + 1
+        self._child_checks.append((d, cid))
+
+    def _child_check(self, d: Detection, cid: str) -> None:
+        """The parent's detection cut to the child's channel is measured (stage 1: is the channel on at that moment?)
+        and, when strong enough, the child's own verifier runs on a window ending there (_spot_verify, stage 2 only). A
+        channel that is off or too weak tells nothing (a P25 voice channel is idle between calls). Found: nothing to do.
+        Missed spot_confirm times in a row: the child is re-opened (pending, measured on that cut) for the full ladder."""
+        c = self.ledger.entries.get(cid)
+        if c is None or c.state != "settled":
+            return
+        self.stats["child_checks"] += 1
+        lo, hi = (c.channel[0] - 0.5 * c.channel[1], c.channel[0] + 0.5 * c.channel[1]) if c.channel else (c.f_lo, c.f_hi)
+        dc = Detection(lo, hi, d.t0, d.dur, d.source, d.src_t0, d.kind, d.frame, min(d.bin_hz, hi - lo), d.row_s, d.frame_s, d.look,
+                       d.rate, d.fc_cap, d.data_path, d.dtype, parent=c.parent, det_id=d.det_id, meta=dict(d.meta))
+        t, sdw, dn, dts, band = self._measure([dc])
+        self.seconds["child_checks"] += dts
+        p = params_from_sdw(sdw, t.f_lo, t.f_hi, t.temporal)
+        state, why = self._spot_verify(c, dc, p, bucket="child_checks")
+        if state != "missed":
+            self._child_miss.pop(cid, None)
+            self.stats["child_check_ok" if state == "verified" else "child_check_weak"] += 1
+            return
+        self.stats["child_check_misses"] += 1
+        n = self._child_miss.get(cid, 0) + 1
+        if n < self.cfg.spot_confirm:
+            self._child_miss[cid] = n
+            par = self.ledger.entries.get(c.parent)
+            if par is not None:
+                self._child_n[par.eid] = max(self.cfg.child_check_every - 1, 0)   # check it again at the parent's next sighting
+            return
+        self._child_miss.pop(cid, None)
+        self.stats["child_reopened"] += 1
+        c.state, c.stage, c.note = "pending", "measured", f"re-opened: {why}"[:200]
+        c.attempts = []
+        self._evidence[cid] = deque([dc])
+        self._last_det[cid] = dc
+        self._s1[cid] = (t, sdw, band)
+        self._set_stage1(c, t, dn, dc.rate or dc.source.rate)
+        if not c.waveforms:
+            self._drop_child(c, "re-opened: stage 1 only")
 
     def _reach(self, e: Entry, what: str) -> None:
         e.reached.setdefault(what, round(self.now, 4))
@@ -1130,6 +1464,7 @@ class LiveClassifier:
     def _settle(self, e: Entry, why: str) -> None:
         self._reach(e, "settled")
         e.state, e.note = "settled", why
+        self._absorb_fragments(e)                        # pieces of a carrier that arrived while it waited to confirm
         self.stats["settled"] += 1
         self._done_pending(e)
         if self.cfg.siblings and e.kind != "sibling" and e.level >= Level.CANDIDATE:
@@ -1142,6 +1477,10 @@ class LiveClassifier:
     def _park(self, e: Entry, why: str) -> None:
         if e.kind == "child":
             self._drop_child(e, why)
+            return
+        car = self._carrier_holding(e)
+        if car is not None:                              # an unknown piece of a verified licensed carrier is the carrier
+            self._fold(e, car, "merged_into_carrier")
             return
         self._reach(e, "parked")
         e.state, e.note = "parked", why
@@ -1222,11 +1561,13 @@ class LiveClassifier:
 
     def _forget(self, eid: str) -> None:
         for d in (self._evidence, self._s1, self._next_ok, self._frame0, self._last_frame, self._explained_n, self._last_spot,
-                  self._split_queue, self._members, self._last_det, self._spot_origin, self._follow_queue):
+                  self._split_queue, self._members, self._last_det, self._spot_origin, self._follow_queue, self._pre):
             d.pop(eid, None)
         for k in [k for k in self._sib_queue if k[0] == eid]:
             del self._sib_queue[k]
         self._rechecks.pop(eid, None)
+        for d in (self._child_n, self._child_rr, self._child_miss):
+            d.pop(eid, None)
 
     # ------------------------------------------------------------------ ageing: the cheap re-check
     def _recheck(self, eid: str, d: Detection) -> None:
@@ -1297,6 +1638,17 @@ class LiveClassifier:
         for m in matches:
             co = set(m.entry.get("coexist") or [])
             cp[id(m)] = replace(m, entry={**m.entry, "waveforms": [w for w in m.entry.get("waveforms", []) if w not in co]}) if co else m
+        from ..stage1_lut.band_score import Decision
+        return Decision(cp[id(best)] if best is not None else None, [cp[id(m)] for m in matches], why,
+                        [cp.get(id(m), m) for m in dn.alternatives])
+
+    def _only(self, dn, w: str):
+        """The stage-1 decision with every record's `waveforms:` cut to `w` (or to nothing): an entry that verified `w` and
+        waits for more signal to confirm it does not try the other waveforms again (on 700 MHz an LTE carrier verified
+        at attempt 0 tried NR at 7-27 s of work per second of signal on every later attempt)."""
+        from dataclasses import replace
+        best, matches, why = dn
+        cp = {id(m): replace(m, entry={**m.entry, "waveforms": [x for x in m.entry.get("waveforms", []) if x == w]}) for m in matches}
         from ..stage1_lut.band_score import Decision
         return Decision(cp[id(best)] if best is not None else None, [cp[id(m)] for m in matches], why,
                         [cp.get(id(m), m) for m in dn.alternatives])
