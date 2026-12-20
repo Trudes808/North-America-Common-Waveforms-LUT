@@ -63,7 +63,8 @@ def cmd_classify(a) -> int:
         t0 = time.time()
         with mb.engine(a.measure):
             tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode,
-                                                           a.max_decode_tracks, band_evidence=a.band_evidence)
+                                                           a.max_decode_tracks, band_evidence=a.band_evidence,
+                                                           box_estimates=not a.no_box_estimates)
         all_rows.extend(rows)
         if a.split_wide:
             from .pipeline.subchannels import split_capture
@@ -126,6 +127,9 @@ def add_classify(sub) -> None:
                     help="label a track from whatever its verifiers find in its band over the whole recording, every skipped "
                          "waveform using one of the four tries, no coexisting waveforms (the ladder before phase 5F; by default "
                          "a track is labelled only from the evidence inside its own detector regions)")
+    ap.add_argument("--no-box-estimates", action="store_true",
+                    help="lut_boxes.csv: a box of a bursty track without evidence of its own stays `signal` (default: it takes the "
+                         "track's label as a candidate estimate, `~label`, how = track estimate)")
     ap.add_argument("--measure", choices=mb.ENGINES, default=None,
                     help="SDW measurement: batch (all tracks at once, NumPy or CuPy per NACW_BACKEND) or legacy (measure_track "
                          "per track); default $NACW_MEASURE, else batch")

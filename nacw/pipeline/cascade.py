@@ -21,6 +21,13 @@ analysed time (an FM station, an LTE or ATSC carrier) owns its whole band. A wav
 the four tries; a settled track also tries its record's `coexist:` waveforms (`coexist` column, nacw:coexist); a track
 whose boxes hold two emitters takes the waveform that explains most of them. `--band-evidence` restores the ladder
 before phase 5F. The live loop (pipeline.scheduler) keeps the channel-level ladder.
+Every detection box (phase 6B): the whole-band results of the ladder are kept in a pool (pipeline.boxes.ResultPool) and
+each detector region is labelled from the events inside it (pipeline.boxes.label_boxes: Bluetooth BR/EDR and LE data
+re-score a lone packet against the identities confirmed elsewhere in the recording; a box of an always-on track takes
+the track's label; a box of a bursty track without evidence of its own takes the track's label as a candidate
+estimate). The track row keeps the label 5F computes and gains its box counts (boxes_confirmed / _verified /
+_candidate / _detected, box_labels); the boxes go to lut_boxes.csv and each region's SigMF annotation carries its own
+box label (annotate(..., region=)).
 CLI: `nacw classify`. Moved from lut_classify.py; stage modules are reached through nacw.core.registry by the
 `waveforms:` ids of the entries.
 """
@@ -44,7 +51,7 @@ from ..stage1_lut.measure import measure_band
 from ..stage1_lut.measure_batch import extract_backend, measure_all
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence, ladder
 
-VERSION = "nacw classify 0.5 (phase 5F: each track labelled from its own evidence)"
+VERSION = "nacw classify 0.6 (phase 6B: each detection box labelled from its own evidence)"
 PREFIX = ESTIMATE_PREFIX
 
 
@@ -382,11 +389,13 @@ def observed_time(cap: dict, tracks: list) -> list[tuple[float, float]] | None:
 
 
 def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: bool = True, max_tracks: int = 600, quiet: bool = False,
-                attempt_decode: bool = False, max_decode_tracks: int = 400, band_evidence: bool = False):
+                attempt_decode: bool = False, max_decode_tracks: int = 400, band_evidence: bool = False, box_estimates: bool = True):
     """Classify one capture (module docstring). Phase 5F: the ladder labels each track from its own evidence (the
     events inside its detector regions, pipeline.attribution), a skipped waveform does not use one of the four tries,
     and a settled track tries its record's coexisting waveforms; `band_evidence=True` turns the three off (a track takes
-    whatever its verifiers find in its band over the whole recording, the behaviour before phase 5F)."""
+    whatever its verifiers find in its band over the whole recording, the behaviour before phase 5F). Phase 6B: then
+    every box gets its own label (add_box_labels; `box_estimates=False`: a box of a bursty track without own evidence
+    stays `signal` instead of taking the track's label as a candidate estimate)."""
     t0 = time.time()
     tracks = build_tracks(cap["regions"], cap["n_frames"])
     capiq = None
@@ -483,12 +492,12 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
         n_c = sum(1 for r in rows if r["level"] == "confirmed")
         n_v = sum(1 for r in rows if r["level"] == "verified")
         print(f"   {stem}: stages 2 / 3 attempted on {n_dec} tracks ({t_dec:.0f} s): {n_c} confirmed, {n_v} verified", flush=True)
-    cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet)
+    cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates)
     return tracks, rows, sdws, band
 
 
 def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf: dict, band_evidence: bool = False,
-                   quiet: bool = True) -> dict:
+                   quiet: bool = True, estimates: bool = True) -> dict:
     """Phase 6B: a label and a level for every box (pipeline.boxes.label_boxes); each row gains the per-track counts
     (boxes_confirmed / _verified / _candidate / _detected, box_labels), `_boxes` (its BoxLabels in time order, for
     lut_boxes.csv) and `_box_of` (region id -> BoxLabel, for annotate). With band_evidence every box takes its track's
@@ -506,7 +515,7 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
                                       r["_class"].waveform_id if r.get("_class") is not None else "", r.get("entry", ""), HOW_INHERIT)
                              for k, reg in enumerate(sorted(t.regions, key=lambda x: (x.t0, x.f_lo)))]
     else:
-        by_tid = label_boxes(tracks, rows, pool, obs, s1_conf)
+        by_tid = label_boxes(tracks, rows, pool, obs, s1_conf, estimate=estimates)
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
         r.update(track_counts(bs))
@@ -563,7 +572,8 @@ def annotate(a: dict, row: dict, region=None) -> None:
     nacw:resolved_by once a later stage settled it).
     Phase 6B: with the `region` the annotation is (and the row's box labels, `_box_of`), core:label, nacw:level,
     nacw:confidence, nacw:waveform and nacw:entry are that box's own (pipeline.boxes), with nacw:box ({how, own_events,
-    evidence, also}); every nacw:* field of the track's row moves into nacw:track ({track, label, level, ...}); the
+    evidence, also}); every nacw:* field of the track's row moves into nacw:track ({track, label, level, ...}), and
+    nacw:payload / nacw:encryption stay beside the box's label when the box verified the track's own waveform; the
     argus:* estimate keys stay the track's stage-1 estimate."""
     best = row["_best"]
     cl = row.get("_class")
@@ -583,6 +593,10 @@ def annotate(a: dict, row: dict, region=None) -> None:
             a["nacw:waveform"] = bx.waveform
         if bx.entry:
             a["nacw:entry"] = bx.entry
+        if bx.level >= Level.VERIFIED and bx.waveform and bx.waveform == track.get("waveform"):
+            for k in ("payload", "encryption"):                 # what the track's decode says of this waveform's payload
+                if k in track:
+                    a["nacw:" + k] = track[k]
         a["nacw:box"] = {"how": bx.how, "own_events": bx.n_events, **({"evidence": bx.evidence[:240]} if bx.evidence else {}),
                          **({"also": [{"waveform": w, "level": Level(lv).name.lower()} for w, lv in bx.also]} if bx.also else {})}
 
