@@ -55,6 +55,7 @@ from ...core.dsp.resample import resample_to
 from ...core.dsp.segments import run_labels, segment_median
 from ...core.fec.window_code import byte_tables, error_table, lookup, sliding_words, window_syndromes
 from ...core.dsp.recent import RecentResults
+from ...core.events import burst_event, burst_index
 from ..base import LOG10_2, Verifier, log10_ball
 
 WAVEFORM_ID = "bluetooth_classic"
@@ -358,6 +359,31 @@ def bound(hits: list[dict], n_win: int, max_k: int = 8) -> tuple[float | None, s
     return min(0.0, best + math.log10(3)), kind, by_lap
 
 
+# ------------------------------------------------------------------------------------------ events (phase 5F)
+HOP_HZ = 1.0e6                         # a BR packet's energy: its 1 MHz hop channel around the burst's own carrier
+HIT_KEYS = ("lap", "n_err", "pre_err", "trl_err", "has_header", "hdr", "hdr_bad", "id_packet", "dev_hz", "burst_us",
+            "sample", "phase", "sym", "pol")
+
+
+def hit_events(fe: FskFront, hits: list[dict], fc: float, kind: str = "packet", bits: float = 0.0) -> list:
+    """One Event per access-code hit: the burst it was found in, on the burst's own carrier (the hop channel + the
+    burst's median offset: no common centring here), its own term hit_log10_p, grouped by LAP; `stats` keeps the hit's
+    fields the bound and the demodulator read (never written out)."""
+    out = []
+    for h in hits:
+        i = burst_index(fe.start, fe.end, h["sample"])
+        f = fc + (float(fe.dc[i]) if 0 <= i < len(fe.dc) else 0.0)
+        out.append(burst_event(fe.start, fe.end, fe.fs, i, h["sample"], f, HOP_HZ, kind, min_s=366e-6,
+                               log10_p=hit_log10_p(h), bits=bits, group=h["lap"],
+                               stats={k: h[k] for k in HIT_KEYS if k in h}))
+    return out
+
+
+def hits_of(events: list) -> list[dict]:
+    """The hit dicts back from events (the bound and the per-LAP decode read them)."""
+    return [dict(e.stats) for e in events]
+
+
 # ------------------------------------------------------------------------------------------ the verifier
 _RECENT = RecentResults(size=2)          # neighbouring tracks on one channel share the band's search (core/dsp/recent.py)
 
@@ -381,8 +407,18 @@ class BluetoothClassicVerifier(Verifier):
     sources = ("Bluetooth Core Specification 6.0 Vol 2 Part B 6.3 (access code), 1.2 (LAP, GIAC / DIAC)",
                "libbtbb lib/src/bluetooth_packet.c (PN, generator, Barker, sync-word tables reproduced bit for bit)")
 
+    evidence_form = "events"           # one event per access code (its burst, its carrier, its LAP, hit_log10_p)
+
     def centres(self, em, cand=None):
         return hop_channels(em.fc, em.bw)
+
+    def bound_events(self, events, search):
+        """The three bounds of `bound` (one sync word, an inquiry access code, one LAP on k distinct packets) over these
+        events, N = the windows of the whole search."""
+        if not events:
+            return None
+        pfa, _, _ = bound(hits_of(events), int(search.get("n", 1)))
+        return pfa
 
     def verify(self, em, cand=None):
         """Base-class verify, remembered per (capture, time window, channels, SNR skip): the result depends on nothing
@@ -397,9 +433,11 @@ class BluetoothClassicVerifier(Verifier):
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         hits, n_win = search(fe)
-        pfa, kind, by_lap = bound(hits, n_win)
+        _, kind, by_lap = bound(hits, n_win)
         good = [h for hs in by_lap.values() for h in hs]
         good.sort(key=lambda h: h["sample"])
+        events = hit_events(fe, good, fc)
+        pfa = self.bound_events(events, {"n": n_win})
         share = len(good) / max(len(fe.start), 1)
         n_lap = len(by_lap)
         rep = sum(1 for hs in by_lap.values() if len(distinct_packets(hs)) >= 2)
@@ -415,7 +453,8 @@ class BluetoothClassicVerifier(Verifier):
         else:
             ev = f"no BR/EDR sync word in {len(fe.start)} bursts ({n_win} windows)"
         r = self.result(pfa if good else None, score=float(len(good)), evidence=ev, measurements=meas,
-                        handoff={"hits": good, "windows": n_win, "_front_end": fe, "channel": int(round((fc - CHANNELS_HZ[0]) / 1e6))})
+                        handoff={"hits": good, "windows": n_win, "_front_end": fe, "channel": int(round((fc - CHANNELS_HZ[0]) / 1e6))},
+                        events=events, search={"n": n_win})
         if r.verified and share < MIN_SHARE:
             # the signature is there, but BR/EDR is a small part of the band (a BLE advertising channel, Wi-Fi): stage 2
             # sees the whole capture in the box's band, not the box's own bursts, so it does not label the box BR/EDR

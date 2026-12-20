@@ -31,6 +31,7 @@ import numpy as np
 from ...core.backend import to_host, xp_of
 from ...core.dsp import vsb
 from ...core.dsp import vsb_eq
+from ...core.events import span_event
 from ..base import Verifier
 
 WAVEFORM_ID = "atsc_tv"
@@ -50,6 +51,28 @@ def front_end(iq, fs: float):
     x = iq if iq.ndim == 2 else iq[None, :]
     n = min(int(x.shape[-1]), int(MAX_WINDOW_S * fs))
     return vsb.vsb_front_end(xp.ascontiguousarray(x[:, :n]), fs, chunk_segments=CHUNK_SEGMENTS)
+
+
+CHANNEL_HZ = 6.0e6                  # an event's band: the 6 MHz channel
+
+
+def segment_time(fe, fs: float, segment: float, row: int = 0) -> float:
+    """Seconds from the cut's start at which segment `segment` of the front end's stream begins (its first full
+    segment sync at fe.seg_start, segments 832 symbols at the measured symbol clock)."""
+    seg0 = float(to_host(xp_of(fe.symbols).asarray(fe.seg_start).reshape(-1))[row])
+    ppm = float(to_host(xp_of(fe.symbols).asarray(fe.clock_ppm).reshape(-1))[row])
+    return seg0 / fs + float(segment) * vsb.SEGMENT_SYMBOLS / (vsb.SYMBOL_RATE * (1 + ppm * 1e-6))
+
+
+def field_events(fe, fs: float, fc: float, r: dict, row: int = 0) -> list:
+    """One Event per field sync of the window (phase 5F): its 832-symbol segment (field phase + 313 k), the 6 MHz
+    channel, stats = its PN511 signs agreeing / compared; AtscTvVerifier.bound_events adds them up."""
+    out = []
+    t_seg = vsb.SEGMENT_SYMBOLS / vsb.SYMBOL_RATE
+    for k, a in enumerate(r["agree_per_field"]):
+        t = segment_time(fe, fs, r["field_phase"] + vsb.FIELD_SEGMENTS * k, row)
+        out.append(span_event(t, t + t_seg, fc, CHANNEL_HZ, "field sync", stats={"agree": int(a), "compared": vsb_eq.PN511_LEN}))
+    return out
 
 
 def hypotheses(n_samples2: int) -> float:
@@ -127,6 +150,17 @@ class AtscTvVerifier(Verifier):
     sources = ("ATSC A/53 Part 2 (via GNU Radio gr-dtv atsc_consts.h, atsc_field_sync_mux_impl.cc, atsc_pnXXX_impl.h)",
                "47 CFR 73.682(d)")
 
+    evidence_form = "events"            # one event per field sync (every 24.2 ms): its PN511 signs agreeing / compared
+
+    def bound_events(self, events, search):
+        """P(Bin(511 x fields, 1/2) >= agreements) x H over these field syncs, H the hypotheses of the whole search
+        (search["log10_hyp"]): the module bound, for the band and for any track's own fields."""
+        n = sum(int(e.stats.get("compared", 0)) for e in events)
+        if n <= 0:
+            return None
+        k = sum(int(e.stats.get("agree", 0)) for e in events)
+        return min(0.0, vsb_eq.log10_binom_tail_half(n, k) + float(search.get("log10_hyp", 0.0)))
+
     def centres(self, em, cand=None):
         """TV channels the box covers by at least half a channel (3 MHz), nearest the box centre first: detector boxes
         of adjacent stations merge into n x 6 MHz, and a narrow box (an ATSC pilot alone, a wireless microphone) is
@@ -139,7 +173,9 @@ class AtscTvVerifier(Verifier):
         fe = front_end(iq, fs)
         r = search(fe)[0]
         ok_field = r["compared"] > 0
-        lp = r["log10_pfa"] if ok_field else None
+        events = field_events(fe, fs, fc, r)
+        size = {"log10_hyp": r["log10_hyp"]}
+        lp = self.bound_events(events, size) if ok_field else None
         meas = {k: r[k] for k in ("pilot_offset_hz", "pilot_snr_db", "comb_z", "clock_ppm", "mer_unequalised_db",
                                   "pn511_psr_db", "echo_delay_us", "echo_rel_db", "n_fields", "agree", "compared",
                                   "parities", "parity_alternates", "fold_score")}
@@ -155,7 +191,8 @@ class AtscTvVerifier(Verifier):
             ev = "no whole field sync in the window"
         handoff = {"field_phase": r["field_phase"], "parity0": r["parity0"], "n_fields": r["n_fields"],
                    "n_segments": r["n_segments"], "_front_end": fe}
-        return self.result(lp, score=float(r["agree"] - r["compared"] / 2), evidence=ev, measurements=meas, handoff=handoff)
+        return self.result(lp, score=float(r["agree"] - r["compared"] / 2), evidence=ev, measurements=meas, handoff=handoff,
+                           events=events, search=size)
 
 
 VERIFIER = AtscTvVerifier()

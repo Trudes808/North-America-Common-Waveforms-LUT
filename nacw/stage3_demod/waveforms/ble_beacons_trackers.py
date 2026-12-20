@@ -24,7 +24,9 @@ WAVEFORM_ID = s2.WAVEFORM_ID
 ADV_CHANNELS = {2402e6: 37, 2426e6: 38, 2480e6: 39}
 
 
-def decode_beacons(y, fs: float, channel: int, handoff: dict | None = None) -> DemodResult:
+def decode_beacons(y, fs: float, channel: int, handoff: dict | None = None, fc: float | None = None) -> DemodResult:
+    """Beacon / tracker PDUs on one advertising channel. Every CRC-checked PDU that carries a tracker format is one
+    event (24 bits, its packet's burst and carrier); search = every alignment tried."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -36,7 +38,8 @@ def decode_beacons(y, fs: float, channel: int, handoff: dict | None = None) -> D
     fam_n, fam_id, addr_types, examples = {}, {}, {}, {}
     advertisers, tracker_adv = set(), set()
     n_fam = 0
-    for _, raw in pdus:
+    fam_hits = []
+    for i_hit, raw in pdus:
         p = adv_data.parse_pdu(raw)
         if not p.adv_addr:
             continue
@@ -44,6 +47,7 @@ def decode_beacons(y, fs: float, channel: int, handoff: dict | None = None) -> D
         fams = families.classify(p.ad)
         if any(f.tracker for f in fams):
             n_fam += 1
+            fam_hits.append(hits[i_hit])
             tracker_adv.add(p.adv_addr)
             addr_types[p.addr_type] = addr_types.get(p.addr_type, 0) + 1
         for f in fams:
@@ -57,6 +61,9 @@ def decode_beacons(y, fs: float, channel: int, handoff: dict | None = None) -> D
                      "identifier": fam_id, "tracker_address_types": addr_types, "static_ids": examples})
     d.ok = n_fam >= 1
     d.integrity_bits = integrity_bits(24 * n_fam, max(tried, 1), n_fam) if n_fam else 0.0
+    f0 = fc if fc is not None else {v: k for k, v in ADV_CHANNELS.items()}.get(channel, 2402e6)
+    d.events = adv_phy.hit_events(fe, fam_hits, f0, kind="tracker PDU", bits=24.0)
+    d.search = {"tried": max(tried, 1)}
     if d.ok:
         trk = {k: v for k, v in fam_n.items() if k in families.TRACKER_FAMILIES}
         d.variant = "1M"
@@ -89,8 +96,10 @@ class BleBeaconsTrackers(Demodulator):
     encryption = "none at the link layer; rotating / encrypted identifiers named from each format's definition"
     sources = ("Bluetooth Core Specification 6.0 Vol 6 Part B 1.3, 2.3", "nacw/core/ble/families.py (per-format sources)")
 
+    evidence_form = "events"            # one event per CRC-checked PDU carrying a tracker format (24 bits)
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_beacons(iq, fs, ADV_CHANNELS.get(fc, 37), usable_handoff(ver, fc, fs))
+        return decode_beacons(iq, fs, ADV_CHANNELS.get(fc, 37), usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = BleBeaconsTrackers()

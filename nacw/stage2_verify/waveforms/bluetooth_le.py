@@ -23,7 +23,7 @@ from ...core.ble import adv_phy
 from ...core.ble.adv_phy import (AA_BITS, DEV_RANGE_HZ, LEGACY_PREAMBLE_BITS, PREAMBLE_BITS, SYNC_BANK,  # noqa: F401
                                  SYNC_BITS, SYNC_MAX_ERR)
 from ...core.dsp.fsk import FskFront, phases_soft  # noqa: F401  (stage 3 slices through this module)
-from ..base import Verifier, log10_pattern_pfa
+from ..base import Verifier, log10_pattern_pfa  # noqa: F401  (the bound adv_phy.HIT_LOG10_P reproduces)
 
 WAVEFORM_ID = "bluetooth_le"
 
@@ -60,9 +60,12 @@ class BluetoothLeVerifier(Verifier):
                    "the deviation window is an extra test not counted")
     sources = ("Bluetooth Core Specification 5.4 Vol 6 Part B 2.1",)
 
+    evidence_form = "events"            # one event per packet (its burst, its carrier), term adv_phy.HIT_LOG10_P
+
     def verify_iq(self, iq, fs, fc):
-        pfa, score, ev, meas, handoff = adv_phy.signature(iq, fs, fc, log10_pattern_pfa, search_fn=search, front_end_fn=front_end)
-        return self.result(pfa, score=score, evidence=ev, measurements=meas, handoff=handoff)
+        pfa, score, ev, meas, handoff, events, size = adv_phy.signature(iq, fs, fc, self.bound_events, search_fn=search,
+                                                                        front_end_fn=front_end)
+        return self.result(pfa, score=score, evidence=ev, measurements=meas, handoff=handoff, events=events, search=size)
 
 
 VERIFIER = BluetoothLeVerifier()

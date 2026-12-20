@@ -32,8 +32,9 @@ _crc_ok = adv_phy.crc_ok
 _gather = adv_phy.gather
 
 
-def decode_ble_adv(y, fs: float, channel: int, handoff: dict | None = None) -> DemodResult:
-    """LE 1M advertising PDUs on one channel: from the verifier's hits (handoff) or a fresh stage-2 search."""
+def decode_ble_adv(y, fs: float, channel: int, handoff: dict | None = None, fc: float | None = None) -> DemodResult:
+    """LE 1M advertising PDUs on one channel: from the verifier's hits (handoff) or a fresh stage-2 search. Every PDU
+    whose CRC-24 passes is one event (24 bits, the packet's burst and carrier); search = the alignments tried."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -62,6 +63,9 @@ def decode_ble_adv(y, fs: float, channel: int, handoff: dict | None = None) -> D
     n_ok = len(pdus)
     d.n_ok = n_ok
     d.ok = n_ok >= 1
+    f0 = fc if fc is not None else {v: k for k, v in BLE_ADV_CHANNELS.items()}.get(channel, 2402e6)
+    d.events = adv_phy.hit_events(fe, [hits[i] for i, _ in pdus], f0, kind="PDU", bits=24.0)
+    d.search = {"tried": d.n_tried}
     d.fields.update({"channel": channel, "adv_addresses": [k for k, _ in sorted(addrs.items(), key=lambda kv: -kv[1])[:12]], "pdu_types": types,
                      "names": sorted(names)[:8], "bursts": int(len(fe.start)), "packets_tried": len(hits)})
     d.integrity_bits = integrity_bits(24 * n_ok, d.n_tried, n_ok)
@@ -92,9 +96,10 @@ class BluetoothLe(Demodulator):
     open_fields = ("carrier_offset_hz", "channel", "adv_addresses", "pdu_types", "names", "bursts", "packets_tried")
     encryption = "none for legacy advertising PDUs (link-layer encryption applies to connections, which are not followed)"
     sources = ("Bluetooth Core Specification 5.4 Vol 6 Part B",)
+    evidence_form = "events"            # one event per PDU whose CRC-24 passes (24 bits); ok with one
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_ble_adv(iq, fs, BLE_ADV_CHANNELS.get(fc, 37), usable_handoff(ver, fc, fs))
+        return decode_ble_adv(iq, fs, BLE_ADV_CHANNELS.get(fc, 37), usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = BluetoothLe()

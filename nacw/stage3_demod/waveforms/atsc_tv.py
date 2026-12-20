@@ -239,7 +239,27 @@ def read_psip(ts: np.ndarray, packet_no: np.ndarray) -> dict:
 
 
 # ============================================================================================ demodulator
-def demod_front_end(fe, handoff: dict | None, row: int = 0) -> DemodResult:
+def packet_events(fe, fs: float, fc: float, phase: int, packets, n_err, row: int = 0) -> list:
+    """One Event per TS packet that passed RS(207,187) (phase 5F): the data segments it was interleaved over (packet k
+    of a field count: data segments k .. k + 52 from that field start, A/53 52-way byte interleaver), the 6 MHz channel,
+    bits = rs.decode_bits for its corrections."""
+    def seg(d: int) -> int:
+        return int(phase) + (d // 312) * 313 + 1 + d % 312
+    t_seg = vsb_seg_s()
+    out = []
+    for k, e in zip(packets, n_err):
+        a = s2.segment_time(fe, fs, seg(int(k)), row)
+        b = s2.segment_time(fe, fs, seg(int(k) + 52), row) + t_seg
+        out.append(s2.span_event(a, b, fc, s2.CHANNEL_HZ, "TS packet", bits=float(_RS_BITS[int(e)])))
+    return out
+
+
+def vsb_seg_s() -> float:
+    from ...core.dsp import vsb
+    return vsb.SEGMENT_SYMBOLS / vsb.SYMBOL_RATE
+
+
+def demod_front_end(fe, handoff: dict | None, row: int = 0, fs: float | None = None, fc: float = 0.0) -> DemodResult:
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is None or "field_phase" not in handoff:
@@ -255,6 +275,8 @@ def demod_front_end(fe, handoff: dict | None, row: int = 0) -> DemodResult:
     bits = float(sum(_RS_BITS[int(e)] for e in w["n_err"]))
     d.n_ok, d.n_tried = n_ok, max(n_tried, 1)
     d.integrity_bits = integrity_bits(bits, d.n_tried, n_ok) if n_ok else 0.0
+    d.events = packet_events(fe, fs or 2 * s2.vsb.SYMBOL_RATE, fc, phase, w["packet"], w["n_err"], row)
+    d.search = {"tried": d.n_tried}
     f = {"packets_complete": w["n_complete"], "packets_tried": n_tried, "packets_rs_ok": n_ok, "packets_rs_failed": w["n_failed"],
          "packets_corrected": int((w["n_err"] > 0).sum()), "bytes_corrected": int(w["n_err"].sum()),
          "constant_words": w["n_const"], "mer_equalised_db": (round(w["mer_known_db_median"], 1) if w["mer_known_db_median"] is not None else None),
@@ -329,10 +351,17 @@ class AtscTv(Demodulator):
     sources = ("ATSC A/53 Part 2 via GNU Radio gr-dtv (trellis, interleaver, RS, randomiser)", "ATSC A/65 via tsduck (VCT, STT, MGT)",
                "ISO/IEC 13818-1 (TS, PAT, CRC-32)")
 
+    evidence_form = "events"            # one event per RS-checked TS packet (its decode bits); two needed to confirm
+
     def centres(self, em, ver=None):
         if ver is not None and ver.verified and "fc_hz" in ver.handoff:
             return [float(ver.handoff["fc_hz"])]
         return s2.VERIFIER.centres(em)
+
+    def check_events(self, events, search):
+        """The integrity form over these packets net of the packets tried in the window; one packet alone is weak."""
+        bits, ok, _ = super().check_events(events, search)
+        return bits, ok, len(events) < 2
 
     def demod_iq(self, iq, fs, fc, ver=None):
         h = usable_handoff(ver, fc, fs)
@@ -340,7 +369,7 @@ class AtscTv(Demodulator):
         if fe is None:
             fe = s2.front_end(iq, fs)
             h = None
-        return demod_front_end(fe, h)
+        return demod_front_end(fe, h, fs=fs, fc=fc)
 
 
 DEMODULATOR = AtscTv()
