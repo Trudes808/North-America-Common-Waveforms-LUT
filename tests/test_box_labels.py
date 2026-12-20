@@ -7,7 +7,8 @@
     the track's label as a candidate estimate, or `signal` with estimate=False; a box of an unlabelled track stays
     `signal`;
   * identity-linked scoring (stub waveform): a box's lone packet of an identity confirmed elsewhere is re-scored
-    against the known identities, never against an identity only the box itself confirms (leave the box out);
+    against the known identities, never against an identity only the box itself confirms (leave the box out); the
+    hooks of Bluetooth BR/EDR and LE data on their own test frames (the identity named, the documented figures);
   * the per-track count columns, the pinned summary rows, lut_boxes.csv rows and the per-region annotation.
 """
 from __future__ import annotations
@@ -308,3 +309,40 @@ def test_event_coverage_counts_boxed_unboxed_and_unanalysed_events():
     cov = bx.event_coverage(pool, OBS, [t])["wa"]
     assert (cov["boxed"], cov["no_box"], cov["unanalysed"]) == (1, 1, 2)
     assert cov["pseudo_boxes"] == 1 and cov["as_box"] == {"confirmed:wa": 1}       # the two overlapping events: one box
+
+
+# ----------------------------------------------------------------------------------------------- the two identity-linked waveforms
+@pytest.mark.parametrize("wid", ["bluetooth_classic", "bluetooth_le_data"])
+def test_identity_hooks_of_the_bluetooth_waveforms(wid):
+    """On the waveform's own test frames: the identity its demodulator confirms is named (the LAP; the AA with its
+    CRCInit), one packet of it re-scored against it alone gets the documented figures, a foreign identity gets none."""
+    import numpy as np
+
+    from nacw.stage2_verify.waveforms import bluetooth_classic as bc2
+    from nacw.stage3_demod.waveforms import bluetooth_classic as bc3
+    from tests._stages import run_stages
+    case = registry.synth(wid).case(np.random.default_rng(31), 25.0)
+    v, d, _, _ = run_stages(wid, case)
+    assert d is not None and d.ok, d.evidence if d is not None else None
+    ver, dem = registry.verifier(wid), registry.demodulator(wid)
+    assert dem.identity_linked
+    known = dem.confirmed_identities(d.events, d.search)
+    if wid == "bluetooth_classic":
+        assert set(known) == {case.truth["lap"]}
+        e = next(x for x in d.events if x.group == case.truth["lap"])
+        h = dict(e.stats)
+        n = d.search["n"]
+        assert ver.bound_linked([e], d.search, known, 1) == pytest.approx(poisson_bound([bc2.hit_log10_p(h) - 24 * bc2.LOG10_2], n))
+        bits = -bc2.hit_log10_p(h) / bc2.LOG10_2 + 24 - math.log2(n) + (integrity_bits(16, max(d.search["crc_tried"].get(e.group, 0), 1), 1)
+                                                                       if h.get("crc_ok") else 0.0)
+        assert dem.check_linked([e], d.search, known, 1)[0] == pytest.approx(bc3.linked_bits([h], n, 1, d.search["crc_tried"].get(e.group, 0)))
+        assert dem.check_linked([e], d.search, known, 1)[0] == pytest.approx(bits)
+    else:
+        assert known == {case.truth["aa"]: case.truth["crc_init"]}
+        e = d.events[0]
+        n = d.search["n_win"]
+        assert ver.bound_linked([e], d.search, known, 4) == pytest.approx(poisson_bound([math.log10(4) - 56 * math.log10(2)], n))
+        assert dem.check_linked([e], d.search, known, 4)[0] == pytest.approx(integrity_bits(56 - 2.0, n, 1))
+        assert dem.check_linked([e], d.search, {case.truth["aa"]: case.truth["crc_init"] ^ 1}, 1) == (0.0, False, False)
+    assert ver.bound_linked(d.events, d.search, {}, 1) is None and dem.check_linked(d.events, d.search, {}, 1) == (0.0, False, False)
+    assert CONFIRM_BITS == 24.0
