@@ -55,7 +55,11 @@ net of the search that found them: every demodulator reports `integrity_bits` (a
 with a CRC-16 are 32; minus log2 of the number of ways that many passes could fall among the candidates
 tried, so two CRC-16 passes among 1000 alignments count 13, not 32), and confirmation needs at least 24. A result
 that rests on a sync word alone, or on a repeated identity without a check (today's LTE cell identity,
-DMR and UAT), is verified, not confirmed, until its check is implemented.
+DMR and UAT), is verified, not confirmed, until its check is implemented. Since phase 6B a check that passed on a
+packet the verifier located counts together with that packet's sync term (the joint form,
+`nacw/stage3_demod/base.py`: sum of check bits minus log2 of the hypotheses at that position minus log2 of the sync's
+per-window probability, net of log2 C(windows, packets)); a sync word with no passing check still confirms nothing.
+One BLE advertising PDU is worth about 34 bits that way, one 802.15.4 frame about 56, one DF17 about 44.
 
 Every stage-3 result also states what it learned about the payload: `clear`, `encrypted` (only when the
 protocol's own clear-text indicator says so, with the algorithm or key id it named), `encrypted_inferred`
@@ -372,7 +376,10 @@ each region's SigMF annotation): the events inside that box, from any search of 
 search's penalty; Bluetooth BR/EDR and LE data re-score a lone packet against the piconets and links confirmed elsewhere
 in the recording (identity-linked); a box of an always-on track takes the track's label and level; a box of a bursty
 track without evidence of its own takes the track's label as a candidate estimate (`--no-box-estimates`: `signal`).
-The track row keeps its label and gains its box counts.
+The track row gains its box counts, and (round 2) a bursty track's label follows its boxes: the waveform most of its
+own-evidence boxes carry, at the best level they reach (the other waveforms in `box_minority`); always-on tracks keep
+the ladder's label. In file mode the Wi-Fi searches decode every frame inside the detector's boxes (the PSDU cap
+applies to the others), and `--split-wide` sub-channel results label the boxes of their parent track.
 
 **What a ledger label is worth.** The entry ("this channel holds this waveform") carries the level that
 was proven, up to confirmed. A detection that inherits its label from an entry is written as an estimate
