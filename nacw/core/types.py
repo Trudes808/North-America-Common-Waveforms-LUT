@@ -123,9 +123,48 @@ class Candidate:
 
 
 @dataclass
+class Event:
+    """One thing a stage found, placed in the source: a packet whose sync word matched, a frame whose CRC passed, a
+    field sync, or (`window`) a statement about the whole analysed window (a pilot line, a 5 ms PSS fold).
+
+    The file pipeline attributes events to tracks (nacw.pipeline.attribution): an event whose time and frequency lie
+    inside a track's detector regions is that track's own evidence; the others are evidence found in its band. What
+    an event contributes is the term its stage's bound is made of: `log10_p`, a verifier's false-alarm term for this
+    event alone (the p_i of its union / Poisson bound, per window searched), and `bits`, the check bits of the
+    integrity check that passed on it (a CRC-24 is 24, an RS block its decode bits). `stats` holds other per-event
+    numbers a waveform's own bound reads (ATSC: PN511 signs agreeing / compared in one field sync); `group` is the
+    in-process key some bounds group by (a LAP, an access address, a PCI) and is never written out; `identity` is the
+    network or station identity the event carried (PCI, RDS PI, NAC; never a device address, name or payload)."""
+
+    t0: float                                      # s from the start of the source
+    t1: float
+    f_lo: float                                    # absolute RF (Hz): where the event's energy is
+    f_hi: float
+    kind: str = ""                                 # "packet", "PPDU", "MPDU", "field sync", "window", ...
+    log10_p: float | None = None                   # stage 2: this event's own false-alarm term (log10)
+    bits: float = 0.0                              # stage 3: check bits of the check that passed on it
+    window: bool = False                           # a statement about the whole analysed window, not one burst
+    group: Any = None                              # in-process grouping key of the bound (LAP, AA, PCI)
+    identity: dict = field(default_factory=dict)   # network / station identity carried (never device addresses)
+    stats: dict = field(default_factory=dict)      # waveform-specific per-event numbers the bound reads
+
+    @property
+    def fc(self) -> float:
+        return 0.5 * (self.f_lo + self.f_hi)
+
+    def shifted(self, dt: float) -> "Event":
+        """The same event with its times moved by dt (a cut's start time in the source)."""
+        from dataclasses import replace
+        return replace(self, t0=self.t0 + dt, t1=self.t1 + dt)
+
+
+@dataclass
 class VerifyResult:
     """Stage 2 output. `log10_pfa` is the probability that noise or another waveform produces this result,
-    as far as the verifier can bound it; it sets the confidence of a VERIFIED label."""
+    as far as the verifier can bound it; it sets the confidence of a VERIFIED label. `events` lists what the search
+    found, placed in the source (None: the verifier lists none), and `search` the size of the search that found them
+    (windows, hypotheses, group sizes: whatever the waveform's bound needs besides the events), so the bound of any
+    subset of the events can be computed with the penalty of the whole search (Verifier.bound_events)."""
 
     waveform_id: str
     attempted: bool = False
@@ -136,6 +175,8 @@ class VerifyResult:
     handoff: dict = field(default_factory=dict)            # what stage 3 should reuse (offsets, phase, centre)
     evidence: str = ""
     seconds: float = 0.0
+    events: list[Event] | None = None                      # what was found, placed in the source
+    search: dict = field(default_factory=dict)             # the size of the search, for the bound of a subset
 
 
 @dataclass
@@ -158,6 +199,8 @@ class DemodResult:
     evidence: str = ""
     seconds: float = 0.0
     depth: str = ""                                        # D1 physical, D2 link (checks pass), D3 content, D4 payload state
+    events: list[Event] | None = None                      # the checks that passed, placed in the source (bits each)
+    search: dict = field(default_factory=dict)             # the size of the search ("tried"), for the bits of a subset
 
 
 @dataclass
@@ -184,11 +227,18 @@ class Classification:
     # label names them all, "A|B" (written "~A|B"), and entry_id is the first one's. Kept when a later stage settles it.
     alternatives: list[Candidate] = field(default_factory=list)
     resolved_by: str | None = None                         # "stage2:<waveform id>" / "stage3:<waveform id>" that broke the tie
+    # file mode (phase 5F): evidence found in the track's band outside its own regions never labels it; the waveforms
+    # it verified or confirmed are listed here, [(waveform id, Level)], best level first
+    in_band: list = field(default_factory=list)
+    # the chosen record's coexisting waveforms (`coexist:`) tried on the track's own evidence after it settled,
+    # [(waveform id, Level, identity dict)]: reported, never changing the label
+    coexist: list = field(default_factory=list)
 
     def as_annotation(self) -> dict[str, Any]:
         """SigMF annotation fields. An estimate keeps the `~` prefix; only a CONFIRMED label is written bare. A stage-1
         tie adds nacw:alternatives (one {entry, label, confidence, waveforms, stage2} per record) and, once a later
-        stage settled it, nacw:resolved_by."""
+        stage settled it, nacw:resolved_by. File mode adds nacw:in_band (waveforms verified or confirmed in the band,
+        not on the track) and nacw:coexist (the record's coexisting waveforms tried on the track)."""
         bare = self.level == Level.CONFIRMED
         out = {"core:label": self.label if (bare or self.label == "signal") else "~" + self.label,
                "nacw:level": self.level.name.lower(), "nacw:confidence": round(self.confidence, 4)}
@@ -211,4 +261,9 @@ class Classification:
             out["nacw:encryption"] = self.encryption[:200]
         if self.evidence:
             out["nacw:evidence"] = self.evidence
+        if self.in_band:
+            out["nacw:in_band"] = [{"waveform": w, "level": Level(lv).name.lower()} for w, lv in self.in_band]
+        if self.coexist:
+            out["nacw:coexist"] = [{"waveform": w, "level": Level(lv).name.lower(), **({"identity": dict(idn)} if idn else {})}
+                                   for w, lv, idn in self.coexist]
         return out

@@ -27,7 +27,7 @@ import math
 import time
 
 from ..core.channels import centres_for
-from ..core.types import DemodResult, Emission, Level, OutOfSpan, VerifyResult
+from ..core.types import DemodResult, Emission, Event, Level, OutOfSpan, VerifyResult
 
 
 def integrity_bits(check_bits: float, n_tried: int, n_ok: int = 1) -> float:
@@ -39,6 +39,15 @@ def integrity_bits(check_bits: float, n_tried: int, n_ok: int = 1) -> float:
     k = min(max(int(n_ok), 1), n)
     log2_ways = (math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)) / math.log(2)
     return max(0.0, float(check_bits) - log2_ways)
+
+
+def integrity_from(bits, n_tried: int) -> float:
+    """The integrity form over a set of passed checks (one Event each, `bits` the check bits of that pass): the sum of
+    their bits net of log2 C(n_tried, passed), n_tried the checks of the WHOLE search (integrity_bits). 0 for none.
+    A demodulator computes its whole-band figure and a track's own subset through it, so the subset never escapes
+    the penalty of the search that found it."""
+    b = [float(x) for x in bits]
+    return integrity_bits(sum(b), max(int(n_tried), len(b)), len(b)) if b else 0.0
 
 
 def usable_handoff(ver: VerifyResult | None, fc: float, fs: float) -> dict | None:
@@ -71,6 +80,13 @@ class Demodulator:
     encryption: str = ""              # how encryption shows in this protocol, in words
     sources: tuple[str, ...] = ()
 
+    # phase 5F, as the verifier's (nacw/stage2_verify/base.py): "events" when DemodResult.events lists the checks that
+    # passed (one Event each, `bits` its check bits, times relative to the cut) and check_events turns any subset into
+    # (integrity bits, ok, weak); "window" when the decode is a statement about the whole window
+    evidence_form: str = ""
+    occupied_hz: float = 0.0
+    min_checks: int = 1               # passed checks the default check_events needs for `ok`
+
     def centres(self, em: Emission, ver: VerifyResult | None = None) -> list[float]:
         """The verifier's carrier when it verified one, else the carrier candidates of the box."""
         if ver is not None and ver.verified and "fc_hz" in ver.handoff:
@@ -80,6 +96,31 @@ class Demodulator:
     def demod_iq(self, iq, fs: float, fc: float, ver: VerifyResult | None = None) -> DemodResult:
         """Demodulate one extracted band (complex baseband at `fs`, carrier nominally at 0 Hz)."""
         raise NotImplementedError
+
+    def check_events(self, events: list[Event], search: dict) -> tuple[float, bool, bool]:
+        """(integrity bits, ok, weak) of a set of this waveform's passed checks, found by a search of size `search`
+        (DemodResult.search: "tried"). The whole-band result and a track's own subset both come from here. Default: the
+        integrity form (integrity_from), ok with at least min_checks passes; waveforms with other rules override it."""
+        if not events:
+            return 0.0, False, False
+        bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
+        return bits, len(events) >= self.min_checks, False
+
+    def window_event(self, fc: float, t0: float, t1: float, **kw) -> Event:
+        """The one event of a "window" result: the analysed window [t0, t1) on the channel at fc."""
+        w = self.occupied_hz or self.bandwidth_hz
+        return Event(t0, t1, fc - 0.5 * w, fc + 0.5 * w, kind="window", window=True, **kw)
+
+    def place(self, r: DemodResult, fc: float, t_start: float, n: int, fs: float) -> DemodResult:
+        """Put a demod_iq result into the source: event times move by the cut's start; a "window" demodulator that
+        passed and listed none gets one window event over the cut (r.search["window_s"] when it decoded less), carrying
+        the result's bits."""
+        if r.events is not None:
+            r.events = [e.shifted(t_start) for e in r.events]
+        elif self.evidence_form == "window" and r.attempted and r.ok:
+            dur = min(float(r.search.get("window_s", n / fs)), n / fs) if fs else 0.0
+            r.events = [self.window_event(fc, t_start, t_start + dur, bits=float(r.integrity_bits))]
+        return r
 
     def demod(self, em: Emission, ver: VerifyResult | None = None) -> DemodResult:
         """Try each carrier candidate; return the first full decode, else the best partial result. `seconds` of the
@@ -91,7 +132,7 @@ class Demodulator:
         best: DemodResult | None = None
         for fc in self.centres(em, ver):
             try:
-                iq, fs, _ = em.extract_cached(fc, self.bandwidth_hz, self.oversample)
+                iq, fs, ts = em.extract_cached(fc, self.bandwidth_hz, self.oversample)
             except OutOfSpan:
                 continue
             if len(iq) < 256:
@@ -102,6 +143,7 @@ class Demodulator:
                 r = DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
             r.attempted = True
             r.fields.setdefault("fc_hz", fc)
+            self.place(r, fc, float(ts or 0.0), len(iq), fs)
             if best is None or (r.ok and not best.ok) or (r.ok == best.ok and r.n_ok > best.n_ok):
                 best = r
             if r.ok and not r.weak:

@@ -98,7 +98,7 @@ def _stage_of(level: Level, v) -> str:
 
 
 def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: int = 4, cache: dict | None = None,
-                 alternatives: list | None = None) -> tuple:
+                 alternatives: list | None = None, support=None, skips_use_tries: bool = True, coexist: bool = False) -> tuple:
     """Climb the evidence ladder for one track. The candidate waveforms are those of the chosen entry, then of the
     runners-up (confidence >= 0.2), then of any entry whose fixed channel the track sits on (a BLE advertising
     channel, 1090 MHz, a DECT carrier) whatever its band score; at most `max_protocols`. For each: its verifier, and
@@ -119,7 +119,17 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         before.
     `Classification.alternatives` keeps the tie set (hints["stage2"] = what each alternative's waveforms gave) and
     `resolved_by` the stage and waveform that settled it. Returns (best match, Classification) where the
-    Classification holds every stage result tried; the best match is None while a tie is open."""
+    Classification holds every stage result tried; the best match is None while a tie is open.
+
+    File mode (phase 5F; run_capture turns these on, the live loop and the splitter keep the defaults):
+      * `support` (pipeline.attribution.Support of the track): every cached whole-band result is restricted to the
+        track's own events before the ladder reads it (attribute: bound and integrity bits recomputed by the
+        waveform's own code with the whole search's penalty); what the rest of the band reaches is listed in
+        `Classification.in_band`, never in the label or level;
+      * `skips_use_tries=False`: a waveform that skips (no channel for the box, a cut that cannot hold it, below its
+        SNR) does not use one of the `max_protocols` tries, which count the waveforms actually run;
+      * `coexist=True`: once the track is VERIFIED or CONFIRMED as one record, that record's `coexist:` waveforms are
+        tried too (own evidence, outside the budget) and listed in `Classification.coexist`, the label unchanged."""
     cl = Classification()
     alts = list(alternatives or []) if best is None else []
     if best is not None:
@@ -145,31 +155,27 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
                 protos.append((pr, e))
     chosen = None                                       # (rank, waveform, entry, v, d, level, conf, why)
     results = {}                                        # waveform -> (entry id, v, level, conf): what each tried waveform gave
-    for pr, e in protos[:max_protocols]:
+    in_band = {}                                        # waveform -> level its evidence outside the track's support reaches
+    n_run = 0
+    for pr, e in protos:
+        if n_run >= max_protocols:
+            break
         m = next((x for x in matches if x.entry["id"] == e["id"]), None)
-        key = None
-        if cache is not None and _fixed_channel(pr):
-            cands = centre_for(pr, t.fc, t.bw, capiq.rate)
-            key = (pr, cands[0]) if cands else None
-        if key is not None and key in cache:
-            v, d = cache[key]
-        else:
-            em = Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=snr, track_id=t.tid)
-            cand = Candidate(e["id"], e.get("label", ""), float(m.conf) if m else 0.0, waveforms=[pr])
-            v, d = run_stages(pr, em, cand)
-            if key is not None and ((v is not None and v.attempted) or (d is not None and (d.ok or "skipped" not in d.evidence))):
-                cache[key] = (v, d)
+        v, d, ran = _stages_cached(pr, e, m, t, snr, capiq, cache)
+        n_run += 1 if (ran or skips_use_tries) else 0
+        v, d, level, conf, why = _own_level(pr, v, d, m.conf if m else 0.0, support, in_band)
         if v is not None:
             cl.verify.append(v)
         if d is not None:
             cl.demod.append(d)
-        level, conf, why = ladder(m.conf if m else 0.0, v, d)
         cl.attempts.append((pr, level))
         results[pr] = (e["id"], v, d, level, conf)
         if level >= Level.VERIFIED and (chosen is None or _rank(level, conf) > chosen[0]):
             chosen = (_rank(level, conf), pr, e, v, d, level, conf, why)
         if level == Level.CONFIRMED:
             break
+    cl.in_band = sorted(((w, lv) for w, lv in in_band.items() if lv > (results[w][3] if w in results else Level.DETECTED)),
+                        key=lambda x: (-int(x[1]), x[0]))
     if alts:
         tried = _tie_outcomes(cl.alternatives, results)
     if chosen is None:
@@ -215,7 +221,71 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         cl.verified_by = f"{pr}: {d.evidence}"
     if d is not None:
         cl.payload, cl.encryption, cl.integrity_bits = d.payload, d.encryption, d.integrity_bits
+    if coexist:
+        _coexisting(cl, t, e, results, snr, capiq, cache, support)
     return m, cl
+
+
+def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict | None):
+    """(v, d, ran) of one waveform for one track: the per-capture cache keyed by (waveform, channel) for the
+    fixed-channel waveforms (as before), else run_stages on the track's box. `ran`: the waveform did not skip."""
+    key = None
+    if cache is not None and _fixed_channel(pr):
+        cands = centre_for(pr, t.fc, t.bw, capiq.rate)
+        key = (pr, cands[0]) if cands else None
+    if key is not None and key in cache:
+        v, d = cache[key]
+    else:
+        em = Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=snr, track_id=t.tid)
+        cand = Candidate(e["id"], e.get("label", ""), float(m.conf) if m else 0.0, waveforms=[pr])
+        v, d = run_stages(pr, em, cand)
+        if key is not None and ((v is not None and v.attempted) or (d is not None and (d.ok or "skipped" not in d.evidence))):
+            cache[key] = (v, d)
+    ran = (v is not None and v.attempted) or (d is not None and d.attempted)
+    return v, d, ran
+
+
+def _own_level(pr: str, v, d, cand_conf: float, support, in_band: dict):
+    """(v, d, level, conf, why) the ladder reads for one waveform: the cached results themselves, or (file mode, a
+    support given) their restriction to the track's own events; the level of the in-band rest goes to `in_band`."""
+    if support is not None and (v is not None or d is not None):
+        from .attribution import attribute
+        a = attribute(support, v, d)
+        v, d = a.v, a.d
+        if a.band_level >= Level.VERIFIED and a.band_level > in_band.get(pr, Level.DETECTED):
+            in_band[pr] = a.band_level
+    level, conf, why = ladder(cand_conf, v, d)
+    return v, d, level, conf, why
+
+
+def _coexisting(cl: Classification, t: Track, e: dict, results: dict, snr: float, capiq, cache: dict | None, support) -> None:
+    """File mode: a track settled at VERIFIED or CONFIRMED as record `e` also tries the record's `coexist:` waveforms
+    (an FM station's HD Radio sidebands and SAME, LTE-M on an LTE cell, HT / Wi-Fi Direct / AWDL on a Wi-Fi channel)
+    on its own evidence, outside the budget; each is listed with the level it reached and the network / station
+    identity its own events carried. The label, level and confidence stay those of the ladder."""
+    if cl.level < Level.VERIFIED or capiq is None:
+        return
+    from .ledger import keep_identity
+    out = []
+    for w in protocols_for_entry(e["id"], {"waveforms": list(e.get("coexist") or [])}):
+        if w == cl.waveform_id:
+            continue
+        if w in results:
+            _, v, d, level, _ = results[w]
+        else:
+            v, d, _ = _stages_cached(w, e, None, t, snr, capiq, cache)
+            v, d, level, _, _ = _own_level(w, v, d, 0.0, support, {})
+            if v is not None:
+                cl.verify.append(v)
+            if d is not None:
+                cl.demod.append(d)
+        idn = {}
+        for x in ((v.events or []) if v is not None else []) + ((d.events or []) if d is not None else []):
+            idn.update(x.identity or {})
+        if d is not None and d.ok and not idn and not str(d.evidence).startswith(("own regions:", "in band:")):
+            idn = keep_identity(d.fields)
+        out.append((w, level, idn if level >= Level.VERIFIED else {}))
+    cl.coexist = out
 
 
 def _alt_waveforms(c: Candidate) -> list[str]:
@@ -267,8 +337,25 @@ def sdw_summary(s: dict) -> dict:
             "sdw_hd_db": s.get("hd", {}).get("sideband_db", ""), "sdw_seconds": s.get("seconds")}
 
 
+def observed_time(cap: dict, tracks: list) -> list[tuple[float, float]] | None:
+    """The time the detector analysed, as (t0, t1) intervals: `cap["observed"]` from the loader (a mask detector looks at
+    one frame in two to four; a preprocessed folder lists its frames; SigMF annotations cover the whole recording),
+    else the frames that hold a detection (a lower bound)."""
+    if cap.get("observed"):
+        return [(float(a), float(b)) for a, b in cap["observed"]]
+    frs = [r for t in tracks for r in t.regions]
+    if not frs:
+        return None
+    fs_ = float(frs[0].frame_s)
+    return [(f * fs_, (f + 1) * fs_) for f in sorted({r.frame for r in frs})]
+
+
 def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: bool = True, max_tracks: int = 600, quiet: bool = False,
-                attempt_decode: bool = False, max_decode_tracks: int = 400):
+                attempt_decode: bool = False, max_decode_tracks: int = 400, band_evidence: bool = False):
+    """Classify one capture (module docstring). Phase 5F: the ladder labels each track from its own evidence (the
+    events inside its detector regions, pipeline.attribution), a skipped waveform does not use one of the four tries,
+    and a settled track tries its record's coexisting waveforms; `band_evidence=True` turns the three off (a track takes
+    whatever its verifiers find in its band over the whole recording, the behaviour before phase 5F)."""
     t0 = time.time()
     tracks = build_tracks(cap["regions"], cap["n_frames"])
     capiq = None
@@ -299,13 +386,19 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     n_dec = 0
     t_dec = 0.0
     dec_cache: dict = {}
+    obs = None if band_evidence else observed_time(cap, tracks)
     for t in tracks:
         s = sdws.get(t.tid, empty)
         dn = decide_v2(t, s, band, library, margin)
         best, matches, why = dn
         if attempt_decode and n_dec < max_decode_tracks:
             t1 = time.time()
-            best, cl = apply_ladder(t, s, best, matches, capiq, cache=dec_cache, alternatives=dn.alternatives)
+            if band_evidence:
+                best, cl = apply_ladder(t, s, best, matches, capiq, cache=dec_cache, alternatives=dn.alternatives)
+            else:
+                from .attribution import Support
+                best, cl = apply_ladder(t, s, best, matches, capiq, cache=dec_cache, alternatives=dn.alternatives,
+                                        support=Support.of(t, obs), skips_use_tries=False, coexist=True)
             t_dec += time.time() - t1
             n_dec += 1 if cl.attempts else 0
         else:
@@ -347,6 +440,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
                "runner_up": (f"{top.label} {top.conf:.2f}" if (top and (not best or top.entry['id'] != best.entry['id'])) else
                              (f"{matches[1].label} {matches[1].conf:.2f}" if best and len(matches) > 1 else "")),
                "alternatives": alternatives_text(cl.alternatives), "resolved_by": cl.resolved_by or "",
+               "in_band": in_band_text(cl.in_band), "coexist": coexist_text(cl.coexist),
                "_best": best, "_class": cl, "_track": t, "_sdw": s}
         rows.append(row)
     if attempt_decode and not quiet and n_dec:
@@ -359,6 +453,21 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
 def label_text(cl: Classification) -> str:
     """The label as written: bare when CONFIRMED, "~label" for every lower level; an open tie is "~A|B"."""
     return cl.label if cl.level == Level.CONFIRMED else PREFIX + cl.label
+
+
+def in_band_text(in_band: list) -> str:
+    """The `in_band` report column (phase 5F): the waveforms verified or confirmed in the track's band outside its own
+    regions, better than on the track itself, "<waveform>:<level>" joined by ";" (empty when none)."""
+    return ";".join(f"{w}:{Level(lv).name.lower()}" for w, lv in in_band)
+
+
+def coexist_text(co: list) -> str:
+    """The `coexist` report column (phase 5F): the chosen record's coexisting waveforms tried on the track's own
+    evidence, a JSON list of {waveform, level, identity} (identity: network / station identities only)."""
+    if not co:
+        return ""
+    return json.dumps([{"waveform": w, "level": Level(lv).name.lower(), **({"identity": idn} if idn else {})} for w, lv, idn in co],
+                      separators=(",", ":"), sort_keys=True, default=_json_default)
 
 
 def alternatives_text(alts: list[Candidate]) -> str:
