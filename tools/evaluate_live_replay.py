@@ -102,7 +102,14 @@ def compare(ledger, rows: list[dict], geom: dict) -> tuple[list[dict], list[dict
         labs = _base(r["estimate"])
         cands = [e for e in ents if e.f_lo < f_hi and e.f_hi > f_lo]
         same = [e for e in cands if _base(e.label) & labs or (r.get("entry") and e.library_entry == r.get("entry"))]
-        best = max(same, key=lambda e: (int(e.level), e.detections), default=None)
+        fc = 0.5 * (f_lo + f_hi)
+
+        def fit(e):
+            # the entry whose channel holds the track's centre, else the one whose footprint overlaps the box most
+            in_ch = bool(e.channel and abs(e.channel[0] - fc) <= 0.5 * e.channel[1])
+            iou = max((max(0.0, min(fp.f_hi, f_hi) - max(fp.f_lo, f_lo)) / max(max(fp.f_hi, f_hi) - min(fp.f_lo, f_lo), 1.0)) for fp in e.footprints)
+            return (in_ch, round(iou, 2), int(e.level), e.detections)
+        best = max(same, key=fit, default=None)
         if best is not None:
             used.add(best.eid)
         lvl = best.level.name.lower() if best is not None else "missing"
@@ -145,12 +152,27 @@ def main(argv=None) -> int:
     ap.add_argument("--drain-s", type=float, default=5.0)
     ap.add_argument("--file-json", default=None, help="file-mode results of earlier runs ({stem: {...}}), reused")
     ap.add_argument("--run-file-mode", action="store_true", help="run the file pipeline on each capture (minutes per capture)")
+    ap.add_argument("--compare-only", action="store_true", help="only redo the ledger / file-row tables from <out>/ledger.json")
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     lib = load_library(None, str(DEFAULT_LIBRARY))
     caps = [load_capture(s) for s in a.play]
     file_json = json.loads(Path(a.file_json).read_text()) if a.file_json else {}
+    if a.compare_only:
+        from nacw.pipeline.ledger import Ledger
+        led = Ledger.load(out / "ledger.json")
+        md = []
+        for stem in dict.fromkeys(s for s, _ in caps):
+            rows, src = pinned_rows(stem, file_json)
+            cmp, extra = compare(led, rows, track_geometry(dict(caps)[stem]))
+            md += [f"## Ledger against the file rows: {stem}", "", f"source: {src}; {dict(Counter(x['diff'] for x in cmp))}", "",
+                   md_table(cmp, ["track", "fc_mhz", "file", "ledger", "diff", "note"]), "",
+                   "What the ledger holds (verified or confirmed) that the file rows do not:", "",
+                   md_table(extra, ["entry", "fc_mhz", "label", "kind", "parent", "state", "identity"]), ""]
+        (out / "compare.md").write_text("\n".join(md))
+        print(f"wrote {out / 'compare.md'}")
+        return 0
     if a.run_file_mode:
         for stem, cap in dict(caps).items():
             if stem not in file_json:
