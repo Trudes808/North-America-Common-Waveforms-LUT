@@ -42,7 +42,7 @@ from ..core import registry
 from ..core.sigmf_io import ESTIMATE_PREFIX
 from ..core.types import DemodResult, Event, Level, VerifyResult
 from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
-from .attribution import PAD_BINS, PAD_ROWS, Support, restrict_demod, restrict_verify
+from .attribution import PAD_BINS, PAD_ROWS, TIME_EPS, Support, _intersect, _merge, freq_overlaps, restrict_demod, restrict_verify
 from .confidence import CANDIDATE_CONF_CAP, ladder
 
 HOW_OWN = "own events"
@@ -124,6 +124,7 @@ class BoxLabel:
     entry: str = ""
     how: str = HOW_NONE
     n_events: int = 0
+    n_split: int = 0                                  # own events the detector split over several boxes (pieces)
     evidence: str = ""
     also: list = field(default_factory=list)          # [(waveform, Level)] other waveforms at verified or above
     linked: dict = field(default_factory=dict)        # identity-linked: {"waveform", "known", "events"}
@@ -133,7 +134,7 @@ class BoxLabel:
         return {"capture": capture, "track": self.track, "box": self.box, "frame": r.frame, "t0_s": round(r.t0, 7),
                 "t1_s": round(r.t0 + r.dur, 7), "f_lo_hz": round(r.f_lo, 1), "f_hi_hz": round(r.f_hi, 1), "label": self.label,
                 "level": self.level.name.lower(), "confidence": round(self.confidence, 4) if self.level > Level.DETECTED else "",
-                "waveform": self.waveform, "entry": self.entry, "how": self.how, "own_events": self.n_events,
+                "waveform": self.waveform, "entry": self.entry, "how": self.how, "own_events": self.n_events, "split_events": self.n_split,
                 "evidence": self.evidence[:240], "also": ";".join(f"{w}:{Level(lv).name.lower()}" for w, lv in self.also),
                 "track_label": track_label, "track_level": track_level,
                 "annotation": r.ann_index if getattr(r, "ann_index", None) is not None else ""}
@@ -177,6 +178,54 @@ class _Index:
         for i, which, e in self.long:
             if e.t1 >= t0 and e.t0 <= t1 and e.f_hi >= f_lo and e.f_lo <= f_hi:
                 yield i, which, e
+
+
+class _Cover:
+    """The detector's boxes of the whole capture, padded, for split events: an event the detector cut into pieces (a
+    packet whose box was split at a row, a PPDU split across two boxes in frequency) lies inside no single box, but its
+    analysed part is covered by the union of the boxes that overlap it in frequency; each of those pieces owns it."""
+
+    def __init__(self, tracks: list, observed):
+        rs = []
+        for t in tracks:
+            for r in t.regions:
+                pt, pf = PAD_ROWS * float(r.row_s), PAD_BINS * float(r.bin_hz)
+                rs.append((r.t0 - pt, r.t0 + r.dur + pt, r.f_lo - pf, r.f_hi + pf))
+        rs.sort()
+        self.rs = rs
+        self.t0 = [x[0] for x in rs]
+        self.longest = max((x[1] - x[0] for x in rs), default=0.0)
+        self.obs = _merge([(float(a), float(b)) for a, b in observed]) if observed else None
+        self._memo: dict[int, bool] = {}
+
+    def covered(self, e: Event) -> bool:
+        k = id(e)
+        if k not in self._memo:
+            self._memo[k] = self._covered(e)
+        return self._memo[k]
+
+    def _covered(self, e: Event) -> bool:
+        if e.window or e.t1 <= e.t0 or self.obs is None:
+            return False
+        seen = _intersect([(e.t0, e.t1)], self.obs)
+        need = sum(b - a for a, b in seen)
+        if need <= 0:
+            return False
+        i = bisect.bisect_left(self.t0, e.t0 - self.longest - TIME_EPS)
+        j = bisect.bisect_right(self.t0, e.t1 + TIME_EPS)
+        tiv = _merge([(a, b) for a, b, lo, hi in self.rs[i:j] if b >= e.t0 and freq_overlaps(e.f_lo, e.f_hi, lo, hi)])
+        return sum(b - a for a, b in _intersect(seen, tiv)) >= need - 1e-7
+
+
+def _piece_of(e: Event, box: tuple, obs) -> bool:
+    """Does the padded box (t0, t1, f_lo, f_hi) hold a piece of the event: overlapping it in frequency (FREQ_OVERLAP of
+    the narrower) and in analysed time."""
+    if e.window or not freq_overlaps(e.f_lo, e.f_hi, box[2], box[3]):
+        return False
+    lo, hi = max(e.t0, box[0]), min(e.t1, box[1])
+    if hi <= lo:
+        return False
+    return obs is None or any(min(hi, b) > max(lo, a) for a, b in obs)
 
 
 # ----------------------------------------------------------------------------------------------- identities
@@ -256,7 +305,7 @@ def _label_for(it: Pooled, d, track_cl) -> str:
 
 
 def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observed: list[tuple[float, float]] | None,
-                stage1_conf: dict | None = None, estimate: bool | None = None) -> dict[int, list[BoxLabel]]:
+                stage1_conf: dict | None = None, estimate: bool | None = None, split: bool = True) -> dict[int, list[BoxLabel]]:
     """track id -> [BoxLabel] of its regions (in time order). `rows` are run_capture's (with `_class`, `level`,
     `estimate`); `stage1_conf` {track id: candidate confidence of the track's stage-1 record} for the estimates.
 
@@ -264,11 +313,15 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
     about the emissions the track groups; a box of a station or carrier (always-on) is a slice of that emission and
     takes the label and level; a box of any other track is a member of what stage 1 measured, so it takes the track's
     label as an estimate at CANDIDATE (the PLAN 3.6 rule: a detection that inherits a label is written `~label`), never
-    verified or confirmed. `estimate=False` leaves those boxes `signal`."""
+    verified or confirmed. `estimate=False` leaves those boxes `signal`.
+
+    `split` (default): an event the detector cut into several boxes (its analysed part covered only by their union,
+    _Cover) is owned by each of those pieces; False: only by a box that holds it whole (Support.owns)."""
     est = BOX_ESTIMATE if estimate is None else estimate
     pool = pool or ResultPool()
     idx = _Index(pool)
     ids = Identities(pool)
+    cover = _Cover(tracks, observed) if split else None
     row_of = {r["track"]: r for r in rows}
     s1 = stage1_conf or {}
     out: dict[int, list[BoxLabel]] = {}
@@ -281,7 +334,7 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
         regs = sorted(t.regions, key=lambda r: (r.t0, r.f_lo))
         labs = []
         for k, reg in enumerate(regs):
-            b = _one_box(reg, t.tid, k, pool, idx, ids, observed, cl)
+            b = _one_box(reg, t.tid, k, pool, idx, ids, observed, cl, cover)
             if b.level < Level.VERIFIED or (tsup is not None and tsup.always_on and b.level < t_level):
                 if tsup is not None and tsup.always_on and t_level > Level.DETECTED and t_label:
                     b = replace(b, label=written(t_label, t_level), level=t_level, confidence=float(row["confidence"] or 0.0),
@@ -299,8 +352,9 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
     return out
 
 
-def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identities, observed, track_cl) -> BoxLabel:
-    """The best own evidence of one box over the pool (identity-linked where it helps)."""
+def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identities, observed, track_cl, cover: _Cover | None = None) -> BoxLabel:
+    """The best own evidence of one box over the pool (identity-linked where it helps); with `cover`, also the events
+    the detector split over this box and others."""
     b = BoxLabel(reg, tid, k)
     pt, pf = PAD_ROWS * float(reg.row_s), PAD_BINS * float(reg.bin_hz)
     cand: dict[int, dict] = {}
@@ -313,14 +367,23 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
     near_obs = [(a, z) for a, z in (observed or []) if z >= lo and a <= hi] if observed is not None else None
     sup = box_support(reg, near_obs if near_obs else (observed if observed is not None else None))
     own: dict[int, dict] = {}
+    padded = sup.boxes[0]
+    pieces = set()
     for i, c in cand.items():
-        ov, od = [e for e in c["v"] if sup.owns(e)], [e for e in c["d"] if sup.owns(e)]
-        if ov or od:
-            own[i] = {"v": ov, "d": od}
+        o = {"v": [], "d": []}
+        for which in ("v", "d"):
+            for e in c[which]:
+                if sup.owns(e):
+                    o[which].append(e)
+                elif cover is not None and _piece_of(e, padded, sup.observed) and cover.covered(e):
+                    o[which].append(e)
+                    pieces.add((round(e.t0, 7), round(e.f_lo)))
+        if o["v"] or o["d"]:
+            own[i] = o
     if not own:
         return b
     box_own_ids = {i: {id(e) for e in o["v"] + o["d"]} for i, o in own.items()}
-    results = []          # (rank, item, v, d, level, conf, why, how, n_events, linked)
+    results = []          # (rank, item, v, d, level, conf, why, how, n_events, linked, pooled index)
     for i, o in own.items():
         it = pool.items[i]
         v = it.v
@@ -342,13 +405,14 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
                         v, d = lk
                         level, conf, why, how = l_level, l_conf, l_why, HOW_LINKED
                         linked = {"waveform": it.waveform, "known": ids.n(it.waveform), "events": len(lk[0].events if lk[0] else lk[1].events)}
-        n_ev = len({(round(e.t0, 7), round(e.f_lo)) for e in o["v"] + o["d"]})
+        n_ev = max(len(o["v"]), len(o["d"]))
         mine = 1 if (track_cl is not None and it.waveform == track_cl.waveform_id) else 0
         rank = (int(level), mine, 1 if it.role == "ladder" else 0, round(conf, 6), n_ev)
-        results.append((rank, it, v, d, level, conf, why, how, n_ev, linked))
+        results.append((rank, it, v, d, level, conf, why, how, n_ev, linked, i))
     results.sort(key=lambda x: x[0], reverse=True)
-    rank, it, v, d, level, conf, why, how, n_ev, linked = results[0]
+    rank, it, v, d, level, conf, why, how, n_ev, linked, i_best = results[0]
     b.n_events = n_ev
+    b.n_split = len({(round(e.t0, 7), round(e.f_lo)) for e in own[i_best]["v"] + own[i_best]["d"]} & pieces)
     if level < Level.VERIFIED:
         return b
     b.label = written(_label_for(it, d, track_cl), level)
@@ -386,3 +450,73 @@ def summary_rows(capture: str, boxes: dict[int, list[BoxLabel]]) -> list[dict]:
     c = Counter((b.level.name.lower(), b.label, b.how) for bs in boxes.values() for b in bs)
     return [{"capture": capture, "level": lv, "label": lab, "how": how, "boxes": n}
             for (lv, lab, how), n in sorted(c.items(), key=lambda kv: (-int(Level[kv[0][0].upper()]), kv[0][1], kv[0][2]))]
+
+
+# ----------------------------------------------------------------------------------------------- frames the detector did not analyse
+def event_coverage(pool: ResultPool, observed: list[tuple[float, float]] | None, tracks: list, as_boxes: bool = True) -> dict:
+    """Where the events of the pool lie relative to the detector (phase 6B report): per waveform, the events (a
+    verifier's, else its demodulator's; one per time-frequency spot across the results of a waveform) inside analysed
+    time and held whole by some box ("boxed"), held only by the union of the boxes the detector split it into
+    ("split"), held by no box ("no_box"), and outside the analysed frames ("unanalysed"). With
+    `as_boxes`, each unanalysed event is also labelled as if it were a detection of its own (a region over the event's
+    time and frequency span, pseudo-boxes of overlapping events merged): the level it would reach ("as_box")."""
+    from collections import Counter
+    obs = sorted(observed or [])
+    starts = [a for a, _ in obs]
+
+    def analysed(e) -> bool:
+        i = bisect.bisect_right(starts, e.t1) - 1
+        while i >= 0 and obs[i][1] >= e.t0:
+            if min(e.t1, obs[i][1]) > max(e.t0, obs[i][0]) or (e.t1 <= e.t0 and obs[i][0] <= e.t0 <= obs[i][1]):
+                return True
+            i -= 1
+        return False
+
+    regs = sorted((r for t in tracks for r in t.regions), key=lambda r: r.t0)
+    cover = _Cover(tracks, observed)
+    r_t0 = [r.t0 for r in regs]
+    longest = max((r.dur for r in regs), default=0.0)
+    seen: dict[str, set] = {}
+    out: dict[str, Counter] = {}
+    loose: dict[str, list] = {}
+    for it in pool.items:
+        r = it.v if (it.v is not None and it.v.events) else it.d
+        for e in (r.events or []) if r is not None else []:
+            if e.window:
+                continue
+            key = (round(e.t0, 5), round(e.fc / 1e4))
+            if key in seen.setdefault(it.waveform, set()):
+                continue
+            seen[it.waveform].add(key)
+            c = out.setdefault(it.waveform, Counter())
+            if observed is not None and not analysed(e):
+                c["unanalysed"] += 1
+                loose.setdefault(it.waveform, []).append(e)
+                continue
+            j = bisect.bisect_left(r_t0, e.t0 - longest - 1e-3)
+            k = bisect.bisect_right(r_t0, e.t1 + 1e-3)
+            whole = any(box_support(rg, observed).owns(e) for rg in regs[j:k] if rg.f_hi >= e.f_lo and rg.f_lo <= e.f_hi)
+            c["boxed" if whole else ("split" if cover.covered(e) else "no_box")] += 1
+    res = {w: dict(c) for w, c in out.items()}
+    if as_boxes and loose:
+        from ..core.tracks import Region
+        ids = Identities(pool)
+        idx = _Index(pool)
+        r0 = regs[0] if regs else None
+        for w, evs in loose.items():
+            lv = Counter()
+            merged: list[list[float]] = []
+            for e in sorted(evs, key=lambda e: (e.t0, e.f_lo)):
+                if merged and e.t0 <= merged[-1][1] and e.f_lo <= merged[-1][3] and e.f_hi >= merged[-1][2]:
+                    m = merged[-1]
+                    m[1], m[2], m[3] = max(m[1], e.t1), min(m[2], e.f_lo), max(m[3], e.f_hi)
+                else:
+                    merged.append([e.t0, e.t1, e.f_lo, e.f_hi])
+            for a, z, lo, hi in merged:
+                rg = Region("pseudo", lo, hi, a, max(z - a, 0.0), -1, getattr(r0, "rate", 0.0), getattr(r0, "fc_cap", 0.0),
+                            getattr(r0, "bin_hz", 0.0), getattr(r0, "row_s", 0.0), getattr(r0, "frame_s", 0.0))
+                b = _one_box(rg, -1, 0, pool, idx, ids, [(a, max(z, a))], None)
+                lv[(b.level.name.lower(), b.waveform or "-")] += 1
+            res[w]["as_box"] = {f"{k[0]}:{k[1]}": n for k, n in lv.most_common()}
+            res[w]["pseudo_boxes"] = len(merged)
+    return res

@@ -93,6 +93,21 @@ def test_each_box_takes_the_events_inside_it_with_the_whole_search_penalty():
     assert len(own) == 1 and poisson_bound([P1], 2e6) > v.log10_pfa
 
 
+def test_a_packet_the_detector_split_is_owned_by_each_piece():
+    """The detector cut one packet at a row: neither box holds it whole, their union does; both pieces own it (split
+    ownership), and with split=False neither does."""
+    a, b = _reg(0.0101, dur=0.0002), _reg(0.0103, dur=0.0002)
+    t = _track([a, b])
+    pool = _pool(("wa", E_A, _result("wa", [0.0101, 4 * FRAME + 0.005], tried=6), "ladder"))
+    out = bx.label_boxes([t], [_row(t)], pool, OBS, estimate=False)[0]
+    assert [(x.how, x.waveform, x.n_events, x.n_split) for x in out] == [(bx.HOW_OWN, "wa", 1, 1)] * 2
+    out = bx.label_boxes([t], [_row(t)], pool, OBS, estimate=False, split=False)[0]
+    assert [x.how for x in out] == [bx.HOW_NONE] * 2
+    # a packet only half covered by the boxes (the detector never boxed its second half) is nobody's piece
+    t2 = _track([_reg(0.0101, dur=0.0002)])
+    assert bx.label_boxes([t2], [_row(t2)], pool, OBS, estimate=False)[0][0].how == bx.HOW_NONE
+
+
 def test_two_checks_in_one_box_confirm_it():
     t = _track([_reg(0.0101, dur=0.0012)])
     pool = _pool(("wa", E_A, _result("wa", [0.0101, 0.0106, 4 * FRAME + 0.005], tried=6), "ladder"))

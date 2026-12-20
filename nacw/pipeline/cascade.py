@@ -483,17 +483,19 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
         n_c = sum(1 for r in rows if r["level"] == "confirmed")
         n_v = sum(1 for r in rows if r["level"] == "verified")
         print(f"   {stem}: stages 2 / 3 attempted on {n_dec} tracks ({t_dec:.0f} s): {n_c} confirmed, {n_v} verified", flush=True)
-    add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet)
+    cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet)
     return tracks, rows, sdws, band
 
 
 def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf: dict, band_evidence: bool = False,
-                   quiet: bool = True) -> None:
+                   quiet: bool = True) -> dict:
     """Phase 6B: a label and a level for every box (pipeline.boxes.label_boxes); each row gains the per-track counts
     (boxes_confirmed / _verified / _candidate / _detected, box_labels), `_boxes` (its BoxLabels in time order, for
     lut_boxes.csv) and `_box_of` (region id -> BoxLabel, for annotate). With band_evidence every box takes its track's
-    label and level (the behaviour before phase 6B, how = "track label")."""
-    from .boxes import HOW_INHERIT, BoxLabel, label_boxes, track_counts, written
+    label and level (the behaviour before phase 6B, how = "track label"). Returns the capture's box statistics: the
+    seconds the box labels took, and where the pooled events lie (boxes.event_coverage: in boxes, split over boxes, in
+    no box, in frames the detector did not analyse, and what those would reach as boxes of their own)."""
+    from .boxes import HOW_INHERIT, BoxLabel, event_coverage, label_boxes, track_counts, written
     t0 = time.time()
     if band_evidence:
         by_tid = {}
@@ -510,9 +512,15 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         r.update(track_counts(bs))
         r["_boxes"] = bs
         r["_box_of"] = {id(b.region): b for b in bs}
+    stats = {"seconds": round(time.time() - t0, 3), "pooled": len(pool) if pool is not None else 0}
+    if pool is not None and len(pool):
+        t1 = time.time()
+        stats["events"] = event_coverage(pool, obs, tracks)
+        stats["events_seconds"] = round(time.time() - t1, 3)
     if not quiet:
         n = sum(len(v) for v in by_tid.values())
-        print(f"   {stem}: {n} boxes labelled in {time.time() - t0:.1f} s ({len(pool) if pool is not None else 0} pooled results)", flush=True)
+        print(f"   {stem}: {n} boxes labelled in {stats['seconds']:.1f} s ({stats['pooled']} pooled results)", flush=True)
+    return stats
 
 
 def label_text(cl: Classification) -> str:
