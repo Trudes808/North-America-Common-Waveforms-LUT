@@ -146,7 +146,8 @@ class BluetoothLeData(Demodulator):
         if not pk:
             return 0.0, False, False
         lp = math.log10(max(int(n_known), 1)) - 32 * s2.LOG10_2
-        return joint_from([Event(0.0, 0.0, 0.0, 0.0, log10_p=lp, bits=24.0) for _ in pk], int(search.get("n_win", len(pk)))), True, False
+        return joint_from([Event(0.0, 0.0, 0.0, 0.0, log10_p=lp, bits=24.0) for _ in pk], int(search.get("n_win", len(pk))),
+                          int(search.get("n_win", len(pk)))), True, False
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_le_data(iq, fs, fc, usable_handoff(ver, fc, fs))

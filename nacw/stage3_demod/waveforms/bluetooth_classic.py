@@ -322,12 +322,14 @@ def linked_bits(hs: list[dict], n_win: int, n_known: int, crc_tried: int) -> flo
     6B), in the joint form of the stage-3 base (joint_from): each distinct packet is a located sync word (its term
     p_i = the verifier's hit_log10_p) whose check is its 24-bit LAP matching one of n_known known LAPs (24 - log2
     n_known bits, one hypothesis); k of them among the n_win windows of the whole search: sum(24 - log2 n_known - log2
-    p_i) - log2 C(n_win, k); plus the payload CRCs that passed, net of the payloads tried for that LAP (as lap_bits)."""
+    p_i) - log2 C(n_win, k); plus the payload CRCs that passed, net of the payloads tried for that LAP (as lap_bits).
+    Past 256 known LAPs the check falls below the joint form's floor (JOINT_MIN_CHECK_BITS): the packets then count
+    their checks alone, net of log2 C(n_win, k) (every window was tried against the known LAPs)."""
     dp = s2.distinct_packets(hs)[:MAX_K]
     if not dp:
         return 0.0
     check = 24.0 - math.log2(max(int(n_known), 1))
-    net = joint_from([Event(0.0, 0.0, 0.0, 0.0, log10_p=s2.hit_log10_p(h), bits=check) for h in dp], n_win)
+    net = joint_from([Event(0.0, 0.0, 0.0, 0.0, log10_p=s2.hit_log10_p(h), bits=check) for h in dp], n_win, n_win)
     ok = sum(1 for h in hs if h.get("crc_ok"))
     if ok:
         net += integrity_bits(16 * ok, max(crc_tried, ok), ok)
