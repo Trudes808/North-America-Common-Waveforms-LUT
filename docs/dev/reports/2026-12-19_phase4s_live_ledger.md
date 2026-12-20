@@ -805,7 +805,7 @@ Main `2d164c9` was merged (`8ff149c`) before the final runs.
 | fast suite (`pytest -q`, `NACW_BACKEND=numpy NACW_TEST_GPU=0`) | final, main `2d164c9` merged | **1271 passed**, 86 skipped, 812 deselected (7.5 min, under load) |
 | fast suite | before the second merge (main `8936d84`) | 1067 passed, 73 skipped, 278 deselected |
 | `pytest -m "slow or not slow" tests/test_negative_sets.py` | main `8936d84` + round-2 code (`17ab473`) | **288 passed** (5 min) |
-| the same | final, main `2d164c9` merged | see below |
+| the same | final, main `2d164c9` merged | **836 passed** (29 min, under load) |
 | `pytest -m data tests/test_live_replay_real.py` | final | **2 passed**: the FM OTA pin of round 1 and the sweep-FM stacks pin, both stable |
 | `pytest -m data tests/test_real_captures.py -k cell700` | after the re-pin | **1 passed** |
 
