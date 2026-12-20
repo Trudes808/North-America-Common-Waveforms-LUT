@@ -267,6 +267,19 @@ def ladder_waveforms(t: Track, best, matches: list, rate: float, max_protocols: 
     return protos[:max_protocols]
 
 
+def _channelized(obj) -> bool:
+    """A stage that places its waveform on a channel of its own: a raster / set / fixed centre rule, or its own
+    `centres()` (Wi-Fi's 20 MHz channels, LTE's carriers on the 100 kHz raster) rather than the box centre."""
+    if obj is None:
+        return False
+    if getattr(obj, "centre_rule", "box").split(":")[0] != "box":
+        return True
+    from ..stage2_verify.base import Verifier
+    from ..stage3_demod.base import Demodulator
+    base = Verifier if isinstance(obj, Verifier) else Demodulator if isinstance(obj, Demodulator) else None
+    return base is not None and type(obj).centres is not base.centres
+
+
 def _min_duration(waveforms: list[str]) -> float:
     return max([float(getattr(registry.verifier(w), "min_duration_s", 0.0) or 0.0) for w in waveforms] + [0.0])
 
@@ -1046,9 +1059,8 @@ class LiveClassifier:
         obj = registry.verifier(w) or registry.demodulator(w)
         if fc is None or obj is None:
             return None
-        rule = getattr(obj, "centre_rule", "box").split(":")[0]
         width = float(getattr(obj, "bandwidth_hz", 0.0) or 0.0)
-        if rule == "box" or width <= 0:
+        if not _channelized(obj) or width <= 0:
             return None                                  # the waveform has no channel of its own: keep the footprints
         return (fc, width)
 
@@ -1355,7 +1367,7 @@ class LiveClassifier:
             ch = None
             obj = registry.verifier(w) or registry.demodulator(w)
             fc = (v.handoff.get("fc_hz") if (v is not None and v.verified) else None) or ((dd.fields or {}).get("fc_hz") if dd is not None and dd.ok else None)
-            if fc is not None and obj is not None and getattr(obj, "centre_rule", "box").split(":")[0] != "box" and getattr(obj, "bandwidth_hz", 0):
+            if fc is not None and obj is not None and _channelized(obj) and getattr(obj, "bandwidth_hz", 0):
                 ch = (float(fc), float(obj.bandwidth_hz))
             if sib is None:
                 self.stats["siblings_found"] += 1

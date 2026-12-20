@@ -154,7 +154,8 @@ class Tolerances:
     fc_frac: float = 0.25
     bw_bins: float = 3.0                  # geometry: |delta width| <= max(bw_bins x bin, bw_frac x width)
     bw_frac: float = 0.35
-    channel_slack_bins: float = 1.0       # a box inside an entry's channel (+- this many bins) is a fragment of it
+    channel_slack_bins: float = 1.0       # a box inside an entry's channel (+- this many bins) is a fragment of it ...
+    channel_min_frac: float = 0.15        # ... when at least this share of the channel wide (FM fragments 0.2; BLE in Wi-Fi 0.05)
     fragment_edge_db: float | None = None # a box inside a footprint whose edges are no edges (power drop across them below
                                           # this) is a fragment of that emission; None (default, from data: 3 dB absorbed
                                           # other waveforms on 2.4 GHz): fragments only inside a verified channel
@@ -318,12 +319,13 @@ class Entry:
         return False
 
     def in_channel(self, f_lo: float, f_hi: float, bin_hz: float, tol: Tolerances = TOLERANCES) -> bool:
-        """The box lies inside the entry's channel (a fragment of what the channel holds)."""
+        """The box lies inside the entry's channel and is not much narrower than it (a fragment of what the channel
+        holds: a 1 MHz Bluetooth burst inside a 20 MHz Wi-Fi channel is not one)."""
         if not self.channel:
             return False
         c, w = self.channel
         s = tol.channel_slack_bins * bin_hz
-        return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s
+        return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s and (f_hi - f_lo) >= tol.channel_min_frac * w
 
     def in_footprint(self, f_lo: float, f_hi: float, bin_hz: float, params: Params | None, tol: Tolerances = TOLERANCES) -> bool:
         """Part of the same emission as one of the entry's footprints: a narrower box inside it whose edges are no
