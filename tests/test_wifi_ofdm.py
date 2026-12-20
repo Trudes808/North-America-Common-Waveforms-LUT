@@ -196,7 +196,10 @@ def test_special_patterns():
 def test_channel_centres_and_box_rule():
     assert ofdm_verify.channel_centres(2437e6, 20e6) == [2437e6]
     assert ofdm_verify.channel_centres(5210e6, 80e6) == [5200e6, 5220e6, 5180e6, 5240e6]
-    assert ofdm_verify.channel_centres(2437e6, 2e6) == []                       # a Bluetooth-sized box
+    # a Bluetooth-sized box gets its Wi-Fi channel since phase 5F (the file pipeline labels it only from the PPDUs inside
+    # its own regions); W2-A's 12 MHz rule is still there as an argument
+    assert ofdm_verify.channel_centres(2437e6, 2e6) == [2437e6]
+    assert ofdm_verify.channel_centres(2437e6, 2e6, min_box_hz=12e6) == []
     assert ofdm_verify.channel_centres(5975e6, 20e6) == [5975e6]
 
 

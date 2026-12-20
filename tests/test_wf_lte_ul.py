@@ -8,6 +8,8 @@
     (PUCCH-like), SRS comb symbols alone, NR PUSCH frames (several seeds), noise with forced segments;
   * the paired downlink PCI (em.meta["dl_cells"]) is used and checked against the group;
   * the LTE-M helper lists the subframes;
+  * file mode (em.meta["spans"], the track's own time): spans over the bursts verify, with events inside them and the
+    bound of the search actually run (fewer pairs); spans over the noise between the bursts do not;
   * on air (data): the 700 MHz uplink look of 2026-11-10 holds LTE PUSCH bursts that verify.
 """
 from __future__ import annotations
@@ -168,6 +170,51 @@ def test_lte_m_helper_lists_the_subframes():
     t_true = np.array(case.truth["sf_times"]) + case.truth["t_off_s"]
     for d in dets:                                                              # subframe start, within a slot
         assert np.min(np.abs(t_true - d["t_subframe_s"])) < 0.6e-3
+
+
+def _merged(iv):
+    out = []
+    for a, b in sorted(iv):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(float(a), float(b)) for a, b in out]
+
+
+def _between(busy, dur, guard=0.5e-3):
+    """The time between the bursts (guard on each side), pieces of at least 1 ms."""
+    out, t = [], 0.0
+    for a, b in busy:
+        if a - guard - t > 1e-3:
+            out.append((t, a - guard))
+        t = max(t, b + guard)
+    if dur - t > 1e-3:
+        out.append((t, dur))
+    return out
+
+
+def test_file_mode_searches_the_tracks_own_spans():
+    seed = _seed(lambda t: not t["group_hopping"] and t["n_rb"] >= 4)
+    case = sy.SYNTH.case(np.random.default_rng(seed), 20.0)
+    t_sf = np.array(case.truth["sf_times"]) + case.truth["t_off_s"]
+    busy = _merged([(t - 50e-6, t + 1.05e-3) for t in t_sf])                    # the subframes, padded by a detector row
+    whole = s2.VERIFIER.verify(emission(case))
+    em = emission(case)
+    em.meta["spans"] = busy
+    own = s2.VERIFIER.verify(em)
+    assert whole.verified and own.verified and own.log10_pfa < -10, own.evidence
+    assert own.measurements["pci_mod_30"] == case.truth["pci"] % 30 and "own time" in own.evidence
+    assert own.events and all(any(a - 1e-6 <= e.t0 and e.t1 <= b + 1e-6 for a, b in busy) for e in own.events)
+    assert own.log10_pfa == s2.VERIFIER.bound_events(own.events, own.search)    # the penalty of the search run in the spans
+    assert own.search["pairs"] < whole.search["pairs"]
+    d = s3.DEMODULATOR.demod(em, own)
+    assert not d.ok and d.events == [] and d.fields["log10_pfa"] == round(own.log10_pfa, 1)
+    em = emission(case)
+    em.meta["spans"] = _between(busy, len(case.iq) / case.fs)                    # the noise between the subframes
+    quiet = s2.VERIFIER.verify(em)
+    assert em.meta["spans"] and not quiet.verified and not quiet.events, quiet.evidence
+    assert s2.VERIFIER.verify(emission(case)).log10_pfa == whole.log10_pfa      # no spans: the whole record, as before
 
 
 SWEEP = Path("/srv/shared/Datasets/ARGUS/OOD_captures/lut_sweep_2026-11-10")

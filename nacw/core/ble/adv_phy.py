@@ -4,11 +4,13 @@ to lift it out.
 
     fe = front_end(iq, fs)                         # 8 MSps, filters, bursts (hysteresis), discriminator, per-burst DC
     hits, n_win = search(fe)                       # preamble + access address 0x8E89BED6, <= 2 errors, 2 preamble forms
-    r = signature(iq, fs, fc, log10_pattern_pfa)   # the bluetooth_le signature test: bound, measurements, handoff
+    r = signature(iq, fs, fc, bound_fn)            # the bluetooth_le signature test: bound, measurements, handoff, events
     pdus, n_tried = adv_pdus(fe, hits, channel)    # [(hit index, PDU bytes = header + payload)] whose CRC-24 passes
+    ev = hit_events(fe, hits, fc, ...)             # one core.types.Event per packet: its burst, its carrier (phase 5F)
 
 The constants, the front end, the search and the PDU reader were bluetooth_le's stage files' (phase 2A); they moved
-here unchanged and those files import them. The bound helper is passed in (it lives with the stage-2 base).
+here unchanged and those files import them. The bound is passed in (the verifier's bound_events: the Poisson form
+of the stage-2 base over the packets' HIT_LOG10_P terms, so a track's own packets are bounded by the same code).
 Sources: Bluetooth Core Specification 5.4 Vol 6 Part B 2.1 (preamble, access address), 1.2 (advertising AA), 3.1.1
 (CRC-24), 3.2 (whitening).
 """
@@ -18,8 +20,11 @@ from functools import lru_cache
 
 import numpy as np
 
+import math
+
 from ..backend import to_host, xp_of
 from ..bits import bits_lsb_to_bytes, bytes_to_bits_lsb, int_to_bits
+from ..events import burst_event, burst_index
 from ..dsp.fm import inst_freq
 from ..dsp.fsk import FskFront, find_sync, lowpass, n_windows, phases_soft
 from ..dsp.hysteresis import find_segments_hysteresis
@@ -49,6 +54,11 @@ MAX_BODY_BITS = 16 + 8 * 255 + 24
 CRC_INIT = 0x555555
 CRC_POLY = 0x00065B
 BURST_HIGH_DB, BURST_LOW_DB = 8.0, 4.0    # a burst rises above floor + 8 dB somewhere and lasts while above floor + 4 dB
+CHANNEL_HZ = 1.0e6                        # an LE 1M packet's energy: +-500 kHz around its carrier (an event's band)
+MAX_PACKET_S = 376e-6                     # the longest legacy advertising packet (a hit outside any burst spans this)
+# a hit's own false-alarm term: one 40-bit window within SYNC_MAX_ERR errors of one of the 2 patterns,
+# 2 x V(40, 2) / 2^40 (= stage2_verify.base.log10_pattern_p(40, 2) + log10 2)
+HIT_LOG10_P = math.log10(2 * sum(math.comb(40, i) for i in range(SYNC_MAX_ERR + 1))) - 40 * math.log10(2)
 
 
 # ------------------------------------------------------------------------------------------ front end and search
@@ -102,22 +112,40 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
     return hits, n_windows(fe.start, fe.end, SPS, SPS, len(SYNC_BITS))
 
 
-def signature(iq, fs: float, fc: float, log10_pattern_pfa, search_fn=None, front_end_fn=None):
-    """The bluetooth_le signature test on one band: (log10 Pfa or None, score, evidence, measurements, handoff).
-    A hit counts when its AA deviation lies in DEV_RANGE_HZ; the bound is log10_pattern_pfa(40, 2, N, k, 2 patterns).
-    `search_fn` / `front_end_fn` default to this module's (a stage file passes its own names so tests can count them)."""
+def hit_events(fe: FskFront, hits: list[dict], fc: float, kind: str = "packet", log10_p: float | None = None,
+               bits: float = 0.0) -> list:
+    """One Event per hit: the burst it was found in (times relative to the cut), on the burst's own carrier (the cut's
+    centre + the common offset removed + the burst's residual DC), CHANNEL_HZ wide."""
+    out = []
+    for h in hits:
+        i = burst_index(fe.start, fe.end, h["sample"])
+        f = fc + fe.f_off + (float(fe.dc[i]) if 0 <= i < len(fe.dc) else 0.0)
+        out.append(burst_event(fe.start, fe.end, fe.fs, i, h["sample"], f, CHANNEL_HZ, kind, min_s=MAX_PACKET_S,
+                               log10_p=log10_p, bits=bits))
+    return out
+
+
+def signature(iq, fs: float, fc: float, bound_fn, search_fn=None, front_end_fn=None):
+    """The bluetooth_le signature test on one band: (log10 Pfa or None, score, evidence, measurements, handoff, events,
+    search). A hit counts when its AA deviation lies in DEV_RANGE_HZ; each is one event with the term HIT_LOG10_P, and
+    the bound is bound_fn(events, {"n": windows searched}) (the verifier's bound_events: (2 N p)^k / k!, which is
+    log10_pattern_pfa(40, 2, N, k, 2 patterns)). `search_fn` / `front_end_fn` default to this module's (a stage file
+    passes its own names so tests can count them)."""
     fe = (front_end_fn or front_end)(iq, fs)
     hits, n_win = (search_fn or search)(fe)
     good = [h for h in hits if DEV_RANGE_HZ[0] <= h.get("dev_hz", 0.0) <= DEV_RANGE_HZ[1]]
     k = len(good)
-    pfa = log10_pattern_pfa(len(SYNC_BITS), SYNC_MAX_ERR, max(n_win, 1), max(k, 1), n_patterns=len(SYNC_BANK)) if k else 0.0
+    events = hit_events(fe, good, fc, log10_p=HIT_LOG10_P)
+    search_size = {"n": max(n_win, 1)}
+    pfa = bound_fn(events, search_size) if k else 0.0
     dev = float(np.median([h["dev_hz"] for h in good])) if good else None
     meas = {"carrier_offset_hz": round(fe.f_off), "packets": k, "sync_hits": len(hits), "windows": n_win,
             "bursts": int(len(fe.start)), "deviation_hz": (round(dev) if dev else None), "bit_rate_hz": BIT_RATE,
             "sync_errors": [h["n_err"] for h in good[:12]]}
     ev = (f"{k} packets with preamble + AA 8E89BED6 (<= {SYNC_MAX_ERR} errors) in {n_win} windows, deviation "
           f"{meas['deviation_hz']} Hz, log10 Pfa {pfa:.1f}") if k else f"no access address in {len(fe.start)} bursts"
-    return (pfa if k else None), float(k), ev, meas, {"hits": good, "_front_end": fe, "channel": ADV_CHANNELS.get(fc, 37)}
+    return ((pfa if k else None), float(k), ev, meas, {"hits": good, "_front_end": fe, "channel": ADV_CHANNELS.get(fc, 37)},
+            events, search_size)
 
 
 # ------------------------------------------------------------------------------------------ whitening, CRC, PDUs

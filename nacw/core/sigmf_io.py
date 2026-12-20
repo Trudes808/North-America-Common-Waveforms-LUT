@@ -135,10 +135,16 @@ def regions_from_preprocessed(root: Path, cols_override: int | None, data_roots:
                 regions.append(Region(stem, float(lo), float(hi), t0, float(o_count) / rate, int(fr), rate, fc_cap,
                                       geo["bin_hz"], geo["row_s"], geo["frame_s"], mp, i, a.get("core:label", "")))
         n_frames = 0
+        observed = None
         fm = cap_dir / "frame_manifest.csv"
         if fm.exists():
             with open(fm, newline="") as f:
-                n_frames = sum(1 for _ in csv.DictReader(f))
+                man = list(csv.DictReader(f))
+            n_frames = len(man)
+            try:                       # the time the detector analysed (phase 5F: a track owns only evidence it saw)
+                observed = [(int(m["global_sample_start"]) / rate, int(m["global_data_end_sample"]) / rate) for m in man]
+            except (KeyError, ValueError):
+                observed = None
         if not n_frames:
             oes = cap_dir / "offline_eval_summary.json"
             if oes.exists():
@@ -150,7 +156,7 @@ def regions_from_preprocessed(root: Path, cols_override: int | None, data_roots:
         if not n_frames and frames:
             n_frames = max(frames) - min(frames) + 1
         out[stem] = {"regions": regions, "n_frames": max(n_frames, 1), "data_path": data_path, "dtype": dtype,
-                     "rate": rate, "fc": fc_cap, "dir": cap_dir, "geometry": geo}
+                     "rate": rate, "fc": fc_cap, "dir": cap_dir, "geometry": geo, "observed": observed}
     return out
 
 
@@ -177,8 +183,9 @@ def regions_from_sigmf(meta_path: Path, cols_override: int | None) -> dict[str, 
                               meta_path, i, a.get("core:label", "")))
     n_total = data_path.stat().st_size // _DTYPES.get(dtype, _DTYPES["cf32_le"])[2] if data_path.exists() else 0
     n_frames = max(1, n_total // geo["frame_samples"]) if n_total else (max(frames) - min(frames) + 1 if frames else 1)
+    observed = [(0.0, n_total / rate)] if n_total else None          # annotations cover the whole recording
     return {stem: {"regions": regions, "n_frames": n_frames, "data_path": data_path if data_path.exists() else None, "dtype": dtype,
-                   "rate": rate, "fc": fc_cap, "dir": meta_path.parent, "geometry": geo}}
+                   "rate": rate, "fc": fc_cap, "dir": meta_path.parent, "geometry": geo, "observed": observed}}
 
 
 def regions_from_masks(cap_dir: Path, model: str, min_pixels: int = 6) -> dict[str, dict]:
@@ -216,8 +223,10 @@ def regions_from_masks(cap_dir: Path, model: str, min_pixels: int = 6) -> dict[s
             regions.append(Region(stem, f_lo, f_hi, t0, (r1 - r0) * geo["row_s"], int(fidx), rate, fc_cap, geo["bin_hz"], geo["row_s"], geo["frame_s"],
                                   None, None, "mask"))
     data_path = metas[0].with_name(stem + ".sigmf-data")
+    # the frames the detector analysed (one in two to four): a track owns only evidence inside them (phase 5F)
+    observed = [(int(f) * geo["frame_s"], (int(f) + 1) * geo["frame_s"]) for f in frame_index]
     return {stem: {"regions": regions, "n_frames": len(frame_index), "data_path": data_path if data_path.exists() else None, "dtype": dtype,
-                   "rate": rate, "fc": fc_cap, "dir": cap_dir, "geometry": geo}}
+                   "rate": rate, "fc": fc_cap, "dir": cap_dir, "geometry": geo, "observed": observed}}
 
 
 def collect_inputs(inp: Path, masks: str | None, cols: int | None, data_roots: list | None = None) -> tuple[dict, Path, bool]:

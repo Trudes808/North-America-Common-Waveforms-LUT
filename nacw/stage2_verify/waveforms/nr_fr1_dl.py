@@ -29,6 +29,12 @@ grid), for a cell whose k best SSBs have p_(1) <= ... <= p_(k): log10 Pfa = min_
 Verified needs log10 Pfa <= -4 and >= 2 SSBs of the PCI with N_cand p <= 1e-2 each (one SSB alone never verifies).
 Measured: `NrFr1DlVerifier.false_alarm`.
 
+Events (phase 5F): one per SSB of every verified cell (one SS burst every 5-20 ms): its 4 OFDM symbols (from the CP
+start of the PSS symbol) and its 240 subcarriers (absolute frequency), log10_p = its per-SSB p, identity = the cell
+(PCI, NID1, NID2), stats = its PCI and SCS. `bound_events` groups any set by cell and applies cell_bound with the
+N_cand of the whole search (search["log10_n_cand"]) and the >= 2 strong SSBs condition: over every SSB listed it is
+the result's bound (the best verified cell's).
+
 Sources: TS 38.211 V19.5.0 5.3.1 (CP), 7.4.2 (PSS / SSS), 7.4.1.4 (PBCH DM-RS), 7.4.3 (SSB layout, k_SSB); TS
 38.213 V19.5.0 4.1 (SSB cases A / B / C, L_max); TS 38.101-1 V19.7.0 5.4.3 (GSCN). Sequences from nacw.core.seq.nr
 (checked against srsRAN_4G pss_nr.c / sss_nr.c / dmrs_pbch.c).
@@ -41,6 +47,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ...core.backend import to_host, xp_of
+from ...core.events import span_event
 from ...core.nr import ssb as S
 from ...core.types import OutOfSpan
 from ..base import Verifier
@@ -82,17 +89,22 @@ def gscn(f_hz: float) -> tuple[int, float]:
 
 def cut(em, min_band_hz: float = SSB_MIN_BAND_HZ):
     """(iq, fs, fc, band) of the emission's box over its first MAX_RECORD_S, cached in em.cache (stage 3 reuses it)."""
+    return cut_placed(em, min_band_hz)[:4]
+
+
+def cut_placed(em, min_band_hz: float = SSB_MIN_BAND_HZ):
+    """`cut` and the cut's start time in the source (s): (iq, fs, fc, band, t_start)."""
     band = max(float(em.bw), min_band_hz)
     t0 = float(em.t0)
     t1 = t0 + MAX_RECORD_S if em.t1 is None else min(float(em.t1), t0 + MAX_RECORD_S)
     key = ("nr_fr1_dl_cut", float(em.fc), band, t0, t1)
     if key not in em.cache:
         try:
-            iq, fs, _ = em.source.extract(em.fc, band, CUT_OVERSAMPLE, t0, t1)
+            iq, fs, ts = em.source.extract(em.fc, band, CUT_OVERSAMPLE, t0, t1)
         except OutOfSpan:
             band = min(band, 0.95 * float(em.source.rate))
-            iq, fs, _ = em.source.extract(em.fc, band, CUT_OVERSAMPLE, t0, t1)
-        em.cache[key] = (iq, fs, float(em.fc), band)
+            iq, fs, ts = em.source.extract(em.fc, band, CUT_OVERSAMPLE, t0, t1)
+        em.cache[key] = (iq, fs, float(em.fc), band, float(ts or 0.0))
     return em.cache[key]
 
 
@@ -147,11 +159,14 @@ def _ssb_records(fe: NrFront):
             row = int(r.row[i])
             idx, hrf = S.ibar_to_index(int(r.ibar[i]), l_max)
             t_cp = (start[row] + g.sym_cp_start[int(r.sym[i])]) / g.fs
+            s3 = int(r.sym[i]) + 3                                    # the SSB's last symbol: its end
+            t_end = (start[row] + g.sym_cp_start[s3] + g.cp[s3 % len(g.cp)] + g.nfft) / g.fs
             f_ssb = (int(r.k0[i]) + 64 - g.nfft // 2) * g.scs + cfo[row]
             recs.append({"row": row, "grid": gi, "scs": g.scs, "half_shift": g.half_shift, "sym": int(r.sym[i]),
                          "k0": int(r.k0[i]), "nid2": int(r.nid2[i]), "nid1": int(r.nid1[i]),
                          "pci": 3 * int(r.nid1[i]) + int(r.nid2[i]), "ibar": int(r.ibar[i]), "ssb_index": int(idx),
-                         "hrf": int(hrf), "l_max": l_max, "case": case, "t_s": float(t_cp), "f_ssb_hz": float(f_ssb),
+                         "hrf": int(hrf), "l_max": l_max, "case": case, "t_s": float(t_cp), "t1_s": float(t_end),
+                         "f_ssb_hz": float(f_ssb),
                          "f_pss": float(r.f_pss[i]), "c_sss": float(r.c_sss[i]), "c_dmrs": float(r.c_dmrs[i]),
                          "log10_p": float(lpc[i]), "log10_p_pss": float(r.log10_p_pss[i]),
                          "log10_p_sss": float(r.log10_p_sss[i]), "log10_p_dmrs": float(r.log10_p_dmrs[i]), "cand": i,
@@ -230,6 +245,34 @@ def search(fe: NrFront) -> list[dict]:
     return out
 
 
+def ssb_events(res: dict, fc: float) -> list:
+    """One Event per SSB of every verified cell of a search row (times relative to the cut, absolute frequencies)."""
+    out = []
+    for c in res["cells"]:
+        idn = {"pci": int(c["pci"]), "nid1": int(c["nid1"]), "nid2": int(c["nid2"])}
+        for s in c["ssbs"]:
+            out.append(span_event(s["t_s"], s["t1_s"], fc + s["f_ssb_hz"], S.SSB_SC * s["scs"], "SSB", log10_p=s["log10_p"],
+                                  group=(c["pci"], c["scs_hz"]), identity=dict(idn),
+                                  stats={"pci": int(c["pci"]), "scs_hz": float(c["scs_hz"])}))
+    return out
+
+
+def cell_bounds(events, log10_n: float) -> float | None:
+    """The bound of a set of SSB events: per cell (PCI, SCS) cell_bound over its SSBs' p with the whole search's
+    N_cand, kept when the cell has >= MIN_SSB strong SSBs (N_cand p <= 1e-2); the best such cell. None: no cell
+    qualifies (one SSB alone never verifies)."""
+    groups: dict = {}
+    for e in events:
+        groups.setdefault((e.stats.get("pci"), e.stats.get("scs_hz")), []).append(float(e.log10_p))
+    best = None
+    for lps in groups.values():
+        lp = np.array(sorted(lps))
+        bound, _ = S.cell_bound(lp, log10_n)
+        if int(np.sum(lp + log10_n <= STRONG_LOG10)) >= MIN_SSB and (best is None or bound < best):
+            best = bound
+    return best
+
+
 # ------------------------------------------------------------------------------------------ verifier
 class NrFr1DlVerifier(Verifier):
     """SS/PBCH blocks of an NR carrier: PSS + SSS + PBCH DM-RS on the symbol grid, >= 2 SSBs of one PCI."""
@@ -253,6 +296,15 @@ class NrFr1DlVerifier(Verifier):
     sources = ("3GPP TS 38.211 V19.5.0 5.3.1, 7.4.1.4, 7.4.2, 7.4.3", "3GPP TS 38.213 V19.5.0 4.1",
                "3GPP TS 38.101-1 V19.7.0 5.4.3 (GSCN)", "srsRAN_4G pss_nr.c / sss_nr.c / dmrs_pbch.c (sequences, phase 3E)")
 
+    evidence_form = "events"          # one event per SSB of the verified cells (its 4 symbols, its 240 subcarriers)
+
+    def bound_events(self, events, search):
+        """cell_bounds: per cell, cell_bound over its SSBs with the whole search's N_cand (search["log10_n_cand"]),
+        with >= MIN_SSB strong SSBs; the best cell."""
+        if not events:
+            return None
+        return cell_bounds(events, float(search.get("log10_n_cand", 0.0)))
+
     def verify(self, em, cand=None):
         import time
         t_start = time.time()
@@ -261,7 +313,7 @@ class NrFr1DlVerifier(Verifier):
             r.seconds = time.time() - t_start
             return r
         try:
-            iq, fs, fc, band = cut(em)
+            iq, fs, fc, band, ts = cut_placed(em)
         except OutOfSpan as ex:
             r = self.skipped(str(ex)[:80])
             r.seconds = time.time() - t_start
@@ -278,6 +330,7 @@ class NrFr1DlVerifier(Verifier):
         r.handoff.setdefault("fc_hz", fc)
         r.handoff.setdefault("fs_hz", fs)
         r.handoff.setdefault("band_hz", band)
+        self.place(r, fc, ts, len(iq), fs)
         r.seconds = time.time() - t_start
         return r
 
@@ -285,9 +338,11 @@ class NrFr1DlVerifier(Verifier):
         fe = front_end(iq, fs, fc, band_hz)
         res = search(fe)[0]
         best = res["best"]
+        size = {"log10_n_cand": res["log10_n_cand"], "n_cand": res["n_cand"]}
         if best is None:
             return self.result(None, evidence=f"no PSS candidate ({len(fe.grids)} grids)",
-                               measurements={"grids": res["grids"]}, handoff={"_front_end": fe, "_search": res})
+                               measurements={"grids": res["grids"]}, handoff={"_front_end": fe, "_search": res}, events=[],
+                               search=size)
         meas = {"grids": res["grids"], "cp_metric": [round(v, 3) for v in res["cp_metric"]],
                 "pss_positions": res["n_pos"], "candidates": res["n_cand"], "best_pci": best["pci"], "best_n_ssb": best["n_ssb"],
                 "best_log10_pfa": round(best["log10_pfa"], 1), "best_scs_hz": best["scs_hz"]}
@@ -295,7 +350,8 @@ class NrFr1DlVerifier(Verifier):
         if not res["cells"]:
             why = (f"best NR cell PCI {best['pci']} ({best['scs_hz'] / 1e3:.0f} kHz): {best['n_ssb_strong']} strong SSB(s) of "
                    f"{best['n_ssb']}, log10 Pfa {best['log10_pfa']:.1f}" + (" (one SSB never verifies)" if best["n_ssb_strong"] < MIN_SSB else ""))
-            return self.result(None, score=-best["log10_pfa"], evidence=why, measurements=meas, handoff=handoff)
+            return self.result(None, score=-best["log10_pfa"], evidence=why, measurements=meas, handoff=handoff, events=[],
+                               search=size)
         c = res["cells"][0]
         f_abs = fc + c["f_ssb_hz"]
         g, dg = gscn(f_abs)
@@ -309,7 +365,9 @@ class NrFr1DlVerifier(Verifier):
               f"SSBs, indices {c['ssb_indices']}, period {c['ssb_period_ms']} ms, SSB centre {f_abs / 1e6:.3f} MHz "
               f"(GSCN {g} {dg / 1e3:+.1f} kHz), log10 Pfa {c['log10_pfa']:.1f}"
               + (f"; cells {[x['pci'] for x in res['cells']]}" if len(res["cells"]) > 1 else ""))
-        return self.result(c["log10_pfa"], score=-c["log10_pfa"], evidence=ev, measurements=meas, handoff=handoff)
+        events = ssb_events(res, fc)
+        return self.result(self.bound_events(events, size), score=-c["log10_pfa"], evidence=ev, measurements=meas,
+                           handoff=handoff, events=events, search=size)
 
 
 VERIFIER = NrFr1DlVerifier()

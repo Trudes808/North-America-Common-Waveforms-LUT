@@ -18,6 +18,10 @@ Fields (nacw.core.wifi.frames.FrameSummary, as every Wi-Fi id reports them): fra
 values), DS channel, country, RSN suites, capability elements, PHY rates; plus the PLCP mix (preambles, rates).
 Data-frame bodies are neither kept nor returned ("identify, do not intercept"). Encryption: the Protected Frame bit
 of the MPDUs and the RSN / Privacy fields of beacons and probe responses, never entropy.
+
+Events (phase 5F): one per MPDU whose FCS passed (32 bits), on its PPDU's span (SYNC start to payload end) and the
+cut's channel centre +- 11 MHz (stage2 ppdu_events); the base check_events nets them of the payloads tried in the
+whole search (search["tried"]), ok with one.
 """
 from __future__ import annotations
 
@@ -30,7 +34,7 @@ from ...core.types import DemodResult
 from ...core.wifi import dsss_cck, mac, ofdm_verify
 from ...core.wifi.frames import FrameSummary
 from ...stage2_verify.waveforms import wifi_80211b_dsss as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 MIN_OCTETS = 14                       # the shortest MPDU with an FCS (ACK / CTS)
@@ -45,8 +49,9 @@ def octets_lsb(bits: np.ndarray) -> bytes:
     return np.packbits(np.asarray(bits[: 8 * n], dtype=np.uint8).reshape(-1, 8)[:, ::-1], axis=1).ravel().tobytes()
 
 
-def decode(y, fs: float, channel: int | None, handoff: dict | None = None) -> DemodResult:
-    """Every 802.11b MPDU in one band cut, from the verifier's PPDUs (handoff) or a fresh stage-2 search."""
+def decode(y, fs: float, channel: int | None, handoff: dict | None = None, fc: float | None = None) -> DemodResult:
+    """Every 802.11b MPDU in one band cut, from the verifier's PPDUs (handoff) or a fresh stage-2 search. Events at the
+    cut's centre fc (default: the channel's nominal centre)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_receive" in handoff:
@@ -58,6 +63,7 @@ def decode(y, fs: float, channel: int | None, handoff: dict | None = None) -> De
     fsum = FrameSummary()
     mix, ok_mix, ok_rates = Counter(), Counter(), set()
     n_tried = n_ok = 0
+    ok_ppdus = []
     for p, c in zip(hd, cck):
         tag = f"{p.preamble} {p.rate_mbps:g} Mbit/s"
         mix[tag] += 1
@@ -74,12 +80,15 @@ def decode(y, fs: float, channel: int | None, handoff: dict | None = None) -> De
         if len(set(by)) <= 1 or not mac.fcs_ok(by):                   # a constant octet string never counts
             continue
         n_ok += 1
+        ok_ppdus.append(p)
         ok_mix[tag] += 1
         ok_rates.add(p.rate_mbps)
         fsum.add(by, phy=f"dsss {p.preamble}", rate_mbps=p.rate_mbps, t_s=p.t_sfd / fs)
     d.n_tried, d.n_ok = n_tried, n_ok
-    d.ok = n_ok >= 1
-    d.integrity_bits = integrity_bits(32 * n_ok, n_tried, n_ok) if n_ok else 0.0
+    f0 = fc if fc is not None else (2407e6 + 5e6 * channel if channel else 0.0)
+    d.events = s2.ppdu_events(rec, ok_ppdus, fs, f0, kind="MPDU", bits=32.0)
+    d.search = {"tried": int(n_tried)}
+    d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     f = fsum.fields()
     f.update({"channel": channel, "ppdus": len(hd), "sfd_hits": len(rec.ppdus), "plcp": dict(mix),
               "fcs_ok_by_plcp": dict(ok_mix), "carrier_offset_hz": (round(float(np.median([p.cfo_hz for p in hd])))
@@ -116,6 +125,7 @@ class Wifi80211bDsss(Demodulator):
                    "rsn", "capability_elements", "phy_rates", "plcp", "channel", "carrier_offset_hz")
     encryption = "Protected Frame bit of each MPDU; Privacy capability and RSN cipher / AKM suites of beacons and probe responses"
     sources = s2.VERIFIER.sources + ("IEEE 802.11-2020 9.2.4 (MAC header, FCS), 9.4.2 (elements)",)
+    evidence_form = "events"            # one event per MPDU whose FCS passed (32 bits); base check_events, ok with one
 
     def centres(self, em, ver=None):
         if ver is not None and ver.verified and "fc_hz" in ver.handoff:
@@ -123,7 +133,7 @@ class Wifi80211bDsss(Demodulator):
         return ofdm_verify.channel_centres(em.fc, em.bw, tuple(sorted(s2.CHANNELS)))
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode(iq, fs, s2.CHANNELS.get(round(fc / 1e6) * 1e6), usable_handoff(ver, fc, fs))
+        return decode(iq, fs, s2.CHANNELS.get(round(fc / 1e6) * 1e6), usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = Wifi80211bDsss()

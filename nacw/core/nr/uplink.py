@@ -32,6 +32,12 @@ the same comb, so not in TDD bands). Bound: per pattern length k, N_k = sum over
 patterns of prod (2 combs x allocation hypotheses of the symbol) x labels (30 x 2^k for one group, 60^k with group
 hopping, 1 for the comb form); log10 Pfa = min over the classes (numerology, form, k) of log10 N_k + log10
 P(Erlang(k) > the class's best statistic), + log10(number of classes searched) (Bonferroni: up to 2 x 3 x 3 = 18).
+
+Phase 5F: the bound is `classes_bound` over the pattern matches of the search (`NrSearch.records`: every (segment,
+first DM-RS symbol, pattern, form) whose statistic is positive, with its class, its DM-RS span and its allocation)
+and the size of the whole search (`NrSearch.size`: N_k of every class searched, in search order), so the bound of any
+subset of the matches (a track's own slots) comes from the same code with the penalty of the whole search; over all
+the matches it is the search's bound.
 """
 from __future__ import annotations
 
@@ -255,6 +261,38 @@ class NrSearch:
     slots: list = field(default_factory=list)          # every slot passing on its own (dicts)
     per_scs: dict = field(default_factory=dict)        # scs -> (fe, hyp, sc0, sc1, lam_comb) for the demodulator
     counts: dict = field(default_factory=dict)
+    records: list = field(default_factory=list)        # every pattern match entering the bound (match_records)
+    size: dict = field(default_factory=dict)           # the size of the whole search (classes_bound)
+
+
+def class_key(scs: float, name: str, k: int) -> str:
+    """The name of one class of the bound: numerology, form and pattern length."""
+    return f"{scs / 1e3:g}kHz/{name}/{int(k)}"
+
+
+def classes_bound(records, size: dict):
+    """The bound of `search_pusch` over a set of pattern-match records (NrSearch.records, or the `stats` of the
+    verifier's events: "cls" the class, "k" the DM-RS symbols of the pattern, "x" its statistic) and the size of the
+    WHOLE search (`size["classes"]`: {class: N_k} of every class searched, in search order): per class with a match,
+    log10 N_k + log10 P(Erlang(k) > the class's best statistic); the minimum over the classes, + log10(classes
+    searched), capped at 0. Over every match of the search it is the search's bound. Returns (log10 Pfa, the
+    un-penalised class term, the best record), (None, None, None) without a match."""
+    top: dict = {}
+    for r in records:
+        if r["x"] > top.get(r["cls"], (0.0, None))[0]:
+            top[r["cls"]] = (float(r["x"]), r)
+    classes = size.get("classes") or {}
+    best = None
+    for cls, N in classes.items():
+        if cls not in top:
+            continue
+        x, r = top[cls]
+        lp = math.log10(N) + rx.log10_gamma_tail(int(r["k"]), x)
+        if best is None or lp < best[0]:
+            best = (lp, r)
+    if best is None:
+        return None, None, None
+    return min(0.0, best[0] + math.log10(max(len(classes), 1))), best[0], best[1]
 
 
 def _symbol_tables(fe, hyp, sc, lam_comb, comb_ok_lambda):
@@ -345,16 +383,17 @@ def _pattern_eval(fe, hyp, Lam, Lc, comb_form: bool):
 
 
 def search_pusch(iq, fs: float, band_hz: float, fc_hz: float = 0.0, scs_list=SCS_LIST, comb_form: bool | None = None,
-                 max_segments: int = rx.MAX_SEGMENTS, fronts: dict | None = None, local_max_log10: float = -5.0) -> NrSearch:
+                 max_segments: int = rx.MAX_SEGMENTS, fronts: dict | None = None, local_max_log10: float = -5.0,
+                 spans=None) -> NrSearch:
     """The NR PUSCH DM-RS search of one band at every numerology of scs_list (see the module docstring). `fronts`:
-    {scs: UlFront} computed already (the LTE search shares its 15 kHz front end)."""
+    {scs: UlFront} computed already (the LTE search shares its 15 kHz front end). `spans`: sample intervals of iq the
+    segments are taken in (file mode: the track's own time; N_k and the classes are then those of the search inside
+    them)."""
     comb_form = in_fdd_uplink_band(fc_hz) if comb_form is None else bool(comb_form)
     out = NrSearch()
-    n_classes = 0
-    best = None
-    n_num = len(scs_list)
+    classes: dict = {}
     for scs in scs_list:
-        fe = (fronts or {}).get(scs) or rx.front_end(iq, fs, band_hz, scs, max_segments=max_segments)
+        fe = (fronts or {}).get(scs) or rx.front_end(iq, fs, band_hz, scs, max_segments=max_segments, spans=spans)
         if fe is None:
             continue
         hyp = rx.allocation_hypotheses(fe, ALLOWED_M, min_run=6)
@@ -368,27 +407,60 @@ def search_pusch(iq, fs: float, band_hz: float, fc_hz: float = 0.0, scs_list=SCS
         for (name, k), (N, x, where) in stats.items():
             if N <= 0:
                 continue
-            n_classes += 1
-            if x <= 0:
-                continue
-            lp = math.log10(N) + rx.log10_gamma_tail(k, x)
-            out.counts[(scs, name, k)] = (N, x)
-            if best is None or lp < best[0]:
-                best = (lp, scs, name, k, where, x)
+            classes[class_key(scs, name, k)] = float(N)
+            if x > 0:
+                out.counts[(scs, name, k)] = (N, x)
+        out.records += match_records(fe, hyp, Lam, arg, argc, cands, scs, fc_hz)
         # per-slot detections (own counts), for the measurements
         for name, b, s0, R, x, c in cands:
             lp = math.log10(max(c, 1.0)) + rx.log10_gamma_tail(len(R), x) + math.log10(len(PATTERNS) * 3)
             if lp <= local_max_log10:
                 out.slots.append(_slot(fe, hyp, sc, arg, argc, Lu, name, b, s0, R, x, lp, fc_hz, scs))
-    if best is None:
-        return out
-    lp, scs, name, k, (b, s0, R), x = best
     # every (numerology, form, pattern length) class has its own statistic: Bonferroni over the classes searched
-    out.log10_pfa = min(0.0, lp + math.log10(max(n_classes, 1)))
+    out.size = {"classes": classes}
+    bound, lp, r = classes_bound(out.records, out.size)
+    if r is None:
+        return out
+    scs, name, k, b, s0, R, x = r["scs"], r["form"], r["k"], r["b"], r["s0"], tuple(r["pattern"]), r["x"]
+    out.log10_pfa = bound
     fe, hyp, sc, lam_comb, ratio, arg, argc = out.per_scs[scs]
     out.scs, out.form = scs, f"{name}, {k} DM-RS symbols"
     out.best = _slot(fe, hyp, sc, arg, argc, None, name, b, s0, R, x, lp, fc_hz, scs)
     out.slots = _dedupe(out.slots)
+    return out
+
+
+def match_records(fe, hyp, Lam, arg, argc, cands, scs: float, fc_hz: float) -> list[dict]:
+    """One record per pattern match of one numerology (the `cands` of _pattern_eval, in search order): what
+    `classes_bound` reads ("cls", "k", "x"), the match ("scs", "form", "b", "s0", "pattern"), its own p ("log10_p": its
+    hypotheses x labels, the Erlang(k) tail, x 13 patterns x 3 forms, as a slot's) and where its energy is ("t0_s",
+    "t1_s": from the CP start of the first DM-RS symbol to the end of the last, s from the start of the band - the part
+    of the slot the pattern pins down, the slot's start is not known; "f_lo_hz", "f_hi_hz": the outer edges of the
+    allocated subcarriers of its DM-RS symbols, absolute, at each symbol's best hypothesis)."""
+    num = fe.num
+    jbest = Lam.argmax(axis=2)                                             # best label of every symbol
+    hseq = np.take_along_axis(arg, jbest[:, :, None], axis=2)[:, :, 0]    # its (hypothesis, comb) index, -1: none
+    out = []
+    for name, b, s0, R, x, c in cands:
+        comb = name.startswith("cp-ofdm")
+        edges = []
+        for r in R:
+            i = int(argc[b, s0 + r]) if comb else int(hseq[b, s0 + r])
+            if i < 0:
+                i = int(argc[b, s0 + r])
+            if i < 0:
+                continue
+            h = i // 2
+            f0 = fc_hz + float(fe.bins[int(hyp.k0[h])]) * scs + float(fe.cfo_hz[b])     # lowest subcarrier centre
+            edges += [f0 - 0.5 * scs, f0 + (int(hyp.M[h]) - 0.5) * scs]
+        cp0 = num.cp[0] if int(fe.pat_idx[s0]) == 0 else num.cp[1]
+        t0 = float(fe.sym_t[b, s0]) - cp0 / fe.fs
+        t1 = float(fe.sym_t[b, s0 + R[-1]]) + num.nfft / fe.fs
+        out.append({"cls": class_key(scs, name, len(R)), "k": len(R), "x": float(x), "scs": scs, "form": name, "b": int(b),
+                    "s0": int(s0), "pattern": list(R),
+                    "log10_p": math.log10(max(c, 1.0)) + rx.log10_gamma_tail(len(R), x) + math.log10(len(PATTERNS) * 3),
+                    "t0_s": t0, "t1_s": t1, "f_lo_hz": min(edges) if edges else fc_hz - 6 * scs,
+                    "f_hi_hz": max(edges) if edges else fc_hz + 6 * scs})
     return out
 
 

@@ -30,6 +30,11 @@ despreads (the symbol phase advances k full turns per symbol and differential de
 emitters decoded on every 5 MHz cut of the wide looks); the channel comes from the detector box (box rule) and,
 for beacons, from their DS Parameter Set element (`ds_channels` in stage 3).
 
+Events (phase 5F, `ppdu_events`): one per SFD counted, kind "PPDU" when its PLCP header passed (from the start of its
+SYNC to the end of its payload per LENGTH) and "SFD" when it did not (SYNC start to the end of its header); in
+frequency the cut's channel centre +- 11 MHz (the carrier is known only modulo 1 MHz). bound_events recounts k_hdr and
+k_sfd (32 us apart) on any set of them, with the N of the whole search.
+
 Sources: IEEE 802.11-2020 Clause 15 / 16 via the catalog record wifi_80211b_dsss (docs/catalog/05_wifi_bt_154_drones.yaml)
 and its reference receiver sinhavikashk/Wifi-SSID-Detection-using-SDR wifi_dsss_rx.m (long SFD, CRC-16, SIGNAL);
 checked on air (tests/test_wf_wifi_80211b_dsss.py): the short SFD 0x05CF and the DQPSK table (2026-11-03 OTA
@@ -42,6 +47,7 @@ import math
 
 import numpy as np
 
+from ...core.events import span_event
 from ...core.wifi import dsss_burst, ofdm_verify
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_poisson_tail
 
@@ -71,17 +77,56 @@ def _distinct(times: list, min_sep: float) -> int:
     return n
 
 
-def bound(rec: dsss_burst.DsssReceive) -> tuple[float | None, int, int]:
-    """(log10_pfa or None when nothing was found, PPDUs counted with a passing header, SFDs counted)."""
-    sep = SEPARATION_US * rec.period
-    k_hdr = _distinct([p.t_sfd for p in rec.headers], sep)
-    k_sfd = _distinct([p.t_sfd for p in rec.ppdus], sep)
+def bound_times(t_hdr: list, t_sfd: list, sep: float, n_positions: int) -> tuple[float | None, int, int]:
+    """(log10_pfa or None, k_hdr, k_sfd) from the SFD times (samples) of the PPDUs whose header passed and of every SFD
+    counted (headers included), sep samples apart at least, n_positions SFD positions searched."""
+    k_hdr = _distinct(t_hdr, sep)
+    k_sfd = _distinct(t_sfd, sep)
     if k_sfd == 0:
         return None, 0, 0
-    log_n = math.log10(max(rec.n_positions, 1))
+    log_n = math.log10(max(n_positions, 1))
     b_sfd = log10_poisson_tail(log_n + LOG10_P_SFD, k_sfd)
     b_hdr = log10_poisson_tail(log_n + LOG10_P_HDR, k_hdr) if k_hdr else 0.0
     return min(b_sfd, b_hdr) + LOG10_2, k_hdr, k_sfd
+
+
+def bound(rec: dsss_burst.DsssReceive) -> tuple[float | None, int, int]:
+    """(log10_pfa or None when nothing was found, PPDUs counted with a passing header, SFDs counted)."""
+    return bound_times([p.t_sfd for p in rec.headers], [p.t_sfd for p in rec.ppdus], SEPARATION_US * rec.period,
+                       rec.n_positions)
+
+
+# ------------------------------------------------------------------------------------------ events (phase 5F)
+OCCUPIED_HZ = 22e6                     # a DSSS PPDU's energy: the Barker main lobe, +-11 MHz around the channel centre
+
+
+def header_ok(p: dsss_burst.Ppdu) -> bool:
+    """The PPDU's PLCP header passed (CRC-16 and a valid SIGNAL): DsssReceive.headers."""
+    return bool(p.crc_ok and p.rate_mbps > 0)
+
+
+def ppdu_span(p: dsss_burst.Ppdu, n_samples: int) -> tuple[float, float]:
+    """(first, last + 1) sample of a PPDU in the cut: from its SYNC start to the end of its payload (LENGTH) when the
+    header passed, else to the end of its header; clipped to the cut."""
+    pre = 1 if p.preamble == "long" else 2
+    a = p.t_sfd - dsss_burst.SYNC_SYMBOLS[pre] * p.period
+    b = p.t_end if (header_ok(p) and math.isfinite(p.t_end)) else p.t_sfd + (16 + dsss_burst.HEADER_SYMBOLS[pre]) * p.period
+    a, b = min(max(a, 0.0), n_samples), min(max(b, 0.0), n_samples)
+    return a, max(a, b)
+
+
+def ppdu_events(rec: dsss_burst.DsssReceive, ppdus: list, fs: float, fc: float, kind: str | None = None,
+                bits: float = 0.0) -> list:
+    """One Event per PPDU (ppdu_span, the channel centre fc +- 11 MHz); stats: its SFD time in samples of the cut and
+    whether its header passed (what bound_events recounts). Kind "PPDU" / "SFD" (header passed / not) unless given."""
+    out = []
+    for p in ppdus:
+        a, b = ppdu_span(p, rec.n_samples)
+        h = header_ok(p)
+        out.append(span_event(a / fs, b / fs, fc, OCCUPIED_HZ, kind or ("PPDU" if h else "SFD"), bits=float(bits),
+                              log10_p=None if bits else (LOG10_P_HDR if h else LOG10_P_SFD),
+                              stats={"t_sfd": float(p.t_sfd), "header": h}))
+    return out
 
 
 class Wifi80211bVerifier(Verifier):
@@ -107,15 +152,28 @@ class Wifi80211bVerifier(Verifier):
                "catalog wifi_80211b_dsss; sinhavikashk/Wifi-SSID-Detection-using-SDR wifi_dsss_rx.m",
                "on-air check: OTA 2026-11-03 2462 MHz capture (short SFD, DQPSK header, long SFD, scrambler, FCS)")
 
+    evidence_form = "events"            # one event per SFD counted: "PPDU" (header passed) or "SFD" (ppdu_events)
+
     def centres(self, em, cand=None):
         return ofdm_verify.channel_centres(em.fc, em.bw, tuple(sorted(CHANNELS)))
+
+    def bound_events(self, events, search):
+        """`bound` over these PPDUs / SFDs: k_hdr and k_sfd recounted from their SFD times (stats), N = the SFD
+        positions of the whole search, the separation of its rate."""
+        if not events:
+            return None
+        return bound_times([e.stats["t_sfd"] for e in events if e.stats["header"]], [e.stats["t_sfd"] for e in events],
+                           float(search["sep"]), int(search["n"]))[0]
 
     def verify(self, em, cand=None):
         return ofdm_verify.verify_emission(self, em, cand)
 
     def verify_iq(self, iq, fs, fc):
         rec = search(iq, fs)
-        pfa, k_hdr, k_sfd = bound(rec)
+        _, k_hdr, k_sfd = bound(rec)
+        events = ppdu_events(rec, rec.ppdus, fs, fc)
+        srch = {"n": int(rec.n_positions), "sep": SEPARATION_US * rec.period}
+        pfa = self.bound_events(events, srch)
         hd = rec.headers
         ppm = float(np.median([p.chip_rate_ppm for p in hd])) if hd else None
         cfo = float(np.median([p.cfo_hz for p in hd])) if hd else None
@@ -142,7 +200,8 @@ class Wifi80211bVerifier(Verifier):
                 "ppdus": [{"t_s": round(p.t_sfd / fs, 7), "preamble": p.preamble, "rate_mbps": p.rate_mbps,
                            "length_us": p.length_us, "service": p.service, "cfo_hz": round(p.cfo_hz)} for p in hd[:64]],
                 "_receive": rec}
-        return self.result(pfa, score=float(k_hdr), evidence=ev, measurements=meas, handoff=hand)
+        return self.result(pfa, score=float(k_hdr), evidence=ev, measurements=meas, handoff=hand, events=events,
+                           search=srch)
 
 
 VERIFIER = Wifi80211bVerifier()

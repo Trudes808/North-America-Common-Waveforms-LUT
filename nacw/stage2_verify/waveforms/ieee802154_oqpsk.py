@@ -15,6 +15,8 @@ Stage-2 verifier (conventions: nacw/stage2_verify/base.py; pattern: waveforms/bl
                       0x0000) or of any symbol s <= 7 (symbol 0 rotated by 4 s chips) mimics the preamble.
                       Returns (hits, windows searched).
   VERIFIER            Ieee802154Verifier: verified when the frames are too many for chance.
+  hit_events(fe, ..)  one core.types.Event per frame (phase 5F): its PPDU (preamble to the end the PHR length gives),
+                      on its own carrier (front-end offset + the hit's residual), CHANNEL_HZ wide, term HIT_LOG10_P.
 
 The chip table (symbol 0 = 11011001110000110101001000101110; symbols 1-7 = symbol 0 rotated right by 4 chips each;
 8-15 = 0-7 with the odd chips inverted; even chips on I, odd on Q delayed by one chip, half-sine pulses) is the
@@ -42,7 +44,8 @@ from ...core.backend import to_host, xp_of
 from ...core.dsp.basic import resample
 from ...core.dsp.fsk import FskFront, fsk_front_end, n_windows
 from ...core.dsp.paging_fe import find_sync_bank, whole_record
-from ..base import Verifier, log10_pattern_pfa
+from ...core.events import span_event
+from ..base import LOG10_2, Verifier, log10_pattern_p, log10_pattern_pfa
 
 WAVEFORM_ID = "ieee802154_oqpsk"
 
@@ -54,6 +57,7 @@ ZB_PRE_SFD_SYMBOLS = (0,) * 8 + (7, 10)                   # preamble + SFD 0xA7 
 SYNC_MAX_ERR = 80
 SFD_MAX_ERR = 20                   # ... of which at most 20 in the 64 SFD chips (a frame's own zero symbols are no SFD)
 MIN_PPDU_CHIPS = 704               # the shortest PPDU (imm-ACK, 352 us): hits closer than this are one frame
+CHANNEL_HZ = 2.0e6                 # a PPDU's energy: the 2 MHz channel around its carrier (an event's band)
 
 
 def zigbee_chip_table() -> np.ndarray:
@@ -117,6 +121,9 @@ ZB_DIFF_TABLE = _zb_diff_table()
 SYNC_TEMPLATE = _sync_template()                  # 319 chips
 SYNC_BANK = np.stack([SYNC_TEMPLATE, 1 - SYNC_TEMPLATE])
 PHR_OFFSET = len(SYNC_TEMPLATE)                   # the PHR starts this many chips after a hit's first chip
+# a hit's own false-alarm term: one 319-chip window within SYNC_MAX_ERR errors of one of the 2 polarities,
+# 2 x V(319, 80) / 2^319; the Poisson form over k hits is log10_pattern_pfa(319, 80, N, k, 2)
+HIT_LOG10_P = log10_pattern_p(len(SYNC_TEMPLATE), SYNC_MAX_ERR) + LOG10_2
 
 
 def zb_diff_table() -> np.ndarray:
@@ -185,6 +192,28 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
     return out, n_win
 
 
+def ppdu_span(fe: FskFront, sample: int, span_chips: int) -> tuple[float, float]:
+    """(t0, t1) s of a frame from its hit: the template starts one chip into the preamble, the PPDU lasts span_chips
+    (preamble + SFD + PHR + PSDU), clipped to the record."""
+    a = max(int(sample) - ZB_SPS, 0)
+    b = min(int(sample) - ZB_SPS + int(span_chips) * ZB_SPS, int(fe.n))
+    return a / fe.fs, max(b, a + 1) / fe.fs
+
+
+def hit_events(fe: FskFront, hits: list[dict], fc: float, kind: str = "PPDU", log10_p: float | None = None,
+               bits: float = 0.0, spans: list[int] | None = None, identities: list[dict] | None = None) -> list:
+    """One Event per frame (phase 5F): its PPDU (ppdu_span; `spans` in chips override the hits' PHR-length spans, e.g.
+    the lengths of FCS-checked frames), on its own carrier (the cut's centre + the front end's offset + the hit's
+    residual), CHANNEL_HZ wide."""
+    out = []
+    for j, h in enumerate(hits):
+        t0, t1 = ppdu_span(fe, h["sample"], spans[j] if spans is not None else h.get("span_chips", MIN_PPDU_CHIPS))
+        f = fc + fe.f_off + float(h.get("residual_hz", 0.0))
+        out.append(span_event(t0, t1, f, CHANNEL_HZ, kind, log10_p=log10_p, bits=bits,
+                              identity=dict(identities[j]) if identities is not None else {}))
+    return out
+
+
 class Ieee802154Verifier(Verifier):
     """IEEE 802.15.4 O-QPSK at 2.4 GHz: preamble + SFD by differential chip correlation."""
 
@@ -201,22 +230,35 @@ class Ieee802154Verifier(Verifier):
                    "waveforms at 20 dB")
     sources = ("IEEE 802.15.4-2020 clause 12", "gr-ieee802-15-4 lib/packet_sink.cc (a210b11)")
 
+    evidence_form = "events"            # one event per frame (its PPDU, its carrier), term HIT_LOG10_P
+
+    def bound_events(self, events, search):
+        """(2 N p)^k / k! over these k frames, N the windows of the whole search: the base Poisson form over their
+        equal terms HIT_LOG10_P, computed as log10_pattern_pfa(319, 80, N, k, 2) (the same figure to the last bit)."""
+        if not events:
+            return None
+        return log10_pattern_pfa(len(SYNC_TEMPLATE), SYNC_MAX_ERR, max(search.get("n", 1), 1), len(events), n_patterns=2)
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         hits, n_win = search(fe)
         k = len(hits)
         meas = {"carrier_offset_hz": round(fe.f_off), "frames": k, "windows": n_win, "bursts": int(len(fe.start)),
                 "chip_rate_hz": ZB_CHIP_RATE}
+        events = hit_events(fe, hits, fc, log10_p=HIT_LOG10_P)
+        size = {"n": max(n_win, 1)}
         if not k:
-            return self.result(None, 0.0, f"no preamble + SFD in {len(fe.start)} bursts", meas, {"hits": [], "_front_end": fe})
-        pfa = log10_pattern_pfa(len(SYNC_TEMPLATE), SYNC_MAX_ERR, max(n_win, 1), k, n_patterns=2)
+            return self.result(None, 0.0, f"no preamble + SFD in {len(fe.start)} bursts", meas, {"hits": [], "_front_end": fe},
+                               events=events, search=size)
+        pfa = self.bound_events(events, size)          # (2 N p)^k / k! = log10_pattern_pfa(319, 80, N, k, 2)
         res = float(np.median([h["residual_hz"] for h in hits]))
         meas.update({"carrier_offset_hz": round(fe.f_off + res), "chip_errors": [h["n_err"] for h in hits[:12]],
                      "inverted": hits[0]["inverted"], "t_s": round(hits[0]["sample"] / fe.fs, 6)})
         med = int(np.median([h["n_err"] for h in hits]))
         ev = (f"{k} preamble + SFD 0xA7 (<= {SYNC_MAX_ERR} of 319 chip errors, median {med}) "
               f"in {n_win} windows x 2 polarities, log10 Pfa {pfa:.1f}")
-        return self.result(pfa, score=float(k), evidence=ev, measurements=meas, handoff={"hits": hits, "_front_end": fe})
+        return self.result(pfa, score=float(k), evidence=ev, measurements=meas, handoff={"hits": hits, "_front_end": fe},
+                           events=events, search=size)
 
 
 VERIFIER = Ieee802154Verifier()

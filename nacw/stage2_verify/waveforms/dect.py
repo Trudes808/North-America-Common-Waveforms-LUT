@@ -12,6 +12,10 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py, reference implement
                       over the 16 sync-word bits)
   VERIFIER            DectVerifier: verified when the S-field hits are too many for chance, strengthened by the hits
                       that fall on the slot grid of the first one (slot = 10 ms / 24 = 416.67 us = 480 bits)
+  hit_events(fe, ..)  one core.types.Event per S-field hit (phase 5F): its packet (the burst holding it, from the
+                      S-field, at most a double slot), on the burst's carrier, OCCUPIED_HZ wide; stats = sample and
+                      errors, so bound_events recomputes the sync bound and the slot grid (relative to the first hit
+                      of the set) for any subset
 
 False alarm: only the 16-bit sync word (0xE98A / 0x1675) is counted as evidence: the 16-bit 1010... preamble before
 it is what many FSK preambles look like, so a foreign preamble-led burst can supply it. P(>= k hits within e errors)
@@ -36,6 +40,7 @@ import numpy as np
 from ...core.backend import to_host, xp_of
 from ...core.bits import int_to_bits
 from ...core.dsp.fsk import FskFront, find_sync, fsk_front_end, n_windows, phases_soft
+from ...core.events import burst_index, span_event
 from ..base import Verifier, log10_pattern_pfa
 
 WAVEFORM_ID = "dect"
@@ -54,6 +59,8 @@ SLOT_TOL_BITS = 2.0                # a hit within +- 2 bits of the slot grid cou
 DEV_RANGE_HZ = (100e3, 450e3)
 DECT_CARRIERS = (1921.536e6, 1923.264e6, 1924.992e6, 1926.72e6, 1928.448e6)
 P32_BITS = 420                     # S 32 + A 64 + B 320 + X 4
+OCCUPIED_HZ = 1.152e6              # an event's band: the GFSK main lobe, about the bit rate (carriers 1.728 MHz apart)
+MAX_PACKET_BITS = 2 * SLOT_BITS    # a double-slot packet at most
 
 
 def front_end(iq, fs: float) -> FskFront:
@@ -123,6 +130,53 @@ def sync_log10_pfa(hits: list[dict], n_win: int) -> tuple[float, int]:
     return (min(0.0, best + math.log10(SYNC_MAX_ERR + 1)), tier) if tier >= 0 else (0.0, -1)
 
 
+def hit_span(fe: FskFront, h: dict) -> tuple[int, int]:
+    """[a, b) samples at fe.fs of the packet of hit h: from its S-field to the end of the burst holding it (at most
+    MAX_PACKET_BITS; a P32 packet when it lies in no burst), clipped to the record."""
+    a = int(h["sample"])
+    i = burst_index(fe.start, fe.end, a)
+    b = int(fe.end[i]) if i >= 0 else a + P32_BITS * DECT_SPS
+    return a, max(min(b, a + MAX_PACKET_BITS * DECT_SPS, int(fe.n)), a + 1)
+
+
+def hit_offsets_hz(fe: FskFront, hits: list[dict]) -> list[float]:
+    """Each hit's carrier relative to the cut's centre: front-end offset + its burst's DC (the burst median) + the mean
+    discriminator over its 32 S-field bits, which are balanced (16 preamble bits 1010..., sync word 8 ones / 8 zeros),
+    so their mean is the carrier where the median of unbalanced data is not."""
+    if not hits:
+        return []
+    xp = xp_of(fe.f)
+    idx = xp.asarray(np.array([int(h["sample"]) for h in hits], dtype=np.int64))[:, None] + xp.arange(32 * DECT_SPS)[None, :]
+    res = to_host(fe.f[xp.clip(idx, 0, fe.n - 1)].astype(xp.float64).mean(axis=1))
+    out = []
+    for h, r in zip(hits, res):
+        i = burst_index(fe.start, fe.end, int(h["sample"]))
+        out.append(float(fe.f_off) + (float(fe.dc[i]) if 0 <= i < len(fe.dc) else 0.0) + float(r))
+    return out
+
+
+def hit_events(fe: FskFront, hits: list[dict], fc: float, kind: str = "packet", bits: float = 0.0,
+               identities: list[dict] | None = None) -> list:
+    """One Event per hit: its packet (hit_span), its carrier (hit_offsets_hz), OCCUPIED_HZ wide; stats = sample,
+    errors, RFP / PP."""
+    out = []
+    for j, (h, f_off) in enumerate(zip(hits, hit_offsets_hz(fe, hits))):
+        a, b = hit_span(fe, h)
+        out.append(span_event(a / fe.fs, b / fe.fs, fc + f_off, OCCUPIED_HZ, kind, bits=bits,
+                              identity=dict(identities[j]) if identities else {},
+                              stats={"sample": a, "n_err": int(h["n_err"]), "kind": h.get("kind", "")}))
+    return out
+
+
+def bound_of(hs: list[dict], n_win: int) -> float | None:
+    """sync_log10_pfa + slot_timing over these hits (sorted by sample: the grid is the first one's), N of the whole
+    search; None for no hit."""
+    if not hs:
+        return None
+    pfa_sync, _ = sync_log10_pfa(hs, n_win)
+    return pfa_sync + slot_timing(hs)["log10_p"]
+
+
 class DectVerifier(Verifier):
     """DECT S-field (RFP / PP) on the five US carriers, with slot-grid timing."""
 
@@ -140,6 +194,13 @@ class DectVerifier(Verifier):
                    "records, 0 on the other waveforms at 20 dB, none in the deviation window")
     sources = ("ETSI EN 300 175-2 V2.9.1", "gr-dect2 lib/packet_receiver_impl.h")
 
+    evidence_form = "events"            # one event per S-field (its packet, its carrier); stats for both bounds
+
+    def bound_events(self, events, search):
+        """bound_of over these S-fields with the windows of the whole search (search["n"])."""
+        hs = sorted((dict(e.stats) for e in events), key=lambda h: h["sample"])
+        return bound_of(hs, int(search.get("n", 1)))
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         hits, n_win = search(fe)
@@ -147,7 +208,9 @@ class DectVerifier(Verifier):
         k = len(good)
         pfa_sync, e = sync_log10_pfa(good, n_win)
         tim = slot_timing(good)
-        pfa = pfa_sync + tim["log10_p"]
+        events = hit_events(fe, good, fc)
+        size = {"n": int(n_win)}
+        pfa = self.bound_events(events, size) if k else None          # = pfa_sync + tim["log10_p"]
         dev = float(np.median([h["dev_hz"] for h in good])) if good else None
         kinds = {}
         for h in good:
@@ -161,8 +224,8 @@ class DectVerifier(Verifier):
         ev = (f"{k} S-fields ({', '.join(f'{a} x{b}' for a, b in sorted(kinds.items()))}, <= {e} errors) in {n_win} windows, "
               f"{tim['on_grid']} of the others on the 416.7 us slot grid, deviation {meas['deviation_hz']} Hz, "
               f"log10 Pfa {pfa:.1f}") if k else f"no S-field in {len(fe.start)} bursts"
-        return self.result(pfa if k else None, score=float(k), evidence=ev, measurements=meas,
-                           handoff={"hits": good, "_front_end": fe})
+        return self.result(pfa, score=float(k), evidence=ev, measurements=meas,
+                           handoff={"hits": good, "_front_end": fe}, events=events, search=size)
 
 
 VERIFIER = DectVerifier()

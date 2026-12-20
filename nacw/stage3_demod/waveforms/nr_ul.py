@@ -14,6 +14,8 @@ recovers the physical symbols of the strongest slot:
 No integrity check is readable: the PUSCH transport block (CRC-24A / CRC-16, LDPC) needs the grant (DCI 0_x on the
 downlink PDCCH, C-RNTI) and the data scrambling; PRACH has no CRC. `ok` is always False, `integrity_bits` 0, the
 payload is not attempted and the encryption indicator is "not read" (ciphering is at PDCP, no PHY indicator).
+Events (phase 5F): none, no check is readable (`events` = [], `search` = {"tried": 0}); the verifier's events are
+the evidence.
 """
 from __future__ import annotations
 
@@ -54,12 +56,12 @@ def despread_slot(res: N.NrSearch, slot: dict) -> dict:
     return rx.modulation_of(np.concatenate(out), float(np.mean(snrs))) if out else {"modulation": "unknown"}
 
 
-def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = None) -> DemodResult:
+def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = None, spans=None) -> DemodResult:
     t0 = time.time()
     if handoff is not None and "_search" in handoff:
         res = handoff["_search"]
     else:
-        res = s2.search(iq, fs, fc, band, N.in_fdd_uplink_band(fc))
+        res = s2.search(iq, fs, fc, band, N.in_fdd_uplink_band(fc), spans=spans)
     d = DemodResult(WAVEFORM_ID, attempted=True, ok=False, integrity_bits=0.0, payload=Payload.NOT_ATTEMPTED,
                     encryption=ENCRYPTION, variant="NR")
     f = s2.measurements(res, fc)
@@ -76,6 +78,7 @@ def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = Non
     else:
         d.evidence = f"no NR PUSCH DM-RS slot (log10 Pfa {res.log10_pfa:.1f})"
     d.fields = f
+    d.events, d.search = [], {"tried": 0}                         # no check is readable: nothing tried, nothing to list
     d.seconds = time.time() - t0
     return d
 
@@ -95,6 +98,7 @@ class NrUl(Demodulator):
                    "modulation")
     encryption = ENCRYPTION
     sources = s2.VERIFIER.sources
+    evidence_form = "events"          # no check passes (VERIFIED is the ceiling): an empty event list
 
     def demod_iq(self, iq, fs, fc, ver=None):
         h = usable_handoff(ver, fc, fs)
@@ -106,15 +110,16 @@ class NrUl(Demodulator):
         if em.snr_db is not None and em.snr_db < self.min_snr_db:
             return DemodResult(self.waveform_id, attempted=False, evidence=f"skipped (SNR {em.snr_db:.0f} dB)")
         try:
-            iq, fs, _, band = rx.cut(em, self.oversample)
+            iq, fs, ts, band = rx.cut(em, self.oversample)
         except OutOfSpan:
             return DemodResult(self.waveform_id, attempted=False, evidence="band outside the source")
         h = usable_handoff(ver, em.fc, fs)
         try:
-            r = demod_band(iq, fs, em.fc, band, h)
+            r = demod_band(iq, fs, em.fc, band, h, rx.cut_spans(em, float(ts or 0.0), len(iq), fs))
         except Exception as ex:  # noqa: BLE001
             r = DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
         r.fields.setdefault("fc_hz", em.fc)
+        self.place(r, em.fc, float(ts or 0.0), len(iq), fs)
         r.seconds = time.time() - t_start
         return r
 

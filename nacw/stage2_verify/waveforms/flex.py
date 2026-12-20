@@ -7,6 +7,9 @@ Stage-2 verifier (conventions: nacw/stage2_verify/base.py; pattern: waveforms/bl
   search(fe)          the 64-bit window code:A6C6AAAA:~code against the 5 mode codes x 2 polarities, at most 6 errors,
                       8 bit phases, over the whole record; one hit per frame. Returns (hits, windows searched).
   VERIFIER            FlexVerifier: verified when the hits are too many for chance.
+  hit_events(fe, ..)  one core.types.Event per Sync-1 hit (phase 5F): its 1.875 s frame from bit sync 1, on its own
+                      carrier (front-end offset + burst DC + the bit-sync mean), OCCUPIED_HZ wide, term HIT_LOG10_P
+                      (one 64-bit window against the 5 mode codes x 2 polarities); bound_events = the Poisson form.
 
 Frame layout at 1600 bit/s 2-level (sync convention: the bits in which the marker reads A6C6AAAA):
   32 bits bit sync 1 (alternating) | A = mode code (16) | A6C6AAAA (32) | ~A (16) | 16 bits | FIW (32) || Sync 2 (25 ms
@@ -34,7 +37,8 @@ from ...core.backend import to_host
 from ...core.bits import int_to_bits
 from ...core.dsp.fsk import FskFront, n_windows, phases_soft
 from ...core.dsp.paging_fe import bit_rate_from_crossings, find_sync_bank, paging_front_end, soft_at, whole_record
-from ..base import Verifier, log10_pattern_pfa
+from ...core.events import span_event
+from ..base import Verifier, log10_pattern_p, log10_pattern_pfa
 
 WAVEFORM_ID = "flex"
 
@@ -53,6 +57,7 @@ SYNC2_OFFSET = FIW_OFFSET + 32      # Sync 2 starts 112 bits after the A word
 SYNC2_S = 0.025                     # Sync 2 lasts 25 ms at the data rate (multimon-ng demod_flex.c)
 FRAME_S = 1.875
 SYNC_MAX_ERR = 6
+OCCUPIED_HZ = 16e3                  # an event's band: emission designator 16K0F1D / F2D (25 kHz paging channel)
 
 
 def sync_pattern(code: int) -> np.ndarray:
@@ -62,6 +67,9 @@ def sync_pattern(code: int) -> np.ndarray:
 
 
 SYNC_BANK = np.stack([sync_pattern(c) for c in MODE_CODES] + [1 - sync_pattern(c) for c in MODE_CODES])
+# a hit's own false-alarm term: one 64-bit window within SYNC_MAX_ERR errors of one of the 10 patterns (5 mode codes x
+# 2 polarities), 10 V(64, 6) / 2^64; the Poisson form over k hits is log10_pattern_pfa(64, 6, N, k, 10)
+HIT_LOG10_P = log10_pattern_p(SYNC_BITS, SYNC_MAX_ERR) + float(np.log10(len(SYNC_BANK)))
 
 
 def front_end(iq, fs: float) -> FskFront:
@@ -99,6 +107,24 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
     return hits, n_win
 
 
+def hit_offset_hz(fe: FskFront, h: dict) -> float:
+    """A hit's carrier relative to the cut's centre: front-end offset + its burst's DC + the bit-sync mean."""
+    bi = int(np.clip(np.searchsorted(fe.start, h["sample"], side="right") - 1, 0, max(len(fe.start) - 1, 0)))
+    return float(fe.f_off) + (float(fe.dc[bi]) if len(fe.dc) else 0.0) + float(h.get("dc_hz", 0.0))
+
+
+def hit_events(fe: FskFront, hits: list[dict], fc: float) -> list:
+    """One Event per Sync-1 hit: its frame (FRAME_S from bit sync 1, clipped to the record), its carrier, OCCUPIED_HZ
+    wide, term HIT_LOG10_P."""
+    out = []
+    for h in hits:
+        a = max(int(h["sample"]) - BITSYNC_BITS * int(h["sps"]), 0)
+        b = min(int(h["sample"]) - BITSYNC_BITS * int(h["sps"]) + int(round(FRAME_S * fe.fs)), int(fe.n))
+        out.append(span_event(a / fe.fs, max(b, a + 1) / fe.fs, fc + hit_offset_hz(fe, h), OCCUPIED_HZ, "frame",
+                              log10_p=HIT_LOG10_P))
+    return out
+
+
 class FlexVerifier(Verifier):
     """FLEX: Sync 1 (mode code + A6C6AAAA + ~mode code) at 1600 bit/s."""
 
@@ -115,14 +141,26 @@ class FlexVerifier(Verifier):
                    "other waveforms at 20 dB")
     sources = ("multimon-ng demod_flex.c (4b396ad)", "ITU-R M.584-2 Annex 2")
 
+    evidence_form = "events"            # one event per Sync-1 hit (its frame, its carrier), term HIT_LOG10_P
+
+    def bound_events(self, events, search):
+        """(10 N p)^k / k! over these k frames, N the windows of the whole search: the base Poisson form over their
+        equal terms HIT_LOG10_P, computed as log10_pattern_pfa(64, 6, N, k, 10) (the same figure to the last bit)."""
+        if not events:
+            return None
+        return log10_pattern_pfa(SYNC_BITS, SYNC_MAX_ERR, max(search.get("n", 1), 1), len(events), n_patterns=len(SYNC_BANK))
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         hits, n_win = search(fe)
         k = len(hits)
         meas = {"carrier_offset_hz": round(fe.f_off), "windows": n_win, "bursts": int(len(fe.start)), "frames": k}
+        events = hit_events(fe, hits, fc)
+        size = {"n": max(n_win, 1)}
         if not k:
-            return self.result(None, 0.0, f"no FLEX sync 1 in {len(fe.start)} bursts", meas, {"hits": [], "_front_end": fe})
-        pfa = log10_pattern_pfa(SYNC_BITS, SYNC_MAX_ERR, max(n_win, 1), k, n_patterns=len(SYNC_BANK))
+            return self.result(None, 0.0, f"no FLEX sync 1 in {len(fe.start)} bursts", meas, {"hits": [], "_front_end": fe},
+                               events=events, search=size)
+        pfa = self.bound_events(events, size)          # (10 N p)^k / k! = log10_pattern_pfa(64, 6, N, k, 10)
         h0 = hits[0]
         bi = int(np.clip(np.searchsorted(fe.start, h0["sample"], side="right") - 1, 0, max(len(fe.start) - 1, 0)))
         dc_burst = float(fe.dc[bi]) if len(fe.dc) else 0.0
@@ -141,7 +179,8 @@ class FlexVerifier(Verifier):
                      "t_s": round(h0["sample"] / fe.fs, 4)})
         ev = (f"{k} FLEX sync 1 (A={h0['a_word']}, {h0['mode']}, {h0['n_err']} errors in 64) in {n_win} windows x 10 patterns, "
               f"deviation {meas['deviation_hz']} Hz, log10 Pfa {pfa:.1f}")
-        return self.result(pfa, score=float(k), evidence=ev, measurements=meas, handoff={"hits": hits, "_front_end": fe})
+        return self.result(pfa, score=float(k), evidence=ev, measurements=meas, handoff={"hits": hits, "_front_end": fe},
+                           events=events, search=size)
 
 
 VERIFIER = FlexVerifier()

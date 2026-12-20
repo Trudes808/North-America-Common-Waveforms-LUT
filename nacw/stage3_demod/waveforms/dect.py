@@ -12,6 +12,8 @@ identification), Q2 a7. TA = 3 tails a8-a47 carry the 40-bit RFPI (RFP bursts) /
 
 Integrity: 16 check bits per A-field that passes, net of every hypothesis tried (2 per hit): integrity_bits(16 n_ok,
 n_tried, n_ok). One A-field stays `weak` (VERIFIED); two or more may confirm.
+Events (phase 5F): one per hit whose A-field passes (16 bits), over its packet on its burst's carrier, with the RFPI of
+an RFP Nt tail as identity; search = the hypotheses tried; check_events: the integrity form, weak below two A-fields.
 Not done: the B-field X-CRC (4 bits over sampled bits, descrambling by frame number) is not checked, and the
 B-field (voice / data) is not read. Encryption has no per-burst flag in DECT: it is switched on by an MT
 "encryption control" message, which is not decoded here, so the encryption state is "not read".
@@ -28,7 +30,7 @@ from ...core.fec.crc import crc_msb
 from ...core.fec.gf2 import crc_value
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import dect as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, integrity_bits, usable_handoff  # noqa: F401  (integrity_bits: the figure check_events gives)
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 DECT_FS = s2.DECT_FS
@@ -59,8 +61,9 @@ def _afields(soft, hits: list[dict]) -> np.ndarray:
     return bits
 
 
-def decode_dect(y, fs: float, handoff: dict | None = None) -> DemodResult:
-    """A-fields after the verifier's S-field hits (handoff) or after a fresh stage-2 front end + search."""
+def decode_dect(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+    """A-fields after the verifier's S-field hits (handoff) or after a fresh stage-2 front end + search. Every hit whose
+    A-field passes is one event (16 bits, its packet, its burst's carrier at fc + the measured offset)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -83,6 +86,7 @@ def decode_dect(y, fs: float, handoff: dict | None = None) -> DemodResult:
         ok = to_host(crc).astype(np.uint64) == rx
     kinds, tas, rfpis, qt, done = {}, {}, {}, 0, set()
     afields = []
+    passed, idents = [], []
     for j in np.flatnonzero(ok):
         i, inv = which[j]
         if i in done:
@@ -95,21 +99,26 @@ def decode_dect(y, fs: float, handoff: dict | None = None) -> DemodResult:
         ta = hdr >> 5
         kinds[kind] = kinds.get(kind, 0) + 1
         tas[TA_NAMES[ta]] = tas.get(TA_NAMES[ta], 0) + 1
+        idents.append({})
+        passed.append(h)
         if ta == 3:
             rf = f"{bits_to_int(a48[8:48]):010X}"
             rfpis[rf] = rfpis.get(rf, 0) + 1
+            if kind == "RFP":
+                idents[-1] = {"rfpi": rf}
         if ta == 4:
             qt += 1
         afields.append({"sample": h["sample"], "kind": kind, "ta": ta, "q1": (hdr >> 4) & 1, "ba": (hdr >> 1) & 7,
                         "inverted": bool(inv)})
     n = len(done)
     d.n_ok = n
-    d.ok = n >= 1
-    d.weak = n < 2
+    d.events = s2.hit_events(fe, passed, fc, kind="A-field", bits=16.0, identities=idents)
+    d.search = {"tried": max(d.n_tried, 1)}
+    # = integrity_bits(16 n, max(n_tried, 1), n), ok with one A-field, weak below two: the band and any subset alike
+    d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     d.fields.update({"bursts": int(len(fe.start)), "syncs": len(hits), "kinds": kinds, "ta": tas,
                      "rfpi": [k for k, _ in sorted(rfpis.items(), key=lambda kv: -kv[1])][:4], "qt": qt,
                      "a_fields": afields[:12]})
-    d.integrity_bits = integrity_bits(16 * n, max(d.n_tried, 1), n)
     if d.ok:
         d.evidence = (f"DECT {n} A-fields pass the R-CRC (" + ", ".join(f"{k} x{v}" for k, v in sorted(kinds.items())) + "; "
                       + ", ".join(f"{k} x{v}" for k, v in sorted(tas.items())) + ")"
@@ -140,9 +149,16 @@ class Dect(Demodulator):
     encryption = ("not read: no per-burst flag; ciphering is switched on by MT encryption-control messages, which are not "
                   "decoded (the B-field is not read)")
     sources = ("ETSI EN 300 175-2 V2.9.1", "ETSI EN 300 175-3 V2.9.1 (A-field, R-CRC, TA codes)", "gr-dect2 packet_decoder_impl.cc")
+    evidence_form = "events"            # one event per A-field that passes the R-CRC (16 bits); weak below two
+
+    def check_events(self, events, search):
+        """The integrity form over these A-fields (16 bits each net of the hypotheses of the whole search); ok with
+        one, weak (VERIFIED only) with fewer than two."""
+        bits, ok, _ = super().check_events(events, search)
+        return bits, ok, len(events) < 2
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_dect(iq, fs, usable_handoff(ver, fc, fs))
+        return decode_dect(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = Dect()

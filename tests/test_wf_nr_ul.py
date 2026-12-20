@@ -6,7 +6,9 @@
   * a downlink-like slot (Gold QPSK comb DM-RS with the other comb empty at l0 = 2 + 7 + 11, OFDM data around it) in
     a TDD band does not verify;
   * LTE PUSCH frames do not verify NR (several seeds); an LTE SRS train neither (tested in test_wf_lte_ul);
-  * the demodulator never passes, de-spreads DFT-s-OFDM and names its constellation (D1).
+  * the demodulator never passes, de-spreads DFT-s-OFDM and names its constellation (D1);
+  * file mode (em.meta["spans"], the track's own time): spans over the slots verify, with events inside them and the
+    bound of the search actually run; spans over the noise between the slots do not.
 """
 from __future__ import annotations
 
@@ -112,3 +114,48 @@ def test_demodulator_never_confirms_and_reads_dft_s_ofdm():
     case = _case(lambda t: t["waveform"] == "cp-ofdm" and t["n_rb"] >= 4)
     d = s3.DEMODULATOR.demod(emission(case), None)
     assert not d.ok and str(d.fields.get("modulation", "")).startswith("unknown")
+
+
+def _merged(iv):
+    out = []
+    for a, b in sorted(iv):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(float(a), float(b)) for a, b in out]
+
+
+def _between(busy, dur, guard=0.5e-3):
+    """The time between the slots (guard on each side), pieces of at least 1 ms."""
+    out, t = [], 0.0
+    for a, b in busy:
+        if a - guard - t > 1e-3:
+            out.append((t, a - guard))
+        t = max(t, b + guard)
+    if dur - t > 1e-3:
+        out.append((t, dur))
+    return out
+
+
+def test_file_mode_searches_the_tracks_own_spans():
+    for scs in (15e3, 30e3):
+        case = _case(lambda t: t["waveform"] == "dft-s" and t["scs_hz"] == scs and t["n_rb"] >= 4 and not t["group_hopping"])
+        slot = 14 / scs
+        t_sl = np.array(case.truth["slot_times"]) + case.truth["t_off_s"]
+        busy = _merged([(t - 50e-6, t + slot + 50e-6) for t in t_sl])          # the slots, padded by a detector row
+        whole = s2.VERIFIER.verify(emission(case))
+        em = emission(case)
+        em.meta["spans"] = busy
+        own = s2.VERIFIER.verify(em)
+        assert whole.verified and own.verified and own.log10_pfa < -10, own.evidence
+        assert own.measurements["scs_hz"] == scs and "own time" in own.evidence
+        assert own.events and all(any(a - 1e-6 <= e.t0 and e.t1 <= b + 1e-6 for a, b in busy) for e in own.events)
+        assert own.log10_pfa == s2.VERIFIER.bound_events(own.events, own.search)    # classes of the search in the spans
+        d = s3.DEMODULATOR.demod(em, own)
+        assert not d.ok and d.events == []
+        em = emission(case)
+        em.meta["spans"] = _between(busy, len(case.iq) / case.fs)                # the noise between the slots
+        quiet = s2.VERIFIER.verify(em)
+        assert em.meta["spans"] and not quiet.verified and not quiet.events, quiet.evidence
+        assert s2.VERIFIER.verify(emission(case)).log10_pfa == whole.log10_pfa  # no spans: the whole record, as before

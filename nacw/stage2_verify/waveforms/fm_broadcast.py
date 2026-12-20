@@ -16,6 +16,11 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py, reference implement
                       >= 3 valid blocks 26 bits apart in the cyclic order A B C|C' D A (IEC 62106 Annex C)
   VERIFIER            FmBroadcastVerifier: verified when pilot and / or RDS chains are too strong for chance
 
+Events (phase 5F): the pilot is a statement about the whole analysed MPX, one window event (the 200 kHz channel) that
+carries the pilot term; every disjoint RDS block chain is one event placed in time from its bit position at
+1187.5 bit/s (the bit clock the search chose) on the same channel, carrying log10 s(m) 2^-10m. bound_events adds the
+pilot term when the window event is in the set and the RDS term over the chains in it, with N of the whole search.
+
 False alarm (log10_pfa = pilot term + RDS term, independent spectral regions of the MPX under noise):
   * pilot: a periodogram bin of Gaussian noise is exponential (chi-square, 2 degrees of freedom), so
     P(max of n bins > r x mean) <= n e^-r, n = the bins searched (zero-padded bins counted as independent:
@@ -47,6 +52,7 @@ from ...core.dsp.fm import inst_freq
 from ...core.dsp.fsk import lowpass
 from ...core.dsp.resample import decimate_fir, mix, resample_to
 from ...core.dsp.segments import row_percentiles
+from ...core.events import span_event
 from ...core.fec.gf2 import bits_to_uint, poly_remainder_batch
 from ..base import LOG10_2, VERIFY_MAX_LOG10_PFA, Verifier, log10_exp_tail
 
@@ -69,6 +75,7 @@ RDS_CLOCK_OFFSETS = 32              # bit-clock offsets tried (1/32 bit apart), 
 RDS_CLOCK_HYP = 2                   # counted in the bound: the half-bit ambiguity of the biphase symbol
 MIN_CHAIN = 3                       # blocks in a chain before it counts (catalog: >= 3)
 MIN_FS = 300e3                      # the band must hold the 57 kHz subcarrier on both sides of the carrier
+CHANNEL_HZ = 200e3                  # an event's band: the 200 kHz FM channel
 
 
 @dataclass
@@ -299,12 +306,43 @@ def search(fe: FmFront) -> dict:
     return out
 
 
-def rds_log10_pfa(chains, n_windows: int) -> float:
-    """prod_i N s(m_i) 2^-10 m_i over the disjoint chains, N = windows x clock hypotheses (each term capped at 1)."""
-    if not chains:
+def rds_term(log10_ps, n_windows: int) -> float:
+    """The RDS term over chains whose own terms are log10_ps (log10 s(m) 2^-10m each): prod_i N s(m_i) 2^-10 m_i,
+    N = windows x clock hypotheses of the whole search (each term capped at 1); 0 for no chain."""
+    ps = list(log10_ps)
+    if not ps:
         return 0.0
     ln = math.log10(max(n_windows, 1) * RDS_CLOCK_HYP)
-    return float(sum(min(0.0, ln + log10_chain_p(len(seq))) for _, seq in chains))
+    return float(sum(min(0.0, ln + p) for p in ps))
+
+
+def rds_log10_pfa(chains, n_windows: int) -> float:
+    """prod_i N s(m_i) 2^-10 m_i over the disjoint chains, N = windows x clock hypotheses (each term capped at 1)."""
+    return rds_term([log10_chain_p(len(seq)) for _, seq in chains], n_windows)
+
+
+def rds_bit_time(info: dict, fs_mpx: float, bit: float) -> float:
+    """Seconds from the cut's start at which bit `bit` of the decoded RDS stream begins. The biphase symbol j spans
+    [offset + j T, offset + (j + 1) T) samples at the decimated rate fs_mpx / RDS_DECIM (T = rds_bit_period, offset =
+    rds_clock_offset of the search's info); decoded bit i comes from symbols i and i + 1 and is placed on i + 1. Every
+    filter on the way is zero-phase ('same' convolutions, decimation keeping sample 0). Without the clock (a hand-made
+    handoff), the nominal rate from the stream's first bit."""
+    if not fs_mpx or info.get("rds_clock_offset") is None or not info.get("rds_bit_period"):
+        return (float(bit) + 1.0) / RDS_BIT_RATE
+    fs_d = float(fs_mpx) / RDS_DECIM
+    return (float(info["rds_clock_offset"]) + (float(bit) + 1.0) * float(info["rds_bit_period"])) / fs_d
+
+
+def chain_events(chains, info: dict, fs_mpx: float, fc: float) -> list:
+    """One Event per disjoint RDS block chain (phase 5F): its 26 m bits placed in time (rds_bit_time), the 200 kHz
+    station channel, log10_p = log10 s(m) 2^-10m (log10_chain_p); FmBroadcastVerifier.bound_events applies the N of
+    the whole search."""
+    out = []
+    for s, seq in chains:
+        m = len(seq)
+        out.append(span_event(rds_bit_time(info, fs_mpx, s), rds_bit_time(info, fs_mpx, s + 26 * m), fc, CHANNEL_HZ,
+                              "RDS chain", log10_p=log10_chain_p(m), stats={"blocks": m, "start_bit": int(s)}))
+    return out
 
 
 class FmBroadcastVerifier(Verifier):
@@ -326,6 +364,20 @@ class FmBroadcastVerifier(Verifier):
                    "clock hypotheses (no chain of 3 on any negative record); the two terms add (independent bands)")
     sources = ("47 CFR 73.322", "IEC 62106 / NRSC-4-A (RDS / RBDS) 1.1-1.6, Annexes A-C", "gr-rds lib/constants.h")
 
+    evidence_form = "events"            # a window event for the pilot (its term) + one event per RDS block chain
+    occupied_hz = CHANNEL_HZ
+
+    def bound_events(self, events, search):
+        """Pilot term + RDS term of a set of this verifier's events: the window event's log10_p (the pilot line over the
+        whole analysed MPX) when it is in the set, plus rds_term over the chain events in it with the 26-bit windows of
+        the whole search (search["n_windows"]). None when the set holds neither."""
+        win = [e for e in events if e.window and e.log10_p is not None]
+        chains = [e for e in events if not e.window]
+        if not win and not chains:
+            return None
+        l_pilot = float(win[0].log10_p) if win else 0.0
+        return l_pilot + rds_term([e.log10_p for e in chains], int(search.get("n_windows", 0)))
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         r = search(fe)
@@ -333,7 +385,10 @@ class FmBroadcastVerifier(Verifier):
         chains = r["chains"]
         l_pilot = pl["log10_pfa"] if pl else 0.0
         l_rds = rds_log10_pfa(chains, r["n_windows"])
-        pfa = l_pilot + l_rds
+        events = [self.window_event(fc, 0.0, int(iq.shape[-1]) / fs, log10_p=l_pilot)] if pl else []
+        events += chain_events(chains, r["rds"], fe.fs_mpx, fc)
+        size = {"n_windows": int(r["n_windows"]), "n": int(r["n_windows"]) * RDS_CLOCK_HYP}
+        pfa = self.bound_events(events, size)
         n_blocks = sum(len(seq) for _, seq in chains)
         line = r.get("pilot_line")
         meas = {"carrier_offset_hz": round(fe.f_off), "peak_deviation_hz": round(fe.peak_dev_hz), "mpx_rate_hz": fe.fs_mpx,
@@ -351,14 +406,14 @@ class FmBroadcastVerifier(Verifier):
         if chains:
             parts.append(f"RDS {n_blocks} blocks in {len(chains)} chains (longest {max(len(s) for _, s in chains)})")
         ev = ("; ".join(parts) + f", log10 Pfa {pfa:.1f}") if parts else "no 19 kHz pilot line and no RDS block chain"
-        verified_any = bool(pl) or bool(chains)
         handoff = {"pilot": bool(pl), "pilot_hz": (pl["freq"] if pl else None), "pilot_phase": (pl["phase"] if pl else None),
                    "mpx_fs_hz": fe.fs_mpx, "rds_clock_offset": r["rds"].get("rds_clock_offset"),
                    "rds_bit_period": r["rds"].get("rds_bit_period"),
                    "chains": [[int(s), [OFFSET_NAMES[i] for i in seq]] for s, seq in chains],
                    "n_alignments": int(r["n_windows"]) * RDS_CLOCK_HYP,
                    "_front_end": fe, "_rds_bits": r["_rds_bits"]}
-        return self.result(pfa if verified_any else None, score=-pfa, evidence=ev, measurements=meas, handoff=handoff)
+        return self.result(pfa, score=-(l_pilot + l_rds), evidence=ev, measurements=meas, handoff=handoff, events=events,
+                           search=size)
 
 
 VERIFIER = FmBroadcastVerifier()

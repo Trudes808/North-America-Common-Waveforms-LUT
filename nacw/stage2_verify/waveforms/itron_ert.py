@@ -14,6 +14,10 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py, reference implement
                       polarities, at most 2 bit errors; per hit the Manchester validity (share of bits whose two chips
                       differ by more than 40 % of their sum) over the sync and the rest of the packet
   VERIFIER            ItronErtVerifier: verified when the Manchester-valid hits are too many for chance
+  hit_events(fe, ..)  one core.types.Event per Manchester-valid hit (phase 5F): its packet (96 / 128 bits from the
+                      sync at the measured chip rate), on its own carrier (front-end offset + the mean frequency of
+                      the packet's samples), OCCUPIED_HZ wide; stats = its errors, so bound_events recomputes the
+                      best-tier bound of any subset with the windows of the whole search
 
 False alarm: hits are windows of the hard bits within e errors of the 21-bit SCM preamble or the 24-bit SCM+
 sync + protocol id, either polarity. Under noise the chip offset is chosen on magnitudes, which are independent of
@@ -38,6 +42,7 @@ from ...core.backend import to_host, xp_of
 from ...core.bits import int_to_bits
 from ...core.dsp.correlate import hard_pattern_search
 from ...core.dsp.fsk import FskFront, fsk_front_end
+from ...core.events import span_event
 from ..base import Verifier, log10_pattern_p, log10_poisson_tail
 
 WAVEFORM_ID = "itron_ert"
@@ -60,6 +65,7 @@ PIECE_S, PIECE_HOP_S = 0.06, 0.05  # long bursts / records are searched in 60 ms
 MARGIN = 64                        # samples added before / after each burst
 MAX_ROWS = 400
 ROW_CHUNK = 32                     # rows processed together (bounds the (rows, 32 offsets, bits) arrays)
+OCCUPIED_HZ = 2 * ERT_CHIP_RATE    # an event's band: the main lobe of 32.768 kchip/s Manchester OOK
 
 
 def front_end(iq, fs: float) -> FskFront:
@@ -238,6 +244,32 @@ def log10_pfa_hits(hits: list[dict], n21: int, n24: int) -> tuple[float, int]:
     return min(0.0, best + math.log10(SYNC_MAX_ERR + 1)), tier
 
 
+def packet_span(fe: FskFront, h: dict) -> tuple[int, int]:
+    """[a, b) samples at fe.fs of hit h's packet: 96 (SCM) / 128 (SCM+) bits of two chips from its sync, clipped."""
+    n_bits = SCM_BITS if h["kind"] == "SCM" else SCMPLUS_BITS
+    a = min(max(int(h["sample"]), 0), int(fe.n))
+    b = int(h["sample"]) + int(round(2 * n_bits * fe.fs / float(h.get("chip_rate_hz") or ERT_CHIP_RATE)))
+    return a, max(min(b, int(fe.n)), a + 1)
+
+
+def hit_events(fe: FskFront, hits: list[dict], fc: float, kind: str = "packet", bits: float = 0.0) -> list:
+    """One Event per hit: its packet (packet_span), on its own carrier: the front end's offset + the mean frequency of
+    the packet's samples (the phase of their lag-1 product: the carrier while the OOK is on), OCCUPIED_HZ wide;
+    stats = kind, errors."""
+    if not hits:
+        return []
+    xp = xp_of(fe.y)
+    spans = [packet_span(fe, h) for h in hits]
+    out = []
+    for h, (a, b) in zip(hits, spans):
+        y = fe.y[a: b]
+        z = complex(to_host((y[1:] * xp.conj(y[:-1])).sum())) if b - a > 1 else 0j
+        f = float(fe.f_off) + (float(np.angle(z)) * fe.fs / (2 * math.pi) if z != 0 else 0.0)
+        out.append(span_event(a / fe.fs, b / fe.fs, fc + f, OCCUPIED_HZ, kind, bits=bits,
+                              stats={"kind": h["kind"], "n_err": int(h["n_err"])}))
+    return out
+
+
 class ItronErtVerifier(Verifier):
     """OOK Manchester 32.768 kchip/s with the SCM preamble or the SCM+ sync + protocol id."""
 
@@ -255,11 +287,22 @@ class ItronErtVerifier(Verifier):
                    "hits: <= 4 on 50 noise records, <= 15 on the other waveforms at 20 dB, none Manchester-valid)")
     sources = ("bemasher/rtlamr scm.go, scmplus.go, protocol/decode.go", "merbanan/rtl_433 scmplus.c, ert_scm.c")
 
+    evidence_form = "events"            # one event per Manchester-valid packet (its 96 / 128 bits, its carrier)
+
+    def bound_events(self, events, search):
+        """log10_pfa_hits over these packets' sync errors with the windows of the whole search (search["n21"] / ["n24"])."""
+        if not events:
+            return None
+        return log10_pfa_hits([dict(e.stats) for e in events], int(search.get("n21", 0)), int(search.get("n24", 0)))[0]
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         hits, info = search(fe)
         good = [h for h in hits if h["manchester"] >= MANCHESTER_MIN]
-        pfa, tier = log10_pfa_hits(good, info["n21"], info["n24"])
+        events = hit_events(fe, good, fc)
+        size = {"n21": int(info["n21"]), "n24": int(info["n24"])}
+        _, tier = log10_pfa_hits(good, info["n21"], info["n24"])
+        pfa = self.bound_events(events, size)          # = log10_pfa_hits(good, n21, n24)[0] (None without a packet)
         k = len(good)
         rates = [h["chip_rate_hz"] for h in good]
         cr = float(np.median(rates)) if rates else None
@@ -276,7 +319,8 @@ class ItronErtVerifier(Verifier):
               f"Manchester-valid, chip rate {meas['chip_rate_hz']} Hz, in {meas['windows']} windows, log10 Pfa {pfa:.1f}") if k \
             else f"no Manchester-valid SCM / SCM+ sync in {len(info['rows'])} bursts"
         return self.result(pfa if k else None, score=float(k), evidence=ev, measurements=meas,
-                           handoff={"hits": good, "n_rows": len(info["rows"]), "_front_end": fe, "_bits": info["_bits"]})
+                           handoff={"hits": good, "n_rows": len(info["rows"]), "_front_end": fe, "_bits": info["_bits"]},
+                           events=events, search=size)
 
 
 VERIFIER = ItronErtVerifier()

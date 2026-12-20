@@ -33,6 +33,13 @@ are decoded in turn until one passes, and every cell decoded multiplies the hypo
 in the clear (payload CLEAR when decoded); there is no encryption indicator at the PHY (user data is ciphered at PDCP,
 which is not reached). Depth: D1 PSS / SSS identity, D4 MIB decoded (payload state: clear broadcast).
 
+Events (phase 5F): one per CRC-16 pass of the claim, placed in the record: a frame of the single-frame claim (its
+subframe 0, the PBCH and the CRS around it, 1 ms) or, when soft-combined, a 40 ms period (from the subframe 0 of its
+first combined frame to that of its last); the central 72 subcarriers (1.08 MHz) at the carrier and its measured
+offset; bits 16; identity the cell (PCI, NID1, NID2, duplex, MIB bandwidth, ports). `mib_check` turns any subset into
+(16 n - log2(ways x cells x carriers), n >= 2, False) with the frames, periods, cells and carriers of the whole decode
+in `search`: the same formula as the claim (`ways` = 12 C(F, n), or the combined union form).
+
 MIB fields (TS 36.331, 24 bits MSB first): dl-Bandwidth 3 (n6, n15, n25, n50, n75, n100), phich-Duration 1, phich-
 Resource 2 (1/6, 1/2, 1, 2), systemFrameNumber 8 (the 8 MSBs; the 2 LSBs are the frame's place in the 40 ms period),
 schedulingInfoSIB1-BR-r13 5, systemInfoUnchanged-BR-r15 1, partEARFCN-r17 3 (choice + 2 bits), spare 1.
@@ -49,6 +56,7 @@ import numpy as np
 
 from ...core.backend import to_host
 from ...core.fec.lte_bch import BCH_A, BCH_E_NORMAL_CP, BCH_SEGMENT_BITS, bch_crc_ports, bch_decode, bch_derate, gold_sequence
+from ...core.events import span_event
 from ...core.types import DemodResult, OutOfSpan, Payload
 from ...stage2_verify.waveforms import lte_downlink as s2
 from ..base import Demodulator, integrity_bits, usable_handoff
@@ -291,6 +299,8 @@ def pbch_mib(x: np.ndarray, fs: float, cell: dict) -> dict:
         if n_comb > n_single:
             (ports, sfn0, *_), periods = cbest
             j_first = min(periods)
+            out.update({"periods": n_periods, "starts": starts,
+                        "pass_frames": [sorted(p[1]) for _, p in sorted(periods.items())]})
             out.update({"n_ok": n_comb, "combined": True, "check_bits": 16 * n_comb, "mib": periods[j_first][0],
                         "tx_ports": ports, "sfn_frame0": sfn0, "frame_start_s": round((starts[0] + LTE_FRAME * j_first) / fs, 6),
                         "mib_frames": sorted(j for p in periods.values() for j in p[1]),
@@ -301,17 +311,61 @@ def pbch_mib(x: np.ndarray, fs: float, cell: dict) -> dict:
     if best:
         (ports, sfn0, *_), frames = best
         j_first = min(frames)
+        out.update({"starts": starts, "pass_frames": [[j] for j in sorted(frames)]})
         out.update({"n_ok": n_single, "check_bits": 16 * n_single, "ways": GLOBAL_HYPOTHESES * math.comb(F, n_single),
                     "mib": frames[j_first], "tx_ports": ports, "sfn_frame0": sfn0, "mib_frames": sorted(frames),
                     "frame_start_s": round((starts[0] + LTE_FRAME * j_first) / fs, 6)})
     return out
 
 
-def decode_lte(y, fs: float, min_peaks: int = 2, handoff: dict | None = None, carriers_tried: int = 1) -> DemodResult:
+def mib_ways(n: int, search: dict):
+    """The hypothesis count of a claim of n passes (pbch_mib): 12 C(F, n) for single frames; 12 C(periods, n) +
+    12 C(F, 2) 2^(16 n - 32) for soft-combined 40 ms periods."""
+    F = int(search["frames"])
+    if search.get("combined"):
+        return (GLOBAL_HYPOTHESES * math.comb(int(search["periods"]), n)
+                + GLOBAL_HYPOTHESES * math.comb(F, MIN_FRAMES_OK) * 2 ** (16 * n - 16 * MIN_FRAMES_OK))
+    return GLOBAL_HYPOTHESES * math.comb(F, n)
+
+
+def mib_check(events, search: dict) -> tuple[float, bool, bool]:
+    """(integrity bits, ok, weak) of a set of MIB passes of one claim (one event per frame / period, 16 bits each),
+    netted with the whole decode's hypotheses (search: frames F, periods, combined, cells tried, carriers tried):
+    16 n - log2(ways(n) x cells x carriers); ok with >= MIN_FRAMES_OK passes. The whole result and a track's own
+    subset both come from here."""
+    n = len(events)
+    if not n:
+        return 0.0, False, False
+    bits = integrity_bits(16 * n, mib_ways(n, search) * int(search["cells"]) * max(int(search["carriers"]), 1), 1)
+    return bits, n >= MIN_FRAMES_OK, False
+
+
+def mib_events(mib: dict, chosen: dict, fs: float, fc: float) -> list:
+    """One Event per CRC-16 pass of the claim (times relative to the record, s; absolute frequencies)."""
+    starts, out = mib.get("starts") or [], []
+    if not starts:
+        return out
+    idn = {"pci": int(chosen["pci"]), "nid1": int(chosen["nid1"]), "nid2": int(chosen["nid2"]), "duplex": chosen["duplex"]}
+    m = mib.get("mib") or {}
+    if m.get("dl_bandwidth_rb"):
+        idn["dl_bandwidth_rb"] = int(m["dl_bandwidth_rb"])
+    if mib.get("tx_ports"):
+        idn["tx_ports"] = int(mib["tx_ports"])
+    f = fc + float(chosen["cfo_hz"])
+    kind = "40 ms period" if mib.get("combined") else "frame"
+    for js in mib.get("pass_frames") or []:
+        a = starts[0] + LTE_FRAME * min(js)
+        b = starts[0] + LTE_FRAME * max(js) + LTE_FRAME // 10                 # to the end of the last subframe 0
+        out.append(span_event(a / fs, b / fs, f, 72 * 15e3, kind, bits=16.0, identity=dict(idn)))
+    return out
+
+
+def decode_lte(y, fs: float, min_peaks: int = 2, handoff: dict | None = None, carriers_tried: int = 1,
+               fc: float = 0.0) -> DemodResult:
     """PSS / SSS identity (from the verifier's handoff or a fresh stage-2 search) and the MIB of every frame of each
     verified cell, strongest PSS first, until one cell's MIB passes in >= 2 frames. `carriers_tried`: carriers whose
     PBCH was decoded in this search so far; with the cells tried here they multiply the hypotheses netted from the
-    integrity bits."""
+    integrity bits. `fc`: the band's absolute centre (the events' frequencies)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_search" in handoff and "_front_end" in handoff:
@@ -352,12 +406,15 @@ def decode_lte(y, fs: float, min_peaks: int = 2, handoff: dict | None = None, ca
                      "sss_z": round(chosen["sss_z"], 1), "carrier_offset_hz": round(chosen["cfo_hz"]),
                      "pbch_frames": F, "pbch_crc_pass": mib["crc_pass"], "cells_tried": tried_cells})
     d.n_ok = n_ok
+    d.search = {"tried": d.n_tried, "frames": F, "periods": int(mib.get("periods", 0)), "combined": bool(mib["combined"]),
+                "cells": tried_cells, "carriers": max(int(carriers_tried), 1)}
+    d.events = mib_events(mib, chosen, fe.fs, fc) if n_ok else []
     if n_ok:
-        d.integrity_bits = integrity_bits(mib["check_bits"], mib["ways"] * tried_cells * max(int(carriers_tried), 1), 1)
+        d.integrity_bits = mib_check(d.events, d.search)[0]
         d.fields.update(mib["mib"])
         d.fields.update({k: mib[k] for k in ("tx_ports", "frame_start_s", "mib_frames", "sfn_frame0")})
         d.fields["pbch_combined"] = mib["combined"]
-    d.ok = n_ok >= MIN_FRAMES_OK
+    d.ok = mib_check(d.events, d.search)[1]
     if d.ok:
         mf = d.fields
         d.depth = "D4"
@@ -394,6 +451,12 @@ class LteDownlink(Demodulator):
     encryption = "none at PHY: the MIB is broadcast in the clear (user data is ciphered at PDCP, not reached; no PHY indicator)"
     sources = ("3GPP TS 36.211 V19.3.0 sections 6.6, 6.3.3.3, 6.3.4.3, 6.10.1, 7.2", "3GPP TS 36.212 V19.3.0 5.1.1, 5.1.3.1, 5.1.4.2, 5.3.1",
                "3GPP TS 36.331 V19.4.0 MasterInformationBlock", "srsRAN_4G lib/src/phy/phch/pbch.c (second source)")
+    evidence_form = "events"          # one event per MIB CRC-16 pass of the claim (a frame, or a soft-combined 40 ms period)
+    min_checks = MIN_FRAMES_OK
+
+    def check_events(self, events, search):
+        """mib_check: 16 n - log2(ways x cells x carriers) with the whole decode's frames / periods, ok with >= 2."""
+        return mib_check(events, search)
 
     def centres(self, em, ver=None):
         """The verifier's carrier when it verified one, else the carriers of the box's PSD (merged or cut boxes)."""
@@ -402,7 +465,7 @@ class LteDownlink(Demodulator):
         return lte_candidates(em.source, em.fc, em.bw)
 
     def demod_iq(self, iq, fs, fc, ver=None, carriers_tried: int = 1):
-        return decode_lte(iq, fs, handoff=usable_handoff(ver, fc, fs), carriers_tried=carriers_tried)
+        return decode_lte(iq, fs, handoff=usable_handoff(ver, fc, fs), carriers_tried=carriers_tried, fc=fc)
 
     def demod(self, em, ver=None):
         """The base loop over carrier candidates, counting the carriers whose PBCH was decoded (each is another set of
@@ -414,7 +477,7 @@ class LteDownlink(Demodulator):
         best, n_pbch = None, 0
         for fc in self.centres(em, ver):
             try:
-                iq, fs, _ = em.extract_cached(fc, self.bandwidth_hz, self.oversample)
+                iq, fs, ts = em.extract_cached(fc, self.bandwidth_hz, self.oversample)
             except OutOfSpan:
                 continue
             if len(iq) < 256:
@@ -425,6 +488,7 @@ class LteDownlink(Demodulator):
                 r = DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
             r.attempted = True
             r.fields.setdefault("fc_hz", fc)
+            self.place(r, fc, float(ts or 0.0), len(iq), fs)
             n_pbch += int(r.fields.get("pbch_frames", 0) > 0)
             if best is None or (r.ok and not best.ok) or (r.ok == best.ok and (r.n_ok, r.depth) > (best.n_ok, best.depth)):
                 best = r

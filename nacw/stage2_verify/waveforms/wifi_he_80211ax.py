@@ -21,6 +21,10 @@ P(>= k) <= (N 2^-b)^k / k!: noise or a non-Wi-Fi emission (N = L-SIG decodes, b 
 checks) and a Wi-Fi PPDU of another format (N = PPDUs in the class, b = the format's checks alone). The bits are
 listed there; their chance rates were measured on random LLRs. The L-LTF tests are required but not counted.
 
+Events (phase 5F): one per PPDU that passes, from its L-STF start to its end per L-SIG, on its 20 MHz channel
+(nacw.core.wifi.ofdm_verify.ppdu_events); bound_events is the same two-term bound over any set of them, with the N's
+of the whole search.
+
     search(iq, fs)   the shared front end of this band (cached: every Wi-Fi OFDM verifier of an emission reuses it)
     VERIFIER         verified when the bound <= 10^-4; measurements: formats, SNR, CFO and the format's fields
 """
@@ -53,18 +57,25 @@ class WifiHeVerifier(Verifier):
                    % (ofdm_verify.BITS_A[GROUP], ofdm_verify.BITS_B[GROUP]))
     sources = ("IEEE 802.11ax-2021 Clause 27 (HE PHY: RL-SIG, L-SIG LENGTH rule, HE-SIG-A)", "Linux ath11k hal_rx.h (HE-SIG-A bit positions)", "MathWorks wlanFormatDetect (format rules)", "on-air check of the CRC-4 (74 / 75 HE PPDUs)")
 
+    evidence_form = "events"            # one event per PPDU that passes the format's checks (ofdm_verify.ppdu_events)
+
     def centres(self, em, cand=None):
         return ofdm_verify.channel_centres(em.fc, em.bw)
+
+    def bound_events(self, events, search):
+        """The larger of the two Poisson terms over these PPDUs, with the N's of the whole search (L-SIG decodes,
+        PPDUs in the class): ofdm_verify.bound_events."""
+        return ofdm_verify.bound_events(events, search)
 
     def verify(self, em, cand=None):
         return ofdm_verify.verify_emission(self, em, cand)
 
     def verify_iq(self, iq, fs, fc):
         search(iq, fs)                                    # the front end (cached; ofdm_verify reads the same entry)
-        r = ofdm_verify.verify_format(iq, fs, GROUP, "HE")
+        r = ofdm_verify.verify_format(iq, fs, GROUP, "HE", fc)
         r["handoff"]["channel_mhz"] = round(fc / 1e6, 3)
-        return self.result(r["log10_pfa"], score=r["score"], evidence=r["evidence"], measurements=r["measurements"],
-                           handoff=r["handoff"])
+        return self.result(self.bound_events(r["events"], r["search"]), score=r["score"], evidence=r["evidence"],
+                           measurements=r["measurements"], handoff=r["handoff"], events=r["events"], search=r["search"])
 
 
 VERIFIER = WifiHeVerifier()

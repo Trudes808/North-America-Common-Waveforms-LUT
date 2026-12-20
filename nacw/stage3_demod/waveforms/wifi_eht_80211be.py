@@ -4,6 +4,10 @@ What it proves: the U-SIG CRC-4 of every PPDU of the EHT class (4 bits each, net
 confirm). EHT-SIG and the DATA field are not decoded: encryption 'not read'. Open fields: BSS colours, bandwidth
 code, UL / DL, PPDU type.
 
+Events (phase 5F): one per check that passed, the U-SIG CRC-4 of a PPDU (4 bits), on its PPDU's span and 20 MHz
+channel; check_events (nacw.core.wifi.ofdm_demod) nets each check of the tries of the whole search; ok at
+CONFIRM_BITS.
+
 Shared code: nacw.core.wifi.ofdm_demod (checks per format), psdu (DATA field decode), frames (MPDU summary).
 Without a verifier result it runs the stage-2 search (the shared front end) itself.
 """
@@ -14,32 +18,30 @@ import time
 from ...core.types import DemodResult, Payload
 from ...core.wifi import ofdm_demod, ofdm_verify
 from ...stage2_verify.waveforms import wifi_eht_80211be as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 GROUP = s2.GROUP
 CONFIRM_BITS = 24.0
 
 
+def check_events(events, search):
+    """(integrity bits, ok, weak) of passed checks: ofdm_demod.check_events, ok at CONFIRM_BITS."""
+    return ofdm_demod.check_events(events, search, CONFIRM_BITS)
+
+
 def decode(iq, fs: float, fc: float, handoff: dict | None = None) -> DemodResult:
     t0 = time.time()
     fe = handoff["_fe"] if handoff is not None and "_fe" in handoff else s2.search(iq, fs)
-    c = ofdm_demod.confirm(fe, GROUP)
+    c = ofdm_demod.confirm(fe, GROUP, fc=fc)
     d = DemodResult(WAVEFORM_ID)
-    bits, n_ok, n_tried, parts = 0.0, 0, 0, []
-    for name, t in (("signalling CRC", c["sig"]), ("FCS", c["fcs"])):
-        if t is None:
-            continue
-        b, n, k = t
-        n_tried += n
-        n_ok += k
-        if k:
-            net = integrity_bits(b * k, n, k)
-            bits += net
-            parts.append(f"{k}/{n} {name} ({net:.0f} bits)")
-    d.n_ok, d.n_tried = n_ok, n_tried
+    triples = [t for t in (c["sig"], c["fcs"]) if t is not None]
+    d.n_ok, d.n_tried = sum(t[2] for t in triples), sum(t[1] for t in triples)
+    d.events, d.search = c["events"], c["search"]
+    bits, d.ok, d.weak = check_events(d.events, d.search)
     d.integrity_bits = bits
-    d.ok = bits >= CONFIRM_BITS
+    names = dict(ofdm_demod.CHECKS)
+    parts = [f"{k}/{n} {names[g]} ({net:.0f} bits)" for g, k, n, net in ofdm_demod.integrity_parts(d.events, d.search)]
     d.fields.update(ofdm_demod.sig_fields(fe, GROUP, []))
     s = c["summary"]
     if c["results"]:
@@ -78,11 +80,15 @@ class WifiEht(Demodulator):
     open_fields = ("formats", "snr_db_median", "cfo_hz_median", "ssids", "n_bssids", "frame_kinds", "rsn", "countries")
     encryption = "not read: EHT-SIG and the DATA field are not decoded"
     sources = s2.VERIFIER.sources
+    evidence_form = "events"            # one event per signalling-field CRC / MPDU FCS that passed
 
     def centres(self, em, ver=None):
         if ver is not None and ver.verified and "fc_hz" in ver.handoff:
             return [float(ver.handoff["fc_hz"])]
         return ofdm_verify.channel_centres(em.fc, em.bw)
+
+    def check_events(self, events, search):
+        return check_events(events, search)
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode(iq, fs, fc, usable_handoff(ver, fc, fs))

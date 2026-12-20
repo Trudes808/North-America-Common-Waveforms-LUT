@@ -362,8 +362,11 @@ entry. This is what separates a DMR or analog signal arriving on a channel that 
 stage-1 descriptor cannot.
 
 **File: label every detection.** On a recording there is no time budget. Every detection is taken through
-the stages on its own bursts, and the ledger only shares work, it never skips a detection. Today's
-`nacw classify` is this mode without the per-detection time support, which is still to be built.
+the stages on its own bursts, and the ledger only shares work, it never skips a detection. Since phase 5F
+`nacw classify` does this: each stage searches a channel of the recording once and lists what it found as
+events in time and frequency, and a track is labelled only from the events inside its own detector regions
+(`nacw/pipeline/attribution.py`); what its band holds elsewhere is reported next to it (`in_band`), and a track
+that is on for most of the recording owns its whole band. `--band-evidence` restores the old behaviour.
 
 **What a ledger label is worth.** The entry ("this channel holds this waveform") carries the level that
 was proven, up to confirmed. A detection that inherits its label from an entry is written as an estimate

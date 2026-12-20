@@ -27,22 +27,38 @@ WAVEFORM_ID = s2.WAVEFORM_ID
 LLID = {1: "empty / L2CAP continuation", 2: "L2CAP start", 3: "LL control"}
 
 
+def link_check(events: list, search: dict) -> tuple[float, bool, bool]:
+    """(integrity bits, ok, weak) of a set of packets (Events of the stage-2 packet_events): the best link's agreement
+    net of every AA group of the whole search (s2.links with search's sizes), the verifier's bound in bits."""
+    if not events:
+        return 0.0, False, False
+    conf, b, _ = s2.links([e.stats["packet"] for e in events], search.get("rate", 2e6), size=search, filtered=True)
+    if not conf or b is None:
+        return 0.0, False, False
+    return max(0.0, -b / math.log10(2)), True, False
+
+
 def decode_le_data(y, fs: float, fc: float, handoff: dict | None = None) -> DemodResult:
+    """The links of one channel. Events (phase 5F): every counted packet with a CRCInit (as the verifier's), placed;
+    link_check gives the figure for the band and for any subset."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     ch = le_phy.channel_index(fc)
     if handoff is not None and "_packets" in handoff:
-        rate, pk, n_win = handoff["rate_hz"], handoff["_packets"], handoff["windows"]
+        rate, pk, n_win, fe = handoff["rate_hz"], handoff["_packets"], handoff["windows"], handoff.get("_front_end")
         conf, b, kind = s2.links(pk, rate)
     else:
         best = None
         for r in s2.RATES:
-            fe = s2.front_end(y, fs, r)
-            p_, nw = s2.search(fe, r, ch)
+            fe_ = s2.front_end(y, fs, r)
+            p_, nw = s2.search(fe_, r, ch)
             c_, b_, k_ = s2.links(p_, r)
             if best is None or (b_ is not None and (best[3] is None or b_ < best[3])):
-                best = (r, p_, nw, b_, c_, k_)
-        rate, pk, n_win, b, conf, kind = best
+                best = (r, p_, nw, b_, c_, k_, fe_)
+        rate, pk, n_win, b, conf, kind, fe = best
+    good = s2.good_packets(pk, rate)
+    d.search = dict(s2.search_size(good), rate=rate)
+    d.events = s2.packet_events(fe, [p for p in good if p.crc_init is not None], fc, rate) if fe is not None else []
     d.n_tried = len(pk)
     fields = {"channel_index": ch, "phy": f"LE {rate / 1e6:.0f}M", "links": {}, "candidates": len(pk)}
     for aa, v in sorted(conf.items(), key=lambda kv: -kv[1]["agree"]):
@@ -61,9 +77,8 @@ def decode_le_data(y, fs: float, fc: float, handoff: dict | None = None) -> Demo
                                         "event_spacing_1250us": ev}
     d.fields.update(fields)
     if conf and b is not None:
-        d.ok = True
+        d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
         d.n_ok = max(v["agree"] for v in conf.values())
-        d.integrity_bits = max(0.0, -b / math.log10(2))
         d.variant = f"{rate / 1e6:.0f}M"
         d.payload = Payload.UNKNOWN
         d.encryption = "not read: an LE data PDU header carries no encryption flag (a MIC only lengthens the payload)"
@@ -91,10 +106,15 @@ class BluetoothLeData(Demodulator):
     encryption = "not read: no flag in the LE data PDU header"
     sources = s2.VERIFIER.sources
 
+    evidence_form = "events"           # the verifier's packet events; check_events = link_check
+
     def centres(self, em, ver=None):
         if ver is not None and ver.verified and "fc_hz" in ver.handoff:
             return [float(ver.handoff["fc_hz"])]
         return s2.le_channels(em.fc, em.bw)
+
+    def check_events(self, events, search):
+        return link_check(events, search)
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_le_data(iq, fs, fc, usable_handoff(ver, fc, fs))

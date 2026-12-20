@@ -15,11 +15,17 @@ Open fields: the LTE cell (PCI, bandwidth, ports, SFN, PHICH), schedulingInfoSIB
 unverified), systemInfoUnchanged-BR, the number of 6-RB narrowbands floor(N_RB / 6), whether the PBCH is repeated.
 SIB1-BR itself (PDSCH in a narrowband, turbo code, CRC-24A) is not decoded. Payload: CLEAR (the MIB is broadcast);
 no encryption indicator at the PHY.
+
+Events (phase 5F): lte_downlink's MIB events (one per CRC-16 pass of the claim, placed by its demodulator) when the
+claim names SIB1-BR, else none; the integrity of any subset is lte_downlink's check (`check_events`, through the
+registry) with the whole decode's size. schedulingInfoSIB1-BR != 0 is part of the MIB content every pass of the claim
+agrees on (lte_downlink groups passes by content).
 """
 from __future__ import annotations
 
 import time
 
+from ...core import registry
 from ...core.lte import lte_m as LM
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import lte_m as s2
@@ -32,9 +38,11 @@ def decode_lte_m(s: dict) -> DemodResult:
     """The LTE-M result from the verifier's search (parent LTE verify + MIB + repetition)."""
     d = DemodResult(WAVEFORM_ID)
     v, dl, rep, sib = s["lte_verify"], s["lte_demod"], s["repetition"], s["sib1_br"]
+    d.events = []
     if dl is None:
         d.evidence = f"no LTE cell ({v.evidence[:120]})"
         return d
+    d.search = dict(dl.search)
     d.fields = dict(dl.fields)
     d.n_tried, d.n_ok = dl.n_tried, dl.n_ok
     d.fields["narrowbands"] = LM.narrowbands(dl.fields.get("dl_bandwidth_rb"))
@@ -51,8 +59,8 @@ def decode_lte_m(s: dict) -> DemodResult:
         d.evidence = f"LTE cell PCI {pci}: MIB passes but schedulingInfoSIB1-BR = 0 (no LTE-M)"
         d.encryption = "none at PHY: MIB is broadcast"
         return d
-    d.ok = True
-    d.integrity_bits = dl.integrity_bits
+    d.events = list(dl.events or [])
+    d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     d.variant = "LTE-M"
     d.depth = "D4"
     d.payload = Payload.CLEAR
@@ -80,6 +88,11 @@ class LteM(Demodulator):
                    "pbch_repetition", "phich_duration", "phich_resource", "duplex")
     encryption = "none at PHY: the MIB is broadcast in the clear (user data is ciphered at PDCP, not reached)"
     sources = s2.VERIFIER.sources
+    evidence_form = "events"          # lte_downlink's MIB passes (one per frame / 40 ms period of the claim)
+
+    def check_events(self, events, search):
+        """lte_downlink's MIB check of these passes with the whole decode's size."""
+        return registry.demodulator(s2.PARENT).check_events(events, search)
 
     def centres(self, em, ver=None):
         return s2.VERIFIER.centres(em)

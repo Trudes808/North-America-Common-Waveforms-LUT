@@ -62,7 +62,8 @@ def cmd_classify(a) -> int:
             continue
         t0 = time.time()
         with mb.engine(a.measure):
-            tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode, a.max_decode_tracks)
+            tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode,
+                                                           a.max_decode_tracks, band_evidence=a.band_evidence)
         all_rows.extend(rows)
         if a.split_wide:
             from .pipeline.subchannels import split_capture
@@ -113,6 +114,10 @@ def add_classify(sub) -> None:
     ap.add_argument("--attempt-decode", action="store_true", help="climb the evidence ladder: the stage-2 verifiers of the plausible waveforms, "
                     "then the stage-3 demodulators of the verified ones; a verified or confirmed waveform settles the label")
     ap.add_argument("--max-decode-tracks", type=int, default=400, help="decode at most this many tracks per capture")
+    ap.add_argument("--band-evidence", action="store_true",
+                    help="label a track from whatever its verifiers find in its band over the whole recording, every skipped "
+                         "waveform using one of the four tries, no coexisting waveforms (the ladder before phase 5F; by default "
+                         "a track is labelled only from the evidence inside its own detector regions)")
     ap.add_argument("--measure", choices=mb.ENGINES, default=None,
                     help="SDW measurement: batch (all tracks at once, NumPy or CuPy per NACW_BACKEND) or legacy (measure_track "
                          "per track); default $NACW_MEASURE, else batch")

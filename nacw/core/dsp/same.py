@@ -580,6 +580,33 @@ def decode_messages(copies: list[Copy]) -> tuple[list[Message], int]:
     return msgs, max(len(gs), 1)
 
 
+def message_span(s: SameSearch, m: Message) -> tuple[float, float]:
+    """(start, end) in seconds of the audio row of the bursts whose header copies message m was voted from (the copies
+    of its host row at its copy times), from the first burst's start to the last burst's end (phase 5F: where the
+    message lies in the host's audio)."""
+    bs = [c.burst for c in header_copies(s) if c.row == m.host_row and round(c.t_s, 3) in m.t_s]
+    if not bs:                                     # not from this search: the copy times alone
+        return (min(m.t_s), max(m.t_s)) if m.t_s else (0.0, 0.0)
+    i = np.asarray(bs, dtype=np.int64)
+    return float(s.bursts.start[i].min()) / s.bursts.fs, float(s.bursts.end[i].max()) / s.bursts.fs
+
+
+def message_events(s: SameSearch, msgs: list[Message], fc: float, width_hz) -> list:
+    """One core.types.Event per decoded message (phase 5F): the bursts of its copies in the host audio (message_span,
+    seconds from the cut's start), the host's channel at fc (width_hz: a number, or a function of the message's host
+    row), bits = its check bits (grammar + repetition, before the search), identity its originator and sender (never
+    the alert itself)."""
+    from ..events import span_event
+    out = []
+    for m in msgs:
+        a, b = message_span(s, m)
+        w = width_hz(m.host_row) if callable(width_hz) else width_hz
+        out.append(span_event(a, b, fc, w, "SAME header", bits=float(m.check_bits),
+                              identity={"originator": m.fields["originator"], "sender": m.fields["sender"]},
+                              stats={"copies": int(m.copies)}))
+    return out
+
+
 __all__ = ["BAUD", "MARK_HZ", "SPACE_HZ", "BIT_S", "EVENT_CODES", "ORIGINATORS", "STATE_CODES", "GRAMMAR_ANY_BITS",
            "SYNC_CHECKED", "SYNC_LEN", "SYNC_MAX_ERR", "parse_header", "tone_fraction", "find_bursts", "search",
            "header_copies", "vote", "decode_group", "decode_messages", "repetition_bits", "log10_sync_p", "Copy",

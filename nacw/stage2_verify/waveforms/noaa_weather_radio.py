@@ -12,6 +12,10 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py; reference implement
   VERIFIER           NoaaWeatherRadioVerifier: verified when the envelope bound is below 1e-4 and every other test
                      passes, on one of the seven channels (centre rule `set`, +-12.5 kHz)
 
+Evidence form (phase 5F): "window". The envelope pair test is the continuous-carrier test over the whole cut and the
+other tests (deviation, voice band, vetoes) are statements about the whole window too: one window event over the cut
+on the 16 kHz channel, carrying the floored bound when every test passed.
+
 What it can tell apart
 ----------------------
   * Noise, with an analytic bound. Channel-filter outputs spaced M = L + 40 samples apart (L the filter length; the
@@ -95,6 +99,7 @@ LOG10_FLOOR = -5.0
 WAT_HZ = 1050.0
 WAT_TOL = 0.003 + 0.002             # NWSI +- 0.3 %, plus the spread of the frame-phase estimate
 WAT_FILL = 0.3                      # fraction of the window the WAT must fill
+CHANNEL_HZ = 16e3                   # the window event's band: the 16 kHz occupied band of an NWR channel
 
 
 @dataclass
@@ -298,12 +303,23 @@ class NoaaWeatherRadioVerifier(Verifier):
                    "512 / 1200 / 2400, AFSK-1200 at 10-30 dB, 0 verified")
     sources = ("NWSI 10-1712 (April 2022) A.1-A.1.4", "catalog record noaa_weather_radio (NWS NWR channel plan)")
 
+    evidence_form = "window"            # the continuous-carrier (envelope pair) test and its companions cover the whole cut
+    occupied_hz = CHANNEL_HZ
+
+    def bound_events(self, events, search):
+        """The window event's term (the envelope bound floored at LOG10_FLOOR, present only when every whole-window
+        test passed); None without it."""
+        ps = [e.log10_p for e in events if e.window and e.log10_p is not None]
+        return min(ps) if ps else None
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         r = search(fe)
         good, ok, bad = decide(r, 0)
         env = float(r["log10_env"][0])
-        pfa = max(env, LOG10_FLOOR) if good else None
+        events = [self.window_event(fc, 0.0, int(iq.shape[-1]) / fs, log10_p=(max(env, LOG10_FLOOR) if good else None),
+                                    stats={"pairs": int(r["K"]), "agree": int(r["k"][0])})]
+        pfa = self.bound_events(events, {})
         j = int(np.argmax(r["lines"][0]))
         meas = {"carrier_offset_hz": round(float(r["f_off"][0])), "channel_mhz": round(fc / 1e6, 4),
                 "deviation_p999_hz": round(float(r["dev_p999"][0])), "deviation_p50_hz": round(float(r["dev_p50"][0])),
@@ -317,7 +333,8 @@ class NoaaWeatherRadioVerifier(Verifier):
         ev = ("; ".join(ok) + f", log10 Pfa {pfa:.1f} (floor {LOG10_FLOOR:.0f}: other NBFM voice on the channel)") if good \
             else "not NWR: " + "; ".join(bad)
         handoff = {"same_sync_bursts": int(r["same_hits"][0]), "_front_end": fe, "_search": r}
-        return self.result(pfa, score=-(pfa if pfa is not None else 0.0), evidence=ev, measurements=meas, handoff=handoff)
+        return self.result(pfa, score=-(pfa if pfa is not None else 0.0), evidence=ev, measurements=meas, handoff=handoff,
+                           events=events)
 
 
 VERIFIER = NoaaWeatherRadioVerifier()

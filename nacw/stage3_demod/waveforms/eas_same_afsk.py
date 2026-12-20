@@ -21,6 +21,10 @@ Fields: originator and its name, event code and name, the PSSCCC locations and t
 issue time (day of year, UTC HHMM), sender id, copies voted, bit errors per copy, eighth-bit state, host demodulation.
 These identify the alert and the emitter; there is no other payload. `payload`: clear (the header is plain ASCII);
 `encryption`: none (SAME is never encrypted). Depth D3.
+Events (phase 5F): one per message that parses (every grouping of copies voted), spanning the bursts of its copies in
+the host audio, on its host's channel, bits = its check bits, identity its originator and sender (same.message_events);
+message_check takes the best message of a set, net of the groupings of the whole search (the figure decode_search
+reports).
 """
 from __future__ import annotations
 
@@ -48,7 +52,18 @@ def message_fields(m: same.Message, hosts: tuple) -> dict:
             "host": hosts[m.host_row % len(hosts)] if m.host_row >= 0 else None}
 
 
-def decode_same(iq, fs: float, host: str = "narrow", handoff: dict | None = None) -> DemodResult:
+def message_check(events, tried: int) -> tuple[float, bool, bool]:
+    """(integrity bits, ok, weak) of a set of decoded messages: the best one's check bits net of the copy groupings of
+    the whole search, integrity_bits(bits, tried, 1) (one message is the claim; the others are other groupings of the
+    same copies or other alerts); ok with one message, weak below 24 net bits. decode_search and a track's own subset
+    (check_events) count through here (the NOAA Weather Radio demodulator has the same rule)."""
+    if not events:
+        return 0.0, False, False
+    bits = max(integrity_bits(e.bits, max(int(tried), 1), 1) for e in events)
+    return bits, True, bits < 24.0
+
+
+def decode_same(iq, fs: float, host: str = "narrow", handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_same" in handoff:
@@ -57,27 +72,27 @@ def decode_same(iq, fs: float, host: str = "narrow", handoff: dict | None = None
         fe = s2.front_end(iq, fs, host)
         ss = s2.search(fe)
         b = 0
-    return decode_search(fe, ss, b, d, t0)
+    return decode_search(fe, ss, b, d, t0, fc=fc)
 
 
-def decode_search(fe, ss, b: int = 0, d: DemodResult | None = None, t0: float | None = None) -> DemodResult:
-    """Decode emission b of a (batched) stage-2 front end and search."""
+def decode_search(fe, ss, b: int = 0, d: DemodResult | None = None, t0: float | None = None, fc: float = 0.0) -> DemodResult:
+    """Decode emission b of a (batched) stage-2 front end and search (events at the cut's centre fc)."""
     t0 = time.time() if t0 is None else t0
     d = DemodResult(WAVEFORM_ID) if d is None else d
     H = len(fe.hosts)
     copies = [c for c in same.header_copies(ss) if c.row // H == b]
     msgs, n_tried = same.decode_messages(copies)
+    d.events = same.message_events(ss, msgs, fc, lambda row: s2.HOST_CHANNEL_HZ[fe.hosts[row % H]])
+    d.search = {"tried": n_tried}
     mine = (ss.bursts.row // H) == b if ss.bursts.n else np.zeros(0, dtype=bool)
     n_eom = int((mine & (ss.kind == 2)).sum())
     d.fields = {"hosts_tried": list(fe.hosts), "bursts": int(mine.sum()), "header_syncs": int((mine & (ss.kind == 1)).sum()),
                 "eom_bursts": n_eom}
     d.n_tried = n_tried if copies else 0
+    d.integrity_bits, d.ok, d.weak = message_check(d.events, n_tried)
     if msgs:
         m = msgs[0]
         d.n_ok = 1
-        d.integrity_bits = integrity_bits(m.check_bits, n_tried, 1)
-        d.ok = True
-        d.weak = d.integrity_bits < 24.0
         d.fields.update(message_fields(m, fe.hosts))
         d.depth = "D3"
         d.payload = Payload.CLEAR
@@ -119,8 +134,14 @@ class EasSameAfsk(Demodulator):
     encryption = "none (SAME is never encrypted)"
     sources = ("47 CFR 11.31", "NWSI 10-1712 (April 2022) Appendix A, B.3", "multimon-ng demod_eas.c")
 
+    evidence_form = "events"            # one event per decoded message (the bursts of its copies); the best one counts
+
+    def check_events(self, events, search):
+        """message_check over these messages with the groupings of the whole search."""
+        return message_check(events, int(search.get("tried", 1)))
+
     def demod_iq(self, iq, fs, fc, ver=None, host: str = "narrow"):
-        return decode_same(iq, fs, host, usable_handoff(ver, fc, fs))
+        return decode_same(iq, fs, host, usable_handoff(ver, fc, fs), fc=fc)
 
     def demod(self, em: Emission, ver: VerifyResult | None = None) -> DemodResult:
         """The verifier's band (its host cut) when it verified, else the cut the box width selects."""
@@ -134,7 +155,7 @@ class EasSameAfsk(Demodulator):
         best = None
         for fc in fcs:
             try:
-                iq, fs, _ = em.extract_cached(fc, bw, os_)
+                iq, fs, ts = em.extract_cached(fc, bw, os_)
             except OutOfSpan:
                 continue
             if len(iq) < 256:
@@ -145,6 +166,7 @@ class EasSameAfsk(Demodulator):
                 r = DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
             r.attempted = True
             r.fields.setdefault("fc_hz", fc)
+            self.place(r, fc, float(ts or 0.0), len(iq), fs)
             if best is None or (r.ok and not best.ok):
                 best = r
             if r.ok and not r.weak:

@@ -9,6 +9,9 @@ stage-2 front end and search itself.
 Integrity: each block carries a 10-bit check word (g(x) = 0x5B9 plus its offset word), so a complete group is 40
 check bits; net of every alignment tried (26-bit windows x 2 clock hypotheses): integrity_bits(40 groups, n_tried,
 groups). One group stays `weak` (VERIFIED): at least two groups are needed to confirm.
+Events (phase 5F): one per complete group whose four checks passed (40 bits), placed in time from its bit position at
+1187.5 bit/s, on the 200 kHz station channel, identity its PI (call sign) and PTY; group_check counts the band and any
+subset.
 Fields: PI (RBDS call sign, NRSC-4-A D.6.1: K = 4096 + 676 L2 + 26 L3 + L4, W = 21672 + ...), PTY (RBDS table),
 TP, group types, PS (0A / 0B, two characters per group, segment address in B), RadioText (2A: four characters,
 2B: two, segment address in B). RDS is broadcast in the clear (payload CLEAR); ODA / TMC content (3A / 8A) is not read.
@@ -21,9 +24,10 @@ import time
 import numpy as np
 
 from ...core.bits import bits_to_int
+from ...core.events import span_event
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import fm_broadcast as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, integrity_from, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 RDS_GEN = s2.RDS_GEN
@@ -71,8 +75,22 @@ def parse_groups(bits: np.ndarray, chains) -> list[dict]:
     return out
 
 
-def decode_rds(y, fs: float, handoff: dict | None = None) -> DemodResult:
-    """RDS groups from the verifier's chains (handoff) or a fresh stage-2 front end + search: PI, PTY, group types, PS."""
+def group_check(events, tried: int) -> tuple[float, bool, bool]:
+    """(integrity bits, ok, weak) of a set of RDS groups (one Event each, 40 check bits): their bits net of the
+    alignments of the whole search (integrity_from); ok with one group; weak with fewer than two groups or when no PI
+    is heard twice. decode_rds and FmBroadcast.check_events (a track's own groups) count through here."""
+    if not events:
+        return 0.0, False, False
+    bits = integrity_from([e.bits for e in events], tried)
+    votes: dict = {}
+    for e in events:
+        votes[e.stats["pi"]] = votes.get(e.stats["pi"], 0) + 1
+    return bits, True, len(events) < 2 or max(votes.values()) < 2
+
+
+def decode_rds(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+    """RDS groups from the verifier's chains (handoff) or a fresh stage-2 front end + search: PI, PTY, group types, PS.
+    Every complete group is one event (40 bits, its span in the cut, the channel at fc)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_rds_bits" in handoff:
@@ -81,6 +99,8 @@ def decode_rds(y, fs: float, handoff: dict | None = None) -> DemodResult:
         chains = handoff.get("chains", [])
         n_align = int(handoff.get("n_alignments", 1))
         pilot = bool(handoff.get("pilot"))
+        clock = {"rds_clock_offset": handoff.get("rds_clock_offset"), "rds_bit_period": handoff.get("rds_bit_period")}
+        fs_mpx = handoff.get("mpx_fs_hz")
     else:
         fe = s2.front_end(y, fs)
         r = s2.search(fe)
@@ -88,11 +108,18 @@ def decode_rds(y, fs: float, handoff: dict | None = None) -> DemodResult:
         chains = [[s, [s2.OFFSET_NAMES[i] for i in seq]] for s, seq in r["chains"]]
         n_align = int(r["n_windows"]) * s2.RDS_CLOCK_HYP
         pilot = r["pilot"] is not None
+        clock = r["rds"]
+        fs_mpx = fe.fs_mpx
     groups = parse_groups(bits, chains)
     n = len(groups)
     pi_votes, ptys, gtypes, ps_segs, rt_segs, tp = {}, {}, {}, {}, {}, {}
+    events = []
     for g in groups:
         A, B, C, D = g["A"], g["B"], g["C"], g["D"]
+        call_g = rds_pi_to_callsign(A)
+        idn = {"pi": f"{A:04X}", **({"callsign": call_g} if call_g else {}), "pty": (B >> 5) & 0x1F}
+        events.append(span_event(s2.rds_bit_time(clock, fs_mpx, g["pos"]), s2.rds_bit_time(clock, fs_mpx, g["pos"] + 104), fc,
+                                 s2.CHANNEL_HZ, "RDS group", bits=40.0, identity=idn, stats={"pi": int(A)}))
         pi_votes[A] = pi_votes.get(A, 0) + 1
         gt_num, ver_b = B >> 12, (B >> 11) & 1
         gt = f"{gt_num}{'B' if ver_b else 'A'}"
@@ -111,13 +138,12 @@ def decode_rds(y, fs: float, handoff: dict | None = None) -> DemodResult:
                 "blocks_ok": int(sum(len(seq) for _, seq in chains))}
     if fe is not None:
         d.fields["carrier_offset_hz"] = round(fe.f_off)
-    d.integrity_bits = integrity_bits(40 * n, d.n_tried, n)
+    d.events, d.search = events, {"tried": d.n_tried}
+    d.integrity_bits, d.ok, d.weak = group_check(events, d.n_tried)
     if n >= 1:
         pi = max(pi_votes.items(), key=lambda kv: kv[1])[0]
         pty = max(ptys.items(), key=lambda kv: kv[1])[0]
         call = rds_pi_to_callsign(pi)
-        d.ok = True
-        d.weak = n < 2 or pi_votes[pi] < 2
         d.fields.update({"pi": f"{pi:04X}", "callsign": call, "pty": pty, "pty_name": RBDS_PTY.get(pty, ""),
                          "tp": int(max(tp.items(), key=lambda kv: kv[1])[0]), "group_types": gtypes,
                          "pi_codes": {f"{k:04X}": v for k, v in pi_votes.items()}})
@@ -157,8 +183,14 @@ class FmBroadcast(Demodulator):
     encryption = "none: RDS is broadcast in the clear (ODA / TMC conditional access is not read)"
     sources = ("IEC 62106 / NRSC-4-A (RDS / RBDS), Annex D.6.1 (PI <-> call sign)", "47 CFR 73.322")
 
+    evidence_form = "events"            # one event per complete RDS group (40 bits); two groups with one PI to confirm
+
+    def check_events(self, events, search):
+        """group_check over these groups with the alignments of the whole search."""
+        return group_check(events, int(search.get("tried", len(events))))
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_rds(iq, fs, usable_handoff(ver, fc, fs))
+        return decode_rds(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = FmBroadcast()

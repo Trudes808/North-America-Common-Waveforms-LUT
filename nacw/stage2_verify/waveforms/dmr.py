@@ -15,6 +15,9 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py, pattern in waveform
                       NID can come within 4 bits of a DMR sync); per hit the outer deviation of its 24 sync symbols
   VERIFIER            DmrVerifier: verified when at least two hits are too many for chance; hits that sit on one 30 ms
                       slot grid (BS / MS / direct-mode family) count as timing coincidences
+  hit_events(fe, ..)  one core.types.Event per kept sync (phase 5F): its 27.5 ms burst (sync at burst symbols 54-77),
+                      on the burst's own carrier, OCCUPIED_HZ wide; stats = the sample, pattern and family the grid
+                      statistic reads, so bound_events recomputes both bounds (grid cluster included) on any subset
 
 Constants (each with its sources):
   * sync patterns (ETSI TS 102 361-1 table 9.2; MMDVMHost DMRDefines.h BS/MS_SOURCED_AUDIO/DATA_SYNC and
@@ -57,6 +60,7 @@ from ...core.bits import int_to_bits
 from ...core.dsp.correlate import hard_pattern_search
 from ...core.dsp.filters import fir_filter, moving_sum, rrc_taps
 from ...core.dsp.fsk import FskFront, fsk_front_end, phases_soft
+from ...core.events import burst_index, span_event
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_pattern_pfa
 
 WAVEFORM_ID = "dmr"
@@ -86,6 +90,7 @@ SLOT_SAMPLES = SLOT_SYMBOLS * DMR_SPS                                           
 SYNC_MAX_ERR = 5                      # of 48 bits
 GRID_TOL_SAMPLES = 6                  # +-0.6 symbol around a multiple of 30 ms
 MIN_HITS = 2                          # one sync alone never verifies
+OCCUPIED_HZ = 7.6e3                   # an event's band: the necessary bandwidth of emission designator 7K60FXD / FXE
 
 
 def _sync_symbols(v: int) -> np.ndarray:
@@ -242,6 +247,48 @@ def bounds(n_win: int, n_samples: int, k_any: int, k_grid: int, family: str, max
     return out
 
 
+# ------------------------------------------------------------------------------------------ events (phase 5F)
+HIT_LOG10_P = log10_pattern_p(48, SYNC_MAX_ERR) + math.log10(len(SYNC_NAMES))   # one window, any of the 9 patterns
+EVENT_KEYS = ("sample", "sync", "family", "n_err")
+
+
+def burst_span(fe: FskFront, sample: int, sym: int | None = None) -> tuple[int, int]:
+    """[a, b) samples at fe.fs of the 27.5 ms burst whose sync starts at `sample` (sync = burst symbols 54-77),
+    clipped to the record."""
+    a = int(sample) - SYNC_START_SYM * DMR_SPS
+    return max(a, 0), max(min(a + BURST_SYMBOLS * DMR_SPS, int(fe.n)), max(a, 0) + 1)
+
+
+def burst_offset_hz(fe: FskFront, sample: int) -> float:
+    """The carrier of the burst holding `sample` relative to the cut's centre: the front end's offset + that burst's DC
+    (the mean of the bursts' DCs outside them, as the front end subtracts)."""
+    i = burst_index(fe.start, fe.end, sample)
+    if 0 <= i < len(fe.dc):
+        return float(fe.f_off) + float(fe.dc[i])
+    return float(fe.f_off) + (float(np.mean(fe.dc)) if len(fe.dc) else 0.0)
+
+
+def hit_events(fe: FskFront, hits: list[dict], fc: float) -> list:
+    """One Event per kept sync: its burst, its carrier, OCCUPIED_HZ wide, the any-position term HIT_LOG10_P, stats =
+    EVENT_KEYS of the hit (DmrVerifier.bound_events reads sample / family)."""
+    out = []
+    for h in hits:
+        a, b = burst_span(fe, h["sample"])
+        out.append(span_event(a / fe.fs, b / fe.fs, fc + burst_offset_hz(fe, h["sample"]), OCCUPIED_HZ, "burst",
+                              log10_p=HIT_LOG10_P, stats={k: h[k] for k in EVENT_KEYS if k in h}))
+    return out
+
+
+def bound_of(events: list, search: dict) -> float | None:
+    """`bounds` over these syncs: k of them, the largest one-family 30 ms grid cluster among them, with the windows and
+    record length of the whole search; None for no sync."""
+    if not events:
+        return None
+    hs = [dict(e.stats) for e in events]
+    members, fam = grid_cluster(hs)
+    return bounds(int(search.get("n", 1)), int(search.get("n_samples", 0)), len(hs), len(members), fam)["pfa"]
+
+
 class DmrVerifier(Verifier):
     """ETSI DMR: the nine 48-bit burst sync patterns, 4800 sym/s 4FSK, on the 30 ms slot grid."""
 
@@ -262,6 +309,13 @@ class DmrVerifier(Verifier):
                    "200 noise records of 0.45 s, 0 hits on the other waveforms' frames at 20 dB (P25 FS + NID vetoed)")
     sources = ("ETSI TS 102 361-1 V2.5.1 9.1, 9.2, 10.2", "MMDVMHost DMRDefines.h (sync patterns)", "op25 frame_sync_magics.h")
 
+    evidence_form = "events"            # one event per kept sync (its burst, its carrier); stats for the grid statistic
+
+    def bound_events(self, events, search):
+        """The module bound over these syncs (bound_of: both union bounds, the grid cluster found among them, the
+        whole search's windows); a subset of fewer than MIN_HITS syncs does not verify (None)."""
+        return bound_of(events, search) if len(events) >= MIN_HITS else None
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         hits, info = search(fe)
@@ -270,8 +324,9 @@ class DmrVerifier(Verifier):
         for i, h in enumerate(good):
             h["on_grid"] = i in members
         n_win = int(info["windows"])
-        b = bounds(n_win, fe.n, len(good), len(members), fam)
         k = len(good)
+        events = hit_events(fe, good, fc)
+        size = {"n": n_win, "n_samples": int(fe.n)}
         meas = {"carrier_offset_hz": round(fe.f_off), "sync_hits": len(hits), "syncs_kept": k, "on_grid": len(members),
                 "family": fam or None, "windows": n_win, "bursts": int(len(fe.start)),
                 "syncs": {n: sum(1 for h in good if h["sync"] == n) for n in SYNC_NAMES if any(h["sync"] == n for h in good)},
@@ -291,7 +346,9 @@ class DmrVerifier(Verifier):
             if lens:
                 meas["burst_ms"] = round(1e3 * float(np.median(lens)) / fe.fs, 1)
                 meas["continuous"] = bool(max(lens) >= 2 * SLOT_SAMPLES)
-        pfa = b["pfa"] if k else None
+        # bounds(n_win, fe.n, k, on grid, family)["pfa"] = bound_events of all the syncs (one sync alone is reported with
+        # its bound, never verified: MIN_HITS)
+        pfa = bound_of(events, size) if k else None
         if k:
             ev = (f"{k} DMR syncs (" + ", ".join(f"{n} x{c}" for n, c in meas["syncs"].items()) + f"), {len(members)} on one "
                   f"30 ms grid ({fam}), <= {SYNC_MAX_ERR} errors in {n_win} windows x 9 patterns, deviation "
@@ -301,7 +358,8 @@ class DmrVerifier(Verifier):
         if 0 < k < MIN_HITS:
             ev += " (one sync: not verified)"
         r = self.result(pfa, score=float(k), evidence=ev, measurements=meas,
-                        handoff={"hits": good, "family": fam, "_front_end": fe, "_soft": info["_soft"]})
+                        handoff={"hits": good, "family": fam, "_front_end": fe, "_soft": info["_soft"]}, events=events,
+                        search=size)
         r.verified = r.verified and k >= MIN_HITS
         return r
 

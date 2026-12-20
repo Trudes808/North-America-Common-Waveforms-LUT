@@ -21,6 +21,10 @@ Patterns (octet offsets in the MPDU; every listed octet must match exactly; `bit
 False alarm of a match: a PPDU whose first octets are not of that protocol matches pattern j with probability at
 most 2^-bits_j (the decoded octets of noise are coins; a frame of another kind differs in a fixed field), so k
 matches among n headers decoded: P <= (n sum_j 2^-bits_j)^k / k!.
+
+Events (phase 5F): stage 2, one per matching PPDU (ofdm_verify.ppdu_events: L-STF start to L-SIG end, its 20 MHz
+channel; log10_p = log10 sum_j 2^-bits_j), bounded by `bound_events` with the n of the whole search (`search_of`);
+stage 3, one per MPDU whose FCS passed and that still matches (32 bits), counted by `check_events`.
 """
 from __future__ import annotations
 
@@ -69,6 +73,11 @@ def match(octets: bytes, protocols: tuple):
     return None
 
 
+def pattern_p(protocols: tuple) -> float:
+    """Chance that one header not of these protocols matches one of their patterns: sum_j 2^-bits_j."""
+    return sum(2.0 ** -bits for _, proto, bits, _ in PATTERNS if proto in protocols)
+
+
 def evidence(fe, protocols: tuple) -> dict:
     """Matches of the protocols' patterns among the decoded headers: k, n, log10 of the expected chance matches."""
     h = heads(fe)
@@ -77,10 +86,42 @@ def evidence(fe, protocols: tuple) -> dict:
         m = match(b, protocols)
         if m:
             hits[i] = m
-    p = sum(2.0 ** -bits for _, proto, bits, _ in PATTERNS if proto in protocols)
+    p = pattern_p(protocols)
     n = max(len(h), 1)
     return {"k": len(hits), "n": len(h), "hits": hits, "log10_lam": math.log10(n * p),
-            "kinds": dict(Counter(hits.values()))}
+            "kinds": dict(Counter(hits.values())), "p": p}
+
+
+def search_of(ev: dict) -> dict:
+    """The size of the whole search behind `evidence` (VerifyResult.search): headers decoded, the match chance p."""
+    return {"n": int(ev["n"]), "p": float(ev["p"])}
+
+
+def bound_events(events: list, search: dict) -> float | None:
+    """log10 P(>= k chance matches) <= (n p)^k / k! for k = the matching PPDUs given (one event each), n and p of
+    the whole search (search_of). None for none."""
+    from ...stage2_verify.base import log10_poisson_tail
+    if not events:
+        return None
+    return log10_poisson_tail(math.log10(max(int(search["n"]), 1) * float(search["p"])), len(events))
+
+
+def hit_events(fe, hits: dict, fc: float, protocols: tuple) -> list:
+    """One Event per matching PPDU (hits: {ppdu index: pattern name}, in PPDU order), log10_p = log10 pattern_p."""
+    from .ofdm_verify import ppdu_events
+    idx = sorted(hits)
+    evs = ppdu_events(fe, idx, fc, log10_p=math.log10(pattern_p(protocols)))
+    for e, i in zip(evs, idx):
+        e.stats["match"] = hits[i]
+    return evs
+
+
+def check_events(events: list, search: dict, confirm_bits: float) -> tuple:
+    """(integrity bits, ok, weak) of MPDUs whose FCS passed and that match (32 bits each): the bits net of log2
+    C(PSDUs tried in the whole search, passed), ok when they reach confirm_bits, never weak."""
+    from ...stage3_demod.base import integrity_from
+    bits = integrity_from([e.bits for e in events], int(search.get("tried", len(events)))) if events else 0.0
+    return bits, bool(bits >= confirm_bits), False
 
 
 def timing(fe, idx: list) -> dict:
@@ -128,4 +169,4 @@ def nan_body(mpdu: bytes) -> dict:
 
 
 __all__ = ["PATTERNS", "PROTOCOLS", "HEAD_OCTETS", "heads", "match", "evidence", "timing", "awdl_body", "nan_body",
-           "walk_tlv"]
+           "walk_tlv", "pattern_p", "search_of", "bound_events", "hit_events", "check_events"]

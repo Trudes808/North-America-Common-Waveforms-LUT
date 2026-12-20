@@ -9,6 +9,9 @@ all-call replies the parity with an II/SI code. Without a verifier result it run
 Integrity: CRC-24 (generator 0x1FFF409) per message: 24 bits for a clean DF17/18; 17 for one accepted after the
 single-bit correction (one of 112 syndromes, log2 112 = 6.8 bits spent) and for DF11 (any of 128 II/SI remainders);
 net of the messages tried (every preamble handed to the CRC): integrity_bits = sum - log2 C(n_tried, n_ok).
+Events (phase 5F): one per message whose parity passes (24 / 17 bits, its DF in stats), over its preamble and data
+block on its own carrier; never the ICAO address (a device address). search = the messages tried; check_events: the
+integrity form, ok with a DF17/18 or two DF11.
 Payload: Mode S and 1090ES carry no encryption (clear when a message passes the parity). DF19 (military extended
 squitter, which may be encrypted) and the address-parity formats DF0/4/5/16/20/21 are not decoded here.
 Moved from decode_waveforms.py (decode_adsb); the preamble search moved to stage 2.
@@ -24,7 +27,7 @@ from ...core.bits import bits_to_int
 from ...core.fec.crc import poly_remainder
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import mode_s_adsb_1090 as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 
@@ -83,8 +86,9 @@ def check_message(bits: np.ndarray) -> tuple[str, np.ndarray, int]:
     return "", bits, df
 
 
-def decode_adsb(y, fs: float, max_msgs: int = 400, handoff: dict | None = None) -> DemodResult:
-    """Mode S messages: from the verifier's messages (handoff) or a fresh stage-2 front end + search."""
+def decode_adsb(y, fs: float, max_msgs: int = 400, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+    """Mode S messages: from the verifier's messages (handoff) or a fresh stage-2 front end + search. Every message
+    whose parity passes is one event (its check bits, its span, its carrier at fc + the measured offset)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -97,6 +101,7 @@ def decode_adsb(y, fs: float, max_msgs: int = 400, handoff: dict | None = None) 
     bits = _message_bits(fe, msgs)
     icaos, dfs, calls = {}, {}, set()
     n_ok = n_corr = 0
+    passed, pbits, pstats = [], [], []
     for r in range(len(msgs)):
         d.n_tried += 1
         kind, b, df = check_message(bits[r])
@@ -111,17 +116,22 @@ def decode_adsb(y, fs: float, max_msgs: int = 400, handoff: dict | None = None) 
                 calls.add(_modes_decode_callsign(b[32:88]))
         n_corr += kind == "corrected"
         n_ok += 1
+        passed.append(msgs[r])
+        pbits.append(24.0 if kind == "clean" else 17.0)
+        pstats.append({"df": int(df)})
         if n_ok >= max_msgs:
             break
     d.n_ok = n_ok
-    d.ok = any(k in (17, 18) for k in dfs) or dfs.get(11, 0) >= 2
+    d.events = s2.msg_events(fe, passed, fc, kind="message", bits=pbits, stats=pstats)
+    d.search = {"tried": d.n_tried}
     n11 = dfs.get(11, 0)
     d.fields = {"icao": [f"{k:06X}" for k, _ in sorted(icaos.items(), key=lambda kv: -kv[1])[:12]], "df_counts": dfs,
                 "callsigns": sorted(calls)[:12], "n_preambles": n_cand, "messages_tried": d.n_tried, "corrected": n_corr,
                 "carrier_offset_hz": round(fe.f_off)}
     # check bits of the passed frames: CRC-24 for a clean DF17/18; 17 for a frame accepted after the 1-bit
     # correction (one of 112 syndromes) and for DF11 (any of 128 II/SI remainders); net of the messages tried
-    d.integrity_bits = integrity_bits(24 * (n_ok - n11 - n_corr) + 17 * (n_corr + n11), d.n_tried, n_ok)
+    # = integrity_bits(24 * (n_ok - n11 - n_corr) + 17 * (n_corr + n11), n_tried, n_ok); ok with a DF17/18 or two DF11
+    d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     if d.ok:
         d.evidence = f"{n_ok} Mode S frames with valid parity (" + ", ".join(f"DF{k} x{v}" for k, v in sorted(dfs.items())) + \
             f") of {d.n_tried} tried, {len(icaos)} aircraft" + (f" incl. {', '.join(sorted(calls)[:3])}" if calls else "")
@@ -150,9 +160,19 @@ class ModeSAdsb1090(Demodulator):
     open_fields = ("icao", "df_counts", "callsigns", "n_preambles", "messages_tried", "corrected", "carrier_offset_hz")
     encryption = "none: Mode S and 1090ES carry no encryption (DF19 military extended squitter out of scope)"
     sources = ("ICAO Annex 10 Vol IV 3.1.2", "RTCA DO-260B", "dump1090 mode_s.c")
+    evidence_form = "events"            # one event per message whose CRC-24 parity passes (24 / 17 bits)
+
+    def check_events(self, events, search):
+        """The integrity form over these messages (their bits net of log2 C(messages tried in the whole search,
+        passed)); ok with one DF17/18 or at least two DF11 among them."""
+        if not events:
+            return 0.0, False, False
+        bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
+        dfs = [e.stats.get("df") for e in events]
+        return bits, any(x in (17, 18) for x in dfs) or sum(1 for x in dfs if x == 11) >= 2, False
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_adsb(iq, fs, handoff=usable_handoff(ver, fc, fs))
+        return decode_adsb(iq, fs, handoff=usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = ModeSAdsb1090()

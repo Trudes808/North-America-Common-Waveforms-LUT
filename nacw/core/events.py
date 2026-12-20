@@ -1,0 +1,40 @@
+"""Placing what a stage found in the recording (phase 5F): core.types.Event lists from the positions a receiver
+already has (a hit's sample, the burst around it, the burst's carrier offset).
+
+    i = burst_index(fe.start, fe.end, sample)          # the burst [start, end) holding a sample (-1: none)
+    ev = burst_event(fe, i, fs, f_centre, width_hz, kind="packet", log10_p=..., bits=...)
+
+Times are relative to the band cut the receiver was given (the stage bases move them into the source); frequencies
+are absolute (the cut's centre plus the offset the receiver measured). An event spans the burst it was found in:
+where its energy was, which is what a detector box can be compared with.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from .types import Event
+
+
+def burst_index(start, end, sample: int) -> int:
+    """Index of the burst [start, end) that holds `sample`, -1 when none does (start / end sorted, host arrays)."""
+    start = np.asarray(start)
+    if start.size == 0:
+        return -1
+    i = int(np.searchsorted(start, int(sample), side="right")) - 1
+    return i if i >= 0 and int(sample) < int(np.asarray(end)[i]) else -1
+
+
+def span_event(t0: float, t1: float, f_centre: float, width_hz: float, kind: str = "packet", **kw) -> Event:
+    """An event over [t0, t1) s whose energy lies within width_hz around f_centre (absolute Hz)."""
+    return Event(float(t0), float(t1), float(f_centre) - 0.5 * float(width_hz), float(f_centre) + 0.5 * float(width_hz), kind=kind, **kw)
+
+
+def burst_event(start, end, fs: float, i: int, sample: int, f_centre: float, width_hz: float, kind: str = "packet",
+                min_s: float = 0.0, **kw) -> Event:
+    """The event of a hit at `sample` (at fs): the burst i around it (from the hit to at least min_s after it when the
+    hit lies in no burst)."""
+    if i >= 0:
+        a, b = int(start[i]), int(end[i])
+    else:
+        a, b = int(sample), int(sample) + int(round(min_s * fs))
+    return span_event(a / fs, max(b, a + 1) / fs, f_centre, width_hz, kind, **kw)

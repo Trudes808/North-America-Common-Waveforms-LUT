@@ -292,8 +292,35 @@ def is_dpsk(st: dict, burst_us: float) -> bool:
     return burst_us >= EDR_WINDOW_US[1] and st["cv_pay"] >= max(0.15, 3.0 * st["cv_hdr"])
 
 
-def decode_classic(y, fs: float, channel: int, handoff: dict | None = None) -> DemodResult:
-    """Every LAP on one channel: from the verifier's hits (handoff) or a fresh stage-2 search."""
+def lap_bits(hs: list[dict], n_win: int, crc_tried: int) -> tuple[float, int, dict | None]:
+    """(integrity bits, distinct packets, UAP recovery) of the packets of one LAP: the sync words of its distinct
+    packets net of the windows searched, the HEC agreement across its packets (when worth UAP_MIN_BITS), and its
+    payload CRCs that passed (`crc_ok` on a hit) net of the payloads tried for that LAP. decode_classic and a track's
+    own subset (BluetoothClassic.check_events) both count through here."""
+    dp = s2.distinct_packets(hs)[:MAX_K]
+    k = len(dp)
+    sync_bits = sum(-s2.hit_log10_p(h) / s2.LOG10_2 for h in dp) + 24 * (k - 1)
+    net = integrity_bits(sync_bits, n_win, k)
+    pk = []
+    for h in hs:
+        if h["has_header"]:
+            h18, bad = majority18(h["hdr"])
+            if bad <= 3:
+                pk.append(dict(h, h18=h18, hdr_bad=bad))
+    pk.sort(key=lambda p: p["sample"])
+    rec = recover_uap(pk) if (pk and not s2.is_iac(hs[0]["lap"])) else None
+    if rec is not None and rec["bits"] >= UAP_MIN_BITS:
+        net += rec["bits"]
+    ok = sum(1 for h in hs if h.get("crc_ok"))
+    if ok:
+        net += integrity_bits(16 * ok, max(crc_tried, ok), ok)
+    return float(net), k, rec
+
+
+def decode_classic(y, fs: float, channel: int, handoff: dict | None = None, fc: float | None = None) -> DemodResult:
+    """Every LAP on one channel: from the verifier's hits (handoff) or a fresh stage-2 search. Events: every access code
+    of a LAP (its burst, its carrier, the LAP as the group, `crc_ok` when its payload CRC passed); search: the windows
+    and, per LAP, the payloads tried, so lap_bits gives the same figure for the band and for any track's subset."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -309,13 +336,12 @@ def decode_classic(y, fs: float, channel: int, handoff: dict | None = None) -> D
     lap_rows = {}
     uaps, types, lts, fhs_list, edr_counts = {}, {}, {}, [], {2: 0, 3: 0, "dpsk": 0}
     n_crc_ok = n_crc_tried = 0
+    crc_tried_by_lap: dict = {}
+    crc_ok_samples: set = set()
     for lap, hs in by_lap.items():
         dp = s2.distinct_packets(hs)[:MAX_K]
         k = len(dp)
-        sync_bits = sum(-s2.hit_log10_p(h) / s2.LOG10_2 for h in dp) + 24 * (k - 1)
-        net_sync = integrity_bits(sync_bits, n_win, k)
         row = {"packets": len(hs), "distinct": k, "inquiry": s2.is_iac(lap), "id_packets": sum(1 for h in hs if h["id_packet"])}
-        hec_net = crc_net = 0.0
         # header + UAP over every packet of this LAP that carries a header (identical repeats included: the clock moves)
         pk = []
         for h in hs:
@@ -328,7 +354,6 @@ def decode_classic(y, fs: float, channel: int, handoff: dict | None = None) -> D
         dpsk = [is_dpsk(x, p.get("burst_us", 0.0)) for x, p in zip(st, pk)]
         resolved = None
         if rec is not None and rec["bits"] >= UAP_MIN_BITS:
-            hec_net = rec["bits"]
             agree = [pk[i] for i in rec["agree"]]
             slots = [rec["slots"][i] for i in rec["agree"]]
             vals = to_host(s2._gather(soft, np.array([p["phase"] for p in agree]), np.array([p["sym"] for p in agree]),
@@ -350,8 +375,8 @@ def decode_classic(y, fs: float, channel: int, handoff: dict | None = None) -> D
                     lts[kk] = lts.get(kk, 0) + vv
                 fhs_list += hy["fhs"]
                 n_crc_ok += hy["ok"]
-                if hy["ok"]:
-                    crc_net = integrity_bits(16 * hy["ok"], tried, hy["ok"])
+                crc_tried_by_lap[lap] = tried
+                crc_ok_samples |= {agree[j]["sample"] for j in hy["crc_ok"]}
                 for r_, n_ in hy["edr"].items():
                     edr_counts[r_] += n_
                 row.update({"uap": f"{hy['uap']:02X}", "clk6_from": how, "payload_crc": f"{hy['ok']}/{hy['tried']}",
@@ -363,11 +388,18 @@ def decode_classic(y, fs: float, channel: int, handoff: dict | None = None) -> D
             row["hec_agree"] = f"{rec['m']}/{rec['k']}" if rec else "-"
         if resolved is None:
             edr_counts["dpsk"] += sum(dpsk)
-        row["bits"] = round(net_sync + hec_net + crc_net, 1)
+        for h in hs:
+            h["crc_ok"] = h["sample"] in crc_ok_samples
+        row["bits"] = round(lap_bits(hs, n_win, crc_tried_by_lap.get(lap, 0))[0], 1)
         lap_rows[f"{lap:06X}"] = row
         if k >= 2 and (best is None or row["bits"] > best[0]):
             best = (row["bits"], lap, k)
     d.n_tried = int(n_win)
+    f0 = fc if fc is not None else s2.CHANNELS_HZ[0] + 1e6 * channel
+    d.events = s2.hit_events(fe, sorted((h for hs in by_lap.values() for h in hs), key=lambda h: h["sample"]), f0, kind="access code")
+    for e in d.events:
+        e.stats["crc_ok"] = e.stats["sample"] in crc_ok_samples
+    d.search = {"n": int(n_win), "crc_tried": {int(k_): int(v_) for k_, v_ in crc_tried_by_lap.items()}}
     laps_sorted = sorted(lap_rows, key=lambda x: -lap_rows[x]["bits"])
     d.fields.update({"laps": laps_sorted[:16], "lap_detail": {x: lap_rows[x] for x in laps_sorted[:16]}, "uap": uaps,
                      "packet_types": types, "lt_addr": lts, "fhs": fhs_list[:4], "edr_packets": dict(edr_counts),
@@ -457,13 +489,28 @@ class BluetoothClassic(Demodulator):
     encryption = "not read: no indicator in the baseband header (encryption is switched on by LMP)"
     sources = ("Bluetooth Core Specification 6.0 Vol 2 Part B 6-7", "libbtbb lib/src/bluetooth_packet.c, bluetooth_piconet.c")
 
+    evidence_form = "events"           # every access code of a LAP; check_events = lap_bits of the best LAP
+
     def centres(self, em, ver=None):
         if ver is not None and ver.verified and "fc_hz" in ver.handoff:
             return [float(ver.handoff["fc_hz"])]
         return s2.hop_channels(em.fc, em.bw)
 
+    def check_events(self, events, search):
+        """The best LAP's lap_bits over these access codes (sync words net of the whole search's windows, HEC
+        agreement, payload CRCs net of that LAP's payloads tried); ok when some LAP is on >= 2 distinct packets."""
+        by: dict = {}
+        for e in events:
+            by.setdefault(e.group, []).append(dict(e.stats))
+        best = None
+        for lap, hs in by.items():
+            bits, k, _ = lap_bits(hs, int(search.get("n", 1)), int(search.get("crc_tried", {}).get(lap, 0)))
+            if k >= 2 and (best is None or round(bits, 1) > best):
+                best = round(bits, 1)
+        return (float(best), True, False) if best is not None else (0.0, False, False)
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_classic(iq, fs, int(round((fc - s2.CHANNELS_HZ[0]) / 1e6)), usable_handoff(ver, fc, fs))
+        return decode_classic(iq, fs, int(round((fc - s2.CHANNELS_HZ[0]) / 1e6)), usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = BluetoothClassic()

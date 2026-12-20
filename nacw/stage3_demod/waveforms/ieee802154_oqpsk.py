@@ -14,6 +14,8 @@ key identifier of 0 / 1 / 5 / 9 bytes). Without a verifier result it runs the st
 Integrity: 16 FCS bits per passing frame, net of the frames tried (one alignment per preamble + SFD hit):
 integrity_bits(16 n_ok, n_tried, n_ok). One frame (16 bits) stays VERIFIED; two passing frames confirm. A PSDU of
 zeros passes a zero-init CRC whatever its length, so all-zero PSDUs are tried but never pass.
+Events (phase 5F): one per frame whose FCS passes, 16 bits, over its PPDU (its PHR length) on its own carrier, with
+its PAN id as identity; search = the frames tried. check_events is the base form (integrity_from, one frame is ok).
 Payload: ENCRYPTED (level named) when a passing frame's Security Enabled bit is set with a level that includes
 encryption (4-7); CLEAR otherwise: MAC payload not MAC-encrypted (MIC-only levels authenticate in the clear).
 Upper-layer security (Zigbee NWK frame control 0x0200, Thread MLE) is not read and is said so.
@@ -35,7 +37,7 @@ from ...core.backend import to_host, xp_of
 from ...core.fec.crc import crc16_kermit
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import ieee802154_oqpsk as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, integrity_bits, usable_handoff  # noqa: F401  (integrity_bits: the figure check_events reproduces)
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 
@@ -152,8 +154,9 @@ def _gather_chips(chips, hits: list[dict]) -> np.ndarray:
     return to_host(v).astype(np.uint8)
 
 
-def decode_zigbee(y, fs: float, handoff: dict | None = None) -> DemodResult:
-    """802.15.4 frames: from the verifier's preamble + SFD hits (handoff) or a fresh stage-2 search."""
+def decode_zigbee(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+    """802.15.4 frames: from the verifier's preamble + SFD hits (handoff) or a fresh stage-2 search. Every frame whose
+    FCS passes is one event (16 bits, its PPDU, its carrier at fc + the measured offset)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -164,6 +167,7 @@ def decode_zigbee(y, fs: float, handoff: dict | None = None) -> DemodResult:
     chips = s2.diff_chips(fe.y)
     C = _gather_chips(chips, hits)
     frames, n_ok = [], 0
+    passed, spans, idents = [], [], []
     for h, row in zip(hits, C):
         d.n_tried += 1
         hdr, _ = _zb_symbols_from_diff(row, 0, 2)
@@ -181,14 +185,20 @@ def decode_zigbee(y, fs: float, handoff: dict | None = None) -> DemodResult:
         fr["chip_err_mean"] = round(float(np.mean(errs)), 2)
         fr["t_s"] = round(h["sample"] / fe.fs, 6)
         frames.append(fr)
+        passed.append(h)
+        spans.append(32 * (12 + 2 * length))
+        idents.append({"pans": [fr["pan"]]} if fr.get("pan") else {})
     d.n_ok = n_ok
-    d.integrity_bits = integrity_bits(16 * n_ok, d.n_tried, n_ok) if n_ok else 0.0
+    d.events = s2.hit_events(fe, passed, fc, kind="frame", bits=16.0, spans=spans, identities=idents)
+    d.search = {"tried": d.n_tried}
+    # = integrity_bits(16 n_ok, n_tried, n_ok), ok with one frame: the band and a track's own frames count alike
+    d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     pans = sorted({fr["pan"] for fr in frames if fr.get("pan")})
     secured = [fr for fr in frames if fr["security"]["enabled"]]
     levels = sorted({fr["security"].get("level") for fr in secured if fr["security"].get("level") is not None})
     d.fields = {"carrier_offset_hz": round(fe.f_off), "bursts": int(len(fe.start)), "frames": frames[:12], "pans": pans,
                 "frames_secured": len(secured), "security_levels": [SEC_LEVELS[v] for v in levels]}
-    if n_ok >= 1:
+    if ok:
         d.ok = True
         kinds = {}
         for fr in frames:
@@ -230,9 +240,10 @@ class Ieee802154Oqpsk(Demodulator):
     encryption = ("MAC Frame Control Security Enabled bit (0x0008) and the auxiliary security header's level (4-7 include "
                   "encryption) and key identifier mode; upper-layer (Zigbee NWK / Thread MLE) security is not read")
     sources = ("IEEE 802.15.4-2020 clauses 7, 9, 12", "gr-ieee802-15-4 lib/packet_sink.cc (a210b11)")
+    evidence_form = "events"            # one event per frame whose FCS passes (16 bits); the base check_events
 
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_zigbee(iq, fs, usable_handoff(ver, fc, fs))
+        return decode_zigbee(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
 
 
 DEMODULATOR = Ieee802154Oqpsk()

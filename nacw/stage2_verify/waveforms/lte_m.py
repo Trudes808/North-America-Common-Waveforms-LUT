@@ -21,12 +21,18 @@ An LTE cell whose MIB says schedulingInfoSIB1-BR = 0 and that shows no PBCH repe
 (tests/test_wf_lte_m.py). Uplink LTE-M (6-RB narrowband PUSCH with repetition and narrowband hopping) is not verified
 here: on its own it is an LTE uplink (lte_ul), see the W2-B report.
 
+Evidence (phase 5F): "window", as lte_downlink's: the bound is the larger of the cell's PSS-fold window bound and the
+LTE-M claim (the MIB claim or the repetition test over every frame of the record), so the result is a statement about
+the analysed record. The event is lte_downlink's window event (already placed in the source by its verify) with this
+bound as log10_p and the cell's identity.
+
 Sources: TS 36.211 V19.3.0 6.6.4 (PBCH repetition, Table 6.6.4-1), 6.2.7 (narrowbands); TS 36.331 V19.4.0
 MasterInformationBlock (schedulingInfoSIB1-BR-r13 INTEGER (0..31), 0 = no SIB1-BR), as decoded by lte_downlink.
 """
 from __future__ import annotations
 
 import time
+from dataclasses import replace
 
 from ...core import registry
 from ...core.backend import to_host
@@ -106,6 +112,20 @@ class LteMVerifier(Verifier):
     sources = ("3GPP TS 36.211 V19.3.0 6.6.4, 6.2.7", "3GPP TS 36.331 V19.4.0 MasterInformationBlock",
                "lte_downlink (PSS / SSS / PBCH, reused through the registry)")
 
+    evidence_form = "window"          # the LTE cell's window (PSS fold) and the record's MIB / repetition claim
+
+    def bound_events(self, events, search):
+        """The window's bound when the window event is in the set, else None (lte_downlink's)."""
+        ps = [e.log10_p for e in events if e.window and e.log10_p is not None]
+        return min(ps) if ps else None
+
+    @staticmethod
+    def window_events(v, log10_p) -> list | None:
+        """lte_downlink's window event(s) of the parent result with this waveform's bound (None when it listed none)."""
+        if v.events is None:
+            return None
+        return [replace(e, log10_p=log10_p, kind="window") for e in v.events if e.window][:1]
+
     def centres(self, em, cand=None):
         return _parent()[0].centres(em, cand)
 
@@ -131,7 +151,8 @@ class LteMVerifier(Verifier):
         v, d, rep, sib = s["lte_verify"], s["lte_demod"], s["repetition"], s["sib1_br"]
         handoff = {"_search": s, "fc_hz": v.handoff.get("fc_hz"), "fs_hz": v.handoff.get("fs_hz")}
         if not v.verified:
-            r = self.result(None, evidence=f"no LTE cell ({v.evidence[:120]})", handoff=handoff)
+            r = self.result(None, evidence=f"no LTE cell ({v.evidence[:120]})", handoff=handoff,
+                            events=self.window_events(v, None), search=v.search)
             r.attempted = v.attempted
             return r
         meas = {"pci": v.measurements.get("pci"), "lte_log10_pfa": v.log10_pfa}
@@ -147,7 +168,8 @@ class LteMVerifier(Verifier):
             why = (f"LTE cell PCI {pci}: " + ("MIB says schedulingInfoSIB1-BR = 0" if (d is not None and d.ok) else
                                                "MIB not decoded") + (f", PBCH repetition log10 p {rep['log10_p']:.1f}"
                                                                       if rep is not None else ", repetition not tested"))
-            return self.result(None, score=v.score, evidence=why, measurements=meas, handoff=handoff)
+            return self.result(None, score=v.score, evidence=why, measurements=meas, handoff=handoff,
+                               events=self.window_events(v, None), search=v.search)
         ev = (f"LTE-M on LTE PCI {pci}: " + (f"MIB schedulingInfoSIB1-BR {sib}" if by_mib else "")
               + ("; " if by_mib and by_rep else "") + (f"PBCH repeated ({rep['pairs']} symbol pairs, log10 p {rep['log10_p']:.1f})"
                                                        if by_rep else "") + f"; LTE cell log10 Pfa {v.log10_pfa:.1f}")
@@ -156,8 +178,10 @@ class LteMVerifier(Verifier):
         lte_m_log10 = min(-d.integrity_bits * LOG10_2 if by_mib else 0.0, rep["log10_p"] if by_rep else 0.0)
         bound = max(v.log10_pfa, lte_m_log10)
         meas["lte_m_log10_p"] = round(lte_m_log10, 1)
-        return self.result(bound, score=v.score, evidence=ev + f"; LTE-M claim log10 p {lte_m_log10:.1f}", measurements=meas,
-                           handoff=handoff)
+        events = self.window_events(v, bound)
+        return self.result(self.bound_events(events, v.search) if events else bound, score=v.score,
+                           evidence=ev + f"; LTE-M claim log10 p {lte_m_log10:.1f}", measurements=meas, handoff=handoff,
+                           events=events, search=v.search)
 
 
 VERIFIER = LteMVerifier()

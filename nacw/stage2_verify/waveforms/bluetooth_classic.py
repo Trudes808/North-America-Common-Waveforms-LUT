@@ -30,11 +30,10 @@ Distinct means the 54 bits after the trailer differ in >= 8 places (or, for pack
 counts): a source that repeats identical content (a BLE advertiser repeating its PDU) gives no second, independent
 chance.
 
-Labelling policy (not part of the bound): stage 2 is handed the whole capture in the box's band, not the box's own
-bursts, and BR/EDR hops over every channel. A box is therefore verified as BR/EDR only when it is at most 1.6 MHz wide
-and BR/EDR access codes are found on >= 10 % of the bursts in that band; otherwise the result says the signature is
-present but the box is not labelled (on air, LE 2M boxes and BLE advertising-channel boxes took the BR/EDR label from
-piconets hopping through their channel). Every hit's deviation (mean |f| of its 64 sync bits) must lie in 50-290 kHz (nominal 140-175 kHz, h 0.28-0.35;
+Labelling: stage 2 searches the whole capture in the box's band, and BR/EDR hops over every channel; since phase 5F
+the file pipeline labels a box only from the access codes inside its own detector regions (nacw.pipeline.attribution),
+which replaced the stopgap of phase W2-D (a box labelled only when <= 1.6 MHz wide and BR/EDR on >= 10 % of the bursts
+in its band). Every hit's deviation (mean |f| of its 64 sync bits) must lie in 50-290 kHz (nominal 140-175 kHz, h 0.28-0.35;
 noise-only hits measure 300-440 kHz); a measurement, not counted.
 Sources: Bluetooth Core Specification 6.0 Vol 2 Part B 6.3 (access code), 1.2 (LAP, IAC); libbtbb (lib/src/
 bluetooth_packet.c: PN, generator, Barker, btbb_gen_syncword tables, which these constants reproduce bit for bit).
@@ -55,6 +54,7 @@ from ...core.dsp.resample import resample_to
 from ...core.dsp.segments import run_labels, segment_median
 from ...core.fec.window_code import byte_tables, error_table, lookup, sliding_words, window_syndromes
 from ...core.dsp.recent import RecentResults
+from ...core.events import burst_event, burst_index
 from ..base import LOG10_2, Verifier, log10_ball
 
 WAVEFORM_ID = "bluetooth_classic"
@@ -78,8 +78,6 @@ DISTINCT_MIN_DIFF = 8                  # header-region bits that must differ for
 DEV_RANGE_HZ = (50e3, 290e3)
 SLOT_S = 625e-6
 CHANNELS_HZ = tuple(2402e6 + 1e6 * k for k in range(79))
-MAX_BOX_HZ = 1.6e6                     # a BR/EDR hop is 1 MHz wide (EDR ~1.3 MHz); a wider box is LE 2M, Wi-Fi or a merge
-MIN_SHARE = 0.10                       # BR/EDR access codes per burst in the band before the box is labelled BR/EDR
 MAX_BURST_OFFSET_HZ = 250e3
 BURST_SMOOTH_S, BURST_MARGIN_DB, BURST_GAP_S = 4e-6, 8.0, 2e-6
 
@@ -173,10 +171,8 @@ def access_code_bits(lap: int, trailer: bool = True) -> np.ndarray:
 
 def hop_channels(fc_box: float, bw_box: float) -> list[float]:
     """The 1 MHz hop channels a detector box can mean, nearest first: the nearest one within 0.6 MHz of the box centre,
-    and its neighbour when the centre lies more than 0.25 MHz off it; none for a box wider than MAX_BOX_HZ (not one hop:
-    on air the 2.1-2.4 MHz boxes that took the BR/EDR label without this were LE 2M and LE advertising)."""
-    if bw_box > MAX_BOX_HZ:
-        return []
+    and its neighbour when the centre lies more than 0.25 MHz off it. (Phase W2-D gave a box wider than 1.6 MHz none:
+    LE 2M and LE advertising boxes took the BR/EDR label from the band; own-evidence attribution replaced that rule.)"""
     k = int(round((fc_box - CHANNELS_HZ[0]) / 1e6))
     if not 0 <= k <= 78 or abs(fc_box - CHANNELS_HZ[k]) > 0.6e6:
         return []
@@ -358,6 +354,31 @@ def bound(hits: list[dict], n_win: int, max_k: int = 8) -> tuple[float | None, s
     return min(0.0, best + math.log10(3)), kind, by_lap
 
 
+# ------------------------------------------------------------------------------------------ events (phase 5F)
+HOP_HZ = 1.0e6                         # a BR packet's energy: its 1 MHz hop channel around the burst's own carrier
+HIT_KEYS = ("lap", "n_err", "pre_err", "trl_err", "has_header", "hdr", "hdr_bad", "id_packet", "dev_hz", "burst_us",
+            "sample", "phase", "sym", "pol")
+
+
+def hit_events(fe: FskFront, hits: list[dict], fc: float, kind: str = "packet", bits: float = 0.0) -> list:
+    """One Event per access-code hit: the burst it was found in, on the burst's own carrier (the hop channel + the
+    burst's median offset: no common centring here), its own term hit_log10_p, grouped by LAP; `stats` keeps the hit's
+    fields the bound and the demodulator read (never written out)."""
+    out = []
+    for h in hits:
+        i = burst_index(fe.start, fe.end, h["sample"])
+        f = fc + (float(fe.dc[i]) if 0 <= i < len(fe.dc) else 0.0)
+        out.append(burst_event(fe.start, fe.end, fe.fs, i, h["sample"], f, HOP_HZ, kind, min_s=366e-6,
+                               log10_p=hit_log10_p(h), bits=bits, group=h["lap"],
+                               stats={k: h[k] for k in HIT_KEYS if k in h}))
+    return out
+
+
+def hits_of(events: list) -> list[dict]:
+    """The hit dicts back from events (the bound and the per-LAP decode read them)."""
+    return [dict(e.stats) for e in events]
+
+
 # ------------------------------------------------------------------------------------------ the verifier
 _RECENT = RecentResults(size=2)          # neighbouring tracks on one channel share the band's search (core/dsp/recent.py)
 
@@ -381,8 +402,18 @@ class BluetoothClassicVerifier(Verifier):
     sources = ("Bluetooth Core Specification 6.0 Vol 2 Part B 6.3 (access code), 1.2 (LAP, GIAC / DIAC)",
                "libbtbb lib/src/bluetooth_packet.c (PN, generator, Barker, sync-word tables reproduced bit for bit)")
 
+    evidence_form = "events"           # one event per access code (its burst, its carrier, its LAP, hit_log10_p)
+
     def centres(self, em, cand=None):
         return hop_channels(em.fc, em.bw)
+
+    def bound_events(self, events, search):
+        """The three bounds of `bound` (one sync word, an inquiry access code, one LAP on k distinct packets) over these
+        events, N = the windows of the whole search."""
+        if not events:
+            return None
+        pfa, _, _ = bound(hits_of(events), int(search.get("n", 1)))
+        return pfa
 
     def verify(self, em, cand=None):
         """Base-class verify, remembered per (capture, time window, channels, SNR skip): the result depends on nothing
@@ -397,9 +428,11 @@ class BluetoothClassicVerifier(Verifier):
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         hits, n_win = search(fe)
-        pfa, kind, by_lap = bound(hits, n_win)
+        _, kind, by_lap = bound(hits, n_win)
         good = [h for hs in by_lap.values() for h in hs]
         good.sort(key=lambda h: h["sample"])
+        events = hit_events(fe, good, fc)
+        pfa = self.bound_events(events, {"n": n_win})
         share = len(good) / max(len(fe.start), 1)
         n_lap = len(by_lap)
         rep = sum(1 for hs in by_lap.values() if len(distinct_packets(hs)) >= 2)
@@ -414,14 +447,9 @@ class BluetoothClassicVerifier(Verifier):
                   f"deviation {meas['deviation_hz']} Hz, {n_win} windows, bound: {kind}, log10 Pfa {pfa:.1f}")
         else:
             ev = f"no BR/EDR sync word in {len(fe.start)} bursts ({n_win} windows)"
-        r = self.result(pfa if good else None, score=float(len(good)), evidence=ev, measurements=meas,
-                        handoff={"hits": good, "windows": n_win, "_front_end": fe, "channel": int(round((fc - CHANNELS_HZ[0]) / 1e6))})
-        if r.verified and share < MIN_SHARE:
-            # the signature is there, but BR/EDR is a small part of the band (a BLE advertising channel, Wi-Fi): stage 2
-            # sees the whole capture in the box's band, not the box's own bursts, so it does not label the box BR/EDR
-            r.verified = False
-            r.evidence += f"; not labelled: BR/EDR access codes on {share:.0%} of the {len(fe.start)} bursts in the band (< {MIN_SHARE:.0%})"
-        return r
+        return self.result(pfa if good else None, score=float(len(good)), evidence=ev, measurements=meas,
+                           handoff={"hits": good, "windows": n_win, "_front_end": fe, "channel": int(round((fc - CHANNELS_HZ[0]) / 1e6))},
+                           events=events, search={"n": n_win})
 
 
 VERIFIER = BluetoothClassicVerifier()

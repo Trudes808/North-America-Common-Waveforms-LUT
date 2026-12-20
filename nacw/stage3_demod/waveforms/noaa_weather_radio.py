@@ -18,6 +18,10 @@ band and WAT are measured), VERIFIED is the ceiling. With a header that parses o
 holds: `ok`, and CONFIRMED when the integrity reaches 24 bits net (a single grammatical copy already gives about
 158), depth D3, the header fields (originator, event, locations, valid time, issue time, sender) reported.
 Payload: the voice programme is analog NBFM in the clear and is never kept (`clear`); SAME is never encrypted.
+Events (phase 5F): one per SAME message that parses on an emission whose NWR signature holds (a whole-window condition
+kept on the whole result), spanning the bursts of its copies, on the 16 kHz channel, bits = its check bits, identity
+its originator and sender (same.message_events); the best message counts (message_check, the rule of
+eas_same_afsk). No SAME header: no event.
 """
 from __future__ import annotations
 
@@ -56,7 +60,18 @@ def message_fields(m: same.Message) -> dict:
             "same_eighth_bits": m.eighth_bits, "same_copy_times_s": m.t_s}
 
 
+def message_check(events, tried: int) -> tuple[float, bool, bool]:
+    """(integrity bits, ok, weak) of a set of SAME messages: the best one's check bits net of the copy groupings of the
+    whole search, integrity_bits(bits, tried, 1); ok with one, weak below 24 net bits (eas_same_afsk's rule: the
+    stage-3 modules do not import each other). decode_nwr and a track's own subset count through here."""
+    if not events:
+        return 0.0, False, False
+    bits = max(integrity_bits(e.bits, max(int(tried), 1), 1) for e in events)
+    return bits, True, bits < 24.0
+
+
 def decode_nwr(iq, fs: float, fc: float, handoff: dict | None = None) -> DemodResult:
+    """WAT measurement and SAME decode on the NWR audio (module docstring); fc the channel (the events' centre)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_search" in handoff:
@@ -77,11 +92,13 @@ def decode_nwr(iq, fs: float, fc: float, handoff: dict | None = None) -> DemodRe
     msgs, n_tried = same.decode_messages(copies)
     d.n_tried = n_tried if copies else 0
     m = msgs[0] if (msgs and good) else None
+    # the NWR signature (`good`) is a statement about the whole window: it gates the whole result, the events are the
+    # messages it lets count
+    d.events = same.message_events(ss, msgs if good else [], fc, s2.CHANNEL_HZ)
+    d.search = {"tried": n_tried}
+    d.integrity_bits, d.ok, d.weak = message_check(d.events, n_tried)
     if m is not None:
         d.n_ok = 1
-        d.integrity_bits = integrity_bits(m.check_bits, n_tried, 1)
-        d.ok = True
-        d.weak = d.integrity_bits < 24.0
         d.fields.update(message_fields(m))
         d.depth = "D3"
         d.evidence = (f"SAME {m.fields['originator']}-{m.fields['event']} ({m.fields['event_name']}) from "
@@ -125,6 +142,12 @@ class NoaaWeatherRadio(Demodulator):
                    "location_states", "valid_time", "issue_day", "issue_hhmm", "issue_time", "sender", "same_copies")
     encryption = "none: analog NBFM voice and SAME are never encrypted"
     sources = ("NWSI 10-1712 (April 2022) A.1-A.4, B.3", "47 CFR 11.31", "multimon-ng demod_eas.c")
+
+    evidence_form = "events"            # one event per SAME message (the bursts of its copies); the best one counts
+
+    def check_events(self, events, search):
+        """message_check over these messages with the groupings of the whole search."""
+        return message_check(events, int(search.get("tried", 1)))
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_nwr(iq, fs, fc, usable_handoff(ver, fc, fs))

@@ -16,6 +16,17 @@ LTE sequences / pair logic nacw.core.lte.uplink:
                       phases, IDFT, energy window: exact Beta null), and the pairs one slot apart (uplink.pusch_bound)
   VERIFIER            LteUlVerifier: verified when the bound is <= 1e-4
 
+Events (phase 5F): one per slot pair that enters the bound (uplink.pair_records): its subframe (3 symbols before the
+first DM-RS to 3 symbols after the second, from the segment's CP timing) and its allocation's own subcarriers (both
+slots, absolute frequency); stats = the pair's group statistics X_u, its group-hopping statistic and DM-RS times, the
+bound of any set of them is uplink.pairs_bound with the size of the whole search (pairs, hypothesis counts, hinted
+groups) in `search`; log10_p = the pair's own per-subframe p (its own hypotheses counted).
+
+File mode (em.meta["spans"], the track's own time in the source, set by the pipeline when it labels a track from its own
+evidence): the cut is the same, but the active segments are taken only inside those spans (uplink_rx.cut_spans,
+find_segments), so the segment selection, the CP timing and the pair search run on the track's own time and the bound
+counts the pairs tested there. Without spans (live loop, tests, `nacw decode`) the whole cut is searched.
+
 What separates it from nr_ul (and from every downlink): two DM-RS symbols exactly 7 symbols (0.5 ms) apart, each on
 its own significant (p <= 1e-3 with its hypotheses counted) and holding at least 1/4 of the pair's mean evidence;
 full-band (the two combs within a factor 4 of each other, and no twin peak half the taps away: an NR DM-RS / SRS comb
@@ -44,18 +55,34 @@ import numpy as np
 
 from ...core.lte import uplink as U
 from ...core.lte import uplink_rx as rx
-from ...core.types import OutOfSpan
+from ...core.types import Event, OutOfSpan
 from ..base import Verifier
 
 WAVEFORM_ID = "lte_ul"
 MAX_CANON_SAMPLES = rx.MAX_CUT_SAMPLES
 cut, cut_bandwidth, dl_cells, lo_ppm, grid_offset = rx.cut, rx.cut_bandwidth, rx.dl_cells, rx.lo_ppm, rx.grid_offset
+cut_spans = rx.cut_spans
 
 
-def search(iq, fs: float, fc_hz: float = 0.0, band_hz: float | None = None, pci_hint=None) -> U.PuschSearch:
-    """The PUSCH DM-RS search of one band (the function the demodulator calls when it runs on its own)."""
+def search(iq, fs: float, fc_hz: float = 0.0, band_hz: float | None = None, pci_hint=None, spans=None) -> U.PuschSearch:
+    """The PUSCH DM-RS search of one band (the function the demodulator calls when it runs on its own); `spans`:
+    sample intervals of iq to search in (file mode, cut_spans), None for the whole band."""
     band = min(0.95 * fs, band_hz or 0.9 * fs)
-    return U.search_pusch(iq, fs, band, fc_hz=fc_hz, pci_hint=pci_hint)
+    return U.search_pusch(iq, fs, band, fc_hz=fc_hz, pci_hint=pci_hint, spans=spans)
+
+
+def spans_text(spans, fs: float) -> str:
+    """' in the track's own time (n spans, x ms)' for a span-restricted search, '' otherwise."""
+    if spans is None:
+        return ""
+    return f" in the track's own time ({len(spans)} span(s), {sum(b - a for a, b in spans) / fs * 1e3:.1f} ms)"
+
+
+def pair_events(res: U.PuschSearch) -> list[Event]:
+    """One Event per slot pair of the search (times relative to the band cut, absolute frequencies): kind "subframe",
+    log10_p its own per-subframe p, group its best DM-RS group (-1: group hopping), stats what pairs_bound reads."""
+    return [Event(r["t0_s"], r["t1_s"], r["f_lo_hz"], r["f_hi_hz"], kind="subframe", log10_p=r["log10_p"], group=r["u"],
+                  stats={"x": r["x"], "xh": r["xh"], "t": r["t"], "key": r["key"]}) for r in res.pairs]
 
 
 def measurements(res: U.PuschSearch, fc_hz: float, ppm=None, pcis=()) -> dict:
@@ -129,8 +156,18 @@ class LteUlVerifier(Verifier):
                "srsRAN_4G lib/src/phy/common/zc_sequence.c, ch_estimation/refsignal_ul.c (second source of the tables, "
                "n_PN and the q formula)")
 
+    evidence_form = "events"          # one event per slot pair (a PUSCH subframe): its subframe, its allocation
+
+    def bound_events(self, events, search):
+        """uplink.pairs_bound over these pairs with the whole search's size (search: pairs, count_sum, count_max,
+        groups_hint, min_sep_s): the search's bound over all of them, a track's own subframes over a subset."""
+        if not events or not search:
+            return None
+        return U.pairs_bound([e.stats for e in events], search)["log10_pfa"]
+
     def verify(self, em, cand=None):
-        """The box plus margins (not the nominal bandwidth), the paired downlink's PCI when handed over."""
+        """The box plus margins (not the nominal bandwidth), the paired downlink's PCI when handed over; in file mode
+        only the track's own time of that cut (em.meta["spans"])."""
         import time
         t_start = time.time()
         if em.snr_db is not None and em.snr_db < self.min_snr_db:
@@ -144,8 +181,9 @@ class LteUlVerifier(Verifier):
             r.seconds = time.time() - t_start
             return r
         cells = dl_cells(em, cand, "lte")
+        spans = cut_spans(em, float(t0 or 0.0), len(iq), fs)
         try:
-            r = self._verify_band(iq, fs, em.fc, band, [c["pci"] for c in cells], lo_ppm(cells), t0)
+            r = self._verify_band(iq, fs, em.fc, band, [c["pci"] for c in cells], lo_ppm(cells), t0, spans)
         except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture
             from ...core.types import VerifyResult
             r = VerifyResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
@@ -153,32 +191,40 @@ class LteUlVerifier(Verifier):
         r.handoff.setdefault("fc_hz", em.fc)
         r.handoff.setdefault("fs_hz", fs)
         r.handoff["band_hz"] = band
+        self.place(r, em.fc, float(t0 or 0.0), len(iq), fs)
         r.seconds = time.time() - t_start
         return r
 
     def verify_iq(self, iq, fs, fc):
         return self._verify_band(iq, fs, fc, min(self.bandwidth_hz, 0.9 * fs))
 
-    def _verify_band(self, iq, fs, fc, band, pcis=(), ppm=None, t0: float = 0.0):
+    def _verify_band(self, iq, fs, fc, band, pcis=(), ppm=None, t0: float = 0.0, spans=None):
         if len(iq) < self.min_duration_s * fs:
-            return self.result(None, evidence=f"record shorter than {self.min_duration_s * 1e3:.1f} ms")
-        res = search(iq, fs, fc, band, pci_hint=list(pcis) or None)
+            return self.result(None, evidence=f"record shorter than {self.min_duration_s * 1e3:.1f} ms", events=[])
+        res = search(iq, fs, fc, band, pci_hint=list(pcis) or None, spans=spans)
         meas = measurements(res, fc, ppm, pcis)
         handoff = {"_search": res, "band_hz": band, "t0_s": t0}
+        own = spans_text(spans, fs)
+        if spans is not None:
+            meas["own_spans"], meas["own_spans_s"] = len(spans), round(sum(b - a for a, b in spans) / fs, 6)
+            handoff["spans"] = list(spans)
         if res.fe is None:
-            return self.result(None, evidence="no active segment in the band", measurements=meas, handoff=handoff)
-        pfa = res.log10_pfa
+            return self.result(None, evidence="no active segment in the band" + own, measurements=meas, handoff=handoff,
+                               events=[])
+        events, size = pair_events(res), dict(res.size)
+        # the bound of every pair found (= the search's); no pair with a positive statistic: nothing found (0)
+        pfa = self.bound_events(events, size) if events else res.log10_pfa
         meas["log10_pfa"] = round(pfa, 1)
         if res.best and pfa <= -4.0:
             d = res.best[0]
             ev = (f"LTE PUSCH DM-RS: {res.form}, group u {meas.get('dmrs_groups')}, {d['n_rb']} RB at "
                   f"{d['f_lo_hz'] / 1e6:.4f} MHz, {meas.get('subframes_detected', 0)} subframe(s) passing alone "
-                  f"(log10 Pfa {pfa:.1f}; {res.pairs_tested} slot pairs x hypotheses searched; grid "
+                  f"(log10 Pfa {pfa:.1f}; {res.pairs_tested} slot pairs x hypotheses searched{own}; grid "
                   f"{meas.get('grid_offset_hz', 0) / 1e3:.2f} kHz mod 15)")
-            return self.result(pfa, score=-pfa, evidence=ev, measurements=meas, handoff=handoff)
+            return self.result(pfa, score=-pfa, evidence=ev, measurements=meas, handoff=handoff, events=events, search=size)
         ev = (f"no LTE PUSCH DM-RS pair: best log10 Pfa {pfa:.1f} over {res.pairs_tested} slot pairs in {res.fe.B} "
-              f"segment(s)" + (f", {res.pucch_like} PUCCH-like pair(s) (not claimed)" if res.pucch_like else ""))
-        return self.result(pfa, score=-pfa, evidence=ev, measurements=meas, handoff=handoff)
+              f"segment(s){own}" + (f", {res.pucch_like} PUCCH-like pair(s) (not claimed)" if res.pucch_like else ""))
+        return self.result(pfa, score=-pfa, evidence=ev, measurements=meas, handoff=handoff, events=events, search=size)
 
 
 VERIFIER = LteUlVerifier()
