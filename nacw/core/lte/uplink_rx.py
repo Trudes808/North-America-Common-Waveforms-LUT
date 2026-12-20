@@ -293,7 +293,7 @@ def _segments(iq, fs: float, band_hz: float, max_segments: int, spans) -> Segmen
         return hit[1]
     seg = find_segments(iq, fs, band_hz, max_segments, spans=spans)
     _SEGMENTS[key] = (iq, seg)
-    while len(_SEGMENTS) > 8:
+    while len(_SEGMENTS) > 4:                    # cuts are up to MAX_CUT_SAMPLES complex samples (64 MB): keep few
         _SEGMENTS.popitem(last=False)
     return seg
 
@@ -825,7 +825,7 @@ def cut(em, oversample: float = 1.25):
     key = ("ul_cut", float(em.fc), band, float(oversample), em.t0, round(dur, 6))
     if key not in em.cache:
         # the same cut for every uplink waveform of a track (LTE, NR): kept on the recording, so both get one array
-        memo = source_memo(em.source, "ul_cut", 4)
+        memo = source_memo(em.source, "ul_cut", 2)
         hit = memo.get(key)
         if hit is None:
             try:
