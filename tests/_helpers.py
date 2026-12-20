@@ -24,7 +24,8 @@ REGION_COLUMNS = ["estimate", "entry", "variant", "confidence", "verified", "con
 # ... and the evidence-ladder columns pinned by the *_ladder baselines (phase 2A), with the stage-1 tie set and what
 # settled it (phase 2C), (phase 5F) what the band holds outside the track's own regions and the coexisting
 # waveforms tried on it, and (phase 6B) how many of the track's boxes reach each level on their own and their labels
-BOX_COLUMNS = ["boxes_confirmed", "boxes_verified", "boxes_candidate", "boxes_detected", "box_labels", "box_minority", "label_source"]
+BOX_COLUMNS = ["boxes_confirmed", "boxes_verified", "boxes_candidate", "boxes_detected", "box_labels", "box_minority", "label_source",
+               "label_share", "box_contains"]
 LADDER_COLUMNS = REGION_COLUMNS + ["level", "integrity_bits", "payload", "encryption", "verified_by", "decode_attempts", "alternatives", "resolved_by",
                                    "in_band", "coexist"] + BOX_COLUMNS
 

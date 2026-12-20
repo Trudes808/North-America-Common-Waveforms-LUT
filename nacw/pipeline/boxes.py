@@ -24,10 +24,15 @@ each box is labelled on its own:
     identities enters both). An identity counts for a box only when the evidence OUTSIDE the box still confirms it
     (leave the box out: the box's packet cannot vouch for itself). The better of the box's own figure and the linked
     one is taken, the linked one carrying a factor 2 (one bit) for the choice.
-  * Boxes without own evidence at verified or above: a box of an always-on track (a slice of a station or carrier,
-    attribution.Support.always_on) takes the track's label and level ("always-on track"); a box of any other track
-    takes the track's label as a candidate estimate ("track estimate", `~label`, at most CANDIDATE) when the track has
-    a label, else stays `signal` (see BOX_ESTIMATE and docs of label_boxes for the choice).
+  * A waveform labels a box only when its own events in the box cover at least BAND_COVER_MIN of the box's width
+    (round 3, band_cover): an event that is the box's own in time but narrower is the box's CONTENTS (`contains`:
+    waveform, level, events), never its label (a 1 MHz packet inside a 22 MHz burst box, 12.5 kHz channels inside a
+    2.7 MHz merged box).
+  * Boxes without own evidence at verified or above: a box holding verified contents of a waveform other than its
+    track's is reported as such ("contains", label `signal`); a box of an always-on track (a slice of a station or
+    carrier, attribution.Support.always_on) takes the track's label and level ("always-on track"); a box of any other
+    track takes the track's label as a candidate estimate ("track estimate", `~label`, at most CANDIDATE) when the track
+    has a label, else stays `signal` (see BOX_ESTIMATE and docs of label_boxes for the choice).
 
 Each box gets a `BoxLabel`; cascade.run_capture writes them to lut_boxes.csv, counts them per track in lut_regions.csv
 (boxes_confirmed / _verified / _candidate / _detected, box_labels) and annotate() writes each region's own label.
@@ -53,7 +58,11 @@ HOW_ALWAYS_ON = "always-on track"
 HOW_TRACK = "track estimate"
 HOW_NONE = "none"
 HOW_INHERIT = "track label"    # --band-evidence: every box takes its track's label and level (before phase 6B)
-HOWS = (HOW_OWN, HOW_LINKED, HOW_ALWAYS_ON, HOW_TRACK, HOW_NONE, HOW_INHERIT)
+HOW_CONTAINS = "contains"      # round 3: no waveform explains the box's band, but its time holds verified events of one
+HOWS = (HOW_OWN, HOW_LINKED, HOW_ALWAYS_ON, HOW_TRACK, HOW_NONE, HOW_INHERIT, HOW_CONTAINS)
+
+BAND_COVER_MIN = 0.5           # round 3: a waveform labels a box only when its own events in the box cover at least this
+                               # fraction of the box's width (union of their bands); less, they are the box's contents
 
 BOX_ESTIMATE = True          # a box without own evidence of a labelled, not always-on track: the track's label as a
                              # candidate estimate (True) or `signal` (False); chosen from the data (phase 6B report)
@@ -131,6 +140,9 @@ class BoxLabel:
     also: list = field(default_factory=list)          # [(waveform, Level)] other waveforms at verified or above
     owned: dict = field(default_factory=dict)         # waveform -> (own verifier events, own demodulator events), any level
     bits: float = 0.0                                 # integrity bits of the box's own (or linked) checks, when it verified
+    cover: float = 0.0                                # fraction of the box's width the labelling waveform's own events cover
+    covers: dict = field(default_factory=dict)        # waveform -> that fraction, every waveform with own events
+    contains: list = field(default_factory=list)      # [(waveform, Level, events)]: own in time, narrower than the box
     payload: str = "not_attempted"                    # the payload state / encryption the box's demodulator read
     encryption: str = ""
     linked: dict = field(default_factory=dict)        # identity-linked: {"waveform", "known", "events"}
@@ -142,6 +154,8 @@ class BoxLabel:
                 "level": self.level.name.lower(), "confidence": round(self.confidence, 4) if self.level > Level.DETECTED else "",
                 "waveform": self.waveform, "entry": self.entry, "how": self.how, "own_events": self.n_events, "split_events": self.n_split,
                 "evidence": self.evidence[:240], "also": ";".join(f"{w}:{Level(lv).name.lower()}" for w, lv in self.also),
+                "contains": contains_text(self.contains), "cover": round(self.cover, 3) if self.level > Level.DETECTED else "",
+                "covers": ";".join(f"{w}:{c:.3f}" for w, c in sorted(self.covers.items())),
                 "track_label": track_label, "track_level": track_level,
                 "annotation": r.ann_index if getattr(r, "ann_index", None) is not None else ""}
 
@@ -298,6 +312,41 @@ def _linked(it: Pooled, own_v: list, own_d: list, known: dict, n_known: int):
     return v, d
 
 
+def band_cover(events: list, f_lo: float, f_hi: float) -> float:
+    """The fraction of the box's width [f_lo, f_hi] the union of these events' bands covers (round 3: a waveform
+    labels a box only from BAND_COVER_MIN up; a 1 MHz packet inside a 22 MHz burst box, or twelve 12.5 kHz channels in
+    a 2.7 MHz merged box, are the box's contents, not its label)."""
+    w = f_hi - f_lo
+    if w <= 0:
+        return 1.0 if events else 0.0
+    iv = sorted((max(e.f_lo, f_lo), min(e.f_hi, f_hi)) for e in events if min(e.f_hi, f_hi) > max(e.f_lo, f_lo))
+    tot, cur = 0.0, None
+    for a, z in iv:
+        if cur is None or a > cur[1]:
+            if cur is not None:
+                tot += cur[1] - cur[0]
+            cur = [a, z]
+        else:
+            cur[1] = max(cur[1], z)
+    if cur is not None:
+        tot += cur[1] - cur[0]
+    return min(1.0, tot / w)
+
+
+def _merge_contents(contents: list) -> list:
+    """[(waveform, Level, events)] one per waveform (best level, most events), best level first."""
+    best: dict = {}
+    for w, lv, n in contents:
+        if w not in best or (int(lv), n) > (int(best[w][0]), best[w][1]):
+            best[w] = (lv, n)
+    return sorted(((w, lv, n) for w, (lv, n) in best.items()), key=lambda x: (-int(x[1]), -x[2], x[0]))
+
+
+def contains_text(contents: list) -> str:
+    """The `contains` column: "waveform:level:events" joined by ";" (best level first)."""
+    return ";".join(f"{w}:{Level(lv).name.lower()}:{n}" for w, lv, n in contents)
+
+
 # ----------------------------------------------------------------------------------------------- label the boxes
 def _label_for(it: Pooled, d, track_cl) -> str:
     """The record label of a pooled waveform: the track's own label when the box confirms the track's waveform under
@@ -341,7 +390,15 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
         for k, reg in enumerate(regs):
             b = _one_box(reg, t.tid, k, pool, idx, ids, observed, cl, cover)
             if b.level < Level.VERIFIED or (tsup is not None and tsup.always_on and b.level < t_level):
-                if tsup is not None and tsup.always_on and t_level > Level.DETECTED and t_label:
+                t_wave = cl.waveform_id if (cl is not None and t_level >= Level.VERIFIED) else ""
+                if b.contains and b.contains[0][0] != t_wave:
+                    # round 3: nothing explains the box's band, but its time holds verified events of a waveform that
+                    # is not the track's own: the box is reported as holding them (contains), never labelled by them
+                    w0, lv0, n0 = b.contains[0]
+                    b = replace(b, label="signal", level=Level.DETECTED, confidence=0.0, waveform="", entry="", how=HOW_CONTAINS,
+                                evidence=f"contains {n0} {w0} event{'s' if n0 != 1 else ''} at {Level(lv0).name.lower()}, "
+                                         f"covering {b.covers.get(w0, 0.0):.2f} of its width")
+                elif tsup is not None and tsup.always_on and t_level > Level.DETECTED and t_label:
                     b = replace(b, label=written(t_label, t_level), level=t_level, confidence=float(row["confidence"] or 0.0),
                                 waveform=cl.waveform_id if cl else "", entry=row.get("entry", ""), how=HOW_ALWAYS_ON,
                                 evidence=f"slice of an always-on track (coverage {tsup.coverage:.2f})")
@@ -393,6 +450,7 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
         nv, nd = b.owned.get(w, (0, 0))
         b.owned[w] = (max(nv, len(o["v"])), max(nd, len(o["d"])))
     results = []          # (rank, item, v, d, level, conf, why, how, n_events, linked, pooled index)
+    contents = []         # (waveform, level, events) of the results too narrow to explain the box's band
     for i, o in own.items():
         it = pool.items[i]
         v = it.v
@@ -417,11 +475,22 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
         n_ev = max(len(o["v"]), len(o["d"]))
         mine = 1 if (track_cl is not None and it.waveform == track_cl.waveform_id) else 0
         rank = (int(level), mine, 1 if it.role == "ladder" else 0, round(conf, 6), n_ev)
+        cov = band_cover(o["v"] + o["d"], reg.f_lo, reg.f_hi)
+        b.covers[it.waveform] = max(b.covers.get(it.waveform, 0.0), cov)
+        if cov < BAND_COVER_MIN:                            # it is inside the box, not the box: contents
+            if level >= Level.VERIFIED:
+                contents.append((it.waveform, level, n_ev))
+            continue
         results.append((rank, it, v, d, level, conf, why, how, n_ev, linked, i))
+    b.contains = _merge_contents(contents)
+    if not results:
+        b.n_events = max((n for _, _, n in contents), default=0)
+        return b
     results.sort(key=lambda x: x[0], reverse=True)
     rank, it, v, d, level, conf, why, how, n_ev, linked, i_best = results[0]
     b.n_events = n_ev
     b.n_split = len({(round(e.t0, 7), round(e.f_lo)) for e in own[i_best]["v"] + own[i_best]["d"]} & pieces)
+    b.cover = b.covers.get(it.waveform, 0.0)
     if level < Level.VERIFIED:
         return b
     b.label = written(_label_for(it, d, track_cl), level)
@@ -553,21 +622,51 @@ def box_event_counts(boxes: dict[int, list[BoxLabel]]) -> dict:
 
 
 # ----------------------------------------------------------------------------------------------- the track follows its boxes
+def box_area(b: BoxLabel) -> float:
+    """A box's airtime x bandwidth (s x Hz)."""
+    return max(float(b.region.dur), 0.0) * max(float(b.region.f_hi - b.region.f_lo), 0.0)
+
+
 def from_boxes(boxes: list[BoxLabel], track_waveform: str = "") -> dict | None:
-    """Phase 6B round 2: what a track's own-evidence boxes say (boxes labelled from their own events or identity-linked,
-    at verified or above): the waveform most of them carry (ties: the best level, then the track's own waveform), the
-    best level and best box of that waveform, the counts, and the minority waveforms {waveform: boxes}. None without
-    such boxes."""
-    from collections import Counter
+    """What a track's own-evidence boxes say (boxes a waveform labels from their own events or identity-linked, at
+    verified or above; round 3: only boxes whose band the waveform explains, BAND_COVER_MIN, so contents never count):
+    the waveform whose boxes hold the most airtime x bandwidth (round 3: a few narrow packets cannot outvote a
+    channel-wide signal; ties: the best level, then the track's own waveform), the best level and best box of that
+    waveform, its boxes and its share of the area, and the minority waveforms {waveform: boxes}. None without such
+    boxes."""
+    from collections import Counter, defaultdict
     ev = [b for b in boxes if b.how in (HOW_OWN, HOW_LINKED) and b.level >= Level.VERIFIED and b.waveform]
     if not ev:
         return None
     cnt = Counter(b.waveform for b in ev)
+    area: dict = defaultdict(float)
+    for b in ev:
+        area[b.waveform] += box_area(b)
     best_lv = {w: max(int(b.level) for b in ev if b.waveform == w) for w in cnt}
-    w = max(cnt, key=lambda x: (cnt[x], best_lv[x], x == track_waveform, x))
+    w = max(cnt, key=lambda x: (area[x], best_lv[x], x == track_waveform, cnt[x], x))
     best = max((b for b in ev if b.waveform == w), key=lambda b: (int(b.level), b.confidence, b.bits))
+    total = sum(area.values())
     return {"waveform": w, "count": cnt[w], "n": len(ev), "level": Level(best_lv[w]), "best": best,
+            "area_share": (area[w] / total) if total > 0 else 1.0,
             "minority": {x: n for x, n in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0])) if x != w}}
+
+
+def share_text(res: dict | None) -> str:
+    """The `label_share` column: boxes the waveform labels / boxes labelled by any waveform, and its share of their
+    airtime x bandwidth."""
+    if not res:
+        return ""
+    return f"{res['count']}/{res['n']} boxes, {res['area_share']:.2f} of the area"
+
+
+def track_contents(boxes: list[BoxLabel]) -> str:
+    """The per-track `box_contains` column: every box's contents summed by waveform, "waveform:best level:boxes"."""
+    best: dict = {}
+    for b in boxes:
+        for w, lv, _ in b.contains:
+            lv0, n0 = best.get(w, (Level.DETECTED, 0))
+            best[w] = (max(lv0, lv), n0 + 1)
+    return ";".join(f"{w}:{Level(lv).name.lower()}:{n}" for w, (lv, n) in sorted(best.items(), key=lambda kv: (-int(kv[1][0]), -kv[1][1], kv[0])))
 
 
 def minority_text(res: dict | None) -> str:

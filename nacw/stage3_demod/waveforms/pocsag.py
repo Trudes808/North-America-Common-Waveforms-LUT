@@ -186,7 +186,7 @@ class Pocsag(Demodulator):
         of them and OK_MIN_BITS."""
         if not events:
             return 0.0, False, False
-        bits = joint_packets(events, search.get("windows", len(events)))
+        bits = joint_packets(events, search.get("windows", len(events)), search.get("tried", len(events)))
         return bits, len(events) >= OK_MIN_CODEWORDS and bits >= OK_MIN_BITS, False
 
     def demod_iq(self, iq, fs, fc, ver=None):

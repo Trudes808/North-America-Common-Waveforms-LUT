@@ -548,7 +548,7 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
     else:
         by_tid = label_boxes(tracks, rows, pool, obs, s1_conf, estimate=estimates)
     from .attribution import Support
-    from .boxes import from_boxes, minority_text
+    from .boxes import from_boxes, minority_text, share_text, track_contents
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
         res = None if band_evidence else from_boxes(bs, r["_class"].waveform_id if r.get("_class") is not None else "")
@@ -556,6 +556,8 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         r.update(track_counts(bs))
         r["box_minority"] = minority_text(res)
         r["label_source"] = "boxes" if moved else ""
+        r["label_share"] = share_text(res) if moved else ""
+        r["box_contains"] = track_contents(bs)
         r["_boxes"] = bs
         r["_box_of"] = {id(b.region): b for b in bs}
     from .boxes import box_event_counts
@@ -572,8 +574,9 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
 
 
 def follow_boxes(row: dict, res: dict, boxes: list) -> bool:
-    """Phase 6B round 2: a track (not always-on) takes the waveform most of its own-evidence boxes carry, at the best
-    level those boxes reach (pipeline.boxes.from_boxes), where that differs from the ladder's label (the 5F rule: the
+    """Phase 6B round 2: a track (not always-on) takes the waveform its own-evidence boxes carry (round 3: the most
+    airtime x bandwidth among the boxes it labels, contents never), at the best level those boxes reach
+    (pipeline.boxes.from_boxes), where that differs from the ladder's label (the 5F rule: the
     waveform whose own events lie in most boxes) or reaches a higher level; the same waveform never loses a level. The
     row's label, entry, variant, level, confidence, integrity bits, payload, encryption, verified_by and decoded follow
     the boxes (the decode summary and fields of the old label are cleared); the track's boxes without evidence of their
@@ -597,7 +600,8 @@ def follow_boxes(row: dict, res: dict, boxes: list) -> bool:
     row["integrity_bits"] = round(b.bits, 1) if b.bits else ""
     row["payload"], row["encryption"] = b.payload, b.encryption
     row["decoded"] = w if lvl == Level.CONFIRMED else ""
-    row["verified_by"] = (f"{w}: boxes: {res['count']} of {res['n']} own-evidence boxes carry it, best {lvl.name.lower()}: {b.evidence}")[:300]
+    row["verified_by"] = (f"{w}: boxes: {res['count']} of {res['n']} own-evidence boxes carry it ({res['area_share']:.2f} of their area), "
+                          f"best {lvl.name.lower()}: {b.evidence}")[:300]
     if cl is not None:
         cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id = lab, lvl, b.confidence, w, row["entry"]
         cl.verified_by, cl.integrity_bits, cl.encryption = row["verified_by"], b.bits, b.encryption

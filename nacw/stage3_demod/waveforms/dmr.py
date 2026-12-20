@@ -75,7 +75,7 @@ from ...core.fec.hamming import HammingCode
 from ...core.events import span_event
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import dmr as s2
-from ..base import CONFIRM_BITS, Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
+from ..base import CONFIRM_BITS, JOINT_MIN_CHECK_BITS, Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 DMR_SYNCS = s2.DMR_SYNCS                        # re-exported: nacw/synth/waveforms/dmr.py and the scenes import it here
@@ -427,7 +427,7 @@ class Dmr(Demodulator):
         ok when that is at least OK_MIN_BITS (a sync alone, or one TACT, never is)."""
         if not events:
             return 0.0, False, False
-        bits = lmr_joint.packet_joint_bits(events, search, "burst", CONFIRM_BITS)
+        bits = lmr_joint.packet_joint_bits(events, search, "burst", JOINT_MIN_CHECK_BITS)
         return bits, bits >= OK_MIN_BITS, False
 
     def demod_iq(self, iq, fs, fc, ver=None):

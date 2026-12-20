@@ -384,3 +384,34 @@ def test_a_track_follows_its_boxes_and_never_loses_a_level_to_its_own_waveform()
     assert not cascade.follow_boxes(row2, bx.from_boxes([_box(Level.VERIFIED, "wb")], "wb"), [])
     assert cascade.follow_boxes(row2, bx.from_boxes([_box(Level.CONFIRMED, "wb", bits=33.0)], "wb"), [])
     assert row2["estimate"] == "B/1M" and row2["level"] == "confirmed"
+
+
+# ----------------------------------------------------------------------------------------------- round 3: the box's band
+def test_band_cover_is_the_union_of_the_events_bands_over_the_box_width():
+    evs = [_pk(0.01, band=(2401.0e6, 2401.4e6)), _pk(0.01, band=(2401.2e6, 2401.6e6)), _pk(0.01, band=(2410e6, 2411e6))]
+    assert bx.band_cover(evs, 2401.0e6, 2402.0e6) == pytest.approx(0.6)
+    assert bx.band_cover(evs[:1], 2401.1e6, 2401.3e6) == pytest.approx(1.0)                # the box inside the event
+
+
+def test_a_narrow_event_inside_a_wide_box_is_its_contents_not_its_label():
+    """A 1 MHz packet inside a 20 MHz burst box (a BLE packet in a Wi-Fi PPDU box) is the box's contents: the box is
+    reported `contains`, never labelled by it; the same packet in a box of its own width labels it."""
+    wide = _reg(0.0101, dur=0.0012, band=(2392e6, 2412e6))
+    t = _track([wide])
+    pool = _pool(("wb", E_B, _result("wb", [0.0102, 0.0106], tried=2), "ladder"))     # events on CH = 2401.5-2402.5 MHz
+    b, = bx.label_boxes([t], [_row(t)], pool, OBS)[0]
+    assert (b.label, b.level, b.how) == ("signal", Level.DETECTED, bx.HOW_CONTAINS)
+    assert b.contains == [("wb", Level.CONFIRMED, 2)] and b.covers["wb"] == pytest.approx(0.05)
+    assert bx.contains_text(b.contains) == "wb:confirmed:2" and bx.track_contents([b]) == "wb:confirmed:1"
+    t2 = _track([_reg(0.0101, dur=0.0012)])
+    b2, = bx.label_boxes([t2], [_row(t2)], pool, OBS)[0]
+    assert b2.how == bx.HOW_OWN and b2.waveform == "wb" and b2.cover == pytest.approx(1.0) and not b2.contains
+
+
+def test_the_track_follows_the_airtime_and_bandwidth_of_its_boxes():
+    """Two narrow boxes of one waveform do not outvote one wide box of another."""
+    narrow = [_box(Level.CONFIRMED, "wa"), _box(Level.CONFIRMED, "wa")]
+    wide = bx.BoxLabel(_reg(0.0101, dur=0.002, band=(2392e6, 2412e6)), 0, 0, "X_wb", Level.VERIFIED, 0.97, "wb", "rec_wb", bx.HOW_OWN)
+    res = bx.from_boxes(narrow + [wide], "wa")
+    assert res["waveform"] == "wb" and res["count"] == 1 and res["n"] == 3 and res["area_share"] > 0.9
+    assert bx.share_text(res).startswith("1/3 boxes, 0.9")

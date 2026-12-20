@@ -64,7 +64,7 @@ from ...core.fec.rs import decode_bits as rs_decode_bits
 from ...core.events import span_event
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import p25_phase1 as s2
-from ..base import Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
+from ..base import JOINT_MIN_CHECK_BITS, Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 P25_FS = s2.P25_FS
@@ -571,7 +571,7 @@ class P25Phase1(Demodulator):
         windows, frames)); ok when one of them is a NID (BCH(63,16) passed on a frame of this subset)."""
         if not events:
             return 0.0, False, False
-        bits = lmr_joint.packet_joint_bits(events, search, "frame", 0.0)
+        bits = lmr_joint.packet_joint_bits(events, search, "frame", JOINT_MIN_CHECK_BITS)
         return bits, any(e.kind == "NID" for e in events), False
 
     def demod_iq(self, iq, fs, fc, ver=None):
