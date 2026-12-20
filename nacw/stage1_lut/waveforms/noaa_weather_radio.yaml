@@ -20,6 +20,7 @@ descriptor:
   spectral: {rolloff: smooth, fm_tones_hz: []}
   timing: {duty: {min: 0.98, max: 1.0}}
 requires: [bandwidth, temporal]
+waveforms: [noaa_weather_radio, eas_same_afsk]   # NBFM signature (verified ceiling); SAME headers confirm
 
 synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 5.0e3, continuous: true}
 sweep:
