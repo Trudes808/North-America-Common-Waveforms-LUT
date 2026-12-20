@@ -359,7 +359,20 @@ way: the ladder already decides between them.
 **Catching a newcomer on a known channel.** Every fiftieth explained detection of an entry is measured
 anyway, and when it is strong enough the entry's own verifier runs on it. Two misses in a row open a new
 entry. This is what separates a DMR or analog signal arriving on a channel that was P25, where the
-stage-1 descriptor cannot.
+stage-1 descriptor cannot. The sub-channels of a split box are checked the same way from the parent's
+sightings (the detector keeps drawing the merged box, never them): every fiftieth sighting measures one
+settled child's channel on it and, when the channel is on, runs the child's verifier. These checks take at
+most a tenth of the budget; on a tight budget they wait.
+
+**A licensed carrier owns its band.** A verified LTE, NR or ATSC carrier keeps its occupied band (an LTE
+cell's from its MIB, else from the spectrum around it) beside the verifier's channel, and every detector box
+inside that band is a piece of it, however narrow: explained without measurement, and unknown pieces seen
+before it verified are folded into it. Unlicensed channels (Wi-Fi) do not own their band: Bluetooth and
+802.15.4 share it.
+
+**Stage 1 in the live loop is batched**: the new entries of a step are measured together, each on its own
+window (windows of one decimation and length share a batch on the GPU; one or two small windows run on the
+host, where a batch costs less than the GPU's launches).
 
 **File: label every detection.** On a recording there is no time budget. Every detection is taken through
 the stages on its own bursts, and the ledger only shares work, it never skips a detection. Since phase 5F

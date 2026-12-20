@@ -485,3 +485,61 @@ def test_children_over_their_parents_work_cap_are_dropped_while_the_backlog_is_l
     assert all(k not in led.entries for k in kids) and parent.eid in led.entries
     assert live.stats["children_dropped"] == 3
 
+
+
+def test_a_split_parent_seen_again_checks_its_settled_children(world, monkeypatch):
+    """Phase 7S: the detector keeps drawing the merged parent box, never its sub-channels. Every child_check_every-th
+    sighting of the parent measures one settled child's channel on that sighting and, when the channel is on and strong,
+    runs the child's verifier there: found, nothing happens; missed twice in a row (a newcomer), the child is re-opened.
+    A channel that is off (too weak to test) tells nothing."""
+    from nacw.core import registry
+    from nacw.pipeline.ledger import Entry, Footprint, Params
+    w = world({851.0: {"label": None}, 851.3: {"label": "P25", "waveform": "p25_phase1", "snr": 25.0}})
+    real = registry.verifier
+    on_air = {"p25_phase1": True}
+
+    class FakeVer:
+        min_snr_db, min_duration_s, cost = 6.0, 0.0, 1.0
+
+        def __init__(self, wid):
+            self.waveform_id = wid
+
+        def verify(self, em, cand=None):
+            return VerifyResult(self.waveform_id, True, on_air.get(self.waveform_id, False))
+
+    monkeypatch.setattr(registry, "verifier", lambda wid: FakeVer(wid) if wid == "p25_phase1" else real(wid))
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, child_check_every=5, split_wide=False))
+    led = live.ledger
+    parent = Entry(led.new_id(), [Footprint(850.0e6, 852.0e6, 20e3)], Params(851.0e6, 2.0e6), state="parked", stage="measured")
+    led.add(parent)
+    kid = Entry(led.new_id(), [Footprint(851.29e6, 851.31e6, 20e3)], Params(851.3e6, 12.5e3, snr_db=25.0), state="settled",
+                stage="measured", level=Level.CONFIRMED, label="P25", waveform_id="p25_phase1", channel=(851.3e6, 12.5e3),
+                parent=parent.eid, kind="child")
+    led.add(kid)
+    parent.children = {"labelled": [{"entry": kid.eid}]}
+    end = run(live, [[det(851.0, 2000, 0.02 * i, i)] for i in range(20)], 10.0)
+    assert live.stats["child_checks"] == 4 and live.stats["child_check_ok"] == 4 and kid.state == "settled"
+    on_air["p25_phase1"] = False                                     # something else on the sub-channel now
+    n0 = len(w.calls)
+    run(live, [[det(851.0, 2000, end + 0.02 * i, 20 + i)] for i in range(7)], 10.0, t0=end)
+    assert live.stats["child_check_misses"] == 2 and live.stats["child_reopened"] == 1      # the 2nd miss re-opens it
+    assert len(w.calls) > n0                                                                # ... and the ladder runs on it again
+
+
+def test_spot_checks_take_at_most_their_share_of_the_budget(world, monkeypatch):
+    """Phase 7S: spot and child checks re-examine what is settled; on a tight budget they take at most check_share of
+    the budget given so far and wait otherwise (they took the whole stream on LMR 800 at 2x real time)."""
+    world({100.0: {"label": "FM_broadcast", "waveform": "fm_broadcast"}})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=1, spot_verify=False, split_wide=False, check_share=0.1))
+    real = live._spot_check
+
+    def slow(d, eid):
+        time.sleep(0.01)
+        live.seconds["spot"] += 0.01
+        return real(d, eid)
+    monkeypatch.setattr(live, "_spot_check", slow)
+    run(live, [[det(100.0, 200, 0.02 * i, i)] for i in range(100)], 0.02)
+    budget = 100 * 0.02
+    assert live.stats["spot_checks"] >= 1
+    assert live.seconds["spot"] <= 0.1 * budget + 0.05                 # one check may start just under the share
+    assert len(live._spots) > 0                                         # the rest wait

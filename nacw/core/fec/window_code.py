@@ -55,6 +55,20 @@ def error_table(lin_syndrome, max_err: int, width: int = 64, positions=None):
     return s, w, p
 
 
+def integer_xp(xp, n: int, min_elements: int = 1 << 16):
+    """The namespace for an integer search over `n` window positions of data held in `xp`: CuPy when the data is on the
+    host, the library's default namespace is CuPy (a GPU, NACW_BACKEND not numpy) and the search is large enough to pay
+    for one transfer of the bits; else `xp`. Shifts, XORs, table gathers, searchsorted and nonzero give the same
+    integers on either, so the result does not depend on where it ran."""
+    if xp is not np or n < min_elements:
+        return xp
+    from ..backend import default_xp
+    try:
+        return default_xp()
+    except RuntimeError:
+        return np
+
+
 def sliding_words(bits, width: int = 64):
     """bits (..., n) 0/1 -> (..., n - width + 1) uint64 words, bit k of word i = bits[..., i + k] (the first bit in
     time is the least significant). width a multiple of 8, at most 64."""

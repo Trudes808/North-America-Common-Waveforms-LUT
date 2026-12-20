@@ -114,3 +114,27 @@ def test_owner_scenario_synthetic():
     assert live.stats["attempts"] == att1 and len(live.ledger) == n1 and live.stats["measured"] == s1
     labs = [lab for lab in live.labels.values() if lab.t > t1]
     assert labs and all(lab.status == "explained" for lab in labs)
+
+
+def test_batched_stage1_gives_the_ledger_of_the_legacy_measurement():
+    """Stage 1 of the live loop batched (stage1_lut.measure_batch.measure_windows: the new entries of a step measured
+    together, each on its own window) labels the band as the legacy per-entry measure_track does: the same entries,
+    labels, levels and states. The recording is a Channelizer over the band-A samples (the batched path needs a source
+    it can cut windows from: a recording, not a snippet)."""
+    from nacw.core.channelizer import Channelizer
+    rng = np.random.default_rng(11)
+    lib = load_library(None, str(DEFAULT_LIBRARY))
+    xa, boxes_a = band_a(rng, 0.6, zig_from=0.3)
+    out = {}
+    for engine in ("legacy", "batch"):
+        src = Channelizer.from_array(xa, FS, FC, xp=np)
+        live = LiveClassifier(lib, config=LiveConfig(split_wide=False, measure_engine=engine))
+        play(live, frames_of(boxes_a, src, 0.0, "A", 0.0, 0.6, 25e6, FC), "A")
+        for _ in range(40):
+            live.submit([], live.now + 0.05, "A")
+            live.step(2.5)
+        out[engine] = (sorted((round(e.fc / 1e3), e.label_text, e.level.name, e.state, e.kind) for e in live.ledger.entries.values()),
+                       live.stats["stage1_batches"], live.stats["measured"])
+    assert out["batch"][1] > 0 and out["legacy"][1] == 0
+    assert out["batch"][0] == out["legacy"][0]
+    assert any("Bluetooth_LE" in x[1] and x[2] == "CONFIRMED" for x in out["batch"][0])

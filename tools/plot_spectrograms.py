@@ -565,14 +565,16 @@ def entry_level(e) -> str:
 
 def entry_span(e) -> tuple[float, float]:
     """Where the entry is drawn: its channel (where a stage placed it) joined with the box it was first seen with (an
-    LTE cell's channel is its 1.08 MHz sync block, its box the carrier; later footprints may be fragments or merges)."""
+    LTE cell's channel is its 1.08 MHz sync block, its box the carrier; later footprints may be fragments or merges) and,
+    for a verified licensed carrier, its occupied band (Entry.carrier, phase 7S: the boxes inside it are its own)."""
     lo, hi = [], []
     if e.footprints:
         lo.append(e.footprints[0].f_lo)
         hi.append(e.footprints[0].f_hi)
-    if e.channel:
-        lo.append(e.channel[0] - 0.5 * e.channel[1])
-        hi.append(e.channel[0] + 0.5 * e.channel[1])
+    for c in (e.channel, getattr(e, "carrier", None)):
+        if c:
+            lo.append(c[0] - 0.5 * c[1])
+            hi.append(c[0] + 0.5 * c[1])
     return (min(lo), max(hi)) if lo else (e.params.fc_hz - 0.5 * e.params.bw_hz, e.params.fc_hz + 0.5 * e.params.bw_hz)
 
 

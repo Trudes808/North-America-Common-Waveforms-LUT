@@ -139,3 +139,26 @@ def test_waveform_ceiling_declared_or_derived():
         assert waveform_ceiling("fm_broadcast") == Level.VERIFIED
     finally:
         dem.ceiling = old
+
+
+def test_a_verified_licensed_carrier_explains_boxes_inside_its_band_only():
+    """Phase 7S: a verified LTE carrier keeps its occupied band (Entry.carrier) beside its 1.08 MHz channel; a box inside
+    the band is the carrier however narrow and whatever its own descriptor says (carrier_match at the gate, relation
+    "carrier" in the novelty test); outside it, or for a waveform that shares its channel (Wi-Fi), the old rules hold."""
+    led = Ledger()
+    lte = _entry(led, 729.25e6, 733.75e6, 30.5e3, level=Level.VERIFIED, label="cellular_downlink_700/LTE",
+                 params={"mod_class": "ofdm", "class_conf": 0.9, "snr_db": 15.0})
+    lte.waveform_id, lte.channel, lte.carrier = "lte_downlink", (731.5e6, 1.08e6), (731.5e6, 4.5e6)
+    frag = Params(729.85e6, 122e3, mod_class="cw", class_conf=0.9, snr_db=12.0)          # a 122 kHz piece measured "cw"
+    assert led.carrier_match(729.79e6, 729.91e6, 30.5e3) == [lte]
+    assert lte.relation(729.79e6, 729.91e6, 30.5e3) == "carrier"
+    assert led.novelty(729.79e6, 729.91e6, 30.5e3, frag) is lte
+    assert led.carrier_match(726.0e6, 726.2e6, 30.5e3) == []                               # outside the band
+    lte.level = Level.CANDIDATE
+    assert led.carrier_match(729.79e6, 729.91e6, 30.5e3) == []                             # only once verified
+    lte.level = Level.VERIFIED
+    wifi = _entry(led, 2427e6, 2447e6, 24e3, level=Level.CONFIRMED, label="WiFi_2.4GHz/OFDM")
+    wifi.waveform_id, wifi.channel, wifi.carrier = "wifi_ofdm_80211ag", (2437e6, 20e6), (2437e6, 20e6)
+    assert led.carrier_match(2436e6, 2437e6, 24e3) == []                                  # Wi-Fi is not a licensed carrier
+    d = json.loads(json.dumps(lte.to_dict()))
+    assert tuple(Entry.from_dict(d).carrier) == (731.5e6, 4.5e6)

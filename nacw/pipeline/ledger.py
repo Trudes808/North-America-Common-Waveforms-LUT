@@ -59,6 +59,22 @@ IDENTITY_FIELDS = ("pci", "nid1", "nid2", "duplex", "dl_bandwidth_rb", "tx_ports
                    "channel", "mode", "baud", "chip_rate_hz", "variant")                     # PHY facts
 
 
+# =========================================================================================== carrier channels
+# Licensed carriers whose band holds nothing but themselves (phase 7S): an entry of one of these waveforms, once VERIFIED,
+# keeps the carrier's occupied band (`Entry.carrier`, at most this wide) beside its channel, and every detector box inside
+# that band is a fragment of it, however narrow (a 122 kHz piece of a 5 MHz LTE carrier is the carrier, not a newcomer: on
+# the 700 MHz capture 58 such pieces were parked as unknowns, each measured and tried). The channel itself (what spot
+# checks, co-resident probes and merge-on-verify use) stays the verifier's. Unlicensed channels (Wi-Fi) are not here:
+# Bluetooth, 802.15.4 and other bursts share them (the 15 % rule, Tolerances.channel_min_frac, keeps those apart).
+CARRIER_MAX_HZ = {"lte_downlink": 20.0e6, "nr_fr1_dl": 100.0e6, "atsc_tv": 6.0e6}
+CARRIER_EDGE_FRAC = 0.03       # a carrier's box spills past its occupied band by a bin or two and flickers: this share of slack
+
+
+def carrier_channel(e) -> bool:
+    """The entry is a verified licensed carrier with a known occupied band: boxes inside it are its fragments."""
+    return bool(e.carrier) and e.waveform_id in CARRIER_MAX_HZ and e.level >= Level.VERIFIED
+
+
 # =========================================================================================== waveform ceilings
 def waveform_ceiling(waveform_id: str) -> Level:
     """The best level a waveform can reach by design: the stage classes may declare `ceiling` (a Level); otherwise
@@ -262,6 +278,7 @@ class Entry:
     state: str = "pending"                 # pending | settled | parked
     stage: str = "unmeasured"              # pending entries: unmeasured (no stage 1 yet) | measured
     channel: tuple | None = None           # (centre Hz, width Hz) placed by a verifier / demodulator, or None
+    carrier: tuple | None = None           # licensed carrier (CARRIER_MAX_HZ): (centre Hz, occupied width Hz), its fragments' band
     label: str = "signal"                  # bare label ("FM_broadcast", "A|B" for an open tie); written via label_text
     library_entry: str = ""
     waveform_id: str = ""
@@ -327,6 +344,14 @@ class Entry:
         s = tol.channel_slack_bins * bin_hz
         return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s and (f_hi - f_lo) >= tol.channel_min_frac * w
 
+    def in_carrier(self, f_lo: float, f_hi: float, bin_hz: float, tol: Tolerances = TOLERANCES) -> bool:
+        """The box lies inside the occupied band of a verified licensed carrier (carrier_channel), any width."""
+        if not carrier_channel(self):
+            return False
+        c, w = self.carrier
+        s = max(tol.channel_slack_bins * bin_hz, CARRIER_EDGE_FRAC * w)
+        return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s
+
     def in_footprint(self, f_lo: float, f_hi: float, bin_hz: float, params: Params | None, tol: Tolerances = TOLERANCES) -> bool:
         """Part of the same emission as one of the entry's footprints: a narrower box inside it whose edges are no
         edges (the power does not drop across them, or its occupied bandwidth runs past the box), or a wider box
@@ -357,6 +382,8 @@ class Entry:
             return "footprint"
         if self.in_channel(f_lo, f_hi, bin_hz, tol):
             return "channel"
+        if self.in_carrier(f_lo, f_hi, bin_hz, tol):
+            return "carrier"
         if self.in_footprint(f_lo, f_hi, bin_hz, params, tol):
             return "fragment"
         return None
@@ -390,6 +417,7 @@ class Entry:
         d["footprints"] = [[round(fp.f_lo, 1), round(fp.f_hi, 1), round(fp.bin_hz, 2), fp.n] for fp in self.footprints]
         d["params"] = self.params.to_dict()
         d["channel"] = list(self.channel) if self.channel else None
+        d["carrier"] = list(self.carrier) if self.carrier else None
         return d
 
     @classmethod
@@ -399,7 +427,9 @@ class Entry:
         params = Params.from_dict(d.pop("params"))
         lvl = Level[str(d.pop("level")).upper()]
         ch = d.pop("channel", None)
+        car = d.pop("carrier", None)
         e = cls(eid=d.pop("eid"), footprints=fps, params=params, level=lvl, channel=tuple(ch) if ch else None,
+                carrier=tuple(car) if car else None,
                 **{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
         return e
 
@@ -466,6 +496,13 @@ class Ledger:
         hits = [e for e in self.overlap(f_lo, f_hi, states) if e.same_footprint(f_lo, f_hi, bin_hz, self.tol)]
         return sorted(hits, key=lambda e: (-int(e.level), -e.detections, e.eid))
 
+    def carrier_match(self, f_lo: float, f_hi: float, bin_hz: float, states: tuple = ("settled", "pending")) -> list[Entry]:
+        """Verified licensed carriers (carrier_channel; settled, or verified and waiting to confirm) whose occupied band
+        holds this box: the gate explains a fragment of a carrier without measuring it. Best level first, then the most
+        often seen."""
+        hits = [e for e in self.entries.values() if e.state in states and e.in_carrier(f_lo, f_hi, bin_hz, self.tol)]
+        return sorted(hits, key=lambda e: (-int(e.level), -e.detections, e.eid))
+
     def novelty(self, f_lo: float, f_hi: float, bin_hz: float, params: Params, states: tuple = STATES,
                 exclude: tuple = ()) -> Entry | None:
         """The entry that explains a measured detection, or None (the detection is new): same footprint or inside the
@@ -478,7 +515,9 @@ class Ledger:
             rel = e.relation(f_lo, f_hi, bin_hz, params, self.tol)
             if rel is None:
                 continue
-            if compare_params(params, e.params, self.tol, fragment=rel != "footprint"):
+            # inside a licensed carrier's band a box is the carrier, whatever one narrow piece of it measures (an OFDM
+            # fragment of 100 kHz measures as cw or fsk); everywhere else a contradicting field keeps it apart
+            if rel != "carrier" and compare_params(params, e.params, self.tol, fragment=rel != "footprint"):
                 continue
             if best is None or (int(e.level), e.detections) > (int(best.level), best.detections):
                 best = e
