@@ -227,12 +227,17 @@ def test_round_trip_fields_and_integrity_accounting():
         st = d.fields["uplink_stations"][0]
         assert st["slot_id"] == case.truth["uplink"]["slot_id"] and st["tisb_site_id"] == case.truth["uplink"]["tisb_site_id"]
     assert set(d.fields["callsigns"]) <= set(case.truth["callsigns"])
-    # integrity: decode_bits of every decoded frame (no corrections at 20 dB) net of log2 C(n_tried, n_ok)
+    # integrity, the joint form (phase 6B round 2): decode_bits of every decoded frame (no corrections at 20 dB) net of
+    # the hypotheses at its hit, plus its hit's sync term, net of log2 C(N, n_ok) over the verifier's windows
     per = {"basic": 96.0, "long": 112.0, "uplink": 960.0}
     expected = sum(per[k] * n for k, n in d.fields["frames"].items() if k in per)
-    lg = (math.lgamma(d.n_tried + 1) - math.lgamma(d.n_ok + 1) - math.lgamma(d.n_tried - d.n_ok + 1)) / math.log(2)
+    n = d.search["windows"]
+    assert n == v.search["n"]
+    lg = (math.lgamma(n + 1) - math.lgamma(d.n_ok + 1) - math.lgamma(n - d.n_ok + 1)) / math.log(2)
     if not any(d.fields["rs_errors"]):
-        assert d.integrity_bits == pytest.approx(expected - lg)
+        assert sum(e.bits for e in d.events) == pytest.approx(expected)
+        joint = expected - sum(math.log2(e.stats["check_tries"]) for e in d.events) - d.n_ok * s2.HIT_LOG10_P / math.log10(2) - lg
+        assert d.integrity_bits == pytest.approx(joint)
     assert d.payload.value == "clear" and d.depth == "D4"
 
 

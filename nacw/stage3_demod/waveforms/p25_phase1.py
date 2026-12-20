@@ -9,19 +9,34 @@ hard-decision 48-bit sync search) and, without searching again, slices each fram
 removed, the 64-bit NID is BCH-decoded and the data unit it announces is decoded at its fixed layout. Without a
 verifier result it runs the stage-2 front end and search itself.
 
-Integrity, per frame, every check counted net of the corrections it made and of every hypothesis tried:
+Checks, per frame, each counted net of the corrections it made:
   * NID: BCH(63,16,23) + the DUID parity bit = a (64,16) code with 48 check bits; e <= 6 errors corrected (the
-    parity bit included): 48 - log2 V(64, e) bits (nacw.core.fec.p25_fec.nid_decode_bits).
+    parity bit included): 48 - log2 V(64, e) bits (nacw.core.fec.p25_fec.nid_decode_bits; 21.7 at e = 6).
   * TSBK and PDU header: CRC-16, 16 bits per block (the trellis is decoded by Viterbi; its own redundancy is not
     counted).
   * HDU RS(36,20,17), LDU2 RS(24,16,9), LDU1 / TDULC RS(24,12,13): (n - k) 6 - log2 V_64(n, e) bits after e symbol
     corrections (nacw.core.fec.rs.decode_bits); the inner Golay / Hamming words are decoded but not counted.
-  integrity_bits = sum of the passing checks - log2 C(checks tried, checks passed), one NID per verifier hit and one
-  check per block / RS word attempted (integrity_bits() of nacw/stage3_demod/base.py).
+  Each is tried once on its frame (the hit's phase and polarity, the fixed layout of the data unit the NID names; the
+  TSBKs block by block until a CRC fails or the last-block flag): m = 1. Every check attempted is counted in n_tried.
+Integrity (phase 6B round 2, the joint form of nacw/stage3_demod/base.py per frame, nacw/core/lmr_joint.py): every check
+is tied to the frame the verifier LOCATED by its frame sync (<= 4 of 48 bits, both polarities), whose per-window term
+is the verifier event's log10_p, 2 p with p = window_log10_p(q_eff, r_eff) at the band's slicer statistics (stage2
+band_log10_p; the microslot-grid factor of the verifier's bound is not used): s = -log2 (2 p) = 29.3 bits at q, r <= 1/2
+(p = V(48, 4) / 2^48: equiprobable C4FM, noise), 26-28 bits on the test transmitter at 22 dB (outer fraction q a
+little above 1/2), down to 9.3 for 2-level FSK (sign bits only). The checks of one frame are one joint event: C = the
+sum of its passed checks' bits, and k such frames among the N windows of the verifier's whole search (24-symbol windows
+inside the bursts x 10 phases, search()'s second value) are worth sum (C + s) - log2 C(N, k). The NID alone is >= 21.7
+bits, as a BLE CRC-24 at 3 phases (22.4), so every frame with a passed NID carries its sync term (lmr_joint
+min_check_bits 0). One frame of the test transmitter (N about 23000 windows in its 0.5 s, s = 27.0) whose only check is
+a clean NID is worth 48 + 27.0 - 14.5 = 60.5 bits (before: 48 - log2 7 = 45.2 among its 7 checks); a NID with 6
+corrections 21.7 + 27.0 - 14.5 = 34.2, where the integrity form gave 21.7 - log2(tried), never 24; a control-channel
+TSDU with its NID and one TSBK 76.4 (before 55.8 among 25 checks).
   Events (phase 5F): one per check that passed, in the order counted (NID, each TSBK, PDU header, RS word), over its
   frame (the sync to the end of the data unit its DUID names) on the burst's carrier, with its bits; the NID carries the
-  NAC, a network / RFSS status TSBK its WACN / system / RFSS / site as identity. search = the checks tried;
-  check_events: the integrity form, ok with one NID among the events.
+  NAC, a network / RFSS status TSBK its WACN / system / RFSS / site as identity. stats["frame"] = the hit's sample,
+  stats["check_tries"] = 1; the NID event carries the frame's sync term (log10_p = the verifier event's: handoff
+  "hit_log10_p", or band_log10_p + log10 2 of the own search), the others None. search = {"tried": the checks tried,
+  "windows": N}; check_events: the figure above, ok with one NID among the events.
 Payload: ALGID of the HDU / LDU2 (0x80 clear, anything else encrypted: 0x81 DES-OFB, 0x84 AES-256, 0xAA ADP), else the
 P (protected) bit of the service options of an LDU1 / TDULC link control, else on a control channel the protected bit
 of the TSBKs (the signalling itself; a grant's service options are reported as the granted call's protection); "not
@@ -41,6 +56,7 @@ import time
 
 import numpy as np
 
+from ...core import lmr_joint
 from ...core.backend import to_host, xp_of
 from ...core.fec import golay, hamming
 from ...core.fec import p25_fec as pf
@@ -306,7 +322,8 @@ def decode_tdulc(data: np.ndarray) -> tuple[dict | None, int, float]:
 # ------------------------------------------------------------------------------------------ the demodulator
 def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
     """P25 frames of one band: from the verifier's sync hits (handoff) or a fresh stage-2 search. Every check that
-    passes is one event (its frame, the burst's carrier at fc + the measured offset, its bits)."""
+    passes is one event (its frame, the burst's carrier at fc + the measured offset, its bits, the frame's hit sample);
+    the NID event carries the frame's sync term. search["windows"] = the windows of the stage-2 search."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -314,11 +331,16 @@ def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         soft = handoff.get("_soft")
         if soft is None:
             soft = s2.phases_soft(fe.f, s2.P25_SPS)
+        n_win, hit_lp = handoff.get("windows"), handoff.get("hit_log10_p")
+        if n_win is None or hit_lp is None:                  # a handoff without them: the stage-2 search's own figures
+            _, n_win, st = s2.search(fe)
+            hit_lp = s2.band_log10_p(st) + s2.LOG10_2
     else:
         fe = s2.front_end(y, fs)
-        hits, _, st = s2.search(fe)
+        hits, n_win, st = s2.search(fe)
         hits = [h for h in hits if s2.OUTER_RANGE_HZ[0] <= h.get("dev_outer_hz", 0.0) <= s2.OUTER_RANGE_HZ[1]]
         soft = st["_soft"]
+        hit_lp = s2.band_log10_p(st) + s2.LOG10_2         # the verifier's per-hit term (hit_events: lp + log10 2)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
     frames = _frames(soft, hits) if hits else np.zeros((0, FRAME_SYM))
     nids, duids, tsbks, pdus, hdus, ess, lcs = {}, {}, [], [], [], [], []
@@ -331,7 +353,8 @@ def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         du = TSDU_DIBITS[min(max(n_blocks, 1), 3) - 1] if duid == 7 else DU_SPAN_DIBITS.get(duid, 72)
         b = max(min(a + du * s2.P25_SPS, int(fe.n)), a + 1)
         events.append(span_event(a / fe.fs, b / fe.fs, fc + s2.burst_offset_hz(fe, a), s2.OCCUPIED_HZ, kind, bits=float(bits),
-                                 identity=dict(identity or {})))
+                                 identity=dict(identity or {}), log10_p=(float(hit_lp) if kind == "NID" else None),
+                                 stats={"frame": a, "check_tries": 1}))
 
     for h, fr in zip(hits, frames):
         z = normalise(fr)
@@ -386,8 +409,8 @@ def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         else:
             add(h, duid, "NID", pf.nid_decode_bits(e), {"nac": f"{nac:03X}"})
     d.n_tried, d.n_ok = n_tried, n_ok
-    d.events, d.search = events, {"tried": n_tried}
-    # = integrity_bits(check_bits, n_tried, n_ok), ok with one NID: the band and a track's own checks count alike
+    d.events, d.search = events, {"tried": n_tried, "windows": max(int(n_win or 0), 1)}
+    # the joint form per frame (module docstring), ok with one NID: the band and a track's own checks count alike
     d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(events, d.search)
     _fields(d, hits, nids, duids, tsbks, pdus, hdus, ess, lcs, n_nid)
     _payload(d, tsbks, hdus, ess, lcs)
@@ -530,8 +553,8 @@ class P25Phase1(Demodulator):
     centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = 6.0
     integrity = ("NID BCH(63,16,23) + DUID parity bit (48 check bits, <= 6 corrections), CRC-16 per TSBK / PDU header, "
-                 "RS(36,20,17) HDU, RS(24,16,9) LDU2, RS(24,12,13) LDU1 / TDULC; net of corrections and of every frame and "
-                 "block tried")
+                 "RS(36,20,17) HDU, RS(24,16,9) LDU2, RS(24,12,13) LDU1 / TDULC; net of corrections; each frame's checks "
+                 "count with its 48-bit frame sync (29.3 bits for C4FM) net of the windows of the sync search")
     open_fields = ("carrier_offset_hz", "frame_syncs", "nid_ok", "nids", "nac", "duids", "tsbks", "wacn", "system_id",
                    "rfss_id", "site_id", "adjacent_sites", "control_channels", "iden_up", "grants", "pdu_headers", "hdu",
                    "ess", "algid", "kid", "mi", "link_control", "tgid", "source_id")
@@ -541,13 +564,14 @@ class P25Phase1(Demodulator):
     sources = ("TIA-102.BAAA-A", "TIA-102.AABB / AABC", "op25 p25p1_fdma.cc", "MMDVMHost P25Data.cpp / P25Trellis.cpp",
                "sdrtrunk module/decode/p25/phase1")
     evidence_form = "events"            # one event per check that passed (NID, TSBK, PDU header, RS word) with its bits
+    joint_form = True                   # per frame: the NID event carries the frame's sync term (module docstring)
 
     def check_events(self, events, search):
-        """The integrity form over these checks (their bits net of log2 C(checks tried in the whole search, passed));
-        ok when one of them is a NID (BCH(63,16) passed on a frame of this subset)."""
+        """The joint form per frame (nacw/core/lmr_joint.py: each frame's checks with its sync term, net of log2 C(N
+        windows, frames)); ok when one of them is a NID (BCH(63,16) passed on a frame of this subset)."""
         if not events:
             return 0.0, False, False
-        bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
+        bits = lmr_joint.packet_joint_bits(events, search, "frame", 0.0)
         return bits, any(e.kind == "NID" for e in events), False
 
     def demod_iq(self, iq, fs, fc, ver=None):

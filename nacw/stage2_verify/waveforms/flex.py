@@ -6,7 +6,8 @@ Stage-2 verifier (conventions: nacw/stage2_verify/base.py; pattern: waveforms/bl
   front_end(iq, fs)   76.8 kHz discriminator, bursts, per-burst DC (nacw.core.dsp.paging_fe), NumPy or CuPy
   search(fe)          the 64-bit window code:A6C6AAAA:~code against the 5 mode codes x 2 polarities, at most 6 errors,
                       8 bit phases, over the whole record; one hit per frame. Returns (hits, windows searched).
-  VERIFIER            FlexVerifier: verified when the hits are too many for chance.
+  VERIFIER            FlexVerifier: verified when the hits are too many for chance; handoff = the hits, the front end
+                      and `windows` (N, for stage 3's joint form)
   hit_events(fe, ..)  one core.types.Event per Sync-1 hit (phase 5F): its 1.875 s frame from bit sync 1, on its own
                       carrier (front-end offset + burst DC + the bit-sync mean), OCCUPIED_HZ wide, term HIT_LOG10_P
                       (one 64-bit window against the 5 mode codes x 2 polarities); bound_events = the Poisson form.
@@ -158,8 +159,8 @@ class FlexVerifier(Verifier):
         events = hit_events(fe, hits, fc)
         size = {"n": max(n_win, 1)}
         if not k:
-            return self.result(None, 0.0, f"no FLEX sync 1 in {len(fe.start)} bursts", meas, {"hits": [], "_front_end": fe},
-                               events=events, search=size)
+            return self.result(None, 0.0, f"no FLEX sync 1 in {len(fe.start)} bursts", meas,
+                               {"hits": [], "_front_end": fe, "windows": max(n_win, 1)}, events=events, search=size)
         pfa = self.bound_events(events, size)          # (10 N p)^k / k! = log10_pattern_pfa(64, 6, N, k, 10)
         h0 = hits[0]
         bi = int(np.clip(np.searchsorted(fe.start, h0["sample"], side="right") - 1, 0, max(len(fe.start) - 1, 0)))
@@ -179,8 +180,8 @@ class FlexVerifier(Verifier):
                      "t_s": round(h0["sample"] / fe.fs, 4)})
         ev = (f"{k} FLEX sync 1 (A={h0['a_word']}, {h0['mode']}, {h0['n_err']} errors in 64) in {n_win} windows x 10 patterns, "
               f"deviation {meas['deviation_hz']} Hz, log10 Pfa {pfa:.1f}")
-        return self.result(pfa, score=float(k), evidence=ev, measurements=meas, handoff={"hits": hits, "_front_end": fe},
-                           events=events, search=size)
+        return self.result(pfa, score=float(k), evidence=ev, measurements=meas,
+                           handoff={"hits": hits, "_front_end": fe, "windows": max(n_win, 1)}, events=events, search=size)
 
 
 VERIFIER = FlexVerifier()

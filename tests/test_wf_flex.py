@@ -13,6 +13,8 @@ Golden vectors:
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from nacw.core.fec.bch import bch3121_check
@@ -127,15 +129,18 @@ def test_3200_4level_all_phases_and_capcodes():
     assert ladder(0.5, v, d)[0] == Level.CONFIRMED
 
 
-def test_one_fiw_alone_is_verified_not_confirmed():
-    """Block data replaced by a constant level (all-0 words, excluded): only the FIW's 15 bits remain."""
+def test_one_fiw_alone_confirms_with_its_sync():
+    """Block data replaced by a constant level (all-0 words, excluded): only the FIW's 15 bits remain; with its frame's
+    Sync-1 term (the joint form, 34.37 bits) net of the windows of the search it confirms (the integrity form gave 15
+    bits: VERIFIED)."""
     y = _clean_frame(0x870C, {"A": [42]}, data_override=lambda d: np.concatenate([d[:40], np.full(len(d) - 40, -3.0)]))
     v = s2.VERIFIER.verify_iq(y, FS, 0.0)
     v.handoff.update(fc_hz=0.0, fs_hz=FS)
     d = s3.DEMODULATOR.demod_iq(y, FS, 0.0, v)
-    assert d.ok and d.n_tried == 1 and d.n_ok == 1 and d.integrity_bits == 15.0
+    assert d.ok and d.n_tried == 1 and d.n_ok == 1
+    assert abs(d.integrity_bits - (15.0 - s2.HIT_LOG10_P / math.log10(2) - math.log2(d.search["windows"]))) < 1e-9
     assert d.fields["frames"][0]["constant_words"] == 8 and d.fields["frames"][0]["blocks"] == 1
-    assert ladder(0.5, v, d)[0] == Level.VERIFIED
+    assert ladder(0.5, v, d)[0] == Level.CONFIRMED
 
 
 def test_sync_tail_and_polarity_reported():

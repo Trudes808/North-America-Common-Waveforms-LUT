@@ -19,10 +19,24 @@ end, bit phase, polarity, mode, the DC and outer level measured on the sync) and
 
 Integrity: FIW 11 + 4 bits (BCH + parity, checksum), BIW 11 + 4, any other word 11 bits, each only when it passes
 uncorrected; the all-0 / all-1 words (the idle fill on air, and what a constant tone produces) are neither tried nor
-counted. integrity_bits(sum, n_tried, n_ok) over every word read. One FIW alone is 15 bits: VERIFIED, not confirmed;
-block 0 confirms. Events (phase 5F): one per word that passes, with its bits (15 FIW, 15 BIW, 11), the FIW over its
-32 bits, a block word over its 160 ms block (the words of a block are interleaved bit by bit across it), on the
-frame's carrier; search = the words tried; check_events: the integrity form, ok with >= 11 bits.
+counted.
+Phase 6B round 2, the joint form (nacw/stage3_demod/base.py; several checks per located packet:
+nacw/core/joint_packets.py): ONE packet is a frame, located by the verifier's Sync-1 hit (a 64-bit window within 6
+errors of one of 10 patterns, 5 mode codes x 2 polarities: p = 10 V(64, 6) / 2^64 = 10^HIT_LOG10_P = 10^-10.35,
+-log2 p = 34.37) at its bit phase and polarity; every word is read at the place the hit fixes (the block timing
+refinement uses the eye energy, never a check). j words passing among the n_f read in the frame (FIW and the block
+words of every phase): c = their bits (15 / 15 / 11), m = C(n_f, j). K frames among the N windows of the verifier's
+search (64-bit windows x 8 phases, search["windows"]):
+    sum over frames (sum c - log2 C(n_f, j) + 34.37) - log2 C(N, K)  bits.
+ONE frame: FIW and the 8 words of block 0 (1600/2) is 107 + 34.37 - log2 N, 128.2 at N = 9136 (the test
+transmitter's 0.75 s case), 121.8 at N = 7.7e5 (a 60 s capture); the FIW alone in a frame of n_f = 9 words read is
+15 - log2 9 + 34.37 - log2 N: 33.0 at N = 9136, 26.6 at N = 7.7e5 (24 is reached up to n_f = 56 at 60 s), where the
+integrity form gave 15 - log2 9 = 11.8 (a FIW alone was VERIFIED at most; with its sync it confirms).
+Events (phase 5F): one per word that passes, with its bits (15 FIW, 15 BIW, 11), the FIW over its 32 bits, a block
+word over its 160 ms block (the words of a block are interleaved bit by bit across it), on the frame's carrier;
+group = its frame, stats["check_tries"] = n_f, the hit's sync term (log10_p) on the frame's first passing word only
+(the FIW when it passed); search = {"tried": the words read, "windows": N}; check_events: the joint form per frame
+(joint_packets), ok with >= 11 bits.
 Payload: FLEX has no encryption indicator -> Payload.UNKNOWN, "no indicator in the protocol; message content not
 retained".
 Legacy defect fixed here: the old decoder read the FIW in the sync polarity and MSB first, so its cycle / frame were
@@ -42,6 +56,7 @@ import numpy as np
 from ...core.backend import to_host, xp_of
 from ...core.fec.bch import bch3121_check
 from ...core.events import span_event
+from ...core.joint_packets import joint_packets
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import flex as s2
 from ..base import Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
@@ -210,26 +225,30 @@ def decode_flex(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> D
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
-        fe, hits = handoff["_front_end"], handoff.get("hits", [])
+        fe, hits, n_win = handoff["_front_end"], handoff.get("hits", []), int(handoff.get("windows", 1))
     else:
         fe = s2.front_end(y, fs)
-        hits, _ = s2.search(fe)
+        hits, n_win = s2.search(fe)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
     frames = [_decode_frame(fe, h) for h in hits[:4]]
     events = []
-    for h, f in zip(hits, frames):
+    for fi, (h, f) in enumerate(zip(hits, frames)):
         fh = fc + s2.hit_offset_hz(fe, h)
-        for a, b, kind, wb in f.pop("_events"):
+        for i, (a, b, kind, wb) in enumerate(f.pop("_events")):
             a = min(max(int(round(a)), 0), int(fe.n))
             b = min(max(int(round(b)), a + 1), max(int(fe.n), a + 1))
-            events.append(span_event(a / fe.fs, b / fe.fs, fh, s2.OCCUPIED_HZ, kind, bits=wb))
+            # one packet = this frame: its group, the words read in it, the hit's sync term on its first passing word
+            # (the FIW when it passed) only
+            events.append(span_event(a / fe.fs, b / fe.fs, fh, s2.OCCUPIED_HZ, kind, bits=wb, group=fi,
+                                     log10_p=s2.HIT_LOG10_P if i == 0 else None,
+                                     stats={"check_tries": int(f["_tried"])}))
     n_tried = sum(f.pop("_tried") for f in frames)
     n_ok = sum(f.pop("_ok") for f in frames)
     for f in frames:
         f.pop("_bits")
     d.n_ok, d.n_tried = n_ok, n_tried
-    d.events, d.search = events, {"tried": n_tried}
-    # = integrity_bits(sum of the words' bits, n_tried, n_ok), ok with >= 11 bits: the band and any subset alike
+    d.events, d.search = events, {"tried": n_tried, "windows": max(int(n_win), 1)}
+    # the joint form per frame (module docstring), ok with >= 11 bits: the band and any subset alike
     d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(events, d.search)
     caps = sorted({c for f in frames for ph in f["phases"].values() for c in ph.get("capcodes", [])})
     d.fields.update({"frames": frames, "capcodes": caps[:24]})
@@ -267,19 +286,21 @@ class Flex(Demodulator):
     min_snr_db = 6.0
     integrity = ("BCH(31,21) + even parity uncorrected on the FIW (+ its 4-bit checksum) and on every word of block 0 (and "
                  "of the blocks holding the address field), 11 bits per passing word (+4 for a FIW / BIW checksum), net of "
-                 "the words tried; constant all-0 / all-1 words excluded")
+                 "log2 C(read, passed) in its frame, with the frame's Sync-1 term (34.37 bits) once, net of log2 "
+                 "C(windows, frames) (the joint form); constant all-0 / all-1 words excluded")
     open_fields = ("carrier_offset_hz", "frames", "capcodes")
     encryption = "no indicator in the protocol: payload UNKNOWN, vector / message words are not decoded or retained"
     sources = ("multimon-ng demod_flex.c, gen_flex.c, bch.c (4b396ad)", "ITU-R M.584-2 Annex 2")
     evidence_form = "events"            # one event per word that passes BCH(31,21) + parity (FIW / BIW with checksum)
+    joint_form = True                   # per frame, its Sync-1 term once (module docstring, core.joint_packets)
     OK_MIN_BITS = 11.0
 
     def check_events(self, events, search):
-        """The integrity form over these words (their bits net of log2 C(words tried in the whole search, passed));
-        ok with at least OK_MIN_BITS (one clean word)."""
+        """The joint form over these words grouped by frame (core.joint_packets: per frame sum c - log2 C(n_f, j) and
+        its Sync-1 term once, net of log2 C(N, frames), N = search["windows"]); ok with at least OK_MIN_BITS."""
         if not events:
             return 0.0, False, False
-        bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
+        bits = joint_packets(events, search.get("windows", len(events)))
         return bits, bits >= self.OK_MIN_BITS, False
 
     def demod_iq(self, iq, fs, fc, ver=None):

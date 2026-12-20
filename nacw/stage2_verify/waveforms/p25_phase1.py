@@ -193,6 +193,12 @@ def window_log10_p(q: float, r: float, max_err: int = SYNC_MAX_ERR) -> float:
     return math.log10(max(tot, 1e-300))
 
 
+def band_log10_p(st: dict) -> float:
+    """window_log10_p at the band's measured slicer statistics (search()'s third value): q_eff = max(q of the phases,
+    1/2), r_eff = the largest max(r, 1 - r) of the phases. A hit's own term (its Event.log10_p) is this + log10 2."""
+    return window_log10_p(max(st["q"] + [0.5]), max(max(v, 1 - v) for v in st["r"]))
+
+
 def frame_structure(hits: list[dict], start: np.ndarray, end: np.ndarray) -> dict:
     """Spacings (symbols) of consecutive hits inside one burst, how many lie on the 36-dibit microslot grid, the data
     units they fit, and the symbol rate from the farthest pair of one burst."""
@@ -313,8 +319,8 @@ class P25Phase1Verifier(Verifier):
         hits, n_win, st = search(fe)
         good = [h for h in hits if OUTER_RANGE_HZ[0] <= h.get("dev_outer_hz", 0.0) <= OUTER_RANGE_HZ[1]]
         k = len(good)
-        q_eff, r_eff = max(st["q"] + [0.5]), max(max(v, 1 - v) for v in st["r"])
-        lp = window_log10_p(q_eff, r_eff)
+        q_eff = max(st["q"] + [0.5])
+        lp = band_log10_p(st)
         fstruct = frame_structure(good, fe.start, fe.end)
         events = hit_events(fe, good, fc, lp)
         size = {"n": int(n_win), "log10_p": lp}
@@ -348,7 +354,8 @@ class P25Phase1Verifier(Verifier):
         else:
             ev = f"no P25 frame sync in {len(fe.start)} bursts ({len(hits)} hits outside the deviation range)"
         return self.result(pfa, score=float(k), evidence=ev, measurements=meas,
-                           handoff={"hits": good, "_front_end": fe, "_soft": st["_soft"], "thr_hz": st["thr_hz"]},
+                           handoff={"hits": good, "_front_end": fe, "_soft": st["_soft"], "thr_hz": st["thr_hz"],
+                                    "windows": int(n_win), "hit_log10_p": lp + LOG10_2},
                            events=events, search=size)
 
 

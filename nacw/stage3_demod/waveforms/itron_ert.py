@@ -14,10 +14,21 @@ measures the chip rate per burst, integrates the Manchester chips at the best of
     accepted as a second hypothesis (counted: two hypotheses per SCM+ packet). Fields: type byte 3, id bytes 4-7,
     consumption 8-11, tamper 12-13; id 0 rejected (rtlamr).
 
-Integrity: 16 check bits per packet, net of every hypothesis tried (one per SCM hit, two per SCM+ hit):
-integrity_bits(16 n_ok, n_tried, n_ok). One packet stays `weak` (VERIFIED); two or more may confirm.
-Events (phase 5F): one per packet whose check passes (16 bits), over its 96 / 128 bits on its own carrier; the meter
-id is a device address and is never an identity. search = the hypotheses tried; check_events: weak below two.
+Integrity (phase 6B round 2, the joint form of nacw/stage3_demod/base.py): every packet whose check passes was located
+by the verifier's sync at that very bit (<= 2 errors, either polarity, at the chip offset chosen on magnitudes, so the
+bits are fair coins under noise): p = 2 ball(21, 2) / 2^21 per window for the SCM preamble (-log2 p = 12.1 bits),
+2 ball(24, 2) / 2^24 for the SCM+ sync + protocol id (14.8 bits: s2.SYNC_LOG10_P), counted at the search's threshold
+whatever the hit's own errors; its check (c = 16) was tried at m = 1 (SCM) or 2 (SCM+: the two CRC forms) hypotheses
+there. The N windows are those of the verifier's whole search, n21 + n24 (21-bit windows for SCM, 24-bit for SCM+, the
+rows' bits at the chosen offset; overlapping pieces twice): C(n21, k21) C(n24, k24) <= C(N, k), so k packets are worth
+sum (c - log2 m - log2 p) - log2 C(N, k). One SCM packet: 28.1 - log2 N, one SCM+ 29.8 - log2 N: 17.3 / 19.0 bits in
+the 0.25 s test record (N = 1814) where the integrity form gave 16 - log2(16 tried) = 12.0; two SCM packets 56.3 -
+log2 C(N, 2) = 35.6 there. The joint form is the better one while N < 2^12 x tried (packets' own bursts give ~200
+windows each): a cut full of foreign bursts (N up to 400 rows x 60 ms) is where it is not. One packet stays `weak`
+(VERIFIED) whatever its bits (it never reaches 24: that needs N <= 17); two or more may confirm.
+Events (phase 5F): one per packet whose check passes (16 bits, its sync term in log10_p and stats["check_tries"]), over
+its 96 / 128 bits on its own carrier; the meter id is a device address and is never an identity. search = the
+hypotheses tried ("tried") and the verifier's windows ("windows"); check_events: the joint form, weak below two.
 Payload: SCM / SCM+ carry no encryption (readings in the clear). IDM / NetIDM (0x16A31C) are not decoded.
 Legacy defect fixed: the evidence looked a meter's type up by id only; it now uses (kind, id).
 """
@@ -31,7 +42,7 @@ from ...core.bits import bits_to_int
 from ...core.fec.crc import crc16_ccitt_false, crc16_poly
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import itron_ert as s2
-from ..base import Demodulator, integrity_bits, usable_handoff  # noqa: F401  (integrity_bits: the figure check_events gives)
+from ..base import Demodulator, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 ERT_CHIP_RATE = s2.ERT_CHIP_RATE
@@ -42,6 +53,7 @@ SCM_BCH_POLY = 0x6F63
 SCMPLUS_XOROUT = 0xFFFF            # rtlamr residue 0x1D0F <=> CRC transmitted inverted (CRC-16/GENIBUS)
 SCMPLUS_LEGACY_XOROUT = 0x1D0F     # the f60ea81 synthetic encoder's form
 SCMPLUS_FORMS = {"genibus": SCMPLUS_XOROUT, "legacy^1D0F": SCMPLUS_LEGACY_XOROUT}
+CHECK_TRIES = {"SCM": 1, "SCM+": len(SCMPLUS_FORMS)}         # check hypotheses per located packet (the joint form's m)
 
 
 def scm_parse(bits96: np.ndarray) -> dict | None:
@@ -82,16 +94,19 @@ def meter_summary(pkts: list[dict], limit: int = 3) -> str:
 
 def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
     """SCM / SCM+ packets at the verifier's hits (handoff) or after a fresh stage-2 front end + search. Every packet
-    whose check passes is one event (16 bits, its span, its carrier at fc + the measured offset)."""
+    whose check passes is one event (16 bits with its hit's sync term, its span, its carrier at fc + the measured
+    offset)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_bits" in handoff:
         fe, hits, rows_bits = handoff["_front_end"], handoff.get("hits", []), handoff["_bits"]
+        n_win = int(handoff["windows"]) if "windows" in handoff else s2.row_windows(rows_bits)
     else:
         fe = s2.front_end(y, fs)
         found, info = s2.search(fe)
         hits = [h for h in found if h["manchester"] >= s2.MANCHESTER_MIN]
         rows_bits = info["_bits"]
+        n_win = int(info["n21"]) + int(info["n24"])
     d.fields["carrier_offset_hz"] = round(fe.f_off)
     pkts, passed = [], []
     for h in hits:
@@ -107,7 +122,7 @@ def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         else:
             if p + s2.SCMPLUS_BITS > len(b):
                 continue
-            d.n_tried += len(SCMPLUS_FORMS)
+            d.n_tried += CHECK_TRIES["SCM+"]
             r = scmplus_parse(b[p: p + s2.SCMPLUS_BITS])
         if r:
             r["chip_rate_hz"] = h["chip_rate_hz"]
@@ -117,8 +132,11 @@ def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
     n = len(pkts)
     d.n_ok = n
     d.events = s2.hit_events(fe, passed, fc, kind="packet", bits=16.0)
-    d.search = {"tried": max(d.n_tried, 1)}
-    # = integrity_bits(16 n, max(n_tried, 1), n), ok with one packet, weak below two: the band and any subset alike
+    for e, h in zip(d.events, passed):                 # the joint form: the sync term of the hit the check passed at
+        e.log10_p = s2.SYNC_LOG10_P[h["kind"]]
+        e.stats["check_tries"] = CHECK_TRIES[h["kind"]]
+    d.search = {"tried": max(d.n_tried, 1), "windows": max(int(n_win), 1)}
+    # the joint form over the verifier's windows, ok with one packet, weak below two: the band and any subset alike
     d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     meters = {}
     for p in pkts:
@@ -153,15 +171,17 @@ class ItronErt(Demodulator):
     min_snr_db = 0.0
     integrity = ("SCM: BCH(255,239)-shortened 16-bit check 0x6F63 over bits 16-95; SCM+: CRC-16/CCITT init 0xFFFF over bytes "
                  "2-13 sent inverted (rtlamr residue 0x1D0F; the legacy synthetic ^0x1D0F form counted as a second hypothesis) "
-                 "with protocol id 0x1E and a non-zero id; 16 bits per packet net of the hypotheses; two packets to confirm")
+                 "with protocol id 0x1E and a non-zero id; in the joint form: 16 bits per packet net of its hypotheses plus its "
+                 "sync term (12.1 SCM / 14.8 SCM+ bits), net of log2 C(N, k) over the verifier's windows; two packets to confirm")
     open_fields = ("carrier_offset_hz", "packets", "meters", "bursts", "sync_hits", "chip_rate_hz")
     encryption = "none: SCM / SCM+ readings are sent in the clear"
     sources = ("bemasher/rtlamr scm/scm.go, scmplus/scmplus.go", "merbanan/rtl_433 src/devices/ert_scm.c, scmplus.c")
     evidence_form = "events"            # one event per packet whose BCH / CRC-16 passes (16 bits); weak below two
+    joint_form = True                   # each packet event carries its hit's sync term (s2.SYNC_LOG10_P, CHECK_TRIES)
 
     def check_events(self, events, search):
-        """The integrity form over these packets (16 bits each net of the hypotheses of the whole search); ok with
-        one, weak (VERIFIED only) with fewer than two."""
+        """The joint form over these packets (16 bits each net of its hypotheses, plus its sync term, net of the
+        windows of the whole search: base check_events); ok with one, weak (VERIFIED only) with fewer than two."""
         bits, ok, _ = super().check_events(events, search)
         return bits, ok, len(events) < 2
 

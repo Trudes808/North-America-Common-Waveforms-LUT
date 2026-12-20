@@ -8,7 +8,8 @@ Stage-2 verifier (conventions: nacw/stage2_verify/base.py; pattern: waveforms/bl
                       2 errors (the anchor); then, at the anchor's phase and polarity, the 64 bits before it against
                       the alternating preamble and the positions k x 544 bits after it (k = 1 .. 16) against the sync
                       codeword again. One chain per transmission. Returns (chains, windows searched).
-  VERIFIER            PocsagVerifier: verified when the best chain's bound is below 1e-4.
+  VERIFIER            PocsagVerifier: verified when the best chain's bound is below 1e-4; handoff = the verified chains,
+                      the front end and `windows` (N, for stage 3's joint form)
   chain_events(..)    the events of the chains (phase 5F): one per sync codeword of a chain, the anchor over the 64
                       preamble bits checked + its batch, a later sync over its batch (544 bits), on the burst's carrier,
                       OCCUPIED_HZ wide, grouped by chain; stats = role, k, errors and the chain's preamble errors / M,
@@ -61,6 +62,10 @@ PRE_BITS = 64
 PRE_MAX_ERR = 8
 ALT = np.stack([np.arange(PRE_BITS) % 2, 1 - np.arange(PRE_BITS) % 2]).astype(np.uint8)
 OCCUPIED_HZ = 16e3                  # an event's band: emission designator 16K0F1D (25 kHz paging channel)
+# one sync codeword's own term per window (stage 3's joint form counts it once per batch): the anchor (<= 2 errors),
+# a later batch's sync at its 544-bit place (<= 3 errors)
+ANCHOR_LOG10_P = log10_pattern_p(32, SYNC_MAX_ERR)
+FOLLOW_LOG10_P = log10_pattern_p(32, FOLLOW_MAX_ERR)
 
 
 def front_end(iq, fs: float) -> FskFront:
@@ -222,8 +227,8 @@ class PocsagVerifier(Verifier):
         events = chain_events(fe, chains, fc)
         size = {"n": int(n_win)}
         if best is None:
-            return self.result(None, 0.0, f"no sync codeword in {len(fe.start)} bursts", meas, {"chains": [], "_front_end": fe},
-                               events=events, search=size)
+            return self.result(None, 0.0, f"no sync codeword in {len(fe.start)} bursts", meas,
+                               {"chains": [], "_front_end": fe, "windows": max(int(n_win), 1)}, events=events, search=size)
         rate_meas = None
         if best["pre_err"] is not None:
             a = max(0, best["sample"] - PRE_BITS * best["sps"])
@@ -242,7 +247,7 @@ class PocsagVerifier(Verifier):
               + f"; {len(good)} transmission(s), log10 Pfa {best['log10_pfa']:.1f}")
         pfa = self.bound_events(events, size)          # = best["log10_pfa"], the best chain's bound
         return self.result(pfa, score=float(-best["log10_pfa"]), evidence=ev, measurements=meas,
-                           handoff={"chains": good, "_front_end": fe}, events=events, search=size)
+                           handoff={"chains": good, "_front_end": fe, "windows": max(int(n_win), 1)}, events=events, search=size)
 
 
 VERIFIER = PocsagVerifier()

@@ -6,12 +6,24 @@ again, slices their bits (first half chip stronger = 1) on the half-chip energie
 DF17/18 extended squitters must pass the 24-bit parity (single-bit correction allowed, dump1090 style) and DF11
 all-call replies the parity with an II/SI code. Without a verifier result it runs the stage-2 front end and search.
 
-Integrity: CRC-24 (generator 0x1FFF409) per message: 24 bits for a clean DF17/18; 17 for one accepted after the
-single-bit correction (one of 112 syndromes, log2 112 = 6.8 bits spent) and for DF11 (any of 128 II/SI remainders);
-net of the messages tried (every preamble handed to the CRC): integrity_bits = sum - log2 C(n_tried, n_ok).
-Events (phase 5F): one per message whose parity passes (24 / 17 bits, its DF in stats), over its preamble and data
-block on its own carrier; never the ICAO address (a device address). search = the messages tried; check_events: the
-integrity form, ok with a DF17/18 or two DF11.
+Integrity: CRC-24 (generator 0x1FFF409) per message: c = 24 bits for a clean DF17/18; 17 for one accepted after the
+single-bit correction (one of 112 syndromes, log2 112 = 6.8 bits spent) and for DF11 (any of 128 II/SI remainders).
+Phase 6B round 2, the joint form of nacw/stage3_demod/base.py (joint_from): a message the verifier ACCEPTED (four-pulse
+preamble and its PPM data block, <= 5 / 10 failing bits of 56 / 112) was located at that very preamble candidate with
+the verifier's per-candidate term p = q = 10^LOG10_Q = 10^-10.23 (-log2 p = 34.0; the bits' values are independent
+of their PPM validity under noise, the test being symmetric in the two half chips, so the parity then passes with
+2^-c); the parity is checked once at that position (the DF in the bits names the check: m = 1). k such messages among
+the N preamble candidates of the verifier's search (search["windows"]) are worth
+    sum (c + 34.0) - log2 C(N, k)  bits;
+a message handed on but not accepted (PPM-valid on 75 % of its bits, more failing than the verifier allows) has no
+located sync and counts c alone, net of the same window penalty. ONE clean DF17 is worth 58.0 - log2 N: 52.6 at
+N = 43 (the test transmitter's 0.12 s case at 22 dB), 43.7 at N = 20000 (MAX_CANDIDATES, a capture full of replies);
+before, 24 - log2(messages tried) = 19.1 at the case's 30, below 24 for any one message among two or more. ok stays:
+a DF17/18, or two DF11 (one DF11 reaches 45.6 bits at N = 43 but stays not ok).
+Events (phase 5F): one per message whose parity passes (24 / 17 bits, its DF in stats, check_tries 1, log10_p the
+verifier's term when it accepted the message), over its preamble and data block on its own carrier; never the ICAO
+address (a device address). search = {"tried": messages tried, "windows": the verifier's preamble candidates};
+check_events: the joint form, ok with a DF17/18 or two DF11.
 Payload: Mode S and 1090ES carry no encryption (clear when a message passes the parity). DF19 (military extended
 squitter, which may be encrypted) and the address-parity formats DF0/4/5/16/20/21 are not decoded here.
 Moved from decode_waveforms.py (decode_adsb); the preamble search moved to stage 2.
@@ -27,7 +39,7 @@ from ...core.bits import bits_to_int
 from ...core.fec.crc import poly_remainder
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import mode_s_adsb_1090 as s2
-from ..base import Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
+from ..base import Demodulator, integrity_bits, integrity_from, joint_from, usable_handoff  # noqa: F401
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 
@@ -118,19 +130,21 @@ def decode_adsb(y, fs: float, max_msgs: int = 400, handoff: dict | None = None, 
         n_ok += 1
         passed.append(msgs[r])
         pbits.append(24.0 if kind == "clean" else 17.0)
-        pstats.append({"df": int(df)})
+        pstats.append({"df": int(df), "check_tries": 1})
         if n_ok >= max_msgs:
             break
     d.n_ok = n_ok
     d.events = s2.msg_events(fe, passed, fc, kind="message", bits=pbits, stats=pstats)
-    d.search = {"tried": d.n_tried}
+    for m, e in zip(passed, d.events):                  # the joint form: the verifier's term on the messages it accepted
+        e.log10_p = s2.LOG10_Q if m.get("accepted") else None
+    d.search = {"tried": d.n_tried, "windows": max(int(n_cand), 1)}
     n11 = dfs.get(11, 0)
     d.fields = {"icao": [f"{k:06X}" for k, _ in sorted(icaos.items(), key=lambda kv: -kv[1])[:12]], "df_counts": dfs,
                 "callsigns": sorted(calls)[:12], "n_preambles": n_cand, "messages_tried": d.n_tried, "corrected": n_corr,
                 "carrier_offset_hz": round(fe.f_off)}
     # check bits of the passed frames: CRC-24 for a clean DF17/18; 17 for a frame accepted after the 1-bit
-    # correction (one of 112 syndromes) and for DF11 (any of 128 II/SI remainders); net of the messages tried
-    # = integrity_bits(24 * (n_ok - n11 - n_corr) + 17 * (n_corr + n11), n_tried, n_ok); ok with a DF17/18 or two DF11
+    # correction (one of 112 syndromes) and for DF11 (any of 128 II/SI remainders); with the verifier's term of each
+    # accepted message, net of log2 C(preamble candidates, n_ok) (the joint form); ok with a DF17/18 or two DF11
     d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     if d.ok:
         d.evidence = f"{n_ok} Mode S frames with valid parity (" + ", ".join(f"DF{k} x{v}" for k, v in sorted(dfs.items())) + \
@@ -156,18 +170,21 @@ class ModeSAdsb1090(Demodulator):
     centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = 6.0
     integrity = ("CRC-24 parity (0x1FFF409): DF17/18 24 bits (17 after a single-bit correction), DF11 all-call 17 bits "
-                 "(II/SI overlay, two needed), net of the messages tried")
+                 "(II/SI overlay, two needed), each with its message's preamble + PPM term (34 bits) when the verifier "
+                 "accepted it, net of log2 C(preamble candidates, passed) (the joint form)")
     open_fields = ("icao", "df_counts", "callsigns", "n_preambles", "messages_tried", "corrected", "carrier_offset_hz")
     encryption = "none: Mode S and 1090ES carry no encryption (DF19 military extended squitter out of scope)"
     sources = ("ICAO Annex 10 Vol IV 3.1.2", "RTCA DO-260B", "dump1090 mode_s.c")
     evidence_form = "events"            # one event per message whose CRC-24 parity passes (24 / 17 bits)
+    joint_form = True                   # each with the verifier's term of the message it accepted (module docstring)
 
     def check_events(self, events, search):
-        """The integrity form over these messages (their bits net of log2 C(messages tried in the whole search,
-        passed)); ok with one DF17/18 or at least two DF11 among them."""
+        """The joint form over these messages (joint_from: their bits with the verifier's term of each accepted
+        message, net of log2 C(preamble candidates of the whole search, passed)); ok with one DF17/18 or at least two
+        DF11 among them."""
         if not events:
             return 0.0, False, False
-        bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
+        bits = joint_from(events, search.get("windows", len(events)))
         dfs = [e.stats.get("df") for e in events]
         return bits, any(x in (17, 18) for x in dfs) or sum(1 for x in dfs if x == 11) >= 2, False
 
