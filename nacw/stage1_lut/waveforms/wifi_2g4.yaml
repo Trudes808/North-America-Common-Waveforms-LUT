@@ -37,6 +37,9 @@ notes: Most networks sit on channels 1, 6, 11 (2412/2437/2462). A 10 or 20 MHz O
 # were pushed out of two real ties. The non-HT demodulator reports the other formats and the AWDL / P2P / NAN
 # frames of the channel in its fields; every Wi-Fi id runs on its own through `nacw decode --protocol`.
 waveforms: [wifi_ofdm_80211ag, wifi_80211b_dsss]
+# on a channel that carries plain 802.11a/g or b frames, together with them (not tried by the file pipeline: they are
+# not in waveforms:; the live ledger probes them after the channel settles, each into its own stack entry)
+coexist: [wifi_ht_80211n, wifi_direct_nan, wifi_awdl_apple]
 
 synth: {kind: wifi_ofdm, bw_hz: [20.0e6, 40.0e6], beacon_s: 102.4e-3, sifs_s: 10.0e-6, ack_s: [28.0e-6, 44.0e-6], packet_s: [0.1e-3, 3.0e-3], load: [0.05, 0.5]}
 sweep:

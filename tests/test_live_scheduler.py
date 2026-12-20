@@ -408,8 +408,9 @@ def test_library_coexist_field_is_validated(tmp_path):
     from nacw.core.library import check_coexist, coexisting
     check_coexist({"id": "x", "waveforms": ["a", "b"], "coexist": ["b"], "coexist_rare": ["b"]})
     assert coexisting({"coexist": ["b"], "coexist_rare": ["b"]}) == (["b"], ["b"])
+    check_coexist({"id": "x", "waveforms": ["a"], "coexist": ["b"]})                       # only probed by the live ledger
     with _pt.raises(ValueError):
-        check_coexist({"id": "x", "waveforms": ["a"], "coexist": ["b"]})                  # not in waveforms
+        check_coexist({"id": "x", "waveforms": ["a", "b"], "coexist": ["a"]})             # the main waveform cannot coexist with itself
     with _pt.raises(ValueError):
         check_coexist({"id": "x", "waveforms": ["a", "b"], "coexist": ["b"], "coexist_rare": ["a"]})   # rare not in coexist
     with _pt.raises(ValueError):

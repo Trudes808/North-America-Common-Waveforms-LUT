@@ -17,7 +17,8 @@ descriptor:
   spectral: {carrier_line: false, rolloff: steep}
   timing: {period_s: [{value: 1.0e-3, tol: 0.02}, {value: 10.0e-3, tol: 0.02}], duty: {min: 0.95, max: 1.0}}
 requires: [bandwidth, temporal]
-waveforms: [lte_m, lte_downlink, nr_fr1_dl]
+waveforms: [lte_downlink, lte_m, nr_fr1_dl]
+coexist: [lte_m]                     # an LTE-M cell is an LTE cell: LTE first, LTE-M probed after it settles (live)
 notes: "894-896 MHz, directly above this band, is the commercial aviation air-ground band: aircraft terminals transmit there
   (47 CFR 22.857; ground stations in 849-851 MHz above the band 5 uplink), Gogo ATG (EV-DO, moving to LTE in 2026), not
   cellular. Added 2026-12-19 (C083), https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=22&subpart=G"
