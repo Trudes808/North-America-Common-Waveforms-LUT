@@ -22,8 +22,10 @@ from nacw.core.types import Emission, Event, VerifyResult
 from nacw.pipeline import cascade
 from nacw.stage2_verify.base import Verifier, merge_search
 from nacw.stage2_verify.waveforms import atsc_tv as atsc2
+from nacw.stage2_verify.waveforms import wifi_ofdm_80211ag as wifi2
 from nacw.stage3_demod.waveforms import atsc_tv as atsc3
 from nacw.synth.waveforms import atsc_tv as atsc_tx
+from nacw.synth.waveforms import wifi_ofdm_80211ag as wifi_tx
 from nacw.synth.waveforms._base import add_noise, resample_complex
 
 
@@ -116,3 +118,25 @@ def test_first_channel_only_without_all_channels(two_stations, monkeypatch):
     monkeypatch.setattr(atsc3.DEMODULATOR, "all_channels", False)
     v = atsc2.VERIFIER.verify(Emission(source=two_stations, f_lo=518.2e6, f_hi=529.8e6))
     assert v.verified and "channels" not in v.measurements
+
+
+# ------------------------------------------------------------------------------------------ Wi-Fi (item 8)
+def test_wifi_box_over_two_networks_reports_both():
+    """Non-HT PPDUs on 2437 and on 2462 MHz (channels 6 and 11) in one 45 MHz box: both networks are reported; the
+    overlapping cuts between them (2442-2457 MHz) are not separate channels."""
+    rng = np.random.default_rng(66)
+    sy = wifi_tx.SYNTH
+    xa, _ = sy.frames(np.random.default_rng(3))
+    xb, _ = sy.frames(np.random.default_rng(4))
+    fs = 80e6
+    n = int(min(len(xa), len(xb)) * fs / sy.fs)
+    y = _mix([(xa, -12.5e6), (xb, 12.5e6)], sy.fs, fs, n, rng, sy.bw_hz)
+    src = SnippetSource(y, fs, 2449.5e6)
+    em = Emission(source=src, f_lo=2427.3e6, f_hi=2471.7e6)
+    assert len(wifi2.VERIFIER.centres(em)) == 6                      # every channel of the box, not the 4 nearest
+    v, d = cascade.run_stages("wifi_ofdm_80211ag", em)
+    assert v.verified, v.evidence
+    assert sorted(c["fc_hz"] for c in v.measurements["channels"]) == [2437e6, 2462e6]
+    assert {round(0.5 * (e.f_lo + e.f_hi), -6) for e in v.events} == {2437e6, 2462e6}
+    assert v.search["bits_a"] == 18 and v.search["n_lsig"] >= sum(c["score"] for c in v.measurements["channels"])
+    assert d is not None and d.ok and len(d.fields["channels"]) == 2

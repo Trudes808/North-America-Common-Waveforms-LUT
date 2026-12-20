@@ -53,8 +53,14 @@ class WifiNonHtVerifier(Verifier):
 
     evidence_form = "events"            # one event per PPDU that passes the format's checks (ofdm_verify.ppdu_events)
 
+    # every 20 MHz channel of the box is tried and every distinct one that verifies is reported (phase 6G,
+    # Verifier.merge_channels); the bound's bit counts are per format, the L-SIG decodes and PPDUs in class add over
+    # the channels searched
+    all_channels = True
+    search_constants = ("bits_a", "bits_b")
+
     def centres(self, em, cand=None):
-        return ofdm_verify.channel_centres(em.fc, em.bw)
+        return ofdm_verify.channel_centres(em.fc, em.bw, max_n=ofdm_verify.MAX_CENTRES_ALL)
 
     def bound_events(self, events, search):
         """The larger of the two Poisson terms over these PPDUs, with the N's of the whole search (L-SIG decodes,
