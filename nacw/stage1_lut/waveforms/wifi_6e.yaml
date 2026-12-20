@@ -22,6 +22,12 @@ descriptor:
 requires: [raster, bandwidth]
 notes: X410 only (N320 tunes to 6 GHz). Low-power indoor APs; mostly empty outdoors.
 
+# stage 2 / 3 (wave 2, W2-A). The cascade gives a track four tries and a waveform that skips (narrow box, cut
+# below 20 MSps) still uses one, so the list is short: with every Wi-Fi id listed, Bluetooth LE and 802.15.4
+# were pushed out of two real ties. The non-HT demodulator reports the other formats and the AWDL / P2P / NAN
+# frames of the channel in its fields; every Wi-Fi id runs on its own through `nacw decode --protocol`.
+waveforms: [wifi_he_80211ax, wifi_eht_80211be]
+
 synth: {kind: wifi_ofdm, bw_hz: [20.0e6, 80.0e6], scs_hz: 78.125e3, beacon_s: 102.4e-3, sifs_s: 16.0e-6, ack_s: [28.0e-6, 44.0e-6], packet_s: [0.1e-3, 3.0e-3], load: [0.05, 0.4]}
 sweep: {default: false, antenna_group: high, centers_hz: [6000.0e6, 6500.0e6], rates_hz: [200.0e6], gain_start_db: 45}
 radio_min: x410

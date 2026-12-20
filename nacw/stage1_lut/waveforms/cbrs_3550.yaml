@@ -23,6 +23,7 @@ variants:
   - {id: nr30, suffix: NR_30kHz, descriptor: {ofdm: {scs_hz: [30.0e3], cp_s: [2.34e-6, 2.86e-6]}}}
   - {id: lte15, suffix: LTE_15kHz, descriptor: {ofdm: {scs_hz: [15.0e3], cp_s: [4.69e-6]}}}
 requires: [bandwidth]
+waveforms: [nr_fr1_dl, nr_ul]
 
 synth: {kind: ofdm_tdd, scs_hz: 30.0e3, cp_s: 2.34e-6, bw_hz: [9.5e6, 19.0e6], pattern: DDDSU, slot_s: 0.5e-3}
 sweep:
