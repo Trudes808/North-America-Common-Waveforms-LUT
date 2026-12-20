@@ -26,6 +26,7 @@ The live loop (pipeline.scheduler) does not use this: there the claim is about t
 """
 from __future__ import annotations
 
+import bisect
 from dataclasses import dataclass, field, replace
 
 from ..core import registry
@@ -90,10 +91,16 @@ class Support:
     pad_f: float = 0.0
     window_fraction: float = WINDOW_FRACTION
     _cover: list = field(default_factory=list, repr=False)   # merged region time spans (unpadded) inside the analysed time
+    _index: tuple | None = field(default=None, repr=False)   # boxes sorted by start (owns)
 
     @property
     def always_on(self) -> bool:
         return self.coverage >= self.window_fraction
+
+    def spans(self) -> list[tuple[float, float]]:
+        """The track's own time: its padded regions inside the analysed time, merged (Emission.meta["spans"] in file
+        mode: a box-rule verifier that picks segments of its record, the uplinks, searches only these)."""
+        return _intersect(_merge([(a, b) for a, b, _, _ in self.boxes]), self.observed)
 
     @classmethod
     def of(cls, t, observed: list[tuple[float, float]] | None = None, pad_rows: float = PAD_ROWS, pad_bins: float = PAD_BINS,
@@ -114,6 +121,31 @@ class Support:
         boxes = [(r.t0 - pt, r.t0 + r.dur + pt, r.f_lo - pf, r.f_hi + pf) for r in regs]
         return cls(boxes, (t.f_lo - pf, t.f_hi + pf), obs, min(1.0, cov), pt, pf, window_fraction, cover)
 
+    def _near(self, t0: float, t1: float) -> list:
+        """The boxes whose time span meets [t0, t1] (boxes sorted by start once; a bisection instead of a scan)."""
+        if self._index is None:
+            order = sorted(self.boxes)
+            self._index = ([b[0] for b in order], order, max((b[1] - b[0] for b in order), default=0.0))
+        starts, order, longest = self._index
+        i = bisect.bisect_left(starts, t0 - longest - TIME_EPS)
+        j = bisect.bisect_right(starts, t1 + TIME_EPS)
+        return [b for b in order[i:j] if b[1] >= t0 - TIME_EPS]
+
+    def share(self, events: list[Event]) -> float:
+        """Fraction of the track's analysed boxes that hold at least one of these (own) events, in time and in
+        frequency: how much of the track a waveform explains. A track is a set of detector boxes grouped by frequency,
+        so one channel's track can hold two emitters (an advertiser and a hopper crossing its channel); the ladder
+        labels it with the waveform that explains most of its boxes (cascade.apply_ladder)."""
+        seen = {b for b in self.boxes if _overlap_len((b[0], b[1]), self.observed) > 0}
+        if not seen or not events:
+            return 0.0
+        hit = set()
+        for e in events:
+            for b in self._near(e.t0, max(e.t1, e.t0)):
+                if b in seen and (e.t1 > b[0] and e.t0 < b[1] if e.t1 > e.t0 else b[0] <= e.t0 <= b[1]) and freq_overlaps(e.f_lo, e.f_hi, b[2], b[3]):
+                    hit.add(b)
+        return len(hit) / len(seen)
+
     def owns(self, e: Event) -> bool:
         """Is this event the track's own evidence? (module docstring)"""
         span = (e.t0, e.t1)
@@ -129,7 +161,7 @@ class Support:
             return True
         if obs <= 0.0:
             return False                                     # the detector never looked at it: nobody's own
-        tiv = _merge([(a, b) for a, b, lo, hi in self.boxes if freq_overlaps(e.f_lo, e.f_hi, lo, hi)])
+        tiv = _merge([(a, b) for a, b, lo, hi in self._near(e.t0, e.t1) if freq_overlaps(e.f_lo, e.f_hi, lo, hi)])
         if not tiv:
             return False
         if e.t1 <= e.t0:

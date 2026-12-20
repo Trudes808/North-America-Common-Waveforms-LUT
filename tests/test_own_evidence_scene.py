@@ -170,3 +170,19 @@ def test_a_continuous_station_keeps_its_label_and_level():
     assert band.level >= Level.VERIFIED
     assert (own.label, own.level, own.confidence, own.waveform_id) == (band.label, band.level, band.confidence, band.waveform_id)
     assert own.verified_by == band.verified_by and own.in_band == []
+
+
+def test_a_hopper_crossing_the_advertising_channel_does_not_relabel_the_advertiser(scene):
+    """A detector groups boxes by frequency: the advertiser's track on 2426 MHz also holds the boxes of the BR/EDR
+    packets that hopped onto that channel. BR/EDR is tried first and confirms on those boxes of its own, but explains
+    a minority of the track's boxes: the search goes on, and the advertiser's waveform, which explains most of them,
+    labels the track. The BR/EDR result stays in decode_attempts."""
+    src, truth = scene
+    adv, hop = truth["bluetooth_le"], truth["bluetooth_classic"]
+    regs = [_region(a, b, adv["f"], adv["bw"]) for a, b in adv["bursts"]] + [_region(a, b, hop["f"], hop["bw"]) for a, b in hop["bursts"][:4]]
+    t = _track(regs, 0)
+    sup = Support.of(t, [(0.0, DUR)])
+    cl = _ladder(t, src, "bluetooth_le", {}, sup)
+    tried = dict(cl.attempts)
+    assert tried["bluetooth_classic"] == Level.CONFIRMED and list(tried).index("bluetooth_classic") < list(tried).index("bluetooth_le")
+    assert cl.waveform_id == "bluetooth_le" and cl.level == Level.CONFIRMED and cl.label.startswith("Bluetooth_LE")

@@ -12,6 +12,15 @@ Ties are named, not dropped (phase 2C): when stage 1 cannot separate two or thre
 all of them, "~A|B" (CANDIDATE, the best alternative's confidence, entry = the first alternative), and the ladder tries
 to break the tie (apply_ladder); the rows gain `alternatives` (JSON, one object per record) and `resolved_by`, the
 annotations nacw:alternatives / nacw:resolved_by.
+Own evidence (phase 5F): stage 2 / 3 search a channel of the whole recording once (cached per waveform and channel)
+and list what they found as events placed in time and frequency; each track is labelled only from the events inside its
+own detector regions (pipeline.attribution: the bound and the integrity bits of that subset recomputed by the
+waveform's own code, with the penalty of the whole search). What the band holds outside the track's regions is
+reported in the `in_band` column (nacw:in_band), never in the label or level; a track that fills at least half of the
+analysed time (an FM station, an LTE or ATSC carrier) owns its whole band. A waveform that skips no longer uses one of
+the four tries; a settled track also tries its record's `coexist:` waveforms (`coexist` column, nacw:coexist); a track
+whose boxes hold two emitters takes the waveform that explains most of them. `--band-evidence` restores the ladder
+before phase 5F. The live loop (pipeline.scheduler) keeps the channel-level ladder.
 CLI: `nacw classify`. Moved from lut_classify.py; stage modules are reached through nacw.core.registry by the
 `waveforms:` ids of the entries.
 """
@@ -35,7 +44,7 @@ from ..stage1_lut.measure import measure_band
 from ..stage1_lut.measure_batch import extract_backend, measure_all
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence, ladder
 
-VERSION = "nacw classify 0.4 (phase 2C: ties named, settled by the evidence ladder)"
+VERSION = "nacw classify 0.5 (phase 5F: each track labelled from its own evidence)"
 PREFIX = ESTIMATE_PREFIX
 
 
@@ -161,7 +170,7 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         if n_run >= max_protocols:
             break
         m = next((x for x in matches if x.entry["id"] == e["id"]), None)
-        v, d, ran = _stages_cached(pr, e, m, t, snr, capiq, cache)
+        v, d, ran = _stages_cached(pr, e, m, t, snr, capiq, cache, support)
         n_run += 1 if (ran or skips_use_tries) else 0
         v, d, level, conf, why = _own_level(pr, v, d, m.conf if m else 0.0, support, in_band)
         if v is not None:
@@ -170,9 +179,14 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
             cl.demod.append(d)
         cl.attempts.append((pr, level))
         results[pr] = (e["id"], v, d, level, conf)
-        if level >= Level.VERIFIED and (chosen is None or _rank(level, conf) > chosen[0]):
-            chosen = (_rank(level, conf), pr, e, v, d, level, conf, why)
-        if level == Level.CONFIRMED:
+        # file mode: a track groups boxes by frequency, so it can hold two emitters (an advertiser and a hopper crossing
+        # its channel); among the waveforms at the best level, the one whose own events lie in most of its boxes wins,
+        # and a CONFIRMED waveform ends the search only when it explains at least half of them
+        share = support.share(_events(v) + _events(d)) if (support is not None and level >= Level.VERIFIED) else 1.0
+        rank = _rank(level, conf) if support is None else (int(level), round(share, 6), conf)
+        if level >= Level.VERIFIED and (chosen is None or rank > chosen[0]):
+            chosen = (rank, pr, e, v, d, level, conf, why)
+        if level == Level.CONFIRMED and share >= MAJORITY:
             break
     cl.in_band = sorted(((w, lv) for w, lv in in_band.items() if lv > (results[w][3] if w in results else Level.DETECTED)),
                         key=lambda x: (-int(x[1]), x[0]))
@@ -226,9 +240,18 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
     return m, cl
 
 
-def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict | None):
+MAJORITY = 0.5            # file mode: a CONFIRMED waveform whose own events lie in fewer of the track's boxes does not end the search
+
+
+def _events(r) -> list:
+    return list(r.events or []) if r is not None else []
+
+
+def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict | None, support=None):
     """(v, d, ran) of one waveform for one track: the per-capture cache keyed by (waveform, channel) for the
-    fixed-channel waveforms (as before), else run_stages on the track's box. `ran`: the waveform did not skip."""
+    fixed-channel waveforms (as before), else run_stages on the track's box. `ran`: the waveform did not skip. With a
+    support (file mode) the Emission carries the track's own time in meta["spans"] (read only by box-rule verifiers
+    that choose segments of their record, the uplinks; never by a cached fixed-channel waveform)."""
     key = None
     if cache is not None and _fixed_channel(pr):
         cands = centre_for(pr, t.fc, t.bw, capiq.rate)
@@ -236,7 +259,8 @@ def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict
     if key is not None and key in cache:
         v, d = cache[key]
     else:
-        em = Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=snr, track_id=t.tid)
+        em = Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=snr, track_id=t.tid,
+                      meta={"spans": support.spans()} if support is not None else {})
         cand = Candidate(e["id"], e.get("label", ""), float(m.conf) if m else 0.0, waveforms=[pr])
         v, d = run_stages(pr, em, cand)
         if key is not None and ((v is not None and v.attempted) or (d is not None and (d.ok or "skipped" not in d.evidence))):
@@ -273,7 +297,7 @@ def _coexisting(cl: Classification, t: Track, e: dict, results: dict, snr: float
         if w in results:
             _, v, d, level, _ = results[w]
         else:
-            v, d, _ = _stages_cached(w, e, None, t, snr, capiq, cache)
+            v, d, _ = _stages_cached(w, e, None, t, snr, capiq, cache, support)
             v, d, level, _, _ = _own_level(w, v, d, 0.0, support, {})
             if v is not None:
                 cl.verify.append(v)
