@@ -82,7 +82,9 @@ BLUETOOTH = ["ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluet
 # the waveforms with a native verify_rows / demod_rows, by the package that converted them: phase 8P (ATSC's verifier),
 # phase 8F1 (the four Bluetooth waveforms, both stages), phase 8F2 (the cellular family). A waveform joins these lists
 # in the commit that makes it native, so the lists are the record of what is batched.
-NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"])
+WIFI_FRONT_END = ["wifi_awdl_apple", "wifi_direct_nan", "wifi_eht_80211be", "wifi_he_80211ax", "wifi_ht_80211n",
+                  "wifi_ofdm_80211ag", "wifi_vht_80211ac"]                     # phase 8F4: the shared OFDM front end
+NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + WIFI_FRONT_END)
 NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"])
 
 
