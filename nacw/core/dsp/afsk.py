@@ -64,6 +64,7 @@ import numpy as np
 from ..backend import xp_of
 from ..fec.gf2 import pack_bits
 from ._util import flat, is_scalar, per_row, scalar, unflat
+from .ragged import row_sums
 from .correlate import hard_pattern_search
 
 
@@ -153,7 +154,7 @@ def _rows_per_chunk(N: int, L_max: float, max_bytes: int) -> int:
 
 
 # ============================================================================================ discriminator
-def _discriminator_rows(x2, fs, mark_r, space_r, Lf, L_scalar, L_max, nv, balance, xp, max_bytes):
+def _discriminator_rows(x2, fs, mark_r, space_r, Lf, L_scalar, L_max, nv, balance, xp, max_bytes, width=None):
     B, N = x2.shape
     pad = int(math.ceil(L_max)) + 2
     cdt = xp.complex64
@@ -179,8 +180,9 @@ def _discriminator_rows(x2, fs, mark_r, space_r, Lf, L_scalar, L_max, nv, balanc
         if balance:
             win_ok = _whole_windows(Lf[i: i + step], nv[i: i + step], N, xp)
             cnt = xp.maximum(win_ok.sum(axis=1), 1).astype(xp.float32)
-            mm = xp.where(win_ok, em, 0).sum(axis=1) / cnt
-            ms = xp.where(win_ok, es, 0).sum(axis=1) / cnt
+            wd = None if width is None else width[i: i + step]
+            mm = row_sums(xp.where(win_ok, em, 0), wd) / cnt
+            ms = row_sums(xp.where(win_ok, es, 0), wd) / cnt
             em = em / xp.where(mm > 0, mm, 1)[:, None]
             es = es / xp.where(ms > 0, ms, 1)[:, None]
         den = em + es
@@ -202,16 +204,32 @@ def afsk_discriminator(x, fs: float, mark_hz, space_hz, baud, n_valid=None, bala
     return unflat(d, bshape)
 
 
+def _group_reduce(v, grp, how: str, xp):
+    """Per row, the max or min of v (B,) over the rows of its group (grp (B,) int64 ids in [0, B)): exact on both
+    backends, no host read."""
+    B = int(v.shape[0])
+    if v.dtype.kind == "f":
+        acc = xp.full(max(B, 1), -np.inf if how == "max" else np.inf, dtype=xp.float64)
+    else:
+        info = np.iinfo(np.int64)
+        acc = xp.full(max(B, 1), info.min if how == "max" else info.max, dtype=xp.int64)
+    (xp.maximum if how == "max" else xp.minimum).at(acc, grp, v.astype(acc.dtype))
+    return acc[grp].astype(v.dtype)
+
+
 # ============================================================================================ timing
-def _fourier_phase(w, T, xp):
-    """Start of bit 0 in [0, T) from the coefficient of w (B, M) at period T (B,) samples; and |X|."""
-    X = (w.astype(xp.float32) * _phasor(1.0 / T, w.shape[1], xp)).sum(axis=1)
+def _fourier_phase(w, T, xp, width=None):
+    """Start of bit 0 in [0, T) from the coefficient of w (B, M) at period T (B,) samples; and |X|. `width`: per-row
+    width of the sum (see `afsk_demod`'s `groups`)."""
+    X = row_sums(w.astype(xp.float32) * _phasor(1.0 / T, w.shape[1], xp), width)
     ph = xp.mod(-xp.angle(X) / (2 * math.pi) * T, T)
     return ph, xp.abs(X)
 
 
-def _drift(w, T, block_bits: int, max_drift: float, min_coherence: float, xp):
-    """Relative period correction per row from the block-to-block rotation of the bit-rate coefficient."""
+def _drift(w, T, block_bits: int, max_drift: float, min_coherence: float, xp, width=None, lbmin=None):
+    """Relative period correction per row from the block-to-block rotation of the bit-rate coefficient. `width`,
+    `lbmin`: per row, the width and the smallest block length of its group (see `afsk_demod`'s `groups`): a row's
+    block count is then its group's own, width // lbmin, as `M // Lb.min()` in a call of the group alone."""
     B, M = w.shape
     p = w.astype(xp.float32) * _phasor(1.0 / T, M, xp)
     P = _excl_cumsum(p, xp)
@@ -221,13 +239,27 @@ def _drift(w, T, block_bits: int, max_drift: float, min_coherence: float, xp):
     if nb < 2:
         return xp.zeros((B,), dtype=xp.float64)
     j = xp.arange(nb + 1, dtype=xp.float64)[None, :]
-    bnd = xp.clip(xp.rint(j * Lb[:, None]), 0, M).astype(xp.int64)
+    if width is None:
+        bnd = xp.clip(xp.rint(j * Lb[:, None]), 0, M).astype(xp.int64)
+    else:
+        bnd = xp.clip(xp.rint(j * Lb[:, None]), 0, width[:, None]).astype(xp.int64)
     Pb = xp.take_along_axis(P, bnd, axis=1)
     Xb = Pb[:, 1:] - Pb[:, :-1]                                          # (B, nb); blocks past the row are 0
-    R = (Xb[:, 1:] * xp.conj(Xb[:, :-1])).sum(axis=1)
-    prod = xp.abs(Xb[:, 1:]) * xp.abs(Xb[:, :-1])
-    mag = prod.sum(axis=1)
+    if width is None:
+        R = row_sums(xp.ascontiguousarray(Xb[:, 1:] * xp.conj(Xb[:, :-1])))
+        prod = xp.abs(Xb[:, 1:]) * xp.abs(Xb[:, :-1])
+        mag = row_sums(xp.ascontiguousarray(prod))
+    else:                                   # each row as in a call of its group alone: that call's block count
+        nbr = xp.floor_divide(width.astype(xp.float64), lbmin).astype(xp.int64)        # (B,) the group's block count
+        nprod = xp.maximum(nbr - 1, 0)
+        kk = xp.arange(nb - 1, dtype=xp.int64)[None, :]
+        Xb = xp.where(xp.arange(nb, dtype=xp.int64)[None, :] < nbr[:, None], Xb, 0)
+        R = row_sums(xp.ascontiguousarray(Xb[:, 1:] * xp.conj(Xb[:, :-1])), nprod)
+        prod = xp.where(kk < nprod[:, None], xp.abs(Xb[:, 1:]) * xp.abs(Xb[:, :-1]), 0)
+        mag = row_sums(xp.ascontiguousarray(prod), nprod)
     enough = (prod > 0).sum(axis=1) >= 3                                 # at least 4 blocks with data
+    if width is not None:
+        enough &= nbr >= 2
     coh = xp.abs(R) / xp.maximum(mag, 1e-30)
     rel = xp.angle(R).astype(xp.float64) / (2 * math.pi * float(block_bits))   # T / T' - 1
     rel = xp.clip(rel, -max_drift, max_drift)
@@ -236,27 +268,40 @@ def _drift(w, T, block_bits: int, max_drift: float, min_coherence: float, xp):
 
 def afsk_demod(x, fs: float, mark_hz, space_hz, baud, track: bool = True, n_valid=None, n_bits: int | None = None,
                balance: bool = False, block_bits: int = 32, max_drift: float = 0.01, min_coherence: float = 0.7,
-               max_bytes: int = 1 << 28) -> AfskBits:
+               max_bytes: int = 1 << 28, groups=None) -> AfskBits:
     """Non-coherent binary FSK demodulation with symbol-timing recovery of every row of (..., N) x (see module
     docstring). `n_valid` (per row) limits the samples used; `n_bits` fixes the output width (default: the
-    largest count, one host sync). Returns `AfskBits`."""
+    largest count, one host sync). Returns `AfskBits`.
+
+    `groups` ((B,) integers in [0, B), flat rows): rows with the same id are demodulated exactly as a call on those rows alone
+    whose width is the largest n_valid among them (the way `same.search` packs one emission's bursts): sums over a row
+    run over that width only and the drift's block count is that call's, so a row's result does not depend on the
+    other groups in the call (on NumPy bit-equal to the call alone; on CuPy through `ragged.row_sums`, whose sums do
+    not depend on padding). Columns past a group's own width and bit count are zero (NaN in bit_start)."""
     xp = xp_of(x)
     x2, bshape = flat(x)
     B, N = x2.shape
     _, mark_r, space_r, Lf, L_scalar, L_max, _ = _rows_params(x2, fs, mark_hz, space_hz, baud, xp)
     nv = _valid_lengths(n_valid, B, N, xp)
+    grp = width = lbmin = None
+    if groups is not None:
+        grp = xp.asarray(groups, dtype=xp.int64).reshape(B)
+        width = _group_reduce(nv, grp, "max", xp)                       # the width of the group's own call
+        lbmin = _group_reduce(Lf * float(block_bits), grp, "min", xp)  # its smallest drift block
     d = xp.empty((B, N), dtype=xp.float32)
     T = Lf.copy()
     phase = xp.zeros((B,), dtype=xp.float64)
     step = _rows_per_chunk(N, L_max, max_bytes)
     for i in range(0, B, step):                        # row chunks bound the work space
         sl = slice(i, i + step)
+        wd = None if width is None else width[sl]
         d[sl] = _discriminator_rows(x2[sl], fs, mark_r[sl], space_r[sl], Lf[sl], L_scalar, L_max, nv[sl], balance,
-                                    xp, max_bytes)
+                                    xp, max_bytes, width=wd)
         w = xp.where(_whole_windows(Lf[sl], nv[sl], N, xp), xp.abs(d[sl]), 0).astype(xp.float32)
         if track:
-            T[sl] = Lf[sl] / (1.0 + _drift(w, Lf[sl], int(block_bits), float(max_drift), float(min_coherence), xp))
-        phase[sl] = _fourier_phase(w, T[sl], xp)[0]
+            T[sl] = Lf[sl] / (1.0 + _drift(w, Lf[sl], int(block_bits), float(max_drift), float(min_coherence), xp,
+                                           width=wd, lbmin=None if lbmin is None else lbmin[sl]))
+        phase[sl] = _fourier_phase(w, T[sl], xp, width=wd)[0]
         del w
 
     room = nv.astype(xp.float64) - Lf - phase
@@ -275,7 +320,10 @@ def afsk_demod(x, fs: float, mark_hz, space_hz, baud, track: bool = True, n_vali
     d1 = xp.take_along_axis(d, xp.minimum(i0 + 1, N - 1), axis=1)
     soft = xp.where(valid, d0 + fr * (d1 - d0), 0).astype(xp.float32)
     bit_start = xp.where(valid, t, np.nan)
-    eye = (xp.abs(soft).sum(axis=1) / xp.maximum(count, 1)).astype(xp.float32)
+    if grp is None:
+        eye = (row_sums(xp.abs(soft)) / xp.maximum(count, 1)).astype(xp.float32)
+    else:                                   # summed over the group's own bit count (that call's output width)
+        eye = (row_sums(xp.abs(soft), _group_reduce(count, grp, "max", xp)) / xp.maximum(count, 1)).astype(xp.float32)
     sps = T
     return AfskBits(unflat(soft, bshape), unflat(count, bshape), unflat(phase, bshape), unflat(bit_start, bshape),
                     unflat(sps, bshape), unflat(float(fs) / sps, bshape), unflat(eye, bshape))
