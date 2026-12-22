@@ -411,7 +411,7 @@ class ModeSVerifier(fr.DeviceRows, Verifier):
             return None
         return log10_poisson_tail(math.log10(max(search.get("n", 1), 1)) + LOG10_Q, len(events))
 
-    row_bytes_factor = 8.0
+    row_bytes_factor = 5.0           # measured: device memory a call holds per byte of its rows
 
     def rows_on_device(self, X, nv, fs, rows):
         f = front_end_rows(X, nv, fs)

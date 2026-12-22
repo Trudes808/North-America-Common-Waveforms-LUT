@@ -506,7 +506,7 @@ class Uat978Verifier(fr.DeviceRows, Verifier):
         the detected bursts of the whole search (search["n"], search["n_bursts"]); None when neither path holds."""
         return bound([dict(e.stats) for e in events], int(search.get("n", 1)), int(search.get("n_bursts", 0)))[0]
 
-    row_bytes_factor = 12.0
+    row_bytes_factor = 4.0           # measured: device memory a call holds per byte of its rows
 
     def rows_on_device(self, X, nv, fs, rows):
         b = front_end_rows(X, nv, fs)

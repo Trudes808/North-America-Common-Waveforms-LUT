@@ -178,7 +178,7 @@ class FlexVerifier(fr.DeviceRows, Verifier):
             return None
         return log10_pattern_pfa(SYNC_BITS, SYNC_MAX_ERR, max(search.get("n", 1), 1), len(events), n_patterns=len(SYNC_BANK))
 
-    row_bytes_factor = 16.0
+    row_bytes_factor = 7.0           # measured: device memory a call holds per byte of its rows
 
     def rows_on_device(self, X, nv, fs, rows):
         b = fr.paging_front_end_rows(X, nv, fs)

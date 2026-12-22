@@ -51,6 +51,7 @@ import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.dsp import css
+from ...core.dsp import fsk_rows as fr
 from ...core.events import span_event
 from ...core.fec import lora as lc
 from ...core.types import DemodResult, Payload
@@ -97,7 +98,8 @@ def _framed_batch(state: dict, ps: list[dict], bw: float, sf: int) -> np.ndarray
     """Every framed packet of one (bw, sf) in one device pass: symbol timing to the chip, the one-symbol ambiguity settled
     by the SFD, the preamble's fractional bin, the data symbols, the sync word, the header (5 codewords, checksum), the
     payload codewords of each coding rate and the payload CRC-16 of complete frames. Returns (n, 14) int64 on the host:
-    the one transfer (module docstring)."""
+    the one transfer (module docstring); on the device the (14, n) device array, which decode_batch fetches with the
+    other groups'."""
     xp = state["xp"]
     z = state["z"][bw]
     nz = state["nz"][bw]
@@ -143,8 +145,8 @@ def _framed_batch(state: dict, ps: list[dict], bw: float, sf: int) -> np.ndarray
     pst = prs[:, None] + tau[:, None] + N * m8
     pval = (m8 < npw[:, None]) & (pst >= 0)
     Pp = css.folded_spectra(z, sf, xp.clip(pst, 0, None).reshape(-1), xp.repeat(rows, 8))
-    fr = xp.nanmedian(xp.where(pval, _parabolic(Pp, xp).reshape(n, 8), xp.nan), axis=1)
-    frac = xp.where(xp.abs(fr) > FRAC_MIN, xp.nan_to_num(fr), 0.0)
+    frb = xp.nanmedian(xp.where(pval, _parabolic(Pp, xp).reshape(n, 8), xp.nan), axis=1)
+    frac = xp.where(xp.abs(frb) > FRAC_MIN, xp.nan_to_num(frb), 0.0)
     # 4. data symbols and preamble bin with the fraction removed
     dst = ds[:, None] + N * xp.arange(L, dtype=xp.int64)[None, :]
     am, _ = css.window_scores(css.folded_spectra(z, sf, dst.reshape(-1), xp.repeat(rows, L),
@@ -224,7 +226,7 @@ def _framed_batch(state: dict, ps: list[dict], bw: float, sf: int) -> np.ndarray
     res = xp.stack([hdr_ok.astype(xp.int64), pl, cr, crc_on, tried, ok, pbits, crc_ok.astype(xp.int64),
                     complete.astype(xp.int64), pay[:, 0], sync, xp.minimum(8 + n_sym, avail), (frac * 1000).astype(xp.int64),
                     tau])
-    return to_host(res).T                                                   # the one transfer: 14 ints per packet
+    return res if xp is not np else res.T                                    # 14 ints per packet
 
 
 def _blind_batch(state: dict, ps: list[dict], bw: float, sf: int) -> np.ndarray:
@@ -245,6 +247,8 @@ def _blind_batch(state: dict, ps: list[dict], bw: float, sf: int) -> np.ndarray:
     ar = xp.arange(L, dtype=xp.int64)[None, :]
     A = am_all[md[:, 0:1], md[:, 1:2], xp.clip(md[:, 2:3] + ar, 0, Wmax - 1)]          # (n, L)
     ln = md[:, 3]
+    if xp is not np:
+        return _blind_gpu(A, ln, sf, sf_app, low)
     lf = _log2_fact_table(L * sf_app + 1, xp)
     best = xp.full(n, -1e30)
     bpar = xp.zeros((n, 5), dtype=xp.int64)
@@ -282,6 +286,77 @@ def _blind_batch(state: dict, ps: list[dict], bw: float, sf: int) -> np.ndarray:
     return to_host(res)                                                      # the one transfer: 6 numbers per packet
 
 
+BLIND = tuple((c, a) for c in (1, 2, 3, 4) for a in range(4 + c))            # (CR, block start) in the order _blind_batch tries
+
+_BLIND_SRC = r"""
+/* counts of one hypothesis: codewords tried (not constant, blocks of differing symbols) and of these held. A block's Lc
+   gray-mapped symbols, each rotated left by its place in the block, hold bit i of codeword r in bit r of word i
+   (core.fec.lora.deinterleave), so one XOR checks a parity equation of all its codewords at once. */
+template<typename T> __device__ void lora_blind(T& A, long long at, int len, int cr, int start, int delta, int M, int sf, int low, int* t, int* k) {
+    const int Lc = 4 + cr;
+    const unsigned int full = (1u << sf) - 1u;
+    *t = 0; *k = 0;
+    for (int b = 0; start + (b + 1) * Lc <= len; ++b) {
+        unsigned int w[8], any = 0u, all = full;
+        bool same = true;
+        const int s0 = (int)A[at + start + b * Lc];
+        for (int i = 0; i < Lc; ++i) {
+            const int a = (int)A[at + start + b * Lc + i];
+            same = same && a == s0;
+            unsigned int s = (unsigned int)((a - delta + M) & (M - 1));
+            if (low) s >>= 2;
+            unsigned int g = s ^ (s >> 1);
+            const int q = i % sf;
+            g = ((g << q) | (g >> (sf - q))) & full;
+            w[i] = g; any |= g; all &= g;
+        }
+        if (same) continue;
+        const unsigned int c = any & ~all;                /* neither all zero nor all one */
+        unsigned int bad;
+        if (cr == 1) bad = w[0] ^ w[1] ^ w[2] ^ w[3] ^ w[4];
+        else {
+            bad = (w[0] ^ w[1] ^ w[2] ^ w[4]) | (w[1] ^ w[2] ^ w[3] ^ w[5]);
+            if (cr >= 3) bad |= w[0] ^ w[1] ^ w[3] ^ w[6];
+            if (cr >= 4) bad |= w[0] ^ w[2] ^ w[3] ^ w[7];
+        }
+        *t += __popc(c); *k += __popc(c & ~bad);
+    }
+}
+"""
+
+
+def _blind_gpu(A, ln, sf: int, sf_app: int, low: bool):
+    """_blind_batch's search on the device: every (packet, hypothesis) counted by one thread, the first best by its net bits
+    (the same float64 expression), its counts read again: (6, n) device array."""
+    import cupy as cp
+    n, L = A.shape
+    M, H = 1 << sf, len(BLIND)
+    lf = _log2_fact_table(L * sf_app + 1, cp)
+    hyp = fr.device_const(("lora blind",), lambda: np.array(BLIND, dtype=np.int64).T.reshape(-1).copy())
+    net = cp.empty((n, H * M), dtype=cp.float64)
+    fr.kernel("lora_blind", "raw int64 A, raw int64 ln, raw int64 hyp, raw float64 lf, int64 L, int32 H, int32 M, int32 sf, int32 low", "float64 y", """
+        const long long p = i / ((long long)H * M), r = i - p * H * M, h = r / M;
+        int t, k;
+        const int cr = (int)hyp[h];
+        lora_blind(A, p * L, (int)ln[p], cr, (int)hyp[H + h], (int)(r - h * M), M, sf, low, &t, &k);
+        y = k > 0 ? (double)(cr * k) - (lf[t] - lf[k] - lf[t - k]) : -1e30;""", _BLIND_SRC)(
+        cp.ascontiguousarray(A), ln, hyp, lf, L, H, M, sf_app, int(low), net)
+    j = cp.argmax(net, axis=1).astype(cp.int64)
+    out = cp.empty((n, 6), dtype=cp.int64)
+    fr.kernel("lora_blind_of", "raw int64 A, raw int64 ln, raw int64 hyp, raw int64 j, raw float64 net, int64 L, int32 H, int32 M, int32 sf, int32 low",
+              "int64 y", """
+        const long long p = i / 6, r = j[p], h = r / M, q = i - 6 * p;
+        const double v = net[p * H * M + r];
+        y = 0;
+        if (q == 0) y = (long long)rint((v > -1e30 ? v : -1e30) * 1000.0);
+        else if (v > -1e30) {
+            int t, k;
+            lora_blind(A, p * L, (int)ln[p], (int)hyp[h], (int)hyp[H + h], (int)(r - h * M), M, sf, low, &t, &k);
+            y = q == 1 ? hyp[h] : q == 2 ? hyp[H + h] : q == 3 ? r - h * M : q == 4 ? t : k;
+        }""", _BLIND_SRC)(cp.ascontiguousarray(A), ln, hyp, j, net, L, H, M, sf_app, int(low), out)
+    return out.T
+
+
 def decode_batch(state: dict, packets_rows: list[list[dict]], max_packets: int = 32) -> list[list[dict]]:
     """Stage 3 of a batch: every packet of every row (at most max_packets per row, best bound first), framed ones and
     unframed ones each batched per (bw, sf) on the device. Returns per row the per-packet results (host dicts of a few
@@ -296,8 +371,12 @@ def decode_batch(state: dict, packets_rows: list[list[dict]], max_packets: int =
             out[r].append(res)
             key = (p["bw"], p["sf"])
             (groups_f if p["frame"].get("data_start") is not None else groups_b).setdefault(key, []).append((p, res))
+    got = [_framed_batch(state, [p for p, _ in items], *key) for key, items in groups_f.items()]
+    got += [_blind_batch(state, [p for p, _ in items], *key) for key, items in groups_b.items()]
+    if state["xp"] is not np:
+        got = [v.T for v in fr.fetch(*got)]                                  # one transfer for the call
     for (bw, sf), items in groups_f.items():
-        rows = _framed_batch(state, [p for p, _ in items], bw, sf)
+        rows = got.pop(0)
         for (p, res), v in zip(items, rows):
             hdr, pl, cr, crc_on, tried, ok, pbits, crc_ok, complete, mhdr, sync, nsym, frac_m, tau = (int(x) for x in v)
             res.update(framed=True, header_ok=bool(hdr), cw_tried=tried, cw_held=ok, parity_bits=float(pbits),
@@ -310,7 +389,7 @@ def decode_batch(state: dict, packets_rows: list[list[dict]], max_packets: int =
                 if crc_ok:
                     res["mhdr"] = mhdr
     for (bw, sf), items in groups_b.items():
-        rows = _blind_batch(state, [p for p, _ in items], bw, sf)
+        rows = got.pop(0)
         M = 1 << sf
         for (p, res), v in zip(items, rows):
             net_m, cr, a, dl, tried, ok = (int(x) for x in v)
@@ -414,7 +493,7 @@ def decode_lora(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> D
     return demod_batch(y, fs, [fc], handoffs=[handoff] if handoff is not None and handoff.get("_state") is not None else None)[0]
 
 
-class Lora(Demodulator):
+class Lora(fr.DeviceDemodRows, Demodulator):
     """LoRa CSS: header checksum, Hamming parity, payload CRC-16."""
 
     waveform_id = WAVEFORM_ID
@@ -439,8 +518,18 @@ class Lora(Demodulator):
     evidence_form = "events"            # one event per packet whose checks hold (bits = c, check_tries = m, log10_p = run term)
     joint_form = True
 
+    stage2 = s2.VERIFIER
+
+    def frames_of(self, batch, hs):
+        return decode_batch(batch, [h["_packets"] for h in hs])
+
+    def decode(self, iq, fs, handoff, fc, data):
+        if data is None:
+            return decode_lora(iq, fs, handoff, fc=fc)
+        return _result(data, float(handoff["f_off"]), fc, float(handoff["_state"]["n"][handoff["_row"]]))
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_lora(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
+        return self.demod_row(iq, fs, fc, ver)
 
     def demod_batch(self, x, fs: float, fcs, vers=None, n_valid=None) -> list:
         """Batched stage 3: rows of x at fs around fcs (R,); with the VerifyResults of LoraVerifier.verify_batch on the

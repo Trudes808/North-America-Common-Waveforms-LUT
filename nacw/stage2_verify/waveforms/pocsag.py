@@ -268,7 +268,7 @@ class PocsagVerifier(fr.DeviceRows, Verifier):
         """bound_of: the best chain bound over these syncs with the whole search's windows (search["n"])."""
         return bound_of(events, int(search.get("n", 1)))
 
-    row_bytes_factor = 16.0
+    row_bytes_factor = 7.0           # measured: device memory a call holds per byte of its rows
 
     def rows_on_device(self, X, nv, fs, rows):
         b = fr.paging_front_end_rows(X, nv, fs)

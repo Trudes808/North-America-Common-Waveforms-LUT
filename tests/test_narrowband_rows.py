@@ -23,9 +23,9 @@ from nacw.core.types import StageRow
 
 BACKENDS = [pytest.param("numpy"), pytest.param("cupy", marks=pytest.mark.gpu)]
 VERIFY = ("p25_phase1", "dmr", "pocsag", "flex", "dect", "itron_ert", "uat_978", "mode_s_adsb_1090",
-          "ieee802154_oqpsk")
+          "ieee802154_oqpsk", "lora_us915")
 DEMOD = ("p25_phase1", "dmr", "pocsag", "flex", "dect", "itron_ert", "uat_978", "mode_s_adsb_1090",
-          "ieee802154_oqpsk")
+          "ieee802154_oqpsk", "lora_us915")
 # SNR of the signal rows (dB); three rows in a call are weaker, near the waveform's threshold
 SNR = {"lora_us915": 12.0}
 # a printed measurement that is a float32 reduction may round to the next unit on the device
@@ -342,3 +342,39 @@ def test_uat_hypotheses_decoded_together_equal_the_scalar_coder():
             assert (a.kind, a.data, a.errors, a.tried) == (h.kind, h.data, h.errors, h.tried) and abs(a.check_bits - h.check_bits) < 1e-9
             n += bool(h.kind)
     assert n >= 10
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("bw,sf", [(125e3, 7), (62.5e3, 5), (62.5e3, 12)])         # the last with low-data-rate optimisation
+def test_lora_blind_search_equals_the_host(bw, sf):
+    """The unframed packets' hypothesis search: the fused device kernel gives _blind_batch's six numbers on coded symbols, on
+    random ones (many tied hypotheses) and on constant runs."""
+    cp = _cp()
+    from nacw.core.fec import lora as lc
+    from nacw.stage2_verify.waveforms import lora_us915 as v2
+    from nacw.stage3_demod.waveforms import lora_us915 as d3
+    assert v2.ldro(sf, bw) == (sf == 12)
+    rng = np.random.default_rng(9)
+    M, W = 1 << sf, 60
+    am = rng.integers(0, M, (6, v2.GRID, W))
+    app = sf - 2 if v2.ldro(sf, bw) else sf
+    for r, cr in ((0, 1), (1, 3)):                          # rows of codewords that hold, at an offset
+        Lc = 4 + cr
+        for b in range((W - 5) // Lc):
+            c = rng.integers(0, 2, (app, Lc))
+            c0, c1, c2, c3 = c[:, 0], c[:, 1], c[:, 2], c[:, 3]
+            par = [c0 ^ c1 ^ c2 ^ c3] if cr == 1 else [c0 ^ c1 ^ c2, c1 ^ c2 ^ c3, c0 ^ c1 ^ c3]
+            c[:, 4:] = np.stack(par, axis=1)
+            for i in range(Lc):
+                g = sum(int(c[q, i]) << (app - 1 - (i - q - 1) % app) for q in range(app))
+                s = g
+                for k in range(1, sf):
+                    s ^= g >> k                              # Gray: g = s ^ (s >> 1)
+                am[r, 3, 5 + b * Lc + i] = ((s << (sf - app)) + 11) % M
+    am[2] = 4
+    ps = [{"row": r, "g": 3, "w0": 5, "n": n} for r, n in ((0, 50), (1, 55), (2, 40), (3, 55), (4, 17), (5, 6))]
+    host = d3._blind_batch({"xp": np, "am": {(bw, sf): am}}, ps, bw, sf)
+    dev = d3._blind_batch({"xp": cp, "am": {(bw, sf): cp.asarray(am)}}, ps, bw, sf)
+    ok = host[:, 5] > 0
+    assert ok[0] and ok[1] and not ok[2] and np.array_equal(host[ok], to_host(dev).T[ok])
+    assert not to_host(dev).T[~ok, 1:].any() and lc.CHECK_BITS[int(host[0, 1])] == 1

@@ -505,7 +505,7 @@ class ItronErtVerifier(fr.DeviceRows, Verifier):
             return None
         return log10_pfa_hits([dict(e.stats) for e in events], int(search.get("n21", 0)), int(search.get("n24", 0)))[0]
 
-    row_bytes_factor = 12.0
+    row_bytes_factor = 5.0           # measured: device memory a call holds per byte of its rows
 
     def rows_on_device(self, X, nv, fs, rows):
         b = fr.front_end_rows(X, nv, fs, **FRONT)

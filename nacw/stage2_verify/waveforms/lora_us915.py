@@ -48,6 +48,7 @@ import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.dsp import css
+from ...core.dsp import fsk_rows as fr
 from ...core.events import span_event
 from ..base import VERIFY_MAX_LOG10_PFA, Verifier, log10_gamma_tail, poisson_bound
 
@@ -132,6 +133,54 @@ def _scan(state: dict, bw: float, sf: int, nz_valid: np.ndarray):
     return rr // GRID, rr % GRID, a, b, ssum, W
 
 
+def _scan_all(state: dict, jobs: list) -> tuple[np.ndarray, np.ndarray]:
+    """_scan of every hypothesis (jobs: ((bw, sf), windows per row)) on the device, the runs of all of them found in one
+    pass over one flat table: (row, grid, start, stop, hypothesis) (5, k) and the float64 sums, on the host, in the order
+    the hypotheses' own scans give them. Three reads for the call."""
+    import cupy as cp
+    R = jobs[0][1].shape[0]
+    Wm = [int(W.max()) for _, W in jobs]
+    size = np.array([R * GRID * (w + 1) for w in Wm], dtype=np.int64)       # one False past every grid row: runs end there
+    off = np.concatenate([[0], np.cumsum(size)])
+    hit, lps = cp.zeros(int(off[-1]), dtype=bool), cp.zeros(int(off[-1]), dtype=cp.float64)
+    for ((bw, sf), W), wm, o in zip(jobs, Wm, off.tolist()):
+        z, var = state["z"][bw], state["var"][bw].astype(cp.float32)
+        N = css.OS << sf
+        # the windows that exist, row after row: (row, grid, window) of each and its place in the flat table
+        r = np.repeat(np.arange(R), GRID * W)
+        k = np.concatenate([np.tile(np.arange(w), GRID) for w in W.tolist()]) if len(r) else r
+        g = np.concatenate([np.repeat(np.arange(GRID), w) for w in W.tolist()]) if len(r) else r
+        am_all = cp.zeros((R, GRID, wm), dtype=cp.int64)
+        state["am"][(bw, sf)] = am_all
+        step = max(1, CHUNK_ELEMENTS // N)
+        for a in range(0, len(r), step):
+            rr, gg, kk = r[a: a + step], g[a: a + step], k[a: a + step]
+            t = fr._i64(rr, gg * (N // GRID) + N * kk, (rr * GRID + gg) * (wm + 1) + kk).reshape(3, -1)
+            P = css.folded_spectra(z, sf, t[1], t[0])
+            n = len(rr)
+            am, lp, h = cp.empty(n, dtype=cp.int64), cp.empty(n, dtype=cp.float64), cp.empty(n, dtype=bool)
+            css.scan_windows_gpu(P, var[t[0]], HIT_LOG10_P, PURITY_MIN, WINDOW_FLOOR, am, lp, h)
+            at = t[2]
+            hit[o + at], lps[o + at] = h, lp
+            am_all.reshape(-1)[at - at // (wm + 1)] = am
+    edge = cp.empty(int(off[-1]), dtype=bool)
+    fr.kernel("lora_edges", "raw bool h", "bool e", "e = h[i] != (i > 0 && h[i - 1]);")(hit, edge)
+    at = cp.asnumpy(cp.flatnonzero(edge)).astype(np.int64)
+    a, b = at[0::2], at[1::2]
+    keep = b - a >= RUN_MIN
+    a, b = a[keep], b[keep]
+    if not len(a):
+        return np.zeros((5, 0), dtype=np.int64), np.zeros(0)
+    ssum = cp.empty(len(a), dtype=cp.float64)
+    fr.kernel("lora_sum", "raw float64 v, raw int64 t, int64 H", "float64 s", "s = 0.0; for (long long j = t[i]; j < t[H + i]; ++j) s += v[j];")(
+        lps, fr._i64(a, b), len(a), ssum)
+    h = np.searchsorted(off, a, side="right") - 1
+    w1 = np.array(Wm, dtype=np.int64)[h] + 1
+    q = (a - off[h]) // w1
+    s0 = a - off[h] - q * w1
+    return np.stack([q // GRID, q % GRID, s0, s0 + (b - a), h]), cp.asnumpy(ssum)
+
+
 def search_batch(x, fs: float, n_valid=None, hyps=None):
     """Batched stage-2 search over rows of x ((R, N) or (N,), NumPy or CuPy) with per-row valid lengths n_valid (R,)
     (default N): (packets, state). packets[r] is the list of row r's packets (host dicts of a few numbers each, best bound
@@ -148,9 +197,10 @@ def search_batch(x, fs: float, n_valid=None, hyps=None):
     state = {"xp": xp, "fs": fs, "z": {}, "var": {}, "fz": {}, "am": {}, "f_off_dev": f_off, "nz": {}}
     n_search = np.zeros(R)
     found = []
+    jobs = []                                            # device: (bw, sf, windows per row, noise per row) of every hypothesis
     for bw, sf in (hyps or list(_hypotheses(int(nv.max()), fs))):
         if bw not in state["z"]:
-            z, fz = css.to_chip_rate(x2, fs, f_off, bw)
+            z, fz = css.to_chip_rate_rows(x2, fs, f_off, bw, nv)
             nz = np.minimum(np.round(nv * fz / fs).astype(np.int64), z.shape[-1])
             state["z"][bw], state["fz"][bw], state["nz"][bw] = z, fz, nz
             state["var"][bw] = css.noise_variance(z, n_valid=xp.asarray(nz))
@@ -158,16 +208,24 @@ def search_batch(x, fs: float, n_valid=None, hyps=None):
         N = css.OS << sf
         if int(((nz - N) // N).max()) < RUN_MIN:
             continue
-        row, grid, a, b, ssum, W = _scan(state, bw, sf, nz)
+        if xp is not np:
+            W = np.maximum((nz - N) // N, 0)
+            jobs.append(((bw, sf), W))
+        else:
+            row, grid, a, b, ssum, W = _scan(state, bw, sf, nz)
+            hid = xp.full(row.shape, len(found), dtype=xp.int64)
+            found.append(((bw, sf), xp.stack([row, grid, a, b, hid]), ssum))
         n_search += GRID * np.where(W >= RUN_MIN, W, 0).astype(np.float64) ** 2
-        hid = xp.full(row.shape, len(found), dtype=xp.int64)
-        found.append(((bw, sf), xp.stack([row, grid, a, b, hid]), ssum))
     state["n"] = n_search
-    if not found:
+    if not found and not jobs:
         return [[] for _ in range(R)], state
-    ints = to_host(xp.concatenate([f[1] for f in found], axis=1))           # the one transfer of the runs
-    sums = to_host(xp.concatenate([f[2] for f in found]))
-    keys = [f[0] for f in found]
+    if jobs:
+        ints, sums = _scan_all(state, jobs)
+        keys = [j[0] for j in jobs]
+    else:
+        ints = np.concatenate([f[1] for f in found], axis=1)
+        sums = np.concatenate([f[2] for f in found])
+        keys = [f[0] for f in found]
     runs_by_row: list[list[dict]] = [[] for _ in range(R)]
     for (r, g, a, b, h), s in zip(ints.T.tolist(), sums.tolist()):
         bw, sf = keys[h]
@@ -275,6 +333,7 @@ def _frame_batch(state: dict, kept: list[list[dict]]) -> None:
         for p in row:
             p["frame"] = {"preamble": 0}
             by.setdefault((p["bw"], p["sf"]), []).append(p)
+    reads: list = []
     for (bw, sf), ps in by.items():
         M = 1 << sf
         N = css.OS * M
@@ -332,19 +391,20 @@ def _frame_batch(state: dict, kept: list[list[dict]]) -> None:
         sw_ok = (s1 % 8 == 0) & (s2 % 8 == 0) & (lpu[:, 8] <= HIT_LOG10_P) & (lpu[:, 9] <= HIT_LOG10_P)
         sw = xp.where(sw_ok, ((s1 // 8) << 4) | (s2 // 8), -1)
         rep = ((A[:, 1:] == A[:, :-1]) & inrun[:, 1:]).sum(axis=1)                # repeated consecutive values
-        res = to_host(xp.stack([has_pre.astype(xp.int64), j0 - i0, sfd.astype(xp.int64), s0 + 2 * N + N // 4,
-                                s0 - (2 + npre) * N, npre, mode, sw, rep]))       # the transfer: 9 ints per run
+        reads.append(xp.stack([has_pre.astype(xp.int64), j0 - i0, sfd.astype(xp.int64), s0 + 2 * N + N // 4,
+                               s0 - (2 + npre) * N, npre, mode, sw, rep]))
+    for ps, res in zip(by.values(), fr.fetch(*reads) if xp is not np else reads):       # the transfer: 9 ints per run
         for k, p in enumerate(ps):
             hp, pre, sf_ok, ds, ps0, npw, pbin, swd, nrep = (int(v) for v in res[:, k])
             p["rep_share"] = nrep / max(p["n"] - 1, 1)
             if not hp:
                 continue
-            fr = {"preamble": pre, "preamble_bin": pbin}
+            sync = {"preamble": pre, "preamble_bin": pbin}
             if sf_ok:
-                fr.update(sfd=True, data_start=ds, preamble_start=ps0, preamble_windows=npw)
+                sync.update(sfd=True, data_start=ds, preamble_start=ps0, preamble_windows=npw)
                 if swd >= 0:
-                    fr["sync_word"] = swd
-            p["frame"] = fr
+                    sync["sync_word"] = swd
+            p["frame"] = sync
 
 
 def lora_structured(p: dict) -> bool:
@@ -383,14 +443,14 @@ def _link(packets: list[dict]) -> list[dict]:
 def packet_events(packets: list[dict], fc: float, f_off: float) -> list:
     out = []
     for k, p in enumerate(packets):
-        fr = p["frame"]
+        sync = p["frame"]
         out.append(span_event(p["t0"], p["t1"], fc + f_off, p["bw"], "LoRa packet", log10_p=float(p["log10_p"]), group=k,
                               stats={"bw": p["bw"], "sf": p["sf"], "windows": int(p["n"]),
-                                     "preamble": int(fr.get("preamble", 0)), "sfd": bool(fr.get("sfd", False))}))
+                                     "preamble": int(sync.get("preamble", 0)), "sfd": bool(sync.get("sfd", False))}))
     return out
 
 
-class LoraVerifier(Verifier):
+class LoraVerifier(fr.DeviceRows, Verifier):
     """LoRa CSS: dechirped symbol runs at one BW / SF, preamble, sync word, SFD."""
 
     waveform_id = WAVEFORM_ID
@@ -412,6 +472,15 @@ class LoraVerifier(Verifier):
                "gr-lora_sdr (EPFL): modulate_impl.cc, fft_demod_impl.cc")
     evidence_form = "events"            # one event per LoRa packet (run of dechirped symbols), log10_p its own bound
 
+    row_bytes_factor = 12.0           # measured: device memory a call holds per byte of its rows
+
+    def rows_on_device(self, X, nv, fs, rows):
+        import cupy as cp
+        x = cp.zeros((len(X), int(nv.max())), dtype=cp.complex64)
+        for i, (y, n) in enumerate(zip(X, nv.tolist())):
+            x[i, :n] = y[:n]
+        return self.verify_batch(x, fs, [r.fc for r in rows], n_valid=nv)
+
     def verify_iq(self, iq, fs, fc):
         return self.verify_batch(iq, fs, [fc])[0]
 
@@ -426,11 +495,12 @@ class LoraVerifier(Verifier):
 
     def _result_of(self, packets: list[dict], st: dict, r: int, fc: float):
         f_off = float(st["f_off"][r])
+        batch = {} if st["xp"] is np else {"_batch": st}      # stage 3 decodes the rows of one device call together
         events = packet_events(packets, fc, f_off)
         search_size = {"n": float(st["n"][r])}
         meas = {"carrier_offset_hz": round(f_off), "packets": len(packets), "dechirp_runs": int(st["runs"][r])}
         if not packets:
-            return self.result(None, 0.0, "no dechirped symbol run", meas, {"_packets": [], "f_off": f_off, "_state": st},
+            return self.result(None, 0.0, "no dechirped symbol run", meas, {"_packets": [], "f_off": f_off, "_state": st, "_row": r, **batch},
                                events=events, search=search_size)
         best = packets[0]
         fr = best["frame"]
@@ -444,7 +514,7 @@ class LoraVerifier(Verifier):
               + (f", preamble of {fr['preamble']}" if fr.get("preamble") else "")
               + (f", sync word 0x{sw:02X} ({SYNC_WORDS.get(sw, 'other')})" if sw is not None else "")
               + (", SFD" if fr.get("sfd") else "") + f"; {len(packets)} packet(s), log10 Pfa {pfa:.1f}")
-        handoff = {"_packets": packets, "f_off": f_off, "packets": len(packets), "runs": st["runs"][r], "_state": st, "_row": r}
+        handoff = {"_packets": packets, "f_off": f_off, "packets": len(packets), "runs": st["runs"][r], "_state": st, "_row": r, **batch}
         return self.result(pfa, score=float(-pfa), evidence=ev, measurements=meas, handoff=handoff, events=events,
                            search=search_size)
 

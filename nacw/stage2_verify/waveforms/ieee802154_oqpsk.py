@@ -289,7 +289,7 @@ class Ieee802154Verifier(fr.DeviceRows, Verifier):
             return None
         return log10_pattern_pfa(len(SYNC_TEMPLATE), SYNC_MAX_ERR, max(search.get("n", 1), 1), len(events), n_patterns=2)
 
-    row_bytes_factor = 8.0
+    row_bytes_factor = 4.0           # measured: device memory a call holds per byte of its rows
 
     def rows_on_device(self, X, nv, fs, rows):
         b = fr.front_end_rows(X, nv, fs, **FRONT)

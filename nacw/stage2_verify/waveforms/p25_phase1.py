@@ -369,7 +369,7 @@ class P25Phase1Verifier(fr.DeviceRows, Verifier):
         hs = sorted((dict(e.stats) for e in events), key=lambda h: h["sample"])
         return bound_of(hs, int(search.get("n", 1)), float(search.get("log10_p", 0.0)))
 
-    row_bytes_factor = 12.0
+    row_bytes_factor = 7.0           # measured: device memory a call holds per byte of its rows
 
     def rows_on_device(self, X, nv, fs, rows):
         b = front_end_rows(X, nv, fs)

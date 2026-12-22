@@ -371,7 +371,7 @@ class DmrVerifier(fr.DeviceRows, Verifier):
         whole search's windows); a subset of fewer than MIN_HITS syncs does not verify (None)."""
         return bound_of(events, search) if len(events) >= MIN_HITS else None
 
-    row_bytes_factor = 12.0
+    row_bytes_factor = 7.0           # measured: device memory a call holds per byte of its rows
 
     def rows_on_device(self, X, nv, fs, rows):
         b = front_end_rows(X, nv, fs)
