@@ -66,7 +66,7 @@
 **Grouping is not where the device time comes from:**
 - On these captures the grouped ladder batches almost nothing across tracks.
 - Counted on the device engine:
-  - UHF TV: ATSC's `verify_many` took 5 emissions. Its native `verify_rows` ran with 1 row per call, because the byte cap allows one 1 s ATSC window per call (8.6 M samples × 8 B × 10).
+  - UHF TV: ATSC's `verify_many` took 5 emissions. Its native `verify_rows` ran with 1 row per call, because the byte cap allows one row per call: a cut of the 2.1 s analysed part at 7.8 MSps is 16.8 M samples, × 8 B × `row_bytes_factor` 10, against 256 MB.
   - Narrow 2.4 GHz: `bluetooth_le` got 19 emissions in 5 calls but cut 1 row (the rest are off the advertising channels or served by the per-capture cache).
 - The heavy waveforms (BR/EDR, LE data, Wi-Fi, NR, LTE, the uplinks, NB-IoT) have their own `verify()` and are called per emission.
 - So the 4.1x is the device arrays themselves.
@@ -317,7 +317,7 @@ At 0.5x and 2x (device, table run):
 
 ### Every difference the device engine shows against the host
 
-- **On the nine stress captures (`NACW_SLOW_REAL=1`):** the 1 932-odd track rows, the box columns and the box summaries reproduce the pinned host rows under the device rule.
+- **On the nine stress captures (`NACW_SLOW_REAL=1`):** every track row, its box columns and every box summary reproduce the pinned host rows under the device rule.
   - The only cell outside the batch allowances: UHF TV track 50's `verified_by`, the ATSC pilot SNR, -7.6 dB on the host and -7.8 dB on the device (0.19 dB).
   - Cause: SciPy's and CuPy's FFT-length rules in `vsb.pilot_search` (phase 8A audit, section 3).
   - It is named in `KNOWN_DEVICE_FLIPS` with 0.25 dB for that cell alone. It is not a flip: labels, levels, counts and the bound are equal.
@@ -405,7 +405,7 @@ At 0.5x and 2x (device, table run):
 - **NB-IoT's batched entry point is not row-independent** (frames of the shortest row). A strict xfail names the fix in the waveform's own files. I did not change them.
 - **Batching across tracks barely happens on today's captures** (UHF TV: ATSC 1 row per call; narrow 2.4 GHz: 1 row).
   - The heavy waveforms keep their own `verify()` and so are called per emission.
-  - ATSC's 1 s windows exceed the 256 MB cap at more than one row.
+  - ATSC's cuts (16.8 M samples on UHF TV) exceed the 256 MB cap at more than one row.
   - What would make rounds pay: the family packages moving their custom loops onto the base carrier loop with a native `verify_rows` (BR/EDR and LE data first, then Wi-Fi, NR).
 - **The live loop's direct verifier calls** (spot checks, identity links, re-checks) are guarded and counted. An "error ..." result that a waveform makes outside `verify_iq` there is not re-run on the host.
 - **The largest |Δ log10 Pfa| of the final device runs was not extracted;** every printed bound is within 0.1.
