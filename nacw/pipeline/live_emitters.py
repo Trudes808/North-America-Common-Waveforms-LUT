@@ -128,6 +128,7 @@ class Spot:
     level: Level = Level.DETECTED
     eid: str = ""
     done: bool = False
+    recheck: bool = False                                  # listed because the emitter held there was missed: not retired for its sake
 
 
 @dataclass
@@ -153,6 +154,7 @@ class Band:
     first_t: float = -math.inf                             # stream time of its first frame
     fresh: bool = False                                    # a box waits that came after the last scan
     waiting: set = field(default_factory=set)
+    relisted: dict = field(default_factory=dict)           # entry -> when its channel was searched for a newcomer
     asked: set = field(default_factory=set)                # FM channels a box outside the covered columns named (looked at again by each scan)
 
     def ranges(self, w: str) -> list[tuple]:
@@ -183,6 +185,7 @@ class LiveEmitters:
         self._emit_cost: dict[str, float] = {}
         self._emit_wins: dict[str, list] = {}             # waveform -> [channels that held it, channels tried]
         self._scan_s = 0.01
+        self._emit_merged = 0                              # merged boxes explained since the last check of one
 
     # ------------------------------------------------------------------ the tuned band
     def _eband(self, d) -> Band | None:
@@ -268,6 +271,48 @@ class LiveEmitters:
             return False
         inside = max((_overlap(lo, hi, d.f_lo, d.f_hi) for w in b.records for lo, hi in b.ranges(w)), default=0.0)
         return inside >= 0.5 * d.bw
+
+    def _maybe_emit_check(self, d, hits: list) -> None:
+        """A merged box says nothing new about the channels in it: every spot_check_every-th merged box, one of the emitters that
+        explain it (in turn, each at most once per emit_spot_interval_s) is spot-checked on its own channel, so that a newcomer on a
+        held channel is found although the detector never draws that channel."""
+        if not self.cfg.spot_check_every or d.source is None:
+            return
+        self._emit_merged += 1
+        if self._emit_merged < self.cfg.spot_check_every:
+            return
+        e = min(hits, key=lambda e: self._last_spot.get(e.eid, e.first_seen))
+        if not e.channel or self.now - self._last_spot.get(e.eid, e.first_seen) < self.cfg.emit_spot_interval_s:
+            return
+        from .scheduler import Detection
+        self._emit_merged = 0
+        self._last_spot[e.eid] = self.now
+        c, w = e.channel
+        self._spots.append((Detection(c - 0.5 * w, c + 0.5 * w, d.t0, d.dur, d.source, d.src_t0, d.kind, d.frame, min(d.bin_hz, 0.5 * w), d.row_s, d.frame_s,
+                                      d.look, d.rate, d.fc_cap, d.data_path, d.dtype, meta=dict(d.meta)), e.eid))
+
+    def _emit_relist(self, e: Entry, why: str) -> bool:
+        """The verifier of a held narrow channel missed twice on a strong signal: the other narrow waveforms of the band are looked for on
+        that channel (once per resweep_after_s). False: nothing to look for, the measured check opens an entry as elsewhere."""
+        b = self._ebands.get(e.look)
+        ws = [w for w in PEAKS if w in (b.records if b is not None else ()) and w != e.waveform_id]
+        if e.waveform_id not in PEAKS or not ws or self.now - b.relisted.get(e.eid, -math.inf) < (self.cfg.resweep_after_s or math.inf):
+            return False
+        b.relisted[e.eid] = self.now
+        for w in ws:
+            ss = b.spots.setdefault(w, [])
+            s = next((s for s in ss if abs(s.fc - e.fc) < 0.6 * BAND[w]), None)
+            if s is None:
+                ss.append(s := Spot(w, e.fc, b.record_at(w, e.fc), e.fc - 0.5 * BAND[w], e.fc + 0.5 * BAND[w], P_FIRST[w]))
+                b.listed[w] += 1
+            elif s.level >= Level.VERIFIED:
+                continue
+            s.fc, s.n, s.window_s, s.done, s.first, s.recheck, s.next_ok = e.fc, 0, 0.0, False, True, True, self.now
+        self.stats["emit_relisted"] += 1
+        if len(self.spot_log) < 200:
+            self.spot_log.append({"t": round(self.now, 4), "entry": e.eid, "label": e.label, "fc_mhz": round(e.fc / 1e6, 4), "bw_khz": round(e.params.bw_hz / 1e3, 1),
+                                  "why": why, "by": "verifier: channel searched again"})
+        return True
 
     def _emitter_entry(self, e: Entry) -> bool:
         """An entry on a channel of the emitter search, verified."""
@@ -737,7 +782,7 @@ class LiveEmitters:
         nar = [e for e, _ in b.emitters if e.waveform in PEAKS]
         for w in PEAKS:
             for s in b.spots.get(w, ()):
-                if not s.done and s.level < Level.VERIFIED and any(e.waveform != w and abs(e.fc - s.fc) < 0.6 * BAND[w] for e in nar):
+                if not s.done and not s.recheck and s.level < Level.VERIFIED and any(e.waveform != w and abs(e.fc - s.fc) < 0.6 * BAND[w] for e in nar):
                     s.done = True
 
     # ------------------------------------------------------------------ the boxes that waited

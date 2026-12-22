@@ -14,6 +14,14 @@ B x the stream time since the previous frame (unused budget carries over up to m
 detections come in a few frames still gets the whole second of every loop). A reference run of the same band at
 `--reference-budget` x real time (credit unbounded, 3 loops) gives the ledger the band ends with when time is no object.
 
+    ... --look d009=<folder with the .sigmf-meta and masks/>      (any recording: a derived look, a live capture; may be repeated)
+    ... --file-report <dir>                                       (reports of `nacw classify` on the same recordings)
+
+With `--file-report` every run is also compared with file mode on the same recording (`<dir>/**/<recording>/lut_*.csv`, or
+the report folder of a `--look`): the always-on emitters file mode verified (lut_emitters.csv), when the ledger first held each at
+VERIFIED or better, and the last loop's boxes one by one (lut_boxes.csv): the same family, one of several named, another
+family, no label.
+
 Per band and budget:
   cost        seconds of each kind of work (stage 1, stages 2 / 3, spot checks and their verifier, re-checks, splits,
               split children, co-resident probes, identity follow-ups) as a fraction of the stream time; overruns
@@ -55,8 +63,14 @@ BANDS = {"ism_narrow": ("ota", "n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g5
 WORK = ("stage1", "stage23", "spot", "spot_verify", "recheck", "split", "children", "siblings", "followups", "child_checks", "gate", "scheduling")
 
 
+LOOKS: dict[str, Path] = {}                          # --look NAME=FOLDER
+
+
 def load_band(name: str) -> tuple[str, dict]:
     from nacw.core.sigmf_io import collect_inputs
+    if name in LOOKS:
+        caps, _, _ = collect_inputs(LOOKS[name], "M12S", None)
+        return next(iter(caps.items()))
     kind, key = BANDS[name]
     if kind == "sweep":
         caps, _, _ = collect_inputs(SWEEP[0], None, None, [SWEEP[1]])
@@ -89,10 +103,11 @@ def run(stem: str, cap: dict, budget: float, loops: int, engine: str, max_credit
     live = LiveClassifier(lib, config=LiveConfig(**kw))
     m = machine()
     outside = charge_outside(live)
+    log = log_detections(live)
     t0 = time.perf_counter()
     res = replay(live, plays or [Play(stem, cap, loops)], budget, drain_s=drain_s)
     wall = time.perf_counter() - t0
-    live.outside_s = outside
+    live.outside_s, live.det_log = outside, log
     return live, res, wall, m
 
 
@@ -113,6 +128,74 @@ def charge_outside(live) -> dict:
                 if _name == "step" or not out["in_step"]:                 # sub-channels submitted by a split: inside step already
                     out[_name] += time.perf_counter() - t0
         setattr(live, name, timed)
+    return out
+
+
+def log_detections(live) -> list:
+    """(detection id, start of its play, time in the recording, edges) of every detector box submitted."""
+    log: list = []
+    fn = live.submit
+
+    def submit(dets, *a, **k):
+        r = fn(dets, *a, **k)
+        log.extend((d.det_id, d.src_t0, d.t0 - d.src_t0, d.f_lo, d.f_hi) for d in dets if not d.parent)
+        return r
+    live.submit = submit
+    return log
+
+
+def find_report(root: Path | None, stem: str) -> Path | None:
+    if root is None:
+        return None
+    if (root / "lut_boxes.csv").exists():
+        return root
+    return next((p.parent for p in sorted(root.rglob("lut_boxes.csv")) if p.parent.name == stem), None)
+
+
+def family(label: str) -> set:
+    """The records a label names, without variants and marks: "~WiFi_2.4GHz/OFDM|Bluetooth_LE/1M" -> {WiFi_2.4GHz, Bluetooth_LE}."""
+    return {x.strip().lstrip("~").split("/")[0] for x in str(label).split("|")} - {"signal", ""}
+
+
+def against_file(live, rep: Path) -> dict:
+    """The run against file mode's report on the same recording (module docstring)."""
+    import csv
+    from nacw.core.types import Level
+    out: dict = {"report": str(rep)}
+    if (rep / "lut_emitters.csv").exists():
+        rows = [r for r in csv.DictReader(open(rep / "lut_emitters.csv")) if r["level"] in ("verified", "confirmed")]
+        em, times = [], []
+        for r in rows:
+            f, half = float(r["fc_hz"]), max(0.5 * (float(r["f_hi_hz"]) - float(r["f_lo_hz"])), 8e3)
+            tol = {"lte_downlink": 50e3, "nr_fr1_dl": half, "atsc_tv": 1e6, "nbiot": 100e3}.get(r["waveform"], min(half, 100e3) if half > 20e3 else 8e3)
+            hits = [e for e in live.ledger.entries.values() if e.waveform_id == r["waveform"] and e.level >= Level.VERIFIED
+                    and abs(e.fc - f) <= (tol if e.channel else max(tol, 0.5 * e.params.bw_hz))]
+            t = min((x for e in hits for k, x in e.reached.items() if k in ("verified", "confirmed")), default=None)
+            lv = max((e.level for e in hits), default=Level.DETECTED)
+            em.append({"waveform": r["waveform"], "fc_mhz": round(f / 1e6, 4), "file": r["level"], "live": lv.name.lower() if hits else "missing", "t": t})
+            times += [t] if t is not None else []
+        out["emitters"] = {"file": len(em), "live": len(times), "confirmed_file": sum(e["file"] == "confirmed" for e in em),
+                           "confirmed_live": sum(e["live"] == "confirmed" for e in em), "median_s": round(statistics.median(times), 3) if times else None,
+                           "last_s": round(max(times), 3) if times else None, "within_1s": sum(t <= 1.0 for t in times), "rows": em}
+    want = {(round(float(b["t0_s"]), 5), round(float(b["f_lo_hz"]) / 1e3), round(float(b["f_hi_hz"]) / 1e3)): b for b in csv.DictReader(open(rep / "lut_boxes.csv"))}
+    last = max((x[1] for x in live.det_log), default=0.0)
+    c, other, unmatched = {"own": Counter(), "guess": Counter(), "none": Counter()}, Counter(), 0
+    for i, st, t0, lo, hi in live.det_log:
+        if st != last:
+            continue
+        b, lab = want.get((round(t0, 5), round(lo / 1e3), round(hi / 1e3))), live.labels.get(i)
+        if b is None or lab is None:
+            unmatched += 1
+            continue
+        kind = "own" if b["level"] in ("verified", "confirmed") else "guess" if b["level"] == "candidate" else "none"
+        tf, lf = family(b["label"]), family(lab.label) | {f for x in lab.coresident for f in family(x)}
+        k = "no label" if not lf else "labelled" if kind == "none" else "same" if lf <= tf else "among several" if tf & lf else "another"
+        c[kind][k] += 1
+        if k == "another":
+            other[(b["label"], b["level"], lab.label)] += 1
+    out["boxes"] = {k: dict(v) for k, v in c.items()}
+    out["boxes_unmatched"] = unmatched
+    out["another_family"] = [[*k, n] for k, n in other.most_common(12)]
     return out
 
 
@@ -324,7 +407,9 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
     ap.add_argument("--repeat-1x", type=int, default=1, help="runs at 1 x (each after the other; the tables list every one)")
-    ap.add_argument("--band", nargs="*", default=["fm_sweep", "lte700", "ism100", "lmr800"], choices=list(BANDS))
+    ap.add_argument("--band", nargs="*", default=None, help=f"of {', '.join(BANDS)} (default: the four of phase 7S, or none with --look)")
+    ap.add_argument("--look", action="append", default=[], help="NAME=FOLDER: a recording with its masks (M12S), used as a band of that name")
+    ap.add_argument("--file-report", default=None, help="folder of nacw classify reports on the same recordings: compare every run with file mode")
     ap.add_argument("--budgets", nargs="*", type=float, default=[0.5, 1.0, 2.0])
     ap.add_argument("--loops", type=int, default=10)
     ap.add_argument("--reference-budget", type=float, default=1000.0)
@@ -336,6 +421,11 @@ def main(argv=None) -> int:
     ap.add_argument("--chain", action="store_true", help="play the bands one after the other as one unlooped stream (its own reference: the same stream "
                     "at the reference budget, drained)")
     a = ap.parse_args(argv)
+    LOOKS.update((n, Path(p)) for n, p in (x.split("=", 1) for x in a.look))
+    a.band = (a.band if a.band is not None else [] if LOOKS else ["fm_sweep", "lte700", "ism100", "lmr800"]) + list(LOOKS)
+    if bad := [b for b in a.band if b not in BANDS and b not in LOOKS]:
+        ap.error(f"unknown band {bad}")
+    reports = Path(a.file_report) if a.file_report else None
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     if a.once or a.chain:
@@ -360,6 +450,11 @@ def main(argv=None) -> int:
         for b, rep in [(b, k) for b in a.budgets for k in range(a.repeat_1x if b == 1 else 1)]:
             live, res, wall, m = run(stem, cap, b, a.loops, a.engine, overrides=overrides)
             s = summarise(live, res, wall, m, refs, b)
+            rep = find_report(reports / band if reports and (reports / band).is_dir() else reports, stem)
+            if rep is not None:
+                s["file_mode"] = against_file(live, rep)
+                fm = s["file_mode"]
+                print(f"{band} {b:g}x against file mode: emitters {json.dumps({k: v for k, v in fm.get('emitters', {}).items() if k != 'rows'})}; boxes {json.dumps(fm['boxes'])}", flush=True)
             results[band]["budgets"][f"{b:g}" + (f" #{rep + 1}" if rep else "")] = s
             d = out / band / (f"{b:g}x" + (f"_{rep + 1}" if rep else ""))
             d.mkdir(parents=True, exist_ok=True)

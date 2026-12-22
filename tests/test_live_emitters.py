@@ -1,0 +1,216 @@
+"""Phase 11L: the live loop searches the channels under merged and always-on boxes (nacw.pipeline.live_emitters), adds up what the
+searches of an LE-data channel find (nacw.pipeline.accumulate), and places 802.11b by the channel its beacons name."""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from nacw.core import registry
+from nacw.core.library import load_library
+from nacw.core.tracks import Region
+from nacw.core.types import DemodResult, Emission, Level, VerifyResult
+from nacw.pipeline import accumulate, live_emitters
+from nacw.pipeline.replay import Play, replay
+from nacw.pipeline.scheduler import LiveClassifier, LiveConfig
+from tests.test_emitters import BIN, DUR, FRAME, FS, recording
+
+
+@pytest.fixture(scope="module")
+def library():
+    return load_library()
+
+
+def capture(path, fc, boxes, dur=DUR):
+    """boxes: (f_lo, f_hi[, first frame]) in every frame (from the first one on)."""
+    k = int(dur / FRAME)
+    regs = [Region("scene", b[0], b[1], i * FRAME, FRAME, i, FS, fc, BIN, FRAME / 512, FRAME) for i in range(k) for b in boxes if i >= (b[2] if len(b) > 2 else 0)]
+    return {"regions": regs, "n_frames": k, "data_path": path, "dtype": "cf32_le", "rate": FS, "fc": fc, "geometry": {"frame_s": FRAME}}
+
+
+def live_run(cap, library, loops=2, budget=1000.0, **kw):
+    live = LiveClassifier(library, config=LiveConfig(measure_engine="batch", max_credit_s=1e6, **kw))
+    replay(live, [Play("scene", cap, loops)], budget, warm_up=False)
+    return live
+
+
+def held(live, w):
+    return sorted((e for e in live.ledger.entries.values() if e.waveform_id == w and e.level >= Level.VERIFIED), key=lambda e: e.fc)
+
+
+@pytest.fixture(autouse=True)
+def numpy_engine(monkeypatch):
+    monkeypatch.setenv("NACW_BACKEND", "numpy")
+
+
+def test_two_stations_under_one_box_are_found_once_and_left_alone(tmp_path, library):
+    """The merged box fits no record. Its channels are searched, each station gets its own entry, the box is an estimate that
+    names both; no box is measured, and once the stations are settled no channel is searched again."""
+    fc = 95.0e6
+    p = recording(tmp_path, "fm", fc, [("fm_broadcast", 94.7e6, 200e3), ("fm_broadcast", 95.5e6, 200e3)])
+    cap = capture(p, fc, [(94.45e6, 95.75e6)])
+    live = live_run(cap, library, loops=1)
+    fm = held(live, "fm_broadcast")
+    assert [round(e.fc / 1e6, 1) for e in fm] == [94.7, 95.5]
+    assert live.stats["measured"] == 0 and live.stats["emit_channels"] <= 3 * len(live._ebands["scene"].spots["fm_broadcast"])
+    last = live.labels[max(live.labels)]
+    assert last.label == "~FM_broadcast" and set(last.explained_by) == {e.eid for e in fm} and last.entry_level in ("verified", "confirmed")
+    first = live.labels[0]
+    assert first.label == "~FM_broadcast" and first.status == "explained"          # it waited, sighted, for the search
+    n = live.stats["emit_channels"]
+    replay(live, [Play("scene", cap, 3)], 1000.0, warm_up=False)
+    assert live.stats["emit_channels"] == n and live.stats["measured"] == 0 and len(held(live, "fm_broadcast")) == 2
+
+
+def test_without_the_search_the_merged_box_stays_open(tmp_path, library):
+    fc = 95.0e6
+    p = recording(tmp_path, "fm", fc, [("fm_broadcast", 94.7e6, 200e3), ("fm_broadcast", 95.5e6, 200e3)])
+    live = live_run(capture(p, fc, [(94.45e6, 95.75e6)]), library, loops=1, emitters=False, split_wide=False)
+    assert not held(live, "fm_broadcast") and live.labels[max(live.labels)].label == "signal"
+
+
+def test_three_p25_channels_under_one_box(tmp_path, library):
+    fc = 853.0e6
+    want = [852.9375e6, 853.1e6, 853.275e6]
+    p = recording(tmp_path, "p25", fc, [("p25_phase1", f, 12.5e3) for f in want])
+    live = live_run(capture(p, fc, [(852.8e6, 853.4e6)]), library, loops=1)
+    got = held(live, "p25_phase1")
+    assert len(got) == 3 and all(abs(e.fc - f) < 2e3 and e.level == Level.CONFIRMED for e, f in zip(got, want))
+    assert live.labels[max(live.labels)].label == "~LMR_800MHz_trunked" and live.stats["splits"] == 0
+
+
+def test_a_newcomer_beside_a_settled_station_is_found(tmp_path, library):
+    """A station settled in the first play; a box on another channel appears: only new channels are searched."""
+    fc = 95.0e6
+    both = recording(tmp_path, "fm2", fc, [("fm_broadcast", 94.1e6, 200e3), ("fm_broadcast", 95.9e6, 200e3)])
+    live = live_run(capture(both, fc, [(94.0e6, 94.2e6)]), library, loops=1)
+    assert [round(e.fc / 1e6, 1) for e in held(live, "fm_broadcast")] == [94.1]
+    before = {id(s): s.n for s in live._ebands["scene"].spots["fm_broadcast"]}
+    replay(live, [Play("scene", capture(both, fc, [(94.0e6, 94.2e6), (95.8e6, 96.0e6)]), 1)], 1000.0, warm_up=False)
+    assert [round(e.fc / 1e6, 1) for e in held(live, "fm_broadcast")] == [94.1, 95.9]
+    assert all(s.n == before[id(s)] for s in live._ebands["scene"].spots["fm_broadcast"] if id(s) in before)
+
+
+def test_a_newcomer_on_a_held_channel_of_a_merged_box_is_found(tmp_path, library):
+    """One of three P25 channels under a box the detector always draws whole becomes DMR: the check of the merged box's emitters in
+    turn finds the P25 verifier silent on a strong channel, and a new entry holds the DMR."""
+    fc, box = 853.0e6, [(852.8e6, 853.4e6)]
+    a = recording(tmp_path, "a", fc, [("p25_phase1", f, 12.5e3) for f in (852.9375e6, 853.1e6, 853.275e6)])
+    b = recording(tmp_path, "b", fc, [("p25_phase1", 852.9375e6, 12.5e3), ("dmr", 853.1e6, 12.5e3), ("p25_phase1", 853.275e6, 12.5e3)], seed=6)
+    live = live_run(capture(a, fc, box), library, loops=1, spot_check_every=5, emit_spot_interval_s=0.2)
+    assert len(held(live, "p25_phase1")) == 3 and not held(live, "dmr")
+    replay(live, [Play("scene", capture(b, fc, box), 6)], 1000.0, warm_up=False)
+    assert [round(e.fc / 1e6, 2) for e in held(live, "dmr")] == [853.1] and len(held(live, "p25_phase1")) == 3
+    assert live.stats["emit_relisted"] == 1 and live.stats["spot_new"] == 0 and len(live.ledger) == 4
+
+
+@pytest.mark.parametrize("fc,box,parts", [(95.0e6, (93.5e6, 96.5e6), []), (853.0e6, (851.2e6, 854.8e6), []),
+                                          (95.0e6, (93.5e6, 96.5e6), [("flat", 95.0e6, 2.4e6)]), (853.0e6, (851.5e6, 854.5e6), [("flat", 853.0e6, 2.4e6)]),
+                                          (1952.5e6, (1949.5e6, 1955.5e6), [("flat", 1952.5e6, 4.5e6)])])
+def test_noise_and_flat_signals_label_nothing(tmp_path, library, fc, box, parts):
+    p = recording(tmp_path, "none", fc, parts, seed=11)
+    live = live_run(capture(p, fc, [box]), library, loops=2)
+    assert not [e for e in live.ledger.entries.values() if e.level >= Level.VERIFIED]
+    e, = live.ledger.entries.values()
+    assert e.state != "pending" and live.stats["emit_released"] == 1 and live.stats["splits"] == 0         # searched, then described
+
+
+def test_the_search_is_paid_for(tmp_path, library, monkeypatch):
+    """Every result is judged with at least the channels listed so far for its waveform in this band, times the looks taken."""
+    seen = []
+    judge = live_emitters._judge
+    monkeypatch.setattr(live_emitters, "_judge", lambda w, v, d, tried, entry, fc, *a: seen.append((w, tried)) or judge(w, v, d, tried, entry, fc, *a))
+    fc = 853.0e6
+    p = recording(tmp_path, "p25", fc, [("p25_phase1", f, 12.5e3) for f in (852.9375e6, 853.1e6, 853.275e6)])
+    live = live_run(capture(p, fc, [(852.8e6, 853.4e6)]), library, loops=2)
+    b = live._ebands["scene"]
+    p25 = [t for w, t in seen if w == "p25_phase1"]
+    assert p25 and min(p25) >= 3 and max(p25) >= len(b.spots["p25_phase1"]) and b.listed["p25_phase1"] == len(b.spots["p25_phase1"])
+    v = VerifyResult("hd_radio_fm", attempted=True, verified=True, log10_pfa=-4.5)
+    d = DemodResult("hd_radio_fm", attempted=True, ok=True, integrity_bits=26.0)
+    v2, d2 = live_emitters.paid(v, d, 2)
+    assert v2.verified and v2.log10_pfa == pytest.approx(-4.5 + math.log10(2)) and d2.integrity_bits == 25.0
+    v8, d8 = live_emitters.paid(v, d, 8)
+    assert not v8.verified and d8 is None and v.verified
+
+
+def test_no_debt_is_made_before_the_first_searches(tmp_path, library):
+    """The stations need a quarter second of signal; until then boxes that can only be described wait, so that the search starts
+    with its credit. A box under the search is `sighted` meanwhile."""
+    fc = 95.0e6
+    p = recording(tmp_path, "fm", fc, [("fm_broadcast", 94.7e6, 200e3), ("fm_broadcast", 95.5e6, 200e3)])
+    live = LiveClassifier(library, config=LiveConfig(measure_engine="batch"))
+    cap = capture(p, fc, [(94.45e6, 95.75e6), (97.0e6, 97.05e6)])
+    states = []
+    step = live.step
+
+    def watch(budget):
+        r = step(budget)
+        states.extend(live._waits_for(e) for e in live.ledger.entries.values() if e.f_lo < 95e6 and e.state == "pending" and live.now < 0.2)
+        return r
+    live.step = watch
+    replay(live, [Play("scene", cap, 6)], 1.0, warm_up=False)
+    items = [(x["item"], x["entry"]) for x in live.trace]
+    assert items.index(("emit", "fm_broadcast")) < [k for k, _ in items].index("describe")
+    assert set(states) == {"sighted, waiting for the search of the channels under it"}
+
+
+def test_le_data_searches_add_up(tmp_path):
+    """Two packets of one link in two windows: neither window verifies, the evidence of both does, with the figure of one search
+    over all of it; a repeated window adds nothing."""
+    rng = np.random.default_rng(3)
+    sy = registry.synth("bluetooth_le_data")
+    fs = 8e6
+    y, info = sy.frames(rng)
+    fc = info["fc_hz"]
+    from nacw.synth.waveforms._base import resample_complex
+    y = resample_complex(np.asarray(y, dtype=np.complex64), sy.fs, fs)
+    noise = lambda n: (0.03 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))).astype(np.complex64)      # noqa: E731
+    x = y / np.sqrt(np.mean(np.abs(y[np.abs(y) > 0.1 * np.abs(y).max()]) ** 2)) + noise(len(y))
+    from nacw.core.channelizer import Channelizer
+    ch = Channelizer.from_array(x, fs, fc, xp=np)
+    whole, = accumulate.search([Emission(source=ch, f_lo=fc - 0.5e6, f_hi=fc + 0.5e6)])
+    all_ev = accumulate.Evidence()
+    all_ev.add(whole, 0.0, len(x) / fs)
+    v, d = all_ev.judge(fc, 0.0)
+    assert v.verified and d.ok
+    rate = v.search["rate"]
+    evs = next(e for r, e, _ in whole if r == rate)
+    link = [e for e in evs if e.group == max({q.group for q in evs}, key=lambda g: sum(q.group == g for q in evs))]
+    pdus = list({e.stats["packet"].extra["pdu"]: e for e in link}.values())[:2]
+    assert len(pdus) == 2
+    ev = accumulate.Evidence()
+    ev.add([(rate, pdus[:1], 1000)], 5.0, 0.1)
+    assert not ev.judge(fc, 5.0)[0].verified
+    ev.add([(rate, pdus[:1], 1000)], 6.0, 0.1)
+    assert not ev.judge(fc, 6.0)[0].verified                       # the same packet again
+    ev.add([(rate, pdus[1:], 1000)], 7.0, 0.1)
+    v, d = ev.judge(fc, 7.0)
+    assert v.verified and d.ok and v.search["n_win"] == 3000 and v.log10_pfa == pytest.approx(-24 * math.log10(2) + math.log10(2), abs=1e-6)
+    assert sorted(round(e.t0, 3) for e in v.events) == sorted(round(e.t0 + t, 3) for e, t in ((pdus[0], -2.0), (pdus[0], -1.0), (pdus[1], 0.0)))
+
+
+def test_80211b_goes_to_the_channel_its_beacons_name(library):
+    live = LiveClassifier(library)
+    c = live._channel("wifi_80211b_dsss", 2427e6)
+    d = lambda ds, ok=True: DemodResult("wifi_80211b_dsss", attempted=True, ok=ok, fields={"ds_channels": ds} if ds is not None else {})      # noqa: E731
+    assert live._named_channel(c, d({6: 2})).fc == 2437e6
+    assert live._named_channel(c, d({6: 2, 4: 1})) is c             # one of them is on this channel
+    assert live._named_channel(c, d({"3": 1, "5": 2})).fc == 2432e6
+    assert live._named_channel(c, d(None)) is c and live._named_channel(c, d({6: 2}, ok=False)) is c and live._named_channel(c, None) is c
+    ofdm = live._channel("wifi_ofdm_80211ag", 2427e6)
+    assert live._named_channel(ofdm, d({6: 2})) is ofdm
+
+
+def test_the_dc_test_ranks_an_lte_carrier_first():
+    """An empty (or leaking) sub-carrier at the centre stands out from every other raster point of a flat block."""
+    sp = live_emitters.LiveSpectrum.__new__(live_emitters.LiveSpectrum)
+    sp.df, sp.f0 = 1500.0, 1950e6
+    sp.P = np.random.default_rng(0).gamma(200, 1 / 200, 8000)
+    for f, g in ((1953.5e6, 0.2), (1957.0e6, 8.0)):
+        i = int(round((f - sp.f0) / sp.df))
+        sp.P[i - 4: i + 5] *= g
+    grid = np.arange(1951e6, 1961e6, 1e5)
+    t = sp.dc_test(grid)
+    assert set(np.round(grid[np.argsort(-t)[:2]] / 1e6, 1)) == {1953.5, 1957.0} and np.sort(t)[-3] < live_emitters.LTE_DIP_DB

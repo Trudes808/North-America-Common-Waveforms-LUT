@@ -681,11 +681,16 @@ class Intake:
                     and e.level >= Level.VERIFIED and self._sweepable(d):
                 L = max(self.cfg.spot_verify_min_s, spot_window(e.waveform_id), 1.5 * float(getattr(registry.verifier(e.waveform_id), "min_duration_s", 0.0) or 0.0))
                 end = max(0.0, min(d.source.duration, self.now - d.src_t0, max(d.end - d.src_t0, L)))
+                if self._emitter_entry(e) and end < 0.9 * min(L, d.source.duration):
+                    continue                               # a recording that just started: too little signal to miss anything
                 jobs.append((d, e, WindowSource(d.source, max(0.0, end - L), end)))
             else:
                 rest.append((d, eid))
         if not jobs:
-            return 0
+            dropped = len(self._spots) - len(rest)
+            self._spots.clear()
+            self._spots.extend(rest)
+            return dropped
         t0 = time.perf_counter()
         by: dict = {}
         for j in jobs:

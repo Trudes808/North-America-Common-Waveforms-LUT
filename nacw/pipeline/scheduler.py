@@ -90,7 +90,7 @@ from . import cascade
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
 from .emitters import BAND
 from .intake import Intake
-from .live_emitters import LiveEmitters, paid
+from .live_emitters import LiveEmitters, paid, spot_window
 from .ledger import (CARRIER_MAX_HZ, WAVEFORM_CLASS, Entry, Footprint, Ledger, Params, carrier_channel, class_disagreements,
                      compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling)
 
@@ -491,7 +491,7 @@ class LiveClassifier(Intake, LiveEmitters):
                                       "sighted", "sweeps", "sweep_channels", "sweep_found", "stacked", "swept_nothing", "folded_packets",
                                       "folded_channel", "known_channel", "known_fragment", "described", "spot_batches", "sweep_neighbours",
                                       "known_emitter", "emit_scans", "emit_searches", "emit_channels", "emit_found", "folded_emitter", "emit_released",
-                                      "sweep_named")}
+                                      "sweep_named", "emit_relisted")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0, "child_checks": 0.0, "gate": 0.0, "scheduling": 0.0}
         self.sweep_s = 0.0                           # of stage23 and children: the batched channel searches (pipeline.intake)
@@ -680,6 +680,8 @@ class LiveClassifier(Intake, LiveEmitters):
             self._rechecks[e.eid] = d
         elif spot:
             self._maybe_spot(d, e)
+        else:
+            self._maybe_emit_check(d, hits)
         if e.parent and e.parent in led.entries:
             led.entries[e.parent].children["seen_again"] = led.entries[e.parent].children.get("seen_again", 0) + 1
         self._maybe_resplit(e)
@@ -1483,6 +1485,8 @@ class LiveClassifier(Intake, LiveEmitters):
             self._last_spot[eid] = -math.inf
             return
         self._spot_suspect.pop(eid, None)
+        if self._emitter_entry(e) and (any(o[0] == eid for i, o in self._spot_origin.items() if i in led.entries) or self._emit_relist(e, why)):
+            return                                       # its newcomer is in the ledger already, or its channel is searched for one
         self.stats["spot_new"] += 1
         if by == "verifier":
             self.stats["spot_verify_opens"] += 1
@@ -1520,11 +1524,15 @@ class LiveClassifier(Intake, LiveEmitters):
             return "untested", ""
         won = [a for a in e.attempts if a.get("level") in ("verified", "confirmed") and a.get("window_s")]
         L = max(float(won[-1]["window_s"]) if won else 0.0, self.cfg.spot_verify_min_s, 1.5 * _min_duration([e.waveform_id]))
+        if self._emitter_entry(e):                       # the window its searches start with
+            L = max(self.cfg.spot_verify_min_s, spot_window(e.waveform_id))
         if d.kind == "snippet":
             view = WindowSource(d.source, 0.0, d.source.duration)
         else:
             end = max(0.0, min(d.source.duration, self.now - d.src_t0, d.end - d.src_t0))
             view = WindowSource(d.source, max(0.0, end - L), end)
+            if self._emitter_entry(e) and view.duration < 0.9 * min(L, d.source.duration):
+                return "untested", ""                      # a recording that just started: too little signal to miss anything
         lo, hi = (e.channel[0] - 0.5 * e.channel[1], e.channel[0] + 0.5 * e.channel[1]) if e.channel else (d.f_lo, d.f_hi)
         from ..core.types import Emission
         t0 = time.perf_counter()
