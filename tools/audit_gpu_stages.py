@@ -377,7 +377,7 @@ def summarize(v, d) -> dict:
         out["v"] = {"attempted": bool(v.attempted), "verified": bool(v.verified),
                     "log10_pfa": None if v.log10_pfa is None else float(v.log10_pfa), "score": _f(v.score),
                     "n_events": None if v.events is None else len(v.events), "error": _error_text(v.evidence),
-                    "evidence": str(v.evidence)[:160]}
+                    "evidence": str(v.evidence)[:160], "meas": _numeric(v.measurements)}
     if d is not None:
         out["d"] = {"attempted": bool(d.attempted), "ok": bool(d.ok), "weak": bool(d.weak), "integrity_bits": _f(d.integrity_bits),
                     "n_ok": int(d.n_ok), "n_tried": int(d.n_tried), "n_events": None if d.events is None else len(d.events),
@@ -389,6 +389,17 @@ def summarize(v, d) -> dict:
         out["confidence"] = round(float(conf), 4)
     except Exception as ex:  # noqa: BLE001
         out["level"] = f"error {type(ex).__name__}"
+    return out
+
+
+def _numeric(d: dict) -> dict:
+    """The top-level numbers of a measurements dict (what the evidence text and the CSV print)."""
+    out = {}
+    for k, x in (d or {}).items():
+        if isinstance(x, bool) or not isinstance(x, (int, float, np.floating, np.integer)):
+            continue
+        x = float(x)
+        out[str(k)] = x if math.isfinite(x) else None
     return out
 
 
@@ -597,7 +608,17 @@ def compare(h: dict, g: dict) -> dict:
             diffs.append("d.error " + (gd["error"] or hd["error"])[:100])
     if h.get("level") != g.get("level"):
         diffs.append(f"level {h.get('level')} -> {g.get('level')}")
-    return {"same": not diffs, "diffs": diffs, "d_log10_pfa": None if dp is None else round(dp, 6)}
+    meas = {}                                     # printed measurements that move (not a result difference by themselves)
+    if hv is not None and gv is not None:
+        for k, a in (hv.get("meas") or {}).items():
+            b = (gv.get("meas") or {}).get(k)
+            if a is None or b is None:
+                if (a is None) != (b is None):
+                    meas[k] = [a, b]
+                continue
+            if abs(a - b) > 1e-3 * max(1.0, abs(a)):
+                meas[k] = [a, b]
+    return {"same": not diffs, "diffs": diffs, "d_log10_pfa": None if dp is None else round(dp, 6), "meas_moved": meas}
 
 
 # ============================================================================================ synthetic cases
@@ -1191,7 +1212,7 @@ def run_live(a) -> int:
 def _load(paths: list) -> dict:
     """Records of the given JSON-lines files by kind; a later record of the same (waveform, case / call) replaces an
     earlier one (a re-run after a fix)."""
-    by: dict = {"synth": {}, "real": {}, "batch": [], "bench": {}}
+    by: dict = {"synth": {}, "real": {}, "batch": [], "bench": {}, "live": {}}
     for p in paths:
         for line in Path(p).read_text().splitlines():
             try:
@@ -1207,6 +1228,8 @@ def _load(paths: list) -> dict:
                 by["batch"].append(r)
             elif k == "bench":
                 by["bench"][(r["capture"], r["ladder"])] = r
+            elif k == "live":
+                by["live"][r["band"]] = r
     return by
 
 
@@ -1235,6 +1258,9 @@ def per_waveform(recs: list) -> dict:
         for k in ("d2h", "launch", "h2d"):
             for s, n in (c.get("sites") or {}).get(k, {}).items():
                 sites[k][s] += n
+    cv = [(r["device"].get("cupti_v") or {}) for r in dev if r["device"].get("cupti_v") is not None]
+    cd = [(r["device"].get("cupti_d") or {}) for r in dev if r["device"].get("cupti_d") is not None and (r["device"]["result"].get("d") is not None)]
+    moved = Counter(k for r in dev for k in (r["cmp"].get("meas_moved") or {}))
     timed = [r for r in dev if r["host"].get("signal_s") and "verify_s" in r["device"]]
     hs = [_stage_s(r["host"]) / r["host"]["signal_s"] for r in timed]
     ds = [_stage_s(r["device"]) / r["device"]["signal_s"] for r in timed]
@@ -1249,6 +1275,10 @@ def per_waveform(recs: list) -> dict:
             "explicit": _med([(r["device"].get("explicit") or {}).get("n") for r in dev]),
             "host_s_sig": _med(hs), "dev_s_sig": _med(ds),
             "host_s_call": _med([_stage_s(r["host"]) for r in timed]), "dev_s_call": _med([_stage_s(r["device"]) for r in timed]),
+            "d2h_v": _med([c.get("counts", {}).get("d2h", 0) for c in cv]), "d2h_v_kb": _med([c.get("bytes", {}).get("d2h", 0) / 1e3 for c in cv]),
+            "launch_v": _med([c.get("counts", {}).get("launch", 0) for c in cv]),
+            "d2h_d": _med([c.get("counts", {}).get("d2h", 0) for c in cd]), "d2h_d_kb": _med([c.get("bytes", {}).get("d2h", 0) / 1e3 for c in cd]),
+            "launch_d": _med([c.get("counts", {}).get("launch", 0) for c in cd]), "meas_moved": dict(moved),
             "top_d2h": sites["d2h"].most_common(3), "top_launch": sites["launch"].most_common(3), "top_h2d": sites["h2d"].most_common(2),
             "levels": Counter(r["host"]["result"].get("level") for r in recs)}
 
@@ -1272,14 +1302,19 @@ def table_text(by: dict) -> str:
             continue
         L += [f"## {title}: host against device, per waveform", "",
               "| waveform | cases | device: exceptions | results differing | max abs dlog10 Pfa | D2H / call | D2H kB | H2D / call | "
-              "launches / call | syncs | host s / signal s | device s / signal s | host / device | top D2H sites (count over all counted calls) |",
-              "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
+              "launches / call | syncs | verify D2H / kB / launches | demod D2H / kB / launches | host s / signal s | device s / signal s | "
+              "host / device | measurements that moved | top D2H sites (count over all counted calls) |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---:|---:|---:|---|---|"]
         for w, rs in recs.items():
             s = per_waveform(rs)
             sp = (s["host_s_sig"] / s["dev_s_sig"]) if (s["host_s_sig"] and s["dev_s_sig"]) else None
             L.append(f"| {w} | {s['n']} | {s['n_exc']} | {s['n_diff']}" + (f" ({', '.join(f'{k} {v}' for k, v in s['diffs'].items())})" if s["diffs"] else "")
                      + f" | {_fmt(s['max_dp'])} | {_fmt(s['d2h'], '{:.0f}')} | {_fmt(s['d2h_kb'], '{:.1f}')} | {_fmt(s['h2d'], '{:.0f}')} | "
-                     f"{_fmt(s['launch'], '{:.0f}')} | {_fmt(s['sync'], '{:.0f}')} | {_fmt(s['host_s_sig'])} | {_fmt(s['dev_s_sig'])} | {_fmt(sp, '{:.2f}')} | "
+                     f"{_fmt(s['launch'], '{:.0f}')} | {_fmt(s['sync'], '{:.0f}')} | "
+                     f"{_fmt(s['d2h_v'], '{:.0f}')} / {_fmt(s['d2h_v_kb'], '{:.1f}')} / {_fmt(s['launch_v'], '{:.0f}')} | "
+                     f"{_fmt(s['d2h_d'], '{:.0f}')} / {_fmt(s['d2h_d_kb'], '{:.1f}')} / {_fmt(s['launch_d'], '{:.0f}')} | "
+                     f"{_fmt(s['host_s_sig'])} | {_fmt(s['dev_s_sig'])} | {_fmt(sp, '{:.2f}')} | "
+                     + ", ".join(f"{k} {n}" for k, n in sorted(s["meas_moved"].items(), key=lambda kv: -kv[1])[:4]) + " | "
                      + "; ".join(f"{_site(k)} {n}" for k, n in s["top_d2h"]) + " |")
         L.append("")
         exc = [(w, per_waveform(rs)["exc"]) for w, rs in recs.items()]
@@ -1342,6 +1377,13 @@ def table_text(by: dict) -> str:
                 continue
             L.append(f"| {k} | {a['calls']} | {a['h']:.2f} | {a['g']:.2f} | {a['h'] / max(a['g'], 1e-9):.2f} | {a['sig']:.2f} | "
                      f"{_fmt(a['h'] / a['sig'] if a['sig'] else None)} | {_fmt(a['g'] / a['sig'] if a['sig'] else None)} |")
+        L.append("")
+    if by["live"]:
+        L += ["## Live replays, backlog worked off: stage-2/3 seconds per waveform today (host arrays)", "",
+              "| band | wall s | stages 2/3 s (timed calls) | top waveforms / stages |", "|---|---:|---:|---|"]
+        for band, r in by["live"].items():
+            top = sorted(r["stages"].items(), key=lambda kv: -kv[1]["s"])[:6]
+            L.append(f"| {band} | {r['wall_s']:.1f} | {r['stages_s']:.1f} | " + ", ".join(f"{k} {v['s']:.1f}" for k, v in top) + " |")
         L.append("")
     return "\n".join(L) + "\n"
 
