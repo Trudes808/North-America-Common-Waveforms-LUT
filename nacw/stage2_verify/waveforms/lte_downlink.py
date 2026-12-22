@@ -744,6 +744,10 @@ class LteDownlinkVerifier(Verifier):
         runs this verifier (and the demodulator) on the emission lte_downlink was just given, and gets the same result
         without the search (handoff["_memo"] names it, so the demodulator's result is shared too). The result does
         not depend on `cand` (the centres come from the box's PSD)."""
+        from ...core.lte import rows as R
+        if R.device_engine():            # phase 8F2: one emission on the device is the one-emission case of the batch
+            return R.guarded_many(self, "verify_many", 1, lambda: self._verify_many_device([em], [cand]),
+                                  lambda i: self.verify(em, cand))[0]
         t0 = time.time()
         memo = verify_memo(em)
         key = memo_key(em)
