@@ -109,3 +109,48 @@ def test_resample_poly_device_same_taps_no_read_back(cp, cupti, fi, fo):
     (d, _), c = counted(cupti, resample_to, xd, fi, fo, method="poly")
     np.testing.assert_allclose(d.get(), h, rtol=0, atol=1e-5 * float(np.abs(h).max()))
     assert c.get("d2h", 0) == 0 and c.get("h2d", 0) == 0          # was 4 reads (cupyx redesigned the filter)
+
+
+# ------------------------------------------------------------------------------------------------ burst segments
+def _bursty(seed: int, B: int, N: int):
+    rng = np.random.default_rng(seed)
+    y = ((rng.standard_normal((B, N)) + 1j * rng.standard_normal((B, N))) * 0.1).astype(np.complex64)
+    for b in range(B):
+        for _ in range(int(rng.integers(0, 8))):
+            a0, L = int(rng.integers(0, N)), int(rng.integers(5, 3000))
+            y[b, a0:a0 + L] *= rng.uniform(1, 40)
+    return y
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("seed", range(12))
+def test_find_segments_device_equal_host(cp, seed):
+    from nacw.core.dsp.bursts import find_segments
+    from nacw.core.dsp.hysteresis import find_segments_hysteresis
+    rng = np.random.default_rng(100 + seed)
+    y = _bursty(seed, int(rng.integers(1, 6)), int(rng.integers(2000, 30000)))
+    if seed % 5 == 0:
+        y[0] = 1.0                                            # a row on all the time: one whole-record segment
+    gap = [0.0, 2e-6, 20e-6, 200e-6][seed % 4]
+    ml = [10e-6, 40e-6, 500e-6][seed % 3]
+    ms = [None, 2, 5][seed % 3]
+    for fn, kw in ((find_segments, dict(margin_db=8.0)), (find_segments_hysteresis, dict(high_db=8.0, low_db=3.0))):
+        h = fn(y, 1e6, 4e-6, ml, gap_s=gap, max_segments=ms, **kw)
+        d = fn(cp.asarray(y), 1e6, 4e-6, ml, gap_s=gap, max_segments=ms, **kw)
+        for u, v in zip(h, d):
+            assert np.array_equal(u, v.get()), fn.__name__
+
+
+@pytest.mark.gpu
+def test_find_segments_device_read_backs(cp, cupti):
+    """find_segments: 1 read with max_segments (the runs' size; was 13), 2 without (was 15); the hysteresis variant
+    2 / 3 (was 16 / 18)."""
+    from nacw.core.dsp.bursts import find_segments
+    from nacw.core.dsp.hysteresis import find_segments_hysteresis
+    yd = cp.asarray(_bursty(3, 4, 20000))
+    for fn, kw, want in ((find_segments, dict(margin_db=8.0), (2, 1)),
+                         (find_segments_hysteresis, dict(high_db=8.0, low_db=3.0), (3, 2))):
+        for ms, w in zip((None, 4), want):
+            fn(yd, 1e6, 4e-6, 40e-6, gap_s=2e-6, max_segments=ms, **kw)
+            _, c = counted(cupti, fn, yd, 1e6, 4e-6, 40e-6, gap_s=2e-6, max_segments=ms, **kw)
+            assert c.get("d2h", 0) == w, (fn.__name__, ms, c)
