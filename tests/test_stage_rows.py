@@ -205,3 +205,41 @@ def test_stage_row_fields():
     em = Emission(source=None, f_lo=1.0, f_hi=2.0)
     r = StageRow(em=em, fc=1.5, t_start=0.25, n_valid=100)
     assert (r.cand, r.ver) == (None, None) and r.em is em
+
+
+# ------------------------------------------------------------------------------------------------ the entry points wave 3A added
+def _batch_vs_alone(wid: str, frac=(1.0, 0.55, 0.8)):
+    """A waveform's own verify_batch(x, fs, fcs, n_valid) over rows of different lengths, zero-padded to the longest,
+    against verify_iq on each row alone: [(alone, batched)]."""
+    ver = registry.verifier(wid)
+    cuts = _cuts(wid, 3, frac=frac)
+    fs = cuts[0][1]
+    n = max(len(y) for y, _, _ in cuts)
+    X = np.zeros((len(cuts), n), dtype=np.complex64)
+    for r, (y, _, _) in enumerate(cuts):
+        X[r, : len(y)] = y
+    got = ver.verify_batch(X, fs, [fc for _, _, fc in cuts], n_valid=[len(y) for y, _, _ in cuts])
+    return [(ver.verify_iq(y, fs, fc), g) for (y, _, fc), g in zip(cuts, got)]
+
+
+def test_lora_batch_rows_are_row_independent():
+    """lora_us915's verify_batch (written to the rows-with-valid-lengths convention): each row as alone."""
+    pairs = _batch_vs_alone("lora_us915")
+    assert any(alone.verified for alone, _ in pairs)
+    for alone, got in pairs:
+        assert alone.verified == got.verified and len(alone.events or []) == len(got.events or [])
+        assert (alone.log10_pfa is None) == (got.log10_pfa is None)
+        if alone.log10_pfa is not None:
+            assert abs(alone.log10_pfa - got.log10_pfa) <= 1e-6
+
+
+@pytest.mark.xfail(strict=True, reason="nbiot's verify_batch analyses as many frames as the batch's shortest row holds (wave 3A "
+                                       "report): a row's result depends on the rows it is batched with, which the contract forbids "
+                                       "(Verifier.verify_rows). The fix belongs in nacw/stage2_verify/waveforms/nbiot.py / "
+                                       "core/lte/nbiot.py: count the frames per row")
+def test_nbiot_batch_rows_are_row_independent():
+    for alone, got in _batch_vs_alone("nbiot", frac=(1.0, 0.4, 0.7)):
+        assert alone.verified == got.verified and len(alone.events or []) == len(got.events or [])
+        assert alone.measurements.get("frames") == got.measurements.get("frames")
+        if alone.log10_pfa is not None and got.log10_pfa is not None:
+            assert abs(alone.log10_pfa - got.log10_pfa) <= 1e-6
