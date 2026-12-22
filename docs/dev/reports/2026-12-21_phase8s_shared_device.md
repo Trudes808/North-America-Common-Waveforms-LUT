@@ -1,8 +1,9 @@
 ## Phase 8S report: the shared stage-2/3 primitives on the device, deterministic and row-independent
 
 **Where the work is.** Branch `phase8s-shared-device` in `/home/sat3737/Documents/NACW-LUT-phase8s-shared-device`, from
-`main` `1b6669b`, with `main` `25d4ca7` (phase 6B rounds 2 and 3) merged in before the end suites. Not pushed. 17
-commits of this package (`5167a96` .. `4cf72df`); files changed: `nacw/core/dsp/` (`_util`, `afsk`, `bursts`,
+`main` `1b6669b`, with `main` `25d4ca7` (phase 6B rounds 2 and 3) and then `47d67a9` (wave 3A: LoRa, NB-IoT) merged
+in; the end suites ran on the merge `0def818`. Not pushed. 16 code commits of this package (`5167a96` .. `4cf72df`)
+and this report; files changed: `nacw/core/dsp/` (`_util`, `afsk`, `bursts`,
 `correlate`, `dsss`, `filters`, `fsk`, `hysteresis`, `nrsc5`, `paging_fe`, `ragged`, `resample`, `same`, `segments`,
 `sync`, `vsb`, `vsb_eq`), `nacw/core/fec/` (`gf2`, `viterbi_batch`), and one line each in `nacw/core/nr/ssb.py`,
 `nacw/core/wifi/ppdu.py` and `nacw/core/wifi/dsss_burst.py`. No stage base class, pipeline file, `types.py`, waveform
@@ -11,7 +12,7 @@ stage file, `css.py` or `lora.py` was touched. New tests: `tests/dsp/test_device
 Measurement files are under `/tmp/claude-1072903897/s/319337503655/scratchpad/p8s/` (written `p8s/` below).
 
 **How it was measured.** The audit tool `tools/audit_gpu_stages.py`, unchanged. "Before" is `main` `25d4ca7` exported
-to `p8s/main_export` (the same code as this branch minus this package); "after" is this branch. Counts (device-to-host
+to `p8s/main_export` (the same code as this branch minus this package, before the wave 3A merge); "after" is this branch. Counts (device-to-host
 copies, launches, uploads) come from CUPTI and do not depend on load. Seconds do: the before run of the test cases had
 the CPU 90-94 % idle with 1-2 other project processes; the after run 21-64 % idle with 7 (two other agents' suites and
 this package's own end suites). The bench pairs ran within minutes of each other at 56-85 % idle with 3-8 other
@@ -94,10 +95,12 @@ Pinned rows of the host ladder: ok on all nine, before and after. Stage errors a
 Per waveform and stage the only large mover is **ATSC verify on device arrays: 3.28 -> 0.45 s** on the UHF capture
 (the fold and matched-filter tables, section 4); everything else is within the noise of the pairs, as the brief
 expected while the waveform files call one row at a time. The after bench ran with this branch at `8cc5910`..`111e214`,
-before the last commit (`4cf72df`, convolution FFT lengths back to each backend's own, section 2): two stages were
-slower on the device in that run (LTE downlink verify 2.85 -> 3.80 s, 802.11b verify 0.25 -> 0.40 s) and the last
-commit removes their cause; a device-ladder bench of the final code was started (`p8s/final/bench_final.jsonl`, see
-section 9 for whether it finished).
+before the last commit (`4cf72df`, convolution FFT lengths back to each backend's own, section 3): two stages were
+slower on the device in that run (LTE downlink verify 2.85 -> 3.80 s, 802.11b verify 0.25 -> 0.40 s), and the last
+commit removes the cause I measured (cuFFT on 11-smooth lengths). A device-ladder bench of the final code
+(`p8s/final/bench_final.jsonl`) ran with 6 other project processes and gave 57.5 s for the device ladders (LTE downlink
+verify 6.8 s, worse than both earlier runs, as were stages this package did not touch): too loaded to compare, so I do
+not quote it as a result. All nine pinned checks were ok in it, 0 stage errors.
 
 **Real emissions** (78 recorded calls of the after bench replayed host against device, `p8s/final/real_after.jsonl`):
 0 exceptions, 0 result differences, max |dlog10 Pfa| 1.2e-5. Printed measurements that moved: one BR/EDR carrier
@@ -267,11 +270,50 @@ section 1 shows no flips and |dlog10 Pfa| as before.
 
 ### 8. Suites
 
-SUITES_PLACEHOLDER
+All on the merged final tree `0def818` (this branch with `main` `47d67a9`), with every pinned file as `main` has it;
+logs in `p8s/final2/`.
+
+| suite | result |
+|---|---|
+| fast suite, GPU tests on (`python -m pytest -q`) | **1921 passed**, 0 failed (9 min 46 s) |
+| real captures, legacy + batch-numpy, `NACW_SLOW_REAL=1` (9 captures incl. 100 MSps) | **18 passed** (54 min) |
+| real captures, batch-cupy, `NACW_SLOW_REAL=1` | **9 passed** (6 min 37 s) |
+| synthetic end-to-end (`NACW_SYNTH_DIR`, 189 captures), batch-cupy | **1 passed** |
+| synthetic end-to-end, legacy + batch-numpy | **2 passed** (47 min) |
+| negative sets, full (`-m "slow or not slow"`, NumPy) | **1150 passed, 1 skipped** (the skip is the test's own: one waveform's frames are another's packets), 28 min |
+| row independence (`tests/test_row_independence.py`, slow included) | 14 passed, 10 xfailed (the five entry points handed to F2 / F3 / F4, both backends) |
+| `tests/test_wf_nbiot.py`, `tests/test_wf_lora_us915.py` (wave 3A, which use `viterbi_batch` and `gf2`) + `tests/dsp/` | 379 passed |
+
+Earlier, on the tree before the second merge (`4cf72df` + `main` `25d4ca7`): fast suite 1858 passed; real captures
+batch-cupy 9 passed; synthetic batch-cupy 1 passed; one host real-capture run interrupted by my own commit (section 9).
 
 ### 9. Not finished, and what was not run
 
-NOT_FINISHED_PLACEHOLDER
+- **Item 3 is not complete.** `fsk.fsk_front_end` / `FskFront` still take one row (no (rows, samples) version with
+  per-row valid lengths); `sync.carrier_offset_psd_centroid` still reads the row lengths back to choose its Welch
+  sizes; `spectral.psd_welch` still reads an `isfinite` flag per chunk (shared with stage 1; left alone);
+  `sync.slice_all_phases` still loops over phases. What is done is the read and launch reduction underneath (section 4).
+- **Item 4 is partly done**: the ATSC tables (the largest hot spot), the ragged CRC, the tail-biting Viterbi and the RS
+  parity test. Not done: `rs_batch`'s Berlekamp-Massey loop as a kernel, `vsb_eq._equalize`'s per-chunk uploads,
+  anything in `ofdm_rx.py`.
+- **Row independence at the entry points** needs the family packages: SAME and HD Radio (F3, the shared layer is ready and
+  tested), NR and the LTE uplink helper (F2), Wi-Fi per-row counts (F4). Their tests are written and xfail(strict).
+- **Seconds were never measured on a quiet machine.** Two other agents' suites (and, in the after runs, this package's
+  own end suites) ran throughout; the host times of unchanged host code moved by up to 1.9x between runs. Counts are
+  the result; device seconds are indicative only, except ATSC's (3.28 -> 0.45 s on the stress capture, 7.7x to 9.3x on
+  the real windows), which is far outside the noise.
+- **Code versions behind some measurements**: the test-case and entry-point measurements, the after bench and the real
+  replay ran on `8cc5910`..`111e214` (before `4cf72df`); `4cf72df` changes only device FFT lengths of linear
+  convolutions (no read or launch counts change). The end suites ran on the merged final tree `0def818`.
+- **One interrupted suite run**: my first host real-capture run failed on the UHF capture with an `ImportError` because
+  I committed `4cf72df` while it ran (a lazily imported module saw the new `_util` and the old one already loaded). I
+  stopped it and re-ran everything on the final tree; the UHF capture passes on both `111e214` and `4cf72df` when run
+  alone. Lesson kept: no edits while a suite runs.
+- **The tied-sort probe** did not include the UHF and FM captures; the end suites cover their pinned rows.
+- **Commit hygiene**: `d16c3c0` (lowpass taps) committed a test file that already calls `fsk.hit_table`, which arrives in
+  the next commit (`fca0b04`): that one commit's tests fail if checked out alone.
+- **Not run**: the live replays (`audit_gpu_stages.py live`), quiet-machine timings, `real --fill` and the sweep looks.
+- **No stage figure** was regenerated: nothing here changes a label on any capture (the pinned rows did not move).
 
 ### 10. Files
 
