@@ -31,7 +31,8 @@ import math
 import numpy as np
 
 from ...core.ble import le_phy
-from ...core.dsp.recent import RecentResults
+from ...core.ble.rows import RowsThroughBatch, by_length, stack_rows
+from ...core.dsp.recent import RecentResults, copy_result, cut_key
 from ...core.events import burst_event, burst_index
 from ..base import LOG10_2, Verifier, poisson_bound
 
@@ -56,6 +57,16 @@ def front_end(iq, fs: float, rate: float):
 
 def search(fe, rate: float, channel: int):
     return le_phy.le_packets(fe, rate, channel)
+
+
+def front_end_rows(X, fs: float, rate: float):
+    """front_end on every row of X (B, N) of one length: (F, fronts) (le_phy.le_front_end_rows)."""
+    return le_phy.le_front_end_rows(X, fs, rate)
+
+
+def search_rows(F, fronts: list, rate: float, channels: list):
+    """search on every row: [(packets, windows)] (le_phy.le_packets_rows)."""
+    return le_phy.le_packets_rows(F, fronts, rate, channels)
 
 
 def _log10_sum_comb(sizes: list[int], k: int) -> float:
@@ -124,18 +135,26 @@ def packet_events(fe, packets: list, fc: float, rate: float) -> list:
     """One Event per counted packet with a CRCInit (phase 5F): its burst, on the burst's own carrier (the channel + its
     median offset), 1 or 2 MHz wide at LE 1M / 2M; the packet itself in stats (in-process: links() reads it)."""
     out = []
-    for p in packets:
-        i = burst_index(fe.start, fe.end, p.sample)
-        f = fc + (float(fe.dc[i]) if 0 <= i < len(fe.dc) else 0.0)
-        out.append(burst_event(fe.start, fe.end, fe.fs, i, p.sample, f, 1e6 * round(rate / 1e6), f"LE {rate / 1e6:.0f}M packet",
-                               min_s=(8 * (le_phy.MAX_PDU + 10)) / rate, group=p.aa, stats={"packet": p}))
+    if not packets:
+        return out
+    start, end = np.asarray(fe.start), np.asarray(fe.end)
+    smp = np.fromiter((p.sample for p in packets), dtype=np.int64, count=len(packets))
+    idx = (np.searchsorted(start, smp, side="right") - 1) if len(start) else np.full(len(smp), -1)
+    idx = np.where((idx >= 0) & (smp < (end[np.maximum(idx, 0)] if len(end) else smp)), idx, -1).tolist()   # burst_index, all at once
+    dc = list(fe.dc)
+    width, kind, min_s = 1e6 * round(rate / 1e6), f"LE {rate / 1e6:.0f}M packet", (8 * (le_phy.MAX_PDU + 10)) / rate
+    for p, i in zip(packets, idx):
+        f = fc + (float(dc[i]) if 0 <= i < len(dc) else 0.0)
+        out.append(burst_event(start, end, fe.fs, i, p.sample, f, width, kind, min_s=min_s, group=p.aa, stats={"packet": p}))
     return out
 
 
-_RECENT = RecentResults(size=2)          # neighbouring tracks on one channel share the band's search (core/dsp/recent.py)
+# neighbouring tracks on one channel share the band's search (core/dsp/recent.py); phase 8F1: kept per cut, so the base
+# carrier loop, the batched rows and the live loop's direct calls share them (the cached front end without its baseband)
+_RECENT = RecentResults(size=4)
 
 
-class BluetoothLeDataVerifier(Verifier):
+class BluetoothLeDataVerifier(RowsThroughBatch, Verifier):
     """LE 1M / LE 2M packets with any AA on one 2 MHz LE channel: CRCInit agreement of distinct PDUs."""
 
     waveform_id = WAVEFORM_ID
@@ -171,44 +190,84 @@ class BluetoothLeDataVerifier(Verifier):
         ps = [math.log10(max(int(n_known), 1)) - 56 * LOG10_2 for _ in linked_pdus(events, known)]
         return poisson_bound(ps, float(search.get("n_win", 1))) if ps else None
 
-    def verify(self, em, cand=None):
-        """Base-class verify, remembered per (capture, time window, channels, SNR skip): the result depends on nothing
-        else, so a second track on the same channel gets a copy instead of a second search."""
-        key = (em.t0, em.t1, tuple(self.centres(em, cand)), em.snr_db is not None and em.snr_db < self.min_snr_db, self.engine_key())
-        r = _RECENT.get(em.source, key)
-        if r is None:
-            r = super().verify(em, cand)
-            _RECENT.put(em.source, key, r)
-        return dataclasses.replace(r, handoff=dict(r.handoff), measurements=dict(r.measurements))
+    # phase 8F1: the batched contract, native. Rows of one length go through one front end and one packet search per
+    # rate (le_phy: on the device from the preamble search to the CRCInit, one transfer per rate); a row whose cut was
+    # searched before (_RECENT, per cut) is served from it, rows with one cut are searched once
+    rows_native = True
+    row_bytes_factor = 10.0            # pool peak / row bytes (measured 8.2 at B = 1, 9.9 at B = 8 on 0.5 s real cuts)
+
+    def verify_rows(self, X, fs, rows):
+        out: list = [None] * len(rows)
+        todo: dict = {}
+        keys = []
+        for i, row in enumerate(rows):
+            ck = cut_key(row, self.bandwidth_hz, self.oversample)
+            keys.append(ck)
+            hit = _RECENT.get(*ck) if ck is not None else None
+            if hit is not None:
+                out[i] = copy_result(hit)
+            else:
+                todo.setdefault(("cut", id(ck[0])) + ck[1] if ck is not None else ("row", i), []).append(i)
+        lead = [ids[0] for ids in todo.values()]
+        for n, js in by_length([rows[i] for i in lead], [X[i] for i in lead]).items():
+            ids = [lead[j] for j in js]
+            for i, r in zip(ids, self._verify_group(stack_rows(X, ids, n), fs, [rows[i].fc for i in ids])):
+                if keys[i] is not None:
+                    _RECENT.put(keys[i][0], keys[i][1], _without_baseband(r))
+                out[i] = copy_result(r)
+        for ids in todo.values():
+            for i in ids[1:]:
+                out[i] = copy_result(out[ids[0]])
+        return out
 
     def verify_iq(self, iq, fs, fc):
-        ch = le_phy.channel_index(fc)
-        best = None
+        return self._verify_group(iq[None, :], fs, [fc])[0]
+
+    def _verify_group(self, X, fs, fcs):
+        """The rows of X (B, n): both rates' front end and packet search over the batch, then each row's result as
+        verify_iq on that row alone (the better rate: verified first, else the lower bound)."""
+        chs = [le_phy.channel_index(fc) for fc in fcs]
+        cands: list = [[] for _ in fcs]
         for rate in RATES:
-            fe = front_end(iq, fs, rate)
-            pk, n_win = search(fe, rate, ch)
-            good = good_packets(pk, rate)
-            size = dict(search_size(good), rate=rate, n_win=n_win)
-            events = packet_events(fe, [p for p in good if p.crc_init is not None], fc, rate)
-            conf, _, kind = links(good, rate, size=size, filtered=True)
-            pfa = self.bound_events(events, size)
-            cand = (pfa, rate, fe, pk, n_win, conf, kind, events, size)
-            if best is None or (pfa is not None and (best[0] is None or pfa < best[0])):
+            F, fronts = front_end_rows(X, fs, rate)
+            for b, (fe, (pk, n_win)) in enumerate(zip(fronts, search_rows(F, fronts, rate, chs))):
+                good = good_packets(pk, rate)
+                size = dict(search_size(good), rate=rate, n_win=n_win)
+                events = packet_events(fe, [p for p in good if p.crc_init is not None], fcs[b], rate)
+                conf, _, kind = links(good, rate, size=size, filtered=True)
+                pfa = self.bound_events(events, size)
+                cands[b].append((pfa, rate, fe, pk, n_win, conf, kind, events, size))
+        return [self._result(c, ch) for c, ch in zip(cands, chs)]
+
+    def _result(self, cands: list, ch):
+        best = None
+        for cand in cands:
+            if best is None or (cand[0] is not None and (best[0] is None or cand[0] < best[0])):
                 best = cand
         pfa, rate, fe, pk, n_win, conf, kind, events, size = best
         n_link_pk = sum(v["agree"] for v in conf.values())
         devs = [p.dev_hz for p in pk if p.aa in conf]
-        meas = {"rate_hz": rate, "channel_index": ch, "candidates": len(pk), "links": len(conf), "link_packets": n_link_pk,
+        n_cand = le_phy.candidates(pk)
+        meas = {"rate_hz": rate, "channel_index": ch, "candidates": n_cand, "links": len(conf), "link_packets": n_link_pk,
                 "windows": n_win, "bursts": int(len(fe.start)), "deviation_hz": round(float(np.median(devs))) if devs else None,
                 "bound": kind}
         if conf:
             ev = (f"LE {rate / 1e6:.0f}M: {len(conf)} access addresses with distinct PDUs on one CRCInit ({n_link_pk} PDUs), "
                   f"deviation {meas['deviation_hz']} Hz, bound: {kind}, log10 Pfa {pfa:.1f}")
         else:
-            ev = f"no LE access address with two distinct PDUs on one CRCInit ({len(pk)} preambles, 1M and 2M tried)"
+            ev = f"no LE access address with two distinct PDUs on one CRCInit ({n_cand} preambles, 1M and 2M tried)"
         return self.result(pfa if conf else None, score=float(n_link_pk), evidence=ev, measurements=meas,
                            handoff={"rate_hz": rate, "channel_index": ch, "windows": n_win, "_front_end": fe, "_packets": pk},
                            events=events, search=size)
+
+
+def _without_baseband(r):
+    """The result as the cut cache keeps it: its front end without the complex baseband (stage 3 reads the bursts and
+    the packets only), so a kept cut holds the discriminator alone."""
+    fe = r.handoff.get("_front_end")
+    if fe is None or getattr(fe, "y", None) is None:
+        return r
+    return dataclasses.replace(r, handoff=dict(r.handoff, _front_end=dataclasses.replace(fe, y=None)))
 
 
 VERIFIER = BluetoothLeDataVerifier()
