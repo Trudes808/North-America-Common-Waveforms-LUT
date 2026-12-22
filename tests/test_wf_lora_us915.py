@@ -245,8 +245,11 @@ def _cut(c):
 
 
 def _summary(v, d):
-    return (bool(v.verified), len(v.events or []), bool(d.ok), round(float(d.integrity_bits), 3), len(d.events or []),
-            d.fields.get("crc_ok"), d.fields.get("header_ok"), d.fields.get("coding_rate"))
+    """The outcome without the measured numbers: the bound and (joint form) the bits carry the run's term, which moves in
+    its 5th digit with the row's padding or the backend; those are compared within a tolerance."""
+    return (bool(v.verified), len(v.events or []), bool(d.ok), int(d.integrity_bits >= 24), len(d.events or []),
+            d.fields.get("crc_ok"), d.fields.get("header_ok"), d.fields.get("coding_rate"),
+            tuple(round(e.bits - math.log2(e.stats.get("check_tries", 1)), 3) for e in d.events or []))
 
 
 def test_batch_of_rows_equals_one_row_at_a_time():
@@ -269,8 +272,9 @@ def test_batch_of_rows_equals_one_row_at_a_time():
         d1 = s3.DEMODULATOR.demod_iq(x, fs, 903.9e6, v1)
         assert _summary(vb[i], db[i]) == _summary(v1, d1)
         # the rows of a batch are zero-padded to one length, which changes the Fourier resampler's circular extension:
-        # the bound moves in the 5th digit (measured 1.1e-5 relative), the outcome does not
+        # the bound (and the joint bits, which carry it) move in the 5th digit (measured 1.1e-5 relative), the outcome not
         assert vb[i].log10_pfa == pytest.approx(v1.log10_pfa, rel=1e-4)
+        assert db[i].integrity_bits == pytest.approx(d1.integrity_bits, rel=1e-4)
 
 
 def _device_agrees(cases):
@@ -287,7 +291,7 @@ def _device_agrees(cases):
             out.append((v, s3.DEMODULATOR.demod_iq(arr, fs, fc, v)))
         (vn, dn), (vg, dg) = out
         worst = max(worst, abs((vn.log10_pfa or 0.0) - (vg.log10_pfa or 0.0)))
-        if _summary(vn, dn) != _summary(vg, dg):
+        if _summary(vn, dn) != _summary(vg, dg) or abs(dn.integrity_bits - dg.integrity_bits) > 1e-4 * max(dn.integrity_bits, 1.0):
             flips.append((_summary(vn, dn), _summary(vg, dg)))
         free_pools()
     return worst, flips

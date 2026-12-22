@@ -14,10 +14,25 @@ grid, frame sync) and, without searching again, reads:
       then net of log2 of the hypotheses tried.
 
 Codewords count uncorrected; the all-zero and all-one words (a constant symbol run) and blocks of identical symbols are
-neither tried nor counted. A packet's bits: parity bits of the codewords that hold, net of log2 C(codewords tried,
-held), + 5 for a header checksum that holds, + 16 for a payload CRC that holds, - log2 of its hypotheses. Events (phase
-5F): one per packet with at least MIN_PACKET_BITS, bits = its net bits; search = packets tried; check_events: the
-integrity form (sum - log2 C(tried, passed)).
+neither tried nor counted. A packet's check: c = parity bits of the codewords that hold, net of log2 C(codewords tried,
+held), + 5 for a header checksum that holds, + 16 for a payload CRC that holds, tried at m hypotheses (1 for a framed
+packet: its data start is fixed by the preamble and SFD before any check is read; 2^SF x 26 symbol-offset / CR / block
+hypotheses for an unframed one).
+
+Integrity, the joint form (phase 6B, nacw/stage3_demod/base.py joint_from): every packet was LOCATED by the verifier (a
+run of dechirped windows at one BW / SF / grid, its own term p = the gamma tail of its window p-values, the packet event's
+log10_p), so a packet whose own check reaches the floor (c - log2 m >= JOINT_MIN_CHECK_BITS = 16) is worth
+c - log2 m - log2 p, and k of them sum net of log2 C(N, k), N the verifier's windows (sum over BW x SF x 8 grid offsets of
+W^2). A packet below the floor counts c - log2 m alone, net of log2 C(packets tried, n) (integrity_from). Under the second
+null (a genuine preamble and sync word followed by symbols that are not LoRa coding) the sync is no evidence and the
+floor bounds a credited packet at 2^-16 per located packet (tests/test_joint_payload_lora.py). What one packet is worth:
+a complete framed packet at SF7 CR 4/5 with PL 10 and CRC: header block 5 codewords x 4 parity bits + checksum 5 + 24
+payload codewords (20 payload and 4 CRC nibbles) x 1 bit + CRC 16 = 65 bits of check at m = 1, far above the floor; the
+header checksum and the CRC alone are 21.
+The OTA tail packet (unframed, 87 codewords at CR 4/5): 87 - log2(128 x 26) = 75.3. Each adds -log2 p of its symbol run
+(thousands of bits at 20 dB: the run's bound, as the verifier's), minus log2 C(N, k). Events (phase 5F): one per packet
+with c - log2 m >= MIN_PACKET_BITS, bits = c, log10_p = the verifier's packet term, stats["check_tries"] = m; search =
+{"tried": packets tried, "windows": N}.
 
 What is read in the clear: the PHY header (payload length, coding rate, CRC flag), the sync word (network type: 0x34
 LoRaWAN, 0x12 private, 0x2B Meshtastic), BW / SF / LDRO, and for a LoRaWAN frame whose CRC holds the MHDR message type.
@@ -277,7 +292,7 @@ def decode_batch(state: dict, packets_rows: list[list[dict]], max_packets: int =
     for r, ps in enumerate(packets_rows):
         for k, p in enumerate(ps[:max_packets]):
             res = {"row": r, "k": k, "bw": p["bw"], "sf": p["sf"], "preamble": p["frame"].get("preamble", 0),
-                   "sync_word": p["frame"].get("sync_word"), "t0": p["t0"], "t1": p["t1"]}
+                   "sync_word": p["frame"].get("sync_word"), "t0": p["t0"], "t1": p["t1"], "log10_p": float(p["log10_p"])}
             out[r].append(res)
             key = (p["bw"], p["sf"])
             (groups_f if p["frame"].get("data_start") is not None else groups_b).setdefault(key, []).append((p, res))
@@ -320,20 +335,22 @@ def packet_bits(r: dict) -> float:
     return b - math.log2(max(int(r.get("hyps", 1)), 1))
 
 
-def _result(per: list[dict], f_off: float, fc: float) -> DemodResult:
-    """One emission's DemodResult from its per-packet results (host)."""
+def _result(per: list[dict], f_off: float, fc: float, n_windows: float) -> DemodResult:
+    """One emission's DemodResult from its per-packet results (host); n_windows: the verifier's search size N."""
     d = DemodResult(WAVEFORM_ID)
     events = []
     for r in per:
         if r["bits"] >= MIN_PACKET_BITS and r["cw_held"] > 0:
+            m = max(int(r["hyps"]), 1)
             checks = {"parity": round(r["parity_bits"], 1), "header_checksum": 5 if r.get("header_ok") else 0,
                       "crc16": 16 if r.get("crc_ok") else 0}
-            events.append(span_event(r["t0"], r["t1"], fc + f_off, r["bw"], "LoRa packet", bits=float(r["bits"]), group=r["k"],
-                                     stats={"checks": checks, "alignments": int(r["hyps"]),
+            events.append(span_event(r["t0"], r["t1"], fc + f_off, r["bw"], "LoRa packet", bits=float(r["bits"]) + math.log2(m),
+                                     log10_p=float(r["log10_p"]), group=r["k"],
+                                     stats={"check_tries": m, "checks": checks, "alignments": m,
                                             "codewords": [int(r["cw_held"]), int(r["cw_tried"])]}))
     d.n_tried = len(per)
     d.n_ok = len(events)
-    d.events, d.search = events, {"tried": len(per)}
+    d.events, d.search = events, {"tried": len(per), "windows": max(float(n_windows), 1.0)}
     d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(events, d.search)
     lead = max(per, key=lambda r: r["bits"]) if per else None
     if lead is not None:
@@ -389,7 +406,7 @@ def demod_batch(x, fs: float, fcs, n_valid=None, handoffs=None) -> list[DemodRes
         packets, st = s2.search_batch(x2, fs, n_valid)
         srow = list(range(R))
     per = decode_batch(st, packets)
-    return [_result(per[i], float(st["f_off"][srow[i]]), float(fcs[i])) for i in range(len(packets))]
+    return [_result(per[i], float(st["f_off"][srow[i]]), float(fcs[i]), float(st["n"][srow[i]])) for i in range(len(packets))]
 
 
 def decode_lora(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
@@ -409,7 +426,9 @@ class Lora(Demodulator):
     cost = 4.0
     integrity = ("per packet: Hamming parity of every codeword as received (1-4 bits by coding rate, header block 4) net of "
                  "log2 C(tried, held), + 5-bit explicit-header checksum, + payload CRC-16 when the frame ends in the "
-                 "record, - log2 of the symbol-offset / CR / block hypotheses of an unframed packet; constant words excluded")
+                 "record, - log2 of the symbol-offset / CR / block hypotheses of an unframed packet; constant words excluded; "
+                 "in the joint form: a packet whose check reaches 16 bits adds its located symbol run's term, net of "
+                 "log2 C(N, k) over the verifier's windows")
     open_fields = ("bw_hz", "sf", "ldro", "carrier_offset_hz", "packets", "framed", "preamble_symbols", "sync_word", "network",
                    "coding_rate", "payload_len", "crc_on", "crc_ok", "header_ok", "codewords_held", "codewords_tried",
                    "lorawan_mtype")
@@ -417,7 +436,8 @@ class Lora(Demodulator):
                   "indicator in the PHY, payload unknown; payload bytes are never retained")
     sources = s2.VERIFIER.sources + ("gr-lora_sdr (EPFL): deinterleaver, hamming_dec, header_decoder, dewhitening, crc_verif",
                                       "LoRaWAN 1.0.4 MHDR")
-    evidence_form = "events"            # one event per packet whose checks hold (bits = its net bits)
+    evidence_form = "events"            # one event per packet whose checks hold (bits = c, check_tries = m, log10_p = run term)
+    joint_form = True
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_lora(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
