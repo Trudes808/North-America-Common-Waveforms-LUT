@@ -16,7 +16,7 @@ from nacw.pipeline import leftovers as lo
 from nacw.pipeline.boxes import HOW_OWN, BoxLabel
 
 FS, SECONDS = 20e6, 0.25
-CLOCK = 860.16e6                     # 28 x 30.72 MHz: the X410's clock tree
+CLOCK = 890.88e6                     # 29 x 30.72 MHz: the X410's clock tree, on no grid of the N320
 BIN, ROW, FRAME = FS / 1024, 25e-6, 0.0125
 
 
@@ -53,18 +53,18 @@ def run(iq, boxes, library):
 
 
 def test_a_clock_line_is_a_best_guess_at_the_receiver_and_never_more(tmp_path, library):
-    fc, n = 856e6, int(FS * SECONDS)
+    fc, n = 886e6, int(FS * SECONDS)
     iq = recording(tmp_path, noise(n) + tone(CLOCK, fc, 0.1, n), fc)
     out, (n_art, n_band, _) = run(iq, [box(CLOCK, 0.2e6, 0.05 + 0.0125 * k, 0.002, fc) for k in range(6)], library)
     assert (n_art, n_band) == (6, 0)
     for b in out:
         assert b.label == "~receiver_clock_line" and b.level == Level.CANDIDATE and b.waveform == "" and b.how == af.HOW_ARTEFACT
-        assert "30.72 MHz clock tree x 28" in b.evidence
+        assert "30.72 MHz clock tree x 29" in b.evidence
 
 
 @pytest.mark.parametrize("case", ["off the grid", "modulated", "a burst on top", "another radio", "no radio", "too wide", "labelled"])
 def test_what_is_not_a_clock_line_stays_as_it_was(tmp_path, library, case):
-    fc, n = 856e6, int(FS * SECONDS)
+    fc, n = 886e6, int(FS * SECONDS)
     x, f, w, hw, kw = noise(n), CLOCK, 0.2e6, "USRP X410", {}
     if case == "off the grid":
         f = CLOCK + 37e3
@@ -194,3 +194,17 @@ def test_a_guess_at_the_centre_gives_way_only_to_a_line(tmp_path, library):
     for x, want in ((fsk, "~LMR_800MHz_trunked"), (tone(fc, fc, 0.1, n), "~DC_spur_LO_leakage")):
         out, _ = run(recording(tmp_path, noise(n) + x, fc, ""), [box(fc, 3 * BIN, 0.05, 0.0125, fc, **guess)], library)
         assert out[0].label == want and out[0].level == Level.CANDIDATE
+
+
+def test_packets_that_cross_a_line_stay_its_contents(tmp_path, library):
+    """A box on a clock line that holds a confirmed packet: the line's when the line holds its power, with the packet listed; open when not."""
+    fc, n = 886e6, int(FS * SECONDS)
+    x = noise(n) + tone(CLOCK, fc, 0.1, n)
+    a, b = int(0.055 * FS), int(0.0554 * FS)
+    burst = np.convolve(noise(b - a, 5), np.sinc(np.arange(-200, 201) / 20.0) / 20.0, "same")[: b - a] * np.exp(2j * np.pi * (CLOCK - fc) * np.arange(b - a) / FS)
+    held = [("bluetooth_classic", Level.CONFIRMED, 1)]
+    for amp, dur, want in ((0.2, 0.0125, "~receiver_clock_line"), (6.0, 0.0008, "signal")):
+        y = x.copy()
+        y[a:b] += (amp * burst).astype(np.complex64)
+        out, _ = run(recording(tmp_path, y, fc), [box(CLOCK, 0.3e6, 0.055 - 0.2 * dur, dur, fc, how="contains", contains=list(held))], library)
+        assert out[0].label == want and out[0].contains == held

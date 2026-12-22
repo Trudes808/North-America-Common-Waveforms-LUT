@@ -272,13 +272,13 @@ def context(look: Look, run: Path) -> dict:
     return {"art": art, "column": col, "row_s": row, "fc": look.fc, "radio": radio, "analysed_s": look.analysed_s, "emitters": ems}
 
 
-def _account_look(args) -> tuple[str, list[dict], Counter]:
+def _account_look(args) -> tuple[str, list[dict], Counter, list]:
     look, run, measured = args
     boxes = read(run / "lut_boxes.csv")
     levels = Counter(b["level"] for b in boxes)
     todo = [b for b in boxes if b["level"] == "detected"]
     if not todo:
-        return look.id, [], levels
+        return look.id, [], levels, []
     ms = {(m["track"], m["box"]): m for m in read(measured)}
     c = context(look, run)
     c["open"], c["blanking"] = todo, blanking(todo)
@@ -289,7 +289,8 @@ def _account_look(args) -> tuple[str, list[dict], Counter]:
         k, what, why = account(b, ms.get((b["track"], b["box"]), {}), c)
         rows.append({"look": look.id, "track": b["track"], "box": b["box"], "t0_s": b["t0_s"], "f_lo_hz": b["f_lo_hz"], "f_hi_hz": b["f_hi_hz"],
                      "class": k, "what": what, "why": why})
-    return look.id, rows, levels
+    lines = [(c["radio"], x.kind, x.name.rsplit(" x ", 1)[0].split(", folded")[0] if x.kind == "clock" else x.name.split(",")[0], x.f, x.db) for x in c["art"].lines if x.kind]
+    return look.id, rows, levels, lines
 
 
 def cmd_report(a) -> int:
@@ -299,12 +300,13 @@ def cmd_report(a) -> int:
         i = json.loads(rj.read_text())["id"]
         if i in looks and (not a.select or any(s in i for s in a.select)):
             jobs.append((looks[i], rj.parent, Path(a.measured) / f"{i}.csv"))
-    rows, levels = [], {}
+    rows, levels, lines = [], {}, []
     with ProcessPoolExecutor(a.jobs) as ex:
-        for i, rs, lv in ex.map(_account_look, jobs):
+        for i, rs, lv, ls in ex.map(_account_look, jobs):
             rows += rs
+            lines += [(i, *x) for x in ls]
             levels[i] = lv
-    text = tables(rows, levels)
+    text = tables(rows, levels, lines)
     if a.out:
         Path(a.out).write_text(text)
     else:
@@ -314,7 +316,7 @@ def cmd_report(a) -> int:
     return 0
 
 
-def tables(rows: list[dict], levels: dict) -> str:
+def tables(rows: list[dict], levels: dict, lines: list | None = None) -> str:
     """The table over all looks (each recording once) and one per look, ranked by boxes."""
     twice = superseded(levels)
     once = [r for r in rows if r["look"] not in twice]
@@ -329,6 +331,16 @@ def tables(rows: list[dict], levels: dict) -> str:
         g[(r["class"], r["what"])].append(r)
     for (k, what), rs in sorted(g.items(), key=lambda x: -len(x[1])):
         L.append(f"| {len(rs):,} | {len({r['look'] for r in rs})} | {k} | {what} | {rs[len(rs) // 2]['why']} |")
+    if lines:
+        L += ["", "### The receiver's lines", "", "Steady lines of the averaged spectrum that a rule of nacw/pipeline/artefacts.py names, over the looks.", "",
+              "| source | radio | lines | looks | strongest |", "|---|---|---|---|---|"]
+        src = defaultdict(list)
+        for i, radio, kind, name, f, db in lines:
+            if i not in twice:
+                src[(name if kind == "clock" else {"centre": "leakage at the tuned frequency", "comb": "comb of about 1 MHz"}[kind], radio)].append((db, f, i))
+        for (name, radio), v in sorted(src.items(), key=lambda x: (-len({q[2] for q in x[1]}), x[0])):
+            db, f, _ = max(v)
+            L.append(f"| {name} | {radio} | {len(v)} | {len({q[2] for q in v})} | {db:.0f} dB at {f / 1e6:.4f} MHz |")
     L += ["", "## Look by look", ""]
     for i in levels:
         rs = [r for r in rows if r["look"] == i]

@@ -704,7 +704,8 @@ def later_windows(parts: list, per_track: list, s1_conf: dict, sdws: dict, track
     passes = {t.tid: [(p, s1_conf.get(t.tid, 0.0), seen([r for r in t.regions if r.t0 + 0.5 * r.dur < first_end]))]
               for t, p in zip(tracks, per_track)}
     # an always-on emitter the first pass confirmed: its boxes are slices of it, nothing is gained by decoding it again
-    settled = {p[0].tid for p in per_track if p[6].level == Level.CONFIRMED and Support.of(p[0], obs).always_on}
+    settled = {p[0].tid for p in per_track if p[6].level == Level.CONFIRMED and p[3] is not None and p[3].entry.get("temporal") != "bursty"
+               and Support.of(p[0], obs).always_on}
     capiq.free()
     for k, w in enumerate(parts):
         t0 = time.time()

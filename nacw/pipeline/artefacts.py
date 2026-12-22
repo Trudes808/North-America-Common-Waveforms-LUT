@@ -12,7 +12,7 @@ best guess (CANDIDATE, never more) when the line explains it:
   * the box covers the line and holds no burst: its band carried the same power just before and after it (`on_db`), and in the
     averaged spectrum lines of the named kinds hold at least LINE_SHARE of the box's power above the noise; or
   * the line itself holds LINE_SHARE of the box's power during the box (a clock that is switched on and off).
-A box that a stage verified or confirmed, or that holds verified events, is never touched, so an emission on top of a clock line keeps
+A box that a stage verified or confirmed is never touched, and one that verified events cross only by the second rule, so an emission on top of a clock line keeps
 its label. A guess stage 1 made about the box's track, from its width, place and timing alone, gives way.
 """
 from __future__ import annotations
@@ -375,21 +375,22 @@ def sigma_of(on_db: float, bandwidth_hz: float, seconds: float) -> float:
 
 
 def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, seconds: float = 0.0,
-             labelled: bool = False) -> tuple[str, str] | None:
+             labelled: bool = False, holds: bool = False) -> tuple[str, str] | None:
     """(kind, why) of the artefact that explains a box of this length measured as `m` (measure_box), or None (module docstring).
     `labelled`: the box carries stage 1's guess, which the leakage at the centre replaces only when the line there holds the box's power
-    (a narrowband emission tuned to the centre peaks there too)."""
+    (a narrowband emission tuned to the centre peaks there too). `holds`: verified events cross the box: only a line that holds the box's
+    power during the box is it (they stay listed as its contents)."""
     if hi - lo > MAX_LINE_BOX_HZ or not m:
         return None
     on = float(m["on_db"]) if m.get("on_db") not in (None, "") else 0.0
     ls, bands, share = art.in_box(lo, hi, column_hz)
-    if is_centre(lo, hi, art.av.fc, column_hz):
+    if not holds and is_centre(lo, hi, art.av.fc, column_hz):
         here = m.get("line_hz") not in (None, "") and abs(float(m["line_hz"]) - art.av.fc) <= max(2 * float(m["rbw_hz"]), 3e3)
         if (here and (not labelled or float(m.get("line_share") or 0.0) >= LINE_SHARE)) or (not labelled and any(x.kind == "centre" for x in ls)):
             return "centre", f"the box lies on the tuned frequency {art.av.fc / 1e6:.4f} MHz"
     if not ls:
         return None
-    if (on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)) and share >= LINE_SHARE:
+    if not holds and (on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)) and share >= LINE_SHARE:
         return ls[0].kind, f"{ls[0].name} at {ls[0].f / 1e6:.4f} MHz, always on, holds {share:.2f} of the box's average power"
     own = float(m.get("line_share") or 0.0)
     if own >= LINE_SHARE and m.get("line_hz") not in (None, ""):
@@ -407,7 +408,7 @@ def guessed(b) -> bool:
     """A box whose only label is stage 1's guess about its track: width, place and timing, which a line of the receiver has too (a comb
     tooth in the 850 MHz uplink reads as an uplink, the centre leakage as an ISM 900 device)."""
     from .boxes import HOW_ALWAYS_ON, HOW_TRACK
-    return b.level == Level.CANDIDATE and b.how in (HOW_TRACK, HOW_ALWAYS_ON) and not b.contains and b.entry not in RECORD_OF.values()
+    return b.level == Level.CANDIDATE and b.how in (HOW_TRACK, HOW_ALWAYS_ON) and b.entry not in RECORD_OF.values()
 
 
 def track_artefact(boxes: list) -> tuple[str, str, float] | None:
@@ -429,7 +430,7 @@ def label_open(by_tid: dict, iq, library: dict, radio: str, art: Artefacts | Non
     Returns (artefact boxes, licensed-band boxes, the artefacts)."""
     from .confidence import CANDIDATE_CONF_CAP
     from .leftovers import exclusive_record, label_licensed
-    todo = [(bs, i) for bs in by_tid.values() for i, b in enumerate(bs) if (b.level == Level.DETECTED and not b.contains) or guessed(b)]
+    todo = [(bs, i) for bs in by_tid.values() for i, b in enumerate(bs) if b.level == Level.DETECTED or guessed(b)]
     if not todo:
         return 0, 0, art
     labels = {e["id"]: e["label"] for e in library["entries"]}
@@ -441,13 +442,13 @@ def label_open(by_tid: dict, iq, library: dict, radio: str, art: Artefacts | Non
         r = b.region
         lo, hi, col = float(r.f_lo), float(r.f_hi), float(r.bin_hz)
         line = hi - lo <= MAX_LINE_BOX_HZ and (bool(art.in_box(lo, hi, col)[0]) or is_centre(lo, hi, art.av.fc, col))
-        if not line and (b.level > Level.DETECTED or exclusive_record(library, lo, hi) is None):
+        if not line and (b.level > Level.DETECTED or b.contains or exclusive_record(library, lo, hi) is None):
             continue                                                       # no rule could name it: no need to measure
         m = measure_box(iq, float(r.t0), float(r.t0 + r.dur), lo, hi, col, float(r.row_s), 1 << 18)
-        ex = explains(art, m, lo, hi, col, float(r.dur), b.level > Level.DETECTED) if line else None
+        ex = explains(art, m, lo, hi, col, float(r.dur), b.level > Level.DETECTED, bool(b.contains)) if line else None
         if ex is None:
-            if b.level > Level.DETECTED:
-                continue                                                   # the guess stands
+            if b.level > Level.DETECTED or b.contains:
+                continue                                                   # the guess stands, or the contents are what is known
             left.append((bs, i))
             measured[id(r)] = m
             continue
