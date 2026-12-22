@@ -19,7 +19,8 @@ tests/test_real_captures.py runs it; NACW_BACKEND set per engine), with timers a
 On CuPy the device is synchronised around every stage call (the seconds are the call's, not a queue's). After the
 run the rows are compared with the pinned baselines exactly as the test does (tests/_helpers; legacy: identical;
 batch engines: the measured-number rule), so a speed change that moves a result shows up here. Exit status 1 when a
-run does not reproduce its pinned rows or a batch fell back to the legacy measurement.
+run does not reproduce its pinned rows or a batch fell back to the legacy measurement, or (engine batch-cupy-device, stages 2 / 3
+on device arrays, phase 8P) a stage call failed (core.stage_engine.FALLBACKS; counted and reported for every engine).
 
 `--profile <dir>` also writes a cProfile of every run (<dir>/<capture>-<engine>.pstats). Writes into its report files
 and a scratch report folder only, never into a dataset.
@@ -45,7 +46,9 @@ CAPTURES = {"fm": "n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1", "cell700"
             "ism2g4n": "n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0",
             "ism2g4f": "n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0"}
 SLOW = ("ism2g4f",)
-ENGINES = {"legacy": ("legacy", None), "batch-numpy": ("batch", "numpy"), "batch-cupy": ("batch", "cupy")}
+# engine -> (stage-1 measurement, backend, stage-2/3 engine: host arrays, or the device's own, phase 8P core/stage_engine.py)
+ENGINES = {"legacy": ("legacy", None, "host"), "batch-numpy": ("batch", "numpy", "host"), "batch-cupy": ("batch", "cupy", "host"),
+           "batch-cupy-device": ("batch", "cupy", "device")}
 
 
 class StageClock:
@@ -140,9 +143,12 @@ def instrumented(sync):
             cascade.add_box_labels = saved_c[2]
 
 
-def check_rows(capture: str, measure: str, report: Path) -> list[str]:
-    """The test's assertions as a list of differences (empty: the pinned rows are reproduced)."""
-    from tests._helpers import DATA, LADDER_COLUMNS, batch_normalized, compare_regions, pinned_summaries_only, read_rows, sdw_columns
+def check_rows(capture: str, measure: str, report: Path, stages: str = "host") -> list[str]:
+    """The test's assertions as a list of differences (empty: the pinned rows are reproduced); the device engine's rows
+    under the device rule (tests/_helpers.device_normalized)."""
+    from tests._helpers import (DATA, LADDER_COLUMNS, batch_normalized, compare_regions, device_normalized, pinned_summaries_only, read_rows,
+                                sdw_columns)
+    norm = device_normalized if stages == "device" else batch_normalized
     from tools.evaluate_ladder_changes import compare_regions as stage1_check
 
     def by_capture(path):
@@ -167,18 +173,19 @@ def check_rows(capture: str, measure: str, report: Path) -> list[str]:
         diffs = compare_regions(lad_by[capture], pinned_summaries_only(lad_by[capture], new), LADDER_COLUMNS + ["decode_summary"] + sdw_cols,
                                 map_old=False)
         return s1 + diffs + box_diffs
-    new_s1, _ = batch_normalized(old_by[capture], new, sdw_cols)
+    new_s1, _ = norm(old_by[capture], new, sdw_cols)
     _, s1 = stage1_check(old_by[capture], new_s1, capture)
-    new_lad, _ = batch_normalized(lad_by[capture], new, sdw_cols)
+    new_lad, _ = norm(lad_by[capture], new, sdw_cols)
     new_lad = pinned_summaries_only(lad_by[capture], new_lad)
     return s1 + compare_regions(lad_by[capture], new_lad, LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False) + box_diffs
 
 
 def run_one(ota: Path, capture: str, engine: str, scratch: Path, profile_dir: Path | None) -> dict:
     from nacw import cli
+    from nacw.core import stage_engine
     from nacw.core.backend import free_pools
     from nacw.stage1_lut import measure_batch as mb
-    measure, backend = ENGINES[engine]
+    measure, backend, stages = ENGINES[engine]
     old_env = os.environ.get("NACW_BACKEND")
     if backend:
         os.environ["NACW_BACKEND"] = backend
@@ -188,6 +195,7 @@ def run_one(ota: Path, capture: str, engine: str, scratch: Path, profile_dir: Pa
         sync = (lambda: cupy.cuda.Device().synchronize())
     report = Path(tempfile.mkdtemp(prefix=f"{capture[:24]}-{engine}-", dir=scratch))
     mb.reset_fallbacks()
+    stage_engine.reset_fallbacks()
     prof = None
     if profile_dir is not None:
         import cProfile
@@ -198,7 +206,7 @@ def run_one(ota: Path, capture: str, engine: str, scratch: Path, profile_dir: Pa
             if prof is not None:
                 prof.enable()
             rc = cli.main(["classify", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet",
-                           "--report-dir", str(report), "--measure", measure])
+                           "--report-dir", str(report), "--measure", measure, "--stages", stages])
             if prof is not None:
                 prof.disable()
             total = time.perf_counter() - t0
@@ -211,13 +219,16 @@ def run_one(ota: Path, capture: str, engine: str, scratch: Path, profile_dir: Pa
     if prof is not None:
         profile_dir.mkdir(parents=True, exist_ok=True)
         prof.dump_stats(str(profile_dir / f"{capture}-{engine}.pstats"))
-    diffs = check_rows(capture, measure, report) if rc == 0 else [f"classify returned {rc}"]
+    diffs = check_rows(capture, measure, report, stages) if rc == 0 else [f"classify returned {rc}"]
     fb = mb.fallback_count() if measure == "batch" else 0
-    stages = {f"{w}/{s}": {k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()} for (w, s), r in sorted(clock.rows.items())}
+    sfb = stage_engine.fallback_count()                     # stage-2/3 calls that failed (phase 8P); must be 0 on the device
+    stage_rows = {f"{w}/{s}": {k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()} for (w, s), r in sorted(clock.rows.items())}
     return {"capture": capture, "engine": engine, "total_s": round(total, 2), "measure_s": round(phases["measure_s"], 2),
             "ladder_s": round(phases["ladder_s"], 2), "boxes_s": round(phases["boxes_s"], 2),
             "stages_s": round(sum(r["s"] for r in clock.rows.values()), 2),
-            "pinned_ok": not diffs and fb == 0, "diffs": diffs[:50], "n_diffs": len(diffs), "fallbacks": fb, "stages": stages,
+            "pinned_ok": not diffs and fb == 0 and (sfb == 0 or stages == "host"), "diffs": diffs[:50], "n_diffs": len(diffs),
+            "fallbacks": fb, "stage_engine": stages, "stage_fallbacks": sfb, "stage_fallback_events": stage_engine.fallback_events()[:20],
+            "stages": stage_rows,
             "report": str(report)}
 
 
@@ -232,7 +243,8 @@ def table(results: list[dict]) -> str:
         for e in engines:
             r = by.get((c, e))
             cells.append("" if r is None else f"{r['measure_s']:.1f} / {r['ladder_s']:.1f} / {r.get('boxes_s', 0.0):.2f} / {r['total_s']:.1f} "
-                         f"{'ok' if r['pinned_ok'] else 'DIFF ' + str(r['n_diffs']) + (' fb ' + str(r['fallbacks']) if r['fallbacks'] else '')}")
+                         f"{'ok' if r['pinned_ok'] else 'DIFF ' + str(r['n_diffs']) + (' fb ' + str(r['fallbacks']) if r['fallbacks'] else '')}"
+                         f"{' stage fallbacks ' + str(r.get('stage_fallbacks', 0)) if r.get('stage_fallbacks') else ''}")
         L.append(f"| {c[:44]} | " + " | ".join(cells) + " |")
     L.append("| **sum** | " + " | ".join(f"{sum(by[(c, e)]['measure_s'] for c in caps if (c, e) in by):.1f} / "
                                         f"{sum(by[(c, e)]['ladder_s'] for c in caps if (c, e) in by):.1f} / "
@@ -285,8 +297,8 @@ def main(argv=None) -> int:
             r = run_one(ota, cap, e, scratch, Path(a.profile) if a.profile else None)
             results.append(r)
             top = sorted(r["stages"].items(), key=lambda kv: -kv[1]["s"])[:4]
-            print(f"{n:10s} {e:12s} measure {r['measure_s']:7.1f}  ladder {r['ladder_s']:7.1f}  boxes {r['boxes_s']:5.2f}  total {r['total_s']:7.1f}  "
-                  f"{'pinned ok' if r['pinned_ok'] else 'PINNED DIFF ' + str(r['n_diffs'])}  top: "
+            print(f"{n:10s} {e:17s} measure {r['measure_s']:7.1f}  ladder {r['ladder_s']:7.1f}  boxes {r['boxes_s']:5.2f}  total {r['total_s']:7.1f}  "
+                  f"{'pinned ok' if r['pinned_ok'] else 'PINNED DIFF ' + str(r['n_diffs'])}  stage fallbacks {r['stage_fallbacks']}  top: "
                   + ", ".join(f"{k} {v['s']:.1f}" for k, v in top), flush=True)
             for d in r["diffs"][:5]:
                 print("     ", d, flush=True)

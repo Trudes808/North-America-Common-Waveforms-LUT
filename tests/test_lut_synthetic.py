@@ -41,6 +41,7 @@ from pathlib import Path
 import pytest
 
 from nacw import cli
+from nacw.core import stage_engine
 from nacw.core.backend import gpu_available
 from nacw.core.library import entry_by_id, load_library
 from nacw.core.sigmf_io import ALTERNATIVES_SEP, estimate_labels
@@ -212,7 +213,7 @@ def synth_dir(tmp_path_factory) -> Path:
 # batch fell back.
 # The three cases above run stages 2 / 3 on host arrays (`--stages host`); batch-cupy-device (phase 8P) hands them the
 # channelizer's CuPy arrays and is compared under the device rule (_helpers.device_normalized: also every printed log10
-# Pfa within 0.1; the named KNOWN_DEVICE_FLIPS, empty).
+# Pfa within 0.1; the named KNOWN_DEVICE_FLIPS, empty) and must have no failed stage call (core.stage_engine.FALLBACKS).
 ENGINES = [pytest.param(("legacy", None, "host"), id="legacy"), pytest.param(("batch", "numpy", "host"), id="batch-numpy"),
            pytest.param(("batch", "cupy", "host"), id="batch-cupy", marks=pytest.mark.gpu),
            pytest.param(("batch", "cupy", "device"), id="batch-cupy-device", marks=pytest.mark.gpu)]
@@ -230,6 +231,7 @@ def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(engine, synth_d
     out = synth_dir
     report = tmp_path_factory.mktemp(f"lut_synth_report_{measure}_{backend}_{stages}")
     mb.reset_fallbacks()
+    stage_engine.reset_fallbacks()
     classify(out, report, measure=measure, stages=stages)
     new_regions = read_rows(report / "lut_regions.csv")
     corrected = read_rows(DATA / "lut_synth_regions_corrected.csv")
@@ -245,6 +247,8 @@ def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(engine, synth_d
         assert [tuple(r[c] for c in RESULT_COLUMNS) for r in pinned] == [tuple(str(r[c]) for c in RESULT_COLUMNS) for r in results]
     else:
         assert mb.fallback_count() == 0, mb.FALLBACKS["events"]       # every batch was measured by the batch path
+        if stages == "device":                                         # no stage call failed on the device (phase 8P)
+            assert stage_engine.fallback_count() == 0, stage_engine.fallback_events()
         norm = device_normalized if stages == "device" else batch_normalized
         _, s1 = stage1_check(corrected, norm(corrected, new_regions, sdw_cols)[0], "synthetic")
         assert s1 == [], "\n".join(s1)

@@ -136,6 +136,16 @@ class Verifier:
     all_channels: bool = False
     search_constants: tuple[str, ...] = ()   # keys of VerifyResult.search that are not sizes (merge_search keeps them)
 
+    def __init_subclass__(cls, **kw):
+        """Phase 8P: every waveform's verify_iq is guarded (core.stage_engine.guarded): an exception that leaves it is
+        counted (stage_engine.FALLBACKS), and a device call that raises is re-run on host arrays; the caller's handler
+        (the "error ..." result below) is unchanged."""
+        super().__init_subclass__(**kw)
+        fn = cls.__dict__.get("verify_iq")
+        if fn is not None and not getattr(fn, "_stage_guarded", False):
+            from ..core.stage_engine import guarded
+            cls.verify_iq = guarded(fn, "verify_iq")
+
     def centres(self, em: Emission, cand: Candidate | None = None) -> list[float]:
         """Carrier centres worth trying for this detector box."""
         return centres_for(self.centre_rule, em.fc, em.bw, em.source.rate)

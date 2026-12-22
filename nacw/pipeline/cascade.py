@@ -85,16 +85,38 @@ def run_stages(waveform_id: str, em: Emission, cand: Candidate | None = None):
     load on it (a (512 x 2) @ (2 x 128) product: 19 us on one thread, 2.9 ms on 20 at load 46).
 
     Phase 8P: both run inside core.stage_engine.stage_scope(): on the device engine (the default with the CuPy backend,
-    `--stages`, NACW_STAGES) every band they cut from the recording is a CuPy array."""
+    `--stages`, NACW_STAGES) every band they cut from the recording is a CuPy array. Failures are counted
+    (core.stage_engine.FALLBACKS): an exception in a verify_iq / demod_iq where it is raised, an "error ..." result made
+    elsewhere here; on the device engine such a result is replaced by the host engine's for this emission."""
+    n_failed = stage_engine.fallback_count()
+    v, d = _stages_once(waveform_id, em, cand)
+    bad = next((r for r in (v, d) if stage_engine.is_error(r)), None)
+    if bad is not None and stage_engine.fallback_count() == n_failed:
+        # an "error ..." result a waveform's own loop made outside verify_iq / demod_iq (those are counted where they
+        # raise): counted here; on the device engine the waveform runs again on host arrays for this emission
+        if stage_engine.strict_mode():
+            raise stage_engine.StageFailure(f"{waveform_id}: {bad.evidence[:200]}")
+        rerun = ""
+        if stage_engine.current_engine() == "device":
+            with stage_engine.engine("host"):
+                v, d = _stages_once(waveform_id, em, cand)
+            again = next((r for r in (v, d) if stage_engine.is_error(r)), None)
+            rerun = "host ok" if again is None else f"host failed: {again.evidence[:120]}"
+        stage_engine.record("error result", waveform_id, 1, bad.evidence[:200], rerun=rerun)
+    if v is not None:
+        for k in [k for k in v.handoff if k.startswith("_")]:
+            del v.handoff[k]
+    return v, d
+
+
+def _stages_once(waveform_id: str, em: Emission, cand: Candidate | None = None):
+    """run_stages without the failure check and the handoff clean-up."""
     ver_obj, dem_obj = registry.verifier(waveform_id), registry.demodulator(waveform_id)
     with blas_threads(1), stage_engine.stage_scope():
         v = ver_obj.verify(em, cand) if ver_obj is not None else None
         d = None
         if dem_obj is not None and (v is None or v.verified):
             d = dem_obj.demod(em, v)
-    if v is not None:
-        for k in [k for k in v.handoff if k.startswith("_")]:
-            del v.handoff[k]
     return v, d
 
 

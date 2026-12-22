@@ -23,7 +23,8 @@ measured-number rule (tests/_helpers.measured_text_diff: numbers with a unit of 
 0.05, every other number exact); and no batch may have fallen back to measure_track (measure_batch.FALLBACKS). Those
 three run stages 2 / 3 on host arrays (`--stages host`). A fourth case, `batch-cupy-device` (phase 8P), hands stages 2
 and 3 the channelizer's CuPy arrays (`--stages device`): the same assertions under the device rule
-(tests/_helpers.device_normalized: also every printed log10 Pfa within 0.1; the named KNOWN_DEVICE_FLIPS, empty).
+(tests/_helpers.device_normalized: also every printed log10 Pfa within 0.1; the named KNOWN_DEVICE_FLIPS, empty), and no
+stage call may have failed (core.stage_engine.FALLBACKS: an exception in a verify_iq / demod_iq, an "error ..." result).
 NACW_TEST_TIMINGS=<file> appends the seconds of the measurement, the ladder and the whole run of every case.
 
     python -m pytest -m data tests/test_real_captures.py [NACW_SLOW_REAL=1] [-k batch-numpy]
@@ -37,6 +38,7 @@ import time
 import pytest
 
 from nacw import cli
+from nacw.core import stage_engine
 from nacw.core.backend import gpu_available
 from nacw.stage1_lut import measure_batch as mb
 
@@ -108,6 +110,7 @@ def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, b
     if backend:
         monkeypatch.setenv("NACW_BACKEND", backend)
     mb.reset_fallbacks()
+    stage_engine.reset_fallbacks()
     clock = _time_phases(monkeypatch)
     t_start = time.perf_counter()
     assert cli.main(["classify", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet",
@@ -125,6 +128,8 @@ def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, b
         _check_boxes(capture, tmp_path, boxes_pinned)
         return
     assert mb.fallback_count() == 0, mb.FALLBACKS["events"]           # every batch was measured by the batch path
+    if stages == "device":                                             # no stage call failed on the device (phase 8P)
+        assert stage_engine.fallback_count() == 0, stage_engine.fallback_events()
     norm = device_normalized if stages == "device" else batch_normalized
     new_s1, _ = norm(old_by[capture], new, sdw_cols)
     _, s1 = stage1_check(old_by[capture], new_s1, capture)

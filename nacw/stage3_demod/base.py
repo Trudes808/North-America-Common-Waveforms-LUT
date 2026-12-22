@@ -164,6 +164,14 @@ class Demodulator:
     all_channels: bool = False
     search_constants: tuple[str, ...] = ()
 
+    def __init_subclass__(cls, **kw):
+        """Phase 8P: every waveform's demod_iq is guarded as the verifiers' verify_iq is (core.stage_engine.guarded)."""
+        super().__init_subclass__(**kw)
+        fn = cls.__dict__.get("demod_iq")
+        if fn is not None and not getattr(fn, "_stage_guarded", False):
+            from ..core.stage_engine import guarded
+            cls.demod_iq = guarded(fn, "demod_iq")
+
     def verified_channels(self, ver: VerifyResult | None) -> list[float] | None:
         """The carriers stage 3 decodes after a verification: every verified channel (all_channels, a merged result), else
         the verifier's one carrier; None without a verified result."""
