@@ -518,7 +518,7 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
             found.append(e)
             done.append(e.fc)
             if pool is not None:
-                pool.add(w, e.entry, e.v, e.d, "ladder")
+                pool.add(w, e.entry, e.v, e.d, "ladder", looks=1)      # one search, over all of the recording
     lte_new: list[Emitter] = []
     if "lte_downlink" in by_wave:
         lte_new = _lte(capiq, bands_of("lte_downlink"), entry_of("lte_downlink"), known, sp)

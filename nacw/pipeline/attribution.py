@@ -94,6 +94,7 @@ class Support:
     _index: tuple | None = field(default=None, repr=False)   # boxes sorted by start (owns)
     core_boxes: list = field(default_factory=list, repr=False)   # the regions that define the track's band (not absorbed
                                                                  # edge fragments), padded: what share() counts
+    looks: int = 1                                               # windows the recording was searched in (pipeline.windows.pay)
 
     @property
     def always_on(self) -> bool:

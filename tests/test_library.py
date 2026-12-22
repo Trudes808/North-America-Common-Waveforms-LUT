@@ -39,7 +39,9 @@ ABSENT = "<absent>"
 # outside the band-plan view) and pass its own check (test_added_records_* below).
 ADDED_SINCE_FREEZE = {
     "ism900_fhss_beacon_a": "wave 3B round 3 (2026-12-22): the unidentified 9.6 kBd FHSS 2-FSK beacon of ISM 900, its hop grid as the raster",
+    "receiver_clock_line": "phase 11A (2026-12-22): steady lines of the radios' and the bench's clocks, by the grids measured on the wide looks",
 }
+ARTEFACTS = {"receiver_clock_line"}      # a receiver artefact has no waveform: a rule of pipeline.artefacts names it
 
 
 def flat_diff(old_entries: list[dict], new_entries: list[dict]) -> list[dict]:
@@ -107,8 +109,9 @@ def test_added_records_are_library_only_and_name_registered_waveforms():
     for rid in ADDED_SINCE_FREEZE:
         e = lib[rid]
         assert e.get("new") is True and rid not in band_plan
-        assert e["waveforms"] and e["source"] and e.get("notes")
-        for w in e["waveforms"]:
+        assert e["source"] and e.get("notes")
+        assert bool(e.get("waveforms")) != (rid in ARTEFACTS) and (rid not in ARTEFACTS or e["service"] == "receiver_artifact")
+        for w in e.get("waveforms", []):
             assert registry.verifier(w) is not None and registry.demodulator(w) is not None and registry.synth(w) is not None, w
 
 

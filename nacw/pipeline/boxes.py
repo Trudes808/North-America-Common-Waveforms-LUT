@@ -51,6 +51,7 @@ from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
 from .attribution import (PAD_BINS, PAD_ROWS, TIME_EPS, Support, _intersect, _merge, freq_overlaps, own_channel_payload,
                           restrict_demod, restrict_verify)
 from .confidence import CANDIDATE_CONF_CAP, ladder
+from .windows import pay
 
 HOW_OWN = "own events"
 HOW_LINKED = "identity-linked"
@@ -89,6 +90,7 @@ class Pooled:
     role: str
     v: VerifyResult | None
     d: DemodResult | None
+    looks: int = 1                                    # windows of the recording searched like this one (pipeline.windows.pay)
 
 
 def _sig(r) -> tuple | None:
@@ -101,18 +103,19 @@ class ResultPool:
     """The stage results of one capture, each once (a box-rule waveform returns a copy of its channel's result to
     every track on the channel and re-runs its demodulator: those are recognised by their events)."""
 
-    def __init__(self):
+    def __init__(self, looks: int = 1):
+        self.looks = looks                            # of every result the ladder adds (phase 11A: the windows of a long recording)
         self.items: list[Pooled] = []
         self._at: dict = {}
 
-    def add(self, waveform: str, entry: dict | None, v, d, role: str = "ladder") -> None:
+    def add(self, waveform: str, entry: dict | None, v, d, role: str = "ladder", looks: int | None = None) -> None:
         if not any(r is not None and r.events for r in (v, d)):
             return
         key = (waveform, _sig(v), _sig(d))
         i = self._at.get(key)
         if i is None:
             self._at[key] = len(self.items)
-            self.items.append(Pooled(waveform, dict(entry or {}), role, v, d))
+            self.items.append(Pooled(waveform, dict(entry or {}), role, v, d, self.looks if looks is None else looks))
         elif role == "ladder" and self.items[i].role != "ladder":
             self.items[i] = replace(self.items[i], role="ladder", entry=dict(entry or {}))
 
@@ -550,6 +553,7 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
         d = it.d
         if d is not None and d.events is not None:
             d = d if len(o["d"]) == len(d.events) else restrict_demod(d, o["d"], "own box")
+        v, d = pay(v, d, it.looks)
         level, conf, why = ladder(0.0, v, d)
         how, linked = HOW_OWN, {}
         if level < Level.CONFIRMED and ids.n(it.waveform):
@@ -558,6 +562,7 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
             if known:
                 lk = _linked(it, o["v"], o["d"], known, ids.n(it.waveform))
                 if lk is not None:
+                    lk = pay(*lk, it.looks)
                     l_level, l_conf, l_why = ladder(0.0, *lk)
                     if (l_level, l_conf) > (level, conf):
                         v, d = lk

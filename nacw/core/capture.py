@@ -72,7 +72,7 @@ class CaptureIQ:
     BACKENDS = (None, "legacy", "numpy", "cupy")
 
     def __init__(self, path: Path, dtype: str, rate: float, fc: float, max_samples: int = MAX_SAMPLES, backend: str | None = None,
-                 cache_bytes: int | None = None, start: int = 0):
+                 cache_bytes: int | None = None, *, start: int = 0):
         if backend not in self.BACKENDS:
             raise ValueError(f"CaptureIQ backend {backend!r}: use None, 'legacy', 'numpy' or 'cupy'")
         self.backend = backend
