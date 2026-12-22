@@ -24,7 +24,8 @@ What it does to labels (`label_from_emitters`):
     those emitters reach together (the best level at which they still hold that share);
   * a box nothing labelled that lies inside the band of an always-on emitter (a station, a cell, a TV channel) is a piece of
     it and takes its label as a candidate estimate ("piece of an emitter"), as the live loop treats a licensed carrier's
-    band; so does a box whose power the emitters inside it explain;
+    band; so does a box whose power the emitters inside it explain (for a channel that keys on and off, P25,
+    DMR or paging, only when the box holds frames of it);
   * nothing at verified or confirmed is changed, and no label is taken away.
 Every emitter found, and those the ladder had settled, is a row of lut_emitters.csv and is listed in the annotations of the
 boxes over it (nacw:emitters): what a merged box contains, by channel.
@@ -618,6 +619,8 @@ def label_boxes_from(by_tid: dict, emitters: list[Emitter], sp: Spectrum | None)
                     continue
                 lab, eid, _, es, sh = ex
                 own = {w: Level(lv) for w, lv, _ in b.contains}
+                if not es[0].always and not any(e.waveform in own for e in es):
+                    continue                              # a trunked or paging channel keys on and off: only a box with its frames
                 lv = max((own[e.waveform] for e in es if e.waveform in own), default=Level.CANDIDATE)
                 how, conf = HOW_EMITTER, min(e.confidence for e in es)
                 wave = es[0].waveform if lv >= Level.VERIFIED else ""
