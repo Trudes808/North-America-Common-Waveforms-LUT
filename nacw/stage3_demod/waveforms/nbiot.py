@@ -22,6 +22,7 @@ import time
 
 import numpy as np
 
+from ...core.backend import xp_of
 from ...core.lte import nbiot as nb
 from ...core.types import DemodResult, Event, OutOfSpan, Payload
 from ...stage2_verify.waveforms import nbiot as s2
@@ -32,48 +33,64 @@ CHECK_BITS = 16.0
 
 
 def _from_handoffs(vers, R: int):
-    """The shared device state and per-row (PCI, n_f mod 8) of verifier results over the same rows, else None."""
+    """[(state, row in its Y)] of verifier results over these rows (each from NbiotVerifier.verify_batch: its handoff
+    holds its batch's device state and its row there), else None (a result without one: search here)."""
     if vers is None or len(vers) != R:
         return None
-    st = vers[0].handoff.get("_state") if vers[0] is not None else None
-    if st is None or any(v is None or v.handoff.get("_state") is not st for v in vers):
-        return None
-    return st
+    out = []
+    for v in vers:
+        st = v.handoff.get("_state") if v is not None else None
+        if st is None or "Y" not in st:
+            return None
+        out.append((st, int(v.handoff.get("_row", 0))))
+    return out
 
 
 def demod_batch(x, fs: float, fcs, vers=None, n_valid=None) -> list[DemodResult]:
     """Batched stage 3 (module docstring): rows x (R, N) at fs, carriers fcs (R,), the verifier's results for the same
-    rows (their shared state is reused; without them the stage-2 search runs here). One DemodResult per row; rows whose
-    NSSS gave no cell (no verifier result, or a search with fewer than s2.MIN_FRAMES frames) are not decoded."""
+    rows (their device states are reused, each row decoded from its own row of its batch's grid; without them the
+    stage-2 search runs here). One DemodResult per row; rows whose NSSS gave no cell (no verifier result, or a search
+    with fewer than s2.MIN_FRAMES frames) are not decoded. Every row is decoded from its own frames (phase 8F2: the
+    rows of one device state are decoded in one npbch_decode_batch; a row's blocks are its own)."""
     t0 = time.time()
     x2 = x if x is None or x.ndim == 2 else x[None, :]
     R = len(fcs)
-    st = _from_handoffs(vers, R)
-    if st is None:
+    where = _from_handoffs(vers, R)
+    if where is None:
         res, st = s2.search(x2, fs, n_valid)
+        parts = st.get("parts") or [(np.arange(R), st)]
+        where = [(parts[int(st["part"][i])][1], int(st["index"][i])) if "part" in st else (st, i) for i in range(R)]
         rows = [r if r.get("frames", 0) >= s2.MIN_FRAMES else None for r in res]
         pci = [r["pci"] if r else 0 for r in rows]
         nf8 = [r["nf8_first"] if r else 0 for r in rows]
         f_c = [float(fcs[i]) + rows[i]["f_centre_hz"] if rows[i] else float(fcs[i]) for i in range(R)]
         use = [r is not None for r in rows]
-        win = [(r["o"] / st["fs_z"], (r["o"] + r["frames"] * 10 * st["SF"]) / st["fs_z"]) if r else (0.0, 0.0) for r in rows]
+        win = [(r["o"] / where[i][0]["fs_z"], (r["o"] + r["frames"] * 10 * where[i][0]["SF"]) / where[i][0]["fs_z"]) if r
+               else (0.0, 0.0) for i, r in enumerate(rows)]
     else:
         pci = [int(v.handoff["pci"]) for v in vers]
         nf8 = [int(v.handoff["nf8_first"]) for v in vers]
         f_c = [float(v.handoff["anchor_centre_hz"]) for v in vers]
         use = [True] * R
         win = [v.handoff["window_s"] for v in vers]
-    out = []
-    if st.get("F", 0) < s2.MIN_FRAMES or not any(use):
-        for i in range(R):
-            out.append(DemodResult(WAVEFORM_ID, attempted=True, evidence="no NB-IoT cell found (NPSS / NSSS)",
-                                   seconds=time.time() - t0))
-        return out
-    ok, b, ports, mib, metric, first = nb.npbch_decode_batch(st["Y"][:, :, 2], pci, nf8)
-    fs_z, SF = st["fs_z"], st["SF"]
+    out: list = [None] * R
+    groups: dict = {}                                    # device state -> the rows decoded from it
     for i in range(R):
-        out.append(_result(i, ok[i], b[i], ports[i], mib[i], metric[i], first[i], pci[i], f_c[i], win[i][0], fs_z, SF,
-                           use[i]))
+        st = where[i][0]
+        if use[i] and st.get("F", 0) >= s2.MIN_FRAMES:
+            groups.setdefault(id(st), (st, []))[1].append(i)
+        else:
+            out[i] = DemodResult(WAVEFORM_ID, attempted=True, evidence="no NB-IoT cell found (NPSS / NSSS)")
+    for st, idx in groups.values():
+        rows_y = [where[i][1] for i in idx]
+        Y = st["Y"][:, :, 2]
+        if rows_y != list(range(int(Y.shape[0]))):
+            xp = xp_of(Y)
+            Y = Y[xp.asarray(np.asarray(rows_y, dtype=np.int64))]
+        ok, b, ports, mib, metric, first = nb.npbch_decode_batch(Y, [pci[i] for i in idx], [nf8[i] for i in idx])
+        for j, i in enumerate(idx):
+            out[i] = _result(i, ok[j], b[j], ports[j], mib[j], metric[j], first[j], pci[i], f_c[i], win[i][0], st["fs_z"],
+                             st["SF"], True)
     dt = time.time() - t0
     for d in out:
         d.seconds = dt / max(R, 1)

@@ -88,7 +88,7 @@ def search(x, fs: float, n_valid=None):
         if F < MIN_FRAMES:
             out.append({"frames": F})
             continue
-        d = bounds(row, st["NF"], st["fs_z"])
+        d = bounds(row, st["NF"], st["fs_z"])             # NF, fs_z: the same in every part (one input rate)
         hyp = int(row[11])
         par, t0 = hyp // 4, hyp % 4
         k = int(row[3])
@@ -152,12 +152,16 @@ class NbiotVerifier(Verifier):
         return self.verify_batch(iq, fs, [fc])[0]
 
     def verify_batch(self, x, fs: float, fcs, n_valid=None) -> list:
-        """Batched stage 2: rows x (R, N) at fs (NumPy or CuPy), carriers fcs (R,), valid lengths n_valid (R,) (the
-        frames analysed are those of the shortest row). One VerifyResult per row; their handoffs share the device state."""
+        """Batched stage 2: rows x (R, N) at fs (NumPy or CuPy), carriers fcs (R,), valid lengths n_valid (R,). Every
+        row is analysed over its own frames (nb.receive_batch: rows of one length share a batch), so a row's result is
+        the one it gives alone. One VerifyResult per row; a row's handoff holds the device state of its batch (`_state`)
+        and its row in it (`_row`)."""
         x2 = x if x.ndim == 2 else x[None, :]
         res, st = search(x2, fs, n_valid)
         fcs = np.broadcast_to(np.asarray(fcs, dtype=np.float64), (x2.shape[0],))
-        return [self._result_of(res[i], st, i, float(fcs[i])) for i in range(x2.shape[0])]
+        parts = st.get("parts") or [(np.arange(x2.shape[0]), st)]
+        return [self._result_of(res[i], parts[int(st["part"][i])][1] if "part" in st else st,
+                                int(st["index"][i]) if "index" in st else i, float(fcs[i])) for i in range(x2.shape[0])]
 
     def _result_of(self, r: dict, st: dict, i: int, fc: float) -> VerifyResult:
         F = r.get("frames", 0)

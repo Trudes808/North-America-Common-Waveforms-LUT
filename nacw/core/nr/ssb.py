@@ -175,6 +175,9 @@ class NrGrid:
     col_hi: int = 0
     x: object = None          # unused (the record is not kept)
     sym_cp_start: np.ndarray = field(default=None)  # (S,) CP start of every symbol relative to `start` (host)
+    n_sym_rows: np.ndarray = field(default=None)    # (B,) host ints: the symbols of each row (S = their maximum; a row's
+                                                    # symbols from its own count on are not its own: valid False)
+    start_host: np.ndarray = field(default=None)    # (B,) host ints: `start` on the host
 
 
 def grid_rate(band_hz: float, scs: float, min_nfft: int = 256) -> tuple[float, int]:
@@ -198,11 +201,23 @@ def to_grid_rate(x, fs: float, scs: float, min_nfft: int = 256, band_hz: float |
     return fft_resample(x[..., :n_in], n_out), fs_g, nfft, n_in
 
 
+def symbols_per_row(N: int, start_host, P: int, n_pat: int) -> np.ndarray:
+    """The whole CP-pattern periods of symbols each row holds from its own CP start (host ints (B,)): what nr_grid
+    extracts for that row alone."""
+    st = np.asarray(start_host, dtype=np.int64).reshape(-1)
+    return np.maximum(((int(N) - st - 1) // int(P)) * int(n_pat), 0).astype(np.int64)
+
+
 def nr_grid(x, fs: float, scs: float, half_shift: bool = False, cfo_hz=None, start=None, min_nfft: int = 256,
-            resampled: bool = False, band_hz: float | None = None) -> NrGrid:
+            resampled: bool = False, band_hz: float | None = None, start_host=None) -> NrGrid:
     """The OFDM symbol grid of every row of x (B, N): resampled to nfft x scs (unless `resampled`), CP timing and
     fractional carrier offset of the 0.5 ms CP pattern (cp_sync over the whole record) unless given, every complete
-    symbol from the first long-CP symbol on, FFT (unscaled / sqrt(nfft)), columns in ascending frequency."""
+    symbol from the first long-CP symbol on, FFT (unscaled / sqrt(nfft)), columns in ascending frequency.
+
+    Row independence (phase 8F2): each row keeps its own symbol count (symbols_per_row, from its own start; it was the
+    count of the row with the latest start for every row): the grid holds the largest count, and a row's symbols past
+    its own count are marked invalid (`valid` False, `n_sym_rows`), so every search over the grid treats them as
+    absent. `start_host`: the starts on the host when the caller has them (no read back)."""
     xp = xp_of(x)
     if x.ndim == 1:
         x = x[None, :]
@@ -218,6 +233,7 @@ def nr_grid(x, fs: float, scs: float, half_shift: bool = False, cfo_hz=None, sta
     if start is None or cfo_hz is None:
         cs = orx.cp_sync(x, nfft, pat, fs_g)
         st, cfo, met = cs.start, cs.cfo_hz, cs.metric
+        start_host = None
     else:
         st = xp.asarray(start, dtype=xp.int64).reshape(B)
         cfo = xp.asarray(cfo_hz, dtype=xp.float64).reshape(B)
@@ -225,8 +241,9 @@ def nr_grid(x, fs: float, scs: float, half_shift: bool = False, cfo_hz=None, sta
     st = xp.asarray(st).astype(xp.int64)
     if half_shift:
         cfo = cfo + 0.5 * scs
-    n_sym = int((N - int(to_host(st).max()) - 1) // P) * len(pat)
-    n_sym = max(n_sym, 0)
+    sth = np.asarray(to_host(st) if start_host is None else start_host, dtype=np.int64).reshape(B)
+    n_rows = symbols_per_row(N, sth, P, len(pat))
+    n_sym = int(n_rows.max()) if B else 0
     lay = orx.symbol_layout(max(n_sym, 1), nfft, pat)
     if n_sym == 0:
         Y = xp.zeros((B, 0, nfft), dtype=xp.complex64)
@@ -234,6 +251,9 @@ def nr_grid(x, fs: float, scs: float, half_shift: bool = False, cfo_hz=None, sta
     else:
         backoff = max(1, int(BACKOFF_FRACTION * pat[1]))
         Y, valid = orx.extract_symbols(x, st, n_sym, nfft, pat, cfo_hz=cfo, fs=fs_g, backoff=backoff)
+        if int(n_rows.min()) < n_sym:                     # rows with fewer symbols of their own than the grid holds
+            own = xp.arange(n_sym)[None, :] < xp.asarray(n_rows)[:, None]
+            valid = valid & own
         F = fft_of(Y)
         Y = (F.fftshift(Y, axes=-1) / math.sqrt(nfft)).astype(xp.complex64)
     span = nfft if band_hz is None else min(nfft, int(band_hz / scs))
@@ -241,47 +261,79 @@ def nr_grid(x, fs: float, scs: float, half_shift: bool = False, cfo_hz=None, sta
     col_lo, col_hi = (nfft - span) // 2, (nfft - span) // 2 + span
     nb = col_hi - col_lo - SSB_SC + 1
     return NrGrid(Y, float(scs), float(fs_g), nfft, pat, st, cfo, met, bool(half_shift), valid, max(nb, 0),
-                  col_lo=col_lo, col_hi=col_hi, sym_cp_start=np.asarray(lay.cp_start))
+                  col_lo=col_lo, col_hi=col_hi, sym_cp_start=np.asarray(lay.cp_start), n_sym_rows=n_rows,
+                  start_host=sth)
 
 
-def timing_hypotheses(x, scs: float, fs: float, n: int = 2):
+def timing_hypotheses(x, scs: float, fs: float, n: int = 2, with_host: bool = False):
     """Up to n OFDM timings of the rows of x (B, N) at nfft x scs: the CP-pattern timing of the strongest
     transmitter (cp_sync) and the best timing of another family (CP metric peak whose position modulo the symbol is
     more than 2 CPs from the first's): an SSB of a transmitter that is not time-aligned with the box's dominant one
     (an NR cell beside an unsynchronised LTE carrier) is found on its own grid. -> [(start (B,), cfo (B,), metric (B,))];
     each with its own fractional carrier offset (carriers on different raster points have subcarrier grids offset by
-    a fraction of the SCS), from the CP lag products of its own CP windows."""
+    a fraction of the SCS), from the CP lag products of its own CP windows. `with_host`: each tuple also carries the
+    starts on the host (B,) (phase 8F2: on the device the second timing is found there and every start of every
+    hypothesis comes back in one read)."""
     xp = xp_of(x)
     nfft = int(round(fs / scs))
     pat = cp_pattern(scs, nfft, fs)
     cs = orx.cp_sync(x, nfft, pat, fs, return_metric=n > 1)
-    out = [(cs.start, cs.cfo_hz, cs.metric)]
     if n < 2:
-        return out
-    lam = to_host(cs.lam).reshape(x.shape[0], -1)
-    P = lam.shape[1]
+        return [(cs.start, cs.cfo_hz, cs.metric) + ((to_host(cs.start).reshape(-1),) if with_host else ())]
     sym = nfft + pat[1]
-    st = to_host(cs.start).reshape(-1)
-    pos = np.arange(P)
-    starts2 = np.zeros(x.shape[0], dtype=np.int64)
-    for b in range(x.shape[0]):
-        dm = np.abs(((pos - st[b]) % sym + sym // 2) % sym - sym // 2)               # distance modulo the symbol
-        cand = np.where(dm > 2 * pat[1], lam[b], -np.inf)
-        starts2[b] = int(np.argmax(cand))
-    st2 = xp.asarray(starts2)
-    out.append((st2, cp_cfo(x, st2, nfft, pat, fs), cs.metric))
+    if xp is np:
+        lam = to_host(cs.lam).reshape(x.shape[0], -1)
+        P = lam.shape[1]
+        st = to_host(cs.start).reshape(-1)
+        pos = np.arange(P)
+        starts2 = np.zeros(x.shape[0], dtype=np.int64)
+        for b in range(x.shape[0]):
+            dm = np.abs(((pos - st[b]) % sym + sym // 2) % sym - sym // 2)               # distance modulo the symbol
+            cand = np.where(dm > 2 * pat[1], lam[b], -np.inf)
+            starts2[b] = int(np.argmax(cand))
+        st2 = xp.asarray(starts2)
+        sth = np.stack([np.asarray(st, dtype=np.int64), starts2])
+    else:                                       # the same choice on the device, one read of both timings' starts
+        lam = cs.lam.reshape(x.shape[0], -1)
+        P = lam.shape[1]
+        st = cs.start.reshape(-1).astype(xp.int64)
+        pos = xp.arange(P, dtype=xp.int64)
+        dm = xp.abs(((pos[None, :] - st[:, None]) % sym + sym // 2) % sym - sym // 2)
+        cand = xp.where(dm > 2 * pat[1], lam, -xp.inf)
+        st2 = xp.argmax(cand, axis=1).astype(xp.int64)
+        sth = to_host(xp.stack([st, st2])).astype(np.int64)
+    out = [(cs.start, cs.cfo_hz, cs.metric) + ((sth[0],) if with_host else ()),
+           (st2, cp_cfo(x, st2, nfft, pat, fs, start_host=sth[1]), cs.metric) + ((sth[1],) if with_host else ())]
     return out
 
 
-def cp_cfo(x, start, nfft: int, pat: tuple, fs: float):
+def cp_cfo(x, start, nfft: int, pat: tuple, fs: float, start_host=None):
     """Fractional carrier offset (B,) at a given CP-pattern start (B,): -angle(sum over every CP window of
-    x[n] conj(x[n + nfft])) fs / (2 pi nfft) (van de Beek's estimator at a fixed timing)."""
+    x[n] conj(x[n + nfft])) fs / (2 pi nfft) (van de Beek's estimator at a fixed timing). Every row sums the CP
+    windows of the whole periods it holds from its own start (phase 8F2: it was the count of the row with the latest
+    start for every row); rows with the same count are summed together, exactly as each alone."""
+    xp = xp_of(x)
+    B, N = x.shape
+    P = sum(pat) + nfft * len(pat)
+    sth = np.asarray(to_host(start) if start_host is None else start_host, dtype=np.int64).reshape(B)
+    n_rows = np.maximum((N - nfft - sth) // P, 1)
+    if len(set(n_rows.tolist())) <= 1:
+        return _cp_cfo_rows(x, start, nfft, pat, fs, int(n_rows[0]) if B else 1)
+    out = xp.zeros(B, dtype=xp.float64)
+    for n_per in sorted(set(n_rows.tolist())):
+        rows = np.flatnonzero(n_rows == n_per)
+        r = xp.asarray(rows)
+        out[r] = _cp_cfo_rows(x[r], xp.asarray(start).reshape(B)[r], nfft, pat, fs, int(n_per))
+    return out
+
+
+def _cp_cfo_rows(x, start, nfft: int, pat: tuple, fs: float, n_per: int):
+    """cp_cfo over n_per periods of every row of x."""
     xp = xp_of(x)
     B, N = x.shape
     P = sum(pat) + nfft * len(pat)
     lay = orx.symbol_layout(len(pat), nfft, pat)
     off = np.concatenate([lay.cp_start[i] + np.arange(pat[i]) for i in range(len(pat))])       # CP samples of one period
-    n_per = max((N - nfft - int(to_host(start).max())) // P, 1)
     rel = (np.arange(n_per)[:, None] * P + off[None, :]).reshape(-1)
     idx = xp.asarray(start).reshape(B, 1).astype(xp.int64) + xp.asarray(rel)[None, :]
     idx = xp.clip(idx, 0, N - nfft - 1)
@@ -347,6 +399,8 @@ class Candidates:
     k0: object        # (C,) int64 grid column of PSS value 0 (SSB subcarrier 56)
     nid2: object      # (C,) int64
     q: object         # (C,) float32 pre-detection statistic
+    k: int = 0        # candidates per row in these arrays (row r's are r k .. r k + k - 1, strongest first)
+    k_rows: np.ndarray = None   # (B,) host: how many of them are the row's own (its own symbols: what it gets alone)
 
 
 def pss_candidates(g: NrGrid, k_max: int = 64, q: object = None) -> Candidates:
@@ -356,20 +410,29 @@ def pss_candidates(g: NrGrid, k_max: int = 64, q: object = None) -> Candidates:
     if q is None:
         q = pss_predetect(g)
     B, S, _, nfft = q.shape
+    n_rows = getattr(g, "n_sym_rows", None)
+    n_rows = np.full(B, S, dtype=np.int64) if n_rows is None else np.asarray(n_rows, dtype=np.int64)
     if S < 4:
         z = xp.zeros(0, dtype=xp.int64)
-        return Candidates(z, z, z, z, xp.zeros(0, dtype=xp.float32))
+        return Candidates(z, z, z, z, xp.zeros(0, dtype=xp.float32), 0, np.zeros(B, dtype=np.int64))
     qq = q[:, : S - 3]                                                         # the SSB needs symbols s .. s + 3
     kbest = xp.argmax(qq, axis=3)                                              # (B, S', 3): per symbol and N_ID2
     vbest = xp.take_along_axis(qq, kbest[..., None], axis=3)[..., 0].reshape(B, -1)
     kbest = kbest.reshape(B, -1)
+    if int(n_rows.min()) < S:
+        # phase 8F2: a row with fewer symbols than the grid searches its own symbols only (alone its grid ends there):
+        # the others score 0 and sort after every own entry (stable sort, higher flat index), so the row's first
+        # k_rows candidates are the ones it gets alone
+        own = xp.arange(S - 3)[None, :] < xp.asarray(n_rows - 3)[:, None]
+        vbest = vbest * xp.repeat(own, 3, axis=1).astype(vbest.dtype)
     k = min(int(k_max), vbest.shape[1])
+    k_rows = np.where(n_rows >= 4, np.minimum(int(k_max), np.maximum(n_rows - 3, 0) * 3), 0).astype(np.int64)
     order = xp.argsort(-vbest, axis=1, kind="stable")[:, :k]                   # (B, k) flat (symbol, N_ID2); ties in order
     rows = xp.repeat(xp.arange(B)[:, None], k, axis=1)
     return Candidates(rows.reshape(-1).astype(xp.int64), (order // 3).reshape(-1).astype(xp.int64),
                       xp.take_along_axis(kbest, order, axis=1).reshape(-1).astype(xp.int64),
                       (order % 3).reshape(-1).astype(xp.int64),
-                      xp.take_along_axis(vbest, order, axis=1).reshape(-1).astype(xp.float32))
+                      xp.take_along_axis(vbest, order, axis=1).reshape(-1).astype(xp.float32), k, k_rows)
 
 
 # ------------------------------------------------------------------------------------------ refinement
@@ -425,20 +488,69 @@ class Refined:
     weights: object = None    # (C, 127) device: unit-modulus PSS channel phase weights (for stage 3)
 
 
+REFINE_CHUNK = 256              # candidates per pass of the SSS / DM-RS hypothesis products (bounds device memory)
+REFINED_KEYS = ("row", "sym", "k0", "nid2", "q", "f", "tap", "nid1", "cs", "ib", "cd")
+
+
 def refine(g: NrGrid, c: Candidates) -> Refined:
     """PSS window fraction, SSS (336) and PBCH DM-RS (8) coherent statistics of every candidate, batched; the null
-    tails on the host (a few hundred scalars)."""
-    xp = xp_of(g.Y)
+    tails on the host (a few hundred scalars). One read of every candidate's statistics (refined_host)."""
+    d = refine_device(g, c)
+    if d is None:
+        return refined_host(None)
+    return refined_host(d, packed=pack_refined(d))
+
+
+def refine_device(g: NrGrid, c: Candidates):
+    """The statistics of `refine` on the array's backend: {key: (C,) array for REFINED_KEYS, "w": (C, 127) PSS channel
+    phase weights}, None without a candidate. Candidates are processed REFINE_CHUNK at a time (each candidate's
+    arithmetic is its own: the result does not depend on the chunking)."""
     C = int(c.row.shape[0])
     if C == 0:
+        return None
+    if C <= REFINE_CHUNK:
+        return _refine_chunk(g, c.row, c.sym, c.k0, c.nid2, c.q)
+    xp = xp_of(g.Y)
+    parts = [_refine_chunk(g, c.row[a:a + REFINE_CHUNK], c.sym[a:a + REFINE_CHUNK], c.k0[a:a + REFINE_CHUNK],
+                           c.nid2[a:a + REFINE_CHUNK], c.q[a:a + REFINE_CHUNK]) for a in range(0, C, REFINE_CHUNK)]
+    return {k: xp.concatenate([p[k] for p in parts], axis=0) for k in parts[0]}
+
+
+def pack_refined(d) -> object:
+    """(11, C) float64 of the REFINED_KEYS rows of refine_device's result, on its backend (read back in one transfer;
+    every value is an integer below 2^53 or a float32: exact in float64)."""
+    xp = xp_of(d["f"])
+    return xp.stack([d[k].astype(xp.float64) for k in REFINED_KEYS])
+
+
+def refined_host(d, packed=None) -> Refined:
+    """Refined (host arrays and the null tails) from refine_device's result; `packed`: its pack_refined, already read
+    back or still on the device (one transfer)."""
+    if d is None:
         e = np.zeros(0)
         ei = np.zeros(0, dtype=np.int64)
         return Refined(ei, ei, ei, ei, e, e, ei, ei, e, ei, e, e, e, e, e)
+    P = to_host(packed if packed is not None else pack_refined(d))
+    H = dict(zip(REFINED_KEYS, P))
+    half = _dmrs_tables()[0].shape[-1] // 2                                       # 31 DM-RS REs per symbol
+    lp = np.minimum(0.0, math.log10(PSS_LEN) + log10_beta_tail_vec(W_TAPS, PSS_LEN - W_TAPS, H["f"]))
+    ls = np.minimum(0.0, math.log10(N_ID1) + log10_beta_tail_vec(1, PSS_LEN - 1, H["cs"]))
+    ld = np.minimum(0.0, math.log10(N_IBAR) + log10_beta_tail_vec(2, 2 * half - 2, H["cd"]))
+    return Refined(H["row"].astype(np.int64), H["sym"].astype(np.int64), H["k0"].astype(np.int64),
+                   H["nid2"].astype(np.int64), H["q"].astype(np.float64), H["f"].astype(np.float64),
+                   H["tap"].astype(np.int64), H["nid1"].astype(np.int64), H["cs"].astype(np.float64),
+                   H["ib"].astype(np.int64), H["cd"].astype(np.float64), lp, ls, ld, lp + ls + ld, weights=d["w"])
+
+
+def _refine_chunk(g: NrGrid, row, sym, k0, nid2, q) -> dict:
+    """refine_device on one chunk of candidates."""
+    xp = xp_of(g.Y)
+    C = int(row.shape[0])
     n = xp.arange(PSS_LEN)
-    cols = c.k0[:, None] + n[None, :]                                           # (C, 127)
-    Yp = g.Y[c.row[:, None], c.sym[:, None], cols]
-    Ys = g.Y[c.row[:, None], (c.sym + 2)[:, None], cols]
-    d = _on(xp, np.asarray(nr.pss(np.arange(3)), dtype=np.float32), ("nr_pss3",))[c.nid2]   # (C, 127)
+    cols = k0[:, None] + n[None, :]                                             # (C, 127)
+    Yp = g.Y[row[:, None], sym[:, None], cols]
+    Ys = g.Y[row[:, None], (sym + 2)[:, None], cols]
+    d = _on(xp, np.asarray(nr.pss(np.arange(3)), dtype=np.float32), ("nr_pss3",))[nid2]   # (C, 127)
     z = Yp * d
     F = fft_of(z)
     h = F.ifft(z, axis=-1)
@@ -460,20 +572,21 @@ def refine(g: NrGrid, c: Candidates) -> Refined:
     w = xp.conj(hs) / xp.maximum(xp.abs(hs), 1e-30)                           # (C, 127) unit modulus
     w = xp.where(xp.abs(hs) > 0, w, 0).astype(xp.complex64)
     # SSS: 336 hypotheses of the candidate's N_ID2
-    bank = _on(xp, _sss_bank(), ("nr_sss_bank",))[c.nid2]                      # (C, 336, 127)
+    bank = _on(xp, _sss_bank(), ("nr_sss_bank",))[nid2]                        # (C, 336, 127)
     us = (Ys * w)[:, None, :] * bank
     num = us.sum(axis=-1)
+    del us, bank
     es = xp.maximum((Ys.real ** 2 + Ys.imag ** 2).sum(axis=-1), 1e-30)
     cs_all = (num.real ** 2 + num.imag ** 2) / (PSS_LEN * es[:, None])
     nid1 = xp.argmax(cs_all, axis=1)
     c_sss = xp.take_along_axis(cs_all, nid1[:, None], axis=1)[:, 0]
     # PBCH DM-RS on symbols 1 / 3, subcarriers 56..182 of the decided PCI
     V, Ld, Kd = _dmrs_tables()
-    pci = 3 * nid1 + c.nid2
+    pci = 3 * nid1 + nid2
     Vx = _on(xp, V, ("nr_dmrs64",))[pci]                                       # (C, 8, 64)
     Lx = _on(xp, Ld, ("nr_dmrs64_l",))[pci]
     Kx = _on(xp, Kd, ("nr_dmrs64_k",))[pci]
-    Yd = g.Y[c.row[:, None], c.sym[:, None] + Lx, c.k0[:, None] - K_SSB_PSS + Kx]
+    Yd = g.Y[row[:, None], sym[:, None] + Lx, k0[:, None] - K_SSB_PSS + Kx]
     wd = xp.take_along_axis(w, Kx - K_SSB_PSS, axis=1)
     ud = (Yd * wd)[:, None, :] * xp.conj(Vx)                                  # (C, 8, 62): 31 REs of symbol 1, then 3
     half = Vx.shape[-1] // 2
@@ -482,15 +595,8 @@ def refine(g: NrGrid, c: Candidates) -> Refined:
     cd_all = ((n1.real ** 2 + n1.imag ** 2) + (n3.real ** 2 + n3.imag ** 2)) / (half * ed[:, None])
     ibar = xp.argmax(cd_all, axis=1)
     c_dmrs = xp.take_along_axis(cd_all, ibar[:, None], axis=1)[:, 0]
-    H = {k_: to_host(v) for k_, v in dict(row=c.row, sym=c.sym, k0=c.k0, nid2=c.nid2, q=c.q, f=f_pss, tap=tap,
-                                         nid1=nid1, cs=c_sss, ib=ibar, cd=c_dmrs).items()}
-    lp = np.minimum(0.0, math.log10(PSS_LEN) + log10_beta_tail_vec(W_TAPS, PSS_LEN - W_TAPS, H["f"]))
-    ls = np.minimum(0.0, math.log10(N_ID1) + log10_beta_tail_vec(1, PSS_LEN - 1, H["cs"]))
-    ld = np.minimum(0.0, math.log10(N_IBAR) + log10_beta_tail_vec(2, 2 * half - 2, H["cd"]))
-    return Refined(H["row"].astype(np.int64), H["sym"].astype(np.int64), H["k0"].astype(np.int64),
-                   H["nid2"].astype(np.int64), H["q"].astype(np.float64), H["f"].astype(np.float64),
-                   H["tap"].astype(np.int64), H["nid1"].astype(np.int64), H["cs"].astype(np.float64),
-                   H["ib"].astype(np.int64), H["cd"].astype(np.float64), lp, ls, ld, lp + ls + ld, weights=w)
+    return {"row": row, "sym": sym, "k0": k0, "nid2": nid2, "q": q, "f": f_pss, "tap": tap, "nid1": nid1, "cs": c_sss,
+            "ib": ibar, "cd": c_dmrs, "w": w}
 
 
 # ------------------------------------------------------------------------------------------ cells and bound
@@ -510,4 +616,4 @@ def cell_bound(log10_p_sorted: np.ndarray, log10_n_pos: float) -> tuple[float, i
 
 __all__ = ["PSS_LEN", "W_TAPS", "N_BLOCKS", "K_SSB_PSS", "SSB_SC", "cp_pattern", "ssb_case", "ssb_first_symbols",
            "symbol_offset", "ibar_to_index", "log10_beta_tail", "log10_beta1_tail", "log10_product_p", "NrGrid", "grid_rate",
-           "to_grid_rate", "nr_grid", "timing_hypotheses", "cp_cfo", "pss_predetect", "Candidates", "pss_candidates", "Refined", "refine", "cell_bound"]
+           "to_grid_rate", "nr_grid", "timing_hypotheses", "cp_cfo", "pss_predetect", "Candidates", "pss_candidates", "Refined", "refine", "refine_device", "refined_host", "pack_refined", "symbols_per_row", "cell_bound"]

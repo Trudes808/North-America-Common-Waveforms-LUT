@@ -57,8 +57,7 @@ ENTRY = [
                           "emission>) (and noaa_weather_radio's same.search likewise); the shared layer is ready (test below)"),
     ("hd_radio_fm", 8, "F3: hd_radio_fm.search must take ofdm_symbols(..., per_row=True) and sync_scores(Y, SHIFTS, n_sym=n_rows), "
                        "report each row's own n_sym, use Y[b, :n_rows[b]] and st.n[b] in _set_best / _search_row"),
-    ("nr_fr1_dl", 8, "F2: core/nr/ssb.nr_grid sets every row's symbol count from the largest timing start "
-                     "(int(to_host(st).max()), ssb.py:228): count per row and mask, as nrsc5.ofdm_symbols(per_row=True)"),
+    ("nr_fr1_dl", 8, None),               # phase 8F2: nr_grid / cp_cfo / pss_candidates count per row
     ("lte_ul", 8, "F2: core/lte: front_end pools the noise floor over all rows (uplink_rx.py:406-409), _rayleigh keys its "
                   "magnitudes by chunk start and row count (uplink_rx.py:135, 562), pusch_transmissions passes "
                   "max_segments * E (uplink.py:507): per-row floor, row-keyed magnitudes, per-row segment cap"),

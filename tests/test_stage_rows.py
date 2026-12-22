@@ -233,13 +233,23 @@ def test_lora_batch_rows_are_row_independent():
             assert abs(alone.log10_pfa - got.log10_pfa) <= 1e-6
 
 
-@pytest.mark.xfail(strict=True, reason="nbiot's verify_batch analyses as many frames as the batch's shortest row holds (wave 3A "
-                                       "report): a row's result depends on the rows it is batched with, which the contract forbids "
-                                       "(Verifier.verify_rows). The fix belongs in nacw/stage2_verify/waveforms/nbiot.py / "
-                                       "core/lte/nbiot.py: count the frames per row")
-def test_nbiot_batch_rows_are_row_independent():
-    for alone, got in _batch_vs_alone("nbiot", frac=(1.0, 0.4, 0.7)):
+@pytest.mark.parametrize("frac", [pytest.param((1.0, 0.4, 0.7), id="three-lengths"),
+                                  pytest.param((1.0, 1.0, 0.7), id="two-share-a-length")])
+def test_nbiot_batch_rows_are_row_independent(frac):
+    """nbiot's verify_batch (phase 8F2: every row analysed over its own frames, nb.receive_batch / row_frames; rows of
+    one length share a batch) and demod_batch over the verified rows: each row as alone."""
+    from nacw.stage3_demod.waveforms import nbiot as d3
+    pairs = _batch_vs_alone("nbiot", frac=frac)
+    assert any(alone.verified for alone, _ in pairs)
+    for alone, got in pairs:
         assert alone.verified == got.verified and len(alone.events or []) == len(got.events or [])
         assert alone.measurements.get("frames") == got.measurements.get("frames")
+        assert (alone.log10_pfa is None) == (got.log10_pfa is None)
         if alone.log10_pfa is not None and got.log10_pfa is not None:
             assert abs(alone.log10_pfa - got.log10_pfa) <= 1e-6
+    ver = [got for _, got in pairs if got.verified]
+    for v in ver:                                          # decode from the batch's state = decode alone
+        d_b = d3.demod_batch(None, 0.0, [v.handoff["fc_hz"] if "fc_hz" in v.handoff else 0.0], [v])[0]
+        alone = next(a for a, g in pairs if g is v)
+        d_a = d3.demod_batch(None, 0.0, [0.0], [alone])[0]
+        assert (d_b.ok, d_b.n_ok, d_b.n_tried, d_b.integrity_bits) == (d_a.ok, d_a.n_ok, d_a.n_tried, d_a.integrity_bits)
