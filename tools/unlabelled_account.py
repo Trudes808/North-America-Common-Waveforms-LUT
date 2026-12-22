@@ -114,9 +114,9 @@ CLASSES = {1: "piece of a known emitter", 2: "known waveform, stage failed or no
            4: "detector artefact", 5: "receiver artefact", 0: "not identified"}
 FLOOD_HZ = 110e6                  # wider than any one carrier below 7.2 GHz (core.tracks.MAX_HOST_HZ)
 REAL_DB = 0.5                     # a burst is real when its power step is artefacts.STEADY_SIGMA and at least this many dB
+IMAGE_DB = 25.0                   # the mirror frequency this much stronger during a burst: its image (the N320 rejects it by 30 to 40 dB)
 SKIRT_DB = 6.0                    # a neighbour this much stronger right beside the box
 HUMP_DB = 1.0                     # a steady band this far above its surroundings in the average
-USABLE = {"x410": 200e6}          # half the width a radio passes without loss, where it is less than its rate
 ATSC_PILOT = 309441.0
 # allocations the library has no record for: where a burst lies, not what it is
 ALLOCATIONS = [(1390e6, 1435e6, "1390-1435 MHz (government, WMTS)"), (1435e6, 1525e6, "aeronautical telemetry 1435-1525 MHz"),
@@ -155,13 +155,22 @@ def account(b: dict, m: dict, c: dict) -> tuple[int, str, str]:
         return 4, "flooded mask", f"{w / 1e6:.0f} MHz wide: no single carrier is" + (f"; holds {b['contains']}" if b.get("contains") else "")
     if b.get("how") == "contains":
         return 4, "one box over several emissions (contents listed)", b.get("evidence", "")
-    us = USABLE.get(c["radio"])
     ex = af.explains(art, m, lo, hi, col, dur) if m else None
     if ex is not None:
         what = {"centre": "centre leakage", "comb": "1 MHz spur comb", "clock": "clock line"}[ex[0]]
         return 5, what + (f": {ex[1].split(' at ')[0].rsplit(' x ', 1)[0]}" if ex[0] == "clock" else ""), ex[1]
-    if us and abs(f - c["fc"]) > us:
-        return 5, "beyond the radio's usable band", f"{(f - c['fc']) / 1e6:+.0f} MHz from the centre, usable +-{us / 1e6:.0f}: lines of the radio and aliases of the other edge; {seen}"
+    us = 0.5 * art.grids.usable
+    beyond = bool(us) and abs(f - c["fc"]) > us
+    if beyond and real:                                       # what lies one rate away folds in here
+        g = f - math.copysign(art.av.rate, f - c["fc"])
+        there = [e for e in library()["entries"] if e.get("waveforms") and any(min(y, g + 0.5 * w) > max(x, g - 0.5 * w) for x, y in e["freq_ranges_hz"])]
+        here = [e for e in library()["entries"] if e.get("waveforms") and any(x <= f <= y for x, y in e["freq_ranges_hz"])]
+        if there and not here:
+            return 5, "an emission of the other band edge, folded at the converter", f"{seen}; {f / 1e6:.2f} MHz is {g / 1e6:.2f} MHz one rate away ({there[0]['label']})"
+    if beyond and not real:
+        return 5, "beyond the radio's usable band", f"{(f - c['fc']) / 1e6:+.0f} MHz from the centre, usable +-{us / 1e6:.0f}, nothing switches on; {seen}"
+    if real and num(m, "mirror_db") >= IMAGE_DB:
+        return 5, "image of an emission on the other side of the centre", f"{(2 * c['fc'] - f) / 1e6:.2f} MHz is {num(m, 'mirror_db'):.0f} dB stronger at the same time; {seen}"
     # ---- a known emitter's own band
     for e in c["emitters"]:
         ov = min(hi, e["hi"]) - max(lo, e["lo"])
@@ -192,8 +201,8 @@ def account(b: dict, m: dict, c: dict) -> tuple[int, str, str]:
         fit = [e for e in others if fits(e, w, dur, obw)]
         if ours and num(m, "around_on_db") >= 0.5 * on:
             return 2, f"piece of a wider burst in {ours[0]['label']}'s band: {why}", f"{seen}; the 10 MHz around it switch on with it (+{num(m, 'around_on_db'):.1f} dB)"
-        if fit:
-            return 3, fit[0]["label"], f"{seen}; width and length of " + ", ".join(e["label"] for e in fit)
+        if fit and not ours and pulses_of(b, c, fit[0]):
+            return 3, fit[0]["label"], f"{seen}; width and length of " + ", ".join(e["label"] for e in fit) + ", at a constant repetition interval"
         if ours:
             return 0, f"burst in {ours[0]['label']}'s band that fits no record", seen
         al = next((n for x, y, n in ALLOCATIONS if x <= f <= y), others[0]["label"] if others else "no record's band")
@@ -212,9 +221,26 @@ def account(b: dict, m: dict, c: dict) -> tuple[int, str, str]:
     return 4, "noise: nothing above the noise in time or in the average", f"{seen}, step {sigma:.1f} sigma, {hump:.1f} dB in the average"
 
 
+def pulses_of(b: dict, c: dict, e: dict) -> bool:
+    """Is the box one of a train: at least four boxes in its place whose starts are whole multiples of one interval the record allows? Width
+    and length alone name no service (a noise-like burst of 150 us at 1280 MHz is as long as a radar's pulse and comes at no interval)."""
+    pris = ((e.get("descriptor") or {}).get("timing") or {}).get("pri_s") or []
+    lo, hi, t = num(b, "f_lo_hz"), num(b, "f_hi_hz"), num(b, "t0_s")
+    ts = np.array(sorted(num(x, "t0_s") for x in c["open"] if abs(num(x, "t0_s") - t) < 0.05 and min(hi, num(x, "f_hi_hz")) - max(lo, num(x, "f_lo_hz")) > 0.5 * (hi - lo)))
+    if len(ts) < 4 or not pris:
+        return False
+    for p in pris:
+        a, z = (p["min"], p["max"]) if "min" in p else (p["value"] * (1 - p["tol"]), p["value"] * (1 + p["tol"]))
+        for x in np.arange(a, z, 2e-6):
+            k = (ts - ts[0]) / x
+            if np.all(np.abs(k - np.round(k)) * x < 2 * c["row_s"] + 1e-6 * np.round(k)):
+                return True
+    return False
+
+
 def context(look: Look, run: Path) -> dict:
     """The look's lines, known emitters and geometry."""
-    iq, (col, _) = recording(look), geometry(look)
+    iq, (col, row) = recording(look), geometry(look)
     radio = af.radio_of_recording(iq.path)
     art = af.Artefacts.of(iq, library(), radio, col)
     ems = [{"waveform": e["waveform"], "fc": num(e, "fc_hz"), "lo": num(e, "f_lo_hz"), "hi": num(e, "f_hi_hz"), "found": True} for e in read(run / "lut_emitters.csv")]
@@ -223,7 +249,7 @@ def context(look: Look, run: Path) -> dict:
         if e["duty"] == "always" and not any(abs(k["fc"] - x) < 0.5 * w and k["waveform"] == e["waveform"] for k in ems):
             ems.append({"waveform": e["waveform"], "fc": x, "lo": x - 0.5 * w, "hi": x + 0.5 * w, "found": False})
     ems.sort(key=lambda e: (not e["found"], e["hi"] - e["lo"]))
-    return {"art": art, "column": col, "fc": look.fc, "radio": radio, "analysed_s": look.analysed_s, "emitters": ems}
+    return {"art": art, "column": col, "row_s": row, "fc": look.fc, "radio": radio, "analysed_s": look.analysed_s, "emitters": ems}
 
 
 def _account_look(args) -> tuple[str, list[dict], Counter]:
@@ -235,6 +261,7 @@ def _account_look(args) -> tuple[str, list[dict], Counter]:
         return look.id, [], levels
     ms = {(m["track"], m["box"]): m for m in read(measured)}
     c = context(look, run)
+    c["open"] = todo
     info = json.loads((run / "run.json").read_text())
     c["analysed_s"] = float(info.get("analysed_s", look.analysed_s))
     rows = []

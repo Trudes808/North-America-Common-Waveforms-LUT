@@ -28,6 +28,9 @@ clock_grids:
   - {name: "25 MHz crystal, a second one", radio: any, spacing_hz: 25.0e6, ppm: 21.0, tol_ppm: 9.0}
   - {name: "25/3 MHz, on the Ethernet crystal", radio: n320, spacing_hz: 8333333.3333, ppm: -8.5, tol_ppm: 3.0}
   - {name: "148.5 MHz video clock", radio: any, spacing_hz: 148.4941e6, ppm: 0.0, tol_ppm: 20.0, spread_ppm: 900.0}
+# What a radio passes without loss, where that is less than its rate: beyond it a line of the other edge folds in (the X410 at 491.52
+# MSps: 1250.0287 MHz reads as 1741.5487 MHz; Bluetooth's 2402 MHz read as 2893.52 MHz decoded there, 44 packets by their CRC).
+usable_hz: {x410: 400.0e6}
 descriptor:
   modulation: [cw, fm]
   envelope: constant

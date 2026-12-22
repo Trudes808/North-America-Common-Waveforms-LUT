@@ -126,6 +126,14 @@ def test_grids_rarely_catch_a_random_line(library):
     assert af.Grids(library, "").grids == []
 
 
+def test_a_line_past_the_usable_band_is_read_where_it_folded_from(library):
+    g = af.Grids(library, "x410")
+    assert g.name(1741.5487e6, 938.0) == "" and "156.25 MHz Ethernet clock x 8" in g.folded(1741.5487e6, 938.0, 1500e6, 491.52e6)
+    assert g.folded(1650.1e6, 938.0, 1500e6, 491.52e6) == ""                  # inside the usable band nothing folds
+    assert g.folded(1741.9e6, 938.0, 1500e6, 491.52e6) == ""                  # nor does what is on no grid there
+    assert af.Grids(library, "n320").folded(1741.5487e6, 938.0, 1500e6, 491.52e6) == ""
+
+
 # ------------------------------------------------------------------------------------------------ the licensed band
 def ofdm(n, scs, w, seed=2):
     """An OFDM signal of `scs` subcarriers over w Hz with a 7 % cyclic prefix, unit power, at FS."""

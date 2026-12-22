@@ -153,6 +153,7 @@ class Grids:
     def __init__(self, library: dict, radio: str):
         e = next((x for x in library["entries"] if x.get("clock_grids")), None)
         self.entry = e
+        self.usable = float(((e or {}).get("usable_hz") or {}).get(radio, 0.0))
         self.grids = [g for g in (e or {}).get("clock_grids", []) if radio and g["radio"] in ("any", radio)]
 
     def bands(self, lo: float, hi: float) -> list[tuple[float, float, dict]]:
@@ -175,6 +176,14 @@ class Grids:
             if k >= 1 and abs(f - k * s) <= max(1.0 * df, (g["tol_ppm"] + 0.5 * g.get("spread_ppm", 0.0)) * 1e-6 * f):
                 return f"{g['name']} x {k}"
         return ""
+
+
+    def folded(self, f: float, df: float, fc: float, rate: float) -> str:
+        """The grid of a line beyond the radio's usable band, read where it folded in from: one rate away, past the other edge."""
+        if not self.usable or abs(f - fc) <= 0.5 * self.usable:
+            return ""
+        g = self.name(f - math.copysign(rate, f - fc), df)
+        return f"{g}, folded at the converter" if g else ""
 
 
 def fit_comb(lines: list[Line], df: float) -> tuple[float, float, list[Line]] | None:
@@ -242,7 +251,7 @@ def name_lines(lines: list[Line], av: Average, grids: Grids, column_hz: float) -
         if x.narrow and abs(x.f - av.fc) <= max(3 * av.df, 2e3):
             x.kind, x.name = "centre", "local oscillator leakage at the tuned frequency"
             continue
-        g = grids.name(x.f, av.df) if x.narrow else ""
+        g = (grids.name(x.f, av.df) or grids.folded(x.f, av.df, av.fc, av.rate)) if x.narrow else ""
         if g:
             x.kind, x.name = "clock", g
     c = fit_comb(lines, av.df)
