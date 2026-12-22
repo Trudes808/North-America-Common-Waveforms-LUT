@@ -482,6 +482,29 @@ def search_pusch(iq, fs: float, band_hz: float, fc_hz: float = 0.0, pci_hint=Non
     return pusch_bound(fe, hyp, sc, ratio[:, 0], groups, fc_hz)
 
 
+def search_pusch_many(items: list) -> list:
+    """search_pusch of many bands at once (phase 8F2): items [(iq, fs, band_hz, fc_hz, pci_hint, spans)]. Each band's
+    front end and allocation hypotheses are its own (as alone); the DM-RS tests of every band run in one
+    rs_scores_many / comb_scores_many pass (each hypothesis with the magnitudes it gets alone); each band's pairs and
+    bound are its own. Each result equals search_pusch on that band alone."""
+    fes = [rx.front_end(iq, fs, band, SCS, max_segments=rx.MAX_SEGMENTS, spans=spans) for iq, fs, band, _, _, spans in items]
+    jobs = [(fe, rx.allocation_hypotheses(fe, ALLOWED_M)) for fe in fes if fe is not None]
+    scs = iter(rx.rs_scores_many(jobs, bank, N_LABELS))
+    combs = iter(rx.comb_scores_many(jobs))
+    it = iter(jobs)
+    out = []
+    for (iq, fs, band, fc_hz, pci_hint, spans), fe in zip(items, fes):
+        if fe is None:
+            out.append(PuschSearch(None, None, None))
+            continue
+        _, hyp = next(it)
+        sc = next(scs)
+        _, ratio = next(combs)
+        groups = tuple(sorted({int(p) % 30 for p in pci_hint})) if pci_hint else ()
+        out.append(pusch_bound(fe, hyp, sc, ratio[:, 0], groups, fc_hz))
+    return out
+
+
 def pusch_transmissions(iq, fs: float, band_hz: float | None = None, fc_hz: float = 0.0, pci_hint=None,
                         max_log10_p: float = -5.0, max_segments: int = rx.MAX_SEGMENTS) -> list[list[dict]]:
     """LTE-M helper: the PUSCH subframes of every emission of a batch.
@@ -498,21 +521,28 @@ def pusch_transmissions(iq, fs: float, band_hz: float | None = None, fc_hz: floa
       slots          per slot: t_s, k0, n_rb, n_cs, f_lo_hz, frac (energy fraction in the RS window)
       lambda         -ln of the product of the two symbol p-values; log10_p its Erlang(2) tail x 60 x the pair's
                      allocation hypotheses (a per-subframe statistic, NOT the search-wide bound of `pusch_bound`)
-    Only subframes with log10_p <= max_log10_p. One front end over the whole batch (segments of all rows)."""
+    Only subframes with log10_p <= max_log10_p. Every row is an emission of its own (phase 8F2; it was one front end
+    over the segments of all rows, which pooled the noise floor, keyed the Rayleigh magnitudes by the batch's chunks,
+    capped the segments at max_segments x E and padded every segment to the batch's longest): each row's segments,
+    floor, front end, hypotheses, magnitudes and pairs are its own, the DM-RS tests of all rows run in one
+    rs_scores_many / comb_scores_many pass, so a row gives what it gives alone."""
     xp_iq = iq if iq.ndim == 2 else iq[None, :]
     E = int(xp_iq.shape[0])
     band = 0.9 * fs if band_hz is None else band_hz
-    fe = rx.front_end(xp_iq, fs, band, SCS, max_segments=max_segments * E)
-    out: list[list[dict]] = [[] for _ in range(E)]
-    if fe is None:
-        return out
-    hyp = rx.allocation_hypotheses(fe, ALLOWED_M)
-    sc = rx.rs_scores(fe, hyp, bank, N_LABELS)
-    _, ratio = rx.comb_scores(fe, hyp)
+    fes = [rx.front_end(xp_iq[e], fs, band, SCS, max_segments=max_segments) for e in range(E)]
+    jobs = [(fe, rx.allocation_hypotheses(fe, ALLOWED_M)) for fe in fes if fe is not None]
+    scs = iter(rx.rs_scores_many(jobs, bank, N_LABELS))
+    combs = iter(rx.comb_scores_many(jobs))
+    it = iter(jobs)
     groups = tuple(sorted({int(p) % 30 for p in (pci_hint or ())}))
-    res = pusch_bound(fe, hyp, sc, ratio[:, 0], groups, fc_hz, local_max_log10=max_log10_p)
-    for d in res.detections:
-        out[int(fe.seg.em[d["segment"]])].append(d)
+    out: list[list[dict]] = [[] for _ in range(E)]
+    for e, fe in enumerate(fes):
+        if fe is None:
+            continue
+        _, hyp = next(it)
+        _, ratio = next(combs)
+        res = pusch_bound(fe, hyp, next(scs), ratio[:, 0], groups, fc_hz, local_max_log10=max_log10_p)
+        out[e] = list(res.detections)
     for e, dets in enumerate(out):
         if not dets:
             continue

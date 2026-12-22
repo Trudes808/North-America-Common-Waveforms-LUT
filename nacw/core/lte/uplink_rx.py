@@ -535,6 +535,8 @@ def rs_scores(fe: UlFront, hyp: Hypotheses, bank, n_labels: int, spacing: int = 
     complex, labels (T_M,) column of each template in a common label space of n_labels) for values on subcarriers
     k0 + offset + spacing n, n < L. Columns a width does not have keep lam 0. Host score matrices."""
     xp = xp_of(fe.grid)
+    if xp is not np:                     # phase 8F2: on the device one search is the one-job case of rs_scores_many
+        return rs_scores_many([(fe, hyp)], bank, n_labels, spacing, offset, max_elems)[0]
     F = fft_of(fe.grid)
     H = len(hyp)
     Ts = {int(M): bank(int(M)) for M in np.unique(hyp.M)} if H else {}
@@ -590,6 +592,8 @@ def comb_scores(fe: UlFront, hyp: Hypotheses):
     COMB_SPREAD: about 1 for a flat RS, 0.5 for Rayleigh fading or noise, n / L for n tones): a narrowband signal or a
     tone sitting on one comb is not a comb reference signal (a condition: it only removes detections)."""
     xp = xp_of(fe.grid)
+    if xp is not np:                     # phase 8F2: on the device one search is the one-job case of comb_scores_many
+        return comb_scores_many([(fe, hyp)])[0]
     H = len(hyp)
     lam = np.zeros((H, 2))
     ratio = np.ones((H, 2))
@@ -613,22 +617,204 @@ def comb_scores(fe: UlFront, hyp: Hypotheses):
     return lam, ratio
 
 
+# ============================================================================================ many front ends at once (phase 8F2)
+def _rayleigh_table(n: int, L: int, M: int, spacing: int, offset: int, step: int) -> np.ndarray:
+    """The Rayleigh magnitudes rs_scores gives n hypotheses of width M of ONE search (chunks of `step` from c0 = 0, each
+    chunk its own seeded draw): (n, L) float32, row i the magnitudes of that search's i-th hypothesis of this width."""
+    if n <= step:
+        return _rayleigh(n, L, ("rs", int(M), spacing, offset, 0))
+    return np.concatenate([_rayleigh(min(step, n - c0), L, ("rs", int(M), spacing, offset, int(c0))) for c0 in range(0, n, step)])
+
+
+def _rs_lambda_xp(F, W: int, L: int):
+    """rs_lambda on the device (the same float64 formula: log of the binomial sum in log space; rounding of the device's
+    log / exp only)."""
+    xp = xp_of(F)
+    F = xp.clip(F, 1e-300, 1.0 - 1e-16)
+    i = np.arange(int(W), dtype=np.float64)
+    lc = xp.asarray(math.lgamma(L) - np.array([math.lgamma(k + 1) + math.lgamma(L - k) for k in range(int(W))]))
+    t = lc + xp.asarray(i) * xp.log(F)[..., None] + xp.asarray(L - 1 - i) * xp.log1p(-F)[..., None]
+    m = t.max(axis=-1)
+    lp = math.log(L) + m + xp.log(xp.exp(t - m[..., None]).sum(axis=-1))
+    return xp.clip(-lp, 0.0, 1e4)
+
+
+def rs_scores_many(jobs: list, bank, n_labels: int, spacing: int = 1, offset: int = 0, max_elems: int = 1 << 23) -> list:
+    """rs_scores of many searches at once: jobs [(fe, hyp)] (each front end and its hypotheses, one search each), the
+    same bank / labels / comb for all. For every width, the hypotheses of every search are gathered from their own
+    grids, given the Rayleigh magnitudes they get alone (_rayleigh_table: keyed by the search's own chunks), and tested
+    in one pass (in pieces of max_elems; each hypothesis' arithmetic is its own, so the pieces do not matter); the best
+    windows of every hypothesis of a width come back in ONE read. Each job's RsScores equals rs_scores(fe, hyp, ...)
+    alone (to rounding: the device's FFT of a batch)."""
+    if not jobs:
+        return []
+    xp = xp_of(jobs[0][0].grid)
+    F = fft_of(jobs[0][0].grid)
+    outs = []
+    for fe, hyp in jobs:
+        H = len(hyp)
+        outs.append({"lam": np.zeros((H, n_labels)), "tap": np.zeros((H, n_labels), dtype=np.int64), "frac": np.zeros((H, n_labels)),
+                     "twin": np.zeros((H, n_labels)), "L": np.zeros(H, dtype=np.int64), "W": np.zeros(H, dtype=np.int64),
+                     "nT": np.zeros(H, dtype=np.int64)})
+    widths = sorted({int(M) for _, hyp in jobs if len(hyp) for M in np.unique(hyp.M)})
+    for M in widths:
+        tpl_h, lab = bank(int(M))
+        T, L = tpl_h.shape
+        lab = np.asarray(lab, dtype=np.int64)
+        tpl = xp.asarray(np.conj(tpl_h).astype(np.complex64))
+        step = max(1, max_elems // (T * L))
+        Ys, Rs, parts = [], [], []                                        # per job: (job, idx, ok)
+        for j, (fe, hyp) in enumerate(jobs):
+            if not len(hyp):
+                continue
+            idx = np.flatnonzero(hyp.M == M)
+            if not len(idx):
+                continue
+            W = rs_window(L, spacing, fe.num.scs)
+            cols = hyp.k0[idx, None] + offset + spacing * np.arange(L)[None, :]
+            ok = cols.max(axis=1) < fe.K
+            Ys.append(_gather_cols(fe.grid, hyp.b[idx], hyp.s[idx], np.minimum(cols, fe.K - 1)))
+            Rs.append(_rayleigh_table(len(idx), L, M, spacing, offset, step))
+            parts.append((j, idx, ok, W))
+            o = outs[j]
+            o["L"][idx], o["W"][idx], o["nT"][idx] = L, W, T
+        if not parts:
+            continue
+        Wset = {p[3] for p in parts}
+        Y = xp.concatenate(Ys, axis=0) if len(Ys) > 1 else Ys[0]
+        Rm = xp.asarray(np.concatenate(Rs, axis=0) if len(Rs) > 1 else Rs[0])
+        n_all = int(Y.shape[0])
+        packs = []
+        for W in sorted(Wset):                                            # one window per scs (rs_window): usually one
+            rows = np.concatenate([np.arange(sum(len(p[1]) for p in parts[:k]), sum(len(p[1]) for p in parts[:k + 1]))
+                                   for k, p in enumerate(parts) if p[3] == W])
+            for c0 in range(0, len(rows), step):
+                rr = xp.asarray(rows[c0: c0 + step])
+                Yc = Y[rr]
+                Yn = Yc / (xp.abs(Yc) + np.float32(1e-20))
+                Yn = Yn * Rm[rr]
+                Z = F.ifft(Yn[:, None, :] * tpl[None, :, :], axis=-1)
+                P = (Z.real ** 2 + Z.imag ** 2).astype(xp.float32)
+                tot = P.sum(axis=-1, keepdims=True)
+                P = P / xp.maximum(tot, np.float32(1e-30))
+                Pc = xp.concatenate([P, P[..., : W - 1]], axis=-1) if W > 1 else P
+                C = xp.cumsum(Pc, axis=-1, dtype=xp.float32)
+                C = xp.concatenate([xp.zeros(C.shape[:-1] + (1,), xp.float32), C], axis=-1)
+                S_ = C[..., W: W + L] - C[..., 0: L]
+                best = xp.argmax(S_, axis=-1)
+                Fv = xp.take_along_axis(S_, best[..., None], axis=-1)[..., 0]
+                Tv = xp.take_along_axis(S_, ((best + L // 2) % L)[..., None], axis=-1)[..., 0]
+                # on the device the p-value of every (hypothesis, template) is computed there too (rs_lambda's
+                # formula in float64; NumPy: rs_lambda itself on the host); frac / twin travel as the float32 they are
+                okr = xp.asarray(np.concatenate([p[2] for p in parts])[rows[c0: c0 + step]])
+                Fz = xp.where(okr[:, None], Fv, np.float32(0.0))
+                lam_d = None if xp is np else xp.where(okr[:, None], _rs_lambda_xp(Fz.astype(xp.float64), W, L), 0.0)
+                packs.append((rows[c0: c0 + step], Fz, best.astype(xp.int32), Tv.astype(xp.float32), lam_d))
+        cat = (lambda k: xp.concatenate([p[k] for p in packs], axis=0)) if len(packs) > 1 else (lambda k: packs[0][k])
+        if xp is np:
+            Fh_all, B_all, T_all, L_all = cat(1), cat(2), cat(3), None
+        else:                                                             # the one read of this width: raw bytes of
+            parts_d = [xp.ascontiguousarray(cat(4)), xp.ascontiguousarray(cat(1)),   # lambda (f8), frac, twin (f4), tap (i4)
+                       xp.ascontiguousarray(cat(3)), xp.ascontiguousarray(cat(2))]
+            raw = to_host(xp.concatenate([a.reshape(-1).view(xp.uint8) for a in parts_d]))
+            n8, n4 = parts_d[0].size * 8, parts_d[1].size * 4
+            L_all = raw[:n8].view(np.float64).reshape(-1, T)
+            Fh_all = raw[n8: n8 + n4].view(np.float32).reshape(-1, T)
+            T_all = raw[n8 + n4: n8 + 2 * n4].view(np.float32).reshape(-1, T)
+            B_all = raw[n8 + 2 * n4:].view(np.int32).reshape(-1, T)
+        order = np.concatenate([p[0] for p in packs])
+        Fall, Ball, Tall = (np.empty((n_all, T)), np.empty((n_all, T), dtype=np.int64), np.empty((n_all, T)))
+        Fall[order], Ball[order], Tall[order] = (np.asarray(Fh_all, dtype=np.float64), np.asarray(B_all).astype(np.int64),
+                                                 np.asarray(T_all, dtype=np.float64))
+        if L_all is not None:
+            Lall = np.empty((n_all, T))
+            Lall[order] = L_all
+        a = 0
+        for j, idx, ok, W in parts:
+            sl = slice(a, a + len(idx))
+            a += len(idx)
+            Fh, bh = Fall[sl].copy(), Ball[sl]                             # (n, T) each
+            Fh[~ok] = 0.0
+            if L_all is None:
+                lh = rs_lambda(Fh, W, L)
+                lh[~ok] = 0.0
+            else:
+                lh = Lall[sl]
+            o = outs[j]
+            o["frac"][np.ix_(idx, lab)] = Fh
+            o["twin"][np.ix_(idx, lab)] = Tall[sl]
+            o["tap"][np.ix_(idx, lab)] = bh
+            o["lam"][np.ix_(idx, lab)] = lh
+    return [RsScores(o["lam"], o["tap"], o["frac"], o["twin"], o["L"], o["W"], n_labels, o["nT"]) for o in outs]
+
+
+def comb_scores_many(jobs: list) -> list:
+    """comb_scores of many searches at once (jobs [(fe, hyp)]): per width, the comb energies of every hypothesis of every
+    search in one pass and one read; each job's (lam, ratio) equals comb_scores(fe, hyp) alone."""
+    if not jobs:
+        return []
+    xp = xp_of(jobs[0][0].grid)
+    outs = [(np.zeros((len(hyp), 2)), np.ones((len(hyp), 2))) for _, hyp in jobs]
+    widths = sorted({int(M) for _, hyp in jobs if len(hyp) for M in np.unique(hyp.M)})
+    for M in widths:
+        L = int(M) // 2
+        if L < 3:
+            continue
+        parts, sums = [], []
+        for j, (fe, hyp) in enumerate(jobs):
+            if not len(hyp):
+                continue
+            idx = np.flatnonzero(hyp.M == M)
+            if not len(idx):
+                continue
+            cols = hyp.k0[idx, None] + np.arange(2 * L)[None, :]
+            Y = _gather_cols(fe.grid, hyp.b[idx], hyp.s[idx], np.minimum(cols, fe.K - 1))
+            P = (Y.real ** 2 + Y.imag ** 2).astype(xp.float32)
+            sums.append(xp.stack([P[:, 0::2].sum(axis=1), P[:, 1::2].sum(axis=1), (P[:, 0::2] ** 2).sum(axis=1),
+                                  (P[:, 1::2] ** 2).sum(axis=1)]).astype(xp.float64))
+            parts.append((j, idx))
+        if not parts:
+            continue
+        Hh = to_host(xp.concatenate(sums, axis=1)) if len(sums) > 1 else to_host(sums[0])     # the one read
+        a = 0
+        for j, idx in parts:
+            e0, e1, q0, q1 = (Hh[k, a: a + len(idx)] for k in range(4))
+            a += len(idx)
+            lam, ratio = outs[j]
+            for c, (rs, other, q) in enumerate(((e0, e1, q0), (e1, e0, q1))):
+                R = other / np.maximum(rs, 1e-30)
+                ratio[idx, c] = R
+                spread = rs * rs / np.maximum(L * q, 1e-30) >= COMB_SPREAD
+                lam[idx, c] = np.where(spread, np.clip(-log_f_cdf(R, 2 * L), 0.0, 1e4), 0.0)
+    return outs
+
+
 def best_per_symbol(fe: UlFront, hyp: Hypotheses, lam: np.ndarray):
     """max over the hypotheses of each symbol: (B, S, T) best -ln p and (B, S, T) index of the hypothesis."""
     T = lam.shape[1]
-    out = np.zeros((fe.B, fe.S, T))
-    arg = np.full((fe.B, fe.S, T), -1, dtype=np.int64)
     if len(hyp) == 0:
-        return out, arg
-    key = hyp.b * fe.S + hyp.s
-    flat = out.reshape(-1, T)
-    farg = arg.reshape(-1, T)
-    for h in range(len(hyp)):
-        k = key[h]
-        better = lam[h] > flat[k]
-        flat[k] = np.where(better, lam[h], flat[k])
-        farg[k] = np.where(better, h, farg[k])
-    return out, arg
+        return np.zeros((fe.B, fe.S, T)), np.full((fe.B, fe.S, T), -1, dtype=np.int64)
+    flat, farg = keyed_max(hyp.b * fe.S + hyp.s, lam, fe.B * fe.S)
+    return flat.reshape(fe.B, fe.S, T), farg.reshape(fe.B, fe.S, T)
+
+
+def keyed_max(key: np.ndarray, val: np.ndarray, n_keys: int):
+    """Per key k and column t: the largest val[i, t] over the rows i with key[i] = k when it is above 0 (else 0), and
+    the FIRST such row (else -1); val (n,) or (n, T) float64 (host). Exactly what the loop "a row replaces the kept one
+    when strictly larger, starting from 0 / -1" gives, in array operations (phase 8F2: that loop over every hypothesis
+    was Python; max and first index are exact, so the result is the loop's bit for bit)."""
+    v = np.asarray(val, dtype=np.float64)
+    one = v.ndim == 1
+    v2 = v[:, None] if one else v
+    key = np.asarray(key, dtype=np.int64)
+    best = np.zeros((int(n_keys), v2.shape[1]))
+    np.fmax.at(best, key, v2)                                     # NaN never replaces (the loop: NaN > x is False)
+    hit = (v2 == best[key]) & (v2 > 0)
+    big = np.iinfo(np.int64).max
+    first = np.full(best.shape, big, dtype=np.int64)
+    np.minimum.at(first, key, np.where(hit, np.arange(len(key), dtype=np.int64)[:, None], big))
+    arg = np.where(first == big, -1, first)
+    return (best[:, 0], arg[:, 0]) if one else (best, arg)
 
 
 @lru_cache(maxsize=8)
