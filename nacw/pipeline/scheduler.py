@@ -1407,7 +1407,10 @@ class LiveClassifier(Intake, LiveEmitters):
 
     def _splittable(self, e: Entry) -> bool:
         """Wide enough to hold more than one channel: at least twice the narrowest channel of the records whose band
-        holds it (or, where no record has a raster there, 16 detector bins). A channel-sized box is not split."""
+        holds it (or, where no record has a raster there, 16 detector bins). A channel-sized box is not split, nor one whose
+        channels were all searched for already (LiveEmitters)."""
+        if self._emit_only(e):
+            return False
         bw = e.params.bw_hz
         widths = [float(x["bandwidth_hz"].get("nominal", x["bandwidth_hz"]["max"])) for x in self.library["entries"]
                   if x.get("raster") and "bandwidth_hz" in x and x.get("kind") != "cross_track"
@@ -2318,6 +2321,8 @@ class LiveClassifier(Intake, LiveEmitters):
             sib = next((x for x in self.ledger.entries.values() if x.kind == "sibling" and x.parent == e.eid and x.waveform_id == w), None)
             n = len(sib.attempts) if sib is not None else 0
         base = max(self.cfg.first_window_s, 1.5 * _min_duration([w]))
+        if e is not None and self._emitter_entry(e):         # found on a short window: its co-resident waveforms get a tenth of a second at once
+            base = max(base, 0.1)
         return min(self.cfg.max_window_s, base * self.cfg.window_growth ** min(n, self.cfg.max_attempts - 1))
 
     def _sib_ready(self, e: Entry, w: str) -> bool:
@@ -2364,7 +2369,7 @@ class LiveClassifier(Intake, LiveEmitters):
             L = max(L, won.duration)
         if d.kind == "snippet":
             view = WindowSource(d.source, 0.0, d.source.duration)
-        elif first and won is not None and not self._iq_gone(won, d):
+        elif first and won is not None and not self._iq_gone(won, d) and won.duration >= min(self._sib_window(e, w), d.source.duration) - 1e-9:
             view = won                                   # the first probe: the window the carrier itself verified (or confirmed) on
         else:
             end = max(0.0, min(d.source.duration, self.now - d.src_t0, d.end - d.src_t0 + 0.5 * L))

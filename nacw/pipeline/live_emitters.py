@@ -54,6 +54,7 @@ P_FIRST = {"fm_broadcast": 0.8, "atsc_tv": 0.6, "noaa_weather_radio": 0.3, "p25_
 WIDTH = {"lte_downlink": 9e6, "nr_fr1_dl": 12e6, "atsc_tv": 6e6}       # what a find is expected to label (else BAND)
 LTE_FIRST, LTE_DIP_DB = 16, 3.0                           # raster points searched first: the best of the DC test, and every one this clear
 P_LTE_REST = 0.004                                        # chance per raster point after those
+REST_BATCH = 32
 PSD_CHUNKS = 8
 FORGET_S = 2.0                                            # the cover's memory
 RESCAN_S = (0.25, 5.0)                                    # a scan again at the earliest, doubling to the latest
@@ -402,7 +403,13 @@ class LiveEmitters:
                    for b in self._ebands.values())
 
     def _emit_estimate(self, key: tuple) -> float:
-        return self._scan_s if key[1] == "scan" else self._emit_cost.get(key[1], COST_S[key[1]])
+        if key[1] == "scan":
+            return self._scan_s
+        c = self._emit_cost.get(key[1], COST_S[key[1]])
+        due = self._emit_due(self._ebands[key[0]], key[1])
+        if due and not any(s.first for s in due):          # the unlikely rest of a raster waits for the credit of a full batch: a batch
+            return c * min(len(due), REST_BATCH)           # of three points costs per point four times one of thirty
+        return c
 
     def _emit_valid(self, key: tuple) -> bool:
         b = self._ebands.get(key[0])
@@ -772,16 +779,17 @@ class LiveEmitters:
                 return
         e.stage = "unmeasured"
         e.sighting["low"] = True
-        if s is not None and s.waveforms:
-            e.sighting["searched"] = sorted(set(s.waveforms))
-        if self._wants_split(e) and not self._emit_only(e):
+        b = self._ebands.get(e.look)
+        if b is not None:                                  # whatever a measurement names: these were searched for under the box
+            e.sighting["searched"] = sorted(set(b.records) | set(s.waveforms if s is not None else ()))
+        if self._wants_split(e):
             self._split_queue.setdefault(e.eid, self.now)
 
     def _emit_only(self, e: Entry) -> bool:
-        """Every record with a channel raster under this box is one whose waveforms are searched for here: splitting it would list
-        the same channels again."""
+        """The channels under this box were searched (_emit_release), and no record there has a waveform that is not searched for
+        here: splitting it (pipeline.subchannels) would list the same channels again."""
         b = self._ebands.get(e.look)
-        if b is None or not b.scans:
+        if b is None or not b.scans or not set(b.records) <= set(e.sighting.get("searched") or ()):
             return False
         recs = [x for x in self.library.get("entries", []) if x.get("kind") != "cross_track" and any(lo < e.f_hi and hi > e.f_lo for lo, hi in x.get("freq_ranges_hz", []))]
         return bool(recs) and all(set(x.get("waveforms") or []) - set(x.get("coexist") or []) <= set(EMIT) | {"nr_ul"} for x in recs)
