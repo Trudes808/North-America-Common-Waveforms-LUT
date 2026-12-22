@@ -485,3 +485,360 @@ their changes and their stage-test patches, and re-ran their tests and every sui
   0.5 s P25 case, a few seconds, memory pools freed). Nothing else of this round used the GPU outside the GPU suites below.
 - The pre-merge suites of this round (fast 1570 passed / 95 skipped, live 40, real legacy 10, real batch-numpy 9,
   synthetic legacy and batch-numpy passed, real batch-cupy 7 of 9 passed when I stopped it) were superseded by the merge.
+
+## Round 3 (2026-12-21): a floor on each packet's own check; a box is labelled only by what explains its band
+
+Branch `phase6b-box-labels`, merged with `main` 2581269 (phase 7S round 2) and then ed2c20c (plan only) before the final
+runs. Every number below comes from the final tree (3059daa plus the re-pin):
+- runs: legacy stage-1 engine, NumPy, `--attempt-decode --no-write`, in `/tmp/claude-1072903897/s/319337503655/scratchpad/p6b3/runs_final/`;
+- round 2: its own final runs (`.../p6b2/runs_m/`), the ones round 2's re-pin was made from.
+
+The session was cut twice this round. Each time I re-ran the runs from scratch on the committed tree, and the decode
+ladder was regenerated from the committed tree, not taken from the working tree.
+
+### R3.1 Tracks and boxes confirmed, round 2 -> round 3
+
+Counts are confirmed / verified per look. "contains" counts the boxes labelled by nothing that hold verified or
+confirmed contents (R3.3).
+
+| look | tracks confirmed r2 -> r3 | tracks verified r2 -> r3 | boxes confirmed r2 -> r3 | boxes verified r2 -> r3 | boxes "contains" r3 | boxes |
+|---|---|---|---|---|---|---|
+| 2.4 GHz 100 MSps | 131 -> 121 | 11 -> 13 | 947 -> 900 | 68 -> 74 | 35 | 1969 |
+| 2.4 GHz narrow | 78 -> 77 | 2 -> 2 | 345 -> 343 | 20 -> 20 | 1 | 1926 |
+| Wi-Fi ch36 | 13 -> 13 | 0 | 24 -> 24 | 0 | 0 | 410 |
+| cell 850 UL narrow | 0 | 2 -> 2 | 0 | 3 -> 2 | 1 | 3325 |
+| FM, cell 700, HDTV, ISM 900, ADS-B | unchanged | unchanged | unchanged | unchanged | 0 | |
+| sweep Wi-Fi ch1 | 30 -> 28 | 2 -> 2 | 620 -> 548 | 18 -> 20 | 70 | 1637 |
+| sweep FM | 4 -> 3 | 8 -> 9 | 127 -> 124 | 393 -> 386 | 10 | 781 |
+| sweep cell 850 UL | 0 | 17 -> 17 | 0 | 27 -> 26 | 0 | 1024 |
+| sweep LMR UHF 450, paging, cell 700 (both) | unchanged | unchanged | unchanged | unchanged | 0 | |
+| LMR 800 (split) | 13 -> 13 | 0 | 47 -> 0 | 0 | 47 | 1068 |
+| X410 VHF (split) | 1 -> 1 | 11 -> 11 | 1 -> 0 | 61 -> 54 | 8 | 1552 |
+| ATSC, NR 2500, Wi-Fi UNII-2e | unchanged | unchanged | unchanged | unchanged | 0 | |
+| **all 20 real looks** | **288 -> 274** | **66 -> 69** | **2517 -> 2345** | **1651 -> 1643** | **172** | 21281 |
+
+Almost all of the effect comes from item 2:
+- Boxes confirmed fall by 172, the same number as the boxes that now read `contains`. Packets narrower than 0.3 of their
+  box no longer label it.
+- The tracks that lose "confirmed" are the burst tracks round 2 labelled from such boxes.
+- Boxes by how, round 2 -> round 3: own events 1626 -> 1497, identity-linked 686 -> 628, track estimate 4273 -> 4184,
+  always-on 4410 -> 4417, none 10286 -> 10383, contains 0 -> 172.
+- Tracks labelled from their boxes: 202 -> 188.
+
+The floor (item 1) changes no level on any real look. Two numbers move:
+- The LMR 800 DMR repeater sub-channel rises 171.6 -> 179.9 bits: bursts between 16 and 24 bits of checks now carry
+  their sync.
+- On the synthetic decode ladder, ERT and Mode S lose bits (R3.2).
+
+The floor lowers no figure on any real look: no real track or box rested on a packet below the floor.
+
+On the nine pinned captures, 187 rows change (`tests/data/box_rows_changes_round3.md`; zero rows outside the
+categories, zero SDW cells different):
+- 153 keep their label and level, with only the area share in `verified_by` (one also loses 0.8 bits);
+- 14 change box columns only, mostly the new `box_contains`;
+- 7 change the label or level their boxes give them;
+- 12 no longer take their label from their boxes;
+- 1 changes variant (100 MSps track 179, Wi-Fi OFDM -> Wi-Fi DSSS by area, R3.3).
+
+Every row also gains the two new columns `label_share` and `box_contains`.
+
+The synthetic set (188 tracks, `box_rows_changes_synth_round3.md`): no label and no level changes. Three rows lose bits
+to the floor and the Mode S fix: ERT 102.6 -> 79.5 (SCM+ packets below the floor), and two Mode S rows 1991.4 -> 1982.0
+and 3710.5 -> 3699.1 (non-accepted messages counted net of the messages tried). Three boxes change level, all on the
+same ERT recording: verified -> candidate estimate. Each holds one SCM+ packet that now counts 12.0 bits alone instead of
+18.9 with its sync (its CRC-16 under two hypotheses, 15 bits, is below the floor).
+
+### R3.2 A floor on the check (`JOINT_MIN_CHECK_BITS = 16`, `nacw/stage3_demod/base.py`)
+
+The joint form has two nulls, and its notes in `base.py` ("Two nulls, and the floor") now say so next to the bound:
+noise or a foreign signal (random bits at the sync AND in the packet: what the bound covers), and a transmitter that
+sends its genuine sync around content that is not a valid packet (the sync passes every time; only the checks are
+evidence). Against the second null a check that random content passes with probability 2^-c lets one packet confirm
+with probability about 2^-c. So a packet's sync term is credited only when that packet's own checks, net of their
+alignments (`c - log2 m`, all its checks summed before the floor is applied), reach 16 bits; a weaker packet counts its
+checks alone, net of log2 C(checks tried, passed), as before round 2 (`joint_from`, `joint_packets`,
+`lmr_joint.packet_joint_bits`). 16 bits bounds the second null at 2^-16 per located packet.
+
+DMR's stricter rule (24) is replaced by the general floor. At 16 a random-content DMR burst is credited with
+probability 2^-18.1 (repeater) / 2^-18.5 (subscriber, direct mode). That was measured over all 2^20 slot-type words, the
+exact TACT, and 1M random BPTC blocks through the demodulator's own decoders. At 24 it is 2^-26.3. 2^-18.1 is inside the
+2^-16 budget, so 24 is not kept. The cost: a credited burst is worth at least 16 + 23.95 - log2 N. In recordings up to
+about 1.3 s, one random-content burst that clears the floor therefore makes a confirmed box. A repeater sending genuine
+syncs around garbage nonstop (33 bursts/s) would give one false confirmed box about every 2.4 h at 16, every 29 days at
+24.
+
+Found while doing this: Mode S called `joint_from` without the messages tried. A lone non-accepted message (below the
+floor) therefore counted with no penalty and reached 24.0 bits. It now counts net of the messages tried (19.1). The
+identity-linked BR/EDR and LE data checks now pass the windows as the tries, so a packet below the floor counts net of
+the windows searched (BR/EDR past 256 known LAPs; never in these captures). No hook signature changed.
+
+**Genuine sync, random payload.** These cover every joint-form waveform. Each frame carries the standard's genuine sync,
+access code or preamble, a valid length field where there is one, a random payload and a random check, at 20 dB. Each
+record is checked on the whole result and on a box around every demodulator and verifier event, computed without the
+whole-result guard. Tests: `tests/test_joint_payload_{ble,g1,g2,g3}.py` with `-m "slow or not slow"`, 151 passed on the final tree.
+
+| waveform | records (seeds) | located / tried | checks passed | packets credited | largest box bits | largest whole bits | smallest box log10 Pfa |
+|---|---|---|---|---|---|---|---|
+| BLE advertising (`bluetooth_le`) | 28 | not recorded | 0 | 0 | 0.0 | 0.0 | - |
+| BLE beacons | 28 | not recorded | 0 | 0 | 0.0 | 0.0 | - |
+| 802.15.4 O-QPSK | 43 | 550 / 550 | 0 | 0 | 0.0 | 0.0 | -27.2 (verified: genuine SHR) |
+| Itron ERT | 43 | 358 / 521 | 0 | 0 | 0.0 | 0.0 | -2.7 |
+| UAT 978 | 43 | 294 / 1437 | 0 | 0 | 0.0 | 0.0 | -10.2 |
+| Mode S / ADS-B | 33 | about 950 messages tried | 0 | 0 | 0.0 | 0.0 | - |
+| POCSAG | 33 | about 2600 codewords tried | 0 | 0 | 0.0 | 0.0 | - |
+| FLEX | 33 | about 700 words tried | 0 | 0 | 0.0 | 0.0 | - |
+| DMR (repeater, subscriber, direct mode) | 28 | 304 bursts | 124 | 0 | 7.0 | 7.1 (106.1 without the floor) | 0.0 |
+| P25 phase 1 (control, voice) | 28 | 169 frames | 0 | 0 | 0.0 | 0.0 | -3.95 |
+
+No box and no track was confirmed, and no packet's sync term was credited. DMR is the only waveform whose short checks
+pass on random content: a slot type with 3 corrections passes about a third of random words, and so does the TACT.
+Without the floor its records reach 106.1 bits; with it, 7.1. The DMR / P25 sub-agent also ran more records:
+- DMR, 600 records: 6629 bursts, 2770 checks passed, none credited, largest 10.4 bits. 431 of the 600 would reach 24
+  bits without a floor.
+- P25, 300 records: 1944 frames, no NID passed. Random content passes a NID with a defined DUID at 2^-22.9 per frame.
+
+Valid checks planted below the floor:
+- A POCSAG frame with 2 valid codewords among random ones is VERIFIED at 11.9 bits (round 2: 19.8-21.0).
+- A FLEX frame whose only valid word is its FIW is VERIFIED at 10.0-11.8 bits. Round 2 would have confirmed it at
+  30.9-33.1.
+
+Some verifier boxes reach log10 Pfa below -4 (802.15.4, UAT). These are genuine syncs, which verify a box by design;
+none of them confirms.
+
+**What one packet is worth, with the floor** (N typical of the test case unless stated):
+
+| waveform | the packet's check, net (c - log2 m) | against 16 | one packet, round 2 -> round 3 |
+|---|---|---|---|
+| BLE advertising, beacons | CRC-24 at 3 bit phases: 22.4 | above | 37.2 at N = 24320, unchanged |
+| 802.15.4 | FCS-16: 16.0 | on the floor (credited) | 60.6, unchanged |
+| Mode S / ADS-B | CRC-24 of an accepted DF17/18 or DF11 (17 after correction) | above | DF17 52.6, corrected DF17 / DF11 45.6, unchanged; a non-accepted message 18.6 -> 19.1 (the fix above) |
+| UAT 978 | Reed-Solomon decode, >= 34.8 | above | Long 117.0, corrected Basic 34.8, unchanged |
+| Itron ERT SCM | BCH-16, m = 1: 16.0 | on the floor | 17.6, unchanged |
+| Itron ERT SCM+ | CRC-16 under 2 hypotheses: 15.0 | below | 18.9 -> 12.0; two packets 38.9 -> 25.1 (still confirms) |
+| POCSAG | 11 per codeword, - log2 C(n, j) | 1 or 2 words below; 3 above | 1 word 13.8 -> 7.0, 2 words 21.9 -> 15.1; 3 words 30.7 and a full batch 182.8 unchanged |
+| FLEX | FIW 15; FIW + a word 26; block words 11 each | a FIW alone below | **FIW alone 33.0 -> 11.8 (36.7 -> 15.0 with one frame searched): no longer confirms**; FIW + one word 42.0, two block words 38.0, full frame 128.2, unchanged |
+| DMR | TACT 3, slot type 1.6-12, CRC-CCITT 16, RS 12.4-24, summed per burst | the floor of 16 replaces round 2's 24 | CSBK burst 40.6, LC header 48.5 / 45.5, idle burst 5.9, unchanged; a subscriber CSBK whose slot type needed 1 / 2 / 3 corrections (23.6 / 20.3 / 17.6 net) 19.7 / 16.4 / 13.7 -> 34.4 / 31.0 / 28.4: **now confirms** |
+| P25 phase 1 | NID >= 21.7 | above | clean NID 60.5, NID with 6 corrections 34.2, NID + TSBK 76.4, HDU 156.5, unchanged |
+| BR/EDR, LE data (identity-linked) | LAP 24 - log2 K; CRC-24 | above while K <= 256 | unchanged |
+| DECT, EAS SAME, Wi-Fi | not in the joint form | - | unchanged |
+
+Only one single-packet case that confirmed in round 2 no longer confirms: a FLEX frame information word alone. DMR
+bursts whose checks fall between 16 and 24 now confirm. On the pinned decode ladder (`decode_ladder.json`, regenerated
+from the committed tree) five cases change their integrity bits and none changes its level:
+- ERT at 10 / 15 / 20 / 30 dB: 100.9 -> 94.9, 143.1 -> 111.5, 122.1 -> 98.0, 140.2 -> 122.8 (the SCM+ packets below the
+  floor);
+- Mode S at 10 dB: 1970.5 -> 1932.5 (non-accepted messages counted net of the messages tried).
+
+### R3.3 A waveform labels a box only if it explains the box's band (`nacw/pipeline/boxes.py`)
+
+**The rule.** A box takes a waveform's label and level only when that waveform's own events in the box cover at least
+`BAND_COVER_MIN = 0.3` of the box's width (`band_cover`: the union of the events' frequency spans, in the box's time,
+over the box's width). Events of a waveform that cover less, at verified or above, are the box's **contents**: listed per
+box (`contains` in `lut_boxes.csv`: waveform, level, count; `covers`: every waveform's cover), per track
+(`box_contains`), and never its label. A box that no waveform explains but that holds confirmed or verified contents is
+reported as such: `how = contains`, label `signal`, level detected, evidence "contains n <waveform> events at <level>,
+covering x of its width". The figures draw it with a dashed outline in the colour of its contents' best level, with its
+own tally ("N contain verified events") and legend line. One exception: when the contents are the track's own waveform,
+the box keeps the track's estimate, as before.
+
+**The box step.** No box is narrower than the step the detector draws boxes at, so a narrowband emitter can never
+cover much of its own box. Two additions handle this:
+- One event narrower than that step explains one step about its centre. Several narrow events add only their own widths.
+- The step is the mask column (`Region.bin_hz`) or, among at least 20 boxes, the narrowest box the detector drew at that
+  resolution (`box_quantum`), whichever is larger. The sweep's masks draw nothing narrower than 97.7 kHz at a 24.4 kHz
+  column: 116 of the 225 LMR UHF 450 boxes are exactly that wide around 12.5 kHz channels.
+
+Without the step rule the DMR repeater's ten burst boxes there (a 7.6 kHz event in a 97.7 kHz box: cover 0.08, then
+0.25 with the column alone) were the contents of their own boxes. With it they are labelled DMR confirmed again.
+
+**The fraction, from the data: 0.3.** The 100 MSps 2.4 GHz capture has the most mixed boxes. For every box I took the
+best cover any waveform reaches there (1193 boxes with own events):
+
+| best cover | boxes | box width, median (p10-p90) | what they are |
+|---|---|---|---|
+| 0.9-1 | 312 | | |
+| 0.5-0.9 | 689 | 1.37 MHz (0.88-2.83) for all 1001 at >= 0.5 | one packet, its own box |
+| 0.4-0.5 | 86 | 2.44 MHz (2.13-3.03) for all 149 at 0.3-0.5 | one 1-2 MHz packet in a mask box its skirts widen to 2-3 MHz (100 of the 149 hold one own event, 33 two) |
+| 0.3-0.4 | 63 | | |
+| 0.2-0.3 | 16 | 4.83 MHz (3.52-16.6) for all 30 at 0.1-0.3 | a packet inside a wider burst |
+| 0.1-0.2 | 14 | | |
+| < 0.1 | 13 | 17.2 MHz (13.7-20.1) | Bluetooth inside Wi-Fi-wide boxes |
+
+The counts drop by a factor of four between 0.3-0.4 (63) and 0.2-0.3 (16), and the box widths jump from 2-3 MHz to 3.5
+MHz and up. 0.3 sits at that step. At 0.5 the 149 single packets at 0.3-0.5 would all have become contents or
+estimates; at 0.2 a 1 MHz packet would label a 5 MHz box. Over all 20 looks (3086 boxes) the picture is the same: 328
+boxes at 0.3-0.5 (width median 2.41 MHz, Bluetooth and a few FM / HD Radio), 102 at 0.1-0.3 (median 5.3 MHz), 87 below
+0.1 (mostly the P25 parent boxes and Bluetooth in Wi-Fi boxes). The 2.4 GHz narrow capture has only 17 boxes at 0.3-0.5
+and 9 covers below 0.3 in all.
+
+**The two examples.**
+- *A 2 MHz LE packet in a 22 MHz Wi-Fi box.* On 100 MSps track 90, box 60 (20.7 MHz) reads **Wi-Fi OFDM confirmed**:
+  the OFDM events cover 0.80 of it. `contains` there is "ble_beacons_trackers:confirmed:4; bluetooth_le:confirmed:4;
+  bluetooth_le_data:confirmed:2": the LE 2M packets cover 0.098 and the advertising packets 0.052. Over the 41 boxes of
+  18-23 MHz on that capture, 22 hold Bluetooth events; the largest Bluetooth cover is 0.11, and none is labelled
+  Bluetooth. Where nothing Wi-Fi passed, the box reads `contains`. Example: track 20 box 0, 19.6 MHz, "contains 4
+  ble_beacons_trackers events at confirmed, covering 0.06 of its width"; 6 such boxes on the capture.
+- *Twelve P25 channels in a 2.7 MHz box.* The LMR 800 parent track 2 has 47 boxes, 2.03-3.61 MHz wide, over the
+  sub-channels 2.0-2.11 (twelve P25 channels, all confirmed, 519-2940 bits). Every one of the 47 reads **`contains`**,
+  never P25: "p25_phase1:confirmed:4" (31 boxes), ":8" (7), ":2" (6), ":6" (2), ":5" (1). The largest P25 cover is
+  0.036 (the box step lets one channel count as one 73 kHz step; eight channels add their own widths). The track row reads
+  `signal` detected, `box_contains` = p25_phase1:confirmed:47, 0 boxes confirmed (round 2: all 47 confirmed P25 from
+  the pooled sub-channels).
+
+**What LMR 800 shows now** (`docs/figures/stages_file_wave2.jpg`, centre bottom; opened). The 851-854 MHz parent boxes
+are drawn as dashed vermilion outlines, the colour of their contents' level. Inside them run the solid vermilion
+sub-channel boxes of the twelve P25 channels with their labels; 860 MHz carries the DMR repeater sub-channel. The panel
+header reads "1068 boxes: 0 confirmed · 0 verified · 879 candidate or tie · 47 contain verified events · 142
+unlabelled", and the legend has the line "contains (dashed: the box holds a narrower waveform's events, it is not that
+waveform): confirmed (47)". The rest of the panel (spur combs and analog FM candidates, cellular 850 at the top edge)
+is as in round 2.
+
+**Sweep Wi-Fi ch1 track 53** (4.4 MHz, 172 boxes, the ladder's label Wi-Fi DSSS confirmed 149.0 bits). It now keeps
+**Wi-Fi DSSS confirmed** from its own ladder (`label_source` empty):
+- round 1: Wi-Fi DSSS;
+- round 2 (by count): BLE 1M, and after the merge BR/EDR EDR, 73.3 bits.
+
+Its boxes:
+- 5 DSSS confirmed and 2 verified, own events;
+- 3 BR/EDR and 1 LE 2M confirmed through their identities (boxes of a packet's own width);
+- 19 boxes read `contains`;
+- 142 boxes carry the DSSS estimate.
+
+Its `box_contains` is "bluetooth_classic:confirmed:12; bluetooth_le:confirmed:9; ble_beacons_trackers:confirmed:4", and
+`box_minority` is "bluetooth_classic:3; bluetooth_le_data:1". Weighted by area the DSSS boxes (0.3-2.4 ms x 3.8-6.6 MHz)
+hold 0.77 of the labelled area, so the boxes no longer move the track off its own label.
+
+**The track follows the airtime x bandwidth of the boxes its waveform labels** (`from_boxes`). Contents never count;
+ties go to the better level, then the track's own waveform, then the count. A track labelled from its boxes carries
+`label_share`, for example "5/13 boxes, 0.81 of the area": the boxes carrying that label, the boxes carrying any label,
+and that waveform's share of the labelled area. `verified_by` repeats the share.
+
+**The 124 tracks round 2 newly labelled from their boxes** (85 of them from exactly one confirmed box). All are listed
+in `tests/data/box_rows_changes_round3.md`, section "followed", with the label then and now, the confirmed boxes then,
+and `label_share` and `box_contains` now. Under round 3:
+
+| | from one confirmed box (85) | from more (39) |
+|---|---|---|
+| same label and level | 77 | 34 |
+| unlabelled now (`signal`, the packet is its box's contents) | 6 (100 MSps 30, 147, 176, 212, 238; narrow 272) | 1 (100 MSps 57) |
+| back to the ladder's candidate (`~Bluetooth_LE`) | 2 (100 MSps 25, 135) | 0 |
+| another confirmed label by area | 0 | 4 (100 MSps 20: BR/EDR -> Wi-Fi DSSS; 131: BR/EDR -> Wi-Fi OFDM; narrow 106, 335: LE 2M -> BR/EDR EDR) |
+
+All 12 ch36 Wi-Fi tracks keep Wi-Fi OFDM confirmed. Of the 77 single-box tracks that keep their label, 73 read "1/1
+boxes, 1.00 of the area" (one packet in a box of its own width; its other boxes carry no label), 3 read "2/2 boxes" and
+1 "2/3 boxes". The band rule leaves them as they were. Whether one packet should name a whole burst track is still the
+open question from round 2.
+
+### R3.4 The merges with main (2581269, ed2c20c)
+
+Both merged without conflicts.
+- `cascade.py` keeps 7S's `blas_threads(1)` around `run_stages` and the live loop's verifier calls, together with this
+  branch's boxes.
+- `subchannels.py` keeps 7S's ranked children and this branch's `pool=`.
+- ed2c20c is a plan-only change (PLAN section 8).
+
+The live scheduler re-scores with the hooks `identity_linked`, `confirmed_identities`, `check_linked` and
+`bound_linked`. **No signature changed.** `check_linked` goes through `joint_from` with the floor, and its figures stay
+the same where it is used:
+- LE data's check is 24 bits;
+- BR/EDR's check is 24 - log2 K, which stays above 16 while K <= 256 known LAPs.
+
+Past the floor the packets now count net of the windows searched (`n_win`), not their own number.
+`tests/test_live_scheduler.py` and the two pinned replays passed right after the merge (46 live tests with ledger,
+scenario and sub-channels), and again on the final tree (R3.5).
+
+### R3.5 Suites (final tree)
+
+All on the final tree. NumPy with `NACW_TEST_GPU=0` unless the row says GPU. Each GPU suite ran alone on the GPU,
+after a check that no other process on the machine had a GPU backend.
+
+| suite | result |
+|---|---|
+| fast suite | 1644 passed, 101 skipped |
+| GPU-marked fast tests (`-m "gpu and not slow and not data"`), **GPU** | 101 passed |
+| real captures, legacy (`NACW_SLOW_REAL=1`; 9 captures + data root; box summary and box columns pinned) | 10 passed |
+| real captures, batch-numpy | 9 passed |
+| real captures, batch-cupy, **GPU** | 9 passed |
+| synthetic (188), legacy | 1 passed |
+| synthetic, batch-numpy | 1 passed |
+| synthetic, batch-cupy, **GPU** | 1 passed |
+| negative sets (`-m "slow or not slow"`) | 1018 passed, 1 skipped |
+| box-level negative sets (12 waveforms, 707 cases, 151 126 boxes) | 396 passed; largest box bits 0.0, smallest box log10 Pfa -0.79 (POCSAG, noise seed 903): as in round 2 |
+| genuine sync, random payload (`tests/test_joint_payload_*.py`, `-m "slow or not slow"`) | 151 passed |
+| live tests with the two pinned replays (`-m "slow or data or not slow"`) | 46 passed |
+
+All three GPU suites ran this round.
+
+### R3.6 Files (this round)
+
+- Joint form:
+  - `nacw/stage3_demod/base.py`: `JOINT_MIN_CHECK_BITS`, `check_term`, `joint_from(..., n_tried, min_check_bits)`, and
+    the notes "Two nulls, and the floor";
+  - `nacw/core/joint_packets.py`: `packet_check_bits`, the per-packet floor;
+  - `nacw/core/lmr_joint.py`: the docstring;
+  - stage 3 of pocsag, flex (the tries passed), dmr (the floor instead of 24) and p25_phase1 (the floor);
+  - mode_s_adsb_1090 (the tries passed: a bug fix);
+  - itron_ert (docstring);
+  - bluetooth_classic, bluetooth_le_data: the linked checks pass the windows as tries.
+- Boxes:
+  - `nacw/pipeline/boxes.py`: `BAND_COVER_MIN`, `band_cover`, `box_quantum`, `HOW_CONTAINS`, `contains` / `cover` /
+    `covers` per box, `contains_text`, `track_contents`, `box_area`, `share_text`, and `from_boxes` by area;
+  - `nacw/pipeline/cascade.py`: `label_share`, `box_contains`, the share in `verified_by`;
+  - `tests/_helpers.py`: both columns in `BOX_COLUMNS`.
+- Tools:
+  - `tools/plot_spectrograms.py`: dashed `contains` boxes, their tally and legend line;
+  - `tools/evaluate_box_rows.py`: round-3 categories and `--follow`.
+- Tests:
+  - `tests/test_joint_payload_{ble,g1,g2,g3}.py` (new: genuine sync, random payload);
+  - `tests/test_joint_g1.py`, `test_joint_g2.py`, `test_joint_g3.py`, `test_wf_flex.py` (moved to the floor);
+  - `tests/test_box_labels.py` (+5: band cover, contents, area, sub-step events, box step);
+  - `tests/test_tools_plot_spectrograms.py`.
+- Data:
+  - `tests/data/real_regions_ladder.csv`, `real_boxes_summary.csv`, `lut_synth_regions_ladder.csv`,
+    `decode_ladder.json` (5 of 48 cases: integrity bits only);
+  - `box_rows_changes_round3.md`, `box_rows_changes_synth_round3.md` (round 2's files kept as they were).
+- Docs: `docs/PLAN.md` (sections 0 and 1), the three figures, this section.
+
+Who wrote what: three opus sub-agents wrote the random-payload tests and the floor's test updates for 802.15.4 / ERT /
+UAT, Mode S / POCSAG / FLEX, and DMR / P25, and measured DMR's credit rate. I wrote the base, BLE's payload test, the box
+rule, the figures and the re-pin. I applied the DMR / P25 docstring patch, fixed the Mode S bug the second sub-agent
+found, and re-ran every test of theirs.
+
+### R3.7 Choices you might want otherwise
+
+- **0.3, not 0.5.** A 1 MHz packet in a 2-3 MHz mask box still labels it. 0.5 would turn about 150 such boxes per
+  2.4 GHz capture into contents.
+- **The box step is a property of the capture, read from its narrowest box** (at least 20 boxes), not the detector's
+  documented resolution. The 2026-11-10 sweep's masks draw no box narrower than 4 columns. Without the step rule the DMR
+  repeater's ten 97.7 kHz boxes on LMR UHF 450 would be the contents of their own boxes. One narrow event counts as one
+  step; several add their true widths, so a trunked system's channels stay contents.
+- **Area decides even against a better level.** Two cases on the 100 MSps capture:
+  - Track 136, a 1.2 MHz burst track: two Wi-Fi AWDL boxes verified (0.58 of the area) beat two BR/EDR boxes confirmed
+    through their LAP. The track reads ~Wi-Fi verified, where round 2 had BR/EDR confirmed.
+  - Track 179, an 18 MHz Wi-Fi channel: the ladder had OFDM confirmed at 551 bits. Its five DSSS boxes (three of them 11 ms
+    long) carry 0.81 of the labelled area, so it now reads Wi-Fi DSSS confirmed at 27.2 bits, the best DSSS box's figure.
+
+  Both follow your rule (airtime x bandwidth, not count). A rule "area among the boxes at the best level" would keep
+  them.
+- **A box whose only contents are the track's own waveform keeps the track's estimate**, not `contains`. Example: a
+  DMR burst in a box wider than the step on a DMR track.
+- **An FM station with HD Radio in a 1.1 MHz box** (sweep FM track 7): the analog carrier covers 0.18 and the HD Radio
+  sidebands 0.36. Such a box is labelled by the HD Radio events (written `~FM_broadcast/MP3`) at verified, and the track
+  moves from FM stereo confirmed (58.6) to ~FM_broadcast/MP3 verified (18.8). The two are one station; the rule does
+  not add waveforms together.
+- **DMR at the floor of 16** costs one false confirmed box about every 2.4 h from a repeater that sends genuine syncs
+  around garbage nonstop (R3.2). 24 would make it about 29 days, at the price of the corrected-slot-type bursts that
+  now confirm.
+
+### R3.8 Not finished, and what went wrong
+
+- The session was cut twice (a dropped connection, then the move to tmux). Each restart re-ran from the committed
+  tree. Two rules were added after the first full set of runs, because those runs showed the DMR boxes of LMR UHF 450
+  losing their label: the one-step rule (d25434e, 7054eb6) and the box step (c81f352). The pinned files were restored
+  and regenerated each time.
+- `nvidia-smi` fails (driver / library mismatch). GPU users were read from the process list instead: every pytest /
+  nacw process outside this worktree ran with `NACW_BACKEND=numpy NACW_TEST_GPU=0` before each GPU suite. My check
+  flagged three short-lived processes for a minute: my own helper scripts, run from the scratch folder.
+- The load average read 150-170 throughout, from about 157 processes in uninterruptible sleep; `top` showed the CPUs
+  68 % idle. Run times are no worse than round 2's (100 MSps 502 s against 658 s, sweep 573 s against 721 s; 7S's thread bound came in between), so I see no effect.
+- Not done, as agreed: Wi-Fi in the joint form; what fills channel 36's gray boxes.
