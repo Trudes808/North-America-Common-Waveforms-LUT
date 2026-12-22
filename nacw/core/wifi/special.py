@@ -33,7 +33,7 @@ from collections import Counter
 
 import numpy as np
 
-from ..backend import to_host
+
 from . import detect, mac, psdu
 from .ppdu import FS
 
@@ -128,7 +128,7 @@ def timing(fe, idx: list) -> dict:
     """Timing of the matching PPDUs: count, span and the median interval between consecutive ones (s)."""
     if not idx:
         return {}
-    t = np.sort(np.asarray(to_host(fe.stf_start))[np.asarray(idx)] / FS)
+    t = np.sort(fe.host("stf_start")[np.asarray(idx)] / FS)
     out = {"first_s": round(float(t[0]), 6), "span_s": round(float(t[-1] - t[0]), 6)}
     if len(t) > 1:
         out["median_interval_ms"] = round(float(np.median(np.diff(t))) * 1e3, 3)

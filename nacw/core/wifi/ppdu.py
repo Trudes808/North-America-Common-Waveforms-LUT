@@ -159,12 +159,26 @@ def _pilots(n_sym: int, first: int, xp):
     return wseq.pilots(n_sym, first=first, xp=xp)
 
 
+def count_rows(rows, E: int):
+    """(E,) int64: how many entries of `rows` (row indices 0..E-1) fall in each row. NumPy: np.bincount. CuPy: an integer
+    add.at (a scatter-add), because cupy.bincount reads the largest index back to size its output (two synchronising
+    reads per call, measured with CUPTI); integer atomics give the same counts in any order."""
+    xp = xp_of(rows)
+    if xp is np:
+        return np.bincount(rows, minlength=E)
+    out = xp.zeros(E, dtype=xp.int64)
+    if int(rows.shape[0]):
+        xp.add.at(out, rows.astype(xp.int64), 1)                  # (cupyx.scatter_add is deprecated in CuPy 14)
+    return out
+
+
 # ============================================================================================ 2. L-STF candidates
-def stf_candidates(x2, block: int = 1 << 20):
+def stf_candidates(x2, block: int = 1 << 20, per_row: bool = False):
     """Plateaus of the lag-16 repetition in every row of x2 (E, N) at 20 MSps that are followed by a lag-64
     repetition where the L-LTF should be. Returns (row, start, cfo_hz, plateau metric, lag-64 metric, number of
-    plateaus examined) with (C,) arrays (start = first sample of the plateau). Rows are processed in blocks of
-    `block` samples (overlapping by 1024) so the cumulative sums stay short.
+    plateaus examined) with (C,) arrays (start = first sample of the plateau); with `per_row` also the plateaus
+    examined in each row ((E,) int64 on the rows' backend, phase 8F4: the C of a row's bound is that row's own). Rows
+    are processed in blocks of `block` samples (overlapping by 1024) so the cumulative sums stay short.
 
     The lag-64 pre-test (max over the expected L-LTF positions of the correlation coefficient |rho|^2 of two
     64-sample blocks 64 apart, >= LAG64_MIN^2) is the same statistic the front end applies later at the exact
@@ -204,6 +218,7 @@ def stf_candidates(x2, block: int = 1 << 20):
     kk = xp.nonzero(keep)[0]
     n_plateaus = int(kk.shape[0])
     rr, s0, s1 = r.row[kk], r.start[kk], r.end[kk]
+    plateaus_rows = count_rows(rows_b[rr], E) if per_row else None
     # L-LTF long symbols start ~ plateau start + 192 (+-64 for the plateau's own uncertainty)
     offs = xp.arange(96, 290, 2, dtype=xp.int64)
     pos = xp.clip(s0[:, None] + offs[None, :], 0, m64.shape[1] - 1)
@@ -216,6 +231,8 @@ def stf_candidates(x2, block: int = 1 << 20):
     cfo = xp.angle(psum).astype(xp.float64) * (FS / (2 * np.pi * L))
     Mc = xp.concatenate([xp.zeros((ms.shape[0], 1), dtype=xp.float64), xp.cumsum(ms, axis=1, dtype=xp.float64)], axis=1)
     mavg = ((Mc[rr, s1] - Mc[rr, s0]) / xp.maximum(s1 - s0, 1)).astype(xp.float32)
+    if per_row:
+        return rows_b[rr], st_b[rr] + s0, cfo, mavg, m64max, n_plateaus, plateaus_rows
     return rows_b[rr], st_b[rr] + s0, cfo, mavg, m64max, n_plateaus
 
 
@@ -261,10 +278,29 @@ class Ppdus:
     sym_eq: object = None             # (n, 1 + N_POST, 56) equalised L-SIG and following symbols (in-process)
     n_tested: int = 0                 # plateaus that passed the lag-64 pre-test and were synchronised
     n_phy: int = 0                    # of those, passing both L-LTF tests (their L-SIG was decoded)
+    # phase 8F4: the counts of every row ((E,) host int64; the scalars above are their sums), the PPDUs of each row
+    # (contiguous: PPDUs are ordered by row, then time) and, on the device, every per-PPDU 1-D field on the host from the
+    # front end's one final transfer (`host`, `hval`: no read per field)
+    n_candidates_rows: object = None
+    n_tested_rows: object = None
+    n_phy_rows: object = None
+    n_rows_ppdus: object = None
+    _tab: dict = field(default_factory=dict, repr=False)
 
     def host(self, name: str):
+        """A per-PPDU field on the host: the front end's packed copy on the device (one transfer for all), the array
+        itself on NumPy."""
+        if name in self._tab:
+            return self._tab[name]
         v = getattr(self, name)
         return np.asarray(to_host(v)) if v is not None else None
+
+    def hval(self, group: str, key: str):
+        """A signalling field (group lsig / ht / vht / he / usig) on the host, as `host`."""
+        k = f"{group}.{key}"
+        if k in self._tab:
+            return self._tab[k]
+        return np.asarray(to_host(getattr(self, group)[key]))
 
     def count(self, code) -> int:
         """PPDUs of a format code (or a tuple of codes)."""
@@ -273,6 +309,46 @@ class Ppdus:
         codes = (code,) if np.isscalar(code) else tuple(code)
         f = self.host("fmt")
         return int(np.isin(f, codes).sum())
+
+    def split(self) -> list:
+        """The front end of each row as a front end of its own (phase 8F4): row b's PPDUs (a contiguous slice), its x20
+        row, its own counts; `row` 0. What front_end on that row alone returns (the computation is row-local: a row's
+        candidates, synchronisation, SIG decodes and duplicate removal never see another row; see the module docstring
+        of nacw.core.wifi.rows for the rounding of batched FFTs)."""
+        if self.n_rows == 1:
+            return [self]
+        xp = self.xp
+        cnt = np.asarray(self.n_rows_ppdus, dtype=np.int64)
+        off = np.concatenate([[0], np.cumsum(cnt)])
+        out = []
+        for b in range(self.n_rows):
+            lo, hi = int(off[b]), int(off[b + 1])
+            p = Ppdus(xp, self.x20[b: b + 1], 1, self.n_samples, hi - lo, int(self.n_candidates_rows[b]),
+                      int(self.n_tested_rows[b]) * (2 * LTF_HALF_WIDTH + 1))
+            p.n_tested, p.n_phy = int(self.n_tested_rows[b]), int(self.n_phy_rows[b])
+            p.n_candidates_rows = self.n_candidates_rows[b: b + 1]
+            p.n_tested_rows, p.n_phy_rows = self.n_tested_rows[b: b + 1], self.n_phy_rows[b: b + 1]
+            p.n_rows_ppdus = cnt[b: b + 1]
+            if hi > lo:
+                for f in _PER_PPDU:
+                    v = getattr(self, f)
+                    if v is not None:
+                        setattr(p, f, v[lo:hi])
+                p.row = xp.zeros(hi - lo, dtype=xp.int64)
+                for g in _PER_PPDU_DICTS:
+                    setattr(p, g, {k: v[lo:hi] for k, v in getattr(self, g).items()})
+                p._tab = {k: v[lo:hi] for k, v in self._tab.items()}
+                if "row" in p._tab:
+                    p._tab["row"] = np.zeros(hi - lo, dtype=self._tab["row"].dtype)
+            out.append(p)
+        return out
+
+
+# the per-PPDU fields of Ppdus (leading dimension n) and its per-PPDU dicts
+_PER_PPDU = ("row", "stf_start", "ltf_start", "cfo_hz", "ltf_corr", "lag64_corr", "compact", "snr_db", "H52", "noise_var",
+             "lsig_bits", "rlsig", "q", "fmt", "ht_bits", "vht_bits", "he_bits", "crc4_ok", "service_ok", "service_seed",
+             "duration_us", "end", "sym_eq")
+_PER_PPDU_DICTS = ("lsig", "ht", "vht", "he", "usig")
 
 
 def _empty(xp, x20, E, N, n_cand, n_pos) -> Ppdus:
@@ -355,15 +431,17 @@ def front_end(iq, fs: float, max_candidates: int | None = None) -> Ppdus:
     x2, _ = flat(x.astype(xp.complex64, copy=False))
     x20 = to_20msps(x2, fs)
     E, N = x20.shape
+    zE = xp.zeros(E, dtype=xp.int64)
     if N < SEG:
-        return _empty(xp, x20, E, N, 0, 0)
-    rows, starts, cfo_c, _, _, n_plateaus = stf_candidates(x20)
+        return _finish(_empty(xp, x20, E, N, 0, 0), [zE, zE, zE, zE])
+    rows, starts, cfo_c, _, _, n_plateaus, cand_rows = stf_candidates(x20, per_row=True)
     C = int(rows.shape[0])
-    if max_candidates is not None and C > max_candidates:
+    if max_candidates is not None and C > max_candidates:           # (a batch-wide cap: no caller sets it)
         rows, starts, cfo_c = rows[:max_candidates], starts[:max_candidates], cfo_c[:max_candidates]
         C = max_candidates
     if C == 0:
-        return _empty(xp, x20, E, N, n_plateaus, 0)
+        return _finish(_empty(xp, x20, E, N, n_plateaus, 0), [cand_rows, zE, zE, zE])
+    tested_rows = count_rows(rows, E)
     # 3. timing (L-LTF correlation), fine CFO, the two channel-blind L-LTF tests
     seg0 = starts - PRE
     seg, _ = _gather_rows(x20, rows, seg0, SEG)
@@ -385,7 +463,8 @@ def front_end(iq, fs: float, max_candidates: int | None = None) -> Ppdus:
     if int(phy.shape[0]) == 0:
         out = _empty(xp, x20, E, N, n_plateaus, C * (2 * LTF_HALF_WIDTH + 1))
         out.n_tested = C
-        return out
+        return _finish(out, [cand_rows, tested_rows, zE, zE])
+    phy_rows = count_rows(rows[phy], E)
     seg, rows, seg0, ltf, cfo, H52, nv, comp, nc64 = (a[phy] for a in (seg, rows, seg0, ltf, cfo, H52, nv, comp, nc64))
     ltfm = ft.metric[phy]
     # 4. L-SIG and the following symbols, equalised and phase-tracked
@@ -420,7 +499,7 @@ def front_end(iq, fs: float, max_candidates: int | None = None) -> Ppdus:
     out.n_tested = C
     out.n_phy = int(phy.shape[0])
     if n == 0:
-        return out
+        return _finish(out, [cand_rows, tested_rows, phy_rows, zE])
     take = lambda a: a[sel]  # noqa: E731
     xe, nvar = take(xe), take(nvar)
     lp = {k: v[sel] for k, v in lp.items()}
@@ -467,6 +546,26 @@ def front_end(iq, fs: float, max_candidates: int | None = None) -> Ppdus:
     out.service_ok, out.service_seed = svc_ok, seed
     out.duration_us, out.end = take(dur), take(end)
     out.sym_eq = xe
+    return _finish(out, [cand_rows, tested_rows, phy_rows, count_rows(out.row, E)])
+
+
+def _host_fields(out: Ppdus) -> list:
+    """(name, array) of every per-PPDU 1-D field a verifier, a demodulator or the measurements read on the host."""
+    items = [(f, getattr(out, f)) for f in _PER_PPDU if getattr(out, f) is not None and getattr(out, f).ndim == 1]
+    for g in _PER_PPDU_DICTS:
+        items += [(f"{g}.{k}", v) for k, v in getattr(out, g).items() if getattr(v, "ndim", 0) == 1 and v.shape[0] == out.n]
+    return items
+
+
+def _finish(out: Ppdus, counts: list) -> Ppdus:
+    """The per-row counts ((E,) each: plateaus examined, synchronised, passing the L-LTF tests, PPDUs kept) on the host
+    and, on the device, every per-PPDU 1-D field with them: one transfer (rows.host_many), phase 8F4."""
+    from .rows import host_many
+    items = _host_fields(out) if out.xp is not np else []
+    hs = host_many(list(counts) + [v for _, v in items])
+    c = [np.asarray(h, dtype=np.int64) for h in hs[:4]]
+    out.n_candidates_rows, out.n_tested_rows, out.n_phy_rows, out.n_rows_ppdus = c
+    out._tab = {k: h for (k, _), h in zip(items, hs[4:])}
     return out
 
 

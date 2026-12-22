@@ -16,7 +16,8 @@ from nacw.core.wifi import ofdm_demod, ofdm_verify, ppdu
 
 def _fe(starts_s, ends_s, rates, lengths):
     h = {"stf_start": np.array([round(a * ppdu.FS) for a in starts_s]), "end": np.array([round(b * ppdu.FS) for b in ends_s])}
-    return SimpleNamespace(host=lambda k: h[k], lsig={"rate_mbps": np.array(rates), "length": np.array(lengths)})
+    lsig = {"rate_mbps": np.array(rates), "length": np.array(lengths)}
+    return SimpleNamespace(host=lambda k: h[k], hval=lambda g, k: {"lsig": lsig}[g][k], lsig=lsig)
 
 
 def test_box_spans_keep_the_boxes_on_the_channel_in_the_cuts_time():

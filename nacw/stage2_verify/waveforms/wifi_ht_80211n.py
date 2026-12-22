@@ -24,6 +24,7 @@ of the whole search.
 """
 from __future__ import annotations
 
+from ...core.ble.rows import RowsThroughBatch
 from ...core.wifi import ofdm_verify
 from ..base import Verifier
 
@@ -36,7 +37,7 @@ def search(iq, fs: float):
     return ofdm_verify.cached_front_end(iq, fs)
 
 
-class WifiHtVerifier(Verifier):
+class WifiHtVerifier(ofdm_verify.FrontEndRows, RowsThroughBatch, Verifier):
     """Wi-Fi 4 / 802.11n HT (mixed format): HT-mixed PPDUs on a 20 MHz channel (or a 20 MHz sub-channel of a wider one)."""
 
     waveform_id = WAVEFORM_ID
@@ -67,12 +68,14 @@ class WifiHtVerifier(Verifier):
         PPDUs in the class): ofdm_verify.bound_events."""
         return ofdm_verify.bound_events(events, search)
 
-    def verify(self, em, cand=None):
-        return ofdm_verify.verify_emission(self, em, cand)
-
+    # phase 8F4: native rows (ofdm_verify.FrontEndRows: every row's front end from ofdm_verify.front_ends, kept per cut and
+    # shared by the seven ids on it; verify() / verify_many() the Wi-Fi carrier loop over one / many emissions)
     def verify_iq(self, iq, fs, fc):
-        search(iq, fs)                                    # the front end (cached; ofdm_verify reads the same entry)
-        r = ofdm_verify.verify_format(iq, fs, GROUP, "HT-mixed", fc)
+        return self.verify_front(search(iq, fs), fc)
+
+    def verify_front(self, fe, fc):
+        """The result of one row from its front end (host work only: the front end's fields are on the host)."""
+        r = ofdm_verify.verify_fe(fe, GROUP, "HT-mixed", fc)
         r["handoff"]["channel_mhz"] = round(fc / 1e6, 3)
         return self.result(self.bound_events(r["events"], r["search"]), score=r["score"], evidence=r["evidence"],
                            measurements=r["measurements"], handoff=r["handoff"], events=r["events"], search=r["search"])

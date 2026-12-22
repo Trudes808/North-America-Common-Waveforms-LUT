@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..backend import to_host, xp_of
+from ..backend import xp_of
 from ..dsp import ofdm_rx as orx
 from ..dsp import qam
 from ..fec import convcode as cc
@@ -87,11 +87,20 @@ def ampdu_walk(psdu: bytes, max_subframes: int = 64):
 
 def _group_decode(fe, idx: np.ndarray, kind: str, rate_key, n_sym: np.ndarray, length: np.ndarray, cp: int,
                   head: bool = False):
-    """Decode one group of PPDUs (same kind / rate / GI). Returns (list of psdu bytes, evm dB per PPDU). With
-    `head`, `length` is the number of leading octets wanted and the Viterbi ends free (no tail is reached)."""
-    xp = fe.xp
-    B = len(idx)
-    sel = xp.asarray(idx)
+    """Decode one group of PPDUs (same kind / rate / GI). Returns (list of psdu bytes, evm dB per PPDU, (fcs_ok,
+    constant) per PPDU: host bool arrays, None with `head`). With `head`, `length` is the number of leading octets
+    wanted and the Viterbi ends free (no tail is reached)."""
+    return _group_decode_parts([(fe, idx)], kind, rate_key, n_sym, length, cp, head)
+
+
+def _group_decode_parts(parts: list, kind: str, rate_key, n_sym: np.ndarray, length: np.ndarray, cp: int,
+                        head: bool = False):
+    """_group_decode over the PPDUs of several front ends (phase 8F4: the rows of a demod_rows call): parts [(front end,
+    host PPDU indices)], n_sym / length in parts order. Each PPDU's segment is gathered from its own front end's rows;
+    the rest of the chain is per PPDU (its own channel estimate, symbols, pilots; the Viterbi traced back from its own
+    tail), so a PPDU's octets and checks do not depend on the PPDUs it shares the call with."""
+    xp = parts[0][0].xp
+    B = int(sum(len(ix) for _, ix in parts))
     if kind == "non_ht":
         nb, num, den = lsig.RATE_MODULATION[int(rate_key)]
         n_sd, n_dbps, pre = 48, lsig.n_dbps_of(int(rate_key)), 160 + 80
@@ -103,11 +112,14 @@ def _group_decode(fe, idx: np.ndarray, kind: str, rate_key, n_sym: np.ndarray, l
     n_cbps = n_sd * nb
     S = int(n_sym.max())
     seg_len = pre + S * (NFFT + cp) + 64
-    rows = fe.row[sel]
-    start = fe.ltf_start[sel] - 16
     from .ppdu import _gather_rows
-    seg, ok = _gather_rows(fe.x20, rows, start, seg_len)
-    cfo = fe.cfo_hz[sel]
+    segs, cfos = [], []
+    for fe, idx in parts:
+        sel = xp.asarray(idx)
+        segs.append(_gather_rows(fe.x20, fe.row[sel], fe.ltf_start[sel] - 16, seg_len)[0])
+        cfos.append(fe.cfo_hz[sel])
+    seg = segs[0] if len(segs) == 1 else xp.concatenate(segs, axis=0)
+    cfo = cfos[0] if len(cfos) == 1 else xp.concatenate(cfos)
     g_ltf, _ = orx.extract_symbols(seg, 16, 2, NFFT, (32, 0), cfo_hz=cfo, fs=FS, backoff=BACKOFF, used_bins=USED52)
     known = wseq.lltf_freq(xp=xp)[xp.asarray(USED52 % NFFT)]
     H52, nv = orx.channel_from_training(g_ltf, known)
@@ -151,26 +163,115 @@ def _group_decode(fe, idx: np.ndarray, kind: str, rate_key, n_sym: np.ndarray, l
         t_end = xp.asarray(16 + 8 * length.astype(np.int64) + 6)
         bits, _, _ = viterbi_batch(half, T, end=t_end)
     desc, _ = wseq.descramble_ofdm(bits)
-    desc = np.asarray(to_host(desc))
-    out = []
-    for i in range(B):
-        L = int(length[i])
-        out.append(_bytes_lsb(desc[i, 16: 16 + 8 * L]))
-    return out, np.asarray(to_host(evm))
+    # phase 8F4: the PSDU octets packed on the device (LSB first, as _bytes_lsb), the FCS of every PSDU and the
+    # constant-string guard computed there, and one transfer of octets, flags and EVM (was: every bit as a byte, and a
+    # Python CRC-32 per MPDU)
+    return _pack_psdus(desc, length, evm, check=not head)
+
+
+def _psdu_columns(n_octets: int) -> int:
+    """Octet columns of a group's packed PSDUs: the longest PSDU rounded up to 256 (few CRC table sizes)."""
+    return max(256, -(-int(n_octets) // 256) * 256)
+
+
+def _pack_psdus(desc, length: np.ndarray, evm, check: bool):
+    """(PSDU octets per PPDU, EVM dB, (fcs_ok, constant) host bool arrays or None) of a decoded group: desc (B, T) the
+    descrambled bits (SERVICE first), length (B,) host octets. The octets are desc[16 : 16 + 8 L] packed LSB first; the
+    FCS (CRC-32 over the first L - 4 octets against the last 4, nacw.core.fec.gf2.crc_ok_ragged: the bits in transmission
+    order, which is the reflected CRC's own order) and the constant-octet guard of every PSDU at once, all in one
+    transfer (rows.host_many) with the EVM. Equal to _bytes_lsb / mac.fcs_ok / _constant PPDU by PPDU."""
+    from ..fec.gf2 import crc_ok_ragged, pack_bits
+    from .rows import host_many
+    xp = xp_of(desc)
+    B = int(desc.shape[0])
+    L = np.asarray(length, dtype=np.int64)
+    W = _psdu_columns(int(L.max()) if B else 1)
+    cols = desc[:, 16: 16 + 8 * W]
+    if int(cols.shape[1]) < 8 * W:
+        cols = xp.concatenate([cols, xp.zeros((B, 8 * W - int(cols.shape[1])), dtype=cols.dtype)], axis=1)
+    Ld = xp.asarray(L)
+    cols = xp.where(xp.arange(8 * W, dtype=xp.int64)[None, :] < 8 * Ld[:, None], cols, 0).astype(xp.uint8)
+    octets = pack_bits(cols, order="lsb")                                       # (B, W)
+    Lmax = int(L.max()) if B else 0
+    arrays = [octets[:, :Lmax], evm]
+    if check:
+        fcs = crc_ok_ragged(cols, 8 * (Ld - 4), mac.CRC32_POLY, 32, 0xFFFFFFFF, 0xFFFFFFFF, False, False) & (Ld >= 4)
+        j = xp.arange(W, dtype=xp.int64)[None, :]
+        const = xp.all((octets == octets[:, :1]) | (j >= Ld[:, None]), axis=1) | (Ld == 0)
+        arrays += [fcs, const]
+    hs = host_many(arrays)
+    out = [hs[0][i, : int(L[i])].tobytes() for i in range(B)]
+    return out, np.asarray(hs[1]), ((np.asarray(hs[2], dtype=bool), np.asarray(hs[3], dtype=bool)) if check else None)
 
 
 def decode(fe, idx, max_octets: int = 2400, ht_aggregation=None) -> list:
     """Decode the DATA field of the PPDUs `idx` (host ints; non-HT or HT_MF single-stream BCC ones). PPDUs whose
     PSDU exceeds `max_octets` or whose format is not decodable here are skipped. Returns [PsduResult]."""
+    return decode_many([(fe, idx)], max_octets)[0]
+
+
+def decode_many(items: list, max_octets: int = 2400) -> list:
+    """decode() of several front ends at once (phase 8F4: the rows of a Wi-Fi demod_rows call): items [(front end,
+    PPDU indices)] -> [[PsduResult]] per item, each equal to decode(fe, idx) of that item alone. The PPDUs of every item
+    are decoded together, one chain per (kind, rate, GI) group and chunk (_group_decode_parts)."""
+    plans = [_plan(fe, idx, max_octets) for fe, idx in items]
+    groups: dict = {}
+    for k, (groups_k, _) in enumerate(plans):
+        for key, members in groups_k.items():
+            groups.setdefault(key, []).extend((k,) + m for m in members)
+    results: list = [[] for _ in items]
+    for (kind, rk, cp), members in sorted(groups.items()):
+        members.sort(key=lambda m: m[3])
+        # chunks of at most ~4000 symbols in total so the segment arrays stay small
+        chunk, tot = [], 0
+        chunks = []
+        for m in members:
+            if chunk and tot + m[3] > 4000:
+                chunks.append(chunk)
+                chunk, tot = [], 0
+            chunk.append(m)
+            tot += m[3]
+        if chunk:
+            chunks.append(chunk)
+        for ch in chunks:
+            ch = sorted(ch, key=lambda m: m[0])                 # by item (stable: each item's members in their order)
+            parts = []
+            for m in ch:
+                if not parts or parts[-1][0] != m[0]:
+                    parts.append((m[0], []))
+                parts[-1][1].append(m[2])
+            psdus, evm, (fcs, const) = _group_decode_parts(
+                [(items[k][0], np.array(ix, dtype=np.int64)) for k, ix in parts], kind, rk,
+                np.array([m[3] for m in ch]), np.array([m[4] for m in ch]), cp)
+            for (k, j, i, nsym, L), p, e, f_ok, f_const in zip(ch, psdus, evm, fcs, const):
+                ht, t0 = plans[k][1]
+                r = PsduResult(int(i), kind, f"{rk} Mbps" if kind == "non_ht" else f"MCS {rk}", L, p,
+                               evm_db=float(e), t_s=float(t0[j]))
+                if kind == "ht" and ht["aggregation"][j]:
+                    subs = ampdu_walk(p)
+                    r.n_fcs_tried = len(subs)
+                    r.mpdus = [m_ for m_, okm in subs if okm]
+                else:
+                    r.n_fcs_tried = 1
+                    if not f_const and f_ok:                     # = not _constant(p) and mac.fcs_ok(p), on the device
+                        r.mpdus = [p]
+                r.fcs_ok = bool(r.mpdus)
+                results[k].append(r)
+    for res in results:
+        res.sort(key=lambda r: r.t_s)
+    return results
+
+
+def _plan(fe, idx, max_octets: int) -> tuple:
+    """({(kind, rate, GI): [(j, PPDU index, symbols, octets)]}, (HT fields, start times)) of the PPDUs to decode."""
     idx = np.asarray(idx, dtype=np.int64)
     if idx.size == 0 or fe.n == 0:
-        return []
+        return {}, (None, None)
     fmt = fe.host("fmt")[idx]
-    rate = np.asarray(to_host(fe.lsig["rate_mbps"]))[idx]
-    L_lsig = np.asarray(to_host(fe.lsig["length"]))[idx]
-    ht = {k: np.asarray(to_host(fe.ht[k]))[idx] for k in ("mcs", "length", "stbc", "ldpc", "short_gi", "ness",
-                                                           "cbw40", "aggregation", "ok")}
-    t0 = np.asarray(to_host(fe.stf_start))[idx] / FS
+    rate = fe.hval("lsig", "rate_mbps")[idx]
+    L_lsig = fe.hval("lsig", "length")[idx]
+    ht = {k: fe.hval("ht", k)[idx] for k in ("mcs", "length", "stbc", "ldpc", "short_gi", "ness", "cbw40", "aggregation", "ok")}
+    t0 = fe.host("stf_start")[idx] / FS
     groups = {}
     for j, i in enumerate(idx):
         if fmt[j] == detect.NON_HT:
@@ -189,38 +290,7 @@ def decode(fe, idx, max_octets: int = 2400, ht_aggregation=None) -> list:
         else:
             continue
         groups.setdefault(key, []).append((j, int(i), nsym, L))
-    results = []
-    for (kind, rk, cp), members in sorted(groups.items()):
-        members.sort(key=lambda m: m[2])
-        # chunks of at most ~4000 symbols in total so the segment arrays stay small
-        chunk, tot = [], 0
-        chunks = []
-        for m in members:
-            if chunk and tot + m[2] > 4000:
-                chunks.append(chunk)
-                chunk, tot = [], 0
-            chunk.append(m)
-            tot += m[2]
-        if chunk:
-            chunks.append(chunk)
-        for ch in chunks:
-            ii = np.array([m[1] for m in ch], dtype=np.int64)
-            psdus, evm = _group_decode(fe, ii, kind, rk, np.array([m[2] for m in ch]), np.array([m[3] for m in ch]), cp)
-            for (j, i, nsym, L), p, e in zip(ch, psdus, evm):
-                r = PsduResult(int(i), kind, f"{rk} Mbps" if kind == "non_ht" else f"MCS {rk}", L, p,
-                               evm_db=float(e), t_s=float(t0[j]))
-                if kind == "ht" and ht["aggregation"][j]:
-                    subs = ampdu_walk(p)
-                    r.n_fcs_tried = len(subs)
-                    r.mpdus = [m for m, okm in subs if okm]
-                else:
-                    r.n_fcs_tried = 1
-                    if not _constant(p) and mac.fcs_ok(p):
-                        r.mpdus = [p]
-                r.fcs_ok = bool(r.mpdus)
-                results.append(r)
-    results.sort(key=lambda r: r.t_s)
-    return results
+    return groups, (ht, t0)
 
 
 def decode_heads(fe, idx, n_octets: int = 32) -> dict:
@@ -231,8 +301,8 @@ def decode_heads(fe, idx, n_octets: int = 32) -> dict:
     if idx.size == 0 or fe.n == 0:
         return {}
     fmt = fe.host("fmt")[idx]
-    rate = np.asarray(to_host(fe.lsig["rate_mbps"]))[idx]
-    L_lsig = np.asarray(to_host(fe.lsig["length"]))[idx]
+    rate = fe.hval("lsig", "rate_mbps")[idx]
+    L_lsig = fe.hval("lsig", "length")[idx]
     groups = {}
     for j, i in enumerate(idx):
         if fmt[j] != detect.NON_HT or L_lsig[j] < 14:
@@ -245,11 +315,11 @@ def decode_heads(fe, idx, n_octets: int = 32) -> dict:
     out = {}
     for r, members in groups.items():
         ii = np.array([m[0] for m in members], dtype=np.int64)
-        psdus, _ = _group_decode(fe, ii, "non_ht", r, np.array([m[1] for m in members]),
-                                 np.array([m[2] for m in members]), 16, head=True)
+        psdus, _, _ = _group_decode(fe, ii, "non_ht", r, np.array([m[1] for m in members]),
+                                    np.array([m[2] for m in members]), 16, head=True)
         for (i, _, want), p in zip(members, psdus):
             out[i] = p[:want]
     return out
 
 
-__all__ = ["PsduResult", "decode", "decode_heads", "ampdu_walk", "HT_LTF56"]
+__all__ = ["PsduResult", "decode", "decode_many", "decode_heads", "ampdu_walk", "HT_LTF56"]

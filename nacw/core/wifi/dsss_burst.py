@@ -186,7 +186,8 @@ def find_bursts(y, fs: float, *, on_pmr: float = ON_PMR, block_sym: int = BLOCK_
         return empty
     cmax = segment_max(pmr[None, :], xp.zeros_like(rs), rs, re)              # largest metric of each run
     Kp = block_sym * period
-    rs_h, re_h, cm_h = (to_host(a) for a in (rs, re, cmax))
+    from .rows import host_many
+    rs_h, re_h, cm_h, on_frac = host_many([rs, re, cmax, on.mean()])        # one transfer (phase 8F4)
     a = np.floor(rs_h * Kp).astype(np.int64)
     b = np.ceil((re_h - 1 + win_blocks) * Kp).astype(np.int64)
     mg = int(round(merge_us * period))
@@ -203,8 +204,7 @@ def find_bursts(y, fs: float, *, on_pmr: float = ON_PMR, block_sym: int = BLOCK_
     np.maximum.at(M, gid, cm_h.astype(np.float32))
     ok = (B - A) >= min_us * period
     m = int(round(margin_us * period))
-    return DsssBursts(np.clip(A[ok] - m, 0, N), np.clip(B[ok] + m, 0, N), M[ok], period, nw, N,
-                      float(to_host(on.mean())))
+    return DsssBursts(np.clip(A[ok] - m, 0, N), np.clip(B[ok] + m, 0, N), M[ok], period, nw, N, float(on_frac))
 
 
 # ============================================================================================ PPDUs
@@ -367,7 +367,11 @@ def _run_calls(y, fs: float, segs):
             "cfo": rx.cfo_hz, "snr": rx.snr_db, "period": rx.track.period, "ppm": rx.track.chip_rate_ppm,
             "hs": hs, "ht": ht, "pow_ratio": xp.where(ph > 0, pp / xp.where(ph > 0, ph, 1), 0),
         }
-        host = {k_: to_host(v) for k_, v in out.items()}
+        # phase 8F4: the per-row results of the call in one transfer (rows.host_many; was one read per array), the
+        # payload bits in a second one when a row has a 1 / 2 Mbit/s payload
+        from .rows import host_many
+        names = list(out)
+        host = dict(zip(names, host_many([out[k_] for k_ in names])))
         if bool(host["supported"].any()):
             host["bits"] = to_host(coherent_payload(rx, fs) if COHERENT else rx.payload_bits)
         else:
