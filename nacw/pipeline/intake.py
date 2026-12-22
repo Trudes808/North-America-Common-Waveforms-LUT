@@ -770,6 +770,7 @@ class Intake:
                 "entries_folded": {k: self.stats[k] for k in ("folded_packets", "folded_channel", "merged_into_entry", "merged_pending", "merged_on_verify",
                                                                 "merged_into_carrier", "merged_into_channel", "folded_emitter")},
                 "queued": dict(Counter(self._waits_for(e) for e in pend)),
+                "inside_boxes": {k[5:]: self.stats[k] for k in ("emit_scans", "emit_searches", "emit_channels", "emit_found", "emit_released")},
                 "measured": self.stats["measured"], "sweeps": self.stats["sweeps"], "channels_searched": self.stats["sweep_channels"]}
 
     def _waits_for(self, e: Entry) -> str:
