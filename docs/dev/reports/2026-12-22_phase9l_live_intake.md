@@ -51,7 +51,7 @@ in (`2d900b6`). Not pushed. Scratch paths are relative to `/tmp/claude-107290389
 
 **What is still missing, roughly 1 to 1.5 s of the 5** (estimated from the per-item costs of these and the 2x runs):
 - measuring the last 36-41 boxes, about 0.6 s;
-- first probes for coexisting waveforms: five of the 7-10 missing channels are these (three beacon, two Wi-Fi), a few tenths of a second;
+- first probes for coexisting waveforms: four or five of the 7-10 missing channels are these (three beacon, one or two Wi-Fi), a few tenths of a second;
 - longer LE-data searches on 2-7 channels, 0.1-0.3 s.
 
 **What would remove it**
