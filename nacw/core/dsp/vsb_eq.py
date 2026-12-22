@@ -193,6 +193,49 @@ def _apply(zr, zi, c, nl: int, n_out: int, xp, F):
     return y.astype(xp.float32), yq.astype(xp.float32)
 
 
+def _spd_solve(A, p, xp):
+    """Solve A c = p for every block (A (nb, D, D) symmetric positive definite: normal equations plus a ridge). Host:
+    numpy.linalg.solve (LU, the reference). Device: batched Cholesky (cuSOLVER potrfBatched) and two triangular solves,
+    2.3 ms for 12 blocks of 291 x 291 against 14.5 ms for cupy.linalg.solve's per-matrix LU loop (measured, phase 8F3);
+    the solutions agree to about 1e-17 absolute on such systems."""
+    if xp is np:
+        return xp.linalg.solve(A, p[:, :, None])[:, :, 0]
+    import cupyx.scipy.linalg as csl
+    L = xp.linalg.cholesky(A)
+    y = csl.solve_triangular(L, p[:, :, None], lower=True)
+    return csl.solve_triangular(L, y, lower=True, trans="T")[:, :, 0]
+
+
+def _known_device(ph_h, par_h, B: int, S: int, xp):
+    """known_symbols of every row, built on the device from two cached field-sync rows (one per parity) and the rows'
+    field-sync segments (a few small integers uploaded): the same values as the host's known_symbols."""
+    from ._util import device_const
+
+    def rows_host():
+        from nacw.core.seq import atsc as seq_atsc
+        v = np.zeros((2, SEGMENT_SYMBOLS), dtype=np.float32)
+        for par in (0, 1):
+            lev, _ = seq_atsc.field_sync_segment(par)
+            v[par, :KNOWN_FS] = np.asarray(lev)[:KNOWN_FS]
+        return v
+    tv = device_const(("atsc_known_rows",), rows_host)                      # (2, 832): the two field-sync rows
+    W = SEGMENT_SYMBOLS
+    known_v = xp.zeros((B, S, W), dtype=xp.float32)
+    known_m = xp.zeros((B, S, W), dtype=bool)
+    known_v[:, :, :4] = xp.asarray(np.asarray(SEGMENT_SYNC, dtype=np.float32))
+    known_m[:, :, :4] = True
+    trip = []
+    for b in range(B):
+        fss = field_segments(int(ph_h[b]), S)
+        pars = (par_h[b] + np.arange(fss.size)) & 1
+        trip += [(b, int(s_), int(q)) for s_, q in zip(fss, pars) if 0 <= s_ < S]
+    if trip:
+        t = xp.asarray(np.array(trip, dtype=np.int64).T)
+        known_v[t[0], t[1]] = tv[t[2]]
+        known_m[t[0], t[1], :KNOWN_FS] = True
+    return known_v, known_m
+
+
 @dataclass
 class Equalized:
     symbols: object        # (B, S, 832) float32, +-1 .. +-7 scale (0 where not equalised)
@@ -259,13 +302,17 @@ def _equalize(ys, n_segments: int, phase, parity0, n_post: int, n_pre: int, dd_i
     z = z - z.mean(axis=1, keepdims=True)
     z = z / (xp.abs(z.real).mean(axis=1, keepdims=True) / 4.0 + 1e-12)
     zpad = xp.concatenate([xp.zeros((B, n_post), dtype=xp.complex64), z, xp.zeros((B, n_pre), dtype=xp.complex64)], axis=1)
-    known_v = xp.zeros((B, S, W), dtype=xp.float32)
-    known_m = xp.zeros((B, S, W), dtype=bool)
-    for b in range(B):
-        fss = field_segments(int(ph_h[b]), S)
-        pars = (par_h[b] + np.arange(fss.size)) & 1
-        v, m = known_symbols(S, fss, pars, xp)
-        known_v[b], known_m[b] = v, m
+    dev = xp is not np                 # phase 8F3: the device builds its tables itself and solves by Cholesky (below)
+    if dev:
+        known_v, known_m = _known_device(ph_h, par_h, B, S, xp)
+    else:
+        known_v = xp.zeros((B, S, W), dtype=xp.float32)
+        known_m = xp.zeros((B, S, W), dtype=bool)
+        for b in range(B):
+            fss = field_segments(int(ph_h[b]), S)
+            pars = (par_h[b] + np.arange(fss.size)) & 1
+            v, m = known_symbols(S, fss, pars, xp)
+            known_v[b], known_m[b] = v, m
     kvf = known_v.reshape(B, N)
     kmf = known_m.reshape(B, N)
     for c0 in range(0, len(blocks), max_blocks):
@@ -277,23 +324,46 @@ def _equalize(ys, n_segments: int, phase, parity0, n_post: int, n_pre: int, dd_i
         s0s = np.array([s0 for _, s0, _, _ in bl])
         nseg = np.array([s1 - s0 for _, s0, s1, _ in bl])
         # z of each block: output m <-> stream n = s0 * 832 + m; taps z[n + j], j = -n_post .. n_pre
-        m_ = np.arange(n_out + nl - 1)
-        src = (s0s[:, None] * W + m_[None, :])                                   # index into zpad
-        inb = m_[None, :] < (nseg[:, None] * W + nl - 1)
-        srcx = xp.asarray(np.where(inb, src, 0))
-        Zb = xp.where(xp.asarray(inb), zpad[xp.asarray(rows)[:, None], srcx], 0).astype(xp.complex64)
-        mo = np.arange(n_out)
-        own = mo[None, :] < (nseg[:, None] * W)                                  # output positions of the block
-        opos = xp.asarray(np.where(own, s0s[:, None] * W + mo[None, :], 0))
-        rws = xp.asarray(rows)[:, None]
-        ownx = xp.asarray(own)
+        if dev:                        # the same integer index tables, made on the device (were 10-25 MB uploads)
+            rs0n = xp.asarray(np.stack([rows, s0s, nseg]).astype(np.int64))
+            rwd, s0d, nsd = rs0n[0], rs0n[1], rs0n[2]
+            m_ = xp.arange(n_out + nl - 1, dtype=xp.int64)
+            inb = m_[None, :] < (nsd[:, None] * W + nl - 1)
+            srcx = xp.where(inb, s0d[:, None] * W + m_[None, :], 0)
+            Zb = xp.where(inb, zpad[rwd[:, None], srcx], 0).astype(xp.complex64)
+            mo = xp.arange(n_out, dtype=xp.int64)
+            ownx = mo[None, :] < (nsd[:, None] * W)
+            opos = xp.where(ownx, s0d[:, None] * W + mo[None, :], 0)
+            rws = rwd[:, None]
+            segm = xp.arange(Lseg)[None, :] < nsd[:, None]
+            ridx = xp.minimum(xp.clip((m_ - n_post) // W, 0, None)[None, :], (nsd - 1)[:, None])
+        else:
+            m_ = np.arange(n_out + nl - 1)
+            src = (s0s[:, None] * W + m_[None, :])                                   # index into zpad
+            inb = m_[None, :] < (nseg[:, None] * W + nl - 1)
+            srcx = xp.asarray(np.where(inb, src, 0))
+            Zb = xp.where(xp.asarray(inb), zpad[xp.asarray(rows)[:, None], srcx], 0).astype(xp.complex64)
+            mo = np.arange(n_out)
+            own = mo[None, :] < (nseg[:, None] * W)                                  # output positions of the block
+            opos = xp.asarray(np.where(own, s0s[:, None] * W + mo[None, :], 0))
+            rws = xp.asarray(rows)[:, None]
+            ownx = xp.asarray(own)
+            segm = xp.asarray(np.arange(Lseg)[None, :] < nseg[:, None])
+            ridx = None
         kv = xp.where(ownx, kvf[rws, opos], 0)
         km = ownx & kmf[rws, opos]
         # ---- training on the known symbols
         kcount = km.sum(axis=1)
         K = int(kcount.max())
-        order = xp.argsort(~km, axis=1, kind="stable")[:, :K]                      # known positions first
-        kmask = xp.take_along_axis(km, order, axis=1)
+        if dev:                        # known positions first, in index order (the stable sort's order, by a scatter)
+            order = xp.zeros((nb, K + 1), dtype=xp.int64)
+            col = xp.where(km, xp.cumsum(km, axis=1) - 1, K)
+            order[xp.arange(nb)[:, None], col] = xp.arange(n_out, dtype=xp.int64)[None, :]
+            order = order[:, :K]
+            kmask = xp.arange(K)[None, :] < kcount[:, None]
+        else:
+            order = xp.argsort(~km, axis=1, kind="stable")[:, :K]                      # known positions first
+            kmask = xp.take_along_axis(km, order, axis=1)
         tau = xp.arange(nl)
         pos = order[:, :, None] + tau[None, None, :]                               # (nb, K, nl) into Zb
         Zt = xp.take_along_axis(Zb[:, None, :], pos.reshape(nb, 1, -1), axis=2).reshape(nb, K, nl)
@@ -304,15 +374,15 @@ def _equalize(ys, n_segments: int, phase, parity0, n_post: int, n_pre: int, dd_i
         p = xp.matmul(xp.swapaxes(U, 1, 2), tgt[:, :, None])[:, :, 0]
         eye = xp.eye(R.shape[1])[None]
         lam = ridge * xp.trace(R, axis1=1, axis2=2) / R.shape[1]
-        c = xp.linalg.solve(R + lam[:, None, None] * eye, p[:, :, None])[:, :, 0]
+        c = _spd_solve(R + lam[:, None, None] * eye, p, xp)
         del U, Zt, pos
         # ---- decision-directed passes with per-segment phase
         rot = xp.zeros((nb, Lseg), dtype=xp.float32)
-        segm = xp.asarray(np.arange(Lseg)[None, :] < nseg[:, None])
         for it in range(dd_iters + 1):
             # rotation per output segment, extended to the tap margins by the edge segments' values
-            ridx = xp.asarray(np.clip((m_ - n_post) // W, 0, None))
-            ridx = xp.minimum(ridx[None, :], xp.asarray(nseg - 1)[:, None])
+            if not dev:
+                ridx = xp.asarray(np.clip((m_ - n_post) // W, 0, None))
+                ridx = xp.minimum(ridx[None, :], xp.asarray(nseg - 1)[:, None])
             Zr_ = Zb * xp.exp(-1j * xp.take_along_axis(rot, ridx, axis=1)).astype(xp.complex64)
             y, yq = _apply(Zr_.real, Zr_.imag, c, nl, n_out, xp, F)
             dec = xp.where(km, kv, _slice(y, xp))
@@ -329,7 +399,7 @@ def _equalize(ys, n_segments: int, phase, parity0, n_post: int, n_pre: int, dd_i
             a = xp.concatenate([dec, xp.zeros((nb, nl - 1), dtype=xp.float32)], axis=1)
             R, p = _corr_normal(Zr_.real, Zr_.imag, a, nl, xp, F)
             lam = ridge * 1e-2 * xp.trace(R, axis1=1, axis2=2) / R.shape[1]
-            c = xp.linalg.solve(R + lam[:, None, None] * eye, p[:, :, None])[:, :, 0]
+            c = _spd_solve(R + lam[:, None, None] * eye, p, xp)
         data = (~km).reshape(nb, Lseg, W) & ownx.reshape(nb, Lseg, W)
         err = (((ys_ - ds_) ** 2) * data).sum(axis=2)
         pw = ((ds_ ** 2) * data).sum(axis=2)
@@ -337,6 +407,16 @@ def _equalize(ys, n_segments: int, phase, parity0, n_post: int, n_pre: int, dd_i
         ek = xp.where(km, (y - kv) ** 2, 0).sum(axis=1)
         pk = xp.where(km, kv ** 2, 0).sum(axis=1)
         mkb = (10 * xp.log10(xp.maximum(pk, 1e-9) / xp.maximum(ek, 1e-9))).astype(xp.float32)
+        if dev:                        # every block's segments in one scatter (was five assignments per block)
+            ix = xp.asarray(np.concatenate([np.stack([np.full(s1 - s0, i), np.arange(s1 - s0), np.full(s1 - s0, r),
+                                                      np.arange(s0, s1)]) for i, (r, s0, s1, _) in enumerate(bl)], axis=1))
+            bi, li, rr, ss = ix[0], ix[1], ix[2], ix[3]
+            out[rr, ss] = ys_[bi, li]
+            mer[rr, ss] = merb[bi, li]
+            merk[rr, ss] = mkb[bi]
+            phs[rr, ss] = rot[bi, li]
+            valid[rr, ss] = True
+            continue
         for i, (r, s0, s1, _) in enumerate(bl):
             n_ = s1 - s0
             out[r, s0:s1] = ys_[i, :n_]

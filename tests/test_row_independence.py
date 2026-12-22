@@ -53,10 +53,8 @@ ENTRY = [
     ("atsc_tv", 8, None),
     ("noaa_weather_radio", 8, None),
     ("wifi_ofdm_80211ag", 8, None),
-    ("eas_same_afsk", 32, "F3: eas_same_afsk.search must call same.search(fe.audio, fe.fs_audio, rows_per_group=<host rows per "
-                          "emission>) (and noaa_weather_radio's same.search likewise); the shared layer is ready (test below)"),
-    ("hd_radio_fm", 8, "F3: hd_radio_fm.search must take ofdm_symbols(..., per_row=True) and sync_scores(Y, SHIFTS, n_sym=n_rows), "
-                       "report each row's own n_sym, use Y[b, :n_rows[b]] and st.n[b] in _set_best / _search_row"),
+    ("eas_same_afsk", 32, None),         # phase 8F3: same.search(rows_per_group=) per emission (NOAA likewise)
+    ("hd_radio_fm", 8, None),            # phase 8F3: search takes every row's own OFDM symbols (per_row=True, n_sym=)
     ("nr_fr1_dl", 8, None),               # phase 8F2: nr_grid / cp_cfo / pss_candidates count per row
     ("lte_ul", 8, None),                  # phase 8F2: pusch_transmissions searches every row as an emission of its own
 ]
@@ -298,3 +296,72 @@ def test_bluetooth_rows_equal_rows_alone(wid, backend):
         _floats_close(d.fields, a.fields, "fields")
         _floats_close(_evs(d.events), _evs(a.events), "demod events")
     assert any(d.ok for d in dg)
+
+
+# ------------------------------------------------------------------------------------------------ phase 8F3: broadcast
+# the broadcast waveforms whose verify_rows / demod_rows are native (the family's commits add theirs here)
+BROADCAST_NATIVE = ("hd_radio_fm", "fm_broadcast", "noaa_weather_radio", "eas_same_afsk")
+BROADCAST_NATIVE_DEMOD = ("hd_radio_fm",)
+
+
+def _bc_cuts(wid: str, n: int = 6, seed: int = 83, short: float = 0.7):
+    """n test-transmitter cases of `wid` cut as its verifier cuts them, every third one noise in effect, rows of two
+    lengths (full and `short`), the last row a copy of the first (one cut twice in a call): [(iq, fs, fc)]."""
+    from nacw.core import registry
+    from nacw.core.capture import SnippetSource
+    sy, ver = registry.synth(wid), registry.verifier(wid)
+    rng = np.random.default_rng(seed)
+    out = []
+    for i in range(n - 1):
+        c = sy.case(rng, 25.0 if i % 3 != 2 else -30.0)
+        src = SnippetSource(c.iq, c.fs, c.fc_hz)
+        fc = ver.centres(type("E", (), {"fc": c.fc_hz, "bw": c.bw_hz, "source": src})())[0]
+        y, fs, _ = src.extract(fc, ver.bandwidth_hz, ver.oversample)
+        if i % 2:
+            y = y[: int(short * len(y))]
+        out.append((y, fs, fc))
+    return out + [out[0]]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("wid", BROADCAST_NATIVE)
+def test_broadcast_rows_equal_rows_alone(wid, backend):
+    """Phase 8F3: a broadcast waveform's native verify_rows and demod_rows over rows of two lengths (one cut twice) give
+    each row what verify_iq / demod_iq give on that row alone, on the same backend: verified, events, the search sizes,
+    measurements and evidence (to the bound), the demodulator's checks, bits, fields and events; log10 Pfa to 1e-6."""
+    from nacw.core import registry
+    from nacw.core.types import StageRow
+    ver, dem = registry.verifier(wid), registry.demodulator(wid)
+    assert ver.rows_native
+    cuts = _bc_cuts(wid)
+    fs = cuts[0][1]
+    X = [_on(y, backend) for y, _, _ in cuts]
+    rows = [StageRow(em=None, fc=fc, n_valid=len(y)) for y, _, fc in cuts]
+    got = ver.verify_rows(X, fs, rows)
+    alone = [ver.verify_iq(x, fs, fc) for x, (_, _, fc) in zip(X, cuts)]
+    assert any(r.verified for r in alone) and not all(r.verified for r in alone)
+    for r, a in zip(got, alone):
+        assert (r.verified, r.attempted, r.evidence.split("log10 Pfa")[0]) == (a.verified, a.attempted, a.evidence.split("log10 Pfa")[0])
+        assert (r.log10_pfa is None) == (a.log10_pfa is None)
+        if a.log10_pfa is not None:
+            assert abs(r.log10_pfa - a.log10_pfa) <= TOL_LOG10
+            assert abs(r.score - a.score) <= 1e-6 * max(1.0, abs(a.score))
+        _floats_close(_evs(r.events), _evs(a.events), "events")
+        _floats_close(r.search, a.search, "search")
+        _floats_close(r.measurements, a.measurements, "measurements")
+    for r, (_, _, fc) in zip(alone + got, cuts + cuts):
+        r.handoff.setdefault("fs_hz", fs)
+        r.handoff.setdefault("fc_hz", fc)
+    # stage 3 on the batch's own verify results (their handoffs name rows of the batched front ends, as in the pipeline)
+    drows = [StageRow(em=None, fc=fc, n_valid=len(y), ver=v) for (y, _, fc), v in zip(cuts, got)]
+    assert dem.rows_native == (wid in BROADCAST_NATIVE_DEMOD)
+    dg = dem.demod_rows(X, fs, drows)
+    for d, x, (_, _, fc), v in zip(dg, X, cuts, alone):
+        a = dem.demod_iq(x, fs, fc, v)
+        assert (d.ok, d.weak, d.n_ok, d.n_tried, d.payload, d.depth, d.variant, d.evidence) == \
+               (a.ok, a.weak, a.n_ok, a.n_tried, a.payload, a.depth, a.variant, a.evidence)
+        assert abs(d.integrity_bits - a.integrity_bits) <= 1e-6
+        _floats_close(d.fields, a.fields, "fields")
+        _floats_close(_evs(d.events), _evs(a.events), "demod events")
+    if registry.synth(wid).confirm_min_snr_db < 90:      # (NOAA's test signal carries no SAME: it never confirms)
+        assert any(d.ok for d in dg)

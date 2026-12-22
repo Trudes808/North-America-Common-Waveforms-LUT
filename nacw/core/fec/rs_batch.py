@@ -93,8 +93,12 @@ class RsBatch:
         w = (1 << sh.astype(xp.int32))
         return (sb.reshape(P, self.nroots, 8).astype(xp.int32) * w).sum(axis=2).astype(xp.int32)
 
-    def decode(self, words):
-        """Decode every row. Returns (corrected words (P, n) uint8, n_err (P,) int32: symbols corrected, -1 = failure)."""
+    def decode(self, words, fused: bool = False):
+        """Decode every row. Returns (corrected words (P, n) uint8, n_err (P,) int32: symbols corrected, -1 = failure).
+        `fused` (phase 8F3, used by ATSC): on CuPy every word goes through one kernel (`_correct_fused`, one thread per
+        word: the same Berlekamp-Massey / Chien / Forney arithmetic as `_correct`, exact integer arithmetic, so the
+        results are identical) instead of the vectorised loops' ~2 800 launches and the read that selects the words
+        with a non-zero syndrome. NumPy, or fused=False: the vectorised decoder."""
         xp = xp_of(words)
         words = xp.asarray(words).astype(xp.uint8)
         P, n = words.shape
@@ -103,6 +107,8 @@ class RsBatch:
         if P == 0:
             return out, nerr
         S = self.syndromes(words)
+        if fused and xp is not np:
+            return self._correct_fused(words, S)
         bad = xp.nonzero(S.any(axis=1))[0]
         if int(bad.size) == 0:
             return out, nerr
@@ -190,6 +196,111 @@ class RsBatch:
         ne = xp.where(ok, deg, -1).astype(xp.int32)
         fixed = xp.where(ok[:, None], fixed, w)
         return fixed, ne
+
+
+    def _correct_fused(self, w, S):
+        """`_correct` (and the clean words' pass-through of `decode`) for every word in one CUDA kernel."""
+        import cupy as cp
+        Q, n = w.shape
+        T = self.nroots
+        if T > 64:
+            raise ValueError("the fused RS kernel handles up to 64 roots")
+        exp, log = _dev_tables(self.poly)
+        fixed = cp.ascontiguousarray(w.copy())
+        ne = cp.empty(Q, dtype=cp.int32)
+        threads = 128
+        _rs_kernel()(((Q + threads - 1) // threads,), (threads,),
+                     (fixed, cp.ascontiguousarray(S.astype(cp.int32)), exp, log, np.int32(Q), np.int32(n), np.int32(T),
+                      np.int32(self.t), np.int32(self.fcr), ne))
+        return fixed, ne
+
+
+_RS_SRC = r"""
+// RsBatch._correct for one word per thread (phase 8F3): errors-only Berlekamp-Massey over the syndromes, Chien search,
+// Forney, then the syndromes of the corrected word must vanish; a word whose syndromes are all zero is clean (0
+// corrections). Integer GF(2^8) arithmetic through the exp (512) / log (256) tables, so the result is the vectorised
+// decoder's exactly. ne = corrections, -1 = failure (the word is then left as it was).
+__device__ __forceinline__ int gmul(const int a, const int b, const int* ex, const int* lg) {
+    return (a == 0 || b == 0) ? 0 : ex[(lg[a] + lg[b]) % 255];
+}
+__device__ __forceinline__ int gdiv(const int a, const int b, const int* ex, const int* lg) {
+    return (a == 0 || b == 0) ? 0 : ex[((lg[a] - lg[b]) % 255 + 255) % 255];
+}
+__device__ __forceinline__ int gpow(const int c, const int e, const int* ex, const int* lg) {   // c * alpha^-e
+    return c == 0 ? 0 : ex[((lg[c] - e) % 255 + 255) % 255];
+}
+extern "C" __global__ void rs_correct(unsigned char* __restrict__ w, const int* __restrict__ S_all,
+                                      const int* __restrict__ ex, const int* __restrict__ lg, const int Q, const int n,
+                                      const int T, const int t, const int fcr, int* __restrict__ ne) {
+    const int q = blockIdx.x * blockDim.x + threadIdx.x;
+    if (q >= Q) return;
+    const int* S = S_all + (long long)q * T;
+    unsigned char* x = w + (long long)q * n;
+    int any = 0;
+    for (int i = 0; i < T; ++i) any |= S[i];
+    if (!any) { ne[q] = 0; return; }
+    int lam[65], bp[65], nl[65], om[64];
+    for (int k = 0; k <= T; ++k) { lam[k] = 0; bp[k] = 0; }
+    lam[0] = 1; bp[0] = 1;
+    int L = 0, m = 1, bb = 1;
+    for (int r = 0; r < T; ++r) {
+        int d = 0;
+        for (int i = 0; i <= r; ++i) d ^= gmul(lam[i], S[r - i], ex, lg);
+        const int coef = gdiv(d, bb, ex, lg);
+        for (int k = 0; k <= T; ++k) {
+            const int src = k - m;
+            const int sh = src >= 0 ? bp[src] : 0;
+            nl[k] = lam[k] ^ gmul(coef, sh, ex, lg);
+        }
+        const bool nz = d != 0;
+        const bool grow = nz && (2 * L <= r);
+        if (grow) { for (int k = 0; k <= T; ++k) bp[k] = lam[k]; bb = d; L = r + 1 - L; m = 1; } else { m = m + 1; }
+        if (nz) for (int k = 0; k <= T; ++k) lam[k] = nl[k];
+    }
+    int deg = 0;
+    for (int k = 0; k <= T; ++k) if (lam[k] != 0) deg = k;
+    for (int k = 0; k < T; ++k) om[k] = 0;
+    for (int k = 0; k < T; ++k)
+        for (int i = 0; i < T - k; ++i) om[k + i] ^= gmul(lam[k], S[i], ex, lg);
+    // Chien and Forney over the positions; the corrected word's syndromes from the error values (linear)
+    int nroot = 0, okd = 1;
+    int S2[64];
+    for (int i = 0; i < T; ++i) S2[i] = S[i];
+    int emag[64], epos[64];
+    int ne_ = 0;
+    for (int j = 0; j < n; ++j) {
+        const int e = n - 1 - j;
+        int val = 0;
+        for (int k = 0; k <= T; ++k) val ^= gpow(lam[k], (e * k) % 255, ex, lg);
+        if (val != 0) continue;
+        ++nroot;
+        int num = 0, den = 0;
+        for (int k = 0; k < T; ++k) num ^= gpow(om[k], (e * k) % 255, ex, lg);
+        for (int k = 1; k <= T; k += 2) den ^= gpow(lam[k], (e * (k - 1)) % 255, ex, lg);
+        if (den == 0) okd = 0;
+        const int qv = gdiv(num, den == 0 ? 1 : den, ex, lg);
+        const int xf = ex[(((e * (1 - fcr)) % 255) + 255) % 255];
+        const int mag = gmul(xf, qv, ex, lg);
+        if (ne_ < 64) { emag[ne_] = mag; epos[ne_] = e; }
+        ++ne_;
+    }
+    bool ok = (deg >= 1) && (deg <= t) && (nroot == deg) && okd;
+    if (ok) {
+        for (int u = 0; u < ne_ && u < 64; ++u)
+            for (int i = 0; i < T; ++i)                   // S_i += mag alpha^((fcr + i) e)
+                S2[i] ^= gmul(emag[u], ex[(((fcr + i) * epos[u]) % 255 + 255) % 255], ex, lg);
+        for (int i = 0; i < T; ++i) if (S2[i] != 0) ok = false;
+    }
+    if (ok) for (int u = 0; u < ne_; ++u) x[n - 1 - epos[u]] ^= (unsigned char)emag[u];
+    ne[q] = ok ? deg : -1;
+}
+"""
+
+
+@lru_cache(maxsize=1)
+def _rs_kernel():
+    import cupy as cp
+    return cp.RawKernel(_RS_SRC, "rs_correct")
 
 
 @lru_cache(maxsize=4)
