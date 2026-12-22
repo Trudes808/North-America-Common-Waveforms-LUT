@@ -33,7 +33,15 @@ Sub-commands (results go to JSON lines files; `table` turns them into the report
             the ladder); per waveform and stage: calls, seconds, seconds of signal, stage failures; pinned rows
             checked as the bench does. With --record, every stage call of the host run is written out for `real`.
     real    the recorded stage calls replayed on their recording, host against device, as `synth` does
-    table   markdown tables from the files above
+    live    today's stage-2/3 seconds per waveform in the live replays of tools/evaluate_live_realtime.py (host arrays)
+    table   markdown tables from the files above (a later record of the same case replaces an earlier one)
+
+Typical use (a conversion package re-running the benchmark and the agreement checks):
+
+    python tools/audit_gpu_stages.py bench --slow --scratch <dir> --record <dir>/calls.jsonl --out <dir>/bench.jsonl
+    python tools/audit_gpu_stages.py real --calls <dir>/calls.jsonl --out <dir>/real.jsonl
+    python tools/audit_gpu_stages.py synth --waveforms <ids> --out <dir>/synth.jsonl
+    python tools/audit_gpu_stages.py table --inputs <dir>/*.jsonl
 
 The tool changes no repository file: hooks are installed at run time and removed afterwards. Run it from the worktree.
 """
