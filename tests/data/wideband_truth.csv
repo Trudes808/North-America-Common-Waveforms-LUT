@@ -52,10 +52,10 @@ nr_fr1_dl,631350041.6,3600000.0,always,n320;x410,confirmed,sweep/n320_cell_600_d
 nr_fr1_dl,874849639.1,3600000.0,always,n320,confirmed,sweep/n320_cell_850_dl_869-894MHz_c881p5M_r25M_g55_ch1,3,809,survey: own stages on the band
 nr_fr1_dl,1938149194.6,3600000.0,always,n320;x410,confirmed,x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,3,272;319,survey: own stages on the band
 nr_fr1_dl,1975250865.7,3600000.0,always,x410,confirmed,x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,1,245,survey: own stages on the band
-nr_fr1_dl,2506948971.3,7200000.0,always,n320;x410,confirmed,OTA/n320_ism2g4_2350-2550MHz_wide_c2450M_r200M_g50_ch0,4,72;835,survey: own stages on the band
-nr_fr1_dl,2606549122.8,7200000.0,always,n320;x410,confirmed,x410/x410_cell_2500_tdd_2404.24-2895.76MHz_c2650M_r491p52M_g50_ch0,3,422;72,survey: own stages on the band
-nr_fr1_dl,3709918620.7,7200000.0,always,n320;x410,confirmed,sweep/n320_cell_cband_tdd_3700-3900MHz_c3800M_r200M_g60_ch0,2,319,survey: own stages on the band
-nr_fr1_dl,3809278454.3,7200000.0,always,n320;x410,confirmed,sweep/n320_cell_cband_tdd_3700-3900MHz_c3800M_r200M_g60_ch0,3,319,survey: own stages on the band
+nr_fr1_dl,2506948606.8,7200000.0,always,n320;x410,confirmed,OTA/n320_ism2g4_2350-2550MHz_wide_c2450M_r200M_g50_ch0,5,72;835,survey: own stages on the band
+nr_fr1_dl,2606548728.7,7200000.0,always,n320;x410,confirmed,x410/x410_cell_2500_tdd_2404.24-2895.76MHz_c2650M_r491p52M_g50_ch0,3,422;72,survey: own stages on the band
+nr_fr1_dl,3709918505.5,7200000.0,always,n320;x410,confirmed,sweep/n320_cell_cband_tdd_3700-3900MHz_c3800M_r200M_g60_ch0,3,319,survey: own stages on the band
+nr_fr1_dl,3809278457.7,7200000.0,always,n320;x410,confirmed,sweep/n320_cell_cband_tdd_3700-3900MHz_c3800M_r200M_g60_ch0,3,319,survey: own stages on the band
 bluetooth_le|bluetooth_le_data|bluetooth_classic|ble_beacons_trackers,2441000000.0,80000000.0,bursty,n320;x410,confirmed,,,,pinned OTA ism2g4_2387-2487 and 2419-2431
 flex|pocsag,930500000.0,3000000.0,bursty,n320;x410,confirmed,,,,sweep paging_929
 ism900_fhss_beacon_a|lora_us915,915000000.0,25000000.0,bursty,n320;x410,confirmed,,,,pinned OTA ism900_900-930

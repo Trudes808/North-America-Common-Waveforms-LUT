@@ -56,7 +56,7 @@ def _derived_level(tmp_path, p, engine, monkeypatch) -> list[tuple]:
     assert mb.fallback_count() == 0 and stage_engine.fallback_count() == 0, stage_engine.fallback_events()
     heard = {(w, f) for lk, w, f in load_ceiling() if lk == p["source"]}
     s = score_look(rep, read(TRUTH), p["site"], p["rate"], p["fc"], heard)
-    return sorted((e["waveform"], f"{e['fc_hz']:.1f}", e["level"]) for e in s["emitters"])
+    return sorted((e["waveform"], f"{e['fc_hz'] / 1e6:.3f}", e["level"]) for e in s["emitters"])
 
 
 @pytest.mark.data
@@ -71,12 +71,12 @@ def test_levels_of_a_derived_look(p, engine, tmp_path, monkeypatch):
     got = _derived_level(tmp_path, p, engine, monkeypatch)
     if os.environ.get("NACW_PIN_WIDEBAND") == "1" and engine[0] == "legacy":
         rows = [r for r in (read(EXPECTED) if EXPECTED.exists() else []) if r["look"] != p["id"]]
-        rows += [{"look": p["id"], "waveform": w, "fc_hz": f, "level": lv} for w, f, lv in got]
+        rows += [{"look": p["id"], "waveform": w, "fc_mhz": f, "level": lv} for w, f, lv in got]
         with open(EXPECTED, "w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=["look", "waveform", "fc_hz", "level"], lineterminator="\n")
+            w = csv.DictWriter(f, fieldnames=["look", "waveform", "fc_mhz", "level"], lineterminator="\n")
             w.writeheader()
-            w.writerows(sorted(rows, key=lambda r: (r["look"], r["waveform"], float(r["fc_hz"]))))
-    want = sorted((r["waveform"], r["fc_hz"], r["level"]) for r in read(EXPECTED) if r["look"] == p["id"])
+            w.writerows(sorted(rows, key=lambda r: (r["look"], r["waveform"], float(r["fc_mhz"]))))
+    want = sorted((r["waveform"], r["fc_mhz"], r["level"]) for r in read(EXPECTED) if r["look"] == p["id"])
     assert got == want
     found = sum(1 for _, _, lv in got if RANK[lv] >= RANK["verified"])
     assert found >= 0.75 * len(got)                      # most of what the recording holds is found off centre at another rate
