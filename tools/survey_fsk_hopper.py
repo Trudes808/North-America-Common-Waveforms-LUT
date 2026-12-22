@@ -12,8 +12,8 @@ Per grid channel the band is cut (120 kHz at about 2 x oversampling), two tone c
 sample, the preamble + sync pattern is correlated at the symbol rate, and the bits after it are read on that grid,
 de-stuffed (the transmitter inserts the complement after `--stuff` identical bits) and split into a 16-bit field and a
 16-bit check. The check is CRC-16 with the reflected 0x8005 table (0xA001, as CRC-16/ARC and Modbus) over the field's two
-bytes, MSB-first on air, sent big-endian, with a fixed preset; `--learn-preset` solves the preset per packet and reports
-the most common one instead of assuming it.
+bytes, MSB-first on air, sent big-endian, from a preset that is learned (the one most packets imply; a system identity,
+not printed) unless `--preset` gives it; `--learn-preset` prints how many packets imply each.
 
 Printed: packets per channel and look, check pass rate, the field's slope against time (slots per second), the channel
 grid fitted to the tone centres, the deviation, and the period of the hop order. Field values are slot numbers, not
@@ -32,6 +32,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from nacw.core import fhss_beacon as _fb  # noqa: E402
 from nacw.core.capture import CaptureIQ, SnippetSource  # noqa: E402
 
 RATE = 9595.87                    # measured 9595.8 +- 0.3 Bd; 26 MHz x 387 x 2^8 / 2^28 (a CC11xx DRATE value)
@@ -41,7 +42,7 @@ K_RANGE = (15, 67)
 PREAMBLE = "10" * 16
 SYNC = "1111101101110010101101011101110"       # 31 bits; the next bit on air is the field's MSB
 STUFF = 8
-PRESET = 0x9942
+PRESET = None                     # learned: the most common implied preset (a system identity: not written here)
 SLOT_S = 0.03125
 
 _T = []
@@ -149,15 +150,14 @@ def packets_on_channel(src, fc: float, args) -> list[dict]:
         field, check = int(bits[:16], 2), int(bits[16:32], 2)
         msg = bytes([field >> 8, field & 0xFF])
         out.append(dict(t=ts + j / fs, fc=fc, q=q, field=field, check=check, msg=msg.hex(),
-                        ok=crc16_a001(msg, args.preset) == check))
+                        preset=int(_fb.implied_preset(np.array([field], np.uint32), np.array([check], np.uint32), np)[0]),
+                        ok=args.preset is not None and crc16_a001(msg, args.preset) == check))
     return out
 
 
-def preset_of(msg: bytes, check: int) -> int | None:
-    for p in range(1 << 16):
-        if crc16_a001(msg, p) == check:
-            return p
-    return None
+def preset_of(msg: bytes, check: int) -> int:
+    f = np.array([int.from_bytes(msg, "big")], np.uint32)
+    return int(_fb.implied_preset(f, np.array([check], np.uint32), np)[0])
 
 
 def open_source(meta: Path, band: tuple[float, float]):
@@ -208,7 +208,7 @@ def main(argv=None):
     ap.add_argument("--preamble", default=PREAMBLE)
     ap.add_argument("--sync", default=SYNC)
     ap.add_argument("--stuff", type=int, default=STUFF)
-    ap.add_argument("--preset", type=lambda s: int(s, 0), default=PRESET)
+    ap.add_argument("--preset", type=lambda s: int(s, 0), default=PRESET, help="assume this preset (default: learn it)")
     ap.add_argument("--learn-preset", action="store_true")
     ap.add_argument("--slot", type=float, default=SLOT_S)
     ap.add_argument("--json", type=Path)
@@ -224,9 +224,13 @@ def main(argv=None):
                 p["k"] = k
                 P.append(p)
     P.sort(key=lambda p: p["t"])
+    pres = collections.Counter(p["preset"] for p in P)
+    if args.preset is None and pres:                   # learn it: the preset most packets imply
+        top = pres.most_common(1)[0][0]
+        for p in P:
+            p["ok"] = p["preset"] == top
     if args.learn_preset:
-        pres = collections.Counter(preset_of(bytes.fromhex(p["msg"]), p["check"]) for p in P)
-        print("presets solved per packet (most common first):", [(f"0x{p:04X}", n) for p, n in pres.most_common(3)])
+        print("packets per implied preset (most common first, values withheld):", [n for _, n in pres.most_common(3)])
     for p in P:
         print(f"t {p['t']:9.5f} s  k {p['k']:3d}  {p['fc'] / 1e6:9.4f} MHz  q {p['q']:.2f}  check {'ok' if p['ok'] else 'FAIL'}")
     S = summarise(P, args)

@@ -7,9 +7,11 @@ import pytest
 from nacw.core.capture import SnippetSource
 from tools import survey_fsk_hopper as sv
 
+TEST_PRESET = 0x5A3C                     # any preset (the on-air value is a system identity, not written here)
+
 
 def _args(**kw):
-    a = dict(rate=sv.RATE, dev=sv.DEV, preamble=sv.PREAMBLE, sync=sv.SYNC, stuff=sv.STUFF, preset=sv.PRESET)
+    a = dict(rate=sv.RATE, dev=sv.DEV, preamble=sv.PREAMBLE, sync=sv.SYNC, stuff=sv.STUFF, preset=TEST_PRESET)
     a.update(kw)
     return argparse.Namespace(**a)
 
@@ -32,16 +34,16 @@ def test_stuffing_seen_on_air():
 
 def test_check_linear_differences():
     # flipping the field's last on-air bit changes the check by table entry 1 (0xC0C1), the next bit by entry 2 (0xC181)
-    a = sv.crc16_a001(bytes([0xFC, 0xEF]), sv.PRESET)
-    b = sv.crc16_a001(bytes([0xFC, 0xEE]), sv.PRESET)
-    c = sv.crc16_a001(bytes([0xFC, 0xED]), sv.PRESET)
+    a = sv.crc16_a001(bytes([0xFC, 0xEF]), TEST_PRESET)
+    b = sv.crc16_a001(bytes([0xFC, 0xEE]), TEST_PRESET)
+    c = sv.crc16_a001(bytes([0xFC, 0xED]), TEST_PRESET)
     assert a ^ b == 0xC0C1
     assert a ^ c == 0xC181
 
 
 def _packet_iq(field, fs, rate, dev, rng, lead_s=0.00095):
     msg = bytes([field >> 8, field & 0xFF])
-    chk = sv.crc16_a001(msg, sv.PRESET)
+    chk = sv.crc16_a001(msg, TEST_PRESET)
     body = sv.stuff(f"{field:016b}{chk:016b}" + "0" * 12, 8, prev=sv.SYNC)
     bits = sv.PREAMBLE + sv.SYNC + body
     sp = fs / rate

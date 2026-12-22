@@ -18,6 +18,10 @@ decode summary, the SDW summary) is compared; a changed row is put in one catego
   * "joint form: confirmed -> verified" (same label, the level fell with them: round 3's floor);
   * "joint form / Wi-Fi spans: bits and texts" (same label and level; integrity bits, verified_by, decode summary);
   * "box columns only" (boxes_*, box_labels, box_minority, label_share, box_contains);
+  * wave 3B round 3: "beacon record: ..." (ism900_fhss_beacon_a's own record replaces its place in ism_900_generic's
+    list: which tracks try it, their ties, in-band notes, its labels), "track
+    share: its boxes are below MIN_TRACK_SHARE" (the boxes no longer relabel the track), "track share: the ladder no
+    longer settles the track on a small part of it";
   * "other" (anything else: listed in full, should be empty).
 --follow names an earlier changes file: every row of its section "label from its boxes: was unlabelled or candidate"
 is listed with the baseline's and the run's label, the confirmed boxes and the run's label_share and box_contains.
@@ -53,6 +57,16 @@ def category(old: dict, new: dict, cols: list[str]) -> str | None:
     diff = [c for c in cols if (old.get(c) or "") != (new.get(c) or "")]
     if not diff:
         return None
+    if old.get("label_source") == "boxes" and new.get("label_source") != "boxes" and "below the track share" in new.get("label_share", ""):
+        return "track share: its boxes are below MIN_TRACK_SHARE, the track keeps its own label"
+    if old.get("label_source") != "boxes" and new.get("label_source") != "boxes" and old.get("level") in ("verified", "confirmed") \
+            and (RANK.get(new.get("level"), 0) < RANK[old["level"]] or _bare(old["estimate"]) != _bare(new["estimate"])) \
+            and (old.get("verified_by") or "").split(":")[0] in (new.get("decode_attempts") or ""):
+        return "track share: the ladder no longer settles the track on a small part of it"
+    beacon = ("ism900_fhss_beacon_a", "FHSS_FSK_beacon_A")
+    if any(b in (r.get(c) or "") for b in beacon for r in (old, new)
+           for c in ("entry", "alternatives", "decode_attempts", "in_band", "estimate", "verified_by")):
+        return "beacon record: which tracks stage 1 sends to ism900_fhss_beacon_a (entry, tie, attempts, in band)"
     if old.get("label_source") == "boxes" and new.get("label_source") != "boxes":
         return "label from its boxes: no longer"
     if old.get("label_source") == "boxes" and new.get("label_source") == "boxes" and \

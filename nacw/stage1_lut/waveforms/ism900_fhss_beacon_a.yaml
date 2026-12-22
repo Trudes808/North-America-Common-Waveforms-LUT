@@ -1,0 +1,40 @@
+id: ism900_fhss_beacon_a
+new: true
+label: ISM_900MHz_device/FHSS_FSK_beacon_A
+name: "Unidentified 9.6 kBd FHSS 2-FSK beacon of ISM 900 (beacon A): protocol not named, measured signature only"
+service: unlicensed
+tier: B
+parent: ism_900_generic
+
+# the hop grid: f_k = 900.156 MHz + k x 361.816 kHz, k = 15..67 (905.58-924.40 MHz); the band edges half a channel out
+freq_ranges_hz: [[905.40e6, 924.58e6]]
+band_exclusive: false
+raster: {spacing_hz: 361816.40625, offset_hz: 900.156e6}
+bandwidth_hz: {min: 30.0e3, nominal: 120.0e3, max: 400.0e3}     # M12-S boxes on its packets measure 60-360 kHz
+
+temporal: bursty
+burst_s: {min: 0.5e-3, max: 14.0e-3}                            # 12 ms packets, often boxed in fragments
+iq_signature: any
+descriptor:
+  modulation: [fsk]
+  envelope: constant
+  symbol_rate_hz: [{value: 9595.87, tol: 0.01, note: 26 MHz x 387 x 2^8 / 2^28}]
+  deviation_hz: {peak_min: 15.0e3, peak_max: 25.0e3}
+  timing: {burst_s: {min: 0.5e-3, max: 14.0e-3}}
+requires: [raster, bandwidth]
+waveforms: [ism900_fhss_beacon_a]
+
+sweep: {default: false}
+
+notes: >-
+  Unidentified protocol (docs/dev/reports/2026-12-21_wave3b_ism900_hopper.md): one emitter, a packet per 31.25 ms slot,
+  hopping over 53 channels in a fixed 53-hop order; 2-FSK +-20 kHz at 9595.87 Bd; 32-bit preamble, 31-bit sync
+  1111101101110010101101011101110, 16-bit slot count and CRC-16 (reflected 0x8005 table, a system preset), a complement
+  bit after 8 identical bits. Seen 2026-11-03 (OTA, N320), 2026-11-10 (sweep, N320) and 2026-11-16 (X410), one site.
+  Excluded: Landis+Gyr Gridstream (UART-framed bytes, 100 / 300 kHz grid), Itron ERT (OOK Manchester), Wi-SUN SUN-FSK
+  (50 kbps and up, 200 / 400 kHz grid), Amazon Sidewalk FSK (50 kbps), SiK telemetry (sync 2DD4, 250 kHz grid, no
+  9.6 kbps rate), Z-Wave (fixed channels, Manchester), XBee 900HP (400 kHz grid, 10 kbps), XBee XSC (25 channels),
+  Elster EnergyAxis (400 kHz grid, 35.7 kchip/s), Davis (19.2 kbps, 2.5 s period), the wireless clock systems found
+  (915-928 MHz only). If a name turns up, only this record and the variant text change.
+
+source: "measured on air (wave 3B, docs/dev/reports/2026-12-21_wave3b_ism900_hopper.md); 47 CFR 15.247 (FHSS, >= 50 channels below 250 kHz 20 dB bandwidth)"

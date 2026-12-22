@@ -108,15 +108,15 @@ def test_default_verify_rows_is_the_per_row_loop():
 
 BLUETOOTH = ["ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluetooth_le_data"]
 # the waveforms with a native verify_rows / demod_rows, by the package that converted them: phase 8P (ATSC's verifier),
-# phase 8F1 (the four Bluetooth waveforms, both stages), phase 8F2 (the cellular family), phase 8F3 (broadcast). A
+# phase 8F1 (the four Bluetooth waveforms, both stages), phase 8F2 (the cellular family), phase 8F3 (broadcast), wave 3B (the ISM 900 beacon). A
 # waveform joins these lists in the commit that makes it native, so the lists are the record of what is batched.
 BROADCAST_V = ["eas_same_afsk", "fm_broadcast", "hd_radio_fm", "noaa_weather_radio"]
 NARROWBAND_V = ["dect", "dmr", "flex", "ieee802154_oqpsk", "itron_ert", "lora_us915", "mode_s_adsb_1090", "p25_phase1", "pocsag",
                 "uat_978"]                                   # phase 8F5/6
-NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V + NARROWBAND_V)
+NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V
+                       + ["ism900_fhss_beacon_a"] + NARROWBAND_V)
 BROADCAST_D = ["hd_radio_fm"]
-NARROWBAND_D = NARROWBAND_V
-NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + NARROWBAND_D)
+NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + ["ism900_fhss_beacon_a"] + NARROWBAND_V)
 
 
 def test_native_declarations():
