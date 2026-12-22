@@ -22,8 +22,10 @@ from nacw.core.capture import SnippetSource
 from nacw.core.types import StageRow
 
 BACKENDS = [pytest.param("numpy"), pytest.param("cupy", marks=pytest.mark.gpu)]
-VERIFY = ("p25_phase1", "dmr", "pocsag", "flex", "dect", "itron_ert", "uat_978", "mode_s_adsb_1090")
-DEMOD = ("p25_phase1", "dmr", "pocsag", "flex", "dect", "itron_ert", "uat_978", "mode_s_adsb_1090")
+VERIFY = ("p25_phase1", "dmr", "pocsag", "flex", "dect", "itron_ert", "uat_978", "mode_s_adsb_1090",
+          "ieee802154_oqpsk")
+DEMOD = ("p25_phase1", "dmr", "pocsag", "flex", "dect", "itron_ert", "uat_978", "mode_s_adsb_1090",
+          "ieee802154_oqpsk")
 # SNR of the signal rows (dB); three rows in a call are weaker, near the waveform's threshold
 SNR = {"lora_us915": 12.0}
 # a printed measurement that is a float32 reduction may round to the next unit on the device

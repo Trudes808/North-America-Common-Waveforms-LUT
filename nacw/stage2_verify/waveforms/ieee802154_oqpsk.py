@@ -41,10 +41,11 @@ import math
 
 import numpy as np
 
-from ...core.backend import to_host, xp_of
+from ...core.backend import on_gpu, to_host, xp_of
+from ...core.dsp import fsk_rows as fr
 from ...core.dsp.basic import resample
 from ...core.dsp.fsk import FskFront, fsk_front_end, n_windows
-from ...core.dsp.paging_fe import find_sync_bank, whole_record
+from ...core.dsp.paging_fe import find_sync_bank, merge_bank_hits, whole_record
 from ...core.events import span_event
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_pattern_pfa
 
@@ -136,6 +137,9 @@ def front_end(iq, fs: float) -> FskFront:
     return fsk_front_end(iq, fs, ZB_FS, pre_cut=1.5e6, smooth_s=4e-6, min_len_s=200e-6, gap_s=4e-6, post_cut=None, dc="none")
 
 
+FRONT = dict(fs_out=ZB_FS, pre_cut=1.5e6, smooth_s=4e-6, min_len_s=200e-6, gap_s=4e-6, post_cut=None, dc="none")      # front_end's
+
+
 def diff_products(y):
     """y[n + 4] conj(y[n]): the phase advance over one chip at every sample (backend of y)."""
     xp = xp_of(y)
@@ -172,7 +176,46 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
     z = diff_products(fe.y)
     n_t = len(SYNC_TEMPLATE)
     idx = xp.asarray(np.array([h["sample"] for h in hits], dtype=np.int64))[:, None] + xp.arange(n_t + 64)[None, :] * ZB_SPS
-    ang = to_host(xp.angle(z[xp.clip(idx, 0, z.shape[-1] - 1)]).astype(xp.float64))
+    return _frames_of_hits(hits, to_host(xp.angle(z[xp.clip(idx, 0, z.shape[-1] - 1)]).astype(xp.float64))), n_win
+
+
+def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], int]]:
+    """search of every row of a device front end (fsk_rows.front_end_rows(X, nv, fs, **FRONT)): the MSK-view chips packed 32
+    per word, the 319-chip template matched as 10 words per window, one hit table, one gather of the hits' phase advances.
+    Each row's result is search's."""
+    import cupy as cp
+    nc = np.maximum((b.n - ZB_SPS) // ZB_SPS, 0)
+    S = max(int(nc.max()), 1)
+    Wd = S // 32 + 2
+    W = cp.empty((b.B * ZB_SPS, Wd), dtype=cp.uint32)
+    fr._kernel("packdiff")(b.y, fr._i64(nc), b.N, ZB_SPS, Wd, W)
+    b.memo["chips"] = (W, nc)
+    tab = fr.match_many([fr._bank_spec([W], SYNC_BANK, SYNC_MAX_ERR, ZB_SPS, nc, S)])[0]
+    m = len(SYNC_TEMPLATE)
+    hits = [merge_bank_hits(t.phase, t.pat, t.sym, t.err, m, ZB_SPS, 1, MIN_PPDU_CHIPS) for t in map(tab.of, range(b.B))]
+    flat = [(i, h) for i, hs in enumerate(hits) for h in hs]
+    n_win = [ZB_SPS * max(int(n) // ZB_SPS - m + 1, 0) for n in b.n]
+    if not flat:
+        return [([], n) for n in n_win]
+    ang = cp.empty((len(flat), m + 64), dtype=cp.float32)
+    fr.kernel("zb_angle", "raw complex64 y, raw int64 t, int64 H, int64 L, int64 lag", "float32 a", """
+        long long h = i / L, k = t[h] + (i - h * L) * lag;
+        if (k > t[H + h]) k = t[H + h];
+        const complex<float> u = y[k + lag], v = y[k];
+        a = atan2f(u.imag() * v.real() - u.real() * v.imag(), u.real() * v.real() + u.imag() * v.imag());""")(
+        b.y, fr._i64([i * b.N + h["sample"] for i, h in flat], [i * b.N + int(b.n[i]) - ZB_SPS - 1 for i, _ in flat]), len(flat), m + 64, ZB_SPS, ang)
+    ang = fr.fetch(ang)[0].astype(np.float64)
+    out, j = [], 0
+    for hs, n in zip(hits, n_win):
+        out.append((_frames_of_hits(hs, ang[j: j + len(hs)]), n))
+        j += len(hs)
+    return out
+
+
+def _frames_of_hits(hits: list[dict], ang: np.ndarray) -> list[dict]:
+    """The frames among the hits of one record from their phase advances over the template and the PHR (hits, 319 + 64) on
+    the host: SFD errors, residual carrier and PPDU length of each; a hit inside a better one's PPDU dropped."""
+    n_t = len(SYNC_TEMPLATE)
     cand = []
     for h, a in zip(hits, ang):
         inv = h["pattern"] == 1
@@ -196,7 +239,7 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
             continue
         out.append(h)
     out.sort(key=lambda q: q["sample"])
-    return out, n_win
+    return out
 
 
 def ppdu_span(fe: FskFront, sample: int, span_chips: int) -> tuple[float, float]:
@@ -221,7 +264,7 @@ def hit_events(fe: FskFront, hits: list[dict], fc: float, kind: str = "PPDU", lo
     return out
 
 
-class Ieee802154Verifier(Verifier):
+class Ieee802154Verifier(fr.DeviceRows, Verifier):
     """IEEE 802.15.4 O-QPSK at 2.4 GHz: preamble + SFD by differential chip correlation."""
 
     waveform_id = WAVEFORM_ID
@@ -246,9 +289,22 @@ class Ieee802154Verifier(Verifier):
             return None
         return log10_pattern_pfa(len(SYNC_TEMPLATE), SYNC_MAX_ERR, max(search.get("n", 1), 1), len(events), n_patterns=2)
 
+    row_bytes_factor = 8.0
+
+    def rows_on_device(self, X, nv, fs, rows):
+        b = fr.front_end_rows(X, nv, fs, **FRONT)
+        out = [self._result(b.row(i), *f, rows[i].fc) for i, f in enumerate(search_rows(b))]
+        for i, r in enumerate(out):
+            r.handoff.update(_batch=b, _row=i)
+        return out
+
     def verify_iq(self, iq, fs, fc):
+        if on_gpu(iq):
+            return self.one_row(iq, fs, fc)
         fe = front_end(iq, fs)
-        hits, n_win = search(fe)
+        return self._result(fe, *search(fe), fc)
+
+    def _result(self, fe, hits, n_win, fc):
         k = len(hits)
         meas = {"carrier_offset_hz": round(fe.f_off), "frames": k, "windows": n_win, "bursts": int(len(fe.start)),
                 "chip_rate_hz": ZB_CHIP_RATE}
