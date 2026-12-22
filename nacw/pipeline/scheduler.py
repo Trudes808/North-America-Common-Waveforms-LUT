@@ -221,10 +221,12 @@ class LiveConfig:
     attempt_group_max: int = 32           # ... at most this many entries per group
     sweeps: bool = True                   # phase 9L (pipeline.intake): a new box whose geometry admits a packet waveform below is not
                                           # measured: one search per channel and waveform answers for every box waiting there
-    sweep_waveforms: tuple = ("bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "ieee802154_oqpsk", "p25_phase1", "dmr")
-                                          # verifiers that list every packet of a channel cut, on narrow channels of a raster (a
-                                          # search of 0.1 s costs 1-10 ms per channel in a batch; Wi-Fi's 33-50 ms: measured first)
-    sweep_windows_s: tuple = (0.1, 0.25, 1.0)   # the windows of a channel's successive searches (at most the recording)
+    sweep_waveforms: tuple = ("bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "ieee802154_oqpsk", "p25_phase1", "dmr",
+                              "wifi_ofdm_80211ag", "wifi_80211b_dsss")
+                                          # verifiers that list every packet of a channel cut, on the channels of a raster
+    sweep_windows_s: tuple = (0.1, 0.4, 1.0)    # the windows of a channel's successive searches (at most the recording; one less
+                                          # than 1.5 x the last is not worth another search) ...
+    sweep_windows_wide_s: tuple = (0.025, 0.1, 0.4)   # ... of a waveform 5 MHz wide or wider (Wi-Fi: 0.3-0.5 s of work per second)
     sweep_backoff_s: float = 0.1          # stream seconds before search k+1: sweep_backoff_s x 2^k
     sweep_group_max: int = 64             # channels per batched search ...
     sweep_max_debt_s: float = 0.3         # ... which may run this far past the credit (a batch costs a third per channel of single
@@ -456,7 +458,7 @@ class LiveClassifier(Intake):
                                       "children_stopped", "linked_verified", "linked_confirmed", "linked_searches", "linked_own",
                                       "grouped_steps", "grouped_attempts", "grouped_redone",
                                       "sighted", "sweeps", "sweep_channels", "sweep_found", "stacked", "swept_nothing", "folded_packets",
-                                      "folded_channel", "known_channel", "known_fragment", "described")}
+                                      "folded_channel", "known_channel", "known_fragment", "described", "spot_batches", "sweep_neighbours")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0, "child_checks": 0.0, "gate": 0.0, "scheduling": 0.0}
         self.sweep_s = 0.0                           # of stage23 and children: the batched channel searches (pipeline.intake)
@@ -491,6 +493,8 @@ class LiveClassifier(Intake):
                     mb.measure_windows([(t, 0.0, dur)] * n, ch)
                 except Exception:  # noqa: BLE001  (a warm-up that fails changes nothing)
                     pass
+        if self.cfg.sweeps:
+            self._warm_up_sweeps(source)
         self.warm_up_s = time.perf_counter() - t0
         return self.warm_up_s
 
@@ -568,7 +572,7 @@ class LiveClassifier(Intake):
         sw = self._sweepable(d)
         if hits:
             if sw:
-                self._watch(d, self.sight(d))
+                self._watch(d, hits[0])
             return self._explained(d, hits, how)
         pend = [e for e in same if e.state == "pending"] + [
             e for e in self._fresh if e.f_lo < d.f_hi and e.f_hi > d.f_lo and e.same_footprint(d.f_lo, d.f_hi, d.bin_hz, led.tol)]
@@ -578,7 +582,7 @@ class LiveClassifier(Intake):
             led.touch(e, self.now, self._count_frame(e, d))
             self._join(e, d)
             if sw:
-                self._watch(d, self.sight(d))
+                self._watch(d, e)
             self.stats["joined"] += 1
             self.why["joined a pending entry"] += 1
             return self._label(d, DetectionLabel(d.det_id, self._pending_text(e), "pending", e.level.name.lower(), e.confidence, [e.eid], e.library_entry))
@@ -826,6 +830,8 @@ class LiveClassifier(Intake):
                 # a split is cheap (a spectrogram of one box) and it is what finds sub-channels: it does not wait until
                 # nothing else is left (on LMR 800 at 1x it never ran), it takes up to split_share of the budget first
                 q, bucket = deque([("split", min(self._split_queue, key=self._split_queue.get))]), "split_s"
+            elif intake and back and back[0][0] == "sweep" and self._sweep_first(intake[0]):
+                q, bucket = back, "backlog_s"
             elif intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
                 q, bucket = intake, "intake_s"
             elif back:
@@ -933,8 +939,9 @@ class LiveClassifier(Intake):
         elif kind == "describe":
             self._describe(key)
         elif kind == "spot":
-            d, eid = self._spots.popleft()
-            self._spot_check(d, eid)
+            if not self._spot_channels():
+                d, eid = self._spots.popleft()
+                self._spot_check(d, eid)
         elif kind == "child":
             d, cid = self._child_checks.popleft()
             self._child_check(d, cid)
@@ -1324,14 +1331,6 @@ class LiveClassifier(Intake):
         e = led.entries.get(eid)
         if e is None:
             return
-        if e.waveform_id in self.cfg.sweep_waveforms and e.level >= Level.VERIFIED and self._sweepable(d):
-            # phase 9L: the entry's own verifier on a window ending here answers without a measurement; only a miss is measured
-            # (the other waveforms the box admits are looked for by the channel searches, Intake._watch)
-            if self._spot_verify(e, d, Params(d.fc, d.bw, snr_db=math.inf))[0] == "verified":
-                self._spot_suspect.pop(eid, None)
-                self.stats["spot_checks"] += 1
-                self.stats["spot_ok"] += 1
-                return
         t, sdw, dn, dt, band = self._measure([d])
         self.stats["spot_checks"] += 1
         self.seconds["spot"] += dt
@@ -1416,7 +1415,7 @@ class LiveClassifier(Intake):
         t0 = time.perf_counter()
         try:
             with blas_threads(1), stage_engine.stage_scope():                     # as cascade.run_stages
-                v = ver.verify(Emission(source=view, f_lo=lo, f_hi=hi, snr_db=snr if math.isfinite(snr) else None))
+                v = ver.verify(Emission(source=view, f_lo=lo, f_hi=hi, snr_db=snr))
             state = "verified" if v.verified else ("missed" if v.attempted else "untested")
             why = "" if state != "missed" else f"{e.waveform_id} signature not found at {snr:.0f} dB on {view.duration * 1e3:.0f} ms"
         except Exception as ex:  # noqa: BLE001

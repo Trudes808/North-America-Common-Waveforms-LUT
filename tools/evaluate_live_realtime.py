@@ -292,6 +292,7 @@ def main(argv=None) -> int:
             (d / "summary.json").write_text(json.dumps(s, indent=1, default=str))
             live.ledger.to_markdown(d / "ledger.md")
             live.ledger.save(d / "ledger.json")
+            (d / "trace.json").write_text(json.dumps({"trace": live.trace, "frames": res.frames, "costs": live.cost.table()}))
             print(f"{band} {b:g}x: {verdict(s)}; work {s['loop_fraction']:.2f} of the stream (items alone {s['items_fraction']:.2f}, gate {s['gate_fraction']:.3f}) ({json.dumps(s['fraction'])}); coverage "
                   f"{s['coverage']['reached']}/{s['coverage']['reference']} by {s['coverage']['all_by_s']}; pending {s['pending_end']['by_reason']}; "
                   f"load {m['loadavg']}", flush=True)

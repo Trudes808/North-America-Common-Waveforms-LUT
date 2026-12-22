@@ -73,6 +73,7 @@ class Channel:
     done: bool = False                                     # confirmed, or the windows are used up
     waiting: set = field(default_factory=set)              # sighted entries (and the channel's own, waiting to confirm)
     last: object = None                                    # the newest detection whose geometry admits it
+    packets: list = field(default_factory=list)            # wide channels: (t0, t1) of the packets found, stream time
 
 
 class Intake:
@@ -85,7 +86,8 @@ class Intake:
         self._keys: dict[str, list] = {}                   # entry -> the channel keys it waits for
         self._sight_of: dict[str, Sighting] = {}           # entry -> its sighting
         self.why: Counter = Counter()                      # detections by what the gate did with them, and why
-        self._low_since: float | None = None
+        self._spot_cost = 0.015                            # seconds per spot check of a channel entry (learned)
+        self._top_sweep = 0.0                              # score of the best sweep listed last
 
     # ------------------------------------------------------------------ geometry only
     def _band_lib(self, d) -> dict:
@@ -100,19 +102,22 @@ class Intake:
         return self._band_libs[k]
 
     def sight(self, d) -> Sighting:
-        """The look-up on the detector box alone. Remembered per box geometry (edges, and duration in 10 % steps)."""
-        key = (round(d.f_lo), round(d.f_hi), round(10 * math.log(max(d.dur, 1e-6))), d.bin_hz, d.rate, d.fc_cap, d.look)
+        """The look-up on the detector box alone. Remembered per box geometry: its edges, and its duration in steps of a factor
+        1.41 (the look-up is made at the step's middle), which is finer than the records' burst limits and coarse enough
+        that boxes repeat (60 us for a new geometry, 2 us for a remembered one)."""
+        q = round(2.0 * math.log2(max(d.dur, 1e-6)))
+        key = (round(d.f_lo), round(d.f_hi), q, d.bin_hz, d.rate, d.fc_cap, d.look)
         s = self._sights.get(key)
         if s is None:
             if len(self._sights) > 20000:
                 self._sights.clear()
-            s = self._sights[key] = self._sight(d)
+            s = self._sights[key] = self._sight(d, 2.0 ** (0.5 * q))
         return s
 
-    def _sight(self, d) -> Sighting:
+    def _sight(self, d, dur: float) -> Sighting:
         from . import scheduler as S                       # decide_v2 is looked up there (the tests replace it there)
         rate, fcc = d.rate or getattr(d.source, "rate", 0.0), d.fc_cap or getattr(d.source, "fc", 0.0)
-        t = Track(0, [Region(d.look, d.f_lo, d.f_hi, 0.0, d.dur, 0, rate, fcc, d.bin_hz, d.row_s or d.dur, d.frame_s or max(d.dur, 1e-6))])
+        t = Track(0, [Region(d.look, d.f_lo, d.f_hi, 0.0, dur, 0, rate, fcc, d.bin_hz, d.row_s or dur, d.frame_s or max(dur, 1e-6))])
         t.core = list(t.regions)
         _track_stats(t, 1)
         dn = self._ladder_view(S.decide_v2(t, {}, {}, self._band_lib(d), self.cfg.margin))
@@ -195,19 +200,23 @@ class Intake:
     def _short_enough(d, longest: float | None) -> bool:
         return longest is None or d.dur <= 1.1 * longest + 2.0 * (d.row_s or 0.0)
 
-    def _watch(self, d, s: Sighting) -> None:
+    def _watch(self, d, e: Entry) -> None:
         """An explained box still says what its geometry admits: a waveform never searched for on its channel is
-        queued (a stack grows this way), one searched for without success is looked at again every resweep_after_s."""
-        for w, f in s.keys:
+        queued (a stack grows this way), one searched for without success is looked at again every resweep_after_s. Asked
+        for the first detections of an entry and every eighth after (the look-up on a geometry not seen before costs three
+        times the rest of the gate, and a busy detector draws nearly every box a little differently)."""
+        if e.detections > 4 and e.detections % 8:
+            return
+        for w, f in self.sight(d).keys:
             c = self._channel(w, f)
             c.last = d
 
     def _enlist(self, e: Entry, d, s: Sighting) -> bool:
-        """Place a new pending entry by geometry: sighted (True: it waits for the sweeps of its channels) or left to the
-        measurement (False; `low` when the box names no waveform a stage could test)."""
+        """Place a new pending entry by geometry: sighted (True: every waveform it admits is searched for by channel, it waits
+        for those searches) or left to the measurement (False; `low` when it names no waveform a stage could test)."""
         self._sight_of[e.eid] = s
         e.sighting = {"admits": s.named[:6], "waveforms": list(s.waveforms)}
-        if not s.keys:
+        if not s.keys or {w for w, _ in s.keys} != set(s.waveforms):
             e.sighting["low"] = not s.waveforms
             return False
         e.stage = "sighted"
@@ -231,7 +240,7 @@ class Intake:
             return None
         src, dur = d.source, d.source.duration
         loc_now = min(dur, self.now - d.src_t0)
-        ws = self.cfg.sweep_windows_s
+        ws = self._windows_of(c.waveform)
         L = min(max(ws[min(c.n, len(ws) - 1)], 1.5 * float(getattr(registry.verifier(c.waveform), "min_duration_s", 0.0) or 0.0)), dur)
         if loc_now < L - EPS:
             return None
@@ -242,6 +251,22 @@ class Intake:
         if h is not None:
             start = max(start, self.now - h - d.src_t0)
         return (src, start, end, d.src_t0) if end - start >= 0.5 * L else None
+
+    def _windows_of(self, w: str) -> tuple:
+        return self.cfg.sweep_windows_wide_s if _wide(w) else self.cfg.sweep_windows_s
+
+    def _more_windows(self, c: Channel, dur: float) -> bool:
+        """Another search of this channel would present clearly more signal than the longest so far."""
+        ws = self._windows_of(c.waveform)
+        return c.n < len(ws) and min(ws[c.n], dur) >= 1.5 * c.window_s
+
+    def _sweep_first(self, item: tuple) -> bool:
+        """Does the best channel search listed go before this intake item? Before the re-examination of what is settled
+        always; before a measurement when it is expected to label more per second of work (a measurement labels nothing
+        by itself: worth half a channel, at its learned seconds per entry)."""
+        if self._top_sweep <= 0 or item[0] == "recheck":
+            return False
+        return item[0] in ("spot", "child") or self._top_sweep >= 0.5 / max(self.cost.stage1_entry_s, 1e-3)
 
     def _sweep_items(self) -> list[tuple]:
         """[(queue class, -score, "sweep", channel key)] of the channels due: something waits there, or a box admits a
@@ -268,6 +293,7 @@ class Intake:
             p = self.cost.p_sweep(c.waveform, c.n)
             s = v * p / max(self.cost.sweep_cost(c.waveform, win[2] - win[1]), 1e-4)
             out.append((3 if refresh else 2 if kids else 0, -s, "sweep", key))
+        self._top_sweep = max((-x[1] for x in out if x[0] == 0), default=0.0)
         return out
 
     @staticmethod
@@ -290,8 +316,9 @@ class Intake:
             win = self._sweep_window(c)
             if win is None:
                 continue
-            k = (id(win[0]), win[1], win[2])
+            k = (id(win[0]), win[1], win[2], win[3])
             view = views.setdefault(k, WindowSource(win[0], win[1], win[2]))
+            view.src_t0 = win[3]                           # the play its times belong to
             jobs.append((c, view, win[3]))
         if not jobs:
             return 0
@@ -305,8 +332,9 @@ class Intake:
         self.stats["sweep_channels"] += len(jobs)
         touched: dict = {}
         found: list = []
-        order = sorted(range(len(jobs)), key=lambda i: not (res[i][1] is not None and res[i][1].ok))    # decodes first: they teach
-        for i in order:                                                                                 # the identities
+        order = sorted(range(len(jobs)), key=lambda i: -(res[i][1].integrity_bits if (res[i][1] is not None and res[i][1].ok) else 0.0))
+        for i in order:                                    # the best decodes first: they teach the identities, and the neighbours of a
+                                                           # wide channel hear its packets
             c, view, st0 = jobs[i]
             v, d = res[i]
             level, hit = self._sweep_result(c, em=ems[i], view=view, v=v, d=d, share=share)
@@ -319,7 +347,7 @@ class Intake:
                 found.append((c, view, st0, hit))
             if c.level == Level.CONFIRMED or (c.level == Level.VERIFIED and waveform_ceiling(w) <= Level.VERIFIED):
                 c.done = True
-            elif c.n >= len(self.cfg.sweep_windows_s) or view.duration >= view.base.duration - EPS:
+            elif not self._more_windows(c, view.base.duration):
                 c.done = True
                 e = self.ledger.entries.get(c.eid)
                 if e is not None and e.state == "pending" and e.stage == "swept":
@@ -353,9 +381,18 @@ class Intake:
                 how = f"identity-linked:{w}"
         if level < Level.VERIFIED:
             return level, []
+        st0 = c.last.src_t0 if c.last is not None else 0.0
         packets = [x for x in (d.events or [])] if (d is not None and d.ok) else []
         groups = Counter(x.group for x in (v.events or [])) if v is not None else Counter()
         packets += [x for x in ((v.events or []) if v is not None else []) if x.log10_p is not None or groups[x.group] >= 2 or w not in _GROUPED]
+        if _wide(w):
+            spans = [(st0 + view.w0 + x.t0, st0 + view.w0 + x.t1) for x in packets]
+            for o in self._chan.values():                  # the packets of the network next door, heard off centre: not a second one
+                if o is not c and o.waveform == w and o.level >= Level.VERIFIED and o.packets and spans \
+                        and abs(o.fc - c.fc) < registry.verifier(w).bandwidth_hz and _shared(spans, o.packets) >= 0.5:
+                    self.stats["sweep_neighbours"] += 1
+                    return Level.DETECTED, []
+            c.packets = (c.packets + spans)[-2000:]
         if level <= c.level:
             return level, packets
         tgt = self._holder(w, c.fc)
@@ -418,7 +455,7 @@ class Intake:
         box much longer than the packets in it is another emission crossing them: at least a quarter of it must be on."""
         n = 0
         for d in self._evidence.get(e.eid, ()):
-            if d.source is not view.base:
+            if d.source is not view.base or d.src_t0 != view.src_t0:
                 continue
             a, b = d.t0 - d.src_t0 - view.w0, d.end - d.src_t0 - view.w0
             pad, slack = d.row_s or 0.0, d.bin_hz
@@ -427,6 +464,15 @@ class Intake:
             n += on >= 0.25 * (b - a)
         return n
 
+    def _same_times(self, e: Entry, view, packets: list) -> bool:
+        """One of the entry's boxes starts and ends with one of these packets (within two detector rows)."""
+        for d in self._evidence.get(e.eid, ()):
+            if d.source is view.base and d.src_t0 == view.src_t0:
+                a, b, tol = d.t0 - d.src_t0 - view.w0, d.end - d.src_t0 - view.w0, 2.0 * (d.row_s or 0.0)
+                if any(abs(x.t0 - a) <= tol and abs(x.t1 - b) <= tol for x in packets):
+                    return True
+        return False
+
     def _fold_packets(self, w: str, found: list) -> None:
         """Sighted and unmeasured entries whose newest box holds packets of a channel just verified are those packets."""
         for c, view, st0, packets in found:
@@ -434,9 +480,18 @@ class Intake:
             if e is None or not packets:
                 continue
             half = 0.5 * float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 0.0)
+            wide = _wide(w)
             for o in self.ledger.overlap(c.fc - half, c.fc + half, ("pending",)):
-                if o.eid != e.eid and o.stage in ("sighted", "unmeasured") and o.level < Level.CANDIDATE and self._holds(o, view, packets):
-                    self._fold(o, e, "folded_packets")
+                if o.eid == e.eid or o.stage not in ("sighted", "unmeasured") or o.level >= Level.CANDIDATE:
+                    continue
+                if wide and w not in o.sighting.get("waveforms", ()):
+                    # inside a wide channel other emitters hop: a box that admits another waveform is left to its own searches,
+                    # one that names nothing is a piece of a packet only when it starts and ends with it
+                    if o.sighting.get("waveforms") or not self._same_times(o, view, packets):
+                        continue
+                elif not self._holds(o, view, packets):
+                    continue
+                self._fold(o, e, "folded_packets")
 
     def _resolve(self, e: Entry) -> None:
         """A sighted entry after a search of one of its channels: folded when nothing is left to look for and a held
@@ -465,6 +520,80 @@ class Intake:
         """The waveforms whose searches on this entry's own channels are done (its ladder does not repeat them)."""
         return set(e.sighting.get("searched") or ())
 
+    # ------------------------------------------------------------------ spot checks and warm-up, batched
+    def _spot_channels(self) -> int:
+        """The queued spot checks of entries held by a channel search, one batched call per waveform: does the entry's own
+        verifier still find it on a window that ends at the detection? Yes: checked, no measurement (the other
+        waveforms its boxes admit are looked for by the searches, _watch). No: the detection stays queued for the
+        measured check (LiveClassifier._spot_check: the descriptor, then two misses in a row open a new entry). Returns the
+        checks settled here (0: the next spot check is not of this kind)."""
+        from ..core import stage_engine
+        from ..core.blas import blas_threads
+        from .scheduler import WindowSource
+        jobs, rest = [], []
+        left = self.cfg.check_share * self._budget_total - self.seconds["spot"] - self.seconds["spot_verify"] - self.seconds["child_checks"]
+        most = max(1, min(self.cfg.sweep_group_max, int(left / max(self._spot_cost, 1e-3))))       # what is left of the checks' share
+        for d, eid in self._spots:
+            e = self.ledger.entries.get(eid)
+            if e is None:
+                continue
+            if len(jobs) < most and not d.meta.get("spot_missed") and e.waveform_id in self.cfg.sweep_waveforms \
+                    and e.level >= Level.VERIFIED and self._sweepable(d):
+                L = max(self.cfg.spot_verify_min_s, 1.5 * float(getattr(registry.verifier(e.waveform_id), "min_duration_s", 0.0) or 0.0))
+                end = max(0.0, min(d.source.duration, self.now - d.src_t0, max(d.end - d.src_t0, L)))
+                jobs.append((d, e, WindowSource(d.source, max(0.0, end - L), end)))
+            else:
+                rest.append((d, eid))
+        if not jobs:
+            return 0
+        t0 = time.perf_counter()
+        by: dict = {}
+        for j in jobs:
+            by.setdefault(j[1].waveform_id, []).append(j)
+        missed = []
+        for w, js in by.items():
+            ems = [Emission(source=v, f_lo=e.fc - 0.25e6, f_hi=e.fc + 0.25e6) if e.channel else Emission(source=v, f_lo=d.f_lo, f_hi=d.f_hi) for d, e, v in js]
+            with blas_threads(1), stage_engine.stage_scope():
+                vs = registry.verifier(w).verify_many(ems, [None] * len(ems))
+            for (d, e, _), v in zip(js, vs):
+                self.stats["spot_verify_runs"] += 1
+                if v.verified:
+                    self._spot_suspect.pop(e.eid, None)
+                    self.stats["spot_checks"] += 1
+                    self.stats["spot_ok"] += 1
+                else:
+                    d.meta["spot_missed"] = True
+                    missed.append((d, e.eid))
+        self._spots.clear()
+        self._spots.extend(missed + rest)
+        self.stats["spot_batches"] += 1
+        dt = time.perf_counter() - t0
+        self.seconds["spot_verify"] += dt
+        self._spot_cost = 0.5 * self._spot_cost + 0.5 * dt / len(jobs)
+        return len(jobs)
+
+    def _warm_up_sweeps(self, source) -> None:
+        """Compile what the channel searches run on the device, on a few channels of the tuned band."""
+        from .grouped import run_stages_many
+        from .scheduler import WindowSource
+        lo, hi = source.fc - 0.45 * source.rate, source.fc + 0.45 * source.rate
+        for w in self.cfg.sweep_waveforms:
+            ver = registry.verifier(w)
+            recs = [e for e in self.library.get("entries", []) if w in (e.get("waveforms") or [])]
+            band = next(((max(a, lo), min(b, hi)) for e in recs for a, b in e.get("freq_ranges_hz", []) if a < hi and b > lo), None)
+            if ver is None or band is None:
+                continue
+            fcs = sorted({f for x in range(8) for f in ver.centres(Emission(source=_Rate(source.rate, source.fc), f_lo=band[0] + (x + 0.4) / 8 * (band[1] - band[0]),
+                                                                          f_hi=band[0] + (x + 0.5) / 8 * (band[1] - band[0])))} | set(ver.centres(
+                          Emission(source=_Rate(source.rate, source.fc), f_lo=2425.5e6, f_hi=2426.5e6)) if lo < 2426e6 < hi else ()))
+            dur, t0 = min(self._windows_of(w)[0], 0.5 * source.duration), 0.0137 * source.duration
+            view = WindowSource(source, t0, t0 + dur)      # no window the stream will use
+            try:
+                for fs_ in (fcs, fcs[:1]):
+                    run_stages_many(w, [Emission(source=view, f_lo=f - 5e3, f_hi=f + 5e3) for f in fs_], None)
+            except Exception:  # noqa: BLE001  (a warm-up that fails changes nothing)
+                pass
+
     # ------------------------------------------------------------------ the measurement, last
     def _low(self) -> list[Entry]:
         """Unmeasured entries a measurement can at best describe, the most promising first: boxes some record admits before
@@ -492,6 +621,27 @@ class Intake:
                 return "unmeasured"
             return "unmeasured, its channels searched without success" if e.sighting.get("searched") else "unmeasured, names no waveform to test"
         return "measured"
+
+
+def _wide(w: str) -> bool:
+    """A waveform whose channel is wide enough to hold others' (Wi-Fi)."""
+    return float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 0.0) >= 5e6
+
+
+def _shared(a: list, b: list) -> float:
+    """The share of the packets `a` ((t0, t1), stream time) that overlap one of `b` for at least half their length."""
+    b = sorted(b)
+    starts = [x[0] for x in b]
+    longest = max(y - x for x, y in b)
+    n = 0
+    for x, y in a:
+        i = bisect.bisect_left(starts, x - longest)
+        while i < len(b) and b[i][0] < y:
+            if min(y, b[i][1]) - max(x, b[i][0]) >= 0.5 * (y - x):
+                n += 1
+                break
+            i += 1
+    return n / max(len(a), 1)
 
 
 _GROUPED = ("bluetooth_le_data",)          # a packet of these counts only with another of its group (one access address)
