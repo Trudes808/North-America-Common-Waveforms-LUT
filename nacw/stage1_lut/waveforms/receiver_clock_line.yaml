@@ -20,6 +20,7 @@ clock_grids:
   - {name: "1200/127 MHz grid", radio: x410, spacing_hz: 9448818.8976, ppm: 0.0, tol_ppm: 1.0}
   - {name: "10 MHz reference harmonics", radio: any, spacing_hz: 10.0e6, ppm: 0.0, tol_ppm: 1.0}
   - {name: "12.5 MHz clock tree", radio: n320, spacing_hz: 12.5e6, ppm: 0.0, tol_ppm: 1.0}
+  - {name: "122.88 MHz clock tree", radio: n320, spacing_hz: 122.88e6, ppm: 0.0, tol_ppm: 1.0}      # its 245.76 MHz master clock (61.44 MSps)
   - {name: "25/3 MHz clock tree", radio: n320, spacing_hz: 8333333.3333, ppm: 0.0, tol_ppm: 1.0}
   - {name: "120 MHz oscillator", radio: any, spacing_hz: 120.0e6, ppm: 13.0, tol_ppm: 4.0}
   - {name: "120.744 MHz oscillator", radio: any, spacing_hz: 120.7441e6, ppm: 0.0, tol_ppm: 4.0}
