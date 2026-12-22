@@ -96,6 +96,13 @@ def name_of(fc: float, rate: float, tag: str) -> str:
     return f"derived_{tag}_c{hz_tag(round(fc, 0))}_r{hz_tag(round(rate, 0))}"
 
 
+def radio_extra(cap: CaptureIQ) -> dict:
+    """The receiver of the source recording, for the derived look's metadata: its clock lines are in the look too (pipeline.artefacts)."""
+    from nacw.pipeline.artefacts import radio_of_recording
+    r = radio_of_recording(cap.path)
+    return {"argus:radio": r} if r else {}
+
+
 def write_look(x: np.ndarray, fc: float, rate: float, out: Path, stem: str, source: str, extra: dict | None = None) -> Path:
     """<out>/<stem>/<stem>.sigmf-{data,meta}, scaled to ci16; returns the meta path."""
     d = Path(out) / stem
@@ -132,7 +139,7 @@ def main(argv=None) -> int:
     cap = CaptureIQ(Path(a.meta).with_suffix(".sigmf-data"), m["global"]["core:datatype"], float(m["global"]["core:sample_rate"]),
                     float(m["captures"][0]["core:frequency"]))
     x = derive(cap, a.fc, a.rate, a.t0, a.seconds)
-    print(write_look(x, a.fc, a.rate, Path(a.out), name_of(a.fc, a.rate, a.tag), Path(a.meta).name))
+    print(write_look(x, a.fc, a.rate, Path(a.out), name_of(a.fc, a.rate, a.tag), Path(a.meta).name, radio_extra(cap)))
     return 0
 
 
