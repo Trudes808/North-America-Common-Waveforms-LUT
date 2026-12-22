@@ -100,6 +100,13 @@ class NrUl(Demodulator):
     sources = s2.VERIFIER.sources
     evidence_form = "events"          # no check passes (VERIFIED is the ceiling): an empty event list
 
+    def demod_many(self, ems, vers=None):
+        """demod() of each emission (phase 8F2: it runs on the verified ones only and reads the verifier's search; its
+        D1 de-spreading of a few slots stays per emission), so the verifier's batched verify_many is what the grouped
+        ladder uses for this waveform."""
+        vers = list(vers) if vers is not None else [None] * len(ems)
+        return [self.demod(em, v) for em, v in zip(ems, vers)]
+
     def demod_iq(self, iq, fs, fc, ver=None):
         h = usable_handoff(ver, fc, fs)
         band = (h or {}).get("band_hz", min(self.bandwidth_hz, 0.9 * fs))
