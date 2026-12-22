@@ -798,6 +798,8 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         n_art, n_band, art = label_open(by_tid, iq, library, radio_of_recording(iq.path), (cap or {}).get("artefacts"))
         if cap is not None:
             cap["artefacts"] = art
+        for r in rows:
+            follow_artefact(r, by_tid.get(r["track"], []))
     t_art = time.time() - t_art
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
@@ -863,6 +865,31 @@ def follow_boxes(row: dict, res: dict, boxes: list) -> bool:
         cl.verified_by, cl.integrity_bits, cl.encryption = row["verified_by"], b.bits, b.encryption
     retarget_estimates(boxes, lab, row["entry"], res["count"] / max(res["n"], 1))
     return True
+
+
+def follow_artefact(row: dict, boxes: list) -> bool:
+    """Phase 11A: a track no stage verified whose boxes are, for at least half of their time, a receiver artefact takes that label (a best
+    guess). Returns True when the row changed."""
+    from .artefacts import HOW_ARTEFACT, track_artefact
+    cl = row.get("_class")
+    if cl is None or cl.level >= Level.VERIFIED or (row.get("_track") is not None and row["_track"].forced_label):
+        return False
+    a = track_artefact(boxes)
+    if a is None:
+        return False
+    lab, rec, share = a
+    lead = max((b for b in boxes if b.how == HOW_ARTEFACT and b.entry == rec), key=lambda b: float(b.region.dur))
+    row["estimate"], row["entry"], row["variant"], row["level"] = lab, rec, "", Level.CANDIDATE.name.lower()
+    row["confidence"], row["label_source"], row["alternatives"] = round(lead.confidence, 3), HOW_ARTEFACT, ""
+    row["verified"], row["contradictions"], row["evidence"] = "", "", f"{share:.2f} of the time of its boxes: {lead.evidence}"
+    cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id, cl.variant = bare_label(lab), Level.CANDIDATE, lead.confidence, "", rec, ""
+    cl.evidence, cl.alternatives = row["evidence"], []
+    row["_best"] = None
+    return True
+
+
+def bare_label(text: str) -> str:
+    return text[len(PREFIX):] if text.startswith(PREFIX) else text
 
 
 def relabel_boxes(stem: str, cap: dict, tracks: list, rows: list[dict], quiet: bool = True) -> None:
@@ -952,7 +979,7 @@ def annotate(a: dict, row: dict, region=None) -> None:
 def _annotate_track(a: dict, row: dict, best, cl) -> None:
     """annotate() of the track's row (the annotation before phase 6B)."""
     tie = best is None and cl is not None and bool(cl.alternatives)
-    if best or tie or row.get("label_source") in ("boxes", "emitters"):
+    if best or tie or row.get("label_source") in ("boxes", "emitters", "receiver artefact"):
         a["core:label"] = row["estimate"]
         a["argus:estimate_entry"] = best.entry["id"] if best else (cl.entry_id if cl is not None else row.get("entry", ""))
         if best and best.variant:

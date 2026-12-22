@@ -1,0 +1,177 @@
+"""The receiver's own lines and the licensed-band guess (phase 11A: pipeline.artefacts, pipeline.leftovers): what they name, and
+above all what they must not."""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from nacw.core.capture import CaptureIQ
+from nacw.core.library import load_library
+from nacw.core.tracks import Region
+from nacw.core.types import Level
+from nacw.pipeline import artefacts as af
+from nacw.pipeline import leftovers as lo
+from nacw.pipeline.boxes import HOW_OWN, BoxLabel
+
+FS, SECONDS = 20e6, 0.25
+CLOCK = 860.16e6                     # 28 x 30.72 MHz: the X410's clock tree
+BIN, ROW, FRAME = FS / 1024, 25e-6, 0.0125
+
+
+@pytest.fixture(scope="module")
+def library():
+    return load_library()
+
+
+def noise(n, seed=1):
+    r = np.random.default_rng(seed)
+    return ((r.standard_normal(n) + 1j * r.standard_normal(n)) * np.sqrt(0.5)).astype(np.complex64)
+
+
+def tone(f, fc, amp, n, t0=0.0, t1=SECONDS):
+    t = np.arange(n) / FS
+    return (amp * np.exp(2j * np.pi * (f - fc) * t) * ((t >= t0) & (t < t1))).astype(np.complex64)
+
+
+def recording(tmp_path, x, fc, hw="USRP X410, RX ch0"):
+    p = tmp_path / "look.sigmf-data"
+    x.astype(np.complex64).tofile(p)
+    (tmp_path / "look.sigmf-meta").write_text(json.dumps({"global": {"core:sample_rate": FS, "core:datatype": "cf32_le", "core:hw": hw}}))
+    return CaptureIQ(p, "cf32_le", FS, fc)
+
+
+def box(f, w, t0, dur, fc, **kw):
+    return BoxLabel(Region("look", f - w / 2, f + w / 2, t0, dur, int(t0 // FRAME), FS, fc, BIN, ROW, FRAME), 0, 0, **kw)
+
+
+def run(iq, boxes, library):
+    by = {0: list(boxes)}
+    n = af.label_open(by, iq, library, af.radio_of_recording(iq.path))
+    return by[0], n
+
+
+def test_a_clock_line_is_a_best_guess_at_the_receiver_and_never_more(tmp_path, library):
+    fc, n = 856e6, int(FS * SECONDS)
+    iq = recording(tmp_path, noise(n) + tone(CLOCK, fc, 0.1, n), fc)
+    out, (n_art, n_band, _) = run(iq, [box(CLOCK, 0.2e6, 0.05 + 0.0125 * k, 0.002, fc) for k in range(6)], library)
+    assert (n_art, n_band) == (6, 0)
+    for b in out:
+        assert b.label == "~receiver_clock_line" and b.level == Level.CANDIDATE and b.waveform == "" and b.how == af.HOW_ARTEFACT
+        assert "30.72 MHz clock tree x 28" in b.evidence
+
+
+@pytest.mark.parametrize("case", ["off the grid", "modulated", "a burst on top", "another radio", "no radio", "too wide", "labelled"])
+def test_what_is_not_a_clock_line_stays_as_it_was(tmp_path, library, case):
+    fc, n = 856e6, int(FS * SECONDS)
+    x, f, w, hw, kw = noise(n), CLOCK, 0.2e6, "USRP X410", {}
+    if case == "off the grid":
+        f = CLOCK + 37e3
+        x += tone(f, fc, 0.1, n)
+    elif case == "modulated":                    # a 4800 Bd FSK carrier exactly on the clock's frequency (a trunking channel)
+        dev = np.repeat(np.random.default_rng(3).choice([-1800.0, -600.0, 600.0, 1800.0], n // 4166 + 1), 4166)[:n]
+        x += (0.1 * np.exp(2j * np.pi * (np.cumsum(dev) / FS + (f - fc) * np.arange(n) / FS))).astype(np.complex64)
+    elif case == "a burst on top":               # the line is there, and in the box 30 times its power of something else
+        x += tone(f, fc, 0.1, n)
+        a, b = int(0.05 * FS), int(0.052 * FS)
+        x[a:b] += np.convolve(noise(b - a, 5), np.sinc(np.arange(-200, 201) / 100.0) / 100.0, "same")[: b - a] * 5 * np.exp(
+            2j * np.pi * (f - fc) * np.arange(b - a) / FS).astype(np.complex64)
+    else:
+        x += tone(f, fc, 0.1, n)
+        hw = {"another radio": "USRP N320", "no radio": "a receiver"}.get(case, hw)
+        w = 18e6 if case == "too wide" else w
+        kw = dict(label="LMR_800MHz_trunked", level=Level.CONFIRMED, how=HOW_OWN) if case == "labelled" else {}
+    before = box(f if w < 1e6 else fc, w, 0.05, 0.002, fc, **kw)
+    out, (n_art, n_band, _) = run(recording(tmp_path, x, fc, hw), [before], library)
+    assert n_art == n_band == 0 and out == [before]
+
+
+def test_centre_leakage_that_flickers(tmp_path, library):
+    """The deaf look of phase 10W: the leakage at the tuned frequency comes and goes, and was a guess at an ISM 900 device."""
+    fc, n = 920.76e6, int(FS * SECONDS)
+    x = noise(n)
+    for k in range(10):
+        x += tone(fc + 200.0, fc, 0.2, n, 0.02 * k, 0.02 * k + 0.004)
+    iq = recording(tmp_path, x, fc, "")                                       # known of every radio
+    out, (n_art, _, _) = run(iq, [box(fc, 3 * BIN, 0.02 * k, 0.004, fc) for k in range(1, 6)] + [box(fc + 1e6, 3 * BIN, 0.02, 0.004, fc)], library)
+    assert n_art == 5 and all(b.label == "~DC_spur_LO_leakage" and b.level == Level.CANDIDATE for b in out[:5])
+    assert out[5].label == "signal"
+
+
+def lines(fs):
+    return [af.Line(f, 20.0, 300.0) for f in sorted(fs)]
+
+
+def test_combs_and_spread_spectrum_clocks_are_told_from_channel_rasters():
+    rng = np.random.default_rng(7)
+    c = af.fit_comb(lines([831.782e6 + 1.0034e6 * k for k in range(30)] + list(rng.uniform(820e6, 870e6, 20))), 120.0)
+    assert c is not None and c[0] == pytest.approx(1.0034e6, abs=100) and 28 <= len(c[2]) <= 34
+    s = af.fit_spread_clocks(lines([865.0e6 + 33.145e3 * k for k in range(0, 60, 2)] + list(rng.uniform(864.5e6, 867.5e6, 6))), 120.0)
+    assert s and s[0][2] == pytest.approx(33.145e3, rel=2e-3) and len(s[0][3]) >= 28
+    # no comb and no clock: random lines; trunking channels on 12.5 and 25 kHz; stations on 200 kHz; 15 and 30 kHz subcarriers
+    assert af.fit_comb(lines(rng.uniform(820e6, 870e6, 60)), 120.0) is None
+    for fs in (rng.uniform(860e6, 864e6, 60), 851.0e6 + 25e3 * rng.choice(160, 40, False), 851.0e6 + 12.5e3 * rng.choice(320, 40, False),
+               88.1e6 + 200e3 * np.arange(20), 751e6 + 15e3 * rng.choice(260, 80, False), 3500e6 + 30e3 * rng.choice(130, 60, False)):
+        assert af.fit_spread_clocks(lines(fs), 120.0) == [], fs[:3]
+
+
+def test_grids_rarely_catch_a_random_line(library):
+    """The grids name what lies on them by a few parts in 10^6; a line put anywhere is caught seldom."""
+    rng = np.random.default_rng(11)
+    for radio in ("n320", "x410"):
+        g = af.Grids(library, radio)
+        f = rng.uniform(400e6, 6e9, 20000)
+        assert np.mean([bool(g.name(x, 500.0)) for x in f]) < 0.03
+    assert af.Grids(library, "").grids == []
+
+
+# ------------------------------------------------------------------------------------------------ the licensed band
+def ofdm(n, scs, w, seed=2):
+    """An OFDM signal of `scs` subcarriers over w Hz with a 7 % cyclic prefix, unit power, at FS."""
+    rng = np.random.default_rng(seed)
+    N = int(FS / scs)
+    out = []
+    while sum(map(len, out)) < n:
+        X = np.zeros(N, complex)
+        k = np.arange(-int(w / scs / 2), int(w / scs / 2))
+        X[k] = rng.choice([1, -1, 1j, -1j], len(k))
+        y = np.fft.ifft(X)
+        out.append(np.concatenate([y[-N * 7 // 100:], y]))
+    y = np.concatenate(out)[:n]
+    return (y / np.sqrt(np.mean(np.abs(y) ** 2))).astype(np.complex64)
+
+
+def licensed(tmp_path, library, fc, amp=0.8, w=8e6, dur=0.001, steady=False, box_w=None):
+    n = int(FS * SECONDS)
+    x = noise(n)
+    a, b = (0, n) if steady else (int(0.05 * FS), int((0.05 + dur) * FS))
+    x[a:b] += amp * ofdm(b - a, 30e3, w)
+    return run(recording(tmp_path, x, fc), [box(fc, box_w or w, 0.05, dur, fc)], library)
+
+
+def test_a_burst_in_a_band_of_one_service_is_a_best_guess(tmp_path, library):
+    out, (n_art, n_band, _) = licensed(tmp_path, library, 3500.3e6)
+    assert (n_art, n_band) == (0, 1)
+    assert out[0].label == "~cellular_TDD_C-band" and out[0].level == Level.CANDIDATE and out[0].how == lo.HOW_BAND and out[0].waveform == ""
+    assert "30 kHz subcarriers" in out[0].evidence and out[0].confidence == lo.HIGH
+
+
+@pytest.mark.parametrize("fc,kw", [(3500.3e6, {"amp": 0.0}), (3500.3e6, {"steady": True}), (2437.3e6, {}), (3300.3e6, {}), (98.3e6, {}), (5210.3e6, {})],
+                         ids=["noise", "steady", "a shared band", "no record", "a continuous service", "wifi"])
+def test_no_guess_without_a_burst_or_an_exclusive_band(tmp_path, library, fc, kw):
+    out, (_, n_band, _) = licensed(tmp_path, library, fc, **kw)
+    assert n_band == 0 and out[0].label == "signal"
+
+
+def test_a_box_no_carrier_fills_is_not_the_service(library):
+    e = next(x for x in library["entries"] if x["id"] == "cbrs_3550")
+    m = {"on_db": 6.0, "snr_db": 8.0, "obw_hz": 100e6}
+    assert not lo.guess(e, m, 120e6, 0.001) and lo.guess(e, {**m, "obw_hz": 15e6}, 20e6, 0.001)
+    assert not lo.guess(e, {**m, "obw_hz": 15e6}, 20e6, 0.021)               # a whole frame is no TDD burst
+
+
+def test_the_prefix_test_knows_its_numerology_and_noise():
+    y = ofdm(int(0.002 * FS), 30e3, 10e6) + noise(int(0.002 * FS))
+    assert lo.prefix_sigma(y, FS, 30e3) > 10 and lo.prefix_sigma(y, FS, 15e3) < lo.PREFIX_SIGMA
+    assert max(lo.prefix_sigma(noise(40000, s), FS, 30e3) for s in range(200)) < lo.PREFIX_SIGMA

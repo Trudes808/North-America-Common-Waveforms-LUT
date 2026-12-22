@@ -168,7 +168,7 @@ def account(b: dict, m: dict, c: dict) -> tuple[int, str, str]:
         if ov >= 0.5 * w:
             how = "found in this look" if e["found"] else "known at this site, not found in this look"
             return 1, f"{e['waveform']} ({how})", f"inside {e['waveform']} at {e['fc'] / 1e6:.4f} MHz"
-    unknown = [x for x in art.lines if not x.kind and lo <= x.f <= hi]
+    unknown = [x for x in art.lines if not x.kind and x.narrow and lo <= x.f <= hi]
     if unknown:
         x = max(unknown, key=lambda q: q.db)
         here = abs(num(m, "line_hz") - x.f) <= 2 * num(m, "rbw_hz") + x.width and num(m, "line_share") >= af.LINE_SHARE
@@ -176,8 +176,7 @@ def account(b: dict, m: dict, c: dict) -> tuple[int, str, str]:
             k = (x.f - ATSC_PILOT) / 6e6
             if 470e6 <= x.f <= 608e6 and abs(k - round(k) - (470 % 6) / 6) * 6e6 < 3e3:
                 return 1, "atsc_tv (its pilot; no station found)", f"steady line at {x.f / 1e6:.4f} MHz, where channel {round((x.f - 470e6) / 6e6 - .05) + 14} has its pilot"
-            if x.width <= 4 * art.av.df:
-                return 0, "steady unmodulated line of unknown source", f"{x.f / 1e6:.4f} MHz, {x.db:.0f} dB in the average, {x.width:.0f} Hz wide"
+            return 0, "steady unmodulated line of unknown source", f"{x.f / 1e6:.4f} MHz, {x.db:.0f} dB in the average, {x.width:.0f} Hz wide"
     side = max(num(m, "left_db", -99), num(m, "right_db", -99))
     if side >= SKIRT_DB:
         return 4, "fragment in the skirts of a stronger neighbour", f"the band beside it is {side:.0f} dB stronger; {seen}"

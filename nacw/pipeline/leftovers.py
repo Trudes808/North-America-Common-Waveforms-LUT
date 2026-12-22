@@ -26,7 +26,7 @@ from .artefacts import STEADY_SIGMA, sigma_of
 HOW_BAND = "licensed band"
 MIN_ON_DB, MIN_SNR_DB = 0.5, 1.5
 LOW, HIGH = 0.4, 0.7
-PREFIX_SIGMA = 6.0
+PREFIX_SIGMA = 5.0
 NR_MIN_HZ, NR_MIN_S = 1.0e6, 25e-6          # a TDD NR carrier with little to send: a few resource blocks, single symbols (33 us)
 
 
@@ -47,15 +47,23 @@ def exclusive_record(library: dict, lo: float, hi: float) -> dict | None:
 
 
 def prefix_sigma(y: np.ndarray, fs: float, scs_hz: float) -> float:
-    """How strongly y repeats itself after one OFDM symbol (1 / scs_hz), in standard deviations of noise."""
-    n = len(y)
-    lag = fs / scs_hz
-    k = int(math.floor(lag))
-    if n < 2 * k + 64 or k < 8:
+    """How strongly y repeats itself one OFDM symbol (1 / scs_hz) later, at the places a cyclic prefix of 7 % recurs: the best of the
+    prefix's phases, in standard deviations of noise (of a complex sum: noise passes z with probability exp(-z^2) per phase)."""
+    n, lag = len(y), fs / scs_hz
+    k, cp = int(math.floor(lag)), int(round(0.07 * lag))
+    if cp < 4 or n < 3 * (k + cp):
         return 0.0
-    a, b = y[: n - k - 1], y[k: n - 1] * (1 - (lag - k)) + y[k + 1: n] * (lag - k)
-    p = float(np.sqrt((np.abs(a) ** 2).sum() * (np.abs(b) ** 2).sum()))
-    return float(abs(np.vdot(a, b))) / p * math.sqrt(len(a)) if p > 0 else 0.0
+    f = lag - k
+    p = np.conj(y[: n - k - 1]) * (y[k: n - 1] * (1 - f) + y[k + 1: n] * f)
+    run = np.concatenate([[0.0], np.cumsum(p)])
+    run2 = np.concatenate([[0.0], np.cumsum(np.abs(p) ** 2)])
+    period = lag * (1 + 0.0703)                                         # normal prefix: 144 of 2048 samples
+    m = int((len(p) - cp) / period)
+    at = np.round(np.arange(0, period, max(cp / 3.0, 1.0))[:, None] + period * np.arange(m)[None, :]).astype(int)
+    at = np.minimum(at, len(p) - cp)
+    tot = (run[at + cp] - run[at]).sum(axis=1)
+    var = (run2[at + cp] - run2[at]).sum(axis=1)
+    return float((np.abs(tot) / np.sqrt(np.maximum(var, 1e-30))).max())
 
 
 def guess(e: dict, m: dict, w: float, seconds: float) -> bool:
