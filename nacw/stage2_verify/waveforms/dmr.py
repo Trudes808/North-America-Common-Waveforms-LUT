@@ -55,8 +55,9 @@ import math
 
 import numpy as np
 
-from ...core.backend import to_host, xp_of
+from ...core.backend import on_gpu, to_host, xp_of
 from ...core.bits import int_to_bits
+from ...core.dsp import fsk_rows as fr
 from ...core.dsp.correlate import hard_pattern_search
 from ...core.dsp.filters import fir_filter, moving_sum, rrc_taps
 from ...core.dsp.fsk import FskFront, fsk_front_end, phases_soft
@@ -139,6 +140,23 @@ def front_end(iq, fs: float) -> FskFront:
     return dataclasses.replace(fe, f=f, dc=np.array([float(to_host(v)) for v in dcs], dtype=np.float64))
 
 
+def _rrc_host() -> np.ndarray:
+    h = rrc_taps(0.2, DMR_SPS, 8)
+    return h / h.sum()
+
+
+def front_end_rows(X, nv, fs: float) -> "fr.FskRows":
+    """front_end over rows of lengths nv on the device (nacw.core.dsp.fsk_rows): the bursts' DCs of all rows from one sort."""
+    b = fr.front_end_rows(X, nv, fs, DMR_FS, pre_cut=PRE_CUT_HZ, smooth_s=0.5e-3, min_len_s=0.02, gap_s=1e-3, post_cut=5.5e3,
+                          dc="none")
+    b.f = fr.fir_rows(b.f, _rrc_host(), b.n, b.n, key=("dmr rrc",))
+    lo, hi = b.burst_quantiles([5.0, 95.0])
+    dc = (0.5 * (lo + hi)).astype(np.float32)
+    r = b.ranges()                                      # every row has a burst (find_segments: the whole record when none)
+    b.subtract(dc, mode=2, glob=[np.float32(dc[r[i]: r[i + 1]].sum() / (r[i + 1] - r[i])) for i in range(b.B)])
+    return b
+
+
 def record_windows(fe: FskFront) -> int:
     """48-bit windows of the search: every symbol position of the record x 10 phases."""
     n_sym = max((fe.n - DMR_SPS) // DMR_SPS, 0)
@@ -177,6 +195,50 @@ def search(fe: FskFront, max_err: int = SYNC_MAX_ERR) -> tuple[list[dict], dict]
     if len(k) == 0:
         return [], info
     err = to_host(tot[xp.asarray(ph), xp.asarray(pat), xp.asarray(k)]).astype(np.int64)
+    hits = _merge(ph, pat, k, err, p25_sym, info)
+    if hits:                                                   # outer deviation on the centre samples of the sync symbols
+        f = fe.f
+        c0 = np.array([h["sample"] for h in hits], dtype=np.int64)[:, None] + DMR_SPS * np.arange(SYNC_SYMBOLS)[None, :]
+        c0 = np.minimum(np.concatenate([c0 + DMR_SPS // 2 - 1, c0 + DMR_SPS // 2], axis=1), fe.n - 1)
+        vals = to_host(xp.abs(f[xp.asarray(c0)]).mean(axis=1))
+        for h, v in zip(hits, vals):
+            h["dev_hz"] = float(v)
+    return hits, info
+
+
+SYNC_PLANES = np.stack([np.stack([p, np.ones(SYNC_SYMBOLS, dtype=np.uint8)]) for p in list(SYNC_SIGN_BANK) + [P25_FS_SIGN]])
+SYNC_PLANE_ERR = np.array([SYNC_MAX_ERR] * len(SYNC_NAMES) + [P25_VETO_MAX_ERR])         # (10, sign / outer, 24)
+
+
+def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], dict]]:
+    """search of every row of a device front end: one packed search of both bit planes, one hit table, one gather of the
+    sync symbols' centre samples. Each row's result is search's."""
+    s = b.memo["soft"] = fr.soft_rows(b.f, b.n, DMR_SPS)
+    tab = fr.sync_hits(s, [s.plane("neg"), s.plane("band", *OUTER_WINDOW_HZ)], SYNC_PLANES, SYNC_PLANE_ERR)
+    out = []
+    for i in range(b.B):
+        n_sym = int(s.n_sym[i])
+        info = {"windows": max(n_sym - SYNC_SYMBOLS + 1, 0) * DMR_SPS, "n_samples": int(b.n[i]), "_soft": s.row(i)}
+        t = tab.of(i)
+        veto = t.pat == len(SYNC_NAMES)
+        hits = []
+        if n_sym >= SYNC_SYMBOLS + 1 and not veto.all():
+            k = ~veto
+            hits = _merge(t.phase[k], t.pat[k], t.sym[k], t.err[k], np.unique(t.sym[veto]), info)
+        out.append((hits, info))
+    hs = [(i, h) for i, (hits, _) in enumerate(out) for h in hits]
+    if hs:
+        row, at = [i for i, _ in hs], np.array([h["sample"] for _, h in hs], dtype=np.int64)
+        v = np.concatenate(fr.fetch(*(fr.take_samples(b.f, row, at + DMR_SPS // 2 - d, b.n, SYNC_SYMBOLS, DMR_SPS) for d in (1, 0))),
+                           axis=1)
+        for (_, h), x in zip(hs, np.abs(v).mean(axis=1)):
+            h["dev_hz"] = float(x)
+    return out
+
+
+def _merge(ph, pat, k, err, p25_sym, info: dict) -> list[dict]:
+    """One hit per burst from the windows that match a DMR sync (host arrays: phase, pattern, symbol, errors), those near a
+    P25 frame sync (symbols p25_sym) dropped."""
     if len(p25_sym):                                          # the P25 veto: no DMR hit overlapping a P25 FS + NID
         lo = np.searchsorted(p25_sym, k - P25_VETO_SPAN[1])
         hi = np.searchsorted(p25_sym, k - P25_VETO_SPAN[0], side="right")
@@ -184,7 +246,7 @@ def search(fe: FskFront, max_err: int = SYNC_MAX_ERR) -> tuple[list[dict], dict]
         info["p25_vetoed"] = int((~keep).sum())
         ph, pat, k, err = ph[keep], pat[keep], k[keep], err[keep]
         if len(k) == 0:
-            return [], info
+            return []
     sample = k * DMR_SPS + ph
     order = np.argsort(sample, kind="stable")
     groups, cur = [], []
@@ -204,14 +266,7 @@ def search(fe: FskFront, max_err: int = SYNC_MAX_ERR) -> tuple[list[dict], dict]
         hits.append({"sample": int(sample[j]), "phase": int(ph[j]), "sym": int(k[j]), "n_err": int(err[j]),
                      "sync": SYNC_NAMES[int(pat[j])], "family": SYNC_FAMILY[SYNC_NAMES[int(pat[j])]],
                      "n_phases_hit": int(len(g))})
-    if hits:                                                   # outer deviation on the centre samples of the sync symbols
-        f = fe.f
-        c0 = np.array([h["sample"] for h in hits], dtype=np.int64)[:, None] + DMR_SPS * np.arange(SYNC_SYMBOLS)[None, :]
-        c0 = np.minimum(np.concatenate([c0 + DMR_SPS // 2 - 1, c0 + DMR_SPS // 2], axis=1), fe.n - 1)
-        vals = to_host(xp.abs(f[xp.asarray(c0)]).mean(axis=1))
-        for h, v in zip(hits, vals):
-            h["dev_hz"] = float(v)
-    return hits, info
+    return hits
 
 
 def grid_cluster(hits: list[dict], tol: int = GRID_TOL_SAMPLES) -> tuple[list[int], str]:
@@ -289,7 +344,7 @@ def bound_of(events: list, search: dict) -> float | None:
     return bounds(int(search.get("n", 1)), int(search.get("n_samples", 0)), len(hs), len(members), fam)["pfa"]
 
 
-class DmrVerifier(Verifier):
+class DmrVerifier(fr.DeviceRows, Verifier):
     """ETSI DMR: the nine 48-bit burst sync patterns, 4800 sym/s 4FSK, on the 30 ms slot grid."""
 
     waveform_id = WAVEFORM_ID
@@ -316,9 +371,22 @@ class DmrVerifier(Verifier):
         whole search's windows); a subset of fewer than MIN_HITS syncs does not verify (None)."""
         return bound_of(events, search) if len(events) >= MIN_HITS else None
 
+    row_bytes_factor = 12.0
+
+    def rows_on_device(self, X, nv, fs, rows):
+        b = front_end_rows(X, nv, fs)
+        out = [self._result(b.row(i), *f, rows[i].fc) for i, f in enumerate(search_rows(b))]
+        for i, r in enumerate(out):
+            r.handoff.update(_batch=b, _row=i)
+        return out
+
     def verify_iq(self, iq, fs, fc):
+        if on_gpu(iq):
+            return self.one_row(iq, fs, fc)
         fe = front_end(iq, fs)
-        hits, info = search(fe)
+        return self._result(fe, *search(fe), fc)
+
+    def _result(self, fe, hits, info, fc):
         good = [h for h in hits if DEV_RANGE_HZ[0] <= h.get("dev_hz", 0.0) <= DEV_RANGE_HZ[1]]
         members, fam = grid_cluster(good)
         for i, h in enumerate(good):

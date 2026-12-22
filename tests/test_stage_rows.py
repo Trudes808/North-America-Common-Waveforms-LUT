@@ -111,10 +111,10 @@ BLUETOOTH = ["ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluet
 # phase 8F1 (the four Bluetooth waveforms, both stages), phase 8F2 (the cellular family), phase 8F3 (broadcast). A
 # waveform joins these lists in the commit that makes it native, so the lists are the record of what is batched.
 BROADCAST_V = ["eas_same_afsk", "fm_broadcast", "hd_radio_fm", "noaa_weather_radio"]
-NARROWBAND_V = ["p25_phase1"]                                       # phase 8F5/6
+NARROWBAND_V = ["dmr", "p25_phase1"]                                       # phase 8F5/6
 NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V + NARROWBAND_V)
 BROADCAST_D = ["hd_radio_fm"]
-NARROWBAND_D = ["p25_phase1"]
+NARROWBAND_D = ["dmr", "p25_phase1"]
 NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + NARROWBAND_D)
 
 
