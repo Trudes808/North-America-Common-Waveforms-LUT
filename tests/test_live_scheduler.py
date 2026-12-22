@@ -11,8 +11,8 @@ from dataclasses import dataclass
 import numpy as np
 import pytest
 
-from nacw.core.types import Classification, DemodResult, Level, VerifyResult
-from nacw.pipeline import cascade, scheduler
+from nacw.core.types import Classification, DemodResult, Event, Level, VerifyResult
+from nacw.pipeline import cascade, grouped, scheduler
 from nacw.pipeline.ledger import Ledger
 from nacw.pipeline.scheduler import Detection, LiveClassifier, LiveConfig
 from nacw.stage1_lut.band_score import Decision
@@ -52,6 +52,7 @@ class World:
         self.sib_calls = []              # (fc_mhz, waveform, window_s, level)
         self.now_fn = lambda: 0.0
         self.measures = []
+        self.sweeps = []                 # (fc_mhz, waveform, window_s, level) of every channel searched
         self.later = set()
 
     def key(self, fc):
@@ -90,6 +91,23 @@ class World:
         self.calls.append((k, round(win, 4), lvl.name))
         return best, cl
 
+    def run_stages_many(self, w, ems, cands=None):
+        """A batched channel search (phase 9L): spec[fc] of the channel, when `w` is its waveform (or one of `sweep_also`:
+        {waveform: level}), reached with need_s of signal; one packet event over the whole window unless `packets` is False."""
+        out = []
+        for em in ems:
+            k = self.key(em.fc)
+            sp = self.spec[k] if abs(k * 1e6 - em.fc) < 5e3 else {}
+            time.sleep(sp.get("sleep_s", 0.0) / 4)
+            also = sp.get("sweep_also", {})
+            hit = (w == sp.get("waveform") or w in also) and em.source.duration >= sp.get("need_s", 0.0) - 1e-9 and self.now_fn() >= sp.get("from_t", 0.0)
+            lvl = Level[also.get(w) or sp.get("level", "CONFIRMED")] if hit else Level.CANDIDATE
+            ev = [Event(0.0, em.source.duration, em.fc - 0.5e6, em.fc + 0.5e6, "packet", -8.0)] if hit and sp.get("packets", True) else []
+            self.sweeps.append((round(em.fc / 1e6, 4), w, round(em.source.duration, 4), lvl.name))
+            v = VerifyResult(w, True, lvl >= Level.VERIFIED, log10_pfa=-8.0 if lvl >= Level.VERIFIED else None, handoff={"fc_hz": em.fc}, events=ev)
+            out.append((v, DemodResult(w, True, True, integrity_bits=40, fields={"fc_hz": em.fc}, events=ev) if lvl == Level.CONFIRMED else None))
+        return out
+
     def run_stages(self, w, em, cand=None):
         """Co-resident waveforms: spec[fc]["siblings"][w] = {level, need_s, from_t (stream time it is on air)}."""
         k = self.key(em.fc)
@@ -117,6 +135,7 @@ def world(monkeypatch):
         monkeypatch.setattr(cascade, "apply_ladder", w.apply_ladder)
         monkeypatch.setattr(cascade, "apply_ladders", lambda calls: [w.apply_ladder(*c) for c in calls])   # phase 8P: grouped attempts
         monkeypatch.setattr(cascade, "run_stages", w.run_stages)
+        monkeypatch.setattr(grouped, "run_stages_many", w.run_stages_many)
         return w
     return make
 
@@ -438,7 +457,7 @@ def test_spot_check_runs_the_verifier_and_opens_an_entry_when_it_misses_twice(wo
             return VerifyResult(self.waveform_id, True, self.waveform_id == on_air)
 
     monkeypatch.setattr(registry, "verifier", lambda wid: FakeVer(wid) if wid in ("p25_phase1", "dmr") else real(wid))
-    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=10, split_wide=False))
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=10, split_wide=False, sweeps=False))
     end = run(live, [[det(851.0, 25, 0.02 * i, i)] for i in range(60)], 10.0)
     assert live.stats["spot_verify_runs"] >= 3 and live.stats["spot_verify_opens"] == 0 and len(live.ledger) == 1
     assert all(L >= 0.2 - 1e-9 for L in calls)                                           # a window long enough for a P25 sync

@@ -47,7 +47,7 @@ BANDS = {"ism_narrow": ("ota", "n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g5
          "ism100": ("ota", "n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0"),
          "lmr800": ("sweep", "lmr_800"),
          "fm_ota": ("ota", "n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1")}
-WORK = ("stage1", "stage23", "spot", "spot_verify", "recheck", "split", "children", "siblings", "followups", "child_checks")
+WORK = ("stage1", "stage23", "spot", "spot_verify", "recheck", "split", "children", "siblings", "followups", "child_checks", "gate", "scheduling")
 
 
 def load_band(name: str) -> tuple[str, dict]:
@@ -83,9 +83,32 @@ def run(stem: str, cap: dict, budget: float, loops: int, engine: str, max_credit
         kw["max_credit_s"] = max_credit
     live = LiveClassifier(lib, config=LiveConfig(**kw))
     m = machine()
+    outside = charge_outside(live)
     t0 = time.perf_counter()
     res = replay(live, [Play(stem, cap, loops)], budget)
-    return live, res, time.perf_counter() - t0, m
+    wall = time.perf_counter() - t0
+    live.outside_s = outside
+    return live, res, wall, m
+
+
+def charge_outside(live) -> dict:
+    """Seconds spent in submit (the gate) and step (all of it), timed from outside: what the loop really cost, whether or not
+    the classifier charged it to its budget (before phase 9L the gate and the choice of the next item were not)."""
+    out = {"submit": 0.0, "step": 0.0, "in_step": 0.0}
+    for name in ("submit", "step"):
+        fn = getattr(live, name)
+
+        def timed(*a, _fn=fn, _name=name, **k):
+            t0 = time.perf_counter()
+            out["in_step"] += _name == "step"
+            try:
+                return _fn(*a, **k)
+            finally:
+                out["in_step"] -= _name == "step"
+                if _name == "step" or not out["in_step"]:                 # sub-channels submitted by a split: inside step already
+                    out[_name] += time.perf_counter() - t0
+        setattr(live, name, timed)
+    return out
 
 
 def _q(v: list[float]) -> dict:
@@ -139,8 +162,11 @@ def pending_at_end(live) -> dict:
     for e in live.ledger.entries.values():
         if e.state != "pending":
             continue
-        if e.stage == "unmeasured":
-            r = "unmeasured (intake behind)"
+        if e.stage in ("unmeasured", "sighted"):
+            r = "unmeasured (intake behind)" if e.stage == "unmeasured" and not getattr(e, "sighting", {}).get("low") else \
+                "unmeasured: " + live._waits_for(e)
+        elif e.stage == "swept":
+            r = "verified, waiting for a longer channel search"
         elif live._next_ok.get(e.eid, -math.inf) > live.now:
             r = "measured, back-off for more signal"
         elif not live._ready(e):
@@ -173,7 +199,11 @@ def summarise(live, res, wall: float, m: dict, refs: list[dict], budget: float) 
     work = sum(secs.values())                                                 # spot_verify (a spot check's verifier) is apart from spot
     loops = [{"loop": p["loop"], "explained": p["explained_frac"], "attempts": p["attempts"], "measured": p["measured"],
               "stage1_s": p["stage1_s"], "stage23_s": p["stage23_s"], "children_s": p["children_s"], "wall_s": p["wall_s"]} for p in res.plays]
-    return {"budget": budget, "stream_s": round(stream, 3), "wall_s": round(wall, 2), "machine": m,
+    out = getattr(live, "outside_s", {"submit": 0.0, "step": 0.0})
+    paid = work - sum(secs[k] for k in ("gate", "scheduling"))                # the items alone: the accounting before phase 9L
+    return {"budget": budget, "stream_s": round(stream, 3), "items_fraction": round(paid / max(stream, 1e-9), 3),
+            "loop_fraction": round((out["submit"] + out["step"]) / max(stream, 1e-9), 3), "gate_fraction": round(out["submit"] / max(stream, 1e-9), 4),
+            "charged": bool(live.seconds.get("gate")), "intake": live.intake_summary() if hasattr(live, "intake_summary") else None, "wall_s": round(wall, 2), "machine": m,
             "work_s": round(work, 3), "work_fraction": round(work / max(stream, 1e-9), 3),
             "fraction": {k: round(v / max(stream, 1e-9), 4) for k, v in secs.items()}, "seconds": secs,
             "overrun_s": round(live.overrun_s, 3), "overruns": live.stats["overruns"], "deferred": live.stats["deferred"],
@@ -197,13 +227,13 @@ def md(results: dict) -> str:
         ref = runs.get("reference", {})
         L += [f"## {band}: {runs['stem']}", "",
               f"Reference ({ref.get('budget', '')} x, 3 loops): {len(runs['refs'])} verified / confirmed channels.", "",
-              "| budget | verdict | work / stream | stage 1 | stages 2/3 | spot | split + children | siblings + follow-ups | overrun s | "
+              "| budget | verdict | work / stream (all of the loop) | items alone | gate | stage 1 | stages 2/3 | spot | split + children | siblings + follow-ups | overrun s | "
               "candidate med / max s | verified med / max s | confirmed med / max s | reference reached | all by s | pending at end | last loop explained | load |",
-              "|---|---|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|---:|---|---:|---|"]
+              "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|---:|---|---:|---|"]
         for b, s in runs["budgets"].items():
             f, lat, c = s["fraction"], s["latency"], s["coverage"]
             lm = lambda k: f"{lat[k].get('median_s', '-')} / {lat[k].get('max_s', '-')}"  # noqa: E731
-            L.append(f"| {b} x | {verdict(s)} | {s['work_fraction']:.2f} | {f['stage1']:.3f} | {f['stage23']:.3f} | {f['spot'] + f['spot_verify']:.3f} | "
+            L.append(f"| {b} x | {verdict(s)} | {s['loop_fraction']:.2f} | {s['items_fraction']:.2f} | {s['gate_fraction']:.3f} | {f['stage1']:.3f} | {f['stage23']:.3f} | {f['spot'] + f['spot_verify']:.3f} | "
                      f"{f['split'] + f['children']:.3f} | {f['siblings'] + f['followups']:.3f} | {s['overrun_s']:.2f} | {lm('candidate')} | "
                      f"{lm('verified')} | {lm('confirmed')} | {c['reached']}/{c['reference']} | {c['all_by_s'] if c['all_by_s'] is not None else 'never'} | "
                      f"{s['pending_end']['n']} | {s['loops'][-1]['explained']:.3f} | {s['machine']['loadavg'][0]} |")
@@ -225,6 +255,7 @@ def md(results: dict) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--repeat-1x", type=int, default=1, help="runs at 1 x (each after the other; the tables list every one)")
     ap.add_argument("--band", nargs="*", default=["fm_sweep", "lte700", "ism100", "lmr800"], choices=list(BANDS))
     ap.add_argument("--budgets", nargs="*", type=float, default=[0.5, 1.0, 2.0])
     ap.add_argument("--loops", type=int, default=10)
@@ -252,15 +283,16 @@ def main(argv=None) -> int:
                              "budgets": {}}
         results[band]["config"] = overrides
         print(f"{band}: reference {len(refs)} channels verified / confirmed ({results[band]['reference'].get('from_file') or 'this run'})", flush=True)
-        for b in a.budgets:
+        for b, rep in [(b, k) for b in a.budgets for k in range(a.repeat_1x if b == 1 else 1)]:
             live, res, wall, m = run(stem, cap, b, a.loops, a.engine, overrides=overrides)
             s = summarise(live, res, wall, m, refs, b)
-            results[band]["budgets"][f"{b:g}"] = s
-            d = out / band / f"{b:g}x"
+            results[band]["budgets"][f"{b:g}" + (f" #{rep + 1}" if rep else "")] = s
+            d = out / band / (f"{b:g}x" + (f"_{rep + 1}" if rep else ""))
             d.mkdir(parents=True, exist_ok=True)
             (d / "summary.json").write_text(json.dumps(s, indent=1, default=str))
             live.ledger.to_markdown(d / "ledger.md")
-            print(f"{band} {b:g}x: {verdict(s)}; work {s['work_fraction']:.2f} of the stream ({json.dumps(s['fraction'])}); coverage "
+            live.ledger.save(d / "ledger.json")
+            print(f"{band} {b:g}x: {verdict(s)}; work {s['loop_fraction']:.2f} of the stream (items alone {s['items_fraction']:.2f}, gate {s['gate_fraction']:.3f}) ({json.dumps(s['fraction'])}); coverage "
                   f"{s['coverage']['reached']}/{s['coverage']['reference']} by {s['coverage']['all_by_s']}; pending {s['pending_end']['by_reason']}; "
                   f"load {m['loadavg']}", flush=True)
             (out / "realtime.json").write_text(json.dumps(results, indent=1, default=str))

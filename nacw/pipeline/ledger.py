@@ -316,7 +316,9 @@ class Entry:
     footprints: list[Footprint]
     params: Params
     state: str = "pending"                 # pending | settled | parked
-    stage: str = "unmeasured"              # pending entries: unmeasured (no stage 1 yet) | measured
+    stage: str = "unmeasured"              # pending entries: sighted (placed by its box's geometry alone, waiting for a search of its
+                                           # channel: no IQ looked at, level DETECTED) | unmeasured (no stage 1 yet) | measured |
+                                           # swept (verified by a channel search, waiting for a longer one)
     channel: tuple | None = None           # (centre Hz, width Hz) placed by a verifier / demodulator, or None
     carrier: tuple | None = None           # licensed carrier (CARRIER_MAX_HZ): (centre Hz, occupied width Hz), its fragments' band
     label: str = "signal"                  # bare label ("FM_broadcast", "A|B" for an open tie); written via label_text
@@ -346,6 +348,8 @@ class Entry:
     children: dict = field(default_factory=dict)           # wide box: summary of its sub-channels
     kind: str = "detection"                                # detection | child
     reached: dict = field(default_factory=dict)            # level / state -> stream time first reached (time to label)
+    sighting: dict = field(default_factory=dict)           # what the box's geometry admits (pipeline.intake; no IQ): {admits: record
+                                                           # labels, waveforms, searched: waveforms its channels were searched for, low}
     absent: dict = field(default_factory=dict)             # co-resident waveforms tried and not found: {waveform: {t, n, why}}
 
     # ------------------------------------------------------------------ geometry
@@ -544,8 +548,8 @@ class FootprintIndex:
         for k, o in zip(i.tolist(), self.owner[j].tolist()):
             seen[k].add(o)
         for k, s in enumerate(seen):
-            if s:
-                out[k] = [self.entries[o] for o in sorted(s)]
+            if s:                                        # as Ledger.overlap: the entry's span meets the box
+                out[k] = [e for e in (self.entries[o] for o in sorted(s)) if e.span()[0] < f_hi[k] and e.span()[1] > f_lo[k]]
         return out
 
 
@@ -715,12 +719,13 @@ class Ledger:
                 rows.append({"spot": gi, "spot_lo_mhz": round(lo / 1e6, 6), "spot_hi_mhz": round(hi / 1e6, 6), "stack": len(g),
                              "entry": e.eid, "fc_mhz": round(e.fc / 1e6, 6), "bw_khz": round((e.channel[1] if e.channel else e.params.bw_hz) / 1e3, 2),
                              "label": e.label_text, "level": e.level.name.lower(), "confidence": round(e.confidence, 3),
-                             "state": e.state + (" (stale)" if e.stale else ""), "library_entry": e.library_entry, "waveform": e.waveform_id,
+                             "state": e.state + (" (stale)" if e.stale else "") + (f" ({e.stage})" if e.state == "pending" and e.stage != "measured" else ""), "library_entry": e.library_entry, "waveform": e.waveform_id,
                              "alternatives": ALTERNATIVES_SEP.join(e.alternatives), "identity": json.dumps(e.identity, default=str) if e.identity else "",
                              "payload": e.payload if e.level >= Level.VERIFIED else "", "detections": e.detections, "attempts": len(e.attempts),
                              "work_s": round(e.stage1_s + e.stage23_s, 2), "first_seen_s": round(e.first_seen, 3), "last_seen_s": round(e.last_seen, 3),
                              "parent": e.parent, "children": json.dumps(e.children, default=str) if e.children else "", "kind": e.kind,
                              "absent": ";".join(f"{w}x{a.get('n', 1)}" for w, a in sorted(e.absent.items())),
+                             "admits": "|".join(e.sighting.get("admits") or []) if e.level < Level.CANDIDATE else "",
                              "note": e.note[:200]})
         return rows
 
@@ -735,7 +740,7 @@ class Ledger:
 
     def to_markdown(self, path=None, states: tuple = ("settled", "parked", "pending")) -> str:
         cols = ["spot_lo_mhz", "spot_hi_mhz", "stack", "entry", "fc_mhz", "bw_khz", "label", "level", "state", "identity", "detections", "attempts", "work_s",
-                "parent", "absent"]
+                "parent", "absent", "admits"]
         rows = self.table_rows(states)
         lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
         prev = None
