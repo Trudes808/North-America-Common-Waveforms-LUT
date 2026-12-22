@@ -40,7 +40,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 OOD = Path("/srv/shared/Datasets/ARGUS/OOD_captures")
 SWEEP = (OOD / "lut_sweep_2026-11-10_preprocessed_m12s", OOD / "lut_sweep_2026-11-10")
-BANDS = {"fm_sweep": ("sweep", "fm_broadcast_85"),
+BANDS = {"ism_narrow": ("ota", "n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0"),
+         "ism100_sweep": ("sweep", "n320_wifi_2g4_2387-2487"),
+         "fm_sweep": ("sweep", "fm_broadcast_85"),
          "lte700": ("ota", "n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1"),
          "ism100": ("ota", "n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0"),
          "lmr800": ("sweep", "lmr_800"),

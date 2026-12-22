@@ -39,6 +39,8 @@ import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import numpy as np
+
 from ..core import registry
 from ..core.sigmf_io import ALTERNATIVES_SEP, ESTIMATE_PREFIX
 from ..core.types import Level
@@ -511,6 +513,42 @@ def keep_identity(fields: dict | None) -> dict:
     return out
 
 
+# =========================================================================================== the gate's index
+class FootprintIndex:
+    """The footprints of every entry as sorted arrays (phase 9L): `match(boxes)` answers Ledger.geometry_match's question
+    (Entry.same_footprint, whatever the state) for a whole frame of boxes in one array comparison, instead of asking every
+    entry for every detection. Built from the ledger as it is; Ledger.footprint_index() rebuilds it when an entry or a
+    footprint was added or removed."""
+
+    def __init__(self, entries: list[Entry], tol: Tolerances):
+        self.tol, self.entries = tol, entries
+        rows = [(0.5 * (fp.f_lo + fp.f_hi), fp.f_hi - fp.f_lo, fp.bin_hz, i) for i, e in enumerate(entries) for fp in e.footprints]
+        rows.sort(key=lambda r: r[0])
+        a = np.array(rows, dtype=np.float64).reshape(-1, 4)
+        self.fc, self.bw, self.bin, self.owner = a[:, 0], a[:, 1], a[:, 2], a[:, 3].astype(np.int64)
+
+    def match(self, f_lo, f_hi, bin_hz) -> list[list[Entry]]:
+        """Per box, the entries one of whose footprints is that box (ledger order)."""
+        f_lo, f_hi, bin_hz = (np.atleast_1d(np.asarray(v, dtype=np.float64)) for v in (f_lo, f_hi, bin_hz))
+        out: list[list[Entry]] = [[] for _ in f_lo]
+        if not len(self.fc) or not len(f_lo):
+            return out
+        t = self.tol
+        fc, bw = 0.5 * (f_lo + f_hi), f_hi - f_lo
+        b = np.maximum(bin_hz[:, None], self.bin[None, :])
+        w = np.maximum(bw[:, None], self.bw[None, :])
+        ok = (np.abs(fc[:, None] - self.fc[None, :]) <= np.maximum(t.fc_bins * b, t.fc_frac * w)) \
+            & (np.abs(bw[:, None] - self.bw[None, :]) <= np.maximum(t.bw_bins * b, t.bw_frac * w))
+        i, j = np.nonzero(ok)
+        seen: list[set] = [set() for _ in out]
+        for k, o in zip(i.tolist(), self.owner[j].tolist()):
+            seen[k].add(o)
+        for k, s in enumerate(seen):
+            if s:
+                out[k] = [self.entries[o] for o in sorted(s)]
+        return out
+
+
 # =========================================================================================== the ledger
 class Ledger:
     """Entries keyed by absolute RF; stacks per spot; the geometry and novelty tests; ageing; save / load."""
@@ -521,6 +559,7 @@ class Ledger:
         self.stale_after_s = float(stale_after_s)
         self.expire_after_s = expire_after_s
         self._next = 0
+        self._index: tuple | None = None
 
     # ------------------------------------------------------------------ bookkeeping
     def new_id(self) -> str:
@@ -592,6 +631,14 @@ class Ledger:
             if best is None or (int(e.level), e.detections) > (int(best.level), best.detections):
                 best = e
         return best
+
+    def footprint_index(self) -> FootprintIndex:
+        """The index over the entries' footprints, rebuilt when an entry came or went or a footprint changed."""
+        es = list(self.entries.values())
+        key = (len(es), self._next, es[0].eid if es else "", sum([e.__dict__.get("_fpv", 0) + len(e.footprints) for e in es]))
+        if self._index is None or self._index[0] != key or self._index[1].entries != es:
+            self._index = (key, FootprintIndex(es, self.tol))
+        return self._index[1]
 
     def same_channel(self, waveform_id: str, centre_hz: float, exclude: str = "") -> Entry | None:
         """An entry that already verified this waveform on this channel (merge-on-verify), the best level first."""
