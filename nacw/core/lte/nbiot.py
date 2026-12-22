@@ -294,7 +294,8 @@ def rotation_search(Y, start, fs_z: float, step_hz: float = ROT_STEP_HZ):
     that coherent fraction (R,), the fraction at f_r = 0 (R,))."""
     xp = xp_of(Y)
     R = Y.shape[0]
-    c = (Y[:, :, 0, 3:14, :11] * np.conj(NPSS_D).astype(np.complex64)).sum(axis=-1) * NPSS_S.astype(np.float32)
+    c = (Y[:, :, 0, 3:14, :11] * xp.asarray(np.conj(NPSS_D).astype(np.complex64))).sum(axis=-1) \
+        * xp.asarray(NPSS_S.astype(np.float32))
     e = (xp.abs(Y[:, :, 0, 3:14, :11]) ** 2).sum(axis=(-1, -2))                 # (R, F)
     rel = (start[:, 0, 0, 3:14] - start[:, 0, 0, 3:4]).astype(xp.float64)        # (R, 11), the same in every frame
     nf = int(round(fs_z / 15e3))
@@ -327,7 +328,7 @@ def nsss_search(Yn):
     E = (xp.abs(Yn) ** 2).sum(axis=-1)
     Bc = xp.conj(_on_xp(nsss_base().astype(np.complex64), xp, ("nbiot_nsss",))).T   # (132, 504)
     nn = np.arange(132)
-    P = xp.stack([xp.abs((Yn * np.exp(2j * np.pi * 0.25 * t * nn).astype(np.complex64)) @ Bc) ** 2 for t in range(4)],
+    P = xp.stack([xp.abs((Yn * xp.asarray(np.exp(2j * np.pi * 0.25 * t * nn).astype(np.complex64))) @ Bc) ** 2 for t in range(4)],
                  axis=2)
     P = P / xp.maximum(E, 1e-30)[:, :, None, None]                              # (R, F, 4, 504)
     f = np.arange(F)
