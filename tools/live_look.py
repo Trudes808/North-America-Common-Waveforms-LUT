@@ -34,6 +34,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -71,8 +72,12 @@ def rx_binary() -> Path:
 
 def find(radio: str) -> dict:
     """What uhd_find_devices says of the radio: {found, claimed (None when it does not say), serial}."""
-    r = subprocess.run([str(UHD / "usr/bin/uhd_find_devices"), "--args", RADIOS[radio]["args"]], env=uhd_env(), capture_output=True,
-                       text=True, timeout=60)
+    for k in range(3):                                    # discovery is one UDP exchange: a lost packet is not a missing radio
+        r = subprocess.run([str(UHD / "usr/bin/uhd_find_devices"), "--args", RADIOS[radio]["args"]], env=uhd_env(), capture_output=True,
+                           text=True, timeout=60)
+        if "Device Address" in r.stdout:
+            break
+        time.sleep(2)
     m = re.search(r"claimed:\s*(\w+)", r.stdout)
     s = re.search(r"serial:\s*(\S+)", r.stdout)
     return {"found": "Device Address" in r.stdout, "claimed": m.group(1).lower() == "true" if m else None, "serial": s.group(1) if s else ""}
@@ -144,6 +149,9 @@ def hears(radio: str, port: tuple, group: str, gain: float | None = None) -> dic
     for fc, kind, width in REFERENCES[group]:
         x = grab(radio, port, fc, 50e6, 0.2 if kind == "burst" else 0.05, gain or RADIOS[radio]["max_gain"] - 5)
         b = blocks(x, fc, 50e6, kind, width, SPURS[radio])
+        if width < 1e6:                                   # FM: at least two stations, on their 200 kHz channels
+            b = [c for c in b if 87.8e6 <= 0.5 * (c[0] + c[1]) <= 108e6]
+            b = b if len(b) >= 2 else []
         if b:
             seen.append({"reference_mhz": fc / 1e6, "blocks_mhz_db": [[round(lo / 1e6, 2), round(hi / 1e6, 2), d] for lo, hi, d in b[:6]]})
     return {"radio": radio, "channel": port[0], "port": port[1], "group": group, "hears": bool(seen), "seen": seen}
