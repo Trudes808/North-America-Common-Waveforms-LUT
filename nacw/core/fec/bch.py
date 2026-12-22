@@ -25,3 +25,18 @@ def bch3121_codeword(msg21: int) -> int:
 def bch3121_check(cw32: int) -> bool:
     bits = int_to_bits(cw32 >> 1, 31)
     return poly_remainder(bits, BCH3121_GEN, 10) == 0 and (bin(cw32).count("1") & 1) == 0
+
+
+def _syndrome_words() -> np.ndarray:
+    """(32,) what each bit of a codeword (first bit first) adds to its 10-bit BCH remainder, and bit 10 its parity."""
+    w = [poly_remainder([1] + [0] * (30 - i), BCH3121_GEN, 10) | 1 << 10 for i in range(31)]
+    return np.array(w + [1 << 10], dtype=np.int64)
+
+
+_SYND = _syndrome_words()
+
+
+def bch3121_check_batch(bits) -> np.ndarray:
+    """bch3121_check of every row of (n, 32) codeword bits (first bit = MSB): (n,) bool."""
+    b = np.asarray(bits)
+    return np.bitwise_xor.reduce(np.where(b != 0, _SYND[None, :], 0), axis=1) == 0

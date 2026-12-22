@@ -689,44 +689,74 @@ def _pack_host(bits) -> np.ndarray:
     return (p.reshape(b.shape[:-1] + (Mw, 32)) << np.arange(32, dtype=np.uint32)).sum(axis=-1, dtype=np.uint64).astype(np.uint32)
 
 
-def match_packed(planes: list, bank, max_err, P: int, n_sym, S: int) -> HitTable:
-    """Every window of the packed bit planes ((B * P, words) each) within max_err errors of a pattern. bank: (K, m) bits,
-    or (K, Q, m) for Q planes whose errors add; max_err one number or one per pattern. The number of errors is an exact
-    count of bits (`correlate.hard_pattern_search`'s). Two reads: how many, and which."""
+def _bank_spec(planes: list, bank, max_err, P: int, n_sym, S: int) -> dict:
+    """One search of match_many: every window of the packed bit planes ((B * P, words) each) within max_err errors of a
+    pattern. bank: (K, m) bits, or (K, Q, m) for Q planes whose errors add; max_err one number or one per pattern."""
     import cupy as cp
     bk = np.asarray(bank, dtype=np.uint8)
     if bk.ndim == 2:
         bk = bk[:, None, :]
-    K, Q, m = bk.shape
-    n_sym = np.asarray(n_sym, dtype=np.int64)
-    S1 = S - m + 1
-    empty = HitTable(*[np.zeros(0, dtype=np.int64) for _ in range(5)])
-    if S1 <= 0 or not (n_sym >= m).any():
-        return empty
-    W = cp.concatenate(planes) if len(planes) > 1 else planes[0]
-    R, Wd = planes[0].shape
     pat = _pack_host(bk)
-    Mw = pat.shape[-1]
-    pd = device_const(("sync bank", pat.tobytes(), pat.shape), lambda: pat, 128)
-    me = np.broadcast_to(np.asarray(max_err, dtype=np.int32), (K,)).copy()
-    h = cp.empty(R * S1, dtype=bool)
-    _kernel("match")(W, pd, cp.asarray(me), _i64(n_sym), P, S1, Wd, R * Wd, Q, K, Mw, m, h)
+    K, Q, m = bk.shape
+    R, Wd = planes[0].shape
+    return {"W": cp.concatenate(planes) if len(planes) > 1 else planes[0], "K": K, "Q": Q, "m": m, "Mw": pat.shape[-1], "R": R,
+            "Wd": Wd, "P": int(P), "S1": int(S) - m + 1, "n_sym": np.asarray(n_sym, dtype=np.int64), "me": np.broadcast_to(np.asarray(max_err, dtype=np.int32), (K,)).copy(),
+            "pat": device_const(("sync bank", pat.tobytes(), pat.shape), lambda: pat, 128)}
+
+
+def match_many(specs: list) -> list[HitTable]:
+    """The matching windows of several searches (`_bank_spec`), one table each, through one `nonzero` and its read. The
+    number of errors is an exact count of bits (`correlate.hard_pattern_search`'s). At most three reads: how many, which,
+    and their errors (two for a single search)."""
+    import cupy as cp
+    empty = HitTable(*[np.zeros(0, dtype=np.int64) for _ in range(5)])
+    out: list = [empty] * len(specs)
+    run = [i for i, q in enumerate(specs) if q["S1"] > 0 and (q["n_sym"] >= q["m"]).any()]
+    if not run:
+        return out
+    size = np.array([specs[i]["R"] * specs[i]["S1"] for i in run], dtype=np.int64)
+    off = np.concatenate([[0], np.cumsum(size)])
+    h = cp.empty(int(off[-1]), dtype=bool)
+    for j, i in enumerate(run):
+        q = specs[i]
+        _kernel("match")(q["W"], q["pat"], cp.asarray(q["me"]), _i64(q["n_sym"]), q["P"], q["S1"], q["Wd"], q["R"] * q["Wd"], q["Q"], q["K"],
+                         q["Mw"], q["m"], h[off[j]: off[j + 1]])
     at = cp.flatnonzero(h)
-    H = int(at.shape[0])
-    if H == 0:
-        return empty
-    e = cp.empty((H, K), dtype=cp.int32)
+    if int(at.shape[0]) == 0:
+        return out
     at = at.astype(cp.int64)
-    _kernel("errs")(W, pd, at, S1, Wd, R * Wd, Q, K, Mw, m, e)
-    at, e = fetch(at, e)
-    i, k = np.nonzero(e <= me[None, :])
-    r = at[i] // S1
-    return HitTable(r // P, r % P, at[i] - r * S1, k.astype(np.int64), e[i, k].astype(np.int64))
+
+    def errs(q, where):
+        e = cp.empty((int(where.shape[0]), q["K"]), dtype=cp.int32)
+        _kernel("errs")(q["W"], q["pat"], where, q["S1"], q["Wd"], q["R"] * q["Wd"], q["Q"], q["K"], q["Mw"], q["m"], e)
+        return e
+    if len(run) == 1:
+        ah, eh = fetch(at, errs(specs[run[0]], at))
+        parts = [(ah, eh)]
+    else:
+        ah = cp.asnumpy(at)
+        cut = np.searchsorted(ah, off)
+        got = fetch(*[errs(specs[i], at[cut[j]: cut[j + 1]] - int(off[j])) for j, i in enumerate(run) if cut[j + 1] > cut[j]])
+        parts = []
+        for j in range(len(run)):
+            parts.append((ah[cut[j]: cut[j + 1]] - off[j], got.pop(0)) if cut[j + 1] > cut[j] else None)
+    for i, part in zip(run, parts):
+        if part is None:
+            continue
+        q, (w, e) = specs[i], part
+        g, k = np.nonzero(e <= q["me"][None, :])
+        r = w[g] // q["S1"]
+        out[i] = HitTable(r // q["P"], r % q["P"], w[g] - r * q["S1"], k.astype(np.int64), e[g, k].astype(np.int64))
+    return out
+
+
+def sync_spec(s: SoftRows, planes: list, bank, max_err) -> dict:
+    return _bank_spec(planes, bank, max_err, s.P, s.n_sym, s.S)
 
 
 def sync_hits(s: SoftRows, planes: list, bank, max_err) -> HitTable:
-    """match_packed on planes of s (`SoftRows.plane`)."""
-    return match_packed(planes, bank, max_err, s.P, s.n_sym, s.S)
+    """match_many of one search on planes of s (`SoftRows.plane`)."""
+    return match_many([sync_spec(s, planes, bank, max_err)])[0]
 
 
 # ================================================================================================ reductions the searches share
@@ -788,9 +818,27 @@ class DeviceRows:
 
 class DeviceDemodRows:
     """Mixin of a demodulator that reads its frames from the verifier's batch (handoff "_batch", the FskRows or the state
-    of the call, and "_row"): `frames_of(handoffs)` fetches what every row's decode needs in one transfer per batch, and
-    `decode(iq, fs, handoff, fc, data)` is the waveform's own host decode with that row's data (None: it reads its own)."""
+    of the call, and "_row"): `frames_of(batch, handoffs)` fetches what every row's decode needs in one transfer per batch,
+    and `decode(iq, fs, handoff, fc, data)` is the waveform's own host decode with that row's data (None: it reads its own).
+    Device rows without a usable verify result (never in the pipeline) are searched together by the stage-2 rows path
+    first (`stage2`, the waveform's VERIFIER)."""
     rows_native = True
+    stage2 = None
+
+    @staticmethod
+    def own_search(handoff: dict) -> dict:
+        """The handoff of a search made for stage 3 itself, whatever the verifier concluded from it (default: as it is)."""
+        return handoff
+
+    def _handoffs(self, X, fs: float, rows: list) -> list:
+        from ...stage3_demod.base import usable_handoff
+        from ..backend import on_gpu
+        hs = [usable_handoff(row.ver, row.fc, fs) for row in rows]
+        miss = [r for r, h in enumerate(hs) if h is None and on_gpu(X[r])]
+        if miss:
+            for r, v in zip(miss, self.stage2.verify_rows([X[r] for r in miss], fs, [rows[r] for r in miss])):
+                hs[r] = self.own_search(v.handoff)
+        return hs
 
     def _data(self, hs: list) -> list:
         """What frames_of gives for each handoff that names a row of a device batch (None for the others)."""
@@ -805,13 +853,11 @@ class DeviceDemodRows:
         return out
 
     def demod_rows(self, X, fs: float, rows: list) -> list:
-        from ...stage3_demod.base import usable_handoff
-        hs = [usable_handoff(row.ver, row.fc, fs) for row in rows]
+        hs = self._handoffs(X, fs, rows)
         return [self.decode(X[r][: int(row.n_valid)] if row.n_valid else X[r], fs, hs[r], row.fc, d)
                 for r, (row, d) in enumerate(zip(rows, self._data(hs)))]
 
     def demod_row(self, iq, fs, fc, ver=None):
         """demod_iq's body (defined in each class, so the base class guards it)."""
-        from ...stage3_demod.base import usable_handoff
-        h = usable_handoff(ver, fc, fs)
-        return self.decode(iq, fs, h, fc, self._data([h])[0])
+        from ..types import StageRow
+        return DeviceDemodRows.demod_rows(self, [iq], fs, [StageRow(None, fc, 0.0, len(iq), ver=ver)])[0]

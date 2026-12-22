@@ -84,7 +84,14 @@ def find_sync_bank(bits, bank, max_err: int, sps: int, start: np.ndarray, end: n
     phase = row * int(phase_step)
     sample = sym * int(sps) + phase
     keep = in_bursts(sample, m * int(sps), start, end)
-    row, pat, sym, err, phase, sample = row[keep], pat[keep], sym[keep], err[keep], phase[keep], sample[keep]
+    return merge_bank_hits(row[keep], pat[keep], sym[keep], err[keep], m, sps, phase_step, min_sep_sym)
+
+
+def merge_bank_hits(row, pat, sym, err, m: int, sps: int, phase_step: int = 1, min_sep_sym: int | None = None) -> list[dict]:
+    """The one-hit-per-transmission rule of find_sync_bank on the matching windows of one record (host arrays: phase row,
+    pattern, symbol, errors; patterns m bits long)."""
+    phase = row * int(phase_step)
+    sample = sym * int(sps) + phase
     order = np.argsort(sample, kind="stable")
     sep = (m if min_sep_sym is None else int(min_sep_sym)) * int(sps)
     out: list[dict] = []

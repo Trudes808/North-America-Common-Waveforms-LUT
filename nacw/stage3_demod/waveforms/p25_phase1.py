@@ -620,6 +620,8 @@ class P25Phase1(fr.DeviceDemodRows, Demodulator):
         bits = lmr_joint.packet_joint_bits(events, search, "frame", JOINT_MIN_CHECK_BITS)
         return bits, any(e.kind == "NID" for e in events), False
 
+    stage2 = s2.VERIFIER
+
     def frames_of(self, batch, hs):
         s, rows = batch.memo["soft"], [(h["_row"], x) for h in hs for x in h.get("hits", [])]
         v = np.zeros((0, FRAME_SYM))

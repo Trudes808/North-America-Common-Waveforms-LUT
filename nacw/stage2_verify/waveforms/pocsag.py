@@ -40,10 +40,11 @@ import math
 
 import numpy as np
 
-from ...core.backend import to_host
+from ...core.backend import on_gpu, to_host
 from ...core.bits import int_to_bits
+from ...core.dsp import fsk_rows as fr
 from ...core.dsp.fsk import FskFront, n_windows, phases_soft
-from ...core.dsp.paging_fe import bit_rate_from_crossings, find_sync_bank, paging_front_end, soft_at, whole_record
+from ...core.dsp.paging_fe import bit_rate_from_crossings, find_sync_bank, merge_bank_hits, paging_front_end, soft_at, whole_record
 from ...core.events import span_event
 from ..base import VERIFY_MAX_LOG10_PFA, Verifier, log10_pattern_p
 
@@ -113,41 +114,91 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
         hits = find_sync_bank(soft > 0, SYNC_BANK, SYNC_MAX_ERR, sps, st, en, step, min_sep_sym=32)
         if not hits:
             continue
-        m_rec = int(min(MAX_FOLLOW, max(0, (n_sym - 32) // BATCH_BITS)))
         span = PRE_BITS + 32 + BATCH_BITS * MAX_FOLLOW
         v = soft_at(soft, [h["row"] for h in hits], [h["sym"] - PRE_BITS for h in hits], span)
-        used: set[int] = set()
-        samples = np.array([h["sample"] for h in hits], dtype=np.int64)
-        for i, h in enumerate(hits):
-            if i in used:
-                continue
-            inv = h["pattern"] == 1
-            row = v[i]
-            pre = row[:PRE_BITS]
-            pre_err = None
-            if np.all(np.isfinite(pre)):
-                pb = (pre > 0).astype(np.uint8)
-                pre_err = int(min(np.count_nonzero(pb != ALT[0]), np.count_nonzero(pb != ALT[1])))
-            follow = []
-            for k in range(1, m_rec + 1):
-                w = row[PRE_BITS + BATCH_BITS * k: PRE_BITS + BATCH_BITS * k + 32]
-                if len(w) < 32 or not np.all(np.isfinite(w)):
-                    break
-                wb = ((w > 0) ^ inv).astype(np.uint8)
-                e = int(np.count_nonzero(wb != SYNC_BITS))
-                if e <= FOLLOW_MAX_ERR:
-                    follow.append((k, e))
-                    near = np.flatnonzero(np.abs(samples - (h["sample"] + BATCH_BITS * k * sps)) <= sps // 2)
-                    used.update(int(j) for j in near)
-            lp = chain_log10_pfa(n_win, pre_err, len(follow), m_rec)
-            dev = float(np.mean(np.abs(row[PRE_BITS: PRE_BITS + 32])))
-            chains.append({"rate": rate, "sps": sps, "step": step, "row": h["row"], "phase": h["phase"], "inverted": bool(inv),
-                           "sym": h["sym"], "sample": h["sample"], "n_err": h["n_err"],
-                           "pre_err": pre_err if (pre_err is not None and pre_err <= PRE_MAX_ERR) else None,
-                           "syncs": [h["sym"]] + [h["sym"] + BATCH_BITS * k for k, _ in follow],
-                           "follow_err": [e for _, e in follow], "m_rec": m_rec, "dev_hz": dev, "log10_pfa": lp})
+        _chains(chains, rate, sps, step, hits, v[:, : PRE_BITS + 32],
+                np.stack([v[:, PRE_BITS + BATCH_BITS * k: PRE_BITS + BATCH_BITS * k + 32] for k in range(1, MAX_FOLLOW + 1)], axis=1),
+                int(n_sym), n_win)
     chains.sort(key=lambda c: c["log10_pfa"])
     return chains, n_win
+
+
+def _chains(chains: list[dict], rate: float, sps: int, step: int, hits: list[dict], head: np.ndarray, later: np.ndarray, n_sym: int,
+            n_win: int) -> None:
+    """The chains of one rate appended to `chains`, from its hits' soft bits on the host: head (hits, 96) the preamble and
+    the sync, later (hits, 16, 32) the bits at the places of the next syncs (NaN outside the record)."""
+    m_rec = int(min(MAX_FOLLOW, max(0, (n_sym - 32) // BATCH_BITS)))
+    used: set[int] = set()
+    samples = np.array([h["sample"] for h in hits], dtype=np.int64)
+    for i, h in enumerate(hits):
+        if i in used:
+            continue
+        inv = h["pattern"] == 1
+        pre = head[i, :PRE_BITS]
+        pre_err = None
+        if np.all(np.isfinite(pre)):
+            pb = (pre > 0).astype(np.uint8)
+            pre_err = int(min(np.count_nonzero(pb != ALT[0]), np.count_nonzero(pb != ALT[1])))
+        follow = []
+        for k in range(1, m_rec + 1):
+            w = later[i, k - 1]
+            if not np.all(np.isfinite(w)):
+                break
+            wb = ((w > 0) ^ inv).astype(np.uint8)
+            e = int(np.count_nonzero(wb != SYNC_BITS))
+            if e <= FOLLOW_MAX_ERR:
+                follow.append((k, e))
+                near = np.flatnonzero(np.abs(samples - (h["sample"] + BATCH_BITS * k * sps)) <= sps // 2)
+                used.update(int(j) for j in near)
+        lp = chain_log10_pfa(n_win, pre_err, len(follow), m_rec)
+        dev = float(np.mean(np.abs(head[i, PRE_BITS: PRE_BITS + 32])))
+        chains.append({"rate": rate, "sps": sps, "step": step, "row": h["row"], "phase": h["phase"], "inverted": bool(inv),
+                       "sym": h["sym"], "sample": h["sample"], "n_err": h["n_err"],
+                       "pre_err": pre_err if (pre_err is not None and pre_err <= PRE_MAX_ERR) else None,
+                       "syncs": [h["sym"]] + [h["sym"] + BATCH_BITS * k for k, _ in follow],
+                       "follow_err": [e for _, e in follow], "m_rec": m_rec, "dev_hz": dev, "log10_pfa": lp})
+
+
+def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], int]]:
+    """search of every row of a device front end: the three rates searched in one table, one gather of every hit's
+    preamble, sync and the places of its next 16 syncs. Each row's result is search's."""
+    softs = b.memo["soft"] = {}
+    for rate in POCSAG_RATES:
+        sps, step = rate_sps(b.fs, rate)
+        softs[rate] = fr.soft_rows(b.f, b.n, sps, step)
+    tabs = fr.match_many([fr.sync_spec(s, [s.plane("pos")], SYNC_BANK, SYNC_MAX_ERR) for s in softs.values()])
+    n_win = [sum(2 * max(int(n) // s.sps - 32 + 1, 0) * s.P for s in softs.values()) for n in b.n]
+    todo, reads = [], []
+    for (rate, s), tab in zip(softs.items(), tabs):
+        hits = [merge_bank_hits(t.phase, t.pat, t.sym, t.err, 32, s.sps, s.step, 32) for t in map(tab.of, range(b.B))]
+        todo.append((rate, s, hits))
+        flat = [(i, h) for i, hs in enumerate(hits) for h in hs]
+        if flat:
+            row, ph, sy = (np.array(x, dtype=np.int64) for x in ([i for i, _ in flat], [h["row"] for _, h in flat], [h["sym"] for _, h in flat]))
+            reads.append(s.windows(row, ph, sy - PRE_BITS, PRE_BITS + 32))
+            K = np.arange(1, MAX_FOLLOW + 1) * BATCH_BITS
+            reads.append(s.windows(np.repeat(row, MAX_FOLLOW), np.repeat(ph, MAX_FOLLOW), (sy[:, None] + K).reshape(-1), 32))
+    got = fr.fetch(*reads)
+    out: list = [[] for _ in range(b.B)]
+    for rate, s, hits in todo:
+        if not any(hits):
+            continue
+        head, later = got.pop(0).astype(np.float64), got.pop(0).reshape(-1, MAX_FOLLOW, 32)
+        j = 0
+        for i, hs in enumerate(hits):
+            if hs:
+                _chains(out[i], rate, s.sps, s.step, hs, head[j: j + len(hs)], later[j: j + len(hs)], int(s.n_sym[i]), n_win[i])
+                j += len(hs)
+    for c in out:
+        c.sort(key=lambda c: c["log10_pfa"])
+    return list(zip(out, n_win))
+
+
+def preamble_span(best: dict | None) -> tuple[int, int] | None:
+    """The samples whose zero crossings measure the bit rate of the best chain: its preamble (None without one)."""
+    if best is None or best["pre_err"] is None:
+        return None
+    return max(0, best["sample"] - PRE_BITS * best["sps"]), best["sample"]
 
 
 def carrier_offset_hz(fe: FskFront, sample: int) -> float:
@@ -195,7 +246,7 @@ def bound_of(events: list, n_win: int) -> float | None:
     return best
 
 
-class PocsagVerifier(Verifier):
+class PocsagVerifier(fr.DeviceRows, Verifier):
     """POCSAG: sync codeword + batch structure + preamble at 512 / 1200 / 2400 bit/s."""
 
     waveform_id = WAVEFORM_ID
@@ -217,9 +268,31 @@ class PocsagVerifier(Verifier):
         """bound_of: the best chain bound over these syncs with the whole search's windows (search["n"])."""
         return bound_of(events, int(search.get("n", 1)))
 
+    row_bytes_factor = 16.0
+
+    def rows_on_device(self, X, nv, fs, rows):
+        b = fr.paging_front_end_rows(X, nv, fs)
+        found = search_rows(b)
+        pre = [preamble_span(c[0] if c else None) for c, _ in found]
+        at = [i for i, p in enumerate(pre) if p is not None]
+        f_pre: dict = {}
+        if at:                                          # the best chains' preambles, one transfer for the call
+            v = fr.fetch(fr.take_samples(b.f, at, [pre[i][0] for i in at], b.n, max(pre[i][1] - pre[i][0] for i in at)))[0]
+            f_pre = {i: x[: pre[i][1] - pre[i][0]] for i, x in zip(at, v)}
+        out = [self._result(b.row(i), c, n, rows[i].fc, f_pre.get(i)) for i, (c, n) in enumerate(found)]
+        for i, r in enumerate(out):
+            r.handoff.update(_batch=b, _row=i, _chains=found[i][0])
+        return out
+
     def verify_iq(self, iq, fs, fc):
+        if on_gpu(iq):
+            return self.one_row(iq, fs, fc)
         fe = front_end(iq, fs)
         chains, n_win = search(fe)
+        span = preamble_span(chains[0] if chains else None)
+        return self._result(fe, chains, n_win, fc, None if span is None else to_host(fe.f[span[0]: span[1]]))
+
+    def _result(self, fe, chains, n_win, fc, f_pre):
         good = [c for c in chains if c["log10_pfa"] <= VERIFY_MAX_LOG10_PFA]
         best = chains[0] if chains else None
         meas = {"carrier_offset_hz": round(fe.f_off), "windows": n_win, "bursts": int(len(fe.start)),
@@ -230,9 +303,8 @@ class PocsagVerifier(Verifier):
             return self.result(None, 0.0, f"no sync codeword in {len(fe.start)} bursts", meas,
                                {"chains": [], "_front_end": fe, "windows": max(int(n_win), 1)}, events=events, search=size)
         rate_meas = None
-        if best["pre_err"] is not None:
-            a = max(0, best["sample"] - PRE_BITS * best["sps"])
-            rate_meas = bit_rate_from_crossings(to_host(fe.f[a: best["sample"]]), fe.fs, best["sps"])
+        if f_pre is not None:
+            rate_meas = bit_rate_from_crossings(f_pre, fe.fs, best["sps"])
         bi = int(np.clip(np.searchsorted(fe.start, best["sample"], side="right") - 1, 0, max(len(fe.start) - 1, 0)))
         dc = float(fe.dc[bi]) if len(fe.dc) else 0.0
         meas.update({"bit_rate_hz": best["rate"], "bit_rate_measured_hz": (round(rate_meas, 1) if rate_meas else None),

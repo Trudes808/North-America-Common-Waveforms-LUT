@@ -441,6 +441,8 @@ class Dmr(fr.DeviceDemodRows, Demodulator):
         bits = lmr_joint.packet_joint_bits(events, search, "burst", JOINT_MIN_CHECK_BITS)
         return bits, bits >= OK_MIN_BITS, False
 
+    stage2 = s2.VERIFIER
+
     def frames_of(self, batch, hs):
         s, rows = batch.memo["soft"], [(h["_row"], x) for h in hs for x in h.get("hits", [])]
         if not rows:

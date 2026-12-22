@@ -22,8 +22,8 @@ from nacw.core.capture import SnippetSource
 from nacw.core.types import StageRow
 
 BACKENDS = [pytest.param("numpy"), pytest.param("cupy", marks=pytest.mark.gpu)]
-VERIFY = ("p25_phase1", "dmr")
-DEMOD = ("p25_phase1", "dmr")
+VERIFY = ("p25_phase1", "dmr", "pocsag")
+DEMOD = ("p25_phase1", "dmr", "pocsag")
 # SNR of the signal rows (dB); three rows in a call are weaker, near the waveform's threshold
 SNR = {"lora_us915": 12.0}
 # a printed measurement that is a float32 reduction may round to the next unit on the device
@@ -287,3 +287,13 @@ def test_bptc_early_exit_is_the_full_decode():
                        + [(bptc.H1393, 1 + c + 15 * np.arange(13)) for c in range(15)])
         else:
             assert n > 0 or not ok
+
+
+def test_bch3121_check_batch_equals_the_scalar_check():
+    from nacw.core.bits import int_to_bits
+    from nacw.core.fec import bch
+    rng = np.random.default_rng(7)
+    w = [bch.bch3121_codeword(int(v)) for v in rng.integers(0, 1 << 21, 100)]
+    w = [v ^ (1 << int(rng.integers(0, 32))) if i % 3 == 0 else v for i, v in enumerate(w)] + [int(v) for v in rng.integers(0, 1 << 32, 3000)]
+    got = bch.bch3121_check_batch(np.stack([int_to_bits(v, 32) for v in w]))
+    assert got.tolist() == [bch.bch3121_check(v) for v in w] and got.any() and not got.all()
