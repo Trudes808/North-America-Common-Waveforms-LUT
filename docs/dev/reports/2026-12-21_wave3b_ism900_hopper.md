@@ -445,3 +445,160 @@ poly 0x8005, refin and refout, init 0, a 16-bit message. I have not tried it. Th
 | `03864a0` | figures on the merged tree |
 | this commit | report |
 
+
+## Round 3: the track share rule, the beacon's own record, a clean hand-in (main `70de0ef`)
+
+### The track share: no gap in the data; minimum 0.05
+**What was measured.** Every track labelled at verified or above was tabulated, using the current code (legacy runs of
+the nine stress captures, and the sweep looks from earlier runs). For each: the share of the track's airtime x bandwidth
+held by the boxes that carry the label's waveform from their own (or identity-linked) evidence, over ALL the track's
+boxes. Always-on tracks own their band and are left out. Single-box tracks are 1.0 by construction.
+
+Multi-box tracks, nine stress captures plus sweep looks:
+
+| share of the track's area | 0.001-0.01 | 0.01-0.03 | 0.03-0.05 | 0.05-0.1 | 0.1-0.2 | 0.2-0.3 | 0.3-0.5 | 0.5-0.7 | 0.7-0.9 | 0.9-1 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| label from its boxes (165 tracks) | 2 | 4 | 8 | 25 | 34 | 23 | 34 | 22 | 6 | 7 |
+| label from the ladder (87 tracks) | 0 | 2 | 3 | 1 | 12 | 5 | 15 | 9 | 18 | 22 |
+
+**There is no gap.** The shares run continuously from 0.007 upward. The case that prompted the rule (OTA ISM 900 track
+24: 1 of 77 boxes, 0.022 of its area) sits among 2.4 GHz tracks, each relabelled from one confirmed box:
+- the narrow look's tracks 196 (0.007), 118 (0.010), 157 (0.022) and 335 (0.033);
+- the 100 MSps look's track 190 (0.039).
+
+Every way of drawing the line therefore cuts through 2.4 GHz cases too. I chose **MIN_TRACK_SHARE = 0.05** (a
+twentieth of the track):
+- below it, every case is one confirmed box (two in one case, 2 of 29) in a track of 3 to 77 boxes;
+- the largest relative step in the low tail lies just above 0.033;
+- the next values from 0.039 to 0.048 are the same kind of case.
+
+Stress captures only, the rows each candidate minimum would change:
+
+| minimum | label from its boxes | label from the ladder |
+|---|---|---|
+| 0.02 | 2 | 2 |
+| 0.03 | 4 | 2 |
+| 0.05 | 12 | 3 |
+| 0.10 | 34 | 3 |
+
+The tracks below 0.1, stress captures:
+
+| source | capture | track | waveform | level | boxes | share |
+|---|---|---|---|---|---|---|
+| boxes | ism2g4 2419-2431 | 196 | bluetooth_le | confirmed | 1/36 | 0.0072 |
+| boxes | ism2g4 2419-2431 | 118 | bluetooth_le_data | confirmed | 1/21 | 0.0104 |
+| ladder | ism2g4 2419-2431 | 365 | bluetooth_classic | verified | 1/8 | 0.0182 |
+| ladder | ism2g4 2387-2487 | 47 | bluetooth_le_data | confirmed | 1/37 | 0.0198 |
+| boxes | ism2g4 2419-2431 | 157 | bluetooth_classic | confirmed | 1/8 | 0.0216 |
+| boxes | ism900 900-930 | 24 | ism900_fhss_beacon_a | confirmed | 1/77 | 0.0217 |
+| boxes | ism2g4 2419-2431 | 335 | bluetooth_classic | confirmed | 1/7 | 0.0333 |
+| boxes | ism2g4 2387-2487 | 190 | bluetooth_classic | confirmed | 1/14 | 0.0385 |
+| ladder | ism2g4 2387-2487 | 155 | bluetooth_classic | verified | 1/15 | 0.0404 |
+| boxes | ism2g4 2387-2487 | 107 | wifi_ofdm_80211ag | confirmed | 1/6 | 0.0420 |
+| boxes | ism2g4 2387-2487 | 192 | bluetooth_classic | confirmed | 1/5 | 0.0434 |
+| boxes | ism2g4 2419-2431 | 321 | bluetooth_le_data | confirmed | 1/3 | 0.0469 |
+| boxes | ism2g4 2419-2431 | 114 | bluetooth_classic | confirmed | 2/29 | 0.0471 |
+| boxes | wifi5g ch36 | 120 | wifi_ofdm_80211ag | confirmed | 1/3 | 0.0471 |
+| boxes | ism2g4 2419-2431 | 329 | bluetooth_le_data | confirmed | 1/6 | 0.0482 |
+| boxes | (22 more) | | | | | 0.052-0.097 |
+
+The constant is one line in `nacw/pipeline/boxes.py`. The table above says what a different value would change.
+
+**The rule as built** (`nacw/pipeline/boxes.py`, `cascade.py`, `attribution.py`):
+- **The boxes.** `from_boxes` reports `track_share` (the waveform's own-evidence boxes over all the track's boxes, by area).
+  `add_box_labels` lets a track follow its boxes only from MIN_TRACK_SHARE up. Below it, the track keeps what the
+  ladder and stage 1 gave it, and the confirmed boxes keep their own labels.
+  - `box_minority` lists the waveform with its boxes.
+  - `label_share` says "<waveform> below the track share: k/n boxes, s of the track's area (< 0.05)".
+  - Boxes without evidence keep the estimate of the track's own label, never the minority's.
+  - A level rise of the track's own waveform still follows the boxes at any share: the label does not change.
+- **The ladder, consistent with it.** In `apply_ladder`, a waveform at verified or above whose own events lie in less
+  than MIN_TRACK_SHARE of the track's area (`Support.area_share`: the core boxes holding its events, unpadded, over all
+  of them) does not settle a non-always-on track. Its level stays in `decode_attempts`. The existing ranking (box
+  count share, MAJORITY 0.5) is unchanged above the minimum.
+- **Always-on tracks** are unchanged, by both rules.
+
+**A general form of the always-on guard (proposal, not built).** An always-on track owns every event that overlaps its
+band. In file mode, an event from a waveform whose record marks it as a hopper could instead count as the always-on
+track's contents, never its label, when the event is narrower than the track and lies at its band edge. It would need
+a "hopper" flag on records, so I did not build it. The waveform's own guard (a set of packets verifies alone only on 3
+or more grid channels) stays.
+
+### Rows the rule and the record changed (legacy engine; generated list: `tests/data/box_rows_changes_wave3b_round3.md`)
+| capture | category | rows |
+|---|---|---|
+| ism2g4 2419-2431 (narrow) | track share: boxes below 0.05, the track keeps its own label | 7 (tracks 114, 118, 157, 196, 321, 329, 335: Bluetooth confirmed -> `signal`, stage 1 had no label) |
+| ism2g4 2419-2431 (narrow) | track share: the ladder no longer settles the track | 1 (track 365, `~Bluetooth_BR_EDR` verified -> `signal`) |
+| ism2g4 2387-2487 (100 MSps) | track share: boxes below 0.05 | 3 |
+| ism2g4 2387-2487 (100 MSps) | track share: the ladder no longer settles the track | 2 |
+| wifi5g ch36 | track share: boxes below 0.05 | 1 |
+| ism900 900-930 | the beacon's record: which tracks stage 1 sends to it (attempts, ties, in-band notes) | 24 |
+| ism900 900-930 | box columns only (track 24: its hop box is a minority, the spur-comb track keeps `~spur_comb_1MHz`) | 1 |
+| ism900 900-930 | texts (LoRa track 30) | 1 |
+| synthetic set | the beacon's record (`decode_attempts`) | 3 |
+
+The 2.4 GHz captures, in detail:
+- They hold 149 tracks labelled from their boxes, 100 of them from a single confirmed box.
+- 10 of the 149 drop to their own (stage-1) label: 7 in the narrow look, 3 in the 100 MSps look. Each has its
+  confirmed boxes under 0.05 of its area. Nine of the ten rest on a single confirmed box; one on 2 of 29 boxes.
+- The other 90 single-box cases keep their box label: their box holds 0.05 or more of the track.
+- The ladder no longer settles 3 tracks.
+- **Tracks confirmed:** 121 -> 117 and 77 -> 70; Wi-Fi 5 GHz 13 -> 12.
+- **Boxes confirmed or verified:** unchanged in every capture.
+- **Boxes holding no evidence of their own:** they now keep the estimate of the track's own label.
+
+The box summary changed accordingly. Of the five other captures, none changed.
+
+### The record (`nacw/stage1_lut/waveforms/ism900_fhss_beacon_a.yaml`) and the library tests
+**The record.**
+- Label `ISM_900MHz_device/FHSS_FSK_beacon_A`; parent `ism_900_generic`; `new: true` (library only).
+- The hop grid as raster: 361816.40625 Hz from 900.156 MHz. Band 905.40-924.58 MHz. 9595.87 Bd 2-FSK at +-15-25 kHz.
+- Requires raster and bandwidth.
+- `notes` state that the protocol is unidentified, the measured signature, the dates and receivers, and the excluded
+  candidates with why.
+- `ism_900_generic`'s list is back to its frozen `[itron_ert]`.
+- The demodulator no longer adds a variant: the record's label names the beacon.
+
+**`tests/test_library.py`.**
+- The frozen records are compared field by field exactly as before.
+- Records added since must be listed in `ADDED_SINCE_FREEZE`, the audit trail; one is listed.
+- Four new tests:
+  1. every record is frozen or listed;
+  2. listed records are library-only and name registered waveforms with all three stages;
+  3. the beacon's record matches its waveform's grid, band edges and rate;
+  4. the generic record no longer carries the beacon.
+- The counts follow the list: 77 entries, 22 new.
+- 12 tests pass.
+
+### ISM 900 looks before (round 2: the generic record carried the beacon) and after the record
+| look | tracks confirmed | boxes confirmed | what the record changes |
+|---|---|---|---|
+| OTA 900-930 MHz | 4 -> 3 | 5 -> 5 (4 beacon + LoRa) | the spur-comb track (24) is no longer relabelled. 4 hop tracks get a stage-1 tie with the generic record (`~ISM_900MHz_device...\|ISM_900MHz_device/FHSS_FSK_beacon_A`, 9 boxes) |
+| OTA 914-926 MHz | 3 -> 3 | 7 -> 7 | 40 boxes of tie tracks name the beacon at stage 1 |
+| sweep 899.6-930.4 MHz | 1 -> 1 | 13 -> 13 | 10 boxes of tie tracks |
+| sweep 913.8-926.3 MHz | 8 -> 8 | 15 -> 15 | 1 tie track |
+| X410 | 0 -> 0 | 0 -> 0 | its ISM tracks still reach no stage-1 candidate |
+
+- **Confirmed labels:** the record changes none. The confirmations come from the whole band's identity, whichever
+  record sent a track to the waveform.
+- **Stage 1:** it now names the beacon on narrow hop tracks. It does so as a tie with the generic record wherever the
+  generic's variants (RFID reader, ERT meter) have more verified descriptor support.
+- **Channels 38-42** are still lost in the two 914-926 MHz looks. The tiles are the verifier's, and the record does not
+  change them; tile 29-42 does not fit in a 12.5 MHz look. An edge tile clipped to the source would recover them. Not
+  built.
+
+**Confirmed packets with and without a detector box** (the starting data of the later package):
+
+| look | packets found | confirmed (on the system's preset) | with a detector box | without | a beacon-confirmed box over it |
+|---|---|---|---|---|---|
+| OTA 900-930 MHz | 30 | 29 | 8 | 21 | 4 |
+| OTA 914-926 MHz | 28 | 28 | 7 | 21 | 5 |
+| sweep 899.6-930.4 MHz | 31 | 30 | 27 | 3 | 9 (the others sit in wide boxes they cover < 0.3 of: "contains") |
+| sweep 913.8-926.3 MHz | 16 | 15 | 15 | 0 | 14 |
+
+**Figures (regenerated, opened).**
+- `docs/figures/stages_file_stress.jpg`: all nine panels from this round's legacy runs.
+  - ISM 900: 5 confirmed boxes, 3 confirmed tracks, the beacon "in band" on 18 tracks, 9 tie boxes (purple). The spur
+    comb keeps its label.
+  - The 2.4 GHz panels: 70 and 117 tracks confirmed, the boxes unchanged.
+- `docs/figures/stages_file_ism900_sweep.jpg`: the two sweep looks.
