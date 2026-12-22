@@ -283,6 +283,8 @@ class Intake:
         if c.n >= len(ws) or min(ws[c.n], dur) < 1.5 * c.window_s:
             return False
         tried = self.cost.sweep.get(c.waveform, [0])[0]
+        if ws is self.cfg.sweep_windows_narrow_s:          # the channels of a split box: cheap, and most of them are not channels
+            return True                                    # (child_stop_after ends a parent's run of them)
         return c.level >= Level.VERIFIED or tried < 10 or self.cost.p_sweep(c.waveform, c.n) >= (
             self.cfg.sweep_min_per_s * self.cost.sweep_cost(c.waveform, min(ws[c.n], dur)))
 
