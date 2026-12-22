@@ -196,6 +196,7 @@ order:
   # ------------------------------------------------------------------ 900 MHz ISM --------------------
   - ism_900_generic
   - lora_us915
+  - ism900_fhss_beacon_a          # added after the freeze (wave 3B round 3): tests/test_library.py ADDED_SINCE_FREEZE
   - zwave_908
 
   # ------------------------------------------------------------------ 2.4 GHz ISM --------------------

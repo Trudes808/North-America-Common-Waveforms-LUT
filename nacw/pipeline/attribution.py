@@ -134,6 +134,24 @@ class Support:
         j = bisect.bisect_right(starts, t1 + TIME_EPS)
         return [b for b in order[i:j] if b[1] >= t0 - TIME_EPS]
 
+    def area_share(self, events: list[Event]) -> float:
+        """As share(), in airtime x bandwidth: the area of the track's analysed core boxes that hold at least one of these
+        events over the area of all of them (each box unpadded, as pipeline.boxes.box_area). What MIN_TRACK_SHARE is
+        compared with when the ladder settles a track on its own events (wave 3B round 3)."""
+        seen = [b for b in (self.core_boxes or self.boxes) if _overlap_len((b[0], b[1]), self.observed) > 0]
+        if not seen or not events:
+            return 0.0
+
+        def area(b):
+            return max(b[1] - b[0] - 2 * self.pad_t, 0.0) * max(b[3] - b[2] - 2 * self.pad_f, 0.0)
+        hit = set()
+        for e in events:
+            for b in self._near(e.t0, max(e.t1, e.t0)):
+                if b in seen and (e.t1 > b[0] and e.t0 < b[1] if e.t1 > e.t0 else b[0] <= e.t0 <= b[1]) and freq_overlaps(e.f_lo, e.f_hi, b[2], b[3]):
+                    hit.add(b)
+        whole = sum(area(b) for b in set(seen))
+        return sum(area(b) for b in hit) / whole if whole > 0 else 1.0
+
     def share(self, events: list[Event]) -> float:
         """Fraction of the track's analysed boxes that hold at least one of these (own) events, in time and in
         frequency: how much of the track a waveform explains. A track is a set of detector boxes grouped by frequency,

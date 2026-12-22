@@ -95,7 +95,7 @@ def summarize(d: DemodResult, n_packets: int, n_channels_searched: int) -> Demod
     d.fields = fields
     d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events or [], d.search)
     d.n_ok = len(members) if d.ok else 0
-    d.variant = s2.VARIANT if n_packets else ""     # located packets name the variant even before a check passes
+    d.variant = ""                                  # the record's label names the beacon (ism900_fhss_beacon_a.yaml)
     if d.ok:
         d.payload = Payload.NONE
         d.encryption = "none: the packet carries a slot count and its CRC-16 only"
