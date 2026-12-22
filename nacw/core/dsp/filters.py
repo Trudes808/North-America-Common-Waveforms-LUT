@@ -4,7 +4,7 @@
     y = fir_filter(x, h)                                  # == np.convolve(row, h, "same") for every row
     p_s = smooth_box(p, w)                                # == ndimage.uniform_filter1d(row, w, mode="nearest")
 
-Taps are designed on the host (they are tiny) and moved to the requested namespace once per call.
+Taps are designed on the host (they are tiny), once per parameter set, and kept on the device.
 `fir_filter` uses overlap-add FFT convolution (`scipy.signal.oaconvolve` / `cupyx.scipy.signal.oaconvolve`
 over the last axis of the whole batch), which measured as fast or faster than one whole-row FFT on both
 backends for 65..257 taps and 16k..256k samples (GPU 20-35 % faster, CPU up to 1.8x); the two agree to 6e-7
@@ -14,6 +14,8 @@ running mean from a float64 cumulative sum, so long float32 rows do not lose pre
 """
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 
 from ..backend import signal_of, xp_of
@@ -21,11 +23,32 @@ from ._util import fft_len, fft_of, flat, unflat
 
 
 # ------------------------------------------------------------------------------------------------ design
-def lowpass_taps(n_taps: int, cutoff: float, fs: float, window="hamming", xp=np, dtype=np.float32):
-    """`scipy.signal.firwin(n_taps, cutoff, fs=fs, window=window)` (unit DC gain) in namespace `xp`."""
+@lru_cache(maxsize=256)
+def _lowpass_host(n_taps: int, cutoff, fs: float, window, dtype: str) -> np.ndarray:
     import scipy.signal as sps
-    h = sps.firwin(int(n_taps), cutoff, fs=fs, window=window).astype(dtype)
-    return h if xp is np else xp.asarray(h)
+    h = sps.firwin(int(n_taps), cutoff, fs=fs, window=window).astype(np.dtype(dtype))
+    h.setflags(write=False)
+    return h
+
+
+_LOWPASS_DEV: dict = {}
+
+
+def lowpass_taps(n_taps: int, cutoff: float, fs: float, window="hamming", xp=np, dtype=np.float32):
+    """`scipy.signal.firwin(n_taps, cutoff, fs=fs, window=window)` (unit DC gain) in namespace `xp`. Designed once per
+    parameter set (cached on the host, and on the device per device: no design and no upload per call)."""
+    key = (int(n_taps), float(cutoff) if np.isscalar(cutoff) else tuple(np.asarray(cutoff, dtype=float).ravel()),
+           float(fs), window if isinstance(window, (str, tuple)) else tuple(np.asarray(window).ravel()),
+           np.dtype(dtype).str)
+    h = _lowpass_host(*key)
+    if xp is np:
+        return h.copy()
+    import cupy as cp
+    dkey = key + (cp.cuda.runtime.getDevice(),)
+    d = _LOWPASS_DEV.get(dkey)
+    if d is None:
+        d = _LOWPASS_DEV[dkey] = cp.asarray(h)
+    return d
 
 
 def rrc_taps(beta: float, sps: int, span: int = 10, xp=np, dtype=np.float32):

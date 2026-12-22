@@ -154,3 +154,62 @@ def test_find_segments_device_read_backs(cp, cupti):
             fn(yd, 1e6, 4e-6, 40e-6, gap_s=2e-6, max_segments=ms, **kw)
             _, c = counted(cupti, fn, yd, 1e6, 4e-6, 40e-6, gap_s=2e-6, max_segments=ms, **kw)
             assert c.get("d2h", 0) == w, (fn.__name__, ms, c)
+
+
+# ------------------------------------------------------------------------------------------------ FSK / paging front ends
+def test_lowpass_taps_cached_equal_firwin():
+    from nacw.core.dsp.filters import lowpass_taps
+    h = lowpass_taps(97, 20e3, 48e3 * 4)
+    assert np.array_equal(h, sps.firwin(97, 20e3, fs=48e3 * 4, window="hamming").astype(np.float32))
+    h[0] = 99.0                                            # the host gets a copy: the cache is not touched
+    assert lowpass_taps(97, 20e3, 48e3 * 4)[0] != 99.0
+
+
+@pytest.mark.gpu
+def test_lowpass_taps_device_no_upload(cp, cupti):
+    from nacw.core.dsp.filters import lowpass_taps
+    lowpass_taps(201, 14e3, 200e3, xp=cp)
+    d, c = counted(cupti, lowpass_taps, 201, 14e3, 200e3, xp=cp)
+    assert c.get("h2d", 0) == 0 and np.array_equal(d.get(), lowpass_taps(201, 14e3, 200e3))
+
+
+@pytest.mark.gpu
+def test_segments_mask_and_hit_table_device(cp, cupti):
+    from nacw.core.dsp.fsk import hit_table
+    from nacw.core.dsp.sync import segments_mask
+    st = np.array([[3, 50, -1], [0, -1, -1]])
+    en = np.array([[10, 70, -1], [5, -1, -1]])
+    cnt = np.array([2, 1])
+    h = segments_mask(st, en, cnt, 100)
+    args = (cp.asarray(st), cp.asarray(en), cp.asarray(cnt), 100)
+    segments_mask(*args)
+    d, c = counted(cupti, segments_mask, *args)
+    assert np.array_equal(h, d.get()) and c.get("d2h", 0) == 0            # was 2 reads (boolean indexing)
+    rng = np.random.default_rng(23)
+    hit = rng.random((3, 2, 50)) < 0.05
+    nerr = rng.integers(0, 4, (3, 2, 50)).astype(np.int16)
+    (ih, eh), (idv, edv) = hit_table(hit, nerr), hit_table(cp.asarray(hit), cp.asarray(nerr))
+    assert all(np.array_equal(a, b) for a, b in zip(ih, np.nonzero(hit))) and np.array_equal(eh, nerr[hit])
+    assert all(np.array_equal(a, b) for a, b in zip(ih, idv)) and np.array_equal(eh, edv)
+    hd, nd = cp.asarray(hit), cp.asarray(nerr)
+    _, c = counted(cupti, hit_table, hd, nd)
+    assert c.get("d2h", 0) == 2                                           # the count and one packed table
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("wid", ["pocsag", "flex"])
+def test_paging_front_end_device_equals_host(cp, wid):
+    """The per-burst DC (8th / 92nd percentile midpoint) by one segmented percentile on the device: the same DC as the
+    host's per-burst np.percentile."""
+    from nacw.core import registry
+    from nacw.core.capture import SnippetSource
+    from nacw.core.dsp.paging_fe import paging_front_end
+    sy, ver = registry.synth(wid), registry.verifier(wid)
+    case = sy.case(np.random.default_rng(24), 20.0)
+    src = SnippetSource(case.iq, case.fs, case.fc_hz)
+    em = type("E", (), {"fc": case.fc_hz, "bw": case.bw_hz, "source": src})()
+    y, f, _ = src.extract(ver.centres(em)[0], ver.bandwidth_hz, ver.oversample)
+    h = paging_front_end(np.asarray(y, np.complex64), f)
+    d = paging_front_end(cp.asarray(np.asarray(y, np.complex64)), f)
+    assert np.array_equal(h.start, d.start) and np.array_equal(h.end, d.end)
+    np.testing.assert_allclose(d.dc, h.dc, rtol=0, atol=1e-3 * max(1.0, float(np.abs(h.dc).max())))
