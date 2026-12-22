@@ -252,7 +252,8 @@ def verify_emissions(ver, ems: list, cands: list | None = None) -> list:
 FRONTS_SIZE = 16
 FRONTS = CutCache(FRONTS_SIZE)
 CUT_BANDWIDTH_HZ, CUT_OVERSAMPLE = 20e6, 1.0
-FE_ROW_BYTES_FACTOR = 12.0       # device bytes held by ppdu.front_end per byte of its rows (measured, see the report)
+FE_ROW_BYTES_FACTOR = 15.0       # device bytes held by a ppdu.front_end call per byte of its rows, the rows included
+                                 # (CuPy pool peak on real cuts of the 100 MSps capture, 1-16 rows of 0.02-0.5 s: 12-15)
 
 
 def front_ends(X, fs: float, rows: list) -> list:
