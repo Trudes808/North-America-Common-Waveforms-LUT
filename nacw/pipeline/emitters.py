@@ -62,7 +62,8 @@ MAX_PEAKS = 96                # narrow peaks tried per record, strongest first
 LTE_RASTER = 100e3
 LTE_EDGE = 0.54e6             # half of LTE's central six resource blocks
 LTE_CARRIERS_IN_BOUND = 15    # the carriers lte_downlink's own bound already counts
-NR_WINDOW, NR_STEP = 12e6, 6e6
+NR_WINDOW, NR_STEP = 12e6, 4e6      # an SS/PBCH block at 30 kHz is 7.2 MHz wide: windows overlap by more than that
+LTE_WIDTHS = (1.08e6, 2.7e6, 4.5e6, 9.0e6, 13.5e6, 18.0e6)      # what 1.4 to 20 MHz carriers occupy
 PSD_N, PSD_FRAMES = 1 << 20, 16
 
 
@@ -364,7 +365,12 @@ def _resource_blocks(e: Emitter) -> int | None:
 
 def _lte_band(e: Emitter, sp: Spectrum) -> None:
     rb = _resource_blocks(e)
-    e.f_lo, e.f_hi = (e.fc - 90e3 * int(rb), e.fc + 90e3 * int(rb)) if rb else sp.extent(e.fc, LTE_EDGE, 9.1e6)
+    if rb:
+        w = 180e3 * int(rb)
+    else:                                                 # no MIB: the widest standard carrier the block around it holds,
+        lo, hi = sp.extent(e.fc, LTE_EDGE, 9.1e6)         # symmetric about the centre as every LTE carrier is
+        w = max([x for x in LTE_WIDTHS if x <= 2.2 * min(e.fc - lo, hi - e.fc)] or [LTE_WIDTHS[0]])
+    e.f_lo, e.f_hi = e.fc - 0.5 * w, e.fc + 0.5 * w
 
 
 def _clip_to_band(e: Emitter) -> None:
@@ -447,7 +453,9 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
         fm = _run("fm_broadcast", capiq, _fm_centres(sp, cover, bands_of("fm_broadcast"), known), by_wave["fm_broadcast"][0])
         level = {e.fc: sp.mean_db(e.fc - 50e3, e.fc + 50e3) for e in fm + [k for k in known if k.waveform == "fm_broadcast"]}
         fm = [e for e in fm if not any(0 < abs(f - e.fc) <= FM_SKIRT_HZ and level[f] >= level[e.fc] + FM_SKIRT_DB for f in level)]
-        found += fm + _run("hd_radio_fm", capiq, [e.fc for e in fm], by_wave["fm_broadcast"][0])
+        hd = {e.fc for e in known if e.waveform == "hd_radio_fm"}
+        stations = sorted(e.fc for e in fm + [k for k in known if k.waveform == "fm_broadcast"] if e.fc not in hd)
+        found += fm + _run("hd_radio_fm", capiq, stations, by_wave["fm_broadcast"][0])
     if "atsc_tv" in by_wave:
         from ..stage2_verify.waveforms.atsc_tv import CHANNEL_CENTRES_HZ
         cs = [f for f in CHANNEL_CENTRES_HZ if cover.fraction(f - 2.8e6, f + 2.8e6) >= 0.3 and abs(f - capiq.fc) + 3e6 <= 0.5 * capiq.rate
@@ -485,13 +493,6 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
         for e in lte_all:
             _lte_band(e, sp)
             _clip_to_band(e)
-        sized = [e for e in lte_all if _resource_blocks(e)]
-        for e in lte_all:                                 # a carrier without a decoded width ends where a sized one begins
-            for c in sized if not _resource_blocks(e) else []:
-                if c.fc > e.fc:
-                    e.f_hi = min(e.f_hi, max(c.f_lo, e.fc + LTE_EDGE))
-                else:
-                    e.f_lo = max(e.f_lo, min(c.f_hi, e.fc - LTE_EDGE))
         nr = _nr(capiq, bands_of("nr_fr1_dl"), entry_of("nr_fr1_dl"), known)
         found += nr
         for e in [k for k in known if k.waveform == "nr_fr1_dl"] + nr:

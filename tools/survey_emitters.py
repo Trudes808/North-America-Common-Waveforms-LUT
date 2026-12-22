@@ -10,7 +10,7 @@ instead of through a detector box and stage 1:
     12.5 kHz raster of 851-869 MHz, FLEX on that of 929-932 MHz, Mode S, UAT, the NB-IoT anchor above each LTE carrier;
   * LTE: the PSS / SSS verifier on every 100 kHz raster point of the US downlink bands inside the look, each verified
     centre (the best of its 500 kHz neighbourhood) handed to the MIB demodulator;
-  * NR: the SSB verifier on 12 MHz windows every 6 MHz over the downlink and TDD bands, then the PBCH demodulator.
+  * NR: the SSB verifier on 12 MHz windows every 4 MHz over the downlink and TDD bands, then the PBCH demodulator.
 
 So an emitter listed here at a level `nacw classify` does not reach on the same look was lost by the detector's boxes,
 by stage 1, or by how the pipeline uses a box; one missing here is not in the recording at a strength the stages need.
@@ -76,7 +76,7 @@ def nr_carriers(cap: CaptureIQ, lo: float, hi: float) -> list[dict]:
     ver, dem = registry.verifier("nr_fr1_dl"), registry.demodulator("nr_fr1_dl")
     out: list[dict] = []
     for a, b in _inside(NR_BANDS, lo, hi):
-        for f0 in np.arange(a, max(b - 6e6, a + 1), 6e6):
+        for f0 in np.arange(a, max(b - 6e6, a + 1), 4e6):
             em = Emission(source=cap, f_lo=f0, f_hi=min(f0 + 12e6, hi), t0=0.0, t1=min(1.0, cap.duration))
             with stage_engine.stage_scope():
                 v = ver.verify(em)
@@ -154,6 +154,7 @@ def main(argv=None) -> int:
     ap.add_argument("--min-rate", type=float, default=0.0)
     ap.add_argument("--max-rate", type=float, default=float("inf"))
     ap.add_argument("--only", nargs="*", default=None, help="only these fixed-channel waveforms")
+    ap.add_argument("--nr-only", action="store_true")
     ap.add_argument("--backend", default="cupy", choices=("cupy", "numpy"))
     ap.add_argument("--wait-gpu", type=float, default=0.0)
     a = ap.parse_args(argv)
@@ -170,8 +171,8 @@ def main(argv=None) -> int:
         dtype = json.loads(next(Path(x.data_root).glob("*.sigmf-meta")).read_text())["global"]["core:datatype"]
         cap = CaptureIQ(Path(x.data_root) / f"{x.stem}.sigmf-data", dtype, x.rate, x.fc, backend=a.backend)
         with stage_engine.engine("device" if a.backend == "cupy" else "host"):
-            cells = lte_carriers(cap, lo, hi) + nr_carriers(cap, lo, hi)
-            res[x.id] = fixed_channels(cap, lo, hi, a.only) + (cells + nbiot_anchors(cap, cells) if not a.only else [])
+            cells = [] if a.only else (lte_carriers(cap, lo, hi) if not a.nr_only else []) + nr_carriers(cap, lo, hi)
+            res[x.id] = cells if a.nr_only else fixed_channels(cap, lo, hi, a.only) + cells + nbiot_anchors(cap, cells)
         cap.free()
         print(x.id, flush=True)
         for c in res[x.id]:
