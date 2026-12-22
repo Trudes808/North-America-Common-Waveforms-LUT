@@ -2102,12 +2102,16 @@ class LiveClassifier(Intake, LiveEmitters):
         self._absorb_fragments(e)                        # pieces of a carrier that arrived while it waited to confirm
         self.stats["settled"] += 1
         self._done_pending(e)
+        self._queue_siblings(e)
+        if e.level == Level.CONFIRMED and self.cfg.identity_followups > 0 and self._missing_identity(e):
+            self._follow_queue.setdefault(e.eid, self.now)
+
+    def _queue_siblings(self, e: Entry) -> None:
+        """The coexisting waveforms of this entry's record are due for a first probe (those not looked for yet)."""
         if self.cfg.siblings and e.kind != "sibling" and e.level >= Level.CANDIDATE:
             for w in self._siblings_of(e):
                 if w not in e.absent:
                     self._sib_queue.setdefault((e.eid, w), self.now)
-        if e.level == Level.CONFIRMED and self.cfg.identity_followups > 0 and self._missing_identity(e):
-            self._follow_queue.setdefault(e.eid, self.now)
 
     def _park(self, e: Entry, why: str) -> None:
         if e.kind == "child":

@@ -711,6 +711,8 @@ class LiveEmitters:
             s.eid = b.emitters[-1][1]
         if w in CELLS:
             self._emit_extents(b)
+        if (x := self.ledger.entries.get(s.eid)) is not None:
+            self._queue_siblings(x)                        # beside a station that is verified, without waiting for it to confirm
         b.version += 1
 
     # ------------------------------------------------------------------ how wide is it
@@ -767,6 +769,11 @@ class LiveEmitters:
             w = x.waveform_id
             f_lo, f_hi = (x.carrier[0] - 0.5 * x.carrier[1], x.carrier[0] + 0.5 * x.carrier[1]) if x.carrier else (x.fc - 0.5 * BAND[w], x.fc + 0.5 * BAND[w])
             keep.append((Emitter(w, b.record_at(w, x.fc), x.fc, f_lo, f_hi, x.level, x.confidence, None, x.integrity_bits, "ledger"), x.eid))
+            if x.state == "pending" and x.stage == "swept" and x.look != b.look and w != "nr_fr1_dl":
+                # verified in a look the receiver left before it confirmed: its longer searches go on here
+                b.spots.setdefault(w, []).append(Spot(w, x.fc, b.record_at(w, x.fc), f_lo, f_hi, P_FIRST[w], n=1, level=x.level, eid=x.eid))
+                b.listed[w] += 1
+                x.look = b.look
         b.emitters = keep
 
     def _emit_retire(self, b: Band) -> None:

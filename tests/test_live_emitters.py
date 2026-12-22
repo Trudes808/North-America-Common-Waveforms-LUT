@@ -138,6 +138,23 @@ def test_the_search_is_paid_for(tmp_path, library, monkeypatch):
     assert not v8.verified and d8 is None and v.verified
 
 
+def test_a_retune_does_not_strand_a_verified_station(tmp_path, library, monkeypatch):
+    """A look ends before its station could confirm; the next look at the same band (another recording) goes on with it, and the
+    waveforms beside it are probed without waiting for that."""
+    fc = 95.0e6
+    a = recording(tmp_path, "a", fc, [("fm_broadcast", 94.7e6, 200e3)], dur=0.28)
+    b = recording(tmp_path, "b", fc, [("fm_broadcast", 94.7e6, 200e3)], seed=6, dur=1.0)
+    judge = live_emitters._judge
+    monkeypatch.setattr(live_emitters, "_judge", lambda w, v, d, *x: judge(w, v, None, *x))          # nothing decoded yet: verified at best
+    live = live_run(capture(a, fc, [(94.6e6, 94.8e6)], dur=0.28), library, loops=1)
+    monkeypatch.setattr(live_emitters, "_judge", judge)
+    e, = held(live, "fm_broadcast")
+    assert "hd_radio_fm" in e.absent or live.stats["siblings_tried"] >= 1
+    assert e.state == "pending" and e.stage == "swept"
+    replay(live, [Play("other", capture(b, fc, [(94.6e6, 94.8e6)], dur=1.0), 2)], 1000.0, warm_up=False)
+    assert e.state == "settled" and e.look == "other" and len(held(live, "fm_broadcast")) == 1
+
+
 def test_no_debt_is_made_before_the_first_searches(tmp_path, library):
     """The stations need a quarter second of signal; until then boxes that can only be described wait, so that the search starts
     with its credit. A box under the search is `sighted` meanwhile."""
