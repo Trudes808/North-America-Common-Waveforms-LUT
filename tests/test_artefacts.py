@@ -16,7 +16,7 @@ from nacw.pipeline import leftovers as lo
 from nacw.pipeline.boxes import HOW_OWN, BoxLabel
 
 FS, SECONDS = 20e6, 0.25
-CLOCK = 890.88e6                     # 29 x 30.72 MHz: the X410's clock tree, on no grid of the N320
+CLOCK = 952.32e6                     # 31 x 30.72 MHz: the X410's clock tree, on no grid of the N320
 BIN, ROW, FRAME = FS / 1024, 25e-6, 0.0125
 
 
@@ -53,18 +53,18 @@ def run(iq, boxes, library):
 
 
 def test_a_clock_line_is_a_best_guess_at_the_receiver_and_never_more(tmp_path, library):
-    fc, n = 886e6, int(FS * SECONDS)
+    fc, n = 948e6, int(FS * SECONDS)
     iq = recording(tmp_path, noise(n) + tone(CLOCK, fc, 0.1, n), fc)
     out, (n_art, n_band, _) = run(iq, [box(CLOCK, 0.2e6, 0.05 + 0.0125 * k, 0.002, fc) for k in range(6)], library)
     assert (n_art, n_band) == (6, 0)
     for b in out:
         assert b.label == "~receiver_clock_line" and b.level == Level.CANDIDATE and b.waveform == "" and b.how == af.HOW_ARTEFACT
-        assert "30.72 MHz clock tree x 29" in b.evidence
+        assert "30.72 MHz clock tree x 31" in b.evidence
 
 
 @pytest.mark.parametrize("case", ["off the grid", "modulated", "a burst on top", "another radio", "no radio", "too wide", "labelled"])
 def test_what_is_not_a_clock_line_stays_as_it_was(tmp_path, library, case):
-    fc, n = 886e6, int(FS * SECONDS)
+    fc, n = 948e6, int(FS * SECONDS)
     x, f, w, hw, kw = noise(n), CLOCK, 0.2e6, "USRP X410", {}
     if case == "off the grid":
         f = CLOCK + 37e3
@@ -198,7 +198,7 @@ def test_a_guess_at_the_centre_gives_way_only_to_a_line(tmp_path, library):
 
 def test_packets_that_cross_a_line_stay_its_contents(tmp_path, library):
     """A box on a clock line that holds a confirmed packet: the line's when the line holds its power, with the packet listed; open when not."""
-    fc, n = 886e6, int(FS * SECONDS)
+    fc, n = 948e6, int(FS * SECONDS)
     x = noise(n) + tone(CLOCK, fc, 0.1, n)
     a, b = int(0.055 * FS), int(0.0554 * FS)
     burst = np.convolve(noise(b - a, 5), np.sinc(np.arange(-200, 201) / 20.0) / 20.0, "same")[: b - a] * np.exp(2j * np.pi * (CLOCK - fc) * np.arange(b - a) / FS)
