@@ -170,11 +170,14 @@ class CaptureIQ:
             self._whole = None
 
     def extract(self, f_abs_center: float, bw: float, oversample: float = 2.5, t0: float = 0.0, t1: float | None = None):
-        """Band-pass + mix + decimate by overlap-save FFT: returns (y complex64, fs, t_start_s)."""
+        """Band-pass + mix + decimate by overlap-save FFT: returns (y complex64, fs, t_start_s). NumPy arrays, except
+        inside a stage-2/3 call on the device engine (core.stage_engine) with the CuPy backend: the channelizer's own
+        CuPy arrays (the same values, without the copy to the host)."""
         if self.backend not in (None, "legacy"):
+            from . import stage_engine
             from .backend import to_host
             y, fs, ts = self.channelizer().extract(f_abs_center, bw, oversample, t0, t1)
-            return to_host(y), fs, ts
+            return (y if stage_engine.device_arrays() else to_host(y)), fs, ts
         q = 1
         target = oversample * bw
         while self.rate / (q * 2) >= target and q * 2 <= CHUNK // 32:
@@ -204,6 +207,43 @@ class CaptureIQ:
         return y[max(a, 0): max(b, 0)], fs, n0 / self.rate
 
 
+def prefetch_cuts(items) -> int:
+    """Phase 8P: on the device engine, inside a stage call (core.stage_engine.device_arrays), cut every (emission, fc, bw,
+    oversample) of `items` that its emission has not cut yet, one Channelizer.extract_many per recording, into the
+    emission's cache under the key Emission.extract_cached reads (which then applies its own rules: min_s, whole()).
+    The recording is a CaptureIQ on the CuPy backend, or a window view of one (the live loop's WindowSource: `base`,
+    `w0`, `w1`, mapped as WindowSource.extract maps them). Returns the number of cuts made. On the host engine nothing
+    is done: every cut is made alone, as the reference makes it (NumPy's FFT over several rows is not bit-for-bit the
+    FFT of each row alone; CuPy's cuFFT gave identical rows here, phase 8P report)."""
+    from . import stage_engine
+    if not stage_engine.device_arrays():
+        return 0
+    groups: dict = {}
+    for em, fc, bw, oversample in items:
+        key = em.cut_key(fc, bw, oversample)
+        if key in em.cache:
+            continue
+        src = em.source
+        if isinstance(src, CaptureIQ):
+            base, off, req = src, 0.0, (fc, bw, oversample, em.t0, em.t1)
+        elif isinstance(getattr(src, "base", None), CaptureIQ) and hasattr(src, "w0") and hasattr(src, "w1"):
+            base, off = src.base, float(src.w0)
+            a = src.w0 + max(0.0, em.t0)
+            b = src.w1 if em.t1 is None else min(src.w0 + em.t1, src.w1)
+            req = (fc, bw, oversample, a, max(a, b))
+        else:
+            continue
+        if base.backend != "cupy":
+            continue
+        groups.setdefault(id(base), (base, []))[1].append((em, key, req, off))
+    n = 0
+    for base, lst in groups.values():
+        for (em, key, _, off), (y, fs, ts) in zip(lst, base.channelizer().extract_many([r for _, _, r, _ in lst])):
+            em.cache[key] = (y, fs, ts - off)
+            n += 1
+    return n
+
+
 # =========================================================================================== in-memory snippet
 class SnippetSource:
     """An IQSource over one complex array already in memory (a detector snippet): `iq` at `rate`, centred on `fc`.
@@ -225,7 +265,19 @@ class SnippetSource:
         return self.n / self.rate
 
     def extract(self, f_center: float, bw: float, oversample: float = 2.5, t0: float = 0.0, t1: float | None = None):
-        """Same contract as CaptureIQ.extract: (y complex64 at fs ~ oversample x bw, fs, t_start_s)."""
+        """Same contract as CaptureIQ.extract: (y complex64 at fs ~ oversample x bw, fs, t_start_s). Inside a stage-2/3
+        call on the device engine (core.stage_engine) with the CuPy backend the cut is uploaded (one copy of the band,
+        not of the snippet)."""
+        y, fs, ts = self._extract(f_center, bw, oversample, t0, t1)
+        from . import stage_engine
+        if stage_engine.device_arrays():
+            from .backend import default_xp, to_xp
+            xp = default_xp()
+            if xp is not np:
+                y = to_xp(y, xp)
+        return y, fs, ts
+
+    def _extract(self, f_center: float, bw: float, oversample: float, t0: float, t1: float | None):
         df = f_center - self.fc
         if abs(df) + 0.5 * bw > 0.5 * self.rate * (1.0 + 1e-9):
             raise OutOfSpan(f"{f_center / 1e6:.6f} MHz +- {bw / 2e3:.1f} kHz is not inside the snippet "

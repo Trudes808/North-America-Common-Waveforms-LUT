@@ -87,6 +87,11 @@ class Emission:
         return self.source.extract(self.fc if f_center is None else f_center, self.bw if bw is None else bw,
                                    oversample, self.t0 if t0 is None else t0, self.t1 if t1 is None else t1)
 
+    def cut_key(self, f_center: float, bw: float, oversample: float = 2.5) -> tuple:
+        """The key of a cut in `cache` (extract_cached): the band, the emission's window and the stage engine."""
+        from .stage_engine import array_kind
+        return ("extract", float(f_center), float(bw), float(oversample), self.t0, self.t1, array_kind())
+
     def extract_cached(self, f_center: float, bw: float, oversample: float = 2.5, min_s: float = 0.0):
         """`extract` over the emission's own time window, remembered in `cache`: a verifier and the demodulator of
         the same waveform cut the same band once (stage 2 hands its band to stage 3 without a second extraction).
@@ -95,8 +100,12 @@ class Emission:
         recording (t1 None) whose source analyses only part of it (a CaptureIQ past max_samples: 0.137 s of a 491.52 MSps
         second) gets this band cut from the whole recording instead (`source.whole()`) when the analysed part is
         shorter than `min_s`; the longer cut replaces the short one under the same key, so the demodulator decodes the
-        band the verifier saw. A window given explicitly (t1 set: a live detection, a snippet) is never extended."""
-        key = ("extract", float(f_center), float(bw), float(oversample), self.t0, self.t1)
+        band the verifier saw. A window given explicitly (t1 set: a live detection, a snippet) is never extended.
+
+        Phase 8P: inside a stage-2/3 call on the device engine (core.stage_engine) the source serves device arrays;
+        the key carries the engine (stage_engine.array_kind), so a host cut is never handed to the device engine or
+        the reverse."""
+        key = self.cut_key(f_center, bw, oversample)
         if key not in self.cache:
             self.cache[key] = self.extract(f_center, bw, oversample)
         y, fs, _ = self.cache[key]
@@ -212,6 +221,21 @@ class DemodResult:
     depth: str = ""                                        # D1 physical, D2 link (checks pass), D3 content, D4 payload state
     events: list[Event] | None = None                      # the checks that passed, placed in the source (bits each)
     search: dict = field(default_factory=dict)             # the size of the search ("tried"), for the bits of a subset
+
+
+@dataclass
+class StageRow:
+    """One (emission, carrier) a stage is asked about: one row of a batch (phase 8P; Verifier.verify_rows,
+    Demodulator.demod_rows). The row's samples are row r of the batch's X, its first `n_valid` samples (the rest is zero
+    padding); `t_start` is the cut's start time in the source (the third value of Emission.extract_cached), which the
+    caller's place() applies to the row's result."""
+
+    em: Emission                      # box, window, meta (spans, track); its cache holds the row's cut, as for verify()
+    fc: float                         # carrier centre of this row (one of Verifier.centres(em) / Demodulator.centres(em, ver))
+    t_start: float = 0.0
+    n_valid: int = 0
+    cand: Candidate | None = None
+    ver: VerifyResult | None = None   # stage 3 only: the row's own verify result (its handoff, usable_handoff)
 
 
 @dataclass

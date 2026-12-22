@@ -347,6 +347,37 @@ def band_cover(events: list, f_lo: float, f_hi: float, min_hz: float = 0.0) -> f
     return min(1.0, max(tot, one) / w)
 
 
+# ----------------------------------------------------------------------------------------------- one emission, several waveforms
+# Phase 8P. The waveforms a record marks as coexisting (`coexist:`) are parts of ONE emission with the record's main
+# waveform (`waveforms:`): an FM station's analog carrier and its HD Radio sidebands (and SAME in its audio), an LTE cell
+# and its LTE-M or its NB-IoT anchor in the guard band. The box rule applies this both ways:
+#   * covering a box: the main waveform's own events and its coexisting waveforms' own events in the box cover it together
+#     (emission_cover: the union of their bands, which is the sum of their covers where they lie side by side as the
+#     analog carrier and the sidebands do, an overlap counted once), and the box takes the MAIN waveform's label at the
+#     main waveform's own level;
+#   * a coexisting waveform is never a competing label: where the best result of a box is a coexisting waveform and the
+#     record's main waveform reaches verified in the box, the main waveform takes the box at its own level, the part
+#     listed in `also` (_one_box); a box of an always-on track whose contents (events narrower than the box) are a
+#     coexisting waveform of the track's own record keeps the track's label, the contents still reported (`contains`,
+#     label_boxes; the track row's `coexist` column lists them as before).
+def coexisting_parts(it: Pooled) -> list[str]:
+    """The coexisting waveforms of a pooled result's record, when its waveform is that record's main waveform."""
+    e = it.entry or {}
+    if it.waveform not in (e.get("waveforms") or []):
+        return []
+    return [w for w in (e.get("coexist") or []) if w != it.waveform]
+
+
+def emission_cover(it: Pooled, events: list, own_by_wf: dict, f_lo: float, f_hi: float, min_hz: float = 0.0) -> float:
+    """The cover (band_cover) of a main waveform's own events in a box together with its record's coexisting waveforms'
+    own events there (own_by_wf: waveform -> its own events in the box). 0 for a waveform that is not its record's main
+    waveform, or without coexisting events in the box."""
+    co = [w for w in coexisting_parts(it) if own_by_wf.get(w)]
+    if not co:
+        return 0.0
+    return band_cover(list(events) + [x for w in co for x in own_by_wf[w]], f_lo, f_hi, min_hz)
+
+
 def _merge_contents(contents: list) -> list:
     """[(waveform, Level, events)] one per waveform (best level, most events), best level first."""
     best: dict = {}
@@ -400,13 +431,15 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
         t_level = Level[row["level"].upper()] if row and row.get("level") else Level.DETECTED
         t_label = bare(row["estimate"]) if row and row.get("estimate") not in (None, "", "signal") else ""
         tsup = Support.of(t, observed) if t.regions else None
+        rec_parts = _record_parts(pool, row.get("entry", "") if row else "")   # phase 8P: the track record's coexisting waveforms
         regs = sorted(t.regions, key=lambda r: (r.t0, r.f_lo))
         labs = []
         for k, reg in enumerate(regs):
             b = _one_box(reg, t.tid, k, pool, idx, ids, observed, cl, cover, quantum.get(float(reg.bin_hz), 0.0))
             if b.level < Level.VERIFIED or (tsup is not None and tsup.always_on and b.level < t_level):
                 t_wave = cl.waveform_id if (cl is not None and t_level >= Level.VERIFIED) else ""
-                if b.contains and b.contains[0][0] != t_wave:
+                parts_only = bool(tsup is not None and tsup.always_on and b.contains and b.contains[0][0] in rec_parts)
+                if b.contains and b.contains[0][0] != t_wave and not parts_only:
                     # round 3: nothing explains the box's band, but its time holds verified events of a waveform that
                     # is not the track's own: the box is reported as holding them (contains), never labelled by them
                     w0, lv0, n0 = b.contains[0]
@@ -427,6 +460,16 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
             labs.append(b)
         out[t.tid] = labs
     return out
+
+
+def _record_parts(pool: ResultPool, entry_id: str) -> set:
+    """The coexisting waveforms of record `entry_id` (as the pool holds the record: every result keeps its record)."""
+    if not entry_id:
+        return set()
+    for it in pool.items:
+        if (it.entry or {}).get("id") == entry_id:
+            return set(it.entry.get("coexist") or [])
+    return set()
 
 
 BOX_QUANTUM_MIN_BOXES = 20          # the narrowest box sets the step only among at least this many boxes
@@ -485,6 +528,11 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
         b.owned[w] = (max(nv, len(o["v"])), max(nd, len(o["d"])))
     results = []          # (rank, item, v, d, level, conf, why, how, n_events, linked, pooled index)
     contents = []         # (waveform, level, events) of the results too narrow to explain the box's band
+    min_box = float(min_hz if min_hz is not None else (getattr(reg, "bin_hz", 0.0) or 0.0))
+    own_by_wf: dict = {}  # waveform -> its own events in this box, over every pooled result (phase 8P: coexisting parts)
+    for i, o in own.items():
+        own_by_wf.setdefault(pool.items[i].waveform, []).extend(o["v"] + o["d"])
+    combined: dict = {}   # waveform -> the cover of its record's whole emission (itself and its coexisting waveforms)
     for i, o in own.items():
         it = pool.items[i]
         v = it.v
@@ -509,8 +557,10 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
         n_ev = max(len(o["v"]), len(o["d"]))
         mine = 1 if (track_cl is not None and it.waveform == track_cl.waveform_id) else 0
         rank = (int(level), mine, 1 if it.role == "ladder" else 0, round(conf, 6), n_ev)
-        cov = band_cover(o["v"] + o["d"], reg.f_lo, reg.f_hi, float(min_hz if min_hz is not None else (getattr(reg, "bin_hz", 0.0) or 0.0)))
+        cov = band_cover(o["v"] + o["d"], reg.f_lo, reg.f_hi, min_box)
         b.covers[it.waveform] = max(b.covers.get(it.waveform, 0.0), cov)
+        cov = max(cov, emission_cover(it, o["v"] + o["d"], own_by_wf, reg.f_lo, reg.f_hi, min_box))
+        combined[it.waveform] = max(combined.get(it.waveform, 0.0), cov)
         if cov < BAND_COVER_MIN:                            # it is inside the box, not the box: contents
             if level >= Level.VERIFIED:
                 contents.append((it.waveform, level, n_ev))
@@ -521,10 +571,18 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
         b.n_events = max((n for _, _, n in contents), default=0)
         return b
     results.sort(key=lambda x: x[0], reverse=True)
+    # phase 8P: a record's coexisting waveforms are parts of its main waveform's emission, never a competing label: where
+    # the best result is such a part and the record's main waveform reaches verified in the box, the main waveform takes the
+    # box at its own level (the part stays listed in `also`)
+    if results[0][4] >= Level.VERIFIED:
+        main = next((r for r in results[1:] if r[4] >= Level.VERIFIED and results[0][1].waveform in coexisting_parts(r[1])), None)
+        if main is not None:
+            results.remove(main)
+            results.insert(0, main)
     rank, it, v, d, level, conf, why, how, n_ev, linked, i_best = results[0]
     b.n_events = n_ev
     b.n_split = len({(round(e.t0, 7), round(e.f_lo)) for e in own[i_best]["v"] + own[i_best]["d"]} & pieces)
-    b.cover = b.covers.get(it.waveform, 0.0)
+    b.cover = combined.get(it.waveform, b.covers.get(it.waveform, 0.0))
     if level < Level.VERIFIED:
         return b
     b.label = written(_label_for(it, d, track_cl), level)

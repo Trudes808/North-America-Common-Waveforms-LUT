@@ -18,6 +18,8 @@ float32 input (`row_percentiles` in segments.py); float64 data in float64.
 """
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 
 from ..backend import on_gpu, xp_of
@@ -329,6 +331,121 @@ def bincount_rows(idx, nbins: int):
     if flat.shape[0] == 0:
         return xp.zeros((B, nbins), dtype=xp.int64)
     return xp.bincount(flat, minlength=B * nbins).reshape(B, nbins).astype(xp.int64)
+
+
+_ROW_SUM_SRC = r"""
+#include <cupy/complex.cuh>
+template<typename T>
+__device__ void row_sum_real(const T* a, const long long* n, long long N, double* out) {
+    __shared__ double sh[256];
+    const long long r = blockIdx.x;
+    const int t = threadIdx.x;
+    const long long nr = n[r];
+    const T* row = a + r * N;
+    double acc = 0.0;
+    for (long long j = t; j < nr; j += 256) acc += (double)row[j];
+    sh[t] = acc;
+    __syncthreads();
+    for (int s = 128; s > 0; s >>= 1) { if (t < s) sh[t] += sh[t + s]; __syncthreads(); }
+    if (t == 0) out[r] = sh[0];
+}
+template<typename T>
+__device__ void row_sum_cplx(const complex<T>* a, const long long* n, long long N, double* out) {
+    __shared__ double sr[256];
+    __shared__ double si[256];
+    const long long r = blockIdx.x;
+    const int t = threadIdx.x;
+    const long long nr = n[r];
+    const complex<T>* row = a + r * N;
+    double ar = 0.0, ai = 0.0;
+    for (long long j = t; j < nr; j += 256) { ar += (double)row[j].real(); ai += (double)row[j].imag(); }
+    sr[t] = ar; si[t] = ai;
+    __syncthreads();
+    for (int s = 128; s > 0; s >>= 1) { if (t < s) { sr[t] += sr[t + s]; si[t] += si[t + s]; } __syncthreads(); }
+    if (t == 0) { out[2 * r] = sr[0]; out[2 * r + 1] = si[0]; }
+}
+extern "C" __global__ void nacw_row_sum_f32(const float* a, const long long* n, long long N, double* out) { row_sum_real<float>(a, n, N, out); }
+extern "C" __global__ void nacw_row_sum_f64(const double* a, const long long* n, long long N, double* out) { row_sum_real<double>(a, n, N, out); }
+extern "C" __global__ void nacw_row_sum_c64(const complex<float>* a, const long long* n, long long N, double* out) { row_sum_cplx<float>(a, n, N, out); }
+extern "C" __global__ void nacw_row_sum_c128(const complex<double>* a, const long long* n, long long N, double* out) { row_sum_cplx<double>(a, n, N, out); }
+"""
+
+
+@lru_cache(maxsize=1)
+def _row_sum_module():
+    import cupy as cp
+    return cp.RawModule(code=_ROW_SUM_SRC, options=("--std=c++17",))
+
+
+def row_sums(a, n=None):
+    """Sum of the first n[r] entries of every row of a `(R, N)` real or complex array, independent of the entries past
+    n[r] and of N (n None: all N). The result has a's dtype (float32 for float32, as `a.sum(axis=1)`).
+    NumPy: the rows are grouped by n and each group summed as `a[rows, :n].sum(axis=1)`, which equals the sum of a row of
+    width n exactly (NumPy's pairwise summation depends on the row width, so zero padding changes the last bits).
+    CuPy: one block of 256 threads per row in a fixed order (float64 accumulation): the result depends on the row's own
+    entries only (CuPy's own sums also change with the padded width, measured), so a row gives the same sum alone and in
+    any batch."""
+    xp = xp_of(a)
+    R, N = a.shape
+    if xp is np:
+        if n is None:
+            return a.sum(axis=1)
+        nh = np.minimum(np.asarray(n, dtype=np.int64).reshape(R), N)
+        out = np.zeros(R, dtype=a[:0].sum(axis=1).dtype)
+        for m in np.unique(nh):
+            rows = np.flatnonzero(nh == m)
+            out[rows] = a[rows, : int(m)].sum(axis=1) if m > 0 else 0
+        return out
+    nd = xp.full(R, N, dtype=xp.int64) if n is None else xp.minimum(xp.asarray(n, dtype=xp.int64).reshape(R), N)
+    ac = xp.ascontiguousarray(a)
+    kind = {np.dtype(np.float32): "f32", np.dtype(np.float64): "f64", np.dtype(np.complex64): "c64",
+            np.dtype(np.complex128): "c128"}.get(np.dtype(ac.dtype))
+    if kind is None:                                   # integers and booleans: exact in any order
+        return xp.where(xp.arange(N, dtype=xp.int64)[None, :] < nd[:, None], ac, 0).sum(axis=1)
+    cplx = kind.startswith("c")
+    out = xp.zeros(2 * R if cplx else R, dtype=xp.float64)
+    if R:
+        _row_sum_module().get_function("nacw_row_sum_" + kind)((R,), (256,), (ac, nd, np.int64(N), out))
+    if cplx:
+        out = out[0::2] + 1j * out[1::2]
+        return out.astype(xp.complex64 if kind == "c64" else xp.complex128)
+    return out.astype(xp.float32 if kind == "f32" else xp.float64)
+
+
+@lru_cache(maxsize=1)
+def _seq_sum_kernel():
+    import cupy as cp
+    return cp.ElementwiseKernel(
+        "raw float64 w, raw int64 start", "float64 out",
+        """
+        double acc = 0.0;
+        const long long e = start[i + 1];
+        for (long long j = start[i]; j < e; ++j) acc += w[j];
+        out = acc;
+        """, "nacw_bincount_sum_seq")
+
+
+def bincount_sum(idx, weights, n_bins: int):
+    """`np.bincount(idx, weights, minlength=n_bins)` (float64 sums of the weights per bin; every idx in [0, n_bins)),
+    deterministic on both backends. NumPy's own call on the host. On CuPy the weights are put in bin order by a stable
+    sort and every bin is summed in float64, in increasing index, by one thread: NumPy's order of addition, so equal
+    inputs give bit-equal sums. CuPy's `bincount(weights=)` adds by float atomics (`atomicAdd`, installed
+    cupy/_statistics/histogram.py), so its sums depend on thread scheduling and change from call to call."""
+    xp = xp_of(idx)
+    n_bins = int(n_bins)
+    if xp is np:
+        return np.bincount(idx, weights=weights, minlength=n_bins)
+    k = idx.reshape(-1).astype(xp.int64, copy=False)
+    w = xp.asarray(weights).reshape(-1).astype(xp.float64, copy=False)
+    out = xp.empty(n_bins, dtype=xp.float64)
+    if n_bins == 0:
+        return out
+    kd = xp.int32 if n_bins < (1 << 31) - 1 else xp.int64   # 32-bit keys sort about twice as fast
+    k = k.astype(kd)
+    order = xp.argsort(k)                                  # CuPy's argsort is stable (radix sort)
+    start = xp.searchsorted(k[order], xp.arange(n_bins + 1, dtype=kd)).astype(xp.int64, copy=False)
+    _seq_sum_kernel()(xp.ascontiguousarray(w[order]), start, out)
+    return out
 
 
 def uniform_reflect(h, size: int):

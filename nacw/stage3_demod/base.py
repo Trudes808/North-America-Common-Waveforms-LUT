@@ -164,6 +164,14 @@ class Demodulator:
     all_channels: bool = False
     search_constants: tuple[str, ...] = ()
 
+    def __init_subclass__(cls, **kw):
+        """Phase 8P: every waveform's demod_iq is guarded as the verifiers' verify_iq is (core.stage_engine.guarded)."""
+        super().__init_subclass__(**kw)
+        fn = cls.__dict__.get("demod_iq")
+        if fn is not None and not getattr(fn, "_stage_guarded", False):
+            from ..core.stage_engine import guarded
+            cls.demod_iq = guarded(fn, "demod_iq")
+
     def verified_channels(self, ver: VerifyResult | None) -> list[float] | None:
         """The carriers stage 3 decodes after a verification: every verified channel (all_channels, a merged result), else
         the verifier's one carrier; None without a verified result."""
@@ -215,6 +223,34 @@ class Demodulator:
         """Demodulate one extracted band (complex baseband at `fs`, carrier nominally at 0 Hz)."""
         raise NotImplementedError
 
+    # ---------------------------------------------------------------------------------- the batched contract (phase 8P)
+    # As the verifier's (nacw/stage2_verify/base.py): demod_rows returns one result per row, each equal to demod_iq on that
+    # row alone with the row's own verify result (StageRow.ver); the default is that loop; run_rows is what the pipeline
+    # calls (native batches on the device engine only).
+    rows_native: bool = False
+    max_rows: int = 64
+    row_bytes_factor: float = 1.0
+
+    def demod_rows(self, X, fs: float, rows: list) -> list[DemodResult]:
+        """Stage 3 on R rows at once (layout as Verifier.verify_rows); rows[r].ver is the row's verify result. Returns one
+        DemodResult per row, equal to demod_iq(X[r][:n_valid], fs, rows[r].fc, rows[r].ver). Default: that loop."""
+        return [self.row_result(X[r], fs, row) for r, row in enumerate(rows)]
+
+    def row_result(self, x, fs: float, row) -> DemodResult:
+        """demod_iq on one row, an exception turned into demod()'s "error ..." result."""
+        try:
+            return self.demod_iq(x if not row.n_valid or len(x) == row.n_valid else x[: row.n_valid], fs, row.fc, row.ver)
+        except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture (counted: core.stage_engine)
+            return self.error_result(ex)
+
+    def error_result(self, ex: Exception) -> DemodResult:
+        return DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
+
+    def run_rows(self, X, fs: float, rows: list) -> list[DemodResult]:
+        """Verifier.run_rows for stage 3 (site demod_rows)."""
+        from ..stage2_verify.base import _run_rows
+        return _run_rows(self, X, fs, rows, self.demod_rows, "demod_rows")
+
     def check_events(self, events: list[Event], search: dict) -> tuple[float, bool, bool]:
         """(integrity bits, ok, weak) of a set of this waveform's passed checks, found by a search of size `search`
         (DemodResult.search: "tried"). The whole-band result and a track's own subset both come from here. Default: the
@@ -262,6 +298,71 @@ class Demodulator:
             r.events = [self.window_event(fc, t_start, t_start + dur, bits=float(r.integrity_bits))]
         return r
 
+    def demod_many(self, ems: list, vers: list | None = None) -> list[DemodResult]:
+        """demod() of many emissions at once (phase 8P; Verifier.verify_many for stage 3): one result per emission, equal to
+        demod(em, ver). The base carrier loop runs over all emissions together (one run_rows call per pass and rate, each
+        row with its emission's verify result); a waveform with its own demod() is called on each emission in turn."""
+        vers = list(vers) if vers is not None else [None] * len(ems)
+        if type(self).demod is not Demodulator.demod:
+            return [self.demod(em, v) for em, v in zip(ems, vers)]
+        from ..core.capture import prefetch_cuts
+        from ..core.types import StageRow
+        from ..stage2_verify.base import _by_rate
+        t_start = time.time()
+        out: list = [None] * len(ems)
+        sts = []
+        for i, (em, ver) in enumerate(zip(ems, vers)):
+            if em.snr_db is not None and em.snr_db < self.min_snr_db:
+                out[i] = DemodResult(self.waveform_id, attempted=False, evidence=f"skipped (SNR {em.snr_db:.0f} dB)")
+                continue
+            chans = self.verified_channels(ver)
+            sts.append({"i": i, "em": em, "ver": ver, "fcs": self.centres(em, ver), "k": 0, "best": None, "done_r": [],
+                        "every": chans is not None and len(chans) > 1, "done": False})
+        live = [st for st in sts if st["fcs"]]
+        while live:
+            prefetch_cuts([(st["em"], st["fcs"][st["k"]], self.bandwidth_hz, self.oversample) for st in live])
+            rows = []
+            for st in live:
+                while st["k"] < len(st["fcs"]):
+                    fc = st["fcs"][st["k"]]
+                    st["k"] += 1
+                    try:
+                        iq, fs, ts = st["em"].extract_cached(fc, self.bandwidth_hz, self.oversample, min_s=self.min_duration_s)
+                    except OutOfSpan:
+                        continue
+                    if len(iq) < 256:
+                        continue
+                    rows.append((st, iq, fs, ts, fc))
+                    break
+            for fs, grp in _by_rate(rows).items():
+                res = self.run_rows([g[1] for g in grp], fs,
+                                    [StageRow(g[0]["em"], g[4], float(g[3] or 0.0), len(g[1]), ver=g[0]["ver"]) for g in grp])
+                for (st, iq, _, ts, fc), r in zip(grp, res):
+                    r.attempted = True
+                    r.fields.setdefault("fc_hz", fc)
+                    self.place(r, fc, float(ts or 0.0), len(iq), fs)
+                    st["done_r"].append(r)
+                    best = st["best"]
+                    if best is None or (r.ok and not best.ok) or (r.ok == best.ok and r.n_ok > best.n_ok):
+                        st["best"] = r
+                    if r.ok and not r.weak and not st["every"]:
+                        st["done"] = True
+            live = [st for st in live if not st["done"] and st["k"] < len(st["fcs"])]
+        dt = (time.time() - t_start) / max(len(ems), 1)
+        for st in sts:
+            best = st["best"]
+            if st["every"] and len(st["done_r"]) > 1:
+                best = self.merge_channels(st["done_r"])
+            if best is None:
+                out[st["i"]] = DemodResult(self.waveform_id, attempted=False, evidence="box centre not on a decodable channel")
+                continue
+            best.seconds = dt
+            out[st["i"]] = best
+        for i, r in enumerate(out):
+            if r is not None and r.seconds == 0.0 and not r.attempted and "SNR" in r.evidence:
+                r.seconds = dt
+        return out
+
     def demod(self, em: Emission, ver: VerifyResult | None = None) -> DemodResult:
         """Try each carrier candidate; return the first full decode, else the best partial result. `seconds` of the
         result is the time of the whole call (extraction and every candidate)."""
@@ -282,8 +383,8 @@ class Demodulator:
                 continue
             try:
                 r = self.demod_iq(iq, fs, fc, ver)
-            except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture
-                r = DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
+            except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture (counted: core.stage_engine)
+                r = self.error_result(ex)
             r.attempted = True
             r.fields.setdefault("fc_hz", fc)
             self.place(r, fc, float(ts or 0.0), len(iq), fs)

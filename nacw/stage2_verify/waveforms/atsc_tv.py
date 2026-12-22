@@ -177,11 +177,34 @@ class AtscTvVerifier(Verifier):
         cov = [c for c in CHANNEL_CENTRES_HZ if min(hi, c + 3e6) - max(lo, c - 3e6) >= 3e6]
         return sorted(cov, key=lambda c: abs(c - em.fc))
 
+    # phase 8P: the batched contract (stage2_verify.base.Verifier.verify_rows), native: one front end and one search over
+    # the rows of a call (both take (B, N); the audit of phase 8A measured them row-invariant, 21x over the host at 32
+    # rows). Rows of one call share a length: the caller groups them, and a group of other lengths is cut to its own.
+    rows_native = True
+    row_bytes_factor = 10.0           # pool peak of one verify call / its row's bytes (phase 8A: 28 MB for a 3 MB cut)
+
+    def verify_rows(self, X, fs, rows):
+        from ...core.backend import xp_of
+        nmax = int(MAX_WINDOW_S * fs)
+        out = [None] * len(rows)
+        groups: dict[int, list[int]] = {}
+        for i, row in enumerate(rows):
+            groups.setdefault(min(int(row.n_valid or len(X[i])), nmax), []).append(i)
+        for n, ids in groups.items():
+            xp = xp_of(X[ids[0]])
+            fe = front_end(xp.stack([X[i][:n] for i in ids]), fs)
+            for b, (i, r) in enumerate(zip(ids, search(fe))):
+                out[i] = self._result(fe, r, b, fs, rows[i].fc)
+        return out
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
-        r = search(fe)[0]
+        return self._result(fe, search(fe)[0], 0, fs, fc)
+
+    def _result(self, fe, r, row, fs, fc):
+        """The VerifyResult of row `row` of a front end and its search result `r` (verify_iq: row 0 of one)."""
         ok_field = r["compared"] > 0
-        events = field_events(fe, fs, fc, r)
+        events = field_events(fe, fs, fc, r, row)
         size = {"log10_hyp": r["log10_hyp"]}
         lp = self.bound_events(events, size) if ok_field else None
         meas = {k: r[k] for k in ("pilot_offset_hz", "pilot_snr_db", "comb_z", "clock_ppm", "mer_unequalised_db",
@@ -198,7 +221,7 @@ class AtscTvVerifier(Verifier):
         else:
             ev = "no whole field sync in the window"
         handoff = {"field_phase": r["field_phase"], "parity0": r["parity0"], "n_fields": r["n_fields"],
-                   "n_segments": r["n_segments"], "_front_end": fe}
+                   "n_segments": r["n_segments"], "_front_end": fe, "_fe_row": row}
         return self.result(lp, score=float(r["agree"] - r["compared"] / 2), evidence=ev, measurements=meas, handoff=handoff,
                            events=events, search=size)
 

@@ -45,6 +45,7 @@ import numpy as np
 
 from ..backend import to_host, xp_of
 from ._util import fft_of
+from .ragged import row_sums
 
 # ------------------------------------------------------------------------------------------ numerology (1011s 3.5)
 FS = 744187.5                       # 2048 x subcarrier spacing
@@ -306,25 +307,39 @@ def cp_timing(z, n_valid: int | None = None) -> CpTiming:
                     to_host(xp.abs(pk) / xp.maximum(med, 1e-30)).astype(np.float64), int(per))
 
 
-def ofdm_symbols(z, t0, cfo_hz, n_sym: int | None = None, s0: int = 0, n_valid: int | None = None):
+def ofdm_symbols(z, t0, cfo_hz, n_sym: int | None = None, s0: int = 0, n_valid: int | None = None,
+                 per_row: bool = False):
     """FFT grids of the OFDM symbols starting at t0 + 2160 (s0 + s): CFO removed with the absolute sample index,
     pulse folded (first 112 samples x sin + last 112 x cos), unscaled 2048-point FFT. (B, n_sym, 2048) or
-    (n_sym, 2048) for a 1-D z. Symbols must lie inside the first n_valid samples."""
+    (n_sym, 2048) for a 1-D z. Symbols must lie inside the first n_valid samples.
+
+    By default every row gets the symbol count of the shortest row (n_sym None), so a row's grid depends on the
+    other rows of the call. `per_row=True` (n_sym None) returns `(Y, n_rows)`: each row's own count n_rows (B,) host
+    int64, Y of the largest count with each row's symbols past its own count zero; row b's first n_rows[b] symbols
+    equal a call on that row alone. `n_valid` may then be per row."""
     xp = xp_of(z)
     F = fft_of(z)
     one = z.ndim == 1
     z2 = z[None, :] if one else z
     B, n = z2.shape
-    nv = n if n_valid is None else min(n, int(n_valid))
     t0h = np.broadcast_to(np.asarray(t0, dtype=np.int64).reshape(-1), (B,))
+    n_rows = None
+    if per_row and n_sym is None:
+        nvr = np.minimum(np.broadcast_to(np.asarray(n if n_valid is None else n_valid, dtype=np.int64).reshape(-1), (B,)), n)
+        n_rows = np.maximum((nvr - t0h) // NSYM - s0, 0).astype(np.int64)
+        n_sym = int(n_rows.max()) if B else 0
+    nv = n if n_valid is None or per_row else min(n, int(n_valid))
     if n_sym is None:
         n_sym = int(np.min((nv - t0h) // NSYM)) - s0
     n_sym = max(int(n_sym), 0)
     if n_sym == 0:
         out = xp.zeros((B, 0, NFFT), dtype=xp.complex64)
-        return out[0] if one else out
+        out = out[0] if one else out
+        return (out, np.zeros(B, np.int64) if n_rows is None else n_rows) if per_row else out
     starts = t0h[:, None] + (s0 + np.arange(n_sym))[None, :] * NSYM                          # (B, n_sym) host
     idx = xp.asarray(starts)[:, :, None] + xp.arange(NSYM)[None, None, :]
+    if n_rows is not None:                    # symbols past a row's own count: read in range, zeroed below
+        idx = xp.minimum(idx, n - 1)
     seg = xp.take_along_axis(z2, idx.reshape(B, -1), axis=-1).reshape(B, n_sym, NSYM)
     f = np.broadcast_to(np.asarray(cfo_hz, dtype=np.float64).reshape(-1), (B,))
     c0 = (f[:, None] / FS) * starts                                                          # cycles at each start (host)
@@ -336,6 +351,11 @@ def ofdm_symbols(z, t0, cfo_hz, n_sym: int | None = None, s0: int = 0, n_valid: 
     u = seg[..., :NFFT] * sh[None, None, :NFFT]
     u[..., :NCP] += seg[..., NFFT:] * sh[None, None, NFFT:]
     Y = F.fft(u, axis=-1).astype(xp.complex64)
+    if n_rows is not None:
+        Y = xp.where(xp.asarray(np.arange(n_sym)[None, :] < n_rows[:, None])[:, :, None], Y, 0).astype(xp.complex64)
+        return (Y[0] if one else Y), n_rows
+    if per_row:
+        return (Y[0] if one else Y), np.full(B, n_sym, dtype=np.int64)
     return Y[0] if one else Y
 
 
@@ -349,28 +369,43 @@ def bins(subcarriers, shift: int) -> np.ndarray:
 class SyncScores:
     shifts: np.ndarray              # (S,) integer CFO shifts tried
     agree: np.ndarray               # (B, S, 32, 2, 3) agreements: shift x alignment x flip x set (both, lower, upper)
-    n: np.ndarray                   # (32, 3) checks per alignment and set (same for every row / shift / flip)
+    n: np.ndarray                   # (32, 3) checks per alignment and set (same for every row / shift / flip); with
+                                    # per-row symbol counts (sync_scores(n_sym=)) (B, 32, 3), each row's own
     theta: np.ndarray               # (B, S) residual common rotation per symbol (rad) taken from sum D^2
-    n_sym: int
+    n_sym: object                   # int, or (B,) host int64 per row
 
 
-def sync_scores(Y, shifts, ref_sc=MP1_REF_SC, ref_side=MP1_REF_SIDE, ref_rsid=MP1_REF_RSID) -> SyncScores:
+def sync_scores(Y, shifts, ref_sc=MP1_REF_SC, ref_side=MP1_REF_SIDE, ref_rsid=MP1_REF_RSID, n_sym=None) -> SyncScores:
     """Hard DBPSK decisions sign Re(D e^-j theta), D = Y[s, k] conj(Y[s - 1, k]) on every reference subcarrier,
     compared with the known transitions of the system control sequence at every block alignment (32), both
     polarities of theta (theta is estimated from sum D^2, which is blind to the signs) and every integer shift.
-    Under circular noise the decisions are independent fair coins, so an agreement count is Binomial(n, 1/2)."""
+    Under circular noise the decisions are independent fair coins, so an agreement count is Binomial(n, 1/2).
+
+    `n_sym` ((B,) host ints, from `ofdm_symbols(per_row=True)`): each row uses only its own first n_sym[b] symbols
+    (theta, decisions and the check counts `n`, then (B, 32, 3)), so a row's scores equal a call on that row alone.
+    On the device the sum D^2 is taken by `ragged.row_sums` in both forms (a sum that does not depend on padding)."""
     xp = xp_of(Y)
     Y3 = Y[None] if Y.ndim == 2 else Y
-    B, n_sym, _ = Y3.shape
+    B, n_max, _ = Y3.shape
+    nr = None if n_sym is None else np.broadcast_to(np.asarray(n_sym, dtype=np.int64).reshape(-1), (B,))
     shifts = np.asarray(shifts, dtype=np.int64)
     S, R = len(shifts), len(ref_sc)
     kk = (ref_sc[None, :] + shifts[:, None]) % NFFT                                    # (S, R)
-    Yr = Y3[:, :, xp.asarray(kk.reshape(-1))].reshape(B, n_sym, S, R).transpose(0, 2, 1, 3)   # (B, S, n_sym, R)
+    Yr = Y3[:, :, xp.asarray(kk.reshape(-1))].reshape(B, n_max, S, R).transpose(0, 2, 1, 3)   # (B, S, n_sym, R)
     D = Yr[:, :, 1:, :] * xp.conj(Yr[:, :, :-1, :])                                    # transition into symbol s = 1..
-    D2 = (D * D).sum(axis=(2, 3))
+    if nr is None and xp is np:
+        D2 = (D * D).sum(axis=(2, 3))
+    else:
+        L = max(n_max - 1, 0)
+        width = None if nr is None else np.repeat(np.maximum(nr - 1, 0) * R, S)
+        D2 = row_sums(xp.ascontiguousarray((D * D).reshape(B * S, L * R)),
+                      None if width is None else xp.asarray(width)).reshape(B, S)
     theta = 0.5 * xp.angle(D2)                                                          # (B, S)
     h = xp.sign(xp.real(D * xp.exp(-1j * theta)[:, :, None, None])).astype(xp.float32)  # (B, S, n_sym - 1, R)
     h = xp.where(h == 0, xp.float32(1), h)
+    if nr is not None:                                                                  # no decision past a row's end
+        dv = np.arange(max(n_max - 1, 0))[None, :] < (nr - 1)[:, None]                 # (B, n_sym - 1) host
+        h = xp.where(xp.asarray(dv)[:, None, :, None], h, xp.float32(0))
     h2 = h[:, :, :-1, :] * h[:, :, 1:, :]                                               # pair starting at symbol s
     P, Q = _pattern_host(tuple(int(v) for v in ref_rsid))
     # fold over symbol index mod 32 (symbol s = 1 + d for decision d)
@@ -382,23 +417,36 @@ def sync_scores(Y, shifts, ref_sc=MP1_REF_SC, ref_side=MP1_REF_SIDE, ref_rsid=MP
         return xp.einsum("bslr,lq->bsqr", a, xp.asarray(oh)), oh.sum(axis=0)
     H1, cnt1 = fold(h, 1)
     H2, cnt2 = fold(h2, 1)
+    if nr is not None:                        # per row: decisions d < n - 1 and pairs d < n - 2 counted per q
+        def counts(Lr):
+            q = (1 + np.arange(max(n_max, 1))) % BLKSZ
+            ok = np.arange(max(n_max, 1))[None, :] < Lr[:, None]
+            return np.stack([np.bincount(q[o], minlength=BLKSZ) for o in ok]).astype(np.float64)   # (B, 32)
+        cnt1, cnt2 = counts(np.maximum(nr - 1, 0)), counts(np.maximum(nr - 2, 0))
     # circulant patterns: row of symbol s under alignment a is (s - a) mod 32
     rows = (np.arange(BLKSZ)[None, :] - np.arange(BLKSZ)[:, None]) % BLKSZ              # (a, q)
     Pa, Qa = P[rows], Q[rows]                                                            # (a, q, R)
     sets = [np.ones(R, bool), np.asarray(ref_side) == 0, np.asarray(ref_side) == 1]
     agree = xp.zeros((B, S, BLKSZ, 2, 3), dtype=xp.float64)
-    n_chk = np.zeros((BLKSZ, 3))
+    n_chk = np.zeros((BLKSZ, 3)) if nr is None else np.zeros((B, BLKSZ, 3))
     for si, msk in enumerate(sets):
         Pm, Qm = Pa * msk[None, None, :], Qa * msk[None, None, :]
         s1 = xp.einsum("aqr,bsqr->bsa", xp.asarray(Pm), H1)
         s2 = xp.einsum("aqr,bsqr->bsa", xp.asarray(Qm), H2)
-        n1 = (np.abs(Pm) * cnt1[None, :, None]).sum(axis=(1, 2))
-        n2 = (np.abs(Qm) * cnt2[None, :, None]).sum(axis=(1, 2))
-        n_chk[:, si] = n1 + n2
-        nn1, nn2 = xp.asarray(n1)[None, None, :], xp.asarray(n2)[None, None, :]
+        if nr is None:
+            n1 = (np.abs(Pm) * cnt1[None, :, None]).sum(axis=(1, 2))
+            n2 = (np.abs(Qm) * cnt2[None, :, None]).sum(axis=(1, 2))
+            n_chk[:, si] = n1 + n2
+            nn1, nn2 = xp.asarray(n1)[None, None, :], xp.asarray(n2)[None, None, :]
+        else:                                  # (B, 32): every row's own counts (integers: exact in any order)
+            n1 = (np.abs(Pm)[None] * cnt1[:, None, :, None]).sum(axis=(2, 3))
+            n2 = (np.abs(Qm)[None] * cnt2[:, None, :, None]).sum(axis=(2, 3))
+            n_chk[:, :, si] = n1 + n2
+            nn1, nn2 = xp.asarray(n1)[:, None, :], xp.asarray(n2)[:, None, :]
         agree[:, :, :, 0, si] = 0.5 * (nn1 + s1) + 0.5 * (nn2 + s2)
         agree[:, :, :, 1, si] = 0.5 * (nn1 - s1) + 0.5 * (nn2 + s2)
-    return SyncScores(shifts, to_host(agree), n_chk, to_host(theta).astype(np.float64), int(n_sym))
+    return SyncScores(shifts, to_host(agree), n_chk, to_host(theta).astype(np.float64),
+                      int(n_max) if nr is None else nr.copy())
 
 
 def log10_binom_tail(n: int, k: int) -> float:

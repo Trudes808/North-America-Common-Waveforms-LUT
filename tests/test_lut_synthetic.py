@@ -41,12 +41,14 @@ from pathlib import Path
 import pytest
 
 from nacw import cli
+from nacw.core import stage_engine
 from nacw.core.backend import gpu_available
 from nacw.core.library import entry_by_id, load_library
 from nacw.core.sigmf_io import ALTERNATIVES_SEP, estimate_labels
 from nacw.stage1_lut import measure_batch as mb
 
-from tests._helpers import DATA, LADDER_COLUMNS, batch_normalized, compare_regions, pinned_summaries_only, read_rows, sdw_columns
+from tests._helpers import (DATA, LADDER_COLUMNS, batch_normalized, compare_regions, device_normalized, pinned_summaries_only, read_rows,
+                            sdw_columns)
 from tools.evaluate_ladder_changes import compare_regions as stage1_check
 
 HERE = Path(__file__).resolve().parent
@@ -57,9 +59,9 @@ def generate(out: Path, draws: int = 3, dur: float = 1.0, snr=(10.0, 30.0), seed
     cli.main(argv + (["--entries", *entries] if entries else []))
 
 
-def classify(out: Path, report: Path, attempt_decode: bool = True, measure: str | None = None) -> None:
+def classify(out: Path, report: Path, attempt_decode: bool = True, measure: str | None = None, stages: str | None = None) -> None:
     cli.main(["classify", str(out), "--no-write", "--report-dir", str(report), "--quiet"] + (["--attempt-decode"] if attempt_decode else [])
-             + (["--measure", measure] if measure else []))
+             + (["--measure", measure] if measure else []) + (["--stages", stages] if stages else []))
 
 
 def open_alternatives(r: dict) -> list[dict]:
@@ -209,23 +211,28 @@ def synth_dir(tmp_path_factory) -> Path:
 # integrity bits, payload, encryption, decode attempts, alternatives and resolved_by identical; verified_by, the decode
 # summary and each alternative's stage-2 text equal under the measured-number rule (_helpers.measured_text_diff); no
 # batch fell back.
-ENGINES = [pytest.param(("legacy", None), id="legacy"), pytest.param(("batch", "numpy"), id="batch-numpy"),
-           pytest.param(("batch", "cupy"), id="batch-cupy", marks=pytest.mark.gpu)]
+# The three cases above run stages 2 / 3 on host arrays (`--stages host`); batch-cupy-device (phase 8P) hands them the
+# channelizer's CuPy arrays and is compared under the device rule (_helpers.device_normalized: also every printed log10
+# Pfa within 0.1; the named KNOWN_DEVICE_FLIPS, empty) and must have no failed stage call (core.stage_engine.FALLBACKS).
+ENGINES = [pytest.param(("legacy", None, "host"), id="legacy"), pytest.param(("batch", "numpy", "host"), id="batch-numpy"),
+           pytest.param(("batch", "cupy", "host"), id="batch-cupy", marks=pytest.mark.gpu),
+           pytest.param(("batch", "cupy", "device"), id="batch-cupy-device", marks=pytest.mark.gpu)]
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize("engine", ENGINES)
 def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(engine, synth_dir, tmp_path_factory, monkeypatch):
-    measure, backend = engine
+    measure, backend, stages = engine
     if backend == "cupy" and not gpu_available():
         pytest.skip("no GPU")
     if backend:
         monkeypatch.setenv("NACW_BACKEND", backend)
     pinned = read_rows(DATA / "lut_synthetic_rows_ladder.csv")
     out = synth_dir
-    report = tmp_path_factory.mktemp(f"lut_synth_report_{measure}_{backend}")
+    report = tmp_path_factory.mktemp(f"lut_synth_report_{measure}_{backend}_{stages}")
     mb.reset_fallbacks()
-    classify(out, report, measure=measure)
+    stage_engine.reset_fallbacks()
+    classify(out, report, measure=measure, stages=stages)
     new_regions = read_rows(report / "lut_regions.csv")
     corrected = read_rows(DATA / "lut_synth_regions_corrected.csv")
     old_regions = read_rows(DATA / "lut_synth_regions_ladder.csv")
@@ -240,13 +247,16 @@ def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(engine, synth_d
         assert [tuple(r[c] for c in RESULT_COLUMNS) for r in pinned] == [tuple(str(r[c]) for c in RESULT_COLUMNS) for r in results]
     else:
         assert mb.fallback_count() == 0, mb.FALLBACKS["events"]       # every batch was measured by the batch path
-        _, s1 = stage1_check(corrected, batch_normalized(corrected, new_regions, sdw_cols)[0], "synthetic")
+        if stages == "device":                                         # no stage call failed on the device (phase 8P)
+            assert stage_engine.fallback_count() == 0, stage_engine.fallback_events()
+        norm = device_normalized if stages == "device" else batch_normalized
+        _, s1 = stage1_check(corrected, norm(corrected, new_regions, sdw_cols)[0], "synthetic")
         assert s1 == [], "\n".join(s1)
-        new_lad, _ = batch_normalized(old_regions, new_regions, sdw_cols)
+        new_lad, _ = norm(old_regions, new_regions, sdw_cols)
         new_lad = pinned_summaries_only(old_regions, new_lad)
         diffs = compare_regions(old_regions, new_lad, LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
         assert diffs == [], "\n".join(diffs)
-        res_n, _ = batch_normalized(pinned, [{k: str(v) for k, v in r.items()} for r in results], [])
+        res_n, _ = norm(pinned, [{k: str(v) for k, v in r.items()} for r in results], [])
         assert [tuple(r[c] for c in RESULT_COLUMNS) for r in pinned] == [tuple(r[c] for c in RESULT_COLUMNS) for r in res_n]
     assert not any(r["status"] == "wrong" for r in results)
     assert all(int(r["n_bursts"]) == 0 for r in results if r["status"] == "none")     # nothing was transmitted there

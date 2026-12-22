@@ -4,6 +4,9 @@ Batch convention: every primitive takes arrays of shape `(..., N)`; internally t
 one batch axis `(B, N)` with `flat()` and restored with `unflat()`. Per-row parameters are scalars or arrays of
 the batch shape, turned into `(B,)` device arrays by `per_row()`.
 
+FFT lengths that set a grid come from `fft_len(n)` on both backends (SciPy's rule), so the grid is the same on the host
+and the device; linear convolutions take each backend's fastest length (`conv_len`), which changes only rounding.
+
 FFTs go through `fft_of(x)`: `scipy.fft` on NumPy and `cupyx.scipy.fft` on CuPy. On this platform (CuPy 14.3,
 CUDA 13) `cupy.fft.ifft` / `irfft` first offer the transform to nvmath-python, whose plan fails with
 CUFFT_INTERNAL_ERROR on every call (about 5 ms and a warning each time) before CuPy falls back to its own plan;
@@ -24,6 +27,39 @@ else:  # pragma: no cover
     _cp = None
 
 
+def conv_len(n: int, F) -> int:
+    """The padded FFT length of a LINEAR convolution or correlation (zero-padded past the support, so the result does
+    not depend on the length except in rounding): each backend's own fastest length, `F.next_fast_len(n)` of the FFT
+    module `F` (`fft_of`). On the host this is SciPy's rule, exactly `fft_len`; on the device cupyx's 7-smooth rule,
+    which cuFFT runs 1.0x to 1.6x faster than the 11-smooth length (measured, phase 8S). Where a length sets a grid
+    (a periodogram's bins) use `fft_len`, the same on both backends."""
+    return int(F.next_fast_len(int(n)))
+
+
+_DEVICE_CONST: "OrderedDict" = None
+
+
+def device_const(key, make_host, max_entries: int = 32):
+    """A constant table on the current CuPy device, made once per key from `make_host()` (a NumPy array) and kept
+    (least recently used first out, at most `max_entries`): host-built index tables, windows and filters are uploaded
+    once instead of on every call. The caller must not modify the returned array."""
+    global _DEVICE_CONST
+    from collections import OrderedDict
+    import cupy as cp
+    if _DEVICE_CONST is None:
+        _DEVICE_CONST = OrderedDict()
+    k = (key, cp.cuda.runtime.getDevice())
+    a = _DEVICE_CONST.get(k)
+    if a is None:
+        a = cp.asarray(make_host())
+        _DEVICE_CONST[k] = a
+        while len(_DEVICE_CONST) > max_entries:
+            _DEVICE_CONST.popitem(last=False)
+    else:
+        _DEVICE_CONST.move_to_end(k)
+    return a
+
+
 def fft_of(a):
     """scipy.fft or cupyx.scipy.fft, matching `a`."""
     if on_gpu(a):
@@ -31,6 +67,18 @@ def fft_of(a):
         return f
     import scipy.fft as f
     return f
+
+
+@lru_cache(maxsize=4096)
+def fft_len(n: int, real: bool = False) -> int:
+    """The FFT length for `n` samples, the same on both backends: SciPy's `next_fast_len(n, real)` (11-smooth for
+    complex transforms, 5-smooth with `real=True`). `cupyx.scipy.fft.next_fast_len` picks 7-smooth lengths and so a
+    different length for many n (3 990 000 -> 3 991 680 on SciPy, 4 000 000 on CuPy); where the length sets a
+    frequency grid (a periodogram's bins) that moved device measurements against the host. The host keeps exactly the
+    length it always had; cuFFT on 11-smooth lengths was measured at 1.0x to 1.6x the time of the 7-smooth length
+    (CuPy 14.3, CUDA 13, GB10; phase 8S)."""
+    import scipy.fft as sf
+    return int(sf.next_fast_len(int(n), real=bool(real)))
 
 
 def flat(x):

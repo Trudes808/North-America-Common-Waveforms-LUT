@@ -150,7 +150,7 @@ def _corr_normal(zr, zi, a, nl: int, xp, F):
     z[m + tau], tau = 0 .. nl - 1; a (nb, L) the targets at m (0 where none). Returns (R (nb, D, D) float64,
     p (nb, D) float64), D = 2 nl + 1 (Re taps, Im taps, constant)."""
     nb, L = zr.shape
-    nfft = int(F.next_fast_len(L + nl + 1, real=True))
+    nfft = int(F.next_fast_len(L + nl + 1, real=True))     # linear: each backend's fastest
     Xr = F.rfft(zr, nfft, axis=1)
     Xi = F.rfft(zi, nfft, axis=1)
     A = F.rfft(a, nfft, axis=1)
@@ -181,7 +181,7 @@ def _apply(zr, zi, c, nl: int, n_out: int, xp, F):
     """y[m] = sum_tau cr zr[m + tau] + ci zi[m + tau] + d and the quadrature yq[m] = sum cr zi[m + tau] - ci zr[m + tau],
     m < n_out, rows (nb, L), via FFT. Returns (y, yq) (nb, n_out) float32."""
     nb, L = zr.shape
-    nfft = int(F.next_fast_len(L + nl, real=True))
+    nfft = int(F.next_fast_len(L + nl, real=True))         # linear: each backend's fastest
     cr = c[:, :nl].astype(xp.float32)
     ci = c[:, nl: 2 * nl].astype(xp.float32)
     d = c[:, -1].astype(xp.float32)

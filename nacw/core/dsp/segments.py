@@ -41,17 +41,23 @@ class Runs:
 
 
 def runs(mask) -> Runs:
-    """Run-length encode every row of a `(B, N)` boolean mask."""
+    """Run-length encode every row of a `(B, N)` boolean mask. On CuPy: one read-back (the size of one `nonzero` of
+    the run edges, which alternate start, end in row-major order), runs per row by a search of the sorted rows."""
     xp = xp_of(mask)
     B, N = mask.shape
     m = mask.astype(xp.int8)
     z = xp.zeros((B, 1), dtype=xp.int8)
     d = xp.diff(xp.concatenate([z, m, z], axis=1), axis=1)          # (B, N + 1)
-    rs, cs = xp.nonzero(d == 1)
-    _, ce = xp.nonzero(d == -1)
-    rs = rs.astype(xp.int64)
-    count = xp.bincount(rs, minlength=B).astype(xp.int64) if rs.size else xp.zeros(B, dtype=xp.int64)
-    return Runs(rs, cs.astype(xp.int64), ce.astype(xp.int64), count, B, N)
+    if xp is np:
+        rs, cs = xp.nonzero(d == 1)
+        _, ce = xp.nonzero(d == -1)
+        rs = rs.astype(xp.int64)
+        count = xp.bincount(rs, minlength=B).astype(xp.int64) if rs.size else xp.zeros(B, dtype=xp.int64)
+        return Runs(rs, cs.astype(xp.int64), ce.astype(xp.int64), count, B, N)
+    re_, ce_ = xp.nonzero(d)                                         # start, end, start, end, ... per row
+    rs = re_[0::2].astype(xp.int64)
+    count = xp.diff(xp.searchsorted(rs, xp.arange(B + 1, dtype=xp.int64))).astype(xp.int64)
+    return Runs(rs, ce_[0::2].astype(xp.int64), ce_[1::2].astype(xp.int64), count, B, N)
 
 
 def runs_to_mask(row, start, end, shape, xp=None):
@@ -62,8 +68,13 @@ def runs_to_mask(row, start, end, shape, xp=None):
     if row.size:
         ok = end > start
         base = row * (N + 1)
-        xp.add.at(acc, (base + start)[ok], 1)
-        xp.add.at(acc, (base + end)[ok], -1)
+        if xp is np:
+            xp.add.at(acc, (base + start)[ok], 1)
+            xp.add.at(acc, (base + end)[ok], -1)
+        else:                                  # no boolean indexing (its size would be read back): add 0 instead
+            one = ok.astype(xp.int32)
+            xp.add.at(acc, base + xp.where(ok, start, 0), one)
+            xp.add.at(acc, base + xp.where(ok, end, 0), -one)
     return (xp.cumsum(acc.reshape(B, N + 1), axis=1, dtype=xp.int32)[:, :N] > 0)
 
 
@@ -79,8 +90,13 @@ def run_labels(row, start, end, shape, xp=None):
         ids = xp.arange(1, R + 1, dtype=dt)
         ok = end > start
         base = row * N
-        xp.add.at(acc, (base + start)[ok], ids[ok])
-        xp.add.at(acc, (base + end)[ok], -ids[ok])
+        if xp is np:
+            xp.add.at(acc, (base + start)[ok], ids[ok])
+            xp.add.at(acc, (base + end)[ok], -ids[ok])
+        else:                                  # no boolean indexing (its size would be read back): add 0 instead
+            idv = xp.where(ok, ids, 0).astype(dt)
+            xp.add.at(acc, base + xp.where(ok, start, 0), idv)
+            xp.add.at(acc, base + xp.where(ok, end, 0), -idv)
     return xp.cumsum(acc[:-1], dtype=dt) - 1
 
 
@@ -238,8 +254,13 @@ def pad_ragged(values, row, count, k: int | None = None, fill=0):
     first = xp.cumsum(count) - count
     pos = xp.arange(values.shape[0], dtype=xp.int64) - first[row]
     ok = pos < k
-    out[row[ok], pos[ok]] = values[ok]
-    return out, xp.minimum(count, k)
+    if xp is np:
+        out[row[ok], pos[ok]] = values[ok]
+        return out, xp.minimum(count, k)
+    # CuPy: entries past k go to a spare column (no boolean indexing, whose size would be read back)
+    out2 = xp.full((B, k + 1), fill, dtype=values.dtype)
+    out2[row, xp.where(ok, pos, k)] = values
+    return out2[:, :k], xp.minimum(count, k)
 
 
 def compact(x, mask, k: int | None = None, fill=0):
@@ -251,6 +272,11 @@ def compact(x, mask, k: int | None = None, fill=0):
     if k is None:
         k = int(count.max()) if B else 0
     pos = xp.cumsum(mask, axis=1) - 1
+    if xp is not np:          # one scatter of every sample, unselected ones to a spare column: no nonzero, no read-back
+        y = xp.full((B, k + 1), fill, dtype=x.dtype)
+        tgt = xp.where(mask & (pos < k), pos, k)
+        y[xp.arange(B, dtype=xp.int64)[:, None], tgt] = x
+        return y[:, :k], xp.minimum(count, k)
     rows, cols = xp.nonzero(mask)
     y = xp.full((B, k), fill, dtype=x.dtype)
     p = pos[rows, cols]

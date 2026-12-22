@@ -1,8 +1,8 @@
 capture,level,label,how,boxes
 n320_adsb_dme_1078-1102MHz_c1090M_r24p576M_g60_ch1,detected,signal,none,888
-n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1,confirmed,cellular_downlink_700/LTE,always-on track,53
-n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1,verified,~cellular_downlink_700/LTE,always-on track,19
-n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1,detected,signal,contains,1
+n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1,confirmed,cellular_downlink_700/LTE,always-on track,54
+n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1,verified,~cellular_downlink_700/LTE,always-on track,18
+n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1,verified,~cellular_downlink_700/LTE,own events,1
 n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1,detected,signal,none,99
 n320_cell850_uplink_825-835MHz_narrow_c830M_r10p24M_g60_ch1,verified,~cellular_uplink_850/NR,own events,2
 n320_cell850_uplink_825-835MHz_narrow_c830M_r10p24M_g60_ch1,candidate,~cellular_uplink_850,always-on track,6

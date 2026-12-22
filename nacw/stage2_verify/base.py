@@ -136,9 +136,26 @@ class Verifier:
     all_channels: bool = False
     search_constants: tuple[str, ...] = ()   # keys of VerifyResult.search that are not sizes (merge_search keeps them)
 
+    def __init_subclass__(cls, **kw):
+        """Phase 8P: every waveform's verify_iq is guarded (core.stage_engine.guarded): an exception that leaves it is
+        counted (stage_engine.FALLBACKS), and a device call that raises is re-run on host arrays; the caller's handler
+        (the "error ..." result below) is unchanged."""
+        super().__init_subclass__(**kw)
+        fn = cls.__dict__.get("verify_iq")
+        if fn is not None and not getattr(fn, "_stage_guarded", False):
+            from ..core.stage_engine import guarded
+            cls.verify_iq = guarded(fn, "verify_iq")
+
     def centres(self, em: Emission, cand: Candidate | None = None) -> list[float]:
         """Carrier centres worth trying for this detector box."""
         return centres_for(self.centre_rule, em.fc, em.bw, em.source.rate)
+
+    @staticmethod
+    def engine_key() -> str:
+        """The stage engine whose arrays a result is computed from (core.stage_engine.array_kind): the part of the key of
+        every cache of results a waveform keeps across calls, so a host result never answers the device engine."""
+        from ..core.stage_engine import array_kind
+        return array_kind()
 
     def merge_search(self, searches: list[dict]) -> dict:
         """The size of one search over several channels: every size summed (counts of windows, candidates or tries add
@@ -198,6 +215,45 @@ class Verifier:
         """Test the signature in one band (complex baseband at `fs`, carrier nominally at 0 Hz)."""
         raise NotImplementedError
 
+    # ---------------------------------------------------------------------------------- the batched contract (phase 8P)
+    # The pipeline asks a waveform about many (emission, carrier) rows at once: the file ladder's rounds
+    # (pipeline.cascade, one call per waveform and decimation class) and the live loop's steps. `verify_rows` returns one
+    # result per row, each equal to what verify_iq returns on that row alone; the default is exactly that loop. A
+    # waveform with a batched implementation of its own sets rows_native (tests/test_stage_rows.py checks every one that
+    # does against verify_iq row by row); the pipeline uses it on the device engine only (run_rows), so the host engine
+    # stays the exact reference. A row's result must depend on that row's samples alone, never on the rows it shares a
+    # call with, and its `search` holds the size of that row's search (the bound of a track's own events,
+    # pipeline.attribution, carries the penalty of its own search, never of the batch's).
+    rows_native: bool = False         # verify_rows is this waveform's own batched implementation
+    max_rows: int = 64                # rows per verify_rows call ...
+    row_bytes_factor: float = 1.0     # ... and at most MAX_BATCH_BYTES of device memory: a call holds about this many
+                                      # bytes per byte of its rows (tools/audit_gpu_stages.py: pool_peak_mb / row bytes)
+
+    def verify_rows(self, X, fs: float, rows: list) -> list[VerifyResult]:
+        """Stage 2 on R rows at once. X: an (R, N) array or a sequence of R one-dimensional arrays, every row at the same
+        rate fs; row r's samples are X[r][:rows[r].n_valid] (core.types.StageRow). Returns one VerifyResult per row, in row
+        order, equal to verify_iq(X[r][:n_valid], fs, rows[r].fc) (events relative to the row's cut: the caller applies
+        place()); an exception in a row gives that row the "error ..." result verify() makes. Default: that loop."""
+        return [self.row_result(X[r], fs, row) for r, row in enumerate(rows)]
+
+    def row_result(self, x, fs: float, row) -> VerifyResult:
+        """verify_iq on one row (its first n_valid samples), an exception turned into verify()'s "error ..." result."""
+        try:
+            return self.verify_iq(x if not row.n_valid or len(x) == row.n_valid else x[: row.n_valid], fs, row.fc)
+        except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture (counted: core.stage_engine)
+            return self.error_result(ex)
+
+    def error_result(self, ex: Exception) -> VerifyResult:
+        return VerifyResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
+
+    def run_rows(self, X, fs: float, rows: list) -> list[VerifyResult]:
+        """What the pipeline calls for a group of rows (core.stage_engine): on the host engine, or for a waveform without a
+        batched implementation, verify_iq row by row (row_result: the very call verify() makes per carrier); on the
+        device engine a rows_native waveform gets verify_rows in calls of at most max_rows rows and MAX_BATCH_BYTES (rows
+        x their longest length x 8 bytes x row_bytes_factor). A batch that raises is re-run row by row on host arrays,
+        every row recorded (stage_engine.FALLBACKS, site verify_rows)."""
+        return _run_rows(self, X, fs, rows, self.verify_rows, "verify_rows")
+
     def bound_events(self, events: list[Event], search: dict) -> float | None:
         """log10 Pfa of a set of this waveform's events found by a search of size `search` (VerifyResult.search). The
         whole-band result and a track's own subset both come from here, with the whole search's penalty. Default: the
@@ -252,8 +308,8 @@ class Verifier:
                 continue
             try:
                 r = self.verify_iq(iq, fs, fc)
-            except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture
-                r = VerifyResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
+            except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture (counted: core.stage_engine)
+                r = self.error_result(ex)
             r.attempted = True
             r.handoff.setdefault("fc_hz", fc)
             r.handoff.setdefault("fs_hz", fs)
@@ -273,6 +329,73 @@ class Verifier:
         best.seconds = time.time() - t_start
         return best
 
+    def verify_many(self, ems: list, cands: list | None = None) -> list[VerifyResult]:
+        """verify() of many emissions at once (phase 8P: the file ladder's rounds, the live loop's steps): one result per
+        emission, equal to verify(em, cand). A waveform that keeps the base carrier loop gets it run over all emissions
+        together: in each pass, the next carrier of every emission still open is cut (one Channelizer.extract_many per
+        recording on the device engine, core.capture.prefetch_cuts) and the rows of one rate go through one run_rows call;
+        each emission's results are then taken in its carrier order exactly as verify() takes them (first verified, else
+        the lowest bound; all_channels: every verified channel merged). A waveform with its own verify() is called on
+        each emission in turn. `seconds` of each result: the whole call's time shared equally."""
+        cands = list(cands) if cands is not None else [None] * len(ems)
+        if type(self).verify is not Verifier.verify:
+            return [self.verify(em, c) for em, c in zip(ems, cands)]
+        from ..core.capture import prefetch_cuts
+        t_start = time.time()
+        out: list = [None] * len(ems)
+        sts = []
+        for i, (em, cand) in enumerate(zip(ems, cands)):
+            if em.snr_db is not None and em.snr_db < self.min_snr_db:
+                out[i] = self.skipped(f"SNR {em.snr_db:.0f} dB")
+                continue
+            sts.append({"i": i, "em": em, "fcs": self.centres(em, cand), "k": 0, "best": None, "short": None, "tried": [],
+                        "verified": [], "done": False})
+        live = [st for st in sts if st["fcs"]]
+        while live:
+            prefetch_cuts([(st["em"], st["fcs"][st["k"]], self.bandwidth_hz, self.oversample) for st in live])
+            rows = []                                   # (state, iq, fs, ts, fc)
+            for st in live:
+                while st["k"] < len(st["fcs"]):
+                    fc = st["fcs"][st["k"]]
+                    st["k"] += 1
+                    try:
+                        iq, fs, ts = st["em"].extract_cached(fc, self.bandwidth_hz, self.oversample, min_s=self.min_duration_s)
+                    except OutOfSpan:
+                        continue
+                    if len(iq) < 256 or len(iq) < self.min_duration_s * fs:
+                        st["short"] = max(st["short"] or 0.0, len(iq) / fs if fs else 0.0)
+                        continue
+                    rows.append((st, iq, fs, ts, fc))
+                    break
+            for fs, grp in _by_rate(rows).items():
+                from ..core.types import StageRow
+                res = self.run_rows([g[1] for g in grp], fs, [StageRow(g[0]["em"], g[4], float(g[3] or 0.0), len(g[1])) for g in grp])
+                for (st, iq, _, ts, fc), r in zip(grp, res):
+                    r.attempted = True
+                    r.handoff.setdefault("fc_hz", fc)
+                    r.handoff.setdefault("fs_hz", fs)
+                    self.place(r, fc, float(ts or 0.0), len(iq), fs)
+                    st["tried"].append(r)
+                    if st["best"] is None or _better(r, st["best"]):
+                        st["best"] = r
+                    if r.verified:
+                        st["verified"].append(r)
+                        if not self.all_channels:
+                            st["done"] = True
+            live = [st for st in live if not st["done"] and st["k"] < len(st["fcs"])]
+        for st in sts:
+            best = st["best"]
+            if len(st["verified"]) > 1:
+                best = self.merge_channels(st["verified"], st["tried"])
+            if best is None:
+                best = self.skipped("box centre not on a channel of this waveform" if st["short"] is None else
+                                    f"a cut of {st['short']:.3f} s, the signature needs {self.min_duration_s:g} s")
+            out[st["i"]] = best
+        dt = (time.time() - t_start) / max(len(ems), 1)
+        for r in out:
+            r.seconds = dt
+        return out
+
     def result(self, log10_pfa: float | None, score: float = 0.0, evidence: str = "", measurements: dict | None = None,
                handoff: dict | None = None, events: list[Event] | None = None, search: dict | None = None) -> VerifyResult:
         """A VerifyResult whose `verified` follows the bound: log10_pfa <= VERIFY_MAX_LOG10_PFA. `events` (times relative
@@ -284,6 +407,53 @@ class Verifier:
 
     def skipped(self, why: str) -> VerifyResult:
         return VerifyResult(self.waveform_id, attempted=False, evidence=f"skipped ({why})")
+
+
+MAX_BATCH_BYTES = 256 << 20          # device memory one verify_rows / demod_rows call may hold (the channelizer's batch cap)
+
+
+def _by_rate(rows: list) -> dict:
+    """Rows (state, iq, fs, ts, fc) by their rate (one decimation class of a recording), in row order."""
+    out: dict = {}
+    for g in rows:
+        out.setdefault(float(g[2]), []).append(g)
+    return out
+
+
+def rows_per_call(stage, rows: list, n_samples: int) -> int:
+    """Rows of one batched call: at most stage.max_rows, and MAX_BATCH_BYTES over (n_samples x 8 x row_bytes_factor)."""
+    per = max(1, int(n_samples)) * 8 * max(float(getattr(stage, "row_bytes_factor", 1.0) or 1.0), 1e-6)
+    return max(1, min(int(getattr(stage, "max_rows", 64) or 64), int(MAX_BATCH_BYTES // per), len(rows)))
+
+
+def _run_rows(stage, X, fs: float, rows: list, batched, site: str) -> list:
+    """Verifier.run_rows / Demodulator.run_rows."""
+    from ..core import stage_engine
+    if not (getattr(stage, "rows_native", False) and stage_engine.current_engine() == "device") or len(rows) <= 1:
+        return [stage.row_result(X[r], fs, row) for r, row in enumerate(rows)]
+    out: list = [None] * len(rows)
+    order = sorted(range(len(rows)), key=lambda r: -int(rows[r].n_valid or len(X[r])))     # longest first: similar lengths share a call
+    i = 0
+    while i < len(order):
+        n = int(rows[order[i]].n_valid or len(X[order[i]]))
+        ids = order[i: i + rows_per_call(stage, order[i:], n)]
+        i += len(ids)
+        try:
+            res = batched([X[r] for r in ids], fs, [rows[r] for r in ids])
+            if len(res) != len(ids):
+                raise RuntimeError(f"{site} returned {len(res)} results for {len(ids)} rows")
+        except Exception as ex:  # noqa: BLE001  re-run row by row on host arrays, every row recorded
+            if stage_engine.strict_mode():
+                raise stage_engine.StageFailure(f"{stage.waveform_id} {site}: {type(ex).__name__}: {str(ex)[:200]}") from ex
+            from ..core.backend import to_host
+            res = []
+            for r in ids:
+                res.append(stage.row_result(to_host(X[r]), fs, rows[r]))
+                stage_engine.record(site, stage.waveform_id, 1, ex, rerun="host ok" if not stage_engine.is_error(res[-1]) else
+                                    f"host failed: {res[-1].evidence[:120]}")
+        for r, v in zip(ids, res):
+            out[r] = v
+    return out
 
 
 def merge_search(searches: list[dict], constants: tuple[str, ...] = ()) -> dict:

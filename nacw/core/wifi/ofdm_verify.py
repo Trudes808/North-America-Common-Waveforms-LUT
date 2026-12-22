@@ -114,10 +114,10 @@ def band_cut(em, fc: float, bw: float, oversample: float):
     extract_cached returns the very array the verifier used (and the front end cached on it). (None, None, None)
     when the source does not cover the band."""
     from ..types import OutOfSpan
-    key = (float(fc), float(bw), float(oversample), em.t0, em.t1)
+    key = em.cut_key(fc, bw, oversample)               # the band, the window and the stage engine (phase 8P)
     for ref, k, val in _SRC:
         if ref() is em.source and k == key:
-            em.cache[("extract",) + key] = val
+            em.cache[key] = val
             return val[0], val[1], val[2]
     try:
         val = em.extract_cached(fc, bw, oversample)

@@ -257,6 +257,34 @@ def detect_bursts(p, fs: float, noise_lin, smooth_s: float, merge_gap_s: float, 
 
 
 # ------------------------------------------------------------------------------------------------ decoder segments
+def _segments_tail_device(row, s, e, head, gend, min_len: int, whole, B: int, N: int, max_segments):
+    """The end of `find_segments` / `find_segments_hysteresis` on CuPy without reading back: runs (R,) in row-major
+    order, `head` marks the first run of every gap-bridged group and `gend` its end; groups shorter than min_len are
+    dropped, a row left without one (or `whole`) is the one segment [0, N); padded with -1 to K (max_segments, or the
+    largest count: one read). Equal to the host code's result (tests)."""
+    import cupy as xp
+    ga, gb = s, gend
+    valid = head & ((gb - ga) >= min_len)
+    cvx = xp.concatenate([xp.zeros(1, dtype=xp.int64), xp.cumsum(valid.astype(xp.int64))])
+    bnd = xp.searchsorted(row, xp.arange(B + 1, dtype=xp.int64))          # runs of row b: bnd[b] .. bnd[b + 1]
+    cnt = cvx[bnd[1:]] - cvx[bnd[:-1]]
+    whole = whole | (cnt == 0)
+    count = xp.where(whole, 1, cnt).astype(xp.int64)
+    K = int(max_segments) if max_segments is not None else (int(count.max()) if B else 0)
+    A = xp.full((B, K + 1), -1, dtype=xp.int64)
+    E = xp.full((B, K + 1), -1, dtype=xp.int64)
+    if row.shape[0]:
+        pos = cvx[:-1] - cvx[bnd[row]]                                     # valid groups before this one in its row
+        keep = valid & ~whole[row] & (pos < K)
+        tgt = xp.where(keep, pos, K)
+        A[row, tgt] = ga
+        E[row, tgt] = gb
+    if K:
+        A[:, 0] = xp.where(whole, 0, A[:, 0])
+        E[:, 0] = xp.where(whole, N, E[:, 0])
+    return A[:, :K], E[:, :K], xp.minimum(count, K)
+
+
 def find_segments(y, fs: float, smooth_s: float, min_len_s: float, margin_db: float = 8.0, gap_s: float = 0.0,
                   max_segments: int | None = None, power: bool = False):
     """`decode_waveforms.find_bursts` on every row of `(..., N)` y (IQ or a real amplitude, squared like the
@@ -280,6 +308,22 @@ def find_segments(y, fs: float, smooth_s: float, min_len_s: float, margin_db: fl
     row, s, e = r.row, r.start, r.end
     g = int(round(gap_s * fs))
     R = row.shape[0]
+    if xp is not np:                       # the same rule with flags instead of compactions: no read beyond runs()
+        head = xp.ones(R, dtype=bool)
+        partial = xp.zeros(R, dtype=bool)
+        if R > 1:
+            newrow = row[1:] != row[:-1]
+            if g > 0:
+                near = ((s[1:] - e[:-1]) <= g - 1) & ~newrow
+                head[1:] = newrow | ~(near & (s[1:] + g <= N))
+                partial[:-1] = near & (s[1:] + g > N)
+            else:
+                head[1:] = xp.ones(R - 1, dtype=bool)
+        gid = xp.cumsum(head.astype(xp.int64)) - 1
+        last = xp.searchsorted(gid, gid, side="right") - 1                  # last run of each run's group
+        gend = xp.where(partial[last], xp.maximum(e[last], N - g), e[last])
+        A, E, c = _segments_tail_device(row, s, e, head, gend, int(min_len_s * fs), whole, B, N, max_segments)
+        return unflat(A, bshape), unflat(E, bshape), unflat(c, bshape)
     if R:
         newrow = xp.ones(R, dtype=bool)
         newrow[1:] = row[1:] != row[:-1]

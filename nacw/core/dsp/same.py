@@ -364,8 +364,13 @@ class SameSearch:
         return int((self.kind > 0).sum())
 
 
-def search(audio, fs: float, n_valid=None, max_err: int = SYNC_MAX_ERR) -> SameSearch:
-    """Bursts -> AFSK bits (one burst per row, batched) -> the best ZCZC / NNNN sync of each burst."""
+def search(audio, fs: float, n_valid=None, max_err: int = SYNC_MAX_ERR, rows_per_group: int | None = None) -> SameSearch:
+    """Bursts -> AFSK bits (one burst per row, batched) -> the best ZCZC / NNNN sync of each burst.
+
+    `rows_per_group`: the audio rows of one emission (a verifier's host rows): the bursts of rows r // rows_per_group
+    are demodulated exactly as `search` on that emission's rows alone (`afsk_demod(groups=)`), so an emission's result
+    does not depend on the other emissions in the batch. None: every burst is demodulated with the call's longest
+    burst as its width (today's behaviour for one emission)."""
     xp = xp_of(audio)
     x2, _ = flat(audio)
     b = find_bursts(x2, fs, n_valid)
@@ -382,7 +387,10 @@ def search(audio, fs: float, n_valid=None, max_err: int = SYNC_MAX_ERR) -> SameS
     idx = xp.minimum(st[:, None] + j, x2.shape[1] - 1)
     rows = x2[rw[:, None], idx]
     rows = xp.where(j < xp.asarray(lens)[:, None], rows, 0).astype(xp.float32)
-    a = afsk_demod(rows, fs, MARK_HZ, SPACE_HZ, BAUD, track=True, n_valid=xp.asarray(lens), balance=True)
+    groups = None
+    if rows_per_group:
+        groups = xp.asarray(np.unique(b.row // int(rows_per_group), return_inverse=True)[1].astype(np.int64))
+    a = afsk_demod(rows, fs, MARK_HZ, SPACE_HZ, BAUD, track=True, n_valid=xp.asarray(lens), balance=True, groups=groups)
     bits = a.bits
     cnt = a.count
     e_z = _masked_errors(bits, SYNC_ZCZC, SYNC_MASK)

@@ -30,6 +30,11 @@ def segments_mask(start, end, count, n: int):
     B, K = s2.shape
     c = count.reshape(-1)
     ok = xp.arange(K)[None, :] < c[:, None]
+    if xp is not np:                          # unused slots as empty runs: no boolean indexing, no read-back
+        rows = xp.broadcast_to(xp.arange(B, dtype=xp.int64)[:, None], (B, K)).reshape(-1)
+        s_ = xp.where(ok, s2, 0).astype(xp.int64).reshape(-1)
+        e_ = xp.where(ok, e2, 0).astype(xp.int64).reshape(-1)
+        return unflat(runs_to_mask(rows, s_, e_, (B, n), xp), bshape)
     rows = xp.broadcast_to(xp.arange(B, dtype=xp.int64)[:, None], (B, K))[ok]
     return unflat(runs_to_mask(rows, s2[ok].astype(xp.int64), e2[ok].astype(xp.int64), (B, n), xp), bshape)
 
