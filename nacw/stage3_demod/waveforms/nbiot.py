@@ -165,6 +165,8 @@ class Nbiot(Demodulator):
     evidence_form = "events"
     occupied_hz = 180e3
 
+    rows_native = True
+
     def demod(self, em, ver=None):
         """On the band the verifier cut (box + 2 MHz) with its state; without a verified result, cut and search here."""
         t0 = time.time()
@@ -179,11 +181,49 @@ class Nbiot(Demodulator):
             r = demod_batch(iq, fs, [em.fc], [ver] if h and "_state" in h else None)[0]
         except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture
             r = DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
+        return self._finish(r, em, iq, fs, ts, t0)
+
+    def _finish(self, r, em, iq, fs, ts, t0):
         r.attempted = True
         r.fields.setdefault("fc_hz", em.fc)
         self.place(r, em.fc, float(ts or 0.0), len(iq), fs)
         r.seconds = time.time() - t0
         return r
+
+    def demod_many(self, ems, vers=None):
+        """demod() of many emissions: host engine, demod() of each; device engine, every emission whose verify result
+        holds its device state decoded in one demod_batch (one npbch_decode_batch per state), the others as demod()."""
+        from ...core.lte import rows as R
+        vers = list(vers) if vers is not None else [None] * len(ems)
+        if not R.device_engine() or len(ems) <= 1:
+            return [self.demod(em, v) for em, v in zip(ems, vers)]
+        return R.guarded_many(self, "demod_many", len(ems), lambda: self._demod_many_device(ems, vers),
+                              lambda i: self.demod(ems[i], vers[i]))
+
+    def _demod_many_device(self, ems, vers):
+        t0 = time.time()
+        out: list = [None] * len(ems)
+        batch = []
+        for i, (em, ver) in enumerate(zip(ems, vers)):
+            h = ver.handoff if ver is not None and ver.verified else None
+            if not (h and "_state" in h):
+                out[i] = self.demod(em, ver)
+                continue
+            bw = float(h["cut_hz"]) if "cut_hz" in h else s2.cut_width(em)
+            try:
+                iq, fs, ts = em.extract_cached(em.fc, bw, 1.0, min_s=self.min_duration_s)
+            except OutOfSpan:
+                out[i] = DemodResult(self.waveform_id, attempted=False, evidence="box not inside the source")
+                continue
+            batch.append((i, em, ver, iq, fs, ts))
+        if batch:
+            res = demod_batch(None, 0.0, [b[1].fc for b in batch], [b[2] for b in batch])
+            for (i, em, ver, iq, fs, ts), r in zip(batch, res):
+                out[i] = self._finish(r, em, iq, fs, ts, t0)
+        dt = (time.time() - t0) / max(len(ems), 1)
+        for r in out:
+            r.seconds = dt
+        return out
 
     def demod_iq(self, iq, fs, fc, ver=None):
         h = ver.handoff if ver is not None and ver.verified else None

@@ -78,8 +78,8 @@ def test_default_verify_rows_is_the_per_row_loop(wid):
         _same(ver.verify_iq(y, fs, fc), r)
 
 
-NATIVE_VERIFY = ["atsc_tv", "lte_downlink", "nr_fr1_dl"]              # phase 8P: ATSC; phase 8F2: the cellular family
-NATIVE_DEMOD = ["lte_downlink", "nr_fr1_dl"]
+NATIVE_VERIFY = ["atsc_tv", "lte_downlink", "nbiot", "nr_fr1_dl"]              # phase 8P: ATSC; phase 8F2: the cellular family
+NATIVE_DEMOD = ["lte_downlink", "nbiot", "nr_fr1_dl"]
 
 
 def test_native_declarations():
