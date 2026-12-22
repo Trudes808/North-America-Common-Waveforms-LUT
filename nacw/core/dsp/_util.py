@@ -27,6 +27,30 @@ else:  # pragma: no cover
     _cp = None
 
 
+_DEVICE_CONST: "OrderedDict" = None
+
+
+def device_const(key, make_host, max_entries: int = 32):
+    """A constant table on the current CuPy device, made once per key from `make_host()` (a NumPy array) and kept
+    (least recently used first out, at most `max_entries`): host-built index tables, windows and filters are uploaded
+    once instead of on every call. The caller must not modify the returned array."""
+    global _DEVICE_CONST
+    from collections import OrderedDict
+    import cupy as cp
+    if _DEVICE_CONST is None:
+        _DEVICE_CONST = OrderedDict()
+    k = (key, cp.cuda.runtime.getDevice())
+    a = _DEVICE_CONST.get(k)
+    if a is None:
+        a = cp.asarray(make_host())
+        _DEVICE_CONST[k] = a
+        while len(_DEVICE_CONST) > max_entries:
+            _DEVICE_CONST.popitem(last=False)
+    else:
+        _DEVICE_CONST.move_to_end(k)
+    return a
+
+
 def fft_of(a):
     """scipy.fft or cupyx.scipy.fft, matching `a`."""
     if on_gpu(a):

@@ -212,3 +212,26 @@ def test_pss_candidates_ties_in_index_order(backend):
     assert flat[0] == 2 * 3 + 1
     assert list(flat[1:8]) == [i for i in range(21) if i != 7][:7]
     assert list(flat[8:16]) == list(range(8))
+
+
+# ------------------------------------------------------------------------------------------------ ATSC tables
+@pytest.mark.gpu
+def test_vsb_front_end_tables_uploaded_once(cp, cupti):
+    """pilot_search's Hann window, the matched filter's bin tables and the comb statistics' half mask: on the device
+    they are made once per length (or computed there) and the second call uploads nothing (a 1 s window uploaded
+    about 830 MB per front end with the fold tables before phase 8S)."""
+    rng = np.random.default_rng(30)
+    fs, N = 10.762237762237763e6, 400_000
+    x = cp.asarray((rng.standard_normal(N) + 1j * rng.standard_normal(N)).astype(np.complex64))
+    for fn in (lambda: vsb.pilot_search(x, fs), lambda: vsb.vsb_matched_filter(x, fs)):
+        fn()
+        _, c = counted(cupti, fn)
+        assert c.get("h2d", 0) == 0, c
+    y, fs2 = vsb.vsb_matched_filter(x, fs)
+    vsb.segment_sync(y, fs2)
+    _, c = counted(cupti, vsb.segment_sync, y, fs2)
+    assert c.get("h2d", 0) <= 2 and c.get("d2h", 0) == 0, c            # the 64 comb offsets (two small uploads)
+    h = vsb.segment_sync(y.get(), fs2)
+    d = vsb.segment_sync(y, fs2)
+    assert d.n_segments == h.n_segments
+    np.testing.assert_allclose(float(d.start.get()), float(h.start), atol=1e-3)
