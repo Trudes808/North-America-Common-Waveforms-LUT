@@ -161,15 +161,14 @@ def _pilots(n_sym: int, first: int, xp):
 
 def count_rows(rows, E: int):
     """(E,) int64: how many entries of `rows` (row indices 0..E-1) fall in each row. NumPy: np.bincount. CuPy: an integer
-    scatter-add, because cupy.bincount reads the largest index back to size its output (two synchronising reads per
-    call, measured with CUPTI); integer atomics give the same counts in any order."""
+    add.at (a scatter-add), because cupy.bincount reads the largest index back to size its output (two synchronising
+    reads per call, measured with CUPTI); integer atomics give the same counts in any order."""
     xp = xp_of(rows)
     if xp is np:
         return np.bincount(rows, minlength=E)
-    import cupyx
     out = xp.zeros(E, dtype=xp.int64)
     if int(rows.shape[0]):
-        cupyx.scatter_add(out, rows.astype(xp.int64), xp.ones(rows.shape, dtype=xp.int64))
+        xp.add.at(out, rows.astype(xp.int64), 1)                  # (cupyx.scatter_add is deprecated in CuPy 14)
     return out
 
 
