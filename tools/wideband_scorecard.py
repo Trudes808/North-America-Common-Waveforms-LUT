@@ -42,7 +42,7 @@ RANK = {n: i for i, n in enumerate(LEVELS)}
 CODE = {"detected": "open", "candidate": "guess", "verified": "verified", "confirmed": "confirmed", "": "open"}
 OWN_WIDTH = 2.0
 OVERLAP = 0.5
-SITES = {"OTA": "n320", "sweep": "n320", "sweep_b": "n320", "x410": "x410"}
+SITES = {"OTA": "n320", "sweep": "n320", "sweep_b": "n320", "x410": "x410", "x410_rt": "x410"}
 
 
 def read(path: Path) -> list[dict]:
@@ -200,8 +200,10 @@ def matrix(scored: dict[str, dict], ceiling: dict) -> dict:
 def superseded(scored: dict) -> set:
     """Six recordings of the 2026-11-10 sweep are in the set twice: sweep_b holds byte-identical copies, run through the
     detector again without its occupancy guard, which had discarded every frame of the crowded bands (0 boxes). The
-    matrix counts each recording once, with the detector output of sweep_b; look by look both are listed."""
-    return {k for k in scored if k.startswith("sweep/") and k.replace("sweep/", "sweep_b/", 1) in scored}
+    matrix counts each recording once, with the detector output of sweep_b; look by look both are listed.
+    x410_rt repeats the X410 recordings with the detector in the live application's geometry: the matrix counts the native one."""
+    return ({k for k in scored if k.startswith("sweep/") and k.replace("sweep/", "sweep_b/", 1) in scored}
+            | {k for k in scored if k.startswith("x410_rt/") and k.replace("x410_rt/", "x410/", 1) in scored})
 
 
 def cell_text(c: dict | None) -> str:
@@ -251,7 +253,9 @@ def report(scored: dict, truth: list[dict], ceiling: dict, before: dict | None =
 
 
 def load_ceiling(path: Path = CEILING) -> dict:
-    return {(r["look"], r["waveform"], round(float(r["fc_hz"]))): r["level"] for r in read(path)}
+    out = {(r["look"], r["waveform"], round(float(r["fc_hz"]))): r["level"] for r in read(path)}
+    out.update({(lk.replace("x410/", "x410_rt/", 1), w, f): lv for (lk, w, f), lv in list(out.items()) if lk.startswith("x410/")})
+    return out
 
 
 def main(argv=None) -> int:

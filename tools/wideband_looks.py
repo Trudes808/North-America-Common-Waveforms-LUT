@@ -10,7 +10,9 @@ snippet folders) with its rate, seconds and analysed seconds. `run` classifies e
 fallbacks); a look that already has a run.json is skipped, so a run that was cut off continues. Nothing is written
 beside the recordings. tools/wideband_scorecard.py scores such a folder.
 
-A look id is <set>/<capture>: the same capture name occurs in two sweeps (2026-11-10 and its repeat _b).
+A look id is <set>/<capture>. Two sets repeat recordings with other detector output: sweep_b holds byte-identical copies of
+25 sweep recordings, detected again without the detector's occupancy guard (which had dropped every frame of the crowded
+bands); x410_rt is the X410 set detected in the live application's down-sampled geometry instead of the native one.
 """
 from __future__ import annotations
 
@@ -31,7 +33,8 @@ MIN_RATE = 50e6
 SETS = {"OTA": ("OTA", None, "n320 2026-11-03"),
         "sweep": ("lut_sweep_2026-11-10", "lut_sweep_2026-11-10_preprocessed_m12s", "n320 2026-11-10"),
         "sweep_b": ("lut_sweep_2026-11-10_b", "lut_sweep_2026-11-10_b_preprocessed_m12s", "n320 2026-11-10"),
-        "x410": ("x410_491_2026-11-16", "x410_491_2026-11-16_preprocessed_m12s_native", "x410 2026-11-16")}
+        "x410": ("x410_491_2026-11-16", "x410_491_2026-11-16_preprocessed_m12s_native", "x410 2026-11-16"),
+        "x410_rt": ("x410_491_2026-11-16", "x410_491_2026-11-16_preprocessed_m12s_rt", "x410 2026-11-16")}
 
 
 @dataclass
