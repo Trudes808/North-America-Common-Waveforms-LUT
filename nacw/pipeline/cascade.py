@@ -288,6 +288,11 @@ def ladder_steps(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         share = (support.share(_events(v) + _events(d)) if (support is not None and level >= Level.VERIFIED and not support.always_on)
                  else 1.0)
         rank = _rank(level, conf) if support is None else (int(level), round(share, 6), conf)
+        # wave 3B round 3, as the boxes' rule (boxes.MIN_TRACK_SHARE): a waveform whose own events lie in less than that
+        # share of the track's airtime x bandwidth does not settle the track (decode_attempts keeps the level it reached)
+        if (level >= Level.VERIFIED and support is not None and not support.always_on
+                and support.area_share(_events(v) + _events(d)) < MIN_TRACK_SHARE):
+            continue
         if level >= Level.VERIFIED and (chosen is None or rank > chosen[0]):
             chosen = (rank, pr, e, v, d, level, conf, why)
         if level == Level.CONFIRMED and share >= MAJORITY:
@@ -349,6 +354,7 @@ def ladder_steps(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
     return m, cl
 
 
+from .boxes import MIN_TRACK_SHARE  # noqa: E402  (wave 3B round 3: the track share, see boxes.py)
 MAJORITY = 0.5            # file mode: a CONFIRMED waveform whose own events lie in fewer of the track's boxes does not end the search
 
 
@@ -676,15 +682,19 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
     else:
         by_tid = label_boxes(tracks, rows, pool, obs, s1_conf, estimate=estimates)
     from .attribution import Support
-    from .boxes import from_boxes, minority_text, share_text, track_contents
+    from .boxes import MIN_TRACK_SHARE, from_boxes, minority_text, share_text, track_contents
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
         res = None if band_evidence else from_boxes(bs, r["_class"].waveform_id if r.get("_class") is not None else "")
-        moved = res is not None and t.regions and not Support.of(t, obs).always_on and follow_boxes(r, res, bs)
+        candidate = res is not None and bool(t.regions) and not Support.of(t, obs).always_on
+        # wave 3B round 3: the boxes relabel the track only when the boxes carrying the label hold MIN_TRACK_SHARE of
+        # the track's airtime x bandwidth (one confirmed hop packet in 1 of a spur track's 77 boxes does not)
+        small = candidate and res["track_share"] < MIN_TRACK_SHARE and not _same_label(r, res)
+        moved = candidate and not small and follow_boxes(r, res, bs)
         r.update(track_counts(bs))
-        r["box_minority"] = minority_text(res)
+        r["box_minority"] = minority_text(res, followed=not small)
         r["label_source"] = "boxes" if moved else ""
-        r["label_share"] = share_text(res) if moved else ""
+        r["label_share"] = share_text(res) if moved else (share_text(res, followed=False) if small else "")
         r["box_contains"] = track_contents(bs)
         r["_boxes"] = bs
         r["_box_of"] = {id(b.region): b for b in bs}
@@ -699,6 +709,12 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         print(f"   {stem}: {n} boxes labelled in {stats['seconds']:.1f} s ({stats['pooled']} pooled results)", flush=True)
     stats["_ctx"] = cap_ctx
     return stats
+
+
+def _same_label(row: dict, res: dict) -> bool:
+    """The boxes carry the track's own waveform already (the ladder settled on it): only its level can follow them."""
+    cl = row.get("_class")
+    return cl is not None and cl.waveform_id == res["waveform"] and bool(row.get("level")) and Level[row["level"].upper()] >= Level.VERIFIED
 
 
 def follow_boxes(row: dict, res: dict, boxes: list) -> bool:
