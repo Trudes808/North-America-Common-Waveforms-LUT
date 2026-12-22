@@ -67,7 +67,7 @@ def _same(a, b, tol: float = 0.0):
         assert a.search[k] == pytest.approx(b.search[k], abs=tol, rel=1e-9)
 
 
-@pytest.mark.parametrize("wid", ["fm_broadcast", "bluetooth_le", "pocsag"])
+@pytest.mark.parametrize("wid", ["fm_broadcast", "dect", "pocsag"])
 def test_default_verify_rows_is_the_per_row_loop(wid):
     ver = registry.verifier(wid)
     assert not ver.rows_native
@@ -78,11 +78,20 @@ def test_default_verify_rows_is_the_per_row_loop(wid):
         _same(ver.verify_iq(y, fs, fc), r)
 
 
+BLUETOOTH = ["bluetooth_le"]
+
+
 def test_native_declarations():
-    """The waveforms that declare a native verify_rows / demod_rows (phase 8P: ATSC's verifier only)."""
+    """The waveforms that declare a native verify_rows / demod_rows (phase 8P: ATSC's verifier; phase 8F1: the four
+    Bluetooth waveforms, both stages)."""
     native_v = sorted(w for w in registry.available("verify") if registry.verifier(w).rows_native)
     native_d = sorted(w for w in registry.available("demod") if registry.demodulator(w).rows_native)
-    assert native_v == ["atsc_tv"] and native_d == []
+    assert set(BLUETOOTH + ["atsc_tv"]) <= set(native_v) and set(BLUETOOTH) <= set(native_d)
+    assert set(native_v) - set(BLUETOOTH) <= {"atsc_tv"} | _OTHER_FAMILIES and set(native_d) - set(BLUETOOTH) <= _OTHER_FAMILIES
+
+
+# waveforms other family packages convert at the same time (phase 8F): their declarations are checked by their own tests
+_OTHER_FAMILIES = {"lte_downlink", "lte_m", "nr_fr1_dl", "lte_ul", "nr_ul", "nbiot", "atsc_tv"}
 
 
 @pytest.mark.parametrize("xp", XPS)
