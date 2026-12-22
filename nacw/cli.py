@@ -32,7 +32,7 @@ from .core.library import DEFAULT_LIBRARY, check_manifest, load_library, load_ma
 from .core.sigmf_io import ALTERNATIVES_SEP, collect_inputs, regions_from_masks, regions_from_preprocessed, regions_from_sigmf, write_labels
 from .core.tracks import build_tracks
 from .core.types import Emission
-from .pipeline import cascade, lookup
+from .pipeline import cascade, grouped, lookup
 from .stage1_lut import measure as md
 from .stage1_lut import measure_batch as mb
 
@@ -61,7 +61,7 @@ def cmd_classify(a) -> int:
         if a.select and not any(s in stem for s in a.select):
             continue
         t0 = time.time()
-        with mb.engine(a.measure), stage_engine.engine(a.stages):
+        with mb.engine(a.measure), stage_engine.engine(a.stages), grouped.ladder(a.ladder):
             tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode,
                                                            a.max_decode_tracks, band_evidence=a.band_evidence,
                                                            box_estimates=not a.no_box_estimates)
@@ -139,6 +139,9 @@ def add_classify(sub) -> None:
     ap.add_argument("--stages", choices=stage_engine.ENGINES, default=None,
                     help="arrays stages 2 / 3 are handed: device (the CuPy backend's own arrays, the default when the backend is CuPy) or "
                          "host (NumPy, the exact reference); default $NACW_STAGES, else device with CuPy, host otherwise")
+    ap.add_argument("--ladder", choices=grouped.LADDERS, default=None,
+                    help="stages 2 / 3 of the tracks: grouped (every track's ladder in lockstep, one batched call per waveform and "
+                         "round; the default) or per-track (one track after the other); the same results. Default $NACW_LADDER, else grouped")
     ap.add_argument("--data-root", action="append", default=None, help=DATA_ROOT_HELP)
     ap.add_argument("--split-wide", action="store_true", help="also cut unlabelled or very wide tracks into sub-channels (pipeline.subchannels) "
                     "and classify each child; child rows (track <parent>.<k>) are added to lut_regions.csv only")

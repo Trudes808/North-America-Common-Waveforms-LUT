@@ -9,7 +9,8 @@ Each run is `nacw classify <OTA capture> --masks M12S --no-write --attempt-decod
 tests/test_real_captures.py runs it; NACW_BACKEND set per engine), with timers around
 
     measure    stage1_lut.measure_all (the stage-1 measurement of every track)
-    ladder     pipeline.cascade.apply_ladder (stages 2 / 3 of every track, attribution and coexist included)
+    ladder     pipeline.cascade.apply_ladder and run_ladders (stages 2 / 3 of every track, attribution and coexist included;
+               phase 8P: run_ladders is the grouped ladder, every track in lockstep)
     boxes      pipeline.cascade.add_box_labels (phase 6B: every detector box labelled from the pooled events; absent before)
     verify     every Verifier.verify call, per waveform: calls, calls that ran (not skipped), seconds (own time: a stage
                call made inside another is charged to the inner one), seconds of signal cut for it (the length of
@@ -79,8 +80,9 @@ class StageClock:
                 row["s"] += dt - child
                 if self.stack:
                     self.stack[-1][2] += dt
-            if getattr(r, "attempted", False):
-                row["ran"] += 1
+            for x in (r if isinstance(r, list) else [r]):
+                if getattr(x, "attempted", False):
+                    row["ran"] += 1
             return r
         setattr(obj, method, timed)
         return own
@@ -101,7 +103,11 @@ def instrumented(sync):
     clock = StageClock(sync)
     saved = []
     for stage, meth, objs in (("verify", "verify", [registry.verifier(w) for w in registry.available("verify")]),
-                              ("demod", "demod", [registry.demodulator(w) for w in registry.available("demod")])):
+                              ("demod", "demod", [registry.demodulator(w) for w in registry.available("demod")]),
+                              # phase 8P: the grouped ladder's many-emission calls (their nested verify / demod calls are
+                              # charged to themselves; calls then counts both)
+                              ("verify", "verify_many", [registry.verifier(w) for w in registry.available("verify")]),
+                              ("demod", "demod_many", [registry.demodulator(w) for w in registry.available("demod")])):
         for o in objs:
             if o is not None:
                 saved.append((o, meth, clock.wrap(o, meth, stage)))
@@ -124,9 +130,11 @@ def instrumented(sync):
                 sync()
                 phases[key] += time.perf_counter() - t
         return w
-    saved_c = (cascade.measure_all, cascade.apply_ladder, getattr(cascade, "add_box_labels", None))
+    saved_c = (cascade.measure_all, cascade.apply_ladder, getattr(cascade, "add_box_labels", None), getattr(cascade, "run_ladders", None))
     cascade.measure_all = timed(cascade.measure_all, "measure_s")
     cascade.apply_ladder = timed(cascade.apply_ladder, "ladder_s")
+    if saved_c[3] is not None:                            # phase 8P: the grouped ladder (every track's stage calls in rounds)
+        cascade.run_ladders = timed(saved_c[3], "ladder_s")
     if saved_c[2] is not None:
         cascade.add_box_labels = timed(saved_c[2], "boxes_s")
     try:
@@ -141,6 +149,8 @@ def instrumented(sync):
         cascade.measure_all, cascade.apply_ladder = saved_c[:2]
         if saved_c[2] is not None:
             cascade.add_box_labels = saved_c[2]
+        if saved_c[3] is not None:
+            cascade.run_ladders = saved_c[3]
 
 
 def check_rows(capture: str, measure: str, report: Path, stages: str = "host") -> list[str]:

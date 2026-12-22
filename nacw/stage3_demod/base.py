@@ -298,6 +298,71 @@ class Demodulator:
             r.events = [self.window_event(fc, t_start, t_start + dur, bits=float(r.integrity_bits))]
         return r
 
+    def demod_many(self, ems: list, vers: list | None = None) -> list[DemodResult]:
+        """demod() of many emissions at once (phase 8P; Verifier.verify_many for stage 3): one result per emission, equal to
+        demod(em, ver). The base carrier loop runs over all emissions together (one run_rows call per pass and rate, each
+        row with its emission's verify result); a waveform with its own demod() is called on each emission in turn."""
+        vers = list(vers) if vers is not None else [None] * len(ems)
+        if type(self).demod is not Demodulator.demod:
+            return [self.demod(em, v) for em, v in zip(ems, vers)]
+        from ..core.capture import prefetch_cuts
+        from ..core.types import StageRow
+        from ..stage2_verify.base import _by_rate
+        t_start = time.time()
+        out: list = [None] * len(ems)
+        sts = []
+        for i, (em, ver) in enumerate(zip(ems, vers)):
+            if em.snr_db is not None and em.snr_db < self.min_snr_db:
+                out[i] = DemodResult(self.waveform_id, attempted=False, evidence=f"skipped (SNR {em.snr_db:.0f} dB)")
+                continue
+            chans = self.verified_channels(ver)
+            sts.append({"i": i, "em": em, "ver": ver, "fcs": self.centres(em, ver), "k": 0, "best": None, "done_r": [],
+                        "every": chans is not None and len(chans) > 1, "done": False})
+        live = [st for st in sts if st["fcs"]]
+        while live:
+            prefetch_cuts([(st["em"], st["fcs"][st["k"]], self.bandwidth_hz, self.oversample) for st in live])
+            rows = []
+            for st in live:
+                while st["k"] < len(st["fcs"]):
+                    fc = st["fcs"][st["k"]]
+                    st["k"] += 1
+                    try:
+                        iq, fs, ts = st["em"].extract_cached(fc, self.bandwidth_hz, self.oversample, min_s=self.min_duration_s)
+                    except OutOfSpan:
+                        continue
+                    if len(iq) < 256:
+                        continue
+                    rows.append((st, iq, fs, ts, fc))
+                    break
+            for fs, grp in _by_rate(rows).items():
+                res = self.run_rows([g[1] for g in grp], fs,
+                                    [StageRow(g[0]["em"], g[4], float(g[3] or 0.0), len(g[1]), ver=g[0]["ver"]) for g in grp])
+                for (st, iq, _, ts, fc), r in zip(grp, res):
+                    r.attempted = True
+                    r.fields.setdefault("fc_hz", fc)
+                    self.place(r, fc, float(ts or 0.0), len(iq), fs)
+                    st["done_r"].append(r)
+                    best = st["best"]
+                    if best is None or (r.ok and not best.ok) or (r.ok == best.ok and r.n_ok > best.n_ok):
+                        st["best"] = r
+                    if r.ok and not r.weak and not st["every"]:
+                        st["done"] = True
+            live = [st for st in live if not st["done"] and st["k"] < len(st["fcs"])]
+        dt = (time.time() - t_start) / max(len(ems), 1)
+        for st in sts:
+            best = st["best"]
+            if st["every"] and len(st["done_r"]) > 1:
+                best = self.merge_channels(st["done_r"])
+            if best is None:
+                out[st["i"]] = DemodResult(self.waveform_id, attempted=False, evidence="box centre not on a decodable channel")
+                continue
+            best.seconds = dt
+            out[st["i"]] = best
+        for i, r in enumerate(out):
+            if r is not None and r.seconds == 0.0 and not r.attempted and "SNR" in r.evidence:
+                r.seconds = dt
+        return out
+
     def demod(self, em: Emission, ver: VerifyResult | None = None) -> DemodResult:
         """Try each carrier candidate; return the first full decode, else the best partial result. `seconds` of the
         result is the time of the whole call (extraction and every candidate)."""

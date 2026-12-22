@@ -156,6 +156,7 @@ def _time_phases(monkeypatch) -> dict:
         return w
     monkeypatch.setattr(cascade, "measure_all", timed(cascade.measure_all, "measure_s"))
     monkeypatch.setattr(cascade, "apply_ladder", timed(cascade.apply_ladder, "ladder_s"))
+    monkeypatch.setattr(cascade, "run_ladders", timed(cascade.run_ladders, "ladder_s"))      # phase 8P: the grouped ladder
     return clock
 
 

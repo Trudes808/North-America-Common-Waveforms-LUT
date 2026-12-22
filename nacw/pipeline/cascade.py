@@ -51,6 +51,7 @@ from ..stage1_lut.descriptor_score import WEAK_FIELDS
 from ..stage1_lut.measure import measure_band
 from ..stage1_lut.measure_batch import extract_backend, measure_all
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence, ladder
+from .grouped import run_ladders  # noqa: E402,F401  (phase 8P: the grouped ladder; timed by name in tests and tools)
 
 VERSION = "nacw classify 0.6 (phase 6B: each detection box labelled from its own evidence)"
 PREFIX = ESTIMATE_PREFIX
@@ -182,7 +183,41 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
       * `pool` (phase 6B, pipeline.boxes.ResultPool): every whole-band result tried is added to it (before any
         restriction), so that each detector box can be labelled from its own events afterwards (label_boxes);
       * `boxes` (phase 6B round 2, file mode): the capture's detector boxes, padded, (t0, t1, f_lo, f_hi), handed to every
-        stage in Emission.meta["boxes"]: the Wi-Fi searches decode every PSDU inside them (the cap applies elsewhere)."""
+        stage in Emission.meta["boxes"]: the Wi-Fi searches decode every PSDU inside them (the cap applies elsewhere).
+
+    Phase 8P: the ladder itself is the generator ladder_steps, which yields each stage request (StageRequest: the
+    arguments of one _stages_cached call) and is sent its (v, d, ran); apply_ladder serves the requests one at a time
+    with _stages_cached, the file pipeline's grouped ladder (pipeline.grouped) serves the requests of every track
+    together, a round per waveform. The decisions are the same code either way."""
+    return drive(ladder_steps(t, s, best, matches, capiq, max_protocols, cache, alternatives, support, skips_use_tries, coexist,
+                              pool, boxes))
+
+
+class StageRequest(tuple):
+    """What a ladder asks for: the arguments of one _stages_cached call, (pr, e, m, t, snr, capiq, cache, support, pool,
+    role, boxes)."""
+
+    __slots__ = ()
+
+    @property
+    def waveform(self) -> str:
+        return self[0]
+
+
+def drive(steps):
+    """Run a ladder generator (ladder_steps), serving every request with _stages_cached; its return value."""
+    try:
+        req = next(steps)
+        while True:
+            req = steps.send(_stages_cached(*req))
+    except StopIteration as stop:
+        return stop.value
+
+
+def ladder_steps(t: Track, s: dict, best, matches: list, capiq, max_protocols: int = 4, cache: dict | None = None,
+                 alternatives: list | None = None, support=None, skips_use_tries: bool = True, coexist: bool = False,
+                 pool=None, boxes=None):
+    """apply_ladder as a generator (see there): yields StageRequest, is sent (v, d, ran), returns (best, Classification)."""
     cl = Classification()
     alts = list(alternatives or []) if best is None else []
     if best is not None:
@@ -214,7 +249,7 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         if n_run >= max_protocols:
             break
         m = next((x for x in matches if x.entry["id"] == e["id"]), None)
-        v, d, ran = _stages_cached(pr, e, m, t, snr, capiq, cache, support, pool, boxes=boxes)
+        v, d, ran = yield StageRequest((pr, e, m, t, snr, capiq, cache, support, pool, "ladder", boxes))
         n_run += 1 if (ran or skips_use_tries) else 0
         v, d, level, conf, why = _own_level(pr, v, d, m.conf if m else 0.0, support, in_band)
         if v is not None:
@@ -287,7 +322,7 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
             if pe is not None:
                 cl.payload, cl.encryption = pe
     if coexist:
-        _coexisting(cl, t, e, results, snr, capiq, cache, support, pool, boxes)
+        yield from _coexisting(cl, t, e, results, snr, capiq, cache, support, pool, boxes)
     return m, cl
 
 
@@ -308,30 +343,45 @@ def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict
     a busy band is another emitter (2.4 GHz Bluetooth packets 9-23 dB over the band's floor next to a Wi-Fi network
     measured 0 dB or less, and BR/EDR's 3 dB gate skipped them); a file has no time budget, and each stage's own
     search and bound decide. The live loop and --band-evidence (support None) keep the gate."""
-    key = None
-    if cache is not None and _fixed_channel(pr):
-        st = _stage(pr)
-        if getattr(st, "all_channels", False):              # every channel the box covers (phase 6G): keyed by all of them
-            cands = st.centres(Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi))
-            key = (pr, tuple(cands), stage_engine.array_kind()) if cands else None
-        else:
-            cands = centre_for(pr, t.fc, t.bw, capiq.rate)
-            key = (pr, cands[0], stage_engine.array_kind()) if cands else None
+    key = cache_key(pr, t, capiq) if cache is not None else None
     if key is not None and key in cache:
         v, d = cache[key]
     else:
-        meta = {"spans": support.spans()} if support is not None else {}
-        if boxes is not None:
-            meta["boxes"] = boxes
-        em = Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=snr if support is None else None, track_id=t.tid, meta=meta)
-        cand = Candidate(e["id"], e.get("label", ""), float(m.conf) if m else 0.0, waveforms=[pr])
+        em, cand = stage_emission(pr, e, m, t, snr, capiq, support, boxes)
         v, d = run_stages(pr, em, cand)
-        if key is not None and ((v is not None and v.attempted) or (d is not None and (d.ok or "skipped" not in d.evidence))):
+        if key is not None and cacheable(v, d):
             cache[key] = (v, d)
     ran = (v is not None and v.attempted) or (d is not None and d.attempted)
     if pool is not None:
         pool.add(pr, e, v, d, role)
     return v, d, ran
+
+
+def cache_key(pr: str, t: Track, capiq) -> tuple | None:
+    """The per-capture cache key of a fixed-channel waveform on a track's box (_stages_cached): (waveform, its first
+    channel or, all_channels, every channel the box covers, the stage engine); None for a box-rule waveform."""
+    if not _fixed_channel(pr):
+        return None
+    st = _stage(pr)
+    if getattr(st, "all_channels", False):              # every channel the box covers (phase 6G): keyed by all of them
+        cands = st.centres(Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi))
+        return (pr, tuple(cands), stage_engine.array_kind()) if cands else None
+    cands = centre_for(pr, t.fc, t.bw, capiq.rate)
+    return (pr, cands[0], stage_engine.array_kind()) if cands else None
+
+
+def cacheable(v, d) -> bool:
+    """A result the per-capture cache keeps: the verifier ran, or the demodulator decoded or did not skip."""
+    return (v is not None and v.attempted) or (d is not None and (d.ok or "skipped" not in d.evidence))
+
+
+def stage_emission(pr: str, e: dict, m, t: Track, snr: float, capiq, support=None, boxes=None) -> tuple:
+    """(Emission, Candidate) _stages_cached hands run_stages for one waveform on one track."""
+    meta = {"spans": support.spans()} if support is not None else {}
+    if boxes is not None:
+        meta["boxes"] = boxes
+    em = Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=snr if support is None else None, track_id=t.tid, meta=meta)
+    return em, Candidate(e["id"], e.get("label", ""), float(m.conf) if m else 0.0, waveforms=[pr])
 
 
 def _own_level(pr: str, v, d, cand_conf: float, support, in_band: dict):
@@ -352,7 +402,8 @@ def _coexisting(cl: Classification, t: Track, e: dict, results: dict, snr: float
     """File mode: a track settled at VERIFIED or CONFIRMED as record `e` also tries the record's `coexist:` waveforms
     (an FM station's HD Radio sidebands and SAME, LTE-M on an LTE cell, HT / Wi-Fi Direct / AWDL on a Wi-Fi channel)
     on its own evidence, outside the budget; each is listed with the level it reached and the network / station
-    identity its own events carried. The label, level and confidence stay those of the ladder."""
+    identity its own events carried. The label, level and confidence stay those of the ladder. A generator (part of
+    ladder_steps): it yields its stage requests."""
     if cl.level < Level.VERIFIED or capiq is None:
         return
     from .ledger import keep_identity
@@ -363,7 +414,7 @@ def _coexisting(cl: Classification, t: Track, e: dict, results: dict, snr: float
         if w in results:
             _, v, d, level, _ = results[w]
         else:
-            v, d, _ = _stages_cached(w, e, None, t, snr, capiq, cache, support, pool, "coexist", boxes=boxes)
+            v, d, _ = yield StageRequest((w, e, None, t, snr, capiq, cache, support, pool, "coexist", boxes))
             v, d, level, _, _ = _own_level(w, v, d, 0.0, support, {})
             if v is not None:
                 cl.verify.append(v)
@@ -483,24 +534,47 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     pool = None if band_evidence else ResultPool()     # phase 6B: every whole-band result, for the box labels
     s1_conf: dict = {}                                 # track -> candidate confidence of its stage-1 record (box estimates)
     file_boxes = None if band_evidence else capture_boxes(tracks)
+    from .grouped import current_ladder, possible_keys
+    grouped = current_ladder() == "grouped"
+    per_track = []                                     # (track, sdw, decision, best, matches, why, Classification | None)
+    jobs = []                                          # the grouped ladder (phase 8P): (index, steps, possible keys, first request)
     for t in tracks:
         s = sdws.get(t.tid, empty)
         dn = decide_v2(t, s, band, library, margin)
         best, matches, why = dn
         lead0 = best if best is not None else (dn.alternatives[0] if dn.alternatives else None)
         s1_conf[t.tid] = candidate_confidence(lead0.conf) if lead0 is not None else 0.0
+        cl = None
         if attempt_decode and n_dec < max_decode_tracks:
             t1 = time.time()
             if band_evidence:
-                best, cl = apply_ladder(t, s, best, matches, capiq, cache=dec_cache, alternatives=dn.alternatives)
+                args = dict(cache=dec_cache, alternatives=dn.alternatives)
             else:
                 from .attribution import Support
-                best, cl = apply_ladder(t, s, best, matches, capiq, cache=dec_cache, alternatives=dn.alternatives,
-                                        support=Support.of(t, obs), skips_use_tries=False, coexist=True, pool=pool, boxes=file_boxes)
+                args = dict(cache=dec_cache, alternatives=dn.alternatives, support=Support.of(t, obs), skips_use_tries=False, coexist=True,
+                            pool=pool, boxes=file_boxes)
+            if grouped:                                # started here, its stage requests served in rounds below
+                steps = ladder_steps(t, s, best, matches, capiq, **args)
+                try:
+                    req = next(steps)
+                    jobs.append((len(per_track), steps, possible_keys(t, capiq, matches, best, dn.alternatives), req))
+                    n_dec += 1                         # a ladder that asks for a stage tries a waveform (cl.attempts)
+                except StopIteration as stop:
+                    best, cl = stop.value
+            else:
+                best, cl = apply_ladder(t, s, best, matches, capiq, **args)
+                n_dec += 1 if cl.attempts else 0
             t_dec += time.time() - t1
-            n_dec += 1 if cl.attempts else 0
         else:
             best, cl = apply_ladder(t, s, best, matches, None, alternatives=dn.alternatives)   # no IQ given: the stage-1 candidate
+        per_track.append((t, s, dn, best, matches, why, cl))
+    if jobs:
+        t1 = time.time()
+        for i, (best, cl) in run_ladders(jobs).items():
+            t, s, dn, _, matches, why, _ = per_track[i]
+            per_track[i] = (t, s, dn, best, matches, why, cl)
+        t_dec += time.time() - t1
+    for t, s, dn, best, matches, why, cl in per_track:
         if cl.level >= Level.VERIFIED:
             why = "ok"
         for m in matches:                                               # every stage-1 candidate is capped

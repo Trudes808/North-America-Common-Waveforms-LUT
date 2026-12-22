@@ -329,6 +329,73 @@ class Verifier:
         best.seconds = time.time() - t_start
         return best
 
+    def verify_many(self, ems: list, cands: list | None = None) -> list[VerifyResult]:
+        """verify() of many emissions at once (phase 8P: the file ladder's rounds, the live loop's steps): one result per
+        emission, equal to verify(em, cand). A waveform that keeps the base carrier loop gets it run over all emissions
+        together: in each pass, the next carrier of every emission still open is cut (one Channelizer.extract_many per
+        recording on the device engine, core.capture.prefetch_cuts) and the rows of one rate go through one run_rows call;
+        each emission's results are then taken in its carrier order exactly as verify() takes them (first verified, else
+        the lowest bound; all_channels: every verified channel merged). A waveform with its own verify() is called on
+        each emission in turn. `seconds` of each result: the whole call's time shared equally."""
+        cands = list(cands) if cands is not None else [None] * len(ems)
+        if type(self).verify is not Verifier.verify:
+            return [self.verify(em, c) for em, c in zip(ems, cands)]
+        from ..core.capture import prefetch_cuts
+        t_start = time.time()
+        out: list = [None] * len(ems)
+        sts = []
+        for i, (em, cand) in enumerate(zip(ems, cands)):
+            if em.snr_db is not None and em.snr_db < self.min_snr_db:
+                out[i] = self.skipped(f"SNR {em.snr_db:.0f} dB")
+                continue
+            sts.append({"i": i, "em": em, "fcs": self.centres(em, cand), "k": 0, "best": None, "short": None, "tried": [],
+                        "verified": [], "done": False})
+        live = [st for st in sts if st["fcs"]]
+        while live:
+            prefetch_cuts([(st["em"], st["fcs"][st["k"]], self.bandwidth_hz, self.oversample) for st in live])
+            rows = []                                   # (state, iq, fs, ts, fc)
+            for st in live:
+                while st["k"] < len(st["fcs"]):
+                    fc = st["fcs"][st["k"]]
+                    st["k"] += 1
+                    try:
+                        iq, fs, ts = st["em"].extract_cached(fc, self.bandwidth_hz, self.oversample, min_s=self.min_duration_s)
+                    except OutOfSpan:
+                        continue
+                    if len(iq) < 256 or len(iq) < self.min_duration_s * fs:
+                        st["short"] = max(st["short"] or 0.0, len(iq) / fs if fs else 0.0)
+                        continue
+                    rows.append((st, iq, fs, ts, fc))
+                    break
+            for fs, grp in _by_rate(rows).items():
+                from ..core.types import StageRow
+                res = self.run_rows([g[1] for g in grp], fs, [StageRow(g[0]["em"], g[4], float(g[3] or 0.0), len(g[1])) for g in grp])
+                for (st, iq, _, ts, fc), r in zip(grp, res):
+                    r.attempted = True
+                    r.handoff.setdefault("fc_hz", fc)
+                    r.handoff.setdefault("fs_hz", fs)
+                    self.place(r, fc, float(ts or 0.0), len(iq), fs)
+                    st["tried"].append(r)
+                    if st["best"] is None or _better(r, st["best"]):
+                        st["best"] = r
+                    if r.verified:
+                        st["verified"].append(r)
+                        if not self.all_channels:
+                            st["done"] = True
+            live = [st for st in live if not st["done"] and st["k"] < len(st["fcs"])]
+        for st in sts:
+            best = st["best"]
+            if len(st["verified"]) > 1:
+                best = self.merge_channels(st["verified"], st["tried"])
+            if best is None:
+                best = self.skipped("box centre not on a channel of this waveform" if st["short"] is None else
+                                    f"a cut of {st['short']:.3f} s, the signature needs {self.min_duration_s:g} s")
+            out[st["i"]] = best
+        dt = (time.time() - t_start) / max(len(ems), 1)
+        for r in out:
+            r.seconds = dt
+        return out
+
     def result(self, log10_pfa: float | None, score: float = 0.0, evidence: str = "", measurements: dict | None = None,
                handoff: dict | None = None, events: list[Event] | None = None, search: dict | None = None) -> VerifyResult:
         """A VerifyResult whose `verified` follows the bound: log10_pfa <= VERIFY_MAX_LOG10_PFA. `events` (times relative
@@ -343,6 +410,14 @@ class Verifier:
 
 
 MAX_BATCH_BYTES = 256 << 20          # device memory one verify_rows / demod_rows call may hold (the channelizer's batch cap)
+
+
+def _by_rate(rows: list) -> dict:
+    """Rows (state, iq, fs, ts, fc) by their rate (one decimation class of a recording), in row order."""
+    out: dict = {}
+    for g in rows:
+        out.setdefault(float(g[2]), []).append(g)
+    return out
 
 
 def rows_per_call(stage, rows: list, n_samples: int) -> int:
