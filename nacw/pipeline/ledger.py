@@ -564,8 +564,8 @@ class Ledger:
         self.expire_after_s = expire_after_s
         self._next = 0
         self._index: tuple | None = None
-        self.merged: dict[tuple, dict] = {}         # box edges -> what a merged box was explained by (LiveEmitters): {entries, label,
-                                                    # level, n}. Not a footprint of any entry: the box is wider than each of them
+        self.merged: dict[tuple, dict] = {}         # box edges -> the emitters that explained a box (LiveEmitters): {entries, label,
+                                                    # level, n}: a merged box, or a piece no entry has as a footprint
 
     # ------------------------------------------------------------------ bookkeeping
     def new_id(self) -> str:
@@ -580,7 +580,7 @@ class Ledger:
         return self.entries.pop(eid, None)
 
     def note_merged(self, f_lo: float, f_hi: float, eids: list, label: str, level: str) -> None:
-        """A box explained by several entries' emitters together (the newest MERGED_MAX box shapes are kept)."""
+        """A box explained by emitters rather than by a footprint (the newest MERGED_MAX box shapes are kept)."""
         k = (round(f_lo), round(f_hi))
         m = self.merged.pop(k, None) or {"n": 0}
         self.merged[k] = {"entries": list(eids), "label": label, "level": level, "n": m["n"] + 1}

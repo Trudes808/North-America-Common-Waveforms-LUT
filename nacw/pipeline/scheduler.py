@@ -625,8 +625,7 @@ class LiveClassifier(Intake, LiveEmitters):
             return self._explained(d, hits, how)
         if sw and not d.parent and (em := self._emit_gate(d)) is not None:
             self.stats["known_emitter"] += 1
-            if em[1] == "merged":
-                led.note_merged(d.f_lo, d.f_hi, [h.eid for h in em[0]], em[2], em[3].name.lower())
+            led.note_merged(d.f_lo, d.f_hi, [h.eid for h in em[0]], em[2], em[3].name.lower())
             return self._explained(d, em[0], "emitter: " + em[1], text=em[2:], spot=em[1] == "piece")
         pend = same + [
             e for e in self._fresh if e.f_lo < d.f_hi and e.f_hi > d.f_lo and e.same_footprint(d.f_lo, d.f_hi, d.bin_hz, led.tol)]
