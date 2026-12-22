@@ -232,19 +232,21 @@ def ladder_emitters(tracks: list, rows: list[dict], entries: dict) -> list[Emitt
                 continue
             v = next((x for x in reversed(cl.verify) if x.waveform_id == w and x.verified), None)
             d = next((x for x in reversed(cl.demod) if x.waveform_id == w), None)
-            m = (v.measurements or {}) if v is not None else {}
+            if v is None:                                     # verified on a part of its evidence only: the search places it
+                continue
+            m = v.measurements or {}
             chans = [(float(c["fc_hz"]), c.get("log10_pfa")) for c in m.get("channels") or [] if isinstance(c, dict) and c.get("fc_hz")]
-            if w == "nbiot" and v is not None and v.events:      # the anchor's own place, not the centre of the cut
+            if w == "nbiot" and v.events:      # the anchor's own place, not the centre of the cut
                 chans = [(v.events[0].fc, v.log10_pfa)]
             if not chans:
-                fc = m.get("ssb_centre_hz") or ((v.handoff or {}).get("fc_hz") if v is not None else None) or t.fc
-                chans = [(float(fc), v.log10_pfa if v is not None else None)]
+                fc = m.get("ssb_centre_hz") or (v.handoff or {}).get("fc_hz") or t.fc
+                chans = [(float(fc), v.log10_pfa)]
             for fc, lp in chans:
                 if any(e.waveform == w and abs(e.fc - fc) < 50e3 for e in out):
                     continue
                 e = Emitter(w, entries.get(cl.entry_id, {"id": cl.entry_id, "label": cl.label}), fc, fc - 0.5 * BAND[w], fc + 0.5 * BAND[w],
                             lv, r.get("confidence") or 0.0, lp, cl.integrity_bits if w == cl.waveform_id else 0.0, f"track {t.tid}",
-                            v.evidence if v is not None else "", v=v, d=d)
+                            v.evidence, v=v, d=d)
                 out.append(e)
     return out
 
