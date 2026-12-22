@@ -477,6 +477,9 @@ def _record_parts(pool: ResultPool, entry_id: str) -> set:
 
 
 BOX_QUANTUM_MIN_BOXES = 20          # the narrowest box sets the step only among at least this many boxes
+BOX_QUANTUM_MAX_BINS = 8            # ... and never beyond this many detector columns: over 61 wide looks the narrowest box of a
+                                    # look is 1 to 6 columns; where the mask floods (491.52 MSps, VHF: 46 boxes, each the whole
+                                    # 489 MHz band) the narrowest box is no step, and a 12.5 kHz channel does not explain it
 
 
 def box_quantum(tracks: list) -> dict[float, float]:
@@ -484,14 +487,16 @@ def box_quantum(tracks: list) -> dict[float, float]:
     around one emitter can be. Region.bin_hz is the mask's column, but the masks do not draw one-column boxes everywhere
     (the 2026-11-10 sweep at 25 MSps: 24.4 kHz columns, no box narrower than 97.7 kHz, 116 of 225 boxes on LMR UHF 450
     exactly that wide around 12.5 kHz channels). With fewer than BOX_QUANTUM_MIN_BOXES boxes the bin is the step;
-    sub-channel regions of --split-wide carry their own resolution and are kept apart."""
+    sub-channel regions of --split-wide carry their own resolution and are kept apart. The step is at most
+    BOX_QUANTUM_MAX_BINS columns (review of phase 10W): a look whose every box is a flooded mask has no narrow box to
+    learn the step from."""
     q: dict[float, list] = {}
     for t in tracks:
         for r in t.regions:
             w = float(r.f_hi - r.f_lo)
             if w > 0:
                 q.setdefault(float(r.bin_hz), []).append(w)
-    return {k: (max(k, min(ws)) if len(ws) >= BOX_QUANTUM_MIN_BOXES else k) for k, ws in q.items()}
+    return {k: (min(max(k, min(ws)), BOX_QUANTUM_MAX_BINS * k) if len(ws) >= BOX_QUANTUM_MIN_BOXES else k) for k, ws in q.items()}
 
 
 def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identities, observed, track_cl, cover: _Cover | None = None,
