@@ -204,3 +204,31 @@ survived; that starved others' timed runs. From then on I held the cap of four, 
 
 ## Files outside the brief's list
 `nacw/pipeline/{cascade,emitters}.py`, `nacw/cli.py`, `tools/evaluate_box_rows.py` (two categories), `docs/PLAN.md` 3.6. No waveform file was changed.
+
+## Addendum from the review (2026-12-22)
+
+**One labelling fault found and fixed on this branch (`a1aa965`).** In the X410 VHF look at 491.52 MSps the detector's mask
+floods: 46 boxes, each the whole 489 MHz band. 39 of them were written "confirmed P25" and 5 "confirmed DMR", because the
+emitter search had found one confirmed 12.5 kHz channel of each inside.
+- Cause: `boxes.box_quantum` (phase 6B) takes the narrowest box of a look as the step the detector draws boxes at, and a channel
+  narrower than the step "explains" one step. With every box flooded the step became 489 MHz.
+- Fix: the step is at most 8 detector columns (`BOX_QUANTUM_MAX_BINS`). Over the 61 runs the narrowest box of every other look
+  is 1 to 6 columns, so no other look changes. Test: `test_a_flooded_mask_sets_no_box_step`.
+- Effect, re-run by the reviewer: those 44 boxes are open detections that list the channel as contents (`how = contains`). The
+  emitters of the look are unchanged (12 FM, 3 HD Radio, weather radio, one TV channel, one DMR, one P25).
+- The totals of section A therefore read: open 25,199, best guess 12,726, verified 1,346, confirmed 8,343.
+
+**What the reviewer ran on `a1aa965`:**
+
+| suite | engine | result |
+|---|---|---|
+| fast suite | GPU on | 2,216 passed |
+| nine real captures and the four derived looks | batch-cupy-device | 13 passed |
+| nine real captures and the four derived looks | legacy | 13 passed |
+| nine real captures and the four derived looks | batch-numpy | 13 passed |
+| nine real captures | batch-cupy, host stages | 9 passed |
+| live replays, live tests, grouped ladder, live look, emitters | GPU on | 101 passed |
+| synthetic set | batch-cupy-device, legacy | 1 passed each |
+
+Three looks re-run on the device engine (FM 50 MSps, 850 MHz off centre 50 MSps, X410 VHF) give the boxes, tracks and
+emitters of the NumPy runs above, apart from the 44 boxes of the fix.
