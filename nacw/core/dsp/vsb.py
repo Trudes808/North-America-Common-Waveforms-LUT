@@ -84,7 +84,7 @@ from functools import lru_cache
 import numpy as np
 
 from ..backend import xp_of
-from ._util import fft_of, flat, per_row, unflat
+from ._util import fft_len, fft_of, flat, per_row, unflat
 from .dsss import _corr_valid, _host, _interp_cubic, _line_fit, _parabola
 
 SYMBOL_RATE = 4.5e6 * 684 / 286                  # catalog atsc_tv: 4.5 MHz x 684 / 286
@@ -130,7 +130,7 @@ def pilot_search(x, fs: float, f_center=0.0, search_hz: float = 100e3, n_blocks:
     B, N = x2.shape
     fc = per_row(f_center, B, xp)
     f_nom = fc - CHANNEL_HZ / 2 + PILOT_FROM_EDGE_HZ
-    nfft = int(F.next_fast_len(N))
+    nfft = fft_len(N)                                                        # the same grid on both backends
     w = np.hanning(N + 2)[1:-1].astype(np.float32)                           # symmetric, no zero end points
     sw, sw2 = float(w.sum()), float((w.astype(np.float64) ** 2).sum())
     wx = x2.astype(xp.complex64, copy=False) * (w if xp is np else xp.asarray(w))[None, :]

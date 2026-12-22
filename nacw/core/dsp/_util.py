@@ -4,6 +4,9 @@ Batch convention: every primitive takes arrays of shape `(..., N)`; internally t
 one batch axis `(B, N)` with `flat()` and restored with `unflat()`. Per-row parameters are scalars or arrays of
 the batch shape, turned into `(B,)` device arrays by `per_row()`.
 
+FFT lengths come from `fft_len(n)` on both backends (SciPy's rule), so a padded length, and any frequency grid built
+on it, is the same on the host and the device.
+
 FFTs go through `fft_of(x)`: `scipy.fft` on NumPy and `cupyx.scipy.fft` on CuPy. On this platform (CuPy 14.3,
 CUDA 13) `cupy.fft.ifft` / `irfft` first offer the transform to nvmath-python, whose plan fails with
 CUFFT_INTERNAL_ERROR on every call (about 5 ms and a warning each time) before CuPy falls back to its own plan;
@@ -31,6 +34,18 @@ def fft_of(a):
         return f
     import scipy.fft as f
     return f
+
+
+@lru_cache(maxsize=4096)
+def fft_len(n: int, real: bool = False) -> int:
+    """The FFT length for `n` samples, the same on both backends: SciPy's `next_fast_len(n, real)` (11-smooth for
+    complex transforms, 5-smooth with `real=True`). `cupyx.scipy.fft.next_fast_len` picks 7-smooth lengths and so a
+    different length for many n (3 990 000 -> 3 991 680 on SciPy, 4 000 000 on CuPy); where the length sets a
+    frequency grid (a periodogram's bins) that moved device measurements against the host. The host keeps exactly the
+    length it always had; cuFFT on 11-smooth lengths was measured at 1.0x to 1.6x the time of the 7-smooth length
+    (CuPy 14.3, CUDA 13, GB10; phase 8S)."""
+    import scipy.fft as sf
+    return int(sf.next_fast_len(int(n), real=bool(real)))
 
 
 def flat(x):

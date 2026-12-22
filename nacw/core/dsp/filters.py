@@ -17,7 +17,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..backend import signal_of, xp_of
-from ._util import fft_of, flat, unflat
+from ._util import fft_len, fft_of, flat, unflat
 
 
 # ------------------------------------------------------------------------------------------------ design
@@ -57,10 +57,6 @@ def gaussian_taps(bt: float, sps: int, span: int = 4, xp=np, dtype=np.float32):
 
 
 # ------------------------------------------------------------------------------------------------ filtering
-def _fast_len(n: int, fftmod) -> int:
-    return int(fftmod.next_fast_len(int(n)))
-
-
 def fir_filter(x, h, mode: str = "same", max_bytes: int = 1 << 30, method: str = "auto"):
     """Convolve every row of `(..., N)` x with taps `h` (`(L,)`, or `(..., L)` broadcastable to x's batch):
     `np.convolve(row, h, mode)` for mode "same" / "full" / "valid", float32 / complex64 out. `method="auto"`
@@ -93,7 +89,7 @@ def fir_filter(x, h, mode: str = "same", max_bytes: int = 1 << 30, method: str =
         return unflat(out, bshape)
     F = fft_of(x2)
     nfull = N + L - 1
-    nfft = _fast_len(nfull, F)
+    nfft = fft_len(nfull)
     if mode == "same":
         a, n_out = (L - 1) // 2, N
         if L > N:                                    # np.convolve returns max(N, L) samples

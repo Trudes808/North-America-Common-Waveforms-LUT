@@ -14,7 +14,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..backend import xp_of
-from ._util import fft_of, flat, unflat
+from ._util import fft_len, fft_of, flat, unflat
 from .filters import moving_sum
 from .peaks import select_greedy
 from .segments import compact
@@ -41,7 +41,7 @@ def xcorr_bank(x, templates, normalize: bool = True, lengths=None, max_bytes: in
         raise ValueError("rows shorter than the templates")
     W = N - L + 1
     cplx = bool(xp.iscomplexobj(x2) or xp.iscomplexobj(tm))
-    nfft = int(F.next_fast_len(N))
+    nfft = fft_len(N)
     dt = xp.complex64 if cplx else xp.float32
     if cplx:
         Tf = xp.conj(F.fft(tm.astype(xp.complex64), n=nfft, axis=-1))
@@ -109,7 +109,7 @@ def _real_xcorr(s, pats, F, xp, dt):
     """Valid-mode real correlation of rows of s (B, N) with patterns (P, n): (B, P, N - n + 1)."""
     B, N = s.shape
     P, n = pats.shape
-    nfft = int(F.next_fast_len(N))
+    nfft = fft_len(N)
     S = F.rfft(s.astype(dt), n=nfft, axis=-1)
     Pf = xp.conj(F.rfft(pats.astype(dt), n=nfft, axis=-1))
     r = F.irfft(S[:, None, :] * Pf[None, :, :], n=nfft, axis=-1)
