@@ -15,8 +15,10 @@ import pytest
 from nacw.core import registry, stage_engine
 from nacw.core.backend import gpu_available, to_host
 from nacw.core.capture import SnippetSource
+from nacw.core.events import span_event
 from nacw.core.types import Emission, StageRow
 from nacw.pipeline.attribution import Support, attribute
+from nacw.stage2_verify.base import Verifier
 
 XPS = [pytest.param(np, id="numpy"), pytest.param("cupy", id="cupy", marks=pytest.mark.gpu)]
 
@@ -67,15 +69,41 @@ def _same(a, b, tol: float = 0.0):
         assert a.search[k] == pytest.approx(b.search[k], abs=tol, rel=1e-9)
 
 
-@pytest.mark.parametrize("wid", ["p25_phase1", "dect", "pocsag"])
-def test_default_verify_rows_is_the_per_row_loop(wid):
-    ver = registry.verifier(wid)
+class _LoopVerifier(Verifier):
+    """A verifier without a batched implementation (every narrowband waveform has one since phase 8F5/6): bursts over the
+    row's own median power, one event each, and a row that raises."""
+    waveform_id = "test_loop"
+    evidence_form = "events"
+
+    def verify_iq(self, iq, fs, fc):
+        p = np.abs(iq) ** 2
+        if not len(p) or np.isnan(p).any():
+            raise ValueError("bad row")
+        on = np.flatnonzero(p.reshape(-1, 64).mean(axis=1) > 4 * np.median(p))
+        ev = [span_event(i * 64 / fs, (i + 1) * 64 / fs, fc, 1e3, "block", log10_p=-3.0, stats={"i": int(i)}) for i in on]
+        n = {"n": len(p) // 64}
+        return self.result(self.bound_events(ev, n), float(len(ev)), f"{len(ev)} blocks", events=ev, search=n)
+
+
+def test_default_verify_rows_is_the_per_row_loop():
+    ver = _LoopVerifier()
     assert not ver.rows_native
-    cuts = _cuts(wid, 3)
-    fs = cuts[0][1]
-    got = ver.verify_rows([y for y, _, _ in cuts], fs, _rows(cuts))
-    for (y, _, fc), r in zip(cuts, got):
-        _same(ver.verify_iq(y, fs, fc), r)
+    rng = np.random.default_rng(3)
+    rows = []
+    for i, n in enumerate((6400, 12800, 3200, 6400)):
+        y = (rng.normal(size=n) + 1j * rng.normal(size=n)).astype(np.complex64)
+        y[640: 640 * (i + 2)] *= 5 if i != 2 else 1
+        rows.append(y)
+    rows[3][5] = np.nan
+    srow = [StageRow(em=None, fc=1e6 * (i + 1), n_valid=len(y) - (640 if i == 1 else 0)) for i, y in enumerate(rows)]
+    got = ver.verify_rows(rows, 48e3, srow)
+    for y, row, r in zip(rows[:3], srow, got):
+        _same(ver.verify_iq(y[: row.n_valid], 48e3, row.fc), r)
+    assert [r.verified for r in got] == [True, True, False, False] and got[3].evidence.startswith("error ValueError")
+    with stage_engine.engine("device"):                    # not native: the same loop on the device engine
+        for a, b in zip(got, ver.run_rows(rows, 48e3, srow)):
+            _same(a, b)
+    stage_engine.reset_fallbacks()
 
 
 BLUETOOTH = ["ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluetooth_le_data"]
@@ -83,9 +111,11 @@ BLUETOOTH = ["ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluet
 # phase 8F1 (the four Bluetooth waveforms, both stages), phase 8F2 (the cellular family), phase 8F3 (broadcast). A
 # waveform joins these lists in the commit that makes it native, so the lists are the record of what is batched.
 BROADCAST_V = ["eas_same_afsk", "fm_broadcast", "hd_radio_fm", "noaa_weather_radio"]
-NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V)
+NARROWBAND_V = ["p25_phase1"]                                       # phase 8F5/6
+NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V + NARROWBAND_V)
 BROADCAST_D = ["hd_radio_fm"]
-NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D)
+NARROWBAND_D = ["p25_phase1"]
+NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + NARROWBAND_D)
 
 
 def test_native_declarations():

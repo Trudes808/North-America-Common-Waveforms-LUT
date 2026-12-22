@@ -58,6 +58,7 @@ import numpy as np
 
 from ...core import lmr_joint
 from ...core.backend import to_host, xp_of
+from ...core.dsp import fsk_rows as fr
 from ...core.fec import golay, hamming
 from ...core.fec import p25_fec as pf
 from ...core.fec.rs import decode_bits as rs_decode_bits
@@ -188,15 +189,15 @@ def resolve_channel(ch: str, idens: dict) -> str:
     return f"{ch} ({(i['base_hz'] + num * i['spacing_hz']) / 1e6:.5f} MHz)"
 
 
-def decode_tsdu(data: np.ndarray) -> tuple[list[dict], int, int]:
+def decode_tsdu(data: np.ndarray, trellis=pf.trellis12_decode) -> tuple[list[dict], int, int]:
     """Up to three TSBKs after the NID (98 dibits each), until the last-block flag or a failed CRC.
-    Returns (TSBK field dicts, blocks tried, blocks passed)."""
+    Returns (TSBK field dicts, blocks tried, blocks passed). `trellis`: the block decoder (Decoded.trellis: read ahead)."""
     out, tried = [], 0
     for k in range(3):
         a0 = 56 + 98 * k
         if a0 + 98 > len(data):
             break
-        blk, ndiff = pf.trellis12_decode(data[a0: a0 + 98])
+        blk, ndiff = trellis(data[a0: a0 + 98])
         tried += 1
         if not pf.crc16_ok(blk):
             break
@@ -208,11 +209,11 @@ def decode_tsdu(data: np.ndarray) -> tuple[list[dict], int, int]:
     return out, tried, len(out)
 
 
-def decode_pdu_header(data: np.ndarray) -> tuple[dict | None, int]:
+def decode_pdu_header(data: np.ndarray, trellis=pf.trellis12_decode) -> tuple[dict | None, int]:
     """The PDU header block (rate-1/2 trellis, CRC-16). Returns (fields or None, blocks tried)."""
     if 56 + 98 > len(data):
         return None, 0
-    blk, ndiff = pf.trellis12_decode(data[56: 56 + 98])
+    blk, ndiff = trellis(data[56: 56 + 98])
     if not pf.crc16_ok(blk):
         return None, 1
     fmt = blk[0] & 0x1F
@@ -319,11 +320,54 @@ def decode_tdulc(data: np.ndarray) -> tuple[dict | None, int, float]:
     return parse_lc(pf.hexbits_to_bytes(cw[:12])), e, rs_decode_bits(24, 12, 6, e)
 
 
+# ------------------------------------------------------------------------------------------ frames of many rows
+class Decoded:
+    """The frames of every row of a device call, normalised and with their NIDs and trellis blocks decoded together
+    (p25_fec.nid_decode_batch / trellis12_decode_batch: the scalar decoders' results), so that decode_p25 of each row
+    reads them instead of decoding one by one. `data(k)`: data_symbols(normalise(frame k)), None where it has no scale."""
+
+    def __init__(self, frames: np.ndarray):
+        F = len(frames)
+        x = s2.FS_SYMBOLS - s2.FS_SYMBOLS.mean()
+        s = frames[:, : s2.SYNC_LEN]
+        m = s.mean(axis=1)
+        a = ((s - m[:, None]) * x[None, :]).sum(axis=1) / float(np.dot(x, x))
+        ok = np.isfinite(a) & (np.abs(a) >= 1e-6)
+        z = (frames - (m - a * s2.FS_SYMBOLS.mean())[:, None]) / np.where(ok, a, 1.0)[:, None]
+        z = z[:, (np.arange(z.shape[1]) % s2.STATUS_PERIOD) != s2.STATUS_PERIOD - 1]
+        bad = np.isnan(z)
+        n = np.where(bad.any(axis=1), bad.argmax(axis=1), z.shape[1])
+        self._data = [z[i, : n[i]] if ok[i] else None for i in range(F)]
+        self.nids: dict = {}
+        self.blocks: dict = {}
+        use = np.flatnonzero(ok & (n >= 56))
+        if not len(use):
+            return
+        nb = dibits_to_bits(np.argmin(np.abs(z[use, 24:56, None] - pf.DIBIT_LEVEL), axis=2).reshape(-1)).reshape(-1, 64)
+        res = pf.nid_decode_batch(nb)
+        self.nids = {b.tobytes(): r for b, r in zip(nb, res)}
+        seg = [self._data[i][a0: a0 + 98] for i, (nac, duid, _) in zip(use, res) if nac is not None and duid in (7, 12)
+               for a0 in (56, 154, 252)[: 3 if duid == 7 else 1] if a0 + 98 <= n[i]]
+        if seg:
+            self.blocks = {b.tobytes(): r for b, r in zip(seg, pf.trellis12_decode_batch(np.stack(seg)))}
+
+    def data(self, k: int):
+        return self._data[k]
+
+    def nid(self, bits):
+        return self.nids.get(bits.tobytes()) or pf.nid_decode(bits)
+
+    def trellis(self, soft):
+        return self.blocks.get(soft.tobytes()) or pf.trellis12_decode(soft)
+
+
 # ------------------------------------------------------------------------------------------ the demodulator
-def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0,
+               ahead: tuple[Decoded, int] | None = None) -> DemodResult:
     """P25 frames of one band: from the verifier's sync hits (handoff) or a fresh stage-2 search. Every check that
     passes is one event (its frame, the burst's carrier at fc + the measured offset, its bits, the frame's hit sample);
-    the NID event carries the frame's sync term. search["windows"] = the windows of the stage-2 search."""
+    the NID event carries the frame's sync term. search["windows"] = the windows of the stage-2 search.
+    `ahead`: the frames of every row of the call, read and decoded together, and this row's first (demod_rows)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -342,7 +386,13 @@ def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         soft = st["_soft"]
         hit_lp = s2.band_log10_p(st) + s2.LOG10_2         # the verifier's per-hit term (hit_events: lp + log10 2)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
-    frames = _frames(soft, hits) if hits else np.zeros((0, FRAME_SYM))
+    if ahead is None:
+        zs = [normalise(fr) for fr in (_frames(soft, hits) if hits else [])]
+        frames = [None if z is None else data_symbols(z) for z in zs]
+        nid_decode, trellis = pf.nid_decode, pf.trellis12_decode
+    else:
+        frames = [ahead[0].data(ahead[1] + i) for i in range(len(hits))]
+        nid_decode, trellis = ahead[0].nid, ahead[0].trellis
     nids, duids, tsbks, pdus, hdus, ess, lcs = {}, {}, [], [], [], [], []
     n_tried = n_ok = n_nid = 0
     check_bits = 0.0
@@ -356,18 +406,14 @@ def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
                                  identity=dict(identity or {}), log10_p=(float(hit_lp) if kind == "NID" else None),
                                  stats={"frame": a, "check_tries": 1}))
 
-    for h, fr in zip(hits, frames):
-        z = normalise(fr)
-        if z is None:
-            continue
-        data = data_symbols(z)
-        if len(data) < 56:
+    for h, data in zip(hits, frames):
+        if data is None or len(data) < 56:
             continue
         n_tried += 1
         nid_bits = dibits_to_bits(hard_dibits(data[24:56]))
         if nid_bits.min() == nid_bits.max():               # a constant NID (dead carrier) is a BCH codeword: never counted
             continue
-        nac, duid, e = pf.nid_decode(nid_bits)
+        nac, duid, e = nid_decode(nid_bits)
         if nac is None:
             continue
         n_ok += 1
@@ -377,7 +423,7 @@ def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         name = P25_DUID[duid]
         duids[name] = duids.get(name, 0) + 1
         if duid == 7:
-            ts, tr, ok = decode_tsdu(data)
+            ts, tr, ok = decode_tsdu(data, trellis)
             add(h, duid, "NID", pf.nid_decode_bits(e), {"nac": f"{nac:03X}"}, n_blocks=tr)
             n_tried += tr
             n_ok += ok
@@ -388,7 +434,7 @@ def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
                 add(h, duid, "TSBK", 16.0, idn, n_blocks=tr)
         elif duid == 12:
             add(h, duid, "NID", pf.nid_decode_bits(e), {"nac": f"{nac:03X}"})
-            ph, tr = decode_pdu_header(data)
+            ph, tr = decode_pdu_header(data, trellis)
             n_tried += tr
             if ph is not None:
                 n_ok += 1
@@ -543,7 +589,7 @@ def _payload(d, tsbks, hdus, ess, lcs) -> None:
     d.encryption = "not read (no HDU / LDU2 encryption sync, link control or TSBK decoded)"
 
 
-class P25Phase1(Demodulator):
+class P25Phase1(fr.DeviceDemodRows, Demodulator):
     """P25 phase 1 C4FM: NID, TSBKs of a control channel, PDU headers, HDU / LDU encryption sync and link control."""
 
     waveform_id = WAVEFORM_ID
@@ -574,8 +620,20 @@ class P25Phase1(Demodulator):
         bits = lmr_joint.packet_joint_bits(events, search, "frame", JOINT_MIN_CHECK_BITS)
         return bits, any(e.kind == "NID" for e in events), False
 
+    def frames_of(self, batch, hs):
+        s, rows = batch.memo["soft"], [(h["_row"], x) for h in hs for x in h.get("hits", [])]
+        v = np.zeros((0, FRAME_SYM))
+        if rows:
+            v = fr.fetch(s.windows([r for r, _ in rows], [x["phase"] for _, x in rows], [x["sym"] for _, x in rows], FRAME_SYM))[0]
+        dec = Decoded(v.astype(np.float64))
+        first = np.cumsum([0] + [len(h.get("hits", [])) for h in hs])
+        return [(dec, int(first[i])) for i in range(len(hs))]
+
+    def decode(self, iq, fs, handoff, fc, data):
+        return decode_p25(iq, fs, handoff, fc=fc, ahead=data)
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_p25(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
+        return self.demod_row(iq, fs, fc, ver)
 
 
 DEMODULATOR = P25Phase1()

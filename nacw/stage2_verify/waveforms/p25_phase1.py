@@ -46,7 +46,8 @@ import math
 
 import numpy as np
 
-from ...core.backend import to_host, xp_of
+from ...core.backend import on_gpu, to_host, xp_of
+from ...core.dsp import fsk_rows as fr
 from ...core.dsp.correlate import hard_pattern_search
 from ...core.dsp.fsk import FskFront, fsk_front_end, in_bursts, lowpass, n_windows, phases_soft
 from ...core.dsp.segments import run_labels, segment_mean
@@ -98,6 +99,15 @@ def front_end(iq, fs: float) -> FskFront:
     return fe
 
 
+def front_end_rows(X, nv, fs: float) -> "fr.FskRows":
+    """front_end over rows of lengths nv on the device (nacw.core.dsp.fsk_rows)."""
+    b = fr.front_end_rows(X, nv, fs, P25_RATE, pre_cut=20e3, smooth_s=2e-3, min_len_s=10e-3, gap_s=5e-3, post_cut=7.5e3,
+                          dc="none")
+    b.f = fr.lowpass_rows(b.f, b.n, b.fs, DISC_CUT_HZ)
+    b.subtract(b.burst_means())
+    return b
+
+
 def _pick(group: list[int], sample, phase, sym, pol, err) -> dict:
     g = np.asarray(group)
     best = g[err[g] == err[g].min()]
@@ -142,7 +152,13 @@ def search(fe: FskFront) -> tuple[list[dict], int, dict]:
     sample = sym * P25_SPS + phase
     keep = in_bursts(sample, SYNC_LEN * P25_SPS, fe.start, fe.end)
     phase, pol, sym, err, sample = phase[keep], pol[keep], sym[keep], err[keep], sample[keep]
-    pol = np.where(pol == 0, 1, -1)
+    hits = _merge(sample, phase, sym, np.where(pol == 0, 1, -1), err)
+    _measure_hits(hits, soft, stats["thr_hz"])
+    return hits, n_win, stats
+
+
+def _merge(sample, phase, sym, pol, err) -> list[dict]:
+    """One hit per frame from the matching windows inside the bursts (host arrays): hits closer than MERGE_SYM merged."""
     order = np.argsort(sample, kind="stable")
     hits, group = [], []
     for j in order:
@@ -152,11 +168,46 @@ def search(fe: FskFront) -> tuple[list[dict], int, dict]:
         group.append(int(j))
     if group:
         hits.append(_pick(group, sample, phase, sym, pol, err))
-    _measure_hits(hits, soft, stats["thr_hz"])
-    return hits, n_win, stats
+    return hits
 
 
-def _measure_hits(hits: list[dict], soft, thr: list[float], n_after: int = 96) -> None:
+SYNC_PLANES = np.stack([np.stack([FS_SIGN, np.ones(SYNC_LEN, dtype=np.uint8)]),          # (polarity, sign / magnitude, 24)
+                        np.stack([1 - FS_SIGN, np.ones(SYNC_LEN, dtype=np.uint8)])])
+
+
+def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], int, dict]]:
+    """search of every row of a device front end: the slicer statistics of all rows in one read, one hit table, one gather
+    of every hit's symbols (nacw.core.dsp.fsk_rows). Each row's result is search's."""
+    s = b.memo["soft"] = fr.soft_rows(b.f, b.n, P25_SPS)
+    cnt, thr, neg, above = fr.slicer_counts(s.v, fr.symbols_in_bursts(b, s, P25_SPS // 2))
+    tab = fr.sync_hits(s, [s.plane("neg"), s.plane("above", thr=thr)], SYNC_PLANES, SYNC_MAX_ERR)
+    cnt, thr, neg, above = fr.fetch(cnt, thr, neg, above)
+    c32 = np.maximum(cnt, 1).astype(np.float32)
+    q, r = above.astype(np.float32) / c32, neg.astype(np.float32) / c32
+    out = []
+    for i in range(b.B):
+        st = {"q": [0.0] * s.P, "r": [0.5] * s.P, "thr_hz": [0.0] * s.P, "_soft": s.row(i)}
+        if s.n_sym[i] < SYNC_LEN + 1 or len(b.bt.start[i]) == 0:
+            out.append(([], 0, st))
+            continue
+        st.update(q=[float(v) for v in q[i]], r=[float(v) for v in r[i]], thr_hz=[float(v) for v in thr[i]])
+        t = tab.of(i)
+        sample = t.sym * P25_SPS + t.phase
+        k = in_bursts(sample, SYNC_LEN * P25_SPS, b.bt.start[i], b.bt.end[i])
+        out.append((_merge(sample[k], t.phase[k], t.sym[k], np.where(t.pat[k] == 0, 1, -1), t.err[k]),
+                    n_windows(b.bt.start[i], b.bt.end[i], P25_SPS, s.P, SYNC_LEN), st))
+    hits = [(i, h) for i, (hs, _, _) in enumerate(out) for h in hs]
+    if hits:
+        blk = fr.fetch(s.windows([i for i, _ in hits], [h["phase"] for _, h in hits], [h["sym"] for _, h in hits],
+                                 SYNC_LEN + N_AFTER))[0].astype(np.float64)
+        _measure_from([h for _, h in hits], blk, ~np.isnan(blk))
+    return out
+
+
+N_AFTER = 96                                           # symbols after the sync that measure the inner level
+
+
+def _measure_hits(hits: list[dict], soft, thr: list[float], n_after: int = N_AFTER) -> None:
     """Outer level of the sync symbols, inner level of the symbols after it (Hz), the status dibit inside the NID,
     from one host copy of (hits, 24 + n_after) soft symbols."""
     if not hits:
@@ -167,7 +218,11 @@ def _measure_hits(hits: list[dict], soft, thr: list[float], n_after: int = 96) -
     sy = xp.asarray(np.array([h["sym"] for h in hits]))
     idx = sy[:, None] + xp.arange(SYNC_LEN + n_after)[None, :]
     blk = to_host(soft[ph[:, None], xp.minimum(idx, n_sym - 1)]).astype(np.float64)
-    valid = to_host(idx < n_sym)
+    _measure_from(hits, blk, to_host(idx < n_sym))
+
+
+def _measure_from(hits: list[dict], blk: np.ndarray, valid: np.ndarray) -> None:
+    """_measure_hits from the hits' symbols on the host ((hits, 24 + n_after) float64 and which of them exist)."""
     for h, s, v in zip(hits, blk, valid):
         outer = float(np.mean(s[:SYNC_LEN] * FS_SYMBOLS * h["pol"]) / 3.0)
         h["dev_outer_hz"] = outer
@@ -287,7 +342,7 @@ def hit_events(fe: FskFront, hits: list[dict], fc: float, lp: float) -> list:
     return out
 
 
-class P25Phase1Verifier(Verifier):
+class P25Phase1Verifier(fr.DeviceRows, Verifier):
     """P25 phase 1 C4FM: 48-bit frame sync (<= 4 bit errors) with C4FM deviation, frame structure measured."""
 
     waveform_id = WAVEFORM_ID
@@ -314,9 +369,22 @@ class P25Phase1Verifier(Verifier):
         hs = sorted((dict(e.stats) for e in events), key=lambda h: h["sample"])
         return bound_of(hs, int(search.get("n", 1)), float(search.get("log10_p", 0.0)))
 
+    row_bytes_factor = 12.0
+
+    def rows_on_device(self, X, nv, fs, rows):
+        b = front_end_rows(X, nv, fs)
+        out = [self._result(b.row(i), *f, rows[i].fc) for i, f in enumerate(search_rows(b))]
+        for i, r in enumerate(out):
+            r.handoff.update(_batch=b, _row=i)
+        return out
+
     def verify_iq(self, iq, fs, fc):
+        if on_gpu(iq):
+            return self.one_row(iq, fs, fc)
         fe = front_end(iq, fs)
-        hits, n_win, st = search(fe)
+        return self._result(fe, *search(fe), fc)
+
+    def _result(self, fe, hits, n_win, st, fc):
         good = [h for h in hits if OUTER_RANGE_HZ[0] <= h.get("dev_outer_hz", 0.0) <= OUTER_RANGE_HZ[1]]
         k = len(good)
         q_eff = max(st["q"] + [0.5])

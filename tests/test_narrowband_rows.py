@@ -1,0 +1,269 @@
+"""Phase 8F5/6: the narrowband waveforms' multi-row device path (nacw.core.dsp.fsk_rows and the stages on it).
+
+  * the shared front end over rows of different lengths equals fsk.fsk_front_end / paging_fe.paging_front_end on the host
+    (bursts exactly, offsets, DCs and samples to rounding) and each row equals the row alone;
+  * the packed sync search equals correlate.hard_pattern_search, window for window;
+  * every converted waveform: verify_rows / demod_rows over rows of several lengths, one cut twice and noise rows, equal
+    verify_iq / demod_iq on each row alone (structure exactly, log10 Pfa and bits to 1e-6), on NumPy and on CuPy, and
+    the device's rows equal the host's under the device rule.
+
+    python -m pytest -q tests/test_narrowband_rows.py
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from nacw.core import registry
+from nacw.core.backend import gpu_available, to_host
+from nacw.core.capture import SnippetSource
+from nacw.core.types import StageRow
+
+BACKENDS = [pytest.param("numpy"), pytest.param("cupy", marks=pytest.mark.gpu)]
+VERIFY = ("p25_phase1",)
+DEMOD = ("p25_phase1",)
+# SNR of the signal rows (dB); three rows in a call are weaker, near the waveform's threshold
+SNR = {"lora_us915": 12.0}
+# a printed measurement that is a float32 reduction may round to the next unit on the device
+UNIT = 1.0
+
+
+def _cp():
+    if not gpu_available():
+        pytest.skip("no GPU")
+    import cupy
+    return cupy
+
+
+def _on(y, backend):
+    return y if backend == "numpy" else _cp().asarray(y)
+
+
+def cuts(wid: str, n: int = 9, seed: int = 61, frac=(1.0, 0.62, 0.83, 0.35)) -> list:
+    """n rows of `wid` as its verifier cuts them: signal at SNR, near its threshold and noise in turn, of several lengths, the
+    last row the first one again: [(iq, fs, fc)]."""
+    sy, ver = registry.synth(wid), registry.verifier(wid)
+    rng = np.random.default_rng(seed)
+    out = []
+    for i in range(n - 1):
+        snr = (SNR.get(wid, 22.0), float(sy.verify_min_snr_db) + 1.0, SNR.get(wid, 22.0), -40.0)[i % 4]
+        c = sy.case(rng, snr)
+        src = SnippetSource(c.iq, c.fs, c.fc_hz)
+        fc = ver.centres(type("E", (), {"fc": c.fc_hz, "bw": c.bw_hz, "source": src})())[0]
+        y, fs, _ = src.extract(fc, ver.bandwidth_hz, ver.oversample)
+        out.append((np.asarray(y)[: int(frac[(i // 2) % len(frac)] * len(y))], fs, fc))
+    return out + [out[0]]
+
+
+def close(a, b, what: str, rel: float = 1e-6, unit: float = 0.0):
+    """Equal structure, numbers to `rel` (or `unit`), keys starting with "_" and seconds left out."""
+    if isinstance(a, dict):
+        ka, kb = ({k for k in x if not str(k).startswith("_") and k != "seconds"} for x in (a, b))
+        assert ka == kb, what
+        for k in ka:
+            close(a[k], b[k], f"{what}.{k}", rel, unit)
+    elif isinstance(a, (list, tuple)):
+        assert len(a) == len(b), what
+        for i, (x, y) in enumerate(zip(a, b)):
+            close(x, y, f"{what}[{i}]", rel, unit)
+    elif isinstance(a, float) or isinstance(b, float):
+        assert (a is None) == (b is None), what
+        if a is not None and not (math.isnan(a) and math.isnan(b)):
+            assert abs(a - b) <= max(rel * max(1.0, abs(a)), unit), f"{what}: {a} {b}"
+    elif isinstance(a, int) and not isinstance(a, bool) and unit:
+        assert abs(a - b) <= unit, f"{what}: {a} {b}"
+    else:
+        assert a == b, f"{what}: {a!r} {b!r}"
+
+
+def evs(r):
+    return [{"t0": e.t0, "t1": e.t1, "f_lo": e.f_lo, "f_hi": e.f_hi, "kind": e.kind, "log10_p": e.log10_p, "bits": e.bits,
+             "group": e.group, "stats": e.stats, "identity": e.identity} for e in (r.events or [])]
+
+
+def same_verify(a, b, what: str):
+    assert (a.verified, a.attempted) == (b.verified, b.attempted), what
+    assert (a.log10_pfa is None) == (b.log10_pfa is None), what
+    if a.log10_pfa is not None:
+        assert abs(a.log10_pfa - b.log10_pfa) <= 1e-6 * max(1.0, abs(a.log10_pfa)), (what, a.log10_pfa, b.log10_pfa)
+    close(evs(a), evs(b), what + " events")
+    close(a.search, b.search, what + " search")
+    close(a.measurements, b.measurements, what + " measurements")
+    assert a.evidence == b.evidence, what
+
+
+def same_demod(a, b, what: str):
+    k = ("ok", "weak", "n_ok", "n_tried", "payload", "depth", "variant", "evidence", "encryption")
+    assert [getattr(a, x) for x in k] == [getattr(b, x) for x in k], what
+    assert abs(a.integrity_bits - b.integrity_bits) <= 1e-6 * max(1.0, abs(a.integrity_bits)), what
+    close(a.fields, b.fields, what + " fields")
+    close(evs(a), evs(b), what + " events")
+
+
+def run_rows(wid, cs, backend):
+    ver, dem = registry.verifier(wid), registry.demodulator(wid)
+    fs = cs[0][1]
+    X = [_on(y, backend) for y, _, _ in cs]
+    rows = [StageRow(em=None, fc=fc, n_valid=len(y)) for y, _, fc in cs]
+    vs = ver.verify_rows(X, fs, rows)
+    for v, (_, _, fc) in zip(vs, cs):
+        v.handoff.setdefault("fc_hz", fc)
+        v.handoff.setdefault("fs_hz", fs)
+    ds = dem.demod_rows(X, fs, [StageRow(em=None, fc=fc, n_valid=len(y), ver=v) for (y, _, fc), v in zip(cs, vs)])
+    return vs, ds
+
+
+def run_alone(wid, cs, backend):
+    ver, dem = registry.verifier(wid), registry.demodulator(wid)
+    vs, ds = [], []
+    for y, fs, fc in cs:
+        x = _on(y, backend)
+        v = ver.verify_iq(x, fs, fc)
+        v.handoff.setdefault("fc_hz", fc)
+        v.handoff.setdefault("fs_hz", fs)
+        vs.append(v)
+        ds.append(dem.demod_iq(x, fs, fc, v))
+    return vs, ds
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("wid", VERIFY)
+def test_rows_equal_rows_alone(wid, backend):
+    cs = cuts(wid)
+    vs, ds = run_rows(wid, cs, backend)
+    va, da = run_alone(wid, cs, backend)
+    assert any(v.verified for v in va) and not all(v.verified for v in va)
+    assert registry.verifier(wid).rows_native and registry.demodulator(wid).rows_native == (wid in DEMOD)
+    for i in range(len(cs)):
+        same_verify(vs[i], va[i], f"{wid} row {i}")
+        same_demod(ds[i], da[i], f"{wid} row {i}")
+    if registry.synth(wid).confirm_min_snr_db < 90:
+        assert any(d.ok for d in ds)
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("wid", VERIFY)
+def test_device_rows_equal_the_host(wid):
+    """Labels, counts, stats and bits as the host's; log10 Pfa to 0.1; measurements to rounding."""
+    _cp()
+    cs = cuts(wid, n=13, seed=62)
+    vs, ds = run_rows(wid, cs, "cupy")
+    vh, dh = run_alone(wid, cs, "numpy")
+    for i, (v, h, d, e) in enumerate(zip(vs, vh, ds, dh)):
+        what = f"{wid} row {i}"
+        assert (v.verified, len(v.events or [])) == (h.verified, len(h.events or [])), what
+        assert (v.log10_pfa is None) == (h.log10_pfa is None), what
+        if h.log10_pfa is not None:
+            assert abs(v.log10_pfa - h.log10_pfa) <= 0.1, what
+        close([x.stats for x in v.events or []], [x.stats for x in h.events or []], what + " stats", rel=1e-3)
+        close([[x.t0, x.t1] for x in v.events or []], [[x.t0, x.t1] for x in h.events or []], what + " times")
+        assert (d.ok, d.weak, d.n_ok, d.n_tried, d.payload, d.depth, d.variant) == \
+               (e.ok, e.weak, e.n_ok, e.n_tried, e.payload, e.depth, e.variant), what
+        assert abs(d.integrity_bits - e.integrity_bits) <= 0.1 + 1e-4 * abs(e.integrity_bits), what
+
+
+# ------------------------------------------------------------------------------------------------ the shared front end
+def _bursty(rng, n, fs, dev, bursts):
+    f = np.repeat(rng.choice([-1, -1 / 3, 1 / 3, 1], n // 10 + 1), 10)[:n] * dev + 0.03 * fs * (rng.random() - 0.5)
+    g = np.zeros(n)
+    for a, b in bursts:
+        g[int(a * n): int(b * n)] = 1
+    x = np.exp(2j * np.pi * np.cumsum(f) / fs) * g * rng.uniform(0.5, 3)
+    return (x + 0.05 * (rng.normal(size=n) + 1j * rng.normal(size=n))).astype(np.complex64)
+
+
+LENGTHS = [22500, 13001, 9000, 3000, 22499, 400]
+BURSTS = [[(0, 1)], [(.1, .3), (.31, .6), (.8, .99)], [(.2, .5)], [], [(.05, .5), (.7, 1)], [(0, 1)]]
+FE = dict(fs_out=48e3, pre_cut=20e3, smooth_s=2e-3, min_len_s=10e-3, gap_s=5e-3, post_cut=7.5e3)
+
+
+@pytest.fixture(scope="module")
+def front_rows():
+    rng = np.random.default_rng(1)
+    return [_bursty(rng, n, 45e3, 1800, b) for n, b in zip(LENGTHS, BURSTS)]
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("dc", ["none", "median"])
+def test_front_end_rows(front_rows, dc):
+    cp = _cp()
+    from nacw.core.dsp import fsk
+    from nacw.core.dsp import fsk_rows as fr
+    X = [cp.asarray(x) for x in front_rows]
+    b = fr.front_end_rows(X, LENGTHS, 45e3, dc=dc, **FE)
+    s = fr.soft_rows(b.f, b.n, 10)
+    for i, x in enumerate(front_rows):
+        h, r = fsk.fsk_front_end(x, 45e3, dc=dc, **FE), b.row(i)
+        assert (h.n, h.whole) == (r.n, r.whole) and np.array_equal(h.start, r.start) and np.array_equal(h.end, r.end)
+        assert abs(h.f_off - r.f_off) < 1e-3 and np.abs(h.dc - r.dc).max(initial=0) < 0.1
+        y = to_host(r.y)
+        assert np.abs(h.y - y).max() < 1e-4 * np.abs(h.y).max()
+        soft = fsk.phases_soft(h.f, 10)
+        assert soft.shape == s.row(i).shape and np.median(np.abs(soft - to_host(s.row(i)))) < 0.1
+        a = fr.front_end_rows([X[i]], [LENGTHS[i]], 45e3, dc=dc, **FE).row(0)         # the row alone, bit for bit
+        assert a.f_off == pytest.approx(r.f_off, abs=1e-9) and np.array_equal(to_host(a.y), y)
+        assert np.array_equal(to_host(a.f), to_host(r.f)) and np.array_equal(a.dc, r.dc)
+
+
+@pytest.mark.gpu
+def test_paging_front_end_rows(front_rows):
+    cp = _cp()
+    from nacw.core.dsp import fsk_rows as fr
+    from nacw.core.dsp import paging_fe as pf
+    b = fr.paging_front_end_rows([cp.asarray(x) for x in front_rows], LENGTHS, 45e3)
+    for i, x in enumerate(front_rows):
+        h, r = pf.paging_front_end(x, 45e3), b.row(i)
+        assert np.array_equal(h.start, r.start) and np.array_equal(h.end, r.end)
+        assert np.abs(h.dc - r.dc).max() < 0.1 and np.median(np.abs(h.f - to_host(r.f))) < 0.1
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("m,max_err", [(9, 2), (32, 7), (33, 8), (64, 22), (319, 140)])
+def test_sync_hits_equal_the_correlator(front_rows, m, max_err):
+    cp = _cp()
+    from nacw.core.dsp import fsk_rows as fr
+    from nacw.core.dsp.correlate import hard_pattern_search
+    from nacw.core.dsp.paging_fe import soft_at
+    rng = np.random.default_rng(3)
+    f = rng.normal(size=(4, 9000)).astype(np.float32)
+    n = np.array([9000, 7001, 5000, 40])
+    s = fr.soft_rows(cp.asarray(f), n, 8, 2)
+    bank = rng.integers(0, 2, (3, m)).astype(np.uint8)
+    t = fr.sync_hits(s, [s.plane("pos")], bank, max_err)
+    assert len(t)
+    for b in range(4):
+        q, bits = t.of(b), to_host(s.row(b)) > 0
+        if bits.shape[1] < m:
+            assert len(q) == 0
+            continue
+        hit, err = hard_pattern_search(bits, bank, max_err=max_err)
+        p, k, y = np.nonzero(hit)
+        o = np.lexsort((k, y, p))
+        assert np.array_equal(np.stack([p[o], y[o], k[o], err[p, k, y][o]]), np.stack([q.phase, q.sym, q.pat, q.err]))
+    v = fr.fetch(s.windows(t.row, t.phase, t.sym - 20, 200))[0].astype(np.float64)
+    for b in range(4):
+        i = np.flatnonzero(t.row == b)
+        if len(i):
+            assert np.array_equal(v[i], soft_at(s.row(b), t.phase[i], t.sym[i] - 20, 200), equal_nan=True)
+
+
+# ------------------------------------------------------------------------------------------------ batched host decoders
+def test_p25_batch_decoders_equal_the_scalar_ones():
+    """nid_decode_batch / trellis12_decode_batch against nid_decode / trellis12_decode: clean, corrupted and random words,
+    and soft values full of exact ties."""
+    from nacw.core.fec import p25_fec as pf
+    rng = np.random.default_rng(5)
+    w = []
+    for i in range(300):
+        b = pf.nid_encode(int(rng.integers(0, 4096)), int(rng.choice(pf.VALID_DUIDS))) if i % 5 else rng.integers(0, 2, 64).astype(np.uint8)
+        b = b.copy()
+        b[rng.choice(64, i % 9, replace=False)] ^= 1
+        w.append(b)
+    assert pf.nid_decode_batch(np.stack(w)) == [pf.nid_decode(b) for b in w]
+    z = []
+    for i in range(60):
+        s = pf.DIBIT_LEVEL[pf.trellis12_encode(rng.integers(0, 256, 12).astype(np.uint8).tobytes())]
+        z.append(s + rng.normal(size=98) * (i % 6) * 0.3 if i % 3 else rng.integers(-3, 4, 98).astype(float))
+    assert pf.trellis12_decode_batch(np.stack(z)) == [pf.trellis12_decode(s) for s in z]
