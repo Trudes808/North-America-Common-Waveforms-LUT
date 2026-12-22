@@ -183,7 +183,7 @@ def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], int]]:
     """search of every row of a device front end (fsk_rows.front_end_rows(X, nv, fs, **FRONT)): the MSK-view chips packed 32
     per word, the 319-chip template matched as 10 words per window, one hit table, one gather of the hits' phase advances.
     Each row's result is search's."""
-    import cupy as cp
+    cp = xp_of(b.y)
     nc = np.maximum((b.n - ZB_SPS) // ZB_SPS, 0)
     S = max(int(nc.max()), 1)
     Wd = S // 32 + 2

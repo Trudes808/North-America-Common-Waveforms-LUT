@@ -137,7 +137,7 @@ def _scan_all(state: dict, jobs: list) -> tuple[np.ndarray, np.ndarray]:
     """_scan of every hypothesis (jobs: ((bw, sf), windows per row)) on the device, the runs of all of them found in one
     pass over one flat table: (row, grid, start, stop, hypothesis) (5, k) and the float64 sums, on the host, in the order
     the hypotheses' own scans give them. Three reads for the call."""
-    import cupy as cp
+    cp = state["xp"]
     R = jobs[0][1].shape[0]
     Wm = [int(W.max()) for _, W in jobs]
     size = np.array([R * GRID * (w + 1) for w in Wm], dtype=np.int64)       # one False past every grid row: runs end there
@@ -475,7 +475,7 @@ class LoraVerifier(fr.DeviceRows, Verifier):
     row_bytes_factor = 12.0           # measured: device memory a call holds per byte of its rows
 
     def rows_on_device(self, X, nv, fs, rows):
-        import cupy as cp
+        cp = xp_of(X[0])
         x = cp.zeros((len(X), int(nv.max())), dtype=cp.complex64)
         for i, (y, n) in enumerate(zip(X, nv.tolist())):
             x[i, :n] = y[:n]

@@ -155,7 +155,7 @@ class _Decoded:
     SIZE = {"long": (uat_fec.LONG_BYTES, uat_fec.LONG_DATA), "basic": (uat_fec.BASIC_BYTES, uat_fec.BASIC_DATA)}
 
     def __init__(self, s, row, ph, sy, dc, patterns: list[str], nb: np.ndarray):
-        import cupy as cp
+        cp = xp_of(s.v)
         n_bytes = uat_fec.UPLINK_BYTES if (nb >= uat_fec.UPLINK_BITS).any() else uat_fec.LONG_BYTES
         R = len(row)
         base = (np.asarray(row, dtype=np.int64) * s.P + np.asarray(ph, dtype=np.int64)) * s.S

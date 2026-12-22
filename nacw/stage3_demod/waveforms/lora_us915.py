@@ -328,7 +328,7 @@ template<typename T> __device__ void lora_blind(T& A, long long at, int len, int
 def _blind_gpu(A, ln, sf: int, sf_app: int, low: bool):
     """_blind_batch's search on the device: every (packet, hypothesis) counted by one thread, the first best by its net bits
     (the same float64 expression), its counts read again: (6, n) device array."""
-    import cupy as cp
+    cp = xp_of(A)
     n, L = A.shape
     M, H = 1 << sf, len(BLIND)
     lf = _log2_fact_table(L * sf_app + 1, cp)

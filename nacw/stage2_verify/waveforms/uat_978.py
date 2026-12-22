@@ -167,7 +167,7 @@ extern "C" __global__ void nacw_two_means(const float* f, const long long* t, co
 
 def _two_means(f, start, end, iters: int = 4) -> np.ndarray:
     """two_level_dc of the segments [start, end) of the flat device array f (host arrays in and out, float32)."""
-    import cupy as cp
+    cp = xp_of(f)
     global _TWO_MEANS_FN
     if _TWO_MEANS_FN is None:
         _TWO_MEANS_FN = cp.RawKernel(_TWO_MEANS, "nacw_two_means")
@@ -398,7 +398,7 @@ def _judge(fe: UatFront, h: dict, sv: np.ndarray, burst: tuple[int, int, int], f
 def _rate_fit_rows(f, start, n, dc) -> list[tuple[float, float, float]]:
     """_rate_fit of n[h] samples of the flat device array f from start[h], less dc[h], for every hit in one kernel (one
     thread per hit and bit rate)."""
-    import cupy as cp
+    cp = xp_of(f)
     rho = np.arange(1.0 - RATE_SCAN, 1.0 + RATE_SCAN + 0.5 * RATE_STEP, RATE_STEP)
     H, K = len(start), len(rho)
     z = cp.empty((H, K + 1), dtype=cp.float64)           # coherence per rate, and the number of crossings

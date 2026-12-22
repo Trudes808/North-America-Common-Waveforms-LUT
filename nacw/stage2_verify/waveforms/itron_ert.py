@@ -44,6 +44,7 @@ from ...core.bits import int_to_bits
 from ...core.dsp.correlate import hard_pattern_search
 from ...core.dsp import fsk_rows as fr
 from ...core.dsp.fsk import FskFront, fsk_front_end
+from ...core.dsp.ragged import row_sums
 from ...core.events import span_event
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_poisson_tail
 
@@ -265,8 +266,7 @@ template<typename T> __device__ double ert_chip(T& e, long long base, long long 
 def _chip_rates_rows(f, base, ln, nfft: int, fs: float) -> tuple[np.ndarray, np.ndarray]:
     """chip_rates of pieces of the flat envelope f (starts `base`, lengths `ln`; host arrays) at one FFT length: host rates
     and line ratios."""
-    import cupy as cp
-    from ...core.dsp.ragged import row_sums
+    cp = xp_of(f)
     R, L = len(base), int(ln.max()) - 1
     t = fr._i64(base, ln)
     g = cp.empty((R, L), dtype=cp.float32)
@@ -297,7 +297,7 @@ def _bits_rows(f, base, ln, spc, cap) -> tuple[np.ndarray, np.ndarray]:
     """The Manchester bits of every piece at its best clock offset (chip_soft and the eye of `search`, chips integrated
     directly): (offset (R,), code (R, max cap) uint8) on the host; code = bit | Manchester-valid << 1, 255 past the piece's
     bits (at most cap of them)."""
-    import cupy as cp
+    cp = xp_of(f)
     R, nb = len(base), max(int(cap.max()), 1)
     t, s = fr._i64(base, ln, cap), cp.asarray(spc)
     Q = -(-nb // EYE_BLOCK)                              # partial sums over 32 bits, then their sum: short kernels
@@ -412,7 +412,7 @@ def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], dict]]:
         out[i] = (_one_per_packet(hits), info)
     valid = [(i, h) for i, (hits, _) in enumerate(out) for h in hits if h["manchester"] >= MANCHESTER_MIN]
     if valid:
-        import cupy as cp
+        cp = xp_of(b.y)
         sp = [packet_span(b.row(i), h) for i, h in valid]
         z = cp.empty(len(valid), dtype=cp.complex128)
         fr.kernel("ert_lag1", "raw complex64 y, raw int64 t, int64 H", "complex128 z", """

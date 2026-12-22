@@ -210,7 +210,7 @@ class ModeSRows:
 
 def front_end_rows(X, nv, fs: float) -> ModeSRows:
     """front_end over rows of lengths nv on the device."""
-    import cupy as cp
+    cp = xp_of(X[0])
     y, n, fs8 = fr.resample_rows(X, nv, fs, MODES_FS)
     y = fr.lowpass_rows(y, n, fs8, 2.6e6, 65)
     B, N = y.shape
@@ -242,7 +242,7 @@ def search_rows(f: ModeSRows) -> list[tuple[list[dict], int]]:
     """search of every row of a device front end: the preamble test at every position in one kernel, the PPM test and the 112
     bits of every candidate in another, one transfer of a few numbers per candidate; then every message's lag-1 sums in
     one kernel. Each row's result is search's; a message also carries its bits (`_bits`) and `_lag1` (carrier)."""
-    import cupy as cp
+    cp = xp_of(f.e)
     B, N = f.m.shape
     lim = np.where(f.n >= DATA_OFFSET + N_SHORT * BIT + 8, f.n - DATA_OFFSET, 0)
     ok = cp.empty(B * N, dtype=bool)

@@ -181,7 +181,7 @@ def _psdu_of_chips(row: np.ndarray) -> tuple[bytes, np.ndarray] | None:
 def _psdus_rows(W, nc, P: int, hits: list[tuple[int, dict]]) -> list:
     """_psdu_of_chips of every (row, hit) of a device batch from its packed chips W (rows x phases, words): the symbol
     decisions in one kernel, length and FCS in another, one transfer of the decisions of the frames."""
-    import cupy as cp
+    cp = xp_of(W)
     H = len(hits)
     row = np.array([i for i, _ in hits], dtype=np.int64)
     t = fr._i64(row * P + [h["row"] for _, h in hits], [h["chip"] + s2.PHR_OFFSET for _, h in hits], nc[row], [int(h["inverted"]) for _, h in hits])
