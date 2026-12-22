@@ -16,7 +16,7 @@ Levels, in the owner's words, with the code's level behind them:
     verified     "best guess", its signature found (`~label`, stage 2)
     confirmed    "confirmation": an integrity check of this emitter passed (the bare label, stage 3)
 A box counts for an emitter when they overlap by half the narrower of the two. A label is this emitter's own when the box
-is at most OWN_WIDTH times as wide, or when the row names the emitter's channel (a part of a merged box, lut_parts.csv;
+is at most OWN_WIDTH times as wide, or when the row names the emitter's channel (a part of a merged box, lut_emitters.csv;
 the channels an ATSC row lists; the carrier a cell's decode names); otherwise the merged box is a guess about it.
 
 Bursty services (Wi-Fi, Bluetooth, uplinks) have no fixed on-air time, so they are scored in boxes: how many boxes in the
@@ -119,7 +119,7 @@ def expected(truth: list[dict], site: str, rate: float, fc: float) -> list[dict]
 def score_look(report: Path, truth: list[dict], site: str, rate: float, fc: float, heard: set | None = None) -> dict:
     """{"emitters": [{waveform, fc_hz, level, boxes, by}], "services": [...], "unexpected": [...], counts}. `heard`: the
     (waveform, fc) the survey found in this look: a `traffic` channel is expected only then (None: always)."""
-    tracks, boxes, parts = read(report / "lut_regions.csv"), read(report / "lut_boxes.csv"), read(report / "lut_parts.csv")
+    tracks, boxes, parts = read(report / "lut_regions.csv"), read(report / "lut_boxes.csv"), read(report / "lut_emitters.csv")
     tracks = [r for r in tracks if r.get("f_lo_hz")]
     exp = expected(truth, site, rate, fc)
     ems = []
