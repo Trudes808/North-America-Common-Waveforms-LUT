@@ -128,6 +128,61 @@ def test_integrity_counts_sixteen_hypotheses_a_block():
     assert all(e.bits == 16.0 and e.identity == {"pci": c.truth["pci"]} for e in d.events)
 
 
+# ------------------------------------------------------------------------------------------ one timing per alignment (phase 8N)
+TIE_CASES = {"-6 dB": (77, (-6.0, 0.0, 10.0, -40.0, -6.0)), "+7 dB": (7070, (7.0,))}     # (seed, SNRs drawn: the last is used)
+
+
+def _tie_case(name):
+    seed, snrs = TIE_CASES[name]
+    rng = np.random.default_rng(seed)
+    return [tx.SYNTH.case(rng, snr) for snr in snrs][-1]
+
+
+@pytest.mark.parametrize("nf", [128, 256, 1024])
+def test_cp_starts_repeat_every_half_subframe(nf):
+    """The structure behind the tie: offsets half a subframe apart have the same 14 CP starts, so symbol_timing offers
+    one of them."""
+    st, cp0, cp = nb.subframe_layout(nf)
+    SF = 15 * nf
+    cps = st - np.array([cp0 if l in (0, 7) else cp for l in range(14)])
+    assert sorted((cps + SF // 2) % SF) == sorted(cps)
+
+
+@pytest.mark.parametrize("name", TIE_CASES)
+def test_timing_is_below_half_a_subframe_and_starts_within_the_first_frame(name):
+    c = _tie_case(name)
+    x, fs = _cut(c)
+    h, st = nb.receive_batch(x[None, :], fs)
+    o, _ = nb.symbol_timing(nb.resample_to(x[None, :], fs, st["fs_z"]), st["NF"], st["fs_z"])
+    assert 0 <= int(o[0]) < st["SF"] // 2 and 0 <= h[0, 5] < 10 * st["SF"]
+    want = (c.truth["t_off_s"] + 5e-3) % 10e-3                              # the transmitter's NPSS subframe
+    assert abs(h[0, 5] / st["fs_z"] - want) < 3 / st["fs_z"]
+
+
+def test_two_grids_of_one_alignment_give_one_start():
+    """o and o + half a subframe name the same subframe start with slots 7 apart, also where the slot index wraps."""
+    nf, fs_z, SF = 256, 3.84e6, 3840
+    j = np.arange(140)
+    for o in (0, 445, SF // 2 - 1):
+        a = nb.subframe_start(np.full(140, o), j, nf, fs_z)
+        b = nb.subframe_start(np.full(140, o + SF // 2), (j - 7) % 140, nf, fs_z)
+        assert (a == b).all() and a.min() >= 0 and a.max() < 10 * SF
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("name", TIE_CASES)
+def test_tied_timing_gives_the_same_frames_on_both_engines(name):
+    """The two cases of phase 8F2 beyond the device rule (log10 Pfa -7.61 / -7.24 and -98.2 / -90.5 host / device): the
+    engines took timings half a subframe apart and analysed frames shifted by one."""
+    import cupy as cp
+    x, fs = _cut(_tie_case(name))
+    a, b = s2.VERIFIER.verify_iq(x, fs, 755.5e6), s2.VERIFIER.verify_iq(cp.asarray(x), fs, 755.5e6)
+    assert a.verified and b.verified and a.handoff["window_s"] == b.handoff["window_s"]
+    assert a.measurements["pci"] == b.measurements["pci"] and a.measurements["frames"] == b.measurements["frames"]
+    assert a.measurements["symbol_phase_rate_hz"] == b.measurements["symbol_phase_rate_hz"]
+    assert abs(a.log10_pfa - b.log10_pfa) < 1e-3
+
+
 # ------------------------------------------------------------------------------------------ batch and device paths
 def _cut(c):
     em = emission(c)

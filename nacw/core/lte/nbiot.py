@@ -178,9 +178,14 @@ def resample_to(x, fs: float, fs_out: float):
 
 
 def symbol_timing(z, nf: int, fs_z: float):
-    """Per row of z (R, N): the subframe-start offset o (0 .. one subframe) that best fits the cyclic prefixes (CP
+    """Per row of z (R, N): the slot-start offset o (0 .. half a subframe) that best fits the cyclic prefixes (CP
     correlation folded modulo one subframe over the record) and the carrier offset modulo the subcarrier spacing from
-    the phase of those correlations. Returns (o (R,) int64, f_frac (R,) float64) on the device."""
+    the phase of those correlations. Returns (o (R,) int64, f_frac (R,) float64) on the device.
+
+    The CP pattern repeats every slot (7 symbols, exactly half a subframe), so o and o + SF / 2 have the same 14 CP starts
+    and the same score: searched over a whole subframe the argmax was decided by the last bit of a float64 sum, and NumPy
+    and CuPy differed (phase 8N). Only the first of the two is a candidate; which slot starts a subframe is the NPSS's to
+    say (npss_pick, 140 symbol slots a frame)."""
     xp = xp_of(z)
     R, N = z.shape
     st, cp0, cp = subframe_layout(nf)
@@ -192,8 +197,8 @@ def symbol_timing(z, nf: int, fs_z: float):
     L = (cm.shape[1] // SF) * SF
     fold = cm[:, :L].reshape(R, -1, SF).sum(axis=1)                      # (R, SF)
     cps = xp.asarray(st - np.array([cp0 if l in (0, 7) else cp for l in range(14)]))
-    idx = (xp.arange(SF)[:, None] + cps[None, :]) % SF                    # (SF, 14) CP starts
-    score = xp.abs(fold[:, idx]).sum(axis=2)                             # (R, SF)
+    idx = (xp.arange(SF // 2)[:, None] + cps[None, :]) % SF               # (SF / 2, 14) CP starts
+    score = xp.abs(fold[:, idx]).sum(axis=2)                             # (R, SF / 2)
     o = xp.argmax(score, axis=1)
     ph = xp.angle(fold[xp.arange(R)[:, None], idx[o]].sum(axis=1))
     return o, ph / (2 * np.pi * nf / fs_z)
@@ -260,12 +265,14 @@ def npss_pick(Q):
 def subframe_start(o, j, nf: int, fs_z: float):
     """The sample (of z) where the subframe that starts at symbol slot j of the grid from o really starts (its long CP
     included): the CP fold that gave o can land a few symbols off the slot boundary (the long CP is only 2 samples
-    longer at 3.84 MSps), the NPSS subframe cannot."""
+    longer at 3.84 MSps), the NPSS subframe cannot. Modulo one frame, 0 .. 10 subframes: the slot index j wraps, so two
+    grids (o, j) of one alignment can name starts a frame apart; the frames analysed are those from the first start in
+    the record, whichever grid found it (phase 8N)."""
     xp = xp_of(o)
     st, cp0, cp = subframe_layout(nf)
     SF = int(round(fs_z * 1e-3))
     cps = xp.asarray(st - np.array([cp0 if l in (0, 7) else cp for l in range(14)]))
-    return o + (j // 14) * SF + cps[j % 14]
+    return (o + (j // 14) * SF + cps[j % 14]) % (10 * SF)
 
 
 def anchor_grid(z, o, j, k, nf: int, fs_z: float, n_frames: int):
