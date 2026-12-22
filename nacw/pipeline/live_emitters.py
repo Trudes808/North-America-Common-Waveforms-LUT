@@ -361,16 +361,23 @@ class LiveEmitters:
         return out
 
     def _emit_value(self, b: Band, s: Spot) -> float:
-        """What a find here is expected to label, in channels: one, and one more per MHz of covered band under it (a cell's
-        fragments are boxes all over its carrier); half for a channel held already that a longer look may confirm."""
+        """What a find here is expected to label, in channels: one, and one more per MHz of covered band under it that no held
+        cell or station explains (a cell's fragments are boxes all over its carrier); half for a channel held already that a
+        longer look may confirm."""
+        if s.level >= Level.VERIFIED:
+            return 0.5
         w = WIDTH.get(s.waveform, 0.0)
-        c, lo = b.cover, min(max(s.fc, s.f_lo), s.f_hi) - 0.5 * w
-        wide = c.fraction(lo, lo + w) * w / 1e6 if w else 0.0
-        return 0.5 if s.level >= Level.VERIFIED else 1.0 + wide
+        if not w:
+            return 1.0
+        lo = min(max(s.fc, s.f_lo), s.f_hi) - 0.5 * w
+        held = sum(max(0.0, _overlap(e.f_lo, e.f_hi, lo, lo + w)) for e, _ in b.emitters)
+        return 1.0 + max(0.0, b.cover.fraction(lo, lo + w) * w - held) / 1e6
 
-    def _emit_p(self, s: Spot) -> float:
+    def _emit_p(self, b: Band, s: Spot) -> float:
         won, tried = self._emit_wins.get(s.waveform, (0, 0))
         prior = s.p
+        if s.waveform == "lte_downlink" and any(e.waveform == "nr_fr1_dl" and e.f_lo < s.fc < e.f_hi for e, _ in b.emitters):
+            return 0.05 * prior * 0.5 ** s.n               # inside a held NR carrier: only when the two share it
         return (won + 4.0 * prior) / (tried + 4.0) * 0.5 ** s.n if s.first else prior * 0.5 ** s.n
 
     def _emit_items(self) -> list[tuple]:
@@ -385,7 +392,7 @@ class LiveEmitters:
                 due = self._emit_due(b, w)
                 if due:
                     c = self._emit_cost.get(w, COST_S[w])
-                    s = max(self._emit_value(b, x) * self._emit_p(x) for x in due[:64]) / max(c, 1e-4)
+                    s = max(self._emit_value(b, x) * self._emit_p(b, x) for x in due[:64]) / max(c, 1e-4)
                     out.append((0, -s, "emit", (look, w)))
         return out
 
@@ -500,7 +507,7 @@ class LiveEmitters:
             self._emit_scan(b)
             return 0
         due = self._emit_due(b, w)
-        due.sort(key=lambda s: -self._emit_value(b, s) * self._emit_p(s))
+        due.sort(key=lambda s: -self._emit_value(b, s) * self._emit_p(b, s))
         L = self._next_len(due[0])
         cost = self._emit_cost.get(w, COST_S[w])
         n = max(1, min(self.cfg.sweep_group_max, int((max(self.credit, 0.0) + (self.cfg.sweep_max_debt_s if due[0].first else 0.0)) / max(cost, 1e-4))))

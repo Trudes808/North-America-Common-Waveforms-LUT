@@ -247,6 +247,10 @@ class LiveConfig:
                                           # searches; the debt is paid back by the next steps, an overrun)
     resweep_after_s: float | None = 10.0  # a waveform searched for without success is looked for again after this many stream
                                           # seconds while boxes that admit it keep coming (lowest priority; None: never)
+    le_accumulate: bool = True            # LE-data searches analyse only new signal and are judged with the channel's earlier ones
+                                          # (phase 11L, pipeline.accumulate) ...
+    le_again_s: float = 1.0               # ... and a channel without a find is looked at again after this long, doubling up to
+                                          # resweep_after_s, while boxes that admit it keep coming (lowest priority)
     emitters: bool = True                 # phase 11L (pipeline.live_emitters): the channels under always-on and merged boxes are searched
                                           # by the waveforms of the band (stations, cells, narrow peaks) before any box there is measured
     emit_spot_interval_s: float = 1.0     # an entry found that way is spot-checked at most this often
@@ -298,6 +302,14 @@ class CostModel:
 
     def attempt_s(self, waveforms: list[str], window_s: float) -> float:
         return sum(max(self.floor_s, self._row(w)[1] * window_s) for w in waveforms) if waveforms else self.floor_s
+
+    def sibling_s(self, w: str, window_s: float) -> float:
+        """A probe for a coexisting waveform on a channel already placed: a few to 20 ms measured, where the prior of an attempt (a
+        box to be placed) is ten times that. Until one was timed, SIBLING_PRIOR_S."""
+        c = self.attempt_s([w], window_s)
+        return c if self._row(w)[0] else min(c, self.SIBLING_PRIOR_S)
+
+    SIBLING_PRIOR_S = 0.015
 
     def learn_attempt(self, w: str, seconds: float, window_s: float, won: bool) -> None:
         r = self._row(w)
@@ -478,7 +490,8 @@ class LiveClassifier(Intake, LiveEmitters):
                                       "grouped_steps", "grouped_attempts", "grouped_redone",
                                       "sighted", "sweeps", "sweep_channels", "sweep_found", "stacked", "swept_nothing", "folded_packets",
                                       "folded_channel", "known_channel", "known_fragment", "described", "spot_batches", "sweep_neighbours",
-                                      "known_emitter", "emit_scans", "emit_searches", "emit_channels", "emit_found", "folded_emitter", "emit_released")}
+                                      "known_emitter", "emit_scans", "emit_searches", "emit_channels", "emit_found", "folded_emitter", "emit_released",
+                                      "sweep_named")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0, "child_checks": 0.0, "gate": 0.0, "scheduling": 0.0}
         self.sweep_s = 0.0                           # of stage23 and children: the batched channel searches (pipeline.intake)
@@ -807,7 +820,7 @@ class LiveClassifier(Intake, LiveEmitters):
             won, tried = self._sib_tries.get((e.waveform_id, w), (0, 0))
             # looked for before without success, or not found beside the last entries of this waveform (HT beside 802.11b)
             again = int(e.absent.get(w, {}).get("n", 0)) > 0 or (won + 1) / (tried + 2) < 0.25
-            sibs.setdefault((eid, again), []).append((-0.5 * p / max(self.cost.attempt_s([w], self._sib_window(e, w)), 1e-3), (eid, w)))
+            sibs.setdefault((eid, again), []).append((-0.5 * p / max(self.cost.sibling_s(w, self._sib_window(e, w)), 1e-3), (eid, w)))
         # a first probe is work like any other: it goes when it labels more per second than a search (a beacon probe of 13 ms, an HD
         # Radio probe of 3); a repeated one waits for everything that may label a channel
         out += [(1.2 if again else 0, min(x[0] for x in rows), "sibling", key) for (_, again), rows in sibs.items() for _, key in rows]
@@ -871,7 +884,7 @@ class LiveClassifier(Intake, LiveEmitters):
             return self.cost.attempt_s(e.waveforms, self._window_s_estimate(e))
         if kind == "sibling":
             e = self.ledger.entries.get(key[0])
-            return self.cost.attempt_s([key[1]], self._sib_window(e, key[1])) if e else 0.0
+            return self.cost.sibling_s(key[1], self._sib_window(e, key[1])) if e else 0.0
         if kind == "followup":
             e = self.ledger.entries.get(key)
             return self.cost.attempt_s([e.waveform_id], self._follow_window(e)) if e else 0.0
