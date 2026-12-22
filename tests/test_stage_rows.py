@@ -85,7 +85,7 @@ BLUETOOTH = ["ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluet
 WIFI_FRONT_END = ["wifi_awdl_apple", "wifi_direct_nan", "wifi_eht_80211be", "wifi_he_80211ax", "wifi_ht_80211n",
                   "wifi_ofdm_80211ag", "wifi_vht_80211ac"]                     # phase 8F4: the shared OFDM front end
 NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + WIFI_FRONT_END)
-NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"])
+NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + WIFI_FRONT_END)
 
 
 def test_native_declarations():

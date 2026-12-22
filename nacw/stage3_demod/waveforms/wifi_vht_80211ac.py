@@ -35,6 +35,11 @@ def decode(iq, fs: float, fc: float, handoff: dict | None = None) -> DemodResult
     t0 = time.time()
     fe = handoff["_fe"] if handoff is not None and "_fe" in handoff else s2.search(iq, fs)
     c = ofdm_demod.confirm(fe, GROUP, fc=fc, spans=handoff.get("box_spans") if handoff is not None else None)
+    return _finish(fe, c, fc, t0)
+
+
+def _finish(fe, c: dict, fc: float, t0: float) -> DemodResult:
+    """The result of one row from its front end and its checks (ofdm_demod.confirm / confirm_many): host work only."""
     d = DemodResult(WAVEFORM_ID)
     triples = [t for t in (c["sig"], c["fcs"]) if t is not None]
     d.n_ok, d.n_tried = sum(t[2] for t in triples), sum(t[1] for t in triples)
@@ -68,7 +73,7 @@ def decode(iq, fs: float, fc: float, handoff: dict | None = None) -> DemodResult
     return d
 
 
-class WifiVht(Demodulator):
+class WifiVht(ofdm_demod.DecodeRows, Demodulator):
     """Wi-Fi 5 / 802.11ac VHT."""
 
     waveform_id = WAVEFORM_ID
@@ -94,6 +99,12 @@ class WifiVht(Demodulator):
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode(iq, fs, fc, usable_handoff(ver, fc, fs))
+
+    # phase 8F4: native rows (ofdm_demod.DecodeRows: the PSDUs of every row of a call decoded together)
+    def decode_fronts(self, pairs, fcs, t0):
+        cs = ofdm_demod.confirm_many([(fe, GROUP, None, ofdm_demod.MAX_PSDUS, fc, h.get("box_spans") if h is not None else None)
+                                      for (fe, h), fc in zip(pairs, fcs)])
+        return [_finish(fe, c, fc, t0) for (fe, _), c, fc in zip(pairs, cs, fcs)]
 
 
 DEMODULATOR = WifiVht()
