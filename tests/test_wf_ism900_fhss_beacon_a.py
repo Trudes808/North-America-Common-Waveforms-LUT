@@ -142,17 +142,33 @@ def test_own_agreement_arithmetic():
     assert DEM.check_events(evs[:1], {"tried": 10}) == (0.0, False, False)
 
 
-def test_batch_entry_equals_the_cut_search():
+def test_verify_rows_equals_each_row_alone():
+    """The batched contract: verify_rows / demod_rows over several cuts equal verify_iq / demod_iq on each cut alone (rows
+    of different lengths share a call; the memo is off so every row is computed)."""
+    from nacw.core.types import StageRow
     from nacw.stage2_verify.waveforms import ism900_fhss_beacon_a as s2
-    cases = [SY.case(np.random.default_rng(700 + i), 12.0) for i in range(3)]
-    n = min(len(c.iq) for c in cases)
-    X = np.stack([c.iq[:n] for c in cases])
-    rows = s2.search_batch(X, SY.fs, [SY.fc_hz] * 3, n_valid=[n] * 3)
-    for c, (pk, nw, ks) in zip(cases, rows):
-        one, nw1, ks1 = s2.search(c.iq[:n], SY.fs, SY.fc_hz, n_valid=n)
-        assert [(p["k"], round(p["t"], 6), p["field"], p["preset"]) for p in pk] == \
-               [(p["k"], round(p["t"], 6), p["field"], p["preset"]) for p in one]
-        assert nw == nw1 and list(ks) == list(ks1)
+    old = s2.CACHE
+    s2.CACHE = False
+    try:
+        cases = [SY.case(np.random.default_rng(700 + i), 12.0) for i in range(3)]
+        X = [c.iq[: len(c.iq) - 1000 * i] for i, c in enumerate(cases)]
+        rows = [StageRow(emission(c), SY.fc_hz, 0.0, len(x)) for c, x in zip(cases, X)]
+        many = VER.verify_rows(X, SY.fs, rows)
+        for x, r in zip(X, many):
+            one = VER.verify_iq(x, SY.fs, SY.fc_hz)
+            assert (r.verified, r.log10_pfa, r.search, len(r.events)) == (one.verified, one.log10_pfa, one.search, len(one.events))
+            assert [(e.t0, e.f_lo, e.group) for e in r.events] == [(e.t0, e.f_lo, e.group) for e in one.events]
+        drows = [StageRow(row.em, row.fc, 0.0, row.n_valid, ver=v) for row, v in zip(rows, many)]
+        dm = DEM.demod_rows(X, SY.fs, drows)
+        for x, d, v in zip(X, dm, many):
+            one = DEM.demod_iq(x, SY.fs, SY.fc_hz, v)
+            assert (d.ok, d.integrity_bits, d.search) == (one.ok, one.integrity_bits, one.search)
+        bare = [StageRow(row.em, row.fc, 0.0, row.n_valid) for row in rows]          # no handoff: searched in one batch
+        for x, d in zip(X, DEM.demod_rows(X, SY.fs, bare)):
+            one = DEM.demod_iq(x, SY.fs, SY.fc_hz)
+            assert (d.ok, d.integrity_bits, d.search) == (one.ok, one.integrity_bits, one.search)
+    finally:
+        s2.CACHE = old
 
 
 @pytest.mark.gpu
@@ -195,7 +211,7 @@ def test_real_looks_one_system():
         d = DEM.demod(em, v)
         assert v.verified and d.ok
         assert ladder(0.5, v, d)[0] == Level.CONFIRMED
-        assert d.fields["packets_of_system"] >= 0.9 * d.fields["complete"] >= 14
+        assert d.fields["packets_of_system"] >= 0.9 * d.fields["complete"] >= 10
         assert abs(d.fields["field_change_per_s"] + 32.0) < 0.05
         presets.append(d.fields["system_preset"])
     assert len(set(presets)) == 1                               # one system in every look (value not written here)

@@ -29,7 +29,7 @@ import time
 import numpy as np
 
 from ...core import fhss_beacon as fb
-from ...core.types import DemodResult, Event, OutOfSpan, Payload
+from ...core.types import DemodResult, Event, Payload
 from ...stage2_verify.waveforms import ism900_fhss_beacon_a as s2
 from ..base import CONFIRM_BITS, Demodulator, joint_from, usable_handoff
 
@@ -64,31 +64,38 @@ def packet_events(pk: list[dict]) -> list[Event]:
 
 
 def decode(pk: list[dict], n_win: int, ks, fs: float, fc: float) -> DemodResult:
+    """One tile's packets (from the verifier's handoff or a search of the same cut): events, search size, figure."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     comp = [p for p in pk if p["complete"]]
     d.events = packet_events(pk)
     d.search = {"tried": len(comp), "windows": int(max(n_win, 1)), "channels": int(len(ks))}
     d.n_tried = len(comp)
-    G = groups_of(d.events)
-    best = max(G.items(), key=lambda kv: len(kv[1])) if G else (None, [])
-    preset, members = best
-    fields = {"packets": len(pk), "complete": len(comp), "channels_seen": len({p["k"] for p in pk}),
-              "channels_searched": int(len(ks)), "systems": sum(1 for v in G.values() if len(v) >= 2)}
+    summarize(d, n_packets=len(pk), n_channels_searched=int(len(ks)))
+    d.seconds = time.time() - t0
+    return d
+
+
+def summarize(d: DemodResult, n_packets: int, n_channels_searched: int) -> DemodResult:
+    """Fields, figure, variant and evidence of a result from its events and search (one tile, or tiles merged)."""
+    comp = [e.stats["packet"] for e in d.events or []]
+    G = groups_of(d.events or [])
+    preset, members = max(G.items(), key=lambda kv: len(kv[1])) if G else (None, [])
+    fields = {k: v for k, v in d.fields.items() if k in ("fc_hz", "channels")}
+    fields.update({"packets": n_packets, "complete": len(comp), "channels_seen": len({p["k"] for p in comp}),
+                   "channels_searched": n_channels_searched, "systems": sum(1 for v in G.values() if len(v) >= 2)})
     if len(members) >= 2:
         fields["system_preset"] = f"0x{preset:04X}"            # the system's identity: in fields only, never in evidence
         ts = np.array([p["t"] for p in members])
         fs_ = np.array([p["field"] for p in members], dtype=np.float64)
         if len(members) >= 3 and np.ptp(ts) > 0:
-            a = np.polyfit(ts, fs_, 1)[0]
-            fields["field_change_per_s"] = round(float(a), 3)        # a measurement: -32.00 (one per 31.25 ms slot)
+            fields["field_change_per_s"] = round(float(np.polyfit(ts, fs_, 1)[0]), 3)   # a measurement: -32.00 per s
         fields["packets_of_system"] = len(members)
         fields["system_channels"] = sorted({p["k"] for p in members})
-    d.fields.update(fields)
-    d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
+    d.fields = fields
+    d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events or [], d.search)
     d.n_ok = len(members) if d.ok else 0
-    if pk:
-        d.variant = s2.VARIANT                  # the located packets name the waveform's variant even before a check passes
+    d.variant = s2.VARIANT if n_packets else ""     # located packets name the variant even before a check passes
     if d.ok:
         d.payload = Payload.NONE
         d.encryption = "none: the packet carries a slot count and its CRC-16 only"
@@ -98,10 +105,10 @@ def decode(pk: list[dict], n_win: int, ks, fs: float, fc: float) -> DemodResult:
                       f"CRC-16 preset, {d.integrity_bits:.0f} integrity bits"
                       + (f"; slot count changes {slope:+.2f}/s" if slope is not None else ""))
     else:
-        d.depth = "D1" if pk else ""
-        d.evidence = (f"{len(pk)} FHSS beacon packets, {len(comp)} complete, no two on one CRC-16 preset" if pk
+        d.payload, d.encryption = Payload.NOT_ATTEMPTED, ""
+        d.depth = "D1" if n_packets else ""
+        d.evidence = (f"{n_packets} FHSS beacon packets, {len(comp)} complete, no two on one CRC-16 preset" if n_packets
                       else "no FHSS beacon packet")
-    d.seconds = time.time() - t0
     return d
 
 
@@ -123,11 +130,16 @@ class FhssBeacon(Demodulator):
     sources = s2.VERIFIER.sources
     evidence_form = "events"
     occupied_hz = s2.VERIFIER.occupied_hz
+    all_channels = True                 # every verified tile is decoded and the decodes merged (one system across tiles)
+    rows_native = True
+    max_rows = s2.VERIFIER.max_rows
+    row_bytes_factor = s2.VERIFIER.row_bytes_factor
 
     identity_linked = True
 
     def centres(self, em, ver=None):
-        return s2.VERIFIER.centres(em)
+        ch = self.verified_channels(ver)
+        return ch if ch is not None else s2.VERIFIER.centres(em)
 
     def check_events(self, events, search):
         if not events:
@@ -153,40 +165,40 @@ class FhssBeacon(Demodulator):
         n_win = int(search.get("windows", len(pk)))
         return joint_from(evs, n_win, int(search.get("tried", len(pk)))), True, False
 
-    def demod(self, em, ver=None):
-        t0 = time.time()
-        b = s2.band_of(em.source)
-        if b is None:
-            return DemodResult(WAVEFORM_ID, attempted=False, evidence="no channel of the hop grid in the source")
-        fc, bw, _ = b
-        h = ver.handoff if (ver is not None and ver.verified and "_packets" in ver.handoff) else None
-        if h is not None:
-            d = decode(h["_packets"], h["windows"], h.get("channels", []), h.get("fs_hz", 0.0), fc)
-            ts = float(h.get("t_start", 0.0))  # the packets' times are relative to the verifier's cut
-        else:
-            try:
-                iq, fs, ts = em.extract_cached(fc, bw, 1.0)
-            except OutOfSpan:
-                return DemodResult(WAVEFORM_ID, attempted=False, evidence="the hop band is not inside the source")
-            pk, n_win, ks = s2.search(iq, fs, fc)
-            d = decode(pk, n_win, ks, fs, fc)
-        d.attempted = True
-        d.fields.setdefault("fc_hz", fc)
-        self.place(d, fc, float(ts or 0.0), 0, 1.0)
-        d.seconds = time.time() - t0
-        return d
+    def merge_channels(self, results):
+        """The base merge (every tile's events, the sum of their searches), then the system read over all of them."""
+        m = super().merge_channels(results)
+        chans = m.fields.get("channels")
+        summarize(m, n_packets=sum(int(r.fields.get("packets", 0)) for r in results),
+                  n_channels_searched=sum(int(r.fields.get("channels_searched", 0)) for r in results))
+        if chans is not None:
+            m.fields["channels"] = chans
+        return m
 
     def demod_iq(self, iq, fs, fc, ver=None):
         h = usable_handoff(ver, fc, fs)
         if h is not None and "_packets" in h:
-            return decode(h["_packets"], h["windows"], h.get("channels", []), fs, fc)
+            return decode(h["_packets"], h["windows"], h.get("grid_channels", []), fs, fc)
         pk, n_win, ks = s2.search(iq, fs, fc)
         return decode(pk, n_win, ks, fs, fc)
 
-    def demod_batch(self, x, fs: float, fcs, n_valid=None) -> list[DemodResult]:
-        """s2.search_batch, one DemodResult per row (times relative to each row)."""
-        fcs = np.atleast_1d(np.asarray(fcs, dtype=np.float64))
-        return [decode(pk, nw, ks, fs, float(fcs[min(b, len(fcs) - 1)])) for b, (pk, nw, ks) in enumerate(s2.search_batch(x, fs, fcs, n_valid))]
+    def demod_rows(self, X, fs, rows):
+        """The batched contract: a row whose verify result handed its packets over is decoded from them (host, small);
+        the others are searched together in one channel batch (s2.search_rows_of)."""
+        out: list = [None] * len(rows)
+        todo = []
+        for i, row in enumerate(rows):
+            h = usable_handoff(row.ver, row.fc, fs)
+            if h is not None and "_packets" in h:
+                out[i] = decode(h["_packets"], h["windows"], h.get("grid_channels", []), fs, row.fc)
+            else:
+                todo.append(i)
+        if todo:
+            res = s2.search_rows_of([X[i] for i in todo], fs, [rows[i].fc for i in todo],
+                                    [int(rows[i].n_valid or len(X[i])) for i in todo])
+            for i, (pk, nw, ks) in zip(todo, res):
+                out[i] = decode(pk, nw, ks, fs, rows[i].fc)
+        return out
 
 
 DEMODULATOR = FhssBeacon()

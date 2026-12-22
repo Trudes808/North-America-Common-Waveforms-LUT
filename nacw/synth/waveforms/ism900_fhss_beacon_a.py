@@ -4,7 +4,8 @@ Per 31.25 ms slot one packet on one channel of the case: ~0.95 ms of unmodulated
 31-bit sync, then the 16-bit slot count (0xFFFF minus the slot number) and its CRC-16 from the system's preset, then
 12 zeros, all after the bit stuffing (a complement bit after 8 identical bits, the count running on from the sync),
 2-FSK without shaping at 9595.87 Bd (+- 20 ppm) and +-19.5-20.5 kHz. The preset is drawn per case (the demodulator must
-recover it), the channels are 9 adjacent grid channels around the case centre in a random order. Written apart from
+recover it), the channels are the 14 grid channels of one tile of the verifier (k = 43..56, 915.71-920.42 MHz), visited in
+a random order. Written apart from
 the receiver: the CRC here is bit-serial (reflected 0xA001), the stuffing its own loop.
 """
 from __future__ import annotations
@@ -14,8 +15,7 @@ import numpy as np
 from ...core import fhss_beacon as fb
 from ._base import Synth
 
-K_CENTRE = 43
-K_SET = tuple(range(K_CENTRE - 4, K_CENTRE + 5))           # 9 channels, 914.27-917.17 MHz
+K_SET = tuple(range(43, 57))                               # one verifier tile: 14 channels, 915.71-920.42 MHz
 
 
 def crc16_bitwise(data: bytes, preset: int) -> int:
@@ -63,8 +63,8 @@ def fsk(bits: str, fs: float, rate: float, dev: float, lead_s: float, phase: flo
 
 class FhssBeaconSynth(Synth):
     waveform_id = "ism900_fhss_beacon_a"
-    fs = 3.2e6
-    fc_hz = fb.GRID_F0 + K_CENTRE * fb.GRID_STEP
+    fs = 5.6e6                        # holds the tile's 5.4 MHz cut
+    fc_hz = fb.GRID_F0 + 0.5 * (K_SET[0] + K_SET[-1]) * fb.GRID_STEP
     bw_hz = 120e3                     # SNR in one channel (and the emission box)
     duration_s = 0.33                 # ~10 slots
     max_f_off_hz = 3e3

@@ -79,10 +79,10 @@ def test_default_verify_rows_is_the_per_row_loop(wid):
 
 
 def test_native_declarations():
-    """The waveforms that declare a native verify_rows / demod_rows (phase 8P: ATSC's verifier only)."""
+    """The waveforms that declare a native verify_rows / demod_rows (phase 8P: ATSC's verifier; wave 3B: the ISM 900 beacon)."""
     native_v = sorted(w for w in registry.available("verify") if registry.verifier(w).rows_native)
     native_d = sorted(w for w in registry.available("demod") if registry.demodulator(w).rows_native)
-    assert native_v == ["atsc_tv"] and native_d == []
+    assert native_v == ["atsc_tv", "ism900_fhss_beacon_a"] and native_d == ["ism900_fhss_beacon_a"]
 
 
 @pytest.mark.parametrize("xp", XPS)

@@ -281,7 +281,7 @@ def search_rows(rows, fs: float, n_valid=None, thr: float = THR, max_err: int = 
     errors = (pb != xp.asarray(_PAT_BITS)[None, :]).sum(axis=1)
     raw = (flat[base[:, None] + xp.asarray(tb)[None, :]] > 0).astype(xp.uint8)
     body, kept = destuff_rows(raw)
-    w = (1 << xp.arange(15, -1, -1, dtype=xp.uint32))[None, :]
+    w = (xp.uint32(1) << (15 - xp.arange(16, dtype=xp.uint32)))[None, :]
     field = (body[:, :16].astype(xp.uint32) * w).sum(axis=1)
     check = (body[:, 16:32].astype(xp.uint32) * w).sum(axis=1)
     preset = implied_preset(field, check, xp)
