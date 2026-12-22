@@ -59,6 +59,7 @@ BANDS = {"ism_narrow": ("ota", "n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g5
          "fm_wide50": ("ota", "n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1"),        # wide looks, not tuned onto a signal
          "cell850_wide50": ("ota", "n320_cell850_downlink_850-900MHz_offcentre_c875M_r50M_g55_ch1"),
          "ism_wide200": ("ota", "n320_ism2g4_2350-2550MHz_wide_c2450M_r200M_g50_ch0"),
+         "fm_wide50b": ("sweep", "fm_broadcast_73"), "cell850_wide50b": ("sweep", "cell_850_dl_856.5"),   # other days' looks at the same bands (--chain)
          "fm_ota": ("ota", "n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1")}
 WORK = ("stage1", "stage23", "spot", "spot_verify", "recheck", "split", "children", "siblings", "followups", "child_checks", "gate", "scheduling")
 
