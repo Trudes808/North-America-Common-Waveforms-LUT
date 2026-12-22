@@ -228,6 +228,8 @@ def ladder_emitters(tracks: list, rows: list[dict], entries: dict) -> list[Emitt
             d = next((x for x in reversed(cl.demod) if x.waveform_id == w), None)
             m = (v.measurements or {}) if v is not None else {}
             chans = [(float(c["fc_hz"]), c.get("log10_pfa")) for c in m.get("channels") or [] if isinstance(c, dict) and c.get("fc_hz")]
+            if w == "nbiot" and v is not None and v.events:      # the anchor's own place, not the centre of the cut
+                chans = [(v.events[0].fc, v.log10_pfa)]
             if not chans:
                 fc = m.get("ssb_centre_hz") or ((v.handoff or {}).get("fc_hz") if v is not None else None) or t.fc
                 chans = [(float(fc), v.log10_pfa if v is not None else None)]
