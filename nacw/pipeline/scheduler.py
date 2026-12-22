@@ -88,8 +88,9 @@ from ..stage1_lut import measure_batch as mb
 from ..stage1_lut.measure import measure_band, measure_track
 from . import cascade
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
+from .emitters import BAND
 from .intake import Intake
-from .live_emitters import LiveEmitters
+from .live_emitters import LiveEmitters, paid
 from .ledger import (CARRIER_MAX_HZ, WAVEFORM_CLASS, Entry, Footprint, Ledger, Params, carrier_channel, class_disagreements,
                      compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling)
 
@@ -807,7 +808,9 @@ class LiveClassifier(Intake, LiveEmitters):
             # looked for before without success, or not found beside the last entries of this waveform (HT beside 802.11b)
             again = int(e.absent.get(w, {}).get("n", 0)) > 0 or (won + 1) / (tried + 2) < 0.25
             sibs.setdefault((eid, again), []).append((-0.5 * p / max(self.cost.attempt_s([w], self._sib_window(e, w)), 1e-3), (eid, w)))
-        out += [(1.2 if again else 1, min(x[0] for x in rows), "sibling", key) for (_, again), rows in sibs.items() for _, key in rows]
+        # a first probe is work like any other: it goes when it labels more per second than a search (a beacon probe of 13 ms, an HD
+        # Radio probe of 3); a repeated one waits for everything that may label a channel
+        out += [(1.2 if again else 0, min(x[0] for x in rows), "sibling", key) for (_, again), rows in sibs.items() for _, key in rows]
         for eid, due in self._follow_queue.items():                  # identity follow-ups: behind the co-resident probes
             e = self.ledger.entries.get(eid)
             if e is None or due > self.now or not self._follow_ready(e):
@@ -893,6 +896,8 @@ class LiveClassifier(Intake, LiveEmitters):
             # backlog whenever a step's budget fits one item)
             spent = self._share["intake_s"] + self._share["backlog_s"]
             split_due = self.cfg.split_wide and self._split_queue and self.splitter is not None
+            hold = self._emit_soon()                     # the first searches of a band wait for their quarter second of signal: no debt is
+                                                         # made meanwhile with work that can only describe
             if split_due and (intake or back) and self.seconds["split"] < self.cfg.split_share * self._budget_total:
                 # a split is cheap (a spectrogram of one box) and it is what finds sub-channels: it does not wait until
                 # nothing else is left (on LMR 800 at 1x it never ran), it takes up to split_share of the budget first
@@ -902,12 +907,14 @@ class LiveClassifier(Intake, LiveEmitters):
                 q, bucket = back, "backlog_s"
             elif intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
                 q, bucket = intake, "intake_s"
-            elif back and 1.1 < self._back_class < 2 and (low := self._low()):
+            elif back and 1.1 < self._back_class < 2 and not hold and (low := self._low()):
                 # repeated probes for coexisting waveforms and identity follow-ups label less per second than describing what no
                 # stage has looked at: the measurements go first
                 q, bucket = deque([("describe", low[0].eid)]), "describe_s"
             elif back:
                 q, bucket = back, "backlog_s"
+            elif hold:
+                break
             elif self.cfg.split_wide and self._split_queue and self.splitter is not None:
                 q, bucket = deque([("split", min(self._split_queue, key=self._split_queue.get))]), "split_s"
             elif low := self._low():
@@ -930,6 +937,15 @@ class LiveClassifier(Intake, LiveEmitters):
                     if tot + est2 > self.credit:
                         break
                     group.append(q.popleft())
+                    tot += est2
+            elif item[0] == "sibling":
+                # one coexisting waveform on every channel due for it
+                tot = est
+                for x in [x for x in q if x[0] == "sibling" and x[1][1] == item[1][1] and self._valid_sibling(x[1])]:
+                    est2 = self._estimate(x)
+                    if len(group) >= self.cfg.attempt_group_max or tot + est2 > self.credit + self.cfg.sweep_max_debt_s:
+                        break
+                    group.append(x)
                     tot += est2
             elif item[0] == "sweep":
                 # phase 9L: one waveform on every channel due for it, as many as the credit and a bounded debt pay for
@@ -955,6 +971,9 @@ class LiveClassifier(Intake, LiveEmitters):
                 self.seconds["stage23"] += dt
                 self.sweep_s += dt
                 self.trace.append({"t": round(self.now, 4), "item": "emit", "entry": item[1][1], "s": round(dt, 4), "channels": n})
+            elif item[0] == "sibling":
+                self._sibling(*[k for _, k in group])
+                self.trace.append({"t": round(self.now, 4), "item": "sibling", "entry": item[1][1], "s": round(time.perf_counter() - t0, 4), "channels": len(group)})
             elif len(group) > 1:
                 self._run_group(group)
             else:
@@ -1032,7 +1051,7 @@ class LiveClassifier(Intake, LiveEmitters):
         elif kind == "split":
             self._split(key)
         elif kind == "sibling":
-            self._sibling(*key)
+            self._sibling(key)
         elif kind == "followup":
             self._followup(key)
         self.trace.append({"t": round(self.now, 4), "item": kind, "entry": key if isinstance(key, str) else (key[0] if kind == "sibling" else ""),
@@ -2300,16 +2319,31 @@ class LiveClassifier(Intake, LiveEmitters):
         avail = min(d.source.duration, self.now - d.src_t0, h if h is not None else math.inf)
         return avail >= self._sib_window(e, w) - 1e-9 or avail >= d.source.duration - 1e-9
 
-    def _sibling(self, eid: str, w: str) -> None:
-        """Try one co-resident waveform on the channel of a settled entry: its own stack entry when it verifies or
-        confirms, "tried, absent" (with back-off for more signal, then the slow schedule) when it does not."""
+    def _sibling(self, *keys) -> None:
+        """Try one co-resident waveform on the channels of settled entries ([(entry, waveform)], one waveform, one batched
+        call): its own stack entry when it verifies or confirms, "tried, absent" (with back-off for more signal, then the slow
+        schedule) when it does not."""
+        from .grouped import run_stages_many
+        jobs = [j for j in (self._sib_job(eid, w) for eid, w in keys) if j is not None]
+        if not jobs:
+            return
+        t0 = time.perf_counter()
+        w = keys[0][1]
+        res = [cascade.run_stages(w, *jobs[0][4:])] if len(jobs) == 1 else run_stages_many(w, [j[4] for j in jobs], [j[5] for j in jobs])
+        dt = time.perf_counter() - t0
+        self.seconds["siblings"] += dt
+        for (eid, e, L, view, _, _), (v, dd) in zip(jobs, res):
+            if eid in self.ledger.entries:
+                self._sib_done(eid, w, e, L, view, v, dd, dt / len(jobs))
+
+    def _sib_job(self, eid: str, w: str) -> tuple | None:
+        """(entry id, entry, window, source view, emission, candidate) of one probe, or None (its signal is gone)."""
         from ..core.types import Candidate, Emission
-        from .confidence import ladder
         self._sib_queue.pop((eid, w), None)
         e = self.ledger.entries.get(eid)
         d = self._last_det.get(eid)
         if e is None or d is None or d.source is None:
-            return
+            return None
         L = self._sib_window(e, w)
         won = self._won_view.get(eid)
         first = w not in e.absent and not any(x.kind == "sibling" and x.parent == eid and x.waveform_id == w for x in self.ledger.entries.values())
@@ -2327,11 +2361,15 @@ class LiveClassifier(Intake, LiveEmitters):
             view = WindowSource(d.source, start, end)
         lo, hi = (e.channel[0] - 0.5 * e.channel[1], e.channel[0] + 0.5 * e.channel[1]) if e.channel else (e.f_lo, e.f_hi)
         em = Emission(source=view, f_lo=lo, f_hi=hi, snr_db=e.params.snr_db, track_id=None)
-        t0 = time.perf_counter()
-        v, dd = cascade.run_stages(w, em, Candidate(e.library_entry, e.label, min(e.confidence, 0.95), waveforms=[w]))
-        dt = time.perf_counter() - t0
-        self.seconds["siblings"] += dt
+        return eid, e, L, view, em, Candidate(e.library_entry, e.label, min(e.confidence, 0.95), waveforms=[w])
+
+    def _sib_done(self, eid: str, w: str, e: Entry, L: float, view, v, dd, dt: float) -> None:
+        """The result of one probe, applied to the entry's stack. On an emitter's channel (LiveEmitters) the search over the
+        band's channels of that waveform is paid for."""
+        from .confidence import ladder
         self.stats["siblings_tried"] += 1
+        if w in BAND and self._emitter_entry(e):         # (HD Radio and NB-IoT: what emitters.find_emitters pays for)
+            v, dd = paid(v, dd, sum(x.waveform_id == e.waveform_id and x.level >= Level.VERIFIED and x.look == e.look for x in self.ledger.entries.values()))
         level, conf, why = ladder(0.0, v, dd)
         if (v is not None and v.attempted) or (dd is not None and dd.attempted):       # a skip (no channel of it here) teaches nothing
             self.cost.learn_attempt(w, dt, view.duration, level >= Level.VERIFIED)

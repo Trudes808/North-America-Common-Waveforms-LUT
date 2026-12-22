@@ -42,9 +42,11 @@ from .ledger import Entry, Footprint, Params, waveform_ceiling
 
 CELLS = ("lte_downlink", "nr_fr1_dl")
 EMIT = tuple(RASTER) + PEAKS + CELLS                      # what is searched for by channel here (HD Radio, NB-IoT, LTE-M: coexist)
+BY_BAND = set(RASTER) | set(CELLS)                       # their channels are the band's: a box never asks for one of its own
 WINDOWS = {"fm_broadcast": (0.25, 0.5, 1.0), "atsc_tv": (0.05, 0.2), "noaa_weather_radio": (0.4, 1.0), "p25_phase1": (0.25, 0.5, 1.0),
            "dmr": (0.25, 0.5, 1.0), "flex": (0.25, 1.0), "pocsag": (0.25, 1.0), "lte_downlink": (0.06, 0.11, 0.4), "nr_fr1_dl": (0.105, 0.105)}
 SAME_LENGTH = ("nr_fr1_dl",)                              # reads at most 0.1 s of a window: its second look is a later one, not a longer one
+ONE_BY_ONE = ("nr_fr1_dl",)                               # a batch saves nothing per window, and a cell found makes its neighbours pointless
 COST_S = {"fm_broadcast": 1e-3, "atsc_tv": 0.05, "noaa_weather_radio": 2e-3, "p25_phase1": 1e-3, "dmr": 1e-3, "flex": 2e-3, "pocsag": 2e-3,
           "lte_downlink": 2e-3, "nr_fr1_dl": 0.055}       # seconds per channel before any was timed
 P_FIRST = {"fm_broadcast": 0.8, "atsc_tv": 0.6, "noaa_weather_radio": 0.3, "p25_phase1": 0.4, "dmr": 0.1, "flex": 0.1, "pocsag": 0.05,
@@ -147,8 +149,10 @@ class Band:
     next_scan: float = -math.inf
     scanned_t: float = -math.inf
     on_at_scan: object = None
+    first_t: float = -math.inf                             # stream time of its first frame
     fresh: bool = False                                    # a box waits that came after the last scan
     waiting: set = field(default_factory=set)
+    asked: set = field(default_factory=set)                # FM channels a box outside the covered columns named (looked at again by each scan)
 
     def ranges(self, w: str) -> list[tuple]:
         return [b for e in self.records.get(w, []) for b in e["freq_ranges_hz"]]
@@ -156,6 +160,14 @@ class Band:
     def record_at(self, w: str, f: float) -> dict:
         es = self.records[w]
         return next((e for e in es if any(lo - 1e6 <= f <= hi + 1e6 for lo, hi in e["freq_ranges_hz"])), es[0])
+
+
+def _channel_width(w: str) -> float:
+    """The width of an entry's channel: the verifier's band where the waveform has channels of its own (as every other entry), the
+    emission's own width for a narrow peak or an NR synchronisation block."""
+    from .scheduler import _channelized
+    ver = registry.verifier(w)
+    return float(ver.bandwidth_hz) if _channelized(ver) else BAND[w]
 
 
 def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
@@ -205,6 +217,7 @@ class LiveEmitters:
                 if b.last is not None and (b.last.source is not ds[-1].source or b.last.src_t0 != ds[-1].src_t0):
                     b.before = b.last
                 b.last = ds[-1]
+            b.first_t = max(b.first_t, self.now) if b.first_t == -math.inf else b.first_t
             b.cover.add(ds, b.frame_s)
 
     # ------------------------------------------------------------------ the gate's question: does an emitter explain this box?
@@ -272,6 +285,33 @@ class LiveEmitters:
             if b.on_at_scan[max(i0, 0): max(i1, 0)].all() and not self._emit_first(b, d.f_lo, d.f_hi):
                 b.waiting.discard(e.eid)
                 self._emit_release(e)
+
+    def _emit_ask(self, e: Entry, d, s) -> bool:
+        """A box outside the covered columns (a station that flickers in the mask) that admits a raster waveform lists the raster
+        channel under its centre when that is a peak of the spectrum and was not listed: the box waits for its first look."""
+        b = self._ebands[d.look]
+        if "fm_broadcast" not in s.waveforms:
+            return False
+        step, off = RASTER["fm_broadcast"]
+        f = off + round((d.fc - off) / step) * step
+        if any(abs(x.fc - f) < 1.0 for x in b.spots.get("fm_broadcast", ())):
+            wait = self._emit_first(b, f - 1.0, f + 1.0)
+        elif b.sp is None:                                 # the first scan lists it
+            b.asked.add(round(f))
+            wait = b.fresh = True
+        else:
+            p = [b.sp.mean_db(x - 50e3, x + 50e3) for x in (f - step, f, f + step)]
+            b.asked.add(round(f))
+            wait = p[1] >= max(p[0], p[2]) + FM_PEAK_DB and any(lo <= f <= hi for lo, hi in b.ranges("fm_broadcast"))
+            if wait:
+                b.spots.setdefault("fm_broadcast", []).append(Spot("fm_broadcast", f, b.record_at("fm_broadcast", f), f - 0.5 * BAND["fm_broadcast"],
+                                                                   f + 0.5 * BAND["fm_broadcast"], 0.5 * P_FIRST["fm_broadcast"]))
+                b.listed["fm_broadcast"] += 1
+        if wait:
+            e.stage = "sighted"
+            e.sighting["emit"] = True
+            b.waiting.add(e.eid)
+        return wait
 
     @staticmethod
     def _emit_first(b: Band, f_lo: float, f_hi: float) -> bool:
@@ -349,6 +389,11 @@ class LiveEmitters:
                     out.append((0, -s, "emit", (look, w)))
         return out
 
+    def _emit_soon(self) -> bool:
+        """A band was just scanned and first looks of its channels wait for signal (at most half a second of stream)."""
+        return any(b is not None and self.now - b.first_t < 0.5 and (not b.scans or any(s.first and not s.done and s.n == 0 for ss in b.spots.values() for s in ss))
+                   for b in self._ebands.values())
+
     def _emit_estimate(self, key: tuple) -> float:
         return self._scan_s if key[1] == "scan" else self._emit_cost.get(key[1], COST_S[key[1]])
 
@@ -397,15 +442,14 @@ class LiveEmitters:
         runs = sorted(set(runs))
         if w == "fm_broadcast":
             step, off = RASTER[w]
-            for lo, hi in runs:
-                for k in range(math.ceil((lo - off) / step), math.floor((hi - off) / step) + 1):
-                    f = off + k * step
-                    if any(abs(s.fc - f) < 1.0 for s in have) or any(e.waveform == w and abs(e.fc - f) < 0.5 * step for e in held) \
-                            or cov.fraction(f - 75e3, f + 75e3) < MIN_COVER:
-                        continue
-                    p = [sp.mean_db(x - 50e3, x + 50e3) for x in (f - step, f, f + step)]
-                    if p[1] >= max(p[0], p[2]) + FM_PEAK_DB:
-                        add(f, 0.5 * BAND[w])
+            fs = [off + k * step for lo, hi in runs for k in range(math.ceil((lo - off) / step), math.floor((hi - off) / step) + 1)]
+            fs = [f for f in fs if cov.fraction(f - 75e3, f + 75e3) >= MIN_COVER]
+            for f in dict.fromkeys(fs + sorted(float(x) for x in b.asked)):
+                if any(abs(s.fc - f) < 1.0 for s in have) or any(e.waveform == w and abs(e.fc - f) < 0.5 * step for e in held):
+                    continue
+                p = [sp.mean_db(x - 50e3, x + 50e3) for x in (f - step, f, f + step)]
+                if p[1] >= max(p[0], p[2]) + FM_PEAK_DB:
+                    add(f, 0.5 * BAND[w])
         elif w == "atsc_tv":
             from ..stage2_verify.waveforms.atsc_tv import CHANNEL_CENTRES_HZ
             for f in CHANNEL_CENTRES_HZ:
@@ -460,6 +504,7 @@ class LiveEmitters:
         L = self._next_len(due[0])
         cost = self._emit_cost.get(w, COST_S[w])
         n = max(1, min(self.cfg.sweep_group_max, int((max(self.credit, 0.0) + (self.cfg.sweep_max_debt_s if due[0].first else 0.0)) / max(cost, 1e-4))))
+        n = min(n, 1 if w in ONE_BY_ONE else n)
         batch = [s for s in due if self._next_len(s) == L and s.first == due[0].first][:n]
         d, w0, w1 = self._emit_view(b, L)
         t0 = time.perf_counter()
@@ -521,7 +566,7 @@ class LiveEmitters:
             out.append((fc, v, dd))
         return out
 
-    def _emit_lte(self, d, batch: list, w0: float, w1: float) -> list[tuple]:
+    def _emit_lte(self, d, batch: list, w0: float, w1: float, decode: bool = True) -> list[tuple]:
         """LTE on raster points: PSS / SSS on every point in one batch, the MIB on the points that verified (emitters._lte)."""
         from .scheduler import WindowSource
         ver, dem = registry.verifier("lte_downlink"), registry.demodulator("lte_downlink")
@@ -533,7 +578,7 @@ class LiveEmitters:
             view = WindowSource(d.source, w0, w1)
             for s, r in zip(batch, rs):
                 v, dd = r, None
-                if r.verified:
+                if r.verified and decode:
                     em = Emission(source=view, f_lo=s.fc - LTE_EDGE, f_hi=s.fc + LTE_EDGE)
                     iq, fs, _ = em.extract_cached(s.fc, ver.bandwidth_hz, ver.oversample)
                     v = ver.verify_iq(iq, fs, s.fc)
@@ -600,7 +645,7 @@ class LiveEmitters:
         b.emitters = [(x, i) for x, i in b.emitters if i != e.eid]
         b.emitters.append((em, e.eid))
         self._emit_extent(b, em)
-        self._verified(e, cl, None, place=((em.fc, BAND[w]), self._emit_carrier(em)))
+        self._verified(e, cl, None, place=((em.fc, _channel_width(w)), self._emit_carrier(em)))
         if e.eid not in self.ledger.entries:               # merged into the entry that held the channel
             o = self.ledger.same_channel(w, em.fc)
             b.emitters[-1] = (em, o.eid if o is not None else e.eid)
@@ -666,14 +711,14 @@ class LiveEmitters:
         b.emitters = keep
 
     def _emit_retire(self, b: Band) -> None:
-        """Channels that a held emitter makes pointless: raster points inside an LTE carrier, NR windows inside one, and narrow
+        """Channels that a held emitter makes pointless: raster points inside an LTE carrier, NR windows mostly inside a cell, and narrow
         waveforms on a channel another one holds."""
         for s in b.spots.get("lte_downlink", ()):
             if not s.done and s.level < Level.VERIFIED and self._in_lte(b, s.fc):
                 s.done = True
-        lte = [e for e, _ in b.emitters if e.waveform == "lte_downlink" and e.level == Level.CONFIRMED]
+        cells = [e for e, _ in b.emitters if e.waveform in CELLS and (e.level == Level.CONFIRMED or e.waveform == "nr_fr1_dl")]
         for s in b.spots.get("nr_fr1_dl", ()):
-            if not s.done and s.level < Level.VERIFIED and any(e.f_lo <= s.f_lo and e.f_hi >= s.f_hi for e in lte):
+            if not s.done and s.level < Level.VERIFIED and any(_overlap(e.f_lo, e.f_hi, s.f_lo, s.f_hi) >= 0.75 * (s.f_hi - s.f_lo) for e in cells):
                 s.done = True
         nar = [e for e, _ in b.emitters if e.waveform in PEAKS]
         for w in PEAKS:
@@ -701,7 +746,7 @@ class LiveEmitters:
                 self._fold(e, into, "folded_emitter", footprints=k[1] == "piece", text=(k[2], k[3]))
         for eid in list(b.waiting):
             e = led.entries.get(eid)
-            if e is None or e.first_seen > b.scanned_t:
+            if e is None or (e.first_seen > b.scanned_t and b.fresh):
                 continue                                   # came after the last scan
             if self._emit_first(b, e.f_lo, e.f_hi):
                 continue
@@ -760,9 +805,26 @@ class LiveEmitters:
             pass
 
 
+def paid(v, d, tried: int) -> tuple:
+    """(verify, demod) of a co-resident waveform with the search over `tried` channels paid for, as emitters._judge does."""
+    from dataclasses import replace
+
+    from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
+    if tried <= 1:
+        return v, d
+    if v is not None and v.log10_pfa is not None:
+        lp = min(0.0, float(v.log10_pfa) + math.log10(tried))
+        v = replace(v, log10_pfa=lp, verified=bool(v.verified and lp <= VERIFY_MAX_LOG10_PFA))
+        if not v.verified:
+            d = None
+    if d is not None:
+        d = replace(d, integrity_bits=max(0.0, d.integrity_bits - math.log2(tried)))
+    return v, d
+
+
 def spot_window(w: str) -> float:
     """The window a spot check of an emitter's channel runs its verifier on."""
     return WINDOWS[w][0] if w in WINDOWS else 0.0
 
 
-__all__ = ["ALWAYS", "EMIT", "Band", "LiveCover", "LiveEmitters", "LiveSpectrum", "Spot", "spot_window"]
+__all__ = ["ALWAYS", "BY_BAND", "EMIT", "Band", "LiveCover", "LiveEmitters", "LiveSpectrum", "Spot", "paid", "spot_window"]

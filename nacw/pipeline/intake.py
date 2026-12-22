@@ -37,7 +37,7 @@ from ..core.tracks import Region, Track, _track_stats
 from ..core.types import Classification, Emission, Level
 from .attribution import freq_overlaps
 from .ledger import Entry, Footprint, Params, waveform_ceiling
-from .live_emitters import EMIT, spot_window
+from .live_emitters import BY_BAND, EMIT, Spot, spot_window
 
 EPS = 1e-9
 
@@ -239,8 +239,16 @@ class Intake:
         if emit and not d.parent and self._emit_waits(d):
             self._emit_enlist(e, d)
             return True
-        if not s.keys or {w for w, _ in s.keys} != set(s.waveforms):
-            e.sighting["low"] = not s.waveforms
+        waves = set(s.waveforms)
+        if not d.parent and self._eband(d) is not None:    # stations and cells: the band's own search answers for them, by channel
+            if emit and self._emit_ask(e, d, s):
+                return True
+            by_band = waves & BY_BAND
+            waves -= by_band
+            if by_band:
+                e.sighting["searched"] = sorted(by_band)
+        if not s.keys or {w for w, _ in s.keys} != waves:
+            e.sighting["low"] = not waves
             return False
         e.stage = "sighted"
         self._keys[e.eid] = [_key(w, f) for w, f in s.keys]
@@ -589,8 +597,8 @@ class Intake:
             self._drop_child(e, "channel searches found nothing: " + "|".join(s.waveforms))
             return
         e.stage = "unmeasured"
-        e.sighting["searched"] = sorted({w for w, _ in s.keys})
-        e.sighting["low"] = len({w for w, _ in s.keys}) == len(set(s.waveforms))       # nothing left for stage 2: a descriptor at best
+        e.sighting["searched"] = sorted({w for w, _ in s.keys} | set(e.sighting.get("searched") or ()))
+        e.sighting["low"] = set(e.sighting["searched"]) >= set(s.waveforms)       # nothing left for stage 2: a descriptor at best
         self.stats["swept_nothing"] += 1
 
     def _searched(self, e: Entry) -> set:
@@ -638,8 +646,11 @@ class Intake:
         missed = []
         for w, js in by.items():
             ems = [Emission(source=v, f_lo=e.fc - 0.25e6, f_hi=e.fc + 0.25e6) if e.channel else Emission(source=v, f_lo=d.f_lo, f_hi=d.f_hi) for d, e, v in js]
-            with blas_threads(1), stage_engine.stage_scope():
-                vs = registry.verifier(w).verify_many(ems, [None] * len(ems))
+            if w == "lte_downlink" and self._emitter_entry(js[0][1]):          # on the carrier's own raster point (LiveEmitters)
+                vs = [self._emit_lte(d, [Spot(w, e.fc, {}, e.fc, e.fc, 0.0)], v.w0, v.w1, decode=False)[0][1] for d, e, v in js]
+            else:
+                with blas_threads(1), stage_engine.stage_scope():
+                    vs = registry.verifier(w).verify_many(ems, [None] * len(ems))
             for (d, e, _), v in zip(js, vs):
                 self.stats["spot_verify_runs"] += 1
                 if v.verified:
