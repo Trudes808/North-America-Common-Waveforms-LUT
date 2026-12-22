@@ -344,16 +344,36 @@ def _interp_cubic(a, pos):
     return xp.where(ok, out, 0).astype(a.dtype)
 
 
+@lru_cache(maxsize=1)
+def _prefix_max_kernel():
+    import cupy as cp
+    return cp.ElementwiseKernel(
+        "raw T v, int64 n", "raw T out",
+        """
+        const long long base = i * n;
+        T m = v[base];
+        out[base] = m;
+        for (long long j = 1; j < n; ++j) {
+            const T x = v[base + j];
+            if (x > m || x != x) m = x;          // NaN propagates, as np.maximum.accumulate
+            out[base + j] = m;
+        }
+        """, "nacw_prefix_max_rows")
+
+
 def _prefix_max(v):
-    """Running maximum along the last axis (Hillis-Steele doubling; CuPy has no maximum.accumulate)."""
+    """Running maximum along the last axis: `np.maximum.accumulate` on the host; on CuPy (which has no
+    maximum.accumulate) one thread per row in one launch (it was a doubling loop of 2 log2(n) launches)."""
     xp = xp_of(v)
-    v = v.copy()
-    n = v.shape[-1]
-    s = 1
-    while s < n:
-        v[..., s:] = xp.maximum(v[..., s:], v[..., :-s].copy())
-        s *= 2
-    return v
+    if xp is np:
+        return np.maximum.accumulate(v, axis=-1)
+    n = int(v.shape[-1])
+    vc = xp.ascontiguousarray(v)
+    out = xp.empty_like(vc)
+    rows = vc.size // n if n else 0
+    if rows:
+        _prefix_max_kernel()(vc, np.int64(n), out, size=rows)
+    return out
 
 
 def _wrap(d, P):
@@ -501,6 +521,90 @@ class DsssTrack:
 
 
 # ============================================================================================ despread
+_FOLD_CHUNK = 64                   # periods per thread of the device fold (B G ceil(K / 64) threads)
+
+
+@lru_cache(maxsize=1)
+def _fold_kernels():
+    import cupy as cp
+    part = cp.ElementwiseKernel(
+        "raw T p, float64 P, int64 W, int64 G, int64 K, int64 C, int64 NC", "float64 s, float64 c",
+        """
+        const long long ch = i % NC;
+        const long long t = i / NC;
+        const long long g = t % G;
+        const long long b = t / G;
+        const long long base = b * W;
+        const double Gd = (double)G;
+        // this thread owns the samples [own_lo, own_hi) of periods ch C .. (ch + 1) C (the same boundary formula on
+        // both sides of a chunk boundary, so every sample belongs to exactly one chunk)
+        const long long own_lo = (ch == 0) ? 0 : (long long)floor((double)(ch * C) * P);
+        const long long own_hi = (ch == NC - 1) ? W : min(W, (long long)floor((double)((ch + 1) * C) * P));
+        double acc = 0.0, cnt = 0.0;
+        long long last = own_lo - 1;
+        const long long k1 = min(K, (ch + 1) * C + 1);
+        for (long long k = max(0LL, ch * C - 1); k < k1; ++k) {
+            // in exact arithmetic the samples of bin g in period k are x_lo <= n < x_hi, x = (k + g / G) P and
+            // (k + (g + 1) / G) P; a sample farther than d from both ends is a member, one within d of an end is
+            // tested with the host's own formula, bin = min(floor(mod(n / P, 1) G), G - 1), so membership is exact
+            const double xlo = ((double)k + (double)g / Gd) * P;
+            const double xhi = ((double)k + (double)(g + 1) / Gd) * P;
+            const double d = (xhi + 1.0) * 1e-13;
+            long long lo = (long long)ceil(xlo - d);
+            long long hi = (long long)ceil(xhi + d) - 1;
+            if (lo <= last) lo = last + 1;
+            if (hi > own_hi - 1) hi = own_hi - 1;
+            for (long long n = lo; n <= hi; ++n) {
+                const double nd = (double)n;
+                bool member = (nd >= xlo + d) && (nd < xhi - d);
+                if (!member) {
+                    const double q = nd / P;
+                    const double fr = q - floor(q);                    // == np.mod(q, 1.0) for q >= 0, exactly
+                    long long bin = (long long)floor(fr * Gd);
+                    if (bin > G - 1) bin = G - 1;
+                    member = (bin == g);
+                }
+                if (member) { acc += (double)p[base + n]; cnt += 1.0; }
+            }
+            if (hi > last) last = hi;
+        }
+        s = acc;
+        c = cnt;
+        """, "nacw_dsss_fold_part")
+    total = cp.ElementwiseKernel(
+        "raw float64 s, raw float64 c, int64 NC", "float64 st, float64 ct",
+        """
+        double a = 0.0, n = 0.0;
+        for (long long j = 0; j < NC; ++j) { a += s[i * NC + j]; n += c[i * NC + j]; }
+        st = a;
+        ct = n;
+        """, "nacw_dsss_fold_total")
+    return part, total
+
+
+def _fold_sums(p, P: float, G: int):
+    """Device fold of `(B, W)` real p into G bins of the fractional period P: (sums (B, G) float64, counts (B, G)
+    float64, the same in every row). The bin of sample n is the host's, min(floor(mod(n / P, 1) G), G - 1), exactly
+    (counts equal the host's `np.bincount`); each bin is summed in float64, in chunks of `_FOLD_CHUNK` periods (one
+    thread each, in increasing n) whose partial sums are then added in chunk order, so the result does not depend on
+    thread scheduling (CuPy's weighted bincount adds by float atomics) and equals NumPy's sequential float64 sum to
+    rounding. No (W,) bin table is built or uploaded."""
+    xp = xp_of(p)
+    B, W = p.shape
+    K = int((W - 1) // P) + 2
+    C = _FOLD_CHUNK
+    NC = max(1, -(-K // C))
+    sp = xp.empty((B, G, NC), dtype=xp.float64)
+    cp_ = xp.empty((B, G, NC), dtype=xp.float64)
+    part, total = _fold_kernels()
+    part(xp.ascontiguousarray(p), np.float64(P), np.int64(W), np.int64(G), np.int64(K),
+         np.int64(C), np.int64(NC), sp, cp_)
+    s = xp.empty((B, G), dtype=xp.float64)
+    c = xp.empty((B, G), dtype=xp.float64)
+    total(sp, cp_, np.int64(NC), s, c)
+    return s, c
+
+
 def fold_phase(p, P: float, fold_res: int = 4, mainlobe: float = 2.0):
     """Phase of a peak train of period P (samples, any real value) in every row of `(B, W)` non-negative p (e.g.
     |c|^2): p averaged modulo P (an integer P is a reshape; a fractional P goes into `fold_res` bins per sample by
@@ -516,18 +620,28 @@ def fold_phase(p, P: float, fold_res: int = 4, mainlobe: float = 2.0):
             raise ValueError("rows shorter than two periods")
         prof = p[:, : S * Pi].reshape(B, S, Pi).mean(axis=1)                 # (B, G)
         G, bin_w, bin_off, cnt_ok, n_ok = Pi, 1.0, 0.0, None, float(Pi)
-    else:
+    elif xp is np:
         G = max(2, int(round(P * fold_res)))
         n = np.arange(W, dtype=np.float64)
         bins_h = np.minimum(np.floor(np.mod(n / P, 1.0) * G).astype(np.int64), G - 1)
         cnt_h = np.bincount(bins_h, minlength=G).astype(np.float64)
-        bins = _on_xp(bins_h, xp)
-        idx = (xp.arange(B, dtype=xp.int64)[:, None] * G + bins[None, :]).reshape(-1)
-        sums = xp.bincount(idx, weights=p.reshape(-1), minlength=B * G).reshape(B, G)
-        cnt = _on_xp(cnt_h, xp)
+        idx = (np.arange(B, dtype=np.int64)[:, None] * G + bins_h[None, :]).reshape(-1)
+        sums = np.bincount(idx, weights=p.reshape(-1), minlength=B * G).reshape(B, G)
+        cnt_ok = cnt_h > 0
+        prof = np.where(cnt_ok[None, :], sums / np.maximum(cnt_h, 1.0)[None, :], 0).astype(np.float32)
+        bin_w, bin_off, n_ok = P / G, 0.5, float((cnt_h > 0).sum())
+    else:
+        # the same bins and the same float64 sums, in NumPy's order of addition, without the (W,) bin table: one
+        # thread per (row, bin) (`_fold_sums`); no host work, no upload, no float atomics
+        G = max(2, int(round(P * fold_res)))
+        if B == 0:
+            z = xp.zeros(0, dtype=xp.float32)
+            return xp.zeros(0, dtype=xp.float64), z, z.copy()
+        sums, cnts = _fold_sums(p, P, G)
+        cnt = cnts[0]
         cnt_ok = cnt > 0
         prof = xp.where(cnt_ok[None, :], sums / xp.maximum(cnt, 1.0)[None, :], 0).astype(xp.float32)
-        bin_w, bin_off, n_ok = P / G, 0.5, float((cnt_h > 0).sum())
+        bin_w, bin_off, n_ok = P / G, 0.5, cnt_ok.sum().astype(xp.float32)     # a device scalar: no read-back
     g = xp.argmax(prof, axis=1)
     rows = xp.arange(B)
     pk = prof[rows, g]
