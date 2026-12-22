@@ -9,6 +9,7 @@ exclusions, each a neighbour's signal and not an emitter: an FM channel within 4
 stations of one market 800 kHz apart: the pilot found there is the station's own, carried in its skirts) unless named in
 FM_KEEP; and an LTE centre within 4 MHz of a cell whose bound is more than 40 decades better.
 
+DIRECT adds four narrow channels that package 8F5/6 found by its own direct cuts, independently of this survey.
 A trunked or paging channel (duty `traffic`) is on the air when the system uses it: it is expected in a look only where
 the survey found it in that look. Bursty services come from the public allocation and from what the pinned narrow looks confirm (SERVICES).
 `reference`: the best level reached on any look, narrow ones included; `reference_look`: where.
@@ -28,7 +29,7 @@ WIDTH = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "noaa_weat
          "mode_s_adsb_1090": 2.6e6, "uat_978": 1.3e6, "nbiot": 180e3, "nr_fr1_dl": 3.6e6}
 JOIN = {"p25_phase1": 13e3, "flex": 13e3, "noaa_weather_radio": 26e3, "nbiot": 50e3, "nr_fr1_dl": 100e3}
 FM_KEEP = {96.3e6: "its own peak in the spectrum of three recordings, 5 dB under 96.7"}
-TRAFFIC = {"p25_phase1", "flex"}            # channels of a trunked or paging system: on the air when it uses them
+TRAFFIC = {"p25_phase1", "flex", "dmr"}            # channels of a trunked or paging system: on the air when it uses them
 WIFI = ("wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|"
         "wifi_awdl_apple")
 BT = "bluetooth_le|bluetooth_le_data|bluetooth_classic|ble_beacons_trackers"
@@ -42,6 +43,14 @@ SERVICES = [  # waveforms, band (MHz), sites, reference, basis
     ("lte_ul|nr_ul", 699, 716, "n320;x410", "verified", "wave 2B report: 700 MHz uplink"),
     ("ism900_fhss_beacon_a|lora_us915", 902.5, 927.5, "n320;x410", "confirmed", "pinned OTA ism900_900-930"),
     ("flex|pocsag", 929, 932, "n320;x410", "confirmed", "sweep paging_929")]
+
+
+DIRECT = {  # channels the narrowband package (8F5/6, 2026-12-22) confirmed by cutting them directly: (waveform, Hz): looks (level)
+    ("dmr", 859.8875e6): {"sweep/n320_cell_850_dl_856.5-906.5MHz_c881p5M_r50M_g55_ch1": "confirmed",
+                          "sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1": "confirmed"},
+    ("dmr", 463.9125e6): {"x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0": "confirmed"},
+    ("p25_phase1", 464.55e6): {"x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0": "confirmed"},
+    ("flex", 929.6625e6): {"x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0": "verified"}}
 
 
 def pick(cells: list[dict], waveform: str) -> list[dict]:
@@ -98,6 +107,10 @@ def build(survey: dict) -> tuple[list[dict], list[dict]]:
                       "reference_look": ref[0], "found_in": len(g["hits"]),
                       "pci": ";".join(sorted({str(c["pci"]) for _, c in g["hits"] if c.get("pci") is not None})),
                       "basis": "survey: own stages on the band" + (f"; {FM_KEEP[round(f)]}" if w == "fm_broadcast" and round(f) in FM_KEEP else "")})
+    for (w, f), looks in DIRECT.items():
+        truth.append({"waveform": w, "fc_hz": f, "width_hz": 12.5e3 if w != "flex" else 16e3, "duty": "traffic",
+                      "sites": ";".join(sorted({SITES[k.split("/")[0]] for k in looks})), "reference": max(looks.values(), key=RANK.get),
+                      "reference_look": next(iter(looks)), "found_in": len(looks), "pci": "", "basis": "phase 8F5/6 report: cut directly"})
     for ws, lo, hi, sites, ref, basis in SERVICES:
         truth.append({"waveform": ws, "fc_hz": 0.5e6 * (lo + hi), "width_hz": 1e6 * (hi - lo), "duty": "bursty", "sites": sites, "reference": ref,
                       "reference_look": "", "found_in": "", "pci": "", "basis": basis})
@@ -111,6 +124,10 @@ def build(survey: dict) -> tuple[list[dict], list[dict]]:
                 for lk in {look, look.replace("sweep/", "sweep_b/") if look.startswith("sweep/") else look}:
                     ceiling.append({"look": lk, "waveform": e["waveform"], "fc_hz": e["fc_hz"], "level": b["level"], "log10_pfa": b["log10_pfa"],
                                     "bits": b["bits"]})
+    for (w, f), looks in DIRECT.items():
+        for look, lv in looks.items():
+            for lk in {look, look.replace("sweep/", "sweep_b/") if "cell_850_dl" in look else look}:
+                ceiling.append({"look": lk, "waveform": w, "fc_hz": f, "level": lv, "log10_pfa": "", "bits": ""})
     return truth, sorted(ceiling, key=lambda c: (c["look"], c["waveform"], c["fc_hz"]))
 
 

@@ -37,7 +37,10 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from ..core import registry, stage_engine
+from ..core.backend import to_host
 from ..core.blas import blas_threads
+from ..core.capture import SnippetSource
+from ..core.channelizer import CHUNK
 from ..core.types import Emission, Level, OutOfSpan, StageRow
 from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
 from .confidence import ladder
@@ -58,6 +61,7 @@ CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6}      # the
 FM_PEAK_DB = 0.0              # an FM channel is searched where it is no weaker than both neighbours 200 kHz away
 FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger is that station's, in its skirts
 PEAK_DB = 8.0                 # a narrow peak stands this far above its surroundings
+NARROW_SPAN = 6e6             # narrow channels this close together are read from one cut of a long recording
 MAX_PEAKS = 96                # narrow peaks tried per record, strongest first
 LTE_RASTER = 100e3
 LTE_EDGE = 0.54e6             # half of LTE's central six resource blocks
@@ -261,18 +265,41 @@ def _judge(w: str, v, d, tried: float, entry: dict, fc: float, source: str = "se
                    v.evidence, d.variant if (d is not None and d.ok) else "", int(max(tried, 1)), v, d)
 
 
-def _run(w: str, capiq, centres: list[float], entry: dict, boxes=None) -> list[Emitter]:
-    """The waveform's two stages on each channel (batched as the grouped ladder batches), judged with len(centres) tried."""
+def _run(w: str, capiq, centres: list[float], entry: dict, sources: dict | None = None) -> list[Emitter]:
+    """The waveform's two stages on each channel (batched as the grouped ladder batches), judged with len(centres) tried.
+    `sources`: where a centre's channel is cut from (_narrow_sources), else the capture."""
     from .grouped import run_stages_many
     if not centres:
         return []
     cut = CUT.get(w, BAND[w])
-    ems = [Emission(source=capiq, f_lo=f - 0.5 * cut, f_hi=f + 0.5 * cut, meta={"boxes": boxes} if boxes else {}) for f in centres]
+    ems = [Emission(source=(sources or {}).get(f, capiq), f_lo=f - 0.5 * cut, f_hi=f + 0.5 * cut) for f in centres]
     out = []
     for f, (v, d) in zip(centres, run_stages_many(w, ems)):
         e = _judge(w, v, d, len(centres), entry, f)
         if e is not None:
             out.append(e)
+    return out
+
+
+def _narrow_sources(capiq, centres: list[float]) -> dict[float, object]:
+    """{centre: the source its narrow channel is cut from}. A look past CaptureIQ's max_samples is analysed only in part
+    (0.137 s of a second at 491.52 MSps), less than a trunked or paging channel needs to pay for the search; its narrow
+    channels are read over the whole recording: the few MHz around them cut in ONE pass (Channelizer.extract_many) and kept
+    in memory (SnippetSource, the recording's own time)."""
+    long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
+    if long is capiq or not centres:
+        return {f: capiq for f in centres}
+    groups: list[list[float]] = []
+    for f in sorted(centres):
+        if groups and f - groups[-1][0] <= NARROW_SPAN:
+            groups[-1].append(f)
+        else:
+            groups.append([f])
+    ch = long.channelizer(None if long.backend in ("numpy", "cupy") else np)
+    out: dict[float, object] = {}
+    for g, (y, fs, _) in zip(groups, ch.extract_many([(0.5 * (g[0] + g[-1]), g[-1] - g[0] + 0.4e6, 1.5) for g in groups])):
+        src = SnippetSource(to_host(y), fs, long.fc + round((0.5 * (g[0] + g[-1]) - long.fc) / long.rate * CHUNK) * long.rate / CHUNK)
+        out.update({f: src for f in g})
     return out
 
 
@@ -471,12 +498,17 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
     narrow_tracks = [(t.f_lo, t.f_hi, r["_class"].waveform_id) for t, r in zip(tracks, rows)
                      if r.get("_class") is not None and r["_class"].level >= Level.CONFIRMED and r["_class"].waveform_id in PEAKS and t.bw <= 2 * cover.df]
     done: list[float] = []
+    long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
+    sp_n = sp if long is capiq or not any(w in by_wave for w in PEAKS) else Spectrum(long)      # a channel may come on late
     for w in PEAKS:
         if w not in by_wave:
             continue
-        cs = [f for f in narrow_peaks(sp, cover, bands_of(w), BAND[w]) if not any(lo <= f <= hi for lo, hi, _ in narrow_tracks)
+        cs = narrow_peaks(sp_n, cover, bands_of(w), BAND[w])
+        if sp_n is not sp:                                # and what only the first part shows: a page of 0.1 s in a second
+            cs += [f for f in narrow_peaks(sp, cover, bands_of(w), BAND[w]) if all(abs(f - g) >= 0.5 * BAND[w] for g in cs)]
+        cs = [f for f in cs if not any(lo <= f <= hi for lo, hi, _ in narrow_tracks)
               and not any(abs(f - g) < 0.6 * BAND[w] for g in done)]
-        for e in sorted(_run(w, capiq, cs, {}), key=lambda e: (-int(e.level), e.log10_pfa)):
+        for e in sorted(_run(w, capiq, cs, {}, _narrow_sources(capiq, cs)), key=lambda e: (-int(e.level), e.log10_pfa)):
             if any(abs(e.fc - k.fc) < 0.8 * BAND[w] for k in found if k.waveform == w):
                 continue                                  # the receiver pulls a neighbour's channel in: one emitter
             e.entry = entry_of(w)(e.fc)

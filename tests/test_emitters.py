@@ -173,3 +173,21 @@ def test_a_merged_box_wider_than_any_emitter_absorbs_nothing(host_hz, absorbed):
         return Region("c", lo, hi, frame * 1.0, dur, frame, 491.52e6, 2450e6, 480e3, 1 / 512, 1.0)
     regs = [reg(2398e6, 2398e6 + host_hz, k, 1.0) for k in range(8)] + [reg(2430e6, 2432e6, k, 0.02) for k in (1, 4)]
     assert len(build_tracks(regs, 8)) == (1 if absorbed else 2)
+
+
+def test_narrow_channels_of_a_long_look_are_read_to_its_end(tmp_path, library, monkeypatch):
+    """A P25 channel that comes on after the analysed part of a very wide look (0.137 s of a second at 491.52 MSps) is still
+    found: its narrow channel is cut from the whole recording, and gives what a direct cut gives."""
+    from nacw.core import capture as cp
+    fc, f = 853.0e6, 853.1e6
+    p = recording(tmp_path, "late", fc, [("p25_phase1", f, 12.5e3)])
+    x = np.fromfile(p, dtype=np.complex64)
+    n0 = len(x) // 3
+    x[:n0] = 0.01 * math.sqrt(0.5) * (np.random.default_rng(1).standard_normal(n0) + 1j * np.random.default_rng(2).standard_normal(n0))
+    x.tofile(p)
+    monkeypatch.setattr(cp.CaptureIQ.__init__, "__defaults__", (n0, None, None))
+    cap = capture(p, fc, [(852.8e6, 853.4e6)])
+    _, _, found = classify(cap, library)
+    got = [e for e in found if e.waveform == "p25_phase1"]
+    assert len(got) == 1 and abs(got[0].fc - f) < 2e3 and got[0].level == Level.CONFIRMED
+    assert min(e.t0 for e in got[0].v.events) > 0.9 * n0 / FS              # in the recording's own time

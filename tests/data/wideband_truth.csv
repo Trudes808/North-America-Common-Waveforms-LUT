@@ -65,6 +65,10 @@ wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211
 wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,5210000000.0,80000000.0,bursty,n320;x410,confirmed,,,,pinned OTA wifi5g_5170-5190 (channel 36)
 wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,5540000000.0,100000000.0,bursty,n320;x410,confirmed,,,,"sweep wifi_5g_unii2e, phase 6B report"
 wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,5775000000.0,80000000.0,bursty,n320;x410,confirmed,,,,OTA wifi5g_5744-5806
+dmr,463912500.0,12500.0,traffic,x410,confirmed,x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,1,,phase 8F5/6 report: cut directly
+dmr,859887500.0,12500.0,traffic,n320,confirmed,sweep/n320_cell_850_dl_856.5-906.5MHz_c881p5M_r50M_g55_ch1,2,,phase 8F5/6 report: cut directly
+flex,929662500.0,16000.0,traffic,x410,verified,x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,1,,phase 8F5/6 report: cut directly
+p25_phase1,464550000.0,12500.0,traffic,x410,confirmed,x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,1,,phase 8F5/6 report: cut directly
 p25_phase1,851387500.0,12500.0,traffic,n320;x410,confirmed,sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,5,,survey: own stages on the band
 p25_phase1,851562500.0,12500.0,traffic,n320,confirmed,sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,1,,survey: own stages on the band
 p25_phase1,851587500.0,12500.0,traffic,n320;x410,confirmed,sweep/n320_lmr_800_trunked_847.5-872.5MHz_c860M_r25M_g45_ch1,3,,survey: own stages on the band
