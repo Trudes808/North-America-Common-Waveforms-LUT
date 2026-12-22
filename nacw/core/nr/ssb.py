@@ -364,7 +364,7 @@ def pss_candidates(g: NrGrid, k_max: int = 64, q: object = None) -> Candidates:
     vbest = xp.take_along_axis(qq, kbest[..., None], axis=3)[..., 0].reshape(B, -1)
     kbest = kbest.reshape(B, -1)
     k = min(int(k_max), vbest.shape[1])
-    order = xp.argsort(-vbest, axis=1)[:, :k]                                  # (B, k) flat (symbol, N_ID2)
+    order = xp.argsort(-vbest, axis=1, kind="stable")[:, :k]                   # (B, k) flat (symbol, N_ID2); ties in order
     rows = xp.repeat(xp.arange(B)[:, None], k, axis=1)
     return Candidates(rows.reshape(-1).astype(xp.int64), (order // 3).reshape(-1).astype(xp.int64),
                       xp.take_along_axis(kbest, order, axis=1).reshape(-1).astype(xp.int64),

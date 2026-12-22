@@ -70,9 +70,12 @@ def fsk_front_end(y, fs_in: float, fs_out: float, pre_cut: float, smooth_s: floa
     yr, off = center(yr, fs, on=on)
     if post_cut is not None:
         yr = lowpass(yr, fs, post_cut)
-    k = int(to_host(cnt))
-    start = to_host(st)[:k].astype(np.int64)
-    end = to_host(en)[:k].astype(np.int64)
+    K = int(st.shape[-1])                      # the segment table in one transfer (it was three)
+    se = to_host(xp.concatenate([xp.asarray(cnt).reshape(1).astype(xp.int64), st.reshape(-1).astype(xp.int64),
+                                 en.reshape(-1).astype(xp.int64)]))
+    k = int(se[0])
+    start = se[1: 1 + K][:k].astype(np.int64)
+    end = se[1 + K:][:k].astype(np.int64)
     whole = k == 1 and start[0] == 0 and end[0] == n
     if envelope:
         f = xp.abs(yr).astype(xp.float32)
@@ -85,7 +88,8 @@ def fsk_front_end(y, fs_in: float, fs_out: float, pre_cut: float, smooth_s: floa
         med = segment_median(f[None, :], row, s_x, e_x)
         lab = run_labels(row, s_x, e_x, (1, n), xp)
         f = xp.where(lab >= 0, f - med[xp.maximum(lab, 0)], 0).astype(xp.float32)
-        dcv = to_host(med).astype(np.float64)
+        om = to_host(xp.concatenate([xp.asarray(off, dtype=xp.float64).reshape(1), med.astype(xp.float64)]))
+        return FskFront(yr, fs, f, start, end, float(om[0]), om[1:].astype(np.float64), whole)   # one transfer
     return FskFront(yr, fs, f, start, end, float(to_host(off)), dcv, whole)
 
 
@@ -121,11 +125,10 @@ def find_sync(bits, pattern, max_err: int, sps: int, start: np.ndarray, end: np.
     pat = np.asarray(pattern, dtype=np.uint8)
     m = len(pat)
     hit, nerr = hard_pattern_search(bits, xp.asarray(pat), max_err=max_err)
-    ph_idx, sym_idx = xp.nonzero(hit)
-    ph_h, sym_h = to_host(ph_idx).astype(np.int64), to_host(sym_idx).astype(np.int64)
-    if len(sym_h) == 0:
+    tab = hit_table(hit, nerr)
+    if tab is None:
         return []
-    err_h = to_host(nerr[ph_idx, sym_idx]).astype(np.int64)
+    (ph_h, sym_h), err_h = tab
     phase = ph_h * int(phase_step)
     sample = sym_h * int(sps) + phase
     keep = in_bursts(sample, m * int(sps), start, end)
@@ -142,6 +145,18 @@ def find_sync(bits, pattern, max_err: int, sps: int, start: np.ndarray, end: np.
     if group:
         out.append(_pick(group, phase, sample, sym, err))
     return out
+
+
+def hit_table(hit, nerr):
+    """The True entries of a hit array and their error counts, on the host: `((index arrays, one per axis), err)`
+    int64 in row-major order (as `xp.nonzero`), or None when there is none. On CuPy one read (the count) and one
+    transfer of the packed (2, H) table (it was one transfer per index array and one for the errors)."""
+    xp = xp_of(hit)
+    flat = xp.nonzero(hit.reshape(-1))[0]
+    if int(flat.shape[0]) == 0:
+        return None
+    tab = to_host(xp.stack([flat.astype(xp.int64), nerr.reshape(-1)[flat].astype(xp.int64)]))
+    return np.unravel_index(tab[0], hit.shape), tab[1]
 
 
 def _pick(group, phase, sample, sym, err) -> dict:

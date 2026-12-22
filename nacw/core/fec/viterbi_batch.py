@@ -250,4 +250,39 @@ def _path_metric(l3, bits, t_end, K, gens, xp):
     return xp.where(den > 0, num / xp.where(den > 0, den, 1), 0).astype(xp.float32)
 
 
-__all__ = ["viterbi_batch", "WIFI_K", "WIFI_GENS"]
+def viterbi_tailbiting(llr, *, K: int = 7, gens: tuple = (0o133, 0o171, 0o165)):
+    """Tail-biting decoding of every row of `llr` (B, n T) (LLRs, positive = bit 0) by the wrap-around Viterbi of
+    `nacw.core.fec.viterbi.ConvCode.decode(tail_biting=True)` (three copies of the block, equal start metrics, the
+    best final state, the middle copy's decisions), batched: one `viterbi_batch` call for all rows. Defaults: the LTE
+    BCH / PBCH code (TS 36.212 5.1.3.1). Returns (bits (B, T) uint8, metric (B,) float32 = sum of (1 - 2 c) llr over
+    the re-encoded tail-biting codeword / sum |llr|, ConvCode's metric). Path metrics run in float32 here and in
+    float64 in ConvCode, so a near-tie can decide differently (measured in tests/dsp/test_device_coders.py)."""
+    xp = xp_of(llr)
+    gens = tuple(int(g) for g in gens)
+    n = len(gens)
+    l2 = xp.asarray(llr).astype(xp.float32)
+    if l2.ndim == 1:
+        l2 = l2[None]
+    B = l2.shape[0]
+    T = l2.shape[1] // n
+    l2 = l2[:, : n * T]
+    ext = xp.concatenate([l2, l2, l2], axis=1)
+    bits3, _, _ = viterbi_batch(ext, K=int(K), gens=gens, start_zero=False)
+    bits = xp.ascontiguousarray(bits3[:, T: 2 * T])
+    # metric of the tail-biting codeword of the decided bits (the encoder starts in the state of the last K - 1 bits)
+    b = bits.astype(xp.int32)
+    full = xp.concatenate([b[:, T - (K - 1):], b], axis=1) if T >= K - 1 else b
+    coded = []
+    for g in gens:
+        c = xp.zeros((B, T), dtype=xp.int32)
+        for j in range(K):                                        # j = delay
+            if (g >> (K - 1 - j)) & 1:
+                c ^= full[:, K - 1 - j: K - 1 - j + T]
+        coded.append(c)
+    cw = xp.stack(coded, axis=-1).reshape(B, n * T).astype(xp.float32)
+    num = ((1.0 - 2.0 * cw) * l2).sum(axis=1)
+    den = xp.abs(l2).sum(axis=1)
+    return bits, xp.where(den > 0, num / xp.where(den > 0, den, 1), 0).astype(xp.float32)
+
+
+__all__ = ["viterbi_batch", "viterbi_tailbiting", "WIFI_K", "WIFI_GENS"]

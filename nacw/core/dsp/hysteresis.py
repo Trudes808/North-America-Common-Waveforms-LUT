@@ -15,6 +15,8 @@ line, that is on more than 90 % of the time, or that keeps no segment is one seg
 """
 from __future__ import annotations
 
+import numpy as np
+
 from ..backend import xp_of
 from ._util import flat, unflat
 from .filters import smooth_box
@@ -39,9 +41,22 @@ def find_segments_hysteresis(y, fs: float, smooth_s: float, min_len_s: float, hi
     row, s, e = r.row, r.start, r.end
     if row.shape[0]:
         keep = segment_max(p, row, s, e) > hi[row]
-        row, s, e = row[keep], s[keep], e[keep]
+        if xp is np:
+            row, s, e = row[keep], s[keep], e[keep]
+        else:                                          # one read (the count), not one per array
+            ki = xp.nonzero(keep)[0]
+            row, s, e = row[ki], s[ki], e[ki]
     g = int(round(gap_s * fs))
     R = row.shape[0]
+    if xp is not np:                                   # flags instead of compactions (bursts._segments_tail_device)
+        from .bursts import _segments_tail_device
+        head = xp.ones(R, dtype=bool)
+        if R > 1:
+            head[1:] = (row[1:] != row[:-1]) | ((s[1:] - e[:-1]) > g)
+        gid = xp.cumsum(head.astype(xp.int64)) - 1
+        last = xp.searchsorted(gid, gid, side="right") - 1
+        A, E, c = _segments_tail_device(row, s, e, head, e[last], int(min_len_s * fs), whole, B, N, max_segments)
+        return unflat(A, bshape), unflat(E, bshape), unflat(c, bshape)
     if R:
         start_group = xp.ones(R, dtype=bool)
         start_group[1:] = (row[1:] != row[:-1]) | ((s[1:] - e[:-1]) > g)

@@ -84,7 +84,7 @@ from functools import lru_cache
 import numpy as np
 
 from ..backend import xp_of
-from ._util import fft_of, flat, per_row, unflat
+from ._util import device_const, fft_len, fft_of, flat, per_row, unflat
 from .dsss import _corr_valid, _host, _interp_cubic, _line_fit, _parabola
 
 SYMBOL_RATE = 4.5e6 * 684 / 286                  # catalog atsc_tv: 4.5 MHz x 684 / 286
@@ -120,6 +120,14 @@ class Pilot:
     coarse_hz: object
 
 
+@lru_cache(maxsize=8)
+def _hann(N: int):
+    """np.hanning(N + 2)[1:-1] in float32 (read-only) and its sum and sum of squares (the pilot search's window)."""
+    w = np.hanning(N + 2)[1:-1].astype(np.float32)
+    w.setflags(write=False)
+    return w, float(w.sum()), float((w.astype(np.float64) ** 2).sum())
+
+
 def pilot_search(x, fs: float, f_center=0.0, search_hz: float = 100e3, n_blocks: int = 16,
                  snr_bw_hz: float = 30e3) -> Pilot:
     """Find and track the ATSC pilot in every row of `(..., N)` complex baseband x at fs (see stage 1 of the
@@ -130,10 +138,11 @@ def pilot_search(x, fs: float, f_center=0.0, search_hz: float = 100e3, n_blocks:
     B, N = x2.shape
     fc = per_row(f_center, B, xp)
     f_nom = fc - CHANNEL_HZ / 2 + PILOT_FROM_EDGE_HZ
-    nfft = int(F.next_fast_len(N))
-    w = np.hanning(N + 2)[1:-1].astype(np.float32)                           # symmetric, no zero end points
-    sw, sw2 = float(w.sum()), float((w.astype(np.float64) ** 2).sum())
-    wx = x2.astype(xp.complex64, copy=False) * (w if xp is np else xp.asarray(w))[None, :]
+    nfft = fft_len(N)                                                        # the same grid on both backends
+    w, sw, sw2 = _hann(int(N))                                                # symmetric, no zero end points
+    if xp is not np:
+        w = device_const(("vsb_hann", int(N)), lambda: _hann(int(N))[0])        # uploaded once per length
+    wx = x2.astype(xp.complex64, copy=False) * w[None, :]
     X = F.fft(wx, n=nfft, axis=-1)
     del wx
     P = (X.real * X.real + X.imag * X.imag).astype(xp.float32)
@@ -279,8 +288,12 @@ def vsb_matched_filter(x, fs: float, rolloff: float = ROLLOFF, span=None):
     Y = xp.zeros((B, nout), dtype=xp.complex64)
     if xp is np:
         Y[:, ob] = X[:, ib] * g[None, :]
-    else:
-        Y[:, xp.asarray(ob)] = X[:, xp.asarray(ib)] * xp.asarray(g)[None, :]
+    else:                                     # the plan's tables uploaded once per (N, fs, rolloff), not per call
+        pk = ("vsb_mf", int(N), float(fs), float(rolloff))
+        obd = device_const(pk + ("ob",), lambda: ob)
+        ibd = device_const(pk + ("ib",), lambda: ib)
+        gd = device_const(pk + ("g",), lambda: g)
+        Y[:, obd] = X[:, ibd] * gd[None, :]
     del X
     y = F.ifft(Y, axis=-1)[:, :n_keep]
     return unflat(xp.ascontiguousarray(y.astype(xp.complex64, copy=False)), bshape), fs * nout / nin
@@ -346,9 +359,11 @@ def _comb_stats(c, pc, P: float, period, xp):
     coherence (~0 for noise, -> 1 for ATSC)."""
     from .dsss import fold_phase
     B, W = c.shape
-    n = np.arange(W, dtype=np.float64)
-    half_h = (np.floor(n / P).astype(np.int64) % 2)
-    half = half_h if xp is np else xp.asarray(half_h)
+    if xp is np:
+        n = np.arange(W, dtype=np.float64)
+        half = (np.floor(n / P).astype(np.int64) % 2)
+    else:                                     # the same values computed on the device (it was a (W,) host upload)
+        half = (xp.floor(xp.arange(W, dtype=xp.float64) / P).astype(xp.int64) % 2)
     M = int(math.ceil(W / P)) + 2
     m = xp.arange(M, dtype=xp.float64)
     offs = (np.arange(64) + 0.5) * (P / 64.0)

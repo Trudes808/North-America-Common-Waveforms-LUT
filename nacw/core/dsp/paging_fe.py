@@ -25,7 +25,8 @@ import numpy as np
 
 from ..backend import to_host, xp_of
 from .correlate import hard_pattern_search
-from .fsk import FskFront, _pick, fsk_front_end, in_bursts
+from .fsk import FskFront, _pick, fsk_front_end, hit_table, in_bursts
+from .ragged import segment_percentile
 
 PAGING_FS = 76800.0                # 150 / 64 / 32 samples per bit at 512 / 1200 / 2400 bit/s; 48 / 24 at 1600 / 3200 sym/s
 PAGING_DC_Q = (8.0, 92.0)          # legacy remove_dc percentiles
@@ -39,11 +40,17 @@ def paging_front_end(iq, fs: float) -> FskFront:
     k = len(fe.start)
     if k == 0:
         return fe
-    qs = []
-    for a, b in zip(fe.start, fe.end):                 # a short host list of bursts
-        seg = fe.f[int(a): int(b)]
-        qs.append(xp.percentile(seg, list(PAGING_DC_Q)) if int(b) > int(a) else xp.zeros(2))
-    q = to_host(xp.stack(qs)).astype(np.float64)
+    if xp is np:
+        qs = []
+        for a, b in zip(fe.start, fe.end):                 # a short host list of bursts
+            seg = fe.f[int(a): int(b)]
+            qs.append(xp.percentile(seg, list(PAGING_DC_Q)) if int(b) > int(a) else xp.zeros(2))
+        q = to_host(xp.stack(qs)).astype(np.float64)
+    else:                     # every burst at once with NumPy's percentile arithmetic: one sort, one transfer
+        st, en = xp.asarray(fe.start), xp.asarray(fe.end)
+        lo, hi = segment_percentile(fe.f.reshape(1, -1).astype(xp.float32), xp.zeros(k, dtype=xp.int64), st, en,
+                                    list(PAGING_DC_Q))
+        q = to_host(xp.where((en > st)[:, None], xp.stack([lo, hi], axis=1), 0)).astype(np.float64)
     dc = 0.5 * (q[:, 0] + q[:, 1])
     idx = xp.searchsorted(xp.asarray(fe.start), xp.arange(fe.n), side="right") - 1
     dcv = xp.asarray(dc.astype(np.float32))[xp.clip(idx, 0, k - 1)]
@@ -70,13 +77,10 @@ def find_sync_bank(bits, bank, max_err: int, sps: int, start: np.ndarray, end: n
     if bits.shape[-1] < m:
         return []
     hit, nerr = hard_pattern_search(bits, xp.asarray(bk), max_err=max_err)       # (P, K, W)
-    ph_idx, k_idx, sym_idx = xp.nonzero(hit)
-    if int(ph_idx.shape[0]) == 0:
+    tab = hit_table(hit, nerr)                                                     # one read, one transfer
+    if tab is None:
         return []
-    err = to_host(nerr[ph_idx, k_idx, sym_idx]).astype(np.int64)
-    row = to_host(ph_idx).astype(np.int64)
-    pat = to_host(k_idx).astype(np.int64)
-    sym = to_host(sym_idx).astype(np.int64)
+    (row, pat, sym), err = tab
     phase = row * int(phase_step)
     sample = sym * int(sps) + phase
     keep = in_bursts(sample, m * int(sps), start, end)

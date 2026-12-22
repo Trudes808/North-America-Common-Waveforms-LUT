@@ -13,7 +13,9 @@ returns the rate that length really is. `method="poly"` reproduces the legacy `d
 """
 from __future__ import annotations
 
+import math
 from fractions import Fraction
+from functools import lru_cache
 
 import numpy as np
 
@@ -97,9 +99,43 @@ def resample_to(x, fs_in: float, fs_out: float, method: str = "fft", max_den: in
         raise ValueError(method)
     up, down = rational(fs_in, fs_out, max_den)
     sig = signal_of(x)
-    y = sig.resample_poly(x, up, down, axis=-1)
+    y = sig.resample_poly(x, up, down, axis=-1, window=poly_taps(up, down, x.dtype, xp))
     dt = xp.complex64 if xp.iscomplexobj(x) else xp.float32
     return y.astype(dt), fs_in * up / down
+
+
+@lru_cache(maxsize=64)
+def _poly_taps_host(up: int, down: int, dtype: str) -> np.ndarray:
+    import scipy.signal as sps
+    max_rate = max(up, down)
+    h = sps.firwin(2 * 10 * max_rate + 1, 1.0 / max_rate, window=("kaiser", 5.0))
+    if np.dtype(dtype).kind in "fc":
+        h = np.asarray(h, dtype=np.dtype(dtype))
+    h.setflags(write=False)
+    return h
+
+
+_POLY_TAPS_DEV: dict = {}
+
+
+def poly_taps(up: int, down: int, dtype, xp=np):
+    """The prototype low-pass `resample_poly(x, up, down)` designs by default (`firwin(20 max + 1, 1 / max,
+    ("kaiser", 5.0))`, max = max(up, down) / gcd, in x's dtype as SciPy casts it), designed once on the host with
+    SciPy and kept (on the device too, per device): passed as `window`, both backends filter with the same taps and
+    nothing is redesigned per call. On the host the result is bit-equal to `resample_poly`'s own design (tested);
+    cupyx's own design ran firwin on the device on every call with 4 reads back (installed
+    cupyx/scipy/signal/_resample.py:411-540)."""
+    g = math.gcd(int(up), int(down))
+    key = (int(up) // g, int(down) // g, np.dtype(dtype).str)
+    h = _poly_taps_host(*key)
+    if xp is np:
+        return h
+    import cupy as cp
+    dkey = key + (cp.cuda.runtime.getDevice(),)
+    d = _POLY_TAPS_DEV.get(dkey)
+    if d is None:
+        d = _POLY_TAPS_DEV[dkey] = cp.asarray(h)
+    return d
 
 
 def decimate_fir(x, q: int, taps):

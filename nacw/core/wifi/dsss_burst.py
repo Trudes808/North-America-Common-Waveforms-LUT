@@ -62,6 +62,7 @@ import numpy as np
 from ..backend import to_host, xp_of
 from ..dsp import dsss
 from ..dsp.correlate import xcorr_bank
+from ..dsp.ragged import bincount_sum
 from ..dsp.segments import segment_max
 
 SYMBOL_RATE = 1.0e6
@@ -152,7 +153,7 @@ def fold_blocks(p, period: float, block_sym: int = BLOCK_SYM):
         bins = xp.minimum(xp.floor(xp.mod(n, period) / period * G).astype(xp.int64), G - 1)
         blk = xp.minimum(xp.floor(n / Kp).astype(xp.int64), nblk - 1)
     key = blk * G + bins
-    s = xp.bincount(key, weights=p[:n_use], minlength=nblk * G).reshape(nblk, G)
+    s = bincount_sum(key, p[:n_use], nblk * G).reshape(nblk, G)            # deterministic on the device too
     cnt = xp.bincount(key, minlength=nblk * G).reshape(nblk, G)
     return (s / xp.maximum(cnt, 1)).astype(xp.float32)
 

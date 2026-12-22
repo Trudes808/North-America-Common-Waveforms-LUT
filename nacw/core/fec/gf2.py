@@ -221,6 +221,62 @@ def crc_ok(frames, n_msg: int, poly: int, width: int, init: int = 0, xorout: int
     return ~xp.any(r ^ _on_xp(c, xp, key + ("c",)), axis=-1)
 
 
+@lru_cache(maxsize=64)
+def _zero_input_host(poly: int, width: int, init: int, n_max: int) -> np.ndarray:
+    """(n_max + 1, width) uint8: the register (MSB first, not reflected) after n zero-input steps from `init`."""
+    mask = (1 << width) - 1
+    top = 1 << (width - 1)
+    p = poly & mask
+    r = init & mask
+    vals = [r]
+    for _ in range(n_max):
+        r = ((r << 1) & mask) ^ (p if r & top else 0)
+        vals.append(r)
+    Z = np.ascontiguousarray(_ints_to_bits(vals, width))
+    return _readonly(Z)[0]
+
+
+def crc_ragged(bits, n_bits, poly: int, width: int, init: int = 0, xorout: int = 0, refin: bool = False,
+               refout: bool = False, max_bytes: int = DEFAULT_MAX_BYTES):
+    """CRC register of every row's own first n_bits[p] bits: bits (P, L) 0/1 (message at the front, anything after
+    it), n_bits (P,) -> (P, width) uint8 MSB first (the `crc_batch` form), in ONE matrix product for packets of any
+    lengths and no read back. The message is moved to the end of the row (leading zeros leave a zero register
+    unchanged), multiplied by the init-0 map of L bits, and the zero-input response of `init` after n_bits[p] steps
+    (a table) is added; then refout and xorout. refin=True needs L and every n_bits a multiple of 8. Equals
+    `crc_batch(bits[p, :n_bits[p]], ...)` row by row (tested)."""
+    xp = xp_of(bits)
+    P, L = bits.shape
+    if refin and L % 8:
+        raise ValueError("refin=True needs whole bytes (L a multiple of 8)")
+    n = xp.minimum(xp.asarray(n_bits, dtype=xp.int64).reshape(P), L)
+    j = xp.arange(L, dtype=xp.int64)[None, :]
+    src = j - (L - n)[:, None]                                          # column of the message bit at column j
+    shifted = xp.where(src >= 0, xp.take_along_axis(bits.astype(xp.uint8), xp.clip(src, 0, L - 1), axis=1), 0)
+    M0, _ = _crc_tables_host(poly, width, L, 0, 0, bool(refin), False)
+    key = ("crc0", poly, width, L, bool(refin))
+    r = _gf2_matmul(shifted.astype(xp.uint8), _on_xp(M0, xp, key + ("M",), _work_dtype(xp, L)), max_bytes)
+    Z = _on_xp(_zero_input_host(int(poly), int(width), int(init), int(L)), xp, ("crcZ", poly, width, init, L))
+    r = r ^ Z[n]
+    if refout:
+        r = r[:, ::-1]
+    if xorout:
+        r = r ^ _on_xp(_ints_to_bits([int(xorout) & ((1 << width) - 1)], width)[0], xp, ("crcx", xorout, width))
+    return xp.ascontiguousarray(r).astype(xp.uint8)
+
+
+def crc_ok_ragged(bits, n_msg, poly: int, width: int, init: int = 0, xorout: int = 0, refin: bool = False,
+                  refout: bool = False, max_bytes: int = DEFAULT_MAX_BYTES):
+    """True where row p's n_msg[p] message bits are followed by their CRC (register MSB first, the `crc_ok` form):
+    bits (P, L) with L >= n_msg + width -> (P,) bool, every packet length in one call, no read back."""
+    xp = xp_of(bits)
+    P, L = bits.shape
+    n = xp.asarray(n_msg, dtype=xp.int64).reshape(P)
+    reg = crc_ragged(bits, n, poly, width, init, xorout, refin, refout, max_bytes)
+    idx = xp.clip(n[:, None] + xp.arange(width, dtype=xp.int64)[None, :], 0, L - 1)
+    got = xp.take_along_axis(bits.astype(xp.uint8), idx, axis=1)
+    return ~xp.any(reg ^ got, axis=1) & ((n + width) <= L)
+
+
 # ============================================================================================ cyclic codes
 def bch_syndrome_matrix(generator: int, n: int, k: int, xp=np):
     """Parity-check matrix H (n-k, n) uint8 of the cyclic (n, k) code with generator polynomial `generator`
@@ -322,5 +378,5 @@ def uint_to_bits(v, n_bits: int, order: str = "msb", xp=None):
     return ((v[..., None] >> sh) & xp.uint64(1)).astype(xp.uint8)
 
 
-__all__ = ["crc_check_matrix", "crc_batch", "crc_value", "crc_ok", "bch_syndrome_matrix", "syndromes",
+__all__ = ["crc_check_matrix", "crc_batch", "crc_value", "crc_ok", "crc_ragged", "crc_ok_ragged", "bch_syndrome_matrix", "syndromes",
            "poly_remainder_batch", "pack_bits", "unpack_bits", "bits_to_uint", "uint_to_bits", "DEFAULT_MAX_BYTES"]
