@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..backend import xp_of
+
 # parity bits per codeword at each coding rate (4/5 .. 4/8)
 CHECK_BITS = {1: 1, 2: 2, 3: 3, 4: 4}
 HEADER_NIBBLES = 5
@@ -41,49 +43,65 @@ def whitening_sequence(n: int) -> np.ndarray:
     return out
 
 
-def rx_values(argmax, preamble_bin: int, sf: int, reduced: bool) -> np.ndarray:
-    """Gray-mapped symbol values from dechirp argmax (preamble up-chirp at `preamble_bin`): the sf_app-bit values."""
+def rx_values(argmax, preamble_bin, sf: int, reduced: bool):
+    """Gray-mapped symbol values from dechirp argmax (preamble up-chirp at `preamble_bin`, an int or an array that
+    broadcasts against argmax): the sf_app-bit values, on argmax's backend."""
+    xp = xp_of(argmax) if hasattr(argmax, "shape") else np
     M = 1 << sf
-    s = (np.asarray(argmax, dtype=np.int64) - int(preamble_bin) - 1) % M
+    pb = preamble_bin if not hasattr(preamble_bin, "shape") else xp.asarray(preamble_bin, dtype=xp.int64)
+    s = (xp.asarray(argmax, dtype=xp.int64) - pb - 1) % M
     if reduced:
         s = s // 4
     return s ^ (s >> 1)
 
 
-def deinterleave(g, sf_app: int, cw_len: int) -> np.ndarray:
+def deinterleave(g, sf_app: int, cw_len: int):
     """Blocks of cw_len symbol values of sf_app bits, shape (..., cw_len) -> codeword bits (..., sf_app, cw_len), c0
-    first: codeword r, bit i = bit j (MSB first) of symbol i with r = (i - j - 1) mod sf_app."""
-    g = np.asarray(g, dtype=np.int64)[..., :cw_len]
+    first: codeword r, bit i = bit j (MSB first) of symbol i with r = (i - j - 1) mod sf_app. On g's backend."""
+    xp = xp_of(g) if hasattr(g, "shape") else np
+    g = xp.asarray(g, dtype=xp.int64)[..., :cw_len]
     r = np.arange(sf_app)[:, None]
     i = np.arange(cw_len)[None, :]
-    j = (i - r - 1) % sf_app                                         # (sf_app, cw_len)
-    sym = np.broadcast_to(g[..., None, :], g.shape[:-1] + (sf_app, cw_len))
-    return ((sym >> (sf_app - 1 - j)) & 1).astype(np.uint8)
+    sh = xp.asarray(sf_app - 1 - (i - r - 1) % sf_app)               # (sf_app, cw_len) bit shift of each codeword bit
+    return ((g[..., None, :] >> sh) & 1).astype(xp.uint8)
 
 
-def hamming_ok(cw: np.ndarray, cr: int) -> np.ndarray:
-    """(..., 4+cr) codeword bits -> (...) parity holds as received (no correction)."""
-    c = np.asarray(cw, dtype=np.uint8)
+def hamming_ok(cw, cr: int):
+    """(..., 4+cr) codeword bits -> (...) parity holds as received (no correction). On cw's backend."""
+    xp = xp_of(cw) if hasattr(cw, "shape") else np
+    c = xp.asarray(cw, dtype=xp.uint8)
     c0, c1, c2, c3 = c[..., 0], c[..., 1], c[..., 2], c[..., 3]
     if cr == 1:
         return (c0 ^ c1 ^ c2 ^ c3) == c[..., 4]
     p = [c0 ^ c1 ^ c2, c1 ^ c2 ^ c3, c0 ^ c1 ^ c3, c0 ^ c2 ^ c3][:cr]
-    ok = np.ones(c.shape[:-1], dtype=bool)
-    for k in range(cr):
-        ok &= p[k] == c[..., 4 + k]
+    ok = p[0] == c[..., 4]
+    for k in range(1, cr):
+        ok = ok & (p[k] == c[..., 4 + k])
     return ok
 
 
-def constant_word(cw: np.ndarray) -> np.ndarray:
+def constant_word(cw):
     """(..., L) -> (...) the all-zero or all-one word (valid codewords a constant symbol run produces)."""
     s = cw.sum(axis=-1)
     return (s == 0) | (s == cw.shape[-1])
 
 
-def nibbles(cw: np.ndarray) -> np.ndarray:
+def nibbles(cw):
     """(..., L) codeword bits -> (...) data nibbles (c0 = LSB)."""
-    c = np.asarray(cw, dtype=np.int64)
+    xp = xp_of(cw) if hasattr(cw, "shape") else np
+    c = xp.asarray(cw, dtype=xp.int64)
     return c[..., 0] | (c[..., 1] << 1) | (c[..., 2] << 2) | (c[..., 3] << 3)
+
+
+def header_checksum_array(n0, n1, n2):
+    """header_checksum of arrays of nibbles (any backend)."""
+    b = lambda x, k: (x >> k) & 1   # noqa: E731
+    c4 = b(n0, 3) ^ b(n0, 2) ^ b(n0, 1) ^ b(n0, 0)
+    c3 = b(n0, 3) ^ b(n1, 3) ^ b(n1, 2) ^ b(n1, 1) ^ b(n2, 0)
+    c2 = b(n0, 2) ^ b(n1, 3) ^ b(n1, 0) ^ b(n2, 3) ^ b(n2, 1)
+    c1 = b(n0, 1) ^ b(n1, 2) ^ b(n1, 0) ^ b(n2, 2) ^ b(n2, 1) ^ b(n2, 0)
+    c0 = b(n0, 0) ^ b(n1, 1) ^ b(n2, 3) ^ b(n2, 2) ^ b(n2, 1) ^ b(n2, 0)
+    return (c4 << 4) | (c3 << 3) | (c2 << 2) | (c1 << 1) | c0
 
 
 def header_checksum(n0: int, n1: int, n2: int) -> int:
@@ -107,6 +125,18 @@ def crc16_lora(payload: bytes) -> int:
             if fb:
                 crc ^= 0x1021
     return crc ^ (payload[-2] << 8) ^ payload[-1]
+
+
+def crc16_lora_batch(payload):
+    """crc16_lora of equal-length payloads (B, PL) uint8 on any backend (one GF(2) product, core.fec.gf2.crc_batch):
+    (B,) int64."""
+    from .gf2 import crc_value
+    xp = xp_of(payload)
+    p = xp.asarray(payload, dtype=xp.int64)
+    B, pl = p.shape
+    bits = ((p[:, : pl - 2, None] >> xp.arange(7, -1, -1)[None, None, :]) & 1).astype(xp.uint8).reshape(B, -1)
+    crc = crc_value(bits, 0x1021, 16).astype(xp.int64)
+    return crc ^ (p[:, pl - 2] << 8) ^ p[:, pl - 1]
 
 
 def n_payload_symbols(pl: int, sf: int, cr: int, crc: bool, ldro: bool) -> int:

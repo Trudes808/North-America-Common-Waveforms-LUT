@@ -70,63 +70,18 @@ def ldro(sf: int, bw: float) -> bool:
     return (1 << sf) / bw >= 16e-3
 
 
-def carrier_offset(iq, fs: float, max_bw: float = 500e3) -> float:
-    """Middle of the occupied band around the cut's centre: the PSD of the whole cut (about 1 kHz bins) smoothed over
-    ~8 kHz; the contiguous region around the strongest point within +-max_bw/2 that stays above half the way from the
-    floor to that point (a LoRa spectrum is flat-topped, its half-power edges are its band); 0.0 when the strongest
-    point is less than 3 dB over the floor or the region is narrower than 30 kHz."""
-    xp = xp_of(iq)
-    nfft = 1 << max(8, int(math.ceil(math.log2(fs / 1e3))))
-    n = (iq.shape[-1] // nfft) * nfft
-    if n < nfft:
+def packet_log10_p_sum(n: int, sum_lp: float) -> float:
+    """The bound of one packet at one start and length from its n windows and the float64 sum of their log10 p (each
+    window floored at WINDOW_FLOOR on the device): P(product of n uniform p-values <= pi) = gamma tail."""
+    if n <= 0:
         return 0.0
-    from ...core.dsp._util import fft_of
-    X = fft_of(iq).fft(iq[:n].reshape(-1, nfft), axis=-1)
-    P = np.fft.fftshift(to_host(xp.mean(X.real ** 2 + X.imag ** 2, axis=0)).astype(np.float64))
-    f = np.fft.fftshift(np.fft.fftfreq(nfft, 1.0 / fs))
-    k_s = max(1, int(round(8e3 / (fs / nfft))))
-    Ps = np.convolve(P, np.ones(k_s) / k_s, mode="same")
-    floor = float(np.median(Ps))
-    band = np.abs(f) <= 0.5 * max_bw
-    k = int(np.argmax(np.where(band, Ps, 0.0)))
-    if Ps[k] < 2.0 * floor:
-        return 0.0
-    thr = floor + 0.5 * (Ps[k] - floor)
-    a = k
-    while a > 0 and Ps[a - 1] >= thr:
-        a -= 1
-    b = k
-    while b < len(Ps) - 1 and Ps[b + 1] >= thr:
-        b += 1
-    if f[b] - f[a] < 30e3:
-        return 0.0
-    return float(0.5 * (f[a] + f[b]))
-
-
-def _runs(hit: np.ndarray, min_len: int):
-    """(start, stop) of the runs of True of at least min_len."""
-    out = []
-    i, n = 0, len(hit)
-    while i < n:
-        if hit[i]:
-            j = i
-            while j < n and hit[j]:
-                j += 1
-            if j - i >= min_len:
-                out.append((i, j))
-            i = j
-        else:
-            i += 1
-    return out
+    return log10_gamma_tail(int(n), -math.log(10.0) * float(sum_lp))
 
 
 def packet_log10_p(lps) -> float:
-    """The bound of one packet at one start and length: n windows whose p-values multiply to pi (each floored at
-    WINDOW_FLOOR): P(product of n uniform <= pi) = gamma tail (module docstring)."""
+    """packet_log10_p_sum of a list of window log10 p (host)."""
     lps = np.maximum(np.asarray(lps, dtype=np.float64), WINDOW_FLOOR)
-    if len(lps) == 0:
-        return 0.0
-    return log10_gamma_tail(len(lps), -math.log(10.0) * float(lps.sum()))
+    return packet_log10_p_sum(len(lps), float(lps.sum())) if len(lps) else 0.0
 
 
 def _hypotheses(n_cut: int, fs: float):
@@ -139,157 +94,115 @@ def _hypotheses(n_cut: int, fs: float):
             yield bw, sf
 
 
-def frame(z, sf: int, grid: int, am: np.ndarray, lp: np.ndarray, a: int, b: int, var: float = 0.0):
-    """Preamble / sync word / SFD inside a run [a, b) of windows on grid offset `grid` (windows of OS * 2^sf samples):
-    returns a dict, with "data_start" (sample of z) when the SFD was found."""
+# window elements (rows x windows x samples) of one device pass of the run search
+CHUNK_ELEMENTS = 1 << 25
+
+
+def _scan(state: dict, bw: float, sf: int, nz_valid: np.ndarray):
+    """Folded spectra of every window of every row on the 8 grid offsets of (bw, sf): argmax (R, G, Wmax) kept on the
+    device for the frame sync and stage 3; the runs of hits returned as device arrays (hyp row, grid, start, stop, sum)."""
+    xp = state["xp"]
+    z, var = state["z"][bw], state["var"][bw]
+    R = z.shape[0]
     M = 1 << sf
     N = css.OS * M
-    out = {"preamble": 0}
-    i = a
-    while i < b - PRE_MIN + 1:
-        seg = am[i: i + PRE_MIN]
-        d = (seg - seg[0] + 1) % M
-        if np.all(d <= 2):                                  # PRE_MIN identical symbols (+-1 bin)
-            break
-        i += 1
-    else:
-        return out
-    pre_bin = int(np.bincount(am[i: i + PRE_MIN]).argmax())
-    j = i
-    while j < b and ((am[j] - pre_bin + 1) % M) <= 2:
-        j += 1
-    out.update(preamble=int(j - i), preamble_bin=pre_bin, preamble_start=int(grid + i * N))
-    if j + 1 >= len(am):
-        return out
-    # SFD: the first of two consecutive windows that dechirp as down-chirps, searched in N/16 steps from 1 to 3 symbols
-    # after the preamble run (the preamble's own grid can be off by up to half a symbol: identical chirps dechirp to one
-    # bin at any offset); the sync word and the preamble bin are then read on that aligned grid
-    xp = xp_of(z)
-    base = grid + j * N
-    cands = base + np.arange(N, 3 * N + 1, max(1, N // 16))
-    cands = cands[(cands >= 0) & (cands + 2 * N <= z.shape[-1])]
-    if len(cands) == 0:
-        return out
-    st = np.concatenate([cands, cands + N])
-    Pd = css.folded_spectra(z, sf, xp.asarray(st), ref=css.base_upchirp_ref(sf, xp))
-    amd, lpd = css.window_scores(Pd)
-    pud = to_host(css.window_purity(Pd, amd, var)).reshape(2, len(cands))
-    lpd = to_host(lpd).reshape(2, len(cands))
-    lpd = np.where(pud >= PURITY_MIN, lpd, 0.0)             # a down-chirp window must be pure too
-    k = int(np.argmin(lpd.max(axis=0)))
-    if float(lpd[:, k].max()) > HIT_LOG10_P:
-        return out
-    s0 = int(cands[k])                                       # first full down-chirp
-    if s0 - 2 * N < 0:
-        return out
-    n_pre = max(1, min(int(j - i), 8))
-    st_up = np.array([s0 - (2 + m) * N for m in range(1, n_pre + 1) if s0 - (2 + m) * N >= 0] + [s0 - 2 * N, s0 - N])
-    Pu = css.folded_spectra(z, sf, xp.asarray(st_up))
-    amu, lpu = css.window_scores(Pu)
-    amu, lpu = to_host(amu).astype(np.int64), to_host(lpu)
-    pre_al = int(np.bincount(amu[:-2] % M).argmax())
-    s1, s2 = int((amu[-2] - pre_al) % M), int((amu[-1] - pre_al) % M)
-    out["sync_bins"] = (s1, s2)
-    if s1 % 8 == 0 and s2 % 8 == 0 and lpu[-2] <= HIT_LOG10_P and lpu[-1] <= HIT_LOG10_P:
-        out["sync_word"] = ((s1 // 8) << 4) | (s2 // 8)
-    out.update(sfd=True, data_start=int(s0 + 2 * N + N // 4), preamble_start=int(s0 - (2 + n_pre) * N), preamble_windows=n_pre,
-               preamble_bin=pre_al, sfd_log10_p=[float(x) for x in lpd[:, k]])
-    return out
+    W = np.maximum((nz_valid - N) // N, 0)
+    Wmax = int(W.max())
+    offs = xp.arange(GRID, dtype=xp.int64) * (N // GRID)
+    st = (offs[:, None] + N * xp.arange(Wmax, dtype=xp.int64)[None, :]).reshape(-1)          # (G * Wmax,)
+    per_row = GRID * Wmax
+    step = max(1, CHUNK_ELEMENTS // max(per_row * N, 1))
+    am_all = xp.empty((R, GRID, Wmax), dtype=xp.int64)
+    hit_all = xp.empty((R, GRID, Wmax), dtype=bool)
+    lp_all = xp.empty((R, GRID, Wmax), dtype=xp.float64)
+    Wd = xp.asarray(W, dtype=xp.int64)
+    valid_w = xp.arange(Wmax, dtype=xp.int64)[None, None, :] < Wd[:, None, None]
+    for r0 in range(0, R, step):
+        r1 = min(R, r0 + step)
+        rows = xp.repeat(xp.arange(r0, r1, dtype=xp.int64), per_row)
+        P = css.folded_spectra(z, sf, xp.tile(st, r1 - r0), rows)
+        am, lp = css.window_scores(P)
+        pur = css.window_purity(P, am, var[rows])
+        am_all[r0:r1] = am.reshape(r1 - r0, GRID, Wmax)
+        lp_all[r0:r1] = xp.maximum(lp.astype(xp.float64), WINDOW_FLOOR).reshape(r1 - r0, GRID, Wmax)
+        hit_all[r0:r1] = ((lp <= HIT_LOG10_P) & (pur >= PURITY_MIN)).reshape(r1 - r0, GRID, Wmax)
+    hit_all &= valid_w
+    state["am"][(bw, sf)] = am_all
+    rr, a, b, ssum = css.runs(hit_all.reshape(R * GRID, Wmax), lp_all.reshape(R * GRID, Wmax), RUN_MIN)
+    return rr // GRID, rr % GRID, a, b, ssum, W
+
+
+def search_batch(x, fs: float, n_valid=None, hyps=None):
+    """Batched stage-2 search over rows of x ((R, N) or (N,), NumPy or CuPy) with per-row valid lengths n_valid (R,)
+    (default N): (packets, state). packets[r] is the list of row r's packets (host dicts of a few numbers each, best bound
+    first); state holds the device arrays stage 3 reads (`decode_batch`) and the per-row search size state["n"] (R,).
+    Device work: carrier offsets, chip-rate cuts, noise levels, the folded spectra of every window of every hypothesis,
+    the runs of hits, the occupied-band test of each emission and the frame sync of each packet; transferred: the runs
+    (row, hypothesis, grid, start, stop, float64 sum of log10 p), one boolean per occupancy test and nine integers per
+    packet."""
+    x2 = x if x.ndim == 2 else x[None, :]
+    xp = xp_of(x2)
+    R, N0 = x2.shape
+    nv = np.full(R, N0, dtype=np.int64) if n_valid is None else np.asarray(to_host(n_valid), dtype=np.int64).reshape(R)
+    f_off = css.occupied_offset(x2, fs, n_valid=xp.asarray(nv))
+    state = {"xp": xp, "fs": fs, "z": {}, "var": {}, "fz": {}, "am": {}, "f_off_dev": f_off, "nz": {}}
+    n_search = np.zeros(R)
+    found = []
+    for bw, sf in (hyps or list(_hypotheses(int(nv.max()), fs))):
+        if bw not in state["z"]:
+            z, fz = css.to_chip_rate(x2, fs, f_off, bw)
+            nz = np.minimum(np.round(nv * fz / fs).astype(np.int64), z.shape[-1])
+            state["z"][bw], state["fz"][bw], state["nz"][bw] = z, fz, nz
+            state["var"][bw] = css.noise_variance(z, n_valid=xp.asarray(nz))
+        nz = state["nz"][bw]
+        N = css.OS << sf
+        if int(((nz - N) // N).max()) < RUN_MIN:
+            continue
+        row, grid, a, b, ssum, W = _scan(state, bw, sf, nz)
+        n_search += GRID * np.where(W >= RUN_MIN, W, 0).astype(np.float64) ** 2
+        hid = xp.full(row.shape, len(found), dtype=xp.int64)
+        found.append(((bw, sf), xp.stack([row, grid, a, b, hid]), ssum))
+    state["n"] = n_search
+    if not found:
+        return [[] for _ in range(R)], state
+    ints = to_host(xp.concatenate([f[1] for f in found], axis=1))           # the one transfer of the runs
+    sums = to_host(xp.concatenate([f[2] for f in found]))
+    keys = [f[0] for f in found]
+    runs_by_row: list[list[dict]] = [[] for _ in range(R)]
+    for (r, g, a, b, h), s in zip(ints.T.tolist(), sums.tolist()):
+        bw, sf = keys[h]
+        N = css.OS << sf
+        o = g * (N // GRID)
+        fz = state["fz"][bw]
+        runs_by_row[r].append({"row": r, "bw": bw, "sf": sf, "fs_z": fz, "grid": int(o), "g": g, "w0": a, "w1": b,
+                               "n": b - a, "sum_lp": s, "t0": (o + a * N) / fz, "t1": (o + b * N) / fz,
+                               "log10_p": packet_log10_p_sum(b - a, s)})
+    kept = _dedupe_batch(state, x2, fs, runs_by_row)
+    _frame_batch(state, kept)
+    out = []
+    n_runs = []
+    for r in range(R):
+        pk = _link(kept[r])
+        n_runs.append(len(pk))
+        pk = [p for p in pk if lora_structured(p)]
+        pk.sort(key=lambda p: p["log10_p"])
+        out.append(pk)
+    state["runs"] = n_runs
+    state["f_off"] = to_host(f_off).astype(np.float64)
+    return out, state
 
 
 def search(iq, fs: float, hyps=None):
-    """Packets (best bound first) and the search size; module docstring."""
-    xp = xp_of(iq)
-    f_off = carrier_offset(iq, fs)
-    packets: list[dict] = []
-    n_search = 0.0
-    zs: dict = {}
-    var: dict = {}
-    for bw, sf in (hyps or list(_hypotheses(iq.shape[-1], fs))):
-        if bw not in zs:
-            zs[bw] = css.to_chip_rate(iq, fs, f_off, bw)
-            var[bw] = css.noise_variance(zs[bw][0])
-        z, fz = zs[bw]
-        M = 1 << sf
-        N = css.OS * M
-        W = (z.shape[-1] - N) // N
-        if W < RUN_MIN:
-            continue
-        n_search += GRID * float(W) * float(W)
-        offs = [g * N // GRID for g in range(GRID)]
-        starts = xp.asarray(np.concatenate([o + N * np.arange(W) for o in offs]))
-        P = css.folded_spectra(z, sf, starts)
-        am_d, lp_d = css.window_scores(P)
-        pur = to_host(css.window_purity(P, am_d, var[bw])).reshape(GRID, W)
-        am = to_host(am_d).reshape(GRID, W).astype(np.int64)
-        lp = to_host(lp_d).reshape(GRID, W).astype(np.float64)
-        for g, o in enumerate(offs):
-            for a, b in _runs((lp[g] <= HIT_LOG10_P) & (pur[g] >= PURITY_MIN), RUN_MIN):
-                packets.append({"bw": bw, "sf": sf, "fs_z": fz, "grid": int(o), "w0": a, "w1": b, "t0": (o + a * N) / fz,
-                                "t1": (o + b * N) / fz, "lp": lp[g, a:b].copy(), "am": am[g, a:b].copy(),
-                                "log10_p": packet_log10_p(lp[g, a:b]), "_am_row": am[g], "_lp_row": lp[g]})
-    packets = _dedupe(packets, _occupancy_of(iq, fs, f_off))
-    for p in packets:                                     # frame sync on the kept runs
-        z = zs[p["bw"]][0]
-        p["frame"] = frame(z, p["sf"], p["grid"], p.pop("_am_row"), p.pop("_lp_row"), p["w0"], p["w1"], var[p["bw"]])
-    packets = _link(packets)
-    n_runs = len(packets)
-    packets = [p for p in packets if lora_structured(p)]
-    packets.sort(key=lambda p: p["log10_p"])
-    return packets, {"n": n_search, "f_off": f_off, "_z": {bw: v for bw, v in zs.items()}, "runs": n_runs}
+    """One emission: search_batch of one row. Returns (packets, size) with size["n"] the search size, size["f_off"],
+    size["runs"] and the device state under size["_state"]."""
+    pk, st = search_batch(iq, fs, hyps=hyps)
+    return pk[0], {"n": float(st["n"][0]), "f_off": float(st["f_off"][0]), "runs": st["runs"][0], "_state": st}
 
 
-def lora_structured(p: dict) -> bool:
-    """What makes a run of dechirped windows a LoRa packet and not a strong signal that follows the chirp for a while: a
-    frame (>= PRE_MIN identical symbols, then two down-chirp windows: the SFD), or a run of at least LONG_RUN data symbols
-    (not one repeated value)."""
-    if p["frame"].get("sfd"):
-        return True
-    am = np.asarray(p["am"])
-    return len(am) >= LONG_RUN and float(np.mean(am[1:] == am[:-1])) <= 0.5
-
-
-def _occupancy_of(iq, fs: float, f_off: float):
-    """A function (t0, t1, bw) -> True when, over [t0, t1), an emission of bandwidth bw explains the spectrum: the excess
-    power density (over the cut's median) in the band bw / 2 .. bw from the emission's centre is under a quarter of the
-    density inside +-bw / 2 (a narrower hypothesis than the signal leaves signal in that annulus; the median's bias is
-    common to both densities)."""
-    xp = xp_of(iq)
-    nfft = 1 << max(7, int(math.ceil(math.log2(fs / 2e3))))
-    from ...core.dsp._util import fft_of
-    f = np.fft.fftfreq(nfft, 1.0 / fs)
-    cache = {}
-
-    def explains(t0: float, t1: float, bw: float) -> bool:
-        a, b = int(t0 * fs), int(t1 * fs)
-        n = ((b - a) // nfft) * nfft
-        if n < nfft:
-            return True
-        key = (a, b)
-        if key not in cache:
-            X = fft_of(iq).fft(iq[a: a + n].reshape(-1, nfft), axis=-1)
-            P = to_host(xp.mean(X.real ** 2 + X.imag ** 2, axis=0)).astype(np.float64)
-            ex = P - np.median(P)
-            pos = np.maximum(ex, 0.0)
-            c = float((pos * f).sum() / pos.sum()) if pos.sum() > 0 else 0.0
-            cache[key] = (ex, c)
-        ex, c = cache[key]
-        d = np.abs(f - c)
-        inner, ring = ex[d <= 0.5 * bw], ex[(d > 0.5 * bw) & (d <= bw)]
-        if len(inner) == 0 or len(ring) == 0:
-            return True
-        return bool(ring.mean() < 0.25 * max(inner.mean(), 1e-30))
-    return explains
-
-
-def _dedupe(packets: list[dict], occupancy=None) -> list[dict]:
-    """One run per emission. Runs overlapping in time by more than half the shorter are one emission. Its bandwidth is
-    the smallest one tried that explains the emission's spectrum (a chirp of the same slope at
-    half the bandwidth and SF - 2 dechirps nearly as well inside a wider LoRa signal; the occupied band tells them
-    apart: _occupancy_of); among that bandwidth's runs the best bound is kept (the best bound overall when no bandwidth
-    explains it)."""
+def _groups(runs: list[dict]) -> list[list[dict]]:
+    """Runs overlapping in time by more than half the shorter are one emission (best bound first)."""
     groups: list[list[dict]] = []
-    for p in sorted(packets, key=lambda p: p["log10_p"]):
+    for p in sorted(runs, key=lambda p: p["log10_p"]):
         for g in groups:
             q = g[0]
             ov = min(p["t1"], q["t1"]) - max(p["t0"], q["t0"])
@@ -298,16 +211,147 @@ def _dedupe(packets: list[dict], occupancy=None) -> list[dict]:
                 break
         else:
             groups.append([p])
-    kept = []
-    for g in groups:
-        best = g[0]
-        if occupancy is not None:
+    return groups
+
+
+def _dedupe_batch(state: dict, x2, fs: float, runs_by_row: list[list[dict]]) -> list[list[dict]]:
+    """One run per emission. Its bandwidth is the smallest one tried that explains the emission's spectrum (a chirp of
+    the same slope at half the bandwidth and SF - 2 dechirps nearly as well inside a wider LoRa signal; the occupied band
+    tells them apart: the excess power density over the cut's median in the ring bw / 2 .. bw from the emission's centre
+    must stay under a quarter of the density inside +-bw / 2), then among that bandwidth's runs the best bound (the best
+    bound overall when no bandwidth explains it). All occupancy tests of the batch are one device pass."""
+    xp = state["xp"]
+    groups = [_groups(r) for r in runs_by_row]
+    queries = []                                                     # (row, group index, bw, t0, t1)
+    for r, gs in enumerate(groups):
+        for gi, g in enumerate(gs):
             for bw in sorted({q["bw"] for q in g}):
-                if occupancy(best["t0"], best["t1"], bw):
+                queries.append((r, gi, bw, g[0]["t0"], g[0]["t1"]))
+    ok = {}
+    if queries:
+        nfft = 1 << max(7, int(math.ceil(math.log2(fs / 2e3))))
+        C = css.band_profile(x2, fs, nfft)                            # (R, T + 1, nfft)
+        T = C.shape[1] - 1
+        q = np.array([(r, min(T, int(t0 * fs) // nfft), min(T, int(t1 * fs) // nfft)) for r, _, _, t0, t1 in queries])
+        qd = xp.asarray(q, dtype=xp.int64)
+        S = C[qd[:, 0], qd[:, 2]] - C[qd[:, 0], qd[:, 1]]               # (Q, nfft) summed power over the span
+        f = xp.asarray(np.fft.fftshift(np.fft.fftfreq(nfft, 1.0 / fs)))
+        ex = S - xp.median(S, axis=1, keepdims=True)
+        pos = xp.maximum(ex, 0.0)
+        c = (pos * f[None, :]).sum(axis=1) / xp.maximum(pos.sum(axis=1), 1e-30)
+        d = xp.abs(f[None, :] - c[:, None])
+        bws = xp.asarray([b for _, _, b, _, _ in queries], dtype=xp.float64)[:, None]
+        inner = d <= 0.5 * bws
+        ring = (d > 0.5 * bws) & (d <= bws)
+        mi = (ex * inner).sum(axis=1) / xp.maximum(inner.sum(axis=1), 1)
+        mr = (ex * ring).sum(axis=1) / xp.maximum(ring.sum(axis=1), 1)
+        res = (mr < 0.25 * xp.maximum(mi, 1e-30)) | (inner.sum(axis=1) == 0) | (ring.sum(axis=1) == 0) | (qd[:, 2] <= qd[:, 1])
+        for (r, gi, bw, _, _), v in zip(queries, to_host(res).tolist()):
+            ok[(r, gi, bw)] = bool(v)
+    kept = []
+    for r, gs in enumerate(groups):
+        row = []
+        for gi, g in enumerate(gs):
+            best = g[0]
+            for bw in sorted({q["bw"] for q in g}):
+                if ok.get((r, gi, bw)):
                     best = min((q for q in g if q["bw"] == bw), key=lambda q: q["log10_p"])
                     break
-        kept.append(best)
+            row.append(best)
+        kept.append(row)
     return kept
+
+
+def _frame_batch(state: dict, kept: list[list[dict]]) -> None:
+    """Frame sync of every kept run, batched per (bw, sf) on the device, written into each run's "frame" dict:
+    preamble (>= PRE_MIN identical symbols, +-1 bin, from the run's own argmax values), SFD (the first of two consecutive
+    windows that dechirp as down-chirps with purity, searched in N/16 steps 1 to 3 symbols after the preamble: the
+    preamble's grid can be off by up to half a symbol since identical chirps dechirp to one bin at any offset), then the
+    preamble bin and the sync word read on that aligned grid. Nine integers per run come back."""
+    xp = state["xp"]
+    by: dict = {}
+    for row in kept:
+        for p in row:
+            p["frame"] = {"preamble": 0}
+            by.setdefault((p["bw"], p["sf"]), []).append(p)
+    for (bw, sf), ps in by.items():
+        M = 1 << sf
+        N = css.OS * M
+        z, var = state["z"][bw], state["var"][bw]
+        am_all = state["am"][(bw, sf)]
+        Wmax = am_all.shape[-1]
+        n = len(ps)
+        L = max(p["n"] for p in ps)
+        meta = xp.asarray(np.array([[p["row"], p["g"], p["w0"], p["n"], p["grid"]] for p in ps], dtype=np.int64))
+        rows, g, w0, ln, grid = meta[:, 0], meta[:, 1], meta[:, 2], meta[:, 3], meta[:, 4]
+        ar = xp.arange(L, dtype=xp.int64)[None, :]
+        A = am_all[rows[:, None], g[:, None], xp.clip(w0[:, None] + ar, 0, Wmax - 1)]               # (n, L)
+        inrun = ar < ln[:, None]
+        # first i with PRE_MIN identical (+-1) symbols inside the run
+        cond = xp.ones((n, L), dtype=bool)
+        for t in range(PRE_MIN):
+            sh = xp.clip(ar + t, 0, L - 1)
+            cond &= (((A[xp.arange(n)[:, None], sh] - A + 1) % M) <= 2) & ((ar + t) < ln[:, None])
+        has_pre = cond.any(axis=1)
+        i0 = xp.argmax(cond, axis=1)
+        pre_bin0 = A[xp.arange(n), i0]
+        out_pre = (((A - pre_bin0[:, None] + 1) % M) > 2) | ~inrun | (ar < i0[:, None])
+        out_pre &= ar >= i0[:, None]
+        j0 = xp.where(out_pre.any(axis=1), xp.argmax(out_pre, axis=1), ln)
+        # SFD candidates: 1 .. 3 symbols after the end of the identical symbols, N/16 steps
+        step = max(1, N // 16)
+        cand = xp.arange(N, 3 * N + 1, step, dtype=xp.int64)
+        K = int(cand.shape[0])
+        base = grid + (w0 + j0) * N
+        c0 = base[:, None] + cand[None, :]                                         # (n, K)
+        stw = xp.concatenate([c0, c0 + N], axis=1).reshape(-1)
+        rw = xp.repeat(rows, 2 * K)
+        Pd = css.folded_spectra(z, sf, stw, rw, ref=css.base_upchirp_ref(sf, xp))
+        amd, lpd = css.window_scores(Pd)
+        pud = css.window_purity(Pd, amd, var[rw])
+        lpd = xp.where(pud >= PURITY_MIN, lpd, 0.0).reshape(n, 2, K)
+        worst = lpd.max(axis=1)                                                    # (n, K)
+        kbest = xp.argmin(worst, axis=1)
+        sfd = has_pre & (worst[xp.arange(n), kbest] <= HIT_LOG10_P) & ((c0[xp.arange(n), kbest] - 2 * N) >= 0)
+        s0 = c0[xp.arange(n), kbest]
+        npre = xp.clip(j0 - i0, 1, 8)
+        m = xp.arange(1, 9, dtype=xp.int64)[None, :]
+        st_pre = s0[:, None] - (2 + m) * N                                         # (n, 8) preamble windows
+        st_up = xp.concatenate([st_pre, (s0 - 2 * N)[:, None], (s0 - N)[:, None]], axis=1).reshape(-1)
+        Pu = css.folded_spectra(z, sf, st_up, xp.repeat(rows, 10))
+        amu, lpu = css.window_scores(Pu)
+        amu, lpu = amu.reshape(n, 10), lpu.reshape(n, 10)
+        valid_pre = (m <= npre[:, None]) & (st_pre >= 0)
+        a8 = amu[:, :8]
+        eq = (a8[:, :, None] == a8[:, None, :]) & valid_pre[:, None, :] & valid_pre[:, :, None]
+        mode = a8[xp.arange(n), xp.argmax(eq.sum(axis=2), axis=1)]
+        s1 = (amu[:, 8] - mode) % M
+        s2 = (amu[:, 9] - mode) % M
+        sw_ok = (s1 % 8 == 0) & (s2 % 8 == 0) & (lpu[:, 8] <= HIT_LOG10_P) & (lpu[:, 9] <= HIT_LOG10_P)
+        sw = xp.where(sw_ok, ((s1 // 8) << 4) | (s2 // 8), -1)
+        rep = ((A[:, 1:] == A[:, :-1]) & inrun[:, 1:]).sum(axis=1)                # repeated consecutive values
+        res = to_host(xp.stack([has_pre.astype(xp.int64), j0 - i0, sfd.astype(xp.int64), s0 + 2 * N + N // 4,
+                                s0 - (2 + npre) * N, npre, mode, sw, rep]))       # the transfer: 9 ints per run
+        for k, p in enumerate(ps):
+            hp, pre, sf_ok, ds, ps0, npw, pbin, swd, nrep = (int(v) for v in res[:, k])
+            p["rep_share"] = nrep / max(p["n"] - 1, 1)
+            if not hp:
+                continue
+            fr = {"preamble": pre, "preamble_bin": pbin}
+            if sf_ok:
+                fr.update(sfd=True, data_start=ds, preamble_start=ps0, preamble_windows=npw)
+                if swd >= 0:
+                    fr["sync_word"] = swd
+            p["frame"] = fr
+
+
+def lora_structured(p: dict) -> bool:
+    """What makes a run of dechirped windows a LoRa packet and not a strong signal that follows the chirp for a while: a
+    frame (>= PRE_MIN identical symbols, then two down-chirp windows: the SFD), or a run of at least LONG_RUN data symbols
+    (not one repeated value: at most half of its consecutive pairs equal, counted on the device in _scan's argmax)."""
+    if p["frame"].get("sfd"):
+        return True
+    return p["n"] >= LONG_RUN and p.get("rep_share", 0.0) <= 0.5
 
 
 def _link(packets: list[dict]) -> list[dict]:
@@ -320,15 +364,15 @@ def _link(packets: list[dict]) -> list[dict]:
         if ds is None:
             continue
         N = css.OS * (1 << p["sf"])
-        p_end = p["grid"] + p["w1"] * N                     # past the preamble / sync run
+        p_end = p["grid"] + p["w1"] * N
         for j, q in enumerate(packets):
             if j == i or j in used or j in merged or q["bw"] != p["bw"] or q["sf"] != p["sf"] or q["frame"].get("data_start") is not None:
                 continue
-            q_start = q["grid"] + q["w0"] * N               # the data run's first window
+            q_start = q["grid"] + q["w0"] * N
             if p_end <= q_start <= ds + 4 * N:
                 used.add(j)
-                p = dict(p, t1=max(p["t1"], q["t1"]), lp=np.concatenate([p["lp"], q["lp"]]), data_run=q)
-                p["log10_p"] = packet_log10_p(p["lp"])
+                n2, s2 = p["n"] + q["n"], p["sum_lp"] + q["sum_lp"]
+                p = dict(p, t1=max(p["t1"], q["t1"]), n=n2, sum_lp=s2, data_run=q, log10_p=packet_log10_p_sum(n2, s2))
                 break
         merged[i] = p
     return [merged.get(i, p) for i, p in enumerate(packets) if i not in used]
@@ -339,7 +383,7 @@ def packet_events(packets: list[dict], fc: float, f_off: float) -> list:
     for k, p in enumerate(packets):
         fr = p["frame"]
         out.append(span_event(p["t0"], p["t1"], fc + f_off, p["bw"], "LoRa packet", log10_p=float(p["log10_p"]), group=k,
-                              stats={"bw": p["bw"], "sf": p["sf"], "windows": int(len(p["lp"])),
+                              stats={"bw": p["bw"], "sf": p["sf"], "windows": int(p["n"]),
                                      "preamble": int(fr.get("preamble", 0)), "sfd": bool(fr.get("sfd", False))}))
     return out
 
@@ -373,21 +417,21 @@ class LoraVerifier(Verifier):
         search_size = {"n": float(size["n"])}
         meas = {"carrier_offset_hz": round(f_off), "packets": len(packets), "dechirp_runs": int(size.get("runs", 0))}
         if not packets:
-            return self.result(None, 0.0, "no dechirped symbol run", meas, {"_packets": [], "f_off": f_off},
+            return self.result(None, 0.0, "no dechirped symbol run", meas, {"_packets": [], "f_off": f_off, "_state": size["_state"]},
                                events=events, search=search_size)
         best = packets[0]
         fr = best["frame"]
         sw = fr.get("sync_word")
         good = [p for p in packets if poisson_bound([p["log10_p"]], search_size["n"]) <= VERIFY_MAX_LOG10_PFA]
-        meas.update({"bw_hz": best["bw"], "sf": best["sf"], "symbols": int(len(best["lp"])), "preamble_symbols": fr.get("preamble", 0),
+        meas.update({"bw_hz": best["bw"], "sf": best["sf"], "symbols": int(best["n"]), "preamble_symbols": fr.get("preamble", 0),
                      "sync_word": (f"0x{sw:02X}" if sw is not None else None), "sfd": bool(fr.get("sfd", False)),
                      "t_s": round(best["t0"], 4), "verified_packets": len(good)})
         pfa = self.bound_events(events, search_size)
-        ev = (f"LoRa {best['bw'] / 1e3:g} kHz SF{best['sf']}: {len(best['lp'])} dechirped symbols"
+        ev = (f"LoRa {best['bw'] / 1e3:g} kHz SF{best['sf']}: {best['n']} dechirped symbols"
               + (f", preamble of {fr['preamble']}" if fr.get("preamble") else "")
               + (f", sync word 0x{sw:02X} ({SYNC_WORDS.get(sw, 'other')})" if sw is not None else "")
               + (", SFD" if fr.get("sfd") else "") + f"; {len(packets)} packet(s), log10 Pfa {pfa:.1f}")
-        handoff = {"_packets": packets, "f_off": f_off, "packets": len(packets), "runs": size["runs"], "_z": size["_z"]}
+        handoff = {"_packets": packets, "f_off": f_off, "packets": len(packets), "runs": size["runs"], "_state": size["_state"]}
         return self.result(pfa, score=float(-pfa), evidence=ev, measurements=meas, handoff=handoff, events=events,
                            search=search_size)
 
