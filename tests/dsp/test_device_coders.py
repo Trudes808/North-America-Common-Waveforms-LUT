@@ -11,6 +11,8 @@ import numpy as np
 import pytest
 
 from nacw.core.fec import gf2
+from nacw.core.fec.viterbi import ConvCode
+from nacw.core.fec.viterbi_batch import viterbi_tailbiting
 
 BACKENDS = ["numpy", pytest.param("cupy", marks=pytest.mark.gpu)]
 CRCS = {"ccitt_false": (0x1021, 16, 0xFFFF, 0, False, False), "kermit": (0x1021, 16, 0, 0, True, True),
@@ -89,3 +91,23 @@ def test_crc_ragged_device_reads_nothing(cupti):
     cp.cuda.Device().synchronize()
     c = cupti.stop()["counts"]
     assert c.get("d2h", 0) == 0 and c.get("h2d", 0) == 0
+
+
+# ------------------------------------------------------------------------------------------------ tail-biting Viterbi
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("snr_db", [4.0, 0.0, -2.0])
+def test_viterbi_tailbiting_equals_convcode(backend, snr_db):
+    """LTE BCH words (40 bits, K = 7, rate 1/3): the batched decode equals ConvCode's, bits and metric, down to -2 dB
+    Es/N0 per coded bit (where ConvCode itself gets about 38 % of the words wrong). Measured in phase 8S on 2000 words
+    per SNR: 0 differing words at 6, 2, 0 and -2 dB; at -4 dB 2 of 2000 differ (float32 against float64 path metrics
+    at a near-tie; ConvCode decoded 1773 of the 2000 wrongly there)."""
+    cc = ConvCode(7, (0o133, 0o171, 0o165))
+    rng = np.random.default_rng(44 + int(snr_db))
+    msgs = rng.integers(0, 2, (300, 40)).astype(np.uint8)
+    sig = 2.0 * np.stack([cc.encode(m, tail_biting=True) for m in msgs]).astype(np.float64) - 1.0
+    soft = (sig + rng.standard_normal(sig.shape) * 10 ** (-snr_db / 20)).astype(np.float32).astype(np.float64)
+    ref = [cc.decode(s, tail_biting=True) for s in soft]
+    xp = _xp(backend)
+    bits, metric = viterbi_tailbiting(xp.asarray(-soft))
+    assert np.array_equal(_h(bits), np.stack([r[0] for r in ref]))
+    np.testing.assert_allclose(_h(metric), [r[1] for r in ref], atol=1e-5)
