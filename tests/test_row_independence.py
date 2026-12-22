@@ -215,7 +215,7 @@ def test_wifi_front_end_counts_per_row(backend):
 
 
 # ------------------------------------------------------------------------------------------------ phase 8F1: Bluetooth
-BLUETOOTH = ("bluetooth_le",)
+BLUETOOTH = ("bluetooth_le", "ble_beacons_trackers")
 
 
 def _bt_cuts(wid: str, n: int = 6, seed: int = 81):
