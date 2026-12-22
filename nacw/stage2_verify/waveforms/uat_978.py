@@ -46,12 +46,13 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ...core.backend import to_host, xp_of
+from ...core.backend import on_gpu, to_host, xp_of
 from ...core.bits import int_to_bits
+from ...core.dsp import fsk_rows as fr
 from ...core.dsp.bursts import find_segments
 from ...core.dsp.fm import inst_freq
 from ...core.dsp.filters import moving_sum
-from ...core.dsp.fsk import FskFront, find_sync, lowpass, n_windows
+from ...core.dsp.fsk import FskFront, find_sync, in_bursts, lowpass, merge_hits, n_windows
 from ...core.dsp.resample import resample_to
 from ...core.dsp.segments import run_labels, segment_median, segment_sum
 from ...core.events import burst_index, span_event
@@ -136,6 +137,88 @@ def front_end(iq, fs: float) -> UatFront:
     return UatFront(yr, fsr, f, start, end, f_off, dcv, whole, det_s, det_e)
 
 
+_TWO_MEANS = r"""
+extern "C" __global__ void nacw_two_means(const float* f, const long long* t, const double* m0, int K, int iters, double* out) {
+    /* one block of 256 threads per segment, in a fixed order: the result depends on the segment's own samples only */
+    __shared__ double sh[4][256];
+    const int g = blockIdx.x, r = threadIdx.x;
+    if (g >= K) return;
+    const long long a = t[g], e = t[K + g];
+    double m = m0[g];
+    for (int it = 0; it < iters; ++it) {
+        double su = 0.0, nu = 0.0, sl = 0.0, nl = 0.0;
+        for (long long j = a + r; j < e; j += 256) {
+            const double v = (double)f[j];
+            if (v > m) { su += v; nu += 1.0; } else { sl += v; nl += 1.0; }
+        }
+        sh[0][r] = su; sh[1][r] = nu; sh[2][r] = sl; sh[3][r] = nl;
+        __syncthreads();
+        for (int s = 128; s > 0; s >>= 1) {
+            if (r < s) for (int q = 0; q < 4; ++q) sh[q][r] += sh[q][r + s];
+            __syncthreads();
+        }
+        if (sh[1][0] > 0.0 && sh[3][0] > 0.0) m = 0.5 * (sh[0][0] / sh[1][0] + sh[2][0] / sh[3][0]);
+        __syncthreads();
+    }
+    if (r == 0) out[g] = m;
+}
+"""
+
+
+def _two_means(f, start, end, iters: int = 4) -> np.ndarray:
+    """two_level_dc of the segments [start, end) of the flat device array f (host arrays in and out, float32)."""
+    cp = xp_of(f)
+    global _TWO_MEANS_FN
+    if _TWO_MEANS_FN is None:
+        _TWO_MEANS_FN = cp.RawKernel(_TWO_MEANS, "nacw_two_means")
+    m0 = fr.segment_quantiles(f, start, end - start, ["median"])[0]
+    out = cp.empty(len(start), dtype=cp.float64)
+    _TWO_MEANS_FN((len(start),), (256,), (f, fr._i64(start, end), cp.asarray(m0.astype(np.float64)), np.int32(len(start)), np.int32(iters), out))
+    return cp.asnumpy(out).astype(np.float32)
+
+
+_TWO_MEANS_FN = None
+
+
+def front_end_rows(X, nv, fs: float) -> "fr.FskRows":
+    """front_end over rows of lengths nv on the device: `bt` the padded bursts, memo["det"] the bursts as detected."""
+    y, n, fsr = fr.resample_rows(X, nv, fs, UAT_FS)
+    y = fr.lowpass_rows(y, n, fsr, 1.1e6)
+    det = fr.segments_rows(y, n, fsr, 2e-6, 150e-6, margin_db=8.0, gap_s=10e-6)
+    y = fr.lowpass_rows(y, n, fsr, POST_CUT_HZ)
+    f = fr.inst_freq_rows(y, fsr)
+    N, B = int(y.shape[-1]), len(n)
+    pads, h0, h1, at = [], [], [], []                    # padded bursts; the stretch each DC is measured on; whose it is
+    for b in range(B):
+        ds, de = det.start[b], det.end[b]
+        s, e = _pad(ds, de, BURST_PAD_BITS * UAT_SPS, int(n[b]))
+        pads.append((s, e))
+        k0 = sum(len(v) for v in h0)
+        if len(ds) == 1 and ds[0] == 0 and de[0] == n[b]:
+            h0.append(b * N + s)
+            h1.append(b * N + e)
+            at.append(k0 + np.arange(len(s)))
+        else:
+            h0.append(b * N + np.maximum(ds - BURST_PAD_BITS * UAT_SPS, 0))
+            h1.append(b * N + np.minimum(ds + HEAD_BITS * UAT_SPS, de))
+            at.append(k0 + np.minimum(np.searchsorted(ds, s), len(ds) - 1))
+    dc = _two_means(f.reshape(-1), np.concatenate(h0), np.concatenate(h1))[np.concatenate(at)]
+    row = np.concatenate([np.full(len(s), b, dtype=np.int64) for b, (s, _) in enumerate(pads)])
+    bt = fr.BurstTable([s for s, _ in pads], [e for _, e in pads], row, np.concatenate([s for s, _ in pads]),
+                       np.concatenate([e for _, e in pads]), N)
+    out = fr.FskRows(y, f, n, fsr, bt, np.zeros(B), [], {"det": det})
+    out.subtract(dc)
+    out.f_off = np.array([float(np.median(v)) if len(v) else 0.0 for v in out.dc])
+    return out
+
+
+def front_of(b: "fr.FskRows", i: int) -> UatFront:
+    """Row i of front_end_rows as front_end returns it."""
+    r, det = b.row(i), b.memo["det"]
+    ds, de = det.start[i], det.end[i]
+    return UatFront(r.y, r.fs, r.f, r.start, r.end, r.f_off, r.dc, bool(len(ds) == 1 and ds[0] == 0 and de[0] == r.n), ds, de)
+
+
 def _pad(start: np.ndarray, end: np.ndarray, pad: int, n: int) -> tuple[np.ndarray, np.ndarray]:
     """Bursts widened by `pad` samples on both sides (clipped to the record), overlaps merged (host)."""
     if len(start) == 0:
@@ -210,19 +293,53 @@ def search(fe: UatFront) -> tuple[list[dict], int]:
         for h in find_sync(bits, pat, SYNC_MAX_ERR, UAT_SPS, fe.start, fe.end, min_sep_sym=MIN_SEP_SYM):
             h["pattern"] = kind
             hits.append(h)
+    hits = _one_per_frame(hits)
+    n_win = search_windows(fe)
+    if hits:
+        _measure(fe, soft, hits)
+    return hits, n_win
+
+
+def _one_per_frame(hits: list[dict]) -> list[dict]:
+    """The hits of both patterns in time order, one per transmission (the two never both match one window)."""
     hits.sort(key=lambda h: (h["sample"], h["n_err"]))
     merged: list[dict] = []
-    for h in hits:                                   # the two patterns never both match one window; keep the better
+    for h in hits:
         if merged and h["sample"] - merged[-1]["sample"] < MIN_SEP_SYM * UAT_SPS:
             if h["n_err"] < merged[-1]["n_err"]:
                 merged[-1] = h
             continue
         merged.append(h)
-    hits = merged
-    n_win = search_windows(fe)
-    if hits:
-        _measure(fe, soft, hits)
-    return hits, n_win
+    return merged
+
+
+def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], int]]:
+    """search of every row of a device front end: both sync words in one hit table, the sync symbols of every hit in one
+    gather, the bit-rate fits of all hits in one kernel. Each row's result is search's."""
+    s = b.memo["soft"] = fr.soft_rows(b.f, b.n, UAT_SPS, whole=True)
+    tab = fr.sync_hits(s, [s.plane("pos")], np.stack([SYNC_ADSB_BITS, SYNC_UPLINK_BITS]), SYNC_MAX_ERR)
+    out = []
+    for i in range(b.B):
+        t = tab.of(i)
+        sample = t.sym * UAT_SPS + t.phase
+        k = in_bursts(sample, SYNC_LEN * UAT_SPS, b.bt.start[i], b.bt.end[i])
+        hits = []
+        for j, kind in enumerate(("adsb", "uplink")):
+            q = k & (t.pat == j)
+            hits += [dict(h, pattern=kind) for h in merge_hits(t.phase[q], sample[q], t.sym[q], t.err[q], MIN_SEP_SYM * UAT_SPS)]
+        out.append((_one_per_frame(hits), n_windows(b.bt.start[i], b.bt.end[i], UAT_SPS, UAT_SPS, SYNC_LEN)))
+    flat = [(i, h) for i, (hs, _) in enumerate(out) for h in hs]
+    if flat:
+        sv = fr.fetch(s.windows([i for i, _ in flat], [h["phase"] for _, h in flat], [h["sym"] for _, h in flat], SYNC_LEN))[0].astype(np.float64)
+        dcs, frames = [], []
+        fronts = {i: front_of(b, i) for i in {i for i, _ in flat}}
+        for (i, h), v in zip(flat, sv):
+            dcs.append(_sync_levels(h, v)[0])
+            frames.append(_burst_of(fronts[i], h["sample"]))
+        fits = _rate_fit_rows(b.f, [i * b.N + h["sample"] for i, h in flat], [n for _, _, n in frames], dcs)
+        for (i, h), v, fr_, fit in zip(flat, sv, frames, fits):
+            _judge(fronts[i], h, v, fr_, fit)
+    return out
 
 
 def search_windows(fe: UatFront) -> int:
@@ -240,30 +357,75 @@ def _measure(fe: UatFront, soft, hits: list[dict]) -> None:
     n = fe.n
     W = RATE_MAX_BITS * UAT_SPS
     i0 = np.array([h["sample"] for h in hits], dtype=np.int64)
-    ds, de = fe.det_start, fe.det_end                 # framing against the bursts as detected
-    pad = BURST_PAD_BITS * UAT_SPS
-    bi = np.clip(np.searchsorted(ds, i0 + pad, side="right") - 1, 0, max(len(ds) - 1, 0))
-    b_start = ds[bi] if len(ds) else np.zeros(len(hits), dtype=np.int64)
-    b_end = de[bi] if len(de) else np.full(len(hits), n, dtype=np.int64)
     idx = xp.asarray(i0)[:, None] + xp.arange(W)[None, :]
     fx = to_host(fe.f[xp.minimum(idx, n - 1)]).astype(np.float64)
     for r, h in enumerate(hits):
-        pat = SYNC_ADSB_BITS if h["pattern"] == "adsb" else SYNC_UPLINK_BITS
-        one, zero = sv[r][pat == 1], sv[r][pat == 0]
-        dc = 0.5 * (one.mean() + zero.mean())
-        dev = 0.5 * (one.mean() - zero.mean())
-        n_valid = int(max(0, min(W, b_end[r] - i0[r], n - i0[r])))
-        rho, coh, coh_nom = _rate_fit(fx[r] - dc, n_valid)
-        burst_bits = (b_end[r] - i0[r]) / UAT_SPS
-        start_err = (i0[r] - b_start[r]) / UAT_SPS
-        cls, len_err = min(((k, abs(burst_bits - v)) for k, v in FRAME_BITS.items()), key=lambda kv: kv[1])
-        whole = bool(fe.whole) or len(fe.start) == 0
-        h.update({"dc_hz": round(float(dc), 1), "dev_hz": round(float(dev), 1), "rate_hz": round(rho * UAT_RATE, 1),
-                  "coherence": round(coh, 3), "coherence_nominal": round(coh_nom, 3), "burst_bits": round(float(burst_bits), 1),
-                  "start_err_bits": round(float(start_err), 1), "frame_class": cls if len_err <= FRAME_LEN_TOL else ""})
-        h["consistent"] = bool(DEV_RANGE_HZ[0] <= dev <= DEV_RANGE_HZ[1] and abs(rho - 1.0) <= RATE_TOL and coh >= COH_MIN)
-        h["framed"] = bool(h["consistent"] and not whole and h["n_err"] <= FRAMED_MAX_ERR
-                           and abs(start_err) <= FRAME_START_TOL and len_err <= FRAME_LEN_TOL)
+        span = _burst_of(fe, h["sample"])
+        _judge(fe, h, sv[r], span, _rate_fit(fx[r] - _sync_levels(h, sv[r])[0], span[2]))
+
+
+def _sync_levels(h: dict, sv: np.ndarray) -> tuple[float, float]:
+    """(DC, deviation) of a hit from its 36 sync symbols."""
+    pat = SYNC_ADSB_BITS if h["pattern"] == "adsb" else SYNC_UPLINK_BITS
+    one, zero = sv[pat == 1], sv[pat == 0]
+    return 0.5 * (one.mean() + zero.mean()), 0.5 * (one.mean() - zero.mean())
+
+
+def _burst_of(fe: UatFront, i0: int) -> tuple[int, int, int]:
+    """(start, end) of the detected burst of a hit at sample i0, and the samples from the hit that measure its bit rate."""
+    ds, de, n = fe.det_start, fe.det_end, fe.n
+    bi = int(np.clip(np.searchsorted(ds, i0 + BURST_PAD_BITS * UAT_SPS, side="right") - 1, 0, max(len(ds) - 1, 0)))
+    a, e = (int(ds[bi]), int(de[bi])) if len(ds) else (0, n)
+    return a, e, int(max(0, min(RATE_MAX_BITS * UAT_SPS, e - i0, n - i0)))
+
+
+def _judge(fe: UatFront, h: dict, sv: np.ndarray, burst: tuple[int, int, int], fit: tuple[float, float, float]) -> None:
+    """The measured figures of a hit and what they make of it (consistent, framed)."""
+    dc, dev = _sync_levels(h, sv)
+    rho, coh, coh_nom = fit
+    burst_bits = (burst[1] - h["sample"]) / UAT_SPS
+    start_err = (h["sample"] - burst[0]) / UAT_SPS
+    cls, len_err = min(((k, abs(burst_bits - v)) for k, v in FRAME_BITS.items()), key=lambda kv: kv[1])
+    whole = bool(fe.whole) or len(fe.start) == 0
+    h.update({"dc_hz": round(float(dc), 1), "dev_hz": round(float(dev), 1), "rate_hz": round(rho * UAT_RATE, 1),
+              "coherence": round(coh, 3), "coherence_nominal": round(coh_nom, 3), "burst_bits": round(float(burst_bits), 1),
+              "start_err_bits": round(float(start_err), 1), "frame_class": cls if len_err <= FRAME_LEN_TOL else ""})
+    h["consistent"] = bool(DEV_RANGE_HZ[0] <= dev <= DEV_RANGE_HZ[1] and abs(rho - 1.0) <= RATE_TOL and coh >= COH_MIN)
+    h["framed"] = bool(h["consistent"] and not whole and h["n_err"] <= FRAMED_MAX_ERR
+                       and abs(start_err) <= FRAME_START_TOL and len_err <= FRAME_LEN_TOL)
+
+
+def _rate_fit_rows(f, start, n, dc) -> list[tuple[float, float, float]]:
+    """_rate_fit of n[h] samples of the flat device array f from start[h], less dc[h], for every hit in one kernel (one
+    thread per hit and bit rate)."""
+    cp = xp_of(f)
+    rho = np.arange(1.0 - RATE_SCAN, 1.0 + RATE_SCAN + 0.5 * RATE_STEP, RATE_STEP)
+    H, K = len(start), len(rho)
+    z = cp.empty((H, K + 1), dtype=cp.float64)           # coherence per rate, and the number of crossings
+    fr.kernel("uat_rate", "raw float32 f, raw int64 t, raw float64 dc, raw float64 rho, int64 H, int64 K, float64 w", "float64 z", """
+        long long h = i / (K + 1), k = i - h * (K + 1), n = t[H + h], c = 0;
+        double re = 0.0, im = 0.0, d = dc[h], a = n > 0 ? (double)f[t[h]] - d : 0.0;
+        for (long long j = 0; j + 1 < n; ++j) {
+            double b = (double)f[t[h] + j + 1] - d;
+            if (signbit(a) != signbit(b)) {
+                ++c;
+                if (k < K) {
+                    double s, o;
+                    sincos(w * rho[k] * ((double)j + a / (a - b + 1e-30)), &s, &o);
+                    re += o; im += s;
+                }
+            }
+            a = b;
+        }
+        z = k == K ? (double)c : (c ? sqrt(re * re + im * im) / (double)c : 0.0);""")(
+        f.reshape(-1), fr._i64(start, n), cp.asarray(np.asarray(dc, dtype=np.float64)), fr.device_const(("uat rates",), lambda: rho), H, K,
+        2 * np.pi / UAT_SPS, z)
+    nom = int(np.argmin(np.abs(rho - 1.0)))
+    out = []
+    for v in fr.fetch(z)[0]:
+        i = int(np.argmax(v[:K]))
+        out.append((1.0, 0.0, 0.0) if v[K] < 8 else (float(rho[i]), float(v[i]), float(v[nom])))
+    return out
 
 
 def bound(hits: list[dict], n_win: int, n_bursts: int) -> tuple[float | None, str]:
@@ -318,7 +480,7 @@ def hit_events(fe: UatFront, hits: list[dict], fc: float, kind: str = "frame", b
     return out
 
 
-class Uat978Verifier(Verifier):
+class Uat978Verifier(fr.DeviceRows, Verifier):
     """UAT ADS-B and ground-uplink sync words with the bit rate, deviation and framing of UAT."""
 
     waveform_id = WAVEFORM_ID
@@ -344,9 +506,22 @@ class Uat978Verifier(Verifier):
         the detected bursts of the whole search (search["n"], search["n_bursts"]); None when neither path holds."""
         return bound([dict(e.stats) for e in events], int(search.get("n", 1)), int(search.get("n_bursts", 0)))[0]
 
+    row_bytes_factor = 4.0           # measured: device memory a call holds per byte of its rows
+
+    def rows_on_device(self, X, nv, fs, rows):
+        b = front_end_rows(X, nv, fs)
+        out = [self._result(front_of(b, i), *f, rows[i].fc) for i, f in enumerate(search_rows(b))]
+        for i, r in enumerate(out):
+            r.handoff.update(_batch=b, _row=i)
+        return out
+
     def verify_iq(self, iq, fs, fc):
+        if on_gpu(iq):
+            return self.one_row(iq, fs, fc)
         fe = front_end(iq, fs)
-        hits, n_win = search(fe)
+        return self._result(fe, *search(fe), fc)
+
+    def _result(self, fe, hits, n_win, fc):
         _, why = bound(hits, n_win, len(fe.det_start))
         cons = [h for h in hits if h["consistent"]]
         events = hit_events(fe, cons, fc, kind="sync")

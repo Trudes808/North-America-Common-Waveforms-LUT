@@ -75,6 +75,12 @@ def bch63_decode(bits63, t_max: int = NID_T) -> tuple[np.ndarray | None, int]:
         for b in r:
             y = f.mul(y, a) ^ int(b)
         S.append(y)
+    return _bch63_from_syndromes(r, S, t_max)
+
+
+def _bch63_from_syndromes(r: np.ndarray, S: list[int], t_max: int) -> tuple[np.ndarray | None, int]:
+    """bch63_decode from the 22 syndromes of the word."""
+    f = gf(6, 0x43)
     if not any(S):
         return r.copy(), 0
     # Berlekamp-Massey (the shared RS decoder's form): Lambda lowest order first
@@ -123,7 +129,26 @@ def nid_decode(bits64, max_err: int = NID_MAX_ERR) -> tuple[int | None, int | No
     """(NAC, DUID, errors) of a received 64-bit NID: the BCH word decoded, plus one error when the 64th bit
     differs from the DUID parity; (None, None, -1) when that total exceeds max_err or the DUID is not defined."""
     b = np.asarray(bits64, dtype=np.uint8)
-    cw, e = bch63_decode(b[:63], t_max=min(int(max_err), NID_T))
+    return _nid_from_codeword(b, *bch63_decode(b[:63], t_max=min(int(max_err), NID_T)), max_err)
+
+
+@lru_cache(maxsize=1)
+def _bch63_table() -> np.ndarray:
+    """(22, 63): alpha^(i (62 - j)), what bit j of a received word adds to syndrome i."""
+    f = gf(6, 0x43)
+    return np.array([[f.pow_alpha(i * (62 - j)) for j in range(63)] for i in range(1, 2 * NID_T + 1)], dtype=np.uint8)
+
+
+def nid_decode_batch(bits64, max_err: int = NID_MAX_ERR) -> list[tuple[int | None, int | None, int]]:
+    """nid_decode of every row of (F, 64) bits (the same results): the syndromes of all words in one table lookup, the
+    error locator only for the words that need one."""
+    b = np.asarray(bits64, dtype=np.uint8).reshape(-1, 64)
+    S = np.bitwise_xor.reduce(np.where(b[:, None, :63] != 0, _bch63_table()[None], 0), axis=2)
+    t = min(int(max_err), NID_T)
+    return [_nid_from_codeword(b[i], *_bch63_from_syndromes(b[i, :63], S[i].tolist(), t), max_err) for i in range(len(b))]
+
+
+def _nid_from_codeword(b: np.ndarray, cw, e: int, max_err: int) -> tuple[int | None, int | None, int]:
     if cw is None:
         return None, None, -1
     nac = int("".join(str(int(x)) for x in cw[:12]), 2)
@@ -191,6 +216,37 @@ def trellis12_decode(soft98) -> tuple[bytes, int]:
     block = dibits_to_bytes(path[:48])
     hard = np.argmin(np.abs(z[:, None] - DIBIT_LEVEL[None, :]), axis=1)
     return block, int(np.sum(hard != trellis12_encode(block)))
+
+
+def trellis12_decode_batch(soft98) -> list[tuple[bytes, int]]:
+    """trellis12_decode of every row of (M, 98) soft symbols, bit for bit the same (the same float64 sums, the first of
+    equal metrics kept): the 49 steps of all blocks together."""
+    z = np.asarray(soft98, dtype=np.float64).reshape(-1, 98)
+    M = len(z)
+    coded = np.empty((M, 98))
+    coded[:, INTERLEAVE_98] = z
+    pairs = coded.reshape(M, 49, 2)
+    lv0, lv1 = DIBIT_LEVEL[TRELLIS_12 >> 2], DIBIT_LEVEL[TRELLIS_12 & 3]
+    cost = (pairs[:, :, 0, None, None] - lv0) ** 2 + (pairs[:, :, 1, None, None] - lv1) ** 2      # (M, 49, S, U)
+    pm = np.full((M, 4), np.inf)
+    pm[:, 0] = 0.0
+    back = np.empty((49, M, 4), dtype=np.int64)                 # the state each state came from (the input is the state)
+    for t in range(49):
+        tot = pm[:, :, None] + cost[:, t]
+        back[t] = tot.argmin(axis=1)
+        pm = tot.min(axis=1)
+    path = np.empty((M, 49), dtype=np.int64)
+    st, ar = np.zeros(M, dtype=np.int64), np.arange(M)
+    for t in range(48, -1, -1):
+        path[:, t] = st
+        st = back[t][ar, st]
+    prev = np.concatenate([np.zeros((M, 1), dtype=np.int64), path[:, :-1]], axis=1)
+    w = TRELLIS_12[prev, path]
+    again = np.stack([w >> 2, w & 3], axis=2).reshape(M, 98)[:, INTERLEAVE_98]
+    diff = (np.argmin(np.abs(z[:, :, None] - DIBIT_LEVEL), axis=2) != again).sum(axis=1)
+    d = path[:, :48].reshape(M, 12, 4)
+    by = ((d[..., 0] << 6) | (d[..., 1] << 4) | (d[..., 2] << 2) | d[..., 3]).astype(np.uint8)
+    return [(by[i].tobytes(), int(diff[i])) for i in range(M)]
 
 
 def crc16(msg: bytes) -> int:

@@ -72,6 +72,7 @@ import numpy as np
 
 from ...core import lmr_joint
 from ...core.backend import to_host
+from ...core.dsp import fsk_rows as fr
 from ...core.fec import bptc, golay, rs
 from ...core.fec.crc import crc16_poly
 from ...core.fec.hamming import HammingCode
@@ -225,30 +226,38 @@ def decide(sym, level: float, dc: float) -> np.ndarray:
     return out
 
 
-def _burst_bits(row: np.ndarray, hit: dict, n_sym: int) -> tuple[np.ndarray, np.ndarray, int]:
-    """(264 burst bits, 24 CACH bits, number of valid symbols): the hit's phase row sliced with the level and DC of
-    its own sync symbols. Symbols outside the record are marked 2."""
-    k0 = hit["sym"] - s2.SYNC_START_SYM
+SEG_BEFORE = s2.SYNC_START_SYM + s2.CACH_SYMBOLS          # a burst's segment: the CACH and the burst, from 66 symbols before its
+SEG_SYMBOLS = s2.CACH_SYMBOLS + s2.BURST_SYMBOLS          # sync, 144 symbols
+
+
+def _segment(row: np.ndarray, hit: dict, n_sym: int) -> np.ndarray:
+    """The SEG_SYMBOLS soft symbols of a hit's CACH and burst (float64, NaN outside the record) from its phase row."""
+    lo = hit["sym"] - SEG_BEFORE
+    seg = np.full(SEG_SYMBOLS, np.nan)
+    a, b = max(lo, 0), min(lo + SEG_SYMBOLS, n_sym)
+    seg[a - lo: b - lo] = row[a:b]
+    return seg
+
+
+def _burst_bits(seg: np.ndarray, hit: dict) -> tuple[np.ndarray, np.ndarray, int]:
+    """(264 burst bits, 24 CACH bits, number of valid symbols): the hit's segment sliced with the level and DC of its own
+    sync symbols. Symbols outside the record are marked 2."""
     pat = s2.SYNC_SYMS[s2.SYNC_NAMES.index(hit["sync"])].astype(np.float64)
-    sy = row[hit["sym"]: hit["sym"] + s2.SYNC_SYMBOLS].astype(np.float64)
+    sy = seg[SEG_BEFORE: SEG_BEFORE + s2.SYNC_SYMBOLS]
     level = float(np.mean(sy * np.sign(pat)))
     dc = float(np.mean(sy - level * pat / 3.0))
-    lo, hi = k0 - s2.CACH_SYMBOLS, k0 + s2.BURST_SYMBOLS
-    seg = np.zeros(hi - lo)
-    a, b = max(lo, 0), min(hi, n_sym)
-    seg[a - lo: b - lo] = row[a:b]
-    bits = decide(seg, max(level, 1e-9), dc)
-    valid = np.zeros(hi - lo, dtype=bool)
-    valid[a - lo: b - lo] = True
+    valid = ~np.isnan(seg)
+    bits = decide(np.where(valid, seg, 0.0), max(level, 1e-9), dc)
     bits[np.repeat(~valid, 2)] = 2
     return bits[2 * s2.CACH_SYMBOLS:], bits[: 2 * s2.CACH_SYMBOLS], int(valid.sum())
 
 
 # ------------------------------------------------------------------------------------------ the decoder
-def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0, segs: np.ndarray | None = None) -> DemodResult:
     """DMR bursts of one band: from the verifier's hits (handoff) or a fresh stage-2 search. Every check that passes is
     one event (its CACH or burst, the burst's carrier at fc + the measured offset, its bits, the burst's hit sample);
-    the slot type event carries the burst's sync term. search["windows"] = the windows of the stage-2 search."""
+    the slot type event carries the burst's sync term. search["windows"] = the windows of the stage-2 search.
+    `segs`: the hits' segments (_segment) when the caller has read them (demod_rows, one transfer for every row)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -258,10 +267,9 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         hits, info = s2.search(fe)
         hits = [h for h in hits if s2.DEV_RANGE_HZ[0] <= h.get("dev_hz", 0.0) <= s2.DEV_RANGE_HZ[1]]
         soft = info["_soft"]
-    if soft is None:
-        soft = s2.phases_soft(fe.f, s2.DMR_SPS)
-    soft_h = to_host(soft)
-    n_sym = soft_h.shape[1]
+    if segs is None:
+        soft_h = to_host(soft if soft is not None else s2.phases_soft(fe.f, s2.DMR_SPS))
+        segs = [_segment(soft_h[h["phase"]], h, soft_h.shape[1]) for h in hits]
     n_win = max(int(s2.record_windows(fe)), 1)          # the verifier's N (search()'s info["windows"] of this front end)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
     bits_ok = 0.0
@@ -273,9 +281,9 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
     csbks, lcs, pis, dhs, tacts = [], [], [], [], []
     golay_e, n_golay, n_golay_ok, n_crc, n_crc_ok, n_tact_ok = [], 0, 0, 0, 0, 0
     events = []
-    for h in hits:
+    for h, seg in zip(hits, segs):
         syncs[h["sync"]] = syncs.get(h["sync"], 0) + 1
-        burst, cach, _ = _burst_bits(soft_h[h["phase"]], h, n_sym)
+        burst, cach, _ = _burst_bits(seg, h)
         a, b = s2.burst_span(fe, h["sample"])
         f_burst = fc + s2.burst_offset_hz(fe, h["sample"])
         joint = {"burst": int(h["sample"]), "check_tries": 1}          # the located burst; each check tried once on it
@@ -401,7 +409,7 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
     return d
 
 
-class Dmr(Demodulator):
+class Dmr(fr.DeviceDemodRows, Demodulator):
     """ETSI DMR (tier II / III): slot type, CACH TACT, CSBK / LC / PI / data header blocks."""
 
     waveform_id = WAVEFORM_ID
@@ -433,9 +441,21 @@ class Dmr(Demodulator):
         bits = lmr_joint.packet_joint_bits(events, search, "burst", JOINT_MIN_CHECK_BITS)
         return bits, bits >= OK_MIN_BITS, False
 
+    stage2 = s2.VERIFIER
+
+    def frames_of(self, batch, hs):
+        s, rows = batch.memo["soft"], [(h["_row"], x) for h in hs for x in h.get("hits", [])]
+        if not rows:
+            return [np.zeros((0, SEG_SYMBOLS)) for _ in hs]
+        v = fr.fetch(s.windows([r for r, _ in rows], [x["phase"] for _, x in rows], [x["sym"] - SEG_BEFORE for _, x in rows],
+                               SEG_SYMBOLS))[0]
+        return np.split(v.astype(np.float64), np.cumsum([len(h.get("hits", [])) for h in hs])[:-1])
+
+    def decode(self, iq, fs, handoff, fc, data):
+        return decode_dmr(iq, fs, handoff, fc=fc, segs=data)
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_dmr(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
+        return self.demod_row(iq, fs, fc, ver)
 
 
 DEMODULATOR = Dmr()
-

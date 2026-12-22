@@ -40,10 +40,11 @@ import time
 import numpy as np
 
 from ...core.backend import to_host, xp_of
+from ...core.dsp import fsk_rows as fr
 from ...core.fec.crc import crc16_kermit
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import ieee802154_oqpsk as s2
-from ..base import Demodulator, usable_handoff
+from ..base import Demodulator
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 
@@ -161,9 +162,74 @@ def _gather_chips(chips, hits: list[dict]) -> np.ndarray:
     return to_host(v).astype(np.uint8)
 
 
-def decode_zigbee(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+def _psdu_of_chips(row: np.ndarray) -> tuple[bytes, np.ndarray] | None:
+    """(PSDU, chip errors per symbol) of one frame from its chips (_gather_chips), None when its PHR or PSDU is cut short,
+    its length is below 5 or its FCS fails (an all-zero PSDU never passes)."""
+    hdr, _ = _zb_symbols_from_diff(row, 0, 2)
+    if len(hdr) < 2 or (row[:64] == 2).any():
+        return None
+    length = int(hdr[0] | (hdr[1] << 4)) & 0x7F
+    if length < 5 or (row[64: 64 + 64 * length] == 2).any():
+        return None
+    body, errs = _zb_symbols_from_diff(row, 64, 2 * length)
+    psdu = bytes(int(body[2 * i] | (body[2 * i + 1] << 4)) for i in range(length))
+    if not any(psdu) or crc16_kermit(psdu[:-2]) != int.from_bytes(psdu[-2:], "little"):
+        return None
+    return psdu, errs
+
+
+def _psdus_rows(W, nc, P: int, hits: list[tuple[int, dict]]) -> list:
+    """_psdu_of_chips of every (row, hit) of a device batch from its packed chips W (rows x phases, words): the symbol
+    decisions in one kernel, length and FCS in another, one transfer of the decisions of the frames."""
+    cp = xp_of(W)
+    H = len(hits)
+    row = np.array([i for i, _ in hits], dtype=np.int64)
+    t = fr._i64(row * P + [h["row"] for _, h in hits], [h["chip"] + s2.PHR_OFFSET for _, h in hits], nc[row], [int(h["inverted"]) for _, h in hits])
+    table = fr.device_const(("zb table",), lambda: fr._pack_host(ZB_DIFF)[:, 0], 128)
+    sym = cp.empty((H, MAX_SYMBOLS), dtype=cp.uint16)
+    fr.kernel("zb_symbols", "raw uint32 W, raw uint32 tab, raw int64 t, int64 H, int64 M, int64 Wd", "uint16 s", """
+        long long h = i / M, c = t[H + h] + 32 * (i - h * M);
+        s = 0xffff;                                       /* a symbol past the record */
+        if (c + 32 <= t[2 * H + h]) {
+            const long long w = t[h] * Wd + (c >> 5);
+            const int sh = (int)(c & 31);
+            unsigned int x = W[w] >> sh;
+            if (sh) x |= W[w + 1] << (32 - sh);
+            if (t[3 * H + h]) x = ~x;
+            int best = 99, at = 0;                        /* the first chip depends on the symbol before: not compared */
+            for (int k = 0; k < 16; ++k) { const int e = __popc((x ^ tab[k]) & 0xfffffffeu); if (e < best) { best = e; at = k; } }
+            s = (unsigned short)(at | best << 4);
+        }""")(W, table, t, H, MAX_SYMBOLS, int(W.shape[1]), sym)
+    ok = cp.empty(H, dtype=cp.int32)
+    fr.kernel("zb_fcs", "raw uint16 s, int64 M", "int32 n", """
+        const long long b = i * M;
+        n = 0;
+        if (s[b] != 0xffff && s[b + 1] != 0xffff) {
+            const int len = ((s[b] & 15) | (s[b + 1] & 15) << 4) & 0x7f;
+            unsigned int crc = 0, any = 0;
+            bool full = len >= 5;
+            for (int j = 0; j < len && full; ++j) {
+                const unsigned int a = s[b + 2 + 2 * j], c = s[b + 3 + 2 * j];
+                if (a == 0xffff || c == 0xffff) { full = false; break; }
+                const unsigned int v = (a & 15) | (c & 15) << 4;
+                any |= v;
+                crc ^= v;                                 /* CRC-16/KERMIT over the PSDU and its FCS: 0 when it holds */
+                for (int k = 0; k < 8; ++k) crc = crc & 1 ? (crc >> 1) ^ 0x8408u : crc >> 1;
+            }
+            if (full && any && crc == 0) n = len;
+        }""")(sym, MAX_SYMBOLS, ok)
+    sym, ok = fr.fetch(sym, ok)
+    out: list = [None] * H
+    for h in np.flatnonzero(ok):
+        q = sym[h, 2: 2 + 2 * int(ok[h])]
+        out[h] = (((q[0::2] & 15) | (q[1::2] & 15) << 4).astype(np.uint8).tobytes(), (q >> 4).astype(np.int64))
+    return out
+
+
+def decode_zigbee(y, fs: float, handoff: dict | None = None, fc: float = 0.0, psdus: list | None = None) -> DemodResult:
     """802.15.4 frames: from the verifier's preamble + SFD hits (handoff) or a fresh stage-2 search. Every frame whose
-    FCS passes is one event (16 bits with its hit's sync term, its PPDU, its carrier at fc + the measured offset)."""
+    FCS passes is one event (16 bits with its hit's sync term, its PPDU, its carrier at fc + the measured offset). `psdus`:
+    _psdu_of_chips of every hit when they were decoded for every row of a call together (demod_rows)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -172,29 +238,22 @@ def decode_zigbee(y, fs: float, handoff: dict | None = None, fc: float = 0.0) ->
     else:
         fe = s2.front_end(y, fs)
         hits, n_win = s2.search(fe)
-    chips = s2.diff_chips(fe.y)
-    C = _gather_chips(chips, hits)
+    if psdus is None:
+        psdus = [_psdu_of_chips(row) for row in _gather_chips(s2.diff_chips(fe.y), hits)]
     frames, n_ok = [], 0
     passed, spans, idents = [], [], []
-    for h, row in zip(hits, C):
+    for h, got in zip(hits, psdus):
         d.n_tried += 1
-        hdr, _ = _zb_symbols_from_diff(row, 0, 2)
-        if len(hdr) < 2 or (row[:64] == 2).any():
+        if got is None:
             continue
-        length = int(hdr[0] | (hdr[1] << 4)) & 0x7F
-        if length < 5 or (row[64: 64 + 64 * length] == 2).any():
-            continue
-        body, errs = _zb_symbols_from_diff(row, 64, 2 * length)
-        psdu = bytes(int(body[2 * i] | (body[2 * i + 1] << 4)) for i in range(length))
-        if not any(psdu) or crc16_kermit(psdu[:-2]) != int.from_bytes(psdu[-2:], "little"):
-            continue
+        psdu, errs = got
         n_ok += 1
         fr = parse_mac(psdu)
         fr["chip_err_mean"] = round(float(np.mean(errs)), 2)
         fr["t_s"] = round(h["sample"] / fe.fs, 6)
         frames.append(fr)
         passed.append(h)
-        spans.append(32 * (12 + 2 * length))
+        spans.append(32 * (12 + 2 * len(psdu)))
         idents.append({"pans": [fr["pan"]]} if fr.get("pan") else {})
     d.n_ok = n_ok
     d.events = s2.hit_events(fe, passed, fc, kind="frame", log10_p=s2.HIT_LOG10_P, bits=16.0, spans=spans, identities=idents)
@@ -236,7 +295,7 @@ def decode_zigbee(y, fs: float, handoff: dict | None = None, fc: float = 0.0) ->
     return d
 
 
-class Ieee802154Oqpsk(Demodulator):
+class Ieee802154Oqpsk(fr.DeviceDemodRows, Demodulator):
     """IEEE 802.15.4 O-QPSK frames at 2.4 GHz (channels 11-26)."""
 
     waveform_id = WAVEFORM_ID
@@ -254,8 +313,23 @@ class Ieee802154Oqpsk(Demodulator):
     evidence_form = "events"            # one event per frame whose FCS passes (16 bits); the base check_events
     joint_form = True                   # each frame event carries its hit's sync term (s2.HIT_LOG10_P, FCS_TRIES)
 
+    stage2 = s2.VERIFIER
+
+    def frames_of(self, batch, hs):
+        hits = [(h["_row"], x) for h in hs for x in h.get("hits", [])]
+        got = _psdus_rows(*batch.memo["chips"], s2.ZB_SPS, hits) if hits else []
+        out = []
+        for h in hs:
+            n = len(h.get("hits", []))
+            out.append(got[:n])
+            got = got[n:]
+        return out
+
+    def decode(self, iq, fs, handoff, fc, data):
+        return decode_zigbee(iq, fs, handoff, fc=fc, psdus=data)
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_zigbee(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
+        return self.demod_row(iq, fs, fc, ver)
 
 
 DEMODULATOR = Ieee802154Oqpsk()
