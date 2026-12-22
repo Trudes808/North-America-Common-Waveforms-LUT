@@ -401,6 +401,17 @@ anything, its share of the area; the other waveforms in `box_minority`, contents
 keep the ladder's label. In file mode the Wi-Fi searches decode every frame inside the detector's boxes (the PSDU cap
 applies to the others), and `--split-wide` sub-channel results label the boxes of their parent track.
 
+**File mode searches the channels inside a box (phase 10W).** At 50 MSps and above the detector merges neighbours: two FM
+stations, a dozen P25 channels or a whole cellular band become one box that fits no record. After the ladder,
+`nacw/pipeline/emitters.py` takes every channel the boxes cover for at least a fifth of the time and that no track settled,
+and runs the waveforms of that band on the channel itself: raster channels (FM, TV, weather radio), narrow spectral peaks
+(P25, DMR, paging), and the LTE and NR carrier searches. How many channels a box holds is decided by the spectrum, not by a
+limit per box; the number tried is paid for in every bound and every count of integrity bits. An always-on box takes the
+record's label at the level its emitters reach when they hold at least half of its power; unlabelled slices of a verified station or carrier
+become candidate estimates, last of all rules. `lut_emitters.csv` lists each emitter, `nacw:emitters` lists them on every
+annotation; `--no-emitters` turns the search off. A merged track wider than any emitter (110 MHz) no longer absorbs the boxes
+inside it. The live loop does not use this: it splits wide boxes in the background (`subchannels.py`).
+
 **What a ledger label is worth.** The entry ("this channel holds this waveform") carries the level that
 was proven, up to confirmed. A detection that inherits its label from an entry is written as an estimate
 (`~label`, with the entry it came from); only a detection that itself passed a demodulator is written
