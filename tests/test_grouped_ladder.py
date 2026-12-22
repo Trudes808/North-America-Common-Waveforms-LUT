@@ -140,6 +140,41 @@ def test_run_stages_many_equals_run_stages(wid):
         assert _key(v1) == _key(v2) and _key(d1) == _key(d2)
 
 
+def _close(r1, r2):
+    """Two results of one emission on the device engine, one from a batched call: structure exact, bounds to 1e-6."""
+    if r1 is None or r2 is None:
+        assert r1 is None and r2 is None
+        return
+    assert (r1.attempted, getattr(r1, "verified", None), getattr(r1, "ok", None), getattr(r1, "weak", None),
+            getattr(r1, "n_ok", None), getattr(r1, "n_tried", None)) == \
+           (r2.attempted, getattr(r2, "verified", None), getattr(r2, "ok", None), getattr(r2, "weak", None),
+            getattr(r2, "n_ok", None), getattr(r2, "n_tried", None))
+    for a in ("log10_pfa", "integrity_bits"):
+        x, y = getattr(r1, a, None), getattr(r2, a, None)
+        assert (x is None) == (y is None) and (x is None or abs(x - y) <= 1e-6), (a, x, y)
+    assert [(e.kind, round(e.t0, 6), round(e.f_lo, 1)) for e in (r1.events or [])] == \
+           [(e.kind, round(e.t0, 6), round(e.f_lo, 1)) for e in (r2.events or [])]
+    assert r1.evidence.split("log10 Pfa")[0] == r2.evidence.split("log10 Pfa")[0]
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("wid", ["atsc_tv", "fm_broadcast", "hd_radio_fm", "noaa_weather_radio", "eas_same_afsk"])
+def test_run_stages_many_on_the_device_equals_each_emission_alone(wid):
+    """Phase 8F3: on the device engine one many-emission call (native batches of the broadcast waveforms) gives each
+    emission what cascade.run_stages gives it alone on the device engine: levels, counts, events and evidence exactly,
+    bounds and bits to 1e-6."""
+    from nacw.core.backend import gpu_available
+    if not gpu_available():
+        pytest.skip("no GPU")
+    with stage_engine.engine("device"):
+        many = grouped.run_stages_many(wid, _emissions(wid, 5))
+        alone = [cascade.run_stages(wid, em) for em in _emissions(wid, 5)]
+    assert any(v is not None and v.verified for v, _ in alone)
+    for (v1, d1), (v2, d2) in zip(many, alone):
+        _close(v1, v2)
+        _close(d1, d2)
+
+
 # ------------------------------------------------------------------------------------------------ both ladders on real captures
 def _rows(p):
     with open(p, newline="") as f:
