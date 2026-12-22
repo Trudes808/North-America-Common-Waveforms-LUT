@@ -37,7 +37,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ...core.backend import to_host, xp_of
+from ...core.backend import on_gpu, to_host, xp_of
+from ...core.dsp import fsk_rows as fr
 from ...core.dsp.filters import moving_sum
 from ...core.dsp.fsk import lowpass
 from ...core.dsp.resample import resample_to
@@ -168,7 +169,12 @@ def search(fe: ModeSFront) -> tuple[list[dict], int]:
     cum = xp.cumsum(valid.astype(xp.int32), axis=1)
     n_bits = xp.where(df >= 16, N_LONG, N_SHORT)
     n_valid = xp.where(df >= 16, cum[:, N_LONG - 1], cum[:, N_SHORT - 1])
-    pos_h, df_h, nb_h, nv_h, lv_h = (to_host(v) for v in (pos, df, n_bits, n_valid, level))
+    return _messages(*(to_host(v) for v in (pos, df, n_bits, n_valid, level)), fe.floor), n_cand
+
+
+def _messages(pos_h, df_h, nb_h, nv_h, lv_h, floor: float) -> list[dict]:
+    """The messages of one record from its candidates in time order (host arrays: position, DF, bits, PPM-valid bits, pulse
+    level): one per preamble, no overlap. `_cand` = the candidate's index."""
     plaus = np.isin(df_h, MODES_DF_PLAUSIBLE)
     worth = plaus & (nv_h >= 0.75 * nb_h)               # handed to stage 3 (CRC); accepted ones count here
     out: list[dict] = []
@@ -180,10 +186,145 @@ def search(fe: ModeSFront) -> tuple[list[dict], int]:
         nb, nv = int(nb_h[j]), int(nv_h[j])
         acc = nv >= nb - (MAX_BAD_LONG if nb == N_LONG else MAX_BAD_SHORT)
         out.append({"sample": p, "df": int(df_h[j]), "n_bits": nb, "n_valid": nv, "accepted": bool(acc),
-                    "level": float(lv_h[j]), "snr_db": round(10 * math.log10(max(float(lv_h[j]) / fe.floor, 1e-12)), 1)})
+                    "level": float(lv_h[j]), "snr_db": round(10 * math.log10(max(float(lv_h[j]) / floor, 1e-12)), 1), "_cand": int(j)})
         if acc:
             busy_until = p + DATA_OFFSET + nb * BIT
-    return out, n_cand
+    return out
+
+
+# ------------------------------------------------------------------------------------------ many records (device)
+@dataclass
+class ModeSRows:
+    """ModeSFront of every row of a device call."""
+    y: object                    # (B, N) complex64
+    fs: float
+    m: object                    # (B, N) float32
+    e: object                    # (B, N) float32
+    n: np.ndarray
+    floor: np.ndarray
+
+    def row(self, b: int) -> ModeSFront:
+        n = int(self.n[b])
+        return ModeSFront(self.y[b, :n], self.fs, self.m[b, :n], self.e[b, :n], float(self.floor[b]))
+
+
+def front_end_rows(X, nv, fs: float) -> ModeSRows:
+    """front_end over rows of lengths nv on the device."""
+    cp = xp_of(X[0])
+    y, n, fs8 = fr.resample_rows(X, nv, fs, MODES_FS)
+    y = fr.lowpass_rows(y, n, fs8, 2.6e6, 65)
+    B, N = y.shape
+    m, e = cp.empty((B, N), dtype=cp.float32), cp.empty((B, N), dtype=cp.float32)
+    fr.kernel("modes_power", "complex64 y", "float32 m", "m = y.real() * y.real() + y.imag() * y.imag();")(y, m)
+    fr.kernel("modes_half", "raw float32 m, raw int64 nv, int64 N, int64 h", "float32 e", """
+        long long b = i / N;
+        double acc = 0.0;
+        if (i - b * N + h <= nv[b]) for (int j = 0; j < h; ++j) acc += (double)m[i + j];
+        e = (float)acc;""")(m, fr._i64(n), N, HALF, e)
+    floor = fr.segment_quantiles(m, np.arange(B, dtype=np.int64) * N, n, ["median"])[0].astype(np.float64) * HALF
+    return ModeSRows(y, fs8, m, e, n, np.maximum(floor, 1e-30))
+
+
+_SCORE = r"""
+/* mean pulse half chip minus mean quiet half chip at a position (pre, and the smallest pulse, returned beside it) */
+template<typename E> __device__ float modes_score(E& e, long long k, float* pre, float* least) {
+    static const int P[4] = {%s}, Q[10] = {%s};
+    float s = 0.0f, q = 0.0f, lo = e[k + P[0]];
+    for (int j = 0; j < 4; ++j) { const float v = e[k + P[j]]; s += v; lo = fminf(lo, v); }
+    for (int j = 0; j < 10; ++j) q += e[k + Q[j]];
+    *pre = s / 4.0f; *least = lo;
+    return *pre - q / 10.0f;
+}
+""" % (", ".join(map(str, PULSE_IDX)), ", ".join(map(str, QUIET_IDX)))
+
+
+def search_rows(f: ModeSRows) -> list[tuple[list[dict], int]]:
+    """search of every row of a device front end: the preamble test at every position in one kernel, the PPM test and the 112
+    bits of every candidate in another, one transfer of a few numbers per candidate; then every message's lag-1 sums in
+    one kernel. Each row's result is search's; a message also carries its bits (`_bits`) and `_lag1` (carrier)."""
+    cp = xp_of(f.e)
+    B, N = f.m.shape
+    lim = np.where(f.n >= DATA_OFFSET + N_SHORT * BIT + 8, f.n - DATA_OFFSET, 0)
+    ok = cp.empty(B * N, dtype=bool)
+    fr.kernel("modes_cand", "raw float32 e, raw int64 lim, raw float32 thr, int64 N, float32 qm, float32 each", "bool o", """
+        long long b = i / N, n = i - b * N, L = lim[b];
+        o = false;
+        if (n < L) {
+            float pre, lo, p2, l2;
+            float s = modes_score(e, i, &pre, &lo);
+            if (pre >= thr[b]) {
+                float quiet = 0.0f;
+                static const int Q[10] = {%s};
+                for (int j = 0; j < 10; ++j) quiet += e[i + Q[j]];
+                quiet /= 10.0f;
+                if (quiet <= qm * pre && lo >= each * pre) {
+                    o = true;
+                    for (long long d = -6; d <= 6 && o; ++d) {
+                        long long k = n + d; if (k < 0) k = 0; if (k > L - 1) k = L - 1;
+                        if (modes_score(e, b * N + k, &p2, &l2) > s) o = false;
+                    }
+                }
+            }
+        }""" % ", ".join(map(str, QUIET_IDX)), _SCORE)(f.e, fr._i64(lim), cp.asarray((PRE_MIN_RATIO * f.floor).astype(np.float32)), N,
+                                                       np.float32(QUIET_MAX), np.float32(PRE_EACH), ok)
+    at = cp.flatnonzero(ok).astype(cp.int64)
+    H = int(at.shape[0])
+    if H == 0:
+        return [([], 0) for _ in range(B)]
+    lv, nv, w = cp.empty(H, dtype=cp.float32), cp.empty((H, 2), dtype=cp.int32), cp.empty((H, 4), dtype=cp.uint32)
+    fr.kernel("modes_level", "raw float32 e, int64 at", "float32 lv", "float lo; modes_score(e, at, &lv, &lo);", _SCORE)(f.e, at, lv)
+    bits = "raw float32 e, raw int64 at, raw float32 lv, raw int64 nv, int64 N"
+    ppm = """
+            long long k1 = at[h] + %d + %d * k;
+            const long long last = b * N + nv[b] - 1;
+            const float a = e[k1 < last ? k1 : last], c = e[k1 + %d < last ? k1 + %d : last];""" % (DATA_OFFSET, BIT, HALF, HALF)
+    fr.kernel("modes_ppm", bits, "int32 n", """
+        long long h = i / 2, b = at[h] / N, top = i %% 2 ? %d : %d;
+        const float l = lv[h];
+        n = 0;
+        for (long long k = 0; k < top; ++k) {%s
+            const float hi = fmaxf(a, c), lo = fminf(a, c);
+            n += k1 + %d <= last + 1 && hi >= %.9gf * l && hi <= l / %.9gf && hi >= %.9gf * lo;
+        }""" % (N_LONG, N_SHORT, ppm, BIT, PPM_MIN_HI, PPM_MIN_HI, PPM_MIN_RATIO))(f.e, at, lv, fr._i64(f.n), N, nv)
+    fr.kernel("modes_bits", bits, "uint32 w", """
+        long long h = i / 4, b = at[h] / N;
+        w = 0;
+        for (long long k = 32 * (i - 4 * h), j = 0; j < 32; ++j, ++k) {
+            if (k < %d) {%s
+            w |= (a > c ? 1u : 0u) << (31 - j); }
+        }""" % (N_LONG, ppm))(f.e, at, lv, fr._i64(f.n), N, w)
+    at, lv, nv, w = fr.fetch(at, lv, nv, w)
+    bits = np.unpackbits(w.astype(">u4").view(np.uint8).reshape(H, 16), axis=1)[:, :N_LONG]
+    df = (w[:, 0] >> 27).astype(np.int64)
+    out, msgs = [], []
+    for b in range(B):
+        j = np.arange(*np.searchsorted(at, [b * N, (b + 1) * N]))
+        if len(j) > MAX_CANDIDATES:                    # keep the strongest (a capture full of pulses)
+            j = np.sort(j[np.argsort(-lv[j], kind="stable")[:MAX_CANDIDATES]])
+        long_ = df[j] >= 16
+        ms = _messages(at[j] - b * N, df[j], np.where(long_, N_LONG, N_SHORT), np.where(long_, nv[j, 1], nv[j, 0]), lv[j], float(f.floor[b]))
+        for m in ms:
+            m["_bits"] = bits[j[m["_cand"]]]
+        out.append((ms, len(j)))
+        acc = [m["level"] for m in ms if m["accepted"]][:64]
+        msgs += [(b, m, 0.25 * float(np.median(acc)) / HALF if acc else 0.0) for m in ms]
+    if msgs:
+        z = cp.empty((len(msgs), 2), dtype=cp.complex128)
+        a = np.array([b * N + m["sample"] for b, m, _ in msgs], dtype=np.int64)
+        e = np.array([b * N + min(m["sample"] + DATA_OFFSET + m["n_bits"] * BIT, int(f.n[b]) - 1) for b, m, _ in msgs], dtype=np.int64)
+        thr = np.array([[0.25 * float(m["level"]) / HALF, float(np.float32(t))] for _, m, t in msgs])
+        fr.kernel("modes_lag1", "raw complex64 y, raw float32 m, raw int64 t, raw float64 thr, int64 H", "complex128 z", """
+            double re = 0.0, im = 0.0;
+            for (long long k = t[i / 2]; k < t[H + i / 2]; ++k)
+                if ((double)m[k] >= thr[i]) {
+                    const complex<float> u = y[k + 1], v = y[k];
+                    re += (double)(u.real() * v.real() + u.imag() * v.imag());
+                    im += (double)(u.imag() * v.real() - u.real() * v.imag());
+                }
+            z = complex<double>(re, im);""")(f.y, f.m, fr._i64(a, e), cp.asarray(thr.reshape(-1)), len(msgs), z)
+        for (_, m, _), v in zip(msgs, fr.fetch(z)[0]):
+            m["_lag1"], m["_lag1_all"] = complex(v[0]), complex(v[1])
+    return out
 
 
 def carrier_offset(fe: ModeSFront, msgs: list[dict]) -> float:
@@ -191,6 +332,8 @@ def carrier_offset(fe: ModeSFront, msgs: list[dict]) -> float:
     acc = [m for m in msgs if m["accepted"]][:64]
     if not acc:
         return 0.0
+    if all("_lag1_all" in m for m in acc):               # read with the search of a device call (search_rows)
+        return float(np.angle(sum(m["_lag1_all"] for m in acc))) * fe.fs / (2 * np.pi)
     xp = xp_of(fe.y)
     n = fe.n
     idx = np.concatenate([np.arange(m["sample"], min(m["sample"] + DATA_OFFSET + m["n_bits"] * BIT, n - 1)) for m in acc])
@@ -207,6 +350,8 @@ def msg_offsets_hz(fe: ModeSFront, msgs: list[dict]) -> list[float]:
     samples of that message alone (fe.f_off when none is above its threshold); one gather, one transfer."""
     if not msgs:
         return []
+    if all("_lag1" in m for m in msgs):                  # read with the search of a device call (search_rows)
+        return [float(np.angle(m["_lag1"])) * fe.fs / (2 * np.pi) if m["_lag1"] != 0 else float(fe.f_off) for m in msgs]
     xp = xp_of(fe.y)
     n = fe.n
     spans = [(int(m["sample"]), min(int(m["sample"]) + DATA_OFFSET + int(m["n_bits"]) * BIT, n - 1)) for m in msgs]
@@ -239,7 +384,7 @@ def msg_events(fe: ModeSFront, msgs: list[dict], fc: float, kind: str = "message
     return out
 
 
-class ModeSVerifier(Verifier):
+class ModeSVerifier(fr.DeviceRows, Verifier):
     """Mode S replies / 1090ES squitters: four-pulse preamble and a valid PPM data block."""
 
     waveform_id = WAVEFORM_ID
@@ -266,9 +411,22 @@ class ModeSVerifier(Verifier):
             return None
         return log10_poisson_tail(math.log10(max(search.get("n", 1), 1)) + LOG10_Q, len(events))
 
+    row_bytes_factor = 5.0           # measured: device memory a call holds per byte of its rows
+
+    def rows_on_device(self, X, nv, fs, rows):
+        f = front_end_rows(X, nv, fs)
+        out = [self._result(f.row(i), *q, rows[i].fc) for i, q in enumerate(search_rows(f))]
+        for i, r in enumerate(out):
+            r.handoff.update(_batch=f, _row=i)
+        return out
+
     def verify_iq(self, iq, fs, fc):
+        if on_gpu(iq):
+            return self.one_row(iq, fs, fc)
         fe = front_end(iq, fs)
-        msgs, n_cand = search(fe)
+        return self._result(fe, *search(fe), fc)
+
+    def _result(self, fe, msgs, n_cand, fc):
         acc = [m for m in msgs if m["accepted"]]
         k = len(acc)
         events = msg_events(fe, acc, fc, log10_p=LOG10_Q)

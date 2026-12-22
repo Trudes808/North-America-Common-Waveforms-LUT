@@ -56,9 +56,23 @@ def _checks_ok(m: np.ndarray) -> bool:
     return True
 
 
+def _all_checks() -> np.ndarray:
+    """(96, 196): the 4 parity checks of each of the 9 rows and 15 columns on the de-interleaved bits (_checks_ok's)."""
+    H = np.zeros((96, 196), dtype=np.float32)
+    words = [(H15113_2, 1 + 15 * r + np.arange(15)) for r in range(9)] + [(H1393, 1 + c + 15 * np.arange(13)) for c in range(15)]
+    for i, (code, pos) in enumerate(words):
+        H[4 * i: 4 * i + 4, pos] = code.H
+    return H
+
+
+_H_ALL = _all_checks()
+
+
 def bptc_decode(raw196, max_passes: int = 5) -> tuple[np.ndarray, int, bool]:
     """(96 data bits, corrections made, all row / column checks satisfied after correction)."""
     m = deinterleave(raw196).copy()
+    if not np.any((_H_ALL @ m.astype(np.float32)).astype(np.int64) & 1):      # every check holds: nothing to correct
+        return m[_DATA_POS].copy(), 0, True
     n_fix = 0
     for _ in range(max_passes):
         fixing = False

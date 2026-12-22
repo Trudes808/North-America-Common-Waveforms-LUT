@@ -34,10 +34,11 @@ from __future__ import annotations
 
 import numpy as np
 
-from ...core.backend import to_host
+from ...core.backend import on_gpu, to_host
 from ...core.bits import int_to_bits
+from ...core.dsp import fsk_rows as fr
 from ...core.dsp.fsk import FskFront, n_windows, phases_soft
-from ...core.dsp.paging_fe import bit_rate_from_crossings, find_sync_bank, paging_front_end, soft_at, whole_record
+from ...core.dsp.paging_fe import bit_rate_from_crossings, find_sync_bank, merge_bank_hits, paging_front_end, soft_at, whole_record
 from ...core.events import span_event
 from ..base import Verifier, log10_pattern_p, log10_pattern_pfa
 
@@ -91,8 +92,16 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
     hits = find_sync_bank(soft > 0, SYNC_BANK, SYNC_MAX_ERR, sps, st, en, PHASE_STEP, min_sep_sym=SYNC_BITS)
     if not hits:
         return [], n_win
-    span = BITSYNC_BITS + SYNC_BITS + TAIL_BITS
-    v = soft_at(soft, [h["row"] for h in hits], [h["sym"] - BITSYNC_BITS for h in hits], span)
+    v = soft_at(soft, [h["row"] for h in hits], [h["sym"] - BITSYNC_BITS for h in hits], HEAD_BITS)
+    _measure(hits, v, sps)
+    return hits, n_win
+
+
+HEAD_BITS = BITSYNC_BITS + SYNC_BITS + TAIL_BITS       # the soft bits a hit is measured on, from its bit sync
+
+
+def _measure(hits: list[dict], v: np.ndarray, sps: int) -> None:
+    """Mode, polarity, DC, outer level and tail of every hit from its soft bits (hits, HEAD_BITS) on the host."""
     for h, row in zip(hits, v):
         code = MODE_CODES[h["pattern"] % len(MODE_CODES)]
         inv = h["pattern"] >= len(MODE_CODES)
@@ -105,7 +114,25 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
                   "levels": FLEX_MODES[code][2], "inverted": bool(inv), "sps": sps, "step": PHASE_STEP,
                   "dc_hz": dc, "level_hz": float(np.mean(np.abs(sy - dc))),
                   "sync1_tail": (f"{int(''.join(map(str, tail_bits)), 2):04X}" if tail_bits is not None else None)})
-    return hits, n_win
+
+
+def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], int]]:
+    """search of every row of a device front end (one hit table, one gather). Each row's result is search's."""
+    sps = int(round(b.fs / SYNC1_RATE))
+    s = b.memo["soft"] = fr.soft_rows(b.f, b.n, sps, PHASE_STEP)
+    tab = fr.sync_hits(s, [s.plane("pos")], SYNC_BANK, SYNC_MAX_ERR)
+    out = [(merge_bank_hits(t.phase, t.pat, t.sym, t.err, SYNC_BITS, sps, PHASE_STEP, SYNC_BITS),
+            max(int(n) // sps - SYNC_BITS + 1, 0) * s.P) for t, n in zip(map(tab.of, range(b.B)), b.n)]
+    flat = [(i, h) for i, (hs, _) in enumerate(out) for h in hs]
+    if flat:
+        v = fr.fetch(s.windows([i for i, _ in flat], [h["row"] for _, h in flat], [h["sym"] - BITSYNC_BITS for _, h in flat], HEAD_BITS))[0]
+        _measure([h for _, h in flat], v.astype(np.float64), sps)
+    return out
+
+
+def bitsync_span(h: dict) -> tuple[int, int]:
+    """The samples of a hit's bit sync 1 (clipped to the record), whose zero crossings measure the bit rate."""
+    return max(0, h["sample"] - BITSYNC_BITS * h["sps"]), h["sample"]
 
 
 def hit_offset_hz(fe: FskFront, h: dict) -> float:
@@ -126,7 +153,7 @@ def hit_events(fe: FskFront, hits: list[dict], fc: float) -> list:
     return out
 
 
-class FlexVerifier(Verifier):
+class FlexVerifier(fr.DeviceRows, Verifier):
     """FLEX: Sync 1 (mode code + A6C6AAAA + ~mode code) at 1600 bit/s."""
 
     waveform_id = WAVEFORM_ID
@@ -151,9 +178,30 @@ class FlexVerifier(Verifier):
             return None
         return log10_pattern_pfa(SYNC_BITS, SYNC_MAX_ERR, max(search.get("n", 1), 1), len(events), n_patterns=len(SYNC_BANK))
 
+    row_bytes_factor = 7.0           # measured: device memory a call holds per byte of its rows
+
+    def rows_on_device(self, X, nv, fs, rows):
+        b = fr.paging_front_end_rows(X, nv, fs)
+        found = search_rows(b)
+        at = [i for i, (hs, _) in enumerate(found) if hs]
+        f_sync: dict = {}
+        if at:                                          # the first hits' bit syncs, one transfer for the call
+            sp = [bitsync_span(found[i][0][0]) for i in at]
+            v = fr.fetch(fr.take_samples(b.f, at, [a for a, _ in sp], b.n, max(max(e - a for a, e in sp), 1)))[0]
+            f_sync = {i: x[: e - a] for i, x, (a, e) in zip(at, v, sp)}
+        out = [self._result(b.row(i), hs, n, rows[i].fc, f_sync.get(i)) for i, (hs, n) in enumerate(found)]
+        for i, r in enumerate(out):
+            r.handoff.update(_batch=b, _row=i)
+        return out
+
     def verify_iq(self, iq, fs, fc):
+        if on_gpu(iq):
+            return self.one_row(iq, fs, fc)
         fe = front_end(iq, fs)
         hits, n_win = search(fe)
+        return self._result(fe, hits, n_win, fc, to_host(fe.f[slice(*bitsync_span(hits[0]))]) if hits else None)
+
+    def _result(self, fe, hits, n_win, fc, f_sync):
         k = len(hits)
         meas = {"carrier_offset_hz": round(fe.f_off), "windows": n_win, "bursts": int(len(fe.start)), "frames": k}
         events = hit_events(fe, hits, fc)
@@ -165,8 +213,7 @@ class FlexVerifier(Verifier):
         h0 = hits[0]
         bi = int(np.clip(np.searchsorted(fe.start, h0["sample"], side="right") - 1, 0, max(len(fe.start) - 1, 0)))
         dc_burst = float(fe.dc[bi]) if len(fe.dc) else 0.0
-        a = max(0, h0["sample"] - BITSYNC_BITS * h0["sps"])
-        rate_meas = bit_rate_from_crossings(to_host(fe.f[a: h0["sample"]]) - h0["dc_hz"], fe.fs, h0["sps"], min_crossings=20)
+        rate_meas = bit_rate_from_crossings(f_sync - h0["dc_hz"], fe.fs, h0["sps"], min_crossings=20)
         if k >= 2:
             d = (hits[1]["sample"] - h0["sample"]) / fe.fs
             n_frames = round(d / FRAME_S)

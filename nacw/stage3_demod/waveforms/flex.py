@@ -56,6 +56,7 @@ import time
 import numpy as np
 
 from ...core.backend import to_host, xp_of
+from ...core.dsp import fsk_rows as fr
 from ...core.fec.bch import bch3121_check
 from ...core.events import span_event
 from ...core.joint_packets import joint_packets
@@ -67,6 +68,7 @@ WAVEFORM_ID = s2.WAVEFORM_ID
 FLEX_MARKER = s2.FLEX_MARKER
 FLEX_MODES = s2.FLEX_MODES
 PHASE_WORDS = 88
+MAX_FRAMES = 4                      # frames decoded per band
 BLOCK_BITS = 256                    # per phase: 8 words x 32 bits
 MODE_PHASES = {(1600, 2): "A", (1600, 4): "AB", (3200, 2): "AC", (3200, 4): "ABCD"}
 SLICE_THRESHOLD = 2.0 / 3.0         # multimon-ng SLICE_THRESHOLD
@@ -110,15 +112,74 @@ def _phase_streams(a: np.ndarray, b: np.ndarray, sym_rate: int, levels: int) -> 
     return {p: st[p] for p in MODE_PHASES[(sym_rate, levels)]}
 
 
-def _decode_frame(fe, h: dict) -> dict:
+def _data_place(fs: float, h: dict) -> tuple[float, float, int]:
+    """(first data sample after Sync 2, samples per data symbol, symbols per 160 ms block) of a hit's frame."""
+    R = h["sym_rate"]
+    return ((h["sym"] + s2.SYNC2_OFFSET) * h["sps"] + h["phase"] + s2.SYNC2_S * fs, fs / R, BLOCK_BITS * (R // 1600))
+
+
+def _offsets(spsd: float) -> np.ndarray:
+    return np.arange(-int(spsd // 2), int(spsd // 2) + 1)
+
+
+class _FrameReads:
+    """What _decode_frame reads of one frame's samples: the FIW's soft bits, the eye energy of block 0 at every timing
+    offset (-inf where a symbol leaves the record) and the data symbols of the first blocks."""
+
+    def __init__(self, fe, h):
+        self.fe, self.h = fe, h
+
+    def fiw(self) -> np.ndarray:
+        h = self.h
+        return s2.soft_at(s2.phases_soft(self.fe.f, h["sps"], h["step"]), [h["row"]], [h["sym"] + s2.FIW_OFFSET], 32)[0]
+
+    def energy(self) -> np.ndarray:
+        n0, spsd, per_block = _data_place(self.fe.fs, self.h)
+        m0 = _sym_means(self.fe.f, n0, spsd, per_block, _offsets(spsd))
+        ok = np.isfinite(m0).all(axis=1)
+        if not ok.any():
+            return np.full(len(m0), -np.inf)
+        return np.where(ok, np.nanmean((m0 - self.h["dc_hz"]) ** 2, axis=1), -np.inf)
+
+    def symbols(self, off: int, n_blocks: int, n_max: int) -> np.ndarray:
+        n0, spsd, per_block = _data_place(self.fe.fs, self.h)
+        return _sym_means(self.fe.f, n0 + off, spsd, n_blocks * per_block, [0])[0]
+
+
+class _ReadAhead(_FrameReads):
+    """_FrameReads of a frame of a device batch, read ahead in two transfers for every frame of the call (frames_of)."""
+
+    def __init__(self, fiw, energy, symbols):
+        self._fiw, self._energy, self._symbols = fiw, energy, symbols
+
+    def fiw(self):
+        return self._fiw
+
+    def energy(self):
+        return self._energy
+
+    def symbols(self, off, n_blocks, n_max):
+        return self._symbols[: n_max // 11 * n_blocks]
+
+
+def _timing(energy: np.ndarray, fs: float, n: int, h: dict) -> tuple[int, int] | None:
+    """(timing offset, blocks in the record) from the eye energies; None when no offset keeps block 0 in the record."""
+    if not np.isfinite(energy).any():
+        return None
+    n0, spsd, per_block = _data_place(fs, h)
+    off = int(_offsets(spsd)[int(np.argmax(energy))])
+    return off, min(11, int((n - (n0 + off)) // spsd) // per_block)
+
+
+def _decode_frame(fe, h: dict, reads: _FrameReads | None = None) -> dict:
     """FIW + blocks of one Sync-1 hit. Returns the frame record with its integrity counts."""
+    reads = reads or _FrameReads(fe, h)
     sgn = -1.0 if h["inverted"] else 1.0                     # u = sgn (soft - dc): sync bit = u > 0, data bit a = u < 0
     dc, lvl = h["dc_hz"], h["level_hz"]
     fr = {"t_s": round(h["sample"] / fe.fs, 4), "mode": h["mode"], "a_word": h["a_word"], "inverted": h["inverted"],
           "fiw_ok": False, "words_ok": 0, "words_tried": 0, "constant_words": 0, "blocks": 0, "phases": {},
           "_bits": 0.0, "_tried": 0, "_ok": 0, "_events": []}
-    soft = s2.phases_soft(fe.f, h["sps"], h["step"])
-    fiw = s2.soft_at(soft, [h["row"]], [h["sym"] + s2.FIW_OFFSET], 32)[0]
+    fiw = reads.fiw()
     if np.all(np.isfinite(fiw)):
         bits = (sgn * (fiw - dc) < 0).astype(np.uint8)[None, :]
         cw, info = flex_words(bits)
@@ -135,24 +196,17 @@ def _decode_frame(fe, h: dict) -> dict:
             fr["_events"].append((a, a + 32 * h["sps"], "FIW", 15.0))
     # ---- data after Sync 2 at the mode's rate and levels
     R, L = h["sym_rate"], h["levels"]
-    spsd = fe.fs / R
-    n0 = (h["sym"] + s2.SYNC2_OFFSET) * h["sps"] + h["phase"] + s2.SYNC2_S * fe.fs
-    per_block = BLOCK_BITS * (R // 1600)
-    offs = np.arange(-int(spsd // 2), int(spsd // 2) + 1)
-    m0 = _sym_means(fe.f, n0, spsd, per_block, offs)
-    ok_rows = np.isfinite(m0).all(axis=1)
-    if not ok_rows.any():
+    n0, spsd, per_block = _data_place(fe.fs, h)
+    tm = _timing(reads.energy(), fe.fs, int(fe.n), h)
+    if tm is None:
         return fr
-    energy = np.where(ok_rows, np.nanmean((m0 - dc) ** 2, axis=1), -np.inf)
-    off = int(offs[int(np.argmax(energy))])
+    off, blocks_avail = tm
     fr["timing_offset_samples"] = off
-    n_avail = int((fe.n - (n0 + off)) // spsd)
-    blocks_avail = min(11, n_avail // per_block)
     if blocks_avail < 1:
         return fr
 
     def slice_blocks(nb: int):
-        m = _sym_means(fe.f, n0 + off, spsd, nb * per_block, [0])[0]
+        m = reads.symbols(off, nb, 11 * per_block)
         u = sgn * (m - dc)
         a = (u < 0).astype(np.uint8)
         if L == 4:
@@ -221,9 +275,10 @@ def _decode_frame(fe, h: dict) -> dict:
     return fr
 
 
-def decode_flex(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+def decode_flex(y, fs: float, handoff: dict | None = None, fc: float = 0.0, reads: list | None = None) -> DemodResult:
     """FLEX frames: from the verifier's Sync-1 hits (handoff) or a fresh stage-2 search. Every word that passes is one
-    event (its bits, its span, the frame's carrier at fc + the measured offset)."""
+    event (its bits, its span, the frame's carrier at fc + the measured offset). `reads`: the frames' samples when the
+    caller has read them (demod_rows)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -232,7 +287,7 @@ def decode_flex(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> D
         fe = s2.front_end(y, fs)
         hits, n_win = s2.search(fe)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
-    frames = [_decode_frame(fe, h) for h in hits[:4]]
+    frames = [_decode_frame(fe, h, reads[i] if reads else None) for i, h in enumerate(hits[:MAX_FRAMES])]
     events = []
     for fi, (h, f) in enumerate(zip(hits, frames)):
         fh = fc + s2.hit_offset_hz(fe, h)
@@ -277,7 +332,7 @@ def decode_flex(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> D
     return d
 
 
-class Flex(Demodulator):
+class Flex(fr.DeviceDemodRows, Demodulator):
     """FLEX paging: frame information word and block 0 (BIW, addresses)."""
 
     waveform_id = WAVEFORM_ID
@@ -305,8 +360,34 @@ class Flex(Demodulator):
         bits = joint_packets(events, search.get("windows", len(events)), search.get("tried", len(events)))
         return bits, bits >= self.OK_MIN_BITS, False
 
+    stage2 = s2.VERIFIER
+
+    def frames_of(self, batch, hs):
+        fl = [(i, h["_row"], x) for i, h in enumerate(hs) for x in h.get("hits", [])[:MAX_FRAMES]]
+        out: list = [[] for _ in hs]
+        if not fl:
+            return out
+        row = np.array([r for _, r, _ in fl], dtype=np.int64)
+        n0, spsd, per = (np.array(v) for v in zip(*[_data_place(batch.fs, x) for _, _, x in fl]))
+        s = batch.memo["soft"]
+        fiw, en = fr.fetch(s.windows(row, [x["row"] for _, _, x in fl], [x["sym"] + s2.FIW_OFFSET for _, _, x in fl], 32),
+                           fr.symbol_means(batch, row, n0, spsd, per, dc=np.array([x["dc_hz"] for _, _, x in fl]), half=(spsd // 2).astype(np.int64)))
+        en = [e[: 2 * int(sp // 2) + 1] for e, sp in zip(en, spsd)]
+        tm = [_timing(e, batch.fs, int(batch.n[r]), x) for e, (_, r, x) in zip(en, fl)]
+        go = [k for k, t in enumerate(tm) if t is not None and t[1] >= 1]
+        sym: dict = {}
+        if go:                                          # every block in the record: the address field's length is not known yet
+            v = fr.fetch(fr.symbol_means(batch, row[go], n0[go] + [tm[k][0] for k in go], spsd[go], [tm[k][1] * per[k] for k in go]))[0]
+            sym = dict(zip(go, v))
+        for k, (i, _, _) in enumerate(fl):
+            out[i].append(_ReadAhead(fiw[k].astype(np.float64), en[k], sym.get(k)))
+        return out
+
+    def decode(self, iq, fs, handoff, fc, data):
+        return decode_flex(iq, fs, handoff, fc=fc, reads=data)
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_flex(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
+        return self.demod_row(iq, fs, fc, ver)
 
 
 DEMODULATOR = Flex()
