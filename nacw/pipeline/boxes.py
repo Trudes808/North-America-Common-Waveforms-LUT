@@ -319,10 +319,10 @@ def _linked(it: Pooled, own_v: list, own_d: list, known: dict, n_known: int):
 def band_cover(events: list, f_lo: float, f_hi: float, min_hz: float = 0.0) -> float:
     """The fraction of the box's width [f_lo, f_hi] the union of these events' bands covers (round 3: a waveform
     labels a box only from BAND_COVER_MIN up; a 1 MHz packet inside a 22 MHz burst box, or twelve 12.5 kHz channels in
-    a 2.7 MHz merged box, are the box's contents, not its label). No box is narrower than the detector's bin (min_hz):
-    one event narrower than a bin explains one bin about its centre, so a 12.5 kHz DMR burst explains the one-bin 98 kHz
-    box the detector drew around it; several narrow events add only their own widths (eight P25 channels in a 23-bin
-    box are its contents, not its label)."""
+    a 2.7 MHz merged box, are the box's contents, not its label). No box is narrower than the step the detector draws
+    boxes at (min_hz: its bin, or the capture's narrowest box, box_quantum): one event narrower than that explains one
+    step about its centre, so a 12.5 kHz DMR burst explains the 98 kHz box the detector drew around it; several narrow
+    events add only their own widths (eight P25 channels in a 23-step box are its contents, not its label)."""
     w = f_hi - f_lo
     if w <= 0:
         return 1.0 if events else 0.0
@@ -392,6 +392,7 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
     cover = _Cover(tracks, observed) if split else None
     row_of = {r["track"]: r for r in rows}
     s1 = stage1_conf or {}
+    quantum = box_quantum(tracks)
     out: dict[int, list[BoxLabel]] = {}
     for t in tracks:
         row = row_of.get(t.tid)
@@ -402,7 +403,7 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
         regs = sorted(t.regions, key=lambda r: (r.t0, r.f_lo))
         labs = []
         for k, reg in enumerate(regs):
-            b = _one_box(reg, t.tid, k, pool, idx, ids, observed, cl, cover)
+            b = _one_box(reg, t.tid, k, pool, idx, ids, observed, cl, cover, quantum.get(float(reg.bin_hz), 0.0))
             if b.level < Level.VERIFIED or (tsup is not None and tsup.always_on and b.level < t_level):
                 t_wave = cl.waveform_id if (cl is not None and t_level >= Level.VERIFIED) else ""
                 if b.contains and b.contains[0][0] != t_wave:
@@ -428,7 +429,26 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
     return out
 
 
-def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identities, observed, track_cl, cover: _Cover | None = None) -> BoxLabel:
+BOX_QUANTUM_MIN_BOXES = 20          # the narrowest box sets the step only among at least this many boxes
+
+
+def box_quantum(tracks: list) -> dict[float, float]:
+    """{detector bin width: the narrowest box the detector drew at that resolution in this capture}: how narrow a box
+    around one emitter can be. Region.bin_hz is the mask's column, but the masks do not draw one-column boxes everywhere
+    (the 2026-11-10 sweep at 25 MSps: 24.4 kHz columns, no box narrower than 97.7 kHz, 116 of 225 boxes on LMR UHF 450
+    exactly that wide around 12.5 kHz channels). With fewer than BOX_QUANTUM_MIN_BOXES boxes the bin is the step;
+    sub-channel regions of --split-wide carry their own resolution and are kept apart."""
+    q: dict[float, list] = {}
+    for t in tracks:
+        for r in t.regions:
+            w = float(r.f_hi - r.f_lo)
+            if w > 0:
+                q.setdefault(float(r.bin_hz), []).append(w)
+    return {k: (max(k, min(ws)) if len(ws) >= BOX_QUANTUM_MIN_BOXES else k) for k, ws in q.items()}
+
+
+def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identities, observed, track_cl, cover: _Cover | None = None,
+             min_hz: float | None = None) -> BoxLabel:
     """The best own evidence of one box over the pool (identity-linked where it helps); with `cover`, also the events
     the detector split over this box and others."""
     b = BoxLabel(reg, tid, k)
@@ -489,7 +509,7 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
         n_ev = max(len(o["v"]), len(o["d"]))
         mine = 1 if (track_cl is not None and it.waveform == track_cl.waveform_id) else 0
         rank = (int(level), mine, 1 if it.role == "ladder" else 0, round(conf, 6), n_ev)
-        cov = band_cover(o["v"] + o["d"], reg.f_lo, reg.f_hi, float(getattr(reg, "bin_hz", 0.0) or 0.0))
+        cov = band_cover(o["v"] + o["d"], reg.f_lo, reg.f_hi, float(min_hz if min_hz is not None else (getattr(reg, "bin_hz", 0.0) or 0.0)))
         b.covers[it.waveform] = max(b.covers.get(it.waveform, 0.0), cov)
         if cov < BAND_COVER_MIN:                            # it is inside the box, not the box: contents
             if level >= Level.VERIFIED:

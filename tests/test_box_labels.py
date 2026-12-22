@@ -409,6 +409,20 @@ def test_an_event_narrower_than_the_detector_bin_counts_one_bin_wide():
     assert bx.band_cover(p25, *box, one_bin) < bx.BAND_COVER_MIN
 
 
+def test_the_box_step_is_the_narrowest_box_of_the_capture_at_its_resolution():
+    """The sweep's masks draw no box narrower than 97.7 kHz at a 24.4 kHz column: the narrowest box sets the step;
+    sub-channel regions (their own resolution) are kept apart; the bin is a floor; a handful of boxes says nothing."""
+    from types import SimpleNamespace as NS
+    r = lambda lo, hi, b: NS(f_lo=lo, f_hi=hi, bin_hz=b)
+    n = bx.BOX_QUANTUM_MIN_BOXES
+    tr = [NS(regions=[r(k * 1e6, k * 1e6 + (1 + k % 3) * 97.7e3, 24.4e3) for k in range(n)]),
+          NS(regions=[r(2e8 + k * 1e5, 2e8 + k * 1e5 + 12.5e3, 3.0e3) for k in range(n)]),
+          NS(regions=[r(3e8 + k * 1e6, 3e8 + k * 1e6 + 1e3, 5e3) for k in range(n)]),
+          NS(regions=[r(4e8, 4e8 + 20e6, 97.7e3)])]
+    assert bx.box_quantum(tr) == {24.4e3: pytest.approx(97.7e3), 3.0e3: pytest.approx(12.5e3), 5e3: pytest.approx(5e3),
+                                  97.7e3: pytest.approx(97.7e3)}
+
+
 def test_a_narrow_event_inside_a_wide_box_is_its_contents_not_its_label():
     """A 1 MHz packet inside a 20 MHz burst box (a BLE packet in a Wi-Fi PPDU box) is the box's contents: the box is
     reported `contains`, never labelled by it; the same packet in a box of its own width labels it."""
