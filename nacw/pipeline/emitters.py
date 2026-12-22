@@ -403,6 +403,18 @@ def _lte_band(e: Emitter, sp: Spectrum) -> None:
     e.f_lo, e.f_hi = e.fc - 0.5 * w, e.fc + 0.5 * w
 
 
+def _lte_apart(cells: list[Emitter]) -> None:
+    """LTE carriers do not overlap: one whose MIB was not read, and whose width came from the spectrum (`_lte_band`), is no wider than its
+    neighbours leave room for (731.5 MHz, 5 MHz wide, ran into the 739 MHz carrier that follows without a gap: 728 to 740.5 MHz)."""
+    for e in cells:
+        if _resource_blocks(e):
+            continue
+        room = min((abs(o.fc - e.fc) - (0.5 * (o.f_hi - o.f_lo) if _resource_blocks(o) else LTE_EDGE) for o in cells if o is not e and abs(o.fc - e.fc) > 1e5),
+                   default=math.inf)
+        w = max([x for x in LTE_WIDTHS if x <= min(e.f_hi - e.f_lo, 2 * room) + 1e3] or [LTE_WIDTHS[0]])
+        e.f_lo, e.f_hi = e.fc - 0.5 * w, e.fc + 0.5 * w
+
+
 def _clip_to_band(e: Emitter) -> None:
     """A carrier measured from the spectrum ends at its record's band: a neighbouring service may follow without a gap."""
     for lo, hi in e.entry.get("freq_ranges_hz", []):
@@ -527,6 +539,8 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
         lte_all = [e for e in known + lte_new if e.waveform == "lte_downlink"]
         for e in lte_all:
             _lte_band(e, sp)
+        _lte_apart(lte_all)
+        for e in lte_all:
             _clip_to_band(e)
         nr = _nr(capiq, bands_of("nr_fr1_dl"), entry_of("nr_fr1_dl"), known)
         found += nr
@@ -593,6 +607,26 @@ def label_tracks(tracks: list, rows: list[dict], emitters: list[Emitter], sp: Sp
                             + ", ".join(f"{e.waveform} {e.fc / 1e6:.4f} MHz {e.level.name.lower()}" for e in es))[:300]
         cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id = lab, lv, float(r["confidence"]), lead.waveform, eid
         cl.verified_by, cl.integrity_bits = r["verified_by"], lead.bits
+        n += 1
+    return n
+
+
+def drop_mixed_variants(tracks: list, rows: list[dict], emitters: list[Emitter]) -> int:
+    """A verified track over carriers of both kinds (a merged PCS downlink: one NR carrier, three LTE carriers) is not all of the variant
+    its ladder found: the label loses it ("cellular_downlink_1900", not ".../NR_FDD"); nacw:emitters names each carrier."""
+    n = 0
+    for t, r in zip(tracks, rows):
+        cl = r.get("_class")
+        if cl is None or cl.level < Level.VERIFIED or not r.get("variant") or cl.waveform_id not in ("lte_downlink", "nr_fr1_dl"):
+            continue
+        held = {e.waveform for e in emitters if e.waveform in ("lte_downlink", "nr_fr1_dl") and t.f_lo <= e.fc <= t.f_hi}
+        if len(held) < 2 or not cl.label.endswith("/" + r["variant"]):
+            continue
+        cl.label = cl.label[: -len(r["variant"]) - 1]
+        cl.variant = r["variant"] = ""
+        r["estimate"] = cl.label if cl.level == Level.CONFIRMED else "~" + cl.label
+        if r.get("_best") is not None:
+            r["_best"].variant = ""
         n += 1
     return n
 

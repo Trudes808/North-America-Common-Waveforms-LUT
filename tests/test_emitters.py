@@ -191,3 +191,34 @@ def test_narrow_channels_of_a_long_look_are_read_to_its_end(tmp_path, library, m
     got = [e for e in found if e.waveform == "p25_phase1"]
     assert len(got) == 1 and abs(got[0].fc - f) < 2e3 and got[0].level == Level.CONFIRMED
     assert min(e.t0 for e in got[0].v.events) > 0.9 * n0 / FS              # in the recording's own time
+
+
+def test_lte_carriers_do_not_overlap(library):
+    """Without a MIB a carrier's width comes from the spectrum; it may not run into a neighbour (731.5 MHz read 728 to 740.5 MHz)."""
+    e = next(x for x in library["entries"] if x["id"] == "cell_700_dl")
+
+    def cell(fc, w, rb=None):
+        d = DemodResult("lte_downlink", True, True, fields={"dl_bandwidth_rb": rb}) if rb else None
+        return em.Emitter("lte_downlink", e, fc, fc - w / 2, fc + w / 2, Level.VERIFIED, 0.99, -50.0, 0.0, "search", d=d)
+    a, b, alone = cell(731.5e6, 18.0e6), cell(739e6, 9e6, 50), cell(751e6, 9.0e6)
+    em._lte_apart([a, b, alone])
+    assert (a.f_lo, a.f_hi) == (729.25e6, 733.75e6) and (b.f_lo, b.f_hi) == (734.5e6, 743.5e6) and alone.f_hi - alone.f_lo == 9.0e6
+    c = cell(731.5e6, 18.0e6)
+    em._lte_apart([c])
+    assert c.f_hi - c.f_lo == 18.0e6                                      # nobody beside it: the spectrum decides
+
+
+def test_a_merged_cellular_box_is_not_of_one_variant(library):
+    from types import SimpleNamespace
+    e = next(x for x in library["entries"] if x["id"] == "cell_1900_dl")
+    t = Track(0, [], f_lo=1930e6, f_hi=1985e6)
+    mk = lambda w, fc: em.Emitter(w, e, fc, fc - 2e6, fc + 2e6, Level.CONFIRMED, 1.0, -50.0, 80.0, "search")  # noqa: E731
+
+    def row():
+        cl = SimpleNamespace(level=Level.CONFIRMED, waveform_id="nr_fr1_dl", label="cellular_downlink_1900/NR_FDD", variant="NR_FDD")
+        return {"variant": "NR_FDD", "estimate": cl.label, "_class": cl, "_best": None}
+    r = row()
+    assert em.drop_mixed_variants([t], [r], [mk("nr_fr1_dl", 1938e6), mk("lte_downlink", 1952e6)]) == 1
+    assert r["estimate"] == r["_class"].label == "cellular_downlink_1900" and r["variant"] == ""
+    r = row()                                                             # one kind only, or the other one outside: it stays
+    assert em.drop_mixed_variants([t], [r], [mk("nr_fr1_dl", 1938e6), mk("lte_downlink", 1990e6)]) == 0 and r["variant"] == "NR_FDD"
