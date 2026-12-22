@@ -45,7 +45,7 @@ from ...core.fec.rs import decode_bits
 from ...core.fec.rs_batch import RsBatch
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import uat_978 as s2
-from ..base import Demodulator, usable_handoff
+from ..base import Demodulator
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 UAT_RATE = s2.UAT_RATE

@@ -378,3 +378,28 @@ def test_lora_blind_search_equals_the_host(bw, sf):
     ok = host[:, 5] > 0
     assert ok[0] and ok[1] and not ok[2] and np.array_equal(host[ok], to_host(dev).T[ok])
     assert not to_host(dev).T[~ok, 1:].any() and lc.CHECK_BITS[int(host[0, 1])] == 1
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("wid", VERIFY)
+def test_degenerate_rows(wid):
+    """Silence, a constant tone, a very short cut and plain noise in one device call: nothing raises (a failure would be a
+    counted fallback) and every row is judged as on the host."""
+    cp = _cp()
+    from nacw.core import stage_engine
+    ver = registry.verifier(wid)
+    fs = cuts(wid, n=2)[0][1]
+    rng = np.random.default_rng(10)
+    n = int(max(0.04 * fs, 6000))
+    noise = (rng.normal(size=n) + 1j * rng.normal(size=n)).astype(np.complex64)
+    Y = [np.zeros(n, dtype=np.complex64), np.exp(0.3j * np.arange(n)).astype(np.complex64), noise[:300], noise]
+    rows = [StageRow(em=None, fc=1e8, n_valid=len(y)) for y in Y]
+    stage_engine.reset_fallbacks()
+    got = ver.verify_rows([cp.asarray(y) for y in Y], fs, rows)
+    for i, (y, r) in enumerate(zip(Y, got)):
+        h = ver.verify_iq(y, fs, 1e8)
+        assert (r.verified, len(r.events or [])) == (h.verified, len(h.events or [])) and not r.evidence.startswith("error"), i
+        d = registry.demodulator(wid).demod_iq(cp.asarray(y), fs, 1e8, None)
+        e = registry.demodulator(wid).demod_iq(y, fs, 1e8, None)
+        assert (d.ok, d.n_ok, d.n_tried) == (e.ok, e.n_ok, e.n_tried), i
+    assert stage_engine.fallback_count() == 0

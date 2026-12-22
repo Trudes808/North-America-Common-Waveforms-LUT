@@ -44,7 +44,7 @@ from ...core.dsp import fsk_rows as fr
 from ...core.fec.crc import crc16_kermit
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import ieee802154_oqpsk as s2
-from ..base import Demodulator, usable_handoff
+from ..base import Demodulator
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 

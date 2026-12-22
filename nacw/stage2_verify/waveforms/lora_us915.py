@@ -217,7 +217,8 @@ def search_batch(x, fs: float, n_valid=None, hyps=None):
             found.append(((bw, sf), xp.stack([row, grid, a, b, hid]), ssum))
         n_search += GRID * np.where(W >= RUN_MIN, W, 0).astype(np.float64) ** 2
     state["n"] = n_search
-    if not found and not jobs:
+    if not found and not jobs:                           # every row too short for any hypothesis
+        state["runs"], state["f_off"] = [0] * R, to_host(f_off).astype(np.float64)
         return [[] for _ in range(R)], state
     if jobs:
         ints, sums = _scan_all(state, jobs)

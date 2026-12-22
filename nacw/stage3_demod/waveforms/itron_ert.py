@@ -45,7 +45,7 @@ from ...core.dsp import fsk_rows as fr
 from ...core.fec.crc import crc16_ccitt_false, crc16_poly
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import itron_ert as s2
-from ..base import Demodulator, usable_handoff
+from ..base import Demodulator
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 ERT_CHIP_RATE = s2.ERT_CHIP_RATE
