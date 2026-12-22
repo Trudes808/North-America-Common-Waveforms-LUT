@@ -197,16 +197,28 @@ def test_nrsc5_default_unchanged():
 
 @pytest.mark.slow
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.xfail(strict=True, reason="F4: ppdu.front_end returns n_phy (the N of the OFDM bound's term A), n_tested and "
-                                       "n_candidates as batch totals (host ints); they must be counted per row (E,)")
 def test_wifi_front_end_counts_per_row(backend):
+    """Phase 8F4: ppdu.front_end counts per row (plateaus examined, synchronised, passing the L-LTF tests: the N of the
+    OFDM bound's term A, PPDUs kept), and each row of a batch split off (Ppdus.split) is the row alone: its counts, its
+    PPDUs and every per-PPDU field on the host (floats to 1e-6 relative)."""
     from nacw.core.wifi import ppdu
+    from nacw.core.wifi.ppdu import _host_fields
     X, fs, _, _ = A.batch_rows("wifi_ofdm_80211ag", 4, "3", "verifier")
     Xb = _on(X, backend)
     fe = ppdu.front_end(Xb, fs)
-    per_row = getattr(fe, "n_phy_rows", None)
-    assert per_row is not None
-    assert [int(v) for v in _to(per_row)] == [int(ppdu.front_end(Xb[b:b + 1], fs).n_phy) for b in range(4)]
+    alone = [ppdu.front_end(Xb[b:b + 1], fs) for b in range(4)]
+    assert [int(v) for v in fe.n_phy_rows] == [a.n_phy for a in alone]
+    assert [int(v) for v in fe.n_tested_rows] == [a.n_tested for a in alone]
+    assert [int(v) for v in fe.n_candidates_rows] == [a.n_candidates for a in alone]
+    assert sum(a.n for a in alone) == fe.n and fe.n > 0
+    for p, a in zip(fe.split(), alone):
+        assert (p.n, p.n_candidates, p.n_tested, p.n_phy, p.n_positions) == (a.n, a.n_candidates, a.n_tested, a.n_phy, a.n_positions)
+        for name, _ in _host_fields(a):
+            u, v = (p.host(name), a.host(name)) if "." not in name else (p.hval(*name.split(".")), a.hval(*name.split(".")))
+            if np.issubdtype(u.dtype, np.floating):
+                np.testing.assert_allclose(u, v, rtol=1e-6, atol=1e-6, err_msg=name)
+            else:
+                assert np.array_equal(u, v), name
 
 
 # ------------------------------------------------------------------------------------------------ phase 8F1: Bluetooth
@@ -365,3 +377,99 @@ def test_broadcast_rows_equal_rows_alone(wid, backend):
         _floats_close(_evs(d.events), _evs(a.events), "demod events")
     if registry.synth(wid).confirm_min_snr_db < 90:      # (NOAA's test signal carries no SAME: it never confirms)
         assert any(d.ok for d in dg)
+
+
+# ------------------------------------------------------------------------------------------------ phase 8F4: Wi-Fi
+WIFI_FE = ("wifi_ofdm_80211ag", "wifi_ht_80211n", "wifi_vht_80211ac", "wifi_he_80211ax", "wifi_eht_80211be",
+           "wifi_direct_nan", "wifi_awdl_apple")
+
+
+def _wifi_cases(wid: str, n: int = 6, seed: int = 84):
+    """n test-transmitter cases of `wid` (every third noise in effect), the odd ones cut to 70 % (rows of two lengths)."""
+    from nacw.core import registry
+    sy = registry.synth(wid)
+    rng = np.random.default_rng(seed)
+    out = []
+    for i in range(n):
+        c = sy.case(rng, 20.0 if i % 3 != 2 else -30.0)
+        if i % 2:
+            c.iq = c.iq[: int(0.7 * len(c.iq))]
+        out.append(c)
+    return out
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("wid", WIFI_FE)
+def test_wifi_rows_equal_rows_alone(wid, backend):
+    """Phase 8F4: a Wi-Fi verifier's native verify_rows over rows of two lengths (one cut twice) gives each row what
+    verify_iq gives on that row alone (verified, events, search sizes, measurements; log10 Pfa to 1e-6); the
+    demodulator's result on each row's verify result equals demod_iq on the row alone."""
+    from nacw.core import registry, stage_engine
+    from nacw.core.capture import SnippetSource
+    from nacw.core.types import StageRow
+    from nacw.core.wifi import ofdm_verify
+    ver, dem = registry.verifier(wid), registry.demodulator(wid)
+    assert ver.rows_native
+    cuts = []
+    for c in _wifi_cases(wid):
+        fc = ver.centres(type("E", (), {"fc": c.fc_hz, "bw": c.bw_hz, "source": None})())[0]
+        y, fs, _ = SnippetSource(c.iq, c.fs, c.fc_hz).extract(fc, ver.bandwidth_hz, ver.oversample)
+        cuts.append((y, fs, fc))
+    cuts.append(cuts[0])
+    fs = cuts[0][1]
+    X = [_on(y, backend) for y, _, _ in cuts]
+    rows = [StageRow(em=None, fc=fc, n_valid=len(y)) for y, _, fc in cuts]
+    with stage_engine.engine("device" if backend == "cupy" else "host"):
+        ofdm_verify.clear_cache()
+        got = ver.verify_rows(X, fs, rows)
+        ofdm_verify.clear_cache()
+        alone = [ver.verify_iq(x, fs, fc) for x, (_, _, fc) in zip(X, cuts)]
+    assert any(r.verified for r in alone) and not all(r.verified for r in alone)
+    for r, a in zip(got, alone):
+        assert (r.verified, r.attempted, r.score, r.evidence) == (a.verified, a.attempted, a.score, a.evidence)
+        assert (r.log10_pfa is None) == (a.log10_pfa is None)
+        if a.log10_pfa is not None:
+            assert abs(r.log10_pfa - a.log10_pfa) <= TOL_LOG10
+        _floats_close(_evs(r.events), _evs(a.events), "events")
+        _floats_close(r.search, a.search, "search")
+        _floats_close(r.measurements, a.measurements, "measurements")
+    for r, a, (_, _, fc) in zip(got, alone, cuts):
+        for v in (r, a):
+            v.handoff.setdefault("fs_hz", fs)
+            v.handoff.setdefault("fc_hz", fc)
+    drows = [StageRow(em=None, fc=fc, n_valid=len(y), ver=v) for (y, _, fc), v in zip(cuts, got)]
+    dg = dem.demod_rows(X, fs, drows)
+    for d, x, (_, _, fc), a in zip(dg, X, cuts, alone):
+        b = dem.demod_iq(x, fs, fc, a)
+        assert (d.ok, d.weak, d.n_ok, d.n_tried, d.payload, d.depth, d.variant, d.evidence) == \
+               (b.ok, b.weak, b.n_ok, b.n_tried, b.payload, b.depth, b.variant, b.evidence)
+        assert abs(d.integrity_bits - b.integrity_bits) <= 1e-6
+        _floats_close(d.fields, b.fields, "fields")
+        _floats_close(_evs(d.events), _evs(b.events), "demod events")
+    assert any(d.ok for d in dg)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_wifi_verify_many_equals_verify_per_emission(backend):
+    """Phase 8F4: verify_many over many emissions (every Wi-Fi verifier's rows of one pass batched on the device engine)
+    equals verify() on each emission alone, for an all-channels generation verifier and a first-verified one."""
+    from nacw.core import registry, stage_engine
+    from nacw.core.wifi import ofdm_verify
+    from nacw.synth.waveforms._base import emission
+    for wid in ("wifi_ofdm_80211ag", "wifi_awdl_apple"):
+        ver = registry.verifier(wid)
+        cases = _wifi_cases(wid, n=5, seed=85)
+        with stage_engine.engine("device" if backend == "cupy" else "host"), stage_engine.stage_scope():
+            ems = [emission(c) for c in cases]
+            ofdm_verify.clear_cache()
+            many = ver.verify_many(ems)
+            ofdm_verify.clear_cache()
+            one = [ver.verify(emission(c)) for c in cases]
+        assert any(r.verified for r in one)
+        for r, a in zip(many, one):
+            assert (r.verified, r.attempted, r.score, r.evidence) == (a.verified, a.attempted, a.score, a.evidence)
+            assert (r.log10_pfa is None) == (a.log10_pfa is None)
+            if a.log10_pfa is not None:
+                assert abs(r.log10_pfa - a.log10_pfa) <= TOL_LOG10
+            _floats_close(_evs(r.events), _evs(a.events), "events")
+            _floats_close(r.search, a.search, "search")

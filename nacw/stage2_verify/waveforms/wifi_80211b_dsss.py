@@ -168,6 +168,10 @@ class Wifi80211bVerifier(Verifier):
     def verify(self, em, cand=None):
         return ofdm_verify.verify_emission(self, em, cand)
 
+    def verify_many(self, ems, cands=None):
+        """Phase 8F4: the Wi-Fi carrier loop over many emissions (ofdm_verify.verify_many)."""
+        return ofdm_verify.verify_many(self, ems, cands)
+
     def verify_iq(self, iq, fs, fc):
         rec = search(iq, fs)
         _, k_hdr, k_sfd = bound(rec)

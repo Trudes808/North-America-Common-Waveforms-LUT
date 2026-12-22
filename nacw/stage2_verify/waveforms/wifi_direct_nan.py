@@ -16,6 +16,7 @@ Events (phase 5F): one per matching PPDU, from its L-STF start to its end per L-
 """
 from __future__ import annotations
 
+from ...core.ble.rows import RowsThroughBatch
 from ...core.wifi import ofdm_verify, special
 from ..base import Verifier
 
@@ -29,7 +30,7 @@ def search(iq, fs: float):
     return ofdm_verify.cached_front_end(iq, fs)
 
 
-class WifiDirectNanVerifier(Verifier):
+class WifiDirectNanVerifier(ofdm_verify.FrontEndRows, RowsThroughBatch, Verifier):
     """Wi-Fi Direct (P2P) and Wi-Fi Aware (NAN) discovery frames: its fixed MAC structure in non-HT OFDM PPDUs on any 20 MHz Wi-Fi channel."""
 
     waveform_id = WAVEFORM_ID
@@ -51,11 +52,13 @@ class WifiDirectNanVerifier(Verifier):
         """(n p)^k / k! over these matching PPDUs, n = the headers decoded in the whole search (special.bound_events)."""
         return special.bound_events(events, search)
 
-    def verify(self, em, cand=None):
-        return ofdm_verify.verify_emission(self, em, cand)
-
+    # phase 8F4: native rows (ofdm_verify.FrontEndRows: every row's front end from ofdm_verify.front_ends, kept per cut and
+    # shared by the seven ids on it; the decoded headers are kept on the front end, special.heads)
     def verify_iq(self, iq, fs, fc):
-        fe = search(iq, fs)
+        return self.verify_front(search(iq, fs), fc)
+
+    def verify_front(self, fe, fc):
+        """The result of one row from its front end and its decoded non-HT headers."""
         ev = special.evidence(fe, PROTOCOLS)
         k = ev["k"]
         events = special.hit_events(fe, ev["hits"], fc, PROTOCOLS)
