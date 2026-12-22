@@ -557,7 +557,8 @@ def _line_track(n_pk, pk_s=0.0004, box_s=0.02, k=20):
     t = Track(0, regs, list(regs), 2457.65e6, 0.3e6, 2457.5e6, 2457.8e6, n_frames_total=k)
     ev = [Event(i * box_s + (j + 0.5) * box_s / n_pk - pk_s / 2, i * box_s + (j + 0.5) * box_s / n_pk + pk_s / 2, 2457.2e6, 2458.2e6, "packet",
                 log10_p=-12.0, bits=24.0) for i in range(k) for j in range(n_pk)]
-    e = {"id": "wifi_2g4", "label": "WiFi_2.4GHz", "temporal": "bursty", "waveforms": ["wifi_ofdm_80211ag"]}
+    e = {"id": "wifi_2g4", "label": "WiFi_2.4GHz", "temporal": "bursty", "waveforms": ["wifi_ofdm_80211ag"],
+         "bandwidth_hz": {"min": 14e6, "nominal": 18e6, "max": 42e6}, "burst_s": {"min": 3e-5, "max": 1e-2}}
     v = VerifyResult("wifi_ofdm_80211ag", True, True, log10_pfa=-50.0, events=ev, search={"n_lsig": 60, "n_class": 30, "bits_a": 18, "bits_b": 9})
     d = DemodResult("wifi_ofdm_80211ag", True, True, integrity_bits=400.0, n_ok=len(ev), events=ev, search={"tried": len(ev)})
     pool = ResultPool()
@@ -570,8 +571,8 @@ def _line_track(n_pk, pk_s=0.0004, box_s=0.02, k=20):
 
 @pytest.mark.parametrize("n_pk,pk_s,theirs", [(3, 0.0004, False), (10, 0.0012, True)])
 def test_a_steady_line_is_not_the_packets_that_cross_it(n_pk, pk_s, theirs):
-    """OTA 2411-2473 MHz: a 2457.6 MHz clock line was on for the whole second, Bluetooth crossed it, and 632 slices of the line read
-    "confirmed Bluetooth". A channel its packets fill most of the time keeps its label."""
+    """5625 MHz: a clock line was on for the whole second, Wi-Fi crossed it, and 41 slices of the line read "confirmed Wi-Fi". A channel its
+    packets fill most of the time keeps its label. What has the width and length of a packet stays a best guess."""
     from nacw.core.types import Level
     from nacw.pipeline import cascade
     t, row, pool, obs = _line_track(n_pk, pk_s)

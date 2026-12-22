@@ -835,13 +835,17 @@ def res_always(t: Track, obs) -> bool:
 
 
 def withdraw_packets(row: dict, boxes: list, pool) -> bool:
-    """Phase 11A: an always-on track that packets confirmed only in passing (Bluetooth crossing a 2457.6 MHz clock line that is on for the whole
-    second) is not theirs: when its own boxes do not carry the label (boxes.unsettled_packets) the track goes back to `signal`, the
-    waveform is listed as found in its band, and its boxes without evidence of their own are open again. True when the row changed."""
+    """Phase 11A: an always-on track that packets confirmed only in passing is not theirs (a clock line at 5625 MHz that Wi-Fi crosses; a 20 MHz
+    merged box over a busy part of 2.4 GHz, to which build_tracks had joined 643 boxes of other packets): when its own boxes do not carry the
+    label (boxes.unsettled_packets) the track goes back to `signal` and the waveform is listed as found in its band. Its boxes without
+    evidence of their own keep the record as a best guess only where they have the width and length of one of its packets
+    (leftovers.fits), else they are open. True when the row changed."""
     from .boxes import HOW_NONE, HOW_TRACK, _is_packets, unsettled_packets
+    from .leftovers import fits
     cl = row.get("_class")
     if cl is None or cl.level < Level.VERIFIED or pool is None or not _is_packets(pool, row.get("entry", "")) or not unsettled_packets(boxes, cl.waveform_id):
         return False
+    entry = next(it.entry for it in pool.items if (it.entry or {}).get("id") == row["entry"])
     if all(w != cl.waveform_id for w, _ in cl.in_band):
         cl.in_band = sorted([*cl.in_band, (cl.waveform_id, cl.level)], key=lambda x: (-int(x[1]), x[0]))
     row["in_band"] = in_band_text(cl.in_band)
@@ -851,7 +855,11 @@ def withdraw_packets(row: dict, boxes: list, pool) -> bool:
     cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id, cl.variant = "signal", Level.DETECTED, 0.0, "", "", ""
     cl.verified_by, cl.integrity_bits, cl.encryption, cl.coexist, cl.payload = "", 0.0, "", [], Payload.NOT_ATTEMPTED
     for b in boxes:
-        if b.how == HOW_TRACK:
+        if b.how != HOW_TRACK:
+            continue
+        if entry.get("bandwidth_hz") and fits(entry, float(b.region.f_hi - b.region.f_lo), float(b.region.dur)):
+            b.label = PREFIX + entry.get("label", "")
+        else:
             b.label, b.level, b.confidence, b.waveform, b.entry, b.how, b.evidence = "signal", Level.DETECTED, 0.0, "", "", HOW_NONE, ""
     return True
 
