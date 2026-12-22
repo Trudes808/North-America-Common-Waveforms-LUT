@@ -207,6 +207,32 @@ _SRC = {
     "errs": ("raw uint32 W, raw uint32 pat, raw int64 at, int64 S1, int64 Wd, int64 BPW, int32 Q, int32 K, int32 Mw, int32 m", "int32 e", """
         long long h = i / K, r = at[h] / S1;
         e = nacw_errs(W, pat, r, at[h] - r * S1, (int)(i - h * K), Q, Wd, BPW, Mw, m);""", _WIN),
+    # symbol means at a fractional symbol period: symbol k starts at floor(n0 + k sp); NaN where it leaves the row
+    "symmeans": ("raw float32 f, raw float64 d, raw int64 t, int64 H, int64 M", "float64 m", """
+        long long h = i / M, k = i - h * M;
+        m = nan("");
+        if (k < t[2 * H + h]) {
+            long long a = (long long)floor(d[h] + (double)k * d[H + h]), w0 = t[3 * H + h], w1 = t[4 * H + h];
+            if (a + w0 >= 0 && a + w1 <= t[H + h]) {
+                double acc = 0.0;
+                for (long long j = a + w0; j < a + w1; ++j) acc += (double)f[t[h] + j];
+                m = acc / (double)(w1 - w0);
+            }
+        }""", ""),
+    # eye energy of those symbols about a DC at the offsets -half .. half: -inf where a symbol leaves the row
+    "eye": ("raw float32 f, raw float64 d, raw int64 t, int64 H, int64 O", "float64 e", """
+        long long h = i / O, o = (i - h * O) - t[5 * H + h], w0 = t[3 * H + h], w1 = t[4 * H + h], n = t[2 * H + h];
+        double acc = 0.0;
+        bool ok = o <= t[5 * H + h];
+        for (long long k = 0; k < n && ok; ++k) {
+            long long a = (long long)floor(d[h] + (double)k * d[H + h]) + o;
+            if (a + w0 < 0 || a + w1 > t[H + h]) { ok = false; break; }
+            double s = 0.0;
+            for (long long j = a + w0; j < a + w1; ++j) s += (double)f[t[h] + j];
+            s = s / (double)(w1 - w0) - d[2 * H + h];
+            acc += s * s;
+        }
+        e = ok ? acc / (double)n : -1.0 / 0.0;""", ""),
     # windows of L values from flat positions g (NaN outside [lo, hi)), stride st
     "take_f": ("raw float32 a, raw int64 t, int64 H, int64 L, int64 st", "float32 v", """
         long long h = i / L, k = t[h] + (i - h * L) * st;
@@ -649,6 +675,25 @@ def soft_rows(f, n, sps: int, step: int = 1, whole: bool = False) -> SoftRows:
     a, c = (0, sps) if whole else (sps // 4, sps - sps // 4)
     _kernel("soft")(f, _i64(ns), N, P, S, sps, step, a, c, v)
     return SoftRows(v, ns, sps, step)
+
+
+def symbol_means(fr: FskRows, row, n0, period, n_sym, dc=None, half=None):
+    """Means of the discriminator over the middle half of each symbol of a stretch that starts at the sample n0 (fractional)
+    of a row with a fractional symbol period: device (H, max n_sym) float64, NaN where a symbol leaves the row. With dc
+    and half: instead, the mean square of those means about dc at every integer offset -half .. half ((H, 2 max half + 1),
+    -inf where a symbol leaves the row or past a stretch's own half)."""
+    import cupy as cp
+    row, n_sym, period = np.asarray(row, dtype=np.int64), np.asarray(n_sym, dtype=np.int64), np.asarray(period, dtype=np.float64)
+    H = len(row)
+    w0, w1 = (period // 4).astype(np.int64), np.array([int(round(p - p // 4)) for p in period.tolist()], dtype=np.int64)
+    cols = [row * fr.N, fr.n[row], n_sym, w0, w1]
+    if dc is None:
+        out = cp.empty((H, int(n_sym.max())), dtype=cp.float64)
+        _kernel("symmeans")(fr.f, cp.asarray(np.concatenate([n0, period])), _i64(*cols), H, out.shape[1], out)
+        return out
+    out = cp.empty((H, 2 * int(np.max(half)) + 1), dtype=cp.float64)
+    _kernel("eye")(fr.f, cp.asarray(np.concatenate([n0, period, dc])), _i64(*cols, half), H, out.shape[1], out)
+    return out
 
 
 def symbols_in_bursts(fr: FskRows, s: SoftRows, off: int):
