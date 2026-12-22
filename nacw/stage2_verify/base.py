@@ -340,6 +340,12 @@ class Verifier:
         cands = list(cands) if cands is not None else [None] * len(ems)
         if type(self).verify is not Verifier.verify:
             return [self.verify(em, c) for em, c in zip(ems, cands)]
+        return self.carrier_loop_many(ems, cands)
+
+    def carrier_loop_many(self, ems: list, cands: list | None = None) -> list[VerifyResult]:
+        """The base carrier loop of verify() over many emissions (verify_many's body; phase 8F2: also called by a waveform
+        whose own verify() wraps the base loop, LTE's memo, from its own verify_many)."""
+        cands = list(cands) if cands is not None else [None] * len(ems)
         from ..core.capture import prefetch_cuts
         t_start = time.time()
         out: list = [None] * len(ems)

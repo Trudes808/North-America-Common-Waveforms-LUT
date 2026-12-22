@@ -434,6 +434,13 @@ def decode_lte(y, fs: float, min_peaks: int = 2, handoff: dict | None = None, ca
     return d
 
 
+def demod_memo(em):
+    """The per-recording memo of demodulator results (8 on the host engine, as before; a ladder round's worth on the
+    device engine, phase 8F2: as s2.verify_memo)."""
+    from ...core.lte import rows as R
+    return source_memo(em.source, WAVEFORM_ID + "/demod", s2.VERIFY_MEMO_DEVICE if R.device_engine() else s2.VERIFY_MEMO)
+
+
 class LteDownlink(Demodulator):
     """PBCH / MIB of an LTE downlink carrier (identity from the PSS / SSS verifier)."""
 
@@ -475,7 +482,7 @@ class LteDownlink(Demodulator):
         if key0 is None:
             return self._demod(em, ver)
         t0 = time.time()
-        memo = source_memo(em.source, WAVEFORM_ID + "/demod", 8)
+        memo = demod_memo(em)
         key = (key0, bool(ver.verified), float(em.f_lo), float(em.f_hi), em.t0, em.t1, em.snr_db)
         hit = memo.get(key)
         if hit is None:
@@ -483,6 +490,12 @@ class LteDownlink(Demodulator):
             memo.put(key, hit)
             return copy_result(hit)
         return copy_result(hit, seconds=time.time() - t0)
+
+    def demod_many(self, ems, vers=None):
+        """demod() of many emissions (phase 8F2: per emission for now; the verifier's batch is what the grouped ladder
+        batches)."""
+        vers = list(vers) if vers is not None else [None] * len(ems)
+        return [self.demod(em, v) for em, v in zip(ems, vers)]
 
     def _demod(self, em, ver=None):
         """The base loop over carrier candidates, counting the carriers whose PBCH was decoded (each is another set of
