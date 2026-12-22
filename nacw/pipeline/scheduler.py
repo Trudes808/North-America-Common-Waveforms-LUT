@@ -6,7 +6,7 @@ what it found in a `Ledger`. It does not care where detections come from: a reco
 in-memory snippet per detection, as ARGUS delivers them (`kind == "snippet"`, a `SnippetSource` per detection).
 
     live = LiveClassifier(library)
-    live.submit(detections, now)         # cheap: the geometry gate only, never a measurement or a decode
+    live.submit(detections, now)         # cheap: the geometry gate only, never a measurement or a decode (its time is charged)
     live.step(budget_s)                  # works the backlog until the budget is spent (checked between attempts)
     live.idle()                          # nothing left that can be worked now
     live.snapshot()                      # ledger + counters (JSON-able)
@@ -17,7 +17,11 @@ The gate, cheapest first
      explained detection of an entry (or one per `spot_check_interval_s`) is measured anyway: a box with a settled
      entry's footprint can still be another waveform (a 1 MHz BR/EDR burst on a BLE advertising channel).
   2. A box with a pending entry's footprint joins it (one pending entry per channel and parameter set).
-  3. Anything else becomes a pending entry, `unmeasured`. Its first work item is the stage-1 measurement and look-up
+  3. A box no entry was seen with (recordings; pipeline.intake, phase 9L): the look-up on its geometry alone says which
+     waveforms it admits. Nothing left to look for at its spot: a re-sighting, explained as in 1. Packet waveforms on a
+     raster (Bluetooth, 802.15.4, P25, DMR, Wi-Fi): a `sighted` entry that waits for a batched search of its channels
+     and is folded into what the search finds. Nothing a stage could test: `unmeasured`, measured last.
+  4. Anything else becomes a pending entry, `unmeasured`. Its first work item is the stage-1 measurement and look-up
      (`intake`), then the novelty test with the descriptor (`Ledger.novelty`): an entry that explains it absorbs it
      (and learns the new footprint), otherwise it stays pending with its parameter set and stage-1 candidates.
 
@@ -32,11 +36,14 @@ formula, the expected channels labelled per second of work:
       C = sum_w learned seconds per second of signal of waveform w x the window of the next attempt (CostModel:
           exponential average of the times this scheduler measured; prior: the stage class's `cost`)
 
-Stage-1 intake (and spot checks, stale re-checks) has first claim on `intake_share` of the time spent in a step; the
-backlog takes the rest and whatever intake leaves. Splitting wide boxes into sub-channels (`pipeline.subchannels`)
-runs only when neither has anything ready, and children stay behind ordinary work.
+Channel searches are scored by the same formula and go first when they label more per second than a measurement
+(Intake._sweep_first). Stage-1 intake (and spot checks, stale re-checks) has first claim on `intake_share` of the time spent
+in a step; the backlog takes the rest and whatever intake leaves. Splitting wide boxes into sub-channels
+(`pipeline.subchannels`) runs only when neither has anything ready, and children stay behind ordinary work; then the
+measurements that can only describe (Intake._low), which go before repeated probes for coexisting waveforms.
 
-Budget: `step(budget_s)` adds the budget to a credit (unused budget carries over, up to `max_credit_s`) and starts
+Budget: everything the loop does is charged to it: the items, the gate (`submit`) and the choice of the next item
+(seconds["gate"], seconds["scheduling"]; phase 9L). `step(budget_s)` adds the budget to a credit (unused budget carries over, up to `max_credit_s`) and starts
 an item only when its expected cost fits the credit (an item that cannot fit even a full credit runs when the credit
 is full). Verifiers are not interruptible, so the budget is checked between items: an item that runs past the credit
 leaves a debt that the next steps pay back (an overrun, counted). Items that wait for credit are counted as deferred;
