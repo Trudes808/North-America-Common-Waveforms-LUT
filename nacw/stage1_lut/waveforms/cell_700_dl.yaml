@@ -20,8 +20,9 @@ descriptor:
   spectral: {carrier_line: false, rolloff: steep}
   timing: {period_s: [{value: 1.0e-3, tol: 0.02}, {value: 10.0e-3, tol: 0.02}], duty: {min: 0.95, max: 1.0}}
 requires: [bandwidth, temporal]
-waveforms: [lte_downlink, lte_m, nr_fr1_dl]
-coexist: [lte_m]                     # an LTE-M cell is an LTE cell: LTE first, LTE-M probed after it settles (live)
+waveforms: [lte_downlink, lte_m, nr_fr1_dl, nbiot]
+coexist: [lte_m, nbiot]              # an LTE-M cell is an LTE cell: LTE first, LTE-M probed after it settles (live); an NB-IoT
+                                     # anchor sits in an LTE carrier's guard band or a PRB of it (seen on air: 755.6 MHz, B13)
 
 synth: {kind: ofdm_continuous, scs_hz: 15.0e3, cp_s: 4.69e-6, bw_hz: [4.5e6, 9.0e6], subframe: true, lte_sync: true, raster_hz: 100.0e3}
 sweep:
