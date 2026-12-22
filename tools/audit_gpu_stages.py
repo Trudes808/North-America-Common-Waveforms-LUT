@@ -431,6 +431,27 @@ def exception_recorder(objs_methods):
                 setattr(obj, meth, own)
 
 
+_RECENTS: dict = {"n_modules": -1, "objs": []}
+
+
+def clear_result_caches() -> None:
+    """Empty the result caches a repeated call would otherwise hit: every core.dsp.recent.RecentResults held at module
+    level (Bluetooth BR/EDR and LE data keep the last band searches there, keyed by source identity and window) and the
+    Wi-Fi front-end and band-cut caches (core.wifi.ofdm_verify._CACHE / _SRC, keyed by the cut array and the source):
+    a repeated call must search again to be timed and counted. Constant tables (lru_cache of templates, codes, plans)
+    stay warm, as they do in a long run."""
+    ov = sys.modules.get("nacw.core.wifi.ofdm_verify")
+    if ov is not None:
+        ov.clear_cache()
+    mods = [m for n, m in list(sys.modules.items()) if n.startswith("nacw.") and m is not None]
+    if len(mods) != _RECENTS["n_modules"]:
+        from nacw.core.dsp.recent import RecentResults
+        _RECENTS["objs"] = [v for m in mods for v in list(vars(m).values()) if isinstance(v, RecentResults)]
+        _RECENTS["n_modules"] = len(mods)
+    for o in _RECENTS["objs"]:
+        o.clear()
+
+
 def call_stages(wid: str, make_em, sync, run_demod: bool = True):
     """Stage 2, then stage 3 when stage 2 verified (or the waveform has no verifier), as cascade.run_stages calls them
     (one BLAS thread): (v, d, seconds of verify, seconds of demod, recorded exceptions, signal seconds, em)."""
@@ -438,6 +459,8 @@ def call_stages(wid: str, make_em, sync, run_demod: bool = True):
     from nacw.core.blas import blas_threads
     ver, dem = registry.verifier(wid), registry.demodulator(wid)
     em = make_em()
+    cand = em.meta.pop("_cand", None)
+    clear_result_caches()
     em.source.clear_memo()
     em.source.reset_served()
     v = d = None
@@ -446,7 +469,7 @@ def call_stages(wid: str, make_em, sync, run_demod: bool = True):
         sync()
         t0 = time.perf_counter()
         try:
-            v = ver.verify(em, em.meta.get("_cand")) if ver is not None else None
+            v = ver.verify(em, cand) if ver is not None else None
         except Exception as ex:  # noqa: BLE001
             rec.append({"in": "verify", "type": type(ex).__name__, "msg": str(ex)[:300], "at": _inner(ex),
                         "tb": traceback.format_exc()[-1500:]})
@@ -640,6 +663,475 @@ def _done_keys(path: Path) -> set:
     return keys
 
 
+
+# ============================================================================================ real captures: the ladder, host and device
+BENCH_CAPTURES = {"fm": "n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1", "cell700": "n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1",
+                  "ism900": "n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1", "adsb": "n320_adsb_dme_1078-1102MHz_c1090M_r24p576M_g60_ch1",
+                  "hdtv": "n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1", "wifi5g": "n320_wifi5g_5170-5190MHz_ch36_c5180M_r20M_g60_ch0",
+                  "cell850ul": "n320_cell850_uplink_825-835MHz_narrow_c830M_r10p24M_g60_ch1",
+                  "ism2g4n": "n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0",
+                  "ism2g4f": "n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0"}       # tools/bench_ladder.CAPTURES
+SLOW_CAPTURES = ("ism2g4f",)
+
+
+@contextlib.contextmanager
+def device_ladder(on: bool):
+    """Inside cascade.apply_ladder and cascade.add_box_labels (stages 2 / 3 of the file pipeline, coexisting waveforms and
+    the box labels' re-scoring included) a CaptureIQ on the CuPy backend serves `extract` from `extract_device`: the
+    stages get the channelizer's own device arrays instead of a host copy. Stage 1 (measure_all) is untouched."""
+    if not on:
+        yield
+        return
+    from nacw.core.capture import CaptureIQ
+    from nacw.pipeline import cascade
+    flag = threading.local()
+    orig_extract = CaptureIQ.extract
+
+    def extract(self, f_abs_center, bw, oversample=2.5, t0=0.0, t1=None):
+        if getattr(flag, "on", 0) and self.backend == "cupy":
+            return self.channelizer().extract(f_abs_center, bw, oversample, t0, t1)
+        return orig_extract(self, f_abs_center, bw, oversample, t0, t1)
+
+    def scoped(fn):
+        def w(*a, **k):
+            flag.on = getattr(flag, "on", 0) + 1
+            try:
+                return fn(*a, **k)
+            finally:
+                flag.on -= 1
+        return w
+    saved = (cascade.apply_ladder, cascade.add_box_labels)
+    CaptureIQ.extract = extract
+    cascade.apply_ladder = scoped(saved[0])
+    cascade.add_box_labels = scoped(saved[1])
+    try:
+        yield
+    finally:
+        CaptureIQ.extract = orig_extract
+        cascade.apply_ladder, cascade.add_box_labels = saved
+
+
+def _jsonable(x):
+    if isinstance(x, dict):
+        return {str(k): _jsonable(v) for k, v in x.items() if not str(k).startswith("_")}
+    if isinstance(x, (list, tuple)):
+        return [_jsonable(v) for v in x]
+    if isinstance(x, (str, int, bool)) or x is None:
+        return x
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    try:
+        return float(x)
+    except Exception:  # noqa: BLE001
+        return str(x)[:80]
+
+
+@contextlib.contextmanager
+def stage_recorder(calls: list | None, errors: list):
+    """Every cascade.run_stages call of a run: its emission (source recording, box, window, spans, SNR gate), candidate
+    and result (summarize) into `calls` (None: not kept), and every exception raised inside a verify_iq / demod_iq (which
+    the stage base classes turn into an "error ..." result) into `errors`."""
+    from nacw.core import registry
+    from nacw.pipeline import cascade
+    orig = cascade.run_stages
+
+    def run_stages(waveform_id, em, cand=None):
+        v, d = orig(waveform_id, em, cand)
+        if calls is not None:
+            src = em.source
+            calls.append({"waveform": waveform_id, "f_lo": em.f_lo, "f_hi": em.f_hi, "t0": em.t0, "t1": em.t1, "snr_db": em.snr_db,
+                          "track": em.track_id, "spans": _jsonable(em.meta.get("spans")),
+                          "cand": None if cand is None else {"entry_id": cand.entry_id, "label": cand.label, "score": float(cand.score),
+                                                             "waveforms": list(cand.waveforms)},
+                          "source": {"path": str(getattr(src, "path", "")), "dtype": getattr(src, "dtype", ""),
+                                     "rate": float(getattr(src, "rate", 0.0)), "fc": float(getattr(src, "fc", 0.0)),
+                                     "max_samples": int(getattr(src, "max_samples", 0) or 0), "backend": getattr(src, "backend", None)},
+                          "result": summarize(v, d)})
+        for r in (v, d):
+            if r is not None and _error_text(r.evidence):
+                errors.append({"waveform": waveform_id, "stage": "verify" if r is v else "demod", "evidence": r.evidence[:200]})
+        return v, d
+    objs = [(registry.verifier(w), "verify_iq") for w in registry.available("verify")] + \
+           [(registry.demodulator(w), "demod_iq") for w in registry.available("demod")]
+    cascade.run_stages = run_stages
+    try:
+        with exception_recorder(objs) as rec:
+            yield rec
+    finally:
+        cascade.run_stages = orig
+
+
+def run_bench_one(look: str, ladder: str, scratch: Path, calls: list | None) -> dict:
+    """One `nacw classify` run of a look (an OTA stress capture with masks M12S, or "<preprocessed root>::<name>"),
+    stage 1 batched on CuPy, stages 2 / 3 on host arrays (ladder="host", today) or on device arrays ("device"), timed per
+    waveform and stage as tools/bench_ladder.py times them; the pinned rows checked for the nine stress captures."""
+    import tempfile
+
+    from nacw import cli
+    from nacw.core.backend import free_pools
+    from nacw.stage1_lut import measure_batch as mb
+    from tools import bench_ladder as bl
+    from tests._helpers import ota_root
+    if "::" in look:
+        root, name = look.split("::", 1)
+        args = ["classify", root, "--select", name]
+        capture = name
+    else:
+        capture = BENCH_CAPTURES.get(look, look)
+        args = ["classify", str(ota_root() / capture), "--masks", "M12S"]
+    old = os.environ.get("NACW_BACKEND")
+    os.environ["NACW_BACKEND"] = "cupy"
+    import cupy
+    sync = (lambda: cupy.cuda.Device().synchronize())
+    report = Path(tempfile.mkdtemp(prefix=f"{capture[:24]}-{ladder}-", dir=scratch))
+    mb.reset_fallbacks()
+    errors: list = []
+    load0 = machine_load()
+    try:
+        with bl.instrumented(sync) as (clock, phases), device_ladder(ladder == "device"), stage_recorder(calls, errors) as exc:
+            t0 = time.perf_counter()
+            try:
+                rc = cli.main(args + ["--no-write", "--attempt-decode", "--quiet", "--report-dir", str(report), "--measure", "batch"])
+            except Exception as ex:  # noqa: BLE001  a device array the pipeline cannot take is a finding
+                rc = f"{type(ex).__name__}: {str(ex)[:200]} at {_inner(ex)}"
+            total = time.perf_counter() - t0
+    finally:
+        if old is None:
+            os.environ.pop("NACW_BACKEND", None)
+        else:
+            os.environ["NACW_BACKEND"] = old
+        free_pools()
+    pinned = capture in BENCH_CAPTURES.values()
+    diffs = (bl.check_rows(capture, "batch", report) if rc == 0 else [f"classify returned {rc}"]) if pinned else []
+    stages = {f"{w}/{s}": {k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()} for (w, s), r in sorted(clock.rows.items())}
+    return {"kind": "bench", "capture": capture, "ladder": ladder, "rc": rc if isinstance(rc, int) else str(rc), "total_s": round(total, 2),
+            "measure_s": round(phases["measure_s"], 2), "ladder_s": round(phases["ladder_s"], 2), "boxes_s": round(phases["boxes_s"], 2),
+            "stages_s": round(sum(r["s"] for r in clock.rows.values()), 2), "pinned": pinned, "pinned_ok": pinned and not diffs and mb.fallback_count() == 0,
+            "n_diffs": len(diffs), "diffs": diffs[:400], "fallbacks": mb.fallback_count(), "stages": stages,
+            "stage_errors": errors[:200], "n_stage_errors": len(errors), "exceptions": exc[:60], "n_exceptions": len(exc),
+            "report": str(report), "load_before": load0, "load_after": machine_load()}
+
+
+def run_bench(a) -> int:
+    scratch = Path(a.scratch)
+    scratch.mkdir(parents=True, exist_ok=True)
+    looks = list(a.looks or [k for k in BENCH_CAPTURES if k not in SLOW_CAPTURES or a.slow])
+    done = set()
+    if a.resume and Path(a.out).exists():
+        for line in Path(a.out).read_text().splitlines():
+            r = json.loads(line)
+            done.add((r["capture"], r["ladder"]))
+    for look in looks:
+        for ladder in a.ladders:
+            cap = BENCH_CAPTURES.get(look, look.split("::")[-1])
+            if (cap, ladder) in done:
+                continue
+            calls = [] if (a.record and ladder == "host") else None
+            r = run_bench_one(look, ladder, scratch, calls)
+            with open(a.out, "a") as fh:
+                fh.write(json.dumps(r, default=str) + "\n")
+            if calls is not None:
+                with open(a.record, "a") as fh:
+                    for c in calls:
+                        c["capture"] = r["capture"]
+                        fh.write(json.dumps(c, default=str) + "\n")
+            top = sorted(r["stages"].items(), key=lambda kv: -kv[1]["s"])[:4]
+            print(f"{r['capture'][:40]:40s} {ladder:6s} measure {r['measure_s']:6.1f} ladder {r['ladder_s']:7.1f} total {r['total_s']:7.1f} "
+                  f"rc {r['rc']} pinned {'-' if not r['pinned'] else ('ok' if r['pinned_ok'] else 'DIFF ' + str(r['n_diffs']))} "
+                  f"stage errors {r['n_stage_errors']} exceptions {r['n_exceptions']} cpu idle {r['load_before']['cpu_idle']} "
+                  f"others {len(r['load_before']['others'])} top: " + ", ".join(f"{k} {v['s']:.1f}" for k, v in top), flush=True)
+    return 0
+
+
+# ============================================================================================ real captures: recorded calls replayed
+def select_calls(path: Path, per_group: int, near: int) -> list[dict]:
+    """The recorded calls worth replaying: per (capture, waveform) up to `per_group` that reached VERIFIED or CONFIRMED and
+    up to `near` that did not verify with a bound between -8 and 0 (near the -4 threshold); each distinct emission once."""
+    seen = set()
+    groups: dict = defaultdict(lambda: {"good": [], "near": []})
+    for line in path.read_text().splitlines():
+        c = json.loads(line)
+        key = (c["capture"], c["waveform"], round(c["f_lo"]), round(c["f_hi"]), c["t0"], c["t1"], json.dumps(c.get("spans")))
+        if key in seen:
+            continue
+        seen.add(key)
+        res = c["result"]
+        g = groups[(c["capture"], c["waveform"])]
+        lp = (res.get("v") or {}).get("log10_pfa")
+        if res.get("level") in ("verified", "confirmed"):
+            g["good"].append(c)
+        elif lp is not None and -8.0 <= lp <= 0.0:
+            g["near"].append(c)
+    out = []
+    for (cap, wid), g in sorted(groups.items()):
+        out += g["good"][:per_group] + g["near"][:near]
+    return out
+
+
+def real_factory(call: dict, capiq, device: bool):
+    from nacw.core.types import Candidate, Emission
+    src = CachedSource(capiq, device)
+    spans = [tuple(x) for x in call["spans"]] if call.get("spans") else None
+    c = call.get("cand")
+
+    def make():
+        cand = Candidate(c["entry_id"], c["label"], c["score"], waveforms=list(c["waveforms"])) if c else None
+        meta = {"_cand": cand}
+        if spans is not None:
+            meta["spans"] = list(spans)
+        return Emission(source=src, f_lo=call["f_lo"], f_hi=call["f_hi"], t0=call["t0"], t1=call["t1"], snr_db=call["snr_db"],
+                        track_id=call["track"], meta=meta)
+    return make
+
+
+def run_real(a) -> int:
+    from nacw.core.backend import free_pools
+    from nacw.core.capture import CaptureIQ
+    calls = select_calls(Path(a.calls), a.per_group, a.near)
+    if a.waveforms:
+        calls = [c for c in calls if c["waveform"] in a.waveforms]
+    print(f"{len(calls)} calls to replay", flush=True)
+    meter = Meter(reps=a.reps, count=not a.no_count)
+    out = Path(a.out)
+    done = _done_keys(out) if a.resume else set()
+    caps: dict = {}
+    for i, c in enumerate(calls):
+        name = f"{c['capture']}#{c['track']}@{c['f_lo'] / 1e6:.4f}-{c['f_hi'] / 1e6:.4f}"
+        if (c["waveform"], name) in done:
+            continue
+        s = c["source"]
+        key = s["path"]
+        if key not in caps:
+            for k in list(caps):                      # one recording's chunk spectra on the device at a time
+                caps.pop(k).free()
+            free_pools()
+            caps[key] = CaptureIQ(Path(s["path"]), s["dtype"], s["rate"], s["fc"], max_samples=s["max_samples"] or (64 << 20), backend="cupy")
+        capiq = caps[key]
+        rec = {"kind": "real", "waveform": c["waveform"], "call": name, "capture": c["capture"], "recorded": c["result"],
+               "box_hz": [c["f_lo"], c["f_hi"]], "load": machine_load()}
+        t0 = time.time()
+        rec["host"] = meter.way(c["waveform"], real_factory(c, capiq, False), False)
+        rec["device"] = meter.way(c["waveform"], real_factory(c, capiq, True), True)
+        rec["cmp"] = compare(rec["host"]["result"], rec["device"]["result"])
+        rec["host_matches_recording"] = compare(c["result"], rec["host"]["result"])["same"]
+        rec["wall_s"] = round(time.time() - t0, 2)
+        with open(out, "a") as fh:
+            fh.write(json.dumps(rec, default=str) + "\n")
+        _progress(dict(rec, case=name[-30:]))
+    meter.close()
+    return 0
+
+
+# ============================================================================================ batched entry points
+def _rows_list(x):
+    return x if isinstance(x, list) else [x]
+
+
+def _h(a):
+    from nacw.core.backend import to_host
+    return to_host(a)
+
+
+def _b_atsc(X, fs, fc):
+    from nacw.stage2_verify.waveforms import atsc_tv as s2
+    from nacw.stage3_demod.waveforms import atsc_tv as s3
+    fe = s2.front_end(X, fs)
+    rs = _rows_list(s2.search(fe))
+    out = []
+    for b, r in enumerate(rs):
+        ev = s2.field_events(fe, fs, fc, r, row=b)
+        lp = s2.VERIFIER.bound_events(ev, {"log10_hyp": r["log10_hyp"]}) if r["compared"] > 0 else None
+        out.append({"verified": lp is not None and lp <= -4.0, "log10_pfa": lp, "n": len(ev),
+                    "_demod": (lambda b=b, r=r: s3.decode_window(fe, r["field_phase"], r["parity0"], row=b)["n_ok"])})
+    return out
+
+
+def _b_noaa(X, fs, fc):
+    from nacw.stage2_verify.waveforms import noaa_weather_radio as s2
+    r = s2.search(s2.front_end(X, fs))
+    out = []
+    for b in range(int(X.shape[0])):
+        good, _, _ = s2.decide(r, b)
+        env = float(r["log10_env"][b])
+        lp = max(env, s2.LOG10_FLOOR) if good else None
+        out.append({"verified": lp is not None and lp <= -4.0, "log10_pfa": lp, "n": int(r["k"][b])})
+    return out
+
+
+def _b_eas(X, fs, fc):
+    from nacw.stage2_verify.waveforms import eas_same_afsk as s2
+    from nacw.stage3_demod.waveforms import eas_same_afsk as s3
+    fe = s2.front_end(X, fs, "narrow")
+    ss = s2.search(fe)
+    out = []
+    for b in range(int(X.shape[0])):
+        v = s2.VERIFIER.result_of(fe, ss, b, "narrow", fc)
+        out.append({"verified": bool(v.verified), "log10_pfa": v.log10_pfa, "n": len(v.events or []),
+                    "_demod": (lambda b=b: int(s3.decode_search(fe, ss, b).n_ok))})
+    return out
+
+
+def _b_hd(X, fs, fc):
+    from nacw.stage2_verify.waveforms import hd_radio_fm as s2
+    rs = _rows_list(s2.search(s2.front_end(X, fs)))
+    return [{"verified": bool(r.get("ok")) and r["best"]["log10_pfa"] <= -4.0, "log10_pfa": r["best"]["log10_pfa"] if r.get("ok") else None,
+             "n": int(r.get("n_sym", 0))} for r in rs]
+
+
+def _b_nr(X, fs, fc):
+    from nacw.stage2_verify.waveforms import nr_fr1_dl as s2
+    from nacw.stage3_demod.waveforms import nr_fr1_dl as s3
+    fe = s2.front_end(X, fs, fc)
+    res = _rows_list(s2.search(fe))
+    dec = {}
+
+    def demod_all():
+        if "o" not in dec:
+            dec["o"] = s3.decode_rows(fe, res)
+        return dec["o"]
+    out = []
+    for b, r in enumerate(res):
+        best = r["best"]
+        lp = min(c["log10_pfa"] for c in r["cells"]) if r["cells"] else None
+        out.append({"verified": bool(r["cells"]), "log10_pfa": lp if lp is not None else (best["log10_pfa"] if best else None),
+                    "n": len(r["cells"]), "_demod": (lambda b=b: len(demod_all()[b]["group"]))})
+    return out
+
+
+def _b_wifi(X, fs, fc):
+    from nacw.core.wifi import ppdu
+    fe = ppdu.front_end(X, fs)
+    E = int(X.shape[0])
+    if not fe.n:
+        return [{"verified": False, "log10_pfa": None, "n": 0, "n_ok": 0} for _ in range(E)]
+    row = _h(fe.row).astype(int)
+    ok = _h(fe.service_ok).astype(bool) if fe.service_ok is not None else np.zeros(len(row), bool)
+    return [{"verified": bool(ok[row == b].any()), "log10_pfa": None, "n": int((row == b).sum()), "n_ok": int(ok[row == b].sum())}
+            for b in range(E)]
+
+
+def _b_lte_ul(X, fs, fc):
+    from nacw.core.lte import uplink as U
+    rows = U.pusch_transmissions(X, fs, band_hz=0.8 * fs)
+    return [{"verified": bool(r), "log10_pfa": (min(x.get("log10_p", 0.0) for x in r) if r else None), "n": len(r)} for r in rows]
+
+
+# waveform -> (adapter, how the rows are cut: "verifier" = the verifier's band and oversampling as tests/test_stages_gpu.py
+# cuts it, "raw" = the test transmitter's own samples; what the entry point covers)
+BATCH = {"atsc_tv": (_b_atsc, "verifier", "front_end + search (+ field_events, bound); demod decode_window(row=b)"),
+         "noaa_weather_radio": (_b_noaa, "verifier", "front_end + search + decide(row)"),
+         "eas_same_afsk": (_b_eas, "verifier", "front_end + search + result_of(row); demod decode_search(row)"),
+         "hd_radio_fm": (_b_hd, "verifier", "front_end + search (rows); stage 3 per emission"),
+         "nr_fr1_dl": (_b_nr, "raw", "front_end + search; demod decode_rows (one polar batch)"),
+         "wifi_ofdm_80211ag": (_b_wifi, "verifier", "ppdu.front_end only (the shared OFDM front end of 7 Wi-Fi ids)"),
+         "lte_ul": (_b_lte_ul, "raw", "core.lte.uplink.pusch_transmissions (the LTE-M helper), not the verifier")}
+
+
+def batch_rows(wid: str, B: int, snr_spec: str, how: str, base_seed: int = 9100):
+    """(X host (B, N), fs, fc, snr) of B test-transmitter cases at one SNR, cut like the verifier cuts (or raw), trimmed
+    to the shortest."""
+    from nacw.core import registry
+    from nacw.core.capture import SnippetSource
+    sy, ver = registry.synth(wid), registry.verifier(wid)
+    snr = float(snr_spec[:-1]) if snr_spec.endswith("a") else float(sy.verify_min_snr_db) + float(snr_spec)
+    cuts, fs, fc = [], None, sy.fc_hz
+    for k in range(B):
+        case = sy.case(np.random.default_rng(base_seed + k), snr)
+        if how == "raw":
+            y, f = case.iq, case.fs
+        else:
+            src = SnippetSource(case.iq, case.fs, case.fc_hz)
+            fc = ver.centres(type("E", (), {"fc": case.fc_hz, "bw": case.bw_hz, "source": src})())[0]
+            y, f, _ = src.extract(fc, ver.bandwidth_hz, ver.oversample)
+        cuts.append(np.asarray(y, dtype=np.complex64))
+        fs = f
+    n = min(len(c) for c in cuts)
+    return np.stack([c[:n] for c in cuts]), float(fs), float(fc), snr
+
+
+def _time_call(fn, sync, reps: int):
+    ts = []
+    out = None
+    for _ in range(max(1, reps)):
+        sync()
+        t0 = time.perf_counter()
+        out = fn()
+        sync()
+        ts.append(time.perf_counter() - t0)
+    return statistics.median(ts), out
+
+
+def _row_summary(rows: list) -> list:
+    return [{k: (_f(v) if k == "log10_pfa" and v is not None else v) for k, v in r.items() if not k.startswith("_")} for r in rows]
+
+
+def run_batch(a) -> int:
+    import cupy
+
+    from nacw.core.backend import free_pools
+    from nacw.core.blas import blas_threads
+    out = Path(a.out)
+    for wid in (a.waveforms or list(BATCH)):
+        fn, how, what = BATCH[wid]
+        for B in a.sizes:
+            X, fs, fc, snr = batch_rows(wid, B, a.snr, how)
+            rec = {"kind": "batch", "waveform": wid, "entry": what, "B": B, "N": int(X.shape[1]), "fs": fs, "snr_db": snr,
+                   "signal_s_per_row": round(X.shape[1] / fs, 6), "load": machine_load()}
+            sync_d, sync_h = _sync_fn(True), (lambda: None)
+            try:
+                with blas_threads(1):
+                    fn(X[:1], fs, fc)                                   # host, one row per call (the pipeline today)
+                    th, host_rows = 0.0, []
+                    for b in range(B):
+                        t, r = _time_call(lambda b=b: fn(X[b:b + 1], fs, fc), sync_h, 1)
+                        th += t
+                        host_rows += r
+                    Xd = cupy.asarray(X)
+                    fn(Xd[:1], fs, fc)                                  # device, one row per call
+                    tg1, dev1_rows = 0.0, []
+                    for b in range(B):
+                        t, r = _time_call(lambda b=b: fn(Xd[b:b + 1], fs, fc), sync_d, 1)
+                        tg1 += t
+                        dev1_rows += r
+                    fn(Xd, fs, fc)                                      # device, the whole batch in one call
+                    tgb, devb_rows = _time_call(lambda: fn(Xd, fs, fc), sync_d, a.reps)
+                    rec.update({"host_s_per_row": th / B, "dev1_s_per_row": tg1 / B, "devB_s_per_row": tgb / B})
+                    if "_demod" in devb_rows[0]:                       # stage 3 from the batched front end
+                        td, nb = _time_call(lambda: [r["_demod"]() for r in devb_rows], sync_d, 1)
+                        th3, nh = _time_call(lambda: [r["_demod"]() for r in host_rows], sync_h, 1)
+                        rec.update({"devB_demod_s_per_row": td / B, "host_demod_s_per_row": th3 / B, "demod_n_host": nh, "demod_n_devB": nb})
+                    if a.count:
+                        c = Cupti()
+                        c.start()
+                        fn(Xd, fs, fc)
+                        sync_d()
+                        rec["cupti_batch"] = c.stop()
+                        c.start()
+                        fn(Xd[:1], fs, fc)
+                        sync_d()
+                        rec["cupti_row"] = c.stop()
+                        c.close()
+                rec["host_rows"], rec["dev1_rows"], rec["devB_rows"] = _row_summary(host_rows), _row_summary(dev1_rows), _row_summary(devb_rows)
+                rec["same_dev1"] = rec["host_rows"] == rec["dev1_rows"]
+                rec["same_devB"] = rec["host_rows"] == rec["devB_rows"]
+                rec["max_d_log10_pfa"] = max([abs(x["log10_pfa"] - y["log10_pfa"]) for x, y in zip(rec["host_rows"], rec["devB_rows"])
+                                              if isinstance(x.get("log10_pfa"), float) and isinstance(y.get("log10_pfa"), float)] or [0.0])
+            except Exception as ex:  # noqa: BLE001
+                rec["error"] = f"{type(ex).__name__}: {str(ex)[:200]} at {_inner(ex)}"
+                rec["tb"] = traceback.format_exc()[-1500:]
+            free_pools()
+            with open(out, "a") as fh:
+                fh.write(json.dumps(rec, default=str) + "\n")
+            if "error" in rec:
+                print(f"{wid:22s} B={B:3d} ERROR {rec['error']}", flush=True)
+            else:
+                print(f"{wid:22s} B={B:3d} N={rec['N']:8d} host {rec['host_s_per_row'] * 1e3:8.1f} ms/row  dev1 {rec['dev1_s_per_row'] * 1e3:8.1f}  "
+                      f"devB {rec['devB_s_per_row'] * 1e3:8.1f}  x{rec['host_s_per_row'] / rec['devB_s_per_row']:.1f} vs host, "
+                      f"x{rec['dev1_s_per_row'] / rec['devB_s_per_row']:.1f} vs dev1; same {rec['same_dev1']}/{rec['same_devB']} "
+                      f"max dlog10Pfa {rec['max_d_log10_pfa']:.2g}", flush=True)
+    return 0
+
+
 # ============================================================================================ machine state
 def cpu_idle(seconds: float = 0.5) -> float:
     """Share of CPU time idle over `seconds` (/proc/stat); the load average on this machine is inflated by stuck
@@ -700,9 +1192,39 @@ def main(argv=None) -> int:
     s.add_argument("--host-only", action="store_true")
     s.add_argument("--resume", action="store_true", help="skip (waveform, case) pairs already in --out")
     s.add_argument("--out", required=True)
+    b = sub.add_parser("bench", help="the stress captures' ladder with stage-2/3 arrays on the host and on the device")
+    b.add_argument("--looks", nargs="*", help=f"short names ({', '.join(BENCH_CAPTURES)}) or '<preprocessed root>::<look name>'")
+    b.add_argument("--slow", action="store_true", help="include the 100 MSps capture")
+    b.add_argument("--ladders", nargs="*", default=["host", "device"], choices=["host", "device"])
+    b.add_argument("--scratch", required=True, help="report folders of the runs")
+    b.add_argument("--record", default=None, help="write every stage call of the host runs here (for `real`)")
+    b.add_argument("--resume", action="store_true")
+    b.add_argument("--out", required=True)
+    r = sub.add_parser("real", help="recorded stage calls replayed, host against device")
+    r.add_argument("--calls", required=True, help="the --record file of `bench`")
+    r.add_argument("--per-group", type=int, default=6, help="verified / confirmed calls per (capture, waveform)")
+    r.add_argument("--near", type=int, default=3, help="unverified calls with a bound in [-8, 0] per (capture, waveform)")
+    r.add_argument("--waveforms", nargs="*")
+    r.add_argument("--reps", type=int, default=3)
+    r.add_argument("--no-count", action="store_true")
+    r.add_argument("--resume", action="store_true")
+    r.add_argument("--out", required=True)
+    t = sub.add_parser("batch", help="batched entry points: host one row per call, device one row, device the batch")
+    t.add_argument("--waveforms", nargs="*", choices=list(BATCH))
+    t.add_argument("--sizes", nargs="*", type=int, default=[8, 32])
+    t.add_argument("--snr", default="3", help="relative to verify_min_snr_db, or NNa absolute")
+    t.add_argument("--reps", type=int, default=3)
+    t.add_argument("--count", action="store_true", help="CUPTI counts of one batch call and one row call")
+    t.add_argument("--out", required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "batch":
+        return run_batch(a)
     if a.cmd == "synth":
         return run_synth(a)
+    if a.cmd == "bench":
+        return run_bench(a)
+    if a.cmd == "real":
+        return run_real(a)
     return 2
 
 
