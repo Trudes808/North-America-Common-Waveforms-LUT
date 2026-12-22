@@ -602,3 +602,40 @@ The box summary changed accordingly. Of the five other captures, none changed.
     comb keeps its label.
   - The 2.4 GHz panels: 70 and 117 tracks confirmed, the boxes unchanged.
 - `docs/figures/stages_file_ism900_sweep.jpg`: the two sweep looks.
+
+### Hand-in: suites (once, on the tree with main `9bdc131` merged; load 400-500 from other agents)
+| suite | result |
+|---|---|
+| fast suite, NumPy, GPU tests off | 1876 passed, 188 skipped, 0 failed |
+| live tests (`tests/test_live_*`, slow and data included) | 48 passed |
+| real captures, all nine (100 MSps included), `legacy` and `batch-numpy` | 18 passed |
+| real captures, all nine, `batch-cupy` and `batch-cupy-device` | 18 passed |
+| synthetic set, 189 captures, `legacy` and `batch-numpy` | 2 passed |
+| synthetic set, `batch-cupy` and `batch-cupy-device` | 2 passed |
+| negative sets and box-level negatives, full (`-m "slow or not slow"`) | 1723 passed, 1 skipped |
+| beacon tests, round trip, the real looks | 28 passed |
+| GPU tests: beacon, `test_stage_rows`, `test_row_independence`, `test_stages_gpu` (filtered) | 59 passed, 6 xfailed |
+
+So the ISM 900 real-capture test passes under the four engines, and so do the other eight captures. The Bluetooth and
+cellular rows of main `9bdc131` match except for the rows the track rule changes on purpose.
+
+Main then moved to `a1c7d07` (broadcast). It is merged too (`ed4d09b`). The only conflict was the native lists of
+`tests/test_stage_rows.py`, which keep the beacon. On that tree:
+- fast suite: 1880 passed, 201 skipped, 0 failed;
+- the FM, HDTV, ISM 900 and 2.4 GHz narrow captures under `legacy` and `batch-numpy`: 8 passed;
+- the same under the two CuPy engines: see the last line of this section.
+
+The long suites were not repeated.
+
+### Commits of round 3
+| commit | what |
+|---|---|
+| `240d2b2` | the record, the library tests, and the track-share rule (provisional 0.05) |
+| `a136cf9` | `tools/evaluate_box_rows.py` categories |
+| `68c86ad` | re-pin of the stress captures, with the changes file |
+| `01d84eb` | figures |
+| `2d1d910` | re-pin of the synthetic set |
+| `63271cc` | report draft |
+| `755984e` | merge of main `9bdc131` |
+| `ed4d09b` | merge of main `a1c7d07` |
+| this commit | report |
