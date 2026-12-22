@@ -623,7 +623,7 @@ Main then moved to `a1c7d07` (broadcast). It is merged too (`ed4d09b`). The only
 `tests/test_stage_rows.py`, which keep the beacon. On that tree:
 - fast suite: 1880 passed, 201 skipped, 0 failed;
 - the FM, HDTV, ISM 900 and 2.4 GHz narrow captures under `legacy` and `batch-numpy`: 8 passed;
-- the same under the two CuPy engines: see the last line of this section.
+- the same under `batch-cupy` and `batch-cupy-device`: 8 passed.
 
 The long suites were not repeated.
 
