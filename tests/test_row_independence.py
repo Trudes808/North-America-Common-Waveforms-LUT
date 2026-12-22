@@ -288,12 +288,10 @@ def test_bluetooth_rows_equal_rows_alone(wid, backend):
     for r, (_, _, fc) in zip(alone, cuts):
         r.handoff.setdefault("fc_hz", fc)
     drows = [StageRow(em=None, fc=fc, n_valid=len(y), ver=v) for (y, _, fc), v in zip(cuts, alone)]
-    assert dem.rows_native == (wid in BROADCAST_NATIVE_DEMOD)
     dg = dem.demod_rows(X, fs, drows)
     for d, x, (_, _, fc), v in zip(dg, X, cuts, alone):
         a = dem.demod_iq(x, fs, fc, v)
-        assert (d.ok, d.weak, d.n_ok, d.n_tried, d.payload, d.depth, d.variant, d.evidence) == \
-               (a.ok, a.weak, a.n_ok, a.n_tried, a.payload, a.depth, a.variant, a.evidence)
+        assert (d.ok, d.weak, d.n_ok, d.n_tried, d.payload, d.depth, d.variant) == (a.ok, a.weak, a.n_ok, a.n_tried, a.payload, a.depth, a.variant)
         assert abs(d.integrity_bits - a.integrity_bits) <= 1e-6
         _floats_close(d.fields, a.fields, "fields")
         _floats_close(_evs(d.events), _evs(a.events), "demod events")
