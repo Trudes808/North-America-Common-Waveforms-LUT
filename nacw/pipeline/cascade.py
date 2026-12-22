@@ -791,11 +791,11 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         label_boxes_from(by_tid, emitters, spectrum)
         for r in rows:
             r["_emitters_of"] = {id(b.region): annotation(emitters, b.region.f_lo, b.region.f_hi) for b in by_tid.get(r["track"], [])}
-    n_art, t_art = 0, time.time()
+    n_art, n_band, t_art = 0, 0, time.time()
     if iq is not None and library is not None and estimates and not band_evidence:
-        # phase 11A: last of all, a box nothing labelled that a receiver artefact explains
-        from .artefacts import label_artefacts, radio_of_recording
-        n_art, art = label_artefacts(by_tid, iq, library, radio_of_recording(iq.path), (cap or {}).get("artefacts"))
+        # phase 11A: last of all, a box nothing labelled that a receiver artefact, or a burst's licensed band, explains
+        from .artefacts import label_open, radio_of_recording
+        n_art, n_band, art = label_open(by_tid, iq, library, radio_of_recording(iq.path), (cap or {}).get("artefacts"))
         if cap is not None:
             cap["artefacts"] = art
     t_art = time.time() - t_art
@@ -811,7 +811,7 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         r["_box_of"] = {id(b.region): b for b in bs}
     from .boxes import box_event_counts
     stats = {"seconds": round(time.time() - t0, 3), "pooled": len(pool) if pool is not None else 0, "box_events": box_event_counts(by_tid),
-             **({"artefact_boxes": n_art, "artefact_seconds": round(t_art, 3)} if n_art else {})}
+             **({"artefact_boxes": n_art, "licensed_band_boxes": n_band, "open_seconds": round(t_art, 3)} if n_art or n_band else {})}
     if pool is not None and len(pool):
         t1 = time.time()
         stats["events"] = event_coverage(pool, obs, tracks)

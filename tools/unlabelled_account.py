@@ -33,6 +33,7 @@ import numpy as np
 from nacw.core.capture import CaptureIQ
 from nacw.core.library import load_library
 from nacw.pipeline import artefacts as af
+from nacw.pipeline.leftovers import fits
 from tools.wideband_looks import Look, discover
 from tools.wideband_scorecard import SITES, TRUTH, expected, superseded
 
@@ -134,14 +135,6 @@ def num(r: dict, k: str, default: float = 0.0) -> float:
         return default
 
 
-def shape_fits(e: dict, w: float, dur: float, obw: float) -> bool:
-    """Could a burst of this width and length be this record's (loosely: a mask box is wider than its burst)?"""
-    bw, b = e.get("bandwidth_hz"), e.get("burst_s")
-    ok_w = not bw or (bw["min"] * 0.5 <= max(w, obw) and min(w, obw or w) <= bw["max"] * 1.3)
-    ok_t = not b or (b["min"] * 0.4 <= dur <= b["max"] * 1.5 + 60e-6)
-    return ok_w and ok_t
-
-
 @lru_cache(maxsize=1)
 def library() -> dict:
     return load_library()
@@ -194,13 +187,10 @@ def account(b: dict, m: dict, c: dict) -> tuple[int, str, str]:
     obw = num(m, "obw_hz", w)
     if real:
         why = "after the analysed part" if late else "in the analysed part"
-        fit = [e for e in ours if shape_fits(e, w, dur, obw)]
-        nr = next((e for e in ours if "nr_fr1_dl" in e["waveforms"] and e["temporal"] == "tdd"), None)
-        if not fit and nr and w >= 4e6 and dur >= 25e-6:              # a carrier with little traffic sends single OFDM symbols (33 us)
-            return 2, f"{nr['label']}, single symbols: {why}", seen
+        fit = [e for e in ours if fits(e, w, dur, obw)]
         if fit:
             return 2, f"{fit[0]['label'] if len(fit) == 1 else '2.4 GHz ISM' if 2.4e9 < f < 2.4835e9 else fit[0]['label']}: {why}", f"{seen}; fits " + ", ".join(e["label"] for e in fit)
-        fit = [e for e in others if shape_fits(e, w, dur, obw)]
+        fit = [e for e in others if fits(e, w, dur, obw)]
         if ours and num(m, "around_on_db") >= 0.5 * on:
             return 2, f"piece of a wider burst in {ours[0]['label']}'s band: {why}", f"{seen}; the 10 MHz around it switch on with it (+{num(m, 'around_on_db'):.1f} dB)"
         if fit:
@@ -217,7 +207,7 @@ def account(b: dict, m: dict, c: dict) -> tuple[int, str, str]:
     if hump >= HUMP_DB:
         if ours:
             cont = [e for e in ours if e["temporal"] == "continuous" or not e.get("burst_s") or e["burst_s"]["max"] >= 0.2]
-            if cont and shape_fits({**cont[0], "burst_s": None}, w, dur, obw):
+            if cont and fits({**cont[0], "burst_s": None}, w, dur, obw):
                 return 2, f"{cont[0]['label']}: weak steady carrier not verified", f"{hump:.1f} dB above its surroundings in the average, {w / 1e6:.2f} MHz wide"
         return 0, "steady band of unknown source", f"{hump:.1f} dB above its surroundings in the average, {w / 1e6:.2f} MHz wide"
     return 4, "noise: nothing above the noise in time or in the average", f"{seen}, step {sigma:.1f} sigma, {hump:.1f} dB in the average"

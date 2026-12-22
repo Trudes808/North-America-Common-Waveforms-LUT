@@ -7,7 +7,7 @@ always there stands out by 10 to 70 dB, and by where they lie: on multiples of a
 `clock_grids`), on a regular comb of about 1 MHz (receiver_spur_comb), or at the tuned centre (receiver_dc_spur).
 
 `find_lines(iq)` lists the steady lines; `Grids` names the clock of a frequency; `fit_comb` finds the comb. `measure_box` measures
-one detector box in the recording. `label_artefacts` gives a box that every other rule left open the artefact's label as a
+one detector box in the recording. `label_open` gives a box that every other rule left open the artefact's label as a
 best guess (CANDIDATE, never more) when the line explains it:
   * the box covers the line and holds no burst: its band carried the same power just before and after it (`on_db`), and in the
     averaged spectrum lines of the named kinds hold at least LINE_SHARE of the box's power above the noise; or
@@ -377,29 +377,34 @@ def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, se
 RECORD_OF = {"centre": "receiver_dc_spur", "comb": "receiver_spur_comb", "clock": "receiver_clock_line"}
 
 
-def label_artefacts(by_tid: dict, iq, library: dict, radio: str, art: Artefacts | None = None) -> tuple[int, Artefacts | None]:
-    """The boxes every other rule left open (how = none) that an artefact explains take its record's label as a best guess.
-    Returns (boxes labelled, the artefacts)."""
+def label_open(by_tid: dict, iq, library: dict, radio: str, art: Artefacts | None = None) -> tuple[int, int, Artefacts | None]:
+    """The boxes every other rule left open (how = none): one that an artefact explains takes its record's label as a best guess,
+    then one that is a burst in a band licensed to one service takes that service's (pipeline.leftovers).
+    Returns (artefact boxes, licensed-band boxes, the artefacts)."""
     from .confidence import CANDIDATE_CONF_CAP
-    todo = [(bs, i) for bs in by_tid.values() for i, b in enumerate(bs)
-            if b.level == Level.DETECTED and not b.contains and b.region.f_hi - b.region.f_lo <= MAX_LINE_BOX_HZ]
+    from .leftovers import exclusive_record, label_licensed
+    todo = [(bs, i) for bs in by_tid.values() for i, b in enumerate(bs) if b.level == Level.DETECTED and not b.contains]
     if not todo:
-        return 0, art
+        return 0, 0, art
     labels = {e["id"]: e["label"] for e in library["entries"]}
     art = art or Artefacts.of(iq, library, radio, float(todo[0][0][todo[0][1]].region.bin_hz))
     n = 0
+    left, measured = [], {}
     for bs, i in todo:
         b = bs[i]
         r = b.region
         lo, hi, col = float(r.f_lo), float(r.f_hi), float(r.bin_hz)
-        if not art.in_box(lo, hi, col)[0] and not is_centre(lo, hi, art.av.fc, col):
-            continue                                                       # nothing there to explain it: no need to measure
+        line = hi - lo <= MAX_LINE_BOX_HZ and (bool(art.in_box(lo, hi, col)[0]) or is_centre(lo, hi, art.av.fc, col))
+        if not line and exclusive_record(library, lo, hi) is None:
+            continue                                                       # no rule could name it: no need to measure
         m = measure_box(iq, float(r.t0), float(r.t0 + r.dur), lo, hi, col, float(r.row_s), 1 << 18)
-        ex = explains(art, m, lo, hi, col, float(r.dur))
+        ex = explains(art, m, lo, hi, col, float(r.dur)) if line else None
         if ex is None:
+            left.append((bs, i))
+            measured[id(r)] = m
             continue
         rec = RECORD_OF[ex[0]]
         bs[i] = replace(b, label="~" + labels.get(rec, rec), level=Level.CANDIDATE, entry=rec, how=HOW_ARTEFACT, waveform="",
                         evidence=ex[1], confidence=min(GUESS, CANDIDATE_CONF_CAP))
         n += 1
-    return n, art
+    return n, label_licensed(left, measured, iq, library), art

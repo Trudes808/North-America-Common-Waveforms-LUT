@@ -148,8 +148,8 @@ def add_classify(sub) -> None:
                     help="analyse only the first 64 Mi samples of a longer recording (the behaviour before phase 11A; by default the "
                          "whole recording is gone through in windows, pipeline.windows)")
     ap.add_argument("--no-artefacts", action="store_true",
-                    help="leave the boxes that lie on the receiver's own lines open (default: a best guess at receiver_clock_line, "
-                         "spur_comb or DC_spur_LO_leakage, pipeline.artefacts)")
+                    help="leave open the boxes no stage labelled that lie on the receiver's own lines (default: a best guess at receiver_clock_line, "
+                         "spur_comb or DC_spur_LO_leakage, pipeline.artefacts) or are bursts in a band licensed to one service (pipeline.leftovers)")
     ap.add_argument("--measure", choices=mb.ENGINES, default=None,
                     help="SDW measurement: batch (all tracks at once, NumPy or CuPy per NACW_BACKEND) or legacy (measure_track "
                          "per track); default $NACW_MEASURE, else batch")
