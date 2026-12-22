@@ -2276,11 +2276,14 @@ class LiveClassifier(Intake, LiveEmitters):
         verifier or demodulator) that the stack at its spot does not hold yet: an FM station's HD Radio sidebands and
         the SAME bursts in its audio. Alternatives (P25 or DMR on one land-mobile channel) stay the ladder's business."""
         rec = self._records.get(e.library_entry)
-        if rec is None or not rec.get("coexist"):
+        co = list((rec or {}).get("coexist") or [])
+        if e.waveform_id == "lte_downlink" and "nbiot" not in co and self._emitter_entry(e):
+            co.append("nbiot")                           # an anchor in the guard band or beside the carrier (emitters.find_emitters looks there too)
+        if not co:
             return []
         held = {x.waveform_id for x in self.ledger.overlap(e.f_lo, e.f_hi, ("settled", "parked", "pending"))
                 if x.waveform_id and (x.eid == e.eid or x.parent == e.eid or (x.channel and e.channel and abs(x.channel[0] - e.channel[0]) < 1.0))}
-        return [w for w in cascade.protocols_for_entry(rec["id"], {"waveforms": rec["coexist"]}) if w not in held]
+        return [w for w in cascade.protocols_for_entry(rec["id"], {"waveforms": co}) if w not in held]
 
     def _retry_s(self, w: str, e: Entry | None = None) -> float | None:
         rec = self._records.get(e.library_entry, {}) if e is not None else {}
@@ -2391,6 +2394,8 @@ class LiveClassifier(Intake, LiveEmitters):
                 start = max(start, self.now - self.cfg.iq_horizon_s - d.src_t0)
             view = WindowSource(d.source, start, end)
         lo, hi = (e.channel[0] - 0.5 * e.channel[1], e.channel[0] + 0.5 * e.channel[1]) if e.channel else (e.f_lo, e.f_hi)
+        if w == "nbiot" and e.carrier:                   # the carrier and its surroundings: the anchor may sit outside it
+            lo, hi = min(e.carrier[0] - 0.5 * e.carrier[1], e.fc - 5e6), max(e.carrier[0] + 0.5 * e.carrier[1], e.fc + 5e6)
         em = Emission(source=view, f_lo=lo, f_hi=hi, snr_db=e.params.snr_db, track_id=None)
         return eid, e, L, view, em, Candidate(e.library_entry, e.label, min(e.confidence, 0.95), waveforms=[w])
 
@@ -2417,6 +2422,8 @@ class LiveClassifier(Intake, LiveEmitters):
             fc = (v.handoff.get("fc_hz") if (v is not None and v.verified) else None) or ((dd.fields or {}).get("fc_hz") if dd is not None and dd.ok else None)
             if fc is not None and obj is not None and _channelized(obj) and getattr(obj, "bandwidth_hz", 0):
                 ch = (float(fc), float(obj.bandwidth_hz))
+            if w == "nbiot" and v is not None and v.verified and v.events:
+                ch = (0.5 * (v.events[0].f_lo + v.events[0].f_hi), BAND[w])
             if sib is None:
                 self.stats["siblings_found"] += 1
                 sib = self.ledger.add(Entry(self.ledger.new_id(), [Footprint(fp.f_lo, fp.f_hi, fp.bin_hz, fp.n) for fp in e.footprints], Params(**vars(e.params)),

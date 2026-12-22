@@ -455,9 +455,9 @@ def main(argv=None) -> int:
     results = {}
     for band in a.band:
         stem, cap = load_band(band)
-        rep = find_report(reports / band if reports and (reports / band).is_dir() else reports, stem)
-        if a.reference_file_mode and rep is not None and (refs := file_references(rep)):
-            results[band] = {"stem": stem, "refs": refs, "reference": {"budget": "file mode", "from_file": str(rep)}, "budgets": {}}
+        report = find_report(reports / band if reports and (reports / band).is_dir() else reports, stem)
+        if a.reference_file_mode and report is not None and (refs := file_references(report)):
+            results[band] = {"stem": stem, "refs": refs, "reference": {"budget": "file mode", "from_file": str(report)}, "budgets": {}}
         elif band in earlier:
             refs = earlier[band]["refs"]
             results[band] = {"stem": stem, "refs": refs, "reference": dict(earlier[band]["reference"], from_file=a.reference_from), "budgets": {}}
@@ -472,8 +472,8 @@ def main(argv=None) -> int:
         for b, rep in [(b, k) for b in a.budgets for k in range(a.repeat_1x if b == 1 else 1)]:
             live, res, wall, m = run(stem, cap, b, a.loops, a.engine, overrides=overrides)
             s = summarise(live, res, wall, m, refs, b)
-            if rep is not None:
-                s["file_mode"] = against_file(live, rep)
+            if report is not None:
+                s["file_mode"] = against_file(live, report)
                 fm = s["file_mode"]
                 print(f"{band} {b:g}x against file mode: emitters {json.dumps({k: v for k, v in fm.get('emitters', {}).items() if k != 'rows'})}; boxes {json.dumps(fm['boxes'])}", flush=True)
             results[band]["budgets"][f"{b:g}" + (f" #{rep + 1}" if rep else "")] = s
