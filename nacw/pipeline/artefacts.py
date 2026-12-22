@@ -154,6 +154,7 @@ class Grids:
         e = next((x for x in library["entries"] if x.get("clock_grids")), None)
         self.entry = e
         self.usable = float(((e or {}).get("usable_hz") or {}).get(radio, 0.0))
+        self.fixed = [float(f) for f in ((e or {}).get("fixed_lines_hz") or {}).get(radio, [])]
         self.grids = [g for g in (e or {}).get("clock_grids", []) if radio and g["radio"] in ("any", radio)]
 
     def bands(self, lo: float, hi: float) -> list[tuple[float, float, dict]]:
@@ -175,6 +176,8 @@ class Grids:
             k = round(f / s)
             if k >= 1 and abs(f - k * s) <= max(1.0 * df, (g["tol_ppm"] + 0.5 * g.get("spread_ppm", 0.0)) * 1e-6 * f):
                 return f"{g['name']} x {k}"
+        if any(abs(f - x) <= 20e3 for x in self.fixed):
+            return "known spur of the radio x 1"
         return ""
 
 

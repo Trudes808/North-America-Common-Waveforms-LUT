@@ -126,6 +126,12 @@ def test_grids_rarely_catch_a_random_line(library):
     assert af.Grids(library, "").grids == []
 
 
+def test_the_known_spurs_of_each_radio(library):
+    n, x = af.Grids(library, "n320"), af.Grids(library, "x310")
+    assert all(n.name(f, 100.0) for f in (99.54e6, 2455.0e6, 2457.95e6)) and not n.name(2456.5e6, 100.0)
+    assert x.name(1800e6, 100.0) and not x.name(1801e6, 100.0) and not x.name(99.54e6, 100.0)
+
+
 def test_a_line_past_the_usable_band_is_read_where_it_folded_from(library):
     g = af.Grids(library, "x410")
     assert g.name(1741.5487e6, 938.0) == "" and "156.25 MHz Ethernet clock x 8" in g.folded(1741.5487e6, 938.0, 1500e6, 491.52e6)
