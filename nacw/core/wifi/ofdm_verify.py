@@ -44,8 +44,9 @@ from collections import Counter
 import numpy as np
 
 from ..backend import to_host, xp_of
-from ..dsp.recent import RecentResults, cut_key
+from ..dsp.recent import cut_key
 from . import detect, ppdu
+from .rows import CutCache
 
 # ------------------------------------------------------------------------------------------ channel plan (US)
 CH_2G4 = tuple(2412e6 + 5e6 * k for k in range(11))                                      # channels 1-11
@@ -249,7 +250,7 @@ def verify_emissions(ver, ems: list, cands: list | None = None) -> list:
 # band, the valid length, the stage engine), whichever id runs first computing it. FRONTS_SIZE covers every 20 MHz
 # channel of a 2.4 GHz capture (11) and the 5 GHz channels of a 100 MSps look.
 FRONTS_SIZE = 16
-FRONTS = RecentResults(size=FRONTS_SIZE)
+FRONTS = CutCache(FRONTS_SIZE)
 CUT_BANDWIDTH_HZ, CUT_OVERSAMPLE = 20e6, 1.0
 FE_ROW_BYTES_FACTOR = 12.0       # device bytes held by ppdu.front_end per byte of its rows (measured, see the report)
 

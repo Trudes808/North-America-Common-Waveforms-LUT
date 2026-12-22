@@ -55,4 +55,28 @@ def host_many(arrays: list) -> list:
     return out
 
 
-__all__ = ["host_many"]
+class CutCache:
+    """core.dsp.recent.RecentResults that also forgets the entries of sources that no longer exist when it stores a new
+    one (a front end holds its cut's 20 MSps samples: a capture's entries must not outlive it, phase 8F4)."""
+
+    def __init__(self, size: int):
+        from ..dsp.recent import RecentResults
+        self._r = RecentResults(size=size)
+
+    def get(self, source, key: tuple):
+        return self._r.get(source, key)
+
+    def put(self, source, key: tuple, value) -> None:
+        d = self._r._d
+        for k in [k for k, (ref, _) in d.items() if ref() is None]:
+            del d[k]
+        self._r.put(source, key, value)
+
+    def clear(self) -> None:
+        self._r.clear()
+
+    def __len__(self) -> int:
+        return len(self._r._d)
+
+
+__all__ = ["host_many", "CutCache"]
