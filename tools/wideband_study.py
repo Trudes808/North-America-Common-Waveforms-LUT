@@ -187,6 +187,10 @@ def _cell(xs: list[dict]) -> str:
 def report(rows: list[dict], before: list[dict] | None = None) -> str:
     # only what the source recording holds: the survey reached verified there
     pick = lambda rs: [r for r in rs if r["kind"] == "emitter" and RANK.get(r["source_level"], 0) >= RANK["verified"]]  # noqa: E731
+    n_b = {r["look"] for r in before or []}
+    if before is not None:                                # like with like: a waveform's two rows count the same looks
+        both = [r for r in rows if r["look"] in n_b]
+        before = [r for r in before if r["look"] in {x["look"] for x in rows}]
     L = [f"{len({r['look'] for r in rows})} looks. Cell: with a box / best guess or better / verified or better / confirmed, of the emitters in "
          "the look [verified / confirmed on the source recording with the band handed over].", ""]
     for title, bins, key in (("Offset from the centre (fraction of the rate; 0.40 is the usable edge)", OFFSETS, lambda r: abs(r["offset"])),
@@ -194,7 +198,7 @@ def report(rows: list[dict], before: list[dict] | None = None) -> str:
         heads = [f"{a / 1e6:g}-{b / 1e6:g}" if bins is RATES else f"{a:g}-{b:g}" for a, b in bins]
         L += [f"### {title}", "", "| waveform | " + " | ".join(heads) + " | all |", "|---|" + "---|" * (len(bins) + 1)]
         for w in sorted({r["waveform"] for r in pick(rows)}):
-            for tag, rs in (("", rows), (" (before)", before or [])):
+            for tag, rs in (("", rows), *(((" (now, same looks)", both), (" (before)", before)) if before is not None and len(both) < len(rows) else ((" (before)", before or []),))):
                 xs = [r for r in pick(rs) if r["waveform"] == w]
                 if xs:
                     L.append(f"| {w}{tag} | " + " | ".join(_cell([r for r in xs if a <= key(r) < b]) for a, b in bins) + f" | {_cell(xs)} |")
