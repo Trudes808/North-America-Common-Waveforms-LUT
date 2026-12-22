@@ -170,11 +170,14 @@ class CaptureIQ:
             self._whole = None
 
     def extract(self, f_abs_center: float, bw: float, oversample: float = 2.5, t0: float = 0.0, t1: float | None = None):
-        """Band-pass + mix + decimate by overlap-save FFT: returns (y complex64, fs, t_start_s)."""
+        """Band-pass + mix + decimate by overlap-save FFT: returns (y complex64, fs, t_start_s). NumPy arrays, except
+        inside a stage-2/3 call on the device engine (core.stage_engine) with the CuPy backend: the channelizer's own
+        CuPy arrays (the same values, without the copy to the host)."""
         if self.backend not in (None, "legacy"):
+            from . import stage_engine
             from .backend import to_host
             y, fs, ts = self.channelizer().extract(f_abs_center, bw, oversample, t0, t1)
-            return to_host(y), fs, ts
+            return (y if stage_engine.device_arrays() else to_host(y)), fs, ts
         q = 1
         target = oversample * bw
         while self.rate / (q * 2) >= target and q * 2 <= CHUNK // 32:
@@ -225,7 +228,19 @@ class SnippetSource:
         return self.n / self.rate
 
     def extract(self, f_center: float, bw: float, oversample: float = 2.5, t0: float = 0.0, t1: float | None = None):
-        """Same contract as CaptureIQ.extract: (y complex64 at fs ~ oversample x bw, fs, t_start_s)."""
+        """Same contract as CaptureIQ.extract: (y complex64 at fs ~ oversample x bw, fs, t_start_s). Inside a stage-2/3
+        call on the device engine (core.stage_engine) with the CuPy backend the cut is uploaded (one copy of the band,
+        not of the snippet)."""
+        y, fs, ts = self._extract(f_center, bw, oversample, t0, t1)
+        from . import stage_engine
+        if stage_engine.device_arrays():
+            from .backend import default_xp, to_xp
+            xp = default_xp()
+            if xp is not np:
+                y = to_xp(y, xp)
+        return y, fs, ts
+
+    def _extract(self, f_center: float, bw: float, oversample: float, t0: float, t1: float | None):
         df = f_center - self.fc
         if abs(df) + 0.5 * bw > 0.5 * self.rate * (1.0 + 1e-9):
             raise OutOfSpan(f"{f_center / 1e6:.6f} MHz +- {bw / 2e3:.1f} kHz is not inside the snippet "

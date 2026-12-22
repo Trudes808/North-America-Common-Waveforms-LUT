@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .core import registry
+from .core import registry, stage_engine
 from .core.capture import CaptureIQ
 from .core.library import DEFAULT_LIBRARY, check_manifest, load_library, load_manifest
 from .core.sigmf_io import ALTERNATIVES_SEP, collect_inputs, regions_from_masks, regions_from_preprocessed, regions_from_sigmf, write_labels
@@ -61,16 +61,16 @@ def cmd_classify(a) -> int:
         if a.select and not any(s in stem for s in a.select):
             continue
         t0 = time.time()
-        with mb.engine(a.measure):
+        with mb.engine(a.measure), stage_engine.engine(a.stages):
             tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode,
                                                            a.max_decode_tracks, band_evidence=a.band_evidence,
                                                            box_estimates=not a.no_box_estimates)
-        all_rows.extend(rows)
-        if a.split_wide:
-            from .pipeline.subchannels import split_capture
-            ctx = (cap.get("box_stats") or {}).get("_ctx") or {}
-            split_rows.extend(split_capture(stem, cap, tracks, rows, library, a.margin, a.attempt_decode, pool=ctx.get("pool")))
-            cascade.relabel_boxes(stem, cap, tracks, rows, a.quiet)                # the parents' boxes, with the sub-channels pooled
+            all_rows.extend(rows)
+            if a.split_wide:
+                from .pipeline.subchannels import split_capture
+                ctx = (cap.get("box_stats") or {}).get("_ctx") or {}
+                split_rows.extend(split_capture(stem, cap, tracks, rows, library, a.margin, a.attempt_decode, pool=ctx.get("pool")))
+                cascade.relabel_boxes(stem, cap, tracks, rows, a.quiet)                # the parents' boxes, with the sub-channels pooled
         (report_dir / f"sdw_{stem}.json").write_text(json.dumps({"tracks": sdws, "band": band}, default=cascade._json_default))
         if not a.quiet:
             c = Counter(r["estimate"] for r in rows)
@@ -136,6 +136,9 @@ def add_classify(sub) -> None:
     ap.add_argument("--measure", choices=mb.ENGINES, default=None,
                     help="SDW measurement: batch (all tracks at once, NumPy or CuPy per NACW_BACKEND) or legacy (measure_track "
                          "per track); default $NACW_MEASURE, else batch")
+    ap.add_argument("--stages", choices=stage_engine.ENGINES, default=None,
+                    help="arrays stages 2 / 3 are handed: device (the CuPy backend's own arrays, the default when the backend is CuPy) or "
+                         "host (NumPy, the exact reference); default $NACW_STAGES, else device with CuPy, host otherwise")
     ap.add_argument("--data-root", action="append", default=None, help=DATA_ROOT_HELP)
     ap.add_argument("--split-wide", action="store_true", help="also cut unlabelled or very wide tracks into sub-channels (pipeline.subchannels) "
                     "and classify each child; child rows (track <parent>.<k>) are added to lut_regions.csv only")
@@ -384,7 +387,8 @@ def cmd_live(a) -> int:
         return 1
     led = Ledger.load(a.ledger_in) if a.ledger_in else None
     live = LiveClassifier(library, ledger=led, config=LiveConfig(split_wide=a.split_wide, spot_check_every=a.spot_check_every))
-    res = replay(live, plays, a.budget_fraction, quiet=a.quiet, drain_s=a.drain_s)
+    with stage_engine.engine(a.stages):
+        res = replay(live, plays, a.budget_fraction, quiet=a.quiet, drain_s=a.drain_s)
     out = Path(a.report_dir).expanduser()
     out.mkdir(parents=True, exist_ok=True)
     live.ledger.save(out / "ledger.json")
@@ -410,6 +414,9 @@ def add_live(sub) -> None:
     ap.add_argument("--split-wide", action=argparse.BooleanOptionalAction, default=True, help="background splitting of wide detections")
     ap.add_argument("--spot-check-every", type=int, default=50)
     ap.add_argument("--drain-s", type=float, default=0.0, help="keep working this many stream seconds after the last play")
+    ap.add_argument("--stages", choices=stage_engine.ENGINES, default=None,
+                    help="arrays stages 2 / 3 are handed: device (the CuPy backend's own arrays, the default when the backend is CuPy) or "
+                         "host (NumPy, the exact reference); default $NACW_STAGES, else device with CuPy, host otherwise")
     ap.add_argument("--ledger-in", default=None, help="start from a saved ledger (a restart keeps what was learned)")
     ap.add_argument("--report-dir", required=True)
     ap.add_argument("--quiet", action="store_true")

@@ -87,6 +87,11 @@ class Emission:
         return self.source.extract(self.fc if f_center is None else f_center, self.bw if bw is None else bw,
                                    oversample, self.t0 if t0 is None else t0, self.t1 if t1 is None else t1)
 
+    def cut_key(self, f_center: float, bw: float, oversample: float = 2.5) -> tuple:
+        """The key of a cut in `cache` (extract_cached): the band, the emission's window and the stage engine."""
+        from .stage_engine import array_kind
+        return ("extract", float(f_center), float(bw), float(oversample), self.t0, self.t1, array_kind())
+
     def extract_cached(self, f_center: float, bw: float, oversample: float = 2.5, min_s: float = 0.0):
         """`extract` over the emission's own time window, remembered in `cache`: a verifier and the demodulator of
         the same waveform cut the same band once (stage 2 hands its band to stage 3 without a second extraction).
@@ -95,8 +100,12 @@ class Emission:
         recording (t1 None) whose source analyses only part of it (a CaptureIQ past max_samples: 0.137 s of a 491.52 MSps
         second) gets this band cut from the whole recording instead (`source.whole()`) when the analysed part is
         shorter than `min_s`; the longer cut replaces the short one under the same key, so the demodulator decodes the
-        band the verifier saw. A window given explicitly (t1 set: a live detection, a snippet) is never extended."""
-        key = ("extract", float(f_center), float(bw), float(oversample), self.t0, self.t1)
+        band the verifier saw. A window given explicitly (t1 set: a live detection, a snippet) is never extended.
+
+        Phase 8P: inside a stage-2/3 call on the device engine (core.stage_engine) the source serves device arrays;
+        the key carries the engine (stage_engine.array_kind), so a host cut is never handed to the device engine or
+        the reverse."""
+        key = self.cut_key(f_center, bw, oversample)
         if key not in self.cache:
             self.cache[key] = self.extract(f_center, bw, oversample)
         y, fs, _ = self.cache[key]

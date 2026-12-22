@@ -140,6 +140,13 @@ class Verifier:
         """Carrier centres worth trying for this detector box."""
         return centres_for(self.centre_rule, em.fc, em.bw, em.source.rate)
 
+    @staticmethod
+    def engine_key() -> str:
+        """The stage engine whose arrays a result is computed from (core.stage_engine.array_kind): the part of the key of
+        every cache of results a waveform keeps across calls, so a host result never answers the device engine."""
+        from ..core.stage_engine import array_kind
+        return array_kind()
+
     def merge_search(self, searches: list[dict]) -> dict:
         """The size of one search over several channels: every size summed (counts of windows, candidates or tries add
         under the union bound; log10 hypothesis counts add because each channel chose its own), the keys named in

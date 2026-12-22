@@ -38,7 +38,7 @@ import time
 
 import numpy as np
 
-from ..core import registry
+from ..core import registry, stage_engine
 from ..core.blas import blas_threads
 from ..core.capture import CaptureIQ
 from ..core.channels import centres_for
@@ -82,9 +82,12 @@ def run_stages(waveform_id: str, em: Emission, cand: Candidate | None = None):
 
     Both stages run with one BLAS thread (phase 7S, core/blas.py): their linear algebra is small (an equaliser's
     solve, a Viterbi's branch metrics per step) and OpenBLAS's 20 threads spin against each other and the machine's
-    load on it (a (512 x 2) @ (2 x 128) product: 19 us on one thread, 2.9 ms on 20 at load 46)."""
+    load on it (a (512 x 2) @ (2 x 128) product: 19 us on one thread, 2.9 ms on 20 at load 46).
+
+    Phase 8P: both run inside core.stage_engine.stage_scope(): on the device engine (the default with the CuPy backend,
+    `--stages`, NACW_STAGES) every band they cut from the recording is a CuPy array."""
     ver_obj, dem_obj = registry.verifier(waveform_id), registry.demodulator(waveform_id)
-    with blas_threads(1):
+    with blas_threads(1), stage_engine.stage_scope():
         v = ver_obj.verify(em, cand) if ver_obj is not None else None
         d = None
         if dem_obj is not None and (v is None or v.verified):
@@ -288,10 +291,10 @@ def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict
         st = _stage(pr)
         if getattr(st, "all_channels", False):              # every channel the box covers (phase 6G): keyed by all of them
             cands = st.centres(Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi))
-            key = (pr, tuple(cands)) if cands else None
+            key = (pr, tuple(cands), stage_engine.array_kind()) if cands else None
         else:
             cands = centre_for(pr, t.fc, t.bw, capiq.rate)
-            key = (pr, cands[0]) if cands else None
+            key = (pr, cands[0], stage_engine.array_kind()) if cands else None
     if key is not None and key in cache:
         v, d = cache[key]
     else:

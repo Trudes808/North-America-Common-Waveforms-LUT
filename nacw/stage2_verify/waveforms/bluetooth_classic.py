@@ -432,7 +432,7 @@ class BluetoothClassicVerifier(Verifier):
     def verify(self, em, cand=None):
         """Base-class verify, remembered per (capture, time window, channels, SNR skip): the result depends on nothing
         else, so a second track on the same channel gets a copy instead of a second search."""
-        key = (em.t0, em.t1, tuple(self.centres(em, cand)), em.snr_db is not None and em.snr_db < self.min_snr_db)
+        key = (em.t0, em.t1, tuple(self.centres(em, cand)), em.snr_db is not None and em.snr_db < self.min_snr_db, self.engine_key())
         r = _RECENT.get(em.source, key)
         if r is None:
             r = super().verify(em, cand)
