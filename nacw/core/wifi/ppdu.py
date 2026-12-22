@@ -159,6 +159,20 @@ def _pilots(n_sym: int, first: int, xp):
     return wseq.pilots(n_sym, first=first, xp=xp)
 
 
+def count_rows(rows, E: int):
+    """(E,) int64: how many entries of `rows` (row indices 0..E-1) fall in each row. NumPy: np.bincount. CuPy: an integer
+    scatter-add, because cupy.bincount reads the largest index back to size its output (two synchronising reads per
+    call, measured with CUPTI); integer atomics give the same counts in any order."""
+    xp = xp_of(rows)
+    if xp is np:
+        return np.bincount(rows, minlength=E)
+    import cupyx
+    out = xp.zeros(E, dtype=xp.int64)
+    if int(rows.shape[0]):
+        cupyx.scatter_add(out, rows.astype(xp.int64), xp.ones(rows.shape, dtype=xp.int64))
+    return out
+
+
 # ============================================================================================ 2. L-STF candidates
 def stf_candidates(x2, block: int = 1 << 20, per_row: bool = False):
     """Plateaus of the lag-16 repetition in every row of x2 (E, N) at 20 MSps that are followed by a lag-64
@@ -205,7 +219,7 @@ def stf_candidates(x2, block: int = 1 << 20, per_row: bool = False):
     kk = xp.nonzero(keep)[0]
     n_plateaus = int(kk.shape[0])
     rr, s0, s1 = r.row[kk], r.start[kk], r.end[kk]
-    plateaus_rows = xp.bincount(rows_b[rr], minlength=E) if per_row else None
+    plateaus_rows = count_rows(rows_b[rr], E) if per_row else None
     # L-LTF long symbols start ~ plateau start + 192 (+-64 for the plateau's own uncertainty)
     offs = xp.arange(96, 290, 2, dtype=xp.int64)
     pos = xp.clip(s0[:, None] + offs[None, :], 0, m64.shape[1] - 1)
@@ -428,7 +442,7 @@ def front_end(iq, fs: float, max_candidates: int | None = None) -> Ppdus:
         C = max_candidates
     if C == 0:
         return _finish(_empty(xp, x20, E, N, n_plateaus, 0), [cand_rows, zE, zE, zE])
-    tested_rows = xp.bincount(rows, minlength=E)
+    tested_rows = count_rows(rows, E)
     # 3. timing (L-LTF correlation), fine CFO, the two channel-blind L-LTF tests
     seg0 = starts - PRE
     seg, _ = _gather_rows(x20, rows, seg0, SEG)
@@ -451,7 +465,7 @@ def front_end(iq, fs: float, max_candidates: int | None = None) -> Ppdus:
         out = _empty(xp, x20, E, N, n_plateaus, C * (2 * LTF_HALF_WIDTH + 1))
         out.n_tested = C
         return _finish(out, [cand_rows, tested_rows, zE, zE])
-    phy_rows = xp.bincount(rows[phy], minlength=E)
+    phy_rows = count_rows(rows[phy], E)
     seg, rows, seg0, ltf, cfo, H52, nv, comp, nc64 = (a[phy] for a in (seg, rows, seg0, ltf, cfo, H52, nv, comp, nc64))
     ltfm = ft.metric[phy]
     # 4. L-SIG and the following symbols, equalised and phase-tracked
@@ -533,7 +547,7 @@ def front_end(iq, fs: float, max_candidates: int | None = None) -> Ppdus:
     out.service_ok, out.service_seed = svc_ok, seed
     out.duration_us, out.end = take(dur), take(end)
     out.sym_eq = xe
-    return _finish(out, [cand_rows, tested_rows, phy_rows, xp.bincount(out.row, minlength=E)])
+    return _finish(out, [cand_rows, tested_rows, phy_rows, count_rows(out.row, E)])
 
 
 def _host_fields(out: Ppdus) -> list:
