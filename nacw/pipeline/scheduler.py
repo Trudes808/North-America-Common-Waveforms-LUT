@@ -763,12 +763,14 @@ class LiveClassifier(Intake):
                 out.append((2 + 0.5 * r[0] + 1e-3 * max(min(r[1], 0.0), -400.0), -s, "attempt", e.eid))
             else:
                 out.append((0, -s, "attempt", e.eid))
-        for (eid, w), due in self._sib_queue.items():                 # co-resident waveforms: behind ordinary work
+        sibs: dict = {}                                               # co-resident waveforms: behind ordinary work, those of one
+        for (eid, w), due in self._sib_queue.items():                 # entry together (they read one cut and its front end)
             e = self.ledger.entries.get(eid)
             if e is None or due > self.now or not self._sib_ready(e, w):
                 continue
             p = self.cost.p_success(w, e.params.snr_db, int(e.absent.get(w, {}).get("n", 0)))
-            out.append((1, -0.5 * p / max(self.cost.attempt_s([w], self._sib_window(e, w)), 1e-3), "sibling", (eid, w)))
+            sibs.setdefault(eid, []).append((-0.5 * p / max(self.cost.attempt_s([w], self._sib_window(e, w)), 1e-3), (eid, w)))
+        out += [(1, min(x[0] for x in rows), "sibling", key) for rows in sibs.values() for _, key in rows]
         for eid, due in self._follow_queue.items():                  # identity follow-ups: behind the co-resident probes
             e = self.ledger.entries.get(eid)
             if e is None or due > self.now or not self._follow_ready(e):

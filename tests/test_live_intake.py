@@ -185,3 +185,111 @@ def test_footprint_index_is_geometry_match():
             assert {e.eid for e in got[k]} == {e.eid for e in want}
         es[int(rng.integers(100))].add_footprint(2.41e9, 2.4123e9, 97.7e3)
         led.remove(es[int(rng.integers(100, 119))].eid)
+
+
+def test_a_waveform_that_fits_as_well_keeps_its_boxes_until_it_is_searched_for(world):
+    """BR/EDR is held; a box that fits LE data and BR/EDR equally is explained only when LE data was searched for to the end, one
+    that fits BR/EDR clearly better as soon as LE data was looked for once."""
+    world({2430.0: BR})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False))
+    end = run(live, [[det(2430.0, 1000, 0.02 * i, i)] for i in range(10)], 1.0)
+    d = det(2430.0, 1100, end, 10)
+    s = live.sight(d)
+    s.waveforms, s.keys = ["bluetooth_classic", "bluetooth_le_data"], [("bluetooth_classic", 2430e6), ("bluetooth_le_data", 2430e6)]
+    s.records["bluetooth_le_data"] = {"id": "bluetooth_le"}
+    le = live._channel("bluetooth_le_data", 2430e6)
+    s.score = {"bluetooth_classic": 0.89, "bluetooth_le_data": 0.89}
+    assert live.known(d, s) == ([], "channel not searched yet")
+    le.n = 1
+    assert live.known(d, s) == ([], "a waveform that fits as well is still searched for")
+    s.score["bluetooth_le_data"] = 0.5
+    assert live.known(d, s)[1] == "channel"
+    s.score["bluetooth_le_data"] = 0.89
+    le.done = True
+    assert live.known(d, s)[1] == "channel"
+
+
+def test_a_sub_channel_that_names_nothing_is_not_measured(world):
+    w = world({2440.5: {"label": None}})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False))
+    live.submit([det(2440.5, 9000, 0.0, 0)], 0.02, "A")
+    parent, = live.ledger.entries
+    kid = det(2440.5, 100, 0.0, 0)
+    kid.parent = parent
+    lab, = live.submit([kid], 0.02, "A", count_frame=False)
+    assert lab.status == "dropped" and len(live.ledger) == 1 and live.stats["children_dropped"] == 1 and not w.measures
+
+
+def test_the_ladder_does_not_repeat_a_search(world):
+    """A box whose geometry named nothing, whose measurement names a waveform its channel was already searched for without
+    success: parked, not laddered; a waveform nobody searched for is tried."""
+    w = world({2440.0: {"label": None, "later": {"label": "Bluetooth_BR_EDR", "waveform": "bluetooth_classic", "waveforms": ["bluetooth_classic"]}},
+               100.0: {"label": None, "later": {"label": "FM", "waveform": "fm_broadcast"}}})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False))
+    live.submit([det(2440.0, 1000, 0.0, 0), det(100.0, 200, 0.0, 0)], 0.02, "A")
+    assert all(e.sighting["low"] for e in live.ledger.entries.values())
+    c = live._channel("bluetooth_classic", 2440e6)
+    c.n, c.done = 1, True
+    w.later |= {2440.0, 100.0}
+    live.step(10.0)
+    live.submit([], 1.0, "A")
+    live.step(10.0)
+    assert sorted(w.measures) == [100.0, 2440.0] and {k for k, _, _ in w.calls} == {100.0}
+    assert {e.label: e.state for e in live.ledger.entries.values()} == {"Bluetooth_BR_EDR": "parked", "FM": "settled"}
+
+
+def test_searches_go_first_by_what_they_label_per_second(world):
+    """A due search goes before a measurement that labels less per second, and before spot checks beyond check_min_share; a second
+    look for a waveform the band has hardly shown goes behind coexisting waveforms (queue class 1)."""
+    world({2430.0: BR})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False))
+    live.submit([det(2430.0, 1000, 0.12, 6)], 0.14, "A")
+    cls, score, kind, key = live._sweep_items()[0]
+    assert (cls, kind, key[0]) == (0, "sweep", "bluetooth_classic") and live._top_sweep == pytest.approx(-score)
+    live.cost.stage1_entry_s = 0.1
+    assert live._sweep_first(("measure", "E1"))
+    live.cost.stage1_entry_s = 1e-3
+    assert not live._sweep_first(("measure", "E1")) and not live._sweep_first(("recheck", "E1"))
+    live._budget_total = 1.0
+    assert not live._sweep_first(("spot", 0))                               # the checks have had less than their least share
+    live.seconds["spot"] = 0.05
+    assert live._sweep_first(("spot", 0))
+    live.cost.sweep["bluetooth_classic"] = [50, 0.05, 0, 50]
+    live._channel("bluetooth_classic", 2430e6).n = 1
+    live.now = 1.0
+    assert live._sweep_items()[0][0] == 1
+
+
+def test_a_snippet_is_measured_as_before(world):
+    """A snippet holds its own packet only: no channel to search, the measured path."""
+    from nacw.pipeline.scheduler import snippet_detection
+    w = world({2430.0: BR})
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False))
+    d = snippet_detection(np.zeros(2000, np.complex64), 2e6, 2430e6, 2429.5e6, 2430.5e6, 0.0)
+    live.submit([d], 0.02, "A")
+    assert not live.ledger.entries[next(iter(live.ledger.entries))].sighting
+    live.step(1.0)
+    assert w.measures == [2430.0] and not w.sweeps and w.calls
+
+
+def test_the_network_next_door_is_not_a_second_one():
+    from nacw.pipeline.intake import _shared
+    a = [(0.0, 1e-3), (5e-3, 6e-3), (9e-3, 9.5e-3)]
+    assert _shared(a, [(0.0, 1e-3), (5.1e-3, 6e-3), (20e-3, 21e-3)]) == pytest.approx(2 / 3)
+    assert _shared(a, [(1.1e-3, 4.9e-3)]) == 0.0
+
+
+def test_spot_checks_of_channel_entries_measure_nothing_while_the_verifier_finds_them(world, monkeypatch):
+    from nacw.core import registry
+    from nacw.core.types import VerifyResult
+    w = world({2430.0: BR})
+    real = registry.verifier("bluetooth_classic")
+    found = [True]
+    monkeypatch.setattr(real, "verify_many", lambda ems, cands: [VerifyResult("bluetooth_classic", True, found[0]) for _ in ems], raising=False)
+    monkeypatch.setattr(real, "verify", lambda em, cand=None: VerifyResult("bluetooth_classic", True, found[0]), raising=False)
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=10, split_wide=False))
+    end = run(live, [[det(2430.0, 1000, 0.02 * i, i)] for i in range(40)], 1.0)
+    assert live.stats["spot_ok"] >= 2 and not w.measures and len(live.ledger) == 1
+    found[0] = False                                                         # the verifier misses: the measured check decides, as before
+    run(live, [[det(2430.0, 1000, end + 0.02 * i, 40 + i)] for i in range(40)], 1.0, t0=end)
+    assert w.measures and live.stats["spot_new"] >= 1
