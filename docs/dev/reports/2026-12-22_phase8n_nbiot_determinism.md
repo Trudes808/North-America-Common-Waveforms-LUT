@@ -36,7 +36,9 @@ Giving the device the host's `o` makes everything after it agree (Q within 3.6e-
   14 kHz jump in f_r is a neighbouring lobe (one turn per 274-sample symbol, 14.01 kHz) chosen on different frames.
 
 How often, old code: the engines chose different `o` in 78 of 200 synthetic cases and different grids in 15 of the 34
-real emissions. It only shows when the index wraps.
+real emissions. On a verified signal it only changed the result where the index wraps. On one real emission without an
+anchor (track 19) the two grids also gave slightly different NPSS sums, and the engines picked different positions; it was
+unverified with bound 0 on both.
 
 ## The rule
 
