@@ -322,7 +322,7 @@ class Intake:
             v = (1.0 if c.waiting and not self._labelled_at(c, held) else 0.5) * (0.5 + 0.5 * seen)
             p = self.cost.p_sweep(c.waveform, c.n)
             s = v * p / max(self.cost.sweep_cost(c.waveform, win[2] - win[1]), 1e-4)
-            again = c.n > 0 and not c.waiting              # a longer look that no box waits for: behind the rest
+            again = c.n > 0 and not c.waiting              # a longer look that no box waits for: behind the coexisting waveforms
             out.append((3 if refresh else 2 if kids else 1.1 if again else 0, -s, "sweep", key))
         self._top_sweep = max((-x[1] for x in out if x[0] == 0), default=0.0)
         return out
@@ -366,8 +366,7 @@ class Intake:
         self._link_batch(w, jobs, ems, res)
         order = sorted(range(len(jobs)), key=lambda i: -(res[i][1].integrity_bits if (res[i][1] is not None and res[i][1].ok) else 0.0))
         for i in order:                                    # the best decodes first: they teach the identities, and the neighbours of a
-                                                           # wide channel hear its packets
-            c, view, st0 = jobs[i]
+            c, view, st0 = jobs[i]                         # wide channel hear its packets
             v, d = res[i]
             level, hit = self._sweep_result(c, view=view, v=v, d=d, share=share)
             self.cost.learn_sweep(w, share, view.duration, level >= Level.VERIFIED)
@@ -377,6 +376,7 @@ class Intake:
             if level >= Level.VERIFIED:
                 self.stats["sweep_found"] += 1
                 found.append((c, view, st0, hit))
+        for c, view, _ in jobs:                            # what is left to look for, knowing what the whole batch found
             if c.level == Level.CONFIRMED or (c.level == Level.VERIFIED and waveform_ceiling(w) <= Level.VERIFIED):
                 c.done = True
             elif not self._more_windows(c, view.base.duration):

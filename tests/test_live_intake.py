@@ -240,7 +240,7 @@ def test_the_ladder_does_not_repeat_a_search(world):
 
 def test_searches_go_first_by_what_they_label_per_second(world):
     """A due search goes before a measurement that labels less per second, and before spot checks beyond check_min_share; a longer
-    look that no box waits for goes behind the coexisting waveforms and the measurements (queue class 1.1); a waveform found
+    look that no box waits for goes behind the coexisting waveforms, before the measurements (queue class 1.1); a waveform found
     on hardly any channel of the band gets one look per channel."""
     world({2430.0: BR})
     live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False))

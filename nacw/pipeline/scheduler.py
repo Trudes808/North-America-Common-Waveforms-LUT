@@ -776,7 +776,7 @@ class LiveClassifier(Intake):
             p = self.cost.p_success(w, e.params.snr_db, int(e.absent.get(w, {}).get("n", 0)))
             won, tried = self._sib_tries.get((e.waveform_id, w), (0, 0))
             # looked for before without success, or not found beside the last entries of this waveform (HT beside 802.11b)
-            again = int(e.absent.get(w, {}).get("n", 0)) > 0 or (won + 1) / (tried + 2) < 0.3
+            again = int(e.absent.get(w, {}).get("n", 0)) > 0 or (won + 1) / (tried + 2) < 0.25
             sibs.setdefault((eid, again), []).append((-0.5 * p / max(self.cost.attempt_s([w], self._sib_window(e, w)), 1e-3), (eid, w)))
         out += [(1.2 if again else 1, min(x[0] for x in rows), "sibling", key) for (_, again), rows in sibs.items() for _, key in rows]
         for eid, due in self._follow_queue.items():                  # identity follow-ups: behind the co-resident probes
@@ -871,9 +871,9 @@ class LiveClassifier(Intake):
                 q, bucket = back, "backlog_s"
             elif intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
                 q, bucket = intake, "intake_s"
-            elif back and 1 < self._back_class < 2 and (low := self._low()):
-                # second looks where nothing waits for them (channel searches, coexisting waveforms), identity follow-ups: they label
-                # less per second than describing what no stage has looked at, the measurements go first
+            elif back and 1.1 < self._back_class < 2 and (low := self._low()):
+                # repeated probes for coexisting waveforms and identity follow-ups label less per second than describing what no
+                # stage has looked at: the measurements go first
                 q, bucket = deque([("describe", low[0].eid)]), "describe_s"
             elif back:
                 q, bucket = back, "backlog_s"
