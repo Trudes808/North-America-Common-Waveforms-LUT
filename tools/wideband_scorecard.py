@@ -197,6 +197,13 @@ def matrix(scored: dict[str, dict], ceiling: dict) -> dict:
     return out
 
 
+def superseded(scored: dict) -> set:
+    """Six recordings of the 2026-11-10 sweep are in the set twice: sweep_b holds byte-identical copies, run through the
+    detector again without its occupancy guard, which had discarded every frame of the crowded bands (0 boxes). The
+    matrix counts each recording once, with the detector output of sweep_b; look by look both are listed."""
+    return {k for k in scored if k.startswith("sweep/") and k.replace("sweep/", "sweep_b/", 1) in scored}
+
+
 def cell_text(c: dict | None) -> str:
     """'guess+/verified+/confirmed of n (reachable: verified+/confirmed)'."""
     if c is None:
@@ -207,8 +214,9 @@ def cell_text(c: dict | None) -> str:
 
 
 def report(scored: dict, truth: list[dict], ceiling: dict, before: dict | None = None) -> str:
-    m = matrix(scored, ceiling)
-    mb = matrix(before, ceiling) if before else {}
+    once = lambda sc: {k: v for k, v in sc.items() if k not in superseded(sc)}  # noqa: E731
+    m = matrix(once(scored), ceiling)
+    mb = matrix(once(before), ceiling) if before else {}
     rates = sorted({r for _, r in m})
     L = ["## Always-on emitters: waveform x rate", "",
          "Cell: emitters with a box / at best guess or better / verified or better / confirmed, of those expected "
@@ -221,7 +229,7 @@ def report(scored: dict, truth: list[dict], ceiling: dict, before: dict | None =
     L += ["", "## Bursty services: boxes in the service's band", "",
           "Cell: boxes labelled with one of its waveforms at guess / verified / confirmed, of the boxes in its band.", ""]
     sv: dict = {}
-    for scr, tag in ((scored, "now"), (before or {}, "before")):
+    for scr, tag in ((once(scored), "now"), (once(before or {}), "before")):
         for s in scr.values():
             for e in s["services"]:
                 c = sv.setdefault((e["waveform"], round(e["fc_hz"] / 1e6, 1), tag), {}).setdefault(round(s["rate"] / 1e6, 2), Counter())
@@ -237,7 +245,7 @@ def report(scored: dict, truth: list[dict], ceiling: dict, before: dict | None =
         c = Counter(e["level"] for e in s["emitters"])
         bl = s["box_levels"]
         bad = Counter("v" if RANK[u["level"]] >= RANK["verified"] else "g" for u in s["unexpected"])
-        L.append(f"| {lid} | {s['rate'] / 1e6:g} | {s['analysed_s']:.2f} | {s['tracks']} | {s['tracks_open']} | {s['parts']} | {bl['open']} / {bl['guess']} / "
+        L.append(f"| {lid}{' (superseded)' if lid in superseded(scored) else ''} | {s['rate'] / 1e6:g} | {s['analysed_s']:.2f} | {s['tracks']} | {s['tracks_open']} | {s['parts']} | {bl['open']} / {bl['guess']} / "
                  f"{bl['verified']} / {bl['confirmed']} | {c['confirmed']} / {c['verified']} / {c['guess']} / {c['open']} / {c['nothing']} | {bad['v']} / {bad['g']} | {s['run_seconds']:.0f} |")
     return "\n".join(L) + "\n"
 
