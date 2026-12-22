@@ -53,8 +53,8 @@ class Sighting:
     burst_max: dict = field(default_factory=dict)          # waveform -> longest burst its record gives (s), None: any
 
     def best(self, margin: float) -> set:
-        """The swept waveforms the geometry fits as well as any (within the look-up's margin)."""
-        top = max(self.score.values(), default=0.0)
+        """The swept waveforms the geometry fits as well as any it can mean (within the look-up's margin)."""
+        top = max((self.score.get(w, 0.0) for w in self.waveforms), default=0.0)
         return {w for w, _ in self.keys if self.score.get(w, 0.0) >= top - margin}
 
 
@@ -86,6 +86,7 @@ class Intake:
         self._keys: dict[str, list] = {}                   # entry -> the channel keys it waits for
         self._sight_of: dict[str, Sighting] = {}           # entry -> its sighting
         self.why: Counter = Counter()                      # detections by what the gate did with them, and why
+        self._links: dict = {}                             # the running batch's identity-linked results
         self._spot_cost = 0.015                            # seconds per spot check of a channel entry (learned)
         self._top_sweep = 0.0                              # score of the best sweep listed last
 
@@ -122,7 +123,7 @@ class Intake:
         _track_stats(t, 1)
         dn = self._ladder_view(S.decide_v2(t, {}, {}, self._band_lib(d), self.cfg.margin))
         out = Sighting(S.ladder_waveforms(t, dn[0], dn[1], rate, 99), named=[m.entry["label"] for m in dn[1] if m.conf >= 0.2])
-        em = Emission(source=_Rate(rate, fcc), f_lo=d.f_lo, f_hi=d.f_hi)
+        em, drop = Emission(source=_Rate(rate, fcc), f_lo=d.f_lo, f_hi=d.f_hi), set()
         for w in out.waveforms:
             m = max((m for m in dn[1] if w in (m.entry.get("waveforms") or [])), key=lambda m: m.conf, default=None)
             if m is None:
@@ -130,7 +131,11 @@ class Intake:
             out.score[w], out.records[w] = float(m.conf), m.entry
             out.burst_max[w] = (m.entry.get("burst_s") or {}).get("max")
             if w in self.cfg.sweep_waveforms and registry.verifier(w) is not None:
-                out.keys += [(w, float(f)) for f in registry.verifier(w).centres(em)]
+                fcs = [float(f) for f in registry.verifier(w).centres(em)]
+                out.keys += [(w, f) for f in fcs]
+                if not fcs:                                # no channel of it for this box (LE advertising off 37 / 38 / 39): a ladder
+                    drop.add(w)                            # would skip it too
+        out.waveforms = [w for w in out.waveforms if w not in drop]
         return out
 
     def _sweepable(self, d) -> bool:
@@ -169,8 +174,9 @@ class Intake:
         the look-up admits has been searched for on the box's channels (Channel.done), at least one is held there at
         VERIFIED or better, that one fits the box as well as any admitted waveform (within the look-up's margin) and
         the box is no longer than the longest burst its record gives. A box that admits no testable waveform at all is
-        a fragment of the packet channel it lies in: inside the nominal width of a held channel (one detector bin of
-        slack), at least channel_min_frac of it wide, no longer than its longest burst."""
+        a fragment of the packet channel it lies in: inside the nominal width of a held channel, or of adjacent held
+        channels together (one detector bin of slack), at least channel_min_frac of a channel wide, no longer than its
+        longest burst. Not inside a channel wide enough to hold other emitters' (Wi-Fi)."""
         s = s or self.sight(d)
         if s.waveforms:
             if len({w for w, _ in s.keys}) < len(set(s.waveforms)):
@@ -183,18 +189,23 @@ class Intake:
                     if c.waveform in ok and c.level >= Level.VERIFIED and self._short_enough(d, s.burst_max.get(c.waveform))]
             hits = list({h.eid: h for h in hits if h is not None}.values())
             return (hits, "channel") if hits else ([], "searched, nothing there")
-        out = []
-        for e in self.ledger.overlap(d.f_lo, d.f_hi, ("settled", "pending")):
-            if e.level < Level.VERIFIED or e.waveform_id not in self.cfg.sweep_waveforms or e.kind == "sibling":
+        out, spans = [], []
+        slack = self.ledger.tol.channel_slack_bins * d.bin_hz
+        for e in self.ledger.overlap(d.f_lo - slack, d.f_hi + slack, ("settled", "pending")):
+            if e.level < Level.VERIFIED or e.waveform_id not in self.cfg.sweep_waveforms or e.kind == "sibling" or _wide(e.waveform_id):
                 continue
             rec = self._records.get(e.library_entry) or {}
             w = float((rec.get("bandwidth_hz") or {}).get("nominal") or 0.0)
-            slack = self.ledger.tol.channel_slack_bins * d.bin_hz
-            if (w > 0 and d.f_lo >= e.fc - 0.5 * w - slack and d.f_hi <= e.fc + 0.5 * w + slack
-                    and d.bw >= self.ledger.tol.channel_min_frac * w and self._short_enough(d, (rec.get("burst_s") or {}).get("max"))):
+            if w > 0 and d.bw >= self.ledger.tol.channel_min_frac * w and self._short_enough(d, (rec.get("burst_s") or {}).get("max")):
+                spans.append((e.fc - 0.5 * w - slack, e.fc + 0.5 * w + slack))
                 out.append(e)
-        out.sort(key=lambda e: (abs(e.fc - d.fc), -int(e.level)))
-        return (out[:1], "fragment") if out else ([], "names no waveform")
+        at = d.f_lo
+        for lo, hi in sorted(spans):
+            if lo <= at < hi:
+                at = hi
+        if at < d.f_hi or not out:
+            return [], "names no waveform"
+        return [min(out, key=lambda e: (abs(e.fc - d.fc), -int(e.level)))], "fragment"
 
     @staticmethod
     def _short_enough(d, longest: float | None) -> bool:
@@ -223,9 +234,11 @@ class Intake:
         self._keys[e.eid] = [(w, round(f)) for w, f in s.keys]
         for w, f in s.keys:
             c = self._channel(w, f)
-            c.waiting.add(e.eid)
+            if not c.done:
+                c.waiting.add(e.eid)
             c.last = d
         self.stats["sighted"] += 1
+        self._resolve(e)                                   # its channels were searched already, and nothing of it is there
         return True
 
     # ------------------------------------------------------------------ sweeps: which channels are due
@@ -261,12 +274,14 @@ class Intake:
         return c.n < len(ws) and min(ws[c.n], dur) >= 1.5 * c.window_s
 
     def _sweep_first(self, item: tuple) -> bool:
-        """Does the best channel search listed go before this intake item? Before the re-examination of what is settled
-        always; before a measurement when it is expected to label more per second of work (a measurement labels nothing
+        """Does the best channel search listed go before this intake item? Before the re-examination of what is settled, once
+        that has had check_min_share of the budget; before a measurement when it is expected to label more per second of work (a measurement labels nothing
         by itself: worth half a channel, at its learned seconds per entry)."""
-        if self._top_sweep <= 0 or item[0] == "recheck":
+        if item[0] == "recheck":
             return False
-        return item[0] in ("spot", "child") or self._top_sweep >= 0.5 / max(self.cost.stage1_entry_s, 1e-3)
+        if item[0] in ("spot", "child"):
+            return self._check_s() > self.cfg.check_min_share * self._budget_total
+        return self._top_sweep >= 0.5 / max(self.cost.stage1_entry_s, 1e-3)
 
     def _sweep_items(self) -> list[tuple]:
         """[(queue class, -score, "sweep", channel key)] of the channels due: something waits there, or a box admits a
@@ -292,7 +307,8 @@ class Intake:
             v = (1.0 if c.waiting and not self._labelled_at(c, held) else 0.5) * (0.5 + 0.5 * seen)
             p = self.cost.p_sweep(c.waveform, c.n)
             s = v * p / max(self.cost.sweep_cost(c.waveform, win[2] - win[1]), 1e-4)
-            out.append((3 if refresh else 2 if kids else 0, -s, "sweep", key))
+            again = c.n > 0 and p < 0.05                  # a second look for a waveform this band has hardly shown: behind the rest
+            out.append((3 if refresh else 2 if kids else 1 if again else 0, -s, "sweep", key))
         self._top_sweep = max((-x[1] for x in out if x[0] == 0), default=0.0)
         return out
 
@@ -332,12 +348,13 @@ class Intake:
         self.stats["sweep_channels"] += len(jobs)
         touched: dict = {}
         found: list = []
+        self._link_batch(w, jobs, ems, res)
         order = sorted(range(len(jobs)), key=lambda i: -(res[i][1].integrity_bits if (res[i][1] is not None and res[i][1].ok) else 0.0))
         for i in order:                                    # the best decodes first: they teach the identities, and the neighbours of a
                                                            # wide channel hear its packets
             c, view, st0 = jobs[i]
             v, d = res[i]
-            level, hit = self._sweep_result(c, em=ems[i], view=view, v=v, d=d, share=share)
+            level, hit = self._sweep_result(c, view=view, v=v, d=d, share=share)
             self.cost.learn_sweep(w, share, view.duration, level >= Level.VERIFIED)
             c.n += 1
             c.window_s = max(c.window_s, view.duration)
@@ -368,17 +385,48 @@ class Intake:
                 self._resolve(e)
         return len(jobs)
 
-    def _sweep_result(self, c: Channel, em, view, v, d, share: float) -> tuple:
+    def _link_batch(self, w: str, jobs: list, ems: list, res: list) -> None:
+        """Identity-linked evidence for the channels of a batch that did not confirm on their own (LiveClassifier._linked's rule):
+        the identities the batch's own decodes confirmed count for its other channels; one demodulator call for all."""
+        from ..core import stage_engine
+        from ..core.blas import blas_threads
+        self._links = {}
+        dem = registry.demodulator(w)
+        if not self.cfg.identity_links or not getattr(dem, "identity_linked", False):
+            return
+        from .confidence import is_confirmed
+        for (c, _, _), (v, d) in zip(jobs, res):
+            if d is not None and is_confirmed(d) and d.events:
+                for g, info in dem.confirmed_identities(d.events, d.search).items():
+                    self._known.setdefault(w, {}).setdefault(g, [info, set()])[1].add(c.eid or f"{w}@{c.fc:.0f}")
+        todo = []
+        for i, ((c, _, _), (v, d)) in enumerate(zip(jobs, res)):
+            if v is not None and v.events and not is_confirmed(d):
+                b = self._link_bound(w, v, exclude=c.eid or f"{w}@{c.fc:.0f}")
+                if b is not None:
+                    todo.append((i, b))
+        if not todo:
+            return
+        t0 = time.perf_counter()
+        try:
+            with blas_threads(1), stage_engine.stage_scope():
+                ds = dem.demod_many([ems[i] for i, _ in todo], [b[0] for _, b in todo])
+        except Exception:  # noqa: BLE001
+            ds = [None] * len(todo)
+        self.linked_s += time.perf_counter() - t0
+        for (i, b), d in zip(todo, ds):
+            self._links[(w, round(jobs[i][0].fc))] = self._link_decode(w, b[0], d, b[1], b[2])
+
+    def _sweep_result(self, c: Channel, view, v, d, share: float) -> tuple:
         """The ladder's reading of one channel's search, applied to the ledger. Returns (level, packets found)."""
         from .confidence import ladder
         w = c.waveform
         level, conf, why = ladder(0.0, v, d)
         how = ""
-        if level < Level.CONFIRMED and self.cfg.identity_links and v is not None and v.events:
-            ln = self._link_events(w, em, v, exclude=c.eid)
-            if ln is not None and (int(ln[0]), ln[1]) > (int(level), conf):
-                level, conf, why, v, d = ln
-                how = f"identity-linked:{w}"
+        ln = self._links.pop((w, round(c.fc)), None)
+        if ln is not None and (int(ln[0]), ln[1]) > (int(level), conf):
+            level, conf, why, v, d = ln
+            how = f"identity-linked:{w}"
         if level < Level.VERIFIED:
             return level, []
         st0 = c.last.src_t0 if c.last is not None else 0.0
@@ -492,6 +540,14 @@ class Intake:
                 elif not self._holds(o, view, packets):
                     continue
                 self._fold(o, e, "folded_packets")
+            if not wide:
+                # and the fragments of the channel seen before it was held
+                for o in self.ledger.overlap(c.fc - half, c.fc + half, ("pending",)):
+                    ev = self._evidence.get(o.eid)
+                    if o.stage == "unmeasured" and o.sighting.get("low") and not o.sighting.get("waveforms") and ev:
+                        hits, _ = self.known(ev[-1])
+                        if hits and hits[0].eid != o.eid:
+                            self._fold(o, hits[0], "folded_channel")
 
     def _resolve(self, e: Entry) -> None:
         """A sighted entry after a search of one of its channels: folded when nothing is left to look for and a held
@@ -586,11 +642,11 @@ class Intake:
             fcs = sorted({f for x in range(8) for f in ver.centres(Emission(source=_Rate(source.rate, source.fc), f_lo=band[0] + (x + 0.4) / 8 * (band[1] - band[0]),
                                                                           f_hi=band[0] + (x + 0.5) / 8 * (band[1] - band[0])))} | set(ver.centres(
                           Emission(source=_Rate(source.rate, source.fc), f_lo=2425.5e6, f_hi=2426.5e6)) if lo < 2426e6 < hi else ()))
-            dur, t0 = min(self._windows_of(w)[0], 0.5 * source.duration), 0.0137 * source.duration
-            view = WindowSource(source, t0, t0 + dur)      # no window the stream will use
+            t0 = 0.0137 * source.duration                  # no window the stream will use
             try:
-                for fs_ in (fcs, fcs[:1]):
-                    run_stages_many(w, [Emission(source=view, f_lo=f - 5e3, f_hi=f + 5e3) for f in fs_], None)
+                for L in self._windows_of(w)[:2]:
+                    view = WindowSource(source, t0, t0 + min(L, 0.5 * source.duration))
+                    run_stages_many(w, [Emission(source=view, f_lo=f - 5e3, f_hi=f + 5e3) for f in fcs], None)
             except Exception:  # noqa: BLE001  (a warm-up that fails changes nothing)
                 pass
 

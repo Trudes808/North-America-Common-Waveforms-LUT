@@ -138,21 +138,34 @@ def reference_channels(ref) -> list[dict]:
 
 
 def coverage(live, refs: list[dict]) -> dict:
-    """When the run first held each reference channel at its level (stream time from the start of the run)."""
+    """When the run first held each reference channel at its level or better (stream time from the start of the run), and
+    `reached_7s`: how many by the count of the earlier tables, which missed a channel that went straight to CONFIRMED where the
+    reference stopped at VERIFIED, and one found from a box of its own where the reference had cut it from a wider one."""
     from nacw.core.types import Level
-    times, missing = [], []
+    times, missing, strict = [], [], 0
     for r in refs:
         lv = Level[r["level"].upper()]
-        hits = [e for e in live.ledger.entries.values() if e.waveform_id == r["waveform"] and e.level >= lv and e.kind == r["kind"]
+        hits = [e for e in live.ledger.entries.values() if e.waveform_id == r["waveform"] and e.level >= lv and (e.kind == "sibling") == (r["kind"] == "sibling")
                 and abs(e.fc - r["fc"]) <= max(r["half"], 0.5 * (e.channel[1] if e.channel else e.params.bw_hz))]
-        t = min((e.reached.get(r["level"], math.inf) for e in hits), default=math.inf)
+        strict += any(e.kind == r["kind"] and math.isfinite(e.reached.get(r["level"], math.inf)) for e in hits)
+        t = min((e.reached.get(k, math.inf) for e in hits for k in ("verified", "confirmed") if Level[k.upper()] >= lv), default=math.inf)
         if math.isfinite(t):
             times.append(t)
         else:
             missing.append(f"{r['label']} {r['fc'] / 1e6:.4f} MHz ({r['level']}{', ' + r['kind'] if r['kind'] != 'detection' else ''})")
-    return {"reference": len(refs), "reached": len(times), "all_by_s": round(max(times), 3) if times and not missing else None,
+    return {"reference": len(refs), "reached": len(times), "reached_7s": strict, "all_by_s": round(max(times), 3) if times and not missing else None,
             "median_s": round(statistics.median(times), 3) if times else None, "last_s": round(max(times), 3) if times else None,
             "missing": missing}
+
+
+def scrubbed(ledger: dict) -> dict:
+    """A ledger's JSON without what a decoder read off the air (evidence texts, identities): labels, levels and boxes only."""
+    for e in ledger["entries"]:
+        e["identity"], e["verified_by"], e["encryption"] = {}, "", ""
+        e["note"] = "" if e["level"] in ("verified", "confirmed") else e["note"]
+        for a in e["attempts"]:
+            a.pop("why", None)
+    return ledger
 
 
 def pending_at_end(live) -> dict:
@@ -228,14 +241,14 @@ def md(results: dict) -> str:
         L += [f"## {band}: {runs['stem']}", "",
               f"Reference ({ref.get('budget', '')} x, 3 loops): {len(runs['refs'])} verified / confirmed channels.", "",
               "| budget | verdict | work / stream (all of the loop) | items alone | gate | stage 1 | stages 2/3 | spot | split + children | siblings + follow-ups | overrun s | "
-              "candidate med / max s | verified med / max s | confirmed med / max s | reference reached | all by s | pending at end | last loop explained | load |",
+              "candidate med / max s | verified med / max s | confirmed med / max s | reference reached (7S count) | all by s | pending at end | last loop explained | load |",
               "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|---|---|---|---:|---|---:|---|"]
         for b, s in runs["budgets"].items():
             f, lat, c = s["fraction"], s["latency"], s["coverage"]
             lm = lambda k: f"{lat[k].get('median_s', '-')} / {lat[k].get('max_s', '-')}"  # noqa: E731
             L.append(f"| {b} x | {verdict(s)} | {s['loop_fraction']:.2f} | {s['items_fraction']:.2f} | {s['gate_fraction']:.3f} | {f['stage1']:.3f} | {f['stage23']:.3f} | {f['spot'] + f['spot_verify']:.3f} | "
                      f"{f['split'] + f['children']:.3f} | {f['siblings'] + f['followups']:.3f} | {s['overrun_s']:.2f} | {lm('candidate')} | "
-                     f"{lm('verified')} | {lm('confirmed')} | {c['reached']}/{c['reference']} | {c['all_by_s'] if c['all_by_s'] is not None else 'never'} | "
+                     f"{lm('verified')} | {lm('confirmed')} | {c['reached']}/{c['reference']} ({c['reached_7s']}) | {c['all_by_s'] if c['all_by_s'] is not None else 'never'} | "
                      f"{s['pending_end']['n']} | {s['loops'][-1]['explained']:.3f} | {s['machine']['loadavg'][0]} |")
         L.append("")
         for b, s in runs["budgets"].items():
@@ -291,10 +304,10 @@ def main(argv=None) -> int:
             d.mkdir(parents=True, exist_ok=True)
             (d / "summary.json").write_text(json.dumps(s, indent=1, default=str))
             live.ledger.to_markdown(d / "ledger.md")
-            live.ledger.save(d / "ledger.json")
+            (d / "ledger.json").write_text(json.dumps(scrubbed(live.ledger.to_json()), indent=1, default=str) + "\n")
             (d / "trace.json").write_text(json.dumps({"trace": live.trace, "frames": res.frames, "costs": live.cost.table()}))
             print(f"{band} {b:g}x: {verdict(s)}; work {s['loop_fraction']:.2f} of the stream (items alone {s['items_fraction']:.2f}, gate {s['gate_fraction']:.3f}) ({json.dumps(s['fraction'])}); coverage "
-                  f"{s['coverage']['reached']}/{s['coverage']['reference']} by {s['coverage']['all_by_s']}; pending {s['pending_end']['by_reason']}; "
+                  f"{s['coverage']['reached']}/{s['coverage']['reference']} (7S count {s['coverage']['reached_7s']}) by {s['coverage']['all_by_s']}; pending {s['pending_end']['by_reason']}; "
                   f"load {m['loadavg']}", flush=True)
             (out / "realtime.json").write_text(json.dumps(results, indent=1, default=str))
             (out / "realtime.md").write_text(md(results))

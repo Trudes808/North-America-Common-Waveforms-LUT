@@ -174,6 +174,8 @@ class LiveConfig:
     spot_confirm: int = 2                 # consecutive spot checks of an entry that must find new parameters before a new
                                           # entry opens (one burst's descriptor contradicts its own entry 3-6 % of the time)
     intake_share: float = 0.5             # share of a step's time that stage-1 intake may claim first
+    check_min_share: float = 0.02         # ... and this much whatever else is due; beyond it they wait while anything that may
+                                          # label a channel (a search, an attempt, a coexisting waveform) is due
     check_share: float = 0.1              # spot checks and child checks (re-examining what is settled) take at most this
                                           # share of the budget given so far; they wait while it is used up (phase 7S: on
                                           # LMR 800 at 2x real time they took the whole stream and splitting never ran)
@@ -609,6 +611,8 @@ class LiveClassifier(Intake):
         if s is not None and not self._enlist(e, d, s) and e.sighting.get("low") and self._wants_split(e):
             self._split_queue.setdefault(e.eid, self.now)     # no waveform fits the whole box: its sub-channels may tell more
         self.why["new: " + self._waits_for(e)] += 1            # than a measurement of the whole
+        if e.eid not in led.entries:                     # a sub-channel whose channels were searched without success
+            return self._label(d, DetectionLabel(d.det_id, "signal", "dropped", "detected"))
         return self._label(d, DetectionLabel(d.det_id, "signal", "pending", "detected", 0.0, [e.eid], ""))
 
     def _explained(self, d: Detection, hits: list[Entry], how: str) -> DetectionLabel:
@@ -685,8 +689,10 @@ class LiveClassifier(Intake):
 
     def _checks_allowed(self) -> bool:
         """Spot and child checks have used less than check_share of the budget given so far."""
-        used = self.seconds["spot"] + self.seconds["spot_verify"] + self.seconds["child_checks"]
-        return used <= self.cfg.check_share * self._budget_total
+        return self._check_s() <= self.cfg.check_share * self._budget_total
+
+    def _check_s(self) -> float:
+        return self.seconds["spot"] + self.seconds["spot_verify"] + self.seconds["child_checks"]
 
     def _spot_labelled(self, e: Entry) -> bool:
         """A settled entry (candidate or better) already labels most of this entry's box: a second look."""
@@ -788,6 +794,10 @@ class LiveClassifier(Intake):
             ev = [x for x in self._evidence.get(key, ()) if x.source is not None]
             if ev and self._batchable(ev):
                 return self.cost.stage1_entry_s            # this item measures a batch sized to the credit (_prefetch)
+        if kind == "spot" and self._spots:
+            e = self.ledger.entries.get(self._spots[0][1])
+            if e is not None and e.waveform_id in self.cfg.sweep_waveforms and self._sweepable(self._spots[0][0]):
+                return self._spot_cost                                    # the first of a batch (Intake._spot_channels)
         if kind in ("measure", "spot"):
             return self.cost.stage1_s
         if kind == "child":
@@ -830,7 +840,8 @@ class LiveClassifier(Intake):
                 # a split is cheap (a spectrogram of one box) and it is what finds sub-channels: it does not wait until
                 # nothing else is left (on LMR 800 at 1x it never ran), it takes up to split_share of the budget first
                 q, bucket = deque([("split", min(self._split_queue, key=self._split_queue.get))]), "split_s"
-            elif intake and back and back[0][0] == "sweep" and self._sweep_first(intake[0]):
+            elif intake and back and (self._sweep_first(intake[0]) if back[0][0] == "sweep" else
+                                      intake[0][0] in ("spot", "child") and self._check_s() > self.cfg.check_min_share * self._budget_total):
                 q, bucket = back, "backlog_s"
             elif intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
                 q, bucket = intake, "intake_s"
@@ -1678,12 +1689,12 @@ class LiveClassifier(Intake):
             cl.payload, cl.encryption, cl.integrity_bits = d2.payload, d2.encryption, d2.integrity_bits
         return cl
 
-    def _link_events(self, w: str, em, v, exclude: str = "", conf: float = 0.0) -> tuple | None:
-        """(level, confidence, why, verify, demod) of a result's events re-scored against the identities other entries than
-        `exclude` confirmed (_linked), or None when none of its events carries one or the linked figure does not verify."""
+    def _link_bound(self, w: str, v, exclude: str = "") -> tuple | None:
+        """(VerifyResult, known identities, their number): a result's events re-scored against the identities other entries
+        than `exclude` confirmed (_linked), or None when none of its events carries one or the linked figure does not
+        verify."""
         from dataclasses import replace
         from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
-        from .confidence import ladder
         ver, dem = registry.verifier(w), registry.demodulator(w)
         known = {g: x[0] for g, x in self._known.get(w, {}).items() if x[1] - {exclude}}
         if not known or ver is None or dem is None or not getattr(dem, "identity_linked", False):
@@ -1697,26 +1708,38 @@ class LiveClassifier(Intake):
         if p is None or p > VERIFY_MAX_LOG10_PFA:
             return None
         self.stats["linked_verified"] += 1
-        v2 = replace(v, verified=True, log10_pfa=p, events=list(lv), handoff=dict(v.handoff),
-                     evidence=f"identity-linked: {len(lv)} events of {n_known} known identities, log10 Pfa {p:.1f}")
+        return (replace(v, verified=True, log10_pfa=p, events=list(lv), handoff=dict(v.handoff),
+                        evidence=f"identity-linked: {len(lv)} events of {n_known} known identities, log10 Pfa {p:.1f}"), known, n_known)
+
+    def _link_decode(self, w: str, v2, d, known: dict, n_known: int, conf: float = 0.0) -> tuple:
+        """(level, confidence, why, verify, demod) of a linked result with the demodulator's result on it (or None)."""
+        from dataclasses import replace
+        from .confidence import ladder
         d2 = None
-        t0 = time.perf_counter()
-        try:
-            with blas_threads(1), stage_engine.stage_scope():
-                d = dem.demod(em, v2)
-        except Exception:  # noqa: BLE001
-            d = None
-        self.linked_s += time.perf_counter() - t0
         if d is not None and d.events:
             ld = [x for x in d.events if x.group in known]
             if ld:
-                bits, ok, weak = dem.check_linked(ld, d.search, known, n_known)
+                bits, ok, weak = registry.demodulator(w).check_linked(ld, d.search, known, n_known)
                 bits = max(0.0, bits - 1.0) if ok else 0.0
                 d2 = replace(d, ok=ok, weak=bool(weak), integrity_bits=float(bits), n_ok=len(ld), events=list(ld), fields={},
                              evidence=f"identity-linked: {len(ld)} checks of {n_known} known identities, {bits:.0f} integrity bits")
         level, conf, why = ladder(conf, v2, d2)
         self.stats["linked_confirmed"] += int(level == Level.CONFIRMED)
         return level, conf, why, v2, d2
+
+    def _link_events(self, w: str, em, v, exclude: str = "", conf: float = 0.0) -> tuple | None:
+        """_link_bound, the demodulator on it, _link_decode, for one emission."""
+        b = self._link_bound(w, v, exclude)
+        if b is None:
+            return None
+        t0 = time.perf_counter()
+        try:
+            with blas_threads(1), stage_engine.stage_scope():
+                d = registry.demodulator(w).demod(em, b[0])
+        except Exception:  # noqa: BLE001
+            d = None
+        self.linked_s += time.perf_counter() - t0
+        return self._link_decode(w, b[0], d, b[1], b[2], conf)
 
     def _channel_of(self, cl) -> tuple | None:
         """(centre, width) of the channel a verified or confirmed result places the entry on, or None (box-rule waveforms)."""
