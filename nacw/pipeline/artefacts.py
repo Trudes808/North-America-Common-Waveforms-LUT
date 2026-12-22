@@ -374,15 +374,18 @@ def sigma_of(on_db: float, bandwidth_hz: float, seconds: float) -> float:
     return (10 ** (on_db / 10) - 1) * math.sqrt(max(bandwidth_hz * seconds, 1.0))
 
 
-def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, seconds: float = 0.0) -> tuple[str, str] | None:
-    """(kind, why) of the artefact that explains a box of this length measured as `m` (measure_box), or None (module docstring)."""
+def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, seconds: float = 0.0,
+             labelled: bool = False) -> tuple[str, str] | None:
+    """(kind, why) of the artefact that explains a box of this length measured as `m` (measure_box), or None (module docstring).
+    `labelled`: the box carries stage 1's guess, which the leakage at the centre replaces only when the line there holds the box's power
+    (a narrowband emission tuned to the centre peaks there too)."""
     if hi - lo > MAX_LINE_BOX_HZ or not m:
         return None
     on = float(m["on_db"]) if m.get("on_db") not in (None, "") else 0.0
     ls, bands, share = art.in_box(lo, hi, column_hz)
     if is_centre(lo, hi, art.av.fc, column_hz):
-        here = m.get("line_hz") not in (None, "") and abs(float(m["line_hz"]) - art.av.fc) <= column_hz
-        if here or any(x.kind == "centre" for x in ls):
+        here = m.get("line_hz") not in (None, "") and abs(float(m["line_hz"]) - art.av.fc) <= max(2 * float(m["rbw_hz"]), 3e3)
+        if (here and (not labelled or float(m.get("line_share") or 0.0) >= LINE_SHARE)) or (not labelled and any(x.kind == "centre" for x in ls)):
             return "centre", f"the box lies on the tuned frequency {art.av.fc / 1e6:.4f} MHz"
     if not ls:
         return None
@@ -441,7 +444,7 @@ def label_open(by_tid: dict, iq, library: dict, radio: str, art: Artefacts | Non
         if not line and (b.level > Level.DETECTED or exclusive_record(library, lo, hi) is None):
             continue                                                       # no rule could name it: no need to measure
         m = measure_box(iq, float(r.t0), float(r.t0 + r.dur), lo, hi, col, float(r.row_s), 1 << 18)
-        ex = explains(art, m, lo, hi, col, float(r.dur)) if line else None
+        ex = explains(art, m, lo, hi, col, float(r.dur), b.level > Level.DETECTED) if line else None
         if ex is None:
             if b.level > Level.DETECTED:
                 continue                                                   # the guess stands

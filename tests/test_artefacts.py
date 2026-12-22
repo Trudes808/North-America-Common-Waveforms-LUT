@@ -183,3 +183,14 @@ def test_the_prefix_test_knows_its_numerology_and_noise():
     y = ofdm(int(0.002 * FS), 30e3, 10e6) + noise(int(0.002 * FS))
     assert lo.prefix_sigma(y, FS, 30e3) > 10 and lo.prefix_sigma(y, FS, 15e3) < lo.PREFIX_SIGMA
     assert max(lo.prefix_sigma(noise(40000, s), FS, 30e3) for s in range(200)) < lo.PREFIX_SIGMA
+
+
+def test_a_guess_at_the_centre_gives_way_only_to_a_line(tmp_path, library):
+    """Stage 1's guess about a narrowband emission the radio is tuned to stays; the same guess on the leakage does not."""
+    fc, n = 853.1e6, int(FS * SECONDS)
+    dev = np.repeat(np.random.default_rng(3).choice([-1800.0, -600.0, 600.0, 1800.0], n // 4166 + 1), 4166)[:n]
+    fsk = (0.1 * np.exp(2j * np.pi * np.cumsum(dev) / FS)).astype(np.complex64)
+    guess = dict(label="~LMR_800MHz_trunked", level=Level.CANDIDATE, entry="lmr_800_trunked", how="track estimate")
+    for x, want in ((fsk, "~LMR_800MHz_trunked"), (tone(fc, fc, 0.1, n), "~DC_spur_LO_leakage")):
+        out, _ = run(recording(tmp_path, noise(n) + x, fc, ""), [box(fc, 3 * BIN, 0.05, 0.0125, fc, **guess)], library)
+        assert out[0].label == want and out[0].level == Level.CANDIDATE
