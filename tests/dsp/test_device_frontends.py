@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+import scipy.signal as sps
 
 from nacw.core.dsp import segments as S
+from nacw.core.dsp.resample import rational, resample_to
 
 
 @pytest.fixture(scope="module")
@@ -76,3 +78,34 @@ def test_segments_device_read_backs(cp, cupti):
         fn()
         _, c = counted(cupti, fn)
         assert c.get("d2h", 0) == want, (name, c)
+
+
+# ------------------------------------------------------------------------------------------------ resample
+RATES = [(2.4e6, 48e3), (1e6, 1.2e6), (30.72e6, 4e6), (744187.5, 48000.0), (12.5e6, 8e6)]
+
+
+@pytest.mark.parametrize("fi,fo", RATES)
+@pytest.mark.parametrize("dt", [np.float32, np.complex64, np.float64])
+def test_resample_poly_host_bit_equal_to_scipy(fi, fo, dt):
+    """The filter designed once and passed as `window` gives SciPy's resample_poly result bit for bit."""
+    rng = np.random.default_rng(21)
+    x = rng.standard_normal((3, 20000)).astype(dt)
+    if np.dtype(dt).kind == "c":
+        x = (x + 1j * rng.standard_normal((3, 20000))).astype(dt)
+    up, dn = rational(fi, fo)
+    ref = sps.resample_poly(x, up, dn, axis=-1).astype(np.complex64 if np.iscomplexobj(x) else np.float32)
+    y, fs = resample_to(x, fi, fo, method="poly")
+    assert np.array_equal(y, ref) and fs == fi * up / dn
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("fi,fo", RATES)
+def test_resample_poly_device_same_taps_no_read_back(cp, cupti, fi, fo):
+    rng = np.random.default_rng(22)
+    x = rng.standard_normal((3, 20000)).astype(np.float32)
+    h, _ = resample_to(x, fi, fo, method="poly")
+    xd = cp.asarray(x)
+    resample_to(xd, fi, fo, method="poly")
+    (d, _), c = counted(cupti, resample_to, xd, fi, fo, method="poly")
+    np.testing.assert_allclose(d.get(), h, rtol=0, atol=1e-5 * float(np.abs(h).max()))
+    assert c.get("d2h", 0) == 0 and c.get("h2d", 0) == 0          # was 4 reads (cupyx redesigned the filter)
