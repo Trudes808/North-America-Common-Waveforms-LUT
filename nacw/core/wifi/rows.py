@@ -35,8 +35,10 @@ def host_many(arrays: list) -> list:
     parts, layout = [], []
     for dt in order:
         ids = groups[dt]
-        flat = [xp.ascontiguousarray(arrs[i]).reshape(-1) for i in ids]
-        g = flat[0] if len(flat) == 1 else xp.concatenate(flat)
+        # 1-D views (SIG fields are often strided columns) go into the concatenation as they are: CuPy joins any number
+        # of arrays, strided or not, in one kernel (measured with CUPTI); a contiguous copy of each would be a launch each
+        flat = [arrs[i] if arrs[i].ndim == 1 else xp.ascontiguousarray(arrs[i]).reshape(-1) for i in ids]
+        g = xp.ascontiguousarray(flat[0]) if len(flat) == 1 else xp.concatenate(flat)
         if g.size:
             parts.append(g.view(xp.uint8))
         layout.append((dt, ids, int(g.size) * dt.itemsize))
