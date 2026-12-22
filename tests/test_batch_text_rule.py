@@ -113,11 +113,26 @@ def test_device_normalized_and_known_flips(monkeypatch):
     assert norm[0] == old[0] and len(inside) == 1
     assert norm[1]["level"] == "verified"                     # a level is never relaxed: the comparison fails on it
     assert H.batch_normalized(old, new, [])[0][0]["verified_by"] == new[0]["verified_by"]     # host rule: exact
-    monkeypatch.setitem(H.KNOWN_DEVICE_FLIPS, ("c", "2", "level"), "a statistic on its own threshold (test)")
+    monkeypatch.setitem(H.KNOWN_DEVICE_FLIPS, ("c", "2", "level"), ("a statistic on its own threshold (test)", None))
     norm, inside = H.device_normalized(old, new, [])
     assert norm == old and any("KNOWN FLIP" in x for x in inside)
 
 
-def test_no_known_device_flips():
-    """The list of known flips is empty: every pinned row reproduced on the device engine within the rule."""
-    assert H.KNOWN_DEVICE_FLIPS == {}
+def test_known_measurement_difference_has_its_own_tolerance(monkeypatch):
+    old = [{"capture": "c", "track": "1", "verified_by": ATSC.format(5000, 6132, -7.63, -120.4), "alternatives": ""}]
+    moved = [dict(old[0], verified_by=ATSC.format(5000, 6132, -7.82, -120.4))]       # dB by 0.19: beyond the rule
+    assert H.device_normalized(old, moved, [])[0][0]["verified_by"] == moved[0]["verified_by"]
+    monkeypatch.setitem(H.KNOWN_DEVICE_FLIPS, ("c", "1", "verified_by"), ("pilot FFT length (test)", {"dB": 0.25}))
+    norm, inside = H.device_normalized(old, moved, [])
+    assert norm == old and any("KNOWN DIFFERENCE" in x for x in inside)
+    worse = [dict(old[0], verified_by=ATSC.format(5000, 6132, -7.63, -120.4).replace("5000/", "5001/"))]
+    assert H.device_normalized(old, worse, [])[0][0]["verified_by"] == worse[0]["verified_by"]     # a count: never
+    far = [dict(old[0], verified_by=ATSC.format(5000, 6132, -7.93, -120.4))]
+    assert H.device_normalized(old, far, [])[0][0]["verified_by"] == far[0]["verified_by"]         # beyond its tolerance
+
+
+def test_known_device_differences():
+    """The named list: no flip (a label, level or count) anywhere; one printed measurement (ATSC pilot SNR, the FFT length
+    rule of SciPy against CuPy) on the UHF TV capture."""
+    assert all(tol is not None for _, tol in H.KNOWN_DEVICE_FLIPS.values())
+    assert list(H.KNOWN_DEVICE_FLIPS) == [("n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1", "50", "verified_by")]

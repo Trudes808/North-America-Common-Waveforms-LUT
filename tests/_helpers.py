@@ -147,7 +147,16 @@ _UNIT = re.compile(r"\s?(kHz|MHz|Hz|dB|ppm|ms|us|s|%)(?![\w%])")
 # with its reason; it is empty: no flip was found (docs/dev/reports/2026-12-21_phase8p_device_pipeline.md).
 LOG10_PFA_TOL = 0.1
 _LOG10_PFA = re.compile(r"log10[ _]Pfa\s*[:=]?\s*$", re.IGNORECASE)
-KNOWN_DEVICE_FLIPS: dict[tuple[str, str, str], str] = {}      # (capture, track, column) -> why it differs on the device
+# (capture, track, column) -> (why it differs on the device, unit tolerances that replace MEASURED_REL / MEASURED_DB for
+# that cell, e.g. {"dB": 0.25}; None: the pinned value is taken, a flip). Every entry is listed by the tests' `inside`.
+KNOWN_DEVICE_FLIPS: dict[tuple[str, str, str], tuple[str, dict | None]] = {
+    ("n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1", "50", "verified_by"): (
+        "ATSC pilot SNR printed in dB, -7.6 on the host and -7.8 on the device: vsb.pilot_search takes its FFT length from "
+        "scipy.fft.next_fast_len on the host and cupyx.scipy.fft.next_fast_len on the device, which choose different lengths "
+        "(3 991 680 against 4 000 000 for 3 990 000), so the pilot's frequency grid and its SNR differ (phase 8A audit, "
+        "section 3); labels, levels, counts and the bound are unchanged. Goes away with one FFT-length rule for both "
+        "backends (the shared-primitives package)", {"dB": 0.25}),
+}
 
 
 def _numbers(text: str) -> tuple[str, list[tuple[str, str | None, bool]]]:
@@ -163,9 +172,10 @@ def _numbers(text: str) -> tuple[str, list[tuple[str, str | None, bool]]]:
     return "".join(parts), nums
 
 
-def measured_text_diff(a: str, b: str, log10_tol: float | None = None) -> str | None:
+def measured_text_diff(a: str, b: str, log10_tol: float | None = None, unit_tol: dict | None = None) -> str | None:
     """None when the texts are equal under the rule above, else the first reason they are not. `log10_tol` (the device
-    engine's rule): a number printed right after "log10 Pfa" may differ by that much."""
+    engine's rule): a number printed right after "log10 Pfa" may differ by that much. `unit_tol` {unit: absolute
+    tolerance} replaces the rule for those units (a known difference, KNOWN_DEVICE_FLIPS)."""
     if a == b:
         return None
     ta, na = _numbers(a or "")
@@ -182,6 +192,10 @@ def measured_text_diff(a: str, b: str, log10_tol: float | None = None) -> str | 
         if ux != uy or ux is None:
             return f"unitless number {x} -> {y}"
         fx, fy = float(x), float(y)
+        if unit_tol and ux in unit_tol:
+            if abs(fx - fy) > unit_tol[ux] + 1e-9:
+                return f"{x} {ux} -> {y} {ux} (known difference, tolerance {unit_tol[ux]})"
+            continue
         if ux == "dB":
             if abs(fx - fy) > MEASURED_DB:
                 return f"{x} dB -> {y} dB"
@@ -263,10 +277,14 @@ def batch_normalized(old: list[dict], new: list[dict], sdw_cols: list[str], conf
             if a is not None and b is not None and a != b and alternatives_diff(a, b, log10_tol) is None:
                 m["alternatives"] = a
                 inside.append(f"{n.get('capture')} {n.get('track', '')} alternatives: stage-2 texts within the rule")
-            for (cap, trk, c), why in (known or {}).items():         # a named flip: the pinned value, reported
+            for (cap, trk, c), (why, tol) in (known or {}).items():  # a named difference, reported
                 if cap == n.get("capture") and trk == str(n.get("track", "")) and m.get(c) != o.get(c):
-                    inside.append(f"{cap} {trk} {c}: KNOWN FLIP ({why}): {o.get(c)!r} -> {m.get(c)!r}")
-                    m[c] = o.get(c)
+                    if tol is None:                                   # a flip: the pinned value
+                        inside.append(f"{cap} {trk} {c}: KNOWN FLIP ({why}): {o.get(c)!r} -> {m.get(c)!r}")
+                        m[c] = o.get(c)
+                    elif measured_text_diff(o.get(c) or "", m.get(c) or "", log10_tol, tol) is None:
+                        inside.append(f"{cap} {trk} {c}: KNOWN DIFFERENCE ({why}): {o.get(c)!r} -> {m.get(c)!r}")
+                        m[c] = o.get(c)
         out.append(m)
     return out, inside
 
