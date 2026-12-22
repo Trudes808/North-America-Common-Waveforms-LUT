@@ -2031,7 +2031,7 @@
     ],
     "sync_hits": 6
    },
-   "integrity_bits": 100.9,
+   "integrity_bits": 94.9,
    "level": "confirmed",
    "log10_pfa": -16.2,
    "n_ok": 6,
@@ -2169,7 +2169,7 @@
     ],
     "sync_hits": 7
    },
-   "integrity_bits": 143.1,
+   "integrity_bits": 111.5,
    "level": "confirmed",
    "log10_pfa": -25.2,
    "n_ok": 7,
@@ -2291,7 +2291,7 @@
     ],
     "sync_hits": 6
    },
-   "integrity_bits": 122.1,
+   "integrity_bits": 98.0,
    "level": "confirmed",
    "log10_pfa": -21.6,
    "n_ok": 6,
@@ -2429,7 +2429,7 @@
     ],
     "sync_hits": 7
    },
-   "integrity_bits": 140.2,
+   "integrity_bits": 122.8,
    "level": "confirmed",
    "log10_pfa": -25.3,
    "n_ok": 7,
@@ -2615,7 +2615,7 @@
     "messages_tried": 46,
     "n_preambles": 66
    },
-   "integrity_bits": 1970.5,
+   "integrity_bits": 1932.5,
    "level": "confirmed",
    "log10_pfa": -304.6,
    "n_ok": 43,
