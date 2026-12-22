@@ -82,7 +82,8 @@ def draw(seed: int, per_target: int, only: list[str] | None = None) -> list[dict
     return plan
 
 
-def run_one(p: dict, out: Path, device: str, measure: str, stages: str, keep_iq: bool, wait: float = 0.0) -> dict:
+def run_one(p: dict, out: Path, device: str, measure: str, stages: str, keep_iq: bool, wait: float = 0.0,
+            prepare_only: bool = False) -> dict:
     """Derive, detect, classify one planned look into <out>/<id>/ (report files, run.json); the IQ is deleted after."""
     d = out / p["id"]
     d.mkdir(parents=True, exist_ok=True)
@@ -97,6 +98,8 @@ def run_one(p: dict, out: Path, device: str, measure: str, stages: str, keep_iq:
     else:
         meta, det = metas[0], {"reused": True}
     t1 = time.time()
+    if prepare_only:
+        return {"prepare_seconds": round(t1 - t0, 1), "detector": det}
     look = Look(p["id"], meta.name[: -len(".sigmf-meta")], "derived", p["rate"], p["fc"], p["seconds"], min(p["seconds"], MAX_SAMPLES / p["rate"]),
                 str(meta.parent), str(meta.parent))
     look.classify_args = lambda: [look.source, "--masks", "M12S"]            # type: ignore[method-assign]
@@ -218,6 +221,7 @@ def main(argv=None) -> int:
     ap.add_argument("--measure", default="batch")
     ap.add_argument("--stages", default="host")
     ap.add_argument("--keep-iq", action="store_true")
+    ap.add_argument("--prepare-only", action="store_true", help="derive and detect, do not classify (keeps the IQ)")
     ap.add_argument("--redo", action="store_true")
     ap.add_argument("--wait-gpu", type=float, default=0.0)
     ap.add_argument("--before", default=None)
@@ -239,7 +243,10 @@ def main(argv=None) -> int:
         for p in json.loads((out / "plan.json").read_text()):
             if (a.only and p["id"] not in a.only) or ((out / p["id"] / "run.json").exists() and not a.redo):
                 continue
-            info = run_one(p, out, a.device, a.measure, a.stages, a.keep_iq, a.wait_gpu)
+            info = run_one(p, out, a.device, a.measure, a.stages, a.keep_iq, a.wait_gpu, a.prepare_only)
+            if a.prepare_only:
+                print(p["id"], info, flush=True)
+                continue
             print(p["id"], f"prepared in {info['prepare_seconds']:.0f} s, classified in {info['run_seconds']:.0f} s, {info['stage_fallbacks']} fallbacks", flush=True)
         return 0
     text = report(score(out), score(Path(a.before)) if a.before else None)
