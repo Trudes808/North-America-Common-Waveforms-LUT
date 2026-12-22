@@ -150,12 +150,8 @@ _LOG10_PFA = re.compile(r"log10[ _]Pfa\s*[:=]?\s*$", re.IGNORECASE)
 # (capture, track, column) -> (why it differs on the device, unit tolerances that replace MEASURED_REL / MEASURED_DB for
 # that cell, e.g. {"dB": 0.25}; None: the pinned value is taken, a flip). Every entry is listed by the tests' `inside`.
 KNOWN_DEVICE_FLIPS: dict[tuple[str, str, str], tuple[str, dict | None]] = {
-    ("n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1", "50", "verified_by"): (
-        "ATSC pilot SNR printed in dB, -7.6 on the host and -7.8 on the device: vsb.pilot_search takes its FFT length from "
-        "scipy.fft.next_fast_len on the host and cupyx.scipy.fft.next_fast_len on the device, which choose different lengths "
-        "(3 991 680 against 4 000 000 for 3 990 000), so the pilot's frequency grid and its SNR differ (phase 8A audit, "
-        "section 3); labels, levels, counts and the bound are unchanged. Goes away with one FFT-length rule for both "
-        "backends (the shared-primitives package)", {"dB": 0.25}),
+    # empty. The one entry there was (the ATSC pilot SNR of the UHF TV capture, -7.6 dB on the host against -7.8 dB on
+    # the device, from two FFT-length rules) went with phase 8S, which gives both backends one rule (_util.fft_len).
 }
 
 

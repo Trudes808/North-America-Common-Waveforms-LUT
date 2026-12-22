@@ -132,7 +132,8 @@ def test_known_measurement_difference_has_its_own_tolerance(monkeypatch):
 
 
 def test_known_device_differences():
-    """The named list: no flip (a label, level or count) anywhere; one printed measurement (ATSC pilot SNR, the FFT length
-    rule of SciPy against CuPy) on the UHF TV capture."""
+    """The named list is empty: no flip (a label, level or count) and no printed measurement outside the rule. It held
+    one entry, the ATSC pilot SNR of the UHF TV capture, until both backends got one FFT-length rule (phase 8S). An
+    entry added later must say why and must not be a flip without its cause."""
     assert all(tol is not None for _, tol in H.KNOWN_DEVICE_FLIPS.values())
-    assert list(H.KNOWN_DEVICE_FLIPS) == [("n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1", "50", "verified_by")]
+    assert list(H.KNOWN_DEVICE_FLIPS) == []
