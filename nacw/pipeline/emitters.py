@@ -55,7 +55,7 @@ ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "noaa_weather_radio", "lte_d
 BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "dmr": 12.5e3,
         "flex": 16e3, "pocsag": 16e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
 CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6}      # the box width handed to the stages (else BAND)
-FM_PEAK_DB = 1.0              # an FM channel stands this far above both neighbours 200 kHz away
+FM_PEAK_DB = 0.0              # an FM channel is searched where it is no weaker than both neighbours 200 kHz away
 FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger is that station's, in its skirts
 PEAK_DB = 8.0                 # a narrow peak stands this far above its surroundings
 MAX_PEAKS = 96                # narrow peaks tried per record, strongest first
