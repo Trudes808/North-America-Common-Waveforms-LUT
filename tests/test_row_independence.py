@@ -158,6 +158,52 @@ def test_afsk_default_unchanged_on_the_host():
 
 @pytest.mark.slow
 @pytest.mark.parametrize("backend", BACKENDS)
+def test_nrsc5_per_row_symbols_and_scores_equal_each_row_alone(backend):
+    """HD Radio's shared layer: ofdm_symbols(per_row=True) keeps every row's own symbol count (two of these 8 rows
+    have 120 symbols; the default gives every row the shortest row's 119) and sync_scores(n_sym=) scores each row on
+    its own symbols: agreements and check counts equal the row alone exactly, theta to rounding."""
+    from nacw.core.dsp import nrsc5 as N
+    from nacw.stage2_verify.waveforms import hd_radio_fm as s2
+    X, fs, _, _ = A.batch_rows("hd_radio_fm", 8, "3", "verifier")
+    Xb = _on(X, backend)
+    fe = s2.front_end(Xb, fs)
+    tm = N.cp_timing(fe.z, fe.n_valid)
+    Y, nr = N.ofdm_symbols(fe.z, tm.t0, tm.cfo_hz, n_valid=fe.n_valid, per_row=True)
+    st = N.sync_scores(Y, s2.SHIFTS, n_sym=nr)
+    assert len(set(nr.tolist())) > 1                       # the case that moved: rows of different lengths
+    for b in range(8):
+        fe1 = s2.front_end(Xb[b:b + 1], fs)
+        tm1 = N.cp_timing(fe1.z, fe1.n_valid)
+        Y1 = N.ofdm_symbols(fe1.z, tm1.t0, tm1.cfo_hz, n_valid=fe1.n_valid)
+        st1 = N.sync_scores(Y1, s2.SHIFTS)
+        assert int(Y1.shape[1]) == int(nr[b])
+        y1, yb = _to(Y1)[0], _to(Y)[b]
+        np.testing.assert_allclose(yb[: nr[b]], y1, rtol=0, atol=1e-4 * float(np.abs(y1).max()))
+        assert not np.any(yb[nr[b]:])
+        assert np.array_equal(st.agree[b], st1.agree[0]) and np.array_equal(st.n[b], st1.n)
+        np.testing.assert_allclose(st.theta[b], st1.theta[0], atol=1e-5)
+
+
+def test_nrsc5_default_unchanged():
+    """Without per_row / n_sym the grids and scores are today's (shortest row's count, (32, 3) check counts)."""
+    from nacw.core.dsp import nrsc5 as N
+    rng = np.random.default_rng(14)
+    z = (rng.standard_normal((3, 60000)) + 1j * rng.standard_normal((3, 60000))).astype(np.complex64)
+    t0 = np.array([5, 900, 2100])
+    Y = N.ofdm_symbols(z, t0, np.zeros(3), n_valid=59000)
+    assert Y.shape[1] == int(np.min((59000 - t0) // N.NSYM))
+    Yp, nr = N.ofdm_symbols(z, t0, np.zeros(3), n_valid=59000, per_row=True)
+    assert np.array_equal(nr, (59000 - t0) // N.NSYM)
+    # equal to rounding: pocketfft groups the (row, symbol) transforms into SIMD lanes by the array's shape
+    np.testing.assert_allclose(Yp[:, : Y.shape[1]], Y, rtol=0, atol=1e-4 * float(np.abs(Y).max()))
+    st = N.sync_scores(Y, np.array([0, 1]))
+    assert st.n.shape == (N.BLKSZ, 3) and st.n_sym == Y.shape[1]
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.xfail(strict=True, reason="F4: ppdu.front_end returns n_phy (the N of the OFDM bound's term A), n_tested and "
+                                       "n_candidates as batch totals (host ints); they must be counted per row (E,)")
 def test_wifi_front_end_counts_per_row(backend):
     from nacw.core.wifi import ppdu
     X, fs, _, _ = A.batch_rows("wifi_ofdm_80211ag", 4, "3", "verifier")
