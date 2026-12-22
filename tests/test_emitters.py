@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from nacw.core import registry
+from nacw.core.capture import CaptureIQ
 from nacw.core.library import load_library
 from nacw.core.tracks import Region, Track
 from nacw.core.types import DemodResult, Level, VerifyResult
@@ -129,3 +130,35 @@ def test_cover_and_spectrum():
     c = em.Cover([t], Cap(), 1.0)
     assert c.fraction(100.1e6, 100.3e6) == pytest.approx(1.0) and c.fraction(100.6e6, 100.9e6) == 0.0
     assert not em.Cover([t], Cap(), 2.0).on.any()                       # 0.15 of the time is under MIN_ON
+
+
+def test_no_box_label_is_taken_away(tmp_path, library):
+    """The emitters' box labels come after every other rule. A bursty track the ladder left unlabelled takes its label from
+    its own boxes (follow_boxes) and hands it to its other boxes as an estimate; a carrier whose measured band covers those
+    boxes must not get there first (on the 200 MSps 2.4 GHz looks an NR carrier took 141 Bluetooth and Wi-Fi boxes)."""
+    fc = 2426.0e6
+    p = recording(tmp_path, "ble", fc, [("bluetooth_le", 2426.0e6, 1.0e6)])
+    k = int(DUR / FRAME)
+    # long boxes that hold whole packets in the first frames, slivers that hold none in the others
+    regs = [Region("scene", 2425.4e6, 2426.6e6, i * FRAME, FRAME if i < k // 3 else FRAME / 500, i, FS, fc, BIN, FRAME / 512, FRAME) for i in range(k)]
+    cap = {"regions": regs, "n_frames": k, "data_path": p, "dtype": "cf32_le", "rate": FS, "fc": fc, "observed": [(0.0, k * FRAME)]}
+    entry = next(e for e in library["entries"] if e["id"] == "cell_2500_tdd")
+    wide = em.Emitter("nr_fr1_dl", entry, 2430e6, 2420e6, 2440e6, Level.CONFIRMED, 1.0, -50.0, 80.0, "search")
+
+    def labels(emitters):
+        tracks, rows, _ = classify(dict(cap), library, emitters=False)
+        assert rows[0]["_class"].level >= Level.VERIFIED
+        ctx = None
+        for r in rows:                                    # as if the ladder had found nothing on the track
+            r.update(estimate="signal", level="detected", entry="", confidence="", verified_by="")
+            r["_class"].level, r["_class"].waveform_id, r["_class"].label, r["_class"].entry_id = Level.DETECTED, "", "signal", ""
+        cap2 = dict(cap)
+        cascade.run_capture("scene", cap2, library, 0.10, quiet=True, attempt_decode=True, emitters=False)
+        ctx = cap2["box_stats"]["_ctx"]
+        sp = em.Spectrum(CaptureIQ(p, "cf32_le", FS, fc)) if emitters else None
+        cascade.add_box_labels("scene", tracks, rows, ctx["pool"], ctx["obs"], ctx["s1_conf"], emitters=emitters, spectrum=sp)
+        assert rows[0]["label_source"] == "boxes"
+        return [(b.label, b.level, b.how) for b in rows[0]["_boxes"]]
+    want, got = labels(None), labels([wide])
+    assert sum(1 for _, lv, how in want if how == "track estimate") >= 5
+    assert got == want

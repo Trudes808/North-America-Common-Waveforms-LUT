@@ -695,13 +695,9 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
                              for k, reg in enumerate(sorted(t.regions, key=lambda x: (x.t0, x.f_lo)))]
     else:
         by_tid = label_boxes(tracks, rows, pool, obs, s1_conf, estimate=estimates)
-        if emitters and estimates:
-            from .emitters import annotation, label_boxes_from
-            label_boxes_from(by_tid, emitters, spectrum)
-            for r in rows:
-                r["_emitters_of"] = {id(b.region): annotation(emitters, b.region.f_lo, b.region.f_hi) for b in by_tid.get(r["track"], [])}
     from .attribution import Support
     from .boxes import MIN_TRACK_SHARE, from_boxes, minority_text, share_text, track_contents
+    moved_of = {}
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
         res = None if band_evidence else from_boxes(bs, r["_class"].waveform_id if r.get("_class") is not None else "")
@@ -709,7 +705,16 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         # wave 3B round 3: the boxes relabel the track only when the boxes carrying the label hold MIN_TRACK_SHARE of
         # the track's airtime x bandwidth (one confirmed hop packet in 1 of a spur track's 77 boxes does not)
         small = candidate and res["track_share"] < MIN_TRACK_SHARE and not _same_label(r, res)
-        moved = candidate and not small and follow_boxes(r, res, bs)
+        moved_of[t.tid] = (res, small, candidate and not small and follow_boxes(r, res, bs))
+    if emitters and estimates and not band_evidence:
+        # phase 10W: last, so that a box its own track's evidence can label (follow_boxes) keeps that label
+        from .emitters import annotation, label_boxes_from
+        label_boxes_from(by_tid, emitters, spectrum)
+        for r in rows:
+            r["_emitters_of"] = {id(b.region): annotation(emitters, b.region.f_lo, b.region.f_hi) for b in by_tid.get(r["track"], [])}
+    for t, r in zip(tracks, rows):
+        bs = by_tid.get(t.tid, [])
+        res, small, moved = moved_of[t.tid]
         r.update(track_counts(bs))
         r["box_minority"] = minority_text(res, followed=not small)
         r["label_source"] = "boxes" if moved else (r.get("label_source") or "")

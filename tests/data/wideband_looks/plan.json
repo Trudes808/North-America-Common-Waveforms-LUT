@@ -1,0 +1,42 @@
+[
+ {
+  "id": "pin_fm_broadcast",
+  "target": "fm_broadcast",
+  "target_hz": 98900000.0,
+  "source": "x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0",
+  "site": "x410",
+  "fc": 118957000.0,
+  "rate": 62500000.0,
+  "seconds": 0.3
+ },
+ {
+  "id": "pin_lte_downlink",
+  "target": "lte_downlink",
+  "target_hz": 1977500000.0,
+  "source": "x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0",
+  "site": "x410",
+  "fc": 1989980000.0,
+  "rate": 122880000.0,
+  "seconds": 0.3
+ },
+ {
+  "id": "pin_nr_fr1_dl",
+  "target": "nr_fr1_dl",
+  "target_hz": 3809278454.3,
+  "source": "sweep/n320_cell_cband_tdd_3700-3900MHz_c3800M_r200M_g60_ch0",
+  "site": "n320",
+  "fc": 3825956000.0,
+  "rate": 125000000.0,
+  "seconds": 0.3
+ },
+ {
+  "id": "pin_p25_phase1",
+  "target": "p25_phase1",
+  "target_hz": 852687500.0,
+  "source": "x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0",
+  "site": "x410",
+  "fc": 867152000.0,
+  "rate": 122880000.0,
+  "seconds": 0.3
+ }
+]

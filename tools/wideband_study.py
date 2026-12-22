@@ -2,6 +2,7 @@
 
     python -m tools.wideband_study draw --seed 10 --per-target 4 --out <dir>          # plan.json: what to derive
     python -m tools.wideband_study run --out <dir> [--only <k> ...] [--device cpu] [--stages host] [--keep-iq]
+    python -m tools.wideband_study pin --out <scratch>                                        # the regression set of tests/test_wideband_looks.py
     python -m tools.wideband_study report --out <dir> [--before <dir>] [--md study.md]
 
 A target is an emitter of the truth table (tests/data/wideband_truth.csv) or a bursty service, in a recording of 100 MSps or
@@ -89,12 +90,7 @@ def run_one(p: dict, out: Path, device: str, measure: str, stages: str, keep_iq:
     metas = list(iq.glob("*/*.sigmf-meta"))
     t0 = time.time()
     if not metas or not (metas[0].parent / "masks" / "M12S.npz").exists():
-        src = next(x for x in discover(None, 100e6) if x.id == p["source"])
-        m = json.loads(next(Path(src.data_root).glob("*.sigmf-meta")).read_text())
-        cap = CaptureIQ(Path(src.data_root) / f"{src.stem}.sigmf-data", m["global"]["core:datatype"], src.rate, src.fc)
-        x = dl.derive(cap, p["fc"], p["rate"], 0.0, p["seconds"])
-        meta = dl.write_look(x, p["fc"], p["rate"], iq, dl.name_of(p["fc"], p["rate"], p["id"]), p["source"])
-        del x
+        meta = derive_planned(p, iq)
         if device.startswith("cuda"):
             wait_gpu(wait)
         det = detect_look.detect(meta, device)
@@ -112,6 +108,40 @@ def run_one(p: dict, out: Path, device: str, measure: str, stages: str, keep_iq:
     if not keep_iq:
         shutil.rmtree(iq, ignore_errors=True)
     return info
+
+
+PIN_DIR = TRUTH.parent / "wideband_looks"
+PIN_TARGETS, PIN_SEED, PIN_SECONDS, PIN_MAX_RATE = ("fm_broadcast", "lte_downlink", "nr_fr1_dl", "p25_phase1"), 101, 0.3, 126e6
+
+
+def pin_plan() -> list[dict]:
+    """The regression looks: one per target, drawn as the study draws (seed PIN_SEED), the first draw at PIN_MAX_RATE or below."""
+    out = []
+    for w in PIN_TARGETS:
+        p = next(p for p in draw(PIN_SEED, 12, [w]) if p["rate"] <= PIN_MAX_RATE)
+        out.append({**p, "id": f"pin_{w}", "seconds": PIN_SECONDS})
+    return out
+
+
+def derive_planned(p: dict, folder: Path) -> Path:
+    """The planned look as a recording under `folder`; its .sigmf-meta."""
+    src = next(x for x in discover(None, 100e6) if x.id == p["source"])
+    m = json.loads(next(Path(src.data_root).glob("*.sigmf-meta")).read_text())
+    cap = CaptureIQ(Path(src.data_root) / f"{src.stem}.sigmf-data", m["global"]["core:datatype"], src.rate, src.fc)
+    return dl.write_look(dl.derive(cap, p["fc"], p["rate"], 0.0, p["seconds"]), p["fc"], p["rate"], folder, dl.name_of(p["fc"], p["rate"], p["id"]), p["source"])
+
+
+def make_pins(work: Path, device: str) -> None:
+    """Write the plan and the detector's masks of the regression looks (the expected levels are pinned by the test itself with
+    NACW_PIN_WIDEBAND=1)."""
+    PIN_DIR.mkdir(exist_ok=True)
+    plan = pin_plan()
+    (PIN_DIR / "plan.json").write_text(json.dumps(plan, indent=1) + "\n")
+    for p in plan:
+        meta = derive_planned(p, work)
+        print(p["id"], p["source"][:40], p["rate"] / 1e6, p["fc"] / 1e6, f"{(p['target_hz'] - p['fc']) / p['rate']:+.2f}", detect_look.detect(meta, device))
+        shutil.copy(meta.parent / "masks" / "M12S.npz", PIN_DIR / f"{p['id']}.npz")
+        shutil.rmtree(meta.parent)
 
 
 def score(out: Path) -> list[dict]:
@@ -178,8 +208,8 @@ def report(rows: list[dict], before: list[dict] | None = None) -> str:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("draw", "run", "report"))
-    ap.add_argument("--out", required=True)
+    ap.add_argument("command", choices=("draw", "run", "report", "pin"))
+    ap.add_argument("--out", required=True, help="work folder (pin: scratch)")
     ap.add_argument("--seed", type=int, default=10)
     ap.add_argument("--per-target", type=int, default=3)
     ap.add_argument("--targets", nargs="*", default=None)
@@ -194,6 +224,9 @@ def main(argv=None) -> int:
     ap.add_argument("--md", default=None)
     a = ap.parse_args(argv)
     out = Path(a.out)
+    if a.command == "pin":
+        make_pins(out, a.device)
+        return 0
     if a.command == "draw":
         plan = draw(a.seed, a.per_target, a.targets)
         out.mkdir(parents=True, exist_ok=True)
