@@ -235,3 +235,86 @@ def test_real_x410_lora_frame_header_and_parity_hold():
     assert d.ok and f["framed"] and f["header_ok"] and f["payload_len"] == 51 and f["coding_rate"] == "4/5" and f["crc_on"]
     assert f["crc_ok"] is None and f["codewords_held"] == f["codewords_tried"]
     assert len(d.events) == 1 and d.integrity_bits > 60
+
+
+# ------------------------------------------------------------------------------------------ batch and device paths
+def _cut(c):
+    em = emission(c)
+    x, fs, _ = em.extract_cached(c.fc_hz, s2.VERIFIER.bandwidth_hz, s2.VERIFIER.oversample)
+    return np.asarray(x), fs
+
+
+def _summary(v, d):
+    return (bool(v.verified), len(v.events or []), bool(d.ok), round(float(d.integrity_bits), 3), len(d.events or []),
+            d.fields.get("crc_ok"), d.fields.get("header_ok"), d.fields.get("coding_rate"))
+
+
+def test_batch_of_rows_equals_one_row_at_a_time():
+    """verify_batch / demod_batch on 4 rows of different valid lengths (n_valid) zero-padded to one length give what the
+    single-emission calls give."""
+    rng = np.random.default_rng(21)
+    cuts = [_cut(tx.SYNTH.case(rng, snr)) for snr in (20.0, 5.0, 0.0, 15.0)]
+    fs = cuts[0][1]
+    n = max(len(x) for x, _ in cuts)
+    X = np.zeros((4, n), dtype=np.complex64)
+    nv = np.array([len(x) for x, _ in cuts])
+    for i, (x, _) in enumerate(cuts):
+        X[i, : len(x)] = x
+    vb = s2.VERIFIER.verify_batch(X, fs, [903.9e6] * 4, n_valid=nv)
+    db = s3.DEMODULATOR.demod_batch(X, fs, [903.9e6] * 4, vers=vb, n_valid=nv)
+    for i, (x, _) in enumerate(cuts):
+        v1 = s2.VERIFIER.verify_iq(x, fs, 903.9e6)
+        v1.handoff.setdefault("fc_hz", 903.9e6)
+        v1.handoff.setdefault("fs_hz", fs)
+        d1 = s3.DEMODULATOR.demod_iq(x, fs, 903.9e6, v1)
+        assert _summary(vb[i], db[i]) == _summary(v1, d1)
+        # the rows of a batch are zero-padded to one length, which changes the Fourier resampler's circular extension:
+        # the bound moves in the 5th digit (measured 1.1e-5 relative), the outcome does not
+        assert vb[i].log10_pfa == pytest.approx(v1.log10_pfa, rel=1e-4)
+
+
+def _device_agrees(cases):
+    """(largest |dlog10 Pfa|, flips) of the CuPy path against the NumPy path on (x, fs, fc) cases."""
+    import cupy as cp
+    from nacw.core.backend import free_pools
+    worst, flips = 0.0, []
+    for x, fs, fc in cases:
+        out = []
+        for arr in (np.asarray(x), cp.asarray(x)):
+            v = s2.VERIFIER.verify_iq(arr, fs, fc)
+            v.handoff.setdefault("fc_hz", fc)
+            v.handoff.setdefault("fs_hz", fs)
+            out.append((v, s3.DEMODULATOR.demod_iq(arr, fs, fc, v)))
+        (vn, dn), (vg, dg) = out
+        worst = max(worst, abs((vn.log10_pfa or 0.0) - (vg.log10_pfa or 0.0)))
+        if _summary(vn, dn) != _summary(vg, dg):
+            flips.append((_summary(vn, dn), _summary(vg, dg)))
+        free_pools()
+    return worst, flips
+
+
+@pytest.mark.gpu
+def test_device_path_equals_numpy_on_test_frames():
+    """Same verified / confirmed outcome, event counts and integrity bits on CuPy as on NumPy; the bound within 0.01
+    (measured: largest |dlog10 Pfa| 4.6e-4 of bounds down to -9900 on 12 cases and the two real packets)."""
+    rng = np.random.default_rng(5)
+    cases = []
+    for snr in (20.0, 0.0, -5.0):
+        for _ in range(2):
+            x, fs = _cut(tx.SYNTH.case(rng, snr))
+            cases.append((x, fs, 903.9e6))
+    worst, flips = _device_agrees(cases)
+    assert not flips and worst < 0.01
+
+
+@pytest.mark.gpu
+@pytest.mark.data
+def test_device_path_equals_numpy_on_the_real_packets():
+    cap = _capture("OTA/n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1")
+    em = Emission(source=cap, f_lo=910.5375e6 - 97.5e3, f_hi=910.5375e6 + 97.5e3)
+    x1, fs1, _ = em.extract_cached(910.5375e6, s2.VERIFIER.bandwidth_hz, s2.VERIFIER.oversample)
+    cap2 = _capture("x410_491_2026-11-16/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0", whole=True)
+    em2 = Emission(source=cap2, f_lo=910.53e6 - 50e3, f_hi=910.53e6 + 50e3)
+    x2, fs2, _ = em2.extract_cached(910.53e6, s2.VERIFIER.bandwidth_hz, s2.VERIFIER.oversample)
+    worst, flips = _device_agrees([(x1, fs1, 910.5375e6), (x2, fs2, 910.53e6)])
+    assert not flips and worst < 0.01

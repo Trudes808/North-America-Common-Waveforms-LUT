@@ -43,7 +43,18 @@ def to_chip_rate(x, fs: float, f_off, bw: float):
     x = _rows(x)
     xp = xp_of(x)
     y = mix(x, -xp.asarray(f_off, dtype=xp.float64) if not np.isscalar(f_off) else -float(f_off), fs)
-    n_out = int(round(x.shape[-1] * OS * bw / fs))
+    from fractions import Fraction
+    ratio = Fraction(OS * bw / fs).limit_denominator(1 << 20)
+    N = x.shape[-1]
+    if abs(float(ratio) - OS * bw / fs) < 1e-12 * OS * bw / fs:
+        # the exact rate: zero-pad the rows to a multiple of the ratio's denominator (a rounded output length would
+        # leave the chip rate off by up to 1 / (2 N); over a long packet that drifts the symbol timing by a fraction of
+        # a sample and decodes differently by row length)
+        Np = -(-N // ratio.denominator) * ratio.denominator
+        if Np > N:
+            y = xp.concatenate([y, xp.zeros((y.shape[0], Np - N), dtype=y.dtype)], axis=1)
+        return fft_resample(y, Np * ratio.numerator // ratio.denominator), OS * bw
+    n_out = int(round(N * OS * bw / fs))
     return fft_resample(y, n_out), OS * bw
 
 
