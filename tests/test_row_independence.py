@@ -199,16 +199,28 @@ def test_nrsc5_default_unchanged():
 
 @pytest.mark.slow
 @pytest.mark.parametrize("backend", BACKENDS)
-@pytest.mark.xfail(strict=True, reason="F4: ppdu.front_end returns n_phy (the N of the OFDM bound's term A), n_tested and "
-                                       "n_candidates as batch totals (host ints); they must be counted per row (E,)")
 def test_wifi_front_end_counts_per_row(backend):
+    """Phase 8F4: ppdu.front_end counts per row (plateaus examined, synchronised, passing the L-LTF tests: the N of the
+    OFDM bound's term A, PPDUs kept), and each row of a batch split off (Ppdus.split) is the row alone: its counts, its
+    PPDUs and every per-PPDU field on the host (floats to 1e-6 relative)."""
     from nacw.core.wifi import ppdu
+    from nacw.core.wifi.ppdu import _host_fields
     X, fs, _, _ = A.batch_rows("wifi_ofdm_80211ag", 4, "3", "verifier")
     Xb = _on(X, backend)
     fe = ppdu.front_end(Xb, fs)
-    per_row = getattr(fe, "n_phy_rows", None)
-    assert per_row is not None
-    assert [int(v) for v in _to(per_row)] == [int(ppdu.front_end(Xb[b:b + 1], fs).n_phy) for b in range(4)]
+    alone = [ppdu.front_end(Xb[b:b + 1], fs) for b in range(4)]
+    assert [int(v) for v in fe.n_phy_rows] == [a.n_phy for a in alone]
+    assert [int(v) for v in fe.n_tested_rows] == [a.n_tested for a in alone]
+    assert [int(v) for v in fe.n_candidates_rows] == [a.n_candidates for a in alone]
+    assert sum(a.n for a in alone) == fe.n and fe.n > 0
+    for p, a in zip(fe.split(), alone):
+        assert (p.n, p.n_candidates, p.n_tested, p.n_phy, p.n_positions) == (a.n, a.n_candidates, a.n_tested, a.n_phy, a.n_positions)
+        for name, _ in _host_fields(a):
+            u, v = (p.host(name), a.host(name)) if "." not in name else (p.hval(*name.split(".")), a.hval(*name.split(".")))
+            if np.issubdtype(u.dtype, np.floating):
+                np.testing.assert_allclose(u, v, rtol=1e-6, atol=1e-6, err_msg=name)
+            else:
+                assert np.array_equal(u, v), name
 
 
 # ------------------------------------------------------------------------------------------------ phase 8F1: Bluetooth
