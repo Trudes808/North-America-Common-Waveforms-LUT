@@ -61,10 +61,11 @@ Gap between best and runner-up, and engine spread, for every argmax of the chain
 | phase rate | 1.4e-7 | 6.8e-5 | 4.7e-7 | 1 -> 1 | 3 -> 1 |
 | NSSS (`nsss_search`) | 1.6e-3 | 0.94 | see note | 0 -> 0 | 5 -> 0 |
 
-- The NPSS zero gaps have not been traced case by case. I expect neighbouring slots whose medians land on the same
-  element; the slip refinement that follows chooses among slots up to 5 apart, and its own gap is never below 6.3e-3.
-- NSSS note: the top-20 spread reached 1.4e-2 after the fix, in a case I did not trace; I expect the phase-rate flip,
-  which gives the NSSS a different derotation. The NSSS pick did not change.
+- The 24 NPSS ties (`p8n/trace.py`) are all exactly equal values at one subcarrier, in slots at most 4 apart (neighbouring
+  medians land on the same element, on both engines alike). The slip refinement that follows searches 5 slots either way,
+  and its own gap is never below 6.3e-3, so the tie does not reach the result.
+- NSSS note: the spread is below 1e-5 in 199 cases and 1.4e-2 in one, the case whose phase rate flips (+6 dB, seed 18, see
+  the end). There the best NSSS value moves by 1.3e-4 relative and the PCI is the same.
 
 ## Sweep before and after
 
@@ -142,7 +143,18 @@ process; load average about 630.
 
 ## Suites
 
-@@SUITES@@
+Run once at the end on this branch with other packages' suites on the same machine; logs `p8n/final/*.log`.
+
+| suite | result |
+|---|---|
+| fast suite, GPU on | 2089 passed (21 min) |
+| `test_cellular_rows.py`, `test_row_independence.py`, `test_stage_rows.py`, slow included | 64 passed, 2 xfailed (the existing Wi-Fi per-row count entries) |
+| `test_wf_nbiot.py`, `data` and `gpu` included | 28 passed |
+| nine real captures, `batch-cupy-device`, `NACW_SLOW_REAL=1` | 9 passed (asserts 0 stage fallbacks) |
+| 700 MHz capture, `legacy` and `batch-cupy` | 2 passed |
+| live replays (FM OTA, sweep FM) | 2 passed |
+| synthetic ladder, 189 captures, `batch-cupy` and `batch-cupy-device` | 2 passed (its pins include 3 rows naming nbiot) |
+| `test_wf_nbiot.py` and the nbiot cases of `test_cellular_rows.py`, `NACW_STAGE_STRICT=1` | 24 passed (no stage call raised) |
 
 ## Files
 
@@ -161,4 +173,5 @@ process; load average about 630.
   every NB-IoT value, so I left it.
 - A start within a sample of the frame boundary could still land one frame apart if the engines' `o` differed by a sample.
   Not seen in 400 cases.
-@@NOTRUN@@
+- Not run: the NumPy-only fast suite, the full negative sets, the synthetic ladder on `legacy` / `batch-numpy`, and the
+  other eight real captures on the host engines. The brief did not ask for them.
