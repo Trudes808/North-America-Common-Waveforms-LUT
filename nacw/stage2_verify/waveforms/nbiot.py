@@ -78,8 +78,9 @@ def bounds(row: np.ndarray, nf: int, fs_z: float) -> dict:
     return {"ratio": r, "coh": c, "nsss_frac": s, "lp_npss": lp_npss, "lp_coh": lp_coh, "lp_nsss": lp_nsss}
 
 
-def search_batch(x, fs: float, n_valid=None):
-    """Stage 2 on rows x (R, N): receive_batch (core) and the bounds. Returns (per-row dicts, device state)."""
+def search(x, fs: float, n_valid=None):
+    """Stage 2 on rows x (R, N) at fs (one row: a batch of one): receive_batch (core) and the bounds. Returns (per-row
+    dicts, device state). The demodulator calls it through this module when no verifier result is handed over."""
     h, st = nb.receive_batch(x, fs, n_valid, MAX_FRAMES)
     out = []
     for row in h:
@@ -97,6 +98,9 @@ def search_batch(x, fs: float, n_valid=None):
                   "o": int(row[5]), "coh0": float(row[8])})
         out.append(d)
     return out, st
+
+
+search_batch = search
 
 
 class NbiotVerifier(Verifier):
@@ -151,7 +155,7 @@ class NbiotVerifier(Verifier):
         """Batched stage 2: rows x (R, N) at fs (NumPy or CuPy), carriers fcs (R,), valid lengths n_valid (R,) (the
         frames analysed are those of the shortest row). One VerifyResult per row; their handoffs share the device state."""
         x2 = x if x.ndim == 2 else x[None, :]
-        res, st = search_batch(x2, fs, n_valid)
+        res, st = search(x2, fs, n_valid)
         fcs = np.broadcast_to(np.asarray(fcs, dtype=np.float64), (x2.shape[0],))
         return [self._result_of(res[i], st, i, float(fcs[i])) for i in range(x2.shape[0])]
 

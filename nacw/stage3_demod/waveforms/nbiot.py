@@ -50,7 +50,7 @@ def demod_batch(x, fs: float, fcs, vers=None, n_valid=None) -> list[DemodResult]
     R = len(fcs)
     st = _from_handoffs(vers, R)
     if st is None:
-        res, st = s2.search_batch(x2, fs, n_valid)
+        res, st = s2.search(x2, fs, n_valid)
         rows = [r if r.get("frames", 0) >= s2.MIN_FRAMES else None for r in res]
         pci = [r["pci"] if r else 0 for r in rows]
         nf8 = [r["nf8_first"] if r else 0 for r in rows]
