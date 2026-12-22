@@ -192,7 +192,8 @@ def report(rows: list[dict], before: list[dict] | None = None) -> str:
         both = [r for r in rows if r["look"] in n_b]
         before = [r for r in before if r["look"] in {x["look"] for x in rows}]
     L = [f"{len({r['look'] for r in rows})} looks. Cell: with a box / best guess or better / verified or better / confirmed, of the emitters in "
-         "the look [verified / confirmed on the source recording with the band handed over].", ""]
+         "the look [verified / confirmed on the source recording with the band handed over]."
+         + (f" (before) and (now, same looks): the {len({r['look'] for r in both})} looks run on both trees." if before is not None else ""), ""]
     for title, bins, key in (("Offset from the centre (fraction of the rate; 0.40 is the usable edge)", OFFSETS, lambda r: abs(r["offset"])),
                              ("Rate (MSps)", RATES, lambda r: r["rate"])):
         heads = [f"{a / 1e6:g}-{b / 1e6:g}" if bins is RATES else f"{a:g}-{b:g}" for a, b in bins]
