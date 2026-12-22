@@ -89,6 +89,7 @@ from ..stage1_lut.measure import measure_band, measure_track
 from . import cascade
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
 from .intake import Intake
+from .live_emitters import LiveEmitters
 from .ledger import (CARRIER_MAX_HZ, WAVEFORM_CLASS, Entry, Footprint, Ledger, Params, carrier_channel, class_disagreements,
                      compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling)
 
@@ -245,6 +246,9 @@ class LiveConfig:
                                           # searches; the debt is paid back by the next steps, an overrun)
     resweep_after_s: float | None = 10.0  # a waveform searched for without success is looked for again after this many stream
                                           # seconds while boxes that admit it keep coming (lowest priority; None: never)
+    emitters: bool = True                 # phase 11L (pipeline.live_emitters): the channels under always-on and merged boxes are searched
+                                          # by the waveforms of the band (stations, cells, narrow peaks) before any box there is measured
+    emit_spot_interval_s: float = 1.0     # an entry found that way is spot-checked at most this often
     low_max_samples: int = 1 << 16        # window of a measurement that can only describe (the box names no waveform to test)
 
 
@@ -414,7 +418,7 @@ def _min_duration(waveforms: list[str]) -> float:
 
 
 # =========================================================================================== the live classifier
-class LiveClassifier(Intake):
+class LiveClassifier(Intake, LiveEmitters):
     """The live loop behind one small API (module docstring)."""
 
     def __init__(self, library: dict, ledger: Ledger | None = None, config: LiveConfig | None = None, splitter=None):
@@ -472,7 +476,8 @@ class LiveClassifier(Intake):
                                       "children_stopped", "linked_verified", "linked_confirmed", "linked_searches", "linked_own",
                                       "grouped_steps", "grouped_attempts", "grouped_redone",
                                       "sighted", "sweeps", "sweep_channels", "sweep_found", "stacked", "swept_nothing", "folded_packets",
-                                      "folded_channel", "known_channel", "known_fragment", "described", "spot_batches", "sweep_neighbours")}
+                                      "folded_channel", "known_channel", "known_fragment", "described", "spot_batches", "sweep_neighbours",
+                                      "known_emitter", "emit_scans", "emit_searches", "emit_channels", "emit_found", "folded_emitter", "emit_released")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0, "child_checks": 0.0, "gate": 0.0, "scheduling": 0.0}
         self.sweep_s = 0.0                           # of stage23 and children: the batched channel searches (pipeline.intake)
@@ -487,6 +492,7 @@ class LiveClassifier(Intake):
         self._budget_total = 0.0                     # seconds of budget given to step() so far (check_share)
         self._back_class = 0.0                       # queue class of the first item _backlog_items listed last
         self._init_intake()
+        self._init_emitters()
 
     # ------------------------------------------------------------------ warm-up
     def warm_up(self, source) -> float:
@@ -510,6 +516,7 @@ class LiveClassifier(Intake):
                     pass
         if self.cfg.sweeps:
             self._warm_up_sweeps(source)
+            self._warm_up_emitters(source)
         self.warm_up_s = time.perf_counter() - t0
         return self.warm_up_s
 
@@ -533,6 +540,8 @@ class LiveClassifier(Intake):
         self.now = max(self.now, float(now))
         for lk in (({look} if look else set()) | {d.look for d in detections}) if count_frame else ():
             self.look_frames[lk] = self.look_frames.get(lk, 0) + 1
+        if count_frame and self.cfg.emitters:
+            self._emit_frame(detections, look)
         out = []
         if not detections:
             return out
@@ -597,6 +606,9 @@ class LiveClassifier(Intake):
             if sw:
                 self._watch(d, hits[0])
             return self._explained(d, hits, how)
+        if sw and not d.parent and (em := self._emit_gate(d)) is not None:
+            self.stats["known_emitter"] += 1
+            return self._explained(d, em[0], "emitter: " + em[1], text=em[2:], spot=em[1] == "piece")
         pend = same + [
             e for e in self._fresh if e.f_lo < d.f_hi and e.f_hi > d.f_lo and e.same_footprint(d.f_lo, d.f_hi, d.bin_hz, led.tol)]
         if pend:
@@ -640,7 +652,8 @@ class LiveClassifier(Intake):
             return self._label(d, DetectionLabel(d.det_id, "signal", "dropped", "detected"))
         return self._label(d, DetectionLabel(d.det_id, "signal", "pending", "detected", 0.0, [e.eid], ""))
 
-    def _explained(self, d: Detection, hits: list[Entry], how: str) -> DetectionLabel:
+    def _explained(self, d: Detection, hits: list[Entry], how: str, text: tuple | None = None, spot: bool = True) -> DetectionLabel:
+        """`text`: (label, level) of a box the emitters of one record explain together (Intake: their record's label)."""
         led = self.ledger
         e = hits[0]
         for h in hits:
@@ -651,13 +664,16 @@ class LiveClassifier(Intake):
         self.why[f"explained by {how}"] += 1
         if was_stale and e.eid not in self._rechecks:
             self._rechecks[e.eid] = d
-        else:
+        elif spot:
             self._maybe_spot(d, e)
         if e.parent and e.parent in led.entries:
             led.entries[e.parent].children["seen_again"] = led.entries[e.parent].children.get("seen_again", 0) + 1
         self._maybe_resplit(e)
         self._maybe_child_check(d, e)
-        return self._label(d, self._explained_label(d, hits))
+        lab = self._explained_label(d, hits)
+        if text is not None and len(hits) > 1:
+            lab.label, lab.entry_level = "~" + text[0], text[1].name.lower()
+        return self._label(d, lab)
 
     @staticmethod
     def _pending_text(e: Entry) -> str:
@@ -693,6 +709,8 @@ class LiveClassifier(Intake):
         due = self.cfg.spot_check_every and n >= self.cfg.spot_check_every
         if self.cfg.spot_check_interval_s is not None:
             due = due or self.now - self._last_spot.get(e.eid, -math.inf) >= self.cfg.spot_check_interval_s
+        if due and self._emitter_entry(e) and self.now - self._last_spot.get(e.eid, e.first_seen) < self.cfg.emit_spot_interval_s:
+            return
         if due and d.source is not None:
             self._explained_n[e.eid] = 0
             self._last_spot[e.eid] = self.now
@@ -759,8 +777,12 @@ class LiveClassifier(Intake):
 
     def _backlog_items(self) -> list[tuple]:
         out = []
+        self._top_sweep = 0.0
         if self.cfg.sweeps and self._chan:
             out += self._sweep_items()
+        if self._ebands and (em := self._emit_items()):
+            out += em
+            self._top_sweep = max(self._top_sweep, max(-x[1] for x in em))
         for e in list(self.ledger.entries.values()):     # a copy: _drop_child below removes entries from the ledger
             if e.eid not in self.ledger.entries or e.state != "pending" or e.stage != "measured":
                 continue
@@ -816,6 +838,8 @@ class LiveClassifier(Intake):
             c = self._chan[key]
             win = self._sweep_window(c)
             return self.cost.sweep_cost(c.waveform, win[2] - win[1] if win else 0.0)
+        if kind == "emit":
+            return self._emit_estimate(key)
         if kind == "describe":                                            # a bulk batch, or nothing: it waits for the credit
             if self._engine() != "batch":
                 return self.cost.stage1_s
@@ -873,7 +897,7 @@ class LiveClassifier(Intake):
                 # a split is cheap (a spectrogram of one box) and it is what finds sub-channels: it does not wait until
                 # nothing else is left (on LMR 800 at 1x it never ran), it takes up to split_share of the budget first
                 q, bucket = deque([("split", min(self._split_queue, key=self._split_queue.get))]), "split_s"
-            elif intake and back and (self._sweep_first(intake[0]) if back[0][0] == "sweep" else
+            elif intake and back and (self._sweep_first(intake[0]) if back[0][0] in ("sweep", "emit") else
                                       intake[0][0] in ("spot", "child") and self._check_s() > self.cfg.check_min_share * self._budget_total):
                 q, bucket = back, "backlog_s"
             elif intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
@@ -925,6 +949,12 @@ class LiveClassifier(Intake):
                 self.seconds["children" if kids else "stage23"] += dt
                 self.sweep_s += dt
                 self.trace.append({"t": round(self.now, 4), "item": "sweep", "entry": item[1][0], "s": round(dt, 4), "channels": n})
+            elif item[0] == "emit":
+                n = self._emit_work(item[1])
+                dt = time.perf_counter() - t0
+                self.seconds["stage23"] += dt
+                self.sweep_s += dt
+                self.trace.append({"t": round(self.now, 4), "item": "emit", "entry": item[1][1], "s": round(dt, 4), "channels": n})
             elif len(group) > 1:
                 self._run_group(group)
             else:
@@ -966,6 +996,8 @@ class LiveClassifier(Intake):
             return bool(self._child_checks)
         if kind == "recheck":
             return key in self._rechecks
+        if kind == "emit":
+            return self._emit_valid(key)
         if kind == "sweep":
             return key in self._chan and self._chan[key].next_ok <= self.now and self._sweep_window(self._chan[key]) is not None
         e = self.ledger.entries.get(key)
@@ -1831,9 +1863,11 @@ class LiveClassifier(Intake):
             return 0.0
         return 0.0 if blk is None else 2.0 * min(fc - blk[0], blk[1] - fc)
 
-    def _verified(self, e: Entry, cl, own: Detection | None) -> None:
+    def _verified(self, e: Entry, cl, own: Detection | None, place: tuple | None = None) -> None:
+        """A result at VERIFIED or better applied to its entry. `place`: (channel, carrier) when the search that found it knows
+        them (LiveEmitters)."""
         led = self.ledger
-        ch = self._channel_of(cl)
+        ch = self._channel_of(cl) if place is None else place[0]
         other = led.same_channel(cl.waveform_id, ch[0], exclude=e.eid) if ch is not None else None
         if other is None and ch is None:
             # a waveform without a channel of its own (box rule): the same waveform on the same footprint is the same entry
@@ -1857,7 +1891,7 @@ class LiveClassifier(Intake):
                 if e.eid in self._won_view:
                     self._won_view[other.eid] = self._won_view[e.eid]
                 self._apply_cl(other, cl, ch)
-                other.carrier = self._carrier_of(cl, other, ch) or other.carrier
+                other.carrier = (self._carrier_of(cl, other, ch) if place is None else place[1]) or other.carrier
                 if other.level == Level.CONFIRMED and other.state == "pending":
                     self._settle(other, "confirmed (merged on verify)")
             self.stats["merged_on_verify"] += 1
@@ -1867,7 +1901,7 @@ class LiveClassifier(Intake):
             self._absorb_fragments(other)
             return
         self._apply_cl(e, cl, ch)
-        e.carrier = self._carrier_of(cl, e, ch) or e.carrier
+        e.carrier = (self._carrier_of(cl, e, ch) if place is None else place[1]) or e.carrier
         self._absorb_fragments(e)
         self.stats["verified" if cl.level == Level.VERIFIED else "confirmed"] += 1
         if own is not None and cl.level == Level.CONFIRMED:
@@ -2100,7 +2134,7 @@ class LiveClassifier(Intake):
             lab.explained_by, lab.library_entry = ([] if dropped else [e.eid]), e.library_entry
             lab.status = "dropped" if dropped else ("explained" if e.state != "pending" else "pending")
 
-    def _fold_members(self, e: Entry, into: Entry) -> None:
+    def _fold_members(self, e: Entry, into: Entry, text: tuple | None = None) -> None:
         if not self.cfg.keep_labels:
             return
         for i in self._members.pop(e.eid, []):
@@ -2109,12 +2143,15 @@ class LiveClassifier(Intake):
                 lab.label = "~" + into.label if into.level >= Level.CANDIDATE else "signal"
                 lab.entry_level, lab.confidence, lab.explained_by = into.level.name.lower(), min(into.confidence, CANDIDATE_CONF_CAP), [into.eid]
                 lab.library_entry, lab.status = into.library_entry, ("explained" if into.state != "pending" else "pending")
+                if text is not None:
+                    lab.label, lab.entry_level = "~" + text[0], text[1].name.lower()
             if into.state == "pending":
                 self._members.setdefault(into.eid, []).append(i)
 
-    def _fold(self, e: Entry, into: Entry, stat: str) -> None:
-        """A pending entry the novelty test explains: its boxes become footprints of the entry that explains it."""
-        for fp in e.footprints:
+    def _fold(self, e: Entry, into: Entry, stat: str, footprints: bool = True, text: tuple | None = None) -> None:
+        """A pending entry the novelty test explains: its boxes become footprints of the entry that explains it (not a merged box
+        over several emitters: `footprints` False; `text`: the label and level such a box's detections take)."""
+        for fp in e.footprints if footprints else ():
             into.add_footprint(fp.f_lo, fp.f_hi, fp.bin_hz, tol=self.ledger.tol)
         into.detections += e.detections
         into.frames += e.frames
@@ -2127,7 +2164,7 @@ class LiveClassifier(Intake):
             while len(ev) > self.cfg.max_evidence:
                 ev.popleft()
         self.stats[stat] += 1
-        self._fold_members(e, into)
+        self._fold_members(e, into, text)
         self._forget(e.eid)
         self.ledger.remove(e.eid)
 

@@ -37,6 +37,7 @@ from ..core.tracks import Region, Track, _track_stats
 from ..core.types import Classification, Emission, Level
 from .attribution import freq_overlaps
 from .ledger import Entry, Footprint, Params, waveform_ceiling
+from .live_emitters import EMIT, spot_window
 
 EPS = 1e-9
 
@@ -223,15 +224,21 @@ class Intake:
         times the rest of the gate, and a busy detector draws nearly every box a little differently)."""
         if e.detections > 3 and e.detections % 16:
             return
+        held = self._emitter_entry(e) or self._emit_waits(d)          # those are searched for by the band's own channels (LiveEmitters)
         for w, f in self.sight(d).keys:
+            if held and w in EMIT:
+                continue
             c = self._channel(w, f)
             c.last = d
 
-    def _enlist(self, e: Entry, d, s: Sighting) -> bool:
+    def _enlist(self, e: Entry, d, s: Sighting, emit: bool = True) -> bool:
         """Place a new pending entry by geometry: sighted (True: every waveform it admits is searched for by channel, it waits
         for those searches) or left to the measurement (False; `low` when it names no waveform a stage could test)."""
         self._sight_of[e.eid] = s
         e.sighting = {"admits": s.named[:6], "waveforms": list(s.waveforms)}
+        if emit and not d.parent and self._emit_waits(d):
+            self._emit_enlist(e, d)
+            return True
         if not s.keys or {w for w, _ in s.keys} != set(s.waveforms):
             e.sighting["low"] = not s.waveforms
             return False
@@ -615,9 +622,9 @@ class Intake:
             e = self.ledger.entries.get(eid)
             if e is None:
                 continue
-            if len(jobs) < most and not d.meta.get("spot_missed") and e.waveform_id in self.cfg.sweep_waveforms \
+            if len(jobs) < most and not d.meta.get("spot_missed") and (e.waveform_id in self.cfg.sweep_waveforms or self._emitter_entry(e)) \
                     and e.level >= Level.VERIFIED and self._sweepable(d):
-                L = max(self.cfg.spot_verify_min_s, 1.5 * float(getattr(registry.verifier(e.waveform_id), "min_duration_s", 0.0) or 0.0))
+                L = max(self.cfg.spot_verify_min_s, spot_window(e.waveform_id), 1.5 * float(getattr(registry.verifier(e.waveform_id), "min_duration_s", 0.0) or 0.0))
                 end = max(0.0, min(d.source.duration, self.now - d.src_t0, max(d.end - d.src_t0, L)))
                 jobs.append((d, e, WindowSource(d.source, max(0.0, end - L), end)))
             else:
@@ -698,13 +705,13 @@ class Intake:
         pend = [e for e in self.ledger.entries.values() if e.state == "pending"]
         return {"detections": dict(self.why),
                 "entries_folded": {k: self.stats[k] for k in ("folded_packets", "folded_channel", "merged_into_entry", "merged_pending", "merged_on_verify",
-                                                                "merged_into_carrier", "merged_into_channel")},
+                                                                "merged_into_carrier", "merged_into_channel", "folded_emitter")},
                 "queued": dict(Counter(self._waits_for(e) for e in pend)),
                 "measured": self.stats["measured"], "sweeps": self.stats["sweeps"], "channels_searched": self.stats["sweep_channels"]}
 
     def _waits_for(self, e: Entry) -> str:
         if e.stage == "sighted":
-            return "sighted, waiting for a search of its channel"
+            return "sighted, waiting for the search of the channels under it" if e.sighting.get("emit") else "sighted, waiting for a search of its channel"
         if e.stage == "swept":
             return "verified, waiting for a longer search"
         if e.stage == "unmeasured":

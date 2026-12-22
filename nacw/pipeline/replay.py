@@ -81,7 +81,7 @@ def replay(live: LiveClassifier, plays: list[Play], budget_fraction: float, t_st
     res = ReplayResult()
     if warm_up and plays and plays[0].cap.get("data_path"):
         c = plays[0].cap
-        w = CaptureIQ(c["data_path"], c["dtype"], c["rate"], c["fc"])
+        w = CaptureIQ(c["data_path"], c["dtype"], c["rate"], c["fc"], backend=_backend(live))      # as the plays cut their bands
         res.warm_up_s = live.warm_up(w)
         w.free()
     t_all = time.perf_counter()
