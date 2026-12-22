@@ -75,8 +75,8 @@ BAND_COVER_MIN = 0.3           # round 3: a waveform labels a box only when its 
 
 BOX_ESTIMATE = True          # a box without own evidence of a labelled, not always-on track: the track's label as a
                              # candidate estimate (True) or `signal` (False); chosen from the data (phase 6B report)
-PACKET_TIME_MIN = 0.3        # phase 11A: in a track that is always on, a box is a packet waveform's only when its packets fill this much of
-                             # the box's time (packets that cross a steady line are contents of the line's box)
+PACKET_TIME_MIN = 0.3        # phase 11A: in a track that is always on, a box less than half as wide as the packets is theirs only when they
+                             # fill this much of its time (packets that cross a steady line are contents of the line's box)
 SLICE_MAX_WIDTH = 3.0        # phase 11A: a slice of an always-on track is at most this many times as wide as the track
 LINK_CHOICE = math.log10(2.0)   # the better of own and identity-linked figures is taken: a factor 2 on the linked one
 LONG_EVENT_S = 0.05          # events longer than this are checked against every box (not through the time index)
@@ -525,8 +525,8 @@ def box_quantum(tracks: list) -> dict[float, float]:
 def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identities, observed, track_cl, cover: _Cover | None = None,
              min_hz: float | None = None, min_time: float = 0.0) -> BoxLabel:
     """The best own evidence of one box over the pool (identity-linked where it helps); with `cover`, also the events
-    the detector split over this box and others. `min_time`: the events of the waveform that labels the box fill this much of its time;
-    less, they are its contents."""
+    the detector split over this box and others. `min_time`: packets more than twice as wide as the box label it only when they
+    fill this much of its time; less, they cross it, and are its contents."""
     b = BoxLabel(reg, tid, k)
     pt, pf = PAD_ROWS * float(reg.row_s), PAD_BINS * float(reg.bin_hz)
     cand: dict[int, dict] = {}
@@ -596,8 +596,11 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
         b.covers[it.waveform] = max(b.covers.get(it.waveform, 0.0), cov)
         cov = max(cov, emission_cover(it, o["v"] + o["d"], own_by_wf, reg.f_lo, reg.f_hi, min_box))
         combined[it.waveform] = max(combined.get(it.waveform, 0.0), cov)
-        if min_time > 0 and _time_cover(own_by_wf[it.waveform], float(reg.t0), float(reg.dur)) < min_time:
-            cov = 0.0
+        if min_time > 0:
+            es = own_by_wf[it.waveform]
+            crossed = reg.f_hi - reg.f_lo < 0.5 * max(e.f_hi - e.f_lo for e in es)
+            if crossed and _time_cover(es, float(reg.t0), float(reg.dur)) < min_time:
+                cov = 0.0
         if cov < BAND_COVER_MIN:                            # it is inside the box, not the box: contents
             if level >= Level.VERIFIED:
                 contents.append((it.waveform, level, n_ev))

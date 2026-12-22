@@ -214,3 +214,11 @@ def test_packets_that_cross_a_line_stay_its_contents(tmp_path, library):
         y[a:b] += (amp * burst).astype(np.complex64)
         out, _ = run(recording(tmp_path, y, fc), [box(CLOCK, 0.3e6, 0.055 - 0.2 * dur, dur, fc, how="contains", contains=list(held))], library)
         assert out[0].label == want and out[0].contains == held
+
+
+def test_two_lines_do_not_explain_a_box_of_a_whole_channel(tmp_path, library):
+    """A 6 MHz box (307 columns) with one clock line in it is not the line's, however strong the line."""
+    fc, n = 948e6, int(FS * SECONDS)
+    iq = recording(tmp_path, noise(n) + tone(CLOCK, fc, 1.0, n), fc)
+    out, (n_art, _, _) = run(iq, [box(CLOCK, 6e6, 0.05, 0.0125, fc), box(CLOCK, 20 * BIN, 0.05, 0.0125, fc)], library)
+    assert n_art == 1 and [b.label for b in out] == ["signal", "~receiver_clock_line"]

@@ -599,3 +599,15 @@ def test_a_box_much_wider_than_its_track_is_no_slice_of_it():
     wide = [b for b in bs if b.region.f_hi - b.region.f_lo > 1e6]
     assert len(wide) == 1 and wide[0].level == Level.DETECTED
     assert all(b.level == Level.CONFIRMED for b in bs if b is not wide[0])
+
+
+def test_a_merged_box_as_wide_as_the_channel_keeps_its_packets_label():
+    """5610 to 5630 MHz, one box per frame over a Wi-Fi channel with a few PPDUs in each: Wi-Fi, though they fill 6 % of its time."""
+    from nacw.core.types import Level
+    from nacw.pipeline import cascade
+    t, row, pool, obs = _line_track(3)
+    for r in t.regions:
+        r.f_lo, r.f_hi = 2457.1e6, 2458.4e6
+    t.f_lo, t.f_hi, t.bw = 2457.1e6, 2458.4e6, 1.3e6
+    cascade.add_box_labels("c", [t], [row], pool, obs, {}, quiet=True)
+    assert row["level"] == "confirmed" and all(b.level >= Level.VERIFIED and b.how == "own events" for b in row["_boxes"])

@@ -43,6 +43,8 @@ STEADY_ON_DB = 1.0                # a box with no more power than its band had j
 STEADY_SIGMA = 8.0                # ... nor does one whose step in power is within this many standard deviations of noise (the detector
                                   # keeps the largest of some 10^6 cells: 5 are reached by chance)
 MAX_LINE_BOX_HZ = 15e6            # a wider box is not a line's
+LINE_COLUMNS = 24                 # ... nor one with more detector columns per named line in it (a line's box is 3 to 20 columns wide; a 10 MHz
+                                  # box of Wi-Fi at 50 MSps with two clock lines in it has 100 per line)
 GUESS = 0.9                       # confidence of a named line's label
 HOW_ARTEFACT = "receiver artefact"
 
@@ -391,7 +393,7 @@ def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, se
         here = m.get("line_hz") not in (None, "") and abs(float(m["line_hz"]) - art.av.fc) <= max(2 * float(m["rbw_hz"]), 3e3)
         if (here and (not labelled or float(m.get("line_share") or 0.0) >= LINE_SHARE)) or (not labelled and any(x.kind == "centre" for x in ls)):
             return "centre", f"the box lies on the tuned frequency {art.av.fc / 1e6:.4f} MHz"
-    if not ls:
+    if not ls or hi - lo > LINE_COLUMNS * column_hz * len(ls):
         return None
     if not holds and (on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)) and share >= LINE_SHARE:
         return ls[0].kind, f"{ls[0].name} at {ls[0].f / 1e6:.4f} MHz, always on, holds {share:.2f} of the box's average power"
