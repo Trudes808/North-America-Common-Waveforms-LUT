@@ -267,3 +267,23 @@ def test_p25_batch_decoders_equal_the_scalar_ones():
         s = pf.DIBIT_LEVEL[pf.trellis12_encode(rng.integers(0, 256, 12).astype(np.uint8).tobytes())]
         z.append(s + rng.normal(size=98) * (i % 6) * 0.3 if i % 3 else rng.integers(-3, 4, 98).astype(float))
     assert pf.trellis12_decode_batch(np.stack(z)) == [pf.trellis12_decode(s) for s in z]
+
+
+def test_bptc_early_exit_is_the_full_decode():
+    """bptc_decode returns at once on a word whose checks all hold; corrupted words take the passes as before."""
+    from nacw.core.fec import bptc
+    rng = np.random.default_rng(6)
+    for i in range(60):
+        d = rng.integers(0, 2, 96).astype(np.uint8)
+        w = bptc.bptc_encode(d)
+        w[rng.choice(196, i % 4, replace=False)] ^= 1
+        m = bptc.deinterleave(w)
+        clean = bptc._checks_ok(m)
+        assert clean == (not np.any((bptc._H_ALL @ m.astype(np.float32)).astype(int) & 1))
+        got, n, ok = bptc.bptc_decode(w)
+        if clean:                                       # the passes would find no word to correct: data as received
+            assert (n, ok) == (0, True) and np.array_equal(got, m[bptc._DATA_POS])
+            assert all(c.decode(m[p])[1] == 0 for c, p in [(bptc.H15113_2, 1 + 15 * r + np.arange(15)) for r in range(9)]
+                       + [(bptc.H1393, 1 + c + 15 * np.arange(13)) for c in range(15)])
+        else:
+            assert n > 0 or not ok
