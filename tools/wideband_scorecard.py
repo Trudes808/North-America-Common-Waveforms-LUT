@@ -78,7 +78,9 @@ def overlaps(a_lo, a_hi, b_lo, b_hi, frac: float = OVERLAP) -> bool:
 
 
 def names_channel(row: dict, fc: float, tol: float) -> bool:
-    """Does a merged row's own evidence name the emitter's channel?"""
+    """Does a merged row's own evidence name the emitter's channel? An emitter row (lut_emitters.csv) states its own."""
+    if row.get("part") and row.get("fc_hz"):
+        return abs(float(row["fc_hz"]) - fc) <= tol
     text = row.get("verified_by", "") + " " + row.get("decode_summary", "")
     for f in re.findall(r"(\d+\.\d+) MHz log10 Pfa", text) + re.findall(r"SSB centre (\d+\.\d+) MHz", text):
         if abs(float(f) * 1e6 - fc) <= tol:
