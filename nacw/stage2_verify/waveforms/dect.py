@@ -37,9 +37,10 @@ import math
 
 import numpy as np
 
-from ...core.backend import to_host, xp_of
+from ...core.backend import on_gpu, to_host, xp_of
 from ...core.bits import int_to_bits
-from ...core.dsp.fsk import FskFront, find_sync, fsk_front_end, n_windows, phases_soft
+from ...core.dsp import fsk_rows as fr
+from ...core.dsp.fsk import FskFront, find_sync, fsk_front_end, in_bursts, merge_hits, n_windows, phases_soft
 from ...core.events import burst_index, span_event
 from ..base import Verifier, log10_pattern_pfa
 
@@ -68,6 +69,48 @@ def front_end(iq, fs: float) -> FskFront:
     return fsk_front_end(iq, fs, DECT_FS, pre_cut=1.3e6, smooth_s=2e-6, min_len_s=60e-6, gap_s=5e-6, post_cut=0.9e6)
 
 
+FRONT = dict(fs_out=DECT_FS, pre_cut=1.3e6, smooth_s=2e-6, min_len_s=60e-6, gap_s=5e-6, post_cut=0.9e6)      # front_end's
+
+
+def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], int]]:
+    """search of every row of a device front end (nacw.core.dsp.fsk_rows.front_end_rows(X, nv, fs, **FRONT)): both S-fields
+    in one hit table, one gather of every hit's deviation and carrier samples. Each row's result is search's; a hit also
+    carries the mean discriminator over its S-field (`_res_hz`, what hit_offsets_hz reads)."""
+    s = b.memo["soft"] = fr.soft_rows(b.f, b.n, DECT_SPS)
+    tab = fr.sync_hits(s, [s.plane("pos")], np.stack(list(SYNC_BITS.values())), SYNC_MAX_ERR)
+    out = []
+    for i in range(b.B):
+        t = tab.of(i)
+        sample = t.sym * DECT_SPS + t.phase
+        k = in_bursts(sample, 32 * DECT_SPS, b.bt.start[i], b.bt.end[i])
+        hits = []
+        for j, kind in enumerate(SYNC_BITS):
+            q = k & (t.pat == j)
+            hits += [dict(h, kind=kind) for h in merge_hits(t.phase[q], sample[q], t.sym[q], t.err[q], 96 * DECT_SPS)]
+        out.append((_one_per_packet(hits), n_windows(b.bt.start[i], b.bt.end[i], DECT_SPS, DECT_SPS, 32)))
+    flat = [(i, h) for i, (hs, _) in enumerate(out) for h in hs]
+    if flat:
+        row = [i for i, _ in flat]
+        dev, res = fr.fetch(s.windows(row, [h["phase"] for _, h in flat], [h["sym"] + 16 for _, h in flat], 16),
+                            fr.take_samples(b.f, row, [h["sample"] for _, h in flat], b.n, 32 * DECT_SPS))
+        for (_, h), d, r in zip(flat, np.abs(dev).mean(axis=1), res.astype(np.float64).mean(axis=1)):
+            h["dev_hz"], h["_res_hz"] = float(d), float(r)
+    return out
+
+
+def _one_per_packet(hits: list[dict]) -> list[dict]:
+    """The hits of both patterns in time order, one per packet: an RFP and a PP hit of one burst cannot both be real."""
+    hits.sort(key=lambda h: (h["sample"], h["n_err"]))
+    merged: list[dict] = []
+    for h in hits:
+        if merged and h["sample"] - merged[-1]["sample"] < 96 * DECT_SPS:
+            if h["n_err"] < merged[-1]["n_err"]:
+                merged[-1] = h
+            continue
+        merged.append(h)
+    return merged
+
+
 def search(fe: FskFront) -> tuple[list[dict], int]:
     """S-field hits (RFP / PP) inside the bursts, one per packet, with their deviation. Returns (hits, windows)."""
     soft = phases_soft(fe.f, DECT_SPS)
@@ -77,14 +120,7 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
         for h in find_sync(hard, pat, SYNC_MAX_ERR, DECT_SPS, fe.start, fe.end, min_sep_sym=96):
             h["kind"] = kind
             hits.append(h)
-    hits.sort(key=lambda h: (h["sample"], h["n_err"]))
-    merged: list[dict] = []
-    for h in hits:                                     # an RFP and a PP hit of one burst cannot both be real
-        if merged and h["sample"] - merged[-1]["sample"] < 96 * DECT_SPS:
-            if h["n_err"] < merged[-1]["n_err"]:
-                merged[-1] = h
-            continue
-        merged.append(h)
+    merged = _one_per_packet(hits)
     if merged:
         xp = xp_of(soft)
         ph = xp.asarray(np.array([h["phase"] for h in merged]))
@@ -145,9 +181,12 @@ def hit_offsets_hz(fe: FskFront, hits: list[dict]) -> list[float]:
     so their mean is the carrier where the median of unbalanced data is not."""
     if not hits:
         return []
-    xp = xp_of(fe.f)
-    idx = xp.asarray(np.array([int(h["sample"]) for h in hits], dtype=np.int64))[:, None] + xp.arange(32 * DECT_SPS)[None, :]
-    res = to_host(fe.f[xp.clip(idx, 0, fe.n - 1)].astype(xp.float64).mean(axis=1))
+    if all("_res_hz" in h for h in hits):                # read with the search of a device batch (search_rows)
+        res = [h["_res_hz"] for h in hits]
+    else:
+        xp = xp_of(fe.f)
+        idx = xp.asarray(np.array([int(h["sample"]) for h in hits], dtype=np.int64))[:, None] + xp.arange(32 * DECT_SPS)[None, :]
+        res = to_host(fe.f[xp.clip(idx, 0, fe.n - 1)].astype(xp.float64).mean(axis=1))
     out = []
     for h, r in zip(hits, res):
         i = burst_index(fe.start, fe.end, int(h["sample"]))
@@ -177,7 +216,7 @@ def bound_of(hs: list[dict], n_win: int) -> float | None:
     return pfa_sync + slot_timing(hs)["log10_p"]
 
 
-class DectVerifier(Verifier):
+class DectVerifier(fr.DeviceRows, Verifier):
     """DECT S-field (RFP / PP) on the five US carriers, with slot-grid timing."""
 
     waveform_id = WAVEFORM_ID
@@ -201,9 +240,22 @@ class DectVerifier(Verifier):
         hs = sorted((dict(e.stats) for e in events), key=lambda h: h["sample"])
         return bound_of(hs, int(search.get("n", 1)))
 
+    row_bytes_factor = 4.0           # measured: device memory a call holds per byte of its rows
+
+    def rows_on_device(self, X, nv, fs, rows):
+        b = fr.front_end_rows(X, nv, fs, **FRONT)
+        out = [self._result(b.row(i), *f, rows[i].fc) for i, f in enumerate(search_rows(b))]
+        for i, r in enumerate(out):
+            r.handoff.update(_batch=b, _row=i)
+        return out
+
     def verify_iq(self, iq, fs, fc):
+        if on_gpu(iq):
+            return self.one_row(iq, fs, fc)
         fe = front_end(iq, fs)
-        hits, n_win = search(fe)
+        return self._result(fe, *search(fe), fc)
+
+    def _result(self, fe, hits, n_win, fc):
         good = [h for h in hits if DEV_RANGE_HZ[0] <= h.get("dev_hz", 0.0) <= DEV_RANGE_HZ[1]]
         k = len(good)
         pfa_sync, e = sync_log10_pfa(good, n_win)

@@ -38,6 +38,8 @@ import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.bits import bits_to_int
+from ...core.dsp import fsk_rows as fr
+from ...core.fec import gf2
 from ...core.fec.crc import poly_remainder
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import mode_s_adsb_1090 as s2
@@ -47,6 +49,7 @@ WAVEFORM_ID = s2.WAVEFORM_ID
 
 
 MODES_GEN = 0x1FFF409          # x^24 + ... (24-bit CRC generator with the leading 1)
+MAX_MSGS = 400                 # messages decoded per band (4 x as many tried)
 MODES_CHARSET = "#ABCDEFGHIJKLMNOPQRSTUVWXYZ##### ###############0123456789######"
 
 
@@ -81,11 +84,20 @@ def _message_bits(fe: s2.ModeSFront, msgs: list[dict]) -> np.ndarray:
     return to_host(bits).astype(np.uint8)
 
 
-def check_message(bits: np.ndarray) -> tuple[str, np.ndarray, int]:
-    """CRC test of one message: ("clean" | "corrected" | "df11" | "", the (corrected) bits, DF)."""
+def remainders(bits: np.ndarray) -> np.ndarray:
+    """(K, 2) the parity remainders of the first 112 and the first 56 bits of every message (modes_remainder), as one
+    matrix product each."""
+    if not len(bits):
+        return np.zeros((0, 2), dtype=np.int64)
+    return np.stack([gf2.bits_to_uint(gf2.poly_remainder_batch(bits[:, :n], MODES_GEN, 24)) for n in (112, 56)], axis=1).astype(np.int64)
+
+
+def check_message(bits: np.ndarray, rems=None) -> tuple[str, np.ndarray, int]:
+    """CRC test of one message: ("clean" | "corrected" | "df11" | "", the (corrected) bits, DF). `rems`: its remainders
+    (remainders) when they were computed with others'."""
     df = bits_to_int(bits[:5])
     if df in (17, 18):
-        rem = modes_remainder(bits[:112])
+        rem = modes_remainder(bits[:112]) if rems is None else int(rems[0])
         if rem == 0:
             return "clean", bits, df
         if rem in MODES_SYND_112:                           # single-bit correction (dump1090 style)
@@ -95,14 +107,16 @@ def check_message(bits: np.ndarray) -> tuple[str, np.ndarray, int]:
             if df2 in (17, 18) and modes_remainder(b2[:112]) == 0:
                 return "corrected", b2, df2
         return "", bits, df
-    if df == 11 and modes_remainder(bits[:56]) < 128:
+    if df == 11 and (modes_remainder(bits[:56]) if rems is None else int(rems[1])) < 128:
         return "df11", bits, df
     return "", bits, df
 
 
-def decode_adsb(y, fs: float, max_msgs: int = 400, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+def decode_adsb(y, fs: float, max_msgs: int = MAX_MSGS, handoff: dict | None = None, fc: float = 0.0,
+                ahead: tuple | None = None) -> DemodResult:
     """Mode S messages: from the verifier's messages (handoff) or a fresh stage-2 front end + search. Every message
-    whose parity passes is one event (its check bits, its span, its carrier at fc + the measured offset)."""
+    whose parity passes is one event (its check bits, its span, its carrier at fc + the measured offset). `ahead`: the
+    messages' bits and remainders when they were read and computed for every row of a call together (demod_rows)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -112,13 +126,13 @@ def decode_adsb(y, fs: float, max_msgs: int = 400, handoff: dict | None = None, 
         fe = s2.front_end(y, fs)
         msgs, n_cand = s2.search(fe)
     msgs = msgs[: 4 * max_msgs]
-    bits = _message_bits(fe, msgs)
+    bits, rems = ahead if ahead is not None else (_message_bits(fe, msgs), None)
     icaos, dfs, calls = {}, {}, set()
     n_ok = n_corr = 0
     passed, pbits, pstats = [], [], []
     for r in range(len(msgs)):
         d.n_tried += 1
-        kind, b, df = check_message(bits[r])
+        kind, b, df = check_message(bits[r], None if rems is None else rems[r])
         if not kind:
             continue
         icao = bits_to_int(b[8:32])
@@ -162,7 +176,7 @@ def decode_adsb(y, fs: float, max_msgs: int = 400, handoff: dict | None = None, 
     return d
 
 
-class ModeSAdsb1090(Demodulator):
+class ModeSAdsb1090(fr.DeviceDemodRows, Demodulator):
     """Mode S replies and ADS-B 1090ES squitters at 1090 MHz."""
 
     waveform_id = WAVEFORM_ID
@@ -190,8 +204,19 @@ class ModeSAdsb1090(Demodulator):
         dfs = [e.stats.get("df") for e in events]
         return bits, any(x in (17, 18) for x in dfs) or sum(1 for x in dfs if x == 11) >= 2, False
 
+    stage2 = s2.VERIFIER
+
+    def frames_of(self, batch, hs):
+        ms = [h.get("messages", [])[: 4 * MAX_MSGS] for h in hs]      # their bits came with the search: nothing to read
+        bits = np.array([m["_bits"] for q in ms for m in q], dtype=np.uint8).reshape(-1, s2.N_LONG)
+        cut = np.cumsum([len(q) for q in ms])[:-1]
+        return list(zip(np.split(bits, cut), np.split(remainders(bits), cut)))
+
+    def decode(self, iq, fs, handoff, fc, data):
+        return decode_adsb(iq, fs, handoff=handoff, fc=fc, ahead=data)
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_adsb(iq, fs, handoff=usable_handoff(ver, fc, fs), fc=fc)
+        return self.demod_row(iq, fs, fc, ver)
 
 
 DEMODULATOR = ModeSAdsb1090()

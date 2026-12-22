@@ -132,9 +132,13 @@ def find_sync(bits, pattern, max_err: int, sps: int, start: np.ndarray, end: np.
     phase = ph_h * int(phase_step)
     sample = sym_h * int(sps) + phase
     keep = in_bursts(sample, m * int(sps), start, end)
-    phase, sample, sym, err = phase[keep], sample[keep], sym_h[keep], err_h[keep]
+    return merge_hits(phase[keep], sample[keep], sym_h[keep], err_h[keep], (m if min_sep_sym is None else int(min_sep_sym)) * int(sps))
+
+
+def merge_hits(phase, sample, sym, err, sep: int) -> list[dict]:
+    """The one-hit-per-transmission rule of find_sync on the matching windows of one record (host arrays): windows within
+    `sep` samples of a group's first are one transmission; the fewest errors (then the middle phase) kept."""
     order = np.argsort(sample, kind="stable")
-    sep = (m if min_sep_sym is None else int(min_sep_sym)) * int(sps)
     out: list[dict] = []
     group: list[int] = []
     for j in order:

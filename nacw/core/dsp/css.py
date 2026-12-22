@@ -26,8 +26,8 @@ import math
 
 import numpy as np
 
-from ..backend import xp_of
-from ._util import fft_of
+from ..backend import on_gpu, xp_of
+from ._util import device_const, fft_of
 from .resample import fft_resample, mix
 
 OS = 2                                  # samples per chip of the dechirp
@@ -58,6 +58,27 @@ def to_chip_rate(x, fs: float, f_off, bw: float):
     return fft_resample(y, n_out), OS * bw
 
 
+def to_chip_rate_rows(x, fs: float, f_off, bw: float, n_valid):
+    """to_chip_rate of rows of x (R, N) whose first n_valid[r] (host) samples are the row: each row resampled over its own
+    length (a Fourier resampling is periodic in the length it is given, so a row padded to a longer one would change in
+    the sixth digit), the rows of one length together, zeros after them. Returns (z (R, Nz), fs_out)."""
+    x = _rows(x)
+    xp = xp_of(x)
+    nv = np.asarray(n_valid, dtype=np.int64)
+    if len(np.unique(nv)) == 1 and int(nv[0]) == x.shape[-1]:
+        return to_chip_rate(x, fs, f_off, bw)
+    f_off = xp.broadcast_to(xp.asarray(f_off, dtype=xp.float64), (x.shape[0],))
+    parts = []
+    for n in np.unique(nv):
+        ids = np.flatnonzero(nv == n)
+        rows = xp.asarray(ids)
+        parts.append((rows,) + to_chip_rate(x[rows, : int(n)], fs, f_off[rows], bw))
+    z = xp.zeros((x.shape[0], max(p[1].shape[-1] for p in parts)), dtype=parts[0][1].dtype)
+    for rows, zr, _ in parts:
+        z[rows, : zr.shape[-1]] = zr
+    return z, parts[0][2]
+
+
 def chirp_phase(sf: int, frac=0.0):
     """Phase (radians) of the base up-chirp at OS samples per chip with a carrier of `frac` bins (scalar -> (N,);
     (n,) -> (n, N)), host float64."""
@@ -73,10 +94,14 @@ def base_downchirp(sf: int, xp, frac=0.0):
     carrier correction of `frac` bins: (N,) for a scalar, (n, N) for per-window values (device arrays allowed)."""
     M = 1 << sf
     if hasattr(frac, "shape") and getattr(frac, "ndim", 0):
-        t = xp.arange(OS * M, dtype=xp.float64) / OS
         fr = xp.asarray(frac, dtype=xp.float64)
+        if on_gpu(fr):
+            return _down_gpu(fr, M)
+        t = xp.arange(OS * M, dtype=xp.float64) / OS
         ph = 2 * np.pi * (-0.5 * t[None, :] + t[None, :] ** 2 / (2 * M) + fr[:, None] * t[None, :] / M)
         return xp.exp(-1j * ph).astype(xp.complex64)
+    if xp is not np:                                     # made once per (sf, frac) and kept on the device
+        return device_const(("css down", sf, float(frac)), lambda: np.exp(-1j * chirp_phase(sf, float(frac))).astype(np.complex64), 64)
     return xp.asarray(np.exp(-1j * chirp_phase(sf, float(frac))).astype(np.complex64))
 
 
@@ -95,6 +120,8 @@ def folded_spectra(z, sf: int, starts, rows=None, ref=None):
     N = OS * M
     st = xp.asarray(starts, dtype=xp.int64).reshape(-1)
     rw = xp.zeros_like(st) if rows is None else xp.asarray(rows, dtype=xp.int64).reshape(-1)
+    if on_gpu(z2):
+        return _folded_gpu(z2, sf, st, rw, base_downchirp(sf, xp) if ref is None else ref)
     idx = st[:, None] + xp.arange(N, dtype=xp.int64)[None, :]
     ok = (idx >= 0) & (idx < z2.shape[-1])
     seg = xp.where(ok, z2[rw[:, None], xp.clip(idx, 0, z2.shape[-1] - 1)], 0)
@@ -108,6 +135,8 @@ def window_scores(P):
     """argmax (n,) and log10 p (n,) of folded windows: p bounds the chance that noise puts so much power in one bin."""
     xp = xp_of(P)
     M = P.shape[-1]
+    if on_gpu(P):
+        return _scores_gpu(P)
     am = xp.argmax(P, axis=-1)
     pk = xp.max(P, axis=-1)
     rest = (xp.sum(P, axis=-1) - pk) / (M - 1)
@@ -158,6 +187,93 @@ def window_purity(P, am, var):
     pk = P[r, am] + P[r, (am - 1) % M] + P[r, (am + 1) % M] - 3.0 * nf
     ex = xp.sum(P, axis=-1) - M * nf
     return xp.where(ex > 0, pk / xp.where(ex > 0, ex, 1.0), 0.0)
+
+
+# ------------------------------------------------------------------------------------------ fused device kernels
+# The device branch of folded_spectra, window_scores and base_downchirp: the same float32 arithmetic in two or three
+# kernels around one FFT instead of about thirty launches and an index array of 8 bytes per sample (phase 8F5/6: LoRa's
+# search calls them for 26 hypotheses, its frame sync and decoder a few times per (bw, sf)).
+def _k(name, *spec):
+    from .fsk_rows import kernel
+    return kernel("css_" + name, *spec)
+
+
+def _down_gpu(frac, M: int):
+    import cupy as cp
+    N = OS * M
+    d = cp.empty((frac.shape[0], N), dtype=cp.complex64)
+    _k("down", "raw float64 fr, int64 N, float64 M, float64 os", "complex64 d", """
+        long long r = i / N;
+        double t = (double)(i - r * N) / os, s, c;
+        sincos(6.283185307179586 * (-0.5 * t + t * t / (2.0 * M) + fr[r] * t / M), &s, &c);
+        d = complex<float>((float)c, (float)-s);""")(frac, N, float(M), float(OS), d)
+    return d
+
+
+def _folded_gpu(z, sf: int, st, rw, ref):
+    """folded_spectra on the device; the FFT batch is rounded up (fsk_rows._round_up) so that few plans serve every call."""
+    import cupy as cp
+
+    from .fsk_rows import _round_up
+    M = 1 << sf
+    N, n = OS * M, int(st.shape[0])
+    plans = cp.fft.config.get_plan_cache()
+    if plans.get_size() < 256:                           # a search uses about sixty plans; CuPy keeps 16 and makes the rest anew
+        plans.set_size(256)                              # (3 ms each on the GB10). Stage 1 sets the same size (measure_batch)
+    seg = cp.empty((_round_up(n), N), dtype=cp.complex64)
+    _k("dechirp", "raw complex64 z, raw int64 st, raw int64 rw, raw complex64 d, int64 n, int64 Nz, int64 N, int64 per", "complex64 s", """
+        long long w = i / N, j = i - w * N;
+        s = complex<float>(0.0f, 0.0f);
+        if (w < n) {
+            long long k = st[w] + j;
+            if (k >= 0 && k < Nz) s = z[rw[w] * Nz + k] * d[per * w * N + j];
+        }""")(cp.ascontiguousarray(z), st, rw, cp.ascontiguousarray(ref), n, int(z.shape[-1]), N, int(ref.ndim > 1), seg)
+    X = fft_of(seg).fft(seg, axis=-1, overwrite_x=True)
+    P = cp.empty((n, M), dtype=cp.float32)
+    _k("fold", "raw complex64 X, int64 M", "float32 p", """
+        long long w = i / M, k = 2 * w * M + (i - w * M);
+        const complex<float> a = X[k], b = X[k + M];
+        const float pa = a.real() * a.real() + a.imag() * a.imag(), pb = b.real() * b.real() + b.imag() * b.imag();
+        p = pa + pb;""")(X, M, P)
+    return P
+
+
+_LOG10_P = r"""
+/* log10_p_window in float32 (the first maximum of the window, its power and the sum of all) */
+template<typename A> __device__ float css_score(A& P, long long w, long long M, long long* am, float* pk, double* tot) {
+    long long k = 0;
+    float m = P[w * M];
+    double s = 0.0;
+    for (long long j = 0; j < M; ++j) { const float v = P[w * M + j]; s += (double)v; if (v > m) { m = v; k = j; } }
+    *am = k; *pk = m; *tot = s;
+    const float rest = ((float)s - m) / (float)(M - 1), x = m / fmaxf(rest, 1e-30f), u = x / (float)(M - 1);
+    const float lp = (float)log10((double)M) - (float)(2 * (M - 1)) * log10f(1.0f + u) + log10f(1.0f + 2.0f * x / (1.0f + u));
+    return fminf(lp, 0.0f);
+}
+"""
+
+
+def _scores_gpu(P):
+    import cupy as cp
+    n, M = P.shape
+    am, lp = cp.empty(n, dtype=cp.int64), cp.empty(n, dtype=cp.float32)
+    _k("scores", "raw float32 P, int64 M, int64 unused", "int64 am, float32 lp", "float pk; double t; long long a; lp = css_score(P, i, M, &a, &pk, &t); am = a;",
+       _LOG10_P)(cp.ascontiguousarray(P), M, 0, am, lp)
+    return am, lp
+
+
+def scan_windows_gpu(P, var, lp_max: float, purity_min: float, floor: float, am, lp, hit) -> None:
+    """window_scores and window_purity of every window at once, written into flat views: argmax, max(log10 p, floor)
+    (float64) and whether the window is a hit (log10 p <= lp_max and purity >= purity_min). var: noise per window."""
+    _k("scan", "raw float32 P, raw float32 var, int64 M, float32 osM, float32 lpm, float32 pmin, float64 floor", "int64 am, float64 lp, bool hit", """
+        float pk; double t; long long a;
+        const float l = css_score(P, i, M, &a, &pk, &t);
+        const float nf = 2.0f * osM * var[i], ex = (float)t - (float)M * nf;
+        const long long b = (long long)i * M;
+        const float q = pk + P[b + (a + M - 1) % M] + P[b + (a + 1) % M] - 3.0f * nf;
+        am = a; lp = fmax((double)l, floor);
+        hit = l <= lpm && ex > 0.0f && q / ex >= pmin;""", _LOG10_P)(
+        P, var, int(P.shape[-1]), np.float32(OS * P.shape[-1]), np.float32(lp_max), np.float32(purity_min), float(floor), am, lp, hit)
 
 
 def runs(mask, val, min_len: int):

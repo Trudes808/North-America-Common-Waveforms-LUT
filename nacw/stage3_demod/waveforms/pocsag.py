@@ -42,7 +42,8 @@ import time
 
 import numpy as np
 
-from ...core.fec.bch import BCH3121_GEN, bch3121_check
+from ...core.dsp import fsk_rows as fr
+from ...core.fec.bch import BCH3121_GEN, bch3121_check_batch
 from ...core.events import span_event
 from ...core.joint_packets import joint_packets
 from ...core.types import DemodResult, Payload
@@ -55,6 +56,7 @@ POCSAG_SYNC = s2.POCSAG_SYNC
 POCSAG_IDLE = s2.POCSAG_IDLE
 POCSAG_RATES = s2.POCSAG_RATES
 OK_MIN_CODEWORDS = 2
+MAX_CHAINS = 64                  # transmissions decoded per band
 OK_MIN_BITS = 16.0
 CODEWORD_BITS = 11.0             # 10 BCH + even parity, uncorrected
 ANCHOR_LOG10_P = s2.ANCHOR_LOG10_P    # a batch's sync term: the anchor of its chain, p(32, 2)
@@ -67,9 +69,11 @@ def _words(bits: np.ndarray) -> np.ndarray:
     return (bits.astype(np.uint64) * _W32[None, :]).sum(axis=1)
 
 
-def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0,
+                  soft_bits: list | None = None) -> DemodResult:
     """POCSAG batches: from the verifier's chains (handoff) or a fresh stage-2 search. Every codeword that passes is
-    one event (11 bits, its 32 bits, the transmission's carrier at fc + the measured offset)."""
+    one event (11 bits, its 32 bits, the transmission's carrier at fc + the measured offset). `soft_bits`: per chain the
+    (batches, 512) soft bits after its syncs when the caller has read them (demod_rows, one transfer for every row)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -85,13 +89,15 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0) ->
     rates = {}
     inverted = None
     events = []
-    for c in chains[:64]:
-        key = (c["sps"], c["step"])
-        if key not in soft_cache:
-            soft_cache[key] = s2.phases_soft(fe.f, c["sps"], c["step"])
-        soft = soft_cache[key]
+    for ci, c in enumerate(chains[:MAX_CHAINS]):
         starts = [s + 32 for s in c["syncs"]]
-        v = s2.soft_at(soft, [c["row"]] * len(starts), starts, 16 * 32)
+        if soft_bits is not None:
+            v = soft_bits[ci]
+        else:
+            key = (c["sps"], c["step"])
+            if key not in soft_cache:
+                soft_cache[key] = s2.phases_soft(fe.f, c["sps"], c["step"])
+            v = s2.soft_at(soft_cache[key], [c["row"]] * len(starts), starts, 16 * 32)
         c_ok = 0
         f_c = fc + s2.carrier_offset_hz(fe, int(c["sample"]))
         sps, ph = int(c["sps"]), int(c["sample"]) - int(c["sym"]) * int(c["sps"])
@@ -103,6 +109,7 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0) ->
             n_batches += 1
             bits = ((row[: 32 * n_full] > 0) ^ c["inverted"]).astype(np.uint8).reshape(n_full, 32)
             b_events, n_b = [], 0                 # this batch's passing codewords, the codewords read in it
+            good = bch3121_check_batch(bits)
             for j, cw in enumerate(_words(bits)):
                 cw = int(cw)
                 if cw in (0, 0xFFFFFFFF):
@@ -110,7 +117,7 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0) ->
                     continue
                 n_tried += 1
                 n_b += 1
-                if not bch3121_check(cw):
+                if not good[j]:
                     continue
                 n_ok += 1
                 c_ok += 1
@@ -140,7 +147,7 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0) ->
     # the joint form per batch (module docstring), ok with >= 2 codewords and >= 16 bits: the band and any subset alike
     d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(events, d.search)
     rate = max(rates, key=rates.get) if rates else (chains[0]["rate"] if chains else None)
-    d.fields.update({"baud": rate, "syncs": int(sum(len(c["syncs"]) for c in chains[:64])), "batches": n_batches,
+    d.fields.update({"baud": rate, "syncs": int(sum(len(c["syncs"]) for c in chains[:MAX_CHAINS])), "batches": n_batches,
                      "codewords_ok": n_ok, "codewords": n_tried, "idle": n_idle, "message_codewords": n_msg,
                      "constant_words": n_degen,
                      "addresses": [{"ric": r, "func": fn, "n": n}
@@ -162,7 +169,7 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0) ->
     return d
 
 
-class Pocsag(Demodulator):
+class Pocsag(fr.DeviceDemodRows, Demodulator):
     """POCSAG paging at 512, 1200 and 2400 bps."""
 
     waveform_id = WAVEFORM_ID
@@ -191,8 +198,35 @@ class Pocsag(Demodulator):
         bits = joint_packets(events, search.get("windows", len(events)), search.get("tried", len(events)))
         return bits, len(events) >= OK_MIN_CODEWORDS and bits >= OK_MIN_BITS, False
 
+    stage2 = s2.VERIFIER
+
+    @staticmethod
+    def own_search(handoff):
+        return dict(handoff, chains=handoff["_chains"])          # every chain, as decode_pocsag's own search
+
+    def frames_of(self, batch, hs):
+        out = [[None] * len(h.get("chains", [])[:MAX_CHAINS]) for h in hs]
+        reads, at = [], []
+        for rate, s in batch.memo["soft"].items():
+            w = [(i, j, h["_row"], c["row"], y + 32) for i, h in enumerate(hs) for j, c in enumerate(h.get("chains", [])[:MAX_CHAINS])
+                 if c["rate"] == rate for y in c["syncs"]]
+            if w:
+                at.append([(i, j) for i, j, *_ in w])
+                reads.append(s.windows([x[2] for x in w], [x[3] for x in w], [x[4] for x in w], 16 * 32))
+        for key, v in zip(at, fr.fetch(*reads)):
+            k = 0
+            while k < len(key):                                  # a chain's batches are neighbours in the table
+                i, j = key[k]
+                n = len(hs[i]["chains"][j]["syncs"])
+                out[i][j] = v[k: k + n]
+                k += n
+        return out
+
+    def decode(self, iq, fs, handoff, fc, data):
+        return decode_pocsag(iq, fs, handoff, fc=fc, soft_bits=data)
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_pocsag(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
+        return self.demod_row(iq, fs, fc, ver)
 
 
 DEMODULATOR = Pocsag()

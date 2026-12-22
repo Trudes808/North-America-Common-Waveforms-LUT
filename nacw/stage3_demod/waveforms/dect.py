@@ -31,6 +31,7 @@ import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.bits import bits_to_int
+from ...core.dsp import fsk_rows as fr
 from ...core.fec.crc import crc_msb
 from ...core.fec.gf2 import crc_value
 from ...core.types import DemodResult, Payload
@@ -66,9 +67,10 @@ def _afields(soft, hits: list[dict]) -> np.ndarray:
     return bits
 
 
-def decode_dect(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+def decode_dect(y, fs: float, handoff: dict | None = None, fc: float = 0.0, afields: np.ndarray | None = None) -> DemodResult:
     """A-fields after the verifier's S-field hits (handoff) or after a fresh stage-2 front end + search. Every hit whose
-    A-field passes is one event (16 bits, its packet, its burst's carrier at fc + the measured offset)."""
+    A-field passes is one event (16 bits, its packet, its burst's carrier at fc + the measured offset). `afields`: the hits' A-field bits
+    (_afields) when the caller has read them (demod_rows, one transfer for every row)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -78,8 +80,7 @@ def decode_dect(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> D
         found, _ = s2.search(fe)
         hits = [h for h in found if s2.DEV_RANGE_HZ[0] <= h.get("dev_hz", 0.0) <= s2.DEV_RANGE_HZ[1]]
     d.fields["carrier_offset_hz"] = round(fe.f_off)
-    soft = s2.phases_soft(fe.f, s2.DECT_SPS)
-    a = _afields(soft, hits)
+    a = _afields(s2.phases_soft(fe.f, s2.DECT_SPS), hits) if afields is None else afields
     full = ~(a == 2).any(axis=1)
     cand = np.concatenate([a[full], 1 - a[full]]).astype(np.uint8)          # as received, then inverted
     which = [(i, inv) for inv in (False, True) for i in np.flatnonzero(full)]
@@ -90,7 +91,7 @@ def decode_dect(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> D
         rx = np.array([bits_to_int(r[48:64]) for r in cand], dtype=np.uint64)
         ok = to_host(crc).astype(np.uint64) == rx
     kinds, tas, rfpis, qt, done = {}, {}, {}, 0, set()
-    afields = []
+    fields = []
     passed, idents = [], []
     for j in np.flatnonzero(ok):
         i, inv = which[j]
@@ -113,8 +114,8 @@ def decode_dect(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> D
                 idents[-1] = {"rfpi": rf}
         if ta == 4:
             qt += 1
-        afields.append({"sample": h["sample"], "kind": kind, "ta": ta, "q1": (hdr >> 4) & 1, "ba": (hdr >> 1) & 7,
-                        "inverted": bool(inv)})
+        fields.append({"sample": h["sample"], "kind": kind, "ta": ta, "q1": (hdr >> 4) & 1, "ba": (hdr >> 1) & 7,
+                       "inverted": bool(inv)})
     n = len(done)
     d.n_ok = n
     d.events = s2.hit_events(fe, passed, fc, kind="A-field", bits=16.0, identities=idents)
@@ -123,7 +124,7 @@ def decode_dect(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> D
     d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     d.fields.update({"bursts": int(len(fe.start)), "syncs": len(hits), "kinds": kinds, "ta": tas,
                      "rfpi": [k for k, _ in sorted(rfpis.items(), key=lambda kv: -kv[1])][:4], "qt": qt,
-                     "a_fields": afields[:12]})
+                     "a_fields": fields[:12]})
     if d.ok:
         d.evidence = (f"DECT {n} A-fields pass the R-CRC (" + ", ".join(f"{k} x{v}" for k, v in sorted(kinds.items())) + "; "
                       + ", ".join(f"{k} x{v}" for k, v in sorted(tas.items())) + ")"
@@ -139,7 +140,7 @@ def decode_dect(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> D
     return d
 
 
-class Dect(Demodulator):
+class Dect(fr.DeviceDemodRows, Demodulator):
     """DECT 6.0 bursts on the five US carriers."""
 
     waveform_id = WAVEFORM_ID
@@ -162,8 +163,21 @@ class Dect(Demodulator):
         bits, ok, _ = super().check_events(events, search)
         return bits, ok, len(events) < 2
 
+    stage2 = s2.VERIFIER
+
+    def frames_of(self, batch, hs):
+        s, rows = batch.memo["soft"], [(h["_row"], x) for h in hs for x in h.get("hits", [])]
+        if not rows:
+            return [np.zeros((0, 64), dtype=np.uint8) for _ in hs]
+        v = fr.fetch(s.windows([r for r, _ in rows], [x["phase"] for _, x in rows], [x["sym"] + 32 for _, x in rows], 64))[0]
+        bits = np.where(np.isnan(v), 2, v > 0).astype(np.uint8)
+        return np.split(bits, np.cumsum([len(h.get("hits", [])) for h in hs])[:-1])
+
+    def decode(self, iq, fs, handoff, fc, data):
+        return decode_dect(iq, fs, handoff, fc=fc, afields=data)
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_dect(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
+        return self.demod_row(iq, fs, fc, ver)
 
 
 DEMODULATOR = Dect()
