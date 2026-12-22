@@ -76,7 +76,14 @@ def _finish(v, run_demod) -> dict:
     out = {"lte_verify": v, "lte_demod": None, "repetition": None, "sib1_br": None}
     if run_demod is None:
         return out
-    d = run_demod()
+    return _finish_with(v, run_demod())
+
+
+def _finish_with(v, d) -> dict:
+    """_finish with the parent's demodulator result already in hand (search_many)."""
+    out = {"lte_verify": v, "lte_demod": None, "repetition": None, "sib1_br": None}
+    if d is None:
+        return out
     out["lte_demod"] = d
     if d.ok:
         out["sib1_br"] = int(d.fields.get("sib1_br_scheduling", 0))
@@ -86,10 +93,23 @@ def _finish(v, run_demod) -> dict:
         pci = d.fields.get("pci", res.get("pci"))
         cell = next((c for c in res.get("cells", []) if c.get("pci") == pci), None) or res
         if cell.get("duplex") == "FDD" and "sf0_parity" in cell and (d.fields.get("dl_bandwidth_rb") or 25) > 6:
-            x = to_host(fe.x)
+            from ...core.lte import rows as R
+            x = fe.x if R.device_engine() else to_host(fe.x)       # phase 8F2: on the device engine the test runs there
             out["repetition"] = LM.pbch_repetition(x, fe.fs, [f for f in frame_starts(cell)], int(cell["pci"]),
                                                    float(cell["cfo_hz"]))
     return out
+
+
+def search_many(ems, cands) -> list[dict]:
+    """search() of many emissions: the parent's verify_many, then its demod_many on the verified ones (both batched
+    and remembered on the device engine, phase 8F2), then each emission's LTE-M tests."""
+    ver, dem = _parent()
+    vs = ver.verify_many(ems, cands)
+    need = [k for k, v in enumerate(vs) if v.verified]
+    ds: list = [None] * len(ems)
+    for k, d in zip(need, dem.demod_many([ems[k] for k in need], [vs[k] for k in need]) if need else []):
+        ds[k] = d
+    return [_finish_with(v, d) for v, d in zip(vs, ds)]
 
 
 class LteMVerifier(Verifier):
@@ -143,6 +163,31 @@ class LteMVerifier(Verifier):
         r = self.judge(s)
         r.seconds = time.time() - t0
         return r
+
+    def verify_many(self, ems, cands=None):
+        """verify() of many emissions. Host engine: verify() of each (the reference). Device engine: the parent's
+        batched verify_many / demod_many (search_many), then each emission judged as verify() judges it."""
+        from ...core.lte import rows as R
+        cands = list(cands) if cands is not None else [None] * len(ems)
+        if not R.device_engine() or len(ems) <= 1:
+            return [self.verify(em, c) for em, c in zip(ems, cands)]
+        t0 = time.time()
+        out: list = [None] * len(ems)
+        go = []
+        for i, em in enumerate(ems):
+            if em.snr_db is not None and em.snr_db < self.min_snr_db:
+                out[i] = self.skipped(f"SNR {em.snr_db:.0f} dB")
+            else:
+                go.append(i)
+        res = R.guarded_many(self, "verify_many", len(go),
+                             lambda: [self.judge(s) for s in search_many([ems[i] for i in go], [cands[i] for i in go])],
+                             lambda k: self.verify(ems[go[k]], cands[go[k]]))
+        for i, r in zip(go, res):
+            out[i] = r
+        dt = (time.time() - t0) / max(len(ems), 1)
+        for r in out:
+            r.seconds = dt
+        return out
 
     def verify_iq(self, iq, fs, fc):
         return self.judge(search_iq(iq, fs, fc))

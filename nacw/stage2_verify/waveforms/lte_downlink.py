@@ -781,6 +781,10 @@ class LteDownlinkVerifier(Verifier):
         cands = list(cands) if cands is not None else [None] * len(ems)
         if not R.device_engine() or len(ems) <= 1:
             return [self.verify(em, c) for em, c in zip(ems, cands)]
+        return R.guarded_many(self, "verify_many", len(ems), lambda: self._verify_many_device(ems, cands),
+                              lambda i: self.verify(ems[i], cands[i]))
+
+    def _verify_many_device(self, ems, cands):
         t_start = time.time()
         out: list = [None] * len(ems)
         todo: dict = {}                                      # (source, key) -> emissions asking (the first computes)

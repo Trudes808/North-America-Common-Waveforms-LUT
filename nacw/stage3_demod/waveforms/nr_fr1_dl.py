@@ -336,6 +336,12 @@ class NrFr1Dl(Demodulator):
         vers = list(vers) if vers is not None else [None] * len(ems)
         if not R.device_engine() or len(ems) <= 1:
             return [self.demod(em, v) for em, v in zip(ems, vers)]
+        return R.guarded_many(self, "demod_many", len(ems), lambda: self._demod_many_device(ems, vers),
+                              lambda i: self.demod(ems[i], vers[i]))
+
+    def _demod_many_device(self, ems, vers):
+        from ...core.lte import rows as R
+        from ...core.types import StageRow
         t_start = time.time()
         out: list = [None] * len(ems)
         cut = []

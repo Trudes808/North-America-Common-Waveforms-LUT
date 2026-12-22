@@ -68,7 +68,7 @@ def _compare(a, b, tol: float):
             assert abs(va.log10_pfa - vb.log10_pfa) <= tol, (i, va.log10_pfa, vb.log10_pfa)
 
 
-NATIVE = ["nr_fr1_dl", "lte_downlink"]
+NATIVE = ["nr_fr1_dl", "lte_downlink", "lte_m"]
 
 
 @pytest.mark.parametrize("wid", NATIVE)
