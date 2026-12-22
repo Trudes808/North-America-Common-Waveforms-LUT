@@ -346,3 +346,102 @@ def test_identity_hooks_of_the_bluetooth_waveforms(wid):
         assert dem.check_linked([e], d.search, {case.truth["aa"]: case.truth["crc_init"] ^ 1}, 1) == (0.0, False, False)
     assert ver.bound_linked(d.events, d.search, {}, 1) is None and dem.check_linked(d.events, d.search, {}, 1) == (0.0, False, False)
     assert CONFIRM_BITS == 24.0
+
+
+# ----------------------------------------------------------------------------------------------- the track follows its boxes
+def _box(level, waveform, how=bx.HOW_OWN, label=None, conf=0.97, bits=0.0):
+    b = bx.BoxLabel(_reg(0.0101), 0, 0, label or ("X_" + waveform), level, conf, waveform, "rec_" + waveform, how)
+    b.bits = bits
+    return b
+
+
+def test_from_boxes_takes_the_waveform_most_own_evidence_boxes_carry():
+    bs = [_box(Level.CONFIRMED, "wa", bits=30.0), _box(Level.VERIFIED, "wb"), _box(Level.VERIFIED, "wb"),
+          _box(Level.CANDIDATE, "", how=bx.HOW_TRACK), _box(Level.CONFIRMED, "wb", how=bx.HOW_LINKED, bits=40.0)]
+    res = bx.from_boxes(bs, "wa")
+    assert res["waveform"] == "wb" and res["count"] == 3 and res["n"] == 4 and res["level"] == Level.CONFIRMED
+    assert res["best"].bits == 40.0 and bx.minority_text(res) == "wa:1"
+    assert bx.from_boxes([_box(Level.CANDIDATE, "", how=bx.HOW_TRACK)]) is None
+    tie = [_box(Level.VERIFIED, "wa"), _box(Level.VERIFIED, "wb")]
+    assert bx.from_boxes(tie, "wb")["waveform"] == "wb" and bx.from_boxes(tie, "wa")["waveform"] == "wa"
+
+
+def test_a_track_follows_its_boxes_and_never_loses_a_level_to_its_own_waveform():
+    t = _track([_reg(0.0101), _reg(0.0201), _reg(2 * FRAME + 0.0101)], tid=5)
+    cl = Classification(label="A", level=Level.CONFIRMED, confidence=1.0, waveform_id="wa", entry_id="rec_a")
+    row = {"capture": "cap", "track": 5, "estimate": "A", "level": "confirmed", "entry": "rec_a", "variant": "", "confidence": 1.0,
+           "integrity_bits": 30.0, "payload": "clear", "encryption": "", "verified_by": "wa: x", "decoded": "wa", "decode_summary": "s",
+           "decode_fields": "{}", "alternatives": "", "resolved_by": "", "_class": cl}
+    bs = [_box(Level.CONFIRMED, "wb", label="B/1M", bits=40.0), _box(Level.CONFIRMED, "wb", label="B/1M", bits=41.0),
+          _box(Level.VERIFIED, "wa", label="~A"), _box(Level.CANDIDATE, "", how=bx.HOW_TRACK, label="~A")]
+    assert cascade.follow_boxes(row, bx.from_boxes(bs, "wa"), bs)
+    assert (row["estimate"], row["level"], row["entry"], row["decoded"], row["integrity_bits"], row["decode_summary"]) == \
+        ("B/1M", "confirmed", "rec_wb", "wb", 41.0, "")
+    assert row["verified_by"].startswith("wb: boxes: 2 of 3 own-evidence boxes") and cl.waveform_id == "wb"
+    assert bs[3].label == "~B/1M" and bs[3].how == bx.HOW_TRACK                     # the estimate follows the new label
+    # the same waveform at a lower level: nothing changes; at a higher level: the level rises
+    row2 = dict(row, estimate="~B/1M", level="verified", _class=Classification(label="B/1M", level=Level.VERIFIED, waveform_id="wb"))
+    assert not cascade.follow_boxes(row2, bx.from_boxes([_box(Level.VERIFIED, "wb")], "wb"), [])
+    assert cascade.follow_boxes(row2, bx.from_boxes([_box(Level.CONFIRMED, "wb", bits=33.0)], "wb"), [])
+    assert row2["estimate"] == "B/1M" and row2["level"] == "confirmed"
+
+
+# ----------------------------------------------------------------------------------------------- round 3: the box's band
+def test_band_cover_is_the_union_of_the_events_bands_over_the_box_width():
+    evs = [_pk(0.01, band=(2401.0e6, 2401.4e6)), _pk(0.01, band=(2401.2e6, 2401.6e6)), _pk(0.01, band=(2410e6, 2411e6))]
+    assert bx.band_cover(evs, 2401.0e6, 2402.0e6) == pytest.approx(0.6)
+    assert bx.band_cover(evs[:1], 2401.1e6, 2401.3e6) == pytest.approx(1.0)                # the box inside the event
+
+
+def test_an_event_narrower_than_the_detector_bin_counts_one_bin_wide():
+    """No box is narrower than the detector's bin: a 7.6 kHz DMR burst explains the one-bin (97.7 kHz) box around it,
+    covers a third of a three-bin box, and stays the contents of a 2.1 MHz box over a trunked system; eight such
+    channels in a 23-bin box add their own widths, not eight bins."""
+    dmr = [_pk(0.01, band=(460.0e6 - 3.8e3, 460.0e6 + 3.8e3))]
+    one_bin = 25e6 / 256
+    assert bx.band_cover(dmr, 460.0e6 - one_bin / 2, 460.0e6 + one_bin / 2) == pytest.approx(0.078, abs=1e-3)
+    assert bx.band_cover(dmr, 460.0e6 - one_bin / 2, 460.0e6 + one_bin / 2, one_bin) == pytest.approx(1.0)
+    assert bx.band_cover(dmr, 460.0e6 - 1.5 * one_bin, 460.0e6 + 1.5 * one_bin, one_bin) == pytest.approx(1 / 3)
+    assert bx.band_cover(dmr, 459.0e6, 461.1e6, one_bin) < bx.BAND_COVER_MIN
+    p25 = [_pk(0.01, band=(851.0e6 + k * one_bin - 4e3, 851.0e6 + k * one_bin + 4e3)) for k in range(8)]
+    box = (851.0e6 - one_bin / 2, 851.0e6 + 22.5 * one_bin)
+    assert bx.band_cover(p25, *box, one_bin) == pytest.approx(1 / 23)
+    assert bx.band_cover(p25, *box, one_bin) < bx.BAND_COVER_MIN
+
+
+def test_the_box_step_is_the_narrowest_box_of_the_capture_at_its_resolution():
+    """The sweep's masks draw no box narrower than 97.7 kHz at a 24.4 kHz column: the narrowest box sets the step;
+    sub-channel regions (their own resolution) are kept apart; the bin is a floor; a handful of boxes says nothing."""
+    from types import SimpleNamespace as NS
+    r = lambda lo, hi, b: NS(f_lo=lo, f_hi=hi, bin_hz=b)
+    n = bx.BOX_QUANTUM_MIN_BOXES
+    tr = [NS(regions=[r(k * 1e6, k * 1e6 + (1 + k % 3) * 97.7e3, 24.4e3) for k in range(n)]),
+          NS(regions=[r(2e8 + k * 1e5, 2e8 + k * 1e5 + 12.5e3, 3.0e3) for k in range(n)]),
+          NS(regions=[r(3e8 + k * 1e6, 3e8 + k * 1e6 + 1e3, 5e3) for k in range(n)]),
+          NS(regions=[r(4e8, 4e8 + 20e6, 97.7e3)])]
+    assert bx.box_quantum(tr) == {24.4e3: pytest.approx(97.7e3), 3.0e3: pytest.approx(12.5e3), 5e3: pytest.approx(5e3),
+                                  97.7e3: pytest.approx(97.7e3)}
+
+
+def test_a_narrow_event_inside_a_wide_box_is_its_contents_not_its_label():
+    """A 1 MHz packet inside a 20 MHz burst box (a BLE packet in a Wi-Fi PPDU box) is the box's contents: the box is
+    reported `contains`, never labelled by it; the same packet in a box of its own width labels it."""
+    wide = _reg(0.0101, dur=0.0012, band=(2392e6, 2412e6))
+    t = _track([wide])
+    pool = _pool(("wb", E_B, _result("wb", [0.0102, 0.0106], tried=2), "ladder"))     # events on CH = 2401.5-2402.5 MHz
+    b, = bx.label_boxes([t], [_row(t)], pool, OBS)[0]
+    assert (b.label, b.level, b.how) == ("signal", Level.DETECTED, bx.HOW_CONTAINS)
+    assert b.contains == [("wb", Level.CONFIRMED, 2)] and b.covers["wb"] == pytest.approx(0.05)
+    assert bx.contains_text(b.contains) == "wb:confirmed:2" and bx.track_contents([b]) == "wb:confirmed:1"
+    t2 = _track([_reg(0.0101, dur=0.0012)])
+    b2, = bx.label_boxes([t2], [_row(t2)], pool, OBS)[0]
+    assert b2.how == bx.HOW_OWN and b2.waveform == "wb" and b2.cover == pytest.approx(1.0) and not b2.contains
+
+
+def test_the_track_follows_the_airtime_and_bandwidth_of_its_boxes():
+    """Two narrow boxes of one waveform do not outvote one wide box of another."""
+    narrow = [_box(Level.CONFIRMED, "wa"), _box(Level.CONFIRMED, "wa")]
+    wide = bx.BoxLabel(_reg(0.0101, dur=0.002, band=(2392e6, 2412e6)), 0, 0, "X_wb", Level.VERIFIED, 0.97, "wb", "rec_wb", bx.HOW_OWN)
+    res = bx.from_boxes(narrow + [wide], "wa")
+    assert res["waveform"] == "wb" and res["count"] == 1 and res["n"] == 3 and res["area_share"] > 0.9
+    assert bx.share_text(res).startswith("1/3 boxes, 0.9")

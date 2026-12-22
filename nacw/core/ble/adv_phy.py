@@ -144,7 +144,8 @@ def signature(iq, fs: float, fc: float, bound_fn, search_fn=None, front_end_fn=N
             "sync_errors": [h["n_err"] for h in good[:12]]}
     ev = (f"{k} packets with preamble + AA 8E89BED6 (<= {SYNC_MAX_ERR} errors) in {n_win} windows, deviation "
           f"{meas['deviation_hz']} Hz, log10 Pfa {pfa:.1f}") if k else f"no access address in {len(fe.start)} bursts"
-    return ((pfa if k else None), float(k), ev, meas, {"hits": good, "_front_end": fe, "channel": ADV_CHANNELS.get(fc, 37)},
+    return ((pfa if k else None), float(k), ev, meas, {"hits": good, "_front_end": fe, "channel": ADV_CHANNELS.get(fc, 37),
+                                                       "windows": max(n_win, 1)},
             events, search_size)
 
 
@@ -217,7 +218,20 @@ def gather(soft, hits: list[dict], offsets: tuple[int, ...]) -> tuple[np.ndarray
     return bits, rows
 
 
-def adv_pdus(fe: FskFront, hits: list[dict], channel: int, offsets: tuple[int, ...] = (0, -1, 1)) -> tuple[list[tuple[int, bytes]], int]:
+PDU_OFFSETS = (0, -1, 1)                # bit phases a hit's PDU is checked at (the joint form's m = 3 per located packet)
+
+
+def pdu_events(fe: FskFront, hits: list[dict], fc: float, kind: str = "PDU") -> list:
+    """Joint-form events (phase 6B round 2, stage3_demod.base.joint_from) of the PDUs whose CRC-24 passed at these hits:
+    the check (24 bits, at one of len(PDU_OFFSETS) bit phases) on the packet the verifier located, with the hit's sync
+    term HIT_LOG10_P (preamble + access address, <= 2 errors, 2 patterns, per window of the search)."""
+    out = hit_events(fe, hits, fc, kind=kind, log10_p=HIT_LOG10_P, bits=24.0)
+    for e in out:
+        e.stats["check_tries"] = len(PDU_OFFSETS)
+    return out
+
+
+def adv_pdus(fe: FskFront, hits: list[dict], channel: int, offsets: tuple[int, ...] = PDU_OFFSETS) -> tuple[list[tuple[int, bytes]], int]:
     """The PDUs (header + payload bytes) whose CRC-24 passes, one per hit at most, sliced at the hit's bit phase and its
     two neighbours and de-whitened with the channel's sequence; and the number of (hit, phase) alignments tried
     (a hit stops being tried once one of its alignments passes)."""

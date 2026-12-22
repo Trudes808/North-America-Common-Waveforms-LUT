@@ -23,7 +23,8 @@ stops. The legend under the lanes groups the labels by level with counts; the su
 `--box-levels` (phase 6B): every box takes the colour of its OWN level (lut_boxes.csv, written next to lut_regions.csv by
 `nacw classify`): the label is written per track and box label, the first four lanes show each box extent at its own
 level, the subtitle carries the tally in boxes and in tracks, and the legend counts boxes per label and how they were
-labelled (own events, identity-linked, always-on track, track estimate).
+labelled (own events, identity-linked, always-on track, track estimate). A box that holds narrower verified events of
+another waveform without being that waveform (lut_boxes.csv how = contains) is drawn dashed in their level's colour.
 
 Live mode (`--ledger`): the snapshot `nacw live` or tools/evaluate_live_replay.py writes (ledger.json, or replay.json
 holding it). Instead of the lanes, the stack per spot: every ledger entry of the panel's band as a bar at its channel,
@@ -172,6 +173,7 @@ class Item:
     in_band: list = field(default_factory=list)
     coexist: list = field(default_factory=list)
     boxes: list | None = None            # --box-levels: [(region, level, label, how)] of the track's own boxes
+    contains: dict = field(default_factory=dict)   # id(region) -> best level of the box's contents (how = contains)
 
     @property
     def child(self) -> bool:
@@ -228,6 +230,8 @@ def stage_items(cap: dict, rows: dict[str, dict], box_rows: dict[tuple, dict] | 
                 b = box_of(box_rows, t.tid, k, reg)
                 blv = box_level(b)
                 it.boxes.append((reg, blv, (b or {}).get("label") or "signal" if blv != "detected" else "signal", (b or {}).get("how", "")))
+                if (b or {}).get("how") == "contains":
+                    it.contains[id(reg)] = contents_level((b or {}).get("contains", ""))
         out.append(it)
     for key, r in rows.items():
         if "." not in key:
@@ -254,16 +258,27 @@ def tally(items: list[Item]) -> dict:
     return {"tracks": cnt(tr), "children": cnt(ch)}
 
 
+def contents_level(text: str) -> str:
+    """The best level in a lut_boxes.csv `contains` cell ("waveform:level:events;...", best first)."""
+    for part in (text or "").split(";"):
+        bits = part.split(":")
+        if len(bits) >= 2 and bits[1] in RANK:
+            return bits[1]
+    return "detected"
+
+
 def box_tally(items: list[Item]) -> dict:
     c = Counter(lv for it in items for _, lv, _, _ in (it.boxes or []))
+    k = sum(1 for it in items for _, _, _, h in (it.boxes or []) if h == "contains")
     return {"confirmed": c["confirmed"], "verified": c["verified"], "candidate_or_tie": c["candidate"] + c["tie"], "tie": c["tie"],
-            "unlabelled": c["detected"], "n": sum(c.values())}
+            "unlabelled": c["detected"] - k, "contains": k, "n": sum(c.values())}
 
 
 def box_tally_text(items: list[Item]) -> str:
     a = box_tally(items)
     return (f"{a['n']} box{'es' if a['n'] != 1 else ''}: {a['confirmed']} confirmed · {a['verified']} verified · {a['candidate_or_tie']} "
-            f"candidate or tie" + (f" ({a['tie']} tie)" if a["tie"] else "") + f" · {a['unlabelled']} unlabelled")
+            f"candidate or tie" + (f" ({a['tie']} tie)" if a["tie"] else "") + (f" · {a['contains']} contain verified events" if a["contains"] else "")
+            + f" · {a['unlabelled']} unlabelled")
 
 
 def tally_text(items: list[Item]) -> str:
@@ -295,7 +310,11 @@ def box_legend(items: list[Item]) -> list[tuple[str | None, str]]:
         lab = Counter(bare(l_) for it in items for _, x, l_, _ in (it.boxes or []) if x == lv)
         if lab:
             lines.append((lv, f"{lv}: " + ", ".join(f"{k} ({n})" for k, n in sorted(lab.items(), key=lambda kv: (-kv[1], kv[0])))))
-    n_un = sum(1 for it in items for _, x, _, _ in (it.boxes or []) if x == "detected")
+    n_un = sum(1 for it in items for _, x, _, h in (it.boxes or []) if x == "detected" and h != "contains")
+    kc = Counter(lv for it in items for lv in it.contains.values())
+    if kc:
+        lines.append((max(kc, key=lambda x: RANK[x]), "contains (dashed: the box holds a narrower waveform's events, it is not that waveform): "
+                      + ", ".join(f"{lv} ({n})" for lv, n in sorted(kc.items(), key=lambda kv: -RANK[kv[0]]))))
     if n_un:
         lines.append(("detected", f"unlabelled: {n_un} box{'es' if n_un != 1 else ''}"))
     how = Counter(h for it in items for _, x, _, h in (it.boxes or []) if x != "detected" and h)
@@ -493,6 +512,10 @@ def draw_stage_panel(cell: dict, stem: str, cap: dict, items: list[Item], max_fr
             if rect is None:
                 continue
             st = STYLE[lv]
+            if id(r) in it.contains:                   # a box holding narrower events: dashed, in their best level's colour
+                cs = STYLE[it.contains[id(r)]]
+                plo.draw_box(ax, rect, cs["colour"], max(cs["lw"] - 0.3, 0.6), alpha=0.9, ls=(0, (2.5, 1.5)), zorder=3.05)
+                continue
             plo.draw_box(ax, rect, st["colour"], st["lw"], alpha=0.95 if lv != "detected" else 0.65, ls=st["ls"], zorder=3 + RANK[lv] * 0.1)
             if lv != "detected":
                 groups[(it.key, lab, lv)].append((r, rect))

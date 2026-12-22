@@ -68,7 +68,9 @@ def cmd_classify(a) -> int:
         all_rows.extend(rows)
         if a.split_wide:
             from .pipeline.subchannels import split_capture
-            split_rows.extend(split_capture(stem, cap, tracks, rows, library, a.margin, a.attempt_decode))
+            ctx = (cap.get("box_stats") or {}).get("_ctx") or {}
+            split_rows.extend(split_capture(stem, cap, tracks, rows, library, a.margin, a.attempt_decode, pool=ctx.get("pool")))
+            cascade.relabel_boxes(stem, cap, tracks, rows, a.quiet)                # the parents' boxes, with the sub-channels pooled
         (report_dir / f"sdw_{stem}.json").write_text(json.dumps({"tracks": sdws, "band": band}, default=cascade._json_default))
         if not a.quiet:
             c = Counter(r["estimate"] for r in rows)
@@ -95,7 +97,8 @@ def cmd_classify(a) -> int:
             "levels": dict(Counter(r.get("level", "") for r in all_rows).most_common()),
             "boxes": len(box_rows), "box_levels": dict(Counter(b["level"] for b in box_rows).most_common()),
             "box_how": dict(Counter(b["how"] for b in box_rows).most_common()),
-            "box_stats": {stem: cap.get("box_stats") for stem, cap in caps.items() if cap.get("box_stats") is not None},
+            "box_stats": {stem: {k: v for k, v in cap["box_stats"].items() if not k.startswith("_")} for stem, cap in caps.items()
+                          if cap.get("box_stats") is not None},
             "measured": sum(1 for r in all_rows if r.get("sdw_measured")), "annotations_written": n_written, "seconds": round(time.time() - t_all, 1),
             **({"split_children": len(split_rows), "split_labelled": Counter(r["level"] for r in split_rows)} if a.split_wide else {})}
     (report_dir / "lut_summary.json").write_text(json.dumps(summ, indent=1) + "\n")

@@ -8,11 +8,27 @@ the 3-bit frame position) and the 2 function bits; idle codewords are counted; m
 counted: their content is not decoded or retained. Without a verifier result it runs the stage-2 front end and
 search itself and decodes every chain the search returns.
 
-Integrity: 11 check bits (10 BCH + parity) per codeword that passes without correction, net of the codewords tried:
-integrity_bits(11 n_ok, n_tried, n_ok). The all-zero and all-one words are valid codewords that a constant tone or a
-stuck slicer produce, so they are neither tried nor counted. `ok` needs two passing codewords and 16 bits.
-Events (phase 5F): one per codeword that passes (11 bits), over its 32 bits, on the carrier of its transmission;
-search = the codewords tried; check_events applies the two-codeword / 16-bit rule to any subset.
+Integrity: 11 check bits (10 BCH + parity) per codeword that passes without correction. The all-zero and all-one words
+are valid codewords that a constant tone or a stuck slicer produce, so they are neither tried nor counted. `ok` needs
+two passing codewords and 16 bits.
+Phase 6B round 2, the joint form (nacw/stage3_demod/base.py; several checks per located packet:
+nacw/core/joint_packets.py): ONE packet is a batch, located by its sync codeword at the rate, bit phase and polarity
+the verifier matched; its codewords are read at that position only. Sync term p per batch: the anchor of a chain
+matched with <= 2 errors, p(32, 2) = 529 / 2^32 (-log2 p = 22.95); a later batch's sync, tested at its place k x 544
+bits after the anchor, with <= 3 errors, p(32, 3) = 5489 / 2^32 (19.58); the preamble is not counted. j codewords
+passing among the n_b (<= 16) read in the batch: c = 11 j, m = C(n_b, j). K batches among the N windows of the
+verifier's search (32-bit windows x bit phases x 2 polarities x 3 rates, search["windows"]):
+    sum over batches (11 j - log2 C(n_b, j) - log2 p) - log2 C(N, K)  bits.
+ONE full batch (16 of 16) is worth 176 + 22.95 - log2 N: 182.8 at N = 72058 (the test transmitter's 1.1 s case),
+177.0 at N = 4.0e6 (a 60 s capture); before, 176 - log2 C(n_tried, 16), 176 when it is the only batch read. A part of
+a batch with its sync: 3 codewords 30.7 bits at N = 72058, where the integrity form gave 33 - log2 C(n_tried, 3), 19.0
+at the 47 codewords of a three-batch transmission. Round 3, the floor of the stage-3 base (JOINT_MIN_CHECK_BITS = 16,
+on 11 j - log2 C(n_b, j)): three codewords of a batch pass it, one or two do not and count alone net of the codewords
+tried (2 codewords: 15.1 bits, no sync term).
+Events (phase 5F): one per codeword that passes (11 bits), over its 32 bits, on the carrier of its transmission; group
+= its batch, stats["check_tries"] = n_b, and the batch's sync term (log10_p) on its first passing codeword only;
+search = {"tried": the codewords read, "windows": N}; check_events: the joint form per batch (joint_packets) with the
+two-codeword / 16-bit rule, for the whole band and any subset alike.
 Payload: POCSAG has no encryption indicator; message content is not decoded -> Payload.UNKNOWN, encryption "no
 indicator in the protocol; message content not retained".
 Legacy defect fixed here: the old decoder kept the best of every (segment, rate, phase, polarity) hypothesis by its
@@ -28,6 +44,7 @@ import numpy as np
 
 from ...core.fec.bch import BCH3121_GEN, bch3121_check
 from ...core.events import span_event
+from ...core.joint_packets import joint_packets
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import pocsag as s2
 from ..base import Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
@@ -39,6 +56,9 @@ POCSAG_IDLE = s2.POCSAG_IDLE
 POCSAG_RATES = s2.POCSAG_RATES
 OK_MIN_CODEWORDS = 2
 OK_MIN_BITS = 16.0
+CODEWORD_BITS = 11.0             # 10 BCH + even parity, uncorrected
+ANCHOR_LOG10_P = s2.ANCHOR_LOG10_P    # a batch's sync term: the anchor of its chain, p(32, 2)
+FOLLOW_LOG10_P = s2.FOLLOW_LOG10_P    # ... a later batch's sync at its 544-bit place, p(32, 3)
 _W32 = (1 << np.arange(31, -1, -1, dtype=np.uint64)).astype(np.uint64)
 
 
@@ -54,9 +74,10 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0) ->
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
         fe, chains = handoff["_front_end"], handoff.get("chains", [])
+        n_win = int(handoff.get("windows", 1))
     else:
         fe = s2.front_end(y, fs)
-        chains, _ = s2.search(fe)
+        chains, n_win = s2.search(fe)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
     soft_cache = {}
     addrs: dict[tuple[int, int], int] = {}
@@ -81,19 +102,21 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0) ->
                 continue
             n_batches += 1
             bits = ((row[: 32 * n_full] > 0) ^ c["inverted"]).astype(np.uint8).reshape(n_full, 32)
+            b_events, n_b = [], 0                 # this batch's passing codewords, the codewords read in it
             for j, cw in enumerate(_words(bits)):
                 cw = int(cw)
                 if cw in (0, 0xFFFFFFFF):
                     n_degen += 1
                     continue
                 n_tried += 1
+                n_b += 1
                 if not bch3121_check(cw):
                     continue
                 n_ok += 1
                 c_ok += 1
                 a = (starts[b] + 32 * j) * sps + ph
-                events.append(span_event(a / fe.fs, min(a + 32 * sps, max(int(fe.n), a + 1)) / fe.fs, f_c, s2.OCCUPIED_HZ,
-                                         "codeword", bits=11.0))
+                b_events.append(span_event(a / fe.fs, min(a + 32 * sps, max(int(fe.n), a + 1)) / fe.fs, f_c, s2.OCCUPIED_HZ,
+                                           "codeword", bits=CODEWORD_BITS))
                 if cw == POCSAG_IDLE:
                     n_idle += 1
                 elif (cw >> 31) & 1:
@@ -102,13 +125,19 @@ def decode_pocsag(y, fs: float, handoff: dict | None = None, fc: float = 0.0) ->
                     ric = (((cw >> 13) & 0x3FFFF) << 3) | (j // 2)
                     func = (cw >> 11) & 3
                     addrs[(ric, func)] = addrs.get((ric, func), 0) + 1
+            for i, e in enumerate(b_events):      # one packet: its group, its n_b, its sync term on the first only
+                e.group = n_batches
+                e.stats = {"check_tries": n_b, "sync": "anchor" if b == 0 else "follow"}
+                if i == 0:
+                    e.log10_p = ANCHOR_LOG10_P if b == 0 else FOLLOW_LOG10_P
+            events.extend(b_events)
         if c_ok:
             rates[c["rate"]] = rates.get(c["rate"], 0) + c_ok
             if inverted is None:
                 inverted = c["inverted"]
     d.n_ok, d.n_tried = n_ok, n_tried
-    d.events, d.search = events, {"tried": n_tried}
-    # = integrity_bits(11 n_ok, n_tried, n_ok), ok with >= 2 codewords and >= 16 bits: the band and any subset alike
+    d.events, d.search = events, {"tried": n_tried, "windows": max(int(n_win), 1)}
+    # the joint form per batch (module docstring), ok with >= 2 codewords and >= 16 bits: the band and any subset alike
     d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(events, d.search)
     rate = max(rates, key=rates.get) if rates else (chains[0]["rate"] if chains else None)
     d.fields.update({"baud": rate, "syncs": int(sum(len(c["syncs"]) for c in chains[:64])), "batches": n_batches,
@@ -143,19 +172,23 @@ class Pocsag(Demodulator):
     centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = 6.0
     integrity = ("BCH(31,21) + even parity, uncorrected, on the 16 codewords of every batch whose sync was matched: "
-                 "11 bits per passing codeword net of the codewords tried (constant all-0 / all-1 words excluded)")
+                 "11 bits per passing codeword, net of log2 C(read, passed) in its batch, with the batch's sync term "
+                 "(22.95 bits anchor, 19.58 later batch) once, net of log2 C(windows, batches) (the joint form; constant "
+                 "all-0 / all-1 words excluded)")
     open_fields = ("carrier_offset_hz", "baud", "syncs", "batches", "codewords_ok", "codewords", "idle", "message_codewords",
                    "addresses", "inverted")
     encryption = "no indicator in the protocol: payload UNKNOWN, message content is not decoded or retained"
     sources = ("ITU-R M.584-2 Annex 1", "multimon-ng pocsag.c (4b396ad)")
     evidence_form = "events"            # one event per codeword that passes BCH(31,21) + parity (11 bits)
+    joint_form = True                   # per batch, its sync term once (module docstring, core.joint_packets)
 
     def check_events(self, events, search):
-        """The integrity form over these codewords (11 bits each net of log2 C(codewords tried in the whole search,
-        passed)); ok with at least OK_MIN_CODEWORDS of them and OK_MIN_BITS."""
+        """The joint form over these codewords grouped by batch (core.joint_packets: per batch 11 j - log2 C(n_b, j)
+        and its sync term once, net of log2 C(N, batches), N = search["windows"]); ok with at least OK_MIN_CODEWORDS
+        of them and OK_MIN_BITS."""
         if not events:
             return 0.0, False, False
-        bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
+        bits = joint_packets(events, search.get("windows", len(events)), search.get("tried", len(events)))
         return bits, len(events) >= OK_MIN_CODEWORDS and bits >= OK_MIN_BITS, False
 
     def demod_iq(self, iq, fs, fc, ver=None):

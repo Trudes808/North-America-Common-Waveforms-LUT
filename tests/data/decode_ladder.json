@@ -20,7 +20,7 @@
      "ADV_NONCONN_IND": 1
     }
    },
-   "integrity_bits": 101.5,
+   "integrity_bits": 192.0,
    "level": "confirmed",
    "log10_pfa": -78.1,
    "n_ok": 5,
@@ -52,7 +52,7 @@
      "ADV_NONCONN_IND": 6
     }
    },
-   "integrity_bits": 384.0,
+   "integrity_bits": 635.7,
    "level": "confirmed",
    "log10_pfa": -83.4,
    "n_ok": 16,
@@ -84,7 +84,7 @@
      "ADV_NONCONN_IND": 2
     }
    },
-   "integrity_bits": 384.0,
+   "integrity_bits": 636.8,
    "level": "confirmed",
    "log10_pfa": -83.7,
    "n_ok": 16,
@@ -116,7 +116,7 @@
      "ADV_NONCONN_IND": 6
     }
    },
-   "integrity_bits": 432.0,
+   "integrity_bits": 714.7,
    "level": "confirmed",
    "log10_pfa": -93.7,
    "n_ok": 18,
@@ -1324,7 +1324,7 @@
     ],
     "security_levels": []
    },
-   "integrity_bits": 208.0,
+   "integrity_bits": 811.3,
    "level": "confirmed",
    "log10_pfa": -181.6,
    "n_ok": 13,
@@ -1519,7 +1519,7 @@
     ],
     "security_levels": []
    },
-   "integrity_bits": 192.0,
+   "integrity_bits": 747.7,
    "level": "confirmed",
    "log10_pfa": -167.3,
    "n_ok": 12,
@@ -1714,7 +1714,7 @@
     ],
     "security_levels": []
    },
-   "integrity_bits": 208.0,
+   "integrity_bits": 811.3,
    "level": "confirmed",
    "log10_pfa": -181.6,
    "n_ok": 13,
@@ -1909,7 +1909,7 @@
     ],
     "security_levels": []
    },
-   "integrity_bits": 192.0,
+   "integrity_bits": 747.7,
    "level": "confirmed",
    "log10_pfa": -167.3,
    "n_ok": 12,
@@ -2031,7 +2031,7 @@
     ],
     "sync_hits": 6
    },
-   "integrity_bits": 93.2,
+   "integrity_bits": 94.9,
    "level": "confirmed",
    "log10_pfa": -16.2,
    "n_ok": 6,
@@ -2169,7 +2169,7 @@
     ],
     "sync_hits": 7
    },
-   "integrity_bits": 103.6,
+   "integrity_bits": 111.5,
    "level": "confirmed",
    "log10_pfa": -25.2,
    "n_ok": 7,
@@ -2291,7 +2291,7 @@
     ],
     "sync_hits": 6
    },
-   "integrity_bits": 89.6,
+   "integrity_bits": 98.0,
    "level": "confirmed",
    "log10_pfa": -21.6,
    "n_ok": 6,
@@ -2429,7 +2429,7 @@
     ],
     "sync_hits": 7
    },
-   "integrity_bits": 106.8,
+   "integrity_bits": 122.8,
    "level": "confirmed",
    "log10_pfa": -25.3,
    "n_ok": 7,
@@ -2615,7 +2615,7 @@
     "messages_tried": 46,
     "n_preambles": 66
    },
-   "integrity_bits": 927.1,
+   "integrity_bits": 1932.5,
    "level": "confirmed",
    "log10_pfa": -304.6,
    "n_ok": 43,
@@ -2669,7 +2669,7 @@
     "messages_tried": 72,
     "n_preambles": 92
    },
-   "integrity_bits": 1616.0,
+   "integrity_bits": 3997.3,
    "level": "confirmed",
    "log10_pfa": -699.2,
    "n_ok": 72,
@@ -2723,7 +2723,7 @@
     "messages_tried": 69,
     "n_preambles": 86
    },
-   "integrity_bits": 1551.0,
+   "integrity_bits": 3838.0,
    "level": "confirmed",
    "log10_pfa": -670.8,
    "n_ok": 69,
@@ -2777,7 +2777,7 @@
     "messages_tried": 74,
     "n_preambles": 100
    },
-   "integrity_bits": 1685.0,
+   "integrity_bits": 4121.2,
    "level": "confirmed",
    "log10_pfa": -716.7,
    "n_ok": 74,
@@ -2815,7 +2815,7 @@
      }
     ]
    },
-   "integrity_bits": 122.6,
+   "integrity_bits": 167.9,
    "level": "confirmed",
    "log10_pfa": -12.3,
    "n_ok": 3,
@@ -2853,7 +2853,7 @@
      }
     ]
    },
-   "integrity_bits": 139.7,
+   "integrity_bits": 182.2,
    "level": "confirmed",
    "log10_pfa": -11.5,
    "n_ok": 3,
@@ -2891,7 +2891,7 @@
      }
     ]
    },
-   "integrity_bits": 127.6,
+   "integrity_bits": 170.0,
    "level": "confirmed",
    "log10_pfa": -11.5,
    "n_ok": 3,
@@ -2929,7 +2929,7 @@
      }
     ]
    },
-   "integrity_bits": 127.6,
+   "integrity_bits": 170.1,
    "level": "confirmed",
    "log10_pfa": -11.5,
    "n_ok": 3,
@@ -2980,7 +2980,7 @@
     "syncs": 3,
     "transmissions": 1
    },
-   "integrity_bits": 517.0,
+   "integrity_bits": 528.1,
    "level": "confirmed",
    "log10_pfa": -21.2,
    "n_ok": 47,
@@ -3036,7 +3036,7 @@
     "syncs": 3,
     "transmissions": 1
    },
-   "integrity_bits": 517.0,
+   "integrity_bits": 531.8,
    "level": "confirmed",
    "log10_pfa": -21.6,
    "n_ok": 47,
@@ -3087,7 +3087,7 @@
     "syncs": 3,
     "transmissions": 1
    },
-   "integrity_bits": 517.0,
+   "integrity_bits": 528.1,
    "level": "confirmed",
    "log10_pfa": -21.2,
    "n_ok": 47,
@@ -3148,7 +3148,7 @@
     "syncs": 3,
     "transmissions": 1
    },
-   "integrity_bits": 517.0,
+   "integrity_bits": 531.8,
    "level": "confirmed",
    "log10_pfa": -21.6,
    "n_ok": 47,

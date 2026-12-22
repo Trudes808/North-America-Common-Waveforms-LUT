@@ -19,9 +19,9 @@ import time
 import numpy as np
 
 from ...core.ble import le_phy
-from ...core.types import DemodResult, Payload
+from ...core.types import DemodResult, Event, Payload
 from ...stage2_verify.waveforms import bluetooth_le_data as s2
-from ..base import CONFIRM_BITS, Demodulator, integrity_bits, usable_handoff
+from ..base import CONFIRM_BITS, Demodulator, joint_from, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 LLID = {1: "empty / L2CAP continuation", 2: "L2CAP start", 3: "LL control"}
@@ -138,14 +138,16 @@ class BluetoothLeData(Demodulator):
         return out
 
     def check_linked(self, events, search, known, n_known):
-        """k distinct PDUs of known links passing their CRC-24 under the known CRCInit (s2.linked_pdus): each carries
-        a 32-bit AA that must be one of n_known and a CRC-24, 56 - log2 n_known bits, net of log2 C(N, k) over the
-        windows N of the whole search (integrity_bits); ok with one."""
+        """k distinct PDUs of known links passing their CRC-24 under the known CRCInit (s2.linked_pdus), in the joint
+        form of the stage-3 base (joint_from): each is located by a 32-bit AA that must be one of n_known (sync term
+        p = n_known 2^-32 per window) and checked by its CRC-24 (one hypothesis), 56 - log2 n_known bits, net of
+        log2 C(N, k) over the windows N of the whole search; ok with one."""
         pk = s2.linked_pdus(events, known)
         if not pk:
             return 0.0, False, False
-        k = len(pk)
-        return integrity_bits(k * (56.0 - math.log2(max(int(n_known), 1))), int(search.get("n_win", k)), k), True, False
+        lp = math.log10(max(int(n_known), 1)) - 32 * s2.LOG10_2
+        return joint_from([Event(0.0, 0.0, 0.0, 0.0, log10_p=lp, bits=24.0) for _ in pk], int(search.get("n_win", len(pk))),
+                          int(search.get("n_win", len(pk)))), True, False
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_le_data(iq, fs, fc, usable_handoff(ver, fc, fs))

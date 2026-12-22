@@ -80,7 +80,9 @@ def test_one_message_verifies_and_confirms_with_its_integrity():
     assert v.log10_pfa == pytest.approx(math.log10(n) + s2.LOG10_Q, abs=1e-9)
     d = s3.DEMODULATOR.demod(emission(c), v)
     assert d.ok and d.fields["icao"] == ["4840D6"] and d.fields["callsigns"] == ["KLM1023"]
-    assert d.integrity_bits == pytest.approx(24 - math.log2(d.n_tried))
+    # the joint form: the CRC-24 with the verifier's term of the message it accepted, net of the preamble candidates
+    assert d.search["windows"] == n and [e.log10_p for e in d.events] == [s2.LOG10_Q]
+    assert d.integrity_bits == pytest.approx(24 - s2.LOG10_Q / math.log10(2) - math.log2(n))
     assert ladder(0.5, v, d)[0] == Level.CONFIRMED
 
 
@@ -92,8 +94,10 @@ def test_integrity_counts_corrections_df11_and_the_messages_tried():
     v = s2.VERIFIER.verify(emission(c))
     d = s3.DEMODULATOR.demod(emission(c), v)
     assert d.n_ok == 4 and d.fields["corrected"] == 1 and d.fields["df_counts"] == {17: 2, 11: 2}
-    lg = (math.lgamma(d.n_tried + 1) - math.lgamma(5) - math.lgamma(d.n_tried - 3)) / math.log(2)
-    assert d.integrity_bits == pytest.approx(24 + 17 + 17 + 17 - lg)
+    n = d.search["windows"]                               # the joint form: every message accepted by the verifier
+    assert [e.log10_p for e in d.events] == [s2.LOG10_Q] * 4
+    lg = (math.lgamma(n + 1) - math.lgamma(5) - math.lgamma(n - 3)) / math.log(2)
+    assert d.integrity_bits == pytest.approx(24 + 17 + 17 + 17 - 4 * s2.LOG10_Q / math.log10(2) - lg)
 
 
 def test_one_df11_alone_is_not_ok():

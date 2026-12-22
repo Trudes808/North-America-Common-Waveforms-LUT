@@ -195,7 +195,7 @@ def box_report(capture, report, tmp_path_factory):
     shutil.copy(report / "lut_regions.csv", d / "lut_regions.csv")
     rows = ps.load_rows([str(report)])[STEM]
     with open(d / "lut_boxes.csv", "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["capture", "track", "box", "t0_s", "f_lo_hz", "label", "level", "how"])
+        w = csv.DictWriter(f, fieldnames=["capture", "track", "box", "t0_s", "f_lo_hz", "label", "level", "how", "contains"])
         w.writeheader()
         for t in tracks:
             r = rows[str(t.tid)]
@@ -203,10 +203,13 @@ def box_report(capture, report, tmp_path_factory):
                 lab, lv, how = r["estimate"], r["level"], "always-on track"
                 if lv == "confirmed" and k == 1:
                     lab, lv, how = "~FM_broadcast/stereo", "candidate", "track estimate"
+                cont = ""
                 if lv == "detected" and k == 0:
                     lab, lv, how = "Bluetooth_BR_EDR/BR", "confirmed", "identity-linked"
+                elif lv == "detected":
+                    how, cont = "contains", "p25_phase1:confirmed:3"
                 w.writerow({"capture": STEM, "track": t.tid, "box": k, "t0_s": round(reg.t0, 7), "f_lo_hz": round(reg.f_lo, 1),
-                            "label": lab, "level": lv, "how": how})
+                            "label": lab, "level": lv, "how": how, "contains": cont})
     return d
 
 
@@ -218,10 +221,11 @@ def test_box_levels_figure(capture, box_report, tmp_path):
     cap = regions_from_sigmf(capture, None)[STEM]
     items = ps.stage_items(cap, ps.load_rows([str(box_report)])[STEM], ps.load_boxes([str(box_report)])[STEM])
     assert all(it.boxes is not None and len(it.boxes) == len(it.track.regions) for it in items if not it.child)
-    assert ps.box_tally_text(items) == "10 boxes: 2 confirmed · 2 verified · 5 candidate or tie (2 tie) · 1 unlabelled"
+    assert ps.box_tally_text(items) == "10 boxes: 2 confirmed · 2 verified · 5 candidate or tie (2 tie) · 1 contain verified events · 0 unlabelled"
     lines = dict((t.split(":")[0], t) for _, t in ps.box_legend(items))
     assert lines["confirmed"] == "confirmed: Bluetooth_BR_EDR/BR (1), FM_broadcast/stereo (1)"
     assert lines["boxes labelled by"].startswith("boxes labelled by: always-on track (7)") and "identity-linked (1)" in lines["boxes labelled by"]
     assert "ABCD" not in " ".join(t for _, t in ps.box_legend(items))
+    assert lines["contains (dashed"].endswith("confirmed (1)") and sum(len(it.contains) for it in items) == 1
     # without --box-levels the same report draws tracks as before
     assert all(it.boxes is None for it in ps.stage_items(cap, ps.load_rows([str(box_report)])[STEM]))

@@ -7,8 +7,8 @@ non-resolvable private), AD structures, and the beacon or tracker family named b
 frame type (nacw/core/ble/families.py, with the source of each format).
 
 ok = at least one CRC-checked PDU carries a beacon / tracker format of the catalog record (Apple Continuity presence
-frames are reported but do not count). integrity_bits = 24 per such PDU, net of log2 C(n_tried, n_ok) over every
-PDU alignment tried. Payload: the advertising data is clear (legacy advertising is never link-layer encrypted);
+frames are reported but do not count). integrity_bits: bluetooth_le's joint form (phase 6B round 2): per such PDU
+24 - log2 3 plus its hit's sync term (29.3 bits), net of log2 C(N, k) over the windows of the search. Payload: the advertising data is clear (legacy advertising is never link-layer encrypted);
 whether a format's identifier is static, rotating or encrypted is stated from its format definition.
 """
 from __future__ import annotations
@@ -18,7 +18,7 @@ import time
 from ...core.ble import adv_data, adv_phy, families
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import ble_beacons_trackers as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 ADV_CHANNELS = {2402e6: 37, 2426e6: 38, 2480e6: 39}
@@ -30,10 +30,10 @@ def decode_beacons(y, fs: float, channel: int, handoff: dict | None = None, fc: 
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
-        fe, hits = handoff["_front_end"], handoff.get("hits", [])
+        fe, hits, n_win = handoff["_front_end"], handoff.get("hits", []), int(handoff.get("windows", 1))
     else:
         fe = s2.front_end(y, fs)
-        hits, _ = s2.search(fe)
+        hits, n_win = s2.search(fe)
     pdus, tried = adv_phy.adv_pdus(fe, hits, channel)
     fam_n, fam_id, addr_types, examples = {}, {}, {}, {}
     advertisers, tracker_adv = set(), set()
@@ -60,10 +60,10 @@ def decode_beacons(y, fs: float, channel: int, handoff: dict | None = None, fc: 
                      "tracker_advertisers": len(tracker_adv), "families": dict(sorted(fam_n.items(), key=lambda kv: -kv[1])),
                      "identifier": fam_id, "tracker_address_types": addr_types, "static_ids": examples})
     d.ok = n_fam >= 1
-    d.integrity_bits = integrity_bits(24 * n_fam, max(tried, 1), n_fam) if n_fam else 0.0
     f0 = fc if fc is not None else {v: k for k, v in ADV_CHANNELS.items()}.get(channel, 2402e6)
-    d.events = adv_phy.hit_events(fe, fam_hits, f0, kind="tracker PDU", bits=24.0)
-    d.search = {"tried": max(tried, 1)}
+    d.events = adv_phy.pdu_events(fe, fam_hits, f0, kind="tracker PDU")
+    d.search = {"tried": max(tried, 1), "windows": max(int(n_win), 1)}
+    d.integrity_bits = DEMODULATOR.check_events(d.events, d.search)[0] if n_fam else 0.0
     if d.ok:
         trk = {k: v for k, v in fam_n.items() if k in families.TRACKER_FAMILIES}
         d.variant = "1M"
@@ -97,6 +97,7 @@ class BleBeaconsTrackers(Demodulator):
     sources = ("Bluetooth Core Specification 6.0 Vol 6 Part B 1.3, 2.3", "nacw/core/ble/families.py (per-format sources)")
 
     evidence_form = "events"            # one event per CRC-checked PDU carrying a tracker format (24 bits)
+    joint_form = True                   # with its hit's sync term (adv_phy.pdu_events), as bluetooth_le
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_beacons(iq, fs, ADV_CHANNELS.get(fc, 37), usable_handoff(ver, fc, fs), fc=fc)
