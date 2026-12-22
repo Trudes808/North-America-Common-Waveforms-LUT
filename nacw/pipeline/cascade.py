@@ -786,6 +786,8 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         # the track's airtime x bandwidth (one confirmed hop packet in 1 of a spur track's 77 boxes does not)
         small = candidate and res["track_share"] < MIN_TRACK_SHARE and not _same_label(r, res)
         moved_of[t.tid] = (res, small, candidate and not small and follow_boxes(r, res, bs))
+        if res_always(t, obs) and not band_evidence:
+            withdraw_packets(r, bs, pool)
     if emitters and estimates and not band_evidence:
         # phase 10W: last, so that a box its own track's evidence can label (follow_boxes) keeps that label
         from .emitters import annotation, label_boxes_from
@@ -824,6 +826,33 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         print(f"   {stem}: {n} boxes labelled in {stats['seconds']:.1f} s ({stats['pooled']} pooled results)", flush=True)
     stats["_ctx"] = cap_ctx
     return stats
+
+
+def res_always(t: Track, obs) -> bool:
+    from .attribution import Support
+    return bool(t.regions) and Support.of(t, obs).always_on
+
+
+def withdraw_packets(row: dict, boxes: list, pool) -> bool:
+    """Phase 11A: an always-on track that packets confirmed only in passing (Bluetooth crossing a 2457.6 MHz clock line that is on for the whole
+    second) is not theirs: when its own boxes do not carry the label (boxes.unsettled_packets) the track goes back to `signal`, the
+    waveform is listed as found in its band, and its boxes without evidence of their own are open again. True when the row changed."""
+    from .boxes import HOW_NONE, HOW_TRACK, _is_packets, unsettled_packets
+    cl = row.get("_class")
+    if cl is None or cl.level < Level.VERIFIED or pool is None or not _is_packets(pool, row.get("entry", "")) or not unsettled_packets(boxes, cl.waveform_id):
+        return False
+    if all(w != cl.waveform_id for w, _ in cl.in_band):
+        cl.in_band = sorted([*cl.in_band, (cl.waveform_id, cl.level)], key=lambda x: (-int(x[1]), x[0]))
+    row["in_band"] = in_band_text(cl.in_band)
+    row.update(estimate="signal", entry="", variant="", level="detected", confidence="", integrity_bits="", payload=Payload.NOT_ATTEMPTED.value,
+               encryption="", verified_by="", decoded="", decode_summary="", decode_fields="", coexist="", verified="", contradictions="",
+               evidence=f"always on; {cl.waveform_id} packets cross it ({cl.verified_by[:120]})", _best=None)
+    cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id, cl.variant = "signal", Level.DETECTED, 0.0, "", "", ""
+    cl.verified_by, cl.integrity_bits, cl.encryption, cl.coexist, cl.payload = "", 0.0, "", [], Payload.NOT_ATTEMPTED
+    for b in boxes:
+        if b.how == HOW_TRACK:
+            b.label, b.level, b.confidence, b.waveform, b.entry, b.how, b.evidence = "signal", Level.DETECTED, 0.0, "", "", HOW_NONE, ""
+    return True
 
 
 def _same_label(row: dict, res: dict) -> bool:

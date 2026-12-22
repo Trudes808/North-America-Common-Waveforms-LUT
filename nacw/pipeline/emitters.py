@@ -50,6 +50,7 @@ MIN_ON = 0.2                  # a channel is searched where boxes cover it for t
 MIN_COVER = 0.6               # ... over at least this fraction of the channel's width
 ENERGY_SHARE = 0.5            # emitters of one record holding this share of a box's power above the floor label the box
 PIECE_COVER = 0.5             # a box with this much of its width inside an always-on emitter's band is a piece of it
+STEP_BINS = 8                 # the widest step the detector draws a narrow emission at (boxes.BOX_QUANTUM_MAX_BINS)
 HOW_EMITTER = "emitters"      # a box labelled from the emitters inside it
 HOW_PIECE = "piece of an emitter"
 
@@ -568,15 +569,30 @@ def _by_record(emitters: list[Emitter], lo: float, hi: float) -> dict:
     return out
 
 
-def explain(sp: Spectrum, emitters: list[Emitter], lo: float, hi: float) -> tuple | None:
+def fills(es: list[Emitter], lo: float, hi: float, step_hz: float) -> bool:
+    """Do these emitters, none counted narrower than the step the detector can draw, cover boxes.BAND_COVER_MIN of [lo, hi]? A 21 MHz box is
+    not P25 because its one channel holds half of its power (phase 11A)."""
+    from .boxes import BAND_COVER_MIN
+    from .attribution import _merge
+    iv = []
+    for e in es:
+        w = max(e.f_hi - e.f_lo, step_hz)
+        a, b = max(e.fc - 0.5 * w if w == step_hz else e.f_lo, lo), min(e.fc + 0.5 * w if w == step_hz else e.f_hi, hi)
+        if b > a:
+            iv.append((a, b))
+    return sum(b - a for a, b in _merge(iv)) >= BAND_COVER_MIN * (hi - lo)
+
+
+def explain(sp: Spectrum, emitters: list[Emitter], lo: float, hi: float, step_hz: float = 0.0) -> tuple | None:
     """(label, record id, level, emitters, power share) of the record whose emitters hold at least ENERGY_SHARE of the power
-    above the floor in [lo, hi], at the best level at which they still do; None when no record does."""
+    above the floor in [lo, hi], at the best level at which they still do, and fill it (`fills`, with the detector's step); None when no
+    record does."""
     best = None
     for (lab, eid), es in _by_record(emitters, lo, hi).items():
         for lv in (Level.CONFIRMED, Level.VERIFIED):
             at = [e for e in es if e.level >= lv]
             sh = sp.share(lo, hi, [(e.f_lo, e.f_hi) for e in at]) if at else 0.0
-            if sh >= ENERGY_SHARE:
+            if sh >= ENERGY_SHARE and (step_hz <= 0 or fills(at, lo, hi, step_hz)):
                 if best is None or (int(lv), sh) > (int(best[2]), best[4]):
                     best = (lab, eid, lv, at, sh)
                 break
@@ -594,7 +610,7 @@ def label_tracks(tracks: list, rows: list[dict], emitters: list[Emitter], sp: Sp
         cl = r.get("_class")
         if cl is None or cl.level >= Level.VERIFIED or t.forced_label or not t.regions or not Support.of(t, observed).always_on:
             continue
-        ex = explain(sp, emitters, t.f_lo, t.f_hi)
+        ex = explain(sp, emitters, t.f_lo, t.f_hi, STEP_BINS * t.bin_hz)
         if ex is None or (cl.level == Level.CANDIDATE and r.get("entry") not in ("", ex[1])):
             continue
         lab, eid, lv, es, sh = ex
@@ -650,7 +666,7 @@ def label_boxes_from(by_tid: dict, emitters: list[Emitter], sp: Spectrum | None)
                 lab, eid, lv, how = piece.label, piece.entry.get("id", ""), Level.CANDIDATE, HOW_PIECE
                 why, conf, wave = f"inside the band of {piece.waveform} at {piece.fc / 1e6:.4f} MHz ({piece.level.name.lower()})", piece.confidence, ""
             else:
-                ex = explain(sp, emitters, lo, hi)
+                ex = explain(sp, emitters, lo, hi, STEP_BINS * float(b.region.bin_hz))
                 if ex is None:
                     continue
                 lab, eid, _, es, sh = ex

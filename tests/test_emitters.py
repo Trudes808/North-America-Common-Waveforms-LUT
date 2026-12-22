@@ -222,3 +222,13 @@ def test_a_merged_cellular_box_is_not_of_one_variant(library):
     assert r["estimate"] == r["_class"].label == "cellular_downlink_1900" and r["variant"] == ""
     r = row()                                                             # one kind only, or the other one outside: it stays
     assert em.drop_mixed_variants([t], [r], [mk("nr_fr1_dl", 1938e6), mk("lte_downlink", 1990e6)]) == 0 and r["variant"] == "NR_FDD"
+
+
+def test_one_channel_does_not_make_a_21_mhz_box_its_own(library):
+    """A box is not P25 because its one 12.5 kHz channel holds half of its power; a merged box its channels fill is."""
+    e = next(x for x in library["entries"] if x["id"] == "lmr_800_trunked")
+    ch = lambda f: em.Emitter("p25_phase1", e, f, f - 6.25e3, f + 6.25e3, Level.CONFIRMED, 1.0, -50.0, 80.0, "search")  # noqa: E731
+    step = 8 * 60e3
+    assert not em.fills([ch(855.24e6)], 854.3e6, 875.7e6, step)
+    assert em.fills([ch(855.24e6)], 855.0e6, 855.5e6, step)
+    assert em.fills([ch(852.4e6), ch(852.95e6), ch(853.36e6)], 852.3e6, 853.5e6, step)
