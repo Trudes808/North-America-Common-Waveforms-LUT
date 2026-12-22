@@ -444,6 +444,22 @@ become candidate estimates, last of all rules. `lut_emitters.csv` lists each emi
 annotation; `--no-emitters` turns the search off. A merged track wider than any emitter (110 MHz) no longer absorbs the boxes
 inside it. The live loop does not use this: it splits wide boxes in the background (`subchannels.py`).
 
+**File mode goes through the whole recording (phase 11A).** One pass analyses the first 64 Mi samples: 0.137 s of a second at
+491.52 MSps. `nacw/pipeline/windows.py` cuts the rest into windows of whole detector frames, one in memory at a time; each is a short
+recording of its own for stages 1 to 3, and what they find goes back to the recording's time and into the one result pool the boxes are
+labelled from. K windows are K searches: every bound gains log10 K and every count of integrity bits loses log2 K, the first window
+included. A recording that fits one pass is untouched; `--first-part-only` restores the old behaviour.
+
+**A box can be the receiver's own (phase 11A).** Of the open detections of the wide looks, 72 % lie on steady lines of clocks in the radios
+and in the machines beside them. `nacw/pipeline/artefacts.py` finds the steady lines in the averaged spectrum and names those on the
+grids of the library record `receiver_clock_line`, on a comb of about 1 MHz (`receiver_spur_comb`), of a spread-spectrum clock (lines
+every 31 to 35 kHz) or at the tuned centre (`receiver_dc_spur`). A box such a line explains, which no stage verified, takes the record's
+label as a best guess and never more. A clock grid is a measurement of the radios on this bench, so it applies only to recordings that say
+which radio made them; another bench needs its own.
+
+**A burst in a band licensed to one service (phase 11A)** that no stage and no rule labelled is a best guess at that service
+(`nacw/pipeline/leftovers.py`), with the cyclic prefix as its evidence where the box is long enough to show one.
+
 **What a ledger label is worth.** The entry ("this channel holds this waveform") carries the level that
 was proven, up to confirmed. A detection that inherits its label from an entry is written as an estimate
 (`~label`, with the entry it came from); only a detection that itself passed a demodulator is written

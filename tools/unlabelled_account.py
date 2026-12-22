@@ -114,6 +114,7 @@ CLASSES = {1: "piece of a known emitter", 2: "known waveform, stage failed or no
            4: "detector artefact", 5: "receiver artefact", 0: "not identified"}
 FLOOD_HZ = 110e6                  # wider than any one carrier below 7.2 GHz (core.tracks.MAX_HOST_HZ)
 REAL_DB = 0.5                     # a burst is real when its power step is artefacts.STEADY_SIGMA and at least this many dB
+BLANK_S, BLANK_WINDOW_S = (450e-6, 800e-6), 1e-3
 IMAGE_DB = 25.0                   # the mirror frequency this much stronger during a burst: its image (the N320 rejects it by 30 to 40 dB)
 SKIRT_DB = 6.0                    # a neighbour this much stronger right beside the box
 HUMP_DB = 1.0                     # a steady band this far above its surroundings in the average
@@ -169,6 +170,8 @@ def account(b: dict, m: dict, c: dict) -> tuple[int, str, str]:
             return 5, "an emission of the other band edge, folded at the converter", f"{seen}; {f / 1e6:.2f} MHz is {g / 1e6:.2f} MHz one rate away ({there[0]['label']})"
     if beyond and not real:
         return 5, "beyond the radio's usable band", f"{(f - c['fc']) / 1e6:+.0f} MHz from the centre, usable +-{us / 1e6:.0f}, nothing switches on; {seen}"
+    if c["blanking"] and BLANK_S[0] <= dur <= BLANK_S[1] and (t0 - c["blanking"][1]) % c["blanking"][0] <= BLANK_WINDOW_S:
+        return 5, "a display beside the radio, in step with its 60 Hz blanking", f"{seen}, one of the bursts every {c['blanking'][0] * 1e3:.2f} ms"
     if real and num(m, "mirror_db") >= IMAGE_DB:
         return 5, "image of an emission on the other side of the centre", f"{(2 * c['fc'] - f) / 1e6:.2f} MHz is {num(m, 'mirror_db'):.0f} dB stronger at the same time; {seen}"
     # ---- a known emitter's own band
@@ -238,6 +241,23 @@ def pulses_of(b: dict, c: dict, e: dict) -> bool:
     return False
 
 
+def blanking(boxes: list[dict]) -> tuple[float, float] | None:
+    """(period, phase) of the 60 Hz blanking of a display beside the radio, when the look's bursts of its length keep to it: 1080 lines at
+    148.5 MHz blank for 45 lines, 0.67 ms, every 16.67 ms, and its emissions switch then. Needs ten bursts in one 1 ms window of the
+    period, four times what chance puts there. None without them."""
+    ts = np.array([num(b, "t0_s") for b in boxes if BLANK_S[0] <= num(b, "t1_s") - num(b, "t0_s") <= BLANK_S[1]])
+    best = None
+    for p in (np.arange(59.90, 60.05, 0.005) ** -1 if len(ts) >= 10 else []):
+        ph = np.sort(ts % p)
+        n = np.searchsorted(np.concatenate([ph, ph + p]), ph + BLANK_WINDOW_S, side="right") - np.arange(len(ph))
+        i = int(n.argmax())
+        if best is None or n[i] > best[0]:
+            best = (int(n[i]), float(p), float(ph[i]))
+    if best is None or best[0] < max(10, 4 * len(ts) * BLANK_WINDOW_S * 60):
+        return None
+    return best[1], best[2]
+
+
 def context(look: Look, run: Path) -> dict:
     """The look's lines, known emitters and geometry."""
     iq, (col, row) = recording(look), geometry(look)
@@ -261,7 +281,7 @@ def _account_look(args) -> tuple[str, list[dict], Counter]:
         return look.id, [], levels
     ms = {(m["track"], m["box"]): m for m in read(measured)}
     c = context(look, run)
-    c["open"] = todo
+    c["open"], c["blanking"] = todo, blanking(todo)
     info = json.loads((run / "run.json").read_text())
     c["analysed_s"] = float(info.get("analysed_s", look.analysed_s))
     rows = []
