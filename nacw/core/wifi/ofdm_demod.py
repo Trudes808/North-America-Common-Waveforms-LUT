@@ -26,7 +26,7 @@ from collections import Counter
 
 import numpy as np
 
-from ..backend import to_host
+
 from . import detect, ofdm_verify, ppdu, psdu
 from .frames import FrameSummary
 
@@ -40,8 +40,8 @@ def _pick(fe, idx: list, max_n: int) -> list:
     if not idx:
         return []
     i = np.asarray(idx, dtype=np.int64)
-    rate = np.asarray(to_host(fe.lsig["rate_mbps"]))[i]
-    ln = np.asarray(to_host(fe.lsig["length"]))[i]
+    rate = fe.hval("lsig", "rate_mbps")[i]
+    ln = fe.hval("lsig", "length")[i]
     order = np.lexsort((ln, rate))
     return i[order[:max_n]].tolist()
 
