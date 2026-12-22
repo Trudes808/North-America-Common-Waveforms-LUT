@@ -192,7 +192,9 @@ def pending_at_end(live) -> dict:
         why[r] += 1
         rows.append({"entry": e.eid, "fc_mhz": round(e.fc / 1e6, 4), "label": e.label_text, "kind": e.kind, "why": r,
                      "attempts": len(e.attempts), "waveforms": ";".join(e.waveforms)})
-    queues = {"siblings_due": sum(1 for (_, _), due in live._sib_queue.items() if due <= live.now),
+    looks = [x[0] for x in live._sweep_items()] if hasattr(live, "_sweep_items") else []
+    queues = {"channel_searches_due": sum(x < 1 or x == 2 for x in looks), "longer_looks_nothing_waits_for": sum(x == 1.1 for x in looks),
+              "siblings_due": sum(1 for (_, _), due in live._sib_queue.items() if due <= live.now),
               "siblings_later": sum(1 for (_, _), due in live._sib_queue.items() if due > live.now),
               "followups": len(live._follow_queue), "splits": len(live._split_queue), "spot_checks": len(live._spots)}
     return {"by_reason": dict(why.most_common()), "queues": queues, "examples": rows[:12], "n": len(rows)}

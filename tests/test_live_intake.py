@@ -101,7 +101,7 @@ def test_boxes_that_name_nothing_are_measured_last(world):
     """Unlabelled channels first: the search of a hop channel runs before the measurement of a box no waveform fits, though that
     came first and is seen more often; with little credit the measurement stays queued, with its reason."""
     w = world({2430.0: BR, 2440.5: {"label": None}})
-    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False))
+    live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False, measure_max_debt_s=0.0))
     live.submit([det(2440.5, 100, 0.12 + 0.001 * k, 6) for k in range(5)] + [det(2430.0, 1000, 0.13, 6)], 0.14, "A")
     live.step(0.015)
     low, = [e for e in live.ledger.entries.values() if e.sighting.get("low")]
@@ -239,8 +239,9 @@ def test_the_ladder_does_not_repeat_a_search(world):
 
 
 def test_searches_go_first_by_what_they_label_per_second(world):
-    """A due search goes before a measurement that labels less per second, and before spot checks beyond check_min_share; a second
-    look for a waveform the band has hardly shown goes behind coexisting waveforms (queue class 1)."""
+    """A due search goes before a measurement that labels less per second, and before spot checks beyond check_min_share; a longer
+    look that no box waits for goes behind the coexisting waveforms and the measurements (queue class 1.1); a waveform found
+    on hardly any channel of the band gets one look per channel."""
     world({2430.0: BR})
     live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False))
     live.submit([det(2430.0, 1000, 0.12, 6)], 0.14, "A")
@@ -254,10 +255,14 @@ def test_searches_go_first_by_what_they_label_per_second(world):
     assert not live._sweep_first(("spot", 0))                               # the checks have had less than their least share
     live.seconds["spot"] = 0.05
     assert live._sweep_first(("spot", 0))
-    live.cost.sweep["bluetooth_classic"] = [50, 0.05, 0, 50]
-    live._channel("bluetooth_classic", 2430e6).n = 1
+    c = live._channel("bluetooth_classic", 2430e6)
+    c.n, c.window_s = 1, 0.1
     live.now = 1.0
-    assert live._sweep_items()[0][0] == 1
+    assert live._sweep_items()[0][0] == 0 and live._more_windows(c, 10.0)   # its box still waits
+    c.waiting.clear()
+    assert live._sweep_items()[0][0] == 1.1
+    live.cost.sweep["bluetooth_classic"] = [50, 0.05, 0, 50]
+    assert not live._more_windows(c, 10.0)
 
 
 def test_a_snippet_is_measured_as_before(world):

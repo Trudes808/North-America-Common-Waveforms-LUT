@@ -263,8 +263,9 @@ class Intake:
         if loc_now < L - EPS:
             return None
         end = loc_now
-        if d.t0 - d.src_t0 < end - L:                      # worked late: the window is put around the box
-            end = max(L, min(loc_now, d.end - d.src_t0 + 0.25 * L))
+        if d.t0 - d.src_t0 < end - L:                      # worked late: the window is put around the box, on a grid of half
+            end = max(L, min(loc_now, 0.5 * L * math.ceil((d.end - d.src_t0) / (0.5 * L))))      # windows, so that the channels of
+                                                           # a batch read the same few cuts of the recording
         start = max(0.0, end - L)
         if h is not None:
             start = max(start, self.now - h - d.src_t0)
@@ -274,9 +275,11 @@ class Intake:
         return self.cfg.sweep_windows_wide_s if _wide(w) else self.cfg.sweep_windows_s
 
     def _more_windows(self, c: Channel, dur: float) -> bool:
-        """Another search of this channel would present clearly more signal than the longest so far."""
+        """Another search of this channel would present clearly more signal than the longest so far, and is worth it: a waveform
+        this band has hardly shown (expected success below sweep_min_p) gets one look per channel, then the slow schedule."""
         ws = self._windows_of(c.waveform)
-        return c.n < len(ws) and min(ws[c.n], dur) >= 1.5 * c.window_s
+        return c.n < len(ws) and min(ws[c.n], dur) >= 1.5 * c.window_s and (
+            c.level >= Level.VERIFIED or self.cost.p_sweep(c.waveform, c.n) >= self.cfg.sweep_min_p)
 
     def _sweep_first(self, item: tuple) -> bool:
         """Does the best channel search listed go before this intake item? Before the re-examination of what is settled, once
@@ -302,8 +305,8 @@ class Intake:
             if refresh and (c.level >= Level.VERIFIED or self.cfg.resweep_after_s is None or c.last.end <= c.t1
                             or self.now - c.t1 < self.cfg.resweep_after_s):
                 continue
-            if not refresh and not c.waiting and (c.n or c.last.end <= c.t1):
-                continue                                   # looked for once, and no box waits for a longer look
+            if not refresh and not c.waiting and c.last.end <= c.t1:
+                continue                                   # nothing seen since the last look
             win = self._sweep_window(c)
             if win is None:
                 continue
@@ -312,8 +315,8 @@ class Intake:
             v = (1.0 if c.waiting and not self._labelled_at(c, held) else 0.5) * (0.5 + 0.5 * seen)
             p = self.cost.p_sweep(c.waveform, c.n)
             s = v * p / max(self.cost.sweep_cost(c.waveform, win[2] - win[1]), 1e-4)
-            again = c.n > 0 and p < 0.05                  # a second look for a waveform this band has hardly shown: behind the rest
-            out.append((3 if refresh else 2 if kids else 1 if again else 0, -s, "sweep", key))
+            again = c.n > 0 and not c.waiting              # a longer look that no box waits for: behind the rest
+            out.append((3 if refresh else 2 if kids else 1.1 if again else 0, -s, "sweep", key))
         self._top_sweep = max((-x[1] for x in out if x[0] == 0), default=0.0)
         return out
 
@@ -577,14 +580,14 @@ class Intake:
         self.stats["swept_nothing"] += 1
 
     def _searched(self, e: Entry) -> set:
-        """The waveforms whose searches on this entry's own channels are done (its ladder does not repeat them): those its box
-        admitted, and those only its measurement named, when the channels they mean were searched for other boxes."""
+        """The waveforms whose searches answer for this entry (its ladder does not repeat them): those its box admitted, searched
+        for to the end, and those only its measurement named, when the channels they mean were searched for other boxes."""
         out = set(e.sighting.get("searched") or ())
         for w in e.waveforms if e.sighting else ():
             if w in self.cfg.sweep_waveforms and w not in out:
                 fcs = registry.verifier(w).centres(Emission(source=_Rate(0.0, 0.0), f_lo=e.f_lo, f_hi=e.f_hi))
-                if fcs and all((c := self._chan.get(_key(w, f))) is not None and c.done for f in fcs):
-                    out.add(w)
+                if all((c := self._chan.get(_key(w, f))) is not None and (c.n or c.done) for f in fcs):
+                    out.add(w)                             # (no channel of it for this box: a ladder would skip it)
         return out
 
     # ------------------------------------------------------------------ spot checks and warm-up, batched
@@ -598,7 +601,7 @@ class Intake:
         from ..core.blas import blas_threads
         from .scheduler import WindowSource
         jobs, rest = [], []
-        share = self.cfg.check_min_share if self._top_sweep > 0 else self.cfg.check_share
+        share = self.cfg.check_min_share if self._top_sweep > 0 or self._any_low() else self.cfg.check_share
         left = share * self._budget_total - self._check_s()
         most = max(1, min(self.cfg.sweep_group_max, int(left / max(self._spot_cost, 1e-3))))       # what is left of the checks' share
         for d, eid in self._spots:
@@ -679,6 +682,9 @@ class Intake:
         out = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured" and e.sighting.get("low")]
         out.sort(key=lambda e: (e.kind == "child", not e.sighting.get("admits"), self._spot_labelled(e), -e.detections, e.first_seen))
         return out
+
+    def _any_low(self) -> bool:
+        return any(e.stage == "unmeasured" and e.state == "pending" and e.sighting.get("low") for e in self.ledger.entries.values())
 
     def intake_summary(self) -> dict:
         """Detections by what became of them at the gate, and the pending entries by what they wait for."""

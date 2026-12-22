@@ -229,6 +229,7 @@ class LiveConfig:
     sweep_windows_s: tuple = (0.1, 0.4, 1.0)    # the windows of a channel's successive searches (at most the recording; one less
                                           # than 1.5 x the last is not worth another search) ...
     sweep_windows_wide_s: tuple = (0.025, 0.1, 0.4)   # ... of a waveform 5 MHz wide or wider (Wi-Fi: 0.3-0.5 s of work per second)
+    sweep_min_p: float = 0.08             # a waveform found on so few of the band's channels gets one search per channel
     sweep_backoff_s: float = 0.1          # stream seconds before search k+1: sweep_backoff_s x 2^k
     sweep_group_max: int = 64             # channels per batched search ...
     sweep_max_debt_s: float = 0.3         # ... which may run this far past the credit (a batch costs a third per channel of single
@@ -696,7 +697,7 @@ class LiveClassifier(Intake):
     def _intake_items(self) -> list[tuple]:
         items = [("recheck", eid) for eid in self._rechecks]
         items += [("measure", e.eid) for e in self._unmeasured()]
-        if self._checks_allowed():
+        if self._checks_allowed() and (self._check_s() <= self.cfg.check_min_share * self._budget_total or not self._any_low()):
             items += [("spot", i) for i in range(min(1, len(self._spots)))]
             items += [("child", i) for i in range(min(1, len(self._child_checks)))]
         return items
@@ -770,7 +771,7 @@ class LiveClassifier(Intake):
             if e is None or due > self.now or not self._sib_ready(e, w):
                 continue
             p = self.cost.p_success(w, e.params.snr_db, int(e.absent.get(w, {}).get("n", 0)))
-            again = int(e.absent.get(w, {}).get("n", 0)) > 0            # looked for before without success: behind the measurements
+            again = int(e.absent.get(w, {}).get("n", 0)) > 0 or p < 0.1     # looked for before without success, or hardly ever found
             sibs.setdefault((eid, again), []).append((-0.5 * p / max(self.cost.attempt_s([w], self._sib_window(e, w)), 1e-3), (eid, w)))
         out += [(1.2 if again else 1, min(x[0] for x in rows), "sibling", key) for (_, again), rows in sibs.items() for _, key in rows]
         for eid, due in self._follow_queue.items():                  # identity follow-ups: behind the co-resident probes
@@ -804,8 +805,10 @@ class LiveClassifier(Intake):
             win = self._sweep_window(c)
             return self.cost.sweep_cost(c.waveform, win[2] - win[1] if win else 0.0)
         if kind == "describe":                                            # a bulk batch, or nothing: it waits for the credit
-            n = min(sum(1 for _ in self._low()), self.cfg.measure_min_batch)
-            return n * (self.cost.stage1_bulk_s or 0.02) if self._engine() == "batch" else self.cost.stage1_s
+            if self._engine() != "batch":
+                return self.cost.stage1_s
+            n = min(len(self._low()), self.cfg.measure_min_batch)         # as _prefetch: at most measure_max_debt_s of debt
+            return max(1e-3, n * (self.cost.stage1_bulk_s or 0.02) - self.cfg.measure_max_debt_s)
         if kind == "measure" and key in self._pre:
             return self.cost.decide_s                                     # measured ahead: the look-up is left
         if kind == "measure" and self.cost.n_stage1_batch:
@@ -864,8 +867,8 @@ class LiveClassifier(Intake):
             elif intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
                 q, bucket = intake, "intake_s"
             elif back and 1 < self._back_class < 2 and (low := self._low()):
-                # repeated looks for coexisting waveforms and identity follow-ups label less per second than describing what
-                # no stage has looked at: the measurements go first
+                # second looks where nothing waits for them (channel searches, coexisting waveforms), identity follow-ups: they label
+                # less per second than describing what no stage has looked at, the measurements go first
                 q, bucket = deque([("describe", low[0].eid)]), "describe_s"
             elif back:
                 q, bucket = back, "backlog_s"
@@ -2281,7 +2284,8 @@ class LiveClassifier(Intake):
         self.seconds["siblings"] += dt
         self.stats["siblings_tried"] += 1
         level, conf, why = ladder(0.0, v, dd)
-        self.cost.learn_attempt(w, dt, view.duration, level >= Level.VERIFIED)
+        if (v is not None and v.attempted) or (dd is not None and dd.attempted):       # a skip (no channel of it here) teaches nothing
+            self.cost.learn_attempt(w, dt, view.duration, level >= Level.VERIFIED)
         a = e.absent.get(w, {})
         n = int(a.get("n", 0)) + 1
         if level >= Level.VERIFIED:
