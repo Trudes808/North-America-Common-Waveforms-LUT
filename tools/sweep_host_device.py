@@ -72,7 +72,7 @@ def main() -> int:
     a = ap.parse_args()
     rows = []
     with open(a.out, "w") as fh:
-        for wid in a.waveforms or registry.ids():
+        for wid in a.waveforms or registry.available("verify"):
             t0 = time.time()
             try:
                 sy = registry.synth(wid)
