@@ -20,7 +20,10 @@ allowances only, the confidence within tests/_helpers.CONF_TOL and the SDW summa
 entry, variant, verified / contradicting fields, integrity bits, payload, encryption, decode attempts, alternatives and
 resolved_by must be identical, and verified_by, the decode summary and each alternative's stage-2 text equal under the
 measured-number rule (tests/_helpers.measured_text_diff: numbers with a unit of measurement within 1e-3, dB within
-0.05, every other number exact); and no batch may have fallen back to measure_track (measure_batch.FALLBACKS).
+0.05, every other number exact); and no batch may have fallen back to measure_track (measure_batch.FALLBACKS). Those
+three run stages 2 / 3 on host arrays (`--stages host`). A fourth case, `batch-cupy-device` (phase 8P), hands stages 2
+and 3 the channelizer's CuPy arrays (`--stages device`): the same assertions under the device rule
+(tests/_helpers.device_normalized: also every printed log10 Pfa within 0.1; the named KNOWN_DEVICE_FLIPS, empty).
 NACW_TEST_TIMINGS=<file> appends the seconds of the measurement, the ladder and the whole run of every case.
 
     python -m pytest -m data tests/test_real_captures.py [NACW_SLOW_REAL=1] [-k batch-numpy]
@@ -37,8 +40,8 @@ from nacw import cli
 from nacw.core.backend import gpu_available
 from nacw.stage1_lut import measure_batch as mb
 
-from tests._helpers import (DATA, LADDER_COLUMNS, batch_normalized, box_summary, compare_box_summary, compare_regions, ood_roots,
-                            pinned_summaries_only, read_rows, sdw_columns)
+from tests._helpers import (DATA, LADDER_COLUMNS, batch_normalized, box_summary, compare_box_summary, compare_regions, device_normalized,
+                            ood_roots, pinned_summaries_only, read_rows, sdw_columns)
 from tools.evaluate_ladder_changes import compare_regions as stage1_check
 
 CAPTURES = ["n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1", "n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1",
@@ -82,8 +85,13 @@ def _check_boxes(capture, tmp_path, pinned):
     assert diffs == [], "\n".join(diffs)
 
 
-ENGINES = [pytest.param(("legacy", None), id="legacy"), pytest.param(("batch", "numpy"), id="batch-numpy"),
-           pytest.param(("batch", "cupy"), id="batch-cupy", marks=pytest.mark.gpu)]
+# (stage-1 measurement, backend, stage-2/3 engine): the three host-stage cases are the exact reference (legacy exactly, the
+# batched measurement with its rounding allowances); batch-cupy-device hands stages 2 and 3 the channelizer's CuPy
+# arrays (phase 8P, core/stage_engine.py) and is compared under the device rule (tests/_helpers.device_normalized: every
+# printed log10 Pfa within 0.1 besides the batch allowances; KNOWN_DEVICE_FLIPS, empty)
+ENGINES = [pytest.param(("legacy", None, "host"), id="legacy"), pytest.param(("batch", "numpy", "host"), id="batch-numpy"),
+           pytest.param(("batch", "cupy", "host"), id="batch-cupy", marks=pytest.mark.gpu),
+           pytest.param(("batch", "cupy", "device"), id="batch-cupy-device", marks=pytest.mark.gpu)]
 
 
 @pytest.mark.data
@@ -94,7 +102,7 @@ def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, b
     old_by, (lad_by, sdw_cols) = baseline
     if not (ota / capture).is_dir():
         pytest.skip(f"{capture} not in {ota}")
-    measure, backend = engine
+    measure, backend, stages = engine
     if backend == "cupy" and not gpu_available():
         pytest.skip("no GPU")
     if backend:
@@ -103,8 +111,8 @@ def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, b
     clock = _time_phases(monkeypatch)
     t_start = time.perf_counter()
     assert cli.main(["classify", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet",
-                     "--report-dir", str(tmp_path), "--measure", measure]) == 0
-    _record_timing(capture, measure, backend, clock, time.perf_counter() - t_start)
+                     "--report-dir", str(tmp_path), "--measure", measure, "--stages", stages]) == 0
+    _record_timing(capture, measure + ("" if stages == "host" else "-" + stages), backend, clock, time.perf_counter() - t_start)
     new = read_rows(tmp_path / "lut_regions.csv")
     if measure == "legacy":
         _, s1 = stage1_check(old_by[capture], new, capture)
@@ -117,10 +125,11 @@ def test_real_capture_stage1_unchanged_and_ladder_pinned(capture, engine, ota, b
         _check_boxes(capture, tmp_path, boxes_pinned)
         return
     assert mb.fallback_count() == 0, mb.FALLBACKS["events"]           # every batch was measured by the batch path
-    new_s1, _ = batch_normalized(old_by[capture], new, sdw_cols)
+    norm = device_normalized if stages == "device" else batch_normalized
+    new_s1, _ = norm(old_by[capture], new, sdw_cols)
     _, s1 = stage1_check(old_by[capture], new_s1, capture)
     assert s1 == [], "\n".join(s1)
-    new_lad, _ = batch_normalized(lad_by[capture], new, sdw_cols)
+    new_lad, _ = norm(lad_by[capture], new, sdw_cols)
     new_lad = pinned_summaries_only(lad_by[capture], new_lad)
     diffs = compare_regions(lad_by[capture], new_lad, LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
     assert diffs == [], "\n".join(diffs)
