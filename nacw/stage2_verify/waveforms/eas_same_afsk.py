@@ -210,6 +210,84 @@ class EasSameAfskVerifier(Verifier):
     def _cut(host: str):
         return WIDE if host == "wide" else NARROW
 
+    # ---------------------------------------------------------------------------------- phase 8F3: rows, many emissions
+    # The cut and the host demodulations follow the box width (host_cut), so a row's host comes from its emission
+    # (StageRow.em; "narrow" without one, as verify_iq's default). verify_rows is native: rows grouped by (host, length),
+    # one front end and one burst / sync search per group with every emission's bursts demodulated as alone
+    # (same.search(rows_per_group=)). verify_many cuts every emission's band (one Channelizer.extract_many per recording
+    # on the device engine) and runs them through run_rows; on the host engine it is verify() of each emission.
+    rows_native = True
+    row_bytes_factor = 24.0           # pool peak of one call / its rows' bytes (measured: tools/audit_gpu_stages.py)
+
+    @staticmethod
+    def _host_of(row) -> str:
+        return host_cut(row.em)[0] if row.em is not None else "narrow"
+
+    def row_result(self, x, fs, row):
+        try:
+            return self.verify_iq(x if not row.n_valid or len(x) == row.n_valid else x[: row.n_valid], fs, row.fc,
+                                  self._host_of(row))
+        except Exception as ex:  # noqa: BLE001  as Verifier.row_result (counted: core.stage_engine)
+            return self.error_result(ex)
+
+    def verify_rows(self, X, fs, rows):
+        from ...core.ble.rows import stack_rows
+        out = [None] * len(rows)
+        by: dict = {}
+        for i, row in enumerate(rows):
+            by.setdefault((self._host_of(row), int(row.n_valid or len(X[i]))), []).append(i)
+        for (host, n), ids in by.items():
+            fe = front_end(stack_rows(X, ids, n), fs, host)
+            ss = search(fe)
+            for b, i in enumerate(ids):
+                out[i] = self.result_of(fe, ss, b, host, rows[i].fc)
+        return out
+
+    def verify_many(self, ems: list, cands: list | None = None) -> list:
+        """verify() of many emissions (the grouped ladder's rounds, the live loop's steps): on the device engine every
+        emission's cut through run_rows (native batches); on the host engine verify() per emission (the reference)."""
+        from ...core.lte.rows import device_engine, guarded_many
+        cands = list(cands) if cands is not None else [None] * len(ems)
+        if not device_engine():
+            return [self.verify(em, c) for em, c in zip(ems, cands)]
+        return guarded_many(self, "verify_many", len(ems), lambda: self._verify_many_device(ems),
+                            lambda i: self.verify(ems[i], cands[i]))
+
+    def _verify_many_device(self, ems: list) -> list:
+        from ...core.capture import prefetch_cuts
+        from ...core.types import StageRow
+        from ..base import _by_rate
+        t_start = time.time()
+        jobs = []
+        for i, em in enumerate(ems):
+            host, bw, os_ = host_cut(em)
+            jobs.append((i, em, bw, os_, host_centres(em, host)[0]))
+        prefetch_cuts([(em, fc, bw, os_) for _, em, bw, os_, fc in jobs])
+        rows = []
+        for i, em, bw, os_, fc in jobs:
+            try:
+                iq, fs, ts = em.extract_cached(fc, bw, os_)
+            except OutOfSpan:
+                continue
+            if len(iq) < 256 or len(iq) < self.min_duration_s * fs:
+                continue
+            rows.append((i, iq, fs, ts, fc))
+        out: list = [None] * len(ems)
+        for fs, grp in _by_rate(rows).items():
+            res = self.run_rows([g[1] for g in grp], fs, [StageRow(ems[g[0]], g[4], float(g[3] or 0.0), len(g[1])) for g in grp])
+            for (i, iq, _, ts, fc), r in zip(grp, res):
+                r.attempted = True
+                r.handoff.setdefault("fc_hz", fc)
+                r.handoff.setdefault("fs_hz", fs)
+                self.place(r, fc, float(ts or 0.0), len(iq), fs)
+                out[i] = r
+        dt = (time.time() - t_start) / max(len(ems), 1)
+        for i in range(len(ems)):
+            if out[i] is None:
+                out[i] = self.skipped("the box's band is not in the source or is too short")
+            out[i].seconds = dt
+        return out
+
     def verify(self, em: Emission, cand: Candidate | None = None):
         """As the base loop, but the cut (and the host demodulations tried) follows the box width."""
         t_start = time.time()

@@ -144,6 +144,12 @@ class EasSameAfsk(Demodulator):
     def demod_iq(self, iq, fs, fc, ver=None, host: str = "narrow"):
         return decode_same(iq, fs, host, usable_handoff(ver, fc, fs), fc=fc)
 
+    def demod_many(self, ems: list, vers: list | None = None) -> list:
+        """demod() of each emission (phase 8F3): with the verifier's handoff the decode is host work on its search (the
+        header copies of its bursts, grouping, vote, grammar), so the emissions are taken in turn on either engine."""
+        vers = list(vers) if vers is not None else [None] * len(ems)
+        return [self.demod(em, v) for em, v in zip(ems, vers)]
+
     def demod(self, em: Emission, ver: VerifyResult | None = None) -> DemodResult:
         """The verifier's band (its host cut) when it verified, else the cut the box width selects."""
         t_start = time.time()

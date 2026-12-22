@@ -302,7 +302,7 @@ def test_bluetooth_rows_equal_rows_alone(wid, backend):
 
 # ------------------------------------------------------------------------------------------------ phase 8F3: broadcast
 # the broadcast waveforms whose verify_rows / demod_rows are native (the family's commits add theirs here)
-BROADCAST_NATIVE = ("hd_radio_fm", "fm_broadcast", "noaa_weather_radio")
+BROADCAST_NATIVE = ("hd_radio_fm", "fm_broadcast", "noaa_weather_radio", "eas_same_afsk")
 BROADCAST_NATIVE_DEMOD = ("hd_radio_fm",)
 
 
