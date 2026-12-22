@@ -170,7 +170,7 @@ def score_look(report: Path, truth: list[dict], site: str, rate: float, fc: floa
                 bad.append({"track": r.get("part") or r["track"], "f_lo_hz": rlo, "f_hi_hz": rhi, "label": r.get("estimate", ""), "level": lv,
                             "waveform": wf if lv in ("verified", "confirmed") else ""})
     lv = Counter(CODE[b["level"]] for b in boxes)
-    return {"emitters": ems, "services": services, "unexpected": bad, "boxes": len(boxes), "box_levels": {k: lv[k] for k in LEVELS[1:]},
+    return {"emitters": ems, "services": services, "unexpected": bad, "boxes": len(boxes), "artefacts": sum(1 for b in boxes if b.get("how") == "receiver artefact"), "box_levels": {k: lv[k] for k in LEVELS[1:]},
             "tracks": len(tracks), "tracks_open": sum(1 for r in tracks if r.get("level") == "detected"), "parts": len(parts)}
 
 
@@ -243,13 +243,20 @@ def report(scored: dict, truth: list[dict], ceiling: dict, before: dict | None =
     for (w, f, tag) in sorted(sv, key=lambda k: (k[1], k[0], k[2] != "before")):
         L.append(f"| {w.replace('|', ', ')}{' (before)' if tag == 'before' else ''} | {f:g} | " + " | ".join(
             (f"{c['guess']} / {c['verified']} / {c['confirmed']} of {c['boxes']}" if (c := sv[(w, f, tag)].get(r)) else "") for r in srates) + " |")
-    L += ["", "## Look by look", "", "| look | rate | s analysed | tracks | tracks unlabelled | parts | boxes: open / guess / verified / confirmed | "
+    L += ["", "## Boxes over the recordings, each once", "", "| | open detection | best guess (of them receiver artefacts) | verified | confirmed | all |", "|---|---|---|---|---|---|"]
+    for scr, tag in ((once(before or {}), "before"), (once(scored), "now")):
+        t = Counter()
+        for s in scr.values():
+            t.update({**s["box_levels"], "artefacts": s["artefacts"], "all": s["boxes"]})
+        if scr:
+            L.append(f"| {tag} | {t['open']:,} | {t['guess']:,} ({t['artefacts']:,}) | {t['verified']:,} | {t['confirmed']:,} | {t['all']:,} |")
+    L += ["", "## Look by look", "", "| look | rate | s analysed | tracks | tracks unlabelled | parts | boxes: open / guess (of them receiver artefacts) / verified / confirmed | "
           "emitters confirmed / verified / guess / open / nothing | labels not in the truth table (verified+ / guess) | run s |", "|---|---|---|---|---|---|---|---|---|---|"]
     for lid, s in scored.items():
         c = Counter(e["level"] for e in s["emitters"])
         bl = s["box_levels"]
         bad = Counter("v" if RANK[u["level"]] >= RANK["verified"] else "g" for u in s["unexpected"])
-        L.append(f"| {lid}{' (superseded)' if lid in superseded(scored) else ''} | {s['rate'] / 1e6:g} | {s['analysed_s']:.2f} | {s['tracks']} | {s['tracks_open']} | {s['parts']} | {bl['open']} / {bl['guess']} / "
+        L.append(f"| {lid}{' (superseded)' if lid in superseded(scored) else ''} | {s['rate'] / 1e6:g} | {s['analysed_s']:.2f} | {s['tracks']} | {s['tracks_open']} | {s['parts']} | {bl['open']} / {bl['guess']}{' (' + str(s['artefacts']) + ')' if s.get('artefacts') else ''} / "
                  f"{bl['verified']} / {bl['confirmed']} | {c['confirmed']} / {c['verified']} / {c['guess']} / {c['open']} / {c['nothing']} | {bad['v']} / {bad['g']} | {s['run_seconds']:.0f} |")
     return "\n".join(L) + "\n"
 

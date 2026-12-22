@@ -45,7 +45,7 @@ class Look:
     rate: float
     fc: float
     seconds: float        # of the recording
-    analysed_s: float     # what CaptureIQ analyses (MAX_SAMPLES)
+    analysed_s: float     # what one pass of CaptureIQ analyses (MAX_SAMPLES); run.json says what the run analysed
     source: str           # what `nacw classify` reads
     data_root: str        # the recording's folder
 
@@ -144,6 +144,8 @@ def classify(look: Look, out: Path, measure: str, stages: str, extra: list[str] 
     info = {**asdict(look), "rc": rc, "run_seconds": round(time.time() - t0, 1), "measure": measure, "stages": stages,
             "backend": os.environ.get("NACW_BACKEND", ""), "commit": commit(), "measure_fallbacks": mb.fallback_count(),
             "stage_fallbacks": stage_engine.fallback_count(), "fallback_events": [str(e)[:300] for e in stage_engine.fallback_events()][:20]}
+    if "--first-part-only" not in (extra or []):
+        info["analysed_s"] = look.seconds            # phase 11A: file mode goes through the whole recording
     for p in out.glob("sdw_*.json"):                 # every measured number of every track: large, and not scored
         p.unlink()
     (out / "run.json").write_text(json.dumps(info, indent=1))
