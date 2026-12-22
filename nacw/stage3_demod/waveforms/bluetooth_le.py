@@ -7,8 +7,11 @@ de-whitens it with the channel's sequence and checks the 24-bit CRC (nacw/core/b
 ble_beacons_trackers); the advertiser address, PDU types and local names are read from passing PDUs. Without a
 verifier result it runs the stage-2 front end and search itself.
 
-Integrity: CRC-24 per PDU (polynomial 0x65B, init 0x555555), net of the alignments tried (3 phases per packet):
-integrity_bits = 24 n_ok - log2 C(n_tried, n_ok). Payload: legacy advertising PDUs are never link-layer
+Integrity (phase 6B round 2, the joint form of nacw/stage3_demod/base.py): each PDU whose CRC-24 (polynomial 0x65B,
+init 0x555555) passes was located by the verifier's preamble + access address (<= 2 errors, 2 patterns:
+p = 2 x 821 / 2^40 per window) and checked at 3 bit phases; k such PDUs among the N windows of the search are worth
+sum (24 - log2 3 + 29.3) - log2 C(N, k) bits: one PDU 51.7 - log2 N (about 34 at N = 2^18). Before: 24 n_ok - log2
+C(n_tried, n_ok), which a single PDU never lifts to 24. Payload: legacy advertising PDUs are never link-layer
 encrypted (Core 5.4 Vol 6 Part B 4.4); application data inside them is reported as clear AD structures.
 """
 from __future__ import annotations
@@ -18,7 +21,7 @@ import time
 from ...core.ble import adv_phy
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import bluetooth_le as s2
-from ..base import Demodulator, integrity_bits, usable_handoff
+from ..base import Demodulator, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 BLE_ADV_AA = s2.BLE_ADV_AA
@@ -38,10 +41,10 @@ def decode_ble_adv(y, fs: float, channel: int, handoff: dict | None = None, fc: 
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
-        fe, hits = handoff["_front_end"], handoff.get("hits", [])
+        fe, hits, n_win = handoff["_front_end"], handoff.get("hits", []), int(handoff.get("windows", 1))
     else:
         fe = s2.front_end(y, fs)
-        hits, _ = s2.search(fe)
+        hits, n_win = s2.search(fe)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
     pdus, d.n_tried = adv_phy.adv_pdus(fe, hits, channel)
     addrs, types, names = {}, {}, set()
@@ -64,11 +67,11 @@ def decode_ble_adv(y, fs: float, channel: int, handoff: dict | None = None, fc: 
     d.n_ok = n_ok
     d.ok = n_ok >= 1
     f0 = fc if fc is not None else {v: k for k, v in BLE_ADV_CHANNELS.items()}.get(channel, 2402e6)
-    d.events = adv_phy.hit_events(fe, [hits[i] for i, _ in pdus], f0, kind="PDU", bits=24.0)
-    d.search = {"tried": d.n_tried}
+    d.events = adv_phy.pdu_events(fe, [hits[i] for i, _ in pdus], f0, kind="PDU")
+    d.search = {"tried": d.n_tried, "windows": max(int(n_win), 1)}
     d.fields.update({"channel": channel, "adv_addresses": [k for k, _ in sorted(addrs.items(), key=lambda kv: -kv[1])[:12]], "pdu_types": types,
                      "names": sorted(names)[:8], "bursts": int(len(fe.start)), "packets_tried": len(hits)})
-    d.integrity_bits = integrity_bits(24 * n_ok, d.n_tried, n_ok)
+    d.integrity_bits = DEMODULATOR.check_events(d.events, d.search)[0]
     if d.ok:
         d.evidence = (f"{n_ok} LE advertising PDUs with valid CRC-24 on ch {channel} (" + ", ".join(f"{k} x{v}" for k, v in sorted(types.items()))
                       + f"), {len(addrs)} advertisers" + (f", names {', '.join(sorted(names)[:3])}" if names else ""))
@@ -97,6 +100,7 @@ class BluetoothLe(Demodulator):
     encryption = "none for legacy advertising PDUs (link-layer encryption applies to connections, which are not followed)"
     sources = ("Bluetooth Core Specification 5.4 Vol 6 Part B",)
     evidence_form = "events"            # one event per PDU whose CRC-24 passes (24 bits); ok with one
+    joint_form = True                   # each PDU event carries its hit's sync term (adv_phy.pdu_events)
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_ble_adv(iq, fs, BLE_ADV_CHANNELS.get(fc, 37), usable_handoff(ver, fc, fs), fc=fc)

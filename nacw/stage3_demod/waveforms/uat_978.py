@@ -9,16 +9,26 @@ uplink sync as the 6-block interleaved uplink. When those fail the other polarit
 inverted uplink sync and vice versa: spectrally inverted captures). Without a verifier result it runs the stage-2
 front end and search itself.
 
-Integrity: per decoded frame rs.decode_bits(n, k, 8, e) (96 bits for a clean Basic frame, 112 Long, 6 x 160 uplink;
-less after e corrections), net of every (hit, bit phase, code / polarity hypothesis) tried:
-integrity_bits = sum - log2 C(n_tried, n_ok). A sync alone is never `ok` (the legacy decoder returned `ok` on two
-syncs with no check). Fields (dump978 uat_decode.c): payload type code and address qualifier (byte 0), 24-bit address
+Integrity (phase 6B round 2, the joint form of nacw/stage3_demod/base.py): every frame that decodes was located by
+one of the verifier's sync hits (36 bits within 3 errors, 4 patterns: p = 4 ball(36, 3) / 2^36 per window, -log2 p =
+21.1 bits: s2.HIT_LOG10_P, path A's term; consistency and framing are not required of it and not counted) and its
+check is rs.decode_bits(n, k, 8, e) of the code that decoded (c = 96 for a clean Basic frame, 112 Long, 6 x 160
+uplink; less after e corrections) at one of m hypotheses tried at that hit: the 3 bit phases x the codes its burst
+holds (Long and Basic for an ADS-B reading, the uplink for an uplink reading, each polarity: _check_tries; 3 for a
+Basic burst, 6 Long, 9 uplink). k such frames among the N windows of the verifier's search (36-bit windows inside
+the padded bursts x 4 bit phases) are worth sum (c - log2 m + 21.1) - log2 C(N, k). One clean Long frame: 130.5 -
+log2 N, 117.0 bits in the 50 ms test record (N = 11704) where the integrity form gave 112 - log2 7 = 109.2; what it
+changes is the heavily corrected frame: a Basic frame after 6 corrections (c = 28.9) is worth 48.3 - log2 N, 34.8
+there, where 28.9 - log2 n_tried falls below 24 once 29 hypotheses are tried in the record.
+A sync alone is never `ok` (the legacy decoder returned `ok` on two syncs with no check).
+Fields (dump978 uat_decode.c): payload type code and address qualifier (byte 0), 24-bit address
 (bytes 1-3), state vector latitude / longitude / altitude / NIC (bytes 4-11), mode status callsign base-40 and
 emitter category (bytes 17-22, payload types 1 and 3); uplink header: ground-station latitude / longitude, position
 valid, UTC coupled, application data valid, slot ID, TIS-B site ID (bytes 0-7).
-Events (phase 5F): one per frame that decodes (its RS decode bits; an uplink's six blocks together), over the frame
-(sync + 240 / 384 / 4416 bits) on its own carrier, never its address; search = the hypotheses tried; the base
-check_events (one frame is ok).
+Events (phase 5F): one per frame that decodes (its RS decode bits; an uplink's six blocks together, with its hit's sync
+term in log10_p and stats["check_tries"]), over the frame (sync + 240 / 384 / 4416 bits) on its own carrier, never its
+address; search = the hypotheses tried ("tried") and the verifier's windows ("windows"); the base check_events (the
+joint form, one frame is ok).
 Payload: UAT has no encryption (DO-282B; catalog: "None. Anonymous mode hides identity, not content"): clear when a
 frame decodes.
 """
@@ -32,7 +42,7 @@ from ...core.backend import to_host, xp_of
 from ...core.fec import uat_fec
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import uat_978 as s2
-from ..base import Demodulator, integrity_bits, usable_handoff  # noqa: F401  (integrity_bits: the figure check_events gives)
+from ..base import Demodulator, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 UAT_RATE = s2.UAT_RATE
@@ -151,16 +161,31 @@ def _hypotheses(pattern: str) -> list[tuple[str, bool]]:
 FRAME_DATA_BITS = {"basic": uat_fec.BASIC_BITS, "long": uat_fec.LONG_BITS, "uplink": uat_fec.UPLINK_BITS}
 
 
+def _check_tries(pattern: str, nb: int) -> int:
+    """The RS hypotheses decode_uat may try on one (hit, bit phase) row whose burst holds nb bits after the sync,
+    whichever passes first: an ADS-B reading Basic and (when it fits) Long, an uplink reading the 6-block uplink; both
+    polarities (_hypotheses). Summed over a hit's 3 phases: the joint form's m of that hit."""
+    n = 0
+    for code, _ in _hypotheses(pattern):
+        if code == "adsb":
+            n += (1 + int(nb >= uat_fec.LONG_BITS)) if nb >= uat_fec.BASIC_BITS else 0
+        else:
+            n += int(nb >= uat_fec.UPLINK_BITS)
+    return n
+
+
 def decode_uat(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
     """UAT frames: from the verifier's sync hits (handoff) or a fresh stage-2 front end + search. Every frame that
-    decodes is one event (its RS decode bits, its frame, its carrier at fc + the measured offset)."""
+    decodes is one event (its RS decode bits with its hit's sync term, its frame, its carrier at fc + the measured
+    offset)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
         fe, hits = handoff["_front_end"], handoff.get("hits", [])
+        n_win = int(handoff["windows"]) if "windows" in handoff else s2.search_windows(fe)
     else:
         fe = s2.front_end(y, fs)
-        hits, _ = s2.search(fe)
+        hits, n_win = s2.search(fe)
     hits = hits[:MAX_HITS]
     soft = s2.bit_soft(fe.f)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
@@ -168,6 +193,9 @@ def decode_uat(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
     # a frame must lie inside its (padded) burst: outside the bursts the front end holds no data (the discriminator is
     # zeroed there, which would read as the all-zero codeword, a valid RS word: 2026-12-19 coordinator review)
     in_burst = _bits_in_burst(hits, fe.start, fe.end)
+    tries = np.zeros(len(hits), dtype=np.int64)                 # the joint form's m of every hit (all its phases)
+    for r, (i, _) in enumerate(rows):
+        tries[i] += _check_tries(hits[i]["pattern"], min(int(avail[r]), int(in_burst[i])))
     done: set[int] = set()
     check_bits, n_ok = 0.0, 0
     addrs: dict[str, int] = {}
@@ -175,7 +203,7 @@ def decode_uat(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
     types: dict[int, int] = {}
     kinds: dict[str, int] = {}
     calls, positions, stations, rs_err = set(), [], [], []
-    passed, pbits, plen = [], [], []
+    passed, pbits, plen, ptries = [], [], [], []
     for r, (i, o) in enumerate(rows):
         if i in done:
             continue
@@ -198,6 +226,7 @@ def decode_uat(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
             n_ok += 1
             check_bits += res.check_bits
             passed.append(hits[i])
+            ptries.append(max(int(tries[i]), 1))
             pbits.append(float(res.check_bits))
             plen.append(s2.SYNC_LEN + FRAME_DATA_BITS.get(res.kind, uat_fec.LONG_BITS))
             rs_err.append(sum(res.errors))
@@ -220,8 +249,11 @@ def decode_uat(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
             break
     d.n_ok = n_ok
     d.events = s2.hit_events(fe, passed, fc, kind="frame", bits=pbits, n_bits=plen)
-    d.search = {"tried": d.n_tried}
-    # = integrity_bits(check_bits, n_tried, n_ok), ok with one frame: the band and any subset alike
+    for e, m in zip(d.events, ptries):                 # the joint form: the sync term of the hit the frame decoded at
+        e.log10_p = s2.HIT_LOG10_P
+        e.stats["check_tries"] = m
+    d.search = {"tried": d.n_tried, "windows": max(int(n_win), 1)}
+    # the joint form: sum (c - log2 m + 21.1) - log2 C(N, n_ok), ok with one frame: the band and any subset alike
     d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     d.fields.update({"addresses": [k for k, _ in sorted(addrs.items(), key=lambda kv: -kv[1])[:16]],
                      "address_qualifiers": quals, "payload_types": types, "frames": kinds, "callsigns": sorted(calls)[:12],
@@ -254,12 +286,14 @@ class Uat978(Demodulator):
     min_snr_db = 6.0
     integrity = ("Reed-Solomon over GF(256) (0x187, fcr 120): RS(48,34) Long / RS(30,18) Basic ADS-B with the type code "
                  "consistent with the length, 6 x RS(92,72) interleaved ground uplink; rs.decode_bits net of the "
-                 "corrections, net of every hit x phase x hypothesis tried")
+                 "corrections, in the joint form: net of the hypotheses at its hit plus the hit's sync term (21.1 bits), "
+                 "net of log2 C(N, k) over the verifier's windows")
     open_fields = ("carrier_offset_hz", "addresses", "address_qualifiers", "payload_types", "frames", "callsigns",
                    "positions", "uplink_stations", "rs_errors", "sync_hits", "bursts")
     encryption = "none: UAT ADS-B, TIS-B / ADS-R and FIS-B uplinks are broadcast in the clear"
     sources = ("mutability/dump978 fec.c, uat_decode.c", "RTCA DO-282B (through dump978)")
     evidence_form = "events"            # one event per frame that passes Reed-Solomon (its decode bits); the base form
+    joint_form = True                   # each frame event carries its hit's sync term (s2.HIT_LOG10_P, _check_tries)
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_uat(iq, fs, usable_handoff(ver, fc, fs), fc=fc)

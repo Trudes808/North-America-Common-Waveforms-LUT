@@ -28,18 +28,35 @@ slices every burst at its hit's phase with the level and DC measured on its own 
       destination 7-9. ALGID named per the catalog: low 3 bits 1 ARC4, 2 DES, 4 AES-128, 5 AES-256; 0x20 set = the
       DMRA values 0x21 / 0x22 / 0x24 / 0x25 (Motorola).
 
-Integrity (`integrity_bits`): every check attempted is counted in n_tried (one Golay per data burst, one TACT per
-BS burst, one CRC / RS per BPTC block of a checked data type); a pass adds golay.decode_bits(20, 8, e) (12 bits
-clean), 3 for a clean TACT (a corrected one adds nothing and does not count as passed), 16 for a CRC-CCITT,
-rs.decode_bits(12, 9, 8, e) (24 clean) for an RS(12,9); integrity_bits = sum - log2 C(n_tried, n_ok).
-`ok` needs at least OK_MIN_BITS = 16 net of that; CONFIRMED (>= 24) needs e.g. two clean slot types, or one slot type
-with a CRC. A sync alone is never `ok` (the legacy defect: 3+ syncs came back `ok`, not weak, with no check). On air
-(2026-11 sweep, 463.9125 MHz) a Motorola base gave six CSBKs (FID 0x10, CSBKO 0x3E) with valid slot types, TACT and
-CRCs: 186 bits.
+Checks: every check attempted is counted in n_tried (one Golay per data burst, one TACT per BS burst, one CRC / RS
+per BPTC block of a checked data type); a pass is worth golay.decode_bits(20, 8, e) (12 bits clean, 7.6 / 4.3 / 1.6
+after 1 / 2 / 3 corrections), 3 for a clean TACT (a corrected one adds nothing and does not count as passed), 16 for a
+CRC-CCITT, rs.decode_bits(12, 9, 8, e) (24 clean, 12.4 after one correction) for an RS(12,9). Each check is tried once
+on its burst, at the hit's phase and the fixed layout (the data type the slot type names picks the block's mask): m = 1.
+Integrity (phase 6B round 2, the joint form of nacw/stage3_demod/base.py per burst, nacw/core/lmr_joint.py): every
+check is tied to the burst the verifier LOCATED by its 48-bit sync (<= 5 errors, any of the 9 patterns: p =
+9 V(48, 5) / 2^48 per window, s = -log2 p = 23.95 bits, the verifier event's log10_p, stage2 HIT_LOG10_P; the grid
+statistic of the verifier's bound is not used). The checks of one burst are one joint event: C = the sum of its passed
+checks' bits; a burst whose own checks reach the floor JOINT_MIN_CHECK_BITS (16, stage3_demod.base: a CRC-CCITT, or
+an RS(12,9) with a slot type of <= 2 corrections or a clean TACT) carries its sync term, and k such bursts among the N windows of the verifier's whole search (every symbol position x 10 phases,
+stage2 record_windows) are worth sum (C + 23.95) - log2 C(N, k); the checks of the other bursts (an idle burst's slot
+type and TACT, 15 bits; a lone TACT) are counted as before, sum - log2 C(n_tried, n), and added. Why a floor: a burst with
+a genuine sync and random content (the scenes' bursts) passes the slot type a third of the time; credited with its
+sync, a record of such bursts would confirm (41 to 106 bits on the random-payload records of
+tests/test_joint_payload_g3.py); at the floor random content is credited with 2^-18.1 per burst (2^-26.3 at the 24 of
+round 2), and a slot type with one to three corrections and a CRC (17.6 to 23.6 check bits) is credited (28.4 to 34.4
+bits in 0.2 s), where round 2 counted it alone (13.7 to 19.7). One CSBK burst of a repeater (slot type 12 + CRC 16 + TACT 3 = 31)
+is worth 31 + 23.95 - log2 N: 40.5 bits at N = 22000 (the test transmitter's 0.45 s), 39.4 at N = 47760 (1 s, the
+on-air base below); before, 31 - log2 C(n_tried, 3): 18.5 among the test transmitter's 34 checks, 21.3 among the 18 of
+the on-air second. `ok` needs at least OK_MIN_BITS = 16 of that figure. A sync alone is never `ok` (the legacy defect:
+3+ syncs came back `ok`, not weak, with no check). On air (2026-11 sweep, 463.9125 MHz) a Motorola base gave six CSBKs
+(FID 0x10, CSBKO 0x3E) with valid slot types, TACT and CRCs: 186 check bits.
 Events (phase 5F): one per check that passed, in the order counted: a TACT over its CACH (the 12 symbols before the
 burst), a slot type or a CRC / RS block over its 27.5 ms burst, on the burst's carrier, with its bits and the colour
-code read; search = the checks tried; check_events (the integrity form, ok >= OK_MIN_BITS) gives the figure of the
-band and of any subset.
+code read; stats["burst"] = the sample of the burst's sync hit, stats["check_tries"] = 1, and the slot type event
+carries the burst's sync term (log10_p = stage2 HIT_LOG10_P; the TACT and block events None); search = {"tried": the
+checks tried, "windows": N}; check_events (the figure above, ok >= OK_MIN_BITS) gives the figure of the band and of
+any subset.
 
 Payload / encryption, only from the clear-text indicators: a PI header with a valid CRC -> encrypted (ALGID, key id);
 else a voice LC (header or terminator) with a valid RS -> its privacy bit (encrypted / clear voice); else "not read"
@@ -53,6 +70,7 @@ import time
 
 import numpy as np
 
+from ...core import lmr_joint
 from ...core.backend import to_host
 from ...core.fec import bptc, golay, rs
 from ...core.fec.crc import crc16_poly
@@ -60,7 +78,7 @@ from ...core.fec.hamming import HammingCode
 from ...core.events import span_event
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import dmr as s2
-from ..base import Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
+from ..base import CONFIRM_BITS, JOINT_MIN_CHECK_BITS, Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 DMR_SYNCS = s2.DMR_SYNCS                        # re-exported: nacw/synth/waveforms/dmr.py and the scenes import it here
@@ -229,7 +247,8 @@ def _burst_bits(row: np.ndarray, hit: dict, n_sym: int) -> tuple[np.ndarray, np.
 # ------------------------------------------------------------------------------------------ the decoder
 def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
     """DMR bursts of one band: from the verifier's hits (handoff) or a fresh stage-2 search. Every check that passes is
-    one event (its CACH or burst, the burst's carrier at fc + the measured offset, its bits)."""
+    one event (its CACH or burst, the burst's carrier at fc + the measured offset, its bits, the burst's hit sample);
+    the slot type event carries the burst's sync term. search["windows"] = the windows of the stage-2 search."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -243,6 +262,7 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         soft = s2.phases_soft(fe.f, s2.DMR_SPS)
     soft_h = to_host(soft)
     n_sym = soft_h.shape[1]
+    n_win = max(int(s2.record_windows(fe)), 1)          # the verifier's N (search()'s info["windows"] of this front end)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
     bits_ok = 0.0
     n_tried = n_ok = 0
@@ -258,6 +278,7 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         burst, cach, _ = _burst_bits(soft_h[h["phase"]], h, n_sym)
         a, b = s2.burst_span(fe, h["sample"])
         f_burst = fc + s2.burst_offset_hz(fe, h["sample"])
+        joint = {"burst": int(h["sample"]), "check_tries": 1}          # the located burst; each check tried once on it
         slot = None
         if h["family"] == "BS" and not np.any(cach == 2):
             n_tried += 1
@@ -269,7 +290,8 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
                 slot = t["tc"] + 1
                 tacts.append(t)
                 c0 = max(int(h["sample"]) - (s2.SYNC_START_SYM + s2.CACH_SYMBOLS) * s2.DMR_SPS, 0)
-                events.append(span_event(c0 / fe.fs, max(a, c0 + 1) / fe.fs, f_burst, s2.OCCUPIED_HZ, "TACT", bits=TACT_BITS))
+                events.append(span_event(c0 / fe.fs, max(a, c0 + 1) / fe.fs, f_burst, s2.OCCUPIED_HZ, "TACT", bits=TACT_BITS,
+                                         stats=dict(joint)))
         elif h["family"] == "DM":
             slot = 1 if "TS1" in h["sync"] else 2
         if slot is not None:
@@ -288,7 +310,7 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         bits_ok += golay.decode_bits(20, 8, e)
         cc, dt = v >> 4, v & 0xF
         events.append(span_event(a / fe.fs, b / fe.fs, f_burst, s2.OCCUPIED_HZ, "slot type", bits=float(golay.decode_bits(20, 8, e)),
-                                 identity={"colour_code": int(cc)}))
+                                 log10_p=s2.HIT_LOG10_P, identity={"colour_code": int(cc)}, stats=dict(joint)))
         ccs[cc] = ccs.get(cc, 0) + 1
         dname = DATA_TYPES.get(dt, f"reserved {dt}")
         dts[dname] = dts.get(dname, 0) + 1
@@ -322,10 +344,10 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         n_ok += 1
         n_crc_ok += 1
         events.append(span_event(a / fe.fs, b / fe.fs, f_burst, s2.OCCUPIED_HZ, dname, bits=blk_bits,
-                                 identity={"colour_code": int(cc)}))
+                                 identity={"colour_code": int(cc)}, stats=dict(joint)))
     d.n_tried, d.n_ok = n_tried, n_ok
-    d.events, d.search = events, {"tried": n_tried}
-    # = integrity_bits(bits_ok, n_tried, n_ok), ok >= OK_MIN_BITS: the band and a track's own checks count alike
+    d.events, d.search = events, {"tried": n_tried, "windows": n_win}
+    # the joint form per burst (module docstring), ok >= OK_MIN_BITS: the band and a track's own checks count alike
     d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(events, d.search)
     ids = sorted({r[k] for r in lcs + csbks + dhs + pis for k in ("src", "dst") if k in r})
     cc_main = max(ccs, key=ccs.get) if ccs else None
@@ -390,7 +412,9 @@ class Dmr(Demodulator):
     min_snr_db = s2.VERIFIER.min_snr_db
     integrity = ("slot type Golay(20,8) per data burst (12 bits clean), CACH TACT Hamming(7,4) (3), CRC-CCITT of CSBK / data / "
                  "PI / MBC headers (16, masks A5A5 / CCCC / 6969 / AAAA) and RS(12,9) of the voice LC header / terminator "
-                 "(24, masks 969696 / 999999) after BPTC(196,96); net of corrections and of every check attempted")
+                 "(24, masks 969696 / 999999) after BPTC(196,96); net of corrections; a burst whose checks reach 16 bits "
+                 "counts with its 48-bit sync (23.95 bits) net of the windows of the sync search, the others net of every "
+                 "check attempted")
     open_fields = ("carrier_offset_hz", "colour_code", "colour_codes", "data_types", "slots", "syncs", "csbk", "lc",
                    "pi_header", "data_header", "ids", "family", "burst_spacing_s")
     encryption = ("PI header ALGID / key id (ARC4, DES, AES-128, AES-256; 0x2x DMRA / Motorola) or the privacy bit (0x40) of "
@@ -398,13 +422,15 @@ class Dmr(Demodulator):
     sources = ("ETSI TS 102 361-1 V2.5.1", "ETSI TS 102 361-2", "MMDVMHost (G4KLX) DMR*.cpp, CRC.cpp, RS129.cpp",
                "MMDVM firmware DMRTX.cpp (CACH)", "sdrtrunk CACH.java", "dsd-fme dmr_pi.c", "ok-dmrlib test vectors")
     evidence_form = "events"            # one event per check that passed (TACT, slot type, CRC / RS block) with its bits
+    joint_form = True                   # per burst: the slot type event carries the burst's sync term (module docstring)
 
     def check_events(self, events, search):
-        """The integrity form over these checks (their bits net of log2 C(checks tried in the whole search, passed));
+        """The joint form per burst (nacw/core/lmr_joint.py: the bursts whose own checks reach JOINT_MIN_CHECK_BITS with their
+        sync term, net of log2 C(N windows, bursts); the other bursts' checks net of log2 C(checks tried, passed));
         ok when that is at least OK_MIN_BITS (a sync alone, or one TACT, never is)."""
         if not events:
             return 0.0, False, False
-        bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
+        bits = lmr_joint.packet_joint_bits(events, search, "burst", JOINT_MIN_CHECK_BITS)
         return bits, bits >= OK_MIN_BITS, False
 
     def demod_iq(self, iq, fs, fc, ver=None):

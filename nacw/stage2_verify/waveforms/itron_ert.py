@@ -13,7 +13,8 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py, reference implement
                       magnitudes only), bits = first chip above second (rtlamr's convention); then both syncs, both
                       polarities, at most 2 bit errors; per hit the Manchester validity (share of bits whose two chips
                       differ by more than 40 % of their sum) over the sync and the rest of the packet
-  VERIFIER            ItronErtVerifier: verified when the Manchester-valid hits are too many for chance
+  VERIFIER            ItronErtVerifier: verified when the Manchester-valid hits are too many for chance; its handoff
+                      carries the hits, the rows' bits and the windows searched (n21 + n24: the stage-3 joint form's N)
   hit_events(fe, ..)  one core.types.Event per Manchester-valid hit (phase 5F): its packet (96 / 128 bits from the
                       sync at the measured chip rate), on its own carrier (front-end offset + the mean frequency of
                       the packet's samples), OCCUPIED_HZ wide; stats = its errors, so bound_events recomputes the
@@ -43,7 +44,7 @@ from ...core.bits import int_to_bits
 from ...core.dsp.correlate import hard_pattern_search
 from ...core.dsp.fsk import FskFront, fsk_front_end
 from ...core.events import span_event
-from ..base import Verifier, log10_pattern_p, log10_poisson_tail
+from ..base import LOG10_2, Verifier, log10_pattern_p, log10_poisson_tail
 
 WAVEFORM_ID = "itron_ert"
 
@@ -66,6 +67,9 @@ MARGIN = 64                        # samples added before / after each burst
 MAX_ROWS = 400
 ROW_CHUNK = 32                     # rows processed together (bounds the (rows, 32 offsets, bits) arrays)
 OCCUPIED_HZ = 2 * ERT_CHIP_RATE    # an event's band: the main lobe of 32.768 kchip/s Manchester OOK
+# a hit's own per-window term at the search's threshold (<= SYNC_MAX_ERR errors, 2 polarities): 2 ball(L, 2) / 2^L for
+# the 21-bit SCM preamble (12.1 bits) and the 24-bit SCM+ sync + protocol id (14.8 bits); the stage-3 joint form's p
+SYNC_LOG10_P = {"SCM": log10_pattern_p(21, SYNC_MAX_ERR) + LOG10_2, "SCM+": log10_pattern_p(24, SYNC_MAX_ERR) + LOG10_2}
 
 
 def front_end(iq, fs: float) -> FskFront:
@@ -227,6 +231,11 @@ def search(fe: FskFront) -> tuple[list[dict], dict]:
     return merged, info
 
 
+def row_windows(bits_rows) -> int:
+    """n21 + n24 of `search` from its rows' bits (info["_bits"]: each row holds its valid bits): the windows searched."""
+    return int(sum(max(len(b) - 21 + 1, 0) + max(len(b) - 24 + 1, 0) for b in bits_rows))
+
+
 def log10_pfa_hits(hits: list[dict], n21: int, n24: int) -> tuple[float, int]:
     """Best union / Poisson bound over the error tiers e = 0..SYNC_MAX_ERR (x (SYNC_MAX_ERR + 1) for the choice).
     Returns (log10 bound, the tier used)."""
@@ -319,7 +328,8 @@ class ItronErtVerifier(Verifier):
               f"Manchester-valid, chip rate {meas['chip_rate_hz']} Hz, in {meas['windows']} windows, log10 Pfa {pfa:.1f}") if k \
             else f"no Manchester-valid SCM / SCM+ sync in {len(info['rows'])} bursts"
         return self.result(pfa if k else None, score=float(k), evidence=ev, measurements=meas,
-                           handoff={"hits": good, "n_rows": len(info["rows"]), "_front_end": fe, "_bits": info["_bits"]},
+                           handoff={"hits": good, "n_rows": len(info["rows"]), "_front_end": fe, "_bits": info["_bits"],
+                                    "windows": max(info["n21"] + info["n24"], 1)},
                            events=events, search=size)
 
 

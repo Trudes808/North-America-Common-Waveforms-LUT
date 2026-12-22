@@ -121,7 +121,7 @@ def _stage_of(level: Level, v) -> str:
 
 def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: int = 4, cache: dict | None = None,
                  alternatives: list | None = None, support=None, skips_use_tries: bool = True, coexist: bool = False,
-                 pool=None) -> tuple:
+                 pool=None, boxes=None) -> tuple:
     """Climb the evidence ladder for one track. The candidate waveforms are those of the chosen entry, then of the
     runners-up (confidence >= 0.2), then of any entry whose fixed channel the track sits on (a BLE advertising
     channel, 1090 MHz, a DECT carrier) whatever its band score; at most `max_protocols`. For each: its verifier, and
@@ -155,7 +155,9 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         tried too (own evidence, outside the budget) and listed in `Classification.coexist`, the label unchanged;
       * with a support no stage is skipped on the stage-1 SNR (phase 6G; _stages_cached);
       * `pool` (phase 6B, pipeline.boxes.ResultPool): every whole-band result tried is added to it (before any
-        restriction), so that each detector box can be labelled from its own events afterwards (label_boxes)."""
+        restriction), so that each detector box can be labelled from its own events afterwards (label_boxes);
+      * `boxes` (phase 6B round 2, file mode): the capture's detector boxes, padded, (t0, t1, f_lo, f_hi), handed to every
+        stage in Emission.meta["boxes"]: the Wi-Fi searches decode every PSDU inside them (the cap applies elsewhere)."""
     cl = Classification()
     alts = list(alternatives or []) if best is None else []
     if best is not None:
@@ -187,7 +189,7 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         if n_run >= max_protocols:
             break
         m = next((x for x in matches if x.entry["id"] == e["id"]), None)
-        v, d, ran = _stages_cached(pr, e, m, t, snr, capiq, cache, support, pool)
+        v, d, ran = _stages_cached(pr, e, m, t, snr, capiq, cache, support, pool, boxes=boxes)
         n_run += 1 if (ran or skips_use_tries) else 0
         v, d, level, conf, why = _own_level(pr, v, d, m.conf if m else 0.0, support, in_band)
         if v is not None:
@@ -254,8 +256,13 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         cl.verified_by = f"{pr}: {d.evidence}"
     if d is not None:
         cl.payload, cl.encryption, cl.integrity_bits = d.payload, d.encryption, d.integrity_bits
+        if support is not None and d.ok:                  # a result merged over channels: the track's own channel's state
+            from .attribution import own_channel_payload
+            pe = own_channel_payload(d, list(d.events or []))
+            if pe is not None:
+                cl.payload, cl.encryption = pe
     if coexist:
-        _coexisting(cl, t, e, results, snr, capiq, cache, support, pool)
+        _coexisting(cl, t, e, results, snr, capiq, cache, support, pool, boxes)
     return m, cl
 
 
@@ -266,7 +273,8 @@ def _events(r) -> list:
     return list(r.events or []) if r is not None else []
 
 
-def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict | None, support=None, pool=None, role: str = "ladder"):
+def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict | None, support=None, pool=None, role: str = "ladder",
+                   boxes=None):
     """(v, d, ran) of one waveform for one track: the per-capture cache keyed by (waveform, channel) for the
     fixed-channel waveforms (as before), else run_stages on the track's box. `ran`: the waveform did not skip. With a
     support (file mode) the Emission carries the track's own time in meta["spans"] (read only by box-rule verifiers
@@ -287,8 +295,10 @@ def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict
     if key is not None and key in cache:
         v, d = cache[key]
     else:
-        em = Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=snr if support is None else None, track_id=t.tid,
-                      meta={"spans": support.spans()} if support is not None else {})
+        meta = {"spans": support.spans()} if support is not None else {}
+        if boxes is not None:
+            meta["boxes"] = boxes
+        em = Emission(source=capiq, f_lo=t.f_lo, f_hi=t.f_hi, snr_db=snr if support is None else None, track_id=t.tid, meta=meta)
         cand = Candidate(e["id"], e.get("label", ""), float(m.conf) if m else 0.0, waveforms=[pr])
         v, d = run_stages(pr, em, cand)
         if key is not None and ((v is not None and v.attempted) or (d is not None and (d.ok or "skipped" not in d.evidence))):
@@ -312,7 +322,8 @@ def _own_level(pr: str, v, d, cand_conf: float, support, in_band: dict):
     return v, d, level, conf, why
 
 
-def _coexisting(cl: Classification, t: Track, e: dict, results: dict, snr: float, capiq, cache: dict | None, support, pool=None) -> None:
+def _coexisting(cl: Classification, t: Track, e: dict, results: dict, snr: float, capiq, cache: dict | None, support, pool=None,
+                boxes=None) -> None:
     """File mode: a track settled at VERIFIED or CONFIRMED as record `e` also tries the record's `coexist:` waveforms
     (an FM station's HD Radio sidebands and SAME, LTE-M on an LTE cell, HT / Wi-Fi Direct / AWDL on a Wi-Fi channel)
     on its own evidence, outside the budget; each is listed with the level it reached and the network / station
@@ -327,7 +338,7 @@ def _coexisting(cl: Classification, t: Track, e: dict, results: dict, snr: float
         if w in results:
             _, v, d, level, _ = results[w]
         else:
-            v, d, _ = _stages_cached(w, e, None, t, snr, capiq, cache, support, pool, "coexist")
+            v, d, _ = _stages_cached(w, e, None, t, snr, capiq, cache, support, pool, "coexist", boxes=boxes)
             v, d, level, _, _ = _own_level(w, v, d, 0.0, support, {})
             if v is not None:
                 cl.verify.append(v)
@@ -446,6 +457,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     from .boxes import ResultPool
     pool = None if band_evidence else ResultPool()     # phase 6B: every whole-band result, for the box labels
     s1_conf: dict = {}                                 # track -> candidate confidence of its stage-1 record (box estimates)
+    file_boxes = None if band_evidence else capture_boxes(tracks)
     for t in tracks:
         s = sdws.get(t.tid, empty)
         dn = decide_v2(t, s, band, library, margin)
@@ -459,7 +471,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
             else:
                 from .attribution import Support
                 best, cl = apply_ladder(t, s, best, matches, capiq, cache=dec_cache, alternatives=dn.alternatives,
-                                        support=Support.of(t, obs), skips_use_tries=False, coexist=True, pool=pool)
+                                        support=Support.of(t, obs), skips_use_tries=False, coexist=True, pool=pool, boxes=file_boxes)
             t_dec += time.time() - t1
             n_dec += 1 if cl.attempts else 0
         else:
@@ -512,6 +524,14 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     return tracks, rows, sdws, band
 
 
+def capture_boxes(tracks: list) -> list[tuple[float, float, float, float]]:
+    """Every detector region of the capture, padded by the attribution padding (rows, bins): (t0, t1, f_lo, f_hi). File
+    mode hands them to the stages (Emission.meta["boxes"]) so a search can spend its effort inside the boxes."""
+    from .attribution import PAD_BINS, PAD_ROWS
+    return [(r.t0 - PAD_ROWS * r.row_s, r.t0 + r.dur + PAD_ROWS * r.row_s, r.f_lo - PAD_BINS * r.bin_hz, r.f_hi + PAD_BINS * r.bin_hz)
+            for t in tracks for r in t.regions]
+
+
 def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf: dict, band_evidence: bool = False,
                    quiet: bool = True, estimates: bool = True) -> dict:
     """Phase 6B: a label and a level for every box (pipeline.boxes.label_boxes); each row gains the per-track counts
@@ -522,6 +542,7 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
     no box, in frames the detector did not analyse, and what those would reach as boxes of their own)."""
     from .boxes import HOW_INHERIT, BoxLabel, event_coverage, label_boxes, track_counts, written
     t0 = time.time()
+    cap_ctx = {"pool": pool, "obs": obs, "s1_conf": s1_conf, "band_evidence": band_evidence, "estimates": estimates}
     if band_evidence:
         by_tid = {}
         for t, r in zip(tracks, rows):
@@ -532,12 +553,21 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
                              for k, reg in enumerate(sorted(t.regions, key=lambda x: (x.t0, x.f_lo)))]
     else:
         by_tid = label_boxes(tracks, rows, pool, obs, s1_conf, estimate=estimates)
+    from .attribution import Support
+    from .boxes import from_boxes, minority_text, share_text, track_contents
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
+        res = None if band_evidence else from_boxes(bs, r["_class"].waveform_id if r.get("_class") is not None else "")
+        moved = res is not None and t.regions and not Support.of(t, obs).always_on and follow_boxes(r, res, bs)
         r.update(track_counts(bs))
+        r["box_minority"] = minority_text(res)
+        r["label_source"] = "boxes" if moved else ""
+        r["label_share"] = share_text(res) if moved else ""
+        r["box_contains"] = track_contents(bs)
         r["_boxes"] = bs
         r["_box_of"] = {id(b.region): b for b in bs}
-    stats = {"seconds": round(time.time() - t0, 3), "pooled": len(pool) if pool is not None else 0}
+    from .boxes import box_event_counts
+    stats = {"seconds": round(time.time() - t0, 3), "pooled": len(pool) if pool is not None else 0, "box_events": box_event_counts(by_tid)}
     if pool is not None and len(pool):
         t1 = time.time()
         stats["events"] = event_coverage(pool, obs, tracks)
@@ -545,7 +575,53 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
     if not quiet:
         n = sum(len(v) for v in by_tid.values())
         print(f"   {stem}: {n} boxes labelled in {stats['seconds']:.1f} s ({stats['pooled']} pooled results)", flush=True)
+    stats["_ctx"] = cap_ctx
     return stats
+
+
+def follow_boxes(row: dict, res: dict, boxes: list) -> bool:
+    """Phase 6B round 2: a track (not always-on) takes the waveform its own-evidence boxes carry (round 3: the most
+    airtime x bandwidth among the boxes it labels, contents never), at the best level those boxes reach
+    (pipeline.boxes.from_boxes), where that differs from the ladder's label (the 5F rule: the
+    waveform whose own events lie in most boxes) or reaches a higher level; the same waveform never loses a level. The
+    row's label, entry, variant, level, confidence, integrity bits, payload, encryption, verified_by and decoded follow
+    the boxes (the decode summary and fields of the old label are cleared); the track's boxes without evidence of their
+    own take the new label as an estimate. Returns True when the row changed."""
+    from .boxes import bare, retarget_estimates, written
+    cl = row.get("_class")
+    lv_t = Level[row["level"].upper()] if row.get("level") else Level.DETECTED
+    w_t = cl.waveform_id if (cl is not None and lv_t >= Level.VERIFIED) else ""
+    w, lvl, b = res["waveform"], Level(res["level"]), res["best"]
+    if w == w_t and lvl <= lv_t:
+        return False
+    same = w == w_t
+    lab = bare(row["estimate"]) if same else bare(b.label)
+    row["estimate"] = written(lab, lvl)
+    if not same:
+        row["entry"], row["variant"] = b.entry, (lab.split("/", 1)[1] if "/" in lab else "")
+        row["decode_summary"], row["decode_fields"] = "", ""
+        if row.get("alternatives"):                     # a stage-1 tie the boxes settle
+            row["resolved_by"] = f"boxes:{w}"
+    row["level"], row["confidence"] = lvl.name.lower(), round(b.confidence, 3)
+    row["integrity_bits"] = round(b.bits, 1) if b.bits else ""
+    row["payload"], row["encryption"] = b.payload, b.encryption
+    row["decoded"] = w if lvl == Level.CONFIRMED else ""
+    row["verified_by"] = (f"{w}: boxes: {res['count']} of {res['n']} own-evidence boxes carry it ({res['area_share']:.2f} of their area), "
+                          f"best {lvl.name.lower()}: {b.evidence}")[:300]
+    if cl is not None:
+        cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id = lab, lvl, b.confidence, w, row["entry"]
+        cl.verified_by, cl.integrity_bits, cl.encryption = row["verified_by"], b.bits, b.encryption
+    retarget_estimates(boxes, lab, row["entry"], res["count"] / max(res["n"], 1))
+    return True
+
+
+def relabel_boxes(stem: str, cap: dict, tracks: list, rows: list[dict], quiet: bool = True) -> None:
+    """Label the boxes again with the pool as it is now (phase 6B round 2: after `--split-wide` added the sub-channels'
+    results, split_capture(pool=...)), so a parent's boxes take the sub-channel events inside them."""
+    ctx = (cap.get("box_stats") or {}).get("_ctx")
+    if not ctx or ctx["band_evidence"]:
+        return
+    cap["box_stats"] = add_box_labels(stem, tracks, rows, ctx["pool"], ctx["obs"], ctx["s1_conf"], False, quiet, ctx["estimates"])
 
 
 def label_text(cl: Classification) -> str:
@@ -620,15 +696,15 @@ def annotate(a: dict, row: dict, region=None) -> None:
 def _annotate_track(a: dict, row: dict, best, cl) -> None:
     """annotate() of the track's row (the annotation before phase 6B)."""
     tie = best is None and cl is not None and bool(cl.alternatives)
-    if best or tie:
+    if best or tie or row.get("label_source") == "boxes":
         a["core:label"] = row["estimate"]
-        a["argus:estimate_entry"] = best.entry["id"] if best else cl.entry_id
+        a["argus:estimate_entry"] = best.entry["id"] if best else (cl.entry_id if cl is not None else row.get("entry", ""))
         if best and best.variant:
             a["argus:estimate_variant"] = best.variant
         a["argus:estimate_confidence"] = row["confidence"]
         a["argus:estimate_verified"] = [r.name for r in best.verified] if best else []
         a["argus:estimate_evidence"] = row["evidence"][:600]
-        if row.get("decoded"):
+        if row.get("decoded") and best is not None and best.decode is not None and row.get("label_source") != "boxes":
             a["argus:decode"] = {"protocol": best.decode.waveform_id, "evidence": best.decode.evidence[:400],
                                  "fields": json.loads(json.dumps(best.decode.fields, default=_json_default))}
         if cl is not None:

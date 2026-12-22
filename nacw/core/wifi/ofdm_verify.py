@@ -132,6 +132,21 @@ def band_cut(em, fc: float, bw: float, oversample: float):
     return val[0], val[1], val[2]
 
 
+def box_spans(boxes, fc: float, t_start: float) -> list[tuple[float, float]]:
+    """File mode (phase 6B round 2): the time spans (s from the cut's start, merged) of the detector boxes (t0, t1,
+    f_lo, f_hi; Emission.meta["boxes"]) that overlap this 20 MHz channel's occupied band by half of the narrower of the
+    two: the demodulators decode every PSDU inside them (ofdm_demod.pick_in_spans), the cap applies to the rest."""
+    lo, hi = fc - OCCUPIED_HALF_HZ, fc + OCCUPIED_HALF_HZ
+    out: list[list[float]] = []
+    for a, b in sorted((a - t_start, b - t_start) for a, b, f0, f1 in boxes
+                       if min(f1, hi) - max(f0, lo) >= 0.5 * min(f1 - f0, hi - lo) - 1e-6):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return [(a, b) for a, b in out]
+
+
 def verify_emission(ver, em, cand=None):
     """Verifier.verify with the band cut shared between the Wi-Fi verifiers of one source (see band_cut): the
     same carrier loop, first verified result else the lowest bound. Cuts below 20 MSps cannot hold the channel.
@@ -158,6 +173,8 @@ def verify_emission(ver, em, cand=None):
         r.attempted = True
         r.handoff.setdefault("fc_hz", fc)
         r.handoff.setdefault("fs_hz", fs)
+        if em.meta.get("boxes"):                            # file mode: the detector's boxes on this channel (cut's time)
+            r.handoff["box_spans"] = box_spans(em.meta["boxes"], fc, float(ts or 0.0))
         ver.place(r, fc, float(ts or 0.0), len(iq), fs)
         tried.append(r)
         if best is None or (r.verified and not best.verified) or (

@@ -52,6 +52,69 @@ def integrity_from(bits, n_tried: int) -> float:
     return integrity_bits(sum(b), max(int(n_tried), len(b)), len(b)) if b else 0.0
 
 
+# ------------------------------------------------------------------------------------------ the joint form (phase 6B, round 2)
+# A check that passed on a packet the verifier LOCATED (its sync word, access address or preamble matched at that very
+# position) is one joint event with that sync. Under the null (noise or another waveform's random-looking bits) a window
+# of the verifier's search passes the sync test with p_i (the verifier's own per-window term of that packet,
+# Event.log10_p) and then a check of c_i bits at one of m_i hypotheses tried at that position (bit phases, lengths:
+# Event.stats["check_tries"]) with m_i 2^-c_i; so k such packets among the N windows of the verifier's search
+# (DemodResult.search["windows"]) occur with probability
+#     P <= C(N, k) prod_i p_i m_i 2^-c_i,      joint bits = sum_i (c_i - log2 m_i - log2 p_i) - log2 C(N, k).
+# The window penalty log2 C(N, k) REPLACES the tries penalty log2 C(tried, k) of integrity_from (the m_i hypotheses at
+# each window are in the per-packet term); the sync term is counted here once: the ladder takes the better of the
+# verifier's bound and the demodulator's bits, it never adds them. One BLE advertising packet: c = 24, m = 3 (the hit's
+# bit phase and its two neighbours), -log2 p = 40 - log2(2 x 821) = 29.3, so 24 - 1.6 + 29.3 - log2 N, about 34 bits
+# for N = 2^18 windows, where integrity_from gives 24 - log2(tried) = 13 to 20.
+#
+# Two nulls, and the floor (phase 6B round 3). The bound above is derived under the null of RANDOM BITS, where a sync
+# hit is itself unlikely. Under the other null that matters, a transmitter that sends the genuine sync pattern around
+# content that is not a valid packet of this waveform (another waveform whose unique word contains this sync, Inmarsat
+# Std-C's containing the UAT sync; a DMR sync around a random payload), every packet passes the sync test and the sync
+# is no evidence at all: the check is the only discriminator, and K such packets pass a check of c bits by chance with
+# about K m 2^-c. So the sync term is credited to a packet only when that packet's own checks, net of the hypotheses
+# they were tried at (c - log2 m, several checks of one packet summed first), reach JOINT_MIN_CHECK_BITS: a CRC-16-class
+# check or stronger passed on the located packet, which is what "the demodulator succeeded on this packet" means. Under
+# the second null a credited packet occurs with at most 2^-16 per located packet tried. A packet below the floor counts
+# as before the joint form: its check bits alone, net of log2 C(tried, n) over every check of the whole search
+# (integrity_from); the two parts are over distinct packets, so their bounds multiply (bits add). A FLEX FIW alone
+# (15 bits) and one POCSAG codeword (11) stay below; three POCSAG codewords of one batch, a BLE CRC-24 (22.4 at 3
+# phases), an 802.15.4 FCS-16, a Mode S CRC-24 pass it.
+JOINT_MIN_CHECK_BITS = 16.0
+
+
+def joint_term(e: Event) -> float:
+    """The bits one located packet's passed check is worth before the window penalty: c - log2 m - log2 p."""
+    m = max(int(e.stats.get("check_tries", 1) or 1), 1)
+    lp = float(e.log10_p) if e.log10_p is not None else 0.0
+    return float(e.bits) - math.log2(m) - lp / math.log10(2.0)
+
+
+def check_term(e: Event) -> float:
+    """A located packet's own check net of the hypotheses it was tried at, c - log2 m (what the floor is applied to)."""
+    return float(e.bits) - math.log2(max(int(e.stats.get("check_tries", 1) or 1), 1))
+
+
+def joint_from(events: list[Event], n_windows: float, n_tried: float | None = None,
+               min_check_bits: float = JOINT_MIN_CHECK_BITS) -> float:
+    """The joint form over a set of passed checks of located packets, one event per packet (module notes above): the
+    events that carry a sync term and whose own check reaches the floor (check_term >= min_check_bits) give
+    sum joint_term - log2 C(N, k), N the windows of the WHOLE search (at least k); the others count their check bits
+    alone net of log2 C(n_tried, n) (integrity_from; n_tried = the checks of the whole search, default their number).
+    0 for none. A demodulator in the joint form computes its whole-band figure and any subset (a track's, a box's)
+    through it."""
+    if not events:
+        return 0.0
+    strong = [e for e in events if e.log10_p is not None and check_term(e) >= min_check_bits]
+    weak = [e for e in events if not (e.log10_p is not None and check_term(e) >= min_check_bits)]
+    out = 0.0
+    if strong:
+        k = len(strong)
+        out += integrity_bits(sum(joint_term(e) for e in strong), max(int(n_windows), k), k)
+    if weak:
+        out += integrity_from([e.bits for e in weak], int(n_tried) if n_tried is not None else len(weak))
+    return out
+
+
 def usable_handoff(ver: VerifyResult | None, fc: float, fs: float) -> dict | None:
     """The verifier's handoff when it verified this very band (same carrier and rate), else None (search again). A
     result over several channels (Verifier.merge_channels) hands over each verified channel's own."""
@@ -92,6 +155,9 @@ class Demodulator:
     evidence_form: str = ""
     occupied_hz: float = 0.0
     min_checks: int = 1               # passed checks the default check_events needs for `ok`
+    # the joint form (phase 6B round 2, joint_from above): each passed check is an Event placed on the packet the verifier
+    # located, carrying that packet's sync term (log10_p) and stats["check_tries"]; search["windows"] = the verifier's N
+    joint_form: bool = False
 
     # phase 6G, as the verifier's: with `all_channels` a verifier result over several channels (handoff["channels"]) is
     # decoded on every one of them and the decodes merged (merge_channels); otherwise on its first channel only
@@ -134,7 +200,11 @@ class Demodulator:
         search = self.merge_search([r.search for r in results if r.search])
         bits, ok, weak = self.check_events(events, search)
         chans = [{"fc_hz": float(r.fields.get("fc_hz", 0.0)), "ok": bool(r.ok), "integrity_bits": round(float(r.integrity_bits), 1),
-                  "n_ok": int(r.n_ok), "n_tried": int(r.n_tried), **self.channel_summary(r)} for r in results]
+                  "n_ok": int(r.n_ok), "n_tried": int(r.n_tried),
+                  # each channel's own payload state (phase 6B round 2: a box or track takes the one of the channel its
+                  # own checks lie on, pipeline.attribution.own_channel_payload, not the first channel's)
+                  "payload": getattr(r.payload, "value", str(r.payload)), "encryption": r.encryption or "",
+                  **self.channel_summary(r)} for r in results]
         fields = dict(lead.fields, channels=chans)
         ev = (f"{len(results)} channels decoded (" + ", ".join(f"{c['fc_hz'] / 1e6:.3f} MHz {c['n_ok']}/{c['n_tried']}" for c in chans)
               + f"), {bits:.1f} integrity bits net of all; {lead.fields.get('fc_hz', 0.0) / 1e6:.3f} MHz: {lead.evidence}")
@@ -148,12 +218,16 @@ class Demodulator:
     def check_events(self, events: list[Event], search: dict) -> tuple[float, bool, bool]:
         """(integrity bits, ok, weak) of a set of this waveform's passed checks, found by a search of size `search`
         (DemodResult.search: "tried"). The whole-band result and a track's own subset both come from here. Default: the
-        integrity form (integrity_from), ok with at least min_checks passes; waveforms with other rules override it."""
+        integrity form (integrity_from), or the joint form (joint_from, search["windows"]) when joint_form is set; ok
+        with at least min_checks passes; waveforms with other rules override it."""
         if not events:
             return 0.0, False, False
         if self.evidence_form == "window":            # a window result: its window event carries the whole figure
             w = [e.bits for e in events if e.window]
             return (max(w), True, False) if w else (0.0, False, False)
+        if self.joint_form:
+            return (joint_from(events, search.get("windows", len(events)), search.get("tried", len(events))),
+                    len(events) >= self.min_checks, False)
         bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
         return bits, len(events) >= self.min_checks, False
 
