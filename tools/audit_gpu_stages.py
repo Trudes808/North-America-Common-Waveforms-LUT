@@ -290,6 +290,28 @@ class ConversionHooks:
                 "sites": {k: dict(v.most_common(8)) for k, v in self.sites.items()}}
 
 
+# ============================================================================================ device memory
+def peak_hook():
+    """A CuPy memory hook that follows the bytes held from the memory pool during a `with` block and keeps their peak:
+    the working set of a stage call (what bounds the rows of a batch)."""
+    from cupy.cuda import memory_hook
+
+    class PoolPeak(memory_hook.MemoryHook):
+        name = "PoolPeak"
+
+        def __init__(self):
+            self.cur = 0
+            self.peak = 0
+
+        def malloc_postprocess(self, **kw):
+            self.cur += int(kw.get("mem_size", 0))
+            self.peak = max(self.peak, self.cur)
+
+        def free_postprocess(self, **kw):
+            self.cur -= int(kw.get("mem_size", 0))
+    return PoolPeak()
+
+
 # ============================================================================================ sources
 class CachedSource:
     """An IQSource over another one that serves each band once and then copies of it: on the host (`device=False`, the
@@ -554,8 +576,10 @@ class Meter:
             cu_ok = self.cupti is not None and self.cupti.ok
             if cu_ok:
                 self.cupti.start()
-            with hooks.installed():
+            peak = peak_hook()
+            with hooks.installed(), peak:
                 v3, d3, tv3, td3, rec3, _, _ = call_stages(wid, make_em, sync, mid=(lambda: parts.append(self.cupti.snapshot())) if cu_ok else None)
+            out["pool_peak_mb"] = round(peak.peak / 1e6, 2)
             if cu_ok:
                 parts.append(self.cupti.stop())
                 out["cupti_v"], out["cupti_d"] = parts[0], parts[1]
