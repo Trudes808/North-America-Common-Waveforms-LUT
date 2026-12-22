@@ -35,9 +35,26 @@ def decode(iq, fs: float, fc: float, handoff: dict | None = None) -> DemodResult
     else:
         fe = s2.search(iq, fs)
         idx = sorted(special.evidence(fe, s2.PROTOCOLS)["hits"])
-    d = DemodResult(WAVEFORM_ID)
     spans = handoff.get("box_spans") if handoff is not None else None      # file mode: every PSDU inside a detector box
-    res = psdu.decode(fe, ofdm_demod.pick_in_spans(fe, idx, MAX_PSDUS, spans, order=lambda fe_, ix, n: ix[:n]))
+    res = psdu.decode(fe, _selection(fe, idx, spans))
+    return _finish(fe, idx, res, fc, t0)
+
+
+def _selection(fe, idx: list, spans) -> list:
+    """The matched PPDUs decoded: every one inside the detector's boxes, MAX_PSDUS of the others in order."""
+    return ofdm_demod.pick_in_spans(fe, idx, MAX_PSDUS, spans, order=lambda fe_, ix, n: ix[:n])
+
+
+def _matched(fe, handoff):
+    """The matched PPDUs: the verifier's (handoff), else the header match on the front end."""
+    if handoff is not None and "_fe" in handoff:
+        return list(handoff.get("ppdus", []))
+    return sorted(special.evidence(fe, s2.PROTOCOLS)["hits"])
+
+
+def _finish(fe, idx: list, res: list, fc: float, t0: float) -> DemodResult:
+    """The result of one row from its matched PPDUs and their decoded PSDUs: host work only."""
+    d = DemodResult(WAVEFORM_ID)
     s = FrameSummary()
     kinds = Counter()
     bodies = defaultdict(Counter)
@@ -83,7 +100,7 @@ def decode(iq, fs: float, fc: float, handoff: dict | None = None) -> DemodResult
     return d
 
 
-class WifiAwdl(Demodulator):
+class WifiAwdl(ofdm_demod.DecodeRows, Demodulator):
     """Apple Wireless Direct Link (AWDL)."""
 
     waveform_id = WAVEFORM_ID
@@ -108,6 +125,13 @@ class WifiAwdl(Demodulator):
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode(iq, fs, fc, usable_handoff(ver, fc, fs))
+
+    # phase 8F4: native rows (ofdm_demod.DecodeRows: the PSDUs of every row of a call decoded together)
+    def decode_fronts(self, pairs, fcs, t0):
+        idxs = [_matched(fe, h) for fe, h in pairs]
+        sels = [_selection(fe, ix, h.get("box_spans") if h is not None else None) for (fe, h), ix in zip(pairs, idxs)]
+        res = psdu.decode_many([(fe, sel) for (fe, _), sel in zip(pairs, sels)])
+        return [_finish(fe, ix, r, fc, t0) for (fe, _), ix, r, fc in zip(pairs, idxs, res, fcs)]
 
 
 DEMODULATOR = WifiAwdl()

@@ -43,8 +43,10 @@ from collections import Counter
 
 import numpy as np
 
-from ..backend import to_host
+from ..backend import to_host, xp_of
+from ..dsp.recent import cut_key
 from . import detect, ppdu
+from .rows import CutCache
 
 # ------------------------------------------------------------------------------------------ channel plan (US)
 CH_2G4 = tuple(2412e6 + 5e6 * k for k in range(11))                                      # channels 1-11
@@ -99,6 +101,7 @@ def cached_front_end(iq, fs: float) -> ppdu.Ppdus:
 def clear_cache():
     _CACHE.clear()
     _SRC.clear()
+    FRONTS.clear()
 
 
 # the band cut of an emission source, shared across the Emission objects the cascade builds for each waveform it
@@ -152,45 +155,195 @@ def verify_emission(ver, em, cand=None):
     same carrier loop, first verified result else the lowest bound. Cuts below 20 MSps cannot hold the channel.
     Every result is placed in the source (Verifier.place: event times move by the cut's start time). A verifier with
     `all_channels` (the OFDM generations, phase 6G) tries every 20 MHz channel of the box and reports every one that
-    verifies (Verifier.merge_channels): a box over two networks is credited with both."""
+    verifies (Verifier.merge_channels): a box over two networks is credited with both. Phase 8F4: one emission of
+    verify_emissions (the same loop over many emissions)."""
     import time
-    from ..types import VerifyResult
     t0 = time.time()
-    if em.snr_db is not None and em.snr_db < ver.min_snr_db:
-        r = ver.skipped(f"SNR {em.snr_db:.0f} dB")
-        r.seconds = time.time() - t0
-        return r
-    best = None
-    tried, verified = [], []
-    for fc in ver.centres(em, cand):
-        iq, fs, ts = band_cut(em, fc, ver.bandwidth_hz, ver.oversample)
-        if iq is None or fs < MIN_FS or len(iq) < 256 or len(iq) < ver.min_duration_s * fs:
+    r = verify_emissions(ver, [em], [cand])[0]
+    r.seconds = time.time() - t0
+    return r
+
+
+def verify_emissions(ver, ems: list, cands: list | None = None) -> list:
+    """verify_emission of many emissions at once (phase 8F4: the grouped ladder's rounds and the live loop's steps hand a
+    Wi-Fi verifier many emissions). Each emission's channels are taken in its centre order exactly as verify_emission
+    takes them, in passes: a pass takes every remaining channel of an `all_channels` emission (every one is tried) and
+    the next channel of the others; the rows of a pass at one rate go through one Verifier.run_rows call (on the device
+    engine a native verify_rows in calls of max_rows rows and MAX_BATCH_BYTES; on the host engine each row alone, the
+    exact reference). Results per emission: first verified else the lowest bound (ties keep the earlier channel),
+    every verified channel merged with all_channels. `seconds`: the call's time shared equally."""
+    import time
+    from ..types import StageRow
+    t_start = time.time()
+    cands = list(cands) if cands is not None else [None] * len(ems)
+    every = bool(getattr(ver, "all_channels", False))
+    out: list = [None] * len(ems)
+    sts = []
+    for i, (em, cand) in enumerate(zip(ems, cands)):
+        if em.snr_db is not None and em.snr_db < ver.min_snr_db:
+            out[i] = ver.skipped(f"SNR {em.snr_db:.0f} dB")
             continue
-        try:
-            r = ver.verify_iq(iq, fs, fc)
-        except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture
-            r = VerifyResult(ver.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
-        r.attempted = True
-        r.handoff.setdefault("fc_hz", fc)
-        r.handoff.setdefault("fs_hz", fs)
-        if em.meta.get("boxes"):                            # file mode: the detector's boxes on this channel (cut's time)
-            r.handoff["box_spans"] = box_spans(em.meta["boxes"], fc, float(ts or 0.0))
-        ver.place(r, fc, float(ts or 0.0), len(iq), fs)
-        tried.append(r)
-        if best is None or (r.verified and not best.verified) or (
-                r.verified == best.verified and (r.log10_pfa if r.log10_pfa is not None else 0.0)
-                < (best.log10_pfa if best.log10_pfa is not None else 0.0)):
-            best = r
-        if r.verified:
-            verified.append(r)
-            if not getattr(ver, "all_channels", False):
-                break
-    if len(verified) > 1:
-        best = ver.merge_channels(verified, tried)
-    if best is None:
-        best = ver.skipped("box narrower than a Wi-Fi channel, or no 20 MHz channel inside it at >= 20 MSps")
-    best.seconds = time.time() - t0
-    return best
+        sts.append({"i": i, "em": em, "cand": cand, "fcs": list(ver.centres(em, cand)), "k": 0, "best": None, "tried": [],
+                    "verified": [], "done": False})
+    live = [st for st in sts if st["fcs"]]
+    while live:
+        rows = []                                                   # (state, iq, fs, ts, fc)
+        for st in live:
+            while st["k"] < len(st["fcs"]):
+                fc = st["fcs"][st["k"]]
+                st["k"] += 1
+                iq, fs, ts = band_cut(st["em"], fc, ver.bandwidth_hz, ver.oversample)
+                if iq is None or fs < MIN_FS or len(iq) < 256 or len(iq) < ver.min_duration_s * fs:
+                    continue
+                rows.append((st, iq, fs, ts, fc))
+                if not every:
+                    break
+        by_fs: dict = {}
+        for g in rows:
+            by_fs.setdefault(float(g[2]), []).append(g)
+        res = {}
+        for fs, grp in by_fs.items():
+            got = ver.run_rows([g[1] for g in grp], fs,
+                               [StageRow(g[0]["em"], g[4], float(g[3] or 0.0), len(g[1]), g[0]["cand"]) for g in grp])
+            for g, r in zip(grp, got):
+                res[id(g)] = r
+        for g in rows:                                              # in each emission's centre order
+            st, iq, fs, ts, fc = g
+            r = res[id(g)]
+            r.attempted = True
+            r.handoff.setdefault("fc_hz", fc)
+            r.handoff.setdefault("fs_hz", fs)
+            if st["em"].meta.get("boxes"):                          # file mode: the detector's boxes on this channel
+                r.handoff["box_spans"] = box_spans(st["em"].meta["boxes"], fc, float(ts or 0.0))
+            ver.place(r, fc, float(ts or 0.0), len(iq), fs)
+            if st["done"]:
+                continue
+            st["tried"].append(r)
+            best = st["best"]
+            if best is None or (r.verified and not best.verified) or (
+                    r.verified == best.verified and (r.log10_pfa if r.log10_pfa is not None else 0.0)
+                    < (best.log10_pfa if best.log10_pfa is not None else 0.0)):
+                st["best"] = r
+            if r.verified:
+                st["verified"].append(r)
+                if not every:
+                    st["done"] = True
+        live = [st for st in live if not st["done"] and st["k"] < len(st["fcs"])]
+    for st in sts:
+        best = st["best"]
+        if len(st["verified"]) > 1:
+            best = ver.merge_channels(st["verified"], st["tried"])
+        if best is None:
+            best = ver.skipped("box narrower than a Wi-Fi channel, or no 20 MHz channel inside it at >= 20 MSps")
+        out[st["i"]] = best
+    dt = (time.time() - t_start) / max(len(ems), 1)
+    for r in out:
+        r.seconds = dt
+    return out
+
+
+# ------------------------------------------------------------------------------------------ the front end of a cut (8F4)
+# The seven verifiers on the shared front end (the five OFDM generations, NAN / P2P, AWDL) cut the same band (20 MHz,
+# oversampling 1) and run the same ppdu.front_end on it. A ladder tries several of them on one cut (a box that could be
+# 802.11a/g, n, ac, ax or be, and the two service-discovery ids), and the grouped ladder asks for one waveform at a time
+# over every track: the front end is kept per CUT (recent.cut_key: the emission's source and window, the channel, the
+# band, the valid length, the stage engine), whichever id runs first computing it. FRONTS_SIZE covers every 20 MHz
+# channel of a 2.4 GHz capture (11) and the 5 GHz channels of a 100 MSps look.
+FRONTS_SIZE = 16
+FRONTS = CutCache(FRONTS_SIZE)
+CUT_BANDWIDTH_HZ, CUT_OVERSAMPLE = 20e6, 1.0
+FE_ROW_BYTES_FACTOR = 15.0       # device bytes held by a ppdu.front_end call per byte of its rows, the rows included
+                                 # (CuPy pool peak on real cuts of the 100 MSps capture, 1-16 rows of 0.02-0.5 s: 12-15)
+
+
+def front_ends(X, fs: float, rows: list) -> list:
+    """The shared OFDM front end of every row of a stage call (core.types.StageRow; X an (R, N) array or a sequence of
+    rows), each the row's own (a one-row Ppdus). Rows whose cut was searched before are served from FRONTS (a row
+    without an emission: from the array-identity cache, cached_front_end); the others go through ppdu.front_end: on the
+    device engine one call over the rows of one valid length (at most MAX_BATCH_BYTES of working set, Ppdus.split), on
+    the host engine each row alone (the exact reference: NumPy's FFT over several rows is not bit for bit the FFT of
+    each row alone). Rows of one cut in a call are computed once."""
+    from ..lte.rows import device_engine
+    out: list = [None] * len(rows)
+    todo: dict = {}
+    keys = []
+    for i, row in enumerate(rows):
+        ck = cut_key(row, CUT_BANDWIDTH_HZ, CUT_OVERSAMPLE)
+        keys.append(ck)
+        if ck is None:
+            out[i] = cached_front_end(_valid(X[i], row), fs)
+            continue
+        hit = FRONTS.get(*ck)
+        if hit is not None:
+            out[i] = hit
+            continue
+        todo.setdefault((id(ck[0]),) + ck[1], []).append(i)
+    if not todo:
+        return out
+    lead = [ids[0] for ids in todo.values()]
+    if device_engine() and len(lead) > 1:
+        from ...stage2_verify.base import MAX_BATCH_BYTES
+        lens: dict = {}
+        for i in lead:
+            lens.setdefault(int(rows[i].n_valid or len(X[i])), []).append(i)
+        for n, ids in lens.items():
+            per = max(1, int(MAX_BATCH_BYTES // max(n * 8 * FE_ROW_BYTES_FACTOR, 1)))
+            for j in range(0, len(ids), per):
+                part = ids[j: j + per]
+                xp = xp_of(X[part[0]])
+                Xg = _valid(X[part[0]], rows[part[0]])[None] if len(part) == 1 else \
+                    xp.stack([_valid(X[i], rows[i]) for i in part])
+                for i, fe in zip(part, ppdu.front_end(Xg, fs).split()):
+                    out[i] = fe
+    else:
+        for i in lead:
+            out[i] = ppdu.front_end(_valid(X[i], rows[i]), fs)
+    for ids in todo.values():
+        i0 = ids[0]
+        FRONTS.put(keys[i0][0], keys[i0][1], out[i0])
+        for i in ids[1:]:
+            out[i] = out[i0]
+    return out
+
+
+def _valid(x, row):
+    return x if not row.n_valid or len(x) == row.n_valid else x[: row.n_valid]
+
+
+def verify_many(ver, ems: list, cands: list | None = None) -> list:
+    """Verifier.verify_many of a Wi-Fi verifier (phase 8F4): on the device engine verify_emissions over all of them (a
+    batch that raises is re-run emission by emission on the host engine and counted: lte.rows.guarded_many); on the
+    host engine verify() of each emission (the exact reference)."""
+    from ..lte import rows as R
+    cands = list(cands) if cands is not None else [None] * len(ems)
+    if not R.device_engine() or len(ems) <= 1:
+        return [ver.verify(em, c) for em, c in zip(ems, cands)]
+    return R.guarded_many(ver, "verify_many", len(ems), lambda: verify_emissions(ver, ems, cands),
+                          lambda i: ver.verify(ems[i], cands[i]))
+
+
+class FrontEndRows:
+    """The batched contract of the seven verifiers on the shared OFDM front end (phase 8F4; mixed in before
+    core.ble.rows.RowsThroughBatch and Verifier): rows are (emission, 20 MHz channel) cuts; verify_rows takes every row's
+    front end from front_ends (kept per cut, shared by the seven ids; batched per length on the device engine) and
+    builds each row's result on the host from its own front end (`verify_front`, the waveform's); verify() and
+    verify_many() are verify_emission / verify_emissions (the Wi-Fi carrier loop: the band cut shared across the
+    emissions of a source, no channel below 20 MSps, the detector boxes' spans in the handoff)."""
+
+    rows_native = True
+    row_bytes_factor = FE_ROW_BYTES_FACTOR
+
+    def verify_front(self, fe, fc: float):
+        raise NotImplementedError
+
+    def verify(self, em, cand=None):
+        return verify_emission(self, em, cand)
+
+    def verify_many(self, ems, cands=None):
+        return verify_many(self, ems, cands)
+
+    def verify_rows(self, X, fs, rows):
+        return [self.verify_front(fe, row.fc) for fe, row in zip(front_ends(X, fs, rows), rows)]
 
 
 # ------------------------------------------------------------------------------------------ format checks
@@ -215,23 +368,24 @@ def _h(a):
 
 
 def passes(fe: ppdu.Ppdus, group: str) -> tuple:
-    """(in_class (n,) bool host, passed (n,) bool host) for a format group."""
+    """(in_class (n,) bool host, passed (n,) bool host) for a format group. Every field from the front end's host
+    copy (Ppdus.host / hval: on the device one transfer for all of them, phase 8F4)."""
     if fe.n == 0:
         z = np.zeros(0, dtype=bool)
         return z, z
     f = fe.host("fmt")
     cls = np.isin(f, GROUPS[group])
     if group == "non_ht":
-        ok = _h(fe.service_ok)
+        ok = fe.host("service_ok")
     elif group == "ht":
-        ok = _h(fe.ht["ok"])
+        ok = fe.hval("ht", "ok")
     elif group == "vht":
-        ok = _h(fe.vht["ok"])
+        ok = fe.hval("vht", "ok")
     elif group == "he":
-        ok = _h(fe.crc4_ok) & _h(fe.he["tail_ok"]) & (_h(fe.lsig["length"]) % 3 != 0)
+        ok = fe.host("crc4_ok") & fe.hval("he", "tail_ok") & (fe.hval("lsig", "length") % 3 != 0)
     elif group == "eht":
-        ok = (_h(fe.crc4_ok) & _h(fe.usig["tail_ok"]) & (_h(fe.usig["phy_version"]) == 0)
-              & (_h(fe.usig["validate_u1b25"]) == 1) & (_h(fe.lsig["length"]) % 3 == 0))
+        ok = (fe.host("crc4_ok") & fe.hval("usig", "tail_ok") & (fe.hval("usig", "phy_version") == 0)
+              & (fe.hval("usig", "validate_u1b25") == 1) & (fe.hval("lsig", "length") % 3 == 0))
     else:
         raise ValueError(group)
     return cls, cls & ok
@@ -270,11 +424,11 @@ def measurements(fe: ppdu.Ppdus, group: str, ev: dict) -> dict:
     out["ltf_compact_median"] = round(float(np.median(fe.host("compact")[i])), 3)
     ts = fe.host("stf_start")[i] / ppdu.FS
     out["first_ppdu_s"] = round(float(ts.min()), 6)
-    rate = _h(fe.lsig["rate_mbps"])[i]
+    rate = fe.hval("lsig", "rate_mbps")[i]
     if group == "non_ht":
         out["rates_mbps"] = {int(r): int(n) for r, n in Counter(rate.tolist()).most_common()}
     elif group == "ht":
-        h = {k: _h(v)[i] for k, v in fe.ht.items()}
+        h = {k: fe.hval("ht", k)[i] for k in fe.ht}
         out["mcs"] = {int(m): int(n) for m, n in Counter(h["mcs"].tolist()).most_common()}
         out["cbw40"] = int(h["cbw40"].sum())
         out["aggregated"] = int(h["aggregation"].sum())
@@ -282,7 +436,7 @@ def measurements(fe: ppdu.Ppdus, group: str, ev: dict) -> dict:
         out["ldpc"] = int(h["ldpc"].sum())
         out["stbc"] = int((h["stbc"] > 0).sum())
     elif group == "vht":
-        v = {k: _h(x)[i] for k, x in fe.vht.items()}
+        v = {k: fe.hval("vht", k)[i] for k in fe.vht}
         out["bw_mhz"] = {int(20 << b): int(n) for b, n in Counter(v["bw"].tolist()).most_common()}
         su = v["is_su"]
         out["su"] = int(su.sum())
@@ -291,7 +445,7 @@ def measurements(fe: ppdu.Ppdus, group: str, ev: dict) -> dict:
         out["group_ids"] = {int(g): int(n) for g, n in Counter(v["group_id"].tolist()).most_common(8)}
         out["n_partial_aids"] = int(len(set(v["partial_aid"][su].tolist())))
     elif group == "he":
-        he = {k: _h(x)[i] for k, x in fe.he.items() if k != "crc4_bits"}
+        he = {k: fe.hval("he", k)[i] for k in fe.he if k != "crc4_bits"}
         fn = Counter(detect.FORMAT_NAMES[c] for c in f[i])
         out["he_formats"] = dict(fn)
         su = np.isin(f[i], (detect.HE_SU, detect.HE_ER_SU, detect.HE_SU_OR_TB))
@@ -303,7 +457,7 @@ def measurements(fe: ppdu.Ppdus, group: str, ev: dict) -> dict:
         txop = np.where(su, he["txop"], he["mu_txop"])
         out["txop_unspecified"] = int((txop == 127).sum())
     elif group == "eht":
-        u = {k: _h(x)[i] for k, x in fe.usig.items() if k != "crc4_bits"}
+        u = {k: fe.hval("usig", k)[i] for k in fe.usig if k != "crc4_bits"}
         out["bss_colors"] = {int(c): int(n) for c, n in Counter(u["bss_color"].tolist()).most_common(8)}
         out["bw_code"] = {int(b): int(n) for b, n in Counter(u["bw"].tolist()).most_common()}
         out["uplink"] = int(u["ul_dl"].sum())
@@ -317,7 +471,7 @@ def handoff(fe: ppdu.Ppdus, ev: dict) -> dict:
 
 
 __all__ = ["CH_2G4", "CH_5G", "CH_6G", "ALL_CHANNELS", "SET_RULE", "channel_centres", "cached_front_end",
-           "clear_cache", "band_cut", "verify_emission", "CENTRE_RULE", "MIN_BOX_HZ", "GROUPS", "BITS_A", "BITS_B", "CHECKS", "passes", "format_evidence", "log10_terms",
+           "clear_cache", "band_cut", "verify_emission", "verify_emissions", "front_ends", "verify_fe", "FRONTS", "CENTRE_RULE", "MIN_BOX_HZ", "GROUPS", "BITS_A", "BITS_B", "CHECKS", "passes", "format_evidence", "log10_terms",
            "measurements", "handoff", "OCCUPIED_HALF_HZ", "ppdu_events", "search_of", "bound_events"]
 
 
@@ -379,7 +533,11 @@ def bound_events(events: list, search: dict) -> float | None:
 def verify_format(iq, fs: float, group: str, what: str, fc: float = 0.0) -> dict:
     """Everything a generation verifier returns for one band: log10_pfa (bound_events over every passing PPDU),
     score, evidence, measurements, handoff, events (one per passing PPDU, see ppdu_events) and search (search_of)."""
-    fe = cached_front_end(iq, fs)
+    return verify_fe(cached_front_end(iq, fs), group, what, fc)
+
+
+def verify_fe(fe: ppdu.Ppdus, group: str, what: str, fc: float = 0.0) -> dict:
+    """verify_format on a front end already computed (one row: ofdm_verify.front_ends, phase 8F4). Host work only."""
     ev = format_evidence(fe, group)
     search = search_of(ev)
     events = ppdu_events(fe, ev["idx"], fc, log10_p=-ev["bits_a"] * math.log10(2))
