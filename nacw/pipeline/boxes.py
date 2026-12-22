@@ -61,6 +61,10 @@ HOW_INHERIT = "track label"    # --band-evidence: every box takes its track's la
 HOW_CONTAINS = "contains"      # round 3: no waveform explains the box's band, but its time holds verified events of one
 HOWS = (HOW_OWN, HOW_LINKED, HOW_ALWAYS_ON, HOW_TRACK, HOW_NONE, HOW_INHERIT, HOW_CONTAINS)
 
+MIN_TRACK_SHARE = 0.05        # wave 3B round 3: a waveform labels a TRACK (from its boxes, or the ladder from its own events)
+                               # only when the boxes holding its own evidence are at least this share of the track's
+                               # airtime x bandwidth; below it the track keeps the label stage 1 and the ladder gave it
+                               # and the waveform is reported as the track's minority (box_minority, label_share)
 BAND_COVER_MIN = 0.3           # round 3: a waveform labels a box only when its own events in the box cover at least this
                                # fraction of the box's width (union of their bands); less, they are the box's contents.
                                # From the 100 MSps 2.4 GHz capture: 1 MHz Bluetooth events cover >= 0.5 of boxes 0.7-1.9
@@ -738,16 +742,22 @@ def from_boxes(boxes: list[BoxLabel], track_waveform: str = "") -> dict | None:
     w = max(cnt, key=lambda x: (area[x], best_lv[x], x == track_waveform, cnt[x], x))
     best = max((b for b in ev if b.waveform == w), key=lambda b: (int(b.level), b.confidence, b.bits))
     total = sum(area.values())
+    whole = sum(box_area(b) for b in boxes)
     return {"waveform": w, "count": cnt[w], "n": len(ev), "level": Level(best_lv[w]), "best": best,
             "area_share": (area[w] / total) if total > 0 else 1.0,
+            "track_share": (area[w] / whole) if whole > 0 else 1.0, "n_boxes": len(boxes),
             "minority": {x: n for x, n in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0])) if x != w}}
 
 
-def share_text(res: dict | None) -> str:
+def share_text(res: dict | None, followed: bool = True) -> str:
     """The `label_share` column: boxes the waveform labels / boxes labelled by any waveform, and its share of their
-    airtime x bandwidth."""
+    airtime x bandwidth; when the track did not follow its boxes for want of MIN_TRACK_SHARE (round 3 of wave 3B), the
+    waveform, its boxes among all the track's boxes and its share of the track's airtime x bandwidth."""
     if not res:
         return ""
+    if not followed:
+        return (f"{res['waveform']} below the track share: {res['count']}/{res.get('n_boxes', res['n'])} boxes, "
+                f"{res.get('track_share', 0.0):.3f} of the track's area (< {MIN_TRACK_SHARE})")
     return f"{res['count']}/{res['n']} boxes, {res['area_share']:.2f} of the area"
 
 
@@ -761,9 +771,15 @@ def track_contents(boxes: list[BoxLabel]) -> str:
     return ";".join(f"{w}:{Level(lv).name.lower()}:{n}" for w, (lv, n) in sorted(best.items(), key=lambda kv: (-int(kv[1][0]), -kv[1][1], kv[0])))
 
 
-def minority_text(res: dict | None) -> str:
-    """The `box_minority` column: the other waveforms a track's own-evidence boxes carry, "waveform:boxes" by count."""
-    return ";".join(f"{w}:{n}" for w, n in (res or {}).get("minority", {}).items())
+def minority_text(res: dict | None, followed: bool = True) -> str:
+    """The `box_minority` column: the other waveforms a track's own-evidence boxes carry, "waveform:boxes" by count; when
+    the track did not follow its boxes (below MIN_TRACK_SHARE), the boxes' leading waveform is a minority too."""
+    if not res:
+        return ""
+    items = dict(res.get("minority", {}))
+    if not followed:
+        items = {res["waveform"]: res["count"], **items}
+    return ";".join(f"{w}:{n}" for w, n in sorted(items.items(), key=lambda kv: (-kv[1], kv[0])))
 
 
 def retarget_estimates(boxes: list[BoxLabel], label: str, entry: str, conf: float) -> None:
