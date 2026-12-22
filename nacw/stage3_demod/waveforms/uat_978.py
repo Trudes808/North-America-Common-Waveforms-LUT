@@ -39,7 +39,10 @@ import time
 import numpy as np
 
 from ...core.backend import to_host, xp_of
+from ...core.dsp import fsk_rows as fr
 from ...core.fec import uat_fec
+from ...core.fec.rs import decode_bits
+from ...core.fec.rs_batch import RsBatch
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import uat_978 as s2
 from ..base import Demodulator, usable_handoff
@@ -113,6 +116,19 @@ def _gather(soft, hits: list[dict], n_bits: int) -> tuple[np.ndarray, list[tuple
     transfer), the rows' (hit, offset) and the number of bits available per row."""
     xp = xp_of(soft)
     P, n_sym = soft.shape
+    rows, ph, sy, dc = _alignments(hits, P)
+    if not rows:
+        return np.zeros((0, n_bits), dtype=np.float32), rows, np.zeros(0, dtype=np.int64)
+    pi = xp.asarray(np.array(ph))
+    si = xp.asarray(np.array(sy))
+    idx = si[:, None] + xp.arange(n_bits)[None, :]
+    vals = to_host(soft[pi[:, None], xp.minimum(idx, n_sym - 1)]).astype(np.float32)
+    avail = np.maximum(n_sym - np.array(sy), 0)
+    return vals - np.array(dc, dtype=np.float32)[:, None], rows, avail
+
+
+def _alignments(hits: list[dict], P: int) -> tuple[list, list, list, list]:
+    """The (hit, phase offset) rows tried, and the phase row, first symbol after the sync and sync DC of each."""
     rows, ph, sy, dc = [], [], [], []
     for i, h in enumerate(hits):
         for o in PHASE_OFFSETS:
@@ -125,14 +141,86 @@ def _gather(soft, hits: list[dict], n_bits: int) -> tuple[np.ndarray, list[tuple
             ph.append(p)
             sy.append(s)
             dc.append(h.get("dc_hz", 0.0))
-    if not rows:
-        return np.zeros((0, n_bits), dtype=np.float32), rows, np.zeros(0, dtype=np.int64)
-    pi = xp.asarray(np.array(ph))
-    si = xp.asarray(np.array(sy))
-    idx = si[:, None] + xp.arange(n_bits)[None, :]
-    vals = to_host(soft[pi[:, None], xp.minimum(idx, n_sym - 1)]).astype(np.float32)
-    avail = np.maximum(n_sym - np.array(sy), 0)
-    return vals - np.array(dc, dtype=np.float32)[:, None], rows, avail
+    return rows, ph, sy, dc
+
+
+class _Decoded:
+    """Every Reed-Solomon hypothesis of every hit of a device call, decoded together: the bits after each sync packed on
+    the device, the Long, Basic and uplink words of every (hit, bit phase, polarity) the burst holds through one RsBatch
+    call per code, one transfer. decode(r, ...) is what uat_fec.decode_adsb / decode_uplink give on row r."""
+
+    RS = {"long": RsBatch(uat_fec.UAT_GF_POLY, uat_fec.UAT_FCR, uat_fec.LONG_BYTES - uat_fec.LONG_DATA),
+          "basic": RsBatch(uat_fec.UAT_GF_POLY, uat_fec.UAT_FCR, uat_fec.BASIC_BYTES - uat_fec.BASIC_DATA),
+          "uplink": RsBatch(uat_fec.UAT_GF_POLY, uat_fec.UAT_FCR, uat_fec.UPLINK_BLOCK_BYTES - uat_fec.UPLINK_BLOCK_DATA)}
+    SIZE = {"long": (uat_fec.LONG_BYTES, uat_fec.LONG_DATA), "basic": (uat_fec.BASIC_BYTES, uat_fec.BASIC_DATA)}
+
+    def __init__(self, s, row, ph, sy, dc, patterns: list[str], nb: np.ndarray):
+        import cupy as cp
+        n_bytes = uat_fec.UPLINK_BYTES if (nb >= uat_fec.UPLINK_BITS).any() else uat_fec.LONG_BYTES
+        R = len(row)
+        base = (np.asarray(row, dtype=np.int64) * s.P + np.asarray(ph, dtype=np.int64)) * s.S
+        raw = cp.empty((R, n_bytes), dtype=cp.uint8)
+        fr.kernel("uat_bytes", "raw float32 v, raw int64 t, raw float32 dc, int64 R, int64 M", "uint8 b", """
+            long long r = i / M, k = t[r] + 8 * (i - r * M);
+            unsigned int acc = 0;
+            for (int j = 0; j < 8; ++j) acc = (acc << 1) | (k + j < t[R + r] && v[k + j] - dc[r] > 0.0f ? 1u : 0u);
+            b = (unsigned char)acc;""")(s.v, fr._i64(base + np.asarray(sy), base + s.n_sym[np.asarray(row)]),
+                                        cp.asarray(np.array(dc, dtype=np.float32)), R, n_bytes, raw)
+        self.at: dict = {}
+        want: dict = {"long": [], "basic": [], "uplink": []}
+        for r in range(R):
+            for code, inv in _hypotheses(patterns[r]):
+                kinds = [k for k, m in (("long", uat_fec.LONG_BITS), ("basic", uat_fec.BASIC_BITS)) if nb[r] >= m] if code == "adsb" \
+                    else (["uplink"] if nb[r] >= uat_fec.UPLINK_BITS else [])
+                for k in kinds:
+                    self.at[(r, k, inv)] = len(want[k])
+                    want[k].append((r, inv))
+        reads, names = [], []
+        for k, w in want.items():
+            if not w:
+                continue
+            sel = raw[cp.asarray(np.array([r for r, _ in w], dtype=np.int64))] ^ cp.asarray(np.array([255 * inv for _, inv in w], dtype=np.uint8))[:, None]
+            if k == "uplink":                            # transmitted byte 6 i + b is byte i of block b
+                words = sel.reshape(len(w), uat_fec.UPLINK_BLOCK_BYTES, uat_fec.UPLINK_BLOCKS).transpose(0, 2, 1).reshape(-1, uat_fec.UPLINK_BLOCK_BYTES)
+                keep = uat_fec.UPLINK_BLOCK_DATA
+            else:
+                words, keep = sel[:, : self.SIZE[k][0]], self.SIZE[k][1]
+            fixed, e = self.RS[k].decode(cp.ascontiguousarray(words), fused=True)
+            reads += [fixed[:, :keep], e]
+            names.append(k)
+        got = fr.fetch(*reads)
+        self.res = {k: (got[2 * i], got[2 * i + 1]) for i, k in enumerate(names)}
+
+    def decode(self, r: int, code: str, inv: bool, nb: int) -> uat_fec.UatDecode:
+        if code == "uplink":
+            out = uat_fec.UatDecode(tried=1)
+            data, e = self.res["uplink"]
+            q = uat_fec.UPLINK_BLOCKS * self.at[(r, "uplink", inv)]
+            errs = e[q: q + uat_fec.UPLINK_BLOCKS].tolist()
+            if min(errs) < 0:
+                return out
+            return uat_fec.UatDecode("uplink", data[q: q + uat_fec.UPLINK_BLOCKS].tobytes(), errs,
+                                     sum(decode_bits(uat_fec.UPLINK_BLOCK_BYTES, uat_fec.UPLINK_BLOCK_DATA, 8, x) for x in errs), 1)
+        out = uat_fec.UatDecode()
+        for k in ("long", "basic"):                      # decode_adsb's order: Long (type code not 0), then Basic (type code 0)
+            q = self.at.get((r, k, inv))
+            if q is None:
+                continue
+            out.tried += 1
+            data, e = self.res[k][0][q], int(self.res[k][1][q])
+            if e >= 0 and ((int(data[0]) >> 3) != 0) == (k == "long"):
+                return uat_fec.UatDecode(k, data.tobytes(), [e], decode_bits(*self.SIZE[k], 8, e), out.tried)
+        return out
+
+
+def _host_decode(vals, r: int, code: str, inv: bool, nb: int) -> uat_fec.UatDecode:
+    """One hypothesis of row r of _gather's soft values, decoded with the scalar coder."""
+    b = (vals[r] > 0).astype(np.uint8)
+    if inv:
+        b = 1 - b
+    if code == "adsb":
+        return uat_fec.decode_adsb(uat_fec.bits_to_bytes(b[: uat_fec.LONG_BITS]), allow_long=nb >= uat_fec.LONG_BITS)
+    return uat_fec.decode_uplink(uat_fec.bits_to_bytes(b[: uat_fec.UPLINK_BITS]))
 
 
 def _bits_in_burst(hits: list[dict], start: np.ndarray, end: np.ndarray) -> np.ndarray:
@@ -174,10 +262,11 @@ def _check_tries(pattern: str, nb: int) -> int:
     return n
 
 
-def decode_uat(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+def decode_uat(y, fs: float, handoff: dict | None = None, fc: float = 0.0, ahead: tuple | None = None) -> DemodResult:
     """UAT frames: from the verifier's sync hits (handoff) or a fresh stage-2 front end + search. Every frame that
     decodes is one event (its RS decode bits with its hit's sync term, its frame, its carrier at fc + the measured
-    offset)."""
+    offset). `ahead`: (rows, bits available per row, decode(row, code, inverted, bits)) when the caller has decoded the
+    hypotheses of every row of the call together (demod_rows)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
@@ -187,9 +276,14 @@ def decode_uat(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         fe = s2.front_end(y, fs)
         hits, n_win = s2.search(fe)
     hits = hits[:MAX_HITS]
-    soft = s2.bit_soft(fe.f)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
-    vals, rows, avail = _gather(soft, hits, uat_fec.UPLINK_BITS)
+    if ahead is None:
+        vals, rows, avail = _gather(s2.bit_soft(fe.f), hits, uat_fec.UPLINK_BITS)
+
+        def decode(*a):
+            return _host_decode(vals, *a)
+    else:
+        rows, avail, decode = ahead
     # a frame must lie inside its (padded) burst: outside the bursts the front end holds no data (the discriminator is
     # zeroed there, which would read as the all-zero codeword, a valid RS word: 2026-12-19 coordinator review)
     in_burst = _bits_in_burst(hits, fe.start, fe.end)
@@ -207,18 +301,11 @@ def decode_uat(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
     for r, (i, o) in enumerate(rows):
         if i in done:
             continue
-        bits = (vals[r] > 0).astype(np.uint8)
         nb = min(int(avail[r]), int(in_burst[i]))
         for code, inv in _hypotheses(hits[i]["pattern"]):
-            b = (1 - bits) if inv else bits
-            if code == "adsb":
-                if nb < uat_fec.BASIC_BITS:
-                    continue
-                res = uat_fec.decode_adsb(uat_fec.bits_to_bytes(b[: uat_fec.LONG_BITS]), allow_long=nb >= uat_fec.LONG_BITS)
-            else:
-                if nb < uat_fec.UPLINK_BITS:
-                    continue
-                res = uat_fec.decode_uplink(uat_fec.bits_to_bytes(b[: uat_fec.UPLINK_BITS]))
+            if nb < (uat_fec.BASIC_BITS if code == "adsb" else uat_fec.UPLINK_BITS):
+                continue
+            res = decode(r, code, inv, nb)
             d.n_tried += res.tried
             if not res.kind or _constant(res.data):
                 continue
@@ -275,7 +362,7 @@ def decode_uat(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
     return d
 
 
-class Uat978(Demodulator):
+class Uat978(fr.DeviceDemodRows, Demodulator):
     """UAT ADS-B and ground uplink frames at 978 MHz."""
 
     waveform_id = WAVEFORM_ID
@@ -295,8 +382,32 @@ class Uat978(Demodulator):
     evidence_form = "events"            # one event per frame that passes Reed-Solomon (its decode bits); the base form
     joint_form = True                   # each frame event carries its hit's sync term (s2.HIT_LOG10_P, _check_tries)
 
+    stage2 = s2.VERIFIER
+
+    def frames_of(self, batch, hs):
+        s = batch.memo["soft"]
+        rows, row, ph, sy, dc, pat, nb, cut = [], [], [], [], [], [], [], [0]
+        for h in hs:
+            hits, i = h.get("hits", [])[:MAX_HITS], h["_row"]
+            a = _alignments(hits, s.P)
+            av = np.maximum(int(s.n_sym[i]) - np.array(a[2], dtype=np.int64), 0)
+            inb = _bits_in_burst(hits, batch.bt.start[i], batch.bt.end[i])
+            rows.append((a[0], av))
+            row += [i] * len(a[0])
+            ph, sy, dc = ph + a[1], sy + a[2], dc + a[3]
+            pat += [hits[k]["pattern"] for k, _ in a[0]]
+            nb += [min(int(v), int(inb[k])) for v, (k, _) in zip(av, a[0])]
+            cut.append(len(row))
+        if not row:
+            return [(r, av, None) for r, av in rows]
+        dec = _Decoded(s, row, ph, sy, dc, pat, np.array(nb, dtype=np.int64))
+        return [(r, av, lambda k, *a, c=c: dec.decode(c + k, *a)) for (r, av), c in zip(rows, cut)]
+
+    def decode(self, iq, fs, handoff, fc, data):
+        return decode_uat(iq, fs, handoff, fc=fc, ahead=data)
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_uat(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
+        return self.demod_row(iq, fs, fc, ver)
 
 
 DEMODULATOR = Uat978()

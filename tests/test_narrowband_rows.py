@@ -22,8 +22,8 @@ from nacw.core.capture import SnippetSource
 from nacw.core.types import StageRow
 
 BACKENDS = [pytest.param("numpy"), pytest.param("cupy", marks=pytest.mark.gpu)]
-VERIFY = ("p25_phase1", "dmr", "pocsag", "flex", "dect", "itron_ert")
-DEMOD = ("p25_phase1", "dmr", "pocsag", "flex", "dect", "itron_ert")
+VERIFY = ("p25_phase1", "dmr", "pocsag", "flex", "dect", "itron_ert", "uat_978")
+DEMOD = ("p25_phase1", "dmr", "pocsag", "flex", "dect", "itron_ert", "uat_978")
 # SNR of the signal rows (dB); three rows in a call are weaker, near the waveform's threshold
 SNR = {"lora_us915": 12.0}
 # a printed measurement that is a float32 reduction may round to the next unit on the device
@@ -297,3 +297,46 @@ def test_bch3121_check_batch_equals_the_scalar_check():
     w = [v ^ (1 << int(rng.integers(0, 32))) if i % 3 == 0 else v for i, v in enumerate(w)] + [int(v) for v in rng.integers(0, 1 << 32, 3000)]
     got = bch.bch3121_check_batch(np.stack([int_to_bits(v, 32) for v in w]))
     assert got.tolist() == [bch.bch3121_check(v) for v in w] and got.any() and not got.all()
+
+
+@pytest.mark.gpu
+def test_uat_hypotheses_decoded_together_equal_the_scalar_coder():
+    """stage3 uat_978._Decoded against uat_fec on every hypothesis: Basic, Long and uplink frames of either polarity with
+    0 to t + 2 symbol errors, and noise, at three bit phases."""
+    cp = _cp()
+    from nacw.core.dsp import fsk_rows as fr
+    from nacw.core.fec import uat_fec
+    from nacw.stage3_demod.waveforms import uat_978 as d3
+    rng = np.random.default_rng(8)
+    soft, pat, sym = [], [], []
+    for i in range(24):
+        kind = ("basic", "long", "uplink", "noise")[i % 4]
+        d = {"basic": lambda: bytes([rng.integers(0, 8)] + rng.integers(0, 256, 17).tolist()),
+             "long": lambda: bytes([rng.integers(8, 256)] + rng.integers(0, 256, 33).tolist()),
+             "uplink": lambda: rng.integers(0, 256, 432).astype(np.uint8).tobytes(), "noise": lambda: b""}[kind]()
+        w = np.frombuffer(uat_fec.encode_uplink(d) if kind == "uplink" else uat_fec.encode_adsb(d) if d else b"", dtype=np.uint8).copy()
+        for k in rng.choice(len(w), int(rng.integers(0, 9)), replace=False) if len(w) else ():
+            w[k] ^= int(rng.integers(1, 256))
+        inv = i % 8 >= 4
+        b = np.unpackbits(w).astype(float) * 2 - 1
+        v = rng.normal(size=(4, 4600)) * 0.3
+        v[i % 4, 30: 30 + len(b)] += b * (-1 if inv else 1)
+        soft.append(v.astype(np.float32))
+        pat.append({False: "uplink", True: "adsb"}[(kind == "uplink") == inv])
+        sym.append(30)
+    s = fr.SoftRows(cp.asarray(np.stack(soft)), np.full(24, 4600), 4, 1)
+    row = np.repeat(np.arange(24), 4)
+    ph = np.tile(np.arange(4), 24)
+    nb = np.where(row % 5 == 4, 300, 4500)
+    dc = np.zeros(len(row))
+    dec = d3._Decoded(s, row, ph, np.repeat(sym, 4), dc, [pat[r] for r in row], nb)
+    vals = np.stack([soft[r][p, 30: 30 + 4416] for r, p in zip(row, ph)])
+    n = 0
+    for k in range(len(row)):
+        for code, inv in d3._hypotheses(pat[row[k]]):
+            if nb[k] < (uat_fec.BASIC_BITS if code == "adsb" else uat_fec.UPLINK_BITS):
+                continue
+            a, h = dec.decode(k, code, inv, int(nb[k])), d3._host_decode(vals, k, code, inv, int(nb[k]))
+            assert (a.kind, a.data, a.errors, a.tried) == (h.kind, h.data, h.errors, h.tried) and abs(a.check_bits - h.check_bits) < 1e-9
+            n += bool(h.kind)
+    assert n >= 10
