@@ -497,8 +497,8 @@ class Meter:
     """Runs one (waveform, emission) pair host and device: a warm-up call, `reps` timed calls (median), and on the
     device one counting call under Cupti and ConversionHooks."""
 
-    def __init__(self, reps: int = 3, long_s: float = 1.0, count: bool = True):
-        self.reps, self.long_s, self.count = int(reps), float(long_s), bool(count)
+    def __init__(self, reps: int = 3, long_s: float = 1.0, count: bool = True, results_only: bool = False):
+        self.reps, self.long_s, self.count, self.results_only = int(reps), float(long_s), bool(count), bool(results_only)
         self.cupti = None
         if count:
             self.cupti = Cupti()
@@ -514,6 +514,8 @@ class Meter:
         out["result"] = summarize(v, d)
         out["exceptions"] = rec
         out["signal_s"] = round(sig, 6)
+        if self.results_only:                     # the tolerance study: one call per way, results only
+            return out
         reps = self.reps if (tv + td) < self.long_s else 1
         tvs, tds = [], []
         for _ in range(reps):
@@ -614,14 +616,14 @@ def run_synth(a) -> int:
     from tests._stages import WAVEFORMS
     wids = a.waveforms or list(WAVEFORMS)
     device = gpu_available() and not a.host_only
-    meter = Meter(reps=a.reps, count=device and not a.no_count)
+    meter = Meter(reps=a.reps, count=device and not a.no_count and not a.results_only, results_only=a.results_only)
     out = Path(a.out)
     done = _done_keys(out) if a.resume else set()
     with open(out, "a") as fh:
         for wid in wids:
             if registry.synth(wid) is None:
                 continue
-            for name, case in synth_cases(wid, a.snrs, a.seeds, noise=not a.no_noise):
+            for name, case in synth_cases(wid, a.snrs, a.seeds, base_seed=a.base_seed, noise=not a.no_noise):
                 if (wid, name) in done:
                     continue
                 rec = {"kind": "synth", "waveform": wid, "case": name, "snr_db": case.snr_db, "fs": case.fs,
@@ -1132,6 +1134,174 @@ def run_batch(a) -> int:
     return 0
 
 
+
+# ============================================================================================ tables
+def _load(paths: list) -> dict:
+    """Records of the given JSON-lines files by kind; a later record of the same (waveform, case / call) replaces an
+    earlier one (a re-run after a fix)."""
+    by: dict = {"synth": {}, "real": {}, "batch": [], "bench": {}}
+    for p in paths:
+        for line in Path(p).read_text().splitlines():
+            try:
+                r = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            k = r.get("kind")
+            if k == "synth":
+                by["synth"][(r["waveform"], r["case"])] = r
+            elif k == "real":
+                by["real"][(r["waveform"], r["call"])] = r
+            elif k == "batch":
+                by["batch"].append(r)
+            elif k == "bench":
+                by["bench"][(r["capture"], r["ladder"])] = r
+    return by
+
+
+def _med(v):
+    v = [x for x in v if x is not None and not (isinstance(x, float) and math.isnan(x))]
+    return statistics.median(v) if v else None
+
+
+def _stage_s(w: dict) -> float:
+    return (w.get("verify_s") or 0.0) + (w.get("demod_s") or 0.0)
+
+
+def per_waveform(recs: list) -> dict:
+    """The numbers of one waveform's host / device records: agreement, failures, transfers, launches, seconds."""
+    dev = [r for r in recs if "device" in r]
+    cu = [(r["device"].get("cupti") or {}) for r in dev]
+    ex = [r for r in dev if r["device"].get("exceptions") or (r["device"]["result"].get("v") or {}).get("error")
+          or (r["device"]["result"].get("d") or {}).get("error")]
+    diffs = Counter()
+    for r in dev:
+        for d in r["cmp"]["diffs"]:
+            diffs[d.split(" ")[0] if not d.startswith("level") else d] += 1
+    dps = [abs(r["cmp"]["d_log10_pfa"]) for r in dev if r["cmp"].get("d_log10_pfa") is not None]
+    sites = defaultdict(Counter)
+    for c in cu:
+        for k in ("d2h", "launch", "h2d"):
+            for s, n in (c.get("sites") or {}).get(k, {}).items():
+                sites[k][s] += n
+    timed = [r for r in dev if r["host"].get("signal_s") and "verify_s" in r["device"]]
+    hs = [_stage_s(r["host"]) / r["host"]["signal_s"] for r in timed]
+    ds = [_stage_s(r["device"]) / r["device"]["signal_s"] for r in timed]
+    return {"n": len(recs), "n_dev": len(dev), "n_diff": sum(1 for r in dev if not r["cmp"]["same"]), "diffs": dict(diffs),
+            "n_exc": len(ex), "exc": [(e["in"], e["type"], e["msg"][:90], e["at"]) for r in ex for e in r["device"].get("exceptions", [])][:4]
+            + [("result", (r["device"]["result"].get("v") or {}).get("error", "")[:90] or (r["device"]["result"].get("d") or {}).get("error", "")[:90], "", "")
+               for r in ex if not r["device"].get("exceptions")][:2],
+            "max_dp": max(dps) if dps else None,
+            "d2h": _med([c.get("counts", {}).get("d2h", 0) for c in cu]), "d2h_kb": _med([c.get("bytes", {}).get("d2h", 0) / 1e3 for c in cu]),
+            "h2d": _med([c.get("counts", {}).get("h2d", 0) for c in cu]), "h2d_kb": _med([c.get("bytes", {}).get("h2d", 0) / 1e3 for c in cu]),
+            "launch": _med([c.get("counts", {}).get("launch", 0) for c in cu]), "sync": _med([c.get("counts", {}).get("sync", 0) for c in cu]),
+            "explicit": _med([(r["device"].get("explicit") or {}).get("n") for r in dev]),
+            "host_s_sig": _med(hs), "dev_s_sig": _med(ds),
+            "host_s_call": _med([_stage_s(r["host"]) for r in timed]), "dev_s_call": _med([_stage_s(r["device"]) for r in timed]),
+            "top_d2h": sites["d2h"].most_common(3), "top_launch": sites["launch"].most_common(3), "top_h2d": sites["h2d"].most_common(2),
+            "levels": Counter(r["host"]["result"].get("level") for r in recs)}
+
+
+def _fmt(x, f="{:.3g}"):
+    return "" if x is None else f.format(x)
+
+
+def _site(s: str) -> str:
+    p, _, fn = s.partition(" ")
+    return f"{p.replace('nacw/', '')} {fn}"
+
+
+def table_text(by: dict) -> str:
+    L = []
+    for kind, title in (("synth", "Test-transmitter cases"), ("real", "Real emissions (recorded ladder calls)")):
+        recs = defaultdict(list)
+        for (w, _), r in sorted(by[kind].items()):
+            recs[w].append(r)
+        if not recs:
+            continue
+        L += [f"## {title}: host against device, per waveform", "",
+              "| waveform | cases | device: exceptions | results differing | max abs dlog10 Pfa | D2H / call | D2H kB | H2D / call | "
+              "launches / call | syncs | host s / signal s | device s / signal s | host / device | top D2H sites (count over all counted calls) |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|"]
+        for w, rs in recs.items():
+            s = per_waveform(rs)
+            sp = (s["host_s_sig"] / s["dev_s_sig"]) if (s["host_s_sig"] and s["dev_s_sig"]) else None
+            L.append(f"| {w} | {s['n']} | {s['n_exc']} | {s['n_diff']}" + (f" ({', '.join(f'{k} {v}' for k, v in s['diffs'].items())})" if s["diffs"] else "")
+                     + f" | {_fmt(s['max_dp'])} | {_fmt(s['d2h'], '{:.0f}')} | {_fmt(s['d2h_kb'], '{:.1f}')} | {_fmt(s['h2d'], '{:.0f}')} | "
+                     f"{_fmt(s['launch'], '{:.0f}')} | {_fmt(s['sync'], '{:.0f}')} | {_fmt(s['host_s_sig'])} | {_fmt(s['dev_s_sig'])} | {_fmt(sp, '{:.2f}')} | "
+                     + "; ".join(f"{_site(k)} {n}" for k, n in s["top_d2h"]) + " |")
+        L.append("")
+        exc = [(w, per_waveform(rs)["exc"]) for w, rs in recs.items()]
+        exc = [(w, e) for w, e in exc if e]
+        if exc:
+            L += ["Device exceptions:", ""] + [f"- {w}: " + "; ".join(" ".join(str(x) for x in t if x) for t in e) for w, e in exc] + [""]
+        L += ["Top launch sites per waveform (count over all counted device calls):", ""]
+        for w, rs in recs.items():
+            s = per_waveform(rs)
+            L.append(f"- {w}: " + "; ".join(f"{_site(k)} {n}" for k, n in s["top_launch"]))
+        L.append("")
+    if by["batch"]:
+        L += ["## Batched entry points (per row; host = one row per call, the pipeline today)", "",
+              "| waveform | entry | B | samples / row | host ms / row | device 1 row ms | device batch ms / row | batch vs host | batch vs device 1 row | "
+              "rows agree (1 row / batch) | max abs dlog10 Pfa | demod host / device-batch ms per row |",
+              "|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|---|"]
+        for r in by["batch"]:
+            if "error" in r:
+                L.append(f"| {r['waveform']} | {r['entry']} | {r['B']} | {r['N']} | error: {r['error'][:120]} |||||||")
+                continue
+            dm = (f"{r['host_demod_s_per_row'] * 1e3:.1f} / {r['devB_demod_s_per_row'] * 1e3:.1f}" if "devB_demod_s_per_row" in r else "")
+            L.append(f"| {r['waveform']} | {r['entry']} | {r['B']} | {r['N']} | {r['host_s_per_row'] * 1e3:.1f} | {r['dev1_s_per_row'] * 1e3:.1f} | "
+                     f"{r['devB_s_per_row'] * 1e3:.2f} | {r['host_s_per_row'] / r['devB_s_per_row']:.1f}x | {r['dev1_s_per_row'] / r['devB_s_per_row']:.1f}x | "
+                     f"{r['same_dev1']} / {r['same_devB']} | {r['max_d_log10_pfa']:.2g} | {dm} |")
+        L.append("")
+    if by["bench"]:
+        caps = list(dict.fromkeys(c for c, _ in by["bench"]))
+        L += ["## Stress captures: stages 2 / 3 with host arrays (today) and device arrays", "",
+              "| capture | ladder s host | ladder s device | host / device | pinned rows host | pinned rows device | stage errors device | "
+              "cpu idle at start (host / device) | other project processes |", "|---|---:|---:|---:|---|---|---:|---|---|"]
+        tot = [0.0, 0.0]
+        for c in caps:
+            h, g = by["bench"].get((c, "host")), by["bench"].get((c, "device"))
+            if h is None or g is None:
+                continue
+            tot[0] += h["ladder_s"]
+            tot[1] += g["ladder_s"]
+            pin = lambda r: ("ok" if r["pinned_ok"] else f"{r['n_diffs']} diffs") if r["pinned"] else "-"
+            L.append(f"| {c[:46]} | {h['ladder_s']:.1f} | {g['ladder_s']:.1f} | {h['ladder_s'] / max(g['ladder_s'], 1e-9):.2f} | {pin(h)} | {pin(g)} | "
+                     f"{g['n_stage_errors']} | {h['load_before']['cpu_idle']} / {g['load_before']['cpu_idle']} | "
+                     f"{len(h['load_before']['others'])} / {len(g['load_before']['others'])} |")
+        L.append(f"| **sum** | **{tot[0]:.1f}** | **{tot[1]:.1f}** | **{tot[0] / max(tot[1], 1e-9):.2f}** | | | | | |")
+        L += ["", "Per waveform and stage, summed over the captures (own seconds; calls; seconds of signal cut):", "",
+              "| waveform / stage | calls | host s | device s | host / device | signal s | host s per signal s | device s per signal s |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|"]
+        agg = defaultdict(lambda: {"calls": 0, "h": 0.0, "g": 0.0, "sig": 0.0})
+        for (c, lad), r in by["bench"].items():
+            if (c, "host") not in by["bench"] or (c, "device") not in by["bench"]:
+                continue
+            for k, v in r["stages"].items():
+                a = agg[k]
+                if lad == "host":
+                    a["calls"] += v["calls"]
+                    a["h"] += v["s"]
+                    a["sig"] += v["signal_s"]
+                else:
+                    a["g"] += v["s"]
+        for k, a in sorted(agg.items(), key=lambda kv: -kv[1]["h"]):
+            if a["h"] < 0.05 and a["g"] < 0.05:
+                continue
+            L.append(f"| {k} | {a['calls']} | {a['h']:.2f} | {a['g']:.2f} | {a['h'] / max(a['g'], 1e-9):.2f} | {a['sig']:.2f} | "
+                     f"{_fmt(a['h'] / a['sig'] if a['sig'] else None)} | {_fmt(a['g'] / a['sig'] if a['sig'] else None)} |")
+        L.append("")
+    return "\n".join(L) + "\n"
+
+
+def run_table(a) -> int:
+    text = table_text(_load(a.inputs))
+    if a.out:
+        Path(a.out).write_text(text)
+    print(text)
+    return 0
+
+
 # ============================================================================================ machine state
 def cpu_idle(seconds: float = 0.5) -> float:
     """Share of CPU time idle over `seconds` (/proc/stat); the load average on this machine is inflated by stuck
@@ -1188,6 +1358,8 @@ def main(argv=None) -> int:
     s.add_argument("--seeds", type=int, default=2)
     s.add_argument("--reps", type=int, default=3)
     s.add_argument("--no-noise", action="store_true")
+    s.add_argument("--results-only", action="store_true", help="one call per way, no timing or counting (tolerance study)")
+    s.add_argument("--base-seed", type=int, default=7000)
     s.add_argument("--no-count", action="store_true")
     s.add_argument("--host-only", action="store_true")
     s.add_argument("--resume", action="store_true", help="skip (waveform, case) pairs already in --out")
@@ -1216,7 +1388,12 @@ def main(argv=None) -> int:
     t.add_argument("--reps", type=int, default=3)
     t.add_argument("--count", action="store_true", help="CUPTI counts of one batch call and one row call")
     t.add_argument("--out", required=True)
+    tb = sub.add_parser("table", help="markdown tables from the JSON-lines files of the other sub-commands")
+    tb.add_argument("--inputs", nargs="+", required=True, help="later files replace earlier records of the same case")
+    tb.add_argument("--out", default=None)
     a = ap.parse_args(argv)
+    if a.cmd == "table":
+        return run_table(a)
     if a.cmd == "batch":
         return run_batch(a)
     if a.cmd == "synth":
