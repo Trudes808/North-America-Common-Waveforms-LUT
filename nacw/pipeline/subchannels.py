@@ -1,5 +1,7 @@
 """Splitting a wide detection into possible sub-channels (PLAN 3.6), in the background of the live loop and as an
-option of the file pipeline (`nacw classify --split-wide`).
+option of the file pipeline (`nacw classify --split-wide`). Since phase 11L the live loop searches the channels under always-on and
+merged boxes itself where the band's records allow it (pipeline.live_emitters); what is split here are boxes that are on only now and
+then, bands with a raster record that is not searched there (ISM), and snippets.
 
 When: a box with no stage-1 candidate, a box whose attempts all failed (parked), or a box several times wider than
 the widest channel of the records whose band holds it (LiveClassifier._wants_split; `split_ratio`).

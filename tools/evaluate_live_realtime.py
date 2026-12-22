@@ -157,6 +157,23 @@ def family(label: str) -> set:
     return {x.strip().lstrip("~").split("/")[0] for x in str(label).split("|")} - {"signal", ""}
 
 
+def file_references(rep: Path) -> list[dict]:
+    """File mode's verified emitters as the reference channels of a run (--reference-file-mode)."""
+    import csv
+    if not (rep / "lut_emitters.csv").exists():
+        return []
+    out = []
+    for r in csv.DictReader(open(rep / "lut_emitters.csv")):
+        if r["level"] in ("verified", "confirmed"):
+            half = 0.5 * (float(r["f_hi_hz"]) - float(r["f_lo_hz"])) if r["waveform"] == "nr_fr1_dl" else FILE_HALF_HZ.get(r["waveform"], 8e3)
+            out.append({"eid": r["part"], "waveform": r["waveform"], "fc": float(r["fc_hz"]), "half": half, "level": r["level"],
+                        "kind": "sibling" if r["waveform"] in ("hd_radio_fm", "nbiot") else "detection", "label": r["estimate"]})
+    return sorted(out, key=lambda r: r["fc"])
+
+
+FILE_HALF_HZ = {"fm_broadcast": 50e3, "hd_radio_fm": 50e3, "lte_downlink": 50e3, "nbiot": 6e6, "atsc_tv": 1e6}      # (NB-IoT is entered on its cell's channel)
+
+
 def against_file(live, rep: Path) -> dict:
     """The run against file mode's report on the same recording (module docstring)."""
     import csv
@@ -167,7 +184,7 @@ def against_file(live, rep: Path) -> dict:
         em, times = [], []
         for r in rows:
             f, half = float(r["fc_hz"]), max(0.5 * (float(r["f_hi_hz"]) - float(r["f_lo_hz"])), 8e3)
-            tol = {"lte_downlink": 50e3, "nr_fr1_dl": half, "atsc_tv": 1e6, "nbiot": 100e3}.get(r["waveform"], min(half, 100e3) if half > 20e3 else 8e3)
+            tol = {"lte_downlink": 50e3, "nr_fr1_dl": half, "atsc_tv": 1e6, "nbiot": 6e6}.get(r["waveform"], min(half, 100e3) if half > 20e3 else 8e3)
             hits = [e for e in live.ledger.entries.values() if e.waveform_id == r["waveform"] and e.level >= Level.VERIFIED
                     and abs(e.fc - f) <= (tol if e.channel else max(tol, 0.5 * e.params.bw_hz))]
             t = min((x for e in hits for k, x in e.reached.items() if k in ("verified", "confirmed")), default=None)
@@ -409,6 +426,7 @@ def main(argv=None) -> int:
     ap.add_argument("--repeat-1x", type=int, default=1, help="runs at 1 x (each after the other; the tables list every one)")
     ap.add_argument("--band", nargs="*", default=None, help=f"of {', '.join(BANDS)} (default: the four of phase 7S, or none with --look)")
     ap.add_argument("--look", action="append", default=[], help="NAME=FOLDER: a recording with its masks (M12S), used as a band of that name")
+    ap.add_argument("--reference-file-mode", action="store_true", help="with --file-report: the reference channels are file mode's verified emitters")
     ap.add_argument("--file-report", default=None, help="folder of nacw classify reports on the same recordings: compare every run with file mode")
     ap.add_argument("--budgets", nargs="*", type=float, default=[0.5, 1.0, 2.0])
     ap.add_argument("--loops", type=int, default=10)
@@ -436,7 +454,10 @@ def main(argv=None) -> int:
     results = {}
     for band in a.band:
         stem, cap = load_band(band)
-        if band in earlier:
+        rep = find_report(reports / band if reports and (reports / band).is_dir() else reports, stem)
+        if a.reference_file_mode and rep is not None and (refs := file_references(rep)):
+            results[band] = {"stem": stem, "refs": refs, "reference": {"budget": "file mode", "from_file": str(rep)}, "budgets": {}}
+        elif band in earlier:
             refs = earlier[band]["refs"]
             results[band] = {"stem": stem, "refs": refs, "reference": dict(earlier[band]["reference"], from_file=a.reference_from), "budgets": {}}
         else:
@@ -450,7 +471,6 @@ def main(argv=None) -> int:
         for b, rep in [(b, k) for b in a.budgets for k in range(a.repeat_1x if b == 1 else 1)]:
             live, res, wall, m = run(stem, cap, b, a.loops, a.engine, overrides=overrides)
             s = summarise(live, res, wall, m, refs, b)
-            rep = find_report(reports / band if reports and (reports / band).is_dir() else reports, stem)
             if rep is not None:
                 s["file_mode"] = against_file(live, rep)
                 fm = s["file_mode"]

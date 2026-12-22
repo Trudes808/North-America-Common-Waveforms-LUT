@@ -349,7 +349,29 @@ and the level it reached. Work goes only to what the ledger cannot yet explain.
    In a band like 2.4 GHz ISM the stack keeps growing: Bluetooth LE, BR/EDR, Wi-Fi, 802.15.4 and other
    IoT waveforms, each on every channel they are seen on.
 
-**Wide detections are split in the background.** A box wider than any candidate's channel, or one that
+**The channels under a box are searched, not the box** (`nacw/pipeline/live_emitters.py`, phase 11L). At 50 MSps and above the
+detector merges stations, trunked channels and whole cellular bands into boxes no record fits. In every tuned band whose records
+hold always-on or narrow waveforms (FM, TV, weather radio, P25, DMR, paging, LTE, NR) the live loop therefore asks the question file mode
+asks (`emitters.py`), as work it orders and pays for:
+
+1. *Cover.* Every frame adds its boxes to a count per detector column; a column is covered when boxes hold it for a fifth of the last two
+   seconds.
+2. *Scan* (3 to 45 ms). The averaged spectrum comes from the chunk spectra the searches read anyway. It lists the channels under covered
+   columns: raster channels, narrow peaks, NR windows, and the LTE raster ordered by the carrier's empty DC sub-carrier, which puts
+   nearly every carrier among the first dozen of several hundred points. A new scan follows when new columns are covered or new boxes wait.
+3. *Search.* One waveform on all its due channels in one batched call, on windows that grow until the channel confirms. Every
+   channel listed so far, times the looks taken, is paid for in the bound and the integrity bits (`emitters._judge`).
+4. *Explained from then on.* A find is a settled entry on its own channel, with the band it occupies. Boxes are explained at the gate
+   as a piece of it, or as a merged box of whose power the emitters of one record hold at least half. Boxes that arrive before the search
+   wait for it (`sighted`) and are not measured. When every channel under a box was looked at in vain, the box is only described, last.
+5. *Newcomers.* Pieces are spot-checked as other boxes are (at most once a second per entry); every fiftieth merged box checks one of the
+   emitters under it on its own channel. A narrow channel whose verifier misses twice is searched for the other narrow waveforms.
+
+Work is ordered by expected labels per second, where a cell counts for the megahertz of covered band nothing explains yet: a few wide
+carriers no longer wait behind many narrow searches.
+
+**Wide detections nobody searches by channel are split in the background.** This is what remains of `subchannels.py`: boxes on for less
+than a fifth of the time, bands with a raster record that is not in the list above (ISM), and snippets. A box wider than any candidate's channel, or one that
 nothing matched, is cut into possible sub-channels at the lowest priority: first along the channel
 rasters of the records in that band, then blind, by valleys in its spectrum and by its on and off times.
 Each sub-channel becomes a detection of its own and goes through the same ledger. This is what lets the
@@ -402,7 +424,10 @@ not have, and all were measured at 20 ms each. A new detection is therefore take
 
 A channel search also answers "what else is here": boxes the ledger already explains still say which waveforms they admit,
 and one never searched for on that channel is queued, so stacks grow; one searched for without success is looked for again
-every `resweep_after_s` (10 s) while such boxes keep coming. Work is ordered by what it is expected to label per second;
+every `resweep_after_s` (10 s) while such boxes keep coming. LE-data searches add up (`nacw/pipeline/accumulate.py`): each analyses
+only the signal since the last one and is judged with everything found on the channel before, by the verifier's own bound; in spare
+time a channel without a find is looked at again after 1 s, then less often. An 802.11b result belongs to the channel its beacons
+name. First probes for coexisting waveforms are batched and compete with the searches. Work is ordered by what it is expected to label per second;
 spot checks beyond 2 % of the budget wait while anything that may label a channel is due.
 
 **The accounts hold everything.** The gate and the choice of the next item are charged to the budget like any other work
@@ -442,7 +467,7 @@ limit per box; the number tried is paid for in every bound and every count of in
 record's label at the level its emitters reach when they hold at least half of its power; unlabelled slices of a verified station or carrier
 become candidate estimates, last of all rules. `lut_emitters.csv` lists each emitter, `nacw:emitters` lists them on every
 annotation; `--no-emitters` turns the search off. A merged track wider than any emitter (110 MHz) no longer absorbs the boxes
-inside it. The live loop does not use this: it splits wide boxes in the background (`subchannels.py`).
+inside it. The live loop asks the same question in its own way (`live_emitters.py`, above).
 
 **What a ledger label is worth.** The entry ("this channel holds this waveform") carries the level that
 was proven, up to confirmed. A detection that inherits its label from an entry is written as an estimate

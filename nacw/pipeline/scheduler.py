@@ -17,6 +17,9 @@ The gate, cheapest first
      explained detection of an entry (or one per `spot_check_interval_s`) is measured anyway: a box with a settled
      entry's footprint can still be another waveform (a 1 MHz BR/EDR burst on a BLE advertising channel).
   2. A box with a pending entry's footprint joins it (one pending entry per channel and parameter set).
+  2a. In a band with stations, cells or narrow carriers (pipeline.live_emitters, phase 11L): a box that emitters found on their own
+     channels explain (a piece of one, or a merged box most of whose power they hold) is explained as in 1; another box in
+     columns that are on most of the time waits for the search of the channels under it.
   3. A box no entry was seen with (recordings; pipeline.intake, phase 9L): the look-up on its geometry alone says which
      waveforms it admits. Nothing left to look for at its spot: a re-sighting, explained as in 1. Packet waveforms on a
      raster (Bluetooth, 802.15.4, P25, DMR, Wi-Fi): a `sighted` entry that waits for a batched search of its channels
@@ -622,6 +625,8 @@ class LiveClassifier(Intake, LiveEmitters):
             return self._explained(d, hits, how)
         if sw and not d.parent and (em := self._emit_gate(d)) is not None:
             self.stats["known_emitter"] += 1
+            if em[1] == "merged":
+                led.note_merged(d.f_lo, d.f_hi, [h.eid for h in em[0]], em[2], em[3].name.lower())
             return self._explained(d, em[0], "emitter: " + em[1], text=em[2:], spot=em[1] == "piece")
         pend = same + [
             e for e in self._fresh if e.f_lo < d.f_hi and e.f_hi > d.f_lo and e.same_footprint(d.f_lo, d.f_hi, d.bin_hz, led.tol)]

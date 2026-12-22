@@ -564,6 +564,8 @@ class Ledger:
         self.expire_after_s = expire_after_s
         self._next = 0
         self._index: tuple | None = None
+        self.merged: dict[tuple, dict] = {}         # box edges -> what a merged box was explained by (LiveEmitters): {entries, label,
+                                                    # level, n}. Not a footprint of any entry: the box is wider than each of them
 
     # ------------------------------------------------------------------ bookkeeping
     def new_id(self) -> str:
@@ -576,6 +578,16 @@ class Ledger:
 
     def remove(self, eid: str) -> Entry | None:
         return self.entries.pop(eid, None)
+
+    def note_merged(self, f_lo: float, f_hi: float, eids: list, label: str, level: str) -> None:
+        """A box explained by several entries' emitters together (the newest MERGED_MAX box shapes are kept)."""
+        k = (round(f_lo), round(f_hi))
+        m = self.merged.pop(k, None) or {"n": 0}
+        self.merged[k] = {"entries": list(eids), "label": label, "level": level, "n": m["n"] + 1}
+        while len(self.merged) > self.MERGED_MAX:
+            self.merged.pop(next(iter(self.merged)))
+
+    MERGED_MAX = 2000
 
     def __len__(self) -> int:
         return len(self.entries)
@@ -675,7 +687,7 @@ class Ledger:
     def to_json(self) -> dict:
         return {"version": LEDGER_VERSION, "next": self._next, "tolerances": asdict(self.tol),
                 "stale_after_s": self.stale_after_s, "expire_after_s": self.expire_after_s,
-                "entries": [e.to_dict() for e in self]}
+                "entries": [e.to_dict() for e in self], "merged": [[*k, m["entries"], m["label"], m["level"], m["n"]] for k, m in self.merged.items()]}
 
     def save(self, path) -> Path:
         path = Path(path)
@@ -689,6 +701,7 @@ class Ledger:
         led = cls(tol, d.get("stale_after_s", 60.0), d.get("expire_after_s"))
         for x in d.get("entries", []):
             led.add(Entry.from_dict(x))
+        led.merged = {(lo, hi): {"entries": list(es), "label": lab, "level": lv, "n": n} for lo, hi, es, lab, lv, n in d.get("merged", [])}
         led._next = max([int(d.get("next", 0))] + [int(e.eid[1:]) for e in led.entries.values() if e.eid[1:].isdigit()])
         return led
 

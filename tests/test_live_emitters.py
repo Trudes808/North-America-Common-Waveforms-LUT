@@ -58,6 +58,9 @@ def test_two_stations_under_one_box_are_found_once_and_left_alone(tmp_path, libr
     assert last.label == "~FM_broadcast" and set(last.explained_by) == {e.eid for e in fm} and last.entry_level in ("verified", "confirmed")
     first = live.labels[0]
     assert first.label == "~FM_broadcast" and first.status == "explained"          # it waited, sighted, for the search
+    from nacw.pipeline.ledger import Ledger
+    again = Ledger.from_json(live.ledger.to_json())
+    assert again.merged == live.ledger.merged and [m["label"] for m in again.merged.values()] == ["FM_broadcast"]
     n = live.stats["emit_channels"]
     replay(live, [Play("scene", cap, 3)], 1000.0, warm_up=False)
     assert live.stats["emit_channels"] == n and live.stats["measured"] == 0 and len(held(live, "fm_broadcast")) == 2
