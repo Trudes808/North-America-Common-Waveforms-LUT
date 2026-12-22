@@ -47,9 +47,11 @@ CAPTURES = {"fm": "n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1", "cell700"
             "ism2g4n": "n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0",
             "ism2g4f": "n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0"}
 SLOW = ("ism2g4f",)
-# engine -> (stage-1 measurement, backend, stage-2/3 engine: host arrays, or the device's own, phase 8P core/stage_engine.py)
-ENGINES = {"legacy": ("legacy", None, "host"), "batch-numpy": ("batch", "numpy", "host"), "batch-cupy": ("batch", "cupy", "host"),
-           "batch-cupy-device": ("batch", "cupy", "device")}
+# engine -> (stage-1 measurement, backend, stage-2/3 engine: host arrays, or the device's own, phase 8P core/stage_engine.py;
+# ladder: None the default (grouped, pipeline/grouped.py), "per-track" the ladder before phase 8P)
+ENGINES = {"legacy": ("legacy", None, "host", None), "batch-numpy": ("batch", "numpy", "host", None),
+           "batch-cupy": ("batch", "cupy", "host", None), "batch-cupy-device": ("batch", "cupy", "device", None),
+           "batch-cupy-pertrack": ("batch", "cupy", "host", "per-track")}
 
 
 class StageClock:
@@ -195,7 +197,7 @@ def run_one(ota: Path, capture: str, engine: str, scratch: Path, profile_dir: Pa
     from nacw.core import stage_engine
     from nacw.core.backend import free_pools
     from nacw.stage1_lut import measure_batch as mb
-    measure, backend, stages = ENGINES[engine]
+    measure, backend, stages, ladder = ENGINES[engine]
     old_env = os.environ.get("NACW_BACKEND")
     if backend:
         os.environ["NACW_BACKEND"] = backend
@@ -216,7 +218,8 @@ def run_one(ota: Path, capture: str, engine: str, scratch: Path, profile_dir: Pa
             if prof is not None:
                 prof.enable()
             rc = cli.main(["classify", str(ota / capture), "--masks", "M12S", "--no-write", "--attempt-decode", "--quiet",
-                           "--report-dir", str(report), "--measure", measure, "--stages", stages])
+                           "--report-dir", str(report), "--measure", measure, "--stages", stages]
+                          + (["--ladder", ladder] if ladder else []))
             if prof is not None:
                 prof.disable()
             total = time.perf_counter() - t0
@@ -260,6 +263,22 @@ def table(results: list[dict]) -> str:
                                         f"{sum(by[(c, e)]['ladder_s'] for c in caps if (c, e) in by):.1f} / "
                                         f"{sum(by[(c, e)].get('boxes_s', 0.0) for c in caps if (c, e) in by):.2f} / "
                                         f"{sum(by[(c, e)]['total_s'] for c in caps if (c, e) in by):.1f}" for e in engines) + " |")
+    pairs = [(a, b) for a, b in (("batch-cupy-pertrack", "batch-cupy-device"), ("batch-cupy", "batch-cupy-device")) if a in engines and b in engines]
+    if pairs:                                                  # phase 8P: host arrays against device arrays, side by side
+        a, b = pairs[0]
+        L += ["", f"## Stages 2 / 3: {a} against {b} (ladder seconds, whole run, pinned rows, stage fallbacks)", "",
+              f"| capture | ladder s {a} | ladder s {b} | x | run s {a} | run s {b} | pinned {a} / {b} | stage fallbacks {a} / {b} |",
+              "|---|---:|---:|---:|---:|---:|---|---|"]
+        for c in caps:
+            ra, rb = by.get((c, a)), by.get((c, b))
+            if ra is None or rb is None:
+                continue
+            L.append(f"| {c[:44]} | {ra['ladder_s']:.1f} | {rb['ladder_s']:.1f} | {ra['ladder_s'] / max(rb['ladder_s'], 1e-3):.1f} | "
+                     f"{ra['total_s']:.1f} | {rb['total_s']:.1f} | {'ok' if ra['pinned_ok'] else 'DIFF ' + str(ra['n_diffs'])} / "
+                     f"{'ok' if rb['pinned_ok'] else 'DIFF ' + str(rb['n_diffs'])} | {ra.get('stage_fallbacks', 0)} / {rb.get('stage_fallbacks', 0)} |")
+        sa = sum(by[(c, a)]['ladder_s'] for c in caps if (c, a) in by and (c, b) in by)
+        sb = sum(by[(c, b)]['ladder_s'] for c in caps if (c, a) in by and (c, b) in by)
+        L.append(f"| **sum** | {sa:.1f} | {sb:.1f} | {sa / max(sb, 1e-3):.1f} | | | | |")
     L += ["", "## Per waveform and stage (own seconds; calls / ran; seconds of signal cut; s per signal-second)", ""]
     for e in engines:
         L += [f"### {e}", "", "| capture | waveform / stage | calls | ran | seconds | signal s | s per signal s |", "|---|---|---:|---:|---:|---:|---:|"]
