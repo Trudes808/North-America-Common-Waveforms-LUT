@@ -174,6 +174,7 @@ def symbol_lines(audio, fs: float):
     df = fs / nfft
     ratio = np.zeros((B, len(DIGITAL_RATES_HZ)))
     near0 = np.ones((B, len(DIGITAL_RATES_HZ)))
+    cols, parts = [], []                    # (which, rate index) and its (B,) device values: one transfer at the end
     for j, R in enumerate(DIGITAL_RATES_HZ):
         if R * 1.07 >= 0.5 * fs:
             continue
@@ -183,7 +184,8 @@ def symbol_lines(audio, fs: float):
         kb = xp.argmax(Pc, axis=1)
         pk = xp.take_along_axis(Pc, kb[:, None], axis=1)[:, 0]
         flo = xp.median(P[:, xp.asarray(fl)], axis=1) / math.log(2.0)
-        ratio[:, j] = to_host(pk / xp.maximum(flo, 1e-30))
+        cols.append((0, j))
+        parts.append((pk / xp.maximum(flo, 1e-30)).astype(xp.float64))
         K = int((Na - 2) / (fs / R)) - 1
         if K < 16:
             continue
@@ -197,7 +199,12 @@ def symbol_lines(audio, fs: float):
         w = (t - i0).astype(xp.float32)
         s = xp.take_along_axis(audio, i0, axis=1) * (1 - w) + xp.take_along_axis(audio, i0 + 1, axis=1) * w
         A = row_percentiles(xp.abs(s), (95,))[0]
-        near0[:, j] = to_host((xp.abs(s) < 0.12 * A[:, None]).mean(axis=1))
+        cols.append((1, j))
+        parts.append((xp.abs(s) < 0.12 * A[:, None]).mean(axis=1).astype(xp.float64))
+    if parts:                               # phase 8F3: one transfer (was two reads per rate)
+        h = to_host(xp.stack(parts, axis=1))
+        for i, (which, j) in enumerate(cols):
+            (ratio if which == 0 else near0)[:, j] = h[:, i]
     return ratio, near0
 
 
@@ -231,8 +238,10 @@ def search(fe: NwrFront) -> dict:
     env = np.array([log10_binom_sf(int(ki), K, 2 * PAIR_DELTA) for ki in k]) if K else np.zeros(B)
     a = fe.audio
     absa = xp.abs(a)
-    p50, p99, p999 = (to_host(v).astype(np.float64) for v in row_percentiles(absa, (50, 99, 99.9)))
-    q = to_host((absa < (0.2 * xp.asarray(p99.astype(np.float32)))[:, None]).mean(axis=1)).astype(np.float64)
+    pc = row_percentiles(absa, (50, 99, 99.9))
+    q = (absa < (0.2 * pc[1])[:, None]).mean(axis=1)               # 0.2 x the float32 p99, as it always was
+    p50, p99, p999, q = to_host(xp.stack([pc[0].astype(xp.float64), pc[1].astype(xp.float64), pc[2].astype(xp.float64),
+                                          q.astype(xp.float64)]))   # phase 8F3: one transfer (was four)
     band = voice_band_ratio(fe)
     lines, near0 = symbol_lines(a, fe.fs_audio)
     wat = tone_track(a, fe.fs_audio, WAT_HZ)
@@ -313,27 +322,46 @@ class NoaaWeatherRadioVerifier(Verifier):
         ps = [e.log10_p for e in events if e.window and e.log10_p is not None]
         return min(ps) if ps else None
 
+    # phase 8F3: the batched contract, native. The rows of a call are grouped by length; each group is one front end and
+    # one search (every test per row; the SAME bursts of each row demodulated as alone: same.search(rows_per_group=1));
+    # verify_iq is the one-row case. The handoff names the row of the batched search (`_row`).
+    rows_native = True
+    row_bytes_factor = 24.0           # pool peak of one call / its rows' bytes (measured: tools/audit_gpu_stages.py)
+
+    def verify_rows(self, X, fs, rows):
+        from ...core.ble.rows import by_length, stack_rows
+        out = [None] * len(rows)
+        for n, ids in by_length(rows, X).items():
+            fe = front_end(stack_rows(X, ids, n), fs)
+            r = search(fe)
+            for b, i in enumerate(ids):
+                out[i] = self._result(fe, r, b, n, fs, rows[i].fc)
+        return out
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
-        r = search(fe)
-        good, ok, bad = decide(r, 0)
-        env = float(r["log10_env"][0])
-        events = [self.window_event(fc, 0.0, int(iq.shape[-1]) / fs, log10_p=(max(env, LOG10_FLOOR) if good else None),
-                                    stats={"pairs": int(r["K"]), "agree": int(r["k"][0])})]
+        return self._result(fe, search(fe), 0, int(iq.shape[-1]), fs, fc)
+
+    def _result(self, fe, r, b: int, n: int, fs: float, fc: float):
+        """The VerifyResult of row b of a (batched) front end and search (n samples at fs)."""
+        good, ok, bad = decide(r, b)
+        env = float(r["log10_env"][b])
+        events = [self.window_event(fc, 0.0, n / fs, log10_p=(max(env, LOG10_FLOOR) if good else None),
+                                    stats={"pairs": int(r["K"]), "agree": int(r["k"][b])})]
         pfa = self.bound_events(events, {})
-        j = int(np.argmax(r["lines"][0]))
-        meas = {"carrier_offset_hz": round(float(r["f_off"][0])), "channel_mhz": round(fc / 1e6, 4),
-                "deviation_p999_hz": round(float(r["dev_p999"][0])), "deviation_p50_hz": round(float(r["dev_p50"][0])),
-                "voice_band_db": round(10 * math.log10(max(float(r["band"][0]), 1e-12)), 1),
-                "envelope_pairs": int(r["K"]), "envelope_agree": int(r["k"][0]), "log10_noise_bound": round(env, 1),
-                "digital_line_db": round(10 * math.log10(max(float(r["lines"][0][j]), 1e-12)), 1),
-                "digital_line_rate_hz": DIGITAL_RATES_HZ[j], "symbol_near0": round(float(r["near0"][0][j]), 3),
-                "level_q": round(float(r["level_q"][0]), 3), "wat_fill": round(float(r["wat_fill"][0]), 3),
-                "wat_hz": (round(float(r["wat_hz"][0]), 2) if np.isfinite(r["wat_hz"][0]) else None),
-                "same_sync_bursts": int(r["same_hits"][0])}
+        j = int(np.argmax(r["lines"][b]))
+        meas = {"carrier_offset_hz": round(float(r["f_off"][b])), "channel_mhz": round(fc / 1e6, 4),
+                "deviation_p999_hz": round(float(r["dev_p999"][b])), "deviation_p50_hz": round(float(r["dev_p50"][b])),
+                "voice_band_db": round(10 * math.log10(max(float(r["band"][b]), 1e-12)), 1),
+                "envelope_pairs": int(r["K"]), "envelope_agree": int(r["k"][b]), "log10_noise_bound": round(env, 1),
+                "digital_line_db": round(10 * math.log10(max(float(r["lines"][b][j]), 1e-12)), 1),
+                "digital_line_rate_hz": DIGITAL_RATES_HZ[j], "symbol_near0": round(float(r["near0"][b][j]), 3),
+                "level_q": round(float(r["level_q"][b]), 3), "wat_fill": round(float(r["wat_fill"][b]), 3),
+                "wat_hz": (round(float(r["wat_hz"][b]), 2) if np.isfinite(r["wat_hz"][b]) else None),
+                "same_sync_bursts": int(r["same_hits"][b])}
         ev = ("; ".join(ok) + f", log10 Pfa {pfa:.1f} (floor {LOG10_FLOOR:.0f}: other NBFM voice on the channel)") if good \
             else "not NWR: " + "; ".join(bad)
-        handoff = {"same_sync_bursts": int(r["same_hits"][0]), "_front_end": fe, "_search": r}
+        handoff = {"same_sync_bursts": int(r["same_hits"][b]), "_front_end": fe, "_search": r, "_row": b}
         return self.result(pfa, score=-(pfa if pfa is not None else 0.0), evidence=ev, measurements=meas, handoff=handoff,
                            events=events)
 

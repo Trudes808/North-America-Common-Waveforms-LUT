@@ -302,7 +302,7 @@ def test_bluetooth_rows_equal_rows_alone(wid, backend):
 
 # ------------------------------------------------------------------------------------------------ phase 8F3: broadcast
 # the broadcast waveforms whose verify_rows / demod_rows are native (the family's commits add theirs here)
-BROADCAST_NATIVE = ("hd_radio_fm", "fm_broadcast")
+BROADCAST_NATIVE = ("hd_radio_fm", "fm_broadcast", "noaa_weather_radio")
 BROADCAST_NATIVE_DEMOD = ("hd_radio_fm",)
 
 
@@ -351,10 +351,11 @@ def test_broadcast_rows_equal_rows_alone(wid, backend):
         _floats_close(_evs(r.events), _evs(a.events), "events")
         _floats_close(r.search, a.search, "search")
         _floats_close(r.measurements, a.measurements, "measurements")
-    for r, (_, _, fc) in zip(alone, cuts):
+    for r, (_, _, fc) in zip(alone + got, cuts + cuts):
         r.handoff.setdefault("fs_hz", fs)
         r.handoff.setdefault("fc_hz", fc)
-    drows = [StageRow(em=None, fc=fc, n_valid=len(y), ver=v) for (y, _, fc), v in zip(cuts, alone)]
+    # stage 3 on the batch's own verify results (their handoffs name rows of the batched front ends, as in the pipeline)
+    drows = [StageRow(em=None, fc=fc, n_valid=len(y), ver=v) for (y, _, fc), v in zip(cuts, got)]
     assert dem.rows_native == (wid in BROADCAST_NATIVE_DEMOD)
     dg = dem.demod_rows(X, fs, drows)
     for d, x, (_, _, fc), v in zip(dg, X, cuts, alone):
@@ -364,4 +365,5 @@ def test_broadcast_rows_equal_rows_alone(wid, backend):
         assert abs(d.integrity_bits - a.integrity_bits) <= 1e-6
         _floats_close(d.fields, a.fields, "fields")
         _floats_close(_evs(d.events), _evs(a.events), "demod events")
-    assert any(d.ok for d in dg)
+    if registry.synth(wid).confirm_min_snr_db < 90:      # (NOAA's test signal carries no SAME: it never confirms)
+        assert any(d.ok for d in dg)
