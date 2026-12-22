@@ -34,6 +34,13 @@ ROOT = Path(__file__).resolve().parents[1]
 PRE_CORRECTION = "ebd0f8a"          # the per-entry library as split from f60ea81, before the corrections
 ABSENT = "<absent>"
 
+# Records added to the library after the frozen states (the audit trail: a record cannot appear silently). The frozen
+# records keep being compared field by field; each record here must exist, be a library-only record (`new: true`,
+# outside the band-plan view) and pass its own check (test_added_records_* below).
+ADDED_SINCE_FREEZE = {
+    "ism900_fhss_beacon_a": "wave 3B round 3 (2026-12-22): the unidentified 9.6 kBd FHSS 2-FSK beacon of ISM 900, its hop grid as the raster",
+}
+
 
 def flat_diff(old_entries: list[dict], new_entries: list[dict]) -> list[dict]:
     """Every leaf that differs between two entry lists: {entry, path ("a/b/c"), old, new}; dicts are walked key by key,
@@ -80,14 +87,55 @@ def _phase2a_waveforms(entries: list[dict]) -> list[dict]:
     return out
 
 
+def _frozen_only(entries: list[dict]) -> list[dict]:
+    """The entries of a loaded library without the records added since the freeze (ADDED_SINCE_FREEZE)."""
+    return [e for e in entries if e["id"] not in ADDED_SINCE_FREEZE]
+
+
+def test_added_records_are_listed():
+    """Every record the library holds is a frozen one or listed in ADDED_SINCE_FREEZE, and every listed one exists."""
+    want = {e["id"] for e in json.loads((DATA / "library_corrected.json").read_text())["library"]["entries"]}
+    got = {e["id"] for e in L.load_library()["entries"]}
+    assert got - want == set(ADDED_SINCE_FREEZE), "a record appeared without being listed (or a listed one is missing)"
+    assert not (set(ADDED_SINCE_FREEZE) & want)
+
+
+def test_added_records_are_library_only_and_name_registered_waveforms():
+    from nacw.core import registry
+    lib = L.entry_by_id(L.load_library())
+    band_plan = {e["id"] for e in L.load_manifest()["entries"]}
+    for rid in ADDED_SINCE_FREEZE:
+        e = lib[rid]
+        assert e.get("new") is True and rid not in band_plan
+        assert e["waveforms"] and e["source"] and e.get("notes")
+        for w in e["waveforms"]:
+            assert registry.verifier(w) is not None and registry.demodulator(w) is not None and registry.synth(w) is not None, w
+
+
+def test_added_record_ism900_fhss_beacon_a_matches_its_waveform():
+    """The beacon's record carries the waveform's own grid (raster, band edges at the outer channels) and rate, so
+    stage 1 reaches its hop boxes and the splitter cuts wide boxes on the grid."""
+    from nacw.core import fhss_beacon as fb
+    e = L.entry_by_id(L.load_library())["ism900_fhss_beacon_a"]
+    assert e["raster"]["spacing_hz"] == pytest.approx(fb.GRID_STEP, abs=1e-3)
+    assert e["raster"]["offset_hz"] == pytest.approx(fb.GRID_F0, abs=1e-3)
+    lo, hi = e["freq_ranges_hz"][0]
+    assert lo < fb.GRID_F0 + fb.K_LO * fb.GRID_STEP and hi > fb.GRID_F0 + fb.K_HI * fb.GRID_STEP
+    assert hi - lo < 1.05 * (fb.K_HI - fb.K_LO + 1) * fb.GRID_STEP
+    assert e["descriptor"]["symbol_rate_hz"][0]["value"] == pytest.approx(fb.RATE, rel=1e-4)
+    assert e["waveforms"] == ["ism900_fhss_beacon_a"]
+    assert "unidentified" in e["name"].lower() and "unidentified" in e["notes"].lower()
+    assert "ism900_fhss_beacon_a" not in L.entry_by_id(L.load_library())["ism_900_generic"].get("waveforms", [])
+
+
 def test_library_equals_corrected_frozen():
     want = json.loads((DATA / "library_corrected.json").read_text())["library"]
     new = L.load_library()
-    assert [e["id"] for e in new["entries"]] == [e["id"] for e in want["entries"]]
-    assert same(want["entries"], _json(_phase2a_waveforms(new["entries"])), "entries") == []
+    assert [e["id"] for e in _frozen_only(new["entries"])] == [e["id"] for e in want["entries"]]
+    assert same(want["entries"], _json(_phase2a_waveforms(_frozen_only(new["entries"]))), "entries") == []
     assert same({k: v for k, v in want.items() if k != "entries"},
                 _json({k: v for k, v in new.items() if (not k.startswith("_") or k == "_off_air") and k != "entries"}), "top") == []
-    assert new["_library_counts"] == {"extended": 55, "new": 21}
+    assert new["_library_counts"] == {"extended": 55, "new": 21 + len(ADDED_SINCE_FREEZE)}
 
 
 def test_band_plan_view_equals_corrected_frozen():
@@ -98,11 +146,12 @@ def test_band_plan_view_equals_corrected_frozen():
 def test_difference_from_f60ea81_is_exactly_the_applied_corrections():
     old = json.loads((DATA / "library_f60ea81.json").read_text())["library"]
     new = L.load_library()
-    assert [e["id"] for e in new["entries"]] == [e["id"] for e in old["entries"]]       # nothing added, removed or reordered
+    new_entries = _frozen_only(new["entries"])
+    assert [e["id"] for e in new_entries] == [e["id"] for e in old["entries"]]   # nothing removed or reordered; additions listed
     assert same({k: v for k, v in old.items() if k != "entries"},
                 {k: v for k, v in new.items() if not k.startswith("_") and k != "entries"}, "top") == []
     listed = json.loads((DATA / "library_corrections_applied.json").read_text())["changes"]
-    got = flat_diff(old_with_waveforms(old["entries"]), _json(_phase2a_waveforms(new["entries"])))
+    got = flat_diff(old_with_waveforms(old["entries"]), _json(_phase2a_waveforms(new_entries)))
     key = lambda d: (d["entry"], d["path"])
     assert sorted(map(key, got)) == sorted(map(key, listed))
     want = {key(d): (d["old"], d["new"]) for d in listed}
@@ -145,7 +194,7 @@ def test_split_from_f60ea81_from_git():
 def test_library_checks_clean(capsys):
     assert L.check_manifest(L.load_library()) == 0
     assert L.check_manifest(L.load_manifest()) == 0
-    assert "76 entries, 0 problems" in capsys.readouterr().out
+    assert f"{76 + len(ADDED_SINCE_FREEZE)} entries, 0 problems" in capsys.readouterr().out
 
 
 def test_every_entry_file_starts_with_its_id():

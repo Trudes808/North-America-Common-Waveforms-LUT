@@ -80,15 +80,17 @@ def test_default_verify_rows_is_the_per_row_loop(wid):
 
 BLUETOOTH = ["ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluetooth_le_data"]
 # the waveforms with a native verify_rows / demod_rows, by the package that converted them: phase 8P (ATSC's verifier),
-# phase 8F1 (the four Bluetooth waveforms, both stages), phase 8F2 (the cellular family), phase 8F3 (broadcast), phase 8F4
-# (Wi-Fi). A waveform joins these lists in the commit that makes it native, so the lists are the record of what is batched.
+# phase 8F1 (the four Bluetooth waveforms, both stages), phase 8F2 (the cellular family), phase 8F3 (broadcast), wave 3B
+# (the ISM 900 beacon), phase 8F4 (Wi-Fi). A waveform joins these lists in the commit that makes it native, so the lists
+# are the record of what is batched.
 BROADCAST_V = ["eas_same_afsk", "fm_broadcast", "hd_radio_fm", "noaa_weather_radio"]
 BROADCAST_D = ["hd_radio_fm"]
 WIFI_FRONT_END = ["wifi_awdl_apple", "wifi_direct_nan", "wifi_eht_80211be", "wifi_he_80211ax", "wifi_ht_80211n",
                   "wifi_ofdm_80211ag", "wifi_vht_80211ac"]                     # phase 8F4: the shared OFDM front end
 NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V
-                       + WIFI_FRONT_END)
-NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + WIFI_FRONT_END)
+                       + ["ism900_fhss_beacon_a"] + WIFI_FRONT_END)
+NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + ["ism900_fhss_beacon_a"]
+                      + WIFI_FRONT_END)
 
 
 def test_native_declarations():
