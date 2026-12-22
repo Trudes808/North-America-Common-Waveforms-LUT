@@ -209,6 +209,15 @@ class Cupti:
             self._enable(1)
             self.active = True
 
+    def snapshot(self) -> dict:
+        """The counts since start() or the last snapshot(), and start again (one stage of a call)."""
+        out = {"counts": dict(self.counts), "bytes": dict(self.bytes),
+               "sites": {k: dict(v.most_common(12)) for k, v in self.sites.items()},
+               "site_bytes": {k: dict(v.most_common(12)) for k, v in self.site_bytes.items()}}
+        self.counts, self.bytes = Counter(), Counter()
+        self.sites, self.site_bytes = defaultdict(Counter), defaultdict(Counter)
+        return out
+
     def stop(self) -> dict:
         if self.ok:
             self.active = False
@@ -452,7 +461,7 @@ def clear_result_caches() -> None:
         o.clear()
 
 
-def call_stages(wid: str, make_em, sync, run_demod: bool = True):
+def call_stages(wid: str, make_em, sync, run_demod: bool = True, mid=None):
     """Stage 2, then stage 3 when stage 2 verified (or the waveform has no verifier), as cascade.run_stages calls them
     (one BLAS thread): (v, d, seconds of verify, seconds of demod, recorded exceptions, signal seconds, em)."""
     from nacw.core import registry
@@ -475,6 +484,8 @@ def call_stages(wid: str, make_em, sync, run_demod: bool = True):
                         "tb": traceback.format_exc()[-1500:]})
         sync()
         tv = time.perf_counter() - t0
+        if mid is not None:
+            mid()
         if run_demod and dem is not None and (v is None or v.verified):
             t0 = time.perf_counter()
             try:
@@ -528,11 +539,21 @@ class Meter:
         out["repeat_same"] = summarize(v2, d2) == out["result"]
         if device and self.count:
             hooks = ConversionHooks()
-            if self.cupti is not None and self.cupti.ok:
+            parts = []
+            cu_ok = self.cupti is not None and self.cupti.ok
+            if cu_ok:
                 self.cupti.start()
             with hooks.installed():
-                v3, d3, tv3, td3, rec3, _, _ = call_stages(wid, make_em, sync)
-            out["cupti"] = self.cupti.stop() if (self.cupti is not None and self.cupti.ok) else None
+                v3, d3, tv3, td3, rec3, _, _ = call_stages(wid, make_em, sync, mid=(lambda: parts.append(self.cupti.snapshot())) if cu_ok else None)
+            if cu_ok:
+                parts.append(self.cupti.stop())
+                out["cupti_v"], out["cupti_d"] = parts[0], parts[1]
+                out["cupti"] = {"counts": dict(Counter(parts[0]["counts"]) + Counter(parts[1]["counts"])),
+                                "bytes": dict(Counter(parts[0]["bytes"]) + Counter(parts[1]["bytes"])),
+                                "sites": {k: dict(Counter(parts[0]["sites"].get(k, {})) + Counter(parts[1]["sites"].get(k, {})))
+                                          for k in set(parts[0]["sites"]) | set(parts[1]["sites"])}}
+            else:
+                out["cupti"] = None
             out["explicit"] = hooks.summary()
             out["counted_s"] = round(tv3 + td3, 4)
             out["counted_same"] = summarize(v3, d3) == out["result"]
@@ -1135,6 +1156,37 @@ def run_batch(a) -> int:
 
 
 
+
+# ============================================================================================ live replays: today's stage-2/3 cost
+def run_live(a) -> int:
+    """The live loop on the replay bands of tools/evaluate_live_realtime.py, the backlog worked off (budget --budget x
+    real time, --loops loops), stage 1 batched on CuPy, stages 2 / 3 as they run today (host arrays); seconds per
+    waveform and stage from the same timers as tools/bench_ladder.py (every Verifier.verify / Demodulator.demod call,
+    the spot checks', split children's and identity-linked searches' included)."""
+    import cupy
+
+    from nacw.core.backend import free_pools
+    from tools import bench_ladder as bl
+    from tools import evaluate_live_realtime as lr
+    os.environ["NACW_BACKEND"] = "cupy"
+    sync = (lambda: cupy.cuda.Device().synchronize())
+    for band in a.bands:
+        stem, cap = lr.load_band(band)
+        load0 = machine_load()
+        with bl.instrumented(sync) as (clock, phases):
+            live, res, wall, m = lr.run(stem, cap, a.budget, a.loops, "batch", split=(band == "lmr800"))
+        stages = {f"{w}/{s}": {k: (round(v, 4) if isinstance(v, float) else v) for k, v in r.items()} for (w, s), r in sorted(clock.rows.items())}
+        rec = {"kind": "live", "band": band, "capture": stem, "budget": a.budget, "loops": a.loops, "wall_s": round(wall, 2),
+               "stages_s": round(sum(r["s"] for r in clock.rows.values()), 2), "live_seconds": {k: round(v, 3) for k, v in live.seconds.items()},
+               "stages": stages, "load_before": load0, "load_after": machine_load()}
+        with open(a.out, "a") as fh:
+            fh.write(json.dumps(rec, default=str) + "\n")
+        top = sorted(stages.items(), key=lambda kv: -kv[1]["s"])[:5]
+        print(f"{band:10s} wall {wall:7.1f} s  stages 2/3 {rec['stages_s']:7.1f} s  top: " + ", ".join(f"{k} {v['s']:.1f}" for k, v in top), flush=True)
+        free_pools()
+    return 0
+
+
 # ============================================================================================ tables
 def _load(paths: list) -> dict:
     """Records of the given JSON-lines files by kind; a later record of the same (waveform, case / call) replaces an
@@ -1391,7 +1443,14 @@ def main(argv=None) -> int:
     tb = sub.add_parser("table", help="markdown tables from the JSON-lines files of the other sub-commands")
     tb.add_argument("--inputs", nargs="+", required=True, help="later files replace earlier records of the same case")
     tb.add_argument("--out", default=None)
+    lv = sub.add_parser("live", help="today's stage-2/3 seconds per waveform in the live replays (backlog worked off)")
+    lv.add_argument("--bands", nargs="*", default=["fm_sweep", "lte700", "ism100", "lmr800"])
+    lv.add_argument("--budget", type=float, default=1000.0)
+    lv.add_argument("--loops", type=int, default=3)
+    lv.add_argument("--out", required=True)
     a = ap.parse_args(argv)
+    if a.cmd == "live":
+        return run_live(a)
     if a.cmd == "table":
         return run_table(a)
     if a.cmd == "batch":
