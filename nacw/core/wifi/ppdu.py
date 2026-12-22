@@ -406,7 +406,7 @@ def front_end(iq, fs: float, max_candidates: int | None = None) -> Ppdus:
     keep = lp["ok"]
     # duplicates: the same L-LTF found from two plateaus, or a plateau inside an earlier PPDU (HT-STF, data)
     key = rows * (N + 1) + abs_ltf
-    order = xp.argsort(xp.where(keep, key, xp.iinfo(xp.int64).max))
+    order = xp.argsort(xp.where(keep, key, xp.iinfo(xp.int64).max), kind="stable")   # equal keys: the first plateau, on both backends
     kept_sorted = keep[order]
     k_rows, k_ltf, k_end = rows[order], abs_ltf[order], end[order]
     prev_row = xp.concatenate([xp.full(1, -1, dtype=xp.int64), k_rows[:-1]])

@@ -190,3 +190,25 @@ def test_despread_device_repeatable(cp):
     h = dsss.despread(x, t)
     assert int(a.count.get()) == int(h.count)
     np.testing.assert_allclose(float(a.phase.get()), float(h.phase), atol=1e-3)
+
+
+# ------------------------------------------------------------------------------------------------ tied sorts
+@pytest.mark.parametrize("backend", ["numpy", pytest.param("cupy", marks=pytest.mark.gpu)])
+def test_pss_candidates_ties_in_index_order(backend):
+    """core/nr/ssb.pss_candidates sorts the pre-detection statistic with kind="stable": exact zeros (symbols past the
+    data) tie, and NumPy's default sort orders ties differently from CuPy's (stable) one above 16 entries."""
+    from types import SimpleNamespace
+
+    from nacw.core.nr import ssb
+    xp = np
+    if backend == "cupy":
+        import cupy as xp
+    q = xp.zeros((2, 10, 3, 64), dtype=xp.float32)
+    q[0, 2, 1, 5] = 1.0
+    c = ssb.pss_candidates(SimpleNamespace(Y=q), k_max=8, q=q)
+    sym = c.sym.get() if hasattr(c.sym, "get") else c.sym
+    nid = c.nid2.get() if hasattr(c.nid2, "get") else c.nid2
+    flat = sym * 3 + nid
+    assert flat[0] == 2 * 3 + 1
+    assert list(flat[1:8]) == [i for i in range(21) if i != 7][:7]
+    assert list(flat[8:16]) == list(range(8))
