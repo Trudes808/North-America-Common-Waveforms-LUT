@@ -918,11 +918,12 @@ def run_bench(a) -> int:
 
 
 # ============================================================================================ real captures: recorded calls replayed
-def select_calls(path: Path, per_group: int, near: int) -> list[dict]:
+def select_calls(path: Path, per_group: int, near: int, fill: int = 0) -> list[dict]:
     """The recorded calls worth replaying: per (capture, waveform) up to `per_group` that reached VERIFIED or CONFIRMED and
-    up to `near` that did not verify with a bound between -8 and 0 (near the -4 threshold); each distinct emission once."""
+    up to `near` that did not verify with a bound between -8 and 0 (near the -4 threshold); each distinct emission once.
+    `fill`: a group with none of those gets up to `fill` other calls in which the stage ran (attempted)."""
     seen = set()
-    groups: dict = defaultdict(lambda: {"good": [], "near": []})
+    groups: dict = defaultdict(lambda: {"good": [], "near": [], "other": []})
     for line in path.read_text().splitlines():
         c = json.loads(line)
         key = (c["capture"], c["waveform"], round(c["f_lo"]), round(c["f_hi"]), c["t0"], c["t1"], json.dumps(c.get("spans")))
@@ -936,9 +937,13 @@ def select_calls(path: Path, per_group: int, near: int) -> list[dict]:
             g["good"].append(c)
         elif lp is not None and -8.0 <= lp <= 0.0:
             g["near"].append(c)
+        elif (res.get("v") or {}).get("attempted") or (res.get("d") or {}).get("attempted"):
+            g["other"].append(c)
     out = []
     for (cap, wid), g in sorted(groups.items()):
         out += g["good"][:per_group] + g["near"][:near]
+        if not g["good"] and not g["near"]:
+            out += g["other"][:fill]
     return out
 
 
@@ -961,7 +966,7 @@ def real_factory(call: dict, capiq, device: bool):
 def run_real(a) -> int:
     from nacw.core.backend import free_pools
     from nacw.core.capture import CaptureIQ
-    calls = select_calls(Path(a.calls), a.per_group, a.near)
+    calls = select_calls(Path(a.calls), a.per_group, a.near, a.fill)
     if a.waveforms:
         calls = [c for c in calls if c["waveform"] in a.waveforms]
     print(f"{len(calls)} calls to replay", flush=True)
@@ -1500,6 +1505,7 @@ def main(argv=None) -> int:
     r.add_argument("--calls", required=True, help="the --record file of `bench`")
     r.add_argument("--per-group", type=int, default=6, help="verified / confirmed calls per (capture, waveform)")
     r.add_argument("--near", type=int, default=3, help="unverified calls with a bound in [-8, 0] per (capture, waveform)")
+    r.add_argument("--fill", type=int, default=0, help="for a (capture, waveform) with no verified or near call: this many other calls that ran")
     r.add_argument("--waveforms", nargs="*")
     r.add_argument("--reps", type=int, default=3)
     r.add_argument("--no-count", action="store_true")
