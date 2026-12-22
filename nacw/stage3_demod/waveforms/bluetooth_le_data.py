@@ -19,6 +19,7 @@ import time
 import numpy as np
 
 from ...core.ble import le_phy
+from ...core.ble.rows import stack_rows
 from ...core.types import DemodResult, Event, Payload
 from ...stage2_verify.waveforms import bluetooth_le_data as s2
 from ..base import CONFIRM_BITS, Demodulator, joint_from, usable_handoff
@@ -40,27 +41,56 @@ def link_check(events: list, search: dict) -> tuple[float, bool, bool]:
 
 def decode_le_data(y, fs: float, fc: float, handoff: dict | None = None) -> DemodResult:
     """The links of one channel. Events (phase 5F): every counted packet with a CRCInit (as the verifier's), placed;
-    link_check gives the figure for the band and for any subset."""
+    link_check gives the figure for the band and for any subset. One row of decode_le_data_rows."""
+    return decode_le_data_rows([y], fs, [fc], [handoff])[0]
+
+
+def decode_le_data_rows(Y, fs: float, fcs: list, handoffs: list) -> list[DemodResult]:
+    """decode_le_data on every row of a stage call (phase 8F1): rows with the verifier's packets (a usable handoff) are
+    read from them; the others are searched at both rates in one batched front end and packet search per length (one
+    row alone: the stage file's front_end / search, the names a test counts); each row's result on the host."""
     t0 = time.time()
+    src: list = [None] * len(Y)
+    need: dict = {}
+    for i, (fc, h) in enumerate(zip(fcs, handoffs)):
+        if h is not None and "_packets" in h:
+            rate, pk, n_win, fe = h["rate_hz"], h["_packets"], h["windows"], h.get("_front_end")
+            conf, b, kind = s2.links(pk, rate)
+            src[i] = (rate, pk, n_win, b, conf, kind, fe)
+        else:
+            need.setdefault(int(Y[i].shape[-1]), []).append(i)
+    for n, ids in need.items():
+        best: dict = {}
+        chs = [le_phy.channel_index(fcs[i]) for i in ids]
+        for r in s2.RATES:
+            if len(ids) == 1:
+                fe_ = s2.front_end(Y[ids[0]], fs, r)
+                found = [(fe_, s2.search(fe_, r, chs[0]))]
+            else:
+                F, fronts = s2.front_end_rows(stack_rows(Y, ids, n), fs, r)
+                found = list(zip(fronts, s2.search_rows(F, fronts, r, chs)))
+            for i, (fe_, (p_, nw)) in zip(ids, found):
+                c_, b_, k_ = s2.links(p_, r)
+                if i not in best or (b_ is not None and (best[i][3] is None or b_ < best[i][3])):
+                    best[i] = (r, p_, nw, b_, c_, k_, fe_)
+        for i in ids:
+            src[i] = best[i]
+    out = [_decoded(fc, *x) for fc, x in zip(fcs, src)]
+    dt = (time.time() - t0) / max(len(out), 1)
+    for d in out:
+        d.seconds = dt
+    return out
+
+
+def _decoded(fc, rate, pk, n_win, b, conf, kind, fe) -> DemodResult:
     d = DemodResult(WAVEFORM_ID)
     ch = le_phy.channel_index(fc)
-    if handoff is not None and "_packets" in handoff:
-        rate, pk, n_win, fe = handoff["rate_hz"], handoff["_packets"], handoff["windows"], handoff.get("_front_end")
-        conf, b, kind = s2.links(pk, rate)
-    else:
-        best = None
-        for r in s2.RATES:
-            fe_ = s2.front_end(y, fs, r)
-            p_, nw = s2.search(fe_, r, ch)
-            c_, b_, k_ = s2.links(p_, r)
-            if best is None or (b_ is not None and (best[3] is None or b_ < best[3])):
-                best = (r, p_, nw, b_, c_, k_, fe_)
-        rate, pk, n_win, b, conf, kind, fe = best
+    n_cand = le_phy.candidates(pk)
     good = s2.good_packets(pk, rate)
     d.search = dict(s2.search_size(good), rate=rate, n_win=int(n_win))
     d.events = s2.packet_events(fe, [p for p in good if p.crc_init is not None], fc, rate) if fe is not None else []
-    d.n_tried = len(pk)
-    fields = {"channel_index": ch, "phy": f"LE {rate / 1e6:.0f}M", "links": {}, "candidates": len(pk)}
+    d.n_tried = n_cand
+    fields = {"channel_index": ch, "phy": f"LE {rate / 1e6:.0f}M", "links": {}, "candidates": n_cand}
     for aa, v in sorted(conf.items(), key=lambda kv: -kv[1]["agree"]):
         ps = [p for p in pk if p.aa == aa]
         ok_pk = [p for p in ps if p.crc_init == v["crc_init"]]
@@ -86,10 +116,10 @@ def decode_le_data(y, fs: float, fc: float, handoff: dict | None = None) -> Demo
         d.evidence = (f"LE {rate / 1e6:.0f}M on channel {ch}: {len(conf)} links ({kind}), {d.integrity_bits:.0f} integrity bits; "
                       + ", ".join(f"{a} {x['crc_ok']} PDUs" for a, x in list(fields["links"].items())[:3]))
     else:
-        d.depth = "D1" if pk else ""
-        d.evidence = f"{len(pk)} LE preambles, no access address with two distinct PDUs on one CRCInit"
-    d.seconds = time.time() - t0
+        d.depth = "D1" if n_cand else ""
+        d.evidence = f"{n_cand} LE preambles, no access address with two distinct PDUs on one CRCInit"
     return d
+
 
 
 class BluetoothLeData(Demodulator):
@@ -148,6 +178,14 @@ class BluetoothLeData(Demodulator):
         lp = math.log10(max(int(n_known), 1)) - 32 * s2.LOG10_2
         return joint_from([Event(0.0, 0.0, 0.0, 0.0, log10_p=lp, bits=24.0) for _ in pk], int(search.get("n_win", len(pk))),
                           int(search.get("n_win", len(pk)))), True, False
+
+    # phase 8F1: native rows (rows without the verifier's packets searched in one batch per length)
+    rows_native = True
+    row_bytes_factor = 2.0             # the rows' own cut and handoff arrays are held anyway (measured <= 1.8)
+
+    def demod_rows(self, X, fs, rows):
+        Y = [X[r] if not row.n_valid or len(X[r]) == row.n_valid else X[r][: row.n_valid] for r, row in enumerate(rows)]
+        return decode_le_data_rows(Y, fs, [row.fc for row in rows], [usable_handoff(row.ver, row.fc, fs) for row in rows])
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_le_data(iq, fs, fc, usable_handoff(ver, fc, fs))

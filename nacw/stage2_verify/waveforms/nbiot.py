@@ -88,7 +88,7 @@ def search(x, fs: float, n_valid=None):
         if F < MIN_FRAMES:
             out.append({"frames": F})
             continue
-        d = bounds(row, st["NF"], st["fs_z"])
+        d = bounds(row, st["NF"], st["fs_z"])             # NF, fs_z: the same in every part (one input rate)
         hyp = int(row[11])
         par, t0 = hyp // 4, hyp % 4
         k = int(row[3])
@@ -127,6 +127,14 @@ class NbiotVerifier(Verifier):
     evidence_form = "window"                # the anchor is always on: the folds are statements about the whole record
     occupied_hz = 180e3
 
+    # phase 8F2: native rows (device engine). A row is one emission's cut (the box + 2 MHz over its window); each row is
+    # analysed over its own frames (nb.receive_batch). Rows per call: ONE, measured on the 700 MHz capture's cuts (1 s
+    # at 3.9 MSps, warm pool): 18.9 ms per row alone, 19.4 / 22.7 / 24.8 / 26.2 ms per row at 2 / 4 / 8 / 16 rows a
+    # call (memory-bound: 7.9 x the row's bytes held per row).
+    rows_native = True
+    max_rows = 1
+    row_bytes_factor = 8.0
+
     def verify(self, em, cand=None):
         t0 = time.time()
         bw = cut_width(em)
@@ -140,6 +148,9 @@ class NbiotVerifier(Verifier):
             r = self.verify_iq(iq, fs, em.fc)
         except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture
             r = VerifyResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
+        return self._finish(r, em, iq, fs, ts, bw, t0)
+
+    def _finish(self, r, em, iq, fs, ts, bw, t0):
         r.attempted = True
         r.handoff.setdefault("fc_hz", em.fc)
         r.handoff.setdefault("fs_hz", fs)
@@ -148,16 +159,76 @@ class NbiotVerifier(Verifier):
         r.seconds = time.time() - t0
         return r
 
+    def est_cut_bytes(self, em) -> int:
+        """Device bytes of one emission's cut (the grouped ladder's chunks): the box + 2 MHz over the window."""
+        from ...core.channelizer import decimation
+        rate = float(getattr(em.source, "rate", 0.0) or 0.0)
+        if rate <= 0:
+            return 0
+        dur = (em.t1 - em.t0) if em.t1 is not None else float(getattr(em.source, "duration", 0.0) or 0.0)
+        return int(dur * rate / decimation(rate, cut_width(em), 1.0)) * 8
+
+    def verify_many(self, ems, cands=None):
+        """verify() of many emissions: host engine, verify() of each; device engine, the cuts through run_rows (native
+        verify_rows), each result finished as verify() finishes it."""
+        from ...core.lte import rows as R
+        cands = list(cands) if cands is not None else [None] * len(ems)
+        if not R.device_engine() or len(ems) <= 1:
+            return [self.verify(em, c) for em, c in zip(ems, cands)]
+        return R.guarded_many(self, "verify_many", len(ems), lambda: self._verify_many_device(ems),
+                              lambda i: self.verify(ems[i], cands[i]))
+
+    def _verify_many_device(self, ems):
+        from ...core.lte import rows as R
+        from ...core.types import StageRow
+        t0 = time.time()
+        out: list = [None] * len(ems)
+        cut = []
+        for i, em in enumerate(ems):
+            bw = cut_width(em)
+            try:
+                iq, fs, ts = em.extract_cached(em.fc, bw, 1.0, min_s=self.min_duration_s)
+            except OutOfSpan:
+                out[i] = self.skipped("box not inside the source")
+                continue
+            cut.append((i, em, iq, float(fs), ts, bw))
+        for grp in R.groups([c[3] for c in cut]):
+            sel = [cut[j] for j in grp]
+            res = self.run_rows([c[2] for c in sel], sel[0][3], [StageRow(c[1], c[1].fc, float(c[4] or 0.0), len(c[2])) for c in sel])
+            for (i, em, iq, fs, ts, bw), r in zip(sel, res):
+                out[i] = self._finish(r, em, iq, fs, ts, bw, t0)
+        dt = (time.time() - t0) / max(len(ems), 1)
+        for r in out:
+            r.seconds = dt
+        return out
+
+    def verify_rows(self, X, fs, rows):
+        """verify_batch over the rows (each row over its own frames: equal to verify_iq on the row alone)."""
+        from ...core.backend import xp_of
+        n = [int(r.n_valid or len(X[i])) for i, r in enumerate(rows)]
+        xp = xp_of(X[0])
+        if len(set(n)) == 1:
+            Xb = xp.stack([X[i][: n[0]] for i in range(len(rows))]) if len(rows) > 1 else X[0][: n[0]][None, :]
+        else:
+            Xb = xp.zeros((len(rows), max(n)), dtype=xp.complex64)
+            for i in range(len(rows)):
+                Xb[i, : n[i]] = X[i][: n[i]]
+        return self.verify_batch(Xb, fs, [r.fc for r in rows], n_valid=n)
+
     def verify_iq(self, iq, fs, fc):
         return self.verify_batch(iq, fs, [fc])[0]
 
     def verify_batch(self, x, fs: float, fcs, n_valid=None) -> list:
-        """Batched stage 2: rows x (R, N) at fs (NumPy or CuPy), carriers fcs (R,), valid lengths n_valid (R,) (the
-        frames analysed are those of the shortest row). One VerifyResult per row; their handoffs share the device state."""
+        """Batched stage 2: rows x (R, N) at fs (NumPy or CuPy), carriers fcs (R,), valid lengths n_valid (R,). Every
+        row is analysed over its own frames (nb.receive_batch: rows of one length share a batch), so a row's result is
+        the one it gives alone. One VerifyResult per row; a row's handoff holds the device state of its batch (`_state`)
+        and its row in it (`_row`)."""
         x2 = x if x.ndim == 2 else x[None, :]
         res, st = search(x2, fs, n_valid)
         fcs = np.broadcast_to(np.asarray(fcs, dtype=np.float64), (x2.shape[0],))
-        return [self._result_of(res[i], st, i, float(fcs[i])) for i in range(x2.shape[0])]
+        parts = st.get("parts") or [(np.arange(x2.shape[0]), st)]
+        return [self._result_of(res[i], parts[int(st["part"][i])][1] if "part" in st else st,
+                                int(st["index"][i]) if "index" in st else i, float(fcs[i])) for i in range(x2.shape[0])]
 
     def _result_of(self, r: dict, st: dict, i: int, fc: float) -> VerifyResult:
         F = r.get("frames", 0)

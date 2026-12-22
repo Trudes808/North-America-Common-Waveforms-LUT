@@ -26,15 +26,25 @@ ADV_CHANNELS = {2402e6: 37, 2426e6: 38, 2480e6: 39}
 
 def decode_beacons(y, fs: float, channel: int, handoff: dict | None = None, fc: float | None = None) -> DemodResult:
     """Beacon / tracker PDUs on one advertising channel. Every CRC-checked PDU that carries a tracker format is one
-    event (24 bits, its packet's burst and carrier); search = every alignment tried."""
+    event (24 bits, its packet's burst and carrier); search = every alignment tried. One row of decode_beacons_rows."""
+    return decode_beacons_rows([y], fs, [channel], [handoff], [fc])[0]
+
+
+def decode_beacons_rows(Y, fs: float, channels: list, handoffs: list, fcs: list) -> list[DemodResult]:
+    """decode_beacons on every row of a stage call (phase 8F1): every row's PDUs in one adv_phy.pdu_rows (the shared
+    advertising reader: one gather per row, one ragged CRC-24, one transfer), the AD structures parsed on the host."""
     t0 = time.time()
+    src = adv_phy.sources_rows(Y, fs, handoffs, s2.front_end_rows, s2.search_rows, s2.front_end, s2.search)
+    read = adv_phy.pdu_rows([(fe, hits, ch) for (fe, hits, _), ch in zip(src, channels)])
+    out = [_decoded(fe, hits, n_win, ch, fc, pdus, tried) for (fe, hits, n_win), ch, fc, (pdus, tried) in zip(src, channels, fcs, read)]
+    dt = (time.time() - t0) / max(len(out), 1)
+    for d in out:
+        d.seconds = dt
+    return out
+
+
+def _decoded(fe, hits, n_win, channel, fc, pdus, tried) -> DemodResult:
     d = DemodResult(WAVEFORM_ID)
-    if handoff is not None and "_front_end" in handoff:
-        fe, hits, n_win = handoff["_front_end"], handoff.get("hits", []), int(handoff.get("windows", 1))
-    else:
-        fe = s2.front_end(y, fs)
-        hits, n_win = s2.search(fe)
-    pdus, tried = adv_phy.adv_pdus(fe, hits, channel)
     fam_n, fam_id, addr_types, examples = {}, {}, {}, {}
     advertisers, tracker_adv = set(), set()
     n_fam = 0
@@ -77,7 +87,6 @@ def decode_beacons(y, fs: float, channel: int, handoff: dict | None = None, fc: 
     else:
         d.depth = "D2" if pdus else ("D1" if hits else "")
         d.evidence = f"{len(pdus)} advertising PDUs with valid CRC-24, none in a beacon / tracker format"
-    d.seconds = time.time() - t0
     return d
 
 
@@ -98,6 +107,15 @@ class BleBeaconsTrackers(Demodulator):
 
     evidence_form = "events"            # one event per CRC-checked PDU carrying a tracker format (24 bits)
     joint_form = True                   # with its hit's sync term (adv_phy.pdu_events), as bluetooth_le
+
+    # phase 8F1: native rows (bluetooth_le's reader over every row at once)
+    rows_native = True
+    row_bytes_factor = 2.0             # the rows' own cut and handoff arrays are held anyway (measured <= 1.8)
+
+    def demod_rows(self, X, fs, rows):
+        Y = [X[r] if not row.n_valid or len(X[r]) == row.n_valid else X[r][: row.n_valid] for r, row in enumerate(rows)]
+        return decode_beacons_rows(Y, fs, [ADV_CHANNELS.get(row.fc, 37) for row in rows],
+                                   [usable_handoff(row.ver, row.fc, fs) for row in rows], [row.fc for row in rows])
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_beacons(iq, fs, ADV_CHANNELS.get(fc, 37), usable_handoff(ver, fc, fs), fc=fc)

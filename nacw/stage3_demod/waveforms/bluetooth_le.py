@@ -37,16 +37,28 @@ _gather = adv_phy.gather
 
 def decode_ble_adv(y, fs: float, channel: int, handoff: dict | None = None, fc: float | None = None) -> DemodResult:
     """LE 1M advertising PDUs on one channel: from the verifier's hits (handoff) or a fresh stage-2 search. Every PDU
-    whose CRC-24 passes is one event (24 bits, the packet's burst and carrier); search = the alignments tried."""
+    whose CRC-24 passes is one event (24 bits, the packet's burst and carrier); search = the alignments tried.
+    One row of decode_ble_adv_rows."""
+    return decode_ble_adv_rows([y], fs, [channel], [handoff], [fc])[0]
+
+
+def decode_ble_adv_rows(Y, fs: float, channels: list, handoffs: list, fcs: list) -> list[DemodResult]:
+    """decode_ble_adv on every row of a stage call (phase 8F1): the rows' PDUs read by one adv_phy.pdu_rows (every
+    row's alignments gathered on the device, one ragged CRC, one transfer), then each row's result on the host."""
     t0 = time.time()
+    src = adv_phy.sources_rows(Y, fs, handoffs, s2.front_end_rows, s2.search_rows, s2.front_end, s2.search)
+    read = adv_phy.pdu_rows([(fe, hits, ch) for (fe, hits, _), ch in zip(src, channels)])
+    out = [_decoded(fe, hits, n_win, ch, fc, pdus, tried) for (fe, hits, n_win), ch, fc, (pdus, tried) in zip(src, channels, fcs, read)]
+    dt = (time.time() - t0) / max(len(out), 1)
+    for d in out:
+        d.seconds = dt
+    return out
+
+
+def _decoded(fe, hits, n_win, channel, fc, pdus, tried) -> DemodResult:
     d = DemodResult(WAVEFORM_ID)
-    if handoff is not None and "_front_end" in handoff:
-        fe, hits, n_win = handoff["_front_end"], handoff.get("hits", []), int(handoff.get("windows", 1))
-    else:
-        fe = s2.front_end(y, fs)
-        hits, n_win = s2.search(fe)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
-    pdus, d.n_tried = adv_phy.adv_pdus(fe, hits, channel)
+    d.n_tried = tried
     addrs, types, names = {}, {}, set()
     for _, pdu in pdus:
         pdu_type, payload = pdu[0] & 0xF, pdu[2:]
@@ -82,7 +94,6 @@ def decode_ble_adv(y, fs: float, channel: int, handoff: dict | None = None, fc: 
     else:
         d.depth = "D1" if hits else ""
         d.evidence = f"{len(hits)} access addresses, no PDU passes the CRC-24"
-    d.seconds = time.time() - t0
     return d
 
 
@@ -101,6 +112,15 @@ class BluetoothLe(Demodulator):
     sources = ("Bluetooth Core Specification 5.4 Vol 6 Part B",)
     evidence_form = "events"            # one event per PDU whose CRC-24 passes (24 bits); ok with one
     joint_form = True                   # each PDU event carries its hit's sync term (adv_phy.pdu_events)
+
+    # phase 8F1: native rows (every row's PDUs read in one gather-CRC-transfer, adv_phy.pdu_rows)
+    rows_native = True
+    row_bytes_factor = 2.0             # the rows' own cut and handoff arrays are held anyway (measured <= 1.8)
+
+    def demod_rows(self, X, fs, rows):
+        Y = [X[r] if not row.n_valid or len(X[r]) == row.n_valid else X[r][: row.n_valid] for r, row in enumerate(rows)]
+        return decode_ble_adv_rows(Y, fs, [BLE_ADV_CHANNELS.get(row.fc, 37) for row in rows],
+                                   [usable_handoff(row.ver, row.fc, fs) for row in rows], [row.fc for row in rows])
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_ble_adv(iq, fs, BLE_ADV_CHANNELS.get(fc, 37), usable_handoff(ver, fc, fs), fc=fc)

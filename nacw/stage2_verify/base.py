@@ -306,10 +306,10 @@ class Verifier:
             if len(iq) < 256 or len(iq) < self.min_duration_s * fs:
                 short = max(short or 0.0, len(iq) / fs if fs else 0.0)
                 continue
-            try:
-                r = self.verify_iq(iq, fs, fc)
-            except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture (counted: core.stage_engine)
-                r = self.error_result(ex)
+            # the per-row entry point run_rows uses (verify_iq, an exception turned into the "error ..." result), with the
+            # row's emission: a waveform that keeps results per cut (phase 8F1, Bluetooth) sees the same rows here
+            from ..core.types import StageRow
+            r = self.row_result(iq, fs, StageRow(em, fc, float(ts or 0.0), len(iq), cand))
             r.attempted = True
             r.handoff.setdefault("fc_hz", fc)
             r.handoff.setdefault("fs_hz", fs)
@@ -340,6 +340,12 @@ class Verifier:
         cands = list(cands) if cands is not None else [None] * len(ems)
         if type(self).verify is not Verifier.verify:
             return [self.verify(em, c) for em, c in zip(ems, cands)]
+        return self.carrier_loop_many(ems, cands)
+
+    def carrier_loop_many(self, ems: list, cands: list | None = None) -> list[VerifyResult]:
+        """The base carrier loop of verify() over many emissions (verify_many's body; phase 8F2: also called by a waveform
+        whose own verify() wraps the base loop, LTE's memo, from its own verify_many)."""
+        cands = list(cands) if cands is not None else [None] * len(ems)
         from ..core.capture import prefetch_cuts
         t_start = time.time()
         out: list = [None] * len(ems)

@@ -12,6 +12,10 @@ is nacw/core/ble/adv_phy.py, shared with the formats that ride on these packets 
   VERIFIER            BluetoothLeVerifier: verified when the hits are too many for chance (Poisson / union bound over
                       every window searched), with the deviation and the bit rate measured on them
 
+Phase 8F1, rows: verify_rows runs the chain over every row of a stage call at once (adv_phy.signatures: one front end
+and one search per row length, on the device), each row's result that of the row alone; the signature of a cut is kept
+(adv_phy.SIGNATURES) and serves ble_beacons_trackers on the same cut, and the reverse.
+
 False alarm: a hit is a 40-bit window within 2 errors of one of the 2 patterns, p = 821 / 2^40 per window and pattern;
 N = windows inside bursts x 8 phases; P(>= k distinct hits) <= (2 N p)^k / k!. Every hit also needs the measured deviation of its
 access-address bits inside 120-420 kHz (nominal 250 kHz, h = 0.5) — a measurement, not counted in the bound.
@@ -22,6 +26,7 @@ from __future__ import annotations
 from ...core.ble import adv_phy
 from ...core.ble.adv_phy import (AA_BITS, DEV_RANGE_HZ, LEGACY_PREAMBLE_BITS, PREAMBLE_BITS, SYNC_BANK,  # noqa: F401
                                  SYNC_BITS, SYNC_MAX_ERR)
+from ...core.ble.rows import RowsThroughBatch
 from ...core.dsp.fsk import FskFront, phases_soft  # noqa: F401  (stage 3 slices through this module)
 from ..base import Verifier, log10_pattern_pfa  # noqa: F401  (the bound adv_phy.HIT_LOG10_P reproduces)
 
@@ -46,7 +51,17 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
     return adv_phy.search(fe)
 
 
-class BluetoothLeVerifier(Verifier):
+def front_end_rows(X, fs: float):
+    """front_end on every row of X (B, N) of one length: (F, fronts) (adv_phy.front_end_rows)."""
+    return adv_phy.front_end_rows(X, fs)
+
+
+def search_rows(F, fronts):
+    """search on every row: [(hits, windows)] (adv_phy.search_rows)."""
+    return adv_phy.search_rows(F, fronts)
+
+
+class BluetoothLeVerifier(RowsThroughBatch, Verifier):
     """LE 1M advertising: preamble + access address 0x8E89BED6 on the three primary advertising channels."""
 
     waveform_id = WAVEFORM_ID
@@ -62,9 +77,18 @@ class BluetoothLeVerifier(Verifier):
 
     evidence_form = "events"            # one event per packet (its burst, its carrier), term adv_phy.HIT_LOG10_P
 
+    # phase 8F1: the batched contract, native (every row's front end and search at once, rows of one length per batch)
+    rows_native = True
+    row_bytes_factor = 10.0            # pool peak / row bytes of a batched call (measured 9.5 on 0.5 s real cuts, B = 3)
+
+    def verify_rows(self, X, fs, rows):
+        return [self._result(sig) for sig in adv_phy.signatures(X, fs, rows, self.bound_events)]
+
     def verify_iq(self, iq, fs, fc):
-        pfa, score, ev, meas, handoff, events, size = adv_phy.signature(iq, fs, fc, self.bound_events, search_fn=search,
-                                                                        front_end_fn=front_end)
+        return self._result(adv_phy.signature(iq, fs, fc, self.bound_events, search_fn=search, front_end_fn=front_end))
+
+    def _result(self, sig):
+        pfa, score, ev, meas, handoff, events, size = sig
         return self.result(pfa, score=score, evidence=ev, measurements=meas, handoff=handoff, events=events, search=size)
 
 

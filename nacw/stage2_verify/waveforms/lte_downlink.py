@@ -48,6 +48,7 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
@@ -173,19 +174,38 @@ def lte_candidates(cap, fc_box: float, bw_box: float, max_cands: int = MAX_CARRI
     """Carrier centres inside a (possibly merged or cut) box: occupied blocks >= 1 MHz in the box's PSD, each
     snapped to the 100 kHz raster with its neighbours; falls back to the raster around the box centre. At most
     min(max_cands, 30) centres (the legacy code capped with max, so the limit never applied)."""
-    bw = max(bw_box, 1.4e6)
-    nmax = 1 << 21
+    bw, req = _psd_request(cap, fc_box, bw_box)
     try:
         # only the first 2^21 samples enter the PSD: extract a little more than that (power-of-2 decimation keeps
         # fs below 2 x 1.3 x bw), not the whole recording
-        y, fs, _ = cap.extract(fc_box, bw, oversample=1.3, t0=0.0, t1=min(cap.duration, 2.2 * nmax / (1.3 * bw)))
+        y, fs, _ = cap.extract(*req)
     except OutOfSpan:
         return centres_for(CENTRE_RULE, fc_box, bw_box, cap.rate)
     y = to_host(y)
     if len(y) < 4096:
         return centres_for(CENTRE_RULE, fc_box, bw_box, cap.rate)
-    nseg = 1 << int(round(math.log2(max(fs / 15e3, 64))))
-    f, P = scipy_welch_twosided(y[: min(len(y), nmax)], fs, nseg)          # scipy.signal.welch, bit for bit, batched
+    nseg = _psd_nseg(fs)
+    f, P = scipy_welch_twosided(y[: min(len(y), PSD_MAX_SAMPLES)], fs, nseg)          # scipy.signal.welch, bit for bit, batched
+    return _candidates_from_psd(f, P, fc_box, bw_box, bw, fs, nseg, cap.rate, max_cands)
+
+
+PSD_MAX_SAMPLES = 1 << 21
+PSD_ROWS = 16                  # box PSDs per device call (carrier_candidates_many: 16 MB of samples a row)
+
+
+def _psd_request(cap, fc_box: float, bw_box: float):
+    """(bw, the extract arguments) of lte_candidates' PSD cut of a box."""
+    bw = max(bw_box, 1.4e6)
+    return bw, (fc_box, bw, 1.3, 0.0, min(cap.duration, 2.2 * PSD_MAX_SAMPLES / (1.3 * bw)))
+
+
+def _psd_nseg(fs: float) -> int:
+    return 1 << int(round(math.log2(max(fs / 15e3, 64))))
+
+
+def _candidates_from_psd(f, P, fc_box: float, bw_box: float, bw: float, fs: float, nseg: int, rate: float,
+                         max_cands: int = MAX_CARRIERS) -> list[float]:
+    """The carrier centres of lte_candidates from the box's two-sided PSD (f, P as welch returns them, host)."""
     f, P = np.fft.fftshift(f), 10 * np.log10(np.fft.fftshift(P) + 1e-30)
     keep = np.abs(f) <= 0.5 * bw * 1.1
     f, P = f[keep], P[keep]
@@ -217,7 +237,7 @@ def lte_candidates(cap, fc_box: float, bw_box: float, max_cands: int = MAX_CARRI
         else:
             i += 1
     if not cands:
-        return centres_for(CENTRE_RULE, fc_box, bw_box, cap.rate)
+        return centres_for(CENTRE_RULE, fc_box, bw_box, rate)
     out = []
     for c in cands:
         if all(abs(c - o) > 1.0 for o in out):
@@ -272,6 +292,43 @@ def carrier_candidates(em) -> list[float]:
         hit = tuple(lte_candidates(em.source, em.fc, em.bw))
         memo.put(key, hit)
     return list(hit)
+
+
+def carrier_candidates_many(ems) -> None:
+    """carrier_candidates of many emissions' boxes into the memo, the PSDs on the device (phase 8F2, device engine):
+    every box not in the memo is cut (its PSD cut, lte_candidates' request), the cuts of one rate and length go through
+    one welch_twosided_rows call, and the PSDs come back in one read per call; the centres then follow from each PSD
+    on the host exactly as lte_candidates finds them. Boxes whose cut fails or is short are left to lte_candidates."""
+    from ...core.lte import rows as R
+    from ...core.lte.welch import welch_twosided_rows
+    todo: dict = {}
+    for em in ems:
+        memo = source_memo(em.source, "lte_candidates", 256)
+        key = (float(em.fc), float(em.bw))
+        if memo.get(key) is None and (id(em.source), key) not in todo:
+            todo[(id(em.source), key)] = em
+    cuts = []
+    for (_, key), em in todo.items():
+        bw, req = _psd_request(em.source, em.fc, em.bw)
+        try:
+            y, fs, _ = em.source.extract(*req)
+        except OutOfSpan:
+            continue
+        if len(y) < 4096 or xp_of(y) is np:
+            continue
+        cuts.append((em, key, bw, y[: min(len(y), PSD_MAX_SAMPLES)], float(fs)))
+    for grp in R.groups([(c[4], int(c[3].shape[0])) for c in cuts]):
+        sel = [cuts[j] for j in grp]
+        fs = sel[0][4]
+        nseg = _psd_nseg(fs)
+        for a in range(0, len(sel), PSD_ROWS):
+            part = list(range(a, min(len(sel), a + PSD_ROWS)))
+            f, P = welch_twosided_rows(R.stack([sel[j][3] for j in part]), fs, nseg)
+            Ph = to_host(P)
+            for k, j in enumerate(part):
+                em, key, bw, _, _ = sel[j]
+                memo = source_memo(em.source, "lte_candidates", 256)
+                memo.put(key, tuple(_candidates_from_psd(f, Ph[k], em.fc, em.bw, bw, fs, nseg, em.source.rate)))
 
 
 # ------------------------------------------------------------------------------------------ front end and search
@@ -424,6 +481,207 @@ def search(fe: LteFront) -> dict | None:
     return res
 
 
+# ------------------------------------------------------------------------------------------ many carriers at once (phase 8F2)
+# The device engine's batched path: rows are carriers (of one or many emissions) cut alike (one rate) whose analysed
+# records have one length (the first MAX_RECORD_S of each: every carrier of a box longer than 0.1 s). One Fourier
+# resampling, one correlation bank, one fold and CFAR, the 6 candidate cells of every row and their PSS positions,
+# carrier offset and SSS decode, all on the device; the numbers each row's cell decisions need come back in ONE read
+# (search_rows), and the decisions are search()'s, on the host, in float64, from those numbers. Rounding: the device's
+# own reductions (the order of float sums) only; every product and type is the host path's (complex128 where search /
+# _cell use it).
+N_CAND = 6                     # candidate cells of a row: the two best offsets of each root (search())
+
+
+def front_end_rows(X, fs: float) -> LteFront:
+    """front_end of every row of X (R, n_in) (the first MAX_RECORD_S of each carrier's cut, one length): x (R, n),
+    c2 (R, 9, W). Each row normalised to its own unit mean power."""
+    xp = xp_of(X)
+    x, fs_x = resample_to(X, fs, LTE_FS, method="fft")
+    x = x.astype(xp.complex64)
+    p = xp.mean(xp.abs(x) ** 2, axis=1)                                     # (R,) float32, as float(xp.mean(...)) per row
+    sc = xp.where(p > 0, xp.sqrt(p.astype(xp.float64)), 1.0).astype(xp.float32)
+    x = (x / sc[:, None]).astype(xp.complex64)
+    if x.shape[1] < 2 * LTE_HALF_FRAME + LTE_N:
+        return LteFront(x, fs_x, xp.zeros((x.shape[0], len(PSS_ROOTS) * len(CFO_GRID_HZ), 0), dtype=xp.float32))
+    c = xcorr_bank(x, xp.asarray(_pss_bank(fs_x)))
+    return LteFront(x, fs_x, (c * c).astype(xp.float32))
+
+
+def row_front(fe: LteFront, r: int) -> LteFront:
+    """Row r of a batched front end as the one-row front end the demodulator and LTE-M read (x and fs; the correlation
+    planes are not kept: nothing after the search reads them)."""
+    return LteFront(fe.x[r], fe.fs, None)
+
+
+@lru_cache(maxsize=1)
+def _smooth_matrix() -> np.ndarray:
+    """(62, 62) / (62,): _smooth(h, H_SMOOTH) as h @ M.T / den (moving sum over H_SMOOTH subcarriers, shorter at the
+    edges, as np.convolve(.., 'same'))."""
+    i = np.arange(62)
+    M = (np.abs(i[:, None] - i[None, :]) <= H_SMOOTH // 2).astype(np.float64)
+    den = np.convolve(np.ones(62), np.ones(H_SMOOTH), mode="same")
+    return M, den
+
+
+def search_rows(fe: LteFront) -> list:
+    """search() of every row of a batched front end (front_end_rows): per row the result dict search() returns (None
+    when the record holds fewer than 2 half-frames). One read of every row's candidate numbers."""
+    xp = xp_of(fe.c2)
+    R, T, W = fe.c2.shape
+    K = min(W // LTE_HALF_FRAME, MAX_HALF_FRAMES)
+    if K < 2:
+        return [None] * R
+    HF, G, Rf = LTE_HALF_FRAME, CFAR_GUARD, CFAR_REF
+    F = fe.c2[:, :, :K * HF].reshape(R, T, K, HF).sum(axis=2, dtype=xp.float64)
+    pad = G + Rf
+    Fp = xp.concatenate([F[:, :, -pad:], F, F[:, :, :pad]], axis=2)
+    cs = xp.concatenate([xp.zeros((R, T, 1), dtype=xp.float64), xp.cumsum(Fp, axis=2)], axis=2)
+    m = xp.arange(HF)
+    outer = cs[:, :, m + 2 * pad + 1] - cs[:, :, m]
+    inner = cs[:, :, m + pad + G + 1] - cs[:, :, m + pad - G]
+    ref = xp.maximum((outer - inner) / (2 * Rf), 1e-30)
+    st = (K * F / ref).reshape(R, len(PSS_ROOTS), len(CFO_GRID_HZ), HF)
+    best_t = st.argmax(axis=2)                                               # (R, 3, HF)
+    per_root = st.max(axis=2)
+    rr = xp.arange(R)[:, None]
+    m_a = xp.argmax(per_root, axis=2)                                        # (R, 3)
+    win = (m_a[..., None] + xp.arange(-2 * G, 2 * G + 1)[None, None, :]) % HF
+    masked = per_root.copy()
+    masked[rr[..., None], xp.arange(3)[None, :, None], win] = -xp.inf
+    m_b = xp.argmax(masked, axis=2)
+    roots = xp.arange(3)[None, :]
+    m0 = xp.stack([m_a, m_b], axis=2).reshape(R, N_CAND)                     # root-major, as search()'s loop
+    xs = xp.stack([per_root[rr, roots, m_a], masked[rr, roots, m_b]], axis=2).reshape(R, N_CAND)
+    tt = (roots[..., None] * len(CFO_GRID_HZ) + xp.stack([best_t[rr, roots, m_a], best_t[rr, roots, m_b]], axis=2)).reshape(R, N_CAND)
+    rc = xp.arange(R)[:, None]
+    terms = fe.c2[rc[..., None], tt[..., None], m0[..., None] + HF * xp.arange(K)[None, None, :]] * K / ref[rc, tt, m0][..., None]
+    y_max = terms.max(axis=2)
+    cell = _cells_rows(fe, tt, m0)
+    n = int(fe.x.shape[1])
+    pack = xp.concatenate([xs[..., None], tt[..., None].astype(xp.float64), m0[..., None].astype(xp.float64),
+                           y_max[..., None].astype(xp.float64), cell], axis=2)
+    H = to_host(pack)                                                        # (R, 6, 4 + cell columns): the one read
+    n_hyp = MAX_CARRIERS * T * HF
+    return [_decide(H[r], K, n_hyp, n, fe.fs) for r in range(R)]
+
+
+def _cells_rows(fe: LteFront, tt, m0):
+    """_cell's numbers for every (row, candidate) on the device: (R, 6, 10 + P) float64 = carrier offset, positions,
+    good positions, first good, then (z, flat index) of the two best SSS hypotheses, single peaks over LEGACY_PEAK,
+    and the correlation power at each PSS position (P = the most positions a record of this length holds)."""
+    xp = xp_of(fe.x)
+    R = int(fe.x.shape[0])
+    n = int(fe.x.shape[1])
+    HF = LTE_HALF_FRAME
+    Pm = max((n - LTE_N) // HF + 1, 1)
+    k = xp.arange(Pm)
+    pos = m0[..., None] + HF * k[None, None, :]                              # (R, 6, Pm)
+    ok = pos <= n - LTE_N
+    n_pos = ok.sum(axis=2)
+    nid2 = tt // len(CFO_GRID_HZ)
+    rc = xp.arange(R)[:, None, None]
+    c2f = fe.c2[rc, tt[..., None], xp.minimum(pos, fe.c2.shape[2] - 1)]       # float32, as search() reads them
+    single = ((c2f > np.float32(LEGACY_PEAK)) & ok).sum(axis=2)
+    c2_at = xp.where(ok, c2f, 0).astype(xp.float64)
+    j = xp.arange(LTE_N)
+    xq = fe.x[rc[..., None], xp.minimum(pos, n - LTE_N)[..., None] + j]       # (R, 6, Pm, 128) complex64
+    pss_t = xp.asarray(np.conj(np.stack([lte_pss_time(r) for r in range(3)])))          # (3, 128) complex128
+    wv = xq * pss_t[nid2][:, :, None, :]                                     # complex128, as _cell's
+    wv = xp.where(ok[..., None], wv, 0)
+    acc = (wv[..., 64:].sum(axis=3) * xp.conj(wv[..., :64].sum(axis=3))).sum(axis=2)
+    cfo = xp.where(xp.abs(acc) > 0, xp.angle(acc) * fe.fs / (2 * np.pi * 64), 0.0)
+    good = ok & (pos - SSS_LAG["TDD"] - FFT_BACKOFF >= 0)
+    n_good = good.sum(axis=2)
+    j0 = xp.argmax(good, axis=2)                                             # pos.index(good[0])
+    kb = xp.asarray(PSS_BINS % LTE_N)
+
+    def windows(starts):                                                     # _windows at (R, 6, Pm) starts, bins kb
+        st_ = xp.clip(starts, 0, n - LTE_N)
+        idx = st_[..., None] + j
+        w = fe.x[rc[..., None], idx] * xp.exp(-2j * np.pi * cfo[..., None, None] * idx / fe.fs)
+        return (xp.fft.fft(w, axis=-1) / math.sqrt(LTE_N))[..., kb]
+    pf = xp.asarray(np.conj(np.stack([lte_pss_freq(r) for r in range(3)])))           # (3, 62)
+    Yp = windows(pos - FFT_BACKOFF)
+    Msm, den = _smooth_matrix()
+    Hc = ((Yp * pf[nid2][:, :, None, :]) @ xp.asarray(Msm).T) / xp.asarray(den)   # _smooth over the 62 subcarriers
+    D = xp.asarray(np.stack([_sss_bank(r).reshape(336, 62) for r in range(3)]))      # (3, 336, 62)
+    gi = xp.cumsum(good, axis=2) - 1                                         # index of each good position in the good list
+    S = []
+    for duplex in ("FDD", "TDD"):
+        Ys = windows(pos - SSS_LAG[duplex] - FFT_BACKOFF)
+        sc = xp.real(Ys * xp.conj(Hc)) @ xp.swapaxes(D[nid2], -1, -2)         # (R, 6, Pm, 336)
+        sc = sc.reshape(R, N_CAND, Pm, 2, 168)
+        for par in (0, 1):
+            sf = (gi + par) % 2
+            v = xp.take_along_axis(sc, sf[..., None, None].astype(xp.int64), axis=3)[..., 0, :]   # (R, 6, Pm, 168)
+            S.append(xp.where(good[..., None], v, 0.0).sum(axis=2))
+    flat = xp.stack(S, axis=2).reshape(R, N_CAND, 672)                       # [duplex, parity, nid1], as S.reshape(-1)
+    i1 = xp.argmax(flat, axis=2)
+    top1 = xp.take_along_axis(flat, i1[..., None], axis=2)[..., 0]
+    m1 = flat.copy()
+    xp.put_along_axis(m1, i1[..., None], -xp.inf, axis=2)
+    i2 = xp.argmax(m1, axis=2)
+    top2 = xp.take_along_axis(flat, i2[..., None], axis=2)[..., 0]
+    keep1 = xp.ones(flat.shape, dtype=bool)
+    xp.put_along_axis(keep1, i1[..., None], False, axis=2)
+    keep2 = keep1.copy()
+    xp.put_along_axis(keep2, i2[..., None], False, axis=2)
+
+    def z(v, keep, n_rest):                                                  # (v - mean(rest)) / (std(rest) or 1e-30)
+        mu = xp.where(keep, flat, 0.0).sum(axis=2) / n_rest
+        sd = xp.sqrt(xp.where(keep, (flat - mu[..., None]) ** 2, 0.0).sum(axis=2) / n_rest)
+        return (v - mu) / xp.where(sd > 0, sd, 1e-30)
+    z1 = z(top1, keep1, 671.0)
+    z2 = z(top2, keep2, 670.0)
+    cols = [cfo, n_pos, n_good, j0, z1, i1, z2, i2, single]
+    return xp.concatenate([xp.stack([c.astype(xp.float64) for c in cols], axis=2), c2_at], axis=2)
+
+
+def _decide(h: np.ndarray, K: int, n_hyp: int, n: int, fs: float) -> dict:
+    """search()'s candidate loop and _cell's decisions for one row, from its (6, columns) numbers (search_rows)."""
+    HF = LTE_HALF_FRAME
+    cands = sorted([(float(h[c, 0]), int(h[c, 1]), int(h[c, 2]), c) for c in range(N_CAND)], key=lambda c: -c[0])
+    first, cells = None, []
+    for x_stat, t, m0, c in cands:
+        if first is not None and pss_bound(x_stat, 0.0, K + 1, n_hyp) > -4.0:
+            break
+        for cl in _cell_from(h[c], t, m0, x_stat, float(h[c, 3]), K, n_hyp, n):
+            first = first or cl
+            if cell_verified(cl) and all(cl["pci"] != o["pci"] for o in cells) and len(cells) < MAX_CELLS:
+                cells.append(cl)
+    res = dict(cells[0] if cells else first)
+    res.update({"cells": cells, "half_frames": K, "hypotheses": n_hyp})
+    return res
+
+
+def _cell_from(v: np.ndarray, t: int, m0: int, x_stat: float, y_max: float, K: int, n_hyp: int, n: int) -> list[dict]:
+    """_cell's result dicts from one candidate's device numbers (_cells_rows' columns after the 4 of search_rows)."""
+    HF = LTE_HALF_FRAME
+    nid2, cfo_hyp = t // len(CFO_GRID_HZ), CFO_GRID_HZ[t % len(CFO_GRID_HZ)]
+    log10_pfa = pss_bound(x_stat, y_max, K, n_hyp)
+    cfo, n_pos, n_good, j0, z1, i1, z2, i2, single = (float(x) for x in v[4:13])
+    n_pos, n_good, j0, i1, i2 = int(n_pos), int(n_good), int(j0), int(i1), int(i2)
+    pos = [m0 + HF * k for k in range((n - LTE_N - m0) // HF + 1)] if n - LTE_N - m0 >= 0 else []
+    c2_at = v[13: 13 + len(pos)]
+    cell = {"stat": x_stat, "stat_max_term": y_max, "log10_pfa": log10_pfa, "nid2": nid2, "cfo_template_hz": cfo_hyp,
+            "offset": m0, "pss_pos": pos,
+            "pss_c2": [round(float(np.float32(x)), 4) for x in c2_at], "single_peaks": int(single), "cfo_hz": 0.0,
+            "sss_ok": False, "sss_z": 0.0}
+    if not pos:
+        return [cell]
+    cell["cfo_hz"] = cfo
+    if not n_good:
+        return [cell]
+    out = []
+    for rank, (zz, ii) in enumerate(((z1, i1), (z2, i2))):
+        di, par, nid1 = ii // 336, (ii // 168) % 2, ii % 168
+        if rank == 1 and (zz < SSS_MIN_Z or set(lte_sss_m0m1(nid1)) & set(lte_sss_m0m1(out[0]["nid1"]))):
+            break
+        out.append(dict(cell, sss_z=zz, sss_ok=bool(zz >= SSS_MIN_Z), nid1=nid1, pci=3 * nid1 + nid2,
+                        duplex=("FDD", "TDD")[di], sf0_parity=int((par - j0) % 2), sss_half_frames=n_good, sss_rank=rank))
+    return out
+
+
 def frame_starts(res: dict) -> list[int]:
     """Start samples (1.92 MSps) of the radio frames whose subframe-0 PSS / SSS were found (may be negative)."""
     off = FRAME_TO_PSS[res["duplex"]]
@@ -431,6 +689,22 @@ def frame_starts(res: dict) -> list[int]:
 
 
 # ------------------------------------------------------------------------------------------ verifier
+CUT_S = 0.105                  # the window a carrier is cut over on the device engine (MAX_RECORD_S and a margin)
+VERIFY_MEMO = 8                # results remembered per recording (host engine, as before) ...
+VERIFY_MEMO_DEVICE = 256       # ... and on the device engine, where one call verifies a whole ladder round (LTE-M's round
+                               # finds them all; each holds its carrier's 0.1 s at 1.92 MSps, 1.5 MB)
+
+
+def memo_key(em) -> tuple:
+    return (float(em.f_lo), float(em.f_hi), em.t0, em.t1, em.snr_db)
+
+
+def verify_memo(em):
+    """The per-recording memo of verify results (core.memo.source_memo; one per stage engine)."""
+    from ...core.lte import rows as R
+    return source_memo(em.source, WAVEFORM_ID + "/verify", VERIFY_MEMO_DEVICE if R.device_engine() else VERIFY_MEMO)
+
+
 class LteDownlinkVerifier(Verifier):
     """PSS 5 ms fold (Erlang bound) + coherent SSS decode of an LTE carrier's central 1.08 MHz."""
 
@@ -470,9 +744,13 @@ class LteDownlinkVerifier(Verifier):
         runs this verifier (and the demodulator) on the emission lte_downlink was just given, and gets the same result
         without the search (handoff["_memo"] names it, so the demodulator's result is shared too). The result does
         not depend on `cand` (the centres come from the box's PSD)."""
+        from ...core.lte import rows as R
+        if R.device_engine():            # phase 8F2: one emission on the device is the one-emission case of the batch
+            return R.guarded_many(self, "verify_many", 1, lambda: self._verify_many_device([em], [cand]),
+                                  lambda i: self.verify(em, cand))[0]
         t0 = time.time()
-        memo = source_memo(em.source, WAVEFORM_ID + "/verify", 8)
-        key = (float(em.f_lo), float(em.f_hi), em.t0, em.t1, em.snr_db)
+        memo = verify_memo(em)
+        key = memo_key(em)
         hit = memo.get(key)
         if hit is None:
             hit = super().verify(em, cand)
@@ -480,9 +758,147 @@ class LteDownlinkVerifier(Verifier):
             return copy_result(hit, handoff={**hit.handoff, "_memo": key})
         return copy_result(hit, handoff={**hit.handoff, "_memo": key}, seconds=time.time() - t0)
 
+    # ---------------------------------------------------------------------------------- many emissions (phase 8F2)
+    # A row is one carrier candidate of one emission. On the device engine verify_many computes every carrier of every
+    # emission it is handed that the memo does not hold, in batched calls (verify_rows: front_end_rows + search_rows, rows
+    # of one analysed length), then takes each emission's carriers in order exactly as the base loop does (the first
+    # verified, else the lowest bound). Each carrier is cut over the first CUT_S of the emission's window only (the part
+    # the front end reads; the channelizer's shorter cut is the prefix of the long one, sample for sample, measured on
+    # the 700 MHz capture), so all carriers of a call fit on the device at once. Rows per call: memory.
+    rows_native = True
+    max_rows = 64
+    row_bytes_factor = 10.0
+
+    def est_cut_bytes(self, em) -> int:
+        """Device bytes of one emission's cuts (the grouped ladder's chunks): CUT_S of each of its carriers (MAX_CARRIERS)."""
+        from ...core.channelizer import decimation
+        rate = float(getattr(em.source, "rate", 0.0) or 0.0)
+        if rate <= 0:
+            return 0
+        return int(CUT_S * rate / decimation(rate, self.bandwidth_hz, self.oversample)) * 8 * 9
+
+    def verify_many(self, ems, cands=None):
+        """verify() of many emissions. Host engine: verify() of each (the reference). Device engine: the memo's results,
+        and for the others every carrier in batched calls (see above), each emission's result taken and remembered as
+        verify() takes and remembers it."""
+        from ...core.lte import rows as R
+        cands = list(cands) if cands is not None else [None] * len(ems)
+        if not R.device_engine() or len(ems) <= 1:
+            return [self.verify(em, c) for em, c in zip(ems, cands)]
+        return R.guarded_many(self, "verify_many", len(ems), lambda: self._verify_many_device(ems, cands),
+                              lambda i: self.verify(ems[i], cands[i]))
+
+    def _verify_many_device(self, ems, cands):
+        t_start = time.time()
+        out: list = [None] * len(ems)
+        todo: dict = {}                                      # (source, key) -> emissions asking (the first computes)
+        for i, em in enumerate(ems):
+            key = memo_key(em)
+            hit = verify_memo(em).get(key)
+            if hit is not None:
+                out[i] = copy_result(hit, handoff={**hit.handoff, "_memo": key}, seconds=0.0)
+            else:
+                todo.setdefault((id(em.source), key), []).append(i)
+        firsts = [v[0] for v in todo.values()]
+        carrier_candidates_many([ems[i] for i in firsts if not (ems[i].snr_db is not None and ems[i].snr_db < self.min_snr_db)])
+        res = self._carriers_many([ems[i] for i in firsts], [cands[i] for i in firsts])
+        for (_, key), idx in todo.items():
+            r = res[firsts.index(idx[0])]
+            verify_memo(ems[idx[0]]).put(key, r)
+            for i in idx:
+                out[i] = copy_result(r, handoff={**r.handoff, "_memo": key})
+        dt = (time.time() - t_start) / max(len(ems), 1)
+        for r in out:
+            r.seconds = dt
+        return out
+
+    def _carriers_many(self, ems, cands):
+        """The base carrier loop's result for every emission, all carriers computed in batched calls (run_rows)."""
+        from ...core.types import StageRow
+        from ..base import _better
+        out: list = [None] * len(ems)
+        sts, cut = [], []
+        for i, (em, cand) in enumerate(zip(ems, cands)):
+            if em.snr_db is not None and em.snr_db < self.min_snr_db:
+                out[i] = self.skipped(f"SNR {em.snr_db:.0f} dB")
+                continue
+            st = {"i": i, "rows": [], "short": None}
+            sts.append(st)
+            for fc in self.centres(em, cand):
+                try:
+                    iq, fs, ts = self._cut(em, fc)
+                except OutOfSpan:
+                    continue
+                if len(iq) < 256 or len(iq) < self.min_duration_s * fs:
+                    st["short"] = max(st["short"] or 0.0, len(iq) / fs if fs else 0.0)
+                    continue
+                st["rows"].append(len(cut))
+                cut.append((em, fc, iq, fs, ts))
+        results: list = [None] * len(cut)
+        from ...core.lte import rows as R
+        for grp in R.groups([c[3] for c in cut]):
+            fs = cut[grp[0]][3]
+            rs = self.run_rows([cut[j][2] for j in grp], fs, [StageRow(cut[j][0], cut[j][1], float(cut[j][4] or 0.0), len(cut[j][2]))
+                                                         for j in grp])
+            for j, r in zip(grp, rs):
+                results[j] = r
+        for st in sts:
+            best = None
+            for j in st["rows"]:
+                em, fc, iq, fs, ts = cut[j]
+                r = results[j]
+                r.attempted = True
+                r.handoff.setdefault("fc_hz", fc)
+                r.handoff.setdefault("fs_hz", fs)
+                # the short cut is never shorter than the window event (min(window_s, n / fs)) a full one would give
+                self.place(r, fc, float(ts or 0.0), len(iq), fs)
+                if best is None or _better(r, best):
+                    best = r
+                if r.verified:                                  # all_channels is False: the first verified ends the loop
+                    best = r
+                    break
+            if best is None:
+                best = self.skipped("box centre not on a channel of this waveform" if st["short"] is None else
+                                    f"a cut of {st['short']:.3f} s, the signature needs {self.min_duration_s:g} s")
+            fe = best.handoff.get("_front_end")
+            if fe is not None and getattr(fe, "c2", 0) is None:  # a row of a batch: its own copy (the batch is freed)
+                best.handoff["_front_end"] = LteFront(fe.x.copy(), fe.fs, None)
+            out[st["i"]] = best
+        return out
+
+    def _cut(self, em, fc):
+        """The carrier's cut over the first CUT_S of the emission's window (the part front_end reads), or the whole window
+        when that is shorter or the short cut does not hold the analysed record."""
+        t1 = em.t0 + CUT_S
+        if em.t1 is None or float(em.t1) > t1:
+            try:
+                y, fs, ts = em.source.extract(fc, self.bandwidth_hz, self.oversample, em.t0, t1)
+                if len(y) >= int(math.ceil(MAX_RECORD_S * fs)):
+                    return y, fs, ts
+            except OutOfSpan:
+                pass
+        return em.extract_cached(fc, self.bandwidth_hz, self.oversample, min_s=self.min_duration_s)
+
+    def verify_rows(self, X, fs, rows):
+        """Stage 2 on rows (native): carriers whose analysed records (the first MAX_RECORD_S) have one length share one
+        front_end_rows / search_rows call; each result equals verify_iq on the row alone."""
+        from ...core.lte import rows as R
+        out: list = [None] * len(rows)
+        n_in = [min(int(r.n_valid or len(X[i])), int(math.ceil(MAX_RECORD_S * fs))) for i, r in enumerate(rows)]
+        for grp in R.groups(n_in):
+            n = n_in[grp[0]]
+            fe = front_end_rows(R.stack([X[i][:n] for i in grp]), fs)
+            res = search_rows(fe)
+            for b, i in enumerate(grp):
+                out[i] = self._result_from(row_front(fe, b), res[b], rows[i].fc)
+        return out
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
-        res = search(fe)
+        return self._result_from(fe, search(fe), fc)
+
+    def _result_from(self, fe, res, fc):
+        """The VerifyResult of one carrier's front end and search result."""
         if res is None:
             return self.result(None, evidence=f"record shorter than 2 half-frames ({len(fe.x) / fe.fs * 1e3:.1f} ms)")
         K, x, pfa = res["half_frames"], res["stat"], res["log10_pfa"]

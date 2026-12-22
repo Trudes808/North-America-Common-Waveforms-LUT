@@ -50,15 +50,19 @@ def narrowbands(n_rb: int | None) -> int | None:
     return None if not n_rb else int(n_rb) // 6
 
 
-def _fft72(x: np.ndarray, starts, cfo: float, fs: float) -> np.ndarray:
-    st = np.asarray(starts, dtype=np.int64) - BACKOFF
-    idx = st[:, None] + np.arange(N_FFT)[None, :]
-    w = x[idx] * np.exp(-2j * np.pi * cfo * idx / fs)
-    return np.fft.fft(w, axis=1)[:, SC72 % N_FFT]
+def _fft72(x, starts, cfo: float, fs: float):
+    """The 72 central subcarriers of the windows at `starts` (x NumPy or CuPy; complex128 as the host computes it)."""
+    from ..backend import xp_of
+    xp = xp_of(x)
+    st = xp.asarray(np.asarray(starts, dtype=np.int64) - BACKOFF)
+    idx = st[:, None] + xp.arange(N_FFT)[None, :]
+    w = x[idx] * xp.exp(-2j * np.pi * cfo * idx / fs)
+    return xp.fft.fft(w, axis=1)[:, xp.asarray(SC72 % N_FFT)]
 
 
-def pbch_repetition(x: np.ndarray, fs: float, frame_starts, pci: int, cfo_hz: float) -> dict:
-    """The PBCH-repetition statistic of one FDD cell over every frame of the record (x host, 1.92 MSps)."""
+def pbch_repetition(x, fs: float, frame_starts, pci: int, cfo_hz: float) -> dict:
+    """The PBCH-repetition statistic of one FDD cell over every frame of the record (x at 1.92 MSps, NumPy or CuPy:
+    phase 8F2, on the device the statistic and the median correlation come back in one read)."""
     keep = (np.arange(72) % 3) != (int(pci) % 3)
     orig, dest = [], []
     n = len(x)
@@ -73,6 +77,20 @@ def pbch_repetition(x: np.ndarray, fs: float, frame_starts, pci: int, cfo_hz: fl
     M = len(orig)
     out = {"pairs": M, "stat": 0.0, "log10_p": 0.0, "corr": None}
     if M == 0:
+        return out
+    from ..backend import to_host, xp_of
+    xp = xp_of(x)
+    if xp is not np:
+        kd = xp.asarray(np.flatnonzero(keep))
+        A = _fft72(x, orig, cfo_hz, fs)[:, kd]
+        B = _fft72(x, dest, cfo_hz, fs)[:, kd]
+        ea = xp.maximum((xp.abs(A) ** 2).sum(axis=1), 1e-30)
+        num = xp.abs((B * xp.conj(A)).sum(axis=1)) ** 2 / ea
+        eb = (xp.abs(B) ** 2).sum()
+        h = to_host(xp.stack([num.sum(), eb, xp.median(num / xp.maximum((xp.abs(B) ** 2).sum(axis=1), 1e-30))]))
+        F = float(h[0] / h[1]) if h[1] > 0 else 0.0
+        L = int(keep.sum())
+        out.update({"stat": F, "log10_p": log10_beta_tail(M, (L - 1) * M, F), "corr": round(float(h[2]), 3)})
         return out
     A = _fft72(x, orig, cfo_hz, fs)[:, keep]
     B = _fft72(x, dest, cfo_hz, fs)[:, keep]

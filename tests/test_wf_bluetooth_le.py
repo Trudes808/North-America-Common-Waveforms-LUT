@@ -56,3 +56,59 @@ def test_hysteresis_keeps_a_packet_whole_that_one_line_cuts():
     assert int(cnt) == 1 and abs(int(st[0]) - 20_000) < 16 and abs(int(en[0]) - 21_000) < 16
     st, en, cnt = find_segments_hysteresis(np.ones(80_000, dtype=np.float32), fs, 1e-6, 40e-6, power=True)
     assert int(cnt) == 1 and int(st[0]) == 0 and int(en[0]) == 80_000
+
+
+def _search_loop(fe):
+    """The single-row search before phase 8F1 (find_sync per preamble, then the 80-symbol dedupe in a loop): the
+    reference search_rows' vectorised rule is checked against."""
+    from nacw.core.backend import to_host, xp_of
+    from nacw.core.ble import adv_phy as A
+    from nacw.core.dsp.fsk import find_sync, n_windows, phases_soft
+    soft = phases_soft(fe.f, A.SPS)
+    hits = []
+    for pat in A.SYNC_BANK:
+        for h in find_sync(soft > 0, pat, A.SYNC_MAX_ERR, A.SPS, fe.start, fe.end, min_sep_sym=80):
+            if all(abs(h["sample"] - o["sample"]) >= 80 * A.SPS for o in hits):
+                hits.append(h)
+    hits.sort(key=lambda h: h["sample"])
+    if hits:
+        xp = xp_of(soft)
+        ph = xp.asarray(np.array([h["phase"] for h in hits]))
+        sy = xp.asarray(np.array([h["sym"] for h in hits]))
+        idx = sy[:, None] + xp.arange(8, 40)[None, :]
+        vals = to_host(xp.abs(soft[ph[:, None], xp.minimum(idx, soft.shape[1] - 1)]).mean(axis=1))
+        for h, v in zip(hits, vals):
+            h["dev_hz"] = float(v)
+    return hits, n_windows(fe.start, fe.end, A.SPS, A.SPS, len(A.SYNC_BITS))
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_search_rows_keeps_the_hits_the_loop_kept(seed):
+    """Phase 8F1: search_rows' vectorised one-hit-per-packet rule (chain_heads over find_sync's groups, then across the
+    two preambles) against the single-row loop, on dense trains of both preambles at random spacings (chains of hits
+    closer than 80 symbols, both patterns interleaved), several rows at once, each row with its own bursts."""
+    from nacw.core.ble import adv_phy as A
+    from nacw.core.dsp.fsk import FskFront
+    rng = np.random.default_rng(seed)
+    fronts = []
+    for _ in range(3):
+        n_sym = 6000
+        sym = rng.choice([-1.0, 1.0], n_sym)
+        t = 10
+        while t < n_sym - 60:
+            pat = A.SYNC_BANK[int(rng.random() < 0.3)].astype(float) * 2 - 1
+            e = pat.copy()
+            e[rng.choice(40, int(rng.integers(0, 4)), replace=False)] *= -1          # 0-3 errors: some miss
+            sym[t: t + 40] = e
+            t += int(rng.integers(20, 140))
+        f = np.repeat(sym * 250e3, A.SPS).astype(np.float32) + rng.normal(0, 5e3, n_sym * A.SPS).astype(np.float32)
+        f[rng.random(f.size) < 0.002] *= -1                                         # stray sample flips: neighbouring phases
+        cut = np.sort(rng.choice(np.arange(1000, f.size - 1000), 4, replace=False))
+        start, end = np.array([0, cut[1]], dtype=np.int64), np.array([cut[0], cut[3]], dtype=np.int64)
+        fronts.append(FskFront(None, A.FS, f, start, end, 0.0, np.zeros(2), False))
+    F = np.stack([fe.f for fe in fronts])
+    got = A.search_rows(F, fronts)
+    for fe, (hits, n_win) in zip(fronts, got):
+        ref, n_ref = _search_loop(fe)
+        assert n_win == n_ref and len(ref) >= 5
+        assert [tuple(sorted(h.items())) for h in hits] == [tuple(sorted(h.items())) for h in ref]

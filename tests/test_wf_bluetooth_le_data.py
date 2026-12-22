@@ -77,3 +77,64 @@ def test_ble_advertising_and_classic_are_not_links():
         c.fc_hz = 2426e6 if S is BLE else 2440e6
         v = registry.verifier("bluetooth_le_data").verify(emission(c))
         assert not v.verified, v.evidence
+
+
+XPS = [pytest.param("numpy"), pytest.param("cupy", marks=pytest.mark.gpu)]
+
+
+def _xp(name):
+    if name == "cupy":
+        import cupy
+        return cupy
+    return np
+
+
+@pytest.mark.parametrize("backend", XPS)
+def test_preamble_windows_equal_the_popcount_rule(backend):
+    """Phase 8F1: the preamble test by a sliding sum equals the 16-bit sliding words' popcount against the alternation
+    (8 and 16-bit preambles, at most 0, 1 or 2 errors), on random bits with planted preambles."""
+    from nacw.core.fec.window_code import sliding_words
+    xp = _xp(backend)
+    rng = np.random.default_rng(3)
+    bits = rng.integers(0, 2, (2, 4, 5000)).astype(np.uint8)
+    for r in range(2):
+        for k in rng.integers(0, 4980, 300):
+            bits[r, int(k) % 4, k: k + 16] = np.arange(16) % 2 ^ int(rng.integers(0, 2))
+    w = sliding_words(bits, width=16)
+    for n_pre in (8, 16):
+        m = np.uint64((1 << n_pre) - 1)
+        alt = np.uint64(0x5555) & m
+        for e in (0, 1, 2):
+            ref = (le_phy._popcount16((w & m) ^ alt) <= e) | (le_phy._popcount16((w & m) ^ (alt ^ m)) <= e)
+            got = le_phy.preamble_windows(xp.asarray(bits), n_pre, e)
+            assert np.array_equal(np.asarray(got.get() if hasattr(got, "get") else got), ref)
+
+
+@pytest.mark.parametrize("backend", XPS)
+def test_crc_init_rows_equal_crc_init_from(backend):
+    """Phase 8F1: the CRCInit of many packets at once (the device's register walk, the host's GF(2) product and inverse
+    steps) equals crc_init_from packet by packet, at every PDU length up to the longest."""
+    xp = _xp(backend)
+    rng = np.random.default_rng(4)
+    L = 8 * (le_phy.MAX_PDU + 3)
+    n = np.r_[16, 24, rng.integers(16, L - 24, 60), L - 24].astype(np.int64)
+    body = rng.integers(0, 2, (len(n), L)).astype(np.uint8)
+    got = le_phy.crc_init_rows(xp.asarray(body), xp.asarray(n))
+    got = got.get() if hasattr(got, "get") else got
+    assert [int(v) for v in got] == [le_phy.crc_init_from(body[i, : n[i]], body[i, n[i]: n[i] + 24]) for i in range(len(n))]
+
+
+@pytest.mark.gpu
+def test_device_bodies_equal_the_gather():
+    """Phase 8F1: the packet bodies' one-pass kernel equals the host gather (bits after the AA, zeros past the record,
+    de-whitened by the row's channel), packets near the record's end included."""
+    import cupy as cp
+    rng = np.random.default_rng(6)
+    soft = rng.normal(0, 1, (2, 4, 3000)).astype(np.float32)
+    P = 50
+    rb, ph = rng.integers(0, 2, P), rng.integers(0, 4, P)
+    sy = np.r_[rng.integers(0, 2900, P - 2), 2990, 0]
+    ch = rng.integers(0, 40, P)
+    ref = le_phy._bodies(soft, rb, ph, sy, ch, 40, 300)
+    got = le_phy._bodies(cp.asarray(soft), *(cp.asarray(a) for a in (rb, ph, sy, ch)), 40, 300).get()
+    assert np.array_equal(got, ref)

@@ -12,9 +12,14 @@ again instead of searching again.
 
 The source is held by a weak reference and compared by identity, so a result never outlives its capture or answers for
 another source that reused its id. Callers copy what the cascade mutates (VerifyResult.handoff) before returning it.
+
+Phase 8F1: the Bluetooth verifiers keep their results per CUT (one row of a stage call: the emission's source and time
+window, the carrier, the cut's band and length, the stage engine), not per verify() call, so the base carrier loop,
+the grouped ladder's batched rows and the live loop's direct calls all share them (`cut_key`, `copy_result`).
 """
 from __future__ import annotations
 
+import dataclasses
 import weakref
 from collections import OrderedDict
 
@@ -43,3 +48,23 @@ class RecentResults:
 
     def clear(self) -> None:
         self._d.clear()
+
+
+def cut_key(row, bandwidth_hz: float, oversample: float) -> tuple | None:
+    """(source, key) of the cut a StageRow holds: its emission's source and time window, the carrier, the band and
+    oversampling it was cut with, its valid length and the stage engine (core.stage_engine.array_kind: a host result
+    never answers the device engine). None for a row without an emission (a test calling verify_rows on bare arrays):
+    not cached. Two rows with one key hold the same samples (Emission.extract_cached cuts [t0, t1) of the source at fc)."""
+    em = getattr(row, "em", None)
+    if em is None or getattr(em, "source", None) is None:
+        return None
+    from ..stage_engine import array_kind
+    return em.source, (em.t0, em.t1, float(row.fc), float(bandwidth_hz), float(oversample), int(row.n_valid or 0), array_kind())
+
+
+def copy_result(r):
+    """A VerifyResult as a caller may change it (place() replaces its events, the base loop sets attempted and the
+    handoff's fc_hz / fs_hz, the cascade deletes the handoff's in-process keys): its dicts and event list copied, the
+    arrays and hit lists they hold shared."""
+    return dataclasses.replace(r, handoff=dict(r.handoff), measurements=dict(r.measurements), search=dict(r.search),
+                               events=None if r.events is None else list(r.events))

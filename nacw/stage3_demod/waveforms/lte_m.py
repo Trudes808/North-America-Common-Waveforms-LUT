@@ -112,6 +112,12 @@ class LteM(Demodulator):
         r.seconds = time.time() - t0
         return r
 
+    def demod_many(self, ems, vers=None):
+        """demod() of each emission: the LTE-M result is read from the verifier's search (no device work here; the
+        parent's decode ran batched in the verifier's verify_many)."""
+        vers = list(vers) if vers is not None else [None] * len(ems)
+        return [self.demod(em, v) for em, v in zip(ems, vers)]
+
     def demod_iq(self, iq, fs, fc, ver=None):
         """Band-level entry (GPU parity test): the verifier's search result from the handoff."""
         s = ver.handoff.get("_search") if ver is not None else None

@@ -118,7 +118,9 @@ class NrFront:
 
 
 def front_end(iq, fs: float, fc: float, band_hz: float | None = None) -> NrFront:
-    """The symbol grids of every SCS hypothesis of a band (iq (N,) or (B, N), NumPy or CuPy)."""
+    """The symbol grids of every SCS hypothesis of a band (iq (N,) or (B, N), NumPy or CuPy). The rows of a batch share
+    fs, fc, band and length (they are cut alike: verify_many groups them); each row's grids, symbol counts and timing
+    are its own (phase 8F2: nr_grid / cp_cfo count per row), so a row gives what it gives alone."""
     xp = xp_of(iq)
     x = iq[None, :] if iq.ndim == 1 else iq
     x = x.astype(xp.complex64, copy=False)
@@ -127,9 +129,10 @@ def front_end(iq, fs: float, fc: float, band_hz: float | None = None) -> NrFront
     span = float(fs) if band is None else min(float(fs), band)          # columns that hold the cut band
     for scs in scs_hypotheses(fc):
         xr, fs_g, _, _ = S.to_grid_rate(x, fs, scs, band_hz=band)
-        for ti, (st, cfo, met) in enumerate(S.timing_hypotheses(xr, scs, fs_g, N_TIMINGS)):
+        for ti, (st, cfo, met, sth) in enumerate(S.timing_hypotheses(xr, scs, fs_g, N_TIMINGS, with_host=True)):
             for half in ((False, True) if scs == 30e3 else (False,)):
-                g = S.nr_grid(xr, fs_g, scs, half_shift=half, cfo_hz=cfo, start=st, resampled=True, band_hz=span)
+                g = S.nr_grid(xr, fs_g, scs, half_shift=half, cfo_hz=cfo, start=st, resampled=True, band_hz=span,
+                              start_host=sth)
                 g.cp_metric = met
                 g.timing = ti
                 grids.append(g)
@@ -138,21 +141,51 @@ def front_end(iq, fs: float, fc: float, band_hz: float | None = None) -> NrFront
 
 
 def _ssb_records(fe: NrFront):
-    """Every refined candidate of every grid as a dict, plus the number of searched positions."""
-    recs, n_pos, n_cand = [], 0.0, 0
-    for gi, g in enumerate(fe.grids):
-        B, n_sym = g.Y.shape[0], g.Y.shape[1]
-        n_pos += max(n_sym - 3, 0) * g.n_valid_bins * 3
+    """Every refined candidate of every grid as a dict, plus per row the number of searched positions, of candidates
+    and the CP metric of every grid. The candidates' statistics, carrier offsets and CP metrics of every grid come back
+    in one read (phase 8F2; it was 13 reads per grid)."""
+    xp = xp_of(fe.grids[0].Y) if fe.grids else np
+    B = fe.rows
+    n_pos = [0.0] * B
+    n_cand = [0] * B
+    cands, devs = [], []
+    for g in fe.grids:
+        n_valid = max(g.n_valid_bins, 0)
+        for b in range(B):
+            n_pos[b] += max(int(g.n_sym_rows[b]) - 3, 0) * n_valid * 3
         c = S.pss_candidates(g, K_MAX)
-        n_cand += int(c.row.shape[0]) // max(B, 1)
-        r = S.refine(g, c)
-        cfo = to_host(g.cfo_hz).reshape(-1)
-        start = to_host(g.start).reshape(-1)
+        for b in range(B):
+            n_cand[b] += int(c.k_rows[b])
+        cands.append(c)
+        devs.append(S.refine_device(g, c))
+    parts = [S.pack_refined(d) for d in devs if d is not None]
+    rows_info = [xp.stack([xp.asarray(g.cfo_hz, dtype=xp.float64).reshape(B), xp.asarray(g.cp_metric).reshape(B).astype(xp.float64)])
+                 for g in fe.grids]
+    flat = [p.reshape(-1) for p in parts] + [r.reshape(-1) for r in rows_info]
+    H = to_host(xp.concatenate(flat)) if flat else np.zeros(0)
+    off = 0
+    packed = []
+    for d in devs:
+        if d is None:
+            packed.append(None)
+            continue
+        C = int(d["f"].shape[0])
+        packed.append(H[off: off + len(S.REFINED_KEYS) * C].reshape(len(S.REFINED_KEYS), C))
+        off += len(S.REFINED_KEYS) * C
+    info = H[off:].reshape(len(fe.grids), 2, B) if fe.grids else np.zeros((0, 2, B))
+    recs = []
+    for gi, (g, c, d, P) in enumerate(zip(fe.grids, cands, devs, packed)):
+        r = S.refined_host(d, packed=P)
+        cfo = info[gi, 0]
+        start = g.start_host
         case, l_max = S.ssb_case(g.scs, fe.fc)
         lpc = np.array([S.log10_product_p(a, b) for a, b in zip(r.log10_p_sss, r.log10_p_dmrs)])
-        keep = np.flatnonzero(lpc <= KEEP_LOG10)
+        own = np.ones(len(r.row), dtype=bool)
+        if c.k and len(r.row) and int(np.min(c.k_rows)) < c.k:              # a row's candidates past its own count
+            own = (np.arange(len(r.row)) % c.k) < np.asarray(c.k_rows)[r.row]
+        keep = np.flatnonzero((lpc <= KEEP_LOG10) & own)
         best_row = {}
-        for i in range(len(r.row)):                                  # the best of each row is kept for the report
+        for i in np.flatnonzero(own):                                      # the best of each row is kept for the report
             if int(r.row[i]) not in best_row or lpc[i] < lpc[best_row[int(r.row[i])]]:
                 best_row[int(r.row[i])] = i
         for i in sorted(set(keep.tolist()) | set(best_row.values())):
@@ -171,7 +204,7 @@ def _ssb_records(fe: NrFront):
                          "log10_p": float(lpc[i]), "log10_p_pss": float(r.log10_p_pss[i]),
                          "log10_p_sss": float(r.log10_p_sss[i]), "log10_p_dmrs": float(r.log10_p_dmrs[i]), "cand": i,
                          "q": float(r.q[i])})
-    return recs, n_pos, n_cand
+    return recs, n_pos, n_cand, info[:, 1, :]
 
 
 def _dedupe(recs: list) -> list:
@@ -215,11 +248,11 @@ def search(fe: NrFront) -> list[dict]:
     """Per emission row: {"cells": verified cells (best first), "best": the best cell (verified or not) or None,
     "n_pos": positions searched, "n_candidates": ...}. A cell: PCI, SCS, case, L_max, its SSBs (symbol, column,
     i_SSB', SSB index, time, SSB centre offset), the bound and the burst structure."""
-    recs, n_pos, n_cand = _ssb_records(fe)
+    recs, n_pos, n_cand, cpm = _ssb_records(fe)
     recs = _dedupe(recs)
-    log10_n = math.log10(max(n_cand, 1))
     out = []
     for row in range(fe.rows):
+        log10_n = math.log10(max(n_cand[row], 1))
         rr = [r for r in recs if r["row"] == row]
         groups: dict = {}
         for r in rr:
@@ -239,9 +272,10 @@ def search(fe: NrFront) -> list[dict]:
             cells.append(cell)
         cells.sort(key=lambda c: c["log10_pfa"])
         ver = [c for c in cells if c["verified"]][:MAX_CELLS]
-        out.append({"cells": ver, "best": cells[0] if cells else None, "n_pos": n_pos, "n_cand": n_cand,
-                    "log10_n_cand": log10_n, "n_candidates": len(rr), "grids": [(g.scs, g.half_shift, g.nfft, int(g.Y.shape[1])) for g in fe.grids],
-                    "cp_metric": [float(to_host(g.cp_metric).reshape(-1)[row]) for g in fe.grids]})
+        out.append({"cells": ver, "best": cells[0] if cells else None, "n_pos": n_pos[row], "n_cand": n_cand[row],
+                    "log10_n_cand": log10_n, "n_candidates": len(rr),
+                    "grids": [(g.scs, g.half_shift, g.nfft, int(g.n_sym_rows[row])) for g in fe.grids],
+                    "cp_metric": [float(cpm[gi, row]) for gi in range(len(fe.grids))]})
     return out
 
 
@@ -305,6 +339,26 @@ class NrFr1DlVerifier(Verifier):
             return None
         return cell_bounds(events, float(search.get("log10_n_cand", 0.0)))
 
+    # phase 8F2: the native batched path (device engine). A row is one emission's cut (the box, at least 8 MHz, over
+    # its first MAX_RECORD_S): rows of one rate, length, band and SSB-case class share one front end and one search
+    # (verify_rows, row-independent); verify_many cuts every emission and runs them through run_rows. Rows per call:
+    # ONE, measured: the search is memory-bound on the device (six symbol grids of 11.5 MB per row, twelve IFFT planes
+    # per grid) and a batch costs more per row than single rows (cell700 cuts, warm pool: 52 ms per row at 1 row per
+    # call, 58-70 ms at 4 or 16; phase 8F2 report). The pool peak is 13.4 x the row's bytes.
+    rows_native = True
+    max_rows = 1
+    row_bytes_factor = 13.4
+
+    def est_cut_bytes(self, em) -> int:
+        """Device bytes of one emission's cut (the grouped ladder's chunks): MAX_RECORD_S of the box band at the cut's
+        rate, not the whole window."""
+        from ...core.channelizer import decimation
+        rate = float(getattr(em.source, "rate", 0.0) or 0.0)
+        if rate <= 0:
+            return 0
+        dur = MAX_RECORD_S if em.t1 is None else min(MAX_RECORD_S, float(em.t1) - float(em.t0))
+        return int(max(dur, 0.0) * rate / decimation(rate, max(float(em.bw), SSB_MIN_BAND_HZ), CUT_OVERSAMPLE)) * 8
+
     def verify(self, em, cand=None):
         import time
         t_start = time.time()
@@ -326,6 +380,11 @@ class NrFr1DlVerifier(Verifier):
             except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture
                 from ...core.types import VerifyResult
                 r = VerifyResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
+        return self._finish(r, iq, fs, fc, band, ts, t_start)
+
+    def _finish(self, r, iq, fs, fc, band, ts, t_start):
+        """What verify() does with a band's result (attempted, handoff, placed in the source, seconds)."""
+        import time
         r.attempted = r.attempted or len(iq) >= self.min_duration_s * fs
         r.handoff.setdefault("fc_hz", fc)
         r.handoff.setdefault("fs_hz", fs)
@@ -334,9 +393,93 @@ class NrFr1DlVerifier(Verifier):
         r.seconds = time.time() - t_start
         return r
 
+    def verify_many(self, ems, cands=None):
+        """verify() of many emissions (the grouped ladder, the live loop's steps). Host engine: verify() of each (the
+        reference). Device engine: every emission cut (cut_placed), the rows of one rate through run_rows (native
+        verify_rows, max_rows / MAX_BATCH_BYTES per call), each result finished as verify() finishes it."""
+        import time
+        from ...core.lte import rows as R
+        from ...core.types import StageRow
+        cands = list(cands) if cands is not None else [None] * len(ems)
+        if not R.device_engine() or len(ems) <= 1:
+            return [self.verify(em, c) for em, c in zip(ems, cands)]
+        return R.guarded_many(self, "verify_many", len(ems), lambda: self._verify_many_device(ems, cands),
+                              lambda i: self.verify(ems[i], cands[i]))
+
+    def _verify_many_device(self, ems, cands):
+        import time
+        from ...core.lte import rows as R
+        from ...core.types import StageRow
+        t_start = time.time()
+        out: list = [None] * len(ems)
+        cut: list = []
+        for i, em in enumerate(ems):
+            if em.snr_db is not None and em.snr_db < self.min_snr_db:
+                out[i] = self.skipped(f"SNR {em.snr_db:.0f} dB")
+                continue
+            try:
+                iq, fs, fc, band, ts = cut_placed(em)
+            except OutOfSpan as ex:
+                out[i] = self.skipped(str(ex)[:80])
+                continue
+            if len(iq) < self.min_duration_s * fs:
+                out[i] = self._finish(self.skipped(f"record shorter than {self.min_duration_s * 1e3:.0f} ms"), iq, fs, fc,
+                                      band, ts, t_start)
+                continue
+            cut.append((i, em, iq, fs, fc, band, ts))
+        for grp in R.groups([float(c[3]) for c in cut]):
+            sel = [cut[j] for j in grp]
+            fs = sel[0][3]
+            res = self.run_rows([c[2] for c in sel], fs, [StageRow(c[1], c[4], float(c[6]), len(c[2])) for c in sel])
+            for (i, em, iq, fs, fc, band, ts), r in zip(sel, res):
+                out[i] = self._finish(r, iq, fs, fc, band, ts, t_start)
+        dt = (time.time() - t_start) / max(len(ems), 1)
+        for r in out:
+            r.seconds = dt
+        return out
+
+    @staticmethod
+    def _row_band(row):
+        """The band a row was cut with (cut_placed's, cached on its emission), None for a row without one."""
+        if getattr(row, "em", None) is None:
+            return None
+        try:
+            return cut_placed(row.em)[3]
+        except OutOfSpan:
+            return None
+
+    def row_result(self, x, fs, row):
+        """verify_iq on one row with the band it was cut with (verify()'s call), an exception as verify()'s result."""
+        try:
+            return self.verify_iq(x if not row.n_valid or len(x) == row.n_valid else x[: row.n_valid], fs, row.fc,
+                                  band_hz=self._row_band(row))
+        except Exception as ex:  # noqa: BLE001
+            return self.error_result(ex)
+
+    def verify_rows(self, X, fs, rows):
+        """Stage 2 on rows (native): rows of one length, band and SSB-case class share one front end and one search
+        (each row's result its own: nr_grid / cp_cfo / pss_candidates count per row); every result equals verify_iq on
+        the row alone with the row's band."""
+        from ...core.lte import rows as R
+        out: list = [None] * len(rows)
+        bands = [self._row_band(r) for r in rows]
+        keys = [(int(r.n_valid or len(X[i])), bands[i], scs_hypotheses(r.fc), S.ssb_case(30e3, r.fc), S.ssb_case(15e3, r.fc))
+                for i, r in enumerate(rows)]
+        for grp in R.groups(keys):
+            n = keys[grp[0]][0]
+            Xg = R.stack([X[i][:n] for i in grp])
+            fe = front_end(Xg, fs, rows[grp[0]].fc, bands[grp[0]])
+            res = search(fe)
+            for b, i in enumerate(grp):
+                out[i] = self._result(fe, res[b], rows[i].fc)
+        return out
+
     def verify_iq(self, iq, fs, fc, band_hz=None):
         fe = front_end(iq, fs, fc, band_hz)
-        res = search(fe)[0]
+        return self._result(fe, search(fe)[0], fc)
+
+    def _result(self, fe, res, fc):
+        """The VerifyResult of one row of a front end and its search row."""
         best = res["best"]
         size = {"log10_n_cand": res["log10_n_cand"], "n_cand": res["n_cand"]}
         if best is None:
