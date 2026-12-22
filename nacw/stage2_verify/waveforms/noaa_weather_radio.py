@@ -326,7 +326,7 @@ class NoaaWeatherRadioVerifier(Verifier):
     # one search (every test per row; the SAME bursts of each row demodulated as alone: same.search(rows_per_group=1));
     # verify_iq is the one-row case. The handoff names the row of the batched search (`_row`).
     rows_native = True
-    row_bytes_factor = 24.0           # pool peak of one call / its rows' bytes (measured: tools/audit_gpu_stages.py)
+    row_bytes_factor = 8.0            # pool peak of one call / its rows' bytes: 7.5 at 1 and 4 rows of 1 s (phase 8F3)
 
     def verify_rows(self, X, fs, rows):
         from ...core.ble.rows import by_length, stack_rows

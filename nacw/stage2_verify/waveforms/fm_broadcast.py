@@ -462,7 +462,7 @@ class FmBroadcastVerifier(Verifier):
     # one search (front_end_rows / search_rows: every row's arithmetic its own, a few transfers per call); verify_iq is
     # the one-row case. The RDS chain search and the bound stay on the host (a few hundred names per row).
     rows_native = True
-    row_bytes_factor = 16.0           # pool peak of one call / its rows' bytes (measured: tools/audit_gpu_stages.py)
+    row_bytes_factor = 8.0            # pool peak of one call / its rows' bytes: 6.4 at 1 and 4 rows of 1 s (phase 8F3)
 
     def verify_rows(self, X, fs, rows):
         from ...core.ble.rows import by_length, stack_rows

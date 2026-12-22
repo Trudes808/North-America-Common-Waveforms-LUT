@@ -361,7 +361,7 @@ class HdRadioFm(Demodulator):
     # (decode_hd_rows: one front end, every block of every row in one soft-bit batch and one Viterbi batch); a row without
     # it (no verified search to start from) and a group of one go through demod_iq.
     rows_native = True
-    row_bytes_factor = 12.0           # pool peak of one call / its rows' bytes (measured: tools/audit_gpu_stages.py)
+    row_bytes_factor = 10.0           # pool peak of one call / its rows' bytes: 8.7 at 4 rows of 1 s (phase 8F3)
 
     def demod_rows(self, X, fs, rows):
         from ...core.ble.rows import by_length, stack_rows

@@ -217,7 +217,7 @@ class EasSameAfskVerifier(Verifier):
     # (same.search(rows_per_group=)). verify_many cuts every emission's band (one Channelizer.extract_many per recording
     # on the device engine) and runs them through run_rows; on the host engine it is verify() of each emission.
     rows_native = True
-    row_bytes_factor = 24.0           # pool peak of one call / its rows' bytes (measured: tools/audit_gpu_stages.py)
+    row_bytes_factor = 8.0            # pool peak of one call / its rows' bytes: 6.8 at 1 and 4 rows of 5 s (phase 8F3)
 
     @staticmethod
     def _host_of(row) -> str:

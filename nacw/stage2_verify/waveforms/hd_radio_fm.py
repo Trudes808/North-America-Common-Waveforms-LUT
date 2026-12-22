@@ -313,7 +313,8 @@ class HdRadioFmVerifier(Verifier):
     # one search per row length for the first looks, then for the second looks); each row's result is that of the row
     # alone (search: every row on its own OFDM symbols, nrsc5.ofdm_symbols(per_row=True)). verify_iq is the one-row case.
     rows_native = True
-    row_bytes_factor = 12.0           # pool peak of one call / its rows' bytes (measured: tools/audit_gpu_stages.py)
+    row_bytes_factor = 3.0            # pool peak of one call / its rows' bytes: 2.1 / 2.4 at 1 / 4 rows of 1 s (the
+                                      # first look reads 0.35 s of each row; phase 8F3)
 
     def verify_rows(self, X, fs, rows):
         nv = [int(row.n_valid or len(X[i])) for i, row in enumerate(rows)]
