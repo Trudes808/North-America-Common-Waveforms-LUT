@@ -306,10 +306,10 @@ class Verifier:
             if len(iq) < 256 or len(iq) < self.min_duration_s * fs:
                 short = max(short or 0.0, len(iq) / fs if fs else 0.0)
                 continue
-            try:
-                r = self.verify_iq(iq, fs, fc)
-            except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture (counted: core.stage_engine)
-                r = self.error_result(ex)
+            # the per-row entry point run_rows uses (verify_iq, an exception turned into the "error ..." result), with the
+            # row's emission: a waveform that keeps results per cut (phase 8F1, Bluetooth) sees the same rows here
+            from ..core.types import StageRow
+            r = self.row_result(iq, fs, StageRow(em, fc, float(ts or 0.0), len(iq), cand))
             r.attempted = True
             r.handoff.setdefault("fc_hz", fc)
             r.handoff.setdefault("fs_hz", fs)

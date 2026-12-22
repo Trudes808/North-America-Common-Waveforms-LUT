@@ -15,10 +15,8 @@ front_end / search are adv_phy's (a demodulator that runs alone searches once, t
 """
 from __future__ import annotations
 
-import numpy as np
-
 from ...core.ble import adv_data, adv_phy, families
-from ...core.bits import bits_lsb_to_bytes
+from ...core.ble.rows import RowsThroughBatch
 from ..base import Verifier
 
 WAVEFORM_ID = "ble_beacons_trackers"
@@ -33,33 +31,42 @@ def search(fe):
     return adv_phy.search(fe)
 
 
+def front_end_rows(X, fs):
+    return adv_phy.front_end_rows(X, fs)
+
+
+def search_rows(F, fronts):
+    return adv_phy.search_rows(F, fronts)
+
+
 def format_markers(fe, hits: list[dict], channel: int, per_hit: list | None = None) -> dict[str, int]:
     """Tracker / beacon families named by the AD structures of the PDUs at the hits (the hit's own bit phase,
     de-whitened, CRC not checked): {family: PDUs}. `per_hit` (a list) receives, for every hit in order, whether its
-    PDU names one (phase 5F: the marker condition is checked on a track's own packets)."""
-    soft = adv_phy.phases_soft(fe.f, adv_phy.SPS)
-    bits, rows = adv_phy.gather(soft, hits, (0,))
-    w = adv_phy.whitening_seq(channel, adv_phy.MAX_BODY_BITS)
-    out: dict[str, int] = {}
-    flags = [False] * len(hits)
-    for r in range(len(rows)):
-        body = bits[r]
-        if body[15] == 2:
-            continue
-        dw = (body ^ w).astype(np.uint8)
-        n_pdu = 16 + 8 * bits_lsb_to_bytes(dw[:16])[1]
-        if n_pdu > adv_phy.MAX_BODY_BITS or body[n_pdu - 1] == 2:
-            continue
-        for f in families.classify(adv_data.parse_pdu(bytes(bits_lsb_to_bytes(dw[:n_pdu]))).ad):
-            if f.tracker:
-                out[f.name] = out.get(f.name, 0) + 1
-                flags[rows[r][0]] = True
+    PDU names one (phase 5F: the marker condition is checked on a track's own packets). One row of format_markers_rows."""
+    marks, flags = format_markers_rows([(fe, hits, channel)])[0]
     if per_hit is not None:
         per_hit[:] = flags
+    return marks
+
+
+def format_markers_rows(items: list) -> list[tuple[dict, list]]:
+    """format_markers on every row of a stage call (phase 8F1): items [(front end, hits, channel)]; [(marks, per-hit
+    flags)]. Every row's PDUs at the hits' own phase come back in one transfer (adv_phy.pdu_rows without the CRC: a PDU
+    whose header and last bit lie inside the record); the AD structures are parsed on the host."""
+    out = []
+    for (pdus, _), (_, hits, _) in zip(adv_phy.pdu_rows(items, offsets=(0,), check_crc=False), items):
+        marks: dict[str, int] = {}
+        flags = [False] * len(hits)
+        for i, raw in pdus:
+            for f in families.classify(adv_data.parse_pdu(raw).ad):
+                if f.tracker:
+                    marks[f.name] = marks.get(f.name, 0) + 1
+                    flags[i] = True
+        out.append((marks, flags))
     return out
 
 
-class BleBeaconsTrackersVerifier(Verifier):
+class BleBeaconsTrackersVerifier(RowsThroughBatch, Verifier):
     """The bluetooth_le advertising signature, and a beacon / tracker format marker in the advertising data."""
 
     waveform_id = WAVEFORM_ID
@@ -83,21 +90,35 @@ class BleBeaconsTrackersVerifier(Verifier):
             return None
         return super().bound_events(events, search)
 
+    # phase 8F1: native rows. The bluetooth_le signature of every row comes from adv_phy.signatures (the cut's own when
+    # bluetooth_le searched it already, and the reverse), the format markers of every verified row from one transfer
+    rows_native = True
+    row_bytes_factor = 10.0            # as bluetooth_le (measured 8.2 on 0.5 s real cuts, B = 3)
+
+    def verify_rows(self, X, fs, rows):
+        return self._marked([self._signature(sig) for sig in adv_phy.signatures(X, fs, rows, super().bound_events)])
+
     def verify_iq(self, iq, fs, fc):
-        pfa, score, ev, meas, handoff, events, size = adv_phy.signature(iq, fs, fc, super().bound_events, search_fn=search,
-                                                                        front_end_fn=front_end)
-        r = self.result(pfa, score=score, evidence=f"bluetooth_le signature: {ev}", measurements=meas, handoff=handoff,
-                        events=events, search=size)
-        if r.verified:
-            flags: list = []
-            marks = format_markers(handoff["_front_end"], handoff["hits"], handoff["channel"], per_hit=flags)
+        sig = adv_phy.signature(iq, fs, fc, super().bound_events, search_fn=search, front_end_fn=front_end)
+        return self._marked([self._signature(sig)])[0]
+
+    def _signature(self, sig):
+        pfa, score, ev, meas, handoff, events, size = sig
+        return self.result(pfa, score=score, evidence=f"bluetooth_le signature: {ev}", measurements=meas, handoff=handoff,
+                           events=events, search=size)
+
+    def _marked(self, res: list) -> list:
+        """The format-marker condition on the verified results (their PDUs read in one adv_phy.pdu_rows)."""
+        ver = [r for r in res if r.verified]
+        for r, (marks, flags) in zip(ver, format_markers_rows([(r.handoff["_front_end"], r.handoff["hits"], r.handoff["channel"])
+                                                               for r in ver])):
             for e, f in zip(r.events, flags):
                 e.stats["marker"] = bool(f)
             r.measurements["format_markers"] = marks
             if not marks:
                 r.verified = False
-                r.evidence += f"; no beacon / tracker format in the {len(handoff['hits'])} advertising PDUs"
-        return r
+                r.evidence += f"; no beacon / tracker format in the {len(r.handoff['hits'])} advertising PDUs"
+        return res
 
 
 VERIFIER = BleBeaconsTrackersVerifier()

@@ -49,11 +49,13 @@ import numpy as np
 from ...core.backend import to_host, xp_of
 from ...core.dsp.fm import inst_freq
 from ...core.dsp.bursts import find_segments
-from ...core.dsp.fsk import FskFront, in_bursts, lowpass, n_windows, phases_soft
+from ...core.dsp.fsk import FskFront, lowpass, n_windows, phases_soft
 from ...core.dsp.resample import resample_to
 from ...core.dsp.segments import run_labels, segment_median
-from ...core.fec.window_code import byte_tables, error_table, integer_xp, lookup, sliding_words, window_syndromes
-from ...core.dsp.recent import RecentResults
+from ...core.fec.window_code import (byte_tables, error_table, integer_xp, lookup, sliding_words, syndromes_from_bits,  # noqa: F401
+                                     window_syndromes, words_at)
+from ...core.ble.rows import BurstTable, RowsThroughBatch, by_length, chain_heads, group_ids, stack_rows
+from ...core.dsp.recent import RecentResults, copy_result, cut_key
 from ...core.events import burst_event, burst_index
 from ..base import LOG10_2, Verifier, log10_ball, poisson_bound
 
@@ -190,30 +192,45 @@ def front_end(iq, fs: float) -> FskFront:
     burst's median frequency removed. No common centring: the hop channel is known to the raster, and a centroid would
     follow a stronger neighbour (a BLE advertising channel 1 MHz away moved it by 0.6 MHz on air). Bursts whose median
     lies more than MAX_BURST_OFFSET_HZ off the channel are dropped: a transmitter on the next channel, not this one
-    (the spec allows +-75 kHz initial offset and +-40 kHz drift)."""
-    xp = xp_of(iq)
-    y, fs2 = resample_to(iq, fs, BT_FS, method="poly")
+    (the spec allows +-75 kHz initial offset and +-40 kHz drift). One row of front_end_rows."""
+    return front_end_rows(iq[None, :] if iq.ndim == 1 else iq, fs)[1][0]
+
+
+def front_end_rows(X, fs: float) -> tuple:
+    """front_end on every row of X (B, N) of one length (phase 8F1): (F, fronts), F the (B, n) discriminators of the
+    batch and one FskFront per row (its own arrays when B > 1), each as front_end on the row alone; two transfers (the
+    burst table; the burst medians and their keep flags)."""
+    xp = xp_of(X)
+    B = int(X.shape[0])
+    y, fs2 = resample_to(X, fs, BT_FS, method="poly")
     y = lowpass(y, fs2, 0.65e6)
     st, en, cnt = find_segments(y, fs2, BURST_SMOOTH_S, 60e-6, margin_db=BURST_MARGIN_DB, gap_s=BURST_GAP_S)
-    k = int(to_host(cnt))
     n = int(y.shape[-1])
     f = inst_freq(y, fs2, same_length=True)
-    start = to_host(st)[:k].astype(np.int64)
-    end = to_host(en)[:k].astype(np.int64)
-    if k == 0:
-        return FskFront(y, fs2, xp.zeros(n, dtype=xp.float32), start, end, 0.0, np.zeros(0), False)
-    row = xp.zeros(k, dtype=xp.int64)
-    s_x, e_x = xp.asarray(start), xp.asarray(end)
-    med = segment_median(f[None, :], row, s_x, e_x)
+    bt = BurstTable.of(st, en, xp.asarray(cnt).reshape(B), n)
+    copy = B > 1
+    if len(bt.s) == 0:
+        f = xp.zeros((B, n), dtype=xp.float32)
+        return f, [FskFront(y[b].copy() if copy else y[b], fs2, f[b], bt.start[b], bt.end[b], 0.0, np.zeros(0), False) for b in range(B)]
+    row, s_x, e_x = xp.asarray(bt.row), xp.asarray(bt.s), xp.asarray(bt.e)
+    med = segment_median(f, row, s_x, e_x)
     keep_x = xp.abs(med) <= MAX_BURST_OFFSET_HZ
-    lab = run_labels(row, s_x, e_x, (1, n), xp)
+    lab = run_labels(row, s_x, e_x, (B, n), xp).reshape(B, n)
     labc = xp.maximum(lab, 0)
     f = xp.where((lab >= 0) & keep_x[labc], f - med[labc], 0).astype(xp.float32)
-    keep = to_host(keep_x).astype(bool)
-    dcv = to_host(med).astype(np.float64)[keep]
-    start, end = start[keep], end[keep]
-    off = float(np.median(dcv)) if len(dcv) else 0.0
-    return FskFront(y, fs2, f, start, end, off, dcv, bool(len(start) == 1 and start[0] == 0 and end[0] == n))
+    mk = to_host(xp.stack([med.astype(xp.float64), keep_x.astype(xp.float64)]))
+    medh, keep = mk[0], mk[1].astype(bool)
+    out, j = [], 0
+    for b in range(B):
+        k = len(bt.start[b])
+        kb = keep[j: j + k]
+        dcv = medh[j: j + k][kb]
+        start, end = bt.start[b][kb], bt.end[b][kb]
+        off = float(np.median(dcv)) if len(dcv) else 0.0
+        out.append(FskFront(y[b].copy() if copy else y[b], fs2, f[b].copy() if copy else f[b], start, end, off, dcv,
+                            bool(len(start) == 1 and start[0] == 0 and end[0] == n)))
+        j += k
+    return f, out
 
 
 def _gather(soft, rows: np.ndarray, syms: np.ndarray, lo: int, hi: int):
@@ -230,70 +247,166 @@ def search(fe: FskFront) -> tuple[list[dict], int]:
     """Valid sync words (<= SYNC_MAX_ERR errors) inside the bursts, at every bit phase and both polarities, one per
     packet. Returns (hits, windows searched incl. phases and polarities). Each hit: sample, phase, sym, pol, n_err,
     lap, pre_err, trl_err (-1 when no header follows), id_packet, hdr (54 header-region bits as an int), hdr_bad
-    (triples that disagree), dev_hz."""
+    (triples that disagree), dev_hz. One row of search_rows."""
+    return search_rows(fe.f[None, :], [fe])[0]
+
+
+HIT_COLS = ("row", "sample", "phase", "sym", "pol", "n_err", "lap", "pre_err", "trl_err", "id_packet", "has_header", "hdr",
+            "hdr_bad", "burst_end")
+
+
+def search_rows(F, fronts: list) -> list[tuple[list[dict], int]]:
+    """search on every row of F (B, n) (the discriminators of `fronts`, one length; phase 8F1), each row as alone. On the
+    backend: the syndrome search of every row's windows (window_code, integer, exact), the windows inside a burst of
+    their own row (BurstTable), and the bits around every hit in one gather (corrected word, LAP, preamble / trailer
+    errors, header region, header-triple disagreements, the burst's end, deviation and the weakest sync bit). One
+    transfer brings the per-hit numbers back; one hit per packet and LAP is kept on the host by the single-row rule
+    (dedupe_hits). Three reads of a count (windows on a syndrome, inside a burst) and that transfer."""
     tabs, syn_tab, wt_tab, pat_tab, off, ones = code_tables()
-    soft = phases_soft(fe.f, BT_SPS)                                     # (4, n_sym)
-    xp = xp_of(soft)
-    n_win = n_windows(fe.start, fe.end, BT_SPS, N_PHASES, 64) * 2
-    if soft.shape[1] < 64 or len(fe.start) == 0:
-        return [], n_win
+    xp = xp_of(F)
+    B = int(F.shape[0])
+    soft = phases_soft(F, BT_SPS)                                        # (B, 4, n_sym)
+    n_sym = int(soft.shape[-1])
+    out: list = [([], n_windows(fe.start, fe.end, BT_SPS, N_PHASES, 64) * 2) for fe in fronts]
+    if n_sym < 64 or not any(len(fe.start) for fe in fronts):
+        return out
     bits = (soft > 0).astype(xp.uint8)
     ix = integer_xp(xp, int(bits.size))                                  # the integer search on the GPU when there is one
-    words = sliding_words(ix.asarray(bits))
-    syn = window_syndromes(words, tabs) ^ ix.uint64(off)
+    ibits = ix.asarray(bits)
+    syn = syndromes_from_bits(ibits, tabs, int(off))                     # window_syndromes(sliding_words(bits)) ^ off
     f0, i0 = lookup(syn, syn_tab)
     f1, i1 = lookup(syn ^ ix.uint64(ones), syn_tab)
-    ph, sy = ix.nonzero(f0 | f1)
-    if int(ph.shape[0]) == 0:
-        return [], n_win
-    pol = (~f0[ph, sy]).astype(ix.uint8)
-    idx = ix.where(pol == 0, i0[ph, sy], i1[ph, sy])
-    w = words[ph, sy]
-    ph_h, sy_h, pol_h = to_host(ph).astype(np.int64), to_host(sy).astype(np.int64), to_host(pol).astype(np.int64)
-    idx_h, w_h = to_host(idx).astype(np.int64), to_host(w)
-    sample = sy_h * BT_SPS + ph_h
-    keep = in_bursts(sample, 64 * BT_SPS, fe.start, fe.end)
-    if not keep.any():
-        return [], n_win
-    ph_h, sy_h, pol_h, idx_h, w_h, sample = ph_h[keep], sy_h[keep], pol_h[keep], idx_h[keep], w_h[keep], sample[keep]
-    # the bits around each hit (preamble, sync, trailer, header region) and the deviation, one gather
-    g = _gather(soft, ph_h, sy_h, -4, 64 + AFTER_SYNC)
-    vals = to_host(g)
-    dev = np.abs(vals[:, 4:68]).mean(axis=1)
-    bits = (vals > 0).astype(np.uint8)
-    bits[pol_h == 1] ^= 1
-    cand = []
-    for j in range(len(sample)):
-        word = int(w_h[j]) ^ ((1 << 64) - 1 if pol_h[j] else 0)
-        fixed = word ^ int(pat_tab[idx_h[j]])
-        b = bits[j]
-        bi = np.searchsorted(fe.start, sample[j], side="right") - 1
-        burst_end = int(fe.end[bi])
-        sync_end = int(sample[j]) + 64 * BT_SPS
-        has_hdr = burst_end >= sync_end + (AFTER_SYNC - 4) * BT_SPS
-        id_pkt = burst_end <= sync_end + 12 * BT_SPS
-        pre_err = int(np.sum(b[0:4] != preamble_bits(fixed)))
-        trl_err = int(np.sum(b[68:72] != trailer_bits(fixed))) if has_hdr else -1
-        hdr = b[72:72 + HDR_BITS]
-        hdr_int = int(sum(int(v) << k for k, v in enumerate(hdr)))
-        hdr_bad = int(np.sum((hdr[0::3] != hdr[1::3]) | (hdr[1::3] != hdr[2::3]))) if has_hdr else -1
-        margin = float(np.min(np.abs(vals[j, 4:68])))
-        cand.append({"sample": int(sample[j]), "phase": int(ph_h[j]), "sym": int(sy_h[j]), "pol": int(pol_h[j]),
-                     "n_err": int(wt_tab[idx_h[j]]), "lap": lap_of(fixed), "pre_err": pre_err, "trl_err": trl_err,
-                     "id_packet": bool(id_pkt), "has_header": bool(has_hdr), "hdr": hdr_int, "hdr_bad": hdr_bad,
-                     "dev_hz": float(dev[j]), "burst_us": round((burst_end - int(sample[j])) / BT_FS * 1e6 + 4.0, 1),
-                     "_margin": margin})
-    cand.sort(key=lambda h: h["sample"])
-    hits: list[dict] = []
-    for h in cand:                                    # one hit per packet and LAP: adjacent phases of one packet
-        prev = next((o for o in reversed(hits) if o["lap"] == h["lap"] and h["sample"] - o["sample"] < 32 * BT_SPS), None)
-        if prev is None:
-            hits.append(h)
-        elif (h["n_err"], -h["_margin"]) < (prev["n_err"], -prev["_margin"]):
-            hits[hits.index(prev)] = h
-    for h in hits:
-        del h["_margin"]
-    return hits, n_win
+    rb, ph, sy = ix.nonzero(f0 | f1)
+    if int(rb.shape[0]) == 0:
+        return out
+    pol = (~f0[rb, ph, sy]).astype(ix.uint8)
+    idx = ix.where(pol == 0, i0[rb, ph, sy], i1[rb, ph, sy])
+    w = words_at(ibits, (rb, ph, sy))
+    if xp is np and ix is not np:                                        # host stages, integer search on the GPU
+        rb, ph, sy, pol, idx, w = (to_host(a) for a in (rb, ph, sy, pol, idx, w))
+    rb, ph, sy, pol, idx = (a.astype(xp.int64) for a in (rb, ph, sy, pol, idx))
+    bt = BurstTable(*_burst_lists(fronts), n=int(F.shape[-1]))
+    sample = sy * BT_SPS + ph
+    k = xp.nonzero(bt.inside(rb, sample, 64 * BT_SPS, xp))[0]
+    if int(k.shape[0]) == 0:
+        return out
+    rb, ph, sy, pol, idx, w, sample = rb[k], ph[k], sy[k], pol[k], idx[k], w[k], sample[k]
+    # the bits around each hit (preamble, sync, trailer, header region), the deviation and the weakest sync bit
+    lo, hi = -4, 64 + AFTER_SYNC
+    gi = sy[:, None] + xp.arange(lo, hi)[None, :]
+    vals = xp.where((gi >= 0) & (gi < n_sym), soft[rb[:, None], ph[:, None], xp.clip(gi, 0, n_sym - 1)], 0)
+    av = xp.abs(vals[:, 4:68])
+    dev = av.mean(axis=1)
+    margin = av.min(axis=1)
+    hb = ((vals > 0).astype(xp.int64) ^ pol[:, None])                     # (H, 126): bit j = bit lo + j around the sync
+    full = xp.uint64(0xFFFFFFFFFFFFFFFF)
+    word = xp.where(pol == 1, w ^ full, w)
+    fixed = word ^ _dev_table(xp, "patterns", pat_tab)[idx]
+    lap = ((fixed ^ xp.uint64(SW0)) >> xp.uint64(34)) & xp.uint64(0xFFFFFF)
+    s0 = (fixed & xp.uint64(1)).astype(xp.int64)
+    s63 = ((fixed >> xp.uint64(63)) & xp.uint64(1)).astype(xp.int64)
+    alt = xp.arange(4)[None, :] % 2
+    pre = xp.where(alt == 0, s0[:, None], 1 - s0[:, None])                # s0, 1 - s0, s0, 1 - s0
+    trl = xp.where(alt == 0, 1 - s63[:, None], s63[:, None])              # 1 - s63, s63, 1 - s63, s63
+    burst_end = bt.burst_end(rb, sample, xp)
+    sync_end = sample + 64 * BT_SPS
+    has_hdr = burst_end >= sync_end + (AFTER_SYNC - 4) * BT_SPS
+    id_pkt = burst_end <= sync_end + 12 * BT_SPS
+    pre_err = (hb[:, 0:4] != pre).sum(axis=1)
+    trl_err = xp.where(has_hdr, (hb[:, 68:72] != trl).sum(axis=1), -1)
+    hdr = hb[:, 72:72 + HDR_BITS]
+    hdr_int = (hdr.astype(xp.uint64) << xp.arange(HDR_BITS, dtype=xp.uint64)[None, :]).sum(axis=1, dtype=xp.uint64)
+    t = hdr.reshape(-1, HDR_BITS // 3, 3)
+    hdr_bad = xp.where(has_hdr, ((t[:, :, 0] != t[:, :, 1]) | (t[:, :, 1] != t[:, :, 2])).sum(axis=1), -1)
+    n_err = _dev_table(xp, "weights", wt_tab.astype(np.int64))[idx]
+    ints = xp.stack([rb, sample, ph, sy, pol, n_err, lap.astype(xp.int64), pre_err.astype(xp.int64), trl_err.astype(xp.int64),
+                     id_pkt.astype(xp.int64), has_hdr.astype(xp.int64), hdr_int.astype(xp.int64), hdr_bad.astype(xp.int64),
+                     burst_end.astype(xp.int64)], axis=1)
+    H = int(ints.shape[0])
+    host = to_host(xp.concatenate([ints.reshape(-1).view(xp.uint8), dev.astype(xp.float32).view(xp.uint8),
+                                   margin.astype(xp.float32).view(xp.uint8)]))
+    nums = host[: 8 * len(HIT_COLS) * H].view(np.int64).reshape(H, len(HIT_COLS))
+    devh = host[8 * len(HIT_COLS) * H: (8 * len(HIT_COLS) + 4) * H].view(np.float32)
+    margh = host[(8 * len(HIT_COLS) + 4) * H:].view(np.float32)
+    for b, keep in enumerate(dedupe_hits(nums, margh)):
+        hits = []
+        for j in keep:
+            r = nums[j]
+            be = int(r[13])
+            hits.append({"sample": int(r[1]), "phase": int(r[2]), "sym": int(r[3]), "pol": int(r[4]), "n_err": int(r[5]),
+                         "lap": int(r[6]), "pre_err": int(r[7]), "trl_err": int(r[8]), "id_packet": bool(r[9]),
+                         "has_header": bool(r[10]), "hdr": int(np.uint64(r[11])), "hdr_bad": int(r[12]),
+                         "dev_hz": float(devh[j]), "burst_us": round((be - int(r[1])) / BT_FS * 1e6 + 4.0, 1)})
+        out[b] = (hits, out[b][1])
+    return out
+
+
+def dedupe_hits(nums: np.ndarray, margin: np.ndarray) -> list[list[int]]:
+    """One hit per packet and LAP, per row: the single-row rule (in sample order, a hit within 32 symbols of the hit kept
+    for its LAP replaces it when it has fewer errors, then a larger weakest-bit margin; else it is kept on its own),
+    returned per row as indices into `nums` in the order that rule leaves its list (by the sample of each group's
+    first hit). Vectorised: every hit within 32 symbols of its group's first hit joins (chain_heads); where the hit after
+    a group lies within 32 symbols of the group's kept hit the walk would go on, and that (row, LAP) is walked hit by
+    hit as the single-row loop does."""
+    H = len(nums)
+    B = int(nums[:, 0].max()) + 1 if H else 0
+    out: list = [[] for _ in range(B)]
+    if H == 0:
+        return out
+    rb, sample, lap, n_err = nums[:, 0], nums[:, 1], nums[:, 6], nums[:, 5]
+    o = np.lexsort((sample, lap, rb))
+    first = np.ones(H, dtype=bool)
+    first[1:] = (rb[o][1:] != rb[o][:-1]) | (lap[o][1:] != lap[o][:-1])
+    sep = 32 * BT_SPS
+    head = chain_heads(sample[o], first, sep, np)
+    g = group_ids(head, np)
+    gs = np.flatnonzero(head)
+    # the kept hit of each group: the fewest errors, then the largest margin, the first of equals (strictly better replaces)
+    key_err, key_m = n_err[o], -margin[o].astype(np.float64)
+    o2 = np.lexsort((np.arange(H), key_m, key_err, g))
+    best = o2[np.r_[0, np.flatnonzero(np.diff(g[o2])) + 1]]                       # per group, in group order
+    # the next hit of the same (row, LAP) after each group: does the walk continue from the kept hit?
+    nxt = np.r_[gs[1:], H]
+    same = np.zeros(len(gs), dtype=bool)
+    same[:-1] = ~first[gs[1:]]
+    walk = same & (sample[o][np.minimum(nxt, H - 1)] - sample[o][best] < sep)
+    seg = np.cumsum(first) - 1                                                     # (row, LAP) segment of each sorted hit
+    bad_seg = np.unique(seg[gs[walk]])
+    keep_sorted = list(best[~np.isin(seg[gs], bad_seg)])
+    firsts = {int(b): int(gs[i]) for i, b in enumerate(best) if not np.isin(seg[gs[i]], bad_seg)}
+    pos = {int(b): int(o[firsts[int(b)]]) for b in keep_sorted}                  # list position: the group's first hit
+    for sgi in bad_seg:                                                            # the single-row walk on these
+        idxs = np.flatnonzero(seg == sgi)
+        kept: list = []                                                            # [kept index, first index]
+        for i in idxs:
+            if kept and sample[o][i] - sample[o][kept[-1][0]] < sep:
+                k0 = kept[-1][0]
+                if (key_err[i], key_m[i]) < (key_err[k0], key_m[k0]):
+                    kept[-1][0] = i
+            else:
+                kept.append([i, i])
+        for k0, f0 in kept:
+            keep_sorted.append(k0)
+            pos[int(k0)] = int(o[f0])
+    for k in keep_sorted:
+        j = int(o[k])
+        out[int(rb[j])].append((sample[pos[int(k)]], j))
+    return [[j for _, j in sorted(x)] for x in out]
+
+
+def _dev_table(xp, name: str, a: np.ndarray):
+    """A code table (code_tables: the error patterns, their weights) on the backend (the device: once)."""
+    if xp is np:
+        return a
+    from ...core.dsp._util import device_const
+    return device_const(("bt_classic", name, SYNC_MAX_ERR), lambda: a)
+
+
+def _burst_lists(fronts: list) -> tuple:
+    start = [np.asarray(fe.start, dtype=np.int64) for fe in fronts]
+    end = [np.asarray(fe.end, dtype=np.int64) for fe in fronts]
+    row = np.concatenate([np.full(len(s), b, dtype=np.int64) for b, s in enumerate(start)]) if start else np.zeros(0, np.int64)
+    return start, end, row, (np.concatenate(start) if start else row), (np.concatenate(end) if end else row)
 
 
 # ------------------------------------------------------------------------------------------ bounds
@@ -382,10 +495,12 @@ def hits_of(events: list) -> list[dict]:
 
 
 # ------------------------------------------------------------------------------------------ the verifier
-_RECENT = RecentResults(size=2)          # neighbouring tracks on one channel share the band's search (core/dsp/recent.py)
+# neighbouring tracks on one channel share the band's search (core/dsp/recent.py); phase 8F1: kept per cut, so the base
+# carrier loop, the batched rows and the live loop's direct calls share them
+_RECENT = RecentResults(size=4)
 
 
-class BluetoothClassicVerifier(Verifier):
+class BluetoothClassicVerifier(RowsThroughBatch, Verifier):
     """BR/EDR access codes on one 1 MHz hop channel: the sync word as a codeword of the expurgated (64,30) code."""
 
     waveform_id = WAVEFORM_ID
@@ -429,19 +544,45 @@ class BluetoothClassicVerifier(Verifier):
         ps = [hit_log10_p(h) - 24 * LOG10_2 + math.log10(max(int(n_known), 1)) for hs in by.values() for h in distinct_packets(hs)]
         return poisson_bound(ps, float(search.get("n", 1))) if ps else None
 
-    def verify(self, em, cand=None):
-        """Base-class verify, remembered per (capture, time window, channels, SNR skip): the result depends on nothing
-        else, so a second track on the same channel gets a copy instead of a second search."""
-        key = (em.t0, em.t1, tuple(self.centres(em, cand)), em.snr_db is not None and em.snr_db < self.min_snr_db, self.engine_key())
-        r = _RECENT.get(em.source, key)
-        if r is None:
-            r = super().verify(em, cand)
-            _RECENT.put(em.source, key, r)
-        return dataclasses.replace(r, handoff=dict(r.handoff), measurements=dict(r.measurements))
+    # phase 8F1: the batched contract, native. Rows of one length go through one front end and one syndrome search
+    # (search_rows: on the device to one transfer of per-hit numbers); a row whose cut was searched before (_RECENT, per
+    # cut) is served from it, and rows with one cut (tracks on one hop channel) are searched once
+    rows_native = True
+    row_bytes_factor = 6.0             # pool peak / row bytes (measured 5.7 on 0.5 s real cuts, B = 1 and 8)
+
+    def verify_rows(self, X, fs, rows):
+        out: list = [None] * len(rows)
+        todo: dict = {}
+        keys = []
+        for i, row in enumerate(rows):
+            ck = cut_key(row, self.bandwidth_hz, self.oversample)
+            keys.append(ck)
+            hit = _RECENT.get(*ck) if ck is not None else None
+            if hit is not None:
+                out[i] = copy_result(hit)
+            else:
+                todo.setdefault(("cut", id(ck[0])) + ck[1] if ck is not None else ("row", i), []).append(i)
+        lead = [ids[0] for ids in todo.values()]
+        for n, js in by_length([rows[i] for i in lead], [X[i] for i in lead]).items():
+            ids = [lead[j] for j in js]
+            F, fronts = front_end_rows(stack_rows(X, ids, n), fs)
+            for i, fe, (hits, n_win) in zip(ids, fronts, search_rows(F, fronts)):
+                r = self._result(fe, hits, n_win, rows[i].fc)
+                if keys[i] is not None:
+                    _RECENT.put(keys[i][0], keys[i][1], r)
+                out[i] = copy_result(r)
+        for ids in todo.values():
+            for i in ids[1:]:
+                out[i] = copy_result(out[ids[0]])
+        return out
 
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
         hits, n_win = search(fe)
+        return self._result(fe, hits, n_win, fc)
+
+    def _result(self, fe, hits, n_win, fc):
+        """The VerifyResult of one row from its front end and search."""
         _, kind, by_lap = bound(hits, n_win)
         good = [h for hs in by_lap.values() for h in hs]
         good.sort(key=lambda h: h["sample"])

@@ -27,10 +27,12 @@ from ..backend import to_host, xp_of
 from . import adv_phy
 from ..dsp.bursts import find_segments
 from ..dsp.fm import inst_freq
-from ..dsp.fsk import FskFront, in_bursts, lowpass, n_windows, phases_soft
+from ..dsp.fsk import FskFront, lowpass, n_windows, phases_soft
 from ..dsp.resample import resample_to
 from ..dsp.segments import run_labels, segment_median
-from ..fec.window_code import integer_xp, sliding_words
+from ..fec.gf2 import crc_ragged, pack_bits
+from ..fec.window_code import integer_xp, sliding_words  # noqa: F401
+from .rows import BurstTable, chain_heads
 
 CRC_POLY = 0x00065B
 ADV_AA = 0x8E89BED6
@@ -121,28 +123,44 @@ def crc24(bits: np.ndarray, init: int) -> int:
 
 def le_front_end(iq, fs: float, rate: float) -> FskFront:
     """4 samples per symbol, channel filter 0.75 x rate + 0.35 MHz, bursts (>= 40 symbols' worth of the shortest packet),
-    discriminator, each burst's median removed; bursts > 0.3 x rate off the channel dropped (a neighbour)."""
-    xp = xp_of(iq)
+    discriminator, each burst's median removed; bursts > 0.3 x rate off the channel dropped (a neighbour). One row of
+    le_front_end_rows."""
+    return le_front_end_rows(iq[None, :] if iq.ndim == 1 else iq, fs, rate)[1][0]
+
+
+def le_front_end_rows(X, fs: float, rate: float) -> tuple:
+    """le_front_end on every row of X (B, N) of one length (phase 8F1): (F, fronts), F the (B, n) discriminators of the
+    batch and one FskFront per row (its own arrays when B > 1), each as le_front_end on the row alone (row-wise
+    resampling, filter, burst finder, burst medians); two transfers (the burst table, the medians and their keep flags)."""
+    xp = xp_of(X)
+    B = int(X.shape[0])
     fs_out = SPS * rate
-    y, fs2 = resample_to(iq, fs, fs_out, method="poly")
+    y, fs2 = resample_to(X, fs, fs_out, method="poly")
     y = lowpass(y, fs2, 0.75 * rate + 0.35e6)
     st, en, cnt = find_segments(y, fs2, 4e-6, 44 / rate, margin_db=8.0, gap_s=2e-6)
-    k = int(to_host(cnt))
     n = int(y.shape[-1])
     f = inst_freq(y, fs2, same_length=True)
-    start = to_host(st)[:k].astype(np.int64)
-    end = to_host(en)[:k].astype(np.int64)
-    if k == 0:
-        return FskFront(y, fs2, xp.zeros(n, dtype=xp.float32), start, end, 0.0, np.zeros(0), False)
-    row = xp.zeros(k, dtype=xp.int64)
-    s_x, e_x = xp.asarray(start), xp.asarray(end)
-    med = segment_median(f[None, :], row, s_x, e_x)
+    bt = BurstTable.of(st, en, xp.asarray(cnt).reshape(B), n)
+    copy = B > 1
+    if len(bt.s) == 0:
+        f = xp.zeros((B, n), dtype=xp.float32)
+        return f, [FskFront(y[b].copy() if copy else y[b], fs2, f[b], bt.start[b], bt.end[b], 0.0, np.zeros(0), False) for b in range(B)]
+    row, s_x, e_x = xp.asarray(bt.row), xp.asarray(bt.s), xp.asarray(bt.e)
+    med = segment_median(f, row, s_x, e_x)
     keep_x = xp.abs(med) <= 0.3 * rate
-    lab = run_labels(row, s_x, e_x, (1, n), xp)
+    lab = run_labels(row, s_x, e_x, (B, n), xp).reshape(B, n)
     labc = xp.maximum(lab, 0)
     f = xp.where((lab >= 0) & keep_x[labc], f - med[labc], 0).astype(xp.float32)
-    keep = to_host(keep_x).astype(bool)
-    return FskFront(y, fs2, f, start[keep], end[keep], 0.0, to_host(med).astype(np.float64)[keep], False)
+    mk = to_host(xp.stack([med.astype(xp.float64), keep_x.astype(xp.float64)]))
+    medh, keep = mk[0], mk[1].astype(bool)
+    out, j = [], 0
+    for b in range(B):
+        k = len(bt.start[b])
+        kb = keep[j: j + k]
+        out.append(FskFront(y[b].copy() if copy else y[b], fs2, f[b].copy() if copy else f[b], bt.start[b][kb], bt.end[b][kb], 0.0,
+                            medh[j: j + k][kb], False))
+        j += k
+    return f, out
 
 
 @dataclass
@@ -160,78 +178,282 @@ class LePacket:
     extra: dict = field(default_factory=dict)
 
 
+class Packets(list):
+    """The packets of one row whose header was read (an AA seen on >= 2 packets of the row, or the advertising AA), in
+    sample order; `n_candidates` counts every packet the search kept (the single-row search returned them all: the
+    others matter only by their number)."""
+    n_candidates: int = 0
+
+
+def candidates(pk) -> int:
+    """Every packet the search kept (Packets.n_candidates; a plain list's length)."""
+    return int(getattr(pk, "n_candidates", len(pk)))
+
+
 def le_packets(fe: FskFront, rate: float, channel: int, max_pre_err: int = 1) -> tuple[list[LePacket], int]:
     """Every preamble (alternating, 8 bits at 1M / 16 at 2M, last bit unlike the AA's first, <= max_pre_err errors) inside
     a burst, with the AA after it; the matches of one packet (neighbouring phases, the preamble's own shifts) are merged
     per AA. The de-whitened PDU header and the CRCInit are read for the AAs seen on >= 2 packets and for the advertising
-    AA (a shifted alignment reads a shifted, unrepeated AA). Returns (packets, windows searched: positions x phases)."""
+    AA (a shifted alignment reads a shifted, unrepeated AA). Returns (packets, windows searched: positions x phases):
+    the packets whose header was read (Packets: n_candidates counts all). One row of le_packets_rows."""
+    return le_packets_rows(fe.f[None, :], [fe], rate, [channel], max_pre_err)[0]
+
+
+def le_packets_rows(F, fronts: list, rate: float, channels: list, max_pre_err: int = 1) -> list[tuple[Packets, int]]:
+    """le_packets on every row of F (B, n) (the discriminators of `fronts`, one length; phase 8F1), each row as alone,
+    on the backend from the preamble search to the CRCInit, with three reads of a count (the matches, those inside a
+    burst, those with the AA's own preamble) and one transfer of the per-packet numbers and PDU bytes at the end:
+      1. preambles: 16-bit sliding words of every phase row, popcount against the alternation (integer, exact);
+      2. inside a burst of its own row (BurstTable); the preamble + AA bits of every match in one gather: AA, errors
+         against the AA's own preamble, deviation;
+      3. the matches of one packet merged (per row and AA, sorted by sample: a match counts when it lies a whole
+         preamble + AA after the last one kept: chain_heads, the single-row loop's rule);
+      4. the AAs seen twice in a row (and the advertising AA): the whole packet in one gather, de-whitened with the row's
+         channel, header, the PDU's end inside the burst, and the CRCInit by the CRC-24 of the PDU (one ragged GF(2)
+         product, nacw.core.fec.gf2.crc_ragged) mapped back through the register's inverse step table (crc_init_rows);
+      5. one transfer: per packet the numbers and the PDU bytes (MSB-first packing, the single-row form)."""
+    xp = xp_of(F)
+    B = int(F.shape[0])
     n_pre = 8 if rate < 1.5e6 else 16
-    soft = phases_soft(fe.f, SPS)                                         # (4, n_sym)
-    xp = xp_of(soft)
-    n_win = n_windows(fe.start, fe.end, SPS, SPS, n_pre + 32)
-    if soft.shape[1] < n_pre + 64 or len(fe.start) == 0:
-        return [], n_win
+    soft = phases_soft(F, SPS)                                            # (B, 4, n_sym)
+    n_sym = int(soft.shape[-1])
+    out: list = []
+    for fe in fronts:
+        pk = Packets()
+        out.append((pk, n_windows(fe.start, fe.end, SPS, SPS, n_pre + 32)))
+    live = [b for b, fe in enumerate(fronts) if len(fe.start)]
+    if n_sym < n_pre + 64 or not live:
+        return out
     bits = (soft > 0).astype(xp.uint8)
     ix = integer_xp(xp, int(bits.size))                                  # the integer search on the GPU when there is one
-    w = sliding_words(ix.asarray(bits), width=16)
-    m = ix.uint64((1 << n_pre) - 1)
-    alt = ix.uint64(0x5555) & m
-    pre = w & m
-    ok = (_popcount16(pre ^ alt) <= max_pre_err) | (_popcount16(pre ^ (alt ^ m)) <= max_pre_err)
-    ph, sy = ix.nonzero(ok)
-    ph, sy = to_host(ph).astype(np.int64), to_host(sy).astype(np.int64)
+    ok = preamble_windows(ix.asarray(bits), n_pre, max_pre_err)
+    rb, ph, sy = ((to_host(a) if xp is np else xp.asarray(a)).astype(xp.int64) for a in ix.nonzero(ok))
+    if int(rb.shape[0]) == 0:
+        return out
+    bt = BurstTable(*_burst_lists(fronts), n=int(F.shape[-1]))
     sample = sy * SPS + ph
-    keep = in_bursts(sample, (n_pre + 32 + 16) * SPS, fe.start, fe.end)
-    ph, sy, sample = ph[keep], sy[keep], sample[keep]
-    if len(sample) == 0:
-        return [], n_win
-    n_sym = soft.shape[1]
+    keep = xp.nonzero(bt.inside(rb, sample, (n_pre + 32 + 16) * SPS, xp))[0]
+    rb, ph, sy, sample = rb[keep], ph[keep], sy[keep], sample[keep]
+    if int(rb.shape[0]) == 0:
+        return out
     # pass 1: preamble + AA bits of every match, one gather
-    idx = xp.asarray(sy)[:, None] + xp.arange(n_pre + 32)[None, :]
-    v1 = to_host(soft[xp.asarray(ph)[:, None], xp.minimum(idx, n_sym - 1)])
-    b1 = (v1 > 0).astype(np.uint8)
-    weights = (1 << np.arange(32, dtype=np.uint64)).astype(np.uint64)
-    aa = (b1[:, n_pre:].astype(np.uint64) * weights).sum(axis=1).astype(np.uint64)
-    a0 = b1[:, n_pre].astype(np.int64)
-    want = (np.arange(n_pre)[None, :] + a0[:, None] + n_pre) % 2
+    L1 = n_pre + 32
+    idx = xp.minimum(sy[:, None] + xp.arange(L1)[None, :], n_sym - 1)
+    v1 = soft[rb[:, None], ph[:, None], idx]
+    b1 = (v1 > 0).astype(xp.uint8)
+    aa = (b1[:, n_pre:].astype(xp.uint64) << xp.arange(32, dtype=xp.uint64)[None, :]).sum(axis=1, dtype=xp.uint64)
+    a0 = b1[:, n_pre].astype(xp.int64)
+    want = (xp.arange(n_pre)[None, :] + a0[:, None] + n_pre) % 2
     pre_err = (b1[:, :n_pre] != want).sum(axis=1)
-    good = pre_err <= max_pre_err
-    ph, sy, sample, aa, pre_err, dev = ph[good], sy[good], sample[good], aa[good], pre_err[good], np.abs(v1[good]).mean(axis=1)
-    # merge the matches of one packet: same AA within one packet length
-    order = np.lexsort((pre_err, sample, aa))
-    pk: list[LePacket] = []
-    for j in order:
-        if pk and pk[-1].aa == int(aa[j]) and sample[j] - pk[-1].sample < (n_pre + 32) * SPS:
-            continue
-        pk.append(LePacket(int(sample[j]), int(ph[j]), int(sy[j]), int(aa[j]), int(pre_err[j]), dev_hz=float(dev[j])))
-    count: dict[int, int] = {}
-    for p in pk:
-        count[p.aa] = count.get(p.aa, 0) + 1
-    sel = [p for p in pk if count[p.aa] >= 2 or p.aa == ADV_AA]
-    if sel:
-        L = n_pre + 32 + 8 * (MAX_PDU + 3)
-        idx = xp.asarray(np.array([p.sym for p in sel]))[:, None] + xp.arange(L)[None, :]
-        valid = idx < n_sym
-        vals = to_host(xp.where(valid, soft[xp.asarray(np.array([p.phase for p in sel]))[:, None], xp.minimum(idx, n_sym - 1)], 0))
-        b = (vals > 0).astype(np.uint8)
-        wh = whitening(int(channel))
-        for j, p in enumerate(sel):
-            burst_end = fe.end[np.searchsorted(fe.start, p.sample, side="right") - 1]
-            body = b[j, n_pre + 32:] ^ wh[: L - n_pre - 32]
-            hdr = int(sum(int(v) << k for k, v in enumerate(body[:16])))
-            p.length = (hdr >> 8) & 0xFF
-            if p.aa == ADV_AA:
-                p.pdu_type = hdr & 0xF
-            else:
-                p.llid = hdr & 3
-            cte = 8 if (p.aa != ADV_AA and (hdr >> 5) & 1) else 0
-            n_pdu = 16 + cte + 8 * p.length
-            end = (p.sym + n_pre + 32 + n_pdu + 24) * SPS + p.phase
-            if end <= burst_end + 2 * SPS and n_pdu + 24 <= len(body) and valid[j, n_pre + 32 + n_pdu + 23]:
-                p.crc_init = crc_init_from(body[:n_pdu], body[n_pdu: n_pdu + 24])
-                p.extra["pdu"] = bytes(np.packbits(body[:n_pdu]))
-    pk.sort(key=lambda p: p.sample)
-    return pk, n_win
+    dev = xp.abs(v1).mean(axis=1)
+    g = xp.nonzero(pre_err <= max_pre_err)[0]
+    rb, ph, sy, sample, aa, pre_err, dev = rb[g], ph[g], sy[g], sample[g], aa[g], pre_err[g], dev[g]
+    H = int(rb.shape[0])
+    if H == 0:
+        return out
+    # merge the matches of one packet: per row and AA, in sample order (then fewest errors), one kept per packet length
+    o = xp.lexsort(xp.stack([pre_err, sample, aa.astype(xp.int64), rb]))
+    rb, ph, sy, sample, aa, pre_err, dev = rb[o], ph[o], sy[o], sample[o], aa[o], pre_err[o], dev[o]
+    first = xp.ones(H, dtype=bool)
+    first[1:] = (rb[1:] != rb[:-1]) | (aa[1:] != aa[:-1])
+    kept = chain_heads(sample, first, L1 * SPS, xp)
+    # packets per (row, AA) among the kept: an AA seen twice in its row (or the advertising AA) has its header read
+    kc = xp.cumsum(kept.astype(xp.int64))
+    gid = xp.cumsum(first.astype(xp.int64)) - 1
+    gs = xp.nonzero(first)[0]
+    ge = xp.concatenate([gs[1:], xp.asarray([H], dtype=gs.dtype)]) - 1
+    n_in = kc[ge] - kc[gs] + kept[gs].astype(xp.int64)
+    sel = kept & ((n_in[gid] >= 2) | (aa == xp.uint64(ADV_AA)))
+    n_cand = xp.rint(xp.bincount(rb, weights=kept.astype(xp.float64), minlength=B)).astype(xp.int64)   # small integers: exact
+    si = xp.nonzero(sel)[0]
+    P = int(si.shape[0])
+    rb, ph, sy, sample, aa, pre_err, dev = rb[si], ph[si], sy[si], sample[si], aa[si], pre_err[si], dev[si]
+    # pass 2: the whole packet of every selected match
+    Lb = 8 * (MAX_PDU + 3)
+    L2 = L1 + Lb
+    if P:
+        ch = xp.asarray(np.array([int(c) for c in channels], dtype=np.int64))[rb]
+        body = _bodies(soft, rb, ph, sy, ch, L1, Lb)                              # (P, Lb): de-whitened bits after the AA
+        hdr = (body[:, :16].astype(xp.int64) << xp.arange(16, dtype=xp.int64)[None, :]).sum(axis=1)
+        length = (hdr >> 8) & 0xFF
+        adv = aa == xp.uint64(ADV_AA)
+        cte = xp.where(~adv & (((hdr >> 5) & 1) == 1), 8, 0)
+        n_pdu = 16 + cte + 8 * length
+        burst_end = bt.burst_end(rb, sample, xp)
+        end = (sy + L1 + n_pdu + 24) * SPS + ph
+        last = (sy + L1 + n_pdu + 23) < n_sym                                     # the CRC's last bit inside the record
+        complete = (end <= burst_end + 2 * SPS) & (n_pdu + 24 <= Lb) & last
+        init = xp.where(complete, crc_init_rows(body, n_pdu), -1)
+        packed = pack_bits(body, order="msb")                                     # (P, Lb / 8): np.packbits of the body
+        nums = xp.stack([rb, sample, ph, sy, aa.astype(xp.int64), pre_err.astype(xp.int64), hdr, n_pdu, init], axis=1)
+        buf = xp.concatenate([n_cand.view(xp.uint8), nums.astype(xp.int64).reshape(-1).view(xp.uint8),
+                              dev.astype(xp.float64).view(xp.uint8), packed.reshape(-1)])
+    else:
+        buf = n_cand.view(xp.uint8)
+    host = to_host(buf)
+    nc = host[: 8 * B].view(np.int64)
+    for b in range(B):
+        out[b][0].n_candidates = int(nc[b])
+    if not P:
+        return out
+    o1 = 8 * B
+    nums = host[o1: o1 + 72 * P].view(np.int64).reshape(P, 9).tolist()
+    devh = host[o1 + 72 * P: o1 + 80 * P].view(np.float64).tolist()
+    pk_bytes = host[o1 + 80 * P:].reshape(P, Lb // 8)
+    for j, (b, smp, p_, s_, a_, pe, hd, npdu, ini) in enumerate(nums):
+        p = LePacket(smp, p_, s_, a_, pe, dev_hz=devh[j])
+        p.length = (hd >> 8) & 0xFF
+        if a_ == ADV_AA:
+            p.pdu_type = hd & 0xF
+        else:
+            p.llid = hd & 3
+        if ini >= 0:
+            p.crc_init = ini
+            p.extra["pdu"] = pk_bytes[j, : npdu // 8].tobytes()
+        out[b][0].append(p)
+    for b in range(B):
+        out[b][0].sort(key=lambda p: p.sample)
+    return out
+
+
+_BODY_KERNEL = None
+
+
+def _bodies(soft, rb, ph, sy, ch, L1: int, Lb: int):
+    """(P, Lb) uint8: for every packet (row rb, phase ph, first symbol sy, channel index ch) the hard bits of the Lb
+    symbols after its preamble and AA (L1 symbols), 0 past the record, XOR the channel's whitening: the single-row
+    receiver's `(where(valid, soft, 0) > 0) ^ whitening` with its gather. On the device one kernel pass (no index
+    matrices); on the host that gather."""
+    xp = xp_of(soft)
+    B, Pn, n_sym = soft.shape
+    P = int(rb.shape[0])
+    if xp is np:
+        idx = sy[:, None] + L1 + np.arange(Lb)[None, :]
+        vals = np.where(idx < n_sym, soft[rb[:, None], ph[:, None], np.minimum(idx, n_sym - 1)], 0)
+        return (vals > 0).astype(np.uint8) ^ _white_rows(np, Lb)[ch]
+    global _BODY_KERNEL
+    if _BODY_KERNEL is None:
+        import cupy as cp
+        _BODY_KERNEL = cp.ElementwiseKernel(
+            "raw float32 soft, raw int64 base, raw int64 sy, raw int64 ch, raw uint8 white, int64 L1, int64 Lb, int64 n_sym",
+            "uint8 out",
+            """
+            long long p = i / Lb, j = i - p * Lb, k = sy[p] + L1 + j;
+            unsigned char v = (k < n_sym) ? (soft[base[p] + L1 + j] > 0.0f) : 0;
+            out = v ^ white[ch[p] * Lb + j];
+            """, "nacw_le_bodies")
+    out = xp.empty((P, Lb), dtype=xp.uint8)
+    if P:
+        base = (rb * Pn + ph) * n_sym + sy
+        _BODY_KERNEL(xp.ascontiguousarray(soft.astype(xp.float32, copy=False)).reshape(-1), base, sy, ch,
+                     xp.ascontiguousarray(_white_rows(xp, Lb)), np.int64(L1), np.int64(Lb), np.int64(n_sym), out)
+    return out
+
+
+def _burst_lists(fronts: list) -> tuple:
+    start = [np.asarray(fe.start, dtype=np.int64) for fe in fronts]
+    end = [np.asarray(fe.end, dtype=np.int64) for fe in fronts]
+    row = np.concatenate([np.full(len(s), b, dtype=np.int64) for b, s in enumerate(start)]) if start else np.zeros(0, np.int64)
+    return start, end, row, (np.concatenate(start) if start else row), (np.concatenate(end) if end else row)
+
+
+def _white_rows(xp, n: int):
+    """(40, n) uint8: the whitening sequence of every channel index, on the backend (device: once)."""
+    if xp is np:
+        return _white_host(n)
+    from ..dsp._util import device_const
+    return device_const(("le_white", n), lambda: _white_host(n))
+
+
+@lru_cache(maxsize=4)
+def _white_host(n: int) -> np.ndarray:
+    t = np.stack([whitening(c, n) for c in range(40)])
+    t.setflags(write=False)
+    return t
+
+
+@lru_cache(maxsize=1)
+def _inverse_steps(n_max: int = 8 * MAX_PDU + 64) -> np.ndarray:
+    """(n_max + 1, 24, 24) uint8: T[n] maps the CRC-24 register (bit vector, MSB first: bit 0 is x^23) after n zero-input
+    steps back to where it started (the inverse of n forward steps: the backward step of _back_table, n times)."""
+    _, q = _back_table()
+    cols = [1 << (23 - j) for j in range(24)]                           # input bit j, as the integer register
+    T = np.zeros((n_max + 1, 24, 24), dtype=np.uint8)
+    for n in range(n_max + 1):
+        for j, c in enumerate(cols):
+            T[n, j] = [(c >> (23 - k)) & 1 for k in range(24)]
+        cols = [(c >> 1) ^ (q if c & 1 else 0) for c in cols]
+    T.setflags(write=False)
+    return T
+
+
+_INIT_KERNEL = None
+
+
+def _init_kernel():
+    global _INIT_KERNEL
+    if _INIT_KERNEL is None:
+        import cupy as cp
+        _INIT_KERNEL = cp.ElementwiseKernel(
+            "raw uint8 body, int64 n, int64 L", "int64 init",
+            f"""
+            long long base = i * L;
+            long long nn = n < 0 ? 0 : (n > L - 24 ? L - 24 : n);
+            unsigned int r = 0;
+            for (int k = 0; k < 24; k++) r = (r << 1) | (body[base + nn + k] & 1u);
+            for (long long j = nn - 1; j >= 0; j--) {{
+                unsigned int fb = r & 1u;
+                if (fb) r ^= {CRC_POLY}u;
+                r = (r >> 1) | (((fb ^ (body[base + j] & 1u)) & 1u) << 23);
+            }}
+            init = r;
+            """, "nacw_le_crc_init")
+    return _INIT_KERNEL
+
+
+def crc_init_rows(body, n_pdu):
+    """The CRCInit of every row's packet (crc_init_from, every row at once on the backend): body (P, L) the de-whitened
+    bits after the AA (PDU then CRC), n_pdu (P,) the PDU's bits. The register after the PDU is R = M^n init + C0(PDU)
+    (C0: the CRC with a zero init, gf2.crc_ragged; M one zero-input step), so init = M^-n (R + C0), R the received
+    CRC (register position 23 first on air). int64 (P,)."""
+    xp = xp_of(body)
+    P, L = body.shape
+    n = xp.asarray(n_pdu, dtype=xp.int64)
+    if xp is not np:                       # on the device: crc_init_from_bitwise's register walk, one thread per packet
+        out = xp.empty(P, dtype=xp.int64)
+        if P:
+            _init_kernel()(xp.ascontiguousarray(body), n, np.int64(L), out)
+        return out
+    c0 = crc_ragged(body, n, CRC_POLY, 24, init=0)                                  # (P, 24) MSB first
+    rx = xp.take_along_axis(body, xp.minimum(n[:, None] + xp.arange(24)[None, :], L - 1), axis=1)
+    v = (c0 ^ rx).astype(xp.int32)
+    T = _inverse_steps()
+    Tx = T if xp is np else _device_inverse_steps()
+    bits = (v[:, :, None] * Tx[xp.minimum(n, T.shape[0] - 1)].astype(xp.int32)).sum(axis=1) & 1  # (P, 24) MSB first
+    return (bits.astype(xp.int64) << xp.arange(23, -1, -1, dtype=xp.int64)[None, :]).sum(axis=1)
+
+
+def _device_inverse_steps():
+    from ..dsp._util import device_const
+    return device_const(("le_crc_inverse", 8 * MAX_PDU + 64), _inverse_steps)
+
+
+def preamble_windows(bits, n_pre: int, max_err: int):
+    """(..., n - 15) bool: the 16-bit windows (sliding_words(bits, 16)) whose first n_pre bits are within max_err of the
+    alternation 0101... or of its complement (popcount of the low n_pre bits against 0x5555 or its complement). The
+    same booleans from a sliding sum: with g[i] = bits[i] XOR (i mod 2), a window at k mismatches one alternation in
+    S_k = sum_{j < n_pre} g[k + j] places and the other in n_pre - S_k, so the test is min(S_k, n_pre - S_k) <= max_err
+    (an integer cumulative sum; no 64-bit words)."""
+    xp = xp_of(bits)
+    n = int(bits.shape[-1])
+    M = n - 15
+    if M <= 0:
+        return xp.zeros(bits.shape[:-1] + (0,), dtype=bool)
+    g = (bits.astype(xp.int32) ^ (xp.arange(n, dtype=xp.int32) & 1)).astype(xp.int32)
+    c = xp.cumsum(g, axis=-1, dtype=xp.int32)
+    c = xp.concatenate([xp.zeros(bits.shape[:-1] + (1,), dtype=xp.int32), c], axis=-1)
+    S = c[..., n_pre: n_pre + M] - c[..., :M]
+    return (S <= max_err) | (S >= n_pre - max_err)
 
 
 def _popcount16(v):
@@ -264,12 +486,17 @@ def confirmed_links(packets: list[LePacket]) -> dict[int, dict]:
             inits.append(p.crc_init)
         if not inits:
             continue
-        vals, cnt = np.unique(np.array(inits, dtype=np.int64), return_counts=True)
-        j = int(np.argmax(cnt))
         if aa == ADV_AA:
             n = sum(1 for x in inits if x == ADV_CRC_INIT)
             if n:
                 out[aa] = {"packets": len(ps), "crc_init": ADV_CRC_INIT, "agree": n}
-        elif cnt[j] >= 2:
-            out[aa] = {"packets": len(ps), "crc_init": int(vals[j]), "agree": int(cnt[j])}
+            continue
+        if len(inits) < 2:
+            continue
+        cnt: dict = {}
+        for x in inits:
+            cnt[x] = cnt.get(x, 0) + 1
+        best = max(cnt.values())                    # the smallest CRCInit among the most frequent (np.unique + argmax)
+        if best >= 2:
+            out[aa] = {"packets": len(ps), "crc_init": min(x for x, c in cnt.items() if c == best), "agree": best}
     return out

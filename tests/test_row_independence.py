@@ -212,3 +212,92 @@ def test_wifi_front_end_counts_per_row(backend):
     per_row = getattr(fe, "n_phy_rows", None)
     assert per_row is not None
     assert [int(v) for v in _to(per_row)] == [int(ppdu.front_end(Xb[b:b + 1], fs).n_phy) for b in range(4)]
+
+
+# ------------------------------------------------------------------------------------------------ phase 8F1: Bluetooth
+BLUETOOTH = ("bluetooth_le", "ble_beacons_trackers", "bluetooth_le_data", "bluetooth_classic")
+
+
+def _bt_cuts(wid: str, n: int = 6, seed: int = 81):
+    """n test-transmitter cases of `wid` cut as its verifier cuts them, every third one noise in effect, rows of two
+    lengths (full and 70 %), and the last row a copy of the first (one cut twice in a call): [(iq, fs, fc)]."""
+    from nacw.core import registry
+    from nacw.core.capture import SnippetSource
+    sy, ver = registry.synth(wid), registry.verifier(wid)
+    rng = np.random.default_rng(seed)
+    out = []
+    for i in range(n - 1):
+        c = sy.case(rng, 20.0 if i % 3 != 2 else -30.0)
+        y, fs, _ = SnippetSource(c.iq, c.fs, c.fc_hz).extract(c.fc_hz, ver.bandwidth_hz, ver.oversample)
+        if i % 2:
+            y = y[: int(0.7 * len(y))]
+        out.append((y, fs, c.fc_hz))
+    return out + [out[0]]
+
+
+def _evs(evs):
+    out = []
+    for e in evs or []:
+        st = {k: (v if not hasattr(v, "__dataclass_fields__") else {f: getattr(v, f) for f in v.__dataclass_fields__})
+              for k, v in e.stats.items()}
+        out.append((e.kind, round(e.t0, 9), round(e.t1, 9), round(e.f_lo, 3), round(e.f_hi, 3), e.log10_p, e.bits, e.group, st))
+    return out
+
+
+def _floats_close(a, b, path=""):
+    """Structural equality with floats to 1e-6 relative (the AA / sync deviations are float32 means of the row's own
+    symbols; the criterion of this file)."""
+    if isinstance(a, float) and isinstance(b, float):
+        assert abs(a - b) <= 1e-6 * max(1.0, abs(a)), (path, a, b)
+    elif isinstance(a, dict) and isinstance(b, dict):
+        assert set(a) == set(b), (path, set(a) ^ set(b))
+        for k in a:
+            _floats_close(a[k], b[k], f"{path}.{k}")
+    elif isinstance(a, (list, tuple)) and isinstance(b, (list, tuple)):
+        assert len(a) == len(b), (path, len(a), len(b))
+        for i, (u, v) in enumerate(zip(a, b)):
+            _floats_close(u, v, f"{path}[{i}]")
+    else:
+        assert a == b, (path, a, b)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("wid", BLUETOOTH)
+def test_bluetooth_rows_equal_rows_alone(wid, backend):
+    """Phase 8F1: a Bluetooth waveform's native verify_rows and demod_rows over rows of two lengths (one cut twice) give
+    each row what verify_iq / demod_iq give on that row alone, on the same backend: verified, events (times, bands,
+    terms, the hit / packet numbers they carry), the search sizes, measurements, the demodulator's checks, bits and
+    fields; log10 Pfa to 1e-6. The rows of one call are batched per length, so a row's thresholds, symbol count and
+    windows are its own."""
+    from nacw.core import registry
+    from nacw.core.types import StageRow
+    ver, dem = registry.verifier(wid), registry.demodulator(wid)
+    assert ver.rows_native and dem.rows_native
+    cuts = _bt_cuts(wid)
+    fs = cuts[0][1]
+    X = [_on(y, backend) for y, _, _ in cuts]
+    rows = [StageRow(em=None, fc=fc, n_valid=len(y)) for y, _, fc in cuts]
+    got = ver.verify_rows(X, fs, rows)
+    alone = [ver.verify_iq(x, fs, fc) for x, (_, _, fc) in zip(X, cuts)]
+    assert any(r.verified for r in alone) and not all(r.verified for r in alone)
+    for r, a in zip(got, alone):
+        assert (r.verified, r.attempted, r.score, r.evidence.split("log10 Pfa")[0]) == (a.verified, a.attempted, a.score, a.evidence.split("log10 Pfa")[0])
+        assert (r.log10_pfa is None) == (a.log10_pfa is None)
+        if a.log10_pfa is not None:
+            assert abs(r.log10_pfa - a.log10_pfa) <= TOL_LOG10
+        _floats_close(_evs(r.events), _evs(a.events), "events")
+        _floats_close(r.search, a.search, "search")
+        _floats_close(r.measurements, a.measurements, "measurements")
+    for r in alone:
+        r.handoff.setdefault("fs_hz", fs)
+    for r, (_, _, fc) in zip(alone, cuts):
+        r.handoff.setdefault("fc_hz", fc)
+    drows = [StageRow(em=None, fc=fc, n_valid=len(y), ver=v) for (y, _, fc), v in zip(cuts, alone)]
+    dg = dem.demod_rows(X, fs, drows)
+    for d, x, (_, _, fc), v in zip(dg, X, cuts, alone):
+        a = dem.demod_iq(x, fs, fc, v)
+        assert (d.ok, d.weak, d.n_ok, d.n_tried, d.payload, d.depth, d.variant) == (a.ok, a.weak, a.n_ok, a.n_tried, a.payload, a.depth, a.variant)
+        assert abs(d.integrity_bits - a.integrity_bits) <= 1e-6
+        _floats_close(d.fields, a.fields, "fields")
+        _floats_close(_evs(d.events), _evs(a.events), "demod events")
+    assert any(d.ok for d in dg)

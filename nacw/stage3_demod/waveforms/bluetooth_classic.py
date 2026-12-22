@@ -40,7 +40,7 @@ from functools import lru_cache
 import numpy as np
 
 from ...core.backend import to_host, xp_of
-from ...core.fec.gf2 import crc_value
+from ...core.fec.gf2 import crc_ragged, crc_value
 from ...core.types import DemodResult, Event, Payload
 from ...stage2_verify.waveforms import bluetooth_classic as s2
 from ..base import CONFIRM_BITS, Demodulator, integrity_bits, joint_from, usable_handoff
@@ -129,6 +129,19 @@ def majority18(hdr54: int) -> tuple[int, int]:
         h |= (1 if n1 >= 2 else 0) << i
         bad += n1 not in (0, 3)
     return h, bad
+
+
+def majority18_many(hdr54) -> tuple[np.ndarray, np.ndarray]:
+    """majority18 of many header regions at once: (18-bit headers, triples that disagree), int64 arrays."""
+    h = np.asarray([int(x) for x in hdr54], dtype=np.uint64) if not isinstance(hdr54, np.ndarray) else hdr54.astype(np.uint64)
+    out = np.zeros(h.shape, dtype=np.int64)
+    bad = np.zeros(h.shape, dtype=np.int64)
+    for i in range(18):
+        t = ((h >> np.uint64(3 * i)) & np.uint64(7)).astype(np.int64)
+        n1 = (t & 1) + ((t >> 1) & 1) + ((t >> 2) & 1)
+        out |= (n1 >= 2).astype(np.int64) << i
+        bad += (n1 != 0) & (n1 != 3)
+    return out, bad
 
 
 _FEC23_SYN = None
@@ -229,35 +242,6 @@ def recover_uap(pk: list[dict]) -> dict | None:
     return {"c0": c, "uaps": (uap, uap2), "m": m, "k": k, "bits": max(0.0, bits), "agree": agree, "slots": s.tolist()}
 
 
-def _hypothesis(agree: list[dict], slots: list[int], c0: int, uap: int, pb, valid, dpsk: list[bool]) -> dict:
-    """Header fields, payload CRCs and the structure of the agreeing packets under one (first clock, UAP) hypothesis.
-    Structure: a burst too short for any payload must be NULL / POLL, a burst longer than one slot a multi-slot type,
-    a DPSK tail an EDR type; `violations` counts the packets that break one of these."""
-    types, lts, fhs, ok_n, tried, crc_ok, bad, edr = {}, {}, [], 0, 0, set(), 0, {2: 0, 3: 0}
-    for j, (p, sl) in enumerate(zip(agree, slots)):
-        c6 = (c0 + sl) % 64
-        hd = p["h18"] ^ int(_w18()[c6])
-        lt, ty = hd & 7, (hd >> 3) & 0xF
-        types[TYPE_NAMES[ty]] = types.get(TYPE_NAMES[ty], 0) + 1
-        lts[lt] = lts.get(lt, 0) + 1
-        dur = p.get("burst_us", 0.0)
-        bad += ((dur < HEADER_ONLY_US and ty not in (0, 1)) or (dur > ONE_SLOT_MAX_US and ty not in MULTI_SLOT)
-                or (dpsk[j] and ty not in EDR_TYPES))
-        if dpsk[j] and ty in EDR_RATE:
-            edr[EDR_RATE[ty]] += 1
-            continue
-        r = _payload(pb[j], valid[j], ty, uap, c6) if pb is not None else None
-        if r is not None:
-            tried += 1
-            if r.get("crc_ok"):
-                ok_n += 1
-                crc_ok.add(j)
-                if r.get("fhs"):
-                    fhs.append(r["fhs"])
-    return {"types": types, "lts": lts, "fhs": fhs, "ok": ok_n, "tried": tried, "crc_ok": crc_ok, "c0": c0, "uap": uap,
-            "violations": int(bad), "edr": edr}
-
-
 def choose_hypothesis(hyp: list[dict], n: int) -> tuple[dict | None, str]:
     """The CLK6 hypothesis that payload CRCs or, failing those, the packet structure single out; (None, "") when
     neither does (both UAPs are then reported)."""
@@ -273,23 +257,25 @@ def choose_hypothesis(hyp: list[dict], n: int) -> tuple[dict | None, str]:
 def _edr_stats(y, starts: np.ndarray) -> list[dict]:
     """Envelope variation (std / mean of |y|) in the DPSK window after the header (EDR_WINDOW_US from the packet start)
     and, for reference, over the sync word, for packets whose sync word starts at `starts` (samples at FS). One gather
-    on the backend. GFSK has a constant envelope; root-raised-cosine DPSK does not (synthetic: CV 0.05 against 0.53-0.57)."""
-    xp = xp_of(y)
-    n = int(y.shape[-1])
-    a = xp.asarray(starts.astype(np.int64)) - 4 * SPS                    # the packet began 4 symbols before the sync word
-    w0, w1 = int(EDR_WINDOW_US[0] * SPS), int(EDR_WINDOW_US[1] * SPS)
-    idx_p = xp.clip(a[:, None] + xp.arange(w0, w1)[None, :], 0, n - 1)
-    idx_h = xp.clip(a[:, None] + 4 * SPS + xp.arange(64 * SPS)[None, :], 0, n - 1)
-    ep, eh = xp.abs(y[idx_p]), xp.abs(y[idx_h])
-    cv_p = ep.std(axis=1) / xp.maximum(ep.mean(axis=1), 1e-12)
-    cv_h = eh.std(axis=1) / xp.maximum(eh.mean(axis=1), 1e-12)
-    out = to_host(xp.stack([cv_p, cv_h]))
+    on the backend. GFSK has a constant envelope; root-raised-cosine DPSK does not (synthetic: CV 0.05 against 0.53-0.57).
+    (decode_classic_rows computes every row's at once: _edr_rows.)"""
+    out = to_host(_edr_dev(y, np.asarray(starts)))
     return [{"cv_pay": float(out[0, i]), "cv_hdr": float(out[1, i])} for i in range(len(starts))]
 
 
 def is_dpsk(st: dict, burst_us: float) -> bool:
     """A differential-PSK segment after the header: the burst covers the analysis window and its envelope varies."""
     return burst_us >= EDR_WINDOW_US[1] and st["cv_pay"] >= max(0.15, 3.0 * st["cv_hdr"])
+
+
+def header_packets(hs: list[dict]) -> list[dict]:
+    """The packets of one LAP whose header region reads (a header follows, at most 3 of its 18 triples disagree), in
+    their order, each with its majority header h18 and that count (majority18, every packet at once)."""
+    hh = [h for h in hs if h["has_header"]]
+    if not hh:
+        return []
+    h18, bad = majority18_many([h["hdr"] for h in hh])
+    return [dict(h, h18=int(a), hdr_bad=int(b)) for h, a, b in zip(hh, h18, bad) if b <= 3]
 
 
 def lap_bits(hs: list[dict], n_win: int, crc_tried: int) -> tuple[float, int, dict | None]:
@@ -301,12 +287,7 @@ def lap_bits(hs: list[dict], n_win: int, crc_tried: int) -> tuple[float, int, di
     k = len(dp)
     sync_bits = sum(-s2.hit_log10_p(h) / s2.LOG10_2 for h in dp) + 24 * (k - 1)
     net = integrity_bits(sync_bits, n_win, k)
-    pk = []
-    for h in hs:
-        if h["has_header"]:
-            h18, bad = majority18(h["hdr"])
-            if bad <= 3:
-                pk.append(dict(h, h18=h18, hdr_bad=bad))
+    pk = header_packets(hs)
     pk.sort(key=lambda p: p["sample"])
     rec = recover_uap(pk) if (pk and not s2.is_iac(hs[0]["lap"])) else None
     if rec is not None and rec["bits"] >= UAP_MIN_BITS:
@@ -339,48 +320,180 @@ def linked_bits(hs: list[dict], n_win: int, n_known: int, crc_tried: int) -> flo
 def decode_classic(y, fs: float, channel: int, handoff: dict | None = None, fc: float | None = None) -> DemodResult:
     """Every LAP on one channel: from the verifier's hits (handoff) or a fresh stage-2 search. Events: every access code
     of a LAP (its burst, its carrier, the LAP as the group, `crc_ok` when its payload CRC passed); search: the windows
-    and, per LAP, the payloads tried, so lap_bits gives the same figure for the band and for any track's subset."""
+    and, per LAP, the payloads tried, so lap_bits gives the same figure for the band and for any track's subset. One row
+    of decode_classic_rows."""
+    return decode_classic_rows([y], fs, [channel], [handoff], [fc])[0]
+
+
+def decode_classic_rows(Y, fs: float, channels: list, handoffs: list, fcs: list) -> list[DemodResult]:
+    """decode_classic on every row of a stage call (phase 8F1), each row as alone:
+      1. per row (host, from the hits' numbers): the LAPs, their distinct packets, the header packets (majority of the
+         triples, every packet at once) and the UAP / clock recovery of each LAP;
+      2. the EDR envelope statistics of every header packet of every row: one gather per row, one transfer;
+      3. the two CLK6 hypotheses of every LAP with a UAP: TYPE / LT_ADDR and the packet structure on the host, and the
+         payload of every packet whose type carries a CRC decoded on the device in one batch (payload gathered once per
+         row; FEC 2/3 by syndrome over every 15-bit block, payload header, length, CRC-16 with each hypothesis' UAP in
+         one ragged product): one transfer of the outcomes (and the FHS bodies);
+      4. each row's result on the host."""
     t0 = time.time()
-    d = DemodResult(WAVEFORM_ID)
-    if handoff is not None and "_front_end" in handoff:
-        fe, hits, n_win = handoff["_front_end"], handoff.get("hits", []), int(handoff.get("windows", 1))
-    else:
-        fe = s2.front_end(y, fs)
-        hits, n_win = s2.search(fe)
+    src = _sources(Y, fs, handoffs)
+    plans = [_plan(fe, hits, n_win) for fe, hits, n_win in src]
+    stats = _edr_rows([(fe.y, np.array([p["sample"] for lp in pl.values() for p in lp["pk"]], dtype=np.int64))
+                       for (fe, _, _), pl in zip(src, plans)])
+    jobs, parts = [], []                                  # payload checks: (row, lap, hypothesis, agree index, ty, uap, c6)
+    base = 0
+    for r, ((fe, _, _), pl, st) in enumerate(zip(src, plans, stats)):
+        j0 = 0
+        agree_rows = []
+        for lap, lp in pl.items():
+            n = len(lp["pk"])
+            lp["dpsk"] = [is_dpsk({"cv_pay": float(x[0]), "cv_hdr": float(x[1])}, p.get("burst_us", 0.0))
+                          for x, p in zip(st[j0: j0 + n], lp["pk"])]
+            j0 += n
+            rec = lp["rec"]
+            if rec is None or rec["bits"] < UAP_MIN_BITS:
+                continue
+            agree = [lp["pk"][i] for i in rec["agree"]]
+            slots = [rec["slots"][i] for i in rec["agree"]]
+            dp_a = [lp["dpsk"][i] for i in rec["agree"]]
+            lp["agree"], lp["slots"], lp["dp_a"] = agree, slots, dp_a
+            lp["hyp"] = []
+            for i in (0, 1):
+                hy, req = _hypothesis_header(agree, slots, rec["c0"] + 32 * i, rec["uaps"][i], dp_a)
+                lp["hyp"].append(hy)
+                for j, ty, uap, c6 in req:
+                    jobs.append((r, lap, i, j, ty, uap, c6, base + len(agree_rows) + j))
+            agree_rows += agree
+        if agree_rows:
+            parts.append((fe, agree_rows))
+        base += len(agree_rows)
+    res = payload_checks(parts, [(ty, uap, c6, g) for (_, _, _, _, ty, uap, c6, g) in jobs])
+    for (r, lap, i, j, *_), (tried, ok, fhs) in zip(jobs, res):
+        hy = plans[r][lap]["hyp"][i]
+        if tried:
+            hy["tried"] += 1
+            if ok:
+                hy["ok"] += 1
+                hy["crc_ok"].add(j)
+                if fhs is not None:
+                    hy["fhs"].append(fhs)
+    out = [_decoded(fe, hits, n_win, ch, fc, pl) for (fe, hits, n_win), ch, fc, pl in zip(src, channels, fcs, plans)]
+    dt = (time.time() - t0) / max(len(out), 1)
+    for d in out:
+        d.seconds = dt
+    return out
+
+
+def _sources(Y, fs: float, handoffs: list) -> list:
+    """(front end, hits, windows) of every row: the verifier's (a usable handoff) or a fresh stage-2 search (rows of one
+    length in one batch; one row alone through the stage file's front_end / search)."""
+    from ...core.ble.rows import stack_rows
+    out: list = [None] * len(Y)
+    need: dict = {}
+    for i, h in enumerate(handoffs):
+        if h is not None and "_front_end" in h:
+            out[i] = (h["_front_end"], h.get("hits", []), int(h.get("windows", 1)))
+        else:
+            need.setdefault(int(Y[i].shape[-1]), []).append(i)
+    for n, ids in need.items():
+        if len(ids) == 1:
+            fe = s2.front_end(Y[ids[0]], fs)
+            hits, n_win = s2.search(fe)
+            out[ids[0]] = (fe, hits, n_win)
+            continue
+        F, fronts = s2.front_end_rows(stack_rows(Y, ids, n), fs)
+        for i, fe, (hits, n_win) in zip(ids, fronts, s2.search_rows(F, fronts)):
+            out[i] = (fe, hits, n_win)
+    return out
+
+
+def _plan(fe, hits: list[dict], n_win: int) -> dict:
+    """Per LAP of one row (host): its hits, distinct packets, header packets in sample order and UAP recovery."""
     _, _, by_lap = s2.bound(hits, n_win)
+    out = {}
+    for lap, hs in by_lap.items():
+        pk = header_packets(hs)                      # every packet with a header (identical repeats included: the clock moves)
+        out[lap] = {"hs": hs, "pk": pk, "rec": recover_uap(pk) if not s2.is_iac(lap) else None}
+    return out
+
+
+def _edr_rows(items: list) -> list[np.ndarray]:
+    """_edr_stats of every row's packets [(baseband y, packet sync-word starts)]: one gather per row on the backend and
+    one transfer for all; per row a (k, 2) array (cv_pay, cv_hdr)."""
+    xp = None
+    parts = []
+    for y, starts in items:
+        if len(starts):
+            xp = xp_of(y)
+            parts.append(_edr_dev(y, starts))
+    host = to_host(xp.concatenate(parts, axis=1)) if parts else np.zeros((2, 0))
+    out, j = [], 0
+    for _, starts in items:
+        k = len(starts)
+        out.append(host[:, j: j + k].T)
+        j += k
+    return out
+
+
+def _edr_dev(y, starts: np.ndarray):
+    """(2, k) on the backend: _edr_stats' two envelope variations of the packets at `starts`."""
+    xp = xp_of(y)
+    n = int(y.shape[-1])
+    a = xp.asarray(starts.astype(np.int64)) - 4 * SPS
+    w0, w1 = int(EDR_WINDOW_US[0] * SPS), int(EDR_WINDOW_US[1] * SPS)
+    idx_p = xp.clip(a[:, None] + xp.arange(w0, w1)[None, :], 0, n - 1)
+    idx_h = xp.clip(a[:, None] + 4 * SPS + xp.arange(64 * SPS)[None, :], 0, n - 1)
+    ep, eh = xp.abs(y[idx_p]), xp.abs(y[idx_h])
+    cv_p = ep.std(axis=1) / xp.maximum(ep.mean(axis=1), 1e-12)
+    cv_h = eh.std(axis=1) / xp.maximum(eh.mean(axis=1), 1e-12)
+    return xp.stack([cv_p, cv_h])
+
+
+def _hypothesis_header(agree: list[dict], slots: list[int], c0: int, uap: int, dpsk: list[bool]) -> tuple[dict, list]:
+    """_hypothesis without the payloads: the header fields and the structure of the agreeing packets under one (first
+    clock, UAP) hypothesis, and the payload checks it asks for [(agree index, TYPE, UAP, CLK6-1)] (a DPSK packet of an
+    EDR type is counted, not checked, as before)."""
+    types, lts, bad, edr = {}, {}, 0, {2: 0, 3: 0}
+    req = []
+    w18 = _w18()
+    for j, (p, sl) in enumerate(zip(agree, slots)):
+        c6 = (c0 + sl) % 64
+        hd = p["h18"] ^ int(w18[c6])
+        lt, ty = hd & 7, (hd >> 3) & 0xF
+        types[TYPE_NAMES[ty]] = types.get(TYPE_NAMES[ty], 0) + 1
+        lts[lt] = lts.get(lt, 0) + 1
+        dur = p.get("burst_us", 0.0)
+        bad += ((dur < HEADER_ONLY_US and ty not in (0, 1)) or (dur > ONE_SLOT_MAX_US and ty not in MULTI_SLOT)
+                or (dpsk[j] and ty not in EDR_TYPES))
+        if dpsk[j] and ty in EDR_RATE:
+            edr[EDR_RATE[ty]] += 1
+            continue
+        if ty == 2 or ty in ACL:
+            req.append((j, ty, uap, c6))
+    return ({"types": types, "lts": lts, "fhs": [], "ok": 0, "tried": 0, "crc_ok": set(), "c0": c0, "uap": uap,
+             "violations": int(bad), "edr": edr}, req)
+
+
+def _decoded(fe, hits: list[dict], n_win: int, channel: int, fc, plan: dict) -> DemodResult:
+    """One row's DemodResult from its plan (decode_classic_rows' steps 1-3 done)."""
+    d = DemodResult(WAVEFORM_ID)
     d.fields["carrier_offset_hz"] = round(fe.f_off)
     d.fields["channel"] = channel
-    soft = s2.phases_soft(fe.f, SPS)
     best = None                                     # (bits, lap, k, detail)
     lap_rows = {}
     uaps, types, lts, fhs_list, edr_counts = {}, {}, {}, [], {2: 0, 3: 0, "dpsk": 0}
     n_crc_ok = n_crc_tried = 0
     crc_tried_by_lap: dict = {}
     crc_ok_samples: set = set()
-    for lap, hs in by_lap.items():
+    for lap, lp in plan.items():
+        hs, pk, rec, dpsk = lp["hs"], lp["pk"], lp["rec"], lp.get("dpsk", [])
         dp = s2.distinct_packets(hs)[:MAX_K]
         k = len(dp)
         row = {"packets": len(hs), "distinct": k, "inquiry": s2.is_iac(lap), "id_packets": sum(1 for h in hs if h["id_packet"])}
-        # header + UAP over every packet of this LAP that carries a header (identical repeats included: the clock moves)
-        pk = []
-        for h in hs:
-            if h["has_header"]:
-                h18, bad = majority18(h["hdr"])
-                if bad <= 3:
-                    pk.append(dict(h, h18=h18, hdr_bad=bad))
-        rec = recover_uap(pk) if not s2.is_iac(lap) else None
-        st = _edr_stats(fe.y, np.array([p["sample"] for p in pk])) if pk else []
-        dpsk = [is_dpsk(x, p.get("burst_us", 0.0)) for x, p in zip(st, pk)]
         resolved = None
         if rec is not None and rec["bits"] >= UAP_MIN_BITS:
-            agree = [pk[i] for i in rec["agree"]]
-            slots = [rec["slots"][i] for i in rec["agree"]]
-            vals = to_host(s2._gather(soft, np.array([p["phase"] for p in agree]), np.array([p["sym"] for p in agree]),
-                                      PAY_START, PAY_START + MAX_PAYLOAD_BITS))
-            pb = (vals > 0).astype(np.uint8)
-            pb[np.array([p["pol"] for p in agree]) == 1] ^= 1
-            dp_a = [dpsk[i] for i in rec["agree"]]
-            hyp = [_hypothesis(agree, slots, rec["c0"] + 32 * i, rec["uaps"][i], pb, vals != 0, dp_a) for i in (0, 1)]
+            agree = lp["agree"]
+            hyp = lp["hyp"]
             tried = hyp[0]["tried"] + hyp[1]["tried"]
             n_crc_tried += tried
             hy, how = choose_hypothesis(hyp, len(agree))
@@ -415,7 +528,7 @@ def decode_classic(y, fs: float, channel: int, handoff: dict | None = None, fc: 
             best = (row["bits"], lap, k)
     d.n_tried = int(n_win)
     f0 = fc if fc is not None else s2.CHANNELS_HZ[0] + 1e6 * channel
-    d.events = s2.hit_events(fe, sorted((h for hs in by_lap.values() for h in hs), key=lambda h: h["sample"]), f0, kind="access code")
+    d.events = s2.hit_events(fe, sorted((h for lp in plan.values() for h in lp["hs"]), key=lambda h: h["sample"]), f0, kind="access code")
     for e in d.events:
         e.stats["crc_ok"] = e.stats["sample"] in crc_ok_samples
     d.search = {"n": int(n_win), "crc_tried": {int(k_): int(v_) for k_, v_ in crc_tried_by_lap.items()}}
@@ -446,12 +559,150 @@ def decode_classic(y, fs: float, channel: int, handoff: dict | None = None, fc: 
     else:
         d.depth = "D1" if hits else ""
         d.evidence = f"{len(hits)} access codes, no LAP on two distinct packets"
-    d.seconds = time.time() - t0
     return d
 
 
+# ------------------------------------------------------------------------------------------ payloads on the device
+def payload_checks(parts: list, items: list) -> list[tuple[bool, bool, dict | None]]:
+    """The payload CRC of many packets under given hypotheses, on the backend (phase 8F1; _payload's rules, every item
+    at once). parts: [(front end, packets)] per row, the packets (hit dicts with phase, sym, pol) in a global order;
+    items: [(TYPE, UAP, CLK6-1, packet index in that order)]. Returns per item (tried, CRC passed, FHS fields when an FHS
+    passed). One gather of the payload region per row, the FEC 2/3 syndromes of every 15-bit block, the payload
+    header and length, the CRC-16 of every item in one ragged product (gf2.crc_ragged, the UAP's zero-input response
+    added per item), and one transfer."""
+    if not items:
+        return []
+    vals_l, pol_l = [], []
+    for fe, pk in parts:
+        soft = s2.phases_soft(fe.f, SPS)
+        vals_l.append(s2._gather(soft, np.array([p["phase"] for p in pk]), np.array([p["sym"] for p in pk]),
+                                 PAY_START, PAY_START + MAX_PAYLOAD_BITS))
+        pol_l.append(np.array([p["pol"] for p in pk], dtype=np.int64))
+    xp = xp_of(vals_l[0])
+    vals = xp.concatenate(vals_l)
+    pol = xp.asarray(np.concatenate(pol_l))
+    pb = ((vals > 0).astype(xp.int64) ^ pol[:, None]).astype(xp.uint8)
+    valid = vals != 0
+    it = np.asarray(items, dtype=np.int64)
+    ty_h, uap_h, c6_h, pi_h = it[:, 0], it[:, 1], it[:, 2], it[:, 3]
+    pi = xp.asarray(pi_h)
+    bits = pb[pi]
+    I, L = bits.shape
+    w = _payload_white(xp)[xp.asarray(c6_h)]                                   # (I, L): the whitening after the header
+    # FEC 2/3 over every 15-bit block
+    NB = L // 15
+    blk = bits[:, : 15 * NB].reshape(I, NB, 15).astype(xp.int64)
+    pbits, pos_tab = _fec23_device(xp)
+    par = (blk[:, :, :10] @ pbits) & 1                                         # (I, NB, 5)
+    syn = ((blk[:, :, 10:] ^ par) << xp.arange(5, dtype=xp.int64)).sum(axis=2)
+    pos = pos_tab[syn]                                                         # -1 uncorrectable, 0..14 the error, 15 none
+    blk_ok = pos >= 0
+    data = (blk[:, :, :10] ^ (xp.arange(10)[None, None, :] == pos[:, :, None])).reshape(I, 10 * NB)
+    bad_c = xp.concatenate([xp.zeros((I, 1), dtype=xp.int64), xp.cumsum(~blk_ok, axis=1)], axis=1)       # bad blocks among the first n
+    inv_c = xp.concatenate([xp.zeros((I, 1), dtype=xp.int64), xp.cumsum(~valid[pi], axis=1)], axis=1)     # invalid bits among the first n
+    ty = xp.asarray(ty_h)
+    hb = xp.asarray(np.array([ACL[t][0] if t in ACL else 0 for t in ty_h], dtype=np.int64))
+    fec = xp.asarray(np.array([t == 2 or (t in ACL and ACL[t][1]) for t in ty_h]))
+    maxb = xp.asarray(np.array([ACL[t][2] if t in ACL else 0 for t in ty_h], dtype=np.int64))
+    is_fhs = ty == 2
+    Dp = xp.concatenate([data, xp.zeros((I, L - 10 * NB), dtype=xp.int64)], axis=1)
+    src = xp.where(fec[:, None], Dp, bits.astype(xp.int64))
+    # payload header and length (ACL)
+    ph = src[:, :16] ^ w[:, :16]
+    sh = xp.arange(10, dtype=xp.int64)
+    n_bytes = xp.where(hb == 1, (ph[:, 3:8] << sh[None, :5]).sum(axis=1), (ph[:, 3:13] << sh[None, :]).sum(axis=1))
+    first_ok = bad_c[:, 1] == 0
+    first_ok = xp.where(hb == 2, bad_c[:, 2] == 0, first_ok)
+    fail_first = fec & ~first_ok & ~is_fhs
+    too_long = ~fail_first & (n_bytes > maxb) & ~is_fhs
+    n_body = xp.where(is_fhs, 160, 8 * (hb + n_bytes) + 16)
+    nblk = (n_body + 9) // 10
+    n_air = xp.where(is_fhs, 240, xp.where(fec, 15 * nblk, n_body))
+    short = (n_air > L) | (xp.take_along_axis(inv_c, xp.minimum(n_air, L)[:, None], axis=1)[:, 0] > 0)
+    data_ok = ~fec | (xp.take_along_axis(bad_c, xp.minimum(nblk, NB)[:, None], axis=1)[:, 0] == 0)
+    known = is_fhs | (hb > 0)                                                  # a type with a CRC (else not tried, as _payload)
+    early = known & (fail_first | too_long)                                    # tried, failed before the length check
+    checked = known & ~early & ~short & data_ok
+    tried = early | (known & ~short)
+    body = ((src ^ w) * (xp.arange(L)[None, :] < n_body[:, None])).astype(xp.uint8)
+    n_msg = n_body - 16
+    reg = crc_ragged(body, n_msg, 0x1021, 16, init=0)
+    Z = _uap_response(xp, L)                                                   # (8, L + 1, 16): the zero-input response of each UAP bit
+    ub = ((xp.asarray(uap_h)[:, None] >> xp.arange(8, dtype=xp.int64)[None, :]) & 1)
+    zr = (ub[:, :, None] * Z[:, xp.minimum(n_msg, L)].transpose(1, 0, 2)).sum(axis=1) & 1
+    rx = xp.take_along_axis(body, xp.minimum(n_msg[:, None] + xp.arange(16)[None, :], L - 1), axis=1)
+    crc = ~xp.any((reg ^ zr.astype(xp.uint8)) != rx, axis=1) & xp.any(body, axis=1)
+    ok = checked & crc
+    fb = body[:, :160]
+    host = to_host(xp.concatenate([tried[:, None].astype(xp.uint8), ok[:, None].astype(xp.uint8), fb], axis=1))
+    out = []
+    for i in range(I):
+        f = None
+        if host[i, 1] and ty_h[i] == 2:
+            b = host[i, 2:]
+            f = {"lap": f"{lsb(b, 34, 24):06X}", "uap": f"{lsb(b, 64, 8):02X}", "nap": f"{lsb(b, 72, 16):04X}",
+                 "class_of_device": f"{lsb(b, 88, 24):06X}", "lt_addr": lsb(b, 112, 3)}
+        out.append((bool(host[i, 0]), bool(host[i, 1]), f))
+    return out
+
+
+@lru_cache(maxsize=1)
+def _payload_white_host() -> np.ndarray:
+    t = np.stack([whitening(c, 18 + MAX_PAYLOAD_BITS)[18:] for c in range(64)]).astype(np.int64)
+    t.setflags(write=False)
+    return t
+
+
+def _payload_white(xp):
+    if xp is np:
+        return _payload_white_host()
+    from ...core.dsp._util import device_const
+    return device_const(("bt_payload_white", MAX_PAYLOAD_BITS), _payload_white_host)
+
+
+@lru_cache(maxsize=1)
+def _fec23_host() -> tuple[np.ndarray, np.ndarray]:
+    """(10, 5) parity bits of each data bit (P[i] bit k) and the (32,) correction table of a syndrome: -1 when no single
+    error explains it, else the position (0-14), 15 for no error (unfec23's syn_pos)."""
+    P, syn_pos = _fec23_tables()
+    pb = np.array([[(int(P[i]) >> k) & 1 for k in range(5)] for i in range(10)], dtype=np.int64)
+    tab = np.full(32, -1, dtype=np.int64)
+    tab[0] = 15
+    for s_, p_ in syn_pos.items():
+        tab[s_] = p_
+    pb.setflags(write=False)
+    tab.setflags(write=False)
+    return pb, tab
+
+
+def _fec23_device(xp):
+    pb, tab = _fec23_host()
+    if xp is np:
+        return pb, tab
+    from ...core.dsp._util import device_const
+    return device_const(("bt_fec23_par",), lambda: pb), device_const(("bt_fec23_pos",), lambda: tab)
+
+
+@lru_cache(maxsize=2)
+def _uap_response_host(L: int) -> np.ndarray:
+    """(8, L + 1, 16) uint8: the CRC-16 register (MSB first) after n zero-input steps from the UAP bit k alone (the
+    register's low byte is the UAP: gf2's zero-input table of init 1 << k), so a UAP's response is the XOR of its bits'."""
+    from ...core.fec.gf2 import _zero_input_host
+    t = np.stack([_zero_input_host(0x1021, 16, 1 << k, int(L)) for k in range(8)]).astype(np.uint8)
+    t.setflags(write=False)
+    return t
+
+
+def _uap_response(xp, L: int):
+    if xp is np:
+        return _uap_response_host(L)
+    from ...core.dsp._util import device_const
+    return device_const(("bt_uap_response", int(L)), lambda: _uap_response_host(L))
+
+
 def _payload(bits: np.ndarray, valid: np.ndarray, ty: int, uap: int, c6: int) -> dict | None:
-    """CRC check of one BR payload (None when the type has no CRC or the record ends first)."""
+    """CRC check of one BR payload (None when the type has no CRC or the record ends first). The single-packet rule
+    payload_checks applies to every packet at once on the device (tests/test_wf_bluetooth_classic.py compares them)."""
     w = whitening(c6, 18 + MAX_PAYLOAD_BITS)[18:]
     if ty == 2:                                          # FHS: 144 + 16 bits, FEC 2/3
         if not valid[:240].all():
@@ -557,6 +808,15 @@ class BluetoothClassic(Demodulator):
             bits = linked_bits(hs, int(search.get("n", 1)), n_known, int(search.get("crc_tried", {}).get(lap, 0)))
             best = bits if best is None else max(best, bits)
         return (float(best), True, False) if best is not None else (0.0, False, False)
+
+    # phase 8F1: native rows (every row's EDR statistics and payload checks in one device batch each)
+    rows_native = True
+    row_bytes_factor = 2.0             # the rows' own cut and handoff arrays are held anyway (measured <= 1.8)
+
+    def demod_rows(self, X, fs, rows):
+        Y = [X[r] if not row.n_valid or len(X[r]) == row.n_valid else X[r][: row.n_valid] for r, row in enumerate(rows)]
+        return decode_classic_rows(Y, fs, [int(round((row.fc - s2.CHANNELS_HZ[0]) / 1e6)) for row in rows],
+                                   [usable_handoff(row.ver, row.fc, fs) for row in rows], [row.fc for row in rows])
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_classic(iq, fs, int(round((fc - s2.CHANNELS_HZ[0]) / 1e6)), usable_handoff(ver, fc, fs), fc=fc)

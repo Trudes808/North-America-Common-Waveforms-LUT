@@ -319,15 +319,17 @@ def test_search_and_decode_numpy_equal_cupy():
 
 
 def test_neighbouring_tracks_share_the_band_search(monkeypatch):
-    """Two boxes on one channel of one source search once; another source, or another channel, searches again."""
+    """Two boxes on one channel of one source search once; another source, or another channel, searches again (phase
+    8F1: the result is kept per cut, so the base carrier loop, the batched rows and direct calls share it)."""
     from nacw.core import registry
     from nacw.core.capture import SnippetSource
     from nacw.core.dsp.recent import RecentResults
     from nacw.core.types import Emission
     monkeypatch.setattr(s2, "_RECENT", RecentResults(2))
-    calls = []
-    real = s2.search
+    calls = []                                                           # rows searched (phase 8F1: by search_rows too)
+    real, real_rows = s2.search, s2.search_rows
     monkeypatch.setattr(s2, "search", lambda fe: calls.append(1) or real(fe))
+    monkeypatch.setattr(s2, "search_rows", lambda F, fronts: calls.extend([1] * len(fronts)) or real_rows(F, fronts))
     c = sy.SYNTH.case(np.random.default_rng(12), 20.0)
     src = SnippetSource(c.iq, c.fs, c.fc_hz)
     v1 = registry.verifier("bluetooth_classic").verify(Emission(src, c.fc_hz - 0.4e6, c.fc_hz + 0.5e6))
@@ -338,3 +340,144 @@ def test_neighbouring_tracks_share_the_band_search(monkeypatch):
     assert d.ok and len(calls) == 1
     registry.verifier("bluetooth_classic").verify(Emission(SnippetSource(c.iq, c.fs, c.fc_hz), c.fc_hz - 0.5e6, c.fc_hz + 0.5e6))
     assert len(calls) == 2
+
+
+def _dedupe_loop(nums, margin):
+    """The single-row rule before phase 8F1 (in sample order, a hit within 32 symbols of the kept hit of its LAP replaces
+    it when strictly better: fewer errors, then a larger margin), per row: the kept indices in list order."""
+    out = {}
+    for b in sorted(set(int(x) for x in nums[:, 0])):
+        idx = [int(i) for i in np.flatnonzero(nums[:, 0] == b)]
+        idx.sort(key=lambda i: nums[i, 1])
+        hits: list = []
+        for i in idx:
+            prev = next((o for o in reversed(hits) if nums[o, 6] == nums[i, 6] and nums[i, 1] - nums[o, 1] < 32 * s2.BT_SPS), None)
+            if prev is None:
+                hits.append(i)
+            elif (nums[i, 5], -float(margin[i])) < (nums[prev, 5], -float(margin[prev])):
+                hits[hits.index(prev)] = i
+        out[b] = hits
+    return out
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_dedupe_hits_equals_the_loop(seed):
+    """Phase 8F1: dedupe_hits (vectorised groups, the hit-by-hit walk only where a kept hit moves the group on) keeps
+    the hits, in the list order, that the single-row loop kept: dense hit tables of a few LAPs over several rows with
+    gaps around 32 symbols, ties in errors and margins."""
+    rng = np.random.default_rng(seed)
+    H = 400
+    nums = np.zeros((H, len(s2.HIT_COLS)), dtype=np.int64)
+    nums[:, 0] = rng.integers(0, 3, H)
+    spread = (4, 12, 40)[seed % 3]                                                  # dense: chains past 32 symbols
+    nums[:, 1] = rng.choice(np.arange(0, spread * H), H, replace=False)            # unique samples
+    nums[:, 5] = rng.integers(0, 3, H)
+    nums[:, 6] = rng.integers(0, 4, H)
+    margin = rng.choice([1.0, 2.0, 2.0, 3.0], H).astype(np.float32)
+    got = s2.dedupe_hits(nums, margin)
+    ref = _dedupe_loop(nums, margin)
+    for b in range(len(got)):
+        assert got[b] == ref.get(b, []), b
+
+
+@pytest.mark.parametrize("backend", [pytest.param("numpy"), pytest.param("cupy", marks=pytest.mark.gpu)])
+def test_payload_checks_equal_the_single_packet_rule(backend):
+    """Phase 8F1: payload_checks (every packet's FEC 2/3, payload header, length and CRC-16 under its UAP, in one batch)
+    gives each item what _payload gives that packet alone: tried or not, CRC passed, the FHS fields; on random bits,
+    on payloads made to pass (DM1 / DH1 / DM3 / DH3 / FHS, single bit errors inside the FEC blocks), with records cut short."""
+    from nacw.core.dsp.fsk import FskFront
+    from nacw.stage3_demod.waveforms import bluetooth_classic as s3
+    if backend == "cupy":
+        import cupy as xp
+    else:
+        xp = np
+    rng = np.random.default_rng(7)
+    L = s3.MAX_PAYLOAD_BITS
+
+    def fec23(data):
+        P, _ = s3._fec23_tables()
+        out = []
+        for b in range(0, len(data), 10):
+            d = data[b: b + 10]
+            par = 0
+            for i in range(10):
+                if d[i]:
+                    par ^= int(P[i])
+            out += list(d) + [(par >> k) & 1 for k in range(5)]
+        return np.array(out, dtype=np.uint8)
+
+    def crc16(bits, uap):
+        from nacw.core.fec.gf2 import crc_value
+        v = int(crc_value(bits[None, :].astype(np.uint8), 0x1021, 16, init=uap)[0])
+        return np.array([(v >> (15 - k)) & 1 for k in range(16)], dtype=np.uint8)
+
+    def payload(ty, uap, c6):
+        w = s3.whitening(c6, 18 + L)[18:]
+        if ty == 2:
+            body = rng.integers(0, 2, 144).astype(np.uint8)
+            data = np.concatenate([body, crc16(body, uap)])
+            return fec23(data ^ w[:160])
+        hb, fec, mx = s3.ACL[ty]
+        n = int(rng.integers(0, mx + 1))
+        ph = np.zeros(8 * hb, dtype=np.uint8)
+        ph[3: 3 + (5 if hb == 1 else 10)] = [(n >> k) & 1 for k in range(5 if hb == 1 else 10)]
+        msg = np.concatenate([ph, rng.integers(0, 2, 8 * n).astype(np.uint8)])
+        data = np.concatenate([msg, crc16(msg, uap)])
+        data = data ^ w[: len(data)]
+        if fec:
+            data = fec23(np.concatenate([data, np.zeros((-len(data)) % 10, dtype=np.uint8)]))
+        return data
+
+    pk, items, vals = [], [], []
+    for i in range(160):
+        ty = int(rng.choice([2, 3, 4, 10, 11, 14, 15, 0, 7]))
+        uap, c6 = int(rng.integers(0, 256)), int(rng.integers(0, 64))
+        if i % 3 == 0 or ty not in (2, 3, 4, 10, 11):
+            bits = rng.integers(0, 2, L).astype(np.uint8)
+        else:
+            p = payload(ty, uap, c6)
+            bits = np.concatenate([p, rng.integers(0, 2, max(0, L - len(p))).astype(np.uint8)])[:L]
+            if i % 5 == 1:
+                j = int(rng.integers(0, min(len(p), L)))
+                bits[j] ^= 1                                                  # one error: FEC corrects it, or the CRC fails
+        v = np.where(bits == 1, 1.0, -1.0).astype(np.float32)
+        if i % 7 == 3:
+            v[int(rng.integers(100, L)):] = 0                                 # the record ends: not every payload is tried
+        vals.append(v)
+        pk.append({"phase": 0, "sym": i * (L + 200), "pol": int(i % 2)})
+        if pk[-1]["pol"]:
+            vals[-1] = -vals[-1]
+        items.append((ty, uap, c6, i))
+    # one row whose phase-0 soft symbols are the payloads (phases_soft of a discriminator with 4 samples per symbol)
+    soft_len = len(pk) * (L + 200) + 400
+    f = np.zeros(soft_len * s3.SPS + s3.SPS, dtype=np.float32)
+    for p, v in zip(pk, vals):
+        a = (p["sym"] + s3.PAY_START) * s3.SPS
+        f[a: a + L * s3.SPS] = np.repeat(v, s3.SPS)
+    fe = FskFront(None, s3.FS, xp.asarray(f), np.zeros(1, np.int64), np.full(1, f.size, np.int64), 0.0, np.zeros(1), True)
+    got = s3.payload_checks([(fe, pk)], items)
+    n_ok = 0
+    for (ty, uap, c6, i), (tried, ok, fhs) in zip(items, got):
+        bits = (vals[i] > 0).astype(np.uint8) ^ pk[i]["pol"]
+        r = s3._payload(bits, vals[i] != 0, ty, uap, c6)
+        assert tried == (r is not None) and ok == bool(r and r.get("crc_ok")), (i, ty, tried, ok, r)
+        assert fhs == (r.get("fhs") if r else None), i
+        n_ok += ok
+    assert n_ok >= 10
+
+
+@pytest.mark.gpu
+def test_device_syndromes_and_words_equal_the_reference():
+    """Phase 8F1: window_code.syndromes_from_bits on the device (sliding bytes and one table kernel) equals
+    window_syndromes(sliding_words(bits)) and words_at equals the sliding words at the hits."""
+    import cupy as cp
+    from nacw.core.fec.window_code import sliding_words, syndromes_from_bits, window_syndromes, words_at
+    tabs, _, _, _, off, _ = s2.code_tables()
+    rng = np.random.default_rng(5)
+    bits = rng.integers(0, 2, (3, 4, 2000)).astype(np.uint8)
+    ref = window_syndromes(sliding_words(bits), tabs) ^ off
+    got = syndromes_from_bits(cp.asarray(bits), tabs, int(off)).get()
+    assert got.dtype == np.uint64 and np.array_equal(got, ref)
+    r, p, s = (rng.integers(0, m, 50) for m in (3, 4, 2000 - 63))
+    w = words_at(cp.asarray(bits), tuple(cp.asarray(a) for a in (r, p, s))).get()
+    assert np.array_equal(w, sliding_words(bits)[r, p, s])
