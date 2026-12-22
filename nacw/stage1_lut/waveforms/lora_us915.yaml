@@ -28,6 +28,7 @@ descriptor:
   chirp: [{bw_hz: 125.0e3, sf: [7, 8, 9, 10]}, {bw_hz: 250.0e3, sf: [7, 8, 9, 10, 11, 12]}, {bw_hz: 500.0e3, sf: [5, 6, 7, 8, 9, 10, 11, 12]}]
   timing: {burst_s: {min: 3.0e-3, max: 2.1}}
 requires: [raster, bandwidth, burst]
+waveforms: [lora_us915]          # stage 2 / 3: CSS symbol runs, preamble / sync word / SFD; header checksum, Hamming parity, CRC-16
 
 synth: {kind: lora, bw_hz: [125.0e3, 500.0e3], sf: [7, 8, 9, 10], payload_symbols: [20, 120]}
 sweep: {default: false}
