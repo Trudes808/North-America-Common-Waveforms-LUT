@@ -110,3 +110,59 @@ def lookup(syn, sorted_syndromes):
 
 def popcount64(v: int) -> int:
     return bin(int(v)).count("1")
+
+
+# ------------------------------------------------------------------------------------------ device fast paths (phase 8F1)
+_SYN_KERNEL = None
+
+
+def _syn_kernel():
+    global _SYN_KERNEL
+    if _SYN_KERNEL is None:
+        import cupy as cp
+        _SYN_KERNEL = cp.ElementwiseKernel(
+            "raw uint8 b8, raw uint64 tab, int64 M, int64 n8, uint64 off", "uint64 syn",
+            """
+            long long r = i / M;
+            const unsigned char* p = &b8[r * n8 + (i - r * M)];
+            unsigned long long s = off;
+            for (int j = 0; j < 8; j++) s ^= tab[j * 256 + p[8 * j]];
+            syn = s;
+            """, "nacw_window_syndromes")
+    return _SYN_KERNEL
+
+
+def syndromes_from_bits(bits, tables, offset: int = 0):
+    """window_syndromes(sliding_words(bits), tables) ^ offset for 64-bit windows (bits (..., n) 0/1 uint8 -> (..., n - 63)
+    uint64), the same integers. On CuPy without the 64-bit words: the sliding bytes of the rows (uint8, eight shifts)
+    and one kernel that XORs the eight byte tables of every window; on NumPy the reference path itself."""
+    from ..backend import xp_of
+    xp = xp_of(bits)
+    if xp is np:
+        return window_syndromes(sliding_words(bits), tables) ^ np.uint64(offset)
+    shape = bits.shape
+    n = int(shape[-1])
+    if n < 64:
+        return xp.zeros(shape[:-1] + (0,), dtype=xp.uint64)
+    b = bits.reshape(-1, n).astype(xp.uint8)
+    n8 = n - 7
+    b8 = xp.zeros((b.shape[0], n8), dtype=xp.uint8)
+    for k in range(8):
+        b8 |= b[:, k: k + n8] << xp.uint8(k)
+    M = n - 63
+    out = xp.empty((b.shape[0], M), dtype=xp.uint64)
+    from ..dsp._util import device_const
+    tab = device_const(("window_code_tables", hash(np.ascontiguousarray(tables).tobytes())), lambda: np.ascontiguousarray(tables))
+    _syn_kernel()(xp.ascontiguousarray(b8), tab.reshape(-1), np.int64(M), np.int64(n8), np.uint64(offset), out)
+    return out.reshape(shape[:-1] + (M,))
+
+
+def words_at(bits, index: tuple, width: int = 64):
+    """The `width`-bit sliding words (sliding_words' value: bit k = bits[..., i + k]) at the window positions `index`
+    (a tuple of index arrays over bits' leading axes and the window position), on bits' backend: (H,) uint64."""
+    from ..backend import xp_of
+    xp = xp_of(bits)
+    *lead, pos = index
+    k = xp.arange(width, dtype=xp.int64)
+    v = bits[tuple(a[:, None] for a in lead) + (pos[:, None] + k[None, :],)].astype(xp.uint64)
+    return (v << k.astype(xp.uint64)[None, :]).sum(axis=1, dtype=xp.uint64)

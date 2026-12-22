@@ -78,7 +78,7 @@ def test_default_verify_rows_is_the_per_row_loop(wid):
         _same(ver.verify_iq(y, fs, fc), r)
 
 
-BLUETOOTH = ["ble_beacons_trackers", "bluetooth_le", "bluetooth_le_data"]
+BLUETOOTH = ["ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluetooth_le_data"]
 
 
 def test_native_declarations():
