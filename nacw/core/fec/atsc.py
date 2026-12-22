@@ -166,10 +166,18 @@ def viterbi_rows(y, valid=None):
 def viterbi_streams(y, valid=None, chunk: int = 512, overlap: int = 48, max_rows: int = 8192):
     """Sliding-window Viterbi over long streams y (M, T): every stream cut into chunks of `chunk` symbols with
     `overlap` symbols on both sides, all chunks decoded as one batch (`viterbi_rows`), the middle kept. The post-coder
-    is applied on the joined Z2 decisions. Returns (dibits (M, T) uint8 X2 X1, Z2 (M, T) uint8)."""
+    is applied on the joined Z2 decisions. Returns (dibits (M, T) uint8 X2 X1, Z2 (M, T) uint8).
+
+    On CuPy the chunks are decoded by one kernel (phase 8F3, `_chunks_gpu`: one thread per chunk runs viterbi_rows'
+    recursion and traceback over its chunk, with NumPy's float32 arithmetic operation for operation), instead of the
+    step loop's ~14 launches per trellis step; the decisions are identical (tests/engines/test_atsc_chain.py)."""
     xp = xp_of(y)
     M, T = y.shape
     n_ch = max(1, -(-T // chunk))
+    if xp is not np and M and T:
+        z2, x1 = _chunks_gpu(y, valid, n_ch, int(chunk), int(overlap))
+        prev = xp.concatenate([xp.zeros((M, 1), dtype=xp.uint8), z2[:, :-1]], axis=1)
+        return (((z2 ^ prev) << 1) | x1).astype(xp.uint8), z2
     L = chunk + 2 * overlap
     starts = xp.arange(n_ch, dtype=xp.int64) * chunk - overlap                # (n_ch,)
     pos = starts[:, None] + xp.arange(L, dtype=xp.int64)[None, :]             # (n_ch, L)
@@ -188,6 +196,104 @@ def viterbi_streams(y, valid=None, chunk: int = 512, overlap: int = 48, max_rows
     x1 = xx.reshape(M, n_ch * chunk)[:, :T]
     prev = xp.concatenate([xp.zeros((M, 1), dtype=xp.uint8), z2[:, :-1]], axis=1)
     return (((z2 ^ prev) << 1) | x1).astype(xp.uint8), z2
+
+
+_VIT_SRC = r"""
+// One thread per chunk of one encoder stream: viterbi_rows (this module) on the symbols chunk * c - overlap ..
+// chunk * (c + 1) + overlap - 1 of stream m (positions clipped to the stream as viterbi_streams gathers them; positions
+// outside it, or invalid, cost 0 on every branch), the middle `chunk` decisions written out. Every float operation is
+// the NumPy expression's, in the same order and in IEEE single precision without contraction (the module is compiled
+// with --fmad=false): d = y - level, d * d, the minimum, pm + metric, the strict `c1 < c0`, renormalisation by the
+// minimum every 64 steps, the first minimum at the end; so the decisions equal the host's bit for bit.
+extern "C" __global__ void atsc_vit_chunks(const float* __restrict__ ys, const unsigned char* __restrict__ vs,
+                                           const int M, const int T, const int n_ch, const int chunk, const int overlap,
+                                           unsigned char* __restrict__ dec, unsigned char* __restrict__ z2o,
+                                           unsigned char* __restrict__ x1o) {
+    const long long R = (long long)M * n_ch;
+    const long long r = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (r >= R) return;
+    const int m = (int)(r / n_ch), c = (int)(r % n_ch);
+    const int L = chunk + 2 * overlap;
+    const long long start = (long long)c * chunk - overlap;
+    const float* y = ys + (long long)m * T;
+    const unsigned char* v = vs + (long long)m * T;
+    // trellis: into state s come pred[s][b] (b = 0, 1) on subset sub[s][b] with X1 = x1t[s][b]
+    const int pred[4][2] = {{0, 2}, {0, 2}, {1, 3}, {1, 3}};
+    const int sub[4][2] = {{0, 2}, {2, 0}, {1, 3}, {3, 1}};
+    const int x1t[4][2] = {{0, 1}, {1, 0}, {0, 1}, {1, 0}};
+    const float lev0[4] = {-7.0f, -5.0f, -3.0f, -1.0f};
+    float pm[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (int t = 0; t < L; ++t) {
+        long long p = start + t;
+        const bool inb = (p >= 0) && (p < T);
+        if (p < 0) p = 0;
+        if (p > T - 1) p = T - 1;
+        const float yv = y[p];
+        const bool ok = inb && (v[p] != 0);
+        float bm[4];
+        unsigned char zb = 0;
+        for (int j = 0; j < 4; ++j) {
+            const float a0 = __fsub_rn(yv, lev0[j]);
+            const float a1 = __fsub_rn(yv, __fadd_rn(lev0[j], 8.0f));
+            const float d0 = __fmul_rn(a0, a0);
+            const float d1 = __fmul_rn(a1, a1);
+            if (d1 < d0) zb |= (unsigned char)(1u << j);
+            bm[j] = ok ? fminf(d0, d1) : 0.0f;
+        }
+        float np_[4];
+        unsigned char db = 0;
+        for (int s = 0; s < 4; ++s) {
+            const float c0 = __fadd_rn(pm[pred[s][0]], bm[sub[s][0]]);
+            const float c1 = __fadd_rn(pm[pred[s][1]], bm[sub[s][1]]);
+            const bool ch = c1 < c0;
+            if (ch) db |= (unsigned char)(1u << s);
+            np_[s] = ch ? c1 : c0;
+        }
+        for (int s = 0; s < 4; ++s) pm[s] = np_[s];
+        if ((t & 63) == 63) {
+            const float mn = fminf(fminf(pm[0], pm[1]), fminf(pm[2], pm[3]));
+            for (int s = 0; s < 4; ++s) pm[s] = __fsub_rn(pm[s], mn);
+        }
+        dec[(long long)t * R + r] = (unsigned char)(db | (zb << 4));
+    }
+    int s = 0;
+    for (int k = 1; k < 4; ++k) if (pm[k] < pm[s]) s = k;          // the first minimum (argmin)
+    const long long o = (long long)m * n_ch * chunk + (long long)c * chunk;
+    for (int t = L - 1; t >= 0; --t) {
+        const unsigned char d = dec[(long long)t * R + r];
+        const int b = (d >> s) & 1;
+        const int sb = sub[s][b];
+        if (t >= overlap && t < overlap + chunk) {
+            z2o[o + t - overlap] = (unsigned char)((d >> (4 + sb)) & 1);
+            x1o[o + t - overlap] = (unsigned char)x1t[s][b];
+        }
+        s = pred[s][b];
+    }
+}
+"""
+
+
+@lru_cache(maxsize=1)
+def _vit_kernel():
+    import cupy as cp
+    return cp.RawModule(code=_VIT_SRC, options=("--fmad=false",)).get_function("atsc_vit_chunks")
+
+
+def _chunks_gpu(y, valid, n_ch: int, chunk: int, overlap: int):
+    """viterbi_streams' chunks on the GPU (one kernel): (Z2 (M, T), X1 (M, T)) uint8, the middle decisions of every chunk."""
+    import cupy as cp
+    M, T = y.shape
+    ys = cp.ascontiguousarray(y.astype(cp.float32, copy=False))
+    vs = (cp.ones((M, T), dtype=cp.uint8) if valid is None
+          else cp.ascontiguousarray(valid.astype(cp.uint8, copy=False)))
+    R = M * n_ch
+    dec = cp.empty((chunk + 2 * overlap, R), dtype=cp.uint8)
+    z2 = cp.empty((M, n_ch * chunk), dtype=cp.uint8)
+    x1 = cp.empty((M, n_ch * chunk), dtype=cp.uint8)
+    threads = 128
+    _vit_kernel()(((R + threads - 1) // threads,), (threads,),
+                  (ys, vs, np.int32(M), np.int32(T), np.int32(n_ch), np.int32(chunk), np.int32(overlap), dec, z2, x1))
+    return z2[:, :T], x1[:, :T]
 
 
 def trellis_decode(sym, d0: int, valid=None, chunk: int = 512, overlap: int = 48):

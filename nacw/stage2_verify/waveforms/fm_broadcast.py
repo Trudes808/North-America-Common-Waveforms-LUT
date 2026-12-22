@@ -87,16 +87,46 @@ class FmFront:
     peak_dev_hz: float              # 99.9th percentile of |discriminator - mean|
 
 
+@dataclass
+class FmRows:
+    """The front end of several band cuts of one length (rows of a batched call, phase 8F3): the multiplex (B, M) and
+    the per-row carrier offset and peak deviation (host). `row(b)` is row b as the single-cut FmFront."""
+    mpx: object                     # (B, M) float32 at fs_mpx (backend)
+    fs_mpx: float
+    fs_in: float
+    f_off: np.ndarray               # (B,) host float64
+    peak_dev_hz: np.ndarray         # (B,) host float64
+
+    def row(self, b: int) -> FmFront:
+        return FmFront(self.mpx[b], self.fs_mpx, self.fs_in, float(self.f_off[b]), float(self.peak_dev_hz[b]))
+
+    @classmethod
+    def of(cls, fe: FmFront) -> "FmRows":
+        return cls(fe.mpx[None, :], fe.fs_mpx, fe.fs_in, np.array([fe.f_off]), np.array([fe.peak_dev_hz]))
+
+
 def front_end(iq, fs: float) -> FmFront:
     """Channel filter (110 kHz), discriminator, mean removed, MPX resampled to ~228 kHz (achieved rate kept)."""
-    xp = xp_of(iq)
-    y = lowpass(iq, fs, 110e3)
+    return front_end_rows(iq[None, :] if iq.ndim == 1 else iq, fs).row(0)
+
+
+def front_end_rows(X, fs: float) -> FmRows:
+    """front_end of every row of (B, N) band cuts of one length, in one pass: each row's arithmetic is that of the row
+    alone (row-wise filters and reductions); the carrier offsets and peak deviations come back in one transfer."""
+    xp = xp_of(X)
+    y = lowpass(X, fs, 110e3)
     f = inst_freq(y, fs, same_length=True)
-    f_off = float(to_host(f.mean(dtype=xp.float64)))
-    mpx = (f - xp.float32(f_off)).astype(xp.float32)
-    pk = float(to_host(row_percentiles(xp.abs(mpx[None, ::4]), (99.9,))[0][0])) if mpx.shape[-1] >= 16 else 0.0
+    off = f.mean(axis=1, dtype=xp.float64)                                   # (B,)
+    mpx = (f - off.astype(xp.float32)[:, None]).astype(xp.float32)
+    if mpx.shape[-1] >= 16:
+        pk = row_percentiles(xp.abs(mpx[:, ::4]), (99.9,))[0].astype(xp.float64)
+        h = to_host(xp.stack([off, pk]))
+        f_off, pkh = h[0], h[1]
+    else:
+        f_off, pkh = to_host(off), np.zeros(int(X.shape[0]))
     m, fs_m = resample_to(mpx, fs, MPX_FS, method="poly")
-    return FmFront(m.astype(xp.float32), float(fs_m), float(fs), f_off, pk)
+    return FmRows(m.astype(xp.float32), float(fs_m), float(fs), np.asarray(f_off, dtype=np.float64),
+                  np.asarray(pkh, dtype=np.float64))
 
 
 # ------------------------------------------------------------------------------------------ helpers
@@ -108,40 +138,54 @@ def _parabolic(y_m1: float, y0: float, y_p1: float) -> float:
 def _line(x, fs: float, f_lo: float, f_hi: float, floor_bands, pad: int = 2):
     """Strongest periodogram bin of x (Hann window, zero-padded) in [f_lo, f_hi] against the mean noise bin of
     floor_bands (median / ln 2). Returns dict(freq, ratio, n_bins, amp, phase) on the host, or None."""
+    return _line_rows(x[None, :], fs, f_lo, f_hi, floor_bands, pad)[0]
+
+
+def _line_rows(x, fs: float, f_lo: float, f_hi: float, floor_bands, pad: int = 2) -> list:
+    """_line of every row of x (B, n), one transfer for all rows (phase 8F3; each row's arithmetic is the row alone's)."""
     xp = xp_of(x)
-    n = int(x.shape[-1])
+    B, n = int(x.shape[0]), int(x.shape[-1])
     if n < 64:
-        return None
+        return [None] * B
     nfft = 1 << int(math.ceil(math.log2(n * pad)))
     w = xp.asarray(np.hanning(n).astype(np.float32))
-    X = xp.fft.fft(x * w, nfft) if xp.iscomplexobj(x) else xp.fft.rfft(x * w, nfft)
+    cplx = xp.iscomplexobj(x)
+    X = xp.fft.fft(x * w, nfft, axis=-1) if cplx else xp.fft.rfft(x * w, nfft, axis=-1)
     df = fs / nfft
     k_lo, k_hi = int(math.ceil(f_lo / df)), int(math.floor(f_hi / df))
-    if xp.iscomplexobj(x):
+    if cplx:
         k = np.arange(k_lo, k_hi + 1) % nfft
     else:
         k = np.arange(max(k_lo, 1), min(k_hi, nfft // 2 - 1) + 1)
     if len(k) == 0:
-        return None
+        return [None] * B
     P = (xp.abs(X) ** 2).astype(xp.float64)
-    sel = to_host(P[xp.asarray(k)])
-    j = int(np.argmax(sel))
-    kk = int(k[j])
+    rows = xp.arange(B)
+    kk = xp.asarray(k)[xp.argmax(P[:, xp.asarray(k)], axis=1)]                           # (B,) first maximum
     fl = []
     for a, b in floor_bands:
         ka, kb = int(math.ceil(a / df)), int(math.floor(b / df))
-        idx = np.arange(ka, kb + 1) % nfft
-        fl.append(idx)
+        fl.append(np.arange(ka, kb + 1) % nfft)
     fidx = np.concatenate(fl)
-    floor = float(to_host(xp.median(P[xp.asarray(fidx)]))) / math.log(2.0)
-    nb = len(k)
-    pm1, p0, pp1 = (float(v) for v in to_host(P[xp.asarray(np.array([kk - 1, kk, kk + 1]) % nfft)]))
-    dk = _parabolic(math.log(pm1 + 1e-30), math.log(p0 + 1e-30), math.log(pp1 + 1e-30))
-    fk = kk if kk < nfft // 2 or not xp.iscomplexobj(x) else kk - nfft
-    xk = complex(to_host(X[kk]))
-    amp = 4.0 * abs(xk) / n                           # Hann coherent gain 0.5: a cosine of amplitude A peaks at A n / 4
-    return {"freq": (fk + dk) * df, "ratio": p0 / max(floor, 1e-30), "n_bins": nb, "amp": amp,
-            "phase": math.atan2(xk.imag, xk.real), "df": df}
+    med = xp.median(P[:, xp.asarray(fidx)], axis=1)
+    nb3 = P.shape[1] if not cplx else nfft
+    p3 = P[rows[:, None], (kk[:, None] + xp.asarray([-1, 0, 1])[None, :]) % nb3]          # (B, 3)
+    xk = X[rows, kk]
+    h = to_host(xp.concatenate([kk.astype(xp.float64)[:, None], med[:, None], p3,
+                                xk.real.astype(xp.float64)[:, None], xk.imag.astype(xp.float64)[:, None]], axis=1))
+    out = []
+    nbins = len(k)
+    for r in range(B):
+        kr = int(h[r, 0])
+        floor = float(h[r, 1]) / math.log(2.0)
+        pm1, p0, pp1 = (float(v) for v in h[r, 2:5])
+        dk = _parabolic(math.log(pm1 + 1e-30), math.log(p0 + 1e-30), math.log(pp1 + 1e-30))
+        fk = kr if kr < nfft // 2 or not cplx else kr - nfft
+        xr = complex(float(h[r, 5]), float(h[r, 6]))
+        amp = 4.0 * abs(xr) / n                           # Hann coherent gain 0.5: a cosine of amplitude A peaks at A n / 4
+        out.append({"freq": (fk + dk) * df, "ratio": p0 / max(floor, 1e-30), "n_bins": nbins, "amp": amp,
+                    "phase": math.atan2(xr.imag, xr.real), "df": df})
+    return out
 
 
 def _cumsum0(x):
@@ -177,16 +221,21 @@ def log10_chain_p(m: int) -> float:
 
 def _syndrome_names(bits):
     """Offset-word index (0..4 for A B C C' D, -1 none) of the syndrome of every 26-bit window (backend -> host)."""
+    return _syndrome_names_rows(bits[None, :])[0]
+
+
+def _syndrome_names_rows(bits):
+    """_syndrome_names of every row of (B, n) bits: (B, n - 25) on the backend (no read back; integer arithmetic)."""
     xp = xp_of(bits)
-    n = int(bits.shape[-1])
+    B, n = int(bits.shape[0]), int(bits.shape[-1])
     if n < 26:
-        return np.zeros(0, dtype=np.int8)
+        return xp.zeros((B, 0), dtype=xp.int8)
     idx = xp.arange(n - 25)[:, None] + xp.arange(26)[None, :]
-    syn = bits_to_uint(poly_remainder_batch(bits[idx], RDS_GEN, 10)).astype(xp.int64)
+    syn = bits_to_uint(poly_remainder_batch(bits[:, idx].reshape(-1, 26), RDS_GEN, 10)).astype(xp.int64)
     lut = np.full(1024, -1, dtype=np.int8)
     for i, nme in enumerate(OFFSET_NAMES):
         lut[RDS_OFFSETS[nme]] = i
-    return to_host(xp.asarray(lut)[syn]).astype(np.int8)
+    return xp.asarray(lut)[syn].reshape(B, n - 25)
 
 
 def find_chains(names: np.ndarray) -> list[tuple[int, list[int]]]:
@@ -224,86 +273,117 @@ def disjoint_chains(chains, min_len: int = MIN_CHAIN):
 def _rds_bits(fe: FmFront, pilot: dict | None):
     """57 kHz subcarrier -> baseband (pilot-locked when there is a pilot), phase tracked, biphase-integrated at the
     best clock offset, differentially decoded. Returns (bits backend uint8, info dict) or (None, info)."""
-    m, fs = fe.mpx, fe.fs_mpx
+    bits, infos = _rds_bits_rows(FmRows.of(fe), [pilot])
+    return (None if bits is None else bits[0]), infos[0]
+
+
+def _rds_bits_rows(fr: FmRows, pilots: list):
+    """_rds_bits of every row (phase 8F3: rows of one length in one pass, the pilot and no-pilot branches by row, the
+    clock offsets and eye of every row in one transfer). Returns (bits (B, nb - 1) backend uint8, [info per row]) or
+    (None, [{} per row])."""
+    m, fs = fr.mpx, fr.fs_mpx
     xp = xp_of(m)
-    n = int(m.shape[-1])
+    B, n = int(m.shape[0]), int(m.shape[-1])
     fs_d = fs / RDS_DECIM
     tb = fs_d / RDS_BIT_RATE                           # samples per bit at the decimated rate (not an integer in general)
     if n < RDS_DECIM * tb * 60:                     # fewer than 60 bits: no chain of 3 blocks can be framed
-        return None, {}
+        return None, [{} for _ in range(B)]
     h = lowpass_taps(301, 3.0e3, fs, xp=xp)
     r = decimate_fir(mix(m, -57e3, fs), RDS_DECIM, h)
-    info = {}
-    if pilot is not None:
+    lock = [b for b in range(B) if pilots[b] is not None]
+    if lock:                                        # locked to 3 x the pilot's phase (rows with a pilot)
         hp = lowpass_taps(801, 300.0, fs, xp=xp)
-        p = decimate_fir(mix(m, -PILOT_HZ, fs), RDS_DECIM, hp)
+        sel = xp.asarray(lock)
+        p = decimate_fir(mix(m[sel], -PILOT_HZ, fs), RDS_DECIM, hp)
         ph = xp.angle(p)
-        z = r * xp.exp(-3j * ph).astype(xp.complex64)
+        z = r.copy() if len(lock) < B else r
+        z[sel] = r[sel] * xp.exp(-3j * ph).astype(xp.complex64)
     else:
         z = r
     # residual carrier: the BPSK line of z^2 within +- 100 Hz (2 x 50 Hz), removed when the pilot did not lock it
-    ln = _line(z * z, fs_d, -100.0, 100.0, ((-400.0, -150.0), (150.0, 400.0)), pad=2)
-    f_res = 0.0
-    if ln is not None and pilot is None:
-        f_res = 0.5 * ln["freq"]
-        z = mix(z, -f_res, fs_d)
-    info["rds_57k_offset_hz"] = round(f_res + (3 * (pilot["freq"] - PILOT_HZ) if pilot else 0.0), 2)
-    info["rds_line_ratio"] = ln["ratio"] if ln else 0.0
+    lns = _line_rows(z * z, fs_d, -100.0, 100.0, ((-400.0, -150.0), (150.0, 400.0)), pad=2)
+    f_res = np.zeros(B)
+    free = [b for b in range(B) if lns[b] is not None and pilots[b] is None]
+    if free:
+        f_res[free] = [0.5 * lns[b]["freq"] for b in free]
+        sel = xp.asarray(free)
+        z = z.copy() if z is r else z
+        z[sel] = mix(z[sel], -f_res[free], fs_d)
+    infos = []
+    for b in range(B):
+        infos.append({"rds_57k_offset_hz": round(float(f_res[b]) + (3 * (pilots[b]["freq"] - PILOT_HZ) if pilots[b] else 0.0), 2),
+                      "rds_line_ratio": lns[b]["ratio"] if lns[b] else 0.0})
     # phase tracking: half the unwrapped angle of z^2 averaged over 40 ms
     w = max(int(round(0.04 * fs_d)), 1)
     z2 = fir_filter(z * z, xp.ones(w, dtype=xp.float32) / w, mode="same")
-    theta = 0.5 * xp.unwrap(xp.angle(z2))
-    b = xp.real(z * xp.exp(-1j * theta)).astype(xp.float32)
+    theta = 0.5 * xp.unwrap(xp.angle(z2), axis=-1)
+    bb = xp.real(z * xp.exp(-1j * theta)).astype(xp.float32)
     # biphase: half-bit integrals at 32 clock offsets over one bit; v = first half - second half
-    nb = int((len(b) - tb) // tb) - 1
-    c = _cumsum0(b)
+    nb = int((bb.shape[-1] - tb) // tb) - 1
+    c = _cumsum0(bb)
     offs = xp.arange(RDS_CLOCK_OFFSETS, dtype=xp.float64) * (tb / RDS_CLOCK_OFFSETS)
     edges = offs[:, None] + xp.arange(2 * nb + 1, dtype=xp.float64)[None, :] * (tb / 2)
-    hs = _interp_cum(c, edges)
-    half = hs[:, 1:] - hs[:, :-1]                     # (32, 2 nb)
-    v = (half[:, 0::2] - half[:, 1::2]).astype(xp.float32)
+    hs = _interp_cum(c, edges)                        # (B, 32, 2 nb + 1)
+    half = hs[..., 1:] - hs[..., :-1]                 # (B, 32, 2 nb)
+    v = (half[..., 0::2] - half[..., 1::2]).astype(xp.float32)
     a = xp.abs(v)
-    p20, p80 = row_percentiles(a, (20, 80))
-    eye = p20 / (p80 + 1e-9)
-    k = int(to_host(xp.argmax(eye)))
-    info["rds_eye"] = round(float(to_host(eye[k])), 3)
-    info["rds_clock_offset"] = float(to_host(offs[k]))
-    info["rds_bit_period"] = tb
-    raw = (v[k] > 0).astype(xp.uint8)
-    bits = raw[1:] ^ raw[:-1]
-    return bits, info
+    p20, p80 = row_percentiles(a.reshape(B * RDS_CLOCK_OFFSETS, nb), (20, 80))
+    eye = (p20 / (p80 + 1e-9)).reshape(B, RDS_CLOCK_OFFSETS)
+    k = xp.argmax(eye, axis=1)
+    rows = xp.arange(B)
+    hk = to_host(xp.stack([k.astype(xp.float64), eye[rows, k].astype(xp.float64), offs[k]], axis=1))
+    for b in range(B):
+        infos[b]["rds_eye"] = round(float(hk[b, 1]), 3)
+        infos[b]["rds_clock_offset"] = float(hk[b, 2])
+        infos[b]["rds_bit_period"] = tb
+    raw = (v[rows, k] > 0).astype(xp.uint8)           # (B, nb)
+    return raw[:, 1:] ^ raw[:, :-1], infos
 
 
 def search(fe: FmFront) -> dict:
     """Pilot line, harmonic suppressed carriers and RDS block chains. Returns a host dict (plus `_rds_bits`)."""
-    m, fs = fe.mpx, fe.fs_mpx
+    return search_rows(FmRows.of(fe))[0]
+
+
+def search_rows(fr: FmRows) -> list[dict]:
+    """search() of every row of a batched front end (phase 8F3): array work for all rows at once, a few transfers per
+    call; each row's dict is that of the row alone."""
+    m, fs = fr.mpx, fr.fs_mpx
     xp = xp_of(m)
-    out = {"pilot": None, "chains": [], "n_windows": 0, "_rds_bits": np.zeros(0, dtype=np.uint8), "rds": {}}
-    if fe.fs_in < MIN_FS or m.shape[-1] < int(0.1 * fs):
-        return out
-    pl = _line(m, fs, PILOT_HZ - PILOT_SEARCH_HZ, PILOT_HZ + PILOT_SEARCH_HZ, PILOT_FLOOR_BAND)
-    if pl is not None:
-        pl["log10_pfa"] = max(math.log10(pl["n_bins"]) + log10_exp_tail(pl["ratio"]), PILOT_LOG10_FLOOR)
-        out["pilot_line"] = pl
-        if pl["log10_pfa"] <= VERIFY_MAX_LOG10_PFA and abs(pl["freq"] - PILOT_HZ) <= PILOT_SEARCH_HZ:
-            out["pilot"] = pl
-            # L-R: the 38 kHz DSB-SC band (23-53 kHz) at 2 x pilot, squared: a line at twice its carrier error
-            h = lowpass_taps(201, 14.0e3, fs, xp=xp)
-            d38 = decimate_fir(mix(m, -2 * pl["freq"], fs), 4, h)
-            l38 = _line(d38 * d38, fs / 4, -40.0, 40.0, ((-400.0, -100.0), (100.0, 400.0)))
+    B = int(m.shape[0])
+    outs = [{"pilot": None, "chains": [], "n_windows": 0, "_rds_bits": np.zeros(0, dtype=np.uint8), "rds": {}} for _ in range(B)]
+    if fr.fs_in < MIN_FS or m.shape[-1] < int(0.1 * fs):
+        return outs
+    pls = _line_rows(m, fs, PILOT_HZ - PILOT_SEARCH_HZ, PILOT_HZ + PILOT_SEARCH_HZ, PILOT_FLOOR_BAND)
+    for out, pl in zip(outs, pls):
+        if pl is not None:
+            pl["log10_pfa"] = max(math.log10(pl["n_bins"]) + log10_exp_tail(pl["ratio"]), PILOT_LOG10_FLOOR)
+            out["pilot_line"] = pl
+            if pl["log10_pfa"] <= VERIFY_MAX_LOG10_PFA and abs(pl["freq"] - PILOT_HZ) <= PILOT_SEARCH_HZ:
+                out["pilot"] = pl
+    lock = [b for b in range(B) if outs[b]["pilot"] is not None]
+    if lock:
+        # L-R: the 38 kHz DSB-SC band (23-53 kHz) at 2 x pilot, squared: a line at twice its carrier error
+        h = lowpass_taps(201, 14.0e3, fs, xp=xp)
+        d38 = decimate_fir(mix(m[xp.asarray(lock)], -2 * np.array([outs[b]["pilot"]["freq"] for b in lock]), fs), 4, h)
+        for b, l38 in zip(lock, _line_rows(d38 * d38, fs / 4, -40.0, 40.0, ((-400.0, -100.0), (100.0, 400.0)))):
             if l38 is not None and l38["ratio"] > 30:
-                out["lmr_38k_offset_hz"] = round(0.5 * l38["freq"], 2)
-    bits, info = _rds_bits(fe, out["pilot"])
-    out["rds"] = info
+                outs[b]["lmr_38k_offset_hz"] = round(0.5 * l38["freq"], 2)
+    bits, infos = _rds_bits_rows(fr, [o["pilot"] for o in outs])
+    for out, info in zip(outs, infos):
+        out["rds"] = info
     if bits is None:
-        return out
-    names = _syndrome_names(bits)
-    chains = find_chains(names)
-    out["chains"] = [(s, seq) for s, seq in disjoint_chains(chains)]
-    out["n_windows"] = int(len(names))
-    out["_rds_bits"] = to_host(bits).astype(np.uint8)
-    out["_names"] = names
-    return out
+        return outs
+    names = _syndrome_names_rows(bits)
+    hb = to_host(xp.concatenate([names.astype(xp.int8), bits.astype(xp.int8)], axis=1))
+    nw = int(names.shape[1])
+    for b, out in enumerate(outs):
+        nm = hb[b, :nw].astype(np.int8)
+        out["chains"] = [(s_, seq) for s_, seq in disjoint_chains(find_chains(nm))]
+        out["n_windows"] = int(nw)
+        out["_rds_bits"] = hb[b, nw:].astype(np.uint8)
+        out["_names"] = nm
+    return outs
 
 
 def rds_term(log10_ps, n_windows: int) -> float:
@@ -378,14 +458,32 @@ class FmBroadcastVerifier(Verifier):
         l_pilot = float(win[0].log10_p) if win else 0.0
         return l_pilot + rds_term([e.log10_p for e in chains], int(search.get("n_windows", 0)))
 
+    # phase 8F3: the batched contract, native. The rows of a call are grouped by length; each group is one front end and
+    # one search (front_end_rows / search_rows: every row's arithmetic its own, a few transfers per call); verify_iq is
+    # the one-row case. The RDS chain search and the bound stay on the host (a few hundred names per row).
+    rows_native = True
+    row_bytes_factor = 8.0            # pool peak of one call / its rows' bytes: 6.4 at 1 and 4 rows of 1 s (phase 8F3)
+
+    def verify_rows(self, X, fs, rows):
+        from ...core.ble.rows import by_length, stack_rows
+        out = [None] * len(rows)
+        for n, ids in by_length(rows, X).items():
+            fr = front_end_rows(stack_rows(X, ids, n), fs)
+            for b, (i, r) in enumerate(zip(ids, search_rows(fr))):
+                out[i] = self._result(fr.row(b), r, n, fs, rows[i].fc)
+        return out
+
     def verify_iq(self, iq, fs, fc):
         fe = front_end(iq, fs)
-        r = search(fe)
+        return self._result(fe, search(fe), int(iq.shape[-1]), fs, fc)
+
+    def _result(self, fe: FmFront, r: dict, n: int, fs: float, fc: float):
+        """The VerifyResult of one row (its front end fe, its search dict r, n samples at fs)."""
         pl = r["pilot"]
         chains = r["chains"]
         l_pilot = pl["log10_pfa"] if pl else 0.0
         l_rds = rds_log10_pfa(chains, r["n_windows"])
-        events = [self.window_event(fc, 0.0, int(iq.shape[-1]) / fs, log10_p=l_pilot)] if pl else []
+        events = [self.window_event(fc, 0.0, n / fs, log10_p=l_pilot)] if pl else []
         events += chain_events(chains, r["rds"], fe.fs_mpx, fc)
         size = {"n_windows": int(r["n_windows"]), "n": int(r["n_windows"]) * RDS_CLOCK_HYP}
         pfa = self.bound_events(events, size)
