@@ -501,6 +501,10 @@ Confirmed by Sage (2026-12-19):
 - Build order: the 18 everyday waveforms (wave 2) first, later waves as time allows.
 - An ambiguous look-up is labelled with its alternatives (`A or B`), and the later stages break the tie
   when one of them verifies or demodulates (section 0, evidence levels).
+- Everything runs on fast GPU pathways (2026-12-21): stages 2 and 3 move off the CPU onto GPU arrays, batched per
+  waveform, as stage 1 already is. The NumPy path stays as the exact reference; the GPU path is compared with it
+  under a stated tolerance (labels, levels, counts and integrity bits equal apart from a named list of threshold
+  flips; the false-alarm bound within about 0.1 in log10).
 - Live operation labels channels, not packets: an emitter is detected, decoded once and remembered, and
   further work is spent only on a detection with a new parameter set in that band or on a newly tuned
   band, so a band ends up with a stack of classifications. Wide detections are split into sub-channels
