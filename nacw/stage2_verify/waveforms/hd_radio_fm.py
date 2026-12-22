@@ -75,12 +75,17 @@ def front_end(iq, fs: float, max_s: float | None = VERIFY_WINDOW_S) -> N.Nrsc5Fr
     return N.front_end(iq, fs, max_s=max_s)
 
 
+def _checks(st: N.SyncScores, b: int):
+    """(32, 3) checks per alignment and set of row b: the call's (one emission) or the row's own (rows of a batch)."""
+    return st.n if st.n.ndim == 2 else st.n[b]
+
+
 def _set_best(st: N.SyncScores, b: int = 0) -> list[dict]:
     """Per set (both, lower, upper): the hypothesis with the largest z-score, its agreement and binomial tail."""
     out = []
     for si in range(N_SETS):
         a = st.agree[b][..., si]                                   # (S, 32, 2)
-        n = st.n[:, si]                                            # (32,)
+        n = _checks(st, b)[:, si]                                  # (32,)
         nn = np.maximum(n, 1.0)[None, :, None]
         z = (2 * a - nn) / np.sqrt(nn)
         i = np.unravel_index(int(np.argmax(z)), z.shape)
@@ -123,39 +128,80 @@ def search(fe: N.Nrsc5Front):
     except ValueError:
         outs = [{"ok": False, "n_sym": 0} for _ in range(B)]
         return outs[0] if B == 1 else outs
-    Y = N.ofdm_symbols(fe.z, tm.t0, tm.cfo_hz, n_valid=fe.n_valid)                    # (B, n_sym, 2048)
-    if Y.ndim == 2:
-        Y = Y[None]
-    n_sym = int(Y.shape[1])
-    st = N.sync_scores(Y, SHIFTS) if n_sym >= MIN_SYMBOLS else None
-    outs = [_search_row(fe, tm, Y, st, b) for b in range(B)]
+    if B == 1:                         # one emission: the computation it always had
+        Y = N.ofdm_symbols(fe.z, tm.t0, tm.cfo_hz, n_valid=fe.n_valid)                # (1, n_sym, 2048)
+        if Y.ndim == 2:
+            Y = Y[None]
+        n_rows = np.array([int(Y.shape[1])], dtype=np.int64)
+        st = N.sync_scores(Y, SHIFTS) if n_rows[0] >= MIN_SYMBOLS else None
+    else:                              # rows of a batch (phase 8F3): every row on its own symbols, as alone
+        Y, n_rows = N.ofdm_symbols(fe.z, tm.t0, tm.cfo_hz, n_valid=fe.n_valid, per_row=True)
+        st = N.sync_scores(Y, SHIFTS, n_sym=n_rows) if (n_rows >= MIN_SYMBOLS).any() else None
+    outs = [_search_row(fe, tm, Y, st, b, int(n_rows[b])) for b in range(B)]
+    _row_reads(outs, Y, fe)
     return outs[0] if B == 1 else outs
 
 
-def _search_row(fe: N.Nrsc5Front, tm: N.CpTiming, Y, st, b: int) -> dict:
-    n_sym = int(Y.shape[1])
+_GUARD = np.r_[np.arange(GUARD_SC[0], GUARD_SC[1]), -np.arange(GUARD_SC[0], GUARD_SC[1])]
+
+
+def _search_row(fe: N.Nrsc5Front, tm: N.CpTiming, Y, st, b: int, n_sym: int) -> dict:
+    """Row b's search up to the hypothesis (st: the call's scores); the system control words and powers are finished by
+    _row_reads with every row's values in one transfer."""
     out = {"ok": False, "n_sym": n_sym, "t0": int(tm.t0[b]), "cfo_hz": float(tm.cfo_hz[b]), "cp_rho": float(tm.rho[b]),
            "cp_peak_ratio": float(tm.peak_ratio[b])}
-    if st is None:
+    if st is None or n_sym < MIN_SYMBOLS:
         return out
     sets = _set_best(st, b)
     best = min(sets, key=lambda s: s["log10_pfa"])
-    Yb = Y[b]
-    out.update(ok=True, sets=sets, best=best, _Y=Yb)
+    Yb = Y[b] if n_sym == int(Y.shape[1]) else Y[b, :n_sym]
+    out.update(ok=True, sets=sets, best=best, _Y=Yb, _b=b)
     # per sideband at the chosen hypothesis
     i_sh = int(np.flatnonzero(SHIFTS == best["shift"])[0])
     per = {}
     for si, nm in ((1, "lower"), (2, "upper")):
         A = int(round(st.agree[b][i_sh, best["align"], best["flip"], si]))
-        nk = int(st.n[best["align"], si])
+        nk = int(_checks(st, b)[best["align"], si])
         tail = N.log10_binom_tail(nk, A) if nk > 0 else 0.0
         per[nm] = {"agree": A, "n": nk, "rate": A / max(nk, 1), "log10_pfa": min(0.0, tail + LOG10_N_HYP)}
     out["per_sideband"] = per
+    return out
+
+
+def _row_reads(outs: list[dict], Y, fe: N.Nrsc5Front) -> None:
+    """Finish every searched row (phase 8F3: one transfer for the call instead of three reads per row): the soft
+    transitions of the system control words at the row's hypothesis, its reference powers and its guard-band floor,
+    each computed on the row's own symbols with the arithmetic of the single-row path, then _finish_row on the host."""
+    rows = [o for o in outs if o.get("ok")]
+    if not rows:
+        return
+    xp = xp_of(Y)
+    parts = []
+    for o in rows:
+        Yb, best = o["_Y"], o["best"]
+        soft = N.scd_transitions_dev(Yb, best["shift"], best["theta"], best["flip"])          # (n_sym - 1, 22)
+        ref_p = (xp.abs(N.ref_values(Yb, best["shift"])) ** 2).mean(axis=0)                  # (22,)
+        noise = (xp.abs(Yb[:, xp.asarray(N.bins(_GUARD, best["shift"]))]) ** 2).mean()
+        parts += [soft.astype(xp.float64).reshape(-1), ref_p.astype(xp.float64).reshape(-1),
+                  noise.astype(xp.float64).reshape(1)]
+    host = to_host(xp.concatenate(parts))
+    i = 0
+    for o in rows:
+        L = (int(o["_Y"].shape[0]) - 1) * 22
+        # the reference powers back to float32 (exact): their per-sideband means are taken as the single-row path took them
+        _finish_row(o, fe, host[i: i + L].reshape(-1, 22), host[i + L: i + L + 22].astype(np.float32), float(host[i + L + 22]))
+        i += L + 23
+
+
+def _finish_row(out: dict, fe: N.Nrsc5Front, soft, ref_p, noise_bin: float) -> None:
+    """System control words, parities and powers of one searched row from its host values: soft transitions (n_sym - 1,
+    22) float64, reference powers (22,), guard-band floor per bin (the row's front-end powers from fe)."""
+    b, best, per = int(out.pop("_b")), out["best"], out["per_sideband"]
     # system control words (majority over references, each sideband weighted by its agreement margin)
     wts = np.array([max(0.0, 2 * per["lower"]["rate"] - 1)] * 11 + [max(0.0, 2 * per["upper"]["rate"] - 1)] * 11)
     if wts.sum() <= 0:
         wts = np.ones(22)
-    words = N.scd_words(Yb, best["shift"], best["align"], best["theta"], best["flip"], weights=wts)
+    words = N.scd_words(out["_Y"], best["shift"], best["align"], best["theta"], best["flip"], weights=wts, soft=soft)
     out["words"] = words
     bc0, n_bc_ok, n_bc = _fit_bc(words)
     psmi, n_psmi = _majority([w.psmi for w in words])
@@ -166,10 +212,6 @@ def _search_row(fe: N.Nrsc5Front, tm: N.CpTiming, Y, st, b: int) -> dict:
         po = np.concatenate([w.parity_ok[side == s_] for w in words if w.complete] or [np.zeros(0, bool)])
         per[nm]["parity_ok_rate"] = float(po.mean()) if po.size else None
     # power: reference subcarriers vs the guard-band floor (per FFT bin), then the digital / analog ratio
-    xp = xp_of(Yb)
-    ref_p = to_host((xp.abs(N.ref_values(Yb, best["shift"])) ** 2).mean(axis=0))          # (22,)
-    g = np.r_[np.arange(GUARD_SC[0], GUARD_SC[1]), -np.arange(GUARD_SC[0], GUARD_SC[1])]
-    noise_bin = float(to_host((xp.abs(Yb[:, xp.asarray(N.bins(g, best["shift"]))]) ** 2).mean()))
     for nm, s_ in (("lower", 0), ("upper", 1)):
         ps = float(ref_p[side == s_].mean())
         per[nm]["snr_db"] = round(10 * math.log10(max(ps - noise_bin, 1e-30) / max(noise_bin, 1e-30)), 1)
@@ -180,25 +222,56 @@ def _search_row(fe: N.Nrsc5Front, tm: N.CpTiming, Y, st, b: int) -> dict:
     out["digital_to_analog_db"] = round(10 * math.log10(max(dig, 1e-30) / host), 1) if dig > 0 else None
     out["sideband_power_db"] = [round(10 * math.log10(max(float(v), 1e-30)), 1) for v in fe.band_power[b]]
     out["noise_bin"] = noise_bin
-    return out
 
 
 def search_looks(iq, fs: float):
     """First look on VERIFY_WINDOW_S; when it does not verify but its best tail is <= 10^SECOND_LOOK_TAIL and the record
     is longer, a second look on up to SECOND_LOOK_S (both looks are counted in LOG10_N_HYP). Returns
     (search dict, front end, window seconds, looks)."""
-    fe = front_end(iq, fs)
-    r = search(fe)
-    n_in = int(iq.shape[-1])
-    win = min(VERIFY_WINDOW_S, n_in / fs)
-    if (r.get("ok") and r["best"]["log10_pfa"] > VERIFY_MAX_LOG10_PFA and r["best"]["log10_tail"] <= SECOND_LOOK_TAIL
-            and n_in > 1.3 * VERIFY_WINDOW_S * fs):
-        fe2 = front_end(iq, fs, max_s=SECOND_LOOK_S)
-        r2 = search(fe2)
+    return search_looks_rows([iq], fs, [int(iq.shape[-1])])[0]
+
+
+def _looked(X, fs: float, ids: list, n_of: dict, max_s: float) -> dict:
+    """{row: (search dict, front end)} of the rows `ids` on their first min(n, max_s fs) samples: one front end and one
+    search per length (rows of one length share them; a row's result is its own, search() on a batch)."""
+    from ...core.ble.rows import stack_rows
+    cap = int(max_s * fs)
+    by: dict = {}
+    for i in ids:
+        by.setdefault(min(int(n_of[i]), cap), []).append(i)
+    out = {}
+    for n, grp in by.items():
+        fe = front_end(stack_rows(X, grp, n), fs, max_s=max_s)
+        rs = search(fe)
+        for i, r in zip(grp, rs if isinstance(rs, list) else [rs]):
+            out[i] = (r, fe)
+    return out
+
+
+def search_looks_rows(X, fs: float, n_valid: list) -> list:
+    """search_looks of every row of X (rows of a batched call, row r's samples X[r][:n_valid[r]]): the first looks of
+    all rows, then the second looks of the rows that need one, each grouped by length (phase 8F3). [(search dict, front
+    end, window seconds, looks)] in row order; each row's as search_looks on that row alone."""
+    R = len(n_valid)
+    n_of = {i: int(n_valid[i]) for i in range(R)}
+    first = _looked(X, fs, list(range(R)), n_of, VERIFY_WINDOW_S)
+    again = [i for i in range(R) if (first[i][0].get("ok") and first[i][0]["best"]["log10_pfa"] > VERIFY_MAX_LOG10_PFA
+                                    and first[i][0]["best"]["log10_tail"] <= SECOND_LOOK_TAIL
+                                    and n_of[i] > 1.3 * VERIFY_WINDOW_S * fs)]
+    second = _looked(X, fs, again, n_of, SECOND_LOOK_S) if again else {}
+    out = []
+    for i in range(R):
+        r, fe = first[i]
+        win = min(VERIFY_WINDOW_S, n_of[i] / fs)
+        if i not in second:
+            out.append((r, fe, win, 1))
+            continue
+        r2, fe2 = second[i]
         if r2.get("ok") and r2["best"]["log10_pfa"] <= r["best"]["log10_pfa"]:
-            return r2, fe2, min(SECOND_LOOK_S, n_in / fs), 2
-        return r, fe, win, 2
-    return r, fe, win, 1
+            out.append((r2, fe2, min(SECOND_LOOK_S, n_of[i] / fs), 2))
+        else:
+            out.append((r, fe, win, 2))
+    return out
 
 
 class HdRadioFmVerifier(Verifier):
@@ -236,8 +309,22 @@ class HdRadioFmVerifier(Verifier):
         tail = N.log10_binom_tail(n, a) if n > 0 else 0.0
         return min(0.0, tail + float(search.get("log10_hyp", LOG10_N_HYP)))
 
+    # phase 8F3: the batched contract, native. A call's rows are searched together (search_looks_rows: one front end and
+    # one search per row length for the first looks, then for the second looks); each row's result is that of the row
+    # alone (search: every row on its own OFDM symbols, nrsc5.ofdm_symbols(per_row=True)). verify_iq is the one-row case.
+    rows_native = True
+    row_bytes_factor = 3.0            # pool peak of one call / its rows' bytes: 2.1 / 2.4 at 1 / 4 rows of 1 s (the
+                                      # first look reads 0.35 s of each row; phase 8F3)
+
+    def verify_rows(self, X, fs, rows):
+        nv = [int(row.n_valid or len(X[i])) for i, row in enumerate(rows)]
+        return [self._result(fc, *looked) for fc, looked in zip([row.fc for row in rows], search_looks_rows(X, fs, nv))]
+
     def verify_iq(self, iq, fs, fc):
-        r, fe, window, looks = search_looks(iq, fs)
+        return self._result(fc, *search_looks(iq, fs))
+
+    def _result(self, fc, r, fe, window, looks):
+        """The VerifyResult of one row's looks (search_looks)."""
         if not r.get("ok"):
             return self.result(None, evidence=f"too short for the sync search ({r.get('n_sym', 0)} OFDM symbols)",
                                measurements={"ofdm_symbols": r.get("n_sym", 0)}, search={"window_s": window})

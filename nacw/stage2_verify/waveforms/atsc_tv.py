@@ -59,9 +59,21 @@ CHANNEL_HZ = 6.0e6                  # an event's band: the 6 MHz channel
 def segment_time(fe, fs: float, segment: float, row: int = 0) -> float:
     """Seconds from the cut's start at which segment `segment` of the front end's stream begins (its first full
     segment sync at fe.seg_start, segments 832 symbols at the measured symbol clock)."""
-    seg0 = float(to_host(xp_of(fe.symbols).asarray(fe.seg_start).reshape(-1))[row])
-    ppm = float(to_host(xp_of(fe.symbols).asarray(fe.clock_ppm).reshape(-1))[row])
-    return seg0 / fs + float(segment) * vsb.SEGMENT_SYMBOLS / (vsb.SYMBOL_RATE * (1 + ppm * 1e-6))
+    return segment_clock(fe, row)(segment, fs)
+
+
+def segment_clock(fe, row: int = 0, seg0: float | None = None, ppm: float | None = None):
+    """segment_time of one row as a host function t(segment, fs), from the row's first segment start and clock (read
+    from the front end once, or given: search() returns both per row; phase 8F3: no read per field or per packet)."""
+    if seg0 is None or ppm is None:
+        xp = xp_of(fe.symbols)
+        h = to_host(xp.stack([xp.asarray(fe.seg_start, dtype=xp.float64).reshape(-1)[row],
+                              xp.asarray(fe.clock_ppm, dtype=xp.float64).reshape(-1)[row]]))
+        seg0, ppm = float(h[0]), float(h[1])
+
+    def t(segment: float, fs: float) -> float:
+        return seg0 / fs + float(segment) * vsb.SEGMENT_SYMBOLS / (vsb.SYMBOL_RATE * (1 + ppm * 1e-6))
+    return t
 
 
 def field_events(fe, fs: float, fc: float, r: dict, row: int = 0) -> list:
@@ -69,8 +81,9 @@ def field_events(fe, fs: float, fc: float, r: dict, row: int = 0) -> list:
     channel, stats = its PN511 signs agreeing / compared; AtscTvVerifier.bound_events adds them up."""
     out = []
     t_seg = vsb.SEGMENT_SYMBOLS / vsb.SYMBOL_RATE
+    clock = segment_clock(fe, row, r.get("seg_start"), r.get("clock_ppm"))
     for k, a in enumerate(r["agree_per_field"]):
-        t = segment_time(fe, fs, r["field_phase"] + vsb.FIELD_SEGMENTS * k, row)
+        t = clock(r["field_phase"] + vsb.FIELD_SEGMENTS * k, fs)
         out.append(span_event(t, t + t_seg, fc, CHANNEL_HZ, "field sync", stats={"agree": int(a), "compared": vsb_eq.PN511_LEN}))
     return out
 
@@ -108,7 +121,8 @@ def search(fe) -> list[dict]:
     pl = fe.pilot
     pil = to_host(xp.stack([xp.asarray(pl.offset_hz, dtype=xp.float64), xp.asarray(pl.snr_db, dtype=xp.float64),
                             xp.asarray(fe.comb_z, dtype=xp.float64), xp.asarray(fe.clock_ppm, dtype=xp.float64),
-                            xp.asarray(fe.mer_db, dtype=xp.float64), xp.asarray(fe.pn511_psr_db, dtype=xp.float64)], axis=1))
+                            xp.asarray(fe.mer_db, dtype=xp.float64), xp.asarray(fe.pn511_psr_db, dtype=xp.float64),
+                            xp.asarray(fe.seg_start, dtype=xp.float64)], axis=1))
     echo_d, echo_r = to_host(fe.echo_delay_us), to_host(fe.echo_rel_db)
     n2 = int(fe.symbols.shape[-1]) * 2
     H = hypotheses(n2)
@@ -126,7 +140,9 @@ def search(fe) -> list[dict]:
                     "pilot_offset_hz": float(pil[b, 0]), "pilot_snr_db": float(pil[b, 1]), "comb_z": float(pil[b, 2]),
                     "clock_ppm": float(pil[b, 3]), "mer_unequalised_db": float(pil[b, 4]), "pn511_psr_db": float(pil[b, 5]),
                     "echo_delay_us": [round(float(v), 2) for v in echo_d[b] if np.isfinite(v)],
-                    "echo_rel_db": [round(float(v), 1) for v in echo_r[b] if np.isfinite(v)], "n_segments": S})
+                    "echo_rel_db": [round(float(v), 1) for v in echo_r[b] if np.isfinite(v)], "n_segments": S,
+                    # the row's segment clock (segment_clock: event times without a read per field or packet)
+                    "seg_start": float(pil[b, 6])})
     return out
 
 
@@ -221,7 +237,8 @@ class AtscTvVerifier(Verifier):
         else:
             ev = "no whole field sync in the window"
         handoff = {"field_phase": r["field_phase"], "parity0": r["parity0"], "n_fields": r["n_fields"],
-                   "n_segments": r["n_segments"], "_front_end": fe, "_fe_row": row}
+                   "n_segments": r["n_segments"], "_front_end": fe, "_fe_row": row,
+                   "_seg_clock": (r["seg_start"], r["clock_ppm"])}
         return self.result(lp, score=float(r["agree"] - r["compared"] / 2), evidence=ev, measurements=meas, handoff=handoff,
                            events=events, search=size)
 

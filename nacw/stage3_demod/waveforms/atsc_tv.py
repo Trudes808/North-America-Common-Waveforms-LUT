@@ -78,7 +78,7 @@ def decode_window(fe, field_phase: int, parity0: int, row: int = 0) -> dict:
     const = (words == words[:, :1]).all(axis=1)
     tried = comp & ~const
     idx = xp.nonzero(tried)[0]
-    fixed, nerr = _RS.decode(words[idx])
+    fixed, nerr = _RS.decode(words[idx], fused=True)          # phase 8F3: one kernel on the device
     ok = nerr >= 0
     pk_ok = fixed[ok]
     k_ok = xp.asarray(ks)[idx][ok]
@@ -239,17 +239,19 @@ def read_psip(ts: np.ndarray, packet_no: np.ndarray) -> dict:
 
 
 # ============================================================================================ demodulator
-def packet_events(fe, fs: float, fc: float, phase: int, packets, n_err, row: int = 0) -> list:
+def packet_events(fe, fs: float, fc: float, phase: int, packets, n_err, row: int = 0, clock=None) -> list:
     """One Event per TS packet that passed RS(207,187) (phase 5F): the data segments it was interleaved over (packet k
     of a field count: data segments k .. k + 52 from that field start, A/53 52-way byte interleaver), the 6 MHz channel,
-    bits = rs.decode_bits for its corrections."""
+    bits = rs.decode_bits for its corrections. `clock`: the row's (segment start, clock ppm) when known (the verifier's
+    handoff), else read from the front end once (phase 8F3: never per packet)."""
     def seg(d: int) -> int:
         return int(phase) + (d // 312) * 313 + 1 + d % 312
     t_seg = vsb_seg_s()
+    tt = s2.segment_clock(fe, row, *(clock if clock is not None else (None, None)))
     out = []
     for k, e in zip(packets, n_err):
-        a = s2.segment_time(fe, fs, seg(int(k)), row)
-        b = s2.segment_time(fe, fs, seg(int(k) + 52), row) + t_seg
+        a = tt(seg(int(k)), fs)
+        b = tt(seg(int(k) + 52), fs) + t_seg
         out.append(s2.span_event(a, b, fc, s2.CHANNEL_HZ, "TS packet", bits=float(_RS_BITS[int(e)])))
     return out
 
@@ -270,12 +272,13 @@ def demod_front_end(fe, handoff: dict | None, row: int = 0, fs: float | None = N
         phase, par0 = r["field_phase"], r["parity0"]
     else:
         phase, par0 = int(handoff["field_phase"]), int(handoff["parity0"])
+    clock = handoff.get("_seg_clock") if handoff is not None else None
     w = decode_window(fe, phase, par0, row)
     n_ok, n_tried = w["n_ok"], w["n_tried"]
     bits = float(sum(_RS_BITS[int(e)] for e in w["n_err"]))
     d.n_ok, d.n_tried = n_ok, max(n_tried, 1)
     d.integrity_bits = integrity_bits(bits, d.n_tried, n_ok) if n_ok else 0.0
-    d.events = packet_events(fe, fs or 2 * s2.vsb.SYMBOL_RATE, fc, phase, w["packet"], w["n_err"], row)
+    d.events = packet_events(fe, fs or 2 * s2.vsb.SYMBOL_RATE, fc, phase, w["packet"], w["n_err"], row, clock)
     d.search = {"tried": d.n_tried}
     f = {"packets_complete": w["n_complete"], "packets_tried": n_tried, "packets_rs_ok": n_ok, "packets_rs_failed": w["n_failed"],
          "packets_corrected": int((w["n_err"] > 0).sum()), "bytes_corrected": int(w["n_err"].sum()),

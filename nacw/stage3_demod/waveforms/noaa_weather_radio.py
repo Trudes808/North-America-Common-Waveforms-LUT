@@ -38,14 +38,14 @@ WAVEFORM_ID = s2.WAVEFORM_ID
 WAT_MIN_FRAMES = 3
 
 
-def wat_fields(r: dict) -> dict:
-    """The WAT measurement of row 0 of a stage-2 search."""
+def wat_fields(r: dict, b: int = 0) -> dict:
+    """The WAT measurement of row b of a stage-2 search."""
     w = r["_wat"]
-    f = float(w.freq_hz[0]) if np.isfinite(w.freq_hz[0]) else None
-    present = bool(w.n_on[0] >= WAT_MIN_FRAMES and f is not None and abs(f - s2.WAT_HZ) <= s2.WAT_TOL * s2.WAT_HZ)
+    f = float(w.freq_hz[b]) if np.isfinite(w.freq_hz[b]) else None
+    present = bool(w.n_on[b] >= WAT_MIN_FRAMES and f is not None and abs(f - s2.WAT_HZ) <= s2.WAT_TOL * s2.WAT_HZ)
     return {"wat_present": present, "wat_hz": (round(f, 2) if present else None),
-            "wat_duration_s": (round(float(w.duration_s[0]), 2) if present else 0.0),
-            "wat_deviation_hz": (round(float(w.level[0])) if present else None),
+            "wat_duration_s": (round(float(w.duration_s[b]), 2) if present else 0.0),
+            "wat_deviation_hz": (round(float(w.level[b])) if present else None),
             "wat_in_rule": (bool(abs(f - s2.WAT_HZ) <= 0.003 * s2.WAT_HZ) if present else None)}
 
 
@@ -75,20 +75,21 @@ def decode_nwr(iq, fs: float, fc: float, handoff: dict | None = None) -> DemodRe
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_search" in handoff:
-        fe, r = handoff["_front_end"], handoff["_search"]
+        fe, r, b = handoff["_front_end"], handoff["_search"], int(handoff.get("_row", 0))   # b: the row of a batched search
     else:
         fe = s2.front_end(iq, fs)
         r = s2.search(fe)
-    good, ok_list, bad = s2.decide(r, 0)
+        b = 0
+    good, ok_list, bad = s2.decide(r, b)
     ss = r["_same"]
-    d.fields = {"channel_mhz": round(fc / 1e6, 4), "carrier_offset_hz": round(float(r["f_off"][0])),
-                "deviation_p999_hz": round(float(r["dev_p999"][0])), "deviation_p50_hz": round(float(r["dev_p50"][0])),
-                "voice_band_db": round(10 * np.log10(max(float(r["band"][0]), 1e-12)), 1), "nwr_signature": good}
-    d.fields.update(wat_fields(r))
-    row0 = ss.bursts.row == 0 if ss.bursts.n else np.zeros(0, dtype=bool)
+    d.fields = {"channel_mhz": round(fc / 1e6, 4), "carrier_offset_hz": round(float(r["f_off"][b])),
+                "deviation_p999_hz": round(float(r["dev_p999"][b])), "deviation_p50_hz": round(float(r["dev_p50"][b])),
+                "voice_band_db": round(10 * np.log10(max(float(r["band"][b]), 1e-12)), 1), "nwr_signature": good}
+    d.fields.update(wat_fields(r, b))
+    row0 = ss.bursts.row == b if ss.bursts.n else np.zeros(0, dtype=bool)
     d.fields["same_sync_bursts"] = int(((ss.kind > 0) & row0).sum())
     d.fields["same_eom_bursts"] = int(((ss.kind == 2) & row0).sum())
-    copies = [c for c in same.header_copies(ss) if c.row == 0]
+    copies = [c for c in same.header_copies(ss) if c.row == b]
     msgs, n_tried = same.decode_messages(copies)
     d.n_tried = n_tried if copies else 0
     m = msgs[0] if (msgs and good) else None

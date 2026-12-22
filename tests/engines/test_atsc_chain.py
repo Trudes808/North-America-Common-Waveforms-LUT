@@ -159,3 +159,38 @@ def test_chain_numpy_equals_cupy():
     bg, og = A.trellis_decode(cp.asarray(lev)[None], 0)
     assert (cp.asnumpy(bg) == bn).all() and (cp.asnumpy(og) == on).all()
     free_pools()
+
+
+@pytest.mark.gpu
+def test_rs_fused_kernel_equals_the_vectorised_decoder():
+    """Phase 8F3: RsBatch.decode(fused=True) on the device (one thread per word) gives the vectorised decoder's corrected
+    words and error counts exactly: clean words, 1 .. t errors, t + 1 .. t + 3 (failures or miscorrections), random
+    words."""
+    cp = pytest.importorskip("cupy")
+    rng = np.random.default_rng(31)
+    W, _ = _rs_words(rng, 420, list(range(14)))
+    W = np.concatenate([W, rng.integers(0, 256, (60, 207)).astype(np.uint8)])
+    dec = RsBatch()
+    f0, n0 = dec.decode(cp.asarray(W))
+    f1, n1 = dec.decode(cp.asarray(W), fused=True)
+    fh, nh = dec.decode(W)
+    assert np.array_equal(n0.get(), n1.get()) and np.array_equal(f0.get(), f1.get())
+    assert np.array_equal(nh, n1.get()) and np.array_equal(fh, f1.get())
+    assert (n1.get() == -1).sum() > 0 and (n1.get() == 0).sum() > 0 and (n1.get() == 10).sum() > 0
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("M,T", [(12, 3000), (24, 9936), (3, 100)])
+def test_trellis_kernel_equals_the_numpy_step_loop(M, T):
+    """Phase 8F3: viterbi_streams on CuPy (one kernel, a thread per chunk) gives the NumPy step loop's dibits and Z2 bit
+    for bit: random 8-level symbols with noise and invalid stretches, and integer symbols (many exact metric ties)."""
+    cp = pytest.importorskip("cupy")
+    from nacw.core.fec import atsc as fa
+    rng = np.random.default_rng(M * 7 + T)
+    y = (rng.integers(0, 8, (M, T)) * 2 - 7 + rng.normal(0, 1.2, (M, T))).astype(np.float32)
+    v = rng.random((M, T)) > 0.05
+    v[:, :37] = False
+    for yy, vv in ((y, v), (np.round(y).astype(np.float32), None)):
+        dh, zh = fa.viterbi_streams(yy, vv)
+        dd, zd = fa.viterbi_streams(cp.asarray(yy), None if vv is None else cp.asarray(vv))
+        assert np.array_equal(dh, dd.get()) and np.array_equal(zh, zd.get())
