@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
-"""Benchmark lora_us915: stage-2 verification and stage-3 decode, emissions per second, and real-time factor.
+"""Benchmark lora_us915: batched stage 2 (verify_batch) and stage 3 (demod_batch), on NumPy and on CuPy.
 
-    python tools/bench_lora.py                          # NumPy
-    python tools/bench_lora.py --backend cupy           # CuPy (check nvidia-smi first: the GPU is shared)
-    python tools/bench_lora.py --seconds 1.0 --repeats 3
+    python tools/bench_lora.py                                   # NumPy, batches 1 / 8 / 32
+    python tools/bench_lora.py --backend cupy --batches 1 8 32   # CuPy (other GPU users disturb the numbers)
+    python tools/bench_lora.py --seconds 0.5 --repeats 3
 
-Cases are the test transmitter's frames (SYNTH, 2 MSps) at --snr, padded with noise to --seconds, cut as the verifier cuts
-a box (500 kHz x 2.5 -> 2 MSps here; 1.92 MSps from a 30.72 or 491.52 MSps recording). The verifier searches all
-4 bandwidths x 8 spreading factors x 8 symbol-grid offsets of the whole cut (`s2.search`), so its cost grows with the
-cut's length, not with the number of packets; the demodulator reads the packets the verifier handed over.
-
-  verify   VERIFIER.verify_iq on the cut (one emission at a time; the hypotheses are batched inside)
-  demod    DEMODULATOR.demod_iq with the verifier's result (frame sync, header, parity, CRC)
-
-Times are the median of --repeats runs after one warm-up (on CuPy the device is synchronised before the clock is read).
+Rows are the test transmitter's frames (SYNTH, random BW 62.5-500 kHz, SF 7-11) at --snr, cut as the verifier cuts a box
+(500 kHz x 2.5 -> 2 MSps), trimmed or noise-padded to --seconds each and stacked (B, N). The verifier searches all 4
+bandwidths x 8 spreading factors x 8 symbol-grid offsets of every row (the cost follows the seconds of signal, not the
+packets); the demodulator decodes the packets the verifier handed over. Reported per batch size: emissions per second
+and seconds of signal per second (verify, demod, both), the median of --repeats runs after one warm-up (on CuPy the
+device is synchronised before the clock is read).
 """
 from __future__ import annotations
 
@@ -52,46 +49,53 @@ def _time(fn, repeats: int, xp) -> float:
     return statistics.median(ts)
 
 
+def rows(n_rows: int, seconds: float, snr: float, seed: int = 1):
+    rng = np.random.default_rng(seed)
+    out, fs = [], None
+    for _ in range(n_rows):
+        c = SYNTH.case(rng, snr)
+        x, fs, _ = emission(c).extract_cached(c.fc_hz, s2.VERIFIER.bandwidth_hz, s2.VERIFIER.oversample)
+        n = int(seconds * fs)
+        x = np.asarray(x)
+        if len(x) < n:
+            lvl = np.sqrt(np.mean(np.abs(x[: max(1, int(0.005 * fs))]) ** 2))
+            x = np.concatenate([x, (noise_only(n - len(x), rng) * lvl).astype(np.complex64)])
+        out.append(x[:n])
+    return np.stack(out).astype(np.complex64), fs
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--backend", choices=("numpy", "cupy"), default="numpy")
     ap.add_argument("--snr", type=float, default=10.0)
     ap.add_argument("--seconds", type=float, default=0.5)
     ap.add_argument("--repeats", type=int, default=3)
-    ap.add_argument("--cases", type=int, default=4)
+    ap.add_argument("--batches", type=int, nargs="+", default=[1, 8, 32])
     a = ap.parse_args()
     if a.backend == "cupy":
         import cupy as xp
     else:
         xp = np
-    rng = np.random.default_rng(1)
-    rows = []
-    for k in range(a.cases):
-        c = SYNTH.case(rng, a.snr)
-        n = int(a.seconds * SYNTH.fs)
-        x = c.iq[:n] if len(c.iq) >= n else np.concatenate([c.iq, noise_only(n - len(c.iq), rng) * np.sqrt(
-            np.mean(np.abs(c.iq[: int(0.005 * SYNTH.fs)]) ** 2))])
-        c.iq = x.astype(np.complex64)
-        iq, fs, _ = emission(c).extract_cached(c.fc_hz, s2.VERIFIER.bandwidth_hz, s2.VERIFIER.oversample)
-        iqd = xp.asarray(iq)
+    X, fs = rows(max(a.batches), a.seconds, a.snr)
+    print(f"backend {a.backend}, SNR {a.snr:g} dB, rows of {a.seconds:g} s at {fs / 1e6:.2f} MSps")
+    print("| batch | verify s | verify emissions/s | verify signal-s/s | demod s | demod emissions/s | both signal-s/s | confirmed |")
+    print("|---|---|---|---|---|---|---|---|")
+    for B in a.batches:
+        Xd = xp.asarray(X[:B])
+        fcs = [SYNTH.fc_hz] * B
         state = {}
 
         def ver():
-            state["v"] = s2.VERIFIER.verify_iq(iqd, fs, c.fc_hz)
+            state["v"] = s2.VERIFIER.verify_batch(Xd, fs, fcs)
 
         def dem():
-            s3.DEMODULATOR.demod_iq(iqd, fs, c.fc_hz, state["v"])
+            state["d"] = s3.DEMODULATOR.demod_batch(Xd, fs, fcs, vers=state["v"])
         tv = _time(ver, a.repeats, xp)
-        state["v"].handoff.setdefault("fc_hz", c.fc_hz)
-        state["v"].handoff.setdefault("fs_hz", fs)
         td = _time(dem, a.repeats, xp)
-        rows.append((c.truth["bw"], c.truth["sf"], len(iq) / fs, tv, td))
-    print(f"backend {a.backend}, SNR {a.snr:g} dB, cut {a.seconds:g} s at {fs / 1e6:.2f} MSps")
-    print("| BW kHz | SF | cut s | verify s | verify per s | x real time | demod s | demod per s |")
-    print("|---|---|---|---|---|---|---|---|")
-    for bw, sf, dur, tv, td in rows:
-        print(f"| {bw / 1e3:g} | {sf} | {dur:.2f} | {tv:.3f} | {1 / tv:.1f} | {dur / tv:.2f} | {td:.4f} | {1 / td:.1f} |")
-    free_pools()
+        conf = sum(1 for d in state["d"] if d.ok and d.integrity_bits >= 24)
+        sig = B * a.seconds
+        print(f"| {B} | {tv:.3f} | {B / tv:.1f} | {sig / tv:.2f} | {td:.3f} | {B / td:.1f} | {sig / (tv + td):.2f} | {conf}/{B} |")
+        free_pools()
     return 0
 
 
