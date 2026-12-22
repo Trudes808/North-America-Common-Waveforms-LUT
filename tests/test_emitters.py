@@ -162,3 +162,14 @@ def test_no_box_label_is_taken_away(tmp_path, library):
     want, got = labels(None), labels([wide])
     assert sum(1 for _, lv, how in want if how == "track estimate") >= 5
     assert got == want
+
+
+@pytest.mark.parametrize("host_hz,absorbed", [(60e6, True), (300e6, False)])
+def test_a_merged_box_wider_than_any_emitter_absorbs_nothing(host_hz, absorbed):
+    """core.tracks.build_tracks: flicker inside a carrier joins it; a burst inside a 300 MHz merged box is its own track."""
+    from nacw.core.tracks import build_tracks
+
+    def reg(lo, hi, frame, dur):
+        return Region("c", lo, hi, frame * 1.0, dur, frame, 491.52e6, 2450e6, 480e3, 1 / 512, 1.0)
+    regs = [reg(2398e6, 2398e6 + host_hz, k, 1.0) for k in range(8)] + [reg(2430e6, 2432e6, k, 0.02) for k in (1, 4)]
+    assert len(build_tracks(regs, 8)) == (1 if absorbed else 2)
