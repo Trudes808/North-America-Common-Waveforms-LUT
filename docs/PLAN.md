@@ -334,7 +334,8 @@ It collects candidates from the whole band and works through them, keeping a **c
 every spot in frequency, the stack of waveforms found there, each with the parameters it was found with
 and the level it reached. Work goes only to what the ledger cannot yet explain.
 
-1. Every detection is first compared with the ledger at its frequency. If a settled entry there has the
+1. Every detection is first compared with the ledger at its frequency (all boxes of a frame against all footprints in one array
+   comparison). If a settled entry there has the
    same parameter set (centre, bandwidth, modulation class, symbol rate, deviation, burst length), the
    detection is counted against that entry and no stage-2 or stage-3 work is spent on it.
 2. A detection the ledger does not explain becomes, or joins, a pending entry in the backlog. A pending
@@ -377,7 +378,38 @@ inside that band is a piece of it, however narrow: explained without measurement
 before it verified are folded into it. Unlicensed channels (Wi-Fi) do not own their band: Bluetooth and
 802.15.4 share it.
 
-**Stage 1 in the live loop is batched**: the new entries of a step are measured together, each on its own
+**Free information first, one search per channel, measurement last** (`nacw/pipeline/intake.py`, phase 9L). On a dense
+band most new box shapes bring nothing: of 362 in the first loops of 2.4 GHz at 100 MSps, 93 brought a channel the ledger did
+not have, and all were measured at 20 ms each. A new detection is therefore taken in like this:
+
+1. *Geometry.* The look-up is asked about the box alone (centre, width, duration against the records' bands, widths, rasters
+   and burst lengths; no IQ, 60 us). It says which waveforms the box admits and on which channels.
+2. *Is anything new here?* A box is a re-sighting, explained and counted at no further cost, when every packet waveform it
+   admits has been searched for on its channels, a record that fits it as well as any (within the look-up's margin) is held
+   there at verified or better, the other records that fit as well were searched for to the end, and it is no longer than the
+   longest burst of its record. A box that admits no testable waveform is a fragment when it lies inside the nominal width of
+   held packet channels (not of a Wi-Fi channel, which other emitters share).
+3. *Sighted.* Otherwise a box whose waveforms are all packet waveforms on a raster (`LiveConfig.sweep_waveforms`: Bluetooth,
+   802.15.4, P25, DMR, Wi-Fi) becomes a **sighted** entry: placed by geometry, not measured, level detected, label `signal`,
+   shown as `pending (sighted)` with what it admits. It waits for a search of its channels.
+4. *Channel search.* The verifier and demodulator of one waveform run on many channels in one batched call, each channel once
+   for all the boxes waiting there, on windows that grow while boxes wait. A box that holds packets the search found is folded
+   into that channel's entry; a box left with nothing to look for is a re-sighting (2) or goes to the measurement.
+5. *Measurement last.* A box that names no waveform a stage could test, or whose channels were searched without success, can
+   gain a descriptor and at best a candidate label from a measurement. Those are measured in bulk when nothing that may label
+   a channel is due, and stay `unmeasured` in the ledger, with the reason, until then. Boxes of the other waveforms (FM, LTE, NR,
+   TV: always on, few) are measured first as before.
+
+A channel search also answers "what else is here": boxes the ledger already explains still say which waveforms they admit,
+and one never searched for on that channel is queued, so stacks grow; one searched for without success is looked for again
+every `resweep_after_s` (10 s) while such boxes keep coming. Work is ordered by what it is expected to label per second;
+spot checks beyond 2 % of the budget wait while anything that may label a channel is due.
+
+**The accounts hold everything.** The gate and the choice of the next item are charged to the budget like any other work
+(`seconds["gate"]`, `seconds["scheduling"]`). `intake_summary()` says how many detections were explained (by footprint, channel,
+fragment, carrier), joined, queued (and for what), folded and measured.
+
+**Stage 1 in the live loop is batched**: the entries measured in a step are measured together, each on its own
 window (windows of one decimation and length share a batch on the GPU; one or two small windows run on the
 host, where a batch costs less than the GPU's launches).
 

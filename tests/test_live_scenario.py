@@ -128,7 +128,7 @@ def test_batched_stage1_gives_the_ledger_of_the_legacy_measurement():
     out = {}
     for engine in ("legacy", "batch"):
         src = Channelizer.from_array(xa, FS, FC, xp=np)
-        live = LiveClassifier(lib, config=LiveConfig(split_wide=False, measure_engine=engine))
+        live = LiveClassifier(lib, config=LiveConfig(split_wide=False, measure_engine=engine, sweeps=False))
         play(live, frames_of(boxes_a, src, 0.0, "A", 0.0, 0.6, 25e6, FC), "A")
         for _ in range(40):
             live.submit([], live.now + 0.05, "A")
