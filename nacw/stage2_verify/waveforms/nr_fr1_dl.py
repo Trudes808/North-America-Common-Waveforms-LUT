@@ -339,6 +339,26 @@ class NrFr1DlVerifier(Verifier):
             return None
         return cell_bounds(events, float(search.get("log10_n_cand", 0.0)))
 
+    # phase 8F2: the native batched path (device engine). A row is one emission's cut (the box, at least 8 MHz, over
+    # its first MAX_RECORD_S): rows of one rate, length, band and SSB-case class share one front end and one search
+    # (verify_rows, row-independent); verify_many cuts every emission and runs them through run_rows. Rows per call:
+    # ONE, measured: the search is memory-bound on the device (six symbol grids of 11.5 MB per row, twelve IFFT planes
+    # per grid) and a batch costs more per row than single rows (cell700 cuts, warm pool: 52 ms per row at 1 row per
+    # call, 58-70 ms at 4 or 16; phase 8F2 report). The pool peak is 13.4 x the row's bytes.
+    rows_native = True
+    max_rows = 1
+    row_bytes_factor = 13.4
+
+    def est_cut_bytes(self, em) -> int:
+        """Device bytes of one emission's cut (the grouped ladder's chunks): MAX_RECORD_S of the box band at the cut's
+        rate, not the whole window."""
+        from ...core.channelizer import decimation
+        rate = float(getattr(em.source, "rate", 0.0) or 0.0)
+        if rate <= 0:
+            return 0
+        dur = MAX_RECORD_S if em.t1 is None else min(MAX_RECORD_S, float(em.t1) - float(em.t0))
+        return int(max(dur, 0.0) * rate / decimation(rate, max(float(em.bw), SSB_MIN_BAND_HZ), CUT_OVERSAMPLE)) * 8
+
     def verify(self, em, cand=None):
         import time
         t_start = time.time()
@@ -360,6 +380,11 @@ class NrFr1DlVerifier(Verifier):
             except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture
                 from ...core.types import VerifyResult
                 r = VerifyResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
+        return self._finish(r, iq, fs, fc, band, ts, t_start)
+
+    def _finish(self, r, iq, fs, fc, band, ts, t_start):
+        """What verify() does with a band's result (attempted, handoff, placed in the source, seconds)."""
+        import time
         r.attempted = r.attempted or len(iq) >= self.min_duration_s * fs
         r.handoff.setdefault("fc_hz", fc)
         r.handoff.setdefault("fs_hz", fs)
@@ -368,9 +393,86 @@ class NrFr1DlVerifier(Verifier):
         r.seconds = time.time() - t_start
         return r
 
+    def verify_many(self, ems, cands=None):
+        """verify() of many emissions (the grouped ladder, the live loop's steps). Host engine: verify() of each (the
+        reference). Device engine: every emission cut (cut_placed), the rows of one rate through run_rows (native
+        verify_rows, max_rows / MAX_BATCH_BYTES per call), each result finished as verify() finishes it."""
+        import time
+        from ...core.lte import rows as R
+        from ...core.types import StageRow
+        cands = list(cands) if cands is not None else [None] * len(ems)
+        if not R.device_engine() or len(ems) <= 1:
+            return [self.verify(em, c) for em, c in zip(ems, cands)]
+        t_start = time.time()
+        out: list = [None] * len(ems)
+        cut: list = []
+        for i, em in enumerate(ems):
+            if em.snr_db is not None and em.snr_db < self.min_snr_db:
+                out[i] = self.skipped(f"SNR {em.snr_db:.0f} dB")
+                continue
+            try:
+                iq, fs, fc, band, ts = cut_placed(em)
+            except OutOfSpan as ex:
+                out[i] = self.skipped(str(ex)[:80])
+                continue
+            if len(iq) < self.min_duration_s * fs:
+                out[i] = self._finish(self.skipped(f"record shorter than {self.min_duration_s * 1e3:.0f} ms"), iq, fs, fc,
+                                      band, ts, t_start)
+                continue
+            cut.append((i, em, iq, fs, fc, band, ts))
+        for grp in R.groups([float(c[3]) for c in cut]):
+            sel = [cut[j] for j in grp]
+            fs = sel[0][3]
+            res = self.run_rows([c[2] for c in sel], fs, [StageRow(c[1], c[4], float(c[6]), len(c[2])) for c in sel])
+            for (i, em, iq, fs, fc, band, ts), r in zip(sel, res):
+                out[i] = self._finish(r, iq, fs, fc, band, ts, t_start)
+        dt = (time.time() - t_start) / max(len(ems), 1)
+        for r in out:
+            r.seconds = dt
+        return out
+
+    @staticmethod
+    def _row_band(row):
+        """The band a row was cut with (cut_placed's, cached on its emission), None for a row without one."""
+        if getattr(row, "em", None) is None:
+            return None
+        try:
+            return cut_placed(row.em)[3]
+        except OutOfSpan:
+            return None
+
+    def row_result(self, x, fs, row):
+        """verify_iq on one row with the band it was cut with (verify()'s call), an exception as verify()'s result."""
+        try:
+            return self.verify_iq(x if not row.n_valid or len(x) == row.n_valid else x[: row.n_valid], fs, row.fc,
+                                  band_hz=self._row_band(row))
+        except Exception as ex:  # noqa: BLE001
+            return self.error_result(ex)
+
+    def verify_rows(self, X, fs, rows):
+        """Stage 2 on rows (native): rows of one length, band and SSB-case class share one front end and one search
+        (each row's result its own: nr_grid / cp_cfo / pss_candidates count per row); every result equals verify_iq on
+        the row alone with the row's band."""
+        from ...core.lte import rows as R
+        out: list = [None] * len(rows)
+        bands = [self._row_band(r) for r in rows]
+        keys = [(int(r.n_valid or len(X[i])), bands[i], scs_hypotheses(r.fc), S.ssb_case(30e3, r.fc), S.ssb_case(15e3, r.fc))
+                for i, r in enumerate(rows)]
+        for grp in R.groups(keys):
+            n = keys[grp[0]][0]
+            Xg = R.stack([X[i][:n] for i in grp])
+            fe = front_end(Xg, fs, rows[grp[0]].fc, bands[grp[0]])
+            res = search(fe)
+            for b, i in enumerate(grp):
+                out[i] = self._result(fe, res[b], rows[i].fc)
+        return out
+
     def verify_iq(self, iq, fs, fc, band_hz=None):
         fe = front_end(iq, fs, fc, band_hz)
-        res = search(fe)[0]
+        return self._result(fe, search(fe)[0], fc)
+
+    def _result(self, fe, res, fc):
+        """The VerifyResult of one row of a front end and its search row."""
         best = res["best"]
         size = {"log10_n_cand": res["log10_n_cand"], "n_cand": res["n_cand"]}
         if best is None:

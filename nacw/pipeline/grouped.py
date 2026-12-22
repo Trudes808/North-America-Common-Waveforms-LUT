@@ -65,17 +65,24 @@ def ladder(name: str | None):
 
 # =========================================================================================== stages 2 / 3 of many emissions
 def _custom(pr: str) -> bool:
-    """A waveform whose verify() or demod() is its own (not the base carrier loop): run per emission."""
+    """A waveform whose verify() or demod() is its own (not the base carrier loop) and that has no verify_many() /
+    demod_many() of its own for it: run per emission. (Phase 8F2: a waveform that finds its carriers itself, LTE, NR,
+    NB-IoT, the uplinks, keeps its verify() for one emission and gives its own verify_many() / demod_many() for many.)"""
     from ..stage2_verify.base import Verifier
     from ..stage3_demod.base import Demodulator
     ver, dem = registry.verifier(pr), registry.demodulator(pr)
-    return (ver is not None and type(ver).verify is not Verifier.verify) or (dem is not None and type(dem).demod is not Demodulator.demod)
+    v_custom = ver is not None and type(ver).verify is not Verifier.verify and type(ver).verify_many is Verifier.verify_many
+    d_custom = dem is not None and type(dem).demod is not Demodulator.demod and type(dem).demod_many is Demodulator.demod_many
+    return v_custom or d_custom
 
 
 def _est_bytes(pr: str, em) -> int:
-    """The bytes of one emission's cut (its window at the waveform's decimated rate), for the chunks of run_stages_many."""
+    """The bytes of one emission's cut (its window at the waveform's decimated rate), for the chunks of run_stages_many;
+    a verifier that cuts less than the window says how much (est_cut_bytes(em), phase 8F2)."""
     from ..core.channelizer import decimation
     st = registry.verifier(pr) or registry.demodulator(pr)
+    if st is not None and callable(getattr(st, "est_cut_bytes", None)):
+        return int(st.est_cut_bytes(em))
     src = em.source
     rate = float(getattr(src, "rate", 0.0) or 0.0)
     if rate <= 0 or st is None:

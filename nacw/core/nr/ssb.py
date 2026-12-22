@@ -360,6 +360,23 @@ def _on(xp, a: np.ndarray, key):
     return on_xp(a, xp, key)
 
 
+_ACC_K = None
+
+
+def _accumulate_kernel():
+    """q += (re * re + im * im) / E in float32 with every operation rounded on its own (no fused multiply-add), so the
+    result equals the separate CuPy operations bit for bit: one read of C, E and q, one write of q, no temporaries
+    (pss_predetect's inner loop is memory-bound on the device)."""
+    global _ACC_K
+    if _ACC_K is None:
+        import cupy as cp
+        _ACC_K = cp.ElementwiseKernel(
+            "complex64 c, float32 e", "float32 q",
+            "float m = __fmul_rn(c.real(), c.real()); m = __fadd_rn(m, __fmul_rn(c.imag(), c.imag())); "
+            "q = __fadd_rn(q, __fdiv_rn(m, e));", "nacw_nr_pss_acc")
+    return _ACC_K
+
+
 def pss_predetect(g: NrGrid):
     """q (B, S, 3, nfft) float32: sub-block PSS statistic with the first PSS value on column k0 (only k0 with the
     whole SSB inside the band, i.e. k0 - 56 in 0 .. nfft - 240, are meaningful; the others are set to 0)."""
@@ -381,11 +398,14 @@ def pss_predetect(g: NrGrid):
         Eb = xp.maximum(Eb, floor * (e - a))
         for r in range(3):
             C = F.ifft(Yf * T[r, b][None, None, :], axis=-1)
-            # ((C.real ** 2 + C.imag ** 2) / Eb), the same float32 operations in the same order, without the temporaries
-            m = xp.multiply(C.real, C.real)
-            m += xp.multiply(C.imag, C.imag)
-            m /= Eb
-            q[:, :, r, :] += m
+            if xp is np:
+                # ((C.real ** 2 + C.imag ** 2) / Eb), the same float32 operations in the same order, without the temporaries
+                m = xp.multiply(C.real, C.real)
+                m += xp.multiply(C.imag, C.imag)
+                m /= Eb
+                q[:, :, r, :] += m
+            else:                # phase 8F2: the same four float32 operations, rounded alike, in one pass over memory
+                _accumulate_kernel()(C, Eb, q[:, :, r, :])
     ok = (k - K_SSB_PSS >= g.col_lo) & (k - K_SSB_PSS + SSB_SC <= g.col_hi)
     q *= ok[None, None, None, :].astype(xp.float32)
     q *= g.valid[:, :, None, None].astype(xp.float32)
