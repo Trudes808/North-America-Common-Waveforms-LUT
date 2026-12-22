@@ -240,3 +240,17 @@ def test_device_path_equals_numpy_on_the_real_anchor():
         cases.append((np.asarray(x), fs, em.fc))
     worst, flips = _device_agrees(cases)
     assert not flips and worst < 0.05
+
+
+@pytest.mark.data
+def test_real_x410_look_another_cell_confirms():
+    """X410 2026-11-16, 654-1146 MHz at 491.52 MSps (whole second, another site): the same guard-band position (755.598
+    MHz) holds another cell, PCI 272: verified, and 11 of 11 NPBCH blocks pass (2 ports, guard-band, -2.5 kHz)."""
+    from tests.test_wf_lora_us915 import _capture as capture_whole
+    cap = capture_whole("x410_491_2026-11-16/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0", whole=True)
+    em = Emission(source=cap, f_lo=746.0e6, f_hi=756.0e6)
+    v = s2.VERIFIER.verify(em)
+    assert v.verified and v.measurements["pci"] == 272
+    d = s3.DEMODULATOR.demod(em, v)
+    assert d.ok and d.fields["ports"] == 2 and d.fields["operation_mode"] == "guardband" and d.n_ok >= 10
+    assert d.integrity_bits > 100
