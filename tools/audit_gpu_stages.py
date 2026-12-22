@@ -805,6 +805,9 @@ def stage_recorder(calls: list | None, errors: list):
 
     def run_stages(waveform_id, em, cand=None):
         v, d = orig(waveform_id, em, cand)
+        for val in em.cache.values():                 # which arrays the stages were handed (the cuts they cached)
+            if isinstance(val, tuple) and val and hasattr(val[0], "shape"):
+                cut_types[type(val[0]).__module__.split(".")[0]] += 1
         if calls is not None:
             src = em.source
             calls.append({"waveform": waveform_id, "f_lo": em.f_lo, "f_hi": em.f_hi, "t0": em.t0, "t1": em.t1, "snr_db": em.snr_db,
@@ -821,10 +824,12 @@ def stage_recorder(calls: list | None, errors: list):
         return v, d
     objs = [(registry.verifier(w), "verify_iq") for w in registry.available("verify")] + \
            [(registry.demodulator(w), "demod_iq") for w in registry.available("demod")]
+    cut_types = Counter()
     cascade.run_stages = run_stages
     try:
         with exception_recorder(objs) as rec:
             yield rec
+            errors.append({"cut_types": dict(cut_types)})
     finally:
         cascade.run_stages = orig
 
@@ -876,7 +881,8 @@ def run_bench_one(look: str, ladder: str, scratch: Path, calls: list | None) -> 
             "measure_s": round(phases["measure_s"], 2), "ladder_s": round(phases["ladder_s"], 2), "boxes_s": round(phases["boxes_s"], 2),
             "stages_s": round(sum(r["s"] for r in clock.rows.values()), 2), "pinned": pinned, "pinned_ok": pinned and not diffs and mb.fallback_count() == 0,
             "n_diffs": len(diffs), "diffs": diffs[:400], "fallbacks": mb.fallback_count(), "stages": stages,
-            "stage_errors": errors[:200], "n_stage_errors": len(errors), "exceptions": exc[:60], "n_exceptions": len(exc),
+            "stage_errors": [e for e in errors if "cut_types" not in e][:200], "n_stage_errors": sum(1 for e in errors if "cut_types" not in e),
+            "cut_types": next((e["cut_types"] for e in errors if "cut_types" in e), {}), "exceptions": exc[:60], "n_exceptions": len(exc),
             "report": str(report), "load_before": load0, "load_after": machine_load()}
 
 
