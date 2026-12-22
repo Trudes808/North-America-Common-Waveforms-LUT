@@ -229,7 +229,9 @@ class LiveConfig:
     sweep_windows_s: tuple = (0.1, 0.4, 1.0)    # the windows of a channel's successive searches (at most the recording; one less
                                           # than 1.5 x the last is not worth another search) ...
     sweep_windows_wide_s: tuple = (0.025, 0.1, 0.4)   # ... of a waveform 5 MHz wide or wider (Wi-Fi: 0.3-0.5 s of work per second)
-    sweep_min_p: float = 0.08             # a waveform found on so few of the band's channels gets one search per channel
+    sweep_windows_narrow_s: tuple = (0.25, 1.0)       # ... narrower than 100 kHz (P25: one frame sync every 180 ms; 5-10 ms a channel)
+    sweep_min_per_s: float = 2.0          # a longer search is made when it is expected to find this many channels per second of work
+                                          # (802.15.4 on a band that has shown none: 1.7; LE data 7, P25 5 and more)
     sweep_backoff_s: float = 0.1          # stream seconds before search k+1: sweep_backoff_s x 2^k
     sweep_group_max: int = 64             # channels per batched search ...
     sweep_max_debt_s: float = 0.3         # ... which may run this far past the credit (a batch costs a third per channel of single
@@ -448,6 +450,7 @@ class LiveClassifier(Intake):
         self.splitter = splitter
         self._last_det: dict[str, Detection] = {}    # entry -> its newest detection (what a split cuts)
         self._sib_queue: dict[tuple, float] = {}     # (settled entry, co-resident waveform) -> stream time it is due
+        self._sib_tries: dict[tuple, tuple] = {}     # (an entry's waveform, coexisting waveform) -> (found, tried)
         self._follow_queue: dict[str, float] = {}    # confirmed entry with identity fields still empty -> stream time due
         self._records = {x["id"]: x for x in library.get("entries", []) if "id" in x}   # library records by id (+ seen in decisions)
         self.stats = {k: 0 for k in ("detections", "explained", "joined", "new_entries", "measured", "merged_into_entry",
@@ -771,7 +774,9 @@ class LiveClassifier(Intake):
             if e is None or due > self.now or not self._sib_ready(e, w):
                 continue
             p = self.cost.p_success(w, e.params.snr_db, int(e.absent.get(w, {}).get("n", 0)))
-            again = int(e.absent.get(w, {}).get("n", 0)) > 0 or p < 0.1     # looked for before without success, or hardly ever found
+            won, tried = self._sib_tries.get((e.waveform_id, w), (0, 0))
+            # looked for before without success, or not found beside the last entries of this waveform (HT beside 802.11b)
+            again = int(e.absent.get(w, {}).get("n", 0)) > 0 or (won + 1) / (tried + 2) < 0.3
             sibs.setdefault((eid, again), []).append((-0.5 * p / max(self.cost.attempt_s([w], self._sib_window(e, w)), 1e-3), (eid, w)))
         out += [(1.2 if again else 1, min(x[0] for x in rows), "sibling", key) for (_, again), rows in sibs.items() for _, key in rows]
         for eid, due in self._follow_queue.items():                  # identity follow-ups: behind the co-resident probes
@@ -2286,6 +2291,8 @@ class LiveClassifier(Intake):
         level, conf, why = ladder(0.0, v, dd)
         if (v is not None and v.attempted) or (dd is not None and dd.attempted):       # a skip (no channel of it here) teaches nothing
             self.cost.learn_attempt(w, dt, view.duration, level >= Level.VERIFIED)
+            won, tried = self._sib_tries.get((e.waveform_id, w), (0, 0))
+            self._sib_tries[(e.waveform_id, w)] = (won + (level >= Level.VERIFIED), tried + 1)
         a = e.absent.get(w, {})
         n = int(a.get("n", 0)) + 1
         if level >= Level.VERIFIED:

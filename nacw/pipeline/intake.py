@@ -272,14 +272,19 @@ class Intake:
         return (src, start, end, d.src_t0) if end - start >= 0.5 * L else None
 
     def _windows_of(self, w: str) -> tuple:
-        return self.cfg.sweep_windows_wide_s if _wide(w) else self.cfg.sweep_windows_s
+        bw = float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 0.0)
+        return self.cfg.sweep_windows_wide_s if bw >= 5e6 else self.cfg.sweep_windows_narrow_s if 0 < bw < 100e3 else self.cfg.sweep_windows_s
 
     def _more_windows(self, c: Channel, dur: float) -> bool:
         """Another search of this channel would present clearly more signal than the longest so far, and is worth it: a waveform
-        this band has hardly shown (expected success below sweep_min_p) gets one look per channel, then the slow schedule."""
+        this band has hardly shown gets one look per channel (sweep_min_per_s, once ten searches have told), then the slow
+        schedule."""
         ws = self._windows_of(c.waveform)
-        return c.n < len(ws) and min(ws[c.n], dur) >= 1.5 * c.window_s and (
-            c.level >= Level.VERIFIED or self.cost.p_sweep(c.waveform, c.n) >= self.cfg.sweep_min_p)
+        if c.n >= len(ws) or min(ws[c.n], dur) < 1.5 * c.window_s:
+            return False
+        tried = self.cost.sweep.get(c.waveform, [0])[0]
+        return c.level >= Level.VERIFIED or tried < 10 or self.cost.p_sweep(c.waveform, c.n) >= (
+            self.cfg.sweep_min_per_s * self.cost.sweep_cost(c.waveform, min(ws[c.n], dur)))
 
     def _sweep_first(self, item: tuple) -> bool:
         """Does the best channel search listed go before this intake item? Before the re-examination of what is settled, once
