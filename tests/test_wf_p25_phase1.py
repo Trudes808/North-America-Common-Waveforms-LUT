@@ -350,14 +350,18 @@ def test_one_frame_sync_alone_does_not_confirm():
 
 
 def test_integrity_counts_every_frame_and_block():
+    """Every frame passes its NID and every block / RS word tried; the joint form (phase 6B round 2, module docstring of
+    nacw/stage3_demod/waveforms/p25_phase1.py): the check sum plus one frame-sync term per frame, net of log2 C(N, frames)."""
+    from nacw.stage3_demod.base import integrity_bits
     case = tx.SYNTH.case(np.random.default_rng(101), 30.0)
     em = emission(case)
     v = s2.VERIFIER.verify(em)
     d = s3.DEMODULATOR.demod(emission(case), v)
     du = d.fields["duids"]
-    expect = (48.0 * d.fields["nid_ok"] + 16.0 * d.fields.get("tsbk_ok", 0) + 96.0 * du.get("HDU", 0) + 48.0 * du.get("LDU2", 0)
+    checks = (48.0 * d.fields["nid_ok"] + 16.0 * d.fields.get("tsbk_ok", 0) + 96.0 * du.get("HDU", 0) + 48.0 * du.get("LDU2", 0)
               + 72.0 * (du.get("LDU1", 0) + du.get("TDULC", 0)))
-    assert d.n_ok == d.n_tried and d.integrity_bits == pytest.approx(expect)
+    k, sync = d.fields["nid_ok"], -v.handoff["hit_log10_p"] / math.log10(2.0)
+    assert d.n_ok == d.n_tried and d.integrity_bits == pytest.approx(integrity_bits(checks + k * sync, v.search["n"], k))
 
 
 @pytest.mark.gpu

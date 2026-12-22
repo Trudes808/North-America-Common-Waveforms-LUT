@@ -94,7 +94,9 @@ def test_demodulator_counts_every_codeword_and_reads_addresses():
                   FS, 20e3, 25.0, rng)
     d = s3.decode_pocsag(y, FS)
     assert d.ok and d.fields["baud"] == 2400.0 and d.n_tried == 32 and d.n_ok == 32
-    assert d.integrity_bits == 11 * 32
+    syncs = [e.log10_p for e in d.events if e.log10_p is not None]          # the joint form: one sync term per batch
+    assert len(syncs) == 2
+    assert abs(d.integrity_bits - (11 * 32 - sum(syncs) / math.log10(2) - math.log2(math.comb(d.search["windows"], 2)))) < 1e-6
     got = {a["ric"] for a in d.fields["addresses"]}
     assert got and got <= set(rics)          # pocsag_stream's message words may overwrite a later page's address
     assert d.payload == Payload.UNKNOWN and "not retained" in d.encryption and d.depth == "D3"
@@ -102,7 +104,8 @@ def test_demodulator_counts_every_codeword_and_reads_addresses():
 
 
 def test_integrity_is_net_of_the_codewords_tried():
-    """Corrupt 12 of 16 codewords: 4 pass, integrity 44 - log2 C(16, 4)."""
+    """Corrupt 12 of 16 codewords: 4 pass, integrity 44 - log2 C(16, 4) + the anchor's sync term - log2 N (the joint
+    form: one batch among the N windows of the search)."""
     rng = np.random.default_rng(9)
     bits, _ = pocsag_stream(rng, 1, 576)
     for j in range(12):
@@ -114,7 +117,8 @@ def test_integrity_is_net_of_the_codewords_tried():
                   FS, 20e3, 30.0, rng)
     d = s3.decode_pocsag(y, FS)
     assert d.n_tried == 16 and d.n_ok == 4
-    assert abs(d.integrity_bits - (44 - math.log2(math.comb(16, 4)))) < 1e-9
+    a = -s3.ANCHOR_LOG10_P / math.log10(2)
+    assert abs(d.integrity_bits - (44 - math.log2(math.comb(16, 4)) + a - math.log2(d.search["windows"]))) < 1e-9
 
 
 def test_a_dead_carrier_after_the_sync_does_not_confirm():

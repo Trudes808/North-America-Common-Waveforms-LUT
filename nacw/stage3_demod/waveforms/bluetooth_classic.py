@@ -41,9 +41,9 @@ import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.fec.gf2 import crc_value
-from ...core.types import DemodResult, Payload
+from ...core.types import DemodResult, Event, Payload
 from ...stage2_verify.waveforms import bluetooth_classic as s2
-from ..base import CONFIRM_BITS, Demodulator, integrity_bits, usable_handoff
+from ..base import CONFIRM_BITS, Demodulator, integrity_bits, joint_from, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 SPS = s2.BT_SPS
@@ -319,15 +319,17 @@ def lap_bits(hs: list[dict], n_win: int, crc_tried: int) -> tuple[float, int, di
 
 def linked_bits(hs: list[dict], n_win: int, n_known: int, crc_tried: int) -> float:
     """Integrity bits of the packets of one LAP that is among n_known LAPs confirmed elsewhere in the recording (phase
-    6B): each distinct packet's sync word is a codeword (-log2 p_i, the verifier's term) whose 24-bit LAP must equal a
-    known one (24 - log2 n_known); k of them among the n_win windows of the whole search: minus log2 C(n_win, k)
-    (integrity_bits); plus the payload CRCs that passed, net of the payloads tried for that LAP (as lap_bits)."""
+    6B), in the joint form of the stage-3 base (joint_from): each distinct packet is a located sync word (its term
+    p_i = the verifier's hit_log10_p) whose check is its 24-bit LAP matching one of n_known known LAPs (24 - log2
+    n_known bits, one hypothesis); k of them among the n_win windows of the whole search: sum(24 - log2 n_known - log2
+    p_i) - log2 C(n_win, k); plus the payload CRCs that passed, net of the payloads tried for that LAP (as lap_bits).
+    Past 256 known LAPs the check falls below the joint form's floor (JOINT_MIN_CHECK_BITS): the packets then count
+    their checks alone, net of log2 C(n_win, k) (every window was tried against the known LAPs)."""
     dp = s2.distinct_packets(hs)[:MAX_K]
-    k = len(dp)
-    if not k:
+    if not dp:
         return 0.0
-    sync = sum(-s2.hit_log10_p(h) / s2.LOG10_2 + 24.0 - math.log2(max(int(n_known), 1)) for h in dp)
-    net = integrity_bits(sync, n_win, k)
+    check = 24.0 - math.log2(max(int(n_known), 1))
+    net = joint_from([Event(0.0, 0.0, 0.0, 0.0, log10_p=s2.hit_log10_p(h), bits=check) for h in dp], n_win, n_win)
     ok = sum(1 for h in hs if h.get("crc_ok"))
     if ok:
         net += integrity_bits(16 * ok, max(crc_tried, ok), ok)

@@ -27,7 +27,7 @@ from collections import Counter
 import numpy as np
 
 from ..backend import to_host
-from . import detect, ofdm_verify, psdu
+from . import detect, ofdm_verify, ppdu, psdu
 from .frames import FrameSummary
 
 SIG_BITS = {"ht": 8, "vht": 8, "he": 4, "eht": 4}
@@ -46,9 +46,39 @@ def _pick(fe, idx: list, max_n: int) -> list:
     return i[order[:max_n]].tolist()
 
 
-def confirm(fe, group: str, idx_pass: list | None = None, max_psdus: int = MAX_PSDUS, fc: float = 0.0) -> dict:
+def in_spans(fe, idx: list, spans) -> list[bool]:
+    """For each PPDU index: does its span (L-STF start to its end per L-SIG, s from the cut's start) overlap one of
+    `spans` ((t0, t1) s from the cut's start, merged)?"""
+    if not idx or not spans:
+        return [False] * len(idx)
+    i = np.asarray(idx, dtype=np.int64)
+    t0 = np.asarray(fe.host("stf_start"))[i] / ppdu.FS
+    t1 = np.asarray(fe.host("end"))[i] / ppdu.FS
+    sp = sorted(spans)
+    starts = np.array([a for a, _ in sp])
+    ends = np.maximum.accumulate(np.array([b for _, b in sp]))
+    j = np.searchsorted(starts, t1, side="left") - 1                   # the last span starting before the PPDU ends
+    return [bool(jj >= 0 and ends[jj] > a) for jj, a in zip(j.tolist(), t0.tolist())]
+
+
+def pick_in_spans(fe, idx: list, max_n: int, spans=None, order=None) -> list:
+    """File mode (phase 6B round 2): every PPDU inside the detector's boxes (`spans`, the cut's time) is decoded, and
+    `max_n` more of the others, chosen by `order` (default _pick: lowest rate, then shortest). Without spans (the whole-
+    band search of the live loop) this is `order(fe, idx, max_n)`: the cap as before."""
+    order = order or _pick
+    if not spans:
+        return order(fe, idx, max_n)
+    inside = in_spans(fe, idx, spans)
+    a = [i for i, f in zip(idx, inside) if f]
+    rest = [i for i, f in zip(idx, inside) if not f]
+    return sorted(a) + order(fe, rest, max_n)
+
+
+def confirm(fe, group: str, idx_pass: list | None = None, max_psdus: int = MAX_PSDUS, fc: float = 0.0, spans=None) -> dict:
     """The checks of a format group on the front end's PPDUs: SIG CRC triple, FCS triple, decoded MPDUs; `events`
-    (every check that passed, placed around the cut's centre fc) and `search` (the checks tried) for check_events."""
+    (every check that passed, placed around the cut's centre fc) and `search` (the checks tried) for check_events.
+    `spans` (file mode: the detector's boxes on this channel, the cut's time): the PSDUs inside them are all decoded,
+    max_psdus more elsewhere (pick_in_spans)."""
     ev = ofdm_verify.format_evidence(fe, group)
     out = {"group": group, "n_class": ev["n_class"], "k_sig": ev["k"], "sig": None, "fcs": None, "results": [],
            "summary": FrameSummary(), "events": [], "search": {}}
@@ -66,7 +96,7 @@ def confirm(fe, group: str, idx_pass: list | None = None, max_psdus: int = MAX_P
     elif group == "ht":
         decodable = ev["idx"] if idx_pass is None else idx_pass
     if decodable:
-        res = psdu.decode(fe, _pick(fe, decodable, max_psdus))
+        res = psdu.decode(fe, pick_in_spans(fe, decodable, max_psdus, spans))
         out["results"] = res
         tried = sum(r.n_fcs_tried for r in res)
         passed = sum(len(r.mpdus) for r in res)

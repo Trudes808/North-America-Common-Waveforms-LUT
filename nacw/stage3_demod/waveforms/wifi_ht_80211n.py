@@ -34,7 +34,7 @@ def check_events(events, search):
 def decode(iq, fs: float, fc: float, handoff: dict | None = None) -> DemodResult:
     t0 = time.time()
     fe = handoff["_fe"] if handoff is not None and "_fe" in handoff else s2.search(iq, fs)
-    c = ofdm_demod.confirm(fe, GROUP, fc=fc)
+    c = ofdm_demod.confirm(fe, GROUP, fc=fc, spans=handoff.get("box_spans") if handoff is not None else None)
     d = DemodResult(WAVEFORM_ID)
     triples = [t for t in (c["sig"], c["fcs"]) if t is not None]
     d.n_ok, d.n_tried = sum(t[2] for t in triples), sum(t[1] for t in triples)

@@ -12,7 +12,8 @@ Stage-2 verifier (see nacw/stage2_verify/base.py for the conventions):
                       and 16 zero-bits of the sync, the bit rate (the rate whose bit grid best fits the zero crossings
                       of the burst after the sync, scanned over +-4 %) and the framing (sync at the burst start, burst
                       length 276 / 420 / 4452 bits)
-  VERIFIER            Uat978Verifier
+  VERIFIER            Uat978Verifier; its handoff carries every hit, the front end and the windows searched (the
+                      stage-3 joint form's N, path A's; HIT_LOG10_P is path A's per-window term)
 
 A sync occurrence counts only when it is CONSISTENT: deviation inside DEV_RANGE_HZ and the measured bit rate within
 RATE_TOL of 1.041667 Mbit/s with a crossing coherence >= COH_MIN (crossings off the bit grid give ~1 / sqrt(number),
@@ -54,7 +55,7 @@ from ...core.dsp.fsk import FskFront, find_sync, lowpass, n_windows
 from ...core.dsp.resample import resample_to
 from ...core.dsp.segments import run_labels, segment_median, segment_sum
 from ...core.events import burst_index, span_event
-from ..base import LOG10_2, Verifier, log10_pattern_pfa
+from ..base import LOG10_2, Verifier, log10_pattern_p, log10_pattern_pfa
 
 WAVEFORM_ID = "uat_978"
 
@@ -85,6 +86,8 @@ FRAME_START_TOL = 6                             # bits between the burst start a
 FRAME_LEN_TOL = 10                              # bits between the burst length and a UAT frame length
 MIN_SEP_SYM = 200                               # one hit per transmission
 OCCUPIED_HZ = 1.3e6                             # an event's band: the UAT receive channel (bandwidth_hz)
+# a hit's own per-window term in path A: 4 patterns x ball(36, SYNC_MAX_ERR) / 2^36 (21.1 bits); the stage-3 joint form's p
+HIT_LOG10_P = log10_pattern_p(SYNC_LEN, SYNC_MAX_ERR) + math.log10(N_PATTERNS)
 
 
 @dataclass
@@ -216,10 +219,15 @@ def search(fe: UatFront) -> tuple[list[dict], int]:
             continue
         merged.append(h)
     hits = merged
-    n_win = n_windows(fe.start, fe.end, UAT_SPS, UAT_SPS, SYNC_LEN)
+    n_win = search_windows(fe)
     if hits:
         _measure(fe, soft, hits)
     return hits, n_win
+
+
+def search_windows(fe: UatFront) -> int:
+    """The windows `search` tests on this front end: 36-bit windows inside the (padded) bursts x 4 bit phases."""
+    return n_windows(fe.start, fe.end, UAT_SPS, UAT_SPS, SYNC_LEN)
 
 
 def _measure(fe: UatFront, soft, hits: list[dict]) -> None:
@@ -361,7 +369,7 @@ class Uat978Verifier(Verifier):
         else:
             ev = f"no UAT sync in {len(fe.start)} bursts"
         return self.result(pfa, score=float(len(cons)), evidence=ev, measurements=meas,
-                           handoff={"hits": hits, "_front_end": fe}, events=events, search=size)
+                           handoff={"hits": hits, "_front_end": fe, "windows": max(int(n_win), 1)}, events=events, search=size)
 
 
 VERIFIER = Uat978Verifier()

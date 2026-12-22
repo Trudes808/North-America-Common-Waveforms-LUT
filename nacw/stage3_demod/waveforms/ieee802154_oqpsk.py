@@ -11,11 +11,17 @@ auxiliary security header after the addressing fields (Security Control: level b
 4 ENC, 5-7 ENC-MIC-32/64/128 -, key identifier mode bits 3-4, frame-counter suppression bit 5; 4-byte frame counter;
 key identifier of 0 / 1 / 5 / 9 bytes). Without a verifier result it runs the stage-2 front end and search itself.
 
-Integrity: 16 FCS bits per passing frame, net of the frames tried (one alignment per preamble + SFD hit):
-integrity_bits(16 n_ok, n_tried, n_ok). One frame (16 bits) stays VERIFIED; two passing frames confirm. A PSDU of
-zeros passes a zero-init CRC whatever its length, so all-zero PSDUs are tried but never pass.
-Events (phase 5F): one per frame whose FCS passes, 16 bits, over its PPDU (its PHR length) on its own carrier, with
-its PAN id as identity; search = the frames tried. check_events is the base form (integrity_from, one frame is ok).
+Integrity (phase 6B round 2, the joint form of nacw/stage3_demod/base.py): every frame whose FCS passes was located by
+the verifier's preamble + SFD (319 differential chips within 80 errors, 2 polarities: p = 2 ball(319, 80) / 2^319 =
+10^-18.8 per window, -log2 p = 62.5 bits: s2.HIT_LOG10_P) and its FCS (c = 16) was checked at m = 1 hypothesis there
+(the hit's chip phase and polarity, the length its PHR gives: FCS_TRIES); k such frames among the N windows of the
+verifier's search (319-chip windows x 4 chip phases, s2.search) are worth sum (16 + 62.5) - log2 C(N, k) bits. One
+frame: 78.5 - log2 N, 60.6 bits in the 30 ms test record (N = 2.4e5), about 55.6 in 1 s (N = 7.6e6): one frame
+confirms. Before: 16 n_ok - log2 C(n_tried, n_ok), so one frame stayed VERIFIED (12.4 bits for 12 frames tried).
+A PSDU of zeros passes a zero-init CRC whatever its length, so all-zero PSDUs are tried but never pass.
+Events (phase 5F): one per frame whose FCS passes, 16 bits with its hit's sync term (log10_p, stats["check_tries"]),
+over its PPDU (its PHR length) on its own carrier, with its PAN id as identity; search = the frames tried ("tried")
+and the verifier's windows ("windows"). check_events is the base joint form (one frame is ok).
 Payload: ENCRYPTED (level named) when a passing frame's Security Enabled bit is set with a level that includes
 encryption (4-7); CLEAR otherwise: MAC payload not MAC-encrypted (MIC-only levels authenticate in the clear).
 Upper-layer security (Zigbee NWK frame control 0x0200, Thread MLE) is not read and is said so.
@@ -37,7 +43,7 @@ from ...core.backend import to_host, xp_of
 from ...core.fec.crc import crc16_kermit
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import ieee802154_oqpsk as s2
-from ..base import Demodulator, integrity_bits, usable_handoff  # noqa: F401  (integrity_bits: the figure check_events reproduces)
+from ..base import Demodulator, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 
@@ -57,6 +63,7 @@ FRAME_TYPES = {0: "beacon", 1: "data", 2: "ack", 3: "cmd", 4: "reserved", 5: "mu
 SEC_LEVELS = {0: "none", 1: "MIC-32", 2: "MIC-64", 3: "MIC-128", 4: "ENC", 5: "ENC-MIC-32", 6: "ENC-MIC-64", 7: "ENC-MIC-128"}
 KEY_ID_LEN = {0: 0, 1: 1, 2: 5, 3: 9}
 MAX_SYMBOLS = 2 + 2 * 127
+FCS_TRIES = 1                      # FCS hypotheses per located frame (the joint form's m): its hit's phase and polarity
 
 
 def _zb_symbols_from_diff(dc: np.ndarray, start: int, n_sym: int) -> tuple[np.ndarray, np.ndarray]:
@@ -156,14 +163,15 @@ def _gather_chips(chips, hits: list[dict]) -> np.ndarray:
 
 def decode_zigbee(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
     """802.15.4 frames: from the verifier's preamble + SFD hits (handoff) or a fresh stage-2 search. Every frame whose
-    FCS passes is one event (16 bits, its PPDU, its carrier at fc + the measured offset)."""
+    FCS passes is one event (16 bits with its hit's sync term, its PPDU, its carrier at fc + the measured offset)."""
     t0 = time.time()
     d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_front_end" in handoff:
         fe, hits = handoff["_front_end"], handoff.get("hits", [])
+        n_win = int(handoff["windows"]) if "windows" in handoff else s2.search_windows(fe)
     else:
         fe = s2.front_end(y, fs)
-        hits, _ = s2.search(fe)
+        hits, n_win = s2.search(fe)
     chips = s2.diff_chips(fe.y)
     C = _gather_chips(chips, hits)
     frames, n_ok = [], 0
@@ -189,9 +197,11 @@ def decode_zigbee(y, fs: float, handoff: dict | None = None, fc: float = 0.0) ->
         spans.append(32 * (12 + 2 * length))
         idents.append({"pans": [fr["pan"]]} if fr.get("pan") else {})
     d.n_ok = n_ok
-    d.events = s2.hit_events(fe, passed, fc, kind="frame", bits=16.0, spans=spans, identities=idents)
-    d.search = {"tried": d.n_tried}
-    # = integrity_bits(16 n_ok, n_tried, n_ok), ok with one frame: the band and a track's own frames count alike
+    d.events = s2.hit_events(fe, passed, fc, kind="frame", log10_p=s2.HIT_LOG10_P, bits=16.0, spans=spans, identities=idents)
+    for e in d.events:
+        e.stats["check_tries"] = FCS_TRIES
+    d.search = {"tried": d.n_tried, "windows": max(int(n_win), 1)}
+    # the joint form: sum (16 + 62.5) - log2 C(N, n_ok), ok with one frame: the band and a track's own frames alike
     d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     pans = sorted({fr["pan"] for fr in frames if fr.get("pan")})
     secured = [fr for fr in frames if fr["security"]["enabled"]]
@@ -235,12 +245,14 @@ class Ieee802154Oqpsk(Demodulator):
     oversample = s2.VERIFIER.oversample
     centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = 4.0
-    integrity = "FCS (CRC-16/KERMIT) over the PSDU after preamble + SFD: 16 bits per passing frame net of the frames tried"
+    integrity = ("FCS (CRC-16/KERMIT) over the PSDU after preamble + SFD, in the joint form: 16 bits per passing frame plus its "
+                 "preamble + SFD term (62.5 bits), net of log2 C(N, k) over the verifier's windows")
     open_fields = ("carrier_offset_hz", "bursts", "frames", "pans", "frames_secured", "security_levels")
     encryption = ("MAC Frame Control Security Enabled bit (0x0008) and the auxiliary security header's level (4-7 include "
                   "encryption) and key identifier mode; upper-layer (Zigbee NWK / Thread MLE) security is not read")
     sources = ("IEEE 802.15.4-2020 clauses 7, 9, 12", "gr-ieee802-15-4 lib/packet_sink.cc (a210b11)")
     evidence_form = "events"            # one event per frame whose FCS passes (16 bits); the base check_events
+    joint_form = True                   # each frame event carries its hit's sync term (s2.HIT_LOG10_P, FCS_TRIES)
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_zigbee(iq, fs, usable_handoff(ver, fc, fs), fc=fc)

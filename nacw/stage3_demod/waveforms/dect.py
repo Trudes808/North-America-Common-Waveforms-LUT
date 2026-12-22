@@ -14,6 +14,11 @@ Integrity: 16 check bits per A-field that passes, net of every hypothesis tried 
 n_tried, n_ok). One A-field stays `weak` (VERIFIED); two or more may confirm.
 Events (phase 5F): one per hit whose A-field passes (16 bits), over its packet on its burst's carrier, with the RFPI of
 an RFP Nt tail as identity; search = the hypotheses tried; check_events: the integrity form, weak below two A-fields.
+Not in the joint form (phase 6B round 2, nacw/stage3_demod/base.py): the sync term the verifier counts is the 16-bit
+sync word within 2 errors, 2 patterns (p = 2 ball(16, 2) / 2^16 per window: 7.9 bits; the 1010 preamble is not
+counted), below the window penalty log2 N of its search (32-bit windows inside bursts x 4 phases: 12.2 bits at the
+test record's N = 4692, about 17 for one second of an active base), so one A-field would be worth 16 - log2 2 + 7.9 -
+log2 N = 10.7 bits there against 16 - log2(6 tried) = 13.4 in the integrity form, and three 34.7 against 43.7.
 Not done: the B-field X-CRC (4 bits over sampled bits, descrambling by frame number) is not checked, and the
 B-field (voice / data) is not read. Encryption has no per-burst flag in DECT: it is switched on by an MT
 "encryption control" message, which is not decoded here, so the encryption state is "not read".

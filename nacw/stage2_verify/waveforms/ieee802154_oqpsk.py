@@ -14,7 +14,8 @@ Stage-2 verifier (conventions: nacw/stage2_verify/base.py; pattern: waveforms/bl
                       PHR length that follows the SFD) is dropped: a run of zero symbols inside a frame (short address
                       0x0000) or of any symbol s <= 7 (symbol 0 rotated by 4 s chips) mimics the preamble.
                       Returns (hits, windows searched).
-  VERIFIER            Ieee802154Verifier: verified when the frames are too many for chance.
+  VERIFIER            Ieee802154Verifier: verified when the frames are too many for chance; its handoff carries the
+                      hits, the front end and the windows searched (the stage-3 joint form's N).
   hit_events(fe, ..)  one core.types.Event per frame (phase 5F): its PPDU (preamble to the end the PHR length gives),
                       on its own carrier (front-end offset + the hit's residual), CHANNEL_HZ wide, term HIT_LOG10_P.
 
@@ -150,12 +151,18 @@ def diff_chips(y):
     return (z[: n * ZB_SPS].reshape(n, ZB_SPS).T.imag > 0).astype(xp_of(y).uint8)
 
 
+def search_windows(fe: FskFront) -> int:
+    """The windows `search` tests on this front end: 319-chip windows of the record x 4 chip phases (per polarity)."""
+    st, en = whole_record(fe)
+    return n_windows(st, en, ZB_SPS, ZB_SPS, len(SYNC_TEMPLATE))
+
+
 def search(fe: FskFront) -> tuple[list[dict], int]:
     """Preamble + SFD hits (one per frame) with their chip errors and residual carrier offset. Returns (hits,
     windows searched per polarity)."""
     chips = diff_chips(fe.y)
     st, en = whole_record(fe)
-    n_win = n_windows(st, en, ZB_SPS, ZB_SPS, len(SYNC_TEMPLATE))
+    n_win = search_windows(fe)
     if chips.shape[-1] < len(SYNC_TEMPLATE):
         return [], n_win
     hits = find_sync_bank(chips, SYNC_BANK, SYNC_MAX_ERR, ZB_SPS, st, en, 1, min_sep_sym=MIN_PPDU_CHIPS)
@@ -248,8 +255,8 @@ class Ieee802154Verifier(Verifier):
         events = hit_events(fe, hits, fc, log10_p=HIT_LOG10_P)
         size = {"n": max(n_win, 1)}
         if not k:
-            return self.result(None, 0.0, f"no preamble + SFD in {len(fe.start)} bursts", meas, {"hits": [], "_front_end": fe},
-                               events=events, search=size)
+            return self.result(None, 0.0, f"no preamble + SFD in {len(fe.start)} bursts", meas,
+                               {"hits": [], "_front_end": fe, "windows": max(n_win, 1)}, events=events, search=size)
         pfa = self.bound_events(events, size)          # (2 N p)^k / k! = log10_pattern_pfa(319, 80, N, k, 2)
         res = float(np.median([h["residual_hz"] for h in hits]))
         meas.update({"carrier_offset_hz": round(fe.f_off + res), "chip_errors": [h["n_err"] for h in hits[:12]],
@@ -257,8 +264,8 @@ class Ieee802154Verifier(Verifier):
         med = int(np.median([h["n_err"] for h in hits]))
         ev = (f"{k} preamble + SFD 0xA7 (<= {SYNC_MAX_ERR} of 319 chip errors, median {med}) "
               f"in {n_win} windows x 2 polarities, log10 Pfa {pfa:.1f}")
-        return self.result(pfa, score=float(k), evidence=ev, measurements=meas, handoff={"hits": hits, "_front_end": fe},
-                           events=events, search=size)
+        return self.result(pfa, score=float(k), evidence=ev, measurements=meas,
+                           handoff={"hits": hits, "_front_end": fe, "windows": max(n_win, 1)}, events=events, search=size)
 
 
 VERIFIER = Ieee802154Verifier()

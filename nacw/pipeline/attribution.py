@@ -214,6 +214,24 @@ def restrict_verify(v: VerifyResult, events: list[Event], scope: str) -> VerifyR
                    handoff=dict(v.handoff))
 
 
+def own_channel_payload(d: DemodResult, events: list[Event]) -> tuple | None:
+    """(payload, encryption) of the channel that holds most of these events, for a result merged over several channels
+    (Demodulator.merge_channels lists each channel's own in fields["channels"]); None for a one-channel result. A
+    merged result keeps its first channel's payload, which need not be where a box's or a track's own frames are."""
+    chans = [c for c in (d.fields or {}).get("channels") or [] if isinstance(c, dict) and "payload" in c]
+    if len(chans) < 2 or not events:
+        return None
+    votes: dict[int, int] = {}
+    for e in events:
+        j = min(range(len(chans)), key=lambda i: abs(float(chans[i]["fc_hz"]) - e.fc))
+        votes[j] = votes.get(j, 0) + 1
+    c = chans[max(votes, key=lambda j: (votes[j], chans[j].get("ok", False)))]
+    try:
+        return Payload(c["payload"]), c.get("encryption", "")
+    except ValueError:
+        return None
+
+
 def restrict_demod(d: DemodResult, events: list[Event], scope: str) -> DemodResult:
     """The demod result of a subset of its passed checks: the waveform's check_events with the whole search. Without an
     own pass the payload / encryption / variant read on the band are not the track's: they are cleared."""
@@ -228,6 +246,10 @@ def restrict_demod(d: DemodResult, events: list[Event], scope: str) -> DemodResu
     out = replace(d, ok=ok, weak=weak, integrity_bits=float(bits), n_ok=len(events), evidence=ev, events=list(events), fields=fields)
     if not ok:
         out.payload, out.encryption, out.variant, out.depth = Payload.NOT_ATTEMPTED, "", "", ("D1" if events else "")
+    else:
+        pe = own_channel_payload(d, events)
+        if pe is not None:
+            out.payload, out.encryption = pe
     return out
 
 
