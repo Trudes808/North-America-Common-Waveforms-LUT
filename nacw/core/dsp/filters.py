@@ -19,7 +19,7 @@ from functools import lru_cache
 import numpy as np
 
 from ..backend import signal_of, xp_of
-from ._util import fft_len, fft_of, flat, unflat
+from ._util import conv_len, fft_of, flat, unflat
 
 
 # ------------------------------------------------------------------------------------------------ design
@@ -112,7 +112,7 @@ def fir_filter(x, h, mode: str = "same", max_bytes: int = 1 << 30, method: str =
         return unflat(out, bshape)
     F = fft_of(x2)
     nfull = N + L - 1
-    nfft = fft_len(nfull)
+    nfft = conv_len(nfull, F)
     if mode == "same":
         a, n_out = (L - 1) // 2, N
         if L > N:                                    # np.convolve returns max(N, L) samples

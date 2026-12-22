@@ -4,8 +4,8 @@ Batch convention: every primitive takes arrays of shape `(..., N)`; internally t
 one batch axis `(B, N)` with `flat()` and restored with `unflat()`. Per-row parameters are scalars or arrays of
 the batch shape, turned into `(B,)` device arrays by `per_row()`.
 
-FFT lengths come from `fft_len(n)` on both backends (SciPy's rule), so a padded length, and any frequency grid built
-on it, is the same on the host and the device.
+FFT lengths that set a grid come from `fft_len(n)` on both backends (SciPy's rule), so the grid is the same on the host
+and the device; linear convolutions take each backend's fastest length (`conv_len`), which changes only rounding.
 
 FFTs go through `fft_of(x)`: `scipy.fft` on NumPy and `cupyx.scipy.fft` on CuPy. On this platform (CuPy 14.3,
 CUDA 13) `cupy.fft.ifft` / `irfft` first offer the transform to nvmath-python, whose plan fails with
@@ -25,6 +25,15 @@ if HAVE_CUPY:
     import cupy as _cp
 else:  # pragma: no cover
     _cp = None
+
+
+def conv_len(n: int, F) -> int:
+    """The padded FFT length of a LINEAR convolution or correlation (zero-padded past the support, so the result does
+    not depend on the length except in rounding): each backend's own fastest length, `F.next_fast_len(n)` of the FFT
+    module `F` (`fft_of`). On the host this is SciPy's rule, exactly `fft_len`; on the device cupyx's 7-smooth rule,
+    which cuFFT runs 1.0x to 1.6x faster than the 11-smooth length (measured, phase 8S). Where a length sets a grid
+    (a periodogram's bins) use `fft_len`, the same on both backends."""
+    return int(F.next_fast_len(int(n)))
 
 
 _DEVICE_CONST: "OrderedDict" = None

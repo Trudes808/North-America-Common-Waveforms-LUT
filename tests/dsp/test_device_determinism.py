@@ -1,4 +1,4 @@
-"""Phase 8S, item 1: the two backends agree by construction (nacw/core/dsp/_util.fft_len, ragged.bincount_sum,
+"""Phase 8S, item 1: the two backends agree by construction (nacw/core/dsp/_util.fft_len where a length sets a grid, ragged.bincount_sum,
 dsss.fold_phase / _fold_sums / _prefix_max), and the device results do not change from call to call.
 
 Host tests pin that the host path is exactly what it was (the FFT length rule is SciPy's, `bincount_sum` is

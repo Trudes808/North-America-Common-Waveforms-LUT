@@ -87,7 +87,7 @@ from functools import lru_cache
 import numpy as np
 
 from ..backend import xp_of
-from ._util import fft_len, fft_of, flat, per_row, unflat
+from ._util import conv_len, fft_of, flat, per_row, unflat
 
 BARKER_CHIP_RATE = 11.0e6          # catalog wifi_80211b_dsss: chip_rate_hz
 BARKER_SYMBOL_RATE = 1.0e6         # catalog wifi_80211b_dsss: symbol_rate_hz (11 chips per symbol)
@@ -202,7 +202,7 @@ def _corr_valid(x2, taps_xp, et: float, max_bytes: int):
     B, N = x2.shape
     L = taps_xp.shape[-1]
     W = N - L + 1
-    nfft = fft_len(N)
+    nfft = conv_len(N, F)
     T = xp.conj(F.fft(taps_xp.astype(xp.complex64), n=nfft)) / np.float32(et)
     out = xp.empty((B, W), dtype=xp.complex64)
     step = max(1, int(max_bytes // max(nfft * 8 * 3, 1)))
