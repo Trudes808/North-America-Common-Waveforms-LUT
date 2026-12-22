@@ -372,7 +372,7 @@ class AtscTv(Demodulator):
         if fe is None:
             fe = s2.front_end(iq, fs)
             h = None
-        return demod_front_end(fe, h, fs=fs, fc=fc)
+        return demod_front_end(fe, h, row=int(h.get("_fe_row", 0)) if h is not None else 0, fs=fs, fc=fc)   # phase 8P: a batched front end's row
 
 
 DEMODULATOR = AtscTv()

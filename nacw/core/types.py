@@ -224,6 +224,21 @@ class DemodResult:
 
 
 @dataclass
+class StageRow:
+    """One (emission, carrier) a stage is asked about: one row of a batch (phase 8P; Verifier.verify_rows,
+    Demodulator.demod_rows). The row's samples are row r of the batch's X, its first `n_valid` samples (the rest is zero
+    padding); `t_start` is the cut's start time in the source (the third value of Emission.extract_cached), which the
+    caller's place() applies to the row's result."""
+
+    em: Emission                      # box, window, meta (spans, track); its cache holds the row's cut, as for verify()
+    fc: float                         # carrier centre of this row (one of Verifier.centres(em) / Demodulator.centres(em, ver))
+    t_start: float = 0.0
+    n_valid: int = 0
+    cand: Candidate | None = None
+    ver: VerifyResult | None = None   # stage 3 only: the row's own verify result (its handoff, usable_handoff)
+
+
+@dataclass
 class Classification:
     """What the cascade concluded about one emission."""
 
