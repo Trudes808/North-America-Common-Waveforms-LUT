@@ -279,7 +279,7 @@ class Channelizer:
                 buf[a - s: b - s] = x
         else:
             buf = xp.zeros(CHUNK, dtype=xp.complex64)
-        X = xp.fft.fft(buf)
+        X = _fft_row(buf, xp)
         if X.dtype != xp.complex64:
             X = X.astype(xp.complex64)
         self.stats["chunk_ffts"] += 1
@@ -320,6 +320,17 @@ def _req(r) -> tuple:
             raise ValueError(f"a band request is (f_center, bw[, oversample[, t0[, t1]]]), got {r!r}")
         return tuple(r)
     return (r.f_center, r.bw, getattr(r, "oversample", 2.5), getattr(r, "t0", 0.0), getattr(r, "t1", None))
+
+
+def _fft_row(a, xp):
+    """Forward FFT of one chunk, through `cupyx.scipy.fft` on CuPy for the reason given in _ifft_rows: `cupy.fft.fft` is
+    offered to nvmath-python first too, and where nvmath refuses to start (phase 9L, this machine: its driver / library
+    version check fails) every call pays 1.4-2.2 ms for the refusal before the same cuFFT plan runs in 0.14 ms. Identical
+    values."""
+    if xp is np:
+        return np.fft.fft(a)
+    import cupyx.scipy.fft as cfft
+    return cfft.fft(a)
 
 
 def _ifft_rows(a, xp):

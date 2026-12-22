@@ -39,6 +39,8 @@ import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+import numpy as np
+
 from ..core import registry
 from ..core.sigmf_io import ALTERNATIVES_SEP, ESTIMATE_PREFIX
 from ..core.types import Level
@@ -314,7 +316,9 @@ class Entry:
     footprints: list[Footprint]
     params: Params
     state: str = "pending"                 # pending | settled | parked
-    stage: str = "unmeasured"              # pending entries: unmeasured (no stage 1 yet) | measured
+    stage: str = "unmeasured"              # pending entries: sighted (placed by its box's geometry alone, waiting for a search of its
+                                           # channel: no IQ looked at, level DETECTED) | unmeasured (no stage 1 yet) | measured |
+                                           # swept (verified by a channel search, waiting for a longer one)
     channel: tuple | None = None           # (centre Hz, width Hz) placed by a verifier / demodulator, or None
     carrier: tuple | None = None           # licensed carrier (CARRIER_MAX_HZ): (centre Hz, occupied width Hz), its fragments' band
     label: str = "signal"                  # bare label ("FM_broadcast", "A|B" for an open tie); written via label_text
@@ -344,6 +348,8 @@ class Entry:
     children: dict = field(default_factory=dict)           # wide box: summary of its sub-channels
     kind: str = "detection"                                # detection | child
     reached: dict = field(default_factory=dict)            # level / state -> stream time first reached (time to label)
+    sighting: dict = field(default_factory=dict)           # what the box's geometry admits (pipeline.intake; no IQ): {admits: record
+                                                           # labels, waveforms, searched: waveforms its channels were searched for, low}
     absent: dict = field(default_factory=dict)             # co-resident waveforms tried and not found: {waveform: {t, n, why}}
 
     # ------------------------------------------------------------------ geometry
@@ -511,6 +517,42 @@ def keep_identity(fields: dict | None) -> dict:
     return out
 
 
+# =========================================================================================== the gate's index
+class FootprintIndex:
+    """The footprints of every entry as sorted arrays (phase 9L): `match(boxes)` answers Ledger.geometry_match's question
+    (Entry.same_footprint, whatever the state) for a whole frame of boxes in one array comparison, instead of asking every
+    entry for every detection. Built from the ledger as it is; Ledger.footprint_index() rebuilds it when an entry or a
+    footprint was added or removed."""
+
+    def __init__(self, entries: list[Entry], tol: Tolerances):
+        self.tol, self.entries = tol, entries
+        rows = [(0.5 * (fp.f_lo + fp.f_hi), fp.f_hi - fp.f_lo, fp.bin_hz, i) for i, e in enumerate(entries) for fp in e.footprints]
+        rows.sort(key=lambda r: r[0])
+        a = np.array(rows, dtype=np.float64).reshape(-1, 4)
+        self.fc, self.bw, self.bin, self.owner = a[:, 0], a[:, 1], a[:, 2], a[:, 3].astype(np.int64)
+
+    def match(self, f_lo, f_hi, bin_hz) -> list[list[Entry]]:
+        """Per box, the entries one of whose footprints is that box (ledger order)."""
+        f_lo, f_hi, bin_hz = (np.atleast_1d(np.asarray(v, dtype=np.float64)) for v in (f_lo, f_hi, bin_hz))
+        out: list[list[Entry]] = [[] for _ in f_lo]
+        if not len(self.fc) or not len(f_lo):
+            return out
+        t = self.tol
+        fc, bw = 0.5 * (f_lo + f_hi), f_hi - f_lo
+        b = np.maximum(bin_hz[:, None], self.bin[None, :])
+        w = np.maximum(bw[:, None], self.bw[None, :])
+        ok = (np.abs(fc[:, None] - self.fc[None, :]) <= np.maximum(t.fc_bins * b, t.fc_frac * w)) \
+            & (np.abs(bw[:, None] - self.bw[None, :]) <= np.maximum(t.bw_bins * b, t.bw_frac * w))
+        i, j = np.nonzero(ok)
+        seen: list[set] = [set() for _ in out]
+        for k, o in zip(i.tolist(), self.owner[j].tolist()):
+            seen[k].add(o)
+        for k, s in enumerate(seen):
+            if s:                                        # as Ledger.overlap: the entry's span meets the box
+                out[k] = [e for e in (self.entries[o] for o in sorted(s)) if e.span()[0] < f_hi[k] and e.span()[1] > f_lo[k]]
+        return out
+
+
 # =========================================================================================== the ledger
 class Ledger:
     """Entries keyed by absolute RF; stacks per spot; the geometry and novelty tests; ageing; save / load."""
@@ -521,6 +563,7 @@ class Ledger:
         self.stale_after_s = float(stale_after_s)
         self.expire_after_s = expire_after_s
         self._next = 0
+        self._index: tuple | None = None
 
     # ------------------------------------------------------------------ bookkeeping
     def new_id(self) -> str:
@@ -592,6 +635,14 @@ class Ledger:
             if best is None or (int(e.level), e.detections) > (int(best.level), best.detections):
                 best = e
         return best
+
+    def footprint_index(self) -> FootprintIndex:
+        """The index over the entries' footprints, rebuilt when an entry came or went or a footprint changed."""
+        es = list(self.entries.values())
+        key = (len(es), self._next, es[0].eid if es else "", sum([e.__dict__.get("_fpv", 0) + len(e.footprints) for e in es]))
+        if self._index is None or self._index[0] != key or self._index[1].entries != es:
+            self._index = (key, FootprintIndex(es, self.tol))
+        return self._index[1]
 
     def same_channel(self, waveform_id: str, centre_hz: float, exclude: str = "") -> Entry | None:
         """An entry that already verified this waveform on this channel (merge-on-verify), the best level first."""
@@ -668,12 +719,13 @@ class Ledger:
                 rows.append({"spot": gi, "spot_lo_mhz": round(lo / 1e6, 6), "spot_hi_mhz": round(hi / 1e6, 6), "stack": len(g),
                              "entry": e.eid, "fc_mhz": round(e.fc / 1e6, 6), "bw_khz": round((e.channel[1] if e.channel else e.params.bw_hz) / 1e3, 2),
                              "label": e.label_text, "level": e.level.name.lower(), "confidence": round(e.confidence, 3),
-                             "state": e.state + (" (stale)" if e.stale else ""), "library_entry": e.library_entry, "waveform": e.waveform_id,
+                             "state": e.state + (" (stale)" if e.stale else "") + (f" ({e.stage})" if e.state == "pending" and e.stage != "measured" else ""), "library_entry": e.library_entry, "waveform": e.waveform_id,
                              "alternatives": ALTERNATIVES_SEP.join(e.alternatives), "identity": json.dumps(e.identity, default=str) if e.identity else "",
                              "payload": e.payload if e.level >= Level.VERIFIED else "", "detections": e.detections, "attempts": len(e.attempts),
                              "work_s": round(e.stage1_s + e.stage23_s, 2), "first_seen_s": round(e.first_seen, 3), "last_seen_s": round(e.last_seen, 3),
                              "parent": e.parent, "children": json.dumps(e.children, default=str) if e.children else "", "kind": e.kind,
                              "absent": ";".join(f"{w}x{a.get('n', 1)}" for w, a in sorted(e.absent.items())),
+                             "admits": "|".join(e.sighting.get("admits") or []) if e.level < Level.CANDIDATE else "",
                              "note": e.note[:200]})
         return rows
 
@@ -688,7 +740,7 @@ class Ledger:
 
     def to_markdown(self, path=None, states: tuple = ("settled", "parked", "pending")) -> str:
         cols = ["spot_lo_mhz", "spot_hi_mhz", "stack", "entry", "fc_mhz", "bw_khz", "label", "level", "state", "identity", "detections", "attempts", "work_s",
-                "parent", "absent"]
+                "parent", "absent", "admits"]
         rows = self.table_rows(states)
         lines = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
         prev = None

@@ -400,6 +400,10 @@ def cmd_live(a) -> int:
     (out / "live_replay.json").write_text(json.dumps({"frames": res.frames, "plays": res.plays, "snapshot": live.snapshot()}, default=str))
     if not a.quiet:
         print(f"{sum(p['detections'] for p in res.plays)} detections in {len(res.plays)} plays, {res.wall_s:.0f} s; ledger {summary_counts(live)} -> {out}")
+        k = live.intake_summary()
+        print("intake: " + "; ".join(f"{n} {why}" for why, n in sorted(k["detections"].items(), key=lambda x: -x[1])))
+        print(f"        {k['measured']} entries measured, {k['channels_searched']} channel searches in {k['sweeps']} batches; still queued: "
+              + (", ".join(f"{n} {why}" for why, n in k["queued"].items()) or "nothing"))
     return 0
 
 
