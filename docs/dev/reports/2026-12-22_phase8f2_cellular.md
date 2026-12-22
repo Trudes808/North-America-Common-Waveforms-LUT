@@ -241,3 +241,27 @@ into `mib_starts` / `mib_claims` (same decodes in the same order), `lte_candidat
 - `Verifier.carrier_loop_many` is unused by the family in the end (see files).
 - **Stage figures**: not regenerated: no label, level or box changes on any capture (the pinned rows and box summaries
   reproduce on every engine).
+
+## Addendum (reviewer, 2026-12-22): the live 700 MHz table with no other GPU job
+
+The package's live table overlapped another package's GPU suite. Re-measured on `main` `9bdc131` (both family packages
+merged) with no other GPU process of this project running at the start or end of any run (process list checked; a CPU
+suite of another package was running; load average 454, which on this machine is mostly processes in uninterruptible
+sleep). `tools/evaluate_live_realtime.py --band lte700 --loops 10 --reference-from p7s/rt_r2b/realtime.json`, CuPy
+backend, device stage engine.
+
+| budget | verdict | work / stream | stage 1 | stages 2/3 | reference reached | all by (s) | pending at end |
+|---|---|---:|---:|---:|---|---:|---:|
+| 0.5x | real time | 0.39 | 0.121 | 0.163 | 6/6 | 7.61 | 1 |
+| 1x | real time | 0.37 | 0.089 | 0.102 | 6/6 | 2.62 | 0 |
+| 1x | real time | 0.38 | 0.077 | 0.157 | 6/6 | 3.72 | 0 |
+| 1x | real time | 0.35 | 0.037 | 0.143 | 6/6 | 4.61 | 0 |
+| 2x | real time | 0.28 | 0.023 | 0.040 | 6/6 | 1.18 | 0 |
+
+- The missed channel in one of the package's 1x runs does not reproduce without GPU sharing: three of three 1x runs
+  reach all six reference channels.
+- At 1x, time to all six channels (2.6 to 4.6 s) is the same as the pipeline package measured (2.6 to 4.7 s); stages
+  2 / 3 take 0.10 to 0.16 of the stream.
+- At half budget the band is now real time in the one run taken (6/6 by 7.6 s); the pipeline package's table and this
+  package's shared-GPU runs had it at 3 or 4 of 6.
+
