@@ -215,6 +215,9 @@ class LiveConfig:
     rare_retry_s: float = 600.0           # an absent co-resident waveform its record marks rare (`coexist_rare:`, SAME):
                                           # probed again after this many stream seconds
     coexist_retry_s: float | None = None  # any other absent co-resident waveform (None: never again)
+    group_attempts: bool = True           # phase 8P: the attempts due next that fit the credit run their first ladders together
+                                          # (one batched stage call per waveform and round, pipeline.grouped); False: one by one
+    attempt_group_max: int = 32           # ... at most this many entries per group
 
 
 class WindowSource:
@@ -415,7 +418,8 @@ class LiveClassifier:
                                       "overruns", "dropped", "steps", "splits", "children", "merged_on_verify", "stage1_batches",
                                       "stage1_earlier", "carrier_explained", "merged_into_carrier", "merged_into_channel", "child_checks", "child_check_ok",
                                       "child_check_weak", "child_check_misses", "child_reopened", "child_check_runs",
-                                      "children_stopped", "linked_verified", "linked_confirmed", "linked_searches", "linked_own")}
+                                      "children_stopped", "linked_verified", "linked_confirmed", "linked_searches", "linked_own",
+                                      "grouped_steps", "grouped_attempts", "grouped_redone")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0, "child_checks": 0.0}
         self.linked_s = 0.0                          # of stage23: the identity-linked searches and decodes (_linked)
@@ -742,8 +746,21 @@ class LiveClassifier:
                 self.stats["deferred"] += 1
                 break
             q.popleft()
+            group = [item]
+            if item[0] == "attempt" and self.cfg.group_attempts:
+                # phase 8P: the attempts due next whose expected costs fit the credit go together (_attempt_group)
+                tot = est
+                while q and q[0][0] == "attempt" and len(group) < self.cfg.attempt_group_max:
+                    est2 = self._estimate(q[0])
+                    if tot + est2 > self.credit:
+                        break
+                    group.append(q.popleft())
+                    tot += est2
             t0 = time.perf_counter()
-            self._run(item)
+            if len(group) > 1:
+                self._run_group(group)
+            else:
+                self._run(item)
             dt = time.perf_counter() - t0
             if item[0] != "attempt":                     # intake, spot checks, re-checks and splits change the queues
                 intake, back = deque(), deque()
@@ -751,7 +768,7 @@ class LiveClassifier:
             done[bucket] += dt
             if bucket in self._share:
                 self._share[bucket] = 0.999 * self._share[bucket] + dt          # slowly forgetting totals
-            done["items"] += 1
+            done["items"] += len(group)
             if self.credit < 0:
                 done["overrun"] = True
                 self.stats["overruns"] += 1
@@ -809,6 +826,16 @@ class LiveClassifier:
             self._followup(key)
         self.trace.append({"t": round(self.now, 4), "item": kind, "entry": key if isinstance(key, str) else (key[0] if kind == "sibling" else ""),
                            "s": round(time.perf_counter() - t0, 4)})
+
+    def _run_group(self, group: list[tuple]) -> None:
+        """Attempts of several entries in one go (phase 8P, _attempt_group); one trace row each, the group's time shared."""
+        t0 = time.perf_counter()
+        done = self._attempt_group([key for _, key in group])
+        self.stats["grouped_steps"] += 1
+        self.stats["grouped_attempts"] += len(done)
+        share = (time.perf_counter() - t0) / max(len(group), 1)
+        for kind, key in group:
+            self.trace.append({"t": round(self.now, 4), "item": kind, "entry": key, "s": round(share, 4), "grouped": len(group)})
 
     def _bound_backlog(self) -> None:
         pend = [e for e in self.ledger.entries.values() if e.state == "pending"]
@@ -1289,7 +1316,62 @@ class LiveClassifier:
         t = min((x.t0 - x.src_t0 for x in ev if x.source is src), default=0.0)
         return max(0.0, t - self.cfg.first_pad_s)
 
-    def _attempt(self, eid: str) -> None:
+    def _ladder_dn(self, e: Entry, t: Track, sdw: dict, band: dict):
+        """The stage-1 decision an attempt's ladder starts from: fresh matches (the ladder edits them); an entry verified and
+        waiting for more signal tries only its waveform again."""
+        dn = self._ladder_view(decide_v2(t, sdw, band, self.library, self.cfg.margin))
+        if (e.level == Level.VERIFIED and e.waveform_id and not e.alternatives
+                and any(e.waveform_id in m.entry.get("waveforms", []) for m in dn[1])):
+            dn = self._only(dn, e.waveform_id)
+        return dn
+
+    def _attempt_state(self, e: Entry) -> tuple:
+        """What an attempt's first ladder depends on besides the recording: the entry's state and level, its windows."""
+        return (e.state, e.stage, e.level, e.waveform_id, tuple(getattr(e, "alternatives", None) or ()), len(e.attempts),
+                tuple((round(v.w0, 9), round(v.w1, 9), id(v.base), id(own), tuple(ids)) for v, _, own, ids in self._windows(e)))
+
+    def _attempt_group(self, eids: list[str]) -> list[str]:
+        """Phase 8P: the attempts of one step together. The first window's ladder of every entry runs in lockstep with the
+        others' (pipeline.grouped.run_ladders: one run_stages_many call per waveform and round, cuts of a recording in one
+        extract_many on the device engine); then each entry's attempt finishes on its own result, in queue order, as it
+        would alone (identity links, the entry's other windows, back-off, park, merge). An entry whose state or windows an
+        earlier entry's finish changed (a merge, an absorbed fragment) is attempted again alone, and one that is no longer
+        due is skipped, so the outcome is the one the attempts give one after the other. Returns the entries attempted."""
+        calls, pre = [], {}
+        for eid in eids:
+            e = self.ledger.entries.get(eid)
+            if e is None or e.state != "pending" or eid not in self._s1:
+                continue
+            wins = self._windows(e)
+            if not wins:
+                continue
+            t, sdw, band = self._s1[eid]
+            dn = self._ladder_dn(e, t, sdw, band)
+            calls.append((t, sdw, dn[0], dn[1], wins[0][0], self.cfg.max_protocols, None, dn.alternatives))
+            pre[eid] = [self._attempt_state(e), dn, None, 0.0]
+        t0 = time.perf_counter()
+        res = cascade.apply_ladders(calls) if calls else []
+        share = (time.perf_counter() - t0) / max(len(calls), 1)
+        for eid, r in zip(list(pre), res):
+            pre[eid][2], pre[eid][3] = r, share
+        done = []
+        for eid in eids:
+            if not self._valid(("attempt", eid)):
+                continue                                 # merged, settled or no longer due: as one after the other
+            e = self.ledger.entries[eid]
+            p = pre.get(eid)
+            if p is not None and p[2] is not None and self._attempt_state(e) == p[0]:
+                self._attempt(eid, first=(p[1], p[2], p[3]))
+            else:
+                self.stats["grouped_redone"] += 1 if p is not None else 0
+                self._attempt(eid)
+            done.append(eid)
+        return done
+
+    def _attempt(self, eid: str, first: tuple | None = None) -> None:
+        """One attempt of a pending entry: the ladder on each window of its next attempt (_windows), the best result
+        applied. `first` (phase 8P, _attempt_group): (decision, (best, Classification), seconds) of the first window's
+        ladder, run ahead with the other entries of the step."""
         led = self.ledger
         e = led.entries.get(eid)
         if e is None or e.state != "pending":
@@ -1298,13 +1380,14 @@ class LiveClassifier:
         wins = self._windows(e)
         k = len(e.attempts)
         best_cl, best_win, secs = None, None, 0.0
-        for view, win_s, own, ids in wins:
-            dn = self._ladder_view(decide_v2(t, sdw, band, self.library, self.cfg.margin))   # fresh matches: the ladder edits them
-            if (e.level == Level.VERIFIED and e.waveform_id and not e.alternatives
-                    and any(e.waveform_id in m.entry.get("waveforms", []) for m in dn[1])):
-                dn = self._only(dn, e.waveform_id)        # verified, waiting for more signal: only its waveform is tried again
+        for n_win, (view, win_s, own, ids) in enumerate(wins):
             t0 = time.perf_counter()
-            best, cl = cascade.apply_ladder(t, sdw, dn[0], dn[1], view, self.cfg.max_protocols, None, dn.alternatives)
+            if n_win == 0 and first is not None:
+                dn, (best, cl), ahead = first
+                t0 -= ahead                               # its share of the grouped ladders' time
+            else:
+                dn = self._ladder_dn(e, t, sdw, band)
+                best, cl = cascade.apply_ladder(t, sdw, dn[0], dn[1], view, self.cfg.max_protocols, None, dn.alternatives)
             if self.cfg.identity_links and cl.level < Level.CONFIRMED:
                 cl = self._linked(e, t, sdw, dn, view, cl) or cl
             self._learn_identities(e, cl)

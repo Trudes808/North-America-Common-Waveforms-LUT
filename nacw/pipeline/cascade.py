@@ -193,6 +193,29 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
                               pool, boxes))
 
 
+def apply_ladders(calls: list) -> list:
+    """apply_ladder on many tracks at once (phase 8P: the live loop's attempts of one step): `calls` holds the positional
+    argument tuples of apply_ladder; every ladder runs in lockstep (pipeline.grouped.run_ladders: one batched stage call
+    per waveform and round). Returns apply_ladder's result for each call, in call order."""
+    from .grouped import possible_keys
+    out: list = [None] * len(calls)
+    jobs = []
+    for i, args in enumerate(calls):
+        steps = ladder_steps(*args)
+        try:
+            req = next(steps)
+        except StopIteration as stop:
+            out[i] = stop.value
+            continue
+        t, best, matches, capiq = args[0], args[2], args[3], args[4]
+        cache = args[6] if len(args) > 6 else None
+        alts = args[7] if len(args) > 7 else None
+        jobs.append((i, steps, possible_keys(t, capiq, matches, best, alts) if cache is not None else set(), req))
+    for i, r in run_ladders(jobs).items():
+        out[i] = r
+    return out
+
+
 class StageRequest(tuple):
     """What a ladder asks for: the arguments of one _stages_cached call, (pr, e, m, t, snr, capiq, cache, support, pool,
     role, boxes)."""
