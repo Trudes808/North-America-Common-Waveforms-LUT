@@ -39,9 +39,10 @@ import math
 
 import numpy as np
 
-from ...core.backend import to_host, xp_of
+from ...core.backend import on_gpu, to_host, xp_of
 from ...core.bits import int_to_bits
 from ...core.dsp.correlate import hard_pattern_search
+from ...core.dsp import fsk_rows as fr
 from ...core.dsp.fsk import FskFront, fsk_front_end
 from ...core.events import span_event
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_poisson_tail
@@ -76,6 +77,9 @@ def front_end(iq, fs: float) -> FskFront:
     """524288 Sa/s, 90 kHz filter, bursts, centring, 60 kHz filter, envelope (`f` holds |y|)."""
     return fsk_front_end(iq, fs, ERT_FS, pre_cut=90e3, smooth_s=0.4e-3, min_len_s=2.5e-3, gap_s=1e-3, post_cut=60e3,
                          envelope=True)
+
+
+FRONT = dict(fs_out=ERT_FS, pre_cut=90e3, smooth_s=0.4e-3, min_len_s=2.5e-3, gap_s=1e-3, post_cut=60e3, envelope=True)    # front_end's
 
 
 def _rows(fe: FskFront) -> list[tuple[int, int]]:
@@ -199,12 +203,8 @@ def search(fe: FskFront) -> tuple[list[dict], dict]:
                 continue
             err = to_host(nerr[xp.asarray(r_i), xp.asarray(p_i), xp.asarray(s_i)]).astype(np.int64)
             for r, p, s, ne in zip(r_i, p_i, s_i, err):
-                span = good_h[r, s: min(s + n_pkt, int(nvalid[r]))]
-                frac = float(span.mean()) if len(span) else 0.0
-                bit_samp = 2 * spc[r]
-                sample = int(a[r] + round(int(koff[r]) * bit_samp / CLOCK_OFFSETS + s * bit_samp))
-                hits.append({"kind": kind, "row": int(c0 + r), "bit": int(s), "inv": bool(p == 1), "n_err": int(ne),
-                             "sample": sample, "chip_rate_hz": round(float(rates[r]), 1), "manchester": round(frac, 3)})
+                hits.append(_hit(kind, n_pkt, int(c0 + r), good_h[r], int(nvalid[r]), int(p), int(s), int(ne), int(a[r]),
+                                 float(rates[r]), fe.fs, int(koff[r])))
         rates_all.append(rates)
         ratio_all.append(ratio)
         nvalid_all.append(nvalid)
@@ -214,8 +214,24 @@ def search(fe: FskFront) -> tuple[list[dict], dict]:
     nvalid = np.concatenate(nvalid_all)
     info.update({"n21": int(np.maximum(nvalid - 21 + 1, 0).sum()), "n24": int(np.maximum(nvalid - 24 + 1, 0).sum()),
                  "rates": np.concatenate(rates_all), "line_ratio": np.concatenate(ratio_all)})
-    # one hit per packet: hits closer than one sync length (in samples) are the same packet; a Manchester-valid one
-    # with the fewest errors is kept
+    info["_bits"] = bits_rows
+    info["_valid"] = good_rows
+    return _one_per_packet(hits), info
+
+
+def _hit(kind: str, n_pkt: int, row: int, good, nvalid: int, p: int, s: int, ne: int, a: int, rate: float, fs: float, koff: int) -> dict:
+    """One sync hit of piece `row` (its first sample a, chip rate, clock offset koff) at bit s, with the Manchester-valid
+    share of the bits of its packet."""
+    span = good[s: min(s + n_pkt, nvalid)]
+    bit_samp = 2 * (fs / rate)
+    return {"kind": kind, "row": row, "bit": s, "inv": bool(p == 1), "n_err": ne,
+            "sample": int(a + round(koff * bit_samp / CLOCK_OFFSETS + s * bit_samp)), "chip_rate_hz": round(rate, 1),
+            "manchester": round(float(span.mean()) if len(span) else 0.0, 3)}
+
+
+def _one_per_packet(hits: list[dict]) -> list[dict]:
+    """One hit per packet: hits closer than one sync length (in samples) are the same packet; a Manchester-valid one with
+    the fewest errors is kept."""
     def rank(h):
         return (h["manchester"] < MANCHESTER_MIN, h["n_err"], -h["manchester"])
     hits.sort(key=lambda h: (h["sample"], h["n_err"]))
@@ -226,9 +242,191 @@ def search(fe: FskFront) -> tuple[list[dict], dict]:
                 merged[-1] = h
             continue
         merged.append(h)
-    info["_bits"] = bits_rows
-    info["_valid"] = good_rows
-    return merged, info
+    return merged
+
+
+# ------------------------------------------------------------------------------------------ many emissions (device)
+EYE_BLOCK = 32                     # bits of one partial eye sum
+PIECES_PER_PASS = 96               # pieces of one device pass (of any number of emissions)
+
+_CHIP = r"""
+/* the envelope of a piece integrated over [t0, t1) samples (fractional ends), zero past its len samples */
+template<typename T> __device__ double ert_chip(T& e, long long base, long long len, double t0, double t1) {
+    long long i0 = (long long)floor(t0), i1 = (long long)floor(t1);
+    double acc = 0.0;
+    for (long long j = i0; j < i1 && j < len; ++j) acc += (double)e[base + j];
+    if (i1 < len) acc += (t1 - (double)i1) * (double)e[base + i1];
+    if (i0 < len) acc -= (t0 - (double)i0) * (double)e[base + i0];
+    return acc;
+}
+"""
+
+
+def _chip_rates_rows(f, base, ln, nfft: int, fs: float) -> tuple[np.ndarray, np.ndarray]:
+    """chip_rates of pieces of the flat envelope f (starts `base`, lengths `ln`; host arrays) at one FFT length: host rates
+    and line ratios."""
+    import cupy as cp
+    from ...core.dsp.ragged import row_sums
+    R, L = len(base), int(ln.max()) - 1
+    t = fr._i64(base, ln)
+    g = cp.empty((R, L), dtype=cp.float32)
+    fr.kernel("ert_diff", "raw float32 e, raw int64 t, int64 R, int64 L", "float32 g", """
+        long long r = i / L, j = i - r * L;
+        float d = 0.0f;
+        if (j + 1 < t[R + r]) d = e[t[r] + j + 1] - e[t[r] + j];
+        g = d * d;""")(f, t, R, L, g)
+    mean = (row_sums(g, ln - 1) / cp.maximum(t[R:] - 1, 1)).astype(cp.float32)
+    g = cp.where(cp.arange(L)[None, :] < t[R:, None] - 1, g - mean[:, None], 0).astype(cp.float32)
+    G = cp.fft.rfft(g, nfft, axis=1)
+    G = (G.real ** 2 + G.imag ** 2).astype(cp.float32)
+    df, K = fs / nfft, int(G.shape[1])
+    k0, k1 = int(math.ceil(RATE_BAND[0] * ERT_CHIP_RATE / df)), int(math.floor(RATE_BAND[1] * ERT_CHIP_RATE / df))
+    kk = cp.asnumpy(cp.argmax(G[:, k0: k1 + 1], axis=1)).astype(np.int64) + k0
+    at = np.arange(R, dtype=np.int64) * K
+    lo, pk, hi = fr.fetch(fr.take(G, at + kk - 1, at, at + K, 3))[0].astype(np.float64).T
+    a, b = int(10e3 / df), int(60e3 / df)
+    ref = fr.segment_quantiles(G, at + a, np.full(R, b - a, dtype=np.int64), ["median"])[0].astype(np.float64)
+    la, l0, lb = np.log(lo + 1e-30), np.log(pk + 1e-30), np.log(hi + 1e-30)
+    den = la - 2 * l0 + lb
+    rate = (kk + np.where(den != 0, 0.5 * (la - lb) / np.where(den != 0, den, 1), 0)) * df
+    ratio = pk / np.maximum(ref, 1e-30)
+    return np.where(ratio > 10, rate, ERT_CHIP_RATE), ratio
+
+
+def _bits_rows(f, base, ln, spc, cap) -> tuple[np.ndarray, np.ndarray]:
+    """The Manchester bits of every piece at its best clock offset (chip_soft and the eye of `search`, chips integrated
+    directly): (offset (R,), code (R, max cap) uint8) on the host; code = bit | Manchester-valid << 1, 255 past the piece's
+    bits (at most cap of them)."""
+    import cupy as cp
+    R, nb = len(base), max(int(cap.max()), 1)
+    t, s = fr._i64(base, ln, cap), cp.asarray(spc)
+    Q = -(-nb // EYE_BLOCK)                              # partial sums over 32 bits, then their sum: short kernels
+    part = cp.empty((R, CLOCK_OFFSETS, Q), dtype=cp.complex128)
+    fr.kernel("ert_eye", "raw float32 e, raw int64 t, raw float64 s, int64 R, int64 K, int64 Q, int64 M", "complex128 y", """
+        long long q = i % Q, k = (i / Q) % K, r = i / Q / K, len = t[R + r], n = t[2 * R + r];
+        double sp = s[r], t0 = (double)k * (2.0 * sp / (double)K), sv = 0.0, se = 0.0;
+        for (long long j = q * M; j < n && j < (q + 1) * M; ++j) {
+            double a = t0 + (double)(2 * j) * sp, b = t0 + (double)(2 * j + 1) * sp, c = t0 + (double)(2 * j + 2) * sp;
+            if (!(c <= (double)len)) break;
+            double x = ert_chip(e, t[r], len, a, b), z = ert_chip(e, t[r], len, b, c);
+            sv += fabs(x - z); se += x + z;
+        }
+        y = complex<double>(sv, se);""", _CHIP)(f, t, s, R, CLOCK_OFFSETS, Q, EYE_BLOCK, part)
+    eye = cp.empty((R, CLOCK_OFFSETS), dtype=cp.float64)
+    fr.kernel("ert_eye2", "raw complex128 p, int64 Q", "float64 y", """
+        double sv = 0.0, se = 0.0;
+        for (long long q = 0; q < Q; ++q) { const complex<double> v = p[i * Q + q]; sv += v.real(); se += v.imag(); }
+        y = sv / fmax(se, 1e-12);""")(part, Q, eye)
+    k = cp.argmax(eye, axis=1).astype(cp.int64)
+    code = cp.empty((R, nb), dtype=cp.uint8)
+    fr.kernel("ert_bits", "raw float32 e, raw int64 t, raw float64 s, raw int64 kb, int64 R, int64 K, int64 nb, float64 ratio", "uint8 c", """
+        long long r = i / nb, j = i - r * nb, len = t[R + r], n = t[2 * R + r];
+        double sp = s[r], t0 = (double)kb[r] * (2.0 * sp / (double)K);
+        double a = t0 + (double)(2 * j) * sp, b = t0 + (double)(2 * j + 1) * sp, d = t0 + (double)(2 * j + 2) * sp;
+        c = 255;
+        if (j < n && d <= (double)len) {
+            double x = ert_chip(e, t[r], len, a, b), z = ert_chip(e, t[r], len, b, d);
+            c = (unsigned char)((x - z > 0.0) | ((fabs(x - z) > ratio * (x + z)) << 1));
+        }""", _CHIP)(f, t, s, k, R, CLOCK_OFFSETS, nb, MANCHESTER_RATIO, code)
+    k, code = fr.fetch(k, code)
+    return k, code
+
+
+def _find_syncs(bits: np.ndarray, nvalid: np.ndarray, pat: np.ndarray):
+    """Windows of the bits (R, nb) within SYNC_MAX_ERR errors of the pattern or its complement, inside each row's valid
+    bits: (row, polarity, bit, errors) in that order, as hard_pattern_search finds them."""
+    m, W = len(pat), bits.shape[1] - len(pat) + 1
+    if W <= 0:
+        return [np.zeros(0, dtype=np.int64)] * 4
+    code = np.zeros((bits.shape[0], W), dtype=np.uint32)
+    for j in range(m):
+        code = (code << np.uint32(1)) | bits[:, j: j + W]
+    want = np.uint32(int("".join(str(int(b)) for b in pat), 2))
+    e0 = np.bitwise_count(code ^ want).astype(np.int64)
+    err = np.stack([e0, m - e0], axis=1)
+    hit = (err <= SYNC_MAX_ERR) & ((np.arange(W) + m)[None, None, :] <= nvalid[:, None, None])
+    r, p, s = np.nonzero(hit)
+    return r, p, s, err[r, p, s]
+
+
+def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], dict]]:
+    """search of every row of a device front end: the 60 ms pieces of all emissions together (each with the FFT length and
+    bit count it has in its own emission's search), their bits in one transfer per pass, the syncs found on the host's
+    bits, and every Manchester-valid hit's carrier (`_lag1`, what hit_events reads). Each row's result is search's."""
+    out: list = []
+    pc: list = []                                        # (emission, chunk, start, end) of every piece
+    for i in range(b.B):
+        rows = _rows(b.row(i))
+        out.append(([], {"rows": rows, "n21": 0, "n24": 0, "rates": np.zeros(0), "line_ratio": np.zeros(0), "_bits": [], "_valid": []}))
+        pc += [(i, j // ROW_CHUNK, x, y) for j, (x, y) in enumerate(rows)]
+    if not pc:
+        return out
+    em, ch, a, e = (np.array(v, dtype=np.int64) for v in zip(*pc))
+    ln = e - a
+    base = em * b.N + a
+    key = em * (1 << 20) + ch                            # one chunk of one emission's own search
+    _, inv = np.unique(key, return_inverse=True)
+    Lc = np.zeros(inv.max() + 1, dtype=np.int64)
+    np.maximum.at(Lc, inv, ln)
+    nfft = np.array([1 << int(math.ceil(math.log2(max(int(v) - 1, 1024) * 4))) for v in Lc], dtype=np.int64)[inv]
+    f = b.f.reshape(-1)
+    rates, ratio = np.zeros(len(em)), np.zeros(len(em))
+    for nf in np.unique(nfft):
+        ids = np.flatnonzero(nfft == nf)
+        for j in range(0, len(ids), PIECES_PER_PASS):
+            k = ids[j: j + PIECES_PER_PASS]
+            rates[k], ratio[k] = _chip_rates_rows(f, base[k], ln[k], int(nf), b.fs)
+    spc = b.fs / rates
+    smin = np.full(len(Lc), np.inf)
+    np.minimum.at(smin, inv, spc)
+    cap = np.maximum((Lc // (2 * smin)).astype(np.int64) - 1, 0)[inv]
+    order = np.argsort(-ln, kind="stable")
+    bits: list = [None] * len(em)
+    good: list = [None] * len(em)
+    koff = np.zeros(len(em), dtype=np.int64)
+    nvalid = np.zeros(len(em), dtype=np.int64)
+    raw: dict = {}
+    for j in range(0, len(order), PIECES_PER_PASS):
+        k = order[j: j + PIECES_PER_PASS]
+        koff[k], code = _bits_rows(f, base[k], ln[k], spc[k], cap[k])
+        nvalid[k] = (code != 255).sum(axis=1)
+        bt, gd = code & 1, (code & 2) != 0
+        bt[code == 255] = 0
+        gd[code == 255] = False
+        for x, q in enumerate(k):
+            bits[q], good[q] = bt[x, : nvalid[q]].copy(), gd[x, : nvalid[q]].copy()
+        for kind, pat, n_pkt in (("SCM", SCM_SYNC, SCM_BITS), ("SCM+", SCMPLUS_SYNC, SCMPLUS_BITS)):
+            for r, p, s, ne in zip(*(v.tolist() for v in _find_syncs(bt, nvalid[k], pat))):
+                raw.setdefault((int(k[r]), kind), []).append((n_pkt, p, s, ne))
+    first = np.searchsorted(em, np.arange(b.B + 1))
+    for i, (hits, info) in enumerate(out):
+        q0, q1 = int(first[i]), int(first[i + 1])
+        for c0 in range(q0, q1, ROW_CHUNK):               # the order `search` finds them in: chunk, kind, piece, polarity, bit
+            for kind in ("SCM", "SCM+"):
+                for q in range(c0, min(c0 + ROW_CHUNK, q1)):
+                    for n_pkt, p, s, ne in raw.get((q, kind), ()):
+                        hits.append(_hit(kind, n_pkt, q - q0, good[q], int(nvalid[q]), p, s, ne, int(a[q]), float(rates[q]), b.fs, int(koff[q])))
+        nv = nvalid[q0: q1]
+        info.update({"n21": int(np.maximum(nv - 21 + 1, 0).sum()), "n24": int(np.maximum(nv - 24 + 1, 0).sum()), "rates": rates[q0: q1],
+                     "line_ratio": ratio[q0: q1], "_bits": bits[q0: q1], "_valid": good[q0: q1]})
+        out[i] = (_one_per_packet(hits), info)
+    valid = [(i, h) for i, (hits, _) in enumerate(out) for h in hits if h["manchester"] >= MANCHESTER_MIN]
+    if valid:
+        import cupy as cp
+        sp = [packet_span(b.row(i), h) for i, h in valid]
+        z = cp.empty(len(valid), dtype=cp.complex128)
+        fr.kernel("ert_lag1", "raw complex64 y, raw int64 t, int64 H", "complex128 z", """
+            double re = 0.0, im = 0.0;
+            for (long long j = t[i]; j + 1 < t[H + i]; ++j) {
+                const complex<float> u = y[j + 1], v = y[j];
+                re += (double)(u.real() * v.real() + u.imag() * v.imag());
+                im += (double)(u.imag() * v.real() - u.real() * v.imag());
+            }
+            z = complex<double>(re, im);""")(b.y, fr._i64([i * b.N + x for (i, _), (x, _) in zip(valid, sp)],
+                                                          [i * b.N + y for (i, _), (_, y) in zip(valid, sp)]), len(valid), z)
+        for (_, h), v in zip(valid, fr.fetch(z)[0]):
+            h["_lag1"] = complex(v)
+    return out
 
 
 def row_windows(bits_rows) -> int:
@@ -271,15 +469,18 @@ def hit_events(fe: FskFront, hits: list[dict], fc: float, kind: str = "packet", 
     spans = [packet_span(fe, h) for h in hits]
     out = []
     for h, (a, b) in zip(hits, spans):
-        y = fe.y[a: b]
-        z = complex(to_host((y[1:] * xp.conj(y[:-1])).sum())) if b - a > 1 else 0j
+        if "_lag1" in h:                                 # read with the search of a device batch (search_rows)
+            z = h["_lag1"]
+        else:
+            y = fe.y[a: b]
+            z = complex(to_host((y[1:] * xp.conj(y[:-1])).sum())) if b - a > 1 else 0j
         f = float(fe.f_off) + (float(np.angle(z)) * fe.fs / (2 * math.pi) if z != 0 else 0.0)
         out.append(span_event(a / fe.fs, b / fe.fs, fc + f, OCCUPIED_HZ, kind, bits=bits,
                               stats={"kind": h["kind"], "n_err": int(h["n_err"])}))
     return out
 
 
-class ItronErtVerifier(Verifier):
+class ItronErtVerifier(fr.DeviceRows, Verifier):
     """OOK Manchester 32.768 kchip/s with the SCM preamble or the SCM+ sync + protocol id."""
 
     waveform_id = WAVEFORM_ID
@@ -304,9 +505,22 @@ class ItronErtVerifier(Verifier):
             return None
         return log10_pfa_hits([dict(e.stats) for e in events], int(search.get("n21", 0)), int(search.get("n24", 0)))[0]
 
+    row_bytes_factor = 12.0
+
+    def rows_on_device(self, X, nv, fs, rows):
+        b = fr.front_end_rows(X, nv, fs, **FRONT)
+        out = [self._result(b.row(i), *f, rows[i].fc) for i, f in enumerate(search_rows(b))]
+        for i, r in enumerate(out):
+            r.handoff.update(_batch=b, _row=i)
+        return out
+
     def verify_iq(self, iq, fs, fc):
+        if on_gpu(iq):
+            return self.one_row(iq, fs, fc)
         fe = front_end(iq, fs)
-        hits, info = search(fe)
+        return self._result(fe, *search(fe), fc)
+
+    def _result(self, fe, hits, info, fc):
         good = [h for h in hits if h["manchester"] >= MANCHESTER_MIN]
         events = hit_events(fe, good, fc)
         size = {"n21": int(info["n21"]), "n24": int(info["n24"])}

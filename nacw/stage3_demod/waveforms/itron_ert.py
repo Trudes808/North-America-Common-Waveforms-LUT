@@ -41,6 +41,7 @@ import time
 import numpy as np
 
 from ...core.bits import bits_to_int
+from ...core.dsp import fsk_rows as fr
 from ...core.fec.crc import crc16_ccitt_false, crc16_poly
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import itron_ert as s2
@@ -162,7 +163,7 @@ def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
     return d
 
 
-class ItronErt(Demodulator):
+class ItronErt(fr.DeviceDemodRows, Demodulator):
     """Itron ERT SCM / SCM+ meter readings in the 900 MHz ISM band."""
 
     waveform_id = WAVEFORM_ID
@@ -187,8 +188,16 @@ class ItronErt(Demodulator):
         bits, ok, _ = super().check_events(events, search)
         return bits, ok, len(events) < 2
 
+    stage2 = s2.VERIFIER
+
+    def frames_of(self, batch, hs):
+        return [None] * len(hs)              # the bits and the hits' carriers came with the search: nothing to read
+
+    def decode(self, iq, fs, handoff, fc, data):
+        return decode_ert(iq, fs, handoff, fc=fc)
+
     def demod_iq(self, iq, fs, fc, ver=None):
-        return decode_ert(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
+        return self.demod_row(iq, fs, fc, ver)
 
 
 DEMODULATOR = ItronErt()

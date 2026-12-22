@@ -48,6 +48,18 @@ def _kernel(name: str):
     return cp.ElementwiseKernel(i, o, body, "nacw_rows_" + name, preamble=pre)
 
 
+_OWN: dict = {}
+
+
+def kernel(name: str, inputs: str, outputs: str, body: str, preamble: str = ""):
+    """A waveform's own elementwise kernel, compiled once per name (raw arrays in, one array out)."""
+    k = _OWN.get(name)
+    if k is None:
+        import cupy as cp
+        k = _OWN[name] = cp.ElementwiseKernel(inputs, outputs, body, "nacw_rows_" + name, preamble=preamble)
+    return k
+
+
 _LAST_LE = r"""
 /* the last k in [a, b) with v[k] <= x; a - 1 when there is none */
 template<typename V> __device__ long long nacw_last_le(V& v, long long a, long long b, long long x) {
