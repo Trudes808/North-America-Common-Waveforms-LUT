@@ -1,0 +1,302 @@
+look,rate_hz,waveform,fc_hz,level,ceiling,reference,boxes,by
+OTA/n320_cell1900_pcs_downlink_1929-1991MHz_c1960M_r61p44M_g55_ch0,61440000.0,lte_downlink,1947500000.0,guess,verified,confirmed,25,track 0: 1930.480-1984.522
+OTA/n320_cell1900_pcs_downlink_1929-1991MHz_c1960M_r61p44M_g55_ch0,61440000.0,lte_downlink,1952500000.0,guess,confirmed,confirmed,12,track 0: 1930.480-1984.522
+OTA/n320_cell1900_pcs_downlink_1929-1991MHz_c1960M_r61p44M_g55_ch0,61440000.0,lte_downlink,1977500000.0,guess,confirmed,confirmed,66,track 0: 1930.480-1984.522
+OTA/n320_cell1900_pcs_downlink_1929-1991MHz_c1960M_r61p44M_g55_ch0,61440000.0,nbiot,1953406699.1,open,confirmed,confirmed,12,
+OTA/n320_cell1900_pcs_downlink_1929-1991MHz_c1960M_r61p44M_g55_ch0,61440000.0,nr_fr1_dl,1938149194.6,confirmed,confirmed,confirmed,34,track 0: 1930.480-1984.522
+OTA/n320_cell2100_aws_downlink_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,lte_downlink,2115100000.0,guess,confirmed,confirmed,236,track 39: 2112.049-2119.881
+OTA/n320_cell2100_aws_downlink_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,lte_downlink,2125000000.0,open,verified,confirmed,178,
+OTA/n320_cell2100_aws_downlink_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,lte_downlink,2137500000.0,open,confirmed,confirmed,480,
+OTA/n320_cell2100_aws_downlink_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,lte_downlink,2150000000.0,guess,confirmed,confirmed,303,track 92: 2146.258-2154.070
+OTA/n320_cell2100_aws_downlink_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,nbiot,2118796988.0,open,confirmed,confirmed,22,
+OTA/n320_cell850_downlink_850-900MHz_offcentre_c875M_r50M_g55_ch1,50000000.0,lte_downlink,889000000.0,guess,confirmed,confirmed,14,track 33: 855.598-893.555
+OTA/n320_cell850_downlink_850-900MHz_offcentre_c875M_r50M_g55_ch1,50000000.0,nr_fr1_dl,874849639.1,confirmed,confirmed,confirmed,14,track 33: 855.598-893.555
+OTA/n320_cell850_downlink_850-900MHz_offcentre_c875M_r50M_g55_ch1,50000000.0,p25_phase1,851387500.0,open,confirmed,confirmed,12,
+OTA/n320_cell850_downlink_850-900MHz_offcentre_c875M_r50M_g55_ch1,50000000.0,p25_phase1,851587500.0,open,confirmed,confirmed,4,
+OTA/n320_cell850_downlink_850-900MHz_offcentre_c875M_r50M_g55_ch1,50000000.0,p25_phase1,851812500.0,open,confirmed,confirmed,12,
+OTA/n320_cell850_downlink_850-900MHz_offcentre_c875M_r50M_g55_ch1,50000000.0,p25_phase1,852087500.0,open,confirmed,confirmed,33,
+OTA/n320_cell850_downlink_850-900MHz_offcentre_c875M_r50M_g55_ch1,50000000.0,p25_phase1,852187500.0,open,confirmed,confirmed,23,
+OTA/n320_cell850_downlink_850-900MHz_offcentre_c875M_r50M_g55_ch1,50000000.0,p25_phase1,853100000.0,confirmed,confirmed,confirmed,12,track 10: 853.003-853.174
+OTA/n320_cell850_downlink_850-900MHz_offcentre_c875M_r50M_g55_ch1,50000000.0,p25_phase1,853550000.0,confirmed,confirmed,confirmed,13,track 12: 853.418-853.662
+OTA/n320_cell850_downlink_850-900MHz_offcentre_c875M_r50M_g55_ch1,50000000.0,p25_phase1,853850000.0,open,confirmed,confirmed,2,
+OTA/n320_cell850_downlink_850-900MHz_offcentre_c875M_r50M_g55_ch1,50000000.0,p25_phase1,855237500.0,open,confirmed,confirmed,12,
+OTA/n320_cell850_uplink_814-876MHz_wide_c845M_r61p44M_g45_ch1,61440000.0,p25_phase1,851387500.0,open,confirmed,confirmed,12,
+OTA/n320_cell850_uplink_814-876MHz_wide_c845M_r61p44M_g45_ch1,61440000.0,p25_phase1,852187500.0,open,confirmed,confirmed,119,
+OTA/n320_cell850_uplink_814-876MHz_wide_c845M_r61p44M_g45_ch1,61440000.0,p25_phase1,852412500.0,open,confirmed,confirmed,13,
+OTA/n320_cell850_uplink_814-876MHz_wide_c845M_r61p44M_g45_ch1,61440000.0,p25_phase1,852600000.0,open,confirmed,confirmed,12,
+OTA/n320_cell850_uplink_814-876MHz_wide_c845M_r61p44M_g45_ch1,61440000.0,p25_phase1,852950000.0,open,confirmed,confirmed,12,
+OTA/n320_cell850_uplink_814-876MHz_wide_c845M_r61p44M_g45_ch1,61440000.0,p25_phase1,853100000.0,open,confirmed,confirmed,13,
+OTA/n320_cell850_uplink_814-876MHz_wide_c845M_r61p44M_g45_ch1,61440000.0,p25_phase1,853362500.0,open,confirmed,confirmed,12,
+OTA/n320_cell850_uplink_814-876MHz_wide_c845M_r61p44M_g45_ch1,61440000.0,p25_phase1,853575000.0,open,confirmed,confirmed,70,
+OTA/n320_cell850_uplink_814-876MHz_wide_c845M_r61p44M_g45_ch1,61440000.0,p25_phase1,853850000.0,guess,confirmed,confirmed,12,track 43: 853.820-853.940
+OTA/n320_cell850_uplink_814-876MHz_wide_c845M_r61p44M_g45_ch1,61440000.0,p25_phase1,855237500.0,open,confirmed,confirmed,23,
+OTA/n320_cell850_uplink_814-876MHz_wide_c845M_r61p44M_g45_ch1,61440000.0,lte_ul|nr_ul,836500000.0,verified,,verified,619,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,89500000.0,verified,verified,verified,72,track 72: 89.410-89.703
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,90500000.0,open,verified,confirmed,12,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,92500000.0,open,verified,confirmed,16,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,93700000.0,guess,verified,confirmed,12,track 93: 93.446-93.951
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,94700000.0,open,confirmed,confirmed,12,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,95500000.0,open,confirmed,confirmed,12,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,96300000.0,open,verified,verified,150,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,96700000.0,guess,verified,verified,14,track 102: 96.441-96.932
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,98100000.0,guess,verified,verified,12,track 103: 97.889-98.314
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,98900000.0,nothing,,verified,0,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,100100000.0,open,verified,verified,5,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,100700000.0,verified,verified,verified,193,track 109: 100.543-100.836
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,101500000.0,verified,verified,verified,53,track 110: 101.324-101.715
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,102500000.0,nothing,,verified,0,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,103500000.0,verified,verified,verified,238,track 114: 103.277-103.668
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,104900000.0,open,,verified,5,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,105900000.0,verified,verified,verified,80,track 124: 105.768-106.085
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,106700000.0,nothing,,verified,0,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,fm_broadcast,107500000.0,nothing,,verified,0,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,hd_radio_fm,90500000.0,open,confirmed,confirmed,19,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,hd_radio_fm,92500000.0,open,,confirmed,17,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,hd_radio_fm,93700000.0,guess,,verified,12,track 93: 93.446-93.951
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,hd_radio_fm,95500000.0,open,confirmed,confirmed,14,
+OTA/n320_fm_broadcast_69-119MHz_wide_c94M_r50M_g40_ch1,50000000.0,hd_radio_fm,103500000.0,verified,verified,confirmed,251,track 114: 103.277-103.668
+OTA/n320_hdtv_uhf_480-580MHz_scan_c530M_r100M_g40_ch1,100000000.0,atsc_tv,509000000.0,open,verified,verified,62,
+OTA/n320_hdtv_uhf_480-580MHz_scan_c530M_r100M_g40_ch1,100000000.0,atsc_tv,515000000.0,verified,verified,verified,12,track 15: 511.606-531.890
+OTA/n320_hdtv_uhf_480-580MHz_scan_c530M_r100M_g40_ch1,100000000.0,atsc_tv,521000000.0,verified,verified,verified,12,track 15: 511.606-531.890
+OTA/n320_hdtv_uhf_480-580MHz_scan_c530M_r100M_g40_ch1,100000000.0,atsc_tv,527000000.0,verified,verified,verified,12,track 15: 511.606-531.890
+OTA/n320_ism2g4_2350-2550MHz_wide_c2450M_r200M_g50_ch0,200000000.0,lte_downlink,2357000000.0,open,verified,verified,2,
+OTA/n320_ism2g4_2350-2550MHz_wide_c2450M_r200M_g50_ch0,200000000.0,nr_fr1_dl,2506948606.8,confirmed,confirmed,confirmed,226,track 192: 2496.562-2523.984
+OTA/n320_ism2g4_2350-2550MHz_wide_c2450M_r200M_g50_ch0,200000000.0,bluetooth_le|bluetooth_le_data|bluetooth_classic|ble_beacons_trackers,2441000000.0,confirmed,,confirmed,1576,
+OTA/n320_ism2g4_2350-2550MHz_wide_c2450M_r200M_g50_ch0,200000000.0,wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,2437000000.0,confirmed,,confirmed,1306,
+OTA/n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,100000000.0,bluetooth_le|bluetooth_le_data|bluetooth_classic|ble_beacons_trackers,2441000000.0,confirmed,,confirmed,1947,
+OTA/n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,100000000.0,wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,2437000000.0,confirmed,,confirmed,1612,
+OTA/n320_wifi5g_5400-5600MHz_unii2e_c5500M_r200M_g60_ch0,200000000.0,wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,5540000000.0,confirmed,,confirmed,245,
+sweep/n320_atsc_tv_uhf_480-580MHz_c530M_r100M_g40_ch1,100000000.0,atsc_tv,509000000.0,open,,verified,10,
+sweep/n320_atsc_tv_uhf_480-580MHz_c530M_r100M_g40_ch1,100000000.0,atsc_tv,515000000.0,verified,verified,verified,38,track 4: 511.597-531.855
+sweep/n320_atsc_tv_uhf_480-580MHz_c530M_r100M_g40_ch1,100000000.0,atsc_tv,521000000.0,verified,verified,verified,38,track 4: 511.597-531.855
+sweep/n320_atsc_tv_uhf_480-580MHz_c530M_r100M_g40_ch1,100000000.0,atsc_tv,527000000.0,verified,verified,verified,38,track 4: 511.597-531.855
+sweep/n320_atsc_tv_vhf_high_170-220MHz_c195M_r50M_g40_ch1,50000000.0,atsc_tv,177000000.0,nothing,verified,verified,0,
+sweep/n320_cbrs_3550_3525-3725MHz_c3625M_r200M_g60_ch0,200000000.0,nr_fr1_dl,3709918505.5,guess,confirmed,confirmed,250,track 39: 3705.352-3711.914
+sweep/n320_cell_1900_dl_1929.28-1990.72MHz_c1960M_r61p44M_g40_ch0,61440000.0,lte_downlink,1947500000.0,nothing,verified,confirmed,0,
+sweep/n320_cell_1900_dl_1929.28-1990.72MHz_c1960M_r61p44M_g40_ch0,61440000.0,lte_downlink,1952500000.0,nothing,confirmed,confirmed,0,
+sweep/n320_cell_1900_dl_1929.28-1990.72MHz_c1960M_r61p44M_g40_ch0,61440000.0,lte_downlink,1977500000.0,nothing,confirmed,confirmed,0,
+sweep/n320_cell_1900_dl_1929.28-1990.72MHz_c1960M_r61p44M_g40_ch0,61440000.0,nbiot,1953406699.1,nothing,confirmed,confirmed,0,
+sweep/n320_cell_1900_dl_1929.28-1990.72MHz_c1960M_r61p44M_g40_ch0,61440000.0,nr_fr1_dl,1938149194.6,nothing,confirmed,confirmed,0,
+sweep/n320_cell_2500_tdd_2495-2595MHz_c2545M_r100M_g60_ch0,100000000.0,nr_fr1_dl,2506948606.8,nothing,confirmed,confirmed,0,
+sweep/n320_cell_2500_tdd_2590-2690MHz_c2640M_r100M_g60_ch0,100000000.0,nr_fr1_dl,2606548728.7,nothing,confirmed,confirmed,0,
+sweep/n320_cell_850_dl_856.5-906.5MHz_c881p5M_r50M_g55_ch1,50000000.0,lte_downlink,889000000.0,nothing,verified,confirmed,0,
+sweep/n320_cell_850_dl_856.5-906.5MHz_c881p5M_r50M_g55_ch1,50000000.0,nr_fr1_dl,874849639.1,nothing,confirmed,confirmed,0,
+sweep/n320_cell_850_dl_856.5-906.5MHz_c881p5M_r50M_g55_ch1,50000000.0,dmr,859887500.0,nothing,confirmed,confirmed,0,
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,dmr,859887500.0,open,confirmed,confirmed,2,
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,851387500.0,open,confirmed,confirmed,38,
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,851562500.0,open,confirmed,confirmed,38,
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,851812500.0,guess,confirmed,confirmed,21,track 30: 851.780-851.900
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,852156250.0,confirmed,confirmed,confirmed,38,track 31: 852.080-852.320
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,852187500.0,confirmed,confirmed,confirmed,38,track 31: 852.080-852.320
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,852600000.0,open,confirmed,confirmed,38,
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,852637500.0,open,confirmed,confirmed,38,
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,852950000.0,open,confirmed,confirmed,30,
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,853050000.0,open,confirmed,confirmed,38,
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,853275000.0,open,confirmed,confirmed,38,
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,853325000.0,open,confirmed,confirmed,38,
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,853362500.0,open,confirmed,confirmed,38,
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,p25_phase1,853575000.0,open,confirmed,confirmed,38,
+sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1,61440000.0,lte_ul|nr_ul,836500000.0,verified,,verified,532,
+sweep/n320_cell_aws_dl_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,lte_downlink,2115100000.0,nothing,confirmed,confirmed,0,
+sweep/n320_cell_aws_dl_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,lte_downlink,2125000000.0,nothing,confirmed,confirmed,0,
+sweep/n320_cell_aws_dl_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,lte_downlink,2137500000.0,nothing,confirmed,confirmed,0,
+sweep/n320_cell_aws_dl_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,lte_downlink,2150000000.0,nothing,verified,confirmed,0,
+sweep/n320_cell_aws_dl_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,nbiot,2118796988.0,nothing,,confirmed,0,
+sweep/n320_cell_cband_tdd_3700-3900MHz_c3800M_r200M_g60_ch0,200000000.0,nr_fr1_dl,3709918505.5,guess,confirmed,confirmed,46,track 0: 3700.000-3886.250
+sweep/n320_cell_cband_tdd_3700-3900MHz_c3800M_r200M_g60_ch0,200000000.0,nr_fr1_dl,3809278457.7,confirmed,confirmed,confirmed,45,track 0: 3700.000-3886.250
+sweep/n320_cell_cband_tdd_3800-4000MHz_c3900M_r200M_g60_ch0,200000000.0,nr_fr1_dl,3809278457.7,open,confirmed,confirmed,94,
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,89500000.0,verified,verified,verified,31,track 7: 89.357-89.699
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,90500000.0,confirmed,confirmed,confirmed,31,track 8: 90.188-90.725
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,92500000.0,confirmed,confirmed,confirmed,31,track 10: 92.238-92.922
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,93700000.0,confirmed,confirmed,confirmed,31,track 11: 93.508-93.898
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,94700000.0,open,confirmed,confirmed,31,
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,95500000.0,open,confirmed,confirmed,31,
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,96300000.0,open,verified,verified,31,
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,96700000.0,open,verified,verified,31,
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,98100000.0,verified,verified,verified,42,track 13: 97.910-98.293
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,98900000.0,open,verified,verified,26,
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,100100000.0,nothing,,verified,0,
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,100700000.0,verified,verified,verified,35,track 15: 100.539-100.881
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,101500000.0,verified,verified,verified,47,track 16: 101.320-101.716
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,102500000.0,nothing,,verified,0,
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,103500000.0,guess,verified,verified,38,track 17: 103.154-103.713
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,104900000.0,nothing,,verified,0,
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,105900000.0,verified,verified,verified,45,track 18: 105.793-106.057
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,106700000.0,nothing,,verified,0,
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,fm_broadcast,107500000.0,open,,verified,2,
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,hd_radio_fm,90500000.0,confirmed,confirmed,confirmed,31,track 8: 90.188-90.725
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,hd_radio_fm,92500000.0,guess,confirmed,confirmed,31,track 10: 92.238-92.922
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,hd_radio_fm,93700000.0,verified,verified,verified,31,track 11: 93.508-93.898
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,hd_radio_fm,95500000.0,open,confirmed,confirmed,31,
+sweep/n320_fm_broadcast_73-123MHz_c98M_r50M_g40_ch1,50000000.0,hd_radio_fm,103500000.0,verified,verified,confirmed,38,track 17: 103.154-103.713
+sweep/n320_wifi_2g4_2387-2487MHz_c2437M_r100M_g50_ch0,100000000.0,bluetooth_le|bluetooth_le_data|bluetooth_classic|ble_beacons_trackers,2441000000.0,confirmed,,confirmed,1757,
+sweep/n320_wifi_2g4_2387-2487MHz_c2437M_r100M_g50_ch0,100000000.0,wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,2437000000.0,confirmed,,confirmed,1366,
+sweep/n320_wifi_2g4_wide_2350-2550MHz_c2450M_r200M_g50_ch0,200000000.0,lte_downlink,2357000000.0,open,verified,verified,1,
+sweep/n320_wifi_2g4_wide_2350-2550MHz_c2450M_r200M_g50_ch0,200000000.0,nr_fr1_dl,2506948606.8,open,confirmed,confirmed,212,
+sweep/n320_wifi_2g4_wide_2350-2550MHz_c2450M_r200M_g50_ch0,200000000.0,bluetooth_le|bluetooth_le_data|bluetooth_classic|ble_beacons_trackers,2441000000.0,confirmed,,confirmed,1340,
+sweep/n320_wifi_2g4_wide_2350-2550MHz_c2450M_r200M_g50_ch0,200000000.0,wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,2437000000.0,confirmed,,confirmed,940,
+sweep/n320_wifi_5g_unii2e_5400-5600MHz_c5500M_r200M_g55_ch0,200000000.0,wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,5540000000.0,confirmed,,confirmed,226,
+sweep_b/n320_atsc3_tv_505-555MHz_c530M_r50M_g50_ch1,50000000.0,atsc_tv,509000000.0,open,,verified,5,
+sweep_b/n320_atsc3_tv_505-555MHz_c530M_r50M_g50_ch1,50000000.0,atsc_tv,515000000.0,verified,verified,verified,31,track 2: 512.031-531.318
+sweep_b/n320_atsc3_tv_505-555MHz_c530M_r50M_g50_ch1,50000000.0,atsc_tv,521000000.0,verified,verified,verified,31,track 2: 512.031-531.318
+sweep_b/n320_atsc3_tv_505-555MHz_c530M_r50M_g50_ch1,50000000.0,atsc_tv,527000000.0,verified,verified,verified,31,track 2: 512.031-531.318
+sweep_b/n320_atsc_tv_vhf_high_170-220MHz_c195M_r50M_g40_ch1,50000000.0,atsc_tv,177000000.0,verified,verified,verified,38,track 0: 174.150-220.000
+sweep_b/n320_cell_1900_dl_1929.28-1990.72MHz_c1960M_r61p44M_g40_ch0,61440000.0,lte_downlink,1947500000.0,guess,verified,confirmed,39,track 0: 1930.420-1968.616
+sweep_b/n320_cell_1900_dl_1929.28-1990.72MHz_c1960M_r61p44M_g40_ch0,61440000.0,lte_downlink,1952500000.0,guess,confirmed,confirmed,39,track 0: 1930.420-1968.616
+sweep_b/n320_cell_1900_dl_1929.28-1990.72MHz_c1960M_r61p44M_g40_ch0,61440000.0,lte_downlink,1977500000.0,confirmed,confirmed,confirmed,39,track 2: 1970.422-1984.540
+sweep_b/n320_cell_1900_dl_1929.28-1990.72MHz_c1960M_r61p44M_g40_ch0,61440000.0,nbiot,1953406699.1,open,confirmed,confirmed,39,
+sweep_b/n320_cell_1900_dl_1929.28-1990.72MHz_c1960M_r61p44M_g40_ch0,61440000.0,nr_fr1_dl,1938149194.6,guess,confirmed,confirmed,39,track 0: 1930.420-1968.616
+sweep_b/n320_cell_2500_tdd_2495-2595MHz_c2545M_r100M_g60_ch0,100000000.0,nr_fr1_dl,2506948606.8,confirmed,confirmed,confirmed,53,track 0: 2495.000-2595.000
+sweep_b/n320_cell_2500_tdd_2590-2690MHz_c2640M_r100M_g60_ch0,100000000.0,nr_fr1_dl,2606548728.7,confirmed,confirmed,confirmed,38,track 0: 2590.000-2690.000
+sweep_b/n320_cell_850_dl_856.5-906.5MHz_c881p5M_r50M_g55_ch1,50000000.0,lte_downlink,889000000.0,guess,verified,confirmed,31,track 11: 867.120-893.878
+sweep_b/n320_cell_850_dl_856.5-906.5MHz_c881p5M_r50M_g55_ch1,50000000.0,nr_fr1_dl,874849639.1,confirmed,confirmed,confirmed,31,track 11: 867.120-893.878
+sweep_b/n320_cell_850_dl_856.5-906.5MHz_c881p5M_r50M_g55_ch1,50000000.0,dmr,859887500.0,nothing,confirmed,confirmed,0,
+sweep_b/n320_cell_aws_dl_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,lte_downlink,2115100000.0,confirmed,confirmed,confirmed,31,track 8: 2110.379-2127.771
+sweep_b/n320_cell_aws_dl_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,lte_downlink,2125000000.0,confirmed,confirmed,confirmed,36,track 8: 2110.379-2127.771
+sweep_b/n320_cell_aws_dl_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,lte_downlink,2137500000.0,guess,confirmed,confirmed,46,track 24: 2130.276-2157.000
+sweep_b/n320_cell_aws_dl_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,lte_downlink,2150000000.0,guess,verified,confirmed,47,track 24: 2130.276-2157.000
+sweep_b/n320_cell_aws_dl_2107-2157MHz_c2132M_r50M_g55_ch0,50000000.0,nbiot,2118796988.0,open,,confirmed,31,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,atsc_tv,503000000.0,open,verified,verified,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,atsc_tv,509000000.0,open,verified,verified,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,atsc_tv,515000000.0,open,verified,verified,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,atsc_tv,521000000.0,open,verified,verified,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,atsc_tv,587000000.0,open,verified,verified,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,atsc_tv,593000000.0,open,verified,verified,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,lte_downlink,731500000.0,open,verified,verified,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,lte_downlink,739000000.0,open,confirmed,confirmed,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,lte_downlink,751000000.0,open,confirmed,confirmed,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,lte_downlink,763000000.0,open,verified,verified,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,nbiot,755597871.6,open,verified,confirmed,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,nr_fr1_dl,631350041.6,open,verified,confirmed,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,dmr,463912500.0,open,confirmed,confirmed,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,p25_phase1,464550000.0,open,confirmed,confirmed,46,
+x410/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,lte_ul|nr_ul,707500000.0,open,,verified,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,atsc_tv,177000000.0,open,verified,verified,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,89500000.0,open,verified,verified,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,90500000.0,open,verified,confirmed,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,92500000.0,open,verified,confirmed,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,93700000.0,open,verified,confirmed,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,94700000.0,open,verified,confirmed,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,95500000.0,open,verified,confirmed,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,96300000.0,open,verified,verified,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,96700000.0,open,verified,verified,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,98100000.0,open,verified,verified,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,98900000.0,open,verified,verified,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,100700000.0,open,verified,verified,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,101500000.0,open,verified,verified,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,103500000.0,open,verified,verified,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,105900000.0,open,verified,verified,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,hd_radio_fm,93700000.0,open,verified,verified,46,
+x410/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,hd_radio_fm,103500000.0,open,verified,confirmed,46,
+x410/x410_cbrs_3550_3404.24-3895.76MHz_c3650M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,3709918505.5,open,confirmed,confirmed,48,
+x410/x410_cbrs_3550_3404.24-3895.76MHz_c3650M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,3809278457.7,open,confirmed,confirmed,47,
+x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,lte_downlink,1947500000.0,open,confirmed,confirmed,46,
+x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,lte_downlink,1952500000.0,open,confirmed,confirmed,46,
+x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,lte_downlink,1977500000.0,open,confirmed,confirmed,46,
+x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,lte_downlink,2115100000.0,open,confirmed,confirmed,483,
+x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,lte_downlink,2125000000.0,open,confirmed,confirmed,484,
+x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,lte_downlink,2137500000.0,open,confirmed,confirmed,484,
+x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,nbiot,1953406699.1,open,verified,confirmed,46,
+x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,nbiot,2118796988.0,open,verified,confirmed,483,
+x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,1938149194.6,open,confirmed,confirmed,46,
+x410/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,1975250865.7,open,confirmed,confirmed,46,
+x410/x410_cell_2500_tdd_2404.24-2895.76MHz_c2650M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,2506948606.8,open,confirmed,confirmed,46,
+x410/x410_cell_2500_tdd_2404.24-2895.76MHz_c2650M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,2606548728.7,open,confirmed,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,lte_downlink,731500000.0,open,verified,verified,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,lte_downlink,739000000.0,open,confirmed,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,lte_downlink,751000000.0,open,confirmed,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,lte_downlink,763000000.0,open,verified,verified,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,lte_downlink,889000000.0,open,verified,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,nbiot,755597871.6,open,verified,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,flex,929662500.0,open,verified,verified,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,851387500.0,open,confirmed,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,851587500.0,open,confirmed,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,851837500.0,open,confirmed,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,852687500.0,open,verified,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,852850000.0,open,confirmed,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,852950000.0,open,confirmed,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,853362500.0,open,confirmed,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,853575000.0,open,confirmed,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,855237500.0,open,verified,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,flex|pocsag,930500000.0,open,,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,ism900_fhss_beacon_a|lora_us915,915000000.0,open,,confirmed,46,
+x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,lte_ul|nr_ul,836500000.0,open,,verified,46,
+x410/x410_wifi_2g4_2204.24-2695.76MHz_c2450M_r491p52M_g50_ch0,491520000.0,lte_downlink,2357000000.0,open,verified,verified,3,
+x410/x410_wifi_2g4_2204.24-2695.76MHz_c2450M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,2506948606.8,open,confirmed,confirmed,35,
+x410/x410_wifi_2g4_2204.24-2695.76MHz_c2450M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,2606548728.7,open,confirmed,confirmed,35,
+x410/x410_wifi_2g4_2204.24-2695.76MHz_c2450M_r491p52M_g50_ch0,491520000.0,bluetooth_le|bluetooth_le_data|bluetooth_classic|ble_beacons_trackers,2441000000.0,open,,confirmed,1168,
+x410/x410_wifi_2g4_2204.24-2695.76MHz_c2450M_r491p52M_g50_ch0,491520000.0,wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,2437000000.0,open,,confirmed,925,
+x410/x410_wifi_5g_5054.24-5545.76MHz_c5300M_r491p52M_g50_ch0,491520000.0,wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,5210000000.0,confirmed,,confirmed,889,
+x410/x410_wifi_5g_5454.24-5945.76MHz_c5700M_r491p52M_g50_ch0,491520000.0,wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,5775000000.0,confirmed,,confirmed,271,
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,atsc_tv,503000000.0,open,verified,verified,11,
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,atsc_tv,509000000.0,verified,verified,verified,45,track 21: 505.200-571.920
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,atsc_tv,515000000.0,verified,verified,verified,46,track 21: 505.200-571.920
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,atsc_tv,521000000.0,verified,verified,verified,46,track 21: 505.200-571.920
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,atsc_tv,587000000.0,verified,verified,verified,46,track 33: 581.880-619.680
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,atsc_tv,593000000.0,verified,verified,verified,46,track 33: 581.880-619.680
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,lte_downlink,731500000.0,open,verified,verified,44,
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,lte_downlink,739000000.0,open,confirmed,confirmed,46,
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,lte_downlink,751000000.0,open,confirmed,confirmed,46,
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,lte_downlink,763000000.0,open,verified,verified,46,
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,nbiot,755597871.6,open,verified,confirmed,46,
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,nr_fr1_dl,631350041.6,open,verified,confirmed,35,
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,dmr,463912500.0,open,confirmed,confirmed,17,
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,p25_phase1,464550000.0,open,confirmed,confirmed,11,
+x410_rt/x410_atsc_tv_uhf_354.24-845.76MHz_c600M_r491p52M_g40_ch0,491520000.0,lte_ul|nr_ul,707500000.0,open,,verified,49,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,atsc_tv,177000000.0,guess,verified,verified,46,track 25: 169.840-182.320
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,89500000.0,open,verified,verified,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,90500000.0,open,verified,confirmed,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,92500000.0,open,verified,confirmed,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,93700000.0,open,verified,confirmed,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,94700000.0,open,verified,confirmed,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,95500000.0,open,verified,confirmed,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,96300000.0,open,verified,verified,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,96700000.0,open,verified,verified,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,98100000.0,open,verified,verified,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,98900000.0,open,verified,verified,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,100700000.0,open,verified,verified,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,101500000.0,open,verified,verified,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,103500000.0,open,verified,verified,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,fm_broadcast,105900000.0,open,verified,verified,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,hd_radio_fm,93700000.0,open,verified,verified,46,
+x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0,491520000.0,hd_radio_fm,103500000.0,open,verified,confirmed,46,
+x410_rt/x410_cbrs_3550_3404.24-3895.76MHz_c3650M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,3709918505.5,open,confirmed,confirmed,46,
+x410_rt/x410_cbrs_3550_3404.24-3895.76MHz_c3650M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,3809278457.7,open,confirmed,confirmed,57,
+x410_rt/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,lte_downlink,1947500000.0,confirmed,confirmed,confirmed,46,track 30: 1927.440-1986.960
+x410_rt/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,lte_downlink,1952500000.0,guess,confirmed,confirmed,46,track 30: 1927.440-1986.960
+x410_rt/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,lte_downlink,1977500000.0,guess,confirmed,confirmed,46,track 30: 1927.440-1986.960
+x410_rt/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,lte_downlink,2115100000.0,open,confirmed,confirmed,46,
+x410_rt/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,lte_downlink,2125000000.0,open,confirmed,confirmed,46,
+x410_rt/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,lte_downlink,2137500000.0,open,confirmed,confirmed,46,
+x410_rt/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,nbiot,1953406699.1,open,verified,confirmed,46,
+x410_rt/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,nbiot,2118796988.0,open,verified,confirmed,46,
+x410_rt/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,1938149194.6,guess,confirmed,confirmed,47,track 30: 1927.440-1986.960
+x410_rt/x410_cell_1900_dl_1704.24-2195.76MHz_c1950M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,1975250865.7,guess,confirmed,confirmed,46,track 30: 1927.440-1986.960
+x410_rt/x410_cell_2500_tdd_2404.24-2895.76MHz_c2650M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,2506948606.8,open,confirmed,confirmed,41,
+x410_rt/x410_cell_2500_tdd_2404.24-2895.76MHz_c2650M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,2606548728.7,guess,confirmed,confirmed,85,track 125: 2600.128-2681.632
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,lte_downlink,731500000.0,open,verified,verified,45,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,lte_downlink,739000000.0,open,confirmed,confirmed,46,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,lte_downlink,751000000.0,open,confirmed,confirmed,46,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,lte_downlink,763000000.0,open,verified,verified,46,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,lte_downlink,889000000.0,open,verified,confirmed,46,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,nbiot,755597871.6,open,verified,confirmed,46,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,flex,929662500.0,nothing,verified,verified,0,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,851387500.0,open,confirmed,confirmed,46,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,851587500.0,open,confirmed,confirmed,46,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,851837500.0,open,confirmed,confirmed,46,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,852687500.0,open,verified,confirmed,46,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,852850000.0,open,confirmed,confirmed,46,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,852950000.0,open,confirmed,confirmed,46,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,853362500.0,open,confirmed,confirmed,46,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,853575000.0,open,confirmed,confirmed,18,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,p25_phase1,855237500.0,open,verified,confirmed,2,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,flex|pocsag,930500000.0,nothing,,confirmed,0,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,ism900_fhss_beacon_a|lora_us915,915000000.0,open,,confirmed,18,
+x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0,491520000.0,lte_ul|nr_ul,836500000.0,open,,verified,103,
+x410_rt/x410_wifi_2g4_2204.24-2695.76MHz_c2450M_r491p52M_g50_ch0,491520000.0,lte_downlink,2357000000.0,open,verified,verified,4,
+x410_rt/x410_wifi_2g4_2204.24-2695.76MHz_c2450M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,2506948606.8,open,confirmed,confirmed,38,
+x410_rt/x410_wifi_2g4_2204.24-2695.76MHz_c2450M_r491p52M_g50_ch0,491520000.0,nr_fr1_dl,2606548728.7,confirmed,confirmed,confirmed,86,track 179: 2604.080-2612.048
+x410_rt/x410_wifi_2g4_2204.24-2695.76MHz_c2450M_r491p52M_g50_ch0,491520000.0,bluetooth_le|bluetooth_le_data|bluetooth_classic|ble_beacons_trackers,2441000000.0,confirmed,,confirmed,579,
+x410_rt/x410_wifi_2g4_2204.24-2695.76MHz_c2450M_r491p52M_g50_ch0,491520000.0,wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,2437000000.0,confirmed,,confirmed,340,
+x410_rt/x410_wifi_5g_5054.24-5545.76MHz_c5300M_r491p52M_g50_ch0,491520000.0,wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,5210000000.0,confirmed,,confirmed,270,
+x410_rt/x410_wifi_5g_5454.24-5945.76MHz_c5700M_r491p52M_g50_ch0,491520000.0,wifi_ofdm_80211ag|wifi_ht_80211n|wifi_vht_80211ac|wifi_he_80211ax|wifi_eht_80211be|wifi_80211b_dsss|wifi_direct_nan|wifi_awdl_apple,5775000000.0,confirmed,,confirmed,458,
