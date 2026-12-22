@@ -521,7 +521,8 @@ def observed_time(cap: dict, tracks: list) -> list[tuple[float, float]] | None:
 
 
 def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: bool = True, max_tracks: int = 600, quiet: bool = False,
-                attempt_decode: bool = False, max_decode_tracks: int = 400, band_evidence: bool = False, box_estimates: bool = True):
+                attempt_decode: bool = False, max_decode_tracks: int = 400, band_evidence: bool = False, box_estimates: bool = True,
+                emitters: bool = True):
     """Classify one capture (module docstring). Phase 5F: the ladder labels each track from its own evidence (the
     events inside its detector regions, pipeline.attribution), a skipped waveform does not use one of the four tries,
     and a settled track tries its record's coexisting waveforms; `band_evidence=True` turns the three off (a track takes
@@ -648,7 +649,19 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
         n_c = sum(1 for r in rows if r["level"] == "confirmed")
         n_v = sum(1 for r in rows if r["level"] == "verified")
         print(f"   {stem}: stages 2 / 3 attempted on {n_dec} tracks ({t_dec:.0f} s): {n_c} confirmed, {n_v} verified", flush=True)
-    cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates)
+    # phase 10W: the channels merged or coarse boxes cover, searched with the waveforms' own stages (pipeline.emitters)
+    found, spectrum = [], None
+    if emitters and attempt_decode and capiq is not None and not band_evidence:
+        from .emitters import find_emitters, label_tracks
+        t1 = time.time()
+        found, spectrum = find_emitters(capiq, tracks, rows, library, obs, pool)
+        n_lab = label_tracks(tracks, rows, found, spectrum, obs)
+        cap["emitters_seconds"] = round(time.time() - t1, 3)
+        if not quiet and found:
+            print(f"   {stem}: {len(found)} emitters ({sum(1 for e in found if e.source == 'search')} found inside the boxes, "
+                  f"{cap['emitters_seconds']:.1f} s), {n_lab} tracks labelled from them", flush=True)
+    cap["emitters"] = found
+    cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates, found, spectrum)
     return tracks, rows, sdws, band
 
 
@@ -661,7 +674,7 @@ def capture_boxes(tracks: list) -> list[tuple[float, float, float, float]]:
 
 
 def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf: dict, band_evidence: bool = False,
-                   quiet: bool = True, estimates: bool = True) -> dict:
+                   quiet: bool = True, estimates: bool = True, emitters: list | None = None, spectrum=None) -> dict:
     """Phase 6B: a label and a level for every box (pipeline.boxes.label_boxes); each row gains the per-track counts
     (boxes_confirmed / _verified / _candidate / _detected, box_labels), `_boxes` (its BoxLabels in time order, for
     lut_boxes.csv) and `_box_of` (region id -> BoxLabel, for annotate). With band_evidence every box takes its track's
@@ -670,7 +683,8 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
     no box, in frames the detector did not analyse, and what those would reach as boxes of their own)."""
     from .boxes import HOW_INHERIT, BoxLabel, event_coverage, label_boxes, track_counts, written
     t0 = time.time()
-    cap_ctx = {"pool": pool, "obs": obs, "s1_conf": s1_conf, "band_evidence": band_evidence, "estimates": estimates}
+    cap_ctx = {"pool": pool, "obs": obs, "s1_conf": s1_conf, "band_evidence": band_evidence, "estimates": estimates,
+               "emitters": emitters, "spectrum": spectrum}
     if band_evidence:
         by_tid = {}
         for t, r in zip(tracks, rows):
@@ -683,6 +697,7 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         by_tid = label_boxes(tracks, rows, pool, obs, s1_conf, estimate=estimates)
     from .attribution import Support
     from .boxes import MIN_TRACK_SHARE, from_boxes, minority_text, share_text, track_contents
+    moved_of = {}
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
         res = None if band_evidence else from_boxes(bs, r["_class"].waveform_id if r.get("_class") is not None else "")
@@ -690,10 +705,19 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         # wave 3B round 3: the boxes relabel the track only when the boxes carrying the label hold MIN_TRACK_SHARE of
         # the track's airtime x bandwidth (one confirmed hop packet in 1 of a spur track's 77 boxes does not)
         small = candidate and res["track_share"] < MIN_TRACK_SHARE and not _same_label(r, res)
-        moved = candidate and not small and follow_boxes(r, res, bs)
+        moved_of[t.tid] = (res, small, candidate and not small and follow_boxes(r, res, bs))
+    if emitters and estimates and not band_evidence:
+        # phase 10W: last, so that a box its own track's evidence can label (follow_boxes) keeps that label
+        from .emitters import annotation, label_boxes_from
+        label_boxes_from(by_tid, emitters, spectrum)
+        for r in rows:
+            r["_emitters_of"] = {id(b.region): annotation(emitters, b.region.f_lo, b.region.f_hi) for b in by_tid.get(r["track"], [])}
+    for t, r in zip(tracks, rows):
+        bs = by_tid.get(t.tid, [])
+        res, small, moved = moved_of[t.tid]
         r.update(track_counts(bs))
         r["box_minority"] = minority_text(res, followed=not small)
-        r["label_source"] = "boxes" if moved else ""
+        r["label_source"] = "boxes" if moved else (r.get("label_source") or "")
         r["label_share"] = share_text(res) if moved else (share_text(res, followed=False) if small else "")
         r["box_contains"] = track_contents(bs)
         r["_boxes"] = bs
@@ -759,7 +783,8 @@ def relabel_boxes(stem: str, cap: dict, tracks: list, rows: list[dict], quiet: b
     ctx = (cap.get("box_stats") or {}).get("_ctx")
     if not ctx or ctx["band_evidence"]:
         return
-    cap["box_stats"] = add_box_labels(stem, tracks, rows, ctx["pool"], ctx["obs"], ctx["s1_conf"], False, quiet, ctx["estimates"])
+    cap["box_stats"] = add_box_labels(stem, tracks, rows, ctx["pool"], ctx["obs"], ctx["s1_conf"], False, quiet, ctx["estimates"],
+                                      ctx.get("emitters"), ctx.get("spectrum"))
 
 
 def label_text(cl: Classification) -> str:
@@ -831,10 +856,15 @@ def annotate(a: dict, row: dict, region=None) -> None:
                          **({"also": [{"waveform": w, "level": Level(lv).name.lower()} for w, lv in bx.also]} if bx.also else {})}
 
 
+    held = (row.get("_emitters_of") or {}).get(id(region)) if region is not None else None
+    if held:
+        a["nacw:emitters"] = held
+
+
 def _annotate_track(a: dict, row: dict, best, cl) -> None:
     """annotate() of the track's row (the annotation before phase 6B)."""
     tie = best is None and cl is not None and bool(cl.alternatives)
-    if best or tie or row.get("label_source") == "boxes":
+    if best or tie or row.get("label_source") in ("boxes", "emitters"):
         a["core:label"] = row["estimate"]
         a["argus:estimate_entry"] = best.entry["id"] if best else (cl.entry_id if cl is not None else row.get("entry", ""))
         if best and best.variant:
@@ -842,7 +872,7 @@ def _annotate_track(a: dict, row: dict, best, cl) -> None:
         a["argus:estimate_confidence"] = row["confidence"]
         a["argus:estimate_verified"] = [r.name for r in best.verified] if best else []
         a["argus:estimate_evidence"] = row["evidence"][:600]
-        if row.get("decoded") and best is not None and best.decode is not None and row.get("label_source") != "boxes":
+        if row.get("decoded") and best is not None and best.decode is not None and row.get("label_source") not in ("boxes", "emitters"):
             a["argus:decode"] = {"protocol": best.decode.waveform_id, "evidence": best.decode.evidence[:400],
                                  "fields": json.loads(json.dumps(best.decode.fields, default=_json_default))}
         if cl is not None:

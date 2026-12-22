@@ -64,8 +64,9 @@ def cmd_classify(a) -> int:
         with mb.engine(a.measure), stage_engine.engine(a.stages), grouped.ladder(a.ladder):
             tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode,
                                                            a.max_decode_tracks, band_evidence=a.band_evidence,
-                                                           box_estimates=not a.no_box_estimates)
+                                                           box_estimates=not a.no_box_estimates, emitters=not a.no_emitters)
             all_rows.extend(rows)
+            cap["tracks_"] = tracks
             if a.split_wide:
                 from .pipeline.subchannels import split_capture
                 ctx = (cap.get("box_stats") or {}).get("_ctx") or {}
@@ -86,6 +87,12 @@ def cmd_classify(a) -> int:
         w = csv.DictWriter(f, fieldnames=list(box_rows[0]) if box_rows else ["capture"], extrasaction="ignore")
         w.writeheader()
         w.writerows(box_rows)
+    em_rows = [e.row(stem, k, cap.get("tracks_", [])) for stem, cap in caps.items() for k, e in enumerate(cap.get("emitters") or [])]
+    if em_rows:                                                            # phase 10W: what the boxes hold, channel by channel
+        with open(report_dir / "lut_emitters.csv", "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(em_rows[0]))
+            w.writeheader()
+            w.writerows(em_rows)
     labels = Counter(r["estimate"] for r in all_rows)
     summ = {"tool": cascade.VERSION, "library": library.get("_library_path"), "input": str(inp), "tracks": len(all_rows), "attempt_decode": a.attempt_decode,
             "decoded": Counter(r["decoded"] for r in all_rows if r.get("decoded")).most_common(),
@@ -95,7 +102,7 @@ def cmd_classify(a) -> int:
             "resolved": sum(1 for r in all_rows if r.get("resolved_by")),                        # ties a later stage settled
             "labels": dict(labels.most_common()),
             "levels": dict(Counter(r.get("level", "") for r in all_rows).most_common()),
-            "boxes": len(box_rows), "box_levels": dict(Counter(b["level"] for b in box_rows).most_common()),
+            "emitters": dict(Counter(f"{e['waveform']}:{e['level']}" for e in em_rows).most_common()), "boxes": len(box_rows), "box_levels": dict(Counter(b["level"] for b in box_rows).most_common()),
             "box_how": dict(Counter(b["how"] for b in box_rows).most_common()),
             "box_stats": {stem: {k: v for k, v in cap["box_stats"].items() if not k.startswith("_")} for stem, cap in caps.items()
                           if cap.get("box_stats") is not None},
@@ -133,6 +140,9 @@ def add_classify(sub) -> None:
     ap.add_argument("--no-box-estimates", action="store_true",
                     help="lut_boxes.csv: a box of a bursty track without evidence of its own stays `signal` (default: it takes the "
                          "track's label as a candidate estimate, `~label`, how = track estimate)")
+    ap.add_argument("--no-emitters", action="store_true",
+                    help="do not search the channels inside merged and unlabelled boxes for stations, cells and narrowband carriers "
+                         "(pipeline.emitters; lut_emitters.csv)")
     ap.add_argument("--measure", choices=mb.ENGINES, default=None,
                     help="SDW measurement: batch (all tracks at once, NumPy or CuPy per NACW_BACKEND) or legacy (measure_track "
                          "per track); default $NACW_MEASURE, else batch")

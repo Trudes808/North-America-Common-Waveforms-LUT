@@ -117,9 +117,14 @@ def _track_stats(t: Track, n_frames_total: int):
     t.cut = "lo" if t.f_lo <= cap_lo + 1.01 * r0.bin_hz else ("hi" if t.f_hi >= cap_hi - 1.01 * r0.bin_hz else "")
 
 
+MAX_HOST_HZ = 110e6      # no emitter below 7.2 GHz is wider than an NR carrier of 100 MHz: a wider continuous track is several
+                         # emitters the detector merged, and a box inside it is a detection of its own, not its edge flicker
+                         # (at 491.52 MSps one 298 MHz box over 2398-2696 MHz absorbed 1195 Bluetooth and Wi-Fi boxes)
+
+
 def build_tracks(regions: list[Region], n_frames_total: int, iou_min: float = 0.5) -> list[Track]:
     """Group regions across frames by frequency overlap (IoU of the band edges), then absorb edge-flicker
-    fragments (short-lived slivers touching a continuous carrier) into their host track."""
+    fragments (short-lived slivers touching a continuous carrier) into their host track (at most MAX_HOST_HZ wide)."""
     tracks: list[Track] = []
     for r in sorted(regions, key=lambda x: (x.fc, x.frame)):
         best, best_iou = None, 0.0
@@ -152,6 +157,8 @@ def build_tracks(regions: list[Region], n_frames_total: int, iou_min: float = 0.
             bin_hz = t.bin_hz
             host = None
             for h in hosts:
+                if h.bw > MAX_HOST_HZ:
+                    continue
                 overlap = min(h.f_hi, t.f_hi) - max(h.f_lo, t.f_lo)
                 gap = -overlap
                 if overlap >= 0.5 * min(h.bw, t.bw) or (gap <= 1.0 * bin_hz and t.bw <= 4 * bin_hz):

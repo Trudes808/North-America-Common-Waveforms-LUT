@@ -423,6 +423,20 @@ def test_the_box_step_is_the_narrowest_box_of_the_capture_at_its_resolution():
                                   97.7e3: pytest.approx(97.7e3)}
 
 
+def test_a_flooded_mask_sets_no_box_step():
+    """At 491.52 MSps the mask can flood: every box of a look is the whole band (46 boxes of 489 MHz at 480 kHz columns).
+    The narrowest of them is not the step the detector draws boxes at: the step stays within BOX_QUANTUM_MAX_BINS columns,
+    and a 12.5 kHz channel inside such a box is its contents, never its label."""
+    from types import SimpleNamespace as NS
+    b = 480e3
+    tr = [NS(regions=[NS(f_lo=4.24e6, f_hi=493.84e6, bin_hz=b) for _ in range(46)])]
+    q = bx.box_quantum(tr)[b]
+    assert q == pytest.approx(bx.BOX_QUANTUM_MAX_BINS * b)
+    ev = [NS(f_lo=464.55e6 - 6.25e3, f_hi=464.55e6 + 6.25e3)]
+    assert bx.band_cover(ev, 4.24e6, 493.84e6, q) < bx.BAND_COVER_MIN
+    assert bx.band_cover(ev, 4.24e6, 493.84e6, 489.6e6) >= bx.BAND_COVER_MIN      # what the uncapped step did
+
+
 def test_a_narrow_event_inside_a_wide_box_is_its_contents_not_its_label():
     """A 1 MHz packet inside a 20 MHz burst box (a BLE packet in a Wi-Fi PPDU box) is the box's contents: the box is
     reported `contains`, never labelled by it; the same packet in a box of its own width labels it."""

@@ -22,6 +22,8 @@ decode summary, the SDW summary) is compared; a changed row is put in one catego
     list: which tracks try it, their ties, in-band notes, its labels), "track
     share: its boxes are below MIN_TRACK_SHARE" (the boxes no longer relabel the track), "track share: the ladder no
     longer settles the track on a small part of it";
+  * phase 10W: "emitters: a track ... takes the label of the emitters inside it" (pipeline.emitters, label_source
+    emitters), "emitters: unlabelled boxes ... become candidate estimates" (only signal boxes moved, to candidate);
   * "other" (anything else: listed in full, should be empty).
 --follow names an earlier changes file: every row of its section "label from its boxes: was unlabelled or candidate"
 is listed with the baseline's and the run's label, the confirmed boxes and the run's label_share and box_contains.
@@ -57,6 +59,12 @@ def category(old: dict, new: dict, cols: list[str]) -> str | None:
     diff = [c for c in cols if (old.get(c) or "") != (new.get(c) or "")]
     if not diff:
         return None
+    if new.get("label_source") == "emitters":
+        return "emitters: a track nothing labelled (or a candidate) takes the label of the emitters inside it"
+    n = lambda r, k: int(r.get(k) or 0)  # noqa: E731
+    if set(diff) <= {"boxes_candidate", "boxes_detected", "box_labels"} and n(new, "boxes_candidate") > n(old, "boxes_candidate") \
+            and n(new, "boxes_candidate") + n(new, "boxes_detected") == n(old, "boxes_candidate") + n(old, "boxes_detected"):
+        return "emitters: unlabelled boxes inside a verified emitter become candidate estimates"
     if old.get("label_source") == "boxes" and new.get("label_source") != "boxes" and "below the track share" in new.get("label_share", ""):
         return "track share: its boxes are below MIN_TRACK_SHARE, the track keeps its own label"
     if old.get("label_source") != "boxes" and new.get("label_source") != "boxes" and old.get("level") in ("verified", "confirmed") \

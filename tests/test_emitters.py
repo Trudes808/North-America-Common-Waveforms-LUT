@@ -1,0 +1,193 @@
+"""Phase 10W: the channels inside a merged detector box (nacw.pipeline.emitters), on recordings with known contents.
+
+Two FM stations 800 kHz apart, or three P25 channels, under ONE detector box as the detector draws it at 50 MSps and above:
+file mode finds each on its own channel, and the box takes the record's label at their level. A box over noise, and a box
+over noise-like flat signal in the same bands, finds nothing and stays unlabelled; without the search (--no-emitters) the
+merged boxes stay `signal`, which is what the search is for. The search over channels is paid for in every bound."""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from nacw.core import registry
+from nacw.core.capture import CaptureIQ
+from nacw.core.library import load_library
+from nacw.core.tracks import Region, Track
+from nacw.core.types import DemodResult, Level, VerifyResult
+from nacw.pipeline import cascade
+from nacw.pipeline import emitters as em
+from nacw.synth.waveforms._base import on_power, resample_complex
+
+FS, DUR = 8e6, 0.5
+FRAME = 0.02
+BIN = 48.8e3
+
+
+@pytest.fixture(scope="module")
+def library():
+    return load_library()
+
+
+def recording(tmp_path, name, fc, parts, snr_db=25.0, seed=5, dur=DUR):
+    """parts: [(waveform, f, bandwidth)] or [("flat", f, bandwidth)], each at snr_db over its own band, in white noise."""
+    rng = np.random.default_rng(seed)
+    n = int(dur * FS)
+    x = ((rng.standard_normal(n) + 1j * rng.standard_normal(n)) * math.sqrt(0.5)).astype(np.complex64)
+    t = np.arange(n) / FS
+    for w, f, bw in parts:
+        if w == "flat":
+            y = np.fft.fft(rng.standard_normal(n) + 1j * rng.standard_normal(n))
+            y[np.abs(np.fft.fftfreq(n, 1 / FS)) > 0.5 * bw] = 0
+            y = np.fft.ifft(y)
+        else:
+            sy = registry.synth(w)
+            chunks, m = [], 0
+            while m < n:
+                y, _ = sy.frames(rng)
+                y = resample_complex(np.asarray(y, dtype=np.complex64), sy.fs, FS)
+                chunks.append(y)
+                m += len(y)
+            y = np.concatenate(chunks)[:n]
+        y = y * math.sqrt(10 ** (snr_db / 10) * bw / FS / on_power(np.asarray(y)))
+        x += (y * np.exp(2j * np.pi * (f - fc) * t)).astype(np.complex64)
+    p = tmp_path / f"{name}.sigmf-data"
+    (x * 0.01).astype(np.complex64).tofile(p)
+    return p
+
+
+def capture(path, fc, boxes, dur=DUR):
+    """What the loader hands run_capture: one detector box per frame for every (f_lo, f_hi)."""
+    k = int(dur / FRAME)
+    regs = [Region("scene", lo, hi, i * FRAME, FRAME, i, FS, fc, BIN, FRAME / 512, FRAME) for i in range(k) for lo, hi in boxes]
+    return {"regions": regs, "n_frames": k, "data_path": path, "dtype": "cf32_le", "rate": FS, "fc": fc, "observed": [(0.0, k * FRAME)]}
+
+
+def classify(cap, library, **kw):
+    tracks, rows, _, _ = cascade.run_capture("scene", cap, library, 0.10, quiet=True, attempt_decode=True, **kw)
+    return tracks, rows, cap["emitters"]
+
+
+def test_two_stations_under_one_box(tmp_path, library):
+    fc = 95.0e6
+    p = recording(tmp_path, "fm", fc, [("fm_broadcast", 94.7e6, 200e3), ("fm_broadcast", 95.5e6, 200e3)])
+    box = [(94.45e6, 95.75e6)]
+    _, rows, _ = classify(capture(p, fc, box), library, emitters=False)
+    assert rows[0]["level"] == "detected"                          # the merged box alone: no record fits it
+    _, rows, found = classify(capture(p, fc, box), library)
+    fm = {round(e.fc / 1e6, 1): e for e in found if e.waveform == "fm_broadcast"}
+    assert set(fm) == {94.7, 95.5} and all(e.level >= Level.VERIFIED and e.source == "search" for e in fm.values())
+    r = rows[0]
+    assert r["entry"] == "fm_broadcast" and r["label_source"] == "emitters" and r["level"] in ("verified", "confirmed")
+    assert r["boxes_detected"] == 0
+    ann = r["_emitters_of"][id(r["_boxes"][0].region)]
+    assert {round(0.5e-6 * (a["f_lo"] + a["f_hi"]), 1) for a in ann if a["waveform"] == "fm_broadcast"} == {94.7, 95.5}
+
+
+def test_three_p25_channels_under_one_box(tmp_path, library):
+    fc = 853.0e6
+    want = [852.9375e6, 853.1e6, 853.275e6]
+    p = recording(tmp_path, "p25", fc, [("p25_phase1", f, 12.5e3) for f in want])
+    _, rows, found = classify(capture(p, fc, [(852.8e6, 853.4e6)]), library)
+    got = sorted(e.fc for e in found if e.waveform == "p25_phase1")
+    assert len(got) == 3 and all(abs(a - b) < 2e3 for a, b in zip(got, want))
+    assert rows[0]["entry"] == "lmr_800_trunked" and rows[0]["level"] == "confirmed"
+
+
+@pytest.mark.parametrize("fc,box,parts", [(95.0e6, (93.5e6, 96.5e6), []), (853.0e6, (851.2e6, 854.8e6), []),
+                                          (95.0e6, (93.5e6, 96.5e6), [("flat", 95.0e6, 2.4e6)]), (853.0e6, (851.5e6, 854.5e6), [("flat", 853.0e6, 2.4e6)]),
+                                          (1952.5e6, (1949.5e6, 1955.5e6), [("flat", 1952.5e6, 4.5e6)]), (1952.5e6, (1949.5e6, 1955.5e6), [])])
+def test_noise_and_flat_signals_give_no_emitter(tmp_path, library, fc, box, parts):
+    p = recording(tmp_path, "none", fc, parts, seed=11)
+    _, rows, found = classify(capture(p, fc, [box]), library)
+    assert found == []
+    assert rows[0]["label_source"] == "" and rows[0]["level"] in ("detected", "candidate")
+
+
+def test_the_search_is_paid_for():
+    v = VerifyResult("p25_phase1", attempted=True, verified=True, log10_pfa=-4.5)
+    d = DemodResult("p25_phase1", attempted=True, ok=True, integrity_bits=26.0)
+    assert em._judge("p25_phase1", v, d, 1, {"id": "x", "label": "X"}, 853e6).level == Level.CONFIRMED
+    e = em._judge("p25_phase1", v, d, 2, {"id": "x", "label": "X"}, 853e6)
+    assert e.level == Level.CONFIRMED and abs(e.log10_pfa - (-4.5 + math.log10(2))) < 1e-9 and e.bits == 25.0
+    assert em._judge("p25_phase1", v, d, 8, {"id": "x", "label": "X"}, 853e6) is None          # -4.5 + 0.9 is above 1e-4
+
+
+def test_cover_and_spectrum():
+    class Cap:
+        rate, fc, n = 8e6, 100e6, 1 << 20
+
+        def read(self, a, k):
+            t = np.arange(a, a + k) / self.rate
+            return np.exp(2j * np.pi * 1e6 * t).astype(np.complex64) + 1e-3 * np.random.default_rng(1).standard_normal(k).astype(np.complex64)
+    sp = em.Spectrum(Cap())
+    assert abs(sp.f0 + int(np.argmax(sp.P)) * sp.df - 101e6) <= sp.df
+    assert sp.share(100.5e6, 101.5e6, [(100.99e6, 101.01e6)]) > 0.9
+    assert sp.share(100.5e6, 101.5e6, [(100.6e6, 100.8e6)]) < 0.1
+    t = Track(0, [Region("c", 100.0e6, 100.5e6, 0.0, 0.3, 0, 8e6, 100e6, 50e3, 1e-4, 1.0)])
+    t.f_lo, t.f_hi = 100.0e6, 100.5e6
+    c = em.Cover([t], Cap(), 1.0)
+    assert c.fraction(100.1e6, 100.3e6) == pytest.approx(1.0) and c.fraction(100.6e6, 100.9e6) == 0.0
+    assert not em.Cover([t], Cap(), 2.0).on.any()                       # 0.15 of the time is under MIN_ON
+
+
+def test_no_box_label_is_taken_away(tmp_path, library):
+    """The emitters' box labels come after every other rule. A bursty track the ladder left unlabelled takes its label from
+    its own boxes (follow_boxes) and hands it to its other boxes as an estimate; a carrier whose measured band covers those
+    boxes must not get there first (on the 200 MSps 2.4 GHz looks an NR carrier took 141 Bluetooth and Wi-Fi boxes)."""
+    fc = 2426.0e6
+    p = recording(tmp_path, "ble", fc, [("bluetooth_le", 2426.0e6, 1.0e6)])
+    k = int(DUR / FRAME)
+    # long boxes that hold whole packets in the first frames, slivers that hold none in the others
+    regs = [Region("scene", 2425.4e6, 2426.6e6, i * FRAME, FRAME if i < k // 3 else FRAME / 500, i, FS, fc, BIN, FRAME / 512, FRAME) for i in range(k)]
+    cap = {"regions": regs, "n_frames": k, "data_path": p, "dtype": "cf32_le", "rate": FS, "fc": fc, "observed": [(0.0, k * FRAME)]}
+    entry = next(e for e in library["entries"] if e["id"] == "cell_2500_tdd")
+    wide = em.Emitter("nr_fr1_dl", entry, 2430e6, 2420e6, 2440e6, Level.CONFIRMED, 1.0, -50.0, 80.0, "search")
+
+    def labels(emitters):
+        tracks, rows, _ = classify(dict(cap), library, emitters=False)
+        assert rows[0]["_class"].level >= Level.VERIFIED
+        ctx = None
+        for r in rows:                                    # as if the ladder had found nothing on the track
+            r.update(estimate="signal", level="detected", entry="", confidence="", verified_by="")
+            r["_class"].level, r["_class"].waveform_id, r["_class"].label, r["_class"].entry_id = Level.DETECTED, "", "signal", ""
+        cap2 = dict(cap)
+        cascade.run_capture("scene", cap2, library, 0.10, quiet=True, attempt_decode=True, emitters=False)
+        ctx = cap2["box_stats"]["_ctx"]
+        sp = em.Spectrum(CaptureIQ(p, "cf32_le", FS, fc)) if emitters else None
+        cascade.add_box_labels("scene", tracks, rows, ctx["pool"], ctx["obs"], ctx["s1_conf"], emitters=emitters, spectrum=sp)
+        assert rows[0]["label_source"] == "boxes"
+        return [(b.label, b.level, b.how) for b in rows[0]["_boxes"]]
+    want, got = labels(None), labels([wide])
+    assert sum(1 for _, lv, how in want if how == "track estimate") >= 5
+    assert got == want
+
+
+@pytest.mark.parametrize("host_hz,absorbed", [(60e6, True), (300e6, False)])
+def test_a_merged_box_wider_than_any_emitter_absorbs_nothing(host_hz, absorbed):
+    """core.tracks.build_tracks: flicker inside a carrier joins it; a burst inside a 300 MHz merged box is its own track."""
+    from nacw.core.tracks import build_tracks
+
+    def reg(lo, hi, frame, dur):
+        return Region("c", lo, hi, frame * 1.0, dur, frame, 491.52e6, 2450e6, 480e3, 1 / 512, 1.0)
+    regs = [reg(2398e6, 2398e6 + host_hz, k, 1.0) for k in range(8)] + [reg(2430e6, 2432e6, k, 0.02) for k in (1, 4)]
+    assert len(build_tracks(regs, 8)) == (1 if absorbed else 2)
+
+
+def test_narrow_channels_of_a_long_look_are_read_to_its_end(tmp_path, library, monkeypatch):
+    """A P25 channel that comes on after the analysed part of a very wide look (0.137 s of a second at 491.52 MSps) is still
+    found: its narrow channel is cut from the whole recording, and gives what a direct cut gives."""
+    from nacw.core import capture as cp
+    fc, f = 853.0e6, 853.1e6
+    p = recording(tmp_path, "late", fc, [("p25_phase1", f, 12.5e3)])
+    x = np.fromfile(p, dtype=np.complex64)
+    n0 = len(x) // 3
+    x[:n0] = 0.01 * math.sqrt(0.5) * (np.random.default_rng(1).standard_normal(n0) + 1j * np.random.default_rng(2).standard_normal(n0))
+    x.tofile(p)
+    monkeypatch.setattr(cp.CaptureIQ.__init__, "__defaults__", (n0, None, None))
+    cap = capture(p, fc, [(852.8e6, 853.4e6)])
+    _, _, found = classify(cap, library)
+    got = [e for e in found if e.waveform == "p25_phase1"]
+    assert len(got) == 1 and abs(got[0].fc - f) < 2e3 and got[0].level == Level.CONFIRMED
+    assert min(e.t0 for e in got[0].v.events) > 0.9 * n0 / FS              # in the recording's own time
