@@ -68,11 +68,9 @@ def _compare(a, b, tol: float, known: dict | None = None):
             assert abs(va.log10_pfa - vb.log10_pfa) <= (known or {}).get(i, tol), (i, va.log10_pfa, vb.log10_pfa)
 
 
-# Host against device differences that exist on main already (not batching): case index -> tolerance. nbiot case 4
-# (-6 dB): npss_pick's argmax over (symbol slot, subcarrier) is a near-tie between two alignments one frame apart
-# (median / null 153.732 / 43.590 at both, float32); the host takes slot 137, the device slot 4, the 42 frames analysed
-# shift by one and the coherent fraction moves 0.271 -> 0.265: log10 Pfa -7.61 -> -7.24 (both verified, the same PCI).
-KNOWN_HOST_DEVICE = {"nbiot": {4: 0.5}}
+# Named host against device differences beyond the rule: waveform -> {case index: tolerance}. Empty (nbiot case 4 was one
+# until phase 8N: the half-subframe tie of the CP timing, core/lte/nbiot.symbol_timing).
+KNOWN_HOST_DEVICE: dict = {}
 
 
 NATIVE = ["nr_fr1_dl", "lte_downlink", "lte_m", "nbiot", "lte_ul", "nr_ul"]
