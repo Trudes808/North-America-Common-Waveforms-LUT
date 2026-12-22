@@ -474,6 +474,7 @@ class LiveClassifier(Intake):
         self._share = {"intake_s": 0.0, "backlog_s": 0.0}   # time spent per queue (the intake share is kept over the run)
         self.warm_up_s = 0.0
         self._budget_total = 0.0                     # seconds of budget given to step() so far (check_share)
+        self._back_class = 0.0                       # queue class of the first item _backlog_items listed last
         self._init_intake()
 
     # ------------------------------------------------------------------ warm-up
@@ -769,14 +770,16 @@ class LiveClassifier(Intake):
             if e is None or due > self.now or not self._sib_ready(e, w):
                 continue
             p = self.cost.p_success(w, e.params.snr_db, int(e.absent.get(w, {}).get("n", 0)))
-            sibs.setdefault(eid, []).append((-0.5 * p / max(self.cost.attempt_s([w], self._sib_window(e, w)), 1e-3), (eid, w)))
-        out += [(1, min(x[0] for x in rows), "sibling", key) for rows in sibs.values() for _, key in rows]
+            again = int(e.absent.get(w, {}).get("n", 0)) > 0            # looked for before without success: behind the measurements
+            sibs.setdefault((eid, again), []).append((-0.5 * p / max(self.cost.attempt_s([w], self._sib_window(e, w)), 1e-3), (eid, w)))
+        out += [(1.2 if again else 1, min(x[0] for x in rows), "sibling", key) for (_, again), rows in sibs.items() for _, key in rows]
         for eid, due in self._follow_queue.items():                  # identity follow-ups: behind the co-resident probes
             e = self.ledger.entries.get(eid)
             if e is None or due > self.now or not self._follow_ready(e):
                 continue
             out.append((1.5, -1.0 / max(self.cost.attempt_s([e.waveform_id], self._follow_window(e)), 1e-3), "followup", eid))
         out.sort(key=lambda x: (x[0], x[1]))
+        self._back_class = out[0][0] if out else 0.0
         return [(k, key) for _, _, k, key in out]
 
     def idle(self) -> bool:
@@ -860,6 +863,10 @@ class LiveClassifier(Intake):
                 q, bucket = back, "backlog_s"
             elif intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
                 q, bucket = intake, "intake_s"
+            elif back and 1 < self._back_class < 2 and (low := self._low()):
+                # repeated looks for coexisting waveforms and identity follow-ups label less per second than describing what
+                # no stage has looked at: the measurements go first
+                q, bucket = deque([("describe", low[0].eid)]), "describe_s"
             elif back:
                 q, bucket = back, "backlog_s"
             elif self.cfg.split_wide and self._split_queue and self.splitter is not None:

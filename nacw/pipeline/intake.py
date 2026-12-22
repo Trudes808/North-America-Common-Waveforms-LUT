@@ -598,7 +598,8 @@ class Intake:
         from ..core.blas import blas_threads
         from .scheduler import WindowSource
         jobs, rest = [], []
-        left = self.cfg.check_share * self._budget_total - self.seconds["spot"] - self.seconds["spot_verify"] - self.seconds["child_checks"]
+        share = self.cfg.check_min_share if self._top_sweep > 0 else self.cfg.check_share
+        left = share * self._budget_total - self._check_s()
         most = max(1, min(self.cfg.sweep_group_max, int(left / max(self._spot_cost, 1e-3))))       # what is left of the checks' share
         for d, eid in self._spots:
             e = self.ledger.entries.get(eid)
