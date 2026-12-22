@@ -111,3 +111,33 @@ def test_viterbi_tailbiting_equals_convcode(backend, snr_db):
     bits, metric = viterbi_tailbiting(xp.asarray(-soft))
     assert np.array_equal(_h(bits), np.stack([r[0] for r in ref]))
     np.testing.assert_allclose(_h(metric), [r[1] for r in ref], atol=1e-5)
+
+
+# ------------------------------------------------------------------------------------------------ RS
+@pytest.mark.parametrize("backend", BACKENDS)
+@pytest.mark.parametrize("code", ["basic", "long", "uplink"])
+def test_rs_batch_matches_reed_solomon_on_uat_codes(backend, code):
+    """RsBatch (errors-only, batched) gives rs.ReedSolomon's decode on UAT's codes (GF(256) 0x187, fcr 120): the
+    corrected word and error count, or failure, for 0 .. t + 3 symbol errors."""
+    from nacw.core.fec import uat_fec as U
+    from nacw.core.fec.rs_batch import RsBatch
+    rs, n, k = {"basic": (U.RS_BASIC, 30, 18), "long": (U.RS_LONG, 48, 34), "uplink": (U.RS_UPLINK, 92, 72)}[code]
+    t = (n - k) // 2
+    rng = np.random.default_rng(45)
+    words, ref = [], []
+    for trial in range(120):
+        cw = np.array(rs.encode(rng.integers(0, 256, k)), dtype=np.int64)
+        e = trial % (t + 4)
+        pos = rng.choice(n, e, replace=False)
+        cw[pos] ^= rng.integers(1, 256, e)
+        words.append(cw)
+        ref.append(rs.decode(list(cw)))
+    xp = _xp(backend)
+    out, ne = RsBatch(prim_poly=U.UAT_GF_POLY, fcr=U.UAT_FCR, nroots=n - k).decode(xp.asarray(np.array(words, np.uint8)))
+    out, ne = _h(out), _h(ne)
+    assert any(r[0] is None for r in ref) and any(r[1] > 0 for r in ref)
+    for i, (cw_ref, e_ref) in enumerate(ref):
+        if cw_ref is None:
+            assert ne[i] == -1, i
+        else:
+            assert ne[i] == e_ref and np.array_equal(out[i], np.array(cw_ref, dtype=np.uint8)), i
