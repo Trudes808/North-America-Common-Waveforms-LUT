@@ -319,21 +319,21 @@ def _linked(it: Pooled, own_v: list, own_d: list, known: dict, n_known: int):
 def band_cover(events: list, f_lo: float, f_hi: float, min_hz: float = 0.0) -> float:
     """The fraction of the box's width [f_lo, f_hi] the union of these events' bands covers (round 3: a waveform
     labels a box only from BAND_COVER_MIN up; a 1 MHz packet inside a 22 MHz burst box, or twelve 12.5 kHz channels in
-    a 2.7 MHz merged box, are the box's contents, not its label). An event narrower than min_hz (the detector's bin:
-    no box is narrower) counts as min_hz wide about its centre, so a 12.5 kHz DMR burst explains the one-bin 98 kHz box
-    the detector drew around it."""
+    a 2.7 MHz merged box, are the box's contents, not its label). No box is narrower than the detector's bin (min_hz):
+    one event narrower than a bin explains one bin about its centre, so a 12.5 kHz DMR burst explains the one-bin 98 kHz
+    box the detector drew around it; several narrow events add only their own widths (eight P25 channels in a 23-bin
+    box are its contents, not its label)."""
     w = f_hi - f_lo
     if w <= 0:
         return 1.0 if events else 0.0
-
-    def span(e):
+    one = 0.0
+    for e in events:
         lo, hi = float(e.f_lo), float(e.f_hi)
         if hi - lo < min_hz:
             c = 0.5 * (lo + hi)
             lo, hi = c - 0.5 * min_hz, c + 0.5 * min_hz
-        return max(lo, f_lo), min(hi, f_hi)
-
-    iv = sorted(x for x in map(span, events) if x[1] > x[0])
+        one = max(one, min(hi, f_hi) - max(lo, f_lo))
+    iv = sorted((max(e.f_lo, f_lo), min(e.f_hi, f_hi)) for e in events if min(e.f_hi, f_hi) > max(e.f_lo, f_lo))
     tot, cur = 0.0, None
     for a, z in iv:
         if cur is None or a > cur[1]:
@@ -344,7 +344,7 @@ def band_cover(events: list, f_lo: float, f_hi: float, min_hz: float = 0.0) -> f
             cur[1] = max(cur[1], z)
     if cur is not None:
         tot += cur[1] - cur[0]
-    return min(1.0, tot / w)
+    return min(1.0, max(tot, one) / w)
 
 
 def _merge_contents(contents: list) -> list:

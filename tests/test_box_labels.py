@@ -395,13 +395,18 @@ def test_band_cover_is_the_union_of_the_events_bands_over_the_box_width():
 
 def test_an_event_narrower_than_the_detector_bin_counts_one_bin_wide():
     """No box is narrower than the detector's bin: a 7.6 kHz DMR burst explains the one-bin (97.7 kHz) box around it,
-    covers a third of a three-bin box, and stays the contents of a 2.1 MHz box over a trunked system."""
+    covers a third of a three-bin box, and stays the contents of a 2.1 MHz box over a trunked system; eight such
+    channels in a 23-bin box add their own widths, not eight bins."""
     dmr = [_pk(0.01, band=(460.0e6 - 3.8e3, 460.0e6 + 3.8e3))]
     one_bin = 25e6 / 256
     assert bx.band_cover(dmr, 460.0e6 - one_bin / 2, 460.0e6 + one_bin / 2) == pytest.approx(0.078, abs=1e-3)
     assert bx.band_cover(dmr, 460.0e6 - one_bin / 2, 460.0e6 + one_bin / 2, one_bin) == pytest.approx(1.0)
     assert bx.band_cover(dmr, 460.0e6 - 1.5 * one_bin, 460.0e6 + 1.5 * one_bin, one_bin) == pytest.approx(1 / 3)
     assert bx.band_cover(dmr, 459.0e6, 461.1e6, one_bin) < bx.BAND_COVER_MIN
+    p25 = [_pk(0.01, band=(851.0e6 + k * one_bin - 4e3, 851.0e6 + k * one_bin + 4e3)) for k in range(8)]
+    box = (851.0e6 - one_bin / 2, 851.0e6 + 22.5 * one_bin)
+    assert bx.band_cover(p25, *box, one_bin) == pytest.approx(1 / 23)
+    assert bx.band_cover(p25, *box, one_bin) < bx.BAND_COVER_MIN
 
 
 def test_a_narrow_event_inside_a_wide_box_is_its_contents_not_its_label():
