@@ -44,7 +44,7 @@ S = already xp code, needs a row wrapper; M = a few host-only calls or per-burst
 
 | waveform | pkg | device arrays today | D2H verify / demod | launches verify / demod | batched entry | stress s host → device | live s | largest hot spots (file:line) | flips; max abs dlog10 Pfa | size v / d |
 |---|---|---|---:|---:|---|---:|---:|---|---|---|
-| bluetooth_classic | F1 | runs, bulk demod | 45 / 2 | 472 / 59 | no | 56.4 → 7.1 | 17.5 | per-LAP `_edr_stats` gather + read-back (`stage3_demod/.../bluetooth_classic.py:273-287`); front-end syncs (`segments.py:234,252`); Python FEC 2/3 and CRC per packet | 0; 0 | M / L |
+| bluetooth_classic | F1 | runs, bulk demod | 45 / 2 | 472 / 59 | no | 56.4 → 7.1 | 17.5 | per-LAP `_edr_stats` gather + read-back (`stage3_demod/.../bluetooth_classic.py:273-287`); front-end reads at boolean-mask scatters (`segments.py:241,258`, `:82-83`); Python FEC 2/3 and CRC per packet | 0; 0 | M / L |
 | bluetooth_le_data | F1 | runs, bulk | 100 / 0 | 887 / 0 | no | 39.1 → 10.0 | 16.8 | `valid[j, …]` read per packet in a host loop (`core/ble/le_phy.py:230`: 36 570 copies over 13 real calls); pass-1 gather of every preamble-like match (9.9 MB on a noise case, `le_phy.py:191`) | 0; 0 | M / S |
 | nr_fr1_dl | F2 | runs | 96 / 1 | 2 453 / 136 | `front_end`/`search` (B, N), `decode_rows` | 37.4 → 3.9 | 13.8 | `refine` 11 reads per grid (`core/nr/ssb.py:485`); polar decode on the host below 256 codewords (`core/nr/pbch.py:128`) | 0; 0.0021 | S / S |
 | atsc_tv | F3 | runs, bulk demod | 15 / 1 626 | 1 578 / 22 199 | `front_end`/`search` (B, N), `decode_window(row=)` | 29.2 → 8.0 | – | fold-bin tables built on the host and uploaded, ~830 MB per 1 s window (`core/dsp/dsss.py:520-525`, `vsb.py:280-283,349`); trellis step loop (`core/fec/atsc.py:141-161`); 2 reads per field sync and per packet (`stage2_verify/.../atsc_tv.py:62-63`) | 0; 0 | M / L |
@@ -106,9 +106,9 @@ the pool during the call (`pool_peak_mb`).
 **Validation.** On one `bluetooth_le` device call (20 dB case, after two warm-ups) the tool's CUPTI counts and Nsight
 Systems 2025.3 (`nsys profile --trace=cuda --capture-range=cudaProfilerApi`, `p8a/nsys/ble.nsys-rep`) agree exactly:
 68 device-to-host copies of 109 160 bytes, 15 host-to-device of 14 528 bytes, 5 device-to-device, 723 launches
-(634 `cuLaunchKernel` + 57 `cudaLaunchKernelExC` + 32 `cudaLaunchKernel`), 71 synchronisations. The explicit hooks saw
-70 conversions on the same call (two of them on zero-size or already-host data). `tests/test_audit_gpu_stages.py`
-checks the counters on operations with known counts (one launch for `x + 1`, two copies of 4 004 bytes, one upload of
+(634 `cuLaunchKernel` + 57 `cudaLaunchKernelExC` + 32 `cudaLaunchKernel`), 71 synchronisations. On the tool's own counting call
+of the same case the explicit hooks saw 70 conversions against those 68 copies (two conversions without a copy; not
+traced). `tests/test_audit_gpu_stages.py` checks the counters on operations with known counts (one launch for `x + 1`, two copies of 4 004 bytes, one upload of
 80 bytes) and that every patch is removed afterwards. Real replays reproduce the pipeline: all 78 replayed host calls
 gave the result the classify run had recorded for them. The device ladder was checked to hand the stages CuPy
 arrays (every cached cut on two captures was a CuPy array, `p8a/bench_check/`).
@@ -429,8 +429,10 @@ the family's own core modules, and only reads the shared ones.
   switch (`--stages host|device`, as `--measure`), `tests/_helpers.py` (the tolerance rule of section 3),
   `tests/test_real_captures.py` / `test_lut_synthetic.py` (a device engine, zero stage fallbacks), `tools/bench_ladder.py`
   (the device column). Its first commit should be the signatures alone, so the family packages can start.
-- **S1, shared burst and FSK front ends**: `core/dsp/segments.py` (`pad_ragged` / `compact` / `run_labels` / `runs` with
-  caps instead of `int(count.max())`: the most frequent read site in 15 waveforms), `core/dsp/resample.py` (cache the
+- **S1, shared burst and FSK front ends**: `core/dsp/segments.py` (`pad_ragged`, `compact` and `run_labels` index with
+  boolean masks (`out[row[ok], pos[ok]] = values[ok]`, `segments.py:241,258,82-83`), and CuPy must read each mask's count
+  back to size the result; `k` is sized by `int(count.max())` (`:234,252`). Scatter through `xp.where` into a spare slot
+  and pass caps instead: these are the most frequent read sites in 15 waveforms), `core/dsp/resample.py` (cache the
   polyphase filter per (up, down) and pass it as `window`, so cupyx does not redesign it with 4 host reads per call:
   read in the installed `cupyx/scipy/signal/_resample.py:411-540`), `core/dsp/filters.py` (device cache of
   `lowpass_taps`; SciPy `firwin` runs on the host on every call), `core/dsp/sync.py` (`carrier_offset_psd_centroid`,
@@ -473,9 +475,10 @@ spot-checked against the measured read sites.
 **Shared front ends (S1), what every burst waveform pays.** The FSK / burst front end (`core/dsp/fsk.py:58-89` and its
 hand-copied variants in `core/ble/adv_phy.py:65-91`, `le_phy.py:122-145`, `bluetooth_classic.py:188-216`,
 `uat_978.py:96-133`, `mode_s_adsb_1090.py:100-111`) hard-codes one row (`st[None, :]`, `.reshape(1)`, `[0]`) and makes
-10–12 host reads per call: `runs` / `nonzero` (`segments.py:50-51`), `pad_ragged` and `compact` sizing from
-`int(count.max())` (`segments.py:234,252`; the top read site of 15 waveforms), `segment_median` (`:215`), the PSD
-centroid's `to_host(n)` (`sync.py:51`), `psd_welch`'s `isfinite` check per chunk (`spectral.py:132`). `lowpass_taps`
+10–12 host reads per call: `runs` / `nonzero` (`segments.py:50-51`), the boolean-mask scatters of `pad_ragged`,
+`compact` and `run_labels` (`segments.py:241,258,82-83`: the measured top read sites of 15 waveforms; each mask's count
+must reach the host) and their `int(count.max())` sizing (`:234,252`), `segment_median` (`:215`), the PSD centroid's
+`to_host(n)` (`sync.py:51`), `psd_welch`'s `isfinite` check per chunk (`spectral.py:132`). `lowpass_taps`
 runs SciPy `firwin` on the host on every call (`filters.py:358-362`). `slice_all_phases` loops over 4–10 phases
 (`sync.py:149`) and its result is recomputed by stage 3 (BLE, beacons, BR/EDR, DECT, UAT, POCSAG, FLEX).
 
