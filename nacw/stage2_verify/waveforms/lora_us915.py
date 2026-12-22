@@ -218,7 +218,8 @@ def _dedupe_batch(state: dict, x2, fs: float, runs_by_row: list[list[dict]]) -> 
     """One run per emission. Its bandwidth is the smallest one tried that explains the emission's spectrum (a chirp of
     the same slope at half the bandwidth and SF - 2 dechirps nearly as well inside a wider LoRa signal; the occupied band
     tells them apart: the excess power density over the cut's median in the ring bw / 2 .. bw from the emission's centre
-    must stay under a quarter of the density inside +-bw / 2), then among that bandwidth's runs the best bound (the best
+    (the centroid of the excess within +-250 kHz of the cut's centre: a line at the cut's edge does not pull it) must stay
+    under a quarter of the density inside +-bw / 2), then among that bandwidth's runs the best bound (the best
     bound overall when no bandwidth explains it). All occupancy tests of the batch are one device pass."""
     xp = state["xp"]
     groups = [_groups(r) for r in runs_by_row]
@@ -237,7 +238,7 @@ def _dedupe_batch(state: dict, x2, fs: float, runs_by_row: list[list[dict]]) -> 
         S = C[qd[:, 0], qd[:, 2]] - C[qd[:, 0], qd[:, 1]]               # (Q, nfft) summed power over the span
         f = xp.asarray(np.fft.fftshift(np.fft.fftfreq(nfft, 1.0 / fs)))
         ex = S - xp.median(S, axis=1, keepdims=True)
-        pos = xp.maximum(ex, 0.0)
+        pos = xp.where((xp.abs(f) <= 0.5 * max(BWS))[None, :], xp.maximum(ex, 0.0), 0.0)   # the cut's centre region only
         c = (pos * f[None, :]).sum(axis=1) / xp.maximum(pos.sum(axis=1), 1e-30)
         d = xp.abs(f[None, :] - c[:, None])
         bws = xp.asarray([b for _, _, b, _, _ in queries], dtype=xp.float64)[:, None]
@@ -294,7 +295,8 @@ def _frame_batch(state: dict, kept: list[list[dict]]) -> None:
             cond &= (((A[xp.arange(n)[:, None], sh] - A + 1) % M) <= 2) & ((ar + t) < ln[:, None])
         has_pre = cond.any(axis=1)
         i0 = xp.argmax(cond, axis=1)
-        pre_bin0 = A[xp.arange(n), i0]
+        a4 = A[xp.arange(n)[:, None], xp.clip(i0[:, None] + xp.arange(PRE_MIN)[None, :], 0, L - 1)]       # (n, PRE_MIN)
+        pre_bin0 = a4[xp.arange(n), xp.argmax((a4[:, :, None] == a4[:, None, :]).sum(axis=2), axis=1)]  # their mode
         out_pre = (((A - pre_bin0[:, None] + 1) % M) > 2) | ~inrun | (ar < i0[:, None])
         out_pre &= ar >= i0[:, None]
         j0 = xp.where(out_pre.any(axis=1), xp.argmax(out_pre, axis=1), ln)
@@ -411,13 +413,24 @@ class LoraVerifier(Verifier):
     evidence_form = "events"            # one event per LoRa packet (run of dechirped symbols), log10_p its own bound
 
     def verify_iq(self, iq, fs, fc):
-        packets, size = search(iq, fs)
-        f_off = size["f_off"]
+        return self.verify_batch(iq, fs, [fc])[0]
+
+    def verify_batch(self, x, fs: float, fcs, n_valid=None) -> list:
+        """Batched stage 2: rows of x ((R, N) or (N,), NumPy or CuPy) cut at fs around carriers fcs (R,), valid lengths
+        n_valid (R,): one VerifyResult per row (times relative to the row's start), the device state shared by their
+        handoffs (stage 3 decodes the whole batch from it without searching again)."""
+        x2 = x if x.ndim == 2 else x[None, :]
+        packets, st = search_batch(x2, fs, n_valid)
+        fcs = np.broadcast_to(np.asarray(fcs, dtype=np.float64), (x2.shape[0],))
+        return [self._result_of(packets[r], st, r, float(fcs[r])) for r in range(x2.shape[0])]
+
+    def _result_of(self, packets: list[dict], st: dict, r: int, fc: float):
+        f_off = float(st["f_off"][r])
         events = packet_events(packets, fc, f_off)
-        search_size = {"n": float(size["n"])}
-        meas = {"carrier_offset_hz": round(f_off), "packets": len(packets), "dechirp_runs": int(size.get("runs", 0))}
+        search_size = {"n": float(st["n"][r])}
+        meas = {"carrier_offset_hz": round(f_off), "packets": len(packets), "dechirp_runs": int(st["runs"][r])}
         if not packets:
-            return self.result(None, 0.0, "no dechirped symbol run", meas, {"_packets": [], "f_off": f_off, "_state": size["_state"]},
+            return self.result(None, 0.0, "no dechirped symbol run", meas, {"_packets": [], "f_off": f_off, "_state": st},
                                events=events, search=search_size)
         best = packets[0]
         fr = best["frame"]
@@ -431,7 +444,7 @@ class LoraVerifier(Verifier):
               + (f", preamble of {fr['preamble']}" if fr.get("preamble") else "")
               + (f", sync word 0x{sw:02X} ({SYNC_WORDS.get(sw, 'other')})" if sw is not None else "")
               + (", SFD" if fr.get("sfd") else "") + f"; {len(packets)} packet(s), log10 Pfa {pfa:.1f}")
-        handoff = {"_packets": packets, "f_off": f_off, "packets": len(packets), "runs": size["runs"], "_state": size["_state"]}
+        handoff = {"_packets": packets, "f_off": f_off, "packets": len(packets), "runs": st["runs"][r], "_state": st, "_row": r}
         return self.result(pfa, score=float(-pfa), evidence=ev, measurements=meas, handoff=handoff, events=events,
                            search=search_size)
 

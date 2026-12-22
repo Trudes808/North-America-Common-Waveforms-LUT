@@ -52,197 +52,267 @@ def _log2_comb(n: int, k: int) -> float:
     return (math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)) / math.log(2)
 
 
-def symbol_argmax(z, sf: int, starts, frac: float = 0.0):
-    """argmax (host ints), log10 p and power of the folded dechirp spectra at `starts`, with a carrier correction of
-    `frac` bins. (A coherent one-sample-per-chip dechirp at the better of the two chip phases was tried and decoded fewer
-    synthetic frames: 25 / 20 / 15 of 30 at 10 / 0 / -5 dB against 30 / 22 / 17 folded.)"""
+def _log2_fact_table(n: int, xp):
+    """log2(k!) for k = 0..n on the device (lgamma on the host once, small)."""
+    return xp.asarray(np.array([math.lgamma(k + 1) / math.log(2) for k in range(n + 1)]))
+
+
+TIMING_SHARE_WINDOWS = 24                 # data windows that score a symbol-timing hypothesis
+MAX_DATA_SYMBOLS = 8 + 768                # longest explicit-header frame read (PL 255 at SF7, CR 4/8)
+FRAC_MIN = 0.1                            # a preamble fraction (bins) under this is not corrected
+
+
+def _parabolic(P, xp):
+    """Fractional peak position (bins) of every folded spectrum (n, M): parabolic interpolation around the argmax."""
+    M = P.shape[-1]
+    i = xp.argmax(P, axis=-1)
+    r = xp.arange(P.shape[0])
+    a, b, c = P[r, (i - 1) % M].astype(xp.float64), P[r, i].astype(xp.float64), P[r, (i + 1) % M].astype(xp.float64)
+    den = a - 2 * b + c
+    return xp.clip(0.5 * (a - c) / xp.where(xp.abs(den) > 0, den, 1.0), -0.5, 0.5)
+
+
+def _shares(z, sf, starts, rows, ref=None):
     xp = xp_of(z)
-    ref = css.base_downchirp(sf, xp, frac) if frac else None
-    P = css.folded_spectra(z, sf, starts, ref=ref)
-    am, lp = css.window_scores(P)
-    return to_host(am).astype(np.int64), to_host(lp).astype(np.float64), P
+    P = css.folded_spectra(z, sf, starts, rows, ref=ref)
+    return xp.max(P, axis=-1) / xp.maximum(xp.sum(P, axis=-1), 1e-30)
 
 
-def fine_offset(P) -> float:
-    """Median fractional peak position (bins) of folded spectra (parabolic interpolation)."""
-    Ph = to_host(P).astype(np.float64)
-    M = Ph.shape[1]
-    i = Ph.argmax(axis=1)
-    r = np.arange(len(i))
-    a, b, c = Ph[r, (i - 1) % M], Ph[r, i], Ph[r, (i + 1) % M]
-    d = 0.5 * (a - c) / np.where(np.abs(a - 2 * b + c) > 0, a - 2 * b + c, 1.0)
-    return float(np.median(np.clip(d, -0.5, 0.5))) if len(d) else 0.0
-
-
-def block_checks(g: np.ndarray, sf_app: int, cr: int):
-    """One block of 4+cr gray-mapped values -> (nibbles, held mask, counted mask) of its sf_app codewords."""
-    cw = lc.deinterleave(g, sf_app, 4 + cr)
-    held = lc.hamming_ok(cw, cr)
-    counted = ~lc.constant_word(cw)
-    if np.all(g == g[0]):                                   # a block of identical symbols: nothing is counted
-        counted[:] = False
-    return lc.nibbles(cw), held, counted
-
-
-def _data_timing(z, sf: int, ds: int, k: int) -> int:
-    """Offset (samples, within an eighth of a symbol, one-chip steps) of the data grid that maximises the mean peak share
-    of k data windows (the frame sync placed it within N/32; this takes it to the chip)."""
-    xp = xp_of(z)
+def _framed_batch(state: dict, ps: list[dict], bw: float, sf: int) -> np.ndarray:
+    """Every framed packet of one (bw, sf) in one device pass: symbol timing to the chip, the one-symbol ambiguity settled
+    by the SFD, the preamble's fractional bin, the data symbols, the sync word, the header (5 codewords, checksum), the
+    payload codewords of each coding rate and the payload CRC-16 of complete frames. Returns (n, 14) int64 on the host:
+    the one transfer (module docstring)."""
+    xp = state["xp"]
+    z = state["z"][bw]
+    nz = state["nz"][bw]
     M = 1 << sf
     N = css.OS * M
+    n = len(ps)
+    low = s2.ldro(sf, bw)
+    sf_app = sf - 2 if low else sf
+    meta = np.array([[p["row"], p["frame"]["data_start"], p["frame"]["preamble_start"], p["frame"]["preamble_windows"]]
+                     for p in ps], dtype=np.int64)
+    avail_h = np.maximum((nz[meta[:, 0]] - meta[:, 1] - N // 2) // N, 0)
+    L = int(min(max(int(avail_h.max()), 8), MAX_DATA_SYMBOLS))
+    rows = xp.asarray(meta[:, 0])
+    ds0 = xp.asarray(meta[:, 1])
+    prs = xp.asarray(meta[:, 2])
+    npw = xp.asarray(meta[:, 3])
+    avail = xp.asarray(np.minimum(avail_h, L))
+    ar = xp.arange(n)
+    # 1. timing: N/64 steps over +-N/8, then one-chip steps around the best
+    K = TIMING_SHARE_WINDOWS
+    kmask = xp.arange(K)[None, None, :] < xp.minimum(avail, K)[:, None, None]
 
-    def score(taus):
-        st = (ds + np.asarray(taus)[:, None] + N * np.arange(k)[None, :]).reshape(-1)
-        st = np.clip(st, 0, max(0, z.shape[-1] - N))
-        P = css.folded_spectra(z, sf, xp.asarray(st))
-        sh = to_host(xp.max(P, axis=-1) / xp.maximum(xp.sum(P, axis=-1), 1e-30)).reshape(len(taus), k)
-        return sh.mean(axis=1)
-    fine = np.arange(-N // 8, N // 8 + 1, css.OS)
-    return int(fine[int(np.argmax(score(fine)))])
-
-
-def decode_framed(z, p: dict) -> dict:
-    """The frame of a packet with SFD: header, payload parity, CRC when complete."""
-    sf, bw = p["sf"], p["bw"]
-    M = 1 << sf
-    N = css.OS * M
-    fr = p["frame"]
-    ds = int(fr["data_start"])
-    n_avail = max(0, (z.shape[-1] - ds - N // 2) // N)
-    out = {"framed": True, "header_ok": False, "cw_tried": 0, "cw_held": 0, "parity_bits": 0.0, "crc_ok": None, "hyps": 1}
-    if n_avail < 8:
-        return out
-    # symbol timing to the chip: the offset that concentrates the first data windows best is applied to the preamble
-    # windows too, so that a value is still counted from the preamble bin measured on the same grid
-    tau = _data_timing(z, sf, ds, min(n_avail, 24))
-    # a half-symbol timing error leaves the data start ambiguous by one symbol: the true start has the two full SFD
-    # down-chirps 2.25 and 1.25 symbols before it
-    xp = xp_of(z)
-    best = None
-    for k in (-1, 0, 1):
-        c = ds + tau + k * N
-        st = np.array([c - 2 * N - N // 4, c - N - N // 4])
-        if st[0] < 0 or c + N > z.shape[-1]:
+    def score(taus):                                                       # taus (n, T) -> (n, T)
+        T = taus.shape[1]
+        st = ds0[:, None, None] + taus[:, :, None] + N * xp.arange(K, dtype=xp.int64)[None, None, :]
+        sh = _shares(z, sf, st.reshape(-1), xp.repeat(rows, T * K)).reshape(n, T, K)
+        return xp.where(kmask, sh, 0).sum(axis=2) / xp.maximum(xp.minimum(avail, K), 1)[:, None]
+    cstep = max(css.OS, N // 64)
+    coarse = xp.broadcast_to(xp.arange(-(N // 8), N // 8 + 1, cstep, dtype=xp.int64)[None, :], (n, 2 * (N // 8) // cstep + 1))
+    t0 = coarse[ar, xp.argmax(score(coarse), axis=1)]
+    fine = t0[:, None] + xp.arange(-cstep, cstep + 1, css.OS, dtype=xp.int64)[None, :]
+    tau = fine[ar, xp.argmax(score(fine), axis=1)]
+    # 2. the data start ambiguous by one symbol: the two full SFD down-chirps lie 2.25 and 1.25 symbols before it
+    kk = xp.arange(-1, 2, dtype=xp.int64)
+    c = ds0[:, None] + tau[:, None] + kk[None, :] * N                       # (n, 3)
+    st = xp.stack([c - 2 * N - N // 4, c - N - N // 4], axis=2)            # (n, 3, 2)
+    sh = _shares(z, sf, st.reshape(-1), xp.repeat(rows, 6), ref=css.base_upchirp_ref(sf, xp)).reshape(n, 3, 2).sum(axis=2)
+    sh = xp.where(st[:, :, 0] >= 0, sh, -1.0)
+    tau = tau + kk[xp.argmax(sh, axis=1)] * N
+    ds = ds0 + tau
+    # 3. the preamble's fractional bin (carrier and timing) on the same grid
+    m8 = xp.arange(8, dtype=xp.int64)[None, :]
+    pst = prs[:, None] + tau[:, None] + N * m8
+    pval = (m8 < npw[:, None]) & (pst >= 0)
+    Pp = css.folded_spectra(z, sf, xp.clip(pst, 0, None).reshape(-1), xp.repeat(rows, 8))
+    fr = xp.nanmedian(xp.where(pval, _parabolic(Pp, xp).reshape(n, 8), xp.nan), axis=1)
+    frac = xp.where(xp.abs(fr) > FRAC_MIN, xp.nan_to_num(fr), 0.0)
+    # 4. data symbols and preamble bin with the fraction removed
+    dst = ds[:, None] + N * xp.arange(L, dtype=xp.int64)[None, :]
+    am, _ = css.window_scores(css.folded_spectra(z, sf, dst.reshape(-1), xp.repeat(rows, L),
+                                                 ref=css.base_downchirp(sf, xp, xp.repeat(frac, L))))
+    am = am.reshape(n, L)
+    amp, _ = css.window_scores(css.folded_spectra(z, sf, xp.clip(pst, 0, None).reshape(-1), xp.repeat(rows, 8),
+                                                  ref=css.base_downchirp(sf, xp, xp.repeat(frac, 8))))
+    amp = amp.reshape(n, 8)
+    eq = (amp[:, :, None] == amp[:, None, :]) & pval[:, None, :] & pval[:, :, None]
+    pre = amp[ar, xp.argmax(eq.sum(axis=2), axis=1)]
+    # 5. sync word: 4.25 and 3.25 symbols before the data, 8 x nibble bins from the preamble bin
+    sst = xp.stack([ds - 4 * N - N // 4, ds - 3 * N - N // 4], axis=1)
+    ams, lps = css.window_scores(css.folded_spectra(z, sf, xp.clip(sst, 0, None).reshape(-1), xp.repeat(rows, 2),
+                                                    ref=css.base_downchirp(sf, xp, xp.repeat(frac, 2))))
+    s1 = (ams.reshape(n, 2)[:, 0] - pre) % M
+    s2b = (ams.reshape(n, 2)[:, 1] - pre) % M
+    sw_ok = (s1 % 8 == 0) & (s2b % 8 == 0) & (lps.reshape(n, 2).max(axis=1) <= s2.HIT_LOG10_P) & (sst[:, 0] >= 0)
+    sync = xp.where(sw_ok, ((s1 // 8) << 4) | (s2b // 8), -1)
+    # 6. header block: 8 symbols at SF-2 bits, CR 4/8
+    hv = lc.rx_values(am[:, :8], pre[:, None], sf, True)
+    cw = lc.deinterleave(hv, sf - 2, 8)                                    # (n, sf-2, 8)
+    held = lc.hamming_ok(cw, 4)
+    same = xp.all(hv == hv[:, :1], axis=1)
+    counted = ~lc.constant_word(cw) & ~same[:, None]
+    nib = lc.nibbles(cw)                                                    # (n, sf-2)
+    pl = (nib[:, 0] << 4) | nib[:, 1]
+    cr = nib[:, 2] >> 1
+    crc_on = nib[:, 2] & 1
+    chk = ((nib[:, 3] & 1) << 4) | nib[:, 4]
+    hdr_ok = held[:, :5].all(axis=1) & (chk == lc.header_checksum_array(nib[:, 0], nib[:, 1], nib[:, 2])) & \
+        (cr >= 1) & (cr <= 4) & (pl > 0) & (avail >= 8)
+    tried = counted.sum(axis=1)
+    ok = (held & counted).sum(axis=1)
+    pbits = 4 * ok
+    # 7. payload blocks, per coding rate
+    num = 2 * pl - sf + 7 + 4 * crc_on
+    n_sym = xp.maximum(0, -((-num) // (sf - 2 * int(low)))) * (4 + cr)
+    n_read = xp.minimum(n_sym, avail - 8)
+    complete = hdr_ok & (8 + n_sym <= avail)
+    n_hdr_pay = sf - 2 - 5                                                   # payload nibbles in the header block
+    PLmax = 255
+    nib_all = xp.zeros((n, max(2 * (PLmax + 2), n_hdr_pay + (L // 5 + 1) * sf_app)), dtype=xp.int64)
+    if n_hdr_pay > 0:
+        nib_all[:, :n_hdr_pay] = nib[:, 5:]
+    for c_ in (1, 2, 3, 4):
+        sel = hdr_ok & (cr == c_)
+        Lc = 4 + c_
+        nb = max((L - 8) // Lc, 0)
+        if nb == 0:
             continue
-        Pd = css.folded_spectra(z, sf, xp.asarray(st), ref=css.base_upchirp_ref(sf, xp))
-        sc = float(to_host(xp.sum(xp.max(Pd, axis=-1) / xp.maximum(xp.sum(Pd, axis=-1), 1e-30))))
-        if best is None or sc > best[0]:
-            best = (sc, k)
-    if best is not None:
-        tau += best[1] * N
-    ds += tau
-    n_avail = max(0, (z.shape[-1] - ds) // N)
-    # the preamble's own fractional bin (carrier and timing): the data are dechirped with it removed, so that a symbol
-    # value is an integer number of bins from the preamble bin
-    n_pre = max(1, int(fr.get("preamble_windows", 1)))
-    pre_st = int(fr["preamble_start"]) + tau + N * np.arange(n_pre)
-    pre_st = pre_st[pre_st >= 0]
-    if len(pre_st) == 0:
-        return out
-    out["timing_offset_samples"] = int(tau)
-    am_pre, _, P_pre = symbol_argmax(z, sf, pre_st)
-    frac = fine_offset(P_pre)
-    pre = int(np.bincount(am_pre % M).argmax())
-    out["frac_bin"] = round(frac, 3)
-    starts = ds + N * np.arange(n_avail)
-    am, lp, P = symbol_argmax(z, sf, starts, frac if abs(frac) > 0.1 else 0.0)
-    if abs(frac) > 0.1:
-        am_pre, _, _ = symbol_argmax(z, sf, pre_st, frac)
-        pre = int(np.bincount(am_pre % M).argmax())
-    # the sync word on the aligned grid: the two symbols 4.25 and 3.25 symbols before the data, 8 x nibble bins from the
-    # preamble bin
-    st_sync = np.array([ds - 4 * N - N // 4, ds - 3 * N - N // 4])
-    if st_sync[0] >= 0:
-        am_s, lp_s, _ = symbol_argmax(z, sf, st_sync, frac if abs(frac) > 0.1 else 0.0)
-        s1, s2_ = int((am_s[0] - pre) % M), int((am_s[1] - pre) % M)
-        if s1 % 8 == 0 and s2_ % 8 == 0 and max(lp_s) <= s2.HIT_LOG10_P:
-            out["sync_word"] = ((s1 // 8) << 4) | (s2_ // 8)
-    hv = lc.rx_values(am[:8], pre, sf, True)
-    nib, held, counted = block_checks(hv, sf - 2, 4)
-    out["cw_tried"] += int(counted.sum())
-    out["cw_held"] += int((held & counted).sum())
-    out["parity_bits"] += 4.0 * int((held & counted).sum())
-    hdr = [int(x) for x in nib[: lc.HEADER_NIBBLES]]
-    chk = ((hdr[3] & 1) << 4) | hdr[4]
-    if bool(held[: lc.HEADER_NIBBLES].all()) and chk == lc.header_checksum(hdr[0], hdr[1], hdr[2]):
-        pl, cr, crc_on = (hdr[0] << 4) | hdr[1], hdr[2] >> 1, bool(hdr[2] & 1)
-        if 1 <= cr <= 4 and pl > 0:
-            out.update(header_ok=True, payload_len=pl, cr=cr, crc_on=crc_on)
-    if not out["header_ok"]:
-        return out
-    cr, pl, crc_on = out["cr"], out["payload_len"], out["crc_on"]
-    low = s2.ldro(sf, bw)
-    sf_app = sf - 2 if low else sf
-    n_sym = lc.n_payload_symbols(pl, sf, cr, crc_on, low)
-    nibs = [int(x) for x in nib[lc.HEADER_NIBBLES: sf - 2]]          # payload nibbles of the header block (SF > 7)
-    k = 8
-    complete = 8 + n_sym <= len(am)
-    while k + 4 + cr <= min(len(am), 8 + n_sym):
-        g = lc.rx_values(am[k: k + 4 + cr], pre, sf, low)
-        nb, held, counted = block_checks(g, sf_app, cr)
-        out["cw_tried"] += int(counted.sum())
-        out["cw_held"] += int((held & counted).sum())
-        out["parity_bits"] += lc.CHECK_BITS[cr] * int((held & counted).sum())
-        nibs += [int(x) for x in nb]
-        k += 4 + cr
-    out["symbols"] = int(min(len(am), 8 + n_sym))
-    out["complete"] = bool(complete)
-    if complete and crc_on and len(nibs) >= 2 * pl + 4 and pl >= 2:
-        raw = bytes(((nibs[2 * i + 1] << 4) | nibs[2 * i]) for i in range(pl + 2))
-        wh = lc.whitening_sequence(pl)
-        payload = bytes(b ^ int(w) for b, w in zip(raw[:pl], wh))
-        rx_crc = raw[pl] | (raw[pl + 1] << 8)
-        out["crc_ok"] = bool(lc.crc16_lora(payload) == rx_crc)
-        if out["crc_ok"]:
-            out["mhdr"] = payload[0]                       # the only payload byte read (LoRaWAN message type)
-    return out
+        g = lc.rx_values(am[:, 8: 8 + nb * Lc], pre[:, None], sf, low).reshape(n, nb, Lc)
+        cwb = lc.deinterleave(g, sf_app, Lc)                                  # (n, nb, sf_app, Lc)
+        hb = lc.hamming_ok(cwb, c_)
+        bval = xp.arange(nb)[None, :] < (n_read // Lc)[:, None]
+        cb = ~lc.constant_word(cwb) & ~xp.all(g == g[..., :1], axis=-1)[..., None] & bval[..., None]
+        tried = tried + xp.where(sel, cb.sum(axis=(1, 2)), 0)
+        okb = (hb & cb).sum(axis=(1, 2))
+        ok = ok + xp.where(sel, okb, 0)
+        pbits = pbits + xp.where(sel, c_ * okb, 0)
+        nb_nib = lc.nibbles(cwb).reshape(n, nb * sf_app)
+        w = min(nb * sf_app, nib_all.shape[1] - n_hdr_pay)
+        nib_all[:, n_hdr_pay: n_hdr_pay + w] = xp.where(sel[:, None], nb_nib[:, :w], nib_all[:, n_hdr_pay: n_hdr_pay + w])
+    # 8. payload CRC-16 of complete frames (leading zero bytes do not change a zero-init CRC: one product for all lengths)
+    nb_bytes = PLmax + 2
+    raw = nib_all[:, 0: 2 * nb_bytes: 2] | (nib_all[:, 1: 2 * nb_bytes: 2] << 4)          # (n, nb_bytes)
+    wh = xp.asarray(lc.whitening_sequence(nb_bytes).astype(np.int64))
+    bi = xp.arange(nb_bytes)[None, :]
+    pay = xp.where(bi < pl[:, None], raw ^ wh[None, :], 0)
+    plc = xp.clip(pl, 2, nb_bytes - 2)
+    # right-align the first PL-2 payload bytes into nb_bytes - 2 columns (zeros in front)
+    src = bi[:, : nb_bytes - 2] - (nb_bytes - 2 - (plc - 2))[:, None]
+    pref = xp.where(src >= 0, pay[ar[:, None], xp.clip(src, 0, nb_bytes - 1)], 0)
+    padded = xp.concatenate([pref, pay[ar, plc - 2][:, None], pay[ar, plc - 1][:, None]], axis=1)
+    crc = lc.crc16_lora_batch(padded)
+    rx = raw[ar, xp.clip(plc, 0, nb_bytes - 1)] | (raw[ar, xp.clip(plc + 1, 0, nb_bytes - 1)] << 8)
+    crc_ok = complete & (crc_on == 1) & (pl >= 2) & (pl + 2 <= nb_bytes) & (crc == rx)
+    res = xp.stack([hdr_ok.astype(xp.int64), pl, cr, crc_on, tried, ok, pbits, crc_ok.astype(xp.int64),
+                    complete.astype(xp.int64), pay[:, 0], sync, xp.minimum(8 + n_sym, avail), (frac * 1000).astype(xp.int64),
+                    tau])
+    return to_host(res).T                                                   # the one transfer: 14 ints per packet
 
 
-def decode_blind(am: np.ndarray, sf: int, bw: float) -> dict:
-    """An unframed run of data symbols: the parity hypothesis search of the module docstring (every symbol offset of
-    one CR / block start at once)."""
+def _blind_batch(state: dict, ps: list[dict], bw: float, sf: int) -> np.ndarray:
+    """Every unframed packet of one (bw, sf) in one device pass per (coding rate, block start): the run's argmax values
+    under every symbol offset delta (the carrier and the -1 of the receive chain unknown without a preamble), Gray-mapped,
+    deinterleaved, Hamming parity counted; the best hypothesis by parity bits net of log2 C(tried, held). Returns (n, 6)
+    int64/float on the host: net bits x 1000, CR, block start, delta, tried, held."""
+    xp = state["xp"]
     M = 1 << sf
+    n = len(ps)
     low = s2.ldro(sf, bw)
     sf_app = sf - 2 if low else sf
-    best = None
-    hyps = 0
-    am = np.asarray(am, dtype=np.int64)
-    deltas = np.arange(M)
-    for cr in (1, 2, 3, 4):
-        L = 4 + cr
-        for a in range(L):
-            nb = (len(am) - a) // L
+    am_all = state["am"][(bw, sf)]
+    Wmax = am_all.shape[-1]
+    meta = np.array([[p["row"], p["g"], p["w0"], p["n"]] for p in ps], dtype=np.int64)
+    L = int(meta[:, 3].max())
+    md = xp.asarray(meta)
+    ar = xp.arange(L, dtype=xp.int64)[None, :]
+    A = am_all[md[:, 0:1], md[:, 1:2], xp.clip(md[:, 2:3] + ar, 0, Wmax - 1)]          # (n, L)
+    ln = md[:, 3]
+    lf = _log2_fact_table(L * sf_app + 1, xp)
+    best = xp.full(n, -1e30)
+    bpar = xp.zeros((n, 5), dtype=xp.int64)
+    deltas = xp.arange(M, dtype=xp.int64)
+    dstep = max(1, (1 << 24) // max(n * max(L, 1) * sf_app * 8, 1))
+    for c_ in (1, 2, 3, 4):
+        Lc = 4 + c_
+        for a in range(Lc):
+            nb = (L - a) // Lc
             if nb < 1:
                 continue
-            blocks = am[a: a + nb * L].reshape(nb, L)
-            hyps += M
-            s = (blocks[None, :, :] - deltas[:, None, None]) % M                       # (M, nb, L) values
-            if low:
-                s = s // 4
-            g = s ^ (s >> 1)
-            cw = lc.deinterleave(g, sf_app, L)                                          # (M, nb, sf_app, L)
-            held = lc.hamming_ok(cw, cr)
-            counted = ~lc.constant_word(cw)
-            same = np.all(blocks == blocks[:, :1], axis=1)                              # identical-symbol blocks
-            counted &= ~same[None, :, None]
-            tried = counted.sum(axis=(1, 2))
-            ok = (held & counted).sum(axis=(1, 2))
-            for di in np.argsort(-ok)[:4]:
-                t, k = int(tried[di]), int(ok[di])
-                if k == 0:
-                    continue
-                net = lc.CHECK_BITS[cr] * k - _log2_comb(t, k)
-                if best is None or net > best["net"]:
-                    best = {"net": net, "cr": cr, "block_start": a, "delta": int(di), "cw_tried": t, "cw_held": k,
-                            "parity_bits": float(lc.CHECK_BITS[cr] * k)}
-    out = {"framed": False, "hyps": hyps, "cw_tried": 0, "cw_held": 0, "parity_bits": 0.0, "crc_ok": None, "header_ok": False}
-    if best is not None:
-        out.update(best)
+            blk = A[:, a: a + nb * Lc].reshape(n, nb, Lc)
+            bval = xp.arange(nb)[None, :] < ((ln - a) // Lc)[:, None]
+            same = xp.all(blk == blk[..., :1], axis=-1)
+            for d0 in range(0, M, dstep):
+                dl = deltas[d0: d0 + dstep]
+                sv = (blk[:, None, :, :] - dl[None, :, None, None]) % M
+                if low:
+                    sv = sv // 4
+                g = sv ^ (sv >> 1)
+                cw = lc.deinterleave(g, sf_app, Lc)                              # (n, D, nb, sf_app, Lc)
+                hb = lc.hamming_ok(cw, c_)
+                cb = ~lc.constant_word(cw) & (bval & ~same)[:, None, :, None]
+                t = cb.sum(axis=(2, 3))
+                k = (hb & cb).sum(axis=(2, 3))
+                net = c_ * k - (lf[t] - lf[k] - lf[t - k])
+                net = xp.where(k > 0, net, -1e30)
+                j = xp.argmax(net, axis=1)
+                v = net[xp.arange(n), j]
+                better = v > best
+                best = xp.where(better, v, best)
+                cand = xp.stack([xp.full(n, c_), xp.full(n, a), dl[j], t[xp.arange(n), j], k[xp.arange(n), j]], axis=1)
+                bpar = xp.where(better[:, None], cand, bpar)
+    res = xp.concatenate([xp.round(best * 1000).astype(xp.int64)[:, None], bpar], axis=1)
+    return to_host(res)                                                      # the one transfer: 6 numbers per packet
+
+
+def decode_batch(state: dict, packets_rows: list[list[dict]], max_packets: int = 32) -> list[list[dict]]:
+    """Stage 3 of a batch: every packet of every row (at most max_packets per row, best bound first), framed ones and
+    unframed ones each batched per (bw, sf) on the device. Returns per row the per-packet results (host dicts of a few
+    numbers: the checks that held and what they are worth)."""
+    groups_f: dict = {}
+    groups_b: dict = {}
+    out: list[list[dict]] = [[] for _ in packets_rows]
+    for r, ps in enumerate(packets_rows):
+        for k, p in enumerate(ps[:max_packets]):
+            res = {"row": r, "k": k, "bw": p["bw"], "sf": p["sf"], "preamble": p["frame"].get("preamble", 0),
+                   "sync_word": p["frame"].get("sync_word"), "t0": p["t0"], "t1": p["t1"]}
+            out[r].append(res)
+            key = (p["bw"], p["sf"])
+            (groups_f if p["frame"].get("data_start") is not None else groups_b).setdefault(key, []).append((p, res))
+    for (bw, sf), items in groups_f.items():
+        rows = _framed_batch(state, [p for p, _ in items], bw, sf)
+        for (p, res), v in zip(items, rows):
+            hdr, pl, cr, crc_on, tried, ok, pbits, crc_ok, complete, mhdr, sync, nsym, frac_m, tau = (int(x) for x in v)
+            res.update(framed=True, header_ok=bool(hdr), cw_tried=tried, cw_held=ok, parity_bits=float(pbits),
+                       crc_ok=(bool(crc_ok) if (hdr and complete and crc_on) else None), complete=bool(complete), hyps=1,
+                       symbols=nsym, frac_bin=frac_m / 1000.0, timing_offset_samples=tau)
+            if sync >= 0:
+                res["sync_word"] = sync
+            if hdr:
+                res.update(payload_len=pl, cr=cr, crc_on=bool(crc_on))
+                if crc_ok:
+                    res["mhdr"] = mhdr
+    for (bw, sf), items in groups_b.items():
+        rows = _blind_batch(state, [p for p, _ in items], bw, sf)
+        M = 1 << sf
+        for (p, res), v in zip(items, rows):
+            net_m, cr, a, dl, tried, ok = (int(x) for x in v)
+            res.update(framed=False, header_ok=False, crc_ok=None, hyps=M * sum(4 + c for c in (1, 2, 3, 4)))
+            if ok > 0:
+                res.update(cr=cr, block_start=a, delta=dl, cw_tried=tried, cw_held=ok, parity_bits=float(lc.CHECK_BITS[cr] * ok))
+            else:
+                res.update(cw_tried=0, cw_held=0, parity_bits=0.0)
+    for row in out:
+        for res in row:
+            res["bits"] = packet_bits(res)
     return out
 
 
 def packet_bits(r: dict) -> float:
-    """Net bits of one packet (module docstring)."""
+    """Net bits of one packet: parity bits of the codewords that held net of log2 C(tried, held), + 5 for the header
+    checksum, + 16 for the payload CRC-16, - log2 of the hypotheses (alignments) tried for the packet."""
     t, k = int(r.get("cw_tried", 0)), int(r.get("cw_held", 0))
     b = (r["parity_bits"] - _log2_comb(t, k)) if k else 0.0
     b += 5.0 if r.get("header_ok") else 0.0
@@ -250,26 +320,17 @@ def packet_bits(r: dict) -> float:
     return b - math.log2(max(int(r.get("hyps", 1)), 1))
 
 
-def decode_lora(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+def _result(per: list[dict], f_off: float, fc: float) -> DemodResult:
+    """One emission's DemodResult from its per-packet results (host)."""
     d = DemodResult(WAVEFORM_ID)
-    if handoff is not None and "_packets" in handoff and "_z" in handoff:
-        packets, f_off, zs = handoff["_packets"], handoff["f_off"], handoff["_z"]
-    else:
-        packets, size = s2.search(y, fs)
-        f_off, zs = size["f_off"], size["_z"]
-    events, per = [], []
-    for k, p in enumerate(packets[:32]):
-        z = zs[p["bw"]][0]
-        fr = p["frame"]
-        if fr.get("data_start") is not None:
-            r = decode_framed(z, p)
-        else:
-            r = decode_blind(p["am"], p["sf"], p["bw"])
-        r["bits"] = packet_bits(r)
-        r.update(bw=p["bw"], sf=p["sf"], sync_word=r.get("sync_word", fr.get("sync_word")), preamble=fr.get("preamble", 0))
-        per.append(r)
+    events = []
+    for r in per:
         if r["bits"] >= MIN_PACKET_BITS and r["cw_held"] > 0:
-            events.append(span_event(p["t0"], p["t1"], fc + f_off, p["bw"], "LoRa packet", bits=float(r["bits"]), group=k))
+            checks = {"parity": round(r["parity_bits"], 1), "header_checksum": 5 if r.get("header_ok") else 0,
+                      "crc16": 16 if r.get("crc_ok") else 0}
+            events.append(span_event(r["t0"], r["t1"], fc + f_off, r["bw"], "LoRa packet", bits=float(r["bits"]), group=r["k"],
+                                     stats={"checks": checks, "alignments": int(r["hyps"]),
+                                            "codewords": [int(r["cw_held"]), int(r["cw_tried"])]}))
     d.n_tried = len(per)
     d.n_ok = len(events)
     d.events, d.search = events, {"tried": len(per)}
@@ -313,6 +374,29 @@ def decode_lora(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> D
     return d
 
 
+def demod_batch(x, fs: float, fcs, n_valid=None, handoffs=None) -> list[DemodResult]:
+    """Batched stage 3: rows of x ((R, N) or (N,), NumPy or CuPy) at fs, carriers fcs (R,); with the verifier's handoffs
+    (one per row, from LoraVerifier.verify_batch, which share one device state) no search is repeated, else
+    s2.search_batch runs first. One DemodResult per row."""
+    x2 = x if x.ndim == 2 else x[None, :]
+    R = x2.shape[0]
+    fcs = np.broadcast_to(np.asarray(fcs, dtype=np.float64), (R,))
+    st = handoffs[0].get("_state") if handoffs and handoffs[0] is not None else None
+    if st is not None and all(h is not None and h.get("_state") is st for h in handoffs):
+        packets = [h.get("_packets", []) for h in handoffs]
+        srow = [int(h.get("_row", i)) for i, h in enumerate(handoffs)]
+    else:
+        packets, st = s2.search_batch(x2, fs, n_valid)
+        srow = list(range(R))
+    per = decode_batch(st, packets)
+    return [_result(per[i], float(st["f_off"][srow[i]]), float(fcs[i])) for i in range(len(packets))]
+
+
+def decode_lora(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
+    """One emission (demod_batch of one row)."""
+    return demod_batch(y, fs, [fc], handoffs=[handoff] if handoff is not None and handoff.get("_state") is not None else None)[0]
+
+
 class Lora(Demodulator):
     """LoRa CSS: header checksum, Hamming parity, payload CRC-16."""
 
@@ -337,6 +421,14 @@ class Lora(Demodulator):
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_lora(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
+
+    def demod_batch(self, x, fs: float, fcs, vers=None, n_valid=None) -> list:
+        """Batched stage 3: rows of x at fs around fcs (R,); with the VerifyResults of LoraVerifier.verify_batch on the
+        same rows no search is repeated. One DemodResult per row (times relative to the row's start)."""
+        hs = [v.handoff if (v is not None and v.verified) else None for v in vers] if vers is not None else None
+        if hs is not None and any(h is None for h in hs):
+            hs = None
+        return demod_batch(x, fs, fcs, n_valid=n_valid, handoffs=hs)
 
 
 DEMODULATOR = Lora()

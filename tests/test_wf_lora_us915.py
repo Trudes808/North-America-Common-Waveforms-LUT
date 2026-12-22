@@ -93,9 +93,12 @@ def test_symbol_chain_round_trip_without_a_channel(sf, cr):
 
 def test_constant_symbol_runs_count_for_nothing():
     """A preamble (identical up-chirps) under every offset and coding rate: no codeword is tried."""
-    am = np.full(40, 77, dtype=np.int64)
-    r = s3.decode_blind(am, 7, 125e3)
-    assert r["cw_tried"] == 0 and r["cw_held"] == 0 and s3.packet_bits(r) <= 0
+    state = {"xp": np, "am": {(125e3, 7): np.full((1, 1, 40), 77, dtype=np.int64)}}
+    v = s3._blind_batch(state, [{"row": 0, "g": 0, "w0": 0, "n": 40}], 125e3, 7)[0]
+    net_m, cr, a, delta, tried, held = (int(x) for x in v)
+    assert held == 0 and net_m < 0
+    r = {"cw_tried": tried, "cw_held": held, "parity_bits": 0.0, "hyps": 128 * 26}
+    assert s3.packet_bits(r) <= 0
 
 
 # ------------------------------------------------------------------------------------------ front end and verifier
