@@ -65,12 +65,14 @@ class CaptureIQ:
 
     `backend`: None / "legacy" (the legacy overlap-save code below), "numpy" or "cupy" (a Channelizer on that
     backend serves `extract`, which still returns NumPy arrays; `extract_device` returns the backend's arrays).
-    `cache_bytes`: the channelizer's chunk cache (default: the whole analysed recording)."""
+    `cache_bytes`: the channelizer's chunk cache (default: the whole analysed recording).
+    `start` (phase 11A): the recording from this sample on, a window of a long look: sample 0, time 0 and every time this
+    object takes or returns count from there (`window`)."""
 
     BACKENDS = (None, "legacy", "numpy", "cupy")
 
     def __init__(self, path: Path, dtype: str, rate: float, fc: float, max_samples: int = MAX_SAMPLES, backend: str | None = None,
-                 cache_bytes: int | None = None):
+                 cache_bytes: int | None = None, start: int = 0):
         if backend not in self.BACKENDS:
             raise ValueError(f"CaptureIQ backend {backend!r}: use None, 'legacy', 'numpy' or 'cupy'")
         self.backend = backend
@@ -81,9 +83,10 @@ class CaptureIQ:
         self.path, self.dtype, self.rate, self.fc = Path(path), dtype, float(rate), float(fc)
         np_t, per, bps = _DTYPES.get(dtype, _DTYPES["cf32_le"])
         self.np_t, self.per, self.bps = np_t, per, bps
-        self.n_total = self.path.stat().st_size // bps
+        self.start = max(0, int(start))
+        self._mm = np.memmap(self.path, dtype=np_t, mode="r")[self.start * per:]
+        self.n_total = max(0, self.path.stat().st_size // bps - self.start)
         self.n = int(min(self.n_total, max_samples))
-        self._mm = np.memmap(self.path, dtype=np_t, mode="r")
         self._ffts: dict[int, np.ndarray] = {}
         self.hop = CHUNK - 2 * GUARD
         self.n_chunks = max(1, int(math.ceil(self.n / self.hop)))
@@ -104,8 +107,14 @@ class CaptureIQ:
             return self
         if self._whole is None:
             self._whole = CaptureIQ(self.path, self.dtype, self.rate, self.fc, max_samples=n_long, backend=self.backend,
-                                    cache_bytes=LONG_CACHE_BYTES)
+                                    cache_bytes=LONG_CACHE_BYTES, start=self.start)
         return self._whole
+
+    def window(self, start: int, count: int) -> "CaptureIQ":
+        """Samples [start, start + count) of this recording as a recording of their own, on the same backend (phase 11A:
+        file mode goes through a look longer than MAX_SAMPLES window by window, one in memory at a time)."""
+        return CaptureIQ(self.path, self.dtype, self.rate, self.fc, max_samples=int(count), backend=self.backend,
+                         cache_bytes=self._cache_bytes, start=self.start + int(start))
 
     def read(self, start: int, count: int) -> np.ndarray:
         start = max(0, min(start, self.n_total))
@@ -148,7 +157,7 @@ class CaptureIQ:
             cache = (self.n_chunks + 2) * CHUNK * 8 if self._cache_bytes is None else int(self._cache_bytes)
             dtype = self.dtype if self.dtype in DTYPES else "cf32_le"
             ch = Channelizer.from_file(self.path, dtype, self.rate, self.fc, xp=xp, max_samples=self.max_samples,
-                                       cache_bytes=cache)
+                                       cache_bytes=cache, start=self.start)
             self._channelizers[xp.__name__] = ch
         return ch
 
