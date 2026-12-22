@@ -126,7 +126,9 @@ _SRC = {
     "keys64": ("raw float32 x, raw int64 g0, raw int64 cum, int64 K", "uint64 k", """
         long long g = nacw_last_le(cum, 0, K, (long long)i);
         k = ((unsigned long long)g << 32) | nacw_fkey(x[g0[g] + (long long)i - cum[g]]);""", _LAST_LE + _FKEY),
-    "keys32": ("raw float32 x, int64 g0", "uint32 k", "k = nacw_fkey(x[g0 + i]);", _FKEY),
+    "keys32": ("raw float32 x, raw int64 g0, raw int64 cum, int64 K", "uint32 k", """
+        long long g = nacw_last_le(cum, 0, K, (long long)i);
+        k = nacw_fkey(x[g0[g] + (long long)i - cum[g]]);""", _LAST_LE + _FKEY),
     # edges of the runs of p > thr of every row (N + 1 columns: a run open at the row's end closes there)
     "edges": ("raw float32 p, raw float32 thr, raw int64 nv, int64 N", "bool e", """
         long long b = i / (N + 1), n = i - b * (N + 1), nb = nv[b];
@@ -346,25 +348,18 @@ def _ranks(L, q) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return lo, hi, np.where(top, 0.0, vi - prev)
 
 
+LONG_SEGMENT = 50_000      # samples from which a segment is sorted on its own (see segment_quantiles)
+
+
 def segment_quantiles(x, g0, L, qs) -> list[np.ndarray]:
     """`np.percentile(x.reshape(-1)[g0[k]: g0[k] + L[k]], q)` of every segment k (float32 arithmetic, NumPy's), for each q
-    of qs; q = "median" is `np.median`'s mean of the middle values. Host arrays (NaN for an empty segment): one sort on
-    the device, one transfer of the order statistics."""
+    of qs; q = "median" is `np.median`'s mean of the middle values. Host arrays (NaN for an empty segment), one transfer
+    of the order statistics. Short segments share one sort of 64-bit keys (segment, value); segments of LONG_SEGMENT
+    samples or more are sorted one by one on 32-bit keys, which CuPy does several times faster than the shared sort at
+    that length (measured on the GB10, 32 segments of 960 000: 3.7 ms against 21.5; of 24 000: 1.0 against 0.33)."""
     import cupy as cp
     g0, L = np.asarray(g0, dtype=np.int64), np.asarray(L, dtype=np.int64)
-    K, T = len(L), int(L.sum())
-    if K == 0 or T == 0:
-        return [np.full(K, np.nan, dtype=np.float32) for _ in qs]
-    cum = np.cumsum(L) - L
-    xf = x.reshape(-1)
-    if K == 1:
-        keys = cp.empty(T, dtype=cp.uint32)
-        _kernel("keys32")(xf, int(g0[0]), keys)
-    else:
-        keys = cp.empty(T, dtype=cp.uint64)
-        ok = L > 0                                      # empty segments hold no key: the search needs strict offsets
-        _kernel("keys64")(xf, _i64(g0[ok]), _i64(cum[ok]), int(ok.sum()), keys)
-    keys.sort()
+    K = len(L)
     want = []
     for q in qs:
         if q == "median":
@@ -372,15 +367,30 @@ def segment_quantiles(x, g0, L, qs) -> list[np.ndarray]:
             want.append((n1 // 2, np.maximum(L, 1) // 2, None))
         else:
             want.append(_ranks(L, q))
-    pos = np.concatenate([np.concatenate([w[0], w[1]]) + np.tile(cum, 2) for w in want])
-    k = cp.asnumpy(keys[cp.asarray(np.clip(pos, 0, T - 1))])
-    k = (k & 0xFFFFFFFF).astype(np.uint32)
-    v = np.where(k >> 31, k & 0x7FFFFFFF, ~k).astype(np.uint32).view(np.float32).reshape(len(qs), 2, K)
-    out = []
-    for j, (_, _, g) in enumerate(want):
-        r = ((v[j, 0] + v[j, 1]) * np.float32(0.5)).astype(np.float32) if g is None else _lerp32(v[j, 0], v[j, 1], g)
-        out.append(np.where(L > 0, r, np.float32(np.nan)))
-    return out
+    v = np.full((len(qs), 2, K), np.nan, dtype=np.float32)
+    xf = x.reshape(-1)
+    big = L >= LONG_SEGMENT
+    if K == 1:
+        big[:] = L > 0
+    reads, where = [], []
+    for ids, wide in ((np.flatnonzero(big), False), (np.flatnonzero(~big & (L > 0)), True)):
+        if not len(ids):
+            continue
+        cum = np.cumsum(L[ids]) - L[ids]
+        T = int(L[ids].sum())
+        keys = cp.empty(T, dtype=cp.uint64 if wide else cp.uint32)
+        _kernel("keys64" if wide else "keys32")(xf, _i64(g0[ids]), _i64(cum), len(ids), keys)
+        if wide:
+            keys.sort()
+        else:
+            for c, n in zip(cum.tolist(), L[ids].tolist()):
+                keys[c: c + n].sort()
+        pos = np.stack([np.stack([w[0][ids] + cum, w[1][ids] + cum]) for w in want])
+        reads.append(keys[cp.asarray(pos.reshape(-1))].astype(cp.uint32))
+        where.append((ids, pos.shape))
+    for (ids, shape), k in zip(where, fetch(*reads)):
+        v[:, :, ids] = np.where(k >> 31, k & 0x7FFFFFFF, ~k).astype(np.uint32).view(np.float32).reshape(shape)
+    return [((r[0] + r[1]) * np.float32(0.5)).astype(np.float32) if w[2] is None else _lerp32(r[0], r[1], w[2]) for r, w in zip(v, want)]
 
 
 # ================================================================================================ bursts
