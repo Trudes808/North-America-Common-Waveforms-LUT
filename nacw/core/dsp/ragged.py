@@ -18,6 +18,8 @@ float32 input (`row_percentiles` in segments.py); float64 data in float64.
 """
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 
 from ..backend import on_gpu, xp_of
@@ -329,6 +331,42 @@ def bincount_rows(idx, nbins: int):
     if flat.shape[0] == 0:
         return xp.zeros((B, nbins), dtype=xp.int64)
     return xp.bincount(flat, minlength=B * nbins).reshape(B, nbins).astype(xp.int64)
+
+
+@lru_cache(maxsize=1)
+def _seq_sum_kernel():
+    import cupy as cp
+    return cp.ElementwiseKernel(
+        "raw float64 w, raw int64 start", "float64 out",
+        """
+        double acc = 0.0;
+        const long long e = start[i + 1];
+        for (long long j = start[i]; j < e; ++j) acc += w[j];
+        out = acc;
+        """, "nacw_bincount_sum_seq")
+
+
+def bincount_sum(idx, weights, n_bins: int):
+    """`np.bincount(idx, weights, minlength=n_bins)` (float64 sums of the weights per bin; every idx in [0, n_bins)),
+    deterministic on both backends. NumPy's own call on the host. On CuPy the weights are put in bin order by a stable
+    sort and every bin is summed in float64, in increasing index, by one thread: NumPy's order of addition, so equal
+    inputs give bit-equal sums. CuPy's `bincount(weights=)` adds by float atomics (`atomicAdd`, installed
+    cupy/_statistics/histogram.py), so its sums depend on thread scheduling and change from call to call."""
+    xp = xp_of(idx)
+    n_bins = int(n_bins)
+    if xp is np:
+        return np.bincount(idx, weights=weights, minlength=n_bins)
+    k = idx.reshape(-1).astype(xp.int64, copy=False)
+    w = xp.asarray(weights).reshape(-1).astype(xp.float64, copy=False)
+    out = xp.empty(n_bins, dtype=xp.float64)
+    if n_bins == 0:
+        return out
+    kd = xp.int32 if n_bins < (1 << 31) - 1 else xp.int64   # 32-bit keys sort about twice as fast
+    k = k.astype(kd)
+    order = xp.argsort(k)                                  # CuPy's argsort is stable (radix sort)
+    start = xp.searchsorted(k[order], xp.arange(n_bins + 1, dtype=kd)).astype(xp.int64, copy=False)
+    _seq_sum_kernel()(xp.ascontiguousarray(w[order]), start, out)
+    return out
 
 
 def uniform_reflect(h, size: int):

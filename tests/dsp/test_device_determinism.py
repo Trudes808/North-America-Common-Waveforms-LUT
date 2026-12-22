@@ -44,6 +44,13 @@ def test_fft_len_is_scipys_rule(n):
     assert fft_len(n, real=True) == sf.next_fast_len(n, real=True)
 
 
+def test_bincount_sum_host_is_numpy():
+    rng = np.random.default_rng(3)
+    k = rng.integers(0, 50, 1000)
+    w = rng.standard_normal(1000).astype(np.float32)
+    assert np.array_equal(ragged.bincount_sum(k, w, 64), np.bincount(k, weights=w, minlength=64))
+
+
 @pytest.mark.parametrize("B,W,P,fr", FOLD_CASES)
 # ------------------------------------------------------------------------------------------------ device
 @pytest.mark.gpu
@@ -72,6 +79,18 @@ def test_pilot_search_grid_is_the_hosts(cp):
 
 
 @pytest.mark.gpu
+def test_bincount_sum_device_bit_equal_and_repeatable(cp):
+    rng = np.random.default_rng(7)
+    for n, nb in [(1000, 7), (200000, 5000), (50, 1)]:
+        k = rng.integers(0, nb, n)
+        w = (rng.standard_normal(n) * 10.0 ** rng.integers(-6, 6, n)).astype(np.float32)
+        h = np.bincount(k, weights=w, minlength=nb)
+        d1 = ragged.bincount_sum(cp.asarray(k), cp.asarray(w), nb)
+        d2 = ragged.bincount_sum(cp.asarray(k), cp.asarray(w), nb)
+        assert np.array_equal(d1.get(), h)            # NumPy's order of addition: bit-equal
+        assert np.array_equal(d1.get(), d2.get())
+
+
 @pytest.mark.gpu
 @pytest.mark.parametrize("B,W,P,fr", FOLD_CASES)
 @pytest.mark.gpu
