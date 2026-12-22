@@ -116,13 +116,14 @@ def expected(truth: list[dict], site: str, rate: float, fc: float) -> list[dict]
             and float(e["fc_hz"]) + 0.5 * float(e["width_hz"]) <= hi]
 
 
-def score_look(report: Path, truth: list[dict], site: str, rate: float, fc: float) -> dict:
-    """{"emitters": [{waveform, fc_hz, level, boxes, by}], "services": [...], "unexpected": [...], counts}"""
+def score_look(report: Path, truth: list[dict], site: str, rate: float, fc: float, heard: set | None = None) -> dict:
+    """{"emitters": [{waveform, fc_hz, level, boxes, by}], "services": [...], "unexpected": [...], counts}. `heard`: the
+    (waveform, fc) the survey found in this look: a `traffic` channel is expected only then (None: always)."""
     tracks, boxes, parts = read(report / "lut_regions.csv"), read(report / "lut_boxes.csv"), read(report / "lut_parts.csv")
     tracks = [r for r in tracks if r.get("f_lo_hz")]
     exp = expected(truth, site, rate, fc)
     ems = []
-    for e in (x for x in exp if x["duty"] == "always"):
+    for e in (x for x in exp if x["duty"] == "always" or (x["duty"] == "traffic" and (heard is None or (x["waveform"], round(float(x["fc_hz"]))) in heard))):
         f, w = float(e["fc_hz"]), float(e["width_hz"])
         lo, hi = f - 0.5 * w, f + 0.5 * w
         hit = [b for b in boxes if overlaps(float(b["f_lo_hz"]), float(b["f_hi_hz"]), lo, hi)]
@@ -172,12 +173,15 @@ def score_look(report: Path, truth: list[dict], site: str, rate: float, fc: floa
 
 
 # ------------------------------------------------------------------------------------------------ the matrix
-def score_runs(runs: Path, truth: list[dict]) -> dict[str, dict]:
+def score_runs(runs: Path, truth: list[dict], ceiling: dict | None = None) -> dict[str, dict]:
     out = {}
+    ceiling = load_ceiling() if ceiling is None else ceiling
+    surveyed = {k[0] for k in ceiling}
     for rj in sorted(Path(runs).rglob("run.json")):
         info = json.loads(rj.read_text())
         site = info.get("site") or SITES.get(info["set"], info["set"])
-        out[info["id"]] = {**info, **score_look(rj.parent, truth, site, info["rate"], info["fc"])}
+        out[info["id"]] = {**info, **score_look(rj.parent, truth, site, info["rate"], info["fc"],
+                                                {(w, f) for lk, w, f in ceiling if lk == info["id"]} if info["id"] in surveyed else set())}
     return out
 
 

@@ -152,12 +152,13 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--select", nargs="*", default=None)
     ap.add_argument("--min-rate", type=float, default=0.0)
+    ap.add_argument("--max-rate", type=float, default=float("inf"))
     ap.add_argument("--only", nargs="*", default=None, help="only these fixed-channel waveforms")
     ap.add_argument("--backend", default="cupy", choices=("cupy", "numpy"))
     ap.add_argument("--wait-gpu", type=float, default=0.0)
     a = ap.parse_args(argv)
     res = {}
-    for x in discover(None, a.min_rate):
+    for x in discover(None, a.min_rate, a.max_rate):
         lo, hi = x.span
         # the outer 1 % of the band is the radio's roll-off (X410: 400 MHz of 491.52)
         use = 400e6 if abs(x.rate - 491.52e6) < 1 else 0.98 * x.rate
