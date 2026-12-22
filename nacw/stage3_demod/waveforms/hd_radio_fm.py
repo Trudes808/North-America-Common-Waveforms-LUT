@@ -129,41 +129,125 @@ def _station_identity(sis: dict) -> dict:
     return out
 
 
+def _blocks_device(Y, jobs: list):
+    """The complete L1 blocks of one or several grids on the device: their PM soft bits in one batch
+    (nrsc5.pm_soft_bits_blocks), the 200 PIDS bits of every block gathered there and decoded by one tail-biting Viterbi
+    batch (viterbi_tailbiting, K = 7, 133 / 171 / 165, depunctured; LLR sign: positive = 0, so the soft bits (+ = 1) are
+    negated), one transfer of the decoded bits and metrics; descrambling, the CRC and the SIS fields on the host
+    (nrsc5_pids._finish). Y (n_sym, 2048) or (B, n_sym, 2048); jobs [(row of Y, shift, blk)] with blk [(block start,
+    r bits, BC)]. Returns per job (PmBlock records without their soft bits, decode dicts as decode_pids_batch's)."""
+    from ...core.fec.viterbi_batch import viterbi_tailbiting
+    xp = xp_of(Y)
+    flat = [(j, row, sh, s0, r, bc) for j, (row, sh, blk) in enumerate(jobs) for s0, r, bc in blk]
+    out = [([], []) for _ in jobs]
+    if not flat:
+        return out
+    nb = len(flat)
+    soft, st = N.pm_soft_bits_blocks(Y, np.array([f[2] for f in flat]), np.array([f[3] for f in flat]),
+                                     np.stack([N.ref_symbols_abs(f[4]) for f in flat]),
+                                     rows=None if Y.ndim == 2 else np.array([f[1] for f in flat]))
+    pids = soft.reshape(nb, -1)[:, xp.asarray(P.pids_positions())]                         # (nb, 200)
+    keep = np.flatnonzero(np.tile(np.array(P.PUNCTURE_2_5, bool), 40))
+    llr = xp.zeros((nb, 240), dtype=xp.float32)
+    llr[:, xp.asarray(keep)] = -pids
+    bits, metric = viterbi_tailbiting(llr, K=P.CODE.K, gens=tuple(int(g) for g in P.CODE.gens))
+    hb = to_host(xp.concatenate([bits.astype(xp.float32), metric.astype(xp.float32)[:, None]], axis=1))
+    for i, (j, _, _, s0, _, bc) in enumerate(flat):
+        out[j][0].append(N.PmBlock(int(s0), int(bc), None, st[i, 0:2], st[i, 2:4], st[i, 4:6], st[i, 6:8]))
+        out[j][1].append(P._finish(hb[i, :P.PIDS_BITS].astype(np.uint8), float(hb[i, P.PIDS_BITS])))
+    return out
+
+
+def _handoff(iq, fs: float, handoff: dict | None):
+    """The handoff to decode with: the verifier's, else the stage-2 search's when it verifies (None: it does not)."""
+    if handoff is not None:
+        return handoff
+    r = s2.search_looks(iq, fs)[0]
+    if not r.get("ok") or r["best"]["log10_pfa"] > s2.VERIFY_MAX_LOG10_PFA:
+        return None
+    b = r["best"]
+    per = r["per_sideband"]
+    return {"t0": r["t0"], "cfo_hz": r["cfo_hz"], "shift": b["shift"], "align": b["align"], "flip": b["flip"],
+            "theta": b["theta"], "side_rate": [per["lower"]["rate"], per["upper"]["rate"]], "psmi": r["psmi"]}
+
+
+def _weights(h: dict):
+    sr = h.get("side_rate", [1.0, 1.0])
+    wts = np.array([max(0.0, 2 * sr[0] - 1)] * 11 + [max(0.0, 2 * sr[1] - 1)] * 11)
+    return wts if wts.sum() > 0 else None
+
+
+def _blocks(words, bc0, sym_e, n_sym: int) -> list:
+    """[(block start, r bits, BC)] of the complete L1 blocks inside the grid whose symbols all carry energy."""
+    return [(w.block_start, r, bc) for w, r, bc in _frame_words(words, bc0)
+            if not (w.block_start < 0 or w.block_start + N.BLKSZ > n_sym or np.any(sym_e[w.block_start: w.block_start + N.BLKSZ] <= 0))]
+
+
 def decode_hd(iq, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
     t_start = time.time()
     d = DemodResult(WAVEFORM_ID)
-    if handoff is None:
-        r = s2.search_looks(iq, fs)[0]
-        if not r.get("ok") or r["best"]["log10_pfa"] > s2.VERIFY_MAX_LOG10_PFA:
-            d.evidence = "no NRSC-5 reference sync (stage-2 search did not verify): PIDS not attempted"
-            d.seconds = time.time() - t_start
-            return d
-        b = r["best"]
-        per = r["per_sideband"]
-        h = {"t0": r["t0"], "cfo_hz": r["cfo_hz"], "shift": b["shift"], "align": b["align"], "flip": b["flip"],
-             "theta": b["theta"], "side_rate": [per["lower"]["rate"], per["upper"]["rate"]], "psmi": r["psmi"]}
-    else:
-        h = handoff
+    h = _handoff(iq, fs, handoff)
+    if h is None:
+        d.evidence = "no NRSC-5 reference sync (stage-2 search did not verify): PIDS not attempted"
+        d.seconds = time.time() - t_start
+        return d
     fe = s2.front_end(iq, fs, max_s=None)                                                   # the whole record
     Y = N.ofdm_symbols(fe.z, h["t0"], h["cfo_hz"], n_valid=fe.n_valid)
     Y = Y[0] if Y.ndim == 3 else Y
     xp = xp_of(Y)
-    sr = h.get("side_rate", [1.0, 1.0])
-    wts = np.array([max(0.0, 2 * sr[0] - 1)] * 11 + [max(0.0, 2 * sr[1] - 1)] * 11)
-    words = N.scd_words(Y, int(h["shift"]), int(h["align"]), float(h["theta"]), int(h["flip"]),
-                        weights=wts if wts.sum() > 0 else None)
+    words = N.scd_words(Y, int(h["shift"]), int(h["align"]), float(h["theta"]), int(h["flip"]), weights=_weights(h))
     bc0, n_bc_ok, n_bc = s2._fit_bc(words)
     sym_e = to_host((xp.abs(Y) ** 2).sum(axis=-1))                                          # per-symbol energy
+    blk = _blocks(words, bc0, sym_e, int(Y.shape[0]))
+    if xp is np:                       # the host: block by block (the reference)
+        pbs = [N.pm_soft_bits(Y, int(h["shift"]), s0, N.ref_symbols_abs(r), bc) for s0, r, bc in blk]
+        pos = P.pids_positions()
+        decoded = P.decode_pids_batch(np.array([pb.soft.reshape(-1)[pos] for pb in pbs]).reshape(-1, P.PIDS_B))
+    else:                              # the device (phase 8F3): every block at once, the PIDS Viterbi on the device
+        pbs, decoded = _blocks_device(Y, [(0, int(h["shift"]), blk)])[0]
+    return _finish(d, h, fc, fe.fs, (bc0, n_bc_ok, n_bc), pbs, decoded, t_start)
+
+
+def decode_hd_rows(X, fs: float, hs: list, fcs: list) -> list:
+    """decode_hd of the rows of X (B, n) (one length) that all have a handoff (phase 8F3, the device's demod_rows): one front end over
+    the rows, every row's own OFDM symbols (ofdm_symbols(per_row=True)), the system control transitions and symbol
+    energies of every row in one transfer, every complete block of every row through one _blocks_device batch."""
+    t_start = time.time()
+    xp = xp_of(X)
+    B = len(hs)
+    fe = s2.front_end(X, fs, max_s=None)                                                    # X (B, n): one length
+    Y, n_rows = N.ofdm_symbols(fe.z, np.array([int(h["t0"]) for h in hs]), np.array([float(h["cfo_hz"]) for h in hs]),
+                               n_valid=fe.n_valid, per_row=True)
+    parts = []
+    for b, h in enumerate(hs):
+        Yb = Y[b, : n_rows[b]]
+        parts += [N.scd_transitions_dev(Yb, int(h["shift"]), float(h["theta"]), int(h["flip"])).astype(xp.float64).reshape(-1),
+                  (xp.abs(Yb) ** 2).sum(axis=-1).astype(xp.float64)]
+    host = to_host(xp.concatenate(parts))
+    i, rows = 0, []
+    for b, h in enumerate(hs):
+        L = max(int(n_rows[b]) - 1, 0) * 22
+        soft, sym_e = host[i: i + L].reshape(-1, 22), host[i + L: i + L + int(n_rows[b])].astype(np.float32)
+        i += L + int(n_rows[b])
+        words = N.scd_words(Y[b, : n_rows[b]], int(h["shift"]), int(h["align"]), float(h["theta"]), int(h["flip"]),
+                            weights=_weights(h), soft=soft)
+        bcs = s2._fit_bc(words)
+        rows.append((bcs, _blocks(words, bcs[0], sym_e, int(n_rows[b]))))
+    done = _blocks_device(Y, [(b, int(h["shift"]), rows[b][1]) for b, h in enumerate(hs)])
+    out = []
+    for b, h in enumerate(hs):
+        out.append(_finish(DemodResult(WAVEFORM_ID), h, fcs[b], fe.fs, rows[b][0], done[b][0], done[b][1], t_start))
+    dt = (time.time() - t_start) / max(B, 1)
+    for d in out:
+        d.seconds = dt
+    return out
+
+
+def _finish(d: DemodResult, h: dict, fc: float, fs_z: float, bcs: tuple, pbs: list, decoded: list, t_start: float) -> DemodResult:
+    """The result of one row from its decoded blocks (PDUs, fields, events, integrity, evidence)."""
+    bc0, n_bc_ok, n_bc = bcs
     fields: dict = {}
     blocks, n_tried, n_ok, n_text_ok, mers, snrs, metrics = [], 0, 0, 0, [], [], []
-    pbs = []
-    for w, r, bc in _frame_words(words, bc0):
-        s0 = w.block_start
-        if s0 < 0 or s0 + N.BLKSZ > Y.shape[0] or np.any(sym_e[s0: s0 + N.BLKSZ] <= 0):
-            continue
-        pbs.append(N.pm_soft_bits(Y, int(h["shift"]), s0, N.ref_symbols_abs(r), bc))
-    pos = P.pids_positions()
-    decoded = P.decode_pids_batch(np.array([pb.soft.reshape(-1)[pos] for pb in pbs]).reshape(-1, P.PIDS_B))
     events = []
     t0_z = float(h["t0"])
     for pb, res in zip(pbs, decoded):
@@ -178,8 +262,8 @@ def decode_hd(iq, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         info = {"bc": bc, "crc_ok": bool(good), "mer_db": [round(float(x), 1) for x in pb.mer_db]}
         if good:
             sis = res["sis"]
-            a = (t0_z + pb.block_start * N.NSYM) / fe.fs                  # symbol s starts at t0 + s x 2160 (z samples)
-            events.append(span_event(a, a + N.BLKSZ * N.NSYM / fe.fs, fc, s2.CHANNEL_HZ, "PIDS PDU", bits=float(CHECK_BITS),
+            a = (t0_z + pb.block_start * N.NSYM) / fs_z                   # symbol s starts at t0 + s x 2160 (z samples)
+            events.append(span_event(a, a + N.BLKSZ * N.NSYM / fs_z, fc, s2.CHANNEL_HZ, "PIDS PDU", bits=float(CHECK_BITS),
                                      identity=_station_identity(sis), stats={"bc": int(bc)}))
             info["msgs"] = [m.get("msg") for m in sis.get("messages", [])] if sis.get("type") == 0 else ["llds"]
             if sis.get("type") == 0:
@@ -272,6 +356,31 @@ class HdRadioFm(Demodulator):
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return decode_hd(iq, fs, usable_handoff(ver, fc, fs), fc=fc)
+
+    # phase 8F3: the batched contract, native. Rows with the verifier's handoff are grouped by length and decoded together
+    # (decode_hd_rows: one front end, every block of every row in one soft-bit batch and one Viterbi batch); a row without
+    # it (no verified search to start from) and a group of one go through demod_iq.
+    rows_native = True
+    row_bytes_factor = 12.0           # pool peak of one call / its rows' bytes (measured: tools/audit_gpu_stages.py)
+
+    def demod_rows(self, X, fs, rows):
+        from ...core.ble.rows import by_length, stack_rows
+        out = [None] * len(rows)
+        hs = [usable_handoff(row.ver, row.fc, fs) for row in rows]
+        for i, h in enumerate(hs):
+            if h is None:
+                out[i] = self.row_result(X[i], fs, rows[i])
+        todo = [i for i, h in enumerate(hs) if h is not None]
+        groups = by_length([rows[i] for i in todo], [X[i] for i in todo])
+        for n, ids in groups.items():
+            idx = [todo[j] for j in ids]
+            if len(idx) == 1:
+                out[idx[0]] = self.row_result(X[idx[0]], fs, rows[idx[0]])
+                continue
+            Z = stack_rows(X, idx, n)
+            for i, d in zip(idx, decode_hd_rows(Z, fs, [hs[i] for i in idx], [rows[i].fc for i in idx])):
+                out[i] = d
+        return out
 
 
 DEMODULATOR = HdRadioFm()

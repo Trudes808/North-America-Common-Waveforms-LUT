@@ -639,3 +639,86 @@ def pm_soft_bits(Y, shift: int, block_start: int, R_abs: np.ndarray, bc: int, re
                     10 * math.log10(2.0 / max(float(to_host(err[:, 10:].mean())), 1e-12))])
     snr = np.array([10 * math.log10(max(rp[i] * 2.0 / max(nv[i], 1e-30), 1e-12)) for i in (0, 1)])
     return PmBlock(int(block_start), int(bc), to_host(soft), mer, snr, rp, nv)
+
+
+@lru_cache(maxsize=4)
+def _interp_tables(ref_sc: tuple):
+    """(lo (20,), hi (20,), wt (20, 18) float32): the references bracketing each PM partition and the interpolation
+    weights of its 18 data subcarriers (pm_soft_bits' table)."""
+    ref_by_sc = {int(k): j for j, k in enumerate(ref_sc)}
+    lo, hi = [], []
+    for p in range(20):
+        a0 = pm_partition_start(p) - 1
+        lo.append(ref_by_sc[a0])
+        hi.append(ref_by_sc[a0 + PARTITION])
+    wt = np.stack([(np.arange(1, 19) / PARTITION).astype(np.float32) for _ in range(20)])
+    return np.array(lo), np.array(hi), wt
+
+
+def pm_soft_bits_blocks(Y, shift, starts, R_abs, ref_sc=MP1_REF_SC, rows=None):
+    """pm_soft_bits of many complete L1 blocks at once (phase 8F3: the demodulator's device path; the per-block loop made
+    6 scalar reads and one 92 kB copy per block). Y (n_sym, 2048), or (B, n_sym, 2048) with `rows` (nb,) the grid of
+    each block, on the backend; shift an integer or (nb,) per block; starts (nb,) host block starts; R_abs (nb, 32, R)
+    host reference bits. Returns (soft (nb, 32, 720) float32 on the backend, stats (nb, 8) host float64: MER lower /
+    upper, reference SNR lower / upper, reference power lower / upper, noise variance lower / upper), each block
+    computed with pm_soft_bits' formulas (one upload of the block tables, one transfer of the statistics)."""
+    xp = xp_of(Y)
+    starts = np.asarray(starts, dtype=np.int64)
+    nb = int(starts.size)
+    if nb == 0:
+        return xp.zeros((0, BLKSZ, 720), dtype=xp.float32), np.zeros((0, 8))
+    sh = np.broadcast_to(np.asarray(shift, dtype=np.int64).reshape(-1), (nb,))
+    rw = np.zeros(nb, dtype=np.int64) if rows is None else np.asarray(rows, dtype=np.int64)
+    sidx_h = starts[:, None] + np.arange(BLKSZ)[None, :]                                      # (nb, 32) symbols
+    rot = np.exp(-2j * np.pi * sh[:, None] * NCP / NFFT * sidx_h).astype(np.complex64)
+    Xr_h = ((2.0 * np.asarray(R_abs).astype(np.float32) - 1.0) * (1 + 1j)).astype(np.complex64)   # (nb, 32, R)
+    R = Xr_h.shape[-1]
+    rb_h = (np.asarray(ref_sc, dtype=np.int64)[None, :] + sh[:, None]) % NFFT                 # (nb, R)
+    db_h = (PM_DATA_SC.reshape(-1)[None, :] + sh[:, None]) % NFFT                             # (nb, 360)
+    up_f = xp.asarray(np.concatenate([rot.view(np.float32).reshape(nb, -1), Xr_h.view(np.float32).reshape(nb, -1)], axis=1))
+    up_i = xp.asarray(np.concatenate([sidx_h, rb_h, db_h, rw[:, None]], axis=1))
+    rot_d = up_f[:, : 2 * BLKSZ].copy().view(xp.complex64)                                   # (nb, 32)
+    Xr = up_f[:, 2 * BLKSZ:].copy().view(xp.complex64).reshape(nb, BLKSZ, R)
+    sym, rb, dbn = up_i[:, :BLKSZ], up_i[:, BLKSZ: BLKSZ + R], up_i[:, BLKSZ + R: BLKSZ + R + 360]
+    Yb = (Y[sym] if Y.ndim == 2 else Y[up_i[:, -1:], sym]) * rot_d[:, :, None]             # (nb, 32, 2048)
+    bi = xp.arange(nb)[:, None, None]
+    si = xp.arange(BLKSZ)[None, :, None]
+    Yr = Yb[bi, si, rb[:, None, :]]                                                         # (nb, 32, R)
+    Hs = Yr * xp.conj(Xr) * 0.5
+    slope = xp.angle((Hs[:, 1:] * xp.conj(Hs[:, :-1])).sum(axis=(1, 2)))                   # (nb,)
+    sidx = xp.arange(BLKSZ, dtype=xp.float32)
+    ramp = xp.exp(1j * slope[:, None] * sidx[None, :]).astype(xp.complex64)                # (nb, 32)
+    H0 = (Hs * xp.conj(ramp)[:, :, None]).mean(axis=1)
+    c = (Hs * xp.conj(ramp)[:, :, None] * xp.conj(H0)[:, None, :]).sum(axis=2)             # (nb, 32)
+
+    def box3(v):                      # convolve(., ones(3), "same") along the symbols of each block
+        z = xp.zeros((nb, 1), dtype=v.dtype)
+        return xp.concatenate([z, v[:, :-1]], axis=1) + v + xp.concatenate([v[:, 1:], z], axis=1)
+    cs = box3(xp.real(c)) + 1j * box3(xp.imag(c))
+    cp = ramp * xp.exp(1j * xp.angle(cs)).astype(xp.complex64)
+    Hm = (Hs * xp.conj(cp)[:, :, None]).mean(axis=1)                                       # (nb, R)
+    resid = Yr - (Hm[:, None, :] * cp[:, :, None]) * Xr
+    side = xp.asarray(MP1_REF_SIDE == 0)
+    r2 = xp.abs(resid) ** 2
+    h2 = xp.abs(Hm) ** 2
+    nv = xp.stack([r2[:, :, side].mean(axis=(1, 2)), r2[:, :, ~side].mean(axis=(1, 2))], axis=1).astype(xp.float64)
+    nv = nv * BLKSZ / max(BLKSZ - 1, 1)
+    rp = xp.stack([h2[:, side].mean(axis=1), h2[:, ~side].mean(axis=1)], axis=1).astype(xp.float64)
+    lo, hi, wt_h = _interp_tables(tuple(int(v) for v in ref_sc))
+    wt = xp.asarray(wt_h)
+    Hd = Hm[:, xp.asarray(lo)][:, :, None] * (1 - wt) + Hm[:, xp.asarray(hi)][:, :, None] * wt      # (nb, 20, 18)
+    Yd = Yb[bi, si, dbn[:, None, :]].reshape(nb, BLKSZ, 20, 18) * xp.conj(cp)[:, :, None, None]
+    nvp = xp.where(xp.arange(20)[None, :] < 10, nv[:, :1], nv[:, 1:]).astype(xp.float32)  # (nb, 20)
+    M = Yd * xp.conj(Hd)[:, None] * (2.0 / xp.maximum(nvp, 1e-30))[:, None, :, None]
+    soft = xp.stack([xp.real(M), xp.imag(M)], axis=-1).reshape(nb, BLKSZ, 720).astype(xp.float32)
+    Z = Yd / xp.where(xp.abs(Hd) > 0, Hd, 1)[:, None]
+    dec = xp.sign(xp.real(Z)) + 1j * xp.sign(xp.imag(Z))
+    err = xp.abs(Z - dec) ** 2
+    e2 = xp.stack([err[:, :, :10].mean(axis=(1, 2, 3)), err[:, :, 10:].mean(axis=(1, 2, 3))], axis=1).astype(xp.float64)
+    st = to_host(xp.concatenate([e2, rp, nv], axis=1))                                     # (nb, 6)
+    out = np.zeros((nb, 8))
+    for i in range(nb):
+        out[i, 0:2] = [10 * math.log10(2.0 / max(float(st[i, j]), 1e-12)) for j in (0, 1)]
+        out[i, 2:4] = [10 * math.log10(max(float(st[i, 2 + j]) * 2.0 / max(float(st[i, 4 + j]), 1e-30), 1e-12)) for j in (0, 1)]
+        out[i, 4:8] = st[i, 2:6]
+    return soft, out

@@ -84,7 +84,8 @@ BLUETOOTH = ["ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluet
 # waveform joins these lists in the commit that makes it native, so the lists are the record of what is batched.
 BROADCAST_V = ["fm_broadcast", "hd_radio_fm"]
 NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V)
-NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"])
+BROADCAST_D = ["hd_radio_fm"]
+NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D)
 
 
 def test_native_declarations():
