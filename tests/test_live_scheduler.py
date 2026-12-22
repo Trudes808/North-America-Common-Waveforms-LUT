@@ -115,6 +115,7 @@ def world(monkeypatch):
         monkeypatch.setattr(scheduler, "measure_track", w.measure_track)
         monkeypatch.setattr(scheduler, "decide_v2", w.decide_v2)
         monkeypatch.setattr(cascade, "apply_ladder", w.apply_ladder)
+        monkeypatch.setattr(cascade, "apply_ladders", lambda calls: [w.apply_ladder(*c) for c in calls])   # phase 8P: grouped attempts
         monkeypatch.setattr(cascade, "run_stages", w.run_stages)
         return w
     return make
@@ -558,3 +559,29 @@ def test_pow2_windows_end_where_they_ended_and_share_lengths():
     assert int(c[1] * rate) - int(c[0] * rate) == (1 << 10) * q
     d = pow2_window(0.0, 0.001, rate, q, 1 << 12, 1 << 20)                               # near the start: never before 0
     assert d[0] > 0 and int(d[0] * rate) == 0
+
+
+# ------------------------------------------------------------------------------------------------ grouped attempts (phase 8P)
+def _ledger_view(live):
+    return sorted((round(e.fc / 1e6, 4), e.label, e.level.name, e.state, len(e.attempts)) for e in live.ledger.entries.values())
+
+
+@pytest.mark.parametrize("budget", [100.0, 0.05])
+def test_grouped_attempts_give_the_one_by_one_outcome(world, budget):
+    """The attempts of a step run their first ladders together (LiveConfig.group_attempts, cascade.apply_ladders); the
+    ledger and the ladder calls are those of the attempts one after the other, with a large budget and with one that fits
+    a few attempts per step."""
+    spec = {100.0: {"label": "A", "waveform": "fm_broadcast", "snr": 25.0, "need_s": 0.05},
+            102.0: {"label": "C", "waveform": "fm_broadcast", "snr": 3.0},
+            104.0: {"label": "D", "waveform": "pocsag", "snr": 12.0, "level": "VERIFIED"},
+            106.0: {"label": "E", "waveform": "fm_broadcast", "snr": 10.0, "need_s": 5.0}}
+    out = {}
+    for grouped in (False, True):
+        w = world(spec)
+        live = LiveClassifier(LIB, config=LiveConfig(intake_share=1.0, group_attempts=grouped))
+        for i in range(30):
+            live.submit([det(k, 200, 0.02 * i, i) for k in spec], (i + 1) * 0.02, "A")
+            live.step(budget)
+        out[grouped] = (_ledger_view(live), sorted(w.calls), live.stats["grouped_steps"])
+    assert out[True][0] == out[False][0] and out[True][1] == out[False][1]
+    assert out[False][2] == 0 and (out[True][2] > 0 or budget < 1.0)

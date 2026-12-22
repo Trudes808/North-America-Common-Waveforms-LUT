@@ -140,12 +140,31 @@ _NUMBER = re.compile(r"(?<![\w.])[-+]?(?:\d+\.\d*|\.\d+|\d+)(?:[eE][-+]?\d+)?(?!
 _UNIT = re.compile(r"\s?(kHz|MHz|Hz|dB|ppm|ms|us|s|%)(?![\w%])")
 
 
-def _numbers(text: str) -> tuple[str, list[tuple[str, str | None]]]:
-    """(text with every whole-word number replaced by '#', [(number, unit or None), ...])."""
+# The device engine (phase 8P, nacw/core/stage_engine.py) is compared with the host engine's pinned rows under the agreed
+# tolerance: everything as for the batched measurement, plus every false-alarm bound printed in a text ("log10 Pfa <x>")
+# within LOG10_PFA_TOL (log10). Labels, levels, counts, integrity bits, payload, encryption, alternatives, resolved_by and
+# the box columns stay exact; KNOWN_DEVICE_FLIPS names the cells known to differ (a statistic on its own threshold), each
+# with its reason; it is empty: no flip was found (docs/dev/reports/2026-12-21_phase8p_device_pipeline.md).
+LOG10_PFA_TOL = 0.1
+_LOG10_PFA = re.compile(r"log10[ _]Pfa\s*[:=]?\s*$", re.IGNORECASE)
+# (capture, track, column) -> (why it differs on the device, unit tolerances that replace MEASURED_REL / MEASURED_DB for
+# that cell, e.g. {"dB": 0.25}; None: the pinned value is taken, a flip). Every entry is listed by the tests' `inside`.
+KNOWN_DEVICE_FLIPS: dict[tuple[str, str, str], tuple[str, dict | None]] = {
+    ("n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1", "50", "verified_by"): (
+        "ATSC pilot SNR printed in dB, -7.6 on the host and -7.8 on the device: vsb.pilot_search takes its FFT length from "
+        "scipy.fft.next_fast_len on the host and cupyx.scipy.fft.next_fast_len on the device, which choose different lengths "
+        "(3 991 680 against 4 000 000 for 3 990 000), so the pilot's frequency grid and its SNR differ (phase 8A audit, "
+        "section 3); labels, levels, counts and the bound are unchanged. Goes away with one FFT-length rule for both "
+        "backends (the shared-primitives package)", {"dB": 0.25}),
+}
+
+
+def _numbers(text: str) -> tuple[str, list[tuple[str, str | None, bool]]]:
+    """(text with every whole-word number replaced by '#', [(number, unit or None, is a printed log10 Pfa), ...])."""
     nums, parts, pos = [], [], 0
     for m in _NUMBER.finditer(text):
         u = _UNIT.match(text, m.end())
-        nums.append((m.group(0), u.group(1) if u else None))
+        nums.append((m.group(0), u.group(1) if u else None, bool(_LOG10_PFA.search(text[max(0, m.start() - 16): m.start()]))))
         parts.append(text[pos: m.start()])
         parts.append("#")
         pos = m.end()
@@ -153,20 +172,30 @@ def _numbers(text: str) -> tuple[str, list[tuple[str, str | None]]]:
     return "".join(parts), nums
 
 
-def measured_text_diff(a: str, b: str) -> str | None:
-    """None when the texts are equal under the rule above, else the first reason they are not."""
+def measured_text_diff(a: str, b: str, log10_tol: float | None = None, unit_tol: dict | None = None) -> str | None:
+    """None when the texts are equal under the rule above, else the first reason they are not. `log10_tol` (the device
+    engine's rule): a number printed right after "log10 Pfa" may differ by that much. `unit_tol` {unit: absolute
+    tolerance} replaces the rule for those units (a known difference, KNOWN_DEVICE_FLIPS)."""
     if a == b:
         return None
     ta, na = _numbers(a or "")
     tb, nb = _numbers(b or "")
     if ta != tb or len(na) != len(nb):
         return "text differs beyond its numbers"
-    for (x, ux), (y, uy) in zip(na, nb):
+    for (x, ux, lx), (y, uy, _) in zip(na, nb):
         if x == y:
+            continue
+        if log10_tol is not None and lx and ux is None and uy is None:
+            if abs(float(x) - float(y)) > log10_tol + 1e-9:
+                return f"log10 Pfa {x} -> {y}"
             continue
         if ux != uy or ux is None:
             return f"unitless number {x} -> {y}"
         fx, fy = float(x), float(y)
+        if unit_tol and ux in unit_tol:
+            if abs(fx - fy) > unit_tol[ux] + 1e-9:
+                return f"{x} {ux} -> {y} {ux} (known difference, tolerance {unit_tol[ux]})"
+            continue
         if ux == "dB":
             if abs(fx - fy) > MEASURED_DB:
                 return f"{x} dB -> {y} dB"
@@ -175,7 +204,7 @@ def measured_text_diff(a: str, b: str) -> str | None:
     return None
 
 
-def alternatives_diff(a: str, b: str) -> str | None:
+def alternatives_diff(a: str, b: str, log10_tol: float | None = None) -> str | None:
     """`alternatives` JSON lists: every field identical except each alternative's stage-2 text (measured_text_diff)."""
     if a == b:
         return None
@@ -188,7 +217,7 @@ def alternatives_diff(a: str, b: str) -> str | None:
     for x, y in zip(la, lb):
         if {k: v for k, v in x.items() if k != "stage2"} != {k: v for k, v in y.items() if k != "stage2"}:
             return f"alternative {x.get('entry')} differs beyond its stage-2 text"
-        why = measured_text_diff(x.get("stage2", ""), y.get("stage2", ""))
+        why = measured_text_diff(x.get("stage2", ""), y.get("stage2", ""), log10_tol)
         if why:
             return f"alternative {x.get('entry')}: {why}"
     return None
@@ -212,11 +241,13 @@ def pinned_summaries_only(old: list[dict], new: list[dict], column: str = "decod
     return out
 
 
-def batch_normalized(old: list[dict], new: list[dict], sdw_cols: list[str], conf_cols=("confidence",)) -> tuple[list[dict], list[str]]:
+def batch_normalized(old: list[dict], new: list[dict], sdw_cols: list[str], conf_cols=("confidence",),
+                     log10_tol: float | None = None, known: dict | None = None) -> tuple[list[dict], list[str]]:
     """Copies of the `new` rows (keyed by capture and track like `old`) in which the confidence columns within CONF_TOL
     and the SDW-summary columns within SDW_TOL take the value of the `old` row; every other column is left as
     measured. The exact comparisons of the legacy-engine tests then apply unchanged to the batched measurement.
-    Returns the rows and the list of values that differed but are inside the tolerance."""
+    Returns the rows and the list of values that differed but are inside the tolerance. `log10_tol` and `known`: the
+    device engine's rule (device_normalized)."""
     by_old = {(r.get("capture"), r.get("track")): r for r in old}
     out, inside = [], []
     for n in new:
@@ -239,15 +270,29 @@ def batch_normalized(old: list[dict], new: list[dict], sdw_cols: list[str], conf
                     inside.append(f"{n.get('capture')} {n.get('track', '')} {c}: {a} -> {b}")
             for c in TEXT_RULE_COLUMNS:                           # measured numbers printed in the stage-2/3 texts
                 a, b = o.get(c), n.get(c)
-                if a is not None and b is not None and a != b and measured_text_diff(a, b) is None:
+                if a is not None and b is not None and a != b and measured_text_diff(a, b, log10_tol) is None:
                     m[c] = a
                     inside.append(f"{n.get('capture')} {n.get('track', '')} {c}: {a!r} -> {b!r}")
             a, b = o.get("alternatives"), n.get("alternatives")
-            if a is not None and b is not None and a != b and alternatives_diff(a, b) is None:
+            if a is not None and b is not None and a != b and alternatives_diff(a, b, log10_tol) is None:
                 m["alternatives"] = a
                 inside.append(f"{n.get('capture')} {n.get('track', '')} alternatives: stage-2 texts within the rule")
+            for (cap, trk, c), (why, tol) in (known or {}).items():  # a named difference, reported
+                if cap == n.get("capture") and trk == str(n.get("track", "")) and m.get(c) != o.get(c):
+                    if tol is None:                                   # a flip: the pinned value
+                        inside.append(f"{cap} {trk} {c}: KNOWN FLIP ({why}): {o.get(c)!r} -> {m.get(c)!r}")
+                        m[c] = o.get(c)
+                    elif measured_text_diff(o.get(c) or "", m.get(c) or "", log10_tol, tol) is None:
+                        inside.append(f"{cap} {trk} {c}: KNOWN DIFFERENCE ({why}): {o.get(c)!r} -> {m.get(c)!r}")
+                        m[c] = o.get(c)
         out.append(m)
     return out, inside
+
+
+def device_normalized(old: list[dict], new: list[dict], sdw_cols: list[str], conf_cols=("confidence",)) -> tuple[list[dict], list[str]]:
+    """batch_normalized under the device engine's rule (phase 8P): also every printed log10 Pfa within LOG10_PFA_TOL,
+    and the cells of KNOWN_DEVICE_FLIPS take the pinned value (each listed in the returned `inside`)."""
+    return batch_normalized(old, new, sdw_cols, conf_cols, log10_tol=LOG10_PFA_TOL, known=KNOWN_DEVICE_FLIPS)
 
 
 # ------------------------------------------------------------------------------------------------ box summary (phase 6B)

@@ -445,3 +445,89 @@ def test_the_track_follows_the_airtime_and_bandwidth_of_its_boxes():
     res = bx.from_boxes(narrow + [wide], "wa")
     assert res["waveform"] == "wb" and res["count"] == 1 and res["n"] == 3 and res["area_share"] > 0.9
     assert bx.share_text(res).startswith("1/3 boxes, 0.9")
+
+
+# ----------------------------------------------------------------------------------------------- coexisting parts (phase 8P)
+E_FM = {"id": "rec_fm", "label": "FM", "waveforms": ["wa"], "coexist": ["wh"]}     # an FM station and its HD Radio sidebands
+FM_BOX = (2401.45e6, 2402.55e6)                                                    # one 1.1 MHz box over both
+CARRIER = (2401.9e6, 2402.1e6)                                                     # the analog carrier: 0.18 of the box
+SIDEBANDS = [(2401.5e6, 2401.7e6), (2402.3e6, 2402.5e6)]                           # the digital sidebands: 0.36
+
+
+def _hd(times):
+    v, _ = _result("wh", times, band=SIDEBANDS[0])
+    v.events += [_pk(t, band=SIDEBANDS[1], log10_p=P1) for t in times]
+    return v, None                                                                 # verified, no decode
+
+
+def test_coexisting_waveforms_of_a_record_cover_the_box_together():
+    """A record's main waveform and its coexisting ones are one emission: the analog carrier alone covers 0.18 of the box
+    (contents), the sidebands 0.36; together 0.54, and the box is labelled by the main waveform at its own level (FM
+    confirmed), not by the sidebands (verified)."""
+    t = _track([_reg(0.0101, dur=0.002, band=FM_BOX)])
+    times = [0.0103, 0.0108]
+    pool = _pool(("wa", E_FM, _result("wa", times, band=CARRIER), "ladder"), ("wh", E_FM, _hd(times), "coexist"))
+    b, = bx.label_boxes([t], [_row(t)], pool, OBS)[0]
+    assert (b.waveform, b.level, b.how) == ("wa", Level.CONFIRMED, bx.HOW_OWN)
+    assert b.covers["wa"] == pytest.approx(0.2 / 1.1) and b.covers["wh"] == pytest.approx(0.4 / 1.1)
+    assert b.cover == pytest.approx(0.6 / 1.1) and b.also == [("wh", Level.VERIFIED)] and not b.contains   # a part, never a label
+    # the same events under a record that does not list the sidebands as coexisting: the sidebands label the box
+    e_alone = {"id": "rec_fm", "label": "FM", "waveforms": ["wa"]}
+    pool = _pool(("wa", e_alone, _result("wa", times, band=CARRIER), "ladder"), ("wh", e_alone, _hd(times), "coexist"))
+    b, = bx.label_boxes([t], [_row(t)], pool, OBS)[0]
+    assert (b.waveform, b.level) == ("wh", Level.VERIFIED) and b.contains == [("wa", Level.CONFIRMED, 2)]
+
+
+def test_a_coexisting_part_never_outranks_its_main_waveform():
+    """The sidebands confirmed and the analog carrier only verified in a box both cover alone: the box takes the main
+    waveform at its own level (verified), the sidebands in `also`; a waveform of another record still competes by level."""
+    t = _track([_reg(0.0101, dur=0.002, band=FM_BOX)])
+    times = [0.0103, 0.0108]
+    wide = (2401.6e6, 2402.4e6)                                                        # 0.73 of the box alone
+    fm_v, _ = _result("wa", times, band=wide)
+    hd = _result("wh", times, band=(2401.5e6, 2402.5e6))                               # sidebands, confirmed
+    pool = _pool(("wa", E_FM, (fm_v, None), "ladder"), ("wh", E_FM, hd, "coexist"))
+    b, = bx.label_boxes([t], [_row(t)], pool, OBS)[0]
+    assert (b.waveform, b.level) == ("wa", Level.VERIFIED) and b.also == [("wh", Level.CONFIRMED)]
+    other = _result("wx", times, band=(2401.5e6, 2402.5e6))                            # a waveform the FM record does not list
+    pool = _pool(("wa", E_FM, (fm_v, None), "ladder"), ("wx", E_B, other, "ladder"))
+    b, = bx.label_boxes([t], [_row(t)], pool, OBS)[0]
+    assert (b.waveform, b.level) == ("wx", Level.CONFIRMED)
+
+
+def test_the_main_waveform_alone_stays_contents_and_a_coexisting_one_lends_no_cover_to_others():
+    t = _track([_reg(0.0101, dur=0.002, band=FM_BOX)])
+    times = [0.0103, 0.0108]
+    pool = _pool(("wa", E_FM, _result("wa", times, band=CARRIER), "ladder"))
+    b, = bx.label_boxes([t], [_row(t)], pool, OBS)[0]
+    assert b.how == bx.HOW_CONTAINS and b.contains == [("wa", Level.CONFIRMED, 2)]
+    # a coexisting waveform takes no cover from the main one: alone it is judged on its own events
+    e_side = {"id": "rec_hd", "label": "HD", "waveforms": ["wh"], "coexist": ["wa"]}
+    v, _ = _result("wh", times, band=(2401.95e6, 2402.05e6))
+    pool = _pool(("wh", {"id": "rec_x", "waveforms": ["wx"], "coexist": ["wh"]}, (v, None), "coexist"),
+                 ("wa", e_side, _result("wa", times, band=CARRIER), "ladder"))
+    b, = bx.label_boxes([t], [_row(t)], pool, OBS)[0]
+    assert b.how == bx.HOW_CONTAINS
+
+
+E_LTE = {"id": "rec_lte", "label": "LTE", "waveforms": ["wl"], "coexist": ["wn"]}    # an LTE cell and its NB-IoT anchor
+
+
+def test_an_always_on_box_holding_a_coexisting_part_keeps_the_track_label():
+    """A box of an always-on LTE track whose only own events are the NB-IoT anchor's (a narrow guard-band carrier: the
+    box's contents) keeps the track's label, the anchor reported as its contents; under a record that does not list the
+    anchor as coexisting, the box is reported as holding it (round 3's rule)."""
+    regs = [_reg(k * FRAME, FRAME, (2401e6, 2403e6)) for k in (0, 2, 4, 6)]
+    t = _track(regs)
+    anchor = (2402.8e6, 2402.98e6)                                                     # 180 kHz in a 2 MHz box
+    v, _ = _result("wn", [0.0101, 0.0151], band=anchor)
+    for rec, how in ((E_LTE, bx.HOW_ALWAYS_ON), ({"id": "rec_lte", "label": "LTE", "waveforms": ["wl"]}, bx.HOW_CONTAINS)):
+        pool = _pool(("wl", rec, (VerifyResult("wl", attempted=True, verified=False, evidence="no events here", events=[]), None), "ladder"),
+                     ("wn", rec, (v, None), "coexist"))
+        out = bx.label_boxes([t], [_row(t, "confirmed", "LTE", "wl", "rec_lte", 1.0)], pool, OBS)[0]
+        b0 = out[0]
+        assert b0.how == how and b0.contains == [("wn", Level.VERIFIED, 2)]
+        if how == bx.HOW_ALWAYS_ON:
+            assert (b0.label, b0.level) == ("LTE", Level.CONFIRMED)
+        else:
+            assert (b0.label, b0.level) == ("signal", Level.DETECTED)

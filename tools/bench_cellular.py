@@ -64,7 +64,7 @@ def lte_m_each(B: int, xp) -> tuple[float, float, int, int]:
         em = Emission(source=src, f_lo=c.fc_hz - c.bw_hz / 2, f_hi=c.fc_hz + c.bw_hz / 2)
         if xp is not np:                               # put the cut band on the device before the stages
             key_iq = src.extract(c.fc_hz, m2.VERIFIER.bandwidth_hz, m2.VERIFIER.oversample)
-            em.cache[("extract", float(c.fc_hz), float(m2.VERIFIER.bandwidth_hz), float(m2.VERIFIER.oversample), em.t0, em.t1)] = (
+            em.cache[em.cut_key(c.fc_hz, m2.VERIFIER.bandwidth_hz, m2.VERIFIER.oversample)] = (
                 xp.asarray(key_iq[0]), key_iq[1], key_iq[2])
         t0 = time.perf_counter()
         v = m2.VERIFIER.verify(em)

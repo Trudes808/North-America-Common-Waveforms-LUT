@@ -22,7 +22,11 @@ _ATTR = "_nacw_memo"
 
 def source_memo(source, name: str, size: int = 8) -> "Memo":
     """The memo `name` of an IQ source (created on first use; at most `size` results, least recently used dropped).
-    A source that cannot hold an attribute gets a fresh, unshared memo (nothing is remembered)."""
+    A source that cannot hold an attribute gets a fresh, unshared memo (nothing is remembered). One memo per stage engine
+    (core.stage_engine.array_kind, phase 8P): a result computed from host arrays is never served to the device engine
+    or the reverse."""
+    from .stage_engine import array_kind
+    name = f"{name}@{array_kind()}"
     memos = getattr(source, _ATTR, None)
     if memos is None:
         memos = {}

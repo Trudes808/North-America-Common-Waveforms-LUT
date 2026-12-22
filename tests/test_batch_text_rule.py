@@ -64,3 +64,75 @@ def test_alternatives_rule_and_normalisation():
     assert norm == old and len(inside) == 3
     bad = [{**new[0], "verified_by": BLE.format(226098, -1362.4)}]
     assert batch_normalized(old, bad, [])[0][0]["verified_by"] == bad[0]["verified_by"]      # left as measured: the test fails
+
+
+# ------------------------------------------------------------------------------------------------ the device engine's rule (phase 8P)
+from tests import _helpers as H  # noqa: E402
+
+ATSC = ("atsc_tv: PN511 {}/{} signs over 12 field syncs (field phase 3, parities 01010101), comb z 9.1, pilot +12 Hz at {} dB, "
+        "log10 Pfa {}")
+MERGED = "2 channels verified (557.000 MHz log10 Pfa {}, 563.000 MHz log10 Pfa -40.2), log10 Pfa {} over the 3 searched"
+
+
+@pytest.mark.parametrize("a,b", [
+    (ATSC.format(5000, 6132, -7.63, -120.4), ATSC.format(5000, 6132, -7.63, -120.5)),     # the bound by 0.1
+    (ATSC.format(5000, 6132, -7.63, -120.4), ATSC.format(5000, 6132, -7.65, -120.4)),     # a measurement in dB
+    (MERGED.format(-12.3, -51.0), MERGED.format(-12.2, -51.1)),                            # every printed bound
+    ("own regions: 3 of 5 field syncs found, log10 Pfa -12.1; whole band: log10 Pfa -30.0",
+     "own regions: 3 of 5 field syncs found, log10 Pfa -12.0; whole band: log10 Pfa -30.1"),
+    ("(x 265, log10 Pfa -62.2)", "(x 265, log10 Pfa -62.3)"),
+])
+def test_device_rule_accepts(a, b):
+    assert measured_text_diff(a, b, H.LOG10_PFA_TOL) is None
+
+
+@pytest.mark.parametrize("a,b", [
+    (ATSC.format(5000, 6132, -7.63, -120.4), ATSC.format(5000, 6132, -7.63, -120.6)),     # the bound by 0.2
+    (ATSC.format(5000, 6132, -7.63, -120.4), ATSC.format(5001, 6132, -7.63, -120.4)),     # a count: exact
+    (ATSC.format(5000, 6132, -7.63, -120.4), ATSC.format(5000, 6132, -7.83, -120.4)),     # dB beyond 0.05
+    (MERGED.format(-12.3, -51.0), MERGED.format(-12.3, -51.0).replace("3 searched", "4 searched")),
+    ("confirmed: 58 integrity bits", "confirmed: 57 integrity bits"),                       # integrity bits: exact
+    ("verified by signature, log10 Pfa -5.3", "verified by check passed, log10 Pfa -5.3"),  # text
+    ("score 12.3, log10 Pfa -5.3", "score 12.4, log10 Pfa -5.3"),                          # only the bound is relaxed
+])
+def test_device_rule_rejects(a, b):
+    assert measured_text_diff(a, b, H.LOG10_PFA_TOL) is not None
+
+
+def test_host_rule_keeps_the_bound_exact():
+    """The three host-engine cases keep the exact rule: a printed bound that moves by 0.1 fails without the tolerance."""
+    assert measured_text_diff(ATSC.format(5000, 6132, -7.63, -120.4), ATSC.format(5000, 6132, -7.63, -120.5)) is not None
+
+
+def test_device_normalized_and_known_flips(monkeypatch):
+    old = [{"capture": "c", "track": "1", "verified_by": ATSC.format(5000, 6132, -7.63, -120.4), "level": "verified", "confidence": "0.99",
+            "alternatives": ""},
+           {"capture": "c", "track": "2", "verified_by": "x", "level": "confirmed", "confidence": "1.0", "alternatives": ""}]
+    new = [dict(old[0], verified_by=ATSC.format(5000, 6132, -7.63, -120.5)), dict(old[1], level="verified")]
+    norm, inside = H.device_normalized(old, new, [])
+    assert norm[0] == old[0] and len(inside) == 1
+    assert norm[1]["level"] == "verified"                     # a level is never relaxed: the comparison fails on it
+    assert H.batch_normalized(old, new, [])[0][0]["verified_by"] == new[0]["verified_by"]     # host rule: exact
+    monkeypatch.setitem(H.KNOWN_DEVICE_FLIPS, ("c", "2", "level"), ("a statistic on its own threshold (test)", None))
+    norm, inside = H.device_normalized(old, new, [])
+    assert norm == old and any("KNOWN FLIP" in x for x in inside)
+
+
+def test_known_measurement_difference_has_its_own_tolerance(monkeypatch):
+    old = [{"capture": "c", "track": "1", "verified_by": ATSC.format(5000, 6132, -7.63, -120.4), "alternatives": ""}]
+    moved = [dict(old[0], verified_by=ATSC.format(5000, 6132, -7.82, -120.4))]       # dB by 0.19: beyond the rule
+    assert H.device_normalized(old, moved, [])[0][0]["verified_by"] == moved[0]["verified_by"]
+    monkeypatch.setitem(H.KNOWN_DEVICE_FLIPS, ("c", "1", "verified_by"), ("pilot FFT length (test)", {"dB": 0.25}))
+    norm, inside = H.device_normalized(old, moved, [])
+    assert norm == old and any("KNOWN DIFFERENCE" in x for x in inside)
+    worse = [dict(old[0], verified_by=ATSC.format(5000, 6132, -7.63, -120.4).replace("5000/", "5001/"))]
+    assert H.device_normalized(old, worse, [])[0][0]["verified_by"] == worse[0]["verified_by"]     # a count: never
+    far = [dict(old[0], verified_by=ATSC.format(5000, 6132, -7.93, -120.4))]
+    assert H.device_normalized(old, far, [])[0][0]["verified_by"] == far[0]["verified_by"]         # beyond its tolerance
+
+
+def test_known_device_differences():
+    """The named list: no flip (a label, level or count) anywhere; one printed measurement (ATSC pilot SNR, the FFT length
+    rule of SciPy against CuPy) on the UHF TV capture."""
+    assert all(tol is not None for _, tol in H.KNOWN_DEVICE_FLIPS.values())
+    assert list(H.KNOWN_DEVICE_FLIPS) == [("n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1", "50", "verified_by")]
