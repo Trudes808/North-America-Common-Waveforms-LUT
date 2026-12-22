@@ -2,6 +2,8 @@
 """Is live mode real time? Replay bands through the live loop at a budget of B x real time and report what it costs and
 how long the ledger takes to fill (PLAN 3.6; phase 7S).
 
+    python tools/evaluate_live_realtime.py --out <dir> --once --band ism100 ...       (a stream that never repeats: see first_pass)
+    python tools/evaluate_live_realtime.py --out <dir> --chain --band ism100 ism100_sweep --budgets 1
     python tools/evaluate_live_realtime.py --out <dir> [--band fm_sweep lte700 ism100 lmr800] [--budgets 0.5 1 2]
            [--loops 10] [--reference-budget 1000] [--engine batch|legacy]
 
@@ -73,7 +75,7 @@ def machine() -> dict:
 
 
 def run(stem: str, cap: dict, budget: float, loops: int, engine: str, max_credit: float | None = None, split: bool = True,
-        overrides: dict | None = None):
+        overrides: dict | None = None, plays: list | None = None, drain_s: float = 0.0):
     from nacw.core.library import DEFAULT_LIBRARY, load_library
     from nacw.pipeline.replay import Play, replay
     from nacw.pipeline.scheduler import LiveClassifier, LiveConfig
@@ -85,7 +87,7 @@ def run(stem: str, cap: dict, budget: float, loops: int, engine: str, max_credit
     m = machine()
     outside = charge_outside(live)
     t0 = time.perf_counter()
-    res = replay(live, [Play(stem, cap, loops)], budget)
+    res = replay(live, plays or [Play(stem, cap, loops)], budget, drain_s=drain_s)
     wall = time.perf_counter() - t0
     live.outside_s = outside
     return live, res, wall, m
@@ -227,6 +229,21 @@ def summarise(live, res, wall: float, m: dict, refs: list[dict], budget: float) 
             "loops": loops, "costs": live.cost.table()}
 
 
+def first_pass(live, res, duration_s: float) -> dict:
+    """An unlooped stream with every bit of its work done (large budget, drained): the new parameter sets it presents per
+    second (box shapes no entry was seen with when they came), and the work all of it took. Below 1 the stream is kept up with at
+    1x however long it goes on like this; new sets per second of work is the rate the loop can take in at 1x."""
+    out = live.outside_s
+    work = out["submit"] + out["step"]
+    s = live.stats
+    new = s["new_entries"] + s.get("known_channel", 0) + s.get("known_fragment", 0)
+    return {"stream_s": round(duration_s, 3), "detections": s["detections"], "new_sets": new, "new_sets_per_s": round(new / duration_s, 1),
+            "work_s": round(work, 3), "work_per_stream_s": round(work / duration_s, 3), "sustained_new_sets_per_s_at_1x": round(new / max(work, 1e-9), 1),
+            "gate_s": round(out["submit"], 3), "measured": s["measured"], "attempts": s["attempts"], "channels_searched": s.get("sweep_channels", 0),
+            "seconds": {k: round(v, 3) for k, v in live.seconds.items()}, "pending": pending_at_end(live)["by_reason"],
+            "labelled": sum(e.level.name in ("VERIFIED", "CONFIRMED") for e in live.ledger.entries.values())}
+
+
 def verdict(s: dict) -> str:
     c, p = s["coverage"], s["pending_end"]
     due = sum(v for k, v in p["by_reason"].items() if "unmeasured" in k or "due" in k)
@@ -265,6 +282,39 @@ def md(results: dict) -> str:
     return "\n".join(L) + "\n"
 
 
+def unlooped(a, out: Path) -> int:
+    """--once and --chain: what a stream that never repeats asks for, and how far a budget gets with it."""
+    import ast
+    from nacw.pipeline.replay import Play, frames_of
+    overrides = {k: ast.literal_eval(v) for k, v in (x.split("=", 1) for x in a.config)}
+    caps = [(b, *load_band(b)) for b in a.band]
+    groups = [caps] if a.chain else [[c] for c in caps]
+    results = {}
+    for g in groups:
+        name = "+".join(b for b, _, _ in g)
+        plays = [Play(stem, cap, 1) for _, stem, cap in g]
+        dur = sum(frames_of(cap)[2] for _, _, cap in g)
+        live, res, wall, m = run("", {}, a.reference_budget, 1, a.engine, max_credit=1e6, overrides=overrides, plays=plays, drain_s=4.0)
+        fp = dict(first_pass(live, res, dur), machine=m)
+        results[name] = {"first_pass": fp, "budgets": {}}
+        print(f"{name}: {json.dumps(fp)}", flush=True)
+        for p in res.plays:                                                   # a later play on a band the earlier ones filled the ledger for
+            print(f"   play {p['capture'][:40]}: {p['t1'] - p['t0']:.2f} s, {p['detections']} detections, {100 * p['explained_frac']:.0f} % explained at once, "
+                  f"{p['new_entries']} new entries, wall {p['wall_s']} s", flush=True)
+        results[name]["plays"] = res.plays
+        refs = reference_channels(live)
+        (out / f"{name}_reference.json").write_text(json.dumps(scrubbed(live.ledger.to_json()), default=str))
+        for b in (a.budgets if a.chain else []):
+            live, res, wall, m = run("", {}, b, 1, a.engine, overrides=overrides, plays=[Play(stem, cap, 1) for _, stem, cap in g])
+            s = summarise(live, res, wall, m, refs, b)
+            results[name]["budgets"][f"{b:g}"] = s
+            (out / f"{name}_{b:g}x_ledger.json").write_text(json.dumps(scrubbed(live.ledger.to_json()), default=str))
+            print(f"{name} {b:g}x, unlooped {dur:.2f} s: loop {s['loop_fraction']:.2f} of the stream; coverage {s['coverage']['reached']}/{s['coverage']['reference']}; "
+                  f"pending {s['pending_end']['by_reason']}; stats {json.dumps(s['stats'])}", flush=True)
+        (out / "unlooped.json").write_text(json.dumps(results, indent=1, default=str))
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
@@ -276,9 +326,15 @@ def main(argv=None) -> int:
     ap.add_argument("--engine", default=None, choices=["batch", "legacy"], help="stage-1 engine (default: NACW_MEASURE, else batch)")
     ap.add_argument("--config", nargs="*", default=[], help="LiveConfig overrides key=value (Python literals) for the budgeted runs")
     ap.add_argument("--reference-from", default=None, help="realtime.json of an earlier run: reuse its reference channels per band")
+    ap.add_argument("--once", action="store_true", help="each band played once at the reference budget and drained: the new parameter sets it presents "
+                    "per second and the work they take (first_pass)")
+    ap.add_argument("--chain", action="store_true", help="play the bands one after the other as one unlooped stream (its own reference: the same stream "
+                    "at the reference budget, drained)")
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
+    if a.once or a.chain:
+        return unlooped(a, out)
     import ast
     overrides = {k: ast.literal_eval(v) for k, v in (x.split("=", 1) for x in a.config)}
     earlier = json.loads(Path(a.reference_from).read_text()) if a.reference_from else {}

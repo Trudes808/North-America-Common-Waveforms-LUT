@@ -287,7 +287,8 @@ class CostModel:
     def learn_attempt(self, w: str, seconds: float, window_s: float, won: bool) -> None:
         r = self._row(w)
         x = seconds / max(window_s, 1e-3)
-        r[1] = x if r[0] == 0 else (1 - self.alpha) * r[1] + self.alpha * x
+        # the first timing of a waveform may hold the compilation of its kernels: the second replaces it when it is cheaper
+        r[1] = x if r[0] == 0 else min(r[1], x) if r[0] == 1 else (1 - self.alpha) * r[1] + self.alpha * x
         r[0] += 1
         r[3] += 1
         r[2] += 1 if won else 0
@@ -548,6 +549,12 @@ class LiveClassifier(Intake):
         return lab
 
     def _explained_label(self, d: Detection, hits: list[Entry]) -> DetectionLabel:
+        if len(hits) == 1:                               # the common case, four of five detections of a busy band
+            e = hits[0]
+            text = e.label_text
+            if text != "signal" and text[0] != "~":
+                text = "~" + text                        # an inherited label is an estimate, never bare
+            return DetectionLabel(d.det_id, text, "explained", e.level.name.lower(), min(e.confidence, CANDIDATE_CONF_CAP), [e.eid], e.library_entry)
         ids = {h.eid for h in hits}
         co = [h for h in hits if h.kind == "sibling" and h.parent in ids]      # found at the same time: not alternatives
         main = [h for h in hits if h not in co] or hits
@@ -565,7 +572,9 @@ class LiveClassifier(Intake):
         """One detection against the ledger, no IQ. `same`: the entries one of whose footprints is this box."""
         led = self.ledger
         rank = lambda e: (-int(e.level), -e.detections, e.eid)                    # noqa: E731  (Ledger.geometry_match's order)
-        hits = sorted((e for e in same if e.state in ("settled", "parked")), key=rank)
+        hits = [e for e in same if e.state != "pending"]
+        if len(hits) > 1:
+            hits.sort(key=rank)
         how = "footprint"
         if not hits and self._carriers:
             hits = led.carrier_match(d.f_lo, d.f_hi, d.bin_hz)        # a fragment of a verified licensed carrier
@@ -576,7 +585,7 @@ class LiveClassifier(Intake):
             if sw:
                 self._watch(d, hits[0])
             return self._explained(d, hits, how)
-        pend = [e for e in same if e.state == "pending"] + [
+        pend = same + [
             e for e in self._fresh if e.f_lo < d.f_hi and e.f_hi > d.f_lo and e.same_footprint(d.f_lo, d.f_hi, d.bin_hz, led.tol)]
         if pend:
             e = min(pend, key=rank)
@@ -595,6 +604,10 @@ class LiveClassifier(Intake):
             if hits:
                 self.stats["known_" + how] += 1
                 return self._explained(d, hits, how)
+            if d.parent and not s.waveforms:             # a sub-channel stays in the ledger only when a stage verifies it: one that
+                self.stats["children_dropped"] += 1      # names no waveform to test is not worth a measurement
+                self.why["sub-channel dropped: names no waveform to test"] += 1
+                return self._label(d, DetectionLabel(d.det_id, "signal", "dropped", "detected"))
         e = Entry(led.new_id(), [Footprint(d.f_lo, d.f_hi, d.bin_hz)], Params(d.fc, d.bw), look=d.look, first_seen=self.now,
                   last_seen=self.now, detections=1, frames=1, parent=d.parent, kind="child" if d.parent else "detection")
         led.add(e)
