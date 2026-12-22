@@ -497,11 +497,28 @@ class ScdWord:
     sync_ok: np.ndarray             # (R,) sync rows all as expected
 
 
+def scd_transitions_dev(Y, shift: int, theta, flip: int, ref_sc=MP1_REF_SC):
+    """`scd_transitions` without the read back: the soft values Re(D e^-j theta') (n_sym - 1, R) on Y's backend, the
+    same arithmetic (so the host value is bit for bit scd_transitions'); the caller moves several rows' at once."""
+    xp = xp_of(Y)
+    Yr = ref_values(Y, shift, ref_sc)
+    if Yr.ndim == 3:
+        Yr = Yr[0]
+    D = Yr[1:] * xp.conj(Yr[:-1])
+    th = float(theta) + (math.pi if flip else 0.0)
+    return xp.real(D * np.complex64(np.exp(-1j * th)))
+
+
 def scd_words(Y, shift: int, align: int, theta: float, flip: int, ref_sc=MP1_REF_SC, ref_rsid=MP1_REF_RSID,
-              weights=None) -> list[ScdWord]:
+              weights=None, soft=None) -> list[ScdWord]:
     """The system control words of every block the record touches: per-reference hard r bits and the majority over
-    references (weighted by `weights`, e.g. per-sideband reliability) of every row."""
-    r_hard, soft = scd_transitions(Y, shift, theta, flip, ref_sc)
+    references (weighted by `weights`, e.g. per-sideband reliability) of every row. `soft`: the transitions' soft
+    values (host float64, from scd_transitions_dev) when the caller has them already (no read back here)."""
+    if soft is None:
+        r_hard, soft = scd_transitions(Y, shift, theta, flip, ref_sc)
+    else:
+        soft = np.asarray(soft, dtype=np.float64)
+        r_hard = (soft < 0).astype(np.uint8)
     L, R = r_hard.shape
     w = np.ones(R) if weights is None else np.asarray(weights, dtype=np.float64)
     out = []

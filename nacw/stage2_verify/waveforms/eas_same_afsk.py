@@ -83,7 +83,11 @@ def front_end(iq, fs: float, host: str = "narrow") -> EasFront:
 
 
 def search(fe: EasFront) -> same.SameSearch:
-    """The SAME burst / sync search over every host row of every emission at once (nacw.core.dsp.same.search)."""
+    """The SAME burst / sync search over every host row of every emission at once (nacw.core.dsp.same.search). With
+    several emissions each one's bursts are demodulated as in a call of its own (rows_per_group = its host rows, phase
+    8F3: an emission's bit rate and bit count never depend on the other emissions of the batch)."""
+    if fe.n_emissions > 1:
+        return same.search(fe.audio, fe.fs_audio, rows_per_group=len(fe.hosts))
     return same.search(fe.audio, fe.fs_audio)
 
 

@@ -67,7 +67,7 @@ def _same(a, b, tol: float = 0.0):
         assert a.search[k] == pytest.approx(b.search[k], abs=tol, rel=1e-9)
 
 
-@pytest.mark.parametrize("wid", ["fm_broadcast", "dect", "pocsag"])
+@pytest.mark.parametrize("wid", ["p25_phase1", "dect", "pocsag"])
 def test_default_verify_rows_is_the_per_row_loop(wid):
     ver = registry.verifier(wid)
     assert not ver.rows_native
@@ -80,9 +80,10 @@ def test_default_verify_rows_is_the_per_row_loop(wid):
 
 BLUETOOTH = ["ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluetooth_le_data"]
 # the waveforms with a native verify_rows / demod_rows, by the package that converted them: phase 8P (ATSC's verifier),
-# phase 8F1 (the four Bluetooth waveforms, both stages), phase 8F2 (the cellular family). A waveform joins these lists
-# in the commit that makes it native, so the lists are the record of what is batched.
-NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"])
+# phase 8F1 (the four Bluetooth waveforms, both stages), phase 8F2 (the cellular family), phase 8F3 (broadcast). A
+# waveform joins these lists in the commit that makes it native, so the lists are the record of what is batched.
+BROADCAST_V = ["fm_broadcast", "hd_radio_fm"]
+NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V)
 NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"])
 
 
