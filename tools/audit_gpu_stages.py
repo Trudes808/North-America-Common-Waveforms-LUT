@@ -845,9 +845,9 @@ def run_bench_one(look: str, ladder: str, scratch: Path, calls: list | None) -> 
     from nacw.stage1_lut import measure_batch as mb
     from tools import bench_ladder as bl
     from tests._helpers import ota_root
-    if "::" in look:
-        root, name = look.split("::", 1)
-        args = ["classify", root, "--select", name]
+    if "::" in look:                                  # <preprocessed root>::<look name>[::<raw data root>]
+        root, name, *raw = look.split("::")
+        args = ["classify", root, "--select", name] + (["--data-root", raw[0]] if raw else [])
         capture = name
     else:
         capture = BENCH_CAPTURES.get(look, look)
@@ -897,7 +897,7 @@ def run_bench(a) -> int:
             done.add((r["capture"], r["ladder"]))
     for look in looks:
         for ladder in a.ladders:
-            cap = BENCH_CAPTURES.get(look, look.split("::")[-1])
+            cap = BENCH_CAPTURES.get(look, look.split("::")[1] if "::" in look else look)
             if (cap, ladder) in done:
                 continue
             calls = [] if (a.record and ladder == "host") else None
@@ -1494,7 +1494,7 @@ def main(argv=None) -> int:
     s.add_argument("--resume", action="store_true", help="skip (waveform, case) pairs already in --out")
     s.add_argument("--out", required=True)
     b = sub.add_parser("bench", help="the stress captures' ladder with stage-2/3 arrays on the host and on the device")
-    b.add_argument("--looks", nargs="*", help=f"short names ({', '.join(BENCH_CAPTURES)}) or '<preprocessed root>::<look name>'")
+    b.add_argument("--looks", nargs="*", help=f"short names ({', '.join(BENCH_CAPTURES)}) or '<preprocessed root>::<look name>::<raw data root>'")
     b.add_argument("--slow", action="store_true", help="include the 100 MSps capture")
     b.add_argument("--ladders", nargs="*", default=["host", "device"], choices=["host", "device"])
     b.add_argument("--scratch", required=True, help="report folders of the runs")
