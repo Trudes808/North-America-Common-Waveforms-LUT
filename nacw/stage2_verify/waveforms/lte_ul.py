@@ -195,13 +195,85 @@ class LteUlVerifier(Verifier):
         r.seconds = time.time() - t_start
         return r
 
+    # phase 8F2: many emissions at once (device engine). A row is one emission's band (the box plus margins); every
+    # band's segments, front end and allocation hypotheses are its own, and the DM-RS tests of all bands of a call run
+    # in one pass per width and template comb (uplink.search_pusch_many); each band's slot pairs and bound are its own,
+    # so each result equals verify() of that emission alone.
+    rows_native = True
+
+    def est_cut_bytes(self, em) -> int:
+        """Device bytes of one emission's cut (the grouped ladder's chunks): the box plus margins over its window (at
+        most MAX_CUT_SAMPLES of the cut's rate)."""
+        from ...core.channelizer import decimation
+        rate = float(getattr(em.source, "rate", 0.0) or 0.0)
+        if rate <= 0:
+            return 0
+        band = cut_bandwidth(em.bw)
+        dur = (em.source.duration if em.t1 is None else em.t1 - em.t0)
+        fs = rate / decimation(rate, band, self.oversample)
+        return int(min(dur * fs, MAX_CANON_SAMPLES * fs / (self.oversample * band))) * 8
+
+    def verify_many(self, ems, cands=None):
+        """verify() of many emissions: host engine, verify() of each (the reference); device engine, every emission cut
+        as verify() cuts it and searched in one batched call (see above), each result finished as verify() finishes it."""
+        from ...core.lte import rows as R
+        cands = list(cands) if cands is not None else [None] * len(ems)
+        if not R.device_engine() or len(ems) <= 1:
+            return [self.verify(em, c) for em, c in zip(ems, cands)]
+        return R.guarded_many(self, "verify_many", len(ems), lambda: self._verify_many_device(ems, cands),
+                              lambda i: self.verify(ems[i], cands[i]))
+
+    def _verify_many_device(self, ems, cands):
+        import time
+        t_start = time.time()
+        out: list = [None] * len(ems)
+        rows = []
+        for i, (em, cand) in enumerate(zip(ems, cands)):
+            if em.snr_db is not None and em.snr_db < self.min_snr_db:
+                out[i] = self.skipped(f"SNR {em.snr_db:.0f} dB")
+                continue
+            try:
+                iq, fs, t0, band = cut(em, self.oversample)
+            except OutOfSpan:
+                out[i] = self.skipped("band outside the source")
+                continue
+            cells = dl_cells(em, cand, "lte")
+            spans = cut_spans(em, float(t0 or 0.0), len(iq), fs)
+            rows.append((i, em, iq, fs, t0, band, cells, spans))
+        go = [r for r in rows if len(r[2]) >= self.min_duration_s * r[3]]
+        res = U.search_pusch_many([(r[2], r[3], min(0.95 * r[3], r[5] or 0.9 * r[3]), r[1].fc, [c["pci"] for c in r[6]] or None, r[7])
+                                     for r in go]) if go else []
+        found = dict(zip([r[0] for r in go], res))
+        for i, em, iq, fs, t0, band, cells, spans in rows:
+            r = self._verify_band(iq, fs, em.fc, band, [c["pci"] for c in cells], lo_ppm(cells), t0, spans, res=found.get(i))
+            r.attempted = True
+            r.handoff.setdefault("fc_hz", em.fc)
+            r.handoff.setdefault("fs_hz", fs)
+            r.handoff["band_hz"] = band
+            self.place(r, em.fc, float(t0 or 0.0), len(iq), fs)
+            out[i] = r
+        dt = (time.time() - t_start) / max(len(ems), 1)
+        for r in out:
+            r.seconds = dt
+        return out
+
+    def verify_rows(self, X, fs, rows):
+        """verify_iq of every row (the nominal band), the searches in one search_pusch_many call."""
+        xs = [X[i][: int(r.n_valid or len(X[i]))] for i, r in enumerate(rows)]
+        band = min(self.bandwidth_hz, 0.9 * fs)
+        go = [i for i, x in enumerate(xs) if len(x) >= self.min_duration_s * fs]
+        res = dict(zip(go, U.search_pusch_many([(xs[i], fs, min(0.95 * fs, band or 0.9 * fs), rows[i].fc, None, None) for i in go])
+                       if go else []))
+        return [self._verify_band(x, fs, r.fc, band, res=res.get(i)) for i, (x, r) in enumerate(zip(xs, rows))]
+
     def verify_iq(self, iq, fs, fc):
         return self._verify_band(iq, fs, fc, min(self.bandwidth_hz, 0.9 * fs))
 
-    def _verify_band(self, iq, fs, fc, band, pcis=(), ppm=None, t0: float = 0.0, spans=None):
+    def _verify_band(self, iq, fs, fc, band, pcis=(), ppm=None, t0: float = 0.0, spans=None, res=None):
         if len(iq) < self.min_duration_s * fs:
             return self.result(None, evidence=f"record shorter than {self.min_duration_s * 1e3:.1f} ms", events=[])
-        res = search(iq, fs, fc, band, pci_hint=list(pcis) or None, spans=spans)
+        if res is None:
+            res = search(iq, fs, fc, band, pci_hint=list(pcis) or None, spans=spans)
         meas = measurements(res, fc, ppm, pcis)
         handoff = {"_search": res, "band_hz": band, "t0_s": t0}
         own = spans_text(spans, fs)

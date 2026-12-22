@@ -429,22 +429,65 @@ def parse_mib_nb(a) -> dict:
 
 
 # ------------------------------------------------------------------------------------------ the whole receive chain
+def row_frames(n_valid, fs: float, max_frames: int = 100) -> tuple[np.ndarray, np.ndarray]:
+    """(F, n_cut) per row of valid length n_valid (host ints): the frames receive_batch analyses in that row and the
+    input samples it resamples for them (min(n_valid, what F + 2 frames need)). A row's whole chain (Fourier resampling
+    to fs_z, the folds over its F frames) depends on these two numbers alone."""
+    nv = np.asarray(n_valid, dtype=np.int64).reshape(-1)
+    fs_z, _ = grid_rate(fs)
+    SF = int(round(fs_z * 1e-3))
+    F = np.minimum(int(max_frames), (np.floor(nv * fs_z / fs).astype(np.int64) - 2 * SF) // (10 * SF) - 1)
+    cut = np.minimum(nv, np.ceil((F + 2) * 10 * SF * fs / fs_z).astype(np.int64) + 64)
+    return F.astype(np.int64), cut.astype(np.int64)
+
+
 def receive_batch(x, fs: float, n_valid=None, max_frames: int = 100) -> tuple[np.ndarray, dict]:
     """Stage 2's search on rows x (R, N) at fs: resample to the LTE rate nearest fs, symbol timing and fractional CFO,
     NPSS scan and pick, anchor grid, per-symbol phase search, NSSS search. Returns (host (R, 15) array: NPSS median, its
     null, j, k, f_frac, o, f_r, coherent fraction at f_r, at 0, NSSS best, NSSS null, hypothesis, PCI, NSSS frames,
     frames F; the one transfer) and the device state {Y (R, F, 3, 14, 12) derotated, fs_z, NF, F, start} for stage 3.
-    Rows shorter than 4 frames (n_valid) get F = 0."""
-    xp = xp_of(x)
+    Rows shorter than 4 frames (n_valid) get F = 0.
+
+    Row independence (phase 8F2): every row is analysed over its OWN frames (row_frames: F and the samples resampled
+    follow from its own n_valid), never the batch's shortest row's. Rows with the same (F, n_cut) run as one batch (the
+    Fourier resampling and the folds see exactly the samples the row alone gives them); rows with other lengths run as
+    their own batches. The state then holds `parts`: [(rows of x (host int array), that batch's state)] and `part`,
+    `index` (R,): the part of every row and its row in that part's Y (a single part: the state is that part's, with
+    `part` all 0 and `index` = arange(R))."""
     x2 = x if x.ndim == 2 else x[None, :]
     R, N = x2.shape
     nv = np.full(R, N, dtype=np.int64) if n_valid is None else np.asarray(to_host(n_valid), dtype=np.int64).reshape(R)
+    Fr, cut = row_frames(nv, fs, max_frames)
+    keys = sorted(set(zip(Fr.tolist(), cut.tolist())), key=lambda k: (-k[1], -k[0]))
+    if len(keys) == 1:
+        h, st = _receive_rows(x2, fs, int(Fr[0]), int(cut[0]))
+        st.update(part=np.zeros(R, dtype=np.int64), index=np.arange(R), parts=[(np.arange(R), st)])
+        return h, st
+    h = np.zeros((R, 15))
+    part = np.zeros(R, dtype=np.int64)
+    index = np.zeros(R, dtype=np.int64)
+    parts = []
+    for pi, (F, c) in enumerate(keys):
+        rows = np.flatnonzero((Fr == F) & (cut == c))
+        hp, stp = _receive_rows(x2[rows] if len(rows) < R else x2, fs, int(F), int(c))
+        h[rows] = hp
+        part[rows], index[rows] = pi, np.arange(len(rows))
+        parts.append((rows, stp))
+    fs_z, NF = grid_rate(fs)
+    st = {"F": int(max(Fr.max(), 0)), "fs_z": fs_z, "NF": NF, "SF": int(round(fs_z * 1e-3)), "part": part, "index": index,
+          "parts": parts}
+    return h, st
+
+
+def _receive_rows(x2, fs: float, F: int, n_cut: int) -> tuple[np.ndarray, dict]:
+    """receive_batch on rows that all analyse F frames from their first n_cut samples."""
+    xp = xp_of(x2)
+    R = x2.shape[0]
     fs_z, NF = grid_rate(fs)
     SF = int(round(fs_z * 1e-3))
-    F = int(min(max_frames, (int(nv.min() * fs_z / fs) - 2 * SF) // (10 * SF) - 1))
     if F < 4:
-        return np.zeros((R, 15)), {"F": 0, "fs_z": fs_z, "NF": NF}
-    z = resample_to(x2[:, : int(min(N, math.ceil((F + 2) * 10 * SF * fs / fs_z) + 64))], fs, fs_z)
+        return np.zeros((R, 15)), {"F": 0, "fs_z": fs_z, "NF": NF, "SF": SF}
+    z = resample_to(x2[:, :n_cut], fs, fs_z)
     o, ffr = symbol_timing(z, NF, fs_z)
     from ..dsp.resample import mix
     z = mix(z, -ffr, fs_z)

@@ -69,31 +69,42 @@ def decode_cells(fe, res: dict) -> dict:
 def decode_rows(fe, res_list: list) -> list[dict]:
     """PBCH of every SSB of the verified cells of every emission row of a batched front end, in ONE LLR / polar batch;
     per row: the decodes, the agreement groups and the claim."""
+    return decode_pairs([(fe, res) for res in res_list])
+
+
+def decode_pairs(pairs: list) -> list[dict]:
+    """decode_rows over (front end, search row) pairs from any number of batched front ends (phase 8F2: the verified
+    rows of a whole verify_many call): the SSB REs gathered per (front end, grid), then ONE LLR / descrambling / polar
+    batch for all of them; per pair: the decodes, the agreement groups and the claim (each from its own SSBs)."""
     todo = []
-    for ri, res in enumerate(res_list):
+    for ri, (fe, res) in enumerate(pairs):
         for ci, c in enumerate(res["cells"][:MAX_CELLS]):
             for s in sorted(c["ssbs"], key=lambda d: d["log10_p"])[:MAX_SSB_PER_CELL]:
                 todo.append((ri, ci, s))
     outs = [{"n_tried": sum(1 for t in todo if t[0] == ri), "decoded": [], "cells": [], "group": [], "group_cell": -1}
-            for ri in range(len(res_list))]
+            for ri in range(len(pairs))]
     if not todo:
         return outs
-    # SSB REs from each SSB's own grid, one gather per grid
-    xp = xp_of(fe.grids[0].Y)
+    # SSB REs from each SSB's own grid, one gather per (front end, grid)
+    fes: dict = {}
+    for ri, (fe, _) in enumerate(pairs):
+        fes.setdefault(id(fe), fe)
+    xp = xp_of(next(iter(fes.values())).grids[0].Y)
     Ys, order = [], []
-    for gi, g in enumerate(fe.grids):
-        items = [(i, s) for i, (ri, ci, s) in enumerate(todo) if s["grid"] == gi]
-        if not items:
-            continue
-        rows = xp.asarray(np.array([s["row"] for _, s in items]))
-        syms = xp.asarray(np.array([s["sym"] for _, s in items]))
-        c0 = xp.asarray(np.array([s["k0"] - S.K_SSB_PSS for _, s in items]))
-        l = xp.arange(4)
-        k = xp.arange(S.SSB_SC)
-        Y = g.Y[rows[:, None, None], syms[:, None, None] + l[None, :, None], c0[:, None, None] + k[None, None, :]]
-        Ys.append(Y)
-        order += [i for i, _ in items]
-    Y = xp.concatenate(Ys, axis=0)
+    for fid, fe in fes.items():
+        for gi, g in enumerate(fe.grids):
+            items = [(i, s) for i, (ri, ci, s) in enumerate(todo) if s["grid"] == gi and id(pairs[ri][0]) == fid]
+            if not items:
+                continue
+            rows = xp.asarray(np.array([s["row"] for _, s in items]))
+            syms = xp.asarray(np.array([s["sym"] for _, s in items]))
+            c0 = xp.asarray(np.array([s["k0"] - S.K_SSB_PSS for _, s in items]))
+            l = xp.arange(4)
+            k = xp.arange(S.SSB_SC)
+            Y = g.Y[rows[:, None, None], syms[:, None, None] + l[None, :, None], c0[:, None, None] + k[None, None, :]]
+            Ys.append(Y)
+            order += [i for i, _ in items]
+    Y = xp.concatenate(Ys, axis=0) if len(Ys) > 1 else Ys[0]
     ss = [todo[i][2] for i in order]
     pci = np.array([s["pci"] for s in ss])
     ibar = np.array([s["ibar"] for s in ss])
@@ -116,7 +127,7 @@ def decode_rows(fe, res_list: list) -> list[dict]:
             rec["crc"] = False
             rec["refused"] = "all-zero payload"
         outs[ri]["decoded"].append(rec)
-    for ri, res in enumerate(res_list):
+    for ri, (_, res) in enumerate(pairs):
         _claim(outs[ri], res["cells"][:MAX_CELLS])
     return outs
 
@@ -179,22 +190,27 @@ def ssb_events(group: list, cell: dict, fc: float) -> list:
 def decode_nr(iq, fs: float, fc: float, handoff: dict | None = None, band_hz: float | None = None) -> DemodResult:
     """SSB cells (from the verifier's handoff or a fresh stage-2 search) and the MIB of every SSB."""
     t0 = time.time()
-    d = DemodResult(WAVEFORM_ID)
     if handoff is not None and "_search" in handoff and "_front_end" in handoff:
         fe, res = handoff["_front_end"], handoff["_search"]
     else:
         fe = s2.front_end(iq, fs, fc, band_hz)
         res = s2.search(fe)[0]
+    d = demod_result(res, fc, decode_cells(fe, res) if res["cells"] else None)
+    d.seconds = time.time() - t0
+    return d
+
+
+def demod_result(res: dict, fc: float, r: dict | None) -> DemodResult:
+    """The DemodResult of one search row and its decodes (decode_pairs' entry for it; None when no cell verified)."""
+    d = DemodResult(WAVEFORM_ID)
     if not res["cells"]:
         b = res["best"]
         d.evidence = ("no NR cell verified" + (f" (best PCI {b['pci']}, log10 Pfa {b['log10_pfa']:.1f})" if b else ""))
-        d.seconds = time.time() - t0
         return d
     c0 = res["cells"][0]
     d.depth = "D1"
     d.variant = "NR_TDD_30kHz" if (c0["scs_hz"] == 30e3 and c0["case"] == "C") else ("NR_FDD_15kHz" if c0["scs_hz"] == 15e3 else "NR_30kHz")
     d.encryption = "not read (MIB not decoded)"
-    r = decode_cells(fe, res)
     d.n_tried = r["n_tried"]
     g, gci = r["group"], r["group_cell"]
     cell = res["cells"][gci] if g else c0
@@ -228,7 +244,6 @@ def decode_nr(iq, fs: float, fc: float, handoff: dict | None = None, band_hz: fl
     else:
         d.evidence = (f"NR PCI {cell['pci']} from SSS / DM-RS; PBCH CRC passes {d.fields['pbch_crc_pass']} of "
                       f"{r['n_tried']} decodes, {len(g)} agreeing (needs {MIN_SSB_OK})")
-    d.seconds = time.time() - t0
     return d
 
 
@@ -257,6 +272,10 @@ class NrFr1Dl(Demodulator):
         """ssb_check: 24 n - log2 C(8 n_tried, n) with the whole search's decodes, ok with >= 2 SSBs."""
         return ssb_check(events, search)
 
+    # phase 8F2: native batched stage 3 (device engine): the verified rows of many emissions decoded from their
+    # verifier's front ends in ONE LLR / polar batch (decode_pairs); a row without a usable handoff searches alone.
+    rows_native = True
+
     def demod_iq(self, iq, fs, fc, ver=None, band_hz=None):
         return decode_nr(iq, fs, fc, handoff=usable_handoff(ver, fc, fs), band_hz=band_hz)
 
@@ -273,11 +292,79 @@ class NrFr1Dl(Demodulator):
             r = self.demod_iq(iq, fs, fc, ver, band_hz=band)
         except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture
             r = DemodResult(self.waveform_id, attempted=True, evidence=f"error {type(ex).__name__}: {str(ex)[:80]}")
+        return self._finish(r, iq, fs, fc, ts, t_start)
+
+    def _finish(self, r, iq, fs, fc, ts, t_start):
         r.attempted = True
         r.fields.setdefault("fc_hz", fc)
         self.place(r, fc, ts, len(iq), fs)
         r.seconds = time.time() - t_start
         return r
+
+    def row_result(self, x, fs, row):
+        """demod_iq on one row with the band it was cut with (demod()'s call)."""
+        try:
+            return self.demod_iq(x if not row.n_valid or len(x) == row.n_valid else x[: row.n_valid], fs, row.fc, row.ver,
+                                 band_hz=s2.VERIFIER._row_band(row))
+        except Exception as ex:  # noqa: BLE001
+            return self.error_result(ex)
+
+    def demod_rows(self, X, fs, rows):
+        """Stage 3 on rows (native): every row whose verify result hands over its front end and search is decoded in
+        one decode_pairs batch with the others; the rest as demod_iq (a fresh search). Each equals demod_iq alone."""
+        out: list = [None] * len(rows)
+        batch = []
+        for i, row in enumerate(rows):
+            h = usable_handoff(row.ver, row.fc, fs)
+            if h is not None and "_search" in h and "_front_end" in h:
+                batch.append((i, h))
+            else:
+                out[i] = self.row_result(X[i], fs, row)
+        if batch:
+            todo = [(h["_front_end"], h["_search"]) for _, h in batch]
+            dec = decode_pairs([p for p in todo if p[1]["cells"]])
+            it = iter(dec)
+            for (i, h), (fe, res) in zip(batch, todo):
+                out[i] = demod_result(res, rows[i].fc, next(it) if res["cells"] else None)
+        return out
+
+    def demod_many(self, ems, vers=None):
+        """demod() of many emissions: host engine, demod() of each; device engine, every emission's cut (cached by its
+        verify) through run_rows (native demod_rows), each result finished as demod() finishes it."""
+        from ...core.lte import rows as R
+        from ...core.types import StageRow
+        vers = list(vers) if vers is not None else [None] * len(ems)
+        if not R.device_engine() or len(ems) <= 1:
+            return [self.demod(em, v) for em, v in zip(ems, vers)]
+        return R.guarded_many(self, "demod_many", len(ems), lambda: self._demod_many_device(ems, vers),
+                              lambda i: self.demod(ems[i], vers[i]))
+
+    def _demod_many_device(self, ems, vers):
+        from ...core.lte import rows as R
+        from ...core.types import StageRow
+        t_start = time.time()
+        out: list = [None] * len(ems)
+        cut = []
+        for i, (em, ver) in enumerate(zip(ems, vers)):
+            if em.snr_db is not None and em.snr_db < self.min_snr_db:
+                out[i] = DemodResult(self.waveform_id, attempted=False, evidence=f"skipped (SNR {em.snr_db:.0f} dB)")
+                continue
+            try:
+                iq, fs, fc, band, ts = s2.cut_placed(em)
+            except OutOfSpan as ex:
+                out[i] = DemodResult(self.waveform_id, attempted=False, evidence=f"skipped ({str(ex)[:80]})")
+                continue
+            cut.append((i, em, ver, iq, fs, fc, ts))
+        for grp in R.groups([float(c[4]) for c in cut]):
+            sel = [cut[j] for j in grp]
+            fs = sel[0][4]
+            res = self.run_rows([c[3] for c in sel], fs, [StageRow(c[1], c[5], float(c[6]), len(c[3]), ver=c[2]) for c in sel])
+            for (i, em, ver, iq, fs, fc, ts), r in zip(sel, res):
+                out[i] = self._finish(r, iq, fs, fc, ts, t_start)
+        dt = (time.time() - t_start) / max(len(ems), 1)
+        for r in out:
+            r.seconds = dt
+        return out
 
 
 DEMODULATOR = NrFr1Dl()

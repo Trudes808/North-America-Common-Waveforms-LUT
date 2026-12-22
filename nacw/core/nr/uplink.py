@@ -306,22 +306,11 @@ def _symbol_tables(fe, hyp, sc, lam_comb, comb_ok_lambda):
         lam_seq[:, c] = np.where(gate[:, None], sc[c].lam, 0.0)
     flat = lam_seq.reshape(H * 2, N_LABELS)
     key = np.repeat(hyp.b * S + hyp.s, 2)
-    Lam = np.zeros((B * S, N_LABELS))
-    arg = np.full((B * S, N_LABELS), -1, dtype=np.int64)
-    for i in range(H * 2):
-        k = key[i]
-        better = flat[i] > Lam[k]
-        Lam[k] = np.where(better, flat[i], Lam[k])
-        arg[k] = np.where(better, i, arg[k])
-    Lc = np.zeros(B * S)
-    argc = np.full(B * S, -1, dtype=np.int64)
+    Lam, arg = rx.keyed_max(key, flat, B * S)                     # phase 8F2: array operations, the loop's result exactly
     # the comb-only (CP-OFDM) form needs >= CP_COMB_MIN_M subcarriers: with 1 RB (6 REs per comb) a 15 kHz OFDM data
     # symbol seen on the 30 kHz grid passed the comb test (one false verification in the 189 synthetic captures)
     lc = np.where(np.repeat(hyp.M >= CP_COMB_MIN_M, 2), lam_comb.reshape(-1), 0.0)
-    for i in range(H * 2):
-        k = key[i]
-        if lc[i] > Lc[k]:
-            Lc[k], argc[k] = lc[i], i
+    Lc, argc = rx.keyed_max(key, lc, B * S)
     return Lam.reshape(B, S, N_LABELS), arg.reshape(B, S, N_LABELS), Lc.reshape(B, S), argc.reshape(B, S)
 
 
@@ -417,6 +406,73 @@ def search_pusch(iq, fs: float, band_hz: float, fc_hz: float = 0.0, scs_list=SCS
             if lp <= local_max_log10:
                 out.slots.append(_slot(fe, hyp, sc, arg, argc, Lu, name, b, s0, R, x, lp, fc_hz, scs))
     # every (numerology, form, pattern length) class has its own statistic: Bonferroni over the classes searched
+    out.size = {"classes": classes}
+    bound, lp, r = classes_bound(out.records, out.size)
+    if r is None:
+        return out
+    scs, name, k, b, s0, R, x = r["scs"], r["form"], r["k"], r["b"], r["s0"], tuple(r["pattern"]), r["x"]
+    out.log10_pfa = bound
+    fe, hyp, sc, lam_comb, ratio, arg, argc = out.per_scs[scs]
+    out.scs, out.form = scs, f"{name}, {k} DM-RS symbols"
+    out.best = _slot(fe, hyp, sc, arg, argc, None, name, b, s0, R, x, lp, fc_hz, scs)
+    out.slots = _dedupe(out.slots)
+    return out
+
+
+def search_pusch_many(items: list, scs_list=SCS_LIST, local_max_log10: float = -5.0) -> list[NrSearch]:
+    """search_pusch of many bands at once (phase 8F2): items [(iq, fs, band_hz, fc_hz, comb_form, spans)]. Every band's
+    front ends (both numerologies) and allocation hypotheses are its own; the comb low-PAPR and comb tests of every band
+    and numerology run in one rs_scores_many / comb_scores_many pass each (each hypothesis with the magnitudes it gets
+    alone); each band's pattern search and bound are its own. Each result equals search_pusch on that band alone."""
+    prep = []                                                         # per item: [(scs, fe, hyp)]
+    jobs = []
+    for iq, fs, band, fc_hz, comb_form, spans in items:
+        per = []
+        for scs in scs_list:
+            fe = rx.front_end(iq, fs, band, scs, max_segments=rx.MAX_SEGMENTS, spans=spans)
+            if fe is None:
+                continue
+            hyp = rx.allocation_hypotheses(fe, ALLOWED_M, min_run=6)
+            if len(hyp) == 0:
+                continue
+            per.append((scs, fe, hyp))
+            jobs.append((fe, hyp))
+        prep.append(per)
+    sc0 = iter(rx.rs_scores_many(jobs, comb_bank, N_LABELS, spacing=2, offset=0))
+    sc1 = iter(rx.rs_scores_many(jobs, comb_bank, N_LABELS, spacing=2, offset=1))
+    cb = iter(rx.comb_scores_many(jobs))
+    out = []
+    for (iq, fs, band, fc_hz, comb_form, spans), per in zip(items, prep):
+        comb_form = in_fdd_uplink_band(fc_hz) if comb_form is None else bool(comb_form)
+        res = NrSearch()
+        classes: dict = {}
+        for scs, fe, hyp in per:
+            _search_scs(res, classes, fe, hyp, [next(sc0), next(sc1)], next(cb), scs, fc_hz, comb_form, local_max_log10)
+        out.append(_finish_search(res, classes, fc_hz))
+    return out
+
+
+def _search_scs(out, classes, fe, hyp, sc, comb, scs, fc_hz, comb_form, local_max_log10):
+    """search_pusch's body for one numerology, from its scores."""
+    lam_comb, ratio = comb
+    Lam, arg, Lc, argc = _symbol_tables(fe, hyp, sc, lam_comb, -math.log(COMB_GATE_P))
+    stats, cands, Lu = _pattern_eval(fe, hyp, Lam, Lc, comb_form)
+    out.per_scs[scs] = (fe, hyp, sc, lam_comb, ratio, arg, argc)
+    for (name, k), (N, x, where) in stats.items():
+        if N <= 0:
+            continue
+        classes[class_key(scs, name, k)] = float(N)
+        if x > 0:
+            out.counts[(scs, name, k)] = (N, x)
+    out.records += match_records(fe, hyp, Lam, arg, argc, cands, scs, fc_hz)
+    for name, b, s0, R, x, c in cands:
+        lp = math.log10(max(c, 1.0)) + rx.log10_gamma_tail(len(R), x) + math.log10(len(PATTERNS) * 3)
+        if lp <= local_max_log10:
+            out.slots.append(_slot(fe, hyp, sc, arg, argc, Lu, name, b, s0, R, x, lp, fc_hz, scs))
+
+
+def _finish_search(out, classes, fc_hz):
+    """search_pusch's end: the bound over the classes searched and the best slot."""
     out.size = {"classes": classes}
     bound, lp, r = classes_bound(out.records, out.size)
     if r is None:

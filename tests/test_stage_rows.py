@@ -79,19 +79,18 @@ def test_default_verify_rows_is_the_per_row_loop(wid):
 
 
 BLUETOOTH = ["ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluetooth_le_data"]
+# the waveforms with a native verify_rows / demod_rows, by the package that converted them: phase 8P (ATSC's verifier),
+# phase 8F1 (the four Bluetooth waveforms, both stages), phase 8F2 (the cellular family). A waveform joins these lists
+# in the commit that makes it native, so the lists are the record of what is batched.
+NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"])
+NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"])
 
 
 def test_native_declarations():
-    """The waveforms that declare a native verify_rows / demod_rows (phase 8P: ATSC's verifier; phase 8F1: the four
-    Bluetooth waveforms, both stages)."""
+    """The waveforms that declare a native verify_rows / demod_rows."""
     native_v = sorted(w for w in registry.available("verify") if registry.verifier(w).rows_native)
     native_d = sorted(w for w in registry.available("demod") if registry.demodulator(w).rows_native)
-    assert set(BLUETOOTH + ["atsc_tv"]) <= set(native_v) and set(BLUETOOTH) <= set(native_d)
-    assert set(native_v) - set(BLUETOOTH) <= {"atsc_tv"} | _OTHER_FAMILIES and set(native_d) - set(BLUETOOTH) <= _OTHER_FAMILIES
-
-
-# waveforms other family packages convert at the same time (phase 8F): their declarations are checked by their own tests
-_OTHER_FAMILIES = {"lte_downlink", "lte_m", "nr_fr1_dl", "lte_ul", "nr_ul", "nbiot", "atsc_tv"}
+    assert native_v == NATIVE_VERIFY and native_d == NATIVE_DEMOD
 
 
 @pytest.mark.parametrize("xp", XPS)
@@ -242,13 +241,23 @@ def test_lora_batch_rows_are_row_independent():
             assert abs(alone.log10_pfa - got.log10_pfa) <= 1e-6
 
 
-@pytest.mark.xfail(strict=True, reason="nbiot's verify_batch analyses as many frames as the batch's shortest row holds (wave 3A "
-                                       "report): a row's result depends on the rows it is batched with, which the contract forbids "
-                                       "(Verifier.verify_rows). The fix belongs in nacw/stage2_verify/waveforms/nbiot.py / "
-                                       "core/lte/nbiot.py: count the frames per row")
-def test_nbiot_batch_rows_are_row_independent():
-    for alone, got in _batch_vs_alone("nbiot", frac=(1.0, 0.4, 0.7)):
+@pytest.mark.parametrize("frac", [pytest.param((1.0, 0.4, 0.7), id="three-lengths"),
+                                  pytest.param((1.0, 1.0, 0.7), id="two-share-a-length")])
+def test_nbiot_batch_rows_are_row_independent(frac):
+    """nbiot's verify_batch (phase 8F2: every row analysed over its own frames, nb.receive_batch / row_frames; rows of
+    one length share a batch) and demod_batch over the verified rows: each row as alone."""
+    from nacw.stage3_demod.waveforms import nbiot as d3
+    pairs = _batch_vs_alone("nbiot", frac=frac)
+    assert any(alone.verified for alone, _ in pairs)
+    for alone, got in pairs:
         assert alone.verified == got.verified and len(alone.events or []) == len(got.events or [])
         assert alone.measurements.get("frames") == got.measurements.get("frames")
+        assert (alone.log10_pfa is None) == (got.log10_pfa is None)
         if alone.log10_pfa is not None and got.log10_pfa is not None:
             assert abs(alone.log10_pfa - got.log10_pfa) <= 1e-6
+    ver = [got for _, got in pairs if got.verified]
+    for v in ver:                                          # decode from the batch's state = decode alone
+        d_b = d3.demod_batch(None, 0.0, [v.handoff["fc_hz"] if "fc_hz" in v.handoff else 0.0], [v])[0]
+        alone = next(a for a, g in pairs if g is v)
+        d_a = d3.demod_batch(None, 0.0, [0.0], [alone])[0]
+        assert (d_b.ok, d_b.n_ok, d_b.n_tried, d_b.integrity_bits) == (d_a.ok, d_a.n_ok, d_a.n_tried, d_a.integrity_bits)
