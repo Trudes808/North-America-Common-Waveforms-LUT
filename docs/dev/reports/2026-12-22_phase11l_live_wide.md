@@ -324,3 +324,12 @@ and on `d009` and `d014` 30 and 60 more boxes are left undescribed. The median t
 - **HD Radio on 95.5 MHz varies on that look, on both trees**: held in 5 of 6 clean runs before and 6 of 6 after, but in 3 of 6 after in an earlier set that shared the GPU. Its first probe, on 0.25 s, has 10^-5.1; paying for the 13 stations
   leaves 10^-3.97. The retry on the full 0.3 s has 10^-9.3 and always passes, but at 1x it can wait behind some 280 boxes to be described. Not changed.
 
+
+## 13. The sweep pin (2026-12-23, after the owner's answer)
+
+The failure of section 6, item 1 is closed. The owner approved the addition on 2026-12-23, and
+`tests/data/live_replay_fm_sweep.json` now lists 95.9 MHz: verified in `stations`, with no RDS identity, and in
+`hd_radio_absent`. The file was written from a run of `run_fm_sweep()` on this branch (NumPy backend); the run differs
+from the old pin by those two entries and by nothing else. `tests/data/live_replay_fm.json` is unchanged: its test
+passed as pinned throughout. Where sections 1, 6 and 8 say that a pinned replay fails, they describe the branch
+before this commit.
