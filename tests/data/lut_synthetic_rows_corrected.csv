@@ -75,7 +75,7 @@ synth_cell_aws_ul_00_c1778.028M_r61.44M_snr17,cell_aws_ul,~cellular_uplink_AWS,e
 synth_cell_aws_ul_01_c1710.531M_r61.44M_snr13,cell_aws_ul,~cellular_uplink_AWS,exact,0.993,modulation;ofdm;burst;pri;duty,
 synth_cell_aws_ul_02_c1765.390M_r61.44M_snr14,cell_aws_ul,~cellular_uplink_AWS,exact,0.993,modulation;ofdm;burst;pri;duty,
 synth_cell_cband_tdd_00_c3896.703M_r61.44M_snr25,cell_cband_tdd,~cellular_TDD_C-band,exact,1.0,modulation;ofdm;burst;period;duty,
-synth_cell_cband_tdd_01_c3489.294M_r61.44M_snr27,cell_cband_tdd,~cellular_TDD_C-band,exact,1.0,modulation;ofdm;burst;period;duty,
+synth_cell_cband_tdd_01_c3812.782M_r61.44M_snr27,cell_cband_tdd,~cellular_TDD_C-band,exact,1.0,modulation;ofdm;burst;period;duty,
 synth_cell_cband_tdd_02_c3796.750M_r61.44M_snr27,cell_cband_tdd,~cellular_TDD_C-band,exact,1.0,modulation;ofdm;burst;period;duty,
 synth_dect_6_0_00_c1925.644M_r12.5M_snr16,dect_6_0,~DECT_6.0_cordless,exact,0.995,modulation;symbol_rate;deviation;burst;pri;period;decode,dect
 synth_dect_6_0_01_c1926.715M_r12.5M_snr11,dect_6_0,~DECT_6.0_cordless,exact,0.995,modulation;symbol_rate;deviation;burst;pri;period;decode,dect
