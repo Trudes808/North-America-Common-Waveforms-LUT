@@ -309,7 +309,7 @@ its centre lies within half a step of the channel. It is then judged with one tr
 | `d014`, FM at 61 MSps | 1 | 8 -> 8 of 8 | 97.1 and 98.9 MHz new | 1.8 -> 1.4 |
 | `pin_fm_broadcast`, 62.5 MSps | 6 | 17 in 5 runs and 16 in one -> 17 of 17 in 6 | 101.5 and HD Radio 95.5 MHz: see below | 0.6 -> 0.5-1.2 |
 
-The verdicts are the same on both. The verdicts are the same on both. **The gate got slower where the mask flickers**, because every new narrow box is looked up: 0.39 -> 0.42 of the stream on `d009`, 0.35 -> 0.42 on `d014`, about 0.20 -> 0.23 on `pin_fm_broadcast`,
+The verdicts are the same on both. **The gate got slower where the mask flickers**, because every new narrow box is looked up: 0.39 -> 0.42 of the stream on `d009`, 0.35 -> 0.42 on `d014`, about 0.20 -> 0.23 on `pin_fm_broadcast`,
 and on `d009` and `d014` 30 and 60 more boxes are left undescribed. The median time to label rises there too (0.51 -> 0.92 s and 0.31 -> 0.49 s, one run each). Hardly anything changes on the other looks.
 
 **What to know**
