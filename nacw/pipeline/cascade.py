@@ -807,7 +807,8 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         if cap is not None:
             cap["artefacts"] = art
         for r in rows:
-            follow_artefact(r, by_tid.get(r["track"], []))
+            if not follow_artefact(r, by_tid.get(r["track"], [])):
+                follow_noise(r, by_tid.get(r["track"], []))
     t_art = time.time() - t_art
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
@@ -928,6 +929,21 @@ def follow_artefact(row: dict, boxes: list) -> bool:
     cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id, cl.variant = bare_label(lab), Level.CANDIDATE, lead.confidence, "", rec, ""
     cl.evidence, cl.alternatives = row["evidence"], []
     row["_best"] = None
+    return True
+
+
+def follow_noise(row: dict, boxes: list) -> bool:
+    """Phase 12G: a stage-1 guess about a track goes when its boxes lost it as nothing but noise (artefacts.is_noise) and none keeps it. Returns True when
+    the row changed."""
+    from .artefacts import NOISE
+    cl = row.get("_class")
+    if (cl is None or cl.level != Level.CANDIDATE or row["_track"].forced_label or not any(b.evidence == NOISE for b in boxes)
+            or any(b.level > Level.DETECTED for b in boxes)):
+        return False
+    row.update(estimate="signal", entry="", variant="", level=Level.DETECTED.name.lower(), confidence="", verified="", contradictions="", alternatives="",
+               evidence=f"{cl.label}, a guess of stage 1, withdrawn: {NOISE}", _best=None)
+    cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id, cl.variant = "signal", Level.DETECTED, 0.0, "", "", ""
+    cl.evidence, cl.alternatives = row["evidence"], []
     return True
 
 

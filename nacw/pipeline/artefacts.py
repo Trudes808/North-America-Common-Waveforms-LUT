@@ -54,6 +54,7 @@ STEADY_SIGMA = 8.0                # ... nor does one whose step in power is with
 MAX_LINE_BOX_HZ = 15e6            # a wider box is not a line's
 LINE_COLUMNS = 24                 # ... nor one with more detector columns per named line in it (a line's box is 3 to 20 columns wide; a 10 MHz
                                   # box of Wi-Fi at 50 MSps with two clock lines in it has 100 per line)
+NOISE_SIGMA, NOISE_STEP_DB = 5.0, 0.5   # a box holds nothing but noise: no step in power beyond what chance gives, nothing in the average (is_noise)
 GUESS = 0.9                       # confidence of a named line's label
 HOW_ARTEFACT, HOW_CLOCK = "receiver artefact", "clock interference"       # shown to be the receiver's own, or a clock of unknown source
 UNKNOWN = "a clock heard through the port or in the receiver, source unknown"
@@ -143,6 +144,15 @@ class Average:
             if y > lo and x < hi:
                 m[max(i, 0): max(j, i + 1)] = True
         return float(ex[m].sum()) / tot
+
+
+    def step(self, lo: float, hi: float, column_hz: float) -> float:
+        """How far the box's band stands above the bands beside it in the average, dB: three widths (three columns at least) on either side, a
+        column away, at the 20th percentile of the local noise references."""
+        w = 3 * max(hi - lo, 3 * column_hz)
+        ref = [self.low_base(i, j, 20) for i, j in ((self.index(lo - w), self.index(lo - column_hz)), (self.index(hi + column_hz), self.index(hi + w))) if j > i]
+        a, b = self.index(lo), max(self.index(hi), self.index(lo) + 1)
+        return 10 * math.log10(max(float(self.P[a:b].mean()), 1e-20) / max(min(ref), 1e-20)) if ref and b <= self.n else math.inf
 
 
 def find_lines(av: Average, line_db: float = LINE_DB) -> list[Line]:
@@ -509,6 +519,14 @@ def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, se
     return None
 
 
+def is_noise(av: Average, m: dict, lo: float, hi: float, column_hz: float, seconds: float) -> bool:
+    """Does a box measured as `m` hold nothing but the receiver's noise: its power does not step up against just before and after by more than
+    chance gives, and nothing stands in its band in the average of the whole look either? A detector draws a few such boxes in every look, most beside
+    the tuned frequency, and stage 1 reads them as the band's weak device: they are narrow, short and at no interval."""
+    return m.get("on_db") not in (None, "") and sigma_of(float(m["on_db"]), hi - lo, seconds) < NOISE_SIGMA and av.step(lo, hi, column_hz) < NOISE_STEP_DB
+
+
+NOISE = "nothing but noise: no step in power when the box begins and nothing in the average of the look"
 RECORD_OF = {"centre": "receiver_dc_spur", "own": "receiver_clock_line", "comb": "receiver_spur_comb", "clock": "clock_interference"}
 
 
@@ -544,13 +562,16 @@ def track_artefact(boxes: list) -> tuple[str, str, float] | None:
 def label_open(by_tid: dict, iq, library: dict, art: Artefacts | None = None, profile: str | None = None) -> tuple[int, int, Artefacts | None]:
     """The boxes every other rule left open (how = none), or that carry only stage 1's guess about their track: one that an artefact
     explains takes its record's label as a best guess; of the open ones left, one that is a burst in a band licensed to one service takes that service's (pipeline.leftovers).
-    Returns (artefact boxes, licensed-band boxes, the artefacts)."""
+    A guess at something that
+    comes in bursts is withdrawn from a box that holds nothing but noise (is_noise). Returns (artefact boxes, licensed-band boxes, the artefacts)."""
     from .confidence import CANDIDATE_CONF_CAP
+    from .boxes import HOW_NONE
     from .leftovers import exclusive_record, label_licensed
     todo = [(bx, i) for bx in by_tid.values() for i, b in enumerate(bx) if b.level == Level.DETECTED or guessed(b)]
     if not todo:
         return 0, 0, art
     labels = {e["id"]: e["label"] for e in library["entries"]}
+    bursts = {e["id"] for e in library["entries"] if e.get("temporal") in ("bursty", "either") and e.get("kind") != "cross_track"}
     art = art or receiver_of(iq, library, float(todo[0][0][todo[0][1]].region.bin_hz), profile)
     n = 0
     left, measured, look = [], {}, []
@@ -561,7 +582,8 @@ def label_open(by_tid: dict, iq, library: dict, art: Artefacts | None = None, pr
         line = hi - lo <= MAX_LINE_BOX_HZ and (bool(art.in_box(lo, hi)[0]) or is_centre(lo, hi, art.av.fc, col))
         # past the band the radio passes, what is there may have folded in: the band's licence says nothing
         folds = art.grids.usable > 0 and abs(0.5 * (lo + hi) - art.av.fc) > 0.5 * art.grids.usable
-        if line or not (b.level > Level.DETECTED or b.contains or folds or exclusive_record(library, lo, hi) is None):
+        if line or b.level > Level.DETECTED and b.entry in bursts and not b.contains or not (
+                b.level > Level.DETECTED or b.contains or folds or exclusive_record(library, lo, hi) is None):
             look.append((bx, i, line, folds))                                 # else no rule could name it: no need to measure
     regions = [bx[i].region for bx, i, _, _ in look]
     ms = measure_boxes(iq, [(float(r.t0), float(r.t0 + r.dur), float(r.f_lo), float(r.f_hi), float(r.bin_hz), float(r.row_s)) for r in regions], 1 << 18)
@@ -569,6 +591,10 @@ def label_open(by_tid: dict, iq, library: dict, art: Artefacts | None = None, pr
         b = bx[i]
         ex = explains(art, m, float(r.f_lo), float(r.f_hi), float(r.bin_hz), float(r.dur), b.level > Level.DETECTED, bool(b.contains)) if line else None
         if ex is None:
+            if (b.level > Level.DETECTED and b.entry in bursts and not b.contains
+                    and is_noise(art.av, m, float(r.f_lo), float(r.f_hi), float(r.bin_hz), float(r.dur))):
+                bx[i] = replace(b, label="signal", level=Level.DETECTED, confidence=0.0, waveform="", entry="", how=HOW_NONE, evidence=NOISE)
+                continue
             if b.level > Level.DETECTED or b.contains or folds:
                 continue                                                   # the guess stands, or the contents are what is known
             left.append((bx, i))

@@ -252,3 +252,55 @@ def test_no_licensed_guess_where_the_radio_folds(tmp_path, library, monkeypatch)
     wide = dict(library, entries=[dict(e, usable_hz={"x410": 1e3}) if e["id"] == "receiver_clock_line" else e for e in library["entries"]])
     out, (_, n_band, _) = run(iq, [box(1742.1e6, 5e6, 0.05, 0.001, 1742e6)], wide)
     assert n_band == 0 and out[0].label == "signal"
+
+
+# ------------------------------------------------------------------------------------------------ phase 12G
+def test_a_short_burst_on_the_tuned_frequency_is_not_the_leakage(tmp_path, library):
+    """The X410's 2.4 GHz look: open boxes of 0.1 ms and 3.8 MHz at 2450 MHz read as leakage because the average had some there."""
+    fc, n = 2450e6, int(FS * SECONDS)
+    x = noise(n) + tone(fc, fc, 0.05, n)
+    a, b = int(0.05 * FS), int(0.0501 * FS)
+    x[a:b] += 4 * noise(b - a, 9)
+    out, (n_art, _, _) = run(recording(tmp_path, x, fc, ""), [box(fc, 3.8e6, 0.05, 1e-4, fc), box(fc, 6 * BIN, 0.1, 0.001, fc)], library)
+    assert [b.label for b in out] == ["signal", "~DC_spur_LO_leakage"] and n_art == 1
+
+
+@pytest.mark.parametrize("case", ["noise", "a weak burst", "a weak steady carrier", "a continuous service", "verified"])
+def test_a_guess_on_nothing_but_noise_is_withdrawn(tmp_path, library, case):
+    """A deaf port: 40 of 131 boxes of receiver noise read "ISM 900 device". A burst 3 dB over the noise in its box, or a carrier that stands in
+    the average, keeps the guess; so does what is no burst's record, and what a stage verified."""
+    fc, f, n = 920.76e6, 922.3e6, int(FS * SECONDS)
+    x = noise(n)
+    band = lambda k, seed: (np.convolve(noise(k, seed), np.sinc(np.arange(-400, 401) / 200.0) / 200.0, "same") * np.exp(  # noqa: E731  100 kHz, unit noise density
+        2j * np.pi * (f - fc) * np.arange(k) / FS)).astype(np.complex64)
+    if case == "a weak burst":
+        a, b = int(0.05 * FS), int(0.052 * FS)
+        x[a:b] += band(b - a, 5)
+    elif case == "a weak steady carrier":
+        x += 0.5 * band(n, 6)
+    kw = dict(label="~ISM_900MHz_device", level=Level.CANDIDATE, entry="ism_900_generic", how="track estimate")
+    if case == "a continuous service":
+        kw.update(label="~FM_broadcast", entry="fm_broadcast")
+    if case == "verified":
+        kw.update(level=Level.VERIFIED, how=HOW_OWN)
+    before = box(f, 1e5, 0.05, 0.002, fc, **kw)
+    out, _ = run(recording(tmp_path, x, fc, ""), [before], library)
+    if case == "noise":
+        assert (out[0].label, out[0].level, out[0].how, out[0].entry, out[0].evidence) == ("signal", Level.DETECTED, "none", "", af.NOISE)
+    else:
+        assert out == [before]
+
+
+def test_a_track_follows_its_boxes_to_noise():
+    from types import SimpleNamespace
+
+    from nacw.core.types import Classification
+    from nacw.pipeline.cascade import follow_noise
+    gone = BoxLabel(None, 0, 0, evidence=af.NOISE)
+    kept = BoxLabel(None, 0, 1, label="~ISM_900MHz_device", level=Level.CANDIDATE, how="track estimate")
+    for boxes, level, changed in (([gone, gone], Level.CANDIDATE, True), ([gone, kept], Level.CANDIDATE, False), ([gone], Level.VERIFIED, False), ([], Level.CANDIDATE, False)):
+        row = {"estimate": "~ISM_900MHz_device", "level": level.name.lower(), "entry": "ism_900_generic", "_track": SimpleNamespace(forced_label="", ),
+               "_class": Classification(label="ISM_900MHz_device", entry_id="ism_900_generic", level=level, confidence=0.9)}
+        assert follow_noise(row, boxes) == changed
+        assert (row["estimate"], row["level"], row["_class"].label) == (("signal", "detected", "signal") if changed else
+                                                                       ("~ISM_900MHz_device", level.name.lower(), "ISM_900MHz_device"))

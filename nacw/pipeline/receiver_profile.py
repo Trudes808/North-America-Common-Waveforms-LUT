@@ -150,7 +150,7 @@ class Profile:
         k = product(f, lo, clock, 1.5 * df + 100.0, [p["k"] for p in self.products])
         if k is not None:
             return f"mixing product of this receiver: {k + 1} x the oscillator against its {clock / 1e6:g} MHz clock"
-        d = next((o["d_hz"] for o in self.offsets if abs(f - lo - o["d_hz"]) <= 1.5 * df + 100.0), None)
+        d = next((o["d_hz"] for o in self.offsets if abs(f - lo - o["d_hz"]) <= 1.5 * df + 100.0 + self.leakage.get("max_offset_hz", 0.0)), None)
         return f"line of this receiver {d / 1e6:+.4f} MHz from its oscillator" if d is not None else ""
 
     def save(self, path: Path) -> Path:
@@ -244,6 +244,7 @@ def build(looks: list[Seen], serial: str, radio: str) -> Profile:
     if any(d is not None for d, _ in leaks):
         p.leakage = {"seen": sum(d is not None for d, _ in leaks), "db": round(max(d for d, _ in leaks if d is not None), 1),
                      "max_offset_hz": round(max(o for d, o in leaks if d is not None), 1)}
+    wander = p.leakage.get("max_offset_hz", 0.0)                           # where no leakage shows, the oscillator may be this far off
     for q, (s, ls) in enumerate(zip(looks, own)):
         kind[q].update({i: "leakage" for i, x in enumerate(ls) if abs(x.f - s.fc) <= LEAKAGE_HZ})
 
@@ -252,7 +253,7 @@ def build(looks: list[Seen], serial: str, radio: str) -> Profile:
         todo = sorted((place(looks[q], x), q, i) for q, ls in enumerate(own) for i, x in enumerate(ls) if i not in kind[q])
         groups, cur = [], []
         for v, q, i in todo:
-            tol = looks[q].tol(own[q][i].f if place is fixed else 0.0)
+            tol = looks[q].tol(own[q][i].f) if place is fixed else 1.5 * looks[q].df + wander
             if cur and (v - cur[-1][0] > tol or v - cur[0][0] > 3 * tol):
                 groups.append(cur)
                 cur = []
