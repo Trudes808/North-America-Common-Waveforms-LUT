@@ -27,7 +27,7 @@ frequency in the evidence. The other 188 captures of a new generation are the ol
 
 | record | what | before | after | why |
 |---|---|---|---|---|
-| `cell_cband_tdd` | labelled exactly | 133 | 141 | all draws lie in the C-band; the ones that crossed the lower edge of 3450 MHz are gone |
+| `cell_cband_tdd` | labelled exactly | 133 | 141 | the draws that lay in 3450-3550 MHz lie in 3700-3980 MHz, a wider block that fewer boxes run out of |
 | `cell_cband_tdd` | negatives: off band, labelled otherwise / merged, labelled as the record | 1 / 12 | 2 / 13 | the same |
 | `cbrs_3550` | labelled exactly | 118 | 120 | two boxes across 3550 MHz, cut by the lower edge of the capture, no longer tie with the C-band record |
 | `cell_2500_tdd` | negatives: off band, labelled otherwise | 4 | 2 | two draws thrown into 3450-3550 MHz were called C-band cellular |
