@@ -265,6 +265,8 @@ class LiveConfig:
     guesses: bool = True                  # phase 15L (pipeline.live_guesses): entries every stage left open are asked file mode's last rules (a line of the
                                           # receiver or of a clock, a burst in a licensed band, a guess on nothing but noise)
     guess_boxes: int = 4                  # ... by what this many of their boxes measured (one box more every resweep_after_s after that)
+    guess_min_share: float = 0.0          # ... behind all stage work; with a share, whatever else is due while they have used less than this of the budget
+                                          # given so far (a stream whose stages take the whole budget never gets to them otherwise)
     receiver_profile: str | None = None   # as `nacw classify --receiver-profile`: a file, a folder or "none"
     receiver: dict | None = None          # SigMF global fields of the receiver, for a source without metadata ({"core:hw": "USRP N320"})
     low_max_samples: int = 1 << 16        # window of a measurement that can only describe (the box names no waveform to test)
@@ -723,6 +725,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
     def _join(self, e: Entry, d: Detection) -> None:
         ev = self._evidence.setdefault(e.eid, deque())
         ev.append(d)
+        if e.eid in self._asks:
+            self._guess_seen(e, d)
         while len(ev) > self.cfg.max_evidence:
             ev.popleft()
         if d.kind == "snippet":
@@ -889,7 +893,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
             n = min(len(self._low()), self.cfg.measure_min_batch)         # as _prefetch: at most measure_max_debt_s of debt
             return max(1e-3, n * (self.cost.stage1_bulk_s or 0.02) - self.cfg.measure_max_debt_s)
         if kind == "guess":
-            return self._guess_cost[key[0]]
+            return self._guess_estimate(key)
         if kind == "measure" and key in self._pre:
             return self.cost.decide_s                                     # measured ahead: the look-up is left
         if kind == "measure" and self.cost.n_stage1_batch:
@@ -944,6 +948,9 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
                 # a split is cheap (a spectrogram of one box) and it is what finds sub-channels: it does not wait until
                 # nothing else is left (on LMR 800 at 1x it never ran), it takes up to split_share of the budget first
                 q, bucket = deque([("split", min(self._split_queue, key=self._split_queue.get))]), "split_s"
+            elif (self.cfg.guess_min_share and self.seconds["guesses"] < self.cfg.guess_min_share * self._budget_total
+                  and (due := self._guess_due()) and self._guess_estimate(due) <= self.credit):
+                q, bucket = deque([("guess", due)]), "describe_s"
             elif intake and back and (self._sweep_first(intake[0]) if back[0][0] in ("sweep", "emit") else
                                       intake[0][0] in ("spot", "child") and self._check_s() > self.cfg.check_min_share * self._budget_total):
                 q, bucket = back, "backlog_s"
@@ -2230,6 +2237,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
                     lab.label, lab.entry_level = "~" + text[0], text[1].name.lower()
             if into.state == "pending":
                 self._members.setdefault(into.eid, []).append(i)
+            elif into.eid in self._asks:
+                self._asks[into.eid].ids.append(i)
 
     def _fold(self, e: Entry, into: Entry, stat: str, footprints: bool = True, text: tuple | None = None) -> None:
         """A pending entry the novelty test explains: its boxes become footprints of the entry that explains it (not a merged box

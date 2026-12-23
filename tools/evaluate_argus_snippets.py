@@ -38,6 +38,7 @@ from nacw.integrations.argus.loop import StreamLoop  # noqa: E402
 from nacw.integrations.argus.messages import SignalSnippet, SnippetBatchMessage  # noqa: E402
 from nacw.integrations.argus.sink import read_folder  # noqa: E402
 from nacw.integrations.argus.snipper import SnipperConfig, ddc  # noqa: E402
+from nacw.pipeline.artefacts import recording_meta  # noqa: E402
 from nacw.stage1_lut import measure_batch  # noqa: E402
 from nacw.pipeline.scheduler import Detection, LiveClassifier, LiveConfig  # noqa: E402
 
@@ -135,7 +136,7 @@ def run(way: str, name: str, folder: Path, data: Path, lib: dict, loops: int, bu
         return live, time.perf_counter() - t0, {}
     make = None if way in ("recorded", "keep_folded") else cutter(way, data, dtype, rate, fc)
     lp = StreamLoop(lib, config=cfg, center_hz=fc, snipper=config_of(way), hold_s=5.0, hold_bytes=16 << 30,
-                    fold_db=60.0 if way == "keep_folded" else -25.0)
+                    fold_db=60.0 if way == "keep_folded" else -25.0, receiver=recording_meta(data).get("global"))
     warm = lp.warm_up(rate, fc)
     dur = CaptureIQ(data, dtype, rate, fc).duration
     n_loop = int(dur * rate) // FS
@@ -181,6 +182,14 @@ def boxes(live) -> Counter:
     return Counter(x.entry_level for x in live.labels.values())
 
 
+def guessed(live) -> dict:
+    """{rule: entries, "boxes": the detections an entry with a last best guess labels}, and how much of the look could be averaged."""
+    es = {e.eid: e for e in live.ledger.entries.values() if e.how}
+    n = Counter(e.how for e in es.values())
+    by = Counter(es[x.explained_by[0]].how for x in live.labels.values() if x.explained_by and x.explained_by[0] in es)
+    return {"entries": dict(n), "boxes": dict(by), "looks": list(live.guess_summary()["looks"].values())}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
@@ -209,7 +218,7 @@ def main() -> int:
                    "missing": Counter(k[0] for k, _ in miss), "new": [f"{k[0]}@{k[1] / 1e3:.3f}:{lv.name.lower()}" for k, lv in new],
                    "missing_list": [f"{k[0]}@{k[1] / 1e3:.3f}:{lv.name.lower()}" for k, lv in miss],
                    "stage_fallbacks": stage_engine.fallback_count(), "stage1_fallbacks": measure_batch.fallback_count(),
-                   "detections": n, "box_levels": dict(boxes(live)), "work_s": round(secs, 1), **extra}
+                   "detections": n, "box_levels": dict(boxes(live)), "guesses": guessed(live), "guesses_s": round(live.seconds["guesses"], 3), "work_s": round(secs, 1), **extra}
             rows.append(row)
             tag = name.replace("/", "__")
             live.ledger.save(out / f"{tag}__{way}.json")
@@ -217,7 +226,8 @@ def main() -> int:
             bl = row["box_levels"]
             print(f"{name.split('/')[1][:44]:44s} {way:11s} held {row['held']:3d} (conf {row['confirmed']:3d}) of band's {row['of_band']:>8s} conf {row['confirmed_of_band']:>7s} "
                   f"new {len(new):2d} | boxes v+c {100 * (bl.get('verified', 0) + bl.get('confirmed', 0)) / max(n, 1):3.0f}% guess {100 * bl.get('candidate', 0) / max(n, 1):3.0f}% "
-                  f"| {secs:5.1f} s | fallbacks {row['stage_fallbacks']}+{row['stage1_fallbacks']} | missing {dict(row['missing'])} | new {row['new'][:6]}", flush=True)
+                  f"| {secs:5.1f} s | fallbacks {row['stage_fallbacks']}+{row['stage1_fallbacks']} | missing {dict(row['missing'])} | new {row['new'][:6]} "
+                  f"| last guesses {row['guesses']['entries']} on boxes {row['guesses']['boxes']}, {row['guesses_s']} s", flush=True)
     return 0
 
 

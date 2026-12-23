@@ -333,6 +333,25 @@ def test_restart_keeps_what_was_learned(world, tmp_path):
     assert len(w.calls) == n and live2.stats["explained"] == 10
 
 
+def test_a_ledger_saved_in_the_middle_of_the_work_can_be_gone_on_from(world, tmp_path):
+    """`nacw live --ledger-in` (phase 15L): an entry that was measured and waited for its next attempt, one waiting for its measurement and a verified one
+    waiting to confirm. The measurements stayed in the old process: before, the first attempt of the new loop was a KeyError."""
+    w = world({100.0: {"label": "A", "waveform": "fm_broadcast", "need_s": 0.8}, 102.0: {"label": "B", "waveform": "fm_broadcast", "level": "VERIFIED"}, 104.0: {"label": None}})
+    cfg = dict(spot_check_every=0, split_wide=False)
+    live = LiveClassifier(LIB, config=LiveConfig(**cfg))
+    run(live, [[det(100.0, 200, 0.02 * i, i), det(102.0, 200, 0.02 * i, i)] for i in range(20)], 10.0)
+    live.submit([det(104.0, 200, 0.4, 20)], 0.42, "A")
+    was = {round(e.fc / 1e6): (e.state, e.stage, e.level) for e in live.ledger.entries.values()}
+    assert was[100] == ("pending", "measured", Level.CANDIDATE) and was[104] == ("pending", "unmeasured", Level.DETECTED) and was[102][2] == Level.VERIFIED
+    led = Ledger.load(live.ledger.save(tmp_path / "ledger.json"))
+    live2 = LiveClassifier(LIB, ledger=led, config=LiveConfig(**cfg))
+    assert [round(e.fc / 1e6) for e in led.entries.values()] == [102]                  # a verified one stays, whatever it waited for
+    n = len(w.measures)
+    run(live2, [[det(f, 200, 0.42 + 0.02 * i, i) for f in (100.0, 102.0, 104.0)] for i in range(120)], 10.0, t0=0.42)
+    got = {round(e.fc / 1e6): (e.state, e.level) for e in live2.ledger.entries.values()}
+    assert got[100] == ("settled", Level.CONFIRMED) and got[104] == ("parked", Level.DETECTED) and got[102][1] == Level.VERIFIED and len(w.measures) >= n + 2
+
+
 def test_no_candidate_parks_unknown_and_explains_later(world):
     w = world({100.0: {"label": None}})
     live = LiveClassifier(LIB, config=LiveConfig(split_wide=False, spot_check_every=0))

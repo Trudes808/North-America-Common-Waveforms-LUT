@@ -40,7 +40,7 @@ FOREVER_S = 1.0e7
 class Snip:
     """One snippet as the stream holds it. Times in full-rate samples from the stream's start, frequencies in cycles per sample."""
 
-    __slots__ = ("s0", "n", "D", "nu", "half", "lo", "hi", "t1", "iq", "eq", "fold", "ref", "nbytes", "parts")
+    __slots__ = ("s0", "n", "D", "nu", "half", "lo", "hi", "t1", "iq", "eq", "fold", "ref", "nbytes", "parts", "whole")
 
     def __init__(self, s0, iq, D, nu, half, lo, hi, eq, fold, ref):
         self.s0, self.iq, self.D, self.nu, self.half, self.lo, self.hi = int(s0), iq, int(D), float(nu), float(half), float(lo), float(hi)
@@ -48,6 +48,7 @@ class Snip:
         self.t1 = self.s0 + self.n * self.D
         self.eq, self.fold, self.ref = eq, fold, ref
         self.nbytes = int(iq.nbytes)
+        self.whole = False                                         # certainly the whole band as it was received (add)
         self.parts = [(0, self.n, np.ones(PTS, bool))]             # [(first sample, last + 1, which frequencies are used)]
 
     def pts(self) -> np.ndarray:
@@ -136,7 +137,7 @@ class SnippetStream(CaptureIQ):
         key = (self.stats["snippets"], self.stats["released"])
         if self._runs is None or self._runs[0] != key:
             runs: list = []
-            for a, b in sorted((s.s0, s.t1) for s in self.snips if s.fold is None and s.D == 1):
+            for a, b in sorted((s.s0, s.t1) for s in self.snips if s.whole):
                 if runs and a <= runs[-1][1]:
                     runs[-1][1] = max(runs[-1][1], b)
                 else:
@@ -158,7 +159,7 @@ class SnippetStream(CaptureIQ):
         """CaptureIQ.read_rows, of samples that were delivered; a piece that was not is an error, never zeros and never the noise the chunk spectra are
         filled with."""
         out = xp.zeros((len(starts), width), dtype=xp.complex64)
-        wide = [s for s in self.snips if s.fold is None and s.D == 1]
+        wide = [s for s in self.snips if s.whole]
         for r, (a, n) in enumerate(zip(starts, counts)):
             a, n = int(a), int(n)
             if not self.holds(a, n):
@@ -191,6 +192,8 @@ class SnippetStream(CaptureIQ):
             lo, hi = ((min(b[0] for b in boxes) - self.fc) / self.rate, (max(b[1] for b in boxes) - self.fc) / self.rate) if boxes else (-0.5, 0.5)
             if D == 1 and abs(fc - self.fc) < 1e-6 * self.rate:    # time-only: the band as it came
                 s = Snip(s0 - self.origin, iq, 1, 0.0, 0.5, -0.5, 0.5, np.ones(PTS), None, ref)
+                # one box in the middle of the band may be a frequency-mode snippet too wide to be decimated: it was low-passed
+                s.whole = len(boxes) != 1 or abs(0.5 * (boxes[0][0] + boxes[0][1]) - fc) > 1.0
             else:
                 nu = mixer_offset(fc - self.fc, self.rate)
                 bw = round((hi - lo) * self.rate, 3)

@@ -626,20 +626,27 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     # phase 10W: the channels merged or coarse boxes cover, searched with the waveforms' own stages (pipeline.emitters)
     found, spectrum = [], None
     if emitters and attempt_decode and capiq is not None and not band_evidence:
-        from .emitters import HOW_AVERAGED, drop_mixed_variants, find_emitters, label_tracks
+        from .emitters import drop_mixed_variants, find_emitters, label_tracks
         t1 = time.time()
         found, spectrum = find_emitters(capiq, tracks, rows, library, obs, pool)
         n_lab = label_tracks(tracks, rows, found, spectrum, obs)
         drop_mixed_variants(tracks, rows, found)
         cap["emitters_seconds"] = round(time.time() - t1, 3)
         if not quiet and found:
-            print(f"   {stem}: {len(found)} emitters ({sum(1 for e in found if e.source == 'search')} found inside the boxes, "
-                  f"{sum(1 for e in found if e.source == HOW_AVERAGED)} by averaging over the recording, "
+            print(f"   {stem}: {len(found)} emitters ({how_found(found)}, "
                   f"{cap['emitters_seconds']:.1f} s), {n_lab} tracks labelled from them", flush=True)
     cap["emitters"], cap["receiver_profile"] = found, receiver_profile
     cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates, found, spectrum,
                                       capiq if (attempt_decode and artefacts and not band_evidence) else None, library, cap)
     return tracks, rows, sdws, band
+
+
+def how_found(found: list) -> str:
+    """Of the emitters of a recording: how many the searches inside the boxes found, on a tenth of a second and by averaging over the recording (the rest are
+    the tracks' own)."""
+    from .emitters import HOW_AVERAGED
+    n, k = (sum(1 for e in found if e.source == s) for s in ("search", HOW_AVERAGED))
+    return f"{n} found inside the boxes" + (f", {k} more by averaging over the recording" if k else "")
 
 
 def climb(tracks: list, sdws: dict, band: dict, library: dict, margin: float, capiq, obs, pool, file_boxes, attempt_decode: bool,

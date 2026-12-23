@@ -929,6 +929,7 @@ class LiveEmitters:
             e.sighting["searched"] = sorted(set(b.records) | set(s.waveforms if s is not None else ()))
         if self._wants_split(e):
             self._split_queue.setdefault(e.eid, self.now)
+        self._guess_ask(e)
 
     def _emit_only(self, e: Entry) -> bool:
         """The channels under this box were searched (_emit_release), and no record there has a waveform that is not searched for
