@@ -61,6 +61,7 @@ def test_two_stations_under_one_box_are_found_once_and_left_alone(tmp_path, libr
     from nacw.pipeline.ledger import Ledger
     again = Ledger.from_json(live.ledger.to_json())
     assert again.merged == live.ledger.merged and [m["label"] for m in again.merged.values()] == ["FM_broadcast"]
+    replay(live, [Play("scene", cap, 2)], 1000.0, warm_up=False)                 # every listed channel (the gap between them too) has had its looks
     n = live.stats["emit_channels"]
     replay(live, [Play("scene", cap, 3)], 1000.0, warm_up=False)
     assert live.stats["emit_channels"] == n and live.stats["measured"] == 0 and len(held(live, "fm_broadcast")) == 2

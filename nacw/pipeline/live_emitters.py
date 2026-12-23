@@ -31,13 +31,14 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core import registry, stage_engine
-from ..core.backend import to_host
+from ..core.backend import to_host, xp_of
 from ..core.blas import blas_threads
 from ..core.capture import CaptureIQ
 from ..core.channelizer import CHUNK, HOP, Channelizer
 from ..core.types import Classification, Emission, Level, StageRow
 from .emitters import (ALWAYS, BAND, CUT, FM_PEAK_DB, FM_SKIRT_DB, FM_SKIRT_HZ, LTE_CARRIERS_IN_BOUND, LTE_EDGE, LTE_RASTER, LTE_WIDTHS, MIN_COVER,
                        MIN_ON, NR_STEP, NR_WINDOW, PEAKS, PIECE_COVER, RASTER, Cover, Emitter, Spectrum, _judge, explain, narrow_peaks)
+from .fm_programme import programme_correlation, verdict
 from .ledger import Entry, Footprint, Params, waveform_ceiling
 
 CELLS = ("lte_downlink", "nr_fr1_dl")
@@ -173,6 +174,15 @@ def _channel_width(w: str) -> float:
     return float(ver.bandwidth_hz) if _channelized(ver) else BAND[w]
 
 
+def _fm_peak(sp: Spectrum, f: float) -> bool:
+    """An FM channel is searched where it is no weaker than the channels 200 kHz away. A neighbour that is only the slope of a station
+    another 200 kHz on, FM_SKIRT_DB stronger than this channel, does not count: 95.9 MHz lies below 95.7, which is 95.5's slope."""
+    step = RASTER["fm_broadcast"][0]
+    at = lambda x: sp.mean_db(x - 50e3, x + 50e3)                                                      # noqa: E731
+    p = at(f)
+    return all(p >= at(f + s * step) + FM_PEAK_DB or (at(f + s * step) < at(f + 2 * s * step) and at(f + 2 * s * step) >= p + FM_SKIRT_DB) for s in (-1, 1))
+
+
 def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
     return min(a1, b1) - max(a0, b0)
 
@@ -185,6 +195,7 @@ class LiveEmitters:
         self._emit_cost: dict[str, float] = {}
         self._emit_wins: dict[str, list] = {}             # waveform -> [channels that held it, channels tried]
         self._scan_s = 0.01
+        self.skirt_s = 0.0                                 # of stage23: comparing weak stations with strong neighbours (_fm_distinct)
         self._emit_merged = 0                              # merged boxes explained since the last check of one
 
     # ------------------------------------------------------------------ the tuned band
@@ -346,9 +357,8 @@ class LiveEmitters:
             b.asked.add(round(f))
             wait = b.fresh = True
         else:
-            p = [b.sp.mean_db(x - 50e3, x + 50e3) for x in (f - step, f, f + step)]
             b.asked.add(round(f))
-            wait = p[1] >= max(p[0], p[2]) + FM_PEAK_DB and any(lo <= f <= hi for lo, hi in b.ranges("fm_broadcast"))
+            wait = _fm_peak(b.sp, f) and any(lo <= f <= hi for lo, hi in b.ranges("fm_broadcast"))
             if wait:
                 b.spots.setdefault("fm_broadcast", []).append(Spot("fm_broadcast", f, b.record_at("fm_broadcast", f), f - 0.5 * BAND["fm_broadcast"],
                                                                    f + 0.5 * BAND["fm_broadcast"], 0.5 * P_FIRST["fm_broadcast"]))
@@ -506,8 +516,7 @@ class LiveEmitters:
             for f in dict.fromkeys(fs + sorted(float(x) for x in b.asked)):
                 if any(abs(s.fc - f) < 1.0 for s in have) or any(e.waveform == w and abs(e.fc - f) < 0.5 * step for e in held):
                     continue
-                p = [sp.mean_db(x - 50e3, x + 50e3) for x in (f - step, f, f + step)]
-                if p[1] >= max(p[0], p[2]) + FM_PEAK_DB:
+                if _fm_peak(sp, f):
                     add(f, 0.5 * BAND[w])
         elif w == "atsc_tv":
             from ..stage2_verify.waveforms.atsc_tv import CHANNEL_CENTRES_HZ
@@ -589,7 +598,7 @@ class LiveEmitters:
         from .scheduler import WindowSource
         view = WindowSource(d.source, w0, w1)
         view.src_t0 = d.src_t0
-        for s, em in sorted(self._emit_distinct(b, w, found), key=lambda x: x[1].log10_pfa):
+        for s, em in sorted(self._emit_distinct(b, w, found, view), key=lambda x: x[1].log10_pfa):
             if em.level > s.level:
                 self._emit_found(b, s, em, view, x)
         for s in batch:
@@ -649,14 +658,13 @@ class LiveEmitters:
                 out.append((s.fc, v, dd))
         return out
 
-    def _emit_distinct(self, b: Band, w: str, found: list) -> list:
-        """One find per emitter: not a strong station's pilot in its skirts, one centre per LTE carrier and per NR cell, one
+    def _emit_distinct(self, b: Band, w: str, found: list, view) -> list:
+        """One find per emitter: not a strong station's programme in its skirts, one centre per LTE carrier and per NR cell, one
         channel for a narrow carrier the receiver pulls in from its neighbour."""
         found = sorted(found, key=lambda x: (-int(x[1].level), x[1].log10_pfa))
         held = [e for e, _ in b.emitters if e.waveform == w]
         if w == "fm_broadcast":
-            lev = {e.fc: b.sp.mean_db(e.fc - 50e3, e.fc + 50e3) for e in [x[1] for x in found] + held}
-            return [x for x in found if not any(0 < abs(f - x[1].fc) <= FM_SKIRT_HZ and lev[f] >= lev[x[1].fc] + FM_SKIRT_DB for f in lev)]
+            return self._fm_distinct(b, found, held, view)
         near = {"lte_downlink": 1.4e6, "nr_fr1_dl": 1e6}.get(w, 0.8 * BAND[w])
         out: list = []
         for s, em in found:
@@ -666,6 +674,34 @@ class LiveEmitters:
             if h is not None:                              # held already (another NR window over the same cell): only a better level counts
                 s.eid, s.level = h[1], max(s.level, h[0].level)
             out.append((s, em))
+        return out
+
+    def _fm_distinct(self, b: Band, found: list, held: list, view) -> list:
+        """Stations of their own among the finds. A new one within FM_SKIRT_HZ of a station FM_SKIRT_DB stronger is compared with it on the
+        window of the search (fm_programme): the same programme is that station's skirt, an unclear one waits for its next, longer look."""
+        lev = {e.fc: b.sp.mean_db(e.fc - 50e3, e.fc + 50e3) for e in [x[1] for x in found] + held}
+        ask = {i: [f for f in lev if 0 < abs(f - em.fc) <= FM_SKIRT_HZ and lev[f] >= lev[em.fc] + FM_SKIRT_DB]
+               for i, (s, em) in enumerate(found) if s.level < Level.VERIFIED}
+        ask = {i: fs for i, fs in ask.items() if fs}
+        if not ask:
+            return found
+        t0 = time.perf_counter()
+        fcs = sorted({found[i][1].fc for i in ask} | {f for fs in ask.values() for f in fs})
+        cut = self._emit_channelizer(view.base).extract_many([(f, CUT["fm_broadcast"], 1.6, view.w0, view.w1) for f in fcs])
+        X = [c[0] for c in cut]
+        row = {f: k for k, f in enumerate(fcs)}
+        pairs = [(row[found[i][1].fc], row[f]) for i, fs in ask.items() for f in fs]
+        corr = iter(programme_correlation(xp_of(X[0]).stack(X), cut[0][1], pairs))
+        out = [x for i, x in enumerate(found) if i not in ask]
+        for i, fs in ask.items():
+            s = found[i][0]
+            says = {verdict(next(corr), view.duration, s.n >= len(WINDOWS["fm_broadcast"])) for _ in fs}
+            self.stats["emit_skirt_tests"] += 1
+            if says == {"own"}:
+                out.append(found[i])
+            elif "same" in says:
+                self.stats["emit_skirts"] += 1
+        self.skirt_s += time.perf_counter() - t0
         return out
 
     def _emit_found(self, b: Band, s: Spot, em: Emitter, view, seconds: float) -> None:
@@ -868,6 +904,9 @@ class LiveEmitters:
                 for L in WINDOWS[w][:2] if ss else ():
                     w1 = min(source.duration, t0 + L)
                     self._emit_lte(d, ss, t0, w1) if w == "lte_downlink" else self._emit_stages(d, w, ss, t0, w1)
+                    if w == "fm_broadcast" and len(ss) > 1:
+                        cut = self._emit_channelizer(source).extract_many([(s.fc, CUT[w], 1.6, t0, w1) for s in ss[:2]])
+                        programme_correlation(xp_of(cut[0][0]).stack([c[0] for c in cut]), cut[0][1], [(0, 1)])
         except Exception:  # noqa: BLE001  (a warm-up that fails changes nothing)
             pass
 
