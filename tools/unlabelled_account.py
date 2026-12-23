@@ -15,7 +15,7 @@ Classes (the brief's five, and two honest leftovers):
     4  a detector artefact: a flooded mask, a fragment in a strong signal's skirts, noise
     5  a line of the receiver or of a clock near it: centre leakage, clock lines, the radio's band edge
     0  not identified
-A band two services share, whose record only guesses at bursts (`band_guess`: 3450-3550 MHz), is left at that: its open boxes are counted, not measured.
+A band two services share, whose record guesses at bursts (`band_guess`: 3450-3550 MHz), is left to the pipeline: its open boxes are counted, not measured.
 """
 from __future__ import annotations
 
@@ -83,7 +83,7 @@ def write(p: Path, rows: list[dict]) -> None:
 
 
 def left_alone(b: dict) -> bool:
-    """Does the box reach into a band whose record only guesses at bursts (pulses_3450)? Such boxes are counted and not measured."""
+    """Does the box reach into a band that two services share (`band_guess`: record pulses_3450)? Such boxes are counted and not measured."""
     return any(num(b, "f_lo_hz") < y and num(b, "f_hi_hz") > x for e in library()["entries"] if e.get("band_guess") for x, y in e["freq_ranges_hz"])
 
 
@@ -150,7 +150,7 @@ def library() -> dict:
 def account(b: dict, m: dict, c: dict) -> tuple[int, str, str]:
     """(class, what it is, evidence) of one open box `b` (a lut_boxes.csv row) measured as `m`; `c`: the look's context."""
     if left_alone(b):
-        return 0, "in 3450-3550 MHz (cellular or radar), not examined", "the band's record guesses at bursts and nothing else"
+        return 0, "in 3450-3550 MHz (cellular or radar), not examined", "two services share the band: only an NR block is looked for there"
     lo, hi, t0, t1 = num(b, "f_lo_hz"), num(b, "f_hi_hz"), num(b, "t0_s"), num(b, "t1_s")
     w, dur, f = hi - lo, t1 - t0, 0.5 * (lo + hi)
     col, art = c["column"], c["art"]

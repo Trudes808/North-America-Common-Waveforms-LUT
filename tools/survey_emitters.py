@@ -34,7 +34,7 @@ from tools.wideband_looks import discover, wait_gpu
 
 # US downlink bands (MHz) that may hold LTE, and the bands that may hold an NR SSB (TDD bands included)
 LTE_BANDS = [(617, 652), (717, 768), (869, 894), (1930, 1995), (2110, 2200), (2350, 2360), (2496, 2690)]
-NR_BANDS = LTE_BANDS + [(3550, 3980)]          # not 3450-3550 MHz: record pulses_3450 names no waveforms
+NR_BANDS = LTE_BANDS + [(3450, 3980)]
 
 
 def _inside(bands, lo, hi):

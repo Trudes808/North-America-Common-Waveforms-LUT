@@ -13,8 +13,9 @@ could be one of its transmissions is a best guess at it, and no more than that:
 The confidence is LOW, or HIGH when the burst repeats itself after one OFDM symbol of the record's numerology (the cyclic prefix:
 `prefix_sigma` standard deviations of noise, PREFIX_SIGMA or more). It is never verified: no signature of the waveform was found.
 
-A band that two services share has a record that names no waveforms and says so (`band_guess: burst`; phase 14N: 3450-3550 MHz, cellular or
-radar). A burst there takes that record's label from the band and from being a burst, and from nothing else: LOW, no cyclic prefix measured.
+A band that two services share has a record that says so (`band_guess: burst`; phase 14N: 3450-3550 MHz, cellular or radar). A burst there takes
+that record's `band_guess_label` from the band and from being a burst, and from nothing else: LOW, no cyclic prefix measured. The record's
+`label` names one of the services and is only for what a stage verified (phase 14P).
 """
 from __future__ import annotations
 
@@ -89,8 +90,8 @@ def label_licensed(todo: list, measured: dict, iq, library: dict) -> int:
         if e is None or not m or not guess(e, m, hi - lo, float(r.dur)):
             continue
         n += 1
-        if not e.get("waveforms"):                                     # two services share the band: nothing is measured to tell them apart
-            bs[i] = replace(b, label="~" + e["label"], level=Level.CANDIDATE, entry=e["id"], how=HOW_SHARED, waveform="", confidence=LOW,
+        if e.get("band_guess") == "burst":                             # two services share the band: nothing is measured to tell them apart
+            bs[i] = replace(b, label="~" + e["band_guess_label"], level=Level.CANDIDATE, entry=e["id"], how=HOW_SHARED, waveform="", confidence=LOW,
                             evidence=f"a burst ({float(m['on_db']):.1f} dB up); {e['name'][0].lower() + e['name'][1:]}")
             continue
         best, scs = 0.0, 0.0

@@ -193,7 +193,7 @@ order:
   - cell_2500_tdd
   - cbrs_3550
   - cell_cband_tdd
-  - pulses_3450                   # split off cell_cband_tdd (phase 14N): 3450-3550 MHz, cellular or radar, no waveforms
+  - pulses_3450                   # split off cell_cband_tdd (phase 14N): 3450-3550 MHz, cellular or radar; only the NR block is looked for
   - dect_6_0
 
   # ------------------------------------------------------------------ 900 MHz ISM --------------------
