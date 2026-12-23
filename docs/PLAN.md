@@ -359,8 +359,13 @@ asks (`emitters.py`), as work it orders and pays for:
 2. *Scan* (3 to 45 ms). The averaged spectrum comes from the chunk spectra the searches read anyway. It lists the channels under covered
    columns: raster channels, narrow peaks, NR windows, and the LTE raster ordered by the carrier's empty DC sub-carrier, which puts
    nearly every carrier among the first dozen of several hundred points. A new scan follows when new columns are covered or new boxes wait.
-3. *Search.* One waveform on all its due channels in one batched call, on windows that grow until the channel confirms. Every
-   channel listed so far, times the looks taken, is paid for in the bound and the integrity bits (`emitters._judge`).
+3. *Search.* One waveform on all its due channels in one batched call, on windows that grow until the channel confirms. **What is
+   paid for is where the classifier chose to look.** A channel listed from the cover or the spectrum, one under a merged box, and
+   every LTE and NR carrier pays for every channel listed so far, times the looks taken, in the bound and the integrity bits
+   (`emitters._judge`). A channel the detector named, by a box of its own whose geometry admits the waveform, narrower than 1.5 channel
+   steps and centred within half a step of the channel, is judged alone, as the ladder judges any box. The entry's attempts
+   say which it was ("named by its own box", or "channel inside boxes, N tried"). A weak FM station beside a strong one is dropped only when it
+   carries that station's programme (`fm_programme.py`).
 4. *Explained from then on.* A find is a settled entry on its own channel, with the band it occupies. Boxes are explained at the gate
    as a piece of it, or as a merged box of whose power the emitters of one record hold at least half. Boxes that arrive before the search
    wait for it (`sighted`) and are not measured. When every channel under a box was looked at in vain, the box is only described, last.

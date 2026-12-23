@@ -156,6 +156,43 @@ def test_a_retune_does_not_strand_a_verified_station(tmp_path, library, monkeypa
     assert e.state == "settled" and e.look == "other" and len(held(live, "fm_broadcast")) == 1
 
 
+@pytest.mark.parametrize("w,fc,own,merged,channel", [("fm_broadcast", 95.0e6, (94.61e6, 94.79e6), (94.3e6, 94.9e6), 94.7e6),
+                                                     ("p25_phase1", 853.0e6, (853.094e6, 853.106e6), (853.0e6, 853.2e6), 853.1e6),
+                                                     ("atsc_tv", 521.0e6, (518.3e6, 523.7e6), (512.0e6, 524.0e6), 521.0e6)])
+def test_a_box_of_its_own_names_a_channel_and_a_merged_one_does_not(library, w, fc, own, merged, channel):
+    from nacw.core.channelizer import Channelizer
+    from nacw.pipeline.scheduler import Detection
+    rate = 20e6
+    ch = Channelizer.from_array(np.zeros(1 << 16, np.complex64), rate, fc, xp=np)
+    det = lambda box: Detection(*box, 0.0, FRAME, ch, 0.0, bin_hz=1e3, row_s=FRAME / 512, frame_s=FRAME, look="x", rate=rate, fc_cap=fc)      # noqa: E731
+    for box, named in ((merged, False), (own, True)):
+        live = LiveClassifier(library)
+        live._emit_frame([det(box)], "x")
+        assert live._emit_named(live._ebands["x"], w, channel) is named
+    off = tuple(f + 0.51 * live._emit_step(live._ebands["x"], w, channel) for f in own)       # nearer to the next channel
+    live = LiveClassifier(library)
+    live._emit_frame([det(off)], "x")
+    assert not live._emit_named(live._ebands["x"], w, channel)
+
+
+def test_a_named_channel_does_not_pay_for_the_search(tmp_path, library, monkeypatch):
+    """The same station at a bound that passes alone and not when the channels and looks are paid for: verified under a box of its
+    own, not under a merged one; the entry says which it was."""
+    from dataclasses import replace
+    judge = live_emitters._judge
+    monkeypatch.setattr(live_emitters, "_judge", lambda w, v, d, *x: judge(w, replace(v, log10_pfa=-4.2) if v is not None and v.verified else v, None, *x))
+    fc = 95.0e6
+    p = recording(tmp_path, "fm", fc, [("fm_broadcast", 94.7e6, 200e3), ("fm_broadcast", 95.5e6, 200e3)])
+    merged = live_run(capture(p, fc, [(94.45e6, 95.75e6)]), library, loops=2)
+    assert not held(merged, "fm_broadcast") and merged._ebands["scene"].listed["fm_broadcast"] >= 2
+    named = live_run(capture(p, fc, [(94.61e6, 94.79e6), (95.3e6, 96.7e6)]), library, loops=2)
+    e, = held(named, "fm_broadcast")
+    assert round(e.fc / 1e6, 1) == 94.7 and e.attempts[0]["why"] == "named by its own box"
+    monkeypatch.setattr(live_emitters, "_judge", judge)
+    paid = live_run(capture(p, fc, [(94.45e6, 95.75e6)]), library, loops=1)
+    assert {e.attempts[0]["why"].split(",")[0] for e in held(paid, "fm_broadcast")} == {"channel inside boxes"}
+
+
 def test_no_debt_is_made_before_the_first_searches(tmp_path, library):
     """The stations need a quarter second of signal; until then boxes that can only be described wait, so that the search starts
     with its credit. A box under the search is `sighted` meanwhile."""

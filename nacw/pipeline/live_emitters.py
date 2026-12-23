@@ -13,7 +13,8 @@ searched once and then only re-sighted.
     LTE carrier is among the first dozen of several hundred raster points.
   * A *search* runs one waveform's two stages on the channels due, batched, on windows that grow until the channel confirms.
     The search over channels is paid for as emitters._judge pays for it, over every channel LISTED for the waveform in this
-    band so far, times the looks taken: at least what file mode pays.
+    band so far, times the looks taken: at least what file mode pays. Not paid for: a channel a detector box named by itself
+    (`_emit_name`). There the detector chose where to look, and the find is judged alone, as the ladder judges a box.
   * What is found is a ledger entry on its own channel (its co-resident waveforms are probed as for any entry). The boxes over it are explained at the gate:
     a piece of an always-on emitter's band, or a merged box of whose power the emitters of one record hold at least half
     (emitters.explain). Both are estimates that name their entries.
@@ -57,6 +58,8 @@ LTE_FIRST, LTE_DIP_DB = 32, 3.0                           # raster points search
 P_LTE_REST = 0.004                                        # chance per raster point after those
 REST_BATCH = 32
 PSD_CHUNKS = 8
+STEP_HZ = {"fm_broadcast": 200e3, "atsc_tv": 6e6, "noaa_weather_radio": 25e3}      # channel spacing (a narrow peak: its record's raster, else BAND)
+NAMED_STEPS = 1.5                                         # a box narrower than this many channel steps holds one channel only
 FORGET_S = 2.0                                            # the cover's memory
 RESCAN_S = (0.25, 5.0)                                    # a scan again at the earliest, doubling to the latest
 
@@ -156,6 +159,8 @@ class Band:
     fresh: bool = False                                    # a box waits that came after the last scan
     waiting: set = field(default_factory=set)
     relisted: dict = field(default_factory=dict)           # entry -> when its channel was searched for a newcomer
+    named: dict = field(default_factory=dict)              # waveform -> centres of the channels a box of their own named
+    boxes: set = field(default_factory=set)                # box shapes asked for that already
     asked: set = field(default_factory=set)                # FM channels a box outside the covered columns named (looked at again by each scan)
 
     def ranges(self, w: str) -> list[tuple]:
@@ -234,6 +239,48 @@ class LiveEmitters:
                 b.last = ds[-1]
             b.first_t = max(b.first_t, self.now) if b.first_t == -math.inf else b.first_t
             b.cover.add(ds, b.frame_s)
+            for d in ds:
+                self._emit_name(b, d)
+
+    def _emit_name(self, b: Band, d) -> None:
+        """A detection of its own names a channel: the look-up on the box alone admits the waveform, the box is narrower than NAMED_STEPS
+        channel steps, and its centre lies within half a step of the channel. LTE and NR are not named: a box says nothing of
+        their raster point or their synchronisation block."""
+        ws = [w for w in b.records if w in STEP_HZ or w in PEAKS]
+        if not ws or not any(d.bw < NAMED_STEPS * self._emit_step(b, w, d.fc) for w in ws):
+            return
+        key = (round(d.f_lo), round(d.f_hi), round(2.0 * math.log2(max(d.dur, 1e-6))))
+        if key in b.boxes:
+            return
+        if len(b.boxes) > 20000:
+            b.boxes.clear()
+        b.boxes.add(key)
+        admits = set(self.sight(d).waveforms)
+        for w in ws:
+            step = self._emit_step(b, w, d.fc)
+            if w not in admits or d.bw >= NAMED_STEPS * step or not any(lo <= d.fc <= hi for lo, hi in b.ranges(w)):
+                continue
+            f = d.fc
+            if w == "atsc_tv":
+                from ..stage2_verify.waveforms.atsc_tv import CHANNEL_CENTRES_HZ
+                f = min(CHANNEL_CENTRES_HZ, key=lambda c: abs(c - d.fc))
+            elif w in RASTER:
+                f = RASTER[w][1] + round((d.fc - RASTER[w][1]) / RASTER[w][0]) * RASTER[w][0]
+            if abs(f - d.fc) > 0.5 * step or any(abs(f - g) < 1.0 for g in b.named.get(w, ())):
+                continue
+            b.named.setdefault(w, []).append(f)
+            for s in b.spots.get(w, ()):                   # looked at in vain while it had to pay: once more
+                if s.done and s.level < Level.VERIFIED and self._emit_named(b, w, s.fc):
+                    s.done, s.n = False, min(s.n, len(WINDOWS[w]) - 1)
+
+    @staticmethod
+    def _emit_step(b: Band, w: str, f: float) -> float:
+        return STEP_HZ.get(w) or float((b.record_at(w, f).get("raster") or {}).get("spacing_hz") or BAND[w])
+
+    def _emit_named(self, b: Band, w: str, f: float) -> bool:
+        """The channel at f was named by a box of its own."""
+        half = 1.0 if w in STEP_HZ else 0.5 * self._emit_step(b, w, f)
+        return any(abs(f - g) <= half for g in b.named.get(w, ()))
 
     # ------------------------------------------------------------------ the gate's question: does an emitter explain this box?
     def _emit_hits(self, b: Band, f_lo: float, f_hi: float) -> tuple | None:
@@ -586,7 +633,10 @@ class LiveEmitters:
         looks = 1 + max(s.n for s in batch)
         tried = b.listed[w] * looks / (LTE_CARRIERS_IN_BOUND if w == "lte_downlink" else 1)
         for s, (fc, v, dd) in zip(batch, res):
-            em = _judge(w, v, dd, tried, b.record_at(w, fc), fc)
+            named = self._emit_named(b, w, s.fc)
+            em = _judge(w, v, dd, 1 if named else tried, b.record_at(w, fc), fc)
+            if em is not None:
+                em.source = "box" if named else "search"
             s.n += 1
             s.window_s = max(s.window_s, w1 - w0)
             s.t1 = max(s.t1, d.src_t0 + w1)
@@ -731,7 +781,7 @@ class LiveEmitters:
             cl.payload, cl.encryption = em.d.payload, em.d.encryption
         cl.integrity_bits = em.bits
         e.attempts.append({"t": round(self.now, 4), "window_s": round(view.duration, 4), "level": em.level.name.lower(), "seconds": round(seconds, 4),
-                           "waveforms": f"{w}:{em.level.name.lower()}", "why": f"channel inside boxes, {em.tried} tried"})
+                           "waveforms": f"{w}:{em.level.name.lower()}", "why": "named by its own box" if em.source == "box" else f"channel inside boxes, {em.tried} tried"})
         e.stage23_s += seconds
         self._won_view[e.eid] = view
         s.level, s.eid = em.level, e.eid
