@@ -59,13 +59,15 @@ VERIFY_LOG10 = -4.0
 
 def band_centres(lo: float, hi: float) -> list[float]:
     """The SS/PBCH block centres (SS_REF) of the synchronisation raster whose whole block lies in [lo, hi]. TS 38.101-1 5.4.3.1: 3000 MHz + 1.44 MHz N from
-    3 GHz on; below, 1.2 MHz N + 50 kHz M, of which band n41 uses M = 3 at 30 kHz (Table 5.4.3.3-1: GSCN 6252 - <3> - 6714)."""
+    3 GHz on; below, those of band n41 at 30 kHz: 1.2 MHz N + 150 kHz (M = 3; Table 5.4.3.3-1: GSCN 6252 - <3> - 6714)."""
     half = 0.5 * S.SSB_SC * SCS
     if lo >= 3e9:
         step, off = 1.44e6, 3e9
     else:
         step, off = 1.2e6, 150e3
     a, b = math.ceil((lo + half - off) / step - 1e-9), math.floor((hi - half - off) / step + 1e-9)
+    if lo < 3e9:
+        a, b = max(a, 6252 // 3), min(b, 6714 // 3)                 # GSCN = 3 N at M = 3
     return [off + k * step for k in range(a, b + 1)]
 
 
