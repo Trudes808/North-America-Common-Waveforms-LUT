@@ -27,6 +27,7 @@ decode summary, the SDW summary) is compared; a changed row is put in one catego
   * phase 11A: "receiver artefact: the track takes the label ..." (pipeline.artefacts, label_source "receiver artefact"),
     "receiver artefact or licensed band: boxes without a verified label become best guesses" (only the box counts of candidates and
     signal boxes moved, and a phase-11A label is among the box labels);
+    "inherited label: boxes of the track off the emitter ... are open detections" (emitters.keep_inside);
   * "other" (anything else: listed in full, should be empty).
 --follow names an earlier changes file: every row of its section "label from its boxes: was unlabelled or candidate"
 is listed with the baseline's and the run's label, the confirmed boxes and the run's label_share and box_contains.
@@ -72,6 +73,8 @@ def category(old: dict, new: dict, cols: list[str]) -> str | None:
                                                                                 for x in PHASE11A):
         return "receiver artefact or licensed band: boxes without a verified label become best guesses"
     n = lambda r, k: int(r.get(k) or 0)  # noqa: E731
+    if set(diff) <= {"boxes_confirmed", "boxes_verified", "boxes_candidate", "boxes_detected", "box_labels"} and n(new, "boxes_detected") > n(old, "boxes_detected"):
+        return "inherited label: boxes of the track off the emitter that labelled it are open detections"
     if set(diff) <= {"boxes_candidate", "boxes_detected", "box_labels"} and n(new, "boxes_candidate") > n(old, "boxes_candidate") \
             and "cellular_uplink" in new.get("box_labels", ""):
         return "receiver artefact or licensed band: boxes without a verified label become best guesses"
