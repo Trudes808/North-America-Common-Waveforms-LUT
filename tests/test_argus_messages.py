@@ -53,7 +53,6 @@ def test_the_owner_lives_as_long_as_the_samples():
         pass
     x, o = cp.ones(16, cp.complex64), Owner()
     w = weakref.ref(o)
-    y = one(np.zeros(16)).samples()
     s = SignalSnippet(1, 0, 16, FS, FS, FC, 16, int(x.data.ptr), [], owner=o)
     y = s.samples()
     del s, o

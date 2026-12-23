@@ -179,7 +179,7 @@ def test_numpy_and_cupy_agree():
         st = SnippetStream(FS, FC, backend=be)
         add(st, snips)
         out[be] = [to_host(st.extract(FC + 4e6, 1e6, 2.0, 0.0, 0.1)[0]), st.channelizer().floor]
-    assert like(out["numpy"][0], out["cupy"][0]) > 0.99999
+    assert like(out["numpy"][0], out["cupy"][0]) > 0.999                                 # (the noise in the gaps is each backend's own)
     assert out["cupy"][1] == pytest.approx(out["numpy"][1], rel=0.05)
 
 

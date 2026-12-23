@@ -281,9 +281,13 @@ class Follower:
                 # work in short slices, so that a file never waits long for its first answer; what is owed is carried, at most a second of it
                 owed = 0.0 if self.once else min(owed + (now - mark) * self.budget_fraction, 1.0)
                 mark = now
-                b = min(owed, SLICE_S)
-                owed -= b
-                done = self.loop.work(b)
+                worked = 0
+                while True:                                # (a loop in debt takes its budget without working: it is paid back at once)
+                    b = min(owed, SLICE_S)
+                    owed -= b
+                    worked += self.loop.work(b)["items"]
+                    if owed <= 0.0 or time.perf_counter() - now >= SLICE_S:
+                        break
                 busy += time.perf_counter() - now
                 self.say(self.loop.changes())
                 self.flush()
@@ -291,7 +295,7 @@ class Follower:
                     break
                 if idle_exit_s is not None and now - last_new > idle_exit_s and not self.pend:
                     break
-                if not done["items"]:
+                if not worked:
                     time.sleep(self.poll_s)
         for ch, fr, snips, _ in self.ready() if self.stop else ():
             self.say(self.loop.feed(SnippetBatchMessage(snips, fr, ch)))

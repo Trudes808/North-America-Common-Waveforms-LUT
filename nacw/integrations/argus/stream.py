@@ -39,7 +39,7 @@ FOREVER_S = 1.0e7
 class Snip:
     """One snippet as the stream holds it. Times in full-rate samples from the stream's start, frequencies in cycles per sample."""
 
-    __slots__ = ("s0", "n", "D", "nu", "half", "lo", "hi", "t1", "iq", "eq", "fold", "ref", "nbytes", "parts", "_shape")
+    __slots__ = ("s0", "n", "D", "nu", "half", "lo", "hi", "t1", "iq", "eq", "fold", "ref", "nbytes", "parts")
 
     def __init__(self, s0, iq, D, nu, half, lo, hi, eq, fold, ref):
         self.s0, self.iq, self.D, self.nu, self.half, self.lo, self.hi = int(s0), iq, int(D), float(nu), float(half), float(lo), float(hi)
@@ -48,7 +48,6 @@ class Snip:
         self.eq, self.fold, self.ref = eq, fold, ref
         self.nbytes = int(iq.nbytes)
         self.parts = [(0, self.n, np.ones(PTS, bool))]             # [(first sample, last + 1, which frequencies are used)]
-        self._shape = None
 
     def pts(self) -> np.ndarray:
         return self.nu + np.linspace(-self.half, self.half, PTS)
@@ -70,14 +69,28 @@ class Snip:
     def used(self) -> float:
         return sum((b - a) * float(u.mean()) for a, b, u in self.parts) / max(self.n, 1)
 
-    def noise_shape(self) -> np.ndarray:
-        """Noise power per sample in each sixteenth of the pass band, over that of the full-rate stream: what the low-pass lets through,
-        folded images included."""
-        if self._shape is None:
-            f = (np.arange(16) + 0.5) / 8.0 * self.half - self.half
-            K = min(int(math.ceil((self.fold.c + 2.2 / self.fold.taps + self.half) * self.D)), self.D // 2)
-            self._shape = (self.fold.gain(f[:, None] + np.arange(-K, K + 1)[None, :] / self.D) ** 2).sum(axis=1) / self.D
-        return self._shape
+
+class _Shape:
+    """What the low-pass of one box width does to its snippet (box widths repeat: they are whole detector columns)."""
+
+    def __init__(self, keep_hz: float, rate: float, taps: int, D: int):
+        fir = Fir(keep_hz, rate, taps)
+        self.half = min(0.5 * keep_hz / rate, 0.49 / D)                    # the pass band used, one-sided
+        f = np.linspace(-self.half, self.half, PTS)
+        self.eq = 1.0 / np.maximum(fir.gain(f), 0.25)
+        reach = fir.c + 2.2 / fir.taps                                     # beyond this the low-pass is at its stop band (-50 dB and less)
+        K = min(int(math.ceil((reach + self.half) * D)), D // 2 + 1) if D > 1 else 0
+        ks = np.concatenate([np.arange(-K, 0), np.arange(1, K + 1)]) / D
+        src = f[:, None] + ks[None, :]
+        g2 = (fir.gain(src) * self.eq[:, None]) ** 2
+        on = g2 > 1e-5
+        self.images = np.nonzero(on)[0], src[on], g2[on]                   # (point of the pass band, where its image lies, how strongly it comes in)
+        mid = (np.arange(16) + 0.5) / 8.0 * self.half - self.half
+        self.noise = (fir.gain(mid[:, None] + np.arange(-K, K + 1)[None, :] / D) ** 2).sum(axis=1) / D       # noise power per sample in each
+                                                                           # sixteenth of the pass band, over the stream's, images included
+
+
+_shape = lru_cache(maxsize=4096)(_Shape)
 
 
 class SnippetStream(CaptureIQ):
@@ -139,11 +152,9 @@ class SnippetStream(CaptureIQ):
                 s = Snip(s0 - self.origin, iq, 1, 0.0, 0.5, -0.5, 0.5, np.ones(PTS), None, ref)
             else:
                 nu = mixer_offset(fc - self.fc, self.rate)
-                keep = self.cfg.keep_hz((hi - lo) * self.rate, self.rate, D)
-                fir = Fir(keep, self.rate, self.cfg.taps((hi - lo) * self.rate, self.rate))
-                half = min(0.5 * keep / self.rate, 0.49 / D)
-                g = fir.gain(np.linspace(-half, half, PTS))
-                s = Snip(s0 - self.origin, iq, D, nu, half, lo, hi, 1.0 / np.maximum(g, 0.25), fir, ref)
+                bw = round((hi - lo) * self.rate, 3)
+                sh = _shape(self.cfg.keep_hz(bw, self.rate, D), self.rate, self.cfg.taps(bw, self.rate), D)
+                s = Snip(s0 - self.origin, iq, D, nu, sh.half, lo, hi, sh.eq, sh, ref)
             new.append((i, s))
         self._decide([s for _, s in new])
         dirty = set()
@@ -177,23 +188,14 @@ class SnippetStream(CaptureIQ):
             other[i] = False
             if not other.any():
                 continue
-            reach = s.fold.c + 2.2 / s.fold.taps                   # beyond this the low-pass is at its stop band (-50 dB and less)
-            K = min(int(math.ceil((reach + s.half) * s.D)), s.D // 2 + 1)
-            if K < 1:
-                continue
-            ks = np.concatenate([np.arange(-K, 0), np.arange(1, K + 1)]) / s.D
-            f = np.linspace(-s.half, s.half, PTS)
-            src = f[:, None] + ks[None, :]
-            g2 = (s.fold.gain(src) * s.eq[:, None]) ** 2
-            on = g2 > 1e-5                                         # (below: the stop band)
-            if not on.any():
+            row, src, g2 = s.fold.images
+            if not len(row):
                 continue
             if power is None:
                 power = self._powers(new)
-            at = (s.nu + src[on] + 0.5) % 1.0 - 0.5
+            at = (s.nu + src + 0.5) % 1.0 - 0.5
             js = np.flatnonzero(other)
-            hits = (at[:, None] >= lo[js]) & (at[:, None] <= hi[js]) & (g2[on][:, None] * power[js] > thr * power[i])
-            row = np.nonzero(on)[0]
+            hits = (at[:, None] >= lo[js]) & (at[:, None] <= hi[js]) & (g2[:, None] * power[js] > thr * power[i])
             for b in np.flatnonzero(hits.any(axis=0)):
                 bad = np.zeros(PTS, bool)
                 bad[row[hits[:, b]]] = True
@@ -405,7 +407,7 @@ class _SnippetChannelizer(Channelizer):
             ce = to_host(xp.take_along_axis(cum[: len(js)], xp.asarray(np.maximum(edges, 0)), axis=1)) * (edges >= 0)
             for r, (s, m0, m1, _, n_b, _) in enumerate(js):
                 if n_b >= 64 and m1 - m0 >= 32:
-                    dens.append(float(np.min(np.diff(ce[r]) / np.maximum(np.diff(edges[r]), 1) / s.noise_shape())) / (m1 - m0))
+                    dens.append(float(np.min(np.diff(ce[r]) / np.maximum(np.diff(edges[r]), 1) / s.fold.noise)) / (m1 - m0))
         return (idx.reshape(-1), out.reshape(-1)), dens
 
     def _learn_floor(self, dens: list) -> None:
@@ -427,7 +429,7 @@ class _SnippetChannelizer(Channelizer):
                 self._looking = False
         if self.floor is None:
             xp = self.xp
-            p = [float((xp.abs(xp.asarray(s.iq)) ** 2).mean()) / (float(np.mean(s.noise_shape())) if s.fold is not None else 1.0) for s in list(self.st.snips)[:16]]
+            p = [float((xp.abs(xp.asarray(s.iq)) ** 2).mean()) / (float(np.mean(s.fold.noise)) if s.fold is not None else 1.0) for s in list(self.st.snips)[:16]]
             self.floor = min((v for v in p if v > 0), default=None)
 
     def _fill(self, x, here: list, c: int, k: int) -> None:
