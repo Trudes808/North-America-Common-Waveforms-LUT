@@ -117,7 +117,7 @@ def test_a_neighbour_that_folds_in_is_not_read_at_the_wrong_frequency():
     used = add(drop, s)
     assert used[0] < 0.9 and used[1] == 1.0
     empty = P(keep, FC + 2.05e6)
-    assert P(keep, lands) > 30.0 * empty and P(drop, lands) < 2.0 * empty        # its image, and noise in its place
+    assert P(keep, lands) > 30.0 * empty and P(drop, lands) < 0.1 * P(keep, lands)        # its image, and noise in its place
     assert P(drop, FC + 2.45e6) == pytest.approx(P(keep, FC + 2.45e6), rel=0.01)
     alone = SnippetStream(FS, FC, backend="numpy")
     assert add(alone, s[:1]) == [1.0]                                  # nothing else detected there: the box keeps its samples

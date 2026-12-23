@@ -30,27 +30,45 @@ from ...core.channelizer import CHUNK, GUARD, HOP, Channelizer, _fft_row
 from .snipper import Fir, SnipperConfig, mixer_offset
 
 PTS = 65                                     # points across a snippet's pass band at which its use is decided
-SEG = 1 << 13                                # length of a tile of the noise that fills the gaps
-COLS = 1024                                  # ... and its frequency columns
+HOLE_MAX = 0.2                               # a box that would lose more of its band than this to a neighbour's image is left out while that is on
+SEG = COLS = 1 << 10                         # a tile of the noise that fills the gaps: SEG samples by 1 / COLS of the band (a detector row is no shorter,
+                                             # a detector column no narrower: no box is smaller than a tile)
 FOREVER_S = 1.0e7
 
 
 class Snip:
     """One snippet as the stream holds it. Times in full-rate samples from the stream's start, frequencies in cycles per sample."""
 
-    __slots__ = ("s0", "n", "D", "nu", "half", "lo", "hi", "t1", "iq", "use", "eq", "fold", "ref", "nbytes", "cuts", "_shape")
+    __slots__ = ("s0", "n", "D", "nu", "half", "lo", "hi", "t1", "iq", "eq", "fold", "ref", "nbytes", "parts", "_shape")
 
-    def __init__(self, s0, iq, D, nu, half, lo, hi, use, eq, fold, ref):
+    def __init__(self, s0, iq, D, nu, half, lo, hi, eq, fold, ref):
         self.s0, self.iq, self.D, self.nu, self.half, self.lo, self.hi = int(s0), iq, int(D), float(nu), float(half), float(lo), float(hi)
         self.n = len(iq)
         self.t1 = self.s0 + self.n * self.D
-        self.use, self.eq, self.fold, self.ref = use, eq, fold, ref
+        self.eq, self.fold, self.ref = eq, fold, ref
         self.nbytes = int(iq.nbytes)
-        self.cuts = []                       # [(s, e)] full-rate samples not used (another snippet holds them)
+        self.parts = [(0, self.n, np.ones(PTS, bool))]             # [(first sample, last + 1, which frequencies are used)]
         self._shape = None
 
     def pts(self) -> np.ndarray:
         return self.nu + np.linspace(-self.half, self.half, PTS)
+
+    def without(self, t0: int, t1: int, bad: np.ndarray) -> None:
+        """Between these full-rate samples the frequencies `bad` are not used."""
+        a, b = (min(self.n, max(0, -(-(t - self.s0) // self.D))) for t in (t0, t1))
+        if b <= a or not bad.any():
+            return
+        out = []
+        for x, y, use in self.parts:
+            u, v = max(x, a), min(y, b)
+            if v <= u or not (use & bad).any():
+                out.append((x, y, use))
+                continue
+            out += [q for q in ((x, u, use), (u, v, use & ~bad), (v, y, use)) if q[1] > q[0]]
+        self.parts = out
+
+    def used(self) -> float:
+        return sum((b - a) * float(u.mean()) for a, b, u in self.parts) / max(self.n, 1)
 
     def noise_shape(self) -> np.ndarray:
         """Noise power per sample in each sixteenth of the pass band, over that of the full-rate stream: what the low-pass lets through,
@@ -118,19 +136,19 @@ class SnippetStream(CaptureIQ):
             D = max(1, int(round(self.rate / r)))
             lo, hi = ((min(b[0] for b in boxes) - self.fc) / self.rate, (max(b[1] for b in boxes) - self.fc) / self.rate) if boxes else (-0.5, 0.5)
             if D == 1 and abs(fc - self.fc) < 1e-6 * self.rate:    # time-only: the band as it came
-                s = Snip(s0 - self.origin, iq, 1, 0.0, 0.5, -0.5, 0.5, np.ones(PTS, bool), np.ones(PTS), None, ref)
+                s = Snip(s0 - self.origin, iq, 1, 0.0, 0.5, -0.5, 0.5, np.ones(PTS), None, ref)
             else:
                 nu = mixer_offset(fc - self.fc, self.rate)
                 keep = self.cfg.keep_hz((hi - lo) * self.rate, self.rate, D)
                 fir = Fir(keep, self.rate, self.cfg.taps((hi - lo) * self.rate, self.rate))
                 half = min(0.5 * keep / self.rate, 0.49 / D)
                 g = fir.gain(np.linspace(-half, half, PTS))
-                s = Snip(s0 - self.origin, iq, D, nu, half, lo, hi, np.ones(PTS, bool), 1.0 / np.maximum(g, 0.25), fir, ref)
+                s = Snip(s0 - self.origin, iq, D, nu, half, lo, hi, 1.0 / np.maximum(g, 0.25), fir, ref)
             new.append((i, s))
         self._decide([s for _, s in new])
         dirty = set()
         for i, s in new:
-            out[i] = float(s.use.mean())
+            out[i] = s.used()
             self.snips.append(s)
             self.held_bytes += s.nbytes
             self.newest = max(self.newest, s.t1)
@@ -144,7 +162,8 @@ class SnippetStream(CaptureIQ):
         return out
 
     def _decide(self, new: list) -> None:
-        """Which frequencies of each snippet of a frame are used: not those a neighbour folds into, and each piece of the band once."""
+        """Which frequencies of each snippet of a frame are used, and when: not those a neighbour folds into while it is on, and every piece of
+        the band once where boxes overlap (the wider one keeps it)."""
         if len(new) < 2:
             return
         lo, hi = np.array([s.lo for s in new]), np.array([s.hi for s in new])
@@ -172,27 +191,27 @@ class SnippetStream(CaptureIQ):
             if power is None:
                 power = self._powers(new)
             at = (s.nu + src[on] + 0.5) % 1.0 - 0.5
-            hit = np.zeros(on.shape, bool)
-            hit[on] = ((at[:, None] >= lo[other]) & (at[:, None] <= hi[other]) & (g2[on][:, None] * power[other] > thr * power[i])).any(axis=1)
-            s.use = s.use & ~hit.any(axis=1)
-        # overlapping boxes: the wider one keeps the band
+            js = np.flatnonzero(other)
+            hits = (at[:, None] >= lo[js]) & (at[:, None] <= hi[js]) & (g2[on][:, None] * power[js] > thr * power[i])
+            row = np.nonzero(on)[0]
+            for b in np.flatnonzero(hits.any(axis=0)):
+                bad = np.zeros(PTS, bool)
+                bad[row[hits[:, b]]] = True
+                if bad.mean() > HOLE_MAX:                          # a signal with a large hole in it is not that signal any more: a packet can
+                    bad[:] = True                                  # pass for another one's
+                s.without(int(t0[js[b]]), int(t1[js[b]]), bad)
         order = sorted(range(len(new)), key=lambda i: -new[i].half)
         for a, i in enumerate(order):
             s = new[i]
             for j in order[:a]:
                 w = new[j]
-                ov = min(s.t1, w.t1) - max(s.s0, w.s0)
-                if ov <= 0 or (w.fold is not None and abs((s.nu - w.nu + 0.5) % 1.0 - 0.5) >= s.half + w.half):
+                if min(s.t1, w.t1) <= max(s.s0, w.s0) or (w.fold is not None and abs((s.nu - w.nu + 0.5) % 1.0 - 0.5) >= s.half + w.half):
                     continue
                 x = ((s.pts() - w.nu + 0.5) % 1.0 - 0.5) / max(w.half, 1e-12)
-                inside = np.ones(PTS, bool) if w.fold is None else \
-                    (np.abs(x) <= 1.0) & w.use[np.clip(np.round((x + 1.0) * 0.5 * (PTS - 1)), 0, PTS - 1).astype(int)]
-                if not inside.any():
-                    continue
-                if ov >= 0.5 * (s.t1 - s.s0):
-                    s.use = s.use & ~inside
-                elif s.use.any() and inside[s.use].mean() > 0.8:
-                    s.cuts.append((max(s.s0, w.s0), min(s.t1, w.t1)))
+                inside = np.abs(x) <= 1.0 if w.fold is not None else np.ones(PTS, bool)
+                at = np.clip(np.round((x + 1.0) * 0.5 * (PTS - 1)), 0, PTS - 1).astype(int)
+                for u, v, use in w.parts:
+                    s.without(w.s0 + u * w.D, w.s0 + v * w.D, inside & (use[at] if w.fold is not None else True))
 
     def _powers(self, new: list) -> np.ndarray:
         """Mean power of each snippet (of some 4,000 of its samples: one short reduction each, one transfer for all)."""
@@ -261,37 +280,41 @@ class _SnippetChannelizer(Channelizer):
     def _build(self, k: int):
         xp = self.xp
         c = k * HOP - GUARD
-        here = [s for s in self.st.snips if s.t1 > c and s.s0 < c + CHUNK and s.use.any()]
+        here = []                                                  # (snippet, first sample, last + 1, frequencies used), in this chunk
+        for s in self.st.snips:
+            if s.t1 <= c or s.s0 >= c + CHUNK:
+                continue
+            for a, b, use in s.parts:
+                m0, m1 = max(a, -(-(c - s.s0) // s.D)), min(b, -(-(c + CHUNK - s.s0) // s.D))
+                if m1 > m0 and use.any():
+                    here.append((s, m0, m1, use))
         self.stats["built"] += 1
         self.stats["noise_only"] += not here
-        wide = [s for s in here if s.D == 1]
-        rows = [s for s in here if s.D > 1]
+        wide = [h for h in here if h[0].D == 1]
         by: dict = {}
-        for s in rows:
-            m0 = max(0, -(-(c - s.s0) // s.D))
-            m1 = min(s.n, -(-(c + CHUNK - s.s0) // s.D))
-            if m1 <= m0:
+        for s, m0, m1, use in here:
+            if s.D == 1:
                 continue
             b0 = int(math.ceil((s.nu - s.half) * CHUNK))
             nb = int(math.floor((s.nu + s.half) * CHUNK)) - b0 + 1
             L = 1 << int(math.ceil(math.log2(max(m1 - m0 + nb, 16))))
             if self.xp is not np and L < CHUNK:                    # on the device launches cost more than samples: few lengths
                 L = max(1 << 12, 1 << (int(math.log2(L)) + 1) // 2 * 2)
-            by.setdefault(L, []).append((s, m0, m1, b0, nb))
+            by.setdefault(L, []).append((s, m0, m1, b0, nb, use))
         parts, dens = [], []
         for L, js in by.items():
             for i in range(0, len(js), max(1, (1 << 25) // L)):
                 p, d = self._czt(js[i: i + max(1, (1 << 25) // L)], L, c, self.floor is None or self.stats["built"] % 8 == 0)
                 parts.append(p)
                 dens += d
-        self.stats["rows"] += len(rows)
+        self.stats["rows"] += len(here) - len(wide)
         x = xp.zeros(CHUNK, dtype=xp.complex64)
         boxed = []
-        for s in wide:
+        for s, m0, m1, use in wide:
             y = x if s.fold is None else xp.zeros(CHUNK, dtype=xp.complex64)
-            dens.append(self._wide(y, s, c))
+            dens.append(self._wide(y, s, m0, m1, c))
             if s.fold is not None:
-                boxed.append((s, y))
+                boxed.append((s, use, y))
         self._learn_floor(dens)
         if self.floor is None and self.st.snips:
             self._first_floor(k)
@@ -299,9 +322,9 @@ class _SnippetChannelizer(Channelizer):
         X = _fft_row(x, xp)
         if X.dtype != xp.complex64:
             X = X.astype(xp.complex64)
-        for s, y in boxed:                                         # not decimated, but low-passed to its box like any other
+        for s, use, y in boxed:                                         # not decimated, but low-passed to its box like any other
             side = (xp.fft.fftfreq(CHUNK) - s.nu + 0.5) % 1.0 - 0.5
-            tab = xp.asarray(np.where(s.use, s.eq, 0.0).astype(np.float32))
+            tab = xp.asarray(np.where(use, s.eq, 0.0).astype(np.float32))
             at = xp.clip(xp.rint((side / s.half + 1.0) * 0.5 * (PTS - 1)), 0, PTS - 1).astype(xp.int32)
             X += _fft_row(y, xp) * (tab[at] * (xp.abs(side) <= s.half)).astype(xp.float32)
         for idx, val in parts:
@@ -314,21 +337,17 @@ class _SnippetChannelizer(Channelizer):
         self.stats["chunk_ffts"] += 1
         return X
 
-    def _wide(self, x, s: Snip, c: int) -> float:
-        """A snippet at the full rate goes back sample by sample (its mixer undone)."""
+    def _wide(self, x, s: Snip, a: int, b: int, c: int) -> float:
+        """Samples [a, b) of a snippet at the full rate go back one by one (its mixer undone). Returns the noise power per sample it shows."""
         xp = self.xp
-        a, b = max(s.s0, c), min(s.t1, c + CHUNK)
-        y = xp.asarray(s.iq[a - s.s0: b - s.s0])
-        for u, v in s.cuts:
-            y = y.copy()
-            y[max(0, u - a): max(0, v - a)] = 0
+        y = xp.asarray(s.iq[a:b])
         if s.nu:
-            y = y * xp.exp(2j * np.pi * ((s.nu * xp.arange(a - s.s0, b - s.s0)) % 1.0)).astype(xp.complex64)
-        x[a - c: b - c] += y
+            y = y * xp.exp(2j * np.pi * ((s.nu * xp.arange(a, b)) % 1.0)).astype(xp.complex64)
+        x[s.s0 + a - c: s.s0 + b - c] += y
         n = min(len(y), 1 << 16)
         if n < 4096:
             return math.nan
-        y = y[:n] if not s.nu else xp.asarray(s.iq[a - s.s0: a - s.s0 + n])                          # (around 0 Hz: its pass band)
+        y = y[:n] if not s.nu else xp.asarray(s.iq[a: a + n])                          # (around 0 Hz: its pass band)
         p = to_host((xp.abs(_fft_row(y, xp)) ** 2)[: n // 256 * 256].reshape(256, -1).mean(axis=1))
         f = np.abs((np.arange(256) + 0.5) / 256.0 - (np.arange(256) >= 128))
         return float(np.percentile(p[f <= 0.8 * s.half], 20)) / n
@@ -341,10 +360,8 @@ class _SnippetChannelizer(Channelizer):
         nm, nb = max(j[2] - j[1] for j in js), max(j[4] for j in js)
         host = not any(on_gpu(j[0].iq) for j in js)
         A = np.zeros((R, L), np.complex64) if host else xp.zeros((R, L), xp.complex64)
-        for r, (s, m0, m1, _, _) in enumerate(js):
+        for r, (s, m0, m1, _, _, _) in enumerate(js):
             A[r, : m1 - m0] = s.iq[m0:m1]
-            for u, v in s.cuts:
-                A[r, max(0, (u - s.s0) // s.D - m0): max(0, (v - s.s0) // s.D - m0)] = 0
         A = xp.asarray(A)
         pad = lambda v, t: xp.asarray(np.array(list(v) + [0] * (R - len(js)), dtype=t)[:, None])                      # noqa: E731
         D = pad([j[0].D for j in js], np.int64)
@@ -353,7 +370,7 @@ class _SnippetChannelizer(Channelizer):
         p0 = pad([j[0].s0 + j[1] * j[0].D - c for j in js], np.int64)
         B, cnt = pad([j[3] for j in js], np.int64), pad([j[4] for j in js], np.int64)
         tab = np.zeros((R, PTS), np.float32)
-        tab[: len(js)] = [np.where(j[0].use, j[0].eq, 0.0) for j in js]
+        tab[: len(js)] = [np.where(j[5], j[0].eq, 0.0) for j in js]
         i, l = xp.arange(nb, dtype=xp.int64)[None, :], xp.arange(L, dtype=xp.int64)[None, :]
         if xp is np:
             from scipy.fft import fft, ifft
@@ -379,7 +396,7 @@ class _SnippetChannelizer(Channelizer):
             cum = xp.cumsum((y.real ** 2 + y.imag ** 2) * (i < cnt), axis=1, dtype=xp.float64)
             edges = np.clip(np.array([[j[4] * q // 16 - 1 for q in range(17)] for j in js]), -1, nb - 1)
             ce = to_host(xp.take_along_axis(cum[: len(js)], xp.asarray(np.maximum(edges, 0)), axis=1)) * (edges >= 0)
-            for r, (s, m0, m1, _, n_b) in enumerate(js):
+            for r, (s, m0, m1, _, n_b, _) in enumerate(js):
                 if n_b >= 64 and m1 - m0 >= 32:
                     dens.append(float(np.min(np.diff(ce[r]) / np.maximum(np.diff(edges[r]), 1) / s.noise_shape())) / (m1 - m0))
         return (idx.reshape(-1), out.reshape(-1)), dens
@@ -411,14 +428,14 @@ class _SnippetChannelizer(Channelizer):
         xp = self.xp
         nseg = CHUNK // SEG
         gap = np.ones((nseg, COLS), dtype=bool)
-        for s in here:
-            a, b = int(round((s.s0 - c) / SEG)), int(round((s.t1 - c) / SEG))
+        for s, m0, m1, use in here:
+            a, b = int(round((s.s0 + m0 * s.D - c) / SEG)), int(round((s.s0 + m1 * s.D - c) / SEG))
             if b <= a:
                 continue
             if s.fold is None:
                 gap[max(a, 0): max(b, 0)] = False
                 continue
-            p = s.pts()[s.use]
+            p = s.pts()[use]
             w = 1.0 / COLS
             n0, n1 = int(math.floor((s.nu - s.half) / w)), int(math.ceil((s.nu + s.half) / w))
             q = (np.arange(n0, n1) + 0.5) * w
@@ -433,7 +450,7 @@ class _SnippetChannelizer(Channelizer):
             else:
                 self._bank = (xp.random.RandomState(20261222).standard_normal(2 * (CHUNK + (1 << 22)), dtype=xp.float32) * np.float32(math.sqrt(0.5))).view(xp.complex64)
         o = (k * 2654435761 + 12345) % (1 << 22)
-        S = self._bank[o: o + CHUNK].reshape(nseg, SEG) * xp.repeat(xp.asarray(gap), SEG // COLS, axis=1)
+        S = self._bank[o: o + CHUNK].reshape(nseg, SEG) * xp.asarray(gap)
         if xp is np:
             from scipy.fft import ifft
         else:

@@ -26,12 +26,13 @@ def time_only(x, rate: float, fc: float, boxes: list, s0: int, n: int, frame: in
 
 
 def cut_frames(x, rate: float, fc: float, boxes: list, mode: str = "frequency", cfg: SnipperConfig = SnipperConfig(), **kw) -> dict:
-    """{frame number: snippets} of boxes [(f_lo, f_hi, t0, dur)] (seconds), each cut at the detector's frame edges."""
+    """{frame number: snippets} of boxes [(f_lo, f_hi, t0, dur)] (seconds), on the detector's rows and cut at its frame edges."""
     FS = frame_geometry(rate)["frame_samples"]
+    row = FS // 512
     out: dict = {}
     for f in range(1, len(x) // FS + 1):
         a0, a1 = (f - 1) * FS, f * FS
-        rows = [(lo, hi, max(int(t * rate), a0), min(int((t + d) * rate), a1)) for lo, hi, t, d in boxes]
+        rows = [(lo, hi, max(int(t * rate / row) * row, a0), min(int(np.ceil((t + d) * rate / row)) * row, a1)) for lo, hi, t, d in boxes]
         rows = [r for r in rows if r[3] - r[2] > 64]
         if not rows:
             continue
