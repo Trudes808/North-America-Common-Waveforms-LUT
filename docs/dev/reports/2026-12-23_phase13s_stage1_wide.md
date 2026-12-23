@@ -197,3 +197,53 @@ Figure: `docs/figures/phase13s_wifi5g_491M.jpg` (opened), the 5300 MHz look on t
 - Beside the files the brief names I touched `tools/unlabelled_account.py` (one heading, "Steady lines of the receiver or of clocks").
 - The first try of my recorder started beside a review job on 2026-12-23 at 03:47; I stopped mine after 15 s and changed the wait to look for processes, not for open handles.
 - Commits carry the session's own attribution lines instead of the round's trailer. No action was refused.
+
+## 6. The merge with `main` (phases 11L and 4A)
+
+`main` `f13e9db` merged in `3b77cd0`; the repair is `864442a`. No textual conflict, but the merged tree did not start.
+
+**What broke.** The plug-in's `_SnippetChannelizer` imports a private FFT helper this package had removed, and it overrode `chunk_fft`. Extraction on the device asks for many
+chunks at once now, through `chunk_ffts`, so the override would have been bypassed even with the import repaired: the bands would have been read from an empty recording, without an error.
+
+**The seam.** `Channelizer.make_spectra(k, n)` is the one place where chunk spectra come from: single and batched, NumPy and CuPy. `chunk_fft` and `chunk_ffts` hold the cache and the counts for everybody; a
+class that overrides either one is refused when it is defined. `chunk_run = 1` is for a source whose chunks must be made one at a time and in order: the snippet stream learns its noise floor from every
+chunk it makes, and may make a later one first. The cache is therefore asked when a chunk's turn comes, not for the whole list beforehand. The forward FFT is public, `fft_row`.
+- `integrations/argus/stream.py`: its `chunk_fft` became `make_spectra`, 9 lines for 18. `pipeline/live_emitters.py` needed nothing: it reads through `chunk_fft`.
+- `tests/dsp/test_channelizer.py`: a source that knows its samples only through the seam, and raises when a recording is read, gives the same bits as the recording through `extract`, `extract_many`, `chunk_fft`,
+  `chunk_ffts`, a `CaptureIQ` around it, `prefetch_cuts` and the live scan, on both backends; the refusal; the chunk made out of turn.
+
+**The plug-in's ledger, before (`main`) and after** (`tools/evaluate_argus_snippets.py`, two loops, budget 1000x, CuPy; waveform, channel, level and identity of every entry, `p13s/ledcmp.py`):
+
+| look | way | entries, `main` / merged | equal | equal with a clock that counts calls |
+|---|---|---|---|---|
+| FM, 50 MSps | full band | 50 / 50 | 50 | 50 of 50 |
+| | recorded snippets | 52 / 52 | 52 | 52 of 52 |
+| | time-only | 51 / 51 | 51 | 51 of 51 |
+| 2.4 GHz, 100 MSps | full band | 155 / **157** | 154 | 158 of 158 |
+| | recorded snippets | 154 / 154 | 154 | 158 of 158 |
+| | time-only | 151 / **157** | 145 | 156 of 156 |
+
+**On the 2.4 GHz look two of the ledgers are not equal, and speed is the reason.** The loop learns what its work costs from the wall clock and sizes and orders its batches by it, so faster code takes other decisions. With the
+clock replaced by one that counts how often it is read (`p13s/vclock.py`, both trees) all 625 entries of the six ledgers are equal; what still differs (`centroid_hz` and `dev_hz` of some entries, a dropped child's edges) differs between two runs of `main` as
+well. At real time the merged tree holds more, not less: 108 against 106 channels at verified or better on the full band (106 against 103 confirmed) and 111 against 99 in time-only mode (108 against 96), in 5.5 s of work against 8.7
+and 6.0 against 7.4. Two runs of `main` at real time agreed with each other.
+
+**What ran on `864442a`** (tree clean; the later commit changes this report only):
+
+| run | result |
+|---|---|
+| fast suite, GPU on / NumPy only | 2,383 passed / 2,083 passed, 300 skipped |
+| nine captures and four derived looks: `legacy` / `batch-numpy` / `batch-cupy-device` | 13 / 13 / 13 passed |
+| nine captures, `batch-cupy` (the derived looks have no such case) | 9 passed |
+| synthetic set: `batch-numpy` / device engine | passed / passed |
+| `tests/test_argus_*.py`, data ones included: GPU / NumPy | 52 passed / 41 passed, 11 skipped |
+| live-loop tests: CuPy / NumPy | 121 passed / 106 passed, 15 skipped |
+| `tests/test_live_emitters.py`, `tests/test_fm_programme.py`: CuPy / NumPy | 32 passed / 29 passed, 3 skipped |
+| `-m "slow or gpu"` on `tests/test_measure_batch.py tests/dsp` | 112 passed (111 and the seam's) |
+| nine wide looks, 50 to 491.52 MSps, against section 4's runs of `f03ef62` | 16,915 of 16,915 boxes equal in every column, 0 fallbacks |
+
+X410 5300 MHz at 491.52 MSps, quiet slot, three runs each, `main` and the merged tree in turn: whole command 31.4 (31.3-36.6) -> 13.1 (12.9-13.1) s, stage 1 25.1 (25.0-29.0) -> 9.1 (8.9-9.1) s. The seam costs nothing measurable.
+
+Nothing under `tests/data` differs from `main`.
+
+**Not run on the merged tree**: the other 52 wide looks; the plug-in's ledger on other looks and its follower and bridge tools; the full negative sets; the synthetic set on `legacy` and `batch-cupy`; anything on a live antenna.
