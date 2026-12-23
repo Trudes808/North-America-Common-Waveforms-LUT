@@ -19,6 +19,8 @@ every run's running mean, flat arrays of (run, stride) step series for the chirp
 """
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 
 from ..backend import to_host, xp_of
@@ -27,7 +29,7 @@ from .fm import inst_freq
 from .peaks import find_peaks
 from .ragged import (bincount_rows, histogram_bins, segment_median_fast, segment_median_sorted, sorted_flat_segments,
                      top_percentiles, uniform_reflect)
-from .segments import run_labels, runs
+from .segments import row_counts, run_labels, runs
 from .spectral import find_lines, psd_welch
 
 MAX_ON = 1 << 21
@@ -196,6 +198,8 @@ def finst_features(yt, fst: float, bw, on, fi=None, max_on: int = MAX_ON, lines:
     of (B,) arrays: measured, dev_std, p90, p99, chirp_rate, chirp_consistency, has_chirp; plus `fsm` (B, N - 1)
     and its mask `inrun` for the level histogram, and `lines` (cyclo.Lines of the transition spectrum)."""
     xp = xp_of(yt)
+    if xp is not np:
+        return _finst_features_device(yt, fst, bw, on, fi, max_on, lines)
     B, N = yt.shape
     bw_h = np.asarray(to_host(bw), dtype=np.float64).reshape(-1)
     w_h = smooth_width(fst, bw_h)
@@ -253,12 +257,86 @@ def finst_features(yt, fst: float, bw, on, fi=None, max_on: int = MAX_ON, lines:
         out["n_transitions"] = nnz
     return out
 
+@lru_cache(maxsize=1)
+def _elementwise():
+    import cupy as cp
+    centred = cp.ElementwiseKernel("float32 fi, int32 lab, raw float32 med", "float32 y", "y = lab >= 0 ? fi - med[lab] : 0.0f;", "nacw_run_centred")
+    step = cp.ElementwiseKernel("raw float32 fic, raw int32 lab, int64 M", "float32 d", """
+        const long long b = i / (M - 1), k = i + b;                              // (B, M - 1) differences of a (B, M) array
+        d = (lab[k] >= 0 && lab[k] == lab[k + 1]) ? fabsf(fic[k + 1] - fic[k]) : 0.0f;""", "nacw_run_steps")
+    level = cp.ElementwiseKernel("float32 d, float32 m", "float32 y", "y = d > 0.0f ? d - m : 0.0f;", "nacw_unmean")
+    return centred, step, level
+
+
+def _finst_features_device(yt, fst: float, bw, on, fi, max_on: int, lines: bool) -> dict:
+    """finst_features on CuPy: the same quantities, over the head of the rows that holds their first `max_on` on-samples (`fsm` and `inrun` end there), the
+    moments and the transition series each in one kernel (phase 13S)."""
+    import cupy as xp
+    from .row_gpu import first_columns, row_sums_of
+    B, N_all = yt.shape
+    bw_h = np.asarray(to_host(bw), dtype=np.float64).reshape(-1)
+    w = xp.asarray(smooth_width(fst, bw_h))
+    n_on = row_counts(on)
+    cut = first_columns(on, max_on)
+    N = max(int(cut.max(initial=0)), min(N_all, 1024))
+    sel = on[:, :N]
+    if not (cut >= N).all():
+        sel = sel & (xp.arange(N, dtype=xp.int64)[None, :] < xp.asarray(cut)[:, None])
+    rowok = n_on >= 256
+    fi = inst_freq(yt[:, :N], fst) if fi is None else xp.ascontiguousarray(fi[:, : N - 1])     # (B, N - 1) float32, angle * (fs / 2 pi)
+    M = N - 1
+    r = runs(sel)
+    del sel
+    keep = ((r.end - r.start) >= 16) & rowok[r.row]
+    row, s, e = r.row[keep], r.start[keep], r.end[keep]
+    L = e - s - 1                                                    # discriminator samples of the run
+    R = int(row.shape[0])
+    nruns = xp.bincount(row, minlength=B) if R else xp.zeros(B, dtype=xp.int64)
+    measured = rowok & (nruns > 0)
+    out = {"measured": measured}
+    if R == 0:
+        nan = xp.full(B, np.nan)
+        out.update({"dev_std": nan, "p90": nan, "p99": nan, "chirp_rate": nan, "chirp_consistency": nan,
+                    "has_chirp": xp.zeros(B, dtype=bool), "fsm": None, "inrun": None,
+                    "lines": Lines(xp.full((B, 4), np.nan), xp.full((B, 4), np.nan), xp.zeros(B, dtype=xp.int64))})
+        return out
+    centred, step, unmean = _elementwise()
+    lab = run_labels(row, s, s + L, (B, M), xp).astype(xp.int32, copy=False)
+    med = segment_median_fast(fi, row, s, s + L)
+    fic = centred(fi, lab.reshape(B, M), med)
+    del fi
+    fsm = _run_smooth(fic, row, s, L, lab, w, xp)
+    # ---- deviation
+    nf, sf = row_sums_of("const bool r = lab[i] >= 0;", ("r ? 1.0 : 0.0", "r ? (double)f[i] : 0.0"), {"f": fsm, "lab": lab}, M, B)
+    nn = xp.maximum(nf, 1.0)
+    sd, = row_sums_of("const double d = lab[i] >= 0 ? (double)f[i] - m[b] : 0.0;", ("d * d",), {"f": fsm, "lab": lab, "m": sf / nn}, M, B)
+    inr = (lab >= 0).reshape(B, M)
+    out["p90"], out["p99"] = top_percentiles(xp.abs(fsm), inr, (90, 99))
+    out["dev_std"] = xp.sqrt(sd / nn)
+    out["fsm"], out["inrun"] = fsm, inr
+    # ---- chirp slope of the long runs
+    out.update(_chirp(fsm, row, s, L, w, fst, B, xp))
+    # ---- symbol-rate line of the frequency transitions (legacy d_full); past the head it is zero, and so is its spectrum
+    if lines:
+        d = step(fic, lab, xp.int64(M), size=B * (M - 1)).reshape(B, M - 1)
+        del fic, lab
+        nz, dm = row_sums_of("const bool z = d[i] > 0.0f;", ("z ? 1.0 : 0.0", "z ? (double)d[i] : 0.0"), {"d": d}, M - 1, B)
+        nnz = nz.astype(xp.int64)
+        d = unmean(d, (dm / xp.maximum(nz, 1.0)).astype(xp.float32)[:, None])
+        f, P = psd_welch(d, fst, db=True, length=N_all - 2)
+        fr, sn, ct = find_lines(f, P, xp.maximum(50.0, xp.asarray(bw_h) / 50.0), fst / 2, max_lines=4)
+        out["lines"] = Lines(fr, sn, xp.where(measured & (nnz >= 1024), ct, 0))
+        out["n_transitions"] = nnz
+    return out
+
 
 def _chirp(fsm, row, s, L, w, fst, B, xp) -> dict:
     """Median chirp slope over the long runs of every row and the median sign consistency (legacy loop over
     strides k = 1, 2, 4, 8, 16: break when the run is shorter than 10 strides or gives fewer than 64 steps, skip a
     zero median, refine the median by a 48-bin histogram of the steps within [0.4, 1.6] x median, keep the last
     stride with the highest consistency)."""
+    if xp is not np:
+        return _chirp_device(fsm, row, s, L, w, fst, B)
     R = int(row.shape[0])
     M = fsm.shape[1]
     wr = w[row]
@@ -331,9 +409,12 @@ def _chirp(fsm, row, s, L, w, fst, B, xp) -> dict:
         e0 = xp.take_along_axis(ed, im[:, None], axis=1)[:, 0]
         e1 = xp.take_along_axis(ed, (im + 1)[:, None], axis=1)[:, 0]
         final[ri] = (xp.float32(0.5) * (e0 + e1)).astype(xp.float32)
-    valid = med != 0
+    return _best_stride(R, K, rr, kk, c, final, med != 0, row, B, xp)
+
+
+def _best_stride(Rc, K, rr, kk, c, final, valid, row, B, xp) -> dict:
+    """The chirp slope and consistency of every row from those of its (run, stride) step series."""
     # best stride per run: the last k with the highest consistency among valid strides
-    Rc = R
     best_c = xp.full(Rc, -np.inf)
     best_m = xp.full(Rc, np.nan)
     have = xp.zeros(Rc, dtype=bool)
@@ -352,6 +433,127 @@ def _chirp(fsm, row, s, L, w, fst, B, xp) -> dict:
     rate, n_r = _padded_median(best_m[have], row[have], B)
     cons, _ = _padded_median(best_c[have], row[have], B)
     return {"chirp_rate": rate, "chirp_consistency": cons, "has_chirp": n_r > 0}
+
+
+_CHIRP_SRC = r"""
+__device__ __forceinline__ long long owner(const long long* first, long long R, long long t) {
+    long long lo = 0, hi = R - 1;
+    while (lo < hi) { const long long m = (lo + hi + 1) / 2; if (first[m] <= t) lo = m; else hi = m - 1; }
+    return lo;
+}
+__device__ __forceinline__ float value(unsigned long long key) {
+    const unsigned int k = (unsigned int)key;
+    return __uint_as_float((k >> 31) ? (k & 0x7FFFFFFFu) : ~k);
+}
+// steps of the smoothed discriminator: f[base + (j + 1) stride] - f[base + j stride], times the rate over the stride; packed for the sort
+extern "C" __global__ void chirp_keys(const float* f, const long long* base, const long long* stride, const float* scale, const long long* off, long long S, long long n,
+                                      unsigned long long* key) {
+    const long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= n) return;
+    const long long q = owner(off, S, t), j = t - off[q];
+    const float* x = f + base[q];
+    const float v = (x[(j + 1) * stride[q]] - x[j * stride[q]]) * scale[q];
+    const unsigned int b = __float_as_uint(v);
+    key[t] = ((unsigned long long)q << 32) | ((b >> 31) ? ~b : (b | 0x80000000u));
+}
+__device__ long long below(const unsigned long long* k, long long n, float x, bool or_equal) {     // how many sorted values are < x (<= x)
+    long long lo = 0, hi = n;
+    while (lo < hi) { const long long m = (lo + hi) / 2; const float v = value(k[m]); if (or_equal ? v <= x : v < x) lo = m + 1; else hi = m; }
+    return lo;
+}
+// of every series: its median, how many steps have the median's sign, and which (sorted) lie strictly between 0.4 and 1.6 times it
+extern "C" __global__ void chirp_stats(const unsigned long long* key, const long long* off, const long long* cnt, long long S, float* med, long long* agree, long long* from,
+                                       long long* nsel, float* lo, float* hi) {
+    const long long q = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (q >= S) return;
+    const unsigned long long* k = key + off[q];
+    const long long n = cnt[q];
+    const float m = (value(k[(n - 1) / 2]) + value(k[n / 2])) * 0.5f, a = (float)(0.4 * (double)m), b = (float)(1.6 * (double)m);
+    med[q] = m;
+    agree[q] = m > 0.0f ? n - below(k, n, 0.0f, true) : m < 0.0f ? below(k, n, 0.0f, false) : below(k, n, 0.0f, true) - below(k, n, 0.0f, false);
+    const long long i0 = below(k, n, m > 0.0f ? a : b, true), i1 = below(k, n, m > 0.0f ? b : a, false);
+    from[q] = i0;
+    nsel[q] = i1 > i0 ? i1 - i0 : 0;
+    lo[q] = i1 > i0 ? value(k[i0]) : 0.0f;
+    hi[q] = i1 > i0 ? value(k[i1 - 1]) : 0.0f;
+}
+// np.histogram(values, 48) in its float32 index arithmetic, with its two corrections by the edges
+extern "C" __global__ void chirp_hist(const unsigned long long* key, const long long* at, const long long* cnt, const long long* first, long long S, long long piece,
+                                      const float* lo, const float* hi, const float* edges, unsigned int* counts) {
+    __shared__ unsigned int h[48];
+    const long long t = blockIdx.x, q = owner(first, S, t), c0 = (t - first[q]) * piece, c1 = c0 + piece < cnt[q] ? c0 + piece : cnt[q];
+    if (threadIdx.x < 48) h[threadIdx.x] = 0;
+    __syncthreads();
+    const unsigned long long* k = key + at[q];
+    const float* e = edges + q * 49;
+    const float l = lo[q], g = hi[q], w = __fsub_rn(g, l);
+    for (long long i = c0 + threadIdx.x; i < c1; i += blockDim.x) {
+        const float v = value(k[i]);
+        if (!(v >= l && v <= g)) continue;
+        long long b = (long long)__fmul_rn(__fdiv_rn(__fsub_rn(v, l), w), 48.0f);
+        if (b > 47) b = 47;
+        if (b < 0) b = 0;
+        if (v < e[b]) b = b > 0 ? b - 1 : 0;
+        if (v >= e[b + 1] && b != 47) b++;
+        atomicAdd(&h[b], 1u);
+    }
+    __syncthreads();
+    if (threadIdx.x < 48 && h[threadIdx.x]) atomicAdd(&counts[q * 48 + threadIdx.x], h[threadIdx.x]);
+}
+"""
+
+
+@lru_cache(maxsize=1)
+def _chirp_module():
+    import cupy as cp
+    return cp.RawModule(code=_CHIRP_SRC, options=("--std=c++17",))
+
+
+def _chirp_device(fsm, row, s, L, w, fst, B) -> dict:
+    """_chirp on CuPy (phase 13S): which runs and strides are looked at, the smoothed histograms and the choice of the stride are small tables, done on the host; the
+    device makes the step series, sorts them once and reads everything else off the sorted values. Host arrays."""
+    import cupy as cp
+    row, s, L, w = (to_host(v) for v in (row, s, L, w))
+    R, M, K = int(row.shape[0]), fsm.shape[1], len(STRIDES)
+    wr = w[row]
+    st = wr[:, None] * np.array(STRIDES, dtype=np.int64)[None, :]
+    nd = (L[:, None] + st - 1) // st - 1
+    ok = (L >= 8 * wr + 16)[:, None] & (L[:, None] >= 10 * st) & (nd >= 64)
+    ok = np.cumprod(ok.astype(np.int8), axis=1).astype(bool)                            # break: a prefix of strides
+    if not ok.any():
+        nan = np.full(B, np.nan)
+        return {"chirp_rate": nan, "chirp_consistency": nan, "has_chirp": np.zeros(B, dtype=bool)}
+    rr, kk = np.nonzero(ok)                                                             # series, run-major
+    S, cnt, stride = int(rr.shape[0]), nd[rr, kk], st[rr, kk]
+    end = np.cumsum(cnt)
+    n = int(end[-1])
+    off, scale = end - cnt, (fst / stride.astype(np.float64)).astype(np.float32)
+    mod = _chirp_module()
+    key = cp.empty(n, dtype=cp.uint64)
+    d_off, d_cnt = cp.asarray(off), cp.asarray(cnt)
+    mod.get_function("chirp_keys")(((n + 255) // 256,), (256,), (cp.ascontiguousarray(fsm), cp.asarray(row[rr] * M + s[rr]), cp.asarray(stride), cp.asarray(scale), d_off,
+                                                                 np.int64(S), np.int64(n), key))
+    key = cp.sort(key)
+    out = [cp.empty(S, dtype=t) for t in (cp.float32, cp.int64, cp.int64, cp.int64, cp.float32, cp.float32)]
+    mod.get_function("chirp_stats")(((S + 63) // 64,), (64,), (key, d_off, d_cnt, np.int64(S), *out))
+    med, agree, at, nsel, lo, hi = (to_host(v) for v in out)
+    final = med.copy()
+    ri = np.flatnonzero(nsel >= 16)
+    if ri.size:
+        lo, hi, nsel = lo[ri], hi[ri], nsel[ri]
+        eq = lo == hi
+        lo, hi = np.where(eq, lo - np.float32(0.5), lo).astype(np.float32), np.where(eq, hi + np.float32(0.5), hi).astype(np.float32)
+        edges = np.ascontiguousarray(np.linspace(lo, hi, 49, dtype=np.float32).T)       # NumPy's float32 linspace
+        piece = 1 << 14
+        parts = (nsel + piece - 1) // piece
+        first = np.cumsum(parts) - parts
+        h = cp.zeros((ri.size, 48), dtype=cp.uint32)
+        mod.get_function("chirp_hist")((int(parts.sum()),), (256,), (key, cp.asarray(off[ri] + at[ri]), cp.asarray(nsel), cp.asarray(first), np.int64(ri.size),
+                                                                     np.int64(piece), cp.asarray(lo), cp.asarray(hi), cp.asarray(edges), h))
+        im = np.argmax(uniform_reflect(to_host(h).astype(np.int64), 5), axis=1)
+        k = np.arange(ri.size)
+        final[ri] = (np.float32(0.5) * (edges[k, im] + edges[k, im + 1])).astype(np.float32)
+    return _best_stride(R, K, rr, kk, agree / cnt.astype(np.float64), final, med != 0, row, B, np)
 
 
 def level_histogram(fsm, inrun, lim_h):

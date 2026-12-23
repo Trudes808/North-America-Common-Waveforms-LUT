@@ -22,7 +22,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from ..backend import on_gpu, xp_of
+from ..backend import on_gpu, to_host, xp_of
 from ._util import float_order_key, key_to_float
 from .segments import run_labels
 
@@ -64,6 +64,10 @@ def sorted_segments(x, row, start, end):
     off = xp.cumsum(L) - L
     if R == 0:
         return xp.zeros(0, dtype=xp.float32), off, L
+    if on_gpu(x):
+        from .seg_gpu import segment_keys
+        keys = xp.sort(segment_keys(x.astype(xp.float32, copy=False), row * N + start, L)[0])
+        return key_to_float(keys & xp.uint64(0xFFFFFFFF), xp), off, L
     lab = run_labels(row, start, end, (B, N), xp)
     sel = xp.nonzero(lab >= 0)[0]
     v = x.reshape(-1)[sel].astype(xp.float32)
@@ -96,61 +100,28 @@ def sorted_flat_segments(values, seg, n_seg: int):
     return key_to_float(keys & xp.uint64(0xFFFFFFFF), xp), off, L
 
 
-def segment_median_fast(x, row, start, end, min_len: int = 4096, step: int = 16, band: float = 0.04):
-    """`segments.segment_median` (np.median per disjoint, row-major segment of a float32 `(B, N)` array, NaN when
-    empty), exact, without sorting the long segments whole: for segments of at least `min_len` samples the 50 +- `band`
-    / 2 % quantiles of a strided subsample bracket the median, the samples below the bracket are only counted and
-    the samples inside it are sorted; a segment whose bracket misses the middle ranks falls back to the full sort, as
-    do the short segments. On NumPy this is `segment_median`."""
+LONG_SEGMENT = 1 << 14             # from here on a segment's ranks are counted (seg_gpu.segment_ranks), below they are sorted
+
+
+def segment_median_fast(x, row, start, end):
+    """`segments.segment_median` (np.median per disjoint, row-major segment of a float32 `(B, N)` array, NaN when empty), exact; on CuPy the long segments'
+    middle samples are found by counting key bits, only the short segments are sorted. On NumPy this is `segment_median`."""
     from .segments import segment_median
     xp = xp_of(x)
-    R = int(row.shape[0])
-    if not on_gpu(x) or R == 0:
+    if not on_gpu(x) or int(row.shape[0]) == 0:
         return segment_median(x, row, start, end)
-    B, N = x.shape
-    L = xp.maximum(end - start, 0).astype(xp.int64)
-    long_ = L >= min_len
-    if not bool(long_.any()):
-        return segment_median(x, row, start, end)
-    out = xp.full(R, np.nan, dtype=xp.float32)
-    short = xp.nonzero(~long_)[0]
-    if short.shape[0]:
-        out[short] = segment_median(x, row[short], start[short], end[short])
-    li = xp.nonzero(long_)[0]
+    L = end - start
+    li = xp.nonzero(L >= LONG_SEGMENT)[0]
     if li.shape[0] == 0:
-        return out
-    r, s, e, Ll = row[li], start[li], end[li], L[li]
-    # subsample of every long segment (every step-th sample), its 48 / 52 % quantiles as the bracket
-    ns = (Ll + step - 1) // step
-    sub_lab = xp.repeat(xp.arange(li.shape[0], dtype=xp.int64), ns)
-    sub_pos = s[sub_lab] + (xp.arange(sub_lab.shape[0], dtype=xp.int64) - (xp.cumsum(ns) - ns)[sub_lab]) * step
-    sv = x[r[sub_lab], sub_pos]
-    vs, off, ln = sorted_flat_segments(sv, sub_lab, int(li.shape[0]))
-    lo_q, hi_q = _pick(vs, off, ln, 50.0 - 100.0 * band / 2, np.float32, xp), _pick(vs, off, ln, 50.0 + 100.0 * band / 2, np.float32, xp)
-    del vs, sv
-    lab = run_labels(r, s, e, (B, N), xp)
-    sel = xp.nonzero(lab >= 0)[0]
-    sl = lab[sel]
-    v = x.reshape(-1)[sel]
-    below = v < lo_q[sl]
-    inband = ~below & (v <= hi_q[sl])
-    n_below = xp.bincount(sl[below], minlength=li.shape[0]).astype(xp.int64)
-    n_band = xp.bincount(sl[inband], minlength=li.shape[0]).astype(xp.int64)
-    k1, k2 = (Ll - 1) // 2, Ll // 2                                   # the middle ranks (ascending)
-    ok = (n_below <= k1) & (n_below + n_band > k2)
-    keep = inband & ok[sl]
-    bv, boff, blen = sorted_flat_segments(v[keep], sl[keep], int(li.shape[0]))
-    M = max(int(bv.shape[0]) - 1, 0)
-    if bv.shape[0]:
-        a = bv[xp.clip(boff + k1 - n_below, 0, M)]
-        b = bv[xp.clip(boff + k2 - n_below, 0, M)]
-        med = ((a + b) * xp.float32(0.5)).astype(xp.float32)
-    else:
-        med = xp.full(li.shape[0], np.nan, dtype=xp.float32)
-    out[li] = xp.where(ok, med, xp.float32(np.nan))
-    bad = xp.nonzero(~ok)[0]
-    if bad.shape[0]:
-        out[li[bad]] = segment_median(x, r[bad], s[bad], e[bad])
+        return segment_median(x, row, start, end)
+    from .seg_gpu import segment_ranks
+    out = xp.full(int(row.shape[0]), np.nan, dtype=xp.float32)
+    si = xp.nonzero(L < LONG_SEGMENT)[0]
+    if si.shape[0]:
+        out[si] = segment_median(x, row[si], start[si], end[si])
+    n = L[li]
+    v = segment_ranks(x, row[li] * x.shape[1] + start[li], n, xp.stack([(n - 1) // 2, n // 2], axis=1))
+    out[li] = ((v[:, 0] + v[:, 1]) * xp.float32(0.5)).astype(xp.float32)
     return out
 
 
@@ -182,59 +153,34 @@ def sort_masked(x, mask):
     return xp.sort(xp.where(mask, x, x.dtype.type(fill)), axis=1), cnt
 
 
-def top_percentiles(x, mask, qs, step: int = 16, spare: float = 4.0):
-    """Exact high percentiles (`np.percentile(row[mask], q)`, float32 interpolation) of every row of a `(B, N)`
-    float32 array without sorting whole rows: a per-row threshold is taken from a strided subsample (every `step`-th
-    selected value, at `spare` times the needed tail fraction), only the values at or above it are sorted, and the
-    order statistics are read from that tail (the values below the threshold are only counted). A row whose tail
-    turns out too short is sorted in full. On NumPy this is `sort_masked` + `ragged_percentile` (np.partition is
-    already linear there). `mask=None` selects everything. Returns a list of (B,) float32 arrays, one per q."""
+def top_percentiles(x, mask, qs, lens=None):
+    """Exact percentiles (`np.percentile(row[mask], q)`, float32 interpolation) of every row of a `(B, N)` float32 array, NaN for a row
+    without samples; `mask=None` selects everything. On CuPy the samples at the two ranks of every percentile are found by counting key bits
+    (order_stats.select_ranks): three reads of the rows, no sort, and a row's result does not depend on the others. On NumPy, and for rows too short
+    to be worth it, this is `sort_masked` + `ragged_percentile`. `lens` (B,) host integers: only that head of every row counts. Returns a list of (B,) float32 arrays, one per q."""
     xp = xp_of(x)
     B, N = x.shape
-    if mask is None:
-        mask = xp.ones((B, N), dtype=bool)
-    if not on_gpu(x) or N < 64 * step or B == 0:
-        s, n = sort_masked(x, mask)
+    if not on_gpu(x) or N < 4096 or B == 0:
+        m = xp.ones((B, N), dtype=bool) if mask is None else mask
+        s, n = sort_masked(x, m if lens is None else m & (xp.arange(N)[None, :] < xp.asarray(lens)[:, None]))
         return [ragged_percentile(s, n, q) for q in qs]
-    x = x.astype(xp.float32, copy=False)
-    n = mask.sum(axis=1).astype(xp.int64)
-    qmin = float(min(qs))
-    frac = min(1.0, spare * (100.0 - qmin) / 100.0)
-    xs, ms = x[:, ::step], mask[:, ::step]
-    ss, ns = sort_masked(xs, ms)
-    thr = ragged_percentile(ss, ns, max(0.0, 100.0 * (1.0 - frac)))
-    del ss
-    cand = mask & (x >= thr[:, None])
-    c = cand.sum(axis=1).astype(xp.int64)
-    k_lo = xp.floor((n - 1).astype(xp.float64) * (qmin / 100.0)).astype(xp.int64)
-    ok = (c >= n - k_lo) & (n > 0) & xp.isfinite(thr)
-    rows, cols = xp.nonzero(cand & ok[:, None])
-    v = x[rows, cols]
-    keys = xp.sort((rows.astype(xp.uint64) << xp.uint64(32)) | float_order_key(v, xp).astype(xp.uint64))
-    vs = key_to_float(keys & xp.uint64(0xFFFFFFFF), xp)
-    cc = xp.where(ok, c, 0)
-    off = xp.cumsum(cc) - cc
-    out = []
-    for q in qs:
-        nn = xp.maximum(n, 1)
-        vi = (nn - 1).astype(xp.float64) * float(np.true_divide(q, 100))
-        prev = xp.floor(vi)
-        top = vi >= (nn - 1).astype(xp.float64)
-        lo = xp.where(top, nn - 1, prev.astype(xp.int64))
-        hi = xp.where(top, nn - 1, prev.astype(xp.int64) + 1)
-        base = off - (n - cc)                        # ascending rank r of the row <-> vs[off + r - (n - c)]
-        M = max(int(vs.shape[0]) - 1, 0)
-        a = vs[xp.clip(base + lo, 0, M)] if vs.shape[0] else xp.zeros(B, xp.float32)
-        b = vs[xp.clip(base + hi, 0, M)] if vs.shape[0] else xp.zeros(B, xp.float32)
-        g = xp.where(top, 0.0, vi - prev)
-        res = _lerp_np(a, b, g, np.float32, xp)
-        out.append(xp.where(n > 0, res, xp.float32(np.nan)))
-    bad = xp.nonzero(~ok & (n > 0))[0]
-    if bad.shape[0]:                                   # threshold too high for these rows: sort them in full
-        s, nb = sort_masked(x[bad], mask[bad])
-        for i, q in enumerate(qs):
-            out[i][bad] = ragged_percentile(s, nb, q)
-    return out
+    from .order_stats import select_ranks
+    place: list = []
+
+    def ranks_of(n):
+        m = np.maximum(n, 1)
+        cols = []
+        for q in qs:                                                            # NumPy's index arithmetic (`_pick`)
+            vi = (m - 1).astype(np.float64) * float(np.true_divide(q, 100))
+            prev = np.floor(vi)
+            top = vi >= (m - 1).astype(np.float64)
+            place.append(np.where(top, 0.0, vi - prev))
+            lo = np.where(top, m - 1, prev.astype(np.int64))
+            cols += [lo, np.where(top, m - 1, lo + 1)]
+        return np.stack(cols, axis=1)
+    v, n = select_ranks(x, mask, ranks_of, lens)
+    v = to_host(v)                                                              # a few numbers per row: interpolated on the host
+    return [xp.asarray(np.where(n > 0, _lerp_np(v[:, 2 * k], v[:, 2 * k + 1], g, np.float32, np), np.float32(np.nan))) for k, g in enumerate(place)]
 
 
 def ragged_percentile(s, n, q):

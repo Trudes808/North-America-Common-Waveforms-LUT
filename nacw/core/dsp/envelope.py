@@ -24,7 +24,7 @@ from ..backend import on_gpu, xp_of
 from ._util import fft_of
 from .peaks import find_peaks, select_greedy
 from .ragged import ragged_median, segment_percentile, sort_masked, sorted_segments, top_percentiles
-from .segments import pad_ragged, run_labels, runs, segment_sum
+from .segments import pad_ragged, row_counts, run_labels, runs, segment_sum
 
 ENV_GRID_S = 10e-6
 
@@ -124,11 +124,15 @@ def envelope_stats(a, p, on, noise_lin, min_run: int = 16, max_runs: int = 400) 
     nl = xp.asarray(noise_lin, dtype=xp.float64).reshape(-1)
     r = runs(on)
     L = r.end - r.start
-    k = (L >= min_run) & (on.sum(axis=1) >= 64)[r.row]
+    k = (L >= min_run) & (row_counts(on) >= 64)[r.row]
     row, s, e = r.row[k], r.start[k], r.end[k]
     L = (e - s).astype(xp.float64)
-    sa = segment_sum(a, row, s, e)
-    sp = segment_sum(p, row, s, e)
+    if xp is np:
+        sa, sp = segment_sum(a, row, s, e), segment_sum(p, row, s, e)
+    else:                                                     # `a` may be the complex band: |y| is formed in the kernel
+        from .seg_gpu import segment_sums_of
+        amp = "(double)abs(a[i])" if xp.iscomplexobj(a) else "(double)a[i]"
+        sa, sp = segment_sums_of("", (amp, "(double)p[i]"), {"a": a, "p": p}, row * N + s, e - s)
     ma = sa / xp.maximum(L, 1)
     p_on = sp / xp.maximum(L, 1)
     rho = (p_on - nl[row]) / xp.maximum(nl[row], 1e-30)
@@ -150,14 +154,18 @@ def envelope_stats(a, p, on, noise_lin, min_run: int = 16, max_runs: int = 400) 
         return {"cv": nan, "cv_corr": nan, "kurt": nan, "papr_db": nan, "rho_median": nan, "rho_max": nan,
                 "n": xp.zeros(B, dtype=xp.int64)}
     # second pass: central moments around every run's mean
-    lab = run_labels(row, s, e, (B, N), xp)
-    inr = lab >= 0
-    labc = xp.maximum(lab, 0)
-    dev = xp.where(inr, a.reshape(-1).astype(xp.float64) - ma[labc], 0.0).reshape(B, N)
-    d2 = dev * dev
-    m2 = segment_sum(d2, row, s, e) / L
-    m4 = segment_sum(d2 * d2, row, s, e) / L
-    del dev, d2
+    if xp is np:
+        lab = run_labels(row, s, e, (B, N), xp)
+        inr = lab >= 0
+        labc = xp.maximum(lab, 0)
+        dev = xp.where(inr, a.reshape(-1).astype(xp.float64) - ma[labc], 0.0).reshape(B, N)
+        d2 = dev * dev
+        m2 = segment_sum(d2, row, s, e) / L
+        m4 = segment_sum(d2 * d2, row, s, e) / L
+        del dev, d2
+    else:
+        m2, m4 = segment_sums_of(f"const double d = {amp} - ma[q], d2 = d * d;", ("d2", "d2 * d2"), {"a": a, "ma": ma}, row * N + s, e - s)
+        m2, m4 = m2 / L, m4 / L
     std = xp.sqrt(m2)
     cv = std / xp.maximum(ma, 1e-9)
     cvc = xp.sqrt(xp.maximum(cv * cv - 1.0 / (2.0 * rho), 0.0))
@@ -242,10 +250,14 @@ def on_cv(pw, fs: float, start_s, dur_s, count, t0, max_bursts: int = 2000, amp=
     ok = valid & (i1 - i0 >= 3) & (i1 <= N) & (i0 >= 0)
     rows = xp.broadcast_to(xp.arange(B, dtype=xp.int64)[:, None], i0.shape)
     r, s, e = rows[ok], i0[ok], i1[ok]
-    a = xp.sqrt(pw) if amp is None else amp
-    a64 = a.astype(xp.float64)
-    sa = SegmentSums(a64)(r, s, e)
-    sa2 = SegmentSums(a64 * a64)(r, s, e)
+    if xp is np or amp is not None:
+        a = xp.sqrt(pw) if amp is None else amp
+        a64 = a.astype(xp.float64)
+        sa = SegmentSums(a64)(r, s, e)
+        sa2 = SegmentSums(a64 * a64)(r, s, e)
+    else:
+        from .seg_gpu import segment_sums_of
+        sa, sa2 = segment_sums_of("const double v = (double)sqrtf(p[i]);", ("v", "v * v"), {"p": pw}, r * N + s, e - s)
     L = (e - s).astype(xp.float64)
     m = sa / L
     var = xp.maximum(sa2 / L - m * m, 0.0)
@@ -257,8 +269,11 @@ def on_cv(pw, fs: float, start_s, dur_s, count, t0, max_bursts: int = 2000, amp=
 def modulation_moments(a, p, on, max_n: int = 1 << 21) -> dict:
     """Envelope statistics over the on-samples of every row (the first `max_n`): env_cv (std / mean of |y|),
     env_kurt (excess kurtosis), papr_db (99.9th percentile of |y|^2 over its mean, dB). Returns (B,) arrays plus
-    `sel` (the samples used) and `n`."""
+    `sel` (the samples used, (B, C): no row uses a sample from column C on) and `n`. On CuPy C is where the last row has its `max_n` samples, so a
+    recording that is on all the time costs its first 2 Mi samples, not its length; `a` may be the complex band there (|y| is formed in the kernel)."""
     xp = xp_of(a)
+    if xp is not np:
+        return _modulation_moments_device(a, p, on, max_n)
     sel = on & (xp.cumsum(on, axis=1) <= max_n)
     n = sel.sum(axis=1).astype(xp.int64)
     nn = xp.maximum(n, 1).astype(xp.float64)
@@ -277,7 +292,38 @@ def modulation_moments(a, p, on, max_n: int = 1 << 21) -> dict:
             "papr_db": papr, "sel": sel, "n": n}
 
 
+def _modulation_moments_device(a, p, on, max_n: int) -> dict:
+    import cupy as cp
+    from .row_gpu import first_columns, row_sums_of
+    B, N = a.shape
+    cut = first_columns(on, max_n)
+    C = int(cut.max())
+    whole = bool((cut == N).all())
+    arrays = {"a": a, "p": p, "on": on, "cut": cp.asarray(cut)}
+    amp = "abs(a[i])" if cp.iscomplexobj(a) else "a[i]"
+    gate = f"const bool s = on[i] && j < cut[b]; const double v = s ? (double)({amp}) : 0.0;"
+    n, sa, sp = row_sums_of(gate, ("s ? 1.0 : 0.0", "v", "s ? (double)p[i] : 0.0"), arrays, C, B, N)
+    nn = cp.maximum(n, 1.0)
+    ma = sa / nn
+    s2, s4 = row_sums_of(gate + " const double d = s ? v - ma[b] : 0.0, d2 = d * d;", ("d2", "d2 * d2"), {**arrays, "ma": ma}, C, B, N)
+    var, m4 = s2 / nn, s4 / nn
+    std = cp.sqrt(var)
+    p999 = top_percentiles(p.astype(cp.float32, copy=False), on, (99.9,), None if whole else cut)[0]
+    papr = _db32(p999, cp).astype(cp.float64) - _db32((sp / nn).astype(cp.float32), cp).astype(cp.float64)
+    sel = on[:, :C]
+    if not (cut == C).all():
+        sel = sel & (cp.arange(C, dtype=cp.int64)[None, :] < arrays["cut"][:, None])
+    return {"env_cv": std / cp.maximum(ma, 1e-9), "env_kurt": m4 / cp.maximum(var * var, 1e-18) - 3.0,
+            "papr_db": papr, "sel": sel, "n": n.astype(cp.int64)}
+
+
 def _masked_median32(P, m):
+    if on_gpu(P) and P.shape[1] >= 4096:
+        from .order_stats import select_ranks
+        xp = xp_of(P)
+        v, n = select_ranks(P, m, lambda n: np.stack([(n - 1) // 2, n // 2], axis=1))
+        n = xp.asarray(n)
+        return xp.where(n > 0, xp.where(n % 2 == 1, v[:, 0], (v[:, 0] + v[:, 1]) / xp.float32(2)), xp.float32(np.nan)), n
     s, c = sort_masked(P, m)
     return ragged_median(s, c), c
 

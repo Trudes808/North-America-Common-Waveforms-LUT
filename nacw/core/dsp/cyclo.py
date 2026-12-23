@@ -59,16 +59,13 @@ def rate_spectra(y, fs: float, bw=None, on=None, which=("abs2", "sq", "quad"), k
         return out
     fmin = xp.maximum(50.0, per_row(0.0 if bw is None else bw, B, xp) / 50.0)
     fmax = fs / 2
-    yy = y2.astype(xp.complex64) if on is None else xp.where(on.reshape(B, N), y2, 0).astype(xp.complex64)
-    if "abs2" in which:
-        z1 = (xp.abs(yy) ** 2).astype(xp.float32)
-        z1 = z1 - z1.mean(axis=1, keepdims=True, dtype=xp.float64).astype(xp.float32)
-        out["abs2"] = _lines(z1, fs, fmin, fmax, 4, keep_spectra)
-    z2 = (yy * yy).astype(xp.complex64)
-    if "sq" in which:
-        out["sq"] = _lines(z2, fs, 0.0, fmax, 6, keep_spectra)
-    if "quad" in which:
-        out["quad"] = _lines((z2 * z2).astype(xp.complex64), fs, 0.0, fmax, 4, keep_spectra)
+    gate = None if on is None else on.reshape(B, N)
+    # the three spectra come from one array: on NumPy psd_welch forms |y|^2, y^2 and y^4 itself, on CuPy inside its first kernel
+    for key, lo, k in (("abs2", fmin, 4), ("sq", 0.0, 6), ("quad", 0.0, 4)):
+        if key in which:
+            f, P = psd_welch(y2, fs, db=True, source=key, on=gate)
+            fr, sn, ct = find_lines(f, P, lo, fmax, max_lines=k)
+            out[key] = Lines(fr, sn, ct, f if keep_spectra else None, P if keep_spectra else None)
     for key, name in (("sq", "sq_spacing_hz"), ("quad", "quad_spacing_hz")):
         if key in out:
             L = out[key]

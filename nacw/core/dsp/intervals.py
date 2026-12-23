@@ -69,3 +69,22 @@ def bursts_in_flat(row, start_s, dur_s, iv_row, iv_lo, iv_hi, n_rows: int):
     n_lo = segmented_searchsorted(iv_lo.astype(xp.float64), off, cnt, e, row, side="left")
     n_hi = segmented_searchsorted(iv_hi.astype(xp.float64), off, cnt, s, row, side="right")
     return n_lo > n_hi
+
+
+_RESAMPLE = None
+
+
+def resample_mask(mask, n: int, step: float):
+    """`(B, n)` mask: column j holds the `(B, M)` mask's column min(int(j * step), M - 1), the nearest earlier sample at another rate."""
+    xp = xp_of(mask)
+    B, M = mask.shape
+    if xp is np:
+        return mask[:, np.minimum((np.arange(n, dtype=np.float64) * step).astype(np.int64), M - 1)]
+    global _RESAMPLE
+    if _RESAMPLE is None:
+        import cupy as cp
+        _RESAMPLE = cp.ElementwiseKernel("raw bool m, int64 n, int64 M, float64 step", "bool y", """
+            const long long b = i / n;
+            long long k = (long long)((double)(i - b * n) * step);
+            y = m[b * M + (k < M - 1 ? k : M - 1)];""", "nacw_resample_mask")
+    return _RESAMPLE(xp.ascontiguousarray(mask), np.int64(n), np.int64(M), np.float64(step), size=B * n).reshape(B, n)

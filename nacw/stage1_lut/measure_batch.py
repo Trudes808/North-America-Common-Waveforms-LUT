@@ -44,7 +44,7 @@ from ..core.dsp import burst_scales, envelope, finst, intervals
 from ..core.dsp import fm as dfm
 from ..core.dsp.cyclo import rate_spectra
 from ..core.dsp.ofdm import cp_autocorr
-from ..core.dsp.segments import compact, row_percentiles
+from ..core.dsp.segments import compact, row_counts, row_percentiles
 from ..core.dsp.spectral import legacy_nperseg, psd_freqs, psd_welch
 from ..core.tracks import Track
 from . import measure as legacy
@@ -501,8 +501,8 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
         toff = xp.asarray(t0s)
         pw = dfm.power(Y)
         p = dfm.power(Yt)
-        fine = burst_scales.detect_burst_scales(pw, fs, nl_w, {"fine": FINE}, t_offset=toff)["fine"]
-        tight = burst_scales.detect_burst_scales(p, fst, nl_t, tight_scales(fst), t_offset=toff, masks=("coarse",))
+        fine = burst_scales.detect_burst_scales(pw, fs, nl_w, {"fine": FINE}, t_offset=toff, padded=False)["fine"]
+        tight = burst_scales.detect_burst_scales(p, fst, nl_t, tight_scales(fst), t_offset=toff, masks=("coarse",), padded=False)
         coarse, packet, frame = tight["coarse"], tight["packet"], tight["frame"]
         on_band = coarse.on
         own = np.array([(t.persistence < 0.75 or t.duty < 0.5) and bw <= 5e6 for t, bw in zip(tr, bws)])
@@ -544,10 +544,9 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
         gd, ga, n_gd, n_ga, ocv, n_ocv = (_h(v) for v in (gd, ga, n_gd, n_ga, ocv, n_ocv))
         per, per_h, per_n = (_h(v) for v in envelope.envelope_periods(on_band, fst, p))
         # the coarse gate at the wide rate (nearest earlier tight sample) and the fallbacks of the legacy code
-        idx = xp.minimum((xp.arange(N, dtype=xp.float64) * (fst / fs)).astype(xp.int64), Nt - 1)
-        on_w = on_c[:, idx]
-        on_w = xp.where((on_w.sum(axis=1) < 256)[:, None], True, on_w)
-        on_t = xp.where((on_c.sum(axis=1) < 128)[:, None], True, on_c)
+        on_w = intervals.resample_mask(on_c, N, fst / fs)
+        on_w = xp.where((row_counts(on_w) < 256)[:, None], True, on_w)
+        on_t = xp.where((row_counts(on_c) < 128)[:, None], True, on_c)
     for i, s in enumerate(sdws):
         s["own_regions_only"] = bool(own[i])
         s["fine"] = {"duty": round(float(Hf.duty[i]), 4), "thr_db": round(float(Hf.thr_db[i]), 1), "fs_hz": fs,
@@ -603,9 +602,7 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
 
     # ---------------------------------------------------------------- modulation features (wide band, on-samples)
     with T("modulation"):
-        a = xp.abs(Y).astype(xp.float32)
-        mm = envelope.modulation_moments(a, pw, on_w)
-        del a
+        mm = envelope.modulation_moments(xp.abs(Y).astype(xp.float32) if xp is np else Y, pw, on_w)
         sel, n_sel = mm["sel"], _h(mm["n"])
         MM = {k: _h(mm[k]) for k in ("env_cv", "env_kurt", "papr_db")}
         shape = [None] * B
@@ -618,7 +615,7 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
         part_rows = np.flatnonzero(~full & (n_sel >= 256))
         if part_rows.size:
             sel_p = sel[xp.asarray(part_rows)]
-            Yc, cnt = compact(Y[xp.asarray(part_rows)], sel_p, fill=np.complex64(0))
+            Yc, cnt = compact(Y[xp.asarray(part_rows), : sel.shape[1]], sel_p, fill=np.complex64(0))
             del sel_p
             for npg in np.unique(nps[part_rows]):
                 g = np.flatnonzero(nps[part_rows] == npg)
@@ -651,9 +648,7 @@ def _measure_batch(items, ch: Channelizer, cap_rate: float, cap_fc: float, want_
 
     # ---------------------------------------------------------------- tight band: envelope statistics, discriminator
     with T("modulation"):
-        at = xp.abs(Yt).astype(xp.float32)
-        es = envelope.envelope_stats(at, p, on_t, nl_t)
-        del at
+        es = envelope.envelope_stats(xp.abs(Yt).astype(xp.float32) if xp is np else Yt, p, on_t, nl_t)
         ES = {k: _h(v) for k, v in es.items()}
         fx = finst.finst_features(Yt, fst, bw_d, on_t)
         FX = {k: _h(fx[k]) for k in ("measured", "dev_std", "p90", "p99", "chirp_rate", "chirp_consistency", "has_chirp")}

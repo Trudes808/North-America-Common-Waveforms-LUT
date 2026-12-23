@@ -13,6 +13,7 @@ handful of array operations. Ragged per-row results are returned padded with `pa
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
@@ -45,19 +46,29 @@ def runs(mask) -> Runs:
     the run edges, which alternate start, end in row-major order), runs per row by a search of the sorted rows."""
     xp = xp_of(mask)
     B, N = mask.shape
+    if xp is not np:
+        at = xp.flatnonzero(_edge_kernel()(xp.ascontiguousarray(mask), np.int64(N), size=B * (N + 1)))      # start, end, start, end, ... row by row
+        rs = at[0::2] // (N + 1)
+        lo = rs * (N + 1)
+        count = xp.diff(xp.searchsorted(rs, xp.arange(B + 1, dtype=xp.int64))).astype(xp.int64)
+        return Runs(rs, at[0::2] - lo, at[1::2] - lo, count, B, N)
     m = mask.astype(xp.int8)
     z = xp.zeros((B, 1), dtype=xp.int8)
     d = xp.diff(xp.concatenate([z, m, z], axis=1), axis=1)          # (B, N + 1)
-    if xp is np:
-        rs, cs = xp.nonzero(d == 1)
-        _, ce = xp.nonzero(d == -1)
-        rs = rs.astype(xp.int64)
-        count = xp.bincount(rs, minlength=B).astype(xp.int64) if rs.size else xp.zeros(B, dtype=xp.int64)
-        return Runs(rs, cs.astype(xp.int64), ce.astype(xp.int64), count, B, N)
-    re_, ce_ = xp.nonzero(d)                                         # start, end, start, end, ... per row
-    rs = re_[0::2].astype(xp.int64)
-    count = xp.diff(xp.searchsorted(rs, xp.arange(B + 1, dtype=xp.int64))).astype(xp.int64)
-    return Runs(rs, ce_[0::2].astype(xp.int64), ce_[1::2].astype(xp.int64), count, B, N)
+    rs, cs = xp.nonzero(d == 1)
+    _, ce = xp.nonzero(d == -1)
+    rs = rs.astype(xp.int64)
+    count = xp.bincount(rs, minlength=B).astype(xp.int64) if rs.size else xp.zeros(B, dtype=xp.int64)
+    return Runs(rs, cs.astype(xp.int64), ce.astype(xp.int64), count, B, N)
+
+
+@lru_cache(maxsize=1)
+def _edge_kernel():
+    """1 at column j of a (B, N + 1) array where a row of the (B, N) mask changes between columns j - 1 and j (False outside)."""
+    import cupy as cp
+    return cp.ElementwiseKernel("raw bool m, int64 n", "bool y", """
+        const long long b = i / (n + 1), j = i - b * (n + 1), k = b * n + j;
+        y = (j > 0 && m[k - 1]) != (j < n && m[k]);""", "nacw_mask_edges")
 
 
 def runs_to_mask(row, start, end, shape, xp=None):
@@ -111,12 +122,13 @@ def cumsum0(x, dtype=None):
 
 def segment_sum(x, row, start, end, dtype=None):
     """Sum of `x[row, start:end]` for every segment (float64 accumulation: a cumulative sum on NumPy, one warp
-    per segment on CuPy, so the last bits differ between backends)."""
+    per 65,536 samples of a segment on CuPy, so the last bits differ between backends)."""
     xp = xp_of(x)
     if row.size == 0:
         return xp.zeros(0, dtype=dtype or xp.float64)
     if on_gpu(x) and dtype is None and x.dtype in (xp.float32, xp.float64):
-        return _seg_reduce_gpu(x, row, start, end, 0)
+        from .seg_gpu import segment_sums_of
+        return segment_sums_of("", ("(double)x[i]",), {"x": x}, row * x.shape[1] + start, end - start)[0]
     c = cumsum0(x, dtype)
     return c[row, end] - c[row, start]
 
@@ -125,57 +137,6 @@ def segment_mean(x, row, start, end):
     xp = xp_of(x)
     n = xp.maximum(end - start, 1)
     return segment_sum(x, row, start, end) / n
-
-
-_SEG_SRC = r"""
-#include <math_constants.h>
-template <typename T>
-__device__ void seg_reduce(const T* x, const long long* s, const long long* e, long long n_seg, int op, double* out) {
-    long long warp = ((long long)blockIdx.x * blockDim.x + threadIdx.x) >> 5;
-    int lane = threadIdx.x & 31;
-    if (warp >= n_seg) return;                      // whole warps leave together
-    long long a = s[warp], b = e[warp];
-    double acc = op == 0 ? 0.0 : (op == 1 ? -CUDART_INF : CUDART_INF);
-    for (long long i = a + lane; i < b; i += 32) {
-        double v = (double)x[i];
-        acc = op == 0 ? acc + v : (op == 1 ? fmax(acc, v) : fmin(acc, v));
-    }
-    for (int o = 16; o > 0; o >>= 1) {
-        double t = __shfl_down_sync(0xffffffffu, acc, o);
-        acc = op == 0 ? acc + t : (op == 1 ? fmax(acc, t) : fmin(acc, t));
-    }
-    if (lane == 0) out[warp] = acc;
-}
-extern "C" __global__ void seg_reduce_f32(const float* x, const long long* s, const long long* e, long long n, int op, double* out)
-{ seg_reduce<float>(x, s, e, n, op, out); }
-extern "C" __global__ void seg_reduce_f64(const double* x, const long long* s, const long long* e, long long n, int op, double* out)
-{ seg_reduce<double>(x, s, e, n, op, out); }
-"""
-_SEG_MOD = None
-
-
-def _seg_reduce_gpu(x, row, start, end, op: int):
-    """One warp per segment over the flat (B * N) array: 0 sum, 1 max, 2 min; float64 result (exact for max /
-    min of float32 data; the sum is accumulated in float64)."""
-    import cupy as cp
-    global _SEG_MOD
-    if _SEG_MOD is None:
-        _SEG_MOD = cp.RawModule(code=_SEG_SRC, options=("--std=c++14",))
-    B, N = x.shape
-    xf = cp.ascontiguousarray(x)
-    if xf.dtype not in (cp.float32, cp.float64):
-        xf = xf.astype(cp.float32)
-    R = int(row.shape[0])
-    out = cp.empty(R, dtype=cp.float64)
-    if R == 0:
-        return out
-    fs = (row * N + start).astype(cp.int64)
-    fe = (row * N + cp.maximum(end, start)).astype(cp.int64)
-    k = _SEG_MOD.get_function("seg_reduce_f32" if xf.dtype == cp.float32 else "seg_reduce_f64")
-    threads = 256
-    blocks = (R * 32 + threads - 1) // threads
-    k((blocks,), (threads,), (xf, fs, fe, cp.int64(R), cp.int32(op), out))
-    return out
 
 
 def _segment_extreme(x, row, start, end, op: str):
@@ -187,7 +148,8 @@ def _segment_extreme(x, row, start, end, op: str):
     B, N = x.shape
     ok = end > start
     if on_gpu(x) and x.dtype in (xp.float32, xp.float64):
-        out = _seg_reduce_gpu(x, row, start, end, 1 if op == "max" else 2)
+        from .seg_gpu import segment_sums_of
+        out, = segment_sums_of("", ("(double)x[i]",), {"x": x}, row * N + start, end - start, op, within=x.size)
         return xp.where(ok, out, fill).astype(x.dtype)
     if not on_gpu(x):
         # NumPy: one reduceat over interleaved [start, end) boundaries of the flat array
@@ -227,13 +189,17 @@ def segment_median(x, row, start, end):
     if R == 0:
         return xp.zeros(0, dtype=xp.float32)
     B, N = x.shape
-    lab = run_labels(row, start, end, (B, N), xp)
-    sel = xp.nonzero(lab >= 0)[0]
-    v = x.reshape(-1)[sel].astype(xp.float32)
-    keys = (lab[sel].astype(xp.uint64) << xp.uint64(32)) | float_order_key(v, xp).astype(xp.uint64)
+    L = xp.maximum(end - start, 0)
+    if on_gpu(x):
+        from .seg_gpu import segment_keys
+        keys = segment_keys(x.astype(xp.float32, copy=False), row * N + start, L)[0]
+    else:
+        lab = run_labels(row, start, end, (B, N), xp)
+        sel = xp.nonzero(lab >= 0)[0]
+        v = x.reshape(-1)[sel].astype(xp.float32)
+        keys = (lab[sel].astype(xp.uint64) << xp.uint64(32)) | float_order_key(v, xp).astype(xp.uint64)
     keys = xp.sort(keys)
     vs = key_to_float(keys & xp.uint64(0xFFFFFFFF), xp)
-    L = xp.maximum(end - start, 0)
     off = xp.cumsum(L) - L
     lo = vs[xp.clip(off + (L - 1) // 2, 0, max(vs.shape[0] - 1, 0))] if vs.shape[0] else xp.zeros(R, xp.float32)
     hi = vs[xp.clip(off + L // 2, 0, max(vs.shape[0] - 1, 0))] if vs.shape[0] else xp.zeros(R, xp.float32)
@@ -263,11 +229,22 @@ def pad_ragged(values, row, count, k: int | None = None, fill=0):
     return out2[:, :k], xp.minimum(count, k)
 
 
+def row_counts(mask):
+    """`mask.sum(axis=1)` of a (B, N) mask."""
+    if on_gpu(mask):
+        from .seg_gpu import count_rows
+        return count_rows(mask)
+    return mask.sum(axis=1)
+
+
 def compact(x, mask, k: int | None = None, fill=0):
     """Stable per-row compaction: the selected samples of every row moved to the front, padded with `fill`.
     Returns `(y (B, K), count (B,))`; `k=None` sizes K from the data (one scalar sync)."""
     xp = xp_of(x)
     B, N = x.shape
+    if xp is not np and x.dtype.itemsize in (4, 8) and N >= 4096:
+        from .seg_gpu import compact_rows
+        return compact_rows(x, mask, k, fill)
     count = mask.sum(axis=1).astype(xp.int64)
     if k is None:
         k = int(count.max()) if B else 0
@@ -289,12 +266,22 @@ def row_percentiles(x, qs):
     """`[np.percentile(row, q) for q in qs]` (method "linear", each q a Python scalar) for every row of a `(B, N)`
     array, with NumPy's arithmetic: index (N - 1) * (q / 100), weight = its fractional part as a Python float, so
     float32 rows are interpolated in float32 exactly as the legacy calls did. Returns a list of `(B,)` arrays. On
-    CuPy the rows are sorted once, by one global sort of packed (row, value) keys (several times faster than
-    CuPy's row-wise sort)."""
+    CuPy the samples at the ranks of long float32 rows are found by counting (order_stats.select_ranks); short rows are sorted once, by one global
+    sort of packed (row, value) keys (several times faster than CuPy's row-wise sort)."""
     xp = xp_of(x)
     B, N = x.shape
     if not on_gpu(x):
         return [np.percentile(x, q, axis=1) for q in qs]
+    if x.dtype == xp.float32 and N >= 4096 and B:                          # the samples at the ranks alone, by counting key bits
+        from .order_stats import select_ranks
+        at = [(N - 1) * float(np.true_divide(q, 100)) for q in qs]
+        v, _ = select_ranks(x, None, lambda n: np.array([[r for a in at for r in (int(a), min(int(a) + 1, N - 1))]] * B, dtype=np.int64))
+        out = []
+        for k, vi in enumerate(at):
+            g, a, b = float(vi - int(vi)), v[:, 2 * k], v[:, 2 * k + 1]
+            d = b - a
+            out.append(a.copy() if vi >= N - 1 else (b - d * np.float32(1.0 - g)) if g >= 0.5 else (a + d * np.float32(g)))
+        return out
     if x.dtype == xp.float32:
         keys = (xp.arange(B, dtype=xp.uint64)[:, None] << xp.uint64(32)) | float_order_key(x, xp).astype(xp.uint64)
         xs = key_to_float(xp.sort(keys.reshape(-1)) & xp.uint64(0xFFFFFFFF), xp).reshape(B, N)

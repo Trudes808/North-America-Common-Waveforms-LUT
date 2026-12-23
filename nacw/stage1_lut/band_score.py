@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..core.capture import psd_db, read_iq
+from ..core.capture import Piece
 from ..core.tracks import Track
 
 
@@ -25,6 +25,15 @@ def pilot_grids_from_manifest(manifest: dict) -> list[dict]:
             out.append({"tag": e["id"], "grid_offset": float(g["grid_offset_hz"]), "spacing": float(g["spacing_hz"]),
                         "pilot_offset": float(g["pilot_offset_hz"]), "band": (float(g["band_hz"][0]), float(g["band_hz"][1]))})
     return out
+
+
+DEVICE_SAMPLES = 1 << 16           # a piece of a recording shorter than this is measured faster on the host
+
+
+def _on_device(count: int) -> bool:
+    """The band score's spectra are made where the rest of stage 1 runs (measure_batch.extract_backend: CuPy or NumPy; the legacy engine: NumPy)."""
+    from .measure_batch import extract_backend
+    return count >= DEVICE_SAMPLES and extract_backend() == "cupy"
 
 
 def iq_features(track: Track, data_path: Path, dtype: str, pilot_grids: list[dict] | None = None) -> dict:
@@ -39,20 +48,20 @@ def iq_features(track: Track, data_path: Path, dtype: str, pilot_grids: list[dic
         # tiny burst: widen to its 512-row frame neighbourhood around the burst
         start = max(0, start - 256)
         count = max(count + 512, 2048)
-    x = read_iq(data_path, dtype, start, count)
-    if len(x) < 256:
+    x = Piece(data_path, dtype, start, count, rate, track.fc_cap, _on_device(count))
+    if x.n < 256:
         return {}
     want_bin = max(track.bw / 48.0, rate / 2 ** 20)
     nfft = int(2 ** math.ceil(math.log2(rate / want_bin)))
-    nfft = int(min(max(nfft, 256), 2 ** 20, 1 << int(math.floor(math.log2(len(x))))))
-    p = psd_db(x, nfft)
+    nfft = int(min(max(nfft, 256), 2 ** 20, 1 << int(math.floor(math.log2(x.n)))))
+    p = x.psd(nfft)
     bin_hz = rate / nfft
-    f = track.fc_cap - rate / 2 + (np.arange(nfft) + 0.5) * bin_hz
-    inb = (f >= track.f_lo) & (f <= track.f_hi)
-    if inb.sum() < 8:
+    f = p.f
+    i0, i1 = p.between(track.f_lo, track.f_hi)
+    if i1 - i0 < 8:
         return {}
-    floor = float(np.percentile(p, 20))
-    pin = p[inb]
+    floor = p.floor()
+    pin = p.values(i0, i1)
     n_in = len(pin)
     central = pin[int(0.1 * n_in): max(int(0.9 * n_in), int(0.1 * n_in) + 4)]
     med = float(np.median(pin))
@@ -66,7 +75,7 @@ def iq_features(track: Track, data_path: Path, dtype: str, pilot_grids: list[dic
     neigh = np.concatenate([low[max(0, k - 6): max(0, k - 2)], low[k + 3: k + 7]])
     pilot_rel = float(low[k] - (np.median(neigh) if len(neigh) else med))
     feats["pilot_db"] = round(pilot_rel, 1)
-    feats["pilot_offset_hz"] = round(float(f[inb][k] - track.f_lo), 0)
+    feats["pilot_offset_hz"] = round(float(f[i0 + k] - track.f_lo), 0)
     above = pin[k + 4:]
     flat_above = float(np.std(above[int(0.1 * len(above)): max(int(0.9 * len(above)), int(0.1 * len(above)) + 4)])) if len(above) >= 12 else feats["flatness_db"]
     feats["flatness_above_pilot_db"] = round(flat_above, 2)
@@ -74,12 +83,12 @@ def iq_features(track: Track, data_path: Path, dtype: str, pilot_grids: list[dic
     # plus a margin, keep the contiguous run of bins above the floor that overlaps the box, then integrate.
     # The box edges from a mask are quantised and flicker; the PSD gives the centre to a few kHz.
     margin = max(0.25 * track.bw, 2 * track.bin_hz)
-    sel = np.where((f >= track.f_lo - margin) & (f <= track.f_hi + margin))[0]
-    if len(sel) >= 8:
-        ps = p[sel]
+    s0, s1 = p.between(track.f_lo - margin, track.f_hi + margin)
+    if s1 - s0 >= 8:
+        ps, fsel = p.values(s0, s1), f[s0:s1]
         thr = floor + max(3.0, 0.3 * max(feats["snr_db"], 0.0))
         above = ps > thr
-        box = (f[sel] >= track.f_lo) & (f[sel] <= track.f_hi)
+        box = (fsel >= track.f_lo) & (fsel <= track.f_hi)
         if above.any() and box.any():
             # start from the strongest bin inside the box and grow while above threshold
             k0 = int(np.argmax(np.where(box, ps, -np.inf)))
@@ -102,7 +111,7 @@ def iq_features(track: Track, data_path: Path, dtype: str, pilot_grids: list[dic
                 run = slice(a, b + 1)
                 lin = np.clip(10 ** (ps[run] / 10) - 10 ** (floor / 10), 0, None)
                 if lin.sum() > 0:
-                    fs = f[sel][run]
+                    fs = fsel[run]
                     c = np.cumsum(lin) / lin.sum()
                     lo = fs[int(np.searchsorted(c, 0.005))]
                     hi = fs[min(int(np.searchsorted(c, 0.995)), len(fs) - 1)]
@@ -116,18 +125,15 @@ def iq_features(track: Track, data_path: Path, dtype: str, pilot_grids: list[dic
         if not (g["band"][0] <= track.fc <= g["band"][1]) and not (g["band"][0] <= track.f_lo <= g["band"][1] or g["band"][0] <= track.f_hi <= g["band"][1]):
             continue
         nfft_p = int(min(2 ** 20, 2 ** math.ceil(math.log2(rate / 6.0e3))))
-        if nfft_p > len(x):
-            nfft_p = 1 << int(math.floor(math.log2(len(x))))
-        pp = psd_db(x, nfft_p)
-        bp = rate / nfft_p
-        fp = track.fc_cap - rate / 2 + (np.arange(nfft_p) + 0.5) * bp
+        if nfft_p > x.n:
+            nfft_p = 1 << int(math.floor(math.log2(x.n)))
+        pp = p if nfft_p == nfft else x.psd(nfft_p)
         k0 = math.ceil((track.f_lo - g["grid_offset"] - g["pilot_offset"]) / g["spacing"])
         k1 = math.floor((track.f_hi - g["grid_offset"] - g["pilot_offset"]) / g["spacing"])
         for k in range(k0, k1 + 1):
             f_p = g["grid_offset"] + k * g["spacing"] + g["pilot_offset"]
-            win = (fp >= f_p - 15e3) & (fp <= f_p + 15e3)
-            ref = (fp >= f_p + 80e3) & (fp <= f_p + 500e3)           # flat in-band data just above the pilot
-            if win.any() and ref.sum() >= 4 and pp[win].max() - np.median(pp[ref]) >= 8.0:
+            win, ref = pp.between(f_p - 15e3, f_p + 15e3), pp.between(f_p + 80e3, f_p + 500e3)           # flat in-band data just above the pilot
+            if win[1] > win[0] and ref[1] - ref[0] >= 4 and pp.values(*win).max() - np.median(pp.values(*ref)) >= 8.0:
                 hits.append((g["tag"], round(f_p / 1e6, 4)))
     if pilot_grids:
         feats["pilots"] = hits

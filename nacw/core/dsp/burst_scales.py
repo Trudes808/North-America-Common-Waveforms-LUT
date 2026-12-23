@@ -23,9 +23,12 @@ running mean differs from `smooth_box` in the last float64 bits only). `out.stat
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+from functools import lru_cache
+
 import numpy as np
 
-from ..backend import xp_of
+from ..backend import to_host, xp_of
 from ._util import flat, per_row, unflat
 from .bursts import Bursts, _first_in_runs, _f32_below, _streak, round7
 from .ragged import segment_median_fast, top_percentiles
@@ -117,15 +120,10 @@ def smooth_nearest(p, w: int):
     return y
 
 
-def _runs_stage(ps, nl, w, min_margin_db, peak_margin_db, xp):
-    """Everything of the legacy detect_bursts before the merge: (row, a, b, peak, thr_db) of the refined runs."""
-    B, N = ps.shape
-    given = nl > 0
-    if bool(given.all()):
-        p995 = top_percentiles(ps, None, (99.5,))[0].astype(xp.float32)        # exact, without sorting whole rows
-        p20 = xp.zeros(B, dtype=xp.float32)
-    else:
-        p20, p995 = (v.astype(xp.float32) for v in row_percentiles(ps, (20, 99.5)))
+def _levels(p20, p995, nl, min_margin_db, peak_margin_db, xp):
+    """(threshold in dB, the same linear, the release level 3 dB below, the level a run's peak must reach) of every row, in the legacy dtypes: float64
+    where the noise level is given, float32 where it comes from the row's 20th percentile."""
+    B, given = nl.shape[0], nl > 0
     p99_db32 = (xp.float32(10.0) * xp.log10(xp.maximum(p995, xp.float32(1e-30)))).astype(xp.float32)
     nd64 = 10.0 * xp.log10(xp.maximum(nl, 1e-30))
     thr64 = nd64 + xp.maximum(min_margin_db, xp.minimum(12.0, 0.4 * (p99_db32.astype(xp.float64) - nd64)))
@@ -143,6 +141,20 @@ def _runs_stage(ps, nl, w, min_margin_db, peak_margin_db, xp):
                             (ten ** ((nd32 + xp.float32(peak_margin_db)) / ten)).astype(xp.float64))
     else:
         peak_lin = xp.zeros(B, dtype=xp.float64)
+    return thr_db, thr_lin, off_lin, peak_lin
+
+
+def _runs_stage(ps, nl, w, min_margin_db, peak_margin_db, xp):
+    """Everything of the legacy detect_bursts before the merge: (row, a, b, peak, thr_db) of the refined runs. Host arrays on both backends (see _runs_stage_device)."""
+    B, N = ps.shape
+    if xp is not np:
+        return _runs_stage_device(ps, nl, w, min_margin_db, peak_margin_db)
+    if bool((nl > 0).all()):
+        p995 = top_percentiles(ps, None, (99.5,))[0].astype(xp.float32)        # exact, without sorting whole rows
+        p20 = xp.zeros(B, dtype=xp.float32)
+    else:
+        p20, p995 = (v.astype(xp.float32) for v in row_percentiles(ps, (20, 99.5)))
+    thr_db, thr_lin, off_lin, peak_lin = _levels(p20, p995, nl, min_margin_db, peak_margin_db, xp)
     above_low = ps > _f32_below(off_lin, xp)[:, None]
     rl = runs(above_low)
     del above_low
@@ -159,75 +171,144 @@ def _runs_stage(ps, nl, w, min_margin_db, peak_margin_db, xp):
     ext_r = _streak(ps, row, e, +1, xp.minimum(w, N - e), half, xp)
     f_off = _first_in_runs(ps, row, s, e, half, False, xp)
     l_off = _first_in_runs(ps, row, s, e, half, True, xp)
+    return (row, *_moved_edges(s, e, ext_l, ext_r, f_off, l_off, xp), pk, thr_db)
+
+
+@lru_cache(maxsize=1)
+def _edge_kernel():
+    """The 50 % edges of one run: how far the samples beside it stay at half its level (at most w), and its own first and last sample there (-1: none)."""
+    import cupy as cp
+    return cp.ElementwiseKernel(
+        "raw float32 ps, int64 row, int64 s, int64 e, float32 med, float64 pk, int64 w, int64 N", "int64 left, int64 right, int64 first, int64 last", """
+        const float* x = &ps[row * N];
+        const float half = (float)(e - s >= 3 ? 0.5 * (double)med : 0.5 * pk);
+        const long long ml = w < s ? w : s, mr = w < N - e ? w : N - e, L = e - s;
+        long long j = 0;
+        while (j < ml && x[s - 1 - j] >= half) j++;
+        left = j;
+        for (j = 0; j < mr && x[e + j] >= half; j++) {}
+        right = j;
+        for (j = 0; j < L && !(x[s + j] >= half); j++) {}
+        first = j < L ? j : -1;
+        for (j = 0; j < L && !(x[e - 1 - j] >= half); j++) {}
+        last = j < L ? j : -1;""", "nacw_run_edges")
+
+
+def _runs_stage_device(ps, nl, w, min_margin_db, peak_margin_db):
+    """_runs_stage on CuPy (phase 13S): the samples are read there, and so are the runs that pass both
+    thresholds picked; those are few, and their table is a host table from there on: one kernel launch costs what NumPy needs for all of it, and this step made some sixty."""
+    import cupy as cp
+    B, N = ps.shape
+    nl = to_host(nl)
+    if (nl > 0).all():
+        p995, p20 = to_host(top_percentiles(ps, None, (99.5,))[0]), np.zeros(B, dtype=np.float32)
+    else:
+        p20, p995 = (to_host(v).astype(np.float32) for v in row_percentiles(ps, (20, 99.5)))
+    thr_db, thr_lin, off_lin, peak_lin = _levels(p20, p995, nl, min_margin_db, peak_margin_db, np)
+    rl = runs(ps > cp.asarray(_f32_below(off_lin, np))[:, None])
+    if rl.n == 0:
+        z = np.zeros(0, dtype=np.int64)
+        return z, z, z, np.zeros(0), thr_db
+    mx = segment_max(ps, rl.row, rl.start, rl.end)               # of a noisy band there may be a million, of which a few hundred pass
+    keep = cp.flatnonzero((mx > cp.asarray(_f32_below(thr_lin, np))[rl.row]) & (mx.astype(cp.float64) >= cp.asarray(peak_lin)[rl.row]))
+    row, s, e, pk = (to_host(v[keep]) for v in (rl.row, rl.start, rl.end, mx))
+    pk = pk.astype(np.float64)
+    if row.size == 0:
+        return row, s, e, pk, thr_db
+    d = [cp.asarray(v) for v in (row, s, e)]
+    med = segment_median_fast(ps, *d)
+    ext_l, ext_r, f_off, l_off = (to_host(v) for v in _edge_kernel()(cp.ascontiguousarray(ps), *d, med, cp.asarray(pk), np.int64(w), np.int64(N)))
+    return (row, *_moved_edges(s, e, ext_l, ext_r, f_off, l_off, np), pk, thr_db)
+
+
+def _moved_edges(s, e, ext_l, ext_r, f_off, l_off, xp):
+    """The legacy 50 % edges: out by the samples beside the run at half its level or more, else in to its first / last such sample."""
     first_ge = xp.where(f_off >= 0, s + f_off, e)
     last_ge = xp.where(l_off >= 0, e - 1 - l_off, -1)
     a = xp.where(ext_l > 0, s - ext_l, xp.where(first_ge < e, first_ge, e - 1))
     b_shrink = xp.where(last_ge >= a + 1, last_ge + 1, xp.where(a < s - 1, s, a + 1))
-    b = xp.where(ext_r > 0, e + ext_r, b_shrink)
-    return row, a, b, pk, thr_db
+    return a, xp.where(ext_r > 0, e + ext_r, b_shrink)
 
 
-def _merge_stage(ps, row, a, b, pk, merge_gap, min_len, want_mask, xp):
-    """The legacy merge (consecutive runs closer than the gap; `end = b` of the last run), the length filter, the
-    mean level and, when asked, the burst mask."""
-    B, N = ps.shape
+def _merge_stage(row, a, b, pk, merge_gap, min_len):
+    """The legacy merge (consecutive runs closer than the gap; `end = b` of the last run) and the length filter, on host tables: (row, a, b, peak)."""
     R = row.shape[0]
     if R:
-        starts_group = xp.ones(R, dtype=bool)
+        starts_group = np.ones(R, dtype=bool)
         starts_group[1:] = (row[1:] != row[:-1]) | ((a[1:] - b[:-1]) > merge_gap)
-        gid = xp.cumsum(starts_group) - 1
-        first = xp.nonzero(starts_group)[0]
-        G = int(first.shape[0])
-        last = xp.concatenate([first[1:] - 1, xp.asarray([R - 1], dtype=first.dtype)])
-        grow, ga, gb = row[first], a[first], b[last]
-        gpk = xp.full(G, -np.inf, dtype=xp.float64)
-        xp.maximum.at(gpk, gid, pk)
+        first = np.flatnonzero(starts_group)
+        last = np.append(first[1:] - 1, R - 1)
+        row, a, b, pk = row[first], a[first], b[last], np.maximum.reduceat(pk, first)
+    ok = (b - a) >= min_len
+    return row[ok], a[ok], b[ok], pk[ok]
+
+
+def _finish_scales(ps, merged: dict, masks, xp) -> dict:
+    """{scale: (row, a, b, mean level dB, peak dB, duty, mask or None)} of the merged bursts of the scales that share the smoothed series `ps`: one
+    pass over the samples for the mean levels of all of them."""
+    B, N = ps.shape
+    names = list(merged)
+    n = [merged[k][0].shape[0] for k in names]
+    row, a, b = (np.concatenate([merged[k][i] for k in names]) for i in range(3))
+    if xp is np:                                           # scale by scale, as the reference adds
+        total = np.concatenate([segment_sum(ps, *merged[k][:3]) for k in names])
     else:
-        grow = ga = gb = xp.zeros(0, dtype=xp.int64)
-        gpk = xp.zeros(0, dtype=xp.float64)
-    okl = (gb - ga) >= min_len
-    grow, ga, gb, gpk = grow[okl], ga[okl], gb[okl], gpk[okl]
-    mean_lin = segment_sum(ps, grow, ga, gb) / xp.maximum(gb - ga, 1)
-    on = runs_to_mask(grow, ga, gb, (B, N), xp) if want_mask else None
-    if on is not None:
-        duty = on.mean(axis=1)
-    else:                                   # merged bursts are disjoint: duty = covered samples / N
-        cov = xp.zeros(B, dtype=xp.float64)
-        if grow.shape[0]:
-            xp.add.at(cov, grow, xp.maximum(gb - ga, 0).astype(xp.float64))
-        duty = cov / float(N)
-    return grow, ga, gb, _db(mean_lin, xp), _db(gpk, xp), duty, on
+        total = to_host(segment_sum(ps, xp.asarray(row), xp.asarray(a), xp.asarray(b)))
+    mean_db = _db(total / np.maximum(b - a, 1), np)
+    out, i = {}, 0
+    for k, m in zip(names, n):
+        r, ga, gb, pk = merged[k]
+        on = runs_to_mask(xp.asarray(r), xp.asarray(ga), xp.asarray(gb), (B, N), xp) if k in masks else None
+        # merged bursts are disjoint: duty = covered samples / N
+        duty = np.bincount(r, weights=np.maximum(gb - ga, 0), minlength=B) / float(N) if on is None or xp is not np else on.mean(axis=1)
+        out[k] = (r, ga, gb, mean_db[i: i + m], _db(pk, np), duty, on)
+        i += m
+    return out
 
 
-def _pack(grow, ga, gb, mdb, pdb, thr_db, duty, on, B, fs, toff, bshape, max_bursts, xp) -> Bursts:
-    cnt = xp.bincount(grow, minlength=B).astype(xp.int64) if grow.shape[0] else xp.zeros(B, dtype=xp.int64)
+@dataclass
+class FlatBursts:
+    """One scale's bursts as a flat host table, grouped by row: `flat` = (row, start_s, dur_s, mean_db, peak_db); duty and threshold per row; the mask."""
+
+    flat: tuple
+    duty: object
+    thr_db: object
+    on: object
+
+
+def _pack(grow, ga, gb, mdb, pdb, thr_db, duty, on, B, fs, toff, bshape, max_bursts, padded, xp):
+    # the same bursts flat, grouped by row (no padding): row, start_s, dur_s, mean_db, peak_db
+    flat_ = (grow, round7(toff[grow] + ga / fs, np), round7((gb - ga) / fs, np), mdb, pdb)
+    if not padded:
+        return FlatBursts(flat_, duty, thr_db, on)
+    cnt = np.bincount(grow, minlength=B).astype(np.int64)
     K = max_bursts if max_bursts is not None else (int(cnt.max()) if B else 0)
     A, cnt_k = pad_ragged(ga, grow, cnt, K, fill=-1)
     Bp, _ = pad_ragged(gb, grow, cnt, K, fill=-1)
     Mp, _ = pad_ragged(mdb, grow, cnt, K, fill=np.nan)
     Pp, _ = pad_ragged(pdb, grow, cnt, K, fill=np.nan)
     valid = A >= 0
-    st = xp.where(valid, round7(toff[:, None] + A / fs, xp), np.nan)
-    du = xp.where(valid, round7((Bp - A) / fs, xp), np.nan)
-    U = lambda v: None if v is None else unflat(v, bshape)  # noqa: E731
+    st = np.where(valid, round7(toff[:, None] + A / fs, np), np.nan)
+    du = np.where(valid, round7((Bp - A) / fs, np), np.nan)
+    U = lambda v: None if v is None else unflat(xp.asarray(v), bshape)  # noqa: E731
     out = Bursts(U(A), U(Bp), U(st), U(du), U(Mp), U(Pp), U(cnt_k), U(duty), U(thr_db), U(on), float(fs))
-    # the same bursts flat, grouped by row (no padding): row, start_s, dur_s, mean_db, peak_db
-    out.flat = (grow, round7(toff[grow] + ga / fs, xp), round7((gb - ga) / fs, xp), mdb, pdb)
+    out.flat = tuple(xp.asarray(v) for v in flat_)
     return out
 
 
 def detect_burst_scales(p, fs: float, noise_lin, scales: dict, t_offset=0.0, masks=(), max_bursts: int | None = None,
-                        max_samples: int = 1 << 25) -> ScaleResults:
+                        max_samples: int = 1 << 25, padded: bool = True) -> ScaleResults:
     """`bursts.detect_bursts(p, fs, noise_lin, t_offset=t_offset, **params)` for every `{name: params}` in `scales`,
     sharing the cumulative sum, the smoothing, thresholds and run edges between scales that have them in common
     (see the module docstring). `masks` names the scales whose `on` mask is built (the others get `on=None`; their
-    duty is exact all the same). Rows are processed in pieces of at most `max_samples` samples."""
+    duty is exact all the same). Rows are processed in pieces of at most `max_samples` samples. `padded=False` gives the flat host tables only
+    (FlatBursts), which is what stage 1 reads."""
     xp = xp_of(p)
     p2, bshape = flat(p)
     p2 = p2.astype(xp.float32, copy=False)
     B, N = p2.shape
     nl = per_row(noise_lin, B, xp)
-    toff = per_row(t_offset, B, xp)
+    toff = to_host(per_row(t_offset, B, xp))
     plan = {}
     for name, kw in scales.items():
         w = max(1, int(round(kw["smooth_s"] * fs)))
@@ -245,21 +326,16 @@ def detect_burst_scales(p, fs: float, noise_lin, scales: dict, t_offset=0.0, mas
         pr = p2[r0: r0 + step]
         smoothed = {w: smooth_nearest(pr, w) for w in widths}
         staged = {k: _runs_stage(smoothed[k[0]], nl[r0: r0 + step], k[0], k[1], k[2], xp) for k in keys}
-        for name, (key, gap, min_len) in plan.items():
-            row, a, b, pk, thr_db = staged[key]
-            res = _merge_stage(smoothed[key[0]], row, a, b, pk, gap, min_len, name in masks, xp)
-            parts[name].append((r0, res, thr_db))
+        for w in widths:
+            merged = {name: _merge_stage(*staged[key][:4], gap, min_len) for name, (key, gap, min_len) in plan.items() if key[0] == w}
+            for name, res in _finish_scales(smoothed[w], merged, masks, xp).items():
+                parts[name].append((r0, res, staged[plan[name][0]][4]))
     out = ScaleResults()
     for name in scales:
         pl = parts[name]
-        if len(pl) == 1:
-            _, (grow, ga, gb, mdb, pdb, duty, on), thr_db = pl[0]
-        else:
-            grow = xp.concatenate([r[0] + r0 for r0, r, _ in pl])
-            ga, gb, mdb, pdb = (xp.concatenate([r[i] for _, r, _ in pl]) for i in (1, 2, 3, 4))
-            duty = xp.concatenate([r[5] for _, r, _ in pl])
-            on = xp.concatenate([r[6] for _, r, _ in pl]) if name in masks else None
-            thr_db = xp.concatenate([t for _, _, t in pl])
-        out[name] = _pack(grow, ga, gb, mdb, pdb, thr_db, duty, on, B, fs, toff, bshape, max_bursts, xp)
+        grow = np.concatenate([r[0] + r0 for r0, r, _ in pl])
+        ga, gb, mdb, pdb, duty = (np.concatenate([r[i] for _, r, _ in pl]) for i in (1, 2, 3, 4, 5))
+        on = (pl[0][1][6] if len(pl) == 1 else xp.concatenate([r[6] for _, r, _ in pl])) if name in masks else None
+        out[name] = _pack(grow, ga, gb, mdb, pdb, np.concatenate([v for _, _, v in pl]), duty, on, B, fs, toff, bshape, max_bursts, padded, xp)
     out.stats = stats
     return out
