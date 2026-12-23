@@ -447,12 +447,14 @@ def label_open(by_tid: dict, iq, library: dict, radio: str, art: Artefacts | Non
         r = b.region
         lo, hi, col = float(r.f_lo), float(r.f_hi), float(r.bin_hz)
         line = hi - lo <= MAX_LINE_BOX_HZ and (bool(art.in_box(lo, hi, col)[0]) or is_centre(lo, hi, art.av.fc, col))
-        if not line and (b.level > Level.DETECTED or b.contains or exclusive_record(library, lo, hi) is None):
+        # past the band the radio passes, what is there may have folded in: the band's licence says nothing
+        folds = art.grids.usable > 0 and abs(0.5 * (lo + hi) - art.av.fc) > 0.5 * art.grids.usable
+        if not line and (b.level > Level.DETECTED or b.contains or folds or exclusive_record(library, lo, hi) is None):
             continue                                                       # no rule could name it: no need to measure
         m = measure_box(iq, float(r.t0), float(r.t0 + r.dur), lo, hi, col, float(r.row_s), 1 << 18)
         ex = explains(art, m, lo, hi, col, float(r.dur), b.level > Level.DETECTED, bool(b.contains)) if line else None
         if ex is None:
-            if b.level > Level.DETECTED or b.contains:
+            if b.level > Level.DETECTED or b.contains or folds:
                 continue                                                   # the guess stands, or the contents are what is known
             left.append((bs, i))
             measured[id(r)] = m

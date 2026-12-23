@@ -222,3 +222,16 @@ def test_two_lines_do_not_explain_a_box_of_a_whole_channel(tmp_path, library):
     iq = recording(tmp_path, noise(n) + tone(CLOCK, fc, 1.0, n), fc)
     out, (n_art, _, _) = run(iq, [box(CLOCK, 6e6, 0.05, 0.0125, fc), box(CLOCK, 20 * BIN, 0.05, 0.0125, fc)], library)
     assert n_art == 1 and [b.label for b in out] == ["signal", "~receiver_clock_line"]
+
+
+def test_no_licensed_guess_where_the_radio_folds(tmp_path, library, monkeypatch):
+    """1742 MHz in the X410's look at 1500 MHz is +242 MHz from the centre: what is there may come from 1250 MHz, not from a phone."""
+    n = int(FS * SECONDS)
+    x = noise(n)
+    a, b = int(0.05 * FS), int(0.051 * FS)
+    x[a:b] += 0.8 * ofdm(b - a, 15e3, 5e6)
+    iq = recording(tmp_path, x, 1742e6)
+    assert run(iq, [box(1742e6, 5e6, 0.05, 0.001, 1742e6)], library)[1][1] == 1
+    wide = dict(library, entries=[dict(e, usable_hz={"x410": 1e3}) if e["id"] == "receiver_clock_line" else e for e in library["entries"]])
+    out, (_, n_band, _) = run(iq, [box(1742.1e6, 5e6, 0.05, 0.001, 1742e6)], wide)
+    assert n_band == 0 and out[0].label == "signal"
