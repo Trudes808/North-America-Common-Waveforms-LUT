@@ -7,6 +7,7 @@
     nacw synth --out <dir> [--draws 3] ...                        synthetic captures from the library recipes
     nacw check-library                                            consistency check of the waveform library
     nacw live <capture> [<capture> ...] --report-dir <dir>        replay recordings through the live loop (ledger, budget)
+    nacw argus-follow <sink folder> --out <dir>                   follow ARGUS's snippet files as they appear (docs/ARGUS_BRIDGE.md)
 
 Inputs: a preprocess_dataset.py snippet folder (<dir>_preprocessed; add --data-root or $NACW_DATA when its
 recordings moved), a SigMF capture (.sigmf-meta) or a folder of them, a capture folder with --masks <model>
@@ -454,7 +455,8 @@ def add_live(sub) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="nacw", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
-    for add in (add_classify, add_lookup, add_measure, add_decode, add_synth, add_check_library, add_live):
+    from .integrations.argus.follow import add_follow
+    for add in (add_classify, add_lookup, add_measure, add_decode, add_synth, add_check_library, add_live, add_follow):
         add(sub)
     a = ap.parse_args(argv)
     return a.func(a)

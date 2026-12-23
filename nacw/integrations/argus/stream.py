@@ -1,0 +1,494 @@
+"""A wide recording put together from snippets: the source the live loop reads when there is no recording.
+
+The loop (pipeline.scheduler) searches channels, scans spectra and measures boxes on a `CaptureIQ`: any band, any window. ARGUS hands over
+cutouts. `SnippetStream` is a CaptureIQ whose chunk spectra are computed from the snippets held: each is put back at its place in
+time and frequency, on the wide band's own grid, so frames of one emitter join in phase and one search may read many snippets.
+
+**What was not delivered is noise, never zeros.** A channel search, or a decoder, that runs over a gap filled with zeros finds perfect
+frames in them (an all-zero word passes most CRCs), which is why the loop never joined snippets before. The gaps get Gaussian noise at the
+floor the snippets show: exactly the "nothing there" that every verifier's false-alarm bound is computed for.
+
+**What folded is left out.** The snipper's low-pass is far wider than a narrow box (integrations.argus.snipper), so a snippet also holds
+what lies beside its box, folded in. Where another detection of the same frame lies on an image that the low-pass let through at more than
+`fold_db` (-25 dB) of the snippet's own power, those frequencies of the snippet are not used while it is on: a neighbour's control channel would
+be decoded, correctly, at the wrong frequency. An isolated box keeps its samples; what folds in there is noise, and costs SNR.
+
+Memory: the stream refers to the caller's buffers, without a copy, until they are `hold_s` old or `hold_bytes` are held; then it waits for the
+device work that reads them, drops them (and their `owner`), and calls `on_release(ref)`.
+"""
+from __future__ import annotations
+
+import math
+from collections import deque
+from functools import lru_cache
+
+import numpy as np
+
+from ...core.backend import default_xp, on_gpu, to_host
+from ...core.capture import CaptureIQ
+from ...core.channelizer import CHUNK, GUARD, HOP, Channelizer, _fft_row
+from .snipper import Fir, SnipperConfig, mixer_offset
+
+PTS = 65                                     # points across a snippet's pass band at which its use is decided
+HOLE_MAX = 0.2                               # a box that would lose more of its band than this to a neighbour's image is left out while that is on
+SEG = COLS = 1 << 10                         # a tile of the noise that fills the gaps: SEG samples by 1 / COLS of the band (a detector row is no shorter,
+                                             # a detector column no narrower: no box is smaller than a tile)
+FOREVER_S = 1.0e7
+
+
+class Snip:
+    """One snippet as the stream holds it. Times in full-rate samples from the stream's start, frequencies in cycles per sample."""
+
+    __slots__ = ("s0", "n", "D", "nu", "half", "lo", "hi", "t1", "iq", "eq", "fold", "ref", "nbytes", "parts")
+
+    def __init__(self, s0, iq, D, nu, half, lo, hi, eq, fold, ref):
+        self.s0, self.iq, self.D, self.nu, self.half, self.lo, self.hi = int(s0), iq, int(D), float(nu), float(half), float(lo), float(hi)
+        self.n = len(iq)
+        self.t1 = self.s0 + self.n * self.D
+        self.eq, self.fold, self.ref = eq, fold, ref
+        self.nbytes = int(iq.nbytes)
+        self.parts = [(0, self.n, np.ones(PTS, bool))]             # [(first sample, last + 1, which frequencies are used)]
+
+    def pts(self) -> np.ndarray:
+        return self.nu + np.linspace(-self.half, self.half, PTS)
+
+    def without(self, t0: int, t1: int, bad: np.ndarray) -> None:
+        """Between these full-rate samples the frequencies `bad` are not used."""
+        a, b = (min(self.n, max(0, -(-(t - self.s0) // self.D))) for t in (t0, t1))
+        if b <= a or not bad.any():
+            return
+        out = []
+        for x, y, use in self.parts:
+            u, v = max(x, a), min(y, b)
+            if v <= u or not (use & bad).any():
+                out.append((x, y, use))
+                continue
+            out += [q for q in ((x, u, use), (u, v, use & ~bad), (v, y, use)) if q[1] > q[0]]
+        self.parts = out
+
+    def used(self) -> float:
+        return sum((b - a) * float(u.mean()) for a, b, u in self.parts) / max(self.n, 1)
+
+
+class _Shape:
+    """What the low-pass of one box width does to its snippet (box widths repeat: they are whole detector columns)."""
+
+    def __init__(self, keep_hz: float, rate: float, taps: int, D: int):
+        fir = Fir(keep_hz, rate, taps)
+        self.half = min(0.5 * keep_hz / rate, 0.49 / D)                    # the pass band used, one-sided
+        f = np.linspace(-self.half, self.half, PTS)
+        self.eq = 1.0 / np.maximum(fir.gain(f), 0.25)
+        reach = fir.c + 2.2 / fir.taps                                     # beyond this the low-pass is at its stop band (-50 dB and less)
+        K = min(int(math.ceil((reach + self.half) * D)), D // 2 + 1) if D > 1 else 0
+        ks = np.concatenate([np.arange(-K, 0), np.arange(1, K + 1)]) / D
+        src = f[:, None] + ks[None, :]
+        g2 = (fir.gain(src) * self.eq[:, None]) ** 2
+        on = g2 > 1e-5
+        self.images = np.nonzero(on)[0], src[on], g2[on]                   # (point of the pass band, where its image lies, how strongly it comes in)
+        mid = (np.arange(16) + 0.5) / 8.0 * self.half - self.half
+        self.noise = (fir.gain(mid[:, None] + np.arange(-K, K + 1)[None, :] / D) ** 2).sum(axis=1) / D       # noise power per sample in each
+                                                                           # sixteenth of the pass band, over the stream's, images included
+
+
+_shape = lru_cache(maxsize=4096)(_Shape)
+
+
+class SnippetStream(CaptureIQ):
+    """The snippets of one tuned band as an IQ source. Time 0 is the first sample of the first frame added (`origin`, full-rate index)."""
+
+    def __init__(self, rate: float, fc: float, backend: str | None = None, hold_s: float = 5.0, hold_bytes: int = 2 << 30,
+                 snipper: SnipperConfig | None = None, fold_db: float = -25.0, cache_bytes: int = 1 << 30, on_release=None, origin: int = 0):
+        self.backend = backend or default_xp().__name__            # (no CaptureIQ.__init__: there is no file)
+        self.rate, self.fc = float(rate), float(fc)
+        self.path, self.dtype, self.start = None, "cf32_le", 0
+        self.n = self.n_total = self.max_samples = int(FOREVER_S * self.rate)
+        self.n_chunks, self.hop = max(1, self.n // HOP), HOP
+        self._ffts, self._whole, self._cache_bytes = {}, None, cache_bytes
+        self.cfg = snipper or SnipperConfig()
+        self.hold_s, self.hold_bytes, self.fold_db = float(hold_s), int(hold_bytes), float(fold_db)
+        self.on_release, self.origin = on_release, int(origin)
+        self.snips: deque[Snip] = deque()
+        self.held_bytes = 0
+        self.newest = 0                                            # end of the newest snippet, full-rate samples
+        self.stats = {"snippets": 0, "geometry_only": 0, "folded_share": 0.0, "released": 0}
+        self._ch = _SnippetChannelizer(self)
+        self._channelizers = {self._ch.xp.__name__: self._ch}
+
+    # ------------------------------------------------------------------ CaptureIQ's own, where there is a file
+    def channelizer(self, xp=None):
+        """The one channelizer (the chunk spectra are made on the stream's backend whatever is asked for)."""
+        return self._ch
+
+    def whole(self) -> "SnippetStream":
+        return self
+
+    def window(self, start: int, count: int):
+        raise NotImplementedError("a snippet stream has no windows of its own: it is read by time")
+
+    def read(self, start: int, count: int):
+        raise NotImplementedError("a snippet stream has no full-rate samples: use extract()")
+
+    def free(self) -> None:
+        self._ch.free()
+
+    @property
+    def held_s(self) -> float:
+        """Seconds of stream whose samples are held now."""
+        return (self.newest - self.snips[0].s0) / self.rate if self.snips else 0.0
+
+    # ------------------------------------------------------------------ in
+    def add(self, frame: list) -> list[float]:
+        """One detector frame of snippets [(orig start, samples or None, own rate, own centre Hz, [(f_lo, f_hi)], ref)]. Returns the share of each
+        snippet's band that is used (1: all of it; 0: everything in it may be a neighbour's)."""
+        new = []
+        out = [0.0] * len(frame)
+        for i, (s0, iq, r, fc, boxes, ref) in enumerate(frame):
+            if iq is None or not len(iq):
+                self.stats["geometry_only"] += 1
+                continue
+            D = max(1, int(round(self.rate / r)))
+            lo, hi = ((min(b[0] for b in boxes) - self.fc) / self.rate, (max(b[1] for b in boxes) - self.fc) / self.rate) if boxes else (-0.5, 0.5)
+            if D == 1 and abs(fc - self.fc) < 1e-6 * self.rate:    # time-only: the band as it came
+                s = Snip(s0 - self.origin, iq, 1, 0.0, 0.5, -0.5, 0.5, np.ones(PTS), None, ref)
+            else:
+                nu = mixer_offset(fc - self.fc, self.rate)
+                bw = round((hi - lo) * self.rate, 3)
+                sh = _shape(self.cfg.keep_hz(bw, self.rate, D), self.rate, self.cfg.taps(bw, self.rate), D)
+                s = Snip(s0 - self.origin, iq, D, nu, sh.half, lo, hi, sh.eq, sh, ref)
+            new.append((i, s))
+        self._decide([s for _, s in new])
+        dirty = set()
+        for i, s in new:
+            out[i] = s.used()
+            self.snips.append(s)
+            self.held_bytes += s.nbytes
+            self.newest = max(self.newest, s.t1)
+            dirty.update(range(max(0, (s.s0 + GUARD - CHUNK) // HOP), (s.t1 + GUARD) // HOP + 1))
+        self._ch.drop(dirty)
+        k = self.stats["snippets"]
+        self.stats["snippets"] = k + len(new)
+        if new:
+            self.stats["folded_share"] = (k * self.stats["folded_share"] + sum(1.0 - out[i] for i, _ in new)) / (k + len(new))
+        self._prune()
+        return out
+
+    def _decide(self, new: list) -> None:
+        """Which frequencies of each snippet of a frame are used, and when: not those a neighbour folds into while it is on, and every piece of
+        the band once where boxes overlap (the wider one keeps it)."""
+        if len(new) < 2:
+            return
+        lo, hi = np.array([s.lo for s in new]), np.array([s.hi for s in new])
+        t0, t1 = np.array([s.s0 for s in new]), np.array([s.t1 for s in new])
+        thr = 10.0 ** (self.fold_db / 10.0)
+        power = None
+        for i, s in enumerate(new):
+            if s.fold is None or s.D == 1:                         # nothing folds without a decimation
+                continue
+            other = (t0 < s.t1) & (t1 > s.s0) & ((lo < s.lo - 1e-12) | (hi > s.hi + 1e-12))
+            other[i] = False
+            if not other.any():
+                continue
+            row, src, g2 = s.fold.images
+            if not len(row):
+                continue
+            if power is None:
+                power = self._powers(new)
+            at = (s.nu + src + 0.5) % 1.0 - 0.5
+            js = np.flatnonzero(other)
+            hits = (at[:, None] >= lo[js]) & (at[:, None] <= hi[js]) & (g2[:, None] * power[js] > thr * power[i])
+            for b in np.flatnonzero(hits.any(axis=0)):
+                bad = np.zeros(PTS, bool)
+                bad[row[hits[:, b]]] = True
+                if bad.mean() > HOLE_MAX:                          # a signal with a large hole in it is not that signal any more: a packet can
+                    bad[:] = True                                  # pass for another one's
+                s.without(int(t0[js[b]]), int(t1[js[b]]), bad)
+        order = sorted(range(len(new)), key=lambda i: -new[i].half)
+        for a, i in enumerate(order):
+            s = new[i]
+            for j in order[:a]:
+                w = new[j]
+                if min(s.t1, w.t1) <= max(s.s0, w.s0) or (w.fold is not None and abs((s.nu - w.nu + 0.5) % 1.0 - 0.5) >= s.half + w.half):
+                    continue
+                x = ((s.pts() - w.nu + 0.5) % 1.0 - 0.5) / max(w.half, 1e-12)
+                inside = np.abs(x) <= 1.0 if w.fold is not None else np.ones(PTS, bool)
+                at = np.clip(np.round((x + 1.0) * 0.5 * (PTS - 1)), 0, PTS - 1).astype(int)
+                for u, v, use in w.parts:
+                    s.without(w.s0 + u * w.D, w.s0 + v * w.D, inside & (use[at] if w.fold is not None else True))
+
+    def _powers(self, new: list) -> np.ndarray:
+        """Mean power of each snippet (of some 4,000 of its samples: one short reduction each, one transfer for all)."""
+        cut = [s.iq[:: max(1, s.n // 4096)][:4096] for s in new]
+        if any(on_gpu(c) for c in cut):
+            xp, n = self._ch.xp, np.array([len(c) for c in cut])
+            A = xp.zeros((len(cut), int(n.max())), xp.complex64)
+            for r, c in enumerate(cut):
+                A[r, : len(c)] = xp.asarray(c)
+            p = to_host((A.real ** 2 + A.imag ** 2).sum(axis=1)) / n
+        else:
+            p = np.array([np.vdot(c, c).real / len(c) for c in cut])
+        return np.maximum(p, 1e-30).astype(np.float64)
+
+    # ------------------------------------------------------------------ out
+    def _prune(self) -> None:
+        gone = []
+        while self.snips and (self.snips[0].t1 < self.newest - self.hold_s * self.rate or self.held_bytes > self.hold_bytes):
+            s = self.snips.popleft()
+            self.held_bytes -= s.nbytes
+            gone.append(s)
+        self._let_go(gone)
+
+    def _let_go(self, gone: list) -> None:
+        if any(on_gpu(s.iq) for s in gone):                        # nothing on the device may still read a buffer that goes back
+            import cupy as cp
+            cp.cuda.get_current_stream().synchronize()
+        for s in gone:
+            s.iq = None
+            self.stats["released"] += 1
+            if self.on_release is not None and s.ref is not None:
+                self.on_release(s.ref)
+
+    def release_all(self) -> None:
+        """Drop every buffer (the stream ends, or the band changed)."""
+        gone, self.snips, self.held_bytes = list(self.snips), deque(), 0
+        self._let_go(gone)
+
+
+class _SnippetChannelizer(Channelizer):
+    """The channelizer of a SnippetStream: only where a chunk's spectrum comes from differs."""
+
+    def __init__(self, st: SnippetStream):
+        if st.backend == "cupy":
+            import cupy as xp
+        else:
+            xp = np
+        super().__init__(np.zeros(0, np.complex64), st.rate, st.fc, 1, xp=xp, cache_bytes=st._cache_bytes, dtype="snippets")
+        self.st = st
+        self.n = self.n_total = st.n
+        self.n_chunks = st.n_chunks
+        self.floor = None                                          # noise power per full-rate sample
+        self.stats.update(built=0, rows=0, noise_only=0)
+        self._bank = None
+
+    def drop(self, ks) -> None:
+        for k in ks:
+            self._ffts.pop(k, None)
+
+    def chunk_fft(self, k: int):
+        X = self._ffts.get(k)
+        if X is not None:
+            self._ffts.move_to_end(k)
+            self.stats["cache_hits"] += 1
+            return X
+        X = self._build(k)
+        self._ffts[k] = X
+        while len(self._ffts) > self.cache_chunks:
+            self._ffts.popitem(last=False)
+        return X
+
+    # ------------------------------------------------------------------ one chunk
+    def _build(self, k: int):
+        xp = self.xp
+        c = k * HOP - GUARD
+        here = []                                                  # (snippet, first sample, last + 1, frequencies used), in this chunk
+        for s in self.st.snips:
+            if s.t1 <= c or s.s0 >= c + CHUNK:
+                continue
+            for a, b, use in s.parts:
+                m0, m1 = max(a, -(-(c - s.s0) // s.D)), min(b, -(-(c + CHUNK - s.s0) // s.D))
+                if m1 > m0 and use.any():
+                    here.append((s, m0, m1, use))
+        self.stats["built"] += 1
+        self.stats["noise_only"] += not here
+        wide = [h for h in here if h[0].D == 1]
+        by: dict = {}
+        for s, m0, m1, use in here:
+            if s.D == 1:
+                continue
+            b0 = int(math.ceil((s.nu - s.half) * CHUNK))
+            nb = int(math.floor((s.nu + s.half) * CHUNK)) - b0 + 1
+            L = 1 << int(math.ceil(math.log2(max(m1 - m0 + nb, 16))))
+            if self.xp is not np and L < CHUNK:                    # on the device launches cost more than samples: few lengths
+                L = max(1 << 12, 1 << (int(math.log2(L)) + 1) // 2 * 2)
+            by.setdefault(L, []).append((s, m0, m1, b0, nb, use))
+        parts, dens = [], []
+        for L, js in by.items():
+            for i in range(0, len(js), max(1, (1 << 25) // L)):
+                p, d = self._czt(js[i: i + max(1, (1 << 25) // L)], L, c, self.floor is None or self.stats["built"] % 8 == 0)
+                parts.append(p)
+                dens += d
+        self.stats["rows"] += len(here) - len(wide)
+        x = xp.zeros(CHUNK, dtype=xp.complex64)
+        boxed = []
+        for s, m0, m1, use in wide:
+            y = x if s.fold is None else xp.zeros(CHUNK, dtype=xp.complex64)
+            dens.append(self._wide(y, s, m0, m1, c))
+            if s.fold is not None:
+                boxed.append((s, use, y))
+        self._learn_floor(dens)
+        if self.floor is None and self.st.snips:
+            self._first_floor(k)
+        self._fill(x, here, c, k)
+        X = _fft_row(x, xp)
+        if X.dtype != xp.complex64:
+            X = X.astype(xp.complex64)
+        for s, use, y in boxed:                                         # not decimated, but low-passed to its box like any other
+            side = (xp.fft.fftfreq(CHUNK) - s.nu + 0.5) % 1.0 - 0.5
+            tab = xp.asarray(np.where(use, s.eq, 0.0).astype(np.float32))
+            at = xp.clip(xp.rint((side / s.half + 1.0) * 0.5 * (PTS - 1)), 0, PTS - 1).astype(xp.int32)
+            X += _fft_row(y, xp) * (tab[at] * (xp.abs(side) <= s.half)).astype(xp.float32)
+        for idx, val in parts:
+            if xp is np:
+                np.add.at(X, idx, val)
+            else:                                                  # (CuPy adds at indices for real types only)
+                v = X.view(xp.float32)
+                xp.add.at(v, 2 * idx, val.real)
+                xp.add.at(v, 2 * idx + 1, val.imag)
+        self.stats["chunk_ffts"] += 1
+        return X
+
+    def _wide(self, x, s: Snip, a: int, b: int, c: int) -> float:
+        """Samples [a, b) of a snippet at the full rate go back one by one (its mixer undone). Returns the noise power per sample it shows."""
+        xp = self.xp
+        y = xp.asarray(s.iq[a:b])
+        if s.nu:
+            y = y * xp.exp(2j * np.pi * ((s.nu * xp.arange(a, b)) % 1.0)).astype(xp.complex64)
+        x[s.s0 + a - c: s.s0 + b - c] += y
+        n = min(len(y), 1 << 16)
+        if n < 4096:
+            return math.nan
+        y = y[:n] if not s.nu else xp.asarray(s.iq[a: a + n])                          # (around 0 Hz: its pass band)
+        p = to_host((xp.abs(_fft_row(y, xp)) ** 2)[: n // 256 * 256].reshape(256, -1).mean(axis=1))
+        f = np.abs((np.arange(256) + 0.5) / 256.0 - (np.arange(256) >= 128))
+        return float(np.percentile(p[f <= 0.8 * s.half], 20)) / n
+
+    def _czt(self, js: list, L: int, c: int, want_floor: bool) -> tuple:
+        """The spectrum of snippets on the chunk's own bins (chirp z-transform, one batch of transforms of length L):
+        ((bin indices, values), [noise power per sample each shows])."""
+        xp, N = self.xp, CHUNK
+        R = len(js) if xp is np else 1 << (len(js) - 1).bit_length()             # (cuFFT plans are kept per shape: few shapes)
+        nm, nb = max(j[2] - j[1] for j in js), max(j[4] for j in js)
+        host = not any(on_gpu(j[0].iq) for j in js)
+        A = np.zeros((R, L), np.complex64) if host else xp.zeros((R, L), xp.complex64)
+        for r, (s, m0, m1, _, _, _) in enumerate(js):
+            A[r, : m1 - m0] = s.iq[m0:m1]
+        A = xp.asarray(A)
+        pad = lambda v, t: xp.asarray(np.array(list(v) + [0] * (R - len(js)), dtype=t)[:, None])                      # noqa: E731
+        D = pad([j[0].D for j in js], np.int64)
+        step = pad([(j[0].nu - j[3] / N) * j[0].D for j in js], np.float64)      # cycles per snippet sample, first bin at 0
+        lead = pad([(j[0].nu * j[1] * j[0].D) % 1.0 for j in js], np.float64)
+        p0 = pad([j[0].s0 + j[1] * j[0].D - c for j in js], np.int64)
+        B, cnt = pad([j[3] for j in js], np.int64), pad([j[4] for j in js], np.int64)
+        tab = np.zeros((R, PTS), np.float32)
+        tab[: len(js)] = [np.where(j[5], j[0].eq, 0.0) for j in js]
+        i, l = xp.arange(nb, dtype=xp.int64)[None, :], xp.arange(L, dtype=xp.int64)[None, :]
+        if xp is np:
+            from scipy.fft import fft, ifft
+            cis = lambda cyc: np.exp(2j * np.pi * cyc).astype(np.complex64)      # noqa: E731
+            a = A * cis((step * l) % 1.0 - ((l * l * D) % (2 * N)) / (2.0 * N))
+            lag = np.where(l < nb, l, L - l)                                     # the chirp for lags -(nm-1) .. nb-1, wrapped
+            b = np.where((l < nb) | (l > L - nm), cis(((lag * lag * D) % (2 * N)) / (2.0 * N)), 0).astype(np.complex64)
+            y = ifft(fft(a, axis=-1) * fft(b, axis=-1), axis=-1)[:, :nb]
+            y = y * cis(lead - (((B + i) * p0) % N) / float(N) - ((i * i * D) % (2 * N)) / (2.0 * N))
+            at = np.minimum((i * (PTS - 1) + cnt // 2) // np.maximum(cnt - 1, 1), PTS - 1)
+            w = np.take_along_axis(tab, at, axis=1) * (i < cnt)
+            idx, out = (B + i) % N, y * w * D.astype(np.float32)
+        else:
+            from cupyx.scipy.fft import fft, ifft
+            k_in, k_chirp, k_out = _kernels()
+            a = k_in(A, l, step, D)
+            b = k_chirp(l, D, nb, L, nm)
+            y = ifft(fft(a, axis=-1, overwrite_x=True) * fft(b, axis=-1, overwrite_x=True), axis=-1, overwrite_x=True)[:, :nb]
+            out, idx = k_out(y, i, B, p0, D, lead, cnt, xp.arange(R, dtype=xp.int64)[:, None], xp.asarray(tab))
+        dens = []
+        if want_floor:
+            # the floor it shows: the quietest sixteenth of its band, per sample of its own time, with what folded in taken off
+            cum = xp.cumsum((y.real ** 2 + y.imag ** 2) * (i < cnt), axis=1, dtype=xp.float64)
+            edges = np.clip(np.array([[j[4] * q // 16 - 1 for q in range(17)] for j in js]), -1, nb - 1)
+            ce = to_host(xp.take_along_axis(cum[: len(js)], xp.asarray(np.maximum(edges, 0)), axis=1)) * (edges >= 0)
+            for r, (s, m0, m1, _, n_b, _) in enumerate(js):
+                if n_b >= 64 and m1 - m0 >= 32:
+                    dens.append(float(np.min(np.diff(ce[r]) / np.maximum(np.diff(edges[r]), 1) / s.fold.noise)) / (m1 - m0))
+        return (idx.reshape(-1), out.reshape(-1)), dens
+
+    def _learn_floor(self, dens: list) -> None:
+        d = [x for x in dens if x == x and x > 0]
+        if d:
+            q = float(np.percentile(d, 20))
+            self.floor = q if self.floor is None else min(1.5 * self.floor, 0.8 * self.floor + 0.2 * q)
+
+    def _first_floor(self, k: int) -> None:
+        """A floor before any chunk with samples was made: from the chunk in the middle of the longest snippet held, else (snippets too short to
+        show a floor) the quietest snippet's own power, which is no lower than it."""
+        s = max(self.st.snips, key=lambda s: s.t1 - s.s0)
+        k2 = max(0, (s.s0 + s.t1) // 2 // HOP)
+        if k2 != k and not getattr(self, "_looking", False):
+            self._looking = True
+            try:
+                self.chunk_fft(k2)
+            finally:
+                self._looking = False
+        if self.floor is None:
+            xp = self.xp
+            p = [float((xp.abs(xp.asarray(s.iq)) ** 2).mean()) / (float(np.mean(s.fold.noise)) if s.fold is not None else 1.0) for s in list(self.st.snips)[:16]]
+            self.floor = min((v for v in p if v > 0), default=None)
+
+    def _fill(self, x, here: list, c: int, k: int) -> None:
+        """Noise at the floor wherever no snippet is used: tiles of SEG samples by 1 / COLS of the band."""
+        xp = self.xp
+        nseg = CHUNK // SEG
+        gap = np.ones((nseg, COLS), dtype=bool)
+        for s, m0, m1, use in here:
+            a, b = int(round((s.s0 + m0 * s.D - c) / SEG)), int(round((s.s0 + m1 * s.D - c) / SEG))
+            if b <= a:
+                continue
+            if s.fold is None:
+                gap[max(a, 0): max(b, 0)] = False
+                continue
+            p = s.pts()[use]
+            w = 1.0 / COLS
+            n0, n1 = int(math.floor((s.nu - s.half) / w)), int(math.ceil((s.nu + s.half) / w))
+            q = (np.arange(n0, n1) + 0.5) * w
+            q = q[np.abs(q[:, None] - p[None, :]).min(axis=1) <= max(0.5 * w, 1.1 * s.half / (PTS - 1))] if len(p) else q[:0]
+            gap[max(a, 0): max(b, 0), np.floor(q * COLS).astype(int) % COLS] = False
+        if not gap.any():
+            return
+        if self._bank is None:
+            if xp is np:
+                g = np.random.Generator(np.random.SFC64(20261222))
+                self._bank = (g.standard_normal(2 * (CHUNK + (1 << 22)), dtype=np.float32) * np.float32(math.sqrt(0.5))).view(np.complex64)
+            else:
+                self._bank = (xp.random.RandomState(20261222).standard_normal(2 * (CHUNK + (1 << 22)), dtype=xp.float32) * np.float32(math.sqrt(0.5))).view(xp.complex64)
+        o = (k * 2654435761 + 12345) % (1 << 22)
+        S = self._bank[o: o + CHUNK].reshape(nseg, SEG) * xp.asarray(gap)
+        if xp is np:
+            from scipy.fft import ifft
+        else:
+            from cupyx.scipy.fft import ifft
+        x += (ifft(S, axis=1).reshape(-1) * np.float32(math.sqrt((self.floor or 1.0) * SEG))).astype(xp.complex64)
+
+
+@lru_cache(maxsize=1)
+def _kernels() -> tuple:
+    """The three element-wise steps of _SnippetChannelizer._czt as one CUDA kernel each (the NumPy lines beside their call are the reference)."""
+    import cupy as cp
+    pre = "const double cyc = {}; float sn, cs; sincospif((float)(2.0 * (cyc - rint(cyc))), &sn, &cs);"      # the phase in double, its sine not
+    mod = f"{2 * CHUNK}LL"
+    k_in = cp.ElementwiseKernel("complex64 x, int64 m, float64 step, int64 D", "complex64 y",
+                                pre.format(f"fmod(step * (double)m, 1.0) - (double)((m * m * D) % {mod}) / {2 * CHUNK}.0")
+                                + "y = x * complex<float>(cs, sn);", "nacw_snip_in")
+    k_chirp = cp.ElementwiseKernel("int64 l, int64 D, int64 nb, int64 L, int64 nm", "complex64 y",
+                                   "const long long g = l < nb ? l : L - l; "
+                                   + pre.format(f"(double)((g * g * D) % {mod}) / {2 * CHUNK}.0")
+                                   + "y = (l < nb || l > L - nm) ? complex<float>(cs, sn) : complex<float>(0.0f, 0.0f);", "nacw_snip_chirp")
+    k_out = cp.ElementwiseKernel(
+        "complex64 x, int64 b, int64 B, int64 p0, int64 D, float64 lead, int64 cnt, int64 r, raw float32 tab", "complex64 y, int64 k",
+        pre.format(f"lead - (double)(((B + b) * p0) % {CHUNK}LL) / {CHUNK}.0 - (double)((b * b * D) % {mod}) / {2 * CHUNK}.0")
+        + f"""long long at = (b * {PTS - 1} + cnt / 2) / (cnt > 1 ? cnt - 1 : 1);
+              if (at > {PTS - 1}) at = {PTS - 1};
+              const float w = b < cnt ? tab[r * {PTS} + at] * (float)D : 0.0f;
+              y = x * complex<float>(cs * w, sn * w);
+              k = ((B + b) % {CHUNK}LL + {CHUNK}LL) % {CHUNK}LL;""", "nacw_snip_out")
+    return k_in, k_chirp, k_out
+
+
+__all__ = ["SnippetStream", "SnipperConfig"]
