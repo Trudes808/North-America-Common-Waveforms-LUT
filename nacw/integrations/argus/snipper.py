@@ -26,7 +26,11 @@ class SnipperConfig:
 
     oversample_percent: float = 25.0
     bandwidth_margin_hz: float = 0.0
-    fir_num_taps: int = TAPS
+    fir_num_taps: int = TAPS                 # 0: as long as the decimation needs (what docs/ARGUS_BRIDGE.md proposes; ARGUS has no such setting)
+
+    def taps(self, bw: float, rate: float) -> int:
+        """The low-pass's length for a box. With 0: its transition fits into the 12.5 % kept beside the box on each side."""
+        return self.fir_num_taps | 1 if self.fir_num_taps else max(TAPS, int(3.3 * rate / (0.25 * max(bw, 1.0))) | 1)
 
     def keep_hz(self, bw: float, rate: float, decim: int) -> float:
         """The width kept for a box of this width; the snippet's own rate when these settings do not give its decimation."""
@@ -37,11 +41,16 @@ class SnipperConfig:
 @lru_cache(maxsize=8)
 def _window_integral(taps: int) -> tuple:
     """(u, G(u)): the integral of the window's transform from 0 to u (cycles per sample), u in [-1.6, 1.6]."""
-    mid = taps // 2
-    k = np.arange(1, mid + 1)
-    w = 0.54 + 0.46 * np.cos(np.pi * k / mid)
-    u = np.linspace(-1.6, 1.6, 64 * taps + 1)
-    return u, u + (np.sin(2 * np.pi * np.outer(u, k)) * (w / (np.pi * k))).sum(axis=1)
+    mid, n = taps // 2, 64 * taps
+    k = np.arange(-mid, mid + 1)
+    w = np.zeros(n)
+    w[k % n] = 0.54 + 0.46 * np.cos(np.pi * k / mid)
+    W = np.fft.fft(w).real                                  # one period, 64 points per bin
+    m = int(1.6 * n)
+    u = np.arange(-m, m + 1) / n
+    v = W[np.arange(-m, m + 1) % n]
+    g = np.concatenate([[0.0], np.cumsum(0.5 * (v[1:] + v[:-1]))]) / n
+    return u, g - g[m]
 
 
 class Fir:
@@ -84,7 +93,7 @@ def ddc(x, f_offset_hz: float, rate: float, bw: float, cfg: SnipperConfig = Snip
     else:
         ph = (xp.float32(np.float32(-2.0 * np.pi * f_offset_hz / rate)) * n.astype(xp.float32)).astype(xp.float32).astype(xp.float64)
     y = x * xp.exp(1j * ph).astype(xp.complex64)
-    h = Fir(keep, rate, cfg.fir_num_taps).coefficients()
+    h = Fir(keep, rate, cfg.taps(bw, rate)).coefficients()
     if xp is np:
         from scipy.fft import fft, ifft, next_fast_len
     else:

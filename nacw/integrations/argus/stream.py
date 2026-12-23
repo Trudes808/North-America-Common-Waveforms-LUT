@@ -10,7 +10,7 @@ floor the snippets show: exactly the "nothing there" that every verifier's false
 
 **What folded is left out.** The snipper's low-pass is far wider than a narrow box (integrations.argus.snipper), so a snippet also holds
 what lies beside its box, folded in. Where another detection of the same frame lies on an image that the low-pass let
-through (`fold_db`), those frequencies of the snippet are not used: a neighbour's control channel would be decoded, correctly, at the wrong
+through at more than `fold_db` (-25 dB) of the snippet's own power, those frequencies of the snippet are not used: a neighbour's control channel would be decoded, correctly, at the wrong
 frequency. An isolated box keeps its samples; what folds in there is noise, and costs SNR.
 
 Memory: the stream refers to the caller's buffers, without a copy, until they are `hold_s` old or `hold_bytes` are held; then it waits for the
@@ -66,7 +66,7 @@ class SnippetStream(CaptureIQ):
     """The snippets of one tuned band as an IQ source. Time 0 is the first sample of the first frame added (`origin`, full-rate index)."""
 
     def __init__(self, rate: float, fc: float, backend: str | None = None, hold_s: float = 5.0, hold_bytes: int = 2 << 30,
-                 snipper: SnipperConfig | None = None, fold_db: float = -35.0, cache_bytes: int = 1 << 30, on_release=None, origin: int = 0):
+                 snipper: SnipperConfig | None = None, fold_db: float = -25.0, cache_bytes: int = 1 << 30, on_release=None, origin: int = 0):
         self.backend = backend or default_xp().__name__            # (no CaptureIQ.__init__: there is no file)
         self.rate, self.fc = float(rate), float(fc)
         self.path, self.dtype, self.start = None, "cf32_le", 0
@@ -122,7 +122,7 @@ class SnippetStream(CaptureIQ):
             else:
                 nu = mixer_offset(fc - self.fc, self.rate)
                 keep = self.cfg.keep_hz((hi - lo) * self.rate, self.rate, D)
-                fir = Fir(keep, self.rate, self.cfg.fir_num_taps)
+                fir = Fir(keep, self.rate, self.cfg.taps((hi - lo) * self.rate, self.rate))
                 half = min(0.5 * keep / self.rate, 0.49 / D)
                 g = fir.gain(np.linspace(-half, half, PTS))
                 s = Snip(s0 - self.origin, iq, D, nu, half, lo, hi, np.ones(PTS, bool), 1.0 / np.maximum(g, 0.25), fir, ref)
@@ -149,7 +149,8 @@ class SnippetStream(CaptureIQ):
             return
         lo, hi = np.array([s.lo for s in new]), np.array([s.hi for s in new])
         t0, t1 = np.array([s.s0 for s in new]), np.array([s.t1 for s in new])
-        thr = 10.0 ** (self.fold_db / 20.0)
+        thr = 10.0 ** (self.fold_db / 10.0)
+        power = None
         for i, s in enumerate(new):
             if s.fold is None or s.D == 1:
                 continue
@@ -164,13 +165,15 @@ class SnippetStream(CaptureIQ):
             ks = np.concatenate([np.arange(-K, 0), np.arange(1, K + 1)]) / s.D
             f = np.linspace(-s.half, s.half, PTS)
             src = f[:, None] + ks[None, :]
-            on = np.abs(s.fold.gain(src)) * s.eq[:, None] > thr
+            g2 = (s.fold.gain(src) * s.eq[:, None]) ** 2
+            on = g2 > 1e-5                                         # (below: the stop band)
             if not on.any():
                 continue
+            if power is None:
+                power = self._powers(new)
             at = (s.nu + src[on] + 0.5) % 1.0 - 0.5
-            olo, ohi = lo[other], hi[other]
             hit = np.zeros(on.shape, bool)
-            hit[on] = ((at[:, None] >= olo) & (at[:, None] <= ohi)).any(axis=1)
+            hit[on] = ((at[:, None] >= lo[other]) & (at[:, None] <= hi[other]) & (g2[on][:, None] * power[other] > thr * power[i])).any(axis=1)
             s.use = s.use & ~hit.any(axis=1)
         # overlapping boxes: the wider one keeps the band
         order = sorted(range(len(new)), key=lambda i: -new[i].half)
@@ -190,6 +193,12 @@ class SnippetStream(CaptureIQ):
                     s.use = s.use & ~inside
                 elif s.use.any() and inside[s.use].mean() > 0.8:
                     s.cuts.append((max(s.s0, w.s0), min(s.t1, w.t1)))
+
+    def _powers(self, new: list) -> np.ndarray:
+        """Mean power of each snippet (of some 4,000 of its samples: one short reduction each, one transfer for all)."""
+        xp = self._ch.xp
+        p = [(xp.abs(xp.asarray(s.iq[:: max(1, s.n // 4096)])) ** 2).mean() for s in new]
+        return np.maximum(to_host(xp.stack(p)) if xp is not np else np.array(p), 1e-30).astype(np.float64)
 
     # ------------------------------------------------------------------ out
     def _prune(self) -> None:
@@ -280,6 +289,8 @@ class _SnippetChannelizer(Channelizer):
         for s in wide:
             dens.append(self._wide(x, s, c))
         self._learn_floor(dens)
+        if self.floor is None and self.st.snips:
+            self._first_floor(k)
         self._fill(x, here, c, k)
         X = _fft_row(x, xp)
         if X.dtype != xp.complex64:
@@ -367,6 +378,22 @@ class _SnippetChannelizer(Channelizer):
         if d:
             q = float(np.percentile(d, 20))
             self.floor = q if self.floor is None else min(1.5 * self.floor, 0.8 * self.floor + 0.2 * q)
+
+    def _first_floor(self, k: int) -> None:
+        """A floor before any chunk with samples was made: from the chunk in the middle of the longest snippet held, else (snippets too short to
+        show a floor) the quietest snippet's own power, which is no lower than it."""
+        s = max(self.st.snips, key=lambda s: s.t1 - s.s0)
+        k2 = max(0, (s.s0 + s.t1) // 2 // HOP)
+        if k2 != k and not getattr(self, "_looking", False):
+            self._looking = True
+            try:
+                self.chunk_fft(k2)
+            finally:
+                self._looking = False
+        if self.floor is None:
+            xp = self.xp
+            p = [float((xp.abs(xp.asarray(s.iq)) ** 2).mean()) / (float(np.mean(s.noise_shape())) if s.fold is not None else 1.0) for s in list(self.st.snips)[:16]]
+            self.floor = min((v for v in p if v > 0), default=None)
 
     def _fill(self, x, here: list, c: int, k: int) -> None:
         """Noise at the floor wherever no snippet is used: tiles of SEG samples by 1 / COLS of the band."""

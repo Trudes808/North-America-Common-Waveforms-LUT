@@ -85,7 +85,7 @@ class _Tuned:
 class StreamLoop:
     def __init__(self, library: dict | None = None, ledger=None, config: LiveConfig | None = None, center_hz: float | dict | None = None,
                  snipper: SnipperConfig | None = None, detector_cols: int = 1024, hold_s: float = 5.0, hold_bytes: int = 2 << 30,
-                 backend: str | None = None, on_release=None, remember: int = 50000, fold_db: float = -35.0):
+                 backend: str | None = None, on_release=None, remember: int = 50000, fold_db: float = -25.0):
         self.library = library or load_library(None, str(DEFAULT_LIBRARY))
         cfg = config or LiveConfig()
         cfg.iq_horizon_s = min(hold_s, cfg.iq_horizon_s or hold_s)
@@ -303,6 +303,20 @@ class StreamLoop:
                                                                          for t in self.tuned.values()}}
 
 
+def restart_ledger(path):
+    """A saved ledger to go on from. Entries that were still being worked lost their samples with the process: those not verified yet are
+    dropped (they come back with their next detection), verified ones wait for a longer search as before."""
+    from ...pipeline.ledger import Ledger
+    led = Ledger.load(path)
+    for e in list(led.entries.values()):
+        if e.state == "pending":
+            if e.level < Level.VERIFIED:
+                led.remove(e.eid)
+            else:
+                e.stage = "swept"
+    return led
+
+
 # =========================================================================================== what to ask the snipper for
 @dataclass
 class CutRequest:
@@ -333,4 +347,4 @@ def wanted_cuts(loop: StreamLoop, most: int = 8) -> list[CutRequest]:
     return [x[2] for x in sorted(out, key=lambda x: x[:2])[:most]]
 
 
-__all__ = ["CutRequest", "LEVELS", "SnippetLabel", "StreamLoop", "wanted_cuts"]
+__all__ = ["CutRequest", "LEVELS", "SnippetLabel", "StreamLoop", "restart_ledger", "wanted_cuts"]

@@ -52,7 +52,7 @@ def find(select: list, root: Path = OOD) -> list[tuple[str, Path, Path]]:
         for d in sorted(p for p in pre.iterdir() if p.is_dir()):
             if any(s in f"{pre.name}/{d.name}" for s in select):
                 data = wide / d.name / f"{d.name}.sigmf-data"
-                if data.exists() and (d / d.name / "snippets").is_dir():
+                if data.exists() and any((d / d.name / "snippets").glob("*.sigmf-meta")):
                     out.append((f"{pre.name}/{d.name}", d / d.name / "snippets", data))
     return out
 
@@ -95,18 +95,14 @@ def cutter(way: str, data: Path, dtype: str, rate: float, fc: float):
         for s in snips:
             a = s.annotations[0]
             bw, f0 = a.freq_upper_hz - a.freq_lower_hz, 0.5 * (a.freq_lower_hz + a.freq_upper_hz)
-            y, q = ddc(raw(s.orig_sample_start, s.orig_sample_count), f0 - fc, rate, bw, config_of(way, rate, bw))
+            y, q = ddc(raw(s.orig_sample_start, s.orig_sample_count), f0 - fc, rate, bw, config_of(way))
             out.append(SignalSnippet(s.frame_number, s.orig_sample_start, s.orig_sample_count, rate, rate / q, f0, len(y), y, [a], band_center_hz=fc))
         return out
     return cut
 
 
-def config_of(way: str, rate: float = 0.0, bw: float = 0.0) -> SnipperConfig:
-    if way == "guard":
-        return SnipperConfig(0.0, 10e6)
-    if way == "long_fir":                                  # a transition as wide as the 12.5 % the snippet keeps beside the box on each side
-        return SnipperConfig(25.0, 0.0, max(129, int(3.3 * rate / (0.25 * max(bw, 1.0))) | 1) if rate else 129)
-    return SnipperConfig()
+def config_of(way: str) -> SnipperConfig:
+    return SnipperConfig(0.0, 10e6) if way == "guard" else SnipperConfig(fir_num_taps=0) if way == "long_fir" else SnipperConfig()
 
 
 def run(way: str, name: str, folder: Path, data: Path, lib: dict, loops: int, budget: float, split: bool = True) -> tuple:
@@ -137,23 +133,23 @@ def run(way: str, name: str, folder: Path, data: Path, lib: dict, loops: int, bu
                 live.step(budget * FS / rate)
         return live, time.perf_counter() - t0, {}
     make = None if way in ("recorded", "keep_folded") else cutter(way, data, dtype, rate, fc)
-    lp = StreamLoop(lib, config=cfg, center_hz=fc, snipper=config_of(way) if way != "long_fir" else None, hold_s=5.0, hold_bytes=16 << 30,
-                    fold_db=60.0 if way == "keep_folded" else -35.0)
+    lp = StreamLoop(lib, config=cfg, center_hz=fc, snipper=config_of(way), hold_s=5.0, hold_bytes=16 << 30,
+                    fold_db=60.0 if way == "keep_folded" else -25.0)
     warm = lp.warm_up(rate, fc)
     dur = CaptureIQ(data, dtype, rate, fc).duration
-    n_loop = int(dur * rate) // FS                         # the recording again as continuing time, on whole frames
+    n_loop = int(dur * rate) // FS
     cut_s = 0.0
     t0 = time.perf_counter()
-    for k in range(loops):
+    for _ in range(loops):                                 # each loop a stream of its own (the frame numbers start over), as each play is above
         for f, ss in frames.items():
             if f > n_loop:
                 break
             t1 = time.perf_counter()
             ss = make(ss) if make else ss
             cut_s += time.perf_counter() - t1
-            ss = [SignalSnippet(**{**{q: getattr(s, q) for q in SignalSnippet.__dataclass_fields__}, "frame_number": f + k * n_loop,
-                                   "orig_sample_start": s.orig_sample_start + k * n_loop * FS}) for s in ss]
-            lp.feed(SnippetBatchMessage(ss, f + k * n_loop))
+            lp.feed(SnippetBatchMessage(ss, f))
+            src = lp.tuned[0].src                          # a live stream has no end: here the loop may know it, as it does of a recording
+            src.n = src._ch.n = n_loop * FS
             lp.work(budget * FS / rate)
     x = next(iter(lp.tuned.values())).src
     return lp.live, time.perf_counter() - t0 - cut_s, {"warm_up_s": round(warm, 1), **x.stats, "chunks": dict(x._ch.stats), "loop": lp.summary()["labels"]}
