@@ -933,7 +933,7 @@ def follow_artefact(row: dict, boxes: list) -> bool:
 
 
 def follow_noise(row: dict, boxes: list) -> bool:
-    """Phase 12G: a stage-1 guess about a track goes when its boxes lost it as nothing but noise (artefacts.is_noise) and none keeps it. Returns True when
+    """Phase 12G: a stage-1 guess about a track goes when its boxes lost it for holding nothing of their own (artefacts.is_noise) and none keeps it. Returns True when
     the row changed."""
     from .artefacts import NOISE
     cl = row.get("_class")

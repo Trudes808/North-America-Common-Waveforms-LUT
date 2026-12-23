@@ -55,6 +55,8 @@ MAX_LINE_BOX_HZ = 15e6            # a wider box is not a line's
 LINE_COLUMNS = 24                 # ... nor one with more detector columns per named line in it (a line's box is 3 to 20 columns wide; a 10 MHz
                                   # box of Wi-Fi at 50 MSps with two clock lines in it has 100 per line)
 NOISE_SIGMA, NOISE_STEP_DB = 5.0, 0.5   # a box holds nothing but noise: no step in power beyond what chance gives, nothing in the average (is_noise)
+SKIRT_HZ, SKIRT_DB = (0.25e6, 5e6), 1.0   # the oscillator's phase noise: this far from the tuned frequency (nearer, a station tuned to has the same
+                                  # shape), even on both sides and falling by this much per octave
 GUESS = 0.9                       # confidence of a named line's label
 HOW_ARTEFACT, HOW_CLOCK = "receiver artefact", "clock interference"       # shown to be the receiver's own, or a clock of unknown source
 UNKNOWN = "a clock heard through the port or in the receiver, source unknown"
@@ -153,6 +155,24 @@ class Average:
         ref = [self.low_base(i, j, 20) for i, j in ((self.index(lo - w), self.index(lo - column_hz)), (self.index(hi + column_hz), self.index(hi + w))) if j > i]
         a, b = self.index(lo), max(self.index(hi), self.index(lo) + 1)
         return 10 * math.log10(max(float(self.P[a:b].mean()), 1e-20) / max(min(ref), 1e-20)) if ref and b <= self.n else math.inf
+
+
+    def level(self, lo: float, hi: float) -> float:
+        """The local noise reference in [lo, hi], dB (the median: a line in the band does not count)."""
+        i = min(self.index(lo), self.n - 1)
+        return 10 * math.log10(max(self.low_base(i, max(self.index(hi), i + 1), 50), 1e-20))
+
+    def skirt(self, lo: float, hi: float) -> bool:
+        """Does the band lie on the skirt of the receiver's own oscillator: a cusp of phase noise about the tuned frequency (18 dB high on an X310, a few
+        MHz wide)? The spectrum is then the same at equal distances on both sides, at half the distance of the box, at the box and at twice, and falls
+        from each to the next. A carrier the radio is tuned to is flat; an emission beside the tuned frequency is on one side."""
+        d, w = abs(0.5 * (lo + hi) - self.fc), hi - lo
+        if d <= 0.25 * w:                                    # a box about the centre is judged by the outer half of a side
+            d, w = 0.375 * w, 0.25 * w
+        if d <= 0.5 * w or not SKIRT_HZ[0] <= d <= SKIRT_HZ[1] or 2 * d + 0.5 * w > 0.49 * self.rate:
+            return False
+        ls = [(self.level(self.fc - x - v, self.fc - x + v), self.level(self.fc + x - v, self.fc + x + v)) for x, v in ((0.5 * d, 0.25 * w), (d, 0.5 * w), (2 * d, 0.5 * w))]
+        return all(abs(a - b) <= SKIRT_DB for a, b in ls) and all(a - b >= SKIRT_DB for x, y in zip(ls, ls[1:]) for a, b in zip(x, y))
 
 
 def find_lines(av: Average, line_db: float = LINE_DB) -> list[Line]:
@@ -379,7 +399,7 @@ def _measure(iq, boxes: list[tuple], nfft: int, xp) -> list[dict]:
     df = r / nfft
 
     def ix(f):
-        return int(np.clip(round((f - fc) / df + nfft / 2), 0, nfft))
+        return min(max(round((f - fc) / df + nfft / 2), 0), nfft)
     J = len(boxes)
     pieces, near, geo = [], [], []                         # (start, length); box -> rows of its neighbours; bin ranges
     for t0, t1, *_ in boxes:
@@ -506,6 +526,10 @@ def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, se
         quiet = on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)
         if line and (here or quiet) or here and float(m.get("line_share") or 0.0) >= LINE_SHARE:
             return "centre", f"the box lies on the tuned frequency {art.av.fc / 1e6:.4f} MHz"
+    if not holds and m.get("mirror_db") not in (None, "") and art.av.skirt(lo, hi) and abs(float(m["mirror_db"])) <= max(
+            1.5, 3 * 4.34 * math.sqrt(2.0 / max((hi - lo) * seconds, 1.0))):
+        return "centre", (f"on the phase-noise skirt of the oscillator tuned to {art.av.fc / 1e6:.4f} MHz, "
+                          f"as strong at the mirror frequency ({float(m['mirror_db']):+.1f} dB) during the box")
     if not ls or hi - lo > LINE_COLUMNS * column_hz * len(ls):
         return None
     if not holds and (on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)) and share >= LINE_SHARE:
@@ -526,7 +550,7 @@ def is_noise(av: Average, m: dict, lo: float, hi: float, column_hz: float, secon
     return m.get("on_db") not in (None, "") and sigma_of(float(m["on_db"]), hi - lo, seconds) < NOISE_SIGMA and av.step(lo, hi, column_hz) < NOISE_STEP_DB
 
 
-NOISE = "nothing but noise: no step in power when the box begins and nothing in the average of the look"
+NOISE = "nothing of its own in the box: no step in power when it begins, and in the average its band stands no higher than those beside it"
 RECORD_OF = {"centre": "receiver_dc_spur", "own": "receiver_clock_line", "comb": "receiver_spur_comb", "clock": "clock_interference"}
 
 
@@ -579,7 +603,7 @@ def label_open(by_tid: dict, iq, library: dict, art: Artefacts | None = None, pr
         b = bx[i]
         r = b.region
         lo, hi, col = float(r.f_lo), float(r.f_hi), float(r.bin_hz)
-        line = hi - lo <= MAX_LINE_BOX_HZ and (bool(art.in_box(lo, hi)[0]) or is_centre(lo, hi, art.av.fc, col))
+        line = hi - lo <= MAX_LINE_BOX_HZ and (bool(art.in_box(lo, hi)[0]) or is_centre(lo, hi, art.av.fc, col) or art.av.skirt(lo, hi))
         # past the band the radio passes, what is there may have folded in: the band's licence says nothing
         folds = art.grids.usable > 0 and abs(0.5 * (lo + hi) - art.av.fc) > 0.5 * art.grids.usable
         if line or b.level > Level.DETECTED and b.entry in bursts and not b.contains or not (

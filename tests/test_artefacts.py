@@ -304,3 +304,21 @@ def test_a_track_follows_its_boxes_to_noise():
         assert follow_noise(row, boxes) == changed
         assert (row["estimate"], row["level"], row["_class"].label) == (("signal", "detected", "signal") if changed else
                                                                        ("~ISM_900MHz_device", level.name.lower(), "ISM_900MHz_device"))
+
+
+def test_the_oscillators_phase_noise_is_known_by_its_shape(tmp_path, library):
+    """An X310's deaf port: a cusp about the tuned frequency; 29 of 64 boxes on it read "ISM 900 device". An emission beside the centre is on one
+    side only, and a carrier the radio is tuned to is flat."""
+    fc, n = 922.7e6, int(FS * SECONDS)
+    f = np.fft.fftfreq(n, 1 / FS)
+    cusp = np.sqrt(1 + (0.8e6 / np.maximum(np.abs(f), 2e4)) ** 1.5 * 2)
+    shaped = lambda g, seed: np.fft.ifft(np.fft.fft(noise(n, seed)) * g).astype(np.complex64)  # noqa: E731
+    guess = dict(label="~ISM_900MHz_device", level=Level.CANDIDATE, entry="ism_900_generic", how="track estimate")
+    boxes = lambda: [box(fc - 0.7e6, 2e5, 0.05, 0.002, fc, **guess), box(fc, 3e6, 0.1, 0.0125, fc), box(fc + 1.0e6, 2e5, 0.05, 0.002, fc)]  # noqa: E731
+    out, _ = run(recording(tmp_path, shaped(cusp, 3), fc, ""), boxes(), library)
+    assert [b.label for b in out] == ["~DC_spur_LO_leakage"] * 3 and all("phase-noise skirt" in b.evidence for b in out)
+    one_sided = np.where(np.abs(f + 0.7e6) < 0.15e6, 6.0, 1.0)                  # a real emission at the first box
+    flat = np.where(np.abs(f) < 2.5e6, 4.0, 1.0)                              # a 5 MHz carrier the radio is tuned to
+    for g, first in ((one_sided, "~ISM_900MHz_device"), (flat, "signal")):        # inside the carrier nothing of a narrow burst is there
+        out, (n_art, _, _) = run(recording(tmp_path, shaped(g, 4), fc, ""), boxes(), library)
+        assert n_art == 0 and [b.label for b in out] == [first, "signal", "signal"]

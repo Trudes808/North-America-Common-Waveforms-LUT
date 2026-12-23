@@ -18,9 +18,10 @@ from functools import lru_cache
 import numpy as np
 
 from ..backend import on_gpu, xp_of
-from ._util import fft_of
+from ._util import device_const, fft_of
 from .spectral import _power64
 
+SUM_BLOCK = 256
 WINDOW_ENERGY = 0.375             # of np.hanning(m), per sample of m - 1 (exact: the sum of its squares is 3 (m - 1) / 8)
 
 
@@ -29,10 +30,10 @@ WINDOW_ENERGY = 0.375             # of np.hanning(m), per sample of m - 1 (exact
 def _kernels():
     import cupy as cp
     hann = cp.ElementwiseKernel(
-        "raw int64 m, int64 width", "float32 w",
+        "raw int64 m, raw float32 whole, int64 width", "float32 w",
         """
         long long j = i % width, M = m[i / width];
-        w = j < M ? (float)(0.5 + 0.5 * cos(3.141592653589793 * (double)(1 - M + 2 * j) / (double)(M - 1))) : 0.0f;
+        w = M == width ? whole[j] : j < M ? 0.5f + 0.5f * cospif((float)((double)(1 - M + 2 * j) / (double)(M - 1))) : 0.0f;
         """, "nacw_hann_rows")
     rsum = cp.ElementwiseKernel(
         "raw float64 P, int64 row, int64 a, int64 b, int64 width", "float64 s",
@@ -41,6 +42,19 @@ def _kernels():
         for (long long k = row * width + a; k < row * width + b; ++k) t += P[k];
         s = t;
         """, "nacw_range_sum")
+    bsum = cp.ElementwiseKernel(
+        "raw float64 P, raw float64 T, int64 row, int64 a, int64 b, int64 width, int64 block", "float64 s",
+        """
+        const long long o = row * width, q = row * (width / block);
+        long long u = (a + block - 1) / block, v = b / block, k;
+        double t = 0;
+        if (u < v) {
+            for (k = a; k < u * block; ++k) t += P[o + k];
+            for (k = u; k < v; ++k) t += T[q + k];
+            for (k = v * block; k < b; ++k) t += P[o + k];
+        } else for (k = a; k < b; ++k) t += P[o + k];
+        s = t;
+        """, "nacw_block_range_sum")
     exc = cp.ElementwiseKernel(
         "raw float64 P, int64 row, int64 a, int64 b, float64 floor_, int64 width", "float64 tot, int64 at, float64 line, int64 x, int64 y",
         """
@@ -59,7 +73,7 @@ def _kernels():
             if (c / t >= 0.95) { y = k; break; }
         }
         """, "nacw_excess")
-    return hann, rsum, exc
+    return hann, rsum, exc, bsum
 
 
 # ------------------------------------------------------------------------------------------------ spectra
@@ -74,7 +88,9 @@ def _windowed(x, m, xp):
         for r, k in enumerate(m):
             x[r, :k] *= _hanning(int(k))
         return x
-    x *= _kernels()[0](xp.asarray(np.asarray(m, dtype=np.int64)), np.int64(x.shape[1]), size=x.size).reshape(x.shape)
+    N = x.shape[1]
+    whole = device_const(("nacw_hanning", N), lambda: _hanning(N))                 # the long pieces' window, the same one in every batch
+    x *= whole if min(m) == N else _kernels()[0](xp.asarray(np.asarray(m, dtype=np.int64)), whole, np.int64(N), size=x.size).reshape(x.shape)
     return x
 
 
@@ -118,12 +134,18 @@ def piece_spectra(iq, starts, lengths, nfft: int, segments: int, xp):
 
 # ------------------------------------------------------------------------------------------------ sums over bins
 def range_sum(P, row, a, b):
-    """P[row, a:b].sum() of every (row, a, b) (host arrays or lists): (n,) float64 on P's backend; 0 for an empty range."""
+    """P[row, a:b].sum() of every (row, a, b) (host arrays or lists): (n,) float64 on P's backend; 0 for an empty range. On the device the sums of
+    all runs of SUM_BLOCK bins are made first, so that a range of a whole spectrum is a loop of a thousand additions, not of 262,144."""
     row, a, b = (np.asarray(v, dtype=np.int64) for v in (row, a, b))
     if not on_gpu(P):
         return np.array([P[r, i:j].sum() if j > i else 0.0 for r, i, j in zip(row, a, b)], dtype=np.float64)
     xp = xp_of(P)
-    return _kernels()[1](P, xp.asarray(row), xp.asarray(a), xp.asarray(b), np.int64(P.shape[1]))
+    N = P.shape[1]
+    if N % SUM_BLOCK:
+        return _kernels()[1](P, xp.asarray(row), xp.asarray(a), xp.asarray(b), np.int64(N))
+    at = xp.arange(P.size // SUM_BLOCK, dtype=xp.int64) * SUM_BLOCK
+    T = _kernels()[1](P, np.int64(0), at, at + SUM_BLOCK, np.int64(N))
+    return _kernels()[3](P, T, xp.asarray(row), xp.asarray(a), xp.asarray(b), np.int64(N), np.int64(SUM_BLOCK))
 
 
 def block_means(P, row, lo, count, c: int):
