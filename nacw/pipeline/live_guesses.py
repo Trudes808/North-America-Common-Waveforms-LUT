@@ -161,7 +161,7 @@ class LiveGuesses:
             a = self._asks[e.eid] = Ask(e.look, deque((d for d in self._evidence.get(e.eid, ()) if self._guess_reads(d)), maxlen=n), deque(maxlen=n))
             w.asks.add(e.eid)
         if e.state != "pending":
-            a.ids += self._members.get(e.eid, ())
+            a.ids = list(dict.fromkeys([*a.ids, *self._members.get(e.eid, ()), *(d.det_id for d in self._evidence.get(e.eid, ()))]))
         if a.todo or a.got:
             a.mute = -1
             w.fresh[e.eid] = True
