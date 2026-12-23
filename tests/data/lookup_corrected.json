@@ -1,5 +1,5 @@
 {
- "source": "tests/test_look_up_synthetic.py logic on the corrected library (docs/catalog/CORRECTIONS_APPLIED.md), n 150, seed 1, commit 770b4b2",
+ "source": "tests/test_look_up_synthetic.py logic on the corrected library (docs/catalog/CORRECTIONS_APPLIED.md), n 150, seed 1, commit 770b4b2; the row cell_cband_tdd with C108 (phase 14N)",
  "rows": [
   {
    "id": "fm_broadcast",
@@ -941,7 +941,7 @@
     "off_band": [
      28,
      0,
-     4
+     2
     ],
     "merged_bw": [
      41,
@@ -961,8 +961,8 @@
    "tier": "B",
    "temporal": "tdd",
    "requires": "bandwidth",
-   "hit": 118,
-   "none": 32,
+   "hit": 120,
+   "none": 30,
    "other": 0,
    "coarse": 0,
    "neg": {
@@ -989,15 +989,15 @@
    "tier": "A",
    "temporal": "tdd",
    "requires": "bandwidth",
-   "hit": 133,
-   "none": 17,
+   "hit": 141,
+   "none": 9,
    "other": 0,
    "coarse": 0,
    "neg": {
     "off_band": [
      41,
      0,
-     1
+     2
     ],
     "wrong_temporal": [
      40,
@@ -1006,7 +1006,7 @@
     ],
     "merged_bw": [
      32,
-     12,
+     13,
      0
     ]
    }
@@ -1512,12 +1512,12 @@
  ],
  "tot": {
   "pos": 7650,
-  "hit": 5343,
+  "hit": 5353,
   "coarse": 282,
   "other": 24,
   "neg": 6331,
-  "neg_same": 880,
-  "neg_other": 261
+  "neg_same": 881,
+  "neg_other": 260
  },
  "unusual": {
   "drone OFDM 10/20 MHz off-grid at 2.4 GHz": 0,

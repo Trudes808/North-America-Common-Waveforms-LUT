@@ -7,7 +7,7 @@ label (recall). It then draws negatives from the same entry with ONE property vi
 grid, 2.5x bandwidth as when two carriers merge, wrong temporal class) plus "unusual" emitters (random
 off-grid OFDM bursts, hoppers in quiet bands) and checks that NO label (or at least not that label) is
 produced (false-label rate). It runs on the band-plan view of the library (core.library.load_manifest), as the
-original script ran on the manifest. Expected (corrected library, tests/data/lookup_corrected.json): recall 0.698,
+original script ran on the manifest. Expected (corrected library, tests/data/lookup_corrected.json): recall 0.700,
 mislabel 0.003, negatives labelled as the entry 0.139 at n 150, seed 1, with every per-entry count identical. (The
 uncorrected library of f60ea81 gave 0.716 / 0.004 / 0.147, tests/data/lookup_f60ea81.json; one random stream runs
 through all entries, so a corrected range changes the draws of every later entry too: docs/catalog/CORRECTIONS_APPLIED.md
@@ -39,8 +39,13 @@ HERE = Path(__file__).resolve().parent
 RATES = [5.0e6, 10.0e6, 12.5e6, 20.0e6, 24.576e6, 25.0e6, 31.25e6, 50.0e6, 61.44e6, 100.0e6, 200.0e6, 245.76e6]
 
 
+# a record that lost a band draws as if it still had as many, so that the draws of every later record stay what they were (phase 14N)
+DRAWN_RANGES = {"cell_cband_tdd": 2}
+
+
 def pick_fc(rng, e, on_grid=True):
     ranges = e["freq_ranges_hz"]
+    ranges = ranges * max(1, DRAWN_RANGES.get(e["id"], 1) // len(ranges))
     lo, hi = ranges[rng.integers(len(ranges))]
     if on_grid and e.get("channel_centers_hz") and (not e.get("raster") or rng.random() < 0.5):
         ch = [c for c in e["channel_centers_hz"] if lo <= c <= hi] or e["channel_centers_hz"]
@@ -273,9 +278,9 @@ def summary(ev: dict) -> str:
             f"unusual labelled: {ev['unusual']}")
 
 
-# phase 2C: of the 2001 positives without a single label, 136 are ties that name the entry and none a tie without it;
+# phase 2C: of the 1991 positives without a single label, 134 are ties that name the entry and none a tie without it;
 # 12 of the 6331 negatives are ties (6 name the violated entry); no unusual emitter is a tie
-SPLIT_EXPECTED = {"pos_exact": 5343, "pos_parent": 282, "pos_other": 24, "pos_tie_with_entry": 136, "pos_none": 1865,
+SPLIT_EXPECTED = {"pos_exact": 5353, "pos_parent": 282, "pos_other": 24, "pos_tie_with_entry": 134, "pos_none": 1857,
                   "neg_tie_with_entry": 6, "neg_tie_without_entry": 6}
 
 
@@ -283,7 +288,7 @@ def test_look_up_matches_corrected():
     want = json.loads((DATA / "lookup_corrected.json").read_text())
     ev = evaluate(150, 1)
     assert ev["split"] == SPLIT_EXPECTED                                   # labelled / tie with the entry / tie without / none
-    assert summary(ev).startswith("recall 0.698, mislabel 0.003, negatives labelled-as-entry 0.139")
+    assert summary(ev).startswith("recall 0.700, mislabel 0.003, negatives labelled-as-entry 0.139")
     assert ev["tot"] == want["tot"]
     assert ev["unusual"] == want["unusual"]
     # every unusual emitter stays unlabelled except one narrow 1.3 GHz hopper of 150, whose 0.2-0.5 ms bursts the band-only
