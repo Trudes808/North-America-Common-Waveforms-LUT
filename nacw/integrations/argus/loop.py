@@ -37,6 +37,7 @@ LEVELS = {"detected": "open detection", "candidate": "best guess", "verified": "
 # identities of infrastructure a label may carry: codes and numbers only, no free text and nothing that names a private network or a device
 LABEL_IDENTITY = ("pci", "nid1", "nid2", "duplex", "dl_bandwidth_rb", "tx_ports", "pi", "pty", "callsign", "call_sign", "facility_id", "country", "tsid",
                   "nac", "wacn", "system_id", "rfss_id", "site_id", "colour_code", "colour_codes", "channel", "mode", "baud", "chip_rate_hz", "variant")
+MERGED_HZ = 25e6                             # a box wider than this holds several emitters, or a carrier with little traffic: no one burst in it is its time
 LATE_FRAMES = 4                              # a frame at most this many steps old is late; older, the application started again
 
 
@@ -207,6 +208,7 @@ class StreamLoop:
             when = [(0, s.orig_sample_count)] * len(s.annotations)
             if f[1] is not None and s.decimation == 1 and abs(s.center_freq_hz - t.fc) < 1.0:              # time-only: the boxes' own times
                 when = on_times(f[1], [((a.freq_lower_hz - t.fc) / t.rate, (a.freq_upper_hz - t.fc) / t.rate) for a in s.annotations], t.geo["fft_size"])
+                when = [(0, s.orig_sample_count) if a.freq_upper_hz - a.freq_lower_hz > MERGED_HZ else w for a, w in zip(s.annotations, when)]
             for k, (a, (u0, u1)) in enumerate(zip(s.annotations, when)):
                 dets.append(Detection(a.freq_lower_hz, a.freq_upper_hz, t0 + u0 / t.rate, (u1 - u0) / t.rate, src if has_iq else None, t.src_t0, "recording",
                                       fr, t.geo["bin_hz"], t.geo["row_s"], t.geo["frame_s"], t.look, t.rate, t.fc))
