@@ -894,7 +894,7 @@ class LiveEmitters:
             if e is None or e.state != "pending" or not e.sighting.get("emit"):
                 b.waiting.discard(eid)
         lo, hi = b.cover.lo, b.cover.lo + b.cover.n * b.cover.df
-        todo = [e for e in led.entries.values() if e.eid in b.waiting or (e.look == b.look and e.level < Level.CANDIDATE and e.kind == "detection"
+        todo = [e for e in led.entries.values() if e.eid in b.waiting or (e.look == b.look and e.stage_level < Level.CANDIDATE and e.kind == "detection"
                 and (e.state == "parked" or (e.state == "pending" and e.stage == "unmeasured")) and lo <= e.params.fc_hz <= hi)]
         for e in todo:
             fp = max(e.footprints, key=lambda f: f.n)

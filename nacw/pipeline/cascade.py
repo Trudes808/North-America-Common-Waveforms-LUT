@@ -626,7 +626,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     # phase 10W: the channels merged or coarse boxes cover, searched with the waveforms' own stages (pipeline.emitters)
     found, spectrum = [], None
     if emitters and attempt_decode and capiq is not None and not band_evidence:
-        from .emitters import drop_mixed_variants, find_emitters, label_tracks
+        from .emitters import HOW_AVERAGED, drop_mixed_variants, find_emitters, label_tracks
         t1 = time.time()
         found, spectrum = find_emitters(capiq, tracks, rows, library, obs, pool)
         n_lab = label_tracks(tracks, rows, found, spectrum, obs)
@@ -634,6 +634,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
         cap["emitters_seconds"] = round(time.time() - t1, 3)
         if not quiet and found:
             print(f"   {stem}: {len(found)} emitters ({sum(1 for e in found if e.source == 'search')} found inside the boxes, "
+                  f"{sum(1 for e in found if e.source == HOW_AVERAGED)} by averaging over the recording, "
                   f"{cap['emitters_seconds']:.1f} s), {n_lab} tracks labelled from them", flush=True)
     cap["emitters"], cap["receiver_profile"] = found, receiver_profile
     cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates, found, spectrum,

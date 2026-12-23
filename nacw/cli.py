@@ -411,7 +411,10 @@ def cmd_live(a) -> int:
         print("nothing to play", file=sys.stderr)
         return 1
     led = Ledger.load(a.ledger_in) if a.ledger_in else None
-    live = LiveClassifier(library, ledger=led, config=LiveConfig(split_wide=a.split_wide, spot_check_every=a.spot_check_every))
+    live = LiveClassifier(library, ledger=led, config=LiveConfig(split_wide=a.split_wide, spot_check_every=a.spot_check_every, guesses=a.guesses,
+                                                                          receiver_profile=a.receiver_profile))
+    if led is not None:                                  # stream time goes on from where the saved ledger ended
+        live.now = max((e.last_seen for e in led.entries.values()), default=0.0)
     with stage_engine.engine(a.stages):
         res = replay(live, plays, a.budget_fraction, quiet=a.quiet, drain_s=a.drain_s)
     out = Path(a.report_dir).expanduser()
@@ -442,6 +445,9 @@ def add_live(sub) -> None:
     ap.add_argument("--budget-fraction", type=float, default=1.0, help="work per frame as a fraction of the frame's real time")
     ap.add_argument("--split-wide", action=argparse.BooleanOptionalAction, default=True, help="background splitting of wide detections")
     ap.add_argument("--spot-check-every", type=int, default=50)
+    ap.add_argument("--guesses", action=argparse.BooleanOptionalAction, default=True,
+                    help="ask file mode's last rules about the entries every stage left open (receiver and clock lines, bursts in a licensed band)")
+    ap.add_argument("--receiver-profile", default=None, help="as for classify: the receiver's profile, a folder of profiles, or none")
     ap.add_argument("--drain-s", type=float, default=0.0, help="keep working this many stream seconds after the last play")
     ap.add_argument("--stages", choices=stage_engine.ENGINES, default=None,
                     help="arrays stages 2 / 3 are handed: device (the CuPy backend's own arrays, the default when the backend is CuPy) or "

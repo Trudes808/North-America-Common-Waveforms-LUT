@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from functools import lru_cache
 
 import numpy as np
 
+from ..core.backend import on_gpu, to_host
 from ..core.types import Level
 from .artefacts import STEADY_SIGMA, sigma_of
 
@@ -71,10 +73,84 @@ def prefix_sigma(y: np.ndarray, fs: float, scs_hz: float) -> float:
     return float((np.abs(tot) / np.sqrt(np.maximum(var, 1e-30))).max())
 
 
+@lru_cache(maxsize=1)
+def _kernel():
+    import cupy as cp
+    return cp.ElementwiseKernel(
+        "raw complex64 y, int64 o, int64 n, int64 phase, int64 lag, float32 frac, int64 cp_, float64 period, float64 stride", "float64 z",
+        """
+        const long long np = n - lag - 1, m = (long long)((np - cp_) / period);
+        double re = 0, im = 0, e = 0;
+        for (long long j = 0; j < m; ++j) {
+            long long at = (long long)rint(phase * stride + period * j);
+            if (at > np - cp_) at = np - cp_;
+            for (long long k = at; k < at + cp_; ++k) {
+                const complex<float> a = y[o + k + lag], b = y[o + k + lag + 1], c = y[o + k];
+                const complex<float> p = conj(c) * (a * (1.0f - frac) + b * frac);
+                re += p.real(); im += p.imag(); e += (double)p.real() * p.real() + (double)p.imag() * p.imag();
+            }
+        }
+        z = sqrt(re * re + im * im) / sqrt(e > 1e-30 ? e : 1e-30);
+        """, "nacw_prefix_sigma")
+
+
+def prefix_sigmas(ys: list, fs: list, scs_hz: float) -> list[float]:
+    """prefix_sigma of many bursts at one spacing. On CuPy one kernel for all: every phase of every burst is one serial sum over its own samples, so
+    a burst's figure does not depend on the others. NumPy: one after the other, the reference."""
+    if not ys or not on_gpu(ys[0]):
+        return [prefix_sigma(np.asarray(y), f, scs_hz) for y, f in zip(ys, fs)]
+    import cupy as cp
+    out, rows, at = [0.0] * len(ys), [], 0
+    for i, (y, f) in enumerate(zip(ys, fs)):
+        n, lag = len(y), f / scs_hz
+        k, c = int(math.floor(lag)), int(round(0.07 * lag))
+        if c >= 4 and n >= 3 * (k + c):
+            stride = max(c / 3.0, 1.0)
+            period = lag * (1 + 0.0703)
+            rows += [(i, at, n, j, k, lag - k, c, period, stride) for j in range(int(math.ceil(period / stride)))]
+        at += n
+    if rows:
+        c = list(zip(*rows))
+        a = [cp.asarray(np.array(v, dtype=t)) for v, t in zip(c[1:], (np.int64, np.int64, np.int64, np.int64, np.float32, np.int64, np.float64, np.float64))]
+        z = to_host(_kernel()(cp.concatenate(ys), *a))
+        for i, v in zip(c[0], z.tolist()):
+            out[i] = max(out[i], v)
+    return out
+
+
 def guess(e: dict, m: dict, w: float, seconds: float) -> bool:
     """Do the box's measurements (artefacts.measure_box) allow the guess (module docstring)?"""
     on, snr = float(m.get("on_db") or 0.0), float(m.get("snr_db") or 0.0)
     return on >= MIN_ON_DB and snr >= MIN_SNR_DB and sigma_of(on, w, seconds) >= STEADY_SIGMA and fits(e, w, seconds, float(m.get("obw_hz") or w))
+
+
+def wants_prefix(e: dict, w: float, seconds: float) -> bool:
+    """Is the cyclic prefix of a burst guessed at measured: the record names waveforms, and the burst is wide and long enough to show one."""
+    return bool(e.get("waveforms")) and w >= 2e6 and seconds >= 60e-6
+
+
+def spacings(e: dict) -> list[float]:
+    return [float(s) for s in ((e.get("descriptor") or {}).get("ofdm") or {}).get("scs_hz") or []]
+
+
+def best_prefix(z: list[tuple[float, float]]) -> tuple[float, float]:
+    """(sigma, spacing) of the spacing whose prefix shows best, the first of equals; (0, 0) for none."""
+    best, scs = 0.0, 0.0
+    for v, s in z:
+        if v > best:
+            best, scs = v, s
+    return best, scs
+
+
+def named(e: dict, m: dict, prefix: tuple[float, float] = (0.0, 0.0)) -> dict:
+    """The label of a burst (`guess`) in the band of record `e`: the fields of a box or of a ledger entry, the label without its mark."""
+    if not e.get("waveforms"):                                         # two services share the band: nothing is measured to tell them apart
+        return {"label": e["label"], "entry": e["id"], "how": HOW_SHARED, "confidence": LOW,
+                "evidence": f"a burst ({float(m['on_db']):.1f} dB up); {e['name'][0].lower() + e['name'][1:]}"}
+    ofdm = prefix[0] >= PREFIX_SIGMA
+    why = (f"a burst ({float(m['on_db']):.1f} dB up) in a band licensed to this service alone"
+           + (f"; repeats after a symbol of {prefix[1] / 1e3:g} kHz subcarriers ({prefix[0]:.0f} sigma)" if ofdm else ""))
+    return {"label": e["label"], "entry": e["id"], "how": HOW_BAND, "confidence": HIGH if ofdm else LOW, "evidence": why}
 
 
 def label_licensed(todo: list, measured: dict, iq, library: dict) -> int:
@@ -89,20 +165,10 @@ def label_licensed(todo: list, measured: dict, iq, library: dict) -> int:
         if e is None or not m or not guess(e, m, hi - lo, float(r.dur)):
             continue
         n += 1
-        if not e.get("waveforms"):                                     # two services share the band: nothing is measured to tell them apart
-            bs[i] = replace(b, label="~" + e["label"], level=Level.CANDIDATE, entry=e["id"], how=HOW_SHARED, waveform="", confidence=LOW,
-                            evidence=f"a burst ({float(m['on_db']):.1f} dB up); {e['name'][0].lower() + e['name'][1:]}")
-            continue
-        best, scs = 0.0, 0.0
-        if hi - lo >= 2e6 and float(r.dur) >= 60e-6:
+        z = []
+        if wants_prefix(e, hi - lo, float(r.dur)):
             y, fs, _ = iq.extract(0.5 * (lo + hi), hi - lo, 1.2, float(r.t0), float(r.t0 + r.dur))
-            for s in ((e.get("descriptor") or {}).get("ofdm") or {}).get("scs_hz") or []:
-                z = prefix_sigma(np.asarray(y), fs, float(s))
-                if z > best:
-                    best, scs = z, float(s)
-        ofdm = best >= PREFIX_SIGMA
-        why = (f"a burst ({float(m['on_db']):.1f} dB up) in a band licensed to this service alone"
-               + (f"; repeats after a symbol of {scs / 1e3:g} kHz subcarriers ({best:.0f} sigma)" if ofdm else ""))
-        bs[i] = replace(b, label="~" + e["label"], level=Level.CANDIDATE, entry=e["id"], how=HOW_BAND, waveform="", evidence=why,
-                        confidence=HIGH if ofdm else LOW)
+            z = [(prefix_sigma(np.asarray(y), fs, s), s) for s in spacings(e)]
+        x = named(e, m, best_prefix(z))
+        bs[i] = replace(b, waveform="", level=Level.CANDIDATE, **{**x, "label": "~" + x["label"]})
     return n

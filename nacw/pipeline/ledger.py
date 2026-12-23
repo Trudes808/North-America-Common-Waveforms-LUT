@@ -351,6 +351,10 @@ class Entry:
     sighting: dict = field(default_factory=dict)           # what the box's geometry admits (pipeline.intake; no IQ): {admits: record
                                                            # labels, waveforms, searched: waveforms its channels were searched for, low}
     absent: dict = field(default_factory=dict)             # co-resident waveforms tried and not found: {waveform: {t, n, why}}
+    how: str = ""                                          # a last best guess (pipeline.live_guesses): the rule that gave the label ("receiver artefact", "clock
+                                                           # interference", "licensed band", "burst in a shared band") or withdrew stage 1's ("none")
+    evidence: str = ""                                     # ... and its words
+    was: dict = field(default_factory=dict)                # ... and what the stages had left there: {label, library_entry, level, confidence, alternatives}
 
     # ------------------------------------------------------------------ geometry
     def span(self) -> tuple[float, float]:
@@ -471,6 +475,32 @@ class Entry:
         if self.level <= Level.DETECTED or self.label == "signal":
             return "signal"
         return self.label if self.level == Level.CONFIRMED else ESTIMATE_PREFIX + self.label
+
+    # what the stages say of the entry, whatever a last best guess wrote over it: the loop decides by these, so that a guess never changes what is
+    # searched, measured, folded or matched
+    @property
+    def stage_level(self) -> Level:
+        return Level[self.was["level"].upper()] if self.was else self.level
+
+    @property
+    def stage_label(self) -> str:
+        return self.was["label"] if self.was else self.label
+
+    def guess(self, label: str, entry: str, level: Level, confidence: float, how: str, evidence: str) -> None:
+        """Write a last best guess (or its opposite, `signal`) over what the stages left; at most CANDIDATE."""
+        if not self.was:
+            self.was = {"label": self.label, "library_entry": self.library_entry, "level": self.level.name.lower(), "confidence": self.confidence,
+                        "alternatives": list(self.alternatives)}
+        self.label, self.library_entry, self.level, self.confidence, self.alternatives = label, entry, min(level, Level.CANDIDATE), confidence, []
+        self.how, self.evidence = how, evidence
+
+    def unguess(self) -> None:
+        """Back to what the stages left."""
+        if self.was:
+            w = self.was
+            self.label, self.library_entry, self.level = w["label"], w["library_entry"], Level[w["level"].upper()]
+            self.confidence, self.alternatives = w["confidence"], list(w["alternatives"])
+            self.how, self.evidence, self.was = "", "", {}
 
     @property
     def settled(self) -> bool:
@@ -609,13 +639,13 @@ class Ledger:
     def stack(self, f_hz: float, states: tuple = STATES) -> list[Entry]:
         """What the ledger holds at one frequency: every entry whose span contains it, best level first."""
         return sorted((e for e in self.entries.values() if e.state in states and e.f_lo <= f_hz <= e.f_hi),
-                      key=lambda e: (-int(e.level), -e.detections, e.eid))
+                      key=lambda e: (-int(e.stage_level), -int(e.level), -e.detections, e.eid))
 
     def geometry_match(self, f_lo: float, f_hi: float, bin_hz: float, states: tuple = ("settled", "parked")) -> list[Entry]:
         """Entries (of the given states) one of whose footprints is this box: the gate without measurement. Best
         level first, then the most often seen."""
         hits = [e for e in self.overlap(f_lo, f_hi, states) if e.same_footprint(f_lo, f_hi, bin_hz, self.tol)]
-        return sorted(hits, key=lambda e: (-int(e.level), -e.detections, e.eid))
+        return sorted(hits, key=lambda e: (-int(e.stage_level), -e.detections, e.eid))
 
     def carrier_match(self, f_lo: float, f_hi: float, bin_hz: float, states: tuple = ("settled", "pending")) -> list[Entry]:
         """Verified licensed carriers (carrier_channel; settled, or verified and waiting to confirm) whose occupied band
@@ -644,7 +674,7 @@ class Ledger:
                     continue
             elif rel != "carrier" and compare_params(params, e.params, self.tol, fragment=rel != "footprint"):
                 continue
-            if best is None or (int(e.level), e.detections) > (int(best.level), best.detections):
+            if best is None or (int(e.stage_level), e.detections) > (int(best.stage_level), best.detections):
                 best = e
         return best
 
@@ -705,6 +735,18 @@ class Ledger:
         led._next = max([int(d.get("next", 0))] + [int(e.eid[1:]) for e in led.entries.values() if e.eid[1:].isdigit()])
         return led
 
+    def resume(self) -> int:
+        """Make a saved ledger one a new loop can go on from. An entry that was still being worked lost its samples and measurements with the process:
+        one not verified yet is dropped (it comes back with its next detection), a verified one waits for a longer search as before. Returns how many
+        were dropped."""
+        gone = [e.eid for e in self.entries.values() if e.state == "pending" and e.level < Level.VERIFIED]
+        for i in gone:
+            self.remove(i)
+        for e in self.entries.values():
+            if e.state == "pending":
+                e.stage = "swept"
+        return len(gone)
+
     @classmethod
     def load(cls, path) -> Ledger:
         return cls.from_json(json.loads(Path(path).read_text()))
@@ -739,7 +781,7 @@ class Ledger:
                              "parent": e.parent, "children": json.dumps(e.children, default=str) if e.children else "", "kind": e.kind,
                              "absent": ";".join(f"{w}x{a.get('n', 1)}" for w, a in sorted(e.absent.items())),
                              "admits": "|".join(e.sighting.get("admits") or []) if e.level < Level.CANDIDATE else "",
-                             "note": e.note[:200]})
+                             "note": e.note[:200], "how": e.how, "evidence": e.evidence[:300]})
         return rows
 
     def to_csv(self, path, states: tuple = ("settled", "parked", "pending")) -> Path:

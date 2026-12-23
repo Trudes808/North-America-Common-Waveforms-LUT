@@ -87,10 +87,12 @@ class _Tuned:
 class StreamLoop:
     def __init__(self, library: dict | None = None, ledger=None, config: LiveConfig | None = None, center_hz: float | dict | None = None,
                  snipper: SnipperConfig | None = None, detector_cols: int = 1024, hold_s: float = 5.0, hold_bytes: int = 2 << 30,
-                 backend: str | None = None, on_release=None, remember: int = 50000, fold_db: float = -25.0):
+                 backend: str | None = None, on_release=None, remember: int = 50000, fold_db: float = -25.0, receiver: dict | None = None):
         self.library = library or load_library(None, str(DEFAULT_LIBRARY))
         cfg = config or LiveConfig()
         cfg.iq_horizon_s = min(hold_s, cfg.iq_horizon_s or hold_s)
+        if receiver is not None:                           # {"core:hw": "USRP N320", "core:serial": ...}: the message does not say which radio it is
+            cfg.receiver = dict(receiver)
         self.live = LiveClassifier(self.library, ledger=ledger, config=cfg)
         if ledger is not None:                             # stream time goes on from where the saved ledger ended
             self.live.now = max((e.last_seen for e in ledger.entries.values()), default=0.0)
@@ -286,6 +288,9 @@ class StreamLoop:
         moved = [i for i, s in self._sig.items() if sig.get(i) != s] + [i for i in sig if i not in self._sig]
         self._sig = sig
         out = []
+        for i in self.live.pop_guessed():                  # (a guess may name a box that another entry's id stands first on)
+            if i in self.labels and self._read(i, self.labels[i]):
+                out.append(self.labels[i])
         for eid in moved:
             for i in list(self._of_entry.get(eid, ())):
                 if i in self.labels and self._read(i, self.labels[i]):
@@ -314,12 +319,7 @@ def restart_ledger(path):
     dropped (they come back with their next detection), verified ones wait for a longer search as before."""
     from ...pipeline.ledger import Ledger
     led = Ledger.load(path)
-    for e in list(led.entries.values()):
-        if e.state == "pending":
-            if e.level < Level.VERIFIED:
-                led.remove(e.eid)
-            else:
-                e.stage = "swept"
+    led.resume()
     return led
 
 
@@ -343,7 +343,7 @@ def wanted_cuts(loop: StreamLoop, most: int = 8) -> list[CutRequest]:
         for e in loop.live.ledger.entries.values():
             w = e.waveform_id or (e.waveforms[0] if e.waveforms else "")
             v = registry.verifier(w) if w else None
-            if v is None or e.look != t.look or e.level >= Level.CONFIRMED or e.level < Level.CANDIDATE or e.kind == "sibling":
+            if v is None or e.look != t.look or e.level >= Level.CONFIRMED or min(e.level, e.stage_level) < Level.CANDIDATE or e.kind == "sibling":
                 continue
             if e.level == Level.VERIFIED and registry.demodulator(w) is None:
                 continue

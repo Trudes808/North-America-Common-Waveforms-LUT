@@ -87,7 +87,7 @@ class _View:
             es = [e for e in self.carriers if e.in_carrier(lo, hi, bin_hz, self.tol)]
         if not es:
             return x
-        e = max(es, key=lambda e: (int(e.level), e.detections))
+        e = max(es, key=lambda e: (int(e.stage_level), int(e.level), e.detections))
         if e.level >= Level.CANDIDATE:
             x.label, x.level, x.confidence = "~" + (text[0] if text else e.label), LEVELS[text[1] if text else e.level.name.lower()], round(min(e.confidence, 0.95), 3)
             x.payload = e.payload if e.level >= Level.VERIFIED else "not_attempted"

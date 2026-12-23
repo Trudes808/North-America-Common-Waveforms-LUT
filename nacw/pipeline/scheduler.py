@@ -61,6 +61,10 @@ all entries), each handed to the stages alone: snippets are never joined (zero-f
 LTE MIB when a snippet holds one 21 ms frame) stays unsolved until the snipper can be tasked for a longer cut
 (PLAN idea 6).
 
+Last best guesses (pipeline.live_guesses, phase 15L): an entry every stage left open is asked file mode's last rules (pipeline.artefacts, pipeline.leftovers):
+a line of the receiver or of a clock, a burst in a band licensed to one service, a guess on nothing but noise. Behind all other work but the measurements
+that can only describe; never above CANDIDATE; what the loop does with the entry stays decided by what the stages said of it (Entry.stage_level).
+
 Failure: an attempt that reaches nothing is retried after a back-off (backoff_s x 2^k of stream time) when the next
 window would present clearly more signal, up to max_attempts; then the entry is parked: an unknown (or a candidate
 that never verified) that keeps its parameter set and explains later detections, so it does not eat the budget for
@@ -94,6 +98,7 @@ from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
 from .emitters import BAND
 from .intake import Intake
 from .live_emitters import LiveEmitters, paid, spot_window
+from .live_guesses import LiveGuesses
 from .ledger import (CARRIER_MAX_HZ, WAVEFORM_CLASS, Entry, Footprint, Ledger, Params, carrier_channel, class_disagreements,
                      compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling)
 
@@ -257,6 +262,11 @@ class LiveConfig:
     emitters: bool = True                 # phase 11L (pipeline.live_emitters): the channels under always-on and merged boxes are searched
                                           # by the waveforms of the band (stations, cells, narrow peaks) before any box there is measured
     emit_spot_interval_s: float = 1.0     # an entry found that way is spot-checked at most this often
+    guesses: bool = True                  # phase 15L (pipeline.live_guesses): entries every stage left open are asked file mode's last rules (a line of the
+                                          # receiver or of a clock, a burst in a licensed band, a guess on nothing but noise)
+    guess_boxes: int = 4                  # ... by what this many of their boxes measured (one box more every resweep_after_s after that)
+    receiver_profile: str | None = None   # as `nacw classify --receiver-profile`: a file, a folder or "none"
+    receiver: dict | None = None          # SigMF global fields of the receiver, for a source without metadata ({"core:hw": "USRP N320"})
     low_max_samples: int = 1 << 16        # window of a measurement that can only describe (the box names no waveform to test)
 
 
@@ -434,7 +444,7 @@ def _min_duration(waveforms: list[str]) -> float:
 
 
 # =========================================================================================== the live classifier
-class LiveClassifier(Intake, LiveEmitters):
+class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
     """The live loop behind one small API (module docstring)."""
 
     def __init__(self, library: dict, ledger: Ledger | None = None, config: LiveConfig | None = None, splitter=None):
@@ -494,9 +504,10 @@ class LiveClassifier(Intake, LiveEmitters):
                                       "sighted", "sweeps", "sweep_channels", "sweep_found", "stacked", "swept_nothing", "folded_packets",
                                       "folded_channel", "known_channel", "known_fragment", "described", "spot_batches", "sweep_neighbours",
                                       "known_emitter", "emit_scans", "emit_searches", "emit_channels", "emit_found", "folded_emitter", "emit_released",
-                                      "sweep_named", "emit_relisted", "emit_skirt_tests", "emit_skirts")}
+                                      "sweep_named", "emit_relisted", "emit_skirt_tests", "emit_skirts",
+                                      "guess_averages", "guess_batches", "guess_boxes", "guessed_line", "guessed_band", "guess_withdrawn", "guess_undone")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
-                        "siblings": 0.0, "followups": 0.0, "child_checks": 0.0, "gate": 0.0, "scheduling": 0.0}
+                        "siblings": 0.0, "followups": 0.0, "child_checks": 0.0, "guesses": 0.0, "gate": 0.0, "scheduling": 0.0}
         self.sweep_s = 0.0                           # of stage23 and children: the batched channel searches (pipeline.intake)
         self.linked_s = 0.0                          # of stage23: the identity-linked searches and decodes (_linked)
         self.overrun_s = 0.0
@@ -510,6 +521,9 @@ class LiveClassifier(Intake, LiveEmitters):
         self._back_class = 0.0                       # queue class of the first item _backlog_items listed last
         self._init_intake()
         self._init_emitters()
+        self._init_guesses()
+        if ledger is not None:                       # a saved one: what was being worked lost its samples and measurements
+            ledger.resume()
 
     # ------------------------------------------------------------------ warm-up
     def warm_up(self, source) -> float:
@@ -534,6 +548,7 @@ class LiveClassifier(Intake, LiveEmitters):
         if self.cfg.sweeps:
             self._warm_up_sweeps(source)
             self._warm_up_emitters(source)
+        self._warm_up_guesses(source)
         self.warm_up_s = time.perf_counter() - t0
         return self.warm_up_s
 
@@ -559,6 +574,8 @@ class LiveClassifier(Intake, LiveEmitters):
             self.look_frames[lk] = self.look_frames.get(lk, 0) + 1
         if count_frame and self.cfg.emitters:
             self._emit_frame(detections, look)
+        if count_frame and self.cfg.guesses:
+            self._guess_frame(detections, look)
         out = []
         if not detections:
             return out
@@ -597,7 +614,9 @@ class LiveClassifier(Intake, LiveEmitters):
         co = [h for h in hits if h.kind == "sibling" and h.parent in ids]      # found at the same time: not alternatives
         main = [h for h in hits if h not in co] or hits
         e = main[0]
-        labels = list(dict.fromkeys(h.label for h in main if h.label != "signal"))
+        labels = list(dict.fromkeys(h.label for h in main if h.label != "signal" and not h.was))
+        if not labels:                               # no stage named one of them: the first that a last rule did
+            e = next((h for h in main if h.label != "signal"), e)
         text = e.label_text
         if len(labels) > 1:                          # several emitters share this footprint: name them all
             text = "~" + "|".join(labels)
@@ -609,7 +628,7 @@ class LiveClassifier(Intake, LiveEmitters):
     def _gate(self, d: Detection, same: list[Entry]) -> DetectionLabel:
         """One detection against the ledger, no IQ. `same`: the entries one of whose footprints is this box."""
         led = self.ledger
-        rank = lambda e: (-int(e.level), -e.detections, e.eid)                    # noqa: E731  (Ledger.geometry_match's order)
+        rank = lambda e: (-int(e.stage_level), -e.detections, e.eid)              # noqa: E731  (Ledger.geometry_match's order)
         hits = [e for e in same if e.state != "pending"]
         if len(hits) > 1:
             hits.sort(key=rank)
@@ -677,6 +696,8 @@ class LiveClassifier(Intake, LiveEmitters):
         for h in hits:
             self._last_det[h.eid] = d
             self._due_siblings(h)
+            if h.level <= Level.CANDIDATE:
+                self._guess_seen(h, d)
         was_stale = led.touch(e, self.now, self._count_frame(e, d))
         self.stats["explained"] += 1
         self.why[f"explained by {how}"] += 1
@@ -760,7 +781,7 @@ class LiveClassifier(Intake, LiveEmitters):
     def _spot_labelled(self, e: Entry) -> bool:
         """A settled entry (candidate or better) already labels most of this entry's box: a second look."""
         for o in self.ledger.overlap(e.f_lo, e.f_hi, ("settled",)):
-            if o.eid != e.eid and o.level >= Level.CANDIDATE:
+            if o.eid != e.eid and o.stage_level >= Level.CANDIDATE:
                 ov = min(o.f_hi, e.f_hi) - max(o.f_lo, e.f_lo)
                 if ov >= 0.5 * max(e.f_hi - e.f_lo, 1.0):
                     return True
@@ -842,7 +863,7 @@ class LiveClassifier(Intake, LiveEmitters):
     def idle(self) -> bool:
         """Nothing can be worked now: no intake, no attempt due, no split queued."""
         return (not self._intake_items() and not self._backlog_items() and not (self.cfg.split_wide and self._split_queue)
-                and not self._low())
+                and not self._low() and self._guess_due() is None)
 
     def backlog(self) -> dict:
         """Lengths of the queues (pending entries by stage, spot checks, re-checks, splits, waiting on back-off)."""
@@ -867,6 +888,8 @@ class LiveClassifier(Intake, LiveEmitters):
                 return self.cost.stage1_s
             n = min(len(self._low()), self.cfg.measure_min_batch)         # as _prefetch: at most measure_max_debt_s of debt
             return max(1e-3, n * (self.cost.stage1_bulk_s or 0.02) - self.cfg.measure_max_debt_s)
+        if kind == "guess":
+            return self._guess_cost[key[0]]
         if kind == "measure" and key in self._pre:
             return self.cost.decide_s                                     # measured ahead: the look-up is left
         if kind == "measure" and self.cost.n_stage1_batch:
@@ -926,6 +949,8 @@ class LiveClassifier(Intake, LiveEmitters):
                 q, bucket = back, "backlog_s"
             elif intake and (not back or self._share["intake_s"] <= self.cfg.intake_share * max(spent, 1e-9)):
                 q, bucket = intake, "intake_s"
+            elif back and 1.1 < self._back_class < 2 and not hold and (due := self._guess_due()):
+                q, bucket = deque([("guess", due)]), "describe_s"
             elif back and 1.1 < self._back_class < 2 and not hold and (low := self._low()):
                 # repeated probes for coexisting waveforms and identity follow-ups label less per second than describing what no
                 # stage has looked at: the measurements go first
@@ -936,6 +961,8 @@ class LiveClassifier(Intake, LiveEmitters):
                 break
             elif self.cfg.split_wide and self._split_queue and self.splitter is not None:
                 q, bucket = deque([("split", min(self._split_queue, key=self._split_queue.get))]), "split_s"
+            elif due := self._guess_due():                # a last best guess costs a twentieth of a description and needs none of its results
+                q, bucket = deque([("guess", due)]), "describe_s"
             elif low := self._low():
                 q, bucket = deque([("describe", low[0].eid)]), "describe_s"
             else:
@@ -1073,7 +1100,9 @@ class LiveClassifier(Intake, LiveEmitters):
             self._sibling(key)
         elif kind == "followup":
             self._followup(key)
-        self.trace.append({"t": round(self.now, 4), "item": kind, "entry": key if isinstance(key, str) else (key[0] if kind == "sibling" else ""),
+        elif kind == "guess":
+            self._guess_work(key)
+        self.trace.append({"t": round(self.now, 4), "item": kind, "entry": key if isinstance(key, str) else (key[0] if kind in ("sibling", "guess") else ""),
                            "s": round(time.perf_counter() - t0, 4)})
 
     def _run_group(self, group: list[tuple]) -> None:
@@ -1393,6 +1422,7 @@ class LiveClassifier(Intake, LiveEmitters):
     def _set_stage1(self, e: Entry, t: Track, dn, rate: float) -> None:
         best, matches, why = dn
         alts = dn.alternatives
+        e.unguess()
         for m in matches:
             self._records.setdefault(m.entry.get("id", ""), m.entry)
         lv = self._ladder_view(dn)
@@ -1457,7 +1487,7 @@ class LiveClassifier(Intake, LiveEmitters):
         self.seconds["spot"] += dt
         p = params_from_sdw(sdw, t.f_lo, t.f_hi, t.temporal)
         hit = led.novelty(d.f_lo, d.f_hi, d.bin_hz, p, ("settled", "parked"))
-        if hit is not None and hit.eid != eid and hit.label != e.label:
+        if hit is not None and hit.eid != eid and hit.stage_label != e.stage_label:
             self._spot_suspect.pop(eid, None)
             self.stats["spot_other"] += 1
             self._label(d, self._explained_label(d, [hit]))
@@ -1974,7 +2004,7 @@ class LiveClassifier(Intake, LiveEmitters):
         if carrier_channel(c):
             lo, hi = c.carrier[0] - 0.5 * c.carrier[1], c.carrier[0] + 0.5 * c.carrier[1]
             for o in self.ledger.overlap(lo, hi, ("pending", "parked")):
-                if (o.eid != c.eid and o.kind == "detection" and o.level < Level.CANDIDATE and not self._live_children(o)
+                if (o.eid != c.eid and o.kind == "detection" and o.stage_level < Level.CANDIDATE and not self._live_children(o)
                         and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in o.footprints)):
                     self._fold(o, c, "merged_into_carrier")
             return
@@ -1987,7 +2017,7 @@ class LiveClassifier(Intake, LiveEmitters):
     def _class_fragment_of(self, o: Entry, c: Entry) -> bool:
         """An unknown entry (below CANDIDATE, a detection, no live sub-channels, not waiting on an attempt) every box
         of which is a wide fragment of shared channel `c` and whose descriptor agrees with c's waveform class."""
-        return (o.kind == "detection" and o.level < Level.CANDIDATE and not self._live_children(o)
+        return (o.kind == "detection" and o.stage_level < Level.CANDIDATE and not self._live_children(o)
                 and all(c.class_fragment(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in o.footprints)
                 and not class_disagreements(o.params, c.waveform_id, min(fp.bw for fp in o.footprints), self.ledger.tol))
 
@@ -1999,7 +2029,7 @@ class LiveClassifier(Intake, LiveEmitters):
     def _carrier_holding(self, e: Entry) -> Entry | None:
         """The verified licensed carrier whose band holds every box of an unknown entry (level below CANDIDATE, not a
         split parent), or None."""
-        if e.level >= Level.CANDIDATE or e.kind != "detection" or self._live_children(e):
+        if e.stage_level >= Level.CANDIDATE or e.kind != "detection" or self._live_children(e):
             return None
         cars = [c for c in self.ledger.entries.values() if c.eid != e.eid and carrier_channel(c) and c.state in ("settled", "pending")
                 and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in e.footprints)]
@@ -2008,7 +2038,7 @@ class LiveClassifier(Intake, LiveEmitters):
     def _channel_holding(self, e: Entry) -> Entry | None:
         """The verified shared channel (WAVEFORM_CLASS) of which an unknown entry is a wide fragment (_class_fragment_of),
         or None."""
-        if e.level >= Level.CANDIDATE or e.kind != "detection" or not self.ledger.tol.wide_fragment_hz:
+        if e.stage_level >= Level.CANDIDATE or e.kind != "detection" or not self.ledger.tol.wide_fragment_hz:
             return None
         chs = [c for c in self.ledger.entries.values() if c.eid != e.eid and c.waveform_id in WAVEFORM_CLASS and c.channel
                and c.level >= Level.VERIFIED and c.state in ("settled", "pending") and self._class_fragment_of(e, c)]
@@ -2083,6 +2113,7 @@ class LiveClassifier(Intake, LiveEmitters):
 
     def _apply_cl(self, e: Entry, cl, ch) -> None:
         self._reach(e, cl.level.name.lower())
+        e.unguess()
         e.label, e.library_entry, e.waveform_id = cl.label, cl.entry_id, cl.waveform_id
         e.level, e.confidence = cl.level, cl.confidence
         e.alternatives = [c.label for c in cl.alternatives] if cl.alternatives and "|" in cl.label else []
@@ -2159,6 +2190,7 @@ class LiveClassifier(Intake, LiveEmitters):
                 self._drop_child(x, f"stopped: {n} of its parent's children dropped in a row", stop=False)
 
     def _done_pending(self, e: Entry) -> None:
+        self._guess_ask(e)
         self._evidence.pop(e.eid, None)
         self._s1.pop(e.eid, None)
         self._next_ok.pop(e.eid, None)
@@ -2216,6 +2248,7 @@ class LiveClassifier(Intake, LiveEmitters):
                 ev.popleft()
         self.stats[stat] += 1
         self._fold_members(e, into, text)
+        self._guess_fold(e, into, text)
         self._forget(e.eid)
         self.ledger.remove(e.eid)
 
@@ -2227,6 +2260,7 @@ class LiveClassifier(Intake, LiveEmitters):
         for k in [k for k in self._sib_queue if k[0] == eid]:
             del self._sib_queue[k]
         self._rechecks.pop(eid, None)
+        self._guess_drop(eid)
         for d in (self._child_n, self._child_rr, self._child_miss):
             d.pop(eid, None)
 
@@ -2541,7 +2575,7 @@ class LiveClassifier(Intake, LiveEmitters):
         """The ledger (JSON form), the counters, the seconds spent per kind of work and the learned costs."""
         return {"now": round(self.now, 4), "ledger": self.ledger.to_json(), "stats": dict(self.stats),
                 "seconds": {k: round(v, 3) for k, v in self.seconds.items()}, "overrun_s": round(self.overrun_s, 3),
-                "credit_s": round(self.credit, 3), "backlog": self.backlog(), "intake": self.intake_summary(), "costs": self.cost.table()}
+                "guesses": self.guess_summary(), "credit_s": round(self.credit, 3), "backlog": self.backlog(), "intake": self.intake_summary(), "costs": self.cost.table()}
 
     def pop_labels(self) -> list[DetectionLabel]:
         out = list(self.labels.values())

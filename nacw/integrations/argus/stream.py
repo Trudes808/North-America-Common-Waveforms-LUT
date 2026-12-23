@@ -18,6 +18,7 @@ device work that reads them, drops them (and their `owner`), and calls `on_relea
 """
 from __future__ import annotations
 
+import bisect
 import math
 from collections import deque
 from functools import lru_cache
@@ -111,6 +112,7 @@ class SnippetStream(CaptureIQ):
         self.held_bytes = 0
         self.newest = 0                                            # end of the newest snippet, full-rate samples
         self.stats = {"snippets": 0, "geometry_only": 0, "folded_share": 0.0, "released": 0}
+        self._runs: tuple | None = None
         self._ch = _SnippetChannelizer(self)
         self._channelizers = {self._ch.xp.__name__: self._ch}
 
@@ -127,6 +129,45 @@ class SnippetStream(CaptureIQ):
 
     def read(self, start: int, count: int):
         raise NotImplementedError("a snippet stream has no full-rate samples: use extract()")
+
+    # samples of the whole band exist only where a snippet of the whole band was delivered (time-only mode): nothing else is ever read
+    def held_runs(self, start: int, stop: int) -> list[tuple[int, int]]:
+        """The runs [first, last + 1) of [start, stop) that whole-band snippets cover without a gap."""
+        key = (self.stats["snippets"], self.stats["released"])
+        if self._runs is None or self._runs[0] != key:
+            runs: list = []
+            for a, b in sorted((s.s0, s.t1) for s in self.snips if s.fold is None and s.D == 1):
+                if runs and a <= runs[-1][1]:
+                    runs[-1][1] = max(runs[-1][1], b)
+                else:
+                    runs.append([a, b])
+            self._runs = (key, [r[0] for r in runs], runs)
+        _, firsts, runs = self._runs
+        out = []
+        for a, b in runs[max(0, bisect.bisect_right(firsts, start) - 1):]:
+            if a >= stop:
+                break
+            if min(b, stop) > max(a, start):
+                out.append((max(a, start), min(b, stop)))
+        return out
+
+    def holds(self, start: int, n: int) -> bool:
+        return start >= 0 and self.held_runs(start, start + n) == [(start, start + n)]
+
+    def read_rows(self, starts, counts, width: int, xp=np):
+        """CaptureIQ.read_rows, of samples that were delivered; a piece that was not is an error, never zeros and never the noise the chunk spectra are
+        filled with."""
+        out = xp.zeros((len(starts), width), dtype=xp.complex64)
+        wide = [s for s in self.snips if s.fold is None and s.D == 1]
+        for r, (a, n) in enumerate(zip(starts, counts)):
+            a, n = int(a), int(n)
+            if not self.holds(a, n):
+                raise ValueError(f"samples {a} to {a + n} were not delivered")
+            for s in wide:
+                x, y = max(a, s.s0), min(a + n, s.t1)
+                if y > x:
+                    out[r, x - a: y - a] = xp.asarray(s.iq[x - s.s0: y - s.s0])
+        return out
 
     def free(self) -> None:
         self._ch.free()
