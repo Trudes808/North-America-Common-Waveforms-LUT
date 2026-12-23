@@ -12,6 +12,7 @@ read_iq / psd_db are the raw reader and Welch PSD of the band-only look-up (from
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -57,6 +58,81 @@ def psd_db(x: np.ndarray, nfft: int) -> np.ndarray:
         acc += np.abs(X) ** 2
     acc /= max(n, 1)
     return 10 * np.log10(np.fft.fftshift(acc) + 1e-20)
+
+
+class Psd:
+    """The Welch PSD of one piece of a recording (`psd_db`'s, in dB) as stage 1's band score reads it: its 20th percentile, runs of its bins, its axis.
+    On NumPy the whole spectrum is an array; on CuPy (`psd_of_file`) it stays on the device and only the bins that are looked at cross to the host."""
+
+    def __init__(self, p, rate: float, fc: float):
+        self.p, self.n = p, int(p.shape[0])
+        self.f = _axis(fc, rate, self.n)
+
+    def floor(self) -> float:
+        if isinstance(self.p, np.ndarray):
+            return float(np.percentile(self.p, 20))
+        s = self.p.copy()
+        s.sort()
+        at = (self.n - 1) * 0.2                                   # NumPy's "linear" rule
+        i = int(at)
+        a, b = (float(v) for v in s[i: i + 2].get()) if i + 1 < self.n else (float(s[i]),) * 2
+        g = at - i
+        return b - (b - a) * (1.0 - g) if g >= 0.5 else a + (b - a) * g
+
+    def between(self, f_lo: float, f_hi: float) -> tuple[int, int]:
+        """The bins [i, j) whose frequency lies in [f_lo, f_hi]."""
+        i, j = int(np.searchsorted(self.f, f_lo, side="left")), int(np.searchsorted(self.f, f_hi, side="right"))
+        return i, max(i, j)
+
+    def values(self, i: int, j: int) -> np.ndarray:
+        v = self.p[i:j]
+        return v if isinstance(v, np.ndarray) else v.get()
+
+
+@lru_cache(maxsize=16)
+def _axis(fc: float, rate: float, n: int) -> np.ndarray:
+    f = fc - rate / 2 + (np.arange(n) + 0.5) * (rate / n)
+    f.setflags(write=False)
+    return f
+
+
+class Piece:
+    """Samples [start, start + count) of a recording for the band score: `psd(nfft)` is their Welch PSD (Psd), `n` their number. On CuPy (`device`) the raw
+    values cross to the device once and are transformed there, on NumPy they are `read_iq`'s array and `psd_db`."""
+
+    def __init__(self, path: Path, dtype: str, start: int, count: int, rate: float, fc: float, device: bool = False):
+        self.rate, self.fc, self.device = float(rate), float(fc), bool(device)
+        if not device:
+            self.x = read_iq(path, dtype, start, count)
+            self.n = len(self.x)
+            return
+        import cupy as cp
+        from .channelizer import file_to_device
+        np_t, per, bps = _DTYPES.get(dtype, _DTYPES["cf32_le"])
+        n_total = Path(path).stat().st_size // bps
+        start = max(0, min(start, n_total - 1))
+        self.n = max(0, min(count, n_total - start))
+        if self.n == 0:
+            return
+        raw = file_to_device(path, start * bps, self.n * per, np.dtype(np_t))
+        if per == 2:
+            self.x = cp.empty(self.n, dtype=cp.complex64)
+            self.x.real, self.x.imag = raw[0::2], raw[1::2]
+        else:
+            self.x = raw.astype(cp.complex64, copy=False)
+
+    def psd(self, nfft: int) -> Psd:
+        if not self.device:
+            return Psd(psd_db(self.x, nfft), self.rate, self.fc)
+        import cupy as cp
+        from .dsp.spectral import _device_table
+        from .dsp.welch_gpu import segment_power
+        n = (self.n - nfft) // (nfft // 2) + 1                    # at least 1: the caller's nfft fits the piece
+        if n < 1:
+            raise ValueError(f"a transform of {nfft} samples of a piece of {self.n}")
+        win = _device_table(("hanning", nfft), lambda: np.hanning(nfft).astype(np.float32))
+        acc = segment_power(self.x[None, :], nfft, nfft // 2, n, win, onesided=False)[0] / n
+        return Psd(10 * cp.log10(cp.fft.fftshift(acc) + 1e-20), self.rate, self.fc)
 
 
 # =========================================================================================== capture + band extraction

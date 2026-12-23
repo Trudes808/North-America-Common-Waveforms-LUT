@@ -21,6 +21,8 @@ host round trip is needed; `lines_row()` gives the legacy `[[f, snr_db], ...]` l
 from __future__ import annotations
 
 import math
+from collections import OrderedDict
+from functools import lru_cache
 
 import numpy as np
 
@@ -42,13 +44,45 @@ def legacy_nperseg(n: int) -> int:
     return min(nseg, n)
 
 
+@lru_cache(maxsize=128)
+def _freqs_host(nperseg: int, fs: float, onesided: bool) -> np.ndarray:
+    f = np.fft.rfftfreq(nperseg, 1.0 / fs) if onesided else np.fft.fftshift(np.fft.fftfreq(nperseg, 1.0 / fs))
+    f.setflags(write=False)
+    return f
+
+
 def psd_freqs(nperseg: int, fs: float, onesided: bool, xp=np):
     """The frequency axis `psd_welch` returns (ascending; fftshifted for two-sided)."""
-    if onesided:
-        f = np.fft.rfftfreq(nperseg, 1.0 / fs)
+    f = _freqs_host(int(nperseg), float(fs), bool(onesided))
+    return f.copy() if xp is np else _device_table(("freqs", int(nperseg), float(fs), bool(onesided)), lambda: f)
+
+
+_TABLES: OrderedDict = OrderedDict()
+
+
+def _device_table(key, make_host, max_entries: int = 128):
+    """A window or a frequency axis on the current device, uploaded once and kept (the least recently used first out). Not to be written to."""
+    k = (key, xp_current_device())
+    a = _TABLES.get(k)
+    if a is None:
+        import cupy as cp
+        a = _TABLES[k] = cp.asarray(make_host())
+        while len(_TABLES) > max_entries:
+            _TABLES.popitem(last=False)
     else:
-        f = np.fft.fftshift(np.fft.fftfreq(nperseg, 1.0 / fs))
-    return f if xp is np else xp.asarray(f)
+        _TABLES.move_to_end(k)
+    return a
+
+
+def xp_current_device() -> int:
+    import cupy as cp
+    return int(cp.cuda.runtime.getDevice())
+
+
+@lru_cache(maxsize=128)
+def _window_energy(window, nperseg: int) -> float:
+    w = _get_window(window, nperseg, np, np.float64)
+    return float(np.sum(w * w))
 
 
 _POW64 = None
@@ -73,23 +107,34 @@ def _power64(X, xp):
 
 def psd_welch(x, fs: float, nfft: int | None = None, overlap: float = 0.5, window="hann",
               onesided: bool | None = None, detrend: bool | str = False, n_valid=None, db: bool = False,
-              max_bytes: int = 1 << 29, nperseg: int | None = None, noverlap: int | None = None):
+              max_bytes: int = 1 << 29, nperseg: int | None = None, noverlap: int | None = None, source: str = "x", on=None, length: int | None = None):
     """Welch power spectral density of every row of `(..., N)` x. Returns `(f (F,), P (..., F))`, P linear
     (V^2/Hz) or in dB with `db=True`. `nfft` (alias `nperseg`) is the segment length; None applies the legacy
     rule (`legacy_nperseg`), which returns an empty spectrum below 64 samples. Segments overlap by
     `int(nfft * overlap)` samples (or `noverlap`; the legacy 50 % is nfft // 2). `window` is a
     scipy.signal.get_window name or an array. `detrend="constant"` removes each segment's mean (scipy's default,
-    used by the legacy carrier-offset estimator); the measurement code used `detrend=False`."""
+    used by the legacy carrier-offset estimator); the measurement code used `detrend=False`.
+
+    `source` (phase 13S): the spectrum of a signal derived from the complex x, `derived(x, source, on)`: "abs2" (|x|^2 without its mean), "sq" (x^2),
+    "quad" (x^4), "abs" (|x| without its mean), or "x" itself, the samples outside the mask `on` (B, N) taken as zero. On CuPy the signal is formed inside
+    the kernel that cuts the segments (welch_gpu), never as an array. `length`: every row counts as this long, zeros after its
+    last sample (the segments that hold nothing else are not transformed on CuPy)."""
     if nperseg is None:
         nperseg = nfft
     xp = xp_of(x)
+    if xp is np and (source != "x" or on is not None):
+        x = derived(x, source, on)
     F = fft_of(x)
     x2, bshape = flat(x)
     B, N = x2.shape
+    if length is not None and length > N:
+        if xp is np or detrend is not False:
+            x2 = xp.concatenate([x2, xp.zeros((B, int(length) - N), dtype=x2.dtype)], axis=1)
+        N = int(length)
     cplx = bool(xp.iscomplexobj(x2))
     if onesided is None:
-        onesided = not cplx
-    if cplx and onesided:
+        onesided = not cplx or source in ("abs2", "abs")
+    if cplx and onesided and source in ("x", "sq", "quad"):
         raise ValueError("a one-sided spectrum needs real input")
     if nperseg is None:
         nperseg = legacy_nperseg(N)
@@ -101,6 +146,8 @@ def psd_welch(x, fs: float, nfft: int | None = None, overlap: float = 0.5, windo
     noverlap = int(noverlap)
     step = nperseg - noverlap
     nseg = (N - nperseg) // step + 1
+    if xp is not np and detrend is False:
+        return _psd_welch_device(x2, bshape, fs, nperseg, step, nseg, window, bool(onesided), n_valid, db, max_bytes, source, on, N)
     win_h = _get_window(window, nperseg, np, np.float64)
     scale = 1.0 / (fs * float(np.sum(win_h * win_h)))
     win = _get_window(window, nperseg, xp, np.float32)
@@ -152,6 +199,50 @@ def psd_welch(x, fs: float, nfft: int | None = None, overlap: float = 0.5, windo
     if db:
         P = _db(P, xp).astype(xp.float32)
     return psd_freqs(nperseg, fs, onesided, xp), unflat(P, bshape)
+
+
+SOURCES = ("x", "abs2", "sq", "quad", "abs")
+
+
+def derived(x, source: str, on=None):
+    """The signal `source` of psd_welch as an array, computed as the legacy rate_lines and am_env_lines do."""
+    xp = xp_of(x)
+    y = x.astype(xp.complex64) if on is None else xp.where(on, x, 0).astype(xp.complex64)
+    if source == "x":
+        return y
+    if source in ("abs2", "abs"):
+        z = (xp.abs(y) ** 2 if source == "abs2" else xp.abs(y)).astype(xp.float32)
+        return z - z.mean(axis=-1, keepdims=True, dtype=xp.float64).astype(xp.float32)
+    z = (y * y).astype(xp.complex64)
+    return z if source == "sq" else (z * z).astype(xp.complex64)
+
+
+def _psd_welch_device(x2, bshape, fs, nperseg, step, nseg, window, onesided, n_valid, db, max_bytes, source, on, N):
+    """The body of psd_welch on CuPy (welch_gpu: load, FFT in place, add)."""
+    import cupy as cp
+    from . import welch_gpu
+    B, cols = x2.shape
+    named = isinstance(window, (str, tuple))
+    energy = _window_energy(window, nperseg) if named else float(np.sum(_get_window(window, nperseg, np, np.float64) ** 2))
+    win = _device_table(("window", window, nperseg), lambda: _get_window(window, nperseg, np, np.float32)) if named else _get_window(window, nperseg, cp, np.float32)
+    xs = cp.ascontiguousarray(x2.astype(cp.complex64 if cp.iscomplexobj(x2) else cp.float32, copy=False))
+    if on is not None:
+        on = on.reshape(B, cols)
+    mean = None
+    if source in ("abs2", "abs"):
+        from .row_gpu import row_sums_of
+        gate = "" if on is None else "if (on[i]) "
+        term = "a * a" if source == "abs2" else "a"
+        s, = row_sums_of(f"double v = 0.0; {gate}{{ const float a = abs(x[i]); v = (double)({term}); }}", ("v",), {"x": xs} if on is None else {"x": xs, "on": on}, cols, B)
+        mean = (s / N).astype(cp.float32)
+    cnt = None
+    if n_valid is not None:
+        cnt = cp.clip((cp.minimum(per_row(n_valid, B, cp, cp.int64), N) - nperseg) // step + 1, 0, nseg)
+    acc = welch_gpu.segment_power(xs, nperseg, step, nseg, win, onesided, cnt, source, on, mean, max_bytes // 2,
+                                  None if cols >= N or mean is not None else (cols + step - 1) // step)
+    denom = cp.full(B, float(nseg)) if cnt is None else cp.maximum(cnt.astype(cp.float64), 1.0)
+    P = welch_gpu.finish(acc, denom, 1.0 / (fs * energy), onesided, bool(nperseg % 2), db)
+    return psd_freqs(nperseg, fs, onesided, cp), unflat(P, bshape)
 
 
 # ------------------------------------------------------------------------------------------------ scipy's welch, batched

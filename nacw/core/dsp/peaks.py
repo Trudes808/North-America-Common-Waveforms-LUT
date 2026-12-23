@@ -192,10 +192,14 @@ def find_peaks(x, height=None, distance=None, prominence=None, n_valid=None, ret
     x2 = x.reshape(-1, shape[-1])
     B, N = x2.shape
     nv = None if n_valid is None else per_row(n_valid, B, xp, xp.int64)
-    mask = local_maxima(x2, nv)
-    if height is not None:
-        mask &= x2 >= per_row(height, B, xp, x2.dtype)[:, None]
     gpu = xp is not np
+    if gpu and x2.dtype in (xp.float32, xp.float64) and N >= 3:       # one kernel (peaks_gpu), same rule
+        from . import peaks_gpu
+        mask = peaks_gpu.local_maxima(x2, None if nv is None else xp.minimum(nv, N), None if height is None else per_row(height, B, xp, x2.dtype))
+    else:
+        mask = local_maxima(x2, nv)
+        if height is not None:
+            mask &= x2 >= per_row(height, B, xp, x2.dtype)[:, None]
     if distance is not None:
         if gpu:                                        # one thread per row (peaks_gpu), same rule and ties
             from . import peaks_gpu

@@ -26,7 +26,7 @@ import numpy as np
 
 from ...core.backend import default_xp, on_gpu, to_host
 from ...core.capture import CaptureIQ
-from ...core.channelizer import CHUNK, GUARD, HOP, Channelizer, _fft_row
+from ...core.channelizer import CHUNK, GUARD, HOP, Channelizer, fft_row
 from .snipper import Fir, SnipperConfig, mixer_offset
 
 PTS = 65                                     # points across a snippet's pass band at which its use is decided
@@ -273,17 +273,11 @@ class _SnippetChannelizer(Channelizer):
         for k in ks:
             self._ffts.pop(k, None)
 
-    def chunk_fft(self, k: int):
-        X = self._ffts.get(k)
-        if X is not None:
-            self._ffts.move_to_end(k)
-            self.stats["cache_hits"] += 1
-            return X
-        X = self._build(k)
-        self._ffts[k] = X
-        while len(self._ffts) > self.cache_chunks:
-            self._ffts.popitem(last=False)
-        return X
+    chunk_run = 1                                                  # one at a time and in order: every chunk made teaches the floor of the next
+
+    def make_spectra(self, k: int, n: int) -> list:
+        """core.channelizer's seam: chunk k is built from the snippets held."""
+        return [self._build(j) for j in range(k, k + n)]
 
     # ------------------------------------------------------------------ one chunk
     def _build(self, k: int):
@@ -328,14 +322,12 @@ class _SnippetChannelizer(Channelizer):
         if self.floor is None and self.st.snips:
             self._first_floor(k)
         self._fill(x, here, c, k)
-        X = _fft_row(x, xp)
-        if X.dtype != xp.complex64:
-            X = X.astype(xp.complex64)
+        X = fft_row(x, xp)
         for s, use, y in boxed:                                         # not decimated, but low-passed to its box like any other
             side = (xp.fft.fftfreq(CHUNK) - s.nu + 0.5) % 1.0 - 0.5
             tab = xp.asarray(np.where(use, s.eq, 0.0).astype(np.float32))
             at = xp.clip(xp.rint((side / s.half + 1.0) * 0.5 * (PTS - 1)), 0, PTS - 1).astype(xp.int32)
-            X += _fft_row(y, xp) * (tab[at] * (xp.abs(side) <= s.half)).astype(xp.float32)
+            X += fft_row(y, xp) * (tab[at] * (xp.abs(side) <= s.half)).astype(xp.float32)
         for idx, val in parts:
             if xp is np:
                 np.add.at(X, idx, val)
@@ -343,7 +335,6 @@ class _SnippetChannelizer(Channelizer):
                 v = X.view(xp.float32)
                 xp.add.at(v, 2 * idx, val.real)
                 xp.add.at(v, 2 * idx + 1, val.imag)
-        self.stats["chunk_ffts"] += 1
         return X
 
     def _wide(self, x, s: Snip, a: int, b: int, c: int) -> float:
@@ -357,7 +348,7 @@ class _SnippetChannelizer(Channelizer):
         if n < 4096:
             return math.nan
         y = y[:n] if not s.nu else xp.asarray(s.iq[a: a + n])                          # (around 0 Hz: its pass band)
-        p = to_host((xp.abs(_fft_row(y, xp)) ** 2)[: n // 256 * 256].reshape(256, -1).mean(axis=1))
+        p = to_host((xp.abs(fft_row(y, xp)) ** 2)[: n // 256 * 256].reshape(256, -1).mean(axis=1))
         f = np.abs((np.arange(256) + 0.5) / 256.0 - (np.arange(256) >= 128))
         return float(np.percentile(p[f <= 0.8 * s.half], 20)) / n
 

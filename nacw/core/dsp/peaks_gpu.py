@@ -83,6 +83,23 @@ extern "C" __global__ void greedy_select(const double* v, unsigned char* avail, 
     out_n[r] = n;
 }
 
+// scipy's local maxima: a rise, then a flat top (one sample or more) that ends in a fall before the last valid sample; its middle sample is the peak.
+// The thread at the left edge of a top walks it.
+template <typename T> __device__ void maxima(const T* x, const long long* nvalid, const T* height, long long N, unsigned char* out, long long total) {
+    const long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= total) return;
+    const long long b = t / N, i = t - b * N, last = (nvalid ? nvalid[b] : N) - 1;
+    if (i < 1 || i >= last) return;
+    const T* xr = x + b * N;
+    const T v = xr[i];
+    if (!(xr[i - 1] < v) || (height && !(v >= height[b]))) return;
+    long long j = i;
+    while (j < last && xr[j + 1] == v) j++;
+    if (j < last && xr[j + 1] < v) out[b * N + (i + j) / 2] = 1;
+}
+extern "C" __global__ void maxima_f32(const float* x, const long long* nv, const float* h, long long N, unsigned char* out, long long total) { maxima<float>(x, nv, h, N, out, total); }
+extern "C" __global__ void maxima_f64(const double* x, const long long* nv, const double* h, long long N, unsigned char* out, long long total) { maxima<double>(x, nv, h, N, out, total); }
+
 extern "C" __global__ void interp_blocks(const double* med, const double* w, const long long* nb, long long nbmax,
                                          long long M, double* out, long long B) {
     long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
@@ -121,6 +138,18 @@ def _launch(name, n, args):
     if n <= 0:
         return
     _mod().get_function(name)(((int(n) + 127) // 128,), (128,), args)
+
+
+def local_maxima(x, n_valid=None, height=None):
+    """peaks.local_maxima of `(B, N)` float32 or float64 x, those of at least `height` (B,) when given, in one kernel."""
+    import cupy as cp
+    B, N = x.shape
+    x = cp.ascontiguousarray(x)
+    out = cp.zeros((B, N), dtype=cp.uint8)
+    null = np.uint64(0)
+    _launch("maxima_f32" if x.dtype == cp.float32 else "maxima_f64", B * N,
+            (x, null if n_valid is None else n_valid, null if height is None else cp.ascontiguousarray(height), cp.int64(N), out, cp.int64(B * N)))
+    return out.view(bool)
 
 
 def distance_select(x, mask, distance):

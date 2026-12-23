@@ -96,8 +96,5 @@ def fm_demod_lines(yt, fst: float, on=None, max_lines: int = 10):
 def am_env_lines(y, fs: float, max_lines: int = 10):
     """The legacy `am_env_lines`: lines (>= 10 dB, above 20 Hz) in the spectrum of the mean-removed envelope."""
     from .spectral import find_lines, psd_welch
-    xp = xp_of(y)
-    a = am_envelope(y)
-    a = a - a.mean(axis=-1, keepdims=True, dtype=xp.float64).astype(xp.float32)
-    f, P = psd_welch(a, fs, db=True)
+    f, P = psd_welch(y, fs, db=True, source="abs")
     return find_lines(f, P, 20.0, fs / 2, min_snr_db=10.0, max_lines=max_lines)

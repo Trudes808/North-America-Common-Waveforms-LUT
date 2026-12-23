@@ -16,6 +16,7 @@ segment length.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 
@@ -73,6 +74,15 @@ def _abs2_kernel():
     return _ABS2
 
 
+@lru_cache(maxsize=1)
+def _padded_kernel():
+    """Every row without its mean, zeros after its n samples up to the transform length."""
+    import cupy as cp
+    return cp.ElementwiseKernel("raw complex64 x, raw float64 re, raw float64 im, int64 n, int64 m", "complex64 y", """
+        const long long b = i / m, j = i - b * m;
+        y = j < n ? x[b * n + j] - complex<float>((float)re[b], (float)im[b]) : complex<float>(0.0f, 0.0f);""", "nacw_padded_unmean")
+
+
 def cp_autocorr(y, fs: float, bw=None, max_tu_s: float = 6e-3, max_n: int = 1 << 22) -> OfdmCP:
     """Cyclic-prefix autocorrelation metric of every row of `(..., N)` y (see the module docstring). `bw` (the
     emission's bandwidth, scalar or per row) sets the shortest lag searched, 3 / bw; None searches from
@@ -93,12 +103,11 @@ def cp_autocorr(y, fs: float, bw=None, max_tu_s: float = 6e-3, max_n: int = 1 <<
         s = (n - max_n) // 2
         y2 = y2[:, s: s + max_n]
         n = max_n
-    y2 = y2.astype(xp.complex64)
-    yf = y2 - y2.mean(axis=1, keepdims=True)
+    y2 = y2.astype(xp.complex64, copy=False)
     hi = int(min(max_tu_s * fs, n // 2 - 1))
     if xp is np:                                   # the legacy arithmetic (bit-exact with ofdm_cp)
         nfft = next_pow2(2 * n)
-        X = F.fft(yf, n=nfft, axis=1)
+        X = F.fft(y2 - y2.mean(axis=1, keepdims=True), n=nfft, axis=1)
         R = F.ifft((X.real * X.real + X.imag * X.imag).astype(xp.complex64), axis=1)[:, : n // 2]
         del X
         R0 = xp.abs(R[:, :1])
@@ -108,7 +117,11 @@ def cp_autocorr(y, fs: float, bw=None, max_tu_s: float = 6e-3, max_n: int = 1 <<
         # |X|^2 in one pass, and the inverse as a real FFT of that real spectrum (R = conj(rfft(|X|^2)) / nfft;
         # |R| / |R(0)| does not see the scale or the conjugate). Only the lags searched are kept.
         nfft = next_pow2(n + n // 2)
-        X = F.fft(yf, n=nfft, axis=1)
+        y2 = xp.ascontiguousarray(y2)
+        from .row_gpu import row_sums_of
+        re, im = row_sums_of("", ("(double)y[i].real()", "(double)y[i].imag()"), {"y": y2}, n, B)
+        X = _padded_kernel()(y2, re / n, im / n, np.int64(n), np.int64(nfft), size=B * nfft).reshape(B, nfft)
+        X = F.fft(X, axis=1, overwrite_x=True)
         p = _abs2_kernel()(X)
         del X
         Rh = F.rfft(p, axis=1)[:, : max(hi + 1, 1)]
@@ -146,19 +159,24 @@ def cp_autocorr(y, fs: float, bw=None, max_tu_s: float = 6e-3, max_n: int = 1 <<
     cp_snr = xp.full(B, np.nan)
     rows = xp.nonzero(strong)[0]
     if rows.shape[0]:
-        Lg = xp.rint(tu[rows] * fs).astype(xp.int64)
-        W = xp.maximum(4, Lg // 16)
-        ys = y2[rows]
-        cols = xp.arange(n, dtype=xp.int64)[None, :]
-        partner = xp.take_along_axis(ys, xp.minimum(cols + Lg[:, None], n - 1), axis=1)
-        prod = xp.where(cols < (n - Lg)[:, None], ys * xp.conj(partner), 0).astype(xp.complex64)
-        c = xp.abs(moving_sum(prod, W)).astype(xp.float32)               # valid length n - L - W + 1 per row
-        nv = n - Lg - W + 1
-        cc = xp.arange(c.shape[1], dtype=xp.int64)[None, :]
-        inr = cc < nv[:, None]
-        mean = xp.where(inr, c, 0).sum(axis=1, dtype=xp.float64) / xp.maximum(nv, 1)
-        c = xp.where(inr, c - mean[:, None].astype(xp.float32), 0).astype(xp.float32)
         tuh = tu[rows]
+        Lg = xp.rint(tuh * fs).astype(xp.int64)
+        W = xp.maximum(4, Lg // 16)
+        if xp is np:
+            ys = y2[rows]
+            cols = xp.arange(n, dtype=xp.int64)[None, :]
+            partner = xp.take_along_axis(ys, xp.minimum(cols + Lg[:, None], n - 1), axis=1)
+            prod = xp.where(cols < (n - Lg)[:, None], ys * xp.conj(partner), 0).astype(xp.complex64)
+            c = xp.abs(moving_sum(prod, W)).astype(xp.float32)               # valid length n - L - W + 1 per row
+            nv = n - Lg - W + 1
+            cc = xp.arange(c.shape[1], dtype=xp.int64)[None, :]
+            inr = cc < nv[:, None]
+            mean = xp.where(inr, c, 0).sum(axis=1, dtype=xp.float64) / xp.maximum(nv, 1)
+            c = xp.where(inr, c - mean[:, None].astype(xp.float32), 0).astype(xp.float32)
+        else:
+            from .row_gpu import lag_metric
+            c, nvh = lag_metric(y2, to_host(rows), to_host(Lg), to_host(W))
+            nv = xp.asarray(nvh)
         nvh = to_host(nv)
         nps = np.array([legacy_nperseg(int(v)) for v in nvh])
         for npg in np.unique(nps[nps > 0]):

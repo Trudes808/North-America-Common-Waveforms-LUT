@@ -109,3 +109,37 @@ def test_decode_many_equals_decode_per_front_end(backend):
             assert (r.index, r.kind, r.rate, r.psdu_len, r.psdu, r.fcs_ok, r.mpdus, r.n_fcs_tried, r.t_s) == \
                    (a.index, a.kind, a.rate, a.psdu_len, a.psdu, a.fcs_ok, a.mpdus, a.n_fcs_tried, a.t_s)
         assert any(r.fcs_ok for r in got)
+
+
+@pytest.mark.gpu
+def test_stf_candidates_on_the_device_are_the_hosts_and_do_not_depend_on_the_batch():
+    """Phase 13S: the device's own form of the L-STF search finds the same plateaus in rows of several blocks, with stretches of zeros after strong
+    frames (nothing may be left of a sum there), and gives a row the same values alone and among others."""
+    if not gpu_available():
+        pytest.skip("no GPU")
+    import cupy as cp
+
+    from nacw.core.wifi import ppdu, tx
+    rng = np.random.default_rng(13)
+    N = 700_000
+    X = np.zeros((3, N), dtype=np.complex64)
+    for r, snr in enumerate((30.0, 8.0, 15.0)):
+        for s in range(3000 + 777 * r, N - 60_000, 61_003):
+            f = tx.nonht_ppdu(bytes(rng.integers(0, 256, 300, dtype=np.uint8)), 6, 9)
+            X[r, s: s + len(f)] += (1000 * f).astype(np.complex64)
+        p = np.mean(np.abs(X[r][X[r] != 0]) ** 2)
+        X[r] += (np.sqrt(p / 10 ** (snr / 10) / 2) * (rng.standard_normal(N) + 1j * rng.standard_normal(N))).astype(np.complex64)
+        for s in range(20_000, N, 150_000):                                     # dropped samples
+            X[r, s: s + 9000] = 0
+    host = ppdu.stf_candidates(X, block=1 << 18, per_row=True)
+    dev = [cp.asnumpy(v) if hasattr(v, "get") else v for v in ppdu.stf_candidates(cp.asarray(X), block=1 << 18, per_row=True)]
+    assert len(host[0]) >= 20 and host[5] == dev[5]
+    for k in (0, 1, 6):
+        assert np.array_equal(host[k], dev[k])
+    np.testing.assert_allclose(dev[2], host[2], atol=1e-3)                      # Hz
+    np.testing.assert_allclose(dev[3], host[3], atol=1e-6)
+    np.testing.assert_allclose(dev[4], host[4], atol=1e-6)
+    for r in range(3):
+        alone = [cp.asnumpy(v) for v in ppdu.stf_candidates(cp.asarray(X[r: r + 1]), block=1 << 18, per_row=True)[1:5]]
+        for a, k in zip(alone, (1, 2, 3, 4)):
+            assert np.array_equal(a, dev[k][dev[0] == r])
