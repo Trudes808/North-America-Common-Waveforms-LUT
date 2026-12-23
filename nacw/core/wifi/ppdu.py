@@ -194,6 +194,8 @@ def stf_candidates(x2, block: int = 1 << 20, per_row: bool = False):
     Lb = block + ov
     rows_b = xp.repeat(xp.arange(E, dtype=xp.int64), nb)
     st_b = xp.tile(xp.asarray(starts), E)
+    if xp is not np:
+        return _stf_candidates_device(x2, rows_b, st_b, Lb, block, per_row, E)
     blk, okb = _gather_rows(x2, rows_b, st_b, Lb)
     pw = (blk.real ** 2 + blk.imag ** 2).astype(xp.float32)
     P = moving_sum(blk[:, L:] * xp.conj(blk[:, :-L]), W)
@@ -234,6 +236,32 @@ def stf_candidates(x2, block: int = 1 << 20, per_row: bool = False):
     if per_row:
         return rows_b[rr], st_b[rr] + s0, cfo, mavg, m64max, n_plateaus, plateaus_rows
     return rows_b[rr], st_b[rr] + s0, cfo, mavg, m64max, n_plateaus
+
+
+def _stf_candidates_device(x2, rows_b, st_b, Lb: int, block: int, per_row: bool, E: int):
+    """stf_candidates on CuPy (_stf_gpu): the same rule; the lag-64 statistic and the plateau's phase only where a plateau asks for them."""
+    import cupy as xp
+    from ..dsp.seg_gpu import segment_sums_of
+    from ..dsp.segments import runs
+    from ._stf_gpu import lag64_near, lag_statistic, plateau_sum
+    L, W, S = STF_LAG, STF_WIN, STF_SMOOTH
+    x2 = xp.ascontiguousarray(x2)
+    D = Lb - L - W + 1
+    _, ms = lag_statistic(x2, rows_b, st_b, D, L, W, S)
+    r = runs(ms >= STF_THRESHOLD)
+    keep = (r.end - r.start >= STF_MIN_RUN) & (r.start < block) & ((r.start > 0) | (st_b[r.row] == 0))
+    kk = xp.nonzero(keep)[0]
+    n_plateaus = int(kk.shape[0])
+    rr, s0, s1 = r.row[kk], r.start[kk], r.end[kk]
+    plateaus_rows = count_rows(rows_b[rr], E) if per_row else None
+    m64max = lag64_near(x2, rows_b[rr], st_b[rr], s0, Lb - 2 * 64 + 1, range(96, 290, 2))
+    k2 = xp.nonzero(m64max >= np.float32(LAG64_MIN ** 2))[0]
+    rr, s0, s1, m64max = rr[k2], s0[k2], s1[k2], m64max[k2]
+    cfo = xp.angle(plateau_sum(x2, rows_b[rr], st_b[rr], s0, s1, D, L, W)).astype(xp.float64) * (FS / (2 * np.pi * L))
+    total, = segment_sums_of("", ("(double)m[i]",), {"m": ms}, rr * ms.shape[1] + s0, s1 - s0)
+    mavg = (total / xp.maximum(s1 - s0, 1)).astype(xp.float32)
+    out = (rows_b[rr], st_b[rr] + s0, cfo, mavg, m64max, n_plateaus)
+    return (*out, plateaus_rows) if per_row else out
 
 
 # ============================================================================================ the PPDU record
