@@ -1,12 +1,12 @@
 """Make, show and check the profile of a receiver: the lines it shows with nothing on its port (nacw/pipeline/receiver_profile.py).
 
-    python -m tools.live_look capture --radio n320 --centres 135.3e6 243e6 ... --rate 200e6 --seconds 0.1 --allow-deaf --name survey
+    python -m tools.live_look capture --radio n320 --centres 135.3e6 189.2e6 ... --rate 200e6 --seconds 0.1 --allow-deaf --name survey
     python -m tools.receiver_profile build ~/NACW-live/<date>_survey [--out <file or folder>] [--allow-antenna]
     python -m tools.receiver_profile show <profile>.json
     python -m tools.receiver_profile check <profile>.json <recording or folder> ... [--csv <file>]
 
 Take recordings with nothing connected (or a 50 ohm load), at many tunings that are not on a round frequency: each stretch of the spectrum
-from at least two of them, since what tells a clock from a mixing product is whether it stays when the radio is retuned. A step of about half the
+from at least two of them, since what tells a clock from a mixing product is whether it stays when the radio is retuned. A step of a quarter of the
 rate does that; 0.1 s a look is enough. `build` takes recordings marked argus:deaf_port (tools/live_look.py does so when no reference
 is heard); others only with --allow-antenna, as a steady carrier off the air would be learnt as a line of the receiver. The profile goes to
 $NACW_RECEIVER_PROFILES or ~/.config/nacw/receivers as <serial>.json, where file mode finds it by the serial in a recording's metadata.

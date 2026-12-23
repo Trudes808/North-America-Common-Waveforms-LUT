@@ -54,6 +54,9 @@ def converter_clock(meta: dict, rate: float, radio: str) -> float:
     g = meta.get("global", meta)
     if g.get("argus:master_clock_rate_hz"):
         return float(g["argus:master_clock_rate_hz"])
+    m = re.search(r"master_clock_rate[ =]+([\d.]+(?:e\d+)?)", str(g.get("core:hw", "")))
+    if m:
+        return float(m.group(1))
     return next((m for m in (RADIOS.get(radio, {}).get("mcrs") or []) if abs(m / rate - round(m / rate)) < 1e-6), float(rate))
 
 
