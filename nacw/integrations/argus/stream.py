@@ -207,7 +207,7 @@ class SnippetStream(CaptureIQ):
         for s in gone:
             s.iq = None
             self.stats["released"] += 1
-            if self.on_release is not None:
+            if self.on_release is not None and s.ref is not None:
                 self.on_release(s.ref)
 
     def release_all(self) -> None:
