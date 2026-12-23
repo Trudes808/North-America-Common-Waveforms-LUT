@@ -317,6 +317,11 @@ def test_the_oscillators_phase_noise_is_known_by_its_shape(tmp_path, library):
     boxes = lambda: [box(fc - 0.7e6, 2e5, 0.05, 0.002, fc, **guess), box(fc, 3e6, 0.1, 0.0125, fc), box(fc + 1.0e6, 2e5, 0.05, 0.002, fc)]  # noqa: E731
     out, _ = run(recording(tmp_path, shaped(cusp, 3), fc, ""), boxes(), library)
     assert [b.label for b in out] == ["~DC_spur_LO_leakage"] * 3 and all("phase-noise skirt" in b.evidence for b in out)
+    x = shaped(cusp, 3)                                                        # a burst on both sides, as a Wi-Fi frame on the tuned channel is
+    a, b = int(0.05 * FS), int(0.052 * FS)
+    x[a:b] *= 3
+    out, _ = run(recording(tmp_path, x, fc, ""), boxes()[:1], library)
+    assert out[0].label == "~ISM_900MHz_device"
     one_sided = np.where(np.abs(f + 0.7e6) < 0.15e6, 6.0, 1.0)                  # a real emission at the first box
     flat = np.where(np.abs(f) < 2.5e6, 4.0, 1.0)                              # a 5 MHz carrier the radio is tuned to
     for g, first in ((one_sided, "~ISM_900MHz_device"), (flat, "signal")):        # inside the carrier nothing of a narrow burst is there

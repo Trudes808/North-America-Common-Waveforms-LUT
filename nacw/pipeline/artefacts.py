@@ -55,7 +55,7 @@ MAX_LINE_BOX_HZ = 15e6            # a wider box is not a line's
 LINE_COLUMNS = 24                 # ... nor one with more detector columns per named line in it (a line's box is 3 to 20 columns wide; a 10 MHz
                                   # box of Wi-Fi at 50 MSps with two clock lines in it has 100 per line)
 NOISE_SIGMA, NOISE_STEP_DB = 5.0, 0.5   # a box holds nothing but noise: no step in power beyond what chance gives, nothing in the average (is_noise)
-SKIRT_HZ, SKIRT_DB = (0.25e6, 5e6), 1.0   # the oscillator's phase noise: this far from the tuned frequency (nearer, a station tuned to has the same
+SKIRT_HZ, SKIRT_DB = (0.25e6, 3e6), 1.0   # the oscillator's phase noise: this far from the tuned frequency (nearer, a station tuned to has the same
                                   # shape), even on both sides and falling by this much per octave
 GUESS = 0.9                       # confidence of a named line's label
 HOW_ARTEFACT, HOW_CLOCK = "receiver artefact", "clock interference"       # shown to be the receiver's own, or a clock of unknown source
@@ -165,7 +165,8 @@ class Average:
     def skirt(self, lo: float, hi: float) -> bool:
         """Does the band lie on the skirt of the receiver's own oscillator: a cusp of phase noise about the tuned frequency (18 dB high on an X310, a few
         MHz wide)? The spectrum is then the same at equal distances on both sides, at half the distance of the box, at the box and at twice, and falls
-        from each to the next. A carrier the radio is tuned to is flat; an emission beside the tuned frequency is on one side."""
+        from each to the next. A carrier the radio is tuned to is flat; an emission beside the tuned frequency is on one side. (A busy Wi-Fi channel
+        the radio is tuned to can have this shape in the average: `explains` asks for a quiet box as well.)"""
         d, w = abs(0.5 * (lo + hi) - self.fc), hi - lo
         if d <= 0.25 * w:                                    # a box about the centre is judged by the outer half of a side
             d, w = 0.375 * w, 0.25 * w
@@ -520,19 +521,19 @@ def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, se
         return None
     on = float(m["on_db"]) if m.get("on_db") not in (None, "") else 0.0
     ls, bands, share = art.in_box(lo, hi)
+    quiet = on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)
     if not holds and is_centre(lo, hi, art.av.fc, column_hz):
         here = m.get("line_hz") not in (None, "") and abs(float(m["line_hz"]) - art.av.fc) <= max(2 * float(m["rbw_hz"]), 3e3)
         line = any(x.kind == "centre" for x in ls)
-        quiet = on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)
         if line and (here or quiet) or here and float(m.get("line_share") or 0.0) >= LINE_SHARE:
             return "centre", f"the box lies on the tuned frequency {art.av.fc / 1e6:.4f} MHz"
-    if not holds and m.get("mirror_db") not in (None, "") and art.av.skirt(lo, hi) and abs(float(m["mirror_db"])) <= max(
+    if not holds and quiet and m.get("mirror_db") not in (None, "") and art.av.skirt(lo, hi) and abs(float(m["mirror_db"])) <= max(
             1.5, 3 * 4.34 * math.sqrt(2.0 / max((hi - lo) * seconds, 1.0))):
         return "centre", (f"on the phase-noise skirt of the oscillator tuned to {art.av.fc / 1e6:.4f} MHz, "
                           f"as strong at the mirror frequency ({float(m['mirror_db']):+.1f} dB) during the box")
     if not ls or hi - lo > LINE_COLUMNS * column_hz * len(ls):
         return None
-    if not holds and (on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)) and share >= LINE_SHARE:
+    if not holds and quiet and share >= LINE_SHARE:
         return ls[0].kind, f"{ls[0].name} at {ls[0].f / 1e6:.4f} MHz, always on, holds {share:.2f} of the box's average power" + source(ls[0].kind)
     own = float(m.get("line_share") or 0.0)
     if own >= LINE_SHARE and m.get("line_hz") not in (None, ""):
