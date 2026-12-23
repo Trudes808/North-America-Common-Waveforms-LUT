@@ -179,7 +179,28 @@ open. Stage 1 still guesses at a device on receiver noise in that band. The rule
 
 ## Suites
 
-@SUITES@
+The code is that of `c577f28` in every row; later commits change pins, figures and this report only.
+
+| suite | result |
+|---|---|
+| fast suite, GPU on | **4 failed**, 2,254 passed; the 4 pass when run as below |
+| nine captures and four derived wide looks: legacy, batch-numpy, batch-cupy-device | 13 passed each (pins of `d0f2acd`) |
+| nine captures: batch-cupy | 9 passed |
+| synthetic set, batch-cupy-device | 1 passed |
+| synthetic set, legacy | 1 passed |
+| live loop (replay, scenarios, scheduler, ledger, intake, sub-channels) | 103 passed |
+
+The 4 failures are `tests/dsp/test_channelizer.py::test_extract_matches_legacy_{numpy,cupy}`, both data types, and `main` fails the two NumPy ones in the same way. The
+samples agree; the test sums the energy of 3 million samples in single precision, and with `OPENBLAS_NUM_THREADS=1`, which my script sets, that
+sum is off by 1.04e-4 (1e-6 in double precision). With the variable unset the file passes on both trees (13 of 13 here, with the GPU). The test should
+sum in double precision; I left it alone.
+
+**Not run**: the full negative sets; the synthetic set on batch-numpy and batch-cupy with the final code (batch-numpy on an earlier state: no row
+changed); the 10W study on derived looks (only look d009 was); the older X410 `rt` masks on the final code; anything on a merge with phase 11L.
+
+Against the rules of the machine: for short spells I had more than 4 CPU-heavy processes (up to 7, leftovers of a stop script, since fixed); one
+early timing run used the GPU while another process was using it, and the legacy suite, which I took for a CPU job, held the GPU beside
+others of mine.
 
 ## Figures (opened)
 
