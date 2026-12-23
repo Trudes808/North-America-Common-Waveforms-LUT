@@ -8,7 +8,9 @@ Branch `phase11l-live-wide` from `main` `7a60c59`, not pushed. 2026-12-22. Scrat
   time in 3 of 3, was 0. At 200 MSps the 2.4 GHz look reaches 122 to 126 of 131, was 102 to 104, and is still not real time.
 - **On thirteen derived looks off centre at 61 to 125 MSps** the ledger holds 96 of the 96 emitters file mode verifies, was 27; 86 of them within a second, was 8.
 - **The dense band (part C) did not improve.** On 2.4 GHz at 100 MSps the gain over `main` comes from a one-line warm-up fix, not from the new design.
-- **Two pinned replays fail and await a decision:** three FM entries in the skirts of strong stations are gone (section 6).
+- **The first version of this branch removed three real FM stations** (92.9, 93.3 and 95.9 MHz) as skirts of stronger ones; I had called them false. The review showed they are stations. A weak station
+  beside a strong one is now judged by its programme, not its level (section 11). **Both pinned replays still fail**, for other reasons: two of the stations do not pay for the search on one recording, and one
+  station not in the other pin is now found (section 6). The pins are untouched.
 - No live validation: the antenna ports are still deaf.
 
 ## 1. Before and after
@@ -17,7 +19,7 @@ Branch `phase11l-live-wide` from `main` `7a60c59`, not pushed. 2026-12-22. Scrat
 - **before**: `main` `7a60c59` with this branch's version of the tool;
 - **before, warm**: the same with one line of this branch: the replay's warm-up now uses the backend the plays use (until now it
   warmed the NumPy path, so the first LTE search compiled for 0.6 s inside the stream). This separates that fix from the design;
-- **after**: `53c3d55`.
+- **after**: `53c3d55`. The three `fm_sweep` runs at 1x are from `eef6d22` (section 11), which changes nothing outside FM; its 0.5x and 2x rows were not run again.
 
 No other GPU process was seen in any run kept (48 of 48 units; five that shared the GPU were repeated at 18:17). CPU idle 63 to 87 %.
 References: phase 7S round 2 for the four pinned bands; `main`'s own ledger at 1000x for the three wide looks. 1x is three runs, 0.5x and 2x one.
@@ -32,28 +34,28 @@ Each cell reads before -> before, warm -> after.
 | ism_wide200 | 1x | 0 -> 0 -> 0 of 3 | 104, 102, 102 -> 108, 108, 107 -> 126, 125, 122 of 131 | 0.99, 0.39, 0.85 -> 0.57, 0.52, 0.52 -> 1.11, 1.14, 1.01 | 1.53, 1.78, 1.53 -> 1.91, 1.91, 2.01 -> 3.35, 3.12, 3.20 | 191, 192, 199 -> 184, 184, 182 -> 16, 18, 22 | 1.08, 1.19, 1.15 -> 1.08, 1.22, 1.13 -> 1.08, 1.01, 1.00 |
 | ism100 | 1x | 0 -> 0 -> 0 of 3 | 95, 97, 98 -> 97, 98, 97 -> 98, 96, 98 of 100 | 0.81, 0.74, 0.74 -> 0.24 -> 0.24 | 4.61, 4.26, 4.24 -> 4.63, 3.60, 4.45 -> 3.10, 3.18, 4.50 | 4 -> 0 -> 34, 5, 31 | 1.08, 1.00, 1.01 -> 1.01, 1.00, 1.00 -> 0.98, 1.09, 0.95 |
 | lmr800 | 1x | 3 -> 3 -> 3 of 3 | 13 -> 13 -> 13 of 13 | 1.25, 2.06, 1.25 -> 0.57, 0.55, 0.55 -> 0.25 | 3.29, 2.57, 1.25 -> 1.40, 1.19, 1.40 -> 0.78, 0.80, 0.73 | 0 -> 0 -> 0 | 0.46, 0.47, 0.43 -> 0.39, 0.36, 0.37 -> 0.31, 0.32, 0.28 |
-| fm_sweep | 1x | 3 -> 3 -> 0 of 3 | 20 -> 20 -> 19 of 20 | 1.69, 1.44, 1.44 -> 1.62, 1.45, 1.45 -> 0.26 | 3.83, 3.73, 3.73 -> 3.73, 3.19, 3.19 -> 0.72 | 0 -> 0 -> 0 | 0.35, 0.33, 0.33 -> 0.33, 0.30, 0.30 -> 0.15, 0.16, 0.16 |
+| fm_sweep | 1x | 3 -> 3 -> 3 of 3 | 20 -> 20 -> 20 of 20 | 1.69, 1.44, 1.44 -> 1.62, 1.45, 1.45 -> 0.26 | 3.83, 3.73, 3.73 -> 3.73, 3.19, 3.19 -> 0.72 | 0 -> 0 -> 0 | 0.35, 0.33, 0.33 -> 0.33, 0.30, 0.30 -> 0.15 |
 | lte700 | 1x | 3 -> 3 -> 3 of 3 | 6 -> 6 -> 6 of 6 | 3.30, 1.80, 2.95 -> 1.85, 1.63, 1.63 -> 0.14, 0.14, 0.18 | 3.62, 2.62, 3.18 -> 2.80, 2.00, 2.00 -> 2.00, 2.00, 0.27 | 0 -> 0 -> 0 | 0.56, 0.31, 0.52 -> 0.38, 0.34, 0.34 -> 0.16, 0.13, 0.13 |
 | fm_wide50 | 0.5x | 0 -> 0 -> 1 of 1 | 1 -> 10 -> 17 of 17 | 3.97 -> 3.97 -> 0.25 | 3.97 -> 3.97 -> 1.50 | 154 -> 151 -> 0 | 0.51 -> 0.51 -> 0.43 |
 | cell850_wide50 | 0.5x | 0 -> 0 -> 0 of 1 | 11 -> 13 -> 15 of 15 | 0.25 -> 0.25 -> 0.63 | 1.75 -> 3.35 -> 2.53 | 95 -> 109 -> 82 | 0.59 -> 0.54 -> 0.57 |
 | ism_wide200 | 0.5x | 0 -> 0 -> 0 of 1 | 95 -> 108 -> 96 of 131 | 1.47 -> 1.19 -> 2.20 | 3.15 -> 3.26 -> 2.58 | 206 -> 193 -> 62 | 0.55 -> 0.58 -> 0.51 |
 | ism100 | 0.5x | 0 -> 0 -> 0 of 1 | 83 -> 87 -> 89 of 100 | 0.87 -> 1.10 -> 1.03 | 4.18 -> 4.87 -> 4.89 | 66 -> 62 -> 52 | 0.51 -> 0.51 -> 0.50 |
 | lmr800 | 0.5x | 0 -> 1 -> 1 of 1 | 13 -> 13 -> 13 of 13 | 4.04 -> 2.15 -> 0.32 | 4.04 -> 2.15 -> 2.25 | 1 -> 0 -> 0 | 0.37 -> 0.27 -> 0.23 |
-| fm_sweep | 0.5x | 1 -> 1 -> 0 of 1 | 20 -> 20 -> 19 of 20 | 2.70 -> 2.62 -> 0.26 | 5.47 -> 4.92 -> 0.72 | 0 -> 0 -> 0 | 0.26 -> 0.23 -> 0.11 |
+| fm_sweep (before the fix of section 11) | 0.5x | 1 -> 1 -> 0 of 1 | 20 -> 20 -> 19 of 20 | 2.70 -> 2.62 -> 0.26 | 5.47 -> 4.92 -> 0.72 | 0 -> 0 -> 0 | 0.26 -> 0.23 -> 0.11 |
 | lte700 | 0.5x | 1 -> 1 -> 1 of 1 | 6 -> 6 -> 6 of 6 | 4.36 -> 2.91 -> 0.23 | 6.17 -> 4.18 -> 0.37 | 0 -> 0 -> 0 | 0.31 -> 0.29 -> 0.14 |
 | fm_wide50 | 2x | 1 -> 1 -> 1 of 1 | 17 -> 17 -> 17 of 17 | 0.88 -> 0.88 -> 0.25 | 3.69 -> 3.63 -> 0.50 | 0 -> 0 -> 0 | 1.40 -> 1.39 -> 0.60 |
 | cell850_wide50 | 2x | 1 -> 0 -> 0 of 1 | 15 -> 12 -> 15 of 15 | 0.53 -> 0.25 -> 0.25 | 4.25 -> 4.00 -> 0.53 | 0 -> 0 -> 3 | 1.74 -> 1.56 -> 1.24 |
 | ism_wide200 | 2x | 0 -> 0 -> 0 of 1 | 118 -> 122 -> 127 of 131 | 0.32 -> 0.32 -> 0.52 | 3.02 -> 3.15 -> 1.34 | 171 -> 168 -> 0 | 2.04 -> 1.90 -> 1.99 |
 | ism100 | 2x | 0 -> 0 -> 0 of 1 | 97 -> 98 -> 98 of 100 | 0.18 -> 0.18 -> 0.18 | 2.24 -> 2.10 -> 3.55 | 0 -> 0 -> 0 | 1.99 -> 1.99 -> 2.02 |
 | lmr800 | 2x | 1 -> 1 -> 1 of 1 | 13 -> 13 -> 13 of 13 | 1.06 -> 0.27 -> 0.25 | 1.25 -> 1.08 -> 0.57 | 0 -> 0 -> 0 | 0.56 -> 0.56 -> 0.42 |
-| fm_sweep | 2x | 1 -> 1 -> 0 of 1 | 20 -> 20 -> 19 of 20 | 1.04 -> 0.85 -> 0.26 | 3.00 -> 2.00 -> 0.72 | 0 -> 0 -> 0 | 0.51 -> 0.43 -> 0.16 |
+| fm_sweep (before the fix of section 11) | 2x | 1 -> 1 -> 0 of 1 | 20 -> 20 -> 19 of 20 | 1.04 -> 0.85 -> 0.26 | 3.00 -> 2.00 -> 0.72 | 0 -> 0 -> 0 | 0.51 -> 0.43 -> 0.16 |
 | lte700 | 2x | 1 -> 1 -> 1 of 1 | 6 -> 6 -> 6 of 6 | 0.99 -> 1.08 -> 0.14 | 1.45 -> 1.45 -> 1.00 | 0 -> 0 -> 0 | 0.35 -> 0.35 -> 0.15 |
 
 **The wide references count some emitters several times.** `main`'s ledger at 1000x lists one NR carrier three times (850 MHz) and five times
 (2.4 GHz at 200 MSps), and P25 channels again at a box centre 10 to 15 kHz off. The after loop holds each once; the tool's tolerance
 counts the copies as reached.
 
-**`fm_sweep` turns "not real time" by the rule** because its reference holds 92.9 MHz, which the loop no longer names (section 6).
+**`fm_sweep`** missed 92.9 MHz and was "not real time" on `53c3d55`; with the fix it holds 20 of 20 and is real time in 3 of 3. The 0.5x and 2x rows still show the miss.
 
 ### Against file mode on the same recording
 
@@ -193,12 +195,12 @@ band's first searches. On the 850 MHz look the ten emitters of file mode are hel
 
 ## 6. What got worse, and what is open
 
-1. **The two pinned live replays fail, and I did not re-pin them.** This session's permission check (auto mode) refused the edit of `tests/data/live_replay_fm.json` and `live_replay_fm_sweep.json`,
-   so the decision is the reviewer's. The whole difference, the same on NumPy and CuPy:
-   - `live_replay_fm.json`, `verified`: 92.9, 93.3 and 95.9 MHz are gone;
-   - `live_replay_fm_sweep.json`: `stations` 92.9 MHz (verified) is gone, and with it 92.9 in `hd_radio_absent`.
-   Each lies 400 kHz from a station 10 to 23 dB stronger (92.5, 93.7, 95.5 MHz). File mode's skirt rule (`FM_SKIRT_HZ`, `FM_SKIRT_DB`) takes such a pilot for the strong station's own,
-   and file mode names none on the sweep recording. No confirmed station, PI code or HD Radio entry changes. I believe they were false, but nothing independent proves it.
+1. **Both pinned live replays still fail; the pins are untouched.** The whole difference, the same on NumPy and CuPy:
+   - `live_replay_fm.json`, `verified`: **92.9 and 93.3 MHz are missing.** Neither is taken for a skirt. Their pilots are weak on that recording: the best bounds over 1 s are 10^-5.3 and 10^-4.0, and the
+     search over 26 listed channels and three looks costs a factor of 78, which leaves 10^-3.4 and 10^-2.1 where 10^-4 is asked. Paid as file mode pays, for the channels only, they would still miss
+     (10^-3.9 and 10^-2.6). The loop before this branch measured each box alone and paid for no search.
+   - `live_replay_fm_sweep.json`: **95.9 MHz is new** (verified, 10^-12), in `stations` and in `hd_radio_absent`. The review's own measurement finds it on that recording too. 92.9 MHz is back.
+   Nothing else differs: every confirmed station, PI code and HD Radio entry is as pinned. Whether a channel that a detector box names by itself should pay for the whole band's search is a question of policy I did not decide.
 2. **2.4 GHz at 100 MSps gains nothing from the design at 1x.** The warm-up fix alone reaches 97 to 98 with nothing due; the finished branch reaches 96 to 98 and ends with 34, 5 and 31 boxes undescribed in
    three runs, because first probes now compete with descriptions. It is not real time in any run at any budget.
 3. **2.4 GHz at 200 MSps at 0.5x reaches 96 channels, against 95 before and 108 with the warm-up fix alone** (one run): the search above 2496 MHz takes budget from Bluetooth. At 1x the median time to a channel is
@@ -227,6 +229,16 @@ On `53c3d55`, which differs from the final commit by this report only (logs in `
 
 **Not run:** file mode on legacy, batch-numpy and batch-cupy with host stages (no file-mode code changed); the full negative sets; the live timings on NumPy.
 
+On `eef6d22` (the fix of section 11; logs in `suites3/`):
+
+| suite | engine | result |
+|---|---|---|
+| fast suite | GPU on | 2,242 passed |
+| live tests, both pinned replays, the programme test, emitters, live look | CuPy | 114 passed, **2 failed** (the pins, section 6) |
+| the same | NumPy | 111 passed, 3 skipped (GPU), **2 failed** (the pins) |
+
+The file-mode suites were not run again: only `live_emitters.py` imports the new module.
+
 ## 9. Figures (opened)
 
 `docs/figures/stages_live_{fm_wide50,cell850_wide50,ism_wide200}_1x.jpg`, before above after. They come from development runs at 1x just before `53c3d55`, not from the table's runs.
@@ -236,6 +248,41 @@ On `53c3d55`, which differs from the final commit by this report only (logs in `
 
 ## 10. Files
 
-New: `nacw/pipeline/live_emitters.py`, `accumulate.py`, `tests/test_live_emitters.py` (16 tests). Changed: `scheduler.py`, `intake.py`, `ledger.py`, `replay.py`, `subchannels.py` (docstring),
+New: `nacw/pipeline/live_emitters.py`, `accumulate.py`, `fm_programme.py`, `tests/test_live_emitters.py` (16 tests), `tests/test_fm_programme.py` (10). Changed: `scheduler.py`, `intake.py`, `ledger.py`, `replay.py`, `subchannels.py` (docstring),
 `tools/evaluate_live_realtime.py`, `tools/plot_spectrograms.py` (7 lines: boxes explained by emitters), `docs/PLAN.md` 3.6. **No file of phase 11A was edited.** `live_emitters.py`
 imports one private function, `emitters._judge`; a change of its signature breaks the live loop.
+
+## 11. A weak station beside a strong one (after the review)
+
+**What was wrong.** The level-only rule (`FM_SKIRT_HZ` 401 kHz, `FM_SKIRT_DB` 8) took any pilot that close to a much stronger station for that station's. File mode still uses it, so file mode still drops these stations.
+A second cause hid behind it: a channel had to be stronger than both neighbours 200 kHz away, and 95.9 MHz lies below 95.7, which is only the slope of 95.5.
+
+**What it does now.**
+- `nacw/pipeline/fm_programme.py` (new, for either mode): both channels are cut from the search's window and demodulated, and their audio (300 Hz to 8 kHz) is correlated within 1 ms of zero lag, on the arrays' own backend.
+- A find is dropped only when it carries the strong station's programme. An unclear value waits for the next, longer look; on the last look only a clear match is held against it.
+- A neighbour that is only a strong station's slope no longer keeps a channel from being searched.
+
+**Calibration**, four recordings of one site (24.576 and 50 MSps, two days, twelve stations):
+
+| | 0.25 s | 0.5 s | 1.0 s |
+|---|---|---|---|
+| 66 pairs of unrelated stations, largest | 0.18 | 0.12 | 0.07 |
+| 200 kHz beside 94.7 MHz (true skirts), smallest | 0.14 | 0.18 | 0.35 |
+| 92.9, 93.3, 95.9 MHz against their strong neighbour, largest | 0.06 | 0.04 | 0.03 |
+| "same programme" from | 0.20 | 0.12 | 0.08 |
+| "own programme" below | 0.10 | 0.07 | 0.05 |
+
+- **Limits of the test.** Beside weaker stations a skirt sinks into noise and reads like an unrelated programme, so the test answers only where a skirt can be heard. Two stations that carry one network's programme at the same moment would
+  look like a skirt; none is in these recordings. The thresholds come from the recordings they were checked on, of one site.
+- **Cost:** 2 ms and 8 ms per look on the GPU (one and two comparisons), 20 to 30 ms on the CPU, inside the charged search. A station already held is not compared again.
+
+**Effect**, `53c3d55` against `eef6d22`, back to back in a quiet slot (CPU idle 86 to 90 %, no other GPU process):
+
+| look | runs | channels of the reference | real time | loop / stream | stations gained |
+|---|---|---|---|---|---|
+| FM, 24.6 MSps (`fm_sweep`) | 3 | 19 -> 20 of 20 | 0 -> 3 | 0.14 -> 0.15 | 92.9, 95.9 |
+| FM, 50 MSps (`fm_wide50`) | 3 | 17 -> 17 of 17 | 3 -> 3 | 0.51 -> 0.51 | none |
+| three X410 looks (`d009`, `d014`, `pin_fm_broadcast`) | 1 each | 42 -> 42 of 42 | 0 -> 0 | 1.01-1.14 -> 1.03-1.07 | 96.3 on each |
+
+No station was lost. 96.3 MHz on the X410 is one the 10W report lists as missed because it is "not a local peak". On `d014` the last channel came at 1.6 s instead of 1.0, on `pin_fm_broadcast` at 0.6 instead of 0.3.
+
