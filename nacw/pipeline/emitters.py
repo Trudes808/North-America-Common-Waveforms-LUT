@@ -583,16 +583,17 @@ def fills(es: list[Emitter], lo: float, hi: float, step_hz: float) -> bool:
     return sum(b - a for a, b in _merge(iv)) >= BAND_COVER_MIN * (hi - lo)
 
 
-def explain(sp: Spectrum, emitters: list[Emitter], lo: float, hi: float, step_hz: float = 0.0) -> tuple | None:
+def explain(sp: Spectrum, emitters: list[Emitter], lo: float, hi: float, step_hz: float = 0.0, stations: bool = False) -> tuple | None:
     """(label, record id, level, emitters, power share) of the record whose emitters hold at least ENERGY_SHARE of the power
     above the floor in [lo, hi], at the best level at which they still do, and fill it (`fills`, with the detector's step); None when no
-    record does."""
+    record does. `stations`: always-on emitters need not fill it (a track merged over the FM band is its stations'; what each of its boxes
+    is, keep_inside decides)."""
     best = None
     for (lab, eid), es in _by_record(emitters, lo, hi).items():
         for lv in (Level.CONFIRMED, Level.VERIFIED):
             at = [e for e in es if e.level >= lv]
             sh = sp.share(lo, hi, [(e.f_lo, e.f_hi) for e in at]) if at else 0.0
-            if sh >= ENERGY_SHARE and (step_hz <= 0 or fills(at, lo, hi, step_hz)):
+            if sh >= ENERGY_SHARE and (step_hz <= 0 or stations and at[0].always or fills(at, lo, hi, step_hz)):
                 if best is None or (int(lv), sh) > (int(best[2]), best[4]):
                     best = (lab, eid, lv, at, sh)
                 break
@@ -610,7 +611,7 @@ def label_tracks(tracks: list, rows: list[dict], emitters: list[Emitter], sp: Sp
         cl = r.get("_class")
         if cl is None or cl.level >= Level.VERIFIED or t.forced_label or not t.regions or not Support.of(t, observed).always_on:
             continue
-        ex = explain(sp, emitters, t.f_lo, t.f_hi, STEP_BINS * t.bin_hz)
+        ex = explain(sp, emitters, t.f_lo, t.f_hi, STEP_BINS * t.bin_hz, stations=True)
         if ex is None or (cl.level == Level.CANDIDATE and r.get("entry") not in ("", ex[1])):
             continue
         lab, eid, lv, es, sh = ex
