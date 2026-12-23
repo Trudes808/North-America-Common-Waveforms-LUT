@@ -9,9 +9,9 @@ frames in them (an all-zero word passes most CRCs), which is why the loop never 
 floor the snippets show: exactly the "nothing there" that every verifier's false-alarm bound is computed for.
 
 **What folded is left out.** The snipper's low-pass is far wider than a narrow box (integrations.argus.snipper), so a snippet also holds
-what lies beside its box, folded in. Where another detection of the same frame lies on an image that the low-pass let
-through at more than `fold_db` (-25 dB) of the snippet's own power, those frequencies of the snippet are not used: a neighbour's control channel would be decoded, correctly, at the wrong
-frequency. An isolated box keeps its samples; what folds in there is noise, and costs SNR.
+what lies beside its box, folded in. Where another detection of the same frame lies on an image that the low-pass let through at more than
+`fold_db` (-25 dB) of the snippet's own power, those frequencies of the snippet are not used while it is on: a neighbour's control channel would
+be decoded, correctly, at the wrong frequency. An isolated box keeps its samples; what folds in there is noise, and costs SNR.
 
 Memory: the stream refers to the caller's buffers, without a copy, until they are `hold_s` old or `hold_bytes` are held; then it waits for the
 device work that reads them, drops them (and their `owner`), and calls `on_release(ref)`.

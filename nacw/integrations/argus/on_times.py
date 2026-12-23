@@ -11,6 +11,7 @@ import numpy as np
 from ...core.backend import to_host, xp_of
 
 ON_DB = 4.0                                  # above the quiet rows of the same columns
+MOSTLY = 0.4                                 # of the rows
 QUIET = 10.0                                 # percentile of the rows taken for quiet
 
 
@@ -49,6 +50,8 @@ def on_times(iq, edges: list, nfft: int) -> list[tuple[int, int]]:
                 runs[a - 1][1] = runs.pop(a)[1]
         if not runs:
             continue
+        if len(ids) == 1 and on[:, k].mean() >= MOSTLY:            # one box over a channel that is on most of the time (a TDD carrier pauses
+            runs = [[runs[0][0], runs[-1][1]]]                     # for its uplink): the box spans it
         best = sorted(sorted(runs, key=lambda r: -float(P[r[0]: r[1], k].sum()))[: len(ids)])
         for j, i in enumerate(ids):
             a, b = best[min(j, len(best) - 1)]

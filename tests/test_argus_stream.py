@@ -231,9 +231,11 @@ def test_the_times_of_the_boxes_in_a_time_only_snippet(backend):
     for f, a, b in ((2e6, 50, 70), (2e6, 200, 260), (-4e6, 100, 130)):
         x[a * F: b * F] += tone_burst(rng, (b - a) * F, f, 1.0, 1e6)
     x += tone_burst(rng, n, 8e6, 1.0, 1e6)
+    for a in range(0, 400, 50):                            # a TDD carrier, on 37 of 50 rows
+        x[a * F: (a + 37) * F] += tone_burst(rng, 37 * F, -8e6, 1.0, 1e6)
     if backend == "cupy":
         import cupy as cp
         x = cp.asarray(x)
     e = lambda f: ((f - 0.6e6) / FS, (f + 0.6e6) / FS)                                                   # noqa: E731
-    got = on_times(x, [e(2e6), e(-4e6), e(2e6), e(8e6), e(-8e6)], F)
-    assert [(a // F, b // F) for a, b in got] == [(50, 70), (100, 130), (200, 260), (0, 400), (0, 400)]
+    got = on_times(x, [e(2e6), e(-4e6), e(2e6), e(8e6), e(5e6), e(-8e6)], F)
+    assert [(a // F, b // F) for a, b in got] == [(50, 70), (100, 130), (200, 260), (0, 400), (0, 400), (0, 387)]
