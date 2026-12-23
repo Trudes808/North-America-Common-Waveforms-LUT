@@ -16,8 +16,8 @@ rebuilding the application. This is that process with the live loop in it. The s
 A label says waveform, level, confidence, payload state and the identity codes of infrastructure (loop.LABEL_IDENTITY); no names, no device
 addresses and no decoded content.
 
-One frame's snippets are submitted together, when a later frame's file appears or nothing has come for --settle-s. The work between two looks
-into the folder is the wall time that passed, times --budget-fraction.
+One frame's snippets are submitted together, when a later frame's file appears or nothing has come for --settle-s. The loop is given the wall time that
+passes, times --budget-fraction, in slices of 30 ms, and looks into the folder between them (one search may run longer).
 """
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ from .messages import SnippetBatchMessage
 from .sink import DATA, META, NotReady, read_file, tuned_centre
 from .snipper import SnipperConfig
 
+SLICE_S = 0.03
 CHANNEL = re.compile(r"_ch(\d+)_(?:f\d+_s\d+|pack\d+)$")
 LEVEL_KEY = {v: k for k, v in LEVELS.items()}
 # the classes the dashboard has colours for (spectrogram_visualization.cu, class_color_table), by waveform
@@ -135,7 +136,7 @@ class Follower:
             for s in snips:
                 s.channel = ch
                 key = (ch, s.frame_number)
-                slot = next((p for p in reversed(self.pend) if (p[0], p[1]) == key), None)
+                slot = self._slot(*key)
                 if slot is None:
                     self.pend.append(slot := [ch, s.frame_number, [], time.monotonic()])
                 slot[2].append(s)
@@ -145,6 +146,16 @@ class Follower:
                 n += 1
         self.stats["snippets"] += n
         return n
+
+    def _slot(self, ch: int, frame: int) -> list | None:
+        """The waiting frame a snippet belongs to: among the newest of its channel only, because an application started again counts from 1."""
+        near = [p for p in self.pend if p[0] == ch][-3:]
+        for p in reversed(near):
+            if p[1] == frame:
+                return p
+            if p[1] < frame:
+                return None
+        return None
 
     def ready(self) -> list:
         """The frames that are complete: a later one of the same channel is there, or nothing came for settle_s."""
@@ -252,7 +263,7 @@ class Follower:
     # ------------------------------------------------------------------ the loop
     def run(self, idle_exit_s: float | None = None) -> dict:
         mark = last_new = time.perf_counter()
-        busy = 0.0
+        busy = owed = 0.0
         with stage_engine.engine(None):
             while not self.stop:
                 n = self.poll()
@@ -267,8 +278,12 @@ class Follower:
                 now = time.perf_counter()
                 if n:
                     last_new = now
-                done = self.loop.work(0.0 if self.once else min(now - mark, 1.0) * self.budget_fraction)
+                # work in short slices, so that a file never waits long for its first answer; what is owed is carried, at most a second of it
+                owed = 0.0 if self.once else min(owed + (now - mark) * self.budget_fraction, 1.0)
                 mark = now
+                b = min(owed, SLICE_S)
+                owed -= b
+                done = self.loop.work(b)
                 busy += time.perf_counter() - now
                 self.say(self.loop.changes())
                 self.flush()

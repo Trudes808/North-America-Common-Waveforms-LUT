@@ -215,9 +215,16 @@ class SnippetStream(CaptureIQ):
 
     def _powers(self, new: list) -> np.ndarray:
         """Mean power of each snippet (of some 4,000 of its samples: one short reduction each, one transfer for all)."""
-        xp = self._ch.xp
-        p = [(xp.abs(xp.asarray(s.iq[:: max(1, s.n // 4096)])) ** 2).mean() for s in new]
-        return np.maximum(to_host(xp.stack(p)) if xp is not np else np.array(p), 1e-30).astype(np.float64)
+        cut = [s.iq[:: max(1, s.n // 4096)][:4096] for s in new]
+        if any(on_gpu(c) for c in cut):
+            xp, n = self._ch.xp, np.array([len(c) for c in cut])
+            A = xp.zeros((len(cut), int(n.max())), xp.complex64)
+            for r, c in enumerate(cut):
+                A[r, : len(c)] = xp.asarray(c)
+            p = to_host((A.real ** 2 + A.imag ** 2).sum(axis=1)) / n
+        else:
+            p = np.array([np.vdot(c, c).real / len(c) for c in cut])
+        return np.maximum(p, 1e-30).astype(np.float64)
 
     # ------------------------------------------------------------------ out
     def _prune(self) -> None:

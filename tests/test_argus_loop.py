@@ -335,3 +335,16 @@ def test_the_replayer_links_and_paces(tmp_path, scene):
     names = sorted(p.name for p in out.iterdir())
     assert r["files"] == 6 and all(p.is_symlink() for p in out.iterdir()) and len(names) == 12
     assert r["stream_s"] == pytest.approx(2 * 3 * 0.065536, abs=1e-3) and r["stream_s"] / 4 <= r["seconds"] < r["stream_s"] / 4 + 0.5
+
+
+def test_frames_of_two_runs_of_the_application_are_not_mixed_when_the_follower_is_behind(lib, scene, tmp_path):
+    x, boxes = scene
+    fr = cut_frames(x, FS, FC, boxes)
+    sink = tmp_path / "sink"
+    for run in (0, 1):
+        for k in (1, 2, 3, 4, 5):
+            write_sink(sink, fr[k], "container", name=f"r{run}_snip_pack{k}")
+            time.sleep(0.002)
+    f = follower(lib, sink, tmp_path / "out")
+    f.poll()
+    assert [p[1] for p in f.pend] == [1, 2, 3, 4, 5] * 2 and all(len(p[2]) == len(fr[p[1]]) for p in f.pend)

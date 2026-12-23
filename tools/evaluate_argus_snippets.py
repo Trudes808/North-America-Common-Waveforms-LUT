@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from nacw.core import registry  # noqa: E402
+from nacw.core import registry, stage_engine  # noqa: E402
 from nacw.core.capture import CaptureIQ  # noqa: E402
 from nacw.core.library import DEFAULT_LIBRARY, load_library  # noqa: E402
 from nacw.core.types import Level  # noqa: E402
@@ -38,6 +38,7 @@ from nacw.integrations.argus.loop import StreamLoop  # noqa: E402
 from nacw.integrations.argus.messages import SignalSnippet, SnippetBatchMessage  # noqa: E402
 from nacw.integrations.argus.sink import read_folder  # noqa: E402
 from nacw.integrations.argus.snipper import SnipperConfig, ddc  # noqa: E402
+from nacw.stage1_lut import measure_batch  # noqa: E402
 from nacw.pipeline.scheduler import Detection, LiveClassifier, LiveConfig  # noqa: E402
 
 OOD = Path("/srv/shared/Datasets/ARGUS/OOD_captures")
@@ -195,6 +196,8 @@ def main() -> int:
     for name, folder, data in find(a.select):
         ref = None
         for way in dict.fromkeys(["band"] + a.ways):
+            stage_engine.reset_fallbacks()
+            measure_batch.reset_fallbacks()
             live, secs, extra = run(way, name, folder, data, lib, a.loops, a.budget)
             h = held(live)
             ref = h if way == "band" else ref
@@ -205,6 +208,7 @@ def main() -> int:
                    "confirmed_of_band": f"{sum(x == Level.CONFIRMED for _, lv, x in got if lv == Level.CONFIRMED)}/{sum(v == Level.CONFIRMED for v in ref.values())}",
                    "missing": Counter(k[0] for k, _ in miss), "new": [f"{k[0]}@{k[1] / 1e3:.3f}:{lv.name.lower()}" for k, lv in new],
                    "missing_list": [f"{k[0]}@{k[1] / 1e3:.3f}:{lv.name.lower()}" for k, lv in miss],
+                   "stage_fallbacks": stage_engine.fallback_count(), "stage1_fallbacks": measure_batch.fallback_count(),
                    "detections": n, "box_levels": dict(boxes(live)), "work_s": round(secs, 1), **extra}
             rows.append(row)
             tag = name.replace("/", "__")
@@ -213,7 +217,7 @@ def main() -> int:
             bl = row["box_levels"]
             print(f"{name.split('/')[1][:44]:44s} {way:11s} held {row['held']:3d} (conf {row['confirmed']:3d}) of band's {row['of_band']:>8s} conf {row['confirmed_of_band']:>7s} "
                   f"new {len(new):2d} | boxes v+c {100 * (bl.get('verified', 0) + bl.get('confirmed', 0)) / max(n, 1):3.0f}% guess {100 * bl.get('candidate', 0) / max(n, 1):3.0f}% "
-                  f"| {secs:5.1f} s | missing {dict(row['missing'])} | new {row['new'][:6]}", flush=True)
+                  f"| {secs:5.1f} s | fallbacks {row['stage_fallbacks']}+{row['stage1_fallbacks']} | missing {dict(row['missing'])} | new {row['new'][:6]}", flush=True)
     return 0
 
 
