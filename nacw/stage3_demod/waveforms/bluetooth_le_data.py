@@ -150,7 +150,7 @@ class BluetoothLeData(Demodulator):
     # confirmed somewhere in the recording, one PDU passing its CRC under them is evidence of its own (pipeline/boxes.py)
     identity_linked = True
 
-    def confirmed_identities(self, events, search):
+    def confirmed_identities(self, events, search, owed=0.0):
         """{AA: CRCInit} of the links these packets confirm on their own: k distinct PDUs on one CRCInit, 24 (k - 1)
         bits net of log2 sum_g C(n_g, k) over every AA group of the whole search (link_check's figure per link), at
         least CONFIRM_BITS. The advertising AA (its CRCInit is the standard's) names no link: never."""
@@ -163,7 +163,7 @@ class BluetoothLeData(Demodulator):
                 continue
             k = v["agree"]
             bits = (24 * (k - 1) * s2.LOG10_2 - s2._log10_sum_comb(search.get("sizes", []), k)) / s2.LOG10_2
-            if k >= 2 and bits >= CONFIRM_BITS:
+            if k >= 2 and bits - owed >= CONFIRM_BITS:
                 out[aa] = v["crc_init"]
         return out
 

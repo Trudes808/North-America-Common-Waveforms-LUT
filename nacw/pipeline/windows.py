@@ -15,7 +15,7 @@ A track the first pass confirmed as an always-on emitter is not run again: its l
 
 The search is paid for as a whole: with K windows every bound of a window's result gains log10 K and every count of integrity bits
 loses log2 K, for tracks (attribution.Support.looks) and boxes (boxes.Pooled.looks) alike, the first window included: K searches were made,
-and any of them may have found it. A recording that fits the first pass has K = 1 and nothing changes for it.
+and any of them may have found it. An identity that helps boxes elsewhere (boxes.Identities) needs the same log2 K bits more. A recording that fits the first pass has K = 1 and nothing changes for it.
 """
 from __future__ import annotations
 

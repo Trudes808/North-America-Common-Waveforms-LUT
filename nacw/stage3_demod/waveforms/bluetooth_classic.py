@@ -783,7 +783,7 @@ class BluetoothClassic(Demodulator):
     # somewhere in the recording, one packet carrying it is evidence of its own (nacw/pipeline/boxes.py)
     identity_linked = True
 
-    def confirmed_identities(self, events, search):
+    def confirmed_identities(self, events, search, owed=0.0):
         """{LAP: None} of the LAPs these access codes confirm (lap_bits: >= 2 distinct packets, >= CONFIRM_BITS net of
         the whole search's windows). Inquiry access codes are shared by every device and name no piconet: never."""
         by: dict = {}
@@ -793,7 +793,7 @@ class BluetoothClassic(Demodulator):
         out = {}
         for lap, hs in by.items():
             bits, k, _ = lap_bits(hs, int(search.get("n", 1)), int(search.get("crc_tried", {}).get(lap, 0)))
-            if k >= 2 and bits >= CONFIRM_BITS:
+            if k >= 2 and bits - owed >= CONFIRM_BITS:
                 out[lap] = None
         return out
 

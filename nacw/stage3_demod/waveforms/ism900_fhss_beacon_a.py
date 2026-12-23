@@ -149,10 +149,10 @@ class FhssBeacon(Demodulator):
         bits = agreement_bits(k, int(search.get("tried", len(events))))
         return bits, k >= 2 and bits > 0.0, False
 
-    def confirmed_identities(self, events, search):
+    def confirmed_identities(self, events, search, owed=0.0):
         """{preset: preset} of the presets these events confirm on their own (agreement_bits >= CONFIRM_BITS)."""
         n = int(search.get("tried", len(events)))
-        return {g: g for g, v in groups_of(events).items() if agreement_bits(len(v), n) >= CONFIRM_BITS}
+        return {g: g for g, v in groups_of(events).items() if agreement_bits(len(v), n) - owed >= CONFIRM_BITS}
 
     def check_linked(self, events, search, known, n_known):
         """The packets whose preset is known, in the joint form (module docstring): each a located packet (its pattern
