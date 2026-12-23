@@ -8,9 +8,9 @@ Branch `phase11l-live-wide` from `main` `7a60c59`, not pushed. 2026-12-22. Scrat
   time in 3 of 3, was 0. At 200 MSps the 2.4 GHz look reaches 122 to 126 of 131, was 102 to 104, and is still not real time.
 - **On thirteen derived looks off centre at 61 to 125 MSps** the ledger holds 96 of the 96 emitters file mode verifies, was 27; 86 of them within a second, was 8.
 - **The dense band (part C) did not improve.** On 2.4 GHz at 100 MSps the gain over `main` comes from a one-line warm-up fix, not from the new design.
-- **The first version of this branch removed three real FM stations** (92.9, 93.3 and 95.9 MHz) as skirts of stronger ones; I had called them false. The review showed they are stations. A weak station
-  beside a strong one is now judged by its programme, not its level (section 11). **Both pinned replays still fail**, for other reasons: two of the stations do not pay for the search on one recording, and one
-  station not in the other pin is now found (section 6). The pins are untouched.
+- **The first version of this branch removed three real FM stations** (92.9, 93.3 and 95.9 MHz) as skirts of stronger ones; I had called them false. A weak station beside a strong one is now judged by its
+  programme (section 11), and a channel the detector named by a box of its own does not pay for the band's search (section 12). The pinned FM replay passes as pinned. **The pinned FM sweep replay still fails**, by one real
+  station it does not list, 95.9 MHz; the pins are untouched and the decision is the owner's.
 - No live validation: the antenna ports are still deaf.
 
 ## 1. Before and after
@@ -158,7 +158,7 @@ Boxes file mode labels at verified or confirmed ("own"), and those it labels as 
 - Cost per channel on the GPU: FM and P25 about 1 ms, LTE raster point 2 to 3 ms, NR window 55 ms. A measurement costs about 17 ms a box.
 - **LTE's empty DC sub-carrier orders the raster.** Of 27 carriers in wide recordings, about 24 rank in the first 32 of 250 to 2,500 raster points, and those are searched
   first. A carrier with oscillator leakage stands out as well (the test takes the absolute difference).
-- **Paid for** through `emitters._judge` with every channel listed so far times the looks taken: at least what file mode pays.
+- **Paid for** through `emitters._judge` with every channel listed so far times the looks taken: at least what file mode pays. Not paid for: a channel named by a box of its own (section 12).
 - Boxes are explained as a piece of an emitter, or as a merged box of whose power one record's emitters hold half (`emitters.explain`). Both stay
   estimates; a waiting box is `sighted`, never above an open detection.
 - Newcomers: every fiftieth merged box spot-checks one emitter under it; a narrow channel missed twice is searched for the other narrow waveforms.
@@ -195,12 +195,8 @@ band's first searches. On the 850 MHz look the ten emitters of file mode are hel
 
 ## 6. What got worse, and what is open
 
-1. **Both pinned live replays still fail; the pins are untouched.** The whole difference, the same on NumPy and CuPy:
-   - `live_replay_fm.json`, `verified`: **92.9 and 93.3 MHz are missing.** Neither is taken for a skirt. Their pilots are weak on that recording: the best bounds over 1 s are 10^-5.3 and 10^-4.0, and the
-     search over 26 listed channels and three looks costs a factor of 78, which leaves 10^-3.4 and 10^-2.1 where 10^-4 is asked. Paid as file mode pays, for the channels only, they would still miss
-     (10^-3.9 and 10^-2.6). The loop before this branch measured each box alone and paid for no search.
-   - `live_replay_fm_sweep.json`: **95.9 MHz is new** (verified, 10^-12), in `stations` and in `hd_radio_absent`. The review's own measurement finds it on that recording too. 92.9 MHz is back.
-   Nothing else differs: every confirmed station, PI code and HD Radio entry is as pinned. Whether a channel that a detector box names by itself should pay for the whole band's search is a question of policy I did not decide.
+1. **One pinned live replay fails; the pins are untouched.** `live_replay_fm.json` passes as pinned. `live_replay_fm_sweep.json` differs, on NumPy and CuPy alike, by 95.9 MHz only: new (verified, 10^-12) in `stations` and in
+   `hd_radio_absent`. The review's own measurement finds the station on that recording.
 2. **2.4 GHz at 100 MSps gains nothing from the design at 1x.** The warm-up fix alone reaches 97 to 98 with nothing due; the finished branch reaches 96 to 98 and ends with 34, 5 and 31 boxes undescribed in
    three runs, because first probes now compete with descriptions. It is not real time in any run at any budget.
 3. **2.4 GHz at 200 MSps at 0.5x reaches 96 channels, against 95 before and 108 with the warm-up fix alone** (one run): the search above 2496 MHz takes budget from Bluetooth. At 1x the median time to a channel is
@@ -237,7 +233,15 @@ On `eef6d22` (the fix of section 11; logs in `suites3/`):
 | live tests, both pinned replays, the programme test, emitters, live look | CuPy | 114 passed, **2 failed** (the pins, section 6) |
 | the same | NumPy | 111 passed, 3 skipped (GPU), **2 failed** (the pins) |
 
-The file-mode suites were not run again: only `live_emitters.py` imports the new module.
+On `611dfe8` (named channels, section 12; the final code; logs in `suites6/`):
+
+| suite | engine | result |
+|---|---|---|
+| fast suite | GPU on | 2,248 passed |
+| live tests, both pinned replays, the programme test, emitters, live look | CuPy | 121 passed, **1 failed** (the sweep pin, 95.9 MHz) |
+| the same | NumPy | 118 passed, 3 skipped (GPU), **1 failed** (the same) |
+
+The file-mode suites were not run again: no file-mode module imports what changed.
 
 ## 9. Figures (opened)
 
@@ -248,7 +252,7 @@ The file-mode suites were not run again: only `live_emitters.py` imports the new
 
 ## 10. Files
 
-New: `nacw/pipeline/live_emitters.py`, `accumulate.py`, `fm_programme.py`, `tests/test_live_emitters.py` (16 tests), `tests/test_fm_programme.py` (10). Changed: `scheduler.py`, `intake.py`, `ledger.py`, `replay.py`, `subchannels.py` (docstring),
+New: `nacw/pipeline/live_emitters.py`, `accumulate.py`, `fm_programme.py`, `tests/test_live_emitters.py` (20 tests), `tests/test_fm_programme.py` (12). Changed: `scheduler.py`, `intake.py`, `ledger.py`, `replay.py`, `subchannels.py` (docstring),
 `tools/evaluate_live_realtime.py`, `tools/plot_spectrograms.py` (7 lines: boxes explained by emitters), `docs/PLAN.md` 3.6. **No file of phase 11A was edited.** `live_emitters.py`
 imports one private function, `emitters._judge`; a change of its signature breaks the live loop.
 
@@ -285,4 +289,38 @@ A second cause hid behind it: a channel had to be stronger than both neighbours 
 | three X410 looks (`d009`, `d014`, `pin_fm_broadcast`) | 1 each | 42 -> 42 of 42 | 0 -> 0 | 1.01-1.14 -> 1.03-1.07 | 96.3 on each |
 
 No station was lost. 96.3 MHz on the X410 is one the 10W report lists as missed because it is "not a local peak". On `d014` the last channel came at 1.6 s instead of 1.0, on `pin_fm_broadcast` at 0.6 instead of 0.3.
+
+## 12. A channel named by its own box does not pay for the search
+
+**The rule** (the coordinator's decision): the search is paid for where the classifier chose to look. A channel counts as named when a detection's geometry admits the waveform there, the box is narrower than 1.5 channel steps, and
+its centre lies within half a step of the channel. It is then judged with one trial. Channels from the cover, the spectrum or a merged box pay as before, and so do LTE and NR always. The entry's first attempt says
+"named by its own box" or "channel inside boxes, N tried". One rule for FM, weather radio, TV, P25, DMR and paging; no threshold changed.
+
+**Effect**, `eef6d22` against `611dfe8`, 1x, back to back in a quiet slot:
+
+| look | runs | channels of the reference | levels and channels held | last channel, s |
+|---|---|---|---|---|
+| `fm_sweep` | 3 | 20 -> 20 of 20 | the same | 0.73 -> 0.73 |
+| `fm_wide50` | 3 | 17 -> 17 of 17 | the same | 2.0 -> 2.0, 2.0, 2.5 |
+| `lmr800` | 3 | 13 -> 13 of 13 | the same | 0.73-0.84 -> 0.73-0.82 |
+| `d035`, P25 at 125 MSps | 3 | 12, 13, 12 -> 13, 13, 13 of 13 | one NB-IoT level varies from run to run | 3.9-5.3 -> 5.3 |
+| `pin_p25_phase1`, 123 MSps | 3 | 10 -> 10 of 10 | the same | 1.0-1.2 -> 1.0-1.2 |
+| `d009`, FM at 83 MSps | 1 | 17 -> 17 of 17 | 97.1 MHz new | 3.2 -> 3.2 |
+| `d014`, FM at 61 MSps | 1 | 8 -> 8 of 8 | 97.1 and 98.9 MHz new | 1.8 -> 1.4 |
+| `pin_fm_broadcast`, 62.5 MSps | 6 | 17 in 5 runs and 16 in one -> 17 of 17 in 6 | 101.5 and HD Radio 95.5 MHz: see below | 0.6 -> 0.5-1.2 |
+
+The verdicts are the same on both. The verdicts are the same on both. **The gate got slower where the mask flickers**, because every new narrow box is looked up: 0.39 -> 0.42 of the stream on `d009`, 0.35 -> 0.42 on `d014`, about 0.20 -> 0.23 on `pin_fm_broadcast`,
+and on `d009` and `d014` 30 and 60 more boxes are left undescribed. The median time to label rises there too (0.51 -> 0.92 s and 0.31 -> 0.49 s, one run each). Hardly anything changes on the other looks.
+
+**What to know**
+- **P25 does not change, because no P25 channel is ever named at these rates.** A detector column is 24 kHz wide at 25 MSps and 49 kHz at 50 MSps; 1.5 P25 steps are 18.75 kHz. The rule can act on narrow channels only in looks of a few MSps.
+- **On a flickering mask nearly every FM channel gets named.** The three X410 looks name 53 to 73 of about 100 FM channels, `fm_wide50` 49 and `fm_sweep` 17: slivers of the mask are boxes too. There the exemption is wide: with 70 channels and three
+  looks at a bound of 10^-4, up to about 0.02 false stations per look are to be expected. Asking for a box that comes back in several frames would narrow it; not built.
+- **97.1 MHz is new and unconfirmed** (both X410 looks come from one recording). It verifies at 10^-5.0 on half a second only because it does not pay. On the full second of that recording its pilot rises to 12.7 dB (10^-6.6, which would pass even paid),
+  both halves show it, and it does not carry 96.7 MHz's programme (0.017). None of the four N320 recordings shows a pilot there (2 to 5 dB, as on empty channels). A weak station only the X410 heard, or a product of that receiver: open.
+- **Naming first cost a station, and the pinned tests did not show it.** On `pin_fm_broadcast` the first version (`3bee212`) lost 101.5 MHz in 6 runs of 6, where the paid tree held it in 6 of 6. A channel was listed only when it was the
+  peak of one scan's spectrum; naming moved the second scan from 0.30 to 0.45 s, and there 101.7 MHz reads 0.2 dB higher. A named FM channel is now searched unless a neighbour is 3 dB stronger, and of two finds one channel apart the one with
+  the stronger pilot stands. 101.5 MHz is held in every run since; 98.9 MHz, a known station, is new on `d014`.
+- **HD Radio on 95.5 MHz varies on that look, on both trees**: held in 5 of 6 clean runs before and 6 of 6 after, but in 3 of 6 after in an earlier set that shared the GPU. Its first probe, on 0.25 s, has 10^-5.1; paying for the 13 stations
+  leaves 10^-3.97. The retry on the full 0.3 s has 10^-9.3 and always passes, but at 1x it can wait behind some 280 boxes to be described. Not changed.
 
