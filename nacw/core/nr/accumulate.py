@@ -20,7 +20,7 @@ Why averages and not sums of energies. Added up over the periods, |correlation|^
 itself: a control channel, a reference signal or the skirt of a strong cell gives the same small correlation 50 times, and its "p-value" falls
 without end (measured on two recordings: log10 p of -64 two rasters beside a strong cell). The averaged block is one block. Its statistics are
 normalised over its subcarriers, so what repeats and is no SS/PBCH block is a draw of the same Beta tails as noise (same recordings: nothing below
--4.9 at 400 positions without a block).
+-5.2 at 400 positions without a block).
 
 The bound: log10 of the per-block p-value plus log10 of the candidates (every PSS, period and place refined); the caller pays for the raster
 positions. Both halves of the periods (every other one), averaged alone, must name the same cell: no credit is taken for that.
