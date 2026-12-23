@@ -30,6 +30,9 @@ What differs from the legacy class is how the work is organised:
     (y1, fs1, t1), (y2, fs2, t2) = ch.extract_many([(2.402e9, 2e6), (2.426e9, 2e6, 2.5, 0.0, 0.1)])
     y, fs, t0 = ch.extract(2.480e9, 2e6)                                                    # IQSource protocol
 
+A source that is neither a file nor an array subclasses `Channelizer` and overrides `make_spectra(k, n)`, the one place chunk spectra come from
+(integrations.argus.stream puts them together from snippets).
+
 `ch.stats` counts chunk FFTs, cache hits, inverse-FFT calls and rows, and host-to-device bytes.
 """
 from __future__ import annotations
@@ -309,29 +312,51 @@ class Channelizer:
         backend, from the LRU cache when it is there."""
         return self.chunk_ffts([k])[0]
 
-    def chunk_ffts(self, ks: list) -> list:
-        """chunk_fft of several chunks: on CuPy the missing ones are read, unpacked and transformed up to DEVICE_CHUNKS neighbours at a time."""
-        out: dict = {}
-        missing = []
-        for k in ks:
-            X = self._ffts.get(k)
-            if X is None:
-                missing.append(k)
-            else:
-                self._ffts.move_to_end(k)
+    def chunk_ffts(self, ks) -> list:
+        """The spectra of the chunks `ks`, taken in this order: from the LRU cache, else from `make_spectra` (up to `chunk_run` missing neighbours in one
+        call on CuPy). Every band, every spectrum a caller reads and both backends come through here."""
+        ks, out, i = [int(k) for k in ks], [], 0
+        while i < len(ks):
+            X = self._ffts.get(ks[i])                             # looked up when its turn comes: making one chunk may have made, or evicted, another
+            if X is not None:
+                self._ffts.move_to_end(ks[i])
                 self.stats["cache_hits"] += 1
-                out[k] = X
-        while missing:
+                out.append(X)
+                i += 1
+                continue
             n = 1
-            while self.xp is not np and n < min(len(missing), DEVICE_CHUNKS) and missing[n] == missing[0] + n:
+            while self.xp is not np and n < self.chunk_run and i + n < len(ks) and ks[i + n] == ks[i] + n and ks[i + n] not in self._ffts:
                 n += 1
-            run, missing = missing[:n], missing[n:]
-            for k, X in zip(run, [self._transform(run[0])] if self.xp is np else self._transform_device(run[0], n)):
-                out[k] = self._ffts[k] = X
+            made = self.make_spectra(ks[i], n)
+            if len(made) != n:
+                raise ValueError(f"make_spectra({ks[i]}, {n}) gave {len(made)} spectra")
+            for k, X in zip(ks[i: i + n], made):
+                X = self.xp.ascontiguousarray(X, dtype=self.xp.complex64)       # the kernels read it by address
+                if X.shape != (CHUNK,):
+                    raise ValueError(f"make_spectra: chunk {k} has shape {X.shape}, not ({CHUNK},)")
+                self._ffts[k] = X
                 self.stats["chunk_ffts"] += 1
+                out.append(X)
                 while len(self._ffts) > self.cache_chunks:
                     self._ffts.popitem(last=False)
-        return [out[k] for k in ks]
+            i += n
+        return out
+
+    # THE SEAM. Where the spectra come from: a subclass whose samples are not in a file or an array overrides `make_spectra` (and sets `chunk_run` = 1 when
+    # making a chunk changes what it makes next) and nothing else. `chunk_fft` and `chunk_ffts` own the cache and the counts, and must not be overridden
+    # (`__init_subclass__` refuses it): the extraction asks for many chunks at once and would go around an override of either one.
+    chunk_run = DEVICE_CHUNKS
+
+    def __init_subclass__(cls, **kw):
+        super().__init_subclass__(**kw)
+        for name in ("chunk_fft", "chunk_ffts"):
+            if name in cls.__dict__:
+                raise TypeError(f"{cls.__name__} overrides Channelizer.{name}: override make_spectra, through which every path takes its spectra")
+
+    def make_spectra(self, k: int, n: int):
+        """The spectra of the n consecutive chunks k .. k + n - 1, not cached yet: n arrays (or the rows of one) of CHUNK complex64 on `self.xp`. Here:
+        read from the recording and transformed (n is 1 on NumPy, at most `chunk_run` on CuPy)."""
+        return [self._transform(k)] if self.xp is np else self._transform_device(k, n)
 
     def _transform(self, k: int):
         s = k * HOP - GUARD
@@ -339,7 +364,7 @@ class Channelizer:
         buf = np.zeros(CHUNK, dtype=np.complex64)
         if b > a:
             buf[a - s: b - s] = self._read(a, b)
-        return np.fft.fft(buf).astype(np.complex64, copy=False)
+        return fft_row(buf, np)
 
     def _transform_device(self, k: int, n: int):
         """The spectra of chunks k .. k + n - 1 as the rows of one array: their samples cross to the device in one copy and are cut there."""
@@ -433,6 +458,16 @@ def _phase(koff, s):
 # FFTs on CuPy go through `cupyx.scipy.fft` on purpose: with nvmath-python installed (CuPy 14, CUDA 13, aarch64 GB10), `cupy.fft` offers every transform
 # to nvmath first, which refuses to start here (its driver / library version check fails) and costs 1.4 to 5 ms a call before CuPy uses its own plan.
 # cupyx.scipy.fft goes straight to cuFFT and returns the identical values.
+def fft_row(a, xp):
+    """Forward FFT of one row on `xp`, complex64 (public: subclasses that make spectra use it too)."""
+    if xp is np:
+        X = np.fft.fft(a)
+    else:
+        import cupyx.scipy.fft as cfft
+        X = cfft.fft(a)
+    return X if X.dtype == xp.complex64 else X.astype(xp.complex64)
+
+
 _DEVICE_SRC = r"""
 #include <cupy/complex.cuh>
 struct Piece { const complex<float>* X; complex<float>* out; long long koff, src, cnt; float re, im; };

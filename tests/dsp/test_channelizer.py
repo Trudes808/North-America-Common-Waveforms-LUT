@@ -195,3 +195,95 @@ def test_device_array_source_no_transfer(cp, capture):
     for i, (y, fs, ts) in enumerate(out):
         err, _, _ = _compare(y, fs, ts, "cf32_le", i)
         assert err <= GPU_TOL, (i, err)
+
+
+# ----------------------------------------------------------------------------------------------- the seam for other sources
+def _made_up(xp, x, run=None):
+    """A channelizer whose only knowledge of the samples x is its override of make_spectra: it has no recording, and reading one raises."""
+    from nacw.core.channelizer import GUARD, HOP, fft_row
+
+    class MadeUp(Channelizer):
+        if run is not None:
+            chunk_run = run
+        asked: list = []
+
+        def make_spectra(self, k, n):
+            self.asked.append((k, n))
+            out = []
+            for j in range(k, k + n):
+                buf = np.zeros(CHUNK, np.complex64)
+                a, b = max(j * HOP - GUARD, 0), min(j * HOP - GUARD + CHUNK, len(x))
+                buf[a - (j * HOP - GUARD): b - (j * HOP - GUARD)] = x[a:b]
+                out.append(fft_row(xp.asarray(buf), xp))
+            return out
+
+        def _nothing_to_read(self, *a, **k):
+            raise AssertionError("an extraction path went around make_spectra")
+        _read = _raw_device = _transform = _transform_device = _nothing_to_read
+
+    ch = MadeUp(np.zeros(0, np.complex64), S.CAP_RATE, S.CAP_FC, 1, xp=xp, cache_bytes=8 * CHUNK * 8)
+    ch.asked = []
+    ch.n = ch.n_total = len(x)
+    ch.n_chunks = -(-len(x) // HOP)
+    return ch
+
+
+@pytest.mark.parametrize("backend", ["numpy", pytest.param("cupy", marks=pytest.mark.gpu)])
+def test_every_path_takes_its_spectra_from_the_seam(backend, capture):
+    """A subclass that overrides make_spectra is asked by every way a spectrum or a band is read, single and batched, on both backends."""
+    from nacw.core import stage_engine
+    from nacw.core.capture import CaptureIQ, prefetch_cuts
+    from nacw.core.types import Emission
+    from nacw.pipeline.live_emitters import LiveSpectrum
+    xp = np
+    if backend == "cupy":
+        import cupy as xp
+    ref = Channelizer.from_array(capture, S.CAP_RATE, S.CAP_FC, xp=xp)
+    same = lambda a, b: len(a) == len(b) and np.array_equal(to_host(a), to_host(b))  # noqa: E731
+    reqs = _requests()
+    for run in (None, 1):
+        fresh = lambda: _made_up(xp, capture, run)  # noqa: E731
+        ch = fresh()
+        for (y, fs, ts), (z, fz, tz) in zip(ch.extract_many(reqs), ref.extract_many(reqs)):
+            assert (fs, ts) == (fz, tz) and same(y, z)
+        assert sorted(k + j for k, n in ch.asked for j in range(n)) == [0, 1, 2] and ch.stats["chunk_ffts"] == 3
+        if run == 1:
+            assert all(n == 1 for _, n in ch.asked)
+        for read in (lambda c: c.extract(*reqs[0])[0], lambda c: c.chunk_fft(1), lambda c: c.chunk_ffts([2, 0])[1], lambda c: LiveSpectrum(c, 0.0, c.duration).P):
+            ch = fresh()
+            assert same(read(ch), read(ref)) and ch.asked
+
+        class Source(CaptureIQ):                                              # as integrations.argus.stream.SnippetStream: a capture without a file
+            def __init__(self):
+                self.backend, self.rate, self.fc, self.n, self._ch = backend, S.CAP_RATE, S.CAP_FC, len(capture), fresh()
+
+            def channelizer(self, xp=None):
+                return self._ch
+
+            def whole(self):
+                return self
+        for read in (lambda s: s.extract(*reqs[0]), lambda s: s.extract_device(*reqs[0])):
+            src = Source()
+            assert same(read(src)[0], ref.extract(*reqs[0])[0]) and src._ch.asked
+        src = Source()
+        em = Emission(src, reqs[0][0] - 0.5 * reqs[0][1], reqs[0][0] + 0.5 * reqs[0][1])
+        with stage_engine.engine("device"), stage_engine.stage_scope():
+            n = prefetch_cuts([(em, reqs[0][0], reqs[0][1], 2.5)])
+        assert n == (1 if backend == "cupy" else 0) and bool(src._ch.asked) == bool(n)
+
+
+def test_the_cache_is_not_a_subclass_s_to_override():
+    """What broke when extraction began to ask for many chunks at once: a source that overrode chunk_fft. It is refused when the class is made."""
+    for name in ("chunk_fft", "chunk_ffts"):
+        with pytest.raises(TypeError, match="make_spectra"):
+            type("Old", (Channelizer,), {name: lambda self, k: None})
+
+
+def test_making_one_chunk_may_make_another(capture):
+    """A source may read a later chunk while it makes one (the snippet stream learns its floor so): that chunk is then made once, and is a cache hit when its
+    turn comes."""
+    ch = _made_up(np, capture, 1)
+    make = ch.make_spectra
+    ch.make_spectra = lambda k, n: (ch.chunk_fft(2), make(k, n))[1] if k == 0 else make(k, n)
+    ch.chunk_ffts([0, 1, 2])
+    assert ch.asked == [(2, 1), (0, 1), (1, 1)] and ch.stats["chunk_ffts"] == 3 and ch.stats["cache_hits"] == 1
