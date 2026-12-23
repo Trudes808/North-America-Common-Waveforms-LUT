@@ -257,3 +257,42 @@ made at `6bb8b66`; the change after it touches no box in them.
 
 `2026-12-22_survey_{n320,x310}` (the profiles are built from them), `2026-12-22_deaf_*`, `2026-12-23_held_*`, `2026-12-23_round2_*` (the table above). All are deaf looks of 1 s or
 less. They can go once the review has re-run what it wants. No action was refused.
+
+## Addendum from the review (2026-12-23)
+
+**What the review ran**, all on `76e6f08` (the commits after it change this report and one line of `docs/PLAN.md`):
+
+| run | result |
+|---|---|
+| fast suite, GPU on | 2,281 passed |
+| fast suite, NumPy only | 2,012 passed, 269 skipped |
+| nine captures and four derived looks, `legacy` / `batch-numpy` / `batch-cupy-device` | 13 / 13 / 13 passed |
+| nine captures, `batch-cupy` with host stages (not run by the package) | 9 passed |
+| synthetic set, `batch-numpy` (not run by the package) and the device engine | passed, passed |
+| live-loop tests, CuPy (not run by the package) | 121 passed |
+
+**Whole file-mode runs** (the package replayed its labelling step on stored stage results; these are complete runs, device stages, `main` `abe08b1`
+against the branch):
+
+- *Six looks with nothing on the port* (the five of the third round and the reviewer's at 845 MHz), 546 boxes: 93 carry a service's label on `main`, 6 on
+  the branch (four `~cellular_uplink_850`, two `~ISM_900MHz_device`, all best guesses). The receiver's own: 233 before, 395 after. With and without the
+  radio's profile the six looks come out the same: at 850 and 900 MHz the profile names no box that the rules do not.
+- *Five recorded wide looks* (850 MHz downlink 50 MSps, 814-876 MHz 61.44 MSps, FM 50 MSps, 2.4 GHz 61.44 MSps, X410 2.4 GHz 491.52 MSps), 10,387 boxes:
+  no box changed level to or from verified or confirmed, and no box labelled from its own events changed at all. 3,182 boxes read `~clock_interference`
+  where they read `~receiver_clock_line`, 4 where they read `~spur_comb`; 11 boxes went from a best guess to open (one uplink guess on noise, ten at the
+  tuned frequency, eight of them the X410's 0.1 ms boxes at 2450 MHz). The charge on identities changed nothing on these five.
+- *The profile on eight N320 looks it was not built from*: it names 14 of 26 steady lines and none of the randomly moved ones; the site's list names 13
+  and 4.4 % of the moved ones.
+
+**Pins.** 93 track rows differ from `main`; in none does the level change to or from verified or confirmed (two such tracks differ only in the counts or
+names of their best-guess boxes). `tests/data/live_replay_fm*.json` are untouched.
+
+**Limits the review adds**
+
+- "The receiver's own" means: there with nothing on the port, on this bench. A line that reaches the radio through its case or its cables from a machine
+  beside it is in the profile too. A bare port is not deaf to everything either: the X310 heard Bluetooth at 2480 MHz with nothing connected.
+- The skirt rule reads a quiet box on a spectrum that falls off evenly on both sides of the tuned frequency as the oscillator's. The edges of a steady
+  signal centred exactly on the tuned frequency have that shape too. It is a best guess, only for boxes nothing verified; tuning off the signal's centre avoids it.
+- The two profiles, the site's list and one test name the bench radios by serial number. The review merged the package locally and did not push it until
+  the owner has said whether those may be published.
+- Not run by the package or the review: every wide look whole on this code (the next package does it), and the full negative sets.
