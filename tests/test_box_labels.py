@@ -611,3 +611,21 @@ def test_a_merged_box_as_wide_as_the_channel_keeps_its_packets_label():
     t.f_lo, t.f_hi, t.bw = 2457.1e6, 2458.4e6, 1.3e6
     cascade.add_box_labels("c", [t], [row], pool, obs, {}, quiet=True)
     assert row["level"] == "confirmed" and all(b.level >= Level.VERIFIED and b.how == "own events" for b in row["_boxes"])
+
+
+def test_a_clock_line_in_the_uplink_is_no_phone(monkeypatch):
+    """824.989 MHz, a harmonic of a 25 MHz crystal, on for the whole second: three uplink slots beside it verified the track, and its 38 slices
+    read "cellular_uplink_850 verified". The slots keep the boxes they are in."""
+    from nacw.core.types import Level
+    from nacw.pipeline import cascade
+    t, row, pool, obs = _line_track(3)
+    e = pool.items[0].entry
+    e.update(id="cell_850_ul", label="cellular_uplink_850", temporal="either", waveforms=["lte_ul", "nr_ul"], bandwidth_hz={"min": 1e5, "nominal": 1.5e6, "max": 25e6},
+             burst_s={"min": 5e-4, "max": 1.0})
+    row.update(entry="cell_850_ul", estimate="~cellular_uplink_850", level="verified")
+    row["_class"].entry_id, row["_class"].label, row["_class"].level = "cell_850_ul", "cellular_uplink_850", Level.VERIFIED
+    n = 2 * 3                                                            # the slots lie in the first two of the twenty boxes
+    pool.items[0].v.events, pool.items[0].d.events = pool.items[0].v.events[:n], pool.items[0].d.events[:n]
+    cascade.add_box_labels("c", [t], [row], pool, obs, {}, quiet=True)
+    assert row["level"] == "detected"
+    assert all(b.level <= Level.CANDIDATE for b in row["_boxes"][2:])

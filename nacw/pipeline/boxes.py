@@ -77,6 +77,7 @@ BOX_ESTIMATE = True          # a box without own evidence of a labelled, not alw
                              # candidate estimate (True) or `signal` (False); chosen from the data (phase 6B report)
 PACKET_TIME_MIN = 0.3        # phase 11A: in a track that is always on, a box less than half as wide as the packets is theirs only when they
                              # fill this much of its time (packets that cross a steady line are contents of the line's box)
+PACKET_TRACK_SHARE = 0.3     # ... and the track itself only when its boxes that hold packets of their own are this much of its area
 SLICE_MAX_WIDTH = 3.0        # phase 11A: a slice of an always-on track is at most this many times as wide as the track
 LINK_CHOICE = math.log10(2.0)   # the better of own and identity-linked figures is taken: a factor 2 on the linked one
 LONG_EVENT_S = 0.05          # events longer than this are checked against every box (not through the time index)
@@ -479,8 +480,10 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
 
 
 def _is_packets(pool: ResultPool, entry_id: str) -> bool:
-    """Is record `entry_id` one of packets (temporal: bursty), as the pool holds it?"""
-    return any((it.entry or {}).get("id") == entry_id and it.entry.get("temporal") == "bursty" for it in pool.items) if entry_id else False
+    """Does record `entry_id`, as the pool holds it, come in bursts only: packets (temporal: bursty), or a phone's uplink (`either`: short or
+    long bursts)? A trunked or paging channel (`either` as well) can be on all the time."""
+    e = next((it.entry for it in pool.items if (it.entry or {}).get("id") == entry_id), None) if entry_id else None
+    return e is not None and (e.get("temporal") == "bursty" or bool(e.get("waveforms")) and set(e["waveforms"]) <= {"lte_ul", "nr_ul"})
 
 
 def _time_cover(events: list, t0: float, dur: float) -> float:
@@ -819,9 +822,9 @@ def minority_text(res: dict | None, followed: bool = True) -> str:
 
 
 def unsettled_packets(boxes: list[BoxLabel], track_waveform: str) -> bool:
-    """Phase 11A: is a verified packet label of an always-on track carried by less than MIN_TRACK_SHARE of its boxes' area?"""
+    """Phase 11A: is a verified packet label of an always-on track carried by less than PACKET_TRACK_SHARE of its boxes' area?"""
     res = from_boxes(boxes, track_waveform)
-    return res is None or res["track_share"] < MIN_TRACK_SHARE
+    return res is None or res["waveform"] != track_waveform or res["track_share"] < PACKET_TRACK_SHARE
 
 
 def retarget_estimates(boxes: list[BoxLabel], label: str, entry: str, conf: float) -> None:
