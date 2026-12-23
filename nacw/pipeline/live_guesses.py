@@ -16,7 +16,7 @@ name becomes its label, at most a best guess, and every later box of that shape 
     because it is the shortest recording file mode's rules were proven on. With every new average the entries are asked again, from what was measured of their
     boxes: a label the longer average no longer bears is taken back.
   * **When.** After stages, searches, probes and splits; before the measurements that can only describe. Each item is bounded (TRANSFORMS transforms, or UNITS
-    units of boxes: at most 128 boxes, 0.4 GB on the device) and is made as large as the credit pays for. All of it is charged: seconds["guesses"].
+    units of boxes: at most 128 boxes, 0.4 GB on the device) and is made as large as half the credit pays for. All of it is charged: seconds["guesses"].
   * **Snippets** (integrations.argus.stream.SnippetStream). Only samples that were delivered for the whole band are read (`holds`, `held_runs`; the stream refuses any
     other read). A time-only snippet is that: its boxes are measured, against the signal beside them where the snippet goes on that long. A step in power nobody
     saw counts as a burst for a line and as no burst for a licence. An average needs HELD_SHARE of the time: snippets of a band that is quiet most of the
@@ -48,6 +48,8 @@ UNIT_SAMPLES, ASKED = 1 << 20, 0.1        # more per UNIT_SAMPLES samples read f
 LENGTH = 3.0                              # every transform length among the boxes, a batch of its own, LENGTH
 AGREED = 2                                # boxes of an entry that are enough when they say the same
 START_S = 0.005                           # an item's launches, whatever its size
+MARGIN = 2.0                              # an item starts when the credit is this many times what it is expected to cost: work that can only describe must not
+                                          # leave a debt that searches wait for
 CUT_SAMPLES = 1 << 24                     # of the bands cut for the prefix test at once: 128 MB
 
 
@@ -231,9 +233,9 @@ class LiveGuesses:
 
     def _guess_estimate(self, key: tuple) -> float:
         if key[0] == "average":
-            return self._guess_cost["average"]
+            return MARGIN * self._guess_cost["average"]
         n = sum(x[3] for x in self._guess_pick(self._watched[key[1]], FIRST_UNITS))
-        return START_S + min(n, FIRST_UNITS) * self._guess_cost["unit"]
+        return MARGIN * (START_S + min(n, FIRST_UNITS) * self._guess_cost["unit"])
 
     def _guess_ready(self, d) -> str:
         """"now": the box and the signal beside it, as far as there will be any, are there; "wait": not yet; "gone": they never will be."""
@@ -343,7 +345,7 @@ class LiveGuesses:
     def _guess_measure(self, w: Watched) -> float:
         """Measure the boxes that are ready, as many as the credit pays for, in one call per source, and ask their entries. Returns the units of work. (Boxes of
         several plays of one recording go together: what is read of each was shown in its own play, _guess_ready.)"""
-        picked = self._guess_pick(w, min(UNITS, (self.credit - START_S) / max(self._guess_cost["unit"], 1e-5)))
+        picked = self._guess_pick(w, min(UNITS, (self.credit / MARGIN - START_S) / max(self._guess_cost["unit"], 1e-5)))
         self.stats["guess_batches"] += 1
         by: dict = {}
         for e, a, now, _ in picked:
