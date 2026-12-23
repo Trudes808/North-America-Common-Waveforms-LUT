@@ -34,6 +34,7 @@ STEADY_DB = 4.0                   # ... and its mean of dB is within this of the
 LINE_BINS, LINE_HZ = 4, 600.0        # ... and is no wider than this at a quarter of its power (the window's own width there is 2 bins)
 SAME_LINE_HZ = 4e3                # peaks closer than this are one line
 CENTRE_COLUMNS = 1.5              # the centre leakage lies within this many detector columns of the tuned frequency
+CENTRE_LINE_HZ = 2e3              # the leakage is a line on a cusp of flicker noise: this wide at a quarter of its power (a 4800 Bd FSK: 3 kHz)
 CENTRE_MAX_COLUMNS = 8.0          # ... in a box at most this wide
 COMB_SPACING = (0.995e6, 1.005e6)
 COMB_MIN_TEETH = 12
@@ -253,7 +254,7 @@ def fit_spread_clocks(lines: list[Line], df: float) -> list[tuple[float, float, 
 def name_lines(lines: list[Line], av: Average, grids: Grids, column_hz: float) -> list[Line]:
     """Sets every line's kind and name, where a rule gives one: the centre, a clock grid, the comb."""
     for x in lines:
-        if x.narrow and abs(x.f - av.fc) <= max(3 * av.df, 2e3):
+        if (x.narrow or x.width <= CENTRE_LINE_HZ) and abs(x.f - av.fc) <= max(3 * av.df, 2e3):
             x.kind, x.name = "centre", "local oscillator leakage at the tuned frequency"
             continue
         g = (grids.name(x.f, av.df) or grids.folded(x.f, av.df, av.fc, av.rate)) if x.narrow else ""
@@ -382,8 +383,9 @@ def sigma_of(on_db: float, bandwidth_hz: float, seconds: float) -> float:
 def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, seconds: float = 0.0,
              labelled: bool = False, holds: bool = False) -> tuple[str, str] | None:
     """(kind, why) of the artefact that explains a box of this length measured as `m` (measure_box), or None (module docstring).
-    `labelled`: the box carries stage 1's guess, which the leakage at the centre replaces only when the line there holds the box's power
-    (a narrowband emission tuned to the centre peaks there too). `holds`: verified events cross the box: only a line that holds the box's
+    `labelled`: the box carries stage 1's guess, which the leakage at the centre replaces only when the average has an unmodulated line
+    there and the box peaks on it or holds no burst, or when the line holds the box's power (a narrowband emission tuned to the centre peaks
+    there too, but is no line). `holds`: verified events cross the box: only a line that holds the box's
     power during the box is it (they stay listed as its contents)."""
     if hi - lo > MAX_LINE_BOX_HZ or not m:
         return None
@@ -391,7 +393,9 @@ def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, se
     ls, bands, share = art.in_box(lo, hi, column_hz)
     if not holds and is_centre(lo, hi, art.av.fc, column_hz):
         here = m.get("line_hz") not in (None, "") and abs(float(m["line_hz"]) - art.av.fc) <= max(2 * float(m["rbw_hz"]), 3e3)
-        if (here and (not labelled or float(m.get("line_share") or 0.0) >= LINE_SHARE)) or (not labelled and any(x.kind == "centre" for x in ls)):
+        line = any(x.kind == "centre" for x in ls)
+        quiet = on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)
+        if (line and (here or quiet) or here and float(m.get("line_share") or 0.0) >= LINE_SHARE) if labelled else (here or line):
             return "centre", f"the box lies on the tuned frequency {art.av.fc / 1e6:.4f} MHz"
     if not ls or hi - lo > LINE_COLUMNS * column_hz * len(ls):
         return None

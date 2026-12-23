@@ -197,8 +197,10 @@ def test_a_guess_at_the_centre_gives_way_only_to_a_line(tmp_path, library):
     dev = np.repeat(np.random.default_rng(3).choice([-1800.0, -600.0, 600.0, 1800.0], n // 4166 + 1), 4166)[:n]
     fsk = (0.1 * np.exp(2j * np.pi * np.cumsum(dev) / FS)).astype(np.complex64)
     guess = dict(label="~LMR_800MHz_trunked", level=Level.CANDIDATE, entry="lmr_800_trunked", how="track estimate")
-    for x, want in ((fsk, "~LMR_800MHz_trunked"), (tone(fc, fc, 0.1, n), "~DC_spur_LO_leakage")):
-        out, _ = run(recording(tmp_path, noise(n) + x, fc, ""), [box(fc, 3 * BIN, 0.05, 0.0125, fc, **guess)], library)
+    # the third: leakage so weak that it holds a tenth of a 1 ms box's power (a deaf port of the N320: 136 boxes read "ISM 900 device")
+    for x, dur, want in ((fsk, 0.0125, "~LMR_800MHz_trunked"), (tone(fc, fc, 0.1, n), 0.0125, "~DC_spur_LO_leakage"),
+                         (tone(fc, fc, 0.03, n), 0.001, "~DC_spur_LO_leakage")):
+        out, _ = run(recording(tmp_path, noise(n) + x, fc, ""), [box(fc, 6 * BIN, 0.05, dur, fc, **guess)], library)
         assert out[0].label == want and out[0].level == Level.CANDIDATE
 
 
