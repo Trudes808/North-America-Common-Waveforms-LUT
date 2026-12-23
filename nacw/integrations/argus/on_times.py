@@ -28,9 +28,10 @@ def on_times(iq, edges: list, nfft: int) -> list[tuple[int, int]]:
         from cupyx.scipy.fft import fft
     lo = np.clip(np.floor((np.array([e[0] for e in edges]) + 0.5) * nfft), 0, nfft - 1).astype(int)
     hi = np.clip(np.ceil((np.array([e[1] for e in edges]) + 0.5) * nfft), lo + 1, nfft).astype(int)
+    win = xp.asarray(np.hanning(nfft).astype(np.float32))          # (a strong burst beside the box must not leak into its rows)
     step, out = max(1, (1 << 24) // nfft), []
     for r in range(0, rows, step):
-        X = fft(iq[r * nfft: min(rows, r + step) * nfft].reshape(-1, nfft), axis=1)
+        X = fft(iq[r * nfft: min(rows, r + step) * nfft].reshape(-1, nfft) * win, axis=1)
         P = X.real ** 2 + X.imag ** 2
         P = xp.concatenate([P[:, nfft // 2:], P[:, : nfft // 2]], axis=1)
         c = xp.concatenate([xp.zeros((len(P), 1), xp.float64), xp.cumsum(P, axis=1, dtype=xp.float64)], axis=1)
