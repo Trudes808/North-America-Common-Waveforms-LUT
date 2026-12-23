@@ -6,7 +6,7 @@ import pytest
 
 from nacw.core.backend import gpu_available
 from nacw.pipeline.fm_programme import programme_correlation, verdict
-from nacw.pipeline.live_emitters import Band, LiveCover, Spot, _fm_peak
+from nacw.pipeline.live_emitters import NAMED_SLACK_DB, Band, LiveCover, Spot, _fm_peak
 from nacw.pipeline.scheduler import LiveClassifier, WindowSource
 
 FS = 384e3
@@ -89,3 +89,35 @@ def test_a_strong_stations_slope_is_no_neighbour():
         def mean_db(self, lo, hi):
             return lev.get(round(0.5e-6 * (lo + hi), 1), 0.0)
     assert _fm_peak(Sp(), 95.9e6) and _fm_peak(Sp(), 95.5e6) and not _fm_peak(Sp(), 95.7e6) and not _fm_peak(Sp(), 96.3e6)
+
+
+def test_a_named_channel_need_not_win_by_a_hair():
+    """101.5 against 101.7 in one scan: 0.2 dB decides nothing about a channel the detector named; 4 dB does."""
+    class Sp:
+        def __init__(self, d):
+            self.lev = {101.3: -1.0, 101.5: 0.0, 101.7: d}
+
+        def mean_db(self, lo, hi):
+            return self.lev.get(round(0.5e-6 * (lo + hi), 1), -2.0)
+    assert not _fm_peak(Sp(0.2), 101.5e6) and _fm_peak(Sp(0.2), 101.5e6, NAMED_SLACK_DB) and not _fm_peak(Sp(4.0), 101.5e6, NAMED_SLACK_DB)
+
+
+def test_of_two_finds_one_channel_apart_the_stronger_pilot_stands():
+    class V:
+        def __init__(self, snr):
+            self.measurements = {"pilot_snr_db": snr}
+
+    def em(fc, snr):
+        e = Em(fc)
+        e.v = V(snr)
+        return e
+
+    class Sp:
+        def mean_db(self, lo, hi):
+            return 0.0
+    live = LiveClassifier({"entries": []})
+    b = Band("x", {}, LiveCover(101e6, 2.4e6, 5e3), sp=Sp())
+    spot = lambda f: Spot("fm_broadcast", f, {}, f - 1e5, f + 1e5, 0.5, n=1)      # noqa: E731
+    a, c = (spot(101.5e6), em(101.5e6, 14.0)), (spot(101.7e6), em(101.7e6, 11.0))
+    assert live._fm_distinct(b, [a, c], [], None) == [a]
+    assert live._fm_distinct(b, [c], [em(101.5e6, 14.0)], None) == [] and live._fm_distinct(b, [a], [em(101.1e6, 14.0)], None) == [a]

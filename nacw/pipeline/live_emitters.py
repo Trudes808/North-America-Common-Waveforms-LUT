@@ -59,6 +59,8 @@ P_LTE_REST = 0.004                                        # chance per raster po
 REST_BATCH = 32
 PSD_CHUNKS = 8
 STEP_HZ = {"fm_broadcast": 200e3, "atsc_tv": 6e6, "noaa_weather_radio": 25e3}      # channel spacing (a narrow peak: its record's raster, else BAND)
+NAMED_SLACK_DB = 3.0                                      # a named FM channel is searched unless a neighbour is this much stronger (which of two level
+                                                          # neighbours is the peak changes from scan to scan)
 NAMED_STEPS = 1.5                                         # a box narrower than this many channel steps holds one channel only
 FORGET_S = 2.0                                            # the cover's memory
 RESCAN_S = (0.25, 5.0)                                    # a scan again at the earliest, doubling to the latest
@@ -179,13 +181,14 @@ def _channel_width(w: str) -> float:
     return float(ver.bandwidth_hz) if _channelized(ver) else BAND[w]
 
 
-def _fm_peak(sp: Spectrum, f: float) -> bool:
+def _fm_peak(sp: Spectrum, f: float, slack_db: float = 0.0) -> bool:
     """An FM channel is searched where it is no weaker than the channels 200 kHz away. A neighbour that is only the slope of a station
-    another 200 kHz on, FM_SKIRT_DB stronger than this channel, does not count: 95.9 MHz lies below 95.7, which is 95.5's slope."""
+    another 200 kHz on, FM_SKIRT_DB stronger than this channel, does not count: 95.9 MHz lies below 95.7, which is 95.5's slope.
+    `slack_db`: how much stronger a neighbour may be (NAMED_SLACK_DB for a channel the detector named)."""
     step = RASTER["fm_broadcast"][0]
     at = lambda x: sp.mean_db(x - 50e3, x + 50e3)                                                      # noqa: E731
     p = at(f)
-    return all(p >= at(f + s * step) + FM_PEAK_DB or (at(f + s * step) < at(f + 2 * s * step) and at(f + 2 * s * step) >= p + FM_SKIRT_DB) for s in (-1, 1))
+    return all(p >= at(f + s * step) + FM_PEAK_DB - slack_db or (at(f + s * step) < at(f + 2 * s * step) and at(f + 2 * s * step) >= p + FM_SKIRT_DB) for s in (-1, 1))
 
 
 def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
@@ -405,7 +408,7 @@ class LiveEmitters:
             wait = b.fresh = True
         else:
             b.asked.add(round(f))
-            wait = _fm_peak(b.sp, f) and any(lo <= f <= hi for lo, hi in b.ranges("fm_broadcast"))
+            wait = _fm_peak(b.sp, f, NAMED_SLACK_DB if self._emit_named(b, "fm_broadcast", f) else 0.0) and any(lo <= f <= hi for lo, hi in b.ranges("fm_broadcast"))
             if wait:
                 b.spots.setdefault("fm_broadcast", []).append(Spot("fm_broadcast", f, b.record_at("fm_broadcast", f), f - 0.5 * BAND["fm_broadcast"],
                                                                    f + 0.5 * BAND["fm_broadcast"], 0.5 * P_FIRST["fm_broadcast"]))
@@ -560,10 +563,10 @@ class LiveEmitters:
             step, off = RASTER[w]
             fs = [off + k * step for lo, hi in runs for k in range(math.ceil((lo - off) / step), math.floor((hi - off) / step) + 1)]
             fs = [f for f in fs if cov.fraction(f - 75e3, f + 75e3) >= MIN_COVER]
-            for f in dict.fromkeys(fs + sorted(float(x) for x in b.asked)):
+            for f in dict.fromkeys(fs + sorted(float(x) for x in b.asked) + sorted(b.named.get(w, ()))):
                 if any(abs(s.fc - f) < 1.0 for s in have) or any(e.waveform == w and abs(e.fc - f) < 0.5 * step for e in held):
                     continue
-                if _fm_peak(sp, f):
+                if _fm_peak(sp, f, NAMED_SLACK_DB if self._emit_named(b, w, f) else 0.0):
                     add(f, 0.5 * BAND[w])
         elif w == "atsc_tv":
             from ..stage2_verify.waveforms.atsc_tv import CHANNEL_CENTRES_HZ
@@ -729,6 +732,10 @@ class LiveEmitters:
     def _fm_distinct(self, b: Band, found: list, held: list, view) -> list:
         """Stations of their own among the finds. A new one within FM_SKIRT_HZ of a station FM_SKIRT_DB stronger is compared with it on the
         window of the search (fm_programme): the same programme is that station's skirt, an unclear one waits for its next, longer look."""
+        step = RASTER["fm_broadcast"][0]                   # stations are never one channel apart: of two such finds the stronger pilot stands
+        snr = lambda e: float((e.v.measurements or {}).get("pilot_snr_db") or 0.0) if getattr(e, "v", None) is not None else 0.0      # noqa: E731
+        found = [x for x in found if x[0].level >= Level.VERIFIED or not (any(0 < abs(h.fc - x[1].fc) < 1.5 * step for h in held)
+                 or any(0 < abs(o.fc - x[1].fc) < 1.5 * step and snr(o) > snr(x[1]) for _, o in found))]
         lev = {e.fc: b.sp.mean_db(e.fc - 50e3, e.fc + 50e3) for e in [x[1] for x in found] + held}
         ask = {i: [f for f in lev if 0 < abs(f - em.fc) <= FM_SKIRT_HZ and lev[f] >= lev[em.fc] + FM_SKIRT_DB]
                for i, (s, em) in enumerate(found) if s.level < Level.VERIFIED}
