@@ -41,8 +41,10 @@ ADDED_SINCE_FREEZE = {
     "ism900_fhss_beacon_a": "wave 3B round 3 (2026-12-22): the unidentified 9.6 kBd FHSS 2-FSK beacon of ISM 900, its hop grid as the raster",
     "receiver_clock_line": "phase 11A (2026-12-22): steady lines of the radios' and the bench's clocks, by the grids measured on the wide looks",
     "clock_interference": "phase 12G (2026-12-23): split off receiver_clock_line: clock lines that come in through the port or whose source is unknown",
+    "pulses_3450": "phase 14N (2026-12-23): split off cell_cband_tdd: 3450-3550 MHz, which cellular TDD and federal radars share",
 }
-ARTEFACTS = {"receiver_clock_line": "receiver_artifact", "clock_interference": "unintentional_emitter"}   # no waveform: pipeline.artefacts names them
+# no waveform: pipeline.artefacts names the first two, pipeline.leftovers the third
+ARTEFACTS = {"receiver_clock_line": "receiver_artifact", "clock_interference": "unintentional_emitter", "pulses_3450": "unknown"}
 
 
 def flat_diff(old_entries: list[dict], new_entries: list[dict]) -> list[dict]:

@@ -1323,12 +1323,45 @@
   },
   {
    "entry": "cell_cband_tdd",
+   "path": "name",
+   "old": "Cellular TDD, 3.45 GHz and C-band (NR n77), 3450-3550 and 3700-3980 MHz",
+   "new": "Cellular TDD, C-band (3.7 GHz Service, NR n77), 3700-3980 MHz",
+   "corrections": [
+    "C108"
+   ]
+  },
+  {
+   "entry": "cell_cband_tdd",
+   "path": "freq_ranges_hz",
+   "old": [
+    [
+     3450000000.0,
+     3550000000.0
+    ],
+    [
+     3700000000.0,
+     3980000000.0
+    ]
+   ],
+   "new": [
+    [
+     3700000000.0,
+     3980000000.0
+    ]
+   ],
+   "corrections": [
+    "C108"
+   ]
+  },
+  {
+   "entry": "cell_cband_tdd",
    "path": "source",
    "old": "3GPP TS 38.101-1 (n77 3300-4200 MHz, 30 kHz SCS, 100 MHz carriers); 47 CFR 27 Subpart P (3.45 GHz band 3450-3550) and Subpart Q (C-band 3700-3980); deployment: Verizon / AT&T C-band TDD pattern DDDSU (2.5 ms), 3.45 GHz (AT&T, Dish) n77",
-   "new": "3GPP TS 38.101-1 (n77 3300-4200 MHz, 30 kHz SCS, 100 MHz carriers); 47 CFR 27 Subpart Q (3.45 GHz Service, 3450-3550 MHz) and Subpart O (3.7 GHz Service, 3700-3980 MHz on air) (eCFR title 47 part 27 structure, 2026-12-17); deployment: measured US pattern DDDSUUDDDD (5 ms) at 30 kHz for Verizon n77 (60 MHz) and AT&T n77 (40 MHz) (arXiv 2310.11000, 2023), DDDSU (2.5 ms) possible, 3.45 GHz (AT&T, Dish) n77",
+   "new": "3GPP TS 38.101-1 (n77 3300-4200 MHz, 30 kHz SCS, 100 MHz carriers); 47 CFR 27 Subpart O (3.7 GHz Service, 3700-3980 MHz on air) (eCFR title 47 part 27 structure, 2026-12-17); deployment: measured US pattern DDDSUUDDDD (5 ms) at 30 kHz for Verizon n77 (60 MHz) and AT&T n77 (40 MHz) (arXiv 2310.11000, 2023), DDDSU (2.5 ms) possible",
    "corrections": [
     "C009",
-    "C010"
+    "C010",
+    "C108"
    ]
   },
   {
@@ -1359,6 +1392,24 @@
    ],
    "corrections": [
     "C009"
+   ]
+  },
+  {
+   "entry": "cell_cband_tdd",
+   "path": "synth/ranges_hz",
+   "old": "<absent>",
+   "new": [
+    [
+     3700000000.0,
+     3980000000.0
+    ],
+    [
+     3700000000.0,
+     3980000000.0
+    ]
+   ],
+   "corrections": [
+    "C108"
    ]
   },
   {

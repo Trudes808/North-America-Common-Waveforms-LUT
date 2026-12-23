@@ -1,5 +1,5 @@
 {
- "source": "nacw.core.library.load_library() of the corrected library (docs/catalog/CORRECTIONS_APPLIED.md), commit 770b4b2",
+ "source": "nacw.core.library.load_library() of the corrected library (docs/catalog/CORRECTIONS_APPLIED.md), commit 770b4b2; cell_cband_tdd with C108 (phase 14N)",
  "library": {
   "schema_version": 1,
   "region": "USA",
@@ -3675,14 +3675,10 @@
    {
     "id": "cell_cband_tdd",
     "label": "cellular_TDD_C-band",
-    "name": "Cellular TDD, 3.45 GHz and C-band (NR n77), 3450-3550 and 3700-3980 MHz",
+    "name": "Cellular TDD, C-band (3.7 GHz Service, NR n77), 3700-3980 MHz",
     "service": "cellular",
     "tier": "A",
     "freq_ranges_hz": [
-     [
-      3450000000.0,
-      3550000000.0
-     ],
      [
       3700000000.0,
       3980000000.0
@@ -3753,7 +3749,17 @@
       95000000.0
      ],
      "pattern": "DDDSU",
-     "slot_s": 0.0005
+     "slot_s": 0.0005,
+     "ranges_hz": [
+      [
+       3700000000.0,
+       3980000000.0
+      ],
+      [
+       3700000000.0,
+       3980000000.0
+      ]
+     ]
     },
     "sweep": {
      "default": true,
@@ -3768,7 +3774,7 @@
      ],
      "gain_start_db": 45
     },
-    "source": "3GPP TS 38.101-1 (n77 3300-4200 MHz, 30 kHz SCS, 100 MHz carriers); 47 CFR 27 Subpart Q (3.45 GHz Service, 3450-3550 MHz) and Subpart O (3.7 GHz Service, 3700-3980 MHz on air) (eCFR title 47 part 27 structure, 2026-12-17); deployment: measured US pattern DDDSUUDDDD (5 ms) at 30 kHz for Verizon n77 (60 MHz) and AT&T n77 (40 MHz) (arXiv 2310.11000, 2023), DDDSU (2.5 ms) possible, 3.45 GHz (AT&T, Dish) n77",
+    "source": "3GPP TS 38.101-1 (n77 3300-4200 MHz, 30 kHz SCS, 100 MHz carriers); 47 CFR 27 Subpart O (3.7 GHz Service, 3700-3980 MHz on air) (eCFR title 47 part 27 structure, 2026-12-17); deployment: measured US pattern DDDSUUDDDD (5 ms) at 30 kHz for Verizon n77 (60 MHz) and AT&T n77 (40 MHz) (arXiv 2310.11000, 2023), DDDSU (2.5 ms) possible",
     "variants": [],
     "requires_descriptors": 0
    },

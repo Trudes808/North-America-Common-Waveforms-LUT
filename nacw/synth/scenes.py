@@ -602,11 +602,11 @@ def _gate(x, fs, on):
 
 
 def pick_center(e: dict, rng, bw: float) -> float:
-    """A legal emission centre for the entry: channel list, raster, or anywhere inside a band."""
+    """A legal emission centre for the entry: channel list, raster, or anywhere inside a band (or inside the recipe's own `ranges_hz`)."""
     chans = [float(c) for c in e.get("channel_centers_hz", [])]
     if chans:
         return _rng_choice(rng, chans)
-    ranges = [(float(lo), float(hi)) for lo, hi in e["freq_ranges_hz"]]
+    ranges = [(float(lo), float(hi)) for lo, hi in (e.get("synth") or {}).get("ranges_hz") or e["freq_ranges_hz"]]
     lo, hi = _rng_choice(rng, ranges)
     ras = e.get("raster")
     if ras:

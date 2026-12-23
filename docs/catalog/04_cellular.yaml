@@ -163,7 +163,8 @@ waveforms:
     this record's chain.
 - id: nr_fr1_dl
   name: '5G NR FR1 downlink (gNB / small cell / DAS): FDD 15 kHz low/mid bands incl. DSS, and TDD 30 kHz mid bands (n41, n77, n48)'
-  existing_entry: cell_cband_tdd, cell_2500_tdd (variant nr30), cbrs_3550 (variant nr30), cell_600_dl / cell_850_dl / cell_1900_dl / cell_aws_dl (NR variant)
+  existing_entry: cell_cband_tdd (3700-3980 MHz), cell_2500_tdd (variant nr30), cbrs_3550 (variant nr30), cell_600_dl / cell_850_dl / cell_1900_dl / cell_aws_dl (NR variant). The library does not
+    look for it in 3450-3550 MHz, where pulses_3450 only says 'unknown pulses, potentially cellular or radar'
   standards: ['3GPP TS 38.211 V19.5.0 sec 4 (numerology, frame), 5.2.1 (Gold sequence), 5.3.1 (OFDM / CP), 7.3.3 (PBCH), 7.4.1.4 (PBCH DM-RS), 7.4.2 (PSS/SSS), 7.4.3 (SS/PBCH block)',
     '3GPP TS 38.212 V19.4.0 sec 5.1 (CRC), 5.3.1 (polar), 7.1 (BCH), 7.3 (DCI)', '3GPP TS 38.213 V19.5.0 sec 4.1 (SSB cases), 13 (Type0-PDCCH / CORESET#0)', '3GPP TS 38.101-1 V19.7.0
       Table 5.2-1 (bands), 5.3.2 (N_RB), 5.4.2 (NR-ARFCN), 5.4.3 (GSCN)', '3GPP TS 38.331 V19.4.0 (MIB, SIB1)']
@@ -428,7 +429,7 @@ waveforms:
     1695-1710 near Federal sites), 787-788 (band 103, NB-IoT only).'
 - id: nr_ul
   name: 5G NR FR1 uplink (CP-OFDM or DFT-s-OFDM PUSCH, PUCCH, SRS, PRACH) incl. TDD uplink slots and FDD uplink bands
-  existing_entry: cell_*_ul (NR variant); uplink part of cell_2500_tdd / cell_cband_tdd / cbrs_3550
+  existing_entry: cell_*_ul (NR variant); uplink part of cell_2500_tdd / cell_cband_tdd (3700-3980 MHz) / cbrs_3550
   standards: ['3GPP TS 38.211 V19.5.0 sec 6 (uplink: 6.3.3 PRACH, 6.4.1 reference signals)', 3GPP TS 38.101-1 V19.7.0 (UL bands)]
   regulation: {us: as lte_ul / nr_fr1_dl band rules, ca: future, mx: future}
   bands_mhz:
@@ -2382,7 +2383,8 @@ band_plan:
   sync_raster: n77 GSCN list 7711-8329 (Case C); SSB fully inside 3450-3550 needs GSCN ~7814-7878 (computed)
   us_sites: [indoor_home, indoor_office, outdoor_urban, outdoor_suburban, roadside, airport, event_venue, tower_site, military_range]
   regulation: 47 CFR 27 subpart Q (with DoD cooperative planning areas / periodic-use areas)
-  notes: 'Shares 3450-3550 with DoD radars near certain bases (coordination zones): military_range sites may see both.'
+  notes: 'Shares 3450-3550 with DoD radars near certain bases (coordination zones): military_range sites may see both. The library names a burst here unknown pulses, potentially cellular or
+    radar (record pulses_3450, no waveforms), and looks for NR carriers in 3700-3980 only (cell_cband_tdd).'
 - band: b48 / n48 (CBRS)
   name: 3550-3700 MHz
   duplex: TDD

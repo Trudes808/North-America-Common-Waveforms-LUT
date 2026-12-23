@@ -18,6 +18,9 @@ continuity from one symbol to the next; the on-air cells showed it). SSB bursts 
 with its own complex gain, random QPSK on every other RE (none in the SSB's resource blocks during SSB symbols), a
 weak echo inside the CP. 50 ms per case, starting at a random point of a 20 ms period.
 
+`long_case` is a TDD carrier for the search that averages the block over the recording (nacw/core/nr/accumulate.py): 0.4 s or more, the block on the
+synchronisation raster, one beam, any period of TS 38.213 4.1, and a clock off by some tenths of a ppm that moves carrier and timing together.
+
 MIB (TS 38.331 MIB, BCCH-BCH-Message): choice 1 (0 = mib), systemFrameNumber 6 (MSBs), subCarrierSpacingCommon 1,
 ssb-SubcarrierOffset 4 (k_SSB LSBs), dmrs-TypeA-Position 1, pdcch-ConfigSIB1 8, cellBarred 1 (0 = barred),
 intraFreqReselection 1 (0 = allowed), spare 1 = 24 bits, MSB first. Second source of the layout: srsRAN_4G
@@ -163,8 +166,10 @@ class NrFr1DlSynth(Synth):
     verify_min_snr_db = 10.0
     confirm_min_snr_db = 10.0
 
-    def frames(self, rng, kind: str | None = None, beams=None, half_shift: bool | None = None, pci: int | None = None):
-        """(x, truth); `kind`, `beams` (SSB indices sent), `half_shift` and `pci` force those choices (tests)."""
+    def frames(self, rng, kind: str | None = None, beams=None, half_shift: bool | None = None, pci: int | None = None,
+               k_off: int | None = None, period_ms: int = 20, seconds: float | None = None):
+        """(x, truth); `kind`, `beams` (SSB indices sent), `half_shift` and `pci` force those choices (tests); `k_off`: the block's first subcarrier,
+        `period_ms`: the burst period (20: frames of even SFN), `seconds`: the length instead of duration_s."""
         kind = kind or ("tdd30" if rng.random() < 0.5 else "fdd15")
         cfg = CONFIGS[kind]
         scs, nfft = cfg["scs"], cfg["nfft"]
@@ -181,13 +186,15 @@ class NrFr1DlSynth(Synth):
         hs = bool(scs == 30e3 and rng.random() < 0.25)
         half_shift = hs if half_shift is None else bool(half_shift and scs == 30e3)
         # SSB placement: subcarrier 0 of the SSB at carrier subcarrier k_off (whole RBs + a remainder)
-        k_off = int(rng.integers(0, n_sc - 240 - (1 if half_shift else 0) + 1))
+        k_drawn = int(rng.integers(0, n_sc - 240 - (1 if half_shift else 0) + 1))
+        k_off = k_drawn if k_off is None else int(k_off)
         k_ssb = (2 * (k_off % 12) + (1 if half_shift else 0)) if scs == 30e3 else (k_off % 12)
         k_ssb %= 24
         mibf = dict(scs_common=int(rng.integers(0, 2)), dmrs_pos=int(rng.integers(0, 2)), pdcch_sib1=int(rng.integers(0, 256)),
                     barred=int(rng.integers(0, 2)), intra=int(rng.integers(0, 2)))
         sfn0 = int(rng.integers(0, 1024))
-        n_frames = 7
+        seconds = self.duration_s if seconds is None else float(seconds)
+        n_frames = max(7, int(math.ceil(100 * seconds)) + 2)
         first_syms = np.array([b + 14 * k for k in range(l_max // 2) for b in cfg["first"]])
         beam_gain = rng.uniform(0.5, 1.0, l_max) * np.exp(2j * np.pi * rng.random(l_max))
         data_gain = float(rng.uniform(0.6, 1.0)) * np.exp(2j * np.pi * rng.random())
@@ -199,14 +206,14 @@ class NrFr1DlSynth(Synth):
             Xh = np.zeros((n_sym_frame, n_sc), dtype=np.complex128) if half_shift else None
             q = (rng.choice([-1.0, 1.0], X.shape) + 1j * rng.choice([-1.0, 1.0], X.shape)) / math.sqrt(2.0)
             X[:] = data_gain * q
-            ssb_here = sfn % 2 == 0
+            ssb_here = sfn % max(period_ms // 10, 1) == 0
             mib = mib_bits(sfn, mibf["scs_common"], k_ssb, mibf["dmrs_pos"], mibf["pdcch_sib1"], mibf["barred"], mibf["intra"])
             if ssb_here:
-                for i in beams:
-                    s0 = hrf * n_sym_frame // 2 + int(first_syms[i])
+                for i, hf in [(i, h) for h in ((0, 1) if period_ms == 5 else (hrf,)) for i in beams]:
+                    s0 = hf * n_sym_frame // 2 + int(first_syms[i])
                     X[s0: s0 + 4, 12 * rb0: 12 * (rb1 + 1)] = 0               # rate matching around the SSB's RBs
-                    ibar = int(i) + 4 * hrf if l_max == 4 else int(i)
-                    sym = pbch_symbols(pci, sfn, hrf, int(i), l_max, mib, k_ssb)
+                    ibar = int(i) + 4 * hf if l_max == 4 else int(i)
+                    sym = pbch_symbols(pci, sfn, hf, int(i), l_max, mib, k_ssb)
                     blk = np.asarray(nr.ssb_grid(pci, ibar, pbch=sym)) * beam_gain[i]
                     (Xh if half_shift else X)[s0: s0 + 4, k_off: k_off + 240] = blk
             if kind == "tdd30":
@@ -227,7 +234,7 @@ class NrFr1DlSynth(Synth):
         sig = np.convolve(sig, h)[: len(sig)]
         frame_len = int(round(0.01 * self.fs))
         start = int(rng.integers(0, 2 * frame_len))
-        n_out = int(round(self.duration_s * self.fs))
+        n_out = int(round(seconds * self.fs))
         x = sig[start: start + n_out]
         x = (x / np.sqrt(np.mean(np.abs(x) ** 2))).astype(np.complex64)
         frames = [((f * frame_len - start) / self.fs, (sfn0 + f) % 1024) for f in range(n_frames)]
@@ -254,6 +261,26 @@ class NrFr1DlSynth(Synth):
         truth = dict(truth, f_off_hz=f_off, t_off_s=t_off)
         bw = truth["occupied_bw_hz"]
         return Case(add_noise(x, self.fs, bw, snr_db, rng, p_on), self.fs, truth["fc_hz"], bw, truth, snr_db)
+
+    def long_case(self, rng, snr_db, seconds: float = 0.5, period_ms: int = 20, clock_ppm: float = 0.35, pci: int | None = None, beam: int | None = None) -> Case:
+        """A TDD carrier of `seconds` with its block on the raster position fc, at `snr_db` over the carrier's width (module docstring). At -8 dB a block
+        alone does not show; averaged it does. `clock_ppm`: how far the receiver's clock is behind the cell's."""
+        n_sc = 12 * CONFIGS["tdd30"]["n_rb"]
+        x, truth = self.frames(rng, "tdd30", beams=[int(rng.integers(0, 8)) if beam is None else beam], half_shift=False, pci=pci,
+                               k_off=n_sc // 2 - 120, period_ms=period_ms, seconds=seconds * (1 + 5e-6) + 1e-4)
+        p_on = on_power(np.asarray(x, dtype=np.complex64))
+        n = int(round(seconds * self.fs))
+        t = np.arange(n) * (1 - 1e-6 * clock_ppm)                              # what the receiver's sample n reads, in the cell's samples
+        i = t.astype(np.int64)
+        a = (t - i).astype(np.float32)
+        # cubic (Catmull-Rom) between samples: the carrier fills 0.56 of the rate, its error is far below the noise of these cases
+        p = [x[np.clip(i + k, 0, len(x) - 1)] for k in (-1, 0, 1, 2)]
+        y = p[1] + 0.5 * a * (p[2] - p[0] + a * (2 * p[0] - 5 * p[1] + 4 * p[2] - p[3] + a * (3 * (p[1] - p[2]) + p[3] - p[0])))
+        f_off = 1e-6 * clock_ppm * truth["fc_hz"]
+        y = (y * np.exp(2j * np.pi * f_off * np.arange(n) / self.fs)).astype(np.complex64)
+        truth = dict(truth, f_off_hz=f_off, t_off_s=0.0, clock_ppm=clock_ppm, period_ms=period_ms)
+        bw = truth["occupied_bw_hz"]
+        return Case(add_noise(y, self.fs, bw, snr_db, rng, p_on), self.fs, truth["fc_hz"], bw, truth, snr_db)
 
     def check(self, truth, d):
         """PCI, MIB fields, SSB indices found within those sent, and the SFN of the reported frame start."""
