@@ -35,8 +35,12 @@ from functools import lru_cache
 from ..core import registry
 from ..core.tracks import Region, Track, _track_stats
 from ..core.types import Classification, Emission, Level
+from .accumulate import OVERLAP_S, Evidence
+from .accumulate import WAVEFORM as ACC_WAVEFORM
+from .accumulate import search as acc_search
 from .attribution import freq_overlaps
 from .ledger import Entry, Footprint, Params, waveform_ceiling
+from .live_emitters import BY_BAND, EMIT, Spot, spot_window
 
 EPS = 1e-9
 
@@ -74,6 +78,7 @@ class Channel:
     done: bool = False                                     # confirmed, or the windows are used up
     waiting: set = field(default_factory=set)              # sighted entries (and the channel's own, waiting to confirm)
     last: object = None                                    # the newest detection whose geometry admits it
+    evidence: object = None                                # LE data: what its searches found so far (pipeline.accumulate)
     packets: list = field(default_factory=list)            # wide channels: (t0, t1) of the packets found, stream time
 
 
@@ -223,17 +228,31 @@ class Intake:
         times the rest of the gate, and a busy detector draws nearly every box a little differently)."""
         if e.detections > 3 and e.detections % 16:
             return
+        held = self._emitter_entry(e) or self._emit_waits(d)          # those are searched for by the band's own channels (LiveEmitters)
         for w, f in self.sight(d).keys:
+            if held and w in EMIT:
+                continue
             c = self._channel(w, f)
             c.last = d
 
-    def _enlist(self, e: Entry, d, s: Sighting) -> bool:
+    def _enlist(self, e: Entry, d, s: Sighting, emit: bool = True) -> bool:
         """Place a new pending entry by geometry: sighted (True: every waveform it admits is searched for by channel, it waits
         for those searches) or left to the measurement (False; `low` when it names no waveform a stage could test)."""
         self._sight_of[e.eid] = s
         e.sighting = {"admits": s.named[:6], "waveforms": list(s.waveforms)}
-        if not s.keys or {w for w, _ in s.keys} != set(s.waveforms):
-            e.sighting["low"] = not s.waveforms
+        if emit and not d.parent and self._emit_waits(d):
+            self._emit_enlist(e, d)
+            return True
+        waves = set(s.waveforms)
+        if not d.parent and self._eband(d) is not None:    # stations and cells: the band's own search answers for them, by channel
+            if emit and self._emit_ask(e, d, s):
+                return True
+            by_band = waves & BY_BAND
+            waves -= by_band
+            if by_band:
+                e.sighting["searched"] = sorted(by_band)
+        if not s.keys or {w for w, _ in s.keys} != waves:
+            e.sighting["low"] = not waves
             return False
         e.stage = "sighted"
         self._keys[e.eid] = [_key(w, f) for w, f in s.keys]
@@ -259,7 +278,8 @@ class Intake:
         src, dur = d.source, d.source.duration
         loc_now = min(dur, self.now - d.src_t0)
         ws = self._windows_of(c.waveform)
-        L = min(max(ws[min(c.n, len(ws) - 1)], 1.5 * float(getattr(registry.verifier(c.waveform), "min_duration_s", 0.0) or 0.0)), dur)
+        acc = self._accumulates(c.waveform, d)
+        L = min(max(ws[min(c.n, len(ws) - 1)] - (c.window_s if acc and c.n < len(ws) else 0.0), 1.5 * float(getattr(registry.verifier(c.waveform), "min_duration_s", 0.0) or 0.0)), dur)
         if loc_now < L - EPS:
             return None
         end = loc_now
@@ -269,7 +289,13 @@ class Intake:
         start = max(0.0, end - L)
         if h is not None:
             start = max(start, self.now - h - d.src_t0)
+        if acc:                                            # only what was not searched yet
+            start = max(start, min(c.t1 - OVERLAP_S - d.src_t0, end))
         return (src, start, end, d.src_t0) if end - start >= 0.5 * L else None
+
+    def _accumulates(self, w: str, d) -> bool:
+        """The searches of this channel add up (LE data on a recording: pipeline.accumulate)."""
+        return w == ACC_WAVEFORM and self.cfg.le_accumulate and self._channelizer_of(d.source) is not None
 
     def _windows_of(self, w: str) -> tuple:
         bw = float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 0.0)
@@ -280,6 +306,8 @@ class Intake:
         this band has hardly shown gets one look per channel (sweep_min_per_s, once ten searches have told), then the slow
         schedule."""
         ws = self._windows_of(c.waveform)
+        if c.evidence is not None:                         # its searches add up: the recording's length does not bound them
+            dur = math.inf
         if c.n >= len(ws) or min(ws[c.n], dur) < 1.5 * c.window_s:
             return False
         tried = self.cost.sweep.get(c.waveform, [0])[0]
@@ -309,8 +337,10 @@ class Intake:
             if c.next_ok > self.now or c.last is None:
                 continue
             refresh = c.done
-            if refresh and (c.level >= Level.VERIFIED or self.cfg.resweep_after_s is None or c.last.end <= c.t1
-                            or self.now - c.t1 < self.cfg.resweep_after_s):
+            wait = self.cfg.resweep_after_s
+            if wait is not None and c.evidence is not None:           # what it finds adds up: looked at again sooner, then less often
+                wait = min(wait, self.cfg.le_again_s * 2 ** max(0, c.n - len(self._windows_of(c.waveform))))
+            if refresh and (c.level >= Level.VERIFIED or wait is None or c.last.end <= c.t1 or self.now - c.t1 < wait):
                 continue
             if not refresh and not c.waiting and c.last.end <= c.t1:
                 continue                                   # nothing seen since the last look
@@ -356,7 +386,8 @@ class Intake:
         half = min(0.25 * float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 1e6), 0.25e6)
         ems = [Emission(source=view, f_lo=c.fc - half, f_hi=c.fc + half, snr_db=None) for c, view, _ in jobs]
         t0 = time.perf_counter()
-        res = run_stages_many(w, ems, None)
+        acc = self._accumulates(w, self._chan[keys[0]].last)
+        res = self._sweep_acc(jobs, ems) if acc else run_stages_many(w, ems, None)
         dt = time.perf_counter() - t0
         share = dt / len(jobs)
         self.stats["sweeps"] += 1
@@ -368,14 +399,15 @@ class Intake:
         for i in order:                                    # the best decodes first: they teach the identities, and the neighbours of a
             c, view, st0 = jobs[i]                         # wide channel hear its packets
             v, d = res[i]
-            level, hit = self._sweep_result(c, view=view, v=v, d=d, share=share)
+            at = self._named_channel(c, d)                 # 802.11b beacons say which channel their network is on
+            level, hit = self._sweep_result(at, view=view, v=v, d=d, share=share, place=at is not c)
             self.cost.learn_sweep(w, share, view.duration, level >= Level.VERIFIED)
             c.n += 1
-            c.window_s = max(c.window_s, view.duration)
+            c.window_s = c.window_s + view.duration if acc else max(c.window_s, view.duration)
             c.t1 = max(c.t1, st0 + view.w1)
             if level >= Level.VERIFIED:
                 self.stats["sweep_found"] += 1
-                found.append((c, view, st0, hit))
+                found.append((at, view, st0, hit))
         for c, view, _ in jobs:                            # what is left to look for, knowing what the whole batch found
             if c.level == Level.CONFIRMED or (c.level == Level.VERIFIED and waveform_ceiling(w) <= Level.VERIFIED):
                 c.done = True
@@ -399,6 +431,20 @@ class Intake:
             if e is not None and e.stage == "sighted" and e.state == "pending":
                 self._resolve(e)
         return len(jobs)
+
+    @staticmethod
+    def _sweep_acc(jobs: list, ems: list) -> list:
+        """LE data: the new signal of each channel searched, and judged with everything found on that channel before."""
+        out = []
+        for (c, view, st0), both in zip(jobs, acc_search(ems)):
+            if c.evidence is None:
+                c.evidence = Evidence()
+            if both is None:                               # (a cut too short, or an error the stage engine counted)
+                out.append((None, None))
+                continue
+            c.evidence.add(both, st0 + view.w0, view.duration)
+            out.append(c.evidence.judge(c.fc, st0 + view.w0))
+        return out
 
     def _link_batch(self, w: str, jobs: list, ems: list, res: list) -> None:
         """Identity-linked evidence for the channels of a batch that did not confirm on their own (LiveClassifier._linked's rule):
@@ -425,15 +471,31 @@ class Intake:
         t0 = time.perf_counter()
         try:
             with blas_threads(1), stage_engine.stage_scope():
-                ds = dem.demod_many([ems[i] for i, _ in todo], [b[0] for _, b in todo])
+                ds = [res[i][1] for i, _ in todo] if jobs[0][0].evidence is not None else \
+                    dem.demod_many([ems[i] for i, _ in todo], [b[0] for _, b in todo])
         except Exception:  # noqa: BLE001
             ds = [None] * len(todo)
         self.linked_s += time.perf_counter() - t0
         for (i, b), d in zip(todo, ds):
             self._links[_key(w, jobs[i][0].fc)] = self._link_decode(w, b[0], d, b[1], b[2])
 
-    def _sweep_result(self, c: Channel, view, v, d, share: float) -> tuple:
-        """The ladder's reading of one channel's search, applied to the ledger. Returns (level, packets found)."""
+    def _named_channel(self, c: Channel, d) -> Channel:
+        """The channel a result belongs to. The 802.11b receiver decodes networks tuned 5 or 10 MHz beside the search centre; their beacons
+        carry their channel number (the DS Parameter Set). When no beacon names this channel, the result is that of the channel
+        most of them name; without a beacon it stays here (and _sweep_result compares packet times with the neighbours')."""
+        if c.waveform != "wifi_80211b_dsss" or d is None or not d.ok:
+            return c
+        ds = {int(k): int(n) for k, n in ((d.fields or {}).get("ds_channels") or {}).items() if str(k).isdigit() and 1 <= int(k) <= 13}
+        if not ds or any(abs(2407e6 + 5e6 * k - c.fc) < 1.0 for k in ds):
+            return c
+        at = self._channel(c.waveform, 2407e6 + 5e6 * max(ds, key=lambda k: (ds[k], -abs(2407e6 + 5e6 * k - c.fc))))
+        at.last = at.last or c.last
+        self.stats["sweep_named"] += 1
+        return at
+
+    def _sweep_result(self, c: Channel, view, v, d, share: float, place: bool = False) -> tuple:
+        """The ladder's reading of one channel's search, applied to the ledger. Returns (level, packets found). `place`: the result
+        was searched for at another centre (_named_channel)."""
         from .confidence import ladder
         w = c.waveform
         level, conf, why = ladder(0.0, v, d)
@@ -483,7 +545,7 @@ class Intake:
         c.level, c.eid = level, tgt.eid
         if tgt.state == "pending":
             tgt.stage = "swept"
-        self._verified(tgt, cl, None)
+        self._verified(tgt, cl, None, place=((c.fc, float(registry.verifier(w).bandwidth_hz)), None) if place else None)
         held = self._holder(w, c.fc)
         if held is not None:
             c.eid = held.eid
@@ -582,8 +644,8 @@ class Intake:
             self._drop_child(e, "channel searches found nothing: " + "|".join(s.waveforms))
             return
         e.stage = "unmeasured"
-        e.sighting["searched"] = sorted({w for w, _ in s.keys})
-        e.sighting["low"] = len({w for w, _ in s.keys}) == len(set(s.waveforms))       # nothing left for stage 2: a descriptor at best
+        e.sighting["searched"] = sorted({w for w, _ in s.keys} | set(e.sighting.get("searched") or ()))
+        e.sighting["low"] = set(e.sighting["searched"]) >= set(s.waveforms)       # nothing left for stage 2: a descriptor at best
         self.stats["swept_nothing"] += 1
 
     def _searched(self, e: Entry) -> set:
@@ -615,15 +677,20 @@ class Intake:
             e = self.ledger.entries.get(eid)
             if e is None:
                 continue
-            if len(jobs) < most and not d.meta.get("spot_missed") and e.waveform_id in self.cfg.sweep_waveforms \
+            if len(jobs) < most and not d.meta.get("spot_missed") and (e.waveform_id in self.cfg.sweep_waveforms or self._emitter_entry(e)) \
                     and e.level >= Level.VERIFIED and self._sweepable(d):
-                L = max(self.cfg.spot_verify_min_s, 1.5 * float(getattr(registry.verifier(e.waveform_id), "min_duration_s", 0.0) or 0.0))
+                L = max(self.cfg.spot_verify_min_s, spot_window(e.waveform_id), 1.5 * float(getattr(registry.verifier(e.waveform_id), "min_duration_s", 0.0) or 0.0))
                 end = max(0.0, min(d.source.duration, self.now - d.src_t0, max(d.end - d.src_t0, L)))
+                if self._emitter_entry(e) and end < 0.9 * min(L, d.source.duration):
+                    continue                               # a recording that just started: too little signal to miss anything
                 jobs.append((d, e, WindowSource(d.source, max(0.0, end - L), end)))
             else:
                 rest.append((d, eid))
         if not jobs:
-            return 0
+            dropped = len(self._spots) - len(rest)
+            self._spots.clear()
+            self._spots.extend(rest)
+            return dropped
         t0 = time.perf_counter()
         by: dict = {}
         for j in jobs:
@@ -631,8 +698,11 @@ class Intake:
         missed = []
         for w, js in by.items():
             ems = [Emission(source=v, f_lo=e.fc - 0.25e6, f_hi=e.fc + 0.25e6) if e.channel else Emission(source=v, f_lo=d.f_lo, f_hi=d.f_hi) for d, e, v in js]
-            with blas_threads(1), stage_engine.stage_scope():
-                vs = registry.verifier(w).verify_many(ems, [None] * len(ems))
+            if w == "lte_downlink" and self._emitter_entry(js[0][1]):          # on the carrier's own raster point (LiveEmitters)
+                vs = [self._emit_lte(d, [Spot(w, e.fc, {}, e.fc, e.fc, 0.0)], v.w0, v.w1, decode=False)[0][1] for d, e, v in js]
+            else:
+                with blas_threads(1), stage_engine.stage_scope():
+                    vs = registry.verifier(w).verify_many(ems, [None] * len(ems))
             for (d, e, _), v in zip(js, vs):
                 self.stats["spot_verify_runs"] += 1
                 if v.verified:
@@ -698,13 +768,14 @@ class Intake:
         pend = [e for e in self.ledger.entries.values() if e.state == "pending"]
         return {"detections": dict(self.why),
                 "entries_folded": {k: self.stats[k] for k in ("folded_packets", "folded_channel", "merged_into_entry", "merged_pending", "merged_on_verify",
-                                                                "merged_into_carrier", "merged_into_channel")},
+                                                                "merged_into_carrier", "merged_into_channel", "folded_emitter")},
                 "queued": dict(Counter(self._waits_for(e) for e in pend)),
+                "inside_boxes": {k[5:]: self.stats[k] for k in ("emit_scans", "emit_searches", "emit_channels", "emit_found", "emit_released")},
                 "measured": self.stats["measured"], "sweeps": self.stats["sweeps"], "channels_searched": self.stats["sweep_channels"]}
 
     def _waits_for(self, e: Entry) -> str:
         if e.stage == "sighted":
-            return "sighted, waiting for a search of its channel"
+            return "sighted, waiting for the search of the channels under it" if e.sighting.get("emit") else "sighted, waiting for a search of its channel"
         if e.stage == "swept":
             return "verified, waiting for a longer search"
         if e.stage == "unmeasured":

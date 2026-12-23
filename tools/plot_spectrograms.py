@@ -574,6 +574,9 @@ KIND_MARK = {"detection": None, "sibling": "D", "child": "v", "parked": "X"}
 KIND_NAME = {"detection": "own detection", "sibling": "coexisting waveform", "child": "sub-channel of a split box", "parked": "parked (attempts failed)"}
 
 
+MERGED: dict = {}                       # box edges -> (what it was explained by, those entries): merged boxes (Ledger.merged)
+
+
 def load_ledger(paths: list[str]):
     """Entries of one or more snapshots (ledger.json, replay.json holding {"snapshot": {"ledger": ...}}, or a snapshot)."""
     from nacw.pipeline.ledger import Ledger
@@ -585,6 +588,7 @@ def load_ledger(paths: list[str]):
         led = Ledger.from_json(d)
         tol = tol or led.tol
         entries += list(led.entries.values())
+        MERGED.update({k: (m, [led.entries[i] for i in m["entries"] if i in led.entries]) for k, m in led.merged.items()})
     return entries, tol
 
 
@@ -657,6 +661,9 @@ def box_status(r, entries: list, tol) -> tuple[str, object]:
         key = ({"settled": 3, "parked": 2, "pending": 1}.get(e.state, 0), RANK[entry_level(e)], e.detections)
         if best is None or key > best[0]:
             best = (key, e)
+    m = MERGED.get((round(r.f_lo), round(r.f_hi)))
+    if m is not None and m[1] and (best is None or best[0][0] < 3):        # several emitters of one record hold it: an entry at the level they share
+        return "settled", next((e for e in m[1] if e.level.name.lower() == m[0]["level"]), m[1][0])
     if best is None:
         return "new", None
     return best[1].state if best[1].state in ("settled", "parked", "pending") else "pending", best[1]
