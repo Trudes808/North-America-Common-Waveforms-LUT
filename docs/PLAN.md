@@ -450,12 +450,19 @@ recording of its own for stages 1 to 3, and what they find goes back to the reco
 labelled from. K windows are K searches: every bound gains log10 K and every count of integrity bits loses log2 K, the first window
 included. A recording that fits one pass is untouched; `--first-part-only` restores the old behaviour.
 
-**A box can be the receiver's own (phase 11A).** Of the open detections of the wide looks, 72 % lie on steady lines of clocks in the radios
-and in the machines beside them. `nacw/pipeline/artefacts.py` finds the steady lines in the averaged spectrum and names those on the
-grids of the library record `receiver_clock_line`, on a comb of about 1 MHz (`receiver_spur_comb`), of a spread-spectrum clock (lines
-every 31 to 35 kHz) or at the tuned centre (`receiver_dc_spur`). A box such a line explains, which no stage verified, takes the record's
-label as a best guess and never more. A clock grid is a measurement of the radios on this bench, so it applies only to recordings that say
-which radio made them; another bench needs its own.
+**A box can be no transmission at all (phases 11A, 12G).** Of the open detections of the wide looks, 72 % lie on steady unmodulated lines.
+`nacw/pipeline/artefacts.py` finds them in the averaged spectrum and keeps two things apart. *The receiver's own* (`how = receiver artefact`): the
+leakage of its oscillator at the tuned frequency and the phase-noise skirt about it (`receiver_dc_spur`), and the lines it shows with nothing on its
+port (`receiver_clock_line`), known only from a profile of that radio. *Clock interference* (`how = clock interference`): a clock heard through the
+port or made in the receiver, source unknown, recognised by its own properties: harmonics of one clock, lines every 31 to 35 kHz (a
+spread-spectrum clock), a comb of about 1 MHz (`clock_interference`, `receiver_spur_comb`). The clocks of the bench in Austin are listed in
+`clock_interference.yaml` as a description of that site, used for its radios only. A box such a line explains, which no stage verified, takes the label as a
+best guess and never more. A stage-1 guess at something that comes in bursts is withdrawn from a box with nothing of its own in it.
+
+**A receiver's profile (phase 12G).** `tools/receiver_profile.py build` makes one from short looks at many tunings with nothing connected: which lines stay
+when the radio is retuned, which are products of its oscillator with its converter's clock, which keep a fixed distance from the oscillator. It is
+kept per serial number outside the library (`~/.config/nacw/receivers`, `$NACW_RECEIVER_PROFILES`) and found by the serial in a recording's metadata,
+or given with `--receiver-profile`.
 
 **A burst in a band licensed to one service (phase 11A)** that no stage and no rule labelled is a best guess at that service
 (`nacw/pipeline/leftovers.py`), with the cyclic prefix as its evidence where the box is long enough to show one.
