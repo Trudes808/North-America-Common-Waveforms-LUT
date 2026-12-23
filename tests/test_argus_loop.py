@@ -334,7 +334,7 @@ def test_the_replayer_links_and_paces(tmp_path, scene):
     r = replay(rec, out, speed=4.0, loops=2)
     names = sorted(p.name for p in out.iterdir())
     assert r["files"] == 6 and all(p.is_symlink() for p in out.iterdir()) and len(names) == 12
-    assert r["stream_s"] == pytest.approx(2 * 3 * 0.065536, abs=1e-3) and r["stream_s"] / 4 <= r["seconds"] < r["stream_s"] / 4 + 0.5
+    assert r["stream_s"] == pytest.approx(2 * 3 * 0.065536, abs=1e-3) and r["stream_s"] / 4 - 1e-3 <= r["seconds"] < r["stream_s"] / 4 + 0.5      # both are rounded to a millisecond
 
 
 def test_frames_of_two_runs_of_the_application_are_not_mixed_when_the_follower_is_behind(lib, scene, tmp_path):
