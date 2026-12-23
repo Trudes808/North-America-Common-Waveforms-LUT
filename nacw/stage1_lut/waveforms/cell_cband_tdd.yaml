@@ -23,7 +23,9 @@ descriptor:
 requires: [bandwidth]
 waveforms: [nr_fr1_dl, nr_ul]
 
-synth: {kind: ofdm_tdd, scs_hz: 30.0e3, cp_s: 2.34e-6, bw_hz: [58.0e6, 95.0e6], pattern: DDDSU, slot_s: 0.5e-3}
+# ranges_hz: the band twice, because the generator drew one of two ranges here when 3450-3550 MHz was the other; one draw less would change every
+# synthetic capture that comes after this record's
+synth: {kind: ofdm_tdd, scs_hz: 30.0e3, cp_s: 2.34e-6, bw_hz: [58.0e6, 95.0e6], pattern: DDDSU, slot_s: 0.5e-3, ranges_hz: [[3700.0e6, 3980.0e6], [3700.0e6, 3980.0e6]]}
 sweep:
   default: true
   antenna_group: high

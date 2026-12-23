@@ -13,6 +13,7 @@ from nacw.pipeline import cascade, emitters, scheduler
 from nacw.pipeline.leftovers import exclusive_record
 from nacw.stage1_lut.band_score import decide
 from nacw.stage1_lut.decide import decide_v2
+from nacw.synth.scenes import pick_center
 
 LO, HI = 3450e6, 3550e6
 RATE, FC = 491.52e6, 3650e6
@@ -39,6 +40,13 @@ def test_the_record_claims_nothing(library):
     assert cascade.protocols_for_entry(e["id"], e) == []
     cb = L.entry_by_id(library)["cell_cband_tdd"]
     assert cb["freq_ranges_hz"] == [[3700e6, 3980e6]] and cb["label"] == "cellular_TDD_C-band"
+
+
+def test_the_c_band_scene_stays_on_the_c_band(library):
+    e = L.entry_by_id(library)["cell_cband_tdd"]
+    rng = np.random.default_rng(0)
+    assert all(3700e6 <= pick_center(e, rng, 95e6) - 47.5e6 and pick_center(e, rng, 95e6) + 47.5e6 <= 3980e6 for _ in range(50))
+    assert "synth" not in L.entry_by_id(library)["pulses_3450"]
 
 
 def test_no_other_record_covers_the_band(library):
