@@ -47,7 +47,7 @@ n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,verified,~Bluetooth_LE,identi
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,verified,~Bluetooth_LE/1M,own events,3
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,verified,~Bluetooth_LE/2M,own events,5
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,verified,~WiFi_2.4GHz,own events,44
-n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_BR_EDR,track estimate,111
+n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_BR_EDR,track estimate,112
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_BR_EDR/BR,track estimate,99
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_BR_EDR/EDR,track estimate,210
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_BR_EDR|Bluetooth_LE,track estimate,5
@@ -60,7 +60,7 @@ n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~WiFi_2.4GHz/DSSS,t
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~WiFi_2.4GHz/OFDM,track estimate,22
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~clock_interference,clock interference,25
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,detected,signal,contains,35
-n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,detected,signal,none,210
+n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,detected,signal,none,209
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,confirmed,Bluetooth_BR_EDR,identity-linked,11
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,confirmed,Bluetooth_BR_EDR/BR,identity-linked,11
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,confirmed,Bluetooth_BR_EDR/EDR,identity-linked,84
@@ -72,15 +72,15 @@ n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,verified,~Bluetooth_BR_EDR
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,verified,~Bluetooth_LE,own events,2
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,verified,~Bluetooth_LE/1M,own events,4
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~Bluetooth_BR_EDR,track estimate,29
-n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~Bluetooth_BR_EDR/BR,track estimate,28
-n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~Bluetooth_BR_EDR/EDR,track estimate,134
+n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~Bluetooth_BR_EDR/BR,track estimate,30
+n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~Bluetooth_BR_EDR/EDR,track estimate,136
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~Bluetooth_LE,track estimate,2
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~Bluetooth_LE/1M,track estimate,134
-n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~Bluetooth_LE/2M,track estimate,47
+n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~Bluetooth_LE/2M,track estimate,49
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~DC_spur_LO_leakage,receiver artefact,21
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,candidate,~clock_interference,clock interference,1
 n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,detected,signal,contains,1
-n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,detected,signal,none,1166
+n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0,detected,signal,none,1160
 n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1,confirmed,ISM_900MHz_device/FHSS_FSK_beacon_A,identity-linked,4
 n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1,confirmed,LoRa_US915/62.5 kHz SF7,own events,1
 n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1,candidate,~ISM_900MHz_device,track estimate,11
