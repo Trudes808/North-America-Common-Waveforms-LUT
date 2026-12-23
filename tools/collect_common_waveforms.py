@@ -129,7 +129,7 @@ def plan_from_freqs(m: dict, a: argparse.Namespace) -> list[Look]:
     dur = a.dur if a.dur is not None else float(d.get("dur_s", 1.0))
     g0 = float(d.get("gain_start_db", 35))
     rates = _num_list(a.rates) or [25.0e6]
-    services = [e for e in m["entries"] if not e.get("relative_to_capture_center") and e.get("service") != "receiver_artifact"]
+    services = [e for e in m["entries"] if not e.get("relative_to_capture_center") and e.get("service") not in ("receiver_artifact", "unintentional_emitter")]
     looks = []
     for fc in _num_list(a.freqs):
         for r in rates:

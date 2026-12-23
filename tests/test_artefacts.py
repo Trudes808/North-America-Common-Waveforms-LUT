@@ -13,6 +13,7 @@ from nacw.core.tracks import Region
 from nacw.core.types import Level
 from nacw.pipeline import artefacts as af
 from nacw.pipeline import leftovers as lo
+from nacw.pipeline import receiver_profile as rp
 from nacw.pipeline.boxes import HOW_OWN, BoxLabel
 
 FS, SECONDS = 20e6, 0.25
@@ -48,18 +49,18 @@ def box(f, w, t0, dur, fc, **kw):
 
 def run(iq, boxes, library):
     by = {0: list(boxes)}
-    n = af.label_open(by, iq, library, af.radio_of_recording(iq.path))
+    n = af.label_open(by, iq, library, profile="none")
     return by[0], n
 
 
-def test_a_clock_line_is_a_best_guess_at_the_receiver_and_never_more(tmp_path, library):
+def test_a_clock_line_is_a_best_guess_of_unknown_source_and_never_more(tmp_path, library):
     fc, n = 948e6, int(FS * SECONDS)
     iq = recording(tmp_path, noise(n) + tone(CLOCK, fc, 0.1, n), fc)
     out, (n_art, n_band, _) = run(iq, [box(CLOCK, 0.2e6, 0.05 + 0.0125 * k, 0.002, fc) for k in range(6)], library)
     assert (n_art, n_band) == (6, 0)
     for b in out:
-        assert b.label == "~receiver_clock_line" and b.level == Level.CANDIDATE and b.waveform == "" and b.how == af.HOW_ARTEFACT
-        assert "30.72 MHz clock tree x 31" in b.evidence
+        assert b.label == "~clock_interference" and b.level == Level.CANDIDATE and b.waveform == "" and b.how == af.HOW_CLOCK
+        assert "30.72 MHz clock tree x 31" in b.evidence and "source unknown" in b.evidence
 
 
 @pytest.mark.parametrize("case", ["off the grid", "modulated", "a burst on top", "another radio", "no radio", "too wide", "labelled"])
@@ -123,13 +124,27 @@ def test_grids_rarely_catch_a_random_line(library):
         g = af.Grids(library, radio)
         f = rng.uniform(400e6, 6e9, 20000)
         assert np.mean([bool(g.name(x, 500.0)) for x in f]) < 0.03
-    assert af.Grids(library, "").grids == []
 
 
-def test_the_known_spurs_of_each_radio(library):
-    n, x = af.Grids(library, "n320"), af.Grids(library, "x310")
-    assert all(n.name(f, 100.0) for f in (99.54e6, 2455.0e6, 2457.95e6)) and not n.name(2456.5e6, 100.0)
-    assert x.name(1800e6, 100.0) and not x.name(1801e6, 100.0) and not x.name(99.54e6, 100.0)
+def test_the_sites_clocks_are_for_the_sites_radios_only(library):
+    assert af.Grids(library, "n320").name(937.5e6, 100.0) and af.Grids(library, "n320", "3459703").name(937.5e6, 100.0)
+    for g in (af.Grids(library, "n320", "1234567"), af.Grids(library, "n310"), af.Grids(library, "")):
+        assert g.grids == [] and g.name(937.5e6, 100.0) == ""
+
+
+def test_a_clock_is_known_by_its_harmonics_in_one_look(library):
+    """Without a word about the radio: seven harmonics of a 24.0003 MHz clock among other lines; stations and random lines are no clock."""
+    from types import SimpleNamespace
+    rng = np.random.default_rng(4)
+    ls = lines([24.0003e6 * k for k in range(75, 83) if k != 77] + list(rng.uniform(1.8e9, 2.0e9, 40)))
+    av = SimpleNamespace(df=400.0, fc=1.9e9 + 137e3, rate=200e6)
+    af.name_lines(ls, av, af.Grids(library, ""), 2e5)
+    named = [x for x in ls if x.kind]
+    assert len(named) == 7 and all(x.kind == "clock" and "24.0003 MHz clock (7 harmonics" in x.name for x in named)
+    assert not any(rp.fit_clocks(rng.uniform(4e8, 6e9, n)) for n in (5, 20, 60, 150) for _ in range(12))
+    stations = 1e5 * (881 + 2 * rng.choice(100, 45, False)) + rng.normal(0, 150.0, 45)
+    pilots = 470.309441e6 + 6e6 * np.arange(23)
+    assert rp.fit_clocks(stations) == [] and rp.fit_clocks(pilots) == []
 
 
 def test_a_line_past_the_usable_band_is_read_where_it_folded_from(library):
@@ -211,7 +226,7 @@ def test_packets_that_cross_a_line_stay_its_contents(tmp_path, library):
     a, b = int(0.055 * FS), int(0.0554 * FS)
     burst = np.convolve(noise(b - a, 5), np.sinc(np.arange(-200, 201) / 20.0) / 20.0, "same")[: b - a] * np.exp(2j * np.pi * (CLOCK - fc) * np.arange(b - a) / FS)
     held = [("bluetooth_classic", Level.CONFIRMED, 1)]
-    for amp, dur, want in ((0.2, 0.0125, "~receiver_clock_line"), (6.0, 0.0008, "signal")):
+    for amp, dur, want in ((0.2, 0.0125, "~clock_interference"), (6.0, 0.0008, "signal")):
         y = x.copy()
         y[a:b] += (amp * burst).astype(np.complex64)
         out, _ = run(recording(tmp_path, y, fc), [box(CLOCK, 0.3e6, 0.055 - 0.2 * dur, dur, fc, how="contains", contains=list(held))], library)
@@ -223,7 +238,7 @@ def test_two_lines_do_not_explain_a_box_of_a_whole_channel(tmp_path, library):
     fc, n = 948e6, int(FS * SECONDS)
     iq = recording(tmp_path, noise(n) + tone(CLOCK, fc, 1.0, n), fc)
     out, (n_art, _, _) = run(iq, [box(CLOCK, 6e6, 0.05, 0.0125, fc), box(CLOCK, 20 * BIN, 0.05, 0.0125, fc)], library)
-    assert n_art == 1 and [b.label for b in out] == ["signal", "~receiver_clock_line"]
+    assert n_art == 1 and [b.label for b in out] == ["signal", "~clock_interference"]
 
 
 def test_no_licensed_guess_where_the_radio_folds(tmp_path, library, monkeypatch):

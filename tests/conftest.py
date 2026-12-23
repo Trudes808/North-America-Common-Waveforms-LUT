@@ -13,9 +13,13 @@ tests/_helpers.py holds the comparison helpers.
 """
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from tests._helpers import ota_root
+
+os.environ["NACW_RECEIVER_PROFILES"] = ""       # the pinned rows are those without a receiver's profile, whatever this user keeps in ~/.config/nacw
 
 
 @pytest.fixture(scope="session")
@@ -29,8 +33,6 @@ def ota():
 
 def pytest_collection_modifyitems(config, items):
     """`gpu` tests run only when CuPy reaches a device and NACW_TEST_GPU is not 0 (as in tests/dsp)."""
-    import os
-
     from nacw.core.backend import gpu_available
     if os.environ.get("NACW_TEST_GPU", "1") != "0" and gpu_available():
         return

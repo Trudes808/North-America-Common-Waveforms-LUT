@@ -40,8 +40,9 @@ ABSENT = "<absent>"
 ADDED_SINCE_FREEZE = {
     "ism900_fhss_beacon_a": "wave 3B round 3 (2026-12-22): the unidentified 9.6 kBd FHSS 2-FSK beacon of ISM 900, its hop grid as the raster",
     "receiver_clock_line": "phase 11A (2026-12-22): steady lines of the radios' and the bench's clocks, by the grids measured on the wide looks",
+    "clock_interference": "phase 12G (2026-12-23): split off receiver_clock_line: clock lines that come in through the port or whose source is unknown",
 }
-ARTEFACTS = {"receiver_clock_line"}      # a receiver artefact has no waveform: a rule of pipeline.artefacts names it
+ARTEFACTS = {"receiver_clock_line": "receiver_artifact", "clock_interference": "unintentional_emitter"}   # no waveform: pipeline.artefacts names them
 
 
 def flat_diff(old_entries: list[dict], new_entries: list[dict]) -> list[dict]:
@@ -110,7 +111,7 @@ def test_added_records_are_library_only_and_name_registered_waveforms():
         e = lib[rid]
         assert e.get("new") is True and rid not in band_plan
         assert e["source"] and e.get("notes")
-        assert bool(e.get("waveforms")) != (rid in ARTEFACTS) and (rid not in ARTEFACTS or e["service"] == "receiver_artifact")
+        assert bool(e.get("waveforms")) != (rid in ARTEFACTS) and (rid not in ARTEFACTS or e["service"] == ARTEFACTS[rid])
         for w in e.get("waveforms", []):
             assert registry.verifier(w) is not None and registry.demodulator(w) is not None and registry.synth(w) is not None, w
 

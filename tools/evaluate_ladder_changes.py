@@ -113,8 +113,8 @@ def compare_regions(old: list[dict], new: list[dict], title: str) -> tuple[list[
         for c in sdw:
             if o.get(c, "") != n.get(c, ""):
                 stage1.append(f"{o['capture']} track {o['track']} {c}: {o.get(c)!r} -> {n.get(c)!r}")
-        if n.get("label_source") == "receiver artefact":
-            continue                                    # phase 11A: a line of the receiver took the track's stage-1 guess (pipeline.artefacts)
+        if n.get("label_source") in ("receiver artefact", "clock interference"):
+            continue                                    # phase 11A: a line of the receiver or of a clock took the track's stage-1 guess (pipeline.artefacts)
         untouched = not o.get("decoded") and n.get("level") in ("candidate", "detected", "")
         if untouched:
             tie = o["estimate"] == "signal" and not o.get("entry") and is_tie(n)

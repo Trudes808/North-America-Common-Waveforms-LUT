@@ -1,14 +1,19 @@
-"""Receiver artefacts of a look (phase 11A): the steady lines of clocks, the centre leakage and the radio's band edge.
+"""Lines that are no communications waveform (phases 11A, 12G): the receiver's own, and clocks heard through its port.
 
 A detector marks everything that stands above the noise, and on the 44 recorded wide looks more than a third of the boxes nothing
-labelled lay on lines that are no emission of a service: the radio's own clock tree, the clocks of the machines beside it, the
-leakage of its local oscillator. They are recognised in the averaged spectrum of the whole look, where a line that is
-always there stands out by 10 to 70 dB, and by where they lie: on multiples of a clock (library record receiver_clock_line,
-`clock_grids`), on a regular comb of about 1 MHz (receiver_spur_comb), or at the tuned centre (receiver_dc_spur).
+labelled lay on steady unmodulated lines. In the averaged spectrum of the whole look a line that is always there stands out by 10 to 70 dB.
+What is known of its source differs, and so does what is written:
 
-`find_lines(iq)` lists the steady lines; `Grids` names the clock of a frequency; `fit_comb` finds the comb. `measure_box` measures
-one detector box in the recording. `label_open` gives a box that every other rule left open the artefact's label as a
-best guess (CANDIDATE, never more) when the line explains it:
+  the receiver's own (how = "receiver artefact")
+      ~DC_spur_LO_leakage     the leakage of its local oscillator, at the tuned frequency
+      ~receiver_clock_line    a line the radio shows with nothing on its port: only from a profile of that radio (pipeline.receiver_profile)
+  clock interference, source unknown (how = "clock interference")
+      ~clock_interference     recognised by its own properties in the recording: with other lines on the harmonics of one clock, or lines
+                              30.8 to 35 kHz apart (a spread-spectrum clock); or listed for the site (record clock_interference, `site_clocks`)
+      ~spur_comb              on a regular comb of about 1 MHz
+
+`find_lines(av)` lists the steady lines; `name_lines` names them; `measure_boxes` measures detector boxes in the recording, batched on the
+arrays of its backend. `label_open` gives a box that every other rule left open the label as a best guess (CANDIDATE, never more) when the line explains it:
   * the box covers the line and holds no burst: its band carried the same power just before and after it (`on_db`), and in the
     averaged spectrum lines of the named kinds hold at least LINE_SHARE of the box's power above the noise; or
   * the line itself holds LINE_SHARE of the box's power during the box (a clock that is switched on and off).
@@ -27,6 +32,7 @@ import numpy as np
 from ..core.backend import to_host
 from ..core.dsp import box_spectra as bs
 from ..core.types import Level
+from .receiver_profile import Profile, converter_clock, find_profile, fit_clocks, oscillator, serial_of, sidebands
 
 NFFT, TRANSFORMS, MIN_TRANSFORMS = 1 << 19, 240, 32
 NEAR_HZ, NEAR_BINS = 6e3, 16         # a line also stands out from the spectrum this close to it: a narrowband carrier is all shoulders
@@ -49,7 +55,8 @@ MAX_LINE_BOX_HZ = 15e6            # a wider box is not a line's
 LINE_COLUMNS = 24                 # ... nor one with more detector columns per named line in it (a line's box is 3 to 20 columns wide; a 10 MHz
                                   # box of Wi-Fi at 50 MSps with two clock lines in it has 100 per line)
 GUESS = 0.9                       # confidence of a named line's label
-HOW_ARTEFACT = "receiver artefact"
+HOW_ARTEFACT, HOW_CLOCK = "receiver artefact", "clock interference"       # shown to be the receiver's own, or a clock of unknown source
+UNKNOWN = "a clock heard through the port or in the receiver, source unknown"
 AVERAGE_SAMPLES, BOX_SAMPLES = 1 << 22, 1 << 24       # of one batch on the device: 34 MB of the average, 0.4 GB of box spectra
 MIN_FFT, PSD_PLACES = 4096, 4     # a box's transform is at least this long; a box longer than its transform is averaged over this many
 
@@ -59,7 +66,7 @@ class Line:
     f: float
     db: float                     # above the local noise, in bins of the averaged spectrum
     width: float                  # Hz at a quarter of its power
-    kind: str = ""                # "centre", "comb", "clock" or "" (steady, but of no known source)
+    kind: str = ""                # "centre", "own" (the receiver's profile), "clock", "comb" or "" (steady, nothing else known)
     name: str = ""
     narrow: bool = True           # an unmodulated line; else a hump of some kHz, a line's only as a tooth of a comb (a clock that jitters)
     spacing: float = 0.0          # of a spread-spectrum clock's lines: the power between two of them is its own
@@ -171,24 +178,38 @@ def radio_of(meta: dict) -> str:
     return next((r for r in ("n320", "n310", "x410", "x310") if r in text), "")
 
 
-def radio_of_recording(data_path) -> str:
+def recording_meta(data_path) -> dict:
+    """The SigMF metadata beside a recording ({} without)."""
     p = Path(data_path)
     try:
-        return radio_of(json.loads(p.with_name(p.name[: -len("-data")] + "-meta").read_text()))
+        return json.loads(p.with_name(p.name[: -len("-data")] + "-meta").read_text())
     except (OSError, json.JSONDecodeError):
-        return ""
+        return {}
+
+
+def radio_of_recording(data_path) -> str:
+    return radio_of(recording_meta(data_path))
+
+
+def receiver_of(iq, library: dict, column_hz: float, profile: str | None = None) -> "Artefacts":
+    """The artefacts of a recording: its averaged spectrum and its lines, named (`profile`: the receiver's profile, a file, a folder or "none"; by
+    default the one kept for the serial in the metadata, pipeline.receiver_profile.find_profile)."""
+    m = recording_meta(iq.path)
+    radio = radio_of(m)
+    return Artefacts.of(iq, library, radio, column_hz, find_profile(serial_of(m), profile), converter_clock(m, iq.rate, radio), serial_of(m))
 
 
 class Grids:
-    """The clock grids of the library (receiver_clock_line.clock_grids) that apply to one radio; none for a recording that does not
-    say what recorded it (a grid is a measurement of these receivers on their bench, not a law)."""
+    """What the library knows about a radio and a site: `usable`, the band the radio passes (record receiver_clock_line), and the clocks heard at the
+    site (record clock_interference, `site_clocks`; none for a recording whose metadata name neither a radio of the site nor, when
+    they give a serial, one of its serials)."""
 
-    def __init__(self, library: dict, radio: str):
-        e = next((x for x in library["entries"] if x.get("clock_grids")), None)
-        self.entry = e
-        self.usable = float(((e or {}).get("usable_hz") or {}).get(radio, 0.0))
-        self.fixed = [float(f) for f in ((e or {}).get("fixed_lines_hz") or {}).get(radio, [])]
-        self.grids = [g for g in (e or {}).get("clock_grids", []) if radio and g["radio"] in ("any", radio)]
+    def __init__(self, library: dict, radio: str, serial: str = ""):
+        e = next((x for x in library["entries"] if x.get("usable_hz")), {})
+        self.usable = float((e.get("usable_hz") or {}).get(radio, 0.0))
+        site = next((x["site_clocks"] for x in library["entries"] if x.get("site_clocks")), {})
+        here = radio in (site.get("radios") or {}) and (not serial or serial in [str(x) for x in site["radios"][radio]])
+        self.grids = [g for g in site.get("clocks", []) if here and g["radio"] in ("any", radio)]
 
     def bands(self, lo: float, hi: float) -> list[tuple[float, float, dict]]:
         """The spread-spectrum clocks' bands that meet [lo, hi]."""
@@ -209,10 +230,7 @@ class Grids:
             k = round(f / s)
             if k >= 1 and abs(f - k * s) <= max(1.0 * df, (g["tol_ppm"] + 0.5 * g.get("spread_ppm", 0.0)) * 1e-6 * f):
                 return f"{g['name']} x {k}"
-        if any(abs(f - x) <= 20e3 for x in self.fixed):
-            return "known spur of the radio x 1"
         return ""
-
 
     def folded(self, f: float, df: float, fc: float, rate: float) -> str:
         """The grid of a line beyond the radio's usable band, read where it folded in from: one rate away, past the other edge."""
@@ -281,15 +299,24 @@ def fit_spread_clocks(lines: list[Line], df: float) -> list[tuple[float, float, 
     return runs
 
 
-def name_lines(lines: list[Line], av: Average, grids: Grids, column_hz: float) -> list[Line]:
-    """Sets every line's kind and name, where a rule gives one: the centre, a clock grid, the comb."""
+def name_lines(lines: list[Line], av: Average, grids: Grids, column_hz: float, profile: Profile | None = None, clock_hz: float = 0.0) -> list[Line]:
+    """Sets every line's kind and name, where a rule gives one: the centre; a line of the receiver's profile; a clock of the site; the comb; a
+    spread-spectrum clock; the harmonics of one clock. `clock_hz`: the converter's clock, which the profile's mixing products fold against."""
+    off = max(3 * av.df, 2e3, float(profile.leakage.get("max_offset_hz", 0.0)) + av.df if profile is not None else 0.0)
+    lo = oscillator(lines, av.fc, av.df) if profile is not None else av.fc
     for x in lines:
-        if (x.narrow or x.width <= CENTRE_LINE_HZ) and abs(x.f - av.fc) <= max(3 * av.df, 2e3):
+        if (x.narrow or x.width <= CENTRE_LINE_HZ) and abs(x.f - av.fc) <= off:
             x.kind, x.name = "centre", "local oscillator leakage at the tuned frequency"
-            continue
-        g = (grids.name(x.f, av.df) or grids.folded(x.f, av.df, av.fc, av.rate)) if x.narrow else ""
-        if g:
-            x.kind, x.name = "clock", g
+        elif x.narrow:
+            own = (profile.name(x.f, av.df) or profile.moving(x.f, av.df, lo, clock_hz or av.rate)) if profile is not None else ""
+            g = own or grids.name(x.f, av.df) or grids.folded(x.f, av.df, av.fc, av.rate)
+            if g:
+                x.kind, x.name = "own" if own else "clock", g
+    if profile is not None:
+        ls = [x for x in lines if x.narrow]
+        for i, j in sidebands(ls, {i for i, x in enumerate(ls) if x.kind == "own"}).items():
+            if not ls[i].kind:
+                ls[i].kind, ls[i].name = "own", f"sideband of the receiver's line at {ls[j].f / 1e6:.4f} MHz"
     c = fit_comb(lines, av.df)
     if c is not None:
         for x in c[2]:
@@ -297,6 +324,12 @@ def name_lines(lines: list[Line], av: Average, grids: Grids, column_hz: float) -
     for _, _, sp, ls in fit_spread_clocks(lines, av.df):
         for x in ls:
             x.kind, x.name, x.spacing = "clock", f"spread-spectrum clock, lines every {sp / 1e3:.1f} kHz", sp
+    left = [x for x in lines if not x.kind and x.narrow]
+    for c in fit_clocks([x.f for x in left]):                    # harmonics of one clock, whoever recorded them and wherever
+        for x in left:
+            k = round(x.f / c["spacing_hz"])
+            if not x.kind and k >= 1 and abs(x.f - k * c["spacing_hz"]) <= c["tol_hz"]:
+                x.kind, x.name = "clock", f"{c['spacing_hz'] / 1e6:.4f} MHz clock ({c['lines']} harmonics in this look) x {k}"
     return lines
 
 
@@ -413,10 +446,11 @@ class Artefacts:
     _held: dict = field(default_factory=dict, repr=False)       # (lo, hi) -> in_box: a line's boxes are drawn on the same few columns
 
     @classmethod
-    def of(cls, iq, library: dict, radio: str, column_hz: float) -> "Artefacts":
+    def of(cls, iq, library: dict, radio: str, column_hz: float, profile: Profile | None = None, clock_hz: float = 0.0,
+           serial: str = "") -> "Artefacts":
         av = Average(iq)
-        g = Grids(library, radio)
-        return cls(av, name_lines(find_lines(av), av, g, column_hz), g)
+        g = Grids(library, radio, serial)
+        return cls(av, name_lines(find_lines(av), av, g, column_hz, profile, clock_hz), g)
 
     def in_box(self, lo: float, hi: float) -> tuple[list[Line], list[tuple[float, float]], float]:
         """(the named lines in [lo, hi], strongest first; their bands; the share of the box's average power they hold)."""
@@ -460,22 +494,31 @@ def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, se
         here = m.get("line_hz") not in (None, "") and abs(float(m["line_hz"]) - art.av.fc) <= max(2 * float(m["rbw_hz"]), 3e3)
         line = any(x.kind == "centre" for x in ls)
         quiet = on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)
-        if (line and (here or quiet) or here and float(m.get("line_share") or 0.0) >= LINE_SHARE) if labelled else (here or line):
+        if line and (here or quiet) or here and float(m.get("line_share") or 0.0) >= LINE_SHARE:
             return "centre", f"the box lies on the tuned frequency {art.av.fc / 1e6:.4f} MHz"
     if not ls or hi - lo > LINE_COLUMNS * column_hz * len(ls):
         return None
     if not holds and (on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)) and share >= LINE_SHARE:
-        return ls[0].kind, f"{ls[0].name} at {ls[0].f / 1e6:.4f} MHz, always on, holds {share:.2f} of the box's average power"
+        return ls[0].kind, f"{ls[0].name} at {ls[0].f / 1e6:.4f} MHz, always on, holds {share:.2f} of the box's average power" + source(ls[0].kind)
     own = float(m.get("line_share") or 0.0)
     if own >= LINE_SHARE and m.get("line_hz") not in (None, ""):
         f = float(m["line_hz"])
         x = next((x for x in ls if abs(x.f - f) <= 2 * float(m["rbw_hz"]) + x.width), None)
         if x is not None:
-            return x.kind, f"{x.name} at {x.f / 1e6:.4f} MHz holds {own:.2f} of the box's power"
+            return x.kind, f"{x.name} at {x.f / 1e6:.4f} MHz holds {own:.2f} of the box's power" + source(x.kind)
     return None
 
 
-RECORD_OF = {"centre": "receiver_dc_spur", "comb": "receiver_spur_comb", "clock": "receiver_clock_line"}
+RECORD_OF = {"centre": "receiver_dc_spur", "own": "receiver_clock_line", "comb": "receiver_spur_comb", "clock": "clock_interference"}
+
+
+def source(kind: str) -> str:
+    """What the evidence says of a line's source."""
+    return "; " + UNKNOWN if kind in ("comb", "clock") else ""
+
+
+def how_of(kind: str) -> str:
+    return HOW_CLOCK if kind in ("comb", "clock") else HOW_ARTEFACT
 
 
 def guessed(b) -> bool:
@@ -490,7 +533,7 @@ def track_artefact(boxes: list) -> tuple[str, str, float] | None:
     tot = sum(float(b.region.dur) for b in boxes)
     by: dict = {}
     for b in boxes:
-        if b.how == HOW_ARTEFACT:
+        if b.how in (HOW_ARTEFACT, HOW_CLOCK):
             by[(b.label, b.entry)] = by.get((b.label, b.entry), 0.0) + float(b.region.dur)
     if not by or tot <= 0:
         return None
@@ -498,7 +541,7 @@ def track_artefact(boxes: list) -> tuple[str, str, float] | None:
     return (lab, rec, s / tot) if s >= 0.5 * tot else None
 
 
-def label_open(by_tid: dict, iq, library: dict, radio: str, art: Artefacts | None = None) -> tuple[int, int, Artefacts | None]:
+def label_open(by_tid: dict, iq, library: dict, art: Artefacts | None = None, profile: str | None = None) -> tuple[int, int, Artefacts | None]:
     """The boxes every other rule left open (how = none), or that carry only stage 1's guess about their track: one that an artefact
     explains takes its record's label as a best guess; of the open ones left, one that is a burst in a band licensed to one service takes that service's (pipeline.leftovers).
     Returns (artefact boxes, licensed-band boxes, the artefacts)."""
@@ -508,7 +551,7 @@ def label_open(by_tid: dict, iq, library: dict, radio: str, art: Artefacts | Non
     if not todo:
         return 0, 0, art
     labels = {e["id"]: e["label"] for e in library["entries"]}
-    art = art or Artefacts.of(iq, library, radio, float(todo[0][0][todo[0][1]].region.bin_hz))
+    art = art or receiver_of(iq, library, float(todo[0][0][todo[0][1]].region.bin_hz), profile)
     n = 0
     left, measured, look = [], {}, []
     for bx, i in todo:
@@ -532,7 +575,7 @@ def label_open(by_tid: dict, iq, library: dict, radio: str, art: Artefacts | Non
             measured[id(r)] = m
             continue
         rec = RECORD_OF[ex[0]]
-        bx[i] = replace(b, label="~" + labels.get(rec, rec), level=Level.CANDIDATE, entry=rec, how=HOW_ARTEFACT, waveform="",
+        bx[i] = replace(b, label="~" + labels.get(rec, rec), level=Level.CANDIDATE, entry=rec, how=how_of(ex[0]), waveform="",
                         evidence=ex[1], confidence=min(GUESS, CANDIDATE_CONF_CAP))
         n += 1
     return n, label_licensed(left, measured, iq, library), art

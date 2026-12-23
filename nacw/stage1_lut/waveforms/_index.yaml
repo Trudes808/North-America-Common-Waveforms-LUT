@@ -137,6 +137,7 @@ order:
   - receiver_dc_spur
   - receiver_spur_comb
   - receiver_clock_line
+  - clock_interference
 
   # ------------------------------------------------------------------ broadcast -----------------------
   - fm_broadcast
