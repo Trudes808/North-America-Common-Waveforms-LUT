@@ -13,6 +13,7 @@ from nacw.core.tracks import Region
 from nacw.core.types import Level
 from nacw.pipeline import artefacts as af
 from nacw.pipeline import leftovers as lo
+from nacw.pipeline import receiver_profile as rp
 from nacw.pipeline.boxes import HOW_OWN, BoxLabel
 
 FS, SECONDS = 20e6, 0.25
@@ -48,18 +49,18 @@ def box(f, w, t0, dur, fc, **kw):
 
 def run(iq, boxes, library):
     by = {0: list(boxes)}
-    n = af.label_open(by, iq, library, af.radio_of_recording(iq.path))
+    n = af.label_open(by, iq, library, profile="none")
     return by[0], n
 
 
-def test_a_clock_line_is_a_best_guess_at_the_receiver_and_never_more(tmp_path, library):
+def test_a_clock_line_is_a_best_guess_of_unknown_source_and_never_more(tmp_path, library):
     fc, n = 948e6, int(FS * SECONDS)
     iq = recording(tmp_path, noise(n) + tone(CLOCK, fc, 0.1, n), fc)
     out, (n_art, n_band, _) = run(iq, [box(CLOCK, 0.2e6, 0.05 + 0.0125 * k, 0.002, fc) for k in range(6)], library)
     assert (n_art, n_band) == (6, 0)
     for b in out:
-        assert b.label == "~receiver_clock_line" and b.level == Level.CANDIDATE and b.waveform == "" and b.how == af.HOW_ARTEFACT
-        assert "30.72 MHz clock tree x 31" in b.evidence
+        assert b.label == "~clock_interference" and b.level == Level.CANDIDATE and b.waveform == "" and b.how == af.HOW_CLOCK
+        assert "30.72 MHz clock tree x 31" in b.evidence and "source unknown" in b.evidence
 
 
 @pytest.mark.parametrize("case", ["off the grid", "modulated", "a burst on top", "another radio", "no radio", "too wide", "labelled"])
@@ -123,13 +124,27 @@ def test_grids_rarely_catch_a_random_line(library):
         g = af.Grids(library, radio)
         f = rng.uniform(400e6, 6e9, 20000)
         assert np.mean([bool(g.name(x, 500.0)) for x in f]) < 0.03
-    assert af.Grids(library, "").grids == []
 
 
-def test_the_known_spurs_of_each_radio(library):
-    n, x = af.Grids(library, "n320"), af.Grids(library, "x310")
-    assert all(n.name(f, 100.0) for f in (99.54e6, 2455.0e6, 2457.95e6)) and not n.name(2456.5e6, 100.0)
-    assert x.name(1800e6, 100.0) and not x.name(1801e6, 100.0) and not x.name(99.54e6, 100.0)
+def test_the_sites_clocks_are_for_the_sites_radios_only(library):
+    assert af.Grids(library, "n320").name(937.5e6, 100.0) and af.Grids(library, "n320", "3459703").name(937.5e6, 100.0)
+    for g in (af.Grids(library, "n320", "1234567"), af.Grids(library, "n310"), af.Grids(library, "")):
+        assert g.grids == [] and g.name(937.5e6, 100.0) == ""
+
+
+def test_a_clock_is_known_by_its_harmonics_in_one_look(library):
+    """Without a word about the radio: seven harmonics of a 24.0003 MHz clock among other lines; stations and random lines are no clock."""
+    from types import SimpleNamespace
+    rng = np.random.default_rng(4)
+    ls = lines([24.0003e6 * k for k in range(75, 83) if k != 77] + list(rng.uniform(1.8e9, 2.0e9, 40)))
+    av = SimpleNamespace(df=400.0, fc=1.9e9 + 137e3, rate=200e6)
+    af.name_lines(ls, av, af.Grids(library, ""), 2e5)
+    named = [x for x in ls if x.kind]
+    assert len(named) == 7 and all(x.kind == "clock" and "24.0003 MHz clock (7 harmonics" in x.name for x in named)
+    assert not any(rp.fit_clocks(rng.uniform(4e8, 6e9, n)) for n in (5, 20, 60, 150) for _ in range(12))
+    stations = 1e5 * (881 + 2 * rng.choice(100, 45, False)) + rng.normal(0, 150.0, 45)
+    pilots = 470.309441e6 + 6e6 * np.arange(23)
+    assert rp.fit_clocks(stations) == [] and rp.fit_clocks(pilots) == []
 
 
 def test_a_line_past_the_usable_band_is_read_where_it_folded_from(library):
@@ -211,7 +226,7 @@ def test_packets_that_cross_a_line_stay_its_contents(tmp_path, library):
     a, b = int(0.055 * FS), int(0.0554 * FS)
     burst = np.convolve(noise(b - a, 5), np.sinc(np.arange(-200, 201) / 20.0) / 20.0, "same")[: b - a] * np.exp(2j * np.pi * (CLOCK - fc) * np.arange(b - a) / FS)
     held = [("bluetooth_classic", Level.CONFIRMED, 1)]
-    for amp, dur, want in ((0.2, 0.0125, "~receiver_clock_line"), (6.0, 0.0008, "signal")):
+    for amp, dur, want in ((0.2, 0.0125, "~clock_interference"), (6.0, 0.0008, "signal")):
         y = x.copy()
         y[a:b] += (amp * burst).astype(np.complex64)
         out, _ = run(recording(tmp_path, y, fc), [box(CLOCK, 0.3e6, 0.055 - 0.2 * dur, dur, fc, how="contains", contains=list(held))], library)
@@ -223,7 +238,7 @@ def test_two_lines_do_not_explain_a_box_of_a_whole_channel(tmp_path, library):
     fc, n = 948e6, int(FS * SECONDS)
     iq = recording(tmp_path, noise(n) + tone(CLOCK, fc, 1.0, n), fc)
     out, (n_art, _, _) = run(iq, [box(CLOCK, 6e6, 0.05, 0.0125, fc), box(CLOCK, 20 * BIN, 0.05, 0.0125, fc)], library)
-    assert n_art == 1 and [b.label for b in out] == ["signal", "~receiver_clock_line"]
+    assert n_art == 1 and [b.label for b in out] == ["signal", "~clock_interference"]
 
 
 def test_no_licensed_guess_where_the_radio_folds(tmp_path, library, monkeypatch):
@@ -237,3 +252,83 @@ def test_no_licensed_guess_where_the_radio_folds(tmp_path, library, monkeypatch)
     wide = dict(library, entries=[dict(e, usable_hz={"x410": 1e3}) if e["id"] == "receiver_clock_line" else e for e in library["entries"]])
     out, (_, n_band, _) = run(iq, [box(1742.1e6, 5e6, 0.05, 0.001, 1742e6)], wide)
     assert n_band == 0 and out[0].label == "signal"
+
+
+# ------------------------------------------------------------------------------------------------ phase 12G
+def test_a_short_burst_on_the_tuned_frequency_is_not_the_leakage(tmp_path, library):
+    """The X410's 2.4 GHz look: open boxes of 0.1 ms and 3.8 MHz at 2450 MHz read as leakage because the average had some there."""
+    fc, n = 2450e6, int(FS * SECONDS)
+    x = noise(n) + tone(fc, fc, 0.05, n)
+    a, b = int(0.05 * FS), int(0.0501 * FS)
+    x[a:b] += 4 * noise(b - a, 9)
+    out, (n_art, _, _) = run(recording(tmp_path, x, fc, ""), [box(fc, 3.8e6, 0.05, 1e-4, fc), box(fc, 6 * BIN, 0.1, 0.001, fc)], library)
+    assert [b.label for b in out] == ["signal", "~DC_spur_LO_leakage"] and n_art == 1
+
+
+@pytest.mark.parametrize("case", ["noise", "a weak burst", "a weak steady carrier", "a continuous service", "verified", "radar pulses"])
+def test_a_guess_on_nothing_but_noise_is_withdrawn(tmp_path, library, case):
+    """A deaf port: 40 of 131 boxes of receiver noise read "ISM 900 device". A burst 3 dB over the noise in its box, or a carrier that stands in
+    the average, keeps the guess; so does what is no burst's record, and what a stage verified."""
+    fc, f, n = 920.76e6, 922.3e6, int(FS * SECONDS)
+    x = noise(n)
+    band = lambda k, seed: (np.convolve(noise(k, seed), np.sinc(np.arange(-400, 401) / 200.0) / 200.0, "same") * np.exp(  # noqa: E731  100 kHz, unit noise density
+        2j * np.pi * (f - fc) * np.arange(k) / FS)).astype(np.complex64)
+    if case == "a weak burst":
+        a, b = int(0.05 * FS), int(0.052 * FS)
+        x[a:b] += band(b - a, 5)
+    elif case == "a weak steady carrier":
+        x += 0.5 * band(n, 6)
+    kw = dict(label="~ISM_900MHz_device", level=Level.CANDIDATE, entry="ism_900_generic", how="track estimate")
+    if case == "a continuous service":
+        kw.update(label="~FM_broadcast", entry="fm_broadcast")
+    if case == "radar pulses":                   # 1 us, 20 dB over the noise, one in the box: its mean power moves by 0.2 dB
+        for k in range(200):
+            a = int((0.0012 * k + 0.0003) * FS)
+            x[a: a + 20] += 10 * np.exp(2j * np.pi * (f - fc) * np.arange(20) / FS).astype(np.complex64)
+        kw.update(label="~L-band_radar_ATC", entry="l_band_radar")
+    if case == "verified":
+        kw.update(level=Level.VERIFIED, how=HOW_OWN)
+    before = box(f, 1e5, 0.05, 0.002, fc, **kw)
+    out, _ = run(recording(tmp_path, x, fc, ""), [before], library)
+    if case == "noise":
+        assert (out[0].label, out[0].level, out[0].how, out[0].entry, out[0].evidence) == ("signal", Level.DETECTED, "none", "", af.NOISE)
+    else:
+        assert out == [before]
+
+
+def test_a_track_follows_its_boxes_to_noise():
+    from types import SimpleNamespace
+
+    from nacw.core.types import Classification
+    from nacw.pipeline.cascade import follow_noise
+    gone = BoxLabel(None, 0, 0, evidence=af.NOISE)
+    kept = BoxLabel(None, 0, 1, label="~ISM_900MHz_device", level=Level.CANDIDATE, how="track estimate")
+    for boxes, level, changed in (([gone, gone], Level.CANDIDATE, True), ([gone, kept], Level.CANDIDATE, False), ([gone], Level.VERIFIED, False), ([], Level.CANDIDATE, False)):
+        row = {"estimate": "~ISM_900MHz_device", "level": level.name.lower(), "entry": "ism_900_generic", "_track": SimpleNamespace(forced_label="", ),
+               "_class": Classification(label="ISM_900MHz_device", entry_id="ism_900_generic", level=level, confidence=0.9)}
+        assert follow_noise(row, boxes) == changed
+        assert (row["estimate"], row["level"], row["_class"].label) == (("signal", "detected", "signal") if changed else
+                                                                       ("~ISM_900MHz_device", level.name.lower(), "ISM_900MHz_device"))
+
+
+def test_the_oscillators_phase_noise_is_known_by_its_shape(tmp_path, library):
+    """An X310's deaf port: a cusp about the tuned frequency; 29 of 64 boxes on it read "ISM 900 device". An emission beside the centre is on one
+    side only, and a carrier the radio is tuned to is flat."""
+    fc, n = 922.7e6, int(FS * SECONDS)
+    f = np.fft.fftfreq(n, 1 / FS)
+    cusp = np.sqrt(1 + (0.8e6 / np.maximum(np.abs(f), 2e4)) ** 1.5 * 2)
+    shaped = lambda g, seed: np.fft.ifft(np.fft.fft(noise(n, seed)) * g).astype(np.complex64)  # noqa: E731
+    guess = dict(label="~ISM_900MHz_device", level=Level.CANDIDATE, entry="ism_900_generic", how="track estimate")
+    boxes = lambda: [box(fc - 0.7e6, 2e5, 0.05, 0.002, fc, **guess), box(fc, 3e6, 0.1, 0.0125, fc), box(fc + 1.0e6, 2e5, 0.05, 0.002, fc)]  # noqa: E731
+    out, _ = run(recording(tmp_path, shaped(cusp, 3), fc, ""), boxes(), library)
+    assert [b.label for b in out] == ["~DC_spur_LO_leakage"] * 3 and all("phase-noise skirt" in b.evidence for b in out)
+    x = shaped(cusp, 3)                                                        # a burst on both sides, as a Wi-Fi frame on the tuned channel is
+    a, b = int(0.05 * FS), int(0.052 * FS)
+    x[a:b] *= 3
+    out, _ = run(recording(tmp_path, x, fc, ""), boxes()[:1], library)
+    assert out[0].label == "~ISM_900MHz_device"
+    one_sided = np.where(np.abs(f + 0.7e6) < 0.15e6, 6.0, 1.0)                  # a real emission at the first box
+    flat = np.where(np.abs(f) < 2.5e6, 4.0, 1.0)                              # a 5 MHz carrier the radio is tuned to
+    for g, first in ((one_sided, "~ISM_900MHz_device"), (flat, "signal")):        # inside the carrier nothing of a narrow burst is there
+        out, (n_art, _, _) = run(recording(tmp_path, shaped(g, 4), fc, ""), boxes(), library)
+        assert n_art == 0 and [b.label for b in out] == [first, "signal", "signal"]

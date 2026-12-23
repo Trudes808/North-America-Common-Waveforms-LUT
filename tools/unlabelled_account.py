@@ -13,7 +13,7 @@ Classes (the brief's five, and two honest leftovers):
     2  a burst of a waveform the library has, where a stage failed or never ran
     3  a real emission the library has no waveform for
     4  a detector artefact: a flooded mask, a fragment in a strong signal's skirts, noise
-    5  a receiver artefact: centre leakage, clock lines of the radio or the bench, the radio's band edge
+    5  a line of the receiver or of a clock near it: centre leakage, clock lines, the radio's band edge
     0  not identified
 """
 from __future__ import annotations
@@ -111,7 +111,7 @@ def cmd_measure(a) -> int:
 
 # ------------------------------------------------------------------------------------------------ the account
 CLASSES = {1: "piece of a known emitter", 2: "known waveform, stage failed or not run", 3: "real emission, no waveform in the library",
-           4: "detector artefact", 5: "receiver artefact", 0: "not identified"}
+           4: "detector artefact", 5: "receiver or clock line", 0: "not identified"}
 FLOOD_HZ = 110e6                  # wider than any one carrier below 7.2 GHz (core.tracks.MAX_HOST_HZ)
 REAL_DB = 0.5                     # a burst is real when its power step is artefacts.STEADY_SIGMA and at least this many dB
 BLANK_S, BLANK_WINDOW_S = (450e-6, 800e-6), 1e-3
@@ -158,7 +158,7 @@ def account(b: dict, m: dict, c: dict) -> tuple[int, str, str]:
         return 4, "one box over several emissions (contents listed)", b.get("evidence", "")
     ex = af.explains(art, m, lo, hi, col, dur) if m else None
     if ex is not None:
-        what = {"centre": "centre leakage", "comb": "1 MHz spur comb", "clock": "clock line"}[ex[0]]
+        what = {"centre": "centre leakage", "own": "line of the receiver", "comb": "1 MHz spur comb", "clock": "clock line"}[ex[0]]
         return 5, what + (f": {ex[1].split(' at ')[0].rsplit(' x ', 1)[0]}" if ex[0] == "clock" else ""), ex[1]
     us = 0.5 * art.grids.usable
     beyond = bool(us) and abs(f - c["fc"]) > us
@@ -262,7 +262,7 @@ def context(look: Look, run: Path) -> dict:
     """The look's lines, known emitters and geometry."""
     iq, (col, row) = recording(look), geometry(look)
     radio = af.radio_of_recording(iq.path)
-    art = af.Artefacts.of(iq, library(), radio, col)
+    art = af.receiver_of(iq, library(), col)
     ems = [{"waveform": e["waveform"], "fc": num(e, "fc_hz"), "lo": num(e, "f_lo_hz"), "hi": num(e, "f_hi_hz"), "found": True} for e in read(run / "lut_emitters.csv")]
     for e in expected(read(TRUTH), SITES.get(look.set, ""), look.rate, look.fc):
         x, w = num(e, "fc_hz"), num(e, "width_hz")
@@ -289,7 +289,7 @@ def _account_look(args) -> tuple[str, list[dict], Counter, list]:
         k, what, why = account(b, ms.get((b["track"], b["box"]), {}), c)
         rows.append({"look": look.id, "track": b["track"], "box": b["box"], "t0_s": b["t0_s"], "f_lo_hz": b["f_lo_hz"], "f_hi_hz": b["f_hi_hz"],
                      "class": k, "what": what, "why": why})
-    lines = [(c["radio"], x.kind, x.name.rsplit(" x ", 1)[0].split(", folded")[0] if x.kind == "clock" else x.name.split(",")[0], x.f, x.db) for x in c["art"].lines if x.kind]
+    lines = [(c["radio"], x.kind, x.name.rsplit(" x ", 1)[0].split(", folded")[0] if x.kind in ("clock", "own") else x.name.split(",")[0], x.f, x.db) for x in c["art"].lines if x.kind]
     return look.id, rows, levels, lines
 
 
@@ -337,7 +337,7 @@ def tables(rows: list[dict], levels: dict, lines: list | None = None) -> str:
         src = defaultdict(list)
         for i, radio, kind, name, f, db in lines:
             if i not in twice:
-                src[(name if kind == "clock" else {"centre": "leakage at the tuned frequency", "comb": "comb of about 1 MHz"}[kind], radio)].append((db, f, i))
+                src[({"centre": "leakage at the tuned frequency", "comb": "comb of about 1 MHz"}.get(kind, name), radio)].append((db, f, i))
         for (name, radio), v in sorted(src.items(), key=lambda x: (-len({q[2] for q in x[1]}), x[0])):
             db, f, _ = max(v)
             L.append(f"| {name} | {radio} | {len(v)} | {len({q[2] for q in v})} | {db:.0f} dB at {f / 1e6:.4f} MHz |")

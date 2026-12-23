@@ -3,6 +3,9 @@ label: spur_comb
 name: Regular comb of narrow persistent spurs (reference / clock harmonics, e.g. 1.000 MHz grid)
 service: receiver_artifact
 tier: A
+# What the comb is (2026-12-22): not the receiver's, in spite of this record's id and source line. At 845 MHz the N320 shows the teeth 7.0 dB
+# over the floor with the antenna on and 0.4 dB over it with nothing on the port: a clock near the antenna, or of a bench state that is gone.
+# File mode writes "clock interference, source unknown" beside the label (nacw/pipeline/artefacts.py).
 kind: cross_track                     # evaluated over all tracks of a capture, not per track
 
 freq_ranges_hz: [[0.0, 1.0e12]]

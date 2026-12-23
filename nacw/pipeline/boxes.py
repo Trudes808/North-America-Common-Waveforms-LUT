@@ -266,7 +266,8 @@ def _piece_of(e: Event, box: tuple, obs) -> bool:
 # ----------------------------------------------------------------------------------------------- identities
 class Identities:
     """The identities each identity-linked waveform's results confirm across the recording (stage 3, >= 24 bits net):
-    {waveform: {identity: info}}, and which pooled results confirm each (for leaving a box out)."""
+    {waveform: {identity: info}}, and which pooled results confirm each (for leaving a box out). A result found in one of K
+    windows of a long recording confirms an identity only with log2 K bits more (phase 12G: any of the K may have found it)."""
 
     def __init__(self, pool: ResultPool):
         self.known: dict[str, dict] = {}
@@ -275,7 +276,7 @@ class Identities:
             dem = registry.demodulator(it.waveform)
             if dem is None or it.d is None or not it.d.events or not getattr(dem, "identity_linked", False):
                 continue
-            for g, info in dem.confirmed_identities(it.d.events, it.d.search).items():
+            for g, info in dem.confirmed_identities(it.d.events, it.d.search, math.log2(it.looks)).items():
                 self.known.setdefault(it.waveform, {}).setdefault(g, info)
                 self.by.setdefault((it.waveform, g), []).append(i)
 
@@ -297,9 +298,9 @@ class Identities:
                 if not mine:
                     out[g] = info
                     break
-                d = pool.items[i].d
+                d, owed = pool.items[i].d, math.log2(pool.items[i].looks)
                 rest = [e for e in d.events if e.group == g and id(e) not in mine]
-                if g in dem.confirmed_identities(rest, d.search):
+                if g in dem.confirmed_identities(rest, d.search, owed):
                     out[g] = info
                     break
         return out

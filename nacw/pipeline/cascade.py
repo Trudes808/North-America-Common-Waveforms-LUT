@@ -524,7 +524,7 @@ def observed_time(cap: dict, tracks: list) -> list[tuple[float, float]] | None:
 
 def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: bool = True, max_tracks: int = 600, quiet: bool = False,
                 attempt_decode: bool = False, max_decode_tracks: int = 400, band_evidence: bool = False, box_estimates: bool = True,
-                emitters: bool = True, whole: bool = True, artefacts: bool = True):
+                emitters: bool = True, whole: bool = True, artefacts: bool = True, receiver_profile: str | None = None):
     """Classify one capture (module docstring). Phase 5F: the ladder labels each track from its own evidence (the
     events inside its detector regions, pipeline.attribution), a skipped waveform does not use one of the four tries,
     and a settled track tries its record's coexisting waveforms; `band_evidence=True` turns the three off (a track takes
@@ -532,7 +532,8 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     every box gets its own label (add_box_labels; `box_estimates=False`: a box of a bursty track without own evidence
     stays `signal` instead of taking the track's label as a candidate estimate). Phase 11A: a recording longer than one pass
     analyses (CaptureIQ.max_samples) is gone through in windows (pipeline.windows; `whole=False`: the first pass only), and boxes left
-    open that a receiver artefact explains take its label as a best guess (pipeline.artefacts)."""
+    open that a receiver artefact explains take its label as a best guess (pipeline.artefacts; `receiver_profile`: the file or folder of the
+    receiver's profile, "none", or None: the one kept for the serial in the recording's metadata, pipeline.receiver_profile)."""
     t0 = time.time()
     tracks = build_tracks(cap["regions"], cap["n_frames"])
     capiq = None
@@ -634,7 +635,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
         if not quiet and found:
             print(f"   {stem}: {len(found)} emitters ({sum(1 for e in found if e.source == 'search')} found inside the boxes, "
                   f"{cap['emitters_seconds']:.1f} s), {n_lab} tracks labelled from them", flush=True)
-    cap["emitters"] = found
+    cap["emitters"], cap["receiver_profile"] = found, receiver_profile
     cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates, found, spectrum,
                                       capiq if (attempt_decode and artefacts and not band_evidence) else None, library, cap)
     return tracks, rows, sdws, band
@@ -801,12 +802,13 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
     n_art, n_band, t_art = 0, 0, time.time()
     if iq is not None and library is not None and estimates and not band_evidence:
         # phase 11A: last of all, a box nothing labelled that a receiver artefact, or a burst's licensed band, explains
-        from .artefacts import label_open, radio_of_recording
-        n_art, n_band, art = label_open(by_tid, iq, library, radio_of_recording(iq.path), (cap or {}).get("artefacts"))
+        from .artefacts import label_open
+        n_art, n_band, art = label_open(by_tid, iq, library, (cap or {}).get("artefacts"), (cap or {}).get("receiver_profile"))
         if cap is not None:
             cap["artefacts"] = art
         for r in rows:
-            follow_artefact(r, by_tid.get(r["track"], []))
+            if not follow_artefact(r, by_tid.get(r["track"], [])):
+                follow_noise(r, by_tid.get(r["track"], []))
     t_art = time.time() - t_art
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
@@ -910,9 +912,9 @@ def follow_boxes(row: dict, res: dict, boxes: list) -> bool:
 
 
 def follow_artefact(row: dict, boxes: list) -> bool:
-    """Phase 11A: a track no stage verified whose boxes are, for at least half of their time, a receiver artefact takes that label (a best
+    """Phase 11A: a track no stage verified whose boxes are, for at least half of their time, a line of the receiver or of a clock takes that label (a best
     guess). Returns True when the row changed."""
-    from .artefacts import HOW_ARTEFACT, track_artefact
+    from .artefacts import HOW_ARTEFACT, HOW_CLOCK, track_artefact
     cl = row.get("_class")
     if cl is None or cl.level >= Level.VERIFIED or (row.get("_track") is not None and row["_track"].forced_label):
         return False
@@ -920,13 +922,28 @@ def follow_artefact(row: dict, boxes: list) -> bool:
     if a is None:
         return False
     lab, rec, share = a
-    lead = max((b for b in boxes if b.how == HOW_ARTEFACT and b.entry == rec), key=lambda b: float(b.region.dur))
+    lead = max((b for b in boxes if b.how in (HOW_ARTEFACT, HOW_CLOCK) and b.entry == rec), key=lambda b: float(b.region.dur))
     row["estimate"], row["entry"], row["variant"], row["level"] = lab, rec, "", Level.CANDIDATE.name.lower()
-    row["confidence"], row["label_source"], row["alternatives"] = round(lead.confidence, 3), HOW_ARTEFACT, ""
+    row["confidence"], row["label_source"], row["alternatives"] = round(lead.confidence, 3), lead.how, ""
     row["verified"], row["contradictions"], row["evidence"] = "", "", f"{share:.2f} of the time of its boxes: {lead.evidence}"
     cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id, cl.variant = bare_label(lab), Level.CANDIDATE, lead.confidence, "", rec, ""
     cl.evidence, cl.alternatives = row["evidence"], []
     row["_best"] = None
+    return True
+
+
+def follow_noise(row: dict, boxes: list) -> bool:
+    """Phase 12G: a stage-1 guess about a track goes when its boxes lost it for holding nothing of their own (artefacts.is_noise) and none keeps it. Returns True when
+    the row changed."""
+    from .artefacts import NOISE
+    cl = row.get("_class")
+    if (cl is None or cl.level != Level.CANDIDATE or row["_track"].forced_label or not any(b.evidence == NOISE for b in boxes)
+            or any(b.level > Level.DETECTED for b in boxes)):
+        return False
+    row.update(estimate="signal", entry="", variant="", level=Level.DETECTED.name.lower(), confidence="", verified="", contradictions="", alternatives="",
+               evidence=f"{cl.label}, a guess of stage 1, withdrawn: {NOISE}", _best=None)
+    cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id, cl.variant = "signal", Level.DETECTED, 0.0, "", "", ""
+    cl.evidence, cl.alternatives = row["evidence"], []
     return True
 
 
@@ -1021,7 +1038,7 @@ def annotate(a: dict, row: dict, region=None) -> None:
 def _annotate_track(a: dict, row: dict, best, cl) -> None:
     """annotate() of the track's row (the annotation before phase 6B)."""
     tie = best is None and cl is not None and bool(cl.alternatives)
-    if best or tie or row.get("label_source") in ("boxes", "emitters", "receiver artefact"):
+    if best or tie or row.get("label_source") in ("boxes", "emitters", "receiver artefact", "clock interference"):
         a["core:label"] = row["estimate"]
         a["argus:estimate_entry"] = best.entry["id"] if best else (cl.entry_id if cl is not None else row.get("entry", ""))
         if best and best.variant:

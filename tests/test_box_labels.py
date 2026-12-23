@@ -194,11 +194,11 @@ class _LinkDemod(Demodulator):
         best = [integrity_from([e.bits for e in es], search.get("tried", 1)) for es in by.values() if len(es) >= 2]
         return (max(best), True, False) if best else (integrity_from([e.bits for e in events], search.get("tried", 1)) if events else 0.0, False, False)
 
-    def confirmed_identities(self, events, search):
+    def confirmed_identities(self, events, search, owed=0.0):
         by = {}
         for e in events:
             by.setdefault(e.group, []).append(e)
-        return {g: None for g, es in by.items() if len(es) >= 2 and integrity_from([e.bits for e in es], search.get("tried", 1)) >= CONFIRM_BITS}
+        return {g: None for g, es in by.items() if len(es) >= 2 and integrity_from([e.bits for e in es], search.get("tried", 1)) - owed >= CONFIRM_BITS}
 
     def check_linked(self, events, search, known, n_known):
         es = [e for e in events if e.group in known]
@@ -235,6 +235,18 @@ def test_a_lone_packet_of_a_known_identity_is_linked(linked):
     assert integrity_from([16.0], 10) < CONFIRM_BITS                             # alone: one 16-bit check among 10
     assert b1.how == bx.HOW_LINKED and b1.level == Level.CONFIRMED and b1.linked == {"waveform": "wl", "known": 1, "events": 1}
     assert b2.how == bx.HOW_OWN and b2.level < Level.CONFIRMED                    # identity 2 is known nowhere
+
+
+def test_an_identity_pays_for_the_windows_it_was_searched_in(linked):
+    """Phase 12G: of three packets the two outside the box leave 26.5 bits: enough alone and over 4 windows, not over 8."""
+    v, d = _link_result([(4 * FRAME + 0.002, 1), (4 * FRAME + 0.006, 1), (0.0101, 1)])
+    bits = integrity_from([16.0, 16.0, 16.0], 10)
+    for looks, helps in ((1, True), (4, True), (8, False), (2 ** 20, False)):
+        pool = bx.ResultPool(looks)
+        pool.add("wl", E_A, v, d, "ladder")
+        assert (bx.Identities(pool).n("wl") == 1) == (bits - math.log2(looks) >= CONFIRM_BITS), looks
+        assert bool(bx.Identities(pool).outside(pool, "wl", {1}, {0: {id(d.events[2])}})) == (
+            integrity_from([16.0, 16.0], 10) - math.log2(looks) >= CONFIRM_BITS) == helps, looks
 
 
 def test_a_box_cannot_vouch_for_its_own_identity(linked):

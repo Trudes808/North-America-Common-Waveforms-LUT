@@ -23,6 +23,8 @@ import json
 from collections import Counter, defaultdict
 from pathlib import Path
 
+from nacw.pipeline.artefacts import NOISE
+
 DATA = Path(__file__).resolve().parents[1] / "tests" / "data"
 LEGACY = {"adsb": "mode_s_adsb_1090", "rds": "fm_broadcast", "ble_adv": "bluetooth_le", "lte": "lte_downlink", "pocsag": "pocsag",
           "flex": "flex", "ert": "itron_ert", "p25": "p25_phase1", "dmr": "dmr", "dect": "dect", "zigbee": "ieee802154_oqpsk", "uat": "uat_978"}
@@ -113,8 +115,10 @@ def compare_regions(old: list[dict], new: list[dict], title: str) -> tuple[list[
         for c in sdw:
             if o.get(c, "") != n.get(c, ""):
                 stage1.append(f"{o['capture']} track {o['track']} {c}: {o.get(c)!r} -> {n.get(c)!r}")
-        if n.get("label_source") == "receiver artefact":
-            continue                                    # phase 11A: a line of the receiver took the track's stage-1 guess (pipeline.artefacts)
+        if n.get("label_source") in ("receiver artefact", "clock interference"):
+            continue                                    # phase 11A: a line of the receiver or of a clock took the track's stage-1 guess (pipeline.artefacts)
+        if n.get("level") == "detected" and n.get("evidence", "").endswith("withdrawn: " + NOISE):
+            continue                                    # phase 12G: stage 1 made the guess as before; its boxes held nothing (cascade.follow_noise)
         untouched = not o.get("decoded") and n.get("level") in ("candidate", "detected", "")
         if untouched:
             tie = o["estimate"] == "signal" and not o.get("entry") and is_tie(n)

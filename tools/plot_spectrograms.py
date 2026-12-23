@@ -25,7 +25,7 @@ stops. The legend under the lanes groups the labels by level with counts; the su
 level, the subtitle carries the tally in boxes and in tracks, and the legend counts boxes per label and how they were
 labelled (own events, identity-linked, always-on track, track estimate). A box that holds narrower verified events of
 another waveform without being that waveform (lut_boxes.csv how = contains) is drawn dashed in their level's colour. A box on
-a line of the receiver (how = receiver artefact, phase 11A) is dotted brown, without a chip or a lane, and counted apart.
+a line of the receiver or of a clock of unknown source (how = receiver artefact, clock interference) is dotted brown, without a chip or a lane, and counted apart.
 
 Live mode (`--ledger`): the snapshot `nacw live` or tools/evaluate_live_replay.py writes (ledger.json, or replay.json
 holding it). Instead of the lanes, the stack per spot: every ledger entry of the panel's band as a bar at its channel,
@@ -70,7 +70,7 @@ STYLE = {
     "tie": {"colour": "#b04fc8", "lw": 1.0, "ls": (0, (3, 1.5)), "name": "tie (stage 1, A|B)"},
     "detected": {"colour": "#6b6a66", "lw": 0.5, "ls": "-", "name": "unlabelled"},
 }
-ARTEFACT = "receiver artefact"      # --box-levels, lut_boxes.csv how: a best guess, but at the receiver itself: its own quiet style, no
+ARTEFACTS = ("receiver artefact", "clock interference")   # --box-levels, lut_boxes.csv how: best guesses, but at no communications waveform: a quiet style, no
 ARTEFACT_STYLE = {"colour": "#8c5a3c", "lw": 0.7, "ls": (0, (1, 1.5))}     # chip, no lane, and counted apart from the other candidates
 LANES = ("detected", "stage 1 look-up", "stage 2 verified", "stage 3 confirmed", "in band only", "also present")
 LANE_MIN_PX = 2.0                   # a bar narrower than this many pixels is widened to it (around its centre)
@@ -273,7 +273,7 @@ def contents_level(text: str) -> str:
 def box_tally(items: list[Item]) -> dict:
     c = Counter(lv for it in items for _, lv, _, _ in (it.boxes or []))
     k = sum(1 for it in items for _, _, _, h in (it.boxes or []) if h == "contains")
-    art = sum(1 for it in items for _, _, _, h in (it.boxes or []) if h == ARTEFACT)
+    art = sum(1 for it in items for _, _, _, h in (it.boxes or []) if h in ARTEFACTS)
     return {"confirmed": c["confirmed"], "verified": c["verified"], "candidate_or_tie": c["candidate"] + c["tie"] - art, "tie": c["tie"],
             "unlabelled": c["detected"] - k, "contains": k, "artefact": art, "n": sum(c.values())}
 
@@ -282,7 +282,7 @@ def box_tally_text(items: list[Item]) -> str:
     a = box_tally(items)
     return (f"{a['n']} box{'es' if a['n'] != 1 else ''}: {a['confirmed']} confirmed · {a['verified']} verified · {a['candidate_or_tie']} "
             f"candidate or tie" + (f" ({a['tie']} tie)" if a["tie"] else "") + (f" · {a['contains']} contain verified events" if a["contains"] else "")
-            + (f" · {a['artefact']} receiver artefact" if a["artefact"] else "") + f" · {a['unlabelled']} unlabelled")
+            + (f" · {a['artefact']} receiver or clock line" if a["artefact"] else "") + f" · {a['unlabelled']} unlabelled")
 
 
 def tally_text(items: list[Item]) -> str:
@@ -311,7 +311,7 @@ def box_legend(items: list[Item]) -> list[tuple[str | None, str]]:
     labelled, then the two extra lanes (track columns)."""
     lines = []
     for lv in ("confirmed", "verified", "tie", "candidate"):
-        lab = Counter(bare(l_) for it in items for _, x, l_, h in (it.boxes or []) if x == lv and h != ARTEFACT)
+        lab = Counter(bare(l_) for it in items for _, x, l_, h in (it.boxes or []) if x == lv and h not in ARTEFACTS)
         if lab:
             lines.append((lv, f"{lv}: " + ", ".join(f"{k} ({n})" for k, n in sorted(lab.items(), key=lambda kv: (-kv[1], kv[0])))))
     n_un = sum(1 for it in items for _, x, _, h in (it.boxes or []) if x == "detected" and h != "contains")
@@ -321,10 +321,11 @@ def box_legend(items: list[Item]) -> list[tuple[str | None, str]]:
                       + ", ".join(f"{lv} ({n})" for lv, n in sorted(kc.items(), key=lambda kv: -RANK[kv[0]]))))
     if n_un:
         lines.append(("detected", f"unlabelled: {n_un} box{'es' if n_un != 1 else ''}"))
-    art = Counter(bare(l_) for it in items for _, _, l_, h in (it.boxes or []) if h == ARTEFACT)
-    if art:
-        lines.append((None, "receiver artefact (dotted brown; a best guess at the receiver, no emission): " + ", ".join(f"{k} ({n})" for k, n in art.most_common())))
-    how = Counter(h for it in items for _, x, _, h in (it.boxes or []) if x != "detected" and h and h != ARTEFACT)
+    for kind, means in zip(ARTEFACTS, ("the receiver's own line", "a clock's line, source unknown")):
+        art = Counter(bare(l_) for it in items for _, _, l_, h in (it.boxes or []) if h == kind)
+        if art:
+            lines.append((None, f"{kind} (dotted brown; a best guess at {means}): " + ", ".join(f"{k} ({n})" for k, n in art.most_common())))
+    how = Counter(h for it in items for _, x, _, h in (it.boxes or []) if x != "detected" and h and h not in ARTEFACTS)
     if how:
         lines.append((None, "boxes labelled by: " + ", ".join(f"{h} ({n})" for h, n in how.most_common())))
     lines += [x for x in stage_legend(items) if x[0] is None]
@@ -477,7 +478,7 @@ def draw_stage_lanes(lx, items: list[Item], small: bool, dpi: float):
     order = sorted(items, key=lambda it: (RANK[it.level], it.level == "tie", -(it.f_hi - it.f_lo)))   # higher levels, then narrower, on top
     bars = []                                          # (lo, hi, lane, level) in drawing order
     if any(it.boxes is not None for it in items):
-        ext = {(round(r.f_lo / 1e6, 4), round(r.f_hi / 1e6, 4), "detected" if h == ARTEFACT else lv) for it in items for r, lv, _, h in (it.boxes or [])}
+        ext = {(round(r.f_lo / 1e6, 4), round(r.f_hi / 1e6, 4), "detected" if h in ARTEFACTS else lv) for it in items for r, lv, _, h in (it.boxes or [])}
         for f0, f1, lv in sorted(ext, key=lambda x: (RANK[x[2]], x[2] == "tie", -(x[1] - x[0]))):
             bars += [(f0, f1, 0, "detected")] + [(f0, f1, k, lv) for k, need in ((1, 1), (2, 2), (3, 3)) if RANK[lv] >= need]
         for it in order:
@@ -512,7 +513,7 @@ def draw_stage_panel(cell: dict, stem: str, cap: dict, items: list[Item], max_fr
     wf = plo.draw_waterfall(ax, cap, frames, cols_out, span)
     anchors = []
     boxed = [(it, r, lv, lab) for it in items for r, lv, lab, _ in (it.boxes or [])]
-    artefacts = {id(r) for it in items for r, _, _, h in (it.boxes or []) if h == ARTEFACT}
+    artefacts = {id(r) for it in items for r, _, _, h in (it.boxes or []) if h in ARTEFACTS}
     if boxed:                                          # --box-levels: every box in its own level's colour
         groups: dict = defaultdict(list)
         for it, r, lv, lab in sorted(boxed, key=lambda x: (RANK[x[2]], x[2] == "tie")):

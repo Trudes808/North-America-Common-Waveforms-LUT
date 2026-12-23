@@ -272,9 +272,10 @@ class Demodulator:
     # holding a single packet of a known identity is re-scored against them (Verifier.bound_linked, check_linked)
     identity_linked: bool = False
 
-    def confirmed_identities(self, events: list[Event], search: dict) -> dict:
+    def confirmed_identities(self, events: list[Event], search: dict, owed: float = 0.0) -> dict:
         """{identity: what check_linked needs} of the identities these events confirm on their own (at least
-        CONFIRM_BITS net of the whole search). Default: none."""
+        CONFIRM_BITS net of the whole search). `owed`: bits a search over several windows of a recording still has to pay
+        (log2 of their number, pipeline.windows). Default: none."""
         return {}
 
     def check_linked(self, events: list[Event], search: dict, known: dict, n_known: int) -> tuple[float, bool, bool]:

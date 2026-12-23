@@ -48,11 +48,12 @@ sys.path.insert(0, str(ROOT))
 
 from tests._helpers import (BOX_COLUMNS, LADDER_COLUMNS, batch_normalized, box_summary, read_rows,  # noqa: E402
                             sdw_columns)
+from nacw.pipeline.artefacts import NOISE  # noqa: E402
 
 LEVELS = ("confirmed", "verified", "candidate", "detected")
 RANK = {"detected": 0, "candidate": 1, "verified": 2, "confirmed": 3}
 TEXT = ("integrity_bits", "verified_by", "decode_summary", "payload", "encryption", "decoded")
-PHASE11A = ("receiver_clock_line", "spur_comb", "DC_spur_LO_leakage")
+PHASE11A = ("receiver_clock_line", "clock_interference", "spur_comb", "DC_spur_LO_leakage")
 SUMMARY_WAVEFORMS = {"lte_downlink", "fm_broadcast", "bluetooth_classic", "ble_beacons_trackers", "atsc_tv"}
 
 
@@ -60,13 +61,37 @@ def _bare(x: str) -> str:
     return (x or "")[1:] if (x or "").startswith("~") else (x or "")
 
 
+def renamed(r: dict) -> dict:
+    """A row before phase 12G as that package writes it: a clock's line is `clock_interference`, not `receiver_clock_line`, and what a clock or a comb
+    explains is so by "clock interference", not by "receiver artefact"."""
+    out = {k: v.replace("receiver_clock_line", "clock_interference") if isinstance(v, str) else v for k, v in r.items()}
+    if out.get("label_source") == "receiver artefact" and out.get("entry") in ("clock_interference", "receiver_spur_comb"):
+        out["label_source"] = "clock interference"
+    if out.get("box_labels"):                            # counts sorted by number, level and label: the new name sorts elsewhere
+        parts = [p.rsplit(":", 1) for p in out["box_labels"].split(";")]
+        out["box_labels"] = ";".join(f"{a}:{n}" for a, n in sorted(parts, key=lambda x: (-int(x[1]), -RANK[x[0].split(":")[0]], x[0].split(":", 1)[1])))
+    return out
+
+
 def category(old: dict, new: dict, cols: list[str]) -> str | None:
     diff = [c for c in cols if (old.get(c) or "") != (new.get(c) or "")]
     if not diff:
         return None
+    if "receiver_clock_line" in "".join(str(old.get(c) or "") for c in cols) or old.get("label_source") == "receiver artefact":
+        old = renamed(old)
+        diff = [c for c in cols if (old.get(c) or "") != (new.get(c) or "")]
+        if not diff:
+            return "phase 12G, label text only: ~receiver_clock_line is ~clock_interference (or its source text), same level and counts"
+    if old.get("level") == "candidate" and new.get("level") == "detected" and NOISE in new.get("evidence", ""):
+        return "phase 12G, noise: a stage-1 guess withdrawn, its boxes hold nothing but noise"
+    if set(diff) <= {"boxes_candidate", "boxes_detected", "box_labels"} and int(new.get("boxes_detected") or 0) > int(old.get("boxes_detected") or 0) \
+            and int(new.get("boxes_candidate") or 0) < int(old.get("boxes_candidate") or 0):
+        if new.get("entry") == "receiver_dc_spur":
+            return "phase 12G, centre rule: open boxes on the tuned frequency that the leakage does not explain are open again"
+        return "phase 12G, noise: some boxes of the track lose its label as an estimate, the track keeps it"
     if new.get("label_source") == "emitters":
         return "emitters: a track nothing labelled (or a candidate) takes the label of the emitters inside it"
-    if new.get("label_source") == "receiver artefact":
+    if new.get("label_source") in ("receiver artefact", "clock interference"):
         return ("receiver artefact: the track takes the label of the receiver's line its boxes lie on; before: "
                 + ("no label" if old.get("level") in ("detected", "") else "a stage-1 guess"))
     if set(diff) <= {"boxes_candidate", "boxes_detected", "box_labels"} and any(x in new.get("box_labels", "") and x not in old.get("box_labels", "")

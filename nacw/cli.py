@@ -65,7 +65,7 @@ def cmd_classify(a) -> int:
             tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode,
                                                            a.max_decode_tracks, band_evidence=a.band_evidence,
                                                            box_estimates=not a.no_box_estimates, emitters=not a.no_emitters,
-                                                           whole=not a.first_part_only, artefacts=not a.no_artefacts)
+                                                           whole=not a.first_part_only, artefacts=not a.no_artefacts, receiver_profile=a.receiver_profile)
             all_rows.extend(rows)
             cap["tracks_"] = tracks
             if a.split_wide:
@@ -148,8 +148,12 @@ def add_classify(sub) -> None:
                     help="analyse only the first 64 Mi samples of a longer recording (the behaviour before phase 11A; by default the "
                          "whole recording is gone through in windows, pipeline.windows)")
     ap.add_argument("--no-artefacts", action="store_true",
-                    help="leave open the boxes no stage labelled that lie on the receiver's own lines (default: a best guess at receiver_clock_line, "
-                         "spur_comb or DC_spur_LO_leakage, pipeline.artefacts) or are bursts in a band licensed to one service (pipeline.leftovers)")
+                    help="leave open the boxes no stage labelled that lie on lines of the receiver (default: a best guess at DC_spur_LO_leakage or "
+                         "receiver_clock_line) or of a clock of unknown source (clock_interference, spur_comb; pipeline.artefacts) or are bursts in a band licensed to one service (pipeline.leftovers)")
+    ap.add_argument("--receiver-profile", default=None, metavar="FILE",
+                    help="the profile of the radio that made the recording (tools/receiver_profile.py: its lines with nothing on the port), which "
+                         "tells the receiver's own lines from clocks heard through the port; a file, a folder of <serial>.json, or none. Default: $NACW_RECEIVER_PROFILES or "
+                         "~/.config/nacw/receivers, by the serial in the recording's metadata")
     ap.add_argument("--measure", choices=mb.ENGINES, default=None,
                     help="SDW measurement: batch (all tracks at once, NumPy or CuPy per NACW_BACKEND) or legacy (measure_track "
                          "per track); default $NACW_MEASURE, else batch")

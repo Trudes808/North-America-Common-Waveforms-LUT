@@ -4,6 +4,8 @@
     python -m tools.live_look look --near 889e6 [--fc 875e6] [--rate 61.44e6] [--radio n320] [--name cell850]
     python -m tools.live_look campaign --targets cell850 fm wifi24 --looks 4 --seed 1
     python -m tools.live_look replay <capture folder>                   # steps 3 to 6 again on a look already taken
+    python -m tools.live_look capture --centres 500e6 700e6 --rate 200e6 --seconds 0.1 --allow-deaf --name survey
+                                                                        # steps 1 and 2 only, several tunings after one port scan
 
 What `look` does:
   1. asks the radio who holds it (`claimed: False`) and scans the port at a few references that are on the air everywhere
@@ -21,7 +23,9 @@ Everything goes to ~/NACW-live/<date>_<name>/: the recording in the collector's 
 printed hold waveforms, levels and counts only, no identity read off the air.
 
 The tool only ever starts UHD's rx_samples_to_file: nothing here can transmit or change a radio's settings. If a capture
-fails because the radio is in use, it stops and says so.
+fails because the radio is in use, it stops and says so. One capture at a time on the bench: before each one it waits until no
+rx_samples_to_file of any user is running. The radio's serial goes into the recording's metadata (argus:radio_serial), so that
+file mode finds the receiver's profile (tools/receiver_profile.py).
 """
 from __future__ import annotations
 
@@ -83,9 +87,20 @@ def find(radio: str) -> dict:
     return {"found": "Device Address" in r.stdout, "claimed": m.group(1).lower() == "true" if m else None, "serial": s.group(1) if s else ""}
 
 
+def wait_idle(max_wait_s: float = 600.0) -> float:
+    """Wait until no rx_samples_to_file runs on this machine, whoever started it; seconds waited. RadioBusy past max_wait_s."""
+    t0 = time.time()
+    while subprocess.run(["pgrep", "-x", "rx_samples_to_f"], capture_output=True).returncode == 0:      # the kernel keeps 15 letters
+        if time.time() - t0 > max_wait_s:
+            raise RadioBusy("another capture has been running on this machine for " + f"{max_wait_s:.0f} s")
+        time.sleep(2)
+    return time.time() - t0
+
+
 def grab(radio: str, port: tuple, fc: float, rate: float, seconds: float, gain: float) -> np.ndarray:
     """A short look into memory (the port scan): complex64, full scale 1."""
     ch, ant = port
+    wait_idle()
     with tempfile.NamedTemporaryFile(dir="/dev/shm", suffix=".dat") as f:
         r = subprocess.run([str(rx_binary()), "--args", RADIOS[radio]["args"], "--file", f.name, "--type", "short", "--nsamps",
                             str(int(seconds * rate)), "--rate", str(rate), "--freq", str(fc), "--gain", str(gain), "--ant", ant,
@@ -173,6 +188,7 @@ def draw_look(rng, target: float, radio: str, k: int = 0, min_rate: float = 50e6
 
 def capture(radio: str, port: tuple, fc: float, rate: float, seconds: float, gain: float, out: Path, note: str) -> Path:
     """The collector takes the look (its SigMF layout and metadata); returns the .sigmf-meta."""
+    wait_idle()
     r = subprocess.run([sys.executable, "-m", "tools.collect_common_waveforms", "--out", str(out), "--freqs", f"{fc:.0f}", "--rates", f"{rate:.3f}",
                         "--dur", f"{seconds:.3f}", "--args", RADIOS[radio]["args"], "--radio", radio, "--channel", str(port[0]), "--ant", port[1],
                         "--gain", f"{gain:g}", "--rx-bin", str(rx_binary()), "--backend", "rx_samples_to_file", "--site", note],
@@ -181,6 +197,16 @@ def capture(radio: str, port: tuple, fc: float, rate: float, seconds: float, gai
     if r.returncode != 0 or not metas:
         raise RuntimeError(f"capture failed: {(r.stdout + r.stderr).strip()[-600:]}")
     return metas[-1]
+
+
+def mark(meta: Path, serial: str, deaf: bool) -> None:
+    """The radio's serial and, for a port that hears nothing, argus:deaf_port into a recording's metadata."""
+    m = json.loads(meta.read_text())
+    if serial:
+        m["global"]["argus:radio_serial"] = serial
+    if deaf:
+        m["global"]["argus:deaf_port"] = True
+    meta.write_text(json.dumps(m, indent=2))
 
 
 def process(meta: Path, folder: Path, site: str, device: str, measure: str, stages: str, live: bool, figure: bool) -> dict:
@@ -249,12 +275,9 @@ def one(a, target: float, name: str, fc: float | None, rate: float | None, k: in
     folder.mkdir(parents=True, exist_ok=True)
     seconds = float(np.clip(a.seconds, 0.05, 1.0))
     meta = capture(a.radio, port, fc, rate, seconds, a.gain or RADIOS[a.radio]["gain"], folder, "deaf port, chain check" if not scan["hears"] else "live look")
+    mark(meta, st["serial"], not scan["hears"])
     res = {"radio": a.radio, "port": list(port), "scan": scan, "deaf": not scan["hears"], "target_hz": target, "offset": round((target - fc) / rate, 3),
            "recording": str(meta), **process(meta, folder, a.site, a.device, a.measure, a.stages, a.live, not a.no_figure)}
-    if not scan["hears"]:
-        m = json.loads(meta.read_text())
-        m["global"]["argus:deaf_port"] = True
-        meta.write_text(json.dumps(m, indent=2))
     if a.discard:
         shutil.rmtree(meta.parent)
         res["recording"] = "deleted"
@@ -263,14 +286,43 @@ def one(a, target: float, name: str, fc: float | None, rate: float | None, k: in
     return res
 
 
+def capture_only(a) -> list[Path]:
+    """`capture`: steps 1 and 2 at every --centres, the port of each band scanned once; the recordings' metadata files."""
+    out, scans = [], {}
+    rate = min(rates_of(a.radio, 1e6), key=lambda r: abs(r - (a.rate or 100e6)))
+    folder = LIVE_ROOT / f"{dt.date.today().isoformat()}_{a.name or 'capture_' + a.radio}"
+    folder.mkdir(parents=True, exist_ok=True)
+    for fc in a.centres:
+        group = "low" if fc < 1.5e9 else "high"
+        port = (a.channel, a.ant) if a.channel is not None else RADIOS[a.radio][group]
+        if (port, group) not in scans:
+            scans[(port, group)] = hears(a.radio, port, group)["hears"]
+        if not scans[(port, group)] and not a.allow_deaf:
+            raise RuntimeError(f"{a.radio} ch{port[0]} {port[1]} hears nothing (--allow-deaf captures all the same)")
+        wait_idle()
+        st = find(a.radio)
+        if not st["found"]:
+            raise RuntimeError(f"{a.radio} not found")
+        if st["claimed"]:
+            raise RadioBusy(f"{a.radio} is claimed by somebody else")
+        deaf = not scans[(port, group)]
+        meta = capture(a.radio, port, fc, rate, float(np.clip(a.seconds, 0.05, 1.0)), a.gain or RADIOS[a.radio]["gain"], folder,
+                       "deaf port, receiver survey" if deaf else "live look")
+        mark(meta, st["serial"], deaf)
+        out.append(meta)
+        print(f"{a.radio} {fc / 1e6:.3f} MHz at {rate / 1e6:g} MSps{', deaf port' if deaf else ''} -> {meta}", flush=True)
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("ports", "look", "campaign", "replay"))
+    ap.add_argument("command", choices=("ports", "look", "campaign", "replay", "capture"))
     ap.add_argument("folder", nargs="?", help="replay: the capture folder (holding the .sigmf-meta)")
     ap.add_argument("--radio", default="n320", choices=sorted(RADIOS))
     ap.add_argument("--near", default=None, help=f"target frequency in Hz or a name ({', '.join(TARGETS)})")
     ap.add_argument("--targets", nargs="+", default=["fm", "cell700", "p25", "pcs", "wifi24"])
     ap.add_argument("--looks", type=int, default=3, help="campaign: looks per target")
+    ap.add_argument("--centres", nargs="+", type=float, default=None, help="capture: the tunings, Hz")
     ap.add_argument("--fc", type=float, default=None, help="centre (default: drawn)")
     ap.add_argument("--rate", type=float, default=None, help="rate (default: drawn from the radio's list)")
     ap.add_argument("--min-rate", type=float, default=50e6)
@@ -311,6 +363,11 @@ def main(argv=None) -> int:
                         heard |= s["hears"]
                         print(f"{a.radio} ch{ch} {ant:5s} {group:4s}: {'HEARS ' + json.dumps(s['seen']) if s['hears'] else 'nothing'}", flush=True)
             return 0 if heard else 2
+        if a.command == "capture":
+            if not a.centres:
+                ap.error("capture needs --centres")
+            capture_only(a)
+            return 0
         rng = np.random.default_rng(a.seed)
         scans: dict = {}
         if a.command == "look":

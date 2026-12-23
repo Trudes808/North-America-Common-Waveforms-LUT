@@ -1,0 +1,50 @@
+id: clock_interference
+new: true
+label: clock_interference
+name: Steady unmodulated line of a clock, picked up through the port or made in the receiver; source unknown
+service: unintentional_emitter
+tier: A
+kind: cross_track                     # found in the averaged spectrum of a whole look (nacw/pipeline/artefacts.py), not per track
+
+freq_ranges_hz: [[0.0, 1.0e12]]
+band_exclusive: false
+
+temporal: continuous
+iq_signature: peaked
+# What makes a line one, in the recording alone: it is steady and unmodulated, and it lies with others on the harmonics of one clock
+# (receiver_profile.fit_clocks), 30.8 to 35 kHz apart (a spread-spectrum clock) or on a regular comb (that one is labelled spur_comb).
+# `site_clocks` is an option on top, a description of ONE SITE, not of a kind of radio: the clocks heard on the bench where the 44 wide looks
+# were recorded in November 2026, for single lines no fit can name. It is used for recordings of the site's radios only: `radios` in the
+# metadata, and no serial that is not listed. A line belongs to a clock when it lies within tol_ppm of k x spacing_hz x (1 + ppm / 1e6);
+# `spread_ppm`: a spread-spectrum clock, its energy is k times a band this wide. `radio`: whose recordings showed it, "any": both radios'.
+# `alone`: which of the N320 and the X310 shows it with nothing on the port, weakly in some cases (deaf looks of 2026-12-22, docs/dev/reports/2026-12-23_phase12g_artefacts_device.md):
+# such a line may be the receiver's own, and with a profile of the receiver it is named from that. null: not tested, no X410 in reach.
+site_clocks:
+  radios: {n320: ["3459703"], x310: ["31A7A2A"], x410: []}
+  clocks:
+    - {name: "30.72 MHz clock tree", radio: x410, spacing_hz: 30.72e6, ppm: 0.0, tol_ppm: 1.0, alone: null}
+    - {name: "1200/127 MHz grid", radio: x410, spacing_hz: 9448818.8976, ppm: 0.0, tol_ppm: 1.0, alone: null}
+    - {name: "10 MHz reference harmonics", radio: any, spacing_hz: 10.0e6, ppm: 0.0, tol_ppm: 1.0, alone: [n320, x310]}
+    - {name: "12.5 MHz clock tree", radio: n320, spacing_hz: 12.5e6, ppm: 0.0, tol_ppm: 1.0, alone: [n320]}
+    - {name: "122.88 MHz clock tree", radio: n320, spacing_hz: 122.88e6, ppm: 0.0, tol_ppm: 1.0, alone: [n320]}      # 245.76 MHz master clock (61.44 MSps)
+    - {name: "25/3 MHz clock tree", radio: n320, spacing_hz: 8333333.3333, ppm: 0.0, tol_ppm: 1.0, alone: [n320]}
+    - {name: "120 MHz oscillator", radio: any, spacing_hz: 120.0e6, ppm: 13.0, tol_ppm: 4.0, alone: []}
+    - {name: "120.744 MHz oscillator", radio: any, spacing_hz: 120.7441e6, ppm: 0.0, tol_ppm: 4.0, alone: [x310]}
+    - {name: "156.25 MHz Ethernet clock", radio: any, spacing_hz: 156.25e6, ppm: 0.0, tol_ppm: 32.0, alone: [n320, x310]}
+    - {name: "25 MHz Ethernet crystal", radio: any, spacing_hz: 25.0e6, ppm: -9.0, tol_ppm: 5.0, alone: []}
+    - {name: "25 MHz crystal, a second one", radio: any, spacing_hz: 25.0e6, ppm: 21.0, tol_ppm: 9.0, alone: []}
+    - {name: "25/3 MHz, on the Ethernet crystal", radio: n320, spacing_hz: 8333333.3333, ppm: -8.5, tol_ppm: 3.0, alone: []}
+    - {name: "148.5 MHz video clock", radio: any, spacing_hz: 148.4941e6, ppm: 0.0, tol_ppm: 20.0, spread_ppm: 900.0, alone: [n320, x310]}
+descriptor:
+  modulation: [cw, fm]
+  envelope: constant
+  spectral: {carrier_line: true}
+requires: []
+notes: Digital equipment radiates its clocks. The antennas of the bench heard computers, Ethernet parts and a display beside them; with nothing on the
+  port most of those lines are gone (845 MHz, 61.44 MSps - 215 lines between 856 and 869 MHz with the antenna, none without). A
+  detector draws boxes on such a line in every frame. The label is a best guess and never more; it says "not a communications waveform, a
+  clock's line", not whose. A line shown to be the receiver's own is receiver_clock_line.
+
+sweep: {default: false}
+
+source: "bench measurements 2026-11-03 to 2026-12-22 (the same absolute frequencies in looks with other tunings, on exact clock multiples)"

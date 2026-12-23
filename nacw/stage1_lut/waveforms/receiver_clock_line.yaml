@@ -1,7 +1,7 @@
 id: receiver_clock_line
 new: true
 label: receiver_clock_line
-name: Unmodulated line of a clock in the receiver or in the bench electronics beside it
+name: Steady line of the receiver itself, there with nothing on its port
 service: receiver_artifact
 tier: A
 kind: cross_track                     # found in the averaged spectrum of a whole look (nacw/pipeline/artefacts.py), not per track
@@ -11,27 +11,9 @@ band_exclusive: false
 
 temporal: continuous
 iq_signature: peaked
-# The grids: a steady line belongs to one when it lies within tol_ppm of k x spacing_hz x (1 + ppm / 1e6). `radio`: the
-# receiver it was measured on (matched in the recording's core:hw / argus:radio), "any" when both radios of the bench show it.
-# `spread_ppm`: a spread-spectrum clock, its energy is k times a band this wide instead of a line.
-# Measured 2026-12-22 on the 44 recorded wide looks (docs/dev/wideband/unlabelled.md lists the lines seen per grid).
-clock_grids:
-  - {name: "30.72 MHz clock tree", radio: x410, spacing_hz: 30.72e6, ppm: 0.0, tol_ppm: 1.0}
-  - {name: "1200/127 MHz grid", radio: x410, spacing_hz: 9448818.8976, ppm: 0.0, tol_ppm: 1.0}
-  - {name: "10 MHz reference harmonics", radio: any, spacing_hz: 10.0e6, ppm: 0.0, tol_ppm: 1.0}
-  - {name: "12.5 MHz clock tree", radio: n320, spacing_hz: 12.5e6, ppm: 0.0, tol_ppm: 1.0}
-  - {name: "122.88 MHz clock tree", radio: n320, spacing_hz: 122.88e6, ppm: 0.0, tol_ppm: 1.0}      # its 245.76 MHz master clock (61.44 MSps)
-  - {name: "25/3 MHz clock tree", radio: n320, spacing_hz: 8333333.3333, ppm: 0.0, tol_ppm: 1.0}
-  - {name: "120 MHz oscillator", radio: any, spacing_hz: 120.0e6, ppm: 13.0, tol_ppm: 4.0}
-  - {name: "120.744 MHz oscillator", radio: any, spacing_hz: 120.7441e6, ppm: 0.0, tol_ppm: 4.0}
-  - {name: "156.25 MHz Ethernet clock", radio: any, spacing_hz: 156.25e6, ppm: 0.0, tol_ppm: 32.0}
-  - {name: "25 MHz Ethernet crystal", radio: any, spacing_hz: 25.0e6, ppm: -9.0, tol_ppm: 5.0}
-  - {name: "25 MHz crystal, a second one", radio: any, spacing_hz: 25.0e6, ppm: 21.0, tol_ppm: 9.0}
-  - {name: "25/3 MHz, on the Ethernet crystal", radio: n320, spacing_hz: 8333333.3333, ppm: -8.5, tol_ppm: 3.0}
-  - {name: "148.5 MHz video clock", radio: any, spacing_hz: 148.4941e6, ppm: 0.0, tol_ppm: 20.0, spread_ppm: 900.0}
-  - {name: "200 MHz clock", radio: x310, spacing_hz: 200.0e6, ppm: 0.0, tol_ppm: 1.0}                # live scan of open ports, phase 10W
-# Single lines found on the open ports of a radio (tools/live_look.py SPURS), named within 20 kHz.
-fixed_lines_hz: {n320: [99.54e6, 2455.0e6, 2457.95e6]}
+# Given only from a profile of the radio that made the recording (tools/receiver_profile.py, nacw/pipeline/receiver_profile.py): lines fixed in
+# frequency, mixing products of its oscillator with its converter's clock, lines at a fixed distance from its oscillator, and their sidebands, all
+# found in recordings taken with nothing connected. No line of any radio is in this library.
 # What a radio passes without loss, where that is less than its rate: beyond it a line of the other edge folds in (the X410 at 491.52
 # MSps: 1250.0287 MHz reads as 1741.5487 MHz; Bluetooth's 2402 MHz read as 2893.52 MHz decoded there, 44 packets by their CRC).
 usable_hz: {x410: 400.0e6}
@@ -40,11 +22,10 @@ descriptor:
   envelope: constant
   spectral: {carrier_line: true}
 requires: []
-notes: The N320 and the X410 both hear the clocks of the machines beside them (Ethernet 156.25 / 25 MHz, a 148.5 MHz video pixel
-  clock with spread spectrum, two oscillators near 120 MHz) and their own clock trees. A detector draws boxes on such a line in
-  every frame. The label is a best guess and never more; it says "not an emission of a service", nothing about which
-  box on the bench radiates.
+notes: A detector draws boxes on such a line in every frame. The label is a best guess and never more; it says "the receiver, not an emission".
+  Lines of clocks that come in through the port, or whose source is not known, are clock_interference; the leakage at the tuned
+  frequency is receiver_dc_spur.
 
 sweep: {default: false}
 
-source: "receiver and bench electronics (measured: the same absolute frequencies in looks with other tunings, on exact clock multiples)"
+source: "receiver (a profile measured with nothing on the port)"

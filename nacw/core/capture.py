@@ -88,6 +88,7 @@ class CaptureIQ:
         self.n_total = max(0, self.path.stat().st_size // bps - self.start)
         self.n = int(min(self.n_total, max_samples))
         self._ffts: dict[int, np.ndarray] = {}
+        self._staging: np.ndarray | None = None
         self.hop = CHUNK - 2 * GUARD
         self.n_chunks = max(1, int(math.ceil(self.n / self.hop)))
 
@@ -123,6 +124,34 @@ class CaptureIQ:
             raw = self._mm[2 * start: 2 * (start + count)]
             return raw[0::2].astype(np.float32) + 1j * raw[1::2].astype(np.float32)
         return np.asarray(self._mm[start: start + count]).astype(np.complex64)
+
+    def read_rows(self, starts, counts, width: int, xp=np):
+        """Many pieces at once (phase 12G): row r holds samples [starts[r], starts[r] + counts[r]) as `read` gives them, zeros up to `width`:
+        (B, width) complex64 on `xp`. The raw values cross to the device in one copy and become complex there."""
+        B = len(starts)
+        if xp is np:
+            out = np.zeros((B, width), dtype=np.complex64)
+            for r, (s, n) in enumerate(zip(starts, counts)):
+                x = self.read(int(s), int(n))
+                out[r, : len(x)] = x
+            return out
+        size = B * width * self.per
+        if self._staging is None or self._staging.size < size:              # page-locked and kept between calls: one copy, by the device
+            from cupyx import empty_pinned
+            self._staging = empty_pinned(size, dtype=self.np_t)
+        raw = self._staging[:size].reshape(B, width * self.per)
+        for r, (s, n) in enumerate(zip(starts, counts)):
+            s = max(0, min(int(s), self.n_total))
+            v = self._mm[self.per * s: self.per * min(s + max(0, int(n)), self.n_total)]
+            raw[r, : len(v)] = v
+            raw[r, len(v):] = 0
+        raw = xp.asarray(raw)
+        xp.cuda.get_current_stream().synchronize()                          # the next call writes over the staging
+        if self.per == 1:
+            return raw.astype(xp.complex64, copy=False)
+        out = xp.empty((B, width), dtype=xp.complex64)
+        out.real, out.imag = raw[:, 0::2], raw[:, 1::2]
+        return out
 
     def chunk_fft(self, k: int) -> np.ndarray:
         """FFT of chunk k: input samples [k*hop - GUARD, k*hop - GUARD + CHUNK), zero padded outside the window."""
@@ -171,6 +200,7 @@ class CaptureIQ:
     def free(self) -> None:
         """Drop the cached chunk spectra (legacy and channelizer, and those of whole())."""
         self._ffts.clear()
+        self._staging = None
         for ch in self._channelizers.values():
             ch.free()
         self._channelizers.clear()

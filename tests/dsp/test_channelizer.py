@@ -54,8 +54,9 @@ def _compare(y, fs, ts, dtype, i):
     scale = max(float(np.max(np.abs(y))), 1e-30)
     err = float(np.max(np.abs(y[r[key + "__idx"]] - val))) / scale
     e_ref = float(r[key + "__energy"])
+    y = y.astype(np.complex128)          # a single-precision sum over 3 million samples is off by 1e-4 with one BLAS thread
     rel_energy = abs(float(np.vdot(y, y).real) - e_ref) / max(e_ref, 1e-30)
-    rel_sum = abs(complex(y.astype(np.complex128).sum()) - complex(r[key + "__sum"])) / max(np.sqrt(e_ref * len(y)), 1e-30)
+    rel_sum = abs(complex(y.sum()) - complex(r[key + "__sum"])) / max(np.sqrt(e_ref * len(y)), 1e-30)
     return err, rel_energy, rel_sum
 
 

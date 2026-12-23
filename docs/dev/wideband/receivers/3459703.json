@@ -1,0 +1,1577 @@
+{
+ "serial": "3459703",
+ "radio": "n320",
+ "lines": [
+  {
+   "f_hz": 199999952.7,
+   "db": 18.5,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 400000120.5,
+   "db": 35.1,
+   "seen": 2,
+   "covered": 3
+  },
+  {
+   "f_hz": 737279939.3,
+   "db": 12.3,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 983039987.2,
+   "db": 10.6,
+   "seen": 5,
+   "covered": 5
+  },
+  {
+   "f_hz": 1199999990.8,
+   "db": 47.3,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 1299990986.6,
+   "db": 18.0,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 1349989741.5,
+   "db": 15.6,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 1597439947.5,
+   "db": 10.3,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 1599999990.8,
+   "db": 12.4,
+   "seen": 3,
+   "covered": 4
+  },
+  {
+   "f_hz": 1843199922.2,
+   "db": 14.3,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 1966080038.5,
+   "db": 8.8,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 1999999961.9,
+   "db": 15.2,
+   "seen": 2,
+   "covered": 4
+  },
+  {
+   "f_hz": 2088959970.1,
+   "db": 11.1,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 2334720001.2,
+   "db": 13.3,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 2400000079.3,
+   "db": 51.7,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 2799999922.2,
+   "db": 20.6,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 2999999932.9,
+   "db": 20.6,
+   "seen": 3,
+   "covered": 4
+  },
+  {
+   "f_hz": 3200000112.9,
+   "db": 26.2,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 3593716413.9,
+   "db": 8.9,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 3599999983.2,
+   "db": 56.7,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 3906213580.3,
+   "db": 8.6,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 3999999910.0,
+   "db": 21.1,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 4062460742.2,
+   "db": 8.6,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 4218710685.7,
+   "db": 11.8,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 4400000044.3,
+   "db": 31.0,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 4531207678.2,
+   "db": 8.4,
+   "seen": 3,
+   "covered": 4
+  },
+  {
+   "f_hz": 4799999971.0,
+   "db": 42.1,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 4843604266.4,
+   "db": 9.3,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 4843805418.4,
+   "db": 9.7,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 4999752273.6,
+   "db": 9.5,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 4999852790.8,
+   "db": 16.5,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 4999953398.1,
+   "db": 9.2,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5000054016.1,
+   "db": 16.2,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5000154533.4,
+   "db": 9.4,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5156201905.8,
+   "db": 26.0,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5199999987.8,
+   "db": 29.3,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5312349722.3,
+   "db": 11.5,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5312450430.3,
+   "db": 19.8,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5312550991.8,
+   "db": 11.8,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5400000038.1,
+   "db": 19.3,
+   "seen": 2,
+   "covered": 4
+  },
+  {
+   "f_hz": 5468497847.0,
+   "db": 9.9,
+   "seen": 2,
+   "covered": 3
+  },
+  {
+   "f_hz": 5468598465.0,
+   "db": 16.9,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5468698971.6,
+   "db": 24.9,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5468799646.0,
+   "db": 16.8,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5468900207.5,
+   "db": 10.7,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5562500015.3,
+   "db": 14.5,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5575000088.5,
+   "db": 9.0,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5591666635.1,
+   "db": 13.8,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5600000032.0,
+   "db": 44.3,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5608333238.2,
+   "db": 14.6,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5624243667.6,
+   "db": 8.1,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5624444802.9,
+   "db": 7.8,
+   "seen": 2,
+   "covered": 3
+  },
+  {
+   "f_hz": 5624545263.7,
+   "db": 12.3,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5624746444.7,
+   "db": 16.7,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5624847006.2,
+   "db": 23.6,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5624947680.7,
+   "db": 27.8,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5624999975.6,
+   "db": 14.0,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5625048040.8,
+   "db": 23.4,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5625148715.2,
+   "db": 16.5,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5625349783.3,
+   "db": 12.3,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5687500122.1,
+   "db": 12.2,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5725000065.6,
+   "db": 10.7,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5750000082.4,
+   "db": 9.5,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5774999992.4,
+   "db": 11.2,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5780995069.9,
+   "db": 10.5,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5781095587.2,
+   "db": 17.4,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5781196104.4,
+   "db": 29.5,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5781296621.7,
+   "db": 17.6,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5781397239.7,
+   "db": 10.4,
+   "seen": 4,
+   "covered": 4
+  },
+  {
+   "f_hz": 5781598364.3,
+   "db": 7.6,
+   "seen": 2,
+   "covered": 3
+  },
+  {
+   "f_hz": 5791666584.8,
+   "db": 10.8,
+   "seen": 2,
+   "covered": 3
+  },
+  {
+   "f_hz": 5808333378.6,
+   "db": 9.7,
+   "seen": 2,
+   "covered": 3
+  },
+  {
+   "f_hz": 5812500009.2,
+   "db": 10.7,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5825000155.6,
+   "db": 9.9,
+   "seen": 3,
+   "covered": 3
+  },
+  {
+   "f_hz": 5849959281.9,
+   "db": 11.6,
+   "seen": 2,
+   "covered": 2
+  }
+ ],
+ "clocks": [
+  {
+   "spacing_hz": 12500000.074,
+   "lines": 25,
+   "tol_hz": 2925.0
+  },
+  {
+   "spacing_hz": 156248539.648,
+   "lines": 11,
+   "tol_hz": 2925.0
+  },
+  {
+   "spacing_hz": 122879998.439,
+   "lines": 7,
+   "tol_hz": 2925.0
+  }
+ ],
+ "products": [
+  {
+   "k": -12,
+   "db": 14.4,
+   "seen": 2
+  },
+  {
+   "k": -10,
+   "db": 34.9,
+   "seen": 2
+  },
+  {
+   "k": -9,
+   "db": 49.9,
+   "seen": 4
+  },
+  {
+   "k": -8,
+   "db": 26.6,
+   "seen": 2
+  },
+  {
+   "k": -6,
+   "db": 40.1,
+   "seen": 3
+  },
+  {
+   "k": -5,
+   "db": 59.0,
+   "seen": 11
+  },
+  {
+   "k": -4,
+   "db": 54.2,
+   "seen": 3
+  },
+  {
+   "k": -3,
+   "db": 46.0,
+   "seen": 2
+  },
+  {
+   "k": -2,
+   "db": 15.1,
+   "seen": 12
+  },
+  {
+   "k": 1,
+   "db": 22.5,
+   "seen": 29
+  },
+  {
+   "k": 2,
+   "db": 15.0,
+   "seen": 14
+  },
+  {
+   "k": 3,
+   "db": 72.4,
+   "seen": 17
+  },
+  {
+   "k": 4,
+   "db": 52.6,
+   "seen": 7
+  },
+  {
+   "k": 6,
+   "db": 42.8,
+   "seen": 3
+  },
+  {
+   "k": 7,
+   "db": 64.1,
+   "seen": 8
+  },
+  {
+   "k": 8,
+   "db": 30.2,
+   "seen": 2
+  },
+  {
+   "k": 9,
+   "db": 22.9,
+   "seen": 2
+  },
+  {
+   "k": 10,
+   "db": 37.7,
+   "seen": 2
+  },
+  {
+   "k": 12,
+   "db": 15.4,
+   "seen": 2
+  }
+ ],
+ "offsets": [
+  {
+   "d_hz": -2219772.3,
+   "db": 10.5,
+   "seen": 31,
+   "covered": 109
+  },
+  {
+   "d_hz": 2219772.3,
+   "db": 10.8,
+   "seen": 20,
+   "covered": 109
+  }
+ ],
+ "spread": [],
+ "leakage": {
+  "seen": 19,
+  "db": 18.0,
+  "max_offset_hz": 0.0
+ },
+ "looks": [
+  {
+   "fc_hz": 135300000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 8,
+   "leakage": 1,
+   "fixed": 1,
+   "product": 3,
+   "unexplained": 3
+  },
+  {
+   "fc_hz": 404600000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 41,
+   "fixed": 1,
+   "product": 9,
+   "sideband": 18,
+   "unexplained": 13
+  },
+  {
+   "fc_hz": 512300000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "product": 1,
+   "unexplained": 2
+  },
+  {
+   "fc_hz": 566100000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "product": 2,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 243000000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 17,
+   "fixed": 1,
+   "product": 4,
+   "sideband": 6,
+   "unexplained": 6
+  },
+  {
+   "fc_hz": 296900000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 15,
+   "leakage": 1,
+   "fixed": 1,
+   "product": 8,
+   "sideband": 2,
+   "unexplained": 3
+  },
+  {
+   "fc_hz": 189200000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 5,
+   "fixed": 1,
+   "product": 2,
+   "unexplained": 2
+  },
+  {
+   "fc_hz": 3581700000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 2,
+   "product": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3635600000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 2,
+   "product": 1,
+   "offset": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3689400000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 2,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1966200000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2020100000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 5,
+   "leakage": 1,
+   "fixed": 3,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1858500000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "leakage": 1,
+   "fixed": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1912400000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 3,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2397000000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 9,
+   "fixed": 2,
+   "product": 5,
+   "sideband": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2504700000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 1,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 2558600000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "product": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2612400000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 0,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2666300000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 1,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 620000000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 5,
+   "leakage": 1,
+   "product": 4,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 673800000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "leakage": 1,
+   "fixed": 1,
+   "product": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 727700000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 781500000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "leakage": 1,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 889200000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "leakage": 1,
+   "fixed": 1,
+   "product": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 943100000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 1,
+   "product": 2,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 955100000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 835400000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 845300000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 1,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2073900000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 1,
+   "fixed": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2127800000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 1,
+   "fixed": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2181600000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "leakage": 1,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 2235500000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "leakage": 1,
+   "fixed": 1,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 2289300000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "fixed": 1,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 1643100000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "fixed": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1697000000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 1,
+   "product": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1750800000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 1,
+   "fixed": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1804700000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 1,
+   "fixed": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3366300000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 0,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3420200000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 0,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3474000000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 0,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3527900000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 2,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3743300000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 1,
+   "offset": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3797100000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 1,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3851000000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 1,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3904800000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 2,
+   "product": 1,
+   "offset": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3958700000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 5,
+   "fixed": 2,
+   "product": 1,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4012500000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 2,
+   "product": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4066400000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "fixed": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3150900000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "leakage": 1,
+   "fixed": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3204800000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "leakage": 1,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3258600000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 1,
+   "fixed": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3312500000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 0,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4120200000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 2,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4174100000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 1,
+   "product": 1,
+   "offset": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4227900000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 5,
+   "fixed": 1,
+   "product": 2,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4281800000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "leakage": 1,
+   "fixed": 1,
+   "offset": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4335600000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 5,
+   "leakage": 1,
+   "fixed": 1,
+   "product": 1,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4389500000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 6,
+   "leakage": 1,
+   "fixed": 1,
+   "product": 2,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4443300000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 7,
+   "fixed": 2,
+   "product": 2,
+   "offset": 2,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 4497200000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 2,
+   "product": 1,
+   "offset": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4551000000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 0,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4604900000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 1,
+   "product": 1,
+   "offset": 1,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 4658700000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 0,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4712600000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 1,
+   "product": 1,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4766400000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 3,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4820300000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 3,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4874100000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 3,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4928000000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 8,
+   "fixed": 7,
+   "offset": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 4981800000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 6,
+   "fixed": 5,
+   "offset": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 5035700000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 6,
+   "fixed": 5,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1104600000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1158500000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "leakage": 1,
+   "fixed": 1,
+   "product": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1212300000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 6,
+   "fixed": 2,
+   "product": 4,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 996900000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 1,
+   "product": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1050800000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "leakage": 1,
+   "fixed": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1535400000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 2,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1589300000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 350700000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 29,
+   "fixed": 1,
+   "product": 4,
+   "sideband": 18,
+   "unexplained": 6
+  },
+  {
+   "fc_hz": 1266200000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 3,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1320000000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 2,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 1373900000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 2,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1427700000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 1481600000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 0,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 458400000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 7,
+   "product": 3,
+   "unexplained": 4
+  },
+  {
+   "fc_hz": 2720100000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2774000000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 1,
+   "product": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2827800000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 7,
+   "leakage": 1,
+   "fixed": 1,
+   "product": 4,
+   "offset": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2881700000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 3,
+   "fixed": 1,
+   "product": 1,
+   "offset": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2935500000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 1,
+   "fixed": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2989400000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3043200000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "product": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 3097100000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 2,
+   "fixed": 1,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2343200000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 5,
+   "leakage": 1,
+   "fixed": 2,
+   "product": 1,
+   "offset": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 2450900000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 1,
+   "product": 3,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 5089500000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 8,
+   "fixed": 6,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 5143400000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 6,
+   "fixed": 2,
+   "product": 1,
+   "offset": 1,
+   "sideband": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 5197200000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 4,
+   "fixed": 2,
+   "product": 1,
+   "offset": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 5251100000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 6,
+   "fixed": 5,
+   "product": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 5304900000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 7,
+   "fixed": 4,
+   "product": 1,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 5358800000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 5,
+   "fixed": 3,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 5412600000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 6,
+   "fixed": 5,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 5466500000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 8,
+   "fixed": 6,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 5520300000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 17,
+   "fixed": 10,
+   "product": 1,
+   "offset": 2,
+   "unexplained": 4
+  },
+  {
+   "fc_hz": 5574200000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 20,
+   "fixed": 15,
+   "product": 1,
+   "offset": 1,
+   "unexplained": 3
+  },
+  {
+   "fc_hz": 5628000000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 20,
+   "fixed": 17,
+   "product": 1,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 5681900000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 25,
+   "fixed": 21,
+   "product": 1,
+   "offset": 2,
+   "unexplained": 1
+  },
+  {
+   "fc_hz": 5735700000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 17,
+   "fixed": 14,
+   "offset": 2,
+   "sideband": 1,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 5789600000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 14,
+   "fixed": 12,
+   "offset": 2,
+   "unexplained": 0
+  },
+  {
+   "fc_hz": 5843400000.0,
+   "rate": 200000000.0,
+   "clock_hz": 200000000.0,
+   "lines": 19,
+   "fixed": 12,
+   "offset": 2,
+   "unexplained": 5
+  }
+ ],
+ "built": "2026-12-23",
+ "format": 1
+}
