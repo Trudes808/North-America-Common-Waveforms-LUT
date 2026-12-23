@@ -35,6 +35,10 @@ start of the PSS symbol) and its 240 subcarriers (absolute frequency), log10_p =
 N_cand of the whole search (search["log10_n_cand"]) and the >= 2 strong SSBs condition: over every SSB listed it is
 the result's bound (the best verified cell's).
 
+The block averaged over the whole recording (phase 14N, nacw/core/nr/accumulate.py): `NrFr1DlVerifier.verify_band` searches the raster positions
+of a band for a cell too weak to show block by block. The file pipeline asks for it on carriers of 3700-3980 and 2496-2690 MHz the search above left
+without a block (pipeline.emitters). Its result has one window event that carries the bound, never a decode: a verification at most.
+
 Sources: TS 38.211 V19.5.0 5.3.1 (CP), 7.4.2 (PSS / SSS), 7.4.1.4 (PBCH DM-RS), 7.4.3 (SSB layout, k_SSB); TS
 38.213 V19.5.0 4.1 (SSB cases A / B / C, L_max); TS 38.101-1 V19.7.0 5.4.3 (GSCN). Sequences from nacw.core.seq.nr
 (checked against srsRAN_4G pss_nr.c / sss_nr.c / dmrs_pbch.c).
@@ -48,6 +52,7 @@ import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.events import span_event
+from ...core.nr import accumulate as A
 from ...core.nr import ssb as S
 from ...core.types import OutOfSpan
 from ..base import Verifier
@@ -337,7 +342,37 @@ class NrFr1DlVerifier(Verifier):
         with >= MIN_SSB strong SSBs; the best cell."""
         if not events:
             return None
+        whole = [float(e.log10_p) for e in events if e.window and e.log10_p is not None]          # verify_band: one event, the whole bound
+        if whole:
+            return min(whole)
         return cell_bounds(events, float(search.get("log10_n_cand", 0.0)))
+
+    def verify_band(self, y, fs: float, fc: float, centres: list, t_start: float = 0.0) -> list:
+        """One result per SS/PBCH block centre (absolute Hz): the block averaged over all of the band y (n,) at fs around fc (core.nr.accumulate; the
+        centres share the band's one transform and are otherwise worked on alone). log10 Pfa pays for the candidates of the centre itself, not for the
+        other centres. Verified at <= -4 when both halves of the periods name the cell."""
+        out = []
+        for r in A.search_band(y, fs, fc, centres):
+            size = {"log10_n_cand": math.log10(max(r.n_cand, 1)), "n_cand": r.n_cand}
+            if r.log10_pfa is None:
+                out.append(self.result(None, evidence="no block to average", events=[], search=size))
+                continue
+            what = (f"PCI {r.pci} at 30 kHz (case C, L_max 8), index {r.ibar}, averaged in phase over {r.periods} periods of {r.period_s * 1e3:.0f} ms, "
+                    f"SSB centre {r.fc / 1e6:.3f} MHz (GSCN {gscn(r.fc)[0]}), log10 Pfa {r.log10_pfa:.1f}")
+            meas = {"best_pci": r.pci, "best_log10_pfa": round(r.log10_pfa, 1), "best_scs_hz": A.SCS, "candidates": r.n_cand}
+            if not r.verified:
+                why = "" if r.agree else "; the two halves of the periods name different cells"
+                out.append(self.result(None, score=-r.log10_pfa, evidence=f"best averaged block: {what}{why}", measurements=meas, events=[], search=size))
+                continue
+            idn = {"pci": r.pci, "nid1": r.pci // 3, "nid2": r.pci % 3}
+            half = 0.5 * S.SSB_SC * A.SCS
+            ev = span_event(t_start + r.t0, t_start + r.t1, r.fc, 2 * half, "SSB", log10_p=r.log10_pfa, group=(r.pci, A.SCS), identity=dict(idn),
+                            stats={"pci": r.pci, "scs_hz": A.SCS, "periods": r.periods}, window=True)
+            meas.update(idn, scs_hz=A.SCS, ssb_case="C", l_max=8, ssb_indices=[r.ibar], ssb_period_ms=r.period_s * 1e3, periods=r.periods, ssb_centre_hz=r.fc,
+                        gscn=gscn(r.fc)[0], clock_ppm=r.clock_ppm, averaged=True, cells=[r.pci])
+            out.append(self.result(r.log10_pfa, score=-r.log10_pfa, evidence=f"NR SSB: {what}", measurements=meas, handoff={"fc_hz": r.fc, **idn, "scs_hz": A.SCS},
+                                   events=[ev], search=size))
+        return out
 
     # phase 8F2: the native batched path (device engine). A row is one emission's cut (the box, at least 8 MHz, over
     # its first MAX_RECORD_S): rows of one rate, length, band and SSB-case class share one front end and one search

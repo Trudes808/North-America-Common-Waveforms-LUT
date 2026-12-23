@@ -13,7 +13,8 @@ and no track of its own settled it, the waveforms of the records of that band ar
     peak of the spectrum, because a strong station's skirts carry its own pilot 200 to 400 kHz away;
   * peaks (P25, DMR, FLEX, POCSAG): narrow peaks of the averaged spectrum inside the boxes;
   * cells (LTE, NR downlinks): LTE's PSS / SSS search on the 100 kHz raster, NR's SSB search on overlapping windows, and an
-    NB-IoT anchor beside each LTE carrier found; HD Radio beside each FM station found.
+    NB-IoT anchor beside each LTE carrier found; HD Radio beside each FM station found. On the C-band and 2.5 GHz records an NR
+    carrier whose block does not show in the first 0.1 s is searched for by averaging the block over the whole recording (phase 14N).
 
 The thresholds are the waveforms' own and the search over channels is paid for: log10 of the channels tried is added to
 every bound, log2 of it taken from every count of integrity bits, before the ladder (pipeline.confidence) reads them.
@@ -69,6 +70,9 @@ LTE_RASTER = 100e3
 LTE_EDGE = 0.54e6             # half of LTE's central six resource blocks
 LTE_CARRIERS_IN_BOUND = 15    # the carriers lte_downlink's own bound already counts
 NR_WINDOW, NR_STEP = 12e6, 4e6      # an SS/PBCH block at 30 kHz is 7.2 MHz wide: windows overlap by more than that
+NR_AVERAGED = ("cell_cband_tdd", "cell_2500_tdd")      # the records whose carriers are also searched for by averaging their block (_nr_averaged)
+NR_SPAN, NR_CUTS = 32e6, 4          # block centres this close together share one cut of the recording; so many cuts are held at once (0.5 GB each)
+HOW_AVERAGED = "search over the whole recording"
 LTE_WIDTHS = (1.08e6, 2.7e6, 4.5e6, 9.0e6, 13.5e6, 18.0e6)      # what 1.4 to 20 MHz carriers occupy
 PSD_N, PSD_FRAMES = 1 << 20, 16
 
@@ -447,6 +451,45 @@ def _nr(capiq, bands, entry_of, known: list[Emitter]) -> list[Emitter]:
     return out
 
 
+def _nr_averaged(capiq, bands, entry_of, known: list[Emitter]) -> list[Emitter]:
+    """NR carriers by their SS/PBCH block averaged over the whole recording (core.nr.accumulate): every raster position of the bands whose block does
+    not overlap that of a carrier already found. All positions are paid for. Verified at most: there is no decode."""
+    from ..core.nr import accumulate as A
+    from ..core.nr.ssb import SSB_SC
+    long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
+    if not bands or not hasattr(long, "channelizer") or long.duration < A.MIN_SECONDS:
+        return []
+    block = SSB_SC * A.SCS
+    centres = sorted({f for lo, hi in bands for f in A.band_centres(lo, hi) if abs(f - long.fc) + 0.5 * A.FS <= 0.5 * long.rate
+                      and not any(k.waveform == "nr_fr1_dl" and abs(k.fc - f) < block for k in known)})
+    groups: list[list[float]] = []
+    for f in centres:
+        if groups and f - groups[-1][0] <= NR_SPAN:
+            groups[-1].append(f)
+        else:
+            groups.append([f])
+    ver, device = registry.verifier("nr_fr1_dl"), stage_engine.current_engine() == "device"
+    ch = long.channelizer(None if long.backend in ("numpy", "cupy") else np)
+    out: list[Emitter] = []
+    for i in range(0, len(groups), NR_CUTS):
+        here = groups[i: i + NR_CUTS]
+        with blas_threads(1), stage_engine.stage_scope():
+            cuts = ch.extract_many([(0.5 * (g[0] + g[-1]), g[-1] - g[0] + A.FS, 1.0) for g in here])
+            for g in here:
+                y, fs, t0 = cuts.pop(0)
+                fc = long.fc + round((0.5 * (g[0] + g[-1]) - long.fc) / long.rate * CHUNK) * long.rate / CHUNK            # where the cut really lies
+                for f, v in zip(g, ver.verify_band(y if device else to_host(y), fs, fc, g, float(t0 or 0.0))):
+                    e = _judge("nr_fr1_dl", v, None, len(centres), entry_of(f), f, HOW_AVERAGED)
+                    if e is not None:
+                        out.append(e)
+                del y
+    kept: list[Emitter] = []
+    for e in sorted(out, key=lambda e: e.log10_pfa):
+        if all(abs(e.fc - k.fc) >= block for k in kept):
+            kept.append(e)
+    return kept
+
+
 def _nbiot(capiq, lte: list[Emitter]) -> list[Emitter]:
     out = []
     for c in lte:
@@ -544,6 +587,8 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
         for e in lte_all:
             _clip_to_band(e)
         nr = _nr(capiq, bands_of("nr_fr1_dl"), entry_of("nr_fr1_dl"), known)
+        weak = [b for e in by_wave["nr_fr1_dl"] if e["id"] in NR_AVERAGED for b in e["freq_ranges_hz"]]
+        nr += _nr_averaged(capiq, _inside(runs, weak), entry_of("nr_fr1_dl"), known + nr)
         found += nr
         for e in [k for k in known if k.waveform == "nr_fr1_dl"] + nr:
             scs = float((e.v.measurements or {}).get("scs_hz", 15e3)) if e.v is not None else 15e3
@@ -639,7 +684,8 @@ def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, 
       * the track is always on, emitters of the record were placed in the look within the track's boxes, and they do not fill the box
         (`fills`: a column of padding, none counted narrower than the detector's step). Not for a trunked or paging channel the ladder
         settled on the track itself: those are not in the list of emitters, which holds what the search found.
-    Returns how many boxes changed."""
+    A box only a carrier found by averaging its block fills (`_nr_averaged`) is no more than verified, whatever confirmed the track elsewhere: that
+    carrier was not decoded. Returns how many boxes changed."""
     ranges = {e["id"]: e.get("freq_ranges_hz") or [] for e in library["entries"] if not e.get("relative_to_capture_center")}
     settled = {r["track"] for r in rows if r.get("label_source") != HOW_EMITTER and r.get("_class") is not None and r["_class"].waveform_id in PEAKS}
     n = 0
@@ -656,6 +702,12 @@ def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, 
             if ok and b.how == HOW_INHERITED[0] and tid not in settled:
                 es = [replace(e, f_lo=e.f_lo - col, f_hi=e.f_hi + col) for e in emitters or [] if e.entry.get("id") == b.entry and e.f_hi > t_lo and e.f_lo < t_hi]
                 ok = not es or fills(es, lo, hi, STEP_BINS * col)
+                sure = [e for e in es if e.source != HOW_AVERAGED]
+                if ok and len(sure) < len(es) and b.level > Level.VERIFIED and not fills(sure, lo, hi, STEP_BINS * col):
+                    e = min((e for e in es if e.source == HOW_AVERAGED), key=lambda e: e.log10_pfa)
+                    bs[i] = replace(b, label="~" + e.label, level=Level.VERIFIED, confidence=e.confidence,
+                                    evidence=f"{b.evidence}; here the carrier at {e.fc / 1e6:.4f} MHz, verified by its averaged block")
+                    n += 1
             if not ok:
                 bs[i] = replace(b, label="signal", level=Level.DETECTED, confidence=0.0, waveform="", entry="", how="none",
                                 evidence="outside the emitter that labelled its track")
