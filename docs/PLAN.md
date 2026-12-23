@@ -455,7 +455,7 @@ included. A recording that fits one pass is untouched; `--first-part-only` resto
 leakage of its oscillator at the tuned frequency and the phase-noise skirt about it (`receiver_dc_spur`), and the lines it shows with nothing on its
 port (`receiver_clock_line`), known only from a profile of that radio. *Clock interference* (`how = clock interference`): a clock heard through the
 port or made in the receiver, source unknown, recognised by its own properties: harmonics of one clock, lines every 31 to 35 kHz (a
-spread-spectrum clock), a comb of about 1 MHz (`clock_interference`, `receiver_spur_comb`). The clocks of the bench in Austin are listed in
+spread-spectrum clock), a comb of about 1 MHz (`clock_interference`, `receiver_spur_comb`). The clocks heard on the bench where the wide looks were recorded are listed in
 `clock_interference.yaml` as a description of that site, used for its radios only. A box such a line explains, which no stage verified, takes the label as a
 best guess and never more. A stage-1 guess at something that comes in bursts of 0.2 ms
 or more is withdrawn from a box with nothing of its own in it.
