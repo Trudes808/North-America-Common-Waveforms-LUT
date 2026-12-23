@@ -114,14 +114,14 @@ class Channelizer:
 
     # ------------------------------------------------------------------------------------------- constructors
     @classmethod
-    def from_file(cls, path, dtype: str, rate: float, fc: float, **kw) -> "Channelizer":
+    def from_file(cls, path, dtype: str, rate: float, fc: float, start: int = 0, **kw) -> "Channelizer":
         """Memory-map a raw IQ file (SigMF datatypes ci16_le, cf32_le, also cf64_le, ci8 and the un-suffixed
-        aliases). Only the first `max_samples` samples are used, as in the legacy reader."""
+        aliases). Only the first `max_samples` samples from sample `start` on are used, as in the legacy reader."""
         if dtype not in DTYPES:
             raise ValueError(f"unsupported IQ datatype {dtype!r} (supported: {', '.join(DTYPES)})")
         np_t, per = DTYPES[dtype]
         path = Path(path)
-        mm = np.memmap(path, dtype=np_t, mode="r")
+        mm = np.memmap(path, dtype=np_t, mode="r")[max(0, int(start)) * per:]
         return cls(mm, rate, fc, per, path=path, dtype=dtype, **kw)
 
     @classmethod

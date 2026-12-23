@@ -24,6 +24,10 @@ decode summary, the SDW summary) is compared; a changed row is put in one catego
     longer settles the track on a small part of it";
   * phase 10W: "emitters: a track ... takes the label of the emitters inside it" (pipeline.emitters, label_source
     emitters), "emitters: unlabelled boxes ... become candidate estimates" (only signal boxes moved, to candidate);
+  * phase 11A: "receiver artefact: the track takes the label ..." (pipeline.artefacts, label_source "receiver artefact"),
+    "receiver artefact or licensed band: boxes without a verified label become best guesses" (only the box counts of candidates and
+    signal boxes moved, and a phase-11A label is among the box labels);
+    "inherited label: boxes of the track off the emitter ... are open detections" (emitters.keep_inside);
   * "other" (anything else: listed in full, should be empty).
 --follow names an earlier changes file: every row of its section "label from its boxes: was unlabelled or candidate"
 is listed with the baseline's and the run's label, the confirmed boxes and the run's label_share and box_contains.
@@ -48,6 +52,7 @@ from tests._helpers import (BOX_COLUMNS, LADDER_COLUMNS, batch_normalized, box_s
 LEVELS = ("confirmed", "verified", "candidate", "detected")
 RANK = {"detected": 0, "candidate": 1, "verified": 2, "confirmed": 3}
 TEXT = ("integrity_bits", "verified_by", "decode_summary", "payload", "encryption", "decoded")
+PHASE11A = ("receiver_clock_line", "spur_comb", "DC_spur_LO_leakage")
 SUMMARY_WAVEFORMS = {"lte_downlink", "fm_broadcast", "bluetooth_classic", "ble_beacons_trackers", "atsc_tv"}
 
 
@@ -61,7 +66,18 @@ def category(old: dict, new: dict, cols: list[str]) -> str | None:
         return None
     if new.get("label_source") == "emitters":
         return "emitters: a track nothing labelled (or a candidate) takes the label of the emitters inside it"
+    if new.get("label_source") == "receiver artefact":
+        return ("receiver artefact: the track takes the label of the receiver's line its boxes lie on; before: "
+                + ("no label" if old.get("level") in ("detected", "") else "a stage-1 guess"))
+    if set(diff) <= {"boxes_candidate", "boxes_detected", "box_labels"} and any(x in new.get("box_labels", "") and x not in old.get("box_labels", "")
+                                                                                for x in PHASE11A):
+        return "receiver artefact or licensed band: boxes without a verified label become best guesses"
     n = lambda r, k: int(r.get(k) or 0)  # noqa: E731
+    if set(diff) <= {"boxes_confirmed", "boxes_verified", "boxes_candidate", "boxes_detected", "box_labels"} and n(new, "boxes_detected") > n(old, "boxes_detected"):
+        return "inherited label: boxes of the track off the emitter that labelled it are open detections"
+    if set(diff) <= {"boxes_candidate", "boxes_detected", "box_labels"} and n(new, "boxes_candidate") > n(old, "boxes_candidate") \
+            and "cellular_uplink" in new.get("box_labels", ""):
+        return "receiver artefact or licensed band: boxes without a verified label become best guesses"
     if set(diff) <= {"boxes_candidate", "boxes_detected", "box_labels"} and n(new, "boxes_candidate") > n(old, "boxes_candidate") \
             and n(new, "boxes_candidate") + n(new, "boxes_detected") == n(old, "boxes_candidate") + n(old, "boxes_detected"):
         return "emitters: unlabelled boxes inside a verified emitter become candidate estimates"

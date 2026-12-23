@@ -131,7 +131,8 @@ def derive_planned(p: dict, folder: Path) -> Path:
     src = next(x for x in discover(None, 100e6) if x.id == p["source"])
     m = json.loads(next(Path(src.data_root).glob("*.sigmf-meta")).read_text())
     cap = CaptureIQ(Path(src.data_root) / f"{src.stem}.sigmf-data", m["global"]["core:datatype"], src.rate, src.fc)
-    return dl.write_look(dl.derive(cap, p["fc"], p["rate"], 0.0, p["seconds"]), p["fc"], p["rate"], folder, dl.name_of(p["fc"], p["rate"], p["id"]), p["source"])
+    return dl.write_look(dl.derive(cap, p["fc"], p["rate"], 0.0, p["seconds"]), p["fc"], p["rate"], folder, dl.name_of(p["fc"], p["rate"], p["id"]), p["source"],
+                         dl.radio_extra(cap))
 
 
 def make_pins(work: Path, device: str) -> None:

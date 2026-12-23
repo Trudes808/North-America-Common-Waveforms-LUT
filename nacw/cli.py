@@ -64,7 +64,8 @@ def cmd_classify(a) -> int:
         with mb.engine(a.measure), stage_engine.engine(a.stages), grouped.ladder(a.ladder):
             tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode,
                                                            a.max_decode_tracks, band_evidence=a.band_evidence,
-                                                           box_estimates=not a.no_box_estimates, emitters=not a.no_emitters)
+                                                           box_estimates=not a.no_box_estimates, emitters=not a.no_emitters,
+                                                           whole=not a.first_part_only, artefacts=not a.no_artefacts)
             all_rows.extend(rows)
             cap["tracks_"] = tracks
             if a.split_wide:
@@ -143,6 +144,12 @@ def add_classify(sub) -> None:
     ap.add_argument("--no-emitters", action="store_true",
                     help="do not search the channels inside merged and unlabelled boxes for stations, cells and narrowband carriers "
                          "(pipeline.emitters; lut_emitters.csv)")
+    ap.add_argument("--first-part-only", action="store_true",
+                    help="analyse only the first 64 Mi samples of a longer recording (the behaviour before phase 11A; by default the "
+                         "whole recording is gone through in windows, pipeline.windows)")
+    ap.add_argument("--no-artefacts", action="store_true",
+                    help="leave open the boxes no stage labelled that lie on the receiver's own lines (default: a best guess at receiver_clock_line, "
+                         "spur_comb or DC_spur_LO_leakage, pipeline.artefacts) or are bursts in a band licensed to one service (pipeline.leftovers)")
     ap.add_argument("--measure", choices=mb.ENGINES, default=None,
                     help="SDW measurement: batch (all tracks at once, NumPy or CuPy per NACW_BACKEND) or legacy (measure_track "
                          "per track); default $NACW_MEASURE, else batch")

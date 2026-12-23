@@ -1,0 +1,470 @@
+"""Receiver artefacts of a look (phase 11A): the steady lines of clocks, the centre leakage and the radio's band edge.
+
+A detector marks everything that stands above the noise, and on the 44 recorded wide looks more than a third of the boxes nothing
+labelled lay on lines that are no emission of a service: the radio's own clock tree, the clocks of the machines beside it, the
+leakage of its local oscillator. They are recognised in the averaged spectrum of the whole look, where a line that is
+always there stands out by 10 to 70 dB, and by where they lie: on multiples of a clock (library record receiver_clock_line,
+`clock_grids`), on a regular comb of about 1 MHz (receiver_spur_comb), or at the tuned centre (receiver_dc_spur).
+
+`find_lines(iq)` lists the steady lines; `Grids` names the clock of a frequency; `fit_comb` finds the comb. `measure_box` measures
+one detector box in the recording. `label_open` gives a box that every other rule left open the artefact's label as a
+best guess (CANDIDATE, never more) when the line explains it:
+  * the box covers the line and holds no burst: its band carried the same power just before and after it (`on_db`), and in the
+    averaged spectrum lines of the named kinds hold at least LINE_SHARE of the box's power above the noise; or
+  * the line itself holds LINE_SHARE of the box's power during the box (a clock that is switched on and off).
+A box that a stage verified or confirmed is never touched, and one that verified events cross only by the second rule, so an emission on top of a clock line keeps
+its label. A guess stage 1 made about the box's track, from its width, place and timing alone, gives way.
+"""
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import numpy as np
+
+from ..core.types import Level
+
+NFFT, TRANSFORMS, MIN_TRANSFORMS = 1 << 19, 240, 32
+NEAR_HZ, NEAR_BINS = 6e3, 16         # a line also stands out from the spectrum this close to it: a narrowband carrier is all shoulders
+BLOCK = 512                       # bins of the local noise reference (its median)
+LINE_DB = 7.0                     # a steady line stands this far above it in the average
+STEADY_DB = 4.0                   # ... and its mean of dB is within this of the dB of its mean (noise: 2.5; a burst: tens)
+LINE_BINS, LINE_HZ = 4, 600.0        # ... and is no wider than this at a quarter of its power (the window's own width there is 2 bins)
+SAME_LINE_HZ = 4e3                # peaks closer than this are one line
+CENTRE_COLUMNS = 1.5              # the centre leakage lies within this many detector columns of the tuned frequency
+CENTRE_LINE_HZ = 2e3              # the leakage is a line on a cusp of flicker noise: this wide at a quarter of its power (a 4800 Bd FSK: 3 kHz)
+CENTRE_MAX_COLUMNS = 8.0          # ... in a box at most this wide
+COMB_SPACING = (0.995e6, 1.005e6)
+COMB_MIN_TEETH = 12
+SSC_SPACING, SSC_WINDOW, SSC_MIN_LINES, SSC_FILL = (30.8e3, 35.0e3), 4e6, 12, 0.3
+LINE_SHARE = 0.4
+STEADY_ON_DB = 1.0                # a box with no more power than its band had just before and after holds no burst
+STEADY_SIGMA = 8.0                # ... nor does one whose step in power is within this many standard deviations of noise (the detector
+                                  # keeps the largest of some 10^6 cells: 5 are reached by chance)
+MAX_LINE_BOX_HZ = 15e6            # a wider box is not a line's
+LINE_COLUMNS = 24                 # ... nor one with more detector columns per named line in it (a line's box is 3 to 20 columns wide; a 10 MHz
+                                  # box of Wi-Fi at 50 MSps with two clock lines in it has 100 per line)
+GUESS = 0.9                       # confidence of a named line's label
+HOW_ARTEFACT = "receiver artefact"
+
+
+@dataclass
+class Line:
+    f: float
+    db: float                     # above the local noise, in bins of the averaged spectrum
+    width: float                  # Hz at a quarter of its power
+    kind: str = ""                # "centre", "comb", "clock" or "" (steady, but of no known source)
+    name: str = ""
+    narrow: bool = True           # an unmodulated line; else a hump of some kHz, a line's only as a tooth of a comb (a clock that jitters)
+    spacing: float = 0.0          # of a spread-spectrum clock's lines: the power between two of them is its own
+
+
+# ------------------------------------------------------------------------------------------------ the averaged spectrum
+class Average:
+    """The averaged fine spectrum of a look: TRANSFORMS transforms of NFFT samples spread over it (NumPy on every engine).
+    P: mean power per bin; base: the local noise reference; steady: dB between the mean and the geometric mean."""
+
+    def __init__(self, iq, nfft: int = NFFT, transforms: int = TRANSFORMS):
+        import scipy.fft as sf
+        n = min(nfft, 1 << int(math.floor(math.log2(max(iq.n_total // MIN_TRANSFORMS, 1024)))))
+        k = max(1, min(transforms, iq.n_total // n))
+        w = np.hanning(n).astype(np.float32)
+        acc, lg = np.zeros(n), np.zeros(n)
+        for s in np.linspace(0, iq.n_total - n, k).astype(int):
+            X = sf.fft(iq.read(int(s), n) * w)
+            p = X.real.astype(np.float64) ** 2 + X.imag.astype(np.float64) ** 2
+            acc += p
+            lg += np.log10(p + 1e-12)
+        self.P = np.fft.fftshift(acc) / k
+        self.steady = 10 * (np.log10(self.P + 1e-12) - np.fft.fftshift(lg) / k)
+        self.k = k
+        self.n, self.df, self.f0, self.fc, self.rate = n, iq.rate / n, iq.fc - 0.5 * iq.rate, iq.fc, iq.rate
+        b = max(8, min(BLOCK, n // 16))
+        m = n // b * b
+        base = np.median(self.P[:m].reshape(-1, b), axis=1)
+        self.base = np.concatenate([np.repeat(base, b), np.full(n - m, base[-1])])
+
+    def index(self, f: float) -> int:
+        return int(np.clip(round((f - self.f0) / self.df), 0, self.n))
+
+    def share(self, lo: float, hi: float, bands: list) -> float:
+        """The fraction of the power above the noise in [lo, hi] that lies in `bands`. The noise is the 20th percentile of the
+        local references of the box's surroundings (three widths, at least 5 MHz), so a hump under the box counts."""
+        a, b = self.index(lo), max(self.index(hi), self.index(lo) + 1)
+        w = max(3 * (hi - lo), 5e6)
+        ref = float(np.percentile(self.base[self.index(lo - w): self.index(hi + w)], 20))
+        spread = 1.0 + 2.0 / math.sqrt(self.k)                # the average's own ripple is not power above the noise
+        ex = np.maximum(self.P[a:b] - ref * spread, 0.0)
+        tot = float(ex.sum())
+        if tot <= 0:
+            return 0.0
+        m = np.zeros(b - a, dtype=bool)
+        for x, y in bands:
+            i, j = self.index(max(x, lo)) - a, self.index(min(y, hi)) - a
+            if y > lo and x < hi:
+                m[max(i, 0): max(j, i + 1)] = True
+        return float(ex[m].sum()) / tot
+
+
+def find_lines(av: Average, line_db: float = LINE_DB) -> list[Line]:
+    """The steady lines of the averaged spectrum, by frequency; and its steady humps of some kHz (`narrow` False)."""
+    s = 10 * np.log10(np.maximum(av.P, 1e-20) / np.maximum(av.base, 1e-20))
+    near = np.maximum(np.roll(s, 1), np.roll(s, -1))
+    pk = np.flatnonzero((s >= line_db) & (av.steady <= STEADY_DB) & (s >= near))
+    out: list[Line] = []
+    taken = np.zeros(av.n, dtype=bool)
+    r = max(1, int(SAME_LINE_HZ / av.df))
+    h = max(NEAR_BINS, int(NEAR_HZ / av.df))
+    for i in pk[np.argsort(-s[pk])]:
+        if taken[i]:
+            continue
+        alone = av.P[i] >= 10 ** (line_db / 10) * np.median(av.P[max(0, i - h): i + h + 1])
+        a = b = int(i)
+        while a > 0 and s[a - 1] > s[i] - 6 and i - a < 6 * r:
+            a -= 1
+        while b < av.n - 1 and s[b + 1] > s[i] - 6 and b - i < 6 * r:
+            b += 1
+        taken[max(0, min(a, i - r)): max(b, i + r) + 1] = True
+        narrow = bool(alone and b - a + 1 <= max(LINE_BINS, LINE_HZ / av.df))
+        f = float(i) if narrow else 0.5 * (a + b)
+        out.append(Line(av.f0 + f * av.df, float(s[i]), (b - a + 1) * av.df, narrow=narrow))
+    return sorted(out, key=lambda x: x.f)
+
+
+# ------------------------------------------------------------------------------------------------ what a line belongs to
+def radio_of(meta: dict) -> str:
+    """"n320", "x410", ... of a recording's SigMF global object ("" when it does not say)."""
+    g = meta.get("global", meta)
+    text = f"{g.get('argus:radio', '')} {g.get('core:hw', '')}".lower()
+    return next((r for r in ("n320", "n310", "x410", "x310") if r in text), "")
+
+
+def radio_of_recording(data_path) -> str:
+    p = Path(data_path)
+    try:
+        return radio_of(json.loads(p.with_name(p.name[: -len("-data")] + "-meta").read_text()))
+    except (OSError, json.JSONDecodeError):
+        return ""
+
+
+class Grids:
+    """The clock grids of the library (receiver_clock_line.clock_grids) that apply to one radio; none for a recording that does not
+    say what recorded it (a grid is a measurement of these receivers on their bench, not a law)."""
+
+    def __init__(self, library: dict, radio: str):
+        e = next((x for x in library["entries"] if x.get("clock_grids")), None)
+        self.entry = e
+        self.usable = float(((e or {}).get("usable_hz") or {}).get(radio, 0.0))
+        self.fixed = [float(f) for f in ((e or {}).get("fixed_lines_hz") or {}).get(radio, [])]
+        self.grids = [g for g in (e or {}).get("clock_grids", []) if radio and g["radio"] in ("any", radio)]
+
+    def bands(self, lo: float, hi: float) -> list[tuple[float, float, dict]]:
+        """The spread-spectrum clocks' bands that meet [lo, hi]."""
+        out = []
+        for g in self.grids:
+            if g.get("spread_ppm"):
+                s = g["spacing_hz"]
+                for k in range(max(1, int(lo / s)), int(hi / s) + 2):
+                    w = k * s * 0.5e-6 * g["spread_ppm"]
+                    if k * s + w > lo and k * s - w < hi:
+                        out.append((k * s - w, k * s + w, g))
+        return out
+
+    def name(self, f: float, df: float) -> str:
+        """The grid a line at f (resolved to df) lies on, "" for none; a spread clock's band counts."""
+        for g in self.grids:
+            s = g["spacing_hz"] * (1 + g.get("ppm", 0.0) * 1e-6)
+            k = round(f / s)
+            if k >= 1 and abs(f - k * s) <= max(1.0 * df, (g["tol_ppm"] + 0.5 * g.get("spread_ppm", 0.0)) * 1e-6 * f):
+                return f"{g['name']} x {k}"
+        if any(abs(f - x) <= 20e3 for x in self.fixed):
+            return "known spur of the radio x 1"
+        return ""
+
+
+    def folded(self, f: float, df: float, fc: float, rate: float) -> str:
+        """The grid of a line beyond the radio's usable band, read where it folded in from: one rate away, past the other edge."""
+        if not self.usable or abs(f - fc) <= 0.5 * self.usable:
+            return ""
+        g = self.name(f - math.copysign(rate, f - fc), df)
+        return f"{g}, folded at the converter" if g else ""
+
+
+def fit_comb(lines: list[Line], df: float) -> tuple[float, float, list[Line]] | None:
+    """(spacing, offset, teeth) of a regular comb of about 1 MHz among the lines: COMB_MIN_TEETH or more distinct teeth within a
+    run at least half full, and three times as many as chance puts there. None without one."""
+    f = np.array([x.f for x in lines if not x.kind])
+    if len(f) < COMB_MIN_TEETH:
+        return None
+    best = None
+    tol = max(4e3, 1.5 * df)
+    for sp in np.arange(COMB_SPACING[0], COMB_SPACING[1] + 1, 50.0):
+        ph = np.sort(f % sp)
+        ph2 = np.concatenate([ph, ph + sp])
+        n = np.searchsorted(ph2, ph + 2 * tol, side="right") - np.arange(len(ph))
+        i = int(n.argmax())
+        if best is None or n[i] > best[0]:
+            best = (int(n[i]), float(sp), float(ph[i] + tol) % sp)
+    n, sp, off = best
+    k = np.round((f - off) / sp)
+    m = np.abs(f - off - k * sp) <= 1.5 * tol
+    teeth = len(set(k[m].astype(int).tolist()))
+    if teeth < COMB_MIN_TEETH or teeth < 0.5 * (np.ptp(k[m]) + 1) or teeth < 3 * len(f) * 3 * tol / sp:
+        return None
+    A = np.vstack([np.ones(int(m.sum())), k[m]]).T
+    off, sp = np.linalg.lstsq(A, f[m], rcond=None)[0]
+    k = np.round((f - off) / sp)
+    on = {float(x) for x in f[np.abs(f - off - k * sp) <= 1.5 * tol]}
+    return float(sp), float(off), [x for x in lines if x.f in on]
+
+
+def fit_spread_clocks(lines: list[Line], df: float) -> list[tuple[float, float, float, list[Line]]]:
+    """Spread-spectrum clocks among the unnamed lines: [(f_lo, f_hi, spacing, lines)]. A clock swept by the 30 to 34 kHz triangle
+    that computer clocks use is a hump of steady lines one modulation rate apart. In a window of SSC_WINDOW at least SSC_MIN_LINES lines
+    must agree on one spacing of 30.8 to 35 kHz: their phasors at that spacing add up to a Rayleigh power of 10 or more and of 0.6 of
+    their number (random lines reach 10 once in e^10 spacings), and fill SSC_FILL of the places between the first and the last (stations
+    200 kHz apart are on every sixth place of 33.3 kHz). Of no service: its rasters are multiples of 6.25 or 15 kHz."""
+    if df > 2.5e3:
+        return []
+    ls = [x for x in lines if not x.kind and x.narrow]
+    f = np.array([x.f for x in ls])
+    sp = np.arange(SSC_SPACING[0], SSC_SPACING[1], 0.08 * SSC_SPACING[0] ** 2 / SSC_WINDOW)
+    runs: list = []
+    lo = f[0] if len(f) else 0.0
+    while len(f) and lo <= f[-1]:
+        i, j = np.searchsorted(f, [lo, lo + SSC_WINDOW])
+        if j - i >= SSC_MIN_LINES:
+            ph = np.exp(2j * np.pi * (f[i:j, None] - f[i]) / sp[None, :])
+            tot = ph.sum(axis=0)
+            z = np.abs(tot) ** 2 / (j - i)
+            k = int(z.argmax())
+            if z[k] >= max(10.0, 0.6 * (j - i)):
+                on = np.flatnonzero(np.cos(np.angle(ph[:, k]) - np.angle(tot[k])) > 0.7) + i
+                places = np.unique(np.round((f[on] - f[on[0]]) / sp[k])).size
+                if places < max(SSC_MIN_LINES / 2, SSC_FILL * ((f[on[-1]] - f[on[0]]) / sp[k] + 1)):
+                    lo += 0.5 * SSC_WINDOW
+                    continue
+                runs.append((float(f[on[0]]), float(f[on[-1]]), float(sp[k]), [ls[q] for q in on]))
+        lo += 0.5 * SSC_WINDOW
+    return runs
+
+
+def name_lines(lines: list[Line], av: Average, grids: Grids, column_hz: float) -> list[Line]:
+    """Sets every line's kind and name, where a rule gives one: the centre, a clock grid, the comb."""
+    for x in lines:
+        if (x.narrow or x.width <= CENTRE_LINE_HZ) and abs(x.f - av.fc) <= max(3 * av.df, 2e3):
+            x.kind, x.name = "centre", "local oscillator leakage at the tuned frequency"
+            continue
+        g = (grids.name(x.f, av.df) or grids.folded(x.f, av.df, av.fc, av.rate)) if x.narrow else ""
+        if g:
+            x.kind, x.name = "clock", g
+    c = fit_comb(lines, av.df)
+    if c is not None:
+        for x in c[2]:
+            x.kind, x.name = "comb", f"comb of {c[0] / 1e6:.4f} MHz, {len(c[2])} teeth"
+    for _, _, sp, ls in fit_spread_clocks(lines, av.df):
+        for x in ls:
+            x.kind, x.name, x.spacing = "clock", f"spread-spectrum clock, lines every {sp / 1e3:.1f} kHz", sp
+    return lines
+
+
+# ------------------------------------------------------------------------------------------------ one box in the recording
+def psd(iq, start: int, n: int, nfft: int, segments: int = 4) -> np.ndarray | None:
+    """Power per bin (fft-shifted, per unit of window energy) of [start, start + n), averaged over up to `segments` places."""
+    import scipy.fft as sf
+    if start < 0 or start + n > iq.n_total or n < 256:
+        return None
+    k = 1 if n <= nfft else min(segments, max(1, n // nfft))
+    m = min(n, nfft)
+    w = np.hanning(m).astype(np.float32)
+    acc = np.zeros(nfft)
+    for s in np.linspace(start, start + n - m, k).astype(int):
+        X = sf.fft(iq.read(int(s), m) * w, nfft)
+        acc += X.real.astype(np.float64) ** 2 + X.imag.astype(np.float64) ** 2
+    return np.fft.fftshift(acc) / (k * float((w ** 2).sum()))
+
+
+def _db(x: float, y: float) -> float:
+    return round(10 * math.log10(max(x, 1e-20) / max(y, 1e-20)), 2)
+
+
+def measure_box(iq, t0: float, t1: float, f_lo: float, f_hi: float, bin_hz: float, row_s: float, max_fft: int = 1 << 20) -> dict:
+    """What the recording holds under one box (tools/unlabelled_account.py lists the fields): snr_db, on_db, left_db, right_db,
+    line_share, line_hz, rbw_hz, obw_hz, obw_fc_hz, mirror_db, around_on_db, band_db."""
+    r, fc = iq.rate, iq.fc
+    n = int(round((t1 - t0) * r))
+    nfft = int(min(max_fft, max(4096, 1 << math.ceil(math.log2(max(n, 2))))))
+    s = int(round(t0 * r))
+    P = psd(iq, s, n, nfft)
+    if P is None:
+        return {}
+    df = r / nfft
+
+    def ix(f):
+        return int(np.clip(round((f - fc) / df + nfft / 2), 0, nfft))
+    a, b = ix(f_lo), max(ix(f_hi), ix(f_lo) + 1)
+    w = f_hi - f_lo
+    out: dict = {"rbw_hz": round(r / min(n, nfft), 1)}
+    around = max(5 * w, 10e6)
+    lo, hi = ix(f_lo - around), ix(f_hi + around)
+    c = max(1, int(bin_hz / df / 2))                      # half a detector column: the percentile is one of means
+    q = P[lo: lo + (hi - lo) // c * c].reshape(-1, c).mean(axis=1)
+    floor = float(np.percentile(q, 20)) if len(q) else 0.0
+    pin = float(P[a:b].mean())
+    out["snr_db"] = _db(pin, floor)
+    side = max(w, 3 * bin_hz)
+    for k, x, y in (("left_db", f_lo - bin_hz - side, f_lo - bin_hz), ("right_db", f_hi + bin_hz, f_hi + bin_hz + side)):
+        i, j = ix(x), ix(y)
+        out[k] = _db(float(P[i:j].mean()), pin) if j - i >= max(1, int(bin_hz / df)) else ""
+    ex = np.maximum(P[a:b] - floor, 0.0)
+    tot = float(ex.sum())
+    if tot > 0:
+        i = int(ex.argmax())
+        out["line_share"] = round(float(ex[max(0, i - 1): i + 2].sum()) / tot, 3)
+        out["line_hz"] = round(fc + (a + i - nfft / 2) * df, 1)
+        cs = np.cumsum(ex) / tot
+        x, y = int(np.searchsorted(cs, 0.05)), int(np.searchsorted(cs, 0.95))
+        out["obw_hz"], out["obw_fc_hz"] = round((y - x + 1) * df, 1), round(fc + (a + 0.5 * (x + y) - nfft / 2) * df, 1)
+    i, j = ix(2 * fc - f_hi), max(ix(2 * fc - f_lo), ix(2 * fc - f_hi) + 1)
+    out["mirror_db"] = _db(float(P[i:j].mean()), pin)
+    gap = int(2 * row_s * r)
+    m = int(np.clip(n, 256, nfft))
+    near = [p for p in (psd(iq, s - gap - m, m, nfft), psd(iq, s + n + gap, m, nfft)) if p is not None]
+    if near:
+        out["on_db"] = _db(pin, min(float(p[a:b].mean()) for p in near))
+        x, y = ix(f_lo - 10e6), ix(f_hi + 10e6)               # the 10 MHz on both sides, without the box and a column beside it
+        g = int(bin_hz / df)
+        sides = lambda p: float(np.concatenate([p[x: max(x, a - g)], p[min(y, b + g): y]]).mean()) if (a - g > x or b + g < y) else 0.0  # noqa: E731
+        if sides(P) > 0:
+            out["around_on_db"] = _db(sides(P), min(sides(p) for p in near))
+        out["band_db"] = _db(float(P.mean()), min(float(p.mean()) for p in near))
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ the labels
+@dataclass
+class Artefacts:
+    """The artefacts of one look: the average, its lines (named where a rule names them) and the grids."""
+
+    av: Average
+    lines: list[Line]
+    grids: Grids
+
+    @classmethod
+    def of(cls, iq, library: dict, radio: str, column_hz: float) -> "Artefacts":
+        av = Average(iq)
+        g = Grids(library, radio)
+        return cls(av, name_lines(find_lines(av), av, g, column_hz), g)
+
+    def in_box(self, lo: float, hi: float, column_hz: float) -> tuple[list[Line], list[tuple[float, float]], float]:
+        """(the named lines in [lo, hi], strongest first; their bands; the share of the box's average power they hold)."""
+        ls = sorted((x for x in self.lines if x.kind and lo <= x.f <= hi), key=lambda x: -x.db)
+        bands = [(x.f - h, x.f + h) for x in ls for h in [max(2 * self.av.df, x.width, 0.55 * x.spacing)]]
+        for a, b, g in self.grids.bands(lo, hi):
+            if self.av.share(lo, hi, [(a, b)]) >= 0.2:                    # the spread clock is really there
+                bands.append((a, b))
+                ls.append(Line(0.5 * (a + b), 0.0, b - a, "clock", f"{g['name']} x {round(0.5 * (a + b) / g['spacing_hz'])} (spread spectrum)"))
+        return ls, bands, (self.av.share(lo, hi, bands) if bands else 0.0)
+
+
+def is_centre(lo: float, hi: float, fc: float, column_hz: float) -> bool:
+    """Is the box the tuned centre's: around it and narrow."""
+    c = 0.5 * (lo + hi)
+    return lo - 0.5 * column_hz <= fc <= hi + 0.5 * column_hz and hi - lo <= CENTRE_MAX_COLUMNS * column_hz and abs(c - fc) <= max(CENTRE_COLUMNS * column_hz, 0.25 * (hi - lo))
+
+
+def sigma_of(on_db: float, bandwidth_hz: float, seconds: float) -> float:
+    """The step in power `on_db` of a box in standard deviations of the noise's own (time x bandwidth independent values)."""
+    return (10 ** (on_db / 10) - 1) * math.sqrt(max(bandwidth_hz * seconds, 1.0))
+
+
+def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, seconds: float = 0.0,
+             labelled: bool = False, holds: bool = False) -> tuple[str, str] | None:
+    """(kind, why) of the artefact that explains a box of this length measured as `m` (measure_box), or None (module docstring).
+    `labelled`: the box carries stage 1's guess, which the leakage at the centre replaces only when the average has an unmodulated line
+    there and the box peaks on it or holds no burst, or when the line holds the box's power (a narrowband emission tuned to the centre peaks
+    there too, but is no line). `holds`: verified events cross the box: only a line that holds the box's
+    power during the box is it (they stay listed as its contents)."""
+    if hi - lo > MAX_LINE_BOX_HZ or not m:
+        return None
+    on = float(m["on_db"]) if m.get("on_db") not in (None, "") else 0.0
+    ls, bands, share = art.in_box(lo, hi, column_hz)
+    if not holds and is_centre(lo, hi, art.av.fc, column_hz):
+        here = m.get("line_hz") not in (None, "") and abs(float(m["line_hz"]) - art.av.fc) <= max(2 * float(m["rbw_hz"]), 3e3)
+        line = any(x.kind == "centre" for x in ls)
+        quiet = on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)
+        if (line and (here or quiet) or here and float(m.get("line_share") or 0.0) >= LINE_SHARE) if labelled else (here or line):
+            return "centre", f"the box lies on the tuned frequency {art.av.fc / 1e6:.4f} MHz"
+    if not ls or hi - lo > LINE_COLUMNS * column_hz * len(ls):
+        return None
+    if not holds and (on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)) and share >= LINE_SHARE:
+        return ls[0].kind, f"{ls[0].name} at {ls[0].f / 1e6:.4f} MHz, always on, holds {share:.2f} of the box's average power"
+    own = float(m.get("line_share") or 0.0)
+    if own >= LINE_SHARE and m.get("line_hz") not in (None, ""):
+        f = float(m["line_hz"])
+        x = next((x for x in ls if abs(x.f - f) <= 2 * float(m["rbw_hz"]) + x.width), None)
+        if x is not None:
+            return x.kind, f"{x.name} at {x.f / 1e6:.4f} MHz holds {own:.2f} of the box's power"
+    return None
+
+
+RECORD_OF = {"centre": "receiver_dc_spur", "comb": "receiver_spur_comb", "clock": "receiver_clock_line"}
+
+
+def guessed(b) -> bool:
+    """A box whose only label is stage 1's guess about its track: width, place and timing, which a line of the receiver has too (a comb
+    tooth in the 850 MHz uplink reads as an uplink, the centre leakage as an ISM 900 device)."""
+    from .boxes import HOW_ALWAYS_ON, HOW_TRACK
+    return b.level == Level.CANDIDATE and b.how in (HOW_TRACK, HOW_ALWAYS_ON) and b.entry not in RECORD_OF.values()
+
+
+def track_artefact(boxes: list) -> tuple[str, str, float] | None:
+    """(label, record, share) of the receiver artefact that holds at least half of a track's boxes' time, None without one."""
+    tot = sum(float(b.region.dur) for b in boxes)
+    by: dict = {}
+    for b in boxes:
+        if b.how == HOW_ARTEFACT:
+            by[(b.label, b.entry)] = by.get((b.label, b.entry), 0.0) + float(b.region.dur)
+    if not by or tot <= 0:
+        return None
+    (lab, rec), s = max(by.items(), key=lambda x: x[1])
+    return (lab, rec, s / tot) if s >= 0.5 * tot else None
+
+
+def label_open(by_tid: dict, iq, library: dict, radio: str, art: Artefacts | None = None) -> tuple[int, int, Artefacts | None]:
+    """The boxes every other rule left open (how = none), or that carry only stage 1's guess about their track: one that an artefact
+    explains takes its record's label as a best guess; of the open ones left, one that is a burst in a band licensed to one service takes that service's (pipeline.leftovers).
+    Returns (artefact boxes, licensed-band boxes, the artefacts)."""
+    from .confidence import CANDIDATE_CONF_CAP
+    from .leftovers import exclusive_record, label_licensed
+    todo = [(bs, i) for bs in by_tid.values() for i, b in enumerate(bs) if b.level == Level.DETECTED or guessed(b)]
+    if not todo:
+        return 0, 0, art
+    labels = {e["id"]: e["label"] for e in library["entries"]}
+    art = art or Artefacts.of(iq, library, radio, float(todo[0][0][todo[0][1]].region.bin_hz))
+    n = 0
+    left, measured = [], {}
+    for bs, i in todo:
+        b = bs[i]
+        r = b.region
+        lo, hi, col = float(r.f_lo), float(r.f_hi), float(r.bin_hz)
+        line = hi - lo <= MAX_LINE_BOX_HZ and (bool(art.in_box(lo, hi, col)[0]) or is_centre(lo, hi, art.av.fc, col))
+        # past the band the radio passes, what is there may have folded in: the band's licence says nothing
+        folds = art.grids.usable > 0 and abs(0.5 * (lo + hi) - art.av.fc) > 0.5 * art.grids.usable
+        if not line and (b.level > Level.DETECTED or b.contains or folds or exclusive_record(library, lo, hi) is None):
+            continue                                                       # no rule could name it: no need to measure
+        m = measure_box(iq, float(r.t0), float(r.t0 + r.dur), lo, hi, col, float(r.row_s), 1 << 18)
+        ex = explains(art, m, lo, hi, col, float(r.dur), b.level > Level.DETECTED, bool(b.contains)) if line else None
+        if ex is None:
+            if b.level > Level.DETECTED or b.contains or folds:
+                continue                                                   # the guess stands, or the contents are what is known
+            left.append((bs, i))
+            measured[id(r)] = m
+            continue
+        rec = RECORD_OF[ex[0]]
+        bs[i] = replace(b, label="~" + labels.get(rec, rec), level=Level.CANDIDATE, entry=rec, how=HOW_ARTEFACT, waveform="",
+                        evidence=ex[1], confidence=min(GUESS, CANDIDATE_CONF_CAP))
+        n += 1
+    return n, label_licensed(left, measured, iq, library), art

@@ -51,6 +51,7 @@ from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
 from .attribution import (PAD_BINS, PAD_ROWS, TIME_EPS, Support, _intersect, _merge, freq_overlaps, own_channel_payload,
                           restrict_demod, restrict_verify)
 from .confidence import CANDIDATE_CONF_CAP, ladder
+from .windows import pay
 
 HOW_OWN = "own events"
 HOW_LINKED = "identity-linked"
@@ -74,6 +75,10 @@ BAND_COVER_MIN = 0.3           # round 3: a waveform labels a box only when its 
 
 BOX_ESTIMATE = True          # a box without own evidence of a labelled, not always-on track: the track's label as a
                              # candidate estimate (True) or `signal` (False); chosen from the data (phase 6B report)
+PACKET_TIME_MIN = 0.3        # phase 11A: in a track that is always on, a box less than half as wide as the packets is theirs only when they
+                             # fill this much of its time (packets that cross a steady line are contents of the line's box)
+PACKET_TRACK_SHARE = 0.3     # ... and the track itself only when its boxes that hold packets of their own are this much of its area
+SLICE_MAX_WIDTH = 3.0        # phase 11A: a slice of an always-on track is at most this many times as wide as the track
 LINK_CHOICE = math.log10(2.0)   # the better of own and identity-linked figures is taken: a factor 2 on the linked one
 LONG_EVENT_S = 0.05          # events longer than this are checked against every box (not through the time index)
 
@@ -89,6 +94,7 @@ class Pooled:
     role: str
     v: VerifyResult | None
     d: DemodResult | None
+    looks: int = 1                                    # windows of the recording searched like this one (pipeline.windows.pay)
 
 
 def _sig(r) -> tuple | None:
@@ -101,18 +107,19 @@ class ResultPool:
     """The stage results of one capture, each once (a box-rule waveform returns a copy of its channel's result to
     every track on the channel and re-runs its demodulator: those are recognised by their events)."""
 
-    def __init__(self):
+    def __init__(self, looks: int = 1):
+        self.looks = looks                            # of every result the ladder adds (phase 11A: the windows of a long recording)
         self.items: list[Pooled] = []
         self._at: dict = {}
 
-    def add(self, waveform: str, entry: dict | None, v, d, role: str = "ladder") -> None:
+    def add(self, waveform: str, entry: dict | None, v, d, role: str = "ladder", looks: int | None = None) -> None:
         if not any(r is not None and r.events for r in (v, d)):
             return
         key = (waveform, _sig(v), _sig(d))
         i = self._at.get(key)
         if i is None:
             self._at[key] = len(self.items)
-            self.items.append(Pooled(waveform, dict(entry or {}), role, v, d))
+            self.items.append(Pooled(waveform, dict(entry or {}), role, v, d, self.looks if looks is None else looks))
         elif role == "ladder" and self.items[i].role != "ladder":
             self.items[i] = replace(self.items[i], role="ladder", entry=dict(entry or {}))
 
@@ -438,9 +445,15 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
         rec_parts = _record_parts(pool, row.get("entry", "") if row else "")   # phase 8P: the track record's coexisting waveforms
         regs = sorted(t.regions, key=lambda r: (r.t0, r.f_lo))
         labs = []
+        # phase 11A: a track that is always on under a record of packets (a clock line that Bluetooth crosses): its boxes are no slices of
+        # the packets' emission
+        packets = bool(tsup is not None and tsup.always_on and row and _is_packets(pool, row.get("entry", "")))
+        t_width = float(t.f_hi - t.f_lo)
         for k, reg in enumerate(regs):
-            b = _one_box(reg, t.tid, k, pool, idx, ids, observed, cl, cover, quantum.get(float(reg.bin_hz), 0.0))
-            if b.level < Level.VERIFIED or (tsup is not None and tsup.always_on and b.level < t_level):
+            step = quantum.get(float(reg.bin_hz), 0.0)
+            b = _one_box(reg, t.tid, k, pool, idx, ids, observed, cl, cover, step, PACKET_TIME_MIN if packets else 0.0)
+            slice_ = not packets and float(reg.f_hi - reg.f_lo) <= max(SLICE_MAX_WIDTH * t_width, BOX_QUANTUM_MAX_BINS * float(reg.bin_hz))
+            if b.level < Level.VERIFIED or (tsup is not None and tsup.always_on and slice_ and b.level < t_level):
                 t_wave = cl.waveform_id if (cl is not None and t_level >= Level.VERIFIED) else ""
                 parts_only = bool(tsup is not None and tsup.always_on and b.contains and b.contains[0][0] in rec_parts)
                 if b.contains and b.contains[0][0] != t_wave and not parts_only:
@@ -450,11 +463,11 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
                     b = replace(b, label="signal", level=Level.DETECTED, confidence=0.0, waveform="", entry="", how=HOW_CONTAINS,
                                 evidence=f"contains {n0} {w0} event{'s' if n0 != 1 else ''} at {Level(lv0).name.lower()}, "
                                          f"covering {b.covers.get(w0, 0.0):.2f} of its width")
-                elif tsup is not None and tsup.always_on and t_level > Level.DETECTED and t_label:
+                elif tsup is not None and tsup.always_on and slice_ and t_level > Level.DETECTED and t_label:
                     b = replace(b, label=written(t_label, t_level), level=t_level, confidence=float(row["confidence"] or 0.0),
                                 waveform=cl.waveform_id if cl else "", entry=row.get("entry", ""), how=HOW_ALWAYS_ON,
                                 evidence=f"slice of an always-on track (coverage {tsup.coverage:.2f})")
-                elif est and t_level > Level.DETECTED and t_label:
+                elif est and t_level > Level.DETECTED and t_label and (slice_ or packets or not (tsup is not None and tsup.always_on)):
                     conf = min(float(s1.get(t.tid, row.get("confidence") or 0.0) or 0.0), CANDIDATE_CONF_CAP)
                     b = replace(b, label=written(t_label, Level.CANDIDATE), level=Level.CANDIDATE, confidence=conf,
                                 waveform="", entry=row.get("entry", ""), how=HOW_TRACK,
@@ -464,6 +477,19 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
             labs.append(b)
         out[t.tid] = labs
     return out
+
+
+def _is_packets(pool: ResultPool, entry_id: str) -> bool:
+    """Does record `entry_id`, as the pool holds it, come in bursts only: packets (temporal: bursty), or a phone's uplink (`either`: short or
+    long bursts)? A trunked or paging channel (`either` as well) can be on all the time."""
+    e = next((it.entry for it in pool.items if (it.entry or {}).get("id") == entry_id), None) if entry_id else None
+    return e is not None and (e.get("temporal") == "bursty" or bool(e.get("waveforms")) and set(e["waveforms"]) <= {"lte_ul", "nr_ul"})
+
+
+def _time_cover(events: list, t0: float, dur: float) -> float:
+    """The fraction of the box's time these events fill."""
+    iv = _merge([(max(e.t0, t0), min(e.t1, t0 + dur)) for e in events if min(e.t1, t0 + dur) > max(e.t0, t0)])
+    return sum(b - a for a, b in iv) / dur if dur > 0 else 1.0
 
 
 def _record_parts(pool: ResultPool, entry_id: str) -> set:
@@ -500,9 +526,10 @@ def box_quantum(tracks: list) -> dict[float, float]:
 
 
 def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identities, observed, track_cl, cover: _Cover | None = None,
-             min_hz: float | None = None) -> BoxLabel:
+             min_hz: float | None = None, min_time: float = 0.0) -> BoxLabel:
     """The best own evidence of one box over the pool (identity-linked where it helps); with `cover`, also the events
-    the detector split over this box and others."""
+    the detector split over this box and others. `min_time`: packets more than twice as wide as the box label it only when they
+    fill this much of its time; less, they cross it, and are its contents."""
     b = BoxLabel(reg, tid, k)
     pt, pf = PAD_ROWS * float(reg.row_s), PAD_BINS * float(reg.bin_hz)
     cand: dict[int, dict] = {}
@@ -550,6 +577,7 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
         d = it.d
         if d is not None and d.events is not None:
             d = d if len(o["d"]) == len(d.events) else restrict_demod(d, o["d"], "own box")
+        v, d = pay(v, d, it.looks)
         level, conf, why = ladder(0.0, v, d)
         how, linked = HOW_OWN, {}
         if level < Level.CONFIRMED and ids.n(it.waveform):
@@ -558,6 +586,7 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
             if known:
                 lk = _linked(it, o["v"], o["d"], known, ids.n(it.waveform))
                 if lk is not None:
+                    lk = pay(*lk, it.looks)
                     l_level, l_conf, l_why = ladder(0.0, *lk)
                     if (l_level, l_conf) > (level, conf):
                         v, d = lk
@@ -570,6 +599,11 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
         b.covers[it.waveform] = max(b.covers.get(it.waveform, 0.0), cov)
         cov = max(cov, emission_cover(it, o["v"] + o["d"], own_by_wf, reg.f_lo, reg.f_hi, min_box))
         combined[it.waveform] = max(combined.get(it.waveform, 0.0), cov)
+        if min_time > 0:
+            es = own_by_wf[it.waveform]
+            crossed = reg.f_hi - reg.f_lo < 0.5 * max(e.f_hi - e.f_lo for e in es)
+            if crossed and _time_cover(es, float(reg.t0), float(reg.dur)) < min_time:
+                cov = 0.0
         if cov < BAND_COVER_MIN:                            # it is inside the box, not the box: contents
             if level >= Level.VERIFIED:
                 contents.append((it.waveform, level, n_ev))
@@ -785,6 +819,12 @@ def minority_text(res: dict | None, followed: bool = True) -> str:
     if not followed:
         items = {res["waveform"]: res["count"], **items}
     return ";".join(f"{w}:{n}" for w, n in sorted(items.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+def unsettled_packets(boxes: list[BoxLabel], track_waveform: str) -> bool:
+    """Phase 11A: is a verified packet label of an always-on track carried by less than PACKET_TRACK_SHARE of its boxes' area?"""
+    res = from_boxes(boxes, track_waveform)
+    return res is None or res["waveform"] != track_waveform or res["track_share"] < PACKET_TRACK_SHARE
 
 
 def retarget_estimates(boxes: list[BoxLabel], label: str, entry: str, conf: float) -> None:

@@ -51,6 +51,7 @@ from ..stage1_lut.descriptor_score import WEAK_FIELDS
 from ..stage1_lut.measure import measure_band
 from ..stage1_lut.measure_batch import extract_backend, measure_all
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence, ladder
+from .windows import choose, observed_in, pay, plan, to_recording, tracks_in
 from .grouped import run_ladders  # noqa: E402,F401  (phase 8P: the grouped ladder; timed by name in tests and tools)
 
 VERSION = "nacw classify 0.6 (phase 6B: each detection box labelled from its own evidence)"
@@ -422,6 +423,7 @@ def _own_level(pr: str, v, d, cand_conf: float, support, in_band: dict):
         v, d = a.v, a.d
         if a.band_level >= Level.VERIFIED and a.band_level > in_band.get(pr, Level.DETECTED):
             in_band[pr] = a.band_level
+        v, d = pay(v, d, support.looks)
     level, conf, why = ladder(cand_conf, v, d)
     return v, d, level, conf, why
 
@@ -522,13 +524,15 @@ def observed_time(cap: dict, tracks: list) -> list[tuple[float, float]] | None:
 
 def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: bool = True, max_tracks: int = 600, quiet: bool = False,
                 attempt_decode: bool = False, max_decode_tracks: int = 400, band_evidence: bool = False, box_estimates: bool = True,
-                emitters: bool = True):
+                emitters: bool = True, whole: bool = True, artefacts: bool = True):
     """Classify one capture (module docstring). Phase 5F: the ladder labels each track from its own evidence (the
     events inside its detector regions, pipeline.attribution), a skipped waveform does not use one of the four tries,
     and a settled track tries its record's coexisting waveforms; `band_evidence=True` turns the three off (a track takes
     whatever its verifiers find in its band over the whole recording, the behaviour before phase 5F). Phase 6B: then
     every box gets its own label (add_box_labels; `box_estimates=False`: a box of a bursty track without own evidence
-    stays `signal` instead of taking the track's label as a candidate estimate)."""
+    stays `signal` instead of taking the track's label as a candidate estimate). Phase 11A: a recording longer than one pass
+    analyses (CaptureIQ.max_samples) is gone through in windows (pipeline.windows; `whole=False`: the first pass only), and boxes left
+    open that a receiver artefact explains take its label as a best guess (pipeline.artefacts)."""
     t0 = time.time()
     tracks = build_tracks(cap["regions"], cap["n_frames"])
     capiq = None
@@ -556,54 +560,23 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
             explained.add(t.tid)
     comb_pass(tracks, library, explained)
     rows = []
-    n_dec = 0
-    t_dec = 0.0
-    dec_cache: dict = {}
     obs = None if band_evidence else observed_time(cap, tracks)
     from .boxes import ResultPool
-    pool = None if band_evidence else ResultPool()     # phase 6B: every whole-band result, for the box labels
-    s1_conf: dict = {}                                 # track -> candidate confidence of its stage-1 record (box estimates)
+    parts = []                                         # phase 11A: the windows after the first pass
+    if whole and measure and attempt_decode and capiq is not None and not band_evidence:
+        parts = plan(cap["regions"], obs, capiq.rate, capiq.n_total, capiq.n, capiq.max_samples)
+    looks = 1 + len(parts)
+    pool = None if band_evidence else ResultPool(looks)     # phase 6B: every whole-band result, for the box labels
     file_boxes = None if band_evidence else capture_boxes(tracks)
-    from .grouped import current_ladder, possible_keys
-    grouped = current_ladder() == "grouped"
-    per_track = []                                     # (track, sdw, decision, best, matches, why, Classification | None)
-    jobs = []                                          # the grouped ladder (phase 8P): (index, steps, possible keys, first request)
-    for t in tracks:
-        s = sdws.get(t.tid, empty)
-        dn = decide_v2(t, s, band, library, margin)
-        best, matches, why = dn
-        lead0 = best if best is not None else (dn.alternatives[0] if dn.alternatives else None)
-        s1_conf[t.tid] = candidate_confidence(lead0.conf) if lead0 is not None else 0.0
-        cl = None
-        if attempt_decode and n_dec < max_decode_tracks:
-            t1 = time.time()
-            if band_evidence:
-                args = dict(cache=dec_cache, alternatives=dn.alternatives)
-            else:
-                from .attribution import Support
-                args = dict(cache=dec_cache, alternatives=dn.alternatives, support=Support.of(t, obs), skips_use_tries=False, coexist=True,
-                            pool=pool, boxes=file_boxes)
-            if grouped:                                # started here, its stage requests served in rounds below
-                steps = ladder_steps(t, s, best, matches, capiq, **args)
-                try:
-                    req = next(steps)
-                    jobs.append((len(per_track), steps, possible_keys(t, capiq, matches, best, dn.alternatives), req))
-                    n_dec += 1                         # a ladder that asks for a stage tries a waveform (cl.attempts)
-                except StopIteration as stop:
-                    best, cl = stop.value
-            else:
-                best, cl = apply_ladder(t, s, best, matches, capiq, **args)
-                n_dec += 1 if cl.attempts else 0
-            t_dec += time.time() - t1
-        else:
-            best, cl = apply_ladder(t, s, best, matches, None, alternatives=dn.alternatives)   # no IQ given: the stage-1 candidate
-        per_track.append((t, s, dn, best, matches, why, cl))
-    if jobs:
-        t1 = time.time()
-        for i, (best, cl) in run_ladders(jobs).items():
-            t, s, dn, _, matches, why, _ = per_track[i]
-            per_track[i] = (t, s, dn, best, matches, why, cl)
-        t_dec += time.time() - t1
+    t1 = time.time()
+    # (track, sdw, decision, best, matches, why, Classification) of every track; its stage-1 record's candidate confidence
+    per_track, s1_conf, n_dec = climb(tracks, sdws, band, library, margin, capiq, obs, pool, file_boxes, attempt_decode, max_decode_tracks,
+                                      band_evidence, looks)
+    if parts:
+        per_track = later_windows(parts, per_track, s1_conf, sdws, tracks, capiq, cap, library, margin, obs, pool, file_boxes, max_tracks,
+                                  max_decode_tracks, looks, quiet, stem)
+        cap["windows"] = looks
+    t_dec = time.time() - t1
     for t, s, dn, best, matches, why, cl in per_track:
         if cl.level >= Level.VERIFIED:
             why = "ok"
@@ -652,17 +625,124 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     # phase 10W: the channels merged or coarse boxes cover, searched with the waveforms' own stages (pipeline.emitters)
     found, spectrum = [], None
     if emitters and attempt_decode and capiq is not None and not band_evidence:
-        from .emitters import find_emitters, label_tracks
+        from .emitters import drop_mixed_variants, find_emitters, label_tracks
         t1 = time.time()
         found, spectrum = find_emitters(capiq, tracks, rows, library, obs, pool)
         n_lab = label_tracks(tracks, rows, found, spectrum, obs)
+        drop_mixed_variants(tracks, rows, found)
         cap["emitters_seconds"] = round(time.time() - t1, 3)
         if not quiet and found:
             print(f"   {stem}: {len(found)} emitters ({sum(1 for e in found if e.source == 'search')} found inside the boxes, "
                   f"{cap['emitters_seconds']:.1f} s), {n_lab} tracks labelled from them", flush=True)
     cap["emitters"] = found
-    cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates, found, spectrum)
+    cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates, found, spectrum,
+                                      capiq if (attempt_decode and artefacts and not band_evidence) else None, library, cap)
     return tracks, rows, sdws, band
+
+
+def climb(tracks: list, sdws: dict, band: dict, library: dict, margin: float, capiq, obs, pool, file_boxes, attempt_decode: bool,
+          max_decode_tracks: int, band_evidence: bool = False, looks: int = 1) -> tuple[list, dict, int]:
+    """Stage 1's decision and the evidence ladder of every track (grouped or per track, pipeline.grouped): ([(track, sdw, decision, best,
+    matches, why, Classification)], {track: candidate confidence of its stage-1 record}, tracks that tried a waveform)."""
+    from .attribution import Support
+    from .grouped import current_ladder, possible_keys
+    grouped = current_ladder() == "grouped"
+    empty = {"measured": False}
+    dec_cache: dict = {}
+    s1_conf: dict = {}
+    per_track: list = []
+    jobs = []                                          # the grouped ladder (phase 8P): (index, steps, possible keys, first request)
+    n_dec = 0
+    for t in tracks:
+        s = sdws.get(t.tid, empty)
+        dn = decide_v2(t, s, band, library, margin)
+        best, matches, why = dn
+        lead0 = best if best is not None else (dn.alternatives[0] if dn.alternatives else None)
+        s1_conf[t.tid] = candidate_confidence(lead0.conf) if lead0 is not None else 0.0
+        cl = None
+        if attempt_decode and n_dec < max_decode_tracks:
+            if band_evidence:
+                args = dict(cache=dec_cache, alternatives=dn.alternatives)
+            else:
+                sup = Support.of(t, obs)
+                sup.looks = looks
+                args = dict(cache=dec_cache, alternatives=dn.alternatives, support=sup, skips_use_tries=False, coexist=True,
+                            pool=pool, boxes=file_boxes)
+            if grouped:                                # started here, its stage requests served in rounds below
+                steps = ladder_steps(t, s, best, matches, capiq, **args)
+                try:
+                    req = next(steps)
+                    jobs.append((len(per_track), steps, possible_keys(t, capiq, matches, best, dn.alternatives), req))
+                    n_dec += 1                         # a ladder that asks for a stage tries a waveform (cl.attempts)
+                except StopIteration as stop:
+                    best, cl = stop.value
+            else:
+                best, cl = apply_ladder(t, s, best, matches, capiq, **args)
+                n_dec += 1 if cl.attempts else 0
+        else:
+            best, cl = apply_ladder(t, s, best, matches, None, alternatives=dn.alternatives)   # no IQ given: the stage-1 candidate
+        per_track.append((t, s, dn, best, matches, why, cl))
+    if jobs:
+        for i, (best, cl) in run_ladders(jobs).items():
+            t, s, dn, _, matches, why, _ = per_track[i]
+            per_track[i] = (t, s, dn, best, matches, why, cl)
+    return per_track, s1_conf, n_dec
+
+
+def later_windows(parts: list, per_track: list, s1_conf: dict, sdws: dict, tracks: list, capiq, cap: dict, library: dict, margin: float, obs,
+                  pool, file_boxes, max_tracks: int, max_decode_tracks: int, looks: int, quiet: bool, stem: str) -> list:
+    """The recording after the first pass (phase 11A, pipeline.windows): stage 1 and the ladder in every window, its results in `pool` at
+    the recording's times, and for each track the pass that speaks for it. Returns per_track with those; `sdws` and `s1_conf` follow."""
+    from .attribution import Support
+    from .boxes import ResultPool
+    rate = capiq.rate
+    grids = pilot_grids_from_manifest(library)
+    first_end = min(capiq.n / rate, parts[0].core_t0)
+
+    def seen(regs) -> float:
+        return sum(float(r.dur) for r in regs)
+    passes = {t.tid: [(p, s1_conf.get(t.tid, 0.0), seen([r for r in t.regions if r.t0 + 0.5 * r.dur < first_end]))]
+              for t, p in zip(tracks, per_track)}
+    # an always-on emitter the first pass confirmed: its boxes are slices of it, nothing is gained by decoding it again
+    settled = {p[0].tid for p in per_track if p[6].level == Level.CONFIRMED and p[3] is not None and p[3].entry.get("temporal") != "bursty"
+               and Support.of(p[0], obs).always_on}
+    capiq.free()
+    for k, w in enumerate(parts):
+        t0 = time.time()
+        off = w.start / rate
+        here = tracks_in([t for t in tracks if t.tid not in settled], w, rate)[:max_tracks]
+        if not here:
+            continue
+        win = capiq.window(w.start, w.count)
+        for _, at, moved in here:
+            try:
+                moved.iq = iq_features(at, cap["data_path"], cap["dtype"], grids)
+            except Exception as ex:  # noqa: BLE001
+                moved.iq = {"error": f"{type(ex).__name__}: {str(ex)[:80]}"}
+        subs = [m for _, _, m in here]
+        found = measure_all(subs, win, quiet=True, stem=stem)
+        band = measure_band([(t, found[t.tid]) for t in subs if t.tid in found], win.n / rate)
+        lo, hi = w.start / rate, (w.start + w.count) / rate
+        near = [(a - off, b - off, x, y) for a, b, x, y in file_boxes if b > lo and a < hi]
+        mine = ResultPool(looks)
+        got, conf1, n_dec = climb(subs, found, band, library, margin, win, observed_in(obs, w, rate), mine, near, True, max_decode_tracks, False, looks)
+        for it in mine.items:
+            pool.add(it.waveform, it.entry, to_recording(it.v, off), to_recording(it.d, off), it.role)
+        for (t, at, _), p in zip(here, got):
+            passes[t.tid].append(((t, *p[1:]), conf1.get(t.tid, 0.0), seen(at.regions)))
+        win.free()
+        if not quiet:
+            print(f"   {stem}: window {k + 2}/{looks} ({w.core_t0:.3f}-{w.core_t1:.3f} s): {len(here)} tracks, {n_dec} tried, {time.time() - t0:.0f} s", flush=True)
+    out = []
+    for t in tracks:
+        ps = passes[t.tid]
+        i = choose([(p[6].level, p[6].confidence, p[6].label, sec, p[1].get("measured", False)) for p, _, sec in ps])
+        p, conf, _ = ps[i]
+        s1_conf[t.tid] = conf
+        if p[1].get("measured"):
+            sdws[t.tid] = p[1]
+        out.append(p)
+    return out
 
 
 def capture_boxes(tracks: list) -> list[tuple[float, float, float, float]]:
@@ -674,7 +754,8 @@ def capture_boxes(tracks: list) -> list[tuple[float, float, float, float]]:
 
 
 def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf: dict, band_evidence: bool = False,
-                   quiet: bool = True, estimates: bool = True, emitters: list | None = None, spectrum=None) -> dict:
+                   quiet: bool = True, estimates: bool = True, emitters: list | None = None, spectrum=None, iq=None, library: dict | None = None,
+                   cap: dict | None = None) -> dict:
     """Phase 6B: a label and a level for every box (pipeline.boxes.label_boxes); each row gains the per-track counts
     (boxes_confirmed / _verified / _candidate / _detected, box_labels), `_boxes` (its BoxLabels in time order, for
     lut_boxes.csv) and `_box_of` (region id -> BoxLabel, for annotate). With band_evidence every box takes its track's
@@ -684,7 +765,7 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
     from .boxes import HOW_INHERIT, BoxLabel, event_coverage, label_boxes, track_counts, written
     t0 = time.time()
     cap_ctx = {"pool": pool, "obs": obs, "s1_conf": s1_conf, "band_evidence": band_evidence, "estimates": estimates,
-               "emitters": emitters, "spectrum": spectrum}
+               "emitters": emitters, "spectrum": spectrum, "iq": iq, "library": library}
     if band_evidence:
         by_tid = {}
         for t, r in zip(tracks, rows):
@@ -706,12 +787,27 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         # the track's airtime x bandwidth (one confirmed hop packet in 1 of a spur track's 77 boxes does not)
         small = candidate and res["track_share"] < MIN_TRACK_SHARE and not _same_label(r, res)
         moved_of[t.tid] = (res, small, candidate and not small and follow_boxes(r, res, bs))
+        if res_always(t, obs) and not band_evidence:
+            withdraw_packets(r, bs, pool)
+    if library is not None and not band_evidence:
+        from .emitters import keep_inside
+        keep_inside(by_tid, rows, emitters, library)
     if emitters and estimates and not band_evidence:
         # phase 10W: last, so that a box its own track's evidence can label (follow_boxes) keeps that label
         from .emitters import annotation, label_boxes_from
         label_boxes_from(by_tid, emitters, spectrum)
         for r in rows:
             r["_emitters_of"] = {id(b.region): annotation(emitters, b.region.f_lo, b.region.f_hi) for b in by_tid.get(r["track"], [])}
+    n_art, n_band, t_art = 0, 0, time.time()
+    if iq is not None and library is not None and estimates and not band_evidence:
+        # phase 11A: last of all, a box nothing labelled that a receiver artefact, or a burst's licensed band, explains
+        from .artefacts import label_open, radio_of_recording
+        n_art, n_band, art = label_open(by_tid, iq, library, radio_of_recording(iq.path), (cap or {}).get("artefacts"))
+        if cap is not None:
+            cap["artefacts"] = art
+        for r in rows:
+            follow_artefact(r, by_tid.get(r["track"], []))
+    t_art = time.time() - t_art
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
         res, small, moved = moved_of[t.tid]
@@ -723,7 +819,8 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         r["_boxes"] = bs
         r["_box_of"] = {id(b.region): b for b in bs}
     from .boxes import box_event_counts
-    stats = {"seconds": round(time.time() - t0, 3), "pooled": len(pool) if pool is not None else 0, "box_events": box_event_counts(by_tid)}
+    stats = {"seconds": round(time.time() - t0, 3), "pooled": len(pool) if pool is not None else 0, "box_events": box_event_counts(by_tid),
+             **({"artefact_boxes": n_art, "licensed_band_boxes": n_band, "open_seconds": round(t_art, 3)} if n_art or n_band else {})}
     if pool is not None and len(pool):
         t1 = time.time()
         stats["events"] = event_coverage(pool, obs, tracks)
@@ -733,6 +830,41 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         print(f"   {stem}: {n} boxes labelled in {stats['seconds']:.1f} s ({stats['pooled']} pooled results)", flush=True)
     stats["_ctx"] = cap_ctx
     return stats
+
+
+def res_always(t: Track, obs) -> bool:
+    from .attribution import Support
+    return bool(t.regions) and Support.of(t, obs).always_on
+
+
+def withdraw_packets(row: dict, boxes: list, pool) -> bool:
+    """Phase 11A: an always-on track that packets confirmed only in passing is not theirs (a clock line at 5625 MHz that Wi-Fi crosses; a 20 MHz
+    merged box over a busy part of 2.4 GHz, to which build_tracks had joined 643 boxes of other packets): when its own boxes do not carry the
+    label (boxes.unsettled_packets) the track goes back to `signal` and the waveform is listed as found in its band. Its boxes without
+    evidence of their own keep the record as a best guess only where they have the width and length of one of its packets
+    (leftovers.fits), else they are open. True when the row changed."""
+    from .boxes import HOW_NONE, HOW_TRACK, _is_packets, unsettled_packets
+    from .leftovers import fits
+    cl = row.get("_class")
+    if cl is None or cl.level < Level.VERIFIED or pool is None or not _is_packets(pool, row.get("entry", "")) or not unsettled_packets(boxes, cl.waveform_id):
+        return False
+    entry = next(it.entry for it in pool.items if (it.entry or {}).get("id") == row["entry"])
+    if all(w != cl.waveform_id for w, _ in cl.in_band):
+        cl.in_band = sorted([*cl.in_band, (cl.waveform_id, cl.level)], key=lambda x: (-int(x[1]), x[0]))
+    row["in_band"] = in_band_text(cl.in_band)
+    row.update(estimate="signal", entry="", variant="", level="detected", confidence="", integrity_bits="", payload=Payload.NOT_ATTEMPTED.value,
+               encryption="", verified_by="", decoded="", decode_summary="", decode_fields="", coexist="", verified="", contradictions="",
+               evidence=f"always on; {cl.waveform_id} packets cross it ({cl.verified_by[:120]})", _best=None)
+    cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id, cl.variant = "signal", Level.DETECTED, 0.0, "", "", ""
+    cl.verified_by, cl.integrity_bits, cl.encryption, cl.coexist, cl.payload = "", 0.0, "", [], Payload.NOT_ATTEMPTED
+    for b in boxes:
+        if b.how != HOW_TRACK:
+            continue
+        if entry.get("bandwidth_hz") and fits(entry, float(b.region.f_hi - b.region.f_lo), float(b.region.dur)):
+            b.label = PREFIX + entry.get("label", "")
+        else:
+            b.label, b.level, b.confidence, b.waveform, b.entry, b.how, b.evidence = "signal", Level.DETECTED, 0.0, "", "", HOW_NONE, ""
+    return True
 
 
 def _same_label(row: dict, res: dict) -> bool:
@@ -777,6 +909,31 @@ def follow_boxes(row: dict, res: dict, boxes: list) -> bool:
     return True
 
 
+def follow_artefact(row: dict, boxes: list) -> bool:
+    """Phase 11A: a track no stage verified whose boxes are, for at least half of their time, a receiver artefact takes that label (a best
+    guess). Returns True when the row changed."""
+    from .artefacts import HOW_ARTEFACT, track_artefact
+    cl = row.get("_class")
+    if cl is None or cl.level >= Level.VERIFIED or (row.get("_track") is not None and row["_track"].forced_label):
+        return False
+    a = track_artefact(boxes)
+    if a is None:
+        return False
+    lab, rec, share = a
+    lead = max((b for b in boxes if b.how == HOW_ARTEFACT and b.entry == rec), key=lambda b: float(b.region.dur))
+    row["estimate"], row["entry"], row["variant"], row["level"] = lab, rec, "", Level.CANDIDATE.name.lower()
+    row["confidence"], row["label_source"], row["alternatives"] = round(lead.confidence, 3), HOW_ARTEFACT, ""
+    row["verified"], row["contradictions"], row["evidence"] = "", "", f"{share:.2f} of the time of its boxes: {lead.evidence}"
+    cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id, cl.variant = bare_label(lab), Level.CANDIDATE, lead.confidence, "", rec, ""
+    cl.evidence, cl.alternatives = row["evidence"], []
+    row["_best"] = None
+    return True
+
+
+def bare_label(text: str) -> str:
+    return text[len(PREFIX):] if text.startswith(PREFIX) else text
+
+
 def relabel_boxes(stem: str, cap: dict, tracks: list, rows: list[dict], quiet: bool = True) -> None:
     """Label the boxes again with the pool as it is now (phase 6B round 2: after `--split-wide` added the sub-channels'
     results, split_capture(pool=...)), so a parent's boxes take the sub-channel events inside them."""
@@ -784,7 +941,7 @@ def relabel_boxes(stem: str, cap: dict, tracks: list, rows: list[dict], quiet: b
     if not ctx or ctx["band_evidence"]:
         return
     cap["box_stats"] = add_box_labels(stem, tracks, rows, ctx["pool"], ctx["obs"], ctx["s1_conf"], False, quiet, ctx["estimates"],
-                                      ctx.get("emitters"), ctx.get("spectrum"))
+                                      ctx.get("emitters"), ctx.get("spectrum"), ctx.get("iq"), ctx.get("library"), cap)
 
 
 def label_text(cl: Classification) -> str:
@@ -864,7 +1021,7 @@ def annotate(a: dict, row: dict, region=None) -> None:
 def _annotate_track(a: dict, row: dict, best, cl) -> None:
     """annotate() of the track's row (the annotation before phase 6B)."""
     tie = best is None and cl is not None and bool(cl.alternatives)
-    if best or tie or row.get("label_source") in ("boxes", "emitters"):
+    if best or tie or row.get("label_source") in ("boxes", "emitters", "receiver artefact"):
         a["core:label"] = row["estimate"]
         a["argus:estimate_entry"] = best.entry["id"] if best else (cl.entry_id if cl is not None else row.get("entry", ""))
         if best and best.variant:

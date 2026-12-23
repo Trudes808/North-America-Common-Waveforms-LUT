@@ -545,3 +545,87 @@ def test_an_always_on_box_holding_a_coexisting_part_keeps_the_track_label():
             assert (b0.label, b0.level) == ("LTE", Level.CONFIRMED)
         else:
             assert (b0.label, b0.level) == ("signal", Level.DETECTED)
+
+
+# ------------------------------------------------------------------------------------------------ phase 11A: always on, but not theirs
+def _line_track(n_pk, pk_s=0.0004, box_s=0.02, k=20):
+    """A steady line, one box per frame, that `n_pk` confirmed packets cross in each frame; and what the ladder made of its track."""
+    from nacw.core.tracks import Region, Track
+    from nacw.core.types import Classification, DemodResult, Event, Level, VerifyResult
+    from nacw.pipeline.boxes import ResultPool
+    regs = [Region("c", 2457.5e6, 2457.8e6, i * box_s, box_s, i, 61.44e6, 2442e6, 60e3, 5e-5, box_s) for i in range(k)]
+    t = Track(0, regs, list(regs), 2457.65e6, 0.3e6, 2457.5e6, 2457.8e6, n_frames_total=k)
+    ev = [Event(i * box_s + (j + 0.5) * box_s / n_pk - pk_s / 2, i * box_s + (j + 0.5) * box_s / n_pk + pk_s / 2, 2457.2e6, 2458.2e6, "packet",
+                log10_p=-12.0, bits=24.0) for i in range(k) for j in range(n_pk)]
+    e = {"id": "wifi_2g4", "label": "WiFi_2.4GHz", "temporal": "bursty", "waveforms": ["wifi_ofdm_80211ag"],
+         "bandwidth_hz": {"min": 14e6, "nominal": 18e6, "max": 42e6}, "burst_s": {"min": 3e-5, "max": 1e-2}}
+    v = VerifyResult("wifi_ofdm_80211ag", True, True, log10_pfa=-50.0, events=ev, search={"n_lsig": 60, "n_class": 30, "bits_a": 18, "bits_b": 9})
+    d = DemodResult("wifi_ofdm_80211ag", True, True, integrity_bits=400.0, n_ok=len(ev), events=ev, search={"tried": len(ev)})
+    pool = ResultPool()
+    pool.add("wifi_ofdm_80211ag", e, v, d)
+    cl = Classification("WiFi_2.4GHz", Level.CONFIRMED, 1.0, "wifi_2g4", "wifi_ofdm_80211ag")
+    cl.verify, cl.demod = [v], [d]
+    row = {"track": 0, "level": "confirmed", "estimate": "WiFi_2.4GHz", "entry": "wifi_2g4", "confidence": 1.0, "_class": cl, "_track": t}
+    return t, row, pool, [(0.0, k * box_s)]
+
+
+@pytest.mark.parametrize("n_pk,pk_s,theirs", [(3, 0.0004, False), (10, 0.0012, True)])
+def test_a_steady_line_is_not_the_packets_that_cross_it(n_pk, pk_s, theirs):
+    """5625 MHz: a clock line was on for the whole second, Wi-Fi crossed it, and 41 slices of the line read "confirmed Wi-Fi". A channel its
+    packets fill most of the time keeps its label. What has the width and length of a packet stays a best guess."""
+    from nacw.core.types import Level
+    from nacw.pipeline import cascade
+    t, row, pool, obs = _line_track(n_pk, pk_s)
+    s = cascade.add_box_labels("c", [t], [row], pool, obs, {}, quiet=True)
+    bs = row["_boxes"]
+    if theirs:
+        assert row["level"] == "confirmed" and all(b.level >= Level.VERIFIED and b.how == "own events" for b in bs)
+    else:
+        assert row["level"] == "detected" and row["estimate"] == "signal" and "wifi_ofdm_80211ag:confirmed" in row["in_band"]
+        assert all(b.level == Level.DETECTED and b.label == "signal" for b in bs)
+        assert all(b.contains and b.contains[0][0] == "wifi_ofdm_80211ag" for b in bs)          # what crosses the line is still listed
+    assert s["box_events"]
+
+
+def test_a_box_much_wider_than_its_track_is_no_slice_of_it():
+    """An FM station's track had absorbed a 19.7 MHz box, which read "FM_broadcast verified"."""
+    from nacw.core.tracks import Region
+    from nacw.core.types import Level
+    from nacw.pipeline.boxes import ResultPool, label_boxes
+    t, row, _, obs = _line_track(1)
+    row["entry"], row["estimate"] = "fm_broadcast", "FM_broadcast"
+    t.regions = t.regions + [Region("c", 2450e6, 2469.7e6, 0.005, 0.004, 0, 61.44e6, 2442e6, 60e3, 5e-5, 0.02)]
+    bs = label_boxes([t], [row], ResultPool(), obs, {})[0]
+    wide = [b for b in bs if b.region.f_hi - b.region.f_lo > 1e6]
+    assert len(wide) == 1 and wide[0].level == Level.DETECTED
+    assert all(b.level == Level.CONFIRMED for b in bs if b is not wide[0])
+
+
+def test_a_merged_box_as_wide_as_the_channel_keeps_its_packets_label():
+    """5610 to 5630 MHz, one box per frame over a Wi-Fi channel with a few PPDUs in each: Wi-Fi, though they fill 6 % of its time."""
+    from nacw.core.types import Level
+    from nacw.pipeline import cascade
+    t, row, pool, obs = _line_track(3)
+    for r in t.regions:
+        r.f_lo, r.f_hi = 2457.1e6, 2458.4e6
+    t.f_lo, t.f_hi, t.bw = 2457.1e6, 2458.4e6, 1.3e6
+    cascade.add_box_labels("c", [t], [row], pool, obs, {}, quiet=True)
+    assert row["level"] == "confirmed" and all(b.level >= Level.VERIFIED and b.how == "own events" for b in row["_boxes"])
+
+
+def test_a_clock_line_in_the_uplink_is_no_phone(monkeypatch):
+    """824.989 MHz, a harmonic of a 25 MHz crystal, on for the whole second: three uplink slots beside it verified the track, and its 38 slices
+    read "cellular_uplink_850 verified". The slots keep the boxes they are in."""
+    from nacw.core.types import Level
+    from nacw.pipeline import cascade
+    t, row, pool, obs = _line_track(3)
+    e = pool.items[0].entry
+    e.update(id="cell_850_ul", label="cellular_uplink_850", temporal="either", waveforms=["lte_ul", "nr_ul"], bandwidth_hz={"min": 1e5, "nominal": 1.5e6, "max": 25e6},
+             burst_s={"min": 5e-4, "max": 1.0})
+    row.update(entry="cell_850_ul", estimate="~cellular_uplink_850", level="verified")
+    row["_class"].entry_id, row["_class"].label, row["_class"].level = "cell_850_ul", "cellular_uplink_850", Level.VERIFIED
+    n = 2 * 3                                                            # the slots lie in the first two of the twenty boxes
+    pool.items[0].v.events, pool.items[0].d.events = pool.items[0].v.events[:n], pool.items[0].d.events[:n]
+    cascade.add_box_labels("c", [t], [row], pool, obs, {}, quiet=True)
+    assert row["level"] == "detected"
+    assert all(b.level <= Level.CANDIDATE for b in row["_boxes"][2:])

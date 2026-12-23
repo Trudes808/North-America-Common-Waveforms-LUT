@@ -191,3 +191,73 @@ def test_narrow_channels_of_a_long_look_are_read_to_its_end(tmp_path, library, m
     got = [e for e in found if e.waveform == "p25_phase1"]
     assert len(got) == 1 and abs(got[0].fc - f) < 2e3 and got[0].level == Level.CONFIRMED
     assert min(e.t0 for e in got[0].v.events) > 0.9 * n0 / FS              # in the recording's own time
+
+
+def test_lte_carriers_do_not_overlap(library):
+    """Without a MIB a carrier's width comes from the spectrum; it may not run into a neighbour (731.5 MHz read 728 to 740.5 MHz)."""
+    e = next(x for x in library["entries"] if x["id"] == "cell_700_dl")
+
+    def cell(fc, w, rb=None):
+        d = DemodResult("lte_downlink", True, True, fields={"dl_bandwidth_rb": rb}) if rb else None
+        return em.Emitter("lte_downlink", e, fc, fc - w / 2, fc + w / 2, Level.VERIFIED, 0.99, -50.0, 0.0, "search", d=d)
+    a, b, alone = cell(731.5e6, 18.0e6), cell(739e6, 9e6, 50), cell(751e6, 9.0e6)
+    em._lte_apart([a, b, alone])
+    assert (a.f_lo, a.f_hi) == (729.25e6, 733.75e6) and (b.f_lo, b.f_hi) == (734.5e6, 743.5e6) and alone.f_hi - alone.f_lo == 9.0e6
+    c = cell(731.5e6, 18.0e6)
+    em._lte_apart([c])
+    assert c.f_hi - c.f_lo == 18.0e6                                      # nobody beside it: the spectrum decides
+
+
+def test_a_merged_cellular_box_is_not_of_one_variant(library):
+    from types import SimpleNamespace
+    e = next(x for x in library["entries"] if x["id"] == "cell_1900_dl")
+    t = Track(0, [], f_lo=1930e6, f_hi=1985e6)
+    mk = lambda w, fc: em.Emitter(w, e, fc, fc - 2e6, fc + 2e6, Level.CONFIRMED, 1.0, -50.0, 80.0, "search")  # noqa: E731
+
+    def row():
+        cl = SimpleNamespace(level=Level.CONFIRMED, waveform_id="nr_fr1_dl", label="cellular_downlink_1900/NR_FDD", variant="NR_FDD")
+        return {"variant": "NR_FDD", "estimate": cl.label, "_class": cl, "_best": None}
+    r = row()
+    assert em.drop_mixed_variants([t], [r], [mk("nr_fr1_dl", 1938e6), mk("lte_downlink", 1952e6)]) == 1
+    assert r["estimate"] == r["_class"].label == "cellular_downlink_1900" and r["variant"] == ""
+    r = row()                                                             # one kind only, or the other one outside: it stays
+    assert em.drop_mixed_variants([t], [r], [mk("nr_fr1_dl", 1938e6), mk("lte_downlink", 1990e6)]) == 0 and r["variant"] == "NR_FDD"
+
+
+def test_one_channel_does_not_make_a_21_mhz_box_its_own(library):
+    """A box is not P25 because its one 12.5 kHz channel holds half of its power; a merged box its channels fill is."""
+    e = next(x for x in library["entries"] if x["id"] == "lmr_800_trunked")
+    ch = lambda f: em.Emitter("p25_phase1", e, f, f - 6.25e3, f + 6.25e3, Level.CONFIRMED, 1.0, -50.0, 80.0, "search")  # noqa: E731
+    step = 8 * 60e3
+    assert not em.fills([ch(855.24e6)], 854.3e6, 875.7e6, step)
+    assert em.fills([ch(855.24e6)], 855.0e6, 855.5e6, step)
+    assert em.fills([ch(852.4e6), ch(852.95e6), ch(853.36e6)], 852.3e6, 853.5e6, step)
+
+
+def test_a_track_wider_than_its_emitter_labels_only_the_boxes_on_it(library):
+    """850 to 900 MHz at 50 MSps: one always-on track over 851 to 893 MHz, verified by the NR carrier at 869.0 to 883.6 MHz, wrote
+    "cellular_downlink_850 confirmed" on 832 boxes below 869 MHz. A box off the carrier, or off its record's band, is open; an estimate
+    a bursty track hands on ends at the band as well; what a box holds itself, and a channel the ladder settled, is not touched."""
+    from types import SimpleNamespace
+    from nacw.pipeline.boxes import BoxLabel
+    e = next(x for x in library["entries"] if x["id"] == "cell_850_dl")
+    nr = em.Emitter("nr_fr1_dl", e, 874.85e6, 869.0e6, 883.6e6, Level.CONFIRMED, 1.0, -50.0, 80.0, "track 0")
+
+    def box(lo, hi, how="always-on track", lv=Level.CONFIRMED, entry="cell_850_dl"):
+        return BoxLabel(Region("c", lo, hi, 0.0, 0.02, 0, 50e6, 875e6, 48.8e3, 5e-5, 0.02), 0, 0, "cellular_downlink_850", lv, 1.0, "nr_fr1_dl", entry, how)
+    row = {"track": 0, "label_source": "", "_class": SimpleNamespace(waveform_id="nr_fr1_dl")}
+    on = [(855.6e6, 893.5e6), (869.0e6, 883.6e6), (870.1e6, 870.3e6), (883.4e6, 883.7e6)]
+    off = [(851.2e6, 851.6e6), (858.0e6, 858.3e6), (860.0e6, 868.9e6), (886.0e6, 886.4e6)]
+    bs = {0: [box(*b) for b in on + off]}
+    assert em.keep_inside(bs, [row], [nr], library) == len(off)
+    assert [b.level for b in bs[0]] == [Level.CONFIRMED] * len(on) + [Level.DETECTED] * len(off) and all(b.label == "signal" for b in bs[0][len(on):])
+    # no emitter placed: the record's band alone decides (886 MHz is in it)
+    bs = {0: [box(*b) for b in off]}
+    assert em.keep_inside(bs, [row], [], library) == 3 and bs[0][3].level == Level.CONFIRMED
+    bs = {0: [box(858.0e6, 858.3e6, how="own events"), box(858.0e6, 858.3e6, how="track estimate", lv=Level.CANDIDATE),
+              box(886.0e6, 886.4e6, how="track estimate", lv=Level.CANDIDATE)]}
+    assert em.keep_inside(bs, [row], [nr], library) == 1 and [b.level for b in bs[0]] == [Level.CONFIRMED, Level.DETECTED, Level.CANDIDATE]
+    lmr = next(x for x in library["entries"] if x["id"] == "lmr_800_trunked")
+    other = em.Emitter("p25_phase1", lmr, 853.1e6, 853.1e6 - 6e3, 853.1e6 + 6e3, Level.CONFIRMED, 1.0, -50.0, 80.0, "search")
+    bs = {0: [box(852.1e6, 852.3e6, entry="lmr_800_trunked"), box(853.0e6, 853.2e6, entry="lmr_800_trunked")]}
+    assert em.keep_inside(bs, [{**row, "_class": SimpleNamespace(waveform_id="p25_phase1")}], [other], library) == 0
