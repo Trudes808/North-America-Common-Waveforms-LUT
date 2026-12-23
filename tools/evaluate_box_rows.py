@@ -85,8 +85,10 @@ def category(old: dict, new: dict, cols: list[str]) -> str | None:
     if old.get("level") == "candidate" and new.get("level") == "detected" and NOISE in new.get("evidence", ""):
         return "phase 12G, noise: a stage-1 guess withdrawn, its boxes hold nothing but noise"
     if set(diff) <= {"boxes_candidate", "boxes_detected", "box_labels"} and int(new.get("boxes_detected") or 0) > int(old.get("boxes_detected") or 0) \
-            and old.get("level") == "candidate" and new.get("level") == "candidate":
-        return "phase 12G, noise: some boxes of the track lose its stage-1 guess, the track keeps it"
+            and int(new.get("boxes_candidate") or 0) < int(old.get("boxes_candidate") or 0):
+        if new.get("entry") == "receiver_dc_spur":
+            return "phase 12G, centre rule: open boxes on the tuned frequency that the leakage does not explain are open again"
+        return "phase 12G, noise: some boxes of the track lose its label as an estimate, the track keeps it"
     if new.get("label_source") == "emitters":
         return "emitters: a track nothing labelled (or a candidate) takes the label of the emitters inside it"
     if new.get("label_source") in ("receiver artefact", "clock interference"):
