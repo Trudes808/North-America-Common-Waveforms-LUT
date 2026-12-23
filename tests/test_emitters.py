@@ -232,3 +232,32 @@ def test_one_channel_does_not_make_a_21_mhz_box_its_own(library):
     assert not em.fills([ch(855.24e6)], 854.3e6, 875.7e6, step)
     assert em.fills([ch(855.24e6)], 855.0e6, 855.5e6, step)
     assert em.fills([ch(852.4e6), ch(852.95e6), ch(853.36e6)], 852.3e6, 853.5e6, step)
+
+
+def test_a_track_wider_than_its_emitter_labels_only_the_boxes_on_it(library):
+    """850 to 900 MHz at 50 MSps: one always-on track over 851 to 893 MHz, verified by the NR carrier at 869.0 to 883.6 MHz, wrote
+    "cellular_downlink_850 confirmed" on 832 boxes below 869 MHz. A box off the carrier, or off its record's band, is open; an estimate
+    a bursty track hands on ends at the band as well; what a box holds itself, and a channel the ladder settled, is not touched."""
+    from types import SimpleNamespace
+    from nacw.pipeline.boxes import BoxLabel
+    e = next(x for x in library["entries"] if x["id"] == "cell_850_dl")
+    nr = em.Emitter("nr_fr1_dl", e, 874.85e6, 869.0e6, 883.6e6, Level.CONFIRMED, 1.0, -50.0, 80.0, "track 0")
+
+    def box(lo, hi, how="always-on track", lv=Level.CONFIRMED, entry="cell_850_dl"):
+        return BoxLabel(Region("c", lo, hi, 0.0, 0.02, 0, 50e6, 875e6, 48.8e3, 5e-5, 0.02), 0, 0, "cellular_downlink_850", lv, 1.0, "nr_fr1_dl", entry, how)
+    row = {"track": 0, "label_source": "", "_class": SimpleNamespace(waveform_id="nr_fr1_dl")}
+    on = [(855.6e6, 893.5e6), (869.0e6, 883.6e6), (870.1e6, 870.3e6), (883.4e6, 883.7e6)]
+    off = [(851.2e6, 851.6e6), (858.0e6, 858.3e6), (860.0e6, 868.9e6), (886.0e6, 886.4e6)]
+    bs = {0: [box(*b) for b in on + off]}
+    assert em.keep_inside(bs, [row], [nr], library) == len(off)
+    assert [b.level for b in bs[0]] == [Level.CONFIRMED] * len(on) + [Level.DETECTED] * len(off) and all(b.label == "signal" for b in bs[0][len(on):])
+    # no emitter placed: the record's band alone decides (886 MHz is in it)
+    bs = {0: [box(*b) for b in off]}
+    assert em.keep_inside(bs, [row], [], library) == 3 and bs[0][3].level == Level.CONFIRMED
+    bs = {0: [box(858.0e6, 858.3e6, how="own events"), box(858.0e6, 858.3e6, how="track estimate", lv=Level.CANDIDATE),
+              box(886.0e6, 886.4e6, how="track estimate", lv=Level.CANDIDATE)]}
+    assert em.keep_inside(bs, [row], [nr], library) == 1 and [b.level for b in bs[0]] == [Level.CONFIRMED, Level.DETECTED, Level.CANDIDATE]
+    lmr = next(x for x in library["entries"] if x["id"] == "lmr_800_trunked")
+    other = em.Emitter("p25_phase1", lmr, 853.1e6, 853.1e6 - 6e3, 853.1e6 + 6e3, Level.CONFIRMED, 1.0, -50.0, 80.0, "search")
+    bs = {0: [box(852.1e6, 852.3e6, entry="lmr_800_trunked"), box(853.0e6, 853.2e6, entry="lmr_800_trunked")]}
+    assert em.keep_inside(bs, [{**row, "_class": SimpleNamespace(waveform_id="p25_phase1")}], [other], library) == 0

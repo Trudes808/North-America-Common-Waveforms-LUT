@@ -627,6 +627,41 @@ def label_tracks(tracks: list, rows: list[dict], emitters: list[Emitter], sp: Sp
     return n
 
 
+HOW_INHERITED = ("always-on track", "track estimate")      # labels a box has from its track, not from anything in it (pipeline.boxes)
+
+
+def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, library: dict) -> int:
+    """A label a box only inherits from its track holds where the emitter is, not wherever the track is (phase 11A). A track can be far
+    wider than its emitter: a merged box over 851 to 884 MHz verified by the NR carrier at 869.0 to 883.6 MHz had written "cellular
+    downlink confirmed" on 832 boxes below 869 MHz. So an inherited label is taken back to an open detection when
+      * the box's centre lies outside its record's bands (a detector column of tolerance), or
+      * the track is always on, emitters of the record were placed in the look within the track's boxes, and they do not fill the box
+        (`fills`: a column of padding, none counted narrower than the detector's step). Not for a trunked or paging channel the ladder
+        settled on the track itself: those are not in the list of emitters, which holds what the search found.
+    Returns how many boxes changed."""
+    ranges = {e["id"]: e.get("freq_ranges_hz") or [] for e in library["entries"] if not e.get("relative_to_capture_center")}
+    settled = {r["track"] for r in rows if r.get("label_source") != HOW_EMITTER and r.get("_class") is not None and r["_class"].waveform_id in PEAKS}
+    n = 0
+    for tid, bs in by_tid.items():
+        if not bs:
+            continue
+        t_lo, t_hi = min(float(b.region.f_lo) for b in bs), max(float(b.region.f_hi) for b in bs)
+        for i, b in enumerate(bs):
+            if b.level <= Level.DETECTED or b.how not in HOW_INHERITED or b.entry not in ranges:
+                continue
+            lo, hi, col = float(b.region.f_lo), float(b.region.f_hi), float(b.region.bin_hz)
+            c = 0.5 * (lo + hi)
+            ok = not ranges[b.entry] or any(x - col <= c <= y + col for x, y in ranges[b.entry])
+            if ok and b.how == HOW_INHERITED[0] and tid not in settled:
+                es = [replace(e, f_lo=e.f_lo - col, f_hi=e.f_hi + col) for e in emitters or [] if e.entry.get("id") == b.entry and e.f_hi > t_lo and e.f_lo < t_hi]
+                ok = not es or fills(es, lo, hi, STEP_BINS * col)
+            if not ok:
+                bs[i] = replace(b, label="signal", level=Level.DETECTED, confidence=0.0, waveform="", entry="", how="none",
+                                evidence="outside the emitter that labelled its track")
+                n += 1
+    return n
+
+
 def drop_mixed_variants(tracks: list, rows: list[dict], emitters: list[Emitter]) -> int:
     """A verified track over carriers of both kinds (a merged PCS downlink: one NR carrier, three LTE carriers) is not all of the variant
     its ladder found: the label loses it ("cellular_downlink_1900", not ".../NR_FDD"); nacw:emitters names each carrier."""
