@@ -172,3 +172,30 @@ The commits after `953c5c0` change `on_times.py`, two lines of `loop.py` and one
 No action was refused by a permission check. During package 12G's quiet slot at 00:07 I ran single-process NumPy tests and one full-band check on the CPU for about five minutes; its timings may show it.
 **Where I slipped on the shared-machine rules.** At the very end I started the C++ core test (some ten seconds of GPU) although my check had just said that the reviewer's GPU suite was running: the two commands were joined by `;` instead of `&&`. Its first run also
 overlapped my own comparison. Early on I looked up the process ids of my own scripts with `pgrep` on my scratch path instead of having recorded them; only mine were stopped.
+
+## Addendum from the review (2026-12-23)
+
+**What the review ran** on `af1073b` (the report edit on top of `3b32297`):
+
+| run | result |
+|---|---|
+| fast suite, GPU on | 2,340 passed |
+| fast suite, NumPy only | 2,059 passed, 280 skipped, 1 failed (below) |
+| `tests/test_argus_*.py`, data ones included, GPU / NumPy | 52 passed / 41 passed, 11 skipped |
+| live-loop tests, CuPy / NumPy | 120 passed / 105 passed, 15 skipped; on each the one known failure (`test_fm_sweep_stacks_pinned_to_their_ledger`) |
+| nine captures and four derived looks, `batch-cupy-device` | 13 passed |
+
+- **The one failure was a flaw of the test**, fixed in `a9299ee`: `test_the_replayer_links_and_paces` compared a duration rounded to a millisecond
+  (0.098 s) with an unrounded bound (0.09825 s).
+- **Three measurements run again**, same tools: snippets against the full band on FM at 50 MSps (full band 22 entries, 7 confirmed; recorded files 20, 5;
+  time-only 22) and on 2.4 GHz at 100 MSps (106, 103; recorded 99, 98; time-only 101, 98 and 8 more), the figures of section 1. `classify_batch` on
+  2.4 GHz at 100 MSps: 1.9 ms median, 3.4 ms at the 99th percentile, 4.2 ms at most, 0 of 190 batches refused, no buffer left, no error. The follower on
+  FM at 1x: 58 % labelled, first label after 68 ms (median) and 340 ms (90th percentile), 0.65 s of work per second of stream.
+- The Python mirror of the message was read against `signal_snip_types.hpp` field by field: it holds every field of `SignalSnippet`,
+  `SnipAnnotation` and `SnippetBatchMessage`.
+
+**Not verified by anybody:** the operator in a Holoscan build, a running ARGUS, the dashboard, two receive channels, a sink in pack mode under timing.
+
+**Review edits:** the report no longer names a folder of another account (the Python headers the C++ core test was built against were read from an
+environment that was already on the machine) nor the home path of the Holohub clone. The new C++ files on `live_demo_sage_dev` carry the copyright line
+every file of that application carries; whether that is right for them is the owner's to say.
