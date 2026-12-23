@@ -1,4 +1,4 @@
-"""The record of 3450-3550 MHz (phases 14N, 14P): stage 1 labels no track there; the standard NR SS/PBCH block search and decode run, on the tracks and
+"""The records of 3450-3550 MHz, pulses_3450 (phase 14N) and cell_3450_tdd (14P): stage 1 labels no track there; the standard NR SS/PBCH block search and decode run, on the tracks and
 in the search for carriers, and nothing else does; only a block that verified or decoded names something cellular; every other burst is "unknown
 pulses, potentially cellular or radar" (that label's own rule: test_artefacts.py). Every signal here comes from the repository's transmitters."""
 from __future__ import annotations
@@ -10,8 +10,9 @@ import numpy as np
 import pytest
 
 from nacw.core import library as L
+from nacw.core.capture import CaptureIQ
 from nacw.core.tracks import Region, Track, _track_stats
-from nacw.core.types import Level
+from nacw.core.types import Emission, Level
 from nacw.pipeline import cascade, emitters, scheduler
 from nacw.pipeline.emitters import HOW_EMITTER, HOW_PIECE
 from nacw.pipeline.leftovers import HOW_SHARED, exclusive_record
@@ -25,6 +26,7 @@ LO, HI = 3450e6, 3550e6
 RATE, FC = 491.52e6, 3650e6
 BIN, ROW, FRAME = RATE / 1024, 20e-6, 0.02
 CELLULAR, PULSES = "cellular_TDD_3.45GHz", "pulses_3.45GHz_cellular_or_radar"
+CARRIER = "cell_3450_tdd"
 
 
 @pytest.fixture(scope="module")
@@ -39,42 +41,48 @@ def track(f_lo, f_hi, dur=2e-3, n=12, tid=0):
     return t
 
 
-def test_the_record_names_the_nr_block_and_nothing_else(library):
+def test_the_burst_record_claims_nothing(library):
     e = L.entry_by_id(library)["pulses_3450"]
-    assert e["freq_ranges_hz"] == [[LO, HI]] and (e["label"], e["band_guess"], e["band_guess_label"]) == (CELLULAR, "burst", PULSES)
+    assert e["freq_ranges_hz"] == [[LO, HI]] and e["label"] == PULSES and e["band_guess"] == "burst"
     assert "unknown pulses" in e["name"].lower() and "potentially cellular or radar" in e["name"]
-    assert e["waveforms"] == ["nr_fr1_dl"] and not e.get("coexist") and not e["variants"] and "ofdm" not in e["descriptor"] and e["tier"] == "C"
-    assert cascade.protocols_for_entry(e["id"], e) == ["nr_fr1_dl"] and e["id"] not in emitters.NR_AVERAGED
-    assert [x["id"] for x in library["entries"] if x.get("band_guess") or x.get("band_guess_label")] == ["pulses_3450"]
+    assert not e.get("waveforms") and not e.get("coexist") and not e["variants"] and "ofdm" not in e["descriptor"] and e["tier"] == "C"
+    assert cascade.protocols_for_entry(e["id"], e) == []
     cb = L.entry_by_id(library)["cell_cband_tdd"]
     assert cb["freq_ranges_hz"] == [[3700e6, 3980e6]] and cb["label"] == "cellular_TDD_C-band"
+
+
+def test_the_carrier_record_names_the_nr_block_and_nothing_else(library):
+    e, cb = (L.entry_by_id(library)[i] for i in (CARRIER, "cell_cband_tdd"))
+    assert e["freq_ranges_hz"] == [[LO, HI]] and e["label"] == CELLULAR and e["service"] == "cellular"
+    assert e["tier"] == "C" and not e["band_exclusive"] and not e.get("band_guess") and not e.get("coexist") and not e["variants"]
+    assert cascade.protocols_for_entry(e["id"], e) == e["waveforms"] == ["nr_fr1_dl"] and e["id"] not in emitters.NR_AVERAGED
+    assert all(e[k] == cb[k] for k in ("bandwidth_hz", "temporal", "burst_s", "iq_signature", "descriptor", "requires"))        # tried on the tracks the C-band record would be
 
 
 def test_the_c_band_scene_stays_on_the_c_band(library):
     e = L.entry_by_id(library)["cell_cband_tdd"]
     rng = np.random.default_rng(0)
     assert all(3700e6 <= pick_center(e, rng, 95e6) - 47.5e6 and pick_center(e, rng, 95e6) + 47.5e6 <= 3980e6 for _ in range(50))
-    assert "synth" not in L.entry_by_id(library)["pulses_3450"]
+    assert "synth" not in L.entry_by_id(library)["pulses_3450"] and "synth" not in L.entry_by_id(library)[CARRIER]
 
 
-def test_no_other_record_covers_the_band(library):
+def test_no_other_record_covers_the_band_and_a_burst_is_unknown_pulses(library):
     """So nothing in the library gives a box there another waveform to try."""
     for f in np.arange(LO + 1e6, HI, 1e6):
-        assert [e["id"] for e in L.entries_covering(library, f) if e.get("kind") != "cross_track"] == ["pulses_3450"]
+        assert [e["id"] for e in L.entries_covering(library, f) if e.get("kind") != "cross_track"] == ["pulses_3450", CARRIER]
     assert exclusive_record(library, 3460e6, 3500e6)["id"] == "pulses_3450"
     assert exclusive_record(library, 3540e6, 3560e6) is None                  # across the edge to CBRS: neither's
     assert exclusive_record(library, 3560e6, 3580e6)["id"] == "cbrs_3550" and exclusive_record(library, 3710e6, 3750e6)["id"] == "cell_cband_tdd"
 
 
 @pytest.mark.parametrize("dur", [2e-3, FRAME], ids=["bursts", "always on"])
-@pytest.mark.parametrize("f_lo,f_hi", [(3460e6, 3520e6), (3480e6, 3481e6), (3450e6, 3550e6)])
+@pytest.mark.parametrize("f_lo,f_hi", [(3460e6, 3520e6), (3480e6, 3500e6), (3450e6, 3550e6)])
 def test_stage_1_labels_no_track_there_and_only_the_nr_block_is_tried(library, f_lo, f_hi, dur):
     t = track(f_lo, f_hi, dur)
     s = {"measured": True, "mod": {"snr_db": 25.0, "class": "ofdm", "conf": 0.9},          # as if it measured as a perfect NR carrier
          "ofdm": {"cp_s": 2.34e-6, "tu_s": 1 / 30e3, "scs_hz": 30e3, "ratio": 50.0}, "lines": {}, "fine": {}, "coarse": {}}
     for dn in (decide(t, library), decide_v2(t, s, {}, library, 0.1)):
-        assert dn.best is None and not dn.alternatives and [m.entry["id"] for m in dn.matches] == ["pulses_3450"]
-        assert dn.why.startswith(f"best {PULSES} ") and CELLULAR not in dn.why
+        assert dn.best is None and not dn.alternatives and {m.entry["id"] for m in dn.matches} == {"pulses_3450", CARRIER}
     assert scheduler.ladder_waveforms(t, None, dn.matches, RATE, 99) == ["nr_fr1_dl"]
     steps = cascade.ladder_steps(t, s, None, dn.matches, SimpleNamespace(rate=RATE, fc=FC))
     assert next(steps).waveform == "nr_fr1_dl"
@@ -82,6 +90,12 @@ def test_stage_1_labels_no_track_there_and_only_the_nr_block_is_tried(library, f
         steps.send((None, None, True))
     best, cl = stop.value.value
     assert best is None and cl.label == "signal" and cl.level == Level.DETECTED and [w for w, _ in cl.attempts] == ["nr_fr1_dl"]
+
+
+def test_a_track_too_narrow_for_a_carrier_is_not_tried(library):
+    t = track(3480e6, 3481e6)
+    dn = decide_v2(t, {"measured": False}, {}, library, 0.1)
+    assert dn.best is None and [m.entry["id"] for m in dn.matches] == ["pulses_3450"] and scheduler.ladder_waveforms(t, None, dn.matches, RATE, 99) == []
 
 
 def test_a_carrier_is_searched_by_its_block_and_never_averaged(library, monkeypatch):
@@ -147,7 +161,7 @@ def test_a_carrier_with_a_block_is_confirmed_cellular(tmp_path, library, backend
     x, y, fs, fc, w = carrier()
     assert LO < fc - w and fc + w < HI
     rows, boxes, found = classify(scene(tmp_path, x, fs, fc, w, y if bursts else np.ones(len(x))), library)
-    assert [(r["estimate"], r["level"], r["entry"]) for r in rows] == [(CELLULAR + "/NR_TDD_30kHz", "confirmed", "pulses_3450")]
+    assert [(r["estimate"], r["level"], r["entry"]) for r in rows] == [(CELLULAR + "/NR_TDD_30kHz", "confirmed", CARRIER)]
     assert "nr_fr1_dl" in rows[0]["verified_by"] and rows[0]["integrity_bits"] >= 24 and rows[0]["decode_attempts"] == "nr_fr1_dl:confirmed"
     assert len(boxes) >= 20 and any(b.level == Level.CONFIRMED and b.label == CELLULAR + "/NR_TDD_30kHz" for b in boxes)
     assert all(b.label.lstrip("~").startswith(CELLULAR) for b in boxes)        # the others: the track's label, as in every NR band
@@ -163,7 +177,7 @@ def test_boxes_inside_a_found_carrier_are_pieces_of_it(tmp_path, library, backen
     cap["regions"] = [Region("scene", fc + s * w / 4 - w / 4, fc + s * w / 4 + w / 4, r.t0, r.dur, r.frame, fs, fc, r.bin_hz, ROW, FRAME) for r in whole for s in (-1, 1)]
     _, boxes, found = classify(cap, library)
     assert len(boxes) == 2 * len(whole) and any(e.waveform == "nr_fr1_dl" and e.label == CELLULAR and e.level == Level.CONFIRMED for e in found)
-    assert all(b.label.lstrip("~").startswith(CELLULAR) and b.entry == "pulses_3450" for b in boxes)
+    assert all(b.label.lstrip("~").startswith(CELLULAR) and b.entry == CARRIER for b in boxes)
     assert all(b.how != HOW_SHARED for b in boxes) and (all(b.level >= Level.VERIFIED for b in boxes) or {b.how for b in boxes} & {HOW_EMITTER, HOW_PIECE})
 
 
@@ -188,8 +202,12 @@ def test_what_has_no_block_is_never_cellular(tmp_path, library, backend, kind, w
     fc = 3500.3e6
     on = None if kind != "noise" else (np.arange(len(x)) % int(5e-3 * fs) < int(2e-3 * fs)).astype(np.float32)        # boxes over nothing
     rows, boxes, found = classify(scene(tmp_path, x, fs, fc, min(width, 0.9 * fs), on), library)
-    assert len(boxes) >= 20 and not found and any("nr_fr1_dl" in r["decode_attempts"] for r in rows)          # tried, and not verified
-    assert all(r["level"] == "detected" and r["estimate"] == "signal" and CELLULAR not in r["evidence"] for r in rows)
+    assert len(boxes) >= 20 and not found
+    # the block is tried and does not verify; a train of short pulses does not even look enough like a carrier to be tried, so its stages are run by hand
+    assert all(r["decode_attempts"] == "" for r in rows) if kind == "pulses" else any("nr_fr1_dl" in r["decode_attempts"] for r in rows)
+    v, d = cascade.run_stages("nr_fr1_dl", Emission(source=CaptureIQ(tmp_path / "scene.sigmf-data", "cf32_le", fs, fc, backend=backend), f_lo=fc - 5e6, f_hi=fc + 5e6))
+    assert v.attempted and not v.verified and d is None
+    assert all(r["level"] == "detected" and r["estimate"] == "signal" for r in rows)
     named = [b for b in boxes if b.label != "signal"]
-    assert all(b.label == "~" + PULSES and b.level == Level.CANDIDATE and b.how == HOW_SHARED and b.confidence == 0.4 for b in named)
+    assert all(b.label == "~" + PULSES and b.level == Level.CANDIDATE and b.entry == "pulses_3450" and b.how == HOW_SHARED and b.confidence == 0.4 for b in named)
     assert not named if kind == "noise" else len(named) >= 0.5 * len(boxes)

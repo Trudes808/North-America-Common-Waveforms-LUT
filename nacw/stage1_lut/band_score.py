@@ -464,7 +464,7 @@ def decide(t: Track, manifest: dict, margin: float = 0.10) -> Decision:
     for m in matches:
         m.eligible = any(m is x for x in eligible)
     if not eligible:
-        why = "no entry passes" if not matches else f"best {matches[0].entry.get('band_guess_label') or matches[0].label} {matches[0].conf:.2f}" + ("" if matches[0].requires_ok else " (required features unverified)")
+        why = "no entry passes" if not matches else f"best {matches[0].label} {matches[0].conf:.2f}" + ("" if matches[0].requires_ok else " (required features unverified)")
         return Decision(None, matches, why)
     # specific entries beat catch-alls
     eligible.sort(key=lambda m: (m.entry.get("catch_all", False), -m.conf))

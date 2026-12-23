@@ -156,7 +156,7 @@ def decide_v2(t: Track, s: dict, band: dict, library: dict, margin: float) -> De
         if not matches:
             return Decision(None, matches, "no entry passes")
         b = matches[0]
-        why = f"best {b.entry.get('band_guess_label') or b.entry['label']} {b.conf:.2f}"      # `label` of such a record is for a verified block only
+        why = f"best {b.entry['label']} {b.conf:.2f}"
         if _weak_unverified(b):
             why += f" (weak signal {snr:.0f} dB, no verified descriptor)"
         elif not b.v1.requires_ok:
