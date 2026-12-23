@@ -180,17 +180,39 @@ def licensed(tmp_path, library, fc, amp=0.8, w=8e6, dur=0.001, steady=False, box
 
 
 def test_a_burst_in_a_band_of_one_service_is_a_best_guess(tmp_path, library):
-    out, (n_art, n_band, _) = licensed(tmp_path, library, 3500.3e6)
+    out, (n_art, n_band, _) = licensed(tmp_path, library, 3800.3e6)
     assert (n_art, n_band) == (0, 1)
     assert out[0].label == "~cellular_TDD_C-band" and out[0].level == Level.CANDIDATE and out[0].how == lo.HOW_BAND and out[0].waveform == ""
     assert "30 kHz subcarriers" in out[0].evidence and out[0].confidence == lo.HIGH
 
 
-@pytest.mark.parametrize("fc,kw", [(3500.3e6, {"amp": 0.0}), (3500.3e6, {"steady": True}), (2437.3e6, {}), (3300.3e6, {}), (98.3e6, {}), (5210.3e6, {})],
-                         ids=["noise", "steady", "a shared band", "no record", "a continuous service", "wifi"])
+@pytest.mark.parametrize("fc,kw", [(3800.3e6, {"amp": 0.0}), (3800.3e6, {"steady": True}), (3500.3e6, {"amp": 0.0}), (3500.3e6, {"steady": True}),
+                                   (2437.3e6, {}), (3300.3e6, {}), (98.3e6, {}), (5210.3e6, {})],
+                         ids=["noise", "steady", "noise at 3.5 GHz", "steady at 3.5 GHz", "a shared band", "no record", "a continuous service", "wifi"])
 def test_no_guess_without_a_burst_or_an_exclusive_band(tmp_path, library, fc, kw):
     out, (_, n_band, _) = licensed(tmp_path, library, fc, **kw)
     assert n_band == 0 and out[0].label == "signal"
+
+
+def test_a_burst_where_cellular_and_radar_share_is_unknown_pulses(tmp_path, library, monkeypatch):
+    """3450-3550 MHz (phase 14N): from the band and from being a burst alone, whatever the burst is: nothing else is measured on it."""
+    def never(*a, **k):
+        raise AssertionError("the band's record measures no cyclic prefix")
+    monkeypatch.setattr(lo, "prefix_sigma", never)
+    monkeypatch.setattr(CaptureIQ, "extract", never)
+    for kw in ({}, {"w": 1e6, "dur": 100e-6, "amp": 3.0}, {"w": 0.4e6, "dur": 4e-3, "amp": 0.5}):          # slots of OFDM, a pulse, a long narrow pulse
+        out, (n_art, n_band, _) = licensed(tmp_path, library, 3500.3e6, **kw)
+        b = out[0]
+        assert (n_art, n_band) == (0, 1) and b.label == "~pulses_3.45GHz_cellular_or_radar" and b.level == Level.CANDIDATE and b.confidence == lo.LOW
+        assert b.how == lo.HOW_SHARED and b.waveform == "" and b.entry == "pulses_3450" and "unknown pulses" in b.evidence
+        assert "potentially cellular or radar" in b.evidence and "subcarrier" not in b.evidence and "licensed" not in b.evidence
+
+
+def test_a_line_in_the_shared_band_keeps_its_name(tmp_path, library):
+    fc, n = 3500.3e6, int(FS * SECONDS)
+    for f, want in ((114 * 30.72e6, "~clock_interference"), (fc, "~DC_spur_LO_leakage")):
+        out, (n_art, n_band, _) = run(recording(tmp_path, noise(n) + tone(f, fc, 0.1, n), fc), [box(f, 0.2e6, 0.05, 0.002, fc)], library)
+        assert (n_art, n_band) == (1, 0) and out[0].label == want
 
 
 def test_a_box_no_carrier_fills_is_not_the_service(library):

@@ -7,7 +7,7 @@ file itself is left as generated.
 
 The corrected library is `nacw/stage1_lut/waveforms/*.yaml`. Every changed value carries a comment naming the
 correction and its source, and the old value; text corrections are in the entry's `source`. The exact difference from
-the library of f60ea81 (137 changed leaves in 54 entries) is pinned in `tests/data/library_corrections_applied.json`,
+the library of f60ea81 (137 changed leaves in 54 entries on 2026-12-19; C108, listed after C010, was added on 2026-12-23) is pinned in `tests/data/library_corrections_applied.json`,
 each with the corrections responsible, and `tests/test_library.py` fails on any change that is not listed there.
 
 ## 1. Rules followed
@@ -71,6 +71,7 @@ the three class-1 items, because no matched value needed to change, or could not
 | C008 | `cell_aws_ul` | 1 rejects | freq_ranges_hz | **skipped** | 1695-1710 MHz is shared with polar-orbiter direct broadcast (Metop-B AHRPT 1701.3 MHz, Meteor HRPT 1700 MHz: record 02 '1.7 GHz polar-orbiter direct broadcast'), and cell_aws_ul is band-exclusive with requires_descriptors 0: adding the range would label a Metop pass `cellular_uplink_AWS` on band evidence alone. Needs a non-exclusive entry (later work). |
 | C009 | `cell_cband_tdd` | 1 rejects | source / descriptor.timing.period_s | applied | period_s reordered (5 ms DDDSUUDDDD first, 2.5 ms kept as the alternative); `source` deployment text. The synth recipe stays DDDSU, so the synthetic set still exercises the alternative. |
 | C010 | `cell_cband_tdd` | 4 text | source (rule citation) | applied (text) | Rule citation: subpart Q (3.45 GHz) and O (3.7 GHz). |
+| C108 | `cell_cband_tdd` | - | freq_ranges_hz, name, source | applied (phase 14N, 2026-12-23) | Not of the research list: a decision of the owner. 3450-3550 MHz is shared with federal radars and leaves this record, which keeps 3700-3980 MHz; the new record `pulses_3450` names a burst there `pulses_3.45GHz_cellular_or_radar` ("unknown pulses, potentially cellular or radar"), names no waveforms and is never more than a best guess. |
 | C011 | `ssr_adsb_1090` | 1 rejects | manifest channel_tolerance_hz / library source 'SSR replies at 1090 +-1 MHz' | applied | freq_ranges_hz 1088-1092 -> 1087-1093 MHz, channel_tolerance_hz 1.2e6 -> 3.0e6 (Mode A/C replies +-3 MHz). |
 | C012 | `ssr_adsb_1090` | 4 text | source text | applied (text) | Squitter rates in `source`. |
 | C013 | `lmr_800_trunked` | 1 rejects | manifest variant modulation (fsk vs psk) (`lmr_800_trunked / public_safety_700 (variant p25)`) | applied | P25 variant modulation [fsk] -> [fsk, psk] in lmr_800_trunked and public_safety_700; lmr_800_trunked entry modulation adds psk (LSM simulcast measures as psk; the 4800 sym/s rate identifies it). |

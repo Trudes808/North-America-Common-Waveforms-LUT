@@ -1,10 +1,11 @@
 id: cell_cband_tdd
 label: cellular_TDD_C-band
-name: Cellular TDD, 3.45 GHz and C-band (NR n77), 3450-3550 and 3700-3980 MHz
+name: Cellular TDD, C-band (3.7 GHz Service, NR n77), 3700-3980 MHz
 service: cellular
 tier: A
 
-freq_ranges_hz: [[3450.0e6, 3550.0e6], [3700.0e6, 3980.0e6]]
+# phase 14N (2026-12-23): 3450-3550 MHz, shared with federal radars, is a record of its own (pulses_3450)
+freq_ranges_hz: [[3700.0e6, 3980.0e6]]
 band_exclusive: true
 bandwidth_hz: {min: 10.0e6, nominal: 60.0e6, max: 100.0e6}
 
@@ -26,8 +27,8 @@ synth: {kind: ofdm_tdd, scs_hz: 30.0e3, cp_s: 2.34e-6, bw_hz: [58.0e6, 95.0e6], 
 sweep:
   default: true
   antenna_group: high
-  centers_hz: [3500.0e6, 3800.0e6, 3900.0e6]
+  centers_hz: [3500.0e6, 3800.0e6, 3900.0e6]         # the plan of recordings is as it was: the look at 3500 MHz is pulses_3450's band
   rates_hz: [200.0e6]
   gain_start_db: 45
 
-source: "3GPP TS 38.101-1 (n77 3300-4200 MHz, 30 kHz SCS, 100 MHz carriers); 47 CFR 27 Subpart Q (3.45 GHz Service, 3450-3550 MHz) and Subpart O (3.7 GHz Service, 3700-3980 MHz on air) (eCFR title 47 part 27 structure, 2026-12-17); deployment: measured US pattern DDDSUUDDDD (5 ms) at 30 kHz for Verizon n77 (60 MHz) and AT&T n77 (40 MHz) (arXiv 2310.11000, 2023), DDDSU (2.5 ms) possible, 3.45 GHz (AT&T, Dish) n77"
+source: "3GPP TS 38.101-1 (n77 3300-4200 MHz, 30 kHz SCS, 100 MHz carriers); 47 CFR 27 Subpart O (3.7 GHz Service, 3700-3980 MHz on air) (eCFR title 47 part 27 structure, 2026-12-17); deployment: measured US pattern DDDSUUDDDD (5 ms) at 30 kHz for Verizon n77 (60 MHz) and AT&T n77 (40 MHz) (arXiv 2310.11000, 2023), DDDSU (2.5 ms) possible"
