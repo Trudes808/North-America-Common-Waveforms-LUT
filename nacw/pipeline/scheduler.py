@@ -264,7 +264,8 @@ class LiveConfig:
     emit_spot_interval_s: float = 1.0     # an entry found that way is spot-checked at most this often
     guesses: bool = True                  # phase 15L (pipeline.live_guesses): entries every stage left open are asked file mode's last rules (a line of the
                                           # receiver or of a clock, a burst in a licensed band, a guess on nothing but noise)
-    guess_boxes: int = 4                  # ... by what this many of their boxes measured (one box more every resweep_after_s after that)
+    guess_boxes: int = 4                  # ... by what two of their boxes measured, or up to this many when the two do not agree (one more every
+                                          # resweep_after_s after that)
     guess_min_share: float = 0.0          # ... behind all stage work; with a share, whatever else is due while they have used less than this of the budget
                                           # given so far (a stream whose stages take the whole budget never gets to them otherwise)
     receiver_profile: str | None = None   # as `nacw classify --receiver-profile`: a file, a folder or "none"

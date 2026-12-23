@@ -9,8 +9,8 @@ name becomes its label, at most a best guess, and every later box of that shape 
     only describe them (Intake._low: it costs ten times as much, and a stream at its limit never gets there). No waveform, no sub-channel. A stage's
     result is never touched. What the stages said stays in `Entry.was`, and the loop goes on deciding by it (`Entry.stage_level`): a guess changes no search,
     no fold, no spot check, and the measurement still comes. When stage 1 has spoken, the rules are asked again about what it said.
-  * **How many boxes.** Up to `LiveConfig.guess_boxes` of the newest, each measured once, when the signal just after it is there too. A line, or a burst, must explain half
-    of them (as artefacts.track_artefact asks of a track); stage 1's guess goes only when all of them are noise.
+  * **How many boxes.** The newest two, and when they do not say the same up to `LiveConfig.guess_boxes`, each measured once, when the signal just after it is there
+    too. A line, or a burst, must explain half of them (as artefacts.track_artefact asks of a track); stage 1's guess goes only when all of them are noise.
   * **What a line is.** File mode averages the whole recording. Here it is what the look has shown so far (`artefacts.Growing`): first after FIRST_S, then each time that time
     has doubled, at last every LATEST_S. FIRST_S because MIN_TRANSFORMS half-overlapping transforms of file mode's length need that long at 50 MSps, and
     because it is the shortest recording file mode's rules were proven on. With every new average the entries are asked again, from what was measured of their
@@ -44,7 +44,9 @@ FIRST_S, LATEST_S = 0.25, 4.0             # the first average; the longest time 
 TRANSFORMS = af.MIN_TRANSFORMS            # added per average: 32 of 2^19 samples, 17 ms on the device at 491.52 MSps
 HELD_SHARE = 0.75                         # of the time: a line 20 dB up that is off for a quarter of it just fails file mode's test of steadiness (STEADY_DB)
 UNITS, FIRST_UNITS = 128.0, 8.0           # of work per item of boxes at most, and what the credit must pay for before one starts. A box measured is one unit and one
-UNIT_SAMPLES, ASKED = 1 << 20, 0.1        # more per UNIT_SAMPLES samples read for it; a box asked about again, ASKED
+UNIT_SAMPLES, ASKED = 1 << 20, 0.1        # more per UNIT_SAMPLES samples read for it; a box asked about again, ASKED;
+LENGTH = 3.0                              # every transform length among the boxes, a batch of its own, LENGTH
+AGREED = 2                                # boxes of an entry that are enough when they say the same
 START_S = 0.005                           # an item's launches, whatever its size
 CUT_SAMPLES = 1 << 24                     # of the bands cut for the prefix test at once: 128 MB
 
@@ -108,6 +110,11 @@ class Ask:
     version: int = 0                                       # the average it was last asked with
     mute: int = -1                                         # ... and one with which no rule could name a box of it
     t: float = -math.inf                                   # when a box of it was last measured
+    agreed: bool = False                                   # those measured say the same
+
+    def wants(self) -> int:
+        """Boxes still to be measured."""
+        return max(0, (AGREED if self.agreed or not self.got else self.got.maxlen) - len(self.got))
 
 
 class LiveGuesses:
@@ -183,7 +190,7 @@ class LiveGuesses:
                 a.ids = [i for i in a.ids if i in self.labels or i == d.det_id]
         if not self._guess_reads(d) or (w := self._watched.get(d.look)) is None or a.look != d.look:
             return
-        if len(a.got) == a.got.maxlen and (self.cfg.resweep_after_s is None or self.now - a.t < self.cfg.resweep_after_s):
+        if not a.wants() and (self.cfg.resweep_after_s is None or self.now - a.t < self.cfg.resweep_after_s):
             return
         a.todo.append(d)
         if a.mute != w.version:
@@ -251,7 +258,7 @@ class LiveGuesses:
     def _guess_pick(self, w: Watched, most: float) -> list[tuple]:
         """[(entry, Ask, boxes to measure now, units)] of the entries that have something to be looked at (a new average, or a box that is ready), up to
         `most` units of work and at least one entry."""
-        out, units = [], 0.0
+        out, units, lengths = [], 0.0, set()
         for eid in list(w.fresh):
             if out and units >= most:
                 break
@@ -264,8 +271,8 @@ class LiveGuesses:
             if not self._guessable(e):
                 w.fresh.pop(eid, None)
                 continue
-            now, keep, named = [], [], bool(a.got)
-            for d in a.todo:
+            now, keep, named, most_now = [], [], bool(a.got), max(a.wants(), 1)
+            for d in list(a.todo)[::-1]:                   # the newest first
                 how = self._guess_ready(d)
                 if how == "gone":
                     continue
@@ -273,19 +280,22 @@ class LiveGuesses:
                 if self._guess_question(w, e, d.f_lo, d.f_hi, d.bin_hz) is None:
                     continue                               # no rule can name it by this average: perhaps by the next
                 named = True
-                if how == "now":
+                if how == "now" and len(now) < most_now:
                     now.append(d)
             if len(keep) < len(a.todo):
-                a.todo = deque(keep, maxlen=a.todo.maxlen)
+                a.todo = deque(keep[::-1], maxlen=a.todo.maxlen)
             if not named:
                 a.mute = w.version
                 w.fresh.pop(eid, None)
             elif now or a.version != w.version and a.got:
                 n = ASKED * len(a.got) + sum(1.0 + 3.0 * min(d.dur * d.source.rate, af.PSD_PLACES * af.BOX_FFT) / UNIT_SAMPLES for d in now)
+                new = {padded_nfft(int(d.dur * d.source.rate), af.MIN_FFT, af.BOX_FFT) for d in now} - lengths
+                n += LENGTH * len(new)
                 if out and units + n > max(most, FIRST_UNITS):
                     break
                 out.append((e, a, now, n))
                 units += n
+                lengths |= new
             elif not a.todo:
                 w.fresh.pop(eid, None)
         return out
@@ -331,17 +341,17 @@ class LiveGuesses:
         w.fresh = dict.fromkeys(sorted(i for i in w.asks if i in self._asks and (self._asks[i].todo or self._asks[i].got)), True)
 
     def _guess_measure(self, w: Watched) -> float:
-        """Measure the boxes that are ready, as many as the credit pays for, in one call per source, and ask their entries. Returns the units of work."""
+        """Measure the boxes that are ready, as many as the credit pays for, in one call per source, and ask their entries. Returns the units of work. (Boxes of
+        several plays of one recording go together: what is read of each was shown in its own play, _guess_ready.)"""
         picked = self._guess_pick(w, min(UNITS, (self.credit - START_S) / max(self._guess_cost["unit"], 1e-5)))
         self.stats["guess_batches"] += 1
         by: dict = {}
         for e, a, now, _ in picked:
             for d in now:
-                by.setdefault((id(d.source), d.src_t0), []).append((e, a, d))
+                by.setdefault(id(d.source), []).append((e, a, d))
         for rows in by.values():
-            d0 = rows[0][2]
-            src, h = d0.source, self.cfg.iq_horizon_s
-            see = Seen(src, int((self.now - h - d0.src_t0) * src.rate) if h is not None else 0, int((self.now - d0.src_t0) * src.rate))
+            src, h, t0s = rows[0][2].source, self.cfg.iq_horizon_s, [d.src_t0 for _, _, d in rows]
+            see = Seen(src, int((self.now - h - min(t0s)) * src.rate) if h is not None and min(t0s) == max(t0s) else 0, int((self.now - min(t0s)) * src.rate))
             boxes = [(d.t0 - d.src_t0, d.t0 - d.src_t0 + d.dur, d.f_lo, d.f_hi, d.bin_hz, d.row_s) for _, _, d in rows]
             ms = af.measure_boxes(see, boxes, af.BOX_FFT)
             self._guess_prefix(src, rows, ms)
@@ -352,12 +362,12 @@ class LiveGuesses:
                     a.t = self.now
         for e, a, now, _ in picked:
             a.todo = deque((d for d in a.todo if not any(d is x for x in now)), maxlen=a.todo.maxlen)
-            if len(a.got) == a.got.maxlen:
-                a.todo.clear()
             a.version = w.version
+            self._guess_decide(w, e, a)
+            if not a.wants():
+                a.todo.clear()
             if not a.todo:
                 w.fresh.pop(e.eid, None)
-            self._guess_decide(w, e, a)
         return max(sum(x[3] for x in picked), ASKED)
 
     def _guess_prefix(self, src, rows: list, ms: list) -> None:
@@ -391,22 +401,23 @@ class LiveGuesses:
         """What the measured boxes say of the entry together (module docstring), written to it when that changed."""
         if not a.got:
             return
-        lines, noise, bursts = {}, 0, []
+        lines, noise, bursts, says = {}, 0, [], set()
         for f_lo, f_hi, col, seconds, m in a.got:
             q = self._guess_question(w, e, f_lo, f_hi, col)
             if q is None:
+                says.add("")
                 continue
             known = m if m.get("on_db") not in (None, "") else {**m, "on_db": math.inf}        # a step nobody saw may be one
             kind, rec, why = af.answer(w.art, known, self._burst_records, f_lo, f_hi, col, seconds, *self._guess_facts(e), *q)
+            burst = kind == "band" and (x := lo.exclusive_record(self.library, f_lo, f_hi)) is not None and lo.guess(x, m, f_hi - f_lo, seconds)
+            says.add(x["id"] if burst else rec if kind == "line" else kind if kind == "noise" else "")
             if kind == "line":
                 lines.setdefault(rec, []).append(why)
             elif kind == "noise":
                 noise += 1
-            elif kind == "band":
-                x = lo.exclusive_record(self.library, f_lo, f_hi)
-                if x is not None and lo.guess(x, m, f_hi - f_lo, seconds):
-                    bursts.append((x, m))
-        n = len(a.got)
+            elif burst:
+                bursts.append((x, m))
+        n, a.agreed = len(a.got), len(says) == 1
         rec, whys = max(lines.items(), key=lambda x: len(x[1]), default=("", []))
         if whys and 2 * len(whys) >= n:
             self._guess_write(e, a, "guessed_line", self._record_labels.get(rec, rec), rec, Level.CANDIDATE, min(af.GUESS, CANDIDATE_CONF_CAP), af.how_of_record(rec), whys[-1])
