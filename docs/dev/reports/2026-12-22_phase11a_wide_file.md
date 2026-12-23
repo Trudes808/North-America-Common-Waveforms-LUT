@@ -231,3 +231,43 @@ conflict; I did not run the suites on it.
 `nacw/cli.py`, `nacw/core/channelizer.py`, `nacw/pipeline/{windows,artefacts,leftovers}.py` (new), the library record and its index, `tools/plot_spectrograms.py`,
 `tools/evaluate_{box_rows,ladder_changes}.py`, `docs/PLAN.md` 3.6. No waveform stage file, threshold or live-loop file was changed.
 
+
+## Addendum from the review (2026-12-22)
+
+Written by the reviewer after the merge (`7ee6f6d`). The package's own text above is unchanged.
+
+**What the review ran**, on the package's final tree `9541054`: fast suite with the GPU 2,258 passed; NumPy only 1,992 passed, 266 skipped; nine
+captures and four derived looks 13 passed each on `legacy`, `batch-numpy` and `batch-cupy-device`, 9 passed on `batch-cupy`; synthetic set passed on
+`batch-numpy` and on the device engine; live loop tests 121 passed. Five wide looks were run again through file mode and two of them compared box
+by box with a run on the code before (850 MHz downlink look off centre at 50 MSps, FM look at 50 MSps): no label resting on a box's own evidence
+changed, no `cellular_downlink_850` label is left below 869 MHz, no FM label lies outside 87.8 to 108 MHz. The 35 boxes at 854.83 to 854.91 MHz
+that fell from confirmed LMR to `~spur_comb` had their label from a merged track whose evidence lies in the carrier at 855.2 MHz.
+
+**The lines are real, and most of them are not the receiver's.** Two checks on the samples, with the reviewer's own scripts:
+
+1. Stored recording `OTA/n320_cell850_uplink_814-876MHz_wide_c845M_r61p44M_g45_ch1` (antenna on), averaged spectrum with 469 Hz bins: 263 lines of
+   8 dB or more in 856 to 869 MHz, neighbours 33.1 kHz apart (standard deviation 0.6 kHz), 14 % of them within 1 kHz of the band's 12.5 kHz
+   channel raster (16 % by chance); in 851 to 856 MHz 73 % of the lines are on the raster. So the hump is a spread-spectrum clock, as section A says,
+   and not channels.
+2. The same radio, channel, port, tuning, rate and gain **with nothing on the port** (one receive-only look of 0.5 s on 2026-12-22,
+   `~/NACW-live/2026-12-22_deafcheck_845_review`): in the whole 61 MHz one line of 10 dB or more is left, the leakage at the tuned frequency. With
+   the antenna there were 215 in 856 to 869 MHz alone. The comb of 1.0034 MHz stands 7.0 dB over the local floor at its tooth positions with the
+   antenna and 0.4 dB without. The noise floor is 5.5 to 15 dB lower without the antenna, so a line made inside the receiver would stand out
+   more there, not less. Through file mode the deaf look has 68 boxes (57 at the tuned frequency, 6 `~cellular_uplink_850` by track estimate, which are
+   errors, 5 open); the stored look has 2,493, of which 1,956 were labelled as receiver artefacts.
+
+On this band of the N320, then, the spread-spectrum clock, "the N320's comb of about 1 MHz" and the Ethernet-crystal lines come in through the
+antenna port, or belonged to a state of the bench in November that is gone. The likely source is clock radiation of equipment near the antenna.
+They are still not a communications waveform, and a best guess that says so is right; but the labels `~receiver_clock_line` and `~spur_comb`, the
+evidence texts and the figure legend ("a best guess at the receiver, no emission") name a source that is not established, and "no emission" is
+wrong where the line is radiated by something. Only the leakage at the tuned frequency is shown to be the receiver's own. The X410's lines were
+not tested: that radio is not on the bench now.
+
+**Consequences, handed to phase 12G:** keep the receiver's own lines (there with nothing on the port; a per-receiver profile can hold them) apart
+from clock interference that arrives through the port (recognised by its own properties, named as an unintentional emitter's clock line of unknown
+source); the clock grids of `receiver_clock_line.yaml` describe this site, not the radios; repeat the deaf-port comparison at other tunings and on
+the X310 for each source the account names.
+
+**Other limits found in review:** for an open box, the rule at the tuned frequency accepts any box of up to eight detector columns around the
+centre once the recording's average shows leakage there (eight boxes of 0.1 ms and 3.8 MHz at 2450 MHz on the X410 2.4 GHz look); the averaged
+spectrum and the box measure of `artefacts.py` run on the CPU.
