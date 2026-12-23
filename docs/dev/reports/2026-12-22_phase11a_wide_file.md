@@ -7,7 +7,7 @@ Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p11a/` (`r11/` the fi
 
 - **72 % of the open detections were never an emission of a service.** They are clock lines of the two radios and of the machines beside
   them. Phase 10W had read them as bursts past the analysed part.
-- Boxes of the 44 recordings (47,614): **open 25,155 -> 7,425**. Best guess 12,726 -> 30,126, of which 19,278 say "the receiver", not a
+- Boxes of the 44 recordings (47,614): **open 25,155 -> 7,474**. Best guess 12,726 -> 30,077, of which 19,278 say "the receiver", not a
   service. Verified 1,346 -> 1,832. **Confirmed 8,387 -> 8,231**, and that number hides two opposite moves:
   - 2,714 boxes rose to verified or confirmed, 2,674 of them after the old analysed part (Wi-Fi 5 GHz 1,331, Bluetooth LE 800,
     Bluetooth BR/EDR 363, Wi-Fi 2.4 GHz 168).
@@ -24,12 +24,12 @@ all: `docs/dev/wideband/unlabelled_before.md` (phase 10W's runs) and `unlabelled
 | class | before | share | after | share |
 |---|---|---|---|---|
 | 1 piece of a known emitter no rule attributed | 117 | 0.5 % | 117 | 1.6 % |
-| 2 known waveform, stage failed or not run | 3,118 | 12.4 % | 1,575 | 21.2 % |
+| 2 known waveform, stage failed or not run | 3,118 | 12.4 % | 1,616 | 21.6 % |
 | 3 real emission, no waveform in the library | 2 | 0.0 % | 2 | 0.0 % |
-| 4 detector artefact | 1,772 | 7.0 % | 2,294 | 30.9 % |
-| 5 receiver artefact | 18,064 | 71.8 % | 852 | 11.5 % |
-| not identified | 2,082 | 8.3 % | 2,585 | 34.8 % |
-| all open | 25,155 | | 7,425 | |
+| 4 detector artefact | 1,772 | 7.0 % | 2,292 | 30.7 % |
+| 5 receiver artefact | 18,064 | 71.8 % | 862 | 11.5 % |
+| not identified | 2,082 | 8.3 % | 2,585 | 34.6 % |
+| all open | 25,155 | | 7,474 | |
 
 Top lines before, by boxes:
 
@@ -48,7 +48,7 @@ Top lines before, by boxes:
 | 982 | - | steady bands of unknown source |
 | 961 | 4 | noise |
 
-After, the largest groups are steady bands (1,200) and lines (678) of unknown source, noise (1,097), 2.4 GHz bursts whose packet did not
+After, the largest groups are steady bands (1,200) and lines (678) of unknown source, noise (1,095), 2.4 GHz bursts whose packet did not
 decode (622), merged boxes that list their contents (466) and skirts (459).
 
 **How the receiver was recognised**
