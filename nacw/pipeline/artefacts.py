@@ -54,6 +54,7 @@ STEADY_SIGMA = 8.0                # ... nor does one whose step in power is with
 MAX_LINE_BOX_HZ = 15e6            # a wider box is not a line's
 LINE_COLUMNS = 24                 # ... nor one with more detector columns per named line in it (a line's box is 3 to 20 columns wide; a 10 MHz
                                   # box of Wi-Fi at 50 MSps with two clock lines in it has 100 per line)
+NOISE_BURST_S = 2e-4              # only for guesses at bursts this long at least: a pulse of a microsecond in a box of milliseconds leaves its mean power as it was
 NOISE_SIGMA, NOISE_STEP_DB = 5.0, 0.5   # a box holds nothing but noise: no step in power beyond what chance gives, nothing in the average (is_noise)
 SKIRT_HZ, SKIRT_DB = (0.25e6, 3e6), 1.0   # the oscillator's phase noise: this far from the tuned frequency (nearer, a station tuned to has the same
                                   # shape), even on both sides and falling by this much per octave
@@ -588,7 +589,7 @@ def label_open(by_tid: dict, iq, library: dict, art: Artefacts | None = None, pr
     """The boxes every other rule left open (how = none), or that carry only stage 1's guess about their track: one that an artefact
     explains takes its record's label as a best guess; of the open ones left, one that is a burst in a band licensed to one service takes that service's (pipeline.leftovers).
     A guess at something that
-    comes in bursts is withdrawn from a box that holds nothing but noise (is_noise). Returns (artefact boxes, licensed-band boxes, the artefacts)."""
+    comes in bursts of NOISE_BURST_S or more is withdrawn from a box that holds nothing but noise (is_noise). Returns (artefact boxes, licensed-band boxes, the artefacts)."""
     from .confidence import CANDIDATE_CONF_CAP
     from .boxes import HOW_NONE
     from .leftovers import exclusive_record, label_licensed
@@ -596,7 +597,8 @@ def label_open(by_tid: dict, iq, library: dict, art: Artefacts | None = None, pr
     if not todo:
         return 0, 0, art
     labels = {e["id"]: e["label"] for e in library["entries"]}
-    bursts = {e["id"] for e in library["entries"] if e.get("temporal") in ("bursty", "either") and e.get("kind") != "cross_track"}
+    bursts = {e["id"] for e in library["entries"] if e.get("temporal") in ("bursty", "either") and e.get("kind") != "cross_track"
+              and float((e.get("burst_s") or {}).get("min") or 0.0) >= NOISE_BURST_S}
     art = art or receiver_of(iq, library, float(todo[0][0][todo[0][1]].region.bin_hz), profile)
     n = 0
     left, measured, look = [], {}, []

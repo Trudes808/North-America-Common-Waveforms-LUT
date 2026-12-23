@@ -265,7 +265,7 @@ def test_a_short_burst_on_the_tuned_frequency_is_not_the_leakage(tmp_path, libra
     assert [b.label for b in out] == ["signal", "~DC_spur_LO_leakage"] and n_art == 1
 
 
-@pytest.mark.parametrize("case", ["noise", "a weak burst", "a weak steady carrier", "a continuous service", "verified"])
+@pytest.mark.parametrize("case", ["noise", "a weak burst", "a weak steady carrier", "a continuous service", "verified", "radar pulses"])
 def test_a_guess_on_nothing_but_noise_is_withdrawn(tmp_path, library, case):
     """A deaf port: 40 of 131 boxes of receiver noise read "ISM 900 device". A burst 3 dB over the noise in its box, or a carrier that stands in
     the average, keeps the guess; so does what is no burst's record, and what a stage verified."""
@@ -281,6 +281,11 @@ def test_a_guess_on_nothing_but_noise_is_withdrawn(tmp_path, library, case):
     kw = dict(label="~ISM_900MHz_device", level=Level.CANDIDATE, entry="ism_900_generic", how="track estimate")
     if case == "a continuous service":
         kw.update(label="~FM_broadcast", entry="fm_broadcast")
+    if case == "radar pulses":                   # 1 us, 20 dB over the noise, one in the box: its mean power moves by 0.2 dB
+        for k in range(200):
+            a = int((0.0012 * k + 0.0003) * FS)
+            x[a: a + 20] += 10 * np.exp(2j * np.pi * (f - fc) * np.arange(20) / FS).astype(np.complex64)
+        kw.update(label="~L-band_radar_ATC", entry="l_band_radar")
     if case == "verified":
         kw.update(level=Level.VERIFIED, how=HOW_OWN)
     before = box(f, 1e5, 0.05, 0.002, fc, **kw)

@@ -457,7 +457,8 @@ port (`receiver_clock_line`), known only from a profile of that radio. *Clock in
 port or made in the receiver, source unknown, recognised by its own properties: harmonics of one clock, lines every 31 to 35 kHz (a
 spread-spectrum clock), a comb of about 1 MHz (`clock_interference`, `receiver_spur_comb`). The clocks of the bench in Austin are listed in
 `clock_interference.yaml` as a description of that site, used for its radios only. A box such a line explains, which no stage verified, takes the label as a
-best guess and never more. A stage-1 guess at something that comes in bursts is withdrawn from a box with nothing of its own in it.
+best guess and never more. A stage-1 guess at something that comes in bursts of 0.2 ms
+or more is withdrawn from a box with nothing of its own in it.
 
 **A receiver's profile (phase 12G).** `tools/receiver_profile.py build` makes one from short looks at many tunings with nothing connected: which lines stay
 when the radio is retuned, which are products of its oscillator with its converter's clock, which keep a fixed distance from the oscillator. It is
