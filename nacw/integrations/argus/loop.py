@@ -29,6 +29,7 @@ from ...core.types import Level
 from ...pipeline.scheduler import Detection, LiveClassifier, LiveConfig
 from .geometry import frame_geometry
 from .messages import SnippetBatchMessage, batch_of
+from .on_times import on_times
 from .snipper import SnipperConfig
 from .stream import SnippetStream
 
@@ -201,10 +202,13 @@ class StreamLoop:
         has_iq = src.stats["snippets"] > 0
         end = now(fr) if t.aligned else t.src_t0 + (max(s.orig_sample_start + s.orig_sample_count for _, s in items) - src.origin) / t.rate
         dets, keys = [], []
-        for (i, s), u in zip(items, used):
+        for (i, s), u, f in zip(items, used, frame):
             t0 = t.src_t0 + (s.orig_sample_start - src.origin) / t.rate
-            for k, a in enumerate(s.annotations):
-                dets.append(Detection(a.freq_lower_hz, a.freq_upper_hz, t0, s.orig_sample_count / t.rate, src if has_iq else None, t.src_t0, "recording",
+            when = [(0, s.orig_sample_count)] * len(s.annotations)
+            if f[1] is not None and s.decimation == 1 and abs(s.center_freq_hz - t.fc) < 1.0:              # time-only: the boxes' own times
+                when = on_times(f[1], [((a.freq_lower_hz - t.fc) / t.rate, (a.freq_upper_hz - t.fc) / t.rate) for a in s.annotations], t.geo["fft_size"])
+            for k, (a, (u0, u1)) in enumerate(zip(s.annotations, when)):
+                dets.append(Detection(a.freq_lower_hz, a.freq_upper_hz, t0 + u0 / t.rate, (u1 - u0) / t.rate, src if has_iq else None, t.src_t0, "recording",
                                       fr, t.geo["bin_hz"], t.geo["row_s"], t.geo["frame_s"], t.look, t.rate, t.fc))
                 keys.append((i, k, s.ref, u))
         self.live.submit(dets, end, t.look, count_frame=not late)

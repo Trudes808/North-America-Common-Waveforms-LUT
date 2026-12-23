@@ -220,3 +220,20 @@ def test_a_box_too_wide_to_be_decimated_covers_its_own_band_only(backend):
     for f, w in ((-3e6, 9e6), (8e6, 0.9e6)):
         y, z = to_host(st.extract(FC + f, w, 1.0, 0.0, n / FS)[0]), ref.extract(FC + f, w, 1.0, 0.0, n / FS)[0]
         assert like(y, z) > 0.995 and np.vdot(y, y).real == pytest.approx(np.vdot(z, z).real, rel=0.02)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_the_times_of_the_boxes_in_a_time_only_snippet(backend):
+    from nacw.integrations.argus.on_times import on_times
+    rng = np.random.default_rng(9)
+    n, F = 400 * 1024, 1024
+    x = noise(rng, n, 1e-2)
+    for f, a, b in ((2e6, 50, 70), (2e6, 200, 260), (-4e6, 100, 130)):
+        x[a * F: b * F] += tone_burst(rng, (b - a) * F, f, 1.0, 1e6)
+    x += tone_burst(rng, n, 8e6, 1.0, 1e6)
+    if backend == "cupy":
+        import cupy as cp
+        x = cp.asarray(x)
+    e = lambda f: ((f - 0.6e6) / FS, (f + 0.6e6) / FS)                                                   # noqa: E731
+    got = on_times(x, [e(2e6), e(-4e6), e(2e6), e(8e6), e(-8e6)], F)
+    assert [(a // F, b // F) for a, b in got] == [(50, 70), (100, 130), (200, 260), (0, 400), (0, 400)]

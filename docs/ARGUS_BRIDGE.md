@@ -1,0 +1,107 @@
+# The classifier behind ARGUS
+
+ARGUS is the Holohub application `usrp_wideband_signal_detection`: detector mask, signal snipper, file sink. This page says how the live loop of this
+repository runs on what ARGUS hands a classifier, how to run each tier, what comes out, and what a change on the ARGUS side would buy.
+Measurements: `docs/dev/reports/2026-12-23_phase4a_argus_plugin.md`.
+
+## What ARGUS hands over
+
+`SnippetBatchMessage`: for every detection of a frame a `SignalSnippet`, whose samples lie on the GPU, with its own rate and centre, its place in the full-rate stream,
+and annotations (the detection's band edges; the label is the detector's and is never read as a classification). Two modes:
+
+- **frequency** (the live configurations): one snippet per detection, moved to 0 Hz, low-passed and decimated to about 1.25 times the box.
+- **time_only**: the whole band at the full rate while anything is on, with one annotation per detection.
+
+There is no wide recording behind it. The loop needs one, because it searches channels, not boxes. `integrations/argus/stream.py` puts the snippets back at
+their place in time and frequency and presents the result as a recording; the loop itself is unchanged.
+
+- Frames of one emitter join in phase, so a search may use as many frames as are held (`--hold-s`).
+- What was not delivered is **noise at the measured floor, never zeros**: decoders find perfect frames in zeros.
+- What a neighbour folds into a snippet is left out (below).
+- The times of the boxes in a time-only snippet are measured again (`on_times.py`): the message drops them.
+
+## Tier 0: beside ARGUS, on the sink's files
+
+How the demo runs its classifier today. Nothing in ARGUS changes.
+
+```
+nacw argus-follow <sigmf_file_sink.output_dir> --out <folder> --center-hz 2.437e9 \
+     [--warm-up-rate 100e6] [--metrics-out <decode_metrics_json>] [--ledger-in <folder>/ledger.json]
+```
+
+`--center-hz` is the tuned centre: a frequency-mode snippet does not carry it. Without it a centre is guessed that holds every box. `--oversample-percent`,
+`--margin-hz` and `--fir-taps` repeat the `signal_snipper:` settings when they are not the defaults (with `USRP_SNIP_ADDITIVE_GUARD_HZ=10e6`:
+`--margin-hz 10e6 --oversample-percent 0`).
+
+| File in `--out` | What it is |
+|---|---|
+| `ledger.json`, `ledger.csv` | what is on each channel; replaced as a whole when it changed |
+| `labels.jsonl` | one line per label when it is given, another whenever it changes; the last line for a (file, annotation) holds |
+| `labels/<file>.sigmf-meta` | the sink's annotations as SigMF with the label in `core:label` and the rest in `nacw:*`, for a labelling tool; the sink's own files are never written |
+| `state.json` | how far the folder was read: `--ledger-in` goes on from there |
+| `summary.json` | counts and latencies |
+
+`--metrics-out` writes the file the dashboard polls (`rt_metrics.json`), in its format: up to 16 markers, one per channel seen last, green when the channel is confirmed. The
+dashboard has colours for its own classes only; `--marker v1` or `v2` writes those class names instead of the label.
+
+`tools/argus_replay_sink.py` makes a recorded sink folder appear again with symbolic links, at the pace of the radio or faster; `tools/evaluate_argus_follow.py` measures with it.
+
+## Tier 1: inside the graph
+
+Python side, for any caller that holds device buffers:
+
+```python
+from nacw.integrations import argus
+argus.configure(center_hz=2437e6, budget_fraction=0.3)   # once
+r = argus.classify_batch(batch)                          # never waits: what the ledger can say now
+argus.updates()                                          # labels given earlier that have changed since
+argus.shutdown("ledger.json")
+```
+
+- `batch`: a `SnippetBatchMessage` (`messages.py`), an object with the same attributes, or a dict. `device_iq` is anything with `__cuda_array_interface__`, or a bare device pointer with `n_iq`.
+- **Buffers.** Nothing is copied. The caller leaves the samples alone until they are free: when the snippet's `owner` object has been let go of, which is also when `on_release(ref)` is called.
+  That is after `hold_s`, or sooner when `hold_bytes` are held, always after the device work that reads them has finished.
+- **Behind.** When more than `max_queue` batches wait, a batch is refused (`accepted` False) and its buffers are free at once.
+- **Compressed snippets** (`sc16`, `bfp8`, `bfp12`) are decoded on the device. Any other codec raises `UnsupportedCodec` with its name.
+
+C++ side: branch `live_demo_sage_dev` of the Holohub clone, in the application's folder.
+
+| File | State |
+|---|---|
+| `snippet_classifier_core.{hpp,cpp}`: embedded interpreter, queue, buffers in capsules | **compiled and run** without Holoscan, on snippets cut by ARGUS's own `signal_snip_core.cu` (`snippet_classifier_core_test.cu`) |
+| `snippet_classifier_bridge.{hpp,cpp}`: `SnippetClassifierBridgeOp` | **not compiled**: no Holoscan SDK on this machine outside the container, which needs `sudo` |
+| `main.cpp`, `CMakeLists.txt`, `config_signal_classifier_block.yaml` | **not compiled, not run**; off unless `pipeline.enable_signal_classifier` is set |
+
+In the container the operator needs an environment with `nacw`, NumPy, SciPy and `cupy-cuda13x`, named by `signal_classifier.python_executable`, of the Python version the application links.
+
+## What the classifier says
+
+One record per detection (`loop.SnippetLabel`; the same fields in `labels.jsonl` and in `SnippetClassification` in C++):
+
+| Field | Meaning |
+|---|---|
+| `label` | `~name`: an estimate, inherited from the channel's ledger entry; a bare name: these very samples were decoded; `signal`: open |
+| `level` | how far the evidence of the entry went: `open detection`, `best guess` (stage 1), `verified` (a signature found), `confirmed` (demodulated, a check passed) |
+| `confidence`, `payload`, `waveform`, `entry` | the entry's confidence and payload state (`clear`, `encrypted`, ...), the waveform id, the ledger entry |
+| `identity` | codes of infrastructure only (cell, station, network, colour code: `loop.LABEL_IDENTITY`). No names, no private networks, no device addresses, no content |
+| `also` | other waveforms held on the same channel |
+| `final` | no work is pending for it. A label may still rise when its channel's entry does |
+
+Labels come twice: at once, with what the ledger knows, and again whenever that changes.
+
+## What snippets lose, and what ARGUS could change
+
+For the maintainer to decide; nothing here is needed for the tiers above. In order of what it would buy:
+
+1. **A low-pass that fits the decimation.** `ddc_extract` uses `fir_num_taps` (129) at the full rate for every box. Its transition is about 2.5 % of the band wide: 1.3 MHz at 50 MSps, 12 MHz at
+   491 MSps. A narrower box is not isolated: its neighbours and the noise beside it fold into the snippet and stay there. FM boxes at 50 MSps correlate at 0.79 to 0.95 with
+   the band they were cut from. Two remedies: taps in proportion to the decimation (or two stages), or, with today's code, a wider cut: `USRP_SNIP_ADDITIVE_GUARD_HZ=10e6`, at the price of more bytes.
+2. **The mixer's phase in double precision.** `mix_kernel` computes `omega * i` in float32. Late in a frame and far from the centre the product is coarse by a radian or more: at 491.52 MSps, 224 MHz off
+   centre, a snippet correlates at 0.88 with the band where the exact phase gives 0.98. An accumulated or reduced phase costs nothing.
+3. **The tuned centre in every snippet.** Frequency-mode snippets and their files do not say which band they come from.
+4. **The start and end of each detection in time-only annotations.** Without them a 0.4 ms packet looks as long as the interval.
+5. **A message for frames without a detection.** Now a quiet frame, a frame the detector skipped and a frame the sink dropped look the same.
+6. **The noise floor per frame**, which the snipper can read off the spectrum it already has. Now it is estimated from the quiet edges of the snippets.
+7. **A longer or wider cut on request.** `loop.wanted_cuts()` lists what the classifier would ask for: channel, centre, width to keep, duration, waveform and why (`CutRequest`). A request
+   would be answered from the snipper's ring, which must then hold as long as asked: 0.25 to 1 s for RDS, P25 system identities and LTE system information.
+8. The sink writes metadata straight into its final name; writing to a temporary name and renaming would spare every reader the half-written file. After a restart it counts packs from 0 again and overwrites.
