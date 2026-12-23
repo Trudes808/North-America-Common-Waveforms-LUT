@@ -282,9 +282,12 @@ def build(looks: list[Seen], serial: str, radio: str) -> Profile:
         for i, x in enumerate(ls):
             k = product(x.f, s.lo, s.clock, 1.5 * s.df) if i not in kind[q] else None
             if k is not None:
-                kind[q][i] = "product"
-                ks.setdefault(k, []).append((q, x.db))
-    p.products = [{"k": k, "db": round(max(d for _, d in v), 1), "seen": len({q for q, _ in v})} for k, v in sorted(ks.items())]
+                ks.setdefault(k, []).append((q, i))
+    ks = {k: v for k, v in ks.items() if len({q for q, _ in v}) >= SEEN_MIN}         # once may be chance: tunings and lines both like round numbers
+    for v in ks.values():
+        for q, i in v:
+            kind[q][i] = "product"
+    p.products = [{"k": k, "db": round(max(own[q][i].db for q, i in v), 1), "seen": len({q for q, _ in v})} for k, v in sorted(ks.items())]
     p.offsets = [{"d_hz": x.pop("v"), **x} for x in keep(again(offset), "offset", lambda s, d: abs(d) <= USABLE * s.rate, OFFSET_MIN, 0.0)]
     p.clocks = fit_clocks([x["f_hz"] for x in p.lines])
     for q, ls in enumerate(own):
