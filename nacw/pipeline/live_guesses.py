@@ -143,6 +143,9 @@ class LiveGuesses:
             if not w.plays or w.plays[-1].src is not d.source or w.plays[-1].src_t0 != d.src_t0:
                 w.past_s = w.seen_s()
                 w.plays.append(Shown(d.source, d.src_t0, self.now, d.src_t0))
+                h = self.cfg.iq_horizon_s                  # (a play whose signal is gone is let go of, and its buffers with it)
+                while h is not None and len(w.plays) > 1 and w.plays[0].end < self.now - h:
+                    w.plays.popleft()
         for lk in set(here) | ({look} if look else set()):
             if lk in self._watched:
                 self._watched[lk].plays[-1].end = self.now
@@ -314,8 +317,6 @@ class LiveGuesses:
                 parts += [(see, x, y) for x, y in see.runs() if y - x >= g.n]
                 span += b - a
             p.done = p.end
-        while len(w.plays) > 1 and h is not None and w.plays[0].end < self.now - h:
-            w.plays.popleft()
         g.passed(span)
         for see, starts, seconds in spread(parts, g.n, TRANSFORMS):
             g.add(see, starts, seconds)
