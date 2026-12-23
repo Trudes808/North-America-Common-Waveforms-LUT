@@ -19,11 +19,13 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
+from ..core.backend import to_host
+from ..core.dsp import box_spectra as bs
 from ..core.types import Level
 
 NFFT, TRANSFORMS, MIN_TRANSFORMS = 1 << 19, 240, 32
@@ -48,6 +50,8 @@ LINE_COLUMNS = 24                 # ... nor one with more detector columns per n
                                   # box of Wi-Fi at 50 MSps with two clock lines in it has 100 per line)
 GUESS = 0.9                       # confidence of a named line's label
 HOW_ARTEFACT = "receiver artefact"
+AVERAGE_SAMPLES, BOX_SAMPLES = 1 << 22, 1 << 24       # of one batch on the device: 34 MB of the average, 0.4 GB of box spectra
+MIN_FFT, PSD_PLACES = 4096, 4     # a box's transform is at least this long; a box longer than its transform is averaged over this many
 
 
 @dataclass
@@ -61,30 +65,56 @@ class Line:
     spacing: float = 0.0          # of a spread-spectrum clock's lines: the power between two of them is its own
 
 
+def arrays_of(iq):
+    """numpy or cupy: the namespace of the recording's backend (core.capture.CaptureIQ)."""
+    if getattr(iq, "backend", None) == "cupy":
+        import cupy
+        return cupy
+    return np
+
+
 # ------------------------------------------------------------------------------------------------ the averaged spectrum
 class Average:
-    """The averaged fine spectrum of a look: TRANSFORMS transforms of NFFT samples spread over it (NumPy on every engine).
-    P: mean power per bin; base: the local noise reference; steady: dB between the mean and the geometric mean."""
+    """The averaged fine spectrum of a look: TRANSFORMS transforms of NFFT samples spread over it, on the arrays of the recording's backend
+    (phase 12G). P: mean power per bin; base: the local noise reference; steady: dB between the mean and the geometric mean (host
+    arrays: they are read a few bins at a time from here on)."""
 
     def __init__(self, iq, nfft: int = NFFT, transforms: int = TRANSFORMS):
-        import scipy.fft as sf
+        xp = arrays_of(iq)
         n = min(nfft, 1 << int(math.floor(math.log2(max(iq.n_total // MIN_TRANSFORMS, 1024)))))
         k = max(1, min(transforms, iq.n_total // n))
-        w = np.hanning(n).astype(np.float32)
-        acc, lg = np.zeros(n), np.zeros(n)
-        for s in np.linspace(0, iq.n_total - n, k).astype(int):
-            X = sf.fft(iq.read(int(s), n) * w)
-            p = X.real.astype(np.float64) ** 2 + X.imag.astype(np.float64) ** 2
-            acc += p
-            lg += np.log10(p + 1e-12)
-        self.P = np.fft.fftshift(acc) / k
-        self.steady = 10 * (np.log10(self.P + 1e-12) - np.fft.fftshift(lg) / k)
+        w = xp.asarray(np.hanning(n).astype(np.float32))
+        acc, lg = xp.zeros(n), xp.zeros(n)
+        starts = np.linspace(0, iq.n_total - n, k).astype(int)
+        step = 1 if xp is np else max(1, AVERAGE_SAMPLES // n)
+        for i in range(0, k, step):
+            here = starts[i: i + step]
+            for p in bs.power(bs.transform(iq.read_rows(here, [n] * len(here), n, xp) * w, xp)):       # added one by one, in order
+                acc += p
+                lg += xp.log10(p + 1e-12)
+        self.P = to_host(xp.fft.fftshift(acc)) / k
+        self.steady = 10 * (np.log10(self.P + 1e-12) - to_host(xp.fft.fftshift(lg)) / k)
         self.k = k
         self.n, self.df, self.f0, self.fc, self.rate = n, iq.rate / n, iq.fc - 0.5 * iq.rate, iq.fc, iq.rate
-        b = max(8, min(BLOCK, n // 16))
+        b = self.block = max(8, min(BLOCK, n // 16))
         m = n // b * b
-        base = np.median(self.P[:m].reshape(-1, b), axis=1)
-        self.base = np.concatenate([np.repeat(base, b), np.full(n - m, base[-1])])
+        self.medians = np.median(self.P[:m].reshape(-1, b), axis=1)
+        self.base = np.concatenate([np.repeat(self.medians, b), np.full(n - m, self.medians[-1])])
+
+    def low_base(self, i: int, j: int, pct: float) -> float:
+        """np.percentile(self.base[i:j], pct), from the blocks: a box's surroundings are 10^4 to 10^5 bins of a few hundred values."""
+        b, last = self.block, len(self.medians) - 1
+        x, y = min(i // b, last), min((j - 1) // b, last)
+        v = self.medians[x: y + 1]
+        c = np.full(len(v), b)
+        c[-1] = j - y * b                                      # the last block also stands for the bins after it
+        c[0] -= i - x * b
+        o = np.argsort(v, kind="stable")
+        cum = np.cumsum(c[o])
+        at = (j - i - 1) * (pct / 100.0)
+        k = int(math.floor(at))
+        lo, hi = (float(v[o[np.searchsorted(cum, q, side="right")]]) for q in (k, min(k + 1, j - i - 1)))
+        return lo + (hi - lo) * (at - k)
 
     def index(self, f: float) -> int:
         return int(np.clip(round((f - self.f0) / self.df), 0, self.n))
@@ -94,7 +124,7 @@ class Average:
         local references of the box's surroundings (three widths, at least 5 MHz), so a hump under the box counts."""
         a, b = self.index(lo), max(self.index(hi), self.index(lo) + 1)
         w = max(3 * (hi - lo), 5e6)
-        ref = float(np.percentile(self.base[self.index(lo - w): self.index(hi + w)], 20))
+        ref = self.low_base(self.index(lo - w), max(self.index(hi + w), self.index(lo - w) + 1), 20)
         spread = 1.0 + 2.0 / math.sqrt(self.k)                # the average's own ripple is not power above the noise
         ex = np.maximum(self.P[a:b] - ref * spread, 0.0)
         tot = float(ex.sum())
@@ -270,76 +300,105 @@ def name_lines(lines: list[Line], av: Average, grids: Grids, column_hz: float) -
     return lines
 
 
-# ------------------------------------------------------------------------------------------------ one box in the recording
-def psd(iq, start: int, n: int, nfft: int, segments: int = 4) -> np.ndarray | None:
-    """Power per bin (fft-shifted, per unit of window energy) of [start, start + n), averaged over up to `segments` places."""
-    import scipy.fft as sf
-    if start < 0 or start + n > iq.n_total or n < 256:
-        return None
-    k = 1 if n <= nfft else min(segments, max(1, n // nfft))
-    m = min(n, nfft)
-    w = np.hanning(m).astype(np.float32)
-    acc = np.zeros(nfft)
-    for s in np.linspace(start, start + n - m, k).astype(int):
-        X = sf.fft(iq.read(int(s), m) * w, nfft)
-        acc += X.real.astype(np.float64) ** 2 + X.imag.astype(np.float64) ** 2
-    return np.fft.fftshift(acc) / (k * float((w ** 2).sum()))
-
-
+# ------------------------------------------------------------------------------------------------ the boxes in the recording
 def _db(x: float, y: float) -> float:
     return round(10 * math.log10(max(x, 1e-20) / max(y, 1e-20)), 2)
 
 
 def measure_box(iq, t0: float, t1: float, f_lo: float, f_hi: float, bin_hz: float, row_s: float, max_fft: int = 1 << 20) -> dict:
-    """What the recording holds under one box (tools/unlabelled_account.py lists the fields): snr_db, on_db, left_db, right_db,
-    line_share, line_hz, rbw_hz, obw_hz, obw_fc_hz, mirror_db, around_on_db, band_db."""
+    """measure_boxes of one box."""
+    return measure_boxes(iq, [(t0, t1, f_lo, f_hi, bin_hz, row_s)], max_fft)[0]
+
+
+def measure_boxes(iq, boxes: list[tuple], max_fft: int = 1 << 20) -> list[dict]:
+    """What the recording holds under every box (t0, t1, f_lo, f_hi, column Hz, row s) (tools/unlabelled_account.py lists the fields):
+    snr_db, on_db, left_db, right_db, line_share, line_hz, rbw_hz, obw_hz, obw_fc_hz, mirror_db, around_on_db, band_db. Boxes of
+    one transform length are measured together on the recording's arrays; a box's numbers do not depend on the others."""
+    out: list[dict] = [{} for _ in boxes]
+    groups: dict[int, list[int]] = {}
+    for i, (t0, t1, *_) in enumerate(boxes):
+        n, s = int(round((t1 - t0) * iq.rate)), int(round(t0 * iq.rate))
+        if s >= 0 and s + n <= iq.n_total and n >= 256:
+            groups.setdefault(bs.padded_nfft(n, MIN_FFT, max_fft), []).append(i)
+    xp = arrays_of(iq)
+    for nfft, ids in sorted(groups.items()):
+        step = 1 if xp is np else max(1, BOX_SAMPLES // (3 * nfft))
+        for k in range(0, len(ids), step):
+            for i, m in zip(ids[k: k + step], _measure(iq, [boxes[i] for i in ids[k: k + step]], nfft, xp)):
+                out[i] = m
+    return out
+
+
+def _measure(iq, boxes: list[tuple], nfft: int, xp) -> list[dict]:
+    """measure_boxes of boxes with one transform length: their spectra and those just before and after them, then sums over ranges
+    of bins, all on `xp`; one table comes back."""
     r, fc = iq.rate, iq.fc
-    n = int(round((t1 - t0) * r))
-    nfft = int(min(max_fft, max(4096, 1 << math.ceil(math.log2(max(n, 2))))))
-    s = int(round(t0 * r))
-    P = psd(iq, s, n, nfft)
-    if P is None:
-        return {}
     df = r / nfft
 
     def ix(f):
         return int(np.clip(round((f - fc) / df + nfft / 2), 0, nfft))
-    a, b = ix(f_lo), max(ix(f_hi), ix(f_lo) + 1)
-    w = f_hi - f_lo
-    out: dict = {"rbw_hz": round(r / min(n, nfft), 1)}
-    around = max(5 * w, 10e6)
-    lo, hi = ix(f_lo - around), ix(f_hi + around)
-    c = max(1, int(bin_hz / df / 2))                      # half a detector column: the percentile is one of means
-    q = P[lo: lo + (hi - lo) // c * c].reshape(-1, c).mean(axis=1)
-    floor = float(np.percentile(q, 20)) if len(q) else 0.0
-    pin = float(P[a:b].mean())
-    out["snr_db"] = _db(pin, floor)
-    side = max(w, 3 * bin_hz)
-    for k, x, y in (("left_db", f_lo - bin_hz - side, f_lo - bin_hz), ("right_db", f_hi + bin_hz, f_hi + bin_hz + side)):
-        i, j = ix(x), ix(y)
-        out[k] = _db(float(P[i:j].mean()), pin) if j - i >= max(1, int(bin_hz / df)) else ""
-    ex = np.maximum(P[a:b] - floor, 0.0)
-    tot = float(ex.sum())
-    if tot > 0:
-        i = int(ex.argmax())
-        out["line_share"] = round(float(ex[max(0, i - 1): i + 2].sum()) / tot, 3)
-        out["line_hz"] = round(fc + (a + i - nfft / 2) * df, 1)
-        cs = np.cumsum(ex) / tot
-        x, y = int(np.searchsorted(cs, 0.05)), int(np.searchsorted(cs, 0.95))
-        out["obw_hz"], out["obw_fc_hz"] = round((y - x + 1) * df, 1), round(fc + (a + 0.5 * (x + y) - nfft / 2) * df, 1)
-    i, j = ix(2 * fc - f_hi), max(ix(2 * fc - f_lo), ix(2 * fc - f_hi) + 1)
-    out["mirror_db"] = _db(float(P[i:j].mean()), pin)
-    gap = int(2 * row_s * r)
-    m = int(np.clip(n, 256, nfft))
-    near = [p for p in (psd(iq, s - gap - m, m, nfft), psd(iq, s + n + gap, m, nfft)) if p is not None]
-    if near:
-        out["on_db"] = _db(pin, min(float(p[a:b].mean()) for p in near))
-        x, y = ix(f_lo - 10e6), ix(f_hi + 10e6)               # the 10 MHz on both sides, without the box and a column beside it
-        g = int(bin_hz / df)
-        sides = lambda p: float(np.concatenate([p[x: max(x, a - g)], p[min(y, b + g): y]]).mean()) if (a - g > x or b + g < y) else 0.0  # noqa: E731
-        if sides(P) > 0:
-            out["around_on_db"] = _db(sides(P), min(sides(p) for p in near))
-        out["band_db"] = _db(float(P.mean()), min(float(p.mean()) for p in near))
+    J = len(boxes)
+    pieces, near, geo = [], [], []                         # (start, length); box -> rows of its neighbours; bin ranges
+    for t0, t1, *_ in boxes:
+        pieces.append((int(round(t0 * r)), int(round((t1 - t0) * r))))
+    for b, (_, _, f_lo, f_hi, bin_hz, row_s) in enumerate(boxes):
+        s, n = pieces[b]
+        gap, m = int(2 * row_s * r), int(np.clip(n, 256, nfft))
+        near.append([])
+        for a in (s - gap - m, s + n + gap):
+            if a >= 0 and a + m <= iq.n_total:
+                near[b].append(len(pieces))
+                pieces.append((a, m))
+        a, z, w = ix(f_lo), max(ix(f_hi), ix(f_lo) + 1), f_hi - f_lo
+        around, side, c = max(5 * w, 10e6), max(w, 3 * bin_hz), max(1, int(bin_hz / df / 2))      # c: half a detector column
+        lo = ix(f_lo - around)
+        geo.append({"a": a, "z": z, "lo": lo, "c": c, "n": (ix(f_hi + around) - lo) // c, "left": (ix(f_lo - bin_hz - side), ix(f_lo - bin_hz)),
+                    "right": (ix(f_hi + bin_hz), ix(f_hi + bin_hz + side)), "mirror": (ix(2 * fc - f_hi), max(ix(2 * fc - f_lo), ix(2 * fc - f_hi) + 1)),
+                    "x": ix(f_lo - 10e6), "y": ix(f_hi + 10e6), "g": int(bin_hz / df)})
+    P = bs.piece_spectra(iq, [p[0] for p in pieces], [p[1] for p in pieces], nfft, PSD_PLACES, xp)
+    a, z = [g["a"] for g in geo], [g["z"] for g in geo]
+    floor = xp.zeros(J)
+    for c in sorted({g["c"] for g in geo}):                 # half columns in the surroundings: the percentile is one of means
+        at = [b for b in range(J) if geo[b]["c"] == c]
+        cnt = [geo[b]["n"] for b in at]
+        floor[xp.asarray(at)] = bs.low_percentile(bs.block_means(P, at, [geo[b]["lo"] for b in at], cnt, c), cnt, 20)
+    ex = bs.excess(P, list(range(J)), a, z, floor)
+    # sums over ranges of bins: of each box's own row, then of its neighbours in time
+    want: list[tuple] = []
+    for b, g in enumerate(geo):
+        want += [(b, g["a"], g["z"]), (b, *g["left"]), (b, *g["right"]), (b, *g["mirror"])]
+        for q in (b, *near[b]):
+            want += [(q, g["a"], g["z"]), (q, g["x"], max(g["x"], g["a"] - g["g"])), (q, min(g["y"], g["z"] + g["g"]), g["y"]), (q, 0, nfft)]
+    sums = to_host(bs.range_sum(P, *zip(*want)))
+    tot, top, line, x05, x95, floor = (v.tolist() for v in to_host(xp.stack([v.astype(xp.float64) for v in (*ex, floor)])))
+    out, k = [], 0
+    for b, ((s, n), (_, _, f_lo, f_hi, bin_hz, _), g) in enumerate(zip(pieces, boxes, geo)):
+        w = f_hi - f_lo
+        a, z = g["a"], g["z"]
+        pin = float(sums[k]) / (z - a)
+        m: dict = {"rbw_hz": round(r / min(n, nfft), 1), "snr_db": _db(pin, floor[b])}
+        for q, name in ((1, "left"), (2, "right")):
+            i, j = g[name]
+            m[f"{name}_db"] = _db(float(sums[k + q]) / (j - i), pin) if j - i >= max(1, g["g"]) else ""
+        if tot[b] > 0:
+            x, y = int(x05[b]), int(x95[b])
+            m["line_share"] = round(line[b] / tot[b], 3)
+            m["line_hz"] = round(fc + (a + top[b] - nfft / 2) * df, 1)
+            m["obw_hz"], m["obw_fc_hz"] = round((y - x + 1) * df, 1), round(fc + (a + 0.5 * (x + y) - nfft / 2) * df, 1)
+        i, j = g["mirror"]
+        m["mirror_db"] = _db(float(sums[k + 3]) / (j - i), pin)
+        k += 4
+        # own row and neighbours: (power in the band, in the 10 MHz on both sides without the box and a column beside it, of the whole look)
+        width = max(g["x"], a - g["g"]) - g["x"] + g["y"] - min(g["y"], z + g["g"])
+        rows = [(float(q[0]) / (z - a), float(q[1] + q[2]) / width if width > 0 else 0.0, float(q[3]) / nfft)
+                for q in sums[k: k + 4 * (1 + len(near[b]))].reshape(-1, 4)]
+        k += 4 * (1 + len(near[b]))
+        if near[b]:
+            m["on_db"] = _db(pin, min(q[0] for q in rows[1:]))
+            if rows[0][1] > 0:
+                m["around_on_db"] = _db(rows[0][1], min(q[1] for q in rows[1:]))
+            m["band_db"] = _db(rows[0][2], min(q[2] for q in rows[1:]))
+        out.append(m)
     return out
 
 
@@ -351,6 +410,7 @@ class Artefacts:
     av: Average
     lines: list[Line]
     grids: Grids
+    _held: dict = field(default_factory=dict, repr=False)       # (lo, hi) -> in_box: a line's boxes are drawn on the same few columns
 
     @classmethod
     def of(cls, iq, library: dict, radio: str, column_hz: float) -> "Artefacts":
@@ -358,8 +418,13 @@ class Artefacts:
         g = Grids(library, radio)
         return cls(av, name_lines(find_lines(av), av, g, column_hz), g)
 
-    def in_box(self, lo: float, hi: float, column_hz: float) -> tuple[list[Line], list[tuple[float, float]], float]:
+    def in_box(self, lo: float, hi: float) -> tuple[list[Line], list[tuple[float, float]], float]:
         """(the named lines in [lo, hi], strongest first; their bands; the share of the box's average power they hold)."""
+        if (lo, hi) not in self._held:
+            self._held[(lo, hi)] = self._in_box(lo, hi)
+        return self._held[(lo, hi)]
+
+    def _in_box(self, lo: float, hi: float) -> tuple[list[Line], list[tuple[float, float]], float]:
         ls = sorted((x for x in self.lines if x.kind and lo <= x.f <= hi), key=lambda x: -x.db)
         bands = [(x.f - h, x.f + h) for x in ls for h in [max(2 * self.av.df, x.width, 0.55 * x.spacing)]]
         for a, b, g in self.grids.bands(lo, hi):
@@ -390,7 +455,7 @@ def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, se
     if hi - lo > MAX_LINE_BOX_HZ or not m:
         return None
     on = float(m["on_db"]) if m.get("on_db") not in (None, "") else 0.0
-    ls, bands, share = art.in_box(lo, hi, column_hz)
+    ls, bands, share = art.in_box(lo, hi)
     if not holds and is_centre(lo, hi, art.av.fc, column_hz):
         here = m.get("line_hz") not in (None, "") and abs(float(m["line_hz"]) - art.av.fc) <= max(2 * float(m["rbw_hz"]), 3e3)
         line = any(x.kind == "centre" for x in ls)
@@ -439,32 +504,35 @@ def label_open(by_tid: dict, iq, library: dict, radio: str, art: Artefacts | Non
     Returns (artefact boxes, licensed-band boxes, the artefacts)."""
     from .confidence import CANDIDATE_CONF_CAP
     from .leftovers import exclusive_record, label_licensed
-    todo = [(bs, i) for bs in by_tid.values() for i, b in enumerate(bs) if b.level == Level.DETECTED or guessed(b)]
+    todo = [(bx, i) for bx in by_tid.values() for i, b in enumerate(bx) if b.level == Level.DETECTED or guessed(b)]
     if not todo:
         return 0, 0, art
     labels = {e["id"]: e["label"] for e in library["entries"]}
     art = art or Artefacts.of(iq, library, radio, float(todo[0][0][todo[0][1]].region.bin_hz))
     n = 0
-    left, measured = [], {}
-    for bs, i in todo:
-        b = bs[i]
+    left, measured, look = [], {}, []
+    for bx, i in todo:
+        b = bx[i]
         r = b.region
         lo, hi, col = float(r.f_lo), float(r.f_hi), float(r.bin_hz)
-        line = hi - lo <= MAX_LINE_BOX_HZ and (bool(art.in_box(lo, hi, col)[0]) or is_centre(lo, hi, art.av.fc, col))
+        line = hi - lo <= MAX_LINE_BOX_HZ and (bool(art.in_box(lo, hi)[0]) or is_centre(lo, hi, art.av.fc, col))
         # past the band the radio passes, what is there may have folded in: the band's licence says nothing
         folds = art.grids.usable > 0 and abs(0.5 * (lo + hi) - art.av.fc) > 0.5 * art.grids.usable
-        if not line and (b.level > Level.DETECTED or b.contains or folds or exclusive_record(library, lo, hi) is None):
-            continue                                                       # no rule could name it: no need to measure
-        m = measure_box(iq, float(r.t0), float(r.t0 + r.dur), lo, hi, col, float(r.row_s), 1 << 18)
-        ex = explains(art, m, lo, hi, col, float(r.dur), b.level > Level.DETECTED, bool(b.contains)) if line else None
+        if line or not (b.level > Level.DETECTED or b.contains or folds or exclusive_record(library, lo, hi) is None):
+            look.append((bx, i, line, folds))                                 # else no rule could name it: no need to measure
+    regions = [bx[i].region for bx, i, _, _ in look]
+    ms = measure_boxes(iq, [(float(r.t0), float(r.t0 + r.dur), float(r.f_lo), float(r.f_hi), float(r.bin_hz), float(r.row_s)) for r in regions], 1 << 18)
+    for (bx, i, line, folds), r, m in zip(look, regions, ms):
+        b = bx[i]
+        ex = explains(art, m, float(r.f_lo), float(r.f_hi), float(r.bin_hz), float(r.dur), b.level > Level.DETECTED, bool(b.contains)) if line else None
         if ex is None:
             if b.level > Level.DETECTED or b.contains or folds:
                 continue                                                   # the guess stands, or the contents are what is known
-            left.append((bs, i))
+            left.append((bx, i))
             measured[id(r)] = m
             continue
         rec = RECORD_OF[ex[0]]
-        bs[i] = replace(b, label="~" + labels.get(rec, rec), level=Level.CANDIDATE, entry=rec, how=HOW_ARTEFACT, waveform="",
+        bx[i] = replace(b, label="~" + labels.get(rec, rec), level=Level.CANDIDATE, entry=rec, how=HOW_ARTEFACT, waveform="",
                         evidence=ex[1], confidence=min(GUESS, CANDIDATE_CONF_CAP))
         n += 1
     return n, label_licensed(left, measured, iq, library), art

@@ -124,6 +124,28 @@ class CaptureIQ:
             return raw[0::2].astype(np.float32) + 1j * raw[1::2].astype(np.float32)
         return np.asarray(self._mm[start: start + count]).astype(np.complex64)
 
+    def read_rows(self, starts, counts, width: int, xp=np):
+        """Many pieces at once (phase 12G): row r holds samples [starts[r], starts[r] + counts[r]) as `read` gives them, zeros up to `width`:
+        (B, width) complex64 on `xp`. The raw values cross to the device in one copy and become complex there."""
+        B = len(starts)
+        if xp is np:
+            out = np.zeros((B, width), dtype=np.complex64)
+            for r, (s, n) in enumerate(zip(starts, counts)):
+                x = self.read(int(s), int(n))
+                out[r, : len(x)] = x
+            return out
+        raw = np.zeros((B, width * self.per), dtype=self.np_t)
+        for r, (s, n) in enumerate(zip(starts, counts)):
+            s = max(0, min(int(s), self.n_total))
+            v = self._mm[self.per * s: self.per * min(s + max(0, int(n)), self.n_total)]
+            raw[r, : len(v)] = v
+        raw = xp.asarray(raw)
+        if self.per == 1:
+            return raw.astype(xp.complex64, copy=False)
+        out = xp.empty((B, width), dtype=xp.complex64)
+        out.real, out.imag = raw[:, 0::2], raw[:, 1::2]
+        return out
+
     def chunk_fft(self, k: int) -> np.ndarray:
         """FFT of chunk k: input samples [k*hop - GUARD, k*hop - GUARD + CHUNK), zero padded outside the window."""
         if k in self._ffts:
