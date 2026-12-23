@@ -332,7 +332,7 @@ def tables(rows: list[dict], levels: dict, lines: list | None = None) -> str:
     for (k, what), rs in sorted(g.items(), key=lambda x: -len(x[1])):
         L.append(f"| {len(rs):,} | {len({r['look'] for r in rs})} | {k} | {what} | {rs[len(rs) // 2]['why']} |")
     if lines:
-        L += ["", "### The receiver's lines", "", "Steady lines of the averaged spectrum that a rule of nacw/pipeline/artefacts.py names, over the looks.", "",
+        L += ["", "### Steady lines of the receiver or of clocks", "", "Steady lines of the averaged spectrum that a rule of nacw/pipeline/artefacts.py names, over the looks.", "",
               "| source | radio | lines | looks | strongest |", "|---|---|---|---|---|"]
         src = defaultdict(list)
         for i, radio, kind, name, f, db in lines:
