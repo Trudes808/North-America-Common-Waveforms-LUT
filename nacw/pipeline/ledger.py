@@ -486,6 +486,10 @@ class Entry:
     def stage_label(self) -> str:
         return self.was["label"] if self.was else self.label
 
+    @property
+    def stage_entry(self) -> str:
+        return self.was["library_entry"] if self.was else self.library_entry
+
     def guess(self, label: str, entry: str, level: Level, confidence: float, how: str, evidence: str) -> None:
         """Write a last best guess (or its opposite, `signal`) over what the stages left; at most CANDIDATE."""
         if not self.was:

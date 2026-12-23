@@ -268,6 +268,25 @@ def test_the_loop_decides_by_what_the_stages_said(clock, library, stage1):
     assert (e.label, e.level, e.how, e.evidence, e.was, e.stage_level) == ("X/Y", Level.CONFIRMED, "", "", {}, Level.CONFIRMED)
 
 
+def test_a_guess_given_before_the_measurement_does_not_keep_a_box_from_being_split(clock, library, stage1):
+    """A box that names no waveform is asked while it waits to be described; then it is measured, parked, and split like any unknown."""
+    cut = []
+    live = live_of(library, sweeps=True, split_wide=True)
+    live.splitter = lambda lv, e: (cut.append(e.eid), ([], {"method": "test"}))[1]
+    live._low, low = (lambda: []), live._low                               # nothing is described yet
+    boxes = every(CLOCK, 0.2e6, 0.002)
+    live._splittable = lambda e: True
+    play(live, clock, boxes, 0.4)
+    e = only(live)
+    assert (e.state, e.stage, e.how) == ("pending", "unmeasured", af.HOW_CLOCK) and e.stage_level == Level.DETECTED
+    assert {(x.label, x.status) for x in live.labels.values()} == {("~clock_interference", "pending")}
+    for x in (live._split_queue, live._split_done, cut):                 # (it was queued when it came: again after the measurement)
+        x.clear()
+    live._low = low
+    live.step(10.0)
+    assert e.state == "parked" and e.how == af.HOW_CLOCK and cut == [e.eid] and {x.status for x in live.labels.values()} == {"explained"}
+
+
 def test_a_saved_guess_is_read_back_and_asked_again(clock, library, stage1, tmp_path):
     live = play(live_of(library), clock, every(CLOCK, 0.2e6, 0.002), 0.5)
     path = live.ledger.save(tmp_path / "ledger.json")

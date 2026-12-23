@@ -1468,7 +1468,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
         narrow to hold two channels (_splittable)."""
         if not self.cfg.split_wide or e.kind == "child" or not self._splittable(e):
             return False
-        return e.level < Level.CANDIDATE or self._wide(e)
+        return e.stage_level < Level.CANDIDATE or self._wide(e)
 
     def _wide(self, e: Entry) -> bool:
         """Several times (split_ratio) wider than the widest channel of the records whose band holds the box."""
@@ -2146,7 +2146,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
 
     def _queue_siblings(self, e: Entry) -> None:
         """The coexisting waveforms of this entry's record are due for a first probe (those not looked for yet)."""
-        if self.cfg.siblings and e.kind != "sibling" and e.level >= Level.CANDIDATE:
+        if self.cfg.siblings and e.kind != "sibling" and e.stage_level >= Level.CANDIDATE:
             for w in self._siblings_of(e):
                 if w not in e.absent:
                     self._sib_queue.setdefault((e.eid, w), self.now)
@@ -2168,7 +2168,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
         self.stats["parked"] += 1
         self._done_pending(e)
         if self.cfg.split_wide and e.eid not in self._split_done and self._splittable(e) and \
-                (e.level < Level.CANDIDATE or self._wide(e) or self.cfg.split_parked_candidates):
+                (e.stage_level < Level.CANDIDATE or self._wide(e) or self.cfg.split_parked_candidates):
             self._split_queue.setdefault(e.eid, self.now)
 
     def _drop_child(self, e: Entry, why: str, stop: bool = True) -> None:
@@ -2321,7 +2321,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
         """The waveforms the entry's library record marks as present together with its main one (`coexist:`, with a
         verifier or demodulator) that the stack at its spot does not hold yet: an FM station's HD Radio sidebands and
         the SAME bursts in its audio. Alternatives (P25 or DMR on one land-mobile channel) stay the ladder's business."""
-        rec = self._records.get(e.library_entry)
+        rec = self._records.get(e.stage_entry)
         co = list((rec or {}).get("coexist") or [])
         if e.waveform_id == "lte_downlink" and "nbiot" not in co and self._emitter_entry(e):
             co.append("nbiot")                           # an anchor in the guard band or beside the carrier (emitters.find_emitters looks there too)
@@ -2332,7 +2332,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
         return [w for w in cascade.protocols_for_entry(rec["id"], {"waveforms": co}) if w not in held]
 
     def _retry_s(self, w: str, e: Entry | None = None) -> float | None:
-        rec = self._records.get(e.library_entry, {}) if e is not None else {}
+        rec = self._records.get(e.stage_entry, {}) if e is not None else {}
         return self.cfg.rare_retry_s if w in (rec.get("coexist_rare") or []) else self.cfg.coexist_retry_s
 
     def _ladder_view(self, dn):
@@ -2443,7 +2443,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
         if w == "nbiot" and e.carrier:                   # the carrier and its surroundings: the anchor may sit outside it
             lo, hi = min(e.carrier[0] - 0.5 * e.carrier[1], e.fc - 5e6), max(e.carrier[0] + 0.5 * e.carrier[1], e.fc + 5e6)
         em = Emission(source=view, f_lo=lo, f_hi=hi, snr_db=e.params.snr_db, track_id=None)
-        return eid, e, L, view, em, Candidate(e.library_entry, e.label, min(e.confidence, 0.95), waveforms=[w])
+        return eid, e, L, view, em, Candidate(e.stage_entry, e.stage_label, min(e.confidence, 0.95), waveforms=[w])
 
     def _sib_done(self, eid: str, w: str, e: Entry, L: float, view, v, dd, dt: float) -> None:
         """The result of one probe, applied to the entry's stack. On an emitter's channel (LiveEmitters) the search over the
@@ -2462,7 +2462,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
         if level >= Level.VERIFIED:
             e.absent.pop(w, None)
             sib = next((x for x in self.ledger.entries.values() if x.kind == "sibling" and x.parent == eid and x.waveform_id == w), None)
-            rec = self._records.get(e.library_entry, {})
+            rec = self._records.get(e.stage_entry, {})
             ch = None
             obj = registry.verifier(w) or registry.demodulator(w)
             fc = (v.handoff.get("fc_hz") if (v is not None and v.verified) else None) or ((dd.fields or {}).get("fc_hz") if dd is not None and dd.ok else None)
@@ -2473,8 +2473,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
             if sib is None:
                 self.stats["siblings_found"] += 1
                 sib = self.ledger.add(Entry(self.ledger.new_id(), [Footprint(fp.f_lo, fp.f_hi, fp.bin_hz, fp.n) for fp in e.footprints], Params(**vars(e.params)),
-                                            state="settled", stage="measured", channel=ch or e.channel, label=f"{rec.get('label', e.label.split('/')[0])}/{w}",
-                                            library_entry=e.library_entry, look=e.look, first_seen=self.now, last_seen=self.now, kind="sibling", parent=eid))
+                                            state="settled", stage="measured", channel=ch or e.channel, label=f"{rec.get('label', e.stage_label.split('/')[0])}/{w}",
+                                            library_entry=e.stage_entry, look=e.look, first_seen=self.now, last_seen=self.now, kind="sibling", parent=eid))
             if level > sib.level:
                 sib.level, sib.confidence, sib.waveform_id = level, conf, w
                 sib.verified_by = (f"{w}: {v.evidence}" if v is not None else f"{w}: {dd.evidence if dd else ''}")[:300]

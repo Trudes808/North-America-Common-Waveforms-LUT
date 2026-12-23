@@ -246,7 +246,7 @@ class LiveGuesses:
 
     def _guess_facts(self, e: Entry) -> tuple[bool, str, bool]:
         """(stage 1 named it, its record, verified channels were found inside it)."""
-        return e.stage_level > Level.DETECTED, e.was["library_entry"] if e.was else e.library_entry, bool(e.children and e.children.get("labelled"))
+        return e.stage_level > Level.DETECTED, e.stage_entry, bool(e.children and e.children.get("labelled"))
 
     def _guess_pick(self, w: Watched, most: float) -> list[tuple]:
         """[(entry, Ask, boxes to measure now, units)] of the entries that have something to be looked at (a new average, or a box that is ready), up to
