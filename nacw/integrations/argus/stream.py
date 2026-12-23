@@ -152,7 +152,7 @@ class SnippetStream(CaptureIQ):
         thr = 10.0 ** (self.fold_db / 10.0)
         power = None
         for i, s in enumerate(new):
-            if s.fold is None or s.D == 1:
+            if s.fold is None or s.D == 1:                         # nothing folds without a decimation
                 continue
             other = (t0 < s.t1) & (t1 > s.s0) & ((lo < s.lo - 1e-12) | (hi > s.hi + 1e-12))
             other[i] = False
@@ -182,10 +182,10 @@ class SnippetStream(CaptureIQ):
             for j in order[:a]:
                 w = new[j]
                 ov = min(s.t1, w.t1) - max(s.s0, w.s0)
-                if ov <= 0 or (w.D > 1 and abs(s.nu - w.nu) >= s.half + w.half):
+                if ov <= 0 or (w.fold is not None and abs((s.nu - w.nu + 0.5) % 1.0 - 0.5) >= s.half + w.half):
                     continue
-                x = (s.pts() - w.nu) / max(w.half, 1e-12)
-                inside = np.ones(PTS, bool) if w.D == 1 else \
+                x = ((s.pts() - w.nu + 0.5) % 1.0 - 0.5) / max(w.half, 1e-12)
+                inside = np.ones(PTS, bool) if w.fold is None else \
                     (np.abs(x) <= 1.0) & w.use[np.clip(np.round((x + 1.0) * 0.5 * (PTS - 1)), 0, PTS - 1).astype(int)]
                 if not inside.any():
                     continue
@@ -286,8 +286,12 @@ class _SnippetChannelizer(Channelizer):
                 dens += d
         self.stats["rows"] += len(rows)
         x = xp.zeros(CHUNK, dtype=xp.complex64)
+        boxed = []
         for s in wide:
-            dens.append(self._wide(x, s, c))
+            y = x if s.fold is None else xp.zeros(CHUNK, dtype=xp.complex64)
+            dens.append(self._wide(y, s, c))
+            if s.fold is not None:
+                boxed.append((s, y))
         self._learn_floor(dens)
         if self.floor is None and self.st.snips:
             self._first_floor(k)
@@ -295,6 +299,11 @@ class _SnippetChannelizer(Channelizer):
         X = _fft_row(x, xp)
         if X.dtype != xp.complex64:
             X = X.astype(xp.complex64)
+        for s, y in boxed:                                         # not decimated, but low-passed to its box like any other
+            side = (xp.fft.fftfreq(CHUNK) - s.nu + 0.5) % 1.0 - 0.5
+            tab = xp.asarray(np.where(s.use, s.eq, 0.0).astype(np.float32))
+            at = xp.clip(xp.rint((side / s.half + 1.0) * 0.5 * (PTS - 1)), 0, PTS - 1).astype(xp.int32)
+            X += _fft_row(y, xp) * (tab[at] * (xp.abs(side) <= s.half)).astype(xp.float32)
         for idx, val in parts:
             if xp is np:
                 np.add.at(X, idx, val)
@@ -319,8 +328,10 @@ class _SnippetChannelizer(Channelizer):
         n = min(len(y), 1 << 16)
         if n < 4096:
             return math.nan
-        p = to_host((xp.abs(_fft_row(y[:n], xp)) ** 2)[: n // 256 * 256].reshape(256, -1).mean(axis=1))
-        return float(np.percentile(p, 20)) / n
+        y = y[:n] if not s.nu else xp.asarray(s.iq[a - s.s0: a - s.s0 + n])                          # (around 0 Hz: its pass band)
+        p = to_host((xp.abs(_fft_row(y, xp)) ** 2)[: n // 256 * 256].reshape(256, -1).mean(axis=1))
+        f = np.abs((np.arange(256) + 0.5) / 256.0 - (np.arange(256) >= 128))
+        return float(np.percentile(p[f <= 0.8 * s.half], 20)) / n
 
     def _czt(self, js: list, L: int, c: int, want_floor: bool) -> tuple:
         """The spectrum of snippets on the chunk's own bins (chirp z-transform, one batch of transforms of length L):
@@ -404,7 +415,7 @@ class _SnippetChannelizer(Channelizer):
             a, b = int(round((s.s0 - c) / SEG)), int(round((s.t1 - c) / SEG))
             if b <= a:
                 continue
-            if s.D == 1:
+            if s.fold is None:
                 gap[max(a, 0): max(b, 0)] = False
                 continue
             p = s.pts()[s.use]

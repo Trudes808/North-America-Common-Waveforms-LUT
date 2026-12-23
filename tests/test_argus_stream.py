@@ -116,7 +116,7 @@ def test_a_neighbour_that_folds_in_is_not_read_at_the_wrong_frequency():
     assert add(keep, s) == [1.0, 1.0]
     used = add(drop, s)
     assert used[0] < 0.9 and used[1] == 1.0
-    empty = P(keep, FC + 2.0e6)
+    empty = P(keep, FC + 2.05e6)
     assert P(keep, lands) > 30.0 * empty and P(drop, lands) < 2.0 * empty        # its image, and noise in its place
     assert P(drop, FC + 2.45e6) == pytest.approx(P(keep, FC + 2.45e6), rel=0.01)
     alone = SnippetStream(FS, FC, backend="numpy")
@@ -205,3 +205,18 @@ def test_the_model_reproduces_the_recorded_snippets(name):
         assert q == s.decimation and len(y) == s.n_iq
         worst = min(worst, like(y, s.device_iq))
     assert worst > 0.9999
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_box_too_wide_to_be_decimated_covers_its_own_band_only(backend):
+    """A box of 60 % of the band is cut at the full rate (decimation 1) but low-passed all the same: what lies beside it comes from the others."""
+    rng = np.random.default_rng(8)
+    n = 1 << 20
+    x = tone_burst(rng, n, -3e6, 1.0, 11e6) + tone_burst(rng, n, 8e6, 1.0, 1e6) + noise(rng, n, 1e-3)
+    st = SnippetStream(FS, FC, backend=backend)
+    s = [snip(x, FS, FC, FC - 9e6, FC + 3e6, 0, n), snip(x, FS, FC, FC + 7e6, FC + 9e6, 0, n)]
+    assert s[0].decimation == 1 and add(st, s) == [1.0, 1.0]
+    ref = Channelizer.from_array(x, FS, FC, xp=np)
+    for f, w in ((-3e6, 9e6), (8e6, 0.9e6)):
+        y, z = to_host(st.extract(FC + f, w, 1.0, 0.0, n / FS)[0]), ref.extract(FC + f, w, 1.0, 0.0, n / FS)[0]
+        assert like(y, z) > 0.995 and np.vdot(y, y).real == pytest.approx(np.vdot(z, z).real, rel=0.02)
