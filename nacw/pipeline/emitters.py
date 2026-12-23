@@ -452,7 +452,7 @@ def _nr(capiq, bands, entry_of, known: list[Emitter]) -> list[Emitter]:
 
 
 def _nr_averaged(capiq, bands, entry_of, known: list[Emitter]) -> list[Emitter]:
-    """NR carriers by their SS/PBCH block averaged over the whole recording (core.nr.accumulate): every raster position of the bands whose block does
+    """NR carriers by their SS/PBCH block averaged over the whole recording (core.nr.accumulate; at most 1.3 s of it): every raster position of the bands whose block does
     not overlap that of a carrier already found. All positions are paid for. Verified at most: there is no decode."""
     from ..core.nr import accumulate as A
     from ..core.nr.ssb import SSB_SC
@@ -474,7 +474,7 @@ def _nr_averaged(capiq, bands, entry_of, known: list[Emitter]) -> list[Emitter]:
     for i in range(0, len(groups), NR_CUTS):
         here = groups[i: i + NR_CUTS]
         with blas_threads(1), stage_engine.stage_scope():
-            cuts = ch.extract_many([(0.5 * (g[0] + g[-1]), g[-1] - g[0] + A.FS, 1.0) for g in here])
+            cuts = ch.extract_many([(0.5 * (g[0] + g[-1]), g[-1] - g[0] + A.FS, 1.0, 0.0, A.MAX_SECONDS) for g in here])
             for g in here:
                 y, fs, t0 = cuts.pop(0)
                 fc = long.fc + round((0.5 * (g[0] + g[-1]) - long.fc) / long.rate * CHUNK) * long.rate / CHUNK            # where the cut really lies

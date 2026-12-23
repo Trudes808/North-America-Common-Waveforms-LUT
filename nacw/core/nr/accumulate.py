@@ -26,7 +26,8 @@ The bound: log10 of the per-block p-value plus log10 of the candidates (every PS
 positions. Both halves of the periods (every other one), averaged alone, must name the same cell: no credit is taken for that.
 
 Every raster position is worked on alone, so its result does not depend on the others in the call. Device memory: the band's transform (16 bytes a
-sample and as much again while it is made: 1.6 GB for 1 s at 50 MSps) and about 0.6 GB per second of recording for the position in work.
+sample and as much again while it is made: 1.6 GB for 1 s at 50 MSps) and about 0.6 GB per second of recording for the position in work; at most
+MAX_SECONDS of a recording are used.
 """
 from __future__ import annotations
 
@@ -53,7 +54,8 @@ TOP = 4                                         # places refined per PSS and per
 MIN_PERIODS = 4                                 # a fold of fewer is not made
 CAP = 12.0                                      # one block's matched filter counts for at most this much (noise: mean 1), so that no single burst makes a place
 SPOT = 64                                       # samples at 3.84 MSps (17 us) that count as one place
-MIN_SECONDS = 0.2                               # shorter recordings gain nothing over the ordinary search
+MIN_SECONDS, MAX_SECONDS = 0.2, 1.3             # shorter recordings gain nothing over the ordinary search; of longer ones the first part: CLOCK_PPM's steps and
+                                                # one phase line fit no more, and it bounds the memory
 VERIFY_LOG10 = -4.0
 
 
@@ -250,7 +252,7 @@ def _position(X, df: float, f: float, fc: float, nb: int, templates) -> Averaged
 def search_band(y, fs: float, fc: float, centres: list[float]) -> list[Averaged]:
     """One Averaged per centre (absolute Hz) from one band y (n,) at fs around fc, NumPy or CuPy. The band has to hold FS around each centre."""
     xp, F = xp_of(y), fft_of(y)
-    nb = whole_units(y.shape[-1], fs)
+    nb = whole_units(min(y.shape[-1], int(MAX_SECONDS * fs)), fs)
     if nb * UNIT_S < MIN_SECONDS - 1e-9 or not centres:
         return [Averaged(f, None, False, 0) for f in centres]
     n = nb * int(round(fs * UNIT_S))
@@ -262,4 +264,4 @@ def search_band(y, fs: float, fc: float, centres: list[float]) -> list[Averaged]
     return [_position(X, df, f - fc, f, nb, T) for f in centres]
 
 
-__all__ = ["Averaged", "band_centres", "search_band", "whole_units", "MIN_SECONDS", "PERIODS", "CLOCK_PPM", "VERIFY_LOG10", "FS"]
+__all__ = ["Averaged", "band_centres", "search_band", "whole_units", "MIN_SECONDS", "MAX_SECONDS", "PERIODS", "CLOCK_PPM", "VERIFY_LOG10", "FS"]
