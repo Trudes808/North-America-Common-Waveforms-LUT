@@ -117,8 +117,8 @@ The call waits for the interpreter lock, no more; the 46 ms are one such wait. I
 
 ## 5. The operator
 
-- Branch `live_demo_sage_dev` of `/home/sat3737/Documents/Holohub-Signal-Detection`, one commit `28f148a9` on top of `live_demo`, not pushed. No existing branch was touched.
-- **Compiled and run here**: `snippet_classifier_core.{hpp,cpp}` with nvcc 13.0 and g++, against CPython 3.12 headers found in a world-readable conda environment (`/home/bqn82/miniforge3/envs/tprime-drone/include/python3.12`, read only) and the system's `libpython3.12`.
+- Branch `live_demo_sage_dev` of the local Holohub clone, one commit `28f148a9` on top of `live_demo`, not pushed. No existing branch was touched.
+- **Compiled and run here**: `snippet_classifier_core.{hpp,cpp}` with nvcc 13.0 and g++, against CPython 3.12 headers of a Python environment already on this machine (read only; none was installed) and the system's `libpython3.12`.
   The test cuts a synthetic scene with ARGUS's `ddc_extract` on the GPU: 139 snippets, 139 labels (61 confirmed, 78 verified), all pooled buffers returned, `submit()` at most 0.03 ms.
 - **Not compiled**: `SnippetClassifierBridgeOp`, its wiring in `main.cpp`, the CMake lines, the config block. There is no Holoscan SDK on this machine outside the container. A syntax check against a stub header I wrote says nothing about the real API.
 
