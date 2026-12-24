@@ -18,7 +18,9 @@ itself). On air (2026-11 captures) these are LE 2M connection events: empty PDUs
 
 False alarm. A link of k distinct PDUs agreeing on one CRCInit: P <= sum over AA groups g of C(n_g, k) 2^(-24 (k - 1)),
 n_g the distinct PDUs of group g with a complete CRC (every group and every k-subset is a chance); the AA repeat is not
-counted (a structured source repeats its own bits). The advertising AA at 2M: k CRC passes with the known CRCInit among
+counted (a structured source repeats its own bits). Phase 17V: against Bluetooth's own advertising, whose packets agree on
+their CRCInit as a link's do, the rules a link's AA obeys (good_packets): two advertising packets with the same AA bit
+wrong used to be a "link". The advertising AA at 2M: k CRC passes with the known CRCInit among
 n candidates: C(n, k) 2^(-24 k). Both rates are tried: + log10 2.
 Sources: Bluetooth Core Specification 6.0 Vol 6 Part A (LE 2M: 2 Msym/s, +-500 kHz), Part B 2.1-2.4 (preamble, AA,
 data-channel PDU, CRC); Sniffle (CRCInit recovery from a packet), via nacw/core/ble/le_phy.py.
@@ -78,10 +80,13 @@ def _log10_sum_comb(sizes: list[int], k: int) -> float:
 
 
 def good_packets(packets: list, rate: float) -> list:
-    """The packets that count: deviation inside the rate's window (a measurement, not counted), and not the 1M
-    advertising AA (that is bluetooth_le's signature)."""
+    """The packets that count: deviation inside the rate's window (a measurement, not counted), and an access address a link
+    may have (phase 17V, le_phy.link_aa_allowed: Vol 6 Part B 2.1.2); at 2 Msym/s also the advertising AA itself (secondary
+    advertising; at 1 Msym/s that is bluetooth_le's signature). A PDU under another AA that implies the advertising CRCInit
+    is an advertising packet whose AA was misread, not a link's: a link draws its CRCInit at random."""
     lo, hi = DEV_RANGE_HZ[rate]
-    return [p for p in packets if lo <= p.dev_hz <= hi and (rate > 1.5e6 or p.aa != le_phy.ADV_AA)]
+    return [p for p in packets if lo <= p.dev_hz <= hi and
+            (rate > 1.5e6 if p.aa == le_phy.ADV_AA else p.crc_init != le_phy.ADV_CRC_INIT and le_phy.link_aa_allowed(p.aa))]
 
 
 def search_size(good: list) -> dict:
@@ -166,7 +171,8 @@ class BluetoothLeDataVerifier(RowsThroughBatch, Verifier):
     signature = ("LE 1M / 2M preamble (8 / 16 alternating bits, <= 1 error) + access address; distinct PDUs of one AA imply "
                  "one CRCInit (CRC-24 run backwards); deviation 90-350 kHz (1M) / 200-700 kHz (2M)")
     false_alarm = ("sum over AA groups of C(n_g, k) 2^-24(k-1) for k distinct PDUs on one CRCInit (the AA repeat not counted); "
-                   "advertising AA: C(n, k) 2^-24k; + log10 2 for the two rates")
+                   "advertising AA: C(n, k) 2^-24k; + log10 2 for the two rates; only AAs a link may have (Vol 6 Part B 2.1.2) and "
+                   "a CRCInit other than the advertising one")
     sources = ("Bluetooth Core Specification 6.0 Vol 6 Part A 3, Part B 2.1-2.4, 3.1", "Sniffle (CRCInit recovery)")
 
     evidence_form = "events"           # one event per counted packet with a CRCInit; the bound regroups them by AA
