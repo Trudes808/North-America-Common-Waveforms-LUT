@@ -19,6 +19,7 @@ from collections import deque
 import numpy as np
 
 from ..core import registry
+from ..core.ble.le_phy import ADV_AA
 from ..core.types import Level
 from .boxes import BAND_COVER_MIN
 from .confidence import CANDIDATE_CONF_CAP
@@ -67,16 +68,20 @@ class LiveBasis:
         t = time.perf_counter()
         for c, view, st0, packets in found:
             e = self.ledger.entries.get(c.eid)
+            if w == "bluetooth_le_data":                   # it lists advertising packets at 1 Msym/s too: bluetooth_le's
+                packets = [x for x in packets if x.group != ADV_AA or x.f_hi - x.f_lo > 1.5e6]
             if e is None or not packets or c.last is None or e.waveform_id != w:
                 continue
             at = st0 + view.w0
             a, b = np.array([x.t0 for x in packets]) + at, np.array([x.t1 for x in packets]) + at
             half = 0.5 * float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 0.0)
+            least = self.ledger.tol.channel_min_frac * 2.0 * half if half >= 2.5e6 else 0.0      # inside a Wi-Fi channel others hop: a narrow box during its frame is not its
             lo, hi = max(c.fc - half, min(x.f_lo for x in packets)), min(c.fc + half, max(x.f_hi for x in packets))
             for f0, f1, ids, t0, t1, blo, bhi, row, df in self._frames.get(c.last.look, ()):
                 if f0 > b.max() or f1 < a.min():
                     continue
-                k = np.flatnonzero((np.minimum(bhi + df, hi) - np.maximum(blo - df, lo) >= BAND_COVER_MIN * (bhi - blo)) & (np.minimum(bhi, hi) > np.maximum(blo, lo)))
+                k = np.flatnonzero((np.minimum(bhi + df, hi) - np.maximum(blo - df, lo) >= BAND_COVER_MIN * (bhi - blo)) & (np.minimum(bhi, hi) > np.maximum(blo, lo))
+                                   & (bhi - blo >= least))
                 if not len(k):
                     continue
                 on = np.clip(np.minimum(t1[k][:, None] + row, b[None, :]) - np.maximum(t0[k][:, None] - row, a[None, :]), 0.0, None).sum(axis=1) / np.maximum(t1[k] - t0[k], 1e-9)

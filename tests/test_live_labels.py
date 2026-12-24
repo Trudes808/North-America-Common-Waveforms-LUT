@@ -99,6 +99,23 @@ def test_basis_of_a_box(live):
     assert cell.eid == "C"
 
 
+def test_whose_packet_it_is(live):
+    """LE data lists advertising packets at 1 Msym/s, which are bluetooth_le's; and a narrow box during a Wi-Fi frame may be anybody's."""
+    from nacw.core.ble.le_phy import ADV_AA
+    entry(live, "A", 2479e6, 2481e6, "bluetooth_le", Level.CONFIRMED, (2480e6, 2e6), label="A")
+    b = entry(live, "B", 2478.5e6, 2481.5e6, "bluetooth_le_data", Level.CONFIRMED, (2480e6, 3e6), label="B")
+    w = entry(live, "W", 2470e6, 2490e6, "wifi_ofdm_80211ag", Level.CONFIRMED, (2480e6, 20e6), label="W")
+    ds = [box(live, 1, 0.0, 1e-3, 2479.4e6, 2480.6e6, "A"), box(live, 2, 0.01, 1e-3, 2479.4e6, 2480.6e6, "A")]
+    live._basis_frame(ds)
+    chan = lambda e: SimpleNamespace(eid=e.eid, fc=2480e6, last=ds[-1])                                                          # noqa: E731
+    view = SimpleNamespace(w0=0.0)
+    live._basis_packets("bluetooth_le_data", [(chan(b), view, 0.0, [Event(0.0, 1e-3, 2479.5e6, 2480.5e6, "LE 1M packet", group=ADV_AA)])])
+    live._basis_packets("wifi_ofdm_80211ag", [(chan(w), view, 0.0, [Event(0.0, 2e-3, 2471e6, 2489e6, "PPDU")])])
+    assert live.labels[1].explained_by == ["A"] and not live._held_in
+    live._basis_packets("bluetooth_le_data", [(chan(b), view, 0.0, [Event(0.01, 0.011, 2479.0e6, 2481.0e6, "LE 2M packet", group=ADV_AA)])])
+    assert live.labels[2].explained_by == ["B"]
+
+
 def test_the_box_with_more_of_a_packet_decides_and_old_frames_are_let_go(live):
     a = entry(live, "A", 2424e6, 2426e6, "bluetooth_classic", Level.CONFIRMED, (2425e6, 2e6), label="A")
     b = entry(live, "B", 2424.5e6, 2427.5e6, "bluetooth_le_data", Level.CONFIRMED, (2426e6, 3e6), label="B")
