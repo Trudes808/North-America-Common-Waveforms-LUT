@@ -71,7 +71,7 @@ def match_events(res: N.NrSearch) -> list[Event]:
     """One Event per pattern match of the search (times relative to the band cut, absolute frequencies): kind "slot",
     log10_p its own p, group its class, stats what classes_bound reads."""
     return [Event(r["t0_s"], r["t1_s"], r["f_lo_hz"], r["f_hi_hz"], kind="slot", log10_p=r["log10_p"], group=r["cls"],
-                  stats={"cls": r["cls"], "k": r["k"], "x": r["x"]}) for r in res.records]
+                  stats={"cls": r["cls"], "k": r["k"], "x": r["x"], "xc": r.get("xc")}) for r in res.records]
 
 
 def measurements(res: N.NrSearch, fc_hz: float, ppm=None, pcis=()) -> dict:

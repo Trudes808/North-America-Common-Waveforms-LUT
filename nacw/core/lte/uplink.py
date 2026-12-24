@@ -305,6 +305,49 @@ def _describe(fe, hyp, sc, arg, b, s, jA, jB, lam_pair, log10_p_local, fc_hz):
     return out
 
 
+def add_structure_evidence(results: list) -> None:
+    """What a PUSCH subframe has and a chirp or an FM carrier has not, whatever their phases on the subcarriers do, for
+    the CP_PAIRS best pairs of every search that would verify against noise (one device read for all):
+      * the cyclic prefix of its 14 symbols (TS 36.211 5.6): uplink_rx.cp_evidence_many, "cp_rho" the coherence;
+      * a base sequence in the two DM-RS symbols only (TS 36.211 5.5.2.1.2: the other 12 hold data). Where every symbol
+        looks a little like one, the evidence -ln p of the symbols (net of what was tried) is exponential with one scale,
+        unknown and at least 1: the pair's sum against the mean of the 12 others is F(4, 24) ("seq", log10 p).
+    The two are independent; "cp" of a pair is log10 p of both (Fisher: the Erlang(2) tail of the sum of their -ln p), and
+    size["cp_n"] the places: slot pairs x the symbol timings that were chosen among (a symbol holds about 15 prefixes)."""
+    from scipy import special
+    jobs, back = [], []
+    for res in results:
+        if res.fe is None or not res.pairs or res.log10_pfa > VERIFY_LOG10:
+            continue
+        rs = sorted(res.pairs, key=lambda r: r["log10_p"])[:CP_PAIRS]
+        a = lambda k: np.array([r[k] for r in rs], dtype=np.int64)  # noqa: E731
+        two = lambda x, y: np.concatenate([x, y])  # noqa: E731                    the two slots, each with its own allocation
+        jobs.append((res.fe, two(a("b"), a("b")), two(a("s") - DMRS_SYMBOL, a("s") - DMRS_SYMBOL + SLOT_SYMBOLS), SLOT_SYMBOLS,
+                     two(a("k0"), a("k0b")), two(a("M"), a("Mb")), np.tile(np.arange(len(rs)), 2)))
+        back.append((res, rs))
+    for (res, rs), (lp, rho) in zip(back, rx.cp_evidence_many(jobs) if jobs else []):
+        fe, nh = res.fe, res.hyp.n_per_symbol
+        lam = rx.best_per_symbol(fe, res.hyp, res.sc.lam)[0].max(axis=2)                                   # any label, comb or not
+        for r, p, c in zip(rs, lp, rho):
+            b, s = r["b"], r["s"]
+            ss = [x for x in range(s - DMRS_SYMBOL, s - DMRS_SYMBOL + 2 * SLOT_SYMBOLS) if 0 <= x < fe.S and x not in (s, s + SLOT_SYMBOLS) and nh[b, x] > 0]
+            seq = 0.0
+            if len(ss) >= SLOT_SYMBOLS:
+                rest = max(1.0, float(np.mean(np.maximum(lam[b, ss] - math.log(N_LABELS), 0.0))))
+                x = max(max(r["x"].values(), default=0.0), r["xh"]) - math.log(N_LABELS * nh[b, s]) - math.log(N_LABELS * nh[b, s + SLOT_SYMBOLS])
+                n, f = len(ss), max(x, 0.0) / 2.0 / rest
+                seq = math.log10(max(float(special.betainc(n, 2.0, n / (n + 2.0 * f))), 1e-300))
+            r["seq"], r["cp_rho"] = round(seq, 2), round(float(c), 3)
+            r["cp"] = rx.log10_gamma_tail(2, -(float(p) + seq) * math.log(10))
+        num = fe.num
+        res.size["cp_n"] = float(res.size["pairs"] * -(-num.sym_len // num.cp[1]))
+
+
+VERIFY_LOG10 = -4.0                      # stage2_verify.base.VERIFY_MAX_LOG10_PFA
+CP_PAIRS = 64                            # slot pairs of a search whose subframe is measured (the best ones)
+CP_MIN_LOG10 = -2.0                      # a pair counts when its subframe is there at this level on its own
+
+
 def pairs_bound(pairs, size: dict) -> dict:
     """The bound of `pusch_bound` over a set of slot-pair records (PuschSearch.pairs, or the `stats` of the verifier's
     events: "x" {u: X_u > 0}, "xh" the group-hopping statistic, "t" the two DM-RS symbol times, "key" the pair's place
@@ -312,7 +355,24 @@ def pairs_bound(pairs, size: dict) -> dict:
     "groups_hint", "min_sep_s"): same u over the K best disjoint pairs of one group, group hopping over the best pair,
     the hinted groups, + log10(forms) (module docstring). Over every pair of the search it is the search's bound.
     Returns {"log10_pfa", "form", "witness" ((u, [records]) of the same-u / hint forms), "hop" (the best hopping
-    record or None), "b_hop"}."""
+    record or None), "b_hop"}.
+
+    Phase 17V: that is the bound for noise. The pairs also have to be subframes against chirps and FM (add_structure_evidence):
+    with `size["cp_n"]`, the places such a signal was looked at, only the pairs that show the cyclic prefix and data around
+    the DM-RS (their "cp", log10 p of both, <= CP_MIN_LOG10) count, and the result is the weaker of their bound for noise and of the Poisson form
+    over their "cp" terms ("cp_log10")."""
+    if size.get("cp_n"):
+        kept = [r for r in pairs if (r.get("cp") or 0.0) <= CP_MIN_LOG10]
+        if not kept:
+            return {"log10_pfa": 0.0, "form": "no subframe around the DM-RS", "witness": None, "hop": None, "b_hop": 0.0, "cp_log10": 0.0}
+        out = pairs_bound(kept, {k: v for k, v in size.items() if k != "cp_n"})
+        lcp, ln, acc = 0.0, math.log10(float(size["cp_n"])), 0.0
+        for k, p in enumerate(sorted(float(r["cp"]) for r in kept), start=1):
+            acc += p
+            lcp = min(lcp, k * ln + acc - math.lgamma(k + 1) / math.log(10))
+        out["cp_log10"] = lcp
+        out["log10_pfa"] = max(out["log10_pfa"], lcp)
+        return out
     P, csum, cmax = int(size["pairs"]), float(size["count_sum"]), float(size["count_max"])
     min_sep = float(size["min_sep_s"])
     hint = tuple(size.get("groups_hint") or ())
@@ -357,10 +417,18 @@ def pusch_bound(fe, hyp, sc, comb_ratio, groups_hint=(), fc_hz: float = 0.0, loc
     """The PUSCH DM-RS pairs of a front end and their false-alarm bound (see the module docstring). `comb_ratio`:
     (H,) odd / even comb energy of every hypothesis (uplink_rx.comb_scores); `groups_hint`: sequence groups u to try
     first (a paired downlink's PCI mod 30). The bound is `pairs_bound` over every pair record (`res.pairs`)."""
+    res, finish = _pusch_pairs(fe, hyp, sc, comb_ratio, groups_hint, fc_hz, local_max_log10)
+    add_structure_evidence([res])
+    return finish()
+
+
+def _pusch_pairs(fe, hyp, sc, comb_ratio, groups_hint, fc_hz: float, local_max_log10: float = -5.0):
+    """(PuschSearch, finish): the pairs of a front end with their bound for noise, and the function that gives them their
+    bound, best subframes and detections once the pairs carry their cyclic-prefix evidence (add_structure_evidence)."""
     res = PuschSearch(fe, hyp, sc)
     Lam, arg, Lu, vbest, X, valid, cnt, exA, exB = _pair_tables(fe, hyp, full_band_lambda(sc, comb_ratio))
     if X.shape[1] == 0 or not valid.any():
-        return res
+        return res, lambda: res
     D = SLOT_SYMBOLS
     P = int(valid.sum())
     csum = float(cnt[valid].sum())
@@ -398,35 +466,39 @@ def pusch_bound(fe, hyp, sc, comb_ratio, groups_hint=(), fc_hz: float = 0.0, loc
     res.size = {"pairs": P, "count_sum": csum, "count_max": cmax, "groups_hint": [int(u) for u in groups_hint],
                 "min_sep_s": 0.5 * sym_len_s}
     res.pairs = pair_records(fe, hyp, arg, Xe, Xh, xbest, ubest, cnt, valid, labels, hop_labels, fc_hz)
-    out = pairs_bound(res.pairs, res.size)
-    if groups_hint:
-        res.labels_hint = tuple(groups_hint)
-    res.log10_pfa, form, w = out["log10_pfa"], out["form"], out["witness"]
-    res.form = form
-    if w is not None and form != "group hopping":
-        u, chosen = w
-        res.best = [_describe(fe, hyp, sc, arg, r["b"], r["s"], *labels(r["b"], r["s"], u), r["x"][u],
-                              math.log10(n_per_group * N_GROUPS * cnt[r["b"], r["s"]]) + rx.log10_gamma_tail(2, r["x"][u]), fc_hz)
-                    for r in chosen]
-        res.form = f"{form}, {len(chosen)} subframe(s)"
-    elif out["hop"] is not None:
-        r = out["hop"]
-        res.best = [_describe(fe, hyp, sc, arg, r["b"], r["s"], *hop_labels(r["b"], r["s"]), r["xh"], out["b_hop"], fc_hz)]
-    # every subframe that passes on its own (its own pair count), for the measurements and the LTE-M helper
-    items = [(r["b"], r["s"], r["log10_p"], r["same"]) for r in res.pairs if r["log10_p"] <= local_max_log10]
-    items.sort(key=lambda t: t[2])
-    keep = rx.disjoint_greedy(items, pair_times, 0.5 * sym_len_s)
-    dets = []
-    for b, s, lp, same in keep:
-        if same:
-            jA, jB = labels(b, s, int(ubest[b, s]))
-            x = xbest[b, s]
-        else:
-            jA, jB = hop_labels(b, s)
-            x = Xh[b, s]
-        dets.append(_describe(fe, hyp, sc, arg, b, s, jA, jB, x, lp, fc_hz))
-    res.detections = sorted(dets, key=lambda d: d["t_subframe_s"])
-    return res
+    res.log10_pfa = pairs_bound(res.pairs, res.size)["log10_pfa"]
+
+    def finish():
+        out = pairs_bound(res.pairs, res.size)
+        if groups_hint:
+            res.labels_hint = tuple(groups_hint)
+        res.log10_pfa, form, w = out["log10_pfa"], out["form"], out["witness"]
+        res.form = form
+        if w is not None and form != "group hopping":
+            u, chosen = w
+            res.best = [_describe(fe, hyp, sc, arg, r["b"], r["s"], *labels(r["b"], r["s"], u), r["x"][u],
+                                  math.log10(n_per_group * N_GROUPS * cnt[r["b"], r["s"]]) + rx.log10_gamma_tail(2, r["x"][u]), fc_hz)
+                        for r in chosen]
+            res.form = f"{form}, {len(chosen)} subframe(s)"
+        elif out["hop"] is not None:
+            r = out["hop"]
+            res.best = [_describe(fe, hyp, sc, arg, r["b"], r["s"], *hop_labels(r["b"], r["s"]), r["xh"], out["b_hop"], fc_hz)]
+        # every subframe that passes on its own (its own pair count), for the measurements and the LTE-M helper
+        items = [(r["b"], r["s"], r["log10_p"], r["same"]) for r in res.pairs if r["log10_p"] <= local_max_log10]
+        items.sort(key=lambda t: t[2])
+        keep = rx.disjoint_greedy(items, pair_times, 0.5 * sym_len_s)
+        dets = []
+        for b, s, lp, same in keep:
+            if same:
+                jA, jB = labels(b, s, int(ubest[b, s]))
+                x = xbest[b, s]
+            else:
+                jA, jB = hop_labels(b, s)
+                x = Xh[b, s]
+            dets.append(_describe(fe, hyp, sc, arg, b, s, jA, jB, x, lp, fc_hz))
+        res.detections = sorted(dets, key=lambda d: d["t_subframe_s"])
+        return res
+    return res, finish
 
 
 def pair_records(fe, hyp, arg, Xe, Xh, xbest, ubest, cnt, valid, labels, hop_labels, fc_hz: float) -> list[dict]:
@@ -452,15 +524,17 @@ def pair_records(fe, hyp, arg, Xe, Xh, xbest, ubest, cnt, valid, labels, hop_lab
         same = lp_same <= lp_hop
         xs = {int(u): float(Xe[b, s, u]) for u in np.flatnonzero(Xe[b, s] > 0)}
         jA, jB = labels(b, s, int(ubest[b, s])) if xs else hop_labels(b, s)
-        edges = []
+        edges, hs = [], []
         for ss, j in ((s, jA), (s + D, jB)):
             h = int(arg[b, ss, j])
+            hs.append(h)
             f0 = fc_hz + float(fe.bins[int(hyp.k0[h])]) * num.scs + float(fe.cfo_hz[b])      # lowest subcarrier centre
             edges += [f0 - 0.5 * num.scs, f0 + (int(hyp.M[h]) - 0.5) * num.scs]
         ta, tb = float(fe.sym_t[b, s]), float(fe.sym_t[b, s + D])
         out.append({"b": b, "s": s, "key": b * Sx + s, "x": xs, "xh": float(Xh[b, s]), "t": (ta, tb),
                     "log10_p": min(lp_same, lp_hop) + math.log10(2), "same": bool(same),
-                    "u": int(ubest[b, s]) if xs else -1, "t0_s": ta - pre, "t1_s": tb + post,
+                    "u": int(ubest[b, s]) if xs else -1, "k0": int(hyp.k0[hs[0]]), "M": int(hyp.M[hs[0]]),
+                    "k0b": int(hyp.k0[hs[1]]), "Mb": int(hyp.M[hs[1]]), "t0_s": ta - pre, "t1_s": tb + post,
                     "f_lo_hz": min(edges), "f_hi_hz": max(edges)})
     return out
 
@@ -501,8 +575,9 @@ def search_pusch_many(items: list) -> list:
         sc = next(scs)
         _, ratio = next(combs)
         groups = tuple(sorted({int(p) % 30 for p in pci_hint})) if pci_hint else ()
-        out.append(pusch_bound(fe, hyp, sc, ratio[:, 0], groups, fc_hz))
-    return out
+        out.append(_pusch_pairs(fe, hyp, sc, ratio[:, 0], groups, fc_hz))
+    add_structure_evidence([o[0] for o in out if isinstance(o, tuple)])
+    return [o[1]() if isinstance(o, tuple) else o for o in out]
 
 
 def pusch_transmissions(iq, fs: float, band_hz: float | None = None, fc_hz: float = 0.0, pci_hint=None,

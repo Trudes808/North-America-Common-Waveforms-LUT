@@ -408,7 +408,7 @@ def front_end(iq, fs: float, band_hz: float, scs: float, seg: Segments | None = 
     fl_k = xp.percentile(xp.take(E, xp.asarray(rows), axis=0), 20, axis=0)
     floor = float(xp.percentile(fl_k, 25)) / -math.log(0.8)          # one RE's power is exponential: mean = p20 / 0.223
     fe = UlFront(num, fs_act, bins, grid, v, sym_t, pat_idx, seg_t0, seg.stop / fs, cfo, to_host(cs.metric).astype(float),
-                 max(floor, 1e-30), seg, {"nfft": nfft, "band_hz": band_hz, "useful": useful})
+                 max(floor, 1e-30), seg, {"nfft": nfft, "band_hz": band_hz, "useful": useful, "y": Y})
     return fe
 
 
@@ -830,6 +830,168 @@ def allowed_widths(max_rb: int) -> tuple:
         if m == 1:
             out.append(12 * n)
     return tuple(out)
+
+
+# ============================================================================================ against signals that are not noise (phase 17V)
+# The p-values above are those of noise (or of any signal with random phases on its subcarriers). A clock, a comb of
+# lines, a chirp or an FM carrier is neither. Two things every uplink burst has by the standard and those do not are
+# tested on the matches that would otherwise verify, each with a bound of its own under the alternative it excludes:
+#   * the cyclic prefix (cp_evidence_many: TS 36.211 5.6): the last N_CP samples of every symbol are sent before it. A
+#     signal that does not repeat itself 1 / SCS later has phases there that have nothing to do with each other;
+#   * the data between the reference symbols (contrast_many: TS 38.211 6.4.1.1.3): only the DM-RS symbols of a PUSCH
+#     leave every second subcarrier empty, the symbols between them fill them all. A comb of lines is there all the time.
+def log10_coherence_tail(e, c_abs: float) -> float:
+    """log10 of a bound on P(|sum_i a_i exp(j phi_i)| >= c_abs) for independent uniform phases phi_i and any |a_i| <= e_i.
+    E I0(k |S|) = prod I0(k |a_i|) (the phases average out one after the other), so by Markov the probability is at most
+    prod I0(k e_i) / I0(k c_abs) for every k > 0; the smallest over a grid of k is taken."""
+    from scipy import special
+    e = np.asarray(e, dtype=np.float64)
+    e = e[e > 0]
+    if not len(e) or c_abs <= 0:
+        return 0.0
+    m = float(e.max())
+    e, c = e / m, min(float(c_abs) / m, float(e.sum() / m))
+    k = np.geomspace(0.05, 200.0, 160)
+    ln_i0 = lambda x: np.log(special.ive(0, x)) + x  # noqa: E731
+    return min(0.0, float((ln_i0(k[:, None] * e[None, :]).sum(axis=1) - ln_i0(k * c)).min()) / math.log(10))
+
+
+def log10_ratio_tail(t: float, n1: float, n2: float, two: bool = False) -> float:
+    """log10 of the Chernoff bound on P(ln(m1 / m2) >= t) where m1, m2 are the means of n1 and n2 independent exponentials
+    of one and the same mean (whatever it is); `two`: m1 and m2 each the ratio of two such means (numbers n1 : n1 and n2 :
+    n2) with one and the same true ratio. min over s of E exp(s ln(m1 / m2)) exp(-s t), 0 < s < n2 (two: < min(n1, n2))."""
+    from scipy import special
+    if not t > 0 or min(n1, n2) <= 0:
+        return 0.0
+    g = special.gammaln
+    s = np.linspace(0.0, min(n1, n2) if two else n2, 400, endpoint=False)[1:]
+    v = g(n1 + s) + g(n2 - s) - g(n1) - g(n2) - s * t
+    v = v + (g(n1 - s) + g(n2 + s) - g(n1) - g(n2) if two else s * math.log(n2 / n1))
+    return min(0.0, float(v.min()) / math.log(10))
+
+
+def cp_evidence_many(jobs: list) -> list:
+    """The cyclic prefix of given symbols, inside given subcarriers: jobs [(fe, b, s0, n_sym, k0, M, group)], b / s0 / k0
+    / M / group arrays of one entry per item (n_sym symbols from s0 in segment b, the subcarriers k0 .. k0 + M - 1); the
+    items of one group (0, 1, ..) are one match: the two slots of a subframe, each with its own allocation. With a the N_CP
+    samples before a symbol's useful part and d the last N_CP samples of it, both restricted to the band, the symbol's
+    product is c = sum conj(a) d (the grid offset removed) and its energy e = (|a|^2 + |d|^2) / 2 >= |c|. Per job
+    (log10 p, coherence |sum c| / sum e) per group: p from log10_coherence_tail, the symbols' phases independent and
+    uniform for a signal that has no cyclic prefix. Every job's sums are made on the device, one read for all."""
+    out = [(np.zeros(0), np.zeros(0))] * len(jobs)
+    packs, xp = [], None
+    for j, (fe, b, s0, n_sym, k0, M, _) in enumerate(jobs):
+        R = len(b)
+        if not R:
+            continue
+        y = fe.meta["y"]
+        xp = xp_of(y)
+        N, c, S = fe.num.nfft, int(fe.num.cp[1]), fe.S
+        ss = np.asarray(s0)[:, None] + np.arange(int(n_sym))[None, :]                          # (R, n)
+        bb = np.broadcast_to(np.asarray(b)[:, None], ss.shape)
+        ok = (ss >= 0) & (ss < S)
+        ok &= fe.valid[bb, np.clip(ss, 0, S - 1)]
+        u = fe.meta["useful"][bb, np.clip(ss, 0, S - 1)]
+        ok &= (u - c >= 0) & (u + N <= int(y.shape[1]))
+        u = np.where(ok, u, c)
+        at = xp.asarray(bb * int(y.shape[1]) + u)[:, :, None] + xp.arange(-c, 0)[None, None, :]
+        flat = y.reshape(-1)
+        a, d = flat[at], flat[at + N]                                                          # (R, n, c)
+        # the projection on the subcarriers k0 .. k0 + M - 1 as a (c, c) matrix per item: sum_k exp(2 pi j k (n - m) / N)
+        lag = np.arange(c)[:, None] - np.arange(c)[None, :]
+        off = np.array([fe.cfo_hz[int(i)] for i in b]) / fe.num.scs
+        mid = fe.bins[np.asarray(k0)] + off + 0.5 * (np.asarray(M) - 1)
+        den = np.sin(np.pi * lag / N)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            dk = np.where(lag == 0, np.asarray(M, dtype=float)[:, None, None], np.sin(np.pi * np.asarray(M)[:, None, None] * lag / N) / den)
+        P = xp.asarray((dk * np.exp(2j * np.pi * mid[:, None, None] * lag / N)).astype(np.complex64))        # (R, c, c)
+        Pd, Pa = xp.matmul(d, xp.swapaxes(P, 1, 2)), xp.matmul(a, xp.swapaxes(P, 1, 2))
+        cc = (xp.conj(a) * Pd).sum(axis=2) * xp.asarray(np.exp(-2j * np.pi * off).astype(np.complex64))[:, None]
+        ea, ed = (xp.conj(a) * Pa).sum(axis=2).real, (xp.conj(d) * Pd).sum(axis=2).real
+        w = xp.asarray(ok)
+        packs.append((j, R, xp.stack([cc.real * w, cc.imag * w, 0.5 * (ea + ed) * w]).astype(xp.float32).reshape(-1)))
+    if not packs:
+        return out
+    raw = to_host(xp.concatenate([p[2] for p in packs]) if len(packs) > 1 else packs[0][2]).astype(np.float64)          # the one read
+    i = 0
+    for j, R, h in packs:
+        cr, ci, e = raw[i: i + len(h)].reshape(3, R, -1)
+        i += len(h)
+        g = np.asarray(jobs[j][6])
+        G = int(g.max()) + 1
+        C = np.zeros(G, dtype=complex)
+        np.add.at(C, g, (cr + 1j * ci).sum(axis=1))
+        C, es = np.abs(C), [e[g == k].reshape(-1) for k in range(G)]
+        out[j] = (np.array([log10_coherence_tail(es[k], C[k]) for k in range(G)]), np.array([C[k] / max(es[k].sum(), 1e-30) for k in range(G)]))
+    return out
+
+
+CONTRAST_GATE_LOG10 = -4.0     # the ratio of the two combs changes between data and reference symbols at this level
+SLOT_REACH = (4, 12)           # symbols before the first DM-RS / from it on that a 14-symbol slot with l0 <= 3 cannot hold
+
+
+def contrast_many(jobs: list) -> list:
+    """Is the comb only in the reference symbols? jobs [(fe, items)], items [(b, s0, pattern, k0, M, comb)]: a match of a
+    comb pattern (offsets `pattern` from symbol s0) on the subcarriers k0 .. k0 + M - 1, the reference signal on k0 + comb
+    + 2 n. The comb the reference leaves empty holds noise there and data in the symbols between; lines that are always
+    there have one level in both. Per item (log10 p, R1, R2): p = P(the mean level of the empty comb in the symbols
+    between, over that in the reference symbols, >= the measured) for one true level (log10_ratio_tail), or, twice the
+    smaller, over that in the reference symbols and the symbols the slot cannot reach (before SLOT_REACH[0], from
+    SLOT_REACH[1] on, at most a slot's length: empty around a burst). R = level of the empty comb / level of the reference's
+    comb, in the symbols between (R1) and in the reference symbols (R2). 0.0 when the ratio itself did not change (one true
+    ratio, any gain per symbol: p > CONTRAST_GATE_LOG10), or when fewer than half of the symbols between were measured."""
+    out = [[] for _ in jobs]
+    packs, xp = [], None
+    for j, (fe, items) in enumerate(jobs):
+        if not items:
+            continue
+        xp = xp_of(fe.grid)
+        lo, hi = -SLOT_REACH[0] - 10, SLOT_REACH[1] + 11
+        o = np.arange(lo, hi)
+        mx = max(int(it[4]) for it in items)
+        M = np.array([it[4] for it in items])
+        bb = np.array([it[0] for it in items])[:, None]
+        ss = np.array([it[1] for it in items])[:, None] + o[None, :]
+        k = np.array([it[3] for it in items])[:, None] + np.arange(mx)[None, :]
+        inside = np.arange(mx)[None, :] < M[:, None]
+        comb = (np.arange(mx)[None, :] % 2) == np.array([it[5] for it in items])[:, None]
+        role = np.full((len(items), len(o)), 0, dtype=np.int8)              # 1 reference, 2 between, 3 out of reach
+        role[:, (o <= -SLOT_REACH[0]) | (o >= SLOT_REACH[1])] = 3
+        for i, it in enumerate(items):
+            role[i, -lo: -lo + it[2][-1] + 1] = 2
+            role[i, -lo + np.asarray(it[2])] = 1
+        sc = np.clip(ss, 0, fe.S - 1)
+        role[(ss != sc) | ~fe.valid[bb, sc]] = 0
+        flat = fe.grid.reshape(fe.B * fe.S, fe.K)
+        Y = flat[xp.asarray(bb * fe.S + sc)[:, :, None], xp.asarray(np.minimum(k, fe.K - 1))[:, None, :]]
+        P = (Y.real ** 2 + Y.imag ** 2).astype(xp.float32)
+        rs = (P * xp.asarray((inside & comb).astype(np.float32))[:, None, :]).sum(axis=2)
+        ot = (P * xp.asarray((inside & ~comb).astype(np.float32))[:, None, :]).sum(axis=2)
+        w = [xp.asarray((role == r).astype(np.float32)) for r in (1, 2, 3)]
+        packs.append((j, role, xp.stack([(rs * w[0]).sum(axis=1), (rs * w[1]).sum(axis=1), (ot * w[0]).sum(axis=1),
+                                         (ot * w[1]).sum(axis=1), (ot * w[2]).sum(axis=1)]).reshape(-1)))
+    if not packs:
+        return out
+    raw = to_host(xp.concatenate([p[2] for p in packs]) if len(packs) > 1 else packs[0][2]).astype(np.float64)          # the one read
+    i = 0
+    for j, role, h in packs:
+        rs_d, rs_b, o_d, o_b, o_f = np.maximum(raw[i: i + len(h)].reshape(5, -1), 1e-30)
+        i += len(h)
+        for r, it in enumerate(jobs[j][1]):
+            nd, nb, nf = (int((role[r] == x).sum()) for x in (1, 2, 3))
+            L = int(it[4]) // 2
+            if nd < len(it[2]) or 2 * nb < it[2][-1] + 1 - len(it[2]):
+                out[j].append((0.0, 0.0, 0.0))
+                continue
+            R1, R2 = float(o_b[r] / rs_b[r]), float(o_d[r] / rs_d[r])
+            lp = 0.0
+            if log10_ratio_tail(math.log(R1 / R2), nb * L, nd * L, two=True) <= CONTRAST_GATE_LOG10:
+                m = float(o_b[r]) / (nb * L)
+                lp = min(log10_ratio_tail(math.log(m * nd * L / float(o_d[r])), nb * L, nd * L),
+                         log10_ratio_tail(math.log(m * (nd + nf) * L / float(o_d[r] + o_f[r])), nb * L, (nd + nf) * L) if nf else 0.0)
+                lp = min(0.0, lp + math.log10(2.0))
+            out[j].append((lp, R1, R2))
+    return out
 
 
 # ============================================================================================ combination of symbols

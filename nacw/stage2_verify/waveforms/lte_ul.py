@@ -82,7 +82,7 @@ def pair_events(res: U.PuschSearch) -> list[Event]:
     """One Event per slot pair of the search (times relative to the band cut, absolute frequencies): kind "subframe",
     log10_p its own per-subframe p, group its best DM-RS group (-1: group hopping), stats what pairs_bound reads."""
     return [Event(r["t0_s"], r["t1_s"], r["f_lo_hz"], r["f_hi_hz"], kind="subframe", log10_p=r["log10_p"], group=r["u"],
-                  stats={"x": r["x"], "xh": r["xh"], "t": r["t"], "key": r["key"]}) for r in res.pairs]
+                  stats={"x": r["x"], "xh": r["xh"], "t": r["t"], "key": r["key"], "cp": r.get("cp")}) for r in res.pairs]
 
 
 def measurements(res: U.PuschSearch, fc_hz: float, ppm=None, pcis=()) -> dict:
