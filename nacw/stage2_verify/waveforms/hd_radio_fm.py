@@ -33,10 +33,12 @@ hypothesis is Binomial(n, 1/2). log10_pfa = log10 P(Bin(n, 1/2) >= A) + log10(21
 symbol timing the CP stage could have picked (2160), integer CFO shift (21), block alignment (32), theta polarity (2),
 sideband set (both / lower / upper: 3) and look (2, counted whether the second look ran or not), 1.7 x 10^7 hypotheses
 (+7.24). Phase 17V: that holds for noise only. All 22 references carry one word and every block repeats most of it, so
-a structured signal's decisions are not n coins: noise repeated with the block period verified in 30 of 44 trials, and a
-station's own word read backwards in time agrees in 60 to 89 % at a "bound" of 10^-160. The bound is therefore the
-weakest of three (structure_tails, bound_events): the binomial one, one with the references of a symbol as a single coin,
-one with the blocks as a single coin. The 20 station windows of the recordings keep 10^-8.5 to 10^-20. The CP timing is not a separate statistic (it is counted as a search). Measured: on 200 noise records of
+a structured signal's decisions are not n coins. Noise repeated with the block period verified in 30 of 44 trials: the
+bound is therefore the weaker of the binomial one and of one that takes all blocks as one (structure_tails "blocks",
+bound_events). A signal on NRSC-5's own symbols and reference subcarriers with ANOTHER word on them (a station's reversed in
+time: 60 to 89 % agreement, "10^-160") is not excluded: with the references as one coin the known word is worth 15 bits a
+block ("refs", reported, log10_tail_refs), more than 0.137 s of a 491 MSps look can give, and nothing on the air is known
+to be such a signal. The CP timing is not a separate statistic (it is counted as a search). Measured: on 200 noise records of
 0.35 s the best binomial tail was 10^-5.65 at most (median 10^-3.2): log10_pfa stayed at its cap of 0 on all of them;
 on the other registered waveforms' frames at 20 dB moved onto the channel (3 each) log10_pfa stayed 0 (or the record
 was too short to search); on the FM raster channels without HD sidebands of the six Austin looks (2026-11-10 sweep and
@@ -67,7 +69,6 @@ N_POLARITY = 2
 N_SETS = 3
 N_LOOKS = 2                          # every bound counts both looks (union bound), whether the second ran or not
 LOG10_N_HYP = math.log10(N_TIMING * len(SHIFTS) * N_ALIGN * N_POLARITY * N_SETS * N_LOOKS)
-LOG10_N_WORD = math.log10(len(SHIFTS) * N_ALIGN * N_POLARITY * N_SETS * N_LOOKS)      # without the timings: see structure_tails
 SET_NAMES = ("both", "lower", "upper")          # the standard's sidebands; RF: lower = above the carrier
 RF_NAME = {"lower": "rf_upper", "upper": "rf_lower"}
 GUARD_SC = (560, 576)                # |subcarrier| range of the guard bins used for the noise floor (inside the kept band)
@@ -330,8 +331,8 @@ class HdRadioFmVerifier(Verifier):
                  "15 checks per L1 block and reference, every 32-symbol block alignment; block count, PSMI, parities")
     false_alarm = ("hard DBPSK decisions are fair coins under noise: Binomial(n, 1/2) tail of the agreement count x "
                    "2160 timings x 21 integer CFO shifts x 32 block alignments x 2 polarities x 3 sideband sets x 2 looks "
-                   "(+7.24 in log10); the weakest of that, of the same with all references of a symbol as one coin (sign-flip tail) and "
-                   "with all blocks as one coin; verified at <= -4; 0.35 s first look, 1.5 s second. Measured: best tail on 200 "
+                   "(+7.24 in log10); the weaker of that and of the same with all blocks of the window as one "
+                   "(sign-flip tail); verified at <= -4; 0.35 s first look, 1.5 s second. Measured: best tail on 200 "
                    "noise records 10^-5.65, on 478 non-HD FM channel-looks of six real captures 10^-6.19 (bound >= +1.05)")
     sources = ("NRSC-5-E / SY_IDD_1011s rev H (3.5, 5.2, 11.2, 11.3, 12.2, 12.3, 13.2, 14.2.2)",
                "theori-io/nrsc5 acquire.c, sync.c, defines.h", "argilo/gr-nrsc5 l1_fm_encoder_impl.cc")
@@ -342,15 +343,14 @@ class HdRadioFmVerifier(Verifier):
     def bound_events(self, events, search):
         """log10 P(Bin(n, 1/2) >= agreements) of the best hypothesis (the window event's stats) x the hypotheses of the
         whole search (search["log10_hyp"] = LOG10_N_HYP), capped at 0; None without the window event. Phase 17V: the
-        weakest of this and of the two tails of a structured signal (structure_tails): "blocks" x the same hypotheses,
-        "refs" x those left once a real OFDM symbol gave the timing (LOG10_N_WORD)."""
+        weaker of this and of the tail of a signal that repeats with the block period (structure_tails, "blocks")."""
         w = [e for e in events if e.window and "agree" in e.stats]
         if not w:
             return None
         n, a = int(w[0].stats["n"]), int(w[0].stats["agree"])
         tail = N.log10_binom_tail(n, a) if n > 0 else 0.0
         hyp, st = float(search.get("log10_hyp", LOG10_N_HYP)), w[0].stats
-        return min(0.0, max(tail + hyp, float(st.get("blocks", -math.inf)) + hyp, float(st.get("refs", -math.inf)) + LOG10_N_WORD))
+        return min(0.0, max(tail, float(st.get("blocks", -math.inf))) + hyp)
 
     # phase 8F3: the batched contract, native. A call's rows are searched together (search_looks_rows: one front end and
     # one search per row length for the first looks, then for the second looks); each row's result is that of the row

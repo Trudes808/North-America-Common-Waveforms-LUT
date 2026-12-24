@@ -79,14 +79,18 @@ def _log10_sum_comb(sizes: list[int], k: int) -> float:
     return (m + math.log(sum(math.exp(t - m) for t in terms))) / math.log(10)
 
 
+def _measured(packets: list, rate: float) -> list:
+    """The packets whose deviation lies inside the rate's window, not the 1M advertising AA."""
+    lo, hi = DEV_RANGE_HZ[rate]
+    return [p for p in packets if lo <= p.dev_hz <= hi and (rate > 1.5e6 or p.aa != le_phy.ADV_AA)]
+
+
 def good_packets(packets: list, rate: float) -> list:
     """The packets that count: deviation inside the rate's window (a measurement, not counted), and an access address a link
     may have (phase 17V, le_phy.link_aa_allowed: Vol 6 Part B 2.1.2); at 2 Msym/s also the advertising AA itself (secondary
     advertising; at 1 Msym/s that is bluetooth_le's signature). A PDU under another AA that implies the advertising CRCInit
     is an advertising packet whose AA was misread, not a link's: a link draws its CRCInit at random."""
-    lo, hi = DEV_RANGE_HZ[rate]
-    return [p for p in packets if lo <= p.dev_hz <= hi and
-            (rate > 1.5e6 if p.aa == le_phy.ADV_AA else p.crc_init != le_phy.ADV_CRC_INIT and le_phy.link_aa_allowed(p.aa))]
+    return [p for p in _measured(packets, rate) if p.aa == le_phy.ADV_AA or (p.crc_init != le_phy.ADV_CRC_INIT and le_phy.link_aa_allowed(p.aa))]
 
 
 def search_size(good: list) -> dict:
@@ -242,15 +246,17 @@ class BluetoothLeDataVerifier(RowsThroughBatch, Verifier):
                 events = packet_events(fe, [p for p in good if p.crc_init is not None], fcs[b], rate)
                 conf, _, kind = links(good, rate, size=size, filtered=True)
                 pfa = self.bound_events(events, size)
-                cands[b].append((pfa, rate, fe, pk, n_win, conf, kind, events, size))
+                # which rate speaks for the cut is chosen on the search as it was made (every AA group, allowed or not)
+                rank = self.bound_events(events, dict(search_size(_measured(pk, rate)), rate=rate)) if pfa is not None else None
+                cands[b].append((pfa, rate, fe, pk, n_win, conf, kind, events, size, rank))
         return [self._result(c, ch) for c, ch in zip(cands, chs)]
 
     def _result(self, cands: list, ch):
         best = None
         for cand in cands:
-            if best is None or (cand[0] is not None and (best[0] is None or cand[0] < best[0])):
+            if best is None or (cand[9] is not None and (best[9] is None or cand[9] < best[9])):
                 best = cand
-        pfa, rate, fe, pk, n_win, conf, kind, events, size = best
+        pfa, rate, fe, pk, n_win, conf, kind, events, size, _ = best
         n_link_pk = sum(v["agree"] for v in conf.values())
         devs = [p.dev_hz for p in pk if p.aa in conf]
         n_cand = le_phy.candidates(pk)

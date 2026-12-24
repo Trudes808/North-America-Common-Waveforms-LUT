@@ -877,8 +877,8 @@ def cp_evidence_many(jobs: list) -> list:
     items of one group (0, 1, ..) are one match: the two slots of a subframe, each with its own allocation. With a the N_CP
     samples before a symbol's useful part and d the last N_CP samples of it, both restricted to the band, the symbol's
     product is c = sum conj(a) d (the grid offset removed) and its energy e = (|a|^2 + |d|^2) / 2 >= |c|. Per job
-    (log10 p, coherence |sum c| / sum e) per group: p from log10_coherence_tail, the symbols' phases independent and
-    uniform for a signal that has no cyclic prefix. Every job's sums are made on the device, one read for all."""
+    (log10 p, coherence |sum c| / sum e) per group: p from log10_coherence_tail over the |c| as they are, the symbols'
+    phases independent and uniform for a signal that has no cyclic prefix. Every job's sums are made on the device, one read for all."""
     out = [(np.zeros(0), np.zeros(0))] * len(jobs)
     packs, xp = [], None
     for j, (fe, b, s0, n_sym, k0, M, _) in enumerate(jobs):
@@ -921,12 +921,12 @@ def cp_evidence_many(jobs: list) -> list:
     for j, R, h in packs:
         cr, ci, e = raw[i: i + len(h)].reshape(3, R, -1)
         i += len(h)
-        g = np.asarray(jobs[j][6])
-        G = int(g.max()) + 1
-        C = np.zeros(G, dtype=complex)
-        np.add.at(C, g, (cr + 1j * ci).sum(axis=1))
-        C, es = np.abs(C), [e[g == k].reshape(-1) for k in range(G)]
-        out[j] = (np.array([log10_coherence_tail(es[k], C[k]) for k in range(G)]), np.array([C[k] / max(es[k].sum(), 1e-30) for k in range(G)]))
+        g, c = np.asarray(jobs[j][6]), cr + 1j * ci
+        lp, rho = np.zeros(int(g.max()) + 1), np.zeros(int(g.max()) + 1)
+        for k in range(len(lp)):
+            ck, tot = c[g == k].reshape(-1), abs(c[g == k].sum())
+            lp[k], rho[k] = log10_coherence_tail(np.abs(ck), tot), tot / max(e[g == k].sum(), 1e-30)
+        out[j] = (lp, rho)
     return out
 
 
