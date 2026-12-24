@@ -253,7 +253,9 @@ def search_rows(rows, fs: float, n_valid=None, thr: float = THR, max_err: int = 
     span = int(tb[-1]) + 1
     J = Ms - span
     if J <= 0:
-        return {k: np.zeros(0) for k in ("row", "pos", "corr", "errors", "field", "check", "preset", "complete")}, 0
+        ints = ("row", "pos", "errors", "field", "check", "preset")            # indices and words stay integers: callers index with them
+        return {k: np.zeros(0, np.int64 if k in ints else bool if k == "complete" else np.float64) for k in ("row", "pos", "corr", "errors", "field", "check",
+                                                                                                             "preset", "complete")}, 0
     nv = xp.full(C, M, dtype=xp.int64) if n_valid is None else xp.asarray(n_valid, dtype=xp.int64)
     pat = xp.asarray(_PAT)
     acc = xp.zeros((C, J), dtype=xp.float32)
