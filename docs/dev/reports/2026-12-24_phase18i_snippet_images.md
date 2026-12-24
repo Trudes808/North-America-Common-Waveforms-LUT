@@ -1,6 +1,6 @@
 # Phase 18I: the receiver's image in ARGUS's frequency-mode snippets, and the image 17V lost
 
-Branch `phase18i-snippet-images` from `main` `ad7d398`. Not pushed. 2026-12-24. Code: `6241ce2` (later commits hold documents, the figure and this report).
+Branch `phase18i-snippet-images` from `main` `ad7d398`. Not pushed. 2026-12-24. Code: `6241ce2`, then the fix of section 6, `510fc97`; other commits hold documents and the figure.
 Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p18i/`. "Before" is `main`, "after" is `6241ce2`.
 
 ## Result
@@ -16,7 +16,7 @@ replays, the snippets and the recording name the same 10 as images and no other.
 
 The box at 2472 MHz, 0.2716 s reads `~receiver_image` again in file mode.
 
-**A defect in `main` that I found and did not fix is in section 6: some snippet spectra of the plug-in are wrong.**
+**A defect of `main` found on the way is fixed in a commit of its own (section 6): some snippet spectra of the plug-in were wrong.** The tables of this report were made before that fix; it changes none of their numbers except the entries of the FM look.
 
 ## 1. What was built
 
@@ -77,6 +77,10 @@ The sink's recorded snippets, one pass, budget 1000 x real time, a clock that co
 ![before and after](../../figures/phase18i_snippet_image.jpg)
 The packet at 2467 MHz is an open detection in both: no stage decoded it. Its image shows that no twin is needed.
 
+**The one box only the snippets call an image** (2420.4 MHz at 0.166 s, 200 MSps, share 0.52; 0.45 by the recording) was an open detection before, and nothing speaks for an emission of its own: file mode gives the same place and time only a best guess that followed its track, "no own evidence".
+
+**A box that itself passed a demodulator** keeps its label whatever the box question says (`StreamLoop._read`); on the three replays no box was both. The rule is for a box that holds an image and a packet of its own: that packet was asked by itself before, and was no image or had no answer.
+
 ## 4. Measurement 2: file mode, 61 wide looks
 
 Whole runs on the device engine against `p17v/lfin`: **1 of 60,960 boxes changed**, no fallback in either stage engine, no verified or confirmed label changed.
@@ -98,16 +102,30 @@ The other seven image boxes of the 61 looks are the same as before.
 | live-loop list | CuPy 201 passed; NumPy 183 passed, 18 skipped | the same |
 | `tests/test_argus_*.py` | GPU 70 passed; NumPy 55 passed, 15 skipped | 52; 41, 11 |
 
-18 tests are new (`tests/test_argus_images.py`). Not run: the engines `legacy` and `batch-cupy`, and the complete negative sets (the brief does not ask for them; the bounds of LE data are untouched).
+After the fix of section 6, on the same tree as `510fc97`: `tests/test_argus_*.py` 72 passed on the GPU, 56 passed and 16 skipped on NumPy; live-loop list on NumPy 183 passed, 18 skipped. File mode was not repeated: it reads nothing from `stream.py`.
+
+18 tests are new (`tests/test_argus_images.py`), and one for the fix. Not run: the engines `legacy` and `batch-cupy`, and the complete negative sets (the brief does not ask for them; the bounds of LE data are untouched).
 
 No pin changed (`tests/data/phase18i_changes.md`); one assertion of an older test was narrowed there.
 
-## 6. A defect of `main`, not fixed here
+## 6. A defect of `main`, fixed in 510fc97
 
-`_SnippetChannelizer._czt` (`stream.py`) batches cuts whose transform length L fits each cut alone (its samples + its bins), but uses the longest cut and the most bins of the *batch*. Where the two together exceed L, the spectra of the long cuts come out wrong.
-On the three replays 36 of 378, 39 of 391 and 53 of 315 batches were too short; 27, 29 and 111 spectra were wrong by more than 1 % of their power, 9, 6 and 46 by more than 10 %. This is in every plug-in run in frequency mode since phase 4A.
-With L taken from the batch (`fixczt.py`: `L = max(L, 2^ceil(log2(longest cut + most bins)))`, one line) no label changes in the 2.4 GHz replays, and FM gains two verified entries (HD Radio at 93.7 MHz, FM at 95.1 MHz) and loses none.
-I left it because the brief wants the look without an image unchanged. `mirror.py` sizes its own transforms by the batch and is not affected (a test checks it). **I recommend the fix as its own commit.**
+`_SnippetChannelizer._czt` (`stream.py`) batched cuts whose transform length fits each cut alone (its samples + its bins), but used the longest cut and the most bins of the *batch*. Where the two together exceed the length, the spectra of the long cuts came out wrong,
+in every plug-in run in frequency mode since phase 4A. The length now holds both (one line). The test `test_a_cut_s_spectrum_does_not_depend_on_its_batch` fails without the fix, passes with it on NumPy and on the device, and compares with the transform written out.
+
+| replay, frequency mode, clock counting calls | batches too short, before -> after | spectra wrong by more than 1 %, before -> after | labels changed (name, level) | entries changed |
+|---|---|---|---|---|
+| 100 MSps | 36 of 378 -> 0 | 27 -> 0 | 0 of 1,150 | none |
+| 200 MSps | 39 of 391 -> 0 | 29 -> 0 | 0 of 721 | none |
+| FM | 53 of 315 -> 0 | 111 -> 0 | 0 of 641 | 2 more, verified |
+
+No label and no entry is lost, and the image counts of section 3 are the same (12 -> 1, 14 -> 1, entries 2 -> 0). In FM, 8 boxes now list HD Radio under `also`, 45 boxes go from confidence 0.824 to 0.830, and 87 name the same entry by another number. The two new entries:
+
+- **HD Radio at 93.7 MHz**: file mode's stored run has it there too, verified (and FM at 93.7 MHz confirmed).
+- **FM at 95.1 MHz: file mode does not have it, and I think it is false.** It lies between the confirmed stations at 94.7 and 95.5 MHz, 25 and 21 dB below them, with a weak pilot (2 % injection, 12.6 dB, log10 Pfa -6.4) and no RDS. On the wide recording the verifier passes it over the whole
+  second and not over 0.3 s. The whole-band live loop and time-only mode have the same entry on `main`: the fix makes frequency mode agree with them. It is a matter for `fm_broadcast`, not for the snippets.
+
+The loop's time (wall clock, three alternating runs, **while the review's suites ran**, so noisy): 100 MSps 6.3, 7.6, 6.9 s before and 6.5, 7.7, 6.7 s after; 200 MSps 15.9, 13.8, 14.5 and 15.1, 15.5, 14.2; FM 1.8, 1.6, 1.5 and 1.8, 1.6, 1.9. No difference beyond the noise.
 
 ## 7. Cost
 
