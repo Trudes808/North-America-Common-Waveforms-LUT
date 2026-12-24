@@ -1,0 +1,33 @@
+id: cell_3450_tdd
+new: true
+label: cellular_TDD_3.45GHz
+name: Cellular TDD, 3.45 GHz Service (NR n77), 3450-3550 MHz
+service: cellular
+tier: C                               # stage 1 never labels a track from it: federal radars share the band, and geometry does not tell them apart
+
+freq_ranges_hz: [[3450.0e6, 3550.0e6]]
+band_exclusive: false                 # shared: a burst without a block is pulses_3450's, the band's exclusive record (pipeline.leftovers)
+bandwidth_hz: {min: 10.0e6, nominal: 60.0e6, max: 100.0e6}
+
+# geometry, temporal class and descriptor: an NR TDD carrier as cell_cband_tdd has it. They decide on which tracks the block is tried, nothing else
+temporal: tdd
+burst_s: {min: 0.5e-3, max: 5.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [30.0e3], cp_s: [2.34e-6, 2.86e-6]}
+  spectral: {carrier_line: false, rolloff: steep}
+  timing: {period_s: [{value: 5.0e-3, tol: 0.02, note: DDDSUUDDDD}, {value: 2.5e-3, tol: 0.02, note: DDDSU (alternative)}], duty: {min: 0.55, max: 0.9}}
+requires: [bandwidth]
+# the standard SS/PBCH block search and decode only (phase 14P, the owner's decision of 2026-12-23): no nr_ul, and no averaging over the
+# recording (pipeline.emitters.NR_AVERAGED)
+waveforms: [nr_fr1_dl]
+
+sweep: {default: false}
+
+notes: The label is given only where an SS/PBCH block verified or its PBCH decoded, and by the rules that follow from such a track or carrier. Every
+  other burst in the band is pulses_3450's, unknown pulses, potentially cellular or radar. No synthetic scene, because one more would change the
+  random draws of every synthetic capture after it, and stage 1 has nothing to label from this record.
+
+source: "47 CFR 27 Subpart Q (3.45 GHz Service, 3450-3550 MHz) (eCFR title 47 part 27 structure, 2026-12-17); 3GPP TS 38.101-1 (n77 3300-4200 MHz, 30 kHz SCS, 100 MHz carriers); TDD pattern as cell_cband_tdd (arXiv 2310.11000)"

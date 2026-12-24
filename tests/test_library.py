@@ -42,6 +42,7 @@ ADDED_SINCE_FREEZE = {
     "receiver_clock_line": "phase 11A (2026-12-22): steady lines of the radios' and the bench's clocks, by the grids measured on the wide looks",
     "clock_interference": "phase 12G (2026-12-23): split off receiver_clock_line: clock lines that come in through the port or whose source is unknown",
     "pulses_3450": "phase 14N (2026-12-23): split off cell_cband_tdd: 3450-3550 MHz, which cellular TDD and federal radars share",
+    "cell_3450_tdd": "phase 14P (2026-12-23): the carrier of that band, named by its verified SS/PBCH block only (tier C, nr_fr1_dl)",
 }
 # no waveform: pipeline.artefacts names the first two, pipeline.leftovers the third
 ARTEFACTS = {"receiver_clock_line": "receiver_artifact", "clock_interference": "unintentional_emitter", "pulses_3450": "unknown"}

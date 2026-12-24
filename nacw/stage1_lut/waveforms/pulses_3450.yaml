@@ -14,6 +14,7 @@ burst_s: {min: 0.5e-6, max: 5.0e-3}   # from a radar's pulse to a TDD downlink's
 iq_signature: any
 # What the label rests on: the band, and that the box holds a burst (its power steps up when it begins). Nothing is measured for this
 # record, and it names no waveforms: no verifier, no demodulator and no search for a carrier runs because of it. A best guess, never more.
+# A carrier whose SS/PBCH block verifies is the sibling record's, cell_3450_tdd (phase 14P).
 band_guess: burst
 requires: []
 
@@ -21,6 +22,6 @@ sweep: {default: false}
 
 notes: Two services share 3450-3550 MHz in the US - cellular TDD (the 3.45 GHz Service, NR n77) and federal radars, protected near their bases
   (US431B). A burst there is one or the other, and this library does not say which. The C-band cellular record, cell_cband_tdd,
-  covered this band until phase 14N and called every such burst cellular.
+  covered this band until phase 14N and called every such burst cellular. A carrier whose SS/PBCH block verifies is cell_3450_tdd's.
 
 source: "47 CFR 27 Subpart Q (3.45 GHz Service, 3450-3550 MHz) (eCFR title 47 part 27 structure, 2026-12-17); 47 CFR 2.106 footnote US431B (federal radiolocation, cooperative planning and periodic use areas)"
