@@ -337,8 +337,8 @@ class Copies:
         return n
 
     def label(self, by_tid: dict, observed, library: dict, guess: bool = True) -> int:
-        """The boxes a copy fills that nothing else labelled at verified or better: `~receiver_image`, a best guess (`guess` False: open). A box over what
-        was kept at the edge of the band says so. Returns how many boxes are a copy's."""
+        """The boxes a copy fills that nothing else labelled at verified or better: `~receiver_image`, a best guess (`guess` False: open); narrower packets
+        in such a box stay listed as its contents. A box over what was kept at the edge of the band says so. Returns how many boxes are a copy's."""
         from .artefacts import GUESS, how_of_record
         from .attribution import PAD_BINS, PAD_ROWS
         from .boxes import BAND_COVER_MIN, HOW_NONE, band_cover, box_support
@@ -361,7 +361,7 @@ class Copies:
                     continue
                 sup = box_support(r, observed)
                 mine = [c for c in here if c.f_hi > r.f_lo - pf and c.f_lo < r.f_hi + pf and sup.owns(c.event())]
-                if not mine or b.contains or band_cover([c.event() for c in mine], r.f_lo, r.f_hi, float(r.bin_hz)) < BAND_COVER_MIN:
+                if not mine or band_cover([c.event() for c in mine], r.f_lo, r.f_hi, float(r.bin_hz)) < BAND_COVER_MIN:
                     continue
                 c = max(mine, key=lambda c: c.t1 - c.t0)
                 n += 1

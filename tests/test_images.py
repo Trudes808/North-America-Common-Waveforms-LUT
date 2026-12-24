@@ -222,3 +222,15 @@ def test_the_device_says_what_the_host_says(tmp_path):
     host, dev = (im.find_images(CaptureIQ(p, "cf32_le", FS, FC, backend=k), [result("bluetooth_classic", *ev)]) for k in ("numpy", "cupy"))
     assert len(host) == len(b) == len(dev) and [(c.t0, c.fc, c.kind) for c in host] == [(c.t0, c.fc, c.kind) for c in dev]
     assert max(abs(c.db - d.db) for c, d in zip(host, dev)) < 1e-3 and max(abs(c.share - d.share) for c, d in zip(host, dev)) < 1e-4
+
+
+def test_a_box_a_copy_fills_says_so_whatever_crosses_it(library):
+    """A 13 MHz box of the image of an 802.11b frame that one Bluetooth packet crosses: the image is the box, the packet its contents."""
+    from nacw.pipeline.boxes import BoxLabel
+    r = Region("s", 2456e6, 2468e6, 0.0, 1e-3, 0, 200e6, 2450e6, 195e3, 5e-6, 1e-3)
+    c = im.Copies([im.Copy("wifi_80211b_dsss", 0.0, 1e-3, 2451e6, 2473e6, False, 2438e6, 2450e6, db=35.1, twin=False)])
+    inside = [("bluetooth_classic", Level.CONFIRMED, 1)]
+    by = {0: [BoxLabel(r, 0, 0, how="contains", contains=inside), BoxLabel(r, 0, 1, "X", Level.VERIFIED, 0.9, "nr_ul", "e", "own events")]}
+    assert c.label(by, [(0.0, 1.0)], library) == 1
+    a, b = by[0]
+    assert (a.label, a.level, a.how, a.contains) == ("~receiver_image", Level.CANDIDATE, af.HOW_ARTEFACT, inside) and b.label == "X"
