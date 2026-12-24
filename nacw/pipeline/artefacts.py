@@ -29,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..core.backend import to_host
+from ..core.backend import to_host, xp_of
 from ..core.dsp import box_spectra as bs
 from ..core.types import Level
 from .receiver_profile import Profile, converter_clock, find_profile, fit_clocks, oscillator, serial_of, sidebands
@@ -62,7 +62,9 @@ GUESS = 0.9                       # confidence of a named line's label
 HOW_ARTEFACT, HOW_CLOCK = "receiver artefact", "clock interference"       # shown to be the receiver's own, or a clock of unknown source
 UNKNOWN = "a clock heard through the port or in the receiver, source unknown"
 AVERAGE_SAMPLES, BOX_SAMPLES = 1 << 22, 1 << 24       # of one batch on the device: 34 MB of the average, 0.4 GB of box spectra
-MIN_FFT, PSD_PLACES = 4096, 4     # a box's transform is at least this long; a box longer than its transform is averaged over this many
+MEMORY_S = 8.0                    # a stream's average (Growing) forgets what is older than this
+MIN_FFT, BOX_FFT, PSD_PLACES = 4096, 1 << 18, 4     # (of the labels' boxes at most BOX_FFT)
+                                  # a box's transform is at least this long; a box longer than its transform is averaged over this many
 
 
 @dataclass
@@ -85,6 +87,19 @@ def arrays_of(iq):
 
 
 # ------------------------------------------------------------------------------------------------ the averaged spectrum
+def add_transforms(iq, starts, n: int, acc, lg, weight: float = 1.0) -> None:
+    """Add the power of the transforms of n samples from `starts` on, and its logarithm, to the sums `acc` and `lg`, one by one and in order."""
+    xp = xp_of(acc)
+    w = xp.asarray(np.hanning(n).astype(np.float32))
+    step = 1 if xp is np else max(1, AVERAGE_SAMPLES // n)
+    for i in range(0, len(starts), step):
+        here = starts[i: i + step]
+        for p in bs.power(bs.transform(iq.read_rows(here, [n] * len(here), n, xp) * w, xp)):
+            q = xp.log10(p + 1e-12)
+            acc += p if weight == 1.0 else weight * p
+            lg += q if weight == 1.0 else weight * q
+
+
 class Average:
     """The averaged fine spectrum of a look: TRANSFORMS transforms of NFFT samples spread over it, on the arrays of the recording's backend
     (phase 12G). P: mean power per bin; base: the local noise reference; steady: dB between the mean and the geometric mean (host
@@ -94,19 +109,23 @@ class Average:
         xp = arrays_of(iq)
         n = min(nfft, 1 << int(math.floor(math.log2(max(iq.n_total // MIN_TRANSFORMS, 1024)))))
         k = max(1, min(transforms, iq.n_total // n))
-        w = xp.asarray(np.hanning(n).astype(np.float32))
         acc, lg = xp.zeros(n), xp.zeros(n)
-        starts = np.linspace(0, iq.n_total - n, k).astype(int)
-        step = 1 if xp is np else max(1, AVERAGE_SAMPLES // n)
-        for i in range(0, k, step):
-            here = starts[i: i + step]
-            for p in bs.power(bs.transform(iq.read_rows(here, [n] * len(here), n, xp) * w, xp)):       # added one by one, in order
-                acc += p
-                lg += xp.log10(p + 1e-12)
-        self.P = to_host(xp.fft.fftshift(acc)) / k
-        self.steady = 10 * (np.log10(self.P + 1e-12) - to_host(xp.fft.fftshift(lg)) / k)
+        add_transforms(iq, np.linspace(0, iq.n_total - n, k).astype(int), n, acc, lg)
+        self._read(acc, lg, k, k, iq.rate, iq.fc)
+
+    @classmethod
+    def of_sums(cls, acc, lg, weight: float, k: float, rate: float, fc: float) -> "Average":
+        """The average from the weighted sums of its transforms' powers and of their logarithms (Growing); `k`: as many equal transforms it is worth."""
+        av = cls.__new__(cls)
+        av._read(acc, lg, weight, k, rate, fc)
+        return av
+
+    def _read(self, acc, lg, weight: float, k: float, rate: float, fc: float) -> None:
+        n, xp = len(acc), xp_of(acc)
+        self.P = to_host(xp.fft.fftshift(acc)) / weight
+        self.steady = 10 * (np.log10(self.P + 1e-12) - to_host(xp.fft.fftshift(lg)) / weight)
         self.k = k
-        self.n, self.df, self.f0, self.fc, self.rate = n, iq.rate / n, iq.fc - 0.5 * iq.rate, iq.fc, iq.rate
+        self.n, self.df, self.f0, self.fc, self.rate = n, rate / n, fc - 0.5 * rate, fc, rate
         b = self.block = max(8, min(BLOCK, n // 16))
         m = n // b * b
         self.medians = np.median(self.P[:m].reshape(-1, b), axis=1)
@@ -177,6 +196,61 @@ class Average:
         return all(abs(a - b) <= SKIRT_DB for a, b in ls) and all(a - b >= SKIRT_DB for x, y in zip(ls, ls[1:]) for a, b in zip(x, y))
 
 
+class Growing:
+    """The averaged spectrum of a look as far as a stream has shown it (the live loop, phase 15L): each piece of time added counts by its length,
+    and what is older than MEMORY_S fades. The transforms are as long as Average's when half-overlapping ones of the first `seconds` allow it."""
+
+    def __init__(self, rate: float, fc: float, seconds: float, xp):
+        self.rate, self.fc = float(rate), float(fc)
+        self.n = min(NFFT, 1 << int(math.floor(math.log2(max(2.0 * seconds * rate / (MIN_TRANSFORMS + 1), 1024)))))
+        self.acc, self.lg = xp.zeros(self.n), xp.zeros(self.n)
+        self.count = 0
+        self.span = 0.0                                       # seconds of the stream it stands for, held or not
+        self.seconds = self.squares = 0.0                     # sums of the transforms' weights, and of their squares
+
+    def passed(self, seconds: float) -> None:
+        """`seconds` more of the stream went by: what is held counts for no more than the rest of MEMORY_S."""
+        if self.span + seconds > MEMORY_S:
+            a = max(MEMORY_S - seconds, 0.0) / self.span if self.span else 0.0
+            self.acc *= a
+            self.lg *= a
+            self.span, self.seconds, self.squares = self.span * a, self.seconds * a, self.squares * a * a
+        self.span += seconds
+
+    def add(self, iq, starts, seconds: float) -> None:
+        """Transforms from these first samples stand for `seconds` of the time that went by."""
+        w = seconds / len(starts)
+        add_transforms(iq, starts, self.n, self.acc, self.lg, w)
+        self.count += len(starts)
+        self.seconds += seconds
+        self.squares += w * seconds
+
+    @property
+    def share(self) -> float:
+        """The share of the time that was there to be averaged."""
+        return self.seconds / self.span if self.span else 0.0
+
+    def average(self) -> Average:
+        return Average.of_sums(self.acc, self.lg, self.seconds, self.seconds ** 2 / self.squares, self.rate, self.fc)
+
+
+class NoAverage:
+    """Where too little of a look is known to average it (snippets of a band that is quiet most of the time): no line, no skirt, nothing to compare a
+    box's band with. What a box shows by itself is all there is."""
+
+    def __init__(self, rate: float, fc: float):
+        self.rate, self.fc = float(rate), float(fc)
+
+    def share(self, lo, hi, bands) -> float:
+        return 0.0
+
+    def step(self, lo, hi, column_hz) -> float:
+        return math.inf
+
+    def skirt(self, lo, hi) -> bool:
+        return False
+
+
 def find_lines(av: Average, line_db: float = LINE_DB) -> list[Line]:
     """The steady lines of the averaged spectrum, by frequency; and its steady humps of some kHz (`narrow` False)."""
     s = 10 * np.log10(np.maximum(av.P, 1e-20) / np.maximum(av.base, 1e-20))
@@ -226,9 +300,13 @@ def radio_of_recording(data_path) -> str:
 def receiver_of(iq, library: dict, column_hz: float, profile: str | None = None) -> "Artefacts":
     """The artefacts of a recording: its averaged spectrum and its lines, named (`profile`: the receiver's profile, a file, a folder or "none"; by
     default the one kept for the serial in the metadata, pipeline.receiver_profile.find_profile)."""
-    m = recording_meta(iq.path)
-    radio = radio_of(m)
-    return Artefacts.of(iq, library, radio, column_hz, find_profile(serial_of(m), profile), converter_clock(m, iq.rate, radio), serial_of(m))
+    return Artefacts.of(iq, library, column_hz=column_hz, **receiver_facts(recording_meta(iq.path), iq.rate, profile))
+
+
+def receiver_facts(meta: dict, rate: float, profile: str | None = None) -> dict:
+    """What Artefacts.of asks about the receiver, from a recording's metadata."""
+    radio = radio_of(meta)
+    return {"radio": radio, "profile": find_profile(serial_of(meta), profile), "clock_hz": converter_clock(meta, rate, radio), "serial": serial_of(meta)}
 
 
 class Grids:
@@ -370,6 +448,11 @@ def _db(x: float, y: float) -> float:
     return round(10 * math.log10(max(x, 1e-20) / max(y, 1e-20)), 2)
 
 
+def held(iq, start: int, n: int) -> bool:
+    """Are samples [start, start + n) there? A source that holds only parts of its time says so itself (`holds`: a stream so far, snippets)."""
+    return iq.holds(start, n) if hasattr(iq, "holds") else start >= 0 and start + n <= iq.n_total
+
+
 def measure_box(iq, t0: float, t1: float, f_lo: float, f_hi: float, bin_hz: float, row_s: float, max_fft: int = 1 << 20) -> dict:
     """measure_boxes of one box."""
     return measure_boxes(iq, [(t0, t1, f_lo, f_hi, bin_hz, row_s)], max_fft)[0]
@@ -383,7 +466,7 @@ def measure_boxes(iq, boxes: list[tuple], max_fft: int = 1 << 20) -> list[dict]:
     groups: dict[int, list[int]] = {}
     for i, (t0, t1, *_) in enumerate(boxes):
         n, s = int(round((t1 - t0) * iq.rate)), int(round(t0 * iq.rate))
-        if s >= 0 and s + n <= iq.n_total and n >= 256:
+        if n >= 256 and held(iq, s, n):
             groups.setdefault(bs.padded_nfft(n, MIN_FFT, max_fft), []).append(i)
     xp = arrays_of(iq)
     for nfft, ids in sorted(groups.items()):
@@ -411,7 +494,7 @@ def _measure(iq, boxes: list[tuple], nfft: int, xp) -> list[dict]:
         gap, m = int(2 * row_s * r), int(np.clip(n, 256, nfft))
         near.append([])
         for a in (s - gap - m, s + n + gap):
-            if a >= 0 and a + m <= iq.n_total:
+            if held(iq, a, m):
                 near[b].append(len(pieces))
                 pieces.append((a, m))
         a, z, w = ix(f_lo), max(ix(f_hi), ix(f_lo) + 1), f_hi - f_lo
@@ -480,7 +563,11 @@ class Artefacts:
     @classmethod
     def of(cls, iq, library: dict, radio: str, column_hz: float, profile: Profile | None = None, clock_hz: float = 0.0,
            serial: str = "") -> "Artefacts":
-        av = Average(iq)
+        return cls.of_average(Average(iq), library, radio, column_hz, profile, clock_hz, serial)
+
+    @classmethod
+    def of_average(cls, av: Average, library: dict, radio: str, column_hz: float, profile: Profile | None = None, clock_hz: float = 0.0,
+                   serial: str = "") -> "Artefacts":
         g = Grids(library, radio, serial)
         return cls(av, name_lines(find_lines(av), av, g, column_hz, profile, clock_hz), g)
 
@@ -585,6 +672,42 @@ def track_artefact(boxes: list) -> tuple[str, str, float] | None:
     return (lab, rec, s / tot) if s >= 0.5 * tot else None
 
 
+def burst_records(library: dict) -> set:
+    """The records of emissions that come in bursts of NOISE_BURST_S or more: a guess at one is withdrawn from a box of noise."""
+    return {e["id"] for e in library["entries"] if e.get("temporal") in ("bursty", "either") and e.get("kind") != "cross_track"
+            and float((e.get("burst_s") or {}).get("min") or 0.0) >= NOISE_BURST_S}
+
+
+def question(art: Artefacts, library: dict, bursts: set, lo: float, hi: float, column_hz: float, labelled: bool, entry: str, holds: bool) -> tuple[bool, bool] | None:
+    """What the last rules ask about a box: (may a line of the receiver or of a clock explain it, does it lie where the radio folds), or None when no
+    rule could name it and it need not be measured. `labelled`: it carries stage 1's guess, at record `entry`; `holds`: verified events cross it."""
+    from .leftovers import exclusive_record
+    line = hi - lo <= MAX_LINE_BOX_HZ and (bool(art.in_box(lo, hi)[0]) or is_centre(lo, hi, art.av.fc, column_hz) or art.av.skirt(lo, hi))
+    # past the band the radio passes, what is there may have folded in: the band's licence says nothing
+    folds = art.grids.usable > 0 and abs(0.5 * (lo + hi) - art.av.fc) > 0.5 * art.grids.usable
+    if line or labelled and entry in bursts and not holds or not (labelled or holds or folds or exclusive_record(library, lo, hi) is None):
+        return line, folds
+    return None
+
+
+def answer(art: Artefacts, m: dict, bursts: set, lo: float, hi: float, column_hz: float, seconds: float, labelled: bool, entry: str, holds: bool,
+           line: bool, folds: bool) -> tuple[str, str, str]:
+    """What the measurements `m` say of a box `question` asked about: ("line", record, evidence): this artefact; ("noise", "", evidence): stage 1's guess is
+    withdrawn; ("band", "", ""): open, the band's licence may name it (pipeline.leftovers); ("", "", ""): it stays as it is."""
+    ex = explains(art, m, lo, hi, column_hz, seconds, labelled, holds) if line else None
+    if ex is not None:
+        return "line", RECORD_OF[ex[0]], ex[1]
+    if labelled and entry in bursts and not holds and is_noise(art.av, m, lo, hi, column_hz, seconds):
+        return "noise", "", NOISE
+    if labelled or holds or folds:                                     # the guess stands, or the contents are what is known
+        return "", "", ""
+    return "band", "", ""
+
+
+def how_of_record(rec: str) -> str:
+    return how_of(next(k for k, r in RECORD_OF.items() if r == rec))
+
+
 def label_open(by_tid: dict, iq, library: dict, art: Artefacts | None = None, profile: str | None = None) -> tuple[int, int, Artefacts | None]:
     """The boxes every other rule left open (how = none), or that carry only stage 1's guess about their track: one that an artefact
     explains takes its record's label as a best guess; of the open ones left, one that is a burst in a band licensed to one service takes that service's (pipeline.leftovers).
@@ -592,43 +715,35 @@ def label_open(by_tid: dict, iq, library: dict, art: Artefacts | None = None, pr
     comes in bursts of NOISE_BURST_S or more is withdrawn from a box that holds nothing but noise (is_noise). Returns (artefact boxes, licensed-band boxes, the artefacts)."""
     from .confidence import CANDIDATE_CONF_CAP
     from .boxes import HOW_NONE
-    from .leftovers import exclusive_record, label_licensed
+    from .leftovers import label_licensed
     todo = [(bx, i) for bx in by_tid.values() for i, b in enumerate(bx) if b.level == Level.DETECTED or guessed(b)]
     if not todo:
         return 0, 0, art
     labels = {e["id"]: e["label"] for e in library["entries"]}
-    bursts = {e["id"] for e in library["entries"] if e.get("temporal") in ("bursty", "either") and e.get("kind") != "cross_track"
-              and float((e.get("burst_s") or {}).get("min") or 0.0) >= NOISE_BURST_S}
+    bursts = burst_records(library)
     art = art or receiver_of(iq, library, float(todo[0][0][todo[0][1]].region.bin_hz), profile)
     n = 0
     left, measured, look = [], {}, []
+
+    def facts(b) -> tuple:
+        return b.level > Level.DETECTED, b.entry, bool(b.contains)
     for bx, i in todo:
+        r = bx[i].region
+        q = question(art, library, bursts, float(r.f_lo), float(r.f_hi), float(r.bin_hz), *facts(bx[i]))
+        if q is not None:
+            look.append((bx, i, q))
+    regions = [bx[i].region for bx, i, _ in look]
+    ms = measure_boxes(iq, [(float(r.t0), float(r.t0 + r.dur), float(r.f_lo), float(r.f_hi), float(r.bin_hz), float(r.row_s)) for r in regions], BOX_FFT)
+    for (bx, i, q), r, m in zip(look, regions, ms):
         b = bx[i]
-        r = b.region
-        lo, hi, col = float(r.f_lo), float(r.f_hi), float(r.bin_hz)
-        line = hi - lo <= MAX_LINE_BOX_HZ and (bool(art.in_box(lo, hi)[0]) or is_centre(lo, hi, art.av.fc, col) or art.av.skirt(lo, hi))
-        # past the band the radio passes, what is there may have folded in: the band's licence says nothing
-        folds = art.grids.usable > 0 and abs(0.5 * (lo + hi) - art.av.fc) > 0.5 * art.grids.usable
-        if line or b.level > Level.DETECTED and b.entry in bursts and not b.contains or not (
-                b.level > Level.DETECTED or b.contains or folds or exclusive_record(library, lo, hi) is None):
-            look.append((bx, i, line, folds))                                 # else no rule could name it: no need to measure
-    regions = [bx[i].region for bx, i, _, _ in look]
-    ms = measure_boxes(iq, [(float(r.t0), float(r.t0 + r.dur), float(r.f_lo), float(r.f_hi), float(r.bin_hz), float(r.row_s)) for r in regions], 1 << 18)
-    for (bx, i, line, folds), r, m in zip(look, regions, ms):
-        b = bx[i]
-        ex = explains(art, m, float(r.f_lo), float(r.f_hi), float(r.bin_hz), float(r.dur), b.level > Level.DETECTED, bool(b.contains)) if line else None
-        if ex is None:
-            if (b.level > Level.DETECTED and b.entry in bursts and not b.contains
-                    and is_noise(art.av, m, float(r.f_lo), float(r.f_hi), float(r.bin_hz), float(r.dur))):
-                bx[i] = replace(b, label="signal", level=Level.DETECTED, confidence=0.0, waveform="", entry="", how=HOW_NONE, evidence=NOISE)
-                continue
-            if b.level > Level.DETECTED or b.contains or folds:
-                continue                                                   # the guess stands, or the contents are what is known
+        kind, rec, why = answer(art, m, bursts, float(r.f_lo), float(r.f_hi), float(r.bin_hz), float(r.dur), *facts(b), *q)
+        if kind == "noise":
+            bx[i] = replace(b, label="signal", level=Level.DETECTED, confidence=0.0, waveform="", entry="", how=HOW_NONE, evidence=why)
+        elif kind == "band":
             left.append((bx, i))
             measured[id(r)] = m
-            continue
-        rec = RECORD_OF[ex[0]]
-        bx[i] = replace(b, label="~" + labels.get(rec, rec), level=Level.CANDIDATE, entry=rec, how=how_of(ex[0]), waveform="",
-                        evidence=ex[1], confidence=min(GUESS, CANDIDATE_CONF_CAP))
-        n += 1
+        elif kind == "line":
+            bx[i] = replace(b, label="~" + labels.get(rec, rec), level=Level.CANDIDATE, entry=rec, how=how_of_record(rec), waveform="",
+                            evidence=why, confidence=min(GUESS, CANDIDATE_CONF_CAP))
+            n += 1
     return n, label_licensed(left, measured, iq, library), art

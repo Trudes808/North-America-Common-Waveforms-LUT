@@ -894,7 +894,7 @@ class LiveEmitters:
             if e is None or e.state != "pending" or not e.sighting.get("emit"):
                 b.waiting.discard(eid)
         lo, hi = b.cover.lo, b.cover.lo + b.cover.n * b.cover.df
-        todo = [e for e in led.entries.values() if e.eid in b.waiting or (e.look == b.look and e.level < Level.CANDIDATE and e.kind == "detection"
+        todo = [e for e in led.entries.values() if e.eid in b.waiting or (e.look == b.look and e.stage_level < Level.CANDIDATE and e.kind == "detection"
                 and (e.state == "parked" or (e.state == "pending" and e.stage == "unmeasured")) and lo <= e.params.fc_hz <= hi)]
         for e in todo:
             fp = max(e.footprints, key=lambda f: f.n)
@@ -929,6 +929,7 @@ class LiveEmitters:
             e.sighting["searched"] = sorted(set(b.records) | set(s.waveforms if s is not None else ()))
         if self._wants_split(e):
             self._split_queue.setdefault(e.eid, self.now)
+        self._guess_ask(e)
 
     def _emit_only(self, e: Entry) -> bool:
         """The channels under this box were searched (_emit_release), and no record there has a waveform that is not searched for

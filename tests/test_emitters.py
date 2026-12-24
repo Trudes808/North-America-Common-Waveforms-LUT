@@ -261,3 +261,12 @@ def test_a_track_wider_than_its_emitter_labels_only_the_boxes_on_it(library):
     other = em.Emitter("p25_phase1", lmr, 853.1e6, 853.1e6 - 6e3, 853.1e6 + 6e3, Level.CONFIRMED, 1.0, -50.0, 80.0, "search")
     bs = {0: [box(852.1e6, 852.3e6, entry="lmr_800_trunked"), box(853.0e6, 853.2e6, entry="lmr_800_trunked")]}
     assert em.keep_inside(bs, [{**row, "_class": SimpleNamespace(waveform_id="p25_phase1")}], [other], library) == 0
+
+
+def test_the_line_about_emitters_counts_the_averaged_ones_too():
+    from types import SimpleNamespace as N
+    from nacw.pipeline.cascade import how_found
+    from nacw.pipeline.emitters import HOW_AVERAGED
+    es = [N(source="search")] * 3 + [N(source="track 4")]
+    assert how_found(es) == "3 found inside the boxes"
+    assert how_found(es + [N(source=HOW_AVERAGED)]) == "3 found inside the boxes, 1 more by averaging over the recording"

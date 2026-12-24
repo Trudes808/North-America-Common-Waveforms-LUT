@@ -253,6 +253,7 @@ class Intake:
                 e.sighting["searched"] = sorted(by_band)
         if not s.keys or {w for w, _ in s.keys} != waves:
             e.sighting["low"] = not waves
+            self._guess_ask(e)                             # nothing a stage could test: the last rules may say something at once
             return False
         e.stage = "sighted"
         self._keys[e.eid] = [_key(w, f) for w, f in s.keys]
@@ -647,6 +648,7 @@ class Intake:
         e.sighting["searched"] = sorted({w for w, _ in s.keys} | set(e.sighting.get("searched") or ()))
         e.sighting["low"] = set(e.sighting["searched"]) >= set(s.waveforms)       # nothing left for stage 2: a descriptor at best
         self.stats["swept_nothing"] += 1
+        self._guess_ask(e)
 
     def _searched(self, e: Entry) -> set:
         """The waveforms whose searches answer for this entry (its ladder does not repeat them): those its box admitted, searched
