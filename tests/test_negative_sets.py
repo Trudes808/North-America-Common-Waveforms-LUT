@@ -150,7 +150,7 @@ HARD_FAST = [
     ("nxdn", "4-FSK", 30.0, (0, 1, 2, 3)), ("nxdn", "GFSK", 30.0, (0, 1, 2, 3)), ("nxdn", "periodic noise", 10.0, (0, 1, 2, 3)),
     ("zwave_908", "GFSK", 30.0, (0, 1, 2)), ("zwave_908", "OOK", 30.0, (0, 1)), ("wisun_sun_fsk_900", "GFSK", 30.0, (0, 1, 2)), ("wisun_sun_fsk_900", "4-FSK", 30.0, (0, 1)),
     # wave 3D: what each new waveform's first form took for itself (a sweeping clock and a pulse train at 36 us for DME), and the kinds nearest to it
-    ("dme", "spread-spectrum clock", 10.0, (0, 5, 11, 17)), ("dme", "pulses", 10.0, (2, 9, 14)), ("dme", "OOK", 30.0, (0, 1)), ("dme", "periodic noise", 10.0, (0, 1, 2, 3)),
+    ("dme", "spread-spectrum clock", 10.0, (6, 11, 16)), ("dme", "pulses", 10.0, (2, 9, 28)), ("dme", "chirp", 10.0, (36,)), ("dme", "OOK", 30.0, (0, 1)), ("dme", "periodic noise", 10.0, (0, 1, 2, 3)),
     ("ssr_mode_ac_reply_1090", "pulses", 30.0, (0, 1, 2)), ("ssr_mode_ac_reply_1090", "OOK", 30.0, (0, 1, 2)), ("ssr_mode_ac_reply_1090", "periodic noise", 10.0, (0, 1, 2, 3)),
     ("ssr_interrogation_1030", "pulses", 30.0, (0, 1, 2)), ("ssr_interrogation_1030", "OOK", 30.0, (0, 1, 2)), ("ssr_interrogation_1030", "QPSK", 30.0, (0, 1)),
     ("air_band_voice", "OOK", 30.0, (0, 1, 2)), ("air_band_voice", "analogue FM", 30.0, (0, 1, 2)), ("air_band_voice", "tone", 30.0, (0, 1)), ("air_band_voice", "spur comb", 30.0, (0, 1, 2)),

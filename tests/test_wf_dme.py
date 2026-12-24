@@ -60,7 +60,7 @@ def test_random_pulses_make_no_pairs_beyond_the_bound():
     rng, lp = np.random.default_rng(5), []
     for _ in range(200):
         t = np.sort(rng.uniform(0, 0.3, 600))
-        p = pp.Pulses(t, rng.uniform(20, 60, 600), np.full(600, 3.5), np.zeros(600), 0.3, 1.0)
+        p = pp.Pulses(t, rng.uniform(20, 60, 600), np.full(600, 3.5), np.zeros(600), np.zeros(600), 0.3, 1.0)
         v = V._result(p, 1100e6)
         q = pp.pairs(p)
         lp.append(min(math.log10(3) + len(x.i) * math.log10(x.chance) - math.lgamma(len(x.i) + 1) / math.log(10) if len(x.i) else 0.0 for x in q.values()))
