@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from collections import Counter, defaultdict
 
+from ..core.annotation import DETECTIONS, label_fields
 from ..core.sigmf_io import ALTERNATIVES_SEP, ESTIMATE_PREFIX
 from ..core.tracks import Track, build_tracks, comb_pass
 from ..stage1_lut.band_score import decide, iq_features, pilot_grids_from_manifest
@@ -63,7 +64,8 @@ def annotate_v1(a: dict, row: dict) -> None:
     """The estimate fields of the band-only look-up in one SigMF annotation (common_waveforms_look_up.write_labels)."""
     best = row["_best"]
     alts = row.get("_alternatives") or []
-    a.pop("nacw:alternatives", None)
+    for k in [k for k in a if k.startswith("nacw:") and k != DETECTIONS]:          # an earlier run's, the classifier's included
+        del a[k]
     if best:
         a["core:label"] = ESTIMATE_PREFIX + best.label
         a["argus:estimate_entry"] = best.entry["id"]
@@ -80,6 +82,9 @@ def annotate_v1(a: dict, row: dict) -> None:
         for k in ("argus:estimate_entry", "argus:estimate_confidence", "argus:estimate_evidence"):
             a.pop(k, None)
     a["argus:estimate_source"] = VERSION
+    lead = best or (alts[0] if alts else None)
+    a.update(label_fields(a["core:label"], "candidate", "parameter_match", confidence=round(min(lead.conf, 0.95), 3), entry=lead.entry["id"],
+                          evidence="band-only look-up") if lead else label_fields("signal", "detected", "none"))
 
 
 def summarize(rows: list[dict]) -> dict:

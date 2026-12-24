@@ -32,18 +32,17 @@ from pathlib import Path
 
 import numpy as np
 
-from ...core import stage_engine
+from ...core import annotation, stage_engine
 from ...core.library import DEFAULT_LIBRARY, load_library
 from ...core.types import Level
 from ...pipeline.scheduler import LiveConfig
-from .loop import LEVELS, SnippetLabel, StreamLoop, restart_ledger
+from .loop import SnippetLabel, StreamLoop, restart_ledger
 from .messages import SnippetBatchMessage
 from .sink import DATA, META, NotReady, read_file, tuned_centre
 from .snipper import SnipperConfig
 
 SLICE_S = 0.03
 CHANNEL = re.compile(r"_ch(\d+)_(?:f\d+_s\d+|pack\d+)$")
-LEVEL_KEY = {v: k for k, v in LEVELS.items()}
 # the classes the dashboard has colours for (spectrogram_visualization.cu, class_color_table), by waveform
 FAMILY = {"PSK": ("wifi_80211b_dsss", "ieee802154_oqpsk", "mode_s_adsb_1090", "p25_phase2", "vdl2"), "QAM": ("atsc_tv",),
           "OFDM": ("lte", "nr_", "nbiot", "wifi", "hd_radio"), "FSK": ("fm_", "noaa", "bluetooth", "ble", "p25", "dmr", "nxdn", "flex", "pocsag", "dect", "uat", "itron", "ism900", "zwave", "wisun", "eas", "acars")}
@@ -74,6 +73,8 @@ class Follower:
         self.pend: deque = deque()                         # [(channel, frame, snippets, arrival)] in the sink's order
         self.stats: Counter = Counter()
         self.t0 = time.time()
+        self.run_info = annotation.run_info("nacw argus-follow", loop.library, {"stages": stage_engine.current_engine()},
+                                            {"live": True, "split_wide": loop.live.cfg.split_wide, "guesses": loop.live.cfg.guesses})
         self.arrived: dict = {}                            # (file, annotation) -> arrival, wall
         self.first: dict = {}                              # ... -> seconds to the first label better than "open detection"
         self.last: dict = {}                               # ... -> seconds to its last change
@@ -198,15 +199,11 @@ class Follower:
             return                                         # the sink's janitor removed it
         g = {k: v for k, v in j.get("global", {}).items() if not k.startswith("nacw:")}
         g.update({"core:dataset": f + DATA, "nacw:sidecar_of": str(self.folder / (f + META)), "nacw:tool": "nacw argus-follow"})
+        annotation.declare(g, self.run_info)
         anns = []
         for k, a in enumerate(j.get("annotations", [])):
             b = {q: v for q, v in a.items() if q.startswith("core:") or q.startswith("wfgt:")}
-            x = self.said.get((f, k))
-            b["core:label"] = x.label if x is not None else "signal"
-            if x is not None:
-                b.update({"nacw:level": LEVEL_KEY[x.level], "nacw:level_text": x.level, "nacw:confidence": x.confidence, "nacw:final": x.final, "nacw:entry": x.entry})
-                b.update({f"nacw:{q}": v for q, v in (("payload", x.payload), ("waveform", x.waveform), ("identity", x.identity), ("also", x.also), ("evidence", x.evidence)) if v})
-            anns.append(b)
+            anns.append({**b, **annotation.snippet_fields(self.said.get((f, k)))})      # the same fields as file mode's (docs/ANNOTATIONS.md)
         write_atomic(self.out / "labels" / (f + META), json.dumps({"global": g, "captures": j.get("captures", []), "annotations": anns}, indent=1) + "\n")
         self.stats["sidecars"] += 1
 

@@ -245,7 +245,7 @@ Most waveforms are thin. They sit on a few shared engines, built once in `nacw/c
                                          Classification (label, level, confidence, fields, payload)
                                                           |
                  ARGUS: labels into the snippet annotations (sink) + class markers (dashboard)
-                 offline: SigMF annotations (`nacw:` namespace), emitter report, CSV
+                 offline: SigMF annotations (`nacw:` namespace, docs/ANNOTATIONS.md), emitter report, CSV
 ```
 
 ### 3.2 Contracts (in the repository today)
@@ -470,6 +470,8 @@ each region's SigMF annotation): the events inside that box, from any search of 
 search's penalty; Bluetooth BR/EDR and LE data re-score a lone packet against the piconets and links confirmed elsewhere
 in the recording (identity-linked); a box of an always-on track takes the track's label and level; a box of a bursty
 track without evidence of its own takes the track's label as a candidate estimate (`--no-box-estimates`: `signal`).
+Since phase 20A each annotation says `unknown`, `soft` or `hard` and where the label comes from ([`ANNOTATIONS.md`](ANNOTATIONS.md)), the emitters found
+under a box have regions of their own, and the labels go to a folder of their own; the input is changed only with `--in-place`.
 A waveform labels a box only when its own events there cover at least 0.3 of the box's width (round 3); narrower
 verified or confirmed events are the box's contents (`contains`: a 2 MHz parent box over P25 channels reads "contains
 P25", not P25), and a box holding nothing but contents is reported as such (`how = contains`, drawn dashed).
@@ -638,7 +640,8 @@ Ranked by what they add.
     tests passed, measured minimum SNR, GPU cost. The map in [`US_WAVEFORM_MAP.md`](US_WAVEFORM_MAP.md) is the
     index of these.
 14. **A SigMF extension** (`nacw`) with a schema, so labels, levels and decoded fields are readable by
-    other tools.
+    other tools. *Done for labels and levels in phase 20A: [`ANNOTATIONS.md`](ANNOTATIONS.md),
+    `nacw check-annotations`; what a demodulator read still sits in `argus:decode` without a schema.*
 
 ## 8. Decisions taken, and ones that are yours
 
@@ -675,7 +678,8 @@ Taken (say so if you want them otherwise):
 Yours:
 
 - A licence (ARGUS-RFAI-Dataset has none; Holohub is Apache-2.0).
-- Idea 8, the default for storing decoded content.
+- Idea 8, the default for storing decoded content. The fields and waveforms concerned are listed in
+  `docs/dev/reports/2026-12-24_phase20a_annotation_output.md`.
 - When to merge the removal of the classifier into ARGUS-RFAI-Dataset (`1340c5c` on
   `lut_classification_experiment_sage_dev`, local, not pushed).
 
