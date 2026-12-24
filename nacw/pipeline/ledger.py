@@ -422,9 +422,9 @@ class Entry:
         return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s
 
     def beside_carrier(self, f_lo: float, f_hi: float) -> bool:
-        """The box reaches past the carrier's own band (into the slack in_carrier allows, where a neighbour's band may begin)."""
+        """The box's centre lies past the carrier's own band (in the slack in_carrier allows, where a neighbour's band may begin)."""
         c, w = self.carrier
-        return f_lo < c - 0.5 * w or f_hi > c + 0.5 * w
+        return abs(0.5 * (f_lo + f_hi) - c) > 0.5 * w
 
     def in_footprint(self, f_lo: float, f_hi: float, bin_hz: float, params: Params | None, tol: Tolerances = TOLERANCES) -> bool:
         """Part of the same emission as one of the entry's footprints: a narrower box inside it whose edges are no
