@@ -55,13 +55,15 @@ class DmeSynth(Synth):
     verify_min_snr_db = 10.0
     confirm_min_snr_db = 99.0
 
+    mode: str | None = None             # "beacon": a ground beacon of an X channel (962-1024, 1151-1213 MHz), for scenes that place it there
+
     def frames(self, rng, kind: str | None = None):
-        kind = kind or ("air X", "air Y", "ground Y")[int(rng.integers(3))]
+        kind = kind or ("ground X" if self.mode == "beacon" else ("air X", "air Y", "ground Y")[int(rng.integers(3))])
         buf = np.zeros(int(self.duration_s * self.fs), dtype=np.complex64)
-        gap = {"air X": 12.0, "air Y": 36.0, "ground Y": 30.0}[kind]
+        gap = {"air X": 12.0, "air Y": 36.0, "ground Y": 30.0, "ground X": 12.0}[kind]
         n = 0
-        for _ in range(1 if kind == "ground Y" else int(rng.integers(1, 4))):
-            if kind == "ground Y":
+        for _ in range(1 if kind.startswith("ground") else int(rng.integers(1, 4))):
+            if kind.startswith("ground"):
                 t, f = random_times(rng, rng.uniform(700, 2700), self.duration_s), rng.uniform(-10e3, 10e3)
             else:
                 pri = 1 / rng.uniform(30, 150)
@@ -73,7 +75,7 @@ class DmeSynth(Synth):
         return buf, {"kind": kind, "pairs": n}
 
     def check(self, truth, d):
-        return d.fields.get("sender", "").startswith({"air X": "interrogator (X", "air Y": "interrogator (Y", "ground Y": "ground beacon (Y"}[truth["kind"]])
+        return d.fields.get("sender", "").startswith({"air X": "interrogator (X", "air Y": "interrogator (Y", "ground Y": "ground beacon (Y", "ground X": "ground beacon (X"}[truth["kind"]])
 
 
 SYNTH = DmeSynth()

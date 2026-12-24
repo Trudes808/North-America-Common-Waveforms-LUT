@@ -23,7 +23,8 @@ from nacw.core.types import StageRow
 
 BACKENDS = [pytest.param("numpy"), pytest.param("cupy", marks=pytest.mark.gpu)]
 VERIFY = ("p25_phase1", "p25_phase2_tdma_outbound", "dmr", "nxdn", "pocsag", "flex", "dect", "itron_ert", "uat_978", "mode_s_adsb_1090",
-          "ieee802154_oqpsk", "lora_us915", "zwave_908", "wisun_sun_fsk_900")
+          "ieee802154_oqpsk", "lora_us915", "zwave_908", "wisun_sun_fsk_900", "acars_vhf", "air_band_voice", "dme",
+          "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "vdl2_136975", "uat_978_ground_uplink")
 DEMOD = ("p25_phase1", "p25_phase2_tdma_outbound", "dmr", "nxdn", "pocsag", "flex", "dect", "itron_ert", "uat_978", "mode_s_adsb_1090",
           "ieee802154_oqpsk", "lora_us915", "zwave_908", "wisun_sun_fsk_900")
 # SNR of the signal rows (dB); three rows in a call are weaker, near the waveform's threshold

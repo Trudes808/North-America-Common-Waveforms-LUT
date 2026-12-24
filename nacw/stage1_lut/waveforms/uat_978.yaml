@@ -29,6 +29,7 @@ requires_descriptors: 1
 waveforms: [uat_978, uat_978_ground_uplink]
 
 synth: {kind: fsk_burst, symbol_rate_hz: 1.041667e6, h: 0.6, bt: null, burst_bits: [276, 420, 4452], rate_per_s: [5, 60], codec: uat}
+synth_more: [{kind: transmitter, waveform: uat_978_ground_uplink}]
 sweep: {default: true, antenna_group: low, centers_hz: [979.0e6], rates_hz: [10.0e6]}
 
 source: "RTCA DO-282B (UAT MOPS: 978 MHz, binary CPFSK, modulation index 0.6 (+-312.5 kHz), 1.041667 Mbps; ADS-B messages 36-bit sync + 240 (basic) or 384 (long) bits = 265 / 403 us; ground uplink 6 x (576 + 160) + 36-bit sync = 4452 bits = 4.274 ms (dump978 uat.h; corrected 2026-12-19 C100) in 32 slots of 5.5 ms during the first 188 ms of each UTC second); 14 CFR 91.225; DME channel 17X and DME test stations share 978 / 979 MHz (47 CFR 87)"

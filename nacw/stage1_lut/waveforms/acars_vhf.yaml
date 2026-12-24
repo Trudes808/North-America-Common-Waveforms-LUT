@@ -26,6 +26,7 @@ requires: [channels, bandwidth, burst]
 waveforms: [acars_vhf]
 
 synth: {kind: am_msk, bitrate: 2400.0, burst_s: [0.1, 0.8]}
+synth_more: [{kind: transmitter, waveform: acars_vhf}]
 sweep: {default: false}
 
 source: "ARINC 618 (ACARS: AM carrier with 2400 bps MSK, tones 1200/2400 Hz, message blocks up to 220 characters); US frequencies 129.125, 130.025, 130.450, 131.125, 131.550 MHz; 47 CFR 87.137 note 5 (emission 13K0A2D) and 87.173 DLT channels 131.450 / 131.550 / 131.725 / 131.825 MHz"

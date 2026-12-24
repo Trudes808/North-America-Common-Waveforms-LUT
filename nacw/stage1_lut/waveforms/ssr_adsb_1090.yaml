@@ -32,6 +32,7 @@ requires: [channels, bandwidth, temporal]
 waveforms: [mode_s_adsb_1090, ssr_mode_ac_reply_1090]
 
 synth: {kind: adsb_ppm, rate_per_s: [20, 300]}
+synth_more: [{kind: transmitter, waveform: ssr_mode_ac_reply_1090}]
 sweep:
   default: true
   antenna_group: low
