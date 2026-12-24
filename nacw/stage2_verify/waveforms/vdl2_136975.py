@@ -1,7 +1,7 @@
 """VDL Mode 2, signature: the 16-symbol unique word in differential 8-PSK at 10,500 symbols/s, and behind it a header whose code word and reserved bits are right.
 
 Stage-2 verifier (conventions in nacw/stage2_verify/base.py); core/dsp/d8psk.py finds the word, core/fec/vdl2.py reads the header.
-rho^2 is the share of the 16 symbols' energy that the word explains, at the best of nine carrier offsets and at every sample. A hit's term is the larger of
+rho^2 is the share of the 16 symbols' energy that the word explains, at the best of 17 carrier offsets and at every sample. A hit's term is the larger of
 
     noise                       (1 - rho^2) ^ 15          (16 complex samples of white noise, exact)
     another 8-PSK of that rate  2 ^ -45                   (15 phase changes; also what any other random phases can do at best)
@@ -52,7 +52,7 @@ class Vdl2Verifier(Verifier):
     min_snr_db = 0.0
     min_duration_s = 0.01
     signature = "16-symbol unique word in D8PSK at 10,500 symbols/s, header with the right check and reserved bits"
-    false_alarm = "larger of (1 - rho^2)^15 (noise) and 2^-45 (random phases), 8 bits of the header, over samples x nine carrier offsets; Poisson form"
+    false_alarm = "larger of (1 - rho^2)^15 (noise) and 2^-45 (random phases), 8 bits of the header, over samples x 17 carrier offsets; Poisson form"
     sources = ("ETSI EN 301 841-1 V1.3.1 6.2", "szpajder/dumpvdl2 demod.c, decode.c")
     evidence_form = "events"
     occupied_hz = CHANNEL_HZ

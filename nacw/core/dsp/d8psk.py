@@ -15,7 +15,7 @@ from ..backend import to_host, xp_of
 from ._util import fft_len, fft_of
 
 SPS = 8
-FINE = 32                         # carrier offsets are tried 1 / FINE of the symbol rate apart
+FINE = 64                         # carrier offsets are tried 1 / FINE of the symbol rate apart
 MAX_HITS = 256                    # per row, the strongest
 
 
