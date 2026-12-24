@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -117,6 +118,11 @@ def label_fields(text: str, level: str, basis: str, *, confidence: float | None 
     return out
 
 
+def state_of(encryption: str) -> str:
+    """What a stage says of the encryption, without the key's id and the message indicator P25 and DMR append to it."""
+    return re.split(r"[,;]? (?:key id|MI) ", encryption or "")[0]
+
+
 def _lv(level) -> str:
     return level if isinstance(level, str) else level.name.lower()
 
@@ -128,7 +134,7 @@ def box_fields(b, payload: str = "", encryption: str = "") -> dict:
     own_state = not payload and RANK[level] >= RANK["verified"]
     return label_fields(b.label, level, basis, confidence=round(b.confidence, 4) if level != "detected" else None,
                         own=basis in OWN or basis == "emitter_inside" and RANK[level] >= RANK["verified"], waveform=b.waveform, entry=b.entry,
-                        log10_pfa=b.log10_pfa, bits=b.bits, payload=b.payload if own_state else payload, encryption=b.encryption if own_state else encryption,
+                        log10_pfa=b.log10_pfa, bits=b.bits, payload=b.payload if own_state else payload, encryption=state_of(b.encryption) if own_state else encryption,
                         also=[w for w, _ in b.also], contains=[{"waveform": w, "level": _lv(lv), "events": n} for w, lv, n in b.contains], evidence=b.evidence)
 
 
@@ -170,7 +176,7 @@ def emitter_annotation(e, part: str, cap: dict) -> dict:
     return {**_place(t0, t1, e.f_lo, e.f_hi, cap["rate"], cap.get("n_total")),
             **label_fields(lab if hard else "~" + lab, level, "decoded_here" if hard else "matched_here", confidence=round(e.confidence, 4),
                            source="emitter_search", waveform=e.waveform, entry=e.entry.get("id", ""), log10_pfa=e.log10_pfa, bits=e.bits if hard else None,
-                           payload=getattr(d.payload, "value", str(d.payload)) if d is not None else "", encryption=(d.encryption or "") if d is not None else "",
+                           payload=getattr(d.payload, "value", str(d.payload)) if d is not None else "", encryption=state_of(d.encryption) if d is not None else "",
                            evidence=f"{e.waveform} {'decoded' if hard else 'signature found'} at {e.fc / 1e6:.4f} MHz{search}"),
             "nacw:emitter": {"part": part, "fc_hz": round(float(e.fc), 1), "found_by": e.source, "channels_tried": int(e.tried)}}
 
@@ -186,7 +192,7 @@ def split_annotation(row: dict, cap: dict) -> dict:
     n = len({w for w, _ in cl.attempts})
     return {**_place(reg.t0, reg.t0 + reg.dur, reg.f_lo, reg.f_hi, cap["rate"], cap.get("n_total")),
             **label_fields(row["estimate"], level, basis, confidence=round(cl.confidence, 4), source="split", waveform=cl.waveform_id if sure else "",
-                           entry=row["entry"], log10_pfa=lp, bits=bits, payload=cl.payload.value if sure else "", encryption=cl.encryption if sure else "",
+                           entry=row["entry"], log10_pfa=lp, bits=bits, payload=cl.payload.value if sure else "", encryption=state_of(cl.encryption) if sure else "",
                            evidence=f"{row['evidence']}; {n} waveform{'s' if n != 1 else ''} tried"),
             "nacw:split": {"part": str(row["track"]), "of_track": int(str(row["track"]).split(".")[0])}}
 
