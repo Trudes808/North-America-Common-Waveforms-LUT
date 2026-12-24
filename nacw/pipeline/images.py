@@ -256,6 +256,7 @@ class Copies:
         self.copies = sorted(copies, key=lambda c: c.t0)
         self.t0 = [c.t0 for c in self.copies]
         self.longest = max((c.t1 - c.t0 for c in copies), default=0.0)
+        self._cleaned: tuple | None = None                  # (pool, results in it, the pool without the copies): asked for tracks, then for boxes
 
     def __bool__(self) -> bool:
         return bool(self.copies)
@@ -290,10 +291,13 @@ class Copies:
         from .boxes import ResultPool
         if pool is None or not self.copies:
             return pool
+        if self._cleaned is not None and self._cleaned[0] is pool and self._cleaned[1] == len(pool.items):
+            return self._cleaned[2]
         new = ResultPool(pool.looks)
         for it in pool.items:
             v, d = self.without(it.waveform, it.v, it.d)
             new.add(it.waveform, it.entry, v, d, it.role, it.looks)
+        self._cleaned = (pool, len(pool.items), new)
         return new
 
     def is_copy(self, em) -> bool:

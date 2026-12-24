@@ -148,7 +148,9 @@ def test_a_pool_without_copies_is_left_alone():
     pool.add("p25_phase1", {}, *result("p25_phase1", Event(0, 1, 1e6, 2e6))[1:])
     assert im.Copies([]).clean(pool) is pool and im.Copies([]).label({}, None, {}) == 0
     c = im.Copies([im.Copy("p25_phase1", 0.0, 1.0, 5e6, 6e6, False, 0.0, 0.0)])
-    assert c.clean(pool).items[0].v is pool.items[0].v
+    assert c.clean(pool).items[0].v is pool.items[0].v and c.clean(pool) is c.clean(pool)
+    pool.add("p25_phase1", {}, *result("p25_phase1", Event(2, 3, 1e6, 2e6))[1:])                       # (--split-wide adds results later)
+    assert len(c.clean(pool)) == 2
 
 
 def test_a_burst_that_begins_with_an_image_and_goes_on_with_a_packet_of_its_own(tmp_path):
