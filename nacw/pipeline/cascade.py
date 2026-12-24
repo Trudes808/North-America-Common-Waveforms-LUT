@@ -1030,7 +1030,9 @@ def annotate(a: dict, row: dict, region=None) -> None:
             a["nacw:waveform"] = bx.waveform
         if bx.entry:
             a["nacw:entry"] = bx.entry
-        if bx.level >= Level.VERIFIED and bx.waveform and bx.waveform == track.get("waveform"):
+        # ... unless the box takes the level of another carrier than the one the track's decode read (emitters.keep_inside)
+        lent = bx.how == "always-on track" and bx.level.name.lower() != track.get("level")
+        if bx.level >= Level.VERIFIED and bx.waveform and bx.waveform == track.get("waveform") and not lent:
             for k in ("payload", "encryption"):                 # what the track's decode says of this waveform's payload
                 if k in track:
                     a["nacw:" + k] = track[k]
