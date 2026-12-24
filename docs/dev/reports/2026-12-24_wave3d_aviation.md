@@ -1,0 +1,143 @@
+# Wave 3D: civil aviation in the VHF air band and in 960-1215 MHz
+
+Branch `wave3d-aviation`, from the wave-3C head `b09b6d1`. Not pushed. 2026-12-24. Pins that changed: `tests/data/wave3d_changes.md`. Scratch: `<scratchpad>/w3d/`.
+
+**Seven waveforms are built. One of them, DME, is on the stored recordings:** aircraft interrogating at 1096, 1102 and 1060 MHz in three recordings of two radios, verified in file mode (section 3). The other six are
+proven on their own test transmitters and negative sets only. **The recordings hold no air-band voice, no ACARS, no VDL2, no Mode A / C, no Mode S and no UAT that these receivers can find.**
+
+| id | highest level by design | reached | on a recording |
+|---|---|---|---|
+| `air_band_voice` | verified (speech carries no check) | yes | no |
+| `ssr_mode_ac_reply_1090` | verified (a reply carries no check) | yes | no |
+| `dme` | verified (pulse pairs carry no check); a beacon's Morse letters are read when the look is long enough | yes | **yes, aircraft interrogators** |
+| `acars_vhf` | confirmed (block check, CRC-16) | yes | no |
+| `vdl2_136975` | confirmed (Reed-Solomon, AVLC frame check) | yes | no |
+| `uat_978_ground_uplink` | confirmed (six Reed-Solomon blocks) | yes | no |
+| `ssr_interrogation_1030` | confirmed for Mode S to everybody (24-bit parity); verified for the rest | yes | no |
+| `tacan` | - | left out: no beacon was found, so no train to show reference bursts | - |
+
+![Before and after](../../figures/wave3d_aviation.jpg)
+
+*Two bands of stored X410 looks with every box and every verified emitter, before and after, and all DME pairs of the three channels that verify. Top: 118-137 MHz, nothing gained. Middle: the DME channel at 1060 MHz.
+Bottom: the power behind the matched filter around every pair, the first pulse at 0; the dotted lines are 12 us apart.*
+
+## 1. What each one tests, proves and reads
+
+| | verifier: what is tested | bound | demodulator |
+|---|---|---|---|
+| `air_band_voice` | a steady carrier within 9 kHz of the channel's centre; sidebands that mirror each other in 300-2500 Hz; nothing beyond the voice band; a level that rises and falls | binomial tail over 44 audio bands of 50 Hz: is the in-phase power larger than the quadrature power? A fair coin for noise around a line and for lines beside a line | nothing to prove; channel, carrier offset, seconds keyed, modulation |
+| `ssr_mode_ac_reply_1090` | pulses of 0.45 us, F1 and F2 20.3 us apart, the others on the 1.45 us grid, X empty, equal, alone | against pulses at random instants: (j + 1) a (12 a)^j a reply with j pulses, a = 0.36 / 20.3, over every pulse | counts of replies, of equal ones in a row, of codes that could be an altitude, of SPI |
+| `dme` | pairs of equal 3.5 us pulses at the spacing the channel plan gives (12, 30, 36 us), on the 1 MHz channel's centre, at irregular instants | n c^k / k!, c = pairs seen at all other spacings of 8 to 60 us (at least one assumed), n = spacings asked | sender (interrogator or beacon, X or Y), pairs a second, spacing; a beacon's letters |
+| `acars_vhf` | carrier, 2400 bit/s MSK of 1200 / 2400 Hz, SYN SYN SOH, characters of odd parity to ETX or ETB | 24 bits within 2 errors x tail of the parity, over every sample | block check, joint: about 35 bits a block; blocks by kind |
+| `vdl2_136975` | 16-symbol unique word in D8PSK at 10,500 symbols/s, header check and reserved bits | the larger of (1 - rho^2)^15 and 2^-45, 8 bits of header, samples x 9 offsets | descrambling, RS(255,249) with untransmitted octets, AVLC frame check; frames by direction and type |
+| `uat_978_ground_uplink` | sync `153225B1D` at the start of a burst of 4452 bits, bit rate, deviation | 667 / 2^36 for 52 places a burst; two syncs anywhere otherwise | six RS(92,72) blocks; slot, TIS-B site id, information frames by type |
+| `ssr_interrogation_1030` | Mode A / C: P1, P3 (8 or 21 us), P2, P4 in place; Mode S: P1 - P2, P6 of 16.25 or 30.25 us keyed by 180 degrees at 4 Mbit/s, silence around them | random instants (n! (0.44 / 24.5)^n x 2); tail of 56 or 112 phase changes, capped at 10^-12 | parity of messages to the address of all ones |
+
+What one event is worth, plainly:
+- **A Mode A / C reply** of four pulses between the frames: 10^-3.8, before the places searched. One does not verify, two do, one of eight pulses does. Equal replies in a row are reported and count for nothing: whatever repeats a pattern repeats it whole.
+- **A DME pair**: 10^-1.7 in a quiet channel. Three pairs verify one channel; five or so are needed when a wide look searches 180 to 250 channels.
+- **An all-call or a broadcast at 1030 MHz** has a parity over a known address: 24 bits. **An addressed interrogation has none**: whatever is received fits some address. It is counted, and no address is worked out.
+- Air-band voice: any speech-like double-sideband AM on an air-band channel verifies. That is what the waveform is; the pair is declared in `HARD_LIMITS`.
+
+No address, squawk code, altitude, registration, flight number, label, text, position or audio is returned by any of the seven; the tests hold them to it.
+
+## 2. Sensitivity and speed
+
+SNR is the power of the transmitter's bursts over the noise in the reference bandwidth named. One ci16 recording a level, trials side by side on the raster or, on fixed channels, one after the other, tuned 0.05 to 0.3 of the rate away, cut by the pipeline's
+channelizer. Steps of 1 dB (voice, VDL2: 2 dB). "90 %" is the first level at which at least 90 % did, from which on it stayed there.
+
+| waveform | reference | trials a level, 50 / 491.52 MSps | verified 90 %, 50 MSps | 491.52 MSps | confirmed 90 %, 50 MSps | 491.52 MSps |
+|---|---|---|---|---|---|---|
+@@SNR@@
+
+These counts were made with the host engine (NumPy); the device engine gives the same results on the parity tests (section 5). @@DEVSNR@@
+
+**Time per emission**, stages 2 and 3, 50 MSps, 20 dB: @@TIME@@
+
+## 3. The stored recordings
+
+@@LOOKS@@
+
+**The one gain: DME, and why it is real.**
+
+| recording | channel | pairs | instants (s) | spacing (us) | carrier from the channel | chance count | bound: channel / with the channels searched |
+|---|---|---|---|---|---|---|---|
+| N320, 1078-1102 MHz, 2026-11-03 | 1096 MHz | 5 | 0.422, 0.432, 0.920, 0.936, 0.972 | 11.8, 12.2, 11.9, 12.3, 11.9 | -5 kHz | 0.02 | 10^-9.9 / 10^-8.6 (23) |
+| N320, 1079-1103 MHz, 2026-11-10 | 1102 MHz | 4 | 0.159, 0.184, 0.459, 0.519 | 12.0, 11.8, 11.8, 12.4 | -4 kHz | 0.02 | 10^-7.6 / 10^-6.2 (23) |
+| X410, 654-1146 MHz, 2026-11-16 | 1060 MHz | 5 | 0.030, 0.055, 0.518, 0.526, 0.562 | 12.3, 12.2, 12.2, 11.8, 11.9 | -8 kHz | 0.07 | 10^-7.5 / 10^-5.3 (179) |
+| X410, 954-1446 MHz, 2026-11-16 | 1060 MHz | 3 | 0.158, 0.656, 0.713 | 12.1, 11.8, 12.1 | +7 kHz | 0.02 | 10^-5.3 / 10^-2.9 (252): **not verified** |
+
+- The channels are found by the search; that the pulses' own carriers then lie within 8 kHz of a whole megahertz is no part of the bound. Any carrier up to 90 kHz off would have passed.
+- On 1096 and 1060 MHz every pulse of 13.4 dB and more in the whole second belongs to such a pair.
+- 1060 MHz carries them in both X410 recordings, taken with different tunings: no image, no spur.
+- 1025-1150 MHz is where aircraft interrogate X channels at 12 us. No pair turns up on the ground beacons' channels (962-1024, 1151-1213 MHz), as one expects of an antenna without line of sight to a beacon.
+- Neighbours and other spacings: @@CTRL@@
+- Weak points: the pulses read 2.3 to 3.0 us wide where 3.5 +- 0.5 is the rule (the reading falls short by about half a microsecond at 10 to 15 dB on the test transmitter as well), and on 1102 MHz eight pulses of 11.5 dB and more have no partner.
+- **The bound was changed after I had seen these pairs.** My first form multiplied by the three spacings once a pair instead of once: stricter than the union bound asks. With it 1096 and 1102 MHz verified and 1060 MHz did not. The looser, correct
+  form let sweeping clocks and half-lost pulse trains through (5 of 1,500 trials), which the stricter one had hidden; the conditions "stands out ten times" and "silence beside the pulse" stop them.
+
+**What the open boxes are.** @@BOXES@@
+
+**Mode S on the recordings.** `mode_s_adsb_1090` was run on all four recordings that hold 1090 MHz, over their whole second: 26 to 43 places look like a preamble, none has a valid data block, nothing verifies. The strongest half-microsecond in any of them is
+10.3 to 10.9 dB over the median, which is what noise reaches in eight million samples: there is no 1090 MHz signal for it to decode. The handful of boxes at 1090 MHz is not Mode S.
+
+**Added time** in file mode: @@ADDED@@
+
+## 4. Negative sets
+
+@@NEG@@
+
+What the family and the hard sources found in my own first forms, all fixed: voice took keyed SAME tones on AM for syllables; DME took a clock that sweeps every 36 us and a pulse train of 36 us for pairs; the 1030 MHz verifier found Mode S interrogations in 802.11b
+frames (5 of 5) until it asked for silence around the pulses. No fault turned up in a waveform that was there before.
+
+## 5. The pipeline and the suites
+
+@@SUITES@@
+
+**Synthetic scene** (`tools/wave3d_scene.py`; `tests/test_wave3d_scene.py` keeps two small ones at 50 MSps): @@SCENE@@
+
+**Synthetic set**: `nacw synth` makes 219 captures now, the 204 as before and 15 from the new transmitters. None is labelled wrong; ACARS, 1030 MHz and UAT uplinks (3 each) and two of three VDL2 captures are confirmed, the third VDL2 (12 dB) and Mode A / C (3) verified. The older DME and
+1030 MHz recipes go from candidate to verified. The older ACARS, VDL2 and voice recipes send no real frames (or no syllables) and stay candidates, rightly.
+
+**Changes to shared code** (please review the first as one of its own):
+- `nacw/pipeline/emitters.py`: `_pulsed`, a search over the fixed channels of DME, secondary radar and UAT in every box, however short, over the whole recording. `mode_s_adsb_1090` and `uat_978` are searched this way too. The three air-band waveforms join `PEAKS`, on the 25 kHz raster.
+- `nacw/core/dsp/uat.py`: the front end and sync search of `uat_978`, moved out of its stage-2 file unchanged so that both UAT ids use them.
+- `nacw/synth/waveforms/_base.py`: the synthetic speech, moved from the weather-radio transmitter.
+- `nacw/pipeline/live_emitters.py` (three table rows) and `nacw/integrations/argus/follow.py` (two colour classes): files of package 19L and of the plug-in.
+- `tools/audit_false_positives.py`: symbol rates and periods of the new ids; `tools/wave3c_scene.py`: a name argument.
+
+## 6. Catalogue
+
+No constant I used turned out wrong. Read in a second source for this package: ACARS keying, sync and check (acarsdec), VDL2 word, header code, scrambler, block layout, frame check (dumpvdl2), uplink parity (pyModeS; my encoder and its decoder agree on all addresses tried), UAT words and
+blocks (dump978). Still open: which part of VDL2's raised cosine is the transmitter's (both ways are read: the root filter is tried when the flat one fails); ARINC 618 itself; TACAN's reference groups; the 1350 pairs a second of a DME identification rest on the AIM's "1350 Hz tone".
+
+## 7. What got worse
+
+- Every candidate in the two bands runs one to three more verifiers, and every wide look that reaches 960-1215 MHz the channel search (section 3).
+- The three older UAT captures of the synthetic set show 0.965 instead of 0.99: the label now comes from the uplinks' own boxes.
+- An existing `NACW_SYNTH_DIR` needs the 15 new captures: `nacw synth --out <dir> --more-only --draws 3 --dur 1.0 --snr 10 30 --seed 1`.
+
+## 8. Not finished
+
+- Nothing but DME interrogations is proven on air. No DME beacon, so no identification either.
+- The live loop does not search the pulse channels (`_pulsed` is file mode only): there DME, radar and UAT are tried on the boxes stage 1 gives them. The air-band waveforms are searched for in the live loop, tested only with the waveforms registered.
+- Boxes over DME pairs keep their label. One pair in a box is worth 10^-1.7; the find stands in `lut_emitters.csv` and in the annotations' list of emitters.
+- Overlapping Mode A / C replies are not taken apart. ACARS corrects no errors. Offset carriers of one air-band channel are taken as the two strongest lines, not named as a site.
+- The demodulators of the new ids decode row by row on the host; their verifiers are batched.
+
+## 9. Capture plan
+
+50 MSps or more, the band of interest 5 MHz or more from the tuned frequency and inside the inner nine tenths of the look, the strongest carrier not clipping. Repeat what passes once with another tuning.
+
+| waveform | where (US allocations) | look | how long | a pass |
+|---|---|---|---|---|
+| `air_band_voice` | 118-137 MHz; continuous weather and information broadcasts are the easy ones | 61.44 MSps at 150 MHz (13 to 32 MHz below centre), VHF antenna outdoors | 5 looks of 2 s for the continuous ones; 20 min of the live loop for the rest | verified on a 25 kHz channel in two looks; a second look at another tuning gives the same channel and carrier offset. Then listen to one, once, to be sure |
+| `acars_vhf` | 129.125, 130.025, 130.45, 131.125, 131.55, 131.725 MHz | the same look | 10 looks of 2 s, or 10 min of the live loop | one block with the right check confirms |
+| `vdl2_136975` | 136.65-136.975 MHz | the same look | the same | one frame confirms. Bursts that verify at 20 dB and never confirm would point at the transmit filter |
+| `dme` (aircraft) | 1025-1150 MHz | 61.44 MSps at 1060 MHz, then at 1115 MHz | 10 looks of 2 s | verified 12 us pairs on a whole megahertz; more pairs than here with an antenna that sees the sky |
+| `dme` (beacon) | 962-1024 and 1151-1213 MHz | 61.44 MSps at 1000 MHz | one look of 2 s for the pairs; one of 40 s at 10 MSps around the channel for the letters | 700 pairs a second and more; the letters of a published facility |
+| `ssr_mode_ac_reply_1090`, `mode_s_adsb_1090` | 1090 MHz | 50 MSps at 1075 MHz | 10 looks of 2 s: a radar's beam passes every 4.8 to 12 s | Mode S confirms; Mode A / C verified with runs of equal replies 2 to 5 ms apart |
+| `ssr_interrogation_1030` | 1030 MHz | 50 MSps at 1045 MHz | the same; needs line of sight to a radar or an aircraft near by | an all-call confirms |
+| `uat_978_ground_uplink` | 978 MHz | 50 MSps at 990 MHz | 5 looks of 2 s: a station sends every second in its slots | one frame confirms; the same site id and slots in every look |
+
+What would count against us: DME pairs whose carriers do not lie on whole megahertz, or that move with the tuning; a voice label on a carrier nobody can hear speech on.

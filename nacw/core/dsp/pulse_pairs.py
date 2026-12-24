@@ -46,6 +46,7 @@ class Pulses:
     width_us: np.ndarray         # full width at half amplitude of the pulse itself, from how the matched filter's output falls
     beside: np.ndarray           # mean power BESIDE_US before and after the peak, over the pulse's: near 0 for a pulse of 3.5 us, near 1 inside a longer one
     df: np.ndarray               # carrier of the pulse, Hz from the cut's centre
+    sweep: np.ndarray            # Hz the carrier moves from the first half of the pulse to the second
     seconds: float
     noise: float
 
@@ -57,7 +58,7 @@ def shaped_pulses(X, fs: float) -> list[Pulses]:
     h = len(g) // 2
     if N < 4 * len(g):
         e = np.zeros(0)
-        return [Pulses(e, e, e, e, e, N / fs, 0.0) for _ in range(B)]
+        return [Pulses(e, e, e, e, e, e, N / fs, 0.0) for _ in range(B)]
     F = fft_of(X)
     nf = conv_len(N + len(g), F)
     r = F.ifft(F.fft(X, nf, axis=1) * F.fft(xp.asarray(g), nf)[None, :], axis=1)[:, h: h + N]
@@ -73,18 +74,29 @@ def shaped_pulses(X, fs: float) -> list[Pulses]:
     w = max(1, int(round(1.75e-6 * fs)))
     flat = p.reshape(-1)
     hit, q, df = np.zeros(0, np.int64), np.zeros((7, 0)), np.zeros(0)
+    move = np.zeros(0)
     far = max(1, int(round(BESIDE_US * 1e-6 * fs)))
     if int(ix.shape[0]):
         d, rf = xp.arange(-s, s + 1), r.reshape(-1)
-        keep, lag = [], []
+        v = max(1, int(round(1.0e-6 * fs)))                            # a microsecond's mean: a pulse of 3.5 us keeps its phase, the noise loses most of its band
+        c = xp.concatenate([xp.zeros((B, 1), dtype=xp.complex128), xp.cumsum(X.astype(xp.complex128), axis=1)], axis=1)
+        xf = xp.zeros_like(X)
+        xf[:, v // 2: v // 2 + N - v + 1] = (c[:, v:] - c[:, :-v]).astype(xp.complex64)
+        xf = xf.reshape(-1)
+        del c
+        keep, lag, half = [], [], []
         for a in range(0, int(ix.shape[0]), 1 << 19):                   # bounded memory where a channel is full of pulses
             j = ix[a: a + (1 << 19)]
             j = j[flat[j[:, None] + d[None, :]].argmax(axis=1) == s]
             z = rf[j[:, None] + d[None, s - w: s + w + 1]]
             keep.append(j), lag.append((z[:, 1:] * xp.conj(z[:, :-1])).sum(axis=1))
+            z = xf[j[:, None] + d[None, s - w: s + w + 1]]
+            z = z[:, 1:] * xp.conj(z[:, :-1])
+            half.append(z[:, w:].sum(axis=1) * xp.conj(z[:, :w].sum(axis=1)))
         ix = xp.concatenate(keep)
         q = to_host(xp.stack([flat[ix - 1], flat[ix], flat[ix + 1], flat[ix - w], flat[ix + w], flat[xp.maximum(ix - far, 0)], flat[xp.minimum(ix + far, B * N - 1)]])).astype(np.float64)
         hit, df = to_host(ix).astype(np.int64), np.angle(to_host(xp.concatenate(lag))) * fs / (2 * math.pi)
+        move = np.angle(to_host(xp.concatenate(half))) * fs / (2 * math.pi)
     out = []
     for b in range(B):
         m = np.flatnonzero(hit // N == b)
@@ -96,7 +108,7 @@ def shaped_pulses(X, fs: float) -> list[Pulses]:
         # a Gaussian of width T leaves the filter with the width sqrt(T^2 + 3.5^2) (amplitude); the fall 1.75 us either side of the peak gives it
         ratio = np.clip(np.sqrt(np.maximum(0.5 * (lo + up) - n0[b], 1e-30) / np.maximum(a1, 1e-30)), 1e-3, 0.999)
         full = 2 * (w / fs * 1e6) * np.sqrt(math.log(2.0) / -np.log(ratio))
-        out.append(Pulses((hit[m] - b * N + off) / fs, a1 / n0[b], np.sqrt(np.maximum(full ** 2 - PULSE_US ** 2, 0.01)), 0.5 * (fl + fu) / np.maximum(a1, 1e-30), df[m], N / fs, float(n0[b])))
+        out.append(Pulses((hit[m] - b * N + off) / fs, a1 / n0[b], np.sqrt(np.maximum(full ** 2 - PULSE_US ** 2, 0.01)), 0.5 * (fl + fu) / np.maximum(a1, 1e-30), df[m], move[m], N / fs, float(n0[b])))
     return out
 
 

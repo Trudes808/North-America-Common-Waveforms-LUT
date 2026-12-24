@@ -15,7 +15,7 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py); the measuring is n
                  channel every 28 to 36 us); six pairs and more not at one constant interval (a radar's double pulse), but for 1350 a second (a beacon that keys its
                  identification)
                * pulses 1.5 to 5.5 us wide in the median (3.5 +- 0.5 us, read from 10 dB on); their carrier within 60 kHz of the channel's centre in the median, and
-                 60 kHz / sqrt(k) more for the reading
+                 60 kHz / sqrt(k) more for the reading; that carrier standing still within the pulse (a clock that sweeps through the channel leaves pulses, too)
 
 Two pulses 12 us apart at irregular instants on a 1 MHz channel are all that DME has: there is no check, and VERIFIED is the ceiling. An emitter that is not
 DME and sends just that would verify. Spacing and channel say who sends: an interrogator (5 to 150 pairs a second each) or a beacon (700 and more).
@@ -39,6 +39,7 @@ ALONE_MIN = 0.7
 TRAIN_MAX = 0.6
 TRAIN_DB = 9.5                      # pulses asked whether they make a train
 BESIDE_MAX = 0.35
+SWEEP_HZ, SWEEP_READ_HZ = 15e3, 200e3      # the carrier's move within a pulse: none in DME; the median over k pairs of 11 dB is read to within 200 kHz / sqrt(k) in 99 of 100 cases
 STANDS_OUT = 10.0                   # the wanted spacing over the others: 100 and more for the transmitters here, 3 to 4 for sweeping clocks and trains half lost in noise
 OCCUPIED_HZ = 0.5e6
 KIND = {"air X": "interrogator (X channel)", "air Y": "interrogator (Y channel)", "ground X": "ground beacon (X channel)", "ground Y": "ground beacon (Y channel)"}
@@ -148,6 +149,9 @@ class DmeVerifier(Verifier):
         beside = float(np.median(p.beside[two]))
         if beside > BESIDE_MAX:
             bad.append(f"power goes on beside the pulses ({100 * beside:.0f} %)")
+        sweep = float(np.median(p.sweep[two]))
+        if abs(sweep) > SWEEP_HZ + SWEEP_READ_HZ / math.sqrt(k):
+            bad.append(f"the carrier moves by {sweep / 1e3:+.0f} kHz within a pulse")
         tr = train(p.t[p.p >= 10 ** (TRAIN_DB / 10)], s)
         if tr > TRAIN_MAX:
             bad.append(f"{100 * tr:.0f} % of the pulses follow each other at multiples of the spacing")

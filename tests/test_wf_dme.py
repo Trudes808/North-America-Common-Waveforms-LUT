@@ -55,12 +55,27 @@ def test_refused():
     assert not v.verified, v.evidence
 
 
+def test_a_carrier_that_sweeps_is_no_dme():
+    """Pairs of pulses whose carrier moves by 90 kHz a microsecond, as a clock's does that crosses the channel."""
+    c = _look(np.sort(np.random.default_rng(2).uniform(0.001, 0.299, 40)), 30.0, snr=60.0)
+    t = np.arange(len(c.iq)) / FS
+    d3 = np.convolve(np.abs(c.iq) > 0.05, np.ones(3), mode="same") > 0
+    e = np.flatnonzero(np.diff(np.concatenate([[0], d3.astype(int), [0]])))
+    x = c.iq.copy()
+    for a, b in zip(e[::2], e[1::2]):
+        u = t[a:b] - t[a:b].mean()
+        x[a:b] *= np.exp(1j * np.pi * 90e9 * u ** 2)
+    for y, want in ((c.iq, True), (x, False)):
+        v = V.verify(emission(Case(add_noise(y, FS, 0.5e6, 12.0, np.random.default_rng(3), 0.4), FS, 1100e6, 0.5e6)))
+        assert v.verified == want and (want or "moves" in v.evidence), v.evidence
+
+
 def test_random_pulses_make_no_pairs_beyond_the_bound():
     """Shaped pulses at random instants, 2000 a second for 0.3 s: 200 records, the share at or below 10^-1 and 10^-2 (three spacings asked)."""
     rng, lp = np.random.default_rng(5), []
     for _ in range(200):
         t = np.sort(rng.uniform(0, 0.3, 600))
-        p = pp.Pulses(t, rng.uniform(20, 60, 600), np.full(600, 3.5), np.zeros(600), np.zeros(600), 0.3, 1.0)
+        p = pp.Pulses(t, rng.uniform(20, 60, 600), np.full(600, 3.5), np.zeros(600), np.zeros(600), np.zeros(600), 0.3, 1.0)
         v = V._result(p, 1100e6)
         q = pp.pairs(p)
         lp.append(min(math.log10(3) + len(x.i) * math.log10(x.chance) - math.lgamma(len(x.i) + 1) / math.log(10) if len(x.i) else 0.0 for x in q.values()))
