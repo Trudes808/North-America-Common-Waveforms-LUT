@@ -85,6 +85,7 @@ def _phase2a_waveforms(entries: list[dict]) -> list[dict]:
     out = []
     for e in entries:
         e = dict(e)
+        e.pop("synth_more", None)                        # wave 3C: further synthetic captures, no part of the record's facts
         for key in ("waveforms", "coexist", "coexist_rare"):
             if key in e:
                 keep = [w for w in e[key] if w in PHASE2A_IDS and (e["id"], w) not in LISTED_SINCE_FREEZE]

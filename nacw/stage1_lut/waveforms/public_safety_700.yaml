@@ -26,6 +26,7 @@ requires: [bandwidth]
 waveforms: [p25_phase1, p25_phase2_tdma_outbound]
 
 synth: {kind: lmr_mix, kinds: [c4fm, c4fm, nbfm_voice], channel_hz: 12.5e3}
+synth_more: [{kind: transmitter, waveform: p25_phase2_tdma_outbound, ranges_hz: [[769.0e6, 775.0e6]]}]
 sweep: {default: false, antenna_group: low, centers_hz: [772.0e6], rates_hz: [10.0e6], gain_start_db: 45}
 
 source: "47 CFR 90 Subpart R (769-775 / 799-805 MHz narrowband, 6.25 kHz raster, 12.5 kHz channels); TIA-102.BAAA-A (P25 Phase 1 C4FM 4800 sym/s; LSM / CQPSK simulcast at the same rate measures as psk); TIA-102.BBAB (P25 Phase 2: 2-slot TDMA, 12 kbps, outbound H-DQPSK 6000 sym/s, 30 ms slots in a 360 ms superframe); band 14 (758-768 / 788-798 MHz) is FirstNet LTE and matches cell_700_*"

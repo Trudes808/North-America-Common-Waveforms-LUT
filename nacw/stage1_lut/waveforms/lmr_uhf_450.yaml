@@ -29,6 +29,7 @@ requires_descriptors: 0            # deliberately coarse catch-all: the band + t
 waveforms: [p25_phase1, dmr, nxdn]
 
 synth: {kind: lmr_mix, kinds: [nbfm_voice, c4fm, dmr_sub, dmr_bs], channel_hz: 12.5e3}
+synth_more: [{kind: transmitter, waveform: nxdn}]
 sweep:
   default: true
   antenna_group: low

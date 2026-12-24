@@ -79,10 +79,13 @@ class ZwaveSynth(Synth):
     mode: str | None = None
 
     def case(self, rng, snr_db, f_off_hz=None, t_off_s=None):
-        self._mode = self.mode or str(rng.choice(["R1+R2", "R2", "R3", "R3"]))
+        self.draw_mode(rng)
         c = super().case(rng, snr_db, f_off_hz, t_off_s)
         c.fc_hz = 916.0e6 if self._mode == "R3" else 908.41e6
         return c
+
+    def draw_mode(self, rng):
+        self._mode = self.mode or str(rng.choice(["R1+R2", "R2", "R3", "R3"]))
 
     def frames(self, rng):
         modes = self._mode.split("+")
