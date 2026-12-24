@@ -446,6 +446,7 @@ class _SnippetChannelizer(Channelizer):
         xp, N = self.xp, CHUNK
         R = len(js) if xp is np else 1 << (len(js) - 1).bit_length()             # (cuFFT plans are kept per shape: few shapes)
         nm, nb = max(j[2] - j[1] for j in js), max(j[4] for j in js)
+        L = max(L, 1 << (nm + nb - 2).bit_length())             # (the longest cut and the most bins of the batch may be two cuts')
         host = not any(on_gpu(j[0].iq) for j in js)
         A = np.zeros((R, L), np.complex64) if host else xp.zeros((R, L), xp.complex64)
         for r, (s, m0, m1, _, _, _) in enumerate(js):
