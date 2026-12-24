@@ -5,9 +5,9 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py); the measuring is n
 
   spacings     12 us for the ground beacons of the X channels (962-1024, 1151-1213 MHz); in 1025-1150 MHz aircraft interrogate (12 us X, 36 us Y) and the beacons
                of the Y channels answer (30 us) (Rec. ITU-R M.2013 Table 1; 47 CFR 87.475(b)(6))
-  the bound    k pairs at the wanted spacing where chance makes c of them: (c x spacings asked)^k / k!. c is what the same signal shows at all the other
+  the bound    k pairs at the wanted spacing where chance makes c of them: c^k / k!, times the spacings asked (1 or 3). c is what the same signal shows at all the other
                spacings of 8 to 60 us (at least one pair in them is assumed), so noise peaks and unrelated pulses, however many, are counted as they are. Two
-               pairs of a quiet channel are worth 10^-3 to 10^-3.6, three 10^-5 to 10^-5.7.
+               pairs of a quiet channel are worth 10^-3.1 to 10^-3.6, three 10^-5.3 to 10^-5.8.
   conditions   no third pulse one spacing further, for at least 70 % of the pairs at the spacing (a train of that interval, some of its pulses lost in noise); pulses 1.5 to 5.5 us wide in the median (3.5 +- 0.5 us, measured from 10 dB); their
                carrier within 60 kHz of the channel's centre in the median (a skirt or a neighbour's splatter is not); six pairs and more must not come at one
                constant interval (a radar's double pulse), except at 1350 a second (a beacon keying its identification); and the pairs must not follow each
@@ -24,7 +24,7 @@ import numpy as np
 
 from ...core.dsp import pulse_pairs as pp
 from ...core.events import span_event
-from ..base import Verifier
+from ..base import Verifier, poisson_bound
 
 WAVEFORM_ID = "dme"
 FIRST_HZ, LAST_HZ, STEP_HZ = 962e6, 1213e6, 1e6
@@ -82,7 +82,7 @@ class DmeVerifier(Verifier):
     min_snr_db = 0.0
     min_duration_s = 0.02
     signature = "pairs of equal 3.5 us pulses 12, 30 or 36 us apart as the channel plan has it, on the 1 MHz channel's centre, at irregular instants"
-    false_alarm = ("(c n)^k / k! for k pairs, c the pairs chance makes at one spacing, measured at all other spacings of 8 to 60 us (at least one assumed there), n the spacings asked "
+    false_alarm = ("n c^k / k! for k pairs, c the pairs chance makes at one spacing, measured at all other spacings of 8 to 60 us (at least one assumed there), n the spacings asked "
                    "(1 or 3); pulse width, carrier and irregular arrival are conditions")
     sources = ("Rec. ITU-R M.2013 Annex 1, Table 1", "47 CFR 87.475(b)(6)", "ICAO Annex 10 Vol I 3.5 (via the catalogue)")
     evidence_form = "events"
@@ -92,6 +92,10 @@ class DmeVerifier(Verifier):
 
     def centres(self, em, cand=None):
         return [f for f in super().centres(em, cand) if FIRST_HZ - 1 <= f <= LAST_HZ + 1]
+
+    def bound_events(self, events, search):
+        p = poisson_bound([e.log10_p for e in events], 1)
+        return None if p is None else min(0.0, p + math.log10(search.get("spacings", 1)))
 
     def verify_rows(self, X, fs, rows):
         from ...core.ble.rows import by_length, stack_rows
@@ -109,7 +113,7 @@ class DmeVerifier(Verifier):
         best = None
         for s, q in pp.pairs(p, tuple(want)).items():
             k = len(q.i)
-            lp = min(0.0, k * math.log10(q.chance * len(want)) - math.lgamma(k + 1) / math.log(10)) if k else 0.0
+            lp = k * math.log10(q.chance) - math.lgamma(k + 1) / math.log(10) if k else 0.0
             if best is None or lp < best[0]:
                 best = (lp, s, q)
         lp, s, q = best
@@ -141,7 +145,7 @@ class DmeVerifier(Verifier):
         text = f"{k} pairs {meas['measured_spacing_us']} us apart ({q.chance:.2g} by chance), pulses {w:.1f} us, carrier {f / 1e3:+.0f} kHz from {fc / 1e6:.0f} MHz, {KIND[who]}, {rate:.0f} pairs a second"
         if bad:
             return self.result(None, evidence="not DME: " + "; ".join(bad) + f" ({text})", measurements=meas, events=[], search=size)
-        each = math.log10(q.chance * len(want))
+        each = math.log10(q.chance)
         half = 0.5e-6 * pp.PULSE_US
         ev = [span_event(max(a - half, 0.0), b + half, fc + f, OCCUPIED_HZ, "pulse pair", log10_p=each) for a, b in zip(t, p.t[q.j])]
         pfa = self.bound_events(ev, size)

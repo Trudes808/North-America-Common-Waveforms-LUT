@@ -41,8 +41,8 @@ def test_spacing_and_channel(fc, spacing, who):
 
 def test_how_many_pairs_it_takes():
     lp = [V.verify(emission(_look(T[:k]))).log10_pfa for k in (1, 2, 3, 4)]
-    one = math.log10(3 / 46)
-    assert lp == pytest.approx([one, 2 * one - math.log10(2), 3 * one - math.log10(6), 4 * one - math.log10(24)], abs=0.02) and lp[1] > -4 >= lp[2]
+    one, asked = math.log10(1 / 46), math.log10(3)
+    assert lp == pytest.approx([asked + k * one - math.log10(math.factorial(k)) for k in (1, 2, 3, 4)], abs=0.02) and lp[1] > -4 >= lp[2]
 
 
 def test_refused():
@@ -63,7 +63,7 @@ def test_random_pulses_make_no_pairs_beyond_the_bound():
         p = pp.Pulses(t, rng.uniform(20, 60, 600), np.full(600, 3.5), np.zeros(600), 0.3, 1.0)
         v = V._result(p, 1100e6)
         q = pp.pairs(p)
-        lp.append(min(min(0.0, len(x.i) * math.log10(3 * x.chance) - math.lgamma(len(x.i) + 1) / math.log(10)) if len(x.i) else 0.0 for x in q.values()))
+        lp.append(min(math.log10(3) + len(x.i) * math.log10(x.chance) - math.lgamma(len(x.i) + 1) / math.log(10) if len(x.i) else 0.0 for x in q.values()))
         assert not v.verified
     assert np.mean(np.array(lp) <= -1) <= 0.1 and np.mean(np.array(lp) <= -2) <= 0.02
 
