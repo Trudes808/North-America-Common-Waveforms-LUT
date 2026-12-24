@@ -471,6 +471,20 @@ def group_by_aa(packets: list[LePacket]) -> dict[int, list[LePacket]]:
     return g
 
 
+@lru_cache(maxsize=65536)
+def link_aa_allowed(aa: int) -> bool:
+    """May a link (a connection, a periodic advertising train) have this access address? Core Specification Vol 6 Part B
+    2.1.2: not the advertising one, nor one that differs from it in a single bit; no more than six consecutive zeros or
+    ones; not four equal octets; no more than 24 transitions; at least two transitions in the most significant six bits."""
+    a = int(aa) & 0xFFFFFFFF
+    if bin(a ^ ADV_AA).count("1") <= 1 or len({(a >> s) & 0xFF for s in (0, 8, 16, 24)}) == 1:
+        return False
+    t = (a ^ (a >> 1)) & 0x7FFFFFFF                                      # bit i: bits i and i + 1 differ
+    if bin(t).count("1") > 24 or bin(t >> 26).count("1") < 2:
+        return False
+    return "0" * 6 not in f"{t:031b}"                                    # six equal neighbours: a run of seven
+
+
 def confirmed_links(packets: list[LePacket]) -> dict[int, dict]:
     """{AA: {"packets", "crc_init", "agree"}} for every AA whose DISTINCT PDUs (header + payload differing) imply one
     CRCInit at least twice. Identical copies (an advertiser repeating its PDU, a burst whose inside happens to look like

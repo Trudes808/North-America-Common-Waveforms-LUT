@@ -40,12 +40,30 @@ def target_rate(wid: str, fs_source: float) -> float:
     return max(fs_source, need * 1.05)
 
 
+MAX_FOREIGN_SAMPLES = 6_000_000
+
+
+def test_seconds(wid: str, fs: float) -> float:
+    """A piece long enough for the target's stages to run: 1.3 x what its verifier says it needs, and the length of the
+    target's own test signal where that is affordable (MAX_FOREIGN_SAMPLES at rate fs)."""
+    need = max([1.3 * float(o.min_duration_s) for o in (registry.verifier(wid), registry.demodulator(wid)) if o is not None] + [0.02])
+    return max(need, min(registry.synth(wid).duration_s, MAX_FOREIGN_SAMPLES / fs))
+
+
+test_seconds.__test__ = False              # a helper, not a test
+
+
 def foreign_case(target: str, source: str, rng, snr_db: float = 20.0) -> Case:
     """The frames of `source` at snr_db, centred on `target`'s nominal channel (its worst case: a foreign emission
-    exactly where it looks)."""
+    exactly where it looks). A case shorter than the target needs (test_seconds) is followed by further cases of the
+    source, different frames with their own carrier and timing offsets, until it is long enough (phase 17V: one case in
+    fifteen used to be too short for the verifier it was shown to, which then counted as a pass)."""
     s = registry.synth(source).case(rng, snr_db)
     fs = target_rate(target, s.fs)
-    iq = resample_complex(s.iq, s.fs, fs)
+    parts, want = [s.iq], int(math.ceil(test_seconds(target, fs) * s.fs)) + 1
+    while sum(len(x) for x in parts) < want:
+        parts.append(registry.synth(source).case(rng, snr_db).iq if len(parts) < 8 else parts[len(parts) % 8])
+    iq = resample_complex(np.concatenate(parts) if len(parts) > 1 else s.iq, s.fs, fs)
     return Case(iq, fs, registry.synth(target).fc_hz, registry.synth(target).bw_hz, {"source": source}, snr_db)
 
 

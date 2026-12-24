@@ -21,7 +21,9 @@ False alarm: a window matches when its 24 sign bits and 24 magnitude bits differ
 Under noise or a foreign signal, a sign bit matches with probability r_eff = max(r, 1 - r) and a magnitude bit (always
 1 in the sync) with q_eff = max(q, 1/2), r and q being the fractions of negative and of outer decisions measured in
 the bursts (for an equiprobable 4-level signal or noise both are <= 1/2, and p = V(48, 4) / 2^48 = 10^-9.12; a
-2-level FSK at the outer deviation gives q -> 1 and leaves only the 24 sign bits). N = windows inside bursts x 10
+2-level FSK at the outer deviation gives q -> 1 and leaves only the 24 sign bits). Phase 17V: q is also measured in the
+frames themselves, against each sync's own outer level (payload_outer): the band's threshold, the mean level, hides a
+2-level signal (random 2-FSK at 4800 Bd verified in 8 of 124 trials). N = windows inside bursts x 10
 phases x 2 polarities; P(>= k distinct hits) <= (N p)^k / k!. Timing coincidence: P25 data units are whole numbers
 of 36-dibit microslots (HDU 396, LDU1 / LDU2 864, TDU 72, TDULC 216, TSDU 180 / 288 / 360 dibits), so consecutive
 frames of one transmission start 360 m samples apart; for chance hits that happens within +-3 samples with probability
@@ -198,12 +200,13 @@ def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], int, dict]]:
                     n_windows(b.bt.start[i], b.bt.end[i], P25_SPS, s.P, SYNC_LEN), st))
     hits = [(i, h) for i, (hs, _, _) in enumerate(out) for h in hs]
     if hits:
-        blk = fr.fetch(s.windows([i for i, _ in hits], [h["phase"] for _, h in hits], [h["sym"] for _, h in hits],
-                                 SYNC_LEN + N_AFTER))[0].astype(np.float64)
+        blk = fr.fetch(s.windows([i for i, _ in hits], [h["phase"] for _, h in hits], [h["sym"] - N_NEAR for _, h in hits],
+                                 N_NEAR + SYNC_LEN + N_AFTER))[0].astype(np.float64)
         _measure_from([h for _, h in hits], blk, ~np.isnan(blk))
     return out
 
 
+N_NEAR = 12                                            # symbols on each side of a sync whose levels tell 4 from 2 (payload_outer)
 N_AFTER = 96                                           # symbols after the sync that measure the inner level
 
 
@@ -216,16 +219,20 @@ def _measure_hits(hits: list[dict], soft, thr: list[float], n_after: int = N_AFT
     n_sym = int(soft.shape[1])
     ph = xp.asarray(np.array([h["phase"] for h in hits]))
     sy = xp.asarray(np.array([h["sym"] for h in hits]))
-    idx = sy[:, None] + xp.arange(SYNC_LEN + n_after)[None, :]
-    blk = to_host(soft[ph[:, None], xp.minimum(idx, n_sym - 1)]).astype(np.float64)
-    _measure_from(hits, blk, to_host(idx < n_sym))
+    idx = sy[:, None] + xp.arange(-N_NEAR, SYNC_LEN + n_after)[None, :]
+    blk = to_host(soft[ph[:, None], xp.clip(idx, 0, n_sym - 1)]).astype(np.float64)
+    _measure_from(hits, blk, to_host((idx >= 0) & (idx < n_sym)))
 
 
 def _measure_from(hits: list[dict], blk: np.ndarray, valid: np.ndarray) -> None:
-    """_measure_hits from the hits' symbols on the host ((hits, 24 + n_after) float64 and which of them exist)."""
+    """_measure_hits from the hits' symbols on the host ((hits, N_NEAR + 24 + n_after) float64, from N_NEAR symbols before
+    the sync, and which of them exist)."""
     for h, s, v in zip(hits, blk, valid):
+        near, near_v = np.r_[s[:N_NEAR], s[N_NEAR + SYNC_LEN: 2 * N_NEAR + SYNC_LEN]], np.r_[v[:N_NEAR], v[N_NEAR + SYNC_LEN: 2 * N_NEAR + SYNC_LEN]]
+        s, v = s[N_NEAR:], v[N_NEAR:]
         outer = float(np.mean(s[:SYNC_LEN] * FS_SYMBOLS * h["pol"]) / 3.0)
         h["dev_outer_hz"] = outer
+        h["n_pay"], h["n_out"] = (int(near_v.sum()), int((np.abs(near[near_v]) >= 2.0 / 3.0 * outer).sum())) if outer > 0 else (0, 0)
         rest = s[SYNC_LEN:][v[SYNC_LEN:]] * h["pol"]
         z = rest * (3.0 / outer) if outer > 0 else rest
         inner = np.abs(rest[np.abs(z) < 2.0])
@@ -248,10 +255,24 @@ def window_log10_p(q: float, r: float, max_err: int = SYNC_MAX_ERR) -> float:
     return math.log10(max(tot, 1e-300))
 
 
-def band_log10_p(st: dict) -> float:
+def band_log10_p(st: dict, hits: list[dict] | None = None) -> float:
     """window_log10_p at the band's measured slicer statistics (search()'s third value): q_eff = max(q of the phases,
-    1/2), r_eff = the largest max(r, 1 - r) of the phases. A hit's own term (its Event.log10_p) is this + log10 2."""
-    return window_log10_p(max(st["q"] + [0.5]), max(max(v, 1 - v) for v in st["r"]))
+    1/2, payload_outer of the hits kept), r_eff = the largest max(r, 1 - r) of the phases. A hit's own term (its Event.log10_p) is this + log10 2."""
+    return window_log10_p(max(st["q"] + [0.5, payload_outer(hits) if hits else 0.5]), max(max(v, 1 - v) for v in st["r"]))
+
+
+def payload_outer(hits: list[dict]) -> float:
+    """The probability with which a symbol of the frames themselves reads as an outer one (phase 17V): the fraction of the
+    N_NEAR symbols on each side of every sync whose level is at least 2/3 of that sync's own outer level (2 of the 3 : 1
+    scale), less one standard error, at least 1/2. Only the nearest ones: a 2-level signal of nearly the same rate drifts
+    through its symbols, and farther off its transitions would pass for inner levels. C4FM data sit on four levels (TIA-102.BAAA-A 9.2), half of them inner: 1/2. A 2-level
+    signal has only the one level, which its sync-like stretch shows as `outer` too: about 1, and the 24 magnitude bits of
+    the sync say nothing. (The slicer's threshold is the mean level of the band, which cuts a 2-level signal in half: its q
+    does not see this.) No payload at all: 1."""
+    n = sum(int(h.get("n_pay", 0)) for h in hits)
+    if n < SYNC_LEN:
+        return 1.0
+    return min(max(sum(int(h.get("n_out", 0)) for h in hits) / n - 0.5 / math.sqrt(n), 0.5), 1.0)
 
 
 def frame_structure(hits: list[dict], start: np.ndarray, end: np.ndarray) -> dict:
@@ -355,7 +376,7 @@ class P25Phase1Verifier(fr.DeviceRows, Verifier):
                  "with outer deviation 1000-2800 Hz (nominal +-1800 / +-600 Hz); sync spacing on the 36-dibit microslot grid")
     false_alarm = ("union bound P(>= k frames) <= (N p)^k / k!, N = 24-symbol windows inside bursts x 10 phases x 2 "
                    "polarities, p = P(<= 4 of 48 bits differ) with sign bits matching w.p. max(r, 1 - r) and magnitude "
-                   "bits w.p. max(q, 1/2) measured on the bursts (V(48,4) / 2^48 = 10^-9.1 for 4-level C4FM or noise); "
+                   "bits w.p. max(q, 1/2) measured on the bursts and on the symbols around each sync against its own outer level (V(48,4) / 2^48 = 10^-9.1 for 4-level C4FM or noise); "
                    "x C(k - 1, m) (7 / 360)^m for m spacings on the microslot grid; measured: best window 7 errors on 200 "
                    "noise records of 0.5 s (9.5 M windows), 5 on POCSAG / FLEX frames (2-level FSK, q 0.74-0.86), >= 7 on "
                    "the other waveforms at 20 dB")
@@ -387,8 +408,8 @@ class P25Phase1Verifier(fr.DeviceRows, Verifier):
     def _result(self, fe, hits, n_win, st, fc):
         good = [h for h in hits if OUTER_RANGE_HZ[0] <= h.get("dev_outer_hz", 0.0) <= OUTER_RANGE_HZ[1]]
         k = len(good)
-        q_eff = max(st["q"] + [0.5])
-        lp = band_log10_p(st)
+        q_eff = max(st["q"] + [0.5, payload_outer(good) if good else 0.5])
+        lp = band_log10_p(st, good)
         fstruct = frame_structure(good, fe.start, fe.end)
         events = hit_events(fe, good, fc, lp)
         size = {"n": int(n_win), "log10_p": lp}

@@ -31,6 +31,11 @@ is the same comb at the same positions: in a TDD band a CP-OFDM uplink is not cl
 one is (the downlink has no Zadoff-Chu comb). Every pattern symbol holds >= 1/4 of the mean evidence (one strong SRS
 symbol plus chance is not a slot).
 
+What separates it from a clock or a comb of lines about 30 kHz apart (phase 17V: a real clock line verified in two
+recordings, synthetic ones down to 10^-439): in a PUSCH only the DM-RS symbols leave every second subcarrier empty, the
+symbols between them carry data on all of them (TS 38.211 6.3.1.6, 6.4.1.1.3). uplink_rx.contrast_many measures it on every
+match that would verify against noise; the ten uplink finds of the recordings keep their bounds.
+
 What separates it from lte_ul: the comb (an LTE PUSCH DM-RS fills every subcarrier: it fails the comb test, and the
 comb low-PAPR test does not count without the comb); the positions (an LTE SRS is one comb symbol per subframe, at
 its end: no pattern of two); the NR length-6 / 12 / 18 / 24 tables. Residual: an LTE uplink with ul-DMRS-IFDMA
@@ -71,7 +76,7 @@ def match_events(res: N.NrSearch) -> list[Event]:
     """One Event per pattern match of the search (times relative to the band cut, absolute frequencies): kind "slot",
     log10_p its own p, group its class, stats what classes_bound reads."""
     return [Event(r["t0_s"], r["t1_s"], r["f_lo_hz"], r["f_hi_hz"], kind="slot", log10_p=r["log10_p"], group=r["cls"],
-                  stats={"cls": r["cls"], "k": r["k"], "x": r["x"]}) for r in res.records]
+                  stats={"cls": r["cls"], "k": r["k"], "x": r["x"], "xc": r.get("xc")}) for r in res.records]
 
 
 def measurements(res: N.NrSearch, fc_hz: float, ppm=None, pcis=()) -> dict:
@@ -122,7 +127,9 @@ class NrUlVerifier(Verifier):
         "Per class (SCS, form, pattern length k): N_k = sum over segments, first symbols and the 13 patterns of "
         "prod(2 x hypotheses of each symbol) x (30 x 2^k same group | 60^k group hopping | 1 comb only); "
         "log10 Pfa = min over classes of log10 N_k + log10 P(Erlang(k) > the class's best sum) + log10(classes "
-        "searched, <= 18). MEASURED (2026-12-19): 300 noise records and 200 with every symbol searched (comb form on): "
+        "searched, <= 18). That is the bound for noise; each match's term is the weaker of it and of the one for lines that are "
+        "there all the time (phase 17V, uplink_rx.contrast_many): the comb the DM-RS leaves empty must be filled by data in the "
+        "symbols between (and empty again beyond the slot), x segments x first symbols x patterns x 2 x allocations. MEASURED (2026-12-19): 300 noise records and 200 with every symbol searched (comb form on): "
         "0 verified, lowest bound 0.0; the 13 other synthetic waveforms at 20 dB, 5 cases each: 0 verified, lowest 0.0 "
         "(before the comb-spread condition the comb form verified 8 narrowband FSK / FM waveforms: a tone on one comb); "
         "LTE uplink frames incl. SRS, 40 cases at 10 and 25 dB: 0 verified, lowest 0.0; real downlink boxes: 0 verified; "

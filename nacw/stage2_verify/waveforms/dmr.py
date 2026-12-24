@@ -30,7 +30,9 @@ Constants (each with its sources):
   * P25 frame sync 5575F5FF77FF (TIA-102.BAAA; nacw stage2 / stage3 p25_phase1), used only for the veto.
 
 False alarm. One window = the 48 hard bits (24 symbols) at one symbol position and one of the 10 phases; the model
-takes its bits as fair coins: it matches a pattern within e = SYNC_MAX_ERR errors with p = V(48, e) / 2^48
+takes its bits as fair coins (phase 17V: the 24 outer bits match with probability q, the outer fraction measured in the
+bursts' own payload against the sync's level, payload_outer: 1/2 for 4FSK data, about 1 for a 2-level signal, whose syncs
+are then worth their 24 sign bits only; random 2-FSK at 4800 Bd verified in 35 of 124 trials before): it matches a pattern within e = SYNC_MAX_ERR errors with p = V(48, e) / 2^48
 (log10 p = -8.2 for e = 5). N = symbol positions of the whole record x 10 phases, 9 patterns. Two statistics, each
 a union bound:
   any position     P(>= k hits) <= (9 N p)^k / k!                                    (log10_pattern_pfa)
@@ -40,7 +42,7 @@ a union bound:
                    family (BS 2, MS 3, direct mode 4)
 log10_pfa = min of the two + log10 2 (both are tested); typical: 6 BS data syncs on the grid in 1 s, -30.4; two
 syncs in 0.45 s, -8.2 on the grid (-5.8 anywhere). At least MIN_HITS = 2 syncs are required (one sync alone is never verified, whatever the
-record length). The measured outer deviation of a hit (1100-2900 Hz) gates it, a measurement not counted.
+record length), and at least half of the syncs must share a slot grid (bound_of). The measured outer deviation of a hit (1100-2900 Hz) gates it, a measurement not counted.
 Measured (2026-12): on noise the outer bit is 1 with probability 0.30 and adjacent signs correlate by 0.09, so the
 fair-coin model is conservative: no (window, pattern) pair within 10 errors among 1.9e7 (model 3.1e-5 each, ~590
 expected), 5e-8 per pair within 11 (model 1.1e-4); 0 hits (<= 5 errors) in 200 noise records of 0.45 s (model
@@ -62,7 +64,7 @@ from ...core.dsp.correlate import hard_pattern_search
 from ...core.dsp.filters import fir_filter, moving_sum, rrc_taps
 from ...core.dsp.fsk import FskFront, fsk_front_end, phases_soft
 from ...core.events import burst_index, span_event
-from ..base import LOG10_2, Verifier, log10_pattern_p, log10_pattern_pfa
+from ..base import LOG10_2, Verifier, log10_pattern_p, log10_poisson_tail
 
 WAVEFORM_ID = "dmr"
 
@@ -203,6 +205,9 @@ def search(fe: FskFront, max_err: int = SYNC_MAX_ERR) -> tuple[list[dict], dict]
         vals = to_host(xp.abs(f[xp.asarray(c0)]).mean(axis=1))
         for h, v in zip(hits, vals):
             h["dev_hz"] = float(v)
+        at = np.array([h["sym"] for h in hits])[:, None] - NEAR_SYMBOLS + np.arange(SYNC_SYMBOLS + 2 * NEAR_SYMBOLS)[None, :]
+        blk = to_host(soft[xp.asarray(np.array([h["phase"] for h in hits]))[:, None], xp.asarray(np.clip(at, 0, n_sym - 1))])
+        count_payload(hits, np.where((at >= 0) & (at < n_sym), blk, np.nan))
     return hits, info
 
 
@@ -229,10 +234,11 @@ def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], dict]]:
     hs = [(i, h) for i, (hits, _) in enumerate(out) for h in hits]
     if hs:
         row, at = [i for i, _ in hs], np.array([h["sample"] for _, h in hs], dtype=np.int64)
-        v = np.concatenate(fr.fetch(*(fr.take_samples(b.f, row, at + DMR_SPS // 2 - d, b.n, SYNC_SYMBOLS, DMR_SPS) for d in (1, 0))),
-                           axis=1)
-        for (_, h), x in zip(hs, np.abs(v).mean(axis=1)):
+        *v, blk = fr.fetch(*(fr.take_samples(b.f, row, at + DMR_SPS // 2 - d, b.n, SYNC_SYMBOLS, DMR_SPS) for d in (1, 0)),
+                           s.windows(row, [h["phase"] for _, h in hs], [h["sym"] - NEAR_SYMBOLS for _, h in hs], SYNC_SYMBOLS + 2 * NEAR_SYMBOLS))
+        for (_, h), x in zip(hs, np.abs(np.concatenate(v, axis=1)).mean(axis=1)):
             h["dev_hz"] = float(x)
+        count_payload([h for _, h in hs], blk)
     return out
 
 
@@ -269,6 +275,40 @@ def _merge(ph, pat, k, err, p25_sym, info: dict) -> list[dict]:
     return hits
 
 
+NEAR_SYMBOLS = 12                     # payload symbols on each side of a sync whose levels are measured (count_payload)
+
+
+def count_payload(hits: list[dict], blk: np.ndarray) -> None:
+    """n_pay, n_out of every hit from the symbols around its sync ((hits, 24 + 2 NEAR_SYMBOLS) float Hz, NaN outside the
+    record): the payload symbols measured and those at 2/3 of the sync's own outer level or more. Only the nearest ones:
+    a 2-level signal of nearly the same rate drifts through its symbols, and away from the sync its transitions would pass
+    for inner levels (1.5 % off: 0.36 symbols over the sync, as much again over these)."""
+    a = np.abs(np.delete(np.asarray(blk, dtype=np.float64), np.arange(NEAR_SYMBOLS, NEAR_SYMBOLS + SYNC_SYMBOLS), axis=1))
+    for h, x in zip(hits, a):
+        ok = ~np.isnan(x)
+        h["n_pay"], h["n_out"] = int(ok.sum()), int((x[ok] >= 2.0 / 3.0 * h["dev_hz"]).sum())
+
+
+def payload_outer(hits: list[dict]) -> float:
+    """The probability with which a payload symbol of these bursts reads as an outer one (phase 17V): the fraction measured,
+    less one standard error, at least 1/2. 4FSK data sit on four levels (TS 102 361-1 10.2.2), half of them inner: 1/2. A
+    2-level signal has one level, outer everywhere: about 1. No payload: 1."""
+    n = sum(int(h.get("n_pay", 0)) for h in hits)
+    if n < SYNC_SYMBOLS:
+        return 1.0
+    return min(max(sum(int(h.get("n_out", 0)) for h in hits) / n - 0.5 / math.sqrt(n), 0.5), 1.0)
+
+
+def sync_log10_p(q: float = 0.5, max_err: int = SYNC_MAX_ERR) -> float:
+    """log10 P(one window matches one pattern within max_err of its 48 bits): 24 fair sign bits, 24 outer bits that match
+    with probability q (q = 1/2: log10_pattern_p(48, e))."""
+    if q <= 0.5:
+        return log10_pattern_p(48, max_err)
+    n = SYNC_SYMBOLS
+    tot = sum(math.comb(n, a) * 0.5 ** n * math.comb(n, b) * (1 - q) ** b * q ** (n - b) for a in range(max_err + 1) for b in range(max_err + 1 - a))
+    return math.log10(max(tot, 1e-300))
+
+
 def grid_cluster(hits: list[dict], tol: int = GRID_TOL_SAMPLES) -> tuple[list[int], str]:
     """Indices of the largest set of hits of one family lying on one 30 ms grid (within +-tol samples), and the
     family. Ties: the earliest anchor."""
@@ -287,11 +327,25 @@ def grid_cluster(hits: list[dict], tol: int = GRID_TOL_SAMPLES) -> tuple[list[in
     return best, fam
 
 
-def bounds(n_win: int, n_samples: int, k_any: int, k_grid: int, family: str, max_err: int = SYNC_MAX_ERR) -> dict:
-    """The two union bounds of the module docstring (log10) and the one reported."""
-    lp = log10_pattern_p(48, max_err)
+def on_grids(hits: list[dict]) -> int:
+    """How many of the syncs share a 30 ms grid with another one of their family, whichever grid (the largest cluster, then
+    the largest of the rest ...)."""
+    rest, n = list(hits), 0
+    while len(rest) >= 2:
+        members, _ = grid_cluster(rest)
+        if len(members) < 2:
+            break
+        n += len(members)
+        rest = [h for i, h in enumerate(rest) if i not in set(members)]
+    return n
+
+
+def bounds(n_win: int, n_samples: int, k_any: int, k_grid: int, family: str, max_err: int = SYNC_MAX_ERR, lp: float | None = None) -> dict:
+    """The two union bounds of the module docstring (log10) and the one reported; lp: log10 p of one window and pattern
+    (sync_log10_p at the payload's outer fraction; default: fair bits)."""
+    lp = log10_pattern_p(48, max_err) if lp is None else float(lp)
     n_pat = len(SYNC_NAMES)
-    out = {"any": log10_pattern_pfa(48, max_err, max(n_win, 1), max(k_any, 1), n_pat) if k_any else 0.0, "grid": 0.0}
+    out = {"any": log10_poisson_tail(math.log10(max(float(n_win), 1.0) * n_pat) + lp, max(k_any, 1)) if k_any else 0.0, "grid": 0.0}
     if k_grid >= 1:
         n_slots = max(1, int(math.ceil(n_samples / SLOT_SAMPLES)))
         m = n_slots * (2 * GRID_TOL_SAMPLES + 1)
@@ -323,25 +377,30 @@ def burst_offset_hz(fe: FskFront, sample: int) -> float:
     return float(fe.f_off) + (float(np.mean(fe.dc)) if len(fe.dc) else 0.0)
 
 
-def hit_events(fe: FskFront, hits: list[dict], fc: float) -> list:
-    """One Event per kept sync: its burst, its carrier, OCCUPIED_HZ wide, the any-position term HIT_LOG10_P, stats =
+def hit_events(fe: FskFront, hits: list[dict], fc: float, log10_p: float = HIT_LOG10_P) -> list:
+    """One Event per kept sync: its burst, its carrier, OCCUPIED_HZ wide, the any-position term (HIT_LOG10_P for fair bits), stats =
     EVENT_KEYS of the hit (DmrVerifier.bound_events reads sample / family)."""
     out = []
     for h in hits:
         a, b = burst_span(fe, h["sample"])
         out.append(span_event(a / fe.fs, b / fe.fs, fc + burst_offset_hz(fe, h["sample"]), OCCUPIED_HZ, "burst",
-                              log10_p=HIT_LOG10_P, stats={k: h[k] for k in EVENT_KEYS if k in h}))
+                              log10_p=log10_p, stats={k: h[k] for k in EVENT_KEYS if k in h}))
     return out
 
 
 def bound_of(events: list, search: dict) -> float | None:
     """`bounds` over these syncs: k of them, the largest one-family 30 ms grid cluster among them, with the windows and
-    record length of the whole search; None for no sync."""
+    record length of the whole search; None for no sync. Phase 17V: 0 (no evidence) when fewer than half of two or more syncs
+    share a 30 ms grid with another: every burst of a DMR carrier sits in a slot of its frame (TS 102 361-1 4.2.2), and a
+    timing of 1 in 111 is met by chance by a pair here and there, not by most."""
     if not events:
         return None
     hs = [dict(e.stats) for e in events]
+    if len(hs) >= MIN_HITS and 2 * on_grids(hs) < len(hs):
+        return 0.0
     members, fam = grid_cluster(hs)
-    return bounds(int(search.get("n", 1)), int(search.get("n_samples", 0)), len(hs), len(members), fam)["pfa"]
+    return bounds(int(search.get("n", 1)), int(search.get("n_samples", 0)), len(hs), len(members), fam,
+                  lp=search.get("log10_p"))["pfa"]
 
 
 class DmrVerifier(fr.DeviceRows, Verifier):
@@ -357,7 +416,7 @@ class DmrVerifier(fr.DeviceRows, Verifier):
     signature = (f"48-bit burst sync (BS / MS voice and data, MS RC, direct mode TS1 / TS2; <= {SYNC_MAX_ERR} of 48 dibit bits) "
                  "at 4800 sym/s 4FSK, outer deviation 1100-2900 Hz (nominal 1944), syncs on a 30 ms slot grid")
     false_alarm = ("union bounds over every 48-bit window of the record x 10 phases x 9 patterns, fair-coin bits, p = "
-                   "V(48, 5) / 2^48: P(>= k hits) <= (9 N p)^k / k!, and for k hits on one 30 ms grid (+-6 samples, the "
+                   "V(48, 5) / 2^48 (the 24 outer bits: at the outer fraction of the bursts' own payload): P(>= k hits) <= (9 N p)^k / k!, and for k hits on one 30 ms grid (+-6 samples, the "
                    "anchor's family) (9 N p) (n_f M p)^(k-1) / (k-1)!; min of the two + log10 2; at least 2 syncs. "
                    "Measured: noise matches far below the model (0 of 1.9e7 window x pattern pairs within 10 errors, model 3.1e-5 "
                    "each), 0 hits in "
@@ -393,13 +452,16 @@ class DmrVerifier(fr.DeviceRows, Verifier):
             h["on_grid"] = i in members
         n_win = int(info["windows"])
         k = len(good)
-        events = hit_events(fe, good, fc)
-        size = {"n": n_win, "n_samples": int(fe.n)}
+        q = payload_outer(good) if good else 0.5
+        lp = sync_log10_p(q)
+        events = hit_events(fe, good, fc, log10_p=lp + math.log10(len(SYNC_NAMES)))
+        size = {"n": n_win, "n_samples": int(fe.n), "log10_p": lp}
         meas = {"carrier_offset_hz": round(fe.f_off), "sync_hits": len(hits), "syncs_kept": k, "on_grid": len(members),
                 "family": fam or None, "windows": n_win, "bursts": int(len(fe.start)),
                 "syncs": {n: sum(1 for h in good if h["sync"] == n) for n in SYNC_NAMES if any(h["sync"] == n for h in good)},
                 "sync_errors": [h["n_err"] for h in good[:16]], "symbol_rate_hz": DMR_SYM_RATE}
         if good:
+            meas["payload_outer_fraction"], meas["window_log10_p"] = round(q, 3), round(lp, 2)
             meas["deviation_hz"] = round(float(np.median([h["dev_hz"] for h in good])))
         grid = [good[i] for i in members]
         if len(grid) >= 2:

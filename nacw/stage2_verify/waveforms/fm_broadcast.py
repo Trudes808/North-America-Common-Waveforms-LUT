@@ -24,11 +24,21 @@ pilot term when the window event is in the set and the RDS term over the chains 
 False alarm (log10_pfa = pilot term + RDS term, independent spectral regions of the MPX under noise):
   * pilot: a periodogram bin of Gaussian noise is exponential (chi-square, 2 degrees of freedom), so
     P(max of n bins > r x mean) <= n e^-r, n = the bins searched (zero-padded bins counted as independent:
-    conservative). A 19.000 kHz tone from something that is not a broadcast station is not noise: the term is
-    floored at 1e-12 (PILOT_LOG10_FLOOR). Measured (0.6 s records): on 1000 noise seeds P(max ratio > 8) = 0.005
+    conservative), floored at 1e-12 (PILOT_LOG10_FLOOR). Measured (0.6 s records): on 1000 noise seeds P(max ratio > 8) = 0.005
     and P(> 10) = 0.001 against the bound's 0.0094 and 0.0013 (28 bins searched); the strongest term was -1.06 on 50
     noise records of the negative set and -1.53 on the other eleven waveforms' frames at 20 dB on the FM channel
     (3 records each); the RDS term stayed 0 on all of them (no chain of 3 blocks).
+  * a line of another origin (phase 17V; periodic noise, a clock, a chirp under the discriminator): noise is not the
+    alternative there, so the pilot is held against what 47 CFR 73 fixes about it, whatever its strength over the noise:
+    the only line of the stereo guard band (16-22 kHz holds nothing but the pilot, 73.322(a): a second line as strong
+    excludes it), at 19 kHz +- 2 Hz, injecting 8 to 10 % of 75 kHz, on a carrier at the centre of a 200 kHz channel
+    (73.201, 73.1545: +- 2 kHz) that is on the air all the time (its power steady from millisecond to millisecond). line_log10_p: the
+    chance that one line meets the three numbers when its place in the guard band, the logarithm of its level (over
+    LEVEL_DECADES) and its carrier's place in the channel are anybody's: 10^-4.4 for a station in the noise, 10^-5.6 for a
+    clean one, which has to meet them more closely. A condition, not a term of log10_pfa: a pilot that fails it is no
+    evidence at all, and the bound of one that meets it stays the statement about noise it always was, because the pipeline
+    multiplies it by the channels searched, which says how often noise was asked and nothing about lines. So 10^-12 in the
+    evidence of a station known by its pilot alone means "not noise", and 10^-4.4 to 10^-5.6 "not another line".
   * RDS: a 26-bit window of random bits has its syndrome equal to one given offset word with p = 2^-10; a chain of
     m blocks in a valid cyclic order has p = s(m) 2^-10m, s(m) = the number of valid offset sequences of length m
     (5 starts, two choices after B). For the disjoint chains found, P <= prod_i (N s(m_i) 2^-10 m_i), N = windows
@@ -69,6 +79,14 @@ PILOT_HZ = 19e3
 PILOT_SEARCH_HZ = 6.0               # 73.322: 19 kHz +- 2 Hz; the rest absorbs a receiver clock error up to ~200 ppm
 PILOT_FLOOR_BAND = ((16.0e3, 18.6e3), (19.4e3, 22.0e3))       # the stereo guard band around the pilot
 PILOT_LOG10_FLOOR = -12.0
+PILOT_TOL_HZ = 2.0                  # 73.322(a)(3)
+CLEAN_RATIO_S = 1500.0              # pilot over the guard band's noise, per second of the window, from which a station is clean
+#   (weak, clean): a weak station's demodulated level is lowered, and its mean frequency moved, by the discriminator's noise
+LEVEL_PCT = ((1.0, 12.0), (6.0, 12.0))         # injection, per cent of 75 kHz (8 to 10 by the rule)
+CARRIER_TOL_HZ = (15e3, 5e3)                   # mean of the discriminator about the channel's centre (programme, neighbours)
+LEVEL_DECADES = 4.0                 # a line of any level: 0.01 to 100 %
+STEADY = 0.05                       # weakest / strongest millisecond of the window (power in the channel): FM has a constant envelope and
+STEADY_BLOCK_S = 1e-3               # a station never stops; 0.21 at least on the recordings' stations, 10^-3 on Bluetooth LE bursts
 MPX_FS = 228e3                      # nominal multiplex rate (4 x 57 kHz)
 RDS_DECIM = 6                       # 57 kHz baseband decimated to ~38 kHz (32 samples per bit)
 RDS_CLOCK_OFFSETS = 32              # bit-clock offsets tried (1/32 bit apart), chosen on |soft| only
@@ -85,6 +103,7 @@ class FmFront:
     fs_in: float
     f_off: float                    # carrier offset (mean of the discriminator), Hz
     peak_dev_hz: float              # 99.9th percentile of |discriminator - mean|
+    steady: float = 1.0             # power of the weakest over the strongest millisecond of the window
 
 
 @dataclass
@@ -96,13 +115,15 @@ class FmRows:
     fs_in: float
     f_off: np.ndarray               # (B,) host float64
     peak_dev_hz: np.ndarray         # (B,) host float64
+    steady: np.ndarray = None       # (B,) host float64
 
     def row(self, b: int) -> FmFront:
-        return FmFront(self.mpx[b], self.fs_mpx, self.fs_in, float(self.f_off[b]), float(self.peak_dev_hz[b]))
+        return FmFront(self.mpx[b], self.fs_mpx, self.fs_in, float(self.f_off[b]), float(self.peak_dev_hz[b]),
+                       1.0 if self.steady is None else float(self.steady[b]))
 
     @classmethod
     def of(cls, fe: FmFront) -> "FmRows":
-        return cls(fe.mpx[None, :], fe.fs_mpx, fe.fs_in, np.array([fe.f_off]), np.array([fe.peak_dev_hz]))
+        return cls(fe.mpx[None, :], fe.fs_mpx, fe.fs_in, np.array([fe.f_off]), np.array([fe.peak_dev_hz]), np.array([fe.steady]))
 
 
 def front_end(iq, fs: float) -> FmFront:
@@ -120,13 +141,16 @@ def front_end_rows(X, fs: float) -> FmRows:
     mpx = (f - off.astype(xp.float32)[:, None]).astype(xp.float32)
     if mpx.shape[-1] >= 16:
         pk = row_percentiles(xp.abs(mpx[:, ::4]), (99.9,))[0].astype(xp.float64)
-        h = to_host(xp.stack([off, pk]))
-        f_off, pkh = h[0], h[1]
+        nb = max(1, min(int(STEADY_BLOCK_S * fs), int(y.shape[1])))
+        yb = y[:, : int(y.shape[1]) // nb * nb].reshape(int(y.shape[0]), -1, nb)
+        pw = (yb.real ** 2 + yb.imag ** 2).mean(axis=2)
+        h = to_host(xp.stack([off, pk, (pw.min(axis=1) / xp.maximum(pw.max(axis=1), np.float32(1e-30))).astype(xp.float64)]))
+        f_off, pkh, steady = h
     else:
-        f_off, pkh = to_host(off), np.zeros(int(X.shape[0]))
+        f_off, pkh, steady = to_host(off), np.zeros(int(X.shape[0])), np.zeros(int(X.shape[0]))
     m, fs_m = resample_to(mpx, fs, MPX_FS, method="poly")
     return FmRows(m.astype(xp.float32), float(fs_m), float(fs), np.asarray(f_off, dtype=np.float64),
-                  np.asarray(pkh, dtype=np.float64))
+                  np.asarray(pkh, dtype=np.float64), np.asarray(steady, dtype=np.float64))
 
 
 # ------------------------------------------------------------------------------------------ helpers
@@ -167,12 +191,13 @@ def _line_rows(x, fs: float, f_lo: float, f_hi: float, floor_bands, pad: int = 2
         ka, kb = int(math.ceil(a / df)), int(math.floor(b / df))
         fl.append(np.arange(ka, kb + 1) % nfft)
     fidx = np.concatenate(fl)
-    med = xp.median(P[:, xp.asarray(fidx)], axis=1)
+    Pf = P[:, xp.asarray(fidx)]
+    med, top = xp.median(Pf, axis=1), Pf.max(axis=1)                                      # the floor, the strongest other line
     nb3 = P.shape[1] if not cplx else nfft
     p3 = P[rows[:, None], (kk[:, None] + xp.asarray([-1, 0, 1])[None, :]) % nb3]          # (B, 3)
     xk = X[rows, kk]
     h = to_host(xp.concatenate([kk.astype(xp.float64)[:, None], med[:, None], p3,
-                                xk.real.astype(xp.float64)[:, None], xk.imag.astype(xp.float64)[:, None]], axis=1))
+                                xk.real.astype(xp.float64)[:, None], xk.imag.astype(xp.float64)[:, None], top[:, None]], axis=1))
     out = []
     nbins = len(k)
     for r in range(B):
@@ -184,7 +209,7 @@ def _line_rows(x, fs: float, f_lo: float, f_hi: float, floor_bands, pad: int = 2
         xr = complex(float(h[r, 5]), float(h[r, 6]))
         amp = 4.0 * abs(xr) / n                           # Hann coherent gain 0.5: a cosine of amplitude A peaks at A n / 4
         out.append({"freq": (fk + dk) * df, "ratio": p0 / max(floor, 1e-30), "n_bins": nbins, "amp": amp,
-                    "phase": math.atan2(xr.imag, xr.real), "df": df})
+                    "phase": math.atan2(xr.imag, xr.real), "df": df, "other": float(h[r, 7]) / max(floor, 1e-30)})
     return out
 
 
@@ -386,6 +411,25 @@ def search_rows(fr: FmRows) -> list[dict]:
     return outs
 
 
+def line_log10_p(pl: dict, f_off: float, steady: float, seconds: float) -> tuple[float, str]:
+    """(log10 of the chance that a line of another origin is taken for this pilot, why it is no pilot): see the module
+    docstring. pl: the line (_line), f_off: the carrier against the channel's centre, steady: the power's evenness, seconds:
+    the window. 0.0 with the reason when it does not meet a number of 47 CFR 73."""
+    clean = int(pl["ratio"] >= CLEAN_RATIO_S * seconds)
+    tol = PILOT_TOL_HZ + (0.1 if clean else 0.3) / max(seconds, 1e-3)          # and what the window resolves
+    lo, hi = LEVEL_PCT[clean]
+    pct, car = 100.0 * pl["amp"] / 75e3, CARRIER_TOL_HZ[clean]
+    why = (f"another line of the guard band is {pl['other'] / pl['ratio']:.2g} times as strong" if pl["other"] >= pl["ratio"] else
+           f"{pl['freq'] - PILOT_HZ:+.1f} Hz off" if abs(pl["freq"] - PILOT_HZ) > tol else
+           f"injection {pct:.2g} %" if not lo <= pct <= hi else
+           f"the carrier is {f_off / 1e3:+.0f} kHz off the channel" if abs(f_off) > car else
+           "the signal is not there all the time" if steady < STEADY else "")
+    if why:
+        return 0.0, why
+    guard = sum(b - a for a, b in PILOT_FLOOR_BAND)
+    return math.log10(2 * tol / guard) + math.log10(math.log10(hi / lo) / LEVEL_DECADES) + math.log10(2 * car / CHANNEL_HZ), ""
+
+
 def rds_term(log10_ps, n_windows: int) -> float:
     """The RDS term over chains whose own terms are log10_ps (log10 s(m) 2^-10m each): prod_i N s(m_i) 2^-10 m_i,
     N = windows x clock hypotheses of the whole search (each term capped at 1); 0 for no chain."""
@@ -438,11 +482,14 @@ class FmBroadcastVerifier(Verifier):
     signature = ("19 kHz +- 6 Hz pilot line in the FM-demodulated multiplex (exponential bin tail x bins searched) with its "
                  "level and the 38 / 57 kHz suppressed carriers as its harmonics; RDS block sync: >= 3 offset-word "
                  "syndromes A B C|C' D 26 bits apart in cyclic order at 1187.5 bit/s")
-    false_alarm = ("pilot: n_bins x e^-ratio (periodogram bin of noise is exponential), floored at 1e-12; measured on 1000 "
+    false_alarm = ("pilot: n_bins x e^-ratio (periodogram bin of noise is exponential), floored at 1e-12, a statement about noise; and "
+                   "the condition that no line of another origin explains it: the only line of the 16-22 kHz guard band, at 19 kHz "
+                   "+- 2 Hz, with a pilot's injection, on a steady carrier at the centre of a 200 kHz channel (met by chance by one "
+                   "line in 10^4.4, in 10^5.6 for a clean station: the ceiling of a pilot alone); measured on 1000 "
                    "noise seeds P(ratio > 8) = 0.005 vs bound 0.0094; strongest term -1.06 on 50 noise records, -1.53 on the "
                    "other eleven waveforms at 20 dB; RDS: prod over disjoint chains of N s(m) 2^-10m, N = 26-bit windows x 2 "
                    "clock hypotheses (no chain of 3 on any negative record); the two terms add (independent bands)")
-    sources = ("47 CFR 73.322", "IEC 62106 / NRSC-4-A (RDS / RBDS) 1.1-1.6, Annexes A-C", "gr-rds lib/constants.h")
+    sources = ("47 CFR 73.322, 73.201, 73.1545, 73.1570", "IEC 62106 / NRSC-4-A (RDS / RBDS) 1.1-1.6, Annexes A-C", "gr-rds lib/constants.h")
 
     evidence_form = "events"            # a window event for the pilot (its term) + one event per RDS block chain
     occupied_hz = CHANNEL_HZ
@@ -481,9 +528,10 @@ class FmBroadcastVerifier(Verifier):
         """The VerifyResult of one row (its front end fe, its search dict r, n samples at fs)."""
         pl = r["pilot"]
         chains = r["chains"]
-        l_pilot = pl["log10_pfa"] if pl else 0.0
+        l_line, why = line_log10_p(pl, fe.f_off, fe.steady, n / fs) if pl else (0.0, "")
+        l_pilot = pl["log10_pfa"] if pl and not why else 0.0           # noise; a line of another origin is excluded by `why`
         l_rds = rds_log10_pfa(chains, r["n_windows"])
-        events = [self.window_event(fc, 0.0, n / fs, log10_p=l_pilot)] if pl else []
+        events = [self.window_event(fc, 0.0, n / fs, log10_p=l_pilot)] if pl and not why else []
         events += chain_events(chains, r["rds"], fe.fs_mpx, fc)
         size = {"n_windows": int(r["n_windows"]), "n": int(r["n_windows"]) * RDS_CLOCK_HYP}
         pfa = self.bound_events(events, size)
@@ -496,14 +544,15 @@ class FmBroadcastVerifier(Verifier):
                 "lmr_38k_offset_hz": r.get("lmr_38k_offset_hz"), "rds_57k_offset_hz": r["rds"].get("rds_57k_offset_hz") if chains else None,
                 "rds_blocks": n_blocks, "rds_chains": [len(seq) for _, seq in chains][:12], "rds_windows": r["n_windows"],
                 "rds_bit_rate": RDS_BIT_RATE, "rds_eye": r["rds"].get("rds_eye"),
-                "log10_pfa_pilot": round(l_pilot, 2), "log10_pfa_rds": round(l_rds, 2)}
+                "pilot_refused": why or None, "steady": round(fe.steady, 3),
+                "log10_pfa_pilot": round(l_pilot, 2), "log10_pfa_line": round(l_line, 2), "log10_pfa_rds": round(l_rds, 2)}
         parts = []
         if pl:
             parts.append(f"pilot {pl['freq']:.1f} Hz at {meas['pilot_snr_db']} dB over the guard band, injection "
-                         f"{meas['pilot_injection_pct']} %")
+                         f"{meas['pilot_injection_pct']} %" + (f" (not a station's pilot: {why})" if why else ""))
         if chains:
             parts.append(f"RDS {n_blocks} blocks in {len(chains)} chains (longest {max(len(s) for _, s in chains)})")
-        ev = ("; ".join(parts) + f", log10 Pfa {pfa:.1f}") if parts else "no 19 kHz pilot line and no RDS block chain"
+        ev = ("; ".join(parts) + f", log10 Pfa {pfa or 0.0:.1f}") if parts else "no 19 kHz pilot line and no RDS block chain"
         handoff = {"pilot": bool(pl), "pilot_hz": (pl["freq"] if pl else None), "pilot_phase": (pl["phase"] if pl else None),
                    "mpx_fs_hz": fe.fs_mpx, "rds_clock_offset": r["rds"].get("rds_clock_offset"),
                    "rds_bit_period": r["rds"].get("rds_bit_period"),
