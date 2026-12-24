@@ -8,6 +8,8 @@ own ladder, on signals that are not the waveform asked about.
     python -m tools.audit_false_positives other --out oth.csv --snr 0 10 30                    sources no waveform of the library makes
     python -m tools.audit_false_positives pool --look <id> --out <folder>                      file mode on one look, its stage results kept
     python -m tools.audit_false_positives real --look <id> --pool <folder> --out real.csv      reversed / mirrored / off raster / other band / empty
+    python -m tools.audit_false_positives borrowed --runs <runs>                               boxes whose level or waveform is another carrier's
+    python -m tools.audit_false_positives images --look <id> --pool <folder> [--runs <folder of the look>]    BR/EDR labels on the receiver's image
     python -m tools.audit_false_positives summary <csv> [...]                                  trials and false results per target
     python -m tools.audit_false_positives matrix <csv> [...] --png matrix.png                  target x source
 
@@ -550,6 +552,61 @@ def _names(kept: dict, boxes: np.ndarray) -> list[str]:
     return out
 
 
+def borrowed(a) -> None:
+    """Boxes of an always-on track (they take the track's level untested) where no carrier of the box itself reached that level, or none of the box is the
+    waveform named: the level or the waveform is another carrier's. Read from lut_boxes.csv and lut_emitters.csv alone."""
+    rank, n, ex = {"verified": 1, "confirmed": 2}, Counter(), Counter()
+    for p in sorted(Path(a.runs).glob("*/*/lut_boxes.csv")):
+        if not (p.parent / "lut_emitters.csv").exists():
+            continue
+        look = f"{p.parent.parent.name}/{p.parent.name}"
+        with open(p.parent / "lut_emitters.csv", newline="") as f:
+            ems = [(r["waveform"], r["level"], float(r["f_lo_hz"]), float(r["f_hi_hz"]), float(r["fc_hz"])) for r in csv.DictReader(f)]
+        with open(p, newline="") as f:
+            for b in csv.DictReader(f):
+                lo, hi, lv = float(b["f_lo_hz"]), float(b["f_hi_hz"]), b["level"]
+                if b["how"] != "always-on track" or lv not in rank or b["waveform"] == "p25_phase1" or (lo < KEEP_OUT[1] and hi > KEEP_OUT[0]):
+                    continue
+                at = [e for e in ems if min(hi, e[3]) - max(lo, e[2]) > 0.1 * (hi - lo)]
+                k = ("own" if any(e[0] == b["waveform"] and rank[e[1]] >= rank[lv] for e in at) else "no carrier fills a tenth of the box" if not at else
+                     "waveform of another carrier" if any(rank[e[1]] >= rank[lv] for e in at) else "level of another carrier" if any(e[0] == b["waveform"] for e in at) else
+                     "waveform and level of another carrier")
+                n[(lv, b["waveform"], k)] += 1
+                if k != "own":
+                    ex[(look, b["track"], b["label"], b["waveform"], k, "; ".join(sorted({f"{e[0]} {e[4] / 1e6:.2f} MHz {e[1]}" for e in at})))] += 1
+    print("| level | waveform written | whose | boxes |\n|---|---|---|---|")
+    for k, v in sorted(n.items()):
+        print("| " + " | ".join(k) + f" | {v} |")
+    print("\n| look | track | label | waveform written | whose | carriers in the box | boxes |\n|---|---|---|---|---|---|---|")
+    for k, v in ex.most_common():
+        print("| " + " | ".join(k) + f" | {v} |")
+
+
+def images(a) -> None:
+    """Bluetooth BR/EDR packets found twice at one instant, mirrored about the tuned centre: the weaker is the receiver's image (or, at the edge of a complex
+    recording, one packet read from both ends of the band). Prints the BR/EDR boxes labelled where only the weaker lies: right waveform, wrong frequency."""
+    look = looks_allowed()[a.look]
+    with open(Path(a.pool) / "pool.pkl", "rb") as f:
+        kept = pickle.load(f)
+    ev = {(round(e.t0, 6), round(0.5 * (e.f_lo + e.f_hi), -4), e.group): e for it in kept["pool"] if it["waveform"] == "bluetooth_classic" and it["v"]
+          for e in it["v"]["events"]}
+    ev = sorted(ev.values(), key=lambda e: e.t0)
+    cap = Look(look).cap
+    db = lambda e: 10 * math.log10(float(np.mean(np.abs(np.asarray(cap.extract(e.fc, 1e6, 1.0, e.t0 + 4e-6, e.t0 + 70e-6)[0])) ** 2)) + 1e-20)  # noqa: E731
+    pairs = [(x, y) for i, x in enumerate(ev) for y in ev[i + 1: i + 60] if y.t0 - x.t0 <= 30e-6 and x.group == y.group and abs(x.fc + y.fc - 2 * look.fc) < 0.4e6
+             and abs(x.fc - y.fc) > 0.6e6]
+    with open(Path(a.runs or a.pool) / "lut_boxes.csv", newline="") as f:
+        boxes = [b for b in csv.DictReader(f) if b["waveform"] == "bluetooth_classic" and b["level"] in ("verified", "confirmed")]
+    print(f"{a.look}: {len(ev)} packets, {len(pairs)} of them at two places mirrored about {look.fc / 1e6:g} MHz")
+    for x, y in pairs:
+        lo, hi = sorted((x, y), key=db)
+        for b in boxes:
+            t0, t1, f0, f1 = (float(b[c]) for c in ("t0_s", "t1_s", "f_lo_hz", "f_hi_hz"))
+            if t0 < lo.t1 and t1 > lo.t0 and f0 < lo.fc + 5e5 and f1 > lo.fc - 5e5 and not f0 < hi.fc < f1:
+                print(f"  box {b['track']}.{b['box']} {f0 / 1e6:.2f}-{f1 / 1e6:.2f} MHz at {t0:.5f} s, {b['label']}, {b['level']} ({b['evidence']}): copy of the packet at "
+                      f"{hi.fc / 1e6:.2f} MHz, {db(hi) - db(lo):.1f} dB weaker, FSK polarity {'inverted' if lo.stats['pol'] != hi.stats['pol'] else 'the same'}")
+
+
 # ------------------------------------------------------------------------------------------------ what the trials say
 def load(paths) -> list[dict]:
     rows = []
@@ -620,7 +677,7 @@ def matrix(a) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("labels", "own", "library", "other", "pool", "real", "summary", "matrix", "looks"))
+    ap.add_argument("command", choices=("labels", "own", "library", "other", "pool", "real", "summary", "matrix", "looks", "borrowed", "images"))
     ap.add_argument("csv", nargs="*")
     ap.add_argument("--runs")
     ap.add_argument("--out")
@@ -643,7 +700,7 @@ def main(argv=None) -> int:
     elif a.command in ("own", "library", "other"):
         synthetic(a)
     else:
-        {"labels": labels, "pool": pool, "real": real, "summary": summary, "matrix": matrix}[a.command](a)
+        {"labels": labels, "pool": pool, "real": real, "summary": summary, "matrix": matrix, "borrowed": borrowed, "images": images}[a.command](a)
     return 0
 
 
