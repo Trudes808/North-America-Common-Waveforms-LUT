@@ -339,7 +339,7 @@ def add_decode(sub) -> None:
 # =========================================================================================== synth (synth_lut_scenes.py)
 def cmd_synth(a) -> int:
     from .synth import modulators as sm
-    from .synth.scenes import generate
+    from .synth.scenes import generate, more_rng
     rng = np.random.default_rng(a.seed)
     sm.set_seed(a.seed)
     lib = load_library(None, a.library)
@@ -354,13 +354,20 @@ def cmd_synth(a) -> int:
         background = (raw[0::2].astype(np.float32) + 1j * raw[1::2].astype(np.float32)).astype(np.complex64)
         background /= max(float(np.sqrt(np.mean(np.abs(background) ** 2))), 1e-9)
     entries = [e for e in lib["entries"] if e.get("synth") and (not a.entries or e["id"] in a.entries)]
-    index = []
-    for e in entries:
+    index = json.loads((out / "index.json").read_text()) if a.more_only and (out / "index.json").exists() else []
+    for e in entries if not a.more_only else []:
         for k in range(a.draws):
             tr = generate(e, rng, out, k, a.dur, a.snr, a.rates, background, bg_rate)
             if tr:
                 index.append(tr)
                 print(f"{e['id']:24s} draw {k}: {tr['rate_hz'] / 1e6:g} MSps, {tr['f_emission_hz'] / 1e6:.3f} MHz, bw {tr['bw_hz'] / 1e3:.4g} kHz, SNR {tr['snr_db']:.0f} dB, {tr['n_bursts']} bursts", flush=True)
+    for e in [e for e in lib["entries"] if e.get("synth_more") and (not a.entries or e["id"] in a.entries)]:
+        for syn in e["synth_more"]:
+            for k in range(a.draws):
+                tr = generate(e, more_rng(a.seed, e, syn, k), out, k, a.dur, a.snr, a.rates, background, bg_rate, recipe=syn)
+                if tr:
+                    index.append(tr)
+                    print(f"{e['id']:24s} {syn.get('waveform', '')} draw {k}: {tr['rate_hz'] / 1e6:g} MSps, {tr['f_emission_hz'] / 1e6:.3f} MHz, SNR {tr['snr_db']:.0f} dB", flush=True)
     (out / "index.json").write_text(json.dumps(index, indent=1, default=float))
     print(f"{len(index)} captures -> {out}")
     return 0
@@ -379,6 +386,7 @@ def add_synth(sub) -> None:
     ap.add_argument("--rates", nargs="*", default=None, help="capture rates in Hz (default: the entry's sweep rates)")
     ap.add_argument("--background", default=None, help="a real recording (.sigmf-data) used as the noise floor at its own rate")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--more-only", action="store_true", help="only the captures of the records' `synth_more` recipes, added to the set in --out")
     ap.set_defaults(func=cmd_synth)
 
 

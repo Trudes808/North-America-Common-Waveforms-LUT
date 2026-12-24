@@ -115,8 +115,8 @@ BROADCAST_V = ["eas_same_afsk", "fm_broadcast", "hd_radio_fm", "noaa_weather_rad
 BROADCAST_D = ["hd_radio_fm"]
 WIFI_FRONT_END = ["wifi_awdl_apple", "wifi_direct_nan", "wifi_eht_80211be", "wifi_he_80211ax", "wifi_ht_80211n",
                   "wifi_ofdm_80211ag", "wifi_vht_80211ac"]                     # phase 8F4: the shared OFDM front end
-NARROWBAND = ["dect", "dmr", "flex", "ieee802154_oqpsk", "itron_ert", "lora_us915", "mode_s_adsb_1090", "p25_phase1", "pocsag",
-              "uat_978"]                                                       # phase 8F5/6, both stages
+NARROWBAND = ["dect", "dmr", "flex", "ieee802154_oqpsk", "itron_ert", "lora_us915", "mode_s_adsb_1090", "nxdn",
+              "p25_phase1", "p25_phase2_tdma_outbound", "pocsag", "uat_978", "wisun_sun_fsk_900", "zwave_908"]                                                       # phase 8F5/6, both stages
 NATIVE_VERIFY = sorted(["atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V
                        + ["ism900_fhss_beacon_a"] + WIFI_FRONT_END + NARROWBAND)
 NATIVE_DEMOD = sorted(BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + ["ism900_fhss_beacon_a"]

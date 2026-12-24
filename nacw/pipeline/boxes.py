@@ -460,7 +460,8 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
             if b.level < Level.VERIFIED or (tsup is not None and tsup.always_on and slice_ and b.level < t_level):
                 t_wave = cl.waveform_id if (cl is not None and t_level >= Level.VERIFIED) else ""
                 parts_only = bool(tsup is not None and tsup.always_on and b.contains and b.contains[0][0] in rec_parts)
-                if b.contains and b.contains[0][0] != t_wave and not parts_only:
+                beside = bool(tsup is not None and tsup.always_on and slice_ and t_level >= Level.VERIFIED and _only_narrow(b, t_wave))
+                if b.contains and b.contains[0][0] != t_wave and not parts_only and not beside:
                     # round 3: nothing explains the box's band, but its time holds verified events of a waveform that
                     # is not the track's own: the box is reported as holding them (contains), never labelled by them
                     w0, lv0, n0 = b.contains[0]
@@ -481,6 +482,16 @@ def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observe
             labs.append(b)
         out[t.tid] = labs
     return out
+
+
+NARROW_PART = 0.1            # a narrow carrier over less than this much of a box's width says nothing about the rest of it
+
+
+def _only_narrow(b, t_wave: str) -> bool:
+    """Is all that a box holds besides its track's waveform land-mobile or paging carriers (12.5 to 25 kHz), each over less than NARROW_PART of its width? Such a box is still
+    a slice of its always-on track: a P25 control channel at 769.2 MHz in a box over 734 to 783 MHz does not make it less of the LTE downlink (wave 3C). It is listed in `contains`."""
+    from .emitters import PEAKS
+    return all(w == t_wave or w in PEAKS and b.covers.get(w, 0.0) < NARROW_PART for w, _, _ in b.contains)
 
 
 def _is_packets(pool: ResultPool, entry_id: str) -> bool:

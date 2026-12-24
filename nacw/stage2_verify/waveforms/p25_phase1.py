@@ -232,6 +232,8 @@ def _measure_from(hits: list[dict], blk: np.ndarray, valid: np.ndarray) -> None:
         s, v = s[N_NEAR:], v[N_NEAR:]
         outer = float(np.mean(s[:SYNC_LEN] * FS_SYMBOLS * h["pol"]) / 3.0)
         h["dev_outer_hz"] = outer
+        a = np.abs(s[:SYNC_LEN])
+        h["level_spread"] = float(a.std() / max(a.mean(), 1e-9))
         h["n_pay"], h["n_out"] = (int(near_v.sum()), int((np.abs(near[near_v]) >= 2.0 / 3.0 * outer).sum())) if outer > 0 else (0, 0)
         rest = s[SYNC_LEN:][v[SYNC_LEN:]] * h["pol"]
         z = rest * (3.0 / outer) if outer > 0 else rest
@@ -240,6 +242,13 @@ def _measure_from(hits: list[dict], blk: np.ndarray, valid: np.ndarray) -> None:
         if v[STATUS_PERIOD - 1] and outer > 0:
             zs = s[STATUS_PERIOD - 1] * h["pol"] * 3.0 / outer
             h["status_dibit"] = int(np.argmin(np.abs(zs - DIBIT_LEVEL)))
+
+
+def in_noise(h: dict) -> bool:
+    """A sync-like stretch of the noise beside a weaker-deviating signal (wave 3C: NXDN at 2400 sym/s, 6 of 600 records). The slicer's threshold is
+    the band's mean level, which the signal sets; the discriminator in noise exceeds it nearly always, so the 24 magnitude bits say nothing
+    there. The 24 symbols of a sync are at one level: their spread is 0.13 of it at 10 dB, 0.23 at 5 dB; in noise 0.45 to 0.67."""
+    return h["n_err"] >= 3 and h.get("level_spread", 0.0) > 0.40
 
 
 def window_log10_p(q: float, r: float, max_err: int = SYNC_MAX_ERR) -> float:
@@ -406,7 +415,7 @@ class P25Phase1Verifier(fr.DeviceRows, Verifier):
         return self._result(fe, *search(fe), fc)
 
     def _result(self, fe, hits, n_win, st, fc):
-        good = [h for h in hits if OUTER_RANGE_HZ[0] <= h.get("dev_outer_hz", 0.0) <= OUTER_RANGE_HZ[1]]
+        good = [h for h in hits if OUTER_RANGE_HZ[0] <= h.get("dev_outer_hz", 0.0) <= OUTER_RANGE_HZ[1] and not in_noise(h)]
         k = len(good)
         q_eff = max(st["q"] + [0.5, payload_outer(good) if good else 0.5])
         lp = band_log10_p(st, good)

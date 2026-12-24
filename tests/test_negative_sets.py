@@ -143,7 +143,19 @@ HARD_FAST = [
     ("p25_phase1", "GFSK", 30.0, (0, 9, 47)), ("hd_radio_fm", "periodic noise", 10.0, (0, 1, 5, 7)), ("lte_ul", "analogue FM", 10.0, (2, 4, 14, 38)),
     ("lte_ul", "chirp", 10.0, (6, 25)), ("lte_ul", "spur comb", 30.0, (2, 17)), ("lora_us915", "chirp", 10.0, (11, 15, 21, 32)),
     ("lora_us915", "chirp", 30.0, (13, 17)),
+    # wave 3C: two that verified as the first form of the phase 2 verifier had it, and the kinds nearest to each new waveform
+    ("p25_phase2_tdma_outbound", "chirp", 0.0, (15, 35)), ("p25_phase2_tdma_outbound", "chirp", 10.0, (192,)), ("p25_phase2_tdma_outbound", "chirp", 30.0, (123,)),
+    ("p25_phase2_tdma_outbound", "pi/4-DQPSK", 30.0, (0, 1, 2)), ("p25_phase2_tdma_outbound", "periodic noise", 10.0, (0, 1, 2, 3)),
+    ("nxdn", "4-FSK", 30.0, (0, 1, 2, 3)), ("nxdn", "GFSK", 30.0, (0, 1, 2, 3)), ("nxdn", "periodic noise", 10.0, (0, 1, 2, 3)),
+    ("zwave_908", "GFSK", 30.0, (0, 1, 2)), ("zwave_908", "OOK", 30.0, (0, 1)), ("wisun_sun_fsk_900", "GFSK", 30.0, (0, 1, 2)), ("wisun_sun_fsk_900", "4-FSK", 30.0, (0, 1)),
 ]
+# (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
+# from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
+FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81, 168, 325)), ("nxdn", "dmr", (0, 1, 2)), ("nxdn", "p25_phase1", (0, 1, 2)),
+               ("nxdn", "p25_phase2_tdma_outbound", (0, 1)), ("p25_phase2_tdma_outbound", "p25_phase1", (0, 1, 2)), ("p25_phase2_tdma_outbound", "nxdn", (0, 1)),
+               ("p25_phase1", "p25_phase2_tdma_outbound", (0, 1)), ("dmr", "p25_phase2_tdma_outbound", (0, 1)), ("zwave_908", "wisun_sun_fsk_900", (0, 1)),
+               ("wisun_sun_fsk_900", "zwave_908", (0, 1)), ("zwave_908", "ism900_fhss_beacon_a", (0,)), ("wisun_sun_fsk_900", "ism900_fhss_beacon_a", (0,)),
+               ("zwave_908", "itron_ert", (0, 1)), ("wisun_sun_fsk_900", "itron_ert", (0, 1)), ("itron_ert", "wisun_sun_fsk_900", (0,)), ("lora_us915", "wisun_sun_fsk_900", (0,))]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 
@@ -162,6 +174,12 @@ def _assert_hard(target: str, source: str, trials: list) -> None:
 @pytest.mark.parametrize("target,source,snr,trials", HARD_FAST)
 def test_hard_sources_fast(target, source, snr, trials):
     _assert_hard(target, source, [(snr, k) for k in trials])
+
+
+@pytest.mark.parametrize("target,source,seeds", FAMILY_FAST)
+def test_family_fast(target, source, seeds):
+    for k in seeds:
+        _assert_negative(target, foreign_case(target, source, np.random.default_rng(k), 25.0), f"{source} frames, seed {k}, at 25 dB")
 
 
 @pytest.mark.slow

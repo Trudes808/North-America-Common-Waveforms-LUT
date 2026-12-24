@@ -11,7 +11,7 @@ and no track of its own settled it, the waveforms of the records of that band ar
 
   * raster (FM stations, ATSC channels, NOAA): every raster channel that is mostly covered; an FM channel also has to be a
     peak of the spectrum, because a strong station's skirts carry its own pilot 200 to 400 kHz away;
-  * peaks (P25, DMR, FLEX, POCSAG): narrow peaks of the averaged spectrum inside the boxes;
+  * peaks (P25 of both phases, DMR, NXDN, FLEX, POCSAG): narrow peaks of the averaged spectrum inside the boxes;
   * cells (LTE, NR downlinks): LTE's PSS / SSS search on the 100 kHz raster, NR's SSB search on overlapping windows, and an
     NB-IoT anchor beside each LTE carrier found; HD Radio beside each FM station found. On the C-band and 2.5 GHz records an NR
     carrier whose block does not show in the first 0.1 s is searched for by averaging the block over the whole recording (phase 14N).
@@ -56,10 +56,10 @@ HOW_EMITTER = "emitters"      # a box labelled from the emitters inside it
 HOW_PIECE = "piece of an emitter"
 
 RASTER = {"fm_broadcast": (200e3, 87.9e6), "atsc_tv": None, "noaa_weather_radio": (25e3, 162.4e6)}
-PEAKS = ("p25_phase1", "dmr", "flex", "pocsag")
+PEAKS = ("p25_phase1", "p25_phase2_tdma_outbound", "dmr", "nxdn", "flex", "pocsag")
 ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
-BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "dmr": 12.5e3,
-        "flex": 16e3, "pocsag": 16e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
+BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
+        "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
 CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6}      # the box width handed to the stages (else BAND)
 FM_PEAK_DB = 0.0              # an FM channel is searched where it is no weaker than both neighbours 200 kHz away
 FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger is that station's, in its skirts

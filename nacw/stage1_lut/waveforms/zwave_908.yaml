@@ -22,8 +22,10 @@ descriptor:
   deviation_hz: {peak_min: 15.0e3, peak_max: 35.0e3}
   timing: {burst_s: {min: 2.0e-3, max: 60.0e-3}}
 requires: [channels, bandwidth, burst]
+waveforms: [zwave_908]
 
 synth: {kind: fsk_burst, symbol_rate_hz: 40.0e3, h: 1.0, bt: null, burst_bits: [100, 512], rate_per_s: [1, 10]}
+synth_more: [{kind: transmitter, waveform: zwave_908, mode: R3, f_center_hz: 916.0e6}]
 sweep: {default: false}
 
 source: "ITU-T G.9959 (Z-Wave: US 908.40 MHz R1 9.6 kbps Manchester = 19.2 kbaud on air (Table 7-2) / R2 40 kbps FSK +-20 kHz, 916.00 MHz R3 100 kbps GFSK +-29 kHz; frames up to 64 bytes (R3 up to 170 bytes); beam frames up to 1.1 s)"
