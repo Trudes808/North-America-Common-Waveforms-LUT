@@ -24,6 +24,8 @@ descriptor:
     duty: {min: 0.0, max: 0.05}
 requires: [channels, bandwidth, temporal]
 
+waveforms: [ssr_interrogation_1030]
+
 synth: {kind: ssr_interrogation, rate_per_s: [50, 400]}
 sweep: {default: false, antenna_group: low, centers_hz: [1030.0e6], rates_hz: [24.576e6], gain_start_db: 45}
 

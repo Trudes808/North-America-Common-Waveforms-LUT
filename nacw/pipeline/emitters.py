@@ -11,7 +11,8 @@ and no track of its own settled it, the waveforms of the records of that band ar
 
   * raster (FM stations, ATSC channels, NOAA): every raster channel that is mostly covered; an FM channel also has to be a
     peak of the spectrum, because a strong station's skirts carry its own pilot 200 to 400 kHz away;
-  * peaks (P25 of both phases, DMR, NXDN, FLEX, POCSAG): narrow peaks of the averaged spectrum inside the boxes;
+  * peaks (P25 of both phases, DMR, NXDN, FLEX, POCSAG, ACARS, VDL2, air-band voice): narrow peaks of the averaged spectrum inside the boxes;
+  * pulses (DME, secondary radar, UAT; `_pulsed`): their fixed channels inside any box, however briefly it lasted;
   * cells (LTE, NR downlinks): LTE's PSS / SSS search on the 100 kHz raster, NR's SSB search on overlapping windows, and an
     NB-IoT anchor beside each LTE carrier found; HD Radio beside each FM station found. On the C-band and 2.5 GHz records an NR
     carrier whose block does not show in the first 0.1 s is searched for by averaging the block over the whole recording (phase 14N).
@@ -56,10 +57,16 @@ HOW_EMITTER = "emitters"      # a box labelled from the emitters inside it
 HOW_PIECE = "piece of an emitter"
 
 RASTER = {"fm_broadcast": (200e3, 87.9e6), "atsc_tv": None, "noaa_weather_radio": (25e3, 162.4e6)}
-PEAKS = ("p25_phase1", "p25_phase2_tdma_outbound", "dmr", "nxdn", "flex", "pocsag")
+PEAKS = ("p25_phase1", "p25_phase2_tdma_outbound", "dmr", "nxdn", "flex", "pocsag", "acars_vhf", "vdl2_136975", "air_band_voice")
+AIR_HZ = (118.0e6, 25e3)      # the raster of the air band: a narrow peak there asks for its channel, whatever line in it made the peak (wave 3D)
+AIR = ("acars_vhf", "vdl2_136975", "air_band_voice")
+PULSED = {"mode_s_adsb_1090": (1090e6,), "ssr_mode_ac_reply_1090": (1090e6,), "ssr_interrogation_1030": (1030e6,), "uat_978": (978e6,), "uat_978_ground_uplink": (978e6,),
+          "dme": tuple(float(f) for f in range(962_000_000, 1_213_000_001, 1_000_000))}      # microseconds now and then on fixed channels (_pulsed)
+PULSED_AT_ONCE = 32           # channels cut and searched together
 ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
 BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
-        "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
+        "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "mode_s_adsb_1090": 2.6e6,
+        "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
 CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6}      # the box width handed to the stages (else BAND)
 FM_PEAK_DB = 0.0              # an FM channel is searched where it is no weaker than both neighbours 200 kHz away
 FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger is that station's, in its skirts
@@ -309,11 +316,11 @@ def _run(w: str, capiq, centres: list[float], entry: dict, sources: dict | None 
     return out
 
 
-def _narrow_sources(capiq, centres: list[float]) -> dict[float, object]:
+def _narrow_sources(capiq, centres: list[float], margin: float = 0.4e6) -> dict[float, object]:
     """{centre: the source its narrow channel is cut from}. A look past CaptureIQ's max_samples is analysed only in part
     (0.137 s of a second at 491.52 MSps), less than a trunked or paging channel needs to pay for the search; its narrow
     channels are read over the whole recording: the few MHz around them cut in ONE pass (Channelizer.extract_many) and kept
-    in memory (SnippetSource, the recording's own time)."""
+    in memory (SnippetSource, the recording's own time). `margin`: what a channel needs around its centre, both sides together."""
     long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
     if long is capiq or not centres:
         return {f: capiq for f in centres}
@@ -325,9 +332,35 @@ def _narrow_sources(capiq, centres: list[float]) -> dict[float, object]:
             groups.append([f])
     ch = long.channelizer(None if long.backend in ("numpy", "cupy") else np)
     out: dict[float, object] = {}
-    for g, (y, fs, _) in zip(groups, ch.extract_many([(0.5 * (g[0] + g[-1]), g[-1] - g[0] + 0.4e6, 1.5) for g in groups])):
+    for g, (y, fs, _) in zip(groups, ch.extract_many([(0.5 * (g[0] + g[-1]), g[-1] - g[0] + margin, 1.5) for g in groups])):
         src = SnippetSource(to_host(y), fs, long.fc + round((0.5 * (g[0] + g[-1]) - long.fc) / long.rate * CHUNK) * long.rate / CHUNK)
         out.update({f: src for f in g})
+    return out
+
+
+def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
+    """The waveforms that send pulses or packets of microseconds on fixed channels (PULSED; wave 3D). They are on for a thousandth of the time and less, so no channel of theirs
+    is ever "covered" (MIN_ON), and at 100 MSps and above the box drawn over them is as wide as whatever shares its frame. Every channel inside any box is searched, over the
+    whole recording; the channels searched are paid for."""
+    from .grouped import run_stages_many
+    regs = [(r.f_lo, r.f_hi) for t in tracks for r in t.regions]
+    out: list[Emitter] = []
+    for w, channels in PULSED.items():
+        if w not in by_wave:
+            continue
+        ver, dem = registry.verifier(w), registry.demodulator(w)
+        need = max(ver.bandwidth_hz, dem.bandwidth_hz)
+        cs = [f for f in channels if abs(f - capiq.fc) + 0.5 * need <= 0.49 * capiq.rate and any(a <= f <= b for a, b in regs)]
+        for i in range(0, len(cs), PULSED_AT_ONCE):
+            here = cs[i: i + PULSED_AT_ONCE]
+            src = _narrow_sources(capiq, here, need)
+            ems = [Emission(source=src[f], f_lo=f - 0.5 * BAND[w], f_hi=f + 0.5 * BAND[w]) for f in here]
+            for f, (v, d) in zip(here, run_stages_many(w, ems)):
+                e = _judge(w, v, d, len(cs), next((x for x in by_wave[w] if any(lo - 1e6 <= f <= hi + 1e6 for lo, hi in x["freq_ranges_hz"])), by_wave[w][0]), f)
+                if e is not None:
+                    out.append(e)
+                    if pool is not None:
+                        pool.add(w, e.entry, e.v, e.d, "ladder", looks=len(cs))
     return out
 
 
@@ -581,8 +614,14 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
     for e in recs:
         for w in e["waveforms"]:
             by_wave.setdefault(w, []).append(e)
+    pulsed: dict = {}
+    for e in library["entries"]:                             # their bursts leave no column covered: any box will do
+        for w in e.get("waveforms") or []:
+            if w in PULSED and e.get("kind") != "cross_track":
+                pulsed.setdefault(w, []).append(e)
+    found: list[Emitter] = _pulsed(capiq, tracks, pulsed, pool)
     if not set(by_wave) & (set(RASTER) | set(PEAKS) | {"lte_downlink", "nr_fr1_dl"}):
-        return known, None
+        return sorted(known + found, key=lambda e: (e.f_lo, e.f_hi)), None
     sp = Spectrum(capiq)
 
     def bands_of(w):
@@ -590,7 +629,6 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
 
     def entry_of(w):
         return lambda f: next((e for e in by_wave[w] if any(lo - 1e6 <= f <= hi + 1e6 for lo, hi in e["freq_ranges_hz"])), by_wave[w][0])
-    found: list[Emitter] = []
     if "fm_broadcast" in by_wave:
         fm = _run("fm_broadcast", capiq, _fm_centres(sp, cover, bands_of("fm_broadcast"), known), by_wave["fm_broadcast"][0])
         level = {e.fc: sp.mean_db(e.fc - 50e3, e.fc + 50e3) for e in fm + [k for k in known if k.waveform == "fm_broadcast"]}
@@ -621,6 +659,8 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
         cs = narrow_peaks(sp_n, cover, bands_of(w), BAND[w])
         if sp_n is not sp:                                # and what only the first part shows: a page of 0.1 s in a second
             cs += [f for f in narrow_peaks(sp, cover, bands_of(w), BAND[w]) if all(abs(f - g) >= 0.5 * BAND[w] for g in cs)]
+        if w in AIR:
+            cs = list(dict.fromkeys(AIR_HZ[0] + round((f - AIR_HZ[0]) / AIR_HZ[1]) * AIR_HZ[1] for f in cs))
         cs = [f for f in cs if not any(lo <= f <= hi for lo, hi, _ in narrow_tracks)
               and not any(abs(f - g) < 0.6 * BAND[w] for g in done)]
         for e in sorted(_run(w, capiq, cs, {}, _narrow_sources(capiq, cs)), key=lambda e: (-int(e.level), e.log10_pfa)):
