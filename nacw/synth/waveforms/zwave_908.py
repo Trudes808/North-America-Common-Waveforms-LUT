@@ -77,6 +77,7 @@ class ZwaveSynth(Synth):
     verify_min_snr_db = 10.0
     confirm_min_snr_db = 10.0
     mode: str | None = None
+    _mode = "R3"                               # what `frames` sends until draw_mode() or cases() drew another
 
     def case(self, rng, snr_db, f_off_hz=None, t_off_s=None):
         self.draw_mode(rng)

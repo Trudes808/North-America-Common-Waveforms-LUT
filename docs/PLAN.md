@@ -526,6 +526,10 @@ Phase 18I: the question is also put to ARGUS's frequency-mode snippets, from the
 thresholds), for results and for every box that has a much stronger one at its mirrored place; where nothing was delivered there the result stands and says so. And a packet that a search
 decodes without counting it (LE data with an access address no link may have: `VerifyResult.places`) still names a place to ask about.
 
+**A narrow carrier inside a wide box is listed, not made its label (wave 3C).** A slice of an always-on track keeps the track's label when all that it holds besides is
+land-mobile or paging carriers (`emitters.PEAKS`), each over less than a tenth of its width: a P25 control channel at 769.2 MHz in a merged box over 734 to 783 MHz stands in
+`contains`, and the box stays the LTE downlink's.
+
 **What a ledger label is worth.** The entry ("this channel holds this waveform") carries the level that
 was proven, up to confirmed. A detection that inherits its label from an entry is written as an estimate
 (`~label`, with the entry it came from); only a detection that itself passed a demodulator is written
@@ -556,7 +560,8 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
    weather radio and SAME.
 3. **Outdoor and roadside**: AIS, ACARS, VDL Mode 2, Mode A/C, DME / TACAN, APRS, NXDN, P25 phase 2 and
    trunking control channels, analog FM with CTCSS / DCS, TPMS, LoRa, Z-Wave, Wi-SUN / smart-meter mesh,
-   RFID readers, toll tags, C-V2X.
+   RFID readers, toll tags, C-V2X. Built so far: `lora_us915`, `nbiot` (on air), `nxdn`, `p25_phase2_tdma_outbound`, `zwave_908`, `wisun_sun_fsk_900` (wave 3C: proven on
+   their test transmitters and negative sets, **not yet seen on air**; capture plan in `docs/dev/reports/2026-12-24_wave3c_lmr_ism900.md`).
 4. **Site specific**: marine DSC and voice, radars by PRI and pulse width (NEXRAD, ASR, ARSR, TDWR, marine
    S-band), VOR / ILS, AeroMACS, rail (EOT / HOT, ATCS), wireless microphones, ENG links, ATSC 3.0,
    CBRS specifics, drone links and Remote ID, DJI DroneID.
