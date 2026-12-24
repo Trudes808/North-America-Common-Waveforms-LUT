@@ -6,7 +6,8 @@ import pytest
 
 from nacw.core.backend import gpu_available
 from nacw.pipeline.fm_programme import programme_correlation, verdict
-from nacw.pipeline.live_emitters import NAMED_SLACK_DB, Band, LiveCover, Spot, _fm_peak
+from nacw.pipeline.emitters import fm_peak
+from nacw.pipeline.live_emitters import NAMED_SLACK_DB, Band, LiveCover, Spot
 from nacw.pipeline.scheduler import LiveClassifier, WindowSource
 
 FS = 384e3
@@ -81,6 +82,31 @@ def test_the_live_loop_keeps_a_weak_station_and_drops_a_skirt(leaks):
     assert live._fm_distinct(b, found, held, view) == found and live.stats["emit_skirt_tests"] == 1
 
 
+@pytest.mark.parametrize("dur", [0.3, 1.0])
+@pytest.mark.parametrize("leaks", [True, False])
+def test_file_mode_judges_a_weak_station_as_the_live_loop_does(leaks, dur, tmp_path):
+    """The same find in file mode (phase 19L); without a stronger station within 400 kHz nobody is asked; of two finds one channel apart one stands."""
+    from types import SimpleNamespace
+    from nacw.core.capture import CaptureIQ
+    from nacw.pipeline.emitters import _fm_own
+    rng = np.random.default_rng(7)
+    fs, fc, n = 2.4e6, 95e6, int(dur * 2.4e6)
+    t = np.arange(n) / fs
+    strong = station(rng, n, fs)
+    weak = 0.1 * (strong if leaks else station(rng, n, fs))
+    p = tmp_path / "x.sigmf-data"
+    (strong * np.exp(2j * np.pi * -0.3e6 * t) + weak * np.exp(2j * np.pi * 0.1e6 * t) + noise(rng, n, 0.002)).astype(np.complex64).tofile(p)
+    cap = CaptureIQ(p, "cf32_le", fs, fc, backend="numpy")
+
+    def find(f, snr=20.0):
+        return SimpleNamespace(fc=f, waveform="fm_broadcast", v=SimpleNamespace(measurements={"pilot_snr_db": snr}))
+    a = find(95.1e6)
+    assert _fm_own(cap, [a], {95.1e6: -20.0, 94.7e6: 0.0}) == ([] if leaks else [a])
+    assert _fm_own(cap, [a], {95.1e6: -5.0, 94.7e6: 0.0}) == [a] and _fm_own(cap, [a], {95.1e6: -20.0, 94.3e6: 0.0}) == [a]
+    b = find(95.3e6, 10.0)
+    assert _fm_own(cap, [a, b], {95.1e6: 0.0, 95.3e6: 0.0}) == [a] and _fm_own(cap, [b], {95.1e6: 0.0, 95.3e6: 0.0}) == []
+
+
 def test_a_strong_stations_slope_is_no_neighbour():
     """95.9 beside 95.7, which is only the slope of 95.5: searched. 95.7 itself, below 95.5: not. A flat neighbour still counts."""
     lev = {95.3: 5.0, 95.5: 25.0, 95.7: 6.0, 95.9: 5.0, 96.1: 3.0, 96.3: 4.0, 96.5: 4.5}
@@ -88,7 +114,7 @@ def test_a_strong_stations_slope_is_no_neighbour():
     class Sp:
         def mean_db(self, lo, hi):
             return lev.get(round(0.5e-6 * (lo + hi), 1), 0.0)
-    assert _fm_peak(Sp(), 95.9e6) and _fm_peak(Sp(), 95.5e6) and not _fm_peak(Sp(), 95.7e6) and not _fm_peak(Sp(), 96.3e6)
+    assert fm_peak(Sp(), 95.9e6) and fm_peak(Sp(), 95.5e6) and not fm_peak(Sp(), 95.7e6) and not fm_peak(Sp(), 96.3e6)
 
 
 def test_a_named_channel_need_not_win_by_a_hair():
@@ -99,7 +125,7 @@ def test_a_named_channel_need_not_win_by_a_hair():
 
         def mean_db(self, lo, hi):
             return self.lev.get(round(0.5e-6 * (lo + hi), 1), -2.0)
-    assert not _fm_peak(Sp(0.2), 101.5e6) and _fm_peak(Sp(0.2), 101.5e6, NAMED_SLACK_DB) and not _fm_peak(Sp(4.0), 101.5e6, NAMED_SLACK_DB)
+    assert not fm_peak(Sp(0.2), 101.5e6) and fm_peak(Sp(0.2), 101.5e6, NAMED_SLACK_DB) and not fm_peak(Sp(4.0), 101.5e6, NAMED_SLACK_DB)
 
 
 def test_of_two_finds_one_channel_apart_the_stronger_pilot_stands():

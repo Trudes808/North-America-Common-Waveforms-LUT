@@ -37,9 +37,9 @@ from ..core.blas import blas_threads
 from ..core.capture import CaptureIQ
 from ..core.channelizer import CHUNK, HOP, Channelizer
 from ..core.types import Classification, Emission, Level, StageRow
-from .emitters import (ALWAYS, BAND, CUT, FM_PEAK_DB, FM_SKIRT_DB, FM_SKIRT_HZ, HOW_AVERAGED, LTE_CARRIERS_IN_BOUND, LTE_EDGE, LTE_RASTER, LTE_WIDTHS, MIN_COVER,
+from .emitters import (ALWAYS, BAND, CUT, FM_SKIRT_DB, FM_SKIRT_HZ, HOW_AVERAGED, LTE_CARRIERS_IN_BOUND, LTE_EDGE, LTE_RASTER, LTE_WIDTHS, MIN_COVER,
                        MIN_ON, NR_STEP, NR_WINDOW, PEAKS, PIECE_COVER, RASTER, SWING_HZ, Cover, Emitter, Spectrum, _clip_to_band, _judge, _nr_apart, explain,
-                       narrow_peaks)
+                       fm_peak, narrow_peaks)
 from .fm_programme import programme_correlation, verdict
 from .ledger import Entry, Footprint, Params, waveform_ceiling
 
@@ -197,16 +197,6 @@ def _channel_width(w: str) -> float:
     from .scheduler import _channelized
     ver = registry.verifier(w)
     return float(ver.bandwidth_hz) if _channelized(ver) else BAND[w]
-
-
-def _fm_peak(sp: Spectrum, f: float, slack_db: float = 0.0) -> bool:
-    """An FM channel is searched where it is no weaker than the channels 200 kHz away. A neighbour that is only the slope of a station
-    another 200 kHz on, FM_SKIRT_DB stronger than this channel, does not count: 95.9 MHz lies below 95.7, which is 95.5's slope.
-    `slack_db`: how much stronger a neighbour may be (NAMED_SLACK_DB for a channel the detector named)."""
-    step = RASTER["fm_broadcast"][0]
-    at = lambda x: sp.mean_db(x - 50e3, x + 50e3)                                                      # noqa: E731
-    p = at(f)
-    return all(p >= at(f + s * step) + FM_PEAK_DB - slack_db or (at(f + s * step) < at(f + 2 * s * step) and at(f + 2 * s * step) >= p + FM_SKIRT_DB) for s in (-1, 1))
 
 
 def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
@@ -426,7 +416,7 @@ class LiveEmitters:
             wait = b.fresh = True
         else:
             b.asked.add(round(f))
-            wait = _fm_peak(b.sp, f, NAMED_SLACK_DB if self._emit_named(b, "fm_broadcast", f) else 0.0) and any(lo <= f <= hi for lo, hi in b.ranges("fm_broadcast"))
+            wait = fm_peak(b.sp, f, NAMED_SLACK_DB if self._emit_named(b, "fm_broadcast", f) else 0.0) and any(lo <= f <= hi for lo, hi in b.ranges("fm_broadcast"))
             if wait:
                 b.spots.setdefault("fm_broadcast", []).append(Spot("fm_broadcast", f, b.record_at("fm_broadcast", f), f - 0.5 * BAND["fm_broadcast"],
                                                                    f + 0.5 * BAND["fm_broadcast"], 0.5 * P_FIRST["fm_broadcast"]))
@@ -584,7 +574,7 @@ class LiveEmitters:
             for f in dict.fromkeys(fs + sorted(float(x) for x in b.asked) + sorted(b.named.get(w, ()))):
                 if any(abs(s.fc - f) < 1.0 for s in have) or any(e.waveform == w and abs(e.fc - f) < 0.5 * step for e in held):
                     continue
-                if _fm_peak(sp, f, NAMED_SLACK_DB if self._emit_named(b, w, f) else 0.0):
+                if fm_peak(sp, f, NAMED_SLACK_DB if self._emit_named(b, w, f) else 0.0):
                     add(f, 0.5 * BAND[w])
         elif w == "atsc_tv":
             from ..stage2_verify.waveforms.atsc_tv import CHANNEL_CENTRES_HZ
