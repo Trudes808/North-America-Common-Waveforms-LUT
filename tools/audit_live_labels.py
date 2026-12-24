@@ -37,7 +37,7 @@ import numpy as np
 KEEP_OUT = (3450e6, 3550e6)
 MODES = ("band", "frequency", "time_only")
 RANK = {"detected": 0, "candidate": 1, "verified": 2, "confirmed": 3, "open detection": 0, "best guess": 1}
-LIVE_MODULES = ("scheduler", "intake", "live_emitters", "accumulate", "grouped", "replay", "live_guesses")
+LIVE_MODULES = ("scheduler", "intake", "live_emitters", "accumulate", "grouped", "replay", "live_guesses", "live_average")
 WIFI = ("wifi_ofdm_80211ag", "wifi_ht_80211n", "wifi_vht_80211ac", "wifi_he_80211ax", "wifi_eht_80211be", "wifi_awdl_apple", "wifi_direct_nan")
 
 
@@ -55,11 +55,11 @@ class CountingClock:
 
 
 def count_calls() -> None:
-    import importlib
+    import importlib.util
 
     from nacw.integrations.argus import loop
     c = CountingClock()
-    for m in [importlib.import_module(f"nacw.pipeline.{m}") for m in LIVE_MODULES] + [loop]:
+    for m in [importlib.import_module(f"nacw.pipeline.{m}") for m in LIVE_MODULES if importlib.util.find_spec(f"nacw.pipeline.{m}")] + [loop]:
         if hasattr(m, "time"):
             m.time = c
 
@@ -80,9 +80,12 @@ def touches_keep_out(cap: dict) -> bool:
     return cap["fc"] - 0.5 * cap["rate"] < KEEP_OUT[1] and cap["fc"] + 0.5 * cap["rate"] > KEEP_OUT[0]
 
 
+BUDGET = 1000.0                                             # x real time; --budget
+
+
 def _config():
     from nacw.pipeline.scheduler import LiveConfig
-    return LiveConfig(max_credit_s=1e6)
+    return LiveConfig(max_credit_s=1e6 if BUDGET >= 100 else 30.0)
 
 
 def _library():
@@ -101,16 +104,20 @@ def run_band(stem: str, cap: dict, loops: int) -> dict:
     replay.CaptureIQ = functools.partial(CaptureIQ, max_samples=1 << 30)
     live = LiveClassifier(_library(), config=_config())
     log = log_detections(live)
-    live.credit = 1e6
-    replay.replay(live, [replay.Play(stem, cap, loops)], 1000.0)
+    if BUDGET >= 100:                                        # no batch is cut short by the credit
+        live.credit = 1e6
+    t0 = real_time.perf_counter()
+    res = replay.replay(live, [replay.Play(stem, cap, loops)], BUDGET)
+    took = real_time.perf_counter() - t0 - res.warm_up_s
     rows, es = [], live.ledger.entries
     for i, st, t, lo, hi in log:
         lab = live.labels.get(i)
         e = next((es[x] for x in (lab.explained_by if lab else []) if x in es), None)
         rows.append({"play": st, "t0": t, "f_lo": lo, "f_hi": hi, "label": lab.label if lab else "signal", "level": lab.entry_level if lab else "detected",
                      "waveform": e.waveform_id if e is not None else "", "entry": e.eid if e is not None else "", "entries": list(lab.explained_by) if lab else [],
-                     "status": lab.status if lab else "", "evidence": getattr(lab, "evidence", "") if lab else ""})
-    return _result(live, rows)
+                     "status": lab.status if lab else "", "evidence": "", "basis": live.basis(i, lo, hi) if hasattr(live, "basis") else ""})
+    return _result(live, rows, {"budget": BUDGET, "took_s": took, "overruns": live.stats["overruns"], "overrun_s": live.overrun_s, "average_s": getattr(live, "average_s", 0.0),
+                                "items": [x for x in live.trace if x.get("item") == "average"], "longest": sorted(((x["s"], x["item"], x["entry"]) for x in live.trace), reverse=True)[:12]})
 
 
 def _result(live, rows: list, extra: dict | None = None) -> dict:
@@ -125,7 +132,7 @@ def _frames(cap: dict) -> dict[int, list]:
     for r in cap["regions"]:
         a, n = int(round(r.t0 * rate)), int(round(r.dur * rate))
         f = a // FS + 1
-        by.setdefault(f, []).append(SignalSnippet(f, a, n, rate, rate, 0.5 * (r.f_lo + r.f_hi), 0, None, [SnipAnnotation(r.f_lo, r.f_hi)]))
+        by.setdefault(f, []).append(SignalSnippet(f, a, n, rate, rate, 0.5 * (r.f_lo + r.f_hi), 0, None, [SnipAnnotation(r.f_lo, r.f_hi, f"{r.t0}:{r.dur}")]))      # (the label is never read)
     return dict(sorted(by.items()))
 
 
@@ -152,7 +159,7 @@ def run_plugin(cap: dict, mode: str, loops: int, source=None, observed: list | N
         elif mode == "time_only":
             def make(ss):
                 a, b = min(s.orig_sample_start for s in ss), max(s.orig_sample_start + s.orig_sample_count for s in ss)
-                return [SignalSnippet(ss[0].frame_number, a, b - a, rate, rate, fc, b - a, source(a, b - a), [x for s in ss for x in s.annotations], band_center_hz=fc)]
+                return [SignalSnippet(ss[0].frame_number, a, b - a, rate, rate, fc, b - a, source(a, b - a), [x for s in sorted(ss, key=lambda s: s.orig_sample_start) for x in s.annotations], band_center_hz=fc)]
         else:
             def make(ss):
                 out = []
@@ -166,12 +173,16 @@ def run_plugin(cap: dict, mode: str, loops: int, source=None, observed: list | N
     lp.warm_up(rate, fc)
     lp.live.credit = 1e6
     n = cap["n"] // FS
-    src0 = {}
+    src0, when = {}, {}
     for k in range(loops):
         for f, ss in frames.items():
             if f > n:
                 break
-            lp.feed(SnippetBatchMessage(make(ss) if make else ss, f))
+            cut = make(ss) if make else ss
+            for j, s in enumerate(cut if make else ()):
+                s.ref = (k, f, j)
+                when[s.ref] = [tuple(map(float, x.label.split(":"))) for x in s.annotations]      # the detector's own times: the loop measures them again
+            lp.feed(SnippetBatchMessage(cut, f))
             t = next(iter(lp.tuned.values()))
             t.src.n = t.src._ch.n = n * FS                       # a live stream has no end: here the loop may know it, as it does of a recording
             src0[k] = t.src_t0 - t.src.origin / rate
@@ -186,8 +197,9 @@ def run_plugin(cap: dict, mode: str, loops: int, source=None, observed: list | N
     for i, x in lp.labels.items():
         st = max((s for s in starts if s <= x.t0_s + 1e-6), default=starts[0])
         lab = lp.live.labels.get(i)
-        rows.append({"play": st, "t0": x.t0_s - st, "f_lo": x.f_lo_hz, "f_hi": x.f_hi_hz, "label": x.label, "level": x.level, "waveform": x.waveform, "entry": x.entry,
-                     "entries": list(lab.explained_by) if lab else [], "status": lab.status if lab else "", "evidence": x.evidence, "dur": x.dur_s,
+        t0, dur = when[x.ref][x.annotation] if make and x.ref in when else (x.t0_s - st, x.dur_s)
+        rows.append({"play": st, "t0": t0, "f_lo": x.f_lo_hz, "f_hi": x.f_hi_hz, "label": x.label, "level": x.level, "waveform": x.waveform, "entry": x.entry,
+                     "entries": list(lab.explained_by) if lab else [], "status": lab.status if lab else "", "evidence": x.evidence, "basis": getattr(x, "basis", ""), "dur": dur,
                      "field_evidence": {k: v for k, v in x.to_dict().items() if k not in ("ref", "identity")}})
     x = next(iter(lp.tuned.values())).src
     out = _result(lp.live, rows, {"plug": dict(lp.stats), "snippets": dict(x.stats), "of_entries": len(es)})
@@ -195,7 +207,7 @@ def run_plugin(cap: dict, mode: str, loops: int, source=None, observed: list | N
     return out
 
 
-def replay_one(name: str, stem: str, cap: dict, mode: str, loops: int, out: Path, source=None) -> dict:
+def replay_one(name: str, stem: str, cap: dict, mode: str, loops: int, out: Path, source=None, sources: list | None = None) -> dict:
     from nacw.core import stage_engine
     from nacw.stage1_lut import measure_batch
     stage_engine.reset_fallbacks()
@@ -203,7 +215,7 @@ def replay_one(name: str, stem: str, cap: dict, mode: str, loops: int, out: Path
     CountingClock.t = 0.0
     t0 = real_time.perf_counter()
     r = run_band(stem, cap, loops) if mode == "band" else run_plugin(cap, mode, loops, source)
-    r.update(look=name, stem=stem, mode=mode, loops=loops, rate=cap["rate"], fc=cap["fc"], wall=real_time.perf_counter() - t0, stage_fallbacks=stage_engine.fallback_count(),
+    r.update(sources=sources, look=name, stem=stem, mode=mode, loops=loops, rate=cap["rate"], fc=cap["fc"], wall=real_time.perf_counter() - t0, stage_fallbacks=stage_engine.fallback_count(),
              stage1_fallbacks=measure_batch.fallback_count())
     out.mkdir(parents=True, exist_ok=True)
     (out / f"{name.replace('/', '__')}__{mode}.json").write_text(json.dumps(r, default=str))
@@ -229,12 +241,18 @@ def _free() -> None:
 
 
 def replay(a) -> None:
-    count_calls()
+    global BUDGET
+    BUDGET = a.budget
+    if a.clock == "calls":
+        count_calls()
     known = looks()
     for name in a.look:
         lk = known[name]
         stem, cap = inputs(lk)
         cap["n"] = _samples(cap)
+        if not cap["regions"]:
+            print(f"{name}: the detector drew no box", flush=True)
+            continue
         for mode in a.modes:
             f = Path(a.out) / f"{name.replace('/', '__')}__{mode}.json"
             if f.exists() and not a.redo:
@@ -269,6 +287,7 @@ class FileRun:
         self.held = [(b["waveform"], b["level"], b["lo"], b["hi"]) for b in self.boxes if b["waveform"]]
         self.held += [(w, lv, b["lo"], b["hi"]) for b in self.boxes for w, lv in _pairs(b["also"]) + _pairs(b["contains"])]
         self.held += [(w, lv, float(r["f_lo_hz"]), float(r["f_hi_hz"])) for r in rows("lut_regions.csv") for w, lv in _pairs(r.get("in_band", ""))]
+        self.held += [(c["waveform"], c["level"], float(r["f_lo_hz"]), float(r["f_hi_hz"])) for r in rows("lut_regions.csv") for c in json.loads(r.get("coexist") or "[]")]
         self.by_edges = defaultdict(list)
         for b in self.boxes:
             self.by_edges[(round(b["lo"] / 1e3), round(b["hi"] / 1e3))].append(b)
@@ -420,6 +439,13 @@ def told(a) -> None:
 
 
 def entry_band(e: dict) -> tuple[float, float]:
+    """The band of what an entry's level rests on: its carrier, its channel, or (an uplink, which has no channel) the resource blocks its evidence names."""
+    m = re.search(r"at (\d+) kHz.*? ([\d.]+) RB at ([\d.]+) MHz", e.get("verified_by", "")) if e["waveform_id"] in ("nr_ul", "lte_ul") else None
+    if m is None and e["waveform_id"] == "lte_ul":
+        m = re.search(r"()([\d.]+) RB at ([\d.]+) MHz", e.get("verified_by", ""))
+    if m:
+        lo = float(m[3]) * 1e6
+        return lo, lo + float(m[2]) * 12e3 * float(m[1] or 15)
     c = e.get("carrier") or e.get("channel")
     if c:
         return float(c[0]) - 0.5 * float(c[1]), float(c[0]) + 0.5 * float(c[1])
@@ -504,14 +530,14 @@ def noise(a) -> None:
     """White noise at every tuning."""
     from nacw.synth.waveforms._base import noise_only
     count_calls()
-    for name, fc in TUNINGS.items():
+    for name, fc in list(TUNINGS.items())[a.part::a.parts]:
         for k in range(a.trials):
             rate = float(a.rate[k % len(a.rate)])
             rng = np.random.default_rng([7, k, int(fc / 1e6)])
             run_scene(f"noise/{name}_{rate / 1e6:g}M_{k}", noise_only(int(a.seconds * rate), rng).astype(np.complex64), rate, fc, a)
 
 
-def run_scene(name: str, x: np.ndarray, rate: float, fc: float, a, extra_boxes: list | None = None) -> None:
+def run_scene(name: str, x: np.ndarray, rate: float, fc: float, a, extra_boxes: list | None = None, sources: list | None = None) -> None:
     out = Path(a.out)
     if all((out / f"{name.replace('/', '__')}__{m}.json").exists() for m in a.modes):
         return
@@ -526,66 +552,63 @@ def run_scene(name: str, x: np.ndarray, rate: float, fc: float, a, extra_boxes: 
                                              g["frame_s"], None, None, "source"))
         cap["regions"].sort(key=lambda r: r.t0)
     for m in a.modes:
-        replay_one(name, "scene", cap, m, a.loops, out)
+        replay_one(name, "scene", cap, m, a.loops, out, sources=sources)
         _free()
     Path(cap["data_path"]).unlink()
 
 
 def scenes(a) -> None:
-    """The hard sources of audit_false_positives (no waveform of the library makes them), each made for a target, on channels of the target inside a wide band. One scene holds
-    one kind of source for one target at up to four of its channels; a box is drawn around each, and the boxes of `tiles` cover the rest."""
+    """The hard sources of audit_false_positives (no waveform of the library makes them), each made for a target, on channels of the target inside a wide band: every channel of a scene
+    holds another source, a box is drawn around each, and the boxes of `tiles` cover the rest."""
     from nacw.core import registry
     from nacw.synth.waveforms._base import resample_complex
     from tools import audit_false_positives as A
     count_calls()
     for w in [w for w in A.WAVEFORMS if not a.target or w in a.target][a.part::a.parts]:
-        sy, ver = registry.synth(w), registry.verifier(w)
-        fc0 = sy.fc_hz
-        if KEEP_OUT[0] - 40e6 < fc0 < KEEP_OUT[1] + 40e6:
-            continue
-        for s in A.OTHER:
-            if s in ("zeros", "noise") or (a.source and s not in a.source):
-                continue
-            for snr in a.snr if s not in A.NO_NOISE else a.snr[:1]:
-                for k in range(a.trials):
-                    name = f"scenes/{w}__{re.sub(r'[^A-Za-z0-9]+', '-', s)}__{snr:g}dB_{k}"
-                    if all((Path(a.out) / f"{name.replace('/', '__')}__{m}.json").exists() for m in a.modes):
-                        continue
-                    rng = A.rng_of("scene", w, s, snr, k)
-                    rate = 50e6 if sy.bw_hz < 12e6 else 100e6
-                    n = int(a.seconds * rate)
-                    fc = fc0 + float(rng.uniform(-0.3, 0.3)) * rate
-                    x = (rng.standard_normal(2 * n, dtype=np.float32)).view(np.complex64) * np.float32(math.sqrt(0.5))
-                    boxes, places = [], channels_in(w, fc, rate, fc0, rng)
-                    fs = rate
-                    while fs / 2 >= 1.3 * A.need_rate(w):
-                        fs /= 2
-                    for f in places:
-                        m = int(a.seconds * fs)
-                        y = np.asarray(A.other_piece(s, w, m, fs, rng), dtype=np.complex64)
-                        y = y * np.float32(math.sqrt(10 ** (snr / 10) * sy.bw_hz / rate / max(float(np.mean(np.abs(y) ** 2)), 1e-12)))
-                        y = resample_complex(y, fs, rate)[:n]
-                        t = np.arange(len(y), dtype=np.float64) * ((f - fc) / rate)
-                        x[: len(y)] += (y * np.exp(2j * np.pi * (t - np.floor(t)))).astype(np.complex64)
-                        boxes.append((f - 0.5 * sy.bw_hz, f + 0.5 * sy.bw_hz))
-                    run_scene(name, x, rate, fc, a, boxes)
+        sy = registry.synth(w)
+        rate = 50e6 if sy.bw_hz < 12e6 else 100e6
+        fc0 = 3800e6 if KEEP_OUT[0] - rate < sy.fc_hz < KEEP_OUT[1] + rate else sy.fc_hz
+        todo = [(s, snr) for s in A.OTHER if s not in ("zeros", "noise") and (not a.source or s in a.source) for snr in (a.snr if s not in A.NO_NOISE else a.snr[-1:])]
+        for k in range(a.trials):
+            rng = A.rng_of("scene", w, k)
+            left, i = [todo[j] for j in rng.permutation(len(todo))], 0
+            while left:
+                name = f"scenes/{w}__{k}_{i}"
+                rng = A.rng_of("scene", w, k, i)
+                fc = fc0 + float(rng.uniform(-0.3, 0.3)) * rate
+                places = channels_in(w, fc, rate, fc0, rng)
+                here, left, i = left[: len(places)], left[len(places):], i + 1
+                if all((Path(a.out) / f"{name.replace('/', '__')}__{m}.json").exists() for m in a.modes):
+                    continue
+                n, fs = int(a.seconds * rate), rate
+                x = (rng.standard_normal(2 * n, dtype=np.float32)).view(np.complex64) * np.float32(math.sqrt(0.5))
+                while fs / 2 >= 1.3 * A.need_rate(w):
+                    fs /= 2
+                boxes = []
+                for f, (s, snr) in zip(places, here):
+                    y = np.asarray(A.other_piece(s, w, int(a.seconds * fs), fs, rng), dtype=np.complex64)
+                    y = y * np.float32(math.sqrt(10 ** (snr / 10) * sy.bw_hz / rate / max(float(np.mean(np.abs(y) ** 2)), 1e-12)))
+                    y = resample_complex(y, fs, rate)[:n]
+                    t = np.arange(len(y), dtype=np.float64) * ((f - fc) / rate)
+                    x[: len(y)] += (y * np.exp(2j * np.pi * (t - np.floor(t)))).astype(np.complex64)
+                    boxes.append((f - 0.5 * sy.bw_hz, f + 0.5 * sy.bw_hz))
+                run_scene(name, x, rate, fc, a, boxes, [[f, s, snr] for f, (s, snr) in zip(places, here)])
 
 
-def channels_in(w: str, fc: float, rate: float, fc0: float, rng, most: int = 4) -> list[float]:
+def channels_in(w: str, fc: float, rate: float, fc0: float, rng, most: int = 8) -> list[float]:
     """Up to `most` channels of the waveform inside the band, its nominal one first."""
     from nacw.core import registry
     from tools import audit_false_positives as A
     half = 0.5 * registry.synth(w).bw_hz
-    step = max(A.RASTER.get(w, 2.0 * half), 2.5 * half)
+    step = max(A.RASTER.get(w, 2.0 * half), 3.0 * half)
     step = math.ceil(step / A.RASTER[w]) * A.RASTER[w] if w in A.RASTER else step
-    cand = [fc0 + k * step for k in range(-400, 401) if abs(fc0 + k * step - fc) < 0.42 * rate - half and any(lo <= fc0 + k * step <= hi for lo, hi in A.bands_of(w) or [(fc0 - 1, fc0 + 1)])]
-    cand = [f for f in cand if f != fc0]
+    cand = [fc0 + k * step for k in range(-2000, 2001) if k and abs(k * step + fc0 - fc) < 0.42 * rate - half and any(lo <= fc0 + k * step <= hi for lo, hi in A.bands_of(w))]
     return [fc0] + [cand[i] for i in rng.permutation(len(cand))[: most - 1]]
 
 
 def false(a) -> None:
     """All entries at verified or better of runs in which none can be true, and the boxes that carry their level."""
-    n, runs, boxes = Counter(), Counter(), Counter()
+    n, runs, boxes, by = Counter(), Counter(), Counter(), Counter()
     for d in load(a.replays, a.look):
         kind = d["look"].split("/")[0]
         runs[(kind, d["mode"])] += 1
@@ -595,8 +618,16 @@ def false(a) -> None:
                 bad[e["eid"]] = e
                 n[(kind, d["mode"], e["waveform_id"], e["level"])] += 1
                 fc, _ = entry_place(e)
-                print(f"{d['look']} {d['mode']}: {e['waveform_id']} {e['level']} {fc / 1e6:.4f} MHz ({(fc - d['fc']) / 1e6:+.4f} MHz off the centre), {e['kind']}, n={e['detections']} | {why(e)}")
+                src = min(d.get("sources") or [], key=lambda x: abs(x[0] - fc), default=None)
+                if src is not None:
+                    by[(e["waveform_id"], src[1], d["mode"])] += 1
+                at = f" | {src[1]} {src[2]:g} dB, {(fc - src[0]) / 1e3:+.1f} kHz off it" if src is not None else ""
+                print(f"{d['look']}{at} {d['mode']}: {e['waveform_id']} {e['level']} {fc / 1e6:.4f} MHz ({(fc - d['fc']) / 1e6:+.4f} MHz off the centre), {e['kind']}, n={e['detections']} | {why(e)}")
         boxes[(kind, d["mode"])] += sum(RANK[x["level"]] >= 2 for x in d["rows"])
+    if by:
+        print("\n| waveform named | source | band | frequency | time_only |\n|---|---|---|---|---|")
+        for w, src in sorted({k[:2] for k in by}):
+            print(f"| {w} | {src} | " + " | ".join(str(by[(w, src, m)] or "") for m in MODES) + " |")
     print("\n| set | mode | runs | entries verified | confirmed | waveforms | boxes told so |\n|---|---|---|---|---|---|---|")
     for (k, m), r in sorted(runs.items()):
         c = {lv: sum(v for (kk, mm, _, l2), v in n.items() if (kk, mm, l2) == (k, m, lv)) for lv in ("verified", "confirmed")}
@@ -673,6 +704,8 @@ def main(argv=None) -> int:
     ap.add_argument("--show", action="store_true")
     ap.add_argument("--most", type=int, default=20)
     ap.add_argument("--redo", action="store_true")
+    ap.add_argument("--budget", type=float, default=1000.0, help="replay, band mode: x real time")
+    ap.add_argument("--clock", default="calls", choices=("calls", "wall"), help="replay: wall for timed runs")
     a = ap.parse_args(argv)
     if a.command == "looks":
         print("\n".join(looks()))
