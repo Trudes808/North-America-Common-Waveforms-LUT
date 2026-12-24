@@ -46,7 +46,7 @@ CHANNEL = re.compile(r"_ch(\d+)_(?:f\d+_s\d+|pack\d+)$")
 LEVEL_KEY = {v: k for k, v in LEVELS.items()}
 # the classes the dashboard has colours for (spectrogram_visualization.cu, class_color_table), by waveform
 FAMILY = {"PSK": ("wifi_80211b_dsss", "ieee802154_oqpsk", "mode_s_adsb_1090"), "QAM": ("atsc_tv",),
-          "OFDM": ("lte", "nr_", "nbiot", "wifi", "hd_radio"), "FSK": ("fm_", "noaa", "bluetooth", "ble", "p25", "dmr", "flex", "pocsag", "dect", "uat", "itron", "ism900", "eas")}
+          "OFDM": ("lte", "nr_", "nbiot", "wifi", "hd_radio"), "FSK": ("fm_", "noaa", "bluetooth", "ble", "p25", "dmr", "nxdn", "flex", "pocsag", "dect", "uat", "itron", "ism900", "eas")}
 FAMILY_V2 = {"nr5g": ("nr_",), "ble": ("bluetooth_le", "ble_"), "bfm": ("fm_broadcast",), "he": ("wifi_he",)}
 
 
