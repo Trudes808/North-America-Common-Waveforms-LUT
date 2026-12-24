@@ -377,7 +377,7 @@ carriers no longer wait behind many narrow searches.
 
 **What every stage left open gets a last best guess** (`nacw/pipeline/live_guesses.py`, phase 15L), by the rules file mode ends with and by the same functions
 (`artefacts.py`, `leftovers.py`): a steady line of the receiver or of a clock, a burst in a band licensed to one service or shared by two; and stage 1's guess
-at a burst is withdrawn from boxes that hold only noise. The rules are asked of a ledger entry by up to four of its boxes, so an unknown is measured once and
+at a burst is withdrawn from boxes that hold only noise. The rules are asked of a ledger entry by two of its boxes (up to four when they do not agree), so an unknown is measured once and
 then only seen again. "Steady" means in the average of what the look has shown so far: first after a quarter of a second, then again each time that time
 has doubled, and a label the longer average does not bear is taken back. It is the last work but one (before the measurements that can only describe), never
 more than a best guess, and the loop goes on deciding by what the stages said. Of snippets only whole-band ones (time-only mode) can be asked, and only
