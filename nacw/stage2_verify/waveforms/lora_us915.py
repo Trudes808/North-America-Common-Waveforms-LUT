@@ -30,7 +30,8 @@ the noise model, so the noise bound alone does not protect against it (without t
 transmitters verified at 20 dB: BR/EDR, DMR, FLEX, FM broadcast, HD Radio, ERT, Mode S). What they do not have: (1) a
 dechirped symbol is ONE tone, so most of a window's power over the noise sits in the peak bin and its neighbours (purity
 0.42-0.9 for LoRa at -5 to 30 dB; most foreign hits 0.3 or less); (2) a LoRa packet is a frame (identical up-chirps, then
-two down-chirps) or a long run of data symbols. Measured on the negative sets (tests/test_negative_sets.py: 0 of 31 at 20
+two down-chirps) or a long run of data symbols, whose values are random (phase 17V, lora_structured: a chirp repeated with a
+period near the symbol's verified in 13 of 84 trials). Measured on the negative sets (tests/test_negative_sets.py: 0 of 31 at 20
 dB, 0 of 25 noise records) and on the real ISM 900 tracks (none of the 9.6 kbit/s FSK hopper's bursts verifies).
 
 Measured: bandwidth, SF, symbol count, carrier offset (spectrum), preamble length, sync word, SFD.
@@ -63,6 +64,7 @@ WINDOW_FLOOR = -300.0             # numerical floor of a window's log10 p inside
 PRE_MIN = 4                       # identical symbols that make a preamble
 PURITY_MIN = 0.45                 # css.window_purity of a hit (LoRa symbols: 5th percentile 0.42-0.44, median 0.7-0.8)
 LONG_RUN = 16                     # data symbols an unframed run needs
+STEPS_ALIKE_MAX = 0.6             # length of the mean step phasor of an unframed run's symbol values (lora_structured)
 SYNC_WORDS = {0x34: "LoRaWAN public", 0x12: "private / plain LoRa", 0x2B: "Meshtastic"}
 
 
@@ -187,7 +189,7 @@ def search_batch(x, fs: float, n_valid=None, hyps=None):
     first); state holds the device arrays stage 3 reads (`decode_batch`) and the per-row search size state["n"] (R,).
     Device work: carrier offsets, chip-rate cuts, noise levels, the folded spectra of every window of every hypothesis,
     the runs of hits, the occupied-band test of each emission and the frame sync of each packet; transferred: the runs
-    (row, hypothesis, grid, start, stop, float64 sum of log10 p), one boolean per occupancy test and nine integers per
+    (row, hypothesis, grid, start, stop, float64 sum of log10 p), one boolean per occupancy test and ten integers per
     packet."""
     x2 = x if x.ndim == 2 else x[None, :]
     xp = xp_of(x2)
@@ -327,7 +329,7 @@ def _frame_batch(state: dict, kept: list[list[dict]]) -> None:
     preamble (>= PRE_MIN identical symbols, +-1 bin, from the run's own argmax values), SFD (the first of two consecutive
     windows that dechirp as down-chirps with purity, searched in N/16 steps 1 to 3 symbols after the preamble: the
     preamble's grid can be off by up to half a symbol since identical chirps dechirp to one bin at any offset), then the
-    preamble bin and the sync word read on that aligned grid. Nine integers per run come back."""
+    preamble bin and the sync word read on that aligned grid. Ten integers per run come back."""
     xp = state["xp"]
     by: dict = {}
     for row in kept:
@@ -392,12 +394,17 @@ def _frame_batch(state: dict, kept: list[list[dict]]) -> None:
         sw_ok = (s1 % 8 == 0) & (s2 % 8 == 0) & (lpu[:, 8] <= HIT_LOG10_P) & (lpu[:, 9] <= HIT_LOG10_P)
         sw = xp.where(sw_ok, ((s1 // 8) << 4) | (s2 // 8), -1)
         rep = ((A[:, 1:] == A[:, :-1]) & inrun[:, 1:]).sum(axis=1)                # repeated consecutive values
+        # how alike the steps from one value to the next are (phase 17V): length of the mean of exp(2 pi j step / 2^SF)
+        ph = (2.0 * math.pi / M) * (A[:, 1:] - A[:, :-1]).astype(xp.float64)
+        on = inrun[:, 1:].astype(xp.float64)
+        alike = xp.sqrt((xp.cos(ph) * on).sum(axis=1) ** 2 + (xp.sin(ph) * on).sum(axis=1) ** 2) / xp.maximum(on.sum(axis=1), 1.0)
+        steps = xp.rint(1000.0 * alike).astype(xp.int64)
         reads.append(xp.stack([has_pre.astype(xp.int64), j0 - i0, sfd.astype(xp.int64), s0 + 2 * N + N // 4,
-                               s0 - (2 + npre) * N, npre, mode, sw, rep]))
-    for ps, res in zip(by.values(), fr.fetch(*reads) if xp is not np else reads):       # the transfer: 9 ints per run
+                               s0 - (2 + npre) * N, npre, mode, sw, rep, steps]))
+    for ps, res in zip(by.values(), fr.fetch(*reads) if xp is not np else reads):       # the transfer: 10 ints per run
         for k, p in enumerate(ps):
-            hp, pre, sf_ok, ds, ps0, npw, pbin, swd, nrep = (int(v) for v in res[:, k])
-            p["rep_share"] = nrep / max(p["n"] - 1, 1)
+            hp, pre, sf_ok, ds, ps0, npw, pbin, swd, nrep, nstep = (int(v) for v in res[:, k])
+            p["rep_share"], p["steps_alike"] = nrep / max(p["n"] - 1, 1), nstep / 1000.0
             if not hp:
                 continue
             sync = {"preamble": pre, "preamble_bin": pbin}
@@ -411,10 +418,14 @@ def _frame_batch(state: dict, kept: list[list[dict]]) -> None:
 def lora_structured(p: dict) -> bool:
     """What makes a run of dechirped windows a LoRa packet and not a strong signal that follows the chirp for a while: a
     frame (>= PRE_MIN identical symbols, then two down-chirp windows: the SFD), or a run of at least LONG_RUN data symbols
-    (not one repeated value: at most half of its consecutive pairs equal, counted on the device in _scan's argmax)."""
+    (not one repeated value: at most half of its consecutive pairs equal, counted on the device in _scan's argmax; nor, phase
+    17V, steps that are all alike. LoRa's payload is whitened, so the step from one symbol value to the next is uniform over
+    the 2^SF bins: the mean of exp(2 pi j step / 2^SF) over n steps is longer than r with probability exp(-n r^2), 0.5 % for
+    the shortest run at STEPS_ALIKE_MAX. A chirp sweeping again and again with another period falls into the next window
+    about the same number of bins further on: 0.8 to 1 on the audit's sweeps)."""
     if p["frame"].get("sfd"):
         return True
-    return p["n"] >= LONG_RUN and p.get("rep_share", 0.0) <= 0.5
+    return p["n"] >= LONG_RUN and p.get("rep_share", 0.0) <= 0.5 and p.get("steps_alike", 0.0) <= STEPS_ALIKE_MAX
 
 
 def _link(packets: list[dict]) -> list[dict]:
@@ -467,7 +478,8 @@ class LoraVerifier(fr.DeviceRows, Verifier):
     false_alarm = ("per window: union over 2^SF bins of P(Gamma(2) / mean of 2^SF - 1 other Gamma(2) > x) (exact for white "
                    "noise); per packet: gamma tail of the product of its window p-values; poisson_bound over the packets "
                    "with N = sum over BW x SF x 8 grid offsets of W^2 (starts x lengths). Other waveforms: hits need purity "
-                   ">= 0.45 and a packet a frame (preamble + SFD) or >= 16 data symbols; 0 verified of 31 other test "
+                   ">= 0.45 and a packet a frame (preamble + SFD) or >= 16 data symbols that neither repeat one value nor advance by "
+                   "one step (a repeated sweep does); 0 verified of 31 other test "
                    "transmitters at 20 dB and of 25 noise records")
     sources = ("Semtech AN1200.22 LoRa modulation basics", "LoRa Alliance RP002-1.0.4 US902-928",
                "gr-lora_sdr (EPFL): modulate_impl.cc, fft_demod_impl.cc")

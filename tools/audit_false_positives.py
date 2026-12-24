@@ -281,6 +281,23 @@ def rng_of(*a) -> np.random.Generator:
     return np.random.default_rng(zlib.crc32("|".join(str(x) for x in a).encode()))
 
 
+def other_trial(w: str, source: str, snr: float, k: int) -> tuple[dict, Emission]:
+    """(the row's columns, the emission) of trial k of `other`: a source of OTHER at snr dB on the target's channel. The seed is the trial's
+    name, so tests/test_negative_sets.py shows the verifiers the audit's own pieces."""
+    sy, frac = registry.synth(w), SHIFTS[(k + int(snr) // 10) % 5]
+    rng = rng_of("other", w, source, float(snr), k)
+    fs = look_rate(w, 0.0, int(rng.integers(5)))
+    secs = min(piece_seconds(w), MAX_SAMPLES / fs)
+    x = shifted(np.asarray(other_piece(source, w, int(secs * fs), fs, rng), dtype=np.complex64), fs, frac * sy.bw_hz)
+    if source not in NO_NOISE:
+        x = with_noise(x, fs, sy.bw_hz, snr, rng)
+    return {"test": "other", "target": w, "source": source, "snr_db": float(snr), "shift_hz": frac * sy.bw_hz, "where": f"trial {k}", "rate_hz": fs,
+            "seconds": round(len(x) / fs, 4)}, emission_of(w, x, fs)
+
+
+SHIFTS = (0.0, 0.25, -0.5, 0.1, -0.33)                       # of the target's bandwidth off its channel's centre
+
+
 def synthetic(a) -> None:
     out = Out(a.out)
     targets = [w for w in WAVEFORMS if not a.target or w in a.target][a.part::a.parts]
@@ -305,24 +322,26 @@ def synthetic(a) -> None:
             test = {"own": "own", "library": "library", "other": "other"}[a.command]
             if a.command == "library" and overlap_declared(w, s):
                 test = "library, declared (" + overlap_declared(w, s) + ")"
-            frac = (0.0, 0.25, -0.5, 0.1, -0.33)[(k + int(snr) // 10) % 5] if a.command != "own" else 0.0
+            frac = SHIFTS[(k + int(snr) // 10) % 5] if a.command != "own" else 0.0
             rng = rng_of(a.command, w, s, snr, k)
             where = f"trial {k}"
             meta = {"test": test, "target": w, "source": s, "snr_db": snr, "shift_hz": frac * sy.bw_hz, "where": where}
             if Out.key(meta) in out.done:
                 continue
-            lib = a.command != "other"
-            fs = look_rate(w, registry.synth(s).fs if lib else 0.0, int(rng.integers(5)))
+            if a.command == "other":
+                batch.append(other_trial(w, s, snr, k))
+                if sum(len(e.source.iq) for _, e in batch) > 4 * MAX_SAMPLES or len(batch) >= 32:
+                    _flush(out, w, batch, a.alone)
+                    batch = []
+                continue
+            fs = look_rate(w, registry.synth(s).fs, int(rng.integers(5)))
             secs = min(sec, MAX_SAMPLES / fs)
             if a.command == "own":                               # the transmitter's own case (its noise, its channel), at a look's rate
                 c = registry.synth(w).case(rng, snr)
                 x = resample_complex(c.iq, c.fs, fs)
                 batch.append(({**meta, "rate_hz": fs, "seconds": round(len(x) / fs, 4)}, emission_of(w, x, fs, c.fc_hz)))
                 continue
-            x = library_piece(s, secs, fs, rng) if lib else np.asarray(other_piece(s, w, int(secs * fs), fs, rng), dtype=np.complex64)
-            x = shifted(x, fs, frac * sy.bw_hz)
-            if not (a.command == "other" and s in NO_NOISE):
-                x = with_noise(x, fs, sy.bw_hz, snr, rng)
+            x = with_noise(shifted(library_piece(s, secs, fs, rng), fs, frac * sy.bw_hz), fs, sy.bw_hz, snr, rng)
             batch.append(({**meta, "rate_hz": fs, "seconds": round(len(x) / fs, 4)}, emission_of(w, x, fs)))
             if sum(len(e.source.iq) for _, e in batch) > 4 * MAX_SAMPLES or len(batch) >= 32:
                 _flush(out, w, batch, a.alone)

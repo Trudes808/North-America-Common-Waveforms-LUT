@@ -33,6 +33,7 @@ from nacw.core.capture import SnippetSource
 from nacw.core.types import Level
 from nacw.pipeline.confidence import ladder
 from nacw.synth.waveforms._base import emission
+from tools.audit_false_positives import NO_NOISE, OTHER, judge, other_trial
 
 from tests._stages import WAVEFORMS, foreign_case, noise_case, rides_on
 
@@ -124,3 +125,46 @@ def test_other_waveforms_fast(wid):
     if rides_on(src, wid):
         pytest.skip(f"{src} frames are {wid} packets")
     _assert_negative(wid, foreign_case(wid, src, np.random.default_rng(77), 20.0), f"{src} frames at 20 dB", rides_on(wid, src))
+
+
+# ------------------------------------------------------------------------------------------ neither noise nor a waveform of the library (phase 17V)
+# Pairs that verify because nothing in the signal tells them apart, each with its reason. Nothing here may confirm.
+HARD_LIMITS = {
+    ("noaa_weather_radio", "analogue FM"): "continuous FM voice on a weather channel is all a weather station sends between its alarms",
+    ("noaa_weather_radio", "chirp"): "a slow sweep passes for voice under the discriminator (1 of 84)",
+    ("nr_fr1_dl", "periodic noise"): "noise repeated every 20 ms, the SS/PBCH block's own period: its chance match comes back too (1 of 44)",
+}
+# (target, source, SNR, trials of the audit): the first ones that verified before phase 17V, with bounds down to 10^-24053
+HARD_FAST = [
+    ("nr_ul", "spread-spectrum clock", 30.0, (8, 15, 16)), ("nr_ul", "spread-spectrum clock", 10.0, (1, 3, 4)), ("nr_ul", "spur comb", 30.0, (4, 15, 19)),
+    ("nr_ul", "constant", 10.0, (5, 10)), ("fm_broadcast", "periodic noise", 10.0, (0, 2, 3, 9)), ("fm_broadcast", "chirp", 10.0, (34,)),
+    ("fm_broadcast", "spread-spectrum clock", 30.0, (37,)), ("dmr", "GFSK", 30.0, (7, 12, 19, 38, 39)), ("dmr", "GFSK", 10.0, (4, 34, 43)),
+    ("p25_phase1", "GFSK", 30.0, (0, 9, 47)), ("hd_radio_fm", "periodic noise", 10.0, (0, 1, 5, 7)), ("lte_ul", "analogue FM", 10.0, (2, 4, 14, 38)),
+    ("lte_ul", "chirp", 10.0, (6, 25)), ("lte_ul", "spur comb", 30.0, (2, 17)), ("lora_us915", "chirp", 10.0, (11, 15, 21, 32)),
+    ("lora_us915", "chirp", 30.0, (13, 17)),
+]
+HARD_TRIALS = {10.0: 3, 30.0: 3}
+
+
+def _assert_hard(target: str, source: str, trials: list) -> None:
+    trials = [other_trial(target, source, snr, k) for snr, k in trials]
+    with stage_engine.strict():
+        out = judge(target, [em for _, em in trials])
+    for (meta, _), r in zip(trials, out):
+        what = f"{target} on {source}, {meta['snr_db']:g} dB, {meta['where']}: {r['why'][:300]} (log10 Pfa {r['log10_pfa']})"
+        assert not r["why"].startswith("error "), what
+        assert r["attempted"], what
+        assert r["level"] != "confirmed", what
+        assert r["level"] != "verified" or (target, source) in HARD_LIMITS, what
+
+
+@pytest.mark.parametrize("target,source,snr,trials", HARD_FAST)
+def test_hard_sources_fast(target, source, snr, trials):
+    _assert_hard(target, source, [(snr, k) for k in trials])
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("target,source", [(t, s) for t in WAVEFORMS for s in OTHER])
+def test_hard_sources(target, source):
+    """Every waveform against every source of the audit, HARD_TRIALS pieces a level (sources that are noise themselves: one level)."""
+    _assert_hard(target, source, [(snr, k) for snr, n in HARD_TRIALS.items() for k in range(n) if source not in NO_NOISE or snr == 10.0])
