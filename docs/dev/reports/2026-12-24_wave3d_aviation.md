@@ -1,6 +1,6 @@
 # Wave 3D: civil aviation in the VHF air band and in 960-1215 MHz
 
-Branch `wave3d-aviation`, from the wave-3C head `b09b6d1`. Not pushed. 2026-12-24. Pins that changed: `tests/data/wave3d_changes.md`. Scratch: `<scratchpad>/w3d/`.
+Branch `wave3d-aviation`, from the wave-3C head `b09b6d1`, `main` `635d513` (3C and 20A) merged. Not pushed. All final runs are on the merged tree unless a line says otherwise. 2026-12-24. Pins that changed: `tests/data/wave3d_changes.md`. Scratch: `<scratchpad>/w3d/`.
 
 **Seven waveforms are built. One of them, DME, is on the stored recordings:** aircraft interrogating at 1096 MHz (N320) and 1060 MHz (X410) are verified emitters in file mode, and at 1102 MHz (N320) the verifier finds them but file mode does not look,
 because no detector box reaches that channel (section 3). The other six are proven on their own test transmitters and negative sets only. **The recordings hold no air-band voice, no ACARS, no VDL2, no Mode A / C, no Mode S and no UAT that these receivers can find.**
@@ -58,13 +58,14 @@ channelizer. Steps of 1 dB (voice, VDL2: 2 dB). "90 %" is the first level at whi
 
 These counts were made with the host engine (NumPy); the device engine gives the same results on the parity tests (section 5). The input rate makes no difference beyond the scatter of so few trials.
 
-**Time per emission**, stages 2 and 3, 50 MSps, 20 dB: @@TIME@@
+**Time per emission**, stages 2 and 3, 50 MSps, 20 dB: device engine, warm, 15 in one call: `air_band_voice` 3.4 ms, `acars_vhf` 2.4, `vdl2_136975` 3.1, `uat_978_ground_uplink` 5.1, `dme` 6.4, `ssr_mode_ac_reply_1090` 9.2, `ssr_interrogation_1030` 11.7. The GPU was mine, the
+CPU was not.
 
 ## 3. The stored recordings
 
-Whole runs in file mode, device engine, against `p17v/lfin`: the two X410 looks of the brief and the look of 654-1146 MHz, each in both detector runs, FM 73-123 MHz and 2387-2487 MHz: 6,689 boxes. **No label and no level was lost or changed.** Nine boxes differ (`how` none -> contains): the P25 carriers at 769 MHz that
-wave 3C already lists. Of my waveforms, one emitter is new: DME at 1060 MHz. On the pinned 1090 MHz recording (888 boxes) one more: DME at 1096 MHz; its boxes are as pinned. These runs were made before the last two changes (DME's carrier condition, VDL2's finer search): the DME search was
-repeated on all four recordings on the final code, NumPy, with the same finds.
+Whole runs in file mode, device engine, final code, against `p17v/lfin`: the two X410 looks of the brief and the look of 654-1146 MHz, each in both detector runs; outside the two bands FM 73-123 MHz, 856.5-906.5 MHz and 2387-2487 MHz. Nine runs, 7,554 boxes. **No label and no level was lost or
+changed.** Nine boxes differ (`how` none -> contains): the P25 carrier at 769 MHz that wave 3C already lists. Of my waveforms one emitter is new: DME at 1060 MHz. On the pinned 1090 MHz recording (888 boxes) one more: DME at 1096 MHz; its boxes are as pinned. Of 118-137 MHz I also searched all 760 channels of the X410 look and of the
+N320 look of 117.5-137.5 MHz for voice, whether a box lay there or not: nothing.
 
 **The one gain: DME, and why it is real.**
 
@@ -102,16 +103,16 @@ repeated on all four recordings on the final code, NumPy, with the same finds.
 **Mode S on the recordings.** `mode_s_adsb_1090` was run on all four recordings that hold 1090 MHz, over their whole second: 26 to 43 places look like a preamble, none has a valid data block, nothing verifies. The strongest half-microsecond in any of them is
 10.3 to 10.9 dB over the median, which is what noise reaches in eight million samples: there is no 1090 MHz signal for it to decode. The handful of boxes at 1090 MHz is not Mode S.
 
-**Added time** in file mode: whole runs on the device engine, this branch once against the stored 17V runs (another day, so only a rough figure): 654-1146 MHz 26.0 s against 22.2 and 44.3 against 38.8; 954-1446 MHz 18.7 against 17.8 and 24.9 against 21.1; 4-496 MHz
-55.7 against 51.2 and 70.5 against 69.6; looks outside the bands the same. The channel search alone: 5.6 s for the six pulse waveforms on 654-1146 MHz (179 DME channels: 2.7 s), 4.1 s on 954-1446 MHz.
+**Added time** in file mode, whole runs on the device engine, once, against the stored 17V runs of another day (a rough figure): 654-1146 MHz 24.4 s against 22.2 and 39.4 against 38.8; 954-1446 MHz 18.9 against 17.8 and 24.9 against 21.1; 4-496 MHz 51.5 against 51.2 and 66.9 against 69.6; the three
+looks outside the bands no more than before. So 1 to 4 s where 960-1215 MHz is in the look. The channel search alone took 5.6 s and 4.1 s.
 
 ## 4. Negative sets
 
 - **Complete sets on NumPy** (`tests/test_negative_sets.py`, `tests/test_verifier_bounds.py`, `-m "slow or not slow"`, run in seven parts): 3,034 passed, 1 skipped. Every target against noise, every other waveform's frames and the hard sources, the new ones on both sides.
-  863 of these cases have a new id or `uat_978` in them; the 79 with VDL2 among them were repeated after its last change.
+  This was before 20A was merged, which touches no stage. 863 of these cases have a new id or `uat_978` in them; the 79 with VDL2 and the 123 with DME were repeated after the last change to each: all passed.
 - **On the device engine**: @@NEGDEV@@
-- **Audit** (`tools/audit_false_positives.py`'s own trials at 10 and 30 dB, and four to six pieces of every other waveform at 25 dB), NumPy: `air_band_voice` 35 of 1,468, all on "AM" (declared); `ssr_mode_ac_reply_1090` 0 of 900; `dme` 0 of 1,504 (before its last condition; the three sources it is
-  about again after it: 0 of 240); `acars_vhf` 0 of 1,498; `vdl2_136975` 0 of 1,150; `uat_978_ground_uplink` 2 of 1,150, both frames of `uat_978` that hold uplinks (declared); `ssr_interrogation_1030` 5 of 1,150, all 802.11b, fixed since (0 of 100 on the six nearest sources, and in the sets above).
+- **Audit** (`tools/audit_false_positives.py`'s own trials at 10 and 30 dB, and four to six pieces of every other waveform at 25 dB), NumPy: `air_band_voice` 35 of 1,468, all on "AM" (declared); `ssr_mode_ac_reply_1090` 0 of 900; `dme` 0 of 1,504 (before its last two conditions; the three sources these are
+  about again after them: 0 of 240 and 0 of 180); `acars_vhf` 0 of 1,498; `vdl2_136975` 0 of 1,150; `uat_978_ground_uplink` 2 of 1,150, both frames of `uat_978` that hold uplinks (declared); `ssr_interrogation_1030` 5 of 1,150, all 802.11b, fixed since (0 of 100 on the six nearest sources, and in the sets above).
 - 1 pair added to `HARD_LIMITS`: air-band voice on "AM". 49 cases are now in the fast suite (`HARD_FAST`, `FAMILY_FAST`).
 
 What the family and the hard sources found in my own first forms, all fixed: voice took keyed SAME tones on AM for syllables; DME took a clock that sweeps every 36 us and a pulse train of 36 us for pairs; the 1030 MHz verifier found Mode S interrogations in 802.11b
@@ -121,7 +122,7 @@ frames (5 of 5) until it asked for silence around the pulses. No fault turned up
 
 | | device engine / GPU | NumPy |
 |---|---|---|
-| fast suite, all files | @@GFAST@@ | @@NFAST@@ |
+| fast suite, all files | @@GFAST@@ | 2,593 passed, 373 skipped |
 | parity of the new stages, device against NumPy (`test_stages_gpu.py`, `test_grouped_ladder.py`, `test_narrowband_rows.py`, `test_stage_rows.py`, the scene, the new `test_wf_*`) | 254 passed, before the last changes to DME and VDL2 | - |
 | nine captures and four derived looks | @@GREAL@@ | @@NREAL@@ |
 | synthetic set, 219 captures | @@GSYN@@ | not run as a test (memory); the pins of the 42 captures in the two bands come from the legacy engine on NumPy |
@@ -139,6 +140,7 @@ best guess, because its box is centred on the next channel; the box with the mes
 - `nacw/core/dsp/uat.py`: the front end and sync search of `uat_978`, moved out of its stage-2 file unchanged so that both UAT ids use them.
 - `nacw/synth/waveforms/_base.py`: the synthetic speech, moved from the weather-radio transmitter.
 - `nacw/pipeline/live_emitters.py` (three table rows) and `nacw/integrations/argus/follow.py` (two colour classes): files of package 19L and of the plug-in.
+- `docs/ANNOTATIONS.md`: what the seven put into a labelled file. `nacw/core/annotation.py` needed nothing.
 - `tools/audit_false_positives.py`: symbol rates and periods of the new ids; `tools/wave3c_scene.py`: a name argument.
 
 ## 6. Catalogue
