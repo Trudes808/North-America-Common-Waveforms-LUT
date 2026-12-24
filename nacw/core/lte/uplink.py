@@ -341,6 +341,9 @@ def add_structure_evidence(results: list) -> None:
             r["cp"] = rx.log10_gamma_tail(2, -(float(p) + seq) * math.log(10))
         num = fe.num
         res.size["cp_n"] = float(res.size["pairs"] * -(-num.sym_len // num.cp[1]))
+    for res in results:                                                    # the samples have served: a result keeps the grid only
+        if res.fe is not None:
+            res.fe.meta.pop("y", None)
 
 
 VERIFY_LOG10 = -4.0                      # stage2_verify.base.VERIFY_MAX_LOG10_PFA
@@ -546,7 +549,7 @@ def search_pusch(iq, fs: float, band_hz: float, fc_hz: float = 0.0, pci_hint=Non
     `spans`: sample intervals of iq the segments are taken in (file mode: the track's own time; the bound's P and
     hypothesis counts are then those of the pairs inside them)."""
     if fe is None:
-        fe = rx.front_end(iq, fs, band_hz, SCS, max_segments=max_segments, spans=spans)
+        fe = rx.front_end(iq, fs, band_hz, SCS, max_segments=max_segments, spans=spans, keep_samples=True)
     if fe is None:
         return PuschSearch(None, None, None)
     hyp = rx.allocation_hypotheses(fe, ALLOWED_M)
@@ -561,7 +564,7 @@ def search_pusch_many(items: list) -> list:
     front end and allocation hypotheses are its own (as alone); the DM-RS tests of every band run in one
     rs_scores_many / comb_scores_many pass (each hypothesis with the magnitudes it gets alone); each band's pairs and
     bound are its own. Each result equals search_pusch on that band alone."""
-    fes = [rx.front_end(iq, fs, band, SCS, max_segments=rx.MAX_SEGMENTS, spans=spans) for iq, fs, band, _, _, spans in items]
+    fes = [rx.front_end(iq, fs, band, SCS, max_segments=rx.MAX_SEGMENTS, spans=spans, keep_samples=True) for iq, fs, band, _, _, spans in items]
     jobs = [(fe, rx.allocation_hypotheses(fe, ALLOWED_M)) for fe in fes if fe is not None]
     scs = iter(rx.rs_scores_many(jobs, bank, N_LABELS))
     combs = iter(rx.comb_scores_many(jobs))
@@ -604,7 +607,7 @@ def pusch_transmissions(iq, fs: float, band_hz: float | None = None, fc_hz: floa
     xp_iq = iq if iq.ndim == 2 else iq[None, :]
     E = int(xp_iq.shape[0])
     band = 0.9 * fs if band_hz is None else band_hz
-    fes = [rx.front_end(xp_iq[e], fs, band, SCS, max_segments=max_segments) for e in range(E)]
+    fes = [rx.front_end(xp_iq[e], fs, band, SCS, max_segments=max_segments, keep_samples=True) for e in range(E)]
     jobs = [(fe, rx.allocation_hypotheses(fe, ALLOWED_M)) for fe in fes if fe is not None]
     scs = iter(rx.rs_scores_many(jobs, bank, N_LABELS))
     combs = iter(rx.comb_scores_many(jobs))

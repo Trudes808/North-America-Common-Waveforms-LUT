@@ -27,6 +27,10 @@ evidence): the cut is the same, but the active segments are taken only inside th
 find_segments), so the segment selection, the CP timing and the pair search run on the track's own time and the bound
 counts the pairs tested there. Without spans (live loop, tests, `nacw decode`) the whole cut is searched.
 
+What separates it from a chirp or an FM carrier, whose spectrum in one symbol can be a Zadoff-Chu sequence (phase 17V: 24
+of 792 trials verified): the cyclic prefix of all 14 symbols and data, not more sequences, in the 12 symbols around the
+two DM-RS (uplink.add_structure_evidence); the bound is the weaker of the two, and only a pair that passes both counts.
+
 What separates it from nr_ul (and from every downlink): two DM-RS symbols exactly 7 symbols (0.5 ms) apart, each on
 its own significant (p <= 1e-3 with its hypotheses counted) and holding at least 1/4 of the pair's mean evidence;
 full-band (the two combs within a factor 4 of each other, and no twin peak half the taps away: an NR DM-RS / SRS comb
@@ -145,7 +149,10 @@ class LteUlVerifier(Verifier):
         "log10 Pfa = min( log10(120 C(P,K) c_max^K) + log10 P(Erlang(2K) > sum of the K best disjoint pairs of one "
         "group) + log10 16 [same group, v free per slot, K <= 16 subframes], log10(60^2 sum c) + log10 P(Erlang(2) > "
         "best pair) [group hopping] [, the same with the paired PCI's group: 4 labels] ) + log10(forms), P the pairs "
-        "tested, c = (allocation hypotheses of one symbol) x (of the other). MEASURED (2026-12-19): 300 noise records "
+        "tested, c = (allocation hypotheses of one symbol) x (of the other). That is the bound for noise; the result is the "
+        "weaker of it and of the bound for chirps and FM (phase 17V, uplink.add_structure_evidence): the cyclic prefix of the "
+        "subframe's 14 symbols (independent phases without one) and the pair's evidence against that of the 12 symbols around "
+        "it (F test), Poisson form over the pairs. MEASURED (2026-12-19): 300 noise records "
         "(24 ms, 101 with active segments) and 200 noise records with every symbol searched (forced segments): 0 verified, "
         "lowest bound 0.0; the 13 other synthetic waveforms at 20 dB on the channel, 5 cases each: 0 verified, lowest 0.0; "
         "NR uplink frames (DFT-s / CP-OFDM, 15 / 30 kHz), 40 cases at 10 and at 25 dB: 0 verified, lowest 0.0; real "

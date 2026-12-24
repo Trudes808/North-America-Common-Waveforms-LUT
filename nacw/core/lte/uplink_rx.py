@@ -339,11 +339,12 @@ class UlFront:
 
 
 def front_end(iq, fs: float, band_hz: float, scs: float, seg: Segments | None = None, nfft: int | None = None,
-              max_segments: int = MAX_SEGMENTS, spans=None) -> UlFront | None:
+              max_segments: int = MAX_SEGMENTS, spans=None, keep_samples: bool = False) -> UlFront | None:
     """Cut the active segments, resample each to nfft x scs, find its CP timing and grid offset (cp_sync, van de
     Beek over the 0.5 ms CP pattern), and extract its symbol grid (FFT windows CP / 2 inside the CP, the grid offset
     removed, the subcarriers inside band_hz). None when no segment was found. `spans`: the segments are taken only
-    inside these sample intervals of a 1-D iq (find_segments; file mode, a track's own time)."""
+    inside these sample intervals of a 1-D iq (find_segments; file mode, a track's own time). `keep_samples`: the segments'
+    samples stay in meta["y"] (cp_evidence_many reads the cyclic prefixes from them; the caller drops them)."""
     xp = xp_of(iq)
     band_hz = float(min(band_hz, 0.95 * fs))
     if seg is None and spans is not None:
@@ -408,7 +409,7 @@ def front_end(iq, fs: float, band_hz: float, scs: float, seg: Segments | None = 
     fl_k = xp.percentile(xp.take(E, xp.asarray(rows), axis=0), 20, axis=0)
     floor = float(xp.percentile(fl_k, 25)) / -math.log(0.8)          # one RE's power is exponential: mean = p20 / 0.223
     fe = UlFront(num, fs_act, bins, grid, v, sym_t, pat_idx, seg_t0, seg.stop / fs, cfo, to_host(cs.metric).astype(float),
-                 max(floor, 1e-30), seg, {"nfft": nfft, "band_hz": band_hz, "useful": useful, "y": Y})
+                 max(floor, 1e-30), seg, {"nfft": nfft, "band_hz": band_hz, "useful": useful, **({"y": Y} if keep_samples else {})})
     return fe
 
 
@@ -883,6 +884,9 @@ def cp_evidence_many(jobs: list) -> list:
     for j, (fe, b, s0, n_sym, k0, M, _) in enumerate(jobs):
         R = len(b)
         if not R:
+            continue
+        if "y" not in fe.meta:                             # a front end made without its samples: nothing can be said
+            out[j] = (np.zeros(R), np.zeros(R))
             continue
         y = fe.meta["y"]
         xp = xp_of(y)
