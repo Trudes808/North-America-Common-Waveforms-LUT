@@ -270,3 +270,98 @@ def test_the_line_about_emitters_counts_the_averaged_ones_too():
     es = [N(source="search")] * 3 + [N(source="track 4")]
     assert how_found(es) == "3 found inside the boxes"
     assert how_found(es + [N(source=HOW_AVERAGED)]) == "3 found inside the boxes, 1 more by averaging over the recording"
+
+
+# ------------------------------------------------------------------------------------------------ phase 17A: a box is worth what the carrier in it earned
+def inherited(library, record, track, carriers, boxes, col=48.8e3, **row):
+    """keep_inside on boxes that took a track's (level, waveform, label); carriers: [(waveform, f_lo, f_hi, level[, source])] in MHz."""
+    from types import SimpleNamespace
+    from nacw.pipeline.boxes import BoxLabel
+    e = next(x for x in library["entries"] if x["id"] == record)
+    lv, wave, label = track
+    es = [em.Emitter(c[0], e, 0.5e6 * (c[1] + c[2]), c[1] * 1e6, c[2] * 1e6, c[3], 0.99, -20.0, 0.0, c[4] if len(c) > 4 else "search") for c in carriers]
+    by = {0: [BoxLabel(Region("c", lo * 1e6, hi * 1e6, 0.0, 0.02, 0, 50e6, 0.0, col, 5e-5, 0.02), 0, k, label, lv, 1.0, wave, record, "always-on track",
+                       evidence="slice of an always-on track (coverage 0.90)") for k, (lo, hi) in enumerate(boxes)]}
+    n = em.keep_inside(by, [{"track": 0, "label_source": "emitters", "_class": SimpleNamespace(waveform_id=wave), **row}], es, library)
+    return by[0], n
+
+
+C, V = Level.CONFIRMED, Level.VERIFIED
+
+
+def test_a_box_takes_the_level_of_the_carrier_in_it(library):
+    """The AWS downlink at 50 MSps: one track over 2121 to 2154 MHz, confirmed by the carriers at 2137.5 and 2150 MHz; 169 boxes lay on the one at 2125 MHz."""
+    cs = [("lte_downlink", 2120.5, 2129.5, V), ("lte_downlink", 2130.75, 2144.25, C), ("lte_downlink", 2145.5, 2154.5, C)]
+    bs, n = inherited(library, "cell_aws_dl", (C, "lte_downlink", "cellular_downlink_AWS"), cs, [(2121.0, 2121.3), (2120.6, 2129.4), (2131.0, 2132.0), (2146.0, 2146.2)])
+    assert n == 2 and [(b.label, b.level) for b in bs] == [("~cellular_downlink_AWS", V)] * 2 + [("cellular_downlink_AWS", C)] * 2
+    assert all(b.waveform == "lte_downlink" and b.entry == "cell_aws_dl" and b.how == "always-on track" for b in bs)
+    assert "here the lte_downlink carrier at 2125.0000 MHz, verified" in bs[0].evidence and bs[0].confidence == 0.99
+    assert "here" not in bs[2].evidence and bs[2].confidence == 1.0
+
+
+def test_a_box_names_the_waveform_of_the_carrier_in_it(library):
+    """FM 96.3 MHz, verified by its pilot, under a track whose HD Radio is at 95.5 MHz; an LTE carrier under a track an NR carrier confirmed."""
+    cs = [("fm_broadcast", 94.57, 94.83, C), ("hd_radio_fm", 95.3, 95.7, C), ("fm_broadcast", 95.37, 95.63, C), ("fm_broadcast", 96.17, 96.43, V)]
+    bs, _ = inherited(library, "fm_broadcast", (C, "hd_radio_fm", "FM_broadcast"), cs, [(96.2, 96.4), (94.58, 94.88), (95.4, 95.6), (94.5, 96.4)])
+    assert [(b.label, b.level, b.waveform) for b in bs] == [("~FM_broadcast", V, "fm_broadcast"), ("FM_broadcast", C, "fm_broadcast"),
+                                                            ("FM_broadcast", C, "hd_radio_fm"), ("FM_broadcast", C, "hd_radio_fm")]
+    cs = [("nr_fr1_dl", 1930.5, 1945.7, C), ("lte_downlink", 1970.75, 1984.25, C)]
+    bs, _ = inherited(library, "cell_1900_dl", (C, "nr_fr1_dl", "cellular_downlink_1900"), cs, [(1971.0, 1972.0), (1931.0, 1932.0), (1930.0, 1985.0)])
+    assert [(b.level, b.waveform) for b in bs] == [(C, "lte_downlink"), (C, "nr_fr1_dl"), (C, "nr_fr1_dl")]
+    assert bs[2].also == [("lte_downlink", C)] and not bs[0].also              # the box over both names the other one
+    # a verified track is never raised by a confirmed carrier in it; the waveform is the carrier's all the same
+    bs, _ = inherited(library, "cell_1900_dl", (V, "lte_downlink", "~cellular_downlink_1900"), cs, [(1931.0, 1932.0)])
+    assert [(b.label, b.level, b.waveform) for b in bs] == [("~cellular_downlink_1900", V, "nr_fr1_dl")]
+
+
+def test_a_box_over_two_carriers_takes_the_better_one_it_holds(library):
+    """A whole carrier counts, even where it fills less than a third of the box; a slice of a neighbour at the box's edge does not."""
+    cs = [("lte_downlink", 2145.5, 2154.5, C), ("lte_downlink", 2155.5, 2164.5, V)]
+    bs, _ = inherited(library, "cell_aws_dl", (C, "lte_downlink", "cellular_downlink_AWS"), cs, [(2146.0, 2164.0), (2151.1, 2168.4), (2140.0, 2180.0)])
+    assert [b.level for b in bs] == [C, V, C]
+    cs = [("hd_radio_fm", 95.3, 95.7, C), ("fm_broadcast", 96.17, 96.43, V), ("fm_broadcast", 96.57, 96.83, V)]
+    bs, _ = inherited(library, "fm_broadcast", (C, "hd_radio_fm", "FM_broadcast"), cs, [(95.02, 96.88)])
+    assert (bs[0].level, bs[0].waveform, bs[0].also) == (C, "hd_radio_fm", [("fm_broadcast", V)])
+
+
+def test_narrow_carriers_that_fill_a_box_together_keep_its_label(library):
+    """Four television channels, none a tenth of a 66 MHz box: all verified, as the track is."""
+    cs = [("atsc_tv", 500.0 + 6 * k, 506.0 + 6 * k, V) for k in range(4)]
+    bs, n = inherited(library, "atsc_tv_uhf", (V, "atsc_tv", "~ATSC_TV"), cs, [(490.0, 556.0)], col=480e3)
+    assert n == 0 and bs[0].level == V and bs[0].waveform == "atsc_tv"
+
+
+def test_a_channel_the_ladder_settled_keeps_its_boxes(library):
+    cs = [("p25_phase1", 851.38, 851.3925, V)]
+    bs, n = inherited(library, "lmr_800_trunked", (C, "p25_phase1", "LMR_800MHz_trunked"), cs, [(851.3, 851.45)], label_source="")
+    assert n == 0 and bs[0].level == C
+
+
+def test_nr_carriers_end_at_the_guard_between_them(library):
+    """C-band at 200 MSps: carriers that send now and then never stand 6 dB above the noise in the average, so each reached 50 MHz to both sides of its
+    block, over its neighbours. They meet where the power changes least from frame to frame."""
+    from types import SimpleNamespace
+    fc, rate, n = 3800e6, 200e6, 1 << 21
+    rng = np.random.default_rng(4)
+    f = np.fft.fftfreq(em.PSD_N, 1 / rate) + fc
+    on = {(3701e6, 3799e6): 0.5, (3801e6, 3839e6): 0.5, (3841e6, 3899e6): 0.35}
+
+    class Cap:
+        def __init__(self):
+            self.rate, self.fc, self.n = rate, fc, n * em.PSD_FRAMES
+
+        def read(self, a, k):
+            X = rng.standard_normal(k) + 1j * rng.standard_normal(k)
+            for (lo, hi), p in on.items():
+                X[(f > lo) & (f < hi)] *= math.sqrt(1 + 3 * p * rng.random())
+            return np.fft.ifft(X).astype(np.complex64)
+    sp = em.Spectrum(Cap())
+    e = next(x for x in library["entries"] if x["id"] == "cell_cband_tdd")
+    cells = [em.Emitter("nr_fr1_dl", e, c, 0.0, 0.0, C, 1.0, -50.0, 80.0, "search", v=SimpleNamespace(measurements={"scs_hz": 30e3})) for c in (3709.92e6, 3809.28e6, 3851.04e6, 3851.04e6)]
+    for x in cells:
+        x.f_lo, x.f_hi = sp.extent(x.fc, 3.6e6, 50e6)
+    assert cells[1].f_hi - cells[1].f_lo > 90e6                                  # the spectrum alone
+    em._nr_apart(cells, sp)
+    got = [(x.f_lo / 1e6, x.f_hi / 1e6) for x in cells]
+    assert got[0][1] == pytest.approx(3800, abs=0.6) and got[1][0] == pytest.approx(3800, abs=0.6) and got[1][1] == got[2][0] == pytest.approx(3840, abs=0.6)
+    assert got[0][0] == pytest.approx(3700, abs=1.1) and got[2] == got[3] and got[2][1] == pytest.approx(3900, abs=1.1)

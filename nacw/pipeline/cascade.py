@@ -624,21 +624,39 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
         n_v = sum(1 for r in rows if r["level"] == "verified")
         print(f"   {stem}: stages 2 / 3 attempted on {n_dec} tracks ({t_dec:.0f} s): {n_c} confirmed, {n_v} verified", flush=True)
     # phase 10W: the channels merged or coarse boxes cover, searched with the waveforms' own stages (pipeline.emitters)
-    found, spectrum = [], None
+    found, spectrum, copies = [], None, None
     if emitters and attempt_decode and capiq is not None and not band_evidence:
         from .emitters import drop_mixed_variants, find_emitters, label_tracks
         t1 = time.time()
         found, spectrum = find_emitters(capiq, tracks, rows, library, obs, pool)
+        t2 = time.time()
+        # phase 17A: what the receiver shows a second time at the mirrored frequency is no emitter (pipeline.images)
+        copies = copies_in(capiq, pool, found)
+        if copies:
+            found = [e for e in found if not copies.is_copy(e)]
+            copies.settle_again(tracks, rows, copies.clean(pool), obs)
+        cap["copies_seconds"] = round(time.time() - t2, 3)
         n_lab = label_tracks(tracks, rows, found, spectrum, obs)
         drop_mixed_variants(tracks, rows, found)
         cap["emitters_seconds"] = round(time.time() - t1, 3)
         if not quiet and found:
             print(f"   {stem}: {len(found)} emitters ({how_found(found)}, "
                   f"{cap['emitters_seconds']:.1f} s), {n_lab} tracks labelled from them", flush=True)
-    cap["emitters"], cap["receiver_profile"] = found, receiver_profile
+    elif attempt_decode and capiq is not None and not band_evidence:
+        t2 = time.time()
+        copies = copies_in(capiq, pool, [])
+        copies.settle_again(tracks, rows, copies.clean(pool), obs)
+        cap["copies_seconds"] = round(time.time() - t2, 3)
+    cap["emitters"], cap["receiver_profile"], cap["copies"] = found, receiver_profile, copies
     cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates, found, spectrum,
                                       capiq if (attempt_decode and artefacts and not band_evidence) else None, library, cap)
     return tracks, rows, sdws, band
+
+
+def copies_in(capiq, pool, found: list):
+    """The receiver's copies among the results of a recording: the pool's, and those of the emitters found on channels of their own."""
+    from .images import Copies, find_images
+    return Copies(find_images(capiq, [(it.waveform, it.v, it.d) for it in pool.items] + [(e.waveform, e.v, e.d) for e in found]) if pool is not None else [])
 
 
 def how_found(found: list) -> str:
@@ -775,6 +793,9 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
     t0 = time.time()
     cap_ctx = {"pool": pool, "obs": obs, "s1_conf": s1_conf, "band_evidence": band_evidence, "estimates": estimates,
                "emitters": emitters, "spectrum": spectrum, "iq": iq, "library": library}
+    copies = (cap or {}).get("copies")
+    if copies:
+        pool = copies.clean(pool)
     if band_evidence:
         by_tid = {}
         for t, r in zip(tracks, rows):
@@ -807,6 +828,8 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         label_boxes_from(by_tid, emitters, spectrum)
         for r in rows:
             r["_emitters_of"] = {id(b.region): annotation(emitters, b.region.f_lo, b.region.f_hi) for b in by_tid.get(r["track"], [])}
+    if copies and library is not None and not band_evidence:
+        copies.label(by_tid, obs, library, guess=iq is not None and estimates)
     n_art, n_band, t_art = 0, 0, time.time()
     if iq is not None and library is not None and estimates and not band_evidence:
         # phase 11A: last of all, a box nothing labelled that a receiver artefact, or a burst's licensed band, explains
@@ -847,6 +870,16 @@ def res_always(t: Track, obs) -> bool:
     return bool(t.regions) and Support.of(t, obs).always_on
 
 
+def back_to_signal(row: dict, why: str) -> None:
+    """A verified track loses its label: its row is an open detection again."""
+    cl = row["_class"]
+    row.update(estimate="signal", entry="", variant="", level="detected", confidence="", integrity_bits="", payload=Payload.NOT_ATTEMPTED.value,
+               encryption="", verified_by="", decoded="", decode_summary="", decode_fields="", coexist="", verified="", contradictions="",
+               evidence=why, _best=None)
+    cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id, cl.variant = "signal", Level.DETECTED, 0.0, "", "", ""
+    cl.verified_by, cl.integrity_bits, cl.encryption, cl.coexist, cl.payload = "", 0.0, "", [], Payload.NOT_ATTEMPTED
+
+
 def withdraw_packets(row: dict, boxes: list, pool) -> bool:
     """Phase 11A: an always-on track that packets confirmed only in passing is not theirs (a clock line at 5625 MHz that Wi-Fi crosses; a 20 MHz
     merged box over a busy part of 2.4 GHz, to which build_tracks had joined 643 boxes of other packets): when its own boxes do not carry the
@@ -862,11 +895,7 @@ def withdraw_packets(row: dict, boxes: list, pool) -> bool:
     if all(w != cl.waveform_id for w, _ in cl.in_band):
         cl.in_band = sorted([*cl.in_band, (cl.waveform_id, cl.level)], key=lambda x: (-int(x[1]), x[0]))
     row["in_band"] = in_band_text(cl.in_band)
-    row.update(estimate="signal", entry="", variant="", level="detected", confidence="", integrity_bits="", payload=Payload.NOT_ATTEMPTED.value,
-               encryption="", verified_by="", decoded="", decode_summary="", decode_fields="", coexist="", verified="", contradictions="",
-               evidence=f"always on; {cl.waveform_id} packets cross it ({cl.verified_by[:120]})", _best=None)
-    cl.label, cl.level, cl.confidence, cl.waveform_id, cl.entry_id, cl.variant = "signal", Level.DETECTED, 0.0, "", "", ""
-    cl.verified_by, cl.integrity_bits, cl.encryption, cl.coexist, cl.payload = "", 0.0, "", [], Payload.NOT_ATTEMPTED
+    back_to_signal(row, f"always on; {cl.waveform_id} packets cross it ({cl.verified_by[:120]})")
     for b in boxes:
         if b.how != HOW_TRACK:
             continue
@@ -965,6 +994,8 @@ def relabel_boxes(stem: str, cap: dict, tracks: list, rows: list[dict], quiet: b
     ctx = (cap.get("box_stats") or {}).get("_ctx")
     if not ctx or ctx["band_evidence"]:
         return
+    if ctx.get("iq") is not None:
+        cap["copies"] = copies_in(ctx["iq"], ctx["pool"], cap.get("emitters") or [])
     cap["box_stats"] = add_box_labels(stem, tracks, rows, ctx["pool"], ctx["obs"], ctx["s1_conf"], False, quiet, ctx["estimates"],
                                       ctx.get("emitters"), ctx.get("spectrum"), ctx.get("iq"), ctx.get("library"), cap)
 

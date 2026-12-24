@@ -1,0 +1,22 @@
+id: receiver_image
+new: true
+label: receiver_image
+name: Copy of another emission of the look made by the receiver (its image at the mirrored frequency, or the other end of the band)
+service: receiver_artifact
+tier: A
+kind: cross_track                     # found by comparing two finds of a stage in the recording (nacw/pipeline/images.py), not per track
+
+freq_ranges_hz: [[0.0, 1.0e12]]
+band_exclusive: false
+
+temporal: either
+iq_signature: any
+descriptor: {}
+requires: []
+notes: A quadrature receiver shows a strong emission at f a second time at 2 fc - f, its spectrum reversed, 36 to 37 dB weaker on the bench's N320.
+  The packet decodes there as well. The label is a best guess and never more; it says "the receiver, not an emission", and its evidence names the
+  emission it is a copy of and by how many dB it is weaker.
+
+sweep: {default: false}
+
+source: "receiver (gain and phase imbalance of its quadrature arms)"

@@ -7,6 +7,7 @@ What is known of its source differs, and so does what is written:
   the receiver's own (how = "receiver artefact")
       ~DC_spur_LO_leakage     the leakage of its local oscillator, at the tuned frequency
       ~receiver_clock_line    a line the radio shows with nothing on its port: only from a profile of that radio (pipeline.receiver_profile)
+      ~receiver_image         no line: its copy of an emission elsewhere in the look (pipeline.images)
   clock interference, source unknown (how = "clock interference")
       ~clock_interference     recognised by its own properties in the recording: with other lines on the harmonics of one clock, or lines
                               30.8 to 35 kHz apart (a spread-spectrum clock); or listed for the site (record clock_interference, `site_clocks`)
@@ -640,7 +641,8 @@ def is_noise(av: Average, m: dict, lo: float, hi: float, column_hz: float, secon
 
 
 NOISE = "nothing of its own in the box: no step in power when it begins, and in the average its band stands no higher than those beside it"
-RECORD_OF = {"centre": "receiver_dc_spur", "own": "receiver_clock_line", "comb": "receiver_spur_comb", "clock": "clock_interference"}
+RECORD_OF = {"centre": "receiver_dc_spur", "own": "receiver_clock_line", "comb": "receiver_spur_comb", "clock": "clock_interference",
+             "image": "receiver_image"}                       # the last one from pipeline.images
 
 
 def source(kind: str) -> str:
