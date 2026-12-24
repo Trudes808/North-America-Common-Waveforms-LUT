@@ -326,6 +326,7 @@ class StreamLoop:
         """The labels that changed since the last call (whatever raised, merged or settled an entry changes the labels of its detections)."""
         sig = {e.eid: (e.level, e.label, e.state, e.payload, e.confidence, len(e.identity)) for e in self.live.ledger.entries.values()}
         moved = [i for i, s in self._sig.items() if sig.get(i) != s] + [i for i in sig if i not in self._sig]
+        moved += [i for i in self._of_entry if i not in sig and i not in self._sig]      # opened and folded into another between two calls (phase 19L: their boxes stayed open)
         self._sig = sig
         out = []
         for i in self.live.pop_guessed():                  # (a guess may name a box that another entry's id stands first on)
