@@ -99,6 +99,7 @@ from .emitters import BAND
 from .intake import Intake
 from .live_emitters import LiveEmitters, paid, spot_window
 from .live_guesses import LiveGuesses
+from .live_images import LiveImages
 from .ledger import (CARRIER_MAX_HZ, WAVEFORM_CLASS, Entry, Footprint, Ledger, Params, carrier_channel, class_disagreements,
                      compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling)
 
@@ -262,6 +263,8 @@ class LiveConfig:
     emitters: bool = True                 # phase 11L (pipeline.live_emitters): the channels under always-on and merged boxes are searched
                                           # by the waveforms of the band (stations, cells, narrow peaks) before any box there is measured
     emit_spot_interval_s: float = 1.0     # an entry found that way is spot-checked at most this often
+    images: bool = True                   # phase 17A (pipeline.live_images): a result that would open or raise an entry is asked whether it rests on the
+                                          # receiver's image of another emission (the mirrored frequency)
     guesses: bool = True                  # phase 15L (pipeline.live_guesses): entries every stage left open are asked file mode's last rules (a line of the
                                           # receiver or of a clock, a burst in a licensed band, a guess on nothing but noise)
     guess_boxes: int = 4                  # ... by what two of their boxes measured, or up to this many when the two do not agree (one more every
@@ -447,7 +450,7 @@ def _min_duration(waveforms: list[str]) -> float:
 
 
 # =========================================================================================== the live classifier
-class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
+class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
     """The live loop behind one small API (module docstring)."""
 
     def __init__(self, library: dict, ledger: Ledger | None = None, config: LiveConfig | None = None, splitter=None):
@@ -508,7 +511,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
                                       "folded_channel", "known_channel", "known_fragment", "described", "spot_batches", "sweep_neighbours",
                                       "known_emitter", "emit_scans", "emit_searches", "emit_channels", "emit_found", "folded_emitter", "emit_released",
                                       "sweep_named", "emit_relisted", "emit_skirt_tests", "emit_skirts",
-                                      "guess_averages", "guess_batches", "guess_boxes", "guessed_line", "guessed_band", "guess_withdrawn", "guess_undone")}
+                                      "guess_averages", "guess_batches", "guess_boxes", "copies", "copies_refused", "guessed_copy", "guessed_line", "guessed_band", "guess_withdrawn", "guess_undone")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0, "child_checks": 0.0, "guesses": 0.0, "gate": 0.0, "scheduling": 0.0}
         self.sweep_s = 0.0                           # of stage23 and children: the batched channel searches (pipeline.intake)
@@ -525,6 +528,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
         self._init_intake()
         self._init_emitters()
         self._init_guesses()
+        self._init_images()
         if ledger is not None:                       # a saved one: what was being worked lost its samples and measurements
             ledger.resume()
 
@@ -1741,6 +1745,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
             self._park(e, "no IQ for an attempt")
             return
         view, win_s, own, ids = best_win
+        if cl.level >= Level.VERIFIED and self._evidence.get(eid):
+            self._own_result(cl, view, self._evidence[eid][-1].src_t0, e.look)      # phase 17A: not the receiver's image of another emission
         if cl.level >= Level.VERIFIED:
             self._won_view[eid] = view                   # the signal it verified on: its coexisting waveforms are probed there first
         e.attempts.append({"t": round(self.now, 4), "window_s": round(win_s, 4), "level": cl.level.name.lower(), "seconds": round(secs, 3),
@@ -2041,7 +2047,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
             return None
         cars = [c for c in self.ledger.entries.values() if c.eid != e.eid and carrier_channel(c) and c.state in ("settled", "pending")
                 and all(c.in_carrier(fp.f_lo, fp.f_hi, fp.bin_hz, self.ledger.tol) for fp in e.footprints)]
-        return max(cars, key=lambda c: (int(c.level), c.detections), default=None)
+        return max(cars, key=lambda c: (not any(c.beside_carrier(fp.f_lo, fp.f_hi) for fp in e.footprints), int(c.level), c.detections), default=None)
 
     def _channel_holding(self, e: Entry) -> Entry | None:
         """The verified shared channel (WAVEFORM_CLASS) of which an unknown entry is a wide fragment (_class_fragment_of),
@@ -2198,6 +2204,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses):
                 self._drop_child(x, f"stopped: {n} of its parent's children dropped in a row", stop=False)
 
     def _done_pending(self, e: Entry) -> None:
+        self._copy_guess(e)
         self._guess_ask(e)
         self._evidence.pop(e.eid, None)
         self._s1.pop(e.eid, None)

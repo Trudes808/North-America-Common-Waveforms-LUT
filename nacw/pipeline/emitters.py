@@ -75,6 +75,8 @@ NR_SPAN, NR_CUTS = 32e6, 4          # block centres this close together share on
 HOW_AVERAGED = "search over the whole recording"
 LTE_WIDTHS = (1.08e6, 2.7e6, 4.5e6, 9.0e6, 13.5e6, 18.0e6)      # what 1.4 to 20 MHz carriers occupy
 PSD_N, PSD_FRAMES = 1 << 20, 16
+SWING_HZ, GUARD_HZ = 200e3, 1.4e6   # the guard between two NR carriers: the piece this wide, in steps of about 200 kHz, whose power changes least (Spectrum.quietest)
+NR_MAX = 100e6                      # the widest NR carrier there is below 6 GHz
 
 
 @dataclass
@@ -126,10 +128,17 @@ class Spectrum:
         starts = np.linspace(0, capiq.n - n, k).astype(int)
         acc = np.zeros(n, dtype=np.float64)
         win = np.hanning(n).astype(np.float32)
+        c = min(n, 1 << max(0, int(round(math.log2(SWING_HZ / (capiq.rate / n))))))
+        steps = []                                            # power of every frame in steps of c bins (a power of two: it divides n)
         for s in starts:
             X = np.fft.fft(capiq.read(int(s), n) * win)
-            acc += X.real.astype(np.float64) ** 2 + X.imag.astype(np.float64) ** 2
+            p = X.real.astype(np.float64) ** 2 + X.imag.astype(np.float64) ** 2
+            acc += p
+            steps.append(p.reshape(-1, c).mean(axis=1))
         acc = np.fft.fftshift(acc)
+        steps = np.maximum(np.fft.fftshift(np.array(steps), axes=1), 1e-30)
+        self.swing = 10 * np.log10(steps.max(axis=0) / steps.min(axis=0))      # dB between the strongest and the weakest frame, a step
+        self.frames, self.swing_hz, self.lo = k, c * capiq.rate / n, capiq.fc - 0.5 * capiq.rate
         m = max(1, int(round(res / (capiq.rate / n))))
         self.P = acc[: n // m * m].reshape(-1, m).mean(axis=1)
         self.df = capiq.rate / n * m
@@ -185,6 +194,17 @@ class Spectrum:
                 i += sgn
             out.append(self.f0 + min(max(i, 0), len(self.P) - 1) * self.df)
         return out[0], out[1]
+
+    def quietest(self, lo: float, hi: float, width: float = GUARD_HZ) -> float:
+        """The centre of the piece of [lo, hi], `width` wide, whose power changes least from frame to frame (the median of its steps, so that a
+        steady or a keyed line in it does not count): the guard band between two carriers that send in bursts."""
+        a, b = math.ceil((lo - self.lo) / self.swing_hz), math.floor((hi - self.lo) / self.swing_hz)
+        a, b = max(a, 0), min(b, len(self.swing))
+        k = max(1, int(round(width / self.swing_hz)))
+        if b - a <= k or self.frames < 4:                     # no room to choose, or too few frames to tell a change
+            return 0.5 * (lo + hi)
+        v = np.median(np.lib.stride_tricks.sliding_window_view(self.swing[a:b], k), axis=1)
+        return self.lo + (a + int(v.argmin()) + 0.5 * k) * self.swing_hz
 
 
 # ------------------------------------------------------------------------------------------------ where to look
@@ -420,6 +440,42 @@ def _lte_apart(cells: list[Emitter]) -> None:
         e.f_lo, e.f_hi = e.fc - 0.5 * w, e.fc + 0.5 * w
 
 
+def _nr_scs(e: Emitter) -> float:
+    return float((e.v.measurements or {}).get("scs_hz", 15e3)) if e.v is not None else 15e3
+
+
+def _nr_reach(e: Emitter) -> float:
+    """How far to each side of its block an NR carrier is followed in the spectrum: half of the widest there is at its spacing."""
+    return 25e6 if _nr_scs(e) < 20e3 else 50e6
+
+
+def _nr_apart(cells: list[Emitter], sp: Spectrum) -> None:
+    """NR carriers do not overlap (phase 17A). `Spectrum.extent` ends a carrier where the averaged power falls 6 dB; a TDD carrier that sends now
+    and then stands 1 to 4 dB above the noise in the average, so nothing ever falls by 6 dB and it reached 50 MHz to both sides of its block, over
+    its neighbours (3809.28 MHz: 3759 to 3859 MHz, where 3800 to 3840 MHz is right). Between two blocks the carriers meet in the guard band: the
+    piece whose power changes least from frame to frame. Each ends there; one that was only cut off by the search's reach is drawn up to it."""
+    half = {id(e): 120 * _nr_scs(e) for e in cells}
+    low, high = ({id(e) for e in cells if sgn * (end(e) - e.fc) >= _nr_reach(e) - 2 * sp.df} for sgn, end in ((-1, lambda e: e.f_lo), (1, lambda e: e.f_hi)))
+    for e in cells:
+        _clip_to_band(e)
+    places: list[list[Emitter]] = []                          # one carrier may be listed twice: found by the search and settled by a track
+    for e in sorted(cells, key=lambda e: e.fc):
+        if places and e.fc - places[-1][0].fc < 1e6:
+            places[-1].append(e)
+        else:
+            places.append([e])
+    for a, b in zip(places, places[1:]):
+        if max(e.f_hi for e in a) <= min(e.f_lo for e in b):
+            continue
+        g = sp.quietest(max(e.fc + half[id(e)] for e in a), min(e.fc - half[id(e)] for e in b))
+        for e in a:
+            e.f_hi = min(g, max(e.f_lo + NR_MAX, e.fc + half[id(e)])) if id(e) in high else min(e.f_hi, g)
+        for e in b:
+            e.f_lo = g if id(e) in low else max(e.f_lo, g)
+    for e in cells:                                           # drawn down to a guard before its upper end was known
+        e.f_lo = max(e.f_lo, min(e.f_hi - NR_MAX, e.fc - half[id(e)]))
+
+
 def _clip_to_band(e: Emitter) -> None:
     """A carrier measured from the spectrum ends at its record's band: a neighbouring service may follow without a gap."""
     for lo, hi in e.entry.get("freq_ranges_hz", []):
@@ -590,9 +646,12 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
         weak = [b for e in by_wave["nr_fr1_dl"] if e["id"] in NR_AVERAGED for b in e["freq_ranges_hz"]]
         nr += _nr_averaged(capiq, _inside(runs, weak), entry_of("nr_fr1_dl"), known + nr)
         found += nr
-        for e in [k for k in known if k.waveform == "nr_fr1_dl"] + nr:
-            scs = float((e.v.measurements or {}).get("scs_hz", 15e3)) if e.v is not None else 15e3
-            e.f_lo, e.f_hi = sp.extent(e.fc, 120 * scs, 25e6 if scs < 20e3 else 50e6)
+        nr_all = [k for k in known if k.waveform == "nr_fr1_dl"] + nr
+        for e in nr_all:
+            e.f_lo, e.f_hi = sp.extent(e.fc, 120 * _nr_scs(e), _nr_reach(e))
+        _nr_apart(nr_all, sp)
+        for e in nr_all:
+            scs = _nr_scs(e)
             _clip_to_band(e)
             for c in lte_all:                             # an LTE carrier beside it ends it
                 if c.f_lo < e.fc < c.f_hi:
@@ -674,6 +733,39 @@ def label_tracks(tracks: list, rows: list[dict], emitters: list[Emitter], sp: Sp
 
 
 HOW_INHERITED = ("always-on track", "track estimate")      # labels a box has from its track, not from anything in it (pipeline.boxes)
+IN_BOX = 0.1                  # a carrier over this much of a box's width is in it
+
+
+def _whole_stations(es: list[Emitter]) -> list[Emitter]:
+    """Emitters of one record at one centre are parts of one emission (an FM station and its HD Radio sidebands): each stands for the band of all of them."""
+    out = []
+    for e in es:
+        same = [x for x in es if abs(x.fc - e.fc) < 50e3 and x.entry.get("id") == e.entry.get("id")]
+        out.append(e if len(same) < 2 else replace(e, f_lo=min(x.f_lo for x in same), f_hi=max(x.f_hi for x in same)))
+    return out
+
+
+def carriers_of(es: list[Emitter], lo: float, hi: float, step_hz: float, pad_hz: float = 0.0) -> tuple[Level, list[Emitter], list[Emitter]] | None:
+    """What the carriers in a box give it (phase 17A): (the best level one of them earned, the carriers that give it that level, the widest part of
+    the box first, every carrier in the box). A carrier is in the box when it holds IN_BOX of its width. It gives the box its level when it fills it
+    (`fills`), or when the box holds at least half of the carrier: a slice of a neighbour at the edge of a box says nothing of the rest of it. Where
+    none does alone, carriers of one level that fill it together do. `pad_hz`: what a carrier may be drawn wider by on both sides (a detector column)
+    when it is asked whether it fills the box; whether it is in the box is asked of its own band. None when all of them together do not fill it."""
+    def full(some):
+        return fills([replace(e, f_lo=e.f_lo - pad_hz, f_hi=e.f_hi + pad_hz) for e in some], lo, hi, step_hz)
+
+    def part(e):
+        return min(e.f_hi, hi) - max(e.f_lo, lo)
+    if not full(es):
+        return None
+    inside = [e for e in es if part(e) >= IN_BOX * (hi - lo)]
+    for some in (inside, es):                                 # es: only narrow carriers beside or in a much wider box
+        for lv in (Level.CONFIRMED, Level.VERIFIED):
+            of = [e for e in some if e.level >= lv]
+            at = [e for e in of if full([e]) or some is inside and part(e) >= 0.5 * (e.f_hi - e.f_lo)] or (of if full(of) else [])
+            if at:
+                return lv, sorted(at, key=lambda e: (-part(e), e.log10_pfa if e.log10_pfa is not None else 0.0)), inside
+    return None
 
 
 def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, library: dict) -> int:
@@ -684,10 +776,16 @@ def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, 
       * the track is always on, emitters of the record were placed in the look within the track's boxes, and they do not fill the box
         (`fills`: a column of padding, none counted narrower than the detector's step). Not for a trunked or paging channel the ladder
         settled on the track itself: those are not in the list of emitters, which holds what the search found.
-    A box only a carrier found by averaging its block fills (`_nr_averaged`) is no more than verified, whatever confirmed the track elsewhere: that
-    carrier was not decoded. Returns how many boxes changed."""
+    And it is worth what the carrier in the box earned, not what another one of the track did (phase 17A; a track over 2121 to 2154 MHz, confirmed by
+    the LTE carriers at 2137.5 and 2150 MHz, wrote "confirmed" on 169 boxes of the one at 2125 MHz, which was only verified). The box takes
+      * the level of the best carrier in it (`carriers_of`); so of two carriers it spans it takes the better one. Never a better one than the track's
+        where the ladder settled the track; a track labelled from these very carriers has the level they reach together, and each box its own;
+      * the waveform of a carrier at that level in it: the track's own where one of them has it, else that of the carrier with the widest part of the box.
+    Other waveforms at verified or above in the box are named in `also`. A carrier found by averaging its block counts as verified (it was not
+    decoded). The track keeps its label and level: it does hold the carrier that earned them. Returns how many boxes changed."""
     ranges = {e["id"]: e.get("freq_ranges_hz") or [] for e in library["entries"] if not e.get("relative_to_capture_center")}
     settled = {r["track"] for r in rows if r.get("label_source") != HOW_EMITTER and r.get("_class") is not None and r["_class"].waveform_id in PEAKS}
+    joint = {r["track"] for r in rows if r.get("label_source") == HOW_EMITTER}
     n = 0
     for tid, bs in by_tid.items():
         if not bs:
@@ -700,19 +798,33 @@ def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, 
             c = 0.5 * (lo + hi)
             ok = not ranges[b.entry] or any(x - col <= c <= y + col for x, y in ranges[b.entry])
             if ok and b.how == HOW_INHERITED[0] and tid not in settled:
-                es = [replace(e, f_lo=e.f_lo - col, f_hi=e.f_hi + col) for e in emitters or [] if e.entry.get("id") == b.entry and e.f_hi > t_lo and e.f_lo < t_hi]
-                ok = not es or fills(es, lo, hi, STEP_BINS * col)
-                sure = [e for e in es if e.source != HOW_AVERAGED]
-                if ok and len(sure) < len(es) and b.level > Level.VERIFIED and not fills(sure, lo, hi, STEP_BINS * col):
-                    e = min((e for e in es if e.source == HOW_AVERAGED), key=lambda e: e.log10_pfa)
-                    bs[i] = replace(b, label="~" + e.label, level=Level.VERIFIED, confidence=e.confidence,
-                                    evidence=f"{b.evidence}; here the carrier at {e.fc / 1e6:.4f} MHz, verified by its averaged block")
-                    n += 1
+                es = [e for e in emitters or [] if e.entry.get("id") == b.entry and e.f_hi > t_lo and e.f_lo < t_hi]
+                here = carriers_of(_whole_stations(es), lo, hi, STEP_BINS * col, col)
+                ok = not es or here is not None
+                if here is not None and b.level >= Level.VERIFIED:
+                    bs[i] = _of_its_carrier(b, *here, lift=tid in joint)
+                    n += (bs[i].level, bs[i].waveform) != (b.level, b.waveform)
             if not ok:
                 bs[i] = replace(b, label="signal", level=Level.DETECTED, confidence=0.0, waveform="", entry="", how="none",
                                 evidence="outside the emitter that labelled its track")
                 n += 1
     return n
+
+
+def _of_its_carrier(b, lv: Level, at: list[Emitter], inside: list[Emitter], lift: bool = False):
+    """The label a box inherited, at the level and with the waveform of the carriers in it (carriers_of). `lift`: a better one than the track's as well."""
+    level = lv if lift else min(lv, b.level)
+    e = next((x for x in at if x.waveform == b.waveform), at[0])
+    also = dict(b.also)
+    for x in inside:
+        if x.waveform != e.waveform:
+            also[x.waveform] = max(also.get(x.waveform, x.level), x.level)
+    b = replace(b, also=sorted(((w, k) for w, k in also.items() if w != e.waveform), key=lambda x: (-int(x[1]), x[0])))
+    if level == b.level and e.waveform == b.waveform:
+        return b
+    how = "verified by its averaged block" if e.source == HOW_AVERAGED else e.level.name.lower()
+    return replace(b, label=e.label if level == Level.CONFIRMED else "~" + e.label, level=level, confidence=e.confidence if level > b.level else min(b.confidence, e.confidence), waveform=e.waveform,
+                   evidence=f"{b.evidence}; here the {'' if e.source == HOW_AVERAGED else e.waveform + ' '}carrier at {e.fc / 1e6:.4f} MHz, {how}")
 
 
 def drop_mixed_variants(tracks: list, rows: list[dict], emitters: list[Emitter]) -> int:

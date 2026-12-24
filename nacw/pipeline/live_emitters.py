@@ -38,7 +38,8 @@ from ..core.capture import CaptureIQ
 from ..core.channelizer import CHUNK, HOP, Channelizer
 from ..core.types import Classification, Emission, Level, StageRow
 from .emitters import (ALWAYS, BAND, CUT, FM_PEAK_DB, FM_SKIRT_DB, FM_SKIRT_HZ, LTE_CARRIERS_IN_BOUND, LTE_EDGE, LTE_RASTER, LTE_WIDTHS, MIN_COVER,
-                       MIN_ON, NR_STEP, NR_WINDOW, PEAKS, PIECE_COVER, RASTER, Cover, Emitter, Spectrum, _judge, explain, narrow_peaks)
+                       MIN_ON, NR_STEP, NR_WINDOW, PEAKS, PIECE_COVER, RASTER, SWING_HZ, Cover, Emitter, Spectrum, _clip_to_band, _judge, _nr_apart, explain,
+                       narrow_peaks)
 from .fm_programme import programme_correlation, verdict
 from .ledger import Entry, Footprint, Params, waveform_ceiling
 
@@ -73,11 +74,17 @@ class LiveSpectrum(Spectrum):
         ks = np.unique(np.linspace(int(t0 * ch.rate) // HOP, max(int(t1 * ch.rate) // HOP - 1, int(t0 * ch.rate) // HOP), PSD_CHUNKS).astype(int))
         m = max(1, int(round(res / (ch.rate / CHUNK))))
         n = CHUNK // m * m
-        acc = 0.0
+        xp = ch.xp
+        c = 1 << max(0, int(round(math.log2(SWING_HZ / (ch.rate / CHUNK)))))
+        acc, steps = 0.0, []
         for k in ks:
             X = ch.chunk_fft(int(k))
-            acc = acc + X.real ** 2 + X.imag ** 2
-        xp = ch.xp
+            p = X.real ** 2 + X.imag ** 2
+            acc = acc + p
+            steps.append(p.reshape(-1, c).mean(axis=1))
+        steps = xp.maximum(xp.stack(steps), 1e-30)
+        self.swing = 10 * np.log10(np.fft.fftshift(to_host(steps.max(axis=0) / steps.min(axis=0))).astype(np.float64))
+        self.frames, self.swing_hz, self.lo = len(ks), c * ch.rate / CHUNK, ch.fc - 0.5 * ch.rate
         self.P = to_host(xp.concatenate([acc[CHUNK // 2:], acc[: CHUNK // 2]])[:n].reshape(-1, m).mean(axis=1)).astype(np.float64)
         self.df = ch.rate / CHUNK * m
         self.f0 = ch.fc - 0.5 * ch.rate + 0.5 * (self.df - ch.rate / CHUNK)
@@ -633,11 +640,16 @@ class LiveEmitters:
         self._emit_cost[w] = x if old is None else min(old, x) if old > 3 * x else 0.7 * old + 0.3 * x
         self.stats["emit_channels"] += len(batch)
         found = []
+        from .scheduler import WindowSource
+        view = WindowSource(d.source, w0, w1)
+        view.src_t0 = d.src_t0
         looks = 1 + max(s.n for s in batch)
         tried = b.listed[w] * looks / (LTE_CARRIERS_IN_BOUND if w == "lte_downlink" else 1)
         for s, (fc, v, dd) in zip(batch, res):
             named = self._emit_named(b, w, s.fc)
             em = _judge(w, v, dd, 1 if named else tried, b.record_at(w, fc), fc)
+            if em is not None and em.level > s.level:
+                em = self._own_emitter(em, view, d.src_t0, b.look)        # what rests on the receiver's image of another emission is none
             if em is not None:
                 em.source = "box" if named else "search"
             s.n += 1
@@ -648,9 +660,6 @@ class LiveEmitters:
                 r[0], r[1] = r[0] + (em is not None), r[1] + 1
             if em is not None:
                 found.append((s, em))
-        from .scheduler import WindowSource
-        view = WindowSource(d.source, w0, w1)
-        view.src_t0 = d.src_t0
         for s, em in sorted(self._emit_distinct(b, w, found, view), key=lambda x: x[1].log10_pfa):
             if em.level > s.level:
                 self._emit_found(b, s, em, view, x)
@@ -847,9 +856,14 @@ class LiveEmitters:
         for e, i in sorted(b.emitters, key=lambda x: x[0].waveform != "lte_downlink"):
             if e.waveform in CELLS and e.v is not None:
                 self._emit_extent(b, e)
-                x = self.ledger.entries.get(i)
-                if x is not None:
-                    x.carrier = self._emit_carrier(e)
+        nr = [e for e, _ in b.emitters if e.waveform == "nr_fr1_dl" and e.v is not None]
+        if len(nr) > 1 and b.sp is not None:               # phase 17A: a box between two carriers is one's or the other's
+            _nr_apart(nr, b.sp)
+            for e in nr:
+                _clip_to_band(e)
+        for e, i in b.emitters:
+            if e.waveform in CELLS and e.v is not None and (x := self.ledger.entries.get(i)) is not None:
+                x.carrier = self._emit_carrier(e)
 
     def _emit_sync(self, b: Band) -> None:
         """The emitters the ledger holds in this band, whoever found them (a measured entry, a ledger loaded from disk)."""

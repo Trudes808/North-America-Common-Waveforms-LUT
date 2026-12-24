@@ -138,6 +138,7 @@ order:
   - receiver_spur_comb
   - receiver_clock_line
   - clock_interference
+  - receiver_image
 
   # ------------------------------------------------------------------ broadcast -----------------------
   - fm_broadcast

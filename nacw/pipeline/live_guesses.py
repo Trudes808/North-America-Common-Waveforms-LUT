@@ -38,6 +38,7 @@ from ..core.types import Level
 from . import artefacts as af
 from . import leftovers as lo
 from .confidence import CANDIDATE_CONF_CAP
+from .images import ENTRY as COPY
 from .ledger import Entry
 
 FIRST_S, LATEST_S = 0.25, 4.0             # the first average; the longest time between two
@@ -137,7 +138,7 @@ class LiveGuesses:
 
     @staticmethod
     def _guessable(e: Entry) -> bool:
-        if e.waveform_id or e.kind != "detection" or e.stage_level > Level.CANDIDATE:
+        if e.waveform_id or e.kind != "detection" or e.stage_level > Level.CANDIDATE or e.was and e.library_entry == COPY:
             return False
         return e.state != "pending" or e.stage == "unmeasured" and bool(e.sighting.get("low"))
 

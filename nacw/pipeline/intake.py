@@ -505,9 +505,15 @@ class Intake:
         if ln is not None and (int(ln[0]), ln[1]) > (int(level), conf):
             level, conf, why, v, d = ln
             how = f"identity-linked:{w}"
+        st0 = c.last.src_t0 if c.last is not None else 0.0
+        if level >= Level.VERIFIED and level > c.level:    # what rests on the receiver's image of another emission is nothing found here
+            v, d, some = self._own_finds(w, v, d, view, st0, c.last.look if c.last is not None else "")
+            if some:
+                level, conf, why = ladder(0.0, v, d)
+                how = ""
+                self.stats["copies_refused"] += level < Level.VERIFIED
         if level < Level.VERIFIED:
             return level, []
-        st0 = c.last.src_t0 if c.last is not None else 0.0
         packets = [x for x in (d.events or [])] if (d is not None and d.ok) else []
         groups = Counter(x.group for x in (v.events or [])) if v is not None else Counter()
         packets += [x for x in ((v.events or []) if v is not None else []) if x.log10_p is not None or groups[x.group] >= 2 or w not in _GROUPED]

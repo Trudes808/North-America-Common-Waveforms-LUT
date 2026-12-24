@@ -421,6 +421,11 @@ class Entry:
         s = max(tol.channel_slack_bins * bin_hz, CARRIER_EDGE_FRAC * w)
         return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s
 
+    def beside_carrier(self, f_lo: float, f_hi: float) -> bool:
+        """The box's centre lies past the carrier's own band (in the slack in_carrier allows, where a neighbour's band may begin)."""
+        c, w = self.carrier
+        return abs(0.5 * (f_lo + f_hi) - c) > 0.5 * w
+
     def in_footprint(self, f_lo: float, f_hi: float, bin_hz: float, params: Params | None, tol: Tolerances = TOLERANCES) -> bool:
         """Part of the same emission as one of the entry's footprints: a narrower box inside it whose edges are no
         edges (the power does not drop across them, or its occupied bandwidth runs past the box), or a wider box
@@ -653,10 +658,11 @@ class Ledger:
 
     def carrier_match(self, f_lo: float, f_hi: float, bin_hz: float, states: tuple = ("settled", "pending")) -> list[Entry]:
         """Verified licensed carriers (carrier_channel; settled, or verified and waiting to confirm) whose occupied band
-        holds this box: the gate explains a fragment of a carrier without measuring it. Best level first, then the most
-        often seen."""
+        holds this box: the gate explains a fragment of a carrier without measuring it. A carrier whose own band holds it comes before one that
+        only reaches it with the slack (phase 17A: else a verified carrier's edge took the level of a confirmed neighbour); then the best level, then
+        the most often seen."""
         hits = [e for e in self.entries.values() if e.carrier and e.state in states and e.in_carrier(f_lo, f_hi, bin_hz, self.tol)]
-        return sorted(hits, key=lambda e: (-int(e.level), -e.detections, e.eid))
+        return sorted(hits, key=lambda e: (e.beside_carrier(f_lo, f_hi), -int(e.level), -e.detections, e.eid))
 
     def novelty(self, f_lo: float, f_hi: float, bin_hz: float, params: Params, states: tuple = STATES,
                 exclude: tuple = ()) -> Entry | None:
