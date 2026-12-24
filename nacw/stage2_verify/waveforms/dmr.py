@@ -116,8 +116,9 @@ P25_VETO_MAX_ERR = 6
 # NXDN's frame sync word (TS 1-A 4.4.4, 10 symbols, two of them inner; wave 3C): a 9600 bit/s control channel sends its post field and the sync
 # word once a frame, and 24 symbols of it with the LICH are 5 bits from MS_data every time (21 of 400 records verified). Of all places and
 # settings only these two come near (tests/test_wf_nxdn.py): the word 11 symbols into a window (MS_data), and 8 (DM_TS2_voice, 6 bits). A window with
-# the word at one of them is NXDN's (drop_nxdn); a DMR sync is at least 3 bits from the word at every place
-NXDN_VETO_MAX_ERR = 2
+# the word at one of them is NXDN's when the word fits better than the DMR sync does (drop_nxdn). MS_data itself is 3 bits from the word, so one bit
+# error of a genuine burst leaves 2: at a limit of 2 the veto cost 1 of 60 DMR records at 5 dB, at 1 none (and 0 of 9,000 NXDN records at 3 to 25 dB verify)
+NXDN_VETO_MAX_ERR = 1
 NXDN_VETO_AT = (11, 8)
 P25_VETO_SPAN = (-24, 57)             # DMR window start - P25 FS start (symbols): the window overlaps FS + NID (57 symbols)
 
@@ -302,13 +303,14 @@ def count_payload(hits: list[dict], blk: np.ndarray) -> None:
 
 def drop_nxdn(hits: list[dict], blk: np.ndarray, info: dict) -> list[dict]:
     """The hits without those with an NXDN frame sync word at NXDN_VETO_AT of their window (at most NXDN_VETO_MAX_ERR of its 20 bits wrong, at the
-    hit's own level); blk: the symbols read around them (count_payload's)."""
+    hit's own level, and fewer than of the DMR sync's 48); blk: the symbols read around them (count_payload's)."""
     if not hits:
         return hits
     w = np.asarray(blk, dtype=np.float64)[:, NEAR_SYMBOLS + np.array(NXDN_VETO_AT)[:, None] + np.arange(len(NXDN_FSW))[None, :]]
     dev = np.array([h["dev_hz"] for h in hits])[:, None, None]
     e = ((w < 0) != (NXDN_FSW < 0)).sum(axis=2) + ((np.abs(w) >= 2.0 / 3.0 * dev) != (np.abs(NXDN_FSW) == 3)).sum(axis=2)
-    bad = ((e <= NXDN_VETO_MAX_ERR) & ~np.isnan(w).any(axis=2)).any(axis=1)
+    own = np.array([h["n_err"] for h in hits])[:, None]
+    bad = ((e <= NXDN_VETO_MAX_ERR) & (e < own) & ~np.isnan(w).any(axis=2)).any(axis=1)
     if bad.any():
         info["nxdn_vetoed"] = int(bad.sum())
     return [h for h, b in zip(hits, bad) if not b]
