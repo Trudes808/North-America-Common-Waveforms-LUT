@@ -338,10 +338,10 @@ class Copies:
 
     def label(self, by_tid: dict, observed, library: dict, guess: bool = True) -> int:
         """The boxes a copy fills that nothing else labelled at verified or better: `~receiver_image`, a best guess (`guess` False: open); narrower packets
-        in such a box stay listed as its contents. A box over what was kept at the edge of the band says so. Returns how many boxes are a copy's."""
+        in such a box stay listed as its contents, and a box that is one piece of a copy the detector split is the copy's too. A box over what was kept at the edge of the band says so. Returns how many boxes are a copy's."""
         from .artefacts import GUESS, how_of_record
         from .attribution import PAD_BINS, PAD_ROWS
-        from .boxes import BAND_COVER_MIN, HOW_NONE, band_cover, box_support
+        from .boxes import BAND_COVER_MIN, HOW_NONE, _piece_of, band_cover, box_support
         from .confidence import CANDIDATE_CONF_CAP
         if not self.copies:
             return 0
@@ -360,7 +360,8 @@ class Copies:
                         bs_[i] = replace(b, evidence=f"{b.evidence}; at the edge of the band: {c.of_hz / 1e6:.2f} and {c.fc / 1e6:.2f} MHz are one frequency here")
                     continue
                 sup = box_support(r, observed)
-                mine = [c for c in here if c.f_hi > r.f_lo - pf and c.f_lo < r.f_hi + pf and sup.owns(c.event())]
+                mine = [c for c in here if c.f_hi > r.f_lo - pf and c.f_lo < r.f_hi + pf and (sup.owns(c.event()) or _piece_of(c.event(), sup.boxes[0], sup.observed)
+                                                                                               and min(c.t1, r.t0 + r.dur) - max(c.t0, r.t0) >= 0.5 * r.dur)]
                 if not mine or band_cover([c.event() for c in mine], r.f_lo, r.f_hi, float(r.bin_hz)) < BAND_COVER_MIN:
                     continue
                 c = max(mine, key=lambda c: (min(c.f_hi, r.f_hi) - max(c.f_lo, r.f_lo), c.t1 - c.t0))      # the one that fills most of it

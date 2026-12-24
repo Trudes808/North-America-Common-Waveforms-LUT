@@ -237,3 +237,11 @@ def test_a_box_a_copy_fills_says_so_whatever_crosses_it(library):
     a, b = by[0]
     assert (a.label, a.level, a.how, a.contains) == ("~receiver_image", Level.CANDIDATE, af.HOW_ARTEFACT, inside) and b.label == "X"
     assert "2438.00 MHz" in a.evidence
+
+
+def test_a_piece_of_a_copy_is_the_copys(library):
+    """A detector box that ends in the middle of a packet's image."""
+    from nacw.pipeline.boxes import BoxLabel
+    c = im.Copies([im.Copy("bluetooth_classic", 0.0, 3e-3, 2426.6e6, 2427.6e6, False, 2422.9e6, 2425e6, db=36.0)])
+    by = {0: [BoxLabel(Region("s", 2426.4e6, 2427.7e6, t, d, 0, 12.5e6, 2425e6, 12.2e3, 5e-6, 1e-2), 0, k) for k, (t, d) in enumerate([(0.0, 1.5e-3), (2.9e-3, 5e-3)])]}
+    assert c.label(by, [(0.0, 1.0)], library) == 1 and [b.label for b in by[0]] == ["~receiver_image", "signal"]      # the second only touches it
