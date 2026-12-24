@@ -10,9 +10,10 @@ American operating modes (1b, 2a, 3, 4a, 5) from one front end at 1.2 MHz.
   VERIFIER       verified when frames of different content are too many for both alternatives below
 
 False alarm, the weaker of two bounds, k frames of different content:
-  random bits    (N p)^k / k!, N = windows of 32 symbols inside the bursts x places over the five rates, p = 2 V(16, 2) V(16, 1) / 2^32 x h, h = 2^-3 x 3 / 2048 (header bits, length)
-  another 2-FSK transmitter with an alternating preamble, its own sync word the same in every packet: 2 V(16, 1) / 2^16 once, h for every frame
-One frame: 10^-7.0 by the second bound; in a burst of its own length the first gives 10^-5.4 to 10^-6.5.
+  random bits    (N p)^k / k!, N = windows of 32 symbols inside the bursts x places over the five rates, p = 6 x 2 V(16, a) V(16, b) / 2^32 x h with the frame's own a and b errors in preamble and
+                 delimiter (6: the pairs allowed), h = 2^-3 x 3 / 2048 (header bits, length)
+  another 2-FSK transmitter with an alternating preamble, its own sync word the same in every packet: 2 x 2 V(16, b) / 2^16 once, h for every frame
+One frame: 10^-8.0 by the second bound, about as much by the first in a burst of its own length.
 What it names is the PHY. Every user of it verifies: Wi-SUN FAN, a meter network's own MAC on it, Amazon Sidewalk's FSK. Stage 3 says whether a frame carries Wi-SUN's elements.
 Not searched: coded frames (delimiters 0x6F4E, 0x632D; no North American Wi-SUN mode uses them), 4-FSK, the OFDM modes, mode-switch packets.
 
@@ -47,8 +48,16 @@ END_SLACK = (-12, 12)                          # bits the burst may end before /
 N_LENGTHS = 3
 LOG10_H = math.log10(N_LENGTHS / 2048) - 3 * LOG10_2
 _v = lambda n, e: sum(math.comb(n, i) for i in range(e + 1))  # noqa: E731
-LOG10_SYNC = math.log10(2 * _v(16, PRE_MAX_ERR) * _v(16, SFD_MAX_ERR)) - 32 * LOG10_2
-LOG10_OTHER = math.log10(2 * _v(16, SFD_MAX_ERR)) - 16 * LOG10_2
+
+
+def sync_log10_p(pre_err: int, sfd_err: int) -> float:
+    """log10 P(32 random bits are as near to one of the two patterns), times the pairs of errors allowed."""
+    return math.log10((PRE_MAX_ERR + 1) * (SFD_MAX_ERR + 1) * 2 * _v(16, pre_err) * _v(16, sfd_err)) - 32 * LOG10_2
+
+
+def other_log10_p(sfd_err: int) -> float:
+    """log10 P(another transmitter's sync word is as near to one of the two delimiters)."""
+    return math.log10((SFD_MAX_ERR + 1) * 2 * _v(16, sfd_err)) - 16 * LOG10_2
 
 
 def search(st: pk.State) -> list[list[dict]]:
@@ -68,7 +77,7 @@ def search(st: pk.State) -> list[list[dict]]:
         if (e[:16].sum() > PRE_MAX_ERR or e[16:].sum() > SFD_MAX_ERR or p["mode_switch"] or p["reserved"] or p["length"] < 3
                 or not END_SLACK[0] <= left <= END_SLACK[1]):
             continue
-        h.update(start=start, phr=p, sfd=f"{SFDS[h['pat']]:04X}", dev_hz=float(np.percentile(np.abs(v), 80.0)))
+        h.update(start=start, phr=p, errs=(int(e[:16].sum()), int(e[16:].sum())), sfd=f"{SFDS[h['pat']]:04X}", dev_hz=float(np.percentile(np.abs(v), 80.0)))
         good.append((r, h))
     # one frame may pass at two rates with a common divisor: the wider eye relative to its own rate is the frame's
     for (r, h), v in zip(good, pk.read(st, [(r, h["mode"], h["start"], 8 * h["phr"]["length"]) for r, h in good])):
@@ -83,8 +92,8 @@ def frame_event(st: pk.State, r: int, h: dict, fc: float, **kw):
     """The event of one frame: from its last 16 preamble bits to its FCS, on its own carrier."""
     m = st.plan.mode(h["mode"])
     b = h["start"] + 8 * h["phr"]["length"] * m.sps
-    return span_event(h["sample"] / st.fs, b / st.fs, fc + st.carrier(r, h["mode"], h["burst"]), WIDTH_HZ[h["mode"]], kw.pop("kind", "frame"), log10_p=LOG10_SYNC + LOG10_H,
-                      group=hash(h["bits"].tobytes()), stats={"mode": h["mode"], "n_err": h["n_err"]}, **kw)
+    return span_event(h["sample"] / st.fs, b / st.fs, fc + st.carrier(r, h["mode"], h["burst"]), WIDTH_HZ[h["mode"]], kw.pop("kind", "frame"), log10_p=sync_log10_p(*h["errs"]) + LOG10_H,
+                      group=hash(h["bits"].tobytes()), stats={"mode": h["mode"], "n_err": h["n_err"], "sfd_err": h["errs"][1]}, **kw)
 
 
 def bound_of(events: list, search: dict) -> float | None:
@@ -92,7 +101,7 @@ def bound_of(events: list, search: dict) -> float | None:
     es = list({e.group if e.group is not None else id(e): e for e in events}.values())
     if not es:
         return None
-    return max(poisson_bound([e.log10_p for e in es], float(search.get("n", 1))), LOG10_OTHER + len(es) * LOG10_H)
+    return max(poisson_bound([e.log10_p for e in es], float(search.get("n", 1))), other_log10_p(min(int(e.stats.get("sfd_err", SFD_MAX_ERR)) for e in es)) + len(es) * LOG10_H)
 
 
 class SunFskVerifier(fr.DeviceRows, Verifier):
@@ -107,7 +116,7 @@ class SunFskVerifier(fr.DeviceRows, Verifier):
     min_duration_s = 0.0
     signature = (f"16 preamble bits 0x5555 (<= {PRE_MAX_ERR} wrong) and the delimiter 0x904E or 0x7A0E (<= {SFD_MAX_ERR}) at 50, 100, 150, 200 or 300 kbit/s 2-FSK, followed by a PHY header "
                  "whose length ends at the end of the packet")
-    false_alarm = ("the weaker of (N p)^k / k! for random bits (N windows inside the bursts x places over five rates, 10^-9.7 a window with a fitting header) and 10^-3.3 h^k for another "
+    false_alarm = ("the weaker of (N p)^k / k! for random bits (N windows inside the bursts x places over five rates, 10^-12.3 a window without an error and with a fitting header) and 10^-4.2 h^k for another "
                    "packet radio with an alternating preamble (h = 1.8e-4: header bits, length); frames of equal content count once")
     sources = ("IEEE 802.15.4-2020 19.2 (through RIOT ieee802154.h, contiki-ng and zephyr CC13xx drivers)", "Amazon Sidewalk specification 1.0 rev A.2 (SubG-FSK)",
                "SiliconLabs wisun-br-linux ws_regdb.c")

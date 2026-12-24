@@ -51,7 +51,7 @@ def test_one_frame_confirms(mode):
     c = _case(sy.gfsk(b, *sy.MODES[mode], 1.2e6, 15e-6, rng), 22.0)
     v = V.verify(emission(c))
     d = D.demod(emission(c), v)
-    assert v.verified and -7.3 < v.log10_pfa < -5.0 and ladder(0.5, v, d)[0] == Level.CONFIRMED and d.payload == Payload.ENCRYPTED
+    assert v.verified and -8.1 < v.log10_pfa < -6.5 and ladder(0.5, v, d)[0] == Level.CONFIRMED and d.payload == Payload.ENCRYPTED
     assert d.fields["wisun_frames"] == {"data": 1} and list(d.fields["rates"]) == [f"{sy.MODES[mode][0] / 1e3:g} kbit/s"]
     e = v.events[0]
     assert abs((e.t1 - e.t0) - (len(b) - 48) / sy.MODES[mode][0]) < 4 / sy.MODES[mode][0]

@@ -11,8 +11,8 @@ rates of the channel in question (PLANS), soft bits at 5 to 8 places a symbol.
   VERIFIER       verified when frames or beams of different content are too many for both alternatives below
 
 False alarm, the weaker of two bounds, k events of different content (a repeated frame counts once):
-  random bits    (N p)^k / k!, N = windows of 32 symbols inside the bursts x places, p = V(23, 2) / 2^32 x h for a frame (h = 3/256 x 3/16 x 232/256: length, type, source),
-                 V(23, 2) / 2^40 for a beam
+  random bits    (N p)^k / k!, N = windows of 32 symbols inside the bursts x places, p = 3 V(23, a) / 2^32 x h for a frame with a errors in the preamble (3: the
+                 numbers allowed; h = 3/256 x 3/16 x 232/256: length, type, source), 3 V(23, a) / 2^40 for a beam
   another 2-FSK transmitter of the same rate with an alternating preamble (every packet radio has one). Its sync word is the same in every packet, so 0xF0 after the
                  alternation is worth 2^-8 once, whatever the number of packets; the header terms count for every frame: 2^-8 h^k. A beam: 2^-16 once
 One frame: 10^-5.1 (second bound).
@@ -47,7 +47,6 @@ HEAD_BYTES = 8                                                         # home id
 END_SLACK = (-8, 12)                                                   # bits the burst may end before / after the frame
 N_LENGTHS = 3                                                          # length bytes that fit END_SLACK
 LOG10_H = math.log10(N_LENGTHS / 256 * 3 / 16 * 232 / 256)
-LOG10_PRE = math.log10(sum(math.comb(PRE_BITS, i) for i in range(PRE_MAX_ERR + 1))) - 32 * LOG10_2
 SOF = np.array([1, 1, 1, 1, 0, 0, 0, 0], dtype=np.uint8)
 
 
@@ -64,6 +63,11 @@ def _chips(bits) -> np.ndarray:
 
 PATTERNS = {"R1": _chips(np.concatenate([np.resize(np.array([0, 1], dtype=np.uint8), 8), SOF])), "R2": _nrz_pattern(), "R3": _nrz_pattern()}
 EXACT = {"R1": 16, "R2": 9, "R3": 9}                                   # symbols at the pattern's end without an error
+
+
+def pre_log10_p(n_err: int) -> float:
+    """log10 P(32 random bits are as near to the pattern, the last 9 of them exact), times the numbers of errors allowed."""
+    return math.log10((PRE_MAX_ERR + 1) * sum(math.comb(PRE_BITS, i) for i in range(n_err + 1))) - 32 * LOG10_2
 
 
 def plan_of(fc: float) -> tuple[float, pk.Plan]:
@@ -119,7 +123,7 @@ def frame_event(st: pk.State, r: int, h: dict, fc: float, **kw):
     """The event of one frame or beam: from its first known preamble bit to its last byte, on its own carrier."""
     m = st.plan.mode(h["mode"])
     b = h["start"] + 8 * h["len"] * per_bit(h["mode"]) * m.sps
-    lp = LOG10_PRE + (LOG10_H if h["kind"] == "frame" else -8 * LOG10_2)
+    lp = pre_log10_p(h["n_err"]) + (LOG10_H if h["kind"] == "frame" else -8 * LOG10_2)
     return span_event(h["sample"] / st.fs, b / st.fs, fc + st.carrier(r, h["mode"], h["burst"]), WIDTH_HZ[h["mode"]], kw.pop("kind", h["kind"]), log10_p=lp,
                       group=hash(h["bits"].tobytes()), stats={"mode": h["mode"], "beam": h["kind"] == "beam", "n_err": h["n_err"]}, **kw)
 
@@ -146,7 +150,7 @@ class ZwaveVerifier(fr.DeviceRows, Verifier):
     min_duration_s = 0.0
     signature = (f"preamble 0x55 (23 bits, <= {PRE_MAX_ERR} wrong) and start of frame 0xF0 at 9.6 (Manchester), 40 or 100 kbit/s 2-FSK, followed by a header whose length byte ends "
                  "at the end of the packet, or by the beam tag")
-    false_alarm = ("the weaker of (N p)^k / k! for random bits (N windows inside the bursts x places, 10^-9.9 a window with a fitting header) and 2^-8 h^k for another packet radio "
+    false_alarm = ("the weaker of (N p)^k / k! for random bits (N windows inside the bursts x places, 10^-11.9 a window without an error and with a fitting header) and 2^-8 h^k for another packet radio "
                    "with an alternating preamble (h = 2.0e-3: length, header type, source node); frames of equal content count once")
     sources = ("ITU-T G.9959 (01/2015) 7.1.2, 7.1.3, 8.1.3", "baol/waving-z wavingz.h", "andersesbensen/rtl-zwave rtl_zwave.cpp")
     evidence_form = "events"
