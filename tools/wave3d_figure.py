@@ -20,7 +20,7 @@ from tools import plot_spectrograms as ps
 from tools.wideband_looks import discover
 
 PANELS = [("x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0", (118e6, 137e6), "118-137 MHz, X410 look of 4-496 MHz"),
-          ("x410_rt/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0", (1000e6, 1145e6), "1000-1145 MHz, X410 look of 654-1146 MHz")]
+          ("x410/x410_cell_700_dl_654.24-1145.76MHz_c900M_r491p52M_g40_ch0", (1000e6, 1145e6), "1000-1145 MHz, X410 look of 654-1146 MHz (native detector boxes)")]
 CEILING_HZ = 1215e6
 
 
@@ -48,9 +48,9 @@ def draw_look(ax, lx, look, span, title, before: Path, after: Path) -> None:
                      st["colour"], st["lw"] * 0.8, ls=st["ls"])
     plo.axes_chrome(ax, wf, True, xlabels=False)
     n = [sum(1 for b in boxes[t] if b["level"] == "detected" and float(b["f_hi_hz"]) > span[0] and float(b["f_lo_hz"]) < span[1]) for t in ("before", "after")]
-    ax.set_title(f"{title}: {len(here)} boxes, {n[0]} without a label before, {n[1]} after (brown, dotted: clocks and the receiver's own lines)", fontsize=7.5, loc="left", color=plo.INK)
+    ax.set_title(f"{title}: {len(here)} boxes reach into it, {n[0]} without a label before, {n[1]} after (brown, dotted: clocks and the receiver's own lines)", fontsize=7.5, loc="left", color=plo.INK)
     names = ["boxes, before", "boxes, after", "verified emitters, before", "verified emitters, after"]
-    ps.lane_axes_chrome(lx, names, True)
+    ps.lane_axes_chrome(lx, names, True, xlabel=False)
     lx.set_xlim(*ax.get_xlim())
     w = (span[1] - span[0]) / 1e6 / 250
     for k, t in enumerate(("before", "after")):
@@ -107,7 +107,7 @@ def main() -> int:
     ota = next(x for x in looks if x.startswith("OTA/n320_adsb"))
     ssr = next(x for x in looks if x.startswith("sweep/n320_ssr_adsb"))
     fig = plt.figure(figsize=(11, 12.2), facecolor=plo.SURFACE)
-    gs = fig.add_gridspec(5, 1, height_ratios=(3.0, 1.25, 3.0, 1.25, 1.7), hspace=0.2, left=0.115, right=0.985, top=0.965, bottom=0.045)
+    gs = fig.add_gridspec(5, 1, height_ratios=(3.0, 1.25, 3.0, 1.25, 1.7), hspace=0.2, left=0.115, right=0.985, top=0.957, bottom=0.045)
     for i, (lid, span, title) in enumerate(PANELS):
         ax = fig.add_subplot(gs[2 * i])
         draw_look(ax, fig.add_subplot(gs[2 * i + 1]), looks[lid], span, title, a.before, a.after)

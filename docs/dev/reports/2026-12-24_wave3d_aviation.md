@@ -2,8 +2,8 @@
 
 Branch `wave3d-aviation`, from the wave-3C head `b09b6d1`. Not pushed. 2026-12-24. Pins that changed: `tests/data/wave3d_changes.md`. Scratch: `<scratchpad>/w3d/`.
 
-**Seven waveforms are built. One of them, DME, is on the stored recordings:** aircraft interrogating at 1096, 1102 and 1060 MHz in three recordings of two radios, verified in file mode (section 3). The other six are
-proven on their own test transmitters and negative sets only. **The recordings hold no air-band voice, no ACARS, no VDL2, no Mode A / C, no Mode S and no UAT that these receivers can find.**
+**Seven waveforms are built. One of them, DME, is on the stored recordings:** aircraft interrogating at 1096 MHz (N320) and 1060 MHz (X410) are verified emitters in file mode, and at 1102 MHz (N320) the verifier finds them but file mode does not look,
+because no detector box reaches that channel (section 3). The other six are proven on their own test transmitters and negative sets only. **The recordings hold no air-band voice, no ACARS, no VDL2, no Mode A / C, no Mode S and no UAT that these receivers can find.**
 
 | id | highest level by design | reached | on a recording |
 |---|---|---|---|
@@ -48,15 +48,23 @@ channelizer. Steps of 1 dB (voice, VDL2: 2 dB). "90 %" is the first level at whi
 
 | waveform | reference | trials a level, 50 / 491.52 MSps | verified 90 %, 50 MSps | 491.52 MSps | confirmed 90 %, 50 MSps | 491.52 MSps |
 |---|---|---|---|---|---|---|
-@@SNR@@
+| `air_band_voice` | 8 kHz | 40 / 40 | 16 dB (39/40; 12 dB 38, 14 dB 35) | 16 dB (36/40) | by design never | |
+| `ssr_mode_ac_reply_1090` | 3 MHz | 20 / 12 | 9 dB (18/20) | 10 dB (12/12; 9 dB 10) | by design never | |
+| `dme` | 0.5 MHz | 15 / 40 | 4 dB (15/15) | 4 dB (37/40) | by design never | |
+| `acars_vhf` | 8 kHz | 40 / 40 | 8 dB (40/40; 6 dB 35) | <= 6 dB (39/40) | 9 dB (38/40) | 9 dB (36/40) |
+| `vdl2_136975` | 16.8 kHz | 18 / 18 | 14 dB (18/18; 10 dB 17, 12 dB 16) | 10 dB (17/18) | 16 dB (18/18) | 20 dB (18/18; 18 dB 16) |
+| `uat_978_ground_uplink` | 1.3 MHz | 24 / 20 | 7 dB (24/24) | 7 dB (18/20) | 7 dB (24/24) | 7 dB (18/20) |
+| `ssr_interrogation_1030` | 6 MHz | 20 / 12 | 8 dB (19/20) | <= 7 dB (11/12) | 8 dB (19/20) | 8 dB (12/12) |
 
-These counts were made with the host engine (NumPy); the device engine gives the same results on the parity tests (section 5). @@DEVSNR@@
+These counts were made with the host engine (NumPy); the device engine gives the same results on the parity tests (section 5). The input rate makes no difference beyond the scatter of so few trials.
 
 **Time per emission**, stages 2 and 3, 50 MSps, 20 dB: @@TIME@@
 
 ## 3. The stored recordings
 
-@@LOOKS@@
+Whole runs in file mode, device engine, against `p17v/lfin`: the two X410 looks of the brief and the look of 654-1146 MHz, each in both detector runs, FM 73-123 MHz and 2387-2487 MHz: 6,689 boxes. **No label and no level was lost or changed.** Nine boxes differ (`how` none -> contains): the P25 carriers at 769 MHz that
+wave 3C already lists. Of my waveforms, one emitter is new: DME at 1060 MHz. On the pinned 1090 MHz recording (888 boxes) one more: DME at 1096 MHz; its boxes are as pinned. These runs were made before the last two changes (DME's carrier condition, VDL2's finer search): the DME search was
+repeated on all four recordings on the final code, NumPy, with the same finds.
 
 **The one gain: DME, and why it is real.**
 
@@ -69,19 +77,33 @@ These counts were made with the host engine (NumPy); the device engine gives the
 
 - The channels are found by the search; that the pulses' own carriers then lie within 8 kHz of a whole megahertz is no part of the bound. Any carrier up to 90 kHz off would have passed.
 - On 1096 and 1060 MHz every pulse of 13.4 dB and more in the whole second belongs to such a pair.
-- 1060 MHz carries them in both X410 recordings, taken with different tunings: no image, no spur.
+- 1060 MHz carries them in both X410 recordings, taken with different tunings: no image, no spur. File mode verifies it in the first with the native detector boxes; with the boxes of the live geometry (`x410_rt`) no box reaches 1060 MHz, so it is not
+  looked for there. **So the brief's test "the same emitter in both detector runs" is not met**, for want of a box, not of a signal; the second recording stands in for it.
 - 1025-1150 MHz is where aircraft interrogate X channels at 12 us. No pair turns up on the ground beacons' channels (962-1024, 1151-1213 MHz), as one expects of an antenna without line of sight to a beacon.
-- Neighbours and other spacings: @@CTRL@@
+- Control: the same bound and conditions at nine spacings nobody uses (15, 18, 21, 24, 27, 33, 40, 44, 48 us) on every DME channel of the four recordings, 4,293 tests: none reaches 10^-4 and one 10^-3 (4 allowed). At the real spacings the four best values
+  of all channels are the four rows above, all at 12 us; next come two channels with two pairs each (10^-3.6).
 - Weak points: the pulses read 2.3 to 3.0 us wide where 3.5 +- 0.5 is the rule (the reading falls short by about half a microsecond at 10 to 15 dB on the test transmitter as well), and on 1102 MHz eight pulses of 11.5 dB and more have no partner.
 - **The bound was changed after I had seen these pairs.** My first form multiplied by the three spacings once a pair instead of once: stricter than the union bound asks. With it 1096 and 1102 MHz verified and 1060 MHz did not. The looser, correct
-  form let sweeping clocks and half-lost pulse trains through (5 of 1,500 trials), which the stricter one had hidden; the conditions "stands out ten times" and "silence beside the pulse" stop them.
+  form let sweeping clocks and half-lost pulse trains through (5 of 1,500 trials), which the stricter one had hidden; the conditions "stands out ten times" and "silence beside the pulse" stop them. And the control above, in its first run, had one
+  false find at 33 us on a recording (10^-17): a clock that sweeps through the channel. The last condition, a carrier that stands still within the pulse, came from that; its limit is the reading error on the test transmitter. The four finds pass it.
+- For the 30 and 36 us spacings this family of clocks stays the nearest danger. No find rests on them.
 
-**What the open boxes are.** @@BOXES@@
+**What the open boxes are.** Not one open box in the two bands got a label. Counted on `p17v/lfin` and on my runs, the numbers are the same:
+
+| look | detector run | open boxes, before = after | already named as a clock or the receiver |
+|---|---|---|---|
+| 4-496 MHz, 118-137 MHz | `x410` / `x410_rt` | 0 / 122 | 0 / 34 |
+| 954-1446 MHz, 962-1213 MHz | `x410` / `x410_rt` | 61 / 124 | 10 / 3 |
+| 654-1146 MHz, 962-1146 MHz | `x410` / `x410_rt` | 13 / 64 | 1 / 63 |
+
+  In 118-137 MHz the 49 carriers that stand for 0.3 s and more on the X410 look and the 13 on the N320 look of 117.5-137.5 MHz all have sidebands that do not mirror each other: unmodulated lines, many of them 34.2 kHz or 500 kHz apart, and a few that wander. In 962-1213 MHz the open boxes are
+  5 to 330 MHz wide in most cases and hold no DME pairs in number; what they are I did not look into, as the brief has it. The two boxes at 1090 MHz hold neither Mode S nor Mode A / C.
 
 **Mode S on the recordings.** `mode_s_adsb_1090` was run on all four recordings that hold 1090 MHz, over their whole second: 26 to 43 places look like a preamble, none has a valid data block, nothing verifies. The strongest half-microsecond in any of them is
 10.3 to 10.9 dB over the median, which is what noise reaches in eight million samples: there is no 1090 MHz signal for it to decode. The handful of boxes at 1090 MHz is not Mode S.
 
-**Added time** in file mode: @@ADDED@@
+**Added time** in file mode: whole runs on the device engine, this branch once against the stored 17V runs (another day, so only a rough figure): 654-1146 MHz 26.0 s against 22.2 and 44.3 against 38.8; 954-1446 MHz 18.7 against 17.8 and 24.9 against 21.1; 4-496 MHz
+55.7 against 51.2 and 70.5 against 69.6; looks outside the bands the same. The channel search alone: 5.6 s for the six pulse waveforms on 654-1146 MHz (179 DME channels: 2.7 s), 4.1 s on 954-1446 MHz.
 
 ## 4. Negative sets
 
@@ -94,7 +116,8 @@ frames (5 of 5) until it asked for silence around the pulses. No fault turned up
 
 @@SUITES@@
 
-**Synthetic scene** (`tools/wave3d_scene.py`; `tests/test_wave3d_scene.py` keeps two small ones at 50 MSps): @@SCENE@@
+**Synthetic scene** (`tools/wave3d_scene.py`; `tests/test_wave3d_scene.py` keeps two small ones at 50 MSps): three looks at 17 to 24 dB, 25 emitters, NumPy. 24 reach what they can at their own channel, nothing verifies as anything else. The one missing (voice at 121.9 MHz) has no box: the scene's truth writer dropped it at a column's edge, and file mode does not look where nothing was detected. One ACARS track keeps the voice record's
+best guess, because its box is centred on the next channel; the box with the message in it is confirmed ACARS.
 
 **Synthetic set**: `nacw synth` makes 219 captures now, the 204 as before and 15 from the new transmitters. None is labelled wrong; ACARS, 1030 MHz and UAT uplinks (3 each) and two of three VDL2 captures are confirmed, the third VDL2 (12 dB) and Mode A / C (3) verified. The older DME and
 1030 MHz recipes go from candidate to verified. The older ACARS, VDL2 and voice recipes send no real frames (or no syllables) and stay candidates, rightly.

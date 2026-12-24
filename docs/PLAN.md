@@ -567,7 +567,7 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
    trunking control channels, analog FM with CTCSS / DCS, TPMS, LoRa, Z-Wave, Wi-SUN / smart-meter mesh,
    RFID readers, toll tags, C-V2X. Built so far: `lora_us915`, `nbiot` (on air), `nxdn`, `p25_phase2_tdma_outbound`, `zwave_908`, `wisun_sun_fsk_900` (wave 3C: proven on
    their test transmitters and negative sets, **not yet seen on air**; capture plan in `docs/dev/reports/2026-12-24_wave3c_lmr_ism900.md`), `dme` (wave 3D: **on air**, aircraft interrogations in
-   three stored recordings), `air_band_voice`, `acars_vhf`, `vdl2_136975`, `ssr_mode_ac_reply_1090`, `ssr_interrogation_1030`, `uat_978_ground_uplink` (wave 3D: on their test transmitters and
+   stored recordings), `air_band_voice`, `acars_vhf`, `vdl2_136975`, `ssr_mode_ac_reply_1090`, `ssr_interrogation_1030`, `uat_978_ground_uplink` (wave 3D: on their test transmitters and
    negative sets only; `docs/dev/reports/2026-12-24_wave3d_aviation.md`).
 4. **Site specific**: marine DSC and voice, radars by PRI and pulse width (NEXRAD, ASR, ARSR, TDWR, marine
    S-band), VOR / ILS, AeroMACS, rail (EOT / HOT, ATCS), wireless microphones, ENG links, ATSC 3.0,
