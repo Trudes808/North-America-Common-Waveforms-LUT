@@ -158,3 +158,55 @@ def test_a_burst_that_begins_with_an_image_and_goes_on_with_a_packet_of_its_own(
     p = record(tmp_path, "burst", [(x, 2e6, 55.0), (z, -2e6, 55.0)], 8e6, FC)
     out = im.find_images(CaptureIQ(p, "cf32_le", 8e6, FC, backend="numpy"), [result("bluetooth_classic", Event(0.0, 2.5e-3, FC - 2.5e6, FC - 1.5e6))])
     assert out == []
+
+
+# ------------------------------------------------------------------------------------------------ the live loop
+def live_run(path, boxes, library, fs, fc, width, dur, frame=0.02, **kw):
+    """boxes: [(offset, bursts or None for every frame)]"""
+    from nacw.pipeline.replay import Play, replay
+    from nacw.pipeline.scheduler import LiveClassifier, LiveConfig
+    k = int(dur / frame)
+    regs = [Region("scene", fc + f - width / 2, fc + f + width / 2, a, b - a, int(a / frame), fs, fc, fs / 1024, frame / 512, frame)
+            for f, bursts in boxes for a, b in (bursts or [(i * frame, (i + 1) * frame) for i in range(k)])]
+    cap = {"regions": regs, "n_frames": k, "data_path": path, "dtype": "cf32_le", "rate": fs, "fc": fc, "geometry": {"frame_s": frame}}
+    live = LiveClassifier(library, config=LiveConfig(measure_engine="batch", max_credit_s=1e6, **kw))
+    replay(live, [Play("scene", cap, 2)], 1000.0, warm_up=False)
+    return live, lambda w: sorted({round((e.fc - fc) / 1e5) / 10 for e in live.ledger.entries.values() if e.waveform_id == w and e.level >= Level.VERIFIED})
+
+
+def test_the_live_loop_opens_no_entry_for_an_image(tmp_path, library, monkeypatch):
+    monkeypatch.setenv("NACW_BACKEND", "numpy")
+    x, b1 = frames("bluetooth_classic", 5, DUR, FS)
+    y, b2 = frames("bluetooth_classic", 6, DUR, FS)
+    p = record(tmp_path, "image", [(x, 6e6, STRONG), (np.conj(x), -6e6, STRONG - 36)])
+    _, at = live_run(p, [(6e6, b1), (-6e6, b1)], library, FS, FC, 1.2e6, DUR, images=False)
+    assert at("bluetooth_classic") == [-6.0, 6.0]
+    live, at = live_run(p, [(6e6, b1), (-6e6, b1)], library, FS, FC, 1.2e6, DUR)
+    assert at("bluetooth_classic") == [6.0] and live.stats["copies"] >= 2 and live.stats["copies_refused"] >= 1
+    low = [e for e in live.ledger.entries.values() if e.fc < FC]
+    assert low and {(e.label_text, e.level, e.how) for e in low if e.was} == {("~receiver_image", Level.CANDIDATE, af.HOW_ARTEFACT)}
+    assert all(e.level <= Level.CANDIDATE for e in low)
+    p = record(tmp_path, "two", [(x, 6e6, STRONG), (y, -6e6, STRONG - 25)])
+    live, at = live_run(p, [(6e6, b1), (-6e6, b2)], library, FS, FC, 1.2e6, DUR)
+    assert at("bluetooth_classic") == [-6.0, 6.0] and not live.stats["copies"]
+
+
+def test_the_live_search_of_channels_opens_no_entry_for_an_image(tmp_path, library, monkeypatch):
+    monkeypatch.setenv("NACW_BACKEND", "numpy")
+    fs, fc = 8e6, 853.0e6
+    x, _ = frames("p25_phase1", 7, 0.5, fs)
+    p = record(tmp_path, "p25", [(x, 400e3, 60.0), (np.conj(x), -400e3, 24.0)], fs, fc, bw=12.5e3)
+    _, at = live_run(p, [(400e3, None), (-400e3, None)], library, fs, fc, 60e3, 0.5, images=False)
+    assert at("p25_phase1") == [-0.4, 0.4]
+    live, at = live_run(p, [(400e3, None), (-400e3, None)], library, fs, fc, 60e3, 0.5)
+    assert at("p25_phase1") == [0.4] and live.stats["copies_refused"] >= 1
+
+
+def test_a_box_beside_a_carrier_is_its_own_carriers():
+    """A narrow box at the edge of a verified carrier lies in the slack of its confirmed neighbour too: it is not lent the neighbour's level."""
+    from nacw.pipeline.ledger import Entry, Footprint, Ledger, Params
+    led = Ledger()
+    for eid, c, w, lv in (("E1", 3820e6, 40e6, Level.CONFIRMED), ("E2", 3870e6, 60e6, Level.VERIFIED)):
+        led.add(Entry(eid, [Footprint(c - w / 2, c + w / 2, 2e5)], Params(c, w), state="settled", waveform_id="nr_fr1_dl", level=lv, channel=(c, 7e6), carrier=(c, w)))
+    assert [e.eid for e in led.carrier_match(3840.2e6, 3840.8e6, 2e5)] == ["E2", "E1"]
+    assert [e.eid for e in led.carrier_match(3839.0e6, 3839.6e6, 2e5)] == ["E1", "E2"]

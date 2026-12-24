@@ -195,7 +195,7 @@ def _sense(e: Event) -> int | None:
     return int(p) if p is not None else None
 
 
-def _is_image(m: tuple[float, float] | None, share: float) -> bool:
+def is_image(m: tuple[float, float] | None, share: float) -> bool:
     return m is not None and m[0] <= -MARGIN_DB and m[1] >= share
 
 
@@ -221,9 +221,9 @@ def find_images(iq, results) -> list[Copy]:
         def place(k, whole):
             f = finds[spots[k][0]]
             return f.e.t0, f.e.t1 if whole else min(f.e.t1, f.e.t0 + first[k]), f.fc - fc, f.width
-        got = {k: m for k, m in zip(ks, compare(iq, [place(k, False) for k in ks])) if _is_image(m, SAME)}
+        got = {k: m for k, m in zip(ks, compare(iq, [place(k, False) for k in ks])) if is_image(m, SAME)}
         whole = compare(iq, [place(k, True) for k in got])
-        return {k: m for (k, m), w in zip(got.items(), whole) if _is_image(w, WHOLE)}
+        return {k: m for (k, m), w in zip(got.items(), whole) if is_image(w, WHOLE)}
     images = ask(now)
     hit = {(round(k[1] * 10.0 / max(k[2], 10)) + d, k[2]) for k in images for d in (-1, 0, 1)}
     images.update(ask([k for c in sorted(hit) for k in later.get(c, ())]))

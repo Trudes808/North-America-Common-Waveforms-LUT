@@ -511,7 +511,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
                                       "folded_channel", "known_channel", "known_fragment", "described", "spot_batches", "sweep_neighbours",
                                       "known_emitter", "emit_scans", "emit_searches", "emit_channels", "emit_found", "folded_emitter", "emit_released",
                                       "sweep_named", "emit_relisted", "emit_skirt_tests", "emit_skirts",
-                                      "guess_averages", "guess_batches", "guess_boxes", "guessed_line", "guessed_band", "guess_withdrawn", "guess_undone")}
+                                      "guess_averages", "guess_batches", "guess_boxes", "copies", "copies_refused", "guessed_copy", "guessed_line", "guessed_band", "guess_withdrawn", "guess_undone")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0, "child_checks": 0.0, "guesses": 0.0, "gate": 0.0, "scheduling": 0.0}
         self.sweep_s = 0.0                           # of stage23 and children: the batched channel searches (pipeline.intake)

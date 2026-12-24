@@ -4,8 +4,8 @@ A result that would open or raise an entry is asked first: each of its finds, fr
 (images.find_images). Finds that are copies are taken out, and the bound and the integrity bits are counted again; what is left decides. This happens once
 for every rise in level of a channel, not for every box, and needs no entry at the mirrored frequency: the emission itself may not have been searched for yet.
 
-What was a copy is remembered (its time in the stream, its band). An entry that is parked, or settled on stage 1's word, and most of whose boxes are copies takes
-the best guess `~receiver_image`, as file mode's boxes do.
+What was a copy is remembered. An entry in its band that is parked, or settled on stage 1's word, is asked by its newest boxes: when half of them are copies it
+takes the best guess `~receiver_image`, as file mode's boxes do.
 
 Not here: the edge of the band. Two channels one sample rate apart hold the same samples and become two entries (file mode keeps one)."""
 from __future__ import annotations
@@ -18,6 +18,9 @@ from ..core.types import Level
 from . import images as im
 from .attribution import freq_overlaps
 from .confidence import CANDIDATE_CONF_CAP, ladder
+
+
+ASKED = 8                 # boxes of an entry that are asked
 
 
 class _Shifted:
@@ -95,13 +98,18 @@ class LiveImages:
         """An entry no stage identified, most of whose boxes are copies, is named so."""
         if not self._copies or not self.cfg.guesses or e.waveform_id or e.kind != "detection" or e.stage_level > Level.CANDIDATE:
             return
-        ds = list(self._evidence.get(e.eid, ()))
-        hits = [next((c for look, c in self._copies if look == d.look and c.t0 < d.end + d.row_s and c.t1 > d.t0 - d.row_s
-                      and freq_overlaps(c.f_lo, c.f_hi, d.f_lo - d.bin_hz, d.f_hi + d.bin_hz) and c.f_hi - c.f_lo >= 0.3 * d.bw), None) for d in ds]
-        hits = [c for c in hits if c is not None]
-        if hits and 2 * len(hits) >= len(ds):
+        ds = [d for d in list(self._evidence.get(e.eid, ()))[-ASKED:] if hasattr(d.source, "read_rows") and hasattr(d.source, "n_total")]
+        ds = [d for d in ds if d.source is ds[-1].source]
+        c = next((c for look, c in reversed(self._copies) if look == e.look and ds and freq_overlaps(c.f_lo, c.f_hi, ds[-1].f_lo - ds[-1].bin_hz, ds[-1].f_hi + ds[-1].bin_hz)
+                  and c.f_hi - c.f_lo >= 0.3 * ds[-1].bw), None)
+        if c is None:
+            return
+        t0 = time.perf_counter()
+        got = [im.is_image(m, im.SAME) for m in im.compare(ds[-1].source, [(d.t0 - d.src_t0, d.end - d.src_t0, c.fc - ds[-1].source.fc, c.f_hi - c.f_lo) for d in ds])]
+        self.copies_s += time.perf_counter() - t0
+        if 2 * sum(got) >= len(got):
             from .artefacts import GUESS, how_of_record
-            e.guess(self._record_labels.get(im.ENTRY, im.ENTRY), im.ENTRY, Level.CANDIDATE, min(GUESS, CANDIDATE_CONF_CAP), how_of_record(im.ENTRY), hits[-1].why())
+            e.guess(self._record_labels.get(im.ENTRY, im.ENTRY), im.ENTRY, Level.CANDIDATE, min(GUESS, CANDIDATE_CONF_CAP), how_of_record(im.ENTRY), c.why())
             self._reach(e, "guessed")
             self.stats["guessed_copy"] += 1
 
