@@ -2,7 +2,7 @@
 them from their ground-truth boxes (detector bypassed, decoders on), and score labels and descriptor verification per
 entry.
 
-Expected, on the 189 captures of the corrected library (seed 1, 3 draws, 1 s, SNR 10-30 dB): the stage-1 columns of
+Expected, on the 204 captures (189 of the corrected library and, since wave 3C, 15 made from test transmitters by `synth_more`, which the pre-ladder file does not hold; seed 1, 3 draws, 1 s, SNR 10-30 dB): the stage-1 columns of
 every track equal tests/data/lut_synth_regions_corrected.csv (the pre-ladder run of the corrected library: SDW summary
 of every track; entry, verified and contradicting fields of the tracks without a stage-2/3 result in either run),
 every track equals the evidence-ladder baseline tests/data/lut_synth_regions_ladder.csv (label, level, confidence,
@@ -190,7 +190,7 @@ RESULT_COLUMNS = ["capture", "entry", "estimate", "status", "level", "confidence
 
 @pytest.fixture(scope="session")
 def synth_dir(tmp_path_factory) -> Path:
-    """The 189-capture generation of the corrected library (seed 1, 3 draws): $NACW_SYNTH_DIR, else made once per
+    """The 204-capture generation (seed 1, 3 draws: 189 of the corrected library and, since wave 3C, 15 of `synth_more`): $NACW_SYNTH_DIR, else made once per
     session (the three measurement engines below share it)."""
     pinned = read_rows(DATA / "lut_synthetic_rows_ladder.csv")
     reuse = os.environ.get("NACW_SYNTH_DIR")
@@ -235,11 +235,13 @@ def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(engine, synth_d
     classify(out, report, measure=measure, stages=stages)
     new_regions = read_rows(report / "lut_regions.csv")
     corrected = read_rows(DATA / "lut_synth_regions_corrected.csv")
+    before = {r["capture"] for r in corrected}                          # the pre-ladder baseline knows no capture added since (nacw synth, synth_more)
+    known = [r for r in new_regions if r["capture"] in before]
     old_regions = read_rows(DATA / "lut_synth_regions_ladder.csv")
     sdw_cols = sdw_columns(list(old_regions[0]))
     results = score(out, report)
     if measure == "legacy":
-        _, s1 = stage1_check(corrected, new_regions, "synthetic")
+        _, s1 = stage1_check(corrected, known, "synthetic")
         assert s1 == [], "\n".join(s1)
         diffs = compare_regions(old_regions, pinned_summaries_only(old_regions, new_regions),
                                 LADDER_COLUMNS + ["decode_summary"] + sdw_cols, map_old=False)
@@ -250,7 +252,7 @@ def test_end_to_end_synthetic_stage1_unchanged_and_ladder_pinned(engine, synth_d
         if stages == "device":                                         # no stage call failed on the device (phase 8P)
             assert stage_engine.fallback_count() == 0, stage_engine.fallback_events()
         norm = device_normalized if stages == "device" else batch_normalized
-        _, s1 = stage1_check(corrected, norm(corrected, new_regions, sdw_cols)[0], "synthetic")
+        _, s1 = stage1_check(corrected, norm(corrected, known, sdw_cols)[0], "synthetic")
         assert s1 == [], "\n".join(s1)
         new_lad, _ = norm(old_regions, new_regions, sdw_cols)
         new_lad = pinned_summaries_only(old_regions, new_lad)

@@ -11,6 +11,9 @@ the capture directly, bypassing the detector) and a `<stem>.truth.json`. The emi
 numbers (symbol rates, numerology, timing) from the descriptor; the recipe only adds what the descriptor does not
 say (audio model, packet lengths, traffic). The protocol frames come from the encoders in synth/waveforms/<id>.py.
 Moved from synth_lut_scenes.py (its CLI is `nacw synth`).
+
+A record can ask for further captures with `synth_more:`, a list of recipes (wave 3C: {kind: transmitter, waveform: <id>}, the frames of a waveform's own test transmitter). They are
+made after all others, each from a seed of its own (more_rng), so the captures of the `synth` recipes stay what they were; `nacw synth --more-only` adds them to an existing set.
 """
 from __future__ import annotations
 
@@ -579,7 +582,38 @@ def r_magnetron(e, d, syn, rng, dur):
     return x, fs_e, 2 * float(syn.get("sweep_hz", 10e6)), None, {}
 
 
-RECIPES = {"paging": r_paging, "ism900_mix": r_ism900_mix, "fm_stereo": r_fm_stereo, "nbfm_voice": r_nbfm_voice, "am_voice": r_am_voice, "am_tones": r_am_tones, "am_msk": r_am_msk,
+def r_transmitter(e, d, syn, rng, dur):
+    """The frames of a waveform's test transmitter (nacw/synth/waveforms/<id>.py), one transmission or exchange of `dur` seconds. `mode`: the transmitter's own, where it has several."""
+    import copy
+    import importlib
+    sy = copy.copy(importlib.import_module(f"nacw.synth.waveforms.{syn['waveform']}").SYNTH)
+    if syn.get("mode"):
+        sy.mode = syn["mode"]
+    sy.duration_s = dur
+    if hasattr(sy, "draw_mode"):
+        sy.draw_mode(rng)
+    x, tr = sy.frames(rng)
+    x = np.asarray(x, dtype=np.complex64)[: int(dur * sy.fs)]
+    on = np.flatnonzero(np.diff(np.concatenate([[0], (np.abs(x) > 0).astype(np.int8), [0]])))
+    bursts, gap = [], int(0.1e-3 * sy.fs)
+    for a, b in zip(on[::2], on[1::2]):
+        if bursts and a - bursts[-1][1] < gap:
+            bursts[-1][1] = b
+        else:
+            bursts.append([a, b])
+    cover = sum(b - a for a, b in bursts) / max(len(x), 1)
+    spans = None if cover > 0.95 else [(a / sy.fs, (b - a) / sy.fs) for a, b in bursts]
+    p = {"kind": str(tr.get("kind", "")), "waveform": syn["waveform"], **({"f_center_hz": syn["f_center_hz"]} if syn.get("f_center_hz") else {})}
+    return x, float(sy.fs), float(syn.get("bw_hz", sy.bw_hz)), spans, p
+
+
+def more_rng(seed: int, e: dict, syn: dict, draw: int) -> np.random.Generator:
+    """The generator of one capture of `synth_more`: it depends on its own name only."""
+    import zlib
+    return np.random.default_rng([int(seed), zlib.crc32(f"{e['id']}+{syn.get('waveform', syn['kind'])}+{draw}".encode())])
+
+
+RECIPES = {"transmitter": r_transmitter, "paging": r_paging, "ism900_mix": r_ism900_mix, "fm_stereo": r_fm_stereo, "nbfm_voice": r_nbfm_voice, "am_voice": r_am_voice, "am_tones": r_am_tones, "am_msk": r_am_msk,
            "vsb8": r_vsb8, "ofdm_continuous": r_ofdm_continuous, "ofdm_tdd": r_ofdm_tdd, "scfdma_bursts": r_scfdma_bursts, "wifi_ofdm": r_wifi_ofdm,
            "fsk_burst": r_fsk_burst, "lmr_mix": r_lmr_mix, "psk_burst": r_psk_burst, "psk_continuous": r_psk_continuous, "adsb_ppm": r_adsb_ppm,
            "ssr_interrogation": r_ssr_interrogation, "dme_pairs": r_dme_pairs, "radar_pulses": r_radar_pulses, "lora": r_lora,
@@ -665,8 +699,10 @@ def truth_annotations(fs: float, fc: float, f_lo: float, f_hi: float, dur: float
     return anns
 
 
-def generate(e: dict, rng, out: Path, draw: int, dur: float, snr_range, rates_arg, background: np.ndarray | None, bg_rate: float | None) -> dict | None:
-    syn = e.get("synth")
+def generate(e: dict, rng, out: Path, draw: int, dur: float, snr_range, rates_arg, background: np.ndarray | None, bg_rate: float | None, recipe: dict | None = None) -> dict | None:
+    syn = recipe or e.get("synth")
+    if recipe:                                       # its own ranges_hz, where the record's do not fit the recipe
+        e = {**e, "synth": recipe}
     if not syn or syn.get("kind") not in RECIPES:
         return None
     x, fs_e, bw, on, params = RECIPES[syn["kind"]](e, e.get("descriptor", {}), syn, rng, dur)
@@ -703,7 +739,7 @@ def generate(e: dict, rng, out: Path, draw: int, dur: float, snr_range, rates_ar
     else:
         nz = (rng.standard_normal(n) + 1j * rng.standard_normal(n)).astype(np.complex64) / math.sqrt(2)
         cap = (sig + nz * math.sqrt(noise_in_band * rate / bw)).astype(np.complex64)
-    stem = f"synth_{e['id']}_{draw:02d}_c{fc / 1e6:.3f}M_r{rate / 1e6:g}M_snr{snr_db:.0f}"
+    stem = f"synth_{e['id']}{'+' + syn['waveform'] if recipe else ''}_{draw:02d}_c{fc / 1e6:.3f}M_r{rate / 1e6:g}M_snr{snr_db:.0f}"
     anns = truth_annotations(rate, fc, f_em - bw / 2, f_em + bw / 2, dur, on)
     truth = {"entry": e["id"], "label": e["label"], "fc_capture_hz": fc, "rate_hz": rate, "f_emission_hz": f_em, "bw_hz": bw, "snr_db": snr_db,
              "kind": syn["kind"], "params": params, "n_bursts": len(on) if on else 0, "continuous": on is None, "dur_s": dur}

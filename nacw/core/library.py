@@ -119,7 +119,7 @@ def entries_covering(manifest: dict, fc_hz: float) -> list[dict]:
 # waveforms present together with the record's main one (an FM station's HD Radio sidebands and the SAME bursts in its
 # audio; LTE-M on an LTE cell; HT, Wi-Fi Direct and AWDL frames on a Wi-Fi channel), not instead of it; they need not be in
 # `waveforms:` (the file pipeline tries only that list); `coexist_rare` those of them that are on air only now and then
-LIBRARY_ONLY_KEYS = ("new", "descriptor", "variants", "synth", "source", "requires_descriptors", "waveforms", "coexist", "coexist_rare")
+LIBRARY_ONLY_KEYS = ("new", "descriptor", "variants", "synth", "synth_more", "source", "requires_descriptors", "waveforms", "coexist", "coexist_rare")
 # keys a band-plan entry never had: dropped from the band-plan view
 _DESCRIPTOR_LAYER_KEYS = LIBRARY_ONLY_KEYS + ("requires_fields", "weights")
 DESCRIPTOR_WEIGHTS = {"symbol_rate": 3.0, "ofdm": 3.0, "chirp": 3.0, "pri": 2.0, "period": 2.0, "gap": 2.0, "pulse": 2.0,

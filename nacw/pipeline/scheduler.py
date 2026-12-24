@@ -243,7 +243,8 @@ class LiveConfig:
     attempt_group_max: int = 32           # ... at most this many entries per group
     sweeps: bool = True                   # phase 9L (pipeline.intake): a new box whose geometry admits a packet waveform below is not
                                           # measured: one search per channel and waveform answers for every box waiting there
-    sweep_waveforms: tuple = ("bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "ieee802154_oqpsk", "p25_phase1", "dmr",
+    sweep_waveforms: tuple = ("bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "ieee802154_oqpsk", "p25_phase1", "dmr", "nxdn",
+                              "p25_phase2_tdma_outbound",
                               "wifi_ofdm_80211ag", "wifi_80211b_dsss")
                                           # verifiers that list every packet of a channel cut, on the channels of a raster
     sweep_windows_s: tuple = (0.1, 0.4, 1.0)    # the windows of a channel's successive searches (at most the recording; one less
@@ -402,11 +403,15 @@ def ladder_waveforms(t: Track, best, matches: list, rate: float, max_protocols: 
                 cascade._fixed_channel(pr) and cascade.centre_for(pr, t.fc, t.bw, rate) for pr in cascade.protocols_for_entry(m.entry["id"], m.entry)):
             order.append(m.entry)
     protos: list[str] = []
+    n = 0
     for e in order:
         for pr in cascade.protocols_for_entry(e["id"], e):
             if pr not in protos:
+                if n >= max_protocols:
+                    return protos
                 protos.append(pr)
-    return protos[:max_protocols]
+                n += cascade.uses_try(pr)
+    return protos
 
 
 IN_BOX_MIN = 0.3               # an event lies in a box when the two share this much of the narrower one's width

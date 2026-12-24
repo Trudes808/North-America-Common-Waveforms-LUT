@@ -178,7 +178,8 @@ def apply_ladder(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         waveform's own code with the whole search's penalty); what the rest of the band reaches is listed in
         `Classification.in_band`, never in the label or level;
       * `skips_use_tries=False`: a waveform that skips (no channel for the box, a cut that cannot hold it, below its
-        SNR) does not use one of the `max_protocols` tries, which count the waveforms actually run;
+        SNR) does not use one of the `max_protocols` tries, which count the waveforms actually run (nor, in any mode, does
+        one whose verifier declares `extra_try`: uses_try);
       * `coexist=True`: once the track is VERIFIED or CONFIRMED as one record, that record's `coexist:` waveforms are
         tried too (own evidence, outside the budget) and listed in `Classification.coexist`, the label unchanged;
       * with a support no stage is skipped on the stage-1 SNR (phase 6G; _stages_cached);
@@ -275,7 +276,7 @@ def ladder_steps(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
             break
         m = next((x for x in matches if x.entry["id"] == e["id"]), None)
         v, d, ran = yield StageRequest((pr, e, m, t, snr, capiq, cache, support, pool, "ladder", boxes))
-        n_run += 1 if (ran or skips_use_tries) else 0
+        n_run += 1 if (ran or skips_use_tries) and uses_try(pr) else 0
         v, d, level, conf, why = _own_level(pr, v, d, m.conf if m else 0.0, support, in_band)
         if v is not None:
             cl.verify.append(v)
@@ -386,6 +387,13 @@ def _stages_cached(pr: str, e: dict, m, t: Track, snr: float, capiq, cache: dict
     if pool is not None:
         pool.add(pr, e, v, d, role)
     return v, d, ran
+
+
+def uses_try(pr: str) -> bool:
+    """Does this waveform use one of the ladder's tries (max_protocols)? A verifier that says `extra_try` does not (wave 3C: the land-mobile
+    waveforms that share a record with P25 and DMR but are rarer): it is tried where its record lists it, and what came
+    after it in the ladder is tried as before it existed."""
+    return not getattr(registry.verifier(pr), "extra_try", False)
 
 
 def cache_key(pr: str, t: Track, capiq) -> tuple | None:
