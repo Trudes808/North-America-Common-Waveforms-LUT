@@ -70,7 +70,8 @@ def cells(live):
 def test_a_carrier_only_the_average_shows_takes_its_boxes_back(look, library):
     p, bw, pcis = look
     own, weak, part = (STRONG - 0.5 * bw, STRONG + 0.5 * bw), (WEAK - 0.5 * bw, WEAK + 0.5 * bw), (WEAK - 2e6, WEAK - 1e6)
-    cap = capture(p, [own, weak, part])
+    past = (WEAK - 0.3 * bw, WEAK + 0.62 * bw)                          # most of it in the weak carrier, its end past the edge
+    cap = capture(p, [own, weak, part, past])
     a, = cells(run(cap, library, nr_average=False))
     live = run(cap, library)
     s, w = cells(live)
@@ -81,7 +82,7 @@ def test_a_carrier_only_the_average_shows_takes_its_boxes_back(look, library):
     for (i, lab), r in zip(sorted(live.labels.items()), cap["regions"]):
         by[(r.f_lo, r.f_hi)].add((lab.explained_by[0], lab.entry_level, lab.label))
     text = "~" + s.label.split("/")[0]
-    assert {x[:2] for x in by[own]} == {(s.eid, "confirmed")} and {x[:2] for x in by[weak]} == {x[:2] for x in by[part]} == {(w.eid, "verified")}
+    assert {x[:2] for x in by[own]} == {(s.eid, "confirmed")} and {x[:2] for x in by[weak]} == {x[:2] for x in by[part]} == {x[:2] for x in by[past]} == {(w.eid, "verified")}
     assert all(x[2].startswith(text) for v in by.values() for x in v)
     assert live.stats["average_boxes"] > 0 and live.pop_guessed() and a.eid
     n = live.stats["average_positions"]

@@ -253,17 +253,24 @@ class LiveAverage:
     def _avg_reassign(self, b, new) -> None:
         """The box shapes and the boxes that the gate would give to the new carrier now, and that another one of the band holds, are given to it."""
         led = self.ledger
+
+        def is_new(lo: float, hi: float, df: float) -> bool:
+            """All of the box in the new carrier's band, or (a frame-long box that runs past its edge) most of it."""
+            if m := led.carrier_match(lo, hi, df):
+                return m[0] is new
+            k = self._emit_hits(b, lo, hi)
+            return k is not None and k[1] == "piece" and k[0][:1] == [new.eid]
         for e in led.entries.values():
             if e is new or not e.carrier or e.waveform_id != W:
                 continue
-            for fp in [fp for fp in e.footprints if (m := led.carrier_match(fp.f_lo, fp.f_hi, fp.bin_hz)) and m[0] is new]:
+            for fp in [fp for fp in e.footprints if is_new(fp.f_lo, fp.f_hi, fp.bin_hz)]:
                 e.footprints.remove(fp)
                 e.__dict__["_fpv"] = e.__dict__.get("_fpv", 0) + 1
                 new.add_footprint(fp.f_lo, fp.f_hi, fp.bin_hz, tol=led.tol)
                 e.detections, new.detections = max(0, e.detections - fp.n), new.detections + fp.n
         for o in list(led.entries.values()):               # stage 1's guess at a piece of it is the carrier now that it is known (what named nothing _absorb_fragments took in)
             if o is not new and o.kind == "detection" and not o.waveform_id and o.stage_level == Level.CANDIDATE and o.stage_entry == new.library_entry \
-                    and all((m := led.carrier_match(fp.f_lo, fp.f_hi, fp.bin_hz)) and m[0] is new for fp in o.footprints):
+                    and all(is_new(fp.f_lo, fp.f_hi, fp.bin_hz) for fp in o.footprints):
                 self._fold(o, new, "merged_into_carrier")
         known: dict = {}
         for i, lo, hi, df in b.pieces:
@@ -272,8 +279,7 @@ class LiveAverage:
                 continue
             k = (lo, hi)
             if k not in known:
-                m = led.carrier_match(lo, hi, df)
-                known[k] = bool(m) and m[0] is new
+                known[k] = is_new(lo, hi, df)
             if known[k]:
                 lab.label, lab.status, lab.entry_level = "~" + new.label, "explained", new.level.name.lower()
                 lab.confidence, lab.explained_by, lab.library_entry, lab.coresident = min(new.confidence, CANDIDATE_CONF_CAP), [new.eid], new.library_entry, []

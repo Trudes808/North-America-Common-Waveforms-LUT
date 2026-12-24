@@ -112,7 +112,18 @@ position is ever listed there, and a test holds that.
 - *Snippets*: in both modes, for positions whose whole block one delivered snippet at a time held for a quarter of the second. On noise cut into random snippets the bound stays a bound (124 positions with ragged cuts and 31 with wide ones: lowest -1.6).
 - It never confirms, and its entry is not spot-checked: the ordinary verifier does not see such a carrier.
 
-AVERAGE_TABLE
+| 3700-3900 MHz look, one pass | before | after |
+|---|---|---|
+| carriers known | 3709.92 and 3809.28 MHz confirmed | the same, and 3851.04 MHz verified in all three modes: log10 Pfa -25.8 / -22.1 / -25.1 over 115 positions (file mode: -23.7), after 1.0 s of stream |
+| edges, MHz | 3809.28: 3799.9 to 3859.3 | 3799.7-3799.9 to 3839.9-3840.1, then 3851.04 to 3900 |
+| the 71 boxes between 3840 and 3859 MHz (the brief's 46 are among them) | "confirmed", from 3809.28 MHz | all 71 name 3851.04 MHz, verified |
+| open or guessed boxes, of 249 (`band`) | 78 | 0 |
+
+The carrier is also found in the 3800-4000 MHz look and in both X410 looks that hold it. Nothing false was found: on the six looks of the two bands and on the noise scenes no other position verified.
+
+*Cost* (real clock at 1x, eight passes of the one-second look, three runs each inside a quiet slot): 90 to 92 positions take 4.8 s of work, 52 ms a position with the cuts; the longest item 0.39 s. Spread over the seven seconds after the first that is some 18 ms of every 26 ms frame, once; afterwards nothing for a minute, then again after two. Seconds of work per second of stream: 0.96, 0.95, 1.05 before, 0.99, 0.99, 0.99 after; overruns 8, 9, 8 (0.5 to 1.3 s in all) before, 10, 11, 10 (0.5 s) after. The carrier is known after 3.8 to 3.9 s. **The loop stays within its
+budget.** My first version put the search behind all attempts, as 15L had proposed: at 1x it never ran in 5 s, because the loop kept trying to decode the very boxes the carrier explains. A stretch with band that no carrier explains now competes with them. On 2350-2550 MHz, a look
+without unexplained cellular band, it did not run at 1x in 4 s, and channels reached (123 to 124 against 124 to 125) and overruns are as before.
 
 ### 2.2 FM at 95.1 MHz: a station; file mode is the one that misses it
 
@@ -145,4 +156,82 @@ sweep look, and 1 of 2,356 boxes changes (an open one becomes FM, confirmed). I 
 
 In time-only mode no box is said to hold a packet: ARGUS drops the detector's times there and the loop measures them again; packets put into boxes by those times were wrong more often than right (27 boxes against 14 in a first version).
 
-AFTER_TABLES
+### 2.4 Before and after, the same 42 looks
+
+| | band | frequency | time-only |
+|---|---|---|---|
+| entries at verified or confirmed | 945 -> 946 | 838 -> 837 | 860 -> 859 |
+| of these equal, at their level | 942 | 834 | 857 |
+| gone | LTE-M 2137.5 MHz (2), the uplink beside its box (1) | the same and the LTE uplink (4) | 3 |
+| new | 3851.04 MHz in four looks | in three | in two |
+| boxes told verified or confirmed | 18,440 -> 18,666 | 16,292 -> 16,382 | 16,614 -> 16,633 |
+| ... where file mode decoded another waveform | 837 -> 754 | 652 -> 585 | 717 -> 705 |
+| boxes of a carrier that lie wholly past its edge | 61 -> 9 | 55 -> 13 | 50 -> 0 |
+
+**Every entry part 1 judged true is there, at its level.** The 9 and 13 boxes that are left lie beside a narrower edge than the one their label was given by: the carrier at 3709.92 MHz is measured again after a find and ends at 3700.9 instead of 3700.0 MHz. All of them are its own.
+
+Boxes a found packet took to another entry, judged by file mode: 95 went from another waveform's name to the right one and 13 the other way (`band`); 75 and 8 (frequency mode).
+
+What `basis` is worth, over the same looks (share of the boxes with it):
+
+| basis | boxes, band / frequency / time-only | file mode finds the waveform in the box, verified or better | it decodes another one there |
+|---|---|---|---|
+| a packet in the box | 1,155 / 1,250 / - | 75 / 76 % | 3.2 / 3.4 % |
+| the carrier | 6,616 / 5,352 / 5,376 | 98 / 100 / 99 % (its always-on carrier or a piece of it) | 0 |
+| the channel | 10,895 / 9,779 / 11,254 | 45 / 46 / 47 % | 6.6 / 5.5 / 6.2 % |
+
+![3851.04 MHz](../../figures/phase19l_cband_3851_before_after.jpg)
+(One detector frame and a little more; opened. Every box above 3840 MHz changes its owner; the box over the whole stretch belongs to a frame-long box down to 3709.92 MHz and stays.)
+
+## 3. Proof
+
+`a4ec916` and `e8c13eb` differ only in how a box's basis reads LE data and Wi-Fi packets; the looks that hold any were replayed on the later one. The final code is `e8c13eb`; the commits after it hold documents.
+
+| run | GPU | NumPy | `676d209` had |
+|---|---|---|---|
+| fast suite | GPU_FAST | 2,259 passed, 318 skipped | 2,558 (and one more); 2,241, 317 |
+| nine captures and four derived looks | GPU_E2E | 13 passed on `batch-numpy` (on `019199b`; no file that file mode runs changed after it) | 13; 13 |
+| synthetic set, device engine | GPU_SYNTH | not run | passes |
+| live-loop list with the two new files | 216 passed | 198 passed, 18 skipped | 201; 183, 18 |
+| `tests/test_argus_*.py` | 72 passed | 56 passed, 16 skipped | 72; 56, 16 |
+| negative sets, `lte_m` and `lte_downlink` | GPU_NEG | not run | |
+
+**File mode**: 13 wide looks run whole against `p17v/lfin`, those with LTE carriers and those of this package's findings: 11,700 boxes, 1 differs, the one 18I declared; 0 fallbacks. No pin changed (`tests/data/phase19l_changes.md`).
+
+**The live path on the X410's looks in 3404-3896 MHz and the two N320 looks that touch 3450-3550 MHz**: whole band and the sink's own snippets, label columns only.
+
+```
+# <s> = the scratch folder; in the worktree, NACW_RECEIVER_PROFILES= NACW_BACKEND=cupy
+python -m tools.audit_live_labels replay --out <dir> --look <look id> ...                # three modes
+python -m tools.audit_live_labels compare --replays <s>/before --runs <s>/../p17v/lfin --show      # 1.2 (entries by cause), 1.4
+python -m tools.audit_live_labels told --replays <s>/before                              # 1.4, where the evidence lies
+python -m tools.audit_live_labels deaf|noise|scenes --out <dir> ... ; ... false --replays <dir>      # 1.3
+python -m tools.audit_live_labels diff <s>/before <s>/after                              # 2.4
+python -m tools.audit_live_labels replay --clock wall --budget 1 --loops 8 --modes band ...         # the timed runs
+```
+
+## 4. Worse, not done, doubts
+
+**Worse**
+- 13 / 8 boxes lost a right name to a packet of another waveform that crosses them (2.4).
+- Boxes between two carriers that said "confirmed" are open or clock lines now; six of them file mode cannot name either.
+- An averaging search costs 1 to 5 s of work once a minute at most on bands of the two records, also where it finds nothing (on 2496-2595 MHz: 65 positions, nothing).
+- The plug-in's records have a new field, `basis`. The C++ side does not carry it; nothing there was changed or compiled.
+
+**Not done**
+- **File mode and FM** (2.2): the patch is ready and needs a decision.
+- **ATSC on noise that repeats at its own field period** verifies once the window is 0.2 s or longer (section 1.3). The bound takes 511 signs of every field as fair coins; when fields repeat they are the same 511 coins. The remedy is the one 17V gave HD Radio (the weaker of this bound
+  and that of all fields as one), a verifier's change with consequences for weak stations in file mode. Nothing on the air is known to look like it.
+- **Clock search on thousands of lines**: a source with a period of milliseconds at 5.7 GHz shows thousands of equidistant lines, and `receiver_profile.fit_clocks`, which the last best guesses call in both modes, did not come back in 8 minutes. In the live loop that stops everything. It was met on a synthetic scene
+  only; a limit on the number of lines would do. Not changed because file mode runs the same code.
+- **A box's packet where it cannot be known**: in time-only mode (the message drops the detector's times), and on a channel that is confirmed and no longer searched: there the answer is `the channel` for good. ARGUS's request 4 in `docs/ARGUS_BRIDGE.md` would give the first.
+- The live loop still takes stage 1's or a neighbour's word for bursts nobody can name (2456.9 MHz): they read "the channel" now, but keep the name.
+
+**Doubts**
+- File mode is the yardstick for boxes, not the truth; section 1.2 lists where it is wrong itself. I judged entries by cause, and those of one cause by examples, not one by one.
+- One real carrier in four recordings is all the averaging found; that is all there is to find in them.
+- The control places of the LTE-M test were chosen by me; a cell that repeats its PBCH and has a strong line in its middle would now be missed unless its MIB says so.
+- 1.3's scenes are 0.6 s long and one trial per source and target.
+
+**Notes.** 3450-3550 MHz: no sample of that band was cut, plotted or measured by a script of this package; four looks that hold it were replayed whole, or from the sink's snippets, and label, level and entry columns read. No radio was used. No safety stop, no refused action. Commits carry the trailer the brief names, not the session's
+own attribution lines.
