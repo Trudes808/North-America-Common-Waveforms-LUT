@@ -4,25 +4,26 @@ A quadrature receiver whose two arms are not equal in gain and phase shows every
 mirrored place 2 fc - f about the tuned frequency fc, with its spectrum reversed. A strong packet's image is strong enough to decode: P25, DMR,
 FLEX, Bluetooth BR/EDR, 802.11b and FM with RDS verify and confirm on it (phase 16F). The waveform is right, the frequency is not.
 
-`find_images` works on the results of the stages, for every waveform alike:
+`find_images` asks the results of the stages, for every waveform alike, one question a find: what lies at the mirrored place at that instant?
 
-  1. a find with a twin: two finds of one waveform that overlap in time, at frequencies that add up to twice the tuned one within the channel's
-     tolerance (TOL_WIDTH of its width, at most TOL_HZ);
-  2. the same content, asked of the recording and not of the decoders (few events carry an identity, and two channels of one trunked system carry the
-     same one): the spectrum X of the time they share holds X(-k) = a conj(X(k)) over the channel when one is the image of the other. The share of
-     the weaker one's power that is the mirrored copy of the stronger, |sum X(k) X(-k)|^2 / (sum |X(k)|^2 sum |X(-k)|^2), is SAME or more;
-  3. the image is at least MARGIN_DB weaker.
+  * The answer is read from the recording, not from the decoders: few events carry an identity, two channels of one trunked system carry the same one, and
+    a third of the images on the recorded looks have no twin among the finds (the packet itself was not decoded). The spectrum X of the find's first
+    instant holds X(-k) = a conj(X(k)) over the channel when one place is the image of the other. The share of the find's power that is the mirrored copy
+    of what lies there, |sum X(k) X(-k)|^2 / (sum |X(k)|^2 sum |X(-k)|^2), is SAME or more for an image (0.86 to 0.99 on 23 images of one look; no
+    other find of it had more than 0.27), and over the whole event WHOLE or more (an event is the burst, and a burst can begin with an image and
+    go on with a packet of its own).
+  * The image is at least MARGIN_DB weaker.
 
-Where an image was found, the other finds of that waveform at the same place are asked 2 and 3 as well, twin or not: an emission that goes on is
-not found in both places every time. Two emitters at mirrored frequencies with content of their own keep their labels, whatever their powers.
-Where the waveform's own search reports the sense of the spectrum (`stats["pol"]`: Bluetooth BR/EDR, P25), the evidence says whether it is reversed.
+Two emitters at mirrored frequencies with content of their own keep their labels, whatever their powers and identities. Where the twin was found and the
+waveform's search reports the sense of the spectrum (`stats["pol"]`: Bluetooth BR/EDR, P25), the evidence says whether it is reversed. A find whose
+first instant is long (a narrow channel's) is asked FEW times a channel first, and every time only where one of these was an image.
 
 A relative, the edge of the band: in a complex recording of rate r the frequencies fc - r/2 and fc + r/2 are one and the same, and what lies there is
 found at both ends. The recording cannot say which end is right. One find is kept, at the lower end, its evidence names both; the other is a copy.
 
 What becomes of a copy: its events leave the pool, the emitters and the tracks that rest on them (`clean`, `settle_again`), so no box, track or
 identity counts them; a box they fill gets the best guess `~receiver_image` (how = "receiver artefact"), its evidence says of what and by how many dB.
-The spectra are made on the arrays of the recording's backend, all pairs of one transform length together; three sums a pair come back.
+The spectra are made on the arrays of the recording's backend, all finds of one transform length together; four sums a find come back.
 """
 from __future__ import annotations
 
@@ -38,10 +39,12 @@ from ..core.dsp import box_spectra as bs
 from ..core.types import Event, Level
 
 MARGIN_DB = 20.0              # an image is this much weaker at least (N320: 36 to 37 dB, X410: none seen)
-SAME = 0.5                    # half of the power at the weaker place is the mirrored copy of the stronger
-TOL_WIDTH, TOL_HZ = 0.4, 0.4e6    # how far two finds may be from mirrored places: of the channel's width, and at most
+SAME, WHOLE = 0.5, 0.1        # of the power at a find's first instant, and over its whole event, that is the mirrored copy of what lies there
+FIRST_BT, FIRST_S = 64.0, 20e-6    # the first instant: this many independent values of the channel, at least so long
+LONG_S, FEW = 1e-3, 4         # a first instant longer than this is asked about FEW times a channel, spread over the finds there
+TOL_WIDTH, TOL_HZ = 0.4, 0.4e6    # how far two finds may be from one place, or from mirrored ones: of the channel's width, and at most
 MIN_OVERLAP = 0.5             # ... and how much of the shorter one's time they share
-MIN_FFT, MAX_FFT, PLACES = 4096, 1 << 20, 4        # one transform holds a packet; an emission that goes on is asked at four places
+MIN_FFT, MAX_FFT, PLACES = 1024, 1 << 20, 4        # one transform holds a packet; an emission that goes on is asked at four places
 BATCH_SAMPLES = 1 << 24
 ENTRY = "receiver_image"      # the record of the label
 
@@ -78,6 +81,7 @@ class Copy:
     db: float = 0.0                 # weaker than the original by
     share: float = 1.0              # of its power that is the copy
     reversed: bool | None = None    # the sense of its spectrum against the original's, where the waveform reports it
+    twin: bool = True               # the original was found too, as the same waveform
 
     @property
     def fc(self) -> float:
@@ -91,7 +95,8 @@ class Copy:
             return (f"the edge of the band: the same samples as the {self.waveform} emission at {self.of_hz / 1e6:.2f} MHz, which carries the label; the "
                     "recording cannot say which of the two frequencies is right")
         sense = "" if self.reversed is None else ", its spectrum reversed" if self.reversed else ", its spectrum not reversed"
-        return (f"the receiver's image of the {self.waveform} emission at {self.of_hz / 1e6:.2f} MHz at the same instant, mirrored about the tuned "
+        what = f"the {self.waveform} emission" if self.twin else "what lies"
+        return (f"the receiver's image of {what} at {self.of_hz / 1e6:.2f} MHz at the same instant, mirrored about the tuned "
                 f"{self.about_hz / 1e6:.4f} MHz, {self.db:.1f} dB weaker{sense}")
 
 
@@ -145,8 +150,8 @@ def _pairs(finds: list[Find], partner, least: float) -> list[tuple[int, int]]:
 
 # ------------------------------------------------------------------------------------------------ what the recording says
 def compare(iq, places: list[tuple[float, float, float, float]]) -> list[tuple[float, float] | None]:
-    """For (t0, t1, offset, width): (power at fc + offset over that at fc - offset in dB, the share of the weaker one's power that is the mirrored
-    copy of the stronger). None where the recording does not hold the time or the band."""
+    """For (t0, t1, offset, width): (power at fc + offset over that at fc - offset in dB, the share of the power at either place that is the mirrored
+    copy of the other). None where the recording does not hold the time or the band."""
     from .artefacts import arrays_of, held
     xp = arrays_of(iq)
     out: list = [None] * len(places)
@@ -163,16 +168,19 @@ def compare(iq, places: list[tuple[float, float, float, float]]) -> list[tuple[f
         for q in range(0, len(rows), step):
             here = rows[q: q + step]
             X = bs.transform(bs._windowed(iq.read_rows([r[1] for r in here], [r[2] for r in here], nfft, xp), [r[2] for r in here], xp), xp)
-            sums = []
+            by_k: dict[int, list] = defaultdict(list)                       # finds of one width are summed together: bins a to a + K - 1, and their mirrors
             for r, (i, _, _) in enumerate(here):
                 _, _, off, w = places[i]
-                a = max(1, int(math.ceil((abs(off) - 0.5 * w) / iq.rate * nfft)))
-                b = min(nfft // 2 - 1, max(a + 1, int((abs(off) + 0.5 * w) / iq.rate * nfft)))
-                up, down = X[r, a: b + 1], X[r, nfft - b: nfft - a + 1][::-1]             # bin k and bin -k
-                c = (up * down).sum()
-                sums.append(xp.stack([(up.real ** 2 + up.imag ** 2).sum(), (down.real ** 2 + down.imag ** 2).sum(), c.real, c.imag]))
-            for (i, _, _), s in zip(here, to_host(xp.stack(sums))):
-                got[i].append(s)
+                k = max(2, int(w / iq.rate * nfft))
+                by_k[k].append((r, i, min(max(1, int(round(abs(off) / iq.rate * nfft - 0.5 * k))), nfft // 2 - k)))
+            for k, v in by_k.items():
+                at = xp.asarray(np.array([a for _, _, a in v]))[:, None] + xp.arange(k)[None, :]
+                r = xp.asarray(np.array([x[0] for x in v]))[:, None]
+                up, down = X[r, at], X[r, nfft - at]
+                c = (up * down).sum(axis=1)
+                sums = to_host(xp.stack([(up.real ** 2 + up.imag ** 2).sum(axis=1), (down.real ** 2 + down.imag ** 2).sum(axis=1), c.real, c.imag]))
+                for n, (_, i, _) in enumerate(v):
+                    got[i].append(sums[:, n])
     for i, v in got.items():
         up, down = (float(sum(x[k] for x in v)) for k in (0, 1))
         c = sum(math.hypot(float(x[2]), float(x[3])) for x in v)            # each place by itself: the image's phase may drift
@@ -187,48 +195,54 @@ def _sense(e: Event) -> int | None:
     return int(p) if p is not None else None
 
 
+def _is_image(m: tuple[float, float] | None, share: float) -> bool:
+    return m is not None and m[0] <= -MARGIN_DB and m[1] >= share
+
+
 def find_images(iq, results) -> list[Copy]:
     """The copies among the finds of `results` [(waveform, VerifyResult | None, DemodResult | None)] in the recording `iq` (module docstring)."""
     finds = finds_of(results)
     fc, rate = float(iq.fc), float(iq.rate)
-    out: list[Copy] = []
-    copies: set[int] = set()
+    spots: dict[tuple, list[int]] = defaultdict(list)          # one place in time and frequency, whatever waveforms were found there
+    for i, f in enumerate(finds):
+        if abs(f.fc - fc) > 0.5 * f.width:
+            spots[(round(f.e.t0, 5), round(f.fc / 1e4), round(f.width / 1e3))].append(i)
+    first = {k: max(FIRST_BT / finds[v[0]].width, FIRST_S) for k, v in spots.items()}
+    channel: dict[tuple, list[tuple]] = defaultdict(list)
+    for k in sorted(spots):
+        channel[(round(k[1] * 10.0 / max(k[2], 10)), k[2])].append(k)
+    now, later = [], {}
+    for c, ks in channel.items():
+        some = ks if first[ks[0]] <= LONG_S or len(ks) <= FEW else [ks[int(n)] for n in np.linspace(0, len(ks) - 1, FEW)]
+        now += some
+        later[c] = [k for k in ks if k not in set(some)] if len(some) < len(ks) else []
 
-    def ask(pairs: list[tuple[int, int | None]]) -> list[tuple[int, int | None, float, float]]:
-        """(the weaker, the stronger, dB, share) of the pairs that are one emission; the stronger None when no find lies there."""
-        places = []
-        for i, j in pairs:
-            a, b = finds[i].e, finds[j].e if j is not None else finds[i].e
-            off = 0.5 * (a.fc - b.fc) if j is not None else a.fc - fc
-            places.append((max(a.t0, b.t0), min(a.t1, b.t1), off, min(finds[i].width, b.f_hi - b.f_lo)))
-        got = []
-        for (i, j), m in zip(pairs, compare(iq, places)):
-            if m is None or m[1] < SAME or abs(m[0]) < MARGIN_DB or j is None and m[0] > 0:
-                continue
-            got.append((i, j, -m[0], m[1]) if m[0] < 0 else (j, i, m[0], m[1]))
-        return got
-
-    def add(i: int, j: int | None, db: float, share: float) -> None:
-        if i in copies:
-            return
-        copies.add(i)
-        e, of = finds[i].e, finds[j].e if j is not None else None
+    def ask(ks: list[tuple]) -> dict[tuple, tuple[float, float]]:
+        def place(k, whole):
+            f = finds[spots[k][0]]
+            return f.e.t0, f.e.t1 if whole else min(f.e.t1, f.e.t0 + first[k]), f.fc - fc, f.width
+        got = {k: m for k, m in zip(ks, compare(iq, [place(k, False) for k in ks])) if _is_image(m, SAME)}
+        whole = compare(iq, [place(k, True) for k in got])
+        return {k: m for (k, m), w in zip(got.items(), whole) if _is_image(w, WHOLE)}
+    images = ask(now)
+    hit = {(round(k[1] * 10.0 / max(k[2], 10)) + d, k[2]) for k in images for d in (-1, 0, 1)}
+    images.update(ask([k for c in sorted(hit) for k in later.get(c, ())]))
+    copies = {i: m for k, m in images.items() for i in spots[k]}
+    twin = {}
+    for i, j in _pairs(finds, lambda f: (2 * fc - f,), 1.0) if copies else []:
+        twin.update({a: b for a, b in ((i, j), (j, i)) if a in copies and b not in copies})
+    out = []
+    for i, (db, share) in sorted(copies.items()):
+        e, of = finds[i].e, finds[twin[i]].e if i in twin else None
         p, q = _sense(e), _sense(of) if of is not None else None
-        out.append(Copy(finds[i].waveform, e.t0, e.t1, e.f_lo, e.f_hi, e.window, of.fc if of is not None else 2 * fc - e.fc, fc, "image", db, share,
-                        None if p is None or q is None else p != q))
-    for x in ask(_pairs(finds, lambda f: (2 * fc - f,), 1.0)):
-        add(*x)
-    if out:                                                     # the other finds at the places of the images
-        at = [(c.waveform, c.fc, tolerance(c.f_hi - c.f_lo)) for c in out]
-        more = [i for i, f in enumerate(finds) if i not in copies and any(w == f.waveform and abs(f.fc - x) <= tol for w, x, tol in at)]
-        for x in ask([(i, None) for i in more]):
-            add(*x)
+        out.append(Copy(finds[i].waveform, e.t0, e.t1, e.f_lo, e.f_hi, e.window, of.fc if of is not None else 2 * fc - e.fc, fc, "image", -db, share,
+                        None if p is None or q is None else p != q, of is not None))
     # the edge of the band: of two finds of the same samples the lower one keeps the label
     for i, j in _pairs(finds, lambda f: (f - rate, f + rate), 1.0):
         hi, lo = (i, j) if finds[i].fc > finds[j].fc else (j, i)
         if hi in copies or lo in copies:
             continue
-        copies.add(hi)
+        copies[hi] = (0.0, 1.0)
         e = finds[hi].e
         out.append(Copy(finds[hi].waveform, e.t0, e.t1, e.f_lo, e.f_hi, e.window, finds[lo].fc, fc, "edge"))
     return out

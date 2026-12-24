@@ -117,21 +117,25 @@ def test_every_waveform_alike(tmp_path, waveform, fs, off, width, seconds):
         assert len(out) == found and all(c.fc < 460e6 and 29 < c.db < 31 and c.reversed is None for c in out)
 
 
-def test_margin_and_finds_without_a_twin(tmp_path):
+def test_the_margin_and_finds_without_a_twin(tmp_path):
     x, _ = frames("p25_phase1", 7, 0.5, 2e6)
     f = lambda t, s: Event(t, t + 0.05, 460e6 + s * 300e3 - 6e3, 460e6 + s * 300e3 + 6e3)          # noqa: E731
-    ev = [f(0.1, 1), f(0.1, -1), f(0.3, -1), f(0.4, -1)]                 # the image was found three times, the emission itself once
-    for db, n in ((im.MARGIN_DB - 5, 0), (im.MARGIN_DB + 5, 3)):
+    ev = [f(0.1, 1)] + [f(0.02 + 0.05 * k, -1) for k in range(9)]        # the image was found nine times, the emission itself once
+    for db, n in ((im.MARGIN_DB - 5, 0), (im.MARGIN_DB + 5, 9)):
         iq = CaptureIQ(record(tmp_path, "m", [(x, 300e3, 55.0), (np.conj(x), -300e3, 55.0 - db)], 2e6, 460e6, bw=12.5e3), "cf32_le", 2e6, 460e6, backend="numpy")
         out = im.find_images(iq, [result("p25_phase1", *ev)])
         assert len(out) == n and all(c.of_hz > 460e6 for c in out)
-    assert im.find_images(iq, [result("p25_phase1", *ev[1:])]) == []     # no pair at all: this rule says nothing
-    assert im.find_images(iq, [result("p25_phase1", ev[0]), result("dmr", ev[1])]) == []       # two waveforms are no twins
+    assert [c.twin for c in out] == [k == 2 for k in range(9)]
+    out = im.find_images(iq, [result("p25_phase1", *ev[1:])])            # the emission itself was not found: the image is one all the same
+    assert len(out) == 9 and not any(c.twin for c in out) and "image of what lies at 460.30 MHz" in out[0].why()
 
 
 def test_the_edge_of_the_band_is_one_frequency():
     class Cap:
         rate, fc, n_total, backend = 20e6, 2462e6, 1 << 20, "numpy"
+
+        def read_rows(self, starts, counts, width, xp=np):
+            return np.zeros((len(starts), width), dtype=np.complex64)
     ev = [Event(0.01, 0.0104, f - 5e5, f + 5e5) for f in (2452.02e6, 2472.02e6, 2460e6)]
     out = im.find_images(Cap(), [result("bluetooth_classic", *ev)])
     assert len(out) == 1 and out[0].kind == "edge" and out[0].fc == 2472.02e6 and out[0].of_hz == 2452.02e6
@@ -144,3 +148,13 @@ def test_a_pool_without_copies_is_left_alone():
     assert im.Copies([]).clean(pool) is pool and im.Copies([]).label({}, None, {}) == 0
     c = im.Copies([im.Copy("p25_phase1", 0.0, 1.0, 5e6, 6e6, False, 0.0, 0.0)])
     assert c.clean(pool).items[0].v is pool.items[0].v
+
+
+def test_a_burst_that_begins_with_an_image_and_goes_on_with_a_packet_of_its_own(tmp_path):
+    x, _ = frames("bluetooth_classic", 5, 0.01, 8e6)
+    y, _ = frames("bluetooth_classic", 6, 0.01, 8e6)
+    z = np.conj(x) * 10 ** (-36 / 20)
+    z[int(3e-4 * 8e6):] = 10 ** (-15 / 20) * y[int(3e-4 * 8e6):]
+    p = record(tmp_path, "burst", [(x, 2e6, 55.0), (z, -2e6, 55.0)], 8e6, FC)
+    out = im.find_images(CaptureIQ(p, "cf32_le", 8e6, FC, backend="numpy"), [result("bluetooth_classic", Event(0.0, 2.5e-3, FC - 2.5e6, FC - 1.5e6))])
+    assert out == []
