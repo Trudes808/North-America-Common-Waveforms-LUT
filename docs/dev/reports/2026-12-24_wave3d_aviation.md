@@ -29,7 +29,7 @@ Bottom: the power behind the matched filter around every pair, the first pulse a
 | `ssr_mode_ac_reply_1090` | pulses of 0.45 us, F1 and F2 20.3 us apart, the others on the 1.45 us grid, X empty, equal, alone | against pulses at random instants: (j + 1) a (12 a)^j a reply with j pulses, a = 0.36 / 20.3, over every pulse | counts of replies, of equal ones in a row, of codes that could be an altitude, of SPI |
 | `dme` | pairs of equal 3.5 us pulses at the spacing the channel plan gives (12, 30, 36 us), on the 1 MHz channel's centre, at irregular instants | n c^k / k!, c = pairs seen at all other spacings of 8 to 60 us (at least one assumed), n = spacings asked | sender (interrogator or beacon, X or Y), pairs a second, spacing; a beacon's letters |
 | `acars_vhf` | carrier, 2400 bit/s MSK of 1200 / 2400 Hz, SYN SYN SOH, characters of odd parity to ETX or ETB | 24 bits within 2 errors x tail of the parity, over every sample | block check, joint: about 35 bits a block; blocks by kind |
-| `vdl2_136975` | 16-symbol unique word in D8PSK at 10,500 symbols/s, header check and reserved bits | the larger of (1 - rho^2)^15 and 2^-45, 8 bits of header, samples x 9 offsets | descrambling, RS(255,249) with untransmitted octets, AVLC frame check; frames by direction and type |
+| `vdl2_136975` | 16-symbol unique word in D8PSK at 10,500 symbols/s, header check and reserved bits | the larger of (1 - rho^2)^15 and 2^-45, 8 bits of header, samples x 17 offsets | descrambling, RS(255,249) with untransmitted octets, AVLC frame check; frames by direction and type |
 | `uat_978_ground_uplink` | sync `153225B1D` at the start of a burst of 4452 bits, bit rate, deviation | 667 / 2^36 for 52 places a burst; two syncs anywhere otherwise | six RS(92,72) blocks; slot, TIS-B site id, information frames by type |
 | `ssr_interrogation_1030` | Mode A / C: P1, P3 (8 or 21 us), P2, P4 in place; Mode S: P1 - P2, P6 of 16.25 or 30.25 us keyed by 180 degrees at 4 Mbit/s, silence around them | random instants (n! (0.44 / 24.5)^n x 2); tail of 56 or 112 phase changes, capped at 10^-12 | parity of messages to the address of all ones |
 
@@ -64,8 +64,8 @@ CPU was not.
 ## 3. The stored recordings
 
 Whole runs in file mode, device engine, final code, against `p17v/lfin`: the two X410 looks of the brief and the look of 654-1146 MHz, each in both detector runs; outside the two bands FM 73-123 MHz, 856.5-906.5 MHz and 2387-2487 MHz. Nine runs, 7,554 boxes. **No label and no level was lost or
-changed.** Nine boxes differ (`how` none -> contains): the P25 carrier at 769 MHz that wave 3C already lists. Of my waveforms one emitter is new: DME at 1060 MHz. On the pinned 1090 MHz recording (888 boxes) one more: DME at 1096 MHz; its boxes are as pinned. Of 118-137 MHz I also searched all 760 channels of the X410 look and of the
-N320 look of 117.5-137.5 MHz for voice, whether a box lay there or not: nothing.
+changed.** Nine boxes differ (`how` none -> contains): the P25 carrier at 769 MHz that wave 3C already lists. Of my waveforms one emitter is new: DME at 1060 MHz. On the pinned 1090 MHz recording (888 boxes) one more: DME at 1096 MHz; its boxes are as pinned. Of 118-137 MHz I also ran the final verifiers of voice, ACARS and VDL2 on all 760 channels of the X410 look and of the
+N320 look of 117.5-137.5 MHz over their whole second, whether a box lay there or not: none verifies, none comes near.
 
 **The one gain: DME, and why it is real.**
 
