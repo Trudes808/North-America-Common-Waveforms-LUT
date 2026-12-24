@@ -373,7 +373,8 @@ asks (`emitters.py`), as work it orders and pays for:
    (`emitters._judge`). A channel the detector named, by a box of its own whose geometry admits the waveform, narrower than 1.5 channel
    steps and centred within half a step of the channel, is judged alone, as the ladder judges any box. The entry's attempts
    say which it was ("named by its own box", or "channel inside boxes, N tried"). A weak FM station beside a strong one is dropped only when it
-   carries that station's programme (`fm_programme.py`).
+   carries that station's programme (`fm_programme.py`); file mode judges its finds the same way
+   (`emitters._fm_own`, phase 19L).
 4. *Explained from then on.* A find is a settled entry on its own channel, with the band it occupies. Boxes are explained at the gate
    as a piece of it, or as a merged box of whose power the emitters of one record hold at least half. Boxes that arrive before the search
    wait for it (`sighted`) and are not measured. When every channel under a box was looked at in vain, the box is only described, last.
