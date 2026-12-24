@@ -22,6 +22,7 @@ descriptor:
   deviation_hz: {peak_min: 15.0e3, peak_max: 35.0e3}
   timing: {burst_s: {min: 2.0e-3, max: 60.0e-3}}
 requires: [channels, bandwidth, burst]
+waveforms: [zwave_908]
 
 synth: {kind: fsk_burst, symbol_rate_hz: 40.0e3, h: 1.0, bt: null, burst_bits: [100, 512], rate_per_s: [1, 10]}
 sweep: {default: false}
