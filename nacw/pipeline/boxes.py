@@ -111,8 +111,11 @@ class ResultPool:
         self.looks = looks                            # of every result the ladder adds (phase 11A: the windows of a long recording)
         self.items: list[Pooled] = []
         self._at: dict = {}
+        self.places: list = []                        # (waveform, VerifyResult) whose search names places it does not count (phase 18I: pipeline.images)
 
     def add(self, waveform: str, entry: dict | None, v, d, role: str = "ladder", looks: int | None = None) -> None:
+        if v is not None and v.places and not any(x is v for _, x in self.places):
+            self.places.append((waveform, v))
         if not any(r is not None and r.events for r in (v, d)):
             return
         key = (waveform, _sig(v), _sig(d))

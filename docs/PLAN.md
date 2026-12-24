@@ -522,6 +522,9 @@ received a second time, 37 dB weaker and with its spectrum reversed, at the freq
 the recording about every find, whatever its waveform: is its power the mirrored copy of what lies at the mirrored place at that instant? Such finds count for
 nothing, and a box they fill is a best guess at `receiver_image` (`how = receiver artefact`) that names the emission. The two ends of a complex band are one
 frequency: one find is kept, and its evidence names both. The live loop asks the same of every result that would open or raise an entry (`live_images.py`).
+Phase 18I: the question is also put to ARGUS's frequency-mode snippets, from the two cut-outs at the mirrored places (`integrations/argus/mirror.py`, the same number and
+thresholds), for results and for every box that has a much stronger one at its mirrored place; where nothing was delivered there the result stands and says so. And a packet that a search
+decodes without counting it (LE data with an access address no link may have: `VerifyResult.places`) still names a place to ask about.
 
 **What a ledger label is worth.** The entry ("this channel holds this waveform") carries the level that
 was proven, up to confirmed. A detection that inherits its label from an entry is written as an estimate

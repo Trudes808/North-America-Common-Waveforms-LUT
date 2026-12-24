@@ -159,7 +159,7 @@ def test_what_it_would_ask_the_snipper_for(lib, scene):
     lp = loop_of(lib)
     play(lp, cut_frames(x, FS, FC, boxes))
     e = next(e for e in lp.live.ledger.entries.values() if e.waveform_id == "bluetooth_le")
-    assert not [c for c in wanted_cuts(lp) if c.waveform == "bluetooth_le"]                              # confirmed: nothing to ask
+    assert not [c for c in wanted_cuts(lp) if c.waveform == "bluetooth_le" and "receiver's image" not in c.reason]                              # confirmed: nothing to ask
     e.level = Level.VERIFIED
     c = next(c for c in wanted_cuts(lp) if c.waveform == "bluetooth_le")
     assert c.f_center_hz == e.fc and c.width_hz >= 2e6 and c.duration_s >= 0.25 and "not confirmed" in c.reason

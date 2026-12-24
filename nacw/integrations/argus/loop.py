@@ -14,10 +14,16 @@ detection.
 What a batch does not say is worked out here: a frame without a detection sends nothing (counted from the frame numbers and their usual
 step), and a frequency-mode snippet does not carry the tuned centre (`center_hz`, else a centre that holds every box seen). A frame number that
 goes back means the application was started again: a new stream, the same ledger.
+
+The receiver's image (phase 18I, frequency mode). The loop asks every result that would open or raise an entry (pipeline.live_images). A box is a claim of its own here:
+an image on a channel where a real emitter was confirmed would be written with that entry's label. So every box with another at the mirrored frequency at its time is
+asked too, a frame at a time and for at most BOXES_SHARE of what `work` is given: when most of its power is the mirrored copy of what lies there and it is 20 dB weaker or more, its label is the best guess
+`~receiver_image`. The ledger is not touched by it.
 """
 from __future__ import annotations
 
 import sys
+import time
 from collections import Counter, deque
 from dataclasses import asdict, dataclass, field
 
@@ -26,6 +32,8 @@ import numpy as np
 from ...core import registry
 from ...core.library import DEFAULT_LIBRARY, load_library
 from ...core.types import Level
+from ...pipeline import images as im
+from ...pipeline.artefacts import GUESS
 from ...pipeline.scheduler import Detection, LiveClassifier, LiveConfig
 from .geometry import frame_geometry
 from .messages import SnippetBatchMessage, batch_of
@@ -38,6 +46,7 @@ LEVELS = {"detected": "open detection", "candidate": "best guess", "verified": "
 LABEL_IDENTITY = ("pci", "nid1", "nid2", "duplex", "dl_bandwidth_rb", "tx_ports", "pi", "pty", "callsign", "call_sign", "facility_id", "country", "tsid",
                   "nac", "wacn", "system_id", "rfss_id", "site_id", "colour_code", "colour_codes", "channel", "mode", "baud", "chip_rate_hz", "variant")
 MERGED_HZ = 25e6                             # a box wider than this holds several emitters, or a carrier with little traffic: no one burst in it is its time
+BOXES_SHARE = 0.25                           # of the time `work` is given, at most, for asking boxes whether they are the receiver's image
 LATE_FRAMES = 4                              # a frame at most this many steps old is late; older, the application started again
 
 
@@ -61,6 +70,7 @@ class SnippetLabel:
     entry: str = ""                          # ledger entry
     also: list = field(default_factory=list)  # labels of other waveforms held on the same channel
     final: bool = False                      # no work is pending for it
+    evidence: str = ""                       # why the box itself is not what its channel's entry is (the receiver's image of another emission)
     used: float = 1.0                        # share of the snippet's band that is certainly its own (integrations.argus.stream)
 
     def to_dict(self) -> dict:
@@ -105,6 +115,12 @@ class StreamLoop:
         self._of_entry: dict[str, set] = {}                # entry -> the detections that carry it
         self._sig: dict[str, tuple] = {}
         self._fresh: set = set()
+        self._mirrors: deque = deque()                     # frames of frequency-mode boxes with another at the mirrored place, not asked yet: (_Tuned, [(id, place)])
+        self._mirror_credit = 0.0                          # seconds the questions may still take
+        self._image_of: dict[int, im.Copy] = {}            # detection id -> of what it is the receiver's image
+        self._images_new: list = []                        # ... those not reported by `changes` yet
+        self.boxes_asked_s = 0.0
+        self._image_label = next((e["label"] for e in self.library["entries"] if e.get("id") == im.ENTRY), im.ENTRY)
         self.remember = int(remember)
         self.stats = Counter()
 
@@ -204,8 +220,8 @@ class StreamLoop:
         used = src.add(frame)
         has_iq = src.stats["snippets"] > 0
         end = now(fr) if t.aligned else t.src_t0 + (max(s.orig_sample_start + s.orig_sample_count for _, s in items) - src.origin) / t.rate
-        dets, keys = [], []
-        for (i, s), u, f in zip(items, used, frame):
+        dets, keys, of = [], [], []
+        for (i, s), u, f, sn in zip(items, used, frame, src.added):
             t0 = t.src_t0 + (s.orig_sample_start - src.origin) / t.rate
             when = [(0, s.orig_sample_count)] * len(s.annotations)
             if f[1] is not None and s.decimation == 1 and abs(s.center_freq_hz - t.fc) < 1.0:              # time-only: the boxes' own times
@@ -215,7 +231,10 @@ class StreamLoop:
                 dets.append(Detection(a.freq_lower_hz, a.freq_upper_hz, t0 + u0 / t.rate, (u1 - u0) / t.rate, src if has_iq else None, t.src_t0, "recording",
                                       fr, t.geo["bin_hz"], t.geo["row_s"], t.geo["frame_s"], t.look, t.rate, t.fc))
                 keys.append((i, k, s.ref, u))
+                of.append(sn)
         self.live.submit(dets, end, t.look, count_frame=not late)
+        if self.live.cfg.images and has_iq and (pairs := mirrored_boxes(t, dets, of)):
+            self._mirrors.append((t, [(dets[i].det_id, p) for i, p in pairs]))
         self.stats["frames"] += not late
         self.stats["late_frames"] += late
         t.last = max(t.last, fr)
@@ -235,7 +254,23 @@ class StreamLoop:
     # ------------------------------------------------------------------ work
     def work(self, budget_s: float) -> dict:
         """Work the backlog for about this long (LiveClassifier.step: one item may run over, and the next calls pay it back)."""
-        return self.live.step(budget_s)
+        t0 = time.perf_counter()
+        self._mirror_credit = min(self._mirror_credit, 0.0) + BOXES_SHARE * budget_s
+        while self._mirrors and self._mirror_credit > 0:   # (one frame may run over; the next calls pay it back)
+            t1 = time.perf_counter()
+            self._ask_boxes(*self._mirrors.popleft())
+            self._mirror_credit -= time.perf_counter() - t1
+            self.boxes_asked_s += time.perf_counter() - t1
+        return self.live.step(max(0.0, budget_s - (time.perf_counter() - t0)))
+
+    def _ask_boxes(self, t: _Tuned, here: list) -> None:
+        """Which of these boxes of one frame [(detection id, place)] are the receiver's image of another one of it?"""
+        for (i, (a, b, off, w)), m in zip(here, im.compare(t.src, [p for _, p in here])):
+            self.stats["image_boxes_asked"] += m is not None
+            if im.is_image(m, im.SAME) and i in self.labels:
+                self._image_of[i] = im.Copy("", a, b, t.fc + off - 0.5 * w, t.fc + off + 0.5 * w, False, t.fc - off, t.fc, db=-m[0], share=m[1], twin=False)
+                self._images_new.append(i)
+                self.stats["image_boxes"] += 1
 
     def warm_up(self, rate: float, fc: float) -> float:
         """Compile what the loop runs on the device for this band, on a second of noise cut into snippets."""
@@ -274,6 +309,11 @@ class StreamLoop:
         x.waveform = e.waveform_id if e is not None else ""
         x.also = list(lab.coresident)
         x.final = lab.status == "dropped" or (e is not None and e.state != "pending")
+        c = self._image_of.get(i)
+        if c is not None and lab.status != "own_decode":   # a box of its own mind: whatever is on its channel, this is an image
+            guess = self.live.cfg.guesses
+            x.label, x.level, x.confidence = ("~" + self._image_label, "best guess", GUESS) if guess else ("signal", "open detection", 0.0)
+            x.payload, x.identity, x.waveform, x.also, x.final, x.evidence, e = "not_attempted", {}, "", [], True, c.why(), None
         eid = e.eid if e is not None else ""
         if eid != x.entry or i not in self._of_entry.get(eid, ()):
             self._of_entry.get(x.entry, set()).discard(i)
@@ -291,6 +331,10 @@ class StreamLoop:
         for i in self.live.pop_guessed():                  # (a guess may name a box that another entry's id stands first on)
             if i in self.labels and self._read(i, self.labels[i]):
                 out.append(self.labels[i])
+        for i in self._images_new:
+            if i in self.labels and self._read(i, self.labels[i]):
+                out.append(self.labels[i])
+        self._images_new = []
         for eid in moved:
             for i in list(self._of_entry.get(eid, ())):
                 if i in self.labels and self._read(i, self.labels[i]):
@@ -301,6 +345,7 @@ class StreamLoop:
 
     def _drop(self, i: int) -> None:
         x = self.labels.pop(i, None)
+        self._image_of.pop(i, None)
         self.live.labels.pop(i, None)
         if x is not None:
             self._of_entry.get(x.entry, set()).discard(i)
@@ -312,6 +357,31 @@ class StreamLoop:
         return {"now_s": round(self.live.now, 3), "entries": Counter(e.level.name.lower() for e in self.live.ledger.entries.values()),
                 "labels": dict(c), "stats": dict(self.stats), "bands": {t.look: {**t.src.stats, "held_s": round(t.src.held_s, 3), "held_mb": round(t.src.held_bytes / 1e6, 1)}
                                                                          for t in self.tuned.values()}}
+
+
+MARGIN = 0.1 * 10.0 ** (im.MARGIN_DB / 10.0)     # of the energy of a box that could be an image, in the box at the mirrored place: less than MARGIN_DB, because a
+                                             # box's energy counts what lies beside the emission in it
+
+
+def mirrored_boxes(t: _Tuned, dets: list, snips: list) -> list[tuple[int, tuple]]:
+    """The boxes of one frame's cut-outs that have another box, of much more energy, at the frequency mirrored about the tuned centre at the same time:
+    [(which, the place pipeline.images.compare is asked about)]. `snips`: the stream's snippet of each. None in time-only mode."""
+    if t.src.whole_only() or len(dets) < 2:
+        return []
+    f0, f1 = np.array([d.f_lo - t.fc for d in dets]), np.array([d.f_hi - t.fc for d in dets])
+    a, b = np.array([d.t0 for d in dets]), np.array([d.t0 + d.dur for d in dets])
+    held = np.minimum(f1[:, None], -f0[None, :]) - np.maximum(f0[:, None], -f1[None, :]) >= 0.25 * (f1 - f0)[:, None]      # (two boxes may hold a channel)
+    held &= (a[:, None] < b[None, :]) & (b[:, None] > a[None, :])
+    held &= (np.abs(f0 + f1) > f1 - f0)[:, None]                                                                         # (a box over the centre is its own mirror)
+    held &= np.array([s is not None for s in snips])[:, None] & np.array([s is not None for s in snips])[None, :]
+    near = np.flatnonzero(held.any(axis=0) | held.any(axis=1))
+    if not len(near):
+        return []
+    e = np.zeros(len(dets))
+    e[near] = t.src.energies([snips[i] for i in near])
+    held &= e[None, :] >= MARGIN * e[:, None]
+    return [(int(i), (dets[i].t0 - t.src_t0, dets[i].t0 + dets[i].dur - t.src_t0, 0.5 * float(f0[i] + f1[i]), float(f1[i] - f0[i])))
+            for i in np.flatnonzero(held.any(axis=1))]
 
 
 def restart_ledger(path):
@@ -337,9 +407,16 @@ class CutRequest:
 
 
 def wanted_cuts(loop: StreamLoop, most: int = 8) -> list[CutRequest]:
-    """The cuts that would help most now: channels verified and not confirmed, then boxes whose best guess was never verified."""
+    """The cuts that would help most now: channels verified and not confirmed, then boxes whose best guess was never verified; last, for what was verified or
+    confirmed without an answer to whether it is the receiver's image (phase 18I), the mirrored band. That one is asked for last because the detector
+    saw nothing there: an image's original is 20 dB stronger than the image and is hardly missed."""
     out = []
     for ch, t in loop.tuned.items():
+        for eid, (f, w) in loop.live.unasked.items():
+            e = loop.live.ledger.entries.get(eid)
+            if e is not None and e.look == t.look and e.level >= Level.VERIFIED:
+                out.append((1, -e.detections, CutRequest(ch, f, 2.0 * w, 0.25, e.waveform_id, f"{e.eid} at {e.fc / 1e6:.3f} MHz: is it the receiver's image? "
+                                                         "nothing was delivered at the mirrored frequency")))
         for e in loop.live.ledger.entries.values():
             w = e.waveform_id or (e.waveforms[0] if e.waveforms else "")
             v = registry.verifier(w) if w else None

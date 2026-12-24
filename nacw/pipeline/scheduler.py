@@ -511,7 +511,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
                                       "folded_channel", "known_channel", "known_fragment", "described", "spot_batches", "sweep_neighbours",
                                       "known_emitter", "emit_scans", "emit_searches", "emit_channels", "emit_found", "folded_emitter", "emit_released",
                                       "sweep_named", "emit_relisted", "emit_skirt_tests", "emit_skirts",
-                                      "guess_averages", "guess_batches", "guess_boxes", "copies", "copies_refused", "guessed_copy", "guessed_line", "guessed_band", "guess_withdrawn", "guess_undone")}
+                                      "guess_averages", "guess_batches", "guess_boxes", "copies", "copies_refused", "images_asked", "images_unasked", "guessed_copy", "guessed_line", "guessed_band", "guess_withdrawn", "guess_undone")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
                         "siblings": 0.0, "followups": 0.0, "child_checks": 0.0, "guesses": 0.0, "gate": 0.0, "scheduling": 0.0}
         self.sweep_s = 0.0                           # of stage23 and children: the batched channel searches (pipeline.intake)
@@ -1745,6 +1745,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
             self._park(e, "no IQ for an attempt")
             return
         view, win_s, own, ids = best_win
+        for v in cl.verify if self._evidence.get(eid) else ():
+            self._ask_places(v.waveform_id, v, view, self._evidence[eid][-1].src_t0, e.look)
         if cl.level >= Level.VERIFIED and self._evidence.get(eid):
             self._own_result(cl, view, self._evidence[eid][-1].src_t0, e.look)      # phase 17A: not the receiver's image of another emission
         if cl.level >= Level.VERIFIED:
@@ -2132,6 +2134,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
         e.level, e.confidence = cl.level, cl.confidence
         e.alternatives = [c.label for c in cl.alternatives] if cl.alternatives and "|" in cl.label else []
         e.resolved_by, e.verified_by = cl.resolved_by or "", (cl.verified_by or "")[:300]
+        self._image_unasked(e, cl)
         e.integrity_bits = cl.integrity_bits
         e.payload, e.encryption = cl.payload.value, (cl.encryption or "")[:200]
         d = next((x for x in cl.demod if x.waveform_id == cl.waveform_id and x.ok), None)
@@ -2272,7 +2275,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
     def _forget(self, eid: str) -> None:
         for d in (self._evidence, self._s1, self._next_ok, self._frame0, self._last_frame, self._explained_n, self._last_spot,
                   self._split_queue, self._members, self._last_det, self._spot_origin, self._follow_queue, self._pre, self._won_view,
-                  self._keys, self._sight_of):
+                  self._keys, self._sight_of, self.unasked):
             d.pop(eid, None)
         for k in [k for k in self._sib_queue if k[0] == eid]:
             del self._sib_queue[k]

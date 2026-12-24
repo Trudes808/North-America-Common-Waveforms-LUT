@@ -67,4 +67,5 @@ def copy_result(r):
     handoff's fc_hz / fs_hz, the cascade deletes the handoff's in-process keys): its dicts and event list copied, the
     arrays and hit lists they hold shared."""
     return dataclasses.replace(r, handoff=dict(r.handoff), measurements=dict(r.measurements), search=dict(r.search),
-                               events=None if r.events is None else list(r.events))
+                               events=None if r.events is None else list(r.events),
+                               **({"places": list(r.places)} if getattr(r, "places", None) else {}))

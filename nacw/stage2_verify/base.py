@@ -209,7 +209,8 @@ class Verifier:
         ev = (f"{len(verified)} channels verified (" + ", ".join(f"{c['fc_hz'] / 1e6:.3f} MHz log10 Pfa {c['log10_pfa']}" for c in chans)
               + f"), log10 Pfa {lp:.1f} over the {len(tried)} searched; {first.handoff.get('fc_hz', 0.0) / 1e6:.3f} MHz: {first.evidence}")
         return VerifyResult(self.waveform_id, attempted=True, verified=True, score=float(sum(r.score for r in verified)),
-                            log10_pfa=float(lp), measurements=meas, handoff=handoff, evidence=ev, events=events, search=search)
+                            log10_pfa=float(lp), measurements=meas, handoff=handoff, evidence=ev, events=events, search=search,
+                            places=[e for r in verified for e in r.places])
 
     def verify_iq(self, iq, fs: float, fc: float) -> VerifyResult:
         """Test the signature in one band (complex baseband at `fs`, carrier nominally at 0 Hz)."""
@@ -280,6 +281,7 @@ class Verifier:
     def place(self, r: VerifyResult, fc: float, t_start: float, n: int, fs: float) -> VerifyResult:
         """Put a verify_iq result into the source: event times move by the cut's start time; a "window" verifier that
         listed none gets one window event over the cut (or over r.search["window_s"] when it analysed less)."""
+        r.places = [e.shifted(t_start) for e in r.places]
         if r.events is not None:
             r.events = [e.shifted(t_start) for e in r.events]
         elif self.evidence_form == "window" and r.attempted:

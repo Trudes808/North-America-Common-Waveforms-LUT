@@ -244,11 +244,15 @@ class BluetoothLeDataVerifier(RowsThroughBatch, Verifier):
                 good = good_packets(pk, rate)
                 size = dict(search_size(good), rate=rate, n_win=n_win)
                 events = packet_events(fe, [p for p in good if p.crc_init is not None], fcs[b], rate)
+                # packets that count for nothing still say where something was sent (phase 18I: the receiver's image is looked for there)
+                kept = {id(p) for p in good}
+                places = [dataclasses.replace(e, stats={}, group=None) for e in packet_events(
+                    fe, [p for p in _measured(pk, rate) if p.crc_init is not None and id(p) not in kept], fcs[b], rate)]
                 conf, _, kind = links(good, rate, size=size, filtered=True)
                 pfa = self.bound_events(events, size)
                 # which rate speaks for the cut is chosen on the search as it was made (every AA group, allowed or not)
                 rank = self.bound_events(events, dict(search_size(_measured(pk, rate)), rate=rate)) if pfa is not None else None
-                cands[b].append((pfa, rate, fe, pk, n_win, conf, kind, events, size, rank))
+                cands[b].append((pfa, rate, fe, pk, n_win, conf, kind, events, size, rank, places))
         return [self._result(c, ch) for c, ch in zip(cands, chs)]
 
     def _result(self, cands: list, ch):
@@ -256,7 +260,7 @@ class BluetoothLeDataVerifier(RowsThroughBatch, Verifier):
         for cand in cands:
             if best is None or (cand[9] is not None and (best[9] is None or cand[9] < best[9])):
                 best = cand
-        pfa, rate, fe, pk, n_win, conf, kind, events, size, _ = best
+        pfa, rate, fe, pk, n_win, conf, kind, events, size, _, _ = best
         n_link_pk = sum(v["agree"] for v in conf.values())
         devs = [p.dev_hz for p in pk if p.aa in conf]
         n_cand = le_phy.candidates(pk)
@@ -268,9 +272,11 @@ class BluetoothLeDataVerifier(RowsThroughBatch, Verifier):
                   f"deviation {meas['deviation_hz']} Hz, bound: {kind}, log10 Pfa {pfa:.1f}")
         else:
             ev = f"no LE access address with two distinct PDUs on one CRCInit ({n_cand} preambles, 1M and 2M tried)"
-        return self.result(pfa if conf else None, score=float(n_link_pk), evidence=ev, measurements=meas,
-                           handoff={"rate_hz": rate, "channel_index": ch, "windows": n_win, "_front_end": fe, "_packets": pk},
-                           events=events, search=size)
+        r = self.result(pfa if conf else None, score=float(n_link_pk), evidence=ev, measurements=meas,
+                        handoff={"rate_hz": rate, "channel_index": ch, "windows": n_win, "_front_end": fe, "_packets": pk},
+                        events=events, search=size)
+        r.places = [e for c in cands for e in c[10]]               # of both rates
+        return r
 
 
 def _without_baseband(r):
