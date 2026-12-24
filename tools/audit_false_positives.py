@@ -171,7 +171,7 @@ def library_piece(source: str, seconds: float, fs: float, rng) -> np.ndarray:
 SYMBOL_RATE = {"atsc_tv": 10.762238e6, "bluetooth_le": 1e6, "ble_beacons_trackers": 1e6, "bluetooth_classic": 1e6, "bluetooth_le_data": 2e6, "dect": 1.152e6,
                "dmr": 4800.0, "p25_phase1": 4800.0, "flex": 1600.0, "pocsag": 1200.0, "eas_same_afsk": 520.83, "fm_broadcast": 1187.5 * 8,
                "ieee802154_oqpsk": 2e6, "ism900_fhss_beacon_a": 9595.87, "itron_ert": 32768.0, "mode_s_adsb_1090": 2e6, "uat_978": 1.041667e6,
-               "wifi_80211b_dsss": 11e6, "noaa_weather_radio": 2400.0, "nxdn": (2400.0, 4800.0)}
+               "wifi_80211b_dsss": 11e6, "noaa_weather_radio": 2400.0, "nxdn": (2400.0, 4800.0), "p25_phase2_tdma_outbound": 6000.0}
 
 
 def _own(table: dict, target: str, default: float, rng) -> float:
@@ -278,7 +278,7 @@ def other_piece(kind: str, target: str, n: int, fs: float, rng) -> np.ndarray:
 
 PERIODS = {"lte_downlink": 5e-3, "lte_m": 10e-3, "nbiot": 10e-3, "nr_fr1_dl": 20e-3, "lte_ul": 0.5e-3, "nr_ul": 1e-3, "atsc_tv": 313 * 832 / 10.762238e6, "dect": 10e-3,
            "dmr": 30e-3, "hd_radio_fm": 32 * 2160 / 744187.5, "pocsag": 544 / 1200, "p25_phase1": 7.5e-3, "fm_broadcast": 26 / 1187.5, "uat_978": 1e-3,
-           "nxdn": (80e-3, 40e-3)}
+           "nxdn": (80e-3, 40e-3), "p25_phase2_tdma_outbound": 30e-3}
 OTHER = ("tone", "chirp", "pulses", "analogue FM", "AM", "OFDM", "GFSK", "4-FSK", "QPSK", "pi/4-DQPSK", "OOK", "spur comb", "spread-spectrum clock", "zeros",
          "constant", "clipped noise", "periodic noise", "noise")
 NO_NOISE = ("zeros", "constant", "clipped noise", "periodic noise", "noise")      # as they are: noise would only hide them
@@ -433,13 +433,13 @@ FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_bea
                                                                (2345e6, 2360e6), (2496e6, 2690e6), (3400e6, 4000e6), (859e6, 869e6), (935e6, 940e6)]),
             ({"lte_ul", "nr_ul"}, [(663e6, 716e6), (776e6, 798e6), (814e6, 849e6), (896e6, 901e6), (1626e6, 1661e6), (1695e6, 1780e6), (1850e6, 1920e6), (2305e6, 2320e6),
                                    (2496e6, 2690e6), (3400e6, 4000e6)]),
-            ({"p25_phase1", "dmr", "nxdn", "flex", "pocsag"}, [(30e6, 50e6), (136e6, 174e6), (380e6, 512e6), (764e6, 776e6), (794e6, 824e6), (851e6, 869e6), (896e6, 902e6),
+            ({"p25_phase1", "p25_phase2_tdma_outbound", "dmr", "nxdn", "flex", "pocsag"}, [(30e6, 50e6), (136e6, 174e6), (380e6, 512e6), (764e6, 776e6), (794e6, 824e6), (851e6, 869e6), (896e6, 902e6),
                                                        (929e6, 941e6)]),
             ({"itron_ert", "lora_us915", "ism900_fhss_beacon_a"}, [(902e6, 928e6), (433e6, 435e6)]),
             ({"fm_broadcast", "hd_radio_fm", "eas_same_afsk"}, [(76e6, 108e6)]),
             ({"eas_same_afsk", "noaa_weather_radio"}, [(162e6, 163e6)])]
 # half of each is how far `off raster` moves an emission
-RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "noaa_weather_radio": 25e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3, "flex": 25e3, "pocsag": 25e3,
+RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "noaa_weather_radio": 25e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3, "p25_phase2_tdma_outbound": 12.5e3, "flex": 25e3, "pocsag": 25e3,
           "bluetooth_le": 2e6, "ble_beacons_trackers": 2e6, "bluetooth_le_data": 2e6, "bluetooth_classic": 1e6, "dect": 1.728e6, "ieee802154_oqpsk": 5e6,
           "lte_downlink": 100e3, "nr_fr1_dl": 1.44e6, "lora_us915": 200e3, "ism900_fhss_beacon_a": 361.816e3, "mode_s_adsb_1090": 1e6, "uat_978": 1e6,
           "wifi_80211b_dsss": 5e6, **{w: 20e6 for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_80211b_dsss"}}

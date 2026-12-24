@@ -71,6 +71,8 @@ def _json(x):
     return json.loads(json.dumps(x))
 
 
+# waveforms of the twelve that a record lists only since the freeze
+LISTED_SINCE_FREEZE = {("public_safety_700", "p25_phase1"): "wave 3C (2026-12-24): the 700 MHz P25 record named no waveform, so nothing there could be verified"}
 PHASE2A_IDS = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert",
                "p25_phase1", "dmr", "dect", "ieee802154_oqpsk", "uat_978"}
 
@@ -85,7 +87,7 @@ def _phase2a_waveforms(entries: list[dict]) -> list[dict]:
         e = dict(e)
         for key in ("waveforms", "coexist", "coexist_rare"):
             if key in e:
-                keep = [w for w in e[key] if w in PHASE2A_IDS]
+                keep = [w for w in e[key] if w in PHASE2A_IDS and (e["id"], w) not in LISTED_SINCE_FREEZE]
                 if keep:
                     e[key] = keep
                 else:

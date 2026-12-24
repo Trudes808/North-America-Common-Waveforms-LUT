@@ -242,6 +242,7 @@ class LiveConfig:
     sweeps: bool = True                   # phase 9L (pipeline.intake): a new box whose geometry admits a packet waveform below is not
                                           # measured: one search per channel and waveform answers for every box waiting there
     sweep_waveforms: tuple = ("bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "ieee802154_oqpsk", "p25_phase1", "dmr", "nxdn",
+                              "p25_phase2_tdma_outbound",
                               "wifi_ofdm_80211ag", "wifi_80211b_dsss")
                                           # verifiers that list every packet of a channel cut, on the channels of a raster
     sweep_windows_s: tuple = (0.1, 0.4, 1.0)    # the windows of a channel's successive searches (at most the recording; one less

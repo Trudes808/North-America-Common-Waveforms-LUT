@@ -47,12 +47,13 @@ CELLS = ("lte_downlink", "nr_fr1_dl")
 EMIT = tuple(RASTER) + PEAKS + CELLS                      # what is searched for by channel here (HD Radio, NB-IoT, LTE-M: coexist)
 BY_BAND = set(RASTER) | set(CELLS)                       # their channels are the band's: a box never asks for one of its own
 WINDOWS = {"fm_broadcast": (0.25, 0.5, 1.0), "atsc_tv": (0.05, 0.2), "noaa_weather_radio": (0.4, 1.0), "p25_phase1": (0.25, 0.5, 1.0),
-           "dmr": (0.25, 0.5, 1.0), "nxdn": (0.25, 0.5, 1.0), "flex": (0.25, 1.0), "pocsag": (0.25, 1.0), "lte_downlink": (0.06, 0.15, 0.5, 1.0), "nr_fr1_dl": (0.105, 0.105)}
+           "dmr": (0.25, 0.5, 1.0), "nxdn": (0.25, 0.5, 1.0), "p25_phase2_tdma_outbound": (0.25, 0.5, 1.0),
+           "flex": (0.25, 1.0), "pocsag": (0.25, 1.0), "lte_downlink": (0.06, 0.15, 0.5, 1.0), "nr_fr1_dl": (0.105, 0.105)}
 UNFOUND_LOOKS = {"lte_downlink": 2}                       # its search reads 0.1 s whatever the window (the MIB of a held carrier reads all of it)
 ONE_BY_ONE = ("nr_fr1_dl",)                               # a batch saves nothing per window, and a cell found makes its neighbours pointless
-COST_S = {"fm_broadcast": 1e-3, "atsc_tv": 0.05, "noaa_weather_radio": 2e-3, "p25_phase1": 1e-3, "dmr": 1e-3, "nxdn": 2e-3, "flex": 2e-3, "pocsag": 2e-3,
+COST_S = {"fm_broadcast": 1e-3, "atsc_tv": 0.05, "noaa_weather_radio": 2e-3, "p25_phase1": 1e-3, "dmr": 1e-3, "nxdn": 2e-3, "p25_phase2_tdma_outbound": 2e-3, "flex": 2e-3, "pocsag": 2e-3,
           "lte_downlink": 2e-3, "nr_fr1_dl": 0.055}       # seconds per channel before any was timed
-P_FIRST = {"fm_broadcast": 0.8, "atsc_tv": 0.6, "noaa_weather_radio": 0.3, "p25_phase1": 0.4, "dmr": 0.1, "nxdn": 0.05, "flex": 0.1, "pocsag": 0.05,
+P_FIRST = {"fm_broadcast": 0.8, "atsc_tv": 0.6, "noaa_weather_radio": 0.3, "p25_phase1": 0.4, "dmr": 0.1, "nxdn": 0.05, "p25_phase2_tdma_outbound": 0.1, "flex": 0.1, "pocsag": 0.05,
            "lte_downlink": 0.2, "nr_fr1_dl": 0.3}         # chance that a listed channel holds it, before any was tried
 WIDTH = {"lte_downlink": 9e6, "nr_fr1_dl": 12e6, "atsc_tv": 6e6}       # what a find is expected to label (else BAND)
 LTE_FIRST, LTE_DIP_DB = 32, 3.0                           # raster points searched first: the best of the DC test, and every one this clear
