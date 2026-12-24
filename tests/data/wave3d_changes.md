@@ -36,7 +36,7 @@ the pre-ladder baselines and the live replays did not move.
 | `synth_dme_tacan_00_c1082.816M_r50M_snr23` | `integrity_bits` | (empty) | 0.0 |
 | `synth_dme_tacan_00_c1082.816M_r50M_snr23` | `payload` | not_attempted | none |
 | `synth_dme_tacan_00_c1082.816M_r50M_snr23` | `encryption` | (empty) | none: the waveform carries no message |
-| `synth_dme_tacan_00_c1082.816M_r50M_snr23` | `verified_by` | (empty) | dme: 2734 pairs 12.0 us apart (32 by chance), pulses 3.5 us, carrier +0 kHz from 1071 MHz, interrogator (X cha |
+| `synth_dme_tacan_00_c1082.816M_r50M_snr23` | `verified_by` | (empty) | dme: 2730 pairs 12.0 us apart (32 by chance), pulses 3.5 us, carrier +0 kHz from 1071 MHz, interrogator (X cha |
 | `synth_dme_tacan_00_c1082.816M_r50M_snr23` | `decode_attempts` | (empty) | dme:verified |
 | `synth_dme_tacan_00_c1082.816M_r50M_snr23` | `box_labels` | candidate:~DME_TACAN:2980 | candidate:~DME_TACAN/interrogator:2980 |
 | `synth_dme_tacan_01_c1185.062M_r50M_snr18` | `estimate` | ~DME_TACAN | ~DME_TACAN/beacon |
@@ -46,7 +46,7 @@ the pre-ladder baselines and the live replays did not move.
 | `synth_dme_tacan_01_c1185.062M_r50M_snr18` | `integrity_bits` | (empty) | 0.0 |
 | `synth_dme_tacan_01_c1185.062M_r50M_snr18` | `payload` | not_attempted | none |
 | `synth_dme_tacan_01_c1185.062M_r50M_snr18` | `encryption` | (empty) | none: the waveform carries no message |
-| `synth_dme_tacan_01_c1185.062M_r50M_snr18` | `verified_by` | (empty) | dme: 1438 pairs 12.0 us apart (8.2 by chance), pulses 3.5 us, carrier +0 kHz from 1171 MHz, ground beacon (X c |
+| `synth_dme_tacan_01_c1185.062M_r50M_snr18` | `verified_by` | (empty) | dme: 1440 pairs 12.0 us apart (8.2 by chance), pulses 3.5 us, carrier +0 kHz from 1171 MHz, ground beacon (X c |
 | `synth_dme_tacan_01_c1185.062M_r50M_snr18` | `decode_attempts` | (empty) | dme:verified |
 | `synth_dme_tacan_01_c1185.062M_r50M_snr18` | `box_labels` | candidate:~DME_TACAN:1503 | candidate:~DME_TACAN/beacon:1503 |
 | `synth_dme_tacan_02_c965.504M_r20M_snr13` | `estimate` | ~DME_TACAN | ~DME_TACAN/beacon |

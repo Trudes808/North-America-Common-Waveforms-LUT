@@ -42,6 +42,7 @@ BESIDE_MAX = 0.35
 SWEEP_HZ, SWEEP_READ_HZ = 15e3, 200e3      # the carrier's move within a pulse: none in DME; the median over k pairs of 11 dB is read to within 200 kHz / sqrt(k) in 99 of 100 cases
 STANDS_OUT = 10.0                   # the wanted spacing over the others: 100 and more for the transmitters here, 3 to 4 for sweeping clocks and trains half lost in noise
 OCCUPIED_HZ = 0.5e6
+LOG10_LEAST = -300.0                # a beacon's thousands of pairs: a smaller number says nothing more
 KIND = {"air X": "interrogator (X channel)", "air Y": "interrogator (Y channel)", "ground X": "ground beacon (X channel)", "ground Y": "ground beacon (Y channel)"}
 
 
@@ -64,6 +65,11 @@ def regular(t: np.ndarray) -> float | None:
     d = np.diff(t)
     m = float(np.median(d))
     return m if np.mean(np.abs(d - m) < 1.5e-6) > 0.5 else None
+
+
+def about(x: float) -> str:
+    """A count as text, to three digits: of a beacon's thousands of pairs one or two lie on a threshold, on the one side with one engine and on the other with another."""
+    return f"{x:.0f}" if x < 1000 else f"{round(x, -1):.0f}"
 
 
 def train(t: np.ndarray, spacing_us: float) -> tuple[float, int]:
@@ -102,7 +108,7 @@ class DmeVerifier(Verifier):
 
     def bound_events(self, events, search):
         p = poisson_bound([e.log10_p for e in events], 1)
-        return None if p is None else min(0.0, p + math.log10(search.get("spacings", 1)))
+        return None if p is None else max(min(0.0, p + math.log10(search.get("spacings", 1))), LOG10_LEAST)
 
     def verify_rows(self, X, fs, rows):
         from ...core.ble.rows import by_length, stack_rows
@@ -157,7 +163,7 @@ class DmeVerifier(Verifier):
             bad.append(f"{100 * tr:.0f} % of the pulses follow each other at multiples of the spacing")
         if r is not None and abs(1.0 / r - pp.IDENT_HZ) > 5.0:
             bad.append(f"pairs at a constant interval of {r * 1e6:.1f} us")
-        text = f"{k} pairs {meas['measured_spacing_us']} us apart ({q.chance:.2g} by chance), pulses {w:.1f} us, carrier {f / 1e3:+.0f} kHz from {fc / 1e6:.0f} MHz, {KIND[who]}, {rate:.0f} pairs a second"
+        text = f"{about(k)} pairs {meas['measured_spacing_us']} us apart ({q.chance:.2g} by chance), pulses {w:.1f} us, carrier {f / 1e3:+.0f} kHz from {fc / 1e6:.0f} MHz, {KIND[who]}, {about(rate)} pairs a second"
         if bad:
             return self.result(None, evidence="not DME: " + "; ".join(bad) + f" ({text})", measurements=meas, events=[], search=size)
         each = math.log10(q.chance)
