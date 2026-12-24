@@ -23,7 +23,7 @@ nacw = "nacw.cli:main"
 include = ["nacw*"]
 
 [tool.setuptools.package-data]
-nacw = ["stage1_lut/waveforms/*.yaml", "stage1_lut/*.yaml"]
+nacw = ["stage1_lut/waveforms/*.yaml", "stage1_lut/*.yaml", "core/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

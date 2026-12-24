@@ -35,6 +35,7 @@ venues, tower sites) and everything that arrives from space. Canada and Mexico a
 | | |
 |---|---|
 | [`docs/PLAN.md`](docs/PLAN.md) | The plan, the US waveform map, architecture, phases, open decisions |
+| [`docs/ANNOTATIONS.md`](docs/ANNOTATIONS.md) | What is written into SigMF metadata: every field, the schema, examples |
 | [`docs/ASSESSMENT.md`](docs/ASSESSMENT.md) | State of the code when it left ARGUS-RFAI-Dataset (2026-12-19) |
 | [`docs/catalog/`](docs/catalog/) | Sourced research records behind the waveform map |
 | [`docs/history/`](docs/history/) | The November 2026 experiment notes and the original README |
@@ -53,8 +54,24 @@ uv pip install --python .venv/bin/python -e ".[dev,gpu]"        # + CuPy for CUD
 .venv/bin/python -m pytest -q -m "not slow and not data"
 ```
 
+## Quick start: label one recording
+
+The recording needs detections: annotations with frequency edges in its `.sigmf-meta`, or a detector's mask arrays (`--masks <model>`). This library has
+no detector of its own.
+
+```bash
+.venv/bin/nacw classify my_look.sigmf-meta --attempt-decode --report-dir out    # stages 1 to 3 on every detection
+ls out/annotated/                                                               # my_look.sigmf-meta: the labels, one annotation per detection
+.venv/bin/nacw check-annotations out/annotated                                  # keeps to the schema? how many unknown, soft, hard?
+```
+
+The input is not changed. Put `out/annotated/my_look.sigmf-meta` beside the samples under the recording's name to open both in a SigMF viewer, or use `--in-place`
+to have the labels written into the input. In each annotation `core:label` is the name, `nacw:label_type` says `unknown`, `soft` or `hard`, `nacw:basis` where the label comes
+from, and `nacw:source` tells the detector's boxes from the regions the tool added. All fields: [`docs/ANNOTATIONS.md`](docs/ANNOTATIONS.md).
+Until phase 20A (2026-12-24) `classify` wrote into the input by default; a script that relied on it needs `--in-place`.
+
 Real-capture tests look for recordings under `NACW_DATA` (on the lab machine:
-`/srv/shared/Datasets/ARGUS/OOD_captures`). The library never writes into a dataset unless asked to label it.
+`/srv/shared/Datasets/ARGUS/OOD_captures`). `classify` writes into a dataset only with `--in-place`; `nacw lookup` still does so unless `--no-write` is given.
 
 ## Origin
 
