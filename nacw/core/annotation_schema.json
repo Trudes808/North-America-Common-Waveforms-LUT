@@ -1,7 +1,7 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "title": "nacw SigMF extension: labelled detections",
- "version": "1.0.0",
+ "version": "1.1.0",
  "description": "SigMF metadata whose annotations carry the labels of the nacw classifier. Text and examples: docs/ANNOTATIONS.md. Keys of other namespaces (core:, argus:, wfgt:) are allowed and only partly described. `nacw check-annotations` checks this schema and the rules between fields.",
  "type": "object",
  "required": [
@@ -102,7 +102,7 @@
     },
     "nacw:basis": {
      "type": "string",
-     "description": "where the label comes from. none: no label: nothing was found, or only contents that do not fill the region (nacw:contains); decoded_here: frames decoded inside this region passed their integrity check; matched_here: the waveform's signature was found inside this region; identity_elsewhere: frames in this region carry an identity (of a network or a link) that is confirmed elsewhere in the recording; emission_slice: a slice of an always-on emission that was verified or confirmed over a span that contains this region; emitter_inside: emitters found by the channel search under this region hold most of its power; emitter_piece: the region lies inside the band of an always-on emitter; channel_entry: live loop: what the ledger knows of the channel this detection lies on; track_band: evidence anywhere in the band of the region's track, over the whole recording (--band-evidence only); track_estimate: the label of the track (the boxes grouped by frequency) this region belongs to, as an estimate; parameter_match: the measured parameters of the region fit a record of the library; rule_band_timing: rule: a burst of fitting width and length in a band licensed to, or shared by, known services; rule_clock_line: rule: a line of a clock whose source is not known; rule_receiver_line: rule: a line of the receiver itself; rule_receiver_image: rule: the receiver's mirror image of a stronger emission",
+     "description": "where the label comes from. none: no label: nothing was found, or only contents that do not fill the region (nacw:contains); decoded_here: frames decoded inside this region passed their integrity check; matched_here: the waveform's signature was found inside this region; identity_elsewhere: frames in this region carry an identity (of a network or a link) that is confirmed elsewhere in the recording; emission_slice: a slice of an always-on emission that was verified or confirmed over a span that contains this region; emitter_inside: emitters found by the channel search under this region hold most of its power; emitter_piece: the region lies inside the band of an always-on emitter; channel_entry: live loop: what the ledger knows of the channel this detection lies on; packet_here: live loop: a search of the channel found a packet of the ledger entry inside this region; track_band: evidence anywhere in the band of the region's track, over the whole recording (--band-evidence only); track_estimate: the label of the track (the boxes grouped by frequency) this region belongs to, as an estimate; parameter_match: the measured parameters of the region fit a record of the library; rule_band_timing: rule: a burst of fitting width and length in a band licensed to, or shared by, known services; rule_clock_line: rule: a line of a clock whose source is not known; rule_receiver_line: rule: a line of the receiver itself; rule_receiver_image: rule: the receiver's mirror image of a stronger emission",
      "enum": [
       "none",
       "decoded_here",
@@ -112,6 +112,7 @@
       "emitter_inside",
       "emitter_piece",
       "channel_entry",
+      "packet_here",
       "track_band",
       "track_estimate",
       "parameter_match",
@@ -418,7 +419,7 @@
     "schema": {
      "type": "string",
      "description": "version of this schema",
-     "const": "1.0.0"
+     "const": "1.1.0"
     },
     "tool": {
      "type": "string",

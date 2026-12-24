@@ -30,6 +30,7 @@ from dataclasses import asdict, dataclass, field
 import numpy as np
 
 from ...core import registry
+from ...core.annotation import snippet_basis
 from ...core.library import DEFAULT_LIBRARY, load_library
 from ...core.types import Level
 from ...pipeline import images as im
@@ -70,8 +71,8 @@ class SnippetLabel:
     entry: str = ""                          # ledger entry
     also: list = field(default_factory=list)  # labels of other waveforms held on the same channel
     final: bool = False                      # no work is pending for it
-    basis: str = ""                          # what a level of verified or better rests on for THIS box: "these samples" | "a packet in the box" | "the carrier" (always on, the box
-                                             # lies in its band) | "the channel" (found there at another time: it says nothing of this box) (pipeline.live_basis)
+    basis: str = ""                          # what the label rests on for THIS box, a word of core.annotation.BASES: decoded_here | packet_here | emitter_piece (always on, the box
+                                             # lies in its band) | channel_entry (found there at another time: it says nothing of this box) | rule_receiver_image | none ('': not read yet)
     evidence: str = ""                       # why the box itself is not what its channel's entry is (the receiver's image of another emission)
     used: float = 1.0                        # share of the snippet's band that is certainly its own (integrations.argus.stream)
 
@@ -318,6 +319,7 @@ class StreamLoop:
             guess = self.live.cfg.guesses
             x.label, x.level, x.confidence = ("~" + self._image_label, "best guess", GUESS) if guess else ("signal", "open detection", 0.0)
             x.payload, x.identity, x.waveform, x.also, x.final, x.evidence, x.basis, e = "not_attempted", {}, "", [], True, c.why(), "", None
+        x.basis = snippet_basis(x)
         eid = e.eid if e is not None else ""
         if eid != x.entry or i not in self._of_entry.get(eid, ()):
             self._of_entry.get(x.entry, set()).discard(i)

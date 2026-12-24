@@ -1,12 +1,13 @@
 """What a box's label rests on in the live loop (phase 19L): the box itself, a carrier that is on all the time, or only its channel.
 
 A ledger label carries the level its *entry* proved. For a station or a cell that is the box's level too: it sends all the time, and the box lies in its band. For
-packets it is not: "confirmed" says that such packets were decoded on this channel at some time, not that one is in this box. `basis` says which:
+packets it is not: "confirmed" says that such packets were decoded on this channel at some time, not that one is in this box. `basis` says which, in the words of
+every annotation (core.annotation.BASES):
 
-  * "these samples": the box's own samples passed a demodulator (`status` own_decode);
-  * "a packet in the box": a search of the channel found one of the entry's packets in it;
-  * "the carrier": the entry is an always-on emitter, or a licensed carrier, and at least half of the box lies in its own band;
-  * "the channel": nothing in the box was looked at, or nothing of the entry's was found in it: the entry's evidence is another moment's.
+  * `decoded_here`: the box's own samples passed a demodulator (`status` own_decode);
+  * `packet_here`: a search of the channel found one of the entry's packets in it;
+  * `emitter_piece`: the entry is an always-on emitter, or a licensed carrier, and at least half of the box lies in its own band;
+  * `channel_entry`: nothing in the box was looked at, or nothing of the entry's was found in it: the entry's evidence is another moment's.
 
 The packets a search finds are also used to put labels right: a box that holds a packet of one entry, and had been given the label of another entry of the channel in whose
 favour nothing was found in the box, takes the label of the packet's. As in file mode a packet labels a box only when it covers 0.3 of the box's width
@@ -25,7 +26,7 @@ from .boxes import BAND_COVER_MIN
 from .confidence import CANDIDATE_CONF_CAP
 from .emitters import ALWAYS
 
-SAMPLES, PACKET, CARRIER, CHANNEL = "these samples", "a packet in the box", "the carrier", "the channel"
+SAMPLES, PACKET, CARRIER, CHANNEL = "decoded_here", "packet_here", "emitter_piece", "channel_entry"      # of core.annotation.BASES
 TIME_MIN = 0.25                    # of the box that packets must fill
 REMEMBER = 50000                   # boxes whose packets are remembered
 

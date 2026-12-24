@@ -311,12 +311,20 @@ def test_what_the_live_loop_says_in_the_same_words():
     soft = an.snippet_fields(x(label="~A", level="confirmed", confidence=0.95, waveform="wa", entry="E1", also=["~B"]))
     image = an.snippet_fields(x(label="~receiver_image", level="best guess", confidence=0.7, evidence="the image of ..."))
     none = an.snippet_fields(x())
+    packet, piece = (an.snippet_fields(x(label="~A", level="confirmed", confidence=0.95, waveform="wa", entry="E1", basis=b)) for b in ("packet_here", "emitter_piece"))
+    early = an.snippet_fields(x(label="~A", level="best guess", confidence=0.5, entry="E1", basis="packet_here"))      # evidence belongs to verified and above
+    assert [(a["nacw:label_type"], a["nacw:basis"], a["nacw:own_evidence"]) for a in (packet, piece, early)] == [
+        ("soft", "packet_here", True), ("soft", "emitter_piece", False), ("soft", "channel_entry", False)]
     assert [(a["nacw:label_type"], a["nacw:basis"], a["nacw:own_evidence"]) for a in (hard, soft, image, none, an.snippet_fields(None))] == [
         ("hard", "decoded_here", True), ("soft", "channel_entry", False), ("soft", "rule_receiver_image", False), ("unknown", "none", False), ("unknown", "none", False)]
     assert soft["nacw:level"] == "confirmed" and soft["nacw:also"] == ["~B"] and soft["nacw:payload"] == "not_attempted" and "nacw:log10_pfa" not in hard
     where = {"core:sample_start": 0, "core:sample_count": 1, "core:freq_lower_edge": 1.0, "core:freq_upper_edge": 2.0}
-    meta = {"global": an.declare({}, an.run_info("x", {"entries": []}, {}, {})), "annotations": [{**where, **a} for a in (hard, soft, image, none)]}
+    meta = {"global": an.declare({}, an.run_info("x", {"entries": []}, {}, {})), "annotations": [{**where, **a} for a in (hard, soft, image, none, packet, piece, early)]}
     assert an.check_meta(meta) == []
+    for bad, says in ((dict(packet, **{"nacw:own_evidence": False}), "without own_evidence"), ({k: v for k, v in packet.items() if k != "nacw:level_text"}, "packet_here"),
+                      ({k: v for k, v in piece.items() if k != "nacw:level_text"}, "soft at level confirmed"), (dict(early, **{"nacw:basis": "packet_here", "nacw:own_evidence": True}), "packet_here")):
+        errs = an.check_meta({"global": meta["global"], "annotations": [{**where, **bad}]})
+        assert any(says in e for e in errs), errs
 
 
 def test_the_follower_s_sidecars_keep_to_the_schema(lib, scene, tmp_path):  # noqa: F811

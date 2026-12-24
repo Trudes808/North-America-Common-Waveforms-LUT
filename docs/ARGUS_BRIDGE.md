@@ -82,7 +82,7 @@ One record per detection (`loop.SnippetLabel`; the same fields in `labels.jsonl`
 |---|---|
 | `label` | `~name`: an estimate, inherited from the channel's ledger entry; a bare name: these very samples were decoded; `signal`: open |
 | `level` | how far the evidence of the **entry** went: `open detection`, `best guess` (stage 1), `verified` (a signature found), `confirmed` (demodulated, a check passed). Not a claim about this box: read `basis` with it |
-| `basis` | what a level of `verified` or `confirmed` rests on for **this box**: `these samples` (they were decoded), `a packet in the box` (a search of the channel found one of the entry's packets in it), `the carrier` (a station or cell that is on all the time, and the box lies in its band), `the channel` (such signals were found on this channel at another time; of this box nothing is known). Empty below verified. As ground truth take the first three only |
+| `basis` | what the label rests on for **this box**, a word of `nacw/core/annotation.py` (`BASES`; [`ANNOTATIONS.md`](ANNOTATIONS.md)). At `verified` or `confirmed`: `decoded_here` (these samples were decoded), `packet_here` (a search of the channel found one of the entry's packets in it), `emitter_piece` (a station or cell that is on all the time, and the box lies in its band), `channel_entry` (such signals were found on this channel at another time; of this box nothing is known). Below: `channel_entry` for an estimate, `rule_receiver_image` for an image, `none` for an open box. As ground truth take `decoded_here`, `packet_here` and `emitter_piece` only; phase 19L measured how often file mode agrees |
 | `confidence`, `payload`, `waveform`, `entry` | the entry's confidence and payload state (`clear`, `encrypted`, ...), the waveform id, the ledger entry |
 | `identity` | codes of infrastructure only (cell, station, network, colour code: `loop.LABEL_IDENTITY`). No names, no private networks, no device addresses, no content |
 | `evidence` | only for a box that is the receiver's image of another emission: of which frequency, and how many dB weaker (below) |
@@ -90,10 +90,10 @@ One record per detection (`loop.SnippetLabel`; the same fields in `labels.jsonl`
 | `final` | no work is pending for it. A label may still rise when its channel's entry does |
 
 **In an annotation.** The follower's sidecars are written by the module file mode uses (`nacw/core/annotation.py`; `nacw check-annotations <--out folder>` checks them).
-From a `SnippetLabel` it derives `nacw:label_type` (`signal`: unknown; `~name`: soft; a bare name: hard) and `nacw:basis` (`decoded_here`, `channel_entry`,
-`rule_receiver_image`, `none`). An estimate stays soft when its channel's entry is confirmed: these samples were not decoded.
+From a `SnippetLabel` it derives `nacw:label_type` (`signal`: unknown; `~name`: soft; a bare name: hard) and `nacw:own_evidence` (true for `decoded_here` and `packet_here`);
+`nacw:basis` is its `basis`. An estimate stays soft when its channel's entry is confirmed: these samples were not decoded.
 A C++ sink that writes the same annotation has to carry, besides `label`, `level`, `confidence`, `payload`, `waveform`, `entry`, `also`, `final`, `evidence` and
-`identity`, which `SnippetClassification` has: `nacw:label_type`, `nacw:basis`, `nacw:own_evidence` (derived as above), `nacw:source` (`detector`), `nacw:level` in the
+`identity`, which `SnippetClassification` has: `nacw:basis` (which it does not have yet), `nacw:label_type`, `nacw:own_evidence` (derived as above), `nacw:source` (`detector`), `nacw:level` in the
 schema's words (`detected`, `candidate`, ... for `open detection`, `best guess`, ...; the loop's own words go to `nacw:level_text`), and in the global object the `nacw` entry of
 `core:extensions` and `nacw:run`. Neither side has the false-alarm bound or the integrity bits (`nacw:log10_pfa`, `nacw:integrity_bits`): `SnippetLabel` does not carry them.
 

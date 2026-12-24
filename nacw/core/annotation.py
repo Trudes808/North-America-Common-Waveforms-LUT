@@ -22,7 +22,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "1.1.0"
 SCHEMA_PATH = Path(__file__).with_name("annotation_schema.json")
 LABEL_TYPES = ("unknown", "soft", "hard")
 SOURCES = ("detector", "emitter_search", "split")
@@ -42,6 +42,7 @@ BASES = {
     "emitter_inside": "emitters found by the channel search under this region hold most of its power",
     "emitter_piece": "the region lies inside the band of an always-on emitter",
     "channel_entry": "live loop: what the ledger knows of the channel this detection lies on",
+    "packet_here": "live loop: a search of the channel found a packet of the ledger entry inside this region",
     "track_band": "evidence anywhere in the band of the region's track, over the whole recording (--band-evidence only)",
     "track_estimate": "the label of the track (the boxes grouped by frequency) this region belongs to, as an estimate",
     "parameter_match": "the measured parameters of the region fit a record of the library",
@@ -50,7 +51,8 @@ BASES = {
     "rule_receiver_line": "rule: a line of the receiver itself",
     "rule_receiver_image": "rule: the receiver's mirror image of a stronger emission",
 }
-OWN = ("decoded_here", "matched_here")
+OWN = ("decoded_here", "matched_here", "packet_here")
+LIVE_BASES = ("channel_entry", "emitter_piece", "packet_here")      # of an estimate the live loop gives from an entry at verified or above (pipeline.live_basis)
 
 # pipeline's `how` -> basis, below verified and from verified up (docs/ANNOTATIONS.md lists it with counts)
 HOW_BASIS = {
@@ -207,16 +209,25 @@ def result_figures(cl) -> tuple[float | None, float | None]:
     return bound(v, d), (d.integrity_bits if d is not None else None)
 
 
+def snippet_basis(x) -> str:
+    """The closed basis of a SnippetLabel: of an estimate from verified up what the loop knows of this box (`x.basis`), else what the label says."""
+    kind = label_type(x.label)
+    if kind != "soft":
+        return "none" if kind == "unknown" else "decoded_here"
+    if x.basis in LIVE_BASES and x.level in ("verified", "confirmed"):
+        return x.basis
+    return RECEIVER_IMAGE_BASIS if x.evidence else "channel_entry"
+
+
 def snippet_fields(x) -> dict:
     """A detection of the live loop (integrations.argus.loop.SnippetLabel), or None for one it has said nothing of. A bare label: these samples
-    were decoded. An estimate is hearsay of its channel's ledger entry, whose level it carries: soft, also when the entry is confirmed.
+    were decoded. An estimate has the level of its channel's ledger entry and is soft, also when the entry is confirmed; its basis says what of that
+    holds for this region (LIVE_BASES).
     SnippetLabel has no bound and no count of bits, so neither is written."""
     if x is None:
         return label_fields("signal", "detected", "none")
     level = LIVE_LEVEL.get(x.level, x.level)
-    kind = label_type(x.label)
-    basis = {"unknown": "none", "hard": "decoded_here"}.get(kind) or (RECEIVER_IMAGE_BASIS if x.evidence else "channel_entry")
-    out = label_fields(x.label, level, basis, confidence=x.confidence, waveform=x.waveform, payload=x.payload, also=x.also, evidence=x.evidence)
+    out = label_fields(x.label, level, snippet_basis(x), confidence=x.confidence, waveform=x.waveform, payload=x.payload, also=x.also, evidence=x.evidence)
     if x.payload:                                         # what the sidecar has always said, "not_attempted" and an empty entry included
         out["nacw:payload"] = x.payload
     out.update({"nacw:level_text": x.level, "nacw:final": x.final, "nacw:entry": x.entry})
@@ -337,7 +348,9 @@ def _agrees(a: dict) -> list[str]:
     rule((kind == "unknown") == (level == "detected"), f"{kind} at level {level}")
     rule((kind == "unknown") == (basis == "none"), f"{kind} with basis {basis}")
     rule(kind != "hard" or level == "confirmed", f"hard at level {level}")
-    rule(kind != "soft" or level != "confirmed" or basis == "channel_entry", "soft at level confirmed: only the live loop says that of a channel")
+    live = "nacw:level_text" in a
+    rule(kind != "soft" or level != "confirmed" or basis == "channel_entry" or live and basis in LIVE_BASES, "soft at level confirmed: only the live loop says that of a channel")
+    rule(basis != "packet_here" or live and kind == "soft" and level in ("verified", "confirmed"), "packet_here: an estimate of the live loop, from verified up")
     rule(basis != "decoded_here" or level == "confirmed", f"decoded_here at level {level}")
     rule(basis not in OWN or a.get("nacw:own_evidence") is True, f"{basis} without own_evidence")
     rule(not a.get("nacw:own_evidence") or basis in (*OWN, "emitter_inside"), f"own_evidence with basis {basis}")

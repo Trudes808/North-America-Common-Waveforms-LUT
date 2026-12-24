@@ -172,7 +172,7 @@ def test_from_snippets(look, library, mode):
     s, w = cells(lp.live)
     assert (s.level, w.level, w.averaged) == (Level.CONFIRMED, Level.VERIFIED, True) and f"PCI {pcis[1]} " in w.verified_by
     of = [x for x in lp.labels.values() if abs(x.f_lo_hz - boxes[1][0]) < 1]
-    assert len(of) == 30 and {(x.entry, x.level, x.basis) for x in of} == {(w.eid, "verified", "the carrier")} and moved
+    assert len(of) == 30 and {(x.entry, x.level, x.basis) for x in of} == {(w.eid, "verified", "emitter_piece")} and moved
     if mode == "frequency":                                          # nothing was asked where no snippet holds a whole block
         lo, hi = min(b[0] for b in boxes), max(b[1] for b in boxes[:2])
         assert all(lo - 1e6 <= f <= hi + 1e6 for f in lp.live._ebands[t.look].averaged)

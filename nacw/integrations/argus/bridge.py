@@ -29,6 +29,7 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 
 from ...core import stage_engine
+from ...core.annotation import snippet_basis
 from ...core.types import Level
 from ...pipeline.live_basis import of_place
 from .loop import LABEL_IDENTITY, LEVELS, SnippetLabel, StreamLoop
@@ -94,6 +95,7 @@ class _View:
             x.payload = e.payload if e.level >= Level.VERIFIED else "not_attempted"
             x.identity = {k: v for k, v in dict(e.identity).items() if k in LABEL_IDENTITY}
             x.basis = of_place(es, lo, hi) if e.level >= Level.VERIFIED else ""
+        x.basis = snippet_basis(x)
         x.waveform, x.entry, x.final = e.waveform_id, e.eid, e.state != "pending"
         return x
 

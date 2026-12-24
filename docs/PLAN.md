@@ -536,8 +536,8 @@ land-mobile or paging carriers (`emitters.PEAKS`), each over less than a tenth o
 was proven, up to confirmed. A detection that inherits its label from an entry is written as an estimate
 (`~label`, with the entry it came from); only a detection that itself passed a demodulator is written
 bare at 1.0. For packets the entry's level says that such packets were decoded on the channel at some time: on the recorded looks file mode finds them in 45 to 49 % of the
-boxes that are told so, and another waveform in 6 to 7 % (the audit of phase 19L). So every box says what its label rests on (`nacw/pipeline/live_basis.py`, the plug-in's `basis`): its own samples, a packet a search
-found in it, a carrier that is always on, or only the channel. A packet a search finds in a box also takes the box to its own entry.
+boxes that are told so, and another waveform in 6 to 7 % (the audit of phase 19L). So every box says what its label rests on (`nacw/pipeline/live_basis.py`, the plug-in's `basis`): its own samples (`decoded_here`), a packet a search
+found in it (`packet_here`), a carrier that is always on (`emitter_piece`), or only the channel (`channel_entry`). A packet a search finds in a box also takes the box to its own entry.
 
 **What an entry's evidence must be (phase 19L).** A waveform without channels of its own (uplinks, narrow channels) counts for an entry only by what was found inside its boxes, as in file mode; a box that begins past a carrier's edge is
 no piece of it, whatever the slack. **An NR carrier whose block does not stand out by itself** is searched for in the live loop as in file mode, by averaging the block over a second of stream (`nacw/pipeline/live_average.py`): on 3700-3980 and
