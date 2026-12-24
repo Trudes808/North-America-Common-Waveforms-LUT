@@ -21,15 +21,24 @@ tool added. The red box over 94.4 to 96.1 MHz holds stations at 94.7 and 95.5 MH
 any column the reference has (`lut_boxes.csv` 16,430 rows, `lut_regions.csv` 759, `lut_emitters.csv` 33). No pinned file was touched (`tests/data/phase20a_changes.md`).
 
 **What was written for them:** nine files with 16,430 detector annotations, one per CSV row, each with its row's label, level, confidence, type and basis, and 33 added regions, one per emitter row. All nine pass
-`nacw check-annotations`. Of 3,180 verified or confirmed boxes 2,845 carry a bound and 2,202 integrity bits. 334 confirmed boxes have bits and no bound (their check passed, the signature alone did not reach the
+`nacw check-annotations`. Of 3,175 verified or confirmed boxes 2,840 carry a bound and 2,202 integrity bits. 334 confirmed boxes have bits and no bound (their check passed, the signature alone did not reach the
 threshold), and one box labelled `emitters` has neither.
 
-**In place, on real metadata** (a copy of the 25-to-200 MSps sweep's snippet metadata in scratch, no samples, stage 1 by band only): 18,964 snippet files written and all pass; a second run left every file byte for byte
+**In place, on real metadata** (a copy of the snippet metadata of the 2026-11-10 sweep in scratch, no samples, stage 1 by band only): 18,964 snippet files written and all pass; a second run left every file byte for byte
 as it was; the default run on the same input gave 34 recording files, all pass, with the same counts (13,377 unknown, 5,587 soft).
 
 **`--split-wide`** on the 25 MSps trunked-radio look (NumPy): 36 children and 12 emitters became regions, the file passes. One channel can be found by both searches and then has two regions, told apart by `nacw:source`.
 
-@@SUITES@@
+**Suites**, all exit 0. The CPU runs started on `ede5f47`, the GPU runs on `e999b14`; no file under `nacw/`, `tools/` or test code differs between them and the head.
+
+| Suite | GPU | NumPy |
+|---|---|---|
+| fast | 2,588 passed | 2,270 passed, 318 skipped |
+| nine captures and four derived looks | 13 passed (`batch-cupy-device`) | 13 passed (`batch-numpy`) |
+| `tests/test_argus_*.py` | 72 passed | 56 passed, 16 skipped |
+| live-loop list | 201 passed | not run (asked for once) |
+
+28 of the tests are new (`tests/test_annotations.py`). Not run: the synthetic set, `legacy`, `batch-cupy` with host stages, the complete negative sets; no stage was changed.
 
 ## Fields
 
