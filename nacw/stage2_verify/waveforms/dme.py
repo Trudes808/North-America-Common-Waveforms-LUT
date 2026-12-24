@@ -1,0 +1,127 @@
+"""DME (962-1213 MHz, 1 MHz channels), signature: pairs of equal shaped pulses at the spacing the channel plan gives this channel, on the channel's centre, at
+irregular instants.
+
+Stage-2 verifier (conventions in nacw/stage2_verify/base.py); the measuring is nacw/core/dsp/pulse_pairs.py.
+
+  spacings     12 us for the ground beacons of the X channels (962-1024, 1151-1213 MHz); in 1025-1150 MHz aircraft interrogate (12 us X, 36 us Y) and the beacons
+               of the Y channels answer (30 us) (Rec. ITU-R M.2013 Table 1; 47 CFR 87.475(b)(6))
+  the bound    k pairs at the wanted spacing where chance makes c of them: (c x spacings asked)^k / k!. c is what the same signal shows at all the other
+               spacings of 8 to 60 us (at least one pair in them is assumed), so noise peaks and unrelated pulses, however many, are counted as they are. Two
+               pairs of a quiet channel are worth 10^-3 to 10^-3.6, three 10^-5 to 10^-5.7.
+  conditions   no third pulse one spacing further (a train of that interval); pulses 1.5 to 5.5 us wide in the median (3.5 +- 0.5 us, measured from 10 dB); their
+               carrier within 60 kHz of the channel's centre in the median (a skirt or a neighbour's splatter is not); six pairs and more must not come at one
+               constant interval (a radar's double pulse), except at 1350 a second (a beacon keying its identification)
+
+Two pulses 12 us apart at irregular instants on a 1 MHz channel are all that DME has: there is no check, and VERIFIED is the ceiling. An emitter that is not
+DME and sends just that would verify. An interrogator sends 5 to 150 pairs a second, a beacon 700 and more: the rate tells which (`variant`).
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from ...core.dsp import pulse_pairs as pp
+from ...core.events import span_event
+from ..base import Verifier
+
+WAVEFORM_ID = "dme"
+FIRST_HZ, LAST_HZ, STEP_HZ = 962e6, 1213e6, 1e6
+AIR_HZ = (1025e6, 1150e6)
+WIDTH_US = (1.5, 5.5)
+CARRIER_HZ = 60e3
+OCCUPIED_HZ = 0.5e6
+BEACON_PPS = 500.0
+KIND = {"air X": "interrogator (X channel)", "air Y": "interrogator (Y channel)", "ground X": "ground beacon (X channel)", "ground Y": "ground beacon (Y channel)"}
+
+
+def plan(fc: float) -> dict[float, str]:
+    """{pair spacing in us: who sends it} on the channel at fc."""
+    if AIR_HZ[0] - 0.4e6 <= fc <= AIR_HZ[1] + 0.4e6:
+        return {12.0: "air X", 30.0: "ground Y", 36.0: "air Y"}
+    return {12.0: "ground X"}
+
+
+def regular(t: np.ndarray) -> float | None:
+    """The interval (s) at which most of the pairs follow each other, None when they come irregularly or too few did."""
+    if len(t) < 6:
+        return None
+    d = np.diff(t)
+    m = float(np.median(d))
+    return m if np.mean(np.abs(d - m) < 1.5e-6) > 0.5 else None
+
+
+class DmeVerifier(Verifier):
+    """Pulse pairs of a DME channel."""
+
+    waveform_id = WAVEFORM_ID
+    name = "DME pulse pairs"
+    bandwidth_hz = 1.2e6
+    oversample = 2.5
+    centre_rule = "raster:1e6:962e6:0.5e6"
+    min_snr_db = 0.0
+    min_duration_s = 0.02
+    signature = "pairs of equal 3.5 us pulses 12, 30 or 36 us apart as the channel plan has it, on the 1 MHz channel's centre, at irregular instants"
+    false_alarm = ("(c n)^k / k! for k pairs, c the pairs chance makes at one spacing, measured at all other spacings of 8 to 60 us (at least one assumed there), n the spacings asked "
+                   "(1 or 3); pulse width, carrier and irregular arrival are conditions")
+    sources = ("Rec. ITU-R M.2013 Annex 1, Table 1", "47 CFR 87.475(b)(6)", "ICAO Annex 10 Vol I 3.5 (via the catalogue)")
+    evidence_form = "events"
+    occupied_hz = OCCUPIED_HZ
+    rows_native = True
+    row_bytes_factor = 8.0
+
+    def centres(self, em, cand=None):
+        return [f for f in super().centres(em, cand) if FIRST_HZ - 1 <= f <= LAST_HZ + 1]
+
+    def verify_rows(self, X, fs, rows):
+        from ...core.ble.rows import by_length, stack_rows
+        out = [None] * len(rows)
+        for n, ids in by_length(rows, X).items():
+            for i, p in zip(ids, pp.shaped_pulses(stack_rows(X, ids, n), fs)):
+                out[i] = self._result(p, rows[i].fc)
+        return out
+
+    def verify_iq(self, iq, fs, fc):
+        return self._result(pp.shaped_pulses(iq[None, :], fs)[0], fc)
+
+    def _result(self, p, fc):
+        want = plan(fc)
+        best = None
+        for s, q in pp.pairs(p, tuple(want)).items():
+            k = len(q.i)
+            lp = min(0.0, k * math.log10(q.chance * len(want)) - math.lgamma(k + 1) / math.log(10)) if k else 0.0
+            if best is None or lp < best[0]:
+                best = (lp, s, q)
+        lp, s, q = best
+        k = len(q.i)
+        meas = {"pulses": len(p.t), "pairs": k, "spacing_us": s, "expected_by_chance": round(q.chance, 3)}
+        search = {"n": 1, "spacings": len(want), "chance": q.chance}
+        if not k:
+            return self.result(None, evidence=f"no pulse pair among {len(p.t)} pulses", measurements=meas, events=[], search=search)
+        two = np.r_[q.i, q.j]
+        t = p.t[q.i]
+        w, f, r, rate = float(np.median(p.width_us[two])), float(np.median(p.df[two])), regular(t), k / p.seconds
+        # the carrier's place is only as sharp as the pulses are strong: 30 kHz for a pair at 10 dB
+        slack = 60e3 / math.sqrt(k)
+        who = want[s]
+        meas.update(measured_spacing_us=round(float(np.median(q.lag_us)), 2), pulse_width_us=round(w, 1), carrier_offset_hz=round(f), pairs_per_s=round(rate, 1),
+                    level_db=round(10 * math.log10(float(np.median(p.p[two]))), 1), sender=KIND[who], channel_mhz=round(fc / 1e6))
+        bad = []
+        if not WIDTH_US[0] <= w <= WIDTH_US[1]:
+            bad.append(f"pulses {w:.1f} us wide")
+        if abs(f) > CARRIER_HZ + slack:
+            bad.append(f"carrier {f / 1e3:+.0f} kHz off the channel")
+        if r is not None and abs(1.0 / r - pp.IDENT_HZ) > 5.0:
+            bad.append(f"pairs at a constant interval of {r * 1e6:.1f} us")
+        text = f"{k} pairs {meas['measured_spacing_us']} us apart ({q.chance:.2g} by chance), pulses {w:.1f} us, carrier {f / 1e3:+.0f} kHz from {fc / 1e6:.0f} MHz, {KIND[who]}, {rate:.0f} pairs a second"
+        if bad:
+            return self.result(None, evidence="not DME: " + "; ".join(bad) + f" ({text})", measurements=meas, events=[], search=search)
+        each = math.log10(q.chance * len(want))
+        half = 0.5e-6 * pp.PULSE_US
+        ev = [span_event(max(a - half, 0.0), b + half, fc + f, OCCUPIED_HZ, "pulse pair", log10_p=each) for a, b in zip(t, p.t[q.j])]
+        pfa = self.bound_events(ev, search)
+        return self.result(pfa, score=k, evidence=text + f", log10 Pfa {pfa:.1f}; no check exists", measurements=meas,
+                           handoff={"pair_times_s": [float(x) for x in t], "seconds": p.seconds, "sender": who}, events=ev, search=search)
+
+
+VERIFIER = DmeVerifier()

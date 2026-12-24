@@ -25,6 +25,8 @@ descriptor:
 requires: [bandwidth]
 requires_descriptors: 0            # deliberately coarse catch-all: the band + timing label stands; descriptors add the variant
 
+waveforms: [air_band_voice]
+
 synth: {kind: am_voice, audio_bw_hz: 2.5e3, mod_depth: 0.85, ptt: true}
 sweep:
   default: true
