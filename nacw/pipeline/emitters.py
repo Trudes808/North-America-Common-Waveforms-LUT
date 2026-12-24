@@ -736,6 +736,15 @@ HOW_INHERITED = ("always-on track", "track estimate")      # labels a box has fr
 IN_BOX = 0.1                  # a carrier over this much of a box's width is in it
 
 
+def _whole_stations(es: list[Emitter]) -> list[Emitter]:
+    """Emitters of one record at one centre are parts of one emission (an FM station and its HD Radio sidebands): each stands for the band of all of them."""
+    out = []
+    for e in es:
+        same = [x for x in es if abs(x.fc - e.fc) < 50e3 and x.entry.get("id") == e.entry.get("id")]
+        out.append(e if len(same) < 2 else replace(e, f_lo=min(x.f_lo for x in same), f_hi=max(x.f_hi for x in same)))
+    return out
+
+
 def carriers_of(es: list[Emitter], lo: float, hi: float, step_hz: float, pad_hz: float = 0.0) -> tuple[Level, list[Emitter], list[Emitter]] | None:
     """What the carriers in a box give it (phase 17A): (the best level one of them earned, the carriers that give it that level, the widest part of
     the box first, every carrier in the box). A carrier is in the box when it holds IN_BOX of its width. It gives the box its level when it fills it
@@ -788,7 +797,7 @@ def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, 
             ok = not ranges[b.entry] or any(x - col <= c <= y + col for x, y in ranges[b.entry])
             if ok and b.how == HOW_INHERITED[0] and tid not in settled:
                 es = [e for e in emitters or [] if e.entry.get("id") == b.entry and e.f_hi > t_lo and e.f_lo < t_hi]
-                here = carriers_of(es, lo, hi, STEP_BINS * col, col)
+                here = carriers_of(_whole_stations(es), lo, hi, STEP_BINS * col, col)
                 ok = not es or here is not None
                 if here is not None and b.level >= Level.VERIFIED:
                     bs[i] = _of_its_carrier(b, *here)

@@ -365,3 +365,10 @@ def test_nr_carriers_end_at_the_guard_between_them(library):
     got = [(x.f_lo / 1e6, x.f_hi / 1e6) for x in cells]
     assert got[0][1] == pytest.approx(3800, abs=0.6) and got[1][0] == pytest.approx(3800, abs=0.6) and got[1][1] == got[2][0] == pytest.approx(3840, abs=0.6)
     assert got[0][0] == pytest.approx(3700, abs=1.1) and got[2] == got[3] and got[2][1] == pytest.approx(3900, abs=1.1)
+
+
+def test_the_sidebands_of_a_station_are_the_station(library):
+    """HD Radio beside an FM station of the same centre is one emission with it: a box on a sideband keeps the station's label and variant."""
+    cs = [("fm_broadcast", 95.37, 95.63, C), ("hd_radio_fm", 95.3, 95.7, V), ("fm_broadcast", 96.17, 96.43, V), ("hd_radio_fm", 96.1, 96.5, C)]
+    bs, n = inherited(library, "fm_broadcast", (C, "fm_broadcast", "FM_broadcast/stereo"), cs, [(95.63, 95.7), (95.4, 95.5), (96.42, 96.5)], col=24e3)
+    assert [(b.label, b.level, b.waveform) for b in bs] == [("FM_broadcast/stereo", C, "fm_broadcast")] * 2 + [("FM_broadcast", C, "hd_radio_fm")] and n == 1
