@@ -12,7 +12,7 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py, pattern in waveform
                       around the nominal 1944 Hz), at every one of the 10 symbol phases over the whole record; the nine
                       sync patterns at most SYNC_MAX_ERR of these 48 bits apart; one hit per burst; hits overlapping a
                       P25 frame sync + NID are dropped (P25 has the same modulation and rate, and a window over its FS +
-                      NID can come within 4 bits of a DMR sync); per hit the outer deviation of its 24 sync symbols
+                      NID can come within 4 bits of a DMR sync), and hits over an NXDN frame sync word; per hit the outer deviation of its 24 sync symbols
   VERIFIER            DmrVerifier: verified when at least two hits are too many for chance; hits that sit on one 30 ms
                       slot grid (BS / MS / direct-mode family) count as timing coincidences
   hit_events(fe, ..)  one core.types.Event per kept sync (phase 5F): its 27.5 ms burst (sync at burst symbols 54-77),
@@ -64,6 +64,7 @@ from ...core.dsp.correlate import hard_pattern_search
 from ...core.dsp.filters import fir_filter, moving_sum, rrc_taps
 from ...core.dsp.fsk import FskFront, fsk_front_end, phases_soft
 from ...core.events import burst_index, span_event
+from ...core.fec.nxdn import FSW_SYMBOLS as NXDN_FSW
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_poisson_tail
 
 WAVEFORM_ID = "dmr"
@@ -112,6 +113,12 @@ SYNC_SIGN_BANK = (SYNC_SYMS < 0).astype(np.uint8)                               
 P25_FS = 0x5575F5FF77FF
 P25_FS_SIGN = (_sync_symbols(P25_FS) < 0).astype(np.uint8)
 P25_VETO_MAX_ERR = 6
+# NXDN's frame sync word (TS 1-A 4.4.4, 10 symbols, two of them inner; wave 3C): a 9600 bit/s control channel sends its post field and the sync
+# word once a frame, and 24 symbols of it with the LICH are 5 bits from MS_data every time (21 of 400 records verified). Of all places and
+# settings only these two come near (tests/test_wf_nxdn.py): the word 11 symbols into a window (MS_data), and 8 (DM_TS2_voice, 6 bits). A window with
+# the word at one of them is NXDN's (drop_nxdn); a DMR sync is at least 3 bits from the word at every place
+NXDN_VETO_MAX_ERR = 2
+NXDN_VETO_AT = (11, 8)
 P25_VETO_SPAN = (-24, 57)             # DMR window start - P25 FS start (symbols): the window overlaps FS + NID (57 symbols)
 
 
@@ -207,7 +214,9 @@ def search(fe: FskFront, max_err: int = SYNC_MAX_ERR) -> tuple[list[dict], dict]
             h["dev_hz"] = float(v)
         at = np.array([h["sym"] for h in hits])[:, None] - NEAR_SYMBOLS + np.arange(SYNC_SYMBOLS + 2 * NEAR_SYMBOLS)[None, :]
         blk = to_host(soft[xp.asarray(np.array([h["phase"] for h in hits]))[:, None], xp.asarray(np.clip(at, 0, n_sym - 1))])
-        count_payload(hits, np.where((at >= 0) & (at < n_sym), blk, np.nan))
+        blk = np.where((at >= 0) & (at < n_sym), blk, np.nan)
+        count_payload(hits, blk)
+        hits = drop_nxdn(hits, blk, info)
     return hits, info
 
 
@@ -239,6 +248,8 @@ def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], dict]]:
         for (_, h), x in zip(hs, np.abs(np.concatenate(v, axis=1)).mean(axis=1)):
             h["dev_hz"] = float(x)
         count_payload([h for _, h in hs], blk)
+        c = np.concatenate([[0], np.cumsum([len(hits) for hits, _ in out])])
+        out = [(drop_nxdn(hits, blk[c[i]: c[i + 1]], info), info) for i, (hits, info) in enumerate(out)]
     return out
 
 
@@ -287,6 +298,20 @@ def count_payload(hits: list[dict], blk: np.ndarray) -> None:
     for h, x in zip(hits, a):
         ok = ~np.isnan(x)
         h["n_pay"], h["n_out"] = int(ok.sum()), int((x[ok] >= 2.0 / 3.0 * h["dev_hz"]).sum())
+
+
+def drop_nxdn(hits: list[dict], blk: np.ndarray, info: dict) -> list[dict]:
+    """The hits without those with an NXDN frame sync word at NXDN_VETO_AT of their window (at most NXDN_VETO_MAX_ERR of its 20 bits wrong, at the
+    hit's own level); blk: the symbols read around them (count_payload's)."""
+    if not hits:
+        return hits
+    w = np.asarray(blk, dtype=np.float64)[:, NEAR_SYMBOLS + np.array(NXDN_VETO_AT)[:, None] + np.arange(len(NXDN_FSW))[None, :]]
+    dev = np.array([h["dev_hz"] for h in hits])[:, None, None]
+    e = ((w < 0) != (NXDN_FSW < 0)).sum(axis=2) + ((np.abs(w) >= 2.0 / 3.0 * dev) != (np.abs(NXDN_FSW) == 3)).sum(axis=2)
+    bad = ((e <= NXDN_VETO_MAX_ERR) & ~np.isnan(w).any(axis=2)).any(axis=1)
+    if bad.any():
+        info["nxdn_vetoed"] = int(bad.sum())
+    return [h for h, b in zip(hits, bad) if not b]
 
 
 def payload_outer(hits: list[dict]) -> float:
