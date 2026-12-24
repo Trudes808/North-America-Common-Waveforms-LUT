@@ -1,7 +1,7 @@
 # Phase 17V: "verified" against signals that are neither noise nor the waveform
 
-Branch `phase17v-verifier-bounds` from `review-merge` `8909eee`. Not pushed. 2026-12-24. **Interim: no pinned row was regenerated** (17A merges first).
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p17v/` (`<s>` below). Before: the audit's own files, `p16f/`, and the 61 stored looks, `p14p/r2/`.
+Branch `phase17v-verifier-bounds`, rebased on `main` `a2ea4fa` (17A merged). Not pushed. 2026-12-24. Code and pins: `ace5a1e`; the commit after it holds this report only. Pins that changed: `tests/data/phase17v_changes.md`.
+Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p17v/` (`<s>` below). Before: the audit's own files, `p16f/`, and the 61 wide looks run whole on `main` `a2ea4fa`, `<s>/lmain`.
 
 ## What "verified" means now
 
@@ -81,25 +81,38 @@ one coin, which would exclude the reversed station, but 0.137 s of a 491 MSps lo
 **`noaa_weather_radio`: verified stays.** Its voice has nothing of its own, so by the principle of the brief a best guess would be the honest ceiling. I kept verified because the verifier runs on the seven weather channels only and its evidence already says "other NBFM voice on the
 channel". Two labels of the wide looks rest on it. **This is the owner's call**: requiring the 1050 Hz tone or SAME would make every voice-only station a best guess.
 
-## 3. The 61 wide looks and the nine narrow captures
+## 3. The 61 wide looks
 
-Whole runs against `p14p/r2` (`<s>/runs5` on `84c5a41`; the four looks with FM again on `b23e3c9`, `<s>/runs7`): 61 looks, 60,960 boxes.
+Whole runs on `main` `a2ea4fa` (`<s>/lmain`) and on `ace5a1e` (`<s>/lfin`), device engine: 61 looks, 60,960 boxes, compared in label, level, waveform and how.
 
 | waveform | verified, before / after | confirmed, before / after |
 |---|---|---|
 | nr_ul | 10 / 10 | - |
 | lte_ul | 6 / 6 | - |
-| fm_broadcast | 873 / 873 | 81 / 124 |
-| hd_radio_fm | 0 / 0 | 151 / 108 |
-| p25_phase1 | 0 / 0 | 654 / 654 |
+| fm_broadcast | 941 / 941 | 95 / 126 |
+| hd_radio_fm | - | 69 / 38 |
+| p25_phase1 | - | 654 / 654 |
 | bluetooth_le_data | 78 / 73 | 239 / 245 |
+| every other waveform | equal | equal |
 
-- **Lost: none.** No carrier of `lut_emitters.csv` changed level either.
-- 17 boxes changed label or level. Six LE data boxes rose from verified to confirmed and one from a best guess to verified, because fewer impossible addresses share the search; ten best guesses changed name.
-- 43 confirmed FM boxes at 94.7 to 96.0 MHz name `fm_broadcast` in the waveform column where they named `hd_radio_fm`. Label and level are the same. Both are on the carrier; the pipeline names the one with the better bound, and HD Radio's is no longer 10^-200.
-- The nine narrow captures and four derived looks: three captures differ from their pins (section 5), none by a lost verified or confirmed row.
+**No verified or confirmed label was lost**, and no carrier of `lut_emitters.csv` changed level. 49 boxes changed, in five classes:
 
-The whole runs of the looks that touch 3450-3550 MHz were compared by label, level and evidence columns only.
+| class | boxes | why |
+|---|---|---|
+| LE data, verified -> confirmed | 6 | addresses no link may have no longer enlarge the search |
+| LE data, best guess -> verified | 1 | the same |
+| best guess of another name (`~Bluetooth_LE`, `~Bluetooth_BR_EDR\|Bluetooth_LE` -> `~Bluetooth_LE/2M`) | 10 | the same: another track of theirs is labelled now |
+| `~receiver_image` -> `~Bluetooth_BR_EDR/BR`, both best guesses | 1 | **worse**, see below |
+| waveform column `hd_radio_fm` -> `fm_broadcast`, label and level the same | 31 | one FM look; both are confirmed on the same carrier, the pipeline names the one with the better bound |
+
+The interim comparison had 17 and 43. The 43 are 31 because 17A already names each box by its own carrier; the 18th box is 17A's new label.
+
+**The lost image.** At 2472 MHz, 0.2716 s, 17A recognised the receiver's image of a packet at 2402 MHz because the LE data search listed a packet there. Its access address breaks the rules for a link, so it is no longer listed, and nothing asks about that place.
+The other two image boxes of the look stay. Listing such packets without counting them would bring it back; I did not change verifier logic for it.
+
+**Borrowed levels** (`audit_false_positives borrowed`): no box has another carrier's level or waveform, before or after. Six boxes (four ATSC, two FM) lie where no carrier fills a tenth of the box, the same six on `main`.
+
+The looks that touch 3450-3550 MHz were compared by these columns only.
 
 ## 4. Cost
 
@@ -121,40 +134,34 @@ noise, with one read for all emissions of a call; the others use values the sear
 
 ## 5. Proof
 
-| run | commit | result |
+Every row on `ace5a1e`:
+
+| run | GPU | NumPy |
 |---|---|---|
-| fast suite, GPU | `b23e3c9` | 2,514 passed, 2 skipped |
-| fast suite, NumPy | `84c5a41` | 2,202 passed, 314 skipped |
-| negative sets complete, device engine | `84c5a41` | 1,847 passed, 1 skipped |
-| negative sets complete, NumPy | `0b3a7e8` | 1,846 passed, 1 skipped, 1 failed: `pocsag` on periodic noise, declared since |
-| negative sets, `fm_broadcast` and `hd_radio_fm`, both engines | `b23e3c9` | 176 passed on NumPy; exit 0 on the device |
-| nine captures and four derived looks, `batch-cupy-device` | `b23e3c9` | 10 passed, 3 failed |
-| the same, `legacy` and `batch-numpy` | `84c5a41` | 10 passed, 3 failed on each |
-| the same, `batch-cupy` | `84c5a41` | 6 passed, 3 failed |
-| synthetic set, device engine | `84c5a41` | failed, one row |
-| synthetic set, `batch-numpy` | - | **not finished**: I stopped it when the machine ran out of memory |
-| live-loop tests | `b23e3c9` (CuPy), `84c5a41` (NumPy) | 177 passed; 160 passed, 17 skipped |
-| `tests/test_argus_*.py` | `b23e3c9` (GPU), `84c5a41` (NumPy) | 52 passed; 41 passed, 11 skipped |
+| fast suite | 2,538 passed, 2 skipped | 2,225 passed, 315 skipped |
+| nine captures and four derived looks | 13 passed `batch-cupy-device`; 9 passed `batch-cupy` | 13 passed `batch-numpy`; 13 passed `legacy` |
+| synthetic set | passed `batch-cupy-device` | passed `batch-numpy` |
+| live-loop tests, with `test_images.py`, `test_emitters.py`, `test_live_emitters.py` | 201 passed | 183 passed, 18 skipped |
+| `tests/test_argus_*.py` | 52 passed | 41 passed, 11 skipped |
+| complete negative sets and `test_verifier_bounds.py` | 1,869 passed, 1 skipped (device engine) | 1,869 passed, 1 skipped |
 
-`b23e3c9` is the final code; after `84c5a41` only `hd_radio_fm` (second look) and `fm_broadcast` (the power test in milliseconds) changed. Their audit, `real` and wide-look runs were repeated on it; the NumPy, `legacy` and synthetic
-suites were not.
+**Memory** of the synthetic set on `batch-numpy` (`/usr/bin/time -v`, maximum resident set):
 
-**The failures are pins that hold a number I corrected**, the same on every engine that ran:
+| run | `main` `a2ea4fa` | this branch |
+|---|---|---|
+| all 189 captures | 76.3 GB (the machine was swapping, so too low) and 97.6 GB (repeated with memory free) | 81.8 GB |
+| the uplink captures only (`--select _ul_`), twice each | 11.66 and 11.69 GB | 11.67 and 11.67 GB |
 
-| pin | what changed |
-|---|---|
-| 88-108 MHz, track 35 | `verified_by` names `fm_broadcast` before `hd_radio_fm` (both confirmed), integrity bits 104.7 -> 308.4 |
-| 825-835 MHz, track 66 | `nr_ul` bound 10^-14.8 -> 10^-12.1 |
-| 2387-2487 MHz, 25 fields | track 106: best guess -> verified LE data (10^-5.2, 18.2 bits); two `in_band` entries verified -> confirmed; integrity bits of six tracks lower by up to 0.4; one evidence text |
-| synthetic `lmr_uhf_450_02` | `dmr` bound 10^-96.2 -> 10^-95.6 |
+This branch needs no more than `main`. The full run's figure depends on what else runs; the uplink captures, where `keep_samples` would show, are equal. The size is the test's own: two such runs at once are what filled the machine in the interim round.
 
-They wait for 17A, then for a regeneration listed in `tests/data/phase17v_changes.md`.
+The audit trials of section 2, `own` and the timings of section 4 ran before the rebase, on the same verifier code (`b23e3c9` or, where a verifier did not change after it, an earlier commit). The rebase changed no verifier, so they were not repeated.
 
-`own` on the final code: 34 of 34 waveforms verify in 6 of 6 trials, at the levels they had.
+`own`: 34 of 34 waveforms verify in 6 of 6 trials, at the levels they had.
 
 ## 6. What got worse, what is open, what I doubt
 
-- **Bounds of real signals are smaller numbers now**, sometimes much: HD Radio from as low as 10^-300 to between 10^-13 and 10^-90. Where the pipeline ranks by bound, the order can change (the 43 boxes above).
+- **Bounds of real signals are weaker now**, sometimes much: HD Radio from as low as 10^-300 to between 10^-13 and 10^-90. Where the pipeline ranks by bound, the order can change (the 31 boxes above).
+- One receiver image goes unrecognised (section 3).
 - The FM condition is not in the number: a reader of `log10_pfa` alone sees 10^-12 for a station known by its pilot.
 - `nr_ul` could use the slot timing the audit found (bursts that begin with a subframe). I did not need it and did not add it.
 - A link's access-address rules cost a legitimate broadcast stream (BIS), whose address is derived otherwise, if it breaks one. None of the 217 links does.
