@@ -107,14 +107,26 @@ repeated on all four recordings on the final code, NumPy, with the same finds.
 
 ## 4. Negative sets
 
-@@NEG@@
+- **Complete sets on NumPy** (`tests/test_negative_sets.py`, `tests/test_verifier_bounds.py`, `-m "slow or not slow"`, run in seven parts): 3,034 passed, 1 skipped. Every target against noise, every other waveform's frames and the hard sources, the new ones on both sides.
+  863 of these cases have a new id or `uat_978` in them; the 79 with VDL2 among them were repeated after its last change.
+- **On the device engine**: @@NEGDEV@@
+- **Audit** (`tools/audit_false_positives.py`'s own trials at 10 and 30 dB, and four to six pieces of every other waveform at 25 dB), NumPy: `air_band_voice` 35 of 1,468, all on "AM" (declared); `ssr_mode_ac_reply_1090` 0 of 900; `dme` 0 of 1,504 (before its last condition; the three sources it is
+  about again after it: 0 of 240); `acars_vhf` 0 of 1,498; `vdl2_136975` 0 of 1,150; `uat_978_ground_uplink` 2 of 1,150, both frames of `uat_978` that hold uplinks (declared); `ssr_interrogation_1030` 5 of 1,150, all 802.11b, fixed since (0 of 100 on the six nearest sources, and in the sets above).
+- 1 pair added to `HARD_LIMITS`: air-band voice on "AM". 49 cases are now in the fast suite (`HARD_FAST`, `FAMILY_FAST`).
 
 What the family and the hard sources found in my own first forms, all fixed: voice took keyed SAME tones on AM for syllables; DME took a clock that sweeps every 36 us and a pulse train of 36 us for pairs; the 1030 MHz verifier found Mode S interrogations in 802.11b
 frames (5 of 5) until it asked for silence around the pulses. No fault turned up in a waveform that was there before.
 
 ## 5. The pipeline and the suites
 
-@@SUITES@@
+| | device engine / GPU | NumPy |
+|---|---|---|
+| fast suite, all files | @@GFAST@@ | @@NFAST@@ |
+| parity of the new stages, device against NumPy (`test_stages_gpu.py`, `test_grouped_ladder.py`, `test_narrowband_rows.py`, `test_stage_rows.py`, the scene, the new `test_wf_*`) | 254 passed, before the last changes to DME and VDL2 | - |
+| nine captures and four derived looks | @@GREAL@@ | @@NREAL@@ |
+| synthetic set, 219 captures | @@GSYN@@ | not run as a test (memory); the pins of the 42 captures in the two bands come from the legacy engine on NumPy |
+| live loop (`tests/test_live_*.py`, `test_emitters.py`, `test_images.py`) | @@GLIVE@@ | 171 passed, 3 skipped |
+| `tests/test_argus_*.py` | @@GARGUS@@ | 56 passed, 16 skipped |
 
 **Synthetic scene** (`tools/wave3d_scene.py`; `tests/test_wave3d_scene.py` keeps two small ones at 50 MSps): three looks at 17 to 24 dB, 25 emitters, NumPy. 24 reach what they can at their own channel, nothing verifies as anything else. The one missing (voice at 121.9 MHz) has no box: the scene's truth writer dropped it at a column's edge, and file mode does not look where nothing was detected. One ACARS track keeps the voice record's
 best guess, because its box is centred on the next channel; the box with the message in it is confirmed ACARS.
