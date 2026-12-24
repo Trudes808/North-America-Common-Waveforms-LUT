@@ -1,0 +1,168 @@
+# The labelled annotation
+
+What `nacw` writes into SigMF metadata: for every detection a soft label, a hard label, or the statement that it is unknown; where that label comes
+from; and the regions the tool adds for emitters it found inside a detector box. Schema version 1.0.0.
+
+- The definition in code: [`nacw/core/annotation.py`](../nacw/core/annotation.py). Every writer takes its fields from there.
+- The machine-readable schema (JSON Schema): [`nacw/core/annotation_schema.json`](../nacw/core/annotation_schema.json), or `nacw check-annotations --schema`.
+- The check: `nacw check-annotations <file or folder> ...`, exit 0 when everything keeps to the schema and to the rules below.
+
+## Where it is written
+
+| Command | Writes |
+|---|---|
+| `nacw classify <input>` | one complete `<recording>.sigmf-meta` per recording into `<report folder>/annotated/` (`--out-dir` names another folder). **The input is never changed.** The samples are not copied: the file has the recording's name, so it can be put beside the `.sigmf-data` as it is |
+| `... --in-place` | into the input. Annotated SigMF: its annotations. Snippet folder: every snippet's annotations and the label column of `manifest.csv`; the added regions have no snippet and are left out, with a note. Masks: one annotation per box into the recording's own `.sigmf-meta` |
+| `... --no-write` | reports only |
+| `... --no-added-regions` | the detector's boxes only |
+| `nacw lookup <input>` | in place, as before (`--no-write`: not) |
+| `nacw argus-follow <folder>` | `labels/<file>.sigmf-meta`, beside the reports |
+
+- **Input kinds.** An annotated recording keeps every annotation it has, those without frequency edges untouched. Masks and snippets are no annotations of
+  the recording, so each box becomes one, marked `nacw:detections`; a later run on masks or snippets replaces the ones so marked.
+- **A second run gives the same file.** Added regions are never read as detections and are replaced; labels found in the input are not read. When only the date
+  would differ the file is left alone, so `date` in `nacw:run` is the first run that gave these labels.
+- A file is replaced as a whole (temporary file, then rename). Annotations are ordered by `core:sample_start`, unless the detector's were not: then they keep
+  their order and the added ones follow.
+- The `annotation` column of `lut_boxes.csv` counts the input's annotations without the added ones.
+
+## Reading it
+
+```python
+import json
+anns = json.load(open("annotated/<recording>.sigmf-meta"))["annotations"]
+boxes = [a for a in anns if a.get("nacw:source") == "detector"]          # what the detector drew, nothing added
+hard  = [a for a in boxes if a["nacw:label_type"] == "hard"]
+```
+
+**`nacw:confidence` is not a measured probability.** It orders labels within a level: a best guess has the matcher's score, or a fixed value for a rule (at
+most 0.95); a verified label 0.95 to 0.99 from its false-alarm bound; a confirmed one 1.0. Nobody has measured how often a label with 0.8 is right.
+`nacw:log10_pfa` is a bound: the logarithm of the probability that noise or another signal gives this evidence, with the search paid for.
+
+## Fields of an annotation
+
+Always there on a detection or added region: `core:sample_start`, `core:sample_count`, `core:freq_lower_edge`, `core:freq_upper_edge`, and the first six rows. A field
+that is absent has nothing to say.
+
+| Field | Meaning |
+|---|---|
+| `core:label` | `signal`: nothing named; `~name`: an estimate (`~A\|B`: a tie); `name`: confirmed |
+| `nacw:label_type` | `unknown`, `soft` (best guess or verified), `hard` (confirmed: a decode that passed its integrity check) |
+| `nacw:level` | `detected`, `candidate`, `verified`, `confirmed` |
+| `nacw:basis` | where the label comes from, one of the words below |
+| `nacw:own_evidence` | true: something decoded or matched inside this region carries the label |
+| `nacw:source` | `detector`: the box came in; `emitter_search`, `split`: added by the tool |
+| `nacw:confidence` | see above; on every label |
+| `nacw:waveform` | waveform id, from verified up |
+| `nacw:entry` | record of the library. In the live sidecars: the ledger entry |
+| `nacw:log10_pfa` | the bound, from verified up, where there is one |
+| `nacw:integrity_bits` | check bits that passed, net of the search; 24 or more confirm |
+| `nacw:payload` | state of the payload: `clear`, `encrypted`, `encrypted_inferred`, `scrambled`, `proprietary`, `none`, `unknown` (live also `not_attempted`). Never content |
+| `nacw:encryption` | the protocol's indicator as read, or why it was not |
+| `nacw:also` | other waveforms at verified or above in the region (live: labels) |
+| `nacw:contains` | waveforms whose events lie in the region and do not fill it: `waveform`, `level`, `events` |
+| `nacw:evidence` | one line for a reader |
+| `nacw:box` | `box` (number within the track), `how` (free text behind the basis), `own_events`, `evidence`, `also` with levels |
+| `nacw:track` | the row of the track (the boxes grouped by frequency): its number, label, level and evidence. Not the box's label |
+| `nacw:emitters` | emitters whose channel overlaps the box: `waveform`, `label`, `level`, `f_lo`, `f_hi`. Each has a region of its own with the same edges |
+| `nacw:emitter` | on an `emitter_search` region: `part` (row of `lut_emitters.csv`), `fc_hz`, `found_by`, `channels_tried` |
+| `nacw:split` | on a `split` region: `part` (row of `lut_regions.csv`), `of_track` |
+| `nacw:detections` | `masks:<model>` or `snippets`: the box was no annotation of the recording |
+| `nacw:alternatives` | the records of a tie (band-only look-up; `classify` has them in `nacw:track`) |
+| `nacw:level_text`, `nacw:final`, `nacw:identity` | live sidecars only: the level in the loop's words, no work pending, codes of infrastructure |
+| `argus:detector_label` | the label the annotation came in with |
+| `argus:estimate_*`, `argus:sdw`, `argus:decode` | the track's stage-1 estimate, measured parameters and decode, as before |
+
+`argus:decode` and `nacw:track` carry what a demodulator read, for some waveforms device addresses and names; see the phase 20A report before publishing a file.
+
+An added emitter region spans the first to the last thing its search found; where a detector's track settled the emitter, that track's boxes; else the
+time searched.
+
+## `nacw:basis`
+
+| Basis | The label rests on | `how` it comes from |
+|---|---|---|
+| `none` | nothing, or only contents that do not fill the region | `none`, `contains` |
+| `decoded_here` | frames decoded inside this region | `own events`, confirmed |
+| `matched_here` | the waveform's signature inside this region | `own events`, verified |
+| `identity_elsewhere` | frames here carry an identity that is confirmed elsewhere in the recording | `identity-linked` |
+| `emission_slice` | an always-on emission verified or confirmed over a span that contains this region | `always-on track`, from verified up |
+| `emitter_inside` | emitters found by the search under the box hold most of its power | `emitters` |
+| `emitter_piece` | the region lies in the band of an always-on emitter | `piece of an emitter` |
+| `channel_entry` | live: what the ledger knows of the channel | (live) |
+| `track_band` | evidence anywhere in the track's band (`--band-evidence` only) | `track label`, from verified up |
+| `track_estimate` | the label of the region's track, as an estimate | `track estimate`; `always-on track`, `track label` as best guesses |
+| `parameter_match` | the region's own measured parameters | (split children, `nacw lookup`) |
+| `rule_band_timing` | a burst of fitting width and length in a licensed or shared band | `licensed band`, `burst in a shared band` |
+| `rule_clock_line` | a line of a clock of unknown source | `clock interference` |
+| `rule_receiver_line` | a line of the receiver | `receiver artefact` |
+| `rule_receiver_image` | the receiver's mirror image of a stronger emission | `receiver artefact`, record `receiver_image` |
+
+`nacw:own_evidence` is true for `decoded_here`, `matched_here`, and for `emitter_inside` from verified up (such a box holds frames of the emitter).
+`identity_elsewhere` is false: the box holds frames, but alone they would not carry the label.
+
+## Rules
+
+- `unknown`, level `detected`, basis `none` and label `signal` go together.
+- `hard` is a bare name and always at level `confirmed`. `soft` is a `~name`.
+- `soft` at level `confirmed` occurs in the live sidecars only, with basis `channel_entry`: the channel was confirmed, these samples were not decoded.
+- A bound and integrity bits occur from `verified` up only.
+- An added region always has a label.
+
+## The global object
+
+`core:extensions` declares `{"name": "nacw", "version": "1.0.0", "optional": true}`; other entries stay. `nacw:run` holds `schema`, `tool`, `version`, `commit` (when run
+from a checkout; `+`: with changes), `library` (`name`, `records`, `sha256`), `engine`, `options` (those that can change a label) and `date` (UTC). No path
+is in it. Of a receiver profile it says only whether one was named.
+
+## Examples
+
+Made up; `argus:*` and `nacw:track` left out.
+
+Unknown:
+
+```json
+{"core:sample_start": 1048576, "core:sample_count": 20480, "core:freq_lower_edge": 915200000.0, "core:freq_upper_edge": 915400000.0,
+ "core:label": "signal", "nacw:label_type": "unknown", "nacw:level": "detected", "nacw:basis": "none", "nacw:own_evidence": false, "nacw:source": "detector",
+ "nacw:box": {"box": 3, "how": "none", "own_events": 0}}
+```
+
+Soft, a best guess (one box of a track that fits a record):
+
+```json
+{"core:sample_start": 2097152, "core:sample_count": 40960, "core:freq_lower_edge": 2401500000.0, "core:freq_upper_edge": 2402500000.0,
+ "core:label": "~Bluetooth_LE", "nacw:label_type": "soft", "nacw:level": "candidate", "nacw:confidence": 0.81, "nacw:basis": "track_estimate",
+ "nacw:own_evidence": false, "nacw:source": "detector", "nacw:entry": "bluetooth_le", "nacw:evidence": "no own evidence; the track's label as an estimate",
+ "nacw:box": {"box": 0, "how": "track estimate", "own_events": 0, "evidence": "no own evidence; the track's label as an estimate"}}
+```
+
+Soft, verified (a slice of a station whose pilot was found):
+
+```json
+{"core:sample_start": 0, "core:sample_count": 524288, "core:freq_lower_edge": 99900000.0, "core:freq_upper_edge": 100100000.0,
+ "core:label": "~FM_broadcast", "nacw:label_type": "soft", "nacw:level": "verified", "nacw:confidence": 0.99, "nacw:basis": "emission_slice",
+ "nacw:own_evidence": false, "nacw:source": "detector", "nacw:log10_pfa": -12.0, "nacw:waveform": "fm_broadcast", "nacw:entry": "fm_broadcast",
+ "nacw:evidence": "slice of an always-on track (coverage 0.95)",
+ "nacw:box": {"box": 0, "how": "always-on track", "own_events": 0, "evidence": "slice of an always-on track (coverage 0.95)"}}
+```
+
+Hard (frames in the box passed their checks):
+
+```json
+{"core:sample_start": 3000000, "core:sample_count": 60000, "core:freq_lower_edge": 2427000000.0, "core:freq_upper_edge": 2447000000.0,
+ "core:label": "WiFi_2.4GHz/OFDM", "nacw:label_type": "hard", "nacw:level": "confirmed", "nacw:confidence": 1.0, "nacw:basis": "decoded_here",
+ "nacw:own_evidence": true, "nacw:source": "detector", "nacw:log10_pfa": -19.1, "nacw:integrity_bits": 64.0, "nacw:waveform": "wifi_ofdm_80211ag",
+ "nacw:entry": "wifi_2g4", "nacw:payload": "encrypted", "nacw:encryption": "Protected bit set on 2 of 2 MPDUs",
+ "nacw:contains": [{"waveform": "bluetooth_classic", "level": "verified", "events": 1}], "nacw:evidence": "2 own PPDUs; confirmed: 64 integrity bits",
+ "nacw:box": {"box": 41, "how": "own events", "own_events": 2, "evidence": "2 own PPDUs; confirmed: 64 integrity bits"}}
+```
+
+An added region (a station found under a box that covers several):
+
+```json
+{"core:sample_start": 0, "core:sample_count": 25000000, "core:freq_lower_edge": 100570000.0, "core:freq_upper_edge": 100830000.0,
+ "core:label": "~FM_broadcast", "nacw:label_type": "soft", "nacw:level": "verified", "nacw:confidence": 0.989, "nacw:basis": "matched_here",
+ "nacw:own_evidence": true, "nacw:source": "emitter_search", "nacw:log10_pfa": -11.7, "nacw:waveform": "fm_broadcast", "nacw:entry": "fm_broadcast",
+ "nacw:evidence": "fm_broadcast signature found at 100.7000 MHz, 12 channels searched",
+ "nacw:emitter": {"part": "E4", "fc_hz": 100700000.0, "found_by": "search", "channels_tried": 12}}
+```
