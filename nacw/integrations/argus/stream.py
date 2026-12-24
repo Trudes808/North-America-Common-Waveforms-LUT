@@ -170,6 +170,29 @@ class SnippetStream(CaptureIQ):
                     out[r, x - a: y - a] = xp.asarray(s.iq[x - s.s0: y - s.s0])
         return out
 
+    def mirrored(self, places: list, until: list | None = None, missing: set | None = None) -> list:
+        """pipeline.images.compare on what was delivered: samples of the whole band where they are held, else (frequency mode) the snippets at the two places
+        (integrations.argus.mirror)."""
+        from ...pipeline.images import compare_band
+        from .mirror import compare
+        if self.whole_only():
+            return compare_band(self, places)
+        wide = [self.holds(int(math.ceil(p[0] * self.rate)), max(1, int((p[1] - p[0]) * self.rate))) for p in places]
+        out: list = [None] * len(places)
+        a, b = [i for i, w in enumerate(wide) if w], [i for i, w in enumerate(wide) if not w]
+        gone: set = set()
+        for ids, got in ((a, compare_band(self, [places[i] for i in a]) if a else []),
+                         (b, compare(self, [places[i] for i in b], None if until is None else [until[i] for i in b], gone) if b else [])):
+            for i, m in zip(ids, got):
+                out[i] = m
+        if missing is not None:
+            missing.update(b[i] for i in gone)
+        return out
+
+    def whole_only(self) -> bool:
+        """Has every snippet held come with the whole band (time-only mode)?"""
+        return all(s.whole for s in self.snips)
+
     def free(self) -> None:
         self._ch.free()
 
@@ -396,9 +419,14 @@ class _SnippetChannelizer(Channelizer):
         f = np.abs((np.arange(256) + 0.5) / 256.0 - (np.arange(256) >= 128))
         return float(np.percentile(p[f <= 0.8 * s.half], 20)) / n
 
-    def _czt(self, js: list, L: int, c: int, want_floor: bool) -> tuple:
+    def spectra(self, js: list, L: int, spans: list):
+        """The spectra of pieces of snippets [(snippet, first sample, last + 1, first bin, bins, frequencies used)], all with as many bins, on the band's bins
+        (CHUNK of them), each under a Hann window over its span (first full-rate sample, length), which is also where its phase counts from. (rows, bins)"""
+        return self._czt(js, L, [a for a, _ in spans], False, spans)
+
+    def _czt(self, js: list, L: int, c, want_floor: bool, spans: list | None = None) -> tuple:
         """The spectrum of snippets on the chunk's own bins (chirp z-transform, one batch of transforms of length L):
-        ((bin indices, values), [noise power per sample each shows])."""
+        ((bin indices, values), [noise power per sample each shows]). `spans`: see spectra; `c` is then one start a row, and the values come back by row."""
         xp, N = self.xp, CHUNK
         R = len(js) if xp is np else 1 << (len(js) - 1).bit_length()             # (cuFFT plans are kept per shape: few shapes)
         nm, nb = max(j[2] - j[1] for j in js), max(j[4] for j in js)
@@ -411,11 +439,13 @@ class _SnippetChannelizer(Channelizer):
         D = pad([j[0].D for j in js], np.int64)
         step = pad([(j[0].nu - j[3] / N) * j[0].D for j in js], np.float64)      # cycles per snippet sample, first bin at 0
         lead = pad([(j[0].nu * j[1] * j[0].D) % 1.0 for j in js], np.float64)
-        p0 = pad([j[0].s0 + j[1] * j[0].D - c for j in js], np.int64)
+        p0 = pad([j[0].s0 + j[1] * j[0].D - (c if spans is None else c[r]) for r, j in enumerate(js)], np.int64)
         B, cnt = pad([j[3] for j in js], np.int64), pad([j[4] for j in js], np.int64)
         tab = np.zeros((R, PTS), np.float32)
         tab[: len(js)] = [np.where(j[5], j[0].eq, 0.0) for j in js]
         i, l = xp.arange(nb, dtype=xp.int64)[None, :], xp.arange(L, dtype=xp.int64)[None, :]
+        if spans is not None:
+            A *= (0.5 - 0.5 * xp.cos((p0 + l * D) * pad([2 * np.pi / max(n - 1, 1) for _, n in spans], np.float64))).astype(xp.float32)
         if xp is np:
             from scipy.fft import fft, ifft
             cis = lambda cyc: np.exp(2j * np.pi * cyc).astype(np.complex64)      # noqa: E731
@@ -434,6 +464,8 @@ class _SnippetChannelizer(Channelizer):
             b = k_chirp(l, D, nb, L, nm)
             y = ifft(fft(a, axis=-1, overwrite_x=True) * fft(b, axis=-1, overwrite_x=True), axis=-1, overwrite_x=True)[:, :nb]
             out, idx = k_out(y, i, B, p0, D, lead, cnt, xp.arange(R, dtype=xp.int64)[:, None], xp.asarray(tab))
+        if spans is not None:
+            return out[: len(js)]
         dens = []
         if want_floor:
             # the floor it shows: the quietest sixteenth of its band, per sample of its own time, with what folded in taken off

@@ -21,6 +21,13 @@ first instant is long (a narrow channel's) is asked FEW times a channel first, a
 A relative, the edge of the band: in a complex recording of rate r the frequencies fc - r/2 and fc + r/2 are one and the same, and what lies there is
 found at both ends. The recording cannot say which end is right. One find is kept, at the lower end, its evidence names both; the other is a copy.
 
+Places to ask about that are no finds (phase 18I). A search may decode a packet it does not count (Bluetooth LE data: an access address no link may have). Its
+place is asked too (`VerifyResult.places`): what is an image there is one whatever the packet was. It is never counted, labelled or part of a bound
+(`Copy.listed` False: no event is taken out for it).
+
+Where only cut-outs of the band were delivered (ARGUS's frequency-mode snippets) the source answers `compare` itself, from the two cut-outs at the mirrored
+places (integrations.argus.mirror: the same statistic); a place whose mirrored side was not delivered has no answer (`missing`).
+
 What becomes of a copy: its events leave the pool, the emitters and the tracks that rest on them (`clean`, `settle_again`), so no box, track or
 identity counts them; a box they fill gets the best guess `~receiver_image` (how = "receiver artefact"), its evidence says of what and by how many dB.
 The spectra are made on the arrays of the recording's backend, all finds of one transform length together; four sums a find come back.
@@ -55,6 +62,7 @@ class Find:
 
     waveform: str
     e: Event
+    listed: bool = True             # False: a place a search asks about, no find of it
 
     @property
     def fc(self) -> float:
@@ -82,6 +90,7 @@ class Copy:
     share: float = 1.0              # of its power that is the copy
     reversed: bool | None = None    # the sense of its spectrum against the original's, where the waveform reports it
     twin: bool = True               # the original was found too, as the same waveform
+    listed: bool = True             # a find is this copy (False: a packet no search counts pointed at it)
 
     @property
     def fc(self) -> float:
@@ -115,6 +124,13 @@ def finds_of(results) -> list[Find]:
                 if k not in seen and e.t1 > e.t0 and e.f_hi > e.f_lo:
                     seen.add(k)
                     out.append(Find(w, e))
+    for w, *rs in results:                                 # ... and the places a search names without counting what it found there
+        for r in rs:
+            for e in getattr(r, "places", None) or []:
+                k = (w, round(e.t0, 5), round(e.t1, 5), round(e.fc / 1e4))
+                if k not in seen and e.t1 > e.t0 and e.f_hi > e.f_lo:
+                    seen.add(k)
+                    out.append(Find(w, e, False))
     return out
 
 
@@ -149,7 +165,14 @@ def _pairs(finds: list[Find], partner, least: float) -> list[tuple[int, int]]:
 
 
 # ------------------------------------------------------------------------------------------------ what the recording says
-def compare(iq, places: list[tuple[float, float, float, float]]) -> list[tuple[float, float] | None]:
+def compare(iq, places: list[tuple[float, float, float, float]], until: list | None = None, missing: set | None = None) -> list[tuple[float, float] | None]:
+    """compare_band, or the answer of a source that holds cut-outs of the band (`mirrored`: integrations.argus.stream). For those: `until`, the end of each
+    find, up to which a stretch may move to where both places were delivered; `missing` takes the indices of the places whose mirrored side was not."""
+    f = getattr(iq, "mirrored", None)
+    return compare_band(iq, places) if f is None else f(places, until, missing)
+
+
+def compare_band(iq, places: list[tuple[float, float, float, float]]) -> list[tuple[float, float] | None]:
     """For (t0, t1, offset, width): (power at fc + offset over that at fc - offset in dB, the share of the power at either place that is the mirrored
     copy of the other). None where the recording does not hold the time or the band."""
     from .artefacts import arrays_of, held
@@ -199,8 +222,9 @@ def is_image(m: tuple[float, float] | None, share: float) -> bool:
     return m is not None and m[0] <= -MARGIN_DB and m[1] >= share
 
 
-def find_images(iq, results) -> list[Copy]:
-    """The copies among the finds of `results` [(waveform, VerifyResult | None, DemodResult | None)] in the recording `iq` (module docstring)."""
+def find_images(iq, results, asked: dict | None = None) -> list[Copy]:
+    """The copies among the finds of `results` [(waveform, VerifyResult | None, DemodResult | None)] in the recording `iq` (module docstring). `asked` takes
+    what became of the question where cut-outs are read: {"answered": finds, "missing": finds whose mirrored side was not delivered}."""
     finds = finds_of(results)
     fc, rate = float(iq.fc), float(iq.rate)
     spots: dict[tuple, list[int]] = defaultdict(list)          # one place in time and frequency, whatever waveforms were found there
@@ -221,7 +245,12 @@ def find_images(iq, results) -> list[Copy]:
         def place(k, whole):
             f = finds[spots[k][0]]
             return f.e.t0, f.e.t1 if whole else min(f.e.t1, f.e.t0 + first[k]), f.fc - fc, f.width
-        got = {k: m for k, m in zip(ks, compare(iq, [place(k, False) for k in ks])) if is_image(m, SAME)}
+        gone: set = set()
+        ms = compare(iq, [place(k, False) for k in ks], [finds[spots[k][0]].e.t1 for k in ks], gone)
+        if asked is not None:
+            asked["answered"] = asked.get("answered", []) + [finds[spots[k][0]].e for k, m in zip(ks, ms) if m is not None]
+            asked["missing"] = asked.get("missing", []) + [finds[spots[ks[i]][0]].e for i in sorted(gone)]
+        got = {k: m for k, m in zip(ks, ms) if is_image(m, SAME)}
         whole = compare(iq, [place(k, True) for k in got])
         return {k: m for (k, m), w in zip(got.items(), whole) if is_image(w, WHOLE)}
     images = ask(now)
@@ -230,17 +259,17 @@ def find_images(iq, results) -> list[Copy]:
     copies = {i: m for k, m in images.items() for i in spots[k]}
     twin = {}
     for i, j in _pairs(finds, lambda f: (2 * fc - f,), 1.0) if copies else []:
-        twin.update({a: b for a, b in ((i, j), (j, i)) if a in copies and b not in copies})
+        twin.update({a: b for a, b in ((i, j), (j, i)) if a in copies and b not in copies and finds[b].listed})
     out = []
     for i, (db, share) in sorted(copies.items()):
         e, of = finds[i].e, finds[twin[i]].e if i in twin else None
         p, q = _sense(e), _sense(of) if of is not None else None
         out.append(Copy(finds[i].waveform, e.t0, e.t1, e.f_lo, e.f_hi, e.window, of.fc if of is not None else 2 * fc - e.fc, fc, "image", -db, share,
-                        None if p is None or q is None else p != q, of is not None))
+                        None if p is None or q is None else p != q, of is not None, finds[i].listed))
     # the edge of the band: of two finds of the same samples the lower one keeps the label
     for i, j in _pairs(finds, lambda f: (f - rate, f + rate), 1.0):
         hi, lo = (i, j) if finds[i].fc > finds[j].fc else (j, i)
-        if hi in copies or lo in copies:
+        if hi in copies or lo in copies or not (finds[hi].listed and finds[lo].listed):
             continue
         copies[hi] = (0.0, 1.0)
         e = finds[hi].e
@@ -269,7 +298,7 @@ class Copies:
     def of(self, waveform: str, e: Event) -> Copy | None:
         """The copy this event is, None when it is none."""
         for c in self.copies[bisect_left(self.t0, e.t0 - self.longest - 1e-5): bisect_right(self.t0, e.t1)]:
-            if (c.waveform == waveform and abs(c.fc - e.fc) <= tolerance(min(c.f_hi - c.f_lo, e.f_hi - e.f_lo))
+            if (c.listed and c.waveform == waveform and abs(c.fc - e.fc) <= tolerance(min(c.f_hi - c.f_lo, e.f_hi - e.f_lo))
                     and min(c.t1, e.t1) - max(c.t0, e.t0) >= MIN_OVERLAP * min(c.t1 - c.t0, e.t1 - e.t0)):
                 return c
         return None
@@ -318,7 +347,7 @@ class Copies:
             if cl is None or cl.level < Level.VERIFIED or not t.regions:
                 continue
             sup = Support.of(t, observed)
-            mine = [c for c in self.copies if c.waveform == cl.waveform_id and c.f_hi > t.f_lo and c.f_lo < t.f_hi and sup.owns(c.event())]
+            mine = [c for c in self.copies if c.listed and c.waveform == cl.waveform_id and c.f_hi > t.f_lo and c.f_lo < t.f_hi and sup.owns(c.event())]
             if not mine:
                 continue
             best = (Level.DETECTED, 0.0, 0.0, "")

@@ -197,6 +197,8 @@ class VerifyResult:
     seconds: float = 0.0
     events: list[Event] | None = None                      # what was found, placed in the source
     search: dict = field(default_factory=dict)             # the size of the search, for the bound of a subset
+    places: list = field(default_factory=list)             # Events the search decoded and does not count: never part of a bound, a label or a count; only
+                                                           # places where pipeline.images asks what lies there (phase 18I)
 
 
 @dataclass
