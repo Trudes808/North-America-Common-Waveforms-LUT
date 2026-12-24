@@ -17,7 +17,7 @@ goes back means the application was started again: a new stream, the same ledger
 
 The receiver's image (phase 18I, frequency mode). The loop asks every result that would open or raise an entry (pipeline.live_images). A box is a claim of its own here:
 an image on a channel where a real emitter was confirmed would be written with that entry's label. So every box with another at the mirrored frequency at its time is
-asked too, at the next `work`: when most of its power is the mirrored copy of what lies there and it is 20 dB weaker or more, its label is the best guess
+asked too, a frame at a time and for at most BOXES_SHARE of what `work` is given: when most of its power is the mirrored copy of what lies there and it is 20 dB weaker or more, its label is the best guess
 `~receiver_image`. The ledger is not touched by it.
 """
 from __future__ import annotations
@@ -46,6 +46,7 @@ LEVELS = {"detected": "open detection", "candidate": "best guess", "verified": "
 LABEL_IDENTITY = ("pci", "nid1", "nid2", "duplex", "dl_bandwidth_rb", "tx_ports", "pi", "pty", "callsign", "call_sign", "facility_id", "country", "tsid",
                   "nac", "wacn", "system_id", "rfss_id", "site_id", "colour_code", "colour_codes", "channel", "mode", "baud", "chip_rate_hz", "variant")
 MERGED_HZ = 25e6                             # a box wider than this holds several emitters, or a carrier with little traffic: no one burst in it is its time
+BOXES_SHARE = 0.25                           # of the time `work` is given, at most, for asking boxes whether they are the receiver's image
 LATE_FRAMES = 4                              # a frame at most this many steps old is late; older, the application started again
 
 
@@ -114,7 +115,8 @@ class StreamLoop:
         self._of_entry: dict[str, set] = {}                # entry -> the detections that carry it
         self._sig: dict[str, tuple] = {}
         self._fresh: set = set()
-        self._mirrors: list = []                           # frequency-mode boxes with another at the mirrored place, not asked yet: (id, _Tuned, place)
+        self._mirrors: deque = deque()                     # frames of frequency-mode boxes with another at the mirrored place, not asked yet: (_Tuned, [(id, place)])
+        self._mirror_credit = 0.0                          # seconds the questions may still take
         self._image_of: dict[int, im.Copy] = {}            # detection id -> of what it is the receiver's image
         self._images_new: list = []                        # ... those not reported by `changes` yet
         self.boxes_asked_s = 0.0
@@ -231,8 +233,8 @@ class StreamLoop:
                 keys.append((i, k, s.ref, u))
                 of.append(sn)
         self.live.submit(dets, end, t.look, count_frame=not late)
-        if self.live.cfg.images:
-            self._mirrors += [(dets[i].det_id, t, p) for i, p in mirrored_boxes(t, dets, of)] if has_iq else []
+        if self.live.cfg.images and has_iq and (pairs := mirrored_boxes(t, dets, of)):
+            self._mirrors.append((t, [(dets[i].det_id, p) for i, p in pairs]))
         self.stats["frames"] += not late
         self.stats["late_frames"] += late
         t.last = max(t.last, fr)
@@ -253,23 +255,22 @@ class StreamLoop:
     def work(self, budget_s: float) -> dict:
         """Work the backlog for about this long (LiveClassifier.step: one item may run over, and the next calls pay it back)."""
         t0 = time.perf_counter()
-        if self._mirrors:
-            self._ask_boxes()
+        self._mirror_credit = min(self._mirror_credit, 0.0) + BOXES_SHARE * budget_s
+        while self._mirrors and self._mirror_credit > 0:   # (one frame may run over; the next calls pay it back)
+            t1 = time.perf_counter()
+            self._ask_boxes(*self._mirrors.popleft())
+            self._mirror_credit -= time.perf_counter() - t1
+            self.boxes_asked_s += time.perf_counter() - t1
         return self.live.step(max(0.0, budget_s - (time.perf_counter() - t0)))
 
-    def _ask_boxes(self) -> None:
-        """Which of the boxes that came since the last call are the receiver's image of another one of their frame?"""
-        t0 = time.perf_counter()
-        todo, self._mirrors = self._mirrors, []
-        for t in {id(m[1]): m[1] for m in todo}.values():
-            here = [(i, p) for i, u, p in todo if u is t]
-            for (i, (a, b, off, w)), m in zip(here, im.compare(t.src, [p for _, p in here])):
-                self.stats["image_boxes_asked"] += m is not None
-                if im.is_image(m, im.SAME) and i in self.labels:
-                    self._image_of[i] = im.Copy("", a, b, t.fc + off - 0.5 * w, t.fc + off + 0.5 * w, False, t.fc - off, t.fc, db=-m[0], share=m[1], twin=False)
-                    self._images_new.append(i)
-                    self.stats["image_boxes"] += 1
-        self.boxes_asked_s += time.perf_counter() - t0
+    def _ask_boxes(self, t: _Tuned, here: list) -> None:
+        """Which of these boxes of one frame [(detection id, place)] are the receiver's image of another one of it?"""
+        for (i, (a, b, off, w)), m in zip(here, im.compare(t.src, [p for _, p in here])):
+            self.stats["image_boxes_asked"] += m is not None
+            if im.is_image(m, im.SAME) and i in self.labels:
+                self._image_of[i] = im.Copy("", a, b, t.fc + off - 0.5 * w, t.fc + off + 0.5 * w, False, t.fc - off, t.fc, db=-m[0], share=m[1], twin=False)
+                self._images_new.append(i)
+                self.stats["image_boxes"] += 1
 
     def warm_up(self, rate: float, fc: float) -> float:
         """Compile what the loop runs on the device for this band, on a second of noise cut into snippets."""

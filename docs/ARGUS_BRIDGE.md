@@ -93,7 +93,7 @@ Labels come twice: at once, with what the ledger knows, and again whenever that 
 **The receiver's image.** A strong emission is received a second time, 35 to 38 dB weaker on the radio measured, at the frequency mirrored about the tuned one, and decodes there. Before
 a result opens or raises an entry, the loop compares the samples with what was delivered at the mirrored frequency at that time (`integrations/argus/mirror.py`; both cut-outs' mixing
 frequency, first sample and low-pass are undone). A mirrored copy 20 dB weaker or more counts for nothing. In frequency mode every box with a much stronger one at the mirrored
-place is asked too: an image gets the best guess `~receiver_image` whatever is known of its channel, without `entry`, `waveform` or `identity`, at the first `work` after the batch (`classify_batch` and
+place is asked too: an image gets the best guess `~receiver_image` whatever is known of its channel, without `entry`, `waveform` or `identity`, at the first `work` after the batch, or later when the loop is behind: at most a quarter of its time goes there (`classify_batch` and
 `updates` hand it over like any other change). When nothing was delivered at the mirrored frequency the result stands, the entry's `verified_by` says that the question could not be asked, and
 `wanted_cuts` lists the cut that would answer it. **The tuned centre must be right for this**: without `center_hz` a guessed centre mirrors to the wrong place, and no image is found.
 

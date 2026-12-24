@@ -239,3 +239,21 @@ def test_an_answer_does_not_depend_on_what_else_is_asked(tmp_path, backend):
     together, alone = st.mirrored(places), [st.mirrored([p])[0] for p in places]
     assert len(places) >= 6 and all(a is not None and np.allclose(a, t, atol=2e-3) for a, t in zip(alone, together))
     assert sum(im.is_image(a, im.SAME) for a in alone) >= 4
+
+
+def test_a_loop_that_is_behind_asks_the_boxes_later(tmp_path, library, monkeypatch):
+    """The questions take a share of the time given: what does not fit waits."""
+    monkeypatch.setenv("NACW_BACKEND", "numpy")
+    x, b = frames("bluetooth_classic", 5, DUR, FS)
+    z = load(record(tmp_path, "image", [(x, 6e6, STRONG), (np.conj(x), -6e6, STRONG - 36)]))
+    lp = StreamLoop(library, center_hz=FC, backend="numpy", config=LiveConfig(split_wide=False))
+    for f, ss in cut_frames(z, FS, FC, boxes_of((6e6, b), (-6e6, b))).items():
+        lp.feed(SnippetBatchMessage(ss, f))
+    n = len(lp._mirrors)
+    assert n >= 2
+    lp.work(1e-6)
+    assert len(lp._mirrors) == n - 1 and lp._mirror_credit < 0
+    lp.work(1e-6)
+    assert len(lp._mirrors) == n - 1
+    lp.work(40.0)
+    assert not lp._mirrors and lp.stats["image_boxes"] >= 5
