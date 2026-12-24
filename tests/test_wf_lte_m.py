@@ -133,3 +133,24 @@ def test_on_air_lte_m(look, fc, pci, sib, rep):
     assert (s["repetition"]["log10_p"] <= -100) == rep
     d3 = s3.DEMODULATOR.demod(em, v)
     assert d3.ok == bool(sib) and v.verified == bool(sib or rep)
+
+
+def test_symbols_that_are_alike_everywhere_are_no_repeated_pbch():
+    """A steady line in the middle of a cell makes every two symbols alike, the copies' places of TS 36.211 6.6.4 and all others: the statistic alone verified LTE-M there."""
+    case = sy.SYNTH.case(np.random.default_rng(3), 25.0, sib1_br=0, repetition=False)
+    ver = registry.verifier("lte_m")
+    assert not ver.verify(emission(case)).verified
+    n = np.arange(len(case.iq))
+    line = 0.8 * np.sqrt(np.mean(np.abs(case.iq) ** 2)) * np.exp(2j * np.pi * 171e3 * n / case.fs)
+    x = (case.iq + line).astype(np.complex64)
+    em = emission(case)
+    s = registry.verifier("lte_m").verify(Emission(source=type(em.source)(x, case.fs, em.source.fc), f_lo=em.f_lo, f_hi=em.f_hi))
+    rep = s.handoff["_search"]["repetition"]
+    assert rep["log10_p"] < -4 and rep["control_log10_p"] < -4 and not s.verified, (rep, s.evidence)
+
+
+def test_a_repeated_pbch_still_verifies():
+    case = sy.SYNTH.case(np.random.default_rng(9), 20.0, sib1_br=0, repetition=True)
+    v = registry.verifier("lte_m").verify(emission(case))
+    rep = v.handoff["_search"]["repetition"]
+    assert v.verified and rep["log10_p"] < -100 and rep["control_log10_p"] > -4 and LM.CONTROL_SLOTS

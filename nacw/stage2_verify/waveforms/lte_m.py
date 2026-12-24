@@ -17,6 +17,8 @@ template and offset, the SSS as a condition) and the bound of the LTE-M property
 lte_downlink MIB claim) when the MIB decided, the repetition test's exact Beta(M, 47 M) tail when that decided (the
 smaller of the two when both did). On air a 5 MHz cell (PCI 95) whose MIB passes in 2 frames with 21.7 net bits is
 verified as LTE-M (log10 Pfa -6.5), not confirmed (needs 24).
+The repetition counts only beyond what the same test gives at places without a copy (nacw/core/lte/lte_m.py, phase 19L): in a cell with a
+steady line in its middle, or a neighbour's cell in it, every two symbols are alike.
 An LTE cell whose MIB says schedulingInfoSIB1-BR = 0 and that shows no PBCH repetition is not LTE-M: not verified
 (tests/test_wf_lte_m.py). Uplink LTE-M (6-RB narrowband PUSCH with repetition and narrowband hopping) is not verified
 here: on its own it is an LTE uplink (lte_ul), see the W2-B report.
@@ -95,8 +97,8 @@ def _finish_with(v, d) -> dict:
         if cell.get("duplex") == "FDD" and "sf0_parity" in cell and (d.fields.get("dl_bandwidth_rb") or 25) > 6:
             from ...core.lte import rows as R
             x = fe.x if R.device_engine() else to_host(fe.x)       # phase 8F2: on the device engine the test runs there
-            out["repetition"] = LM.pbch_repetition(x, fe.fs, [f for f in frame_starts(cell)], int(cell["pci"]),
-                                                   float(cell["cfo_hz"]))
+            out["repetition"] = LM.repetition_beyond_chance(x, fe.fs, [f for f in frame_starts(cell)], int(cell["pci"]),
+                                                              float(cell["cfo_hz"]))
     return out
 
 
@@ -207,7 +209,8 @@ class LteMVerifier(Verifier):
             meas.update({"pbch_repetition_pairs": rep["pairs"], "pbch_repetition_stat": round(rep["stat"], 4),
                          "pbch_repetition_log10_p": round(rep["log10_p"], 1)})
         by_mib = bool(d is not None and d.ok and sib)
-        by_rep = bool(rep is not None and rep["log10_p"] <= REPETITION_MAX_LOG10)
+        rep_p = rep.get("beyond_log10_p", rep["log10_p"]) if rep is not None else 0.0        # beyond what places without a copy give (phase 19L)
+        by_rep = bool(rep is not None and rep_p <= REPETITION_MAX_LOG10)
         pci = (d.fields.get("pci") if d is not None else None) or v.measurements.get("pci")
         if not (by_mib or by_rep):
             why = (f"LTE cell PCI {pci}: " + ("MIB says schedulingInfoSIB1-BR = 0" if (d is not None and d.ok) else
@@ -220,7 +223,7 @@ class LteMVerifier(Verifier):
                                                        if by_rep else "") + f"; LTE cell log10 Pfa {v.log10_pfa:.1f}")
         # the claim is the weaker of "an LTE cell is there" and "it is LTE-M": the MIB claim's net integrity bits, or the
         # repetition test's tail, whichever decided (the better of the two when both did)
-        lte_m_log10 = min(-d.integrity_bits * LOG10_2 if by_mib else 0.0, rep["log10_p"] if by_rep else 0.0)
+        lte_m_log10 = min(-d.integrity_bits * LOG10_2 if by_mib else 0.0, rep_p if by_rep else 0.0)
         bound = max(v.log10_pfa, lte_m_log10)
         meas["lte_m_log10_p"] = round(lte_m_log10, 1)
         events = self.window_events(v, bound)
