@@ -222,3 +222,20 @@ def test_le_data_lists_no_packet_with_an_address_no_link_may_have(monkeypatch):
     s2.VERIFIER.place(q, fc, 0.5, len(y), sy.fs)
     assert min(p.t0 for p in q.places) >= 0.5
     assert math.isclose(q.places[0].t0 - 0.5, r.events[0].t0, abs_tol=1e-9)
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_an_answer_does_not_depend_on_what_else_is_asked(tmp_path, backend):
+    """Long cuts of narrow channels and short cuts of wide ones in one call."""
+    x, b = frames("bluetooth_classic", 5, 0.05, FS)
+    z = load(record(tmp_path, "mix", [(x, 6e6, STRONG), (np.conj(x), -6e6, STRONG - 36)]))
+    places, cuts = [], []
+    for i, (s, e) in enumerate(b[:8]):
+        w = (0.5e6, 1e6, 2e6, 5e6)[i % 4]
+        d = (e - s) * (1.0 if i % 2 else 0.6)
+        places.append((s, s + d, -6e6, w))
+        cuts += [snip(z, FS, FC, FC + k * 6e6 - 0.6 * w, FC + k * 6e6 + 0.6 * w, int(s * FS), int(d * FS)) for k in (1, -1)]
+    st = stream(cuts, FS, FC, backend)
+    together, alone = st.mirrored(places), [st.mirrored([p])[0] for p in places]
+    assert len(places) >= 6 and all(a is not None and np.allclose(a, t, atol=2e-3) for a, t in zip(alone, together))
+    assert sum(im.is_image(a, im.SAME) for a in alone) >= 4

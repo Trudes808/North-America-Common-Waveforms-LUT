@@ -169,20 +169,21 @@ def _sums(st, h: Held, jobs: list, out: list) -> None:
                 if m1 > m0 and eq.any():
                     rows.append((side, (SimpleNamespace(iq=s.iq, D=s.D, nu=s.nu, s0=s.s0, eq=eq, fold=s.fold), m0, m1, first, k, _ALL), (a, n)))
                     longest = max(longest, m1 - m0)
-        by[max(1 << (10 if xp is np else 14), 1 << math.ceil(math.log2(longest + k)))].append((j, rows))
+        by[max(1 << (10 if xp is np else 14), 1 << math.ceil(math.log2(longest + k)))].append((j, rows, longest))
     order, sums = [], []
     for L, js in by.items():
         step = max(1, (1 << 23) // L)
         for q in range(0, len(js), step):
             here = js[q: q + step]
-            rows = [(side * len(here) + x, z, span) for x, (_, rs) in enumerate(here) for side, z, span in rs]
-            X = _stack(xp, ch.spectra([z for _, z, _ in rows], L, [span for *_, span in rows]), [r for r, *_ in rows], 2 * len(here))
+            rows = [(side * len(here) + x, z, span) for x, (_, rs, _) in enumerate(here) for side, z, span in rs]
+            whole = max(h[2] for h in here) + max(jobs[h[0]][6] for h in here)                 # (the transform holds the longest cut and the most bins of its batch)
+            X = _stack(xp, ch.spectra([z for _, z, _ in rows], max(L, 1 << math.ceil(math.log2(whole))), [span for *_, span in rows]), [r for r, *_ in rows], 2 * len(here))
             up, down = X[: len(here)], X[len(here):]
-            k = xp.asarray(np.array([jobs[j][6] for j, _ in here]))[:, None]
+            k = xp.asarray(np.array([jobs[j][6] for j, *_ in here]))[:, None]
             down = xp.take_along_axis(down, xp.maximum(k - 1 - xp.arange(X.shape[1])[None, :], 0), axis=1)            # (past a job's own bins `up` is 0)
             c = (up * down).sum(axis=1)
             sums.append(xp.stack([(up.real ** 2 + up.imag ** 2).sum(axis=1), (X[len(here):].real ** 2 + X[len(here):].imag ** 2).sum(axis=1), c.real, c.imag]))
-            order += [j for j, _ in here]
+            order += [j for j, *_ in here]
     got = np.zeros((len(jobs), 4))
     got[order] = to_host(xp.concatenate(sums, axis=1)).T
     own, alone, other, both = (defaultdict(float) for _ in range(4))
