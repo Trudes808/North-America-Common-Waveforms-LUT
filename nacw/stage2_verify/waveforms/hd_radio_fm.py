@@ -271,6 +271,11 @@ def search_looks(iq, fs: float):
     return search_looks_rows([iq], fs, [int(iq.shape[-1])])[0]
 
 
+def _look_bound(r: dict) -> float:
+    """The bound of one look (bound_events): the binomial tail or the one with the blocks as one, whichever is weaker."""
+    return min(0.0, max(r["best"]["log10_tail"], r["structure"]["blocks"]) + LOG10_N_HYP)
+
+
 def _looked(X, fs: float, ids: list, n_of: dict, max_s: float) -> dict:
     """{row: (search dict, front end)} of the rows `ids` on their first min(n, max_s fs) samples: one front end and one
     search per length (rows of one length share them; a row's result is its own, search() on a batch)."""
@@ -295,7 +300,7 @@ def search_looks_rows(X, fs: float, n_valid: list) -> list:
     R = len(n_valid)
     n_of = {i: int(n_valid[i]) for i in range(R)}
     first = _looked(X, fs, list(range(R)), n_of, VERIFY_WINDOW_S)
-    again = [i for i in range(R) if (first[i][0].get("ok") and first[i][0]["best"]["log10_pfa"] > VERIFY_MAX_LOG10_PFA
+    again = [i for i in range(R) if (first[i][0].get("ok") and _look_bound(first[i][0]) > VERIFY_MAX_LOG10_PFA
                                     and first[i][0]["best"]["log10_tail"] <= SECOND_LOOK_TAIL
                                     and n_of[i] > 1.3 * VERIFY_WINDOW_S * fs)]
     second = _looked(X, fs, again, n_of, SECOND_LOOK_S) if again else {}
@@ -307,7 +312,7 @@ def search_looks_rows(X, fs: float, n_valid: list) -> list:
             out.append((r, fe, win, 1))
             continue
         r2, fe2 = second[i]
-        if r2.get("ok") and r2["best"]["log10_pfa"] <= r["best"]["log10_pfa"]:
+        if r2.get("ok") and _look_bound(r2) <= _look_bound(r):
             out.append((r2, fe2, min(SECOND_LOOK_S, n_of[i] / fs), 2))
         else:
             out.append((r, fe, win, 2))
