@@ -30,6 +30,17 @@ TIME_MIN = 0.25                    # of the box that packets must fill
 REMEMBER = 50000                   # boxes whose packets are remembered
 
 
+def _of_links(packets: list) -> list:
+    """Of the packets a search for LE data lists, those of its links: two different PDUs of one access address imply one CRCInit. The search lists every candidate: advertising
+    packets at 1 Msym/s, which are bluetooth_le's, and on a busy advertising channel dozens of chance addresses inside their payloads."""
+    pdus: dict = {}
+    for x in packets:
+        p = (x.stats or {}).get("packet")
+        if p is not None and p.crc_init is not None and (x.group != ADV_AA or x.f_hi - x.f_lo > 1.5e6):
+            pdus.setdefault((x.group, p.crc_init), {}).setdefault(p.extra.get("pdu"), []).append(x)
+    return [x for same in pdus.values() if len(same) >= 2 for xs in same.values() for x in xs]
+
+
 def of_place(es: list, f_lo: float, f_hi: float) -> str:
     """The basis these entries give a box over [f_lo, f_hi] by its place alone."""
     part = 0.0
@@ -68,8 +79,8 @@ class LiveBasis:
         t = time.perf_counter()
         for c, view, st0, packets in found:
             e = self.ledger.entries.get(c.eid)
-            if w == "bluetooth_le_data":                   # it lists advertising packets at 1 Msym/s too: bluetooth_le's
-                packets = [x for x in packets if x.group != ADV_AA or x.f_hi - x.f_lo > 1.5e6]
+            if w == "bluetooth_le_data":
+                packets = _of_links(packets)
             if e is None or not packets or c.last is None or e.waveform_id != w:
                 continue
             at = st0 + view.w0

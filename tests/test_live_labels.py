@@ -87,7 +87,10 @@ def test_basis_of_a_box(live):
     pk = lambda t, fc, w: Event(t - 0.005, t + 0.0009 - 0.005, fc - w, fc + w, "packet")                                         # noqa: E731
     view = SimpleNamespace(w0=0.005)
     live._basis_packets("bluetooth_classic", [(chan(a, 2425e6), view, 0.0, [pk(0.010, 2425e6, 0.5e6)])])
-    live._basis_packets("bluetooth_le_data", [(chan(b, 2426e6), view, 0.0, [pk(t, 2426e6, 0.6e6) for t in (0.030, 0.040, 0.050)])])
+    le = [pk(t, 2426e6, 0.6e6) for t in (0.030, 0.040, 0.050)]
+    for i, x in enumerate(le):
+        x.group, x.stats = 0x12345678, {"packet": SimpleNamespace(crc_init=7, extra={"pdu": i})}
+    live._basis_packets("bluetooth_le_data", [(chan(b, 2426e6), view, 0.0, le)])
     say = {d.det_id: (live.labels[d.det_id].label, live.basis(d.det_id, d.f_lo, d.f_hi)) for d in ds}
     assert say == {1: ("~A", lb.PACKET), 2: ("~A", lb.CHANNEL), 3: ("~B", lb.PACKET), 4: ("~A", lb.CHANNEL), 5: ("~A", lb.CHANNEL)}
     assert live.stats["boxes_moved"] == 1 and live.labels[3].explained_by == ["B"] and set(live.pop_guessed()) == {1, 3}
@@ -109,10 +112,14 @@ def test_whose_packet_it_is(live):
     live._basis_frame(ds)
     chan = lambda e: SimpleNamespace(eid=e.eid, fc=2480e6, last=ds[-1])                                                          # noqa: E731
     view = SimpleNamespace(w0=0.0)
-    live._basis_packets("bluetooth_le_data", [(chan(b), view, 0.0, [Event(0.0, 1e-3, 2479.5e6, 2480.5e6, "LE 1M packet", group=ADV_AA)])])
+
+    def pk(t, aa, init, pdu):
+        return Event(t, t + 1e-3, 2479.5e6, 2480.5e6, "LE 1M packet", group=aa, stats={"packet": SimpleNamespace(crc_init=init, extra={"pdu": pdu})})
+    live._basis_packets("bluetooth_le_data", [(chan(b), view, 0.0, [pk(0.0, ADV_AA, 1, i) for i in (1, 2)])])
+    live._basis_packets("bluetooth_le_data", [(chan(b), view, 0.0, [pk(0.0, 0x12345678, i, i) for i in (1, 2)])])       # a chance address: its PDUs do not agree
     live._basis_packets("wifi_ofdm_80211ag", [(chan(w), view, 0.0, [Event(0.0, 2e-3, 2471e6, 2489e6, "PPDU")])])
     assert live.labels[1].explained_by == ["A"] and not live._held_in
-    live._basis_packets("bluetooth_le_data", [(chan(b), view, 0.0, [Event(0.01, 0.011, 2479.0e6, 2481.0e6, "LE 2M packet", group=ADV_AA)])])
+    live._basis_packets("bluetooth_le_data", [(chan(b), view, 0.0, [pk(0.01, 0x12345678, 7, 1), pk(0.02, 0x12345678, 7, 2)])])
     assert live.labels[2].explained_by == ["B"]
 
 
