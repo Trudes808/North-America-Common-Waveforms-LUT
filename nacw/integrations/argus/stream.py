@@ -192,6 +192,23 @@ class SnippetStream(CaptureIQ):
             missing.update(b[i] for i in gone)
         return out
 
+    def covered(self, bands: list[tuple[float, float]], start: float, stop: float) -> np.ndarray:
+        """For each band (absolute Hz) the share of [start, stop) seconds in which one delivered snippet holds all of it."""
+        a, b = start * self.rate, stop * self.rate
+        near = [s for s in self.snips if s.s0 < b and s.t1 > a]
+        out = np.zeros(len(bands))
+        if not near or b <= a:
+            return out
+        t0, t1 = np.array([max(s.s0, a) for s in near]), np.array([min(s.t1, b) for s in near])
+        lo, hi = np.array([s.nu - s.half for s in near]), np.array([s.nu + s.half for s in near])
+        o = np.argsort(t0)
+        for i, (x, y) in enumerate(bands):
+            at = -math.inf
+            for k in o[(lo[o] <= (x - self.fc) / self.rate + 1e-9) & (hi[o] >= (y - self.fc) / self.rate - 1e-9)]:
+                out[i] += max(0.0, t1[k] - max(t0[k], at))
+                at = max(at, t1[k])
+        return out / (b - a)
+
     def whole_only(self) -> bool:
         """Has every snippet held come with the whole band (time-only mode)?"""
         return all(s.whole for s in self.snips)

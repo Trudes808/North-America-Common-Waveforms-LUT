@@ -351,6 +351,7 @@ class Entry:
     sighting: dict = field(default_factory=dict)           # what the box's geometry admits (pipeline.intake; no IQ): {admits: record
                                                            # labels, waveforms, searched: waveforms its channels were searched for, low}
     absent: dict = field(default_factory=dict)             # co-resident waveforms tried and not found: {waveform: {t, n, why}}
+    averaged: bool = False                                 # verified by its block averaged over a second (pipeline.live_average): the ordinary verifier does not see it
     how: str = ""                                          # a last best guess (pipeline.live_guesses): the rule that gave the label ("receiver artefact", "clock
                                                            # interference", "licensed band", "burst in a shared band") or withdrew stage 1's ("none")
     evidence: str = ""                                     # ... and its words
