@@ -363,7 +363,7 @@ class Copies:
                 mine = [c for c in here if c.f_hi > r.f_lo - pf and c.f_lo < r.f_hi + pf and sup.owns(c.event())]
                 if not mine or band_cover([c.event() for c in mine], r.f_lo, r.f_hi, float(r.bin_hz)) < BAND_COVER_MIN:
                     continue
-                c = max(mine, key=lambda c: c.t1 - c.t0)
+                c = max(mine, key=lambda c: (min(c.f_hi, r.f_hi) - max(c.f_lo, r.f_lo), c.t1 - c.t0))      # the one that fills most of it
                 n += 1
                 if guess:
                     bs_[i] = replace(b, label="~" + label, level=Level.CANDIDATE, confidence=min(GUESS, CANDIDATE_CONF_CAP), waveform="", entry=ENTRY,

@@ -229,9 +229,11 @@ def test_a_box_a_copy_fills_says_so_whatever_crosses_it(library):
     """A 13 MHz box of the image of an 802.11b frame that one Bluetooth packet crosses: the image is the box, the packet its contents."""
     from nacw.pipeline.boxes import BoxLabel
     r = Region("s", 2456e6, 2468e6, 0.0, 1e-3, 0, 200e6, 2450e6, 195e3, 5e-6, 1e-3)
-    c = im.Copies([im.Copy("wifi_80211b_dsss", 0.0, 1e-3, 2451e6, 2473e6, False, 2438e6, 2450e6, db=35.1, twin=False)])
+    c = im.Copies([im.Copy("wifi_80211b_dsss", 0.0, 1e-3, 2451e6, 2473e6, False, 2438e6, 2450e6, db=35.1, twin=False),
+                   im.Copy("bluetooth_classic", 0.0, 2e-3, 2466.5e6, 2467.5e6, False, 2433e6, 2450e6, db=37.0, twin=False)])
     inside = [("bluetooth_classic", Level.CONFIRMED, 1)]
     by = {0: [BoxLabel(r, 0, 0, how="contains", contains=inside), BoxLabel(r, 0, 1, "X", Level.VERIFIED, 0.9, "nr_ul", "e", "own events")]}
     assert c.label(by, [(0.0, 1.0)], library) == 1
     a, b = by[0]
     assert (a.label, a.level, a.how, a.contains) == ("~receiver_image", Level.CANDIDATE, af.HOW_ARTEFACT, inside) and b.label == "X"
+    assert "2438.00 MHz" in a.evidence
