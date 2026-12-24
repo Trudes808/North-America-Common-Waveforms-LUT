@@ -50,6 +50,14 @@ moves up to verified. A failed verification removes nothing (verifiers miss at l
 nobody can break stays `~A|B`, which is still more than `signal` says. A tie among more than three
 records stays `signal`. The row keeps the tie set (`alternatives`) and what broke it (`resolved_by`).
 
+**"Verified" is a statement against more than noise (phase 17V).** The bound of a verifier is a probability under noise; clocks, line combs,
+chirps, analogue FM and random FSK are not noise. Eight verifiers therefore also test what the standard puts in the signal and those do not: data
+between the reference symbols (`nr_ul`), the cyclic prefix (`lte_ul`), a pilot as 47 CFR 73 has it (`fm_broadcast`), inner symbols around a sync
+(`dmr`, `p25_phase1`), an access address a link may have (`bluetooth_le_data`), blocks that do not merely repeat (`hd_radio_fm`), whitened symbols
+(`lora_us915`). Where nothing in the signal can tell (`noaa_weather_radio`: any FM voice on a weather channel), the evidence says so. The negative
+tests hold every verifier against those sources, and a crash or a signal too short to test is a failure there
+(`docs/dev/reports/2026-12-24_phase17v_verifier_bounds.md`).
+
 Two rules keep "confirmed" honest. A decode confirms only when the checks that passed are strong enough
 net of the search that found them: every demodulator reports `integrity_bits` (a CRC-24 is 24; two frames
 with a CRC-16 are 32; minus log2 of the number of ways that many passes could fall among the candidates

@@ -32,7 +32,7 @@ False alarm (log10_pfa = pilot term + RDS term, independent spectral regions of 
     alternative there, so the pilot is held against what 47 CFR 73 fixes about it, whatever its strength over the noise:
     the only line of the stereo guard band (16-22 kHz holds nothing but the pilot, 73.322(a): a second line as strong
     excludes it), at 19 kHz +- 2 Hz, injecting 8 to 10 % of 75 kHz, on a carrier at the centre of a 200 kHz channel
-    (73.201, 73.1545: +- 2 kHz) that is on the air all the time (its power steady over the window). line_log10_p: the
+    (73.201, 73.1545: +- 2 kHz) that is on the air all the time (its power steady from millisecond to millisecond). line_log10_p: the
     chance that one line meets the three numbers when its place in the guard band, the logarithm of its level (over
     LEVEL_DECADES) and its carrier's place in the channel are anybody's: 10^-4.4 for a station in the noise, 10^-5.6 for a
     clean one, which has to meet them more closely. A condition, not a term of log10_pfa: a pilot that fails it is no
@@ -85,8 +85,8 @@ CLEAN_RATIO_S = 1500.0              # pilot over the guard band's noise, per sec
 LEVEL_PCT = ((1.0, 12.0), (6.0, 12.0))         # injection, per cent of 75 kHz (8 to 10 by the rule)
 CARRIER_TOL_HZ = (15e3, 5e3)                   # mean of the discriminator about the channel's centre (programme, neighbours)
 LEVEL_DECADES = 4.0                 # a line of any level: 0.01 to 100 %
-STEADY = 0.1                        # weakest / strongest of the STEADY_BLOCKS parts of the window (power in the channel)
-STEADY_BLOCKS = 8
+STEADY = 0.05                       # weakest / strongest millisecond of the window (power in the channel): FM has a constant envelope and
+STEADY_BLOCK_S = 1e-3               # a station never stops; 0.21 at least on the recordings' stations, 10^-3 on Bluetooth LE bursts
 MPX_FS = 228e3                      # nominal multiplex rate (4 x 57 kHz)
 RDS_DECIM = 6                       # 57 kHz baseband decimated to ~38 kHz (32 samples per bit)
 RDS_CLOCK_OFFSETS = 32              # bit-clock offsets tried (1/32 bit apart), chosen on |soft| only
@@ -103,7 +103,7 @@ class FmFront:
     fs_in: float
     f_off: float                    # carrier offset (mean of the discriminator), Hz
     peak_dev_hz: float              # 99.9th percentile of |discriminator - mean|
-    steady: float = 1.0             # power of the weakest over the strongest of STEADY_BLOCKS parts of the window
+    steady: float = 1.0             # power of the weakest over the strongest millisecond of the window
 
 
 @dataclass
@@ -141,8 +141,8 @@ def front_end_rows(X, fs: float) -> FmRows:
     mpx = (f - off.astype(xp.float32)[:, None]).astype(xp.float32)
     if mpx.shape[-1] >= 16:
         pk = row_percentiles(xp.abs(mpx[:, ::4]), (99.9,))[0].astype(xp.float64)
-        nb = int(y.shape[1]) // STEADY_BLOCKS
-        yb = y[:, : nb * STEADY_BLOCKS].reshape(int(y.shape[0]), STEADY_BLOCKS, nb)
+        nb = max(1, min(int(STEADY_BLOCK_S * fs), int(y.shape[1])))
+        yb = y[:, : int(y.shape[1]) // nb * nb].reshape(int(y.shape[0]), -1, nb)
         pw = (yb.real ** 2 + yb.imag ** 2).mean(axis=2)
         h = to_host(xp.stack([off, pk, (pw.min(axis=1) / xp.maximum(pw.max(axis=1), np.float32(1e-30))).astype(xp.float64)]))
         f_off, pkh, steady = h
