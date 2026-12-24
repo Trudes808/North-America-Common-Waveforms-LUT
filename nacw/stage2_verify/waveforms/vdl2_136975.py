@@ -34,6 +34,13 @@ def log10_hit(rho2: float, fixed: int) -> float:
     return max(15 * math.log10(max(1.0 - rho2, 1e-12)), LOG10_WORD) - 3 * LOG10_2 + (math.log10(26 / 32) if fixed else -5 * LOG10_2)
 
 
+def search(X, fs: float) -> tuple:
+    """(filtered rows, their rate, the places of the unique word, the carrier offset of each in radians a symbol) of X (B, N)."""
+    y, fy = d8psk.symbols_front(X, fs, RATE, 0.52 * RATE, 0.3 * RATE)
+    h = d8psk.find_word(y, vdl2.UNIQUE_WORD, fy, RATE, REACH_HZ, RHO2_MIN)
+    return y, fy, h, d8psk.fine_turn(y, h, vdl2.UNIQUE_WORD, fy / RATE)
+
+
 class Vdl2Verifier(Verifier):
     """VDL Mode 2 bursts: unique word and header."""
 
@@ -64,10 +71,8 @@ class Vdl2Verifier(Verifier):
         return self._many(iq[None, :], fs, [fc])[0]
 
     def _many(self, X, fs, fcs):
-        y, fy = d8psk.symbols_front(X, fs, RATE, 0.52 * RATE, 0.3 * RATE)
+        y, fy, h, turn = search(X, fs)
         sps = fy / RATE
-        h = d8psk.find_word(y, vdl2.UNIQUE_WORD, fy, RATE, REACH_HZ, RHO2_MIN)
-        turn = d8psk.fine_turn(y, h, vdl2.UNIQUE_WORD, sps)
         per = [[] for _ in fcs]
         if len(h.row):
             n = 1 + math.ceil(vdl2.HEADER_BITS / 3)
@@ -83,19 +88,19 @@ class Vdl2Verifier(Verifier):
                                            "log10_p": log10_hit(float(h.rho2[k]), fixed)})
         out = []
         for b, fc in enumerate(fcs):
-            search = {"n": max(float(h.windows[b]), 1.0)}
+            size = {"n": max(float(h.windows[b]), 1.0)}
             q = per[b]
             if not q:
-                out.append(self.result(None, evidence="no unique word with a header behind it", events=[], search=search, handoff={"_hits": []}))
+                out.append(self.result(None, evidence="no unique word with a header behind it", events=[], search=size, handoff={"_hits": []}))
                 continue
             ev = [span_event(max(x["at"] / fy - 5 / RATE, 0.0), min((x["at"] + (16 + x["symbols"]) * sps) / fy, len(X[b]) / fs), fc + x["turn"] * RATE / (2 * np.pi), CHANNEL_HZ, "burst",
                              log10_p=x["log10_p"]) for x in q]
-            pfa = self.bound_events(ev, search)
+            pfa = self.bound_events(ev, size)
             best = max(q, key=lambda x: x["rho2"])
             meas = {"channel_mhz": round(fc / 1e6, 4), "bursts": len(q), "carrier_offset_hz": round(best["turn"] * RATE / (2 * np.pi)), "word_match": round(best["rho2"], 3),
                     "headers_corrected": sum(x["fixed"] for x in q)}
             out.append(self.result(pfa, score=len(q), evidence=f"{len(q)} VDL2 bursts: unique word (explains {100 * best['rho2']:.0f} % of its symbols) and header, log10 Pfa {pfa:.1f}",
-                                   measurements=meas, handoff={"_hits": [dict(x, y=y, row=b, sps=sps, fy=fy) for x in q]}, events=ev, search=search))
+                                   measurements=meas, handoff={"_hits": [dict(x, y=y, row=b, sps=sps, fy=fy) for x in q]}, events=ev, search=size))
         return out
 
 

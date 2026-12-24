@@ -24,6 +24,11 @@ HIT_LOG10_P = log10_pattern_p(uat.SYNC_LEN, uat.SYNC_MAX_ERR)
 PLACES = (2 * uat.FRAME_START_TOL + 1) * uat.UAT_SPS
 
 
+def search(fe) -> tuple:
+    """(sync hits of every UAT frame, windows searched) of one front end."""
+    return uat.search(fe)
+
+
 class UatUplinkVerifier(fr.DeviceRows, Verifier):
     """The ground uplink's sync with its framing."""
 
@@ -58,20 +63,20 @@ class UatUplinkVerifier(fr.DeviceRows, Verifier):
         if on_gpu(iq):
             return self.one_row(iq, fs, fc)
         fe = uat.front_end(iq, fs)
-        return self._result(fe, *uat.search(fe), fc)
+        return self._result(fe, *search(fe), fc)
 
     def _result(self, fe, hits, n_win, fc):
         up = [h for h in hits if h["pattern"] == "uplink" and h["dev_hz"] > 0 and h["consistent"]]
         for h in up:
             h["framed"] = bool(h["framed"] and h["frame_class"] == "uplink")
         ev = uat.hit_events(fe, up, fc, kind="sync", n_bits=[uat.FRAME_BITS["uplink"]] * len(up))
-        search = {"n": int(n_win), "n_bursts": int(len(fe.det_start))}
-        pfa = self.bound_events(ev, search)
+        size = {"n": int(n_win), "n_bursts": int(len(fe.det_start))}
+        pfa = self.bound_events(ev, size)
         meas = {"carrier_offset_hz": round(fe.f_off), "syncs": len(up), "framed": sum(h["framed"] for h in up), "bursts": len(fe.det_start),
                 "bit_rate_hz": round(float(np.median([h["rate_hz"] for h in up]))) if up else None, "deviation_hz": round(float(np.median([h["dev_hz"] for h in up]))) if up else None}
         text = f"{len(up)} uplink syncs, {meas['framed']} at the start of a burst of 4452 bits" if up else f"no uplink sync in {len(fe.det_start)} bursts"
         return self.result(pfa, score=len(up), evidence=text + (f", log10 Pfa {pfa:.1f}" if pfa is not None else ""), measurements=meas,
-                           handoff={"_hits": up, "_front_end": fe, "windows": max(int(n_win), 1)}, events=ev, search=search)
+                           handoff={"_hits": up, "_front_end": fe, "windows": max(int(n_win), 1)}, events=ev, search=size)
 
 
 VERIFIER = UatUplinkVerifier()

@@ -30,7 +30,7 @@ FLOOR = 5.0                         # a pulse's power, averaged over 0.4 us, ove
 MIN_INFO = 1                        # the code without a pulse is two pulses 20.3 us apart: not counted
 
 
-def find(X, fs: float) -> list:
+def search(X, fs: float) -> list:
     """The pulses of every row after the receive filter."""
     return pulse_edges.pulses(lowpass(X, fs, CUT_HZ, TAPS), fs, floor=FLOOR)
 
@@ -59,26 +59,26 @@ class ModeACVerifier(Verifier):
         from ...core.ble.rows import by_length, stack_rows
         out = [None] * len(rows)
         for n, ids in by_length(rows, X).items():
-            for i, p in zip(ids, find(stack_rows(X, ids, n), fs)):
+            for i, p in zip(ids, search(stack_rows(X, ids, n), fs)):
                 out[i] = self._result(p, rows[i].fc)
         return out
 
     def verify_iq(self, iq, fs, fc):
-        return self._result(find(iq[None, :], fs)[0], fc)
+        return self._result(search(iq[None, :], fs)[0], fc)
 
     def _result(self, p, fc):
         r = [x for x in ssr.replies(p) if x.n >= MIN_INFO]
-        search = {"n": max(len(p.t), 1)}
+        size = {"n": max(len(p.t), 1)}
         ev = [span_event(x.t, x.t + REPLY_US * 1e-6, fc, OCCUPIED_HZ, "reply", log10_p=x.log10_p, stats={"pulses": x.n + 2}) for x in r]
         meas = {"pulses": len(p.t), "replies": len(r)}
         if not r:
-            return self.result(None, evidence=f"no Mode A / C reply among {len(p.t)} pulses", measurements=meas, events=[], search=search)
+            return self.result(None, evidence=f"no Mode A / C reply among {len(p.t)} pulses", measurements=meas, events=[], search=size)
         again, run = ssr.equal_runs(r)
         meas.update(equal_to_one_before=again, longest_run=run, spi=sum(x.spi for x in r), altitude_like=sum(ssr.altitude_like(x.code) for x in r),
                     level_db=round(float(np.median([x.p_db for x in r])), 1), info_pulses=round(float(np.mean([x.n for x in r])), 1))
-        pfa = self.bound_events(ev, search)
+        pfa = self.bound_events(ev, size)
         return self.result(pfa, score=len(r), evidence=f"{len(r)} replies among {len(p.t)} pulses ({meas['info_pulses']:.1f} pulses between the frames on average), longest run of equal "
-                           f"replies {run}, log10 Pfa {pfa:.1f}; a reply carries no check", measurements=meas, handoff={"replies": len(r)}, events=ev, search=search)
+                           f"replies {run}, log10 Pfa {pfa:.1f}; a reply carries no check", measurements=meas, handoff={"replies": len(r)}, events=ev, search=size)
 
 
 VERIFIER = ModeACVerifier()

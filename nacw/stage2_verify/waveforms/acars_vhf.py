@@ -32,6 +32,13 @@ def log10_block(b: acars.Block) -> float:
     return log10_ball(len(acars.SYNC), b.sync_errors) - (len(acars.SYNC) - 1) * LOG10_2 + log10_ball(n, b.bad) - n * LOG10_2
 
 
+def search(X, fs: float) -> tuple:
+    """(carriers, the audio of their keyed stretches, the blocks in it, the places searched per stretch) of every row of X (B, N)."""
+    a = am.am_rows(X, fs, reach_hz=REACH_HZ, n_lines=LINES, sep_hz=LINE_SEP_HZ, min_s=MIN_STRETCH_S, trim=False)
+    m = acars.audio(a)
+    return (a, m, *acars.blocks(m))
+
+
 class AcarsVerifier(Verifier):
     """ACARS blocks on an AM carrier."""
 
@@ -62,9 +69,7 @@ class AcarsVerifier(Verifier):
         return self._many(iq[None, :], fs, [fc])[0]
 
     def _many(self, X, fs, fcs):
-        a = am.am_rows(X, fs, reach_hz=REACH_HZ, n_lines=LINES, sep_hz=LINE_SEP_HZ, min_s=MIN_STRETCH_S, trim=False)
-        m = acars.audio(a)
-        found, win = acars.blocks(m)
+        a, m, found, win = search(X, fs)
         per, size = [[] for _ in fcs], [0.0] * len(fcs)
         for s, r in enumerate(m.carrier):
             size[int(a.row[r])] += float(win[s])
@@ -74,17 +79,17 @@ class AcarsVerifier(Verifier):
                 per[int(a.row[r])].append((float(a.f0[r]), float(a.line_db[r]), b))
         return [self._result(fc, q, n) for fc, q, n in zip(fcs, per, size)]
 
-    def _result(self, fc, hits, size):
-        search = {"n": max(size, 1.0)}
+    def _result(self, fc, hits, places):
+        size = {"n": max(places, 1.0)}
         if not hits:
-            return self.result(None, evidence="no SYN SYN SOH with characters behind it" + ("" if size else " (no carrier)"), events=[], search=search,
+            return self.result(None, evidence="no SYN SYN SOH with characters behind it" + ("" if places else " (no carrier)"), events=[], search=size,
                                handoff={"_blocks": []})
         ev = [span_event(b.t0, max(b.t1, b.t0 + 1e-3), fc + f, BAND_HZ, "block", log10_p=log10_block(b), stats={"characters": len(b.chars), "parity_errors": b.bad}) for f, _, b in hits]
-        pfa = self.bound_events(ev, search)
+        pfa = self.bound_events(ev, size)
         n, bad = sum(len(b.chars) for _, _, b in hits), sum(b.bad for _, _, b in hits)
         meas = {"channel_mhz": round(fc / 1e6, 4), "carrier_offset_hz": round(hits[0][0]), "line_db": round(hits[0][1], 1), "blocks": len(hits), "characters": n, "parity_errors": bad}
         return self.result(pfa, score=len(hits), evidence=f"{len(hits)} ACARS blocks (SYN SYN SOH), {n - bad} of {n} characters with odd parity, log10 Pfa {pfa:.1f}", measurements=meas,
-                           handoff={"_blocks": [(f, b, e.log10_p) for (f, _, b), e in zip(hits, ev)]}, events=ev, search=search)
+                           handoff={"_blocks": [(f, b, e.log10_p) for (f, _, b), e in zip(hits, ev)]}, events=ev, search=size)
 
 
 VERIFIER = AcarsVerifier()

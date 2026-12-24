@@ -45,6 +45,11 @@ def plan(fc: float) -> dict[float, str]:
     return {12.0: "ground X"}
 
 
+def search(X, fs: float) -> list:
+    """The shaped pulses of every row of X (B, N)."""
+    return pp.shaped_pulses(X, fs)
+
+
 def regular(t: np.ndarray) -> float | None:
     """The interval (s) at which most of the pairs follow each other, None when they come irregularly or too few did."""
     if len(t) < 6:
@@ -92,12 +97,12 @@ class DmeVerifier(Verifier):
         from ...core.ble.rows import by_length, stack_rows
         out = [None] * len(rows)
         for n, ids in by_length(rows, X).items():
-            for i, p in zip(ids, pp.shaped_pulses(stack_rows(X, ids, n), fs)):
+            for i, p in zip(ids, search(stack_rows(X, ids, n), fs)):
                 out[i] = self._result(p, rows[i].fc)
         return out
 
     def verify_iq(self, iq, fs, fc):
-        return self._result(pp.shaped_pulses(iq[None, :], fs)[0], fc)
+        return self._result(search(iq[None, :], fs)[0], fc)
 
     def _result(self, p, fc):
         want = plan(fc)
@@ -110,9 +115,9 @@ class DmeVerifier(Verifier):
         lp, s, q = best
         k = len(q.i)
         meas = {"pulses": len(p.t), "pairs": k, "spacing_us": s, "expected_by_chance": round(q.chance, 3)}
-        search = {"n": 1, "spacings": len(want), "chance": q.chance}
+        size = {"n": 1, "spacings": len(want), "chance": q.chance}
         if not k:
-            return self.result(None, evidence=f"no pulse pair among {len(p.t)} pulses", measurements=meas, events=[], search=search)
+            return self.result(None, evidence=f"no pulse pair among {len(p.t)} pulses", measurements=meas, events=[], search=size)
         two = np.r_[q.i, q.j]
         t = p.t[q.i]
         w, f, r, rate = float(np.median(p.width_us[two])), float(np.median(p.df[two])), regular(t), k / p.seconds
@@ -135,13 +140,13 @@ class DmeVerifier(Verifier):
             bad.append(f"pairs at a constant interval of {r * 1e6:.1f} us")
         text = f"{k} pairs {meas['measured_spacing_us']} us apart ({q.chance:.2g} by chance), pulses {w:.1f} us, carrier {f / 1e3:+.0f} kHz from {fc / 1e6:.0f} MHz, {KIND[who]}, {rate:.0f} pairs a second"
         if bad:
-            return self.result(None, evidence="not DME: " + "; ".join(bad) + f" ({text})", measurements=meas, events=[], search=search)
+            return self.result(None, evidence="not DME: " + "; ".join(bad) + f" ({text})", measurements=meas, events=[], search=size)
         each = math.log10(q.chance * len(want))
         half = 0.5e-6 * pp.PULSE_US
         ev = [span_event(max(a - half, 0.0), b + half, fc + f, OCCUPIED_HZ, "pulse pair", log10_p=each) for a, b in zip(t, p.t[q.j])]
-        pfa = self.bound_events(ev, search)
+        pfa = self.bound_events(ev, size)
         return self.result(pfa, score=k, evidence=text + f", log10 Pfa {pfa:.1f}; no check exists", measurements=meas,
-                           handoff={"pair_times_s": [float(x) for x in t], "seconds": p.seconds, "sender": who}, events=ev, search=search)
+                           handoff={"pair_times_s": [float(x) for x in t], "seconds": p.seconds, "sender": who}, events=ev, search=size)
 
 
 VERIFIER = DmeVerifier()

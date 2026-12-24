@@ -83,6 +83,13 @@ def measure(s: am.Sidebands, i: int, msk_db: float) -> dict:
     return m
 
 
+def search(X, fs: float) -> tuple:
+    """(carriers, their keyed stretches' sidebands, dB of the MSK lines per stretch) of every row of X (B, N)."""
+    a = am.am_rows(X, fs, min_s=MIN_STRETCH_S, min_db=MIN_LINE_DB)
+    s = am.sidebands(a)
+    return a, s, am.data_tones_db(s)
+
+
 class AirBandVoiceVerifier(Verifier):
     """Double-sideband AM speech on the 25 kHz channels of 118-137 MHz."""
 
@@ -117,9 +124,7 @@ class AirBandVoiceVerifier(Verifier):
         return self._many(iq[None, :], fs, [fc])[0]
 
     def _many(self, X, fs, fcs):
-        a = am.am_rows(X, fs, min_s=MIN_STRETCH_S, min_db=MIN_LINE_DB)
-        s = am.sidebands(a)
-        msk = am.data_tones_db(s)
+        a, s, msk = search(X, fs)
         per = [[] for _ in fcs]
         for i, r in enumerate(s.carrier):
             per[int(a.row[r])].append((float(a.f0[r]), float(a.line_db[r]), float(s.t0[i]), float(s.t1[i]), measure(s, i, msk[i])))
@@ -128,21 +133,21 @@ class AirBandVoiceVerifier(Verifier):
 
     def _result(self, fc, found, lines):
         good = [q for q in found if not q[4]["fails"]]
-        search = {"n": max(len(found), 1)}
+        size = {"n": max(len(found), 1)}
         ev = [span_event(t0, t1, fc + f, BAND_HZ, "transmission", log10_p=m["log10_p"], stats={"won": m["won"], "tossed": m["tossed"]}) for f, _, t0, t1, m in good]
-        pfa = self.bound_events(ev, search)
+        pfa = self.bound_events(ev, size)
         best = min(good or found, key=lambda q: q[4]["log10_p"], default=None)
         if best is None:
-            return self.result(None, evidence=f"no carrier keyed for {MIN_STRETCH_S:g} s" + (f" ({lines} lines)" if lines else ""), events=[], search=search)
+            return self.result(None, evidence=f"no carrier keyed for {MIN_STRETCH_S:g} s" + (f" ({lines} lines)" if lines else ""), events=[], search=size)
         f, db, t0, t1, m = best
         meas = {"channel_mhz": round(fc / 1e6, 4), "carrier_offset_hz": round(f), "line_db": round(db, 1), "stretches": len(good), "keyed_s": round(sum(q[3] - q[2] for q in good), 3),
                 **{k: (round(v, 2) if isinstance(v, float) else v) for k, v in m.items() if k != "fails"}}
         text = (f"carrier {f:+.0f} Hz from {fc / 1e6:.3f} MHz, {t1 - t0:.2f} s: sidebands mirrored in {m['won']} of {m['tossed']} audio bands ({m['mirror_db']:.0f} dB), "
                 f"syllables {m['syllable_db']:.0f} dB, {100 * m['modulation_rms']:.0f} % rms modulation")
         if not good:
-            return self.result(None, evidence="not voice: " + "; ".join(m["fails"]) + f" ({text})", measurements=meas, events=[], search=search)
+            return self.result(None, evidence="not voice: " + "; ".join(m["fails"]) + f" ({text})", measurements=meas, events=[], search=size)
         return self.result(pfa, score=-(pfa or 0.0), evidence=text + f", log10 Pfa {pfa:.1f}; speech carries no check", measurements=meas,
-                           handoff={"stretches": len(good)}, events=ev, search=search)
+                           handoff={"stretches": len(good)}, events=ev, search=size)
 
 
 VERIFIER = AirBandVoiceVerifier()

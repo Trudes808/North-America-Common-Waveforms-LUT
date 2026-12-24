@@ -62,7 +62,7 @@ AIR_HZ = (118.0e6, 25e3)      # the raster of the air band: a narrow peak there 
 AIR = ("acars_vhf", "vdl2_136975", "air_band_voice")
 PULSED = {"mode_s_adsb_1090": (1090e6,), "ssr_mode_ac_reply_1090": (1090e6,), "ssr_interrogation_1030": (1030e6,), "uat_978": (978e6,), "uat_978_ground_uplink": (978e6,),
           "dme": tuple(float(f) for f in range(962_000_000, 1_213_000_001, 1_000_000))}      # microseconds now and then on fixed channels (_pulsed)
-PULSED_AT_ONCE = 32           # channels cut and searched together
+PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
 ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
 BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "mode_s_adsb_1090": 2.6e6,
@@ -316,11 +316,11 @@ def _run(w: str, capiq, centres: list[float], entry: dict, sources: dict | None 
     return out
 
 
-def _narrow_sources(capiq, centres: list[float], margin: float = 0.4e6) -> dict[float, object]:
+def _narrow_sources(capiq, centres: list[float]) -> dict[float, object]:
     """{centre: the source its narrow channel is cut from}. A look past CaptureIQ's max_samples is analysed only in part
     (0.137 s of a second at 491.52 MSps), less than a trunked or paging channel needs to pay for the search; its narrow
     channels are read over the whole recording: the few MHz around them cut in ONE pass (Channelizer.extract_many) and kept
-    in memory (SnippetSource, the recording's own time). `margin`: what a channel needs around its centre, both sides together."""
+    in memory (SnippetSource, the recording's own time)."""
     long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
     if long is capiq or not centres:
         return {f: capiq for f in centres}
@@ -332,7 +332,7 @@ def _narrow_sources(capiq, centres: list[float], margin: float = 0.4e6) -> dict[
             groups.append([f])
     ch = long.channelizer(None if long.backend in ("numpy", "cupy") else np)
     out: dict[float, object] = {}
-    for g, (y, fs, _) in zip(groups, ch.extract_many([(0.5 * (g[0] + g[-1]), g[-1] - g[0] + margin, 1.5) for g in groups])):
+    for g, (y, fs, _) in zip(groups, ch.extract_many([(0.5 * (g[0] + g[-1]), g[-1] - g[0] + 0.4e6, 1.5) for g in groups])):
         src = SnippetSource(to_host(y), fs, long.fc + round((0.5 * (g[0] + g[-1]) - long.fc) / long.rate * CHUNK) * long.rate / CHUNK)
         out.update({f: src for f in g})
     return out
@@ -342,25 +342,41 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
     """The waveforms that send pulses or packets of microseconds on fixed channels (PULSED; wave 3D). They are on for a thousandth of the time and less, so no channel of theirs
     is ever "covered" (MIN_ON), and at 100 MSps and above the box drawn over them is as wide as whatever shares its frame. Every channel inside any box is searched, over the
     whole recording; the channels searched are paid for."""
-    from .grouped import run_stages_many
     regs = [(r.f_lo, r.f_hi) for t in tracks for r in t.regions]
+    long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
+    device = stage_engine.current_engine() == "device"
     out: list[Emitter] = []
     for w, channels in PULSED.items():
         if w not in by_wave:
             continue
         ver, dem = registry.verifier(w), registry.demodulator(w)
-        need = max(ver.bandwidth_hz, dem.bandwidth_hz)
-        cs = [f for f in channels if abs(f - capiq.fc) + 0.5 * need <= 0.49 * capiq.rate and any(a <= f <= b for a, b in regs)]
+        cs = [f for f in channels if abs(f - capiq.fc) + 0.5 * ver.bandwidth_hz <= 0.49 * capiq.rate and any(a <= f <= b for a, b in regs)]
         for i in range(0, len(cs), PULSED_AT_ONCE):
             here = cs[i: i + PULSED_AT_ONCE]
-            src = _narrow_sources(capiq, here, need)
-            ems = [Emission(source=src[f], f_lo=f - 0.5 * BAND[w], f_hi=f + 0.5 * BAND[w]) for f in here]
-            for f, (v, d) in zip(here, run_stages_many(w, ems)):
-                e = _judge(w, v, d, len(cs), next((x for x in by_wave[w] if any(lo - 1e6 <= f <= hi + 1e6 for lo, hi in x["freq_ranges_hz"])), by_wave[w][0]), f)
-                if e is not None:
-                    out.append(e)
-                    if pool is not None:
-                        pool.add(w, e.entry, e.v, e.d, "ladder", looks=len(cs))
+            with blas_threads(1), stage_engine.stage_scope():
+                cuts = long.channelizer(None if long.backend in ("numpy", "cupy") else np).extract_many([(f, ver.bandwidth_hz, ver.oversample) for f in here])
+                ys = [c[0] if device else to_host(c[0]) for c in cuts]
+                fs = cuts[0][1]
+                vs = ver.run_rows(ys, fs, [StageRow(None, f, float(c[2] or 0.0), len(y)) for f, c, y in zip(here, cuts, ys)])
+                for f, c, y, v in zip(here, cuts, ys, vs):
+                    v.attempted = True
+                    v.handoff.setdefault("fc_hz", f)
+                    v.handoff.setdefault("fs_hz", fs)
+                    ver.place(v, f, float(c[2] or 0.0), len(y), fs)
+                    d = None
+                    if v.verified:                            # the same cut: these demodulators ask for the verifier's band and rate
+                        d = dem.run_rows([y], fs, [StageRow(None, f, float(c[2] or 0.0), len(y), ver=v)])[0]
+                        d.attempted = True
+                        d.fields.setdefault("fc_hz", f)
+                        dem.place(d, f, float(c[2] or 0.0), len(y), fs)
+                    for k in [k for k in v.handoff if k.startswith("_")]:
+                        del v.handoff[k]
+                    e = _judge(w, v, d, len(cs), next((x for x in by_wave[w] if any(lo - 1e6 <= f <= hi + 1e6 for lo, hi in x["freq_ranges_hz"])), by_wave[w][0]), f)
+                    if e is not None:
+                        out.append(e)
+                        if pool is not None:
+                            pool.add(w, e.entry, e.v, e.d, "ladder", looks=len(cs))
+                del cuts, ys, vs
     return out
 
 

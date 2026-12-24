@@ -28,6 +28,13 @@ OCCUPIED_HZ = 6e6
 MODE_S_FLOOR = -12.0
 
 
+def search(y, fs: float, p) -> list:
+    """The interrogations of one filtered row y among its pulses p, in time order; a pattern of pulses inside a Mode S interrogation is part of that."""
+    s, _ = ssr_uplink.mode_s(y, fs, p)
+    taken = [(x.t - 1e-6, x.t + x.end_us * 1e-6) for x in s]
+    return sorted(s + [x for x in ssr_uplink.pulse_formats(p) if not any(a <= x.t <= b for a, b in taken)], key=lambda x: x.t)
+
+
 class SsrInterrogationVerifier(Verifier):
     """Pulse patterns and P6 keying of civil interrogations."""
 
@@ -60,18 +67,16 @@ class SsrInterrogationVerifier(Verifier):
         return self._result(y[0], fs, pulse_edges.pulses(y, fs, floor=FLOOR)[0], fc)
 
     def _result(self, y, fs, p, fc):
-        s, _ = ssr_uplink.mode_s(y, fs, p)
-        taken = [(x.t - 1e-6, x.t + x.end_us * 1e-6) for x in s]
-        found = sorted(s + [x for x in ssr_uplink.pulse_formats(p) if not any(a <= x.t <= b for a, b in taken)], key=lambda x: x.t)
-        search = {"n": max(len(p.t), 1)}
+        found = search(y, fs, p)
+        size = {"n": max(len(p.t), 1)}
         ev = [span_event(x.t, x.t + x.end_us * 1e-6, fc, OCCUPIED_HZ, "interrogation", log10_p=max(x.log10_p, MODE_S_FLOOR), stats={"format": x.kind}) for x in found]
         if not found:
-            return self.result(None, evidence=f"no interrogation among {len(p.t)} pulses", measurements={"pulses": len(p.t)}, events=[], search=search, handoff={"_found": []})
+            return self.result(None, evidence=f"no interrogation among {len(p.t)} pulses", measurements={"pulses": len(p.t)}, events=[], search=size, handoff={"_found": []})
         n = Counter(x.kind for x in found)
-        pfa = poisson_bound([e.log10_p for e in ev], search["n"])
+        pfa = poisson_bound([e.log10_p for e in ev], size["n"])
         return self.result(pfa, score=len(found), evidence=", ".join(f"{k} {('Mode ' + f) if len(f) == 1 else f}" for f, k in sorted(n.items())) + f" interrogations among {len(p.t)} pulses, log10 Pfa {pfa:.1f}",
                            measurements={"pulses": len(p.t), "formats": dict(n), "level_db": round(float(np.median([x.level_db for x in found])), 1)},
-                           handoff={"_found": found}, events=ev, search=search)
+                           handoff={"_found": found}, events=ev, search=size)
 
 
 VERIFIER = SsrInterrogationVerifier()
