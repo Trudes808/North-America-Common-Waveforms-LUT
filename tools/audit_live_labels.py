@@ -81,11 +81,13 @@ def touches_keep_out(cap: dict) -> bool:
 
 
 BUDGET = 1000.0                                             # x real time; --budget
+GUESSES = True                                              # the last best guesses; `scenes` turns them off: they never verify, and the thousands of equidistant lines of a
+                                                            # periodic source keep their search for clocks busy for many minutes (artefacts.name_lines, fit_clocks)
 
 
 def _config():
     from nacw.pipeline.scheduler import LiveConfig
-    return LiveConfig(max_credit_s=1e6 if BUDGET >= 100 else 30.0)
+    return LiveConfig(max_credit_s=1e6 if BUDGET >= 100 else 30.0, guesses=GUESSES)
 
 
 def _library():
@@ -563,6 +565,8 @@ def scenes(a) -> None:
     from nacw.core import registry
     from nacw.synth.waveforms._base import resample_complex
     from tools import audit_false_positives as A
+    global GUESSES
+    GUESSES = False
     count_calls()
     for w in [w for w in A.WAVEFORMS if not a.target or w in a.target][a.part::a.parts]:
         sy = registry.synth(w)
