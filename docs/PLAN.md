@@ -529,7 +529,14 @@ decodes without counting it (LE data with an access address no link may have: `V
 **What a ledger label is worth.** The entry ("this channel holds this waveform") carries the level that
 was proven, up to confirmed. A detection that inherits its label from an entry is written as an estimate
 (`~label`, with the entry it came from); only a detection that itself passed a demodulator is written
-bare at 1.0.
+bare at 1.0. For packets the entry's level says that such packets were decoded on the channel at some time: on the recorded looks file mode finds them in 45 to 49 % of the
+boxes that are told so, and another waveform in 6 to 7 % (the audit of phase 19L). So every box says what its label rests on (`nacw/pipeline/live_basis.py`, the plug-in's `basis`): its own samples, a packet a search
+found in it, a carrier that is always on, or only the channel. A packet a search finds in a box also takes the box to its own entry.
+
+**What an entry's evidence must be (phase 19L).** A waveform without channels of its own (uplinks, narrow channels) counts for an entry only by what was found inside its boxes, as in file mode; a box that begins past a carrier's edge is
+no piece of it, whatever the slack. **An NR carrier whose block does not stand out by itself** is searched for in the live loop as in file mode, by averaging the block over a second of stream (`nacw/pipeline/live_average.py`): on 3700-3980 and
+2496-2690 MHz only, in stretches of 32 MHz and slices of at most eight raster positions, behind everything that may label a channel at once and before descriptions, all positions paid for, verified and never confirmed. On ARGUS's
+snippets it is done where a block was delivered whole for a quarter of the second. What a neighbour that reached over the new carrier had been given is given to it, labels already written included.
 
 ## 4. Phases
 

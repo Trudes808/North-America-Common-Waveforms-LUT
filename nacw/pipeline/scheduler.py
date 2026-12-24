@@ -98,6 +98,7 @@ from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
 from .emitters import BAND
 from .intake import Intake
 from .live_average import LiveAverage
+from .live_basis import LiveBasis
 from .live_emitters import LiveEmitters, paid, spot_window
 from .live_guesses import LiveGuesses
 from .live_images import LiveImages
@@ -456,7 +457,7 @@ def _min_duration(waveforms: list[str]) -> float:
 
 
 # =========================================================================================== the live classifier
-class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages):
+class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages, LiveBasis):
     """The live loop behind one small API (module docstring)."""
 
     def __init__(self, library: dict, ledger: Ledger | None = None, config: LiveConfig | None = None, splitter=None):
@@ -536,6 +537,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages)
         self._init_guesses()
         self._init_images()
         self._init_average()
+        self._init_basis()
         if ledger is not None:                       # a saved one: what was being worked lost its samples and measurements
             ledger.resume()
 
@@ -605,6 +607,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages)
             out.append(self._gate(d, hits))
         if count_frame and self.cfg.emitters and self.cfg.nr_average:
             self._avg_note(detections)
+        if count_frame and self.cfg.keep_labels:
+            self._basis_frame(detections)
         return out
 
     def _count_frame(self, e: Entry, d: Detection) -> bool:

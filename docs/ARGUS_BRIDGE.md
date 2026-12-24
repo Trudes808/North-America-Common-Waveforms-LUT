@@ -81,7 +81,8 @@ One record per detection (`loop.SnippetLabel`; the same fields in `labels.jsonl`
 | Field | Meaning |
 |---|---|
 | `label` | `~name`: an estimate, inherited from the channel's ledger entry; a bare name: these very samples were decoded; `signal`: open |
-| `level` | how far the evidence of the entry went: `open detection`, `best guess` (stage 1), `verified` (a signature found), `confirmed` (demodulated, a check passed) |
+| `level` | how far the evidence of the **entry** went: `open detection`, `best guess` (stage 1), `verified` (a signature found), `confirmed` (demodulated, a check passed). Not a claim about this box: read `basis` with it |
+| `basis` | what a level of `verified` or `confirmed` rests on for **this box**: `these samples` (they were decoded), `a packet in the box` (a search of the channel found one of the entry's packets in it), `the carrier` (a station or cell that is on all the time, and the box lies in its band), `the channel` (such signals were found on this channel at another time; of this box nothing is known). Empty below verified. As ground truth take the first three only |
 | `confidence`, `payload`, `waveform`, `entry` | the entry's confidence and payload state (`clear`, `encrypted`, ...), the waveform id, the ledger entry |
 | `identity` | codes of infrastructure only (cell, station, network, colour code: `loop.LABEL_IDENTITY`). No names, no private networks, no device addresses, no content |
 | `evidence` | only for a box that is the receiver's image of another emission: of which frequency, and how many dB weaker (below) |

@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 
 from ...core import stage_engine
 from ...core.types import Level
+from ...pipeline.live_basis import of_place
 from .loop import LABEL_IDENTITY, LEVELS, SnippetLabel, StreamLoop
 from .messages import CODECS, SnippetBatchMessage, UnsupportedCodec, batch_of
 
@@ -92,6 +93,7 @@ class _View:
             x.label, x.level, x.confidence = "~" + (text[0] if text else e.label), LEVELS[text[1] if text else e.level.name.lower()], round(min(e.confidence, 0.95), 3)
             x.payload = e.payload if e.level >= Level.VERIFIED else "not_attempted"
             x.identity = {k: v for k, v in dict(e.identity).items() if k in LABEL_IDENTITY}
+            x.basis = of_place(es, lo, hi) if e.level >= Level.VERIFIED else ""
         x.waveform, x.entry, x.final = e.waveform_id, e.eid, e.state != "pending"
         return x
 

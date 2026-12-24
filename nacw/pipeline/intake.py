@@ -426,6 +426,8 @@ class Intake:
         # (a) boxes that hold packets the searches found, wherever they wait
         if found:
             self._fold_packets(w, found)
+            if self.cfg.keep_labels:
+                self._basis_packets(w, found)
         # (b) boxes with nothing left to look for
         for eid in touched:
             e = self.ledger.entries.get(eid)

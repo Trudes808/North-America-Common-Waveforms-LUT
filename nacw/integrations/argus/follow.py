@@ -189,7 +189,7 @@ class Follower:
     @staticmethod
     def _fields(x: SnippetLabel) -> dict:
         return {"label": x.label, "level": x.level, "confidence": x.confidence, "payload": x.payload, "waveform": x.waveform, "identity": x.identity,
-                "entry": x.entry, "also": x.also, "final": x.final, **({"evidence": x.evidence} if x.evidence else {})}
+                "entry": x.entry, "also": x.also, "final": x.final, **({"basis": x.basis} if x.basis else {}), **({"evidence": x.evidence} if x.evidence else {})}
 
     def _sidecar(self, f: str) -> None:
         try:
@@ -205,7 +205,7 @@ class Follower:
             b["core:label"] = x.label if x is not None else "signal"
             if x is not None:
                 b.update({"nacw:level": LEVEL_KEY[x.level], "nacw:level_text": x.level, "nacw:confidence": x.confidence, "nacw:final": x.final, "nacw:entry": x.entry})
-                b.update({f"nacw:{q}": v for q, v in (("payload", x.payload), ("waveform", x.waveform), ("identity", x.identity), ("also", x.also), ("evidence", x.evidence)) if v})
+                b.update({f"nacw:{q}": v for q, v in (("payload", x.payload), ("waveform", x.waveform), ("identity", x.identity), ("also", x.also), ("basis", x.basis), ("evidence", x.evidence)) if v})
             anns.append(b)
         write_atomic(self.out / "labels" / (f + META), json.dumps({"global": g, "captures": j.get("captures", []), "annotations": anns}, indent=1) + "\n")
         self.stats["sidecars"] += 1

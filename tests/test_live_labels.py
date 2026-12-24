@@ -1,5 +1,6 @@
 """Phase 19L: what the live loop's verified and confirmed labels may claim. A result counts for an entry only when it was found in its boxes; a box beside a carrier is not the
-carrier's."""
+carrier's, and each box says what its label rests on
+(nacw.pipeline.live_basis)."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -10,8 +11,9 @@ import pytest
 from nacw.core import registry
 from nacw.core.library import load_library
 from nacw.core.types import Classification, Event, Level
+from nacw.pipeline import live_basis as lb
 from nacw.pipeline.ledger import Entry, Footprint, Params
-from nacw.pipeline.scheduler import LiveClassifier, LiveConfig
+from nacw.pipeline.scheduler import Detection, DetectionLabel, LiveClassifier, LiveConfig
 from nacw.synth.waveforms._base import emission
 
 
@@ -60,3 +62,57 @@ def test_a_box_that_begins_past_a_carrier_s_edge_is_none_of_its_pieces(live):
     lo, hi = 869.0e6, 883.6e6
     assert e.in_carrier(870e6, 870.2e6, 50e3) and e.in_carrier(lo - 0.1e6, lo + 0.1e6, 50e3) and e.in_carrier(hi - 0.1e6, hi + 0.3e6, 50e3)
     assert not e.in_carrier(lo - 0.15e6, lo, 50e3) and not e.in_carrier(hi, hi + 0.15e6, 50e3) and not e.in_carrier(hi + 0.1e6, hi + 0.2e6, 50e3)
+
+
+# ------------------------------------------------------------------------------------------------ what a box's label rests on
+def box(live, i, t0, dur, lo, hi, eid, label="~A", level="confirmed", status="explained"):
+    d = Detection(lo, hi, t0, dur, object(), 0.0, bin_hz=50e3, row_s=1e-4, look="x", det_id=i)
+    live.labels[i] = DetectionLabel(i, label, status, level, 0.9, [eid])
+    return d
+
+
+def test_basis_of_a_box(live):
+    a = entry(live, "A", 2424e6, 2426e6, "bluetooth_classic", Level.CONFIRMED, (2425e6, 2e6), label="A")
+    b = entry(live, "B", 2424.5e6, 2427.5e6, "bluetooth_le_data", Level.CONFIRMED, (2426e6, 3e6), label="B")
+    cell = entry(live, "C", 2130e6, 2144e6, "lte_downlink", Level.CONFIRMED, (2137.5e6, 1.08e6), (2137.5e6, 13.5e6), label="C")
+    entry(live, "G", 100e6, 101e6, "", Level.CANDIDATE, label="G")
+    ds = [box(live, 1, 0.010, 1e-3, 2424.4e6, 2425.6e6, "A"),            # holds a packet of A
+          box(live, 2, 0.020, 1e-3, 2424.4e6, 2425.6e6, "A"),            # nothing found in it
+          box(live, 3, 0.030, 1e-3, 2425.2e6, 2426.8e6, "A"),            # holds a packet of B: it is B's
+          box(live, 4, 0.040, 1e-3, 2415.0e6, 2435.0e6, "A"),            # a wide box that a packet of B crosses: contents, not its label
+          box(live, 5, 0.050, 5e-3, 2425.2e6, 2426.8e6, "A")]            # a long one with a short packet in it
+    live.now = 0.06
+    live._basis_frame(ds)
+    chan = lambda e, fc: SimpleNamespace(eid=e.eid, fc=fc, last=ds[-1])                                                          # noqa: E731
+    pk = lambda t, fc, w: Event(t - 0.005, t + 0.0009 - 0.005, fc - w, fc + w, "packet")                                         # noqa: E731
+    view = SimpleNamespace(w0=0.005)
+    live._basis_packets("bluetooth_classic", [(chan(a, 2425e6), view, 0.0, [pk(0.010, 2425e6, 0.5e6)])])
+    live._basis_packets("bluetooth_le_data", [(chan(b, 2426e6), view, 0.0, [pk(t, 2426e6, 0.6e6) for t in (0.030, 0.040, 0.050)])])
+    say = {d.det_id: (live.labels[d.det_id].label, live.basis(d.det_id, d.f_lo, d.f_hi)) for d in ds}
+    assert say == {1: ("~A", lb.PACKET), 2: ("~A", lb.CHANNEL), 3: ("~B", lb.PACKET), 4: ("~A", lb.CHANNEL), 5: ("~A", lb.CHANNEL)}
+    assert live.stats["boxes_moved"] == 1 and live.labels[3].explained_by == ["B"] and set(live.pop_guessed()) == {1, 3}
+    box(live, 6, 0.05, 1e-3, 2136e6, 2137e6, "C", "~C")
+    box(live, 7, 0.05, 1e-3, 2143e6, 2147e6, "C", "~C")
+    box(live, 8, 0.05, 1e-3, 100e6, 101e6, "G", "~G", "candidate")
+    box(live, 9, 0.05, 1e-3, 2136e6, 2137e6, "C", "C", status="own_decode")
+    assert [live.basis(6, 2136e6, 2137e6), live.basis(7, 2143e6, 2147e6), live.basis(8, 100e6, 101e6), live.basis(9, 2136e6, 2137e6)] == [lb.CARRIER, lb.CHANNEL, "", lb.SAMPLES]
+    assert cell.eid == "C"
+
+
+def test_the_box_with_more_of_a_packet_decides_and_old_frames_are_let_go(live):
+    a = entry(live, "A", 2424e6, 2426e6, "bluetooth_classic", Level.CONFIRMED, (2425e6, 2e6), label="A")
+    b = entry(live, "B", 2424.5e6, 2427.5e6, "bluetooth_le_data", Level.CONFIRMED, (2426e6, 3e6), label="B")
+    d = box(live, 1, 0.0, 1e-3, 2425e6, 2426e6, "A")
+    live._basis_frame([d])
+    live._basis_holds(1, a, 0.9)
+    live._basis_holds(1, b, 0.4)
+    assert live.labels[1].explained_by == ["A"]
+    live._basis_holds(1, b, 0.95)
+    assert live.labels[1].explained_by == ["B"]
+    m = box(live, 3, 0.0, 1e-3, 2425e6, 2426e6, "A")
+    m.meta["times_measured"] = True
+    live._basis_frame([m])
+    assert len(live._frames["x"]) == 1                             # ARGUS's time-only mode: whose burst a measured time is is not certain
+    live.now = 100.0
+    live._basis_frame([box(live, 2, 99.9, 1e-3, 2425e6, 2426e6, "A")])
+    assert len(live._frames["x"]) == 1

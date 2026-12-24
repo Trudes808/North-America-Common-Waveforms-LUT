@@ -70,6 +70,8 @@ class SnippetLabel:
     entry: str = ""                          # ledger entry
     also: list = field(default_factory=list)  # labels of other waveforms held on the same channel
     final: bool = False                      # no work is pending for it
+    basis: str = ""                          # what a level of verified or better rests on for THIS box: "these samples" | "a packet in the box" | "the carrier" (always on, the box
+                                             # lies in its band) | "the channel" (found there at another time: it says nothing of this box) (pipeline.live_basis)
     evidence: str = ""                       # why the box itself is not what its channel's entry is (the receiver's image of another emission)
     used: float = 1.0                        # share of the snippet's band that is certainly its own (integrations.argus.stream)
 
@@ -223,13 +225,14 @@ class StreamLoop:
         dets, keys, of = [], [], []
         for (i, s), u, f, sn in zip(items, used, frame, src.added):
             t0 = t.src_t0 + (s.orig_sample_start - src.origin) / t.rate
-            when = [(0, s.orig_sample_count)] * len(s.annotations)
+            when, meta = [(0, s.orig_sample_count)] * len(s.annotations), {}
             if f[1] is not None and s.decimation == 1 and abs(s.center_freq_hz - t.fc) < 1.0:              # time-only: the boxes' own times
                 when = on_times(f[1], [((a.freq_lower_hz - t.fc) / t.rate, (a.freq_upper_hz - t.fc) / t.rate) for a in s.annotations], t.geo["fft_size"])
+                meta = {"times_measured": True}
                 when = [(0, s.orig_sample_count) if a.freq_upper_hz - a.freq_lower_hz > MERGED_HZ else w for a, w in zip(s.annotations, when)]
             for k, (a, (u0, u1)) in enumerate(zip(s.annotations, when)):
                 dets.append(Detection(a.freq_lower_hz, a.freq_upper_hz, t0 + u0 / t.rate, (u1 - u0) / t.rate, src if has_iq else None, t.src_t0, "recording",
-                                      fr, t.geo["bin_hz"], t.geo["row_s"], t.geo["frame_s"], t.look, t.rate, t.fc))
+                                      fr, t.geo["bin_hz"], t.geo["row_s"], t.geo["frame_s"], t.look, t.rate, t.fc, meta=dict(meta)))
                 keys.append((i, k, s.ref, u))
                 of.append(sn)
         self.live.submit(dets, end, t.look, count_frame=not late)
@@ -298,7 +301,7 @@ class StreamLoop:
             return False
         es = [self.live.ledger.entries[e] for e in lab.explained_by if e in self.live.ledger.entries]
         e = es[0] if es else None
-        old = (x.label, x.level, x.payload, x.entry, x.final, x.confidence, len(x.identity))
+        old = (x.label, x.level, x.payload, x.entry, x.final, x.confidence, len(x.identity), x.basis)
         text, level, conf = lab.label, lab.entry_level, lab.confidence
         if e is not None and lab.status != "own_decode" and len(lab.explained_by) == 1:         # the entry may have come further since
             text = "signal" if e.level < Level.CANDIDATE else "~" + e.label
@@ -309,18 +312,19 @@ class StreamLoop:
         x.waveform = e.waveform_id if e is not None else ""
         x.also = list(lab.coresident)
         x.final = lab.status == "dropped" or (e is not None and e.state != "pending")
+        x.basis = self.live.basis(i, x.f_lo_hz, x.f_hi_hz)
         c = self._image_of.get(i)
         if c is not None and lab.status != "own_decode":   # a box of its own mind: whatever is on its channel, this is an image
             guess = self.live.cfg.guesses
             x.label, x.level, x.confidence = ("~" + self._image_label, "best guess", GUESS) if guess else ("signal", "open detection", 0.0)
-            x.payload, x.identity, x.waveform, x.also, x.final, x.evidence, e = "not_attempted", {}, "", [], True, c.why(), None
+            x.payload, x.identity, x.waveform, x.also, x.final, x.evidence, x.basis, e = "not_attempted", {}, "", [], True, c.why(), "", None
         eid = e.eid if e is not None else ""
         if eid != x.entry or i not in self._of_entry.get(eid, ()):
             self._of_entry.get(x.entry, set()).discard(i)
             if eid:
                 self._of_entry.setdefault(eid, set()).add(i)
             x.entry = eid
-        return old != (x.label, x.level, x.payload, x.entry, x.final, x.confidence, len(x.identity))
+        return old != (x.label, x.level, x.payload, x.entry, x.final, x.confidence, len(x.identity), x.basis)
 
     def changes(self) -> list[SnippetLabel]:
         """The labels that changed since the last call (whatever raised, merged or settled an entry changes the labels of its detections)."""
