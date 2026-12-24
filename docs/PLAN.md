@@ -506,6 +506,15 @@ or given with `--receiver-profile`.
 **A burst in a band licensed to one service (phase 11A)** that no stage and no rule labelled is a best guess at that service
 (`nacw/pipeline/leftovers.py`), with the cyclic prefix as its evidence where the box is long enough to show one.
 
+**A confirmed box means that what is in it was confirmed, at that frequency (phase 17A).** Two ways it did not are closed. *An inherited level.* A box
+of an always-on track takes the level and the waveform of the carrier that lies in it (`emitters.keep_inside`, `carriers_of`), not of the best one of
+the track; of two carriers it spans it takes the better one, and `also` names the other's waveform. NR carriers end at the guard between them, found where
+the power changes least from frame to frame (`_nr_apart`), because a TDD carrier's averaged power shows no edge. *The receiver's image.* A strong emission is
+received a second time, 37 dB weaker and with its spectrum reversed, at the frequency mirrored about the tuned one, and decodes there. `nacw/pipeline/images.py` asks
+the recording about every find, whatever its waveform: is its power the mirrored copy of what lies at the mirrored place at that instant? Such finds count for
+nothing, and a box they fill is a best guess at `receiver_image` (`how = receiver artefact`) that names the emission. The two ends of a complex band are one
+frequency: one find is kept, and its evidence names both. The live loop asks the same of every result that would open or raise an entry (`live_images.py`).
+
 **What a ledger label is worth.** The entry ("this channel holds this waveform") carries the level that
 was proven, up to confirmed. A detection that inherits its label from an entry is written as an estimate
 (`~label`, with the entry it came from); only a detection that itself passed a demodulator is written

@@ -210,3 +210,14 @@ def test_a_box_beside_a_carrier_is_its_own_carriers():
         led.add(Entry(eid, [Footprint(c - w / 2, c + w / 2, 2e5)], Params(c, w), state="settled", waveform_id="nr_fr1_dl", level=lv, channel=(c, 7e6), carrier=(c, w)))
     assert [e.eid for e in led.carrier_match(3840.2e6, 3840.8e6, 2e5)] == ["E2", "E1"]
     assert [e.eid for e in led.carrier_match(3839.0e6, 3839.6e6, 2e5)] == ["E1", "E2"]
+
+
+@pytest.mark.gpu
+def test_the_device_says_what_the_host_says(tmp_path):
+    pytest.importorskip("cupy")
+    x, b = frames("bluetooth_classic", 5, DUR, FS)
+    p = record(tmp_path, "gpu", [(x, 6e6, STRONG), (np.conj(x), -6e6, STRONG - 36)])
+    ev = [Event(s, e, FC + f - 5e5, FC + f + 5e5) for f in (6e6, -6e6) for s, e in b]
+    host, dev = (im.find_images(CaptureIQ(p, "cf32_le", FS, FC, backend=k), [result("bluetooth_classic", *ev)]) for k in ("numpy", "cupy"))
+    assert len(host) == len(b) == len(dev) and [(c.t0, c.fc, c.kind) for c in host] == [(c.t0, c.fc, c.kind) for c in dev]
+    assert max(abs(c.db - d.db) for c, d in zip(host, dev)) < 1e-3 and max(abs(c.share - d.share) for c, d in zip(host, dev)) < 1e-4
