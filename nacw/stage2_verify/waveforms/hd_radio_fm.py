@@ -32,7 +32,11 @@ uniform phases are independent and uniform; theta from sum D^2 does not see the 
 hypothesis is Binomial(n, 1/2). log10_pfa = log10 P(Bin(n, 1/2) >= A) + log10(2160 x 21 x 32 x 2 x 3 x 2): every
 symbol timing the CP stage could have picked (2160), integer CFO shift (21), block alignment (32), theta polarity (2),
 sideband set (both / lower / upper: 3) and look (2, counted whether the second look ran or not), 1.7 x 10^7 hypotheses
-(+7.24). The CP timing is not a separate statistic (it is counted as a search). Measured: on 200 noise records of
+(+7.24). Phase 17V: that holds for noise only. All 22 references carry one word and every block repeats most of it, so
+a structured signal's decisions are not n coins: noise repeated with the block period verified in 30 of 44 trials, and a
+station's own word read backwards in time agrees in 60 to 89 % at a "bound" of 10^-160. The bound is therefore the
+weakest of three (structure_tails, bound_events): the binomial one, one with the references of a symbol as a single coin,
+one with the blocks as a single coin. The 20 station windows of the recordings keep 10^-8.5 to 10^-20. The CP timing is not a separate statistic (it is counted as a search). Measured: on 200 noise records of
 0.35 s the best binomial tail was 10^-5.65 at most (median 10^-3.2): log10_pfa stayed at its cap of 0 on all of them;
 on the other registered waveforms' frames at 20 dB moved onto the channel (3 each) log10_pfa stayed 0 (or the record
 was too short to search); on the FM raster channels without HD sidebands of the six Austin looks (2026-11-10 sweep and
@@ -63,6 +67,7 @@ N_POLARITY = 2
 N_SETS = 3
 N_LOOKS = 2                          # every bound counts both looks (union bound), whether the second ran or not
 LOG10_N_HYP = math.log10(N_TIMING * len(SHIFTS) * N_ALIGN * N_POLARITY * N_SETS * N_LOOKS)
+LOG10_N_WORD = math.log10(len(SHIFTS) * N_ALIGN * N_POLARITY * N_SETS * N_LOOKS)      # without the timings: see structure_tails
 SET_NAMES = ("both", "lower", "upper")          # the standard's sidebands; RF: lower = above the carrier
 RF_NAME = {"lower": "rf_upper", "upper": "rf_lower"}
 GUARD_SC = (560, 576)                # |subcarrier| range of the guard bins used for the noise floor (inside the kept band)
@@ -78,6 +83,39 @@ def front_end(iq, fs: float, max_s: float | None = VERIFY_WINDOW_S) -> N.Nrsc5Fr
 def _checks(st: N.SyncScores, b: int):
     """(32, 3) checks per alignment and set of row b: the call's (one emission) or the row's own (rows of a batch)."""
     return st.n if st.n.ndim == 2 else st.n[b]
+
+
+def log10_sign_flip_tail(s) -> float:
+    """log10 of the bound on P(sum_u e_u |s_u| >= sum_u s_u) for independent fair signs e_u: min over l > 0 of prod_u
+    cosh(l |s_u|) exp(-l sum s_u) (Chernoff). The units' magnitudes are taken as they are, whatever made them."""
+    s = np.asarray(s, dtype=np.float64).reshape(-1)
+    s = s[s != 0]
+    t = float(s.sum())
+    if t <= 0:
+        return 0.0
+    lam = np.geomspace(1e-3, 8.0, 200) / float(np.abs(s).max())
+    lam = np.concatenate([lam, lam * 100.0])
+    x = lam[:, None] * np.abs(s)[None, :]
+    return min(0.0, float(((np.logaddexp(x, -x) - math.log(2.0)).sum(axis=1) - lam * t).min()) / math.log(10))
+
+
+def structure_tails(soft, align: int, which: str) -> dict:
+    """The agreement at the chosen hypothesis when the decisions are not n fair coins (phase 17V). The binomial tail takes
+    every decision as independent of every other; a structured signal breaks that in two ways:
+      "refs"    all reference subcarriers carry one word (what HD Radio does by design, and any signal of its kind): the 22
+                decisions of one symbol are one, and only the rows of the blocks are independent;
+      "blocks"  the signal repeats with the block period of 92.9 ms (noise repeated periodically, a looped transmitter): the
+                blocks are one, and only the rows x references are.
+    Each: the agreements minus disagreements summed over what is one, and the chance that fair signs of these sums reach
+    the total (log10_sign_flip_tail). soft: (n_sym - 1, 22) transition decisions (positive: no flip), the polarity applied."""
+    P, Q = N._pattern_host(tuple(int(v) for v in N.MP1_REF_RSID))
+    side = {"both": np.ones(len(N.MP1_REF_SIDE), dtype=bool), "lower": np.asarray(N.MP1_REF_SIDE) == 0, "upper": np.asarray(N.MP1_REF_SIDE) == 1}[which]
+    h = np.where(np.asarray(soft) < 0, -1.0, 1.0)
+    q = (1 + np.arange(len(h)) - int(align)) % N.BLKSZ
+    c1, c2 = (P[q] * h)[:, side], (Q[q[:-1]] * h[:-1] * h[1:])[:, side]
+    by_row = [np.stack([c[r == i].sum(axis=0) for i in range(N.BLKSZ)]) for c, r in ((c1, q), (c2, q[:-1]))]
+    return {"refs": log10_sign_flip_tail(np.concatenate([c1.sum(axis=1), c2.sum(axis=1)])),
+            "blocks": log10_sign_flip_tail(np.concatenate(by_row))}
 
 
 def _set_best(st: N.SyncScores, b: int = 0) -> list[dict]:
@@ -203,6 +241,7 @@ def _finish_row(out: dict, fe: N.Nrsc5Front, soft, ref_p, noise_bin: float) -> N
         wts = np.ones(22)
     words = N.scd_words(out["_Y"], best["shift"], best["align"], best["theta"], best["flip"], weights=wts, soft=soft)
     out["words"] = words
+    out["structure"] = structure_tails(soft, best["align"], best["set"])
     bc0, n_bc_ok, n_bc = _fit_bc(words)
     psmi, n_psmi = _majority([w.psmi for w in words])
     out.update(bc0=bc0, bc_consistent=n_bc_ok, bc_blocks=n_bc, psmi=psmi, psmi_votes=n_psmi,
@@ -291,7 +330,8 @@ class HdRadioFmVerifier(Verifier):
                  "15 checks per L1 block and reference, every 32-symbol block alignment; block count, PSMI, parities")
     false_alarm = ("hard DBPSK decisions are fair coins under noise: Binomial(n, 1/2) tail of the agreement count x "
                    "2160 timings x 21 integer CFO shifts x 32 block alignments x 2 polarities x 3 sideband sets x 2 looks "
-                   "(+7.24 in log10); verified at <= -4; 0.35 s first look, 1.5 s second. Measured: best tail on 200 "
+                   "(+7.24 in log10); the weakest of that, of the same with all references of a symbol as one coin (sign-flip tail) and "
+                   "with all blocks as one coin; verified at <= -4; 0.35 s first look, 1.5 s second. Measured: best tail on 200 "
                    "noise records 10^-5.65, on 478 non-HD FM channel-looks of six real captures 10^-6.19 (bound >= +1.05)")
     sources = ("NRSC-5-E / SY_IDD_1011s rev H (3.5, 5.2, 11.2, 11.3, 12.2, 12.3, 13.2, 14.2.2)",
                "theori-io/nrsc5 acquire.c, sync.c, defines.h", "argilo/gr-nrsc5 l1_fm_encoder_impl.cc")
@@ -301,13 +341,16 @@ class HdRadioFmVerifier(Verifier):
 
     def bound_events(self, events, search):
         """log10 P(Bin(n, 1/2) >= agreements) of the best hypothesis (the window event's stats) x the hypotheses of the
-        whole search (search["log10_hyp"] = LOG10_N_HYP), capped at 0; None without the window event."""
+        whole search (search["log10_hyp"] = LOG10_N_HYP), capped at 0; None without the window event. Phase 17V: the
+        weakest of this and of the two tails of a structured signal (structure_tails): "blocks" x the same hypotheses,
+        "refs" x those left once a real OFDM symbol gave the timing (LOG10_N_WORD)."""
         w = [e for e in events if e.window and "agree" in e.stats]
         if not w:
             return None
         n, a = int(w[0].stats["n"]), int(w[0].stats["agree"])
         tail = N.log10_binom_tail(n, a) if n > 0 else 0.0
-        return min(0.0, tail + float(search.get("log10_hyp", LOG10_N_HYP)))
+        hyp, st = float(search.get("log10_hyp", LOG10_N_HYP)), w[0].stats
+        return min(0.0, max(tail + hyp, float(st.get("blocks", -math.inf)) + hyp, float(st.get("refs", -math.inf)) + LOG10_N_WORD))
 
     # phase 8F3: the batched contract, native. A call's rows are searched together (search_looks_rows: one front end and
     # one search per row length for the first looks, then for the second looks); each row's result is that of the row
@@ -329,7 +372,8 @@ class HdRadioFmVerifier(Verifier):
             return self.result(None, evidence=f"too short for the sync search ({r.get('n_sym', 0)} OFDM symbols)",
                                measurements={"ofdm_symbols": r.get("n_sym", 0)}, search={"window_s": window})
         best, per = r["best"], r["per_sideband"]
-        events = [self.window_event(fc, 0.0, window, stats={"agree": int(best["agree"]), "n": int(best["n"]), "set": best["set"]})]
+        events = [self.window_event(fc, 0.0, window, stats={"agree": int(best["agree"]), "n": int(best["n"]), "set": best["set"],
+                                                                 **{k: round(v, 2) for k, v in r["structure"].items()}})]
         size = {"log10_hyp": LOG10_N_HYP, "window_s": window}
         pfa = self.bound_events(events, size)
         cfo_z = r["cfo_hz"] + best["shift"] * N.DF
@@ -345,6 +389,7 @@ class HdRadioFmVerifier(Verifier):
             "psmi_votes": r["psmi_votes"], "block_counts": bcs, "bc_consistent_blocks": f"{r['bc_consistent']}/{r['bc_blocks']}",
             "sci": r["sci"], "digital_to_analog_db": r["digital_to_analog_db"],
             "sideband_power_db_rf_upper_lower": r["sideband_power_db"],
+            "log10_tail_refs": round(r["structure"]["refs"], 1), "log10_tail_blocks": round(r["structure"]["blocks"], 1),
             "log10_pfa_both": round(r["sets"][0]["log10_pfa"], 1),
         }
         side_ok = {}
