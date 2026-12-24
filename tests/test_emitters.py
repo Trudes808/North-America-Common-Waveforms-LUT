@@ -309,8 +309,8 @@ def test_a_box_names_the_waveform_of_the_carrier_in_it(library):
     bs, _ = inherited(library, "cell_1900_dl", (C, "nr_fr1_dl", "cellular_downlink_1900"), cs, [(1971.0, 1972.0), (1931.0, 1932.0), (1930.0, 1985.0)])
     assert [(b.level, b.waveform) for b in bs] == [(C, "lte_downlink"), (C, "nr_fr1_dl"), (C, "nr_fr1_dl")]
     assert bs[2].also == [("lte_downlink", C)] and not bs[0].also              # the box over both names the other one
-    # a verified track is never raised by a confirmed carrier in it; the waveform is the carrier's all the same
-    bs, _ = inherited(library, "cell_1900_dl", (V, "lte_downlink", "~cellular_downlink_1900"), cs, [(1931.0, 1932.0)])
+    # a track the ladder verified is never raised by a confirmed carrier in it; the waveform is the carrier's all the same
+    bs, _ = inherited(library, "cell_1900_dl", (V, "lte_downlink", "~cellular_downlink_1900"), cs, [(1931.0, 1932.0)], label_source="")
     assert [(b.label, b.level, b.waveform) for b in bs] == [("~cellular_downlink_1900", V, "nr_fr1_dl")]
 
 
@@ -322,6 +322,14 @@ def test_a_box_over_two_carriers_takes_the_better_one_it_holds(library):
     cs = [("hd_radio_fm", 95.3, 95.7, C), ("fm_broadcast", 96.17, 96.43, V), ("fm_broadcast", 96.57, 96.83, V)]
     bs, _ = inherited(library, "fm_broadcast", (C, "hd_radio_fm", "FM_broadcast"), cs, [(95.02, 96.88)])
     assert (bs[0].level, bs[0].waveform, bs[0].also) == (C, "hd_radio_fm", [("fm_broadcast", V)])
+
+
+def test_a_track_labelled_from_its_carriers_has_their_joint_level_and_each_box_its_own(library):
+    """3800 to 4000 MHz: the carrier at 3800 to 3840 MHz is confirmed and holds less than half of the track's power, the track is verified."""
+    cs = [("nr_fr1_dl", 3800.0, 3839.7, C), ("nr_fr1_dl", 3839.7, 3901.0, V, em.HOW_AVERAGED)]
+    bs, n = inherited(library, "cell_cband_tdd", (V, "nr_fr1_dl", "~cellular_TDD_C-band"), cs, [(3800.0, 3921.0), (3840.0, 3920.0), (3830.0, 3900.0)], col=195e3)
+    assert n == 1 and [(b.label, b.level) for b in bs] == [("cellular_TDD_C-band", C)] + [("~cellular_TDD_C-band", V)] * 2
+    assert bs[0].confidence == 0.99 and "here the nr_fr1_dl carrier at 3819.8500 MHz, confirmed" in bs[0].evidence
 
 
 def test_narrow_carriers_that_fill_a_box_together_keep_its_label(library):

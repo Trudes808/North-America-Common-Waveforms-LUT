@@ -778,12 +778,14 @@ def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, 
         settled on the track itself: those are not in the list of emitters, which holds what the search found.
     And it is worth what the carrier in the box earned, not what another one of the track did (phase 17A; a track over 2121 to 2154 MHz, confirmed by
     the LTE carriers at 2137.5 and 2150 MHz, wrote "confirmed" on 169 boxes of the one at 2125 MHz, which was only verified). The box takes
-      * the level of the best carrier in it (`carriers_of`), never a better one than the track's; so of two carriers it spans it takes the better one;
+      * the level of the best carrier in it (`carriers_of`); so of two carriers it spans it takes the better one. Never a better one than the track's
+        where the ladder settled the track; a track labelled from these very carriers has the level they reach together, and each box its own;
       * the waveform of a carrier at that level in it: the track's own where one of them has it, else that of the carrier with the widest part of the box.
     Other waveforms at verified or above in the box are named in `also`. A carrier found by averaging its block counts as verified (it was not
     decoded). The track keeps its label and level: it does hold the carrier that earned them. Returns how many boxes changed."""
     ranges = {e["id"]: e.get("freq_ranges_hz") or [] for e in library["entries"] if not e.get("relative_to_capture_center")}
     settled = {r["track"] for r in rows if r.get("label_source") != HOW_EMITTER and r.get("_class") is not None and r["_class"].waveform_id in PEAKS}
+    joint = {r["track"] for r in rows if r.get("label_source") == HOW_EMITTER}
     n = 0
     for tid, bs in by_tid.items():
         if not bs:
@@ -800,7 +802,7 @@ def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, 
                 here = carriers_of(_whole_stations(es), lo, hi, STEP_BINS * col, col)
                 ok = not es or here is not None
                 if here is not None and b.level >= Level.VERIFIED:
-                    bs[i] = _of_its_carrier(b, *here)
+                    bs[i] = _of_its_carrier(b, *here, lift=tid in joint)
                     n += (bs[i].level, bs[i].waveform) != (b.level, b.waveform)
             if not ok:
                 bs[i] = replace(b, label="signal", level=Level.DETECTED, confidence=0.0, waveform="", entry="", how="none",
@@ -809,19 +811,19 @@ def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, 
     return n
 
 
-def _of_its_carrier(b, lv: Level, at: list[Emitter], inside: list[Emitter]):
-    """The label a box inherited, at the level and with the waveform of the carriers in it (carriers_of)."""
-    level = min(lv, b.level)
+def _of_its_carrier(b, lv: Level, at: list[Emitter], inside: list[Emitter], lift: bool = False):
+    """The label a box inherited, at the level and with the waveform of the carriers in it (carriers_of). `lift`: a better one than the track's as well."""
+    level = lv if lift else min(lv, b.level)
     e = next((x for x in at if x.waveform == b.waveform), at[0])
     also = dict(b.also)
     for x in inside:
         if x.waveform != e.waveform:
             also[x.waveform] = max(also.get(x.waveform, x.level), x.level)
     b = replace(b, also=sorted(((w, k) for w, k in also.items() if w != e.waveform), key=lambda x: (-int(x[1]), x[0])))
-    if lv >= b.level and e.waveform == b.waveform:
+    if level == b.level and e.waveform == b.waveform:
         return b
     how = "verified by its averaged block" if e.source == HOW_AVERAGED else e.level.name.lower()
-    return replace(b, label=e.label if level == Level.CONFIRMED else "~" + e.label, level=level, confidence=min(b.confidence, e.confidence), waveform=e.waveform,
+    return replace(b, label=e.label if level == Level.CONFIRMED else "~" + e.label, level=level, confidence=e.confidence if level > b.level else min(b.confidence, e.confidence), waveform=e.waveform,
                    evidence=f"{b.evidence}; here the {'' if e.source == HOW_AVERAGED else e.waveform + ' '}carrier at {e.fc / 1e6:.4f} MHz, {how}")
 
 
