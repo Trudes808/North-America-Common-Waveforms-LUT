@@ -25,6 +25,7 @@ SPAN_US = 24.5
 EQUAL_DB = 3.0                         # P3 is within 1 dB of P1 (3.1.1.5.2), read at 10 dB
 P6_US, P6_LEN_US = 3.5, {56: 16.25, 112: 30.25}
 SPR_US, CHIP_US = 4.75, 0.25           # sync phase reversal after P1; the first bit begins 0.5 us later
+QUIET = 0.35                           # power in the format's silences, over the pulses' power (0.1 at 10 dB)
 CHIP_TOL = 0.5                         # a chip's phase change lies this close (rad) to 0 or pi: 0.318 by chance
 
 
@@ -97,7 +98,7 @@ def log10_binom_tail(n: int, k: int, q: float) -> float:
 
 def mode_s(y, fs: float, p: Pulses, max_pairs: int = 20000) -> tuple[list[Interrogation], int]:
     """(Mode S interrogations, P1 - P2 pairs looked at) of one row y: behind a pair of equal pulses 2 us apart a pulse of P6's length whose phase changes by 0 or 180 degrees every
-    0.25 us, with at least 6 changes (a plain long pulse has none) and a reversal at the sync's place. The term is the binomial tail of the changes near 0 or 180 degrees."""
+    0.25 us, with silence before, between and behind them (QUIET), at least 6 changes (a plain long pulse has none) and a reversal at the sync's place. The term is the binomial tail of the changes near 0 or 180 degrees."""
     xp = xp_of(y)
     t, lv = p.t * 1e6, 10 * np.log10(np.maximum(p.p, 1e-30))
     good = (p.width >= P_WIDTH_US[0]) & (p.width <= P_WIDTH_US[1])
@@ -105,8 +106,8 @@ def mode_s(y, fs: float, p: Pulses, max_pairs: int = 20000) -> tuple[list[Interr
     i = np.flatnonzero(good & (j1 > j0))
     i = np.array([k for k in i if good[j0[k]] and abs(lv[j0[k]] - lv[k]) <= EQUAL_DB + 1], dtype=np.int64)[:max_pairs]
     n = int(y.shape[-1])
-    last = SPR_US + 0.5 + 112 * CHIP_US + 1.5
-    i = i[(p.t[i] * fs + last * 1e-6 * fs < n - 1) & (p.t[i] * fs > 2)] if len(i) else i
+    last = SPR_US + 0.5 + 112 * CHIP_US + 4.5
+    i = i[(p.t[i] * fs + last * 1e-6 * fs < n - 1) & (p.t[i] * fs > 3e-6 * fs + 2)] if len(i) else i
     if not len(i):
         return [], 0
     # mean of the samples in the middle 0.17 us of each quarter microsecond, at seven places of the grid
@@ -121,15 +122,24 @@ def mode_s(y, fs: float, p: Pulses, max_pairs: int = 20000) -> tuple[list[Interr
         c += y[xp.asarray(pos + k)]
     c = to_host(c).astype(np.complex128) / m
     lev = np.sqrt(p.p[i] * p.noise)
+    # silence where the format has it: 2 us before P1, between P1 and P2, between P2 and P6, and 3 us behind either length of P6
+    e = xp.concatenate([xp.zeros(1), xp.cumsum((y.real ** 2 + y.imag ** 2).astype(xp.float64))])
+    quiet = []
+    for a, b in ((-2.5, -0.4), (1.15, 1.7), (3.1, 3.3), (P6_US + P6_LEN_US[56] + 0.5, P6_US + P6_LEN_US[56] + 3.5), (P6_US + P6_LEN_US[112] + 0.5, P6_US + P6_LEN_US[112] + 3.5)):
+        k0 = np.round((p.t[i] * 1e6 + a) * u).astype(np.int64)
+        k1 = np.maximum(np.round((p.t[i] * 1e6 + b) * u).astype(np.int64), k0 + 1)
+        quiet.append(to_host(e[xp.asarray(k1)] - e[xp.asarray(k0)]) / (k1 - k0) < QUIET * lev ** 2)
     out = []
     for r in range(len(i)):
         best = None
+        if not (quiet[0][r] and quiet[1][r] and quiet[2][r]):
+            continue
         for s in range(len(shifts)):
             q = c[r, s]
             d = q[1:] * np.conj(q[:-1])
             for nb in (112, 56):
                 on = np.abs(q[: 7 + nb])
-                if np.mean(on > 0.5 * lev[r]) < 0.85 or np.mean(np.abs(q[7 + nb + 2: 7 + nb + 4]) < 0.6 * lev[r]) < 1.0:
+                if np.mean(on > 0.5 * lev[r]) < 0.85 or not quiet[4 if nb == 112 else 3][r]:
                     continue                                          # not on for its whole length, or still on behind it
                 e = d[6: 6 + nb]                                      # change into every bit; before them: the reversal at quarter 5
                 ph = np.abs(np.angle(e))

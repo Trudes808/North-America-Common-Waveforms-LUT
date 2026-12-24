@@ -1,7 +1,8 @@
 """VDL Mode 2, stage 3: descrambled data, Reed-Solomon RS(255,249) blocks, AVLC frames with their frame check.
 
 Integrity (the joint form): per burst the blocks' check bits net of the octets corrected (nacw/core/fec/rs.decode_bits: 48 for a whole block without errors, 16 for the two
-check octets of a short one), and 16 for every AVLC frame whose check sequence is right; tried once, at the place and length the verifier read, with its term. A burst counts only
+check octets of a short one), and 16 for every AVLC frame whose check sequence is right; tried with two receive filters (the sources do not say which part of the
+raised cosine is the transmitter's), at the place and length the verifier read, with its term. A burst counts only
 when a frame's check passes, so an all-zero word proves nothing.
 Reported: how many frames went from whom to whom (aircraft, ground, all) and of which type. Never an address, never what a frame holds.
 Encryption: VDL2 and AVLC have none and no field that would say so of what they carry.
@@ -46,17 +47,23 @@ class Vdl2(Demodulator):
         v = ver if h is not None and "_hits" in h else s2.VERIFIER.verify_iq(iq, fs, fc)
         d = DemodResult(WAVEFORM_ID, attempted=True)
         ways, types, events, tried, fixed, n_frames = Counter(), Counter(), [], 0, 0, 0
+        root = None
         for x in v.handoff.get("_hits", []):
-            s = d8psk.samples(x["y"], [x["row"]], np.array([x["at"] + int(round(15 * x["sps"]))]), x["symbols"] + 1, x["sps"])
-            if not s[0, -1]:                                  # the cut ends before the burst does
-                continue
-            tried += 1
-            bits = s2.change_bits(s, np.array([s2.settle_turn(s[0], x["turn"])]))[0]
-            bits = (bits ^ vdl2.scrambler(len(bits)))[vdl2.HEADER_BITS:]
-            data, worth, k = vdl2.decode_burst(bits, x["length"])
-            if data is None:
-                continue
-            good = [f for f in vdl2.frames(data) if len(f) >= 11 and vdl2.fcs16(f) == GOOD_FCS]
+            good, tries = [], 0
+            for y in (x["y"], None):                          # the verifier's flat filter; then, if that does not decode, the root filter a transmitter may expect
+                if y is None:
+                    root = root if root is not None else d8psk.symbols_front(iq[None, :], fs, s2.RATE, 0.5 * s2.RATE, 0.3 * s2.RATE, root=0.6)[0]
+                s = d8psk.samples(root if y is None else y, [0 if y is None else x["row"]], np.array([x["at"] + int(round(15 * x["sps"]))]), x["symbols"] + 1, x["sps"])
+                if not s[0, -1]:                              # the cut ends before the burst does
+                    break
+                tries += 1
+                bits = s2.change_bits(s, np.array([s2.settle_turn(s[0], x["turn"])]))[0]
+                bits = (bits ^ vdl2.scrambler(len(bits)))[vdl2.HEADER_BITS:]
+                data, worth, k = vdl2.decode_burst(bits, x["length"])
+                good = [f for f in vdl2.frames(data) if len(f) >= 11 and vdl2.fcs16(f) == GOOD_FCS] if data is not None else []
+                if good:
+                    break
+            tried += tries
             if not good:
                 continue
             for f in good:
@@ -67,7 +74,7 @@ class Vdl2(Demodulator):
             n_frames += len(good)
             t = x["at"] / x["fy"]
             events.append(span_event(t, t + (16 + x["symbols"]) / s2.RATE, fc + x["turn"] * s2.RATE / (2 * np.pi), s2.CHANNEL_HZ, "burst", log10_p=x["log10_p"],
-                                     bits=worth + 16.0 * len(good), stats={"check_tries": 1, "frames": len(good)}))
+                                     bits=worth + 16.0 * len(good), stats={"check_tries": 2, "frames": len(good)}))
         d.events, d.search = events, {"tried": max(tried, 1), "windows": v.search.get("n", 1.0)}
         d.n_tried, d.n_ok = tried, len(events)
         d.integrity_bits, d.ok, d.weak = self.check_events(events, d.search)

@@ -19,8 +19,9 @@ FINE = 32                         # carrier offsets are tried 1 / FINE of the sy
 MAX_HITS = 256                    # per row, the strongest
 
 
-def symbols_front(X, fs: float, rate: float, half_hz: float, roll_hz: float) -> tuple[object, float]:
-    """(B, N) rows low-passed (flat to half_hz, a raised-cosine fall over roll_hz) and resampled to about SPS samples a symbol."""
+def symbols_front(X, fs: float, rate: float, half_hz: float, roll_hz: float, root: float | None = None) -> tuple[object, float]:
+    """(B, N) rows low-passed (flat to half_hz, a raised-cosine fall over roll_hz) and resampled to about SPS samples a symbol. `root`: the root of the raised cosine
+    of that roll-off instead."""
     xp = xp_of(X)
     N = X.shape[1]
     F = fft_of(X)
@@ -29,6 +30,9 @@ def symbols_front(X, fs: float, rate: float, half_hz: float, roll_hz: float) -> 
     K = fft_len(int(math.ceil(SPS * rate / df)))
     q = np.arange(-min(int((half_hz + roll_hz) / df), K // 2 - 1, nf // 2 - 1), min(int((half_hz + roll_hz) / df), K // 2 - 1, nf // 2 - 1) + 1)
     w = 0.5 + 0.5 * np.cos(np.pi * np.clip((np.abs(q * df) - half_hz) / roll_hz, 0, 1))
+    if root:
+        a = np.abs(q * df) / rate
+        w = np.sqrt(np.where(a < 0.5 * (1 - root), 1.0, np.where(a < 0.5 * (1 + root), 0.5 + 0.5 * np.cos(np.pi / root * (a - 0.5 * (1 - root))), 0.0)))
     S = F.fft(X, nf, axis=1)
     Y = xp.zeros((X.shape[0], K), dtype=xp.complex64)
     Y[:, xp.asarray(q % K)] = S[:, xp.asarray(q % nf)] * xp.asarray(w.astype(np.float32))
