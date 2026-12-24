@@ -118,7 +118,7 @@ waveforms:
       - {url: "https://github.com/RIOT-OS/RIOT/blob/master/sys/include/net/ieee802154.h", supports: "MR-FSK 2-FSK SFD values 0x904E / 0x6F4E / 0x7A0E / 0x632D"}
       - {url: "https://www.ti.com/document-viewer/lit/html/SWRA714B/GUID-5BA7CB81-55DD-485A-8BB3-87656C1415F7", supports: "Wi-SUN PHY mode table and regions (1b, 3, 4a, 5 for NA under FCC 15.247)"}
       - {url: "https://docs.sidewalk.amazon/assets/pdf/Amazon_Sidewalk_Specification-1.0-rev-A.2.pdf", supports: "independent statement of the 802.15.4 SUN FSK frame: 0x55 preamble, SFD 0x904E, PHR FCS-type and whitening bits, PN9, CRC-16 CCITT / 32-bit FCS"}
-    unverified: ["PN9 polynomial x^9 + x^5 + 1 with seed 0x1FF and the FEC / interleaver details (IEEE text not opened)", "PHR bit order on air", "lut.timing.burst_ms", "which utilities run which mode (deployment-specific)"]
+    unverified: ["the FEC and interleaver details (IEEE text not opened)", "lut.timing.burst_ms", "which utilities run which mode (deployment-specific)"]
     notes: "Corrects the existing library text, which gives +-12.5 kHz for 50 kbps: that is mode 1a (h = 0.5, Europe); the North American mode 1b uses h = 1.0, i.e. +-25 kHz. Wi-SUN FAN 1.1 adds SUN OFDM (options 1-4) on the 800 / 1200 kHz plans; OFDM bursts in 902-928 MHz from Itron Gen5 Riva and L+G are a separate (not yet researched) receiver."
 
   # ---------------------------------------------------------- 2. ssn_mesh_fhss_900
@@ -644,7 +644,7 @@ waveforms:
       - {url: "https://www.itu.int/rec/T-REC-G.9959-201501-I", supports: "data rates and symbol rates (Table 7-2), modulation / coding / separation (Table 7-4), symbol mapping, preamble lengths (Table 7-10), SOF 0xF0, EOF delimiter, MPDU fields, header types, max PSDU sizes, XOR checksum init 0xFF, CRC-16 init 0x1D0F, beam tag 0x55"}
       - {url: "https://www.silabs.com/documents/public/data-sheets/efr32zg28-datasheet.pdf", supports: "US frequencies per rate (908.42 MHz 9.6 kbps, 908.4 MHz 40 kbps, 916 MHz 100 kbps, 912 MHz O-QPSK) as reported by a search result; not opened directly"}
       - {url: "https://en.wikipedia.org/wiki/Z-Wave", supports: "USA / Canada / Mexico 908.4 and 916 MHz; S2 security"}
-    unverified: ["security command-class identifiers 0x98 / 0x9F (from a search summary of Silicon Labs / driver documentation, not an opened specification)", "regulation.us (15.249 statement from a search summary)", "lut.timing.burst_ms beam duration"]
+    unverified: ["regulation.us (15.249 statement from a search summary)", "lut.timing.burst_ms beam duration"]
     notes: "Correction to the existing library: R1 is Manchester coded, so its chip rate on air is 19.2 kbaud (G.9959 Table 7-2), not 9600; R3 frames can be up to 170 bytes."
 
   # ---------------------------------------------------------- 13. toll_iag_tdm_915

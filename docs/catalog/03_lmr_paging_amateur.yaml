@@ -334,8 +334,8 @@ waveforms:
       measurable: ["symbol rate 2400 or 4800", "4-level deviations", "FSW every 80 ms (40 ms at 9600 bps)", "LICH parity", "RAN"]
     demod:
       chain: "channelize 6.25 / 12.5 kHz -> FM discriminator -> RRC -> timing -> 4-level slicer -> 10-symbol FSW correlator (or 19-symbol preamble + FSW) -> PN9 descramble -> LICH -> depuncture + Viterbi (K=5, rate 1/2) -> CRC -> layer-3 message parse; AMBE+2 voice 4 x 72 bits per frame"
-      integrity: ["LICH: even parity over the upper bits + dibit repetition", "SACCH: CRC-6 x^6+x^5+x^2+x+1, convolutional K=5 r=1/2 (G1 = 1+D^3+D^4, G2 = 1+D+D^2+D^4), punctured to 60 bits",
-                  "FACCH1: CRC-12 x^12+x^11+x^3+x^2+x+1, same convolutional code, 144 bits", "UDCH / FACCH2: CRC-15 x^15+x^14+x^11+x^10+x^7+x^6+x^2+1, 348 bits", "CAC (trunking control): CRC-16 x^16+x^12+x^5+1"]
+      integrity: ["LICH: 7 bits (RF channel 2, functional channel 2, option 2, direction 1) and the parity of the first four, each sent as a dibit whose second bit is 1 (dsd-fme and MMDVM agree)", "SACCH: CRC-6 x^6+x^5+x^2+x+1, convolutional K=5 r=1/2 (G1 = 1+D^3+D^4, G2 = 1+D+D^2+D^4), punctured to 60 bits",
+                  "FACCH1: CRC-12 x^12+x^11+x^3+x^2+x+1, same convolutional code, 144 bits", "UDCH / FACCH2: CRC-15 x^15+x^14+x^11+x^10+x^7+x^6+x^2+1, 348 bits", "CAC (trunking control): CRC-16 x^16+x^12+x^5+1, register of ones"]
       open_fields: ["RAN (6 bits)", "LICH channel type (RCCH control, RTCH traffic, RDCH conventional, composite) and direction", "VCALL: call type, source unit ID (16 bits), destination group / unit ID (16 bits), cipher type, key ID",
                     "trunking control channel: SITE_INFO (location ID = system + site code), SRV_INFO, CCH_INFO, ADJ_SITE_INFO, VCALL_ASSGN grants", "alias / GPS in proprietary messages"]
       encryption: "Voice payload only. Clear-text indicator: the 2-bit Cipher Type field of the VCALL (and data call header) message: 00 = non-ciphered, 01 = scramble (15-bit PN key), 10 = DES, 11 = AES; followed by a 6-bit Key ID. VCALL_IV carries the IV for DES / AES."
@@ -347,7 +347,7 @@ waveforms:
       - {url: "https://www.qsl.net/kb9mwr/projects/dv/nxdn/NXDN-TS-1-A_v0103.pdf", supports: "table 2.3-1 (rates, spacing), symbol mapping and deviations (+-350/1050 and +-800/2400 Hz), roll-off 0.2, frame length 384 bits / 80 or 40 ms, preamble 0x5775FD, FSW 0xCDF59 and symbol order, scrambler x^9+x^4+1 with default register 011100100, CRC and convolutional polynomials, cipher type table 6.5-24, RAN"}
       - {url: "https://github.com/g4klx/MMDVMHost (NXDNDefines.h)", supports: "FSW bytes CD F5 90 with mask FF FF F0, field lengths LICH 16 / SACCH 60 / FACCH1 144 / FACCH2 348"}
       - {url: "https://github.com/lwvmobile/dsd-fme (src/nxdn_deperm.c, include/dsd.h)", supports: "PN9 seed 0xE4, sync symbol strings, cipher type handling"}
-    unverified: ["railroad migration status", "superframe_ms", "LICH parity coverage detail", "min_snr_db", "prevalence"]
+    unverified: ["railroad migration status", "superframe_ms", "min_snr_db", "prevalence"]
     notes: "Correction for the existing library: mod_index 0.875 only holds for the 2400 sym/s mode; the 4800 sym/s mode deviates +-2400 Hz (index 1.0). Kenwood NEXEDGE radios are common on US short lines and in transit; AAR digital channels 307-487 sit on the same 7.5 kHz grid as the analog (007-097) and splinter (107-196) channels; Florida East Coast went system-wide NXDN on 2023-10-28 (see aar_rail_voice). [erratum applied to this copy, see errata_this_file]"
 
   - id: dpmr
