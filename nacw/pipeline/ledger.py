@@ -415,10 +415,12 @@ class Entry:
         return self.in_channel(f_lo, f_hi, bin_hz, tol) and tol.wide_fragment_hz <= w < tol.fragment_max_frac * self.channel[1]
 
     def in_carrier(self, f_lo: float, f_hi: float, bin_hz: float, tol: Tolerances = TOLERANCES) -> bool:
-        """The box lies inside the occupied band of a verified licensed carrier (carrier_channel), any width."""
+        """The box lies inside the occupied band of a verified licensed carrier (carrier_channel), any width; it may run past the edge by the slack, not begin there."""
         if not carrier_channel(self):
             return False
         c, w = self.carrier
+        if f_lo >= c + 0.5 * w or f_hi <= c - 0.5 * w:      # all of it lies past the edge: a line or another emission beside the carrier (phase 19L)
+            return False
         s = max(tol.channel_slack_bins * bin_hz, CARRIER_EDGE_FRAC * w)
         return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s
 

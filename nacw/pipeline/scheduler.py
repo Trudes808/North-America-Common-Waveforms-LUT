@@ -408,6 +408,9 @@ def ladder_waveforms(t: Track, best, matches: list, rate: float, max_protocols: 
     return protos[:max_protocols]
 
 
+IN_BOX_MIN = 0.3               # an event lies in a box when the two share this much of the narrower one's width
+
+
 def _channelized(obj) -> bool:
     """A stage that places its waveform on a channel of its own: a raster / set / fixed centre rule, or its own
     `centres()` (Wi-Fi's 20 MHz channels, LTE's carriers on the 100 kHz raster) rather than the box centre."""
@@ -499,7 +502,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages)
         self._sib_tries: dict[tuple, tuple] = {}     # (an entry's waveform, coexisting waveform) -> (found, tried)
         self._follow_queue: dict[str, float] = {}    # confirmed entry with identity fields still empty -> stream time due
         self._records = {x["id"]: x for x in library.get("entries", []) if "id" in x}   # library records by id (+ seen in decisions)
-        self.stats = {k: 0 for k in ("detections", "explained", "joined", "new_entries", "measured", "merged_into_entry",
+        self.stats = {k: 0 for k in ("found_beside_box", "detections", "explained", "joined", "new_entries", "measured", "merged_into_entry",
                                       "merged_pending", "attempts", "verified", "confirmed", "settled", "parked", "children_dropped",
                                       "spot_checks", "spot_ok", "spot_other", "spot_new", "spot_suspect", "spot_verify_runs",
                                       "spot_verify_weak", "spot_verify_opens", "spot_false_opens", "rechecks", "reopened", "deferred",
@@ -1766,6 +1769,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages)
         view, win_s, own, ids = best_win
         for v in cl.verify if self._evidence.get(eid) else ():
             self._ask_places(v.waveform_id, v, view, self._evidence[eid][-1].src_t0, e.look)
+        if cl.level >= Level.VERIFIED:
+            self._in_its_box(e, cl)
         if cl.level >= Level.VERIFIED and self._evidence.get(eid):
             self._own_result(cl, view, self._evidence[eid][-1].src_t0, e.look)      # phase 17A: not the receiver's image of another emission
         if cl.level >= Level.VERIFIED:
@@ -1780,6 +1785,36 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages)
             self._next_ok[eid] = self.now + self.cfg.backoff_s * 2 ** k
             return
         self._park(e, "attempts failed: " + (e.attempts[-1].get("waveforms") or "nothing tried"))
+
+    def _in_its_box(self, e: Entry, cl) -> None:
+        """An attempt's result without what it found outside the entry's boxes (phase 19L). A verifier without channels of its own (uplinks, narrow channels) reads
+        a band wider than the box, and what it finds beside it says nothing of the box: a 57 MHz box was called an NR uplink for seven resource blocks 11 MHz below it. As in file
+        mode (attribution) the bound is that of the events in the box, with the whole search paid for. A cell's block may lie beside a piece of its carrier: not asked."""
+        from .attribution import freq_overlaps, restrict_demod, restrict_verify
+        from .confidence import ladder
+        w = cl.waveform_id
+        ver = registry.verifier(w)
+        if ver is None or _channelized(ver) or w in CARRIER_MAX_HZ or getattr(ver, "evidence_form", "") != "events":
+            return
+        inside = lambda x: any(freq_overlaps(x.f_lo, x.f_hi, fp.f_lo, fp.f_hi, IN_BOX_MIN) for fp in e.footprints)                  # noqa: E731
+        i = next((i for i in reversed(range(len(cl.verify))) if cl.verify[i].waveform_id == w and cl.verify[i].events), None)
+        j = next((j for j in reversed(range(len(cl.demod))) if cl.demod[j].waveform_id == w and cl.demod[j].events), None)
+        v, d = cl.verify[i] if i is not None else None, cl.demod[j] if j is not None else None
+        if all(inside(x) for r in (v, d) if r is not None for x in r.events):
+            return
+        v2 = restrict_verify(v, [x for x in v.events if inside(x)], "in the box") if v is not None else None
+        d2 = restrict_demod(d, [x for x in d.events if inside(x)], "in the box") if d is not None else None
+        level, conf, why = ladder(0.0, v2, d2)
+        if v2 is not None:
+            cl.verify[i] = v2
+        if d2 is not None:
+            cl.demod[j] = d2
+        if level >= cl.level:
+            return
+        cl.level, cl.confidence, cl.evidence, cl.integrity_bits = level, conf, why, float(d2.integrity_bits) if d2 is not None and d2.ok else 0.0
+        if level < Level.VERIFIED:
+            self.stats["found_beside_box"] += 1
+            cl.level, cl.confidence, cl.evidence = Level.DETECTED, 0.0, f"{w} found beside the box, not in it"
 
     def _more_signal(self, e: Entry, last_window_s: float) -> bool:
         ev = self._evidence.get(e.eid, [])
