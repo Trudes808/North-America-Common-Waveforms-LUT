@@ -8,14 +8,17 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py); the measuring is n
   the bound    k pairs at the wanted spacing where chance makes c of them: c^k / k!, times the spacings asked (1 or 3). c is what the same signal shows at all the other
                spacings of 8 to 60 us (at least one pair in them is assumed), so noise peaks and unrelated pulses, however many, are counted as they are. Two
                pairs of a quiet channel are worth 10^-3.1 to 10^-3.6, three 10^-5.3 to 10^-5.8.
-  conditions   ten times as many pairs as at the other spacings: the chance count takes them for evenly spread, and a sweep or a train half lost in noise does not spread them evenly;
-               silence 6 us before and after each pulse (a third of its power at most in the median: a longer pulse breaks up into maxima); no third pulse one spacing further, for at least 70 % of the pairs at the spacing (a train of that interval, some of its pulses lost in noise); pulses 1.5 to 5.5 us wide in the median (3.5 +- 0.5 us, measured from 10 dB); their
-               carrier within 60 kHz of the channel's centre in the median (a skirt or a neighbour's splatter is not); six pairs and more must not come at one
-               constant interval (a radar's double pulse), except at 1350 a second (a beacon keying its identification); and the pulses must not follow each
-               other at multiples of the spacing (`train`: a spread-spectrum clock sweeps across the channel every 28 to 36 us)
+  conditions   * ten times as many pairs as at the other spacings: the chance count takes those for evenly spread, and a sweep, or a train half lost in noise, does not
+                 spread them evenly
+               * silence 6 us before and after each pulse (a third of its power at most, in the median): a longer pulse breaks up into maxima
+               * no third pulse one spacing further, for 70 % of the pairs; pulses not at multiples of the spacing (`train`: a spread-spectrum clock crosses the
+                 channel every 28 to 36 us); six pairs and more not at one constant interval (a radar's double pulse), but for 1350 a second (a beacon that keys its
+                 identification)
+               * pulses 1.5 to 5.5 us wide in the median (3.5 +- 0.5 us, read from 10 dB on); their carrier within 60 kHz of the channel's centre in the median, and
+                 60 kHz / sqrt(k) more for the reading
 
 Two pulses 12 us apart at irregular instants on a 1 MHz channel are all that DME has: there is no check, and VERIFIED is the ceiling. An emitter that is not
-DME and sends just that would verify. An interrogator sends 5 to 150 pairs a second, a beacon 700 and more: the rate tells which (`variant`).
+DME and sends just that would verify. Spacing and channel say who sends: an interrogator (5 to 150 pairs a second each) or a beacon (700 and more).
 """
 from __future__ import annotations
 
@@ -38,7 +41,6 @@ TRAIN_DB = 9.5                      # pulses asked whether they make a train
 BESIDE_MAX = 0.35
 STANDS_OUT = 10.0                   # the wanted spacing over the others: 100 and more for the transmitters here, 3 to 4 for sweeping clocks and trains half lost in noise
 OCCUPIED_HZ = 0.5e6
-BEACON_PPS = 500.0
 KIND = {"air X": "interrogator (X channel)", "air Y": "interrogator (Y channel)", "ground X": "ground beacon (X channel)", "ground Y": "ground beacon (Y channel)"}
 
 
