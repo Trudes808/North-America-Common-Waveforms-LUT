@@ -36,7 +36,7 @@ AIR_HZ = (1025e6, 1150e6)
 WIDTH_US = (1.5, 5.5)
 CARRIER_HZ = 60e3
 ALONE_MIN = 0.7
-TRAIN_MAX = 0.6
+TRAIN_MAX, TRAIN_FEW = 0.35, 1.6     # the best of the intervals tried: 0.21 to 0.28 for hundreds of irregular pulses, up to 0.63 for eight; 0.95 and more for a train that is all there
 TRAIN_DB = 9.5                      # pulses asked whether they make a train
 BESIDE_MAX = 0.35
 SWEEP_HZ, SWEEP_READ_HZ = 15e3, 200e3      # the carrier's move within a pulse: none in DME; the median over k pairs of 11 dB is read to within 200 kHz / sqrt(k) in 99 of 100 cases
@@ -66,16 +66,16 @@ def regular(t: np.ndarray) -> float | None:
     return m if np.mean(np.abs(d - m) < 1.5e-6) > 0.5 else None
 
 
-def train(t: np.ndarray, spacing_us: float) -> float:
+def train(t: np.ndarray, spacing_us: float) -> tuple[float, int]:
     """How far the pulses (t, s) belong to one train whose interval is near the spacing: over the distances of neighbours up to 30 intervals apart the share that is a whole
-    number of intervals within a tenth, for the best interval within 3 %. 0.2 to 0.35 for irregular pulses; 0 with too few of them. The two pulses of a pair are not asked. A clock that sweeps across
+    number of intervals within a tenth, for the best interval within 3 %. About 0.25 for many irregular pulses, more by chance for few; 0 with fewer than 8. And how many distances there were. The two pulses of a pair are not asked. A clock that sweeps across
     the channel makes such a train, some of its pulses lost."""
     d = np.diff(t) * 1e6 / spacing_us
     d = d[(d > 1.5) & (d < 30.0)]
     if len(d) < 8:
-        return 0.0
+        return 0.0, len(d)
     x = d[None, :] / np.linspace(0.97, 1.03, 121)[:, None]
-    return float((np.abs(x - np.round(x)) < 0.1).mean(axis=1).max())
+    return float((np.abs(x - np.round(x)) < 0.1).mean(axis=1).max()), len(d)
 
 
 class DmeVerifier(Verifier):
@@ -152,8 +152,8 @@ class DmeVerifier(Verifier):
         sweep = float(np.median(p.sweep[two]))
         if abs(sweep) > SWEEP_HZ + SWEEP_READ_HZ / math.sqrt(k):
             bad.append(f"the carrier moves by {sweep / 1e3:+.0f} kHz within a pulse")
-        tr = train(p.t[p.p >= 10 ** (TRAIN_DB / 10)], s)
-        if tr > TRAIN_MAX:
+        tr, nd = train(p.t[p.p >= 10 ** (TRAIN_DB / 10)], s)
+        if tr > TRAIN_MAX + TRAIN_FEW / math.sqrt(max(nd, 1)):
             bad.append(f"{100 * tr:.0f} % of the pulses follow each other at multiples of the spacing")
         if r is not None and abs(1.0 / r - pp.IDENT_HZ) > 5.0:
             bad.append(f"pairs at a constant interval of {r * 1e6:.1f} us")
