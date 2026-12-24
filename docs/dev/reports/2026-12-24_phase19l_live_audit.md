@@ -98,3 +98,51 @@ Boxes that are handed verified or confirmed (band / frequency / time-only), agai
 - **Where the evidence lies.** The entry's channel or carrier covers less than half of the box in 1,629 / 978 / 1,652 boxes (12.5 kHz trunked channels in detector columns of 60 kHz and more, mostly) and none of it in 97 / 90 / 85.
 - **What the plug-in's fields say.** `label` "~name": an estimate from the channel's entry. `level`: how far the *entry* got. `waveform`, `identity`, `payload`: the entry's. `also`: other waveforms on the channel. `final`: no work pending. `docs/ARGUS_BRIDGE.md` says so, but
   the word "confirmed" stands in a record about a box, and nothing in the record says whether anything in the box was looked at. **A reader can be misled, and a labelling tool that keeps boxes at "confirmed" as ground truth would keep some 4 % with a wrong name and 29 to 31 % with an unproven one.**
+
+## Part 2: the fixes
+
+### 2.1 The NR block averaged in the live loop
+
+`nacw/pipeline/live_average.py`: file mode's search (`core/nr/accumulate.py`, the same bound, every position paid for) as live work, for the records `cell_cband_tdd` (3700-3980 MHz) and `cell_2500_tdd` (2496-2690 MHz) only. In 3450-3550 MHz nothing is averaged: no
+position is ever listed there, and a test holds that.
+- *When*: a second of the band is there, and the ordinary windows have been looked at; behind first looks, attempts and first probes, before descriptions and repeated probes. A position again after 10 s.
+- *How*: 32 MHz of the band are cut once; then at most eight positions an item, as many as the credit pays for.
+- *After a find*: the edges between the band's carriers are placed again, by file mode's 16 windowed frames over the second (a scan's eight unwindowed ones put the guard at 3817 and 3845 MHz instead of 3840), and the box shapes and labels a neighbour had been given are
+  given to the new carrier, labels already written included.
+- *Snippets*: in both modes, for positions whose whole block one delivered snippet at a time held for a quarter of the second. On noise cut into random snippets the bound stays a bound (124 positions with ragged cuts and 31 with wide ones: lowest -1.6).
+- It never confirms, and its entry is not spot-checked: the ordinary verifier does not see such a carrier.
+
+AVERAGE_TABLE
+
+### 2.2 FM at 95.1 MHz: a station; file mode is the one that misses it
+
+*Why the two differ.* File mode drops every FM find within 400 kHz of a station 8 dB stronger, and does not even look at a channel weaker than its neighbour (`_fm_centres`, `FM_SKIRT_DB`). The live loop (11L) compares the programmes instead. The window, accumulation and the
+47 CFR 73 condition of 17V are the same in both.
+
+*Which is right.* Four N320 recordings of two days, 95.1 MHz against its neighbours and against empty channels (91.5, 98.5, 101.1, 106.5 MHz):
+
+| | 95.1 MHz | the empty channels | 94.9 MHz (the strong station's slope) |
+|---|---|---|---|
+| spectrum across the channel | a hump centred on 95.1 MHz, 2.1 to 2.6 dB, in all four | flat, 0.2 to 1.7 dB, at no fixed place | falls from one side |
+| strongest line within 10 Hz of 19 kHz, 2 ln L | 47, 40 (November 10), 14, 8 (November 3; weaker reception, one of them 0.5 s) | 5 to 9 | 4 to 29 |
+| where it lies | 19000.03, 19000.31, 19000.04, 19000.08 Hz | anywhere from 18990 to 19009 | |
+| audio against the stations 400 kHz away | 0.005 to 0.037 (unrelated programmes: up to 0.07 over a second) | | 0.22 against 94.7 MHz |
+
+A skirt has no hump of its own and carries the strong station's programme; an empty channel has no steady line. 92.9, 95.9 and 98.9 MHz show the same, stronger. **So the live loop is right, nothing is changed there, and 18I's "probably false" is withdrawn.**
+
+*Making the two agree* means changing file mode, which this package may not. The change is small and tried (`<s>/filemode_fm.patch`: the live loop's peak rule and programme comparison in `emitters.py`): on the two 50 MSps FM looks file mode then has 92.9, 95.1 and 95.9 MHz verified in the
+sweep look, and 1 of 2,356 boxes changes (an open one becomes FM, confirmed). I recommend it; it needs the reviewer's word.
+
+### 2.3 What part 1 found
+
+| finding | change |
+|---|---|
+| LTE-M (2) | `core/lte/lte_m.py`: the repetition statistic is also taken at four sets of places without a copy. Where those are below 10^-3 themselves it says nothing; else only what the copies' places give beyond them counts. A repeated PBCH still verifies (synthetic, below 10^-100). A verifier's change: `lte_m` in file mode uses it too |
+| uplinks beside their box (3) | `scheduler._in_its_box`: a waveform without channels of its own counts for an entry by its events inside the entry's boxes, with file mode's functions. Cells are not asked: a block may lie beside a piece of its carrier |
+| lines beside a carrier (5) | `Entry.in_carrier`: a box that begins past the edge is no piece, whatever the slack |
+| what a box is told (1) | every box says what its label rests on (`live_basis.py`; `basis` in the plug-in's records, `labels.jsonl` and the sidecars): *these samples*, *a packet in the box*, *the carrier*, *the channel*. And a packet a search finds in a box takes the box to its own entry when nothing of the entry it had been given was found in it |
+| boxes left open (6) | `StreamLoop.changes()` also looks at entries that are gone |
+
+In time-only mode no box is said to hold a packet: ARGUS drops the detector's times there and the loop measures them again; packets put into boxes by those times were wrong more often than right (27 boxes against 14 in a first version).
+
+AFTER_TABLES
