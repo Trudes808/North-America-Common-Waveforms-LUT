@@ -45,12 +45,13 @@ from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 
 from ..core import registry
+from ..core.annotation import basis_of, figure, label_type
 from ..core.sigmf_io import ESTIMATE_PREFIX
 from ..core.types import DemodResult, Event, Level, VerifyResult
 from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
 from .attribution import (PAD_BINS, PAD_ROWS, TIME_EPS, Support, _intersect, _merge, freq_overlaps, own_channel_payload,
                           restrict_demod, restrict_verify)
-from .confidence import CANDIDATE_CONF_CAP, ladder
+from .confidence import CANDIDATE_CONF_CAP, bound, ladder
 from .windows import pay
 
 HOW_OWN = "own events"
@@ -164,9 +165,12 @@ class BoxLabel:
     payload: str = "not_attempted"                    # the payload state / encryption the box's demodulator read
     encryption: str = ""
     linked: dict = field(default_factory=dict)        # identity-linked: {"waveform", "known", "events"}
+    log10_pfa: float | None = None                    # the false-alarm bound behind the level, from verified up (phase 20A)
 
     def row(self, capture: str, track_label: str, track_level: str) -> dict:
         r = self.region
+        level = self.level.name.lower()
+        sure = self.level >= Level.VERIFIED
         return {"capture": capture, "track": self.track, "box": self.box, "frame": r.frame, "t0_s": round(r.t0, 7),
                 "t1_s": round(r.t0 + r.dur, 7), "f_lo_hz": round(r.f_lo, 1), "f_hi_hz": round(r.f_hi, 1), "label": self.label,
                 "level": self.level.name.lower(), "confidence": round(self.confidence, 4) if self.level > Level.DETECTED else "",
@@ -175,7 +179,9 @@ class BoxLabel:
                 "contains": contains_text(self.contains), "cover": round(self.cover, 3) if self.level > Level.DETECTED else "",
                 "covers": ";".join(f"{w}:{c:.3f}" for w, c in sorted(self.covers.items())),
                 "track_label": track_label, "track_level": track_level,
-                "annotation": r.ann_index if getattr(r, "ann_index", None) is not None else ""}
+                "annotation": r.ann_index if getattr(r, "ann_index", None) is not None else "",
+                "label_type": label_type(self.label), "basis": basis_of(self.how, level, self.entry),       # phase 20A: core.annotation's words
+                "log10_pfa": x if sure and (x := figure(self.log10_pfa)) is not None else "", "integrity_bits": (figure(self.bits) if sure else 0) or ""}
 
 
 def written(label: str, level: Level) -> str:
@@ -648,6 +654,7 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
     kinds = {e.kind for e in (v.events if v is not None and v.events else []) + (d.events if d is not None and d.events else []) if e.kind}
     b.evidence = f"{n_ev} own {next(iter(kinds)) if len(kinds) == 1 else 'event'}{'s' if n_ev != 1 else ''}; {why}"
     b.linked = linked
+    b.log10_pfa = bound(v, d)
     if d is not None and d.ok:
         b.bits = float(d.integrity_bits)
         b.payload = d.payload.value if hasattr(d.payload, "value") else str(d.payload)

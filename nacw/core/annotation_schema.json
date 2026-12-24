@@ -1,0 +1,485 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "title": "nacw SigMF extension: labelled detections",
+ "version": "1.0.0",
+ "description": "SigMF metadata whose annotations carry the labels of the nacw classifier. Text and examples: docs/ANNOTATIONS.md. Keys of other namespaces (core:, argus:, wfgt:) are allowed and only partly described. `nacw check-annotations` checks this schema and the rules between fields.",
+ "type": "object",
+ "required": [
+  "global",
+  "annotations"
+ ],
+ "properties": {
+  "global": {
+   "type": "object",
+   "description": "the SigMF global object",
+   "properties": {
+    "core:extensions": {
+     "description": "declares {name: nacw, version, optional: true}"
+    },
+    "nacw:run": {
+     "$ref": "#/$defs/run"
+    }
+   },
+   "required": [
+    "core:extensions",
+    "nacw:run"
+   ]
+  },
+  "captures": {
+   "type": "array",
+   "description": "as in the recording",
+   "items": {
+    "type": "object"
+   }
+  },
+  "annotations": {
+   "type": "array",
+   "description": "the detector's boxes, and the regions the tool added",
+   "items": {
+    "type": "object"
+   }
+  }
+ },
+ "$defs": {
+  "level": {
+   "type": "string",
+   "enum": [
+    "detected",
+    "candidate",
+    "verified",
+    "confirmed"
+   ],
+   "description": "how far the evidence goes: detected (nothing named), candidate (stage 1 or a rule: a best guess), verified (the waveform's signature was found), confirmed (demodulated, an integrity check passed)"
+  },
+  "annotation": {
+   "type": "object",
+   "description": "a detection or an added region; required of every annotation with frequency edges",
+   "properties": {
+    "core:sample_start": {
+     "type": "integer",
+     "description": "first sample of the region",
+     "minimum": 0
+    },
+    "core:sample_count": {
+     "type": "integer",
+     "description": "samples in it",
+     "minimum": 0
+    },
+    "core:freq_lower_edge": {
+     "type": "number",
+     "description": "Hz"
+    },
+    "core:freq_upper_edge": {
+     "type": "number",
+     "description": "Hz"
+    },
+    "core:label": {
+     "type": "string",
+     "description": "signal | ~name (an estimate; ~A|B: a tie) | name (confirmed)",
+     "minLength": 1
+    },
+    "argus:detector_label": {
+     "type": "string",
+     "description": "the label the annotation came in with"
+    },
+    "nacw:label_type": {
+     "type": "string",
+     "description": "unknown: the tool names nothing; soft: an estimate (best guess or verified); hard: confirmed by a decode",
+     "enum": [
+      "unknown",
+      "soft",
+      "hard"
+     ]
+    },
+    "nacw:level": {
+     "$ref": "#/$defs/level"
+    },
+    "nacw:confidence": {
+     "type": "number",
+     "description": "a score that orders labels within a level. NOT a measured probability of being right: a best guess has the matcher's score or its rule's fixed value (at most 0.95), verified 0.95 to 0.99 from the false-alarm bound, confirmed 1.0",
+     "minimum": 0,
+     "maximum": 1
+    },
+    "nacw:basis": {
+     "type": "string",
+     "description": "where the label comes from. none: no label: nothing was found, or only contents that do not fill the region (nacw:contains); decoded_here: frames decoded inside this region passed their integrity check; matched_here: the waveform's signature was found inside this region; identity_elsewhere: frames in this region carry an identity (of a network or a link) that is confirmed elsewhere in the recording; emission_slice: a slice of an always-on emission that was verified or confirmed over a span that contains this region; emitter_inside: emitters found by the channel search under this region hold most of its power; emitter_piece: the region lies inside the band of an always-on emitter; channel_entry: live loop: what the ledger knows of the channel this detection lies on; track_band: evidence anywhere in the band of the region's track, over the whole recording (--band-evidence only); track_estimate: the label of the track (the boxes grouped by frequency) this region belongs to, as an estimate; parameter_match: the measured parameters of the region fit a record of the library; rule_band_timing: rule: a burst of fitting width and length in a band licensed to, or shared by, known services; rule_clock_line: rule: a line of a clock whose source is not known; rule_receiver_line: rule: a line of the receiver itself; rule_receiver_image: rule: the receiver's mirror image of a stronger emission",
+     "enum": [
+      "none",
+      "decoded_here",
+      "matched_here",
+      "identity_elsewhere",
+      "emission_slice",
+      "emitter_inside",
+      "emitter_piece",
+      "channel_entry",
+      "track_band",
+      "track_estimate",
+      "parameter_match",
+      "rule_band_timing",
+      "rule_clock_line",
+      "rule_receiver_line",
+      "rule_receiver_image"
+     ]
+    },
+    "nacw:own_evidence": {
+     "type": "boolean",
+     "description": "true: something decoded or matched inside this region carries the label"
+    },
+    "nacw:source": {
+     "type": "string",
+     "description": "detector: the box came in; emitter_search, split: a region the tool added",
+     "enum": [
+      "detector",
+      "emitter_search",
+      "split"
+     ]
+    },
+    "nacw:detections": {
+     "type": "string",
+     "description": "the detector output a box was made from when the recording had no annotation for it: masks:<model> or snippets"
+    },
+    "nacw:waveform": {
+     "type": "string",
+     "description": "waveform id behind a verified or confirmed label"
+    },
+    "nacw:entry": {
+     "type": "string",
+     "description": "id of the library record; in the live loop's sidecars the ledger entry (or empty)"
+    },
+    "nacw:log10_pfa": {
+     "type": "number",
+     "description": "log10 of the bound on the probability that noise or another signal gives this evidence, the search paid for",
+     "maximum": 0
+    },
+    "nacw:integrity_bits": {
+     "type": "number",
+     "description": "check bits that passed, net of the search; 24 or more confirm",
+     "minimum": 0
+    },
+    "nacw:payload": {
+     "type": "string",
+     "description": "state of the payload, never its content",
+     "enum": [
+      "not_attempted",
+      "clear",
+      "encrypted",
+      "encrypted_inferred",
+      "scrambled",
+      "proprietary",
+      "none",
+      "unknown"
+     ]
+    },
+    "nacw:encryption": {
+     "type": "string",
+     "description": "the protocol's own indicator as read, or why it was inferred",
+     "maxLength": 200
+    },
+    "nacw:also": {
+     "type": "array",
+     "description": "other waveforms at verified or above in the region (waveform ids; labels in the live loop's sidecars)",
+     "items": {
+      "type": "string"
+     }
+    },
+    "nacw:contains": {
+     "type": "array",
+     "description": "waveforms whose events lie in the region but do not fill it",
+     "items": {
+      "type": "object",
+      "description": "",
+      "properties": {
+       "waveform": {
+        "type": "string",
+        "description": "waveform id"
+       },
+       "level": {
+        "$ref": "#/$defs/level"
+       },
+       "events": {
+        "type": "integer",
+        "description": "events of it",
+        "minimum": 0
+       }
+      },
+      "required": [
+       "waveform",
+       "level"
+      ]
+     }
+    },
+    "nacw:evidence": {
+     "type": "string",
+     "description": "one line for a reader",
+     "maxLength": 240
+    },
+    "nacw:box": {
+     "type": "object",
+     "description": "the box's row in lut_boxes.csv",
+     "properties": {
+      "box": {
+       "type": "integer",
+       "description": "number within its track",
+       "minimum": 0
+      },
+      "how": {
+       "type": "string",
+       "description": "the free text behind nacw:basis"
+      },
+      "own_events": {
+       "type": "integer",
+       "description": "events of the waveform in the box",
+       "minimum": 0
+      },
+      "evidence": {
+       "type": "string",
+       "description": "as nacw:evidence"
+      },
+      "also": {
+       "type": "array",
+       "description": "as nacw:also, with levels",
+       "items": {
+        "type": "object",
+        "description": "",
+        "properties": {
+         "waveform": {
+          "type": "string",
+          "description": "waveform id"
+         },
+         "level": {
+          "$ref": "#/$defs/level"
+         }
+        },
+        "required": [
+         "waveform",
+         "level"
+        ]
+       }
+      }
+     },
+     "required": [
+      "how",
+      "own_events"
+     ],
+     "additionalProperties": false
+    },
+    "nacw:track": {
+     "type": "object",
+     "description": "the row of the box's track in lut_regions.csv: the label of the boxes grouped by frequency, which need not be the box's",
+     "properties": {
+      "track": {
+       "type": "integer",
+       "description": "track number"
+      },
+      "label": {
+       "type": "string",
+       "description": "its label"
+      },
+      "level": {
+       "$ref": "#/$defs/level"
+      }
+     },
+     "required": [
+      "track",
+      "label"
+     ]
+    },
+    "nacw:emitters": {
+     "type": "array",
+     "description": "emitters whose channel overlaps the box; each has an annotation of its own with the same edges",
+     "items": {
+      "type": "object",
+      "description": "",
+      "properties": {
+       "waveform": {
+        "type": "string",
+        "description": "waveform id"
+       },
+       "label": {
+        "type": "string",
+        "description": "as core:label"
+       },
+       "level": {
+        "$ref": "#/$defs/level"
+       },
+       "f_lo": {
+        "type": "number",
+        "description": "Hz"
+       },
+       "f_hi": {
+        "type": "number",
+        "description": "Hz"
+       }
+      },
+      "required": [
+       "waveform",
+       "label",
+       "level",
+       "f_lo",
+       "f_hi"
+      ],
+      "additionalProperties": false
+     }
+    },
+    "nacw:emitter": {
+     "type": "object",
+     "description": "only with source emitter_search",
+     "properties": {
+      "part": {
+       "type": "string",
+       "description": "its row in lut_emitters.csv"
+      },
+      "fc_hz": {
+       "type": "number",
+       "description": "carrier or channel centre, Hz"
+      },
+      "found_by": {
+       "type": "string",
+       "description": "search | search over the whole recording | track <n>: settled there without a search"
+      },
+      "channels_tried": {
+       "type": "integer",
+       "description": "paid for in the bound and the bits",
+       "minimum": 1
+      }
+     },
+     "required": [
+      "part",
+      "fc_hz",
+      "found_by",
+      "channels_tried"
+     ],
+     "additionalProperties": false
+    },
+    "nacw:split": {
+     "type": "object",
+     "description": "only with source split",
+     "properties": {
+      "part": {
+       "type": "string",
+       "description": "its row in lut_regions.csv, <track>.<k>"
+      },
+      "of_track": {
+       "type": "integer",
+       "description": "the track that was split"
+      }
+     },
+     "required": [
+      "part",
+      "of_track"
+     ],
+     "additionalProperties": false
+    },
+    "nacw:alternatives": {
+     "type": "array",
+     "description": "a stage-1 tie (band-only look-up; the classifier has it in nacw:track)",
+     "items": {
+      "type": "object"
+     }
+    },
+    "nacw:level_text": {
+     "type": "string",
+     "description": "live loop: the level in its own words",
+     "enum": [
+      "open detection",
+      "best guess",
+      "verified",
+      "confirmed"
+     ]
+    },
+    "nacw:final": {
+     "type": "boolean",
+     "description": "live loop: no work is pending for the label"
+    },
+    "nacw:identity": {
+     "type": "object",
+     "description": "live loop: codes of infrastructure (loop.LABEL_IDENTITY)",
+     "properties": {}
+    }
+   },
+   "required": [
+    "core:sample_start",
+    "core:sample_count",
+    "core:freq_lower_edge",
+    "core:freq_upper_edge",
+    "core:label",
+    "nacw:label_type",
+    "nacw:level",
+    "nacw:basis",
+    "nacw:own_evidence",
+    "nacw:source"
+   ],
+   "x-closed-namespace": true
+  },
+  "run": {
+   "type": "object",
+   "description": "what wrote the labels",
+   "properties": {
+    "schema": {
+     "type": "string",
+     "description": "version of this schema",
+     "const": "1.0.0"
+    },
+    "tool": {
+     "type": "string",
+     "description": "command"
+    },
+    "version": {
+     "type": "string",
+     "description": "package version"
+    },
+    "commit": {
+     "type": "string",
+     "description": "source commit; a + means changed files"
+    },
+    "library": {
+     "type": "object",
+     "description": "the waveform library",
+     "properties": {
+      "name": {
+       "type": "string",
+       "description": "folder or file name"
+      },
+      "records": {
+       "type": "integer",
+       "description": "records in it"
+      },
+      "sha256": {
+       "type": "string",
+       "description": "first 12 digits of the hash of its records"
+      }
+     },
+     "required": [
+      "name",
+      "records",
+      "sha256"
+     ]
+    },
+    "engine": {
+     "type": "object",
+     "description": "measurement, stages, ladder, arrays",
+     "properties": {}
+    },
+    "options": {
+     "type": "object",
+     "description": "the options that can change a label",
+     "properties": {}
+    },
+    "date": {
+     "type": "string",
+     "description": "UTC; a later run that gives the same file leaves it"
+    }
+   },
+   "required": [
+    "schema",
+    "tool",
+    "version",
+    "library",
+    "engine",
+    "options",
+    "date"
+   ],
+   "additionalProperties": false
+  }
+ }
+}

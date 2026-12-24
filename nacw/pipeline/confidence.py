@@ -70,3 +70,12 @@ def ladder(candidate_conf: float, ver: VerifyResult | None, dem: DemodResult | N
         lp, why = min(bounds)
         return Level.VERIFIED, verified_confidence(lp), f"verified by {why}, log10 Pfa {lp:.1f}"
     return Level.CANDIDATE, candidate_confidence(candidate_conf), "candidate"
+
+
+def bound(ver: VerifyResult | None, dem: DemodResult | None) -> float | None:
+    """The false-alarm bound behind a level the ladder gave: the signature's; where nothing confirmed, that of a weak check when it is the smaller
+    one (as `ladder` takes it for the confidence)."""
+    ps = [ver.log10_pfa] if ver is not None and ver.verified and ver.log10_pfa is not None else []
+    if not is_confirmed(dem) and (p := demod_log10_pfa(dem)) is not None and p <= VERIFY_MAX_LOG10_PFA:
+        ps.append(p)
+    return min(ps, default=None)
