@@ -2,7 +2,7 @@
 them from their ground-truth boxes (detector bypassed, decoders on), and score labels and descriptor verification per
 entry.
 
-Expected, on the 189 captures of the corrected library (seed 1, 3 draws, 1 s, SNR 10-30 dB): the stage-1 columns of
+Expected, on the 204 captures (189 of the corrected library and, since wave 3C, 15 made from test transmitters by `synth_more`, which the pre-ladder file does not hold; seed 1, 3 draws, 1 s, SNR 10-30 dB): the stage-1 columns of
 every track equal tests/data/lut_synth_regions_corrected.csv (the pre-ladder run of the corrected library: SDW summary
 of every track; entry, verified and contradicting fields of the tracks without a stage-2/3 result in either run),
 every track equals the evidence-ladder baseline tests/data/lut_synth_regions_ladder.csv (label, level, confidence,
