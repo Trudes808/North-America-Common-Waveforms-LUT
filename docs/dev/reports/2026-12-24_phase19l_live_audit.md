@@ -117,7 +117,7 @@ position is ever listed there, and a test holds that.
 | carriers known | 3709.92 and 3809.28 MHz confirmed | the same, and 3851.04 MHz verified in all three modes: log10 Pfa -25.8 / -22.1 / -25.1 over 115 positions (file mode: -23.7), after 1.0 s of stream |
 | edges, MHz | 3809.28: 3799.9 to 3859.3 | 3799.7-3799.9 to 3839.9-3840.1, then 3851.04 to 3900 |
 | the 71 boxes between 3840 and 3859 MHz (the brief's 46 are among them) | "confirmed", from 3809.28 MHz | all 71 name 3851.04 MHz, verified |
-| open or guessed boxes, of 249 (`band`) | 78 | 0 |
+| open or guessed boxes: 249 in `band`, 253 in the others | 78 / 81 / 77 | 0 / 0 / 0 |
 
 The carrier is also found in the 3800-4000 MHz look and in both X410 looks that hold it. Nothing false was found: on the six looks of the two bands and on the noise scenes no other position verified.
 
@@ -164,35 +164,35 @@ In time-only mode no box is said to hold a packet: ARGUS drops the detector's ti
 | of these equal, at their level | 942 | 834 | 857 |
 | gone | LTE-M 2137.5 MHz (2), the uplink beside its box (1) | the same and the LTE uplink (4) | 3 |
 | new | 3851.04 MHz in four looks | in three | in two |
-| boxes told verified or confirmed | 18,440 -> 18,666 | 16,292 -> 16,382 | 16,614 -> 16,633 |
+| boxes told verified or confirmed | 18,440 -> 18,675 | 16,292 -> 16,391 | 16,614 -> 16,650 |
 | ... where file mode decoded another waveform | 837 -> 754 | 652 -> 585 | 717 -> 705 |
-| boxes of a carrier that lie wholly past its edge | 61 -> 9 | 55 -> 13 | 50 -> 0 |
+| boxes of a carrier that lie wholly past its edge | 61 -> 0 | 55 -> 6 | 50 -> 0 |
 
-**Every entry part 1 judged true is there, at its level.** The 9 and 13 boxes that are left lie beside a narrower edge than the one their label was given by: the carrier at 3709.92 MHz is measured again after a find and ends at 3700.9 instead of 3700.0 MHz. All of them are its own.
+**Every entry part 1 judged true is there, at its level.** The 6 boxes left lie in the X410's second geometry on snippets, where the block at 3851 MHz was not found: they name 3809.28 MHz, with the basis "the channel".
 
-Boxes a found packet took to another entry, judged by file mode: 95 went from another waveform's name to the right one and 13 the other way (`band`); 75 and 8 (frequency mode).
+Boxes whose label changed, judged by file mode: 98 went from another waveform's name to the right one and 13 the other way (`band`); 79 and 8 in frequency mode, 12 and 0 in time-only mode.
 
 What `basis` is worth, over the same looks (share of the boxes with it):
 
 | basis | boxes, band / frequency / time-only | file mode finds the waveform in the box, verified or better | it decodes another one there |
 |---|---|---|---|
 | a packet in the box | 1,155 / 1,250 / - | 75 / 76 % | 3.2 / 3.4 % |
-| the carrier | 6,616 / 5,352 / 5,376 | 98 / 100 / 99 % (its always-on carrier or a piece of it) | 0 |
-| the channel | 10,895 / 9,779 / 11,254 | 45 / 46 / 47 % | 6.6 / 5.5 / 6.2 % |
+| the carrier | 6,661 / 5,392 / 5,415 | 98 / 100 / 99 % (its always-on carrier or a piece of it) | 0 |
+| the channel | 10,859 / 9,748 / 11,232 | 45 / 46 / 47 % | 6.6 / 5.5 / 6.3 % |
 
 ![3851.04 MHz](../../figures/phase19l_cband_3851_before_after.jpg)
 (One detector frame and a little more; opened. Every box above 3840 MHz changes its owner; the box over the whole stretch belongs to a frame-long box down to 3709.92 MHz and stays.)
 
 ## 3. Proof
 
-`a4ec916` and `e8c13eb` differ only in how a box's basis reads LE data and Wi-Fi packets; the looks that hold any were replayed on the later one. The final code is `e8c13eb`; the commits after it hold documents.
+The final code is `67f4759`. Where a later commit changed what a look shows, that look was replayed: `a4ec916` (when the averaging runs), `e8c13eb` (which packets a basis counts) and `67f4759` (which boxes the new carrier takes) each touch only `live_average.py` or `live_basis.py`.
 
 | run | GPU | NumPy | `676d209` had |
 |---|---|---|---|
 | fast suite | GPU_FAST | 2,259 passed, 318 skipped | 2,558 (and one more); 2,241, 317 |
-| nine captures and four derived looks | GPU_E2E | 13 passed on `batch-numpy` (on `019199b`; no file that file mode runs changed after it) | 13; 13 |
+| nine captures and four derived looks | 13 passed | 13 passed on `batch-numpy` (on `019199b`; no file that file mode runs changed after it) | 13; 13 |
 | synthetic set, device engine | GPU_SYNTH | not run | passes |
-| live-loop list with the two new files | 216 passed | 198 passed, 18 skipped | 201; 183, 18 |
+| live-loop list with the two new files | GPU_LIVE | 198 passed, 18 skipped (`67f4759`) | 201; 183, 18 |
 | `tests/test_argus_*.py` | 72 passed | 56 passed, 16 skipped | 72; 56, 16 |
 | negative sets, `lte_m` and `lte_downlink` | GPU_NEG | not run | |
 
