@@ -23,6 +23,8 @@ descriptor:
   timing: {burst_s: {min: 0.08, max: 1.2}}
 requires: [channels, bandwidth, burst]
 
+waveforms: [acars_vhf]
+
 synth: {kind: am_msk, bitrate: 2400.0, burst_s: [0.1, 0.8]}
 sweep: {default: false}
 

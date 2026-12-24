@@ -8,9 +8,10 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py); the measuring is n
   the bound    k pairs at the wanted spacing where chance makes c of them: (c x spacings asked)^k / k!. c is what the same signal shows at all the other
                spacings of 8 to 60 us (at least one pair in them is assumed), so noise peaks and unrelated pulses, however many, are counted as they are. Two
                pairs of a quiet channel are worth 10^-3 to 10^-3.6, three 10^-5 to 10^-5.7.
-  conditions   no third pulse one spacing further (a train of that interval); pulses 1.5 to 5.5 us wide in the median (3.5 +- 0.5 us, measured from 10 dB); their
+  conditions   no third pulse one spacing further, for at least 70 % of the pairs at the spacing (a train of that interval, some of its pulses lost in noise); pulses 1.5 to 5.5 us wide in the median (3.5 +- 0.5 us, measured from 10 dB); their
                carrier within 60 kHz of the channel's centre in the median (a skirt or a neighbour's splatter is not); six pairs and more must not come at one
-               constant interval (a radar's double pulse), except at 1350 a second (a beacon keying its identification)
+               constant interval (a radar's double pulse), except at 1350 a second (a beacon keying its identification); and the pairs must not follow each
+               other at multiples of the spacing (`train`: a spread-spectrum clock sweeps across the channel every 28 to 36 us)
 
 Two pulses 12 us apart at irregular instants on a 1 MHz channel are all that DME has: there is no check, and VERIFIED is the ceiling. An emitter that is not
 DME and sends just that would verify. An interrogator sends 5 to 150 pairs a second, a beacon 700 and more: the rate tells which (`variant`).
@@ -30,6 +31,8 @@ FIRST_HZ, LAST_HZ, STEP_HZ = 962e6, 1213e6, 1e6
 AIR_HZ = (1025e6, 1150e6)
 WIDTH_US = (1.5, 5.5)
 CARRIER_HZ = 60e3
+ALONE_MIN = 0.7
+TRAIN_MAX = 0.6
 OCCUPIED_HZ = 0.5e6
 BEACON_PPS = 500.0
 KIND = {"air X": "interrogator (X channel)", "air Y": "interrogator (Y channel)", "ground X": "ground beacon (X channel)", "ground Y": "ground beacon (Y channel)"}
@@ -49,6 +52,18 @@ def regular(t: np.ndarray) -> float | None:
     d = np.diff(t)
     m = float(np.median(d))
     return m if np.mean(np.abs(d - m) < 1.5e-6) > 0.5 else None
+
+
+def train(t: np.ndarray, spacing_us: float) -> float:
+    """How far the pulses (t, s) belong to one train whose interval is near the spacing: over the distances of neighbours up to 30 intervals apart the share that is a whole
+    number of intervals within a tenth, for the best interval within 3 %. 0.2 to 0.35 for irregular pulses; 0 with too few of them. A clock that sweeps across
+    the channel makes such a train, some of its pulses lost."""
+    d = np.diff(t) * 1e6 / spacing_us
+    d = d[(d > 1.5) & (d < 30.0)]
+    if len(d) < 8:
+        return 0.0
+    x = d[None, :] / np.linspace(0.97, 1.03, 121)[:, None]
+    return float((np.abs(x - np.round(x)) < 0.1).mean(axis=1).max())
 
 
 class DmeVerifier(Verifier):
@@ -107,10 +122,15 @@ class DmeVerifier(Verifier):
         meas.update(measured_spacing_us=round(float(np.median(q.lag_us)), 2), pulse_width_us=round(w, 1), carrier_offset_hz=round(f), pairs_per_s=round(rate, 1),
                     level_db=round(10 * math.log10(float(np.median(p.p[two]))), 1), sender=KIND[who], channel_mhz=round(fc / 1e6))
         bad = []
+        if q.alone < ALONE_MIN:
+            bad.append(f"{100 - 100 * q.alone:.0f} % of the pairs have a third pulse one spacing further")
         if not WIDTH_US[0] <= w <= WIDTH_US[1]:
             bad.append(f"pulses {w:.1f} us wide")
         if abs(f) > CARRIER_HZ + slack:
             bad.append(f"carrier {f / 1e3:+.0f} kHz off the channel")
+        tr = train(t, s)
+        if tr > TRAIN_MAX:
+            bad.append(f"{100 * tr:.0f} % of the pairs follow each other at multiples of the spacing")
         if r is not None and abs(1.0 / r - pp.IDENT_HZ) > 5.0:
             bad.append(f"pairs at a constant interval of {r * 1e6:.1f} us")
         text = f"{k} pairs {meas['measured_spacing_us']} us apart ({q.chance:.2g} by chance), pulses {w:.1f} us, carrier {f / 1e3:+.0f} kHz from {fc / 1e6:.0f} MHz, {KIND[who]}, {rate:.0f} pairs a second"

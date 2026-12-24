@@ -103,6 +103,7 @@ class Pairs:
     j: np.ndarray
     lag_us: np.ndarray
     chance: float                # pairs expected at this spacing from what is seen at all others
+    alone: float                 # share of the pairs at this spacing that have no third pulse one spacing further
 
 
 def _lags(p: Pulses) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -134,12 +135,13 @@ def pairs(p: Pulses, spacings=SPACINGS_US) -> dict[float, Pairs]:
     for s in spacings:
         m = np.abs(lag - s) <= TOL_US
         a, b, g = i[m], j[m], lag[m]
+        n = len(a)
         if len(a):
             alone = ~at(t[a] - s, lv[a]) & ~at(t[b] + s, lv[b])
             a, b, g = a[alone], b[alone], g[alone]
             _, k = np.unique(a, return_index=True)                       # one partner per pulse
             a, b, g = a[k], b[k], g[k]
-        out[s] = Pairs(a, b, g, chance)
+        out[s] = Pairs(a, b, g, chance, float(alone.mean()) if n else 0.0)
     return out
 
 

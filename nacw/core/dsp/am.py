@@ -47,9 +47,9 @@ def _frames(x, L: int, H: int):
 
 
 def am_rows(X, fs: float, reach_hz: float = 9e3, half_hz: float = 6e3, n_lines: int = 2, sep_hz: float = 3.6e3, min_s: float = 0.3,
-            gap_s: float = 0.03, min_db: float = 9.0) -> AmRows:
+            gap_s: float = 0.03, min_db: float = 9.0, trim: bool = True) -> AmRows:
     """The `n_lines` strongest lines within reach_hz of every row's centre (at least sep_hz apart), each mixed to 0 Hz, cut to +- half_hz and
-    divided by its own carrier; the stretches of at least min_s for which the carrier stands."""
+    divided by its own carrier; the stretches of at least min_s for which the carrier stands (`trim`: without the ends, where the carrier filter still rises)."""
     xp = xp_of(X)
     B, N = X.shape
     Fm = fft_of(X)
@@ -114,7 +114,7 @@ def am_rows(X, fs: float, reach_hz: float = 9e3, half_hz: float = 6e3, n_lines: 
                 segs[j][1] = segs.pop(j + 1)[1]
             else:
                 j += 1
-        q = 1.5 / (TRACK_HZ[0] + TRACK_HZ[1])                          # the carrier filter rises before the key and falls after it
+        q = 1.5 / (TRACK_HZ[0] + TRACK_HZ[1]) if trim else 0.0                          # the carrier filter rises before the key and falls after it
         cuts = [(a * ts + (q if a else 0.0), b * ts - (q if b < m else 0.0)) for a, b in segs]
         out.append([(a, b) for a, b in cuts if b - a >= min_s])
     z = (y * xp.conj(c) / xp.maximum(p, xp.asarray(1e-3 * thr[:, None] + 1e-30, dtype=p.dtype))).astype(xp.complex64)
