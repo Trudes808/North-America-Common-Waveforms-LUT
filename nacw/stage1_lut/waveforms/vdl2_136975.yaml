@@ -25,6 +25,8 @@ descriptor:
 requires: [channels, bandwidth]
 requires_descriptors: 1
 
+waveforms: [vdl2_136975]
+
 synth: {kind: psk_burst, order: 8, differential: true, symbol_rate_hz: 10.5e3, rolloff: 0.6, burst_s: [0.005, 0.1]}
 sweep: {default: false, antenna_group: low, centers_hz: [136.85e6], rates_hz: [1.0e6]}
 

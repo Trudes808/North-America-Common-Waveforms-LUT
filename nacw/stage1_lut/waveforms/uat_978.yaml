@@ -26,7 +26,7 @@ descriptor:
     period_s: [{value: 1.0, tol: 0.01, note: UTC second (ground uplinks)}, {value: 5.5e-3, tol: 0.02, note: ground uplink slots}]
 requires: [channels, bandwidth, burst]
 requires_descriptors: 1
-waveforms: [uat_978]
+waveforms: [uat_978, uat_978_ground_uplink]
 
 synth: {kind: fsk_burst, symbol_rate_hz: 1.041667e6, h: 0.6, bt: null, burst_bits: [276, 420, 4452], rate_per_s: [5, 60], codec: uat}
 sweep: {default: true, antenna_group: low, centers_hz: [979.0e6], rates_hz: [10.0e6]}
