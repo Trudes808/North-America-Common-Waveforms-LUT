@@ -50,10 +50,10 @@ n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,verified,~WiFi_2.4GHz,own eve
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_BR_EDR,track estimate,112
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_BR_EDR/BR,track estimate,99
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_BR_EDR/EDR,track estimate,210
-n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_BR_EDR|Bluetooth_LE,track estimate,5
+n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_BR_EDR|Bluetooth_LE,track estimate,2
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_LE,track estimate,38
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_LE/1M,track estimate,186
-n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_LE/2M,track estimate,15
+n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_LE/2M,track estimate,18
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~Bluetooth_LE|Bluetooth_BR_EDR,track estimate,13
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~WiFi_2.4GHz,track estimate,19
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,candidate,~WiFi_2.4GHz/DSSS,track estimate,7
