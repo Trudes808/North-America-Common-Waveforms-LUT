@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import math
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -259,6 +259,11 @@ class Copies:
 
     def __bool__(self) -> bool:
         return bool(self.copies)
+
+    def counts(self) -> dict:
+        """{"image:<waveform>" or "edge:<waveform>": finds}, and how many of the images had a twin among the finds."""
+        n = Counter(f"{c.kind}:{c.waveform}" for c in self.copies)
+        return {**dict(sorted(n.items())), "with_twin": sum(c.kind == "image" and c.twin for c in self.copies)}
 
     def of(self, waveform: str, e: Event) -> Copy | None:
         """The copy this event is, None when it is none."""

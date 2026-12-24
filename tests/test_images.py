@@ -80,6 +80,7 @@ def test_a_packet_and_its_image(tmp_path, library, monkeypatch):
     named = [b for b in at(-6e6) if b.entry == im.ENTRY]
     assert len(named) >= 5 and {(b.label, b.level, b.how) for b in named} == {("~receiver_image", Level.CANDIDATE, af.HOW_ARTEFACT)}
     assert all(re.search(r"bluetooth_classic emission at 24(45.9|46.0)\d MHz .* 3[56]\.\d dB weaker, its spectrum reversed$", b.evidence) for b in named)
+    assert cap["box_stats"]["copies"]["boxes"] == len(named) and cap["box_stats"]["copies"]["image:bluetooth_classic"] == len(cap["copies"].copies)
     assert all(35 < c.db < 37 and c.share > 0.8 and c.kind == "image" and c.reversed for c in cap["copies"].copies)
     for r in rows:
         if r["fc_hz"] < FC:

@@ -828,8 +828,9 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         label_boxes_from(by_tid, emitters, spectrum)
         for r in rows:
             r["_emitters_of"] = {id(b.region): annotation(emitters, b.region.f_lo, b.region.f_hi) for b in by_tid.get(r["track"], [])}
+    n_copy = 0
     if copies and library is not None and not band_evidence:
-        copies.label(by_tid, obs, library, guess=iq is not None and estimates)
+        n_copy = copies.label(by_tid, obs, library, guess=iq is not None and estimates)
     n_art, n_band, t_art = 0, 0, time.time()
     if iq is not None and library is not None and estimates and not band_evidence:
         # phase 11A: last of all, a box nothing labelled that a receiver artefact, or a burst's licensed band, explains
@@ -853,7 +854,8 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         r["_box_of"] = {id(b.region): b for b in bs}
     from .boxes import box_event_counts
     stats = {"seconds": round(time.time() - t0, 3), "pooled": len(pool) if pool is not None else 0, "box_events": box_event_counts(by_tid),
-             **({"artefact_boxes": n_art, "licensed_band_boxes": n_band, "open_seconds": round(t_art, 3)} if n_art or n_band else {})}
+             **({"artefact_boxes": n_art, "licensed_band_boxes": n_band, "open_seconds": round(t_art, 3)} if n_art or n_band else {}),
+             **({"copies": {**copies.counts(), "boxes": n_copy, "seconds": (cap or {}).get("copies_seconds", 0.0)}} if copies else {})}
     if pool is not None and len(pool):
         t1 = time.time()
         stats["events"] = event_coverage(pool, obs, tracks)
