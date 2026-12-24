@@ -10,6 +10,7 @@ own ladder, on signals that are not the waveform asked about.
     python -m tools.audit_false_positives real --look <id> --pool <folder> --out real.csv      reversed / mirrored / off raster / other band / empty
     python -m tools.audit_false_positives borrowed --runs <runs>                               boxes whose level or waveform is another carrier's
     python -m tools.audit_false_positives images --look <id> --pool <folder> [--runs <folder of the look>]    BR/EDR labels on the receiver's image
+    python -m tools.audit_false_positives ledata                                               LE advertising with a wrong address bit, as LE data
     python -m tools.audit_false_positives summary <csv> [...]                                  trials and false results per target
     python -m tools.audit_false_positives matrix <csv> [...] --png matrix.png                  target x source
 
@@ -607,13 +608,31 @@ def images(a) -> None:
                       f"{hi.fc / 1e6:.2f} MHz, {db(hi) - db(lo):.1f} dB weaker, FSK polarity {'inverted' if lo.stats['pol'] != hi.stats['pol'] else 'the same'}")
 
 
+def ledata(a) -> None:
+    """Bluetooth LE advertising packets on 2402 MHz whose access address has the same bit wrong in each: what the LE data waveform makes of them."""
+    from nacw.synth import modulators
+    from nacw.synth.waveforms._base import place
+    from nacw.synth.waveforms.bluetooth_le_data import packet_bits
+    rng, fs = np.random.default_rng(1), 8e6
+    for flip in (0, 1):
+        for k in (2, 3):
+            x = np.zeros(int(0.1 * fs), dtype=np.complex64)
+            for i in range(k):
+                bits = packet_bits(0x8E89BED6 ^ (flip << 12), 0x555555, 37, 2, 0, 0, 0, bytes(rng.integers(0, 256, 20).astype(np.uint8)), 1e6)
+                place(x, modulators.cpm(bits.astype(float) * 2 - 1, 1e6, fs, 0.5, 0.5, 2), fs, 0.01 + 0.02 * i)
+            y = with_noise(x, fs, 1.2e6, 25.0, rng)
+            for w in ("bluetooth_le", "bluetooth_le_data"):
+                r = judge(w, [_em(y, fs, 2402e6, 2401.4e6, 2402.6e6)])[0]
+                print(f"{k} advertising packets, {flip} address bits wrong: {w} {r['level']}, log10 Pfa {r['log10_pfa']}, {r['bits']} integrity bits")
+
+
 # ------------------------------------------------------------------------------------------------ what the trials say
 def load(paths) -> list[dict]:
     rows = []
     for p in paths:
         with open(p, newline="") as f:
             rows += list(csv.DictReader(f))
-    return rows
+    return list({Out.key(r): r for r in rows}.values())           # a trial made in two runs (the same seed) counts once
 
 
 def summary(a) -> None:
@@ -655,7 +674,7 @@ def matrix(a) -> None:
     fig, ax = plt.subplots(figsize=(19, 13))
     ax.imshow(img, aspect="auto", interpolation="nearest")
     for i, j in zip(*np.nonzero(n)):
-        if v[i, j] or (i == 0 and False):
+        if v[i, j]:
             ax.text(j, i, f"{int(v[i, j])}/{int(n[i, j])}" + (f"\n{int(c[i, j])} conf." if c[i, j] else ""), ha="center", va="center", fontsize=6)
     for i in range(len(WAVEFORMS)):
         ax.text(i, i, "own", ha="center", va="center", fontsize=6, color="0.5")
@@ -677,7 +696,7 @@ def matrix(a) -> None:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("labels", "own", "library", "other", "pool", "real", "summary", "matrix", "looks", "borrowed", "images"))
+    ap.add_argument("command", choices=("labels", "own", "library", "other", "pool", "real", "summary", "matrix", "looks", "borrowed", "images", "ledata"))
     ap.add_argument("csv", nargs="*")
     ap.add_argument("--runs")
     ap.add_argument("--out")
@@ -700,7 +719,7 @@ def main(argv=None) -> int:
     elif a.command in ("own", "library", "other"):
         synthetic(a)
     else:
-        {"labels": labels, "pool": pool, "real": real, "summary": summary, "matrix": matrix, "borrowed": borrowed, "images": images}[a.command](a)
+        {"labels": labels, "pool": pool, "real": real, "summary": summary, "matrix": matrix, "borrowed": borrowed, "images": images, "ledata": ledata}[a.command](a)
     return 0
 
 
