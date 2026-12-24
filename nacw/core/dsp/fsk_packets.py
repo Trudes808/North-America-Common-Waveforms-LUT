@@ -52,8 +52,8 @@ class Plan:
     pre_cut: float
     smooth_s: float = 0.1e-3
     min_len_s: float = 1.5e-3
-    gap_s: float = 0.15e-3
-    margin_db: float = 6.0
+    gap_s: float = 0.5e-3          # frames of one exchange are at least 1 ms apart
+    margin_db: float = 5.0
 
     def mode(self, name: str) -> Mode:
         return next(m for m in self.modes if m.name == name)
