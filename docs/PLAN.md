@@ -535,7 +535,7 @@ found in it, a carrier that is always on, or only the channel. A packet a search
 
 **What an entry's evidence must be (phase 19L).** A waveform without channels of its own (uplinks, narrow channels) counts for an entry only by what was found inside its boxes, as in file mode; a box that begins past a carrier's edge is
 no piece of it, whatever the slack. **An NR carrier whose block does not stand out by itself** is searched for in the live loop as in file mode, by averaging the block over a second of stream (`nacw/pipeline/live_average.py`): on 3700-3980 and
-2496-2690 MHz only, in stretches of 32 MHz and slices of at most eight raster positions, behind everything that may label a channel at once and before descriptions, all positions paid for, verified and never confirmed. On ARGUS's
+2496-2690 MHz only, in stretches of 32 MHz and slices of at most eight raster positions, competing by the band no carrier explains yet, else before descriptions only, all positions paid for, verified and never confirmed. On ARGUS's
 snippets it is done where a block was delivered whole for a quarter of the second. What a neighbour that reached over the new carrier had been given is given to it, labels already written included.
 
 ## 4. Phases

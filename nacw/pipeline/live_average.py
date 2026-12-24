@@ -5,7 +5,8 @@ A carrier whose SS/PBCH block does not stand out by itself in 0.1 s is found by 
 2496-2690 MHz): nothing is averaged in any other band. It verifies and never confirms: there is no decode.
 
   * *When.* A band whose boxes cover the raster positions, once AVERAGE_S of it are there and the ordinary windows (live_emitters) have been looked at; a position again after
-    `resweep_after_s`. Behind first looks, attempts and first probes, before descriptions and repeated probes.
+    AGAIN_S, then after twice as long. A stretch in which boxes cover band that no held carrier explains competes with every other work, by what it is expected to label per second
+    (1 and one per MHz nothing explains, at a chance of P_CARRIER); any other goes behind them, before descriptions and repeated probes.
   * *What.* The positions of one stretch (emitters.NR_SPAN) share one cut of the band, kept on the device until they are done (0.4 GB for a second);
     the stretch boxes cover most comes first. An item is the cut, or as many positions as the credit pays for, at most SLICE.
   * *Paid for.* Every position listed so far in the band, times the looks, in the bound (emitters._judge).
@@ -36,6 +37,8 @@ from .emitters import HOW_AVERAGED, NR_AVERAGED, NR_SPAN, PSD_FRAMES, PSD_N, SWI
 W = "nr_fr1_dl"
 AVERAGE_S = 1.0                    # of stream (at most A.MAX_SECONDS); a recording shorter than that is averaged whole
 HELD_MIN = 0.25                    # of it in which a block must have been delivered whole (ARGUS's snippets)
+AGAIN_S = 60.0                     # stream time before a position is averaged again (a stretch costs about a second of work)
+P_CARRIER = 0.1                    # chance that a stretch holds a carrier the ordinary windows missed
 RECOUNT_S = 0.25                   # the list of what is due is made again this often
 SLICE = 8                          # positions of one item, at most
 BLOCK = SSB_SC * A.SCS             # an SS/PBCH block's width: no other carrier's block lies closer
@@ -53,6 +56,7 @@ class Job:
     d: object                                              # the detection whose source it was cut from
     view: tuple                                            # (first, last second) of the source
     looks: int
+    value: float = 1.0                                     # `_avg_value` of the stretch
     finds: list = field(default_factory=list)
     spent: float = 0.0
 
@@ -118,10 +122,9 @@ class LiveAverage:
             return b.avg_centres[1]
         half = 0.5 * b.last.rate - 0.5 * A.FS
         held = [e.fc for e, _ in b.emitters if e.waveform == W]
-        again = self.cfg.resweep_after_s
         out = {f for lo, hi in _inside(b.cover.runs(), self._avg_ranges(b)) for f in A.band_centres(lo, hi)
                if abs(f - b.last.fc_cap) <= half and not any(abs(f - g) < BLOCK for g in held)}
-        fs = sorted(f for f in out if f not in b.averaged or (again is not None and self.now - b.averaged[f][1] >= again))
+        fs = sorted(f for f in out if f not in b.averaged or self.now - b.averaged[f][1] >= AGAIN_S * 2 ** (b.averaged[f][0] - 1))
         if fs and hasattr(b.last.source, "covered"):       # snippets: only where the block was delivered
             v = self._avg_view(b)
             fs = [f for f, c in zip(fs, v[0].source.covered([(f - 0.5 * BLOCK, f + 0.5 * BLOCK) for f in fs], v[1], v[2])) if c >= HELD_MIN] if v is not None else []
@@ -137,9 +140,37 @@ class LiveAverage:
             return False
         return self._avg_view(b) is not None and bool(self._avg_centres(b))
 
+    def _avg_stretch(self, b) -> tuple[float, list]:
+        """(value, positions) of the stretch to cut next: the most band nothing explains, then the one boxes cover most."""
+        groups: list[list[float]] = []
+        for f in self._avg_centres(b):
+            if groups and f - groups[-1][0] <= NR_SPAN:
+                groups[-1].append(f)
+            else:
+                groups.append([f])
+        on = lambda g: float(np.mean([b.cover.weight(f - 0.5 * BLOCK, f + 0.5 * BLOCK) for f in g]))                    # noqa: E731
+        return max(((self._avg_value(b, g), g) for g in groups), key=lambda x: (round(x[0]), on(x[1])))
+
+    @staticmethod
+    def _avg_value(b, g: list) -> float:
+        """What a find in the stretch is expected to label: one, and one more per MHz of covered band in it that no held carrier explains."""
+        c = b.cover
+        f = c.lo + (np.flatnonzero(c.on) + 0.5) * c.df
+        f = f[(f > g[0] - 0.5 * BLOCK) & (f < g[-1] + 0.5 * BLOCK)]
+        for e, _ in b.emitters:
+            f = f[(f < e.f_lo) | (f > e.f_hi)]
+        return 1.0 + len(f) * c.df / 1e6
+
     def _avg_items(self) -> list[tuple]:
-        """[(class, -score, "average", look)]: behind what may label a channel at once, before what can only describe."""
-        return [(1.05, 0.0, "average", look) for look, b in self._ebands.items() if self._avg_due(b)]
+        """[(class, -score, "average", look)] (module docstring: when)."""
+        out, c = [], self._avg_cost
+        for look, b in self._ebands.items():
+            if self._avg_due(b):
+                j = b.avg_job
+                value, g = (j.value, j.centres) if j is not None else self._avg_stretch(b)
+                cost = (c["cut"] if j is None else 0.0) + c["position"] * len(g)
+                out.append((0 if value >= 2.0 else 1.05, -value * P_CARRIER / max(cost, 1e-3), "average", look))
+        return out
 
     def _avg_estimate(self, look: str) -> float:
         b, c = self._ebands[look], self._avg_cost
@@ -172,16 +203,8 @@ class LiveAverage:
         return n
 
     def _avg_cut(self, b) -> Job | None:
-        fs = self._avg_centres(b)
         d, w0, w1 = self._avg_view(b)
-        groups: list[list[float]] = []
-        for f in fs:
-            if groups and f - groups[-1][0] <= NR_SPAN:
-                groups[-1].append(f)
-            else:
-                groups.append([f])
-        on = lambda g: float(np.mean([b.cover.weight(f - 0.5 * BLOCK, f + 0.5 * BLOCK) for f in g]))                    # noqa: E731
-        g = max(groups, key=on)
+        value, g = self._avg_stretch(b)
         src = d.source
         mid = 0.5 * (g[0] + g[-1])
         with blas_threads(1), stage_engine.stage_scope():
@@ -191,7 +214,7 @@ class LiveAverage:
         for f in g:
             b.averaged[f] = (looks, d.src_t0 + w1)
         self.stats["average_cuts"] += 1
-        return Job(list(g), y if stage_engine.current_engine() == "device" else to_host(y), rate, fc, float(t0 or 0.0) - w0, d, (w0, w1), looks)
+        return Job(list(g), y if stage_engine.current_engine() == "device" else to_host(y), rate, fc, float(t0 or 0.0) - w0, d, (w0, w1), looks, value)
 
     def _avg_done(self, b, j: Job) -> None:
         """A stretch is searched: its finds, the best first, each a carrier of its own."""
