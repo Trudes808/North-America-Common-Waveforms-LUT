@@ -4,19 +4,25 @@ Readers (from common_waveforms_look_up.py): a preprocess_dataset.py snippet fold
 or mask arrays (run_ota_detections.py masks/<model>.npz), each -> {capture: {regions, n_frames, data_path, dtype,
 rate, fc, ...}}; collect_inputs() picks the reader (from lut_classify.py). write_labels() writes estimated labels
 into the SigMF annotations and the manifest.csv label columns (one function for the band-only look-up and the
-classifier, which differ in the fields they write: see `annotate`).
+classifier, which differ in the fields they write: see `annotate`). Phase 20A: write_recording() writes the same labels as one complete
+metadata file per recording in a folder of its own and leaves the input alone; annotations the tool added (core.annotation.is_added) are
+never read as detections.
 """
 from __future__ import annotations
 
 import csv
+import inspect
+import io
 import json
 import os
+import shutil
 import sys
 from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
 
+from . import annotation as an
 from ..integrations.argus.geometry import NFFT_MODEL, app_fft_size, frame_geometry
 from .capture import _DTYPES
 from .tracks import Region
@@ -118,7 +124,7 @@ def regions_from_preprocessed(root: Path, cols_override: int | None, data_roots:
         for mp in sorted((cap_dir / "snippets").glob("*.sigmf-meta")):
             meta = json.loads(mp.read_text())
             g = meta.get("global", {})
-            for i, a in enumerate(meta.get("annotations", [])):
+            for i, a in enumerate(an.detector_annotations(meta)):
                 lo, hi = a.get("core:freq_lower_edge"), a.get("core:freq_upper_edge")
                 if lo is None or hi is None:
                     continue
@@ -156,7 +162,8 @@ def regions_from_preprocessed(root: Path, cols_override: int | None, data_roots:
         if not n_frames and frames:
             n_frames = max(frames) - min(frames) + 1
         out[stem] = {"regions": regions, "n_frames": max(n_frames, 1), "data_path": data_path, "dtype": dtype,
-                     "rate": rate, "fc": fc_cap, "dir": cap_dir, "geometry": geo, "observed": observed}
+                     "rate": rate, "fc": fc_cap, "dir": cap_dir, "geometry": geo, "observed": observed,
+                     "meta": src[0], "detections": "snippets"}
     return out
 
 
@@ -171,7 +178,7 @@ def regions_from_sigmf(meta_path: Path, cols_override: int | None) -> dict[str, 
     data_path = meta_path.with_name(stem + ".sigmf-data")
     regions = []
     frames = set()
-    for i, a in enumerate(meta.get("annotations", [])):
+    for i, a in enumerate(an.detector_annotations(meta)):      # ann_index: among the detections, whatever the tool added between them
         lo, hi = a.get("core:freq_lower_edge"), a.get("core:freq_upper_edge")
         if lo is None or hi is None:
             continue
@@ -185,7 +192,8 @@ def regions_from_sigmf(meta_path: Path, cols_override: int | None) -> dict[str, 
     n_frames = max(1, n_total // geo["frame_samples"]) if n_total else (max(frames) - min(frames) + 1 if frames else 1)
     observed = [(0.0, n_total / rate)] if n_total else None          # annotations cover the whole recording
     return {stem: {"regions": regions, "n_frames": n_frames, "data_path": data_path if data_path.exists() else None, "dtype": dtype,
-                   "rate": rate, "fc": fc_cap, "dir": meta_path.parent, "geometry": geo, "observed": observed}}
+                   "rate": rate, "fc": fc_cap, "dir": meta_path.parent, "geometry": geo, "observed": observed,
+                   "meta": meta_path, "detections": ""}}
 
 
 def regions_from_masks(cap_dir: Path, model: str, min_pixels: int = 6) -> dict[str, dict]:
@@ -226,12 +234,15 @@ def regions_from_masks(cap_dir: Path, model: str, min_pixels: int = 6) -> dict[s
     # the frames the detector analysed (one in two to four): a track owns only evidence inside them (phase 5F)
     observed = [(int(f) * geo["frame_s"], (int(f) + 1) * geo["frame_s"]) for f in frame_index]
     return {stem: {"regions": regions, "n_frames": len(frame_index), "data_path": data_path if data_path.exists() else None, "dtype": dtype,
-                   "rate": rate, "fc": fc_cap, "dir": cap_dir, "geometry": geo, "observed": observed}}
+                   "rate": rate, "fc": fc_cap, "dir": cap_dir, "geometry": geo, "observed": observed,
+                   "meta": metas[0], "detections": f"masks:{model}"}}
 
 
 def collect_inputs(inp: Path, masks: str | None, cols: int | None, data_roots: list | None = None) -> tuple[dict, Path, bool]:
     """Any detector output (mask arrays, a SigMF file or folder, a preprocessed snippet folder) -> (captures, default
-    report folder, whether labels can be written back). From lut_classify.py; data_roots as regions_from_preprocessed."""
+    report folder, whether the input holds an annotation for every box: not with masks). From lut_classify.py; data_roots as regions_from_preprocessed.
+    A capture's `meta` is the metadata of its recording and `detections` says where its boxes come from: "" (the annotations of that very file),
+    "snippets" or "masks:<model>"."""
     if masks:
         if (inp / "masks" / f"{masks}.npz").exists():
             return regions_from_masks(inp, masks), inp, False
@@ -252,15 +263,114 @@ def collect_inputs(inp: Path, masks: str | None, cols: int | None, data_roots: l
 
 
 # =========================================================================================== labels
-def write_labels(rows: list[dict], root_for_manifest: Path | None, annotate, exact_key_first: bool = False) -> int:
-    """Write the estimated labels into the SigMF annotations referenced by the rows' track regions and refresh the
+def write_text(path: Path, text: str) -> None:
+    """Replace a file as a whole: a temporary file beside it, then a rename. Through a symbolic link, the file it points to."""
+    path = Path(path).resolve()
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(tmp, "w", newline="") as f:
+            f.write(text)
+        if path.exists():
+            shutil.copymode(path, tmp)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def write_meta(path: Path, meta: dict) -> bool:
+    """Write a labelled metadata file (True), unless it holds the same already: a second run of the same tool on the same input leaves the file, and
+    the date of nacw:run in it, as they are."""
+    path = Path(path)
+    if path.exists():
+        old = path.read_text()
+        try:
+            date = json.loads(old)["global"]["nacw:run"]["date"]
+            run = meta["global"]["nacw:run"]
+            if _text({**meta, "global": {**meta["global"], "nacw:run": {**run, "date": date}}}) == old:
+                return False
+        except (ValueError, KeyError, TypeError):
+            pass
+    write_text(path, _text(meta))
+    return True
+
+
+def _text(meta: dict) -> str:
+    return json.dumps(meta, indent=2, default=_plain) + "\n"
+
+
+def _plain(o):
+    return o.tolist() if isinstance(o, (np.generic, np.ndarray)) else str(o)
+
+
+def _one(annotate, a: dict, row: dict, reg, per_region: bool) -> None:
+    """The label of one annotation; the detector's own label is kept in argus:detector_label."""
+    a["argus:detector_label"] = a.get("argus:detector_label", a.get("core:label", ""))
+    if per_region:
+        annotate(a, row, region=reg)
+    else:
+        annotate(a, row)
+
+
+def _takes_region(annotate) -> bool:
+    return "region" in inspect.signature(annotate).parameters     # phase 6B: each region's own box label
+
+
+def _unlabelled(anns: list[dict], done: set) -> None:
+    """A detection no track holds is an open one, and says so."""
+    for i, a in enumerate(anns):
+        if i not in done and an.has_edges(a):
+            a["argus:detector_label"] = a.get("argus:detector_label", a.get("core:label", ""))
+            for k in [k for k in a if k.startswith(("nacw:", "argus:estimate_")) and k != an.DETECTIONS or k in ("argus:sdw", "argus:decode")]:
+                del a[k]
+            a.update(an.label_fields("signal", "detected", "none"))
+
+
+def inputs_of(cap: dict) -> set[Path]:
+    """Every metadata file a capture was read from, and the one beside its samples: what a run must not write to unasked."""
+    files = {r.meta_path for r in cap["regions"] if r.meta_path is not None} | {cap["meta"]}
+    if cap.get("data_path"):
+        files.add(Path(cap["data_path"]).with_suffix(".sigmf-meta"))
+    return {Path(p).resolve() for p in files}
+
+
+def write_recording(path: Path, cap: dict, rows: list[dict], annotate, run: dict, added: list[dict] = ()) -> int:
+    """One complete metadata file for a recording: its global and captures, every annotation it has, each detection with its label, and the
+    regions the tool added. Boxes that are no annotation of the recording (masks, snippets) become one each, and replace those an earlier run made
+    of such boxes. Returns how many detections were labelled."""
+    meta = json.loads(Path(cap["meta"]).read_text())
+    anns = an.detector_annotations(meta)
+    per_region, done, n = _takes_region(annotate), set(), 0
+    if cap["detections"]:
+        anns = [a for a in anns if an.DETECTIONS not in a]
+        made = []
+        for row, reg in sorted(((row, r) for row in rows for r in row["_track"].regions), key=lambda x: (x[1].t0, x[1].f_lo, x[1].f_hi)):
+            a = {**an.region_place(reg), an.DETECTIONS: cap["detections"]}
+            _one(annotate, a, row, reg, per_region)
+            made.append(a)
+        n, anns = len(made), an.in_order(anns, made)
+    else:
+        for row in rows:
+            for reg in row["_track"].regions:
+                _one(annotate, anns[reg.ann_index], row, reg, per_region)
+                done.add(reg.ann_index)
+        n = len(done)
+        _unlabelled(anns, done)
+    meta["annotations"] = an.in_order(anns, list(added))
+    an.declare(meta.setdefault("global", {}), run)
+    write_meta(path, meta)
+    return n
+
+
+def write_labels(rows: list[dict], root_for_manifest: Path | None, annotate, exact_key_first: bool = False, run: dict | None = None,
+                 added: dict | None = None) -> int:
+    """Write the estimated labels into the SigMF annotations referenced by the rows' track regions, in place, and refresh the
     label column of the manifest.csv files under root_for_manifest. `annotate(a, row)` sets the label fields of one
     annotation (the band-only look-up and the classifier write different ones; `annotate(a, row, region=r)` when it
     takes the region: since phase 6B the classifier writes each box's own label); the detector's own label is kept
     in argus:detector_label. exact_key_first: match manifest.csv rows by their exact (file, sample_start,
-    freq_lower_edge) key before the 1 Hz tolerance search (the band-only look-up did; the classifier did not)."""
-    import inspect
-    per_region = "region" in inspect.signature(annotate).parameters     # phase 6B: each region's own box label
+    freq_lower_edge) key before the 1 Hz tolerance search (the band-only look-up did; the classifier did not). `run`: nacw:run of every file
+    written; `added` {metadata file: the regions the tool adds to it}, in the place of those an earlier run added."""
+    per_region = _takes_region(annotate)
     by_meta: dict[Path, list] = defaultdict(list)
     for row in rows:
         for r in row["_track"].regions:
@@ -271,20 +381,21 @@ def write_labels(rows: list[dict], root_for_manifest: Path | None, annotate, exa
     label_by_key = {}
     for mp, items in by_meta.items():
         meta = json.loads(mp.read_text())
-        anns = meta.get("annotations", [])
+        anns = an.detector_annotations(meta)
+        done = set()
         for idx, row, reg in items:
             if idx >= len(anns):
                 continue
             a = anns[idx]
-            orig = a.get("argus:detector_label", a.get("core:label", ""))
-            a["argus:detector_label"] = orig
-            if per_region:
-                annotate(a, row, region=reg)
-            else:
-                annotate(a, row)
+            _one(annotate, a, row, reg, per_region)
+            done.add(idx)
             label_by_key[(mp.name[: -len(".sigmf-meta")], str(a.get("core:sample_start", 0)), str(a.get("core:freq_lower_edge")))] = a["core:label"]
             n += 1
-        mp.write_text(json.dumps(meta, indent=2) + "\n")
+        if run is not None:
+            _unlabelled(anns, done)
+            an.declare(meta.setdefault("global", {}), run)
+        meta["annotations"] = an.in_order(anns, (added or {}).get(mp, []))
+        write_meta(mp, meta)
     # manifest.csv (root + per capture) label columns
     if root_for_manifest:
         for mcsv in manifest_files(root_for_manifest):
@@ -314,10 +425,11 @@ def write_labels(rows: list[dict], root_for_manifest: Path | None, annotate, exa
                     rw["label"] = lab
                     ch += 1
             if ch:
-                with open(mcsv, "w", newline="") as f:
-                    w = csv.DictWriter(f, fieldnames=fields)
-                    w.writeheader()
-                    w.writerows(rws)
+                f = io.StringIO(newline="")
+                w = csv.DictWriter(f, fieldnames=fields)
+                w.writeheader()
+                w.writerows(rws)
+                write_text(mcsv, f.getvalue())
     return n
 
 

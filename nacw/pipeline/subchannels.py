@@ -281,5 +281,6 @@ def split_capture(stem: str, cap: dict, tracks: list, rows: list[dict], library:
                         "confidence": round(cl.confidence, 3) if lab != "signal" else "", "level": cl.level.name.lower() if lab != "signal" else "detected",
                         "integrity_bits": round(cl.integrity_bits, 1) if cl.level >= 2 else "", "verified_by": cl.verified_by[:300] if cl.level >= 2 else "",
                         "decode_attempts": ";".join(f"{w}:{lv.name.lower()}" for w, lv in cl.attempts),
-                        "evidence": f"sub-channel {k} of track {t.tid} ({c['method']}, on {c.get('on_frac', '')})", "sdw_measured": bool(s.get("measured"))})
+                        "evidence": f"sub-channel {k} of track {t.tid} ({c['method']}, on {c.get('on_frac', '')})", "sdw_measured": bool(s.get("measured")),
+                        "_region": reg, "_class": cl})
     return out

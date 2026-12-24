@@ -5,9 +5,12 @@
     nacw measure <input> [--masks M12S] [--out sdw.json]          signal descriptor words of every track
     nacw decode <capture>.sigmf-meta --protocol <id> --fc <Hz>    one waveform's verifier + demodulator on one band
     nacw synth --out <dir> [--draws 3] ...                        synthetic captures from the library recipes
+    nacw check-annotations <file or folder> ...                   does labelled metadata keep to the schema (docs/ANNOTATIONS.md)
     nacw check-library                                            consistency check of the waveform library
     nacw live <capture> [<capture> ...] --report-dir <dir>        replay recordings through the live loop (ledger, budget)
     nacw argus-follow <sink folder> --out <dir>                   follow ARGUS's snippet files as they appear (docs/ARGUS_BRIDGE.md)
+
+`classify` writes the labelled metadata to <report folder>/annotated/ and leaves the input alone; --in-place writes into the input.
 
 Inputs: a preprocess_dataset.py snippet folder (<dir>_preprocessed; add --data-root or $NACW_DATA when its
 recordings moved), a SigMF capture (.sigmf-meta) or a folder of them, a capture folder with --masks <model>
@@ -27,12 +30,12 @@ from pathlib import Path
 
 import numpy as np
 
-from .core import registry, stage_engine
+from .core import annotation, registry, stage_engine
 from .core.capture import CaptureIQ
 from .core.library import DEFAULT_LIBRARY, check_manifest, load_library, load_manifest
-from .core.sigmf_io import ALTERNATIVES_SEP, collect_inputs, regions_from_masks, regions_from_preprocessed, regions_from_sigmf, write_labels
+from .core.sigmf_io import ALTERNATIVES_SEP, collect_inputs, inputs_of, regions_from_masks, regions_from_preprocessed, regions_from_sigmf, write_labels, write_recording
 from .core.tracks import build_tracks
-from .core.types import Emission
+from .core.types import Emission, Level
 from .pipeline import cascade, grouped, lookup
 from .stage1_lut import measure as md
 from .stage1_lut import measure_batch as mb
@@ -52,9 +55,19 @@ def cmd_classify(a) -> int:
         print("note: a two-file library is read as before the split; its decode: lists are not stage-3 waveform ids "
               "and are not tried (the per-entry library names them in waveforms:)", file=sys.stderr)
     inp = Path(a.input).expanduser()
-    caps, default_report, can_write = collect_inputs(inp, a.masks, a.cols, a.data_root)
+    if a.out_dir and (a.in_place or a.no_write):
+        a._parser.error("--out-dir names the folder for the labelled metadata: not with --in-place or --no-write")
+    caps, default_report, _ = collect_inputs(inp, a.masks, a.cols, a.data_root)
     report_dir = Path(a.report_dir) if a.report_dir else default_report
+    out_dir = None if a.in_place or a.no_write else Path(a.out_dir).expanduser() if a.out_dir else report_dir / "annotated"
+    if out_dir is not None:                     # said before the work, not after it
+        for stem, cap in caps.items():
+            if (out_dir / f"{stem}.sigmf-meta").resolve() in inputs_of(cap):
+                a._parser.error(f"--out-dir: {stem}.sigmf-meta there is the recording's own metadata; name another folder, or --in-place to label that file")
     report_dir.mkdir(parents=True, exist_ok=True)
+    done: dict[str, list] = {}                  # capture -> its rows, and the regions the tool adds
+    added: dict[str, list] = {}
+    run = None
     all_rows = []
     split_rows: list[dict] = []                 # --split-wide: sub-channel rows (report only, never written into annotations)
     t_all = time.time()
@@ -62,23 +75,46 @@ def cmd_classify(a) -> int:
         if a.select and not any(s in stem for s in a.select):
             continue
         t0 = time.time()
+        n_split = len(split_rows)
         with mb.engine(a.measure), stage_engine.engine(a.stages), grouped.ladder(a.ladder):
+            run = run or annotation.run_info(cascade.VERSION, library, {
+                "measure": mb.current_engine(), "stages": stage_engine.current_engine(), "ladder": grouped.current_ladder(),
+                "arrays": mb.extract_backend() or "numpy"}, label_options(a))
             tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode,
                                                            a.max_decode_tracks, band_evidence=a.band_evidence,
                                                            box_estimates=not a.no_box_estimates, emitters=not a.no_emitters,
                                                            whole=not a.first_part_only, artefacts=not a.no_artefacts, receiver_profile=a.receiver_profile)
             all_rows.extend(rows)
             cap["tracks_"] = tracks
+            done[stem] = rows
             if a.split_wide:
                 from .pipeline.subchannels import split_capture
                 ctx = (cap.get("box_stats") or {}).get("_ctx") or {}
                 split_rows.extend(split_capture(stem, cap, tracks, rows, library, a.margin, a.attempt_decode, pool=ctx.get("pool")))
                 cascade.relabel_boxes(stem, cap, tracks, rows, a.quiet)                # the parents' boxes, with the sub-channels pooled
+        added[stem] = [] if a.no_added_regions else (
+            [annotation.emitter_annotation(e, f"E{k}", cap) for k, e in enumerate(cap.get("emitters") or []) if e.level >= Level.CANDIDATE]
+            + [annotation.split_annotation(r, cap) for r in split_rows[n_split:] if r["level"] != "detected"])
         (report_dir / f"sdw_{stem}.json").write_text(json.dumps({"tracks": sdws, "band": band}, default=cascade._json_default))
         if not a.quiet:
             c = Counter(r["estimate"] for r in rows)
             print(f"{stem}: {len(cap['regions'])} regions -> {len(tracks)} tracks in {time.time() - t0:.0f} s; " + ", ".join(f"{k} {v}" for k, v in c.most_common()), flush=True)
-    n_written = write_labels(all_rows, inp if inp.is_dir() else None, cascade.annotate) if (can_write and not a.no_write) else 0
+    n_written, where = 0, ""
+    if out_dir is not None:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        n_written = sum(write_recording(out_dir / f"{stem}.sigmf-meta", caps[stem], rows, cascade.annotate, run, added[stem]) for stem, rows in done.items())
+        where = str(out_dir)
+    elif a.in_place:
+        made = [stem for stem in done if caps[stem]["detections"].startswith("masks:")]
+        n_written = sum(write_recording(caps[stem]["meta"], caps[stem], done[stem], cascade.annotate, run, added[stem]) for stem in made)
+        rest = [r for stem, rows in done.items() if stem not in made for r in rows]
+        n_written += write_labels(rest, inp if inp.is_dir() else None, cascade.annotate, run=run,
+                                  added={caps[stem]["meta"]: added[stem] for stem in done if not caps[stem]["detections"]})
+        where = "the input"
+        lost = sum(len(added[stem]) for stem in done if caps[stem]["detections"] == "snippets")
+        if lost:
+            print(f"note: {lost} regions the tool adds have no place in a snippet folder and are not written; without --in-place the metadata of "
+                  "the whole recording holds them", file=sys.stderr)
     fields = [k for k in all_rows[0].keys() if not k.startswith("_")] if all_rows else ["capture"]
     with open(report_dir / "lut_regions.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
@@ -108,14 +144,23 @@ def cmd_classify(a) -> int:
             "box_how": dict(Counter(b["how"] for b in box_rows).most_common()),
             "box_stats": {stem: {k: v for k, v in cap["box_stats"].items() if not k.startswith("_")} for stem, cap in caps.items()
                           if cap.get("box_stats") is not None},
-            "measured": sum(1 for r in all_rows if r.get("sdw_measured")), "annotations_written": n_written, "seconds": round(time.time() - t_all, 1),
+            "measured": sum(1 for r in all_rows if r.get("sdw_measured")), "annotations_written": n_written, "written_to": where,
+            "regions_added": Counter(x["nacw:source"] for xs in added.values() for x in xs) if where else {}, "seconds": round(time.time() - t_all, 1),
             **({"split_children": len(split_rows), "split_labelled": Counter(r["level"] for r in split_rows)} if a.split_wide else {})}
     (report_dir / "lut_summary.json").write_text(json.dumps(summ, indent=1) + "\n")
     if not a.quiet:
         print(f"tracks {summ['tracks']}, labelled {summ['labelled']} ({summ['levels']}; {summ['tied']} tied, {summ['resolved']} ties settled): "
               f"{summ['labels']} -> {report_dir / 'lut_regions.csv'}; boxes {summ['boxes']} ({summ['box_levels']}) -> lut_boxes.csv"
-              + (f"; {n_written} annotations updated" if n_written else ""))
+              + (f"; {n_written} annotations labelled in {where}" if where else ""))
     return 0
+
+
+def label_options(a) -> dict:
+    """The options of `nacw classify` that can change a label, for nacw:run. The receiver's profile is not named: its file has the radio's serial."""
+    return {"masks": a.masks or "", "cols": a.cols or 0, "measured": not a.no_measure, "margin": a.margin, "max_tracks": a.max_tracks, "attempt_decode": a.attempt_decode,
+            "max_decode_tracks": a.max_decode_tracks, "band_evidence": a.band_evidence, "box_estimates": not a.no_box_estimates,
+            "emitters": not a.no_emitters, "whole_recording": not a.first_part_only, "artefacts": not a.no_artefacts,
+            "receiver_profile": "default" if a.receiver_profile is None else "none" if a.receiver_profile == "none" else "given", "split_wide": a.split_wide}
 
 
 def add_classify(sub) -> None:
@@ -128,7 +173,16 @@ def add_classify(sub) -> None:
     ap.add_argument("--cols", type=int, default=None)
     ap.add_argument("--select", nargs="*", default=None, help="only captures whose name contains one of these substrings")
     ap.add_argument("--no-measure", action="store_true", help="v1 scoring only (no SDW)")
-    ap.add_argument("--no-write", action="store_true")
+    how = ap.add_mutually_exclusive_group()
+    how.add_argument("--in-place", action="store_true",
+                     help="write the labels into the input: the annotations of the SigMF files or snippets it was given and their manifest.csv; with "
+                          "--masks, one annotation per box into the recording's own .sigmf-meta (until phase 20A the default, without masks)")
+    how.add_argument("--no-write", action="store_true", help="reports only, no labelled metadata")
+    ap.add_argument("--out-dir", default=None, metavar="DIR",
+                    help="folder for the labelled metadata, one complete <recording>.sigmf-meta each (default: annotated/ under the report folder). The "
+                         "input is not changed. docs/ANNOTATIONS.md says what is in it")
+    ap.add_argument("--no-added-regions", action="store_true",
+                    help="label the detector's boxes only: no annotations of the tool's own for the emitters (and --split-wide children) found inside them")
     ap.add_argument("--margin", type=float, default=0.10)
     ap.add_argument("--max-tracks", type=int, default=600, help="measure at most this many tracks per capture")
     ap.add_argument("--report-dir", default=None)
@@ -166,9 +220,9 @@ def add_classify(sub) -> None:
                          "round; the default) or per-track (one track after the other); the same results. Default $NACW_LADDER, else grouped")
     ap.add_argument("--data-root", action="append", default=None, help=DATA_ROOT_HELP)
     ap.add_argument("--split-wide", action="store_true", help="also cut unlabelled or very wide tracks into sub-channels (pipeline.subchannels) "
-                    "and classify each child; child rows (track <parent>.<k>) are added to lut_regions.csv only")
+                    "and classify each child; child rows (track <parent>.<k>) are added to lut_regions.csv, those with a label to the labelled metadata")
     ap.add_argument("--quiet", action="store_true")
-    ap.set_defaults(func=cmd_classify)
+    ap.set_defaults(func=cmd_classify, _parser=ap)
 
 
 # =========================================================================================== lookup (common_waveforms_look_up.py)
@@ -203,7 +257,8 @@ def cmd_lookup(a) -> int:
             print(f"{stem}: {len(cap['regions'])} regions -> {len(tracks)} tracks; " + ", ".join(f"{k} {v}" for k, v in c.most_common()))
     n_written = 0
     if can_write and not a.no_write:
-        n_written = write_labels(all_rows, inp if inp.is_dir() else None, lookup.annotate_v1, exact_key_first=True)
+        n_written = write_labels(all_rows, inp if inp.is_dir() else None, lookup.annotate_v1, exact_key_first=True,
+                                 run=annotation.run_info(lookup.VERSION, m, {}, {"margin": a.margin, "iq_features": not a.no_iq}))
     fields = [k for k in all_rows[0].keys() if not k.startswith("_")] if all_rows else ["capture"]
     with open(report_dir / "lookup_regions.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
@@ -394,6 +449,46 @@ def add_check_library(sub) -> None:
     ap.set_defaults(func=cmd_check_library)
 
 
+# =========================================================================================== check-annotations (phase 20A)
+def cmd_check_annotations(a) -> int:
+    """Check labelled SigMF metadata against the published schema (nacw/core/annotation_schema.json) and the rules of docs/ANNOTATIONS.md. In a
+    folder, every .sigmf-meta below it that this tool labelled is checked; a file named by itself must be one. Exit 0: all keep to it."""
+    if a.schema:
+        print(annotation.SCHEMA_PATH.read_text(), end="")
+        return 0
+    files, skipped, bad, c = [], 0, 0, Counter()
+    for inp in map(Path, a.inputs):
+        if inp.is_dir():
+            for p in sorted(inp.rglob("*.sigmf-meta")):
+                if '"nacw:run"' in p.read_text(errors="replace"):
+                    files.append(p)
+                else:
+                    skipped += 1
+        else:
+            files.append(inp)
+    for p in files:
+        errs = annotation.check_file(p)
+        bad += bool(errs)
+        for e in errs[: a.max_errors]:
+            print(f"{p}: {e}")
+        if len(errs) > a.max_errors:
+            print(f"{p}: ... and {len(errs) - a.max_errors} more")
+        if not errs:
+            c.update(x.get("nacw:label_type", "no detection") + ("" if x.get("nacw:source", "detector") == "detector" else " (added)")
+                     for x in json.loads(p.read_text())["annotations"])
+    print(f"{len(files)} files checked, {bad} with errors" + (f", {skipped} not labelled by nacw left out" if skipped else "")
+          + ("; annotations: " + ", ".join(f"{k} {v}" for k, v in c.most_common()) if c else ""))
+    return 1 if bad or not files else 0
+
+
+def add_check_annotations(sub) -> None:
+    ap = sub.add_parser("check-annotations", help="check labelled SigMF metadata against the schema", description=cmd_check_annotations.__doc__)
+    ap.add_argument("inputs", nargs="*", help=".sigmf-meta files, or folders of them")
+    ap.add_argument("--max-errors", type=int, default=10, help="errors printed per file")
+    ap.add_argument("--schema", action="store_true", help="print the schema (JSON) and stop")
+    ap.set_defaults(func=cmd_check_annotations)
+
+
 # =========================================================================================== live (phase 4S)
 def cmd_live(a) -> int:
     """Replay recordings through the live loop in time order (pipeline.replay) and write the ledger."""
@@ -462,7 +557,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="nacw", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="command", required=True)
     from .integrations.argus.follow import add_follow
-    for add in (add_classify, add_lookup, add_measure, add_decode, add_synth, add_check_library, add_live, add_follow):
+    for add in (add_classify, add_lookup, add_measure, add_decode, add_synth, add_check_library, add_check_annotations, add_live, add_follow):
         add(sub)
     a = ap.parse_args(argv)
     return a.func(a)

@@ -40,6 +40,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..core import registry, stage_engine
+from ..core.annotation import DETECTIONS, box_fields, result_figures
 from ..core.blas import blas_threads
 from ..core.capture import CaptureIQ
 from ..core.channels import centres_for
@@ -649,6 +650,8 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
         copies.settle_again(tracks, rows, copies.clean(pool), obs)
         cap["copies_seconds"] = round(time.time() - t2, 3)
     cap["emitters"], cap["receiver_profile"], cap["copies"] = found, receiver_profile, copies
+    if capiq is not None:
+        cap["n_total"], cap["analysed_s"] = int(capiq.n_total), capiq.n / capiq.rate
     cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates, found, spectrum,
                                       capiq if (attempt_decode and artefacts and not band_evidence) else None, library, cap)
     return tracks, rows, sdws, band
@@ -847,6 +850,7 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
             if not follow_artefact(r, by_tid.get(r["track"], [])):
                 follow_noise(r, by_tid.get(r["track"], []))
     t_art = time.time() - t_art
+    box_figures(by_tid, rows, emitters)
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
         res, small, moved = moved_of[t.tid]
@@ -870,6 +874,32 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         print(f"   {stem}: {n} boxes labelled in {stats['seconds']:.1f} s ({stats['pooled']} pooled results)", flush=True)
     stats["_ctx"] = cap_ctx
     return stats
+
+
+def box_figures(by_tid: dict, rows: list[dict], emitters: list | None) -> None:
+    """Phase 20A: the false-alarm bound and the integrity bits of the boxes that carry their track's level (log10_pfa, bits: for the annotation and
+    lut_boxes.csv, no label reads them): the track's own, or those of the carrier in the box where the box has its level from that one
+    (emitters.keep_inside, whose question is asked again here)."""
+    from .boxes import HOW_ALWAYS_ON, HOW_INHERIT
+    from .emitters import HOW_EMITTER, STEP_BINS, _whole_stations, carriers_of
+    for r in rows:
+        bs, cl = by_tid.get(r["track"], []), r.get("_class")
+        mine = [b for b in bs if b.how in (HOW_ALWAYS_ON, HOW_INHERIT) and b.level >= Level.VERIFIED]
+        if not mine or cl is None:
+            continue
+        lp, bits = result_figures(cl)
+        t_lo, t_hi = min(float(b.region.f_lo) for b in bs), max(float(b.region.f_hi) for b in bs)
+        for b in mine:
+            if r.get("label_source") != HOW_EMITTER and (b.level, b.waveform) == (cl.level, cl.waveform_id):
+                b.log10_pfa, b.bits = lp, float(bits or 0.0)
+                continue
+            b.log10_pfa, b.bits = None, 0.0
+            lo, hi, col = float(b.region.f_lo), float(b.region.f_hi), float(b.region.bin_hz)
+            es = [e for e in emitters or [] if e.entry.get("id") == b.entry and e.f_hi > t_lo and e.f_lo < t_hi]
+            here = carriers_of(_whole_stations(es), lo, hi, STEP_BINS * col, col) if es else None
+            e = next((x for x in here[1] if x.waveform == b.waveform), None) if here is not None else None
+            if e is not None:
+                b.log10_pfa, b.bits = e.log10_pfa, float(e.bits) if e.level == Level.CONFIRMED else 0.0
 
 
 def res_always(t: Track, obs) -> bool:
@@ -1049,32 +1079,22 @@ def annotate(a: dict, row: dict, region=None) -> None:
     nacw:confidence, nacw:waveform and nacw:entry are that box's own (pipeline.boxes), with nacw:box ({how, own_events,
     evidence, also}); every nacw:* field of the track's row moves into nacw:track ({track, label, level, ...}), and
     nacw:payload / nacw:encryption stay beside the box's label when the box verified the track's own waveform; the
-    argus:* estimate keys stay the track's stage-1 estimate."""
+    argus:* estimate keys stay the track's stage-1 estimate. Phase 20A: the box's fields are core.annotation's (docs/ANNOTATIONS.md)."""
     best = row["_best"]
     cl = row.get("_class")
     for k in list(a.keys()):
-        if k.startswith("argus:estimate_") or k in ("argus:sdw", "argus:decode") or k.startswith("nacw:"):
+        if k.startswith("argus:estimate_") or k in ("argus:sdw", "argus:decode") or (k.startswith("nacw:") and k != DETECTIONS):
             del a[k]
     _annotate_track(a, row, best, cl)
     bx = (row.get("_box_of") or {}).get(id(region)) if region is not None else None
     if bx is not None:
-        track = {k[len("nacw:"):]: a.pop(k) for k in list(a) if k.startswith("nacw:")}
+        track = {k[len("nacw:"):]: a.pop(k) for k in list(a) if k.startswith("nacw:") and k != DETECTIONS}
         a["nacw:track"] = {"track": row["track"], "label": a["core:label"], **track}
-        a["core:label"] = bx.label
-        a["nacw:level"] = bx.level.name.lower()
-        if bx.level > Level.DETECTED:
-            a["nacw:confidence"] = round(bx.confidence, 4)
-        if bx.waveform:
-            a["nacw:waveform"] = bx.waveform
-        if bx.entry:
-            a["nacw:entry"] = bx.entry
-        # ... unless the box takes the level of another carrier than the one the track's decode read (emitters.keep_inside)
+        # the track's decode speaks for the box's payload ... unless the box takes the level of another carrier (emitters.keep_inside)
         lent = bx.how == "always-on track" and bx.level.name.lower() != track.get("level")
-        if bx.level >= Level.VERIFIED and bx.waveform and bx.waveform == track.get("waveform") and not lent:
-            for k in ("payload", "encryption"):                 # what the track's decode says of this waveform's payload
-                if k in track:
-                    a["nacw:" + k] = track[k]
-        a["nacw:box"] = {"how": bx.how, "own_events": bx.n_events, **({"evidence": bx.evidence[:240]} if bx.evidence else {}),
+        same = bx.level >= Level.VERIFIED and bx.waveform and bx.waveform == track.get("waveform") and not lent
+        a.update(box_fields(bx, *((track.get("payload", ""), track.get("encryption", "")) if same else ())))
+        a["nacw:box"] = {"box": bx.box, "how": bx.how, "own_events": bx.n_events, **({"evidence": bx.evidence[:240]} if bx.evidence else {}),
                          **({"also": [{"waveform": w, "level": Level(lv).name.lower()} for w, lv in bx.also]} if bx.also else {})}
 
 
