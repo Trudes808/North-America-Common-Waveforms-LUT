@@ -159,6 +159,26 @@ def test_always_on_track_boxes_take_its_label_and_level():
     assert {(b.label, b.level, b.how, b.confidence) for b in out} == {("~FM", Level.VERIFIED, bx.HOW_ALWAYS_ON, 0.97)}
 
 
+def test_a_narrow_land_mobile_carrier_in_a_slice_of_an_always_on_track_leaves_it_its_label(monkeypatch):
+    """Wave 3C: a P25 carrier at 769.2 MHz in the merged box of an LTE downlink over 734 to 783 MHz is listed (`contains`); the box stays the downlink's. A carrier over
+    a larger part of the box, or packets of another waveform, still take the box out of the track's emission."""
+    from nacw.pipeline import emitters
+    monkeypatch.setattr(emitters, "PEAKS", (*emitters.PEAKS, "wn"))             # a stub: the real verifiers bound their own events only
+    regs = [_reg(k * FRAME, FRAME, (734e6, 783e6)) for k in (0, 2, 4, 6)]
+    t = _track(regs)
+    row = _row(t, "confirmed", "LTE", "wl", "lte", 1.0)
+
+    def out(waveform, width):
+        band = (769.2e6 - width / 2, 769.2e6 + width / 2)
+        pool = _pool((waveform, E_B, _result(waveform, [k * FRAME + 0.001 for k in (0, 0, 2, 2, 4, 4, 6, 6)], tried=8, band=band), "ladder"))
+        return bx.label_boxes([t], [row], pool, OBS)[0]
+    for b in out("wn", 12.5e3):
+        assert (b.label, b.level, b.how, b.waveform) == ("LTE", Level.CONFIRMED, bx.HOW_ALWAYS_ON, "wl")
+        assert b.contains and b.contains[0][0] == "wn"
+    assert {b.how for b in out("wn", 6e6)} == {bx.HOW_CONTAINS}
+    assert {b.how for b in out("wb", 12.5e3)} == {bx.HOW_CONTAINS}
+
+
 def test_bursty_track_boxes_without_evidence_are_an_estimate_or_signal():
     t = _track([_reg(0.0101), _reg(0.0201)], tid=3)
     row = _row(t, "confirmed", "A", "wa", "rec_a", 1.0)
