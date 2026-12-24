@@ -506,6 +506,7 @@ class Intake:
             level, conf, why, v, d = ln
             how = f"identity-linked:{w}"
         st0 = c.last.src_t0 if c.last is not None else 0.0
+        self._ask_places(w, v, view, st0, c.last.look if c.last is not None else "")
         if level >= Level.VERIFIED and level > c.level:    # what rests on the receiver's image of another emission is nothing found here
             v, d, some = self._own_finds(w, v, d, view, st0, c.last.look if c.last is not None else "")
             if some:

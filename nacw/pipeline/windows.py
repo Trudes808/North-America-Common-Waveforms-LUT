@@ -101,7 +101,10 @@ def observed_in(observed: list | None, w: Window, rate: float) -> list | None:
 
 def to_recording(r, dt: float):
     """A stage result with its events moved from the window's time to the recording's."""
-    return r if r is None or not r.events else replace(r, events=[e.shifted(dt) for e in r.events])
+    if r is None or not (r.events or getattr(r, "places", None)):
+        return r
+    more = {"places": [e.shifted(dt) for e in r.places]} if getattr(r, "places", None) else {}
+    return replace(r, events=None if r.events is None else [e.shifted(dt) for e in r.events], **more)
 
 
 def pay(v, d, looks: int):

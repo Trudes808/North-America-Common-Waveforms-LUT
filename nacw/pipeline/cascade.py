@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import replace
 
 import numpy as np
 
@@ -664,7 +665,10 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
 def copies_in(capiq, pool, found: list):
     """The receiver's copies among the results of a recording: the pool's, and those of the emitters found on channels of their own."""
     from .images import Copies, find_images
-    return Copies(find_images(capiq, [(it.waveform, it.v, it.d) for it in pool.items] + [(e.waveform, e.v, e.d) for e in found]) if pool is not None else [])
+    if pool is None:
+        return Copies([])
+    return Copies(find_images(capiq, [(it.waveform, it.v, it.d) for it in pool.items] + [(e.waveform, e.v, e.d) for e in found]
+                              + [(w, replace(v, events=None), None) for w, v in pool.places]))
 
 
 def how_found(found: list) -> str:
@@ -763,6 +767,7 @@ def later_windows(parts: list, per_track: list, s1_conf: dict, sdws: dict, track
         got, conf1, n_dec = climb(subs, found, band, library, margin, win, observed_in(obs, w, rate), mine, near, True, max_decode_tracks, False, looks)
         for it in mine.items:
             pool.add(it.waveform, it.entry, to_recording(it.v, off), to_recording(it.d, off), it.role)
+        pool.places += [(w, to_recording(v, off)) for w, v in mine.places]
         for (t, at, _), p in zip(here, got):
             passes[t.tid].append(((t, *p[1:]), conf1.get(t.tid, 0.0), seen(at.regions)))
         win.free()

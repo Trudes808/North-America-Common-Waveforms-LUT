@@ -10,9 +10,9 @@ import pytest
 
 from nacw.core.backend import to_host
 from nacw.core.capture import CaptureIQ
-from nacw.core.channelizer import Channelizer
+from nacw.core.channelizer import CHUNK, Channelizer
 from nacw.integrations.argus.snipper import Fir, SnipperConfig, ddc
-from nacw.integrations.argus.stream import SnippetStream
+from nacw.integrations.argus.stream import PTS, Snip, SnippetStream
 from tests._argus import noise, snip, time_only
 from tests._helpers import SHARED_OOD
 
@@ -242,3 +242,30 @@ def test_the_times_of_the_boxes_in_a_time_only_snippet(backend):
     e = lambda f: ((f - 0.6e6) / FS, (f + 0.6e6) / FS)                                                   # noqa: E731
     got = on_times(x, [e(2e6), e(-4e6), e(2e6), e(8e6), e(5e6), e(-8e6), e(-2e6)], F)
     assert [(a // F, b // F) for a, b in got] == [(50, 70), (100, 130), (200, 260), (0, 400), (0, 400), (0, 387), (0, 400)]
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_cut_s_spectrum_does_not_depend_on_its_batch(backend):
+    """A long cut with few bins beside a short one with many (phase 18I: the transform was sized by each cut alone, and the long one's spectrum came out wrong)."""
+    rng, D = np.random.default_rng(2), 40
+    st = SnippetStream(FS, FC, backend=backend)
+    xp = st._ch.xp
+    cuts = []
+    for n, nb, nu in ((60000 // D * 16, 1000, 0.1), (1000, 23000, -0.2)):
+        s = Snip(5000, xp.asarray(noise(rng, n)), D, nu, 0.5 * nb / CHUNK, nu - 0.5 * nb / CHUNK, nu + 0.5 * nb / CHUNK, np.ones(PTS), None, None)
+        cuts.append((s, 0, n, int(np.ceil((nu - s.half) * CHUNK)), nb, np.ones(PTS, bool)))
+    L = max(1 << int(np.ceil(np.log2(j[2] + j[4]))) for j in cuts)
+    assert max(j[2] for j in cuts) + max(j[4] for j in cuts) > L                      # together they do not fit where each fits alone
+
+    def spectra(js):
+        (_, v), _ = st._ch._czt(js, L, 0, False)
+        return np.asarray(v.get() if xp is not np else v).reshape(-1, max(j[4] for j in js))
+    both = spectra(cuts)
+    for r, j in enumerate(cuts):
+        alone = spectra([j])[0]
+        assert np.sum(np.abs(both[r, : j[4]] - alone) ** 2) < 1e-6 * np.sum(np.abs(alone) ** 2)
+        # ... and it is the spectrum: the transform written out at a few of its bins
+        k = np.array([0, j[4] // 3, j[4] - 1])
+        x, t = np.asarray(j[0].iq.get() if xp is not np else j[0].iq), np.arange(j[2]) * D
+        want = D * (x[None, :] * np.exp(2j * np.pi * (j[0].nu * t[None, :] - (j[3] + k)[:, None] / CHUNK * (j[0].s0 + t)[None, :]))).sum(axis=1)
+        assert np.allclose(alone[k], want, rtol=1e-2, atol=1e-2 * np.abs(want).max())
