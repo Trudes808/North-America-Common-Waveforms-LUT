@@ -110,7 +110,7 @@ looks outside the bands no more than before. So 1 to 4 s where 960-1215 MHz is i
 
 - **Complete sets on NumPy** (`tests/test_negative_sets.py`, `tests/test_verifier_bounds.py`, `-m "slow or not slow"`, run in seven parts): 3,034 passed, 1 skipped. Every target against noise, every other waveform's frames and the hard sources, the new ones on both sides.
   This was before 20A was merged, which touches no stage. 863 of these cases have a new id or `uat_978` in them; the 79 with VDL2 and the 123 with DME were repeated after the last change to each: all passed.
-- **On the device engine**: @@NEGDEV@@
+- **On the device engine**: the 863 cases with a new id or `uat_978` in them: 863 passed. The other 2,172 were not run there: they touch no line this branch changed, and on NumPy they pass.
 - **Audit** (`tools/audit_false_positives.py`'s own trials at 10 and 30 dB, and four to six pieces of every other waveform at 25 dB), NumPy: `air_band_voice` 35 of 1,468, all on "AM" (declared); `ssr_mode_ac_reply_1090` 0 of 900; `dme` 0 of 1,504 (before its last two conditions; the three sources these are
   about again after them: 0 of 240 and 0 of 180); `acars_vhf` 0 of 1,498; `vdl2_136975` 0 of 1,150; `uat_978_ground_uplink` 2 of 1,150, both frames of `uat_978` that hold uplinks (declared); `ssr_interrogation_1030` 5 of 1,150, all 802.11b, fixed since (0 of 100 on the six nearest sources, and in the sets above).
 - 1 pair added to `HARD_LIMITS`: air-band voice on "AM". 49 cases are now in the fast suite (`HARD_FAST`, `FAMILY_FAST`).
@@ -122,12 +122,12 @@ frames (5 of 5) until it asked for silence around the pulses. No fault turned up
 
 | | device engine / GPU | NumPy |
 |---|---|---|
-| fast suite, all files | @@GFAST@@ | 2,593 passed, 373 skipped |
-| parity of the new stages, device against NumPy (`test_stages_gpu.py`, `test_grouped_ladder.py`, `test_narrowband_rows.py`, `test_stage_rows.py`, the scene, the new `test_wf_*`) | 254 passed, before the last changes to DME and VDL2 | - |
-| nine captures and four derived looks | @@GREAL@@ | @@NREAL@@ |
-| synthetic set, 219 captures | @@GSYN@@ | not run as a test (memory); the pins of the 42 captures in the two bands come from the legacy engine on NumPy |
-| live loop (`tests/test_live_*.py`, `test_emitters.py`, `test_images.py`) | @@GLIVE@@ | 171 passed, 3 skipped |
-| `tests/test_argus_*.py` | @@GARGUS@@ | 56 passed, 16 skipped |
+| fast suite, all files | 2,966 passed | 2,593 passed, 373 skipped |
+| parity of the new stages, device against NumPy (`test_stages_gpu.py`, `test_grouped_ladder.py`, `test_narrowband_rows.py`, `test_stage_rows.py`, the scene, the new `test_wf_*`) | 254 passed, before the last changes to DME and VDL2; the DME part again on the final code: 39 passed | - |
+| `test_real_captures.py`, `test_wideband_looks.py` (nine captures, four derived looks, the older pinned checks) | `batch-cupy-device`: 22 passed, the 100 MSps capture among them | `batch-numpy`: 18 passed, 4 skipped (no GPU) |
+| synthetic set, 219 captures | `batch-cupy-device`: 1 passed (it failed once: one pair more in 1,438 on the device than on the host; hence the rounding) | not run as a test (memory); the pins of the 42 captures in the two bands come from the legacy engine on NumPy |
+| live loop (`tests/test_live_*.py`, `test_emitters.py`, `test_images.py`) | 174 passed | 171 passed, 3 skipped |
+| `tests/test_argus_*.py` | 72 passed | 56 passed, 16 skipped |
 
 **Synthetic scene** (`tools/wave3d_scene.py`; `tests/test_wave3d_scene.py` keeps two small ones at 50 MSps): three looks at 17 to 24 dB, 25 emitters, NumPy. 24 reach what they can at their own channel, nothing verifies as anything else. The one missing (voice at 121.9 MHz) has no box: the scene's truth writer dropped it at a column's edge, and file mode does not look where nothing was detected. One ACARS track keeps the voice record's
 best guess, because its box is centred on the next channel; the box with the message in it is confirmed ACARS.
@@ -156,6 +156,7 @@ blocks (dump978). Still open: which part of VDL2's raised cosine is the transmit
 
 ## 8. Not finished
 
+- Counts in this report that were made before the last edit of a verifier say so. That edit (`8858084`) only rounds a printed count and ends DME's bound at 10^-300.
 - Nothing but DME interrogations is proven on air. No DME beacon, so no identification either.
 - The live loop does not search the pulse channels (`_pulsed` is file mode only): there DME, radar and UAT are tried on the boxes stage 1 gives them. The air-band waveforms are searched for in the live loop, tested only with the waveforms registered.
 - Boxes over DME pairs keep their label. One pair in a box is worth 10^-1.7; the find stands in `lut_emitters.csv` and in the annotations' list of emitters.
