@@ -79,11 +79,26 @@ The packet at 2467 MHz is an open detection in both: no stage decoded it. Its im
 
 ## 4. Measurement 2: file mode, 61 wide looks
 
-@LOOKS@
+Whole runs on the device engine against `p17v/lfin`: **1 of 60,960 boxes changed**, no fallback in either stage engine, no verified or confirmed label changed.
+
+| look | box | before | after |
+|---|---|---|---|
+| 100 MSps | 2472.2 MHz, 0.2716 s | `~Bluetooth_BR_EDR/BR`, best guess (followed its track) | `~receiver_image`: of what lies at 2401.99 MHz at the same instant, 37.2 dB weaker |
+
+The other seven image boxes of the 61 looks are the same as before.
 
 ## 5. Measurement 3: suites, on `6241ce2`
 
-@SUITES@
+| suite | result | `ad7d398` had |
+|---|---|---|
+| fast, GPU | 2,558 passed | 2,540 |
+| fast, NumPy | 2,241 passed, 317 skipped | 2,227, 313 |
+| nine captures and four derived looks | 13 passed on `batch-cupy-device`, 13 on `batch-numpy` | 13, 13 |
+| synthetic set, device engine | passes | passes |
+| live-loop list | CuPy 201 passed; NumPy 183 passed, 18 skipped | the same |
+| `tests/test_argus_*.py` | GPU 70 passed; NumPy 55 passed, 15 skipped | 52; 41, 11 |
+
+18 tests are new (`tests/test_argus_images.py`). Not run: the engines `legacy` and `batch-cupy`, and the complete negative sets (the brief does not ask for them; the bounds of LE data are untouched).
 
 No pin changed (`tests/data/phase18i_changes.md`); one assertion of an older test was narrowed there.
 
