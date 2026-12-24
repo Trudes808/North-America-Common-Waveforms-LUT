@@ -218,8 +218,8 @@ class StreamLoop:
         used = src.add(frame)
         has_iq = src.stats["snippets"] > 0
         end = now(fr) if t.aligned else t.src_t0 + (max(s.orig_sample_start + s.orig_sample_count for _, s in items) - src.origin) / t.rate
-        dets, keys = [], []
-        for (i, s), u, f in zip(items, used, frame):
+        dets, keys, of = [], [], []
+        for (i, s), u, f, sn in zip(items, used, frame, src.added):
             t0 = t.src_t0 + (s.orig_sample_start - src.origin) / t.rate
             when = [(0, s.orig_sample_count)] * len(s.annotations)
             if f[1] is not None and s.decimation == 1 and abs(s.center_freq_hz - t.fc) < 1.0:              # time-only: the boxes' own times
@@ -229,9 +229,10 @@ class StreamLoop:
                 dets.append(Detection(a.freq_lower_hz, a.freq_upper_hz, t0 + u0 / t.rate, (u1 - u0) / t.rate, src if has_iq else None, t.src_t0, "recording",
                                       fr, t.geo["bin_hz"], t.geo["row_s"], t.geo["frame_s"], t.look, t.rate, t.fc))
                 keys.append((i, k, s.ref, u))
+                of.append(sn)
         self.live.submit(dets, end, t.look, count_frame=not late)
         if self.live.cfg.images:
-            self._mirrors += [(dets[i].det_id, t, p) for i, p in mirrored_boxes(t, dets)] if has_iq else []
+            self._mirrors += [(dets[i].det_id, t, p) for i, p in mirrored_boxes(t, dets, of)] if has_iq else []
         self.stats["frames"] += not late
         self.stats["late_frames"] += late
         t.last = max(t.last, fr)
@@ -357,9 +358,13 @@ class StreamLoop:
                                                                          for t in self.tuned.values()}}
 
 
-def mirrored_boxes(t: _Tuned, dets: list) -> list[tuple[int, tuple]]:
-    """The boxes of one frame's cut-outs that have another box at the frequency mirrored about the tuned centre at the same time: [(which, the place
-    pipeline.images.compare is asked about)]. By geometry alone; none in time-only mode."""
+MARGIN = 0.1 * 10.0 ** (im.MARGIN_DB / 10.0)     # of the energy of a box that could be an image, in the box at the mirrored place: less than MARGIN_DB, because a
+                                             # box's energy counts what lies beside the emission in it
+
+
+def mirrored_boxes(t: _Tuned, dets: list, snips: list) -> list[tuple[int, tuple]]:
+    """The boxes of one frame's cut-outs that have another box, of much more energy, at the frequency mirrored about the tuned centre at the same time:
+    [(which, the place pipeline.images.compare is asked about)]. `snips`: the stream's snippet of each. None in time-only mode."""
     if t.src.whole_only() or len(dets) < 2:
         return []
     f0, f1 = np.array([d.f_lo - t.fc for d in dets]), np.array([d.f_hi - t.fc for d in dets])
@@ -367,6 +372,13 @@ def mirrored_boxes(t: _Tuned, dets: list) -> list[tuple[int, tuple]]:
     held = np.minimum(f1[:, None], -f0[None, :]) - np.maximum(f0[:, None], -f1[None, :]) >= 0.25 * (f1 - f0)[:, None]      # (two boxes may hold a channel)
     held &= (a[:, None] < b[None, :]) & (b[:, None] > a[None, :])
     held &= (np.abs(f0 + f1) > f1 - f0)[:, None]                                                                         # (a box over the centre is its own mirror)
+    held &= np.array([s is not None for s in snips])[:, None] & np.array([s is not None for s in snips])[None, :]
+    near = np.flatnonzero(held.any(axis=0) | held.any(axis=1))
+    if not len(near):
+        return []
+    e = np.zeros(len(dets))
+    e[near] = t.src.energies([snips[i] for i in near])
+    held &= e[None, :] >= MARGIN * e[:, None]
     return [(int(i), (dets[i].t0 - t.src_t0, dets[i].t0 + dets[i].dur - t.src_t0, 0.5 * float(f0[i] + f1[i]), float(f1[i] - f0[i])))
             for i in np.flatnonzero(held.any(axis=1))]
 

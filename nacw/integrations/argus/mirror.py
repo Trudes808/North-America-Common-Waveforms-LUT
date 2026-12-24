@@ -10,7 +10,8 @@ Hann window over one stretch of time, and the statistic is the same number as be
 What differs is over which times and frequencies the sums run:
 
   * Both places, or nothing. Only frequencies of the channel that both sides hold, at least MIN_BAND of it, and only times at which both were on. What a neighbour
-    folded into counts as not held (stream._decide). Nothing the stream filled with noise is ever read.
+    folded into counts as not held (stream._decide); where that leaves no answer, the one snippet a side that holds most of the channel is read as it came. What
+    folded in there is the copy of nothing: it lowers the share, so it can hide an image and never make one. Nothing the stream filled with noise is ever read.
   * The first instant is the first one both sides hold, inside the find: a detector's box may begin a row later than the packet. It holds MIN_BT independent
     values at least: two unrelated emissions reach the share of 0.5 by chance with 2^-(n - 1).
   * A find that goes on where nothing was delivered at the mirrored place has power there that is no copy of anything known: it counts against the image.
@@ -33,15 +34,17 @@ TAB = 65                      # points of _czt's table of gains (stream.PTS)
 PTS = 33                      # points across a channel at which it is decided what was delivered
 MIN_BAND = 0.5                # of the channel, held at both places
 MIN_BT = 32.0                 # independent values of a comparison, at least
+_OF_TAB = np.rint(np.linspace(0, PTS - 1, TAB)).astype(int)
+_ALL = np.ones(TAB, bool)
 PLACES = 4                    # an emission that goes on is asked at so many stretches of at most CHUNK samples, as in pipeline.images
 
 
 class Held:
     """What the stream's snippets hold: for a stretch of time and a band, which pieces of it came from which snippet."""
 
-    def __init__(self, st):
-        self.key = key_of(st)
-        rows = [(s, a, b, use) for s in st.snips if s.iq is not None for a, b, use in s.parts if use.any()]
+    def __init__(self, st, folded: bool = False):
+        self.folded = folded                                       # read the snippets as they came, one a side
+        rows = [(s, a, b, use) for s in st.snips if s.iq is not None for a, b, use in ([(0, s.n, np.ones(TAB, bool))] if folded else s.parts) if use.any()]
         self.rows = rows
         self.t0 = np.array([s.s0 + a * s.D for s, a, b, _ in rows], np.int64)
         self.t1 = np.array([s.s0 + b * s.D for s, a, b, _ in rows], np.int64)
@@ -58,6 +61,8 @@ class Held:
             has = weights(self.rows[r][0], self.rows[r][3], f) > 0
             if has.any():
                 out.append((int(r), max(int(self.t0[r]), n0), min(int(self.t1[r]), n1), has))
+        if self.folded and out:
+            out = [max(out, key=lambda x: (x[2] - x[1]) * int(x[3].sum()))]
         return out
 
 
@@ -105,12 +110,23 @@ def compare(st, places: list[tuple], until: list | None = None, missing: set | N
     """pipeline.images.compare for a SnippetStream `st`: for (t0, t1, offset, width) the power at fc + offset over that at fc - offset in dB, and the share of the power
     there that is the mirrored copy of the other side. `until`: the end of each find; the stretch asked about may move up to it. The indices of the places
     whose mirrored side was not delivered are added to `missing`."""
-    h = getattr(st, "_held_index", None)
-    if h is None or h.key != key_of(st):
-        h = st._held_index = Held(st)
+    if st._held_index is None or st._held_index[0] != key_of(st):
+        st._held_index = (key_of(st), Held(st), Held(st, True))
     out: list = [None] * len(places)
+    gone: set = set()
+    _compare(st, st._held_index[1], places, range(len(places)), until, gone, out)
+    if gone:
+        again, gone = sorted(gone), set()
+        _compare(st, st._held_index[2], places, again, until, gone, out)
+    if missing is not None:
+        missing |= gone
+    return out
+
+
+def _compare(st, h: Held, places: list, which, until: list | None, missing: set, out: list) -> None:
     jobs = []                                                      # (place, both sides?, first, length, frequencies, first bin of the find's side, bins, scale)
-    for i, (t0, t1, off, w) in enumerate(places):
+    for i in which:
+        t0, t1, off, w = places[i]
         if not (abs(off) > 0.5 * w and abs(off) + 0.5 * w <= 0.5 * st.rate and t1 > t0):
             continue
         n0, n1 = int(math.ceil(t0 * st.rate)), int(t1 * st.rate)
@@ -121,8 +137,7 @@ def compare(st, places: list[tuple], until: list | None = None, missing: set | N
         least = lambda m: MIN_BT * st.rate / (w * m.mean())        # noqa: E731   samples
         good = [p for p in both if p[1] - p[0] >= least(p[2])]
         if not good:
-            if own and missing is not None:
-                missing.add(i)
+            missing.add(i)
             continue
         if until is not None and end > n1:                         # one stretch as long as asked for, the first that is; else the longest
             a, b, m = next((p for p in good if p[1] - p[0] >= n1 - n0), None) or max(good, key=lambda p: p[1] - p[0])
@@ -133,45 +148,43 @@ def compare(st, places: list[tuple], until: list | None = None, missing: set | N
         b0 = int(round(off / st.rate * CHUNK - 0.5 * k))
         jobs += [(i, two, a, n, m, b0, k, scale) for two, a, n, m, scale in pieces]
     if jobs:
-        _sums(st, h, places, jobs, out)
-    return out
+        _sums(st, h, jobs, out)
 
 
-def _sums(st, h: Held, places: list, jobs: list, out: list) -> None:
+def _sums(st, h: Held, jobs: list, out: list) -> None:
     """The spectra of every job's one or two sides, in batches of one transform length, and the four sums of each: one transfer."""
     ch = st._ch
     xp = ch.xp
-    by: dict[tuple, list] = defaultdict(list)                      # (transform length, bins) -> (job, side, row of _czt)
+    by: dict[int, list] = defaultdict(list)                        # transform length -> [(job, its rows of _czt)]: a job's two sides go together
     for j, (i, two, a, n, m, b0, k, _) in enumerate(jobs):
+        rows, longest = [], 0
         for side in (0, 1) if two else (0,):
             first = b0 if side == 0 else -(b0 + k - 1)             # the mirrored bins, from the lowest
-            use = m if side == 0 else m[::-1]
             f = (first + np.linspace(0, k - 1, TAB)) / CHUNK
-            on = use[np.rint(np.linspace(0, PTS - 1, TAB)).astype(int)]
+            on = (m if side == 0 else m[::-1])[_OF_TAB]
             for r, *_ in h.near(a, a + n, f):
-                s = h.rows[r][0]
-                m0, m1 = max(h.rows[r][1], -(-(a - s.s0) // s.D)), min(h.rows[r][2], -(-(a + n - s.s0) // s.D))
-                eq = np.where(on, weights(s, h.rows[r][3], f), 0.0)
-                if m1 <= m0 or not eq.any():
-                    continue
-                L = 1 << max(10, math.ceil(math.log2(m1 - m0 + k)))
-                by[(L, k)].append((j, side, (SimpleNamespace(iq=s.iq, D=s.D, nu=s.nu, s0=s.s0, eq=eq, fold=s.fold), m0, m1, first, k, np.ones(TAB, bool)), (a, n)))
+                s, u, v, use = h.rows[r]
+                m0, m1 = max(u, -(-(a - s.s0) // s.D)), min(v, -(-(a + n - s.s0) // s.D))
+                eq = np.where(on, weights(s, use, f), 0.0)
+                if m1 > m0 and eq.any():
+                    rows.append((side, (SimpleNamespace(iq=s.iq, D=s.D, nu=s.nu, s0=s.s0, eq=eq, fold=s.fold), m0, m1, first, k, _ALL), (a, n)))
+                    longest = max(longest, m1 - m0)
+        by[max(1 << (10 if xp is np else 14), 1 << math.ceil(math.log2(longest + k)))].append((j, rows))
+    order, sums = [], []
+    for L, js in by.items():
+        step = max(1, (1 << 23) // L)
+        for q in range(0, len(js), step):
+            here = js[q: q + step]
+            rows = [(side * len(here) + x, z, span) for x, (_, rs) in enumerate(here) for side, z, span in rs]
+            X = _stack(xp, ch.spectra([z for _, z, _ in rows], L, [span for *_, span in rows]), [r for r, *_ in rows], 2 * len(here))
+            up, down = X[: len(here)], X[len(here):]
+            k = xp.asarray(np.array([jobs[j][6] for j, _ in here]))[:, None]
+            down = xp.take_along_axis(down, xp.maximum(k - 1 - xp.arange(X.shape[1])[None, :], 0), axis=1)            # (past a job's own bins `up` is 0)
+            c = (up * down).sum(axis=1)
+            sums.append(xp.stack([(up.real ** 2 + up.imag ** 2).sum(axis=1), (X[len(here):].real ** 2 + X[len(here):].imag ** 2).sum(axis=1), c.real, c.imag]))
+            order += [j for j, _ in here]
     got = np.zeros((len(jobs), 4))
-    groups: dict[int, list] = defaultdict(list)                    # jobs of one width are summed together, whatever their snippets' lengths
-    for (L, k), rows in by.items():
-        step = max(1, (1 << 24) // L)
-        for q in range(0, len(rows), step):
-            here = rows[q: q + step]
-            groups[k].append((here, ch.spectra([r[2] for r in here], L, [r[3] for r in here])))
-    for k, parts in groups.items():
-        js = sorted({r[0] for here, _ in parts for r in here})
-        at = {j: x for x, j in enumerate(js)}
-        X = xp.zeros((2, len(js), k), xp.complex64)
-        for here, Y in parts:
-            _add(xp, X, [r[1] * len(js) + at[r[0]] for r in here], Y)
-        up, down = X[0], X[1][:, ::-1]
-        c = (up * down).sum(axis=1)
-        got[js] = to_host(xp.stack([(up.real ** 2 + up.imag ** 2).sum(axis=1), (down.real ** 2 + down.imag ** 2).sum(axis=1), c.real, c.imag])).T
+    got[order] = to_host(xp.concatenate(sums, axis=1)).T
     own, alone, other, both = (defaultdict(float) for _ in range(4))
     for (i, two, *_, scale), (u, d, cr, ci) in zip(jobs, got):
         if two:
@@ -185,15 +198,17 @@ def _sums(st, h: Held, places: list, jobs: list, out: list) -> None:
             out[i] = (10 * math.log10(own[i] / other[i]), min(1.0, both[i] ** 2 / ((own[i] + alone[i]) * other[i])))
 
 
-def _add(xp, X, rows: list, Y) -> None:
-    """X.reshape(-1, bins)[rows] += Y, where two snippets may share a row (each holds a part of the channel)."""
-    Z = X.reshape(-1, X.shape[-1])
-    seen: dict = {}
-    for y, r in enumerate(rows):                                   # (as many passes as snippets share one row: one or two)
-        seen.setdefault(r, []).append(y)
-    for n in range(max(len(v) for v in seen.values())):
-        to = [r for r, v in seen.items() if len(v) > n]
-        Z[xp.asarray(np.array(to))] += Y[xp.asarray(np.array([seen[r][n] for r in to]))]
+def _stack(xp, Y, rows: list, n: int):
+    """(n, bins): the rows of Y added up by `rows`; two snippets that each hold a part of a channel share one."""
+    if rows == list(range(n)):
+        return Y
+    X = xp.zeros((n, Y.shape[1]), xp.complex64)
+    left = list(enumerate(rows))
+    while left:
+        now = {r: y for y, r in reversed(left)}                    # the first of each row
+        X[xp.asarray(np.array(list(now)))] += Y[xp.asarray(np.array(list(now.values())))]
+        left = [(y, r) for y, r in left if now[r] != y]
+    return X
 
 
 __all__ = ["compare"]

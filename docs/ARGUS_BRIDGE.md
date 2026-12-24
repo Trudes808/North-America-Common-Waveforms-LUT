@@ -84,10 +84,18 @@ One record per detection (`loop.SnippetLabel`; the same fields in `labels.jsonl`
 | `level` | how far the evidence of the entry went: `open detection`, `best guess` (stage 1), `verified` (a signature found), `confirmed` (demodulated, a check passed) |
 | `confidence`, `payload`, `waveform`, `entry` | the entry's confidence and payload state (`clear`, `encrypted`, ...), the waveform id, the ledger entry |
 | `identity` | codes of infrastructure only (cell, station, network, colour code: `loop.LABEL_IDENTITY`). No names, no private networks, no device addresses, no content |
+| `evidence` | only for a box that is the receiver's image of another emission: of which frequency, and how many dB weaker (below) |
 | `also` | other waveforms held on the same channel |
 | `final` | no work is pending for it. A label may still rise when its channel's entry does |
 
 Labels come twice: at once, with what the ledger knows, and again whenever that changes.
+
+**The receiver's image.** A strong emission is received a second time, 35 to 38 dB weaker on the radio measured, at the frequency mirrored about the tuned one, and decodes there. Before
+a result opens or raises an entry, the loop compares the samples with what was delivered at the mirrored frequency at that time (`integrations/argus/mirror.py`; both cut-outs' mixing
+frequency, first sample and low-pass are undone). A mirrored copy 20 dB weaker or more counts for nothing. In frequency mode every box with a much stronger one at the mirrored
+place is asked too: an image gets the best guess `~receiver_image` whatever is known of its channel, without `entry`, `waveform` or `identity`, at the first `work` after the batch (`classify_batch` and
+`updates` hand it over like any other change). When nothing was delivered at the mirrored frequency the result stands, the entry's `verified_by` says that the question could not be asked, and
+`wanted_cuts` lists the cut that would answer it. **The tuned centre must be right for this**: without `center_hz` a guessed centre mirrors to the wrong place, and no image is found.
 
 ## What snippets lose, and what ARGUS could change
 
@@ -103,5 +111,6 @@ For the maintainer to decide; nothing here is needed for the tiers above. In ord
 5. **A message for frames without a detection.** Now a quiet frame, a frame the detector skipped and a frame the sink dropped look the same.
 6. **The noise floor per frame**, which the snipper can read off the spectrum it already has. Now it is estimated from the quiet edges of the snippets.
 7. **A longer or wider cut on request.** `loop.wanted_cuts()` lists what the classifier would ask for: channel, centre, width to keep, duration, waveform and why (`CutRequest`). A request
+   (`reason` "is it the receiver's image?": the mirrored band of an entry; these come last, because the detector saw nothing there)
    would be answered from the snipper's ring, which must then hold as long as asked: 0.25 to 1 s for RDS, P25 system identities and LTE system information.
 8. The sink writes metadata straight into its final name; writing to a temporary name and renaming would spare every reader the half-written file. After a restart it counts packs from 0 again and overwrites.

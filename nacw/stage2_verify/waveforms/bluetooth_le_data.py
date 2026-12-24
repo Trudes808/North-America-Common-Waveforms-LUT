@@ -260,7 +260,7 @@ class BluetoothLeDataVerifier(RowsThroughBatch, Verifier):
         for cand in cands:
             if best is None or (cand[9] is not None and (best[9] is None or cand[9] < best[9])):
                 best = cand
-        pfa, rate, fe, pk, n_win, conf, kind, events, size, _, places = best
+        pfa, rate, fe, pk, n_win, conf, kind, events, size, _, _ = best
         n_link_pk = sum(v["agree"] for v in conf.values())
         devs = [p.dev_hz for p in pk if p.aa in conf]
         n_cand = le_phy.candidates(pk)
@@ -275,7 +275,7 @@ class BluetoothLeDataVerifier(RowsThroughBatch, Verifier):
         r = self.result(pfa if conf else None, score=float(n_link_pk), evidence=ev, measurements=meas,
                         handoff={"rate_hz": rate, "channel_index": ch, "windows": n_win, "_front_end": fe, "_packets": pk},
                         events=events, search=size)
-        r.places = places
+        r.places = [e for c in cands for e in c[10]]               # of both rates
         return r
 
 

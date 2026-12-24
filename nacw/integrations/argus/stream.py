@@ -40,7 +40,7 @@ FOREVER_S = 1.0e7
 class Snip:
     """One snippet as the stream holds it. Times in full-rate samples from the stream's start, frequencies in cycles per sample."""
 
-    __slots__ = ("s0", "n", "D", "nu", "half", "lo", "hi", "t1", "iq", "eq", "fold", "ref", "nbytes", "parts", "whole")
+    __slots__ = ("s0", "n", "D", "nu", "half", "lo", "hi", "t1", "iq", "eq", "fold", "ref", "nbytes", "parts", "whole", "power")
 
     def __init__(self, s0, iq, D, nu, half, lo, hi, eq, fold, ref):
         self.s0, self.iq, self.D, self.nu, self.half, self.lo, self.hi = int(s0), iq, int(D), float(nu), float(half), float(lo), float(hi)
@@ -48,6 +48,7 @@ class Snip:
         self.t1 = self.s0 + self.n * self.D
         self.eq, self.fold, self.ref = eq, fold, ref
         self.nbytes = int(iq.nbytes)
+        self.power = None                                          # mean power per sample, once somebody asked (SnippetStream._powers)
         self.whole = False                                         # certainly the whole band as it was received (add)
         self.parts = [(0, self.n, np.ones(PTS, bool))]             # [(first sample, last + 1, which frequencies are used)]
 
@@ -110,10 +111,12 @@ class SnippetStream(CaptureIQ):
         self.hold_s, self.hold_bytes, self.fold_db = float(hold_s), int(hold_bytes), float(fold_db)
         self.on_release, self.origin = on_release, int(origin)
         self.snips: deque[Snip] = deque()
+        self.added: list = []
         self.held_bytes = 0
         self.newest = 0                                            # end of the newest snippet, full-rate samples
         self.stats = {"snippets": 0, "geometry_only": 0, "folded_share": 0.0, "released": 0}
         self._runs: tuple | None = None
+        self._held_index: tuple | None = None                      # (integrations.argus.mirror)
         self._ch = _SnippetChannelizer(self)
         self._channelizers = {self._ch.xp.__name__: self._ch}
 
@@ -224,6 +227,9 @@ class SnippetStream(CaptureIQ):
                 s = Snip(s0 - self.origin, iq, D, nu, sh.half, lo, hi, sh.eq, sh, ref)
             new.append((i, s))
         self._decide([s for _, s in new])
+        self.added = [None] * len(frame)                           # this frame's snippets, one for each that came with samples
+        for i, s in new:
+            self.added[i] = s
         dirty = set()
         for i, s in new:
             out[i] = s.used()
@@ -293,7 +299,17 @@ class SnippetStream(CaptureIQ):
             p = to_host((A.real ** 2 + A.imag ** 2).sum(axis=1)) / n
         else:
             p = np.array([np.vdot(c, c).real / len(c) for c in cut])
-        return np.maximum(p, 1e-30).astype(np.float64)
+        p = np.maximum(p, 1e-30).astype(np.float64)
+        for s, x in zip(new, p):
+            s.power = float(x)
+        return p
+
+    def energies(self, snips: list) -> np.ndarray:
+        """Energy of each snippet in full-rate samples x power (by _powers)."""
+        todo = [s for s in snips if s.power is None]
+        if todo:
+            self._powers(todo)
+        return np.array([s.power * s.n * s.D for s in snips])
 
     # ------------------------------------------------------------------ out
     def _prune(self) -> None:
