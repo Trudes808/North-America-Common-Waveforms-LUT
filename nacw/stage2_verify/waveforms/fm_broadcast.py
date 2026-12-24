@@ -24,8 +24,7 @@ pilot term when the window event is in the set and the RDS term over the chains 
 False alarm (log10_pfa = pilot term + RDS term, independent spectral regions of the MPX under noise):
   * pilot: a periodogram bin of Gaussian noise is exponential (chi-square, 2 degrees of freedom), so
     P(max of n bins > r x mean) <= n e^-r, n = the bins searched (zero-padded bins counted as independent:
-    conservative). A 19.000 kHz tone from something that is not a broadcast station is not noise: the term is
-    therefore the weaker of this and of the line term below (phase 17V). Measured (0.6 s records): on 1000 noise seeds P(max ratio > 8) = 0.005
+    conservative), floored at 1e-12 (PILOT_LOG10_FLOOR). Measured (0.6 s records): on 1000 noise seeds P(max ratio > 8) = 0.005
     and P(> 10) = 0.001 against the bound's 0.0094 and 0.0013 (28 bins searched); the strongest term was -1.06 on 50
     noise records of the negative set and -1.53 on the other eleven waveforms' frames at 20 dB on the FM channel
     (3 records each); the RDS term stayed 0 on all of them (no chain of 3 blocks).
@@ -36,7 +35,10 @@ False alarm (log10_pfa = pilot term + RDS term, independent spectral regions of 
     (73.201, 73.1545: +- 2 kHz) that is on the air all the time (its power steady over the window). line_log10_p: the
     chance that one line meets the three numbers when its place in the guard band, the logarithm of its level (over
     LEVEL_DECADES) and its carrier's place in the channel are anybody's: 10^-4.4 for a station in the noise, 10^-5.6 for a
-    clean one, which has to meet them more closely. This is the best a pilot alone can say; RDS blocks add to it.
+    clean one, which has to meet them more closely. A condition, not a term of log10_pfa: a pilot that fails it is no
+    evidence at all, and the bound of one that meets it stays the statement about noise it always was, because the pipeline
+    multiplies it by the channels searched, which says how often noise was asked and nothing about lines. So 10^-12 in the
+    evidence of a station known by its pilot alone means "not noise", and 10^-4.4 to 10^-5.6 "not another line".
   * RDS: a 26-bit window of random bits has its syndrome equal to one given offset word with p = 2^-10; a chain of
     m blocks in a valid cyclic order has p = s(m) 2^-10m, s(m) = the number of valid offset sequences of length m
     (5 starts, two choices after B). For the disjoint chains found, P <= prod_i (N s(m_i) 2^-10 m_i), N = windows
@@ -76,6 +78,7 @@ _SUCC = {i: tuple(OFFSET_NAMES.index(s) for s in RDS_SEQ[n]) for i, n in enumera
 PILOT_HZ = 19e3
 PILOT_SEARCH_HZ = 6.0               # 73.322: 19 kHz +- 2 Hz; the rest absorbs a receiver clock error up to ~200 ppm
 PILOT_FLOOR_BAND = ((16.0e3, 18.6e3), (19.4e3, 22.0e3))       # the stereo guard band around the pilot
+PILOT_LOG10_FLOOR = -12.0
 PILOT_TOL_HZ = 2.0                  # 73.322(a)(3)
 CLEAN_RATIO_S = 1500.0              # pilot over the guard band's noise, per second of the window, from which a station is clean
 #   (weak, clean): a weak station's demodulated level is lowered, and its mean frequency moved, by the discriminator's noise
@@ -379,7 +382,7 @@ def search_rows(fr: FmRows) -> list[dict]:
     pls = _line_rows(m, fs, PILOT_HZ - PILOT_SEARCH_HZ, PILOT_HZ + PILOT_SEARCH_HZ, PILOT_FLOOR_BAND)
     for out, pl in zip(outs, pls):
         if pl is not None:
-            pl["log10_pfa"] = min(0.0, math.log10(pl["n_bins"]) + log10_exp_tail(pl["ratio"]))
+            pl["log10_pfa"] = max(math.log10(pl["n_bins"]) + log10_exp_tail(pl["ratio"]), PILOT_LOG10_FLOOR)
             out["pilot_line"] = pl
             if pl["log10_pfa"] <= VERIFY_MAX_LOG10_PFA and abs(pl["freq"] - PILOT_HZ) <= PILOT_SEARCH_HZ:
                 out["pilot"] = pl
@@ -479,10 +482,10 @@ class FmBroadcastVerifier(Verifier):
     signature = ("19 kHz +- 6 Hz pilot line in the FM-demodulated multiplex (exponential bin tail x bins searched) with its "
                  "level and the 38 / 57 kHz suppressed carriers as its harmonics; RDS block sync: >= 3 offset-word "
                  "syndromes A B C|C' D 26 bits apart in cyclic order at 1187.5 bit/s")
-    false_alarm = ("pilot: the weaker of n_bins x e^-ratio (periodogram bin of noise is exponential) and of the chance that a "
-                   "line of another origin is the only one of the 16-22 kHz guard band, at 19 kHz +- 2 Hz, with a pilot's injection, "
-                   "on a steady carrier at the centre of a 200 kHz channel (10^-4.4 in noise, 10^-5.6 clean: the ceiling of a "
-                   "pilot alone); measured on 1000 "
+    false_alarm = ("pilot: n_bins x e^-ratio (periodogram bin of noise is exponential), floored at 1e-12, a statement about noise; and "
+                   "the condition that no line of another origin explains it: the only line of the 16-22 kHz guard band, at 19 kHz "
+                   "+- 2 Hz, with a pilot's injection, on a steady carrier at the centre of a 200 kHz channel (met by chance by one "
+                   "line in 10^4.4, in 10^5.6 for a clean station: the ceiling of a pilot alone); measured on 1000 "
                    "noise seeds P(ratio > 8) = 0.005 vs bound 0.0094; strongest term -1.06 on 50 noise records, -1.53 on the "
                    "other eleven waveforms at 20 dB; RDS: prod over disjoint chains of N s(m) 2^-10m, N = 26-bit windows x 2 "
                    "clock hypotheses (no chain of 3 on any negative record); the two terms add (independent bands)")
@@ -526,7 +529,7 @@ class FmBroadcastVerifier(Verifier):
         pl = r["pilot"]
         chains = r["chains"]
         l_line, why = line_log10_p(pl, fe.f_off, fe.steady, n / fs) if pl else (0.0, "")
-        l_pilot = max(pl["log10_pfa"], l_line) if pl else 0.0          # the weaker of the two: noise, a line of another origin
+        l_pilot = pl["log10_pfa"] if pl and not why else 0.0           # noise; a line of another origin is excluded by `why`
         l_rds = rds_log10_pfa(chains, r["n_windows"])
         events = [self.window_event(fc, 0.0, n / fs, log10_p=l_pilot)] if pl and not why else []
         events += chain_events(chains, r["rds"], fe.fs_mpx, fc)
