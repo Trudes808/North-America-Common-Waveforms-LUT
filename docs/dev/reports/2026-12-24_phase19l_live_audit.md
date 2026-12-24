@@ -4,7 +4,7 @@ Branch `phase19l-live-audit` from `main` `676d209`. Not pushed. 2026-12-24.
 
 **The owner's question, for the live path: are the verified and confirmed labels false?** As a list of what is on the air, hardly: no confirmed entry was found false in any of the three modes, and of 945 / 838 / 860 verified or confirmed entries (whole band / frequency / time-only snippets) 2 / 2 / 2 were false in kind (LTE-M beside one LTE cell) and
 1 / 2 / 1 were uplinks true of another place than their box; those are fixed. As a statement about one box, often unproven and sometimes false: the level is the channel's, file mode finds that waveform decoded in only 41 to 44 % of such boxes, and decodes another one in 4.0 to 4.5 % (3.6 to 4.2 % after the fixes). Every box now says
-in a new field, `basis`, what its label rests on, and **only "these samples" and "the carrier" may be kept as ground truth without a second look; "a packet in the box" is right for certain in 75 % and contradicted in 3 %, and "the channel" is no more than an estimate, whatever its level says.**
+in a new field, `basis`, what its label rests on, and **"the carrier" carries file mode's name in 98 to 100 % of its boxes, "a packet in the box" is borne out by a decode in 75 % and contradicted in 3 %, and "the channel" is no more than an estimate, whatever its level says.**
 
 Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p19l/` (`<s>` below). File mode's runs: `<scratchpad>/p17v/lfin`.
 
@@ -186,12 +186,12 @@ In time-only mode no box is said to hold a packet: ARGUS drops the detector's ti
 
 Boxes whose label changed, judged by file mode: 98 went from another waveform's name to the right one and 13 the other way (`band`); 79 and 8 in frequency mode, 12 and 0 in time-only mode.
 
-What `basis` is worth, over the same looks (share of the boxes with it):
+*These samples* stood on 0 to 1 boxes a mode, too few to judge. What `basis` is worth, over the same looks (share of the boxes with it):
 
 | basis | boxes, band / frequency / time-only | file mode finds the waveform in the box, verified or better | it decodes another one there |
 |---|---|---|---|
 | a packet in the box | 1,155 / 1,250 / - | 75 / 76 % | 3.2 / 3.4 % |
-| the carrier | 6,661 / 5,392 / 5,415 | 98 / 100 / 99 % (its always-on carrier or a piece of it) | 0 |
+| the carrier | 6,661 / 5,392 / 5,415 | 39 / 34 / 40 %; with best guesses of the same name (pieces of the carrier) 98 / 100 / 99 % | 0 |
 | the channel | 10,859 / 9,748 / 11,232 | 45 / 46 / 47 % | 6.6 / 5.5 / 6.3 % |
 
 ![3851.04 MHz](../../figures/phase19l_cband_3851_before_after.jpg)
