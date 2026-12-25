@@ -11,7 +11,7 @@ with is no answer to what the box is. Once an entry is verified, its name goes t
   4. The packet channels that are held, if the box fits them: the look-up on its place, width and length admits a packet of that waveform there (Intake.sight), or channel and
      box cover the larger part of each other. Every one is named. The look-up's order among them is not asked: by width and length alone it picked the wrong one of two Bluetooth
      waveforms more often than it helped, and what was looked for and not found must not stand in the way of what was.
-  5. A piece of a channel narrower than any packet of it (Entry.in_channel; of a Wi-Fi channel only from WIDE_HZ up): the nearest one. An entry without a channel (an uplink): the shapes it was found in.
+  5. A piece of a channel narrower than any packet of it (Entry.in_channel; of a Wi-Fi channel only from WIDE_HZ up): the nearest one. An entry without a channel: the boxes about its narrow channel, or (an uplink) of the shapes it was found in.
 
 Entries of one record name a box together, and only if their bands cover NAME_SHARE of its width (emitters.cover_share, the same as in file mode); two records that both do
 are both named, `A|B`. A box none of this explains keeps what its own entry says below verified, and is open where that entry is verified: the ledger knows nothing of
@@ -28,7 +28,7 @@ from dataclasses import replace
 
 from ..core.types import Level
 from .confidence import CANDIDATE_CONF_CAP
-from .emitters import ALWAYS, NAME_SHARE, PEAKS, cover_share
+from .emitters import ALWAYS, BAND, NAME_SHARE, PEAKS, cover_share
 from .intake import Sighting, _wide
 from .ledger import Entry
 
@@ -38,10 +38,12 @@ REMEMBER = 50000               # boxes whose place is remembered
 
 
 def band_of(e: Entry) -> tuple[float, float]:
-    """The band an entry's evidence speaks for: its carrier, its channel, else its most seen footprint."""
+    """The band an entry's evidence speaks for: its carrier, its channel, the narrow channel at the centre of the box it was found in, else its most seen footprint."""
     if e.carrier or e.channel:
         c, w = e.carrier or e.channel
         return c - 0.5 * w, c + 0.5 * w
+    if e.waveform_id in PEAKS:
+        return e.params.fc_hz - 0.5 * BAND[e.waveform_id], e.params.fc_hz + 0.5 * BAND[e.waveform_id]
     fp = max(e.footprints, key=lambda f: (f.n, f.bw))
     return fp.f_lo, fp.f_hi
 
@@ -191,7 +193,8 @@ class LiveNames:
             got = [e for e in part if abs(e.fc - d.fc) <= near + 0.5 * d.bin_hz]
             return self._name_order(d, got, {}), min(e.level for e in got), "fragment"
         width = lambda e: float(((self._records.get(e.library_entry) or {}).get("bandwidth_hz") or {}).get("max") or 0.0)                       # noqa: E731
-        own = [e for e in here if not e.channel and not e.carrier and e.same_footprint(d.f_lo, d.f_hi, d.bin_hz, led.tol) and NAME_SHARE * d.bw <= max(width(e), d.bin_hz)]
+        own = [e for e in here if not e.channel and not e.carrier and (d.f_lo <= e.params.fc_hz <= d.f_hi and self._name_level(d, [e]) is not None if e.waveform_id in PEAKS else
+                                                                       e.same_footprint(d.f_lo, d.f_hi, d.bin_hz, led.tol) and NAME_SHARE * d.bw <= max(width(e), d.bin_hz))]
         if own:                                            # (an uplink: its evidence was found in boxes of this shape)
             return self._name_order(d, own, {}), min(e.level for e in own), "footprint"
         return [], None, ""
