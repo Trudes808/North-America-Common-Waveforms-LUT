@@ -26,10 +26,10 @@ from ..base import Verifier, log10_pattern_p
 
 WAVEFORM_ID = "ysf_c4fm"
 
-BAUD, HALF_HZ = 4800.0, 6.0e3
+BAUD, HALF_HZ = 4800.0, 5.0e3
 SYNC_BITS = np.array([(0xD471C9634D >> (39 - i)) & 1 for i in range(40)], dtype=np.uint8)
 SYNC = np.array([1.0, 3.0, -1.0, -3.0])[2 * SYNC_BITS[0::2] + SYNC_BITS[1::2]]
-RHO_MIN = 0.85
+RHO_MIN = 0.80
 UNIT_HZ = (330.0, 1150.0)             # 450 narrow, 900 wide
 WIDE_FROM_HZ = 640.0
 MAX_ERR = 3

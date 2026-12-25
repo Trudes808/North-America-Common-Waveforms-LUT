@@ -11,7 +11,7 @@ and no track of its own settled it, the waveforms of the records of that band ar
 
   * raster (FM stations, ATSC channels, NOAA): every raster channel that is mostly covered; an FM channel also has to be a
     peak of the spectrum, because a strong station's skirts carry its own pilot 200 to 400 kHz away;
-  * peaks (P25 of both phases, DMR, NXDN, FLEX, POCSAG, ACARS, VDL2, air-band voice): narrow peaks of the averaged spectrum inside the boxes;
+  * peaks (P25 of both phases and modulations, DMR, NXDN, System Fusion, D-STAR, APRS, AIS, land-mobile FM voice, FLEX, POCSAG, ACARS, VDL2, air-band voice): narrow peaks of the averaged spectrum inside the boxes;
   * pulses (DME, secondary radar, UAT; `_pulsed`): their fixed channels inside any box, however briefly it lasted;
   * cells (LTE, NR downlinks): LTE's PSS / SSS search on the 100 kHz raster, NR's SSB search on overlapping windows, and an
     NB-IoT anchor beside each LTE carrier found; HD Radio beside each FM station found. On the C-band and 2.5 GHz records an NR
@@ -57,14 +57,17 @@ HOW_EMITTER = "emitters"      # a box labelled from the emitters inside it
 HOW_PIECE = "piece of an emitter"
 
 RASTER = {"fm_broadcast": (200e3, 87.9e6), "atsc_tv": None, "noaa_weather_radio": (25e3, 162.4e6)}
-PEAKS = ("p25_phase1", "p25_phase2_tdma_outbound", "dmr", "nxdn", "flex", "pocsag", "acars_vhf", "vdl2_136975", "air_band_voice")
+PEAKS = ("p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "dmr", "nxdn", "ysf_c4fm", "dstar", "aprs_ax25_1200", "ais", "lmr_analog_nbfm", "flex", "pocsag", "acars_vhf",
+         "vdl2_136975", "air_band_voice")
+RIDERS = ("mdc1200",)          # bursts inside another waveform's transmissions: searched on the narrow peaks too, and what they are found on is searched on (file mode)
 AIR_HZ = (118.0e6, 25e3)      # the raster of the air band: a narrow peak there asks for its channel, whatever line in it made the peak (wave 3D)
 AIR = ("acars_vhf", "vdl2_136975", "air_band_voice")
 PULSED = {"mode_s_adsb_1090": (1090e6,), "ssr_mode_ac_reply_1090": (1090e6,), "ssr_interrogation_1030": (1030e6,), "uat_978": (978e6,), "uat_978_ground_uplink": (978e6,),
           "dme": tuple(float(f) for f in range(962_000_000, 1_213_000_001, 1_000_000))}      # microseconds now and then on fixed channels (_pulsed)
 PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
 ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
-BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
+BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
+        "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3,
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "mode_s_adsb_1090": 2.6e6,
         "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
 CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6}      # the box width handed to the stages (else BAND)
@@ -669,7 +672,7 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
     done: list[float] = []
     long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
     sp_n = sp if long is capiq or not any(w in by_wave for w in PEAKS) else Spectrum(long)      # a channel may come on late
-    for w in PEAKS:
+    for w in RIDERS + PEAKS:
         if w not in by_wave:
             continue
         cs = narrow_peaks(sp_n, cover, bands_of(w), BAND[w])
@@ -684,7 +687,8 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
                 continue                                  # the receiver pulls a neighbour's channel in: one emitter
             e.entry = entry_of(w)(e.fc)
             found.append(e)
-            done.append(e.fc)
+            if w not in RIDERS:
+                done.append(e.fc)
             if pool is not None:
                 pool.add(w, e.entry, e.v, e.d, "ladder", looks=1)      # one search, over all of the recording
     lte_new: list[Emitter] = []

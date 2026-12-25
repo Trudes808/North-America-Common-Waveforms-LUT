@@ -25,11 +25,11 @@ from ..base import LOG10_2, Verifier, log10_ball
 
 WAVEFORM_ID = "ais"
 
-BAUD, HALF_HZ = 9600.0, 7.5e3
+BAUD, HALF_HZ = 9600.0, 6.0e3
 FLAG = [0, 1, 1, 1, 1, 1, 1, 0]
 WORDS = np.array([[0, 1] * 12 + FLAG, [1, 0] * 12 + FLAG], dtype=np.uint8)       # data bits before NRZI; the training may begin with either
 LINES = np.cumprod(np.where(WORDS == 1, 1, -1), axis=1)                           # the line level: a 0 changes it
-RHO_MIN = 0.80
+RHO_MIN = 0.75
 UNIT_HZ = (1100.0, 3400.0)
 MAX_ERR = 2
 SLOT_S = 256 / 9600

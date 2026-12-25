@@ -68,7 +68,7 @@ class YsfSynth(Synth):
 
     def frames(self, rng):
         narrow, dt, cm, mr = int(rng.random() < 0.3), int(rng.integers(4)), int(rng.choice([0, 1, 3])), int(rng.integers(3))
-        n, ft = int(rng.integers(3, 6)), int(rng.integers(5, 8))
+        n, ft = max(1, int(round(10 * self.duration_s)) - int(rng.integers(1, 4))), int(rng.integers(5, 8))
         start = int(rng.integers(0, 3))
         sync = [int(c) for c in f"{SYNC:040b}"]
         bits = []

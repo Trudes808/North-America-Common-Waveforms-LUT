@@ -57,7 +57,7 @@ class LmrAnalogNbfmSynth(Synth):
         x = nbfm_voice(rng, self.fs, self.duration_s, 5000.0 if wide else 2500.0, tone, word, float(rng.uniform(500, 800) if wide else rng.uniform(300, 500)), inv)
         keyed = None
         if rng.random() < 0.5:
-            keyed = (float(rng.uniform(0.02, 0.2)), float(rng.uniform(1.0, 1.18)))
+            keyed = (float(rng.uniform(0.02, 0.2 * min(self.duration_s, 1.0))), self.duration_s - float(rng.uniform(0.02, 0.2 * min(self.duration_s, 1.0))))
             t = np.arange(len(x)) / self.fs
             x = np.where((t >= keyed[0]) & (t < keyed[1]), x, 0).astype(np.complex64)
         return x, {"ctcss_hz": tone, "dcs_code": (word + "NI"[inv]) if word else None, "keyed": keyed}

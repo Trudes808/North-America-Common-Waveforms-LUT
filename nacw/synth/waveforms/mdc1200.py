@@ -80,7 +80,8 @@ class Mdc1200Synth(Synth):
         lead = int(rng.uniform(0.03, 0.1) * fs)
         f = np.zeros(n)
         where = ("before", "after", "alone")[int(rng.integers(3))] if self.voice else "alone"
-        at = lead if where != "after" else n - len(b) - int(0.05 * fs)
+        at = lead if where != "after" else max(n - len(b) - int(0.05 * fs), 0)
+        b = b[: n - at]
         f[at: at + len(b)] = b * rng.uniform(0.6, 0.9)
         if where != "alone":
             v = np.clip(speech_like(rng, fs, self.duration_s), -1, 1)

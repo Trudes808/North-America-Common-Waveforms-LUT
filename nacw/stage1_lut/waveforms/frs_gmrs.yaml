@@ -20,6 +20,9 @@ descriptor:
   spectral: {rolloff: smooth}
   timing: {burst_s: {min: 0.3, max: 30.0}}
 requires: [raster, bandwidth, burst]
+waveforms: [lmr_analog_nbfm, mdc1200]
+coexist: [mdc1200]                     # signalling bursts inside a voice transmission
+coexist_rare: [mdc1200]
 
 synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 2.5e3, ptt: true, ctcss_hz: 100.0}
 sweep: {default: false}

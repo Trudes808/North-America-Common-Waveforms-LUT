@@ -161,7 +161,8 @@ def _close(r1, r2):
 @pytest.mark.parametrize("wid", ["atsc_tv", "fm_broadcast", "hd_radio_fm", "noaa_weather_radio", "eas_same_afsk",
                                  "p25_phase1", "p25_phase2_tdma_outbound", "dmr", "nxdn", "pocsag", "flex", "dect", "itron_ert", "uat_978", "mode_s_adsb_1090",
                                  "ieee802154_oqpsk", "lora_us915", "zwave_908", "wisun_sun_fsk_900", "acars_vhf", "air_band_voice", "dme",
-                                 "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "vdl2_136975", "uat_978_ground_uplink"])
+                                 "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "vdl2_136975", "uat_978_ground_uplink",
+                                 "p25_phase1_lsm", "lmr_analog_nbfm", "aprs_ax25_1200", "mdc1200", "ais", "ysf_c4fm", "dstar"])
 def test_run_stages_many_on_the_device_equals_each_emission_alone(wid):
     """Phase 8F3: on the device engine one many-emission call (native batches of the broadcast and, phase 8F5/6,
     the narrowband waveforms) gives each
