@@ -21,4 +21,4 @@ Older tests changed, on purpose:
 | `tests/test_fm_programme.py` | `live_emitters._fm_peak` | `emitters.fm_peak` | both modes use the one rule |
 | `tests/test_negative_sets.py`, `HARD_LIMITS` | four pairs | six: `atsc_tv` on periodic noise, `noaa_weather_radio` on 4-FSK | found by the live audit; no verifier changed for them |
 
-New tests: `tests/test_live_average.py`, `tests/test_live_labels.py`, two in `tests/test_wf_lte_m.py`, one each in `tests/test_fm_programme.py` and `tests/test_artefacts.py`.
+New tests: `tests/test_live_average.py`, `tests/test_live_labels.py`, two in `tests/test_wf_lte_m.py`, one each in `tests/test_fm_programme.py`, `tests/test_artefacts.py` and `tests/test_argus_stream.py`.

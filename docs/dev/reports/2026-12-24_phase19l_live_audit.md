@@ -2,8 +2,8 @@
 
 Branch `phase19l-live-audit` from `main` `676d209`. Not pushed. 2026-12-24.
 
-**The owner's question, for the live path: are the verified and confirmed labels false?** As a list of what is on the air, hardly: no confirmed entry was found false in any of the three modes, and of 945 / 838 / 860 verified or confirmed entries (whole band / frequency / time-only snippets) 2 / 2 / 2 were false in kind (LTE-M beside one LTE cell) and
-1 / 2 / 1 were uplinks true of another place than their box; those are fixed. As a statement about one box, often unproven and sometimes false: the level is the channel's, file mode finds that waveform decoded in only 41 to 44 % of such boxes, and decodes another one in 4.0 to 4.5 % (3.6 to 4.2 % after the fixes). Every box now says
+**The owner's question, for the live path: are the verified and confirmed labels false?** As a list of what is on the air, hardly: no confirmed entry was found false in any of the three modes, and of 945 / 838 / 860 verified or confirmed entries (whole band / frequency / time-only snippets) 2 / 5 / 2 were false in kind (LTE-M beside one LTE cell; in frequency mode three uplinks that ARGUS's mixer made, found while tracing, section 5.8) and
+1 / 1 / 1 was an uplink true of another place than its box; those are fixed. As a statement about one box, often unproven and sometimes false: the level is the channel's, file mode finds that waveform decoded in only 41 to 44 % of such boxes, and decodes another one in 4.0 to 4.5 % (3.6 to 4.2 % after the fixes). Every box now says
 in a new field, `basis`, what its label rests on, and **`emitter_piece` ("the carrier" in the tables below) carries file mode's name in 98 to 100 % of its boxes, `packet_here` ("a packet in the box") is borne out by a decode in 75 % and contradicted in 3 %, and `channel_entry` ("the channel") is no more than an estimate, whatever its level says.**
 
 Scratch: `<scratchpad>/p19l/` (`<s>` below). File mode's runs: `<scratchpad>/p17v/lfin`.
@@ -26,7 +26,7 @@ middle of a cell does it (made: 10^-775 at the copies' places, 10^-715 elsewhere
 
 **3. An uplink's evidence can lie outside the box it is written to (4 entries).** `nr_ul` and `lte_ul` have no channel of their own; the verifier reads a band wider than the box, and the live loop takes whatever it finds there. A box over
 3862.9-3919.7 MHz is "NR uplink, verified" in all three modes, on 6 or 7 resource blocks at 3850.6 or 3860.0 MHz (real uplinks, bounds to 10^-26.9; the box is a frame of the downlink at 3851 MHz), and it hands the label to 7 to 17 boxes.
-In frequency mode a box over 834.2-842.4 MHz is an LTE uplink for two blocks at 832.2 MHz. File mode counts only events inside the box (`attribution`).
+In frequency mode a box over 834.2-842.4 MHz is an LTE uplink for two blocks at 832.2 MHz (corrected later: that signal does not exist, 5.8 A). File mode counts only events inside the box (`attribution`).
 
 **4. The live loop does not know the carrier at 3851.04 MHz (known).** Over the whole second 71 of the 249 boxes of the 3700-3900 MHz look lie between 3840 and 3859 MHz and are told "confirmed" from the carrier at 3809.28 MHz; the brief's 46 are those of the first
 0.34 s. The same in the 3800-4000 MHz look and in both plug-in modes.
@@ -62,12 +62,12 @@ The disagreements, by cause, with the verdict (band / frequency / time-only):
 | LTE-M 2137.5 MHz | 2 / 2 / 2 | **file mode. False** (finding 2) |
 | LTE-M 739, 751 MHz (X410) | 2 / 2 / 2 | live: MIB with SIB1-BR scheduled, 156 bits; confirmed in other recordings |
 | uplinks beside their box | 1 / 2 / 1 | **false for the box** (finding 3) |
-| other uplinks: 3884.5, 837.3, 834.3, 1877.8, 674-783 MHz | 3 / 4 / 4 | live. 837.3 MHz has a weak bound (-4.3), but its slot begins at 0.0167 ms of the 1 ms grid on which the four known finds of the recording begin (0.0167 to 0.0177); 3884.5 MHz: -44 |
+| other uplinks: 3884.5, 837.3, 834.3, 1877.8, 674-783 MHz | 3 / 4 / 4 | live, except 674.9 and 678.9 MHz in frequency mode, which are **false** (corrected later, 5.8 A). 837.3 MHz has a weak bound (-4.3), but its slot begins at 0.0167 ms of the 1 ms grid on which the four known finds of the recording begin (0.0167 to 0.0177); 3884.5 MHz: -44 |
 | NR 874.85 MHz at the edge of an 814-876 MHz look; NR 1959.85 MHz (X410) | 2 / 2 / 2 | live: PBCH CRC, 81 to 101 and 38 bits; the first is confirmed in file mode's 850-900 MHz looks |
 | DMR 452.26 and 463.91 MHz, P25 464.55 MHz (X410, second geometry) | 3 / 2 / 3 | live: 216 to 361 bits of checksums |
 | Wi-Fi formats and 802.11b beside each other, 5 GHz channels 5500, 5745, 5785 MHz | the rest | live: frame checksums, or the format's own header checks. Weakest: `wifi_ht_80211n` at 2437 MHz, one PPDU, -4.5, in two recordings |
 
-So **2 of 945, 2 of 838 and 2 of 860 entries are false in kind (all LTE-M), and 1, 2 and 1 more are true of another place than their box.** In the other direction file mode misses six FM stations, one NR carrier and some uplinks.
+So **2 of 945, 5 of 838 and 2 of 860 entries are false in kind (LTE-M; and three uplinks in frequency mode, 5.8 A), and 1 each is true of another place than its box.** (As first written: 2, 2, 2 and 1, 2, 1.) In the other direction file mode misses six FM stations, one NR carrier and some uplinks.
 
 ### 1.3 Where nothing can be true
 
@@ -258,7 +258,7 @@ own attribution lines.
 Wave 3C (`b09b6d1`) and phase 20A (`f2bd9cf`), then `main` `635d513`, which holds the same two and changed nothing (`git diff HEAD^ HEAD` of that merge is empty). One conflict, in `integrations/argus/follow.py`: 20A's
 form stands, every sidecar annotation comes from `annotation.snippet_fields`. Sections 5.2 to 5.6 were measured on `f1917b0` (the commits up to `529cc7b` add pins and documents).
 
-Then `main` `79a480e` with wave 3D, merge `73cae3d`: **the final code**. One conflict, in `pipeline/emitters.py`: `fm_peak` and wave 3D's `_pulsed` stand side by side, both kept whole. Section 5.7 says what was run again on it.
+Then `main` `79a480e` with wave 3D, merge `73cae3d`. **The final code is `125603a`**, one fix later (5.8 A). One conflict, in `pipeline/emitters.py`: `fm_peak` and wave 3D's `_pulsed` stand side by side, both kept whole. Section 5.7 says what was run again on it.
 
 ### 5.2 One vocabulary for the basis
 
@@ -322,15 +322,14 @@ the P25 frames they contain: that is wave 3C's, the reviewer's run of its head h
 Nine looks in all three modes, 27 replays: the two C-band looks, 2107-2157 MHz (OTA and sweep_b), the two uplink looks (814-876 MHz; X410 354-846 MHz, second geometry), the two 50 MSps FM looks and 2387-2487 MHz. Against section 2's runs, 24,632 boxes in all:
 
 - **Every label and level is the same but for 5 boxes, and every basis is the one the table of 5.2 maps it to.** LTE-M at 2137.5 MHz and the uplink at 3891 MHz stay gone, 3851.04 MHz is verified, the FM stations are the same.
-- The 5 boxes are in one replay, the X410 look in frequency mode. A box at 677.3 to 679.7 MHz lost an LTE uplink with a bound of -4.1 (one subframe), and four boxes over 833.8 to 843.4 MHz gained one, 840.99 MHz, inside its box, -27.0. A verified label is lost here; whether it was true I cannot say. The merge without my integration commits (`a59066c`)
-  gives the same uplinks as the integrated code, phase 19L alone the old ones: it comes with the merged packages. The likely way is wave 3C's new waveforms in the live loop's sweeps, which change what is searched when; I did not trace it.
+- The 5 boxes are in one replay, the X410 look in frequency mode: an uplink at 678.9 MHz (bound -4.1) went, one at 841 MHz (-27.0) came. Traced in 5.8 A: both are false, and gone since.
 - New in that look: P25 entries at confirmed, 769.22 MHz in all modes and one more on the whole band and in time-only mode. They come with the merge.
 
 Labels at verified or confirmed by basis, in these replays (band / frequency / time-only): `emitter_piece` 3,140 / 1,856 / 2,633; `channel_entry` 1,811 / 1,686 / 1,924; `packet_here` 120 / 141 / 0; `decoded_here` 0 / 0 / 1.
 
 ### 5.7 Runs
 
-On the final code `73cae3d` (synthetic captures: the reviewer's set of wave 3D):
+On `73cae3d` (synthetic captures: the reviewer's set of wave 3D):
 
 | run | GPU | NumPy |
 |---|---|---|
@@ -343,5 +342,62 @@ On the final code `73cae3d` (synthetic captures: the reviewer's set of wave 3D):
 
 - **The eight FM looks** in file mode against `79a480e` itself: 7,535 boxes, the same 370 changed as in 5.3 and the same stations.
 - **Two looks in the three live modes** against 5.6. 3700-3900 MHz: identical. 73-123 MHz: identical on the whole band and in time-only mode; in frequency mode 85 of 641 boxes have another label, all but one from open or best guess to verified or confirmed FM, the one from a tie to one of its two names, and the station at 94.7 MHz is confirmed instead of
-  verified. The loop did other work in another order there (more boxes joined their channel's entry); it came with the merge, and I did not trace it further. No label was lost.
-- Not run again on it: the other wide looks of 5.4, the other seven replays of 5.6, the sidecars of 5.2, the runs without emission of 1.3, the timing of 2.1.
+  verified. Traced in 5.8 B: right.
+- Section 5.8 C has what was run after that.
+
+### 5.8 Two label changes traced, and a fault
+
+*How.* Replays with a log of every chunk of spectrum built from snippets, every ladder and every channel search with its window, tries and bound (`<s>/trace.py`). **A replay is deterministic**: the same code twice gives the same labels and entries (A: `67f4759` and `73cae3d` twice each, 517 boxes; B: `f1917b0` and `73cae3d` twice each, 641 boxes; 0 differ).
+
+**What A and B share.** In frequency mode the time and band that no snippet covers are filled with noise at the floor the snippets show. The estimate of that floor is updated with each chunk built, in the order in which searches ask for them. A new waveform means more searches, more chunks, and a slightly other floor under the same samples: a
+result close to its limit can tip. No false-alarm bound suffers (it is noise at 1 dB more or less), but a label can depend on work that has nothing to do with it. The whole band has no such filler; a time-only snippet has it only between intervals.
+
+**A. X410, 354-846 MHz, second geometry, frequency mode.**
+- *Which merge*: wave 3C (`99e234a`), alone: it gives the entries of the later merges. 20A changes nothing.
+- *Mechanism*: the floor. The box at 677.28-679.68 MHz is tried on the same three windows with the same two waveforms before and after. On the last (168.4 to 488.4 ms) the bound is -4.10 with 12,398 chunks built in the run and -3.74 with 15,332; the limit is -4. With the floor held constant, `67f4759` and `99e234a` give the same seven uplinks with the same
+  bounds and the same label on all 517 boxes.
+- *Right or wrong*: **678.9 MHz was right to lose, and 841.0 MHz wrong to gain; 675.0 MHz, verified before and after, was wrong too.** Whole-band and time-only mode and file mode have none of the three, and the uplink's verifier finds nothing there on the recording itself, on the same windows. They are images of a real LTE uplink at 780 to 784 MHz, made by ARGUS's snipper: its mixer
+  computes omega x index in float32, and late in a frame of 21 ms the phase moves in steps of 1/4 to 1 rad. The error is a sawtooth and puts copies of every strong signal tens of MHz away. In the frame at 874.67 ms (one box, 505 to 821 MHz) the copy lies at 675 MHz, at the very slot (882.764 ms) in which the uplink sends at 780 MHz:
+
+| the samples of that frame, 672.96-676.80 MHz | uplink verified |
+|---|---|
+| the recording | no |
+| the recording, cut as ARGUS does but with an exact mixer | no |
+| ARGUS's own snippet | **yes, -24.4** |
+| ARGUS's snippet, the mixer's rounding undone | no |
+
+  The same at 832.2 MHz (frame at 341.33 ms: -5.1 from the snippet, else none) and at 841.0 MHz (533.33 ms: -19.1, else none).
+- *Fault, fixed* (`125603a`): the loop put such snippets back with the ideal phase. It now undoes the phase as the mixer had it, rounding included (`snipper.mixer_phase`), for snippets at the full rate: only those are wide enough to hold a signal and its copy. The three uplinks are gone, the four at 780 to 782 MHz stay. In decimated snippets a copy that folded in cannot be
+  taken out again. `docs/ARGUS_BRIDGE.md`, request 2, says what it does and which setting to change when ARGUS computes the phase in double precision (`SnipperConfig.mixer_float32`).
+
+**B. 73-123 MHz, frequency mode.**
+- *Which change*: the three air-band records (`acars_vhf`, `air_band_voice`, `vdl2_136975`) now name their waveforms, and 118 to 123 MHz lies in the look. With these three files as before wave 3D and all else of `73cae3d`, every label is as before (0 of 641 differ, NumPy engine). They act in two ways: tried on the look's own boxes, and, being in
+  `emitters.PEAKS`, searched for by channel; with the names taken out of `PEAKS` only, the 64 boxes of the second kind below stay as they were and the 21 of the first still move. My resolution of the conflict and `follow.py` have no part in it.
+- *Mechanism, two*. (1) The floor, 21 boxes and the entry at 94.7 MHz: 124 chunks built instead of 102. The last search of the channel reads the same window (0 to 0.975 s) and finds two RDS groups instead of one, 58.7 integrity bits instead of 28.9. One group does not confirm by the demodulator's rule; two do. With the floor held constant both codes find two groups.
+  (2) The order of work, 64 boxes: the loop measures leftover boxes when no first look of a channel is waiting for signal. At 0.25 s it had none waiting, measured the boxes at 94.7 and 105.9 MHz, and parked them as best guesses; the stations verified at 0.50 s, and parked boxes are not handed to them. The air-band searches need 0.5 s for a first look, so now the loop waits, the stations verify
+  first and take their boxes.
+- *The boxes*: 45 went to 105.9 MHz (verified), 20 to 92.5 MHz (verified; 4 of them to its HD Radio), 12 to 94.7 MHz (confirmed), 7 to 95.5 MHz (confirmed), 1 lost the second name of a tie. Basis: `emitter_piece` for 63 (all at 105.9 and 94.7 MHz, the rest at 92.5 MHz), `channel_entry` for 22.
+- *Why not in the other modes*: with all samples there the stations verify at the first search, 0.25 s, and 94.7 MHz has its two groups then. They said "105.9 verified, 94.7 confirmed" all along.
+- *Right or wrong*: right. Frequency mode now says what the other two modes and file mode say of these stations. No code changed for B.
+
+**C. On `125603a`.**
+- *The nine looks of 5.6 in three modes*, against the runs before wave 3D: 18 whole-band and time-only replays: 0 boxes differ. The nine in frequency mode:
+
+| look | boxes that differ | cause |
+|---|---|---|
+| 3700-3900, 2107-2157 (OTA), 814-876, 69-119 MHz | 0 | |
+| 73-123 MHz | 85 | B |
+| X410, 354-846 MHz | 7: 6 with false uplinks, and a best guess that followed them; open now | the fix |
+| 2107-2157 MHz (sweep_b) | 22, verified to confirmed: the LTE cell at 2150 MHz is decoded (86.6 bits). Before, it was verified with a wrong cell number (242; the other modes: 245) | the fix |
+| 2387-2487 MHz | 18, at 2460 MHz: LE data verified to confirmed (22 to 48 bits), as in the other modes | the fix |
+| 3800-4000 MHz | 1, a box over two carriers goes to the other one: the edge between them moved by 0.1 MHz | the fix |
+
+  "The fix": the same replay on `73cae3d` has the old labels.
+- *Every other look with full-rate snippets off the band's centre*, frequency mode: 17 looks, 17,823 boxes, against `67f4759`: 4 boxes differ. Three at 1929-1991 MHz (sweep_b) lost a best guess; one at 3404-3896 MHz (X410) lost the second half of its label at the same level. **Worse, at 2404-2896 MHz (X410)**: no box differs, but two Bluetooth channels (2408, 2442 MHz) fell from confirmed to verified, with the floor held constant too;
+  the other modes confirm them. (A Wi-Fi Direct entry at 2462 MHz went as well; the other modes never had it.) The two rest on weak packets with up to 3 wrong bits in the sync word. Of three such packets the recording itself gives two on its frame, the snippet put back the old way one, the new way two, and not the same ones: with steps of 1 rad
+  the correction is not perfect, because the snipper's low-pass has cut away a part of the error
+- *Sidecars* written by `nacw argus-follow` on the device engine, 2387-2487 and 3700-3900 MHz: 2,081 files, 0 with errors.
+- *No emission*: 27 deaf looks of about a second in the three modes: one verified entry each on the whole band and in time-only mode, the leaked `bluetooth_le` packet at 2480 MHz of 1.3; none in frequency mode. White noise at 19 tunings, 19 runs a mode: none. Hard sources for `nr_fr1_dl` and `lte_ul`, 8 scenes a mode: none. Not run again: the deaf surveys and the other scenes
+- *Suites*: fast 2,991 passed (GPU), 2,617 passed and 374 skipped (NumPy); live list 227 (GPU), 198 and 29 skipped (NumPy); ARGUS and annotation tests 102 (GPU), 85 and 17 skipped (NumPy). Not run again, because the fix touches only the snippet stream: real captures, synthetic set, negative sets, file-mode looks
+
+**Left open.** The floor's dependence on the order of work is not changed: a floor taken per frame when its snippets arrive would end it, and would move borderline labels once in every frequency-mode look. So is the loop's habit of not handing parked boxes to a station that verifies later (their label is a best guess of the right name).
