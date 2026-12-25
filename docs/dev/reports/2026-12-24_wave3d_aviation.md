@@ -173,7 +173,7 @@ blocks (dump978). Still open: which part of VDL2's raised cosine is the transmit
 
 | waveform | where (US allocations) | look | how long | a pass |
 |---|---|---|---|---|
-| `air_band_voice` | 118-137 MHz; continuous weather and information broadcasts are the easy ones | 61.44 MSps at 150 MHz (13 to 32 MHz below centre), VHF antenna outdoors | 5 looks of 2 s for the continuous ones; 20 min of the live loop for the rest | verified on a 25 kHz channel in two looks; a second look at another tuning gives the same channel and carrier offset. Then listen to one, once, to be sure |
+| `air_band_voice` | 118-137 MHz; continuous weather and information broadcasts are the easy ones | 61.44 MSps at 150 MHz (13 to 32 MHz below centre), VHF antenna outdoors | 5 looks of 2 s for the continuous ones; 20 min of the live loop for the rest | verified on a 25 kHz channel in two looks; a second look at another tuning gives the same channel and carrier offset. |
 | `acars_vhf` | 129.125, 130.025, 130.45, 131.125, 131.55, 131.725 MHz | the same look | 10 looks of 2 s, or 10 min of the live loop | one block with the right check confirms |
 | `vdl2_136975` | 136.65-136.975 MHz | the same look | the same | one frame confirms. Bursts that verify at 20 dB and never confirm would point at the transmit filter |
 | `dme` (aircraft) | 1025-1150 MHz | 61.44 MSps at 1060 MHz, then at 1115 MHz | 10 looks of 2 s | verified 12 us pairs on a whole megahertz; more pairs than here with an antenna that sees the sky |

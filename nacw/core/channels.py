@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import math
 
+NWR_CHANNELS_HZ = (162.400e6, 162.425e6, 162.450e6, 162.475e6, 162.500e6, 162.525e6, 162.550e6)        # NOAA Weather Radio
+
 
 def centres_for(rule: str, fc_box: float, bw_box: float, rate: float, detector_cols: int = 1024) -> list[float]:
     if rule.startswith("fixed:"):

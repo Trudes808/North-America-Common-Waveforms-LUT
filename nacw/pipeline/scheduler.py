@@ -243,7 +243,7 @@ class LiveConfig:
     attempt_group_max: int = 32           # ... at most this many entries per group
     sweeps: bool = True                   # phase 9L (pipeline.intake): a new box whose geometry admits a packet waveform below is not
                                           # measured: one search per channel and waveform answers for every box waiting there
-    sweep_waveforms: tuple = ("bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "ieee802154_oqpsk", "p25_phase1", "dmr", "nxdn",
+    sweep_waveforms: tuple = ("bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "ieee802154_oqpsk", "p25_phase1", "p25_phase1_lsm", "dmr", "nxdn", "ysf_c4fm", "dstar",
                               "p25_phase2_tdma_outbound",
                               "wifi_ofdm_80211ag", "wifi_80211b_dsss")
                                           # verifiers that list every packet of a channel cut, on the channels of a raster

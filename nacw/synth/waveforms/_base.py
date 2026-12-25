@@ -166,3 +166,41 @@ def speech_like(rng, fs: float, dur: float) -> np.ndarray:
     out = np.convolve(out, h, mode="same")
     pk = np.percentile(np.abs(out), 99.9)
     return out / max(pk, 1e-12)
+
+
+def _table() -> list[int]:
+    out = []
+    for i in range(256):
+        c = i
+        for _ in range(8):
+            c = (c >> 1) ^ 0x8408 if c & 1 else c >> 1
+        out.append(c)
+    return out
+
+
+CRC_TABLE = _table()
+
+
+def check_sequence(data: bytes) -> bytes:
+    """The check of HDLC frames (AX.25, AIS) and of the D-STAR header, by table: CRC-16 0x1021 reflected, from ones, complemented, low octet first."""
+    r = 0xFFFF
+    for v in data:
+        r = (r >> 8) ^ CRC_TABLE[(r ^ v) & 0xFF]
+    r ^= 0xFFFF
+    return bytes([r & 0xFF, r >> 8])
+
+
+def gmsk(bits: list[int], fs: float, baud: float, bt: float, h: float = 0.5, ramp_bits: int = 0) -> np.ndarray:
+    """Bits (1: the higher frequency) as GMSK, the first and last held over a ramp."""
+    pad = max(ramp_bits, 2)
+    a = np.array([bits[0]] * pad + list(bits) + [bits[-1]] * pad) * 2.0 - 1.0
+    n = int(len(a) / baud * fs)
+    f = a[np.minimum((np.arange(n) / fs * baud).astype(int), len(a) - 1)]
+    s = np.sqrt(np.log(2)) / (2 * np.pi * bt) * fs / baud
+    t = np.arange(-int(4 * s) - 1, int(4 * s) + 2)
+    g = np.exp(-0.5 * (t / s) ** 2)
+    x = np.exp(2j * np.pi * np.cumsum(np.convolve(f, g / g.sum(), mode="same")) * h * baud / 2 / fs)
+    r = pad / baud * fs
+    k = np.arange(n)
+    env = np.clip(k / r, 0, 1) * np.clip((n - 1 - k) / r, 0, 1)
+    return (x * env).astype(np.complex64)

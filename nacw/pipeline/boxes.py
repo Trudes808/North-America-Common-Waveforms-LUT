@@ -414,13 +414,19 @@ def contains_text(contents: list) -> str:
 
 
 # ----------------------------------------------------------------------------------------------- label the boxes
+def _names_variant(w: str) -> bool:
+    """Does this waveform's demodulator name a variant without a check (analogue voice, which has none: only the variant says what a land-mobile record's label found)?"""
+    from ..core import registry
+    return bool(getattr(registry.demodulator(w), "names_variant", False))
+
+
 def _label_for(it: Pooled, d, track_cl) -> str:
     """The record label of a pooled waveform: the track's own label when the box confirms the track's waveform under
     the track's record, else the record's label with the demodulator's variant."""
     if track_cl is not None and it.waveform == track_cl.waveform_id and it.entry.get("id") == track_cl.entry_id:
         return bare(track_cl.label)
     lab = it.entry.get("label") or it.waveform
-    var = d.variant if (d is not None and d.ok and d.variant) else ""
+    var = d.variant if d is not None and d.variant and (d.ok or _names_variant(it.waveform)) else ""
     return lab + (f"/{var}" if var else "")
 
 
