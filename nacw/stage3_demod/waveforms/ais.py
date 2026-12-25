@@ -71,7 +71,7 @@ class Ais(Demodulator):
             d.depth = "D1" if bursts else ""
             d.evidence = f"{len(bursts)} bursts, no valid check sequence" if bursts else "no AIS burst"
             return d
-        d.variant, d.depth, d.payload, d.encryption = "AIS", "D3", Payload.CLEAR, self.encryption
+        d.depth, d.payload, d.encryption = "D3", Payload.CLEAR, self.encryption
         d.evidence = (f"{len(good)} of {len(whole)} AIS messages pass the CRC-16: " + ", ".join(f"type {k} x{n}" for k, n in d.fields["messages"].items()) + " from "
                       + ", ".join(f"{k} x{n}" for k, n in d.fields["stations"].items()) + f"; {d.integrity_bits:.0f} integrity bits")
         return d

@@ -24,6 +24,7 @@ class LmrAnalogNbfm(Demodulator):
     centre_rule = s2.VERIFIER.centre_rule
     min_duration_s = s2.VERIFIER.min_duration_s
     ceiling = Level.VERIFIED
+    names_variant = True               # the record holds digital systems too: the label says which this is (pipeline.boxes)
     integrity = "none: analogue speech carries no check; a DCS word is worth 9 bits, a CTCSS tone 2"
     open_fields = ("carrier_offset_hz", "transmissions", "keyed_s", "deviation_p99_hz", "ctcss_hz", "dcs_code", "dcs_same_word", "sub_audible")
     encryption = "not signalled: an inverted (scrambled) voice carries no indicator; the audio is not kept"
@@ -66,6 +67,7 @@ class LmrAnalogNbfm(Demodulator):
         d.fields = {k: m[k] for k in ("carrier_offset_hz", "transmissions", "keyed_s", "deviation_p99_hz")}
         r = max((sub[s] for s in v.handoff["_stretches"]), key=lambda x: (x.get("ctcss_hz") is not None or x.get("dcs_code") is not None, x.get("line_db", 0.0)), default={})
         d.fields.update(ctcss_hz=r.get("ctcss_hz"), dcs_code=r.get("dcs_code"), dcs_same_word=r.get("dcs_same_word", []), sub_audible={k: r[k] for k in ("line_hz", "line_dev_hz", "line_db", "dcs_fit", "dcs_repeats") if k in r})
+        d.variant = "analog_FM"
         d.payload, d.encryption, d.depth = Payload.UNKNOWN, self.encryption, "D1"
         what = f"CTCSS {r['ctcss_hz']:.1f} Hz" if r.get("ctcss_hz") else f"DCS {r['dcs_code']}" if r.get("dcs_code") else "no sub-audible tone or code"
         d.evidence = f"FM speech, {what}; no check exists in analogue voice: VERIFIED is the ceiling"

@@ -61,7 +61,7 @@ class Mdc1200Synth(Synth):
     """0.9 s of one land-mobile channel at 50 kHz."""
 
     waveform_id = "mdc1200"
-    overlaps = ("lmr_analog_nbfm",)         # the bursts ride on that waveform's transmissions
+    overlaps = ("lmr_analog_nbfm", "noaa_weather_radio")      # the bursts ride on FM voice, which each of these verifies (on a weather channel any FM voice does: HARD_LIMITS)
     fs = 50e3
     fc_hz = 155.0e6
     bw_hz = 12.5e3

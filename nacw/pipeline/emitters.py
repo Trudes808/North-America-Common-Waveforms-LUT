@@ -300,7 +300,7 @@ def _judge(w: str, v, d, tried: float, entry: dict, fc: float, source: str = "se
     if level < Level.VERIFIED:
         return None
     return Emitter(w, entry, fc, fc - 0.5 * BAND[w], fc + 0.5 * BAND[w], level, conf, lp, d2.integrity_bits if d2 is not None else 0.0, source,
-                   v.evidence, d.variant if (d is not None and d.ok) else "", int(max(tried, 1)), v, d)
+                   v.evidence, d.variant if d is not None and (d.ok or getattr(registry.demodulator(w), "names_variant", False)) else "", int(max(tried, 1)), v, d)
 
 
 def _run(w: str, capiq, centres: list[float], entry: dict, sources: dict | None = None) -> list[Emitter]:
