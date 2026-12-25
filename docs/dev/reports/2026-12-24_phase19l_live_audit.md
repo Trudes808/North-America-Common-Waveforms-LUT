@@ -256,7 +256,9 @@ own attribution lines.
 ### 5.1 Merged
 
 Wave 3C (`b09b6d1`) and phase 20A (`f2bd9cf`), then `main` `635d513`, which holds the same two and changed nothing (`git diff HEAD^ HEAD` of that merge is empty). One conflict, in `integrations/argus/follow.py`: 20A's
-form stands, every sidecar annotation comes from `annotation.snippet_fields`. The integrated code is `f1917b0`; what follows it holds pins, documents and the merge of `main`, no code.
+form stands, every sidecar annotation comes from `annotation.snippet_fields`. Sections 5.2 to 5.6 were measured on `f1917b0` (the commits up to `529cc7b` add pins and documents).
+
+Then `main` `79a480e` with wave 3D, merge `73cae3d`: **the final code**. One conflict, in `pipeline/emitters.py`: `fm_peak` and wave 3D's `_pulsed` stand side by side, both kept whole. Section 5.7 says what was run again on it.
 
 ### 5.2 One vocabulary for the basis
 
@@ -328,4 +330,18 @@ Labels at verified or confirmed by basis, in these replays (band / frequency / t
 
 ### 5.7 Runs
 
-RUNS_TABLE
+On the final code `73cae3d` (synthetic captures: the reviewer's set of wave 3D):
+
+| run | GPU | NumPy |
+|---|---|---|
+| fast suite | 2,989 passed | 2,616 passed, 373 skipped |
+| live list | 227 passed | 198 passed, 29 skipped |
+| `tests/test_argus_*.py` and `tests/test_annotations.py` | 100 passed | 84 passed, 16 skipped |
+| real captures and derived looks | 13 passed | 13 passed |
+| negative sets and bounds of `lte_m`, `lte_downlink`, `fm_broadcast`, `hd_radio_fm` | 426 passed | not run |
+| synthetic set, device engine | 1 passed (one test over the set) | not run |
+
+- **The eight FM looks** in file mode against `79a480e` itself: 7,535 boxes, the same 370 changed as in 5.3 and the same stations.
+- **Two looks in the three live modes** against 5.6. 3700-3900 MHz: identical. 73-123 MHz: identical on the whole band and in time-only mode; in frequency mode 85 of 641 boxes have another label, all but one from open or best guess to verified or confirmed FM, the one from a tie to one of its two names, and the station at 94.7 MHz is confirmed instead of
+  verified. The loop did other work in another order there (more boxes joined their channel's entry); it came with the merge, and I did not trace it further. No label was lost.
+- Not run again on it: the other wide looks of 5.4, the other seven replays of 5.6, the sidecars of 5.2, the runs without emission of 1.3, the timing of 2.1.
