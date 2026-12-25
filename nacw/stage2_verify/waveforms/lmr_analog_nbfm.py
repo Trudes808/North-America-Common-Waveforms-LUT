@@ -20,11 +20,12 @@ import math
 
 import numpy as np
 
+from ...core.channels import NWR_CHANNELS_HZ
 from ...core.dsp import nbfm
 from ...core.events import span_event
+from ...core.tails import log10_binom_sf
 from ...core.types import Level
 from ..base import Verifier
-from .noaa_weather_radio import NWR_CHANNELS_HZ, log10_binom_sf
 
 WAVEFORM_ID = "lmr_analog_nbfm"
 
@@ -33,6 +34,7 @@ FLOOR = -8.0
 MIN_VOICED = 5
 MIN_PITCHES, PITCH_APART = 3, 0.05    # different: more than 5 % apart, and not a multiple of each other
 SAME_MAX = 0.75
+MOSTLY = 0.7                          # where this share of the frames is voiced two pitches will do (a word or two); paging idles between two rates in a third of its frames
 KURT_MAX = 1.45                       # <p^2> / <p>^2 in the channel: 1.3 at 7 dB, 2 for noise
 DEV_HZ = (600.0, 6500.0)              # 99th percentile of the deviation
 OCCUPIED_HZ = 11e3
@@ -68,10 +70,16 @@ def measure(a: "nbfm.NbfmRows", v: "nbfm.Voiced", dev: np.ndarray, s: int) -> di
         f.append(f"deviation {dev[s]:.0f} Hz")
     if k < MIN_VOICED:
         f.append(f"{k} of {F} frames voiced")
-    elif n < MIN_PITCHES or top > SAME_MAX:
+    elif top > SAME_MAX or n < (MIN_PITCHES if k < MOSTLY * F else 2):
         f.append(f"the pitch stands still ({n} pitches, {100 * top:.0f} % at one)")
     m["fails"] = f
     return m
+
+
+def search(X, fs: float) -> tuple:
+    """(stretches, their voiced frames, their deviation) of every row of X (B, N)."""
+    a = nbfm.nbfm_rows(X, fs)
+    return a, nbfm.voiced(a), nbfm.deviation(a)
 
 
 class LmrAnalogNbfmVerifier(Verifier):
@@ -111,8 +119,7 @@ class LmrAnalogNbfmVerifier(Verifier):
         return self._many(iq[None, :], fs, [fc])[0]
 
     def _many(self, X, fs, fcs):
-        a = nbfm.nbfm_rows(X, fs)
-        v, dev = nbfm.voiced(a), nbfm.deviation(a)
+        a, v, dev = search(X, fs)
         per = [[] for _ in fcs]
         for s in range(len(a)):
             per[int(a.row[s])].append((s, measure(a, v, dev, s)))

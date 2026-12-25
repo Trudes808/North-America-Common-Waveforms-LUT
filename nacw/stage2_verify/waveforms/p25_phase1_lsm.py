@@ -24,7 +24,8 @@ from ...core.backend import on_gpu, to_host, xp_of
 from ...core.dsp import dqpsk
 from ...core.dsp import fsk_rows as fr
 from ...core.dsp.fsk import FskFront, fsk_front_end, lowpass
-from . import p25_phase1 as p1
+from ...core.p25 import frames_verify as p1
+from ..base import Verifier
 
 WAVEFORM_ID = "p25_phase1_lsm"
 HZ = p1.P25_SYMBOL_RATE / (2 * np.pi)                 # Hz of a phase step of 1 rad per symbol
@@ -63,11 +64,37 @@ def _ends_from(hits: list[dict], p: np.ndarray) -> None:
         h["end"] = int(h["sample"] + (int(low[SYNC_READS:].argmax()) + SYNC_READS if low[SYNC_READS:].any() else len(v)) * END_STEP)
 
 
-class P25Phase1LsmVerifier(p1.P25Phase1Verifier):
+def search(iq, fs: float) -> tuple:
+    """(front end, (frame syncs, windows, slicer statistics)) of one record: p25_phase1's search in the phase steps, the carrier's end behind every sync."""
+    fe, soft = front_end(iq, fs)
+    found = p1.search(fe, soft)
+    hits = found[0]
+    if hits:
+        idx = np.array([h["sample"] for h in hits])[:, None] + END_STEP * np.arange(END_READS)[None, :]
+        _ends_from(hits, np.where(idx < fe.n, np.abs(to_host(fe.y[xp_of(fe.y).asarray(np.minimum(idx, fe.n - 1))])) ** 2, np.nan))
+    p1.measure_fits(fe, hits)
+    return fe, found
+
+
+def search_rows(X, nv, fs: float) -> tuple:
+    """(the rows' front end, search's second value of every row) on the device."""
+    b, s = front_end_rows(X, nv, fs)
+    found = p1.search_rows(b, s)
+    hits = [(i, h) for i, f in enumerate(found) for h in f[0]]
+    if hits:
+        y = fr.fetch(fr.take_samples(b.y, [i for i, _ in hits], [h["sample"] for _, h in hits], b.n, END_READS, END_STEP))[0]
+        _ends_from([h for _, h in hits], np.abs(y) ** 2)
+    return b, found
+
+
+class P25Phase1LsmVerifier(p1.Phase1Verify, Verifier):
     """P25 phase 1 CQPSK: 48-bit frame sync (<= 4 bit errors) in the phase steps, sent as a linear modulation."""
 
     waveform_id = WAVEFORM_ID
     name = "APCO P25 phase 1, simulcast (LSM / CQPSK)"
+    bandwidth_hz = 15e3
+    oversample = 3.0
+    centre_rule = "box"
     min_snr_db = 0.0
     signature = ("48-bit frame sync 0x5575F5FF77FF (<= 4 of 48 bit errors) in differential phase steps of +-135 degrees at 4800 sym/s, whose waveform fits CQPSK better "
                  "than C4FM; sync spacing on the 36-dibit microslot grid")
@@ -75,29 +102,19 @@ class P25Phase1LsmVerifier(p1.P25Phase1Verifier):
                    "measured on the bursts and beside each sync (10^-9.1 at 1/2), x C(k - 1, m) (7 / 360)^m for m spacings on the microslot grid; the modulation is a condition, not counted")
     sources = ("TIA-102.BAAA-A 8.1, 9.2, 9.3", "op25 p25_demodulator", "op25 frame_sync_magics.h")
     occupied_hz = OCCUPIED_HZ
+    evidence_form = "events"
     extra_try = True                   # it shares its records with p25_phase1: pipeline.cascade.uses_try
     linear = True
     row_bytes_factor = 12.0
 
     def rows_on_device(self, X, nv, fs, rows):
-        b, s = front_end_rows(X, nv, fs)
-        found = p1.search_rows(b, s)
-        hits = [(i, h) for i, f in enumerate(found) for h in f[0]]
-        if hits:
-            y = fr.fetch(fr.take_samples(b.y, [i for i, _ in hits], [h["sample"] for _, h in hits], b.n, END_READS, END_STEP))[0]
-            _ends_from([h for _, h in hits], np.abs(y) ** 2)
+        b, found = search_rows(X, nv, fs)
         return self.batch_results(b, found, rows)
 
     def verify_iq(self, iq, fs, fc):
         if on_gpu(iq):
             return self.one_row(iq, fs, fc)
-        fe, soft = front_end(iq, fs)
-        found = p1.search(fe, soft)
-        hits = found[0]
-        if hits:
-            idx = np.array([h["sample"] for h in hits])[:, None] + END_STEP * np.arange(END_READS)[None, :]
-            _ends_from(hits, np.where(idx < fe.n, np.abs(to_host(fe.y[xp_of(fe.y).asarray(np.minimum(idx, fe.n - 1))])) ** 2, np.nan))
-        p1.measure_fits(fe, hits)
+        fe, found = search(iq, fs)
         return self._result(fe, *found, fc)
 
 

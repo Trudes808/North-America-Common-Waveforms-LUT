@@ -6,9 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ._base import Synth
-from .ais import gmsk
-from .aprs_ax25_1200 import check_sequence
+from ._base import Synth, check_sequence, gmsk
 
 SYNC15 = [int(c) for c in "111011001010000"]
 DATA_SYNC = [int(c) for c in "101010101011010001101000"]
@@ -60,7 +58,7 @@ class DstarSynth(Synth):
     max_f_off_hz = 300.0
     max_t_off_s = 0.03
     verify_min_snr_db = 10.0
-    confirm_min_snr_db = 10.0
+    confirm_min_snr_db = 15.0
 
     def frames(self, rng):
         late = rng.random() < 0.4

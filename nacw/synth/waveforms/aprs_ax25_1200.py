@@ -6,30 +6,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from ._base import Synth
+from ._base import Synth, check_sequence
 
 LETTERS, DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789"
-
-
-def _table() -> list[int]:
-    out = []
-    for i in range(256):
-        c = i
-        for _ in range(8):
-            c = (c >> 1) ^ 0x8408 if c & 1 else c >> 1
-        out.append(c)
-    return out
-
-
-CRC_TABLE = _table()
-
-
-def check_sequence(data: bytes) -> bytes:
-    r = 0xFFFF
-    for v in data:
-        r = (r >> 8) ^ CRC_TABLE[(r ^ v) & 0xFF]
-    r ^= 0xFFFF
-    return bytes([r & 0xFF, r >> 8])
 
 
 def address(call: str, ssid: int, last: bool, used: bool = False) -> bytes:
@@ -103,7 +82,7 @@ class AprsSynth(Synth):
                 if kinds:
                     break
                 line = line_bits(ui_frame(rng, "telemetry", 0), 8, 1)
-                kind, a = "telemetry", afsk_audio(line, self.fs)
+                kind, a = "telemetry", afsk_audio(line, self.fs)[: len(x) - i]              # a window too short for a packet holds its beginning
             f = float(rng.uniform(2500, 3500)) * a / np.abs(a).max() + rng.uniform(-500, 500)
             x[i: i + len(a)] = np.exp(1j * (2 * np.pi * np.cumsum(f) / self.fs + rng.uniform(0, 6.28))) * rng.uniform(0.7, 1.0)
             kinds.append(kind)

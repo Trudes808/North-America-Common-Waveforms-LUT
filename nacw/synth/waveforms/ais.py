@@ -5,8 +5,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ._base import Synth
-from .aprs_ax25_1200 import check_sequence
+from ._base import Synth, check_sequence, gmsk
 
 BAUD = 9600.0
 LENGTHS = {1: 168, 3: 168, 4: 168, 5: 424, 18: 168, 21: 272, 24: 160, 27: 96}
@@ -35,21 +34,6 @@ def burst_bits(msg: list[int], first: int) -> list[int]:
         level = level if x else 1 - level
         out.append(level)
     return out
-
-
-def gmsk(bits: list[int], fs: float, baud: float, bt: float, h: float = 0.5, ramp_bits: int = 0) -> np.ndarray:
-    pad = max(ramp_bits, 2)
-    a = np.array([bits[0]] * pad + list(bits) + [bits[-1]] * pad) * 2.0 - 1.0
-    n = int(len(a) / baud * fs)
-    f = a[np.minimum((np.arange(n) / fs * baud).astype(int), len(a) - 1)]
-    s = np.sqrt(np.log(2)) / (2 * np.pi * bt) * fs / baud
-    t = np.arange(-int(4 * s) - 1, int(4 * s) + 2)
-    g = np.exp(-0.5 * (t / s) ** 2)
-    x = np.exp(2j * np.pi * np.cumsum(np.convolve(f, g / g.sum(), mode="same")) * h * baud / 2 / fs)
-    r = pad / baud * fs
-    k = np.arange(n)
-    env = np.clip(k / r, 0, 1) * np.clip((n - 1 - k) / r, 0, 1)
-    return (x * env).astype(np.complex64)
 
 
 class AisSynth(Synth):
