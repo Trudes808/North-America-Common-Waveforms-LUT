@@ -5,7 +5,7 @@ Branch `phase19m-live-floor` from `01e8d51` (phase 19L). 2026-12-25. Scratch: `<
 Two things phase 19L had left open (its section 5.8): the noise that fills the gaps between snippets had a floor learnt in the order in which searches asked for chunks, and boxes parked at a best guess were not handed to a station that verified later.
 
 **Now neither matters.** With the waveforms of wave 3C, or the air-band records of wave 3D, taken out of the library, every label of the two looks of 19L's traces stays as it is (0 of 517, 0 of 641). Over the 9 + 17 stored replays 1,447 boxes changed once: 928 came to agree with whole-band or file mode, 58 ceased to.
-Three real entries at their limits were lost and three found; one new Bluetooth entry is not confirmed by the other modes.
+Three real entries at their limits were lost; four were found, all real.
 
 ## 1. What changed
 
@@ -53,7 +53,14 @@ another waveform known better on the channel. On the device the spectra are equa
 By level, in the nine looks: 732 open boxes became verified and 224 confirmed, 26 went from confirmed to verified.
 
 - *Most gains* are boxes of parked entries that go along now: 2107-2157 MHz (OTA), 431 in frequency and 221 in time-only mode; 69-119 MHz, 472; 814-876 MHz, 65.
-- *The 58*: 37 at 2472 MHz (2387-2487 MHz) follow the LE entry of that channel instead of the BR/EDR one, both confirmed before and after; the basis is `channel_entry`. The rest are single boxes.
+- *The 58*, by where and why:
+
+| boxes | where | from, to | why |
+|---|---|---|---|
+| 34 | 2472 MHz (2387-2487 MHz) | BR/EDR, confirmed, to LE, confirmed | two real links on one channel, both confirmed before and after. An unknown box joins the entry that explains it first; with the new floor that is the other one. No box went by the parked rule (0 in this replay). `channel_entry` before and after, one box `packet_here` before |
+| 15 | 2.4 GHz (9), X410 354-846 MHz (6) | open, to Wi-Fi DSSS, ATSC, an LTE uplink | the references leave the box open or name something else. `channel_entry` all: something of that kind is on the channel, not proven of the box. Not traced one by one |
+| 9 | 2.4 GHz (8), 851.6 MHz (1) | BR/EDR (6), LE (2), P25 (1), to open | labels lost; the P25 box with its entry (below) |
+
 - *3700-3900 MHz*: 24 boxes across the edge between two carriers say 3851.04 MHz, verified, instead of 3809.28 MHz, confirmed. Whole-band mode gives them the other carrier.
 - *3404-3896 MHz, X410*: 46 best guesses became open boxes; the other modes call them clock lines.
 
@@ -62,19 +69,52 @@ Entries at verified or confirmed, all looks:
 | | entry | the other modes |
 |---|---|---|
 | new | LTE 2125.0 MHz; FM 92.5 and 98.1 MHz | whole-band mode has all three |
-| new | `bluetooth_classic` 2466 MHz, verified (X410 2404-2896 MHz) | **not on the whole band; not shown to be true or false** |
+| new | `bluetooth_classic` 2466 MHz, verified, one access code without a bit error, bound -4.8 (X410 2404-2896 MHz) | not in the other modes, but **true**: see below |
 | lost | P25 851.59 MHz, verified (850-900 MHz) | true: both name its box P25, confirmed |
 | lost | LE data 2470 MHz, verified, 22.4 bits (2387-2487 MHz, OTA) | true: whole-band mode has it |
 | lost | `bluetooth_classic` 2436 MHz, confirmed, 31.6 bits (X410 2404-2896 MHz) | true: whole-band mode has it |
 
 Uplinks at 780 to 783 MHz changed their resource blocks, not their number.
 
+**BR/EDR at 2466 MHz.** The verifier, run on the recording itself in windows of 10 ms, finds the same 24-bit device part of the access code three times at 2466 MHz (once with no bit error) and once at 2436 MHz; the snippets show it on both channels too. Chance repeats 24 bits once in 17 million. It is one hopping link, and no guard is needed. Over a window of a second the same
+code does not verify, because the longer search is paid for: that is why whole-band mode has no entry.
+
+**The three lost entries** (replayed on `1620492` with the floor at 0.7, 1 and 1.4 times its value):
+
+| entry | before | 0.7 | 1 | 1.4 |
+|---|---|---|---|---|
+| LE data 2470 MHz | verified, 22.4 bits | confirmed, 48 bits | - | - |
+| BR/EDR 2436 MHz | confirmed, 31.6 bits, one check | confirmed, 25.8 | - | confirmed, 31.6 |
+| P25 851.59 MHz | verified, two frame syncs | - | - | - |
+| (BR/EDR 2466 MHz) | - | verified | verified | - |
+
+The first two come and go with the level of the noise under them: packets with up to three wrong bits, on a limit. No level is right for all, so none was chosen for them. The P25 entry does not come back at any of the three; what tipped it I did not trace further. With all samples the other modes confirm the two Bluetooth entries (39 and 72 bits), so what is missing is signal the
+snippets do not carry, not a rule; more stream time on the same channel is what recovers such an entry.
+
 ## 4. Suites
 
-SUITES
+On `1620492`, with main `7bd02ad`:
+
+| suite | GPU | NumPy |
+|---|---|---|
+| fast | 3,300 passed, 2 skipped | 2,886 passed, 416 skipped |
+| live list with `tests/test_live_order.py` | 302 passed | 261 passed, 41 skipped |
+| `tests/test_argus_*.py`, `tests/test_annotations.py` | 102 passed | 85 passed, 17 skipped |
+
+**The merge of main `7bd02ad`** came after the replays above. Repeated on it, frequency mode: 73-123 MHz, 0 of 641 boxes differ; X410 354-846 MHz, 82 of 517, all of them open boxes that are the ATSC 3.0 station at 473 MHz now, wave 3F's. The other looks were not repeated on it.
+
+**No emission**, frequency and time-only mode:
+
+| set | runs a mode | verified or confirmed |
+|---|---|---|
+| deaf ports, looks of about a second | 27 (18 on the GPU, the rest on NumPy) | none in frequency mode; one in time-only mode: `bluetooth_le` at 2480 MHz, one packet, -5.4, X310 at 2397-2497 MHz |
+| white noise, 19 tunings (NumPy) | 19 | none |
+| hard sources (NumPy) | SCENES | SCENEV |
+
+The packet at 2480 MHz is the one phase 12G heard with nothing connected to that X310, in file mode (its report: "the X310 heard Bluetooth at 2480 MHz with nothing connected"); phase 19L had it in whole-band and time-only mode before this change. It is a phone or the like beside the radio, and a true label.
 
 ## 5. Limits
 
 - The two engines still fill gaps with different noise tables, so a borderline label can differ between NumPy and CuPy.
 - The budget still decides what is searched when. A label says what the searches found that ran; on a stream too fast for the machine a new waveform can still delay another's search.
-- The change moves labels at their limits once, both ways: three true entries were lost for three found. They rest on one packet or two, or on a bound close to -4.
+- The change moves labels at their limits once, both ways: three true entries were lost for four found. They rest on one packet or two, or on a bound close to -4.
