@@ -38,8 +38,9 @@ HOLE_MAX = 0.2                               # a box that would lose more of its
 SEG = COLS = 1 << 10                         # a tile of the noise that fills the gaps: SEG samples by 1 / COLS of the band (a detector row is no shorter,
                                              # a detector column no narrower: no box is smaller than a tile)
 FOREVER_S = 1.0e7
-FLOOR_FRAMES = 8                             # frames whose snippets say how high the floor is (a quarter of a second at most)
+FLOOR_FRAMES = 32                            # frames whose snippets say how high the floor is (0.7 to 1 s): which channels a frame shows changes, the floor does not
 FLOOR_SNIPS = 16                             # snippets of a frame that are asked, the longest first (short ones show it badly)
+LEAST = 1.77                                 # the least of 16 normal values lies this many standard deviations below their mean
 FLOOR_N = 1 << 14                            # samples read of each (of one at the full rate: four times as many)
 
 
@@ -346,7 +347,8 @@ class SnippetStream(CaptureIQ):
 
     def _densities(self, new: list) -> list[float]:
         """The noise power per full-rate sample that the longest snippets of a frame show, from the first samples of each: the quietest sixteenth of the pass band, over what
-        the low-pass and the decimation make of white noise there (_Shape.noise); at the full rate the 20th percentile of 256 cells of its band."""
+        the low-pass and the decimation make of white noise there (_Shape.noise); at the full rate the 20th percentile of 256 cells of its band. The least of sixteen means of K
+        bins lies below the mean: LEAST standard deviations of such a mean, which is given back. Below K = 32 that is no measurement."""
         xp = self._ch.xp
         pick = sorted((s for s in new if s.n >= 256), key=lambda s: (-s.n, s.s0, s.nu))[:FLOOR_SNIPS]
         out: list[float] = []
@@ -366,7 +368,10 @@ class SnippetStream(CaptureIQ):
                     v = float(np.percentile(c[np.abs(f) <= 0.8 * s.half], 20))
                 else:
                     q = np.floor((f / (s.half * s.D) + 1.0) * 8.0).astype(int)
-                    v = min(float(c[q == i].mean()) / float(s.fold.noise[i]) for i in range(16) if (q == i).any())
+                    K = m * 2.0 * s.half * s.D / 16.0                  # (a Hann window leaves 1 / 1.5 of the bins independent)
+                    if K < 32.0:
+                        continue
+                    v = min(float(c[q == i].mean()) / float(s.fold.noise[i]) for i in range(16) if (q == i).any()) / (1.0 - LEAST * math.sqrt(1.5 / K))
                 if v > 0.0:
                     out.append(v)
         return out
