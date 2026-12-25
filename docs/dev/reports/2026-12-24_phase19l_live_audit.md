@@ -4,7 +4,7 @@ Branch `phase19l-live-audit` from `main` `676d209`. Not pushed. 2026-12-24.
 
 **The owner's question, for the live path: are the verified and confirmed labels false?** As a list of what is on the air, hardly: no confirmed entry was found false in any of the three modes, and of 945 / 838 / 860 verified or confirmed entries (whole band / frequency / time-only snippets) 2 / 2 / 2 were false in kind (LTE-M beside one LTE cell) and
 1 / 2 / 1 were uplinks true of another place than their box; those are fixed. As a statement about one box, often unproven and sometimes false: the level is the channel's, file mode finds that waveform decoded in only 41 to 44 % of such boxes, and decodes another one in 4.0 to 4.5 % (3.6 to 4.2 % after the fixes). Every box now says
-in a new field, `basis`, what its label rests on, and **"the carrier" carries file mode's name in 98 to 100 % of its boxes, "a packet in the box" is borne out by a decode in 75 % and contradicted in 3 %, and "the channel" is no more than an estimate, whatever its level says.**
+in a new field, `basis`, what its label rests on, and **`emitter_piece` ("the carrier" in the tables below) carries file mode's name in 98 to 100 % of its boxes, `packet_here` ("a packet in the box") is borne out by a decode in 75 % and contradicted in 3 %, and `channel_entry` ("the channel") is no more than an estimate, whatever its level says.**
 
 Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p19l/` (`<s>` below). File mode's runs: `<scratchpad>/p17v/lfin`.
 
@@ -197,7 +197,7 @@ Boxes whose label changed, judged by file mode: 98 went from another waveform's 
 ![3851.04 MHz](../../figures/phase19l_cband_3851_before_after.jpg)
 (One detector frame and a little more; opened. Every box above 3840 MHz changes its owner; the box over the whole stretch belongs to a frame-long box down to 3709.92 MHz and stays.)
 
-## 3. Proof
+## 3. Proof (before the integration; section 5 has the runs after it)
 
 The final code is `67f4759`. Where a later commit changed what a look shows, that look was replayed: `a4ec916` (when the averaging runs), `e8c13eb` (which packets a basis counts) and `67f4759` (which boxes the new carrier takes) each touch only `live_average.py` or `live_basis.py`.
 
@@ -233,11 +233,11 @@ python -m tools.audit_live_labels replay --clock wall --budget 1 --loops 8 --mod
 - The plug-in's records have a new field, `basis`. The C++ side does not carry it; nothing there was changed or compiled.
 
 **Not done**
-- **File mode and FM** (2.2): the patch is ready and needs a decision.
+- **File mode and FM** (2.2): done in the integration, section 5.3.
 - **ATSC on noise that repeats at its own field period** verifies once the window is 0.2 s or longer (section 1.3). The bound takes 511 signs of every field as fair coins; when fields repeat they are the same 511 coins. The remedy is the one 17V gave HD Radio (the weaker of this bound
   and that of all fields as one), a verifier's change with consequences for weak stations in file mode. Nothing on the air is known to look like it.
 - **Clock search on thousands of lines**: a source with a period of milliseconds at 5.7 GHz shows thousands of equidistant lines, and `receiver_profile.fit_clocks`, which the last best guesses call in both modes, did not come back in 8 minutes. In the live loop that stops everything. It was met on a synthetic scene
-  only; a limit on the number of lines would do. Not changed because file mode runs the same code.
+  only; a limit on the number of lines would do. Bounded in the integration, section 5.4.
 - **A box's packet where it cannot be known**: in time-only mode (the message drops the detector's times), and on a channel that is confirmed and no longer searched: there the answer is `the channel` for good. ARGUS's request 4 in `docs/ARGUS_BRIDGE.md` would give the first.
 - The live loop still takes stage 1's or a neighbour's word for bursts nobody can name (2456.9 MHz): they read "the channel" now, but keep the name.
 
@@ -250,3 +250,82 @@ python -m tools.audit_live_labels replay --clock wall --budget 1 --loops 8 --mod
 
 **Notes.** 3450-3550 MHz: no sample of that band was cut, plotted or measured by a script of this package; four looks that hold it were replayed whole, or from the sink's snippets, and label, level and entry columns read. No radio was used. No safety stop, no refused action. Commits carry the trailer the brief names, not the session's
 own attribution lines.
+
+## 5. Integration (2026-12-24, afternoon)
+
+### 5.1 Merged
+
+Wave 3C (`b09b6d1`) and phase 20A (`f2bd9cf`), then `main` `635d513`, which holds the same two and changed nothing (`git diff HEAD^ HEAD` of that merge is empty). One conflict, in `integrations/argus/follow.py`: 20A's
+form stands, every sidecar annotation comes from `annotation.snippet_fields`. The integrated code is `f1917b0`; what follows it holds pins, documents and the merge of `main`, no code.
+
+### 5.2 One vocabulary for the basis
+
+`SnippetLabel.basis`, `labels.jsonl`, the bridge's records and the sidecars' `nacw:basis` now hold one closed set, `core/annotation.py` `BASES`. Schema version 1.1.0: one value more.
+
+| in this report's tables | id | `nacw:own_evidence` | occurs on |
+|---|---|---|---|
+| these samples | `decoded_here` | true | a bare label |
+| a packet in the box | `packet_here` (new) | true | an estimate, from verified up |
+| the carrier | `emitter_piece` | false | an estimate, from verified up |
+| the channel | `channel_entry` | false | an estimate, from verified up; and every best guess, as 20A had it |
+| - | `rule_receiver_image`, `none` | false | an image; an open box |
+
+- One step beyond the request: below verified the field is filled as well (it was empty), so `labels.jsonl` and the sidecar say the same of every box.
+- `check_meta` lets a soft label stand at `confirmed` with `packet_here` or `emitter_piece` only in a live sidecar (one that has `nacw:level_text`); file mode's rules are as strict as before. `packet_here` below verified, on a hard
+  label or in file mode is an error.
+- Live sidecars written by `nacw argus-follow` on the integrated code (NumPy engine) from the sink's snippets of 3700-3900, 2387-2487 and 73-123 MHz: `nacw check-annotations` finds 2,722 files, 0 with errors. `emitter_piece`, `packet_here`, `channel_entry`, `rule_receiver_image` and `none` occur; no box was labelled
+  bare, so `decoded_here` is covered by tests only. `labels.jsonl` has the same counts by basis.
+
+### 5.3 File mode and FM
+
+`emitters.fm_peak` (the live loop's rule, now one function for both) lists the channels, and `_fm_own` compares a find with every station 8 dB stronger within 400 kHz by programme over the first second. Two additions to the patch I had tried, both the live loop's: of two finds
+one channel apart the stronger pilot stands; and a recording shorter than a second must show a clearly unrelated programme, else the find is dropped as before.
+
+Every stored look that holds any of 88-108 MHz, run whole in file mode on the integrated code (device engine). The four at 50 MSps and above against `p17v/lfin`; that folder has none of the four smaller ones, which are compared with my own runs of the merge without
+this change (`a59066c`):
+
+| look | boxes | changed | newly verified stations (log10 Pfa) |
+|---|---|---|---|
+| sweep, 73-123 MHz | 641 | 1 | 92.9 (-10.9), 95.1 (-5.3), 95.9 (-10.9) |
+| OTA, 69-119 MHz | 1,715 | 0 | none |
+| X410, 4-496 MHz, both geometries | 46 and 1,552 | 0 | 96.3 (-10.4) in both |
+| OTA, 88-108 MHz | 1,804 | 365 | 95.9 (-11.2) |
+| sweep, 85.7-110.3 MHz | 781 | 4 | 92.9 (-11.2), 95.9 (-11.2) |
+| OTA and sweep, 98-108 MHz | 783 and 213 | 0 | none |
+
+The changed boxes, by cause; all were open before, none lost or changed a name:
+- 365: inside or across the channel of 95.9 MHz: 360 a piece of the station (best guess), 5 slices of it (verified).
+- 4: slices of the station at 92.9 MHz (verified).
+- 1: the box over 91.1 to 93.0 MHz. With 92.9 MHz known, stations explain the box and it takes its track's label (`FM_broadcast`, confirmed).
+
+No station was lost. On the two 50 MSps looks file mode's stations are now a subset of those the live loop finds on the whole band: 16 of its 17 in the sweep look (98.9 MHz is missing) and 13 of 14 in the OTA look (100.1 MHz is missing). Pins changed: `tests/data/phase19l_changes.md`; one is a
+station of the truth table, 96.3 MHz, which a derived look had pinned as missed.
+
+### 5.4 The search for clocks
+
+`fit_clocks` looks at the 800 strongest lines at most, in blocks that fit the processor's cache, and after a find counts only the spacings that still had enough lines (taking lines away gives none more). Without the limit the result is the same as the old code's: 60 made sets of
+4 to 250 lines with 85 clocks, 0 differ. Noise repeated every 0.1, 0.4 and 1 ms at 5.7 GHz (4,942, 8,492 and 9,589 lines): 1.6, 1.7 and 2.0 s for all of the naming, against more than 8 minutes. A test holds that.
+
+**The limit is not reached on the recorded looks**: the first part of each look outside 3450-3550 MHz gives it at most 423 lines (856-906 MHz). Inside whole pipeline runs, those that hold 3450-3550 MHz included, it was given at most 305 in file mode (24 looks) and 297 in the live replays of 5.6.
+
+**File mode is unchanged by it**: 20 wide looks run whole against `p17v/lfin`, my 13, the other FM looks and the four that hold 3450-3550 MHz: 20,261 boxes, 19 differ. One is the FM box of 5.3, one the box 18I declared, and 17 (X410, 354-846 MHz, second geometry) are open boxes that now list
+the P25 frames they contain: that is wave 3C's, the reviewer's run of its head has the same rows.
+
+### 5.5 Declared limits
+
+`HARD_LIMITS` is in `tests/test_negative_sets.py` (not in the tool): `atsc_tv` on periodic noise and `noaa_weather_radio` on 4-FSK are added, each with its reason. No verifier changed.
+
+### 5.6 The after-tables on the integrated code
+
+Nine looks in all three modes, 27 replays: the two C-band looks, 2107-2157 MHz (OTA and sweep_b), the two uplink looks (814-876 MHz; X410 354-846 MHz, second geometry), the two 50 MSps FM looks and 2387-2487 MHz. Against section 2's runs, 24,632 boxes in all:
+
+- **Every label and level is the same but for 5 boxes, and every basis is the one the table of 5.2 maps it to.** LTE-M at 2137.5 MHz and the uplink at 3891 MHz stay gone, 3851.04 MHz is verified, the FM stations are the same.
+- The 5 boxes are in one replay, the X410 look in frequency mode. A box at 677.3 to 679.7 MHz lost an LTE uplink with a bound of -4.1 (one subframe), and four boxes over 833.8 to 843.4 MHz gained one, 840.99 MHz, inside its box, -27.0. A verified label is lost here; whether it was true I cannot say. The merge without my integration commits (`a59066c`)
+  gives the same uplinks as the integrated code, phase 19L alone the old ones: it comes with the merged packages. The likely way is wave 3C's new waveforms in the live loop's sweeps, which change what is searched when; I did not trace it.
+- New in that look: P25 entries at confirmed, 769.22 MHz in all modes and one more on the whole band and in time-only mode. They come with the merge.
+
+Labels at verified or confirmed by basis, in these replays (band / frequency / time-only): `emitter_piece` 3,140 / 1,856 / 2,633; `channel_entry` 1,811 / 1,686 / 1,924; `packet_here` 120 / 141 / 0; `decoded_here` 0 / 0 / 1.
+
+### 5.7 Runs
+
+RUNS_TABLE
