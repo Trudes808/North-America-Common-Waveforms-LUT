@@ -178,7 +178,7 @@ def test_numpy_and_cupy_agree():
     for be in ("numpy", "cupy"):
         st = SnippetStream(FS, FC, backend=be)
         add(st, snips)
-        out[be] = [to_host(st.extract(FC + 4e6, 1e6, 2.0, 0.0, 0.1)[0]), st.channelizer().floor]
+        out[be] = [to_host(st.extract(FC + 4e6, 1e6, 2.0, 0.0, 0.1)[0]), st.floor(n)]
     assert like(out["numpy"][0], out["cupy"][0]) > 0.999                                 # (the noise in the gaps is each backend's own)
     assert out["cupy"][1] == pytest.approx(out["numpy"][1], rel=0.05)
 
@@ -277,7 +277,7 @@ def test_a_cut_s_spectrum_does_not_depend_on_its_batch(backend):
     assert max(j[2] for j in cuts) + max(j[4] for j in cuts) > L                      # together they do not fit where each fits alone
 
     def spectra(js):
-        (_, v), _ = st._ch._czt(js, L, 0, False)
+        _, v = st._ch._czt(js, L, 0)
         return np.asarray(v.get() if xp is not np else v).reshape(-1, max(j[4] for j in js))
     both = spectra(cuts)
     for r, j in enumerate(cuts):

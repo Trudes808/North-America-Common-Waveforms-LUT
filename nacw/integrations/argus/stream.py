@@ -6,7 +6,10 @@ time and frequency, on the wide band's own grid, so frames of one emitter join i
 
 **What was not delivered is noise, never zeros.** A channel search, or a decoder, that runs over a gap filled with zeros finds perfect
 frames in them (an all-zero word passes most CRCs), which is why the loop never joined snippets before. The gaps get Gaussian noise at the
-floor the snippets show: exactly the "nothing there" that every verifier's false-alarm bound is computed for.
+floor the snippets show: exactly the "nothing there" that every verifier's false-alarm bound is computed for. **It depends on what was delivered and on nothing else**
+(phase 19M): the samples come from one table, by the chunk's place in time and the bin's place in the band, and the floor is fixed for each frame when its snippets arrive, from
+that frame and the FLOOR_FRAMES - 1 before it. It used to be learnt from each chunk made, in the order in which searches asked for them, so one more waveform looked for
+moved the noise under every other search, and results close to their limits with it.
 
 **What folded is left out.** The snipper's low-pass is far wider than a narrow box (integrations.argus.snipper), so a snippet also holds
 what lies beside its box, folded in. Where another detection of the same frame lies on an image that the low-pass let through at more than
@@ -35,6 +38,10 @@ HOLE_MAX = 0.2                               # a box that would lose more of its
 SEG = COLS = 1 << 10                         # a tile of the noise that fills the gaps: SEG samples by 1 / COLS of the band (a detector row is no shorter,
                                              # a detector column no narrower: no box is smaller than a tile)
 FOREVER_S = 1.0e7
+FLOOR_FRAMES = 32                            # frames whose snippets say how high the floor is (0.7 to 1 s): which channels a frame shows changes, the floor does not
+FLOOR_SNIPS = 16                             # snippets of a frame that are asked, the longest first (short ones show it badly)
+LEAST = 1.77                                 # the least of 16 normal values lies this many standard deviations below their mean
+FLOOR_N = 1 << 14                            # samples read of each (of one at the full rate: four times as many)
 
 
 class Snip:
@@ -115,6 +122,9 @@ class SnippetStream(CaptureIQ):
         self.held_bytes = 0
         self.newest = 0                                            # end of the newest snippet, full-rate samples
         self.stats = {"snippets": 0, "geometry_only": 0, "folded_share": 0.0, "released": 0}
+        self._floor_at: list[int] = []                             # first sample of every frame with samples, in the order they came ...
+        self._floor_is: list[float] = []                           # ... and the floor from there on (floor)
+        self._shown: deque = deque(maxlen=FLOOR_FRAMES)            # what the snippets of the last frames showed
         self._runs: tuple | None = None
         self._held_index: tuple | None = None                      # (integrations.argus.mirror)
         self._ch = _SnippetChannelizer(self)
@@ -255,6 +265,8 @@ class SnippetStream(CaptureIQ):
             self.newest = max(self.newest, s.t1)
             dirty.update(range(max(0, (s.s0 + GUARD - CHUNK) // HOP), (s.t1 + GUARD) // HOP + 1))
         self._ch.drop(dirty)
+        if new:
+            self._frame_floor([s for _, s in new])
         k = self.stats["snippets"]
         self.stats["snippets"] = k + len(new)
         if new:
@@ -304,6 +316,65 @@ class SnippetStream(CaptureIQ):
                 at = np.clip(np.round((x + 1.0) * 0.5 * (PTS - 1)), 0, PTS - 1).astype(int)
                 for u, v, use in w.parts:
                     s.without(w.s0 + u * w.D, w.s0 + v * w.D, inside & (use[at] if w.fold is not None else True))
+
+    # ------------------------------------------------------------------ the floor
+    def _frame_floor(self, new: list) -> None:
+        """Fix the floor from this frame's first sample on. Nothing that is read later changes it, and it changes nothing before: chunks made ahead of the frame that
+        reach past its start are made again."""
+        d = self._densities(new)
+        if d:
+            self._shown.append(d)
+        if self._shown:
+            f = float(np.percentile(np.concatenate(self._shown), 20))
+        elif self._floor_is:
+            f = self._floor_is[-1]
+        else:                                                      # snippets too short to show a floor: the quietest one's own power, which is no lower than it
+            f = min((float(p) / (float(np.mean(s.fold.noise)) if s.fold is not None else 1.0) for s, p in zip(new, self._powers(new)) if p > 1e-30), default=1.0)
+        at = min(s.s0 for s in new)
+        i = bisect.bisect_right(self._floor_at, at)                # (a frame that comes late takes its place in time)
+        self._floor_at.insert(i, at)
+        self._floor_is.insert(i, f)
+        self._ch.drop([k for k in self._ch._ffts if k * HOP - GUARD + CHUNK > at])
+        if len(self._floor_at) > 1 << 14 and self.snips:           # frames nobody can ask for any more
+            j = max(0, bisect.bisect_right(self._floor_at, self.snips[0].s0 - CHUNK) - 1)
+            del self._floor_at[:j], self._floor_is[:j]
+
+    def floor(self, stop: int) -> float:
+        """Noise power per full-rate sample under what ends at full-rate sample `stop`: that of the last frame that began before."""
+        if not self._floor_is:
+            return 1.0
+        return self._floor_is[max(0, bisect.bisect_left(self._floor_at, stop) - 1)]
+
+    def _densities(self, new: list) -> list[float]:
+        """The noise power per full-rate sample that the longest snippets of a frame show, from the first samples of each: the quietest sixteenth of the pass band, over what
+        the low-pass and the decimation make of white noise there (_Shape.noise); at the full rate the 20th percentile of 256 cells of its band. The least of sixteen means of K
+        bins lies below the mean: LEAST standard deviations of such a mean, which is given back. Below K = 32 that is no measurement."""
+        xp = self._ch.xp
+        pick = sorted((s for s in new if s.n >= 256), key=lambda s: (-s.n, s.s0, s.nu))[:FLOOR_SNIPS]
+        out: list[float] = []
+        by: dict = {}
+        for s in pick:
+            by.setdefault(1 << int(math.log2(min(s.n, FLOOR_N * (4 if s.D == 1 else 1)))), []).append(s)
+        for m, ss in by.items():
+            A = xp.stack([xp.asarray(s.iq[:m]) for s in ss])
+            w = np.hanning(m).astype(np.float32)
+            X = fft_row(A * xp.asarray(w)[None, :], xp)
+            P = X.real ** 2 + X.imag ** 2
+            cells = 256
+            C = to_host(xp.fft.fftshift(P, axes=1).reshape(len(ss), cells, -1).mean(axis=2)).astype(np.float64) / float((w.astype(np.float64) ** 2).sum())
+            f = (np.arange(cells) + 0.5) / cells - 0.5
+            for s, c in zip(ss, C):
+                if s.D == 1:
+                    v = float(np.percentile(c[np.abs(f) <= 0.8 * s.half], 20))
+                else:
+                    q = np.floor((f / (s.half * s.D) + 1.0) * 8.0).astype(int)
+                    K = m * 2.0 * s.half * s.D / 16.0                  # (a Hann window leaves 1 / 1.5 of the bins independent)
+                    if K < 32.0:
+                        continue
+                    v = min(float(c[q == i].mean()) / float(s.fold.noise[i]) for i in range(16) if (q == i).any()) / (1.0 - LEAST * math.sqrt(1.5 / K))
+                if v > 0.0:
+                    out.append(v)
+        return out
 
     def _powers(self, new: list) -> np.ndarray:
         """Mean power of each snippet (of some 4,000 of its samples: one short reduction each, one transfer for all)."""
@@ -365,7 +436,6 @@ class _SnippetChannelizer(Channelizer):
         self.st = st
         self.n = self.n_total = st.n
         self.n_chunks = st.n_chunks
-        self.floor = None                                          # noise power per full-rate sample
         self.stats.update(built=0, rows=0, noise_only=0)
         self._bank = None
 
@@ -373,7 +443,7 @@ class _SnippetChannelizer(Channelizer):
         for k in ks:
             self._ffts.pop(k, None)
 
-    chunk_run = 1                                                  # one at a time and in order: every chunk made teaches the floor of the next
+    chunk_run = 1
 
     def make_spectra(self, k: int, n: int) -> list:
         """core.channelizer's seam: chunk k is built from the snippets held."""
@@ -404,23 +474,18 @@ class _SnippetChannelizer(Channelizer):
             if self.xp is not np and L < CHUNK:                    # on the device launches cost more than samples: few lengths
                 L = max(1 << 12, 1 << (int(math.log2(L)) + 1) // 2 * 2)
             by.setdefault(L, []).append((s, m0, m1, b0, nb, use))
-        parts, dens = [], []
+        parts = []
         for L, js in by.items():
             for i in range(0, len(js), max(1, (1 << 25) // L)):
-                p, d = self._czt(js[i: i + max(1, (1 << 25) // L)], L, c, self.floor is None or self.stats["built"] % 8 == 0)
-                parts.append(p)
-                dens += d
+                parts.append(self._czt(js[i: i + max(1, (1 << 25) // L)], L, c))
         self.stats["rows"] += len(here) - len(wide)
         x = xp.zeros(CHUNK, dtype=xp.complex64)
         boxed = []
         for s, m0, m1, use in wide:
             y = x if s.fold is None else xp.zeros(CHUNK, dtype=xp.complex64)
-            dens.append(self._wide(y, s, m0, m1, c))
+            self._wide(y, s, m0, m1, c)
             if s.fold is not None:
                 boxed.append((s, use, y))
-        self._learn_floor(dens)
-        if self.floor is None and self.st.snips:
-            self._first_floor(k)
         self._fill(x, here, c, k)
         X = fft_row(x, xp)
         for s, use, y in boxed:                                         # not decimated, but low-passed to its box like any other
@@ -437,31 +502,24 @@ class _SnippetChannelizer(Channelizer):
                 xp.add.at(v, 2 * idx + 1, val.imag)
         return X
 
-    def _wide(self, x, s: Snip, a: int, b: int, c: int) -> float:
+    def _wide(self, x, s: Snip, a: int, b: int, c: int) -> None:
         """Samples [a, b) of a snippet at the full rate go back one by one (its mixer undone, rounding included: in a box 316 MHz wide an LTE uplink at 780 MHz had images at
-        675 and 841 MHz that passed for uplinks, phase 19L). Returns the noise power per sample it shows."""
+        675 and 841 MHz that passed for uplinks, phase 19L)."""
         xp = self.xp
         y = xp.asarray(s.iq[a:b])
         if s.nu:
             ph = mixer_phase(s.nu, a, b, xp) if self.st.cfg.mixer_float32 else 2.0 * np.pi * ((s.nu * xp.arange(a, b)) % 1.0)
             y = y * xp.exp(1j * ph).astype(xp.complex64)
         x[s.s0 + a - c: s.s0 + b - c] += y
-        n = min(len(y), 1 << 16)
-        if n < 4096:
-            return math.nan
-        y = y[:n] if not s.nu else xp.asarray(s.iq[a: a + n])                          # (around 0 Hz: its pass band)
-        p = to_host((xp.abs(fft_row(y, xp)) ** 2)[: n // 256 * 256].reshape(256, -1).mean(axis=1))
-        f = np.abs((np.arange(256) + 0.5) / 256.0 - (np.arange(256) >= 128))
-        return float(np.percentile(p[f <= 0.8 * s.half], 20)) / n
 
     def spectra(self, js: list, L: int, spans: list):
         """The spectra of pieces of snippets [(snippet, first sample, last + 1, first bin, bins, frequencies used)], all with as many bins, on the band's bins
         (CHUNK of them), each under a Hann window over its span (first full-rate sample, length), which is also where its phase counts from. (rows, bins)"""
-        return self._czt(js, L, [a for a, _ in spans], False, spans)
+        return self._czt(js, L, [a for a, _ in spans], spans)
 
-    def _czt(self, js: list, L: int, c, want_floor: bool, spans: list | None = None) -> tuple:
+    def _czt(self, js: list, L: int, c, spans: list | None = None):
         """The spectrum of snippets on the chunk's own bins (chirp z-transform, one batch of transforms of length L):
-        ((bin indices, values), [noise power per sample each shows]). `spans`: see spectra; `c` is then one start a row, and the values come back by row."""
+        (bin indices, values). `spans`: see spectra; `c` is then one start a row, and the values come back by row."""
         xp, N = self.xp, CHUNK
         R = len(js) if xp is np else 1 << (len(js) - 1).bit_length()             # (cuFFT plans are kept per shape: few shapes)
         nm, nb = max(j[2] - j[1] for j in js), max(j[4] for j in js)
@@ -502,41 +560,11 @@ class _SnippetChannelizer(Channelizer):
             out, idx = k_out(y, i, B, p0, D, lead, cnt, xp.arange(R, dtype=xp.int64)[:, None], xp.asarray(tab))
         if spans is not None:
             return out[: len(js)]
-        dens = []
-        if want_floor:
-            # the floor it shows: the quietest sixteenth of its band, per sample of its own time, with what folded in taken off
-            cum = xp.cumsum((y.real ** 2 + y.imag ** 2) * (i < cnt), axis=1, dtype=xp.float64)
-            edges = np.clip(np.array([[j[4] * q // 16 - 1 for q in range(17)] for j in js]), -1, nb - 1)
-            ce = to_host(xp.take_along_axis(cum[: len(js)], xp.asarray(np.maximum(edges, 0)), axis=1)) * (edges >= 0)
-            for r, (s, m0, m1, _, n_b, _) in enumerate(js):
-                if n_b >= 64 and m1 - m0 >= 32:
-                    dens.append(float(np.min(np.diff(ce[r]) / np.maximum(np.diff(edges[r]), 1) / s.fold.noise)) / (m1 - m0))
-        return (idx.reshape(-1), out.reshape(-1)), dens
-
-    def _learn_floor(self, dens: list) -> None:
-        d = [x for x in dens if x == x and x > 0]
-        if d:
-            q = float(np.percentile(d, 20))
-            self.floor = q if self.floor is None else min(1.5 * self.floor, 0.8 * self.floor + 0.2 * q)
-
-    def _first_floor(self, k: int) -> None:
-        """A floor before any chunk with samples was made: from the chunk in the middle of the longest snippet held, else (snippets too short to
-        show a floor) the quietest snippet's own power, which is no lower than it."""
-        s = max(self.st.snips, key=lambda s: s.t1 - s.s0)
-        k2 = max(0, (s.s0 + s.t1) // 2 // HOP)
-        if k2 != k and not getattr(self, "_looking", False):
-            self._looking = True
-            try:
-                self.chunk_fft(k2)
-            finally:
-                self._looking = False
-        if self.floor is None:
-            xp = self.xp
-            p = [float((xp.abs(xp.asarray(s.iq)) ** 2).mean()) / (float(np.mean(s.fold.noise)) if s.fold is not None else 1.0) for s in list(self.st.snips)[:16]]
-            self.floor = min((v for v in p if v > 0), default=None)
+        return idx.reshape(-1), out.reshape(-1)
 
     def _fill(self, x, here: list, c: int, k: int) -> None:
-        """Noise at the floor wherever no snippet is used: tiles of SEG samples by 1 / COLS of the band."""
+        """Noise at the floor wherever no snippet is used: tiles of SEG samples by 1 / COLS of the band. Its samples are those of one table from a place that chunk k alone
+        gives, its power that of the frames up to the chunk's end."""
         xp = self.xp
         nseg = CHUNK // SEG
         gap = np.ones((nseg, COLS), dtype=bool)
@@ -567,7 +595,7 @@ class _SnippetChannelizer(Channelizer):
             from scipy.fft import ifft
         else:
             from cupyx.scipy.fft import ifft
-        x += (ifft(S, axis=1).reshape(-1) * np.float32(math.sqrt((self.floor or 1.0) * SEG))).astype(xp.complex64)
+        x += (ifft(S, axis=1).reshape(-1) * np.float32(math.sqrt(self.st.floor(c + CHUNK) * SEG))).astype(xp.complex64)
 
 
 @lru_cache(maxsize=1)

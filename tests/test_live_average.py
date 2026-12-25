@@ -84,7 +84,7 @@ def test_a_carrier_only_the_average_shows_takes_its_boxes_back(look, library):
     text = "~" + s.label.split("/")[0]
     assert {x[:2] for x in by[own]} == {(s.eid, "confirmed")} and {x[:2] for x in by[weak]} == {x[:2] for x in by[part]} == {x[:2] for x in by[past]} == {(w.eid, "verified")}
     assert all(x[2].startswith(text) for v in by.values() for x in v)
-    assert live.stats["average_boxes"] > 0 and live.pop_guessed() and a.eid
+    assert live.stats["average_boxes"] + live.stats["merged_into_carrier"] > 0 and live.pop_guessed() and a.eid      # (phase 19M: parked boxes come with their entry)
     n = live.stats["average_positions"]
     assert n == live.stats["average_positions"] and live._avg_items() == []                          # once, not again
     again = Ledger.from_json(live.ledger.to_json())

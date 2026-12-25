@@ -545,6 +545,10 @@ bare at 1.0. For packets the entry's level says that such packets were decoded o
 boxes that are told so, and another waveform in 6 to 7 % (the audit of phase 19L). So every box says what its label rests on (`nacw/pipeline/live_basis.py`, the plug-in's `basis`): its own samples (`decoded_here`), a packet a search
 found in it (`packet_here`), a carrier that is always on (`emitter_piece`), or only the channel (`channel_entry`). A packet a search finds in a box also takes the box to its own entry.
 
+**The floor of the gap noise does not depend on the order of work (phase 19M).** The noise that fills what no snippet covers has its floor fixed per frame on arrival, so another waveform's search cannot move it. Boxes parked at a best guess
+go to the entry of that record when it verifies in their band later, as if it had come first (`scheduler._take_parked`, `live_emitters._emit_resolve`). A label can still depend on what else the library holds where several
+waveforms share channels: without the Zigbee demodulator about 1 % of the boxes of a 2.4 GHz look change, in time-only mode as before this phase (its review; not traced).
+
 **What an entry's evidence must be (phase 19L).** A waveform without channels of its own (uplinks, narrow channels) counts for an entry only by what was found inside its boxes, as in file mode; a box that begins past a carrier's edge is
 no piece of it, whatever the slack. **An NR carrier whose block does not stand out by itself** is searched for in the live loop as in file mode, by averaging the block over a second of stream (`nacw/pipeline/live_average.py`): on 3700-3980 and
 2496-2690 MHz only, in stretches of 32 MHz and slices of at most eight raster positions, competing by the band no carrier explains yet, else before descriptions only, all positions paid for, verified and never confirmed. On ARGUS's

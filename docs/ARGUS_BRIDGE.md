@@ -124,7 +124,7 @@ For the maintainer to decide; nothing here is needed for the tiers above. In ord
 3. **The tuned centre in every snippet.** Frequency-mode snippets and their files do not say which band they come from.
 4. **The start and end of each detection in time-only annotations.** Without them a 0.4 ms packet looks as long as the interval.
 5. **A message for frames without a detection.** Now a quiet frame, a frame the detector skipped and a frame the sink dropped look the same.
-6. **The noise floor per frame**, which the snipper can read off the spectrum it already has. Now it is estimated from the quiet edges of the snippets.
+6. **The noise floor per frame**, which the snipper can read off the spectrum it already has. Now it is estimated from the quiet edges of the longest snippets of the last 32 frames, once, when a frame arrives.
 7. **A longer or wider cut on request.** `loop.wanted_cuts()` lists what the classifier would ask for: channel, centre, width to keep, duration, waveform and why (`CutRequest`). A request
    (`reason` "is it the receiver's image?": the mirrored band of an entry; these come last, because the detector saw nothing there)
    would be answered from the snipper's ring, which must then hold as long as asked: 0.25 to 1 s for RDS, P25 system identities and LTE system information.
