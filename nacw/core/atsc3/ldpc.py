@@ -128,3 +128,32 @@ def decode(llr, k: int, iterations: int = 50):
         if bool(done.all()):
             break
     return bits, done, it
+
+
+def encode(info) -> np.ndarray:
+    """(B, k) information bits -> (B, 16200) code words, host (the receiver needs it for how a change of the block moves the word)."""
+    info = np.atleast_2d(np.asarray(info, dtype=np.uint8))
+    k = info.shape[1]
+    ci, vi = _edges(k)
+    M = N - k
+    m1 = tables()["ldpc_3_15_type_a"]["m1"] if k == 3240 else M
+    out = np.zeros((len(info), N), dtype=np.uint8)
+    out[:, :k] = info
+
+    def sums(sel):
+        s = np.zeros((len(info), M), dtype=np.uint8)
+        np.bitwise_xor.at(s, (slice(None), ci[sel]), out[:, vi[sel]])
+        return s
+    s = sums(vi < k)
+    if k == 3240:
+        q1, q2 = tables()["ldpc_3_15_type_a"]["q1"], tables()["ldpc_3_15_type_a"]["q2"]
+        j = np.arange(m1)
+        out[:, k + 360 * (j % q1) + j // q1] = np.bitwise_xor.accumulate(s[:, :m1], axis=1)
+        s = sums((vi < k + m1) & (ci >= m1))
+        j = np.arange(M - m1)
+        out[:, k + m1 + 360 * (j % q2) + j // q2] = s[:, m1:]
+    else:
+        q = M // 360
+        j = np.arange(M)
+        out[:, k + 360 * (j % q) + j // q] = np.bitwise_xor.accumulate(s, axis=1)
+    return out
