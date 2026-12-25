@@ -12,6 +12,10 @@ over the prefix of every symbol of the stretch. Two tests, and the weaker one is
              loud burst is one symbol and counts as one.
 A stretch's chance is the weaker one times the grid starts tried; stretches of one pair multiply (they share no sample), and the pairs and the
 choice of stretches (2^PIECES) are counted.
+
+Two conditions outside the number. A station sends without a gap and its sum of thousands of carriers is noise-like, so half of a stretch's samples hold at least STEADY of the mean
+power (0.69 for noise and for OFDM). And the channel holds something but one narrow signal: the median step of its spectrum stands for at least FAINT of the power. A
+narrow signal without noise leaks 2e-9 to 5e-9 of its power into the rest of the channel through the ends of the transform, and what whitening then brings up repeats with it.
 """
 from __future__ import annotations
 
@@ -29,13 +33,15 @@ BAND_HZ = 5.8e6
 PAIRS = tuple((f, g) for f, top in ((0, 7), (1, 11), (2, 12)) for g in range(1, top + 1))
 STEP = 32                                       # grid starts tried, samples
 MIN_SYMBOLS = 6
+FAINT = 1e-7
+STEADY = 0.35                                    # least median over mean of a stretch's sample power
 
 
 def search(x, fs: float) -> list[dict]:
     """Every row of (B, N): {"log10_p" (whole bound), "fft", "guard" (numbers), "coherence", "symbols", "spans" (s), "span_log10",
     "log10_noise", "log10_symbols", "log10_hyp", "cfo_hz"} of the best pair, or {"log10_p": 0.0} when the cut is too short."""
     xp = xp_of(x)
-    y, rate = whitened(x, fs, BAND_HZ, FS)
+    y, rate, part = whitened(x, fs, BAND_HZ, FS, background=True)
     B, n = y.shape
     size = min(n, int(PIECE_S * FS))
     if size < MIN_SYMBOLS * (FFTS[0] + GUARDS[0]) + FFTS[0]:
@@ -44,7 +50,10 @@ def search(x, fs: float) -> list[dict]:
     firsts = [int(v) for v in np.linspace(0, n - size, count)]
     z = xp.stack([y[:, a: a + size] for a in firsts], axis=1).reshape(B * count, size)
     zero = xp.zeros((B * count, 1))
-    pw = xp.concatenate([zero, xp.cumsum(xp.abs(z).astype(xp.float64) ** 2, axis=1)], axis=1)
+    z2 = xp.abs(z).astype(xp.float64) ** 2
+    steady = xp.median(z2[:, ::7], axis=1) >= STEADY * z2.mean(axis=1)
+    steady &= xp.repeat(part >= FAINT, count)
+    pw = xp.concatenate([zero, xp.cumsum(z2, axis=1)], axis=1)
     got = []
     for f, Tu in enumerate(FFTS):
         if size < Tu + MIN_SYMBOLS * (Tu + GUARDS[0]):
@@ -71,7 +80,7 @@ def search(x, fs: float) -> list[dict]:
             noise = xp.abs(d) ** 2 / (v[:, None] * (1.0 / (J * G) + 1.0 / (L - J * G))) * BAND_HZ / FS
             m = r.sum(axis=1)
             sym = xp.abs(m) ** 2 / xp.maximum((xp.abs(r) ** 2).sum(axis=1), 1e-30)
-            w = xp.minimum(noise, sym)
+            w = xp.where(steady[:, None], xp.minimum(noise, sym), 0.0)
             k = xp.argmax(w, axis=1)
             a = xp.arange(len(k))
             got.append((f, g, J, xp.stack([w[a, k], noise[a, k], sym[a, k], o[k].astype(xp.float64), xp.abs(m[a, k]) / J, -xp.angle(d[a, k])], axis=1)))

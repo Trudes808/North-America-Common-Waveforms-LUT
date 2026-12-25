@@ -119,8 +119,9 @@ def lengths(n: int, ratio: float) -> tuple[int, int]:
     return int(k[i]), int(round(k[i] * ratio))
 
 
-def whitened(x, fs: float, band_hz: float, fs_out: float, step_hz: float = 2e3, white: bool = True):
-    """(B, N) at fs -> (y (B, M), rate): the inner band_hz at close to fs_out, its spectrum flattened in steps of step_hz."""
+def whitened(x, fs: float, band_hz: float, fs_out: float, step_hz: float = 2e3, white: bool = True, background: bool = False):
+    """(B, N) at fs -> (y (B, M), rate): the inner band_hz at close to fs_out, its spectrum flattened in steps of step_hz. `background`: also (B,), the part of the band's power that
+    its median step would make of the whole band."""
     import scipy.fft as sf
     xp = xp_of(x)
     if xp is not np:
@@ -135,6 +136,7 @@ def whitened(x, fs: float, band_hz: float, fs_out: float, step_hz: float = 2e3, 
         w = max(32, int(step_hz / fs * ni))
         m = S.shape[1] // w
         P = (xp.abs(S[:, : m * w]) ** 2).reshape(S.shape[0], m, w).mean(axis=2)
+        part = xp.median(P, axis=1) / xp.maximum(P.mean(axis=1), 1e-30)
         P = xp.maximum(P, 1e-9 * P.max(axis=1, keepdims=True) + 1e-30)
         g = 1.0 / xp.sqrt(P)
         g = xp.concatenate([xp.repeat(g, w, axis=1), xp.repeat(g[:, -1:], S.shape[1] - m * w, axis=1)], axis=1)
@@ -144,7 +146,7 @@ def whitened(x, fs: float, band_hz: float, fs_out: float, step_hz: float = 2e3, 
     Y[:, : h + 1] = S[:, h:]
     y = sf.ifft(Y, axis=-1, overwrite_x=True)
     rate = fs * no / ni
-    return y[:, : int(n * no / ni)], rate
+    return (y[:, : int(n * no / ni)], rate, part) if background else (y[:, : int(n * no / ni)], rate)
 
 
 # ============================================================================================ search

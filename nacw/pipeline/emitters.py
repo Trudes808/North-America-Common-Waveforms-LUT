@@ -808,7 +808,7 @@ def in_channel_share(e: Emitter) -> float | None:
 
 def makes(sp: Spectrum | None, e: Emitter, lo: float, hi: float) -> bool:
     """Can [lo, hi] show this emitter? A station below the noise draws no box: the receiver's DC spur or a carrier line in its channel is not a piece of it. It must hold
-    ENERGY_SHARE of the power there above the channel's noise (wave 3F)."""
+    ENERGY_SHARE of the power there above the channel's noise; over half the channel or more the median bin is asked, which a line does not move (wave 3F)."""
     q = in_channel_share(e)
     if q is None or sp is None:
         return True
@@ -817,7 +817,9 @@ def makes(sp: Spectrum | None, e: Emitter, lo: float, hi: float) -> bool:
     lo, hi = max(lo, e.f_lo), min(hi, e.f_hi)
     if hi <= lo or level <= 0:
         return True
-    return q * level >= ENERGY_SHARE * (10 ** (sp.mean_db(lo, hi) / 10) - (1.0 - q) * level)
+    i, j = sp.index(lo), max(sp.index(hi), sp.index(lo) + 1)
+    here = float(np.median(sp.P[i:j])) if hi - lo >= 0.5 * (e.f_hi - e.f_lo) else float(np.mean(sp.P[i:j]))
+    return q * level >= ENERGY_SHARE * (here - (1.0 - q) * level)
 
 
 def _by_record(emitters: list[Emitter], lo: float, hi: float) -> dict:
