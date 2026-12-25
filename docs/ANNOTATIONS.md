@@ -100,6 +100,12 @@ And of wave 3E:
 | `ysf_c4fm` | frames by type, call mode, data type, deviation, route | call signs, the squelch code (a group number) |
 | `dstar` | headers read, through a repeater or not, emergency, kinds of slow data | call signs, texts, positions |
 
+And of wave 3F:
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `atsc3_tv` | broadcast stream id, station clock, frame timing, transform, guard interval, pilots and coding of preamble, subframes and PLPs | anything a PLP carries: service list, programmes (no PLP is decoded) |
+
 An added emitter region spans the first to the last thing its search found; where a detector's track settled the emitter, that track's boxes; else the
 time searched.
 

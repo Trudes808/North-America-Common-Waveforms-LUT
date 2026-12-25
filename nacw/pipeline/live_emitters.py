@@ -46,24 +46,24 @@ from .ledger import Entry, Footprint, Params, waveform_ceiling
 CELLS = ("lte_downlink", "nr_fr1_dl")
 EMIT = tuple(RASTER) + PEAKS + CELLS                      # what is searched for by channel here (HD Radio, NB-IoT, LTE-M: coexist)
 BY_BAND = set(RASTER) | set(CELLS)                       # their channels are the band's: a box never asks for one of its own
-WINDOWS = {"fm_broadcast": (0.25, 0.5, 1.0), "atsc_tv": (0.05, 0.2), "noaa_weather_radio": (0.4, 1.0), "p25_phase1": (0.25, 0.5, 1.0),
+WINDOWS = {"fm_broadcast": (0.25, 0.5, 1.0), "atsc_tv": (0.05, 0.2), "atsc3_tv": (0.1, 0.5), "noaa_weather_radio": (0.4, 1.0), "p25_phase1": (0.25, 0.5, 1.0),
            "dmr": (0.25, 0.5, 1.0), "nxdn": (0.25, 0.5, 1.0), "p25_phase1_lsm": (0.25, 0.5, 1.0), "ysf_c4fm": (0.25, 0.5, 1.0),
            "dstar": (0.5, 1.0), "aprs_ax25_1200": (0.5, 1.0), "ais": (0.25, 1.0), "lmr_analog_nbfm": (0.75, 1.0), "p25_phase2_tdma_outbound": (0.25, 0.5, 1.0),
            "acars_vhf": (0.5, 1.0), "vdl2_136975": (0.5, 1.0), "air_band_voice": (0.5, 1.0), "flex": (0.25, 1.0), "pocsag": (0.25, 1.0), "lte_downlink": (0.06, 0.15, 0.5, 1.0), "nr_fr1_dl": (0.105, 0.105)}
 UNFOUND_LOOKS = {"lte_downlink": 2}                       # its search reads 0.1 s whatever the window (the MIB of a held carrier reads all of it)
 ONE_BY_ONE = ("nr_fr1_dl",)                               # a batch saves nothing per window, and a cell found makes its neighbours pointless
-COST_S = {"fm_broadcast": 1e-3, "atsc_tv": 0.05, "noaa_weather_radio": 2e-3, "p25_phase1": 1e-3, "dmr": 1e-3, "nxdn": 2e-3, "p25_phase2_tdma_outbound": 2e-3, "p25_phase1_lsm": 2e-3, "ysf_c4fm": 2e-3, "dstar": 2e-3, "aprs_ax25_1200": 3e-3, "ais": 2e-3, "lmr_analog_nbfm": 2e-3, "flex": 2e-3, "pocsag": 2e-3,
+COST_S = {"fm_broadcast": 1e-3, "atsc_tv": 0.05, "atsc3_tv": 0.02, "noaa_weather_radio": 2e-3, "p25_phase1": 1e-3, "dmr": 1e-3, "nxdn": 2e-3, "p25_phase2_tdma_outbound": 2e-3, "p25_phase1_lsm": 2e-3, "ysf_c4fm": 2e-3, "dstar": 2e-3, "aprs_ax25_1200": 3e-3, "ais": 2e-3, "lmr_analog_nbfm": 2e-3, "flex": 2e-3, "pocsag": 2e-3,
           "acars_vhf": 2e-3, "vdl2_136975": 2e-3, "air_band_voice": 2e-3,
           "lte_downlink": 2e-3, "nr_fr1_dl": 0.055}       # seconds per channel before any was timed
-P_FIRST = {"fm_broadcast": 0.8, "atsc_tv": 0.6, "noaa_weather_radio": 0.3, "p25_phase1": 0.4, "dmr": 0.1, "nxdn": 0.05, "p25_phase2_tdma_outbound": 0.1, "p25_phase1_lsm": 0.4, "ysf_c4fm": 0.05, "dstar": 0.05, "aprs_ax25_1200": 0.2, "ais": 0.1, "lmr_analog_nbfm": 0.2, "flex": 0.1, "pocsag": 0.05,
+P_FIRST = {"fm_broadcast": 0.8, "atsc_tv": 0.6, "atsc3_tv": 0.2, "noaa_weather_radio": 0.3, "p25_phase1": 0.4, "dmr": 0.1, "nxdn": 0.05, "p25_phase2_tdma_outbound": 0.1, "p25_phase1_lsm": 0.4, "ysf_c4fm": 0.05, "dstar": 0.05, "aprs_ax25_1200": 0.2, "ais": 0.1, "lmr_analog_nbfm": 0.2, "flex": 0.1, "pocsag": 0.05,
            "acars_vhf": 0.05, "vdl2_136975": 0.05, "air_band_voice": 0.1,
            "lte_downlink": 0.2, "nr_fr1_dl": 0.3}         # chance that a listed channel holds it, before any was tried
-WIDTH = {"lte_downlink": 9e6, "nr_fr1_dl": 12e6, "atsc_tv": 6e6}       # what a find is expected to label (else BAND)
+WIDTH = {"lte_downlink": 9e6, "nr_fr1_dl": 12e6, "atsc_tv": 6e6, "atsc3_tv": 6e6}       # what a find is expected to label (else BAND)
 LTE_FIRST, LTE_DIP_DB = 32, 3.0                           # raster points searched first: the best of the DC test, and every one this clear
 P_LTE_REST = 0.004                                        # chance per raster point after those
 REST_BATCH = 32
 PSD_CHUNKS = 8
-STEP_HZ = {"fm_broadcast": 200e3, "atsc_tv": 6e6, "noaa_weather_radio": 25e3}      # channel spacing (a narrow peak: its record's raster, else BAND)
+STEP_HZ = {"fm_broadcast": 200e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 25e3}      # channel spacing (a narrow peak: its record's raster, else BAND)
 NAMED_SLACK_DB = 3.0                                      # a named FM channel is searched unless a neighbour is this much stronger (which of two level
                                                           # neighbours is the peak changes from scan to scan)
 NAMED_STEPS = 1.5                                         # a box narrower than this many channel steps holds one channel only
@@ -275,7 +275,7 @@ class LiveEmitters:
             if w not in admits or d.bw >= NAMED_STEPS * step or not any(lo <= d.fc <= hi for lo, hi in b.ranges(w)):
                 continue
             f = d.fc
-            if w == "atsc_tv":
+            if w in ("atsc_tv", "atsc3_tv"):
                 from ..stage2_verify.waveforms.atsc_tv import CHANNEL_CENTRES_HZ
                 f = min(CHANNEL_CENTRES_HZ, key=lambda c: abs(c - d.fc))
             elif w in RASTER:
@@ -579,11 +579,11 @@ class LiveEmitters:
                     continue
                 if fm_peak(sp, f, NAMED_SLACK_DB if self._emit_named(b, w, f) else 0.0):
                     add(f, 0.5 * BAND[w])
-        elif w == "atsc_tv":
+        elif w in ("atsc_tv", "atsc3_tv"):
             from ..stage2_verify.waveforms.atsc_tv import CHANNEL_CENTRES_HZ
             for f in CHANNEL_CENTRES_HZ:
                 if cap_lo + 3e6 <= f <= cap_hi - 3e6 and any(lo <= f <= hi for lo, hi in b.ranges(w)) and cov.fraction(f - 2.8e6, f + 2.8e6) >= 0.3 \
-                        and not any(abs(x.fc - f) < 1e6 for x in have + [e for e in held if e.waveform == w]):
+                        and not any(abs(x.fc - f) < 1e6 for x in have + [e for e in held if e.waveform in ("atsc_tv", "atsc3_tv")]):
                     add(f, 3e6)
         elif w == "noaa_weather_radio":
             step, off = RASTER[w]
@@ -854,7 +854,7 @@ class LiveEmitters:
 
     @staticmethod
     def _emit_carrier(e: Emitter) -> tuple | None:
-        return (0.5 * (e.f_lo + e.f_hi), e.f_hi - e.f_lo) if e.waveform in CELLS or e.waveform == "atsc_tv" else None
+        return (0.5 * (e.f_lo + e.f_hi), e.f_hi - e.f_lo) if e.waveform in CELLS or e.waveform in ("atsc_tv", "atsc3_tv") else None
 
     def _emit_extents(self, b: Band) -> None:
         """Every cell's band again, now that another carrier is known beside it."""
@@ -981,7 +981,7 @@ class LiveEmitters:
         try:
             b.sp = LiveSpectrum(self._emit_channelizer(source), t0, min(source.duration, t0 + 0.1))
             for w in b.records:
-                ss = sorted(self._emit_list(b, w), key=lambda s: -s.p)[: 1 if w in ("nr_fr1_dl", "atsc_tv") else 16]
+                ss = sorted(self._emit_list(b, w), key=lambda s: -s.p)[: 1 if w in ("nr_fr1_dl", "atsc_tv", "atsc3_tv") else 16]
                 for L in WINDOWS[w][:2] if ss else ():
                     w1 = min(source.duration, t0 + L)
                     self._emit_lte(d, ss, t0, w1) if w == "lte_downlink" else self._emit_stages(d, w, ss, t0, w1)

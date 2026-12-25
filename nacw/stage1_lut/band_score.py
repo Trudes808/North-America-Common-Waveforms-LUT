@@ -378,6 +378,8 @@ def score_entry(t: Track, e: dict) -> Match | None:
         spacing, off = ras["spacing_hz"], ras["offset_hz"]
         if t.bin_hz <= spacing / 3.0:
             grid_checked = True
+            if ras.get("more_offsets_hz"):          # one service on several plans of the same spacing (TV below and above 88, 216 MHz)
+                off = min([off, *map(float, ras["more_offsets_hz"])], key=lambda o: abs(fc_grid - o - round((fc_grid - o) / spacing) * spacing))
             k = round((fc_grid - off) / spacing)
             d = abs(fc_grid - (off + k * spacing))
             tol = max(1.5 * t.bin_hz, spacing / 20.0)
