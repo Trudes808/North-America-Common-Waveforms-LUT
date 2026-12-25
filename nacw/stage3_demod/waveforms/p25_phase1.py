@@ -363,28 +363,24 @@ class Decoded:
 
 # ------------------------------------------------------------------------------------------ the demodulator
 def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0,
-               ahead: tuple[Decoded, int] | None = None) -> DemodResult:
+               ahead: tuple[Decoded, int] | None = None, stage: "P25Phase1 | None" = None) -> DemodResult:
     """P25 frames of one band: from the verifier's sync hits (handoff) or a fresh stage-2 search. Every check that
     passes is one event (its frame, the burst's carrier at fc + the measured offset, its bits, the frame's hit sample);
     the NID event carries the frame's sync term. search["windows"] = the windows of the stage-2 search.
-    `ahead`: the frames of every row of the call, read and decoded together, and this row's first (demod_rows)."""
+    `ahead`: the frames of every row of the call, read and decoded together, and this row's first (demod_rows).
+    `stage`: the demodulator this is for (p25_phase1_lsm: the same frames behind another detector)."""
     t0 = time.time()
-    d = DemodResult(WAVEFORM_ID)
-    if handoff is not None and "_front_end" in handoff:
-        fe, hits = handoff["_front_end"], handoff.get("hits", [])
-        soft = handoff.get("_soft")
-        if soft is None:
-            soft = s2.phases_soft(fe.f, s2.P25_SPS)
-        n_win, hit_lp = handoff.get("windows"), handoff.get("hit_log10_p")
-        if n_win is None or hit_lp is None:                  # a handoff without them: the stage-2 search's own figures
-            _, n_win, st = s2.search(fe)
-            hit_lp = s2.band_log10_p(st) + s2.LOG10_2
-    else:
-        fe = s2.front_end(y, fs)
-        hits, n_win, st = s2.search(fe)
-        hits = [h for h in hits if s2.OUTER_RANGE_HZ[0] <= h.get("dev_outer_hz", 0.0) <= s2.OUTER_RANGE_HZ[1]]
-        soft = st["_soft"]
-        hit_lp = s2.band_log10_p(st) + s2.LOG10_2         # the verifier's per-hit term (hit_events: lp + log10 2)
+    stage = stage or DEMODULATOR
+    d = DemodResult(stage.waveform_id)
+    if handoff is None or "_front_end" not in handoff:       # a search of its own: the verifier's, whatever it concluded
+        handoff = stage.stage2.verify_iq(y, fs, fc).handoff
+    fe, hits, soft = handoff["_front_end"], handoff.get("hits", []), handoff.get("_soft")
+    if soft is None:
+        soft = s2.phases_soft(fe.f, s2.P25_SPS)
+    n_win, hit_lp = handoff.get("windows"), handoff.get("hit_log10_p")
+    if n_win is None or hit_lp is None:                  # a handoff without them: the stage-2 search's own figures
+        _, n_win, st = s2.search(fe, soft)
+        hit_lp = s2.band_log10_p(st) + s2.LOG10_2
     d.fields["carrier_offset_hz"] = round(fe.f_off)
     if ahead is None:
         zs = [normalise(fr) for fr in (_frames(soft, hits) if hits else [])]
@@ -402,7 +398,7 @@ def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0,
         a = int(h["sample"])
         du = TSDU_DIBITS[min(max(n_blocks, 1), 3) - 1] if duid == 7 else DU_SPAN_DIBITS.get(duid, 72)
         b = max(min(a + du * s2.P25_SPS, int(fe.n)), a + 1)
-        events.append(span_event(a / fe.fs, b / fe.fs, fc + s2.burst_offset_hz(fe, a), s2.OCCUPIED_HZ, kind, bits=float(bits),
+        events.append(span_event(a / fe.fs, b / fe.fs, fc + s2.burst_offset_hz(fe, a), stage.stage2.occupied_hz or s2.OCCUPIED_HZ, kind, bits=float(bits),
                                  identity=dict(identity or {}), log10_p=(float(hit_lp) if kind == "NID" else None),
                                  stats={"frame": a, "check_tries": 1}))
 
@@ -457,12 +453,12 @@ def decode_p25(y, fs: float, handoff: dict | None = None, fc: float = 0.0,
     d.n_tried, d.n_ok = n_tried, n_ok
     d.events, d.search = events, {"tried": n_tried, "windows": max(int(n_win or 0), 1)}
     # the joint form per frame (module docstring), ok with one NID: the band and a track's own checks count alike
-    d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(events, d.search)
+    d.integrity_bits, ok, d.weak = stage.check_events(events, d.search)
     _fields(d, hits, nids, duids, tsbks, pdus, hdus, ess, lcs, n_nid)
     _payload(d, tsbks, hdus, ess, lcs)
     if ok:
         d.ok = True
-        d.variant = "P25 phase 1 C4FM" + (" control channel" if tsbks else "")
+        d.variant = stage.modulation_name + (" control channel" if tsbks else "")
         nac = d.fields["nac"]
         parts = [f"{k} x{v}" for k, v in sorted(duids.items())]
         ev = f"{len(hits)} frame syncs, {n_nid} NIDs pass BCH(63,16): NAC {nac} ({', '.join(parts)})"
@@ -621,6 +617,7 @@ class P25Phase1(fr.DeviceDemodRows, Demodulator):
         return bits, any(e.kind == "NID" for e in events), False
 
     stage2 = s2.VERIFIER
+    modulation_name = "P25 phase 1 C4FM"
 
     def frames_of(self, batch, hs):
         s, rows = batch.memo["soft"], [(h["_row"], x) for h in hs for x in h.get("hits", [])]
@@ -632,7 +629,7 @@ class P25Phase1(fr.DeviceDemodRows, Demodulator):
         return [(dec, int(first[i])) for i in range(len(hs))]
 
     def decode(self, iq, fs, handoff, fc, data):
-        return decode_p25(iq, fs, handoff, fc=fc, ahead=data)
+        return decode_p25(iq, fs, handoff, fc=fc, ahead=data, stage=self)
 
     def demod_iq(self, iq, fs, fc, ver=None):
         return self.demod_row(iq, fs, fc, ver)

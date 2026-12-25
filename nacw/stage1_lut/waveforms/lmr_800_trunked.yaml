@@ -27,10 +27,10 @@ variants:
   - {id: nxdn, suffix: NXDN, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 2400.0, tol: 0.02}]}}
 requires: [bandwidth]
 requires_descriptors: 0            # deliberately coarse catch-all: the band + timing label stands; descriptors add the variant
-waveforms: [p25_phase1, p25_phase2_tdma_outbound, dmr, nxdn]
+waveforms: [p25_phase1, p25_phase1_lsm, p25_phase2_tdma_outbound, dmr, nxdn]
 
 synth: {kind: lmr_mix, kinds: [c4fm, nbfm_voice, fsk2_control, dmr_bs], channel_hz: 25.0e3}
-synth_more: [{kind: transmitter, waveform: nxdn, ranges_hz: [[851.0e6, 869.0e6]]}]
+synth_more: [{kind: transmitter, waveform: nxdn, ranges_hz: [[851.0e6, 869.0e6]]}, {kind: transmitter, waveform: p25_phase1_lsm, ranges_hz: [[851.0e6, 869.0e6]]}]
 sweep:
   default: true
   antenna_group: low

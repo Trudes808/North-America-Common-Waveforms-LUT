@@ -45,6 +45,7 @@ TERMLC 54, TSDU 45 bytes; status bits 70 / 71, every 72 bits).
 from __future__ import annotations
 
 import math
+from functools import lru_cache
 
 import numpy as np
 
@@ -76,6 +77,7 @@ MERGE_SYM = 12                                         # hits closer than this a
 GRID_TOL = 3                                           # samples
 P_GRID = (2 * GRID_TOL + 1) / (STATUS_PERIOD * P25_SPS)
 DISC_CUT_HZ = 2.9e3                                    # post-discriminator low-pass
+MODULATION = {False: "C4FM", True: "CQPSK"}
 DU_DIBITS = {72: "TDU", 180: "TSDU1", 216: "TDULC", 288: "TSDU2", 360: "TSDU3", 396: "HDU", 864: "LDU"}
 OCCUPIED_HZ = 8.1e3                                    # an event's band: emission designator 8K10F1E (C4FM)
 MAX_FRAME_DIBITS = 864                                 # the longest data unit (LDU)
@@ -118,12 +120,12 @@ def _pick(group: list[int], sample, phase, sym, pol, err) -> dict:
             "n_phases_hit": len(g)}
 
 
-def search(fe: FskFront) -> tuple[list[dict], int, dict]:
+def search(fe: FskFront, soft=None) -> tuple[list[dict], int, dict]:
     """Frame-sync hits inside the bursts, one per frame: (hits, windows searched, slicer statistics). A hit is
     {sample, phase, sym, pol (+1 / -1), n_err, n_phases_hit}; sample = sym * 10 + phase at 48 kSps. The statistics
     hold q / r (fractions of outer / negative decisions per phase), the magnitude threshold per phase (Hz) and the
-    soft symbols under "_soft" (backend array (10, n_sym))."""
-    soft = phases_soft(fe.f, P25_SPS)
+    soft symbols under "_soft" (backend array (10, n_sym)). `soft`: symbols from another detector, in Hz (p25_phase1_lsm)."""
+    soft = phases_soft(fe.f, P25_SPS) if soft is None else soft
     xp = xp_of(soft)
     P, n_sym = int(soft.shape[0]), int(soft.shape[1])
     stats = {"q": [0.0] * P, "r": [0.5] * P, "thr_hz": [0.0] * P, "_soft": soft}
@@ -177,10 +179,10 @@ SYNC_PLANES = np.stack([np.stack([FS_SIGN, np.ones(SYNC_LEN, dtype=np.uint8)]), 
                         np.stack([1 - FS_SIGN, np.ones(SYNC_LEN, dtype=np.uint8)])])
 
 
-def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], int, dict]]:
+def search_rows(b: "fr.FskRows", s=None) -> list[tuple[list[dict], int, dict]]:
     """search of every row of a device front end: the slicer statistics of all rows in one read, one hit table, one gather
-    of every hit's symbols (nacw.core.dsp.fsk_rows). Each row's result is search's."""
-    s = b.memo["soft"] = fr.soft_rows(b.f, b.n, P25_SPS)
+    of every hit's symbols (nacw.core.dsp.fsk_rows). Each row's result is search's. `s`: SoftRows of another detector."""
+    s = b.memo["soft"] = fr.soft_rows(b.f, b.n, P25_SPS) if s is None else s
     cnt, thr, neg, above = fr.slicer_counts(s.v, fr.symbols_in_bursts(b, s, P25_SPS // 2))
     tab = fr.sync_hits(s, [s.plane("neg"), s.plane("above", thr=thr)], SYNC_PLANES, SYNC_MAX_ERR)
     cnt, thr, neg, above = fr.fetch(cnt, thr, neg, above)
@@ -242,6 +244,72 @@ def _measure_from(hits: list[dict], blk: np.ndarray, valid: np.ndarray) -> None:
         if v[STATUS_PERIOD - 1] and outer > 0:
             zs = s[STATUS_PERIOD - 1] * h["pol"] * 3.0 / outer
             h["status_dibit"] = int(np.argmin(np.abs(zs - DIBIT_LEVEL)))
+
+
+# ------------------------------------------------------------------------------------------ C4FM or a linear modulation (wave 3E)
+FIT_SPAN = 2                                           # symbols dropped at each end of the sync: their neighbours are not known
+FIT_OFFSETS_HZ = np.arange(-120.0, 121.0, 30.0)        # carrier left over after centring
+CQPSK_ROLLOFF = (0.2, 0.5, 1.0)
+
+
+@lru_cache(maxsize=1)
+def sync_waveforms() -> tuple[np.ndarray, np.ndarray]:
+    """The frame sync as each modulation of phase 1 sends it: (C4FM templates (T, L), CQPSK templates (T, L)), complex, unit energy, at every offset of
+    FIT_OFFSETS_HZ and one sample early, on time and late; L samples from FIT_SPAN symbols into the sync."""
+    n, R = SYNC_LEN * P25_SPS, P25_SYMBOL_RATE
+    t = (np.arange(-2 * P25_SPS, n + 2 * P25_SPS)) / P25_RATE * R               # symbols from the sync's first instant
+    # C4FM: the frequency of each symbol through H(f) P(f) of TIA-102.BAAA-A 9.3, a sum over f
+    f = np.linspace(0, 2880, 289)
+    H = np.where(f < 1920, 1.0, 0.5 * (1 + np.cos(np.pi * (f - 1920) / 960))) * np.where(f > 0, np.pi * f / R / np.sin(np.pi * np.maximum(f, 1e-9) / R), 1.0)
+    w = np.where((f == 0) | (f == 2880), 0.5, 1.0) * H * 2 * (f[1] - f[0]) / R
+    k = np.arange(SYNC_LEN)
+    pulse = np.array([[float((w * np.cos(2 * np.pi * f / R * (x - j - 0.5))).sum()) for j in k] for x in t])
+    c4 = np.exp(2j * np.pi * np.cumsum(pulse @ FS_SYMBOLS * DEV_INNER_HZ) / P25_RATE)
+    # CQPSK: the symbols' phases through a raised cosine; instant 0 lies before the first step
+    ph = np.exp(1j * np.pi / 4 * np.concatenate([[0.0], np.cumsum(FS_SYMBOLS)]))
+    lin = []
+    for a in CQPSK_ROLLOFF:
+        u = t[:, None] - np.arange(SYNC_LEN + 1)[None, :]
+        d = 1 - (2 * a * u) ** 2
+        near = np.abs(d) < 1e-6
+        lin.append((np.where(near, np.pi / 4 * np.sinc(1 / (2 * a)), np.sinc(u) * np.cos(np.pi * a * u) / np.where(near, 1, d)) * ph[None, :]).sum(axis=1))
+    at = 2 * P25_SPS + np.arange(FIT_SPAN * P25_SPS, n - FIT_SPAN * P25_SPS)
+
+    def bank(xs):
+        z = np.array([x[at + s] * np.exp(2j * np.pi * o * np.arange(len(at)) / P25_RATE) for x in xs for s in (-1, 0, 1) for o in FIT_OFFSETS_HZ])
+        return z / np.linalg.norm(z, axis=1, keepdims=True)
+    return bank([c4]), bank(lin)
+
+
+def _fits_from(hits: list[dict], blk: np.ndarray, dc_hz: np.ndarray) -> None:
+    """How much of the energy of every sync ((hits, 24 symbols x 10 samples) of the baseband, NaN outside the record; dc_hz: its carrier there) each modulation's
+    waveform explains."""
+    blk = blk * np.exp(-2j * np.pi * np.asarray(dc_hz)[:, None] * np.arange(blk.shape[1])[None, :] / P25_RATE)
+    x = np.nan_to_num(blk[:, FIT_SPAN * P25_SPS: (SYNC_LEN - FIT_SPAN) * P25_SPS]).astype(np.complex128)
+    if any(h["pol"] < 0 for h in hits):
+        x = np.where(np.array([h["pol"] for h in hits])[:, None] < 0, np.conj(x), x)
+    e = (np.abs(x) ** 2).sum(axis=1)
+    fit = [(np.abs(x @ np.conj(b).T) ** 2).max(axis=1) for b in sync_waveforms()]
+    for h, u, c, q in zip(hits, e, *fit):
+        h.update(energy=float(u), e_c4fm=float(c), e_cqpsk=float(q))
+
+
+def _dc_at(start, dc, sample) -> np.ndarray:
+    return np.asarray(dc, dtype=np.float64)[np.maximum(np.searchsorted(start, sample, side="right") - 1, 0)]
+
+
+def measure_fits(fe: FskFront, hits: list[dict]) -> None:
+    if hits:
+        y = fe.y
+        xp = xp_of(y)
+        idx = np.array([h["sample"] for h in hits])[:, None] + np.arange(SYNC_LEN * P25_SPS)[None, :]
+        _fits_from(hits, to_host(y[xp.asarray(np.minimum(idx, len(y) - 1))]), _dc_at(fe.start, fe.dc, idx[:, 0]))
+
+
+def modulation_fit(hits: list[dict]) -> tuple[float, float] | None:
+    """(C4FM, CQPSK): the share of these syncs' energy that each waveform explains."""
+    u = sum(h.get("energy", 0.0) for h in hits)
+    return (sum(h["e_c4fm"] for h in hits) / u, sum(h["e_cqpsk"] for h in hits) / u) if u > 0 else None
 
 
 def in_noise(h: dict) -> bool:
@@ -349,7 +417,7 @@ def frame_end(fe: FskFront, hits: list[dict], i: int, max_dibits: int = MAX_FRAM
     end = int(fe.end[b]) if 0 <= b < len(fe.end) and h["sample"] < fe.end[b] else h["sample"] + 72 * P25_SPS
     if i + 1 < len(hits) and hits[i + 1]["sample"] < end:
         end = hits[i + 1]["sample"]
-    return int(min(end, h["sample"] + max_dibits * P25_SPS, fe.n))
+    return int(min(end, h["sample"] + max_dibits * P25_SPS, fe.n, h.get("end", fe.n)))
 
 
 def burst_offset_hz(fe: FskFront, sample: int) -> float:
@@ -359,14 +427,14 @@ def burst_offset_hz(fe: FskFront, sample: int) -> float:
     return float(fe.f_off) + (float(fe.dc[b]) if 0 <= b < len(fe.dc) else 0.0)
 
 
-def hit_events(fe: FskFront, hits: list[dict], fc: float, lp: float) -> list:
+def hit_events(fe: FskFront, hits: list[dict], fc: float, lp: float, width: float = OCCUPIED_HZ) -> list:
     """One Event per frame sync (hits sorted by sample): its frame (frame_end), its burst's carrier, OCCUPIED_HZ wide,
     term 2 x 10^lp (both polarities), stats = sample, burst index, errors, polarity."""
     out = []
     for i, h in enumerate(hits):
         b = int(np.searchsorted(fe.start, h["sample"], side="right")) - 1
         a = int(h["sample"])
-        out.append(span_event(a / fe.fs, max(frame_end(fe, hits, i), a + 1) / fe.fs, fc + burst_offset_hz(fe, a), OCCUPIED_HZ,
+        out.append(span_event(a / fe.fs, max(frame_end(fe, hits, i), a + 1) / fe.fs, fc + burst_offset_hz(fe, a), width,
                               "frame sync", log10_p=lp + LOG10_2,
                               stats={"sample": a, "burst": b, "n_err": int(h["n_err"]), "pol": int(h["pol"])}))
     return out
@@ -400,10 +468,19 @@ class P25Phase1Verifier(fr.DeviceRows, Verifier):
         return bound_of(hs, int(search.get("n", 1)), float(search.get("log10_p", 0.0)))
 
     row_bytes_factor = 7.0           # measured: device memory a call holds per byte of its rows
+    linear = False                    # the modulation this verifier takes (p25_phase1_lsm: True)
 
     def rows_on_device(self, X, nv, fs, rows):
         b = front_end_rows(X, nv, fs)
-        out = [self._result(b.row(i), *f, rows[i].fc) for i, f in enumerate(search_rows(b))]
+        return self.batch_results(b, search_rows(b), rows)
+
+    def batch_results(self, b, found, rows):
+        """The results of a device front end's rows: every sync's envelope in one read, then _result per row."""
+        hits = [(i, h) for i, f in enumerate(found) for h in f[0]]
+        if hits:
+            _fits_from([h for _, h in hits], fr.fetch(fr.take_samples(b.y, [i for i, _ in hits], [h["sample"] for _, h in hits], b.n, SYNC_LEN * P25_SPS))[0],
+                       np.concatenate([_dc_at(b.bt.start[i], b.dc[i], [h["sample"] for h in f[0]]) for i, f in enumerate(found) if f[0]]))
+        out = [self._result(b.row(i), *f, rows[i].fc) for i, f in enumerate(found)]
         for i, r in enumerate(out):
             r.handoff.update(_batch=b, _row=i)
         return out
@@ -412,15 +489,20 @@ class P25Phase1Verifier(fr.DeviceRows, Verifier):
         if on_gpu(iq):
             return self.one_row(iq, fs, fc)
         fe = front_end(iq, fs)
-        return self._result(fe, *search(fe), fc)
+        found = search(fe)
+        measure_fits(fe, found[0])
+        return self._result(fe, *found, fc)
 
     def _result(self, fe, hits, n_win, st, fc):
         good = [h for h in hits if OUTER_RANGE_HZ[0] <= h.get("dev_outer_hz", 0.0) <= OUTER_RANGE_HZ[1] and not in_noise(h)]
+        fit, n_other = modulation_fit(good), 0
+        if fit is not None and (fit[1] > fit[0]) != self.linear:     # the other modulation of phase 1: its own verifier takes it
+            good, n_other = [], len(good)
         k = len(good)
         q_eff = max(st["q"] + [0.5, payload_outer(good) if good else 0.5])
         lp = band_log10_p(st, good)
         fstruct = frame_structure(good, fe.start, fe.end)
-        events = hit_events(fe, good, fc, lp)
+        events = hit_events(fe, good, fc, lp, self.occupied_hz or OCCUPIED_HZ)
         size = {"n": int(n_win), "log10_p": lp}
         # (2 N p)^k / k! x C(k - 1, m) (7 / 360)^m, m = fstruct["on_grid"]: bound_events of all the frame syncs
         pfa = self.bound_events(events, size) if k else None
@@ -444,11 +526,15 @@ class P25Phase1Verifier(fr.DeviceRows, Verifier):
                 "sync_spacings_sym": fstruct["spacings_sym"], "spacings_on_microslot_grid": fstruct["on_grid"],
                 "spacing_pairs": fstruct["pairs"], "data_units_by_spacing": fstruct["data_units"],
                 "status_dibits_in_nid": status, "outer_fraction": round(q_eff, 3), "window_log10_p": round(lp, 2),
-                "sync_errors": [h["n_err"] for h in good[:16]], "polarity": (good[0]["pol"] if good else None)}
+                "sync_errors": [h["n_err"] for h in good[:16]], "polarity": (good[0]["pol"] if good else None),
+                "sync_fit_c4fm_cqpsk": None if fit is None else [round(v, 2) for v in fit]}
         if k:
             ev = (f"{k} frame syncs 5575F5FF77FF (<= {SYNC_MAX_ERR}/48 errors) in {n_win} windows x 2 polarities, deviation "
                   f"{meas['deviation_outer_hz']} / {meas['deviation_inner_hz']} Hz, {fstruct['on_grid']}/{fstruct['pairs']} "
                   f"spacings on the microslot grid, log10 Pfa {pfa:.1f}")
+        elif n_other:
+            ev = (f"{n_other} frame syncs 5575F5FF77FF sent as {MODULATION[not self.linear]}: that waveform explains {fit[not self.linear]:.2f} of their energy, "
+                  f"{MODULATION[self.linear]} {fit[self.linear]:.2f}")
         else:
             ev = f"no P25 frame sync in {len(fe.start)} bursts ({len(hits)} hits outside the deviation range)"
         return self.result(pfa, score=float(k), evidence=ev, measurements=meas,

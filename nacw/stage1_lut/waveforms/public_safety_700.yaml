@@ -23,7 +23,7 @@ variants:
   - {id: p25p2, suffix: P25_Phase2, descriptor: {modulation: [psk, fsk], symbol_rate_hz: [{value: 6000.0, tol: 0.02}], timing: {pri_s: [{value: 60.0e-3, tol: 0.03}], burst_s: {min: 25.0e-3, max: 30.0e-3}}}}
   - {id: analog_fm, suffix: analog_FM, descriptor: {modulation: [fm]}}
 requires: [bandwidth]
-waveforms: [p25_phase1, p25_phase2_tdma_outbound]
+waveforms: [p25_phase1, p25_phase1_lsm, p25_phase2_tdma_outbound]
 
 synth: {kind: lmr_mix, kinds: [c4fm, c4fm, nbfm_voice], channel_hz: 12.5e3}
 synth_more: [{kind: transmitter, waveform: p25_phase2_tdma_outbound, ranges_hz: [[769.0e6, 775.0e6]]}]

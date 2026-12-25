@@ -26,7 +26,7 @@ variants:
   - {id: nxdn, suffix: NXDN, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 2400.0, tol: 0.02}, {value: 4800.0, tol: 0.02}], mod_index: [0.875, 1.0]}}
 requires: [bandwidth]
 requires_descriptors: 0            # deliberately coarse catch-all: the band + timing label stands; descriptors add the variant
-waveforms: [p25_phase1, dmr, nxdn]
+waveforms: [p25_phase1, p25_phase1_lsm, dmr, nxdn]
 notes: 7.5 / 12.5 kHz rasters differ by sub-band so no raster is checked; label stays coarse.
 
 synth: {kind: lmr_mix, kinds: [nbfm_voice, c4fm, dmr_sub, dmr_bs], channel_hz: 12.5e3}

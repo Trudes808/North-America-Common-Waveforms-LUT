@@ -185,6 +185,9 @@ class P25Phase1Synth(Synth):
     verify_min_snr_db = 10.0
     confirm_min_snr_db = 10.0
 
+    def modulate(self, symbols, rng):
+        return c4fm(symbols, self.fs)
+
     def frames(self, rng):
         nac = int(rng.integers(1, 0xF7E))
         st = rng.choice([1, 3], 32)                         # outbound status dibits: 01 busy / 11 idle
@@ -217,7 +220,7 @@ class P25Phase1Synth(Synth):
                    p25_ldu_symbols(nac, 0x5, p25_lc_group(tgid, src, 0 if clear else 0x40), rng, st),
                    p25_ldu_symbols(nac, 0xA, ess, rng, st), p25_tdu_symbols(nac, st)]
             truth = {"kind": "voice", "nac": nac, "algid": f"{algid:02X}", "kid": f"{kid:04X}", "tgid": tgid}
-        x = c4fm(np.concatenate(dus), self.fs)
+        x = self.modulate(np.concatenate(dus), rng)
         return np.concatenate([x, np.zeros(int(0.01 * self.fs), dtype=np.complex64)]), truth
 
     def check(self, truth, d):

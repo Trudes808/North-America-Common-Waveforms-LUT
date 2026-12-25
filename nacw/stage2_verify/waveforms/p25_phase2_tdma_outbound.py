@@ -38,9 +38,9 @@ import numpy as np
 from ...core.backend import on_gpu, to_host, xp_of
 from ...core.bits import int_to_bits
 from ...core.dsp import fsk_rows as fr
+from ...core.dsp.dqpsk import burst_mask, burst_mask_rows, soft_symbols
 from ...core.dsp.correlate import hard_pattern_search
 from ...core.dsp.fsk import FskFront, fsk_front_end, in_bursts, n_windows
-from ...core.dsp.sync import segments_mask
 from ...core.events import span_event
 from ...core.fec import p25p2 as fec
 from ..base import Verifier
@@ -68,34 +68,6 @@ OCCUPIED_HZ = 9.8e3                    # emission designator 9K80D7W
 
 def front_end(iq, fs: float) -> FskFront:
     return fsk_front_end(iq, fs, FS, pre_cut=PRE_CUT_HZ, **FRONT)
-
-
-def soft_symbols(y, n, on):
-    """(soft (B, P, S) float32 rad, n_sym (B,), offset (B,) rad per symbol, coherence (B,)) of rows y (B, N) of lengths n; on (B, N) bool: inside a burst. Symbol k
-    of phase p is the phase change from sample 8 k + p to 8 (k + 1) + p, the row's carrier offset removed."""
-    xp = xp_of(y)
-    B, N = y.shape
-    n = np.asarray(n, dtype=np.int64)
-    ns = np.maximum(n // SPS - 2, 0)
-    S = max(int(ns.max()), 1)
-    if N < (S + 2) * SPS:                                    # a record shorter than one symbol period
-        y = xp.concatenate([y, xp.zeros((B, (S + 2) * SPS - N), dtype=y.dtype)], axis=1)
-        on = xp.concatenate([on, xp.zeros((B, (S + 2) * SPS - N), dtype=bool)], axis=1)
-    Y = y[:, : (S + 1) * SPS].reshape(B, S + 1, SPS)
-    d = Y[:, 1:] * xp.conj(Y[:, :-1])                        # (B, S, P)
-    s = xp.arctan2(d.imag, d.real).astype(xp.float32)
-    O = on[:, : (S + 1) * SPS].reshape(B, S + 1, SPS)
-    use = O[:, 1:] & O[:, :-1] & (xp.arange(S)[None, :, None] < xp.asarray(ns)[:, None, None])
-    c = xp.where(use, xp.cos(4 * s), 0).sum(axis=1, dtype=xp.float64)
-    q = xp.where(use, xp.sin(4 * s), 0).sum(axis=1, dtype=xp.float64)
-    m = to_host(xp.stack([c, q, use.sum(axis=1).astype(xp.float64)]))
-    z = (m[0] + 1j * m[1]) / np.maximum(m[2], 1)
-    p = np.abs(z).argmax(axis=1)
-    z = z[np.arange(B), p]
-    off = np.where(np.abs(z) > 0, np.angle(-z) / 4, 0.0)
-    s = s - xp.asarray(off.astype(np.float32))[:, None, None]
-    s = xp.where(s > np.pi, s - np.float32(2 * np.pi), xp.where(s < -np.pi, s + np.float32(2 * np.pi), s)).astype(xp.float32)
-    return xp.ascontiguousarray(s.transpose(0, 2, 1)), ns, off, np.abs(z)
 
 
 # ------------------------------------------------------------------------------------------ the search
@@ -199,9 +171,7 @@ def judge(places: list[tuple[int, int]], blk: np.ndarray, start, end) -> list[di
 def search(fe: FskFront) -> tuple[list[dict], dict]:
     """(timeslots of the best grid, {windows, offset_hz, coherence}) of one record."""
     xp = xp_of(fe.y)
-    k = len(fe.start)
-    on = segments_mask(xp.asarray(fe.start)[None, :], xp.asarray(fe.end)[None, :], xp.asarray(np.array([k])), fe.n)
-    soft, ns, off, coh = soft_symbols(fe.y[None, :], [fe.n], on)
+    soft, ns, off, coh = soft_symbols(fe.y[None, :], [fe.n], burst_mask(fe.y, fe.start, fe.end), SPS)
     soft, n_sym = soft[0, :, : int(ns[0])], int(ns[0])
     info = {"windows": n_windows(fe.start, fe.end, SPS, SPS, ISCH), "offset_hz": float(off[0]) * RATE / (2 * np.pi), "coherence": float(coh[0]), "n_sym": n_sym}
     if n_sym < ISCH + 1:
@@ -232,14 +202,7 @@ def _hits(ph, sym, err, start, end) -> list[dict]:
 
 def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], dict]]:
     """search of every row of a device front end: one packed search, one read of every row's timeslots."""
-    cp = xp_of(b.y)
-    k = np.diff(b.ranges())
-    se = np.zeros((2, b.B, max(int(k.max()), 1)), dtype=np.int64)
-    for i in range(b.B):
-        se[0, i, : k[i]], se[1, i, : k[i]] = b.bt.start[i], b.bt.end[i]
-    se = cp.asarray(se)
-    on = segments_mask(se[0], se[1], cp.asarray(k), b.N)
-    soft, ns, off, coh = soft_symbols(b.y, b.n, on)
+    soft, ns, off, coh = soft_symbols(b.y, b.n, burst_mask_rows(b), SPS)
     s = fr.SoftRows(soft, ns, SPS, 1)
     tab = fr.sync_hits(s, [s.plane("neg"), s.plane("band", np.pi / 2, 100.0)], np.stack([SYNC_SIGN, SYNC_OUTER])[None], SYNC_MAX_ERR)
     places = []
