@@ -115,6 +115,19 @@ def test_the_transmitter_s_bootstrap_is_the_receiver_s():
     assert abs(u.t - 30000 / tx.FS) < 0.2e-6 and u.fields["preamble_structure"] == 10 and min(u.e) > 1.5 * boot.DOF and abs(u.cfo_hz) < 3
 
 
+@pytest.mark.parametrize("snr", (0.0, 20.0, 35.0))
+def test_every_whole_bootstrap_of_a_cut_and_no_other(snr):
+    """A frame cut off by the end of the row leaves a ghost 2 kHz and half a millisecond away; at 35 dB the timing between samples moves the figure of a whole one by 10 dB."""
+    for seed in range(6):
+        r = np.random.default_rng(seed)
+        st = tx.Station(r, 0.055)
+        y, truth = _synth(0.3).frames(r, echoes=[], station=st)
+        u = boot.search(add_noise(y, tx.FS, 5.83e6, snr, r)[None], tx.FS)[0]["found"]
+        want = truth["first_bootstrap_s"] + np.arange(10) * st.samples / tx.FS
+        want = want[want + boot.LENGTH_S < 0.3 - 1e-5]
+        assert len(u) == len(want) and np.allclose([v.t for v in u], want, atol=0.3e-6), (seed, [v.t for v in u], want)
+
+
 def test_the_bound_of_four_symbols():
     """Sums of the statistic on noise at places chosen beforehand against the tail of four unit exponentials."""
     rng = np.random.default_rng(3)

@@ -37,7 +37,7 @@ def clean(w: str, mode: str | None, seconds: float, rng) -> tuple[np.ndarray, fl
     if mode is not None:
         sy.mode = mode
     want, parts, n = int(round(seconds * sy.fs)), [], 0
-    if hasattr(sy, "mode") or w == "p25_phase2_tdma_outbound":
+    if hasattr(sy, "mode") or w in ("p25_phase2_tdma_outbound", "atsc_tv", "atsc3_tv"):      # one station for all of it, not one after the other
         sy.duration_s = seconds
     if hasattr(sy, "draw_mode"):
         sy.draw_mode(rng)

@@ -39,7 +39,8 @@ BLOCK = 1 << 16
 KEEP = 64                                            # places of a row whose symbols 1 to 3 are looked at
 SHIFTS = 256
 GHOST_DB = 12.0                                      # a strong bootstrap cut off by the end of the row, or taken at another time and frequency at once (a Zadoff-Chu
-                                                     # sequence trades one for the other), looks like a weak one: this far below the row's strongest it is not listed
+                                                     # sequence trades one for the other), looks like a weak one: this far below the row's strongest it is not listed ...
+GHOST_TOP_DB = 6.0                                   # ... which counts as no more than this: above it half a sample of timing decides the figure
 
 
 @lru_cache(maxsize=32)
@@ -297,7 +298,7 @@ def search(x, fs: float, keep: int = KEEP) -> list[dict]:
         if found:
             G = H - 3 * math.log10(SHIFTS)                              # the fields given: no shifts to choose
             found += [u for u in c if u not in found and u.shifts[1:] == best.shifts[1:] and u.log10_p + G < -4]
-        found = [u for u in found if u.snr_db > max(v.snr_db for v in found) - GHOST_DB]
+        found = [u for u in found if u.snr_db > min(max(v.snr_db for v in found), GHOST_TOP_DB) - GHOST_DB]
         for u in found + ([best] if best is not None else []):
             u.fields = fields_of(u.shifts)
         out.append({"found": sorted(_apart(found), key=lambda u: u.t), "best": best, "log10_hyp": H, "n": n})
