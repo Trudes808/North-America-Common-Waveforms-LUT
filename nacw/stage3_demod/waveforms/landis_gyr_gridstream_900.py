@@ -3,7 +3,7 @@
 Stage-3 demodulator (conventions in nacw/stage3_demod/base.py). The verifier hands over every frame's octets. Any frame fits some start value, so one frame checks nothing by itself:
   start value among the 16 published    16 bits a frame, less 4 for the choice, once for the network
   any other                             the first frame gives the value, every further one of different content checks it: 16 bits each, the choice among the frames charged
-Only a sum of 16 bits or more confirms, so TWO frames of different content of one network are needed; a single frame, its check good or not, stays verified. A constant counted part is
+24 bits confirm: two frames of different content with a published start value (28), three with another (32). A single frame, its check good or not, stays verified. A constant counted part is
 refused by the verifier (run over zeros the check fits a start value like any other word).
 
 Addresses, uptimes, clocks, payloads and the start value (it names the utility) are not returned. Payload state: subtype 0xD2 with control octet 0x52 is the published mark of an encrypted
@@ -22,7 +22,7 @@ from ...stage2_verify.waveforms import landis_gyr_gridstream_900 as s2
 from ..base import Demodulator
 
 WAVEFORM_ID = s2.WAVEFORM_ID
-OK_MIN_BITS = 16.0
+OK_MIN_BITS = 24.0                         # the ladder's floor for confirmed
 
 
 def check_bits(starts: list[int]) -> tuple[float, int]:
@@ -37,7 +37,7 @@ def check_bits(starts: list[int]) -> tuple[float, int]:
 
 def decode(handoff: dict, fc: float) -> DemodResult:
     t0 = time.time()
-    st, r, hits = handoff["_state"], handoff["_row_of"], handoff["_packets"]
+    r, hits = handoff["_row_of"], handoff["_packets"]
     d = DemodResult(WAVEFORM_ID)
     kinds, rates, lengths, events, locked = Counter(), Counter(), Counter(), [], 0
     for h in hits:
@@ -48,7 +48,7 @@ def decode(handoff: dict, fc: float) -> DemodResult:
         if h["octets"][1] == 0xD2 and part[0] == 0x52:
             locked += 1
             continue
-        events.append(s2.frame_event(st, r, h, fc, kind="CRC-16", bits=16.0, stats={"_start": gs.start_value(part)}))
+        events.append(s2.frame_event(r, h, fc, kind="CRC-16", bits=16.0, stats={"_start": gs.start_value(part)}))
     starts = [e.stats["_start"] for e in s2.distinct(events)]
     d.events, d.search = events, {"tried": max(len(starts), 1), "windows": max(int(handoff["windows"]), 1)}
     d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(events, d.search)
@@ -66,7 +66,7 @@ def decode(handoff: dict, fc: float) -> DemodResult:
         else:
             d.payload, d.encryption = Payload.UNKNOWN, "not signalled in these frame kinds"
     else:
-        d.payload, d.encryption, d.depth = Payload.NOT_ATTEMPTED, "not read (fewer than two frames checked)", "D1" if hits else ""
+        d.payload, d.encryption, d.depth = Payload.NOT_ATTEMPTED, "not read (too few frames checked)", "D1" if hits else ""
     d.seconds = time.time() - t0
     return d
 
@@ -80,7 +80,7 @@ class Gridstream(fr.DeviceDemodRows, Demodulator):
     oversample = s2.VERIFIER.oversample
     centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = s2.VERIFIER.min_snr_db
-    integrity = "CRC-16 (0x1021) whose start value is one of 16 published ones (12 bits for one frame) or shared by frames of different content (16 bits for each after the first); two frames confirm"
+    integrity = "CRC-16 (0x1021) whose start value is one of 16 published ones (12 bits for one frame) or shared by frames of different content (16 bits for each after the first); two frames of a published value or three of another confirm"
     open_fields = ("frames", "frames_ok", "rates", "frame_kinds", "frame_octets", "networks", "encrypted_frames")
     encryption = "subtype 0xD2 with control octet 0x52 (rtl_433)"
     sources = ("rtl_433 src/devices/gridstream.c",)

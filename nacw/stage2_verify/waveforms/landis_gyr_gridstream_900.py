@@ -28,7 +28,9 @@ from ..base import LOG10_2, Verifier, poisson_bound
 
 WAVEFORM_ID = "landis_gyr_gridstream_900"
 RATES = {"9.6k": 9600.0, "19.2k": 19200.0, "38.4k": 38400.0}
-PLAN = pk.Plan(307200.0, (pk.Mode("9.6k", 32, 8, 8.5e3), pk.Mode("19.2k", 16, 8, 17e3), pk.Mode("38.4k", 8, 8, 34e3)), pre_cut=36e3, smooth_s=0.4e-3, min_len_s=5e-3, gap_s=2e-3, margin_db=3.0)
+# a front end for each rate: the burst's edges and its carrier are measured in the band the rate occupies (lines 25 kHz beside a 9600 bit/s frame are common on a bench)
+PLANS = tuple(pk.Plan(307200.0, (m,), pre_cut=c, smooth_s=0.8e-3, min_len_s=5e-3, gap_s=1e-3, margin_db=3.0)
+              for m, c in ((pk.Mode("9.6k", 32, 8, 8.5e3), 14e3), (pk.Mode("19.2k", 16, 8, 17e3), 22e3), (pk.Mode("38.4k", 8, 8, 34e3), 36e3)))
 WIDTH_HZ = {"9.6k": 20e3, "19.2k": 40e3, "38.4k": 80e3}
 RASTER_HZ, FIRST_HZ, LAST_HZ = 100e3, 902.1e6, 927.9e6
 SYNC, MAX_ERR = 40, 4
@@ -45,22 +47,34 @@ def _tail(n: int, e: int) -> float:
     return math.log10(sum(math.comb(n, i) for i in range(e + 1))) - n * LOG10_2
 
 
+def states(X, nv, fs: float) -> list[pk.State]:
+    return [pk.state(X, nv, fs, p) for p in PLANS]
+
+
 def random_log10_p(e: int, n: int, f: int) -> float:
     return math.log10((MAX_ERR + 1) * len(PATTERNS)) + _tail(SYNC, e) + LOG10_SUB + LOG10_H + _tail(2 * n, f)
 
 
 def other_log10_p(e: int) -> float:
+    """`e`: the errors among the header's characters alone (its start and stop bits included: they can only add to them)."""
     return math.log10((MAX_ERR + 1) * len(PATTERNS)) + _tail(SENT, e) + LOG10_SUB
 
 
-def search(st: pk.State) -> list[list[dict]]:
-    """Per row, the frames: {mode, sample (of the pattern), n_err, burst, pat, octets, before, bad (framing errors), n (octets of the frame), dev_hz}."""
+def search(sts: list) -> list[list[dict]]:
+    """Per row, the frames of all rates, by time."""
+    per = [_search(st) for st in sts]
+    return [sorted((h for p in per for h in p[r]), key=lambda h: h["sample"]) for r in range(len(sts[0].n))]
+
+
+def _search(st: pk.State) -> list[list[dict]]:
+    """One front end's: {st, mode, sample (of the pattern), n_err, burst, pat, octets, before, bad (framing errors), n (octets of the frame), dev_hz}."""
     hits = [(r, h) for r, hs in enumerate(pk.find(st, {m.name: (PATTERNS, MAX_ERR) for m in st.plan.modes})) for h in hs]
     out: list[list[dict]] = [[] for _ in st.n]
     good = []
-    for (r, h), v in zip(hits, pk.read(st, [(r, h["mode"], h["sample"] + (SYNC - 10) * st.plan.mode(h["mode"]).sps, 40) for r, h in hits])):
+    for (r, h), v in zip(hits, pk.read(st, [(r, h["mode"], h["sample"], SYNC + 30) for r, h in hits])):
         if np.isnan(v).any():
             continue
+        b, v = (v[:SYNC] > 0).astype(np.uint8), v[SYNC - 10:]
         head = bytes([0x2A]) + gs.octets(v[10:] > 0)[0]                 # the type's own errors are the pattern's
         lay = gs.layout(head)
         if lay is None or not MIN_COUNTED <= lay[1] <= MAX_COUNTED:
@@ -69,7 +83,7 @@ def search(st: pk.State) -> list[list[dict]]:
         start = h["sample"] + (SYNC - 10) * m.sps
         left = (int(st.end[r][h["burst"]]) - start) / m.sps / 10 - n
         if END_SLACK[0] <= left <= END_SLACK[1]:
-            h.update(start=start, before=lay[0], n=n)
+            h.update(st=st, start=start, before=lay[0], n=n, head_err=int((b != PATTERNS[h["pat"]])[SYNC - 30:].sum()))
             good.append((r, h))
     for (r, h), v in zip(good, pk.read(st, [(r, h["mode"], h["start"], 10 * h["n"]) for r, h in good])):
         d, bad = gs.octets(np.nan_to_num(v) > 0)
@@ -81,10 +95,11 @@ def search(st: pk.State) -> list[list[dict]]:
     return out
 
 
-def frame_event(st: pk.State, r: int, h: dict, fc: float, **kw):
+def frame_event(r: int, h: dict, fc: float, **kw):
+    st = h["st"]
     m = st.plan.mode(h["mode"])
     return span_event(h["sample"] / st.fs, (h["start"] + 10 * h["n"] * m.sps) / st.fs, fc + st.carrier(r, h["mode"], h["burst"]), WIDTH_HZ[h["mode"]], kw.pop("kind", "frame"),
-                      log10_p=random_log10_p(h["n_err"], h["n"], h["bad"]), group=hash(h["octets"]), stats={"n_err": h["n_err"], **kw.pop("stats", {})}, **kw)
+                      log10_p=random_log10_p(h["n_err"], h["n"], h["bad"]), group=hash(h["octets"]), stats={"n_err": h["n_err"], "head_err": h["head_err"], **kw.pop("stats", {})}, **kw)
 
 
 def distinct(events: list) -> list:
@@ -95,7 +110,7 @@ def bound_of(events: list, size: dict) -> float | None:
     es = distinct(events)
     if not es:
         return None
-    return max(poisson_bound([e.log10_p for e in es], float(size.get("n", 1))), other_log10_p(min(int(e.stats.get("n_err", MAX_ERR)) for e in es)) + len(es) * LOG10_H)
+    return max(poisson_bound([e.log10_p for e in es], float(size.get("n", 1))), other_log10_p(min(int(e.stats.get("head_err", MAX_ERR)) for e in es)) + len(es) * LOG10_H)
 
 
 class GridstreamVerifier(fr.DeviceRows, Verifier):
@@ -115,35 +130,35 @@ class GridstreamVerifier(fr.DeviceRows, Verifier):
     sources = ("rtl_433 src/devices/gridstream.c", "measured on received frames: docs/dev/reports, wave 3G")
     evidence_form = "events"
     occupied_hz = 40e3
-    row_bytes_factor = 45.0
+    row_bytes_factor = 60.0
     extra_try = True                   # it shares the ISM 900 record with Itron ERT: pipeline.cascade.uses_try
 
     def bound_events(self, events, search):
         return bound_of(events, search) if events else None
 
     def rows_on_device(self, X, nv, fs, rows):
-        st = pk.state(X, nv, fs, PLAN)
-        return [self._result(st, r, hs, rows[r].fc) for r, hs in enumerate(search(st))]
+        sts = states(X, nv, fs)
+        return [self._result(sts, r, hs, rows[r].fc) for r, hs in enumerate(search(sts))]
 
     def verify_iq(self, iq, fs, fc):
         if on_gpu(iq):
             return self.one_row(iq, fs, fc)
-        st = pk.state([iq], [len(iq)], fs, PLAN)
-        return self._result(st, 0, search(st)[0], fc)
+        sts = states([iq], [len(iq)], fs)
+        return self._result(sts, 0, search(sts)[0], fc)
 
-    def _result(self, st, r, hits, fc):
-        size = {"n": int(sum(st.windows(r, m, SYNC) for m in st.plan.modes))}
-        events = [frame_event(st, r, h, fc) for h in hits]
+    def _result(self, sts, r, hits, fc):
+        size = {"n": int(sum(st.windows(r, m, SYNC) for st in sts for m in st.plan.modes))}
+        events = [frame_event(r, h, fc) for h in hits]
         pfa = self.bound_events(events, size)
-        meas = {"frames": len(hits), "windows": size["n"], "bursts": len(st.start[r]), "rates": {k: c for k in RATES if (c := sum(h["mode"] == k for h in hits))}}
+        meas = {"frames": len(hits), "windows": size["n"], "bursts": max(len(st.start[r]) for st in sts), "rates": {k: c for k in RATES if (c := sum(h["mode"] == k for h in hits))}}
         if hits:
             meas["deviation_hz"] = round(float(np.median([h["dev_hz"] for h in hits])))
             bits, bad = 2 * sum(h["n"] for h in hits), sum(h["bad"] for h in hits)
             ev = (f"{len(hits)} Gridstream frames (" + ", ".join(f"{k} x{c}" for k, c in meas["rates"].items()) + f"): sync, type and subtype, length at the packet's end, {bits - bad} of {bits} "
                   f"start and stop bits right, {size['n']} windows, log10 Pfa {pfa:.1f}")
         else:
-            ev = f"no Gridstream frame in {len(st.start[r])} bursts"
-        return self.result(pfa, score=float(len(hits)), evidence=ev, measurements=meas, handoff={"windows": size["n"], "_packets": hits, "_state": st, "_row_of": r}, events=events, search=size)
+            ev = f"no Gridstream frame in {max(len(st.start[r]) for st in sts)} bursts"
+        return self.result(pfa, score=float(len(hits)), evidence=ev, measurements=meas, handoff={"windows": size["n"], "_packets": hits, "_row_of": r}, events=events, search=size)
 
 
 VERIFIER = GridstreamVerifier()

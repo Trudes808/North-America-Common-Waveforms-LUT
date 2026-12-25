@@ -65,12 +65,14 @@ AIR_HZ = (118.0e6, 25e3)      # the raster of the air band: a narrow peak there 
 AIR = ("acars_vhf", "vdl2_136975", "air_band_voice")
 PULSED = {"mode_s_adsb_1090": (1090e6,), "ssr_mode_ac_reply_1090": (1090e6,), "ssr_interrogation_1030": (1030e6,), "uat_978": (978e6,), "uat_978_ground_uplink": (978e6,),
           "dme": tuple(float(f) for f in range(962_000_000, 1_213_000_001, 1_000_000))}      # microseconds now and then on fixed channels (_pulsed)
+PULSED["landis_gyr_gridstream_900"] = tuple(902.1e6 + 100e3 * k for k in range(259))      # no pulses: frames of 10 to 100 ms on hop channels, each channel seldom (wave 3G)
+UNBOXED = {"landis_gyr_gridstream_900"}      # ... and often no box is drawn on one: every channel is searched once the look has any box in the band
 PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
 ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
 BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
         "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3,
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "mode_s_adsb_1090": 2.6e6,
-        "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
+        "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
 CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6, "atsc3_tv": 5.8e6}      # the box width handed to the stages (else BAND)
 FM_PEAK_DB = 0.0              # an FM channel is searched where it is no weaker than both neighbours 200 kHz away
 FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger may be that station's, in its skirts: the programmes decide
@@ -373,7 +375,8 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
         if w not in by_wave:
             continue
         ver, dem = registry.verifier(w), registry.demodulator(w)
-        cs = [f for f in channels if abs(f - capiq.fc) + 0.5 * ver.bandwidth_hz <= 0.49 * capiq.rate and any(a <= f <= b for a, b in regs)]
+        cs = [f for f in channels if abs(f - capiq.fc) + 0.5 * ver.bandwidth_hz <= 0.49 * capiq.rate
+              and (any(a <= f <= b for a, b in regs) or w in UNBOXED and any(a < channels[-1] and b > channels[0] for a, b in regs))]
         for i in range(0, len(cs), PULSED_AT_ONCE):
             here = cs[i: i + PULSED_AT_ONCE]
             with blas_threads(1), stage_engine.stage_scope():
