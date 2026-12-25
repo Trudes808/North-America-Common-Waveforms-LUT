@@ -129,6 +129,16 @@ def test_a_box_in_one_carrier_names_that_one(library):
     assert [x[2] for x in names(live, ds)] == [["N2"], ["N1"], ["N1"], ["N1"]]
 
 
+def test_a_box_about_a_narrow_channel_is_its_and_one_beside_it_is_not(library):
+    """P25 at 852.1869 MHz is held, its neighbour at 852.0871 MHz is not: a box over both is P25, one over the neighbour alone, and one far too wide, are open."""
+    at = dict(fc=875e6, rate=50e6)
+    live = LiveClassifier(library, config=LiveConfig())
+    held(live, "P", "p25_phase1_lsm", "lmr_800_trunked", "LMR_800MHz_trunked/P25", 852.1869e6, 12.5e3)
+    ds = [box(852.0, 852.25, **at), box(852.05, 852.10, **at), box(851.7, 852.9, **at)]
+    live.submit(ds, 0.2, "x")
+    assert [x[0] for x in names(live, ds)] == ["~LMR_800MHz_trunked/P25", "signal", "signal"]
+
+
 def test_labels_of_an_older_box_stay_when_its_samples_are_gone(library):
     live = LiveClassifier(library, config=LiveConfig(iq_horizon_s=1.0))
     d, late = box(2445.3, 2446.7), box(2445.3, 2446.7, 4.9)

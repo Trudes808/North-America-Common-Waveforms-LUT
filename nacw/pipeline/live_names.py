@@ -11,7 +11,8 @@ with is no answer to what the box is. Once an entry is verified, its name goes t
   4. The packet channels that are held, if the box fits them: the look-up on its place, width and length admits a packet of that waveform there (Intake.sight), or channel and
      box cover the larger part of each other. Every one is named. The look-up's order among them is not asked: by width and length alone it picked the wrong one of two Bluetooth
      waveforms more often than it helped, and what was looked for and not found must not stand in the way of what was.
-  5. A piece of a channel narrower than any packet of it (Entry.in_channel; of a Wi-Fi channel only from WIDE_HZ up): the nearest one. An entry without a channel: the boxes about its narrow channel, or (an uplink) of the shapes it was found in.
+  5. A piece of a channel narrower than any packet of it (Entry.in_channel; not of a Wi-Fi channel, in which others hop): the nearest one. A narrow channel (P25, DMR): the boxes that hold it
+     and are no wider than twice what the detector may draw it at. An entry without a channel (an uplink): the shapes it was found in.
 
 Entries of one record name a box together, and only if their bands cover NAME_SHARE of its width (emitters.cover_share, the same as in file mode); two records that both do
 are both named, `A|B`. A box none of this explains keeps what its own entry says below verified, and is open where that entry is verified: the ledger knows nothing of
@@ -33,7 +34,6 @@ from .intake import Sighting, _wide
 from .ledger import Entry
 
 SAME = 0.9                     # of the best entry's share of the box's time: packets of another entry that fill it this well explain it as well
-WIDE_HZ = 5e6                  # a channel this wide holds others' bursts, up to 4.6 MHz wide (Bluetooth): a piece of it that is wider than that is its own
 REMEMBER = 50000               # boxes whose place is remembered
 
 
@@ -186,15 +186,15 @@ class LiveNames:
                 got = [e for r in full for e in groups[r]]
                 return self._name_order(d, got, fit), min(full[e.library_entry] for e in got), "channel"
         part = [e for e in here if e.waveform_id not in ALWAYS
-                and e.in_channel(d.f_lo, d.f_hi, d.bin_hz, led.tol) and (e.channel[1] < WIDE_HZ or d.bw >= WIDE_HZ)
+                and e.in_channel(d.f_lo, d.f_hi, d.bin_hz, led.tol) and not _wide(e.waveform_id)
                 and self._name_short(d, e.waveform_id, longest(e))]
         if part:
             near = min(abs(e.fc - d.fc) for e in part)
             got = [e for e in part if abs(e.fc - d.fc) <= near + 0.5 * d.bin_hz]
             return self._name_order(d, got, {}), min(e.level for e in got), "fragment"
         width = lambda e: float(((self._records.get(e.library_entry) or {}).get("bandwidth_hz") or {}).get("max") or 0.0)                       # noqa: E731
-        own = [e for e in here if not e.channel and not e.carrier and (d.f_lo <= e.params.fc_hz <= d.f_hi and self._name_level(d, [e]) is not None if e.waveform_id in PEAKS else
-                                                                       e.same_footprint(d.f_lo, d.f_hi, d.bin_hz, led.tol) and NAME_SHARE * d.bw <= max(width(e), d.bin_hz))]
+        own = [e for e in here if (d.f_lo <= e.fc <= d.f_hi and self._name_level(d, [e]) is not None if e.waveform_id in PEAKS else not e.channel and not e.carrier
+                                   and e.same_footprint(d.f_lo, d.f_hi, d.bin_hz, led.tol) and NAME_SHARE * d.bw <= max(width(e), d.bin_hz))]
         if own:                                            # (an uplink: its evidence was found in boxes of this shape)
             return self._name_order(d, own, {}), min(e.level for e in own), "footprint"
         return [], None, ""
