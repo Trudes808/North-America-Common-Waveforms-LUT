@@ -37,6 +37,8 @@ REPETITION_FDD = {0: ((1, 18, 3), (1, 19, 0), (1, 19, 4), (0, 0, 4)),
                   1: ((1, 18, 4), (1, 19, 1), (1, 19, 5), (0, 1, 4)),
                   2: ((1, 18, 5), (1, 19, 2), (1, 19, 6), (0, 1, 5)),
                   3: ((1, 18, 6), (1, 19, 3), (0, 0, 3), (0, 1, 6))}
+CONTROL_MAX_LOG10 = -3.0           # four places without a copy pass this once in 250 records by chance
+CONTROL_SLOTS = (4, 6, 8, 14)      # the copies' places moved by so many slots: none holds a copy (they lie in slots 18, 19, 0 and 1)
 SC72 = np.concatenate([np.arange(-36, 0), np.arange(1, 37)])       # FFT bins of the 72 central subcarriers (DC skipped)
 BACKOFF = 2
 
@@ -60,9 +62,20 @@ def _fft72(x, starts, cfo: float, fs: float):
     return xp.fft.fft(w, axis=1)[:, xp.asarray(SC72 % N_FFT)]
 
 
-def pbch_repetition(x, fs: float, frame_starts, pci: int, cfo_hz: float) -> dict:
+def repetition_beyond_chance(x, fs: float, frame_starts, pci: int, cfo_hz: float) -> dict:
+    """pbch_repetition, and `control_log10_p`: the strongest of the same statistic at CONTROL_SLOTS, where nothing is repeated. In a cell on the air two symbols can be alike
+    without a copy (a line in the band, a neighbour's cell): then every place gives a small p and the statistic says nothing (phase 19L: a cell whose MIB schedules no SIB1-BR
+    gave 10^-7 to 10^-20 at the copies' places and 10^-4 to 10^-24 elsewhere). `beyond_log10_p` is what the copies' places give beyond the others, 0 when those are below
+    CONTROL_MAX_LOG10 themselves."""
+    out = pbch_repetition(x, fs, frame_starts, pci, cfo_hz)
+    out["control_log10_p"] = min((pbch_repetition(x, fs, frame_starts, pci, cfo_hz, k)["log10_p"] for k in CONTROL_SLOTS), default=0.0) if out["log10_p"] <= -2.0 else 0.0
+    out["beyond_log10_p"] = 0.0 if out["control_log10_p"] <= CONTROL_MAX_LOG10 else min(0.0, out["log10_p"] - out["control_log10_p"])
+    return out
+
+
+def pbch_repetition(x, fs: float, frame_starts, pci: int, cfo_hz: float, moved: int = 0) -> dict:
     """The PBCH-repetition statistic of one FDD cell over every frame of the record (x at 1.92 MSps, NumPy or CuPy:
-    phase 8F2, on the device the statistic and the median correlation come back in one read)."""
+    phase 8F2, on the device the statistic and the median correlation come back in one read). `moved`: the copies' places moved by so many slots."""
     keep = (np.arange(72) % 3) != (int(pci) % 3)
     orig, dest = [], []
     n = len(x)
@@ -70,7 +83,7 @@ def pbch_repetition(x, fs: float, frame_starts, pci: int, cfo_hz: float) -> dict
         for l, copies in REPETITION_FDD.items():
             o = f0 + symbol_start(1, l)
             for i, ns, lp in copies:
-                dpos = f0 - i * FRAME + symbol_start(ns, lp)
+                dpos = f0 - i * FRAME + symbol_start((ns + moved) % 20, lp)
                 if min(o, dpos) - BACKOFF >= 0 and max(o, dpos) + N_FFT <= n:
                     orig.append(o)
                     dest.append(dpos)
@@ -104,4 +117,4 @@ def pbch_repetition(x, fs: float, frame_starts, pci: int, cfo_hz: float) -> dict
     return out
 
 
-__all__ = ["REPETITION_FDD", "symbol_start", "narrowbands", "pbch_repetition"]
+__all__ = ["REPETITION_FDD", "symbol_start", "narrowbands", "pbch_repetition", "repetition_beyond_chance"]

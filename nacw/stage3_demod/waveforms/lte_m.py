@@ -47,7 +47,7 @@ def decode_lte_m(s: dict) -> DemodResult:
     d.n_tried, d.n_ok = dl.n_tried, dl.n_ok
     d.fields["narrowbands"] = LM.narrowbands(dl.fields.get("dl_bandwidth_rb"))
     if rep is not None:
-        d.fields.update({"pbch_repetition": bool(rep["log10_p"] <= s2.REPETITION_MAX_LOG10), "pbch_repetition_pairs": rep["pairs"],
+        d.fields.update({"pbch_repetition": bool(rep.get("beyond_log10_p", rep["log10_p"]) <= s2.REPETITION_MAX_LOG10), "pbch_repetition_pairs": rep["pairs"],
                          "pbch_repetition_log10_p": round(rep["log10_p"], 1)})
     d.depth = dl.depth or "D1"
     pci = dl.fields.get("pci")

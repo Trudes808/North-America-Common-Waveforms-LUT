@@ -436,7 +436,7 @@ def name_lines(lines: list[Line], av: Average, grids: Grids, column_hz: float, p
         for x in ls:
             x.kind, x.name, x.spacing = "clock", f"spread-spectrum clock, lines every {sp / 1e3:.1f} kHz", sp
     left = [x for x in lines if not x.kind and x.narrow]
-    for c in fit_clocks([x.f for x in left]):                    # harmonics of one clock, whoever recorded them and wherever
+    for c in fit_clocks([x.f for x in left], strength=[x.db for x in left]):                    # harmonics of one clock, whoever recorded them and wherever
         for x in left:
             k = round(x.f / c["spacing_hz"])
             if not x.kind and k >= 1 and abs(x.f - k * c["spacing_hz"]) <= c["tol_hz"]:

@@ -27,6 +27,7 @@ class SnipperConfig:
     oversample_percent: float = 25.0
     bandwidth_margin_hz: float = 0.0
     fir_num_taps: int = TAPS                 # 0: as long as the decimation needs (what docs/ARGUS_BRIDGE.md proposes; ARGUS has no such setting)
+    mixer_float32: bool = True               # the mixer's phase is a float32 product (False: an ARGUS that computes it in double precision)
 
     def taps(self, bw: float, rate: float) -> int:
         """The low-pass's length for a box. With 0: its transition fits into the 12.5 % kept beside the box on each side."""
@@ -75,6 +76,13 @@ class Fir:
         return (h / h.sum()).astype(np.float32)
 
 
+def mixer_phase(nu: float, a: int, b: int, xp=np):
+    """The phase (radians) the snipper's mixer took off samples [a, b) of a snippet at offset `nu` (mixer_offset): a float32 product of omega and the sample's index. Late in
+    a frame it moves in steps of up to a radian. The error is a sawtooth: beside every strong signal it puts images of it, 10 to 25 dB down, up to half the band away."""
+    om = np.float32(-2.0 * np.pi * nu)
+    return -(xp.asarray(om) * xp.arange(a, b).astype(xp.float32)).astype(xp.float32).astype(xp.float64)
+
+
 def mixer_offset(f_offset_hz: float, rate: float) -> float:
     """The offset the snipper really mixes by, in cycles per full-rate sample: omega is a float32."""
     return -float(np.float32(-2.0 * np.pi * f_offset_hz / rate)) / (2.0 * np.pi)
@@ -88,7 +96,7 @@ def ddc(x, f_offset_hz: float, rate: float, bw: float, cfg: SnipperConfig = Snip
     keep = (max(bw, 1.0) + cfg.bandwidth_margin_hz) * (1.0 + cfg.oversample_percent / 100.0)
     q = max(1, int(rate / keep))
     n = xp.arange(len(x))
-    if exact_phase:
+    if exact_phase or not cfg.mixer_float32:
         ph = -2.0 * np.pi * ((f_offset_hz / rate * n) % 1.0)
     else:
         ph = (xp.float32(np.float32(-2.0 * np.pi * f_offset_hz / rate)) * n.astype(xp.float32)).astype(xp.float32).astype(xp.float64)

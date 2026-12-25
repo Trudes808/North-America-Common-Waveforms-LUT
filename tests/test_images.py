@@ -211,8 +211,8 @@ def test_a_box_beside_a_carrier_is_its_own_carriers():
     led = Ledger()
     for eid, c, w, lv in (("E1", 3820e6, 40e6, Level.CONFIRMED), ("E2", 3870e6, 60e6, Level.VERIFIED)):
         led.add(Entry(eid, [Footprint(c - w / 2, c + w / 2, 2e5)], Params(c, w), state="settled", waveform_id="nr_fr1_dl", level=lv, channel=(c, 7e6), carrier=(c, w)))
-    assert [e.eid for e in led.carrier_match(3840.2e6, 3840.8e6, 2e5)] == ["E2", "E1"]
-    assert [e.eid for e in led.carrier_match(3839.0e6, 3839.6e6, 2e5)] == ["E1", "E2"]
+    assert [e.eid for e in led.carrier_match(3840.2e6, 3840.8e6, 2e5)] == ["E2"]                  # (phase 19L: nothing of it lies in the first)
+    assert [e.eid for e in led.carrier_match(3839.0e6, 3839.6e6, 2e5)] == ["E1"]
     assert [e.eid for e in led.carrier_match(3839.3e6, 3840.5e6, 2e5)] == ["E1", "E2"]           # most of it in the first
 
 

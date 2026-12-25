@@ -191,31 +191,44 @@ def find_profile(serial: str, given: str | None = None) -> Profile | None:
 
 
 # ------------------------------------------------------------------------------------------------ made from looks with nothing on the port
-def fit_clocks(freqs, tol_ppm: float = 0.5, min_tol: float = 400.0) -> list[dict]:
+CLOCK_MAX_LINES = 800           # lines the search for clocks looks at, the strongest first: its work grows with their square, and no recorded look has more than 423
+
+
+def fit_clocks(freqs, tol_ppm: float = 0.5, min_tol: float = 400.0, strength=None) -> list[dict]:
     """The clocks whose harmonics these lines are: [{spacing_hz, lines, tol_hz}]. A spacing within CLOCK_SPACING has CLOCK_MIN_LINES lines or more on
     its multiples, CLOCK_BITS bits beyond chance: each line on a multiple is worth log2 of spacing over tolerance, less the choice of the
     lines among all and of the spacing. The one worth most comes first, then again on what is left. The least spacing, 5 MHz, is
-    wider than any raster of channels that lie on its own multiples (stations on 100 or 200 kHz are as near to one as chance has it)."""
-    f = np.sort(np.asarray(freqs, dtype=float))
+    wider than any raster of channels that lie on its own multiples (stations on 100 or 200 kHz are as near to one as chance has it).
+    Of more than CLOCK_MAX_LINES lines only the strongest count (`strength`: dB of each; without it the first): a source that repeats every
+    millisecond shows thousands, and the search then took many minutes."""
+    f = np.asarray(freqs, dtype=float)
+    if len(f) > CLOCK_MAX_LINES:
+        f = f[np.argsort(-np.asarray(strength, dtype=float), kind="stable")[:CLOCK_MAX_LINES]] if strength is not None else f[:CLOCK_MAX_LINES]
+    f = np.sort(f)
     out = []
+    alive = None                                                           # the spacings that still had enough lines the last time: taking lines away gives none more
     while len(f) >= CLOCK_MIN_LINES:
         tol = np.maximum(min_tol, tol_ppm * 1e-6 * f)
         N = len(f)
         choose = np.array([math.lgamma(N + 1) - math.lgamma(n + 1) - math.lgamma(N - n + 1) for n in range(N + 1)]) / math.log(2)
         cand = np.unique(np.concatenate([x / np.arange(max(1, math.ceil(x / CLOCK_SPACING[1])), int(x / CLOCK_SPACING[0]) + 1) for x in f]))
         cand = cand[(cand >= CLOCK_SPACING[0]) & (cand <= CLOCK_SPACING[1])]
-        best = None
-        for i in range(0, len(cand), 4096):
-            s = cand[i: i + 4096, None]
+        bits = math.log2(max(len(cand), 1))                                # the choice of the spacing, whether it has to be counted again or not
+        if alive is not None:
+            cand = cand[np.isin(cand, alive, assume_unique=True)]
+        best, enough = None, [cand[:0]]
+        for i in range(0, len(cand), 128):
+            s = cand[i: i + 128, None]
             n = (np.abs(f - np.round(f / s) * s) <= tol).sum(axis=1)
-            score = (n - 1) * np.log2(s[:, 0] / (2 * tol.mean())) - choose[n] - math.log2(len(cand))       # one line sets the spacing
+            score = (n - 1) * np.log2(s[:, 0] / (2 * tol.mean())) - choose[n] - bits       # one line sets the spacing
             score[n < CLOCK_MIN_LINES] = -np.inf
+            enough.append(cand[i: i + 128][n >= CLOCK_MIN_LINES])
             j = int(score.argmax())
             if score[j] >= CLOCK_BITS and (best is None or score[j] > best[0]):
                 best = (float(score[j]), float(s[j, 0]))
         if best is None:
             break
-        s = best[1]
+        alive, s = np.concatenate(enough), best[1]
         for _ in range(3):
             k = np.round(f / s)
             on = np.abs(f - k * s) <= tol
@@ -290,7 +303,7 @@ def build(looks: list[Seen], serial: str, radio: str) -> Profile:
             kind[q][i] = "product"
     p.products = [{"k": k, "db": round(max(own[q][i].db for q, i in v), 1), "seen": len({q for q, _ in v})} for k, v in sorted(ks.items())]
     p.offsets = [{"d_hz": x.pop("v"), **x} for x in keep(again(offset), "offset", lambda s, d: abs(d) <= USABLE * s.rate, OFFSET_MIN, 0.0)]
-    p.clocks = fit_clocks([x["f_hz"] for x in p.lines])
+    p.clocks = fit_clocks([x["f_hz"] for x in p.lines], strength=[x["db"] for x in p.lines])
     for q, ls in enumerate(own):
         kind[q].update({i: "sideband" for i in sidebands(ls, set(kind[q])) if i not in kind[q]})
     bands: list[dict] = []

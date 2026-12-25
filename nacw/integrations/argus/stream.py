@@ -28,7 +28,7 @@ import numpy as np
 from ...core.backend import default_xp, on_gpu, to_host
 from ...core.capture import CaptureIQ
 from ...core.channelizer import CHUNK, GUARD, HOP, Channelizer, fft_row
-from .snipper import Fir, SnipperConfig, mixer_offset
+from .snipper import Fir, SnipperConfig, mixer_offset, mixer_phase
 
 PTS = 65                                     # points across a snippet's pass band at which its use is decided
 HOLE_MAX = 0.2                               # a box that would lose more of its band than this to a neighbour's image is left out while that is on
@@ -192,6 +192,23 @@ class SnippetStream(CaptureIQ):
             missing.update(b[i] for i in gone)
         return out
 
+    def covered(self, bands: list[tuple[float, float]], start: float, stop: float) -> np.ndarray:
+        """For each band (absolute Hz) the share of [start, stop) seconds in which one delivered snippet holds all of it."""
+        a, b = start * self.rate, stop * self.rate
+        near = [s for s in self.snips if s.s0 < b and s.t1 > a]
+        out = np.zeros(len(bands))
+        if not near or b <= a:
+            return out
+        t0, t1 = np.array([max(s.s0, a) for s in near]), np.array([min(s.t1, b) for s in near])
+        lo, hi = np.array([s.nu - s.half for s in near]), np.array([s.nu + s.half for s in near])
+        o = np.argsort(t0)
+        for i, (x, y) in enumerate(bands):
+            at = -math.inf
+            for k in o[(lo[o] <= (x - self.fc) / self.rate + 1e-9) & (hi[o] >= (y - self.fc) / self.rate - 1e-9)]:
+                out[i] += max(0.0, t1[k] - max(t0[k], at))
+                at = max(at, t1[k])
+        return out / (b - a)
+
     def whole_only(self) -> bool:
         """Has every snippet held come with the whole band (time-only mode)?"""
         return all(s.whole for s in self.snips)
@@ -221,7 +238,7 @@ class SnippetStream(CaptureIQ):
                 # one box in the middle of the band may be a frequency-mode snippet too wide to be decimated: it was low-passed
                 s.whole = len(boxes) != 1 or abs(0.5 * (boxes[0][0] + boxes[0][1]) - fc) > 1.0
             else:
-                nu = mixer_offset(fc - self.fc, self.rate)
+                nu = mixer_offset(fc - self.fc, self.rate) if self.cfg.mixer_float32 else (fc - self.fc) / self.rate
                 bw = round((hi - lo) * self.rate, 3)
                 sh = _shape(self.cfg.keep_hz(bw, self.rate, D), self.rate, self.cfg.taps(bw, self.rate), D)
                 s = Snip(s0 - self.origin, iq, D, nu, sh.half, lo, hi, sh.eq, sh, ref)
@@ -421,11 +438,13 @@ class _SnippetChannelizer(Channelizer):
         return X
 
     def _wide(self, x, s: Snip, a: int, b: int, c: int) -> float:
-        """Samples [a, b) of a snippet at the full rate go back one by one (its mixer undone). Returns the noise power per sample it shows."""
+        """Samples [a, b) of a snippet at the full rate go back one by one (its mixer undone, rounding included: in a box 316 MHz wide an LTE uplink at 780 MHz had images at
+        675 and 841 MHz that passed for uplinks, phase 19L). Returns the noise power per sample it shows."""
         xp = self.xp
         y = xp.asarray(s.iq[a:b])
         if s.nu:
-            y = y * xp.exp(2j * np.pi * ((s.nu * xp.arange(a, b)) % 1.0)).astype(xp.complex64)
+            ph = mixer_phase(s.nu, a, b, xp) if self.st.cfg.mixer_float32 else 2.0 * np.pi * ((s.nu * xp.arange(a, b)) % 1.0)
+            y = y * xp.exp(1j * ph).astype(xp.complex64)
         x[s.s0 + a - c: s.s0 + b - c] += y
         n = min(len(y), 1 << 16)
         if n < 4096:
