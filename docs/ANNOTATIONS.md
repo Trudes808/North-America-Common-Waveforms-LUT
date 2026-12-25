@@ -88,6 +88,18 @@ and `uat_978` are older and do carry addresses and call signs.)
 | `vdl2_136975` | frames by direction and type | addresses, contents |
 | `uat_978_ground_uplink` | a station's slot, TIS-B site id, UTC coupling; information frames by type | the station's position, contents |
 
+And of wave 3E:
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `p25_phase1_lsm` | network code, WACN, system, RFSS and site, channels, algorithm and key id | unit and talk-group numbers (`p25_phase1` is older and does return them) |
+| `lmr_analog_nbfm` | seconds keyed, deviation, CTCSS tone or DCS code | audio |
+| `aprs_ax25_1200` | frames, reports by class, hops asked and used | call signs, positions, texts |
+| `mdc1200` | bursts by kind of operation | the unit number |
+| `ais` | messages by type, stations by class | the station's identity, position, contents |
+| `ysf_c4fm` | frames by type, call mode, data type, deviation, route | call signs, the squelch code (a group number) |
+| `dstar` | headers read, through a repeater or not, emergency, kinds of slow data | call signs, texts, positions |
+
 An added emitter region spans the first to the last thing its search found; where a detector's track settled the emitter, that track's boxes; else the
 time searched.
 

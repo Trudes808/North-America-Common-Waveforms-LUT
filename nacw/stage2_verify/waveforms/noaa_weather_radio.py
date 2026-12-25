@@ -74,11 +74,12 @@ from ...core.dsp.filters import fir_filter
 from ...core.dsp.fm import inst_freq
 from ...core.dsp.same_audio import AUDIO_FS, _to_audio, chan_taps, tone_track
 from ...core.dsp.segments import row_percentiles
+from ...core.channels import NWR_CHANNELS_HZ
+from ...core.tails import log10_binom_sf  # noqa: F401
 from ..base import Verifier, log10_pattern_pfa
 
 WAVEFORM_ID = "noaa_weather_radio"
 
-NWR_CHANNELS_HZ = (162.400e6, 162.425e6, 162.450e6, 162.475e6, 162.500e6, 162.525e6, 162.550e6)
 CHAN_CUT_HZ = 10e3                  # +-5 kHz deviation + 3 kHz audio + receiver offset
 AUDIO_CUT_HZ = 3800.0
 DEV_RANGE_HZ = (500.0, 6500.0)      # 99.9th percentile of |audio|: NWSI A.1.4 voice 1-4.5 kHz, peaks 5 kHz; WAT 4-5 kHz
@@ -126,18 +127,6 @@ def front_end(iq, fs: float) -> NwrFront:
     d = (f - off[:, None].astype(xp.float32)).astype(xp.float32)
     a, fs_a = _to_audio(d, fs, AUDIO_FS, AUDIO_CUT_HZ)
     return NwrFront(y, float(fs), a, fs_a, d, to_host(off).astype(np.float64), L)
-
-
-def log10_binom_sf(k: int, n: int, p: float) -> float:
-    """log10 P(Bin(n, p) >= k), exact (log-space sum of the upper terms)."""
-    if k <= 0:
-        return 0.0
-    if k > n:
-        return -math.inf
-    lp, lq = math.log(p), math.log1p(-p)
-    terms = [math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1) + i * lp + (n - i) * lq for i in range(k, n + 1)]
-    mx = max(terms)
-    return min(0.0, (mx + math.log(sum(math.exp(t - mx) for t in terms))) / math.log(10))
 
 
 def envelope_pairs(fe: NwrFront):

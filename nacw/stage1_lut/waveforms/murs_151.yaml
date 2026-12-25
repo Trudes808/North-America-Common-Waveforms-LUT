@@ -20,7 +20,9 @@ descriptor:
   envelope: constant
   deviation_hz: {peak_min: 1.5e3, peak_max: 5.5e3}
 requires: [channels, bandwidth]
-waveforms: [p25_phase1]
+waveforms: [p25_phase1, lmr_analog_nbfm, mdc1200]
+coexist: [mdc1200]                     # signalling bursts inside a voice transmission
+coexist_rare: [mdc1200]
 
 synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 2.5e3, ptt: true}
 sweep: {default: false}

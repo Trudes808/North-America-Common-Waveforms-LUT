@@ -159,6 +159,12 @@ HARD_FAST = [
     ("air_band_voice", "OOK", 30.0, (0, 1, 2)), ("air_band_voice", "analogue FM", 30.0, (0, 1, 2)), ("air_band_voice", "tone", 30.0, (0, 1)), ("air_band_voice", "spur comb", 30.0, (0, 1, 2)),
     ("acars_vhf", "AM", 30.0, (0, 1)), ("acars_vhf", "GFSK", 30.0, (0, 1)), ("vdl2_136975", "pi/4-DQPSK", 30.0, (0, 1, 2)), ("vdl2_136975", "periodic noise", 10.0, (0, 1, 2)),
     ("uat_978_ground_uplink", "GFSK", 30.0, (0, 1, 2)), ("uat_978", "GFSK", 30.0, (0, 1)),
+    # wave 3E: the kinds nearest to each new waveform
+    ("p25_phase1_lsm", "pi/4-DQPSK", 30.0, (0, 1, 2)), ("p25_phase1_lsm", "4-FSK", 30.0, (0, 1)), ("p25_phase1_lsm", "GFSK", 30.0, (0, 1)),
+    ("lmr_analog_nbfm", "analogue FM", 30.0, (0, 1, 2)), ("lmr_analog_nbfm", "spread-spectrum clock", 30.0, (0, 1, 2)), ("lmr_analog_nbfm", "chirp", 30.0, (0, 1, 2)), ("lmr_analog_nbfm", "spur comb", 30.0, (0, 1, 2)),
+    ("lmr_analog_nbfm", "periodic noise", 10.0, (0, 1, 2)), ("lmr_analog_nbfm", "AM", 30.0, (0, 1)), ("aprs_ax25_1200", "analogue FM", 30.0, (0, 1)), ("aprs_ax25_1200", "periodic noise", 10.0, (0, 1)),
+    ("mdc1200", "analogue FM", 30.0, (0, 1)), ("mdc1200", "periodic noise", 10.0, (0, 1, 2)), ("ais", "GFSK", 30.0, (0, 1, 2)), ("ais", "chirp", 30.0, (0, 1)), ("ais", "periodic noise", 10.0, (0, 1)),
+    ("ysf_c4fm", "4-FSK", 30.0, (0, 1, 2)), ("ysf_c4fm", "periodic noise", 10.0, (0, 1, 2)), ("dstar", "GFSK", 30.0, (0, 1, 2)), ("dstar", "periodic noise", 10.0, (0, 1, 2)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -175,7 +181,16 @@ FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81
                ("mode_s_adsb_1090", "ssr_mode_ac_reply_1090", (0, 1, 2)), ("mode_s_adsb_1090", "dme", (0,)), ("mode_s_adsb_1090", "ssr_interrogation_1030", (0, 1)),
                ("dme", "ssr_mode_ac_reply_1090", (0, 1, 2)), ("dme", "mode_s_adsb_1090", (0, 1)), ("dme", "ssr_interrogation_1030", (0, 1, 2)), ("dme", "uat_978_ground_uplink", (0,)),
                ("ssr_interrogation_1030", "dme", (0, 1)), ("ssr_interrogation_1030", "ssr_mode_ac_reply_1090", (0, 1)), ("ssr_interrogation_1030", "mode_s_adsb_1090", (0, 1)),
-               ("ssr_interrogation_1030", "wifi_80211b_dsss", (0, 1, 2)), ("uat_978_ground_uplink", "dme", (0,)), ("uat_978", "dme", (0,))]
+               ("ssr_interrogation_1030", "wifi_80211b_dsss", (0, 1, 2)), ("uat_978_ground_uplink", "dme", (0,)), ("uat_978", "dme", (0,)),
+               # wave 3E: the 4800 sym/s family, tones and data at audio rate, voice. AIS took voiced speech for its training sequence (seeds 3, 15, 34); ATSC's decoder alone passed
+               # words that are constant but for a few bytes on AIS (seeds 0 to 4)
+               ("p25_phase1", "p25_phase1_lsm", (0, 1, 2)), ("p25_phase1_lsm", "p25_phase1", (0, 1, 2)), ("p25_phase1_lsm", "p25_phase2_tdma_outbound", (0, 1)), ("p25_phase2_tdma_outbound", "p25_phase1_lsm", (0, 1)),
+               ("dmr", "p25_phase1_lsm", (0, 1)), ("nxdn", "p25_phase1_lsm", (0, 1)), ("dmr", "ysf_c4fm", (0, 1, 2)), ("nxdn", "ysf_c4fm", (0, 1, 2)), ("p25_phase1", "ysf_c4fm", (0, 1)),
+               ("ysf_c4fm", "dmr", (0, 1)), ("ysf_c4fm", "nxdn", (0, 1)), ("ysf_c4fm", "p25_phase1", (0, 1)), ("ysf_c4fm", "dstar", (0, 1)), ("dstar", "ysf_c4fm", (0, 1)), ("dstar", "dmr", (0, 1)),
+               ("aprs_ax25_1200", "mdc1200", (0, 1)), ("aprs_ax25_1200", "acars_vhf", (0,)), ("aprs_ax25_1200", "eas_same_afsk", (0,)), ("mdc1200", "aprs_ax25_1200", (0, 1)), ("mdc1200", "acars_vhf", (0,)),
+               ("mdc1200", "pocsag", (0,)), ("pocsag", "mdc1200", (0, 1)), ("flex", "aprs_ax25_1200", (0,)), ("eas_same_afsk", "aprs_ax25_1200", (0,)), ("acars_vhf", "aprs_ax25_1200", (0,)),
+               ("ais", "lmr_analog_nbfm", (3, 15, 34)), ("atsc_tv", "ais", (0, 1, 2)), ("lmr_analog_nbfm", "flex", (0, 1, 4)), ("lmr_analog_nbfm", "pocsag", (0, 1)), ("lmr_analog_nbfm", "aprs_ax25_1200", (0, 1)),
+               ("lmr_analog_nbfm", "air_band_voice", (0, 1)), ("lmr_analog_nbfm", "fm_broadcast", (0, 1)), ("air_band_voice", "lmr_analog_nbfm", (0, 1)), ("fm_broadcast", "lmr_analog_nbfm", (0,))]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 

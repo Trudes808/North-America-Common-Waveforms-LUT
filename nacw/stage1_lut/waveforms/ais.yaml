@@ -25,8 +25,10 @@ descriptor:
     burst_s: {min: 16.0e-3, max: 28.0e-3}     # C061: message 27 uses 160 bits (~17 ms) of its slot (M.1371-5 Annex 4); was min 20.0e-3
     pri_s: [{value: 26.667e-3, tol: 0.02, note: slot}]
 requires: [bandwidth, burst]
+waveforms: [ais]
 
 synth: {kind: fsk_burst, symbol_rate_hz: 9600.0, h: 0.5, bt: 0.4, burst_bits: [256], slot_s: 26.667e-3, rate_per_s: [1, 20]}
+synth_more: [{kind: transmitter, waveform: ais}]
 sweep: {default: false}
 
 source: "ITU-R M.1371-6 (02/2026, in force; physical layer unchanged from M.1371-5; adds message 28 (single-slot AtoN) and AMRD messages 60-63; message 27 renamed AIS satellite broadcast message) Annex 2 (AIS: GMSK BT 0.4, modulation index 0.5, 9600 bps, 25 kHz channels 161.975 / 162.025 MHz, 2250 slots per minute of 26.667 ms; one slot = 256 bits = 26.67 ms, the RF burst (ramp + training + flags + 168 data bits + FCS) ends about 24.2-25.1 ms after slot start, long packets span up to 5 slots; message 27 = 160 bits, ~17 ms); 47 CFR 80.393 (AIS 3 / AIS 4 = 156.775 / 156.825 MHz, message 27); corrected 2026-12-19 C061-C064"

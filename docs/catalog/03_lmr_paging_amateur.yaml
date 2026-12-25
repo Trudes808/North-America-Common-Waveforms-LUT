@@ -113,7 +113,7 @@ waveforms:
       ofdm: null
       spreading: null
       timing: {burst_ms: null, duty: 1.0, frame_ms: 180, slot_ms: null, superframe_ms: 360, hop: null}
-      spectral_marks: ["symbol-rate line in |y|^2 at 4800 Hz", "envelope ripple (not constant envelope)", "simulcast multipath: frequency-selective notches that move slowly"]
+      spectral_marks: ["symbol-rate line in |y|^2 at 4800 Hz", "envelope ripple (not constant envelope)", "simulcast multipath: frequency-selective notches that move slowly", "measured on 3 carriers of 851-869 MHz (wave 3E), against the median below 1.5 kHz: -1 to -4 dB at 2400 Hz from the centre, -8 to -9 at 3500, -9 to -13 at 4000, -17 to -18 at 5000: wider than the raised cosine of roll-off 0.2, near one of roll-off 1, no intersymbol interference without a receive filter"]
       emission_designator: "8K70D1W / 9K80D7W (vendor dependent)"
     verify:
       sync:
@@ -827,7 +827,7 @@ waveforms:
       measurable: ["burst length about 147 ms", "tones 1200 / 1800 Hz", "sync hit"]
     demod:
       chain: "NBFM demodulate -> FFSK demodulator (1200 / 1800 Hz) -> NRZI -> 40-bit sync correlator -> de-interleave 112 bits -> convolutional decode -> CRC-16 -> op / arg / unit ID"
-      integrity: ["16-bit CRC (CCITT family) over the 32-bit packet", "rate-1/2 convolutional code with interleaving"]
+      integrity: ["16-bit CRC over the 32-bit packet: 0x1021 reflected (0x8408), from zero, complemented, low octet first (mdc-encode-decode mdc_common.c _docrc)", "rate-1/2 convolutional code with interleaving"]
       open_fields: ["operation code (PTT ID pre / post, emergency, status, radio check, selective call, stun / revive)", "16-bit unit ID (4 hex digits)"]
       encryption: "none"
       min_snr_db: 10
@@ -837,7 +837,7 @@ waveforms:
     sources:
       - {url: "https://github.com/DSheirer/sdrtrunk (bits/SyncPattern.java, module/decode/mdc1200/MDCDecoder.java, dsp/afsk/AFSK1200Decoder.java)", supports: "sync 0x07092A446F (40 bits), 1200 baud 2FSK, mark 1200 Hz / space 1800 Hz, 112-bit message block"}
       - {url: "https://en.wikipedia.org/w/index.php?title=MDC-1200&action=raw", supports: "32-bit packet + 16-bit CRC, half-rate convolutional code, 24-bit preamble, 40-bit sync, 176 bits total, field layout"}
-    unverified: ["deviation_hz", "CRC polynomial", "emission_designator"]
+    unverified: ["deviation_hz", "emission_designator"]
     notes: ""
 
   - id: fleetsync
@@ -2142,7 +2142,7 @@ waveforms:
       measurable: ["4800 bps GMSK bit rate", "frame sync correlation", "0x552D16 resync every 420 ms", "header P_FCS validity"]
     demod:
       chain: "channelize 12.5 kHz -> FM discriminator -> low-pass / Gaussian matched filter -> clock recovery at 4800 Hz -> slicer -> frame-sync search (also late entry on the 420 ms resync word) -> header: descramble x^7+x^4+1, deinterleave, Viterbi (K=3), CRC-CCITT check -> voice frames: AMBE to vocoder; slow data: descramble 0x704F93, assemble text / D-PRS / header copy"
-      integrity: ["radio header P_FCS: CRC-CCITT G(x) = x^16+x^12+x^5+1 over the first 39 bytes", "header convolutional code (Viterbi decode metric)", "DD-mode data packets: CRC-32 (ISO 3309)", "D-PRS GPS sentences carry a '$$CRC' CRC-CCITT text field"]
+      integrity: ["radio header P_FCS: CRC-CCITT G(x) = x^16+x^12+x^5+1 over the first 39 bytes", "header convolutional code, constraint length 3, generators 7 then 5 octal (MMDVM DStarTX.cpp txHeader)", "DD-mode data packets: CRC-32 (ISO 3309)", "D-PRS GPS sentences carry a '$$CRC' CRC-CCITT text field"]
       open_fields: ["MY call sign and 4-character suffix", "YOUR call (CQCQCQ or routing target)", "RPT1 / RPT2 (repeater and gateway call signs, module letter)", "flags (emergency, repeater control)", "20-character slow-data text message", "D-PRS position (APRS-style GPS) in slow data", "voice (AMBE vocoder, decodable with a DVSI chip or mbelib-class software)"]
       encryption: "None defined and none permitted (97.113(a)(4)); the scrambler is a public fixed sequence for spectral whitening, not encryption."
       min_snr_db: 10
@@ -2155,7 +2155,7 @@ waveforms:
       - {url: "https://github.com/lwvmobile/dsd-fme (include/descramble.h, src/dstar_header.c)", supports: "660 coded header bits -> 330 decoded (328 used), 4-state Viterbi, call-sign offsets in the 41-byte header"}
       - {url: "https://raw.githubusercontent.com/g4klx/MMDVM/master/DStarTX.cpp", supports: "transmit Gaussian filter generated with gaussfir(0.35, 1, 5), 15 taps"}
       - {url: "https://en.wikipedia.org/wiki/D-STAR", supports: "DV 4800 bit/s on air on 2 m, 70 cm, 23 cm; AMBE 3600 bit/s with 1200 bit/s FEC; 1200 bit/s data path; DD mode 128 kbit/s on 23 cm"}
-    unverified: ["Gaussian BT (0.5 per common descriptions vs 0.35 in MMDVM's filter)", "emission_designator", "convolutional generator polynomials (the spec text quotes 0x8408, which is the CRC; the decoder trellis is consistent with 7 / 5 octal)", "US repeater counts", "min_snr_db"]
+    unverified: ["Gaussian BT (0.5 per common descriptions vs 0.35 in MMDVM's filter)", "emission_designator", "US repeater counts", "min_snr_db"]
     notes: "DD (digital data) mode on 23 cm is a different receiver (128 kbps GMSK, ~150 kHz) and is rare. JARL's spec also lists QPSK and 4-level FSK options; only GMSK is used in practice. The AMBE vocoder is proprietary (DVSI)."
 
   - id: ysf_c4fm
