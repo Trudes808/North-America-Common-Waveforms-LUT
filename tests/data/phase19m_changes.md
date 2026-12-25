@@ -1,6 +1,6 @@
 # Phase 19M: pinned data and older tests changed
 
-PINS
+**No pinned row changed.** The live replays that are pinned (`live_replay_fm.json`, `live_replay_fm_sweep.json`) read the whole band, where nothing is filled; file mode does not use the code that changed.
 
 Older tests changed, on purpose:
 

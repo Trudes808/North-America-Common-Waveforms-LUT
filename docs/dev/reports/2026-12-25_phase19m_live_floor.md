@@ -4,7 +4,8 @@ Branch `phase19m-live-floor` from `01e8d51` (phase 19L). 2026-12-25. Scratch: `<
 
 Two things phase 19L had left open (its section 5.8): the noise that fills the gaps between snippets had a floor learnt in the order in which searches asked for chunks, and boxes parked at a best guess were not handed to a station that verified later.
 
-SUMMARY
+**Now neither matters.** With the waveforms of wave 3C, or the air-band records of wave 3D, taken out of the library, every label of the two looks of 19L's traces stays as it is (0 of 517, 0 of 641). Over the 9 + 17 stored replays 1,447 boxes changed once: 928 came to agree with whole-band or file mode, 58 ceased to.
+Three real entries at their limits were lost and three found; one new Bluetooth entry is not confirmed by the other modes.
 
 ## 1. What changed
 
@@ -26,11 +27,47 @@ A related gap closed with it: a parked entry without a guess was folded into the
 
 ## 2. Proof
 
-PROOF
+All on main `225ed9d` with this phase merged; "before" is `225ed9d`.
+
+| experiment, device engine, frequency mode | labels, levels or bases that differ | entries that differ |
+|---|---|---|
+| X410 354-846 MHz, the four waveforms of wave 3C taken out of every record | 0 of 517 | none |
+| 73-123 MHz, the three air-band records as before wave 3D | 0 of 641 | none |
+
+(Wave 3E edited some of the records of wave 3C, so its waveforms were taken out by name.)
+
+`tests/test_live_order.py`: one more search after every frame leaves the floors, the spectra and the labels as they are, on both engines; a chunk is the same whenever and in whatever order it is asked for; the floor is within 1.5 dB of a known one; parked boxes say the same whichever came first, and stay for a tie, another record, the next channel, a contradicting measurement, or
+another waveform known better on the channel. On the device the spectra are equal to rounding (3e-6 of the largest value), not to the bit: overlapping snippets are added there in no fixed order. That was so before.
 
 ## 3. Before and after
 
-TABLES
+26 looks in frequency mode, 9 of them also in time-only mode. A changed box is compared with the same box in whole-band mode and in file mode, by the record it is named for:
+
+| the label | boxes |
+|---|---|
+| agrees with one of them now, did not before | 928 |
+| agreed and agrees (another level, or a second name) | 409 |
+| agreed, does not any more | 58 |
+| never agreed | 52 |
+
+By level, in the nine looks: 732 open boxes became verified and 224 confirmed, 26 went from confirmed to verified.
+
+- *Most gains* are boxes of parked entries that go along now: 2107-2157 MHz (OTA), 431 in frequency and 221 in time-only mode; 69-119 MHz, 472; 814-876 MHz, 65.
+- *The 58*: 37 at 2472 MHz (2387-2487 MHz) follow the LE entry of that channel instead of the BR/EDR one, both confirmed before and after; the basis is `channel_entry`. The rest are single boxes.
+- *3700-3900 MHz*: 24 boxes across the edge between two carriers say 3851.04 MHz, verified, instead of 3809.28 MHz, confirmed. Whole-band mode gives them the other carrier.
+- *3404-3896 MHz, X410*: 46 best guesses became open boxes; the other modes call them clock lines.
+
+Entries at verified or confirmed, all looks:
+
+| | entry | the other modes |
+|---|---|---|
+| new | LTE 2125.0 MHz; FM 92.5 and 98.1 MHz | whole-band mode has all three |
+| new | `bluetooth_classic` 2466 MHz, verified (X410 2404-2896 MHz) | **not on the whole band; not shown to be true or false** |
+| lost | P25 851.59 MHz, verified (850-900 MHz) | true: both name its box P25, confirmed |
+| lost | LE data 2470 MHz, verified, 22.4 bits (2387-2487 MHz, OTA) | true: whole-band mode has it |
+| lost | `bluetooth_classic` 2436 MHz, confirmed, 31.6 bits (X410 2404-2896 MHz) | true: whole-band mode has it |
+
+Uplinks at 780 to 783 MHz changed their resource blocks, not their number.
 
 ## 4. Suites
 
@@ -40,4 +77,4 @@ SUITES
 
 - The two engines still fill gaps with different noise tables, so a borderline label can differ between NumPy and CuPy.
 - The budget still decides what is searched when. A label says what the searches found that ran; on a stream too fast for the machine a new waveform can still delay another's search.
-LIMITS
+- The change moves labels at their limits once, both ways: three true entries were lost for three found. They rest on one packet or two, or on a bound close to -4.

@@ -37,6 +37,11 @@ def frames():
     return cut_frames((x / 30.0).astype(np.complex64), FS, FC, b)
 
 
+def same(x, y, backend: str) -> bool:
+    """The same spectrum: to the bit on NumPy; on the device, which adds overlapping snippets in no fixed order, to the rounding of single precision."""
+    return np.array_equal(x, y) if backend == "numpy" else float(np.abs(x - y).max()) <= 3e-6 * float(np.abs(x).max())
+
+
 def play(library, frames, extra: str = ""):
     """The loop on the frames; with `extra`, after each of them one more waveform is looked for, on a channel nobody sends on, over all the time there is."""
     lp = StreamLoop(library, config=LiveConfig(split_wide=False, max_credit_s=1e6), center_hz=FC)
@@ -57,7 +62,7 @@ def test_one_more_waveform_moves_neither_the_floor_nor_a_label(library, frames, 
     assert sb._ch.stats["built"] > sa._ch.stats["built"]                                   # the search did make chunks, earlier and in another order
     assert sa._floor_at == sb._floor_at and sa._floor_is == sb._floor_is and len(sa._floor_is) == len(frames)
     n = int(sa.newest // sa.hop) + 1
-    assert all(np.array_equal(to_host(sa._ch.chunk_fft(k)), to_host(sb._ch.chunk_fft(k))) for k in range(n))
+    assert all(same(to_host(sa._ch.chunk_fft(k)), to_host(sb._ch.chunk_fft(k)), backend) for k in range(n))
     say = lambda lp: [(x.label, x.level, x.basis, x.entry, x.waveform, x.payload) for x in lp.labels.values()]                      # noqa: E731
     assert say(a) == say(b) and any(x.level == "confirmed" for x in a.labels.values())
     assert [(e.eid, e.label, e.level, e.verified_by) for e in a.live.ledger.entries.values()] == [(e.eid, e.label, e.level, e.verified_by) for e in b.live.ledger.entries.values()]
@@ -81,7 +86,7 @@ def test_a_chunk_is_the_same_whenever_it_is_made(backend):
     ref, want = run(lambda i: ())
     for ask in (lambda i: range(4), lambda i: (3, 0, 2, 1), lambda i: (i % 4, 0) if i % 2 else ()):
         st, got = run(ask)
-        assert st._floor_is == ref._floor_is and all(np.array_equal(x, y) for x, y in zip(want, got))
+        assert st._floor_is == ref._floor_is and all(same(x, y, backend) for x, y in zip(want, got))
     assert ref._floor_is[0] == pytest.approx(1e-3, rel=0.35) and ref._floor_is[-1] == pytest.approx(1e-3, rel=0.4)
 
 
