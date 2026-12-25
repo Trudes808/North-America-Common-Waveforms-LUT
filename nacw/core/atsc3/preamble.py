@@ -7,7 +7,8 @@ Channel: pilots -> delays by an inverse transform; the delays that stand out of 
 Then equalised cells with a noise variance each, soft bits, decoder.
 
 A station too weak for one frame: L1-Basic is the same in every frame but for two fields, the 16 bits of time_offset (in symbol-aligned frames, the start of the
-frame after a whole millisecond) and lls_flag. The frame period is measured, so one unknown start (6,912 values) gives all of them, and the code is
+frame after a whole millisecond) and lls_flag. The frame period is measured, so one unknown start gives all of them (6,912 values; one station on the air counts
+its samples modulo 2^16 instead, so those starts are tried as well), and the code is
 linear: a change of the block flips known bits of the word. `combine` scores every start by the agreement of the frames' soft bits (one Walsh-Hadamard
 transform per pair of frames), turns the frames onto the first and decodes the sum for the best few. Every word given to the decoder is counted.
 """
@@ -24,6 +25,7 @@ from .bootstrap import LENGTH_S, whitened
 from .tables import FFT_NAMES, FFTS, FS, GUARDS, PREAMBLES, interleaver, pilot_signs, tables
 
 MARGIN = 96
+WRAPS = (6912, 65536)
 STARTS_TRIED = 4                                  # starts given to the decoder by `combine`
 TIME_BITS = tuple(range(11, 27))                  # time_offset in L1-Basic, highest bit first
 LLS_BIT = 4
@@ -86,9 +88,12 @@ def symbols(x, fs: float, frames, st: dict, index: int = 0, reduction: int = 4):
     return c * xp.asarray(turn.astype(np.complex64)), kept
 
 
+LOUD = 9.0                                        # a carrier this much over the median power is somebody else's (OFDM cells: 1 in 8,000)
+
+
 def channel(c, st: dict, reduction: int = 4, share=None):
-    """Channel (F, K) and noise variance (F,) of the carriers from the pilots. `share`: frame -> station number (host ints): the delays kept are chosen over the
-    frames of a station; None: each frame by itself."""
+    """Channel (F, K) and noise variance (F, K) of the carriers from the pilots. `share`: frame -> station number (host ints): the delays kept are chosen over
+    the frames of a station; None: each frame by itself. Carriers far over the median power (a narrow interferer) count as noise only."""
     import scipy.fft as sf
     xp = xp_of(c)
     if xp is not np:
@@ -97,9 +102,14 @@ def channel(c, st: dict, reduction: int = 4, share=None):
     K, pil, _ = carrier_map(st["row"], reduction)
     n = FFTS[st["fft"]]
     m = len(pil)
-    h = c[:, xp.asarray(pil)] * xp.asarray(pilot_signs()[pil] / st["boost"], dtype=xp.float32)
+    pw = xp.abs(c) ** 2
+    loud = pw > LOUD * xp.median(pw, axis=1)[:, None] * st["boost"] ** 2
+    jp = xp.asarray(pil)
+    sign = xp.asarray(pilot_signs()[pil], dtype=xp.float32)
+    h = xp.where(loud[:, jp], 0, c[:, jp] * sign / st["boost"])
+    used = xp.maximum((~loud[:, jp]).mean(axis=1), 0.1)
     size = 2 * m                                       # twice the pilots: a delay between two steps keeps its energy together
-    d = sf.ifft(h, size, axis=1) * size / m
+    d = sf.ifft(h, size, axis=1) * 2 / used[:, None].astype(xp.float32)
     G = GUARDS[st["guard"] - 1]
     span = n / st["dx"]                                # samples the delays repeat after
     delay = np.arange(size) * span / size
@@ -110,33 +120,21 @@ def channel(c, st: dict, reduction: int = 4, share=None):
     who = np.arange(F) if share is None else np.asarray(share)
     keep = xp.zeros((F, size), dtype=bool)
     for s in np.unique(who):
-        i = np.nonzero(who == s)[0]
-        q = (p[i] / floor[i][:, None]).mean(axis=0) if xp is np else (p[xp.asarray(i)] / floor[xp.asarray(i)][:, None]).mean(axis=0)
+        i = xp.asarray(np.nonzero(who == s)[0])
+        q = (p[i] / floor[i][:, None]).mean(axis=0)
         need = 1 + 3.1 / math.sqrt(len(i)) + 5.0 / len(i)               # about one false delay in 10^3 for 1 to 8 frames
         k = (q > need) & inside
         k[xp.argmax(xp.where(inside, q, 0))] = True
-        k = k | xp.roll(k, 1) | xp.roll(k, -1)
-        keep[xp.asarray(i)] = k[None, :]
-    if share is not None:                              # frames of a station turned onto their first and averaged: the channel stands still over a second
-        z = xp.where(keep, d, 0)
-        for s in np.unique(who):
-            i = xp.asarray(np.nonzero(who == s)[0])
-            v = z[i]
-            ref = v[xp.argmax((xp.abs(v) ** 2).sum(axis=1))]
-            for _ in range(3):
-                g = (v * xp.conj(ref)[None, :]).sum(axis=1) / xp.maximum((xp.abs(ref) ** 2).sum(), 1e-30)
-                ref = (v * xp.conj(g)[:, None]).sum(axis=0) / xp.maximum((xp.abs(g) ** 2).sum(), 1e-30)
-            d[i] = g[:, None] * ref[None, :]
-    k = np.arange(K)
-    z = xp.where(keep, d, 0)
+        keep[i] = (k | xp.roll(k, 1) | xp.roll(k, -1))[None, :]
     # back to every carrier: sum over the kept delays only
-    on = to_host(keep.any(axis=0))
-    ds = np.nonzero(on)[0]
-    E = xp.exp(-2j * np.pi * xp.asarray(delay[ds] / n)[:, None] * xp.asarray(k)[None, :]).astype(xp.complex64)
-    H = (z[:, xp.asarray(ds)] @ E) * (m / size)
-    r = c[:, xp.asarray(pil)] - H[:, xp.asarray(pil)] * xp.asarray(pilot_signs()[pil] * st["boost"], dtype=xp.float32)
-    nv = xp.maximum((xp.abs(r) ** 2).mean(axis=1) / max(0.2, 1 - len(ds) / size), 1e-12)
-    return H, nv
+    ds = np.nonzero(to_host(keep.any(axis=0)))[0]
+    z = xp.where(keep, d, 0)[:, xp.asarray(ds)]
+    E = xp.exp(-2j * np.pi * xp.asarray(delay[ds] / n)[:, None] * xp.arange(K)[None, :]).astype(xp.complex64)
+    H = (z @ E) * (m / size)
+    r = xp.where(loud[:, jp], 0, c[:, jp] - H[:, jp] * sign * st["boost"])
+    nv = (xp.abs(r) ** 2).mean(axis=1) / used / xp.maximum(1 - keep.mean(axis=1), 0.2)
+    nv = xp.maximum(nv, 1e-12)[:, None]
+    return H, xp.where(loud, xp.maximum(100 * pw, nv), nv).astype(xp.float32)
 
 
 def cells(c, H, nv, st: dict, index: int = 0, reduction: int = 4):
@@ -146,7 +144,7 @@ def cells(c, H, nv, st: dict, index: int = 0, reduction: int = 4):
     d = xp.asarray(dat)
     h = H[:, d]
     p = xp.maximum(xp.abs(h) ** 2, 1e-12)
-    e, v = c[:, d] * xp.conj(h) / p, nv[:, None] / p
+    e, v = c[:, d] * xp.conj(h) / p, nv[:, d] / p
     o = np.empty(len(dat), dtype=np.int64)
     o[interleaver(st["fft"], len(dat), index)] = np.arange(len(dat))
     o = xp.asarray(o)
@@ -193,8 +191,7 @@ def combine(words, index, period_s: float, mode: int) -> dict:
     xp = xp_of(words)
     F = words.shape[0]
     step = int(round(period_s * FS / 64)) * 64                               # every part of a frame is a multiple of 64 samples
-    start = np.arange(6912)
-    t = np.stack([(start + step * int(i)) % 6912 for i in index])            # (F, starts)
+    t = np.concatenate([np.stack([(np.arange(w) + step * int(i)) % w for i in index]) for w in WRAPS], axis=1)      # (F, starts)
     mv = _moves(mode)
     zeros = l1.layout(False, mode, l1.BASIC_BITS)[1]
     w = words.copy()
@@ -233,7 +230,8 @@ def combine(words, index, period_s: float, mode: int) -> dict:
     for i in hit:
         f = l1.parse_basic(got["bits"][i])
         off = order[i][1]
-        if f["frame_length_mode"] == 1 and any((f["time_offset"] + step * int(i)) % 6912 ^ f["time_offset"] != int(o) for i, o in zip(index, off)):
+        t0 = f["time_offset"]
+        if f["frame_length_mode"] == 1 and not any(all((t0 + step * int(i)) % w ^ t0 == int(o) for i, o in zip(index, off)) for w in WRAPS):
             continue                                                        # the frames were not turned by the offsets the block names
         return {"ok": True, "tried": len(rows), "bits": got["bits"][i], "bch": bool(got["bch"][i]), "parity": bool(got["parity"][i]), "aligned": bool(off.any())}
     return out
