@@ -4,7 +4,8 @@ What the verifier measures (nacw/core/dsp/nbfm.py): the keyed stretches of the c
   * frames of 50 ms whose audio (250 to 1800 Hz) repeats itself 75 to 330 times a second: the voiced sounds of speech. Noise, noise-like audio and random data do not repeat;
   * how the repetition rate moves: a voice changes its pitch from syllable to syllable, a clock that sweeps, a comb of lines, an idle pattern or a flag run keep theirs.
 Conditions, not in the number: the envelope is constant (a frequency modulation, not AM, PSK, pulses or noise), the deviation is that of a 12.5 or 25 kHz channel, at least
-MIN_PITCHES different pitches, no single one in more than SAME_MAX of the voiced frames.
+MIN_PITCHES different pitches, no single one in more than SAME_MAX of the voiced frames, and MIN_GLIDES times a slide from one frame to the next (paging idles jump between
+rates: FLEX passed for speech in 2 of 6 records before this was asked).
 
 False alarm: the binomial tail of the voiced among the loud frames, P_VOICED each. Audio that does not repeat passes for voiced in fewer than 1 of 1,000 frames (measured:
 tests/test_wf_lmr_analog_nbfm.py); P_VOICED = 0.02 is what the bound charges. It is not let below 10^FLOOR a transmission: other sound with a moving pitch, music or a siren, passes as well.
@@ -35,6 +36,7 @@ MIN_VOICED = 5
 MIN_PITCHES, PITCH_APART = 3, 0.05    # different: more than 5 % apart, and not a multiple of each other
 SAME_MAX = 0.75
 MOSTLY = 0.7                          # where this share of the frames is voiced two pitches will do (a word or two); paging idles between two rates in a third of its frames
+MIN_GLIDES, GLIDE_MAX = 3, 1.3         # a voice slides from one pitch to the next, a machine stands or jumps: FLEX 0 to 2 in 62 transmissions, speech 2 to 15, 3 and more in 116 of 119
 KURT_MAX = 1.45                       # <p^2> / <p>^2 in the channel: 1.3 at 7 dB, 2 for noise
 DEV_HZ = (600.0, 6500.0)              # 99th percentile of the deviation
 OCCUPIED_HZ = 11e3
@@ -57,11 +59,20 @@ def pitches(p: np.ndarray) -> tuple[int, float]:
     return n, top / total
 
 
+def glides(voiced: list, fa: float) -> int:
+    """Neighbouring voiced frames between which the pitch slides: by more than the reading's step, by less than GLIDE_MAX."""
+    n = 0
+    for (i, f), (j, g) in zip(voiced, voiced[1:]):
+        n += j - i == 1 and abs(fa / f - fa / g) >= 1.5 and max(f, g) / min(f, g) <= GLIDE_MAX
+    return int(n)
+
+
 def measure(a: "nbfm.NbfmRows", v: "nbfm.Voiced", dev: np.ndarray, s: int) -> dict:
     p = np.array([x[1] for x in v.voiced[s]])
     n, top = pitches(p)
+    slide = glides(v.voiced[s], a.fa)
     k, F = len(p), int(v.frames[s])
-    m = {"voiced": k, "frames": F, "pitches": n, "commonest_pitch": round(top, 2), "envelope": round(float(a.kurt[s]), 2), "deviation_p99_hz": round(float(dev[s])),
+    m = {"voiced": k, "frames": F, "pitches": n, "glides": slide, "commonest_pitch": round(top, 2), "envelope": round(float(a.kurt[s]), 2), "deviation_p99_hz": round(float(dev[s])),
          "cnr_db": round(float(a.cnr_db[s]), 1), "log10_p": max(FLOOR, log10_binom_sf(k, F, P_VOICED)) if F else 0.0}
     f = []
     if m["envelope"] > KURT_MAX:
@@ -72,6 +83,8 @@ def measure(a: "nbfm.NbfmRows", v: "nbfm.Voiced", dev: np.ndarray, s: int) -> di
         f.append(f"{k} of {F} frames voiced")
     elif top > SAME_MAX or n < (MIN_PITCHES if k < MOSTLY * F else 2):
         f.append(f"the pitch stands still ({n} pitches, {100 * top:.0f} % at one)")
+    elif slide < MIN_GLIDES:
+        f.append(f"the pitch jumps and does not slide ({slide} glides)")
     m["fails"] = f
     return m
 
