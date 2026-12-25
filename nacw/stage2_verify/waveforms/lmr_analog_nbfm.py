@@ -17,8 +17,6 @@ Sources: 47 CFR 90.207, 90.209, 90.211 (emissions, deviation); the catalogue rec
 """
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
 from ...core.channels import NWR_CHANNELS_HZ

@@ -240,7 +240,7 @@ No constant I used turned out wrong. Settled from a second source and taken off 
 | waveform | where (US allocations) | look | how long | a pass |
 |---|---|---|---|---|
 | `p25_phase1_lsm` | 769-775 and 851-869 MHz | 61.44 MSps at 842 MHz (9 to 27 MHz above centre) | control channels are always on: 2 looks of 2 s | confirmed as LSM on a 12.5 kHz channel, with the same network code in both. Of interest: a place between two sites, where echoes would show |
-| `lmr_analog_nbfm` | 151-162, 451-470 MHz | 50 MSps at 170 MHz; 61.44 MSps at 478 MHz | push-to-talk: 30 min of the live loop in business hours | verified on a channel with one tone or code in every transmission. Then listen to one, once, to be sure |
+| `lmr_analog_nbfm` | 151-162, 451-470 MHz | 50 MSps at 170 MHz; 61.44 MSps at 478 MHz | push-to-talk: 30 min of the live loop in business hours | verified on a channel with one tone or code in every transmission. |
 | `mdc1200` | the same channels | the same | the same | one burst confirms, at the start or end of a transmission that verifies as voice |
 | `aprs_ax25_1200` | 144.39 MHz | 50 MSps at 160 MHz (15.6 MHz below centre) | 10 min of the live loop, or 20 looks of 2 s | one frame confirms; the same packet again a second later from a digipeater |
 | `ais` | 161.975 and 162.025 MHz | 50 MSps at 180 MHz (18 MHz below centre) | a coast or a navigable river: 10 looks of 2 s | one burst confirms; bursts on both channels, starting on the 26.67 ms grid |
