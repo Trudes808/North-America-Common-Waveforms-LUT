@@ -1,4 +1,4 @@
-"""A synthetic look of 902-928 MHz: a Gridstream network that hops (one frame a channel), the five other waveforms the library reads there and a comb of steady lines 1 MHz apart.
+"""A synthetic look of 902-928 MHz: a Gridstream network that hops (one frame a channel), the other waveforms the library reads there and a comb of steady lines 1 MHz apart.
 
     python -m tools.wave3g_scene --out <dir> [--rate 50e6] [--fc 917e6] [--seconds 0.4] [--snr 20]
 """
@@ -14,7 +14,8 @@ from nacw.synth.waveforms import landis_gyr_gridstream_900 as gs
 from . import wave3c_scene
 
 HOPS = (904.3e6, 910.0e6, 914.9e6, 919.2e6, 925.4e6)
-SCENE = [("wisun_sun_fsk_900", 903.0e6, "50k"), ("zwave_908", 908.41e6, "R2"), ("itron_ert", 912.6e6, None), ("zwave_908", 916.0e6, "R3"), ("lora_us915", 923.3e6, None)]
+SCENE = [("wisun_sun_fsk_900", 903.0e6, "50k"), ("zwave_908", 908.41e6, "R2"), ("itron_ert", 912.6e6, None), ("zwave_908", 916.0e6, "R3"), ("lora_us915", 923.3e6, None),
+         ("uhf_rfid_gen2_reader_900", 921.25e6, "PR")]
 BEACON = ("ism900_fhss_beacon_a", 906.0e6, None)
 COMB_HZ, COMB_OFFSET = 1.0e6, 0.27e6
 

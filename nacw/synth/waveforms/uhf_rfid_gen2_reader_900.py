@@ -43,7 +43,7 @@ class Gen2ReaderSynth(Synth):
     duration_s = 0.06
     max_f_off_hz = 5e3
     max_t_off_s = 1e-3
-    verify_min_snr_db = 15.0
+    verify_min_snr_db = 20.0
     confirm_min_snr_db = 20.0
     mode: str | None = None
 
@@ -88,7 +88,7 @@ class Gen2ReaderSynth(Synth):
 
     def check(self, truth, d):
         f = d.fields
-        return bool(d.ok and abs(f["tari_us"] - truth["tari"]) < 0.3 and abs(f["link_frequency_khz"] - (64 / 3 if truth["dr"] else 8.0) / truth["trcal"] * 1e3) < 0.03 * f["link_frequency_khz"]
+        return bool(d.ok and "tari_us" in f and abs(f["tari_us"] - truth["tari"]) < 0.3 and abs(f["link_frequency_khz"] - (64 / 3 if truth["dr"] else 8.0) / truth["trcal"] * 1e3) < 0.03 * f["link_frequency_khz"]
                     and f["encoding"] == [("FM0", "Miller-2", "Miller-4", "Miller-8")[truth["m"]]] and f["session"] == [f"S{truth['session']}"] and set(f["commands"]) <= set(truth["sent"])
                     and d.payload == Payload.CLEAR)
 
