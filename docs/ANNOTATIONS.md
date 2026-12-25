@@ -60,7 +60,7 @@ that is absent has nothing to say.
 | `nacw:payload` | state of the payload: `clear`, `encrypted`, `encrypted_inferred`, `scrambled`, `proprietary`, `none`, `unknown` (live also `not_attempted`). Never content |
 | `nacw:encryption` | the protocol's indicator as read, or why it was not |
 | `nacw:also` | other waveforms at verified or above in the region (live: labels) |
-| `nacw:contains` | waveforms whose events lie in the region and do not fill it: `waveform`, `level`, `events` |
+| `nacw:contains` | waveforms whose events, or whose stations and channels, lie in the region and do not fill it: `waveform`, `level`, `events` (live, and in file mode for emitters: how many stations or channels) |
 | `nacw:evidence` | one line for a reader |
 | `nacw:box` | `box` (number within the track), `how` (free text behind the basis), `own_events`, `evidence`, `also` with levels |
 | `nacw:track` | the row of the track (the boxes grouped by frequency): its number, label, level and evidence. Not the box's label |

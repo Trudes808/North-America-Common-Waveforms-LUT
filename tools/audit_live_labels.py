@@ -335,13 +335,14 @@ def verdict_entry(e: dict, fr: FileRun) -> str:
     return "file mode has it lower" if best >= 0 else "file mode has nothing there"
 
 
-def verdict_box(x: dict, fr: FileRun) -> tuple[str, dict | None]:
+def verdict_box(x: dict, fr: FileRun, names: tuple = ()) -> tuple[str, dict | None]:
+    """`names`: the waveforms of every entry that names the box (a stack, `A|B`, agrees when one of them is file mode's)."""
     b = fr.box(x)
     if b is None:
         return "no box of file mode", None
     w = x["waveform"]
     held = [(b["waveform"], b["level"])] + _pairs(b["also"]) + _pairs(b["contains"])
-    own = [RANK[lv] for k, lv in held if k == w]
+    own = [RANK[lv] for k, lv in held if k == w or k and k in names]
     if own and max(own) >= 2:
         return "agrees" if max(own) >= RANK[x["level"]] else "file mode verified only", b
     if any(RANK.get(lv, 0) >= 2 for k, lv in held if k):
@@ -372,9 +373,10 @@ def compare(a) -> None:
                 if v != "agrees":
                     show_e[(d["mode"], v)].append((d["look"], e))
         last = max((x["play"] for x in d["rows"]), default=0.0)
+        wave = {e["eid"]: e["waveform_id"] for e in d["ledger"]["entries"] if RANK[e["level"]] >= 2}
         for x in d["rows"]:
             if x["play"] == last and RANK[x["level"]] >= 2:
-                v, b = verdict_box(x, fr)
+                v, b = verdict_box(x, fr, tuple(wave[i] for i in x["entries"] if i in wave))
                 tb[(d["mode"], x["waveform"])][v] += 1
                 if v != "agrees":
                     show_b[(d["mode"], v)][(d["look"], x["label"], x["level"], x["waveform"], x["entry"], f"{b['label']} [{b['level']}, {b['waveform']}, {b['how']}]" if b else "")] += 1

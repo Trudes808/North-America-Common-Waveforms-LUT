@@ -2592,6 +2592,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             sib.attempts.append({"t": round(self.now, 4), "window_s": round(view.duration, 4), "level": level.name.lower(), "seconds": round(dt, 3), "why": why[:160]})
             sib.stage23_s += dt
             sib.note = f"co-resident with {eid}: {why}"[:200]
+            self._emit_widen(e, w)
             self._reach(sib, "settled")
             if level == Level.VERIFIED and waveform_ceiling(w) > Level.VERIFIED and len(sib.attempts) < self.cfg.max_attempts:
                 e.absent.pop(w, None)

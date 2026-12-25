@@ -104,6 +104,30 @@ class LiveSpectrum(Spectrum):
         return np.abs(10 * np.log10(np.maximum(side, 1e-30) / np.maximum(mid, 1e-30)))
 
 
+class BoxGuard:
+    """A spectrum whose `quietest` piece between two carriers is where the detector's boxes stop: the place that boxes cross for the least time (phase 19N). A burst fills its own
+    carrier's resource blocks and never reaches over the guard band. Where no place stands out (GUARD_SHARE of what crosses the stretch as a rule) the spectrum is asked after all."""
+
+    GUARD_SHARE = 0.9
+
+    def __init__(self, sp, boxes: np.ndarray, col_hz: float):
+        self.sp, self.boxes, self.df, self.col = sp, boxes, sp.df, float(col_hz)
+
+    def quietest(self, lo: float, hi: float) -> float:
+        f = np.arange(lo + self.col, hi - self.col, self.col)
+        if not len(f) or not len(self.boxes):
+            return self.sp.quietest(lo, hi)
+        a, b, t = self.boxes.T
+        over = ((a[None, :] < f[:, None] - 1.5 * self.col) & (b[None, :] > f[:, None] + 1.5 * self.col)) @ t      # (a box drawn a column too wide does not cross)
+        k = int(over.argmin())
+        if over[k] > self.GUARD_SHARE * float(np.median(over)):
+            return self.sp.quietest(lo, hi)
+        z = k
+        while z + 1 < len(f) and over[z + 1] <= over[k] + 1e-9:
+            z += 1
+        return 0.5 * float(f[k] + f[z])
+
+
 class LiveCover(Cover):
     """emitters.Cover of a stream: the share of the last FORGET_S seconds that boxes cover each detector column."""
 
@@ -812,6 +836,8 @@ class LiveEmitters:
         b.emitters = [(x, i) for x, i in b.emitters if i != e.eid]
         b.emitters.append((em, e.eid))
         self._emit_extent(b, em)
+        if any(x.kind == "sibling" and x.parent == e.eid and x.waveform_id == "hd_radio_fm" for x in self.ledger.entries.values()):
+            self._emit_widen(e, "hd_radio_fm")
         self._verified(e, cl, None, place=((em.fc, _channel_width(w)), self._emit_carrier(em)))
         if e.eid not in self.ledger.entries:               # merged into the entry that held the channel
             o = self.ledger.same_channel(w, em.fc)
@@ -864,12 +890,29 @@ class LiveEmitters:
                 self._emit_extent(b, e)
         nr = [e for e, _ in b.emitters if e.waveform == "nr_fr1_dl" and e.v is not None]
         if len(nr) > 1 and b.sp is not None:               # phase 17A: a box between two carriers is one's or the other's
-            _nr_apart(nr, b.guard_sp or b.sp)
+            _nr_apart(nr, self._emit_guards(b))
             for e in nr:
                 _clip_to_band(e)
         for e, i in b.emitters:
             if e.waveform in CELLS and e.v is not None and (x := self.ledger.entries.get(i)) is not None:
                 x.carrier = self._emit_carrier(e)
+
+    def _emit_widen(self, e: Entry, w: str) -> None:
+        """A station with HD Radio is as wide as its digital sidebands (emitters._whole_stations)."""
+        b = self._ebands.get(e.look)
+        for em, i in b.emitters if b is not None and w == "hd_radio_fm" else ():
+            if i == e.eid and em.f_hi - em.f_lo < BAND[w]:
+                em.f_lo, em.f_hi = em.fc - 0.5 * BAND[w], em.fc + 0.5 * BAND[w]
+                b.version += 1
+
+    def _emit_guards(self, b: Band):
+        """What says where one NR carrier ends and the next begins. A stream of the plug-in's cut-outs has no spectrum between them: what was not delivered is a filler, and the
+        filler changes least of all. There the detector's boxes are asked (BoxGuard)."""
+        sp, src = b.guard_sp or b.sp, getattr(b.last, "source", None)
+        if src is None or not hasattr(src, "whole_only") or src.whole_only():
+            return sp
+        ds = [self._boxes[x[0]] for x in b.pieces if x[0] in self._boxes]
+        return BoxGuard(sp, np.array([(d.f_lo, d.f_hi, d.dur) for d in ds]).reshape(-1, 3), b.cover.df)
 
     def _emit_sync(self, b: Band) -> None:
         """The emitters the ledger holds in this band, whoever found them (a measured entry, a ledger loaded from disk)."""
@@ -1015,4 +1058,4 @@ def spot_window(w: str) -> float:
     return WINDOWS[w][0] if w in WINDOWS else 0.0
 
 
-__all__ = ["ALWAYS", "BY_BAND", "EMIT", "Band", "LiveCover", "LiveEmitters", "LiveSpectrum", "Spot", "paid", "spot_window"]
+__all__ = ["ALWAYS", "BY_BAND", "BoxGuard", "EMIT", "Band", "LiveCover", "LiveEmitters", "LiveSpectrum", "Spot", "paid", "spot_window"]
