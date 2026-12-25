@@ -79,7 +79,7 @@ def decode_window(fe, field_phase: int, parity0: int, row: int = 0) -> dict:
     tried = comp & ~const
     idx = xp.nonzero(tried)[0]
     fixed, nerr = _RS.decode(words[idx], fused=True)          # phase 8F3: one kernel on the device
-    ok = nerr >= 0
+    ok = (nerr >= 0) & ~(fixed == fixed[:, :1]).all(axis=1)  # a word that is constant but for a few bytes corrects to a constant one (wave 3E: 47 of 5,178 on AIS bursts)
     pk_ok = fixed[ok]
     k_ok = xp.asarray(ks)[idx][ok]
     ts = fec_atsc.derandomize(pk_ok[:, :187][None], to_host(k_ok))[0] if int(ok.sum()) else xp.zeros((0, 188), dtype=xp.uint8)
