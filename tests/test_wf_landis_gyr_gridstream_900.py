@@ -76,7 +76,7 @@ def test_a_constant_word_is_no_frame(octet):
 def test_other_senders_of_characters_do_not_verify():
     rng = np.random.default_rng(8)
     rnd = lambda n: bytes(int(x) for x in rng.integers(0, 256, n))  # noqa: E731
-    texts = {"another subtype": bytes([0x2A, 0x99, 0, 30]) + rnd(30), "a length that does not fit": bytes([0x2A, 0xD5, 0, 60]) + rnd(30)}
+    texts = {"another subtype": bytes([0x2A, 0x99, 0, 30]) + rnd(30), "a length past the end": bytes([0x2A, 0xD5, 0, 60]) + rnd(30)}
     for what, body in texts.items():
         v, d, _ = _run(_case([_text(body)] * 2))
         assert not v.verified and not d.ok, what
@@ -89,3 +89,10 @@ def test_encrypted_frames_and_nothing_that_names_a_device():
     assert level == Level.CONFIRMED and d.payload == Payload.ENCRYPTED and d.fields["encrypted_frames"] == 1 and d.fields["networks"] == 1
     assert set(d.fields) - {"fc_hz"} == {"frames", "frames_ok", "rates", "frame_kinds", "frame_octets", "networks", "encrypted_frames"}
     assert "4321" not in (d.evidence + v.evidence).lower() and str(0x4321) not in str(d.fields)
+
+
+def test_a_cut_without_a_quiet_part_and_a_frame_alone_in_its_box():
+    rng = np.random.default_rng(3)
+    x = np.concatenate([_wave(sy.frame_text("addressed", 0x142A, rng, 40)) for _ in range(3)]).astype(np.complex64)
+    v, d, level = _run(Case(add_noise(x, 400e3, 50e3, 20.0, rng), 400e3, 915.5e6, 50e3))
+    assert d.fields["frames_ok"] == 3 and level == Level.CONFIRMED

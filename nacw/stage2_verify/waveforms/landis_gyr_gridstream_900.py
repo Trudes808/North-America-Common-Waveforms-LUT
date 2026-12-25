@@ -4,10 +4,10 @@ published subtype, and a length that ends with the packet, every octet framed by
 Stage-2 verifier (conventions in nacw/stage2_verify/base.py) on the packet engine nacw/core/dsp/fsk_packets.py.
 
   search(st)     windows of SYNC = 40 bits inside the bursts within MAX_ERR of one of PATTERNS (the end of the preamble, 0x00, then 0xFF or 10 or 11 bits of idle line, then 0x2A); the subtype exact; the
-                 length puts the end within END_SLACK of the burst's; at most a tenth of the start and stop bits of the whole frame wrong
+                 length puts the end within END_SLACK of the burst's (or before it, when the burst goes on: H is then not counted); at most a tenth of the start and stop bits of the whole frame wrong
   VERIFIER       the weaker of two bounds, k frames of different content:
-    random bits            (N p)^k / k!, N windows x places x rates; p = (MAX_ERR + 1) 3 V(40, e) / 2^40 x 3 / 2^8 x H x V(2n, f) / 2^2n, e and f the frame's own errors, n its octets
-    another 8N1 2-FSK      its preamble and every start and stop bit fit for free, its header is the same in every packet: (MAX_ERR + 1) 3 V(24, e) / 2^24 x 3 / 2^8 once, H for every frame
+    random bits            (N p)^k / k!, N windows x places x rates; p = 2 (MAX_ERR + 1) 3 V(40, e) / 2^40 x 3 / 2^8 x H x V(2n, f) / 2^2n, e and f the frame's own errors, n its octets
+    another 8N1 2-FSK      its preamble and every start and stop bit fit for free, its header is the same in every packet: (MAX_ERR + 1) 3 V(24, e) / 2^24 x 3 / 2^8 once, H for every frame whose end fits
 H = 6 / 2^8: six lengths are allowed and the length is read as one octet of chance (it has two in most frames).
 
 The meters hop on a 100 kHz raster and no box need be drawn on a burst, so file mode also runs this over every channel of the raster (pipeline/emitters._hopped).
@@ -51,8 +51,8 @@ def states(X, nv, fs: float) -> list[pk.State]:
     return [pk.state(X, nv, fs, p) for p in PLANS]
 
 
-def random_log10_p(e: int, n: int, f: int) -> float:
-    return math.log10((MAX_ERR + 1) * len(PATTERNS)) + _tail(SYNC, e) + LOG10_SUB + LOG10_H + _tail(2 * n, f)
+def random_log10_p(e: int, n: int, f: int, fits: bool = True) -> float:
+    return math.log10(2 * (MAX_ERR + 1) * len(PATTERNS)) + _tail(SYNC, e) + LOG10_SUB + (LOG10_H if fits else 0.0) + _tail(2 * n, f)
 
 
 def other_log10_p(e: int) -> float:
@@ -82,8 +82,8 @@ def _search(st: pk.State) -> list[list[dict]]:
         m, n = st.plan.mode(h["mode"]), sum(lay)
         start = h["sample"] + (SYNC - 10) * m.sps
         left = (int(st.end[r][h["burst"]]) - start) / m.sps / 10 - n
-        if END_SLACK[0] <= left <= END_SLACK[1]:
-            h.update(st=st, start=start, before=lay[0], n=n, head_err=int((b != PATTERNS[h["pat"]])[SYNC - 30:].sum()))
+        if left >= END_SLACK[0]:                               # a burst that goes on (a cut with no quiet part, another sender behind it) says nothing about the length
+            h.update(st=st, fits=bool(left <= END_SLACK[1]), start=start, before=lay[0], n=n, head_err=int((b != PATTERNS[h["pat"]])[SYNC - 30:].sum()))
             good.append((r, h))
     for (r, h), v in zip(good, pk.read(st, [(r, h["mode"], h["start"], 10 * h["n"]) for r, h in good])):
         d, bad = gs.octets(np.nan_to_num(v) > 0)
@@ -99,7 +99,7 @@ def frame_event(r: int, h: dict, fc: float, **kw):
     st = h["st"]
     m = st.plan.mode(h["mode"])
     return span_event(h["sample"] / st.fs, (h["start"] + 10 * h["n"] * m.sps) / st.fs, fc + st.carrier(r, h["mode"], h["burst"]), WIDTH_HZ[h["mode"]], kw.pop("kind", "frame"),
-                      log10_p=random_log10_p(h["n_err"], h["n"], h["bad"]), group=hash(h["octets"]), stats={"n_err": h["n_err"], "head_err": h["head_err"], **kw.pop("stats", {})}, **kw)
+                      log10_p=random_log10_p(h["n_err"], h["n"], h["bad"], h["fits"]), group=hash(h["octets"]), stats={"n_err": h["n_err"], "head_err": h["head_err"], "fits": h["fits"], **kw.pop("stats", {})}, **kw)
 
 
 def distinct(events: list) -> list:
@@ -110,7 +110,7 @@ def bound_of(events: list, size: dict) -> float | None:
     es = distinct(events)
     if not es:
         return None
-    return max(poisson_bound([e.log10_p for e in es], float(size.get("n", 1))), other_log10_p(min(int(e.stats.get("head_err", MAX_ERR)) for e in es)) + len(es) * LOG10_H)
+    return max(poisson_bound([e.log10_p for e in es], float(size.get("n", 1))), other_log10_p(min(int(e.stats.get("head_err", MAX_ERR)) for e in es)) + sum(bool(e.stats.get("fits")) for e in es) * LOG10_H)
 
 
 class GridstreamVerifier(fr.DeviceRows, Verifier):
@@ -123,7 +123,7 @@ class GridstreamVerifier(fr.DeviceRows, Verifier):
     centre_rule = "box"
     min_snr_db = 0.0
     min_duration_s = 0.0
-    signature = (f"the 40 bits before a Gridstream frame's subtype (preamble, 0x00, 0xFF or idle line, 0x2A; <= {MAX_ERR} wrong), a published subtype, a length that ends with the packet and the start "
+    signature = (f"the 40 bits before a Gridstream frame's subtype (preamble, 0x00, 0xFF or idle line, 0x2A; <= {MAX_ERR} wrong), a published subtype, a length inside the packet and the start "
                  "and stop bits of every octet (<= 10 % wrong), 2-FSK at 9600, 19200 or 38400 bit/s")
     false_alarm = ("the weaker of (N p)^k / k! for random bits and, for another radio that sends 8N1 characters after an alternating preamble, the 24 + 6.4 header bits once and 6 / 2^8 for each "
                    "frame's length; frames of equal content count once")
@@ -154,7 +154,7 @@ class GridstreamVerifier(fr.DeviceRows, Verifier):
         if hits:
             meas["deviation_hz"] = round(float(np.median([h["dev_hz"] for h in hits])))
             bits, bad = 2 * sum(h["n"] for h in hits), sum(h["bad"] for h in hits)
-            ev = (f"{len(hits)} Gridstream frames (" + ", ".join(f"{k} x{c}" for k, c in meas["rates"].items()) + f"): sync, type and subtype, length at the packet's end, {bits - bad} of {bits} "
+            ev = (f"{len(hits)} Gridstream frames (" + ", ".join(f"{k} x{c}" for k, c in meas["rates"].items()) + f"): sync, type and subtype, length ({sum(h['fits'] for h in hits)} at the packet's end), {bits - bad} of {bits} "
                   f"start and stop bits right, {size['n']} windows, log10 Pfa {pfa:.1f}")
         else:
             ev = f"no Gridstream frame in {max(len(st.start[r]) for st in sts)} bursts"

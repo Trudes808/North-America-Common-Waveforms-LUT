@@ -57,8 +57,9 @@ def decode(handoff: dict, fc: float) -> DemodResult:
     d.fields.update({"frames": len(hits), "frames_ok": d.n_ok, "rates": dict(rates), "frame_kinds": dict(kinds), "frame_octets": dict(lengths), "networks": len(set(good)), "encrypted_frames": locked})
     tail = f"; {d.n_ok} of {len(starts)} frames pass the CRC-16 with a published or shared start value ({d.integrity_bits:.0f} bits)"
     d.evidence = (f"{len(hits)} Gridstream frames (" + ", ".join(f"{k} x{v}" for k, v in kinds.items()) + ")" + tail) if hits else "no Gridstream frame"
+    d.variant = "Gridstream" if hits else ""
     if d.ok:
-        d.variant, d.depth = "Gridstream", "D3"
+        d.depth = "D3"
         if locked:
             d.payload, d.encryption, d.depth = Payload.ENCRYPTED, f"subtype 0xD2 with control octet 0x52 in {locked} of {len(hits)} frames", "D4"
         elif set(kinds) == {"broadcast"}:
@@ -85,6 +86,7 @@ class Gridstream(fr.DeviceDemodRows, Demodulator):
     encryption = "subtype 0xD2 with control octet 0x52 (rtl_433)"
     sources = ("rtl_433 src/devices/gridstream.c",)
     evidence_form = "events"
+    names_variant = True                      # the verified signature names the format; the check only confirms it
     occupied_hz = s2.VERIFIER.occupied_hz
     stage2 = s2.VERIFIER
     row_bytes_factor = s2.VERIFIER.row_bytes_factor
