@@ -77,3 +77,13 @@ def test_an_unmodulated_carrier_is_not_voice():
 @pytest.mark.parametrize("snr", (8.0, 12.0))
 def test_most_transmissions_verify(snr):
     assert sum(V.verify(emission(tx.SYNTH.case(np.random.default_rng(s), snr))).verified for s in range(20)) >= 18
+
+
+def test_the_next_channel_s_carrier_is_not_this_one_s():
+    """A strong voice channel 12.5 kHz away (the weather station of a recording verified on both its neighbours), and a weather channel's own carrier."""
+    for seed in range(6):
+        c = tx.SYNTH.case(np.random.default_rng(seed), 25.0, f_off_hz=0.0)
+        y = c.iq * np.exp(2j * np.pi * 12.5e3 * np.arange(len(c.iq)) / c.fs)
+        assert not V.verify_iq(y.astype(np.complex64), c.fs, 155e6).verified
+        if V.verify_iq(c.iq, c.fs, 155e6).verified:
+            assert "weather" in V.verify_iq(c.iq, c.fs, 162.55e6).evidence

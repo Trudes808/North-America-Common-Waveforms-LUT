@@ -19,6 +19,7 @@ from ._util import fft_len, fft_of
 HALF_HZ = 8.0e3                       # the channel: 5 kHz of deviation and 3 kHz of audio (16K0F3E)
 NOISE_HZ = 14.5e3                     # the noise is read inside this, beside the channel
 AUDIO_HZ = 4.5e3
+OFF_HZ = 7.0e3                        # a carrier farther from the centre belongs to the next channel (12.5 kHz away)
 GROUP_HZ = 100.0
 TRACK_S = 5e-3
 ON_DB, FADE_DB = 4.0, 17.0            # keyed: this far above the noise of the channel, and no more than this below the row's level
@@ -72,7 +73,7 @@ def nbfm_rows(X, fs: float, min_s: float = 0.1, gap_s: float = 0.04, half_hz: fl
     g, P = _groups(S.real ** 2 + S.imag ** 2, f, GROUP_HZ, reach)
     P = P / (N * fs)                                                   # power per Hz
     n0 = np.percentile(P, 10, axis=1)
-    ex = np.maximum(P - 2 * n0[:, None], 0.0) * (np.abs(g) <= reach - 2e3)
+    ex = np.maximum(P - 2 * n0[:, None], 0.0) * (np.abs(g) <= OFF_HZ + 1e3)
     fc = (ex * g).sum(axis=1) / np.maximum(ex.sum(axis=1), 1e-300)
     k0 = np.round(fc / df).astype(np.int64)
     M = fft_len(int(math.ceil(3 * half_hz / df)))
@@ -124,8 +125,10 @@ def nbfm_rows(X, fs: float, min_s: float = 0.1, gap_s: float = 0.04, half_hz: fl
     K += K % 2
     h = np.clip((1.05 * audio_hz - np.arange(K // 2 + 1) * dfa) / (0.1 * audio_hz), 0, 1).astype(np.float32)
     A = F.irfft(D[:, : K // 2 + 1] * xp.asarray(h), K, axis=1) * np.float32(K / nf)
-    dc = to_host(dc)
-    return NbfmRows(row, a0 / fy, a1 / fy, k0[row] * df + dc, np.array(cnr), np.array(kurt), A[:, : int(n / nf * K)].astype(xp.float32), K * dfa)
+    carrier = k0[row] * df + to_host(dc)
+    near = np.flatnonzero(np.abs(carrier) <= OFF_HZ)
+    A = A[:, : int(n / nf * K)].astype(xp.float32)
+    return NbfmRows(row[near], a0[near] / fy, a1[near] / fy, carrier[near], np.array(cnr)[near], np.array(kurt)[near], A if len(near) == R else A[xp.asarray(near)], K * dfa)
 
 
 def deviation(a: NbfmRows) -> np.ndarray:

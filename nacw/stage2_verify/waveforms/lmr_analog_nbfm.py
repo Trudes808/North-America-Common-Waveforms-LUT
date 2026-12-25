@@ -135,7 +135,10 @@ class LmrAnalogNbfmVerifier(Verifier):
         a, v, dev = search(X, fs)
         per = [[] for _ in fcs]
         for s in range(len(a)):
-            per[int(a.row[s])].append((s, measure(a, v, dev, s)))
+            m = measure(a, v, dev, s)
+            if min(abs(fcs[int(a.row[s])] + a.carrier[s] - c) for c in NWR_CHANNELS_HZ) <= NWR_GUARD_HZ:
+                m["fails"].append("a weather channel's carrier")
+            per[int(a.row[s])].append((s, m))
         return [self._result(fc, q, a) for fc, q in zip(fcs, per)]
 
     def _result(self, fc, found, a):
