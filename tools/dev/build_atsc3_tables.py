@@ -78,6 +78,7 @@ def read(gr: Path) -> dict:
         "bch_short": [numbers(b) for b in bch[:12]],
         "carriers": rows(braces(par, "carriers_table")), "preamble_dx": numbers(braces(par, "preamble_dx_table")),
         "preamble_boost_db": numbers(braces(par, "preamble_power_table")), "preamble_cells": rows(braces(par, "preamble_cells_table")),
+        "scattered_boost_db": rows(braces(pil, "scattered_power_table")),
         "continual_pilots": {n: numbers(braces(pil, f"continual_pilot_table_{n}")) for n in ("8K", "16K", "32K")},
         "fi_perm": {"8K": [numbers(braces(fi, "bitperm8keven")), numbers(braces(fi, "bitperm8kodd"))],
                     "16K": [numbers(braces(fi, "bitperm16keven")), numbers(braces(fi, "bitperm16kodd"))],
@@ -135,7 +136,7 @@ def main(argv=None) -> int:
         if missing:
             print("NOT in the second source:", ", ".join(missing))
     t = {"source": "gr-atsc3 (numbers only) and US patents 10,554,222 / 11,239,861 / 10,158,518; made by tools/dev/build_atsc3_tables.py",
-         "single_source": ["min_time_ms", "carriers", "preamble_dx", "preamble_boost_db", "preamble_cells", "continual_pilots", "fi_perm", "qam_quadrant", "bch_short", "pn_seed of minor versions 1-7 and of major version 1"], **t}
+         "single_source": ["min_time_ms", "carriers", "preamble_dx", "preamble_boost_db", "preamble_cells", "scattered_boost_db", "continual_pilots", "fi_perm", "qam_quadrant", "bch_short", "pn_seed of minor versions 1-7 and of major version 1"], **t}
     s = json.dumps(t, separators=(",", ":")).replace('],"', '],\n"') + "\n"
     if a.check:
         ok = OUT.read_text() == s

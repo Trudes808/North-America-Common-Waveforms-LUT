@@ -52,7 +52,7 @@ LEDGER_VERSION = "nacw ledger 1 (phase 4S)"
 IDENTITY_FIELDS = ("pci", "nid1", "nid2", "duplex", "dl_bandwidth_rb", "tx_ports",          # LTE cell
                    "pi", "callsign", "pi_codes", "pty", "pty_name", "ps",                    # RDS station (PS: its name)
                    "call_sign", "short_name", "universal_short_name", "facility_id", "country",  # HD Radio SIS station identity
-                   "tsid", "tvct_tsid", "virtual_channels",                                  # ATSC transport and its PSIP channels
+                   "tsid", "tvct_tsid", "virtual_channels", "bsid",                            # ATSC transport and its PSIP channels
                    "sender", "originator",                                                   # SAME: the station sending (not the message)
                    "nac", "wacn", "system_id", "rfss_id", "site_id",                         # P25 system
                    "colour_code", "colour_codes",                                            # DMR
@@ -68,7 +68,7 @@ IDENTITY_FIELDS = ("pci", "nid1", "nid2", "duplex", "dl_bandwidth_rb", "tx_ports
 # the 700 MHz capture 58 such pieces were parked as unknowns, each measured and tried). The channel itself (what spot
 # checks, co-resident probes and merge-on-verify use) stays the verifier's. Unlicensed channels (Wi-Fi) are not here:
 # Bluetooth, 802.15.4 and other bursts share them (the 15 % rule, Tolerances.channel_min_frac, keeps those apart).
-CARRIER_MAX_HZ = {"lte_downlink": 20.0e6, "nr_fr1_dl": 100.0e6, "atsc_tv": 6.0e6}
+CARRIER_MAX_HZ = {"lte_downlink": 20.0e6, "nr_fr1_dl": 100.0e6, "atsc_tv": 6.0e6, "atsc3_tv": 6.0e6}
 CARRIER_EDGE_FRAC = 0.03       # a carrier's box spills past its occupied band by a bin or two and flickers: this share of slack
 
 

@@ -9,7 +9,8 @@ labels (docs/dev/reports, phase 10W): with the band handed over, the same stages
 `find_emitters` closes the gap after the ladder. Where the boxes cover a channel for at least MIN_ON of the analysed time
 and no track of its own settled it, the waveforms of the records of that band are run on the channel itself:
 
-  * raster (FM stations, ATSC channels, NOAA): every raster channel that is mostly covered; an FM channel also has to be a
+  * raster (FM stations, ATSC channels, NOAA): every raster channel that is mostly covered (for ATSC 3.0, whose bootstrap shows 20 dB below the noise, any TV
+    channel a box touches, over all of the recording: `_atsc3`); an FM channel also has to be a
     peak of the spectrum, because a strong station's skirts carry its own pilot 200 to 400 kHz away;
   * peaks (P25 of both phases and modulations, DMR, NXDN, System Fusion, D-STAR, APRS, AIS, land-mobile FM voice, FLEX, POCSAG, ACARS, VDL2, air-band voice): narrow peaks of the averaged spectrum inside the boxes;
   * pulses (DME, secondary radar, UAT; `_pulsed`): their fixed channels inside any box, however briefly it lasted;
@@ -56,7 +57,7 @@ STEP_BINS = 8                 # the widest step the detector draws a narrow emis
 HOW_EMITTER = "emitters"      # a box labelled from the emitters inside it
 HOW_PIECE = "piece of an emitter"
 
-RASTER = {"fm_broadcast": (200e3, 87.9e6), "atsc_tv": None, "noaa_weather_radio": (25e3, 162.4e6)}
+RASTER = {"fm_broadcast": (200e3, 87.9e6), "atsc_tv": None, "atsc3_tv": None, "noaa_weather_radio": (25e3, 162.4e6)}
 PEAKS = ("p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "dmr", "nxdn", "ysf_c4fm", "dstar", "aprs_ax25_1200", "ais", "lmr_analog_nbfm", "flex", "pocsag", "acars_vhf",
          "vdl2_136975", "air_band_voice")
 RIDERS = ("mdc1200",)          # bursts inside another waveform's transmissions: searched on the narrow peaks too, and what they are found on is searched on (file mode)
@@ -65,12 +66,12 @@ AIR = ("acars_vhf", "vdl2_136975", "air_band_voice")
 PULSED = {"mode_s_adsb_1090": (1090e6,), "ssr_mode_ac_reply_1090": (1090e6,), "ssr_interrogation_1030": (1030e6,), "uat_978": (978e6,), "uat_978_ground_uplink": (978e6,),
           "dme": tuple(float(f) for f in range(962_000_000, 1_213_000_001, 1_000_000))}      # microseconds now and then on fixed channels (_pulsed)
 PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
-ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
-BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
+ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
+BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
         "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3,
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "mode_s_adsb_1090": 2.6e6,
         "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
-CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6}      # the box width handed to the stages (else BAND)
+CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6, "atsc3_tv": 5.8e6}      # the box width handed to the stages (else BAND)
 FM_PEAK_DB = 0.0              # an FM channel is searched where it is no weaker than both neighbours 200 kHz away
 FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger may be that station's, in its skirts: the programmes decide
 FM_PROGRAMME_S = 1.0          # over this much of the recording (the live loop's last window)
@@ -304,8 +305,8 @@ def _judge(w: str, v, d, tried: float, entry: dict, fc: float, source: str = "se
                    v.evidence, d.variant if d is not None and (d.ok or getattr(registry.demodulator(w), "names_variant", False)) else "", int(max(tried, 1)), v, d)
 
 
-def _run(w: str, capiq, centres: list[float], entry: dict, sources: dict | None = None, cuts: dict | None = None) -> list[Emitter]:
-    """The waveform's two stages on each channel (batched as the grouped ladder batches), judged with len(centres) tried.
+def _run(w: str, capiq, centres: list[float], entry: dict, sources: dict | None = None, cuts: dict | None = None, tried: int = 0) -> list[Emitter]:
+    """The waveform's two stages on each channel (batched as the grouped ladder batches), judged with len(centres) tried (or `tried`, when the channels come in parts).
     `sources`: where a centre's channel is cut from (_narrow_sources), else the capture. `cuts`: what earlier waveforms cut at the same centres of the same sources
     ({(source, centre): {Emission.cut_key: cut}}; wave 3E): the waveforms that ask for the same band get the same samples without another transform of the source."""
     from .grouped import run_stages_many
@@ -322,7 +323,7 @@ def _run(w: str, capiq, centres: list[float], entry: dict, sources: dict | None 
         for e in ems:
             cuts.setdefault((id(e.source), e.fc), {}).update({k: c for k, c in e.cache.items() if isinstance(k, tuple) and k[0] == "extract"})
     for f, (v, d) in zip(centres, results):
-        e = _judge(w, v, d, len(centres), entry, f)
+        e = _judge(w, v, d, tried or len(centres), entry, f)
         if e is not None:
             out.append(e)
     return out
@@ -659,6 +660,24 @@ def _nbiot(capiq, lte: list[Emitter]) -> list[Emitter]:
     return out
 
 
+ATSC3_AT_ONCE = 8             # TV channels cut from the whole recording in one pass (60 to 100 MB each)
+
+
+def _atsc3(capiq, tracks: list, entry_of, known: list[Emitter]) -> list[Emitter]:
+    """ATSC 3.0 on every TV channel a detector box touches and no television station holds, over all of the recording (a frame lasts up to 5 s): wave 3F."""
+    from ..stage2_verify.waveforms.atsc_tv import CHANNEL_CENTRES_HZ
+    cs = [f for f in CHANNEL_CENTRES_HZ if abs(f - capiq.fc) + 3e6 <= 0.5 * capiq.rate and any(min(t.f_hi, f + 2.8e6) > max(t.f_lo, f - 2.8e6) for t in tracks)
+          and not any(e.waveform in ("atsc_tv", "atsc3_tv") and abs(e.fc - f) < 1e6 for e in known)]
+    long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
+    out = []
+    for i in range(0, len(cs), ATSC3_AT_ONCE):
+        here = cs[i: i + ATSC3_AT_ONCE]
+        out += _run("atsc3_tv", long, here, {}, tried=len(cs))
+    for e in out:
+        e.entry = entry_of(e.fc)
+    return out
+
+
 def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed, pool=None) -> tuple[list[Emitter], Spectrum | None]:
     """Every always-on emitter the ladder settled, and those found by searching the channels the detector's boxes cover
     (module docstring). Results of the traffic waveforms (P25, DMR, paging) are added to `pool`, so that each box over
@@ -705,6 +724,8 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
         for e in _run("atsc_tv", capiq, cs, {}):
             e.entry = entry_of("atsc_tv")(e.fc)
             found.append(e)
+    if "atsc3_tv" in by_wave:
+        found += _atsc3(capiq, tracks, entry_of("atsc3_tv"), known + found)
     if "noaa_weather_radio" in by_wave:
         step, off = RASTER["noaa_weather_radio"]
         found += _run("noaa_weather_radio", capiq, [off + k * step for k in range(7) if cover.fraction(off + k * step - 8e3, off + k * step + 8e3) >= MIN_COVER
@@ -770,6 +791,35 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
 
 
 # ------------------------------------------------------------------------------------------------ labels
+def in_channel_share(e: Emitter) -> float | None:
+    """The part of its channel's power that is a station's own, for one that is searched for below the noise and is flat over its channel (ATSC 3.0): from the SNR of its
+    pilots, else of its bootstraps, or from the coherence of its cyclic prefix. None for every other waveform."""
+    if e.waveform != "atsc3_tv":
+        return None
+    m, f = getattr(e.v, "measurements", None) or {}, getattr(e.d, "fields", None) or {}
+    for c in m.get("channels") or []:                     # several stations in one result: this one's figures
+        if abs(float(c.get("fc_hz", 0.0)) - e.fc) < 1e3:
+            m = c
+    if m.get("path") == "body" and m.get("coherence"):
+        return float(m["coherence"])
+    snr = [float(x) for x in (m.get("snr_db"), None if f.get("channels") else f.get("snr_db")) if x is not None]
+    return 1.0 - 1.0 / (1.0 + 10 ** (max(snr) / 10)) if snr else None
+
+
+def makes(sp: Spectrum | None, e: Emitter, lo: float, hi: float) -> bool:
+    """Can [lo, hi] show this emitter? A station below the noise draws no box: the receiver's DC spur or a carrier line in its channel is not a piece of it. It must hold
+    ENERGY_SHARE of the power there above the channel's noise (wave 3F)."""
+    q = in_channel_share(e)
+    if q is None or sp is None:
+        return True
+    a, b = sp.index(e.f_lo + 0.3e6), sp.index(e.f_hi - 0.3e6)
+    level = float(np.median(sp.P[a:b])) if b > a else 0.0        # station and noise together, a bin
+    lo, hi = max(lo, e.f_lo), min(hi, e.f_hi)
+    if hi <= lo or level <= 0:
+        return True
+    return q * level >= ENERGY_SHARE * (10 ** (sp.mean_db(lo, hi) / 10) - (1.0 - q) * level)
+
+
 def _by_record(emitters: list[Emitter], lo: float, hi: float) -> dict:
     out: dict = {}
     for e in emitters:
@@ -798,7 +848,7 @@ def explain(sp: Spectrum, emitters: list[Emitter], lo: float, hi: float, step_hz
     record does. `stations`: always-on emitters need not fill it (a track merged over the FM band is its stations'; what each of its boxes
     is, keep_inside decides)."""
     best = None
-    for (lab, eid), es in _by_record(emitters, lo, hi).items():
+    for (lab, eid), es in _by_record([e for e in emitters if makes(sp, e, lo, hi)], lo, hi).items():
         for lv in (Level.CONFIRMED, Level.VERIFIED):
             at = [e for e in es if e.level >= lv]
             sh = sp.share(lo, hi, [(e.f_lo, e.f_hi) for e in at]) if at else 0.0
@@ -873,7 +923,7 @@ def carriers_of(es: list[Emitter], lo: float, hi: float, step_hz: float, pad_hz:
     return None
 
 
-def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, library: dict) -> int:
+def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, library: dict, sp: Spectrum | None = None) -> int:
     """A label a box only inherits from its track holds where the emitter is, not wherever the track is (phase 11A). A track can be far
     wider than its emitter: a merged box over 851 to 884 MHz verified by the NR carrier at 869.0 to 883.6 MHz had written "cellular
     downlink confirmed" on 832 boxes below 869 MHz. So an inherited label is taken back to an open detection when
@@ -905,7 +955,7 @@ def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, 
             if ok and b.how == HOW_INHERITED[0] and tid not in settled:
                 es = [e for e in emitters or [] if e.entry.get("id") == b.entry and e.f_hi > t_lo and e.f_lo < t_hi]
                 here = carriers_of(_whole_stations(es), lo, hi, STEP_BINS * col, col)
-                ok = not es or here is not None
+                ok = (not es or here is not None) and (here is None or any(makes(sp, e, lo, hi) for e in here[1]))
                 if here is not None and b.level >= Level.VERIFIED:
                     bs[i] = _of_its_carrier(b, *here, lift=tid in joint)
                     n += (bs[i].level, bs[i].waveform) != (b.level, b.waveform)
@@ -965,7 +1015,7 @@ def label_boxes_from(by_tid: dict, emitters: list[Emitter], sp: Spectrum | None)
             if b.level > Level.DETECTED:
                 continue
             lo, hi = float(b.region.f_lo), float(b.region.f_hi)
-            piece = max((e for e in always if min(e.f_hi, hi) - max(e.f_lo, lo) >= PIECE_COVER * (hi - lo)),
+            piece = max((e for e in always if min(e.f_hi, hi) - max(e.f_lo, lo) >= PIECE_COVER * (hi - lo) and makes(sp, e, lo, hi)),
                         key=lambda e: (int(e.level), min(e.f_hi, hi) - max(e.f_lo, lo)), default=None)
             if piece is not None:
                 lab, eid, lv, how = piece.label, piece.entry.get("id", ""), Level.CANDIDATE, HOW_PIECE
