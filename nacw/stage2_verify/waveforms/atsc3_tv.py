@@ -22,15 +22,19 @@ import numpy as np
 
 from ...core.atsc3 import body, bootstrap as boot
 from ...core.atsc3.preamble import structure
-from ...core.atsc3.tables import BANDWIDTHS, FFT_NAMES, FS, GUARDS, min_time_ms
+from ...core.atsc3.tables import BANDWIDTHS, CENTRE_RULE, CHANNEL_HZ, FFT_NAMES, FS, GUARDS, TV_CHANNELS_HZ, min_time_ms
 from ...core.backend import xp_of
 from ...core.events import span_event
 from ..base import Verifier
-from .atsc_tv import CENTRE_RULE, CHANNEL_CENTRES_HZ, CHANNEL_HZ
 
 WAVEFORM_ID = "atsc3_tv"
 MAX_WINDOW_S = 1.05
 MIN_WINDOW_S = 0.004
+
+
+def search(x, fs: float) -> list[dict]:
+    """The bootstraps of every row of (B, N) (bootstrap.search); the demodulator calls it when no verifier ran."""
+    return boot.search(x, fs)
 
 
 def describe(found: list) -> dict:
@@ -78,7 +82,7 @@ class Atsc3TvVerifier(Verifier):
     def centres(self, em, cand=None):
         """As atsc_tv: the TV channels the box covers by at least half a channel, nearest first."""
         lo, hi = em.fc - 0.5 * em.bw, em.fc + 0.5 * em.bw
-        cov = [c for c in CHANNEL_CENTRES_HZ if min(hi, c + 3e6) - max(lo, c - 3e6) >= 3e6]
+        cov = [c for c in TV_CHANNELS_HZ if min(hi, c + 3e6) - max(lo, c - 3e6) >= 3e6]
         return sorted(cov, key=lambda c: abs(c - em.fc))
 
     def channel_summary(self, r):
@@ -119,7 +123,7 @@ class Atsc3TvVerifier(Verifier):
         return self._search(iq[None, : int(MAX_WINDOW_S * fs)], fs, [fc])[0]
 
     def _search(self, x, fs, fcs):
-        found = boot.search(x, fs)
+        found = search(x, fs)
         rest = [i for i, r in enumerate(found) if not r["found"]]
         bodies: dict = {}
         if rest:

@@ -213,7 +213,7 @@ class Atsc3Tv(Demodulator):
             if h is not None and "bootstraps" in h:
                 marks.append(list(h["bootstraps"]))
             else:
-                r = boot.search(x[b: b + 1], fs)[0]
+                r = s2.search(x[b: b + 1], fs)[0]
                 marks.append([(u.t, u.cfo_hz, u.fields["preamble_structure"], u.log10_p) for u in r["found"]])
         stas = [stations(m, x.shape[1] / fs) for m in marks]
         res = decode(x, fs, stas)
@@ -243,7 +243,7 @@ class Atsc3Tv(Demodulator):
         d.fields["l1_basic_frames"] = sum(k == "L1-Basic" for _, k, _ in r["blocks"]) if not r["combined"] else 0
         if r["combined"]:
             d.fields["frames_combined"] = r["combined"]
-        d.depth, d.payload = "D2", Payload.NOT_ATTEMPTED
+        d.depth, d.payload = "D2", Payload.UNKNOWN                    # no PLP is decoded
         d.encryption = "not read (signalled above the physical layer)"
         f = d.fields
         s = f["first_subframe"]

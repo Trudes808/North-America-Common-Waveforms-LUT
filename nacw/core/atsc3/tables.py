@@ -11,6 +11,10 @@ import numpy as np
 FS_BOOT = 6.144e6                    # A/321: 2048 x 3 kHz
 FS = 6.912e6                         # A/322: 0.384 MHz x (16 + bsr_coefficient 2), the only rate used for 6 MHz channels
 GUARDS = (192, 384, 512, 768, 1024, 1536, 2048, 2432, 3072, 3648, 4096, 4864)          # GI1 .. GI12, samples at FS
+# US television channel centres after the repack (47 CFR 73.603): 2-4, 5-6, 7-13, 14-36; and the box rule built on them
+TV_CHANNELS_HZ = tuple([57e6 + 6e6 * i for i in range(3)] + [79e6, 85e6] + [177e6 + 6e6 * i for i in range(7)] + [473e6 + 6e6 * i for i in range(23)])
+CHANNEL_HZ = 6.0e6
+CENTRE_RULE = "set:" + ",".join(f"{f:.0f}" for f in TV_CHANNELS_HZ) + ":1.5e6"
 FFTS = (8192, 16384, 32768)
 FFT_NAMES = ("8K", "16K", "32K")
 PILOT_PATTERNS = tuple(f"SP{a}_{b}" for a in (3, 4, 6, 8, 12, 16, 24, 32) for b in (2, 4))

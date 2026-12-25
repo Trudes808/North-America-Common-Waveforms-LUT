@@ -98,6 +98,15 @@ def test_every_l1_mode(detail, mode):
 
 
 # ================================================================================ bootstrap
+def test_the_channel_plan_is_the_one_of_atsc_1():
+    from nacw.core.library import load_library
+    from nacw.stage2_verify.waveforms import atsc_tv
+    assert T.TV_CHANNELS_HZ == atsc_tv.CHANNEL_CENTRES_HZ and T.CENTRE_RULE == atsc_tv.CENTRE_RULE
+    ras = next(e for e in load_library()["entries"] if e["id"] == "atsc3_tv")["raster"]
+    for f in T.TV_CHANNELS_HZ:                                                      # every channel is on the record's raster
+        assert any((f - o) % 6e6 == 0 for o in [ras["offset_hz"], *ras["more_offsets_hz"]]), f
+
+
 def test_shifts_are_gray_coded():
     s = [boot.shift_of(b) for b in range(256)]
     assert len(set(s)) == 256 and {v % 8 for v in s} == {4} and s == [tx.gray_shift(b) for b in range(256)]
