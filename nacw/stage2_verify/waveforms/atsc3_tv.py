@@ -69,7 +69,7 @@ class Atsc3TvVerifier(Verifier):
     occupied_hz = CHANNEL_HZ
     signature = ("four bootstrap symbols of 0.5 ms (Zadoff-Chu root 137 x pseudo-noise on 1498 carriers of 3 kHz, C-A-B / B-C-A repeats, cyclic shifts of 4 + 8 j "
                  "samples), or the cyclic prefix of OFDM symbols of 8192 / 16384 / 32768 samples at 6.912 MSps with guard intervals GI1 to GI12")
-    false_alarm = ("bootstrap: P(sum of four unit exponentials > s) x samples x 14 frequencies x 256^3 shifts, D = 2250 numbers a symbol, best bootstrap only; body: "
+    false_alarm = ("bootstrap: P(sum of four unit exponentials > s) x independent places (4.5 million a second) x 8 frequency cells x 256^3 shifts, D = 2250 numbers a symbol, best bootstrap only; body: "
                    "the weaker of exp(-prefix coherence over that of the rest) and exp(-|sum r|^2 / sum |r|^2) over the symbols, x grid starts, x 30 pairs x "
                    "choice of stretches")
     sources = ("ATSC A/321 (bootstrap), A/322 (guard intervals) via gr-atsc3", "US 10,158,518 (bootstrap sequence)")

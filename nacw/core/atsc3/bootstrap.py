@@ -14,7 +14,8 @@ search(x, fs)   (B, N) complex baseband with the 6 MHz channel at 0 Hz ->
 Statistic of one symbol: rho = |<x, s>|^2 / (|x|^2 |s|^2) over its 3072 samples, which hold D = 2250 independent numbers (4.5 MHz x 0.5 ms).
 For noise, or anything that does not know the sequence, P(rho > r) = (1 - r)^(D - 1), so e = -(D - 1) ln(1 - rho) is exponential; the four of a
 bootstrap use different sequences and different samples. For their sum P(e0 + e1 + e2 + e3 > s) = exp(-s) (1 + s + s^2/2 + s^3/6), times
-everything tried: samples x frequencies x 256^3 shifts. One bootstrap carries the bound; that others follow at the frame period is
+everything tried, counted as independent trials (log10_hypotheses): places (one per independent sample of the 4.5 MHz, 4.5 million a
+second) x 8 frequency cells (4 independent in +-3 kHz, doubled) x 256^3 shifts. One bootstrap carries the bound; that others follow at the frame period is
 reported, not counted: a signal that repeats would bring a chance match back in every period.
 """
 from __future__ import annotations
