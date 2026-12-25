@@ -532,6 +532,11 @@ decodes without counting it (LE data with an access address no link may have: `V
 land-mobile or paging carriers (`emitters.PEAKS`), each over less than a tenth of its width: a P25 control channel at 769.2 MHz in a merged box over 734 to 783 MHz stands in
 `contains`, and the box stays the LTE downlink's.
 
+**Pulses are looked for on their channels, not where a box is on (wave 3D).** A DME interrogation is two pulses of 3.5 us, thirty times a second: no column is ever covered by it, and at
+491.52 MSps the box over it is as wide as whatever shares its frame. File mode therefore searches the fixed channels of DME, secondary radar and UAT (`emitters.PULSED`) wherever any box, however
+short, reaches them, over the whole recording, and pays for every channel searched. What it finds stands in `lut_emitters.csv` and in `nacw:emitters` of the boxes over it; a box takes a label
+from it only by its own events. The live loop does not search this way yet: there a pulse waveform is tried on the boxes stage 1 gives it.
+
 **What a ledger label is worth.** The entry ("this channel holds this waveform") carries the level that
 was proven, up to confirmed. A detection that inherits its label from an entry is written as an estimate
 (`~label`, with the entry it came from); only a detection that itself passed a demodulator is written
@@ -563,7 +568,9 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
 3. **Outdoor and roadside**: AIS, ACARS, VDL Mode 2, Mode A/C, DME / TACAN, APRS, NXDN, P25 phase 2 and
    trunking control channels, analog FM with CTCSS / DCS, TPMS, LoRa, Z-Wave, Wi-SUN / smart-meter mesh,
    RFID readers, toll tags, C-V2X. Built so far: `lora_us915`, `nbiot` (on air), `nxdn`, `p25_phase2_tdma_outbound`, `zwave_908`, `wisun_sun_fsk_900` (wave 3C: proven on
-   their test transmitters and negative sets, **not yet seen on air**; capture plan in `docs/dev/reports/2026-12-24_wave3c_lmr_ism900.md`).
+   their test transmitters and negative sets, **not yet seen on air**; capture plan in `docs/dev/reports/2026-12-24_wave3c_lmr_ism900.md`), `dme` (wave 3D: **on air**, aircraft interrogations in
+   stored recordings), `air_band_voice`, `acars_vhf`, `vdl2_136975`, `ssr_mode_ac_reply_1090`, `ssr_interrogation_1030`, `uat_978_ground_uplink` (wave 3D: on their test transmitters and
+   negative sets only; `docs/dev/reports/2026-12-24_wave3d_aviation.md`).
 4. **Site specific**: marine DSC and voice, radars by PRI and pulse width (NEXRAD, ASR, ARSR, TDWR, marine
    S-band), VOR / ILS, AeroMACS, rail (EOT / HOT, ATCS), wireless microphones, ENG links, ATSC 3.0,
    CBRS specifics, drone links and Remote ID, DJI DroneID.

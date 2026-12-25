@@ -33,6 +33,8 @@ requires_fields: [pulse_pair]         # shares 960-1215 MHz with UAT, SSR and TA
 notes: "DME channel 17X replies on 978 MHz (paired with VHF 108.00) and DME test stations use 978 / 979 MHz, so DME pulse pairs
   can share the uat_978 channel (47 CFR 87, https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=87; added 2026-12-19, C047)"
 
+waveforms: [dme]
+
 synth: {kind: dme_pairs, spacing_s: 12.0e-6, pairs_per_s: [100, 3600]}     # C048: TACAN / VORTAC beacons send >= 3600 pp/s (Rec. ITU-R M.2013); was [100, 2700]
 sweep: {default: false}
 

@@ -55,7 +55,7 @@ def occupied(Y: np.ndarray, seconds: float) -> tuple[float, float]:
     return float(k[0]) / seconds, float(k[1]) / seconds
 
 
-def build(out: Path, rate: float, fc: float, seconds: float, snr: float, seed: int = 1, scene=SCENE) -> Path:
+def build(out: Path, rate: float, fc: float, seconds: float, snr: float, seed: int = 1, scene=SCENE, name: str = "wave3c_scene") -> Path:
     rng = np.random.default_rng(seed)
     N = int(round(rate * seconds))
     X = np.zeros(N, dtype=np.complex64)
@@ -84,8 +84,8 @@ def build(out: Path, rate: float, fc: float, seconds: float, snr: float, seed: i
         m = min(1 << 24, N - a)
         x[a: a + m] += (rng.standard_normal(m, dtype=np.float32) + 1j * rng.standard_normal(m, dtype=np.float32)) * np.float32(math.sqrt(0.5))
     out.mkdir(parents=True, exist_ok=True)
-    stem = out / f"wave3c_scene_{(fc - rate / 2) / 1e6:g}-{(fc + rate / 2) / 1e6:g}MHz"
-    scenes.write_sigmf(x, rate, fc, stem, anns, {"argus:synthetic_entry": "wave3c_scene"})
+    stem = out / f"{name}_{(fc - rate / 2) / 1e6:g}-{(fc + rate / 2) / 1e6:g}MHz"
+    scenes.write_sigmf(x, rate, fc, stem, anns, {"argus:synthetic_entry": name})
     Path(str(stem) + ".truth.json").write_text(json.dumps(truth, indent=1))
     return stem
 

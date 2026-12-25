@@ -24,7 +24,10 @@ descriptor:
     duty: {min: 0.0, max: 0.05}
 requires: [channels, bandwidth, temporal]
 
+waveforms: [ssr_interrogation_1030]
+
 synth: {kind: ssr_interrogation, rate_per_s: [50, 400]}
+synth_more: [{kind: transmitter, waveform: ssr_interrogation_1030}]
 sweep: {default: false, antenna_group: low, centers_hz: [1030.0e6], rates_hz: [24.576e6], gain_start_db: 45}
 
 source: "ICAO Annex 10 Vol IV Ch 3 (interrogations at 1030 +-0.2 MHz: P1/P3 pulses 0.8 us, spacing 8 us (Mode A) / 21 us (Mode C); Mode S P1-P2 2.0 +- 0.05 us, P2 leading edge to the P6 sync phase reversal 2.75 us, P6 rising 1.25 us before it (3.1.2.1.5.2.4; corrected 2026-12-19 C034); Mode S P6 16.25 or 30.25 us with DPSK at 4 Mbps)"

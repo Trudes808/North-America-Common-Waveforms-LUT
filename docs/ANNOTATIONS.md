@@ -75,6 +75,19 @@ that is absent has nothing to say.
 
 `argus:decode` and `nacw:track` carry what a demodulator read, for some waveforms device addresses and names; see the phase 20A report before publishing a file.
 
+What the aviation waveforms of wave 3D put there: counts, kinds and codes of ground infrastructure, never what names an aircraft or says something. (The other waveforms: the table in the phase 20A report. `mode_s_adsb_1090`
+and `uat_978` are older and do carry addresses and call signs.)
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `air_band_voice` | channel, carrier offset, seconds keyed, modulation | audio |
+| `ssr_mode_ac_reply_1090` | numbers of replies, of equal ones in a row, of possible altitudes, of SPI | the codes (identity, altitude) |
+| `ssr_interrogation_1030` | numbers by format, to everybody or addressed | the addressed aircraft |
+| `dme` | sender, channel, spacing, pairs a second; the letters a ground beacon keys | - |
+| `acars_vhf` | blocks by kind | registration, flight, label, text |
+| `vdl2_136975` | frames by direction and type | addresses, contents |
+| `uat_978_ground_uplink` | a station's slot, TIS-B site id, UTC coupling; information frames by type | the station's position, contents |
+
 An added emitter region spans the first to the last thing its search found; where a detector's track settled the emitter, that track's boxes; else the
 time searched.
 
