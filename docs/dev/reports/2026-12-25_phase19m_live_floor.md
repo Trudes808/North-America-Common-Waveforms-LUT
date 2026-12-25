@@ -120,3 +120,55 @@ The packet at 2480 MHz is that of the emitter phase 12G heard with nothing conne
 - The two engines still fill gaps with different noise tables, so a borderline label can differ between NumPy and CuPy.
 - The budget still decides what is searched when. A label says what the searches found that ran; on a stream too fast for the machine a new waveform can still delay another's search.
 - The change moves labels at their limits once, both ways: three true entries were lost for four found. They rest on one packet or two, or on a bound close to -4.
+
+## 6. Reviewer's runs
+
+On the head `09d69af` (main `7bd02ad` merged), 2026-12-25. "Before" is main `7bd02ad`.
+
+| suite | GPU | NumPy |
+|---|---|---|
+| fast | 3,302 passed | 2,888 passed, 414 skipped |
+| live list with `tests/test_live_order.py` | 302 passed | 261 passed, 41 skipped |
+| `tests/test_argus_*.py`, `tests/test_annotations.py` | 102 passed | 85 passed, 17 skipped |
+| real captures and wideband looks | 13 passed (device) | 13 passed (batch-numpy) |
+| synthetic set, 243 captures | 1 passed (device) | |
+| complete negative sets and verifier bounds | 4,043 passed, 1 skipped | |
+
+**File mode** is untouched: 23 looks, 30,052 boxes, none changed against the runs of the wave 3F head.
+
+**Live replays, before and after**, device engine, nine looks (the four of section 3 with the largest changes and five others):
+
+| look | frequency | time-only | whole band |
+|---|---|---|---|
+| 2107-2157 MHz | 431 of 1,486 | 221 | 2 |
+| 69-119 MHz | 472 of 1,715 | 0 | 6 |
+| 814-876 MHz (OTA) | 79 of 2,493 | 0 | not run |
+| 3700-3900 MHz | 24 of 253 | not run | 0 |
+| 2387-2487 MHz (OTA) | 17 or 23 of 1,969 | 0 | 0 |
+| 850-900 MHz | 10 of 1,615 | 0 | 0 |
+| X410 2404-2896 MHz | 9 of 2,370 | 5 | 0 |
+| X410 354-846 MHz, real time | 1 of 517 | 11 | 13 |
+| 73-123 MHz | 4 of 641 | 0 | 0 |
+
+- *Entries at verified or better.* Frequency mode: LTE 2125.0 MHz, FM 92.5 and 98.1 MHz and `bluetooth_classic` 2466 MHz are new; P25 851.59 MHz, LE data 2470 MHz and `bluetooth_classic` 2436 MHz are gone, as section 3 says. The other
+  two modes gained and lost none.
+- *Against file mode* (my runs of the wave 3F head): it has LTE 2125.0 MHz verified (-57.5) and FM 92.5 and 98.1 MHz verified, so the three new stations are real; it confirms P25 at 851.5873 MHz with 427 bits, so that lost entry is a real
+  station. Why it does not come back was not traced.
+- *Boxes at verified or confirmed, eight looks, against older file-mode runs:* frequency mode 4,197 before, 4,932 after; of the 735 more, 440 are verified or confirmed in file mode too, 282 are a best guess there (166 of the same name), 11 are open
+  and 2 are named for another waveform. Time-only mode 5,152 before, 5,378 after: 100 more agree, 115 are a best guess of the same name there.
+- *3700-3900 MHz.* The 24 boxes that say 3851.04 MHz now: of the ten with the lowest centres, nine lie wholly inside the carrier of 3809.28 MHz (3799.9 to 3839.75 MHz in file mode), so the carrier named is the wrong one for them. File mode gives boxes there a best guess only.
+- *814-876 MHz (OTA).* 79 boxes at 836.8 MHz lost the best guess `~cellular_uplink_850`; file mode calls them a spur comb.
+
+![2107-2157 MHz, frequency mode, before and after](../../figures/phase19m_aws_frequency_before_after.jpg)
+
+**The same code twice** (three looks, frequency and time-only mode, device engine): every entry and all 5,070 boxes equal, before and after. One difference between two runs was seen all the same: six boxes at 2446 MHz went to the other of
+two confirmed entries on that channel (BR/EDR and LE data) in one of two before-and-after pairs of the 2387-2487 MHz look. Not traced.
+
+**The title claims more than is shown.** With `ieee802154_oqpsk` taken out of its record, the 2387-2487 MHz look (OTA) still changes on this head: 25 of 1,969 boxes in frequency mode (15 on main), and 23 in time-only mode, the same 23 as on
+main. The time-only part therefore has a cause this phase did not touch; it is not the floor. On 69-119 MHz, without `eas_same_afsk`, `air_band_voice`, `atsc_tv` and `atsc3_tv`, nothing changes in either mode, on main as on this head. So
+the floor no longer depends on the order of work, and the two looks of phase 19L's traces are free of it; a label can still depend on what else the library holds in a band where several waveforms share channels. Open.
+
+**Boxes far wider than a channel take its label** (the gate a later box passes too, so not new, but handed-over boxes add to it): in time-only mode on the X410 real-time look, 11 boxes 144 to 323 MHz wide are `~ATSC_TV`, verified, for the
+6 MHz station at 587 MHz inside them (file mode does the same for six); in whole-band mode 13 boxes 0.5 to 2.9 MHz wide carry the DMR channel confirmed at 463.9125 MHz. Their basis says `channel_entry`. Open.
+
+**White noise** through the plug-in's loop on the device engine, 19 tunings at 50 and 100 MSps: 38 runs a mode, nothing verified or confirmed in frequency or time-only mode.
