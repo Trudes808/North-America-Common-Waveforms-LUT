@@ -26,3 +26,34 @@ def test_scene_reaches_its_levels(tmp_path):
             assert w not in name or any(name[w] in s for _, s in here), (w, here)
         for x, g, k, _ in got:
             assert k < 2 or any((x == w or (x, w) == ("lmr_analog_nbfm", "mdc1200")) and abs(g - f) < 0.2e6 for w, f, _ in scene), (x, g, k)
+
+
+def test_shared_cuts_change_nothing():
+    """The channel search keeps what one waveform cut for the next (emitters._run `cuts`): the same emitters as with every cut made anew, and no second cut of a band."""
+    import numpy as np
+
+    from nacw.core import registry
+    from nacw.core.capture import SnippetSource
+    from nacw.pipeline import emitters as E
+    cs, src = [], {}
+    for k, w in enumerate(("p25_phase1", "dmr", "ysf_c4fm", "dstar")):
+        c = registry.synth(w).case(np.random.default_rng(k), 20.0)
+        f = 452e6 + 25e3 * k
+        cs.append(f)
+        src[f] = SnippetSource(c.iq, c.fs, f)
+    n, real = [0], SnippetSource.extract
+
+    def counted(self, *a, **k):
+        n[0] += 1
+        return real(self, *a, **k)
+    SnippetSource.extract = counted
+    try:
+        got = {}
+        for cuts in (None, {}):
+            n[0] = 0
+            found = [E._run(w, None, cs, {}, src, cuts) for w in ("p25_phase1", "dmr", "nxdn", "ysf_c4fm", "dstar", "lmr_analog_nbfm")]
+            got[cuts is None] = ([(e.waveform, e.fc, e.level, e.log10_pfa, e.bits, e.evidence) for r in found for e in r], n[0])
+    finally:
+        SnippetSource.extract = real
+    assert got[True][0] == got[False][0] and {e[0] for e in got[True][0]} == {"p25_phase1", "dmr", "ysf_c4fm", "dstar"}
+    assert got[False][1] == 2 * len(cs) and got[True][1] >= 6 * len(cs)                 # two bands: 15 kHz x 3 and 25 kHz x 2

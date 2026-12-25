@@ -303,27 +303,35 @@ def _judge(w: str, v, d, tried: float, entry: dict, fc: float, source: str = "se
                    v.evidence, d.variant if d is not None and (d.ok or getattr(registry.demodulator(w), "names_variant", False)) else "", int(max(tried, 1)), v, d)
 
 
-def _run(w: str, capiq, centres: list[float], entry: dict, sources: dict | None = None) -> list[Emitter]:
+def _run(w: str, capiq, centres: list[float], entry: dict, sources: dict | None = None, cuts: dict | None = None) -> list[Emitter]:
     """The waveform's two stages on each channel (batched as the grouped ladder batches), judged with len(centres) tried.
-    `sources`: where a centre's channel is cut from (_narrow_sources), else the capture."""
+    `sources`: where a centre's channel is cut from (_narrow_sources), else the capture. `cuts`: what earlier waveforms cut at the same centres of the same sources
+    ({(source, centre): {Emission.cut_key: cut}}; wave 3E): the waveforms that ask for the same band get the same samples without another transform of the source."""
     from .grouped import run_stages_many
     if not centres:
         return []
     cut = CUT.get(w, BAND[w])
     ems = [Emission(source=(sources or {}).get(f, capiq), f_lo=f - 0.5 * cut, f_hi=f + 0.5 * cut) for f in centres]
+    if cuts is not None:
+        for e in ems:
+            e.cache.update(cuts.get((id(e.source), e.fc), {}))
     out = []
-    for f, (v, d) in zip(centres, run_stages_many(w, ems)):
+    results = run_stages_many(w, ems)
+    if cuts is not None:
+        for e in ems:
+            cuts.setdefault((id(e.source), e.fc), {}).update({k: c for k, c in e.cache.items() if isinstance(k, tuple) and k[0] == "extract"})
+    for f, (v, d) in zip(centres, results):
         e = _judge(w, v, d, len(centres), entry, f)
         if e is not None:
             out.append(e)
     return out
 
 
-def _narrow_sources(capiq, centres: list[float]) -> dict[float, object]:
+def _narrow_sources(capiq, centres: list[float], kept: dict | None = None) -> dict[float, object]:
     """{centre: the source its narrow channel is cut from}. A look past CaptureIQ's max_samples is analysed only in part
     (0.137 s of a second at 491.52 MSps), less than a trunked or paging channel needs to pay for the search; its narrow
     channels are read over the whole recording: the few MHz around them cut in ONE pass (Channelizer.extract_many) and kept
-    in memory (SnippetSource, the recording's own time)."""
+    in memory (SnippetSource, the recording's own time). `kept` {(first, last centre): source}: groups an earlier waveform read, which are not read again."""
     long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
     if long is capiq or not centres:
         return {f: capiq for f in centres}
@@ -334,11 +342,11 @@ def _narrow_sources(capiq, centres: list[float]) -> dict[float, object]:
         else:
             groups.append([f])
     ch = long.channelizer(None if long.backend in ("numpy", "cupy") else np)
-    out: dict[float, object] = {}
-    for g, (y, fs, _) in zip(groups, ch.extract_many([(0.5 * (g[0] + g[-1]), g[-1] - g[0] + 0.4e6, 1.5) for g in groups])):
-        src = SnippetSource(to_host(y), fs, long.fc + round((0.5 * (g[0] + g[-1]) - long.fc) / long.rate * CHUNK) * long.rate / CHUNK)
-        out.update({f: src for f in g})
-    return out
+    kept = {} if kept is None else kept
+    new = [g for g in groups if (g[0], g[-1]) not in kept]
+    for g, (y, fs, _) in zip(new, ch.extract_many([(0.5 * (g[0] + g[-1]), g[-1] - g[0] + 0.4e6, 1.5) for g in new]) if new else []):
+        kept[g[0], g[-1]] = SnippetSource(to_host(y), fs, long.fc + round((0.5 * (g[0] + g[-1]) - long.fc) / long.rate * CHUNK) * long.rate / CHUNK)
+    return {f: kept[g[0], g[-1]] for g in groups for f in g}
 
 
 def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
@@ -670,6 +678,8 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
     narrow_tracks = [(t.f_lo, t.f_hi, r["_class"].waveform_id) for t, r in zip(tracks, rows)
                      if r.get("_class") is not None and r["_class"].level >= Level.CONFIRMED and r["_class"].waveform_id in PEAKS and t.bw <= 2 * cover.df]
     done: list[float] = []
+    kept: dict = {}                                       # what one waveform read and cut, for the next: most of them ask for the same band of the same peaks
+    cuts: dict = {}
     long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
     sp_n = sp if long is capiq or not any(w in by_wave for w in PEAKS) else Spectrum(long)      # a channel may come on late
     for w in RIDERS + PEAKS:
@@ -682,7 +692,7 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
             cs = list(dict.fromkeys(AIR_HZ[0] + round((f - AIR_HZ[0]) / AIR_HZ[1]) * AIR_HZ[1] for f in cs))
         cs = [f for f in cs if not any(lo <= f <= hi for lo, hi, _ in narrow_tracks)
               and not any(abs(f - g) < 0.6 * BAND[w] for g in done)]
-        for e in sorted(_run(w, capiq, cs, {}, _narrow_sources(capiq, cs)), key=lambda e: (-int(e.level), e.log10_pfa)):
+        for e in sorted(_run(w, capiq, cs, {}, _narrow_sources(capiq, cs, kept), cuts), key=lambda e: (-int(e.level), e.log10_pfa)):
             if any(abs(e.fc - k.fc) < 0.8 * BAND[w] for k in found if k.waveform == w):
                 continue                                  # the receiver pulls a neighbour's channel in: one emitter
             e.entry = entry_of(w)(e.fc)
