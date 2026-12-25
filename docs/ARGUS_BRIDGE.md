@@ -118,6 +118,9 @@ For the maintainer to decide; nothing here is needed for the tiers above. In ord
    the band they were cut from. Two remedies: taps in proportion to the decimation (or two stages), or, with today's code, a wider cut: `USRP_SNIP_ADDITIVE_GUARD_HZ=10e6`, at the price of more bytes.
 2. **The mixer's phase in double precision.** `mix_kernel` computes `omega * i` in float32. Late in a frame and far from the centre the product is coarse by a radian or more: at 491.52 MSps, 224 MHz off
    centre, a snippet correlates at 0.88 with the band where the exact phase gives 0.98. An accumulated or reduced phase costs nothing.
+   **It also makes signals that are not there**: the rounding error is a sawtooth, and every strong signal in the band gets images 10 to 25 dB down, tens of MHz away. In a 316 MHz wide box an LTE uplink at 780 MHz
+   appeared at 675, 679, 832 and 841 MHz, well enough to verify (phase 19L). The loop undoes the error for snippets at the full rate; in decimated ones the images are already folded in and stay. When ARGUS computes the
+   phase in double precision, `SnipperConfig.mixer_float32` has to be set to False.
 3. **The tuned centre in every snippet.** Frequency-mode snippets and their files do not say which band they come from.
 4. **The start and end of each detection in time-only annotations.** Without them a 0.4 ms packet looks as long as the interval.
 5. **A message for frames without a detection.** Now a quiet frame, a frame the detector skipped and a frame the sink dropped look the same.

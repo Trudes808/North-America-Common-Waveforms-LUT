@@ -28,7 +28,7 @@ import numpy as np
 from ...core.backend import default_xp, on_gpu, to_host
 from ...core.capture import CaptureIQ
 from ...core.channelizer import CHUNK, GUARD, HOP, Channelizer, fft_row
-from .snipper import Fir, SnipperConfig, mixer_offset
+from .snipper import Fir, SnipperConfig, mixer_offset, mixer_phase
 
 PTS = 65                                     # points across a snippet's pass band at which its use is decided
 HOLE_MAX = 0.2                               # a box that would lose more of its band than this to a neighbour's image is left out while that is on
@@ -238,7 +238,7 @@ class SnippetStream(CaptureIQ):
                 # one box in the middle of the band may be a frequency-mode snippet too wide to be decimated: it was low-passed
                 s.whole = len(boxes) != 1 or abs(0.5 * (boxes[0][0] + boxes[0][1]) - fc) > 1.0
             else:
-                nu = mixer_offset(fc - self.fc, self.rate)
+                nu = mixer_offset(fc - self.fc, self.rate) if self.cfg.mixer_float32 else (fc - self.fc) / self.rate
                 bw = round((hi - lo) * self.rate, 3)
                 sh = _shape(self.cfg.keep_hz(bw, self.rate, D), self.rate, self.cfg.taps(bw, self.rate), D)
                 s = Snip(s0 - self.origin, iq, D, nu, sh.half, lo, hi, sh.eq, sh, ref)
@@ -438,11 +438,13 @@ class _SnippetChannelizer(Channelizer):
         return X
 
     def _wide(self, x, s: Snip, a: int, b: int, c: int) -> float:
-        """Samples [a, b) of a snippet at the full rate go back one by one (its mixer undone). Returns the noise power per sample it shows."""
+        """Samples [a, b) of a snippet at the full rate go back one by one (its mixer undone, rounding included: in a box 316 MHz wide an LTE uplink at 780 MHz had images at
+        675 and 841 MHz that passed for uplinks, phase 19L). Returns the noise power per sample it shows."""
         xp = self.xp
         y = xp.asarray(s.iq[a:b])
         if s.nu:
-            y = y * xp.exp(2j * np.pi * ((s.nu * xp.arange(a, b)) % 1.0)).astype(xp.complex64)
+            ph = mixer_phase(s.nu, a, b, xp) if self.st.cfg.mixer_float32 else 2.0 * np.pi * ((s.nu * xp.arange(a, b)) % 1.0)
+            y = y * xp.exp(1j * ph).astype(xp.complex64)
         x[s.s0 + a - c: s.s0 + b - c] += y
         n = min(len(y), 1 << 16)
         if n < 4096:

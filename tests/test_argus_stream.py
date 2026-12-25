@@ -223,6 +223,25 @@ def test_a_box_too_wide_to_be_decimated_covers_its_own_band_only(backend):
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
+def test_the_mixers_rounding_makes_no_second_signal(backend):
+    """Phase 19L: late in a wide snippet the mixer's float32 phase moves in steps of 1/4 rad and a strong tone has images 28 dB down, MHz away. The stream undoes the steps; for an ARGUS
+    without them (mixer_float32 False) it undoes nothing."""
+    n = 1 << 22
+    x = np.exp(2j * np.pi * -4e6 / FS * np.arange(n)).astype(np.complex64)
+
+    def images_db(cut: SnipperConfig, read: SnipperConfig) -> float:
+        st = SnippetStream(FS, FC, backend=backend, snipper=read)
+        s = snip(x, FS, FC, FC - 9e6, FC + 3e6, 0, n, cfg=cut)
+        assert s.decimation == 1
+        add(st, [s])
+        y = to_host(st.extract(FC - 3e6, 11e6, 1.0, 0.8 * n / FS, 0.95 * n / FS)[0])
+        X, f = np.abs(np.fft.fft(y * np.hanning(len(y)))), np.fft.fftfreq(len(y))
+        return 20 * np.log10(X[np.abs(f - f[X.argmax()]) > 0.02].max() / X.max())
+    old, new = SnipperConfig(), SnipperConfig(mixer_float32=False)
+    assert images_db(old, new) > -35 and images_db(old, old) < -50 and images_db(new, new) < -50
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
 def test_the_times_of_the_boxes_in_a_time_only_snippet(backend):
     from nacw.integrations.argus.on_times import on_times
     rng = np.random.default_rng(9)

@@ -6,7 +6,7 @@ Branch `phase19l-live-audit` from `main` `676d209`. Not pushed. 2026-12-24.
 1 / 2 / 1 were uplinks true of another place than their box; those are fixed. As a statement about one box, often unproven and sometimes false: the level is the channel's, file mode finds that waveform decoded in only 41 to 44 % of such boxes, and decodes another one in 4.0 to 4.5 % (3.6 to 4.2 % after the fixes). Every box now says
 in a new field, `basis`, what its label rests on, and **`emitter_piece` ("the carrier" in the tables below) carries file mode's name in 98 to 100 % of its boxes, `packet_here` ("a packet in the box") is borne out by a decode in 75 % and contradicted in 3 %, and `channel_entry` ("the channel") is no more than an estimate, whatever its level says.**
 
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p19l/` (`<s>` below). File mode's runs: `<scratchpad>/p17v/lfin`.
+Scratch: `<scratchpad>/p19l/` (`<s>` below). File mode's runs: `<scratchpad>/p17v/lfin`.
 
 ## Part 1: the audit (written before any file under `nacw/` was changed)
 
