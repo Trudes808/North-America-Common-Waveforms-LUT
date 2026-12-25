@@ -95,6 +95,15 @@ class Gridstream(fr.DeviceDemodRows, Demodulator):
         bits, _ = check_bits([e.stats["_start"] for e in s2.distinct(events) if "_start" in e.stats])
         return bits, bits >= OK_MIN_BITS, False
 
+    def frames_together(self, channels: list[list]) -> tuple[float, list[bool]]:
+        """(check bits of the frames of all channels, which channels hold a frame of the network they belong to)."""
+        es = s2.distinct([e for c in channels for e in c if "_start" in e.stats])
+        if not es:
+            return 0.0, [False] * len(channels)
+        n = Counter(e.stats["_start"] for e in es)
+        best = max(n, key=lambda v: (n[v] + (v in gs.PUBLISHED), n[v]))
+        return check_bits([e.stats["_start"] for e in es])[0], [any(e.stats.get("_start") == best for e in c) for c in channels]
+
     def frames_of(self, batch, hs):
         return [None] * len(hs)               # the frames came with the search
 

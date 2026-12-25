@@ -47,7 +47,7 @@ from ..core.capture import SnippetSource
 from ..core.channelizer import CHUNK
 from ..core.types import Emission, Level, OutOfSpan, StageRow
 from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
-from .confidence import ladder
+from .confidence import CONFIRM_MIN_INTEGRITY_BITS, ladder
 
 MIN_ON = 0.2                  # a channel is searched where boxes cover it for this fraction of the analysed time
 MIN_COVER = 0.6               # ... over at least this fraction of the channel's width
@@ -403,7 +403,22 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
                         if pool is not None:
                             pool.add(w, e.entry, e.v, e.d, "ladder", looks=len(cs))
                 del cuts, ys, vs
+        if w in UNBOXED:
+            _hops_together(w, [e for e in out if e.waveform == w])
     return out
+
+
+def _hops_together(w: str, hops: list[Emitter]) -> None:
+    """A hopper seldom sends twice on a channel, and one frame may not be enough for "confirmed": the checks of all the channels it verified on are judged together (the
+    demodulator's `frames_together`: frames of different content that agree on what they share), the channels searched paid for once, and the channels whose frames took part
+    have that many bits."""
+    bits, part = registry.demodulator(w).frames_together([e.d.events if e.d is not None else [] for e in hops])
+    bits -= math.log2(max([e.tried for e in hops], default=1))
+    for e, on in zip(hops, part):
+        if on and bits > e.bits:
+            level, conf, _ = ladder(0.0, replace(e.v, log10_pfa=e.log10_pfa), replace(e.d, integrity_bits=bits, ok=bits >= CONFIRM_MIN_INTEGRITY_BITS))
+            if level > e.level:
+                e.level, e.confidence, e.bits = level, conf, bits
 
 
 def _fm_centres(sp: Spectrum, cover: Cover, bands, known: list[Emitter]) -> list[float]:
