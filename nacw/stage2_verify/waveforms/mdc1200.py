@@ -79,7 +79,7 @@ class Mdc1200Verifier(Verifier):
     evidence_form = "events"
     occupied_hz = OCCUPIED_HZ
     rows_native = True
-    row_bytes_factor = 24.0
+    row_bytes_factor = 12.0            # 3.6 measured, 20 rows of one or two transmissions; more with many short ones
 
     def verify_rows(self, X, fs, rows):
         from ...core.ble.rows import by_length, stack_rows

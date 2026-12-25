@@ -110,7 +110,7 @@ class DstarVerifier(Verifier):
     occupied_hz = OCCUPIED_HZ
     search_constants = ("samples",)
     rows_native = True
-    row_bytes_factor = 40.0
+    row_bytes_factor = 12.0            # 5.8 measured, 20 rows
 
     def verify_rows(self, X, fs, rows):
         from ...core.ble.rows import by_length, stack_rows

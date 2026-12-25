@@ -107,7 +107,7 @@ class AisVerifier(Verifier):
     evidence_form = "events"
     occupied_hz = OCCUPIED_HZ
     rows_native = True
-    row_bytes_factor = 40.0
+    row_bytes_factor = 20.0            # 10.6 measured, 20 rows
 
     def verify_rows(self, X, fs, rows):
         from ...core.ble.rows import by_length, stack_rows

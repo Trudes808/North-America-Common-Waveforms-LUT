@@ -115,7 +115,7 @@ class LmrAnalogNbfmVerifier(Verifier):
     evidence_form = "events"
     occupied_hz = OCCUPIED_HZ
     rows_native = True
-    row_bytes_factor = 24.0
+    row_bytes_factor = 12.0            # 3.6 measured, 20 rows of one or two transmissions; more with many short ones
 
     def centres(self, em, cand=None):
         return [f for f in super().centres(em, cand) if min(abs(f - c) for c in NWR_CHANNELS_HZ) > NWR_GUARD_HZ]

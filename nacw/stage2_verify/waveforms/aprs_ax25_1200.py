@@ -109,7 +109,7 @@ class AprsVerifier(Verifier):
     evidence_form = "events"
     occupied_hz = OCCUPIED_HZ
     rows_native = True
-    row_bytes_factor = 60.0
+    row_bytes_factor = 20.0            # 4.0 measured, 20 rows of one or two transmissions; more with many short ones
 
     def verify_rows(self, X, fs, rows):
         from ...core.ble.rows import by_length, stack_rows

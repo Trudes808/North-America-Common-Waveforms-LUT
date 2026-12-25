@@ -105,7 +105,7 @@ class P25Phase1LsmVerifier(p1.Phase1Verify, Verifier):
     evidence_form = "events"
     extra_try = True                   # it shares its records with p25_phase1: pipeline.cascade.uses_try
     linear = True
-    row_bytes_factor = 12.0
+    row_bytes_factor = 9.0             # 6.0 measured, 20 rows
 
     def rows_on_device(self, X, nv, fs, rows):
         b, found = search_rows(X, nv, fs)
