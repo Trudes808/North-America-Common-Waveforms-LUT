@@ -2102,8 +2102,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
 
     def _take_parked(self, c: Entry) -> None:
         """An entry that verifies takes the boxes parked in its band at a best guess of its own record (phase 19M): the gate and the measured novelty test
-        would have given them to it had it come first (footprint, channel or carrier: Entry.relation, all of the parked entry's shapes), unless what was measured of them contradicts
-        what was measured of it. On an emitter's band `_emit_resolve` asks, which knows how far the emitter reaches."""
+        would have given them to it had it come first: each shape is a footprint of it, or lies in its channel or carrier, and of all entries there it is the one Ledger.novelty names
+        for what was measured of them (none whose measurements contradict; of several waveforms on one channel the best known). On an emitter's band `_emit_resolve` asks, which knows how far the emitter reaches."""
         if c.level < Level.VERIFIED or c.eid not in self.ledger.entries:
             return
         tol, spans = self.ledger.tol, [(p[0] - 0.5 * p[1], p[0] + 0.5 * p[1]) for p in (c.channel, c.carrier) if p] + [(fp.f_lo, fp.f_hi) for fp in c.footprints]
@@ -2112,12 +2112,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         for o in self.ledger.overlap(min(x[0] for x in spans), max(x[1] for x in spans), ("parked",)):
             if not self._guess_of(o, c):
                 continue
-            rel = [c.relation(fp.f_lo, fp.f_hi, fp.bin_hz, None, tol) for fp in o.footprints]
-            if any(r not in ("footprint", "channel", "carrier") for r in rel):
-                continue
-            wide = [fp for fp in o.footprints if c.class_fragment(fp.f_lo, fp.f_hi, fp.bin_hz, tol)]
-            if any(class_disagreements(o.params, c.waveform_id, fp.bw, tol) for fp in wide) or \
-                    (not wide and "carrier" not in rel and compare_params(o.params, c.params, tol, fragment="channel" in rel)):
+            if any(c.relation(fp.f_lo, fp.f_hi, fp.bin_hz, None, tol) not in ("footprint", "channel", "carrier")
+                   or self.ledger.novelty(fp.f_lo, fp.f_hi, fp.bin_hz, o.params, ("settled", "pending"), exclude=(o.eid,)) is not c for fp in o.footprints):
                 continue
             self._fold(o, c, "parked_taken")
 

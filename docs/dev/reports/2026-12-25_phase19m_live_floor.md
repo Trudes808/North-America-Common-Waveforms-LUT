@@ -19,7 +19,7 @@ SUMMARY
 **Parked boxes** (`scheduler._take_parked`, `live_emitters._emit_resolve`). When an entry verifies or confirms, a parked entry in its band goes to it with all its boxes if
 - its best guess is one name, no tie, and the record of the verified entry;
 - every shape of it is a footprint of the entry, or lies in its channel or carrier, or (found by the channel search) in the band the emitter reaches: what the gate and the measured novelty test ask of a box that comes later;
-- what was measured of it does not contradict the entry (`compare_params`; for wide pieces of a Wi-Fi channel, `class_disagreements`).
+- of all entries there it is the one `Ledger.novelty` names for what was measured of the boxes: the rule a new box is measured against. An entry whose measurements contradict them is not named, and of several waveforms on one channel only the best known is.
 
 The boxes then say what they would have said had the entry come first, basis included: `channel_entry` on a packet channel, `emitter_piece` in the band of a station that is always on. (The request named `channel_entry` for all; for a station that would make the basis depend on the order again.)
 A related gap closed with it: a parked entry without a guess was folded into the station already, but its boxes stayed open; they go along now.

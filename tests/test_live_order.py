@@ -161,6 +161,11 @@ def test_a_box_that_measured_otherwise_stays(library):
         live.ledger.add(Entry(eid, [Footprint(2401e6, 2403e6, 2e4)], p, state="parked", level=Level.CANDIDATE, label="Bluetooth_LE", library_entry="bluetooth_le", look="x"))
     c = live.ledger.add(Entry("C", [Footprint(2401e6, 2403e6, 2e4)], P("gfsk", 1.0e6), state="settled", level=Level.VERIFIED, waveform_id="bluetooth_le", label="Bluetooth_LE/1M",
                               library_entry="bluetooth_le", channel=(2402e6, 2e6), look="x"))
+    d = live.ledger.add(Entry("D", [Footprint(2401e6, 2403e6, 2e4)], P("gfsk", 1.0e6), state="settled", level=Level.CONFIRMED, waveform_id="bluetooth_classic", label="Bluetooth_BR_EDR",
+                              library_entry="bluetooth_classic", channel=(2402e6, 1e6), look="x"))
+    live._take_parked(c)
+    assert set(live.ledger.entries) == {"A", "B", "C", "D"}          # another waveform is known better on the same shape: a new box would go there
+    live.ledger.remove(d.eid)
     live._take_parked(c)
     assert set(live.ledger.entries) == {"B", "C"} and live.stats["parked_taken"] == 1
 
