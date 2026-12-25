@@ -509,7 +509,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         self._follow_queue: dict[str, float] = {}    # confirmed entry with identity fields still empty -> stream time due
         self._records = {x["id"]: x for x in library.get("entries", []) if "id" in x}   # library records by id (+ seen in decisions)
         self.stats = {k: 0 for k in ("found_beside_box", "detections", "explained", "joined", "new_entries", "measured", "merged_into_entry",
-                                      "merged_pending", "attempts", "verified", "confirmed", "settled", "parked", "children_dropped",
+                                      "merged_pending", "parked_taken", "attempts", "verified", "confirmed", "settled", "parked", "children_dropped",
                                       "spot_checks", "spot_ok", "spot_other", "spot_new", "spot_suspect", "spot_verify_runs",
                                       "spot_verify_weak", "spot_verify_opens", "spot_false_opens", "rechecks", "reopened", "deferred",
                                       "siblings_tried", "siblings_found", "siblings_absent", "followups",
@@ -2055,10 +2055,12 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             self._forget(e.eid)
             led.remove(e.eid)
             self._absorb_fragments(other)
+            self._take_parked(other)
             return
         self._apply_cl(e, cl, ch)
         e.carrier = (self._carrier_of(cl, e, ch) if place is None else place[1]) or e.carrier
         self._absorb_fragments(e)
+        self._take_parked(e)
         self.stats["verified" if cl.level == Level.VERIFIED else "confirmed"] += 1
         if own is not None and cl.level == Level.CONFIRMED:
             self._label(own, DetectionLabel(own.det_id, e.label, "own_decode", "confirmed", 1.0, [e.eid], e.library_entry))
@@ -2092,6 +2094,32 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             for o in self.ledger.overlap(lo, hi, ("pending", "parked")):
                 if o.eid != c.eid and self._class_fragment_of(o, c):
                     self._fold(o, c, "merged_into_channel")
+
+    def _guess_of(self, o: Entry, c: Entry) -> bool:
+        """Is `o` a parked entry whose best guess, one name and no tie, is the record of the verified entry `c`?"""
+        return (o.state == "parked" and o.kind == "detection" and not o.waveform_id and o.stage_level == Level.CANDIDATE and bool(c.library_entry) and o.stage_entry == c.library_entry
+                and "|" not in o.stage_label and o.eid != c.eid and o.look == c.look and not self._live_children(o))
+
+    def _take_parked(self, c: Entry) -> None:
+        """An entry that verifies takes the boxes parked in its band at a best guess of its own record (phase 19M): the gate and the measured novelty test
+        would have given them to it had it come first (footprint, channel or carrier: Entry.relation, all of the parked entry's shapes), unless what was measured of them contradicts
+        what was measured of it. On an emitter's band `_emit_resolve` asks, which knows how far the emitter reaches."""
+        if c.level < Level.VERIFIED or c.eid not in self.ledger.entries:
+            return
+        tol, spans = self.ledger.tol, [(p[0] - 0.5 * p[1], p[0] + 0.5 * p[1]) for p in (c.channel, c.carrier) if p] + [(fp.f_lo, fp.f_hi) for fp in c.footprints]
+        if not spans:
+            return
+        for o in self.ledger.overlap(min(x[0] for x in spans), max(x[1] for x in spans), ("parked",)):
+            if not self._guess_of(o, c):
+                continue
+            rel = [c.relation(fp.f_lo, fp.f_hi, fp.bin_hz, None, tol) for fp in o.footprints]
+            if any(r not in ("footprint", "channel", "carrier") for r in rel):
+                continue
+            wide = [fp for fp in o.footprints if c.class_fragment(fp.f_lo, fp.f_hi, fp.bin_hz, tol)]
+            if any(class_disagreements(o.params, c.waveform_id, fp.bw, tol) for fp in wide) or \
+                    (not wide and "carrier" not in rel and compare_params(o.params, c.params, tol, fragment="channel" in rel)):
+                continue
+            self._fold(o, c, "parked_taken")
 
     def _class_fragment_of(self, o: Entry, c: Entry) -> bool:
         """An unknown entry (below CANDIDATE, a detection, no live sub-channels, not waiting on an attempt) every box

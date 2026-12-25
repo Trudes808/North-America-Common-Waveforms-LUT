@@ -914,10 +914,14 @@ class LiveEmitters:
         lo, hi = b.cover.lo, b.cover.lo + b.cover.n * b.cover.df
         todo = [e for e in led.entries.values() if e.eid in b.waiting or (e.look == b.look and e.stage_level < Level.CANDIDATE and e.kind == "detection"
                 and (e.state == "parked" or (e.state == "pending" and e.stage == "unmeasured")) and lo <= e.params.fc_hz <= hi)]
+        todo += [e for e in led.entries.values() if e.state == "parked" and e.look == b.look and e.stage_level == Level.CANDIDATE and lo <= e.params.fc_hz <= hi
+                 and any(self._guess_of(e, led.entries[i]) for _, i in b.emitters if i in led.entries)]      # stage 1's guess at what is found now (phase 19M)
         for e in todo:
             fp = max(e.footprints, key=lambda f: f.n)
             k = self._emit_hits(b, fp.f_lo, fp.f_hi)
             into = next((led.entries[i] for i in k[0] if i in led.entries), None) if k is not None else None
+            if into is not None and e.stage_level == Level.CANDIDATE and e.eid not in b.waiting and not self._guess_of(e, into):
+                continue
             if into is not None and into.eid != e.eid:
                 b.waiting.discard(e.eid)
                 self._fold(e, into, "folded_emitter", footprints=k[1] == "piece", text=(k[2], k[3]))
