@@ -33,6 +33,16 @@ P_HEAD, P_SYMBOL, LOG10_P_CODE = 1e-2, 0.5, -4 * LOG10_2 - math.log10(20)
 CHECK_BITS = {"CRC-5": 5, "CRC-16": 16}
 
 
+def search(X, nv, fs: float) -> list[tuple[list[dict], float, int]]:
+    """Per row (the commands of the standard among its notches, carrier offset in Hz, notches)."""
+    lows, f = pie.notches(X, nv, fs)
+    out = []
+    for low, n, f0 in zip(lows, nv, f):
+        cs = [(c, gen2.command(c["bits"], c["trcal"] is not None)) for c in pie.frames(low, 1e6 * float(n) / fs)]
+        out.append(([{**c, **m} for c, m in cs if m is not None], float(f0) * pie.FS, len(low)))
+    return out
+
+
 def command_event(c: dict, f_off: float, fc: float, **kw):
     n = CHECK_BITS[c["check"]]
     lp = math.log10(P_HEAD) + len(c["bits"]) * math.log10(P_SYMBOL) + LOG10_P_CODE - n * LOG10_2
@@ -74,35 +84,28 @@ class Gen2ReaderVerifier(fr.DeviceRows, Verifier):
         return bound_of(events, search) if events else None
 
     def rows_on_device(self, X, nv, fs, rows):
-        lows, f = pie.notches(X, nv, fs)
-        return [self._result(lows[r], float(f[r]) * pie.FS, 1e6 * float(nv[r]) / fs, rows[r].fc) for r in range(len(rows))]
+        return [self._result(*res, row.fc) for res, row in zip(search(X, nv, fs), rows)]
 
     def verify_iq(self, iq, fs, fc):
         if on_gpu(iq):
             return self.one_row(iq, fs, fc)
-        lows, f = pie.notches([iq], [len(iq)], fs)
-        return self._result(lows[0], float(f[0]) * pie.FS, 1e6 * len(iq) / fs, fc)
+        return self._result(*search([iq], [len(iq)], fs)[0], fc)
 
-    def _result(self, lows, f_off, end_us, fc):
-        found = []
-        for c in pie.frames(lows, end_us):
-            m = gen2.command(c["bits"], c["trcal"] is not None)
-            if m is not None:
-                found.append({**c, **m})
+    def _result(self, found, f_off, notches, fc):
         checked = [c for c in found if c["ok"]]
-        size = {"n": max(len(lows), 1)}
+        size = {"n": max(notches, 1)}
         events = [command_event(c, f_off, fc) for c in checked]
         pfa = self.bound_events(events, size)
         names = Counter(c["name"] for c in found if c["ok"] is not False)
-        meas = {"commands": sum(names.values()), "checked": len(checked), "failed": sum(c["ok"] is False for c in found), "notches": len(lows)}
+        meas = {"commands": sum(names.values()), "checked": len(checked), "failed": sum(c["ok"] is False for c in found), "notches": notches}
         if checked:
             t = float(np.median([c["tari"] for c in checked]))
             meas.update(tari_us=round(t, 2), rtcal_us=round(float(np.median([c["rtcal"] for c in checked])), 2), carrier_offset_hz=round(f_off))
             ev = (f"{meas['commands']} reader commands (" + ", ".join(f"{k} x{v}" for k, v in names.most_common()) + f"), {len(checked)} with a check that holds, {len(distinct(events))} of different "
-                  f"content; Tari {t:.2f} us; {len(lows)} notches, log10 Pfa {pfa:.1f}")
+                  f"content; Tari {t:.2f} us; {notches} notches, log10 Pfa {pfa:.1f}")
         else:
-            ev = f"no reader command with a check that holds ({meas['commands']} without a check, {len(lows)} notches)"
-        return self.result(pfa, score=float(len(checked)), evidence=ev, measurements=meas, handoff={"_commands": found, "_f_off": f_off, "notches": len(lows)}, events=events, search=size)
+            ev = f"no reader command with a check that holds ({meas['commands']} without a check, {notches} notches)"
+        return self.result(pfa, score=float(len(checked)), evidence=ev, measurements=meas, handoff={"_commands": found, "_f_off": f_off, "notches": notches}, events=events, search=size)
 
 
 VERIFIER = Gen2ReaderVerifier()
