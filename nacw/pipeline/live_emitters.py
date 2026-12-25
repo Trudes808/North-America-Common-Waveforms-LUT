@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import math
 import time
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -37,9 +37,9 @@ from ..core.blas import blas_threads
 from ..core.capture import CaptureIQ
 from ..core.channelizer import CHUNK, HOP, Channelizer
 from ..core.types import Classification, Emission, Level, StageRow
-from .emitters import (ALWAYS, BAND, CUT, FM_PEAK_DB, FM_SKIRT_DB, FM_SKIRT_HZ, LTE_CARRIERS_IN_BOUND, LTE_EDGE, LTE_RASTER, LTE_WIDTHS, MIN_COVER,
+from .emitters import (ALWAYS, BAND, CUT, FM_SKIRT_DB, FM_SKIRT_HZ, HOW_AVERAGED, LTE_CARRIERS_IN_BOUND, LTE_EDGE, LTE_RASTER, LTE_WIDTHS, MIN_COVER,
                        MIN_ON, NR_STEP, NR_WINDOW, PEAKS, PIECE_COVER, RASTER, SWING_HZ, Cover, Emitter, Spectrum, _clip_to_band, _judge, _nr_apart, explain,
-                       narrow_peaks)
+                       fm_peak, narrow_peaks)
 from .fm_programme import programme_correlation, verdict
 from .ledger import Entry, Footprint, Params, waveform_ceiling
 
@@ -125,6 +125,11 @@ class LiveCover(Cover):
         self.seen = k * self.seen + frame_s
         self.on = self.acc >= MIN_ON * max(self.seen, 1e-9)
 
+    def weight(self, lo: float, hi: float) -> float:
+        """The share of the recent time boxes cover [lo, hi], averaged over its columns."""
+        a, b = (int(round((f - self.lo) / self.df)) for f in (lo, hi))
+        return float(self.acc[max(a, 0): max(b, a + 1, 1)].mean()) / max(self.seen, 1e-9)
+
 
 @dataclass
 class Spot:
@@ -160,6 +165,7 @@ class Band:
     spots: dict = field(default_factory=dict)              # waveform -> [Spot]
     listed: Counter = field(default_factory=Counter)       # waveform -> channels listed so far (paid for)
     sp: LiveSpectrum | None = None
+    guard_sp: LiveSpectrum | None = None                   # the same with file mode's frames over a second, to place the guard between two NR carriers (pipeline.live_average)
     emitters: list = field(default_factory=list)           # [(Emitter, entry id)] held in this band
     version: int = 0
     known: dict = field(default_factory=dict)              # box edges -> (version, entry ids, how, label, level) or (version, None)
@@ -173,6 +179,10 @@ class Band:
     relisted: dict = field(default_factory=dict)           # entry -> when its channel was searched for a newcomer
     named: dict = field(default_factory=dict)              # waveform -> centres of the channels a box of their own named
     boxes: set = field(default_factory=set)                # box shapes asked for that already
+    averaged: dict = field(default_factory=dict)           # NR raster position -> (looks, stream time) of its averaged block (pipeline.live_average)
+    avg_centres: tuple = (None, ())                        # ... those due: (when that was asked, the list)
+    avg_job: object = None                                 # ... the stretch in work
+    pieces: deque = field(default_factory=lambda: deque(maxlen=20000))      # (detection, edges, bin) of the newest boxes where a carrier may be found that way
     asked: set = field(default_factory=set)                # FM channels a box outside the covered columns named (looked at again by each scan)
 
     def ranges(self, w: str) -> list[tuple]:
@@ -189,16 +199,6 @@ def _channel_width(w: str) -> float:
     from .scheduler import _channelized
     ver = registry.verifier(w)
     return float(ver.bandwidth_hz) if _channelized(ver) else BAND[w]
-
-
-def _fm_peak(sp: Spectrum, f: float, slack_db: float = 0.0) -> bool:
-    """An FM channel is searched where it is no weaker than the channels 200 kHz away. A neighbour that is only the slope of a station
-    another 200 kHz on, FM_SKIRT_DB stronger than this channel, does not count: 95.9 MHz lies below 95.7, which is 95.5's slope.
-    `slack_db`: how much stronger a neighbour may be (NAMED_SLACK_DB for a channel the detector named)."""
-    step = RASTER["fm_broadcast"][0]
-    at = lambda x: sp.mean_db(x - 50e3, x + 50e3)                                                      # noqa: E731
-    p = at(f)
-    return all(p >= at(f + s * step) + FM_PEAK_DB - slack_db or (at(f + s * step) < at(f + 2 * s * step) and at(f + 2 * s * step) >= p + FM_SKIRT_DB) for s in (-1, 1))
 
 
 def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
@@ -353,7 +353,7 @@ class LiveEmitters:
         if self._emit_merged < self.cfg.spot_check_every:
             return
         e = min(hits, key=lambda e: self._last_spot.get(e.eid, e.first_seen))
-        if not e.channel or self.now - self._last_spot.get(e.eid, e.first_seen) < self.cfg.emit_spot_interval_s:
+        if e.averaged or not e.channel or self.now - self._last_spot.get(e.eid, e.first_seen) < self.cfg.emit_spot_interval_s:
             return
         from .scheduler import Detection
         self._emit_merged = 0
@@ -418,7 +418,7 @@ class LiveEmitters:
             wait = b.fresh = True
         else:
             b.asked.add(round(f))
-            wait = _fm_peak(b.sp, f, NAMED_SLACK_DB if self._emit_named(b, "fm_broadcast", f) else 0.0) and any(lo <= f <= hi for lo, hi in b.ranges("fm_broadcast"))
+            wait = fm_peak(b.sp, f, NAMED_SLACK_DB if self._emit_named(b, "fm_broadcast", f) else 0.0) and any(lo <= f <= hi for lo, hi in b.ranges("fm_broadcast"))
             if wait:
                 b.spots.setdefault("fm_broadcast", []).append(Spot("fm_broadcast", f, b.record_at("fm_broadcast", f), f - 0.5 * BAND["fm_broadcast"],
                                                                    f + 0.5 * BAND["fm_broadcast"], 0.5 * P_FIRST["fm_broadcast"]))
@@ -576,7 +576,7 @@ class LiveEmitters:
             for f in dict.fromkeys(fs + sorted(float(x) for x in b.asked) + sorted(b.named.get(w, ()))):
                 if any(abs(s.fc - f) < 1.0 for s in have) or any(e.waveform == w and abs(e.fc - f) < 0.5 * step for e in held):
                     continue
-                if _fm_peak(sp, f, NAMED_SLACK_DB if self._emit_named(b, w, f) else 0.0):
+                if fm_peak(sp, f, NAMED_SLACK_DB if self._emit_named(b, w, f) else 0.0):
                     add(f, 0.5 * BAND[w])
         elif w == "atsc_tv":
             from ..stage2_verify.waveforms.atsc_tv import CHANNEL_CENTRES_HZ
@@ -800,7 +800,8 @@ class LiveEmitters:
             cl.payload, cl.encryption = em.d.payload, em.d.encryption
         cl.integrity_bits = em.bits
         e.attempts.append({"t": round(self.now, 4), "window_s": round(view.duration, 4), "level": em.level.name.lower(), "seconds": round(seconds, 4),
-                           "waveforms": f"{w}:{em.level.name.lower()}", "why": "named by its own box" if em.source == "box" else f"channel inside boxes, {em.tried} tried"})
+                           "waveforms": f"{w}:{em.level.name.lower()}", "why": "named by its own box" if em.source == "box" else
+                           f"block averaged over {view.duration:.2f} s, {em.tried} positions tried" if em.source == HOW_AVERAGED else f"channel inside boxes, {em.tried} tried"})
         e.stage23_s += seconds
         self._won_view[e.eid] = view
         s.level, s.eid = em.level, e.eid
@@ -861,7 +862,7 @@ class LiveEmitters:
                 self._emit_extent(b, e)
         nr = [e for e, _ in b.emitters if e.waveform == "nr_fr1_dl" and e.v is not None]
         if len(nr) > 1 and b.sp is not None:               # phase 17A: a box between two carriers is one's or the other's
-            _nr_apart(nr, b.sp)
+            _nr_apart(nr, b.guard_sp or b.sp)
             for e in nr:
                 _clip_to_band(e)
         for e, i in b.emitters:
@@ -892,7 +893,7 @@ class LiveEmitters:
         for s in b.spots.get("lte_downlink", ()):
             if not s.done and s.level < Level.VERIFIED and self._in_lte(b, s.fc):
                 s.done = True
-        cells = [e for e, _ in b.emitters if e.waveform in CELLS and (e.level == Level.CONFIRMED or e.waveform == "nr_fr1_dl")]
+        cells = [e for e, _ in b.emitters if e.waveform in CELLS and (e.level == Level.CONFIRMED or e.waveform == "nr_fr1_dl") and e.source != HOW_AVERAGED]
         for s in b.spots.get("nr_fr1_dl", ()):
             if not s.done and s.level < Level.VERIFIED and any(_overlap(e.f_lo, e.f_hi, s.f_lo, s.f_hi) >= 0.75 * (s.f_hi - s.f_lo) for e in cells):
                 s.done = True

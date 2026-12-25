@@ -97,6 +97,8 @@ from . import cascade
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
 from .emitters import BAND
 from .intake import Intake
+from .live_average import LiveAverage
+from .live_basis import LiveBasis
 from .live_emitters import LiveEmitters, paid, spot_window
 from .live_guesses import LiveGuesses
 from .live_images import LiveImages
@@ -266,6 +268,8 @@ class LiveConfig:
     emit_spot_interval_s: float = 1.0     # an entry found that way is spot-checked at most this often
     images: bool = True                   # phase 17A (pipeline.live_images): a result that would open or raise an entry is asked whether it rests on the
                                           # receiver's image of another emission (the mirrored frequency)
+    nr_average: bool = True               # phase 19L (pipeline.live_average): an NR carrier in 3700-3980 or 2496-2690 MHz whose block does not stand out in 0.1 s is searched for by
+                                          # averaging the block over a second of stream; it verifies, never confirms
     guesses: bool = True                  # phase 15L (pipeline.live_guesses): entries every stage left open are asked file mode's last rules (a line of the
                                           # receiver or of a clock, a burst in a licensed band, a guess on nothing but noise)
     guess_boxes: int = 4                  # ... by what two of their boxes measured, or up to this many when the two do not agree (one more every
@@ -410,6 +414,9 @@ def ladder_waveforms(t: Track, best, matches: list, rate: float, max_protocols: 
     return protos
 
 
+IN_BOX_MIN = 0.3               # an event lies in a box when the two share this much of the narrower one's width
+
+
 def _channelized(obj) -> bool:
     """A stage that places its waveform on a channel of its own: a raster / set / fixed centre rule, or its own
     `centres()` (Wi-Fi's 20 MHz channels, LTE's carriers on the 100 kHz raster) rather than the box centre."""
@@ -455,7 +462,7 @@ def _min_duration(waveforms: list[str]) -> float:
 
 
 # =========================================================================================== the live classifier
-class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
+class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages, LiveBasis):
     """The live loop behind one small API (module docstring)."""
 
     def __init__(self, library: dict, ledger: Ledger | None = None, config: LiveConfig | None = None, splitter=None):
@@ -501,7 +508,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
         self._sib_tries: dict[tuple, tuple] = {}     # (an entry's waveform, coexisting waveform) -> (found, tried)
         self._follow_queue: dict[str, float] = {}    # confirmed entry with identity fields still empty -> stream time due
         self._records = {x["id"]: x for x in library.get("entries", []) if "id" in x}   # library records by id (+ seen in decisions)
-        self.stats = {k: 0 for k in ("detections", "explained", "joined", "new_entries", "measured", "merged_into_entry",
+        self.stats = {k: 0 for k in ("found_beside_box", "detections", "explained", "joined", "new_entries", "measured", "merged_into_entry",
                                       "merged_pending", "attempts", "verified", "confirmed", "settled", "parked", "children_dropped",
                                       "spot_checks", "spot_ok", "spot_other", "spot_new", "spot_suspect", "spot_verify_runs",
                                       "spot_verify_weak", "spot_verify_opens", "spot_false_opens", "rechecks", "reopened", "deferred",
@@ -534,6 +541,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
         self._init_emitters()
         self._init_guesses()
         self._init_images()
+        self._init_average()
+        self._init_basis()
         if ledger is not None:                       # a saved one: what was being worked lost its samples and measurements
             ledger.resume()
 
@@ -601,6 +610,10 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
             d.meta.setdefault("look_frame", self.look_frames.get(d.look, 0))
             self.stats["detections"] += 1
             out.append(self._gate(d, hits))
+        if count_frame and self.cfg.emitters and self.cfg.nr_average:
+            self._avg_note(detections)
+        if count_frame and self.cfg.keep_labels:
+            self._basis_frame(detections)
         return out
 
     def _count_frame(self, e: Entry, d: Detection) -> bool:
@@ -759,6 +772,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
             total -= x.nbytes()
 
     def _maybe_spot(self, d: Detection, e: Entry) -> None:
+        if e.averaged:                                    # the ordinary verifier does not see it: a miss would say nothing
+            return
         n = self._explained_n.get(e.eid, 0) + 1
         self._explained_n[e.eid] = n
         due = self.cfg.spot_check_every and n >= self.cfg.spot_check_every
@@ -838,6 +853,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
         if self._ebands and (em := self._emit_items()):
             out += em
             self._top_sweep = max(self._top_sweep, max(-x[1] for x in em))
+        if self._ebands and self.cfg.nr_average:
+            out += self._avg_items()
         for e in list(self.ledger.entries.values()):     # a copy: _drop_child below removes entries from the ledger
             if e.eid not in self.ledger.entries or e.state != "pending" or e.stage != "measured":
                 continue
@@ -897,6 +914,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
             return self.cost.sweep_cost(c.waveform, win[2] - win[1] if win else 0.0)
         if kind == "emit":
             return self._emit_estimate(key)
+        if kind == "average":
+            return self._avg_estimate(key)
         if kind == "describe":                                            # a bulk batch, or nothing: it waits for the credit
             if self._engine() != "batch":
                 return self.cost.stage1_s
@@ -1034,6 +1053,11 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
                 self.seconds["stage23"] += dt
                 self.sweep_s += dt
                 self.trace.append({"t": round(self.now, 4), "item": "emit", "entry": item[1][1], "s": round(dt, 4), "channels": n})
+            elif item[0] == "average":
+                n = self._avg_work(item[1])
+                dt = time.perf_counter() - t0
+                self.seconds["stage23"] += dt
+                self.trace.append({"t": round(self.now, 4), "item": "average", "entry": item[1], "s": round(dt, 4), "channels": n})
             elif item[0] == "sibling":
                 self._sibling(*[k for _, k in group])
                 self.trace.append({"t": round(self.now, 4), "item": "sibling", "entry": item[1][1], "s": round(time.perf_counter() - t0, 4), "channels": len(group)})
@@ -1080,6 +1104,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
             return key in self._rechecks
         if kind == "emit":
             return self._emit_valid(key)
+        if kind == "average":
+            return self._avg_due(self._ebands.get(key))
         if kind == "sweep":
             return key in self._chan and self._chan[key].next_ok <= self.now and self._sweep_window(self._chan[key]) is not None
         e = self.ledger.entries.get(key)
@@ -1752,6 +1778,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
         view, win_s, own, ids = best_win
         for v in cl.verify if self._evidence.get(eid) else ():
             self._ask_places(v.waveform_id, v, view, self._evidence[eid][-1].src_t0, e.look)
+        if cl.level >= Level.VERIFIED:
+            self._in_its_box(e, cl)
         if cl.level >= Level.VERIFIED and self._evidence.get(eid):
             self._own_result(cl, view, self._evidence[eid][-1].src_t0, e.look)      # phase 17A: not the receiver's image of another emission
         if cl.level >= Level.VERIFIED:
@@ -1766,6 +1794,36 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
             self._next_ok[eid] = self.now + self.cfg.backoff_s * 2 ** k
             return
         self._park(e, "attempts failed: " + (e.attempts[-1].get("waveforms") or "nothing tried"))
+
+    def _in_its_box(self, e: Entry, cl) -> None:
+        """An attempt's result without what it found outside the entry's boxes (phase 19L). A verifier without channels of its own (uplinks, narrow channels) reads
+        a band wider than the box, and what it finds beside it says nothing of the box: a 57 MHz box was called an NR uplink for seven resource blocks 11 MHz below it. As in file
+        mode (attribution) the bound is that of the events in the box, with the whole search paid for. A cell's block may lie beside a piece of its carrier: not asked."""
+        from .attribution import freq_overlaps, restrict_demod, restrict_verify
+        from .confidence import ladder
+        w = cl.waveform_id
+        ver = registry.verifier(w)
+        if ver is None or _channelized(ver) or w in CARRIER_MAX_HZ or getattr(ver, "evidence_form", "") != "events":
+            return
+        inside = lambda x: any(freq_overlaps(x.f_lo, x.f_hi, fp.f_lo, fp.f_hi, IN_BOX_MIN) for fp in e.footprints)                  # noqa: E731
+        i = next((i for i in reversed(range(len(cl.verify))) if cl.verify[i].waveform_id == w and cl.verify[i].events), None)
+        j = next((j for j in reversed(range(len(cl.demod))) if cl.demod[j].waveform_id == w and cl.demod[j].events), None)
+        v, d = cl.verify[i] if i is not None else None, cl.demod[j] if j is not None else None
+        if all(inside(x) for r in (v, d) if r is not None for x in r.events):
+            return
+        v2 = restrict_verify(v, [x for x in v.events if inside(x)], "in the box") if v is not None else None
+        d2 = restrict_demod(d, [x for x in d.events if inside(x)], "in the box") if d is not None else None
+        level, conf, why = ladder(0.0, v2, d2)
+        if v2 is not None:
+            cl.verify[i] = v2
+        if d2 is not None:
+            cl.demod[j] = d2
+        if level >= cl.level:
+            return
+        cl.level, cl.confidence, cl.evidence, cl.integrity_bits = level, conf, why, float(d2.integrity_bits) if d2 is not None and d2.ok else 0.0
+        if level < Level.VERIFIED:
+            self.stats["found_beside_box"] += 1
+            cl.level, cl.confidence, cl.evidence = Level.DETECTED, 0.0, f"{w} found beside the box, not in it"
 
     def _more_signal(self, e: Entry, last_window_s: float) -> bool:
         ev = self._evidence.get(e.eid, [])
@@ -2137,6 +2195,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
         e.unguess()
         e.label, e.library_entry, e.waveform_id = cl.label, cl.entry_id, cl.waveform_id
         e.level, e.confidence = cl.level, cl.confidence
+        e.averaged = cl.level == Level.VERIFIED and any(v.waveform_id == cl.waveform_id and (v.measurements or {}).get("averaged") for v in cl.verify)
         e.alternatives = [c.label for c in cl.alternatives] if cl.alternatives and "|" in cl.label else []
         e.resolved_by, e.verified_by = cl.resolved_by or "", (cl.verified_by or "")[:300]
         self._image_unasked(e, cl)
@@ -2300,7 +2359,9 @@ class LiveClassifier(Intake, LiveEmitters, LiveGuesses, LiveImages):
         t0 = time.perf_counter()
         ok = False
         ver = registry.verifier(e.waveform_id) if e.waveform_id else None
-        if ver is not None and d.source is not None:
+        if e.averaged:
+            ok = True                                    # (as for the spot check)
+        elif ver is not None and d.source is not None:
             L = max(self.cfg.first_window_s, 1.5 * _min_duration([e.waveform_id]))
             loc1 = min(d.source.duration, d.end - d.src_t0 + 0.5 * L)
             view = WindowSource(d.source, max(0.0, loc1 - L), loc1)

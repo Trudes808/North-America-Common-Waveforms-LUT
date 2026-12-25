@@ -40,7 +40,7 @@ from dataclasses import dataclass, field, replace
 import numpy as np
 
 from ..core import registry, stage_engine
-from ..core.backend import to_host
+from ..core.backend import to_host, xp_of
 from ..core.blas import blas_threads
 from ..core.capture import SnippetSource
 from ..core.channelizer import CHUNK
@@ -69,7 +69,8 @@ BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "noaa_weath
         "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
 CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6}      # the box width handed to the stages (else BAND)
 FM_PEAK_DB = 0.0              # an FM channel is searched where it is no weaker than both neighbours 200 kHz away
-FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger is that station's, in its skirts
+FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger may be that station's, in its skirts: the programmes decide
+FM_PROGRAMME_S = 1.0          # over this much of the recording (the live loop's last window)
 PEAK_DB = 8.0                 # a narrow peak stands this far above its surroundings
 NARROW_SPAN = 6e6             # narrow channels this close together are read from one cut of a long recording
 MAX_PEAKS = 96                # narrow peaks tried per record, strongest first
@@ -338,6 +339,16 @@ def _narrow_sources(capiq, centres: list[float]) -> dict[float, object]:
     return out
 
 
+def fm_peak(sp, f: float, slack_db: float = 0.0) -> bool:
+    """An FM channel is searched where it is no weaker than the channels 200 kHz away. A neighbour that is only the slope of a station
+    another 200 kHz on, FM_SKIRT_DB stronger than this channel, does not count: 95.9 MHz lies below 95.7, which is 95.5's slope.
+    `slack_db`: how much stronger a neighbour may be (NAMED_SLACK_DB for a channel the detector named)."""
+    step = RASTER["fm_broadcast"][0]
+    at = lambda x: sp.mean_db(x - 50e3, x + 50e3)                                                      # noqa: E731
+    p = at(f)
+    return all(p >= at(f + s * step) + FM_PEAK_DB - slack_db or (at(f + s * step) < at(f + 2 * s * step) and at(f + 2 * s * step) >= p + FM_SKIRT_DB) for s in (-1, 1))
+
+
 def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
     """The waveforms that send pulses or packets of microseconds on fixed channels (PULSED; wave 3D). They are on for a thousandth of the time and less, so no channel of theirs
     is ever "covered" (MIN_ON), and at 100 MSps and above the box drawn over them is as wide as whatever shares its frame. Every channel inside any box is searched, over the
@@ -388,10 +399,34 @@ def _fm_centres(sp: Spectrum, cover: Cover, bands, known: list[Emitter]) -> list
             f = off + k * step
             if any(e.waveform == "fm_broadcast" and abs(e.fc - f) < 0.5 * step for e in known) or cover.fraction(f - 75e3, f + 75e3) < MIN_COVER:
                 continue
-            p = [sp.mean_db(x - 50e3, x + 50e3) for x in (f - step, f, f + step)]
-            if p[1] >= max(p[0], p[2]) + FM_PEAK_DB:
+            if fm_peak(sp, f):
                 out.append(f)
     return out
+
+
+def _fm_own(capiq, fm: list[Emitter], level: dict[float, float]) -> list[Emitter]:
+    """The finds that are stations of their own (as the live loop judges them, LiveEmitters._fm_distinct). Stations are never one channel apart: of two such finds
+    the stronger pilot stands. A find within FM_SKIRT_HZ of a station FM_SKIRT_DB stronger (`level`: dB of every station by its frequency) is that
+    station in its skirt when it carries its programme over the first second (fm_programme). A recording shorter than the live loop's last window must say so more clearly."""
+    from .fm_programme import programme_correlation, verdict
+    step = RASTER["fm_broadcast"][0]
+    snr = lambda e: float((e.v.measurements or {}).get("pilot_snr_db") or 0.0) if e.v is not None else 0.0                          # noqa: E731
+    new = {e.fc for e in fm}
+    fm = [e for e in fm if not any(0 < abs(f - e.fc) < 1.5 * step for f in level if f not in new)
+          and not any(0 < abs(o.fc - e.fc) < 1.5 * step and snr(o) > snr(e) for o in fm)]
+    ask = {e.fc: [f for f in level if 0 < abs(f - e.fc) <= FM_SKIRT_HZ and level[f] >= level[e.fc] + FM_SKIRT_DB] for e in fm}
+    fcs = sorted({f for fc, strong in ask.items() if strong for f in (fc, *strong)})
+    if not fcs:
+        return fm
+    long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
+    T = min(FM_PROGRAMME_S, long.duration)
+    cut = long.channelizer(None if long.backend in ("numpy", "cupy") else np).extract_many([(f, CUT["fm_broadcast"], 1.6, 0.0, T) for f in fcs])
+    X = [c[0] for c in cut]
+    pairs = [(fc, f) for fc, strong in ask.items() for f in strong]
+    says: dict[float, set] = {}
+    for (fc, _), c in zip(pairs, programme_correlation(xp_of(X[0]).stack(X), cut[0][1], [(fcs.index(a), fcs.index(b)) for a, b in pairs])):
+        says.setdefault(fc, set()).add(verdict(c, T, T >= 0.99 * FM_PROGRAMME_S))
+    return [e for e in fm if says.get(e.fc, {"own"}) == {"own"}]
 
 
 def narrow_peaks(sp: Spectrum, cover: Cover, bands, width: float = 12.5e3) -> list[float]:
@@ -648,7 +683,7 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
     if "fm_broadcast" in by_wave:
         fm = _run("fm_broadcast", capiq, _fm_centres(sp, cover, bands_of("fm_broadcast"), known), by_wave["fm_broadcast"][0])
         level = {e.fc: sp.mean_db(e.fc - 50e3, e.fc + 50e3) for e in fm + [k for k in known if k.waveform == "fm_broadcast"]}
-        fm = [e for e in fm if not any(0 < abs(f - e.fc) <= FM_SKIRT_HZ and level[f] >= level[e.fc] + FM_SKIRT_DB for f in level)]
+        fm = _fm_own(capiq, fm, level)
         hd = {e.fc for e in known if e.waveform == "hd_radio_fm"}
         stations = sorted(e.fc for e in fm + [k for k in known if k.waveform == "fm_broadcast"] if e.fc not in hd)
         found += fm + _run("hd_radio_fm", capiq, stations, by_wave["fm_broadcast"][0])

@@ -133,6 +133,9 @@ HARD_LIMITS = {
     ("air_band_voice", "AM"): "speech-like double-sideband AM on an air-band channel is what the waveform is; speech carries no check",
     ("noaa_weather_radio", "analogue FM"): "continuous FM voice on a weather channel is all a weather station sends between its alarms",
     ("noaa_weather_radio", "chirp"): "a slow sweep passes for voice under the discriminator (1 of 84)",
+    ("noaa_weather_radio", "4-FSK"): "another constant-envelope FM emission on a weather channel (1 scene of the live audit of phase 19L)",
+    ("atsc_tv", "periodic noise"): "noise repeated at ATSC's own field period: the 511 signs of one field, a chance match, come back in every field and count each time; from 0.2 s on "
+                                   "(the live loop and whole recordings; phase 19L)",
     ("nr_fr1_dl", "periodic noise"): "noise repeated every 20 ms, the SS/PBCH block's own period: its chance match comes back too (1 of 44)",
     ("pocsag", "periodic noise"): "noise repeated at the batch period of 544 bits: one chance match of the sync word (2 errors) comes back in every batch",
 }

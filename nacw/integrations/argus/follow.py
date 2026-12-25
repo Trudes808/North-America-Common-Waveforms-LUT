@@ -190,7 +190,7 @@ class Follower:
     @staticmethod
     def _fields(x: SnippetLabel) -> dict:
         return {"label": x.label, "level": x.level, "confidence": x.confidence, "payload": x.payload, "waveform": x.waveform, "identity": x.identity,
-                "entry": x.entry, "also": x.also, "final": x.final, **({"evidence": x.evidence} if x.evidence else {})}
+                "entry": x.entry, "also": x.also, "final": x.final, **({"basis": x.basis} if x.basis else {}), **({"evidence": x.evidence} if x.evidence else {})}
 
     def _sidecar(self, f: str) -> None:
         try:

@@ -81,7 +81,8 @@ One record per detection (`loop.SnippetLabel`; the same fields in `labels.jsonl`
 | Field | Meaning |
 |---|---|
 | `label` | `~name`: an estimate, inherited from the channel's ledger entry; a bare name: these very samples were decoded; `signal`: open |
-| `level` | how far the evidence of the entry went: `open detection`, `best guess` (stage 1), `verified` (a signature found), `confirmed` (demodulated, a check passed) |
+| `level` | how far the evidence of the **entry** went: `open detection`, `best guess` (stage 1), `verified` (a signature found), `confirmed` (demodulated, a check passed). Not a claim about this box: read `basis` with it |
+| `basis` | what the label rests on for **this box**, a word of `nacw/core/annotation.py` (`BASES`; [`ANNOTATIONS.md`](ANNOTATIONS.md)). At `verified` or `confirmed`: `decoded_here` (these samples were decoded), `packet_here` (a search of the channel found one of the entry's packets in it), `emitter_piece` (a station or cell that is on all the time, and the box lies in its band), `channel_entry` (such signals were found on this channel at another time; of this box nothing is known). Below: `channel_entry` for an estimate, `rule_receiver_image` for an image, `none` for an open box. As ground truth take `decoded_here`, `packet_here` and `emitter_piece` only; phase 19L measured how often file mode agrees |
 | `confidence`, `payload`, `waveform`, `entry` | the entry's confidence and payload state (`clear`, `encrypted`, ...), the waveform id, the ledger entry |
 | `identity` | codes of infrastructure only (cell, station, network, colour code: `loop.LABEL_IDENTITY`). No names, no private networks, no device addresses, no content |
 | `evidence` | only for a box that is the receiver's image of another emission: of which frequency, and how many dB weaker (below) |
@@ -89,10 +90,10 @@ One record per detection (`loop.SnippetLabel`; the same fields in `labels.jsonl`
 | `final` | no work is pending for it. A label may still rise when its channel's entry does |
 
 **In an annotation.** The follower's sidecars are written by the module file mode uses (`nacw/core/annotation.py`; `nacw check-annotations <--out folder>` checks them).
-From a `SnippetLabel` it derives `nacw:label_type` (`signal`: unknown; `~name`: soft; a bare name: hard) and `nacw:basis` (`decoded_here`, `channel_entry`,
-`rule_receiver_image`, `none`). An estimate stays soft when its channel's entry is confirmed: these samples were not decoded.
+From a `SnippetLabel` it derives `nacw:label_type` (`signal`: unknown; `~name`: soft; a bare name: hard) and `nacw:own_evidence` (true for `decoded_here` and `packet_here`);
+`nacw:basis` is its `basis`. An estimate stays soft when its channel's entry is confirmed: these samples were not decoded.
 A C++ sink that writes the same annotation has to carry, besides `label`, `level`, `confidence`, `payload`, `waveform`, `entry`, `also`, `final`, `evidence` and
-`identity`, which `SnippetClassification` has: `nacw:label_type`, `nacw:basis`, `nacw:own_evidence` (derived as above), `nacw:source` (`detector`), `nacw:level` in the
+`identity`, which `SnippetClassification` has: `nacw:basis` (which it does not have yet), `nacw:label_type`, `nacw:own_evidence` (derived as above), `nacw:source` (`detector`), `nacw:level` in the
 schema's words (`detected`, `candidate`, ... for `open detection`, `best guess`, ...; the loop's own words go to `nacw:level_text`), and in the global object the `nacw` entry of
 `core:extensions` and `nacw:run`. Neither side has the false-alarm bound or the integrity bits (`nacw:log10_pfa`, `nacw:integrity_bits`): `SnippetLabel` does not carry them.
 
@@ -117,6 +118,9 @@ For the maintainer to decide; nothing here is needed for the tiers above. In ord
    the band they were cut from. Two remedies: taps in proportion to the decimation (or two stages), or, with today's code, a wider cut: `USRP_SNIP_ADDITIVE_GUARD_HZ=10e6`, at the price of more bytes.
 2. **The mixer's phase in double precision.** `mix_kernel` computes `omega * i` in float32. Late in a frame and far from the centre the product is coarse by a radian or more: at 491.52 MSps, 224 MHz off
    centre, a snippet correlates at 0.88 with the band where the exact phase gives 0.98. An accumulated or reduced phase costs nothing.
+   **It also makes signals that are not there**: the rounding error is a sawtooth, and every strong signal in the band gets images 10 to 25 dB down, tens of MHz away. In a 316 MHz wide box an LTE uplink at 780 MHz
+   appeared at 675, 679, 832 and 841 MHz, well enough to verify (phase 19L). The loop undoes the error for snippets at the full rate; in decimated ones the images are already folded in and stay. When ARGUS computes the
+   phase in double precision, `SnipperConfig.mixer_float32` has to be set to False.
 3. **The tuned centre in every snippet.** Frequency-mode snippets and their files do not say which band they come from.
 4. **The start and end of each detection in time-only annotations.** Without them a 0.4 ms packet looks as long as the interval.
 5. **A message for frames without a detection.** Now a quiet frame, a frame the detector skipped and a frame the sink dropped look the same.

@@ -351,6 +351,7 @@ class Entry:
     sighting: dict = field(default_factory=dict)           # what the box's geometry admits (pipeline.intake; no IQ): {admits: record
                                                            # labels, waveforms, searched: waveforms its channels were searched for, low}
     absent: dict = field(default_factory=dict)             # co-resident waveforms tried and not found: {waveform: {t, n, why}}
+    averaged: bool = False                                 # verified by its block averaged over a second (pipeline.live_average): the ordinary verifier does not see it
     how: str = ""                                          # a last best guess (pipeline.live_guesses): the rule that gave the label ("receiver artefact", "clock
                                                            # interference", "licensed band", "burst in a shared band") or withdrew stage 1's ("none")
     evidence: str = ""                                     # ... and its words
@@ -414,10 +415,12 @@ class Entry:
         return self.in_channel(f_lo, f_hi, bin_hz, tol) and tol.wide_fragment_hz <= w < tol.fragment_max_frac * self.channel[1]
 
     def in_carrier(self, f_lo: float, f_hi: float, bin_hz: float, tol: Tolerances = TOLERANCES) -> bool:
-        """The box lies inside the occupied band of a verified licensed carrier (carrier_channel), any width."""
+        """The box lies inside the occupied band of a verified licensed carrier (carrier_channel), any width; it may run past the edge by the slack, not begin there."""
         if not carrier_channel(self):
             return False
         c, w = self.carrier
+        if f_lo >= c + 0.5 * w or f_hi <= c - 0.5 * w:      # all of it lies past the edge: a line or another emission beside the carrier (phase 19L)
+            return False
         s = max(tol.channel_slack_bins * bin_hz, CARRIER_EDGE_FRAC * w)
         return f_lo >= c - 0.5 * w - s and f_hi <= c + 0.5 * w + s
 

@@ -1,7 +1,7 @@
 # The labelled annotation
 
 What `nacw` writes into SigMF metadata: for every detection a soft label, a hard label, or the statement that it is unknown; where that label comes
-from; and the regions the tool adds for emitters it found inside a detector box. Schema version 1.0.0.
+from; and the regions the tool adds for emitters it found inside a detector box. Schema version 1.1.0 (1.0.0 had no `packet_here`).
 
 - The definition in code: [`nacw/core/annotation.py`](../nacw/core/annotation.py). Every writer takes its fields from there.
 - The machine-readable schema (JSON Schema): [`nacw/core/annotation_schema.json`](../nacw/core/annotation_schema.json), or `nacw check-annotations --schema`.
@@ -101,8 +101,9 @@ time searched.
 | `identity_elsewhere` | frames here carry an identity that is confirmed elsewhere in the recording | `identity-linked` |
 | `emission_slice` | an always-on emission verified or confirmed over a span that contains this region | `always-on track`, from verified up |
 | `emitter_inside` | emitters found by the search under the box hold most of its power | `emitters` |
-| `emitter_piece` | the region lies in the band of an always-on emitter | `piece of an emitter` |
-| `channel_entry` | live: what the ledger knows of the channel | (live) |
+| `emitter_piece` | the region lies in the band of an always-on emitter | `piece of an emitter`; live: at least half of the region lies in the emitter's band |
+| `channel_entry` | live: what the ledger knows of the channel. From verified up: such signals were found there at another time, of this region nothing is known | (live) |
+| `packet_here` | live: a search of the channel found a packet of the ledger entry inside this region | (live) |
 | `track_band` | evidence anywhere in the track's band (`--band-evidence` only) | `track label`, from verified up |
 | `track_estimate` | the label of the region's track, as an estimate | `track estimate`; `always-on track`, `track label` as best guesses |
 | `parameter_match` | the region's own measured parameters | (split children, `nacw lookup`) |
@@ -111,20 +112,22 @@ time searched.
 | `rule_receiver_line` | a line of the receiver | `receiver artefact` |
 | `rule_receiver_image` | the receiver's mirror image of a stronger emission | `receiver artefact`, record `receiver_image` |
 
-`nacw:own_evidence` is true for `decoded_here`, `matched_here`, and for `emitter_inside` from verified up (such a box holds frames of the emitter).
+`nacw:own_evidence` is true for `decoded_here`, `matched_here`, `packet_here`, and for `emitter_inside` from verified up (such a box holds frames of the emitter).
 `identity_elsewhere` is false: the box holds frames, but alone they would not carry the label.
 
 ## Rules
 
 - `unknown`, level `detected`, basis `none` and label `signal` go together.
 - `hard` is a bare name and always at level `confirmed`. `soft` is a `~name`.
-- `soft` at level `confirmed` occurs in the live sidecars only, with basis `channel_entry`: the channel was confirmed, these samples were not decoded.
+- `soft` at level `confirmed` occurs in the live sidecars only (those with `nacw:level_text`), with basis `channel_entry`, `emitter_piece` or `packet_here`: the channel's entry was
+  confirmed, these samples were not decoded.
+- `packet_here` is an estimate of the live loop, soft, at `verified` or `confirmed`.
 - A bound and integrity bits occur from `verified` up only.
 - An added region always has a label.
 
 ## The global object
 
-`core:extensions` declares `{"name": "nacw", "version": "1.0.0", "optional": true}`; other entries stay. `nacw:run` holds `schema`, `tool`, `version`, `commit` (when run
+`core:extensions` declares `{"name": "nacw", "version": "1.1.0", "optional": true}`; other entries stay. `nacw:run` holds `schema`, `tool`, `version`, `commit` (when run
 from a checkout; `+`: with changes), `library` (`name`, `records`, `sha256`), `engine`, `options` (those that can change a label) and `date` (UTC). No path
 is in it. Of a receiver profile it says only whether one was named.
 

@@ -147,6 +147,27 @@ def test_a_clock_is_known_by_its_harmonics_in_one_look(library):
     assert rp.fit_clocks(stations) == [] and rp.fit_clocks(pilots) == []
 
 
+def test_thousands_of_lines_do_not_stop_the_search_for_clocks(tmp_path, library):
+    """Noise that repeats every 0.1 ms at 5.7 GHz shows thousands of steady lines; the search among all of them took more than 8 minutes, in the live loop too (phase 19L).
+    The strongest CLOCK_MAX_LINES are looked at, and a clock among them is still found."""
+    import time
+    from nacw.core.capture import CaptureIQ
+    rng = np.random.default_rng(3)
+    fs, n = 50e6, int(0.1 * 50e6)
+    b = (rng.standard_normal(5000) + 1j * rng.standard_normal(5000)).astype(np.complex64)
+    p = tmp_path / "x.sigmf-data"
+    (np.tile(b, n // 5000) + 0.3 * (rng.standard_normal(n) + 1j * rng.standard_normal(n))).astype(np.complex64).tofile(p)
+    av = af.Average(CaptureIQ(p, "cf32_le", fs, 5.7e9 + 137e3, backend="numpy"))
+    ls = af.find_lines(av)
+    assert len([x for x in ls if x.narrow]) > 2 * rp.CLOCK_MAX_LINES
+    t = time.perf_counter()
+    af.name_lines(ls, av, af.Grids(library, ""), 49e3)
+    assert time.perf_counter() - t < 20.0                          # 2 s on a free machine
+    f = np.concatenate([5.65e9 + rng.uniform(0, 1e8, 4000), 24.0003e6 * np.arange(100, 160)])
+    c = rp.fit_clocks(f, strength=np.r_[np.zeros(4000), np.full(60, 20.0)])
+    assert [round(x["spacing_hz"], -1) for x in c] == [24000300.0] and c[0]["lines"] >= 60
+
+
 def test_a_line_past_the_usable_band_is_read_where_it_folded_from(library):
     g = af.Grids(library, "x410")
     assert g.name(1741.5487e6, 938.0) == "" and "156.25 MHz Ethernet clock x 8" in g.folded(1741.5487e6, 938.0, 1500e6, 491.52e6)
