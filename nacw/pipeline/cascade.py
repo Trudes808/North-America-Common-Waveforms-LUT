@@ -837,7 +837,7 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
             withdraw_packets(r, bs, pool)
     if library is not None and not band_evidence:
         from .emitters import keep_inside
-        keep_inside(by_tid, rows, emitters, library)
+        keep_inside(by_tid, rows, emitters, library, spectrum)
     if emitters and estimates and not band_evidence:
         # phase 10W: last, so that a box its own track's evidence can label (follow_boxes) keeps that label
         from .emitters import annotation, label_boxes_from

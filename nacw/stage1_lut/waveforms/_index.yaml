@@ -31,6 +31,7 @@
 #                        lie inside one of these ranges to match.
 #   * raster           : channel-centre raster, fc = offset_hz + k * spacing_hz (k integer). Only
 #                        checked when the detector's frequency resolution is fine enough.
+#   * raster.more_offsets_hz: further offsets of the same spacing, where a service has several channel plans (television).
 #   * channel_centers_hz: explicit list of channel centres (used instead of / in addition to raster).
 #   * bandwidth_hz     : {min, nominal, max} of the OCCUPIED width a detector box will show
 #                        (e.g. an LTE 10 MHz carrier occupies ~9 MHz; FM with HD Radio sidebands ~400 kHz).

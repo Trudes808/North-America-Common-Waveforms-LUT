@@ -16,7 +16,6 @@ From [`01_broadcast.yaml`](01_broadcast.yaml): 97 unconfirmed facts in 26 record
 
 - `atsc_tv` (wave 2, common): pilot amplitude (+1.25 on the +-7 scale) and the 11-12 dB pilot prominence
 - `sirius_xm` (wave 5, common): FEC of the downlink
-- `atsc3_tv` (wave 4, common): L1 CRC-32 generator (taken from the gr-atsc3 constant 0x00210801; A/322 text not opened)
 - `wireless_mic_uhf` (wave 4, common): pilot / tone-key frequency (about 32 kHz; exact value per vendor not confirmed)
 - `dvbs2_cband_satellite_feeds` (wave 5, common): pilot-block length and period, BBHEADER size, FECFRAME sizes and roll-off set (standard values from memory; EN 302 307-1 not opened)
 
@@ -29,7 +28,7 @@ From [`01_broadcast.yaml`](01_broadcast.yaml): 97 unconfirmed facts in 26 record
 - `wwv_time_signal` (wave 3, common): voice announcement timing offsets (7.5 s / 15 s) and the 440 Hz minute numbers (from memory; SP 432 text for these lines was not extracted)
 - `shortwave_broadcast_hf` (wave 3, common): emission_designator
 - `sirius_xm` (wave 5, common): XM symbol rate 1.64 MSym/s; exact centre frequency of every satellite carrier
-- `atsc3_tv` (wave 4, common): frame length range 50-5000 ms and typical US frame lengths; symbol 0 delayed-correlation lags
+- `atsc3_tv` (wave 3, common): frame length range 50-5000 ms and typical US frame lengths (two stations of the stored recordings: 117.852 and 249.704 ms)
 - `wireless_mic_uhf` (wave 4, common): emission_designator
 - `wireless_mic_digital` (wave 4, common): modulation type of every product; symbol rates; Axient Digital occupied bandwidth
 - `assistive_listening_fm` (wave 4, common): deviation of typical products; the 17-channel centre frequencies
@@ -56,7 +55,7 @@ From [`01_broadcast.yaml`](01_broadcast.yaml): 97 unconfirmed facts in 26 record
 - `wwv_time_signal` (wave 3, common): WWVH powers in 2026 (SP 432 is the 2002 edition)
 - `shortwave_broadcast_hf` (wave 3, common): status of US government (USAGM / VOA) HF transmissions in 2026; which US stations are currently active
 - `sirius_xm` (wave 5, common): roll-off; whether SXM-11 has replaced XM-5 by late 2026; whether any metadata is unencrypted
-- `atsc3_tv` (wave 4, common): TxID details; how A/360 protection is flagged in SLT / service signaling (exact attribute); whether the FCC adopted a final ATSC 1.0 sunset order after April 2026 (search budget ran out); bootstrap major version 1 being normative in A/321:2026-04
+- `atsc3_tv` (wave 3, common): TxID details; how A/360 protection is flagged in SLT / service signaling (exact attribute); whether the FCC adopted a final ATSC 1.0 sunset order after April 2026 (search budget ran out); bootstrap major version 1 being normative in A/321:2026-04
 - `wireless_mic_uhf` (wave 4, common): compander ratio
 - `dect_band_pro_audio` (wave 4, common): product attributions (Shure MXW, Sennheiser SpeechLine DW, Clear-Com FreeSpeak II, Riedel Bolero, drive-thru headsets) and which of them keep the standard DECT MAC; encryption per product
 - `assistive_listening_fm` (wave 4, common): ADA requirement wording; share of 216 MHz vs 72 MHz installs
