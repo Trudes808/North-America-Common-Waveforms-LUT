@@ -9,6 +9,7 @@ shape of the envelope.
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 import numpy as np
@@ -23,19 +24,21 @@ from tools.wideband_looks import discover
 LMR = "sweep/n320_cell_850_ul_wide_ul_dl_814.28-875.72MHz_c845M_r61p44M_g50_ch1"
 VHF = "x410_rt/x410_atsc_tv_vhf_high_4.24-495.76MHz_c250M_r491p52M_g40_ch0"
 UHF = "sweep/n320_lmr_uhf_450_447.5-472.5MHz_c460M_r25M_g45_ch1"
-PANELS = [(LMR, (851e6, 857e6), "851-857 MHz, N320 look of 814-876 MHz"), (VHF, (148e6, 174e6), "148-174 MHz, X410 look of 4-496 MHz")]
+PANELS = [(LMR, (851.2e6, 853.8e6), "851.2-853.8 MHz, N320 look of 814-876 MHz"), (VHF, (148e6, 174e6), "148-174 MHz, X410 look of 4-496 MHz")]
 
 
 def name_modulations(lx, look: str, span, runs: tuple[Path, Path]) -> None:
     """The emitter lanes again with short names: the modulation of a P25 carrier, or the record."""
     for t in list(lx.texts):
         t.remove()
+    few = span[1] - span[0] > 10e6
     for k, r in enumerate(runs):
         for e in rows(r, look, "lut_emitters.csv"):
             f = float(e["fc_hz"])
             if span[0] <= f <= span[1] and e["level"] in ("verified", "confirmed"):
                 s = "LSM" if "LSM" in e["estimate"] else "C4FM" if "C4FM" in e["estimate"] else e["estimate"].lstrip("~")
-                lx.text(f / 1e6 + (span[1] - span[0]) / 1e6 / 180, 2 + k + 0.5, s, fontsize=5.8, va="center", color=plo.INK)
+                lx.text(f / 1e6 + (span[1] - span[0]) / 1e6 / (180 if few else 1e9), 2 + k + 0.5, s, fontsize=6 if few else 5, rotation=0 if few else 90, ha="left" if few else "center",
+                        va="center", color=plo.INK if few else "white", weight="normal" if few else "bold")
 
 
 def envelope(look, f: float) -> tuple[str, np.ndarray] | None:
@@ -61,6 +64,7 @@ def main() -> int:
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
     looks = {x.id: x for x in discover(None, 0.0)}
+    os.environ.setdefault("NACW_DATA", os.pathsep.join(sorted({looks[x].data_root for x in (LMR, VHF, UHF)})))      # where the snippets' recordings lie
     fig = plt.figure(figsize=(11, 12.2), facecolor=plo.SURFACE)
     gs = fig.add_gridspec(5, 1, height_ratios=(3.0, 1.25, 3.0, 1.25, 1.7), hspace=0.2, left=0.115, right=0.985, top=0.957, bottom=0.045)
     for i, (lid, span, title) in enumerate(PANELS):
@@ -68,7 +72,7 @@ def main() -> int:
         draw_look(fig.add_subplot(gs[2 * i]), lx, looks[lid], span, title, a.before, a.after)
         name_modulations(lx, lid, span, (a.before, a.after))
     ax = fig.add_subplot(gs[4])
-    colour = {"p25_phase1": ps.STYLE["candidate"]["colour"], "p25_phase1_lsm": ps.STYLE["confirmed"]["colour"]}
+    colour = {"p25_phase1": plo.INK, "p25_phase1_lsm": ps.STYLE["confirmed"]["colour"]}
     shown = dict.fromkeys(colour, 0)
     x = np.arange(21) / 10
     cs = [(UHF, 464.55e6)] + [(LMR, float(e["fc_hz"])) for e in rows(a.after, LMR, "lut_emitters.csv") if e["level"] == "confirmed" and 851e6 <= float(e["fc_hz"]) <= 869e6]
@@ -85,7 +89,7 @@ def main() -> int:
     ax.set_ylabel("power / its maximum", fontsize=6.5, color=plo.INK2)
     ax.set_title(f"Envelope through the frame syncs of {shown['p25_phase1']} C4FM and {shown['p25_phase1_lsm']} CQPSK carriers: a linear modulation falls between two symbols 135 degrees apart, a frequency modulation does not",
                  fontsize=7.5, loc="left", color=plo.INK)
-    ax.legend(fontsize=6.5, frameon=False, loc="center right")
+    ax.legend(fontsize=6.5, frameon=False, loc="lower center", bbox_to_anchor=(0.5, 0.05))
     ax.tick_params(labelsize=6, colors=plo.MUTED, length=2.5)
     for s in ("top", "right"):
         ax.spines[s].set_visible(False)
