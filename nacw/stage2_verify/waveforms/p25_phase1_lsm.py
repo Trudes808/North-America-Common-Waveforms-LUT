@@ -11,6 +11,9 @@ Stage-2 verifier. The bits, the frames and the sync search are p25_phase1's (tha
                       one that explains more of the syncs' energy is the one sent. This verifier takes a signal where that is CQPSK, p25_phase1 one where it
                       is C4FM: a P25 signal is one or the other
 
+                      A sync of which neither explains FIT_MIN is none: beside a line of a clock comb the phase steps of the noise made two of them 4 bits wrong at most (10^-5.1 by the bound
+                      below, on a recording at 444.065 MHz), and the waveform explained 0.11 and 0.13 of their energy
+
 False alarm: p25_phase1's bound (2 N p)^k / k! x C(k - 1, m) (7 / 360)^m with the shares of outer and of negative steps measured on the bursts and beside each sync; the
 modulation is a condition and is not in the number.
 
@@ -32,6 +35,7 @@ HZ = p1.P25_SYMBOL_RATE / (2 * np.pi)                 # Hz of a phase step of 1 
 CHANNEL_CUT_HZ = 3.0e3                                 # 3.0 / 3.6 / 4.0 / 4.5 kHz tried: at 0 to 2 dB 3.0 finds the most, from 6 dB up all are equal
 # no burst search: two sites beat, and in a fade the power falls to the level a burst search takes for the floor. No group is as long as a year: the record is one piece
 FRONT = dict(pre_cut=20e3, smooth_s=2e-3, min_len_s=3e7, gap_s=0.0, post_cut=7.5e3, dc="none")
+FIT_MIN = 0.25                                         # genuine syncs: 0.28 and more at 0 dB in 12.5 kHz (136), 0.43 and more at 15 dB; 0.07 to 0.18 on lines with noise beside them
 END_STEP, END_RUN, END_DROP = 12, 20, 0.05               # 0.25 ms, 5 ms, -13 dB
 END_READS = p1.MAX_FRAME_DIBITS * p1.P25_SPS // END_STEP
 SYNC_READS = p1.SYNC_LEN * p1.P25_SPS // END_STEP
@@ -105,6 +109,7 @@ class P25Phase1LsmVerifier(p1.Phase1Verify, Verifier):
     evidence_form = "events"
     extra_try = True                   # it shares its records with p25_phase1: pipeline.cascade.uses_try
     linear = True
+    min_fit = FIT_MIN
     row_bytes_factor = 9.0             # 6.0 measured, 20 rows
 
     def rows_on_device(self, X, nv, fs, rows):

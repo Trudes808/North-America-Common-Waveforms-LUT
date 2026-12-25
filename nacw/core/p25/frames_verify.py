@@ -405,6 +405,7 @@ class Phase1Verify(fr.DeviceRows):
     """What the verifiers of both modulations do with a record's frame syncs. `linear`: the modulation a class takes."""
 
     linear = False
+    min_fit = 0.0                      # the share of a sync's energy that the better of the two waveforms must explain
     occupied_hz = OCCUPIED_HZ
 
     def bound_events(self, events, search):
@@ -437,7 +438,8 @@ class Phase1Verify(fr.DeviceRows):
         return self._result(fe, *found, fc)
 
     def _result(self, fe, hits, n_win, st, fc):
-        good = [h for h in hits if OUTER_RANGE_HZ[0] <= h.get("dev_outer_hz", 0.0) <= OUTER_RANGE_HZ[1] and not in_noise(h)]
+        good = [h for h in hits if OUTER_RANGE_HZ[0] <= h.get("dev_outer_hz", 0.0) <= OUTER_RANGE_HZ[1] and not in_noise(h)
+                and max(h.get("e_c4fm", 0.0), h.get("e_cqpsk", 0.0)) >= self.min_fit * h.get("energy", 0.0)]
         fit, n_other = modulation_fit(good), 0
         if fit is not None and (fit[1] > fit[0]) != self.linear:     # the other modulation of phase 1: its own verifier takes it
             good, n_other = [], len(good)

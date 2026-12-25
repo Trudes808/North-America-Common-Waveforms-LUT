@@ -12,6 +12,7 @@ from nacw.core.dsp import dqpsk
 from nacw.core.p25 import frames_verify as fv
 from nacw.core.p25.frames_demod import without_subscribers
 from nacw.core.types import StageRow
+from nacw.stage2_verify.waveforms import p25_phase1_lsm as s2
 from nacw.synth.waveforms import p25_phase1_lsm as tx
 from nacw.synth.waveforms._base import add_noise, emission, frac_delay
 
@@ -113,3 +114,13 @@ def test_rows_on_the_device_equal_the_host():
     for c, r in zip(cs, dev):
         h = LSM.verify_iq(c.iq, 48e3, c.fc_hz)
         assert r.verified == h.verified and abs(r.log10_pfa - h.log10_pfa) < 0.3 and r.measurements["frame_syncs"] == h.measurements["frame_syncs"]
+
+
+def test_a_sync_must_have_the_waveform_of_one():
+    """Phase steps with the right bits and nothing of the sync's waveform (noise beside a clock line on a recording, 0.11 and 0.13 of the energy explained) are no sync."""
+    c = tx.SYNTH.case(np.random.default_rng(1), 15.0)
+    fe, found = s2.search(c.iq, c.fs)
+    assert LSM._result(fe, *found, c.fc_hz).verified
+    weak = [dict(h, e_c4fm=0.11 * h["energy"], e_cqpsk=0.13 * h["energy"]) for h in found[0]]
+    r = LSM._result(fe, weak, *found[1:], c.fc_hz)
+    assert not r.verified and r.log10_pfa is None and r.measurements["sync_hits"] == len(weak)
