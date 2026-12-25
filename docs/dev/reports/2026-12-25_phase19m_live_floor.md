@@ -109,9 +109,11 @@ On `1620492`, with main `7bd02ad`:
 |---|---|---|
 | deaf ports, looks of about a second | 27 (18 on the GPU, the rest on NumPy) | none in frequency mode; one in time-only mode: `bluetooth_le` at 2480 MHz, one packet, -5.4, X310 at 2397-2497 MHz |
 | white noise, 19 tunings (NumPy) | 19 | none |
-| hard sources (NumPy) | SCENES | SCENEV |
+| hard sources (NumPy) | 276 scenes, for all 52 ids of `225ed9d` | none confirmed; verified: `atsc_tv` at 521 MHz in both modes (-5.3, -6.9), `noaa_weather_radio` at 162.475 MHz in time-only mode (-5.0) |
 
-The packet at 2480 MHz is the one phase 12G heard with nothing connected to that X310, in file mode (its report: "the X310 heard Bluetooth at 2480 MHz with nothing connected"); phase 19L had it in whole-band and time-only mode before this change. It is a phone or the like beside the radio, and a true label.
+The two are the declared limits (`HARD_LIMITS`), on the same scenes in which phase 19L found them: noise repeated at ATSC's own field period, and 4-FSK on a weather channel. The runs without emission were made before the merge of `7bd02ad`, so `atsc3_tv` had no scene.
+
+The packet at 2480 MHz is that of the emitter phase 12G heard with nothing connected to that X310, in file mode (its report: "the X310 heard Bluetooth at 2480 MHz with nothing connected"); phase 19L's audit had it in all three modes, its fixed code on the whole band and in time-only mode. A device beside the radio sent it; the label is true.
 
 ## 5. Limits
 
