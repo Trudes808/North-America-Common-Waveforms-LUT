@@ -356,7 +356,7 @@ result close to its limit can tip. No false-alarm bound suffers (it is noise at 
 - *Which merge*: wave 3C (`99e234a`), alone: it gives the entries of the later merges. 20A changes nothing.
 - *Mechanism*: the floor. The box at 677.28-679.68 MHz is tried on the same three windows with the same two waveforms before and after. On the last (168.4 to 488.4 ms) the bound is -4.10 with 12,398 chunks built in the run and -3.74 with 15,332; the limit is -4. With the floor held constant, `67f4759` and `99e234a` give the same seven uplinks with the same
   bounds and the same label on all 517 boxes.
-- *Right or wrong*: **678.9 MHz was right to lose, and 841.0 MHz wrong to gain; 675.0 MHz, verified before and after, was wrong too.** Whole-band and time-only mode and file mode have none of the three, and the uplink's verifier finds nothing there on the recording itself, on the same windows. They are images of a real LTE uplink at 780 to 784 MHz, made by ARGUS's snipper: its mixer
+- *Right or wrong*: **678.9 MHz was right to lose, and 841.0 MHz wrong to gain; 675.0 MHz, verified before and after, was wrong too.** Whole-band and time-only mode and file mode have none of the three, and the uplink's verifier finds nothing there on the recording itself, over windows of the same length. They are images of a real LTE uplink at 780 to 784 MHz, made by ARGUS's snipper: its mixer
   computes omega x index in float32, and late in a frame of 21 ms the phase moves in steps of 1/4 to 1 rad. The error is a sawtooth and puts copies of every strong signal tens of MHz away. In the frame at 874.67 ms (one box, 505 to 821 MHz) the copy lies at 675 MHz, at the very slot (882.764 ms) in which the uplink sends at 780 MHz:
 
 | the samples of that frame, 672.96-676.80 MHz | uplink verified |
@@ -366,8 +366,8 @@ result close to its limit can tip. No false-alarm bound suffers (it is noise at 
 | ARGUS's own snippet | **yes, -24.4** |
 | ARGUS's snippet, the mixer's rounding undone | no |
 
-  The same at 832.2 MHz (frame at 341.33 ms: -5.1 from the snippet, else none) and at 841.0 MHz (533.33 ms: -19.1, else none).
-- *Fault, fixed* (`125603a`): the loop put such snippets back with the ideal phase. It now undoes the phase as the mixer had it, rounding included (`snipper.mixer_phase`), for snippets at the full rate: only those are wide enough to hold a signal and its copy. The three uplinks are gone, the four at 780 to 782 MHz stay. In decimated snippets a copy that folded in cannot be
+  The same at 832.2 MHz (frame at 341.33 ms: -5.1 from the snippet, else none) and at 841.0 MHz (533.33 ms: -19.1, else none). For 678.9 MHz one frame alone verifies nothing in any of the four; that it is an image rests on its slot (356.764 ms, that of the copy at 832.2 MHz), on its place (twice the 51.1 MHz between copies in that frame, below 780.5 to 783.7 MHz) and on the recording, which has nothing there.
+- *Fault, fixed* (`125603a`): the loop put such snippets back with the ideal phase. It now undoes the phase as the mixer had it, rounding included (`snipper.mixer_phase`), for snippets at the full rate. The three uplinks are gone, the four at 780 to 782 MHz stay. In decimated snippets a copy that folded in cannot be
   taken out again. `docs/ARGUS_BRIDGE.md`, request 2, says what it does and which setting to change when ARGUS computes the phase in double precision (`SnipperConfig.mixer_float32`).
 
 **B. 73-123 MHz, frequency mode.**
