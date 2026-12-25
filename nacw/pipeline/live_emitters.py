@@ -300,7 +300,8 @@ class LiveEmitters:
     def _emit_hits(self, b: Band, f_lo: float, f_hi: float) -> tuple | None:
         """(entry ids, "piece" or "merged", label, level) of the emitters that explain a box, or None. Remembered per box; asked
         again when the band's emitters or its spectrum changed. `piece`: PIECE_COVER of the box lies in one always-on emitter's
-        band. `merged`: the emitters of one record hold ENERGY_SHARE of its power."""
+        band (in the one that holds most of it, whatever its level). `merged`: the emitters of one record hold ENERGY_SHARE of its power and
+        fill it (emitters.fills)."""
         if not b.emitters:
             return None
         key = (round(f_lo), round(f_hi))
@@ -309,14 +310,14 @@ class LiveEmitters:
             return k[1]
         ans = None
         best = max(((e, i) for e, i in b.emitters if e.always and _overlap(e.f_lo, e.f_hi, f_lo, f_hi) >= PIECE_COVER * (f_hi - f_lo)),
-                   key=lambda x: (int(x[0].level), _overlap(x[0].f_lo, x[0].f_hi, f_lo, f_hi)), default=None)
+                   key=lambda x: (round(_overlap(x[0].f_lo, x[0].f_hi, f_lo, f_hi) / (f_hi - f_lo), 3), int(x[0].level), -abs(x[0].fc - 0.5 * (f_lo + f_hi)), x[0].fc), default=None)
         if best is not None:
             ans = ([best[1]], "piece", best[0].label, best[0].level)
         elif b.sp is not None:
-            ex = explain(b.sp, [e for e, _ in b.emitters], f_lo, f_hi)
+            ex = explain(b.sp, [e for e, _ in b.emitters], f_lo, f_hi, b.cover.df)
             if ex is not None:
                 ids = {id(e): i for e, i in b.emitters}
-                es = sorted(ex[3], key=lambda e: (-int(e.level), e.log10_pfa if e.log10_pfa is not None else 0.0))
+                es = sorted(ex[3], key=lambda e: (-int(e.level), e.log10_pfa if e.log10_pfa is not None else 0.0, e.fc))
                 ans = (list(dict.fromkeys(ids[id(e)] for e in es)), "merged", ex[0], ex[2])
         if len(b.known) > 20000:
             b.known.clear()

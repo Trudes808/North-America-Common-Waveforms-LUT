@@ -58,6 +58,8 @@ class LiveBasis:
     def _init_basis(self) -> None:
         self._frames: dict[str, deque] = {}                # look -> [(first start, last end, ids, starts, ends, lower edges, upper edges, row, bin)] of the frames still held
         self._held_in: dict[int, tuple] = {}               # detection -> (entry, share of its time its packets fill)
+        self._packets_in: dict[int, dict] = {}             # detection -> {entry: the best share of its time that entry's packets fill} (live_names)
+        self._packets_by: dict[int, set] = {}              # detection -> the entries of packets sent during it inside its band, narrower than it
         self.basis_s = 0.0
         for k in ("boxes_with_packets", "boxes_moved"):
             self.stats.setdefault(k, 0)
@@ -92,6 +94,10 @@ class LiveBasis:
             for f0, f1, ids, t0, t1, blo, bhi, row, df in self._frames.get(c.last.look, ()):
                 if f0 > b.max() or f1 < a.min():
                     continue
+                big = np.flatnonzero((blo <= lo + df) & (bhi >= hi - df) & (hi - lo < BAND_COVER_MIN * (bhi - blo)))
+                for i in ids[big[((np.minimum(t1[big][:, None], b[None, :]) - np.maximum(t0[big][:, None], a[None, :])) >= 0.5 * (b - a)[None, :]).any(axis=1)]].tolist():
+                    self._packets_by.setdefault(i, set()).add(e.eid)
+                    self._name_ask.add(i)
                 k = np.flatnonzero((np.minimum(bhi + df, hi) - np.maximum(blo - df, lo) >= BAND_COVER_MIN * (bhi - blo)) & (np.minimum(bhi, hi) > np.maximum(blo, lo))
                                    & (bhi - blo >= least))
                 if not len(k):
@@ -103,6 +109,9 @@ class LiveBasis:
 
     def _basis_holds(self, i: int, e, share: float) -> None:
         """Detection i holds packets of entry e that fill this share of it."""
+        mine = self._packets_in.setdefault(i, {})
+        mine[e.eid] = max(mine.get(e.eid, 0.0), share)
+        self._name_ask.add(i)
         was = self._held_in.get(i)
         if was is not None and was[0] != e.eid and was[1] >= share:
             return
@@ -111,6 +120,8 @@ class LiveBasis:
             if len(self._held_in) >= REMEMBER:
                 for k in list(self._held_in)[: REMEMBER // 10]:
                     del self._held_in[k]
+                    self._packets_in.pop(k, None)
+                    self._packets_by.pop(k, None)
         self._held_in[i] = (e.eid, share)
         lab = self.labels.get(i)
         if lab is None or lab.status == "own_decode" or e.level < Level.VERIFIED:
@@ -130,7 +141,7 @@ class LiveBasis:
 
     def basis(self, i: int, f_lo: float, f_hi: float) -> str:
         """What the label of detection i, a box over [f_lo, f_hi], rests on ('' below verified)."""
-        lab = self.labels.get(i)
+        lab = self.label_of(i)
         if lab is None:
             return ""
         if lab.status == "own_decode":
@@ -138,7 +149,7 @@ class LiveBasis:
         es = [self.ledger.entries[x] for x in lab.explained_by if x in self.ledger.entries]
         if not es or es[0].level < Level.VERIFIED:
             return ""
-        if (h := self._held_in.get(i)) is not None and h[0] in lab.explained_by:
+        if any(x in lab.explained_by for x in self._packets_in.get(i, ())):
             return PACKET
         return of_place(es, f_lo, f_hi)
 

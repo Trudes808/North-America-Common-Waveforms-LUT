@@ -113,7 +113,7 @@ def run_band(stem: str, cap: dict, loops: int) -> dict:
     took = real_time.perf_counter() - t0 - res.warm_up_s
     rows, es = [], live.ledger.entries
     for i, st, t, lo, hi in log:
-        lab = live.labels.get(i)
+        lab = (live.label_of if hasattr(live, "label_of") else live.labels.get)(i)
         e = next((es[x] for x in (lab.explained_by if lab else []) if x in es), None)
         rows.append({"play": st, "t0": t, "f_lo": lo, "f_hi": hi, "label": lab.label if lab else "signal", "level": lab.entry_level if lab else "detected",
                      "waveform": e.waveform_id if e is not None else "", "entry": e.eid if e is not None else "", "entries": list(lab.explained_by) if lab else [],
@@ -198,7 +198,7 @@ def run_plugin(cap: dict, mode: str, loops: int, source=None, observed: list | N
     starts = sorted(src0.values())
     for i, x in lp.labels.items():
         st = max((s for s in starts if s <= x.t0_s + 1e-6), default=starts[0])
-        lab = lp.live.labels.get(i)
+        lab = (lp.live.label_of if hasattr(lp.live, "label_of") else lp.live.labels.get)(i)
         t0, dur = when[x.ref][x.annotation] if make and x.ref in when else (x.t0_s - st, x.dur_s)
         rows.append({"play": st, "t0": t0, "f_lo": x.f_lo_hz, "f_hi": x.f_hi_hz, "label": x.label, "level": x.level, "waveform": x.waveform, "entry": x.entry,
                      "entries": list(lab.explained_by) if lab else [], "status": lab.status if lab else "", "evidence": x.evidence, "basis": getattr(x, "basis", ""), "dur": dur,

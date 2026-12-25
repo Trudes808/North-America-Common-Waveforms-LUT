@@ -179,14 +179,14 @@ def match(a: dict, b: dict) -> tuple[list, list]:
 
 
 def boxes(live) -> Counter:
-    return Counter(x.entry_level for x in live.labels.values())
+    return Counter(x.entry_level for x in map(live.label_of, live.labels))
 
 
 def guessed(live) -> dict:
     """{rule: entries, "boxes": the detections an entry with a last best guess labels}, and how much of the look could be averaged."""
     es = {e.eid: e for e in live.ledger.entries.values() if e.how}
     n = Counter(e.how for e in es.values())
-    by = Counter(es[x.explained_by[0]].how for x in live.labels.values() if x.explained_by and x.explained_by[0] in es)
+    by = Counter(es[x.explained_by[0]].how for x in map(live.label_of, live.labels) if x.explained_by and x.explained_by[0] in es)
     return {"entries": dict(n), "boxes": dict(by), "looks": list(live.guess_summary()["looks"].values())}
 
 

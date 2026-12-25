@@ -203,7 +203,7 @@ def against_file(live, rep: Path) -> dict:
     for i, st, t0, lo, hi in live.det_log:
         if st != last:
             continue
-        b, lab = want.get((round(t0, 5), round(lo / 1e3), round(hi / 1e3))), live.labels.get(i)
+        b, lab = want.get((round(t0, 5), round(lo / 1e3), round(hi / 1e3))), live.label_of(i)
         if b is None or lab is None:
             unmatched += 1
             continue

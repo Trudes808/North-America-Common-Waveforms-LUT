@@ -137,6 +137,7 @@ def both_orders(library, w, record, label, fc, bw, boxes, guess, params=None):
                 live._park(o, "attempts failed")
             assert {live.labels[d.det_id].label for d in ds} == {"~" + guess[1]}
             entry_verifies(0.6)
+        live.step(0.0)                                                                                # names are asked again after work
         out.append(([(live.labels[d.det_id].label, live.labels[d.det_id].entry_level, live.basis(d.det_id, d.f_lo, d.f_hi)) for d in ds], live.stats["parked_taken"], len(live.ledger.entries)))
     return out
 
