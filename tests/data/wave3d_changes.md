@@ -120,6 +120,9 @@ transmission has them and is listed in `in_band`). Mode S (3): one more waveform
 
 ### New captures (`synth_more`)
 
+The three `ssr_mode_ac_reply_1090` captures were made and pinned again after the review: their transmitter gave other samples in every process (`tests/test_synth_reproducible.py` holds it now). Labels, levels and tries below are the
+same; what moved is `verified_by` (1,628, 1,482 and 1,805 pulses instead of 1,627, 1,481 and 1,807), the centroid in `evidence` and some `sdw_*` columns. No other row changed.
+
 | capture | label | level | tried |
 |---|---|---|---|
 | `synth_acars_vhf+acars_vhf_00_c133.965M_r12.5M_snr10` | ACARS | confirmed | acars_vhf:confirmed |

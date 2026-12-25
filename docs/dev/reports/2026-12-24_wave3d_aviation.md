@@ -135,6 +135,10 @@ best guess, because its box is centred on the next channel; the box with the mes
 **Synthetic set**: `nacw synth` makes 219 captures now, the 204 as before and 15 from the new transmitters. None is labelled wrong; ACARS, 1030 MHz and UAT uplinks (3 each) and two of three VDL2 captures are confirmed, the third VDL2 (12 dB) and Mode A / C (3) verified. The older DME and
 1030 MHz recipes go from candidate to verified. The older ACARS, VDL2 and voice recipes send no real frames (or no syllables) and stay candidates, rightly.
 
+**A transmitter that could not be repeated, found in review and fixed.** The Mode A / C transmitter walked through its pulses as a set of strings and drew each pulse's place and level on the way. Python orders such a set anew in every process, so a second run
+of `nacw synth` made other samples, and the review's fresh set missed the pins of the three Mode A / C captures. The pulses are taken in order of their place now; the three captures are remade and only their rows pinned anew (labels and levels as before). `tests/test_synth_reproducible.py`
+compares every transmitter and every recipe between two processes with different hash seeds: no other has the fault. Figures of this report made with the old transmitter (sections 2 and 4) were not repeated, except the negative cases with it.
+
 **Changes to shared code** (please review the first as one of its own):
 - `nacw/pipeline/emitters.py`: `_pulsed`, a search over the fixed channels of DME, secondary radar and UAT in every box, however short, over the whole recording. `mode_s_adsb_1090` and `uat_978` are searched this way too. The three air-band waveforms join `PEAKS`, on the 25 kHz raster.
 - `nacw/core/dsp/uat.py`: the front end and sync search of `uat_978`, moved out of its stage-2 file unchanged so that both UAT ids use them.

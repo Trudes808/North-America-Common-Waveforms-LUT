@@ -20,7 +20,7 @@ def pulse_shape(t: np.ndarray, t0: float, width: float, rise: float, fall: float
 def reply(fs: float, names: set, rng, spi: bool = False) -> np.ndarray:
     """One reply from 1 us before F1 (real amplitude, unit)."""
     t = np.arange(int(27e-6 * fs)) / fs * 1e6 - 1.0 - rng.uniform(0, 1e6 / fs)
-    at = [0.0, 20.3] + [PLACES[n] for n in names] + ([24.65] if spi else [])
+    at = [0.0, 20.3] + sorted(PLACES[n] for n in names) + ([24.65] if spi else [])
     rise, fall, w = rng.uniform(0.05, 0.1), rng.uniform(0.05, 0.2), rng.uniform(0.4, 0.5)
     y = np.zeros(len(t))
     for x in at:
