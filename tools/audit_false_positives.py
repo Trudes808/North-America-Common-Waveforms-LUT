@@ -280,7 +280,7 @@ def other_piece(kind: str, target: str, n: int, fs: float, rng) -> np.ndarray:
     raise ValueError(kind)
 
 
-PERIODS = {"lte_downlink": 5e-3, "lte_m": 10e-3, "nbiot": 10e-3, "nr_fr1_dl": 20e-3, "lte_ul": 0.5e-3, "nr_ul": 1e-3, "atsc_tv": 313 * 832 / 10.762238e6, "dect": 10e-3,
+PERIODS = {"lte_downlink": 5e-3, "lte_m": 10e-3, "nbiot": 10e-3, "nr_fr1_dl": 20e-3, "lte_ul": 0.5e-3, "nr_ul": 1e-3, "atsc_tv": 313 * 832 / 10.762238e6, "atsc3_tv": 16384 / 6.912e6, "dect": 10e-3,
            "dmr": 30e-3, "hd_radio_fm": 32 * 2160 / 744187.5, "pocsag": 544 / 1200, "p25_phase1": 7.5e-3, "fm_broadcast": 26 / 1187.5, "uat_978": 1e-3,
            "nxdn": (80e-3, 40e-3), "p25_phase1_lsm": 7.5e-3, "ysf_c4fm": 100e-3, "dstar": 420e-3, "ais": 256 / 9600, "aprs_ax25_1200": 8 / 1200, "mdc1200": 64 / 1200, "lmr_analog_nbfm": 7e-3, "p25_phase2_tdma_outbound": 30e-3,
            "dme": (12e-6, 30e-6, 36e-6), "ssr_mode_ac_reply_1090": (20.3e-6, 1.45e-6), "ssr_interrogation_1030": (2e-6, 8e-6, 21e-6), "uat_978_ground_uplink": 5.5e-3,
@@ -445,7 +445,7 @@ FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_bea
             ({"fm_broadcast", "hd_radio_fm", "eas_same_afsk"}, [(76e6, 108e6)]),
             ({"eas_same_afsk", "noaa_weather_radio"}, [(162e6, 163e6)])]
 # half of each is how far `off raster` moves an emission
-RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "noaa_weather_radio": 25e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3, "p25_phase1_lsm": 12.5e3, "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 25e3, "mdc1200": 12.5e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "p25_phase2_tdma_outbound": 12.5e3, "flex": 25e3, "pocsag": 25e3,
+RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 25e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3, "p25_phase1_lsm": 12.5e3, "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 25e3, "mdc1200": 12.5e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "p25_phase2_tdma_outbound": 12.5e3, "flex": 25e3, "pocsag": 25e3,
           "bluetooth_le": 2e6, "ble_beacons_trackers": 2e6, "bluetooth_le_data": 2e6, "bluetooth_classic": 1e6, "dect": 1.728e6, "ieee802154_oqpsk": 5e6,
           "lte_downlink": 100e3, "nr_fr1_dl": 1.44e6, "lora_us915": 200e3, "ism900_fhss_beacon_a": 361.816e3, "wisun_sun_fsk_900": 200e3, "mode_s_adsb_1090": 1e6, "uat_978": 1e6,
           "wifi_80211b_dsss": 5e6, **{w: 20e6 for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_80211b_dsss"}}
