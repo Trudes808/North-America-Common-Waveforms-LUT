@@ -208,10 +208,10 @@ class LiveGuesses:
     def _guess_fold(self, e: Entry, into: Entry, text: tuple | None = None) -> None:
         """A guessed or parked entry that a stage's result explains after all: its boxes are that entry's."""
         a = self._asks.get(e.eid)
-        if a is None or not (e.was or e.state == "parked") or not self.cfg.keep_labels:
+        if not (e.was and a is not None or e.state == "parked") or not self.cfg.keep_labels:
             return
         es = self.ledger.entries                           # (its boxes, those of its shape that other unknown entries have too included)
-        self._members[e.eid] = [i for i in a.ids if (lab := self.labels.get(i)) is not None and lab.explained_by[:1] == [e.eid]
+        self._members[e.eid] = [i for i in (a.ids if a is not None else list(self.labels)) if (lab := self.labels.get(i)) is not None and lab.explained_by[:1] == [e.eid]
                                 and not any(x in es and es[x].level >= Level.VERIFIED for x in lab.explained_by[1:])]
         self._guess_moved.extend(self._members[e.eid])
         self._fold_members(e, into, text)
