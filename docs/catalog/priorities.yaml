@@ -50,7 +50,7 @@ moved_by_hand: # rule result overridden after review; `rule` is what the rule ga
   wifi_eht_80211be: {rule: 3, wave: 2, why: "PLAN section 5 wave 2: EHT recognised from the preamble on the same OFDM chain as HE"}
   wifi_awdl_apple: {rule: 4, wave: 2, why: "a Wi-Fi MAC-layer recognition on the wave-2 Wi-Fi chain; common indoors (rule gave 4: few outdoor sites)"}
   wifi_direct_nan: {rule: 3, wave: 2, why: "a Wi-Fi MAC-layer recognition on the wave-2 Wi-Fi chain; common indoors"}
-  atsc3_tv: {rule: 2, wave: 4, why: "PLAN section 5 names ATSC 3.0 in wave 4 (bootstrap is cheap to verify, L1 / LDPC decode is very high complexity); the rule gave 2 because it is common and strong"}
+  atsc3_tv: {rule: 2, wave: 3, why: "wave 3F: moved up from wave 4 (site specific, its decode is heavy) by how likely it is to be seen: on the air in most US television markets, always on; built to L1"}
   cbrs_3550: {rule: 2, wave: 4, why: "PLAN section 5 wave 4: CBRS specifics (the wave-2 LTE / NR chains already decode the carriers)"}
   ssr_mode_ac_reply_1090: {rule: 2, wave: 3, why: "PLAN section 5 wave 3 names Mode A/C (no integrity check; confirmation by structure only)"}
   dcs_cdcss: {rule: 2, wave: 3, why: "PLAN section 5 wave 3: analog FM with CTCSS / DCS"}
@@ -124,6 +124,7 @@ waves:
   hd_radio_am: 3   # 01; rule: common or occasional outdoors
   wwv_time_signal: 3   # 01; rule: common or occasional outdoors
   shortwave_broadcast_hf: 3   # 01; rule: common or occasional outdoors
+  atsc3_tv: 3   # 01; moved by hand from rule 2
   part15_fm_microtransmitter: 3   # 01; rule: common or occasional outdoors
   hf_ssb_voice_aero_marine: 3   # 02; rule: common or occasional outdoors
   hfdl: 3   # 02; rule: common or occasional outdoors
@@ -201,7 +202,6 @@ waves:
   drm30_hf: 4   # 01; rule: rare, below the noise or at few site types
   rpu_remote_pickup: 4   # 01; rule: rare, below the noise or at few site types
   iem_ifb_fm_stereo: 4   # 01; rule: rare, below the noise or at few site types
-  atsc3_tv: 4   # 01; moved by hand from rule 2
   wireless_mic_uhf: 4   # 01; moved by hand from rule 3
   assistive_listening_fm: 4   # 01; rule: rare, below the noise or at few site types
   fm6_lptv_87_75: 4   # 01; rule: rare, below the noise or at few site types

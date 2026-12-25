@@ -589,7 +589,7 @@ waveforms:
               position: "start of every frame", period_ms: "frame length (50-5000)"}]
       matched_filter: "bootstrap: cross-correlation with the known symbol 0 (processing gain about 33 dB) or the C-A-B autocorrelation; payload: CP correlation at Tu"
       known_structure: ["frame = bootstrap (4 symbols, 2 ms) + preamble symbol(s) carrying L1-Basic then L1-Detail + one or more subframes (each with its own FFT size, guard interval, pilot pattern) ",
-                        "L1-Basic is exactly 200 bits including a 32-bit CRC, BCH (168 parity bits) + 16200-bit LDPC, one of 7 protection modes signalled by the bootstrap's preamble_structure",
+                        "L1-Basic is exactly 200 bits including a 32-bit CRC, BCH (168 parity bits) + 16200-bit LDPC, one of the first 5 of 7 protection modes, signalled by the bootstrap's preamble_structure",
                         "L1 scrambler reuses the ATSC 1.0 randomiser polynomial 1 + x + x^3 + x^6 + x^7 + x^11 + x^12 + x^13 + x^16 (register preset 0x18F in gr-atsc3's bit order)",
                         "scattered pilot patterns SPa_b with a in {3, 4, 6, 8, 12, 16, 24, 32} (frequency spacing Dx) and b in {2, 4} (time spacing Dy)", "LDPC code lengths 16200 and 64800, rates 2/15 .. 13/15",
                         "optional TxID: a low-level spread sequence injected under the first preamble symbol to identify each SFN transmitter (A/322 Annex N)",
@@ -622,7 +622,7 @@ waveforms:
       - {url: "https://www.tvtechnology.com/amp/news/atsc-30-deployments-where-and-when-will-nextgen-tv-be-available", supports: "76 % of the US within reach of an ATSC 3.0 signal (ATSC, July 2026); market list updated 2026-09-15"}
       - {url: "https://www.ecfr.gov/current/title-47/section-73.6029", supports: "simulcast requirement and the 2027-07-17 sunset of 'substantially similar'"}
       - {url: "https://en.wikipedia.org/wiki/ATSC_3.0", supports: "LDPC / OFDM overview, encryption by major broadcast groups from 2023, Canadian experimental station"}
-    unverified: ["L1 CRC-32 generator (taken from the gr-atsc3 constant 0x00210801; A/322 text not opened)", "frame length range 50-5000 ms and typical US frame lengths", "symbol 0 delayed-correlation lags", "TxID details", "how A/360 protection is flagged in SLT / service signaling (exact attribute)",
+    unverified: ["frame length range 50-5000 ms and typical US frame lengths (two stations of the stored recordings: 117.852 and 249.704 ms)", "TxID details", "how A/360 protection is flagged in SLT / service signaling (exact attribute)",
                  "min_snr_db values", "whether the FCC adopted a final ATSC 1.0 sunset order after April 2026 (search budget ran out)", "bootstrap major version 1 being normative in A/321:2026-04"]
     notes: "atsc.org PDFs (A/321, A/322, A/360) returned HTTP 403 to automated fetches; all bootstrap constants come from gr-atsc3, whose README states it is validated against the ATSC verification suite.
             Stage-2 on a GPU: generate the single 3072-sample symbol-0 template once and correlate; detection alone proves ATSC 3.0, and the three shift values give bandwidth and preamble parameters without any FEC."
