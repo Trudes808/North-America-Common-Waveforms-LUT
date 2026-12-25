@@ -130,6 +130,7 @@ def test_other_waveforms_fast(wid):
 # ------------------------------------------------------------------------------------------ neither noise nor a waveform of the library (phase 17V)
 # Pairs that verify because nothing in the signal tells them apart, each with its reason. Nothing here may confirm.
 HARD_LIMITS = {
+    ("air_band_voice", "AM"): "speech-like double-sideband AM on an air-band channel is what the waveform is; speech carries no check",
     ("noaa_weather_radio", "analogue FM"): "continuous FM voice on a weather channel is all a weather station sends between its alarms",
     ("noaa_weather_radio", "chirp"): "a slow sweep passes for voice under the discriminator (1 of 84)",
     ("noaa_weather_radio", "4-FSK"): "another constant-envelope FM emission on a weather channel (1 scene of the live audit of phase 19L)",
@@ -151,6 +152,13 @@ HARD_FAST = [
     ("p25_phase2_tdma_outbound", "pi/4-DQPSK", 30.0, (0, 1, 2)), ("p25_phase2_tdma_outbound", "periodic noise", 10.0, (0, 1, 2, 3)),
     ("nxdn", "4-FSK", 30.0, (0, 1, 2, 3)), ("nxdn", "GFSK", 30.0, (0, 1, 2, 3)), ("nxdn", "periodic noise", 10.0, (0, 1, 2, 3)),
     ("zwave_908", "GFSK", 30.0, (0, 1, 2)), ("zwave_908", "OOK", 30.0, (0, 1)), ("wisun_sun_fsk_900", "GFSK", 30.0, (0, 1, 2)), ("wisun_sun_fsk_900", "4-FSK", 30.0, (0, 1)),
+    # wave 3D: what each new waveform's first form took for itself (a sweeping clock and a pulse train at 36 us for DME), and the kinds nearest to it
+    ("dme", "spread-spectrum clock", 10.0, (6, 11, 16)), ("dme", "pulses", 10.0, (2, 9, 28)), ("dme", "chirp", 10.0, (36,)), ("dme", "OOK", 30.0, (0, 1)), ("dme", "periodic noise", 10.0, (0, 1, 2, 3)),
+    ("ssr_mode_ac_reply_1090", "pulses", 30.0, (0, 1, 2)), ("ssr_mode_ac_reply_1090", "OOK", 30.0, (0, 1, 2)), ("ssr_mode_ac_reply_1090", "periodic noise", 10.0, (0, 1, 2, 3)),
+    ("ssr_interrogation_1030", "pulses", 30.0, (0, 1, 2)), ("ssr_interrogation_1030", "OOK", 30.0, (0, 1, 2)), ("ssr_interrogation_1030", "QPSK", 30.0, (0, 1)),
+    ("air_band_voice", "OOK", 30.0, (0, 1, 2)), ("air_band_voice", "analogue FM", 30.0, (0, 1, 2)), ("air_band_voice", "tone", 30.0, (0, 1)), ("air_band_voice", "spur comb", 30.0, (0, 1, 2)),
+    ("acars_vhf", "AM", 30.0, (0, 1)), ("acars_vhf", "GFSK", 30.0, (0, 1)), ("vdl2_136975", "pi/4-DQPSK", 30.0, (0, 1, 2)), ("vdl2_136975", "periodic noise", 10.0, (0, 1, 2)),
+    ("uat_978_ground_uplink", "GFSK", 30.0, (0, 1, 2)), ("uat_978", "GFSK", 30.0, (0, 1)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -158,7 +166,16 @@ FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81
                ("nxdn", "p25_phase2_tdma_outbound", (0, 1)), ("p25_phase2_tdma_outbound", "p25_phase1", (0, 1, 2)), ("p25_phase2_tdma_outbound", "nxdn", (0, 1)),
                ("p25_phase1", "p25_phase2_tdma_outbound", (0, 1)), ("dmr", "p25_phase2_tdma_outbound", (0, 1)), ("zwave_908", "wisun_sun_fsk_900", (0, 1)),
                ("wisun_sun_fsk_900", "zwave_908", (0, 1)), ("zwave_908", "ism900_fhss_beacon_a", (0,)), ("wisun_sun_fsk_900", "ism900_fhss_beacon_a", (0,)),
-               ("zwave_908", "itron_ert", (0, 1)), ("wisun_sun_fsk_900", "itron_ert", (0, 1)), ("itron_ert", "wisun_sun_fsk_900", (0,)), ("lora_us915", "wisun_sun_fsk_900", (0,))]
+               ("zwave_908", "itron_ert", (0, 1)), ("wisun_sun_fsk_900", "itron_ert", (0, 1)), ("itron_ert", "wisun_sun_fsk_900", (0,)), ("lora_us915", "wisun_sun_fsk_900", (0,)),
+               # wave 3D: voice, ACARS and VDL2 among themselves and beside FM voice; the pulses of 960-1215 MHz among themselves. 1030 MHz verified on 802.11b (seeds 0 to 4) before it asked for silence
+               ("air_band_voice", "acars_vhf", (0, 1, 2, 3)), ("air_band_voice", "vdl2_136975", (0, 1)), ("air_band_voice", "noaa_weather_radio", (0, 1, 2)), ("air_band_voice", "eas_same_afsk", (0, 1)),
+               ("acars_vhf", "air_band_voice", (0, 1)), ("acars_vhf", "vdl2_136975", (0, 1)), ("acars_vhf", "eas_same_afsk", (0, 1)), ("vdl2_136975", "acars_vhf", (0, 1)),
+               ("vdl2_136975", "air_band_voice", (0, 1)), ("vdl2_136975", "p25_phase2_tdma_outbound", (0, 1)), ("noaa_weather_radio", "air_band_voice", (0, 1)), ("eas_same_afsk", "acars_vhf", (0, 1)),
+               ("ssr_mode_ac_reply_1090", "mode_s_adsb_1090", (0, 1, 2)), ("ssr_mode_ac_reply_1090", "dme", (0, 1)), ("ssr_mode_ac_reply_1090", "ssr_interrogation_1030", (0, 1)),
+               ("mode_s_adsb_1090", "ssr_mode_ac_reply_1090", (0, 1, 2)), ("mode_s_adsb_1090", "dme", (0,)), ("mode_s_adsb_1090", "ssr_interrogation_1030", (0, 1)),
+               ("dme", "ssr_mode_ac_reply_1090", (0, 1, 2)), ("dme", "mode_s_adsb_1090", (0, 1)), ("dme", "ssr_interrogation_1030", (0, 1, 2)), ("dme", "uat_978_ground_uplink", (0,)),
+               ("ssr_interrogation_1030", "dme", (0, 1)), ("ssr_interrogation_1030", "ssr_mode_ac_reply_1090", (0, 1)), ("ssr_interrogation_1030", "mode_s_adsb_1090", (0, 1)),
+               ("ssr_interrogation_1030", "wifi_80211b_dsss", (0, 1, 2)), ("uat_978_ground_uplink", "dme", (0,)), ("uat_978", "dme", (0,))]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 

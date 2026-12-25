@@ -25,7 +25,10 @@ descriptor:
 requires: [channels, bandwidth]
 requires_descriptors: 1
 
+waveforms: [vdl2_136975]
+
 synth: {kind: psk_burst, order: 8, differential: true, symbol_rate_hz: 10.5e3, rolloff: 0.6, burst_s: [0.005, 0.1]}
+synth_more: [{kind: transmitter, waveform: vdl2_136975}]
 sweep: {default: false, antenna_group: low, centers_hz: [136.85e6], rates_hz: [1.0e6]}
 
 source: "ICAO Annex 10 Vol III Part I Ch 6 (VDL Mode 2: D8PSK, 10.5 ksym/s = 31.5 kbps, raised-cosine alpha 0.6, 25 kHz channels, CSMA; necessary bandwidth 14 kHz (14K0G1DE)); ETSI EN 301 841-1 6.2 (maximum burst 4.16 s); RTCA DO-281"
