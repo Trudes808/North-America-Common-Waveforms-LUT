@@ -55,7 +55,8 @@ def notches(X, nv, fs: float) -> tuple[list[np.ndarray], np.ndarray]:
     _, e = xp.nonzero(d == -1)
     f = xp.angle((y[:, 1:] * xp.conj(y[:, :-1])).sum(axis=1)) / (2 * np.pi)
     r0, s, e, f = (to_host(v) for v in (r0, s, e, f))
-    return [_tidy(np.stack([s[r0 == r], e[r0 == r]], axis=1) * (1e6 / fs1)) for r in range(len(n))], f
+    at = np.searchsorted(r0, np.arange(len(n) + 1))
+    return [_tidy(np.stack([s[i:j], e[i:j]], axis=1) * (1e6 / fs1)) for i, j in zip(at[:-1], at[1:])], f
 
 
 def _tidy(lows: np.ndarray) -> np.ndarray:

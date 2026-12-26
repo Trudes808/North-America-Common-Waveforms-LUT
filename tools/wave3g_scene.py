@@ -16,7 +16,7 @@ from . import wave3c_scene
 HOPS = (904.3e6, 910.0e6, 914.9e6, 919.2e6, 925.4e6)
 SCENE = [("wisun_sun_fsk_900", 903.0e6, "50k"), ("zwave_908", 908.41e6, "R2"), ("itron_ert", 912.6e6, None), ("zwave_908", 916.0e6, "R3"), ("lora_us915", 923.3e6, None),
          ("uhf_rfid_gen2_reader_900", 921.25e6, "PR")]
-BEACON = ("ism900_fhss_beacon_a", 906.0e6, None)
+BEACON = ("ism900_fhss_beacon_a", 918065912.109375, None)          # the centre of its transmitter: its hops lie on a grid of their own
 COMB_HZ, COMB_OFFSET = 1.0e6, 0.27e6
 
 
