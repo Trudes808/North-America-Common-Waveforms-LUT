@@ -1,0 +1,117 @@
+"""DJI OcuSync control uplink (controller to aircraft): hops of 1.1 MHz, 0.4 to 0.5 ms long, on channels 2 MHz apart, with one or more reference symbols.
+
+Stage-2 verifier (conventions in nacw/stage2_verify/base.py). A hop is 6 or 7 OFDM symbols of 72 carriers 15 kHz apart; its first symbol and its sixth or seventh are a Zadoff-Chu sequence of length 73 whose
+root is another one in each generation (nacw/core/uas/ocusync.py). The symbol is correlated at every sample and three carrier offsets (nacw/core/dsp/known_symbol.py).
+
+False alarm: (1 - rho)^(D - 1) of the best symbol, D the independent carriers its window really holds (up to 65), times every sample, symbol and offset. 72 carriers are few, so:
+  * the root is measured on the best symbol and has to be this one within ROOT_SLACK: LTE's uplink reference symbols of six blocks have length 71, and one of their roots lies 0.1 beside;
+  * the second reference symbol of the hop is looked for where the generation has it. It is reported, not counted: noise that repeats at that distance would come back there.
+"""
+from __future__ import annotations
+
+from collections import Counter
+
+import numpy as np
+
+from ...core.backend import on_gpu
+from ...core.dsp import fsk_rows as fr
+from ...core.dsp import known_symbol as ks
+from ...core.types import Event
+from ...core.uas import links, ocusync as oc
+from ..base import Verifier
+
+WAVEFORM_ID = "dji_ocusync_uplink"
+KEEP = -9.0
+ROOT_SLACK = 0.06
+
+
+def partner(h, bank) -> bool:
+    """A second reference symbol of the same hop where the generation has one, before or after this one."""
+    gen = bank.names[h.k]
+    t = bank.symbols[h.k]
+    t = t / np.linalg.norm(t)
+    ds = oc.UL_PARTNER[gen] + ((137.0,) if gen == 1 else ())
+    for d in ds + tuple(-d for d in ds):
+        for e in (-2, -1, 0, 1, 2):
+            a = bank.pre + int(round(d)) + e
+            w = h.snip[a: a + bank.n] if a >= 0 else h.snip[:0]
+            if len(w) == bank.n:
+                p = float((np.abs(w) ** 2).sum())
+                if p > 0 and abs(np.vdot(t * np.exp(2j * np.pi * h.offset_hz * np.arange(bank.n) / bank.fs), w)) ** 2 > 0.4 * p:
+                    return True
+    return False
+
+
+def search(X, nv, fs: float) -> list:
+    """[(hits, their log10 p)] per row: the symbols whose measured root is the one they were found with."""
+    bank = oc.uplink_bank()
+    out = []
+    for hits in ks.search_rows(X, nv, fs, bank, max_hits=1024, spacing=96):
+        got = []
+        for h in hits:
+            p = ks.log10_p(h, bank)
+            if p <= KEEP and abs(oc.root_error(ks.carriers_of(h.snip[bank.pre: bank.pre + bank.n], bank, h.offset_hz), oc.UL_LENGTH, oc.UL_ROOTS[bank.names[h.k]])) <= ROOT_SLACK:
+                got.append((h, p))
+        out.append(([h for h, _ in got], [p for _, p in got]))
+    return out
+
+
+class OcuSyncUplink(fr.DeviceRows, Verifier):
+    """DJI OcuSync 1, 2 and 3 control uplink: Zadoff-Chu reference symbols of its hops."""
+
+    waveform_id = WAVEFORM_ID
+    name = "DJI OcuSync control uplink"
+    bandwidth_hz = 1.3e6
+    oversample = 1.5
+    centre_rule = "raster:2e6:2401.5e6"
+    min_snr_db = 0.0
+    min_duration_s = 1e-4
+    signature = "hops of 72 carriers of 15 kHz with a Zadoff-Chu reference symbol, length 73, root 40, 50 or 26 (OcuSync 1, 2, 3)"
+    false_alarm = "(1 - rho)^(D - 1) of the best symbol, D the independent carriers of its window, times samples x 3 symbols x 3 offsets; the root measured on it within 0.06"
+    sources = ("dji/ocusync2 notes of T. Binns (numerology)", "Schiller et al., NDSS 2023, DroneSecurity (73 carriers, 7 symbols, references first and last)", "roots and raster: measured on DroneDetect V2")
+    evidence_form = "events"
+    occupied_hz = 1.1e6
+    row_bytes_factor = 8.0
+
+    def centres(self, em, cand=None):
+        if not 2399e6 < em.fc < 2485e6:
+            return [em.fc]                                       # 5.8 GHz: the raster was not seen
+        cs = [f for f in oc.UL_CHANNELS_HZ if abs(f - em.fc) <= max(1.0e6, 0.5 * em.bw)]
+        return sorted(cs, key=lambda f: abs(f - em.fc))[:12]
+
+    def bound_events(self, events, search):
+        return links.bound(events, search) if events else None
+
+    def rows_on_device(self, X, nv, fs, rows):
+        return [self._result(*r, int(n), fs, row.fc) for r, n, row in zip(search(X, nv, fs), nv, rows)]
+
+    def verify_iq(self, iq, fs, fc):
+        if on_gpu(iq):
+            return self.one_row(iq, fs, fc)
+        return self._result(*search([iq], [len(iq)], fs)[0], len(iq), fs, fc)
+
+    def _result(self, hits, ps, n, fs, fc):
+        bank = oc.uplink_bank()
+        size = {"n": ks.trials(n, fs, bank)}
+        hops: list[Event] = []
+        paired = 0
+        for h, p in sorted(zip(hits, ps), key=lambda q: q[1]):       # one event per hop: its strongest symbol, over the burst's own length
+            a, b = links.edges(h.snip, bank.fs)
+            t0, t1 = (h.pos - bank.pre + a) / bank.fs, (h.pos - bank.pre + b) / bank.fs
+            if any(t0 < e.t1 and e.t0 < t1 for e in hops):
+                continue
+            two = partner(h, bank)
+            paired += two
+            hops.append(Event(max(t0, 0.0), t1, fc - 0.5 * self.occupied_hz, fc + 0.5 * self.occupied_hz, kind="hop", log10_p=float(p), stats={"generation": bank.names[h.k], "rho": round(h.rho, 3), "second": two}))
+        pfa = self.bound_events(hops, size)
+        gen = Counter(e.stats["generation"] for e in hops).most_common(1)[0][0] if hops else 0
+        meas = {"generation": gen, "hops": len(hops), "hops_with_second_reference": paired}
+        if hops:
+            meas["hop_ms_median"] = round(float(np.median([e.t1 - e.t0 for e in hops])) * 1e3, 3)
+            ev = f"OcuSync {gen} uplink: {len(hops)} hops with the reference symbol (Zadoff-Chu 73, root {oc.UL_ROOTS[gen]}), {paired} with a second one in its place, log10 Pfa {pfa:.1f}"
+        else:
+            ev = "no OcuSync uplink reference symbol"
+        return self.result(pfa, score=float(len(hops)), evidence=ev, measurements=meas, handoff={"generation": gen}, events=hops, search=size)
+
+
+VERIFIER = OcuSyncUplink()
