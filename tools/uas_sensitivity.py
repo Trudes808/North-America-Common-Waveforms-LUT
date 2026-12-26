@@ -17,7 +17,7 @@ import time
 import numpy as np
 
 from nacw.core import registry
-from nacw.core.backend import default_xp
+from nacw.core.backend import default_xp, to_host
 from nacw.core.capture import SnippetSource
 from nacw.core.dsp._util import fft_of
 from nacw.core.stage_engine import engine, stage_scope
@@ -40,14 +40,14 @@ def trial(wid: str, rate: float, snr: float, seed: int, xp) -> Level:
     m = min(len(x), n) // 2
     Y = xp.zeros(n, dtype=xp.complex64)
     k0 = int(round(0.2 * n))
-    Y[k0: k0 + m] = X[:m]
-    Y[k0 - m: k0] = X[len(x) - m:]
+    Y[(k0 + xp.arange(m)) % n] = X[:m]
+    Y[(k0 - m + xp.arange(m)) % n] = X[len(x) - m:]
     y = F.ifft(Y) * (n / len(x))
     p = on_power(c.iq * (np.abs(c.iq) > 1e-3 * np.abs(c.iq).max()))
     r = xp.random.RandomState(seed + 7)
     s = math.sqrt(p / 10 ** (snr / 10) * rate / c.bw_hz / 2)
     y = y + (s * r.standard_normal(n) + 1j * s * r.standard_normal(n)).astype(xp.complex64)
-    src = SnippetSource(y, rate, c.fc_hz - k0 / n * rate)
+    src = SnippetSource(to_host(y), rate, c.fc_hz - k0 / n * rate)
     em = Emission(source=src, f_lo=c.fc_hz - 0.5 * c.bw_hz, f_hi=c.fc_hz + 0.5 * c.bw_hz)
     v = registry.verifier(wid).verify(em)
     d = registry.demodulator(wid).demod(em, v) if v.verified else None
