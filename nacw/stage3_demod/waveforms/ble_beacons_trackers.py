@@ -57,7 +57,7 @@ def _decoded(fe, hits, n_win, channel, fc, pdus, tried) -> DemodResult:
         fams = families.classify(p.ad)
         if any(f.tracker for f in fams):
             n_fam += 1
-            fam_hits.append(hits[i_hit])
+            fam_hits.append({**hits[i_hit], "octets": len(raw)})
             tracker_adv.add(p.adv_addr)
             addr_types[p.addr_type] = addr_types.get(p.addr_type, 0) + 1
         for f in fams:

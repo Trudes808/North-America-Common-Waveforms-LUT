@@ -78,7 +78,7 @@ class BluetoothLeVerifier(RowsThroughBatch, Verifier):
 
     evidence_form = "events"            # one event per packet (its burst, its carrier), term adv_phy.HIT_LOG10_P
     extent = Extent(STANDARD, 1.05e6, "GFSK at 1 Msym/s, BT 0.5, index 0.5 (Bluetooth Core, vol 6 part A, 3.1): 99 % of the power",
-                    BURST, "the packet's own burst, preamble to CRC")
+                    BURST, "preamble to CRC by the length its header states")
 
     # phase 8F1: the batched contract, native (every row's front end and search at once, rows of one length per batch)
     rows_native = True

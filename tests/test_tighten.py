@@ -325,6 +325,19 @@ def test_packets_that_confirm_only_together_are_one():
     assert abs(k[0] - truth[0][0]) < 1e-5 and abs(k[1] - truth[1][1]) < 1e-5 and p.label.level == Level.CONFIRMED and p.label.label == b[0].label
 
 
+def test_two_packets_in_one_energy_burst_are_two():
+    """A detector of energy joins packets that follow closely; their decodes place each (Event.emission), and the finds that only know the burst belong to both."""
+    burst = lambda: Event(1.0, 1.001, 2401.5e6, 2402.5e6, "packet")                                      # noqa: E731
+    placed = [Event(1.0, 1.001, 2401.5e6, 2402.5e6, "PDU", emission=(t, t + 3e-4, 2401.5e6, 2402.5e6)) for t in (1.0, 1.0005)]
+    ex = registry.verifier("bluetooth_le").extent
+    rows = lambda es: [(*ex.of(e), False, False, e) for e in es]                                         # noqa: E731
+    got = sorted(tg._runs_of(rows([burst(), burst(), *placed]), False, 0.0))
+    assert [(round(g[0], 6), round(g[1], 6), len(g[4])) for g in got] == [(1.0, 1.0003, 3), (1.0005, 1.0008, 3)]
+    assert [tuple(g[:2]) for g in tg._runs_of(rows([burst(), burst()]), False, 0.0)] == [(1.0, 1.001)]
+    moved = placed[0].shifted(2.0)
+    assert moved.emission[:2] == (3.0, 3.0003) and Event(0, 1, 0, 1, emission=(None, None, 0, 1)).shifted(1.0).emission == (None, None, 0, 1)
+
+
 # ------------------------------------------------------------------------------------------------ files
 def classify(inp, report, *extra) -> dict:
     assert cli.main(["classify", str(inp), "--attempt-decode", "--quiet", "--report-dir", str(report), *extra]) == 0

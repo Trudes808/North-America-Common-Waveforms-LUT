@@ -79,7 +79,7 @@ def _decoded(fe, hits, n_win, channel, fc, pdus, tried) -> DemodResult:
     d.n_ok = n_ok
     d.ok = n_ok >= 1
     f0 = fc if fc is not None else {v: k for k, v in BLE_ADV_CHANNELS.items()}.get(channel, 2402e6)
-    d.events = adv_phy.pdu_events(fe, [hits[i] for i, _ in pdus], f0, kind="PDU")
+    d.events = adv_phy.pdu_events(fe, [{**hits[i], "octets": len(p)} for i, p in pdus], f0, kind="PDU")
     d.search = {"tried": d.n_tried, "windows": max(int(n_win), 1)}
     d.fields.update({"channel": channel, "adv_addresses": [k for k, _ in sorted(addrs.items(), key=lambda kv: -kv[1])[:12]], "pdu_types": types,
                      "names": sorted(names)[:8], "bursts": int(len(fe.start)), "packets_tried": len(hits)})

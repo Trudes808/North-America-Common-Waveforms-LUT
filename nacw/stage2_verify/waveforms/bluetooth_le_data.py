@@ -155,7 +155,10 @@ def packet_events(fe, packets: list, fc: float, rate: float) -> list:
     width, kind, min_s = 1e6 * round(rate / 1e6), f"LE {rate / 1e6:.0f}M packet", (8 * (le_phy.MAX_PDU + 10)) / rate
     for p, i in zip(packets, idx):
         f = fc + (float(dc[i]) if 0 <= i < len(dc) else 0.0)
-        out.append(burst_event(start, end, fe.fs, i, p.sample, f, width, kind, min_s=min_s, group=p.aa, stats={"packet": p}))
+        e = burst_event(start, end, fe.fs, i, p.sample, f, width, kind, min_s=min_s, group=p.aa, stats={"packet": p})
+        if p.crc_init is not None and p.extra.get("pdu"):      # placed by its length: its energy burst may hold the answer as well
+            e.emission = (p.sample / fe.fs, p.sample / fe.fs + (8 * width / 1e6 + 32 + 8 * len(p.extra["pdu"]) + 24) / rate, e.f_lo, e.f_hi)
+        out.append(e)
     return out
 
 
@@ -181,7 +184,7 @@ class BluetoothLeDataVerifier(RowsThroughBatch, Verifier):
     sources = ("Bluetooth Core Specification 6.0 Vol 6 Part A 3, Part B 2.1-2.4, 3.1", "Sniffle (CRCInit recovery)")
 
     evidence_form = "events"           # one event per counted packet with a CRCInit; the bound regroups them by AA
-    extent = Extent(DECODED, 0.0, "the PHY the packet was demodulated at: LE 1M or LE 2M", BURST, "the packet's own burst, preamble to CRC")
+    extent = Extent(DECODED, 0.0, "the PHY the packet was demodulated at: LE 1M or LE 2M", BURST, "preamble to CRC by the length its header states")
 
     def centres(self, em, cand=None):
         return le_channels(em.fc, em.bw)

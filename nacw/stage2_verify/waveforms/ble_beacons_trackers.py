@@ -84,7 +84,7 @@ class BleBeaconsTrackersVerifier(RowsThroughBatch, Verifier):
 
     evidence_form = "events"            # bluetooth_le's packet events; stats["marker"]: its PDU names a beacon / tracker
     extent = Extent(STANDARD, 1.05e6, "GFSK at 1 Msym/s, BT 0.5, index 0.5 (Bluetooth Core, vol 6 part A, 3.1): 99 % of the power",
-                    BURST, "the packet's own burst, preamble to CRC")
+                    BURST, "preamble to CRC by the length its header states")
 
     def bound_events(self, events, search):
         """bluetooth_le's Poisson bound over the packets, provided one of them carries a format marker (a condition,

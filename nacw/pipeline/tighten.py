@@ -120,14 +120,28 @@ def replaced_by(found: list, box: tuple, cell: tuple, ask: Level) -> list:
 
 
 # ------------------------------------------------------------------------------------------------ the emissions of a recording
+def _near(a, b) -> bool:
+    return abs((a[2] + a[3]) - (b[2] + b[3])) <= min(a[3] - a[2], b[3] - b[2])      # centres within half a width
+
+
 def _runs_of(xs: list, frames: bool, join_s: float) -> list[list]:
-    """The events [(t0, t1, f_lo, f_hi, ...)] of one waveform as emissions: the events of one burst, or the frames of one transmission (gaps up to join_s), on one carrier."""
+    """The events [(t0, t1, f_lo, f_hi, ..., the event last)] of one waveform as emissions [t0, t1, f_lo, f_hi, its events]: the events of one burst, or the frames of one transmission (gaps up to
+    join_s), on one carrier. A burst whose decode places it (Event.emission) is where that says; an event that only knows the energy burst around it belongs to every such one in it."""
+    exact = [] if frames else [x for x in xs if x[-1].emission is not None]
+    if exact and len(exact) < len(xs):
+        out, rest = sorted(_runs_of(exact, False, 0.0), key=lambda g: g[0]), []
+        starts, longest = [g[0] for g in out], max(g[1] - g[0] for g in out)
+        for x in (x for x in xs if x[-1].emission is None):
+            of = [g for g in out[bisect.bisect_left(starts, x[0] - longest): bisect.bisect_right(starts, x[1])] if _near(x, g) and overlap(x[0], x[1], g[0], g[1]) >= SAME * (g[1] - g[0])]
+            for g in of:
+                g[4].append(x)
+            rest += [] if of else [x]
+        return out + _runs_of(rest, False, 0.0)
     out, open_ = [], []
     for x in sorted(xs, key=lambda x: (x[0], x[2])):
         open_ = [g for g in open_ if g[1] >= x[0] - join_s]
         for g in open_:
-            near = abs((x[2] + x[3]) - (g[2] + g[3])) <= min(x[3] - x[2], g[3] - g[2])      # centres within half a width
-            if near and (frames or overlap(x[0], x[1], g[0], g[1]) >= SAME * min(x[1] - x[0], g[1] - g[0])):
+            if _near(x, g) and (frames or overlap(x[0], x[1], g[0], g[1]) >= SAME * min(x[1] - x[0], g[1] - g[0])):
                 g[0], g[1] = min(g[0], x[0]), max(g[1], x[1])
                 g[4].append(x)
                 break
@@ -153,13 +167,13 @@ class Emissions:
                     if not e.window and e.t1 > e.t0:
                         a, b, lo, hi = ex.of(e)
                         by.setdefault(it.waveform, []).append((e.t0 if a is None else a, e.t1 if b is None else b, e.f_lo if lo is None else lo, e.f_hi if hi is None else hi,
-                                                               lo is None, i, which, e, a is None))
+                                                               lo is None, i, which, a is None, e))
         units = []
         for w, xs in by.items():
             ex = registry.verifier(w).extent
             for t0, t1, _, _, evs in _runs_of(xs, ex.time != BURST, ex.join_s if ex.time == FRAMES else 0.0):
                 lo, hi = float(np.median([x[2] for x in evs])), float(np.median([x[3] for x in evs]))
-                timed, placed = not all(x[8] for x in evs), not any(x[4] for x in evs)
+                timed, placed = not all(x[7] for x in evs), not any(x[4] for x in evs)
                 at, own = (t0, t1, lo, hi), (*((t0, t1) if timed else (None, None)), *((lo, hi) if placed else (None, None)))
                 units.append(Found(w, at, own, ex.time == BURST, part=list(evs), forms={w: (at, own)}))
         self.units = self._one_each(units)
@@ -194,8 +208,8 @@ class Emissions:
             return u
         own: dict = {}
         for x in u.part:
-            own.setdefault(x[5], {"v": [], "d": []})[x[6]].append(x[7])
-        es = [x[7] for x in u.part]                         # (the rule asks how much of the box the events cover: of theirs, all of it)
+            own.setdefault(x[5], {"v": [], "d": []})[x[6]].append(x[-1])
+        es = [x[-1] for x in u.part]                         # (the rule asks how much of the box the events cover: of theirs, all of it)
         b = _judge(BoxLabel(place(u.at[0], u.at[1], min(e.f_lo for e in es), max(e.f_hi for e in es)), -1, 0), own, set(), self.pool, self.ids, None, 0.0)
         if len(u.forms) > 1:                                # several waveforms at one place: the one the rule names
             u.waveform = b.waveform if b.waveform in u.forms else u.waveform
