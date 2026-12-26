@@ -244,7 +244,7 @@ def held(emitters: list) -> list:
         said = ex.band != DECODED or bool(_resource_blocks(e))      # (a carrier whose width no MIB gave: the spectrum's guess at it is no extent)
         main, parts = e.entry.get("waveforms") or [], set(e.entry.get("coexist") or [])
         host = next((o for o in out if o.part.entry.get("id") == e.entry.get("id") and o.waveform != e.waveform and overlap(lo, hi, *o.at[2:]) >= 0.9 * (hi - lo)
-                     and (abs(o.part.fc - e.fc) < 50e3 or o.waveform in parts or e.waveform in parts)), None)
+                     and (abs(o.part.fc - e.fc) < 50e3 or o.waveform in parts or e.waveform in parts or e.waveform not in main)), None)
         if host is not None:
             ranked = [w for w in main if w in (host.waveform, e.waveform)]
             if ranked and ranked[0] == e.waveform:         # the station's own waveform speaks for the sidebands beside it
