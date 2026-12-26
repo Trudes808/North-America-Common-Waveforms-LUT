@@ -2,7 +2,16 @@
 
 Branch `phase19n-live-labels` from `main` `1a098ab`. 2026-12-25. Scratch: `<scratchpad>/p19n/`.
 
-@@LEAD@@
+**What holds now.**
+- A box is named by a rule that asks the box and what is held, not by the way it took through the queues. On five of the six looks of the proof, in all three modes, taking out one waveform or a group that nobody sends moves **no box and no entry at verified or better** (it was 15 to 25 of 1,969 boxes on the 2387-2487 MHz look).
+- Two held entries that explain a box equally both name it, `A|B`. Ten runs of the same code gave the same labels.
+- A region that holds a station is not that station: entries of one record name a box only if they cover half of its width; else it lists them (`contains`). The boxes 24 to 350 MHz wide that said `~ATSC_TV` for one or two 6 MHz stations are open, in the live modes and in file mode.
+- The boxes inside the carrier at 3809.28 MHz say 3809.28 MHz (44 of 44). No true entry was lost.
+
+**What does not.**
+- **On X410 2404-2896 MHz the target is missed:** without `ieee802154_oqpsk` 6 / 2 / 16 boxes at verified or better and 1 / 1 / 4 entries still differ (whole band / frequency / time-only of about 2,350 boxes). The cause is known and not fixed: 1.4.
+- Best guesses on the land-mobile band still depend on one waveform (`lmr_analog_nbfm`).
+- File mode does not fill `contains` for every box it opens. Part E was not done. The work stopped at the weekly budget, not at the end of the list: section 8.
 
 ## 1. A: a label must not depend on waveforms that are found nowhere
 
@@ -42,7 +51,32 @@ The look-up's score is not used to choose between held waveforms in 4. Against f
 Boxes and entries that differ without the named waveforms, device engine. *One*: `ieee802154_oqpsk` (2.4 GHz), `nxdn` (850-900, 354-846), `lte_ul` (814-876), `atsc_tv` (69-119). *Group*: 2.4 GHz: 802.15.4 and the four later Wi-Fi formats (2404-2896: also
 `lte_downlink`, `nr_ul`); land mobile: `dmr`, `nxdn`, `lmr_analog_nbfm`, `mdc1200`, `p25_phase2_tdma_outbound`, `lte_m` (814-876: also `lte_ul`, `lte_downlink`; 354-846: also `dstar`, `ysf_c4fm`, `nr_ul`, not `dmr`, `lte_m`); 69-119: all four that are absent.
 
-@@PROOF@@
+Boxes: at verified or better in one of the two runs + best guesses or open in both. Entries at verified or better: gone / new.
+
+| look (boxes) | mode | one | group |
+|---|---|---|---|
+| 2387-2487 MHz (1,969) | all three | 0 + 0; 0/0 | 0 + 0; 0/0 |
+| 69-119 MHz (1,715) | all three | 0 + 0; 0/0 | 0 + 0; 0/0 |
+| 354-846 MHz (513; 517) | all three | 0 + 0; 0/0 | 0 + 0; 0/0 |
+| 850-900 MHz (1,615) | whole band | 0 + 0; 0/0 | 0 + 52; 1/1 (one station, entered at 853.850 or 853.857 MHz) |
+| | frequency | 0 + 0; 0/0 | 0 + 12; 0/0 |
+| | time-only | 0 + 0; 0/0 | 0 + 179; 0/0 |
+| 814-876 MHz (2,493) | whole band | 0 + 0; 0/0 | 0 + 155; 0/0 |
+| | frequency | 0 + 0; 0/0 | 0 + 26; 0/0 |
+| | time-only | 0 + 0; 0/0 | 0 + 84; 0/0 |
+| X410 2404-2896 MHz (2,339; 2,370) | whole band | **6 + 3; 0/1** | the same |
+| | frequency | **2 + 6; 0/1** | the same |
+| | time-only | **16 + 4; 2/2** | the same |
+
+On `main` the experiment was run on 2387-2487 MHz only: 15 / 19 / 23 boxes with one waveform removed, 16 / 25 / 23 with the group, entries 0/0. The other looks have no "before".
+The best guesses of the group on 850-900 MHz all come from `lmr_analog_nbfm` (removed alone on NumPy, time-only: the same boxes; `dmr` or `p25_phase2_tdma_outbound` alone: none). What is gone with it is the full-length stage-1 measurement of a box, which is made because this waveform is tried on the box itself.
+814-876 MHz was not split up.
+
+### 1.4 What is left on X410 2404-2896 MHz
+
+The entries that come and go are Bluetooth channels confirmed by a channel search on 24 to 84 bits (2424, 2436, 2444, 2446, 2474 MHz). **When a channel is searched, and over which signal, still depends on the way of the boxes**: a channel remembers the newest box that asks for it (`Channel.last`), and only boxes that open an
+entry, or every sixteenth of a known shape, are told to it (`Intake._enlist`, `_watch`). A box that also admits 802.15.4 opens an entry where it would else have been known. So the search moves by a frame or is not repeated, and on a hopping link a packet more or less decides. The remedy that follows is to tell every box to the channels it admits and not to ask whether an entry waits; it is written, passes 60 tests of the
+live loop on NumPy, and was **not** replayed, so it is not on the branch (`<scratchpad>/p19n_untested_channel_asks.patch`). It will move entries at their limits once more and needs the nine looks again.
 
 ## 2. B: a region that holds a station is not that station
 
@@ -156,18 +190,35 @@ No true entry was lost, no other gained.
 
 (The rest: verified in file mode, confirmed live.) Entries: 95 / 70 / 86, of them 82 / 60 / 72 agree, as before.
 
-**The same code ten times** (2387-2487 MHz, frequency mode): @@REP@@
+**The same code ten times** (2387-2487 MHz, frequency mode): all eleven runs (with that of section 5) equal in every label, level, basis, content and entry. The six boxes at 2446 MHz went to the other entry because both explained them and the order decided; both name them now.
 
 **Time.** the plug-in's work a frame with all the budget it wants, under the quiet slot, second and third of three runs: 2387-2487 MHz 337 and 342 ms before, 347 and 348 ms now; 850-900 MHz 205 and 206 ms before, 225 and 231 ms now. Naming is 12 ms of the
 first and 9 ms of the second (104 and 108 boxes a frame), charged to the budget and counted in `seconds["names"]`.
 
 ## 6. Nothing new that is false
 
-@@NEG@@
+| set, frequency and time-only mode | runs a mode | verified or confirmed |
+|---|---|---|
+| white noise, 19 tunings, device | 19 | none |
+| the same, NumPy | 19 | none |
+| recordings with nothing on the port, device | 27 | none in frequency mode; time-only: `bluetooth_le` at 2480 MHz, one packet, -5.4, X310 at 2397-2497 MHz: the entry of phase 19M's report, a device beside the radio |
+| the same, NumPy | 11 of 27, stopped | none |
+| hard sources, NumPy | 53 of about 280 scenes, stopped (up to 5 minutes a scene) | none |
+| hard sources, device | **not run** | |
+
+The noise, the scenes and the device runs were made after the last change to intake; naming was made faster between them, with equal labels.
 
 ## 7. Suites
 
-@@SUITES@@
+| suite | GPU | NumPy |
+|---|---|---|
+| fast | 3,313 passed, 2 skipped | 2,897 passed, 418 skipped (before the last two changes to intake) |
+| live list with `tests/test_live_order.py`, `tests/test_live_names.py` | 315 passed | 271 passed, 43 skipped, 1 failed; the failing file passes since the fix (`explained` for a box the rule opens), the list was not repeated |
+| `tests/test_argus_*.py`, `tests/test_annotations.py` | 102 passed | within the fast suite only |
+| nine captures and four derived looks | 13 passed (`batch-cupy-device`), with the new pins | 13 passed (`batch-numpy`) |
+| synthetic set, 243 captures | 1 passed (device) | |
+
+The GPU columns of the first three rows and the synthetic set were run one commit before the head's code: after it came only the faster search for the entries that name a box (2387-2487 and 850-900 MHz replayed on both: every label, level, basis and entry equal). A second run of the live list on the head was cut off.
 
 ## 8. What got worse, and what is not finished
 
@@ -177,7 +228,7 @@ first and 9 ms of the second (104 and 108 boxes a frame), charged to the budget 
 - Best guesses can still depend on whether `lmr_analog_nbfm` is in the library (1.3).
 - P25 at 851.587 MHz in frequency mode is verified on NumPy and not on the device: **part E was not done**, the two engines still fill gaps from different tables, and such a station hangs on the draw.
 - 28 pinned boxes changed (`tests/data/phase19n_changes.md`), among them two boxes 0.9 MHz wide about one FM station: open, with the station in `contains`.
-@@WORSE2@@
+- Not done of the brief: E; `contains` for boxes that `keep_inside` opens; the removals on `main` for five looks; the hard sources on the device; the X410 2.4 GHz residue (1.4).
 
 ## 9. Files
 

@@ -547,13 +547,13 @@ found in it (`packet_here`), a carrier that is always on (`emitter_piece`), or o
 
 **What names a box (phase 19N, `nacw/pipeline/live_names.py`).** Not the entry it happened to join on its way through the queues, but a rule asked of the box and of what is held at verified or better now, again whenever an entry in its band changes
 and as long as the loop holds the samples of its time: the packets found in it; else the emitter whose band holds most of it, or those of one record that hold half of its power; else every packet channel that is held there and that the box fits by place, width and
-length. Two entries that explain it equally both name it (`A|B`). Below verified a box says what its own entry says. So a label at verified or better does not depend on waveforms that were looked for and not found, nor on which of two entries came first.
+length. Two entries that explain it equally both name it (`A|B`). Below verified a box says what its own entry says. So a name does not depend on which of two entries came first, nor by itself on what was looked for and not found. (Which channel is searched when still can, where several waveforms share channels: on one of six looks a few Bluetooth entries at their limits come and go with the 802.15.4 search; report of phase 19N, 1.4.)
 **A region that holds a station is not that station**: entries of one record name a box only when their bands cover half of its width (`emitters.NAME_SHARE`, `cover_share`; a narrow channel counts as 400 kHz or one detector column, the width it may be
 drawn at). The same share holds in file mode for what emitters say of boxes (`emitters.fills`, `not_filled`). Otherwise the box is what its own samples make it, and lists what is held in it (`contains`).
 
 **The floor of the gap noise does not depend on the order of work (phase 19M).** The noise that fills what no snippet covers has its floor fixed per frame on arrival, so another waveform's search cannot move it. Boxes parked at a best guess
 go to the entry of that record when it verifies in their band later, as if it had come first (`scheduler._take_parked`, `live_emitters._emit_resolve`). That a label
-still depended on what else the library holds where several waveforms share channels had another cause, the way of a box through the queues; phase 19N's rule removed it (above).
+still depended on what else the library holds where several waveforms share channels had another cause, the way of a box through the queues; phase 19N's rule removed most of it (above).
 
 **What an entry's evidence must be (phase 19L).** A waveform without channels of its own (uplinks, narrow channels) counts for an entry only by what was found inside its boxes, as in file mode; a box that begins past a carrier's edge is
 no piece of it, whatever the slack. **An NR carrier whose block does not stand out by itself** is searched for in the live loop as in file mode, by averaging the block over a second of stream (`nacw/pipeline/live_average.py`): on 3700-3980 and
