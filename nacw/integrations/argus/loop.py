@@ -70,6 +70,7 @@ class SnippetLabel:
     waveform: str = ""
     entry: str = ""                          # ledger entry
     also: list = field(default_factory=list)  # labels of other waveforms held on the same channel
+    contains: list = field(default_factory=list)      # [{waveform, level, events}]: held inside the box's band and not what the box is; `events` counts the channels or stations
     final: bool = False                      # no work is pending for it
     basis: str = ""                          # what the label rests on for THIS box, a word of core.annotation.BASES: decoded_here | packet_here | emitter_piece (always on, the box
                                              # lies in its band) | channel_entry (found there at another time: it says nothing of this box) | rule_receiver_image | none ('': not read yet)
@@ -297,12 +298,12 @@ class StreamLoop:
     # ------------------------------------------------------------------ labels
     def _read(self, i: int, x: SnippetLabel) -> bool:
         """Bring a label up to what the ledger says; True when that changed it."""
-        lab = self.live.labels.get(i)
+        lab = self.live.label_of(i)
         if lab is None:
             return False
         es = [self.live.ledger.entries[e] for e in lab.explained_by if e in self.live.ledger.entries]
         e = es[0] if es else None
-        old = (x.label, x.level, x.payload, x.entry, x.final, x.confidence, len(x.identity), x.basis)
+        old = (x.label, x.level, x.payload, x.entry, x.final, x.confidence, len(x.identity), x.basis, x.contains)
         text, level, conf = lab.label, lab.entry_level, lab.confidence
         if e is not None and lab.status != "own_decode" and len(lab.explained_by) == 1:         # the entry may have come further since
             text = "signal" if e.level < Level.CANDIDATE else "~" + e.label
@@ -312,7 +313,8 @@ class StreamLoop:
         x.identity = {k: v for k, v in e.identity.items() if k in LABEL_IDENTITY} if e is not None else {}
         x.waveform = e.waveform_id if e is not None else ""
         x.also = list(lab.coresident)
-        x.final = lab.status == "dropped" or (e is not None and e.state != "pending")
+        x.contains = [{"waveform": w, "level": lv, "events": n} for w, lv, n in lab.contains]
+        x.final = lab.status == "dropped" or (e.state != "pending" if e is not None else lab.status == "explained")       # (explained by no entry: open by the rule of live_names)
         x.basis = self.live.basis(i, x.f_lo_hz, x.f_hi_hz)
         c = self._image_of.get(i)
         if c is not None and lab.status != "own_decode":   # a box of its own mind: whatever is on its channel, this is an image
@@ -326,7 +328,7 @@ class StreamLoop:
             if eid:
                 self._of_entry.setdefault(eid, set()).add(i)
             x.entry = eid
-        return old != (x.label, x.level, x.payload, x.entry, x.final, x.confidence, len(x.identity), x.basis)
+        return old != (x.label, x.level, x.payload, x.entry, x.final, x.confidence, len(x.identity), x.basis, x.contains)
 
     def changes(self) -> list[SnippetLabel]:
         """The labels that changed since the last call (whatever raised, merged or settled an entry changes the labels of its detections)."""

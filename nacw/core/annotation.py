@@ -227,7 +227,7 @@ def snippet_fields(x) -> dict:
     if x is None:
         return label_fields("signal", "detected", "none")
     level = LIVE_LEVEL.get(x.level, x.level)
-    out = label_fields(x.label, level, snippet_basis(x), confidence=x.confidence, waveform=x.waveform, payload=x.payload, also=x.also, evidence=x.evidence)
+    out = label_fields(x.label, level, snippet_basis(x), confidence=x.confidence, waveform=x.waveform, payload=x.payload, also=x.also, contains=x.contains, evidence=x.evidence)
     if x.payload:                                         # what the sidecar has always said, "not_attempted" and an empty entry included
         out["nacw:payload"] = x.payload
     out.update({"nacw:level_text": x.level, "nacw:final": x.final, "nacw:entry": x.entry})

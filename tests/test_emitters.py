@@ -246,11 +246,12 @@ def test_a_track_wider_than_its_emitter_labels_only_the_boxes_on_it(library):
     def box(lo, hi, how="always-on track", lv=Level.CONFIRMED, entry="cell_850_dl"):
         return BoxLabel(Region("c", lo, hi, 0.0, 0.02, 0, 50e6, 875e6, 48.8e3, 5e-5, 0.02), 0, 0, "cellular_downlink_850", lv, 1.0, "nr_fr1_dl", entry, how)
     row = {"track": 0, "label_source": "", "_class": SimpleNamespace(waveform_id="nr_fr1_dl")}
-    on = [(855.6e6, 893.5e6), (869.0e6, 883.6e6), (870.1e6, 870.3e6), (883.4e6, 883.7e6)]
+    on = [(862.0e6, 886.0e6), (869.0e6, 883.6e6), (870.1e6, 870.3e6), (883.4e6, 883.7e6)]
     off = [(851.2e6, 851.6e6), (858.0e6, 858.3e6), (860.0e6, 868.9e6), (886.0e6, 886.4e6)]
-    bs = {0: [box(*b) for b in on + off]}
-    assert em.keep_inside(bs, [row], [nr], library) == len(off)
-    assert [b.level for b in bs[0]] == [Level.CONFIRMED] * len(on) + [Level.DETECTED] * len(off) and all(b.label == "signal" for b in bs[0][len(on):])
+    wide = [(855.6e6, 893.5e6)]                            # holds all of the carrier, which is 0.39 of it: not that (phase 19N)
+    bs = {0: [box(*b) for b in on + off + wide]}
+    assert em.keep_inside(bs, [row], [nr], library) == len(off + wide)
+    assert [b.level for b in bs[0]] == [Level.CONFIRMED] * len(on) + [Level.DETECTED] * len(off + wide) and all(b.label == "signal" for b in bs[0][len(on):])
     # no emitter placed: the record's band alone decides (886 MHz is in it)
     bs = {0: [box(*b) for b in off]}
     assert em.keep_inside(bs, [row], [], library) == 3 and bs[0][3].level == Level.CONFIRMED
@@ -315,10 +316,10 @@ def test_a_box_names_the_waveform_of_the_carrier_in_it(library):
 
 
 def test_a_box_over_two_carriers_takes_the_better_one_it_holds(library):
-    """A whole carrier counts, even where it fills less than a third of the box; a slice of a neighbour at the box's edge does not."""
+    """A whole carrier counts, even where it fills less than half of the box; a slice of a neighbour at the box's edge does not. Both together must fill the larger part of it."""
     cs = [("lte_downlink", 2145.5, 2154.5, C), ("lte_downlink", 2155.5, 2164.5, V)]
-    bs, _ = inherited(library, "cell_aws_dl", (C, "lte_downlink", "cellular_downlink_AWS"), cs, [(2146.0, 2164.0), (2151.1, 2168.4), (2140.0, 2180.0)])
-    assert [b.level for b in bs] == [C, V, C]
+    bs, _ = inherited(library, "cell_aws_dl", (C, "lte_downlink", "cellular_downlink_AWS"), cs, [(2146.0, 2164.0), (2151.1, 2168.4), (2142.0, 2168.0), (2140.0, 2180.0)])
+    assert [b.level for b in bs] == [C, V, C, Level.DETECTED]
     cs = [("hd_radio_fm", 95.3, 95.7, C), ("fm_broadcast", 96.17, 96.43, V), ("fm_broadcast", 96.57, 96.83, V)]
     bs, _ = inherited(library, "fm_broadcast", (C, "hd_radio_fm", "FM_broadcast"), cs, [(95.02, 96.88)])
     assert (bs[0].level, bs[0].waveform, bs[0].also) == (C, "hd_radio_fm", [("fm_broadcast", V)])
@@ -333,10 +334,29 @@ def test_a_track_labelled_from_its_carriers_has_their_joint_level_and_each_box_i
 
 
 def test_narrow_carriers_that_fill_a_box_together_keep_its_label(library):
-    """Four television channels, none a tenth of a 66 MHz box: all verified, as the track is."""
+    """Four television channels: they hold 0.6 of a 40 MHz box and name it, 0.36 of a 66 MHz one and do not."""
     cs = [("atsc_tv", 500.0 + 6 * k, 506.0 + 6 * k, V) for k in range(4)]
-    bs, n = inherited(library, "atsc_tv_uhf", (V, "atsc_tv", "~ATSC_TV"), cs, [(490.0, 556.0)], col=480e3)
-    assert n == 0 and bs[0].level == V and bs[0].waveform == "atsc_tv"
+    bs, n = inherited(library, "atsc_tv_uhf", (V, "atsc_tv", "~ATSC_TV"), cs, [(492.0, 532.0), (490.0, 556.0)], col=480e3)
+    assert n == 1 and bs[0].level == V and bs[0].waveform == "atsc_tv" and bs[1].label == "signal"
+
+
+def test_a_box_that_holds_a_station_lists_it(library):
+    """The last rule of file mode (phase 19N): a 149 MHz box is not ATSC and a 9.6 MHz one not P25, whoever said so; what fills the larger part of a box names it, a narrow channel as wide as
+    the detector draws it; packets and boxes without a placed emitter are not asked."""
+    from nacw.pipeline.boxes import BoxLabel
+    ids = {x["id"]: x for x in library["entries"]}
+    es = [em.Emitter("atsc_tv", ids["atsc_tv_uhf"], f, f - 3e6, f + 3e6, V, 0.9, -9.0, 0.0, "search") for f in (587e6, 593e6)]
+    es += [em.Emitter("p25_phase1_lsm", ids["lmr_800_trunked"], 853.1e6, 853.1e6 - 6e3, 853.1e6 + 6e3, C, 1.0, -50.0, 80.0, "search")]
+
+    def box(lo, hi, w, entry, how, lv=V):
+        return BoxLabel(Region("c", lo * 1e6, hi * 1e6, 0.0, 0.02, 0, 50e6, 600e6, 48.8e3, 5e-5, 0.02), 0, 0, "x", lv, 0.9, w, entry, how)
+    bs = {0: [box(500, 649, "atsc_tv", "atsc_tv_uhf", "always-on track"), box(500, 649, "", "atsc_tv_uhf", "track estimate", Level.CANDIDATE), box(850, 859.6, "p25_phase1_lsm", "lmr_800_trunked", "own events", C),
+              box(585, 596, "atsc_tv", "atsc_tv_uhf", "always-on track"), box(852.8, 853.5, "p25_phase1_lsm", "lmr_800_trunked", "own events", C),
+              box(500, 560, "atsc_tv", "atsc_tv_uhf", "always-on track"), box(850, 859.6, "bluetooth_classic", "lmr_800_trunked", "own events", C)]}
+    assert em.not_filled(bs, es) == 3
+    assert [(b.level > Level.DETECTED, b.how == "contains", b.contains) for b in bs[0][:3]] == [(False, True, [("atsc_tv", V, 2)])] * 2 + [(False, True, [("p25_phase1_lsm", C, 1)])]
+    assert all(b.level > Level.DETECTED for b in bs[0][3:])
+    assert em.cover_share([(463.9e6, 463.92e6)], 463.7e6, 464.18e6, 480e3) > 0.9 and em.cover_share([(463.9e6, 463.92e6)], 462.24e6, 465.12e6, 480e3) < 0.2
 
 
 def test_a_channel_the_ladder_settled_keeps_its_boxes(library):

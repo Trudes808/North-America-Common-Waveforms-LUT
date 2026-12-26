@@ -53,6 +53,8 @@ MIN_ON = 0.2                  # a channel is searched where boxes cover it for t
 MIN_COVER = 0.6               # ... over at least this fraction of the channel's width
 ENERGY_SHARE = 0.5            # emitters of one record holding this share of a box's power above the floor label the box
 PIECE_COVER = 0.5             # a box with this much of its width inside an always-on emitter's band is a piece of it
+NAME_SHARE = 0.5              # emitters of one record name a box only when their bands cover this much of its width (cover_share; phase 19N)
+DRAWN_HZ = 400e3              # a narrow emission is drawn at most this wide, or a detector column: it counts as filling no more
 STEP_BINS = 8                 # the widest step the detector draws a narrow emission at (boxes.BOX_QUANTUM_MAX_BINS)
 HOW_EMITTER = "emitters"      # a box labelled from the emitters inside it
 HOW_PIECE = "piece of an emitter"
@@ -849,23 +851,28 @@ def _by_record(emitters: list[Emitter], lo: float, hi: float) -> dict:
     return out
 
 
-def fills(es: list[Emitter], lo: float, hi: float, step_hz: float) -> bool:
-    """Do these emitters, none counted narrower than the step the detector can draw, cover boxes.BAND_COVER_MIN of [lo, hi]? A 21 MHz box is
-    not P25 because its one channel holds half of its power (phase 11A)."""
-    from .boxes import BAND_COVER_MIN
+def cover_share(bands: list[tuple[float, float]], lo: float, hi: float, col_hz: float) -> float:
+    """The part of [lo, hi] these bands cover together. None counts as narrower than the detector may draw it: STEP_BINS of its columns, at most DRAWN_HZ, at
+    least one column."""
     from .attribution import _merge
-    iv = []
-    for e in es:
-        w = max(e.f_hi - e.f_lo, step_hz)
-        a, b = max(e.fc - 0.5 * w if w == step_hz else e.f_lo, lo), min(e.fc + 0.5 * w if w == step_hz else e.f_hi, hi)
-        if b > a:
-            iv.append((a, b))
-    return sum(b - a for a, b in _merge(iv)) >= BAND_COVER_MIN * (hi - lo)
+    step, iv = max(col_hz, min(STEP_BINS * col_hz, DRAWN_HZ)), []
+    for a, b in bands:
+        if b - a < step:
+            a, b = 0.5 * (a + b - step), 0.5 * (a + b + step)
+        if min(b, hi) > max(a, lo):
+            iv.append((max(a, lo), min(b, hi)))
+    return sum(b - a for a, b in _merge(iv)) / max(hi - lo, 1e-9)
 
 
-def explain(sp: Spectrum, emitters: list[Emitter], lo: float, hi: float, step_hz: float = 0.0, stations: bool = False) -> tuple | None:
+def fills(es: list[Emitter], lo: float, hi: float, col_hz: float) -> bool:
+    """Do these emitters cover the larger part of [lo, hi], NAME_SHARE of it? A region that holds a station is not that station: a 21 MHz box is not P25 because its one
+    channel holds half of its power (phase 11A), nor a 149 MHz one ATSC because 42 MHz of it are stations (phase 19N)."""
+    return cover_share([(e.f_lo, e.f_hi) for e in es], lo, hi, col_hz) >= NAME_SHARE
+
+
+def explain(sp: Spectrum, emitters: list[Emitter], lo: float, hi: float, col_hz: float = 0.0, stations: bool = False) -> tuple | None:
     """(label, record id, level, emitters, power share) of the record whose emitters hold at least ENERGY_SHARE of the power
-    above the floor in [lo, hi], at the best level at which they still do, and fill it (`fills`, with the detector's step); None when no
+    above the floor in [lo, hi], at the best level at which they still do, and fill it (`fills`, with the detector's column); None when no
     record does. `stations`: always-on emitters need not fill it (a track merged over the FM band is its stations'; what each of its boxes
     is, keep_inside decides)."""
     best = None
@@ -873,7 +880,7 @@ def explain(sp: Spectrum, emitters: list[Emitter], lo: float, hi: float, step_hz
         for lv in (Level.CONFIRMED, Level.VERIFIED):
             at = [e for e in es if e.level >= lv]
             sh = sp.share(lo, hi, [(e.f_lo, e.f_hi) for e in at]) if at else 0.0
-            if sh >= ENERGY_SHARE and (step_hz <= 0 or stations and at[0].always or fills(at, lo, hi, step_hz)):
+            if sh >= ENERGY_SHARE and (col_hz <= 0 or stations and at[0].always or fills(at, lo, hi, col_hz)):
                 if best is None or (int(lv), sh) > (int(best[2]), best[4]):
                     best = (lab, eid, lv, at, sh)
                 break
@@ -891,7 +898,7 @@ def label_tracks(tracks: list, rows: list[dict], emitters: list[Emitter], sp: Sp
         cl = r.get("_class")
         if cl is None or cl.level >= Level.VERIFIED or t.forced_label or not t.regions or not Support.of(t, observed).always_on:
             continue
-        ex = explain(sp, emitters, t.f_lo, t.f_hi, STEP_BINS * t.bin_hz, stations=True)
+        ex = explain(sp, emitters, t.f_lo, t.f_hi, t.bin_hz, stations=True)
         if ex is None or (cl.level == Level.CANDIDATE and r.get("entry") not in ("", ex[1])):
             continue
         lab, eid, lv, es, sh = ex
@@ -921,14 +928,14 @@ def _whole_stations(es: list[Emitter]) -> list[Emitter]:
     return out
 
 
-def carriers_of(es: list[Emitter], lo: float, hi: float, step_hz: float, pad_hz: float = 0.0) -> tuple[Level, list[Emitter], list[Emitter]] | None:
+def carriers_of(es: list[Emitter], lo: float, hi: float, col_hz: float, pad_hz: float = 0.0) -> tuple[Level, list[Emitter], list[Emitter]] | None:
     """What the carriers in a box give it (phase 17A): (the best level one of them earned, the carriers that give it that level, the widest part of
     the box first, every carrier in the box). A carrier is in the box when it holds IN_BOX of its width. It gives the box its level when it fills it
     (`fills`), or when the box holds at least half of the carrier: a slice of a neighbour at the edge of a box says nothing of the rest of it. Where
     none does alone, carriers of one level that fill it together do. `pad_hz`: what a carrier may be drawn wider by on both sides (a detector column)
     when it is asked whether it fills the box; whether it is in the box is asked of its own band. None when all of them together do not fill it."""
     def full(some):
-        return fills([replace(e, f_lo=e.f_lo - pad_hz, f_hi=e.f_hi + pad_hz) for e in some], lo, hi, step_hz)
+        return fills([replace(e, f_lo=e.f_lo - pad_hz, f_hi=e.f_hi + pad_hz) for e in some], lo, hi, col_hz)
 
     def part(e):
         return min(e.f_hi, hi) - max(e.f_lo, lo)
@@ -950,7 +957,7 @@ def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, 
     downlink confirmed" on 832 boxes below 869 MHz. So an inherited label is taken back to an open detection when
       * the box's centre lies outside its record's bands (a detector column of tolerance), or
       * the track is always on, emitters of the record were placed in the look within the track's boxes, and they do not fill the box
-        (`fills`: a column of padding, none counted narrower than the detector's step). Not for a trunked or paging channel the ladder
+        (`fills`: a column of padding, none counted narrower than the detector may draw it). Not for a trunked or paging channel the ladder
         settled on the track itself: those are not in the list of emitters, which holds what the search found.
     And it is worth what the carrier in the box earned, not what another one of the track did (phase 17A; a track over 2121 to 2154 MHz, confirmed by
     the LTE carriers at 2137.5 and 2150 MHz, wrote "confirmed" on 169 boxes of the one at 2125 MHz, which was only verified). The box takes
@@ -975,7 +982,7 @@ def keep_inside(by_tid: dict, rows: list[dict], emitters: list[Emitter] | None, 
             ok = not ranges[b.entry] or any(x - col <= c <= y + col for x, y in ranges[b.entry])
             if ok and b.how == HOW_INHERITED[0] and tid not in settled:
                 es = [e for e in emitters or [] if e.entry.get("id") == b.entry and e.f_hi > t_lo and e.f_lo < t_hi]
-                here = carriers_of(_whole_stations(es), lo, hi, STEP_BINS * col, col)
+                here = carriers_of(_whole_stations(es), lo, hi, col, col)
                 ok = (not es or here is not None) and (here is None or any(makes(sp, e, lo, hi) for e in here[1]))
                 if here is not None and b.level >= Level.VERIFIED:
                     bs[i] = _of_its_carrier(b, *here, lift=tid in joint)
@@ -1042,7 +1049,7 @@ def label_boxes_from(by_tid: dict, emitters: list[Emitter], sp: Spectrum | None)
                 lab, eid, lv, how = piece.label, piece.entry.get("id", ""), Level.CANDIDATE, HOW_PIECE
                 why, conf, wave = f"inside the band of {piece.waveform} at {piece.fc / 1e6:.4f} MHz ({piece.level.name.lower()})", piece.confidence, ""
             else:
-                ex = explain(sp, emitters, lo, hi, STEP_BINS * float(b.region.bin_hz))
+                ex = explain(sp, emitters, lo, hi, float(b.region.bin_hz))
                 if ex is None:
                     continue
                 lab, eid, _, es, sh = ex
@@ -1056,6 +1063,31 @@ def label_boxes_from(by_tid: dict, emitters: list[Emitter], sp: Spectrum | None)
             from .confidence import CANDIDATE_CONF_CAP
             bs[i] = replace(b, label=lab if lv == Level.CONFIRMED else "~" + lab, level=lv, entry=eid, how=how, evidence=why, waveform=wave,
                             confidence=conf if lv >= Level.VERIFIED else min(conf, CANDIDATE_CONF_CAP))
+            n += 1
+    return n
+
+
+def not_filled(by_tid: dict, emitters: list[Emitter]) -> int:
+    """Last of what emitters say of boxes (phase 19N): a box that has a name of an emitter's kind, however it came by it (its track, its own frames, the search), while the
+    emitters placed in it cover less than NAME_SHARE of it, is not that. It is open and lists them in `contains`. Nothing is asked of a box in which no emitter of its record was
+    placed, nor of packets: what a box holds of those is its own events' to say (pipeline.boxes). Returns how many boxes changed."""
+    from .boxes import HOW_CONTAINS, _merge_contents
+    n = 0
+    for bs in by_tid.values():
+        for i, b in enumerate(bs):
+            if b.level <= Level.DETECTED or b.how not in (*HOW_INHERITED, "own events", HOW_EMITTER, HOW_PIECE):
+                continue
+            lo, hi = float(b.region.f_lo), float(b.region.f_hi)
+            es = [e for e in emitters if e.entry.get("id") == b.entry and e.f_hi > lo and e.f_lo < hi and (e.always or e.waveform in PEAKS)]
+            if not es or b.waveform and b.waveform not in {e.waveform for e in es} or fills(_whole_stations(es), lo, hi, float(b.region.bin_hz)):
+                continue
+            held: dict = {}
+            for e in es:
+                if min(e.f_hi, hi) - max(e.f_lo, lo) >= 0.5 * (e.f_hi - e.f_lo):
+                    held.setdefault(e.waveform, []).append(e.level)
+            bs[i] = replace(b, label="signal", level=Level.DETECTED, confidence=0.0, waveform="", entry="", how=HOW_CONTAINS if held or b.contains else "none", bits=0.0, log10_pfa=None,
+                            contains=_merge_contents([*b.contains, *((w, max(lv), len(lv)) for w, lv in held.items())]),
+                            evidence=f"holds {', '.join(f'{len(lv)} {w}' for w, lv in held.items()) or 'an edge of ' + es[0].waveform}, which do not fill it")
             n += 1
     return n
 

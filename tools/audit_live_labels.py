@@ -113,7 +113,7 @@ def run_band(stem: str, cap: dict, loops: int) -> dict:
     took = real_time.perf_counter() - t0 - res.warm_up_s
     rows, es = [], live.ledger.entries
     for i, st, t, lo, hi in log:
-        lab = live.labels.get(i)
+        lab = (live.label_of if hasattr(live, "label_of") else live.labels.get)(i)
         e = next((es[x] for x in (lab.explained_by if lab else []) if x in es), None)
         rows.append({"play": st, "t0": t, "f_lo": lo, "f_hi": hi, "label": lab.label if lab else "signal", "level": lab.entry_level if lab else "detected",
                      "waveform": e.waveform_id if e is not None else "", "entry": e.eid if e is not None else "", "entries": list(lab.explained_by) if lab else [],
@@ -198,7 +198,7 @@ def run_plugin(cap: dict, mode: str, loops: int, source=None, observed: list | N
     starts = sorted(src0.values())
     for i, x in lp.labels.items():
         st = max((s for s in starts if s <= x.t0_s + 1e-6), default=starts[0])
-        lab = lp.live.labels.get(i)
+        lab = (lp.live.label_of if hasattr(lp.live, "label_of") else lp.live.labels.get)(i)
         t0, dur = when[x.ref][x.annotation] if make and x.ref in when else (x.t0_s - st, x.dur_s)
         rows.append({"play": st, "t0": t0, "f_lo": x.f_lo_hz, "f_hi": x.f_hi_hz, "label": x.label, "level": x.level, "waveform": x.waveform, "entry": x.entry,
                      "entries": list(lab.explained_by) if lab else [], "status": lab.status if lab else "", "evidence": x.evidence, "basis": getattr(x, "basis", ""), "dur": dur,
@@ -335,13 +335,14 @@ def verdict_entry(e: dict, fr: FileRun) -> str:
     return "file mode has it lower" if best >= 0 else "file mode has nothing there"
 
 
-def verdict_box(x: dict, fr: FileRun) -> tuple[str, dict | None]:
+def verdict_box(x: dict, fr: FileRun, names: tuple = ()) -> tuple[str, dict | None]:
+    """`names`: the waveforms of every entry that names the box (a stack, `A|B`, agrees when one of them is file mode's)."""
     b = fr.box(x)
     if b is None:
         return "no box of file mode", None
     w = x["waveform"]
     held = [(b["waveform"], b["level"])] + _pairs(b["also"]) + _pairs(b["contains"])
-    own = [RANK[lv] for k, lv in held if k == w]
+    own = [RANK[lv] for k, lv in held if k == w or k and k in names]
     if own and max(own) >= 2:
         return "agrees" if max(own) >= RANK[x["level"]] else "file mode verified only", b
     if any(RANK.get(lv, 0) >= 2 for k, lv in held if k):
@@ -372,9 +373,10 @@ def compare(a) -> None:
                 if v != "agrees":
                     show_e[(d["mode"], v)].append((d["look"], e))
         last = max((x["play"] for x in d["rows"]), default=0.0)
+        wave = {e["eid"]: e["waveform_id"] for e in d["ledger"]["entries"] if RANK[e["level"]] >= 2}
         for x in d["rows"]:
             if x["play"] == last and RANK[x["level"]] >= 2:
-                v, b = verdict_box(x, fr)
+                v, b = verdict_box(x, fr, tuple(wave[i] for i in x["entries"] if i in wave))
                 tb[(d["mode"], x["waveform"])][v] += 1
                 if v != "agrees":
                     show_b[(d["mode"], v)][(d["look"], x["label"], x["level"], x["waveform"], x["entry"], f"{b['label']} [{b['level']}, {b['waveform']}, {b['how']}]" if b else "")] += 1

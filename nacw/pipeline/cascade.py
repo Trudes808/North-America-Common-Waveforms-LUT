@@ -840,8 +840,9 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
         keep_inside(by_tid, rows, emitters, library, spectrum)
     if emitters and estimates and not band_evidence:
         # phase 10W: last, so that a box its own track's evidence can label (follow_boxes) keeps that label
-        from .emitters import annotation, label_boxes_from
+        from .emitters import annotation, label_boxes_from, not_filled
         label_boxes_from(by_tid, emitters, spectrum)
+        not_filled(by_tid, emitters)
         for r in rows:
             r["_emitters_of"] = {id(b.region): annotation(emitters, b.region.f_lo, b.region.f_hi) for b in by_tid.get(r["track"], [])}
     n_copy = 0

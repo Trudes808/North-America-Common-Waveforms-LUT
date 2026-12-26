@@ -71,7 +71,7 @@ that never verified) that keeps its parameter set and explains later detections,
 ever. A VERIFIED result settles when the waveform's ceiling is VERIFIED; otherwise the entry stays pending for more
 signal and settles at VERIFIED when the attempts are spent.
 
-Labels: a detection the ledger explains is written "~label" (an estimate) naming the entry; only a detection whose
+Labels (pipeline.live_names: the rule that names a box): a detection the ledger explains is written "~label" (an estimate) naming the entry; only a detection whose
 own IQ passed a demodulator (the confirming attempt's window was that detection's own window) is written bare at 1.0.
 """
 from __future__ import annotations
@@ -102,6 +102,7 @@ from .live_basis import LiveBasis
 from .live_emitters import LiveEmitters, paid, spot_window
 from .live_guesses import LiveGuesses
 from .live_images import LiveImages
+from .live_names import LiveNames
 from .ledger import (CARRIER_MAX_HZ, WAVEFORM_CLASS, Entry, Footprint, Ledger, Params, carrier_channel, class_disagreements,
                      compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling)
 
@@ -164,6 +165,7 @@ class DetectionLabel:
     library_entry: str = ""
     t: float = 0.0
     coresident: list = field(default_factory=list)       # labels of the other waveforms found at the same time on this channel
+    contains: list = field(default_factory=list)         # [(waveform, level, entries)] held inside the box's band and not what it is (pipeline.live_names)
 
 
 @dataclass
@@ -462,7 +464,7 @@ def _min_duration(waveforms: list[str]) -> float:
 
 
 # =========================================================================================== the live classifier
-class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages, LiveBasis):
+class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages, LiveBasis, LiveNames):
     """The live loop behind one small API (module docstring)."""
 
     def __init__(self, library: dict, ledger: Ledger | None = None, config: LiveConfig | None = None, splitter=None):
@@ -543,6 +545,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         self._init_images()
         self._init_average()
         self._init_basis()
+        self._init_names()
         if ledger is not None:                       # a saved one: what was being worked lost its samples and measurements
             ledger.resume()
 
@@ -614,6 +617,9 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             self._avg_note(detections)
         if count_frame and self.cfg.keep_labels:
             self._basis_frame(detections)
+        if self.cfg.keep_labels:
+            self._name_new(detections)
+            out = [self.label_of(x.det_id) or x for x in out]
         return out
 
     def _count_frame(self, e: Entry, d: Detection) -> bool:
@@ -1083,6 +1089,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
                 break
         if self.ledger.expire_after_s is not None:
             self.ledger.expire(self.now)
+        self._name_again()
         now_ = time.perf_counter()
         self.credit -= now_ - mark
         self.seconds["scheduling"] += now_ - mark
@@ -1107,7 +1114,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         if kind == "average":
             return self._avg_due(self._ebands.get(key))
         if kind == "sweep":
-            return key in self._chan and self._chan[key].next_ok <= self.now and self._sweep_window(self._chan[key]) is not None
+            return key in self._chan and self._sweep_rested(self._chan[key]) and self._sweep_window(self._chan[key]) is not None
         e = self.ledger.entries.get(key)
         if e is None or e.state != "pending":
             return False
@@ -2585,6 +2592,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             sib.attempts.append({"t": round(self.now, 4), "window_s": round(view.duration, 4), "level": level.name.lower(), "seconds": round(dt, 3), "why": why[:160]})
             sib.stage23_s += dt
             sib.note = f"co-resident with {eid}: {why}"[:200]
+            self._emit_widen(e, w)
             self._reach(sib, "settled")
             if level == Level.VERIFIED and waveform_ceiling(w) > Level.VERIFIED and len(sib.attempts) < self.cfg.max_attempts:
                 e.absent.pop(w, None)
@@ -2688,8 +2696,9 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
                 "guesses": self.guess_summary(), "credit_s": round(self.credit, 3), "backlog": self.backlog(), "intake": self.intake_summary(), "costs": self.cost.table()}
 
     def pop_labels(self) -> list[DetectionLabel]:
-        out = list(self.labels.values())
-        self.labels.clear()
+        out = [self.label_of(i) for i in self.labels]
+        for x in (self.labels, self._boxes, self._named, self._contents, self._inside_of):
+            x.clear()
         return out
 
 

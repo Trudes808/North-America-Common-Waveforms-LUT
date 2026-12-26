@@ -137,6 +137,7 @@ def both_orders(library, w, record, label, fc, bw, boxes, guess, params=None):
                 live._park(o, "attempts failed")
             assert {live.labels[d.det_id].label for d in ds} == {"~" + guess[1]}
             entry_verifies(0.6)
+        live.step(0.0)                                                                                # names are asked again after work
         out.append(([(live.labels[d.det_id].label, live.labels[d.det_id].entry_level, live.basis(d.det_id, d.f_lo, d.f_hi)) for d in ds], live.stats["parked_taken"], len(live.ledger.entries)))
     return out
 
@@ -201,3 +202,46 @@ def test_boxes_parked_beside_a_station_found_later(library):
     live._emit_resolve(b)
     assert set(live.ledger.entries) == {"B", "D", "S"}
     assert (live.labels[1].label, live.labels[1].entry_level, live.labels[1].explained_by) == ("~FM_broadcast", "verified", ["S"]) and 1 in live.pop_guessed()
+
+
+# ------------------------------------------------------------------------------------------------ what is found nowhere (phase 19N)
+ABSENT = ("bluetooth_classic", "bluetooth_le_data", "wifi_ofdm_80211ag", "wifi_80211b_dsss")            # in the 2.4 GHz records, nowhere in the scene
+
+
+@pytest.fixture(scope="module")
+def crowd():
+    """LE advertising at 2426 MHz and 802.15.4 at 2425 MHz, whose boxes the detector now and then draws too wide, too narrow or over both, and a wide box over everything in every fourth frame."""
+    x, boxes = band_a(np.random.default_rng(11), 0.7, zig_from=0.1)
+    x, rng = (x / 30.0).astype(np.complex64), np.random.default_rng(5)
+    rows = []
+    for i, (f, w, t, d) in enumerate(boxes):
+        k = i % 5
+        w, f = (w, f) if k < 2 else (2.6 * w, f) if k == 2 else (0.5 * w, f + 0.1e6) if k == 3 else (4.4e6, 2425.5e6)
+        rows.append((np.floor((f - w / 2) / BIN) * BIN, np.ceil((f + w / 2) / BIN) * BIN, t, d))
+    rows += [(FC - 0.45 * FS, FC + 0.45 * FS, 0.0210 * k * 4 + float(rng.uniform(0, 1e-3)), 0.015) for k in range(8)]
+    return x, sorted(rows, key=lambda r: r[2])
+
+
+@pytest.mark.parametrize("mode", ["frequency", "time_only"])
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_name_does_not_depend_on_waveforms_found_nowhere(library, crowd, backend, mode, monkeypatch):
+    """One absent waveform, and all of them, taken out of every record: the boxes named at verified or better, their levels, bases and contents stay, and so do the entries."""
+    import copy
+    monkeypatch.setenv("NACW_BACKEND", backend)
+    x, rows = crowd
+    fr = cut_frames(x, FS, FC, rows, mode)
+
+    def said(drop):
+        lib = copy.deepcopy(library)
+        for e in lib["entries"]:
+            for k in ("waveforms", "coexist"):
+                if e.get(k):
+                    e[k] = [w for w in e[k] if w not in drop]
+        lp, _ = play(lib, fr)
+        lp.changes()
+        return ([(v.waveform_id, v.level, v.channel) for v in sorted(lp.live.ledger.entries.values(), key=lambda v: (v.waveform_id, v.fc)) if v.level >= Level.VERIFIED],
+                [(y.label, y.level, y.basis, y.waveform, y.contains) if y.level in ("verified", "confirmed") else (y.contains,) for y in lp.labels.values()])
+    ref = said(())
+    assert {e[0] for e in ref[0]} >= {"bluetooth_le", "ieee802154_oqpsk"} and not {e[0] for e in ref[0]} & set(ABSENT)
+    assert sum(len(y) > 1 for y in ref[1]) > 30 and any("|" in y[0] for y in ref[1] if len(y) > 1)
+    assert said(ABSENT[:1]) == ref and said(ABSENT) == ref
