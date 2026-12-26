@@ -14,13 +14,14 @@ Traced on the 2387-2487 MHz look (OTA) without `ieee802154_oqpsk`, and on 850-90
 | mechanism | what the removed search did | now |
 |---|---|---|
 | the look-up's order | a box that fits 802.15.4 best was "searched, nothing there" at the gate, although a held BR/EDR channel fitted it a little less well; it was measured and joined whatever its measurement allowed (most of the 15 to 23 boxes) | what was not found is not asked: rule 4 below |
-| which entry a box joins first | while the box waited for the 802.15.4 search it was a new entry of its own; another box had by then given its shape to a neighbour (`Entry.footprints`, at most 16, oldest out) | the shapes an entry was seen with name nothing (only an uplink, which has no channel) |
+| which entry a box joins first | while the box waited for the 802.15.4 search it was a new entry of its own; another box had by then given its shape to a neighbour (`Entry.footprints`, at most 16, the least seen out) | the shapes an entry was seen with name nothing (only an uplink, which has no channel) |
 | one of two, by order | of two entries on one channel the gate names those with the box's shape, a fold only one; packets of two entries in one box: the first found kept a tie | both are named |
 | the order the entries stand in | `A\|B` was written in the order of level and detections, so the same stack read two ways | ordered by fit, level, distance |
 | who is searched for by channel | a box that also admits analogue FM voice, which no channel search looks for, was not searched for by channel at all; it went to the ladder on its own centre. Without `lmr_analog_nbfm` the P25 station at 853.55 MHz was found and an entry at 853.857 MHz was not | the packet channels of a box are searched whatever else it admits, the rest is tried on the measured box after that (`Intake._enlist`) |
 | the end of a recording | a search waits 0.1 to 0.4 s of stream before the next, longer one; what was asked for in the last frames never got it | no wait once a recording is over (`Intake._sweep_rested`) |
 
-A clock that counts calls, the learned costs and shared buffers were looked at and are not among the causes: every search of one waveform gave the same result with and without the others.
+By design, and left: **best guesses**. A box that admits only `lmr_analog_nbfm` besides what is searched by channel is measured at full length and tried before the last rules are asked about it; without that waveform they are asked at once, with other boxes and an earlier
+average of the band. So the choice between `clock_interference`, `spur_comb`, `LMR_800MHz_trunked` and open can move (table below). Not traced further.
 
 ### 1.2 The rule (`nacw/pipeline/live_names.py`)
 
@@ -66,7 +67,22 @@ Below: 0.49 the largest share of a television or cellular box that lost its name
 
 ### 2.3 What changed
 
-@@BLIVE@@
+Live, `main` against this branch, the nine looks of section 5 (boxes; whole band 13,000, frequency 13,059, time-only 13,059):
+
+| | whole band | frequency | time-only |
+|---|---|---|---|
+| equal | 10,279 | 11,147 | 10,878 |
+| open now, its entries cover less than half of it | 295 | 265 | 276 |
+| open now, for another reason (a sliver under 0.15 of the channel, a piece of a Wi-Fi channel, beside the channel) | 69 | 93 | 93 |
+| a stack that holds the old name (`A` to `A\|B`) | 935 | 721 | 933 |
+| one name of the old stack | 20 | 34 | 38 |
+| another record | 82 | 72 | 114 |
+| named, was open or a guess | 123 | 176 | 170 |
+| the same record, with another variant text, waveform or level | 1,196 | 551 | 533 |
+
+Opened for width, by what they were named for (whole band / frequency / time-only), widths and the largest share covered: ATSC 1.0 49 / 50 / 55, 36 to 350 MHz, 0.49; ATSC 3.0 8 / 8 / 8, 2.4 to 20 MHz, 0.46; Bluetooth LE 108 / 101 / 125, 4.3 to 302 MHz, 0.46;
+LTE 43 / 33 / 42, up to 197 MHz, 0.48; P25 10 / 3 / 1, 0.7 to 21 MHz, 0.48; DMR 7 / 0 / 4, 1.4 to 2.9 MHz, 0.33; the rest FM, BR/EDR, NR and Wi-Fi.
+The two cases of the brief on 354-846 MHz: `~ATSC_TV` on boxes over 24 MHz wide 73 / 74 / 79 before (widest 350 MHz), 24 now, all with stations over half of them (widest 48 MHz). The DMR channel at 463.9125 MHz named 13 boxes in whole-band mode, now the 6 that are one detector column (0.48 MHz) wide.
 
 @@BFILE@@
 
@@ -79,7 +95,7 @@ channel for longer, but their cut-outs are not used: the snipper's low-pass lets
 The recording has nine syncs there, two of them in those pieces: 0.179 s, always found, and 0.164 s, 5 ms after a piece begins. The verifier needs two. With twelve other draws of the filler the second was found in seven, at any level from -10 to +10 dB. What tipped it in phase 19M was the draw under a sync
 at the edge of a cut-out, not the floor's height.
 Stream time: nine syncs in 0.5 s of signal and a fifth of the time usable make 3 to 4 a second; two are there with 95 % after about 1.5 s.
-@@C2@@
+With this phase's change of `_enlist` the channel search looks at 851.587 MHz itself in frequency mode: on NumPy it verifies there, on the device, with the other table of filler, it does not.
 
 The others file mode confirms, for the same reason: at 851.387, 852.087 and 853.550 MHz none of the recording's syncs lies in a usable piece (8, 3 and 3 of them); at 855.237 MHz one of three does. 851.812, 852.187 and 853.100 MHz, the strongest of their neighbourhood, are confirmed.
 
@@ -91,7 +107,38 @@ the spectrum only where no place stands out by a tenth. Result: 3839.8 MHz, and 
 
 ## 5. Before and after on recordings
 
-@@BA@@
+Nine looks (2387-2487, 850-900, 814-876, 69-119, 2107-2157 MHz of the OTA set; 3700-3900 and 73-123 MHz of the sweep; X410 2404-2896 and, real time, 354-846 MHz), device engine, `before` is `1a098ab`.
+
+**Entries at verified or better:** 304 / 245 / 268 before, 304 / 246 / 267 now.
+
+| | entry | |
+|---|---|---|
+| new, frequency | `bluetooth_classic` 2458 MHz, verified (X410) | real: whole-band mode confirms it |
+| raised, whole band | the same entry, verified to confirmed | |
+| gone, time-only | P25 853.850 MHz, confirmed (850-900 MHz) | the same station twice before, from a box centred on 853.850 and one on 853.857 MHz; one entry now |
+| renamed, whole band | P25 853.850 to 853.857 MHz | the same station, found on the other box |
+
+No true entry was lost, no other gained.
+
+**Names against file mode's own decodes** in the same box (runs `p17v/lfin`), boxes in which file mode decoded something itself:
+
+| | right alone | right in a stack | wrong | open |
+|---|---|---|---|---|
+| 2387-2487 MHz, whole band | 141 to 23 | 357 to 472 | 53 to 51 | 3 to 8 |
+| frequency | 144 to 26 | 353 to 464 | 46 to 49 | 11 to 15 |
+| time-only | 135 to 17 | 365 to 484 | 48 to 44 | 6 to 9 |
+| X410 2404-2896 MHz, whole band | 18 to 8 | 129 to 149 | 3 to 1 | 4 to 6 |
+| frequency | 20 to 6 | 132 to 151 | 10 to 3 | 3 to 5 |
+| time-only | 18 to 14 | 124 to 139 | 10 to 3 | 13 to 9 |
+
+(A stack counts Wi-Fi formats and beacons found beside an entry too. One to eleven boxes a row that file mode gives two waveforms are left out.)
+
+@@COMPARE@@
+
+**The same code ten times** (2387-2487 MHz, frequency mode): @@REP@@
+
+**Time.** the plug-in's work a frame with all the budget it wants, under the quiet slot, second and third of three runs: 2387-2487 MHz 337 and 342 ms before, 347 and 348 ms now; 850-900 MHz 205 and 206 ms before, 225 and 231 ms now. Naming is 12 ms of the
+first and 9 ms of the second (104 and 108 boxes a frame), charged to the budget and counted in `seconds["names"]`.
 
 ## 6. Nothing new that is false
 
@@ -103,7 +150,13 @@ the spectrum only where no place stands out by a tenth. Result: 3839.8 MHz, and 
 
 ## 8. What got worse, and what is not finished
 
-@@WORSE@@
+- **Fewer single names on 2.4 GHz.** 720 to 940 boxes a mode say `A|B` where they said one name. Where file mode knows, the one name was right more often than not (first table of section 5, "right alone"). The stack is what is known of them; a packet found in the box still decides.
+- **Boxes that lost a name that was right.** On 850-900 MHz in frequency mode 10 boxes in which file mode decodes P25 were named for the held channel 100 kHz beside them; their own (852.087 MHz) is not found in the snippets (section 3), so they are open now.
+- `waveform` and `entry` of a stack are its first one's. Whoever reads only these sees one of two.
+- Best guesses can still depend on whether `lmr_analog_nbfm` is in the library (1.3).
+- P25 at 851.587 MHz in frequency mode is verified on NumPy and not on the device: **part E was not done**, the two engines still fill gaps from different tables, and such a station hangs on the draw.
+- 28 pinned boxes changed (`tests/data/phase19n_changes.md`), among them two boxes 0.9 MHz wide about one FM station: open, with the station in `contains`.
+@@WORSE2@@
 
 ## 9. Files
 
