@@ -22,6 +22,15 @@ DELIMITER_US, TARI_US, RTCAL, TRCAL = (11.2, 13.8), (5.8, 26.0), (2.42, 3.08), (
 MAX_BITS = 600
 
 
+def running_max(a, size: int, xp):
+    """The largest value within size // 2 of every sample of the rows (size odd; zeros outside), by doubling: 10 passes for a window of 481 instead of 481 comparisons a sample."""
+    h = size // 2
+    m, k = xp.pad(a, ((0, 0), (h, h))), 1
+    while 2 * k <= size:
+        m, k = xp.maximum(m[:, :-k], m[:, k:]), 2 * k                   # m[i]: the largest of k samples from i on
+    return xp.maximum(m[:, : m.shape[1] - (size - k)], m[:, size - k:]) if size > k else m
+
+
 def notches(X, nv, fs: float) -> tuple[list[np.ndarray], np.ndarray]:
     """([(K, 2) microseconds] per row, carrier offset of each row in cycles a sample of FS)."""
     nv = np.asarray(nv, dtype=np.int64)
@@ -38,7 +47,7 @@ def notches(X, nv, fs: float) -> tuple[list[np.ndarray], np.ndarray]:
         for i, r in enumerate(rows):
             y[i, : len(r)] = r
     a = xp.abs(y)
-    ref = nd.maximum_filter1d(nd.uniform_filter1d(a, int(round(HOLD_S * fs1)), axis=1, mode="constant"), int(2 * REF_S * fs1) + 1, axis=1, mode="constant")
+    ref = running_max(nd.uniform_filter1d(a, int(round(HOLD_S * fs1)), axis=1, mode="constant"), int(2 * REF_S * fs1) + 1, xp)
     a = nd.uniform_filter1d(a, int(round(SMOOTH_S * fs1)), axis=1, mode="constant")
     low = (a < 0.5 * ref) & (xp.arange(y.shape[1])[None, :] < xp.asarray(n)[:, None])
     d = xp.diff(xp.pad(low.astype(xp.int8), ((0, 0), (1, 1))), axis=1)
@@ -68,12 +77,15 @@ def frames(lows: np.ndarray, end_us: float) -> list[dict]:
     w = lows[:, 1] - lows[:, 0]
     up = lows[:, 1]                                             # a symbol runs from one end of a notch to the next
     skip = -1
-    for i in np.flatnonzero((w >= DELIMITER_US[0]) & (w <= DELIMITER_US[1])):
-        if i <= skip or i + 3 >= len(up):
+    gap = np.diff(up)
+    t, c, d = gap[:-2], gap[1:-1], gap[2:]                      # what follows notch i: Tari, RTcal, then TRcal or the first symbol (noise holds thousands of notches a second)
+    tol = np.maximum(0.08 * t, 0.8)
+    fits = ((w[:-3] >= DELIMITER_US[0]) & (w[:-3] <= DELIMITER_US[1]) & (t >= TARI_US[0]) & (t <= TARI_US[1]) & (c >= RTCAL[0] * t) & (c <= RTCAL[1] * t)
+            & ((d > c + tol) & (d >= TRCAL[0] * c) & (d <= TRCAL[1] * c) | (np.abs(d - t) <= tol) | (np.abs(d - (c - t)) <= tol)))
+    for i in np.flatnonzero(fits):
+        if i <= skip:
             continue
-        tari, rtcal = up[i + 1] - up[i], up[i + 2] - up[i + 1]
-        if not TARI_US[0] <= tari <= TARI_US[1] or not RTCAL[0] <= rtcal / tari <= RTCAL[1]:
-            continue
+        tari, rtcal = gap[i], gap[i + 1]
         tol = max(0.08 * tari, 0.8)
         third = up[i + 3] - up[i + 2]
         full = third > rtcal + tol and TRCAL[0] <= third / rtcal <= TRCAL[1]

@@ -77,7 +77,7 @@ class Gen2ReaderVerifier(fr.DeviceRows, Verifier):
     sources = ("GS1 EPC Radio-Frequency Identity Protocols Generation-2 v2.0.1 6.3.1.2, table 6.28, annex F",)
     evidence_form = "events"
     occupied_hz = 500e3
-    row_bytes_factor = 40.0
+    row_bytes_factor = 15.0            # measured: 12 to 14
     extra_try = True                   # it shares the ISM 900 record with Itron ERT: pipeline.cascade.uses_try
 
     def bound_events(self, events, search):

@@ -54,6 +54,7 @@ class Plan:
     min_len_s: float = 1.5e-3
     gap_s: float = 0.5e-3          # frames of one exchange are at least 1 ms apart
     margin_db: float = 5.0
+    lag_piece: int = 0             # samples of a burst summed by one GPU thread for its carrier (0: all of it; a line that is always on makes a burst of a second)
 
     def mode(self, name: str) -> Mode:
         return next(m for m in self.modes if m.name == name)
@@ -99,7 +100,14 @@ def _device_state(X, nv, fs: float, plan: Plan) -> State:
     y = fr.lowpass_rows(y, n, fs1, plan.pre_cut)
     bt = fr.segments_rows(y, n, fs1, plan.smooth_s, plan.min_len_s, margin_db=plan.margin_db, gap_s=plan.gap_s)
     B, N, K = len(n), int(y.shape[1]), len(bt.s)
-    z = cp.empty(K, dtype=cp.complex128)
+    s, e, pieces = bt.row * N + bt.s, bt.row * N + bt.e, None
+    if plan.lag_piece and K:
+        k = np.maximum(-(-(e - s) // plan.lag_piece), 1)
+        pieces = np.concatenate([[0], np.cumsum(k)])[:-1]
+        s = np.repeat(s, k) + (np.arange(int(k.sum())) - np.repeat(pieces, k)) * plan.lag_piece
+        e = np.minimum(s + plan.lag_piece + 1, np.repeat(e, k))                # products of neighbours: each piece reaches one sample into the next
+    Z = len(s)
+    z = cp.empty(Z, dtype=cp.complex128)
     fr.kernel("packet_lag1", "raw complex64 y, raw int64 t, int64 K", "complex128 z", """
         double re = 0.0, im = 0.0;
         for (long long j = t[i]; j + 1 < t[K + i]; ++j) {
@@ -107,8 +115,9 @@ def _device_state(X, nv, fs: float, plan: Plan) -> State:
             re += (double)(u.real() * v.real() + u.imag() * v.imag());
             im += (double)(u.imag() * v.real() - u.real() * v.imag());
         }
-        z = complex<double>(re, im);""")(y, fr._i64(bt.row * N + bt.s, bt.row * N + bt.e), K, z)
-    f0 = np.angle(cp.asnumpy(z)) / (2 * np.pi)
+        z = complex<double>(re, im);""")(y, fr._i64(s, e), Z, z)
+    z = cp.asnumpy(z)
+    f0 = np.angle(z if pieces is None else np.add.reduceat(z, pieces)) / (2 * np.pi)
     br = np.searchsorted(bt.row, np.arange(B + 1)).astype(np.int64)
     ym = cp.empty((B, N), dtype=cp.complex64)
     fr.kernel("packet_mix", "raw complex64 y, raw int64 s, raw int64 e, raw int64 br, raw float64 f, int64 N", "complex64 z", _MIX, fr._LAST_LE)(

@@ -29,7 +29,7 @@ from ..base import LOG10_2, Verifier, poisson_bound
 WAVEFORM_ID = "landis_gyr_gridstream_900"
 RATES = {"9.6k": 9600.0, "19.2k": 19200.0, "38.4k": 38400.0}
 # a front end for each rate: the burst's edges and its carrier are measured in the band the rate occupies (lines 25 kHz beside a 9600 bit/s frame are common on a bench)
-PLANS = tuple(pk.Plan(307200.0, (m,), pre_cut=c, smooth_s=0.8e-3, min_len_s=5e-3, gap_s=1e-3, margin_db=3.0)
+PLANS = tuple(pk.Plan(307200.0, (m,), pre_cut=c, smooth_s=0.8e-3, min_len_s=5e-3, gap_s=1e-3, margin_db=3.0, lag_piece=4096)
               for m, c in ((pk.Mode("9.6k", 32, 8, 8.5e3), 14e3), (pk.Mode("19.2k", 16, 8, 17e3), 22e3), (pk.Mode("38.4k", 8, 8, 34e3), 36e3)))
 WIDTH_HZ = {"9.6k": 28.8e3, "19.2k": 57.6e3, "38.4k": 100e3}      # Carson: twice (deviation + bit rate); at most the raster
 RASTER_HZ, FIRST_HZ, LAST_HZ = 100e3, 902.1e6, 927.9e6
@@ -130,7 +130,7 @@ class GridstreamVerifier(fr.DeviceRows, Verifier):
     sources = ("rtl_433 src/devices/gridstream.c", "measured on received frames: docs/dev/reports, wave 3G")
     evidence_form = "events"
     occupied_hz = 40e3
-    row_bytes_factor = 60.0
+    row_bytes_factor = 10.0            # measured: 6 to 9
     extra_try = True                   # it shares the ISM 900 record with Itron ERT: pipeline.cascade.uses_try
 
     def bound_events(self, events, search):
