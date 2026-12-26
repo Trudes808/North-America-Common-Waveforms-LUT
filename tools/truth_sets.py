@@ -35,11 +35,21 @@ class Case:
     start: int = 0                         # a piece: its first sample and length
     count: int | None = None
     meta: dict = field(default_factory=dict)
+    resample: tuple | None = None          # (up, down): the samples are resampled by this ratio, `rate` is the rate after it
+
+    def samples(self) -> np.ndarray:
+        """The piece as complex64, resampled where the case says so (short recordings only)."""
+        size = np.dtype(NP[self.dtype]).itemsize
+        x = np.fromfile(self.data, NP[self.dtype], count=-1 if self.count is None else self.count, offset=self.start * size).astype(np.complex64)
+        if self.resample:
+            from scipy.signal import resample_poly
+            x = resample_poly(x, *self.resample).astype(np.complex64)
+        return x
 
     @property
     def seconds(self) -> float:
         n = self.count if self.count else self.data.stat().st_size // np.dtype(NP[self.dtype]).itemsize
-        return n / self.rate
+        return n * (self.resample[0] / self.resample[1] if self.resample else 1.0) / self.rate
 
     def emissions(self) -> list[dict]:
         """The truth at the frequencies it is presented at."""
@@ -53,7 +63,10 @@ def prepare(c: Case, folder: Path, boxes: str = "truth", copy_to: str = "cf32_le
     if data.is_symlink() or data.exists():
         data.unlink()
     dtype = c.dtype
-    if c.count is None:
+    if c.resample:
+        c.samples().tofile(data)
+        dtype = "cf32_le"
+    elif c.count is None:
         data.symlink_to(c.data)
     else:
         x = np.memmap(c.data, dtype=NP[c.dtype], mode="r", offset=c.start * np.dtype(NP[c.dtype]).itemsize, shape=(c.count,))
@@ -130,6 +143,29 @@ def tprime(n: int = 10, seed: int = 22, select=None, **_):
                     name = f"pair_{sr}_{ov}_{d.name}_{k:04d}"
                     if not select or any(s in name for s in select):
                         yield _tprime(files[k], name, rate, [(f"wifi_{pair[0]}", 0.0), (f"wifi_{pair[1]}", off)], f"{sr}/{ov}/{d.name}", {"proto": "+".join(pair), "overlap": ov})
+
+
+def tprime_clock(n: int = 10, seed: int = 22, select=None, **_):
+    """The same files at the clock their signals keep. The repetition of the short training field (0.8 us) spans 15.6 samples in the recordings said to be at 31.25 MSps (10.4 in
+    RM_573C_1), so against the standard's clock they are at 19.53 (13.02) MSps, and those said to be at 62.5 MSps at 39.06. The 802.11b chips run at the 20 MSps of the OFDM samples
+    instead of 11 Mchip/s. Found in the first trial; resampled here to 20 or 40 MSps. In the pairs both transmitters share one recording, so 802.11b stays too fast there."""
+    for c in tprime(n, seed, select):
+        proto, single = c.meta["proto"], not c.name.startswith("pair")
+        if c.rate == 20e6:
+            c.resample = None
+        elif c.rate == 62.5e6:
+            c.resample, c.rate = (128, 125), 40e6
+        else:
+            up, down = (192, 125) if c.recording.startswith("RM_573C_1") else (128, 125)
+            c.resample, c.rate = ((up * 20, down * 11) if proto == "b" else (up, down)), 20e6
+        total = c.data.stat().st_size // 16 * (c.resample[0] / c.resample[1] if c.resample else 1.0) / c.rate
+        for i, e in enumerate(c.truth):
+            off = 0.0 if i == 0 else 15e6 if c.meta["overlap"] == "OVERLAP25" else 10e6
+            e.update(t1=total, f_off_lo=max(-c.rate / 2, off - 10e6), f_off_hi=min(c.rate / 2, off + 10e6))
+            if e["cls"] == "wifi_b" and not single:
+                e["clock"] = 20 / 11
+        c.set = "tprime_clock"
+        yield c
 
 
 # ----------------------------------------------------------------------------------------------- the 900 MHz field set
@@ -233,4 +269,4 @@ def folder(path: str = "", **_):
                    t.get("snr"))
 
 
-SETS = {"scene": scene, "scene_lte": scene_lte, "tprime": tprime, "x410": x410, "loraiq": loraiq, "powder": powder, "oracle": oracle, "genesys": genesys, "folder": folder}
+SETS = {"scene": scene, "scene_lte": scene_lte, "tprime": tprime, "tprime_clock": tprime_clock, "x410": x410, "loraiq": loraiq, "powder": powder, "oracle": oracle, "genesys": genesys, "folder": folder}

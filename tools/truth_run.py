@@ -62,8 +62,8 @@ def quiet() -> bool:
 def wait_gpu(gap_s: float = 6.0) -> float:
     t0 = time.time()
     time.sleep(gap_s)                              # leaves a gap for the others after our last job
-    while quiet() or gpu_holders() or (time.sleep(2.0) or gpu_holders()):
-        time.sleep(5.0)
+    while quiet() or gpu_holders() or (time.sleep(1.0) or gpu_holders()):
+        time.sleep(0.7)
     return time.time() - t0
 
 
@@ -146,7 +146,7 @@ def run_group(cases: list, work: Path, boxes: str, cpu: bool, tag: str) -> dict:
 
 
 def group_size(name: str) -> int:
-    return {"scene": 1, "scene_lte": 1, "x410": 1, "tprime": 50, "loraiq": 100, "powder": 10, "oracle": 4, "genesys": 25}.get(name, 10)
+    return {"scene": 1, "scene_lte": 1, "x410": 1, "tprime": 50, "tprime_clock": 50, "loraiq": 100, "powder": 10, "oracle": 4, "genesys": 25}.get(name, 10)
 
 
 def cases_of(a) -> list:
@@ -201,6 +201,12 @@ def match(boxes: np.ndarray, truth: np.ndarray) -> list[list[int]]:
     return out
 
 
+def sharing(em: list[dict], i: int) -> list[int]:
+    """The emissions on the air at the same time as emission i in at least a fifth of its band (T-PRIME's overlapping pairs)."""
+    a = em[i]
+    return [j for j, b in enumerate(em) if j != i and min(a["t1"], b["t1"]) > max(a["t0"], b["t0"]) and min(a["f_hi"], b["f_hi"]) - max(a["f_lo"], b["f_lo"]) >= 0.2 * (a["f_hi"] - a["f_lo"])]
+
+
 def score_case(c, rows: list[dict], boxes: str) -> tuple[list[dict], list[dict]]:
     """(one row per true emission, one row per output box)."""
     em = c.emissions()
@@ -217,8 +223,12 @@ def score_case(c, rows: list[dict], boxes: str) -> tuple[list[dict], list[dict]]
         ents = entries_of(r["label"], r["entry"])
         judged = [X.judge(xs[i], r["level"], r["waveform"], ents, r["label"]) for i in ls] or [X.judge(nothing, r["level"], r["waveform"], ents, r["label"])]
         k = max(range(len(judged)), key=lambda i: ("right" in judged[i], RANK[judged[i]]))
+        word = judged[k]
+        if ls and "right" not in word and word != "open":            # right for another emission that shares a fifth of the box: the label is, this emission's outcome is not
+            others = [X.judge(xs[i], r["level"], r["waveform"], ents, r["label"]) for i in sharing(em, ls[k])]
+            word = next((w for w in others if "right" in w), word)
         out_b.append({**base, "t0": r["t0_s"], "t1": r["t1_s"], "f_lo": r["f_lo_hz"], "f_hi": r["f_hi_hz"], "label": r["label"], "level": r["level"], "waveform": r["waveform"], "entry": ents,
-                      "how": r["how"], "confidence": r["confidence"], "log10_pfa": r["log10_pfa"], "bits": r["integrity_bits"], "outcome": judged[k], "cls": em[ls[k]]["cls"] if ls else "no truth",
+                      "how": r["how"], "confidence": r["confidence"], "log10_pfa": r["log10_pfa"], "bits": r["integrity_bits"], "outcome": word, "cls": em[ls[k]]["cls"] if ls else "no truth",
                       "var": em[ls[k]].get("var", "") if ls else "", "known": int(bool(ls) and xs[ls[k]].known), "n_emissions": len(ls), "evidence": r["evidence"]})
         for i, j in zip(ls, judged):
             of[i].append((j, r))
@@ -442,7 +452,7 @@ PAD_S = 0.0005
 def cmd_direct(a) -> int:
     """Per true emission: the verifier, the demodulator when it verified, and the level the ladder gives. NumPy."""
     from nacw.core import registry
-    from nacw.core.capture import CaptureIQ
+    from nacw.core.capture import CaptureIQ, SnippetSource
     from nacw.core.types import Emission
     from nacw.pipeline.confidence import ladder
     rows = []
@@ -459,8 +469,8 @@ def cmd_direct(a) -> int:
             fc = ch - 0.5 * (e["f_off_lo"] + e["f_off_hi"])
             s = max(0, c.start + int((e["t0"] - PAD_S) * c.rate))
             n = min(int((e["t1"] - e["t0"] + 2 * PAD_S) * c.rate), c.data.stat().st_size // size - s)
-            iq = CaptureIQ(c.data, c.dtype, c.rate, fc, max_samples=max(n, 1 << 16), backend="numpy", start=s)
-            t0 = e["t0"] - (s - c.start) / c.rate
+            iq = CaptureIQ(c.data, c.dtype, c.rate, fc, max_samples=max(n, 1 << 16), backend="numpy", start=s) if c.resample is None else SnippetSource(c.samples(), c.rate, fc)
+            t0 = e["t0"] - (s - c.start) / c.rate if c.resample is None else e["t0"]
             em = Emission(source=iq, f_lo=fc + e["f_off_lo"], f_hi=fc + e["f_off_hi"], t0=max(t0 - 2e-5, 0.0), t1=t0 + e["t1"] - e["t0"] + 2e-5)
             for w in ids:
                 v = registry.verifier(w).verify(em)
@@ -469,7 +479,8 @@ def cmd_direct(a) -> int:
                 rows.append({"set": c.set, "case": c.name, "recording": c.recording, "snr": "" if c.snr is None else c.snr, "emission": i, "cls": e["cls"], "var": e.get("var", ""), "dur": e["t1"] - e["t0"],
                              "bw": e["f_off_hi"] - e["f_off_lo"], "waveform": w, "attempted": int(v.attempted), "level": level.name.lower(), "log10_pfa": "" if v.log10_pfa is None else round(v.log10_pfa, 2),
                              "bits": round(d.integrity_bits, 1) if d is not None else "", **c.meta})
-            iq.free()
+            if c.resample is None:
+                iq.free()
         print(c.name, Counter((r["cls"], r["level"]) for r in rows if r["case"] == c.name).most_common(12), flush=True)
         write(Path(a.out), rows)
     write(Path(a.out), rows)
