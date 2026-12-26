@@ -5,8 +5,8 @@ from __future__ import annotations
 import numpy as np
 
 from ...core.fec.lte_turbo import encode
+from ...core.uas.tx import chu, data, ofdm
 from ._base import Synth
-from ._uas import chu, data, ofdm
 
 HALF, N = 300, 2048
 

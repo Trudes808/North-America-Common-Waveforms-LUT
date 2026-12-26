@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ...core.uas.tx import chu, data, ofdm
 from ._base import Synth
-from ._uas import chu, data, ofdm
 
 ROOTS = {1: 193, 2: 822, 3: 734}
 

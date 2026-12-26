@@ -9,7 +9,6 @@ A WiMAX base station has the same carriers but another preamble (every third car
 from __future__ import annotations
 
 from ...core.backend import on_gpu
-from ...core.dsp import fsk_rows as fr
 from ...core.dsp import known_symbol as ks
 from ...core.uas import lightbridge as lb
 from ...core.uas import links
@@ -31,7 +30,7 @@ def search(X, nv, fs: float) -> list:
     return out
 
 
-class LightbridgeDownlink(fr.DeviceRows, Verifier):
+class LightbridgeDownlink(links.KeptRows, Verifier):
     """DJI Lightbridge 2 video downlink: the BPSK preamble on the even carriers."""
 
     waveform_id = WAVEFORM_ID

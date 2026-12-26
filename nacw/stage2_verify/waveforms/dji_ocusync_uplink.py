@@ -15,7 +15,6 @@ from collections import Counter
 import numpy as np
 
 from ...core.backend import on_gpu
-from ...core.dsp import fsk_rows as fr
 from ...core.dsp import known_symbol as ks
 from ...core.types import Event
 from ...core.uas import links, ocusync as oc
@@ -59,7 +58,7 @@ def search(X, nv, fs: float) -> list:
     return out
 
 
-class OcuSyncUplink(fr.DeviceRows, Verifier):
+class OcuSyncUplink(links.KeptRows, Verifier):
     """DJI OcuSync 1, 2 and 3 control uplink: Zadoff-Chu reference symbols of its hops."""
 
     waveform_id = WAVEFORM_ID

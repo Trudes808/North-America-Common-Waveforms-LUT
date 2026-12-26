@@ -66,9 +66,9 @@ def _comb(v, xp):
     return sum(m[..., i * P_UL: i * P_UL + L] for i in range(RUN))
 
 
-def uplink_search(x, fs: float, width: float = UL_WIDTH, min_coherence: float = 0.3) -> tuple[list[Hop], float]:
+def uplink_search(x, fs: float, width: float = UL_WIDTH, min_coherence: float = 0.5) -> tuple[list[Hop], float]:
     """(the runs of RUN symbols whose prefixes repeat after 91.43 us, joined into bursts, places tried) of one row at any rate of 2 MHz or more. The row is resampled by transforms, a piece of 0.19 s at a time."""
-    from ..dsp.known_symbol import _band_spectrum, sizes
+    from ..dsp.known_symbol import _band_spectrum, _free, sizes
     from ..dsp._util import fft_of
     xp = xp_of(x)
     need = RUN * P_UL + N_UL
@@ -108,16 +108,17 @@ def uplink_search(x, fs: float, width: float = UL_WIDTH, min_coherence: float = 
             continue
         blk = g[: k * 72].reshape(k, 72)
         val, at = to_host(blk.max(axis=1)), to_host(blk.argmax(axis=1))
-        cand = [i for i in np.argsort(-val, kind="stable") if val[i] >= min_coherence][:400]
         taken: list = []
-        for i in cand:
+        near: dict = {}
+        for i in np.argsort(-val, kind="stable"):
+            if val[i] < min_coherence or len(taken) >= 80:
+                break
             j = int(i * 72 + at[i])
-            if any(abs(j - t) < P_UL * RUN for t in taken):
-                continue
-            taken.append(j)
+            if _free(near, 0, j, P_UL * RUN):
+                taken.append(j)
         if taken:
             wide = fft_of(wide).ifft(wide, axis=1)[0]
-        for j in taken[:80]:
+        for j in taken:
             h = _judge(to_host(y[j: j + RUN * P_UL + N_UL]), to_host(wide[j: j + RUN * P_UL]), (s + j * n_in / m) / fs)
             if h is not None:
                 hops.append(h)

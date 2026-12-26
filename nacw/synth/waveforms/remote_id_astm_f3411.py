@@ -3,15 +3,15 @@ from __future__ import annotations
 
 import numpy as np
 
+from ...core.uas.tx import ODID_NAMES, le_advertising_bits, odid_message
 from .. import modulators as _sm
 from ._base import Synth, place
-from .ble_beacons_trackers import CHANNEL_HZ, ad, adv_packet_bits
 
-NAMES = ("basic id", "location", "authentication", "self id", "system", "operator id")
+CHANNEL_HZ = {37: 2402e6, 38: 2426e6, 39: 2480e6}
 
 
-def message(rng, kind: int) -> bytes:
-    return bytes([kind << 4 | 2]) + bytes(rng.integers(0, 256, 24, dtype=np.uint8).tolist())
+def ad(kind: int, value: bytes) -> bytes:
+    return bytes([len(value) + 1, kind]) + value
 
 
 class RemoteIdBleSynth(Synth):
@@ -32,11 +32,11 @@ class RemoteIdBleSynth(Synth):
         t, sent = 0.001, []
         while t < self.duration_s - 0.005:
             k = (0, 1, 4, 3, 5, 2)[len(sent) % 6]
-            for who, data in ((air, ad(0x16, b"\xfa\xff\x0d" + bytes([len(sent)]) + message(rng, k))), (plain, ad(0x09, b"ARGUS"))):
+            for who, data in ((air, ad(0x16, b"\xfa\xff\x0d" + bytes([len(sent)]) + odid_message(rng, k))), (plain, ad(0x09, b"ARGUS"))):
                 p = who[::-1] + data
-                place(buf, _sm.cpm(adv_packet_bits(bytes([0x42, len(p)]) + p, ch).astype(np.float64) * 2 - 1, 1e6, self.fs, 0.5, 0.5, 2), self.fs, t)
+                place(buf, _sm.cpm(le_advertising_bits(bytes([0x42, len(p)]) + p, ch).astype(np.float64) * 2 - 1, 1e6, self.fs, 0.5, 0.5, 2), self.fs, t)
                 t += float(rng.uniform(0.002, 0.006))
-            sent.append(NAMES[k])
+            sent.append(ODID_NAMES[k])
         return buf, {"fc_hz": CHANNEL_HZ[ch], "sent": sent}
 
     def case(self, rng, snr_db, f_off_hz=None, t_off_s=None):

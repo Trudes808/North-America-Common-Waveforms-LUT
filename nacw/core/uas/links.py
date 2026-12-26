@@ -5,8 +5,9 @@ import math
 
 import numpy as np
 
-from ..backend import xp_of
+from ..dsp import fsk_rows as fr
 from ..dsp import known_symbol as ks
+from ..dsp import recent
 from ..types import Event
 
 
@@ -17,14 +18,31 @@ def bound(events: list, search: dict) -> float | None:
     return min(0.0, min(ps) + math.log10(max(float(search.get("n", 1.0)), 1.0))) if ps else None
 
 
-def rows_of(X, rows) -> np.ndarray:
-    return np.array([int(row.n_valid or len(X[r])) for r, row in enumerate(rows)], dtype=np.int64)
+KEPT = recent.RecentResults(size=256)
 
 
-def lone(z: np.ndarray, bank: ks.Bank) -> float:
-    """How much of the band the energy of a window fills (1: all of it, evenly)."""
-    X = ks.carriers_of(z[bank.pre: bank.pre + bank.n], bank)
-    return ks.effective(np.abs(X) ** 2) / len(X)
+class KeptRows(fr.DeviceRows):
+    """DeviceRows whose results are kept per cut (core/dsp/recent.py): the tracks of a look ask for the same channels of a raster again and again, and such a channel is searched whole."""
+
+    def verify_rows(self, X, fs, rows):
+        keys = [recent.cut_key(row, self.bandwidth_hz, self.oversample) for row in rows]
+        out: list = [None] * len(rows)
+        first: dict = {}
+        for i, k in enumerate(keys):
+            got = KEPT.get(k[0], (self.waveform_id, *k[1])) if k is not None else None
+            if got is not None:
+                out[i] = recent.copy_result(got)
+            else:
+                first.setdefault((id(k[0]), k[1]) if k is not None else i, []).append(i)
+        ask = [ids[0] for ids in first.values()]
+        if ask:
+            for ids, r in zip(first.values(), super().verify_rows([X[i] for i in ask], fs, [rows[i] for i in ask])):
+                k = keys[ids[0]]
+                if k is not None and not r.evidence.startswith("error"):
+                    KEPT.put(k[0], (self.waveform_id, *k[1]), recent.copy_result(r))
+                for i in ids:
+                    out[i] = r if i == ids[0] else recent.copy_result(r)
+        return out
 
 
 def spans(hits: list, bank: ks.Bank, reach_s: float) -> list[tuple[float, float]]:
@@ -54,5 +72,3 @@ def edges(z: np.ndarray, fs: float) -> tuple[float, float]:
     lo, hi = off[off < m], off[off > m]
     return float(lo[-1] + 1 if len(lo) else 0), float(hi[0] if len(hi) else len(z))
 
-
-__all__ = ["bound", "rows_of", "lone", "spans", "symbol_events", "edges", "xp_of"]

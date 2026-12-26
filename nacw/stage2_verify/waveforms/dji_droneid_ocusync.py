@@ -11,7 +11,6 @@ from __future__ import annotations
 import numpy as np
 
 from ...core.backend import on_gpu
-from ...core.dsp import fsk_rows as fr
 from ...core.dsp import known_symbol as ks
 from ...core.types import Event
 from ...core.uas import droneid as di
@@ -61,7 +60,7 @@ def burst_event(b: dict, fc: float, **kw) -> Event:
     return Event(max(t, 0.0), t + di.BURST_S, fc - 4.5e6, fc + 4.5e6, kind="burst", log10_p=float(b["p"]), stats={"rho": round(b["rho"], 3), "at": b["at"]}, **kw)
 
 
-class DroneIdVerifier(fr.DeviceRows, Verifier):
+class DroneIdVerifier(links.KeptRows, Verifier):
     """DroneID burst: Zadoff-Chu symbols 600 and 147 of length 601, two symbols apart."""
 
     waveform_id = WAVEFORM_ID

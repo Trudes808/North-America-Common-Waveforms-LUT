@@ -1,9 +1,9 @@
 """Test transmitter of 802.11 OFDM in a 5 MHz channel: non-HT PPDUs (nacw.core.wifi.tx) whose samples are played at a quarter of the rate; half of the cases between addresses of a drone maker."""
 from __future__ import annotations
 
+from ...core.uas.tx import MAKERS, address, control_frame
 from ...core.wifi import tx
 from ._base import Synth
-from .drone_wifi_link import MAKERS, address, control
 
 
 class NarrowOfdmSynth(Synth):
@@ -23,7 +23,7 @@ class NarrowOfdmSynth(Synth):
         seed = lambda: int(rng.integers(1, 128))                                             # noqa: E731
         ppdus = [tx.nonht_ppdu(tx.beacon(a, "TEST", 6, tsf_us=int(rng.integers(1, 1 << 40)), seq=1), 6, seed())]
         for i in range(3):
-            ppdus += [tx.nonht_ppdu(tx.data_frame(a, b, int(rng.integers(40, 200)), rng, seq=i), int(rng.choice([6, 12, 24])), seed()), tx.nonht_ppdu(control(13, a), 6, seed())]
+            ppdus += [tx.nonht_ppdu(tx.data_frame(a, b, int(rng.integers(40, 200)), rng, seq=i), int(rng.choice([6, 12, 24])), seed()), tx.nonht_ppdu(control_frame(13, a), 6, seed())]
         x, _ = tx.scene(ppdus, rng)
         return x, {"maker": maker, "n_ppdus": len(ppdus), "kind": maker or "other"}
 

@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import numpy as np
 
+from ...core.uas.tx import ODID_NAMES, odid_message
 from ...core.wifi import tx
 from ._base import Synth
-from .remote_id_astm_f3411 import NAMES, message
 
 
 class RemoteIdWifiSynth(Synth):
@@ -26,7 +26,7 @@ class RemoteIdWifiSynth(Synth):
         kinds = [0, 1, 4] + ([5] if rng.random() < 0.5 else [])
         ppdus = []
         for i in range(3):
-            pack = bytes([0xF2, 25, len(kinds)]) + b"".join(message(rng, k) for k in kinds)
+            pack = bytes([0xF2, 25, len(kinds)]) + b"".join(odid_message(rng, k) for k in kinds)
             if nan:
                 head = bytes([0xD0, 0, 0, 0]) + bytes.fromhex("516f9a010000") + tx.mac_addr(air) + bytes.fromhex("506f9a0100ff") + bytes([i << 4, 0])
                 info = bytes.fromhex("8869199d9209") + bytes([1, 0, 0x10, len(pack) + 1, i]) + pack
@@ -37,7 +37,7 @@ class RemoteIdWifiSynth(Synth):
             ppdus.append(tx.nonht_ppdu(f + tx.crc32(f), 6, int(rng.integers(1, 128))))
             ppdus.append(tx.nonht_ppdu(tx.beacon(tx.random_mac(rng), "OTHER", 6, seq=i), 6, int(rng.integers(1, 128))))
         x, _ = tx.scene(ppdus, rng)
-        return x, {"carrier": "NAN" if nan else "beacon", "kinds": sorted(NAMES[k] for k in kinds), "n": 3, "kind": "NAN" if nan else "beacon"}
+        return x, {"carrier": "NAN" if nan else "beacon", "kinds": sorted(ODID_NAMES[k] for k in kinds), "n": 3, "kind": "NAN" if nan else "beacon"}
 
     def check(self, truth, d):
         f = d.fields

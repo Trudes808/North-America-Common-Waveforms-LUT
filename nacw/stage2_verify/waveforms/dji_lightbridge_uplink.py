@@ -15,7 +15,6 @@ from __future__ import annotations
 import numpy as np
 
 from ...core.backend import on_gpu
-from ...core.dsp import fsk_rows as fr
 from ...core.types import Event
 from ...core.uas import lightbridge as lb
 from ...core.uas import links
@@ -36,14 +35,14 @@ def search(x, fs: float, anywhere: bool = False) -> tuple[list, float]:
     return good, n
 
 
-class LightbridgeUplink(fr.DeviceRows, Verifier):
+class LightbridgeUplink(links.KeptRows, Verifier):
     """DJI Lightbridge 2 control uplink: cyclic prefixes of 11.43 us in symbols of 102.86 us, 1.2 MHz wide."""
 
     waveform_id = WAVEFORM_ID
     name = "DJI Lightbridge 2 control uplink"
     bandwidth_hz = 2.4e6
     oversample = 1.2
-    centre_rule = "box"
+    centre_rule = "raster:1e6:0"
     min_snr_db = 0.0
     min_duration_s = 5.1e-4
     signature = "four OFDM symbols in a row of 91.43 us and a prefix of 11.43 us, 1.05 to 1.40 MHz wide"
@@ -57,10 +56,9 @@ class LightbridgeUplink(fr.DeviceRows, Verifier):
     raster_hz = lb.UL_CHANNELS_HZ
 
     def centres(self, em, cand=None):
-        if em.bw <= 2.5e6:
-            return [em.fc]
-        n = min(int(em.bw // 1e6), 12)
-        return [em.fc + (i - 0.5 * (n - 1)) * 1e6 for i in range(n)]
+        n = max(1, min(int(em.bw // 1e6), 12))
+        first = round((em.fc - 0.5 * (n - 1) * 1e6) / 1e6)
+        return [(first + i) * 1e6 for i in range(n)]
 
     def bound_events(self, events, search):
         return links.bound(events, search) if events else None

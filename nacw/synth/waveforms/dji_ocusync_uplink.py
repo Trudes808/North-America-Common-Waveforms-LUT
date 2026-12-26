@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ...core.uas.tx import chu, data, ofdm
 from ._base import Synth
-from ._uas import chu, data, ofdm
 
 ROOTS = {1: 40, 2: 50, 3: 26}
 REFERENCES = {1: (0, 5, 6), 2: (0, 5), 3: (0, 6)}

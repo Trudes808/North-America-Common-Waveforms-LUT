@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ...core.uas.tx import data, ofdm
 from ._base import Synth
-from ._uas import data, ofdm
 
 
 def generator(n: int) -> list[int]:

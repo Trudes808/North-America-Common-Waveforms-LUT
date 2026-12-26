@@ -15,7 +15,6 @@ from __future__ import annotations
 from collections import Counter
 
 from ...core.backend import on_gpu
-from ...core.dsp import fsk_rows as fr
 from ...core.dsp import known_symbol as ks
 from ...core.uas import links, ocusync as oc
 from ..base import Verifier
@@ -39,7 +38,7 @@ def search(X, nv, fs: float) -> list:
     return out
 
 
-class OcuSyncDownlink(fr.DeviceRows, Verifier):
+class OcuSyncDownlink(links.KeptRows, Verifier):
     """DJI OcuSync 1, 2 and 3 video downlink: Zadoff-Chu reference symbols of the generation's root."""
 
     waveform_id = WAVEFORM_ID
