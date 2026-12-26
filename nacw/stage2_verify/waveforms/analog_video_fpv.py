@@ -39,6 +39,7 @@ class AnalogVideo(Verifier):
     signature = "FM whose baseband has 4.7 us pulses at 15,734 or 15,625 Hz, lowest in their line, and field pulses at 59.94 or 50 Hz"
     false_alarm = "13^-lines for the pulse's place in each line, at most 20 lines counted, times 4 (system, polarity) x the places of the pulse; two field pulses and a constant envelope are conditions"
     sources = ("ITU-R BT.1700, SMPTE 170M (composite video timing)", "47 CFR 15.249, 97")
+    extra_try = True
     evidence_form = "window"
     occupied_hz = 18e6
 

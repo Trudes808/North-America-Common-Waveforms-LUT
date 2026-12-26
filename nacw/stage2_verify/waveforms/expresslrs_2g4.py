@@ -36,6 +36,7 @@ class ExpressLrs2g4(Verifier):
     signature = "LoRa packets of 812.5 kHz, SF 5 to 8, at least three at the exact interval of one air rate (500, 333, 250, 150, 100, 50 Hz)"
     false_alarm = "the LoRa search's: poisson_bound over the packets of the train, every grid offset, spreading factor and chirp direction paid for; the interval is a condition"
     sources = ("ExpressLRS firmware src/src/common.cpp, src/lib/FHSS/FHSS.cpp (GPL-3.0; read, not copied)", "Semtech AN1200.22")
+    extra_try = True
     evidence_form = "events"
     occupied_hz = 812.5e3
 

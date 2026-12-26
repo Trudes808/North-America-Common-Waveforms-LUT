@@ -43,13 +43,11 @@ class NarrowOfdmVerifier(Verifier):
     evidence_form = "events"
     search_constants = ("bits_a", "bits_b")
     occupied_hz = 4.15e6
+    extra_try = True                    # found by the channel search of pipeline.emitters: takes none of the ladder's tries (pipeline.cascade.uses_try)
     raster_hz = CHANNELS_2G4_HZ
 
     def centres(self, em, cand=None):
-        if em.fc > 5e9:
-            return [em.fc]
-        cs = [f for f in CHANNELS_2G4_HZ if abs(f - em.fc) <= max(1.6e6, 0.5 * em.bw - 1.5e6)]
-        return sorted(cs, key=lambda f: abs(f - em.fc))[:4]
+        return super().centres(em, cand) if em.fc < 5e9 else [em.fc]
 
     def bound_events(self, events, search):
         return ofdm_verify.bound_events(events, search)

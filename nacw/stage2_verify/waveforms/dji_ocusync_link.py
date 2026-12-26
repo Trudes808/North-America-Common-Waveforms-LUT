@@ -45,7 +45,7 @@ class OcuSyncDownlink(links.KeptRows, Verifier):
     name = "DJI OcuSync video downlink"
     bandwidth_hz = 9.2e6
     oversample = 1.25
-    centre_rule = "grid:2e6"
+    centre_rule = "raster:2e6:2402.5e6"
     min_snr_db = 0.0
     min_duration_s = 1e-4
     signature = "reference symbols on 15 kHz carriers: Zadoff-Chu, length 1201, root 193, 822 or 734 (OcuSync 1, 2, 3), seen over the middle 9 MHz"
@@ -57,12 +57,13 @@ class OcuSyncDownlink(links.KeptRows, Verifier):
     max_rows = 8
     channels_at_once = 8                # pipeline.emitters: 0.13 GB a channel and second
     probes = (4, 0.05)                  # every channel is asked in so many pieces of so many seconds, the ones that answer are read whole
+    extra_try = True                    # found by the channel search of pipeline.emitters: takes none of the ladder's tries (pipeline.cascade.uses_try)
     raster_hz = oc.DL_CHANNELS_HZ
     same_within_hz = 17e6               # the same downlink answers on neighbouring channels of the raster
 
     def centres(self, em, cand=None):
-        fs = [f for f in oc.DL_CHANNELS_HZ if abs(f - em.fc) <= max(1.0e6, 0.5 * em.bw - 9e6 + 1.0e6)]
-        return sorted(fs or [em.fc], key=lambda f: abs(f - em.fc))[:5]
+        """The nearest channel of the raster seen at 2.4 GHz; elsewhere the box's own middle, the raster there is not known."""
+        return super().centres(em, cand) if 2399e6 < em.fc < 2485e6 else [em.fc]
 
     def bound_events(self, events, search):
         return links.bound(events, search) if events else None

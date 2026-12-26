@@ -1,0 +1,150 @@
+# Wave 3J: radio links of small unmanned aircraft
+
+Branch `wave3j-uas`, from `main` `fecb00f`. Not pushed. 2026-12-26. Pins that changed: `tests/data/wave3j_changes.md`. Scratch: `<scratchpad>/w3j/`.
+
+@@LEAD@@
+
+## 1. The truth test on DroneDetect V2
+
+@@TRUTH@@
+
+## 2. What the recordings hold, and what the library said of them
+
+**The files.** 390 files, 2 s each, complex float32, 60 MS/s around 2437.5 MHz. All three are right: every file has 960,000,000 bytes (two are 8 and 12 % shorter), Wi-Fi channel 6 lies at 2437 MHz, OcuSync's 15 kHz and
+Lightbridge's 10.9375 kHz come out exact at 60 MS/s. The receiver's filter passes about 2420 to 2455 MHz (the publisher says 28 MHz); outside it signals are 20 to 40 dB down but still there. A line stands at the centre
+frequency. `CLEAN/PHA_FY` and `BLUE/PHA_FY` are empty. The files are clean of added interference only: neighbours' 802.11b beacons, Bluetooth LE advertising at 2426 MHz and Wi-Fi are in many of them.
+
+**The links**, measured on file 0 of each folder in `CLEAN` (1 s; hops counted once, whatever their channel):
+
+| code | aircraft, link | downlink (aircraft) | uplink (controller) |
+|---|---|---|---|
+| `MP1` | Mavic Pro, OcuSync 1 | OFDM, 15 kHz, 18 MHz wide, bursts of 1 to 6 ms, at 2430.5 or 2450.5 MHz | hops of 1.1 MHz, 6 or 7 symbols (0.44 or 0.51 ms), 150 to 250 seen a second, on channels 2 MHz apart, two at once 2 MHz apart now and then |
+| `MP2` | Mavic 2 Pro, OcuSync 2 | the same, at 2412.5 to 2432.5 MHz | the same, 7 symbols of 69.4 us (0.49 ms), 150 to 250 a second |
+| `AIR` | Air 2S, OcuSync 3 | the same, at 2410.5 MHz, mostly outside the filter | the same, 7 symbols of 71.4 us (0.51 ms), 220 to 240 a second |
+| `INS` | Inspire 2, Lightbridge 2 | OFDM, 10.9375 kHz, prefix 1/8, 9.5 MHz wide, bursts of 1 to 8 ms, at 2416.5, 2426.5, 2436.5 or 2456.5 MHz | hops of 1.19 MHz, 0.4 to 1.3 ms, 70 to 110 a second, stepping by 1.7 MHz |
+| `PHA` | Phantom 4, Lightbridge 2 | the same, at 2436.5 or 2446.5 MHz; not received in most files | the same, 0.4 to 1.7 ms, 100 a second, two sequences 22 MHz apart, each stepping by 2 MHz |
+| `MIN` | Mavic Mini, "enhanced Wi-Fi" | **802.11 OFDM at a quarter of the clock**: 4.2 MHz wide at 2437 MHz, both directions on one channel | |
+| `DIS` | Disco, Wi-Fi | 802.11n on channel 6 (HT data, non-HT control frames) | the same |
+
+Which side is which: the hopping emission is the stronger one with the controller beside the receiver, the wide one fades when the aircraft flies, and the public notes name them so. For `MIN` and `DIS` I did not separate the sides.
+
+**The aircraft against the brief's table.** The seven links are as the reader of the product pages had them. The folder's `AIR` is the DJI Air 2S; the dataset's text calls it "Mavic 2 Air S".
+
+@@BEFORE@@
+
+## 3. What was built
+
+| id | what is found | highest level by design | proof |
+|---|---|---|---|
+| `dji_ocusync_uplink` | the reference symbol of a hop (Zadoff-Chu, length 73), its root, nothing beside the hop | verified: the coding is not public | on air |
+| `dji_ocusync_link` | the reference symbols of the 20 MHz downlink (length 1201) | verified: the same | on air |
+| `dji_droneid_ocusync` | the two reference symbols of the identification burst; QPSK, scrambler, LTE turbo code, CRC-24A and CRC-16 | **confirmed** | on air |
+| `dji_lightbridge_link` | the preamble of a burst (432 BPSK carriers) | verified: no frame is public | on air |
+| `dji_lightbridge_uplink` | four symbols whose prefix repeats after 91.43 us, 1.05 to 1.40 MHz wide | verified: the same | on air |
+| `wifi_ofdm_5mhz` | 802.11 OFDM in a 5 MHz channel, to its FCS; the maker by the registered address prefix | **confirmed** | on air |
+| `drone_wifi_link` | ordinary Wi-Fi frames with an address of DJI, Parrot, Skydio or Zipline, to their FCS | **confirmed** | on air (Parrot, DJI) |
+| `remote_id_astm_f3411` | Remote ID in Bluetooth LE advertising, to CRC-24 | confirmed | **test transmitter only** |
+| `remote_id_wifi` | Remote ID in Wi-Fi beacons and NAN frames, to the FCS | confirmed | **test transmitter only** |
+| `wfb_broadcast_video` | the fixed header of WFB-ng frames, to the FCS | confirmed | **test transmitter only** |
+| `expresslrs_2g4`, `expresslrs_900` | three or more LoRa packets of one spreading factor at the interval of an air rate | verified: the check needs the bind phrase | **test transmitter only** |
+| `analog_video_fpv` | line and field pulses of 525 / 60 or 625 / 50 video on FM | verified: a picture has no check | **test transmitter only** |
+
+**Where the public description ends.** OcuSync: numerology, lengths and the layout of a burst are public (T. Binns' notes; Schiller et al., NDSS 2023), the coding of video and control is not. DroneID: everything is public. Lightbridge: only
+that it is derived from WiMAX.
+
+**What was measured here for the first time, as far as I know**, on the tuning files:
+- the roots of OcuSync's reference symbols: downlink 193, 822, 734 and uplink 40, 50, 26 for OcuSync 1, 2, 3; the same in every recording of an aircraft. One aircraft of each generation was measured, so a root may belong to the model.
+- the uplink's reference symbols: symbols 0 and 5 (and 6) of OcuSync 1, 0 and 5 of OcuSync 2, 0 and 6 of OcuSync 3. The last agrees with the public project.
+- Lightbridge's preamble: BPSK on the even ones of 864 carriers, the bits of x^11 + x^2 + 1 from ones, the same in the Inspire 2 and the Phantom 4.
+- **the Mavic Pro (OcuSync 1) sends DroneID too**; the published work names OcuSync 2 and later. Its checks hold.
+
+**How a known symbol is judged** (`nacw/core/dsp/known_symbol.py`): rho is the share of a window's energy that is the symbol; chance is (1 - rho)^(D - 1), D the independent samples the window really holds, measured over its carriers and over time;
+every sample, symbol and carrier offset searched is paid for; only the best symbol counts, because noise that repeats would bring a chance match back in every frame.
+
+**DroneID**: 38 bits a message (CRC-24A and CRC-16, less two for the four turns of the constellation), equal messages once. One burst confirms. An all-zero block, whose CRC-24A is zero, is refused.
+
+**What is never returned.** DroneID's message holds a serial number and the positions of aircraft, home and pilot; Remote ID's likewise. The demodulators check them, return kinds, lengths and counts, and drop the bits. Addresses are looked up in
+memory for the maker and counted. This report, the logs I kept, figures, pins and tests hold no such value.
+
+## 4. Link modules of small unmanned aircraft
+
+"Reads" is what the library does after this wave. Bands are those used in the US; numbers from the sources of the catalogue unless marked (m) = measured here.
+
+| link | band | signal | public description | after this wave |
+|---|---|---|---|---|
+| DJI OcuSync 1, 2, 3 (O3) | 2.4, 5.8 GHz | OFDM 15 kHz, 1.4 to 40 MHz; uplink hops of 1.1 MHz | notes of T. Binns; NDSS 2023; roots (m) | **verified** at 2.4 GHz, downlink of 20 MHz. At 5.8 GHz a box is tried as it lies: the raster was not seen |
+| DJI O4 | 2.4, 5.8 GHz | OFDM, up to 60 MHz | none opened | nothing of its own; whether its symbols are OcuSync 3's is not known |
+| DJI DroneID | 2.4, 5.8 GHz | OFDM burst of 9 MHz, 0.65 ms | NDSS 2023; dji_droneid (MIT) | **confirmed** |
+| DJI Lightbridge 2 | 2.4, 5.8 GHz | OFDM 10.9375 kHz, 9.5 MHz; uplink hops of 1.2 MHz | "derived from WiMAX"; the rest (m) | **verified** |
+| DJI Wi-Fi links (Mavic Mini; Spark, Tello, Mini SE) | 2.4, 5.8 GHz | 802.11, in 5 MHz (m) or 20 MHz channels | 802.11 | **confirmed**, by maker where an address is DJI's; Tello has no DJI prefix of its own that I know of |
+| Parrot (Disco, Anafi) | 2.4, 5 GHz | 802.11n | 802.11 | **confirmed**, by maker |
+| Skydio 2, X2, X10 | 2.4, 5 GHz | Wi-Fi modes; "Skydio Connect" | none for Connect | Wi-Fi modes as Wi-Fi, by maker's prefix; Connect: record only |
+| Autel SkyLink | 0.9, 2.4, 5.8 GHz | OFDM | none | record only |
+| ExpressLRS 2.4 GHz | 2.4 GHz | LoRa 812.5 kHz SF5 to 8; FLRC, FSK | firmware (GPL-3.0) | **verified**, LoRa rates; FLRC and FSK rates: nothing |
+| ExpressLRS 900 MHz | 902-928 MHz | LoRa 500 kHz SF6 to 9; FSK | the same | **verified**, LoRa rates (and as LoRa) |
+| mLRS | 2.4 GHz, 900 MHz | LoRa, 50 / 31 / 19 frames a second | firmware (GPL-3.0) | record; at 900 MHz verified as LoRa |
+| TBS Crossfire | 902-928 MHz | FSK 85.1 kBd, hops every 6.67 ms; LoRa modes | one analysis (g3gg0); no sync word | record only: nothing published to verify on |
+| TBS Tracer | 2.4 GHz | not published | none | record only |
+| FrSky ACCST D8, D16 | 2.4 GHz | CC2500 2-FSK, 47 channels, 9 ms | Multiprotocol module (GPL-3.0) | record only: not reached |
+| FrSky ACCESS, R9 | 2.4 GHz, 900 MHz | FSK; LoRa | none found | record only |
+| Spektrum DSM2, DSMX | 2.4 GHz | CYRF6936 DSSS, 23 channels | Multiprotocol module | record only: not reached |
+| Futaba FASST, S-FHSS | 2.4 GHz | FSK, CC2500 (S-FHSS) | Multiprotocol module (S-FHSS) | record only: not reached |
+| FlySky AFHDS 2A | 2.4 GHz | A7105 GFSK, 16 channels | Multiprotocol module | record only: not reached |
+| SiK radios (3DR, Holybro), RFD900 | 902-928 MHz | GFSK 64 kbit/s, 50 channels, TDM | firmware (BSD-2) | record only: preamble and sync word are the radio chip's defaults, and I found no second source for its whitening and check |
+| XBee (900HP, S3B; 2.4 GHz) | 902-928 MHz, 2.4 GHz | FHSS GFSK; 802.15.4 | data sheets; 802.15.4 | the 2.4 GHz ones as `ieee802154_oqpsk`; 900HP nothing |
+| Herelink, SIYI, Skydroid | 2.4, 5.8 GHz | OFDM | none | record only. Artosyn chips are said to come from the same WiMAX root as Lightbridge: a recording would show whether the preamble is the same |
+| Microhard pMDDL, Doodle Labs | 0.9, 2.4, 5.8 GHz | OFDM | none | record only |
+| Analogue FM video | 5.8 GHz (2.4 GHz cameras) | FM, 525 / 60 or 625 / 50 | television standards | **verified** |
+| DJI FPV, HDZero, Walksnail | 5.8 GHz | OFDM; HDZero its own | none | record only; DJI's may answer as OcuSync 3 |
+| WFB-ng | 2.4, 5 GHz | 802.11n broadcast frames | project (GPL-3.0) | **confirmed** |
+| OpenHD, Ruby | 2.4, 5 GHz | the same kind, other headers | projects; headers not opened | as Wi-Fi only |
+| ASTM F3411 Remote ID | 2.4, 5 GHz | BLE advertising; Wi-Fi beacon, NAN | opendroneid (Apache-2.0) | **confirmed** on BLE legacy advertising and Wi-Fi OFDM; BLE long range waits for wave 3H's coded PHY; beacons at 1 Mbit/s are not read |
+
+Waiting for wave 3H: Remote ID on Bluetooth long range. Formats on ShockBurst frames (toy drones) as well.
+
+## 5. Measurements
+
+@@SENS@@
+
+@@NEG@@
+
+@@STORED@@
+
+@@SUITES@@
+
+## 6. What the held-out files and the tests found
+
+@@FOUND@@
+
+## 7. Catalogue
+
+- OcuSync: roots, uplink layout and channels added as measured. `dji_droneid_ocusync`: CRC-24A added; "OcuSync 2 / 3 / 4" is too narrow, OcuSync 1 sends it. Bursts come 0.2 to 0.64 s apart, not only every 0.6 s: two kinds of message alternate.
+- New records: `wifi_ofdm_5mhz`, `dji_lightbridge_link`, `wfb_broadcast_video`, `uas_proprietary_ofdm_links`, `mlrs_lora`.
+- `drone_link_ofdm` has waveforms now. New library record: `expresslrs_2g4`.
+
+## 8. What got worse
+
+@@WORSE@@
+
+## 9. Not finished
+
+- SiK, FrSky, FlySky, Spektrum, Futaba, Crossfire: records only (section 4 says why).
+- OcuSync downlinks of 1.4, 3, 10 and 40 MHz are not searched; only 20 MHz ones were seen. The downlink's centre is known to about 3 MHz.
+- 5.8 GHz: nothing was seen there. The channels searched without a box are those of 2.4 GHz (DroneID: both bands).
+- ExpressLRS in file mode needs a box on the hop; no channel search was added because its cost would fall on every 2.4 GHz look.
+- A `drone_wifi_link` does not change the label of a box: the box says Wi-Fi, and lists the drone link with its maker as the coexisting waveform, as AWDL and NAN are listed.
+@@NOTDONE@@
+
+## 10. Capture plan
+
+Receive only, antenna connected, gain as in the stored looks. Nobody is asked to fly or operate anything: these are looks at bands where such links may be on.
+
+| centre | rate | how long | for | a pass |
+|---|---|---|---|---|
+| 2446 MHz | 100 MSps | 10 looks of 2 s | OcuSync, Lightbridge, DroneID, 5 MHz Wi-Fi, drone Wi-Fi, ExpressLRS, Remote ID on Wi-Fi | an uplink verified on five or more channels of its raster in one look; DroneID confirmed with bursts under a second apart; ExpressLRS on two channels with one rate |
+| 2450 MHz | 200 MSps | 5 looks of 1 s | the same with Bluetooth's three advertising channels in the look | Remote ID confirmed on 2402, 2426 or 2480 MHz with two kinds of message |
+| 5790 MHz | 200 MSps | 10 looks of 2 s | DroneID, OcuSync, Lightbridge, analogue video, WFB-ng | DroneID confirmed on one of its centres; analogue video verified with two field pulses on a channel of the 5.8 GHz plan; an open OFDM box of 1.1 or 18 MHz tells us the raster we lack |
+| 915.5 MHz | 50 MSps | 10 looks of 2 s | ExpressLRS 900 | three packets at 5, 10, 20 or 40 ms on one channel of 903.5 + 0.6 k MHz |
+| any of these | same | one look with nothing on the port | control | none of the ids of this wave |
+
+What would count against us: an OcuSync or Lightbridge label in a look without DroneID, on one channel only, or on two generations at once.

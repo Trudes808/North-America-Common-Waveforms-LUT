@@ -78,11 +78,8 @@ class DroneIdVerifier(links.KeptRows, Verifier):
     row_bytes_factor = 8.0
     max_rows = 8
     channels_at_once = 6
+    extra_try = True                    # found by the channel search of pipeline.emitters: takes none of the ladder's tries (pipeline.cascade.uses_try)
     raster_hz = di.CHANNELS_HZ
-
-    def centres(self, em, cand=None):
-        cs = [f for f in di.CHANNELS_HZ if abs(f - em.fc) <= max(3e6, 0.5 * em.bw)]
-        return sorted(cs, key=lambda f: abs(f - em.fc))[:6]
 
     def bound_events(self, events, search):
         return links.bound(events, search) if events else None

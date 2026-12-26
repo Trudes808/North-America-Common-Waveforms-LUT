@@ -99,13 +99,12 @@ class OcuSyncUplink(links.KeptRows, Verifier):
     evidence_form = "events"
     occupied_hz = 1.1e6
     row_bytes_factor = 8.0
+    extra_try = True                    # found by the channel search of pipeline.emitters: takes none of the ladder's tries (pipeline.cascade.uses_try)
     raster_hz = oc.UL_CHANNELS_HZ
 
     def centres(self, em, cand=None):
-        if not 2399e6 < em.fc < 2485e6:
-            return [em.fc]                                       # 5.8 GHz: the raster was not seen
-        cs = [f for f in oc.UL_CHANNELS_HZ if abs(f - em.fc) <= max(1.0e6, 0.5 * em.bw)]
-        return sorted(cs, key=lambda f: abs(f - em.fc))[:12]
+        """The nearest channel of the raster seen at 2.4 GHz; elsewhere the box's own middle, the raster there is not known."""
+        return super().centres(em, cand) if 2399e6 < em.fc < 2485e6 else [em.fc]
 
     def bound_events(self, events, search):
         return links.bound(events, search) if events else None

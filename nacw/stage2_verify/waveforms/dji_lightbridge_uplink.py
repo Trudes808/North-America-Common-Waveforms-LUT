@@ -54,12 +54,12 @@ class LightbridgeUplink(links.KeptRows, Verifier):
     row_bytes_factor = 12.0
     max_rows = 16
     channels_at_once = 32
+    extra_try = True                    # found by the channel search of pipeline.emitters: takes none of the ladder's tries (pipeline.cascade.uses_try)
     raster_hz = lb.UL_CHANNELS_HZ
 
     def centres(self, em, cand=None):
-        n = max(1, min(int(em.bw // 1e6), 12))
-        first = round((em.fc - 0.5 * (n - 1) * 1e6) / 1e6)
-        return [(first + i) * 1e6 for i in range(n)]
+        """The nearest MHz at 2.4 GHz; elsewhere the box's own middle."""
+        return super().centres(em, cand) if 2399e6 < em.fc < 2485e6 else [em.fc]
 
     def bound_events(self, events, search):
         return links.bound(events, search) if events else None
