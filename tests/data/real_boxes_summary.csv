@@ -15,21 +15,21 @@ n320_cell850_uplink_825-835MHz_narrow_c830M_r10p24M_g60_ch1,candidate,~spur_comb
 n320_cell850_uplink_825-835MHz_narrow_c830M_r10p24M_g60_ch1,candidate,~spur_comb_1MHz,track estimate,296
 n320_cell850_uplink_825-835MHz_narrow_c830M_r10p24M_g60_ch1,detected,signal,contains,1
 n320_cell850_uplink_825-835MHz_narrow_c830M_r10p24M_g60_ch1,detected,signal,none,2467
-n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,confirmed,FM_broadcast,always-on track,24
-n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,confirmed,FM_broadcast/stereo,always-on track,41
+n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,confirmed,FM_broadcast,always-on track,20
+n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,confirmed,FM_broadcast/stereo,always-on track,39
 n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,confirmed,FM_broadcast/stereo,own events,5
-n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,verified,~FM_broadcast,always-on track,102
+n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,verified,~FM_broadcast,always-on track,97
 n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,verified,~FM_broadcast/analog,always-on track,72
 n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,candidate,~FM_broadcast,always-on track,18
-n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,candidate,~FM_broadcast,emitters,12
+n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,candidate,~FM_broadcast,emitters,8
 n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,candidate,~FM_broadcast,piece of an emitter,1038
-n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,detected,signal,none,492
-n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1,verified,~ATSC_TV,always-on track,707
+n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,detected,signal,contains,2
+n320_fm_broadcast_88-108MHz_c98M_r24p576M_g40_ch1,detected,signal,none,505
+n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1,verified,~ATSC_TV,always-on track,698
 n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1,verified,~ATSC_TV,own events,17
-n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1,candidate,~ATSC_TV,emitters,5
 n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1,candidate,~ATSC_TV,piece of an emitter,537
 n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1,candidate,~clock_interference,clock interference,49
-n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1,detected,signal,none,318
+n320_hdtv_uhf_499-531MHz_c515M_r31p25M_g55_ch1,detected,signal,none,332
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,confirmed,Bluetooth_BR_EDR,identity-linked,42
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,confirmed,Bluetooth_BR_EDR/BR,identity-linked,110
 n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0,confirmed,Bluetooth_BR_EDR/EDR,identity-linked,238
