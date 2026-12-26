@@ -34,6 +34,7 @@ import math
 import numpy as np
 
 from ...core import fhss_beacon as fb
+from ...core.extent import BURST, STANDARD, Extent
 from ...core.types import Event, VerifyResult
 from ..base import LOG10_2, Verifier, poisson_bound
 
@@ -85,7 +86,8 @@ def packet_event(p: dict, **kw) -> Event:
     """A packet's event: the preamble start (less half the carrier lead-in) to the end of the check, on its channel."""
     t0 = p["t"] - 0.5 * fb.LEAD_S
     return Event(t0, p["t"] + fb.PACKET_S, p["f_hz"] - fb.EVENT_HALF_HZ, p["f_hz"] + fb.EVENT_HALF_HZ, kind="FHSS beacon packet",
-                 log10_p=p["log10_p"], group=p["preset"], stats={"packet": p}, **kw)
+                 log10_p=p["log10_p"], group=p["preset"], stats={"packet": p},
+                 emission=(p["t"] - fb.LEAD_S, p["t"] - fb.LEAD_S + fb.ON_AIR_S, p["f_hz"] - fb.EVENT_HALF_HZ, p["f_hz"] + fb.EVENT_HALF_HZ), **kw)
 
 
 def _span(fs_c: float) -> int:
@@ -203,6 +205,8 @@ class FhssBeaconVerifier(Verifier):
                    "Poisson form over the N windows, packets on >= 3 channels; identity-linked: p n_known 2^-16")
     sources = ("measured: docs/dev/reports/2026-12-21_wave3b_ism900_hopper.md (protocol unidentified)",)
     evidence_form = "events"
+    extent = Extent(STANDARD, 66e3, "measured: 2-FSK, 9.6 kBd, 20 kHz deviation (docs/dev/reports, wave 3B); 99 % of the power",
+                    BURST, "unmodulated lead-in, preamble and body as measured, 12.1 to 12.4 ms on the air")
     occupied_hz = 2 * fb.EVENT_HALF_HZ
 
     def centres(self, em, cand=None):

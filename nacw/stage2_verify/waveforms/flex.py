@@ -40,6 +40,7 @@ from ...core.dsp import fsk_rows as fr
 from ...core.dsp.fsk import FskFront, n_windows, phases_soft
 from ...core.dsp.paging_fe import bit_rate_from_crossings, find_sync_bank, merge_bank_hits, paging_front_end, soft_at, whole_record
 from ...core.events import span_event
+from ...core.extent import NOT_STATED, STANDARD, Extent
 from ..base import Verifier, log10_pattern_p, log10_pattern_pfa
 
 WAVEFORM_ID = "flex"
@@ -170,6 +171,8 @@ class FlexVerifier(fr.DeviceRows, Verifier):
     sources = ("multimon-ng demod_flex.c (4b396ad)", "ITU-R M.584-2 Annex 2")
 
     evidence_form = "events"            # one event per Sync-1 hit (its frame, its carrier), term HIT_LOG10_P
+    extent = Extent(STANDARD, 16e3, "emission designator 16K0F1D",
+                    NOT_STATED, "a frame of 1.875 s is placed; a paging transmitter is keyed before it and stays on between frames")
 
     def bound_events(self, events, search):
         """(10 N p)^k / k! over these k frames, N the windows of the whole search: the base Poisson form over their

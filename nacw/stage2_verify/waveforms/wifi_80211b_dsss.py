@@ -48,6 +48,7 @@ import math
 import numpy as np
 
 from ...core.events import span_event
+from ...core.extent import BURST, STANDARD, Extent
 from ...core.wifi import dsss_burst, ofdm_verify
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_poisson_tail
 
@@ -153,6 +154,8 @@ class Wifi80211bVerifier(Verifier):
                "on-air check: OTA 2026-11-03 2462 MHz capture (short SFD, DQPSK header, long SFD, scrambler, FCS)")
 
     evidence_form = "events"            # one event per SFD counted: "PPDU" (header passed) or "SFD" (ppdu_events)
+    extent = Extent(STANDARD, 16.2e6, "11 Mchip/s (IEEE 802.11-2020, 15 and 16) inside the +-11 MHz mask: 99 % of the power",
+                    BURST, "SYNC to the LENGTH of its PLCP header")
 
     def centres(self, em, cand=None):
         return ofdm_verify.channel_centres(em.fc, em.bw, tuple(sorted(CHANNELS)))

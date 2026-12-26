@@ -167,6 +167,8 @@ class Event:
     group: Any = None                              # in-process grouping key of the bound (LAP, AA, PCI)
     identity: dict = field(default_factory=dict)   # network / station identity carried (never device addresses)
     stats: dict = field(default_factory=dict)      # waveform-specific per-event numbers the bound reads
+    emission: tuple | None = None                  # (t0, t1, f_lo, f_hi) of the emission this is part of where that is not the span above, each None when it cannot be
+                                                   # said (phase 21T; core.extent). Never part of an attribution or a bound
 
     @property
     def fc(self) -> float:
@@ -175,7 +177,10 @@ class Event:
     def shifted(self, dt: float) -> "Event":
         """The same event with its times moved by dt (a cut's start time in the source)."""
         from dataclasses import replace
-        return replace(self, t0=self.t0 + dt, t1=self.t1 + dt)
+        x = self.emission
+        if x is not None:
+            x = (None if x[0] is None else x[0] + dt, None if x[1] is None else x[1] + dt, *x[2:])
+        return replace(self, t0=self.t0 + dt, t1=self.t1 + dt, emission=x)
 
 
 @dataclass

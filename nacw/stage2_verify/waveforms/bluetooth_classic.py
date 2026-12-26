@@ -52,6 +52,7 @@ from ...core.dsp.bursts import find_segments
 from ...core.dsp.fsk import FskFront, lowpass, n_windows, phases_soft
 from ...core.dsp.resample import resample_to
 from ...core.dsp.segments import run_labels, segment_median
+from ...core.extent import BURST, STANDARD, Extent
 from ...core.fec.window_code import (byte_tables, error_table, integer_xp, lookup, sliding_words, syndromes_from_bits,  # noqa: F401
                                      window_syndromes, words_at)
 from ...core.ble.rows import BurstTable, RowsThroughBatch, by_length, chain_heads, group_ids, stack_rows
@@ -520,6 +521,7 @@ class BluetoothClassicVerifier(RowsThroughBatch, Verifier):
                "libbtbb lib/src/bluetooth_packet.c (PN, generator, Barker, sync-word tables reproduced bit for bit)")
 
     evidence_form = "events"           # one event per access code (its burst, its carrier, its LAP, hit_log10_p)
+    extent = Extent(STANDARD, 1e6, "20 dB bandwidth at most 1 MHz (Bluetooth Core, vol 2 part A)", BURST, "the packet's own burst, preamble to its last symbol")
 
     def centres(self, em, cand=None):
         return hop_channels(em.fc, em.bw)

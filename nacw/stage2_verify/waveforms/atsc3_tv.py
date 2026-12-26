@@ -25,6 +25,7 @@ from ...core.atsc3.preamble import structure
 from ...core.atsc3.tables import BANDWIDTHS, CENTRE_RULE, CHANNEL_HZ, FFT_NAMES, FS, GUARDS, TV_CHANNELS_HZ, min_time_ms
 from ...core.backend import xp_of
 from ...core.events import span_event
+from ...core.extent import STANDARD, STRETCH, Extent
 from ..base import Verifier
 
 WAVEFORM_ID = "atsc3_tv"
@@ -74,6 +75,7 @@ class Atsc3TvVerifier(Verifier):
                    "choice of stretches")
     sources = ("ATSC A/321 (bootstrap), A/322 (guard intervals) via gr-atsc3", "US 10,158,518 (bootstrap sequence)")
     evidence_form = "events"          # one event per bootstrap (its chance at one place), or per stretch of the body
+    extent = Extent(STANDARD, 5.83e6, "ATSC A/322: 6913 carriers of 843.75 Hz (8K, C_red_coeff 0)", STRETCH, "a station is on all the time")
     all_channels = True
     rows_native = True
     max_rows = 16

@@ -32,6 +32,7 @@ from ...core.backend import on_gpu
 from ...core.dsp import fsk_packets as pk
 from ...core.dsp import fsk_rows as fr
 from ...core.events import span_event
+from ...core.extent import BURST, DECODED, Extent
 from ..base import LOG10_2, Verifier, poisson_bound
 
 WAVEFORM_ID = "zwave_908"
@@ -40,6 +41,7 @@ PLANS = {908.41e6: pk.Plan(480e3, (pk.Mode("R1", 25, 5, 40e3), pk.Mode("R2", 12,
          916.0e6: pk.Plan(800e3, (pk.Mode("R3", 8, 8, 85e3),), pre_cut=110e3, min_len_s=2e-3)}
 RATES = {"R1": 9600.0, "R2": 40000.0, "R3": 100000.0}                 # bits per second
 WIDTH_HZ = {"R1": 80e3, "R2": 80e3, "R3": 160e3}
+OBW_HZ = {"R1": 80e3, "R2": 94e3, "R3": 118e3}      # occupied: 99 % of the power of frames built to the standard
 MAX_LEN = {"R1": 64, "R2": 64, "R3": 170}                              # bytes of an MPDU
 MIN_LEN = 9
 PRE_BITS, PRE_MAX_ERR = 23, 2
@@ -124,7 +126,8 @@ def frame_event(st: pk.State, r: int, h: dict, fc: float, **kw):
     m = st.plan.mode(h["mode"])
     b = h["start"] + 8 * h["len"] * per_bit(h["mode"]) * m.sps
     lp = pre_log10_p(h["n_err"]) + (LOG10_H if h["kind"] == "frame" else -8 * LOG10_2)
-    return span_event(h["sample"] / st.fs, b / st.fs, fc + st.carrier(r, h["mode"], h["burst"]), WIDTH_HZ[h["mode"]], kw.pop("kind", h["kind"]), log10_p=lp,
+    t0, t1, f = h["sample"] / st.fs, b / st.fs, fc + st.carrier(r, h["mode"], h["burst"])
+    return span_event(t0, t1, f, WIDTH_HZ[h["mode"]], kw.pop("kind", h["kind"]), emission=st.on_air(r, h["burst"], t0, t1, f, OBW_HZ[h["mode"]]), log10_p=lp,
                       group=hash(h["bits"].tobytes()), stats={"mode": h["mode"], "beam": h["kind"] == "beam", "n_err": h["n_err"]}, **kw)
 
 
@@ -154,6 +157,7 @@ class ZwaveVerifier(fr.DeviceRows, Verifier):
                    "with an alternating preamble (h = 2.0e-3: length, header type, source node); frames of equal content count once")
     sources = ("ITU-T G.9959 (01/2015) 7.1.2, 7.1.3, 8.1.3", "baol/waving-z wavingz.h", "andersesbensen/rtl-zwave rtl_zwave.cpp")
     evidence_form = "events"
+    extent = Extent(DECODED, 0.0, "the data rate: 99 % of the power at 9.6, 40 or 100 kbit/s", BURST, "the burst its frame lies in, preamble included")
     occupied_hz = 160e3
     row_bytes_factor = 14.0
 

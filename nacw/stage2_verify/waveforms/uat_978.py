@@ -56,6 +56,7 @@ from ...core.dsp.uat import (  # noqa: F401  (stage 3 and the tests read them he
     frame_span, front_end, front_end_rows, front_of, hit_events, hit_offset_hz, search, search_rows,
     search_windows, two_level_dc,
 )
+from ...core.extent import BURST, STANDARD, Extent
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_pattern_pfa
 
 WAVEFORM_ID = "uat_978"
@@ -100,6 +101,7 @@ class Uat978Verifier(fr.DeviceRows, Verifier):
     sources = ("mutability/dump978 uat.h, dump978.c", "RTCA DO-282B (through dump978)")
 
     evidence_form = "events"            # one event per consistent sync (its frame, its carrier); stats for both paths
+    extent = Extent(STANDARD, 1.3e6, "CPFSK at 1.041667 Mbit/s, index 0.6 (RTCA DO-282B): 99 % of the power", BURST, "sync to the length its type states")
 
     def bound_events(self, events, search):
         """`bound` (path A: >= 2 consistent syncs anywhere; path B: >= 1 framed) over these syncs, with the windows and

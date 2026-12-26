@@ -28,6 +28,7 @@ import numpy as np
 
 from ...core.dsp import pulse_pairs as pp
 from ...core.events import span_event
+from ...core.extent import BURST, STANDARD, Extent
 from ..base import Verifier, poisson_bound
 
 WAVEFORM_ID = "dme"
@@ -99,6 +100,8 @@ class DmeVerifier(Verifier):
                    "(1 or 3); pulse width, carrier and irregular arrival are conditions")
     sources = ("Rec. ITU-R M.2013 Annex 1, Table 1", "47 CFR 87.475(b)(6)", "ICAO Annex 10 Vol I 3.5 (via the catalogue)")
     evidence_form = "events"
+    extent = Extent(STANDARD, 500e3, "3.5 us pulses (ICAO Annex 10 vol I, 3.5): 99 % of the power lies within 0.4 MHz",
+                    BURST, "a pulse pair, half a pulse beyond both centres")
     occupied_hz = OCCUPIED_HZ
     rows_native = True
     row_bytes_factor = 8.0

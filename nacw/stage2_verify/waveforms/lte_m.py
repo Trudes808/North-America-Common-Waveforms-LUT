@@ -38,6 +38,7 @@ from dataclasses import replace
 
 from ...core import registry
 from ...core.backend import to_host
+from ...core.extent import NOT_STATED, STRETCH, Extent
 from ...core.lte import lte_m as LM
 from ...core.types import VerifyResult
 from ..base import LOG10_2, Verifier
@@ -135,6 +136,7 @@ class LteMVerifier(Verifier):
                "lte_downlink (PSS / SSS / PBCH, reused through the registry)")
 
     evidence_form = "window"          # the LTE cell's window (PSS fold) and the record's MIB / repetition claim
+    extent = Extent(NOT_STATED, 0.0, "narrowbands inside an LTE carrier: the carrier's own waveform has the band", STRETCH, "a cell sends all the time")
 
     def bound_events(self, events, search):
         """The window's bound when the window event is in the set, else None (lte_downlink's)."""

@@ -46,6 +46,7 @@ from ...core.dsp import fsk_rows as fr
 from ...core.dsp.fsk import FskFront, fsk_front_end
 from ...core.dsp.ragged import row_sums
 from ...core.events import span_event
+from ...core.extent import BURST, STANDARD, Extent
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_poisson_tail
 
 WAVEFORM_ID = "itron_ert"
@@ -498,6 +499,8 @@ class ItronErtVerifier(fr.DeviceRows, Verifier):
     sources = ("bemasher/rtlamr scm.go, scmplus.go, protocol/decode.go", "merbanan/rtl_433 scmplus.c, ert_scm.c")
 
     evidence_form = "events"            # one event per Manchester-valid packet (its 96 / 128 bits, its carrier)
+    extent = Extent(STANDARD, 131e3, "on-off keyed 32.768 kchip/s Manchester: to the second nulls, 98 % of the power",
+                    BURST, "preamble to the last bit of the message type")
 
     def bound_events(self, events, search):
         """log10_pfa_hits over these packets' sync errors with the windows of the whole search (search["n21"] / ["n24"])."""

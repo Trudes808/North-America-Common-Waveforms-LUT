@@ -23,6 +23,7 @@ from ...core.backend import to_host, xp_of
 from ...core.dsp import hdlc, nbfm
 from ...core.dsp.afsk_channel import nrzi, tone_bits
 from ...core.events import span_event
+from ...core.extent import NOT_STATED, STANDARD, Extent
 from ..base import LOG10_2, Verifier
 
 WAVEFORM_ID = "aprs_ax25_1200"
@@ -107,6 +108,8 @@ class AprsVerifier(Verifier):
                    "stretches; Poisson form over the frames")
     sources = ("AX.25 Link Access Protocol 2.2, 3.1, 3.12", "direwolf demod_afsk.c, hdlc_rec.c")
     evidence_form = "events"
+    extent = Extent(STANDARD, 10.4e3, "Carson: 2 x (3.0 kHz deviation + 2.2 kHz tone)",
+                    NOT_STATED, "the frame is placed; the flags sent before it (TXDELAY) have no fixed length")
     occupied_hz = OCCUPIED_HZ
     rows_native = True
     row_bytes_factor = 20.0            # 4.0 measured, 20 rows of one or two transmissions; more with many short ones

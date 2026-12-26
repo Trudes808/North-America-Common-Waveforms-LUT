@@ -36,6 +36,7 @@ from ...core.ble import le_phy
 from ...core.ble.rows import RowsThroughBatch, by_length, stack_rows
 from ...core.dsp.recent import RecentResults, copy_result, cut_key
 from ...core.events import burst_event, burst_index
+from ...core.extent import BURST, DECODED, Extent
 from ..base import LOG10_2, Verifier, poisson_bound
 
 WAVEFORM_ID = "bluetooth_le_data"
@@ -180,6 +181,7 @@ class BluetoothLeDataVerifier(RowsThroughBatch, Verifier):
     sources = ("Bluetooth Core Specification 6.0 Vol 6 Part A 3, Part B 2.1-2.4, 3.1", "Sniffle (CRCInit recovery)")
 
     evidence_form = "events"           # one event per counted packet with a CRCInit; the bound regroups them by AA
+    extent = Extent(DECODED, 0.0, "the PHY the packet was demodulated at: LE 1M or LE 2M", BURST, "the packet's own burst, preamble to CRC")
 
     def centres(self, em, cand=None):
         return le_channels(em.fc, em.bw)

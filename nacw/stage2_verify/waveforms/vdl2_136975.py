@@ -19,6 +19,7 @@ import numpy as np
 
 from ...core.dsp import d8psk
 from ...core.events import span_event
+from ...core.extent import BURST, STANDARD, Extent
 from ...core.fec import vdl2
 from ..base import LOG10_2, Verifier
 
@@ -55,6 +56,8 @@ class Vdl2Verifier(Verifier):
     false_alarm = "larger of (1 - rho^2)^15 (noise) and 2^-45 (random phases), 8 bits of the header, over samples x 17 carrier offsets; Poisson form"
     sources = ("ETSI EN 301 841-1 V1.3.1 6.2", "szpajder/dumpvdl2 demod.c, decode.c")
     evidence_form = "events"
+    extent = Extent(STANDARD, 14e3, "emission designator 14K0G1D (47 CFR 87.137)",
+                    BURST, "training sequence to the length its header states; the ramp of 5 symbols is outside")
     occupied_hz = CHANNEL_HZ
     rows_native = True
     row_bytes_factor = 12.0

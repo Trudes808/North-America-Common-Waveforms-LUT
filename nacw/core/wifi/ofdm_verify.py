@@ -496,13 +496,55 @@ def bound(ev: dict) -> tuple:
 OCCUPIED_HALF_HZ = 8.3e6       # a 20 MHz OFDM PPDU's energy: tones +-26 of 312.5 kHz and half a tone (16.6 MHz)
 
 
+def wide_centre(fc: float, width_hz: float) -> float | None:
+    """The centre of the 40, 80 or 160 MHz channel that holds the 20 MHz channel at fc (IEEE 802.11-2020 annex E; 802.11ax for 6 GHz: the pairs are fixed there). None at
+    2.4 GHz, where a 40 MHz PPDU may lie to either side, and for 320 MHz, whose two rasters overlap."""
+    n = round(width_hz / 20e6)
+    if n not in (2, 4, 8):
+        return None
+    for first, last in ((5180e6, 5320e6), (5500e6, 5720e6), (5745e6, 5885e6), (5955e6, 7115e6)):
+        if first - 1e6 <= fc <= last + 1e6:
+            k = round((fc - first) / 20e6) // n
+            c = first + (k * n + 0.5 * (n - 1)) * 20e6
+            return c if c + 0.5 * width_hz <= last + 11e6 else None
+    return None
+
+
+# width of the outermost tones and what lies between them, HT and VHT / HE and EHT
+TONES = {20e6: (57 * 312.5e3, 245 * 78.125e3), 40e6: (117 * 312.5e3, 489 * 78.125e3), 80e6: (245 * 312.5e3, 1001 * 78.125e3), 160e6: (501 * 312.5e3, 2025 * 78.125e3)}
+
+
+def ppdu_bands(fe: ppdu.Ppdus, i, fc: float) -> list:
+    """Per PPDU index its (f_lo, f_hi) by the format and the bandwidth field of its SIG (phase 21T: Event.emission), (None, None) where the width or the place is not known; without
+    its CFO. A legacy PPDU repeated on several channels (non-HT duplicate) does not say so: it is 16.6 MHz here."""
+    f, out = np.asarray(fe.host("fmt"))[i], []
+    said = {k: np.asarray(fe.hval(src, name))[i].astype(int) for k, src, name in (("ht", "ht", "cbw40"), ("vht", "vht", "bw"), ("he", "he", "bw"), ("mu", "he", "mu_bw"), ("eht", "usig", "bw"))
+            if name in (getattr(fe, src, None) or {})}
+    for j, x in enumerate(f.tolist()):
+        if x in (detect.NON_HT, detect.UNKNOWN):
+            out.append((fc - OCCUPIED_HALF_HZ, fc + OCCUPIED_HALF_HZ))
+            continue
+        code, new = 0, x not in (detect.HT_MF, detect.HT_GF, detect.VHT)
+        if x in (detect.HE_TB, detect.HE_SU_OR_TB, detect.HE_MU_OR_ER_SU):             # a station's part of a triggered PPDU: not the whole of it
+            code = 9
+        elif x != detect.HE_ER_SU:                                                      # (that one is 20 MHz always)
+            code = int(said["ht" if x in (detect.HT_MF, detect.HT_GF) else "vht" if x == detect.VHT else "he" if x == detect.HE_SU else "mu" if x == detect.HE_MU else "eht"][j])
+            if x == detect.HE_MU and code > 3:                                          # 80 or 160 MHz with holes
+                code = 2 if code < 6 else 3
+        w = 20e6 * (1 << code) if code <= 3 else 0.0
+        c = fc if w == 20e6 else wide_centre(fc, w)
+        half = 0.5 * TONES[w][new] if c is not None else 0.0
+        out.append((None, None) if c is None else (c - half, c + half))
+    return out
+
+
 def ppdu_events(fe: ppdu.Ppdus, idx, fc: float, kind: str = "PPDU", bits: float = 0.0, log10_p: float | None = None,
                 group=None) -> list:
     """One core.types.Event per PPDU index of the front end (times relative to the band cut, at ppdu.FS): from its
     L-STF start to its end per L-SIG (fe.end: the exact TXTIME of a non-HT PPDU; for HT / VHT / HE / EHT the L-SIG
     duration the standard sets to cover the PPDU, TXTIME rounded up to a 4 us symbol), clipped to the cut; in
     frequency the 20 MHz channel's occupied band around the cut's centre fc + the PPDU's CFO. `stats["ppdu"]` is its
-    index in the front end."""
+    index in the front end; `emission` its whole band (ppdu_bands)."""
     from ..events import span_event
     if not len(idx):
         return []
@@ -512,8 +554,8 @@ def ppdu_events(fe: ppdu.Ppdus, idx, fc: float, kind: str = "PPDU", bits: float 
     t1 = np.clip(fe.host("end")[i] / ppdu.FS, 0.0, dur)
     cfo = fe.host("cfo_hz")[i]
     return [span_event(a, max(b, a), fc + float(c), 2 * OCCUPIED_HALF_HZ, kind, log10_p=log10_p, bits=float(bits),
-                       group=group, stats={"ppdu": int(j)})
-            for a, b, c, j in zip(t0.tolist(), t1.tolist(), cfo.tolist(), i.tolist())]
+                       group=group, stats={"ppdu": int(j)}, emission=(a, max(b, a), *(None if x is None else x + float(c) for x in band)))
+            for a, b, c, j, band in zip(t0.tolist(), t1.tolist(), cfo.tolist(), i.tolist(), ppdu_bands(fe, i, fc))]
 
 
 def search_of(ev: dict) -> dict:

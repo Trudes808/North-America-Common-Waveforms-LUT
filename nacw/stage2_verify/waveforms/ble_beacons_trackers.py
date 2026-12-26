@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from ...core.ble import adv_data, adv_phy, families
 from ...core.ble.rows import RowsThroughBatch
+from ...core.extent import BURST, STANDARD, Extent
 from ..base import Verifier
 
 WAVEFORM_ID = "ble_beacons_trackers"
@@ -82,6 +83,8 @@ class BleBeaconsTrackersVerifier(RowsThroughBatch, Verifier):
     sources = ("Bluetooth Core Specification 5.4 Vol 6 Part B 2.1", "nacw/core/ble/adv_phy.py", "nacw/core/ble/families.py")
 
     evidence_form = "events"            # bluetooth_le's packet events; stats["marker"]: its PDU names a beacon / tracker
+    extent = Extent(STANDARD, 1.05e6, "GFSK at 1 Msym/s, BT 0.5, index 0.5 (Bluetooth Core, vol 6 part A, 3.1): 99 % of the power",
+                    BURST, "the packet's own burst, preamble to CRC")
 
     def bound_events(self, events, search):
         """bluetooth_le's Poisson bound over the packets, provided one of them carries a format marker (a condition,

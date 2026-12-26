@@ -63,6 +63,7 @@ from ...core.dsp.fsk import lowpass
 from ...core.dsp.resample import decimate_fir, mix, resample_to
 from ...core.dsp.segments import row_percentiles
 from ...core.events import span_event
+from ...core.extent import STANDARD, STRETCH, Extent
 from ...core.fec.gf2 import bits_to_uint, poly_remainder_batch
 from ..base import LOG10_2, VERIFY_MAX_LOG10_PFA, Verifier, log10_exp_tail
 
@@ -492,6 +493,8 @@ class FmBroadcastVerifier(Verifier):
     sources = ("47 CFR 73.322, 73.201, 73.1545, 73.1570", "IEC 62106 / NRSC-4-A (RDS / RBDS) 1.1-1.6, Annexes A-C", "gr-rds lib/constants.h")
 
     evidence_form = "events"            # a window event for the pilot (its term) + one event per RDS block chain
+    extent = Extent(STANDARD, 180e3, "emission designator 180KF3E: 2 x (75 + 15) kHz (47 CFR 2.202); recorded stations: 84 to 178 kHz",
+                    STRETCH, "a station is on all the time")
     occupied_hz = CHANNEL_HZ
 
     def bound_events(self, events, search):

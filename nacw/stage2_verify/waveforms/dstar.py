@@ -21,6 +21,7 @@ from ...core.backend import to_host, xp_of
 from ...core.dsp import fm_sync
 from ...core.dsp.sync_grid import grid_bound, on_grid
 from ...core.events import span_event
+from ...core.extent import FRAMES, STANDARD, Extent
 from ...core.fec import dstar as fec
 from ..base import Verifier, log10_pattern_p
 
@@ -107,6 +108,7 @@ class DstarVerifier(Verifier):
                    "frames count once")
     sources = ("JARL D-STAR technical requirements (STD 7.0) 2.1", "MMDVM DStarRX.cpp")
     evidence_form = "events"
+    extent = Extent(STANDARD, 6e3, "emission designator 6K00F7W (GMSK at 4800 bit/s)", FRAMES, "header and voice frames of 420 ms", join_s=0.45)
     occupied_hz = OCCUPIED_HZ
     search_constants = ("samples",)
     rows_native = True
