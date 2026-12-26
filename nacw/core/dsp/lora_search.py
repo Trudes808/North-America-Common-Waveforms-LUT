@@ -140,10 +140,12 @@ def _scan_all(state: dict, jobs: list) -> tuple[np.ndarray, np.ndarray]:
     return np.stack([q // GRID, q % GRID, s0, s0 + (b - a), h]), cp.asnumpy(ssum)
 
 
-def search_batch(x, fs: float, n_valid=None, hyps=None):
+def search_batch(x, fs: float, n_valid=None, hyps=None, on_channel: bool = False):
     """Batched stage-2 search over rows of x ((R, N) or (N,), NumPy or CuPy) with per-row valid lengths n_valid (R,)
     (default N): (packets, state). packets[r] is the list of row r's packets (host dicts of a few numbers each, best bound
     first); state holds the device arrays stage 3 reads (`decode_batch`) and the per-row search size state["n"] (R,).
+    `on_channel`: the rows are cut on a known raster, so the carrier is taken at 0 and not estimated from the occupied band
+    (the ripple of a chirp's spectrum can put that estimate a third of the band off).
     Device work: carrier offsets, chip-rate cuts, noise levels, the folded spectra of every window of every hypothesis,
     the runs of hits, the occupied-band test of each emission and the frame sync of each packet; transferred: the runs
     (row, hypothesis, grid, start, stop, float64 sum of log10 p), one boolean per occupancy test and ten integers per
@@ -152,7 +154,7 @@ def search_batch(x, fs: float, n_valid=None, hyps=None):
     xp = xp_of(x2)
     R, N0 = x2.shape
     nv = np.full(R, N0, dtype=np.int64) if n_valid is None else np.asarray(to_host(n_valid), dtype=np.int64).reshape(R)
-    f_off = css.occupied_offset(x2, fs, n_valid=xp.asarray(nv))
+    f_off = xp.zeros(R, dtype=xp.float64) if on_channel else css.occupied_offset(x2, fs, n_valid=xp.asarray(nv))
     state = {"xp": xp, "fs": fs, "z": {}, "var": {}, "fz": {}, "am": {}, "f_off_dev": f_off, "nz": {}}
     n_search = np.zeros(R)
     found = []
@@ -210,10 +212,10 @@ def search_batch(x, fs: float, n_valid=None, hyps=None):
     return out, state
 
 
-def search(iq, fs: float, hyps=None):
+def search(iq, fs: float, hyps=None, on_channel: bool = False):
     """One emission: search_batch of one row. Returns (packets, size) with size["n"] the search size, size["f_off"],
     size["runs"] and the device state under size["_state"]."""
-    pk, st = search_batch(iq, fs, hyps=hyps)
+    pk, st = search_batch(iq, fs, hyps=hyps, on_channel=on_channel)
     return pk[0], {"n": float(st["n"][0]), "f_off": float(st["f_off"][0]), "runs": st["runs"][0], "_state": st}
 
 

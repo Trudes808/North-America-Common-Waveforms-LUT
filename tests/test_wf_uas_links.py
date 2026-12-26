@@ -182,3 +182,19 @@ def test_dronedetect_uplinks(folder, index, wid, generation):
         if v.verified:
             seen.append(v.measurements["generation"])
     assert seen and set(seen) == {generation}
+
+
+def test_expresslrs_packets_lie_on_their_channel():
+    """The band estimate of the LoRa search can be a third of the band off (the ripple of a chirp's spectrum); a link's packets lie on its raster, so its boxes hold them."""
+    from nacw.core.types import Emission
+    from tools import wave3j_scene
+    import tempfile
+    from pathlib import Path
+    from nacw.core import registry
+    from nacw.core.capture import CaptureIQ
+    with tempfile.TemporaryDirectory() as d:
+        wave3j_scene.build(Path(d), scene=[("expresslrs_2g4", 2436.4e6, "250")], rate=20e6, fc=2440e6, seconds=0.05)
+        cap = CaptureIQ(next(Path(d).rglob("*.sigmf-data")), "ci16_le", 20e6, 2440e6, backend="numpy")
+        v = registry.verifier("expresslrs_2g4").verify(Emission(source=cap, f_lo=2435.87e6, f_hi=2436.85e6))
+    assert v.verified and v.events
+    assert all(abs(0.5 * (e.f_lo + e.f_hi) - 2436.4e6) < 50e3 for e in v.events)

@@ -26,7 +26,7 @@ def search(x, fs: float, band: str) -> tuple[list[dict], dict]:
     hyps = [(SCALE, sf) for sf in sorted({sf for _, sf, _ in b["rates"]})]
     out, n, off = [], 0.0, 0.0
     for inv in (False, True):
-        packets, size = ls.search(x.conj() if inv else x, fs * k, hyps=hyps)
+        packets, size = ls.search(x.conj() if inv else x, fs * k, hyps=hyps, on_channel=True)
         n += size["n"]
         for p in packets:
             mark = p["frame"].get("data_start")                    # the end of the start-of-frame chirps, to a sixteenth of a symbol; a run may begin a window late

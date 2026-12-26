@@ -595,7 +595,10 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
    `uhf_rfid_gen2_reader_900` (wave 3G: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-25_wave3g_ism900.md`).
 4. **Site specific**: marine DSC and voice, radars by PRI and pulse width (NEXRAD, ASR, ARSR, TDWR, marine
    S-band), VOR / ILS, AeroMACS, rail (EOT / HOT, ATCS), wireless microphones, ENG links,
-   CBRS specifics, drone links and Remote ID, DJI DroneID.
+   CBRS specifics, drone links and Remote ID, DJI DroneID. Built so far (wave 3J, `docs/dev/reports/2026-12-26_wave3j_uas_links.md`): `dji_ocusync_uplink`, `dji_ocusync_link`,
+   `dji_lightbridge_uplink`, `dji_lightbridge_link` (**on air**, verified and no further: their coding is not public), `dji_droneid_ocusync`, `wifi_ofdm_5mhz`, `drone_wifi_link` (**on air**, confirmed),
+   all in the labelled recordings of DroneDetect V2; `remote_id_astm_f3411`, `remote_id_wifi`, `wfb_broadcast_video`, `expresslrs_2g4`, `expresslrs_900`, `analog_video_fpv` (on their test transmitters and
+   negative sets only).
 5. **From the sky**: GPS and other GNSS by despreading acquisition, Iridium, Globalstar, Inmarsat, Orbcomm,
    Meteor LRPT, GOES HRIT, SDARS satellite carriers, Cospas-Sarsat beacons, direct-to-cell, the ISS and
    amateur satellites.
