@@ -128,9 +128,10 @@ class LiveNames:
         for e in self.ledger.entries.values():
             if e.kind == "sibling" and e.level >= Level.VERIFIED:
                 sibs.setdefault(e.parent, []).append(e)
+        spans, holders = [(e, *e.span()) for e, _, _ in held], {}                   # (the ledger does not change while names are asked)
         for i in ids:
             d, was = self._boxes[i], (self._named.get(i), self._contents.get(i))
-            es, level, how = self._name_of(i, d) if held else ([], None, "")
+            es, level, how = self._name_of(i, d, spans, holders) if held else ([], None, "")
             if es:
                 self._named[i] = self._name_text(d, es, level, [s for e in es for s in sibs.get(e.eid, ())])
             else:
@@ -148,8 +149,8 @@ class LiveNames:
                 self._guess_moved.append(i)
 
     # ------------------------------------------------------------------ the rule
-    def _name_of(self, i: int, d) -> tuple:
-        """(entries, level, how) that name detection i, or ([], None, '')."""
+    def _name_of(self, i: int, d, spans: list, holders: dict) -> tuple:
+        """(entries, level, how) that name detection i, or ([], None, ''). `spans`: the entries at verified or better with their spans; `holders`: who holds a channel, once asked."""
         led, es = self.ledger, self.ledger.entries
         inside = {k: v for k, v in self._packets_in.get(i, {}).items() if k in es and es[k].level >= Level.VERIFIED}
         if inside:
@@ -169,10 +170,12 @@ class LiveNames:
         longest = lambda e: ((self._records.get(e.library_entry) or {}).get("burst_s") or {}).get("max")                                      # noqa: E731
         fit: dict = {}
         for w, f in s.keys:
-            e = self._holder(w, f)
+            if (w, f) not in holders:
+                holders[w, f] = self._holder(w, f) if any(e.waveform_id == w for e, _, _ in spans) else None
+            e = holders[w, f]
             if e is not None and e.kind != "sibling" and self._name_short(d, w, s.burst_max.get(w)):
                 fit[e.eid] = max(fit.get(e.eid, 0.0), s.score[w])
-        here = [e for e in led.overlap(d.f_lo, d.f_hi) if e.level >= Level.VERIFIED and e.kind != "sibling"]
+        here = [e for e, a, b in spans if a < d.f_hi and b > d.f_lo]
         for e in here:                                     # and those whose channel and the box cover the larger part of each other, whatever the look-up says of its length
             c = e.channel
             if c and e.waveform_id not in ALWAYS and min(d.f_hi, c[0] + 0.5 * c[1]) - max(d.f_lo, c[0] - 0.5 * c[1]) >= NAME_SHARE * max(d.bw, c[1]) and self._name_short(d, e.waveform_id, longest(e)):
