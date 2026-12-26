@@ -61,9 +61,10 @@ def test_matching():
                       [0, 1, 6, 16],          # 4 of 10 inside: on nothing
                       [0, 1, 0, 30],          # covers two
                       [1.2, 1.8, 0, 10],      # between
-                      [1.9, 3.1, -1, 11]], float)
-    assert R.match(boxes, truth) == [[0], [], [0, 1], [], [2]]
-    assert R.match(boxes, np.zeros((0, 4))) == [[]] * 5
+                      [1.9, 3.1, -1, 11],
+                      [2.1, 2.2, -10, 20]], float)    # a short piece drawn three times too wide
+    assert R.match(boxes, truth) == [[0], [], [0, 1], [], [2], [2]]
+    assert R.match(boxes, np.zeros((0, 4))) == [[]] * 6
 
 
 def row(t0, t1, lo, hi, level="detected", waveform="", entry="", label="signal"):

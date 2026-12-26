@@ -75,7 +75,7 @@ def levels(a) -> None:
     long = 0.9e-3
     fig, ax = plt.subplots(3, 4, figsize=(12.5, 7.6), sharex=True, sharey=True)
     top = [("802.11ax, 1 ms or longer", lambda r: r["cls"] == "802_11ax" and float(r["dur"]) > long), ("Bluetooth BR / EDR, 1 ms or longer", lambda r: r["waveform"] == "bluetooth_classic" and float(r["dur"]) > long),
-           ("LTE downlink, 20 ms", lambda r: r["cls"] == "LTE" and float(r["dur"]) > 0.015), ("5G downlink without SS/PBCH, 10 and 20 ms", lambda r: r["cls"] == "5G_Downlink" and float(r["dur"]) > 0.009)]
+           ("LTE downlink, 20 ms", lambda r: r["cls"] == "LTE" and float(r["dur"]) > 0.015), ("5G downlink (no SS/PBCH), 10-20 ms", lambda r: r["cls"] == "5G_Downlink" and float(r["dur"]) > 0.009)]
     mid = [("802.11ax on the raster, at 5250 MHz", lambda r: r["cls"] == "802_11ax" and r["fc_mhz"] == "5250.0" and r["ceiling"] in ("verified", "confirmed")),
            ("Bluetooth BR / EDR in band, at 2440 MHz", lambda r: r["cls"] == "Bluetooth" and "_le" not in r["var"] and r["known"] == "1"),
            ("LTE downlink 20 ms, at 2593 MHz", lambda r: r["cls"] == "LTE" and r["fc_mhz"] == "2593.0" and float(r["dur"]) > 0.015),
@@ -111,11 +111,11 @@ def calibration(a) -> None:
             y.append(np.mean([v[1] for v in s]))
             n.append(len(s))
     ax[0].plot([0, 1], [0, 1], color=BASE, lw=1)
-    ax[0].text(0.52, 0.56, "stated = observed", color=INK2, rotation=39, ha="center", fontsize=8)
-    ax[0].plot(x, y, color="#257de0", lw=2, marker="o", ms=8, mec="white")
+    ax[0].text(0.22, 0.27, "stated = observed", color=INK2, rotation=39, ha="center", fontsize=8)
+    ax[0].plot(x, y, "o", color="#257de0", ms=9, mec="white")
     for p, q, k in zip(x, y, n):
         ax[0].annotate(f"{k:,}", (p, q), (0, 9), textcoords="offset points", ha="center", fontsize=8, color=INK2)
-    ax[0].set(xlim=(0, 1), ylim=(0, 1), xlabel="confidence written on the best guess", ylabel="share that is right", title="Best guesses (number of boxes beside each point)")
+    ax[0].set(xlim=(0, 1), ylim=(0, 1.09), xlabel="confidence written on the best guess", ylabel="share that is right", title="Best guesses (number of boxes beside each point)")
     bins = [0, -5, -6, -8, -12, -20, -50, -1e9]
     v = [(float(r["log10_pfa"]), "right" in r["outcome"]) for r in b if r["level"] in ("verified", "confirmed") and r["log10_pfa"]]
     names, k = [], 0
@@ -133,7 +133,7 @@ def calibration(a) -> None:
         names.append(f"{'-4' if hi == 0 else hi:} to\n{lo:g}" if lo > -1e8 else f"below\n{hi:g}")
         k += 1
     ax[1].set_yscale("log")
-    ax[1].set_ylim(1e-4, 2)
+    ax[1].set_ylim(1e-4, 9)
     ax[1].set_xticks(range(k), names)
     ax[1].set(xlabel="log10 of the stated bound", ylabel="share of labels that are wrong", title="Verified and confirmed labels")
     ax[1].legend([plt.Line2D([], [], marker="o", ls="", color="#f47230", ms=8), plt.Line2D([], [], marker="v", ls="", color="#257de0", ms=8)],

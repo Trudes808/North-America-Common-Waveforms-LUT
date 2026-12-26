@@ -14,8 +14,8 @@ and kept in <work>/masks. --fc presents the same samples at another centre frequ
 Of a run lut_boxes.csv stays, and lut_regions.csv without the columns that hold what was decoded.
 
 Matching. With true boxes a row of lut_boxes.csv belongs to the emission it was made from. With the detector's, a box belongs to the emission that holds at least half of the box's area
-(time x frequency); a box that covers several emissions, each at least by half, belongs to all of them, and its label is right if it is right for one. Any other box lies on nothing the
-truth names (`no truth`). An emission takes the best right label of its boxes, else the highest wrong one, else it is open; without a box it is `missed`.
+(time x frequency); else to every emission it shares half of the shorter duration and half of the narrower band with (a box drawn too wide, or over several emissions), and its label is
+right if it is right for one. Any other box lies on nothing the truth names (`no truth`). An emission takes the best right label of its boxes, else the highest wrong one, else it is open; without a box it is `missed`.
 """
 from __future__ import annotations
 
@@ -158,9 +158,9 @@ def cmd_run(a) -> int:
     cases, k = cases_of(a), a.group or group_size(a.set)
     groups = defaultdict(list)
     for c in cases:                                   # one rate a run
-        groups[c.rate].append(c)
+        groups[c.rate, c.fc].append(c)
     bad = 0
-    for rate, cs in groups.items():
+    for (rate, _), cs in groups.items():
         for i in range(0, len(cs), k):
             g = cs[i: i + k]
             tag = f"{a.set}/{a.boxes}/{g[0].fc / 1e6:g}/" + (g[0].name if k == 1 else f"r{rate / 1e6:g}_{i // k:03d}")
@@ -197,7 +197,9 @@ def match(boxes: np.ndarray, truth: np.ndarray) -> list[list[int]]:
         if len(inside):
             out.append([int(inside[np.argmin(area_t[inside])])])              # the tightest of nested emissions
             continue
-        out.append([int(i) for i in np.flatnonzero(ov >= 0.5 * area_t)])
+        t = np.maximum(np.minimum(t1, truth[:, 1]) - np.maximum(t0, truth[:, 0]), 0) >= 0.5 * np.minimum(t1 - t0, truth[:, 1] - truth[:, 0])
+        f = np.maximum(np.minimum(f1, truth[:, 3]) - np.maximum(f0, truth[:, 2]), 0) >= 0.5 * np.minimum(f1 - f0, truth[:, 3] - truth[:, 2])
+        out.append([int(i) for i in np.flatnonzero(t & f)])
     return out
 
 

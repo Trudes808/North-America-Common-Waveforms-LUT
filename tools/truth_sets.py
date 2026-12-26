@@ -147,20 +147,20 @@ def tprime(n: int = 10, seed: int = 22, select=None, **_):
 
 def tprime_clock(n: int = 10, seed: int = 22, select=None, **_):
     """The same files at the clock their signals keep. The repetition of the short training field (0.8 us) spans 15.6 samples in the recordings said to be at 31.25 MSps (10.4 in
-    RM_573C_1), so against the standard's clock they are at 19.53 (13.02) MSps, and those said to be at 62.5 MSps at 39.06. The 802.11b chips run at the 20 MSps of the OFDM samples
-    instead of 11 Mchip/s. Found in the first trial; resampled here to 20 or 40 MSps. In the pairs both transmitters share one recording, so 802.11b stays too fast there."""
+    RM_573C_1), so against the standard's clock they are at 19.53 (13.02) MSps; resampled here to 20. The 802.11b chips run at the 20 MSps of the OFDM samples instead of 11 Mchip/s; in the
+    pairs both transmitters share one recording, so 802.11b stays too fast there. The recordings at 62.5 MSps keep their rate but are centred on 2450 MHz, not 2442. All found in the first trial."""
     for c in tprime(n, seed, select):
         proto, single = c.meta["proto"], not c.name.startswith("pair")
         if c.rate == 20e6:
             c.resample = None
         elif c.rate == 62.5e6:
-            c.resample, c.rate = (128, 125), 40e6
+            c.fc = 2450e6
         else:
             up, down = (192, 125) if c.recording.startswith("RM_573C_1") else (128, 125)
             c.resample, c.rate = ((up * 20, down * 11) if proto == "b" else (up, down)), 20e6
         total = c.data.stat().st_size // 16 * (c.resample[0] / c.resample[1] if c.resample else 1.0) / c.rate
         for i, e in enumerate(c.truth):
-            off = 0.0 if i == 0 else 15e6 if c.meta["overlap"] == "OVERLAP25" else 10e6
+            off = 2442e6 - c.fc + (0.0 if i == 0 else 15e6 if c.meta["overlap"] == "OVERLAP25" else 10e6)
             e.update(t1=total, f_off_lo=max(-c.rate / 2, off - 10e6), f_off_hi=min(c.rate / 2, off + 10e6))
             if e["cls"] == "wifi_b" and not single:
                 e["clock"] = 20 / 11
