@@ -45,7 +45,7 @@ SLICE_S = 0.03
 CHANNEL = re.compile(r"_ch(\d+)_(?:f\d+_s\d+|pack\d+)$")
 # the classes the dashboard has colours for (spectrogram_visualization.cu, class_color_table), by waveform
 FAMILY = {"PSK": ("wifi_80211b_dsss", "ieee802154_oqpsk", "mode_s_adsb_1090", "p25_phase2", "vdl2"), "QAM": ("atsc_tv",),
-          "OFDM": ("atsc3", "lte", "nr_", "nbiot", "wifi", "hd_radio"), "FSK": ("fm_", "noaa", "bluetooth", "ble", "p25", "dmr", "nxdn", "ysf", "dstar", "aprs", "mdc", "ais", "lmr_analog", "flex", "pocsag", "dect", "uat", "itron", "ism900", "zwave", "wisun", "eas", "acars")}
+          "OFDM": ("atsc3", "lte", "nr_", "nbiot", "wifi", "hd_radio"), "FSK": ("fm_", "noaa", "bluetooth", "ble", "p25", "dmr", "nxdn", "ysf", "dstar", "aprs", "mdc", "ais", "lmr_analog", "flex", "pocsag", "dect", "uat", "itron", "ism900", "zwave", "wisun", "landis", "eas", "acars")}
 FAMILY_V2 = {"nr5g": ("nr_",), "ble": ("bluetooth_le", "ble_"), "bfm": ("fm_broadcast",), "he": ("wifi_he",)}
 
 

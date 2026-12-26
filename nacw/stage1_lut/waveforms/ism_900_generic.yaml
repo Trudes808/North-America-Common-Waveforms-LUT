@@ -21,11 +21,11 @@ variants:
   - {id: rfid_reader, suffix: RFID_reader, descriptor: {modulation: [am], spectral: {carrier_line: true}, timing: {burst_s: {min: 5.0e-3, max: 400.0e-3}}}}
 requires: [bandwidth, temporal]
 requires_descriptors: 0            # deliberately coarse catch-all: the band + timing label stands; descriptors add the variant
-waveforms: [itron_ert, wisun_sun_fsk_900]
+waveforms: [itron_ert, wisun_sun_fsk_900, landis_gyr_gridstream_900, uhf_rfid_gen2_reader_900]
 notes: Coarse catch-all. The look-up prefers the specific entries (LoRa, Z-Wave) when their grids match.
 
 synth: {kind: ism900_mix, kinds: [sun_fsk, ert, ert], symbol_rate_hz: 50.0e3, h: 1.0, bt: 0.5, burst_bits: [400, 2000], rate_per_s: [2, 30]}
-synth_more: [{kind: transmitter, waveform: wisun_sun_fsk_900}]
+synth_more: [{kind: transmitter, waveform: wisun_sun_fsk_900}, {kind: transmitter, waveform: landis_gyr_gridstream_900}, {kind: transmitter, waveform: uhf_rfid_gen2_reader_900}]
 sweep:
   default: true
   antenna_group: low

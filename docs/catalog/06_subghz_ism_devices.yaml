@@ -182,17 +182,17 @@ waveforms:
       modulation: "2-FSK / GFSK, NRZ with UART-style byte framing"
       symbol_rate_hz: [9600, 19200, 38400]
       bit_rate_bps: [9600, 19200, 38400]
-      deviation_hz: null
+      deviation_hz: "half the bit rate each way (modulation index 1: +-4.8 kHz at 9600, +-9.6 kHz at 19200 bit/s; measured on received frames, wave 3G)"
       ofdm: null
       spreading: null
-      timing: {burst_ms: null, duty: null, frame_ms: null, slot_ms: null, superframe_ms: null, hop: "FHSS across 902-928 MHz"}
+      timing: {burst_ms: [40, 50], duty: null, frame_ms: null, slot_ms: null, superframe_ms: null, hop: "FHSS across 902-928 MHz"}
       spectral_marks: ["narrow two-lobed FSK", "rate changes with frame type"]
       emission_designator: null
     verify:
       sync:
         - {name: "Preamble", value_hex: "AAAA", bits: 16, as_symbols: "alternating bits", position: "start of frame", period_ms: null}
         - {name: "Sync word v4", value_hex: null, bits: 20, as_symbols: "0000000001 0111111111 (bytes 0x00 and 0xFF each sent as start bit 0, 8 data bits, stop bit 1)", position: "after the preamble", period_ms: null}
-        - {name: "Sync word v5", value_hex: null, bits: 21, as_symbols: "0000000001 11111111111", position: "after the preamble", period_ms: null}
+        - {name: "Sync word v5", value_hex: null, bits: 21, as_symbols: "0000000001 11111111111 (an idle line: 10 ones were received too, wave 3G)", position: "after the preamble", period_ms: null}
       matched_filter: "discriminator + integrate-and-dump at 104 / 52 / 26 us bit periods"
       known_structure: ["every byte after the preamble is framed as start bit, 8 data bits, stop bit", "type byte, subtype byte (0x55, 0xD2, 0xD5), length, CI (control information, first byte covered by the CRC), addresses, counter, uptime, clock, CRC-16"]
       measurable: ["bit rate 9.6 / 19.2 / 38.4 kbit/s", "start / stop bit periodicity every 10 bits"]
@@ -207,7 +207,7 @@ waveforms:
     references_impl: ["https://github.com/merbanan/rtl_433 (src/devices/gridstream.c)", "https://github.com/swannman/gridstream-protocol (cited by rtl_433, not opened)"]
     sources:
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/gridstream.c", supports: "frequency range, channel spacing, FSK, bit rates, preamble, sync words, UART framing, frame layouts, CRC poly, encrypted-frame indicator"}
-    unverified: ["lut.deviation_hz", "lut.timing (dwell and hop count)", "prevalence note utility names other than Puget Sound Energy"]
+    unverified: ["deviation at 38400 bit/s", "lut.timing (dwell and hop count; bursts of 40 to 50 ms were seen on six channels, wave 3G)", "prevalence note utility names other than Puget Sound Energy"]
     notes: "Because the CRC initial value is utility-specific, the first decode at a new site should brute-force the 16-bit init on a long frame and then lock it."
 
   # ---------------------------------------------------------- 4. itron_ert_900

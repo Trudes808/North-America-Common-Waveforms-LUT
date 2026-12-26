@@ -919,7 +919,7 @@ From [`06_subghz_ism_devices.yaml`](06_subghz_ism_devices.yaml): 301 unconfirmed
 - `meshtastic_lora_us` (wave 3, common): broadcast intervals (NodeInfo / position / telemetry defaults not opened); default hop_limit (commonly 3; not opened)
 - `rke_keyfob_315_433` (wave 3, common): lut.deviation_hz; lut.symbol_rate_hz range
 - `tpms_315_433` (wave 3, common): lut.deviation_hz (typical +-20 to +-45 kHz)
-- `landis_gyr_gridstream_900` (wave 3, common): lut.deviation_hz; lut.timing (dwell and hop count)
+- `landis_gyr_gridstream_900` (wave 3, common): deviation at 38400 bit/s; lut.timing (dwell and hop count; bursts of 40 to 50 ms were seen on six channels, wave 3G)
 - `rail_aei_tags_915` (wave 3, common): lut.symbol_rate_hz / bit_rate_bps (10 kbps derived from the patent's cycle counts, not stated)
 - `ssn_mesh_fhss_900` (wave 3, common): lut.deviation_hz; channel plan and hop count; lut.timing.burst_ms
 - `wisun_sun_fsk_900` (wave 3, common): lut.timing.burst_ms
