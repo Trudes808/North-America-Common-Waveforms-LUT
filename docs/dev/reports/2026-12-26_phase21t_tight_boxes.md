@@ -262,7 +262,7 @@ Per look (10th / 50th / 90th percentile of the replaced boxes and of their child
 
 What was drawn, most first: Bluetooth LE 2,675 confirmed (0.18 / 0.27 / 0.38 ms), BR/EDR 1,547 (0.14 / 0.15 / 0.42 ms), P25 CQPSK 1,521 and C4FM 278, FM 748 verified and 118 confirmed, LTE 410 confirmed (and 168 verified ones whose MIB was read), ATSC 1.0 406 verified, LE data 374, Wi-Fi OFDM 262, NR 218, ATSC 3.0 107, 802.11b 94, DMR 68, the 900 MHz beacon 49.
 
-**With `--tighten-level verified`** (13 looks, 22,000 boxes, same events):
+**With `--tighten-level verified`** (13 looks, 18,396 boxes, same events):
 
 | level asked | boxes | replaced (divided) | children confirmed / verified | too wide for all but one fits |
 |---|---|---|---|---|
@@ -337,8 +337,8 @@ Nine looks replayed (`tools/audit_live_labels replay`, a clock that counts calls
 - Against file mode's children in the same detected box: carrier, station and channel centres equal within 0.3 kHz (LTE, FM: 0), widths equal.
 - A box two hop channels explain equally gets one child over both, with both names: one of them sent the packet, and which is not known.
 - Few boxes of the frequency mode are tightened on cellular looks: the width of an NR carrier is not stated there. In a band put together from cut-outs it came out as 6.7 MHz for a carrier of 14.6.
-- Time-only mode has no times of its detections, so none of its children has a time of its own. On 2.4 GHz whole band and frequency mode give one to 295 of 420 and 317 of 481.
-- **Time:** 0.1 to 7.4 ms a detector frame that had boxes, median 1.2 ms, and once 21 ms; on a machine shared with two other agents, not under the quiet slot. A frame lasts 21 to 31 ms and its work 200 to 350 ms at full budget. The time is counted in `LiveClassifier.tight_s` and **not charged to the budget**: most of it falls when labels are read, outside `work`.
+- Time-only mode has no times of its detections, so none of its children has a time of its own. On the 2387-2487 MHz look 295 of 420 children in whole-band mode and 317 of 481 in frequency mode have one.
+- **Time:** 0.1 to 7.4 ms a detector frame that had boxes, median 1.2 ms, and once 21 ms (1.6 when that replay was repeated; another one then took 16.5 instead of 1.4: the load of the machine is not ruled out, nor shown); on a machine shared with two other agents, not under the quiet slot. A frame lasts 21 to 31 ms and its work 200 to 350 ms at full budget. The time is counted in `LiveClassifier.tight_s` and **not charged to the budget**: most of it falls when labels are read, outside `work`.
 
 ## 7. `--split-wide` and `subchannels.py`: kept
 
@@ -356,7 +356,16 @@ In the live loop it works on boxes nothing explains, which tightening never touc
 
 ## 8. Suites
 
-@@SUITES@@
+| suite | device engine (CuPy) | NumPy | `main` before (device / NumPy) |
+|---|---|---|---|
+| fast | 3,475 passed (a) | 3,048 passed, 426 skipped (b) | 3,403 / 2,977 passed, 426 skipped |
+| live files | 317 passed (a) | 272 passed, 45 skipped (c) | 317 / 272 passed, 45 skipped |
+| bridge, annotations, `test_tighten.py` | 174 passed (c) | 157 passed, 17 skipped (a); with the live name and label tests 172 and 17 (c) | 102 / 85 passed, 17 skipped (without `test_tighten.py`) |
+| nine recorded captures and four derived looks | 13 passed (c) | 13 passed (a) | 13 / 13 |
+| synthetic set | 1 passed (c) | not run | 1 |
+| complete negative sets and verifier bounds | 4,336 passed, 1 skipped (c) | not run | 4,336 passed, 1 skipped |
+
+Commits: (a) `711e8ce`, (b) `8cf3083`, (c) `fc36132`, the last one that touches code. Between them only `live_tight.py` and `test_tighten.py` changed, so the file-mode results hold for the last one. The fast suite was not repeated on it.
 
 `tests/test_tighten.py` (new, 72 tests): every id's declaration against the table and against its transmitter's clean frames; the rule on places alone; the scenes; remainders unnamed; a child never above its emission; packets that confirm only together; the output read back as an input; `--no-tighten`; the live children and the follower's sidecars, and equal labels with the feature off.
 
@@ -377,7 +386,8 @@ In the live loop it works on boxes nothing explains, which tightening never touc
 - `--in-place` writes the detector's boxes.
 - The C++ side does not carry `children` ([`docs/ARGUS_BRIDGE.md`](../../ARGUS_BRIDGE.md) says what it needs).
 - **Wave 3H's new ids** need an `extent` line; `tests/test_tighten.py` fails for an id without one. An id without a declaration is drawn with nothing: its boxes stay as they are.
-@@OPEN@@
+- **Verified level:** the longer tail against the truth is a reason to leave the default at confirmed.
+- The live labels were compared with `main` on these commits: 2387-2487, 2404-2896 and 850-900 MHz (c), the other six looks (a) or a little before. The replays of those six were repeated on (c) for their children only: every count and width of the 16 replays came out equal. No radio was used.
 
 ## 10. Files
 
