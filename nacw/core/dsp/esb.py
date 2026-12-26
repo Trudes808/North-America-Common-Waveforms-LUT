@@ -12,6 +12,8 @@ older form, has no control field. There is no sync word: nothing in a frame is k
   ... ShockBurst           no length field: only words that follow a preamble in SB_BURSTS or more bursts are checked, for each whole number of octets that ends with the burst
   `tried`                  is every check made; a check passes by chance with 2^-16 (2^-8)
 
+    rows = read(X, nv, fs)                    # both in one call: per row, the frames of the addresses that chance does not explain (the entry point for a format that rides on these frames)
+
 The addresses and contents stay in memory: `Frame.key` and `Frame.word` never leave the process.
 """
 from __future__ import annotations
@@ -22,7 +24,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from ..backend import on_gpu, to_host, xp_of
+from ..backend import to_host, xp_of
 from ..fec.gf2 import crc_ok_ragged
 from . import fsk_packets as pk
 
@@ -56,6 +58,13 @@ class Frame:
     key: bytes = field(repr=False, default=b"")          # the address: in memory only
     word: bytes = field(repr=False, default=b"")         # everything the check covers: in memory only
     dev_hz: float = 0.0
+    device: int = -1               # which group of its row: the token to tell devices apart by
+
+    def payload(self) -> bytes:
+        """The payload (ShockBurst: address and payload, whose border the frame does not show). For a format that rides on these frames to test its own structure on; it stays in memory."""
+        b = np.unpackbits(np.frombuffer(self.word, dtype=np.uint8))
+        a = 8 * self.address + 9 if self.layout == "ESB" else 0
+        return np.packbits(b[a: a + 8 * (self.length if self.layout == "ESB" else self.length - 2)]).tobytes()
 
 
 @dataclass
@@ -236,6 +245,8 @@ def _group(raw: dict, st_of: dict, row: int) -> Found:
                                 pid, bool(a and x[8 * a + 8]), best[-1], np.packbits(x).tobytes(), float(to_host(abs(soft).mean()))))
             used.add(bu)
         gid = len(groups)
+        for f in frames:
+            f.device = gid
         same[gid] = raw["at"][best[1], (best[0], best[2]), int.from_bytes(best[-1][:3], "big")]
         groups.append(frames)
         del left[best]
@@ -252,6 +263,15 @@ def search(sts: list) -> list[Found]:
     return [_group(raw[r], st_of, r) for r in range(B)]
 
 
+def read(X, nv, fs: float, max_log2: float = -20.0) -> list[list[Frame]]:
+    """Per row the frames of every address whose frames pass their check by chance with at most 2^max_log2, by time: rate, layout, lengths, packet id, `device` (a number within this call), `payload()`."""
+    out = []
+    for found in search(states(X, nv, fs)):
+        good = [g for i, g in enumerate(found.groups) if log2_chance(independent(g), g[0].crc, found.tried[g[0].layout, g[0].crc], found.same[i]) <= max_log2]
+        out.append(sorted((f for g in good for f in g), key=lambda f: f.start))
+    return out
+
+
 def log2_chance(k: int, crc: int, tried: int, same: int) -> float:
     """log2 of the chance that k frames of one address and independent contents pass checks of `crc` bits: any of the `tried` checks for the first, k - 1 of the others made at its address for the rest."""
     j = max(k - 1, 0)
@@ -260,4 +280,4 @@ def log2_chance(k: int, crc: int, tried: int, same: int) -> float:
     return min(0.0, math.log2(max(tried, 1)) - crc * (1 + j) + ways)
 
 
-__all__ = ["states", "search", "Frame", "Found", "independent", "log2_chance", "on_gpu"]
+__all__ = ["states", "search", "read", "Frame", "Found", "independent", "log2_chance"]
