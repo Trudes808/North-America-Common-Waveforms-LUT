@@ -38,6 +38,7 @@ ADDRESS = (5, 4, 3)
 CRC = {16: (0x1021, 0xFFFF), 8: (0x07, 0xFF)}
 MAX_PAYLOAD = 32
 END_S = (-5e-6, 2.5e-6)                    # where a frame may end against its burst's end (received frames: 1.2 to 2.9 us before it)
+MIN_LEVEL_HZ = 40e3                        # mean deviation over a preamble (sent with 160 kHz or more)
 MAX_OFFSET_HZ = 0.5e6                      # a burst further from the centre of the cut is another channel's
 SB_BURSTS, SB_MIN_BITS, SB_MAX_WORDS = 3, 48, 4096
 SPAN = 8 * 5 + 9 + 8 * MAX_PAYLOAD + 16
@@ -110,6 +111,11 @@ def _candidates(st: pk.State, m: pk.Mode):
     i = xp.searchsorted(ks, at + m.sps, side="right") - 1
     keep = (i >= 0) & (at < ke[xp.maximum(i, 0)]) & near[xp.maximum(i, 0)]
     r, ph, s, i = r[keep], ph[keep], s[keep], i[keep]
+    if r.size:                                                # bits of a carrier that is not modulated are rounding
+        at = (r * P + ph) * S + s
+        level = sum(xp.abs(v.reshape(-1)[at - j]) for j in range(9)) / 9
+        keep = level >= MIN_LEVEL_HZ
+        r, ph, s, i = r[keep], ph[keep], s[keep], i[keep]
     return b.reshape(-1), r, ph, s, ke[i] - r * N, i
 
 

@@ -56,7 +56,7 @@ def track_rows(X, fs: float) -> Track:
         P = xp.empty((F, len(order)), dtype=xp.float32)
         for a in range(0, F, CHUNK):
             e = min(a + CHUNK, F)
-            y = fft_of(xp).fft(X[b, a * n * m: e * n * m].reshape(-1, n) * w[None, :], axis=-1)
+            y = fft_of(X).fft(X[b, a * n * m: e * n * m].reshape(-1, n) * w[None, :], axis=-1)
             p = (y.real ** 2 + y.imag ** 2).reshape(e - a, m, n).mean(axis=1)
             P[a:e] = p[:, xp.asarray(order)]
         fl = xp.sort(P[:: max(1, F // 4096)], axis=0)[min(F, 4096) // 5] * (1 + 0.85 / math.sqrt(m))      # the 20th percentile of a mean of m exponentials, to its mean
