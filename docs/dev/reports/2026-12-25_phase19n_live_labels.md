@@ -84,7 +84,20 @@ Opened for width, by what they were named for (whole band / frequency / time-onl
 LTE 43 / 33 / 42, up to 197 MHz, 0.48; P25 10 / 3 / 1, 0.7 to 21 MHz, 0.48; DMR 7 / 0 / 4, 1.4 to 2.9 MHz, 0.33; the rest FM, BR/EDR, NR and Wi-Fi.
 The two cases of the brief on 354-846 MHz: `~ATSC_TV` on boxes over 24 MHz wide 73 / 74 / 79 before (widest 350 MHz), 24 now, all with stations over half of them (widest 48 MHz). The DMR channel at 463.9125 MHz named 13 boxes in whole-band mode, now the 6 that are one detector column (0.48 MHz) wide.
 
-@@BFILE@@
+File mode, 27 looks against the stored runs (`review_3f`), 28,692 boxes: **181 changed, 29 of them in `how` only** (label, level and waveform equal). The other references (88-108 MHz and four television looks) are below the run tool's default rate and were not run; 88-108 and 499-531 MHz are pinned captures (28 boxes, `tests/data/phase19n_changes.md`).
+
+| look | boxes changed | what |
+|---|---|---|
+| X410 354-846 MHz, real time | 51 | 31 of `~ATSC_TV` (13 by the track, 13 by a signature of their own, 5 best guesses), 7 `~ATSC3_TV`, 13 best guesses at cellular downlinks: open (one is a clock line now) |
+| X410 654-1146 MHz, real time | 64 | 15 P25 boxes, confirmed, up to 9.6 MHz wide: open; 29 P25 by `how` only; 18 cellular: open; 2 open ones now list what they hold |
+| X410 4-496 MHz, real time | 12 | 8 `~ATSC_TV`, 4 `~ATSC3_TV`: open |
+| 69-119 and 73-123 MHz | 20, 2 | FM: boxes of 1.2 to 2 MHz over one or two stations, and across a station's edge |
+| 2107-2157, 1929-1991 MHz | 17, 1 | boxes across a carrier's edge; 6 are clock lines now |
+| 814-876 MHz (sweep) | 6 | P25 |
+| 170-220 MHz (sweep_b) | 8 | `~ATSC_TV` |
+| 18 others | 0 | |
+
+Of the 150 that are open or a guess now, boxes that an older rule (`keep_inside`) opens say nothing of what they hold: `contains` is written by the last rule only. **That part of the brief is not finished in file mode.**
 
 ![354-846 MHz, time-only mode, before and after](../../figures/phase19n_wide_boxes_time_only_before_after.jpg)
 
@@ -133,7 +146,15 @@ No true entry was lost, no other gained.
 
 (A stack counts Wi-Fi formats and beacons found beside an entry too. One to eleven boxes a row that file mode gives two waveforms are left out.)
 
-@@COMPARE@@
+**Against file mode on this branch's code** (`audit_live_labels compare`; seven of the nine looks have such a run; a stack agrees when one of its waveforms does):
+
+| boxes at verified or better | n | agrees | file mode names another waveform | best guess of the same name | another best guess | open |
+|---|---|---|---|---|---|---|
+| whole band | 3,730 to 3,596 | 2,273 to 2,222 | 29 to 4 | 1,141 to 1,149 | 130 to 122 | 150 to 91 |
+| frequency | 2,692 to 2,575 | 1,578 to 1,528 | 34 to 4 | 901 to 893 | 126 to 120 | 52 to 30 |
+| time-only | 3,376 to 3,254 | 2,046 to 1,995 | 31 to 4 | 1,157 to 1,160 | 18 to 10 | 114 to 77 |
+
+(The rest: verified in file mode, confirmed live.) Entries: 95 / 70 / 86, of them 82 / 60 / 72 agree, as before.
 
 **The same code ten times** (2387-2487 MHz, frequency mode): @@REP@@
 
