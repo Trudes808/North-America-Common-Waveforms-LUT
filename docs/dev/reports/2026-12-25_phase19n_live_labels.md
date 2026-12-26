@@ -1,0 +1,116 @@
+# Phase 19N: what a live label depends on, and boxes wider than what they are named for
+
+Branch `phase19n-live-labels` from `main` `1a098ab`. 2026-12-25. Scratch: `<scratchpad>/p19n/`.
+
+@@LEAD@@
+
+## 1. A: a label must not depend on waveforms that are found nowhere
+
+### 1.1 What moved the labels
+
+Traced on the 2387-2487 MHz look (OTA) without `ieee802154_oqpsk`, and on 850-900 MHz without the land-mobile waveforms nobody sends there.
+**On the 2.4 GHz look no entry at verified or better ever differed.** What the review saw as entries "no longer confirmed" were boxes that had joined another one.
+
+| mechanism | what the removed search did | now |
+|---|---|---|
+| the look-up's order | a box that fits 802.15.4 best was "searched, nothing there" at the gate, although a held BR/EDR channel fitted it a little less well; it was measured and joined whatever its measurement allowed (most of the 15 to 23 boxes) | what was not found is not asked: rule 4 below |
+| which entry a box joins first | while the box waited for the 802.15.4 search it was a new entry of its own; another box had by then given its shape to a neighbour (`Entry.footprints`, at most 16, oldest out) | the shapes an entry was seen with name nothing (only an uplink, which has no channel) |
+| one of two, by order | of two entries on one channel the gate names those with the box's shape, a fold only one; packets of two entries in one box: the first found kept a tie | both are named |
+| the order the entries stand in | `A\|B` was written in the order of level and detections, so the same stack read two ways | ordered by fit, level, distance |
+| who is searched for by channel | a box that also admits analogue FM voice, which no channel search looks for, was not searched for by channel at all; it went to the ladder on its own centre. Without `lmr_analog_nbfm` the P25 station at 853.55 MHz was found and an entry at 853.857 MHz was not | the packet channels of a box are searched whatever else it admits, the rest is tried on the measured box after that (`Intake._enlist`) |
+| the end of a recording | a search waits 0.1 to 0.4 s of stream before the next, longer one; what was asked for in the last frames never got it | no wait once a recording is over (`Intake._sweep_rested`) |
+
+A clock that counts calls, the learned costs and shared buffers were looked at and are not among the causes: every search of one waveform gave the same result with and without the others.
+
+### 1.2 The rule (`nacw/pipeline/live_names.py`)
+
+An entry verifies by what was measured of its channel, as before. Which boxes carry its name is no longer the way they took through the queues, but asked of the box and of what is held now, and asked again when an entry in the box's band changes
+(for as long as the loop holds the samples of that time, `iq_horizon_s`):
+
+1. the box's own samples were decoded: that;
+2. packets were found in it: their entry; two entries whose packets fill it alike (within 10 %): both;
+3. the band's emitters: the one whose band holds most of the box, else those of one record that hold half of its power;
+4. the packet channels that are held, if the box fits them: the look-up admits such a packet there, or box and channel cover the larger part of each other. All of them are named, `A|B`;
+5. a piece of a channel (not of Wi-Fi's, in which others hop); a box about a held narrow channel; for an uplink, the shapes it was found in.
+
+Below verified a box says what its own entry says. If that entry is verified but the rule does not give the box to it, the box is open.
+The look-up's score is not used to choose between held waveforms in 4. Against file mode's own decodes on the 2.4 GHz look, whole band: with the look-up's margin of 0.1 the name was wrong in 65 boxes and right in 476; with 0.2 or more, 52 and 489.
+
+### 1.3 Proof
+
+Boxes and entries that differ without the named waveforms, device engine. *One*: `ieee802154_oqpsk` (2.4 GHz), `nxdn` (850-900, 354-846), `lte_ul` (814-876), `atsc_tv` (69-119). *Group*: 2.4 GHz: 802.15.4 and the four later Wi-Fi formats (2404-2896: also
+`lte_downlink`, `nr_ul`); land mobile: `dmr`, `nxdn`, `lmr_analog_nbfm`, `mdc1200`, `p25_phase2_tdma_outbound`, `lte_m` (814-876: also `lte_ul`, `lte_downlink`; 354-846: also `dstar`, `ysf_c4fm`, `nr_ul`, not `dmr`, `lte_m`); 69-119: all four that are absent.
+
+@@PROOF@@
+
+## 2. B: a region that holds a station is not that station
+
+### 2.1 What was asked before
+
+| | a box wider than an entry's band was named for it when |
+|---|---|
+| file mode, boxes | the emitters of the record hold half of its power and cover 0.3 of its width, each counted at least eight detector columns wide (3.8 MHz on the X410: `emitters.fills`); from a track: the same. A box with frames or a signature of its own (`own events`): 0.3 of its width by those events |
+| file mode, tracks | half of the power, no width asked of stations (`explain(stations=True)`); its boxes then as above |
+| live, the band's search | **half of the power, no width asked** (`_emit_hits`). A 6 MHz station that stands 20 dB above an empty band names any box around it: the 144 to 323 MHz boxes at 587 MHz, and the 0.5 to 2.9 MHz ones at 463.9125 MHz |
+| live, any entry | the box has a shape the entry was seen with, centre and width within a quarter and a third. A wide box once joined to an entry handed it to every box like it: Bluetooth LE was the name of boxes up to 302 MHz wide |
+
+### 2.2 The rule
+
+Entries (emitters) of one record name a box only when their bands together cover **half of its width** (`emitters.NAME_SHARE`, `cover_share`). A band narrower than the detector may draw it counts as eight columns, at most 400 kHz, at least one column. Otherwise the box is
+what its own samples make it, a best guess at the same record included, and **`contains`** lists what is held in it: always-on emitters and narrow channels by place, packet channels when a packet was found during the box. The live label has the field
+(`SnippetLabel.contains`, `DetectionLabel.contains`), and it goes to `nacw:contains` in the sidecars and to `labels.jsonl`. File mode asks the same of everything emitters say of a box (`fills`), and once more at the end of a box that has the name by its track or by a station's or a
+narrow channel's own frames (`not_filled`). Packets in a box stay at file mode's 0.3 (`boxes.BAND_COVER_MIN`): they are the box's own samples.
+
+**Why half.** Of the live boxes at verified or better, by the share their entries covered on `main`: 20 MHz Wi-Fi 0.8 or more (one 33 MHz box over it 0.55), carriers' boxes 0.8 or more, an 24 to 27 MHz box over the 14.6 MHz carrier at 876.3 MHz 0.54 to 0.59, P25 and DMR in boxes of up to 0.8 MHz 0.5 or more.
+Below: 0.49 the largest share of a television or cellular box that lost its name, 0.45 a 44 MHz box over one Wi-Fi channel, 0.33 to 0.48 boxes of 1.2 to 2 MHz over one or two FM stations. There is no gap in between; half is where "most of the region is this" begins.
+
+### 2.3 What changed
+
+@@BLIVE@@
+
+@@BFILE@@
+
+![354-846 MHz, time-only mode, before and after](../../figures/phase19n_wide_boxes_time_only_before_after.jpg)
+
+## 3. C: P25 at 851.5873 MHz in frequency mode
+
+**No fault: the snippets hold 0.09 s of the 0.47 s of this channel**, and one frame sync more or less decides. Compared with the recording piece by piece, the stream's samples of the channel are the recording's (coherence 1.0) at 0-0.03, 0.095-0.125 and 0.159-0.189 s and filler elsewhere. Boxes lie over the
+channel for longer, but their cut-outs are not used: the snipper's low-pass lets a stronger neighbour fold into them above -25 dB (`SnippetStream._decide`), and decoding a neighbour at the wrong frequency is what that rule prevents.
+The recording has nine syncs there, two of them in those pieces: 0.179 s, always found, and 0.164 s, 5 ms after a piece begins. The verifier needs two. With twelve other draws of the filler the second was found in seven, at any level from -10 to +10 dB. What tipped it in phase 19M was the draw under a sync
+at the edge of a cut-out, not the floor's height.
+Stream time: nine syncs in 0.5 s of signal and a fifth of the time usable make 3 to 4 a second; two are there with 95 % after about 1.5 s.
+@@C2@@
+
+The others file mode confirms, for the same reason: at 851.387, 852.087 and 853.550 MHz none of the recording's syncs lies in a usable piece (8, 3 and 3 of them); at 855.237 MHz one of three does. 851.812, 852.187 and 853.100 MHz, the strongest of their neighbourhood, are confirmed.
+
+## 4. D: a box inside one carrier named for another
+
+The plug-in knew the wrong edge. In frequency mode the carrier at 3809.28 MHz ended at 3819.8 MHz and that of 3851.04 MHz began there; file mode, whole-band and time-only mode have 3839.7 to 3840.1 MHz. The edge is put where the spectrum changes least from frame to frame, and in
+a band put together from cut-outs nothing changes less than the filler. There the detector's boxes are asked now (`live_emitters.BoxGuard`): the edge is the frequency between the two blocks that boxes cross for the least time (0.50 s at 3840 MHz, 0.66 s around it), and
+the spectrum only where no place stands out by a tenth. Result: 3839.8 MHz, and all 44 boxes inside 3799.8-3839.9 MHz say 3809.28 MHz, confirmed (21 before). A box over an edge names the carrier that holds most of it (it was: the better known one that holds half).
+
+## 5. Before and after on recordings
+
+@@BA@@
+
+## 6. Nothing new that is false
+
+@@NEG@@
+
+## 7. Suites
+
+@@SUITES@@
+
+## 8. What got worse, and what is not finished
+
+@@WORSE@@
+
+## 9. Files
+
+- New: `nacw/pipeline/live_names.py`, `tests/test_live_names.py`.
+- `emitters.py`: `NAME_SHARE`, `DRAWN_HZ`, `cover_share`, `not_filled` new; `fills` rewritten; `explain`, `carriers_of` and their three callers take the detector's column instead of eight of them. `cascade.py`: one call after `label_boxes_from`.
+- `live_basis.py` (packets of every entry in a box), `live_emitters.py` (`_emit_hits`, `BoxGuard`, a station as wide as its HD Radio), `intake.py` (`_enlist`, `_sweep_rested`), `scheduler.py` (hooks), `loop.py`, `follow.py`, `annotation.py` (`contains`).
+- `tools/audit_live_labels.py`: reads the names; a stack agrees with file mode when one of its waveforms does.
+- `docs/PLAN.md` (live loop), `docs/ARGUS_BRIDGE.md`, `docs/ANNOTATIONS.md`.
+
+No bound, threshold or gate of a verifier or demodulator was changed.

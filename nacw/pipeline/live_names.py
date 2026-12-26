@@ -76,7 +76,7 @@ class LiveNames:
             e = self.ledger.entries.get(lab.explained_by[0]) if lab.explained_by else None
             sure = lab.entry_level in ("verified", "confirmed") or e is not None and e.level >= Level.VERIFIED
             sure = sure or lab.library_entry in self._inside_of.get(i, ())       # a best guess at the kind that is known to be inside it and not to fill it
-            out = replace(lab, label="signal", entry_level="detected", confidence=0.0, explained_by=[], library_entry="", coresident=[], status="dropped") if sure else lab
+            out = replace(lab, label="signal", entry_level="detected", confidence=0.0, explained_by=[], library_entry="", coresident=[]) if sure else lab
         c = self._contents.get(i)
         return replace(out, contains=c) if c else out
 
