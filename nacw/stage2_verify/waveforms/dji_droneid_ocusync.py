@@ -1,4 +1,4 @@
-"""The identification burst of DJI aircraft with OcuSync 2 and later ("DroneID"), signature: its two reference symbols in their places.
+"""The identification burst of DJI aircraft with OcuSync ("DroneID"), signature: its two reference symbols in their places.
 
 Stage-2 verifier (conventions in nacw/stage2_verify/base.py). Zadoff-Chu sequences of length 601, roots 600 and 147, two symbols (142.7 us) apart, in a burst of 9 MHz and 0.65 ms sent about every
 0.64 s on one of a few centres (nacw/core/uas/droneid.py has the sources). Both are correlated at every sample at two carrier offsets; a burst counts when the second stands where the first puts it.
@@ -64,7 +64,7 @@ class DroneIdVerifier(links.KeptRows, Verifier):
     """DroneID burst: Zadoff-Chu symbols 600 and 147 of length 601, two symbols apart."""
 
     waveform_id = WAVEFORM_ID
-    name = "DJI DroneID burst (OcuSync 2 and later)"
+    name = "DJI DroneID burst (OcuSync)"
     bandwidth_hz = 9.6e6
     oversample = 1.25
     centre_rule = "set:" + ",".join(f"{f:.0f}" for f in di.CHANNELS_HZ) + ":3e6"

@@ -65,7 +65,7 @@ class DroneId(fr.DeviceDemodRows, Demodulator):
     """DroneID to its checks; nothing that names or places an aircraft or a person comes out."""
 
     waveform_id = WAVEFORM_ID
-    name = "DJI DroneID burst (OcuSync 2 and later)"
+    name = "DJI DroneID burst (OcuSync)"
     bandwidth_hz = s2.VERIFIER.bandwidth_hz
     oversample = s2.VERIFIER.oversample
     centre_rule = s2.VERIFIER.centre_rule

@@ -1,4 +1,6 @@
-"""The identification burst DJI aircraft with OcuSync 2 and later send in the clear about every 640 ms ("DroneID"): its two reference symbols, demodulation and checks.
+"""The identification burst DJI aircraft with OcuSync send in the clear about every 640 ms ("DroneID"): its two reference symbols, demodulation and checks.
+
+The published work names OcuSync 2 and later; the Mavic Pro (OcuSync 1) sends it too (DroneDetect V2: its checks hold).
 
 Nine OFDM symbols (eight in older aircraft: the first is missing) of 600 carriers 15 kHz apart, QPSK; the fourth and the sixth are Zadoff-Chu sequences of length 601, roots 600 and 147. The other
 seven carry 1,200 bits each; the first is a repeat of the scrambler and holds nothing; the six others are 7,200 bits of an LTE turbo code (1,408 bits, redundancy version 0), scrambled with the

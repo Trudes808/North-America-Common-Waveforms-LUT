@@ -23,9 +23,9 @@ WIFI = ("wifi_ofdm_80211ag", "wifi_ht_80211n", "wifi_80211b_dsss", "drone_wifi_l
 
 
 def link_of(waveform: str, variant: str) -> str | None:
-    """The link a verified waveform speaks for; None for one that names no drone. DroneID names OcuSync 2 or later, not which."""
+    """The link a verified waveform speaks for; None for one that names no drone. DroneID says OcuSync, not which."""
     if waveform == "dji_droneid_ocusync":
-        return "OcuSync 2 or later"
+        return "OcuSync, any"
     for key, link in (("OcuSync_1", "OcuSync 1"), ("OcuSync_2", "OcuSync 2"), ("OcuSync_3", "OcuSync 3"), ("Lightbridge", "Lightbridge"), ("DJI_5MHz", "DJI Wi-Fi"), ("DJI_WiFi", "DJI Wi-Fi"),
                       ("Parrot", "Parrot Wi-Fi"), ("Skydio", "Skydio Wi-Fi")):
         if key in variant:
@@ -75,7 +75,7 @@ def table(rows: list[dict]) -> str:
         ids: Counter = Counter()
         for r in rs:
             links = [(link_of(w, v), lv, w) for w, lv, v, *_ in r["found"]]
-            mine = [(lv, w) for k, lv, w in links if k == LINK[drone] or k == "OcuSync 2 or later" and LINK[drone] in ("OcuSync 2", "OcuSync 3")]
+            mine = [(lv, w) for k, lv, w in links if k == LINK[drone] or k == "OcuSync, any" and LINK[drone].startswith("OcuSync")]
             ok += bool(mine)
             conf += any(lv == "confirmed" for lv, _ in mine)
             ids.update({w for _, w in mine})
