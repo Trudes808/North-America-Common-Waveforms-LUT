@@ -593,7 +593,7 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
    `docs/dev/reports/2026-12-25_wave3e_vhf_uhf.md`), `atsc3_tv` (wave 3F: **on air**, two stations confirmed in the stored recordings;
    `docs/dev/reports/2026-12-25_wave3f_atsc3.md`), `landis_gyr_gridstream_900` (wave 3G: **on air**, verified in two stored recordings, not confirmed on air),
    `uhf_rfid_gen2_reader_900` (wave 3G: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-25_wave3g_ism900.md`),
-   `nordic_esb_2g4_gfsk` (wave 3H: **on air**, two devices confirmed, one in five recordings of a day), `bluetooth_le_ext_adv` (wave 3H: **on air** at 1 Msym/s; 2 Msym/s and
+   `nordic_esb_2g4_gfsk` (wave 3H: **on air**, three links confirmed in recordings of three weeks), `bluetooth_le_ext_adv` (wave 3H: **on air** at 1 Msym/s; 2 Msym/s and
    LE Coded on the test transmitter only), `microwave_oven` (wave 3H: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-26_wave3h_ism2g4.md`).
 4. **Site specific**: marine DSC and voice, radars by PRI and pulse width (NEXRAD, ASR, ARSR, TDWR, marine
    S-band), VOR / ILS, AeroMACS, rail (EOT / HOT, ATCS), wireless microphones, ENG links,
