@@ -150,3 +150,17 @@ def wander(ons: list[On]) -> tuple[float, float]:
     G = F - F.mean(axis=1, keepdims=True)
     r = [float((g * (G.sum(0) - g)).sum() / max(np.linalg.norm(g) * np.linalg.norm(G.sum(0) - g), 1e-9)) for g in G]
     return span, float(np.median(r))
+
+
+def goes_on(T: Track, b: int, ons: list[On]) -> float:
+    """The share of the on-periods before and after which, for 0.6 ms on either side, a line 10 dB below theirs or stronger stands in the band without a break: next to none for a carrier that is switched off,
+    whatever packets lie there; all for a sweep that starts again."""
+    out = []
+    for o in ons:
+        i, j, n = int(round(o.t0 / T.dt)), int(round(o.t1 / T.dt)), int(round(0.6e-3 / T.dt))
+        lv = float(np.median(T.db[b][i:j]))
+        k = np.concatenate([np.arange(i - n - 2, i - 2), np.arange(j + 2, j + 2 + n)])
+        k = k[(k >= 0) & (k < T.db.shape[1])]
+        if len(k):
+            out.append(np.mean((T.db[b][k] >= max(lv - 10.0, 3.0)) & (T.alone[b][k] >= ALONE)) >= 0.9)
+    return float(np.mean(out)) if out else 1.0

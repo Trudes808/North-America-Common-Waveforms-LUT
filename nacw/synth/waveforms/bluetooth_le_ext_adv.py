@@ -49,6 +49,7 @@ class BluetoothLeExtAdvSynth(Synth):
     """SNR in 1.2 MHz (2M: in the same width, though it fills 2 MHz)."""
 
     waveform_id = "bluetooth_le_ext_adv"
+    also_valid_as = ("bluetooth_le",)      # at 1 Msym/s the same preamble and access address: only the channel, which the tests move, tells them apart
     fs = 8e6
     fc_hz = 2440e6
     bw_hz = 1.2e6

@@ -10,7 +10,8 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py) on nacw/core/dsp/ma
 False alarm, two alternatives, the weaker counts:
   * senders whose bursts have nothing to do with the mains: mains.lattice, the binomial tail of the cycles filled at both edges, times all lattices tried
   * a device that sends every 16.667 ms by a clock of its own: it fits the lattice for nothing. It is excluded by conditions, not by the number: the carrier must stand alone in 1.5 MHz (no packet of
-    Wi-Fi), stay on 2 to 9 ms, cover MIN_WANDER_HZ within that time (a sender on a channel keeps its carrier to 0.1 MHz) and take the same course in every cycle. The bound never says more than CAP.
+    Wi-Fi), stay on 2 to 9 ms, cover MIN_WANDER_HZ within that time (a sender on a channel keeps its carrier to 0.1 MHz) take the same course in every
+    cycle, and be gone in between (a sweep that starts again is not). The bound never says more than CAP.
 No integrity check exists, so this waveform stops at verified. It has not been seen on a recording: the levels and courses it was tried on are its test transmitter's.
 """
 from __future__ import annotations
@@ -25,6 +26,7 @@ from ..base import Verifier
 WAVEFORM_ID = "microwave_oven"
 MIN_WANDER_HZ, MIN_ALIKE = 0.5e6, 0.7
 MIN_CYCLES, MIN_FILLED = 5, 0.5
+MAX_GOES_ON = 0.4
 CAP = -8.0
 
 
@@ -83,6 +85,7 @@ class MicrowaveOvenVerifier(Verifier):
             return self.result(None, evidence=f"no carrier that is switched with the mains ({len(ons)} carriers of 2 to 9 ms)", events=[], search={"cycles": 1, "p": 1.0, "log10_tries": 0.0})
         own = [ons[i] for i in fit.members]
         span, alike = mains.wander(own)
+        still = mains.goes_on(T, b, own)
         P = fit.period_s
         n = len(ons)
         size = {"cycles": fit.cycles, "p": min(0.9, n / fit.cycles * 2 * mains.EDGE_S / P) * min(0.9, 2 * mains.EDGE_S / (min(mains.ON_S[1], P) - mains.ON_S[0])),
@@ -94,7 +97,7 @@ class MicrowaveOvenVerifier(Verifier):
         m = {"on_periods": len(own), "cycles": fit.cycles, "mains_hz": round((0.5 if supply == "inverter" else 1.0) / P, 2), "supply": supply, "on_ms": round(1e3 * float(np.median([o.t1 - o.t0 for o in own])), 2),
              "wander_hz": round(span, -4), "alike": round(alike, 2), "centre_hz": round(fc + float(np.median([np.median(o.f) for o in own])), -4)}
         text = (f"carrier on for {m['on_ms']} ms in {m['on_periods']} of {m['cycles']} {'half ' if supply == 'inverter' else ''}cycles of {m['mains_hz']} Hz, moving {span / 1e6:.1f} MHz each time (alike {alike:.2f})")
-        why = [t for t, bad in (("too few cycles", pfa is None), (f"the carrier stands still ({span / 1e6:.2f} MHz)", span < MIN_WANDER_HZ), (f"its course differs from cycle to cycle ({alike:.2f})", alike < MIN_ALIKE)) if bad]
+        why = [t for t, bad in (("too few cycles", pfa is None), ("the carrier is not switched off", still > MAX_GOES_ON), (f"the carrier stands still ({span / 1e6:.2f} MHz)", span < MIN_WANDER_HZ), (f"its course differs from cycle to cycle ({alike:.2f})", alike < MIN_ALIKE)) if bad]
         if why:
             return self.result(None, evidence="not an oven: " + "; ".join(why) + f" ({text})", measurements=m, events=[], search=size)
         return self.result(pfa, score=float(len(own)), evidence=text + f", log10 Pfa {pfa:.1f}; an oven has no check", measurements=m, handoff={"on_periods": len(own)}, events=ev, search=size)
