@@ -1,7 +1,8 @@
 # The labelled annotation
 
 What `nacw` writes into SigMF metadata: for every detection a soft label, a hard label, or the statement that it is unknown; where that label comes
-from; and the regions the tool adds for emitters it found inside a detector box. Schema version 1.1.0 (1.0.0 had no `packet_here`).
+from; the regions the tool adds for emitters it found inside a detector box; and, since phase 21T, boxes with an emission's own start, stop and band edges in the place of
+detector boxes that are clearly too wide for it. Schema version 1.2.0 (1.1.0 had no tight boxes, 1.0.0 no `packet_here`); a file without them says 1.1.0.
 
 - The definition in code: [`nacw/core/annotation.py`](../nacw/core/annotation.py). Every writer takes its fields from there.
 - The machine-readable schema (JSON Schema): [`nacw/core/annotation_schema.json`](../nacw/core/annotation_schema.json), or `nacw check-annotations --schema`.
@@ -14,7 +15,9 @@ from; and the regions the tool adds for emitters it found inside a detector box.
 | `nacw classify <input>` | one complete `<recording>.sigmf-meta` per recording into `<report folder>/annotated/` (`--out-dir` names another folder). **The input is never changed.** The samples are not copied: the file has the recording's name, so it can be put beside the `.sigmf-data` as it is |
 | `... --in-place` | into the input. Annotated SigMF: its annotations. Snippet folder: every snippet's annotations and the label column of `manifest.csv`; the added regions have no snippet and are left out, with a note. Masks: one annotation per box into the recording's own `.sigmf-meta` |
 | `... --no-write` | reports only |
-| `... --no-added-regions` | the detector's boxes only |
+| `... --no-added-regions` | no regions for emitters and `--split-wide` children |
+| `... --no-tighten` | the detector's boxes as they came: the file of schema 1.1.0, to the byte |
+| `... --tighten-level verified` | a box also gives way to an emission that was verified, not only to a confirmed one (below) |
 | `nacw lookup <input>` | in place, as before (`--no-write`: not) |
 | `nacw argus-follow <folder>` | `labels/<file>.sigmf-meta`, beside the reports |
 
@@ -24,6 +27,8 @@ from; and the regions the tool adds for emitters it found inside a detector box.
   would differ the file is left alone, so `date` in `nacw:run` is the first run that gave these labels.
 - A file is replaced as a whole (temporary file, then rename). Annotations are ordered by `core:sample_start`, unless the detector's were not: then they keep
   their order and the added ones follow.
+- **Tight boxes are the default** of the file in `annotated/`. `--in-place` keeps the detector's boxes, which are the input's own. `lut_boxes.csv` lists the detector's boxes and
+  their labels either way; `lut_tight.csv` the boxes that go out.
 - The `annotation` column of `lut_boxes.csv` counts the input's annotations without the added ones.
 
 ## Reading it
@@ -31,9 +36,11 @@ from; and the regions the tool adds for emitters it found inside a detector box.
 ```python
 import json
 anns = json.load(open("annotated/<recording>.sigmf-meta"))["annotations"]
-boxes = [a for a in anns if a.get("nacw:source") == "detector"]          # what the detector drew, nothing added
+boxes = [a for a in anns if a.get("nacw:source") in ("detector", "tightened", "remainder")]      # every emission once, each as tight as it is known
 hard  = [a for a in boxes if a["nacw:label_type"] == "hard"]
 ```
+
+`nacw.core.annotation.detector_annotations(meta)` gives back what the detector drew, tight boxes undone.
 
 **`nacw:confidence` is not a measured probability.** It orders labels within a level: a best guess has the matcher's score, or a fixed value for a rule (at
 most 0.95); a verified label 0.95 to 0.99 from its false-alarm bound; a confirmed one 1.0. Nobody has measured how often a label with 0.8 is right.
@@ -51,7 +58,7 @@ that is absent has nothing to say.
 | `nacw:level` | `detected`, `candidate`, `verified`, `confirmed` |
 | `nacw:basis` | where the label comes from, one of the words below |
 | `nacw:own_evidence` | true: something decoded or matched inside this region carries the label |
-| `nacw:source` | `detector`: the box came in; `emitter_search`, `split`: added by the tool |
+| `nacw:source` | `detector`: the box came in; `emitter_search`, `split`: added by the tool; `tightened`: an emission's own box, in the place of a detected one that was clearly too wide for it; `remainder`: what is left of such a box |
 | `nacw:confidence` | see above; on every label |
 | `nacw:waveform` | waveform id, from verified up |
 | `nacw:entry` | record of the library. In the live sidecars: the ledger entry |
@@ -67,6 +74,8 @@ that is absent has nothing to say.
 | `nacw:emitters` | emitters whose channel overlaps the box: `waveform`, `label`, `level`, `f_lo`, `f_hi`. Each has a region of its own with the same edges |
 | `nacw:emitter` | on an `emitter_search` region: `part` (row of `lut_emitters.csv`), `fc_hz`, `found_by`, `channels_tried` |
 | `nacw:split` | on a `split` region: `part` (row of `lut_regions.csv`), `of_track` |
+| `nacw:tight` | on a `tightened` or `remainder` region: `part` (row of `lut_tight.csv`), `of` (the detected boxes, by `track` and `box`), `stated` (per axis the emission states: what its extent rests on) or `over_floor_db`. On a detected box that stayed as the parent of tightened ones: `part` and `children` |
+| `nacw:detected` | the detections such a region stands in the place of, as they came in (`index`, `annotation`). Empty where the detected box is still there |
 | `nacw:detections` | `masks:<model>` or `snippets`: the box was no annotation of the recording |
 | `nacw:alternatives` | the records of a tie (band-only look-up; `classify` has them in `nacw:track`) |
 | `nacw:level_text`, `nacw:final`, `nacw:identity` | live sidecars only: the level in the loop's words, no work pending, codes of infrastructure |
@@ -113,6 +122,32 @@ And of wave 3G:
 | `landis_gyr_gridstream_900` | bit rates, frame kinds and lengths, how many frames pass the check, how many networks, how many frames are marked encrypted | addresses, clocks, uptimes, payloads, the check's start value (it names the utility) |
 | `uhf_rfid_gen2_reader_900` | command types and counts, Tari, backscatter link frequency, encoding, session, target, Q | Select masks, handles, acknowledged numbers, access data; tags are not read |
 
+## Tight boxes
+
+A detector box ends on the detector's cells, joins what lies close together and takes in skirts. What was decoded in it is placed to the symbol. So:
+
+- A box is **clearly too wide** for an emission in it when it reaches more than one detector cell beyond it on a side, and by more than a quarter of its duration or half of its bandwidth in all.
+- Such a box gives way to **one `tightened` region per emission** found in it, at least one of which must be confirmed (`--tighten-level verified`: verified). A region has the emission's own start, stop
+  and band edges where its waveform states them (`stated`) and the box's where it does not; the emission's label and level; no decode.
+- **What is left** stays open (`signal`) as `remainder` strips where it holds energy above the noise floor, from the first to the last detector row that does. What is 20 dB or more below
+  an emission beside it (13 dB within half its width) while that one is on is its skirt and no remainder. More than six strips, or strips that are most of the box: the detected box stays as an open parent and lists what was drawn inside it in `nacw:contains`.
+- A box one of its emissions fits is not touched, nor one named by something that has no place in it. A guess or an inherited label tightens nothing.
+
+What each waveform states, with its source, is `extent` in its file under `nacw/stage2_verify/waveforms/`:
+
+| `stated` | time | band |
+|---|---|---|
+| `burst` | first to last sample of the packet, all of it, also where the box held a part | |
+| `frames` | first to last frame found of a transmission, within the box | |
+| `decoded` | | from the frame's own fields or rate |
+| `standard` | | the occupied width of the standard about the measured carrier |
+| `measured` | | the carrier's edges in the averaged spectrum |
+
+`lut_tight.csv` has one row per region that goes out: `part`, `kind` (`box`, `tightened`, `remainder`, `parent`), place, label and level as in `lut_boxes.csv`, `axes`, `time_from`, `band_from`, `boxes`
+(track/box of the detected boxes), `detected_*` (their extent), `children`, `over_floor_db`.
+
+In the live sidecars the detected region always stays, open, as the parent; its `tightened` children follow all detections of the file.
+
 An added emitter region spans the first to the last thing its search found; where a detector's track settled the emitter, that track's boxes; else the
 time searched.
 
@@ -124,7 +159,7 @@ time searched.
 | `decoded_here` | frames decoded inside this region | `own events`, confirmed |
 | `matched_here` | the waveform's signature inside this region | `own events`, verified |
 | `identity_elsewhere` | frames here carry an identity that is confirmed elsewhere in the recording | `identity-linked` |
-| `emission_slice` | an always-on emission verified or confirmed over a span that contains this region | `always-on track`, from verified up |
+| `emission_slice` | an always-on emission verified or confirmed over a span that contains this region | `always-on track`, from verified up; `slice of an emitter` (tightened) |
 | `emitter_inside` | emitters found by the search under the box hold most of its power | `emitters` |
 | `emitter_piece` | the region lies in the band of an always-on emitter | `piece of an emitter`; live: at least half of the region lies in the emitter's band |
 | `channel_entry` | live: what the ledger knows of the channel. From verified up: such signals were found there at another time, of this region nothing is known | (live) |
@@ -148,11 +183,12 @@ time searched.
   confirmed, these samples were not decoded.
 - `packet_here` is an estimate of the live loop, soft, at `verified` or `confirmed`.
 - A bound and integrity bits occur from `verified` up only.
-- An added region always has a label.
+- An added region always has a label, except a `remainder`, which never has one.
+- `nacw:detected` is on `tightened` and `remainder` regions, and only there.
 
 ## The global object
 
-`core:extensions` declares `{"name": "nacw", "version": "1.1.0", "optional": true}`; other entries stay. `nacw:run` holds `schema`, `tool`, `version`, `commit` (when run
+`core:extensions` declares `{"name": "nacw", "version": "1.2.0", "optional": true}`; other entries stay. `nacw:run` holds `schema`, `tool`, `version`, `commit` (when run
 from a checkout; `+`: with changes), `library` (`name`, `records`, `sha256`), `engine`, `options` (those that can change a label) and `date` (UTC). No path
 is in it. Of a receiver profile it says only whether one was named.
 
@@ -196,6 +232,17 @@ Hard (frames in the box passed their checks):
  "nacw:entry": "wifi_2g4", "nacw:payload": "encrypted", "nacw:encryption": "Protected bit set on 2 of 2 MPDUs",
  "nacw:contains": [{"waveform": "bluetooth_classic", "level": "verified", "events": 1}], "nacw:evidence": "2 own PPDUs; confirmed: 64 integrity bits",
  "nacw:box": {"box": 41, "how": "own events", "own_events": 2, "evidence": "2 own PPDUs; confirmed: 64 integrity bits"}}
+```
+
+A tightened region (one packet out of a box four times as long):
+
+```json
+{"core:sample_start": 3004210, "core:sample_count": 37600, "core:freq_lower_edge": 2401475000.0, "core:freq_upper_edge": 2402525000.0,
+ "core:label": "Bluetooth_LE/1M", "nacw:label_type": "hard", "nacw:level": "confirmed", "nacw:confidence": 1.0, "nacw:basis": "decoded_here",
+ "nacw:own_evidence": true, "nacw:source": "tightened", "nacw:log10_pfa": -9.4, "nacw:integrity_bits": 34.0, "nacw:waveform": "bluetooth_le", "nacw:entry": "bluetooth_le",
+ "nacw:tight": {"part": "T7", "of": [{"track": 0, "box": 12}], "stated": {"time": "burst", "band": "standard"}},
+ "nacw:detected": [{"index": 12, "annotation": {"core:sample_start": 2985984, "core:sample_count": 153600, "core:freq_lower_edge": 2400878906.25,
+  "core:freq_upper_edge": 2403320312.5, "core:label": "signal"}}]}
 ```
 
 An added region (a station found under a box that covers several):

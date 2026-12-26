@@ -11,7 +11,7 @@ boxes that goes out:
   * a box that is too wide for everything found in it, at least one emission of which has the level asked for, is replaced by one child per emission. A child has the emission's extents on the
     axes it states and the box's on the others; its label and level are the emission's. An emission reached from two boxes is one child;
   * what is left of the box stays as open `signal` (`remains`): strips beside the children, cut in frequency first and then in time inside a child's band, if at most MAX_PIECES of them hold energy
-    above the floor and they are no more than MOSTLY of the box; else the whole box, marked as the parent of its children. A strip at the floor goes, and is counted;
+    above the floor and they are no more than MOSTLY of the box, each from its first to its last row that does; else the whole box, marked as the parent of its children. A strip at the floor goes, and is counted;
   * every other box stays as it is. In particular a box one of its emissions fits, a box whose name comes from something that is not placed in it, and a box nothing was found in: an inherited
     label and a best guess tighten nothing.
 
@@ -242,12 +242,15 @@ def held(emitters: list) -> list:
             continue
         lo, hi = (e.fc - 0.5 * ex.band_hz, e.fc + 0.5 * ex.band_hz) if ex.band_hz else (e.f_lo, e.f_hi)
         said = ex.band != DECODED or bool(_resource_blocks(e))      # (a carrier whose width no MIB gave: the spectrum's guess at it is no extent)
-        main = e.entry.get("waveforms") or []
-        host = next((o for o in out if o.part.entry.get("id") == e.entry.get("id") and (o.waveform in main) != (e.waveform in main) and overlap(lo, hi, *o.at[2:]) >= 0.9 * (hi - lo)), None)
+        main, parts = e.entry.get("waveforms") or [], set(e.entry.get("coexist") or [])
+        host = next((o for o in out if o.part.entry.get("id") == e.entry.get("id") and o.waveform != e.waveform and overlap(lo, hi, *o.at[2:]) >= 0.9 * (hi - lo)
+                     and (abs(o.part.fc - e.fc) < 50e3 or o.waveform in parts or e.waveform in parts)), None)
         if host is not None:
-            host.label.also.append((e.waveform if host.waveform in main else host.waveform, e.level if host.waveform in main else host.level))
-            if host.waveform not in main and e.waveform in main:      # the station's own waveform speaks for the sidebands beside it
-                host.waveform, host.level, host.label, host.part = e.waveform, e.level, _of_emitter(e, host.label.also), e
+            ranked = [w for w in main if w in (host.waveform, e.waveform)]
+            if ranked and ranked[0] == e.waveform:         # the station's own waveform speaks for the sidebands beside it
+                e, was = host.part, e
+                host.waveform, host.level, host.label, host.part = was.waveform, was.level, _of_emitter(was, host.label.also), was
+            host.label.also.append((e.waveform, e.level))
             continue
         if any(o.waveform == e.waveform and abs(o.part.fc - e.fc) < 50e3 for o in out):
             continue
@@ -326,8 +329,8 @@ def _limit(k: float, tries: int) -> float:
     return max(ABOVE, float(np.interp((LN_FALSE + math.log(max(tries, 1))) / max(k, 1.0), _G, _X)))
 
 
-def energy_in(cum: np.ndarray, floor: np.ndarray, per: int, r0: int, r1: int, c0: int, c1: int, kids: list = ()) -> tuple[bool, float]:
-    """(does this piece hold energy, its mean power over the floor): as a whole, in one of its columns or in one of its rows. cum: sums over rows of the block's cells, one row more; `kids`: the
+def energy_in(cum: np.ndarray, floor: np.ndarray, per: int, r0: int, r1: int, c0: int, c1: int, kids: list = ()) -> tuple[bool, float, tuple | None]:
+    """(does this piece hold energy, its mean power over the floor, the rows from the first to the last that hold some by themselves or None): as a whole, in one of its columns or in one of its rows. cum: sums over rows of the block's cells, one row more; `kids`: the
     children in the block (_children_in), whose skirts are not counted. Two neighbouring bins of a Hann-weighted transform count as one."""
     s = (cum[r1, c0:c1] - cum[r0, c0:c1]) / floor[c0:c1]
     nr, nc = r1 - r0, c1 - c0
@@ -341,7 +344,9 @@ def energy_in(cum: np.ndarray, floor: np.ndarray, per: int, r0: int, r1: int, c0
             s = s - (z - a) * skirt
             rows[a - r0: z - r0] -= skirt.mean()
     col, row = max(1.0, 0.5 * per), max(1.0, 0.5 * per * nc)
-    return bool(s.sum() / (nr * nc) > _limit(nr * row, 1) or (s / nr).max() > _limit(nr * col, nc) or rows.max() > _limit(row, nr)), mean
+    on = np.flatnonzero(rows > _limit(row, nr))
+    span = (r0 + int(on[0]), r0 + int(on[-1]) + 1) if len(on) else None
+    return bool(span is not None or s.sum() / (nr * nc) > _limit(nr * row, 1) or (s / nr).max() > _limit(nr * col, nc)), mean, span
 
 
 # ------------------------------------------------------------------------------------------------ what is left
@@ -495,7 +500,7 @@ def _rest(split: list, of: dict, others: dict, kids: list, iq, st: Counter, db: 
     for b, box, cell, _ in split:
         near = [s for s in spans[bisect.bisect_left(starts, box[0] - longest): bisect.bisect_right(starts, box[1])] if s[1] > box[0] and s[2] < box[3] and s[3] > box[2]]
         asks.append((b, box, cell, near, remains(box, near)))
-    power: dict = {}                                       # (box, strip) -> (energy?, its power over the floor), None: too narrow to tell
+    power: dict = {}                                       # (box, strip) -> (energy?, its power over the floor, from, until), None: too narrow to tell
     if iq is not None:
         by_cell: dict = {}
         for k, a in enumerate(asks):
@@ -511,7 +516,7 @@ def _rest(split: list, of: dict, others: dict, kids: list, iq, st: Counter, db: 
             said = [(s, power.get((k, m))) for m, s in enumerate(strips)]
             st["slivers"] += sum(x is None for _, x in said)
             st["at_the_floor"] += sum(x is not None and not x[0] for _, x in said)
-            keep = [(s, x[1]) for s, x in said if x is not None and x[0]]
+            keep = [((max(s[0], x[2] - cell[0]), min(s[1], x[3] + cell[0]), *s[2:]), x[1]) for s, x in said if x is not None and x[0]]      # (a row of room, and nothing before or after)
             for _, x in said:
                 if x is not None:
                     db["kept" if x[0] else "dropped"].append(round(10 * math.log10(max(x[1], 1e-9)), 2))
@@ -536,7 +541,7 @@ def _counted(held_: list) -> list:
 
 
 def _measure(iq, asks: list, st: Counter) -> dict:
-    """{(box, strip): (does it hold energy, power over the floor)} of the strips of boxes on one grid of cells. A cell a child touches is the child's, and the one beside it (the skirts of its
+    """{(box, strip): (does it hold energy, power over the floor, from when, until when it does)} of the strips of boxes on one grid of cells. A cell a child touches is the child's, and the one beside it (the skirts of its
     transform); a strip of which nothing is left then is a sliver and has no entry. Strips are cut at the detector's frames."""
     cp = CellPower(iq, asks[0][1][0].region)
     todo: dict = {}
@@ -567,14 +572,18 @@ def _measure(iq, asks: list, st: Counter) -> dict:
                 continue
             if key[0] not in here:
                 here[key[0]] = _children_in(cum, f * cp.rows, kids[key[0]], len(g))
-            yes, p = energy_in(cum, cp.floor, cp.per, r0, r1, c0, c1, here[key[0]])
+            yes, p, span = energy_in(cum, cp.floor, cp.per, r0, r1, c0, c1, here[key[0]])
             if not yes and energy_in(cum, cp.floor, cp.per, r0, r1, c0, c1)[0]:
                 st["skirts"] += 1
             was = out.get(key)
             n = r1 - r0
-            out[key] = (yes, p, n) if was is None else (was[0] or yes, (was[1] * was[2] + p * n) / (was[2] + n), was[2] + n)
+            on = (None, None) if not yes else (r0 + f * cp.rows, r1 + f * cp.rows) if span is None else (span[0] + f * cp.rows, span[1] + f * cp.rows)
+            if was is not None:
+                yes, p, n = was[0] or yes, (was[1] * was[2] + p * n) / (was[2] + n), was[2] + n
+                on = (on if was[3] is None else (was[3], was[4] if on[1] is None else on[1]))
+            out[key] = (yes, p, n, *on)
     st["frames_read"] += len(frames)
-    return {k: v[:2] for k, v in out.items()}
+    return {k: (yes, p, a and a * cp.row_s, z and z * cp.row_s) for k, (yes, p, _, a, z) in out.items()}
 
 
 def _children_in(cum: np.ndarray, first: int, kids: list, rows: int) -> list:
