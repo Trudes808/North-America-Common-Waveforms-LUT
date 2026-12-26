@@ -28,19 +28,17 @@ MOST = 32                      # children of one detection
 
 
 def entry_band(e, whole_band: bool = True, parts: tuple = ()) -> tuple[float, float] | None:
-    """The band an entry's emission occupies, None where only a frame of it could say: its carrier as measured, else the standard's width about its channel. `whole_band`: the loop hears all
+    """The band an entry's emission occupies, None where only a frame of it could say: the standard's width about its carrier or channel, else the carrier as measured. `whole_band`: the loop hears all
     of the band; put together from cut-outs, a spectrum ends a carrier where the cut-outs do. `parts`: waveforms held at its centre as parts of it (a station's HD Radio sidebands)."""
     ex = getattr(registry.verifier(e.waveform_id), "extent", None)
     if ex is None or ex.band == NOT_STATED or ex.band == MEASURED and not whole_band:
         return None
-    if e.carrier:
-        if e.waveform_id == "lte_downlink" and not e.identity.get("dl_bandwidth_rb"):      # no MIB: a guess at its width is no extent
-            return None
-        return e.carrier[0] - 0.5 * e.carrier[1], e.carrier[0] + 0.5 * e.carrier[1]
-    if not ex.band_hz:
+    if ex.band_hz:
+        c, w = (e.carrier or e.channel or (e.params.fc_hz,))[0], max([ex.band_hz, *(registry.verifier(x).extent.band_hz for x in parts)])
+        return c - 0.5 * w, c + 0.5 * w
+    if not e.carrier or e.waveform_id == "lte_downlink" and not e.identity.get("dl_bandwidth_rb"):      # (an LTE carrier without its MIB: a guess at its width is no extent)
         return None
-    c, w = e.channel[0] if e.channel else e.params.fc_hz, max([ex.band_hz, *(registry.verifier(x).extent.band_hz for x in parts)])
-    return c - 0.5 * w, c + 0.5 * w
+    return e.carrier[0] - 0.5 * e.carrier[1], e.carrier[0] + 0.5 * e.carrier[1]
 
 
 def _by_place(es: list, bands: list) -> list[tuple[list, list]]:
