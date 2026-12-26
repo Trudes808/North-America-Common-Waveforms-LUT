@@ -34,6 +34,8 @@ def entry_band(e) -> tuple[float, float] | None:
     if ex is None or ex.band == NOT_STATED:
         return None
     if e.carrier:
+        if e.waveform_id == "lte_downlink" and not e.identity.get("dl_bandwidth_rb"):      # no MIB: a guess at its width is no extent
+            return None
         return e.carrier[0] - 0.5 * e.carrier[1], e.carrier[0] + 0.5 * e.carrier[1]
     if not ex.band_hz:
         return None
@@ -63,10 +65,10 @@ class LiveTight:
             if e.window or e.t1 <= e.t0:
                 continue
             a, b, lo, hi = ex.of(e)
-            xs.append((e.t0 if a is None else a, e.t1 if b is None else b, e.f_lo if lo is None else lo, e.f_hi if hi is None else hi, lo is None, e))
+            xs.append((e.t0 if a is None else a, e.t1 if b is None else b, e.f_lo if lo is None else lo, e.f_hi if hi is None else hi, lo is None, e, a is None))
         out = []
         for t0, t1, _, _, evs in _runs_of(xs, ex.time != BURST, ex.join_s if ex.time == FRAMES else 0.0):
-            out.append((t0 + at, t1 + at, float(np.median([x[2] for x in evs])), float(np.median([x[3] for x in evs])), ex.time in (BURST, FRAMES), not any(x[4] for x in evs),
+            out.append((t0 + at, t1 + at, float(np.median([x[2] for x in evs])), float(np.median([x[3] for x in evs])), not all(x[6] for x in evs), not any(x[4] for x in evs),
                         ex.time == BURST, [x[5] for x in evs]))
         return out
 

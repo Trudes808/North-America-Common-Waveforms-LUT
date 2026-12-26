@@ -459,7 +459,8 @@ def packet_events(packets: list[dict], fc: float, f_off: float) -> list:
         sync = p["frame"]
         out.append(span_event(p["t0"], p["t1"], fc + f_off, p["bw"], "LoRa packet", log10_p=float(p["log10_p"]), group=k,
                               stats={"bw": p["bw"], "sf": p["sf"], "windows": int(p["n"]),
-                                     "preamble": int(sync.get("preamble", 0)), "sfd": bool(sync.get("sfd", False))}))
+                                     "preamble": int(sync.get("preamble", 0)), "sfd": bool(sync.get("sfd", False))},
+                              emission=None if sync.get("sfd") else (None, None, fc + f_off - 0.5 * p["bw"], fc + f_off + 0.5 * p["bw"])))      # (symbols alone: no first or last one)
     return out
 
 

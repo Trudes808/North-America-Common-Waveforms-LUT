@@ -27,7 +27,7 @@ import numpy as np
 
 from ..core import registry
 from ..core.backend import to_host
-from ..core.extent import BURST, FRAMES, NOT_STATED, STRETCH
+from ..core.extent import BURST, DECODED, FRAMES, NOT_STATED, STRETCH
 from ..core.tracks import Region
 from ..core.types import Level
 from .boxes import HOW_LINKED, HOW_OWN, BoxLabel, Identities, ResultPool, _judge, _merge_contents
@@ -39,6 +39,9 @@ SAME = 0.5                    # two waveforms' finds that overlap by this much o
 MAX_PIECES = 6                # more strips than this with energy in them: the whole box stays instead
 MOSTLY = 0.5                  # strips with energy that are more of the box than this: it is mostly something else, which a cut at a passing packet would spoil; it stays whole
 ABOVE = 2.0                   # power over the floor (3 dB) that counts as energy in a strip, in one of its columns or in one of its rows
+SKIRT = 0.01                  # of a child's power density (20 dB down) is what transmit masks allow beside it while it is on: its skirt, not something else (IEEE 802.11-2020 17.3.9.3,
+                              # Bluetooth Core vol 6 part A 3.2.2)
+SKIRT_NEAR = 5.0              # ... and so many times that within half its width of its edges, where every spectrum still falls
 LN_FALSE = 16.0               # ... and more than noise averaged as often reaches in e^-16 of the pieces asked about
 LEVELS = {"confirmed": Level.CONFIRMED, "verified": Level.VERIFIED}
 HOW_SLICE = "slice of an emitter"      # a child drawn on an always-on emitter
@@ -58,6 +61,11 @@ class Found:
     label: object = None           # file mode: its BoxLabel; live: its SnippetLabel fields
     part: object = None            # what it was made from
     forms: dict = field(default_factory=dict)      # waveform -> (at, own), where several waveforms were found at one place and none has been chosen yet
+
+    @property
+    def placed(self) -> bool:
+        """Does its waveform state anything of its extent? What does not (an LTE carrier whose MIB was not read) gets no box of its own."""
+        return self.own[0] is not None or self.own[2] is not None
 
     def drawn(self, t0: float, t1: float, f_lo: float, f_hi: float) -> tuple:
         """The box of this emission as found in the box given: its own extents where it states them, that box's where it does not."""
@@ -91,10 +99,11 @@ def lies_in(e: Found, box: tuple, cell: tuple, pieces_of: str = "") -> bool:
 
 
 def wide_for(e: Found, box: tuple, cell: tuple) -> tuple[bool, bool]:
-    """(too long, too wide): is the box clearly larger than the emission in time and in frequency? False on an axis that is not stated."""
+    """(too long, too wide): is the box clearly larger than the emission in time and in frequency? False on an axis that is not stated; of an emission that states nothing the band it is
+    taken to have is asked, so that a box about that one alone is never cut."""
     out = []
     for k, share, c in ((0, SHARE_S, cell[0]), (2, SHARE_HZ, cell[1])):
-        a, b = e.own[k], e.own[k + 1]
+        a, b = e.own[k: k + 2] if e.placed or k == 0 else e.at[k: k + 2]
         if a is None:
             out.append(False)
             continue
@@ -104,10 +113,10 @@ def wide_for(e: Found, box: tuple, cell: tuple) -> tuple[bool, bool]:
 
 
 def replaced_by(found: list, box: tuple, cell: tuple, ask: Level) -> list:
-    """The emissions a box is replaced by: everything found in it, when one of them has the level asked for and the box fits none ([]: it stays)."""
-    if not any(e.level >= ask for e in found) or not all(any(wide_for(e, box, cell)) for e in found):
+    """The emissions a box is replaced by: everything placed in it, when one of them has the level asked for and the box fits none of what was found ([]: it stays)."""
+    if not any(e.placed and e.level >= ask for e in found) or not all(any(wide_for(e, box, cell)) for e in found):
         return []
-    return found
+    return [e for e in found if e.placed]
 
 
 # ------------------------------------------------------------------------------------------------ the emissions of a recording
@@ -144,13 +153,13 @@ class Emissions:
                     if not e.window and e.t1 > e.t0:
                         a, b, lo, hi = ex.of(e)
                         by.setdefault(it.waveform, []).append((e.t0 if a is None else a, e.t1 if b is None else b, e.f_lo if lo is None else lo, e.f_hi if hi is None else hi,
-                                                               lo is None, i, which, e))
+                                                               lo is None, i, which, e, a is None))
         units = []
         for w, xs in by.items():
             ex = registry.verifier(w).extent
             for t0, t1, _, _, evs in _runs_of(xs, ex.time != BURST, ex.join_s if ex.time == FRAMES else 0.0):
                 lo, hi = float(np.median([x[2] for x in evs])), float(np.median([x[3] for x in evs]))
-                timed, placed = ex.time in (BURST, FRAMES), not any(x[4] for x in evs)
+                timed, placed = not all(x[8] for x in evs), not any(x[4] for x in evs)
                 at, own = (t0, t1, lo, hi), (*((t0, t1) if timed else (None, None)), *((lo, hi) if placed else (None, None)))
                 units.append(Found(w, at, own, ex.time == BURST, part=list(evs), forms={w: (at, own)}))
         self.units = self._one_each(units)
@@ -225,14 +234,16 @@ def place(t0: float, t1: float, f_lo: float, f_hi: float, like=None) -> Region:
 def held(emitters: list) -> list:
     """The always-on emitters of the recording: their band is stated, their time is the box's. Those of one record at one centre are parts of one emission (the station; its HD Radio), and one inside the
     band of another of its record (an NB-IoT anchor between a carrier's resource blocks) goes with that one."""
+    from .emitters import _resource_blocks
     out = []
     for e in sorted((e for e in emitters if e.always and e.level >= Level.VERIFIED), key=lambda e: -(e.f_hi - e.f_lo)):
         ex = getattr(registry.verifier(e.waveform), "extent", None)
         if ex is None or ex.band == NOT_STATED:
             continue
         lo, hi = (e.fc - 0.5 * ex.band_hz, e.fc + 0.5 * ex.band_hz) if ex.band_hz else (e.f_lo, e.f_hi)
+        said = ex.band != DECODED or bool(_resource_blocks(e))      # (a carrier whose width no MIB gave: the spectrum's guess at it is no extent)
         main = e.entry.get("waveforms") or []
-        host = next((o for o in out if o.part.entry.get("id") == e.entry.get("id") and (o.waveform in main) != (e.waveform in main) and overlap(lo, hi, *o.own[2:]) >= 0.9 * (hi - lo)), None)
+        host = next((o for o in out if o.part.entry.get("id") == e.entry.get("id") and (o.waveform in main) != (e.waveform in main) and overlap(lo, hi, *o.at[2:]) >= 0.9 * (hi - lo)), None)
         if host is not None:
             host.label.also.append((e.waveform if host.waveform in main else host.waveform, e.level if host.waveform in main else host.level))
             if host.waveform not in main and e.waveform in main:      # the station's own waveform speaks for the sidebands beside it
@@ -240,8 +251,8 @@ def held(emitters: list) -> list:
             continue
         if any(o.waveform == e.waveform and abs(o.part.fc - e.fc) < 50e3 for o in out):
             continue
-        out.append(Found(e.waveform, (-math.inf, math.inf, lo, hi), (None, None, lo, hi), False, e.level, _of_emitter(e, []), e))
-    return sorted(out, key=lambda u: u.own[2])
+        out.append(Found(e.waveform, (-math.inf, math.inf, lo, hi), (None, None, *((lo, hi) if said else (None, None))), False, e.level, _of_emitter(e, []), e))
+    return sorted(out, key=lambda u: u.at[2])
 
 
 def _of_emitter(e, also: list) -> BoxLabel:
@@ -315,15 +326,22 @@ def _limit(k: float, tries: int) -> float:
     return max(ABOVE, float(np.interp((LN_FALSE + math.log(max(tries, 1))) / max(k, 1.0), _G, _X)))
 
 
-def energy_in(cum: np.ndarray, floor: np.ndarray, per: int, r0: int, r1: int, c0: int, c1: int) -> tuple[bool, float]:
-    """(does this piece hold energy, its mean power over the floor): as a whole, in one of its columns or in one of its rows. cum: sums over rows of the block's cells, one row more. Two
-    neighbouring bins of a Hann-weighted transform count as one."""
+def energy_in(cum: np.ndarray, floor: np.ndarray, per: int, r0: int, r1: int, c0: int, c1: int, kids: list = ()) -> tuple[bool, float]:
+    """(does this piece hold energy, its mean power over the floor): as a whole, in one of its columns or in one of its rows. cum: sums over rows of the block's cells, one row more; `kids`: the
+    children in the block (_children_in), whose skirts are not counted. Two neighbouring bins of a Hann-weighted transform count as one."""
     s = (cum[r1, c0:c1] - cum[r0, c0:c1]) / floor[c0:c1]
     nr, nc = r1 - r0, c1 - c0
     mean = float(s.sum()) / (nr * nc)
     rows = (np.diff(cum[r0: r1 + 1, c0:c1], axis=0) / floor[c0:c1]).mean(axis=1)
+    for a, z, lo, hi, density in kids:
+        a, z = max(a, r0), min(z, r1)
+        if z > a:
+            c, near = np.arange(c0, c1) + 0.5, 0.5 * (hi - lo) + 1.0
+            skirt = SKIRT * density / floor[c0:c1] * np.where((c > lo - near) & (c < hi + near), SKIRT_NEAR, 1.0)
+            s = s - (z - a) * skirt
+            rows[a - r0: z - r0] -= skirt.mean()
     col, row = max(1.0, 0.5 * per), max(1.0, 0.5 * per * nc)
-    return bool(mean > _limit(nr * row, 1) or (s / nr).max() > _limit(nr * col, nc) or rows.max() > _limit(row, nr)), mean
+    return bool(s.sum() / (nr * nc) > _limit(nr * row, 1) or (s / nr).max() > _limit(nr * col, nc) or rows.max() > _limit(row, nr)), mean
 
 
 # ------------------------------------------------------------------------------------------------ what is left
@@ -391,6 +409,7 @@ def tighten(boxes: list[BoxLabel], em: Emissions, iq=None, ask: Level = Level.CO
     from .images import ENTRY as IMAGE
     st: Counter = Counter()
     split: list = []                                       # (BoxLabel, box, cell, [Found])
+    others: dict = {}                                      # id of such a box -> what was found in it and cannot be drawn
     out: list = []
     for b in boxes:
         r = b.region
@@ -399,10 +418,11 @@ def tighten(boxes: list[BoxLabel], em: Emissions, iq=None, ask: Level = Level.CO
         found = [] if b.entry == IMAGE else em.in_box(box, cell, pieces_of)
         if b.level >= Level.VERIFIED and b.waveform and b.how in (HOW_OWN, HOW_LINKED):
             found = _joint(b, found, em, box, cell, pieces_of)
-        placed = b.level < Level.VERIFIED or not b.waveform or any(b.waveform in _names(e) for e in found)
+        placed = b.level < Level.VERIFIED or not b.waveform or any(b.waveform in _names(e) for e in found if e.placed)
         new = replaced_by(found, box, cell, ask) if placed else []
         if new:
             split.append((b, box, cell, new))
+            others[id(b)] = [e for e in found if not e.placed]
         else:
             out.append(Piece(BOX, b))
             if any(e.level >= ask for e in found):
@@ -411,7 +431,7 @@ def tighten(boxes: list[BoxLabel], em: Emissions, iq=None, ask: Level = Level.CO
     out += kids
     st.update(boxes=len(boxes), replaced=len(split), divided=sum(len(x[3]) > 1 for x in split), children=len(kids))
     db = {"kept": [], "dropped": []}
-    out += _rest(split, of, kids, iq, st, db)
+    out += _rest(split, of, others, kids, iq, st, db)
     out.sort(key=lambda p: (p.label.region.t0, p.label.region.f_lo, p.kind != PARENT, p.label.region.f_hi))
     for k, p in enumerate(out):
         p.n = k
@@ -465,7 +485,7 @@ def _children(split: list) -> tuple[list, dict]:
     return kids, of
 
 
-def _rest(split: list, of: dict, kids: list, iq, st: Counter, db: dict) -> list:
+def _rest(split: list, of: dict, others: dict, kids: list, iq, st: Counter, db: dict) -> list:
     """What is left of every replaced box: strips that hold energy, the whole box, or nothing."""
     if not split:
         return []
@@ -484,7 +504,7 @@ def _rest(split: list, of: dict, kids: list, iq, st: Counter, db: dict) -> list:
             power.update(_measure(iq, [(k, asks[k]) for k in ks], st))
     out = []
     for k, (b, box, cell, near, strips) in enumerate(asks):
-        names = _merge_contents([(p.label.waveform, p.label.level, 1) for p in of[id(b)]])
+        held_ = [(p.label.waveform, p.label.level) for p in of[id(b)]] + [(e.waveform, e.level) for e in others[id(b)]]
         if iq is None:
             keep, whole = [], True
         else:
@@ -498,14 +518,21 @@ def _rest(split: list, of: dict, kids: list, iq, st: Counter, db: dict) -> list:
             whole = len(keep) > MAX_PIECES or sum(area(s) for s, _ in keep) > MOSTLY * area(box)
         if whole:
             st["parents_kept"] += 1
-            out.append(Piece(PARENT, BoxLabel(b.region, b.track, b.box, contains=[(w, lv, sum(p.label.waveform == w for p in of[id(b)])) for w, lv, _ in names],
+            out.append(Piece(PARENT, BoxLabel(b.region, b.track, b.box, contains=_counted(held_),
                                               evidence=f"what was found in it has boxes of its own ({len(of[id(b)])})"), [b]))
             continue
         st["remainders"] += len(keep)
         for (a, z, lo, hi), p in keep:
-            out.append(Piece(REMAINDER, BoxLabel(place(a, z, lo, hi, b.region), b.track, b.box, evidence="left of a detected box; holds energy above the floor"), [b],
+            in_it = [(e.waveform, e.level) for e in others[id(b)] if overlap(lo, hi, *e.at[2:]) >= LIES_IN * (e.at[3] - e.at[2])]
+            out.append(Piece(REMAINDER, BoxLabel(place(a, z, lo, hi, b.region), b.track, b.box, contains=_counted(in_it), evidence="left of a detected box; holds energy above the floor"), [b],
                              db=round(10 * math.log10(max(p, 1e-9)), 1)))
     return out
+
+
+def _counted(held_: list) -> list:
+    """[(waveform, level)] as a box's `contains`: [(waveform, best level, how many)], best first."""
+    n = Counter(w for w, _ in held_)
+    return [(w, lv, n[w]) for w, lv, _ in _merge_contents([(w, lv, 1) for w, lv in held_])]
 
 
 def _measure(iq, asks: list, st: Counter) -> dict:
@@ -528,20 +555,38 @@ def _measure(iq, asks: list, st: Counter) -> dict:
     if not frames:
         return {}
     cp.learn_floor(frames)
+    kids = {k: [(near_[0] / cp.row_s, near_[1] / cp.row_s, (near_[2] - cp.lo) / cp.col_hz, (near_[3] - cp.lo) / cp.col_hz) for near_ in near] for k, (_, _, _, near, _) in asks}
     out: dict = {}
     for f in frames:
         g = cp.grid(f)
         cum = np.concatenate([np.zeros((1, cp.cols)), np.cumsum(g, axis=0)])
+        here: dict = {}                                    # box -> its children in this frame
         for key, r0, r1, c0, c1 in todo[f]:
             r1 = min(r1, len(g))
             if r1 <= r0:
                 continue
-            yes, p = energy_in(cum, cp.floor, cp.per, r0, r1, c0, c1)
+            if key[0] not in here:
+                here[key[0]] = _children_in(cum, f * cp.rows, kids[key[0]], len(g))
+            yes, p = energy_in(cum, cp.floor, cp.per, r0, r1, c0, c1, here[key[0]])
+            if not yes and energy_in(cum, cp.floor, cp.per, r0, r1, c0, c1)[0]:
+                st["skirts"] += 1
             was = out.get(key)
             n = r1 - r0
             out[key] = (yes, p, n) if was is None else (was[0] or yes, (was[1] * was[2] + p * n) / (was[2] + n), was[2] + n)
     st["frames_read"] += len(frames)
     return {k: v[:2] for k, v in out.items()}
+
+
+def _children_in(cum: np.ndarray, first: int, kids: list, rows: int) -> list:
+    """The children [(rows from, to, columns from, to)] on in a frame that begins at row `first`, in its own rows, each with its mean power in a cell."""
+    out = []
+    for a, b, lo, hi in kids:
+        r0, r1 = max(int(math.floor(a)) - first, 0), min(int(math.ceil(b)) - first, rows)
+        c0 = min(max(int(round(lo)), 0), cum.shape[1] - 1)
+        c1 = min(max(int(round(hi)), c0 + 1), cum.shape[1])
+        if r1 > r0:
+            out.append((r0, r1, lo, hi, float(cum[r1, c0:c1].sum() - cum[r0, c0:c1].sum()) / ((r1 - r0) * (c1 - c0))))
+    return out
 
 
 def _inner(x: float, beside: bool, way: int) -> int:
