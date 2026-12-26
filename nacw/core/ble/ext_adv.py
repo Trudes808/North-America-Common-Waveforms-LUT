@@ -64,16 +64,16 @@ END_S = 20e-6                               # the packet ends within this of its
 
 
 def header_log10_p(phy: str) -> float:
-    """A header of an allowed type whose length ends the packet with its burst: the chance on random bits, and the choice whether to count it."""
+    """A header of an allowed type whose length ends the packet with its burst: the chance on random bits."""
     rate = 2e6 if phy == "2M" else 1e6
-    return math.log10(len(TYPES) / 16 * (int(2 * END_S * rate / 8) + 1) / 256 * 2)
+    return math.log10(len(TYPES) / 16 * (int(2 * END_S * rate / 8) + 1) / 256)
 
 
 def term(h: dict) -> float:
     """log10 p of a packet as it was found."""
     if h["phy"] == "Coded":
         return log10_p("Coded", h["n_err"])
-    return log10_p(h["phy"], h["n_err"]) + math.log10(MAX_ERR[h["phy"]] + 1) + (header_log10_p(h["phy"]) if h.get("header") else math.log10(2))
+    return log10_p(h["phy"], h["n_err"]) + math.log10(MAX_ERR[h["phy"]] + 1) + header_log10_p(h["phy"])
 
 
 def windows(st: pk.State, row: int, primary: bool) -> int:
@@ -84,7 +84,7 @@ def windows(st: pk.State, row: int, primary: bool) -> int:
 
 
 def search(st: pk.State, channels: list) -> list[list[dict]]:
-    """Per row the packets, by time: {phy, mode, sample, n_err, burst}. On a primary channel only LE Coded: the legacy packets there are bluetooth_le's."""
+    """Per row the packets, by time: {phy, mode, sample, n_err, burst}. An uncoded one counts only with a header of an allowed type that ends it with its burst. On a primary channel only LE Coded: the legacy packets there are bluetooth_le's."""
     p = patterns()
     out: list = [[] for _ in channels]
     for phy in ("1M", "2M", "Coded"):
@@ -100,6 +100,7 @@ def search(st: pk.State, channels: list) -> list[list[dict]]:
         b = (np.nan_to_num(v) > 0).astype(np.uint8) ^ whitening(channels[r])[:16]
         end = h["sample"] / st.fs + (len(p[h["phy"]]) + 40 + 8 * _bits_value(b[8:])) / (2e6 if h["phy"] == "2M" else 1e6)
         h["header"] = _bits_value(b[:4]) in TYPES and abs(end - st.end[r][h["burst"]] / st.fs) <= END_S
+    out = [[h for h in hs if h.get("header", True)] for hs in out]                       # a legacy packet's header, whitened for a primary channel, does not fit
     for hs in out:
         hs.sort(key=lambda h: (h["sample"], h["phy"]))
     return out
