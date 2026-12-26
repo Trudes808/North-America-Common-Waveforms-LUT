@@ -383,6 +383,8 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
         ver, dem = registry.verifier(w), registry.demodulator(w)
         cs = [f for f in channels if abs(f - capiq.fc) + 0.5 * ver.bandwidth_hz <= 0.49 * capiq.rate
               and (any(a <= f <= b for a, b in regs) or w in UNBOXED and any(a < channels[-1] and b > channels[0] for a, b in regs))]
+        if w == "microwave_oven" and not cs and ver.bandwidth_hz <= 0.98 * capiq.rate and any(a < channels[-1] and b > channels[0] for a, b in regs):
+            cs = [capiq.fc]                                   # it has no channels: a look too narrow for one of the three cuts is searched whole
         for i in range(0, len(cs), PULSED_AT_ONCE):
             here = cs[i: i + PULSED_AT_ONCE]
             with blas_threads(1), stage_engine.stage_scope():
