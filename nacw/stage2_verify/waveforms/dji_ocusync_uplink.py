@@ -6,6 +6,7 @@ root is another one in each generation (nacw/core/uas/ocusync.py). The symbol is
 False alarm: (1 - rho)^(D - 1) of the best symbol, D the independent carriers its window really holds (up to 65), times every sample, symbol and offset. 72 carriers are few, so:
   * the root is measured on the best symbol and has to be this one within ROOT_SLACK: LTE's uplink reference symbols of six blocks have length 71, and one of their roots lies 0.1 beside;
   * a weak fit is refused where a clean sequence of another root stands within one symbol of it (`another_chirp`);
+  * the carriers just outside the hop have to be empty: the downlink of generation 2 has all but the same sequence and goes on there;
   * the second reference symbol of the hop is looked for where the generation has it. It is reported, not counted: noise that repeats at that distance would come back there.
 """
 from __future__ import annotations
@@ -24,6 +25,7 @@ WAVEFORM_ID = "dji_ocusync_uplink"
 KEEP = -9.0
 ROOT_SLACK = 0.06
 CHECKED = 8
+BESIDE = 0.5                           # the carriers just outside a hop hold at most 1 - BESIDE x rho of the power of those inside (1 - rho when it is noise)
 CLEAR_RHO = 0.7                        # below it a window may hold a piece of another sequence
 
 
@@ -66,6 +68,14 @@ def search(X, nv, fs: float) -> list:
             if (asked[h.k] <= CHECKED or h.rho < CLEAR_RHO) and not _own_root(h, bank):      # a strong fit after CHECKED of its kind is taken as they were
                 continue
             got.append((h, p))
+        # the 20 MHz downlink of generation 2 has all but the same sequence (822 / 1201 = 0.6844, 50 / 73 = 0.6849): seen through a hop's channel it fits, but it goes on beside it
+        io = [oc.beside(h.snip[bank.pre:], bank.n, bank.half, bank.guard) + (1 - BESIDE * h.rho,) for h, _ in got]
+        got = [(g, q) for g, q in zip(got, io) if g[0].rho < 0.5 or q[0] <= q[1] * q[2]]                    # one by one where a symbol stands well above the noise
+        for k in {g[0].k for g, _ in got}:                                                                  # and all weaker ones of a kind together
+            weak = [q for g, q in got if g[0].k == k and g[0].rho < 0.5]
+            if weak and sum(q[0] for q in weak) > sum(q[1] * q[2] for q in weak):
+                got = [(g, q) for g, q in got if g[0].k != k or g[0].rho >= 0.5]
+        got = [g for g, _ in got]
         out.append(([h for h, _ in got], [p for _, p in got]))
     return out
 

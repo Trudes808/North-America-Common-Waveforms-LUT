@@ -34,13 +34,13 @@ def link_of(waveform: str, variant: str) -> str | None:
 
 
 def one(job: tuple) -> dict:
-    path, cond, folder, index, wifi = job
+    path, cond, folder, index, wifi, backend = job
     from nacw.core import registry
     from nacw.core.capture import CaptureIQ
     from nacw.core.types import Emission, Level
     from nacw.pipeline import emitters as em
     from nacw.pipeline.confidence import ladder
-    cap = CaptureIQ(Path(path), "cf32_le", RATE, CENTRE, backend="numpy")
+    cap = CaptureIQ(Path(path), "cf32_le", RATE, CENTRE, backend=backend)
     region = SimpleNamespace(f_lo=CENTRE - 0.49 * RATE, f_hi=CENTRE + 0.49 * RATE)
     entry = {"id": "drone_link_ofdm", "label": "Drone_control_video_OFDM", "freq_ranges_hz": [[2400e6, 2483.5e6]]}
     found = [(e.waveform, e.level.name.lower(), e.variant, round(e.fc / 1e6, 1), round(e.log10_pfa)) for e in em._pulsed(cap, [SimpleNamespace(regions=[region])], {w: [entry] for w in IDS}, None)]
@@ -96,6 +96,7 @@ def main(argv=None) -> int:
     ap.add_argument("--index", nargs="+", type=int, default=[1])
     ap.add_argument("--no-wifi", action="store_true", help="leave the Wi-Fi ids out")
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--backend", choices=["numpy", "cupy"], default="numpy", help="cupy: one file after another in this process, on the device engine")
     ap.add_argument("--out")
     ap.add_argument("--table", nargs="+")
     a = ap.parse_args(argv)
@@ -106,7 +107,14 @@ def main(argv=None) -> int:
     for cond in a.condition:
         for d in sorted((Path(a.root) / cond).iterdir()):
             files = sorted(d.glob("*.dat"))
-            jobs += [(str(files[i]), cond, d.name, i, not a.no_wifi) for i in a.index if i < len(files) and (not a.folder or d.name in a.folder)]
+            jobs += [(str(files[i]), cond, d.name, i, not a.no_wifi, a.backend) for i in a.index if i < len(files) and (not a.folder or d.name in a.folder)]
+    if a.backend == "cupy":
+        from nacw.core.stage_engine import engine, stage_scope
+        with open(a.out, "a") as f, engine("device"), stage_scope():
+            for j in jobs:
+                f.write(json.dumps(one(j)) + "\n")
+                f.flush()
+        return 0
     from multiprocessing import get_context
     with open(a.out, "a") as f, get_context("spawn").Pool(a.jobs, maxtasksperchild=4) as pool:
         for r in pool.imap_unordered(one, jobs):

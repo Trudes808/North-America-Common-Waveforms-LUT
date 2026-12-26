@@ -52,6 +52,8 @@ class Bank:
     post: int = 0
     level: bool = False               # bring the 100 kHz pieces of the band to one level (module notes)
 
+    guard: int = 0                    # carriers beyond `half` that the kept samples still hold (the search does not see them)
+
     @property
     def n(self) -> int:
         return self.symbols.shape[1]
@@ -198,8 +200,14 @@ def search_rows(X, nv, fs: float, bank: Bank, max_hits: int = 64, spacing: int |
         H = bank.spectra(m, xp)
         for i in range(0, len(plan), step):
             part = plan[i: i + step]
-            S = _band_spectrum(_gather(X, nv, part, xp), m, fs, bank.fs, bank.band, bank.level, xp)
+            S = _band_spectrum(_gather(X, nv, part, xp), m, fs, bank.fs, bank.band + bank.guard * bank.fs / N, bank.level, xp)
             F = fft_of(S)
+            wide = None
+            if bank.guard:
+                wide = S
+                S = S.copy()
+                cut = int(bank.band / bank.fs * m)
+                S[:, cut + 1: m - cut] = 0
             y = F.ifft(S, axis=1)
             c = xp.concatenate([xp.zeros((len(part), 1)), xp.cumsum((y.real ** 2 + y.imag ** 2).astype(xp.float64), axis=1)], axis=1)
             e = c[:, N:] - c[:, :-N]
@@ -233,6 +241,7 @@ def search_rows(X, nv, fs: float, bank: Bank, max_hits: int = 64, spacing: int |
                 L = bank.pre + N + bank.post
                 idx = np.array([k[3] - bank.pre for k in keep])[:, None] + np.arange(L)
                 ok = (idx >= 0) & (idx < m)
+                y = y if wide is None else F.ifft(wide, axis=1)
                 w = to_host(y[xp.asarray(np.array([k[2] for k in keep]))[:, None], xp.asarray(np.clip(idx, 0, m - 1))]) * ok
                 for k, z in zip(keep, w):
                     found[k[0]].append(Hit(k[1], k[4] // nf, bank.offsets_hz[k[4] % nf], min(k[5], 1.0), z))

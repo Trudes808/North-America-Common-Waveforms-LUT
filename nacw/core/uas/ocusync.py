@@ -29,6 +29,7 @@ UL_PARTNER = {1: (5 * 137.0, 6 * 137.0), 2: (5 * 400.0 / 3,), 3: (6 * 137.0,)}  
 UL_SYMBOL = {1: 137.0, 2: 400.0 / 3, 3: 137.0}
 DL_HALF = 300                          # the carriers searched: the middle 9 MHz of the 18, so that a cut of 10 MHz will do
 UL_HALF = 36
+UL_GUARD = 7                           # carriers looked at on each side of a hop: nothing of it is there
 DL_CHANNELS_HZ = tuple(2402.5e6 + 2e6 * k for k in range(39))
 UL_CHANNELS_HZ = tuple(2401.5e6 + 2e6 * k for k in range(41))
 
@@ -50,7 +51,7 @@ def downlink_bank() -> Bank:
 @lru_cache(maxsize=None)
 def uplink_bank() -> Bank:
     n = 128
-    return Bank("ocusync_ul", n * SCS, np.array([reference(UL_LENGTH, u, UL_HALF, n) for u in UL_ROOTS.values()]), tuple(UL_ROOTS), UL_HALF, offsets_hz=(-5e3, 0.0, 5e3), min_rho=0.28, pre=840, post=840, level=True)
+    return Bank("ocusync_ul", n * SCS, np.array([reference(UL_LENGTH, u, UL_HALF, n) for u in UL_ROOTS.values()]), tuple(UL_ROOTS), UL_HALF, offsets_hz=(-5e3, 0.0, 5e3), min_rho=0.28, pre=840, post=840, level=True, guard=UL_GUARD)
 
 
 def root_error(carriers: np.ndarray, length: int, root: int, span: float = 0.6, steps: int = 49) -> float:
@@ -84,3 +85,10 @@ def another_chirp(z: np.ndarray, pre: int, n: int, half: int, length: int, root:
     i = int(np.abs(m).argmax())
     off = (np.angle(m[i]) / (2 * np.pi) + root / length + 0.5) % 1.0 - 0.5
     return bool(abs(m[i]) > 0.6 and abs(off) * length > 0.5)
+
+
+def beside(z: np.ndarray, n: int, half: int, guard: int) -> tuple[float, float]:
+    """(mean power of the carriers half + 2 .. half + guard on both sides, mean power of the used ones) of one window."""
+    X = np.abs(np.fft.fft(z[:n])) ** 2
+    out = np.concatenate([X[half + 2: half + guard + 1], X[n - half - guard: n - half - 1]])
+    return float(out.mean()), float(np.concatenate([X[1: half + 1], X[n - half:]]).mean())

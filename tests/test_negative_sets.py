@@ -173,6 +173,13 @@ HARD_FAST = [
     ("landis_gyr_gridstream_900", "spur comb", 30.0, (0, 1)), ("landis_gyr_gridstream_900", "chirp", 30.0, (0, 1)),
     ("uhf_rfid_gen2_reader_900", "OOK", 30.0, (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "pulses", 30.0, (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "tone", 30.0, (0, 1)), ("uhf_rfid_gen2_reader_900", "spur comb", 30.0, (0, 1)), ("uhf_rfid_gen2_reader_900", "AM", 30.0, (0, 1)),
     ("uhf_rfid_gen2_reader_900", "periodic noise", 10.0, (0, 1)),
+    # wave 3J: sweeps (a Zadoff-Chu sequence is one), repetition, lines and other carriers beside the aircraft links
+    ("dji_ocusync_link", "chirp", 30.0, (0, 1, 2)), ("dji_ocusync_link", "periodic noise", 10.0, (0, 1, 2)), ("dji_ocusync_link", "spur comb", 30.0, (0, 1)),
+    ("dji_ocusync_uplink", "chirp", 30.0, (0, 1, 2)), ("dji_ocusync_uplink", "periodic noise", 10.0, (0, 1, 2)), ("dji_ocusync_uplink", "spread-spectrum clock", 30.0, (0, 1)), ("dji_ocusync_uplink", "GFSK", 30.0, (0, 1)),
+    ("dji_droneid_ocusync", "chirp", 30.0, (0, 1, 2)), ("dji_droneid_ocusync", "periodic noise", 10.0, (0, 1)),
+    ("dji_lightbridge_link", "periodic noise", 10.0, (0, 1, 2)), ("dji_lightbridge_link", "GFSK", 30.0, (0, 1)), ("dji_lightbridge_link", "spur comb", 30.0, (0, 1)),
+    ("dji_lightbridge_uplink", "GFSK", 30.0, (0, 1, 2)), ("dji_lightbridge_uplink", "periodic noise", 10.0, (0, 1, 2)), ("dji_lightbridge_uplink", "tone", 30.0, (0, 1)), ("dji_lightbridge_uplink", "spur comb", 30.0, (0, 1)),
+    ("dji_lightbridge_uplink", "constant", 10.0, (0, 1)), ("expresslrs_2g4", "chirp", 30.0, (0, 1, 2)), ("expresslrs_900", "chirp", 30.0, (0, 1, 2)), ("expresslrs_2g4", "periodic noise", 10.0, (0, 1)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -212,7 +219,16 @@ FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81
                ("landis_gyr_gridstream_900", "pocsag", (0, 1)), ("pocsag", "landis_gyr_gridstream_900", (0, 1)),
                ("landis_gyr_gridstream_900", "flex", (0, 1)), ("flex", "landis_gyr_gridstream_900", (0, 1)),
                ("uhf_rfid_gen2_reader_900", "itron_ert", (0, 1, 2)), ("itron_ert", "uhf_rfid_gen2_reader_900", (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "lora_us915", (0,)), ("lora_us915", "uhf_rfid_gen2_reader_900", (0, 1)), ("uhf_rfid_gen2_reader_900", "landis_gyr_gridstream_900", (0,)),
-               ("landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", (0, 1)), ("zwave_908", "uhf_rfid_gen2_reader_900", (0,)), ("wisun_sun_fsk_900", "uhf_rfid_gen2_reader_900", (0,)), ("ism900_fhss_beacon_a", "uhf_rfid_gen2_reader_900", (0,)), ("ssr_mode_ac_reply_1090", "uhf_rfid_gen2_reader_900", (0, 1)), ("dme", "uhf_rfid_gen2_reader_900", (0,))]
+               ("landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", (0, 1)), ("zwave_908", "uhf_rfid_gen2_reader_900", (0,)), ("wisun_sun_fsk_900", "uhf_rfid_gen2_reader_900", (0,)), ("ism900_fhss_beacon_a", "uhf_rfid_gen2_reader_900", (0,)), ("ssr_mode_ac_reply_1090", "uhf_rfid_gen2_reader_900", (0, 1)), ("dme", "uhf_rfid_gen2_reader_900", (0,)),
+               # wave 3J: the OFDM families of the same numerology or clock, Wi-Fi, Bluetooth, LoRa and the new ids among themselves, both ways
+               ("dji_ocusync_link", "lte_downlink", (0, 1)), ("dji_ocusync_link", "nr_fr1_dl", (0, 1)), ("dji_ocusync_link", "wifi_ofdm_80211ag", (0, 1)), ("dji_ocusync_link", "dji_droneid_ocusync", (0, 1)), ("dji_ocusync_link", "dji_lightbridge_link", (0,)),
+               ("dji_ocusync_uplink", "lte_ul", (0, 1, 2)), ("dji_ocusync_uplink", "lte_downlink", (0, 1)), ("dji_ocusync_uplink", "nr_ul", (0, 1)), ("dji_ocusync_uplink", "bluetooth_classic", (0, 1)), ("dji_ocusync_uplink", "dji_lightbridge_uplink", (0, 1)),
+               ("dji_ocusync_uplink", "dji_ocusync_link", (0, 1)), ("dji_droneid_ocusync", "lte_downlink", (0, 1)), ("dji_droneid_ocusync", "dji_ocusync_link", (0, 1)), ("dji_droneid_ocusync", "wifi_ofdm_80211ag", (0,)),
+               ("dji_lightbridge_link", "lte_downlink", (0,)), ("dji_lightbridge_link", "dji_ocusync_link", (0, 1)), ("dji_lightbridge_uplink", "bluetooth_classic", (0, 1, 2)), ("dji_lightbridge_uplink", "bluetooth_le", (0, 1)),
+               ("dji_lightbridge_uplink", "dji_lightbridge_link", (0, 1, 2)), ("dji_lightbridge_uplink", "dji_ocusync_uplink", (0, 1)), ("dji_lightbridge_uplink", "ieee802154_oqpsk", (0, 1)), ("dji_lightbridge_uplink", "lte_ul", (0,)),
+               ("wifi_ofdm_5mhz", "wifi_ofdm_80211ag", (0, 1)), ("wifi_ofdm_80211ag", "wifi_ofdm_5mhz", (0, 1)), ("wifi_ofdm_5mhz", "dji_ocusync_uplink", (0,)), ("expresslrs_2g4", "bluetooth_classic", (0,)), ("expresslrs_2g4", "lora_us915", (0, 1)),
+               ("expresslrs_900", "lora_us915", (0, 1, 2)), ("lora_us915", "expresslrs_2g4", (0, 1)), ("lte_downlink", "dji_ocusync_link", (0, 1)), ("lte_ul", "dji_ocusync_uplink", (0, 1)), ("nr_fr1_dl", "dji_ocusync_link", (0,)), ("nr_ul", "dji_ocusync_uplink", (0,)),
+               ("wifi_ofdm_80211ag", "dji_ocusync_link", (0,)), ("bluetooth_classic", "dji_ocusync_uplink", (0,)), ("ieee802154_oqpsk", "dji_lightbridge_uplink", (0,)), ("bluetooth_le", "dji_lightbridge_uplink", (0,)), ("nbiot", "dji_ocusync_uplink", (0,))]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 
