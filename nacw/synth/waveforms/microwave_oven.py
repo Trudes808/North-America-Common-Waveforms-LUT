@@ -21,9 +21,10 @@ class MicrowaveOvenSynth(Synth):
     confirm_expected = False
     verify_min_snr_db = 15.0
     supply: str | None = None
+    mode: str | None = None            # as `supply` (a scene that asks for one oven over its whole length)
 
     def frames(self, rng):
-        supply = self.supply or str(rng.choice(["transformer", "inverter"]))
+        supply = self.supply or self.mode or str(rng.choice(["transformer", "inverter"]))
         n = int(self.duration_s * self.fs)
         t = np.arange(n) / self.fs
         hz = 60.0 + float(rng.uniform(-0.04, 0.04))

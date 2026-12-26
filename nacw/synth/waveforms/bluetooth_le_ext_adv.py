@@ -56,10 +56,12 @@ class BluetoothLeExtAdvSynth(Synth):
     max_f_off_hz = 60e3
     max_t_off_s = 1e-3
     phy: str | None = None
+    mode: int | None = None            # the channel index (a scene puts the emission on that channel)
 
     def frames(self, rng):
         phy = self.phy or str(rng.choice(PHYS))
-        ch = int(rng.integers(0, 37)) if not phy.startswith("Coded") else int(rng.integers(0, 40))
+        ch = int(rng.integers(0, 37 if not phy.startswith("Coded") else 40))
+        ch = ch if self.mode is None else int(self.mode)
         buf, t, n = np.zeros(int(self.duration_s * self.fs), dtype=np.complex64), 0.5e-3, 0
         rate = 2e6 if phy == "2M" else 1e6
         size = int(rng.integers(10, 60))

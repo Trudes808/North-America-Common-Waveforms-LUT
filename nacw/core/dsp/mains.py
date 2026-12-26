@@ -1,7 +1,7 @@
 """A strong carrier that the mains switch on and off and pull in frequency (a magnetron), in one wide cut, on NumPy or CuPy.
 
-    T = track_rows(X, fs)          # rows X (B, N) of one length: per 70 us frame the strongest 1.5 MHz of the band: level over the floor, share of the frame's power in it, frequency
-    ons = on_periods(T, b)         # the stretches of 2 to 9 ms in which that carrier stands alone
+    T = track_rows(X, fs)          # rows X (B, N) of one length: per 70 us frame the strongest 1.5 MHz of the band: level over the floor, its share of the 7.5 MHz around it, frequency
+    ons = on_periods(T, b)         # the stretches of 2 to 9 ms in which one such carrier goes on without a jump, packets of others across it left out
     fit = lattice(ons, T, b)       # the largest set of them that begin and end at one place in each cycle of a supply of 60 Hz +- 0.2 Hz (or in each half cycle)
 
 The transforms run on the backend, one read brings three numbers a frame to the host.
@@ -16,8 +16,9 @@ import numpy as np
 from ..backend import to_host, xp_of
 
 FRAME_S, BIN_HZ, LINE_HZ = 70e-6, 120e3, 1.5e6
-ON_DB, ALONE = 7.0, 0.55                      # the line over the noise in its own width, and its share of what the frame holds above the noise
-ON_S, GAP_S = (2.0e-3, 9.0e-3), 0.35e-3       # published: at most 8 ms of a cycle (transformer), a half cycle less 1 to 2 ms (inverter)
+ON_DB, ALONE = 7.0, 0.55                      # the line over the noise in its own width, and its share of what stands above the noise around it
+AROUND = 5                                    # ... of so many times its own width around it
+ON_S, GAP_S, SLEW_HZ = (2.0e-3, 9.0e-3), 0.8e-3, 0.7e6       # a carrier goes on across a gap, and moves this much from frame to frame at most; published: at most 8 ms of a cycle (transformer), a half cycle less 1 to 2 ms (inverter)
 MAINS_HZ, TOL_HZ, STEPS = 60.0, 0.2, 17
 EDGE_S = 0.4e-3                               # an edge belongs to the lattice within this
 CHUNK = 4096                                  # frames transformed at once
@@ -26,7 +27,7 @@ CHUNK = 4096                                  # frames transformed at once
 @dataclass
 class Track:
     db: np.ndarray                 # (B, F) level of the strongest line over the noise in its width (dB)
-    alone: np.ndarray              # (B, F) its share of the frame's power above the noise
+    alone: np.ndarray              # (B, F) its share of the power above the noise around it
     f: np.ndarray                  # (B, F) its frequency (Hz from the centre)
     dt: float
 
@@ -62,34 +63,39 @@ def track_rows(X, fs: float) -> Track:
         q = P / xp.maximum(fl, 1e-30) - 1.0
         c = xp.zeros((F, len(order) + 1), dtype=xp.float32)
         c[:, 1:] = xp.cumsum(q, axis=1)
-        s = c[:, k:] - c[:, :-k]
-        i = xp.argmax(s, axis=1)
-        top = s[xp.arange(F), i]
-        out.append(xp.stack([top / k, top / xp.maximum(xp.maximum(q, 0).sum(axis=1), 1e-9), i.astype(xp.float32)]))
+        i = xp.argmax(c[:, 3:] - c[:, :-3], axis=1) + 1                          # the strongest 3 bins: the line itself, not any window that holds it
+        r, n_ = xp.arange(F), len(order)
+        span = lambda h: (xp.maximum(i - h, 0), xp.minimum(i + h + 1, n_))  # noqa: E731
+        lo, hi = span(k // 2)
+        top = c[r, hi] - c[r, lo]
+        c[:, 1:] = xp.cumsum(xp.maximum(q, 0), axis=1)
+        lo, hi = span(k * AROUND // 2)
+        out.append(xp.stack([top / k, top / xp.maximum(c[r, hi] - c[r, lo], 1e-9), i.astype(xp.float32)]))
     h = to_host(xp.stack(out)).astype(np.float64) if out else np.zeros((0, 3, 0))
-    f = np.sort(np.fft.fftfreq(n))[np.abs(np.sort(np.fft.fftfreq(n))) <= 0.42] * fs
-    centre = 0.5 * (f[: len(f) - k + 1] + f[k - 1:])
-    return Track(10 * np.log10(np.maximum(h[:, 0], 1e-6)), h[:, 1], centre[h[:, 2].astype(int)], n * m / fs)
+    return Track(10 * np.log10(np.maximum(h[:, 0], 1e-6)), h[:, 1], (np.fft.fftfreq(n)[order] * fs)[h[:, 2].astype(int)], n * m / fs)
 
 
 def on_periods(T: Track, b: int) -> list[On]:
-    on = (T.db[b] >= ON_DB) & (T.alone[b] >= ALONE)
-    e = np.flatnonzero(np.diff(np.concatenate([[0], on.astype(np.int8), [0]])))
-    s, t = e[0::2], e[1::2]
-    if len(s) == 0:
-        return []
-    g = int(GAP_S / T.dt)
-    j = np.flatnonzero(s[1:] - t[:-1] > g)
-    s, t = np.concatenate([s[:1], s[1:][j]]), np.concatenate([t[:-1][j], t[-1:]])
+    """Frames that hold a lone carrier, strung together where the carrier goes on from the last one: within GAP_S and SLEW_HZ of it."""
+    on = np.flatnonzero((T.db[b] >= ON_DB) & (T.alone[b] >= ALONE))
+    gap, open_, done = int(GAP_S / T.dt) + 1, [], []
+    for i in on.tolist():
+        f = float(T.f[b][i])
+        done += [c for c in open_ if i - c[0][-1] > gap]
+        open_ = [c for c in open_ if i - c[0][-1] <= gap]
+        near = [c for c in open_ if abs(f - c[1][-1]) <= SLEW_HZ * (1 + 0.25 * (i - c[0][-1] - 1))]
+        if near:
+            c = min(near, key=lambda c: abs(f - c[1][-1]))
+            c[0].append(i)
+            c[1].append(f)
+        else:
+            open_.append(([i], [f]))
     out = []
-    for a, z in zip(s, t):
-        d = (z - a) * T.dt
-        if not ON_S[0] <= d <= ON_S[1] or on[a:z].mean() < 0.7:
-            continue
-        k = np.flatnonzero(on[a:z]) + a
-        f = np.interp(np.linspace(a, z - 1, 24), k, T.f[b][k])
-        out.append(On(a * T.dt, z * T.dt, f))
-    return out
+    for k, f in done + open_:
+        d = (k[-1] + 1 - k[0]) * T.dt
+        if ON_S[0] <= d <= ON_S[1] and len(k) >= 0.5 * (k[-1] + 1 - k[0]):
+            out.append(On(k[0] * T.dt, (k[-1] + 1) * T.dt, np.interp(np.linspace(k[0], k[-1], 24), k, f)))
+    return sorted(out, key=lambda o: o.t0)
 
 
 @dataclass
@@ -130,6 +136,10 @@ def lattice(ons: list[On], seconds: float) -> Fit:
                 lp = min(0.0, _tail(cycles - 1, k - 1, p) + math.log10(len(ons) * STEPS * 2))
                 if lp < best.log10_p or (lp == best.log10_p and k > len(best.members)):
                     best = Fit(T, np.flatnonzero(hit).tolist(), cycles, lp)
+    if best.members:                                                     # the period those members have
+        m = np.array(best.members)
+        c = np.round((a[m] - a[m[0]]) / best.period_s)
+        best.period_s = float(np.polyfit(c, 0.5 * (a[m] + z[m]), 1)[0]) if len(set(c)) > 2 else best.period_s
     return best
 
 

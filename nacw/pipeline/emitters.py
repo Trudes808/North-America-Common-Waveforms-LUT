@@ -721,7 +721,7 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
             by_wave.setdefault(w, []).append(e)
     pulsed: dict = {}
     for e in library["entries"]:                             # their bursts leave no column covered: any box will do
-        for w in e.get("waveforms") or []:
+        for w in list(e.get("waveforms") or []) + list(e.get("coexist_rare") or []):
             if w in PULSED and e.get("kind") != "cross_track":
                 pulsed.setdefault(w, []).append(e)
     found: list[Emitter] = _pulsed(capiq, tracks, pulsed, pool)
