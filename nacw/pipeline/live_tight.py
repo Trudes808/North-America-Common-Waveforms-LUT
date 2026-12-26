@@ -21,7 +21,6 @@ from ..core.extent import BURST, FRAMES, MEASURED, NOT_STATED, STRETCH
 from ..core.types import Level
 from .attribution import restrict_demod
 from .confidence import ladder
-from .emitters import ALWAYS
 from .live_basis import PACKET, SAMPLES, of_place
 from .tighten import LEVELS, Found, _runs_of, lies_in, overlap, replaced_by
 
@@ -42,6 +41,18 @@ def entry_band(e, whole_band: bool = True, parts: tuple = ()) -> tuple[float, fl
         return None
     c, w = e.channel[0] if e.channel else e.params.fc_hz, max([ex.band_hz, *(registry.verifier(x).extent.band_hz for x in parts)])
     return c - 0.5 * w, c + 0.5 * w
+
+
+def _by_place(es: list, bands: list) -> list[tuple[list, list]]:
+    """[(entries, bands)]: entries on one place, which explain a detection equally, together; stations and channels beside each other apart."""
+    out: list = []
+    for e, b in sorted(zip(es, bands), key=lambda x: x[1]):
+        if out and b[0] < max(x[1] for x in out[-1][1]):
+            out[-1][0].append(e)
+            out[-1][1].append(b)
+        else:
+            out.append(([e], [b]))
+    return out
 
 
 class LiveTight:
@@ -153,8 +164,7 @@ class LiveTight:
         if sure and not own and not any(e.eid in by_packets for e in sure):
             bands = [self._band_of(e) for e in sure]
             if all(b is not None for b in bands):
-                apart = all(e.carrier or e.waveform_id in ALWAYS for e in sure)
-                for es_, bs in ([([e], [b]) for e, b in zip(sure, bands)] if apart else [(sure, bands)]):
+                for es_, bs in _by_place(sure, bands):
                     text = lab.label if len(es_) == len(sure) else "~" + es_[0].label
                     lo, hi = min(b[0] for b in bs), max(b[1] for b in bs)
                     add((-math.inf, math.inf, lo, hi, False, True, False), text, min(e.level for e in es_), es_[0], of_place(es_, lo, hi))

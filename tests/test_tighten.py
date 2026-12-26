@@ -426,6 +426,19 @@ def test_the_live_label_carries_the_same_children(live):
     assert live.tight_of(1) == []
 
 
+def test_two_held_channels_that_name_a_live_box(live):
+    """Beside each other they are two emissions; on one place, two names for one."""
+    held_entry(live, "A", "p25_phase1_lsm", 851.0e6, width=12.5e3)
+    held_entry(live, "B", "p25_phase1_lsm", 851.1e6, width=12.5e3)
+    held_entry(live, "C", "bluetooth_le", 2426e6)
+    held_entry(live, "D", "bluetooth_classic", 2426e6)
+    detection(live, 1, 0.0, 0.01, 850.9e6, 851.4e6, label="~P25", status="explained", entry_level="confirmed", explained_by=["A", "B"])
+    detection(live, 2, 0.0, 0.01, 2424e6, 2428e6, label="~C|D", status="explained", entry_level="confirmed", explained_by=["C", "D"])
+    assert [(k["label"], round(0.5 * (k["f_lo"] + k["f_hi"]))) for k in live.tight_of(1)] == [("~A", 851000000), ("~B", 851100000)]
+    k, = live.tight_of(2)
+    assert k["label"] == "~C|D" and round(k["f_hi"] - k["f_lo"]) == 1050000
+
+
 def test_a_live_box_over_two_carriers(live):
     held_entry(live, "C", "lte_downlink", 2137.5e6, carrier=(2137.5e6, 13.5e6)).identity["dl_bandwidth_rb"] = 75
     held_entry(live, "D", "lte_downlink", 2150e6, carrier=(2150e6, 9e6)).identity["dl_bandwidth_rb"] = 50
