@@ -437,6 +437,10 @@ def test_two_held_channels_that_name_a_live_box(live):
     assert [(k["label"], round(0.5 * (k["f_lo"] + k["f_hi"]))) for k in live.tight_of(1)] == [("~A", 851000000), ("~B", 851100000)]
     k, = live.tight_of(2)
     assert k["label"] == "~C|D" and round(k["f_hi"] - k["f_lo"]) == 1050000
+    held_entry(live, "E", "bluetooth_classic", 2430e6)      # of two hop channels one sent the packet, and which is not known: one emission, somewhere in both
+    detection(live, 3, 0.0, 0.01, 2418e6, 2434e6, label="~D|E", status="explained", entry_level="confirmed", explained_by=["D", "E"])
+    k, = live.tight_of(3)
+    assert k["label"] == "~D|E" and (k["f_lo"], k["f_hi"]) == (2425.5e6, 2430.5e6)
 
 
 def test_a_live_box_over_two_carriers(live):

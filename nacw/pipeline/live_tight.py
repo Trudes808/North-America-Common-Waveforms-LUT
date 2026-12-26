@@ -162,7 +162,10 @@ class LiveTight:
         if sure and not own and not any(e.eid in by_packets for e in sure):
             bands = [self._band_of(e) for e in sure]
             if all(b is not None for b in bands):
-                for es_, bs in _by_place(sure, bands):
+                groups = _by_place(sure, bands)
+                if len(groups) > 1 and any(registry.verifier(e.waveform_id).extent.time == BURST for e in sure):      # one of them sent a packet here, and which is not known
+                    groups = [(sure, bands)]
+                for es_, bs in groups:
                     text = lab.label if len(es_) == len(sure) else "~" + es_[0].label
                     lo, hi = min(b[0] for b in bs), max(b[1] for b in bs)
                     add((-math.inf, math.inf, lo, hi, False, True, False), text, min(e.level for e in es_), es_[0], of_place(es_, lo, hi))
