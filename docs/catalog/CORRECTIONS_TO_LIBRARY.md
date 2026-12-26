@@ -15,66 +15,68 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 | Library entry | In the library | Rejects | Mislabels | Adds | Text |
 |---|---|---|---|---|---|
-| [`gps_l1`](#gps_l1) | yes | 1 | 0 | 1 | 1 |
-| [`cbrs_3550`](#cbrs_3550) | yes | 1 | 0 | 0 | 0 |
-| [`cell_2500_tdd`](#cell_2500_tdd) | yes | 1 | 0 | 0 | 0 |
-| [`cell_700_dl`](#cell_700_dl) | yes | 1 | 0 | 0 | 0 |
-| [`cell_aws_dl`](#cell_aws_dl) | yes | 1 | 0 | 0 | 0 |
-| [`cell_aws_ul`](#cell_aws_ul) | yes | 1 | 0 | 0 | 0 |
-| [`cell_cband_tdd`](#cell_cband_tdd) | yes | 1 | 0 | 0 | 1 |
-| [`ssr_adsb_1090`](#ssr_adsb_1090) | yes | 1 | 0 | 0 | 1 |
-| [`lmr_800_trunked`](#lmr_800_trunked) | yes | 1 | 0 | 0 | 0 |
-| [`lmr_vhf_high`](#lmr_vhf_high) | yes | 1 | 0 | 0 | 0 |
-| [`wifi_5g`](#wifi_5g) | yes | 1 | 0 | 0 | 1 |
-| [`bluetooth_le`](#bluetooth_le) | yes | 2 | 0 | 0 | 0 |
-| [`air_band_voice`](#air_band_voice) | yes | 1 | 0 | 0 | 0 |
-| [`wifi_6e`](#wifi_6e) | yes | 1 | 0 | 0 | 1 |
-| [`iridium`](#iridium) | yes | 2 | 0 | 0 | 1 |
-| [`sirius_xm`](#sirius_xm) | yes | 2 | 0 | 0 | 0 |
-| [`lora_us915`](#lora_us915) | yes | 1 | 0 | 0 | 1 |
-| [`atsc3_tv`](#atsc3_tv) | yes | 2 | 0 | 0 | 0 |
-| [`radiosonde_403`](#radiosonde_403) | yes | 1 | 1 | 0 | 0 |
-| [`ssr_interrogation_1030`](#ssr_interrogation_1030) | yes | 1 | 0 | 0 | 1 |
-| [`l_band_radar`](#l_band_radar) | yes | 4 | 1 | 0 | 1 |
-| [`s_band_radar`](#s_band_radar) | yes | 2 | 0 | 0 | 1 |
-| [`amateur_2m`](#amateur_2m) | yes | 1 | 0 | 1 | 0 |
-| [`dme_tacan`](#dme_tacan) | yes | 1 | 1 | 0 | 1 |
-| [`wwv_time_signal`](#wwv_time_signal) | yes | 1 | 0 | 0 | 0 |
-| [`amateur_70cm`](#amateur_70cm) | yes | 1 | 0 | 1 | 1 |
-| [`drone_link_ofdm`](#drone_link_ofdm) | yes | 1 | 0 | 1 | 0 |
-| [`shortwave_broadcast_hf`](#shortwave_broadcast_hf) | yes | 1 | 1 | 0 | 0 |
-| [`radio_altimeter_4200`](#radio_altimeter_4200) | yes | 3 | 0 | 0 | 1 |
-| [`ais`](#ais) | yes | 2 | 0 | 0 | 2 |
-| [`vhf_satellite_137`](#vhf_satellite_137) | yes | 2 | 1 | 0 | 1 |
-| [`inmarsat_l_band`](#inmarsat_l_band) | yes | 1 | 1 | 0 | 1 |
-| [`tdwr_5600`](#tdwr_5600) | yes | 1 | 0 | 0 | 2 |
-| [`vdl2_136975`](#vdl2_136975) | yes | 1 | 1 | 0 | 0 |
-| [`wireless_mic_uhf`](#wireless_mic_uhf) | yes | 2 | 0 | 0 | 0 |
-| [`cb_radio_27mhz`](#cb_radio_27mhz) | yes | 1 | 0 | 0 | 0 |
-| [`dect_6_0`](#dect_6_0) | yes | 1 | 0 | 1 | 0 |
-| [`zwave_908`](#zwave_908) | yes | 1 | 0 | 0 | 0 |
-| [`cell_850_dl`](#cell_850_dl) | yes | 0 | 1 | 0 | 0 |
-| [`vor_ils_nav`](#vor_ils_nav) | yes | 0 | 1 | 1 | 0 |
-| [`ism_900_generic`](#ism_900_generic) | yes | 0 | 2 | 1 | 0 |
-| [`ism_2g4_proprietary_gfsk`](#ism_2g4_proprietary_gfsk) | yes | 0 | 2 | 0 | 0 |
-| [`microwave_oven`](#microwave_oven) | yes | 0 | 1 | 0 | 1 |
-| [`ism_remotes_300_400`](#ism_remotes_300_400) | yes | 0 | 1 | 0 | 0 |
-| [`laa_5g`](#laa_5g) | yes | 0 | 1 | 0 | 0 |
-| [`cell_1900_dl`](#cell_1900_dl) | yes | 0 | 0 | 0 | 1 |
-| [`fm_broadcast`](#fm_broadcast) | yes | 0 | 0 | 0 | 1 |
-| [`atsc_tv_uhf`](#atsc_tv_uhf) | yes | 0 | 0 | 0 | 1 |
-| [`am_broadcast`](#am_broadcast) | yes | 0 | 0 | 0 | 1 |
-| [`frs_gmrs`](#frs_gmrs) | yes | 0 | 0 | 0 | 1 |
-| [`uat_978`](#uat_978) | yes | 0 | 0 | 0 | 1 |
-| [`acars_vhf`](#acars_vhf) | yes | 0 | 0 | 0 | 1 |
-| [`paging_929`](#paging_929) | yes | 0 | 0 | 0 | 1 |
-| [`ism_433`](#ism_433) | yes | 0 | 0 | 0 | 1 |
-| [`analog_video_fpv`](#analog_video_fpv) | yes | 0 | 0 | 0 | 1 |
-| [`wmts_608`](#wmts_608) | yes | 0 | 0 | 0 | 1 |
+| [`gps_l1`](#gps_l1) | no | 1 | 0 | 1 | 1 |
+| [`cbrs_3550`](#cbrs_3550) | no | 1 | 0 | 0 | 0 |
+| [`cell_2500_tdd`](#cell_2500_tdd) | no | 1 | 0 | 0 | 0 |
+| [`cell_700_dl`](#cell_700_dl) | no | 1 | 0 | 0 | 0 |
+| [`cell_aws_dl`](#cell_aws_dl) | no | 1 | 0 | 0 | 0 |
+| [`cell_aws_ul`](#cell_aws_ul) | no | 1 | 0 | 0 | 0 |
+| [`cell_cband_tdd`](#cell_cband_tdd) | no | 1 | 0 | 0 | 1 |
+| [`ssr_adsb_1090`](#ssr_adsb_1090) | no | 1 | 0 | 0 | 1 |
+| [`lmr_800_trunked`](#lmr_800_trunked) | no | 1 | 0 | 0 | 0 |
+| [`lmr_vhf_high`](#lmr_vhf_high) | no | 1 | 0 | 0 | 0 |
+| [`wifi_5g`](#wifi_5g) | no | 1 | 0 | 0 | 1 |
+| [`bluetooth_le`](#bluetooth_le) | no | 2 | 0 | 0 | 0 |
+| [`air_band_voice`](#air_band_voice) | no | 1 | 0 | 0 | 0 |
+| [`wifi_6e`](#wifi_6e) | no | 1 | 0 | 0 | 1 |
+| [`iridium`](#iridium) | no | 2 | 0 | 0 | 1 |
+| [`sirius_xm`](#sirius_xm) | no | 2 | 0 | 0 | 0 |
+| [`lora_us915`](#lora_us915) | no | 1 | 0 | 0 | 1 |
+| [`atsc3_tv`](#atsc3_tv) | no | 2 | 0 | 0 | 0 |
+| [`radiosonde_403`](#radiosonde_403) | no | 1 | 1 | 0 | 0 |
+| [`ssr_interrogation_1030`](#ssr_interrogation_1030) | no | 1 | 0 | 0 | 1 |
+| [`l_band_radar`](#l_band_radar) | no | 4 | 1 | 0 | 1 |
+| [`s_band_radar`](#s_band_radar) | no | 2 | 0 | 0 | 1 |
+| [`amateur_2m`](#amateur_2m) | no | 1 | 0 | 1 | 0 |
+| [`dme_tacan`](#dme_tacan) | no | 1 | 1 | 0 | 1 |
+| [`wwv_time_signal`](#wwv_time_signal) | no | 1 | 0 | 0 | 0 |
+| [`amateur_70cm`](#amateur_70cm) | no | 1 | 0 | 1 | 1 |
+| [`drone_link_ofdm`](#drone_link_ofdm) | no | 1 | 0 | 1 | 0 |
+| [`shortwave_broadcast_hf`](#shortwave_broadcast_hf) | no | 1 | 1 | 0 | 0 |
+| [`radio_altimeter_4200`](#radio_altimeter_4200) | no | 3 | 0 | 0 | 1 |
+| [`ais`](#ais) | no | 2 | 0 | 0 | 2 |
+| [`vhf_satellite_137`](#vhf_satellite_137) | no | 2 | 1 | 0 | 1 |
+| [`inmarsat_l_band`](#inmarsat_l_band) | no | 1 | 1 | 0 | 1 |
+| [`tdwr_5600`](#tdwr_5600) | no | 1 | 0 | 0 | 2 |
+| [`vdl2_136975`](#vdl2_136975) | no | 1 | 1 | 0 | 0 |
+| [`wireless_mic_uhf`](#wireless_mic_uhf) | no | 2 | 0 | 0 | 0 |
+| [`cb_radio_27mhz`](#cb_radio_27mhz) | no | 1 | 0 | 0 | 0 |
+| [`dect_6_0`](#dect_6_0) | no | 1 | 0 | 1 | 0 |
+| [`zwave_908`](#zwave_908) | no | 1 | 0 | 0 | 0 |
+| [`cell_850_dl`](#cell_850_dl) | no | 0 | 1 | 0 | 0 |
+| [`vor_ils_nav`](#vor_ils_nav) | no | 0 | 1 | 1 | 0 |
+| [`ism_900_generic`](#ism_900_generic) | no | 0 | 2 | 1 | 0 |
+| [`ism_2g4_proprietary_gfsk`](#ism_2g4_proprietary_gfsk) | no | 0 | 2 | 0 | 0 |
+| [`microwave_oven`](#microwave_oven) | no | 0 | 1 | 0 | 1 |
+| [`ism_remotes_300_400`](#ism_remotes_300_400) | no | 0 | 1 | 0 | 0 |
+| [`laa_5g`](#laa_5g) | no | 0 | 1 | 0 | 0 |
+| [`cell_1900_dl`](#cell_1900_dl) | no | 0 | 0 | 0 | 1 |
 | [`cellular`](#cellular) | no | 0 | 0 | 0 | 1 |
+| [`fm_broadcast`](#fm_broadcast) | no | 0 | 0 | 0 | 1 |
+| [`atsc_tv_uhf`](#atsc_tv_uhf) | no | 0 | 0 | 0 | 1 |
+| [`am_broadcast`](#am_broadcast) | no | 0 | 0 | 0 | 1 |
+| [`frs_gmrs`](#frs_gmrs) | no | 0 | 0 | 0 | 1 |
+| [`uat_978`](#uat_978) | no | 0 | 0 | 0 | 1 |
+| [`acars_vhf`](#acars_vhf) | no | 0 | 0 | 0 | 1 |
+| [`paging_929`](#paging_929) | no | 0 | 0 | 0 | 1 |
+| [`ism_433`](#ism_433) | no | 0 | 0 | 0 | 1 |
+| [`analog_video_fpv`](#analog_video_fpv) | no | 0 | 0 | 0 | 1 |
+| [`wmts_608`](#wmts_608) | no | 0 | 0 | 0 | 1 |
 | [`regulatory_notes.part15_249`](#regulatory_notespart15_249) | no | 0 | 0 | 0 | 1 |
 
 ## gps_l1
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -84,11 +86,15 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## cbrs_3550
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | source (deployment patterns) | deployment: TDD patterns DDDSU (2.5 ms) or DDDSUUDDDD (5 ms) | LTE band 48: CBRS Alliance mandatory UL/DL configuration 1 (DSUUDDSUUD) or 2 (DSUDDDSUDD), both 5 ms switch periodicity, with phase sync; NR n48 aligned to those; PAL only in 3550-3650, GAA 3550-3700 (47 CFR 96.11) | <https://oregon.chapters.comsoc.org/wp-content/uploads/sites/71/2021/01/CBRS-Standards-and-Commercialization-Rao-Yallapragada-Sept-15_2020.pdf> | 04 corrections to existing |
 
 ## cell_2500_tdd
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -96,11 +102,15 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## cell_700_dl
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | common_ota_waveforms_manifest_usa.yaml freq_ranges_hz | \[\[728.0e6, 757.0e6\], \[758.0e6, 768.0e6\]\] | \[\[717.0e6, 728.0e6\], \[728.0e6, 757.0e6\], \[757.0e6, 768.0e6\]\]: add 717-728 MHz (band 29 / n29 supplemental downlink, AT&T D block and EchoStar E block) and 757-758 (band 103 A block); band 12 DL starts at 729 MHz (band 85 at 728) | <https://www.etsi.org/deliver/etsi_ts/136100_136199/136101/19.06.00_60/ts_136101v190600p.pdf> (Table 5.5-1: band 29 DL 717-728, band 103 757-758 / 787-788) | 04 corrections to existing |
 
 ## cell_aws_dl
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -108,11 +118,15 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## cell_aws_ul
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | freq_ranges_hz | \[\[1710.0e6, 1780.0e6\]\] | \[\[1695.0e6, 1710.0e6\], \[1710.0e6, 1780.0e6\]\]: band 70 / n70 uplink (unpaired AWS-3, EchoStar -> SpaceX) and AWS-3 Auction 113 (2026-06) licences in 1695-1710 | <https://www.etsi.org/deliver/etsi_ts/136100_136199/136101/19.06.00_60/ts_136101v190600p.pdf> (band 70 UL 1695-1710) | 04 corrections to existing |
 
 ## cell_cband_tdd
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -121,6 +135,8 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## ssr_adsb_1090
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | manifest channel_tolerance_hz / library source 'SSR replies at 1090 +-1 MHz' | 1.2e6 for all replies | +-1 MHz applies to Mode S replies only (3.1.2.2.1); Mode A/C replies may be 1090 +-3 MHz (3.1.1.2.2): the mode_ac variant needs channel_tolerance_hz 3.0e6 / freq range 1087-1093 MHz | <https://www.caam.gov.my/wp-content/uploads/2021/07/CAD-10-VOL-IV-Aeronautical-Telecommunication-Surveillance-and-Collision-Avoidance-Systems.pdf> | 02 corrections to existing |
@@ -128,17 +144,23 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## lmr_800_trunked
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | manifest variant modulation (fsk vs psk) (`lmr_800_trunked / public_safety_700 (variant p25)`) | (see the record's note) | The library should label this by framing (P25), not by modulation class: the stage-1 measurement returns psk / linear envelope on these channels while the manifest variant says fsk. | record '03/p25_phase1_lsm' notes | 03 record notes |
 
 ## lmr_vhf_high
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | descriptor mod_index (`lmr_vhf_high / lmr_uhf_450 / lmr_800_trunked (variant nxdn)`) | (see the record's note) | Correction for the existing library: mod_index 0.875 only holds for the 2400 sym/s mode; the 4800 sym/s mode deviates +-2400 Hz (index 1.0). | record '03/nxdn' notes | 03 record notes |
 
 ## wifi_5g
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -147,6 +169,8 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## bluetooth_le
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | descriptor.deviation_hz | {peak_min: 200e3, peak_max: 320e3} | {peak_min: 185e3, peak_max: 550e3} (LE 1M minimum 185 kHz; LE 2M nominal +-500 kHz with minimum 370 kHz, so a 320 kHz ceiling rejects every LE 2M packet; split per variant if needed) | <https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-60/out/en/low-energy-controller/physical-layer-specification.html> | 05 corrections to existing |
@@ -154,11 +178,15 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## air_band_voice
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | modulation note (manifest) | AM DSB voice, 25 kHz channels (8.33 kHz spacing not used in the US) | 25 kHz for ATC in the NAS; 8.33 kHz is permitted optionally for aeronautical enroute (company) stations and flight test (87.137 note 17; 87.263(a)(1) allows 8.33 or 25 kHz assignments in 128.8125-132.125 / 136.4875-137 MHz); offset-carrier enroute systems up to +-8 kHz from the channel centre (87.263(a)(2)) | <https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=87> | 02 corrections to existing |
 
 ## wifi_6e
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -166,6 +194,8 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 | **4** text | source (6 GHz rules) | U-NII-5..8 5925-7125 MHz | add device classes: LPI (5 dBm/MHz, 30 dBm), standard power + fixed client under AFC in U-NII-5 / U-NII-7 (23 dBm/MHz, 36 dBm), VLP (-5 dBm/MHz, 14 dBm, outdoors allowed), geofenced variable power AP (11 dBm/MHz, 24 dBm, U-NII-5 / U-NII-7); channel 2 at 5935 MHz; PSC = channel mod 16 = 5 | <https://www.ecfr.gov/current/title-47/part-15/section-15.407> | 05 corrections to existing |
 
 ## iridium
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -175,12 +205,16 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## sirius_xm
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | channel_centers_hz (manifest) | \[2322.293e6, 2326.25e6, 2330.207e6, 2333.4725e6, 2338.75e6, 2344.0275e6\] | keep 2326.25e6 and 2338.75e6 (centres of the repeater blocks 2324.1-2328.4 and 2336.2-2341.3 MHz); the four satellite centres are unconfirmed (XM has four \~1.8 MHz satellite carriers, not two) | <https://docs.fcc.gov/public/attachments/FCC-07-215A1.pdf> | 01 corrections to existing |
 | **1** rejects | synth.symbol_rate_hz | 1.64e6 (single value) | Sirius-band satellite carriers 3.7584e6 (derived from US 9,036,720); 1.64e6 only for the XM band and unconfirmed | <https://patents.google.com/patent/US9036720> | 01 corrections to existing |
 
 ## lora_us915
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -189,12 +223,16 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## atsc3_tv
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | descriptor.ofdm.cp_s | \[27.8e-6, 55.6e-6, 83.3e-6, 111.1e-6, 166.7e-6, 222.2e-6, 277.8e-6, 333.3e-6, 388.9e-6, 444.4e-6, 527.8e-6\] | \[27.78e-6, 55.56e-6, 74.07e-6, 111.11e-6, 148.15e-6, 222.22e-6, 296.30e-6, 351.85e-6, 444.44e-6, 527.78e-6, 592.59e-6, 703.70e-6\] (GI1-GI12 = 192 ... 4864 samples at 6.912 MSa/s) | <https://github.com/drmpeg/gr-atsc3/blob/master/include/atsc3/atsc3_config.h> | 01 corrections to existing |
 | **1** rejects | timing.period_s (frame length) | 50-250 ms | frame length is signalled (time-aligned frames in 5 ms units); 100-250 ms typical on US stations, longer allowed (upper bound not confirmed) | <https://github.com/drmpeg/gr-atsc3/blob/master/lib/bootstrap_cc_impl.cc> | 01 corrections to existing |
 
 ## radiosonde_403
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -203,12 +241,16 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## ssr_interrogation_1030
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | descriptor.timing.pulse_s | {min: 0.6e-6, max: 1.0e-6} | 0.8 +- 0.1 us covers P1 / P2 / P3 / P5 / S1 / short P4, but the long P4 is 1.6 us (retired 2020) and P6 is a 16.25 / 30.25 +- 0.25 us DPSK pulse (Table 3-1); widen max or add a P6 pulse class | <https://www.caam.gov.my/wp-content/uploads/2021/07/CAD-10-VOL-IV-Aeronautical-Telecommunication-Surveillance-and-Collision-Avoidance-Systems.pdf> | 02 corrections to existing |
 | **4** text | source text | spacing ... 5 us (Mode S P1-P2) | Mode S P1-P2 = 2.0 +- 0.05 us, P2 leading edge to the P6 sync phase reversal 2.75 us, P6 rises 1.25 us before the SPR (Annex 10 Vol IV 3.1.2.1.5.2.4); the descriptor's pri_s 2.0e-6 is already right | <https://www.caam.gov.my/wp-content/uploads/2021/07/CAD-10-VOL-IV-Aeronautical-Telecommunication-Surveillance-and-Collision-Avoidance-Systems.pdf> | 02 corrections to existing |
 
 ## l_band_radar
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -221,6 +263,8 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## s_band_radar
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | descriptor.timing.duty.max | 0.05 | 0.0934 (ASR-11 maximum duty 9.34 %) | <https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1464-2-201502-I!!PDF-E.pdf> | 02 corrections to existing |
@@ -229,12 +273,16 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## amateur_2m
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | name / bandwidth_hz / descriptor.envelope / variants | name says 'SSB/CW 144.1-144.3'; bandwidth_hz.min 2.0e3; envelope constant; no weak-signal variant | CW from 144.0 (EME CW 144.00-144.05, general CW 144.05-144.10), weak-signal SSB 144.10-144.30 (calling 144.200), beacons 144.275-144.300, digital weak-signal defaults FT8 144.174, FT4 144.170, MSK144 144.150, Q65 144.180, WSPR 144.489 MHz. Add a weak_signal variant: modulation \[ssb, cw, fsk\], envelope linear (SSB) / constant (FSK), bandwidth 6 Hz (WSPR) - 2.8 kHz; the present min 2 kHz and constant envelope reject all of these | <http://www.arrl.org/band-plan> ; <https://github.com/WSJTX/wsjtx> (models/FrequencyList.cpp); 47 CFR 97.305(c)(4)(iii) (phone / data from 144.1 MHz) | 03 corrections to existing |
 | **3** adds | decode | \[p25, dmr\] | add aprs / ax25 (144.390 MHz Bell 202 AFSK is the single most frequent 2 m emitter) and the amateur digital-voice decoders (dstar, ysf, m17) | <https://en.wikipedia.org/wiki/Automatic_Packet_Reporting_System> | 03 corrections to existing |
 
 ## dme_tacan
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -244,11 +292,15 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## wwv_time_signal
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | freq_ranges_hz (manifest) / source | 2.5, 5, 10, 15, 20 MHz | add 25 MHz (WWV, 2.5 kW, back on air since 2014); WWVH uses 2.5 / 5 / 10 / 15 MHz only | <https://www.nist.gov/pml/time-and-frequency-division/time-distribution/radio-station-wwv> | 01 corrections to existing |
 
 ## amateur_70cm
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -258,6 +310,8 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## drone_link_ofdm
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | bandwidth_hz | {min 8.0e6, nominal 10.0e6, max 40.0e6} | min 1.4e6 (narrow FHSS uplink and 3 MHz modes exist), nominal 10.0e6, max 40.0e6 | <https://raw.githubusercontent.com/tmbinc/random/master/dji/ocusync2/README.md> | 05 corrections to existing |
@@ -265,12 +319,16 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## shortwave_broadcast_hf
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | freq_ranges_hz | includes \[7.2e6, 7.45e6\]; lacks 18.9-19.02 and 25.67-26.1 MHz | \[7.3e6, 7.4e6\] for Region 2 broadcasting (foreign stations still audible in 7.2-7.3 / 7.4-7.45 MHz); add \[18.9e6, 19.02e6\] and \[25.67e6, 26.1e6\] | <https://www.ecfr.gov/current/title-47/section-73.702> | 01 corrections to existing |
 | **2** mislabels | freq_ranges_hz / band_exclusive | \[7.2e6, 7.45e6\] with band_exclusive: true | 7.2-7.3 MHz is part of the US 40 m amateur phone band (Region 2 40 m = 7.000-7.300 MHz, phone 7.125-7.300) shared with Region 1 / 3 international broadcasting; start this range at 7.3e6 or mark 7.2-7.3 MHz as non-exclusive (amateur SSB and broadcast AM both present) | <https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=97> (97.301, 97.305(c)(3)(vii), 97.303(i)) | 03 corrections to existing |
 
 ## radio_altimeter_4200
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -281,6 +339,8 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## ais
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | descriptor.timing.burst_s.min | 20.0e-3 | 16.0e-3 (msg 27 uses only 160 bits, about 17 ms, of its slot) | <https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1371-5-201402-S!!PDF-E.pdf> (Annex 4 Table: long-range packet) | 02 corrections to existing |
@@ -289,6 +349,8 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 | **4** text | source (one message = 256 bits = 26.67 ms) | one message = 256 bits = 26.67 ms | one slot = 256 bits = 26.67 ms; the RF burst (ramp + training + flags + 168 data + FCS) ends about 24.2-25.1 ms after slot start; long packets span up to 5 slots | <https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1371-5-201402-S!!PDF-E.pdf> (Table 6, Table 12) | 02 corrections to existing |
 
 ## vhf_satellite_137
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -299,6 +361,8 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## inmarsat_l_band
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | descriptor.symbol_rate_hz | 1200, 33.6e3, 151.2e3, 10.5e3 | Std-C 1200; Aero 600, 1200, 4200 (8.4 kbit/s OQPSK), 5250 (10.5 kbit/s OQPSK, i.e. 10.5e3 is the bit rate, not the symbol rate); BGAN forward 8.4e3, 33.6e3, 84.0e3, 151.2e3, 168.0e3 and return 16.8e3 / 67.2e3 in addition | <https://github.com/SatDump/SatDump> (resources/pipelines/Inmarsat.json); <https://www.etsi.org/deliver/etsi_ts/102700_102799/1027440201/01.01.01_60/ts_1027440201v010101p.pdf> | 02 corrections to existing |
@@ -306,6 +370,8 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 | **4** text | source text | BGAN: QPSK / 16-QAM 33.6 / 151.2 ksym/s in 200 kHz channels | BGAN (ETSI TS 102 744-2-1): forward QPSK / 16 / 32 / 64-QAM at 8.4-168 kBd, RRC 0.25 (0.13), 80 ms frames; return 16-QAM / pi/4-QPSK bursts in 5 / 20 / 80 ms slots | <https://www.etsi.org/deliver/etsi_ts/102700_102799/1027440201/01.01.01_60/ts_1027440201v010101p.pdf> | 02 corrections to existing |
 
 ## tdwr_5600
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -315,12 +381,16 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## vdl2_136975
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | burst_s.max | 0.3 | 4.16 (maximum burst length per ETSI EN 301 841-1 6.2; typical bursts are far shorter) | <https://www.etsi.org/deliver/etsi_en/301800_301899/30184101/01.03.01_60/en_30184101v010301p.pdf> | 02 corrections to existing |
 | **2** mislabels | bandwidth_hz.nominal | 19.0e3 | about 16.8e3 (10.5 ksym/s x (1 + 0.6)); necessary bandwidth per FAA designator 14K0G1DE is 14 kHz | <https://www.etsi.org/deliver/etsi_en/301800_301899/30184101/01.03.01_60/en_30184101v010301p.pdf> | 02 corrections to existing |
 
 ## wireless_mic_uhf
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -329,11 +399,15 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## cb_radio_27mhz
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | descriptor modulation (add fm) | (see the record's note) | Existing library descriptor lists modulation \[am, ssb\]: add fm (constant envelope, +-2 kHz). | record '03/cb_radio_27mhz' notes | 03 record notes |
 
 ## dect_6_0
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -342,11 +416,15 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## zwave_908
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **1** rejects | descriptor.symbol_rate_hz (R1) | 9600 (R1) | R1 is Manchester coded: 9.6 kbit/s but 19.2 kbaud on air (ITU-T G.9959 Table 7-2); R3 frames up to 170 bytes | <https://www.itu.int/rec/T-REC-G.9959-201501-I> | 06 corrections to existing |
 
 ## cell_850_dl
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -354,12 +432,16 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## vor_ils_nav
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **2** mislabels | band_exclusive (manifest) | true | false: GBAS VDB D8PSK bursts (14K0G7DET) share 108.025-117.950 MHz and must not be forced into the VOR/ILS label (add gbas_vdb) | <https://www.faa.gov/documentLibrary/media/Order/6050.32B_with_Changes_1_2_3.pdf> | 02 corrections to existing |
 | **3** adds | coverage of the ILS system | manifest range 108.0-117.975 MHz only; the library source mentions the glide path but no entry covers it | add ils_glideslope (328.6-335.4 MHz, 40 channels 329.15-335.00 MHz, 150 kHz raster, 90/150 Hz AM) and marker_beacon_75 (75.000 MHz) entries | <https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap1_section_1.html> | 02 corrections to existing |
 
 ## ism_900_generic
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -369,12 +451,16 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## ism_2g4_proprietary_gfsk
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **2** mislabels | bandwidth_hz.nominal | 1.2e6 | nRF24L01+ 20 dB BW is 0.8 / 1.0 / 2.0 MHz at 250k / 1M / 2M; 2 Mbps ESB (Logitech Unifying) is \~2 MHz wide | <https://www.sparkfun.com/datasheets/Components/SMD/nRF24L01Pluss_Preliminary_Product_Specification_v1_0.pdf> | 05 corrections to existing |
 | **2** mislabels | name / scope | lists game controllers (and ANT+, Nordic ESB) as 2.4 GHz GFSK | Xbox One / Series wireless is 802.11-style OFDM on 2.4 and 5 GHz, not GFSK; keep the GFSK entry for nRF24 / ESB mice and keyboards and ANT+ (1 Mbps, +-160 kHz) | <https://raw.githubusercontent.com/dlundqvist/xone/master/transport/mt76.c> | 05 corrections to existing |
 
 ## microwave_oven
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -383,11 +469,15 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## ism_remotes_300_400
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **2** mislabels | source | Honeywell 5800 series 345 MHz FSK | Honeywell 5800 series 345 MHz OOK, Manchester coded (half-bit 136 us, 64-bit packets, preamble 0xFFFE) | <https://github.com/merbanan/rtl_433/blob/master/src/devices/honeywell.c> | 06 corrections to existing |
 
 ## laa_5g
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
 
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
@@ -395,69 +485,11 @@ Entries are ordered so that the ones holding a *rejects real signals* correction
 
 ## cell_1900_dl
 
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **4** text | notes | terrestrial only | 1990-1995 MHz (PCS G block) also carries SpaceX Starlink Direct-to-Cell LTE from LEO satellites (weak, Doppler-shifted, PLMN 310-830/210): see starlink_d2c_lte | <https://arxiv.org/html/2506.00283v8> | 04 corrections to existing |
-
-## fm_broadcast
-
-| Effect | Field | Was | Should be | Source | From |
-|---|---|---|---|---|---|
-| **4** text | source | NRSC-5-D (HD Radio IBOC) | NRSC-5-E (2023) is current | <https://www.nrscstandards.org/standards-and-guidelines/documents/standards/nrsc-5-e/nrsc-5-e.pdf> | 01 corrections to existing |
-
-## atsc_tv_uhf
-
-| Effect | Field | Was | Should be | Source | From |
-|---|---|---|---|---|---|
-| **4** text | source (RRC roll-off 0.0575) | 0.0575 | state the convention: alpha = 0.1152 for the complex-baseband RRC at fsym/2 = 5.381 MHz (GNU Radio file_atsc_tx); 0.0576 is the same 620 kHz transition expressed against the full 10.762 MHz symbol rate | <https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/examples/file_atsc_tx.grc> | 01 corrections to existing |
-
-## am_broadcast
-
-| Effect | Field | Was | Should be | Source | From |
-|---|---|---|---|---|---|
-| **4** text | source (HD AM sidebands) | digital sidebands +-(5..15) kHz | MA1 hybrid: tertiary +-0.36..4.72 kHz (under the analog audio), secondary +-5.09..9.45 kHz, primary +-10.36..14.72 kHz, PIDS at +-4.91 / +-9.63 kHz | <https://www.nrscstandards.org/standards-and-guidelines/documents/standards/nrsc-5-e/NRSC-5-E_reference_documents.pdf> | 01 corrections to existing |
-
-## frs_gmrs
-
-| Effect | Field | Was | Should be | Source | From |
-|---|---|---|---|---|---|
-| **4** text | source text (GMRS bandwidth) | (see the record's note) | Existing library text says 'GMRS: 25 kHz'; the rule is 25 kHz channel spacing with a 20 kHz authorised bandwidth (12.5 kHz on the 467 MHz interstitials). | record '03/frs_gmrs' notes | 03 record notes |
-
-## uat_978
-
-| Effect | Field | Was | Should be | Source | From |
-|---|---|---|---|---|---|
-| **4** text | synth.burst_bits / source text | burst_bits \[276, 420, 4416\]; 'ground uplink 4416 bits = 4.24 ms' | uplink burst including the 36-bit sync is 4452 bits = 4.274 ms (6 x (576 + 160) + 36); the 276 / 420 values already include the sync, so use \[276, 420, 4452\] | <https://github.com/mutability/dump978> (uat.h) | 02 corrections to existing |
-
-## acars_vhf
-
-| Effect | Field | Was | Should be | Source | From |
-|---|---|---|---|---|---|
-| **4** text | source / emission | ARINC 618 only | add 47 CFR 87.137 note 5 emission 13K0A2D and the 87.173 DLT channels 131.450 / 131.550 / 131.725 / 131.825 MHz | <https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=87> | 02 corrections to existing |
-
-## paging_929
-
-| Effect | Field | Was | Should be | Source | From |
-|---|---|---|---|---|---|
-| **4** text | source (ITU-R M.584 annex) | (see the record's note) | Existing library correction: FLEX is ITU-R M.584-2 Annex 2 (FLEX-TD), there is no Annex 3; POCSAG is Annex 1. | record '03/paging_pocsag' notes | 03 record notes |
-
-## ism_433
-
-| Effect | Field | Was | Should be | Source | From |
-|---|---|---|---|---|---|
-| **4** text | source | 47 CFR 15.231 / 15.240 (433.05-434.79 MHz remote controls, sensors, TPMS ...) | 47 CFR 15.231 (any frequency above 70 MHz outside the restricted bands; 433.92 MHz remotes and sensors, periodic sensors such as weather stations and TPMS under 15.231(e)). 15.240 covers only shipping-container RFID in 433.5-434.5 MHz at ports, rail terminals and warehouses. 433.05-434.79 MHz is the ITU Region 1 ISM band with no US status; US emitters cluster within about +-0.3 MHz of 433.92 MHz (Somfy RTS at 433.42 MHz, Lutron Clear Connect 431-437 MHz, Kidde at 434.3 MHz are the exceptions). | <https://www.ecfr.gov/current/title-47/part-15/section-15.240> | 06 corrections to existing |
-
-## analog_video_fpv
-
-| Effect | Field | Was | Should be | Source | From |
-|---|---|---|---|---|---|
-| **4** text | source (regulation) | 47 CFR 15.247 / 97.303 | analog FM video is not a 15.247 digital-modulation / FHSS emission; low-power units fall under 15.249 (5725-5875 MHz) and higher-power FPV VTXs under Part 97 (amateur); bands E / upper R channels are outside 5725-5875 | <https://www.ecfr.gov/current/title-47/part-15/section-15.249> | 05 corrections to existing |
-
-## wmts_608
-
-| Effect | Field | Was | Should be | Source | From |
-|---|---|---|---|---|---|
-| **4** text | source (rule citation) | (see the record's note) | Existing library entry cites '47 CFR 95 Subpart I' for WMTS: WMTS is Subpart H; Subpart I is MedRadio. | record '03/wmts_608' notes | 03 record notes |
 
 ## cellular
 
@@ -466,6 +498,86 @@ _Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a rese
 | Effect | Field | Was | Should be | Source | From |
 |---|---|---|---|---|---|
 | **4** text | comment (`cellular section header (lut_library_usa.yaml lines 635-636)`) | LTE and NR at 15 kHz ... cannot be told apart without decoding; the TDD mid-bands are NR at 30 kHz | They can be told apart from the sync structure without decoding: LTE PSS/SSS = 62 subcarriers centred on the carrier DC every 5 ms, LTE leaves the DC subcarrier empty and has a CRS comb every 6 subcarriers; NR SSB = 240-subcarrier block on the GSCN raster (usually off-centre) every 20 ms, no DC null. CBRS band 48 and some band 41 carriers are LTE TDD at 15 kHz. | <https://www.etsi.org/deliver/etsi_ts/138200_138299/138211/19.05.00_60/ts_138211v190500p.pdf> | 04 corrections to existing |
+
+## fm_broadcast
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
+| Effect | Field | Was | Should be | Source | From |
+|---|---|---|---|---|---|
+| **4** text | source | NRSC-5-D (HD Radio IBOC) | NRSC-5-E (2023) is current | <https://www.nrscstandards.org/standards-and-guidelines/documents/standards/nrsc-5-e/nrsc-5-e.pdf> | 01 corrections to existing |
+
+## atsc_tv_uhf
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
+| Effect | Field | Was | Should be | Source | From |
+|---|---|---|---|---|---|
+| **4** text | source (RRC roll-off 0.0575) | 0.0575 | state the convention: alpha = 0.1152 for the complex-baseband RRC at fsym/2 = 5.381 MHz (GNU Radio file_atsc_tx); 0.0576 is the same 620 kHz transition expressed against the full 10.762 MHz symbol rate | <https://github.com/gnuradio/gnuradio/blob/main/gr-dtv/examples/file_atsc_tx.grc> | 01 corrections to existing |
+
+## am_broadcast
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
+| Effect | Field | Was | Should be | Source | From |
+|---|---|---|---|---|---|
+| **4** text | source (HD AM sidebands) | digital sidebands +-(5..15) kHz | MA1 hybrid: tertiary +-0.36..4.72 kHz (under the analog audio), secondary +-5.09..9.45 kHz, primary +-10.36..14.72 kHz, PIDS at +-4.91 / +-9.63 kHz | <https://www.nrscstandards.org/standards-and-guidelines/documents/standards/nrsc-5-e/NRSC-5-E_reference_documents.pdf> | 01 corrections to existing |
+
+## frs_gmrs
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
+| Effect | Field | Was | Should be | Source | From |
+|---|---|---|---|---|---|
+| **4** text | source text (GMRS bandwidth) | (see the record's note) | Existing library text says 'GMRS: 25 kHz'; the rule is 25 kHz channel spacing with a 20 kHz authorised bandwidth (12.5 kHz on the 467 MHz interstitials). | record '03/frs_gmrs' notes | 03 record notes |
+
+## uat_978
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
+| Effect | Field | Was | Should be | Source | From |
+|---|---|---|---|---|---|
+| **4** text | synth.burst_bits / source text | burst_bits \[276, 420, 4416\]; 'ground uplink 4416 bits = 4.24 ms' | uplink burst including the 36-bit sync is 4452 bits = 4.274 ms (6 x (576 + 160) + 36); the 276 / 420 values already include the sync, so use \[276, 420, 4452\] | <https://github.com/mutability/dump978> (uat.h) | 02 corrections to existing |
+
+## acars_vhf
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
+| Effect | Field | Was | Should be | Source | From |
+|---|---|---|---|---|---|
+| **4** text | source / emission | ARINC 618 only | add 47 CFR 87.137 note 5 emission 13K0A2D and the 87.173 DLT channels 131.450 / 131.550 / 131.725 / 131.825 MHz | <https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=87> | 02 corrections to existing |
+
+## paging_929
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
+| Effect | Field | Was | Should be | Source | From |
+|---|---|---|---|---|---|
+| **4** text | source (ITU-R M.584 annex) | (see the record's note) | Existing library correction: FLEX is ITU-R M.584-2 Annex 2 (FLEX-TD), there is no Annex 3; POCSAG is Annex 1. | record '03/paging_pocsag' notes | 03 record notes |
+
+## ism_433
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
+| Effect | Field | Was | Should be | Source | From |
+|---|---|---|---|---|---|
+| **4** text | source | 47 CFR 15.231 / 15.240 (433.05-434.79 MHz remote controls, sensors, TPMS ...) | 47 CFR 15.231 (any frequency above 70 MHz outside the restricted bands; 433.92 MHz remotes and sensors, periodic sensors such as weather stations and TPMS under 15.231(e)). 15.240 covers only shipping-container RFID in 433.5-434.5 MHz at ports, rail terminals and warehouses. 433.05-434.79 MHz is the ITU Region 1 ISM band with no US status; US emitters cluster within about +-0.3 MHz of 433.92 MHz (Somfy RTS at 433.42 MHz, Lutron Clear Connect 431-437 MHz, Kidde at 434.3 MHz are the exceptions). | <https://www.ecfr.gov/current/title-47/part-15/section-15.240> | 06 corrections to existing |
+
+## analog_video_fpv
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
+| Effect | Field | Was | Should be | Source | From |
+|---|---|---|---|---|---|
+| **4** text | source (regulation) | 47 CFR 15.247 / 97.303 | analog FM video is not a 15.247 digital-modulation / FHSS emission; low-power units fall under 15.249 (5725-5875 MHz) and higher-power FPV VTXs under Part 97 (amateur); bands E / upper R channels are outside 5725-5875 | <https://www.ecfr.gov/current/title-47/part-15/section-15.249> | 05 corrections to existing |
+
+## wmts_608
+
+_Not an entry of `lut_library_usa.yaml`: a manifest section, a comment or a research file._
+
+| Effect | Field | Was | Should be | Source | From |
+|---|---|---|---|---|---|
+| **4** text | source (rule citation) | (see the record's note) | Existing library entry cites '47 CFR 95 Subpart I' for WMTS: WMTS is Subpart H; Subpart I is MedRadio. | record '03/wmts_608' notes | 03 record notes |
 
 ## regulatory_notes.part15_249
 

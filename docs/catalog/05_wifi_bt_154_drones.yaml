@@ -1341,7 +1341,9 @@ waveforms:
     sources:
       - {url: "https://www.ecfr.gov/current/title-47/part-18/section-18.301", supports: "ISM frequency 2450 MHz +- 50 MHz"}
       - {url: "https://www.ecfr.gov/current/title-47/part-18/section-18.305", supports: "unlimited radiated energy within the ISM band"}
-    unverified: ["2440-2475 MHz concentration, sweep widths, inverter switching frequencies (from existing library entry / general literature; no measurement paper opened)", "meal-time activity pattern"]
+      - {url: "https://patents.google.com/patent/US8295773B2/en", supports: "transformer supply: radiation in one half of each mains cycle, 8 ms or less; inverter supply: both halves, off for 1 to 2 ms around each zero"}
+      - {url: "https://scispace.com/pdf/microwave-oven-signal-interference-mitigation-for-wi-fi-437k5p818k.pdf", supports: "Taher, Misurac, LoCicero, Ucci, CCNC 2008: AM and FM at the mains frequency, transients at both ends of the on-time (summary read, not the full text)"}
+    unverified: ["2440-2475 MHz concentration, sweep widths (from existing library entry / general literature; the abstract and summaries of Taher et al. were read, not its tables)", "meal-time activity pattern"]
     notes: "Important interferer for Wi-Fi ch 9-11, BLE ch 38-39 and Zigbee 20-25; label it so it is not misclassified as a radar or FHSS emitter."
 
   # ======================================================================================== Proprietary 2.4 / 5 GHz devices (researched by a delegated sub-agent; merged and spot-checked)
@@ -1364,8 +1366,8 @@ waveforms:
       deviation_hz: [160000, 320000]
       ofdm: null
       spreading: null
-      timing: {burst_ms: [0.05, 0.3], duty: "<0.05 typical", frame_ms: null, slot_ms: null, superframe_ms: null, hop: "adaptive channel change, no fixed sequence", turnaround: "auto-ack from receiver (dongle) follows each packet after a short settling gap; ACK may carry payload (ACK payload)"}
-      spectral_marks: ["narrow GFSK burst, 1-2 MHz wide, 1 MHz raster", "dongle ACK reply on the same channel a few hundred us after the device packet", "crystal tolerance +-60 ppm (spec) so carrier offsets of up to ~150 kHz seen in cheap boards (Bastille notes one board with ~300 kHz offset)"]
+      timing: {burst_ms: [0.05, 0.3], duty: "<0.05 typical", frame_ms: null, slot_ms: null, superframe_ms: null, hop: "adaptive channel change, no fixed sequence", turnaround: "auto-ack from receiver (dongle) follows each packet after a short settling gap (received, wave 3H: 210 us from the start of a packet of 10 octets to the start of its acknowledgement's carrier; reports every 8.05 ms on one device, on multiples of 80 ms on another); ACK may carry payload (ACK payload)"}
+      spectral_marks: ["carrier without modulation for 13 to 50 us before the preamble (received, wave 3H)", "narrow GFSK burst, 1-2 MHz wide, 1 MHz raster", "dongle ACK reply on the same channel a few hundred us after the device packet", "crystal tolerance +-60 ppm (spec) so carrier offsets of up to ~150 kHz seen in cheap boards (Bastille notes one board with ~300 kHz offset)"]
       emission_designator: null
     verify:
       sync:
@@ -1394,7 +1396,7 @@ waveforms:
       - {url: "https://raw.githubusercontent.com/BastilleResearch/mousejack/master/doc/pdf/MouseJack-whitepaper-v1.1.pdf", supports: "mice unencrypted, keyboards usually encrypted, channel changing without traditional hopping"}
       - {url: "https://raw.githubusercontent.com/decrazyo/unifying/main/src/unifying_const.c", supports: "Unifying channels, pairing channels, pairing address"}
       - {url: "https://raw.githubusercontent.com/decrazyo/unifying/main/examples/UnifyingKeyboard/UnifyingKeyboard.ino", supports: "2 Mbps, CRC-16, 5-byte address, DPL, ACK payload"}
-    unverified: ["regulation", "Lightspeed (Logitech G) air interface - believed to be ESB-derived at 1 Mbps with 1 ms reports but no open source was opened", "Microsoft mouse/keyboard on-air formats (2.4 GHz Microsoft dongles are nRF24-based per Bastille advisory title only; modulation/rate not opened)", "AES key size 128 for Unifying", "keep-alive time unit and mouse report rate", "unencrypted-keystroke frame type 0xC1", "GFSK BT product", "burst_ms, duty"]
+    unverified: ["regulation", "Lightspeed (Logitech G) air interface - believed to be ESB-derived at 1 Mbps with 1 ms reports but no open source was opened", "Microsoft mouse/keyboard on-air formats (2.4 GHz Microsoft dongles are nRF24-based per Bastille advisory title only; modulation/rate not opened)", "AES key size 128 for Unifying", "keep-alive time unit and mouse report rate", "unencrypted-keystroke frame type 0xC1", "GFSK BT product", "duty"]
     notes: "Nearly all nRF24-family links share this single receiver chain; they differ only in rate, address, payload format and encryption. Logitech Lightspeed is not documented openly - treat as ESB-like with unknown rate. Packet length on air at 2 Mbps with 32 B payload is about 165 us (computed from the spec field sizes: 1+5+1.125+32+2 bytes)."
 
   - id: ant_antplus_2g4
@@ -1438,7 +1440,8 @@ waveforms:
       - {url: "https://www.ti.com/lit/gpn/cc2570", supports: "1 Mbps GFSK, 160 kHz deviation, 2400-2495 MHz in 1 MHz steps"}
       - {url: "https://docs.nordicsemi.com/r/bundle/nrf5_sdk_v17.1.1/page/ant_examples_hrm.html", supports: "ANT+ HRM channel period 8070 (4.06 Hz), RF 2457 MHz, channel ID 0,120,0, ANT+ network key restricted to adopters"}
       - {url: "https://github.com/Tigge/openant", supports: "periods and device types per profile, rf_freq 57 default"}
-    unverified: ["on-air preamble / sync / CRC (proprietary)", "ANT-FS frequency", "encryption key sizes", "FCC rule section", "ANT+ HR profile document not retrieved (value taken from Nordic doc and openant)", "burst_ms, duty"]
+      - {url: "https://wootconference.org/papers/woot23-paper22.pdf", supports: "Cayre et al., ESPwn32, WOOT 2023, section V-C.2: packets of 16 octets at 1 Mbit/s GFSK: preamble of 2 octets made from the network key (ANT+: 0xA6C5), device number 2, device type 1, transmission type 1, header, payload, CRC-16 CCITT; ANT+ on 2457 MHz only"}
+    unverified: ["width of the header and the start value and extent of the CRC-16 (the paper's 16 octets do not fit its own fields with a payload of 8)", "ANT-FS frequency", "encryption key sizes", "FCC rule section", "ANT+ HR profile document not retrieved (value taken from Nordic doc and openant)", "burst_ms, duty"]
     notes: "Occupied bandwidth about 1 MHz. Very hard to demodulate passively; library value is detection by frequency and 4 Hz cadence."
 
   - id: xbox_wireless_gip_80211
