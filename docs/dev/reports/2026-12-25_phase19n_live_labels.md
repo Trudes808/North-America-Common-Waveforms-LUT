@@ -239,3 +239,77 @@ The GPU columns of the first three rows and the synthetic set were run one commi
 - `docs/PLAN.md` (live loop), `docs/ARGUS_BRIDGE.md`, `docs/ANNOTATIONS.md`.
 
 No bound, threshold or gate of a verifier or demodulator was changed.
+
+## 10. Reviewer's runs
+
+Replays on the head before the merge with wave 3G against `main` before this package; suites, file mode and negative sets on the head merged with wave 3G (55 waveforms). Device engine unless said. Rows are whole band / frequency / time-only mode.
+
+**Suites, merged head**
+
+| suite | GPU | NumPy |
+|---|---|---|
+| fast | 3,403 passed | 2,977 passed, 426 skipped |
+| live list | 317 passed | 272 passed, 45 skipped |
+| `tests/test_argus_*.py`, `tests/test_annotations.py` | 102 passed | 85 passed, 17 skipped |
+| nine captures and four derived looks | 13 passed (`batch-cupy-device`) | 13 passed (`batch-numpy`) |
+| synthetic set, 249 captures | 1 passed (device) | |
+| negative sets and verifier bounds, complete | 4,336 passed, 1 skipped | |
+
+**Replays of nine looks**
+
+| check | result |
+|---|---|
+| the same code twice | equal: 5,070 boxes and 110 entries in frequency mode, 5,070 and 116 in time-only mode |
+| white noise, 38 runs a mode | no entry verified or confirmed |
+| groups of absent waveforms removed | no box differs (6,111 / 6,111 / 1,615 boxes) |
+| one waveform removed | no box differs on 850-900, 69-119 and 2387-2487 MHz. X410 2404-2896 MHz without `ieee802154_oqpsk`: 9 / 8 / 20 boxes differ; entries: one new in whole-band and in frequency mode, two gone and two new in time-only mode. This is the remainder of 1.4 |
+| entries at verified or better, before and after | 290 / 245 / 264 equal. Whole band: one P25 station held at 853.857 instead of 853.850 MHz, `bluetooth_classic` at 2458 MHz confirmed instead of verified. Frequency: `bluetooth_classic` at 2458 MHz new, verified. Time-only: the second entry of that P25 station gone |
+| boxes that differ | 2,378 of 10,507 / 1,912 of 13,059 / 2,181 of 12,806 |
+
+| kind of change, boxes | whole band | frequency | time-only |
+|---|---|---|---|
+| one name to a stack `A\|B` | 933 | 718 | 936 |
+| a stack to one name | 311 | 272 | 95 |
+| another name or variant, verified or better both times | 572 | 375 | 565 |
+| verified or confirmed to open | 351 | 358 | 368 |
+| open or best guess to verified or confirmed | 123 | 176 | 170 |
+| confirmed to verified | 63 | 43 | 49 |
+| verified to confirmed | 78 | 46 | 7 |
+
+Boxes at verified or better that are over twice as wide as the entry they are named for: 2,438 before, 1,566 now, all modes together. X410 2404-2896 MHz 202 / 231 / 240 to 27 / 22 / 17; X410 354-846 MHz 134 / 117 / 131 to 42 / 42 / 45; 2.4 GHz at 100 MSps 18 / 6 / 9 to none. The FM sweep rises, 82 / 76 / 85 to 100 / 103 / 103: boxes over several stations, named for the stations together.
+
+Against file mode in boxes where file mode has evidence of its own (seven looks; the two 2.4 GHz looks have no such reference in this check):
+
+| | before | now |
+|---|---|---|
+| named for a waveform file mode contradicts | 1 / 11 / 1 | 0 / 0 / 0 |
+| right, one name | 157 / 135 / 208 | 108 / 73 / 154 |
+| right, in a stack | 45 / 23 / 45 | 80 / 82 / 82 |
+| open | 0 / 79 / 12 | 16 / 93 / 30 |
+
+Against older file-mode runs of all nine looks, boxes at verified or better: 6,031 / 5,305 / 5,777 before, 5,801 / 5,123 / 5,578 now; of them file mode names another waveform in 229 / 162 / 607 before and 188 / 147 / 545 now.
+
+**File mode, merged head**
+
+23 looks against runs of `main` before this package, 30,052 boxes: 190 changed, 29 of them in `how` only and 2 open ones that now list what they hold. Look for look the counts are those of section 2 (51, 64, 12, 20, 2, 17, 1, 6); 170-220 MHz was not run here, 88-108 MHz was (17 boxes, the pinned ones). Four ISM 900 looks against runs of wave 3G's head, 5,513 boxes: none changed.
+
+| the other 159 boxes | boxes |
+|---|---|
+| confirmed to open | 48 |
+| confirmed to a best guess (`~clock_interference`, 2144.3-2145.5 MHz) | 6 |
+| confirmed to verified | 2 |
+| verified to open | 43 |
+| best guess to open | 60 |
+
+No box gained a name and none changed to another waveform's. 96 of the 159 are on the three X410 looks at 491.52 MSps: boxes 1 to 150 MHz wide over 6 MHz stations, 12.5 kHz channels and carriers. The narrow ones were looked at one by one on the FM looks: the seven verified boxes at 92.71-92.73 and 95.74-95.77 MHz (48 to 168 kHz wide) lie beside the stations at 92.5 and 95.5 MHz with their HD Radio sidebands (to 92.7 and 95.7 MHz), not on them. They had the neighbour's name through the track.
+
+**Judgement**
+
+- The hand-back holds in every count that was repeated.
+- What it buys: no live box named for a waveform that file mode's own evidence contradicts (13 before); over-wide named boxes down by a third, by nine tenths on the 2.4 GHz looks; names that do not depend on which absent waveform groups are in the library.
+- A stack is the usual answer now where several waveforms are held on one channel: 718 to 936 boxes a mode, most of them on 2.4 GHz. On the seven looks with a reference, right with one name falls from 500 to 335 boxes over the three modes and right in a stack rises from 113 to 244. A deterministic choice between held waveforms by shape would give single names back; it is not in this package.
+- Where the entries of a record on a channel are of several kinds the label is the record's name (`~WiFi_2.4GHz`, `~FM_broadcast`) and the variant is in the entries only.
+- 351 to 368 boxes a mode went from verified or confirmed to open. Most are far wider than what was found in them. Among them are 14 boxes of the 354-846 MHz look and 10 P25 boxes of 850-900 MHz in frequency mode in which file mode has evidence of the box's own (section 8).
+- `NAME_SHARE` (half) and `DRAWN_HZ` (400 kHz) were chosen on these recordings. At 491.52 MSps a 12.5 kHz channel cannot name a box of several detector columns any more; such a box is open and lists the channel.
+- The remainder on X410 2404-2896 MHz stands (8 to 20 boxes, up to four entries). A remedy was written and not replayed; it is not in the repository.
+- Not done, as section 8 says: one noise table for both engines, `contains` for the boxes `keep_inside` opens, the hard sources on the device.
