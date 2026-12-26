@@ -173,6 +173,10 @@ HARD_FAST = [
     ("landis_gyr_gridstream_900", "spur comb", 30.0, (0, 1)), ("landis_gyr_gridstream_900", "chirp", 30.0, (0, 1)),
     ("uhf_rfid_gen2_reader_900", "OOK", 30.0, (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "pulses", 30.0, (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "tone", 30.0, (0, 1)), ("uhf_rfid_gen2_reader_900", "spur comb", 30.0, (0, 1)), ("uhf_rfid_gen2_reader_900", "AM", 30.0, (0, 1)),
     ("uhf_rfid_gen2_reader_900", "periodic noise", 10.0, (0, 1)),
+    # wave 3H: two-level FSK with no address of its own, repetition; what is switched, swept or steady beside a magnetron
+    ("nordic_esb_2g4_gfsk", "GFSK", 30.0, (0, 1, 2)), ("nordic_esb_2g4_gfsk", "4-FSK", 30.0, (0, 1)), ("nordic_esb_2g4_gfsk", "periodic noise", 10.0, (0, 1, 2)), ("nordic_esb_2g4_gfsk", "OOK", 30.0, (0, 1)),
+    ("bluetooth_le_ext_adv", "GFSK", 30.0, (0, 1, 2)), ("bluetooth_le_ext_adv", "periodic noise", 10.0, (0, 1, 2)), ("bluetooth_le_ext_adv", "chirp", 30.0, (0, 1)),
+    ("microwave_oven", "chirp", 30.0, (0, 1, 2)), ("microwave_oven", "spread-spectrum clock", 30.0, (0, 1, 2)), ("microwave_oven", "OOK", 30.0, (0, 1)), ("microwave_oven", "pulses", 30.0, (0, 1)), ("microwave_oven", "tone", 30.0, (0,)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -212,7 +216,12 @@ FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81
                ("landis_gyr_gridstream_900", "pocsag", (0, 1)), ("pocsag", "landis_gyr_gridstream_900", (0, 1)),
                ("landis_gyr_gridstream_900", "flex", (0, 1)), ("flex", "landis_gyr_gridstream_900", (0, 1)),
                ("uhf_rfid_gen2_reader_900", "itron_ert", (0, 1, 2)), ("itron_ert", "uhf_rfid_gen2_reader_900", (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "lora_us915", (0,)), ("lora_us915", "uhf_rfid_gen2_reader_900", (0, 1)), ("uhf_rfid_gen2_reader_900", "landis_gyr_gridstream_900", (0,)),
-               ("landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", (0, 1)), ("zwave_908", "uhf_rfid_gen2_reader_900", (0,)), ("wisun_sun_fsk_900", "uhf_rfid_gen2_reader_900", (0,)), ("ism900_fhss_beacon_a", "uhf_rfid_gen2_reader_900", (0,)), ("ssr_mode_ac_reply_1090", "uhf_rfid_gen2_reader_900", (0, 1)), ("dme", "uhf_rfid_gen2_reader_900", (0,))]
+               ("landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", (0, 1)), ("zwave_908", "uhf_rfid_gen2_reader_900", (0,)), ("wisun_sun_fsk_900", "uhf_rfid_gen2_reader_900", (0,)), ("ism900_fhss_beacon_a", "uhf_rfid_gen2_reader_900", (0,)), ("ssr_mode_ac_reply_1090", "uhf_rfid_gen2_reader_900", (0, 1)), ("dme", "uhf_rfid_gen2_reader_900", (0,)),
+               # wave 3H: the FSK packets of 2.4 GHz, both ways; an oven beside what is on for milliseconds
+               *[(t, s, (0, 1)) for a in ("nordic_esb_2g4_gfsk", "bluetooth_le_ext_adv") for b in ("bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "ble_beacons_trackers", "ieee802154_oqpsk") for t, s in ((a, b), (b, a))],
+               ("nordic_esb_2g4_gfsk", "bluetooth_le_ext_adv", (0, 1, 2)), ("bluetooth_le_ext_adv", "nordic_esb_2g4_gfsk", (0, 1, 2)), ("nordic_esb_2g4_gfsk", "wifi_80211b_dsss", (0,)), ("bluetooth_le_ext_adv", "wifi_ofdm_80211ag", (0,)),
+               ("wifi_80211b_dsss", "microwave_oven", (0,)), ("wifi_ofdm_80211ag", "microwave_oven", (0,)), ("bluetooth_classic", "microwave_oven", (0,)), ("ieee802154_oqpsk", "microwave_oven", (0,)), ("lora_us915", "microwave_oven", (0, 1)),
+               ("microwave_oven", "wifi_ofdm_80211ag", (0,)), ("microwave_oven", "bluetooth_classic", (0,)), ("microwave_oven", "lora_us915", (0,)), ("microwave_oven", "ieee802154_oqpsk", (0,))]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 

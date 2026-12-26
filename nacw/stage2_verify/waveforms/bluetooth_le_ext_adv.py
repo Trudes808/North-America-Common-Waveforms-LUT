@@ -4,8 +4,8 @@ of the PHY and the advertising access address 0x8E89BED6 behind it, in LE Coded 
 Stage-2 verifier (conventions in nacw/stage2_verify/base.py) on nacw/core/ble/ext_adv.py. An id of its own beside `bluetooth_le`, whose record and label it shares: that one searches the three primary
 channels for packets at 1 Msym/s, among them the pointers (ADV_EXT_IND) to these; it would have to grow by 37 channels, two PHYs and a decoder that its thousands of legacy packets do not need.
 
-False alarm: as bluetooth_le's, (N p)^k / k!; a packet's p is the chance of random bits within its PHY's number of errors: 40 bits (<= 2) at 1 Msym/s, 48 (<= 2) at 2 Msym/s, 336 symbols (<= 84) for LE
-Coded, there at the packet's own errors times the numbers allowed; N the windows of all PHYs in the bursts.
+False alarm: as bluetooth_le's, (N p)^k / k!; a packet's p is the chance of random bits within its PHY's pattern at the packet's own errors, times the numbers allowed: 40 bits (<= 2) at 1 Msym/s, 48 (<= 2) at 2 Msym/s, 336
+symbols (<= 84) for LE Coded; and for uncoded packets whose header has an allowed type and a length that ends the packet with its burst, that chance too (ext_adv.header_log10_p). N the windows of all PHYs in the bursts.
 One packet verifies. What the bound does not say: whether what follows the access address is a packet; stage 3's CRC-24 does.
 Sources: Bluetooth Core Specification 6.0 Vol 6 Part B 2.1, 2.2, 2.3.4, 3.2, 3.3.
 """
@@ -31,7 +31,7 @@ def search(st, channels):
 
 def packet_event(st, r: int, h: dict, fc: float, kind: str = "packet", **kw):
     a, b = max(st.start[r][h["burst"]], h["sample"]) / st.fs, st.end[r][h["burst"]] / st.fs
-    return span_event(a, max(b, a + 40e-6), fc + st.carrier(r, h["mode"], h["burst"]), xa.WIDTH_HZ[h["phy"]], kind, log10_p=xa.log10_p(h["phy"], h["n_err"] if h["phy"] == "Coded" else xa.MAX_ERR[h["phy"]]),
+    return span_event(a, max(b, a + 40e-6), fc + st.carrier(r, h["mode"], h["burst"]), xa.WIDTH_HZ[h["phy"]], kind, log10_p=xa.term(h),
                       stats={"phy": h["phy"], **kw.pop("stats", {})}, **kw)
 
 

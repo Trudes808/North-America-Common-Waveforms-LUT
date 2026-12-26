@@ -59,6 +59,23 @@ def log10_p(phy: str, e: int) -> float:
     return math.log10(sum(math.comb(n, i) for i in range(e + 1))) - n * math.log10(2) + math.log10(MAX_ERR[phy] + 1) * (phy == "Coded")
 
 
+TYPES = (3, 5, 7, 8)                        # AUX_SCAN_REQ, AUX_CONNECT_REQ, everything extended, AUX_CONNECT_RSP (Core 6.0 Vol 6 Part B 2.3)
+END_S = 20e-6                               # the packet ends within this of its burst's end
+
+
+def header_log10_p(phy: str) -> float:
+    """A header of an allowed type whose length ends the packet with its burst: the chance on random bits, and the choice whether to count it."""
+    rate = 2e6 if phy == "2M" else 1e6
+    return math.log10(len(TYPES) / 16 * (int(2 * END_S * rate / 8) + 1) / 256 * 2)
+
+
+def term(h: dict) -> float:
+    """log10 p of a packet as it was found."""
+    if h["phy"] == "Coded":
+        return log10_p("Coded", h["n_err"])
+    return log10_p(h["phy"], h["n_err"]) + math.log10(MAX_ERR[h["phy"]] + 1) + (header_log10_p(h["phy"]) if h.get("header") else math.log10(2))
+
+
 def windows(st: pk.State, row: int, primary: bool) -> int:
     n = 0
     for phy in ("Coded",) if primary else ("1M", "2M", "Coded"):
@@ -78,6 +95,11 @@ def search(st: pk.State, channels: list) -> list[list[dict]]:
             for h in hs:
                 if (phy == "Coded" or channels[r] < 37) and abs(st.carrier(r, mode, h["burst"])) <= MAX_OFFSET_HZ:
                     out[r].append(dict(h, phy=phy))
+    asks = [(r, h) for r, hs in enumerate(out) for h in hs if h["phy"] != "Coded"]
+    for (r, h), v in zip(asks, pk.read(st, [(r, h["mode"], h["sample"] + len(p[h["phy"]]) * st.plan.mode(h["mode"]).sps, 16) for r, h in asks])):
+        b = (np.nan_to_num(v) > 0).astype(np.uint8) ^ whitening(channels[r])[:16]
+        end = h["sample"] / st.fs + (len(p[h["phy"]]) + 40 + 8 * _bits_value(b[8:])) / (2e6 if h["phy"] == "2M" else 1e6)
+        h["header"] = _bits_value(b[:4]) in TYPES and abs(end - st.end[r][h["burst"]] / st.fs) <= END_S
     for hs in out:
         hs.sort(key=lambda h: (h["sample"], h["phy"]))
     return out
@@ -170,4 +192,4 @@ def payload(pdu: bytes) -> bytes:
     return split(pdu)[2]
 
 
-__all__ = ["PLAN", "search", "pdus", "split", "payload", "patterns", "encode", "log10_p", "windows"]
+__all__ = ["PLAN", "search", "pdus", "split", "payload", "patterns", "encode", "log10_p", "term", "windows"]
