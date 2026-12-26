@@ -45,6 +45,9 @@ def track_rows(X, fs: float) -> Track:
     n = max(32, int(2 ** round(math.log2(fs / BIN_HZ))))
     m = max(1, int(round(FRAME_S * fs / n)))
     F = N // (n * m)
+    if F < 8:                                                                    # less than a millisecond
+        z = np.zeros((B, 0))
+        return Track(z, z, z, n * m / fs)
     w = xp.asarray(np.hanning(n).astype(np.float32))
     k = max(1, int(round(LINE_HZ / (fs / n)))) | 1
     keep = np.abs(np.fft.fftfreq(n)) <= 0.42                                     # clear of the cut's edges
