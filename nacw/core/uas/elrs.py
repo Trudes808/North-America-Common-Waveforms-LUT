@@ -30,7 +30,7 @@ def search(x, fs: float, band: str) -> tuple[list[dict], dict]:
         n += size["n"]
         for p in packets:
             mark = p["frame"].get("data_start")                    # the end of the start-of-frame chirps, to a sixteenth of a symbol; a run may begin a window late
-            out.append(dict(p, mark=(mark / p["fs_z"] if mark is not None else p["t0"]) * k, t0=p["t0"] * k, t1=p["t1"] * k, inverted=inv, f_off=(-1 if inv else 1) * size["f_off"] / k))
+            out.append(dict(p, mark=mark / p["fs_z"] * k if mark is not None else None, t0=p["t0"] * k, t1=p["t1"] * k, inverted=inv, f_off=(-1 if inv else 1) * size["f_off"] / k))
         if packets and (not out[:-len(packets)] or packets[0]["log10_p"] <= min(p["log10_p"] for p in out)):
             off = out[-1]["f_off"]
     out.sort(key=lambda p: p["log10_p"])
@@ -45,16 +45,17 @@ def trains(packets: list[dict], band: str, slack: float = 0.6) -> list[dict]:
     for rate, sf, step in b["rates"]:
         tol = slack * (1 << sf) / b["bw"] + 2e-4 * step
         for inv in (False, True):
-            ps = sorted((p for p in packets if p["sf"] == sf and p["inverted"] == inv), key=lambda p: p["mark"])
+            ps = sorted((p for p in packets if p["sf"] == sf and p["inverted"] == inv), key=lambda p: p["t0"])
             i = 0
             while i < len(ps):
                 run = [ps[i]]
                 for q in ps[i + 1:]:
-                    d = q["mark"] - run[-1]["mark"]
+                    two = q["mark"] is not None and run[-1]["mark"] is not None
+                    d = q["mark"] - run[-1]["mark"] if two else q["t0"] - run[-1]["t0"]
                     m = round(d / step)
                     if m > 3:
                         break
-                    if m >= 1 and abs(d - m * step) <= tol:
+                    if m >= 1 and abs(d - m * step) <= (tol if two else 2 * tol):
                         run.append(q)
                 if len(run) >= 3:
                     best.append({"rate": rate, "sf": sf, "step": step, "packets": run, "inverted": inv})

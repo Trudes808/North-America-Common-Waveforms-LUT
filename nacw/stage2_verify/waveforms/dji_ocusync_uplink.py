@@ -23,6 +23,7 @@ from ..base import Verifier
 WAVEFORM_ID = "dji_ocusync_uplink"
 KEEP = -9.0
 ROOT_SLACK = 0.06
+CHECKED = 8
 CLEAR_RHO = 0.7                        # below it a window may hold a piece of another sequence
 
 
@@ -43,17 +44,28 @@ def partner(h, bank) -> bool:
     return False
 
 
+def _own_root(h, bank) -> bool:
+    root = oc.UL_ROOTS[bank.names[h.k]]
+    if abs(oc.root_error(ks.carriers_of(h.snip[bank.pre: bank.pre + bank.n], bank, h.offset_hz), oc.UL_LENGTH, root)) > ROOT_SLACK:
+        return False
+    return h.rho >= CLEAR_RHO or not oc.another_chirp(h.snip, bank.pre, bank.n, bank.half, oc.UL_LENGTH, root)
+
+
 def search(X, nv, fs: float) -> list:
     """[(hits, their log10 p)] per row: the symbols whose measured root is the one they were found with."""
     bank = oc.uplink_bank()
     out = []
     for hits in ks.search_rows(X, nv, fs, bank, max_hits=1024, spacing=96):
         got = []
-        for h in hits:
+        asked: Counter = Counter()
+        for h in hits:                                                   # best first
             p = ks.log10_p(h, bank)
-            if p <= KEEP and abs(oc.root_error(ks.carriers_of(h.snip[bank.pre: bank.pre + bank.n], bank, h.offset_hz), oc.UL_LENGTH, oc.UL_ROOTS[bank.names[h.k]])) <= ROOT_SLACK \
-                    and not (h.rho < CLEAR_RHO and oc.another_chirp(h.snip, bank.pre, bank.n, bank.half, oc.UL_LENGTH, oc.UL_ROOTS[bank.names[h.k]])):
-                got.append((h, p))
+            if p > KEEP:
+                continue
+            asked[h.k] += 1
+            if (asked[h.k] <= CHECKED or h.rho < CLEAR_RHO) and not _own_root(h, bank):      # a strong fit after CHECKED of its kind is taken as they were
+                continue
+            got.append((h, p))
         out.append(([h for h, _ in got], [p for _, p in got]))
     return out
 
