@@ -58,7 +58,7 @@ def log2_group(events: list, size: dict, known: int = 0) -> tuple[float, int]:
 
 
 def frame_event(st, r: int, f: esb.Frame, fc: float, bits: float = 0.0, kind: str = "frame"):
-    a, b = st.start[r][f.burst] / st.fs, max(st.end[r][f.burst], f.end) / st.fs
+    a, b = st.start[r][f.burst] / st.fs, max(st.end[r][f.burst] / st.fs, f.end / esb.FS)
     return span_event(a, b, fc + st.carrier(r, f.mode, f.burst), esb.WIDTH_HZ[f.mode], kind, log10_p=-f.crc * LOG10_2, bits=bits, group=group_of(f), stats={"_frame": f})
 
 

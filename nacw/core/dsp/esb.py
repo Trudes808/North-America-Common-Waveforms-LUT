@@ -31,7 +31,7 @@ from . import fsk_packets as pk
 FS = 8e6
 # a front end for 2 Mbit/s and one for the narrower rates: the edges of a burst are measured in the band the rate occupies
 PLANS = (pk.Plan(FS, (pk.Mode("2M", 4, 4, 1.25e6),), pre_cut=1.3e6, smooth_s=2e-6, min_len_s=25e-6, gap_s=3e-6, margin_db=6.0, lag_piece=4096),
-         pk.Plan(FS, (pk.Mode("1M", 8, 4, 0.65e6), pk.Mode("250k", 32, 4, 0.35e6)), pre_cut=0.75e6, smooth_s=3e-6, min_len_s=45e-6, gap_s=4e-6, margin_db=6.0, lag_piece=4096))
+         pk.Plan(4e6, (pk.Mode("1M", 4, 4, 0.65e6), pk.Mode("250k", 16, 4, 0.35e6)), pre_cut=0.75e6, smooth_s=3e-6, min_len_s=45e-6, gap_s=4e-6, margin_db=6.0, lag_piece=4096))
 RATE = {"2M": 2e6, "1M": 1e6, "250k": 250e3}
 WIDTH_HZ = {"2M": 2.0e6, "1M": 1.0e6, "250k": 0.8e6}      # nRF24L01+ table 5: 20 dB bandwidth
 ADDRESS = (5, 4, 3)
@@ -241,7 +241,8 @@ def _group(raw: dict, st_of: dict, row: int) -> Found:
             a, x = h["A"], h["bits"]
             pid = int(x[8 * a + 6]) * 2 + int(x[8 * a + 7]) if a else 0
             soft = st.soft[m.name][row, h["phase"], h["sym"]: h["sym"] + h["n"]]
-            frames.append(Frame(m.name, h["burst"], (h["sym"] - 8) * m.sps + h["phase"] * m.step, (h["sym"] + h["n"]) * m.sps + h["phase"] * m.step, h["layout"], h["crc"], a, h["L"] if a else h["L"],
+            at = lambda k: int(((h["sym"] + k) * m.sps + h["phase"] * m.step) * FS / st.fs)  # noqa: B023, E731
+            frames.append(Frame(m.name, h["burst"], at(-8), at(h["n"]), h["layout"], h["crc"], a, h["L"] if a else h["L"],
                                 pid, bool(a and x[8 * a + 8]), best[-1], np.packbits(x).tobytes(), float(to_host(abs(soft).mean()))))
             used.add(bu)
         gid = len(groups)
