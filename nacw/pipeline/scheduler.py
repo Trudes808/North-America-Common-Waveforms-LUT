@@ -1114,7 +1114,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         if kind == "average":
             return self._avg_due(self._ebands.get(key))
         if kind == "sweep":
-            return key in self._chan and self._chan[key].next_ok <= self.now and self._sweep_window(self._chan[key]) is not None
+            return key in self._chan and self._sweep_rested(self._chan[key]) and self._sweep_window(self._chan[key]) is not None
         e = self.ledger.entries.get(key)
         if e is None or e.state != "pending":
             return False

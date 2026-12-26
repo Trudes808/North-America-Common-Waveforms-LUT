@@ -251,7 +251,9 @@ class Intake:
             waves -= by_band
             if by_band:
                 e.sighting["searched"] = sorted(by_band)
-        if not s.keys or {w for w, _ in s.keys} != waves:
+        # what can be searched for by channel is, whatever else the box admits (phase 19N: analogue voice, which cannot, sent every box about a P25 channel to the ladder on the
+        # box's own centre instead); the rest is tried on the measured box after that (_resolve)
+        if not s.keys or not {w for w, _ in s.keys} <= waves:
             e.sighting["low"] = not waves
             self._guess_ask(e)                             # nothing a stage could test: the last rules may say something at once
             return False
@@ -294,6 +296,10 @@ class Intake:
             start = max(start, min(c.t1 - OVERLAP_S - d.src_t0, end))
         return (src, start, end, d.src_t0) if end - start >= 0.5 * L else None
 
+    def _sweep_rested(self, c: Channel) -> bool:
+        """The back-off after the last search is over, or the recording is: no more signal comes, and the longer window that is left reads what there is."""
+        return c.next_ok <= self.now or (c.last is not None and c.last.source is not None and self.now - c.last.src_t0 >= c.last.source.duration - EPS)
+
     def _accumulates(self, w: str, d) -> bool:
         """The searches of this channel add up (LE data on a recording: pipeline.accumulate)."""
         return w == ACC_WAVEFORM and self.cfg.le_accumulate and self._channelizer_of(d.source) is not None
@@ -335,7 +341,7 @@ class Intake:
         held = sorted(c.fc for c in self._chan.values() if c.level >= Level.VERIFIED)
         for key, c in self._chan.items():
             c.waiting = {i for i in c.waiting if i in self.ledger.entries and self.ledger.entries[i].state == "pending"}
-            if c.next_ok > self.now or c.last is None:
+            if c.last is None or not self._sweep_rested(c):
                 continue
             refresh = c.done
             wait = self.cfg.resweep_after_s
