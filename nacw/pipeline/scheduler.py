@@ -103,6 +103,7 @@ from .live_emitters import LiveEmitters, paid, spot_window
 from .live_guesses import LiveGuesses
 from .live_images import LiveImages
 from .live_names import LiveNames
+from .live_tight import LiveTight
 from .ledger import (CARRIER_MAX_HZ, WAVEFORM_CLASS, Entry, Footprint, Ledger, Params, carrier_channel, class_disagreements,
                      compare_params, keep_identity, merge_params, params_from_sdw, waveform_ceiling)
 
@@ -272,6 +273,8 @@ class LiveConfig:
                                           # receiver's image of another emission (the mirrored frequency)
     nr_average: bool = True               # phase 19L (pipeline.live_average): an NR carrier in 3700-3980 or 2496-2690 MHz whose block does not stand out in 0.1 s is searched for by
                                           # averaging the block over a second of stream; it verifies, never confirms
+    tighten: bool = True                  # phase 21T (pipeline.live_tight): a detection clearly too wide for what lies in it carries that as children with extents of their own
+    tighten_level: str = "confirmed"      # ... the least one of them must have reached: confirmed or verified (its entry's level, or its own decode)
     guesses: bool = True                  # phase 15L (pipeline.live_guesses): entries every stage left open are asked file mode's last rules (a line of the
                                           # receiver or of a clock, a burst in a licensed band, a guess on nothing but noise)
     guess_boxes: int = 4                  # ... by what two of their boxes measured, or up to this many when the two do not agree (one more every
@@ -464,7 +467,7 @@ def _min_duration(waveforms: list[str]) -> float:
 
 
 # =========================================================================================== the live classifier
-class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages, LiveBasis, LiveNames):
+class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages, LiveBasis, LiveNames, LiveTight):
     """The live loop behind one small API (module docstring)."""
 
     def __init__(self, library: dict, ledger: Ledger | None = None, config: LiveConfig | None = None, splitter=None):
@@ -546,6 +549,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         self._init_average()
         self._init_basis()
         self._init_names()
+        self._init_tight()
         if ledger is not None:                       # a saved one: what was being worked lost its samples and measurements
             ledger.resume()
 
@@ -1795,6 +1799,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
                            "waveforms": ";".join(f"{w}:{lv.name.lower()}" for w, lv in cl.attempts), "why": (cl.evidence or "")[:160]})
         if cl.level >= Level.VERIFIED:
             self._verified(e, cl, own if cl.level == Level.CONFIRMED else None)
+            if cl.level == Level.CONFIRMED:
+                self._tight_own(own, cl, view)
             return
         # nothing verified: back off while the next window shows clearly more signal, then park
         if k + 1 < self.cfg.max_attempts and self._more_signal(e, win_s):

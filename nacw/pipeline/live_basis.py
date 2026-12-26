@@ -91,6 +91,7 @@ class LiveBasis:
             half = 0.5 * float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 0.0)
             least = self.ledger.tol.channel_min_frac * 2.0 * half if half >= 2.5e6 else 0.0      # inside a Wi-Fi channel others hop: a narrow box during its frame is not its
             lo, hi = max(c.fc - half, min(x.f_lo for x in packets)), min(c.fc + half, max(x.f_hi for x in packets))
+            into: list = []
             for f0, f1, ids, t0, t1, blo, bhi, row, df in self._frames.get(c.last.look, ()):
                 if f0 > b.max() or f1 < a.min():
                     continue
@@ -98,6 +99,7 @@ class LiveBasis:
                 for i in ids[big[((np.minimum(t1[big][:, None], b[None, :]) - np.maximum(t0[big][:, None], a[None, :])) >= 0.5 * (b - a)[None, :]).any(axis=1)]].tolist():
                     self._packets_by.setdefault(i, set()).add(e.eid)
                     self._name_ask.add(i)
+                    into.append(i)
                 k = np.flatnonzero((np.minimum(bhi + df, hi) - np.maximum(blo - df, lo) >= BAND_COVER_MIN * (bhi - blo)) & (np.minimum(bhi, hi) > np.maximum(blo, lo))
                                    & (bhi - blo >= least))
                 if not len(k):
@@ -105,6 +107,8 @@ class LiveBasis:
                 on = np.clip(np.minimum(t1[k][:, None] + row, b[None, :]) - np.maximum(t0[k][:, None] - row, a[None, :]), 0.0, None).sum(axis=1) / np.maximum(t1[k] - t0[k], 1e-9)
                 for i, share in zip(ids[k[on >= TIME_MIN]].tolist(), on[on >= TIME_MIN].tolist()):
                     self._basis_holds(i, e, min(share, 1.0))
+                    into.append(i)
+            self._tight_packets(e, w, packets, at, into)
         self.basis_s += time.perf_counter() - t
 
     def _basis_holds(self, i: int, e, share: float) -> None:

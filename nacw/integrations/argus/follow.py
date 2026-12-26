@@ -74,7 +74,8 @@ class Follower:
         self.stats: Counter = Counter()
         self.t0 = time.time()
         self.run_info = annotation.run_info("nacw argus-follow", loop.library, {"stages": stage_engine.current_engine()},
-                                            {"live": True, "split_wide": loop.live.cfg.split_wide, "guesses": loop.live.cfg.guesses})
+                                            {"live": True, "split_wide": loop.live.cfg.split_wide, "guesses": loop.live.cfg.guesses, **({"tighten": loop.live.cfg.tighten_level} if loop.live.cfg.tighten else {})},
+                                            annotation.SCHEMA_VERSION if loop.live.cfg.tighten else annotation.SCHEMA_BOXES)
         self.arrived: dict = {}                            # (file, annotation) -> arrival, wall
         self.first: dict = {}                              # ... -> seconds to the first label better than "open detection"
         self.last: dict = {}                               # ... -> seconds to its last change
@@ -191,7 +192,7 @@ class Follower:
     def _fields(x: SnippetLabel) -> dict:
         return {"label": x.label, "level": x.level, "confidence": x.confidence, "payload": x.payload, "waveform": x.waveform, "identity": x.identity,
                 "entry": x.entry, "also": x.also, "final": x.final, **({"basis": x.basis} if x.basis else {}), **({"evidence": x.evidence} if x.evidence else {}),
-                **({"contains": x.contains} if x.contains else {})}
+                **({"contains": x.contains} if x.contains else {}), **({"children": x.children} if x.children else {})}
 
     def _sidecar(self, f: str) -> None:
         try:
@@ -201,10 +202,14 @@ class Follower:
         g = {k: v for k, v in j.get("global", {}).items() if not k.startswith("nacw:")}
         g.update({"core:dataset": f + DATA, "nacw:sidecar_of": str(self.folder / (f + META)), "nacw:tool": "nacw argus-follow"})
         annotation.declare(g, self.run_info)
-        anns = []
+        anns, kids = [], []
         for k, a in enumerate(j.get("annotations", [])):
             b = {q: v for q, v in a.items() if q.startswith("core:") or q.startswith("wfgt:")}
-            anns.append({**b, **annotation.snippet_fields(self.said.get((f, k)))})      # the same fields as file mode's (docs/ANNOTATIONS.md)
+            x = self.said.get((f, k))
+            anns.append({**b, **annotation.snippet_fields(x)})      # the same fields as file mode's (docs/ANNOTATIONS.md)
+            if x is not None and x.children:
+                kids += annotation.snippet_children(x, k, b, float(g.get("core:sample_rate") or 0.0))
+        anns += kids                                       # (behind the detections, whose numbers labels.jsonl names)
         write_atomic(self.out / "labels" / (f + META), json.dumps({"global": g, "captures": j.get("captures", []), "annotations": anns}, indent=1) + "\n")
         self.stats["sidecars"] += 1
 
@@ -336,7 +341,7 @@ def cmd_follow(a) -> int:
             resume = json.loads(st.read_text())
             resume = resume if resume.get("folder") == str(folder) else None
     center = a.center_hz or tuned_centre(folder)
-    loop = StreamLoop(load_library(None, a.library), ledger=led, config=LiveConfig(split_wide=a.split_wide), center_hz=center, hold_s=a.hold_s,
+    loop = StreamLoop(load_library(None, a.library), ledger=led, config=LiveConfig(split_wide=a.split_wide, tighten=not a.no_tighten, tighten_level=a.tighten_level), center_hz=center, hold_s=a.hold_s,
                       hold_bytes=int(a.hold_mb * 1e6), detector_cols=a.cols,
                       snipper=SnipperConfig(a.oversample_percent, a.margin_hz, a.fir_taps))
     if a.warm_up_rate and center:
@@ -375,6 +380,8 @@ def add_follow(sub) -> None:
     ap.add_argument("--poll-s", type=float, default=0.02)
     ap.add_argument("--settle-s", type=float, default=0.05, help="a frame is complete when nothing came for this long (or a later frame did)")
     ap.add_argument("--flush-s", type=float, default=1.0, help="ledger, sidecars, metrics: written at most this often")
+    ap.add_argument("--no-tighten", action="store_true", help="labels without the children of detections that are clearly too wide for what lies in them (docs/ANNOTATIONS.md)")
+    ap.add_argument("--tighten-level", choices=("confirmed", "verified"), default="confirmed", help="the least an emission must have reached for that")
     ap.add_argument("--no-sidecars", action="store_true", help="labels.jsonl only")
     ap.add_argument("--metrics-out", default=None, help="also write the dashboard's rt_metrics.json there")
     ap.add_argument("--marker", choices=("label", "v1", "v2"), default="label", help="marker text for the dashboard: the label, or a class it has a colour for")
