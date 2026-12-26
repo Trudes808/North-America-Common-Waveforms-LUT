@@ -51,7 +51,7 @@ def draw(before: list, after: list, meta: dict, data: Path, a) -> None:
     P = spectrogram(data, g["core:datatype"], rate, a.t0, a.t1, cols=a.cols, rows=a.rows)
     f = fc - rate / 2 + (np.arange(a.cols) + 0.5) * rate / a.cols
     P = P[:, (f >= lo) & (f <= hi)]
-    fig, axs = plt.subplots(2, 2, figsize=(15, 9.5), height_ratios=[1.6, 1], sharex=True, sharey="row", facecolor=SURFACE, layout="constrained")
+    fig, axs = plt.subplots(2, 2, figsize=(15, 9.5), height_ratios=[1.6, 1], sharex=True, facecolor=SURFACE, layout="constrained")
     for col, (name, items) in enumerate((("Detected", before), ("Going out", after))):
         ax, lx = axs[0][col], axs[1][col]
         ax.imshow(P, aspect="auto", origin="lower", cmap="gray_r", extent=(lo / 1e6, hi / 1e6, a.t0 * 1e3, a.t1 * 1e3), vmin=np.percentile(P, 10), vmax=np.percentile(P, 99.8), interpolation="nearest")
@@ -61,6 +61,8 @@ def draw(before: list, after: list, meta: dict, data: Path, a) -> None:
         n = Counter(b["kind"] for b in items)
         said = f"{len(items)} boxes" if not col else ", ".join(f"{n[k]} {w}" for k, w in (("box", "untouched"), ("tightened", "tight"), ("remainder", "left over"), ("parent", "kept as parents")) if n[k])
         ax.set_title(f"{name}: {said}", loc="left", color=INK, fontsize=11, fontweight="bold")
+        ax.set_ylim(a.t0 * 1e3, a.t1 * 1e3)
+        ax.set_yticks(ax.get_yticks(), [""] * len(ax.get_yticks()) if col else None)
         ax.set_ylim(a.t0 * 1e3, a.t1 * 1e3)
         lanes_at, ticks = 0.0, []
         for level, stage in ROWS:
@@ -84,14 +86,14 @@ def draw(before: list, after: list, meta: dict, data: Path, a) -> None:
                 lx.add_patch(Rectangle((x / 1e6, lanes_at + 0.3 + i), max(y - x, 0.002 * (hi - lo)) / 1e6, 0.5, facecolor=TYPES[KIND.get(level, "soft")][0]))
                 if text:
                     wide = y - x > 0.0125 * (hi - lo) * len(text)
-                    lx.text((x if wide else y) / 1e6 + 0.004 * (hi - lo) / 1e6, lanes_at + 0.55 + i, text, fontsize=7, va="center", color=INK, clip_on=True)
+                    left = not wide and y + 0.0125 * (hi - lo) * len(text) > hi      # no room to its right
+                    lx.text(((x if wide or left else y) + (-1 if left else 1) * 0.004 * (hi - lo)) / 1e6, lanes_at + 0.55 + i, text, fontsize=7, va="center", ha="right" if left else "left",
+                            color=INK, clip_on=True)
             k = max(len(lanes), 1) + 0.3
-            lx.axhspan(lanes_at, lanes_at + max(k, 4.3), color="#f1f0ec" if len(ticks) % 2 else SURFACE, zorder=0, linewidth=0)
-            ticks.append((lanes_at + 0.5 * max(k, 4.3), stage))
-            lanes_at += max(k, 4.3)
-            for q in (0, 1):                                # the count beside the rows of its own side
-                if q == col:
-                    lx.text(hi / 1e6, ticks[-1][0], f"{len(here)} ", ha="right", va="center", fontsize=9, color=INK2)
+            lx.axhspan(lanes_at, lanes_at + max(k, 2.6), color="#f1f0ec" if len(ticks) % 2 else SURFACE, zorder=0, linewidth=0)
+            ticks.append((lanes_at + 0.5 * max(k, 2.6), stage))
+            lanes_at += max(k, 2.6)
+            lx.text(hi / 1e6, lanes_at - 0.45, f"{len(here)} ", ha="right", va="center", fontsize=9, color=INK2)
         lx.set_ylim(0, lanes_at)
         lx.set_yticks([p for p, _ in ticks], [s for _, s in ticks], color=INK2)
         lx.set_xlim(lo / 1e6, hi / 1e6)
