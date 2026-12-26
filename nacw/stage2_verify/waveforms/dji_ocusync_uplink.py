@@ -25,7 +25,7 @@ WAVEFORM_ID = "dji_ocusync_uplink"
 KEEP = -9.0
 ROOT_SLACK = 0.06
 CHECKED = 8
-BESIDE = 0.5                           # the carriers just outside a hop hold at most 1 - BESIDE x rho of the power of those inside (1 - rho when it is noise)
+BESIDE = 0.7                           # the carriers just outside a hop hold at most 1 - BESIDE x rho of the power of those inside (1 - rho when it is noise)
 CLEAR_RHO = 0.7                        # below it a window may hold a piece of another sequence
 
 
@@ -70,7 +70,10 @@ def search(X, nv, fs: float) -> list:
             got.append((h, p))
         # the 20 MHz downlink of generation 2 has all but the same sequence (822 / 1201 = 0.6844, 50 / 73 = 0.6849): seen through a hop's channel it fits, but it goes on beside it
         io = [oc.beside(h.snip[bank.pre:], bank.n, bank.half, bank.guard) + (1 - BESIDE * h.rho,) for h, _ in got]
-        got = [(g, q) for g, q in zip(got, io) if g[0].rho < 0.5 or q[0] <= q[1] * q[2]]                    # one by one where a symbol stands well above the noise
+        strong = [(g, q) for g, q in zip(got, io) if g[0].rho >= 0.5]                                       # one by one where a symbol stands well above the noise
+        alone = [(g, q) for g, q in strong if q[0] <= q[1] * q[2]]
+        gone = {g[0].k for g, _ in strong if sum(a[0][0].k == g[0].k for a in alone) < 0.1 * sum(b[0][0].k == g[0].k for b in strong)}      # nine in ten go on beside the channel: so do the rest
+        got = [(g, q) for g, q in zip(got, io) if g[0].rho < 0.5 or g[0].k not in gone and q[0] <= q[1] * q[2]]
         for k in {g[0].k for g, _ in got}:                                                                  # and all weaker ones of a kind together
             weak = [q for g, q in got if g[0].k == k and g[0].rho < 0.5]
             if weak and sum(q[0] for q in weak) > sum(q[1] * q[2] for q in weak):

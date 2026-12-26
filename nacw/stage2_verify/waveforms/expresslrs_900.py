@@ -39,9 +39,6 @@ class ExpressLrs900(Verifier):
     evidence_form = "events"
     occupied_hz = 500e3
 
-    def bound_events(self, events, search):
-        return super().bound_events(events, search) if len(events) >= 2 else (0.0 if events else None)
-
     def verify_iq(self, iq, fs, fc):
         found, size = search(iq, fs)
         events = [e for t in found for e in self._events(t, fc, size["f_off"])]

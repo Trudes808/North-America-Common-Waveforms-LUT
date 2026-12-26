@@ -38,6 +38,8 @@ def _finish(fe, idx: list, res: list, fc: float, t0: float) -> DemodResult:
                 ppdus.append(r.index)
     d.n_ok, d.n_tried = len(frames), sum(r.n_fcs_tried for r in res)
     d.events = ofdm_verify.ppdu_events(fe, ppdus, fc, kind="MPDU", bits=32.0)
+    for e, m in zip(d.events, frames):
+        e.identity = {"maker": wl.maker(m) or wl.maker_elements(m)}            # the maker's name, nothing of the address
     d.search = {"tried": int(d.n_tried)}
     d.integrity_bits, d.ok, d.weak = special.check_events(d.events, d.search, CONFIRM_BITS)
     d.fields = {"frames_checked": len(frames), "channel_mhz": round(fc / 1e6, 1), **wl.summary(frames)}
