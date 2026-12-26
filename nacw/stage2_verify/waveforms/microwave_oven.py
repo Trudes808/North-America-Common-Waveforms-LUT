@@ -54,6 +54,7 @@ class MicrowaveOvenVerifier(Verifier):
     occupied_hz = 5e6
     rows_native = True
     row_bytes_factor = 3.0
+    extra_try = True                   # its record is tied with Bluetooth, Wi-Fi and 802.15.4 records, whose verifiers must not lose their try to it: pipeline.cascade.uses_try
 
     def verify_rows(self, X, fs, rows):
         from ...core.ble.rows import by_length, stack_rows

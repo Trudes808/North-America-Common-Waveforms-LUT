@@ -1,4 +1,4 @@
-"""Reference transmitter of Bluetooth 5 extended advertising, apart from the receiver: the packet's shift registers are those of the beacon transmitter (written from the specification's text), the code of LE Coded
+"""Reference transmitter of Bluetooth 5 extended advertising, apart from the receiver: the packet's shift registers are written from the specification's text (as in the beacon transmitter), the code of LE Coded
 is a sum over a string of bits. Addresses and data are random numbers.
 
 SYNTH: 80 ms of one channel: AUX_ADV_IND packets of one advertising set in one PHY, every 8 to 15 ms, on a secondary channel (LE Coded also on a primary one).
@@ -9,9 +9,38 @@ import numpy as np
 
 from .. import modulators as _sm
 from ._base import Synth, place
-from .ble_beacons_trackers import ADV_AA, _bits_lsb, _crc24, _whiten, ad
+
+ADV_AA = 0x8E89BED6
 
 PHYS = ("1M", "2M", "Coded S=8", "Coded S=2")
+
+
+def _bits_lsb(data: bytes) -> list[int]:
+    return [(b >> k) & 1 for b in data for k in range(8)]
+
+
+def _whiten(bits: list[int], channel: int) -> list[int]:
+    r = [1] + [(channel >> (5 - i)) & 1 for i in range(6)]          # position 0 = 1, 1..6 = channel MSB..LSB
+    out = []
+    for b in bits:
+        o = r[6]
+        out.append(b ^ o)
+        r = [o, r[0], r[1], r[2], r[3] ^ o, r[4], r[5]]
+    return out
+
+
+def _crc24(bits: list[int]) -> list[int]:
+    r = 0x555555
+    for b in bits:
+        fb = ((r >> 23) & 1) ^ b
+        r = (r << 1) & 0xFFFFFF
+        if fb:
+            r ^= 0x00065B
+    return [(r >> (23 - k)) & 1 for k in range(24)]
+
+
+def ad(typ: int, value: bytes) -> bytes:
+    return bytes([len(value) + 1, typ]) + value
 
 
 def channel_hz(ch: int) -> float:

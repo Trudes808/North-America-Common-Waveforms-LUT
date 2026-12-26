@@ -20,6 +20,7 @@ class MicrowaveOvenSynth(Synth):
     max_t_off_s = 5e-3
     confirm_expected = False
     verify_min_snr_db = 15.0
+    confirm_min_snr_db = 99.0
     supply: str | None = None
     mode: str | None = None            # as `supply` (a scene that asks for one oven over its whole length)
 

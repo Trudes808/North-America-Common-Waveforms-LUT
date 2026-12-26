@@ -77,11 +77,13 @@ class NordicEsbVerifier(fr.DeviceRows, Verifier):
     evidence_form = "events"
     occupied_hz = 2e6
     row_bytes_factor = 12.0
+    extra_try = True                   # its record is tied with Bluetooth, Wi-Fi and 802.15.4 records, whose verifiers must not lose their try to it: pipeline.cascade.uses_try
     search_constants = ("same",)
 
     def centres(self, em, cand=None):
         """The channels of the raster inside the box, at most five: a box over more of the band is the channel search's (pipeline.emitters._pulsed)."""
-        lo, hi = max(em.f_lo - 0.5 * RASTER_HZ, FIRST_HZ), min(em.f_hi + 0.5 * RASTER_HZ, LAST_HZ)
+        half = 0.5 * (em.bw + RASTER_HZ)
+        lo, hi = max(em.fc - half, FIRST_HZ), min(em.fc + half, LAST_HZ)
         cs = [RASTER_HZ * k for k in range(int(np.ceil(lo / RASTER_HZ)), int(np.floor(hi / RASTER_HZ)) + 1)]
         cs = [f for f in cs if abs(f - em.source.fc) + 0.5 * self.bandwidth_hz <= 0.5 * em.source.rate]
         return sorted(cs, key=lambda f: abs(f - em.fc))[:MAX_CHANNELS]
