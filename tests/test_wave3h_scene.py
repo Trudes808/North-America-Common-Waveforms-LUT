@@ -18,6 +18,9 @@ def test_scene_reaches_its_levels(tmp_path):
             here = [e for e in es if e["waveform"] == w and abs(float(e["fc_hz"]) - f) <= (15e6 if w == "microwave_oven" else 0.6e6)]
             assert here and here[0]["level"] == CEILING.get(w, "confirmed"), (w, f, [(e["waveform"], e["fc_hz"], e["level"]) for e in es])
         on = [r for r in rows if float(r["f_lo_hz"]) <= f <= float(r["f_hi_hz"]) and float(r["f_hi_hz"]) - float(r["f_lo_hz"]) < 30e6]
+        if w == "microwave_oven":                                  # a box holds one on-period, which proves nothing alone: the boxes keep the label as an estimate, the emitter is verified
+            assert any(r["label"] == "~Microwave_oven" for r in on) and not any(r["level"] in ("verified", "confirmed") for r in on)
+            continue
         assert any(r["waveform"] == w and r["level"] in ("verified", "confirmed") for r in on), (w, f, sorted({(r["label"], r["level"], r["how"]) for r in on}))
     for e in es:                                                  # nothing at a channel where the scene has nothing of the kind
         if e["waveform"] in new:

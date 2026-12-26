@@ -72,7 +72,7 @@ PULSED["uhf_rfid_gen2_reader_900"] = tuple(902.75e6 + 500e3 * k for k in range(5
 PULSED["nordic_esb_2g4_gfsk"] = tuple(2401e6 + 1e6 * k for k in range(82))                # no hopping: a link stays on one channel until it is disturbed (wave 3H)
 PULSED["bluetooth_le_ext_adv"] = tuple(2402e6 + 2e6 * k for k in range(40))
 PULSED["microwave_oven"] = (2427e6, 2447e6, 2467e6)      # cuts of 24 MHz that overlap: the carrier wanders over a few of them
-UNBOXED = {"landis_gyr_gridstream_900"}      # ... and often no box is drawn on one: every channel is searched once the look has any box in the band
+UNBOXED = {"landis_gyr_gridstream_900", "microwave_oven"}      # ... and often no box is drawn on one: every channel is searched once the look has any box in the band
 PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
 ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
 BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
@@ -409,7 +409,7 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
                         if pool is not None:
                             pool.add(w, e.entry, e.v, e.d, "ladder", looks=len(cs))
                 del cuts, ys, vs
-        if w in UNBOXED:
+        if w in UNBOXED and hasattr(dem, "frames_together"):
             _hops_together(w, [e for e in out if e.waveform == w])
     return out
 
