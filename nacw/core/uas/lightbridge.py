@@ -146,7 +146,9 @@ def _judge(w: np.ndarray, z: np.ndarray, t: float) -> Hop | None:
     s = np.convolve(np.fft.fftshift(np.abs(np.fft.fft(z * np.hanning(len(z)))) ** 2), np.ones(33) / 33, mode="same")
     band = np.flatnonzero(s > np.sqrt(np.percentile(s, 90) * max(np.percentile(s, 5), 1e-3 * np.percentile(s, 90))))      # halfway, in dB, between the emission and what is beside it
     lo, hi = float(f[band[0]]), float(f[band[-1]])
-    D = RUN * TAKEN * d / FS_UL
+    e = np.array([float((np.abs(w[i * P_UL: i * P_UL + TAKEN]) ** 2).sum()) for i in range(RUN)])
+    share = float(e.sum()) ** 2 / max(RUN * float((e ** 2).sum()), 1e-30)      # a run that is on for one prefix of the four holds a quarter of the evidence
+    D = RUN * TAKEN * d / FS_UL * share
     q = np.abs(w[: RUN * P_UL]) ** 2
     spread = float((q ** 2).mean() / max(float(q.mean()) ** 2, 1e-30))
     lp = max(D - 1.0, 0.0) * np.log10(max(1.0 - abs(on) ** 2, 1e-12))

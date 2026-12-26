@@ -22,9 +22,10 @@ class OcuSyncDownlinkSynth(Synth):
     max_t_off_s = 1e-3
     confirm_expected = False
     generation: int | None = None
+    mode: str | None = None              # the generation, as scenes name it
 
     def frames(self, rng):
-        g = self.generation or int(rng.integers(1, 4))
+        g = int(self.generation or self.mode or rng.integers(1, 4))
         ref, order = chu(ROOTS[g], 1201), int(rng.choice([4, 16]))
         out = []
         n = 0

@@ -24,13 +24,15 @@ class ExpressLrs900Synth(Synth):
     confirm_expected = False
     also_valid_as = ("lora_us915",)
     rate: int | None = None
+    mode: str | None = None              # the air rate, as scenes name it
 
     def packet(self, rng, sf: int, pre: int, data: int) -> np.ndarray:
         up, down = chirp(sf, 0, 4), chirp(sf, 0, 4, down=True)
         return np.concatenate([up] * pre + [chirp(sf, 8, 4), chirp(sf, 16, 4), down, down, down[: len(down) // 4]] + [chirp(sf, int(v), 4) for v in rng.integers(0, 1 << sf, data)])
 
     def frames(self, rng):
-        table = [r for r in RATES if self.rate in (None, r[0])]
+        want = self.rate or (int(self.mode) if self.mode else None)
+        table = [r for r in RATES if want in (None, r[0])]
         rate, sf, step, pre, data = table[int(rng.integers(0, len(table)))]
         x = np.zeros(int(self.duration_s * self.fs), dtype=complex)
         t = 0.001

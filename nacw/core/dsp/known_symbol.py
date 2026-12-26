@@ -13,7 +13,7 @@ otherwise be most of a window). With `level` the 100 kHz pieces are also brought
 decide for the band.
 
 Chance. A window whose carriers are independent has rho ~ Beta(1, D - 1): P(rho > r) = (1 - r)^(D - 1). D is not taken for granted: it is measured on the window itself, from its power
-over the carriers (`effective`), so a window that fills a part of the band counts for that part only. A caller pays for every position, symbol and offset (`trials`), and counts only its best
+over the carriers (`effective`) and over time, so a window that is filled in a part of the band or of the symbol counts for that part only. A caller pays for every position, symbol and offset (`trials`), and counts only its best
 symbol: noise that repeats would bring a chance match back.
 
 Everything runs on the backend of X; the hits and the samples around them are moved to the host in one transfer per batch of pieces.
@@ -280,6 +280,8 @@ def carriers_of(z: np.ndarray, bank: Bank, offset_hz: float = 0.0) -> np.ndarray
 def log10_p(h: Hit, bank: Bank, carriers: int | None = None) -> float:
     """log10 P(a window of independent carriers fits this symbol as well): (1 - rho)^(D - 1). `carriers`: how many the symbol uses (default 2 half)."""
     used = 2 * bank.half if carriers is None else carriers
-    X = carriers_of(h.snip[bank.pre: bank.pre + bank.n], bank)
-    d = effective(np.abs(X) ** 2) * used / (2 * bank.half + 1)
+    z = h.snip[bank.pre: bank.pre + bank.n]
+    d = effective(np.abs(carriers_of(z, bank)) ** 2) * used / (2 * bank.half + 1)
+    b = np.add.reduceat(np.abs(z) ** 2, np.arange(0, bank.n, bank.n // 16))
+    d *= float(b.sum()) ** 2 / max(len(b) * float((b ** 2).sum()), 1e-30)            # a burst that fills a part of the window has that part of the independent samples
     return max(d - 1.0, 0.0) * math.log10(max(1.0 - h.rho, 1e-12))

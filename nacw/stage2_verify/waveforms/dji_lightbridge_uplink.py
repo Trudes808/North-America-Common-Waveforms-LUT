@@ -7,7 +7,8 @@ False alarm: (1 - |c|^2)^(D - 1) for the coherence c over the four prefixes, D =
 signals without a repetition. Against those that have one:
   * the middle of the symbols must not repeat: a line, a clock or noise repeated after 91.43 us does (at most half the coherence of the prefixes);
   * the emission has to be 1.05 to 1.40 MHz wide with room on both sides: the 9.5 MHz downlink has the same symbols.
-  * the envelope has to be that of many carriers (<|z|^4> / <|z|^2>^2 of 1.6 at least, 2 in theory): a Bluetooth packet is 1 MHz wide, holds few independent samples and may repeat its data.
+  * the envelope has to be that of many carriers (<|z|^4> / <|z|^2>^2 between 1.6 and 3.0, 2 in theory): a Bluetooth packet
+    is 1 MHz wide, holds few independent samples and may repeat its data; a shorter hop of another link (OcuSync's 0.5 ms) fills a part of the four symbols only.
 A WiMAX uplink has them too; none is in this band. The channels of the maker are not published: every MHz is searched and a hop belongs to the MHz its middle lies in.
 """
 from __future__ import annotations
@@ -24,13 +25,13 @@ WAVEFORM_ID = "dji_lightbridge_uplink"
 WIDTH = (1.05e6, 1.40e6)
 OFF_CENTRE = 0.55e6
 KEEP = -7.0
-SPREAD = 1.6
+SPREAD = (1.6, 3.0)
 
 
 def search(x, fs: float, anywhere: bool = False) -> tuple[list, float]:
     """(hops that pass every condition, places tried)."""
     hops, n = lb.uplink_search(x, fs)
-    good = [h for h in hops if h.log10_p <= KEEP and h.between <= 0.5 * h.coherence and h.spread >= SPREAD and WIDTH[0] <= h.hi_hz - h.lo_hz <= WIDTH[1] and abs(h.hi_hz + h.lo_hz) <= 2 * OFF_CENTRE
+    good = [h for h in hops if h.log10_p <= KEEP and h.between <= 0.5 * h.coherence and SPREAD[0] <= h.spread <= SPREAD[1] and WIDTH[0] <= h.hi_hz - h.lo_hz <= WIDTH[1] and abs(h.hi_hz + h.lo_hz) <= 2 * OFF_CENTRE
             and max(abs(h.hi_hz), abs(h.lo_hz)) < 0.47 * min(fs, lb.FS_UL)]
     return good, n
 

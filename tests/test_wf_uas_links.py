@@ -133,6 +133,20 @@ def test_another_root_beside_it_is_refused():
         assert not v.verified, (u, v.evidence)
 
 
+def test_one_repetition_is_no_lightbridge_hop():
+    """A hop of another link, shorter than four Lightbridge symbols and far above the noise, lies in one of the four prefixes; there a chance likeness is all it takes (OcuSync 3 hops of 0.5 ms did this on
+    DroneDetect V2). Here: 1.1 MHz wide noise that repeats once after 91.43 us."""
+    from scipy import signal as sps
+    rng = np.random.default_rng(5)
+    fs = 2.8e6
+    burst = sps.fftconvolve(noise_only(700, rng), sps.firwin(65, 0.55e6, fs=fs), "same")
+    burst[300: 340] = burst[300 + 256: 340 + 256]
+    x = np.zeros(int(0.02 * fs), dtype=complex)
+    x[20000: 20700] = burst
+    v = registry.verifier("dji_lightbridge_uplink").verify_iq(add_noise(x, fs, 1.1e6, 40.0, rng), fs, 2430e6)
+    assert v.attempted is not None and not v.verified, v.evidence
+
+
 def test_generations_are_told_apart():
     for wid in ("dji_ocusync_link", "dji_ocusync_uplink"):
         s = type(registry.synth(wid))()

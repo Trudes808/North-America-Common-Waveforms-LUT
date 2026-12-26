@@ -34,7 +34,7 @@ def link_of(waveform: str, variant: str) -> str | None:
 
 
 def one(job: tuple) -> dict:
-    path, cond, folder, index, wifi, backend = job
+    path, cond, folder, index, wifi, backend, ids = job
     from nacw.core import registry
     from nacw.core.capture import CaptureIQ
     from nacw.core.types import Emission, Level
@@ -43,7 +43,7 @@ def one(job: tuple) -> dict:
     cap = CaptureIQ(Path(path), "cf32_le", RATE, CENTRE, backend=backend)
     region = SimpleNamespace(f_lo=CENTRE - 0.49 * RATE, f_hi=CENTRE + 0.49 * RATE)
     entry = {"id": "drone_link_ofdm", "label": "Drone_control_video_OFDM", "freq_ranges_hz": [[2400e6, 2483.5e6]]}
-    found = [(e.waveform, e.level.name.lower(), e.variant, round(e.fc / 1e6, 1), round(e.log10_pfa)) for e in em._pulsed(cap, [SimpleNamespace(regions=[region])], {w: [entry] for w in IDS}, None)]
+    found = [(e.waveform, e.level.name.lower(), e.variant, round(e.fc / 1e6, 1), round(e.log10_pfa)) for e in em._pulsed(cap, [SimpleNamespace(regions=[region])], {w: [entry] for w in ids}, None)]
     if wifi:
         for fc in (2422e6, 2427e6, 2432e6, 2437e6, 2442e6, 2447e6, 2452e6):
             e = Emission(source=cap, f_lo=fc - 9e6, f_hi=fc + 9e6, t0=0.0, t1=1.0)
@@ -94,6 +94,7 @@ def main(argv=None) -> int:
     ap.add_argument("--condition", nargs="+", default=["CLEAN", "BLUE", "WIFI", "BOTH"])
     ap.add_argument("--folder", nargs="+", default=None)
     ap.add_argument("--index", nargs="+", type=int, default=[1])
+    ap.add_argument("--ids", nargs="+", default=list(IDS))
     ap.add_argument("--no-wifi", action="store_true", help="leave the Wi-Fi ids out")
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--backend", choices=["numpy", "cupy"], default="numpy", help="cupy: one file after another in this process, on the device engine")
@@ -107,7 +108,7 @@ def main(argv=None) -> int:
     for cond in a.condition:
         for d in sorted((Path(a.root) / cond).iterdir()):
             files = sorted(d.glob("*.dat"))
-            jobs += [(str(files[i]), cond, d.name, i, not a.no_wifi, a.backend) for i in a.index if i < len(files) and (not a.folder or d.name in a.folder)]
+            jobs += [(str(files[i]), cond, d.name, i, not a.no_wifi, a.backend, tuple(a.ids)) for i in a.index if i < len(files) and (not a.folder or d.name in a.folder)]
     if a.backend == "cupy":
         from nacw.core.stage_engine import engine, stage_scope
         with open(a.out, "a") as f, engine("device"), stage_scope():

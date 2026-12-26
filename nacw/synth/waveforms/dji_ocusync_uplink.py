@@ -23,9 +23,10 @@ class OcuSyncUplinkSynth(Synth):
     max_t_off_s = 2e-3
     confirm_expected = False
     generation: int | None = None
+    mode: str | None = None              # the generation, as scenes name it
 
     def frames(self, rng):
-        g = self.generation or int(rng.integers(1, 4))
+        g = int(self.generation or self.mode or rng.integers(1, 4))
         ref = chu(ROOTS[g], 73)
         x = np.zeros(int(self.duration_s * self.fs), dtype=complex)
         t, hops = 0.0005, 0
