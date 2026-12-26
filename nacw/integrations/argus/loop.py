@@ -104,13 +104,17 @@ class _Tuned:
 class StreamLoop:
     def __init__(self, library: dict | None = None, ledger=None, config: LiveConfig | None = None, center_hz: float | dict | None = None,
                  snipper: SnipperConfig | None = None, detector_cols: int = 1024, hold_s: float = 5.0, hold_bytes: int = 2 << 30,
-                 backend: str | None = None, on_release=None, remember: int = 50000, fold_db: float = -25.0, receiver: dict | None = None):
+                 backend: str | None = None, on_release=None, remember: int = 50000, fold_db: float = -25.0, receiver: dict | None = None,
+                 tighten: bool | None = None, tighten_level: str | None = None):
         self.library = library or load_library(None, str(DEFAULT_LIBRARY))
         cfg = config or LiveConfig()
+        cfg.tighten = cfg.tighten if tighten is None else bool(tighten)      # (pipeline.live_tight; `config` says the same)
+        cfg.tighten_level = tighten_level or cfg.tighten_level
         cfg.iq_horizon_s = min(hold_s, cfg.iq_horizon_s or hold_s)
         if receiver is not None:                           # {"core:hw": "USRP N320", "core:serial": ...}: the message does not say which radio it is
             cfg.receiver = dict(receiver)
         self.live = LiveClassifier(self.library, ledger=ledger, config=cfg)
+        self.live.whole_band = False
         if ledger is not None:                             # stream time goes on from where the saved ledger ended
             self.live.now = max((e.last_seen for e in ledger.entries.values()), default=0.0)
         self.center_hz, self.snipper, self.cols = center_hz, snipper or SnipperConfig(), int(detector_cols)

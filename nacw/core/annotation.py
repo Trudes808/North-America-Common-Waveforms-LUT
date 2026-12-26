@@ -267,13 +267,16 @@ def snippet_fields(x) -> dict:
     return out
 
 
-def snippet_children(x, k: int, detected: dict, rate: float) -> list[dict]:
-    """The annotations of a live detection's children, placed in its snippet: `detected` is annotation k of the snippet (its core:sample_start is x.t0_s), `rate` the snippet's."""
-    a0, out = int(detected.get("core:sample_start", 0)), []
+def snippet_children(x, k: int, detected: dict) -> list[dict]:
+    """The annotations of a live detection's children, placed in its snippet: `detected` is annotation k of the snippet. A child whose time is the detection's has the detection's samples."""
+    a0, n0, out = int(detected.get("core:sample_start", 0)), int(detected.get("core:sample_count", 0)), []
+    rate = float(detected.get("wfgt:snippet_sample_rate") or (n0 / x.dur_s if x.dur_s else 0.0))
     for n, c in enumerate(x.children):
         level = LIVE_LEVEL.get(c["level"], c["level"])
-        a = max(0, a0 + round((c["t0_s"] - x.t0_s) * rate))
-        z = max(a + 1, a0 + round((c["t1_s"] - x.t0_s) * rate))
+        a, z = a0, a0 + n0
+        if "time" in c["stated"]:                          # (at the snippet's start x.t0_s; what of it lies before is not in the snippet)
+            a = max(0, a0 + round((c["t0_s"] - x.t0_s) * rate))
+            z = max(a + 1, a0 + round((c["t1_s"] - x.t0_s) * rate))
         ex = getattr(_verifier(c["waveform"]), "extent", None)
         stated = {q: w for q, w in (("time", ex.time), ("band", ex.band)) if q in c["stated"]} if ex is not None else {}
         out.append({"core:sample_start": a, "core:sample_count": z - a, "core:freq_lower_edge": c["f_lo_hz"], "core:freq_upper_edge": c["f_hi_hz"],

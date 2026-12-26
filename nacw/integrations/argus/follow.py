@@ -208,7 +208,7 @@ class Follower:
             x = self.said.get((f, k))
             anns.append({**b, **annotation.snippet_fields(x)})      # the same fields as file mode's (docs/ANNOTATIONS.md)
             if x is not None and x.children:
-                kids += annotation.snippet_children(x, k, b, float(g.get("core:sample_rate") or 0.0))
+                kids += annotation.snippet_children(x, k, b)
         anns += kids                                       # (behind the detections, whose numbers labels.jsonl names)
         write_atomic(self.out / "labels" / (f + META), json.dumps({"global": g, "captures": j.get("captures", []), "annotations": anns}, indent=1) + "\n")
         self.stats["sidecars"] += 1

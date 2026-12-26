@@ -26,7 +26,9 @@ from nacw.pipeline.cascade import run_stages
 from nacw.pipeline.ledger import Entry, Footprint, Params
 from nacw.pipeline.scheduler import Detection, DetectionLabel, LiveClassifier, LiveConfig
 from nacw.synth.waveforms._base import Case, add_noise, emission, on_power, resample_complex
+from tests._argus import cut_frames, write_sink
 from tests.test_annotations import FM, fm_folder, load
+from tests.test_argus_loop import follower, lib, loop_of, play, scene as band  # noqa: F401  (fixtures)
 from tests.test_emitters import recording
 
 IDS = registry.available("verify")
@@ -189,7 +191,7 @@ class Memory(SnippetSource):
         return np.stack([self.iq[s: s + n] for s, n in zip(starts, counts)])
 
 
-def scene(parts, extra=None, snr_db=22.0):
+def packets(parts, extra=None, snr_db=22.0):
     """parts: [(waveform, carrier, start)], one packet each. Returns (source, pool, true places)."""
     rng = np.random.default_rng(3)
     x, truth = np.zeros(int(DUR * FS), np.complex64), []
@@ -241,7 +243,7 @@ ZB = "ieee802154_oqpsk"
 
 
 def test_two_of_one_waveform_side_by_side():
-    src, pool, truth = scene([(ZB, 2425e6, 5e-3), (ZB, 2435e6, 5.1e-3)])
+    src, pool, truth = packets([(ZB, 2425e6, 5e-3), (ZB, 2435e6, 5.1e-3)])
     b = drawn(pool, (4.8e-3, max(t[1] for t in truth) + 2e-4, 2422e6, 2438e6))
     out = tg.tighten(b, tg.Emissions(pool), src)
     kids = places(out, tg.CHILD)
@@ -252,14 +254,14 @@ def test_two_of_one_waveform_side_by_side():
 
 
 def test_two_waveforms_in_one_box():
-    src, pool, truth = scene([(ZB, 2435e6, 5e-3), ("bluetooth_le", 2426e6, 9e-3)])
+    src, pool, truth = packets([(ZB, 2435e6, 5e-3), ("bluetooth_le", 2426e6, 9e-3)])
     out = tg.tighten(drawn(pool, (4.9e-3, truth[1][1] + 1e-4, 2420e6, 2440e6)), tg.Emissions(pool), src)
     kids = {p.label.waveform: k for p, k in zip([p for p in out.pieces if p.kind == tg.CHILD], places(out, tg.CHILD))}
     assert set(kids) == {ZB, "bluetooth_le"} and iou(kids[ZB], truth[0]) > 0.95 and iou(kids["bluetooth_le"], truth[1]) > 0.9
 
 
 def test_a_box_four_times_too_long_and_one_it_sticks_out_of():
-    src, pool, truth = scene([(ZB, 2425e6, 5e-3)])
+    src, pool, truth = packets([(ZB, 2425e6, 5e-3)])
     (a, z, lo, hi), = truth
     n = z - a
     for box in ((a - 1.5 * n, z + 1.5 * n, lo, hi), (a - 2 * n, a + 0.7 * n, lo, hi)):
@@ -281,7 +283,7 @@ def test_what_is_left_is_open_and_never_named():
     other = (0.5 * k * np.exp(2j * np.pi * 5e6 * t) * ((t > 5.2e-3) & (t < 5.7e-3))).astype(np.complex64)
     box = (4.9e-3, 6.6e-3, 2422e6, 2438e6)
     for extra, left in ((other, True), (None, False)):
-        src, pool, truth = scene([(ZB, 2425e6, 5e-3)], extra)
+        src, pool, truth = packets([(ZB, 2425e6, 5e-3)], extra)
         out = tg.tighten(drawn(pool, box), tg.Emissions(pool), src)
         rest = [p for p in out.pieces if p.kind in (tg.REMAINDER, tg.PARENT)]
         assert bool(rest) == left and iou(places(out, tg.CHILD)[0], truth[0]) > 0.95
@@ -294,7 +296,7 @@ def test_what_is_left_is_open_and_never_named():
 
 
 def test_a_child_is_never_more_than_its_emission():
-    src, pool, _ = scene([(ZB, 2425e6, 5e-3), (ZB, 2435e6, 5.1e-3)])
+    src, pool, _ = packets([(ZB, 2425e6, 5e-3), (ZB, 2435e6, 5.1e-3)])
     em = tg.Emissions(pool)
     for ask in tg.LEVELS.values():
         out = tg.tighten(drawn(pool, (4.8e-3, 8e-3, 2422e6, 2438e6)), em, src, ask)
@@ -310,7 +312,7 @@ def test_a_child_is_never_more_than_its_emission():
 
 def test_packets_that_confirm_only_together_are_one():
     """Frames whose checks reach the box's level only together stay together: from the first to the last, at that level."""
-    src, pool, truth = scene([(ZB, 2425e6, 5e-3), (ZB, 2425e6, 9e-3)])
+    src, pool, truth = packets([(ZB, 2425e6, 5e-3), (ZB, 2425e6, 9e-3)])
     b = drawn(pool, (3e-3, 15e-3, 2424e6, 2426e6))
     assert b[0].level == Level.CONFIRMED
     em = tg.Emissions(pool)
@@ -420,3 +422,47 @@ def test_a_live_box_over_two_carriers(live):
     assert [(k["label"], round(k["f_lo"]), round(k["f_hi"]), k["t0"], k["t1"]) for k in kids] == [("~C", 2130750000, 2144250000, 0.0, 0.01), ("~D", 2145500000, 2154500000, 0.0, 0.01)]
     del live.ledger.entries["C"].identity["dl_bandwidth_rb"]      # no MIB: what is known of its width is a guess
     assert [k["label"] for k in live.tight_of(1)] == ["~D"]
+
+
+def drawn_wider(boxes):
+    """Every fifth box of the band's scene as a detector that overestimates draws it: four times as long, 1.5 MHz wider."""
+    return [(lo - 0.7e6, hi + 0.8e6, max(0.0, t - 1.5 * d), 4 * d) if k % 5 == 0 else (lo, hi, t, d) for k, (lo, hi, t, d) in enumerate(boxes)]
+
+
+def test_the_plug_in_s_labels_and_sidecars_have_the_children(lib, band, tmp_path):  # noqa: F811
+    """A Bluetooth LE advertiser and an 802.15.4 network through ARGUS's cuts, some boxes too large: the children lie on the packets, the label beside them is what it is without them, and the
+    follower's sidecars hold them."""
+    from tests.test_live_scenario import FC as F0
+    from tests.test_live_scenario import FS as R0
+    x, boxes = band
+    frames = cut_frames(x, R0, F0, drawn_wider(boxes))
+    lp, plain = loop_of(lib), loop_of(lib, tighten=False)
+    for y in (lp, plain):
+        play(y, frames)
+        y.changes()
+    got = [y for y in lp.labels.values() if y.children]
+    assert len(got) >= 5
+    near = total = 0
+    for y in got:
+        for c in y.children:
+            assert c["label"].lstrip("~") and c["level"] == "confirmed" and y.f_lo_hz - 1e5 <= 0.5 * (c["f_lo_hz"] + c["f_hi_hz"]) <= y.f_hi_hz + 1e5
+            if "time" in c["stated"]:
+                total += 1
+                near += any(iou((c["t0_s"], c["t1_s"], 0, 1), (t, t + d, 0, 1)) > 0.8 and lo - 1e5 <= 0.5 * (c["f_lo_hz"] + c["f_hi_hz"]) <= hi + 1e5 for lo, hi, t, d in boxes)
+    assert total >= 2 and near == total, (near, total)                    # (the others are named for their channel: the band alone)
+    said = lambda z: sorted((y.t0_s, y.f_lo_hz, y.label, y.level, y.basis, y.waveform) for y in z.labels.values())                    # noqa: E731
+    assert said(lp) == said(plain) and not any(y.children for y in plain.labels.values())
+    sink, out = tmp_path / "sink", tmp_path / "out"
+    for f, ss in frames.items():
+        for k, s in enumerate(ss):
+            write_sink(sink, [s], name=f"snip_ch0_f{f}_s{k}")
+    follower(lib, sink, out, once=True, budget_fraction=50.0).run()
+    assert cli.main(["check-annotations", str(out)]) == 0
+    files = [load(p) for p in sorted((out / "labels").iterdir())]
+    with_kids = [j for j in files if len(j["annotations"]) > 1]
+    assert with_kids
+    for j in with_kids:
+        parent, *kids = j["annotations"]
+        assert parent["core:label"] == "signal" and parent["nacw:source"] == "detector" and len(parent["nacw:tight"]["children"]) == len(kids)
+        assert all(k["nacw:source"] == "tightened" and k["nacw:label_type"] != "unknown" and k["nacw:detected"] == [] for k in kids)
+        assert an.detector_annotations(j) == [parent]

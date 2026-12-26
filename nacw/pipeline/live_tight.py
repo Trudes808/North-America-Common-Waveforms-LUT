@@ -17,7 +17,7 @@ import time
 import numpy as np
 
 from ..core import registry
-from ..core.extent import BURST, FRAMES, NOT_STATED, STRETCH
+from ..core.extent import BURST, FRAMES, MEASURED, NOT_STATED, STRETCH
 from ..core.types import Level
 from .attribution import restrict_demod
 from .confidence import ladder
@@ -28,10 +28,11 @@ from .tighten import LEVELS, Found, _runs_of, lies_in, overlap, replaced_by
 MOST = 32                      # children of one detection
 
 
-def entry_band(e) -> tuple[float, float] | None:
-    """The band an entry's emission occupies, None where only a frame of it could say: its carrier as measured, else the standard's width about its channel."""
+def entry_band(e, whole_band: bool = True, parts: tuple = ()) -> tuple[float, float] | None:
+    """The band an entry's emission occupies, None where only a frame of it could say: its carrier as measured, else the standard's width about its channel. `whole_band`: the loop hears all
+    of the band; put together from cut-outs, a spectrum ends a carrier where the cut-outs do. `parts`: waveforms held at its centre as parts of it (a station's HD Radio sidebands)."""
     ex = getattr(registry.verifier(e.waveform_id), "extent", None)
-    if ex is None or ex.band == NOT_STATED:
+    if ex is None or ex.band == NOT_STATED or ex.band == MEASURED and not whole_band:
         return None
     if e.carrier:
         if e.waveform_id == "lte_downlink" and not e.identity.get("dl_bandwidth_rb"):      # no MIB: a guess at its width is no extent
@@ -39,8 +40,8 @@ def entry_band(e) -> tuple[float, float] | None:
         return e.carrier[0] - 0.5 * e.carrier[1], e.carrier[0] + 0.5 * e.carrier[1]
     if not ex.band_hz:
         return None
-    c = e.channel[0] if e.channel else e.params.fc_hz
-    return c - 0.5 * ex.band_hz, c + 0.5 * ex.band_hz
+    c, w = e.channel[0] if e.channel else e.params.fc_hz, max([ex.band_hz, *(registry.verifier(x).extent.band_hz for x in parts)])
+    return c - 0.5 * w, c + 0.5 * w
 
 
 class LiveTight:
@@ -51,6 +52,7 @@ class LiveTight:
         self._held_ids: dict[int, list] = {}               # detection -> the entries `contains` counts
         self._own_places: dict[int, list] = {}             # detection -> the places of its own decode
         self._tight_moved: list = []                       # detections whose places changed, for pop_tight
+        self.whole_band = True                             # False: the band is put together from cut-outs (integrations.argus.loop)
         self.tight_s = 0.0
 
     # ------------------------------------------------------------------ in
@@ -117,6 +119,10 @@ class LiveTight:
         self.tight_s += time.perf_counter() - t0
         return out
 
+    def _band_of(self, e) -> tuple[float, float] | None:
+        parts = tuple(x.waveform_id for x in self.ledger.entries.values() if x.kind == "sibling" and x.parent == e.eid and x.waveform_id == "hd_radio_fm" and x.level >= Level.VERIFIED)
+        return entry_band(e, self.whole_band, parts)
+
     def _tight_of(self, i: int, d) -> list[dict]:
         lab, es = self.label_of(i), self.ledger.entries
         if lab is None:
@@ -145,7 +151,7 @@ class LiveTight:
         by_packets = {f.label["entry"] for f in found}
         sure = [e for e in named if e.level >= Level.VERIFIED and e.kind != "sibling"]
         if sure and not own and not any(e.eid in by_packets for e in sure):
-            bands = [entry_band(e) for e in sure]
+            bands = [self._band_of(e) for e in sure]
             if all(b is not None for b in bands):
                 apart = all(e.carrier or e.waveform_id in ALWAYS for e in sure)
                 for es_, bs in ([([e], [b]) for e, b in zip(sure, bands)] if apart else [(sure, bands)]):
@@ -157,7 +163,7 @@ class LiveTight:
         placed = own or not sure or any(f.label["entry"] in {e.eid for e in sure} for f in found) or bool(by_packets & {e.eid for e in named})
         for eid in self._held_ids.get(i, ()):
             e = es.get(eid)
-            if e is None or e.level < Level.VERIFIED or eid in by_packets or (b := entry_band(e)) is None:
+            if e is None or e.level < Level.VERIFIED or eid in by_packets or (b := self._band_of(e)) is None:
                 continue
             add((-math.inf, math.inf, *b, False, True, False), "~" + e.label, e.level, e, of_place([e], *b))
         if not placed:                                     # named by something that cannot be placed in it

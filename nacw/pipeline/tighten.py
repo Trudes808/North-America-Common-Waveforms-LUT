@@ -4,7 +4,7 @@ A detector box is a mask's outline: it ends on the detector's cells, joins what 
 better, and every waveform says how well (core.extent: a declaration beside its signature). This step runs after every box has its label, changes none of them, and makes the set of
 boxes that goes out:
 
-  * emissions (`units_of`, `held`): the packets, transmissions and always-on emitters of the recording, once each, with the level and the label their own evidence gives them
+  * emissions (`Emissions`, `held`): the packets, transmissions and always-on emitters of the recording, once each, with the level and the label their own evidence gives them
     (boxes._judge on the events of that one emission, with the penalty of the whole search);
   * a box is *clearly too wide* for an emission that lies in it when on an axis the emission states it reaches more than one detector cell beyond it on a side, and by more than SHARE of
     the emission's own extent in all (`wide_for`);
@@ -141,7 +141,7 @@ def _runs_of(xs: list, frames: bool, join_s: float) -> list[list]:
 class Emissions:
     """The packets and transmissions the pooled results place in the recording, each once; their labels are made when asked for."""
 
-    def __init__(self, pool: ResultPool, emitters: list | None = None, sp=None, tracks_on=None):
+    def __init__(self, pool: ResultPool, emitters: list | None = None, sp=None):
         self.pool, self.ids = pool, Identities(pool)
         by: dict = {}
         for i, it in enumerate(pool.items):
@@ -386,7 +386,6 @@ class Piece:
     db: float | None = None        # of a remainder: its mean power over the floor
     n: int = 0                     # number in the table
 
-
     def row(self, capture: str) -> dict:
         """A row of lut_tight.csv."""
         ex = getattr(registry.verifier(self.label.waveform), "extent", None) if self.kind == CHILD else None
@@ -408,7 +407,7 @@ class TightSet:
     strips_db: dict = field(default_factory=dict)          # "kept", "dropped": the mean power over the floor of the strips beside children, dB
 
 
-def tighten(boxes: list[BoxLabel], em: Emissions, iq=None, ask: Level = Level.CONFIRMED, order: dict | None = None) -> TightSet:
+def tighten(boxes: list[BoxLabel], em: Emissions, iq=None, ask: Level = Level.CONFIRMED) -> TightSet:
     """The output set of a recording's labelled boxes (module docstring), in time order. `iq`: the recording (core.capture.CaptureIQ), None: the energy of what is left is not known,
     and a replaced box stays as the parent of its children."""
     from .images import ENTRY as IMAGE
