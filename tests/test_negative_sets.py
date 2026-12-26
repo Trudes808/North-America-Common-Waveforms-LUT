@@ -168,6 +168,11 @@ HARD_FAST = [
     # wave 3F: noise repeated after ATSC 3.0's own 16K symbol, sweeps (a Zadoff-Chu sequence is one) and lines in its channel
     ("atsc3_tv", "periodic noise", 10.0, (0, 1, 2, 3)), ("atsc3_tv", "chirp", 30.0, (0, 1, 2)), ("atsc3_tv", "spur comb", 30.0, (0, 1, 2)), ("atsc3_tv", "spread-spectrum clock", 30.0, (0, 1)),
     ("atsc3_tv", "tone", 30.0, (0, 1)), ("atsc3_tv", "pulses", 30.0, (0, 1)),
+    # wave 3G: two-level FSK, repetition and lines beside Gridstream's
+    ("landis_gyr_gridstream_900", "GFSK", 30.0, (0, 1, 2)), ("landis_gyr_gridstream_900", "4-FSK", 30.0, (0, 1)), ("landis_gyr_gridstream_900", "periodic noise", 10.0, (0, 1, 2)), ("landis_gyr_gridstream_900", "OOK", 30.0, (0, 1)),
+    ("landis_gyr_gridstream_900", "spur comb", 30.0, (0, 1)), ("landis_gyr_gridstream_900", "chirp", 30.0, (0, 1)),
+    ("uhf_rfid_gen2_reader_900", "OOK", 30.0, (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "pulses", 30.0, (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "tone", 30.0, (0, 1)), ("uhf_rfid_gen2_reader_900", "spur comb", 30.0, (0, 1)), ("uhf_rfid_gen2_reader_900", "AM", 30.0, (0, 1)),
+    ("uhf_rfid_gen2_reader_900", "periodic noise", 10.0, (0, 1)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -197,7 +202,17 @@ FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81
                # wave 3F: the other station of a television channel, and the OFDM waveforms, both ways
                ("atsc3_tv", "atsc_tv", (0, 1, 2)), ("atsc_tv", "atsc3_tv", (0, 1, 2)), ("atsc3_tv", "lte_downlink", (0, 1)), ("atsc3_tv", "nr_fr1_dl", (0, 1)), ("atsc3_tv", "hd_radio_fm", (0, 1)),
                ("atsc3_tv", "wifi_ofdm_80211ag", (0,)), ("lte_downlink", "atsc3_tv", (0, 1)), ("nr_fr1_dl", "atsc3_tv", (0, 1)), ("hd_radio_fm", "atsc3_tv", (0, 1)), ("nr_ul", "atsc3_tv", (0, 1)),
-               ("lte_ul", "atsc3_tv", (0, 1))]
+               ("lte_ul", "atsc3_tv", (0, 1)),
+               # wave 3G: the narrow FSK and OOK packets of ISM 900 and paging beside it, both ways
+               ("landis_gyr_gridstream_900", "ism900_fhss_beacon_a", (0, 1)), ("ism900_fhss_beacon_a", "landis_gyr_gridstream_900", (0, 1)),
+               ("landis_gyr_gridstream_900", "wisun_sun_fsk_900", (0, 1)), ("wisun_sun_fsk_900", "landis_gyr_gridstream_900", (0, 1)),
+               ("landis_gyr_gridstream_900", "zwave_908", (0, 1)), ("zwave_908", "landis_gyr_gridstream_900", (0, 1)),
+               ("landis_gyr_gridstream_900", "itron_ert", (0, 1)), ("itron_ert", "landis_gyr_gridstream_900", (0, 1)),
+               ("landis_gyr_gridstream_900", "lora_us915", (0, 1)), ("lora_us915", "landis_gyr_gridstream_900", (0, 1)),
+               ("landis_gyr_gridstream_900", "pocsag", (0, 1)), ("pocsag", "landis_gyr_gridstream_900", (0, 1)),
+               ("landis_gyr_gridstream_900", "flex", (0, 1)), ("flex", "landis_gyr_gridstream_900", (0, 1)),
+               ("uhf_rfid_gen2_reader_900", "itron_ert", (0, 1, 2)), ("itron_ert", "uhf_rfid_gen2_reader_900", (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "lora_us915", (0,)), ("lora_us915", "uhf_rfid_gen2_reader_900", (0, 1)), ("uhf_rfid_gen2_reader_900", "landis_gyr_gridstream_900", (0,)),
+               ("landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", (0, 1)), ("zwave_908", "uhf_rfid_gen2_reader_900", (0,)), ("wisun_sun_fsk_900", "uhf_rfid_gen2_reader_900", (0,)), ("ism900_fhss_beacon_a", "uhf_rfid_gen2_reader_900", (0,)), ("ssr_mode_ac_reply_1090", "uhf_rfid_gen2_reader_900", (0, 1)), ("dme", "uhf_rfid_gen2_reader_900", (0,))]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 

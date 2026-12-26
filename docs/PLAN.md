@@ -585,7 +585,8 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
    negative sets only; `docs/dev/reports/2026-12-24_wave3d_aviation.md`), `p25_phase1_lsm` (wave 3E: **on air**, every P25 carrier of 851-869 MHz in the stored recordings),
    `lmr_analog_nbfm` with CTCSS and DCS, `aprs_ax25_1200`, `mdc1200`, `ais`, `ysf_c4fm`, `dstar` (wave 3E: on their test transmitters and negative sets only;
    `docs/dev/reports/2026-12-25_wave3e_vhf_uhf.md`), `atsc3_tv` (wave 3F: **on air**, two stations confirmed in the stored recordings;
-   `docs/dev/reports/2026-12-25_wave3f_atsc3.md`).
+   `docs/dev/reports/2026-12-25_wave3f_atsc3.md`), `landis_gyr_gridstream_900` (wave 3G: **on air**, verified in two stored recordings, not confirmed on air),
+   `uhf_rfid_gen2_reader_900` (wave 3G: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-25_wave3g_ism900.md`).
 4. **Site specific**: marine DSC and voice, radars by PRI and pulse width (NEXRAD, ASR, ARSR, TDWR, marine
    S-band), VOR / ILS, AeroMACS, rail (EOT / HOT, ATCS), wireless microphones, ENG links,
    CBRS specifics, drone links and Remote ID, DJI DroneID.

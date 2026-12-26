@@ -106,6 +106,13 @@ And of wave 3F:
 |---|---|---|
 | `atsc3_tv` | broadcast stream id, station clock, frame timing, transform, guard interval, pilots and coding of preamble, subframes and PLPs | anything a PLP carries: service list, programmes (no PLP is decoded) |
 
+And of wave 3G:
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `landis_gyr_gridstream_900` | bit rates, frame kinds and lengths, how many frames pass the check, how many networks, how many frames are marked encrypted | addresses, clocks, uptimes, payloads, the check's start value (it names the utility) |
+| `uhf_rfid_gen2_reader_900` | command types and counts, Tari, backscatter link frequency, encoding, session, target, Q | Select masks, handles, acknowledged numbers, access data; tags are not read |
+
 An added emitter region spans the first to the last thing its search found; where a detector's track settled the emitter, that track's boxes; else the
 time searched.
 
