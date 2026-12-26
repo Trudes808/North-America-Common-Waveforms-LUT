@@ -101,6 +101,7 @@ class Fit:
 
 
 def _tail(n: int, k: int, p: float) -> float:
+    n = max(n, k)
     if k <= 0:
         return 0.0
     t = [math.lgamma(n + 1) - math.lgamma(i + 1) - math.lgamma(n - i + 1) + i * math.log(p) + (n - i) * math.log1p(-p) for i in range(k, n + 1)]
@@ -118,7 +119,7 @@ def lattice(ons: list[On], seconds: float) -> Fit:
     for kind in (1, 2):
         for hz in np.linspace(MAINS_HZ - TOL_HZ, MAINS_HZ + TOL_HZ, STEPS):
             T = 1.0 / (hz * kind)
-            cycles = max(int(seconds / T), 1)
+            cycles = int(seconds / T) + 1                   # places a member can have in the recording
             p = min(0.9, len(ons) / cycles * 2 * EDGE_S / T) * min(0.9, 2 * EDGE_S / (min(ON_S[1], T) - ON_S[0]))
             for i in range(len(ons)):
                 da, dz = (a - a[i]) / T, (z - z[i]) / T

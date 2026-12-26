@@ -15,7 +15,7 @@ class MicrowaveOvenSynth(Synth):
     fs = 30.72e6
     fc_hz = 2455e6
     bw_hz = 1.5e6
-    duration_s = 0.2
+    duration_s = 0.15
     max_f_off_hz = 2e6
     max_t_off_s = 5e-3
     confirm_expected = False
@@ -46,6 +46,11 @@ class MicrowaveOvenSynth(Synth):
             k = min(int(50e-6 * self.fs), n - i - 1)
             x[i: i + k] += (rng.standard_normal(k) + 1j * rng.standard_normal(k)) * 0.5
         return x.astype(np.complex64), {"supply": supply, "on_ms": on_ms, "mains_hz": hz, "kind": supply}
+
+    def case(self, rng, snr_db, f_off_hz=None, t_off_s=None):
+        """A delay of whole samples: a fraction of 33 ns means nothing here, and its transform over millions of samples takes seconds."""
+        t = float(rng.uniform(0.0, self.max_t_off_s)) if t_off_s is None else float(t_off_s)
+        return super().case(rng, snr_db, f_off_hz, int(t * self.fs) / self.fs)
 
     def check(self, truth, d):
         f = d.fields
