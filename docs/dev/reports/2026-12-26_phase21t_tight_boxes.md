@@ -6,7 +6,11 @@ Branch `phase21t-tight-boxes` from `main` `fecb00f`. 2026-12-26. Scratch: `<scra
 
 A detector box that is clearly too wide for what was found in it gives way to one box per emission, with the emission's own start, stop and band edges. What is left of it stays as open `signal` where it holds energy.
 
-@@LEAD@@
+- On the 27 stored looks 2,604 of 35,565 boxes give way: 1,307 of them are divided into two or more. 9,713 tight boxes and 1,680 open remainders take their place; 495 boxes stay whole, as the open parents of what was drawn inside them.
+- On the 2387-2487 MHz look half of all boxes do (934 of 1,828), and 2,894 packets have a box of their own. Median width 2.05 > 1.05 MHz, median length 0.82 > 0.26 ms.
+- **Against the truth** (the synthetic set with a third of its boxes drawn too wide): median overlap of box and emission 0.08 > 0.93, mean 0.13 > 0.87, and of 1,290 tight boxes none is worse than the box it came from. The same holds for the other two sets of boxes, 3,376 children in all.
+- With emissions that are only verified let in as well (`--tighten-level verified`): 25 of 1,982 are worse, 22 of them on two captures.
+- Live, in all three modes, the labels carry the same tight boxes as `children`.
 
 Nothing that file mode decides changed: `lut_boxes.csv`, `lut_emitters.csv` and `lut_regions.csv` of the 27 stored looks are equal to the reference in every column but the seconds. `--no-tighten` writes the annotation file of `main` to the byte, commit and date apart.
 
@@ -133,7 +137,7 @@ One line beside the signature, in the verifier's file: `extent = Extent(band, wi
 
 The set's own boxes are the truth moved out to the detector's grid, so they test only that nothing gets worse. Two more sets of boxes on the same samples stand for a detector that overestimates: each burst's box four times as long and three times as wide (two columns beyond at least), off centre, joined where they then touch, cut at the detector's frames. **a third**: every third box so; **all**: every box.
 
-Overlap is intersection over union with the true extents, box before > tight box after.
+Overlap is intersection over union with the true extents, box before > tight box after. The Bluetooth LE and LoRa captures were classified on the final file-mode code, the others a few commits before it: what came between touches only those two.
 
 | boxes | level asked | replaced (divided) | children | overlap, median | mean | 10th percentile | children worse than their box |
 |---|---|---|---|---|---|---|---|
@@ -271,14 +275,70 @@ It adds 235 boxes, most of them over FM stations (161 more children); on 2.4 GHz
 
 `SnippetLabel.children`, `LiveClassifier.tight_of(detection)`: the same rule (`pipeline/live_tight.py`). Packets a search found in the detection, or its own decode gave, have their own time and band. Where the name comes from a held channel only the band is tightened. The detection stays, as the open parent.
 
-Nine looks replayed (`tools/audit_live_labels replay`, a clock that counts calls). @@LIVESAME@@
+Nine looks replayed (`tools/audit_live_labels replay`, a clock that counts calls). Against `main`: every label, level, basis and content of 36,372 boxes and all 802 entries equal.
 
-@@LIVE@@
+| look | mode | boxes | replaced (divided) | children: own time and band / band | width, kHz | tightening, ms a frame |
+
+|---|---|---|---|---|---|---|
+
+| 2107-2157 MHz | whole band | 1486 | 1 (1) | 0 / 3 | 48600 / 48600 / 48600 > 9000 / 9000 / 12600 | 0.9 |
+
+| 2107-2157 MHz | frequency | 1486 | 0 (0) | 0 / 0 | - > - | 2.4 |
+
+| 2107-2157 MHz | time-only | 1486 | 9 (3) | 0 / 13 | 17200 / 24300 / 37900 > 9000 / 9000 / 13500 | 1.3 |
+
+| 850-900 MHz | whole band | 1615 | 97 (39) | 1 / 138 | 146 / 244 / 24300 > 8.7 / 8.7 / 9000 | 0.3 |
+
+| 850-900 MHz | frequency | 1615 | 47 (0) | 0 / 47 | 146 / 244 / 527 > 8.7 / 8.7 / 8.7 | 1.1 |
+
+| 850-900 MHz | time-only | 1615 | 61 (26) | 0 / 89 | 146 / 244 / 488 > 8.7 / 8.7 / 8.7 | 1.2 |
+
+| 814-876 MHz | frequency | 2493 | 0 (0) | 0 / 0 | - > - | 1.4 |
+
+| 814-876 MHz | time-only | 2493 | 208 (17) | 0 / 227 | 120 / 120 / 360 > 8.7 / 8.7 / 8.7 | 1.2 |
+
+| 69-119 MHz | whole band | 1715 | 13 (11) | 0 / 27 | 1260 / 1660 / 1920 > 180 / 180 / 397 | 0.8 |
+
+| 69-119 MHz | frequency | 1715 | 0 (0) | 0 / 0 | - > - | 21.4 |
+
+| 69-119 MHz | time-only | 1715 | 12 (11) | 0 / 26 | 1610 / 1680 / 1940 > 180 / 180 / 397 | 2.3 |
+
+| 2387-2487 MHz | whole band | 1969 | 356 (44) | 295 / 125 | 1170 / 1760 / 2880 > 1000 / 1050 / 2000 | 3.6 |
+
+| 2387-2487 MHz | frequency | 1969 | 416 (46) | 317 / 164 | 1220 / 1760 / 3080 > 1000 / 1050 / 1050 | 7.4 |
+
+| 2387-2487 MHz | time-only | 1969 | 194 (0) | 0 / 194 | 1560 / 1810 / 2640 > 1000 / 1050 / 1050 | 4.9 |
+
+| 3700-3900 MHz | whole band | 249 | 15 (15) | 0 / 36 | 149000 / 163000 / 200000 > 40200 / 59900 / 99000 | 0.1 |
+
+| 3700-3900 MHz | frequency | 253 | 0 (0) | 0 / 0 | - > - | 0.1 |
+
+| 73-123 MHz | whole band | 621 | 63 (49) | 0 / 221 | 342 / 1320 / 2290 > 180 / 180 / 397 | 0.2 |
+
+| 73-123 MHz | frequency | 641 | 44 (31) | 0 / 187 | 293 / 1860 / 2340 > 180 / 180 / 397 | 0.6 |
+
+| 73-123 MHz | time-only | 641 | 66 (51) | 0 / 229 | 342 / 1290 / 2290 > 180 / 180 / 397 | 0.9 |
+
+| 2404.24-2895.76 MHz | whole band | 2339 | 448 (53) | 195 / 421 | 2400 / 3360 / 88200 > 1000 / 1050 / 63000 | 0.7 |
+
+| 2404.24-2895.76 MHz | frequency | 2370 | 449 (27) | 230 / 358 | 2400 / 3360 / 4800 > 1000 / 1050 / 2020 | 1.4 |
+
+| 2404.24-2895.76 MHz | time-only | 2370 | 366 (0) | 0 / 366 | 2400 / 3360 / 3840 > 1000 / 1050 / 2020 | 1.2 |
+
+| 354.24-845.76 MHz | whole band | 513 | 72 (59) | 1 / 317 | 3550 / 121000 / 320000 > 8.1 / 5510 / 9000 | 0.2 |
+
+| 354.24-845.76 MHz | frequency | 517 | 65 (44) | 0 / 246 | 3070 / 102000 / 322000 > 8.1 / 5510 / 9000 | 1.7 |
+
+| 354.24-845.76 MHz | time-only | 517 | 65 (53) | 0 / 257 | 3070 / 102000 / 322000 > 8.1 / 5510 / 9000 | 0.5 |
+
+
+(Widths: 10th / 50th / 90th percentile. Whole band / frequency / time-only over all: 1,065 of 10,507 / 1,021 of 13,059 / 981 of 12,806 boxes, 1,780 / 1,549 / 1,401 children.)
 
 - Against file mode's children in the same detected box: carrier, station and channel centres equal within 0.3 kHz (LTE, FM: 0), widths equal.
+- A box two hop channels explain equally gets one child over both, with both names: one of them sent the packet, and which is not known.
 - Few boxes of the frequency mode are tightened on cellular looks: the width of an NR carrier is not stated there. In a band put together from cut-outs it came out as 6.7 MHz for a carrier of 14.6.
-- Time-only mode has no times of its detections, so 0 of its children have a time of their own on 2.4 GHz; whole band and frequency mode give 274 and 263 of 420 and 481 one.
-- **Time:** @@LIVETIME@@
+- Time-only mode has no times of its detections, so none of its children has a time of its own. On 2.4 GHz whole band and frequency mode give one to 295 of 420 and 317 of 481.
+- **Time:** 0.1 to 7.4 ms a detector frame that had boxes, median 1.2 ms, and once 21 ms; on a machine shared with two other agents, not under the quiet slot. A frame lasts 21 to 31 ms and its work 200 to 350 ms at full budget. The time is counted in `LiveClassifier.tight_s` and **not charged to the budget**: most of it falls when labels are read, outside `work`.
 
 ## 7. `--split-wide` and `subchannels.py`: kept
 
