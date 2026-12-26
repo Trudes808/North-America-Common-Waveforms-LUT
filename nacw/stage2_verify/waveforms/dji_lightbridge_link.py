@@ -1,7 +1,7 @@
 """DJI Lightbridge 2 video downlink (aircraft to controller), 10 MHz: the preamble in front of each burst.
 
-Stage-2 verifier (conventions in nacw/stage2_verify/base.py). One period of 91.43 us without a prefix, BPSK on the 432 even carriers of 10.9375 kHz, the bits of the 802.16 pilot generator
-(nacw/core/uas/lightbridge.py: what is public of this link, and what was measured on two aircraft). Correlated at every sample and four carrier offsets.
+Stage-2 verifier (conventions in nacw/stage2_verify/base.py). One period of 91.43 us without a prefix, BPSK on the 432 even carriers of 10.9375 kHz, the bits of a shift register of 11 (that of the 802.16 pilots read backwards;
+nacw/core/uas/lightbridge.py: what is public of this link, and what was measured on two aircraft). Correlated at every sample and four carrier offsets.
 
 False alarm: (1 - rho)^(D - 1) of the best preamble, D the independent carriers of its window (up to 390), times samples x 4 offsets. The search looks at 9.5 MHz; a filter edge inside it is levelled.
 A WiMAX base station has the same carriers but another preamble (every third carrier); none is in these bands.
@@ -24,7 +24,7 @@ def search(X, nv, fs: float) -> list:
     """[(hits, their log10 p)] per row."""
     bank = lb.downlink_bank()
     out = []
-    for hits in ks.search_rows(X, nv, fs, bank, max_hits=512):
+    for hits in ks.search_rows(X, nv, fs, bank, max_hits=512, spacing=1100):
         ps = [ks.log10_p(h, bank, lb.HALF) for h in hits]
         sel = [i for i, p in enumerate(ps) if p <= KEEP]
         out.append(([hits[i] for i in sel], [ps[i] for i in sel]))
@@ -41,7 +41,7 @@ class LightbridgeDownlink(fr.DeviceRows, Verifier):
     centre_rule = "raster:10e6:2406.5e6"
     min_snr_db = 0.0
     min_duration_s = 1e-4
-    signature = "a preamble of 91.43 us: BPSK on 432 even carriers of 10.9375 kHz, 802.16 pilot generator from ones"
+    signature = "a preamble of 91.43 us: BPSK on 432 even carriers of 10.9375 kHz, bits of x^11 + x^2 + 1 from ones"
     false_alarm = "(1 - rho)^(D - 1) of the best preamble, D the independent carriers of its window, times samples x 4 offsets"
     sources = ("o-gs/dji-firmware-tools wiki, P3X OFDM receiver board (derived from WiMAX)", "IEEE 802.16 (numerology, pilot generator)", "preamble: measured on DroneDetect V2")
     evidence_form = "events"
@@ -49,6 +49,8 @@ class LightbridgeDownlink(fr.DeviceRows, Verifier):
     row_bytes_factor = 8.0
     max_rows = 8
     channels_at_once = 8
+    probes = (4, 0.05)
+    raster_hz = lb.DL_CHANNELS_HZ
 
     def centres(self, em, cand=None):
         if not 2399e6 < em.fc < 2485e6:

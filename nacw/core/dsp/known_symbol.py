@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import numpy as np
 
@@ -31,6 +32,7 @@ from ._util import device_const, fft_of
 LINE = 12.0
 LINE_HZ = 100e3
 LIFT = 10 ** -2.5
+RATE_ERROR = 1e-4
 PIECE = 1 << 19                       # canonical samples of a piece, at most
 BATCH_BYTES = 1 << 30                 # complex samples of the pieces transformed at once
 
@@ -84,18 +86,41 @@ def symbol_of(carriers: np.ndarray, values: np.ndarray, n: int) -> np.ndarray:
     return np.fft.ifft(X)
 
 
+@lru_cache(maxsize=None)
+def _smooth() -> np.ndarray:
+    out = [a * b * c * d for a in (1 << i for i in range(22)) for b in (3 ** i for i in range(6)) for c in (5 ** i for i in range(4)) for d in (1, 7, 11, 13, 49, 77) if 512 <= a * b * c * d <= 1 << 22]
+    return np.array(sorted(set(out)), dtype=np.int64)
+
+
+@lru_cache(maxsize=4096)
+def sizes(least: int, ratio: float) -> tuple[int, int]:
+    """(canonical samples m >= least, input samples n) of one piece, n / m within RATE_ERROR of `ratio` = input rate over canonical rate, both lengths a transform likes. The small error in rate moves
+    nothing: a symbol is short, and places are counted with the true n / m."""
+    v = _smooth()
+    m = v[(v >= least) & (v <= 1.35 * least)]
+    j = np.searchsorted(v, m * ratio)
+    best = None
+    for d in (-1, 0):
+        n = v[np.clip(j + d, 0, len(v) - 1)]
+        err = np.abs(n / (m * ratio) - 1)
+        for i in np.flatnonzero(err <= RATE_ERROR)[:1]:
+            if best is None or m[i] < best[0]:
+                best = (int(m[i]), int(n[i]))
+    return best if best is not None else (int(m[0]), int(round(m[0] * ratio)))
+
+
 def _pieces(nv: int, fs: float, bank: Bank) -> list[tuple[int, int, int]]:
     """[(first input sample, input samples, canonical samples)] of the pieces of one row."""
     need = bank.pre + bank.n + bank.post
     total = nv * bank.fs / fs
     if total < bank.n:
         return []
-    m = 1 << max(12, int(math.ceil(math.log2(min(total + 2 * need, PIECE)))))
+    m, n_in = sizes(int(max(4096, min(1.05 * (total + 2 * need), PIECE))), fs / bank.fs)
     hop = m - 2 * need if m >= 4 * need else m // 2
     out, i = [], 0
     while True:
         s = i * hop - bank.pre                                   # canonical
-        out.append((int(round(s * fs / bank.fs)), int(round(m * fs / bank.fs)), m))
+        out.append((int(round(s * fs / bank.fs)), n_in, m))
         if s + m - bank.post >= total:
             return out
         i += 1
@@ -198,7 +223,7 @@ def search_rows(X, nv, fs: float, bank: Bank, max_hits: int = 64, spacing: int |
             order = np.argsort(-v, kind="stable")
             for j in order[: 40 * max_hits * len({p[0] for p in part})]:
                 r, s, _ = part[pp[j]]
-                at = pos[j] + s * bank.fs / fs
+                at = (pos[j] * (n_in / m) + s) * bank.fs / fs
                 if at < -0.5 or at + N > nv[r] * bank.fs / fs + 0.5 or not _free(near, r, at, spacing):
                     continue
                 keep.append((r, at, int(pp[j]), int(pos[j]), int(tt[j]), float(v[j])))

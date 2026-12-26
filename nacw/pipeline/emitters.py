@@ -70,12 +70,15 @@ PULSED = {"mode_s_adsb_1090": (1090e6,), "ssr_mode_ac_reply_1090": (1090e6,), "s
 PULSED["landis_gyr_gridstream_900"] = tuple(902.1e6 + 100e3 * k for k in range(259))      # no pulses: frames of 10 to 100 ms on hop channels, each channel seldom (wave 3G)
 PULSED["uhf_rfid_gen2_reader_900"] = tuple(902.75e6 + 500e3 * k for k in range(50))       # a reader stays up to 0.4 s on a channel: any box over it will do
 UNBOXED = {"landis_gyr_gridstream_900"}      # ... and often no box is drawn on one: every channel is searched once the look has any box in the band
+PULSED.update({w: tuple(registry.verifier(w).raster_hz) for w in ("dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid_ocusync", "dji_lightbridge_uplink", "dji_lightbridge_link", "wifi_ofdm_5mhz")})      # wave 3J: hops and bursts of a drone's link
+UNBOXED |= set(PULSED) & {"dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid_ocusync", "dji_lightbridge_link"}
 PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
 ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
 BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
         "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3,
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "mode_s_adsb_1090": 2.6e6,
-        "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
+        "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3,
+        "dji_ocusync_uplink": 1.1e6, "dji_ocusync_link": 18e6, "dji_droneid_ocusync": 9e6, "dji_lightbridge_uplink": 1.2e6, "dji_lightbridge_link": 9.5e6, "wifi_ofdm_5mhz": 4.2e6, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
 CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6, "atsc3_tv": 5.8e6}      # the box width handed to the stages (else BAND)
 FM_PEAK_DB = 0.0              # an FM channel is searched where it is no weaker than both neighbours 200 kHz away
 FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger may be that station's, in its skirts: the programmes decide
@@ -380,8 +383,10 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
         ver, dem = registry.verifier(w), registry.demodulator(w)
         cs = [f for f in channels if abs(f - capiq.fc) + 0.5 * ver.bandwidth_hz <= 0.49 * capiq.rate
               and (any(a <= f <= b for a, b in regs) or w in UNBOXED and any(a < channels[-1] and b > channels[0] for a, b in regs))]
-        for i in range(0, len(cs), PULSED_AT_ONCE):
-            here = cs[i: i + PULSED_AT_ONCE]
+        at_once, n_all, mine = int(getattr(ver, "channels_at_once", PULSED_AT_ONCE)), len(cs), []
+        cs = _answering(ver, long, cs, at_once, device)
+        for i in range(0, len(cs), at_once):
+            here = cs[i: i + at_once]
             with blas_threads(1), stage_engine.stage_scope():
                 cuts = long.channelizer(None if long.backend in ("numpy", "cupy") else np).extract_many([(f, ver.bandwidth_hz, ver.oversample) for f in here])
                 ys = [c[0] if device else to_host(c[0]) for c in cuts]
@@ -400,14 +405,36 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
                         dem.place(d, f, float(c[2] or 0.0), len(y), fs)
                     for k in [k for k in v.handoff if k.startswith("_")]:
                         del v.handoff[k]
-                    e = _judge(w, v, d, len(cs), next((x for x in by_wave[w] if any(lo - 1e6 <= f <= hi + 1e6 for lo, hi in x["freq_ranges_hz"])), by_wave[w][0]), f)
+                    e = _judge(w, v, d, n_all, next((x for x in by_wave[w] if any(lo - 1e6 <= f <= hi + 1e6 for lo, hi in x["freq_ranges_hz"])), by_wave[w][0]), f)
                     if e is not None:
-                        out.append(e)
-                        if pool is not None:
-                            pool.add(w, e.entry, e.v, e.d, "ladder", looks=len(cs))
+                        mine.append(e)
                 del cuts, ys, vs
-        if w in UNBOXED:
+        near = float(getattr(ver, "same_within_hz", 0.0))      # a wide signal answers on neighbouring channels of its raster too: the best one stands
+        for e in mine if not near else sorted(mine, key=lambda e: e.log10_pfa):
+            if near and any(k.waveform == w and abs(k.fc - e.fc) < near for k in out):
+                continue
+            out.append(e)
+            if pool is not None:
+                pool.add(w, e.entry, e.v, e.d, "ladder", looks=n_all)
+        if w in UNBOXED and hasattr(dem, "frames_together"):
             _hops_together(w, [e for e in out if e.waveform == w])
+    return out
+
+
+def _answering(ver, long, cs: list[float], at_once: int, device: bool) -> list[float]:
+    """The channels worth reading whole: all of them, or, for a waveform that names `probes` (count, seconds), those on which it verifies in one of that many short pieces spread over the recording."""
+    n, sec = getattr(ver, "probes", (0, 0.0))
+    if not n or long.duration <= 2 * n * sec:
+        return cs
+    out = []
+    for i in range(0, len(cs), at_once):
+        here = cs[i: i + at_once]
+        with blas_threads(1), stage_engine.stage_scope():
+            ask = [(f, ver.bandwidth_hz, ver.oversample, t, t + sec) for f in here for t in ((long.duration - sec) * k / (n - 1) for k in range(n))]
+            cuts = long.channelizer(None if long.backend in ("numpy", "cupy") else np).extract_many(ask)
+            ys = [c[0] if device else to_host(c[0]) for c in cuts]
+            vs = ver.run_rows(ys, cuts[0][1], [StageRow(None, a[0], float(c[2] or 0.0), len(y)) for a, c, y in zip(ask, cuts, ys)])
+            out += [f for f in here if any(v.verified for a, v in zip(ask, vs) if a[0] == f)]
     return out
 
 

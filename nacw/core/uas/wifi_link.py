@@ -74,3 +74,31 @@ def protection(frames: list[bytes]) -> tuple[Payload, str]:
     if not data:
         return Payload.NONE, "no data frame read"
     return (Payload.ENCRYPTED if on else Payload.CLEAR), f"Protected bit set on {on} of {len(data)} data frames"
+
+
+# ------------------------------------------------------------------------------------------------ recognitions that need whole frames
+WFB_HEAD = bytes.fromhex("0801")
+WFB_BITS = 100                             # frame control, broadcast receiver, "WB" and the transmitter repeated as the third address
+
+
+def is_wfb(f: bytes) -> bool:
+    """A frame of WFB-ng (svpcom/wfb-ng, GPL-3.0, src/wifibroadcast.hpp): an unprotected data frame to everybody whose second and third address are the same and begin with "WB"."""
+    return len(f) >= 28 and f[:2] == WFB_HEAD and f[4: 10] == b"\xff" * 6 and f[10: 12] == b"WB" and f[10: 16] == f[16: 22]
+
+
+def whole_frames(fe, formats: tuple, first_octets: tuple = (), most: int = 256) -> tuple[list, int]:
+    """([(PPDU, frame with a right FCS)], PSDUs tried) of the front end's PPDUs of `formats`; with `first_octets` only those whose decoded head begins with one of them. Kept on the front end."""
+    import numpy as np
+
+    from ..wifi import psdu, special
+    key = f"_whole_{formats}_{first_octets}"
+    got = getattr(fe, key, None)
+    if got is None:
+        if first_octets:
+            idx = [i for i, b in sorted(special.heads(fe).items()) if b and b[0] in first_octets]
+        else:
+            idx = np.flatnonzero(np.isin(fe.host("fmt"), formats)).tolist() if fe.n else []
+        res = psdu.decode(fe, idx[:most]) if idx else []
+        got = [(r.index, m) for r in res for m in r.mpdus], sum(r.n_fcs_tried for r in res)
+        setattr(fe, key, got)
+    return got

@@ -5,6 +5,7 @@ root is another one in each generation (nacw/core/uas/ocusync.py). The symbol is
 
 False alarm: (1 - rho)^(D - 1) of the best symbol, D the independent carriers its window really holds (up to 65), times every sample, symbol and offset. 72 carriers are few, so:
   * the root is measured on the best symbol and has to be this one within ROOT_SLACK: LTE's uplink reference symbols of six blocks have length 71, and one of their roots lies 0.1 beside;
+  * a weak fit is refused where a clean sequence of another root stands within one symbol of it (`another_chirp`);
   * the second reference symbol of the hop is looked for where the generation has it. It is reported, not counted: noise that repeats at that distance would come back there.
 """
 from __future__ import annotations
@@ -23,6 +24,7 @@ from ..base import Verifier
 WAVEFORM_ID = "dji_ocusync_uplink"
 KEEP = -9.0
 ROOT_SLACK = 0.06
+CLEAR_RHO = 0.7                        # below it a window may hold a piece of another sequence
 
 
 def partner(h, bank) -> bool:
@@ -50,7 +52,8 @@ def search(X, nv, fs: float) -> list:
         got = []
         for h in hits:
             p = ks.log10_p(h, bank)
-            if p <= KEEP and abs(oc.root_error(ks.carriers_of(h.snip[bank.pre: bank.pre + bank.n], bank, h.offset_hz), oc.UL_LENGTH, oc.UL_ROOTS[bank.names[h.k]])) <= ROOT_SLACK:
+            if p <= KEEP and abs(oc.root_error(ks.carriers_of(h.snip[bank.pre: bank.pre + bank.n], bank, h.offset_hz), oc.UL_LENGTH, oc.UL_ROOTS[bank.names[h.k]])) <= ROOT_SLACK \
+                    and not (h.rho < CLEAR_RHO and oc.another_chirp(h.snip, bank.pre, bank.n, bank.half, oc.UL_LENGTH, oc.UL_ROOTS[bank.names[h.k]])):
                 got.append((h, p))
         out.append(([h for h, _ in got], [p for _, p in got]))
     return out
@@ -62,7 +65,7 @@ class OcuSyncUplink(fr.DeviceRows, Verifier):
     waveform_id = WAVEFORM_ID
     name = "DJI OcuSync control uplink"
     bandwidth_hz = 1.3e6
-    oversample = 1.5
+    oversample = 1.25
     centre_rule = "raster:2e6:2401.5e6"
     min_snr_db = 0.0
     min_duration_s = 1e-4
@@ -72,6 +75,7 @@ class OcuSyncUplink(fr.DeviceRows, Verifier):
     evidence_form = "events"
     occupied_hz = 1.1e6
     row_bytes_factor = 8.0
+    raster_hz = oc.UL_CHANNELS_HZ
 
     def centres(self, em, cand=None):
         if not 2399e6 < em.fc < 2485e6:

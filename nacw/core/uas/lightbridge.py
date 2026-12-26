@@ -4,8 +4,8 @@ OFDM with the numbers of WiMAX: 10.9375 kHz between carriers (1024 carriers at 1
 (o-gs/dji-firmware-tools wiki, P3X OFDM receiver board, GPL-3.0). **No public description gives its frame.** What follows was measured on the tuning files of DroneDetect V2 (docs/dev/reports,
 wave 3J), an Inspire 2 and a Phantom 4, and holds in both:
 
-    downlink   864 carriers. A burst begins with one period of 1024 samples without a prefix, carrying BPSK on the 432 even carriers: the bits of the pilot generator of IEEE 802.16 (x^11 + x^9 + 1, from
-               ones), from the fifth on, over the even carriers in rising order, a 1 as +1. Channels 10 MHz apart from 2406.5 MHz.
+    downlink   864 carriers. A burst begins with one period of 1024 samples without a prefix, carrying BPSK on the 432 even carriers: the bits of x^11 + x^2 + 1 from ones (the pilot generator
+               of IEEE 802.16, x^11 + x^9 + 1, read backwards), from the fifth on, over the even carriers in rising order, a 1 as +1. Channels 10 MHz apart from 2406.5 MHz.
     uplink     about 109 carriers (1.19 MHz), bursts of 0.35 to 3 ms, one hop at a time, 1.7 MHz (Inspire 2) or 2 MHz (Phantom 4) apart on rasters that differ in their offset.
 """
 from __future__ import annotations
@@ -53,6 +53,7 @@ class Hop:
     coherence: float                   # of the prefix with the end of its symbol, 1 without noise
     between: float                     # the same measured in the middle of the symbols
     offset_hz: float                   # carrier offset from the prefix, modulo one carrier
+    spread: float                      # <|z|^4> / <|z|^2>^2 : 2 for a sum of many carriers, 1 for a constant envelope
     lo_hz: float                       # the emission's edges relative to the row's centre
     hi_hz: float
 
@@ -67,19 +68,18 @@ def _comb(v, xp):
 
 def uplink_search(x, fs: float, width: float = UL_WIDTH, min_coherence: float = 0.3) -> tuple[list[Hop], float]:
     """(the runs of RUN symbols whose prefixes repeat after 91.43 us, joined into bursts, places tried) of one row at any rate of 2 MHz or more. The row is resampled by transforms, a piece of 0.19 s at a time."""
-    from ..dsp.known_symbol import _band_spectrum
+    from ..dsp.known_symbol import _band_spectrum, sizes
     from ..dsp._util import fft_of
     xp = xp_of(x)
-    m = 1 << 19
-    n_in, need = int(round(m * fs / FS_UL)), RUN * P_UL + N_UL
+    need = RUN * P_UL + N_UL
+    m, n_in = sizes(1 << 19, fs / FS_UL)
     hops: list[Hop] = []
     places = 0
     n = int(x.shape[0])
     if n / fs < (RUN * P_UL + N_UL) / FS_UL:
         return [], 0.0
     if n < n_in // 2:
-        m = 1 << max(12, int(np.ceil(np.log2(n * FS_UL / fs * 1.02))))
-        n_in = int(round(m * fs / FS_UL))
+        m, n_in = sizes(max(4096, int(n * FS_UL / fs * 1.02)), fs / FS_UL)
     step = int(round((m - need) * fs / FS_UL))
     for s in range(0, max(n - int(need * fs / FS_UL), 1), step):
         z = x[s: s + n_in]
@@ -118,7 +118,7 @@ def uplink_search(x, fs: float, width: float = UL_WIDTH, min_coherence: float = 
         if taken:
             wide = fft_of(wide).ifft(wide, axis=1)[0]
         for j in taken[:80]:
-            h = _judge(to_host(y[j: j + RUN * P_UL + N_UL]), to_host(wide[j: j + RUN * P_UL]), s / fs + j / FS_UL)
+            h = _judge(to_host(y[j: j + RUN * P_UL + N_UL]), to_host(wide[j: j + RUN * P_UL]), (s + j * n_in / m) / fs)
             if h is not None:
                 hops.append(h)
     return hops, float(places)
@@ -146,5 +146,7 @@ def _judge(w: np.ndarray, z: np.ndarray, t: float) -> Hop | None:
     band = np.flatnonzero(s > np.sqrt(np.percentile(s, 90) * max(np.percentile(s, 5), 1e-3 * np.percentile(s, 90))))      # halfway, in dB, between the emission and what is beside it
     lo, hi = float(f[band[0]]), float(f[band[-1]])
     D = RUN * TAKEN * d / FS_UL
+    q = np.abs(w[: RUN * P_UL]) ** 2
+    spread = float((q ** 2).mean() / max(float(q.mean()) ** 2, 1e-30))
     lp = max(D - 1.0, 0.0) * np.log10(max(1.0 - abs(on) ** 2, 1e-12))
-    return Hop(t, t + (RUN * P_UL) / FS_UL, float(lp), float(abs(on)), float(off), float(np.angle(on)) / (2 * np.pi) * SCS, lo, hi)
+    return Hop(t, t + (RUN * P_UL) / FS_UL, float(lp), float(abs(on)), float(off), float(np.angle(on)) / (2 * np.pi) * SCS, spread, lo, hi)

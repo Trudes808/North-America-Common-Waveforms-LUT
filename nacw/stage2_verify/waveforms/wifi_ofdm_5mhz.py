@@ -43,6 +43,7 @@ class NarrowOfdmVerifier(Verifier):
     evidence_form = "events"
     search_constants = ("bits_a", "bits_b")
     occupied_hz = 4.15e6
+    raster_hz = CHANNELS_2G4_HZ
 
     def centres(self, em, cand=None):
         if em.fc > 5e9:

@@ -7,6 +7,7 @@ False alarm: (1 - |c|^2)^(D - 1) for the coherence c over the four prefixes, D =
 signals without a repetition. Against those that have one:
   * the middle of the symbols must not repeat: a line, a clock or noise repeated after 91.43 us does (at most half the coherence of the prefixes);
   * the emission has to be 1.05 to 1.40 MHz wide with room on both sides: the 9.5 MHz downlink has the same symbols.
+  * the envelope has to be that of many carriers (<|z|^4> / <|z|^2>^2 of 1.6 at least, 2 in theory): a Bluetooth packet is 1 MHz wide, holds few independent samples and may repeat its data.
 A WiMAX uplink has them too; none is in this band. The channels of the maker are not published: every MHz is searched and a hop belongs to the MHz its middle lies in.
 """
 from __future__ import annotations
@@ -24,12 +25,13 @@ WAVEFORM_ID = "dji_lightbridge_uplink"
 WIDTH = (1.05e6, 1.40e6)
 OFF_CENTRE = 0.55e6
 KEEP = -7.0
+SPREAD = 1.6
 
 
 def search(x, fs: float, anywhere: bool = False) -> tuple[list, float]:
     """(hops that pass every condition, places tried)."""
     hops, n = lb.uplink_search(x, fs)
-    good = [h for h in hops if h.log10_p <= KEEP and h.between <= 0.5 * h.coherence and WIDTH[0] <= h.hi_hz - h.lo_hz <= WIDTH[1] and abs(h.hi_hz + h.lo_hz) <= 2 * OFF_CENTRE
+    good = [h for h in hops if h.log10_p <= KEEP and h.between <= 0.5 * h.coherence and h.spread >= SPREAD and WIDTH[0] <= h.hi_hz - h.lo_hz <= WIDTH[1] and abs(h.hi_hz + h.lo_hz) <= 2 * OFF_CENTRE
             and max(abs(h.hi_hz), abs(h.lo_hz)) < 0.47 * min(fs, lb.FS_UL)]
     return good, n
 
@@ -51,6 +53,8 @@ class LightbridgeUplink(fr.DeviceRows, Verifier):
     occupied_hz = 1.19e6
     row_bytes_factor = 12.0
     max_rows = 16
+    channels_at_once = 32
+    raster_hz = lb.UL_CHANNELS_HZ
 
     def centres(self, em, cand=None):
         if em.bw <= 2.5e6:
@@ -73,7 +77,7 @@ class LightbridgeUplink(fr.DeviceRows, Verifier):
         size = {"n": max(n, 1.0)}
         runs: list[list] = []
         for h in sorted(hops, key=lambda h: h.start):                 # runs of one hop, joined
-            if runs and h.start - runs[-1][-1].stop < 3e-4:
+            if runs and h.start - runs[-1][-1].stop < 8e-4:
                 runs[-1].append(h)
             else:
                 runs.append([h])

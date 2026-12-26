@@ -66,3 +66,21 @@ def root_error(carriers: np.ndarray, length: int, root: int, span: float = 0.6, 
         if r > best[0]:
             best = (r, float(d))
     return best[1]
+
+
+def another_chirp(z: np.ndarray, pre: int, n: int, half: int, length: int, root: int) -> bool:
+    """Whether a clean Zadoff-Chu symbol of another root lies within one symbol of the window at `pre`: then the window holds a piece of that one. The second difference of a sequence's phase over
+    the carriers is the same at every carrier whatever the delay, so no root is searched for."""
+    at = np.arange(max(pre - n, 0), min(pre + n, len(z) - n) + 1, max(n // 16, 1))
+    if not len(at):
+        return False
+    X = np.fft.fft(np.lib.stride_tricks.sliding_window_view(z, n)[at], axis=1)
+    s = []
+    for Y in (X[:, n - half:], X[:, 1: half + 1]):
+        d = Y[:, 1:] * Y[:, :-1].conj()
+        q = d[:, 1:] * d[:, :-1].conj()
+        s.append(q / np.maximum(np.abs(q), 1e-30))
+    m = np.concatenate(s, axis=1).mean(axis=1)
+    i = int(np.abs(m).argmax())
+    off = (np.angle(m[i]) / (2 * np.pi) + root / length + 0.5) % 1.0 - 0.5
+    return bool(abs(m[i]) > 0.6 and abs(off) * length > 0.5)

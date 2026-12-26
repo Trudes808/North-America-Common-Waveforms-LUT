@@ -45,7 +45,7 @@ class OcuSyncDownlink(fr.DeviceRows, Verifier):
     waveform_id = WAVEFORM_ID
     name = "DJI OcuSync video downlink"
     bandwidth_hz = 9.2e6
-    oversample = 1.7
+    oversample = 1.25
     centre_rule = "grid:2e6"
     min_snr_db = 0.0
     min_duration_s = 1e-4
@@ -57,8 +57,9 @@ class OcuSyncDownlink(fr.DeviceRows, Verifier):
     row_bytes_factor = 8.0
     max_rows = 8
     channels_at_once = 8                # pipeline.emitters: 0.13 GB a channel and second
-    probe_s = 0.2                       # every channel of the raster is searched over this much of a look, the ones that answer over all of it
-    same_within_hz = 6e6                # the same downlink answers on neighbouring channels of the raster
+    probes = (4, 0.05)                  # every channel is asked in so many pieces of so many seconds, the ones that answer are read whole
+    raster_hz = oc.DL_CHANNELS_HZ
+    same_within_hz = 17e6               # the same downlink answers on neighbouring channels of the raster
 
     def centres(self, em, cand=None):
         fs = [f for f in oc.DL_CHANNELS_HZ if abs(f - em.fc) <= max(1.0e6, 0.5 * em.bw - 9e6 + 1.0e6)]

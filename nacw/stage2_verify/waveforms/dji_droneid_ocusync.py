@@ -67,7 +67,7 @@ class DroneIdVerifier(fr.DeviceRows, Verifier):
     waveform_id = WAVEFORM_ID
     name = "DJI DroneID burst (OcuSync 2 and later)"
     bandwidth_hz = 9.6e6
-    oversample = 1.65
+    oversample = 1.25
     centre_rule = "set:" + ",".join(f"{f:.0f}" for f in di.CHANNELS_HZ) + ":3e6"
     min_snr_db = 0.0
     min_duration_s = 6e-4
@@ -79,6 +79,7 @@ class DroneIdVerifier(fr.DeviceRows, Verifier):
     row_bytes_factor = 8.0
     max_rows = 8
     channels_at_once = 6
+    raster_hz = di.CHANNELS_HZ
 
     def centres(self, em, cand=None):
         cs = [f for f in di.CHANNELS_HZ if abs(f - em.fc) <= max(3e6, 0.5 * em.bw)]
