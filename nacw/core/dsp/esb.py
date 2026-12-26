@@ -234,7 +234,7 @@ def _group(raw: dict, st_of: dict, row: int) -> Found:
     while left:
         def size(g):
             v = [b for b in left[g] if b not in used]
-            return (g[0] == "ESB" and len(v) >= 2, len(v), g[0] == "ESB", g[2], g[3])
+            return (len(v), g[0] == "ESB", g[2], g[3])     # a register at zero stays there over a zero that follows: one frame can pass as another, a bit longer, now and then
         best = max(left, key=size)
         bursts = [b for b in left[best] if b not in used]
         if not bursts:

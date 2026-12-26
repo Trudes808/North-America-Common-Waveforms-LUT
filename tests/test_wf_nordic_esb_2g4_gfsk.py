@@ -115,3 +115,10 @@ def test_bluetooth_and_esb_do_not_take_each_other(source):
         for k in range(3):
             c = foreign_case(target, src, np.random.default_rng(k), 25.0)
             assert not registry.verifier(target).verify(emission(c)).verified, (target, src, k)
+
+
+def test_shockburst_frames_are_not_split_by_those_that_also_read_as_enhanced():
+    """Behind a frame that passes, a zero passes too: with a payload that looks like a length field a few ShockBurst frames read as Enhanced ShockBurst one bit longer."""
+    p = [bytes([0x1C if k % 4 == 0 else k]) + x for k, x in enumerate(_payloads(16, 7))]
+    v, d, level = _run(_case([sy.frame_text(ADDRESS[:3], x, enhanced=False) + "0" for x in p], "1M"))
+    assert level == Level.CONFIRMED and d.fields["devices"] == 1 and d.fields["shockburst_frames"] >= 14
