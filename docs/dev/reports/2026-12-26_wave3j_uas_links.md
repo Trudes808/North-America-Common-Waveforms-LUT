@@ -176,10 +176,10 @@ Waiting for wave 3H: Remote ID on Bluetooth long range. Formats on ShockBurst fr
 
 @@NEG@@
 
-**Stored recordings, before and after** (device engine, 26 December, commit `fd1e603`; "before" are runs of `main` `fecb00f`, for nine looks of its parents `88bf6ca`'s branch whose file mode is the same): 35 looks at 2.4 GHz, 5 GHz, 900 MHz, FM, AWS and 850 MHz, 12.5 to 491.52 MSps.
-**No box changed its label**, no look gained a drone label, no stage call fell back. Two later commits touch these paths: ExpressLRS packets are placed on their channel, and WFB-ng is tried on Wi-Fi boxes. They were compared on the nine pinned captures only (below), because the GPU was gone.
+**Stored recordings, before and after** (device engine, 26 December, commit `fd1e603`; "before" are runs of `main` `fecb00f` for 28 looks and of `79928b1`, one step before its merge, for 7: 35 looks at 2.4 GHz, 5 GHz, 900 MHz, FM, AWS and 850 MHz, 12.5 to 491.52 MSps.
+47,132 boxes: **none changed its label**, no look gained a drone label, no stage call fell back. Two later commits touch these paths: ExpressLRS packets are placed on their channel, and WFB-ng is tried on Wi-Fi boxes. They were compared on the nine pinned captures only (below), because the GPU was gone.
 
-**Controls.** These looks are the lab's own: no drone label in any. T-PRIME (laboratory Wi-Fi): 96 files, 12 each of 802.11b, g, n, ax and two of each of the 24 overlap folders, all the 2.4 GHz ids of this wave on every channel in the band, about 17,000 channel searches: nothing verified.
+**Controls.** These looks are the lab's own: no drone label in any. T-PRIME (laboratory Wi-Fi): 96 files, 12 each of 802.11b, g, n, ax and two of each of the 24 overlap folders, all the 2.4 GHz ids of this wave on every channel in the band, 14,400 channel searches: nothing verified.
 T-PRIME is a weak control for the Wi-Fi ids: our own 802.11 receiver reads almost none of these files (802.11b verified in 2 of 48 overlap files, OFDM in none, at the documented rate and at 20 MSps), so nothing there could have tempted `drone_wifi_link`. No-antenna recordings were not run.
 
 **Time added** (device, `main` and this branch one after the other in one turn, other work beside them, so read the differences only):
