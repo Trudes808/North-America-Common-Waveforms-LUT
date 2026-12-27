@@ -114,7 +114,17 @@ Waiting for wave 3H: Remote ID on Bluetooth long range. Formats on ShockBurst fr
 
 ## 6. What the held-out files and the tests found
 
-@@FOUND@@
+Faults of my own code, in the order found. For 1 and 5 I ran the new test on the code before the fix and saw it fail; 4 and 6 have no test of their own, the stored looks and the timing found them.
+
+1. **The Lightbridge uplink was named on files of other aircraft.** The first blind run on the held-out files gave it to all 12 Air 2S files, 10 Mavic Pro, 9 Mavic 2 and 2 Mavic Mini files, from single strong hops and Bluetooth packets:
+a repetition in one of four symbols was enough. Now the evidence must be shared by the four prefixes and the envelope must be that of OFDM. **So the second run on the same files is not blind**; I tuned the fix on files 0, 2 and 3 only, but knew that these files
+had failed. The truly unseen files are number 4 of `WIFI`, `BLUE` and `BOTH`: no code of mine had read them before the final run.
+2. OcuSync 1's uplink root was named once in a Bluetooth file of the Air 2S (log10 bound -10), from energy in one part of the window: the independent samples are now counted over time as well as over carriers.
+3. The OcuSync uplink answered on LTE uplink reference symbols of the same length and on OcuSync's own downlink: a root's rivals and the carriers beside the hop are tested now.
+4. The drone links used up tries of the ladder. The first run over the stored looks lost confirmed Bluetooth and Wi-Fi labels in 56 of 11,988 boxes, because the look-alikes were no longer reached. They take none of the tries now (`extra_try`), and one channel per box.
+5. ExpressLRS packets lay a third of a channel beside their boxes in the scene, because the LoRa search estimates its carrier from the occupied band. On a known raster it no longer does.
+6. File mode needed 211 s for one drone recording (36 s on `main`) until results were kept per cut.
+
 
 ## 7. Catalogue
 
@@ -124,7 +134,10 @@ Waiting for wave 3H: Remote ID on Bluetooth long range. Formats on ShockBurst fr
 
 ## 8. What got worse
 
-@@WORSE@@
+- **Time.** Every look at 2.4 GHz takes longer (section 5). It is the price of a search on 80 channels that no detector box asks for.
+- The new records stand among the candidates of 2.4 GHz look-ups, so an estimate (`~label`) of a box that nothing verifies can change. On the 35 stored looks none did.
+- In a drone recording the estimates of boxes with no evidence of their own changed from `~WiFi_2.4GHz` to `~Drone_control_video_OFDM`. For these files that is right.
+
 
 ## 9. Not finished
 
