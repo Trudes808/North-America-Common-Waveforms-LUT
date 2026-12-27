@@ -45,6 +45,10 @@ By condition: added Wi-Fi, Bluetooth or both cost no aircraft its link. The wide
 By state (on, hovering, flying) every aircraft but the Mini above is found in all three.
 
 
+![Mavic Pro](../../figures/wave3j_mavic_pro_ocusync1.jpg)
+
+![Inspire 2](../../figures/wave3j_inspire2_lightbridge.jpg)
+
 ## 2. What the recordings hold, and what the library said of them
 
 **The files.** 390 files, 2 s each, complex float32, 60 MS/s around 2437.5 MHz. All three are right: every file has 960,000,000 bytes (two are 8 and 12 % shorter), Wi-Fi channel 6 lies at 2437 MHz, OcuSync's 15 kHz and
@@ -172,7 +176,23 @@ Waiting for wave 3H: Remote ID on Bluetooth long range. Formats on ShockBurst fr
 
 @@NEG@@
 
-@@STORED@@
+**Stored recordings, before and after** (device engine, 26 December, commit `fd1e603`; "before" are runs of `main` `fecb00f`, for nine looks of its parents `88bf6ca`'s branch whose file mode is the same): 35 looks at 2.4 GHz, 5 GHz, 900 MHz, FM, AWS and 850 MHz, 12.5 to 491.52 MSps.
+**No box changed its label**, no look gained a drone label, no stage call fell back. Two later commits touch these paths: ExpressLRS packets are placed on their channel, and WFB-ng is tried on Wi-Fi boxes. They were compared on the nine pinned captures only (below), because the GPU was gone.
+
+**Controls.** These looks are the lab's own: no drone label in any. T-PRIME (laboratory Wi-Fi): 96 files, 12 each of 802.11b, g, n, ax and two of each of the 24 overlap folders, all the 2.4 GHz ids of this wave on every channel in the band, about 17,000 channel searches: nothing verified.
+T-PRIME is a weak control for the Wi-Fi ids: our own 802.11 receiver reads almost none of these files (802.11b verified in 2 of 48 overlap files, OFDM in none, at the documented rate and at 20 MSps), so nothing there could have tempted `drone_wifi_link`. No-antenna recordings were not run.
+
+**Time added** (device, `main` and this branch one after the other in one turn, other work beside them, so read the differences only):
+
+| look | `main`, two runs | wave 3J, two runs |
+|---|---|---|
+| 0.5 s at 100 MSps | 27, 42 s | 39, 54 s |
+| 1.0 s at 61.44 MSps | 43, 78 s | 92, 92 s |
+| 0.5 s at 200 MSps | 54, 82 s | 114, 103 s |
+
+So 12 to 60 s a look at 2.4 GHz. In the profile of the 200 MSps look the new ids take 16 of 91 s; the largest are the Lightbridge uplink (5.0 s), the OcuSync downlink (4.5 s) and uplink (2.1 s). I did not find where the rest of the largest difference comes from; the machine was loaded.
+
+@@STORED2@@
 
 @@SUITES@@
 
@@ -200,6 +220,7 @@ had failed. The truly unseen files are number 4 of `WIFI`, `BLUE` and `BOTH`: no
 
 - **Time.** Every look at 2.4 GHz takes longer (section 5). It is the price of a search on 80 channels that no detector box asks for.
 - The new records stand among the candidates of 2.4 GHz look-ups, so an estimate (`~label`) of a box that nothing verifies can change. On the 35 stored looks none did.
+- **A long box takes the name of a short burst.** A detector box of 26 ms that holds the wide downlink and one DroneID burst of 0.6 ms is labelled `DJI_DroneID`, confirmed, because the higher level wins (see the first figure, 0.891 to 0.917 s). Phase 21T's cut to the burst's own extent should mend it; I did not change the rule.
 - In a drone recording the estimates of boxes with no evidence of their own changed from `~WiFi_2.4GHz` to `~Drone_control_video_OFDM`. For these files that is right.
 
 
