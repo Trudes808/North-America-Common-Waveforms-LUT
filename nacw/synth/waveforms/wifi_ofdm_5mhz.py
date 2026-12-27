@@ -10,6 +10,7 @@ class NarrowOfdmSynth(Synth):
     waveform_id = "wifi_ofdm_5mhz"
     fs = 5e6
     fc_hz = 2437e6
+    channels_hz = (2412e6, 2437e6, 2462e6)
     bw_hz = 5e6
     max_f_off_hz = 25e3
     max_t_off_s = 2e-3

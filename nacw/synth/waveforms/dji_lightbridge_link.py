@@ -22,11 +22,13 @@ class LightbridgeDownlinkSynth(Synth):
     waveform_id = "dji_lightbridge_link"
     fs = 22.4e6
     fc_hz = 2426.5e6
+    channels_hz = (2416.5e6, 2426.5e6, 2436.5e6, 2446.5e6, 2456.5e6, 2466.5e6)
     bw_hz = 9.46e6
     duration_s = 0.02
     max_f_off_hz = 8e3
     max_t_off_s = 1e-3
     confirm_expected = False
+    confirm_min_snr_db = 99.0
 
     def frames(self, rng):
         v = np.zeros(865, dtype=complex)

@@ -41,6 +41,7 @@ class WfbVideo(ofdm_verify.FrontEndRows, RowsThroughBatch, Verifier):
     signature = "unprotected data frames to everybody whose second and third address are equal and begin with 'WB'"
     false_alarm = "(n 2^-100)^k / k! over the n frames read, k with the structure; their FCS is stage 3's to count"
     sources = ("svpcom/wfb-ng src/wifibroadcast.hpp (GPL-3.0; read, not copied)",)
+    extra_try = True                    # a sender of its own, seldom met: it takes none of the ladder's tries (pipeline.cascade.uses_try)
     evidence_form = "events"
     rides_on = "wifi_ht_80211n"
 

@@ -19,6 +19,7 @@ class LightbridgeUplinkSynth(Synth):
     max_f_off_hz = 8e3
     max_t_off_s = 2e-3
     confirm_expected = False
+    confirm_min_snr_db = 99.0
 
     def frames(self, rng):
         x = np.zeros(int(self.duration_s * self.fs), dtype=complex)

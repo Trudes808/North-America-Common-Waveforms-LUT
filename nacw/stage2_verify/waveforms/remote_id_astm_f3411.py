@@ -14,6 +14,14 @@ from ..base import Verifier
 WAVEFORM_ID = "remote_id_astm_f3411"
 
 
+def front_end(iq, fs):
+    return adv_phy.front_end(iq, fs)
+
+
+def search(fe):
+    return adv_phy.search(fe)
+
+
 def kinds(raw: bytes) -> list[str] | None:
     """The kinds of Remote ID message in one advertising PDU."""
     return rid.in_service_data(adv_data.service_data16(adv_data.parse_pdu(raw).ad))
@@ -45,7 +53,7 @@ class RemoteIdBle(RowsThroughBatch, Verifier):
         return self._marked([self._signature(s) for s in adv_phy.signatures(X, fs, rows, super().bound_events)])
 
     def verify_iq(self, iq, fs, fc):
-        return self._marked([self._signature(adv_phy.signature(iq, fs, fc, super().bound_events))])[0]
+        return self._marked([self._signature(adv_phy.signature(iq, fs, fc, super().bound_events, search_fn=search, front_end_fn=front_end))])[0]
 
     def _signature(self, sig):
         pfa, score, ev, meas, handoff, events, size = sig

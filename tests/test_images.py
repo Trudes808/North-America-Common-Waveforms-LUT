@@ -164,7 +164,7 @@ def test_a_burst_that_begins_with_an_image_and_goes_on_with_a_packet_of_its_own(
 
 
 # ------------------------------------------------------------------------------------------------ the live loop
-def live_run(path, boxes, library, fs, fc, width, dur, frame=0.02, **kw):
+def live_run(path, boxes, library, fs, fc, width, dur, frame=0.02, plays=2, **kw):
     """boxes: [(offset, bursts or None for every frame)]"""
     from nacw.pipeline.replay import Play, replay
     from nacw.pipeline.scheduler import LiveClassifier, LiveConfig
@@ -173,7 +173,7 @@ def live_run(path, boxes, library, fs, fc, width, dur, frame=0.02, **kw):
             for f, bursts in boxes for a, b in (bursts or [(i * frame, (i + 1) * frame) for i in range(k)])]
     cap = {"regions": regs, "n_frames": k, "data_path": path, "dtype": "cf32_le", "rate": fs, "fc": fc, "geometry": {"frame_s": frame}}
     live = LiveClassifier(library, config=LiveConfig(measure_engine="batch", max_credit_s=1e6, **kw))
-    replay(live, [Play("scene", cap, 2)], 1000.0, warm_up=False)
+    replay(live, [Play("scene", cap, plays)], 1000.0, warm_up=False)
     return live, lambda w: sorted({round((e.fc - fc) / 1e5) / 10 for e in live.ledger.entries.values() if e.waveform_id == w and e.level >= Level.VERIFIED})
 
 
@@ -184,7 +184,7 @@ def test_the_live_loop_opens_no_entry_for_an_image(tmp_path, library, monkeypatc
     p = record(tmp_path, "image", [(x, 6e6, STRONG), (np.conj(x), -6e6, STRONG - 36)])
     _, at = live_run(p, [(6e6, b1), (-6e6, b1)], library, FS, FC, 1.2e6, DUR, images=False)
     assert at("bluetooth_classic") == [-6.0, 6.0]
-    live, at = live_run(p, [(6e6, b1), (-6e6, b1)], library, FS, FC, 1.2e6, DUR)
+    live, at = live_run(p, [(6e6, b1), (-6e6, b1)], library, FS, FC, 1.2e6, DUR, plays=6)      # what is left is called an image once every waveform of the band was tried on it (wave 3J added seven)
     assert at("bluetooth_classic") == [6.0] and live.stats["copies"] >= 2 and live.stats["copies_refused"] >= 1
     low = [e for e in live.ledger.entries.values() if e.fc < FC]
     assert low and {(e.label_text, e.level, e.how) for e in low if e.was} == {("~receiver_image", Level.CANDIDATE, af.HOW_ARTEFACT)}

@@ -12,6 +12,7 @@ class WfbSynth(Synth):
     also_valid_as = ("wifi_ht_80211n",)
     fs = 20e6
     fc_hz = 5805e6
+    channels_hz = (5180e6, 5200e6, 5220e6, 5240e6, 5745e6, 5765e6, 5785e6, 5805e6)
     bw_hz = 20e6
     max_f_off_hz = 50e3
     max_t_off_s = 0.5e-3

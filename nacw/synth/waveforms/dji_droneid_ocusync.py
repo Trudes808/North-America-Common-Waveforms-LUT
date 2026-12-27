@@ -56,6 +56,7 @@ class DroneIdSynth(Synth):
     waveform_id = "dji_droneid_ocusync"
     fs = 30.72e6
     fc_hz = 2429.5e6
+    channels_hz = (2414.5e6, 2429.5e6, 2444.5e6, 2459.5e6, 5741.5e6, 5776.5e6, 5796.5e6)
     bw_hz = 9e6
     duration_s = 0.02
     max_f_off_hz = 5e3

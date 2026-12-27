@@ -36,7 +36,7 @@ notes: Most networks sit on channels 1, 6, 11 (2412/2437/2462). A 10 or 20 MHz O
 # below 20 MSps) still uses one, so the list is short: with every Wi-Fi id listed, Bluetooth LE and 802.15.4
 # were pushed out of two real ties. The non-HT demodulator reports the other formats and the AWDL / P2P / NAN
 # frames of the channel in its fields; every Wi-Fi id runs on its own through `nacw decode --protocol`.
-waveforms: [wifi_ofdm_80211ag, wifi_80211b_dsss]
+waveforms: [wifi_ofdm_80211ag, wifi_80211b_dsss, wfb_broadcast_video]
 # on a channel that carries plain 802.11a/g or b frames, together with them (not tried by the file pipeline: they are
 # not in waveforms:; the live ledger probes them after the channel settles, each into its own stack entry)
 coexist: [wifi_ht_80211n, wifi_direct_nan, wifi_awdl_apple, drone_wifi_link, remote_id_wifi, wfb_broadcast_video]

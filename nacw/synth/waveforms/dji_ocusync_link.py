@@ -21,6 +21,7 @@ class OcuSyncDownlinkSynth(Synth):
     max_f_off_hz = 5e3
     max_t_off_s = 1e-3
     confirm_expected = False
+    confirm_min_snr_db = 99.0
     generation: int | None = None
     mode: str | None = None              # the generation, as scenes name it
 

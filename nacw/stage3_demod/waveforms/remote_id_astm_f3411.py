@@ -39,7 +39,7 @@ class RemoteIdBle(Demodulator):
         t0 = time.time()
         Y = [X[r] if not row.n_valid or len(X[r]) == row.n_valid else X[r][: row.n_valid] for r, row in enumerate(rows)]
         chans = [ADV_CHANNELS.get(row.fc, 37) for row in rows]
-        src = adv_phy.sources_rows(Y, fs, [usable_handoff(row.ver, row.fc, fs) for row in rows], adv_phy.front_end_rows, adv_phy.search_rows, adv_phy.front_end, adv_phy.search)
+        src = adv_phy.sources_rows(Y, fs, [usable_handoff(row.ver, row.fc, fs) for row in rows], adv_phy.front_end_rows, adv_phy.search_rows, s2.front_end, s2.search)
         read = adv_phy.pdu_rows([(fe, hits, ch) for (fe, hits, _), ch in zip(src, chans)])
         out = []
         for (fe, hits, n_win), ch, row, (pdus, tried) in zip(src, chans, rows, read):

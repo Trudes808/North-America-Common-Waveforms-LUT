@@ -20,6 +20,7 @@ class AnalogVideoSynth(Synth):
     max_f_off_hz = 100e3
     max_t_off_s = 1e-3
     confirm_expected = False
+    confirm_min_snr_db = 99.0
 
     def frames(self, rng):
         name = str(rng.choice(list(SYSTEMS)))

@@ -424,7 +424,7 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
 def _answering(ver, long, cs: list[float], at_once: int, device: bool) -> list[float]:
     """The channels worth reading whole: all of them, or, for a waveform that names `probes` (count, seconds), those on which it verifies in one of that many short pieces spread over the recording."""
     n, sec = getattr(ver, "probes", (0, 0.0))
-    if not n or long.duration <= 2 * n * sec:
+    if not n or not cs or long.duration <= 2 * n * sec:
         return cs
     out = []
     for i in range(0, len(cs), at_once):

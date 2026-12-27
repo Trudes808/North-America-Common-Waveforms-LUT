@@ -18,6 +18,7 @@ class RemoteIdBleSynth(Synth):
     waveform_id = "remote_id_astm_f3411"
     fs = 8e6
     fc_hz = 2426e6
+    channels_hz = (2402e6, 2426e6, 2480e6)
     bw_hz = 1.2e6
     max_f_off_hz = 60e3
     max_t_off_s = 2e-3

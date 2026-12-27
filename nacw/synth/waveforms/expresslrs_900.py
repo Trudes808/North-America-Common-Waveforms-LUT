@@ -22,6 +22,7 @@ class ExpressLrs900Synth(Synth):
     max_t_off_s = 2e-3
     duration_s = 0.17
     confirm_expected = False
+    confirm_min_snr_db = 99.0
     also_valid_as = ("lora_us915",)
     rate: int | None = None
     mode: str | None = None              # the air rate, as scenes name it

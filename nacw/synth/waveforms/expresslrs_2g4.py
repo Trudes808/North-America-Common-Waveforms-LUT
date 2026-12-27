@@ -22,6 +22,7 @@ class ExpressLrs2g4Synth(Synth):
     max_t_off_s = 2e-3
     duration_s = 0.1
     confirm_expected = False
+    confirm_min_snr_db = 99.0
     also_valid_as = ()
     rate: int | None = None
     mode: str | None = None              # the air rate, as scenes name it
