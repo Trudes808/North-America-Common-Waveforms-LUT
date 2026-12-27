@@ -6,7 +6,44 @@ Branch `wave3j-uas`, from `main` `fecb00f`. Not pushed. 2026-12-26. Pins that ch
 
 ## 1. The truth test on DroneDetect V2
 
-@@TRUTH@@
+`tools/drone_truth.py`, NumPy, no detector: each whole file (2 s) goes through the channel search file mode uses, and the Wi-Fi ids are asked on seven 20 MHz channels. A file counts when a waveform of its own aircraft's link is verified or confirmed in it.
+
+**Which files were which.** Numbers are places in the sorted folder, from 0. Tuned on: 0, 2 and 3. Tested on: 1 (all conditions) and 4. **The table's first block had never been read by any code of mine before this run** (number 4 of `WIFI`, `BLUE`, `BOTH`). The second block
+(number 1 everywhere, 4 of `CLEAN`) is a repeat: a first blind run on it found a fault (section 6), I fixed that on the tuning files, and ran again.
+
+| aircraft (link) | unseen files | right link | confirmed | repeated files | right link | confirmed |
+|---|---|---|---|---|---|---|
+| Mavic Pro (OcuSync 1) | 9 | **9** | 4 by DroneID | 15 | 15 | 9 by DroneID |
+| Mavic 2 Pro (OcuSync 2) | 9 | **9** | 3 by DroneID | 15 | 15 | 7 by DroneID |
+| Air 2S (OcuSync 3) | 9 | **9** | 1 by DroneID | 15 | 15 | 1 by DroneID |
+| Inspire 2 (Lightbridge 2) | 9 | **9** | - | 15 | 15 | - |
+| Phantom 4 (Lightbridge 2) | 8 | **8** | - | 12 | 12 | - |
+| Mavic Mini (Wi-Fi, 5 MHz) | 9 | **9** | 9 | 15 | 14 | 14 |
+| Disco (Wi-Fi) | 6 | **6** | 6 | 10 | 10 | 10 |
+| all | **59** | **59** | | 97 | 96 | |
+
+OcuSync and Lightbridge labels are **verified**, not confirmed: only DroneID, which some of these aircraft send, has a public check.
+
+**Cross table**, files in which a link was named, both blocks (156 files):
+
+| aircraft (files) | OcuSync 1 | OcuSync 2 | OcuSync 3 | DroneID | Lightbridge | DJI Wi-Fi, 5 MHz | DJI address in 20 MHz Wi-Fi | Parrot Wi-Fi |
+|---|---|---|---|---|---|---|---|---|
+| Mavic Pro (24) | **24** | 0 | 0 | 13 | 0 | 0 | 0 | 0 |
+| Mavic 2 Pro (24) | 0 | **24** | 0 | 10 | 0 | 0 | 1 | 0 |
+| Air 2S (24) | 0 | 0 | **24** | 2 | 0 | 0 | 1 | 0 |
+| Inspire 2 (24) | 0 | 0 | 0 | 0 | **24** | 0 | 0 | 0 |
+| Phantom 4 (20) | 0 | 0 | 0 | 1 | **20** | 0 | 0 | 0 |
+| Mavic Mini (24) | 0 | 0 | 0 | 0 | 0 | **23** | 0 | 0 |
+| Disco (16) | 0 | 0 | 0 | 0 | 0 | 0 | 0 | **16** |
+
+No generation was taken for another, and no OcuSync or Lightbridge label stands on a file of another link. What stands off the diagonal:
+- `CLEAN/MP2_ON` 4 and `WIFI/AIR_ON` 4 (an unseen file) hold 20 MHz Wi-Fi frames with a DJI address, at 2427 and at 2437 / 2442 MHz. Their frame checks hold. I read this as another DJI device near the receiver; the dataset does not say so, and strictly it is a name the truth does not back.
+- `BOTH/PHA_FY` 1 holds a DroneID burst at 2444.5 MHz (log10 bound -158, too strong for chance; its checks do not hold). Whether the Phantom 4 sends it or another aircraft did, I cannot tell.
+- The miss is `CLEAN/MIN_ON` 1.
+
+By condition: added Wi-Fi, Bluetooth or both cost no aircraft its link. The wide downlinks are found less often than the hops (62 of 116 files of OcuSync and Lightbridge aircraft, both blocks together), because the receiver's filter cuts most of their channels; no Phantom 4 downlink was found in the 8 unseen files.
+By state (on, hovering, flying) every aircraft but the Mini above is found in all three.
+
 
 ## 2. What the recordings hold, and what the library said of them
 
@@ -28,7 +65,7 @@ frequency. `CLEAN/PHA_FY` and `BLUE/PHA_FY` are empty. The files are clean of ad
 
 Which side is which: the hopping emission is the stronger one with the controller beside the receiver, the wide one fades when the aircraft flies, and the public notes name them so. For `MIN` and `DIS` I did not separate the sides.
 
-**The aircraft against the brief's table.** The seven links are as the reader of the product pages had them. The folder's `AIR` is the DJI Air 2S; the dataset's text calls it "Mavic 2 Air S".
+**The aircraft against the brief's table.** The seven links are as the reader of the product pages had them. Read for it: the maker's comparison page of the Air 2S (O3) and page of the Mavic Mini ("Enhanced Wi-Fi"), and a dealer's overview of OcuSync, Lightbridge and Wi-Fi links (heliguy.com). The folder's `AIR` is the DJI Air 2S; the dataset's text calls it "Mavic 2 Air S".
 
 @@BEFORE@@
 
@@ -65,6 +102,22 @@ every sample, symbol and carrier offset searched is paid for; only the best symb
 
 **What is never returned.** DroneID's message holds a serial number and the positions of aircraft, home and pilot; Remote ID's likewise. The demodulators check them, return kinds, lengths and counts, and drop the bits. Addresses are looked up in
 memory for the maker and counted. This report, the logs I kept, figures, pins and tests hold no such value.
+
+**What each id can state of its emission** (for the `extent` declaration of phase 21T, not on this branch):
+
+| id | band | rests on | time | rests on |
+|---|---|---|---|---|
+| `dji_ocusync_uplink` | standard, 1.08 MHz | 72 carriers of 15 kHz (measured: 1.1 MHz) | burst | the hop's own edges about its reference symbol, measured |
+| `dji_ocusync_link` | not stated | the width is known (1200 carriers of 15 kHz, 18 MHz), the centre only to about 3 MHz: a box must not be cut by it | not stated | reference symbols are placed; bursts are 1 to 6 ms |
+| `dji_droneid_ocusync` | standard, 9.0 MHz | 600 carriers of 15 kHz (NDSS 2023) | burst | nine symbols, 0.643 ms, from the first reference symbol |
+| `dji_lightbridge_link` | standard, 9.45 MHz | 864 carriers of 10.9375 kHz, measured in wave 3J | not stated | the preamble is placed; the length of the burst is not said, 1 to 8 ms |
+| `dji_lightbridge_uplink` | measured | the hop's band from its spectrum (1.19 MHz) | not stated | the stretch where symbols repeat is found; it can begin after and end before the hop |
+| `wifi_ofdm_5mhz` | standard, 4.15 MHz | 802.11 OFDM at a quarter of the clock, 53 carriers of 78.125 kHz | burst | L-STF to the end the L-SIG states, times four |
+| `drone_wifi_link`, `remote_id_wifi`, `wfb_broadcast_video` | decoded | as `wifi_ofdm_80211ag` and `wifi_ht_80211n`: the PPDU's SIG field | burst | L-STF to the end the L-SIG states |
+| `remote_id_astm_f3411` | standard, 1.05 MHz | as `bluetooth_le` | burst | preamble to CRC by the header's length |
+| `expresslrs_2g4` | standard, 812.5 kHz | the spreading bandwidth of every LoRa rate | burst | the run of symbols, to about one symbol; the train is several bursts |
+| `expresslrs_900` | standard, 500 kHz | the same | burst | the same |
+| `analog_video_fpv` | not stated | the deviation is not measured; channels are 18 to 20 MHz wide | stretch | a video sender is on all the time |
 
 ## 4. Link modules of small unmanned aircraft
 
