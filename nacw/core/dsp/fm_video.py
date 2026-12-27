@@ -6,6 +6,9 @@ The discriminator's output is averaged to 2.5 million samples a second and moved
   1. pieces of 48 lines are folded at the line period; the synchronising pulse is the 4.7 us stretch that lies lowest in the fold;
   2. a line counts when that stretch, in that line alone, lies below nearly all the rest of it (the picture never goes below the tip of the pulse);
   3. the field pulse: for three lines the signal lies at the tip for most of the time (broad pulses). It has to come at the field period at least once more.
+  4. the porches: right before and right after the pulse the signal lies at one level, the blanking level, clear of the tip. A sweep that repeats near the line rate (a chirp) is at its
+     two ends there;
+  5. the pulse stays where it is in the line from one piece to the next (a clock 100 ppm off moves it by 0.3 us), as no sweep of another period does.
 Numbers: ITU-R BT.1700 / SMPTE 170M (525 lines: 63.5556 us, field 262.5 lines; 625 lines: 64 us, 312.5 lines; pulse 4.7 us; broad pulses 27.1 / 27.3 us in half lines). No picture is formed: a line's content is
 only compared with the level of its own pulse, and nothing of it is returned.
 """
@@ -35,6 +38,9 @@ class Sync:
     field_hz: float
     polarity: int
     swing_hz: float                    # pulse tip to the bulk of the picture
+    porch: float                       # (level after the pulse - tip) / (picture - tip)
+    step: float                        # |level before - level after the pulse| / (picture - tip)
+    steady: float                      # share of the pieces whose pulse lies where that of the piece before lay, within a sample
     spread: float                      # of the carrier's envelope: standard deviation over mean
     t0: float = 0.0
     t1: float = 0.0
@@ -56,7 +62,7 @@ def _judge(f: np.ndarray, fs: float, system: str, sign: int) -> Sync | None:
     y = sign * f
     n_line = T * fs
     w = max(3, int(round(0.8 * PULSE_S * fs)))
-    lines, good, tips, bodies, starts = 0, 0, [], [], []
+    lines, good, tips, bodies, before, after, place = 0, 0, [], [], [], [], []
     c = np.concatenate([[0.0], np.cumsum(y)])
     nb = int(n_line)
     k = 0
@@ -75,10 +81,14 @@ def _judge(f: np.ndarray, fs: float, system: str, sign: int) -> Sync | None:
         if ok.any():
             tips.append(float(np.median(tip[ok])))
             bodies.append(float(np.median(m[:, away][ok])))
-        starts.append((first + j) / fs)
+        place.append((int(first) + j) % n_line)
+        line = np.median(y[at], axis=0)
+        before.append(float(line[(j - np.array([2, 3])) % nb].mean()))                                  # the front porch, 1.5 us
+        after.append(float(fold[(j + w + 3) % nb]))                                                     # the back porch, from 1.2 us after the pulse
         k += PIECE
     if lines == 0 or good < 0.5 * lines:
         return None
+    move = np.abs((np.diff(place) + 0.5 * n_line) % n_line - 0.5 * n_line)
     tip, body = float(np.median(tips)), float(np.median(bodies))
     low = (y < tip + 0.25 * (body - tip)).astype(np.float64)
     r = int(2.6 * n_line)
@@ -97,7 +107,8 @@ def _judge(f: np.ndarray, fs: float, system: str, sign: int) -> Sync | None:
     for a in marks:
         d = (np.array(marks) - a) / (per_field * n_line)
         best = max(best, int(((np.abs(d - np.round(d)) < 1.2 / per_field) & (d > -0.5)).sum()))
-    return Sync(system, lines, good, best, 1 / T, 1 / (per_field * T), sign, body - tip, 0.0, 0.0, len(y) / fs)
+    return Sync(system, lines, good, best, 1 / T, 1 / (per_field * T), sign, body - tip,
+                (float(np.median(after)) - tip) / (body - tip), abs(float(np.median(before)) - float(np.median(after))) / (body - tip), float((move <= 1.6).mean()) if len(move) else 0.0, 0.0, 0.0, len(y) / fs)
 
 
 def search(x, fs: float) -> Sync | None:

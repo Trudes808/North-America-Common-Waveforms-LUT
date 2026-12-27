@@ -179,7 +179,7 @@ HARD_FAST = [
     ("dji_droneid_ocusync", "chirp", 30.0, (0, 1, 2)), ("dji_droneid_ocusync", "periodic noise", 10.0, (0, 1)),
     ("dji_lightbridge_link", "periodic noise", 10.0, (0, 1, 2)), ("dji_lightbridge_link", "GFSK", 30.0, (0, 1)), ("dji_lightbridge_link", "spur comb", 30.0, (0, 1)),
     ("dji_lightbridge_uplink", "GFSK", 30.0, (0, 1, 2)), ("dji_lightbridge_uplink", "periodic noise", 10.0, (0, 1, 2)), ("dji_lightbridge_uplink", "tone", 30.0, (0, 1)), ("dji_lightbridge_uplink", "spur comb", 30.0, (0, 1)),
-    ("dji_lightbridge_uplink", "constant", 10.0, (0, 1)), ("expresslrs_2g4", "chirp", 30.0, (0, 1, 2)), ("expresslrs_900", "chirp", 30.0, (0, 1, 2)), ("expresslrs_2g4", "periodic noise", 10.0, (0, 1)),
+    ("dji_lightbridge_uplink", "constant", 10.0, (0, 1)), ("expresslrs_2g4", "chirp", 30.0, (0, 1, 2)), ("analog_video_fpv", "chirp", 30.0, (0, 1, 7)), ("analog_video_fpv", "chirp", 20.0, (7, 11)), ("expresslrs_900", "chirp", 30.0, (0, 1, 2)), ("expresslrs_2g4", "periodic noise", 10.0, (0, 1)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
