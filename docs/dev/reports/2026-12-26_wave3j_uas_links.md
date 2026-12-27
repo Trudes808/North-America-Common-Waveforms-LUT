@@ -67,7 +67,18 @@ Which side is which: the hopping emission is the stronger one with the controlle
 
 **The aircraft against the brief's table.** The seven links are as the reader of the product pages had them. Read for it: the maker's comparison page of the Air 2S (O3) and page of the Mavic Mini ("Enhanced Wi-Fi"), and a dealer's overview of OcuSync, Lightbridge and Wi-Fi links (heliguy.com). The folder's `AIR` is the DJI Air 2S; the dataset's text calls it "Mavic 2 Air S".
 
-@@BEFORE@@
+**What the library says of them today** (`main` `fecb00f`, file mode with the M12S detector's boxes, eleven recordings of `CLEAN`; NumPy, the GPU was not there):
+
+| recordings | boxes | `signal` | estimates `~Wi-Fi` | `~Bluetooth`, `~Bluetooth LE` | `~Zigbee` (tied with Bluetooth LE) | receiver's line | verified or confirmed |
+|---|---|---|---|---|---|---|---|
+| 9 of the six aircraft with links of DJI's own | 47,185 | 43,849 (93 %) | 1,197 | 1,272 | 268 | 408 | 191 |
+| 2 of the Disco | 12,132 | 2,190 | 9,884 | 0 | 0 | 0 | 58 |
+
+- **No drone link had a name.** 93 % of the boxes on DJI links stayed open; 2,737 (6 %) carry an estimate of another family. On hops of a drone these are false names, but the recordings hold neighbours too, so the count is an upper bound of the false ones.
+- **What existing verifiers got wrong:** I found no verified or confirmed label that I can show to be false. The 191 are Bluetooth LE advertising at 2426 MHz and data packets, 802.11b beacons and Bluetooth BR/EDR packets: what other emitters in the room send. I compared box by box with the drone's hops only in one file (`MP1_ON` 1, 14 Bluetooth boxes; none lies on a hop). What is wrong
+is the estimate: stage 1 has nothing better to offer for a hop of 1 MHz than Bluetooth, nor for a wide downlink than Wi-Fi.
+- The Disco's Wi-Fi is confirmed where boxes follow the packets (`FY`). In `ON` the detector drew boxes over the whole 60 MHz, the frames fill less than a twentieth of them, and the boxes stay `signal`, before and after this wave; the confirmed Wi-Fi is listed as contained in the band.
+
 
 ## 3. What was built
 
