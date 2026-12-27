@@ -386,7 +386,12 @@ def cmd_tables(a) -> int:
     def section(title, e, b):
         parts.append(f"\n## {title}\n")
         parts.extend(f"- {k}: {text(v)}" for k, v in four_numbers(e, b).items())
-    section("All runs", ems, bxs)
+    def clock_right(r):              # recordings whose stated rate or centre is not the signal's are kept apart (their corrected twins are in)
+        return r["set"] != "tprime" and not (r["set"] == "powder" and r["case"].split("_")[1] in ("4G", "5G") and not r["case"].endswith("_r768"))
+    section("All runs with the right clock", [e for e in ems if clock_right(e)], [b for b in bxs if clock_right(b)])
+    for bx in ("truth", "detector"):
+        section(f"The same, {bx} boxes", [e for e in ems if clock_right(e) and e["boxes"] == bx], [b for b in bxs if clock_right(b) and b["boxes"] == bx])
+    section("Every run", ems, bxs)
     for s, bx, fc in sorted({(r["set"], r["boxes"], r["fc_mhz"]) for r in ems + bxs}):
         def sel(rows):
             return [r for r in rows if (r["set"], r["boxes"], r["fc_mhz"]) == (s, bx, fc)]
