@@ -1,8 +1,19 @@
 # Pins changed by wave 3J
 
-Every changed pin, by file. All made with the legacy engine on NumPy. **No label and no level of a synthetic capture that was there changed.**
+Every changed pin, by file. All made with the legacy engine on NumPy. **No label and no level of a row that was there changed.**
 
-@@REAL@@
+## Real captures
+
+`real_regions_ladder.csv`, 296 rows of four of the nine captures; the other five are unchanged. **No label, level, confidence or stage-1 column changed**, and `real_boxes_summary.csv` holds for all nine. Two classes:
+
+| capture | rows with more waveforms tried and not verified (`decode_attempts`) | rows with more coexisting waveforms at candidate (`coexist`) |
+|---|---|---|
+| `n320_ism2g4_2387-2487MHz_full_c2437M_r100M_g50_ch0` | 221 | 19 |
+| `n320_ism2g4_2419-2431MHz_narrow_c2425M_r12p5M_g50_ch0` | 63 | 3 |
+| `n320_wifi5g_5170-5190MHz_ch36_c5180M_r20M_g60_ch0` | 2 | 1 |
+| `n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1` | - | 1 |
+
+Nothing that was tried before is missing: the waveforms of this wave take none of the ladder's tries (`extra_try`).
 
 ## Synthetic captures: 39 new
 
