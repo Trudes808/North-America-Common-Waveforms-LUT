@@ -14,13 +14,19 @@ from pathlib import Path
 
 import numpy as np
 
-from nacw.core.annotation import has_edges, is_added
+from nacw.core.annotation import TIGHT, has_edges
+from nacw.core.annotation import is_added as added_by_the_tool
 from nacw.core.capture import read_iq
 
 INK, INK2, SURFACE = "#1d1c1a", "#5b5a56", "#fcfcfb"
 TYPES = {"unknown": ("#8a8984", 0.7), "soft": ("#f2c200", 0.9), "hard": ("#e8401c", 1.1)}      # unlabelled, best guess and confirmed in the stage figures
 ADDED = "#2a78d6"
 ROWS = (("detected", "open"), ("candidate", "best guess"), ("verified", "verified"), ("confirmed", "confirmed"))
+
+
+def is_added(a: dict) -> bool:
+    """An added region beside the boxes; a tight box stands in the place of a detected one and is drawn as one."""
+    return added_by_the_tool(a) and a.get("nacw:source") not in TIGHT
 
 
 def spectrogram(data: Path, dtype: str, rate: float, t0: float, t1: float, cols: int = 2048, rows: int = 700) -> np.ndarray:

@@ -49,6 +49,7 @@ from ...core.dsp.filters import fir_filter
 from ...core.dsp.fm import inst_freq
 from ...core.dsp.fsk import FskFront, fsk_front_end, in_bursts, lowpass, n_windows, phases_soft
 from ...core.events import span_event
+from ...core.extent import DECODED, FRAMES, Extent
 from ...core.fec import nxdn as fec
 from ..base import Verifier
 
@@ -334,6 +335,7 @@ class NxdnVerifier(fr.DeviceRows, Verifier):
                    "error, 4 levels); frames whose payload repeats an earlier one count once")
     sources = ("NXDN TS 1-A v1.3 3.3, 3.5, 4.3, 4.4.4, 4.5.3, 4.6", "MMDVMHost NXDNDefines.h", "dsd-fme nxdn_frame.c")
     evidence_form = "events"
+    extent = Extent(DECODED, 0.0, "the symbol rate: 4K00F1E at 2400, 8K30F1E at 4800 sym/s", FRAMES, "frames of 40 or 80 ms", join_s=0.085)
     occupied_hz = 8.3e3
     search_constants = ("q", "r")
     row_bytes_factor = 12.0

@@ -45,6 +45,7 @@ import time
 
 import numpy as np
 
+from ...core.extent import STANDARD, STRETCH, Extent
 from ...core.lte import nbiot as nb
 from ...core.types import OutOfSpan, VerifyResult
 from ..base import VERIFY_MAX_LOG10_PFA, Verifier, log10_gamma_tail
@@ -125,6 +126,7 @@ class NbiotVerifier(Verifier):
                    "to 1.24 (its noise bound alone -5.4) with c and s <= 0.016 (bounds 0)")
     sources = ("3GPP TS 36.211 10.2.7 (NPSS, NSSS), catalog record nbiot", "srsRAN_4G npss.c, nsss.c, nsss.h (b_q table)")
     evidence_form = "window"                # the anchor is always on: the folds are statements about the whole record
+    extent = Extent(STANDARD, 180e3, "one resource block (3GPP TS 36.101, 5.6F)", STRETCH, "an anchor sends all the time")
     occupied_hz = 180e3
 
     # phase 8F2: native rows (device engine). A row is one emission's cut (the box + 2 MHz over its window); each row is

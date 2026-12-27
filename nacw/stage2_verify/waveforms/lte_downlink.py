@@ -57,6 +57,7 @@ from ...core.channels import centres_for
 from ...core.dsp.correlate import xcorr_bank
 from ...core.dsp.resample import resample_to
 from ...core.dsp.spectral import scipy_welch_twosided
+from ...core.extent import DECODED, STRETCH, Extent
 from ...core.memo import copy_result, source_memo
 from ...core.types import OutOfSpan
 from ..base import Verifier, log10_gamma_tail
@@ -728,6 +729,8 @@ class LteDownlinkVerifier(Verifier):
     sources = ("3GPP TS 36.211 V19.3.0 sections 4, 6.11.1, 6.11.2, 6.12", "3GPP TS 36.101 5.7.3 (100 kHz raster)")
 
     evidence_form = "window"          # the PSS fold and the SSS sum are statements about the whole analysed record
+    extent = Extent(DECODED, 0.0, "dl-Bandwidth of the MIB x 180 kHz (3GPP TS 36.331, 6.2.2; TS 36.101, 5.6); without one, the widest carrier the spectrum holds",
+                    STRETCH, "a cell sends all the time (reference signals in every slot)")
 
     def bound_events(self, events, search):
         """The window's bound when the window event is in the set (the fold is not divisible into half-frames: its CFAR

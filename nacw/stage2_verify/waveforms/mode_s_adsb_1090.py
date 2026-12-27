@@ -43,6 +43,7 @@ from ...core.dsp.filters import moving_sum
 from ...core.dsp.fsk import lowpass
 from ...core.dsp.resample import resample_to
 from ...core.events import span_event
+from ...core.extent import BURST, STANDARD, Extent
 from ..base import Verifier, log10_poisson_tail
 
 WAVEFORM_ID = "mode_s_adsb_1090"
@@ -403,6 +404,7 @@ class ModeSVerifier(fr.DeviceRows, Verifier):
     sources = ("ICAO Annex 10 Vol IV 3.1.2.1", "RTCA DO-260B", "dump1090 mode_s.c")
 
     evidence_form = "events"            # one event per accepted message (its 64-176 us, its carrier), term LOG10_Q
+    extent = Extent(STANDARD, 4e6, "0.5 us pulses (ICAO Annex 10 vol IV, 3.1.2.2): the main lobe, null to null", BURST, "preamble and 56 or 112 bits, 64 or 120 us")
 
     def bound_events(self, events, search):
         """(N q)^k / k! over these k messages, N the preamble candidates of the whole search: the base Poisson form over

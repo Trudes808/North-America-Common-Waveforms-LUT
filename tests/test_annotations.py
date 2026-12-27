@@ -16,7 +16,7 @@ from nacw import cli
 from nacw.core import annotation as an
 from nacw.core.types import Classification, DemodResult, Event, Level, Payload, VerifyResult
 from nacw.integrations.argus.loop import LEVELS, SnippetLabel
-from nacw.pipeline import artefacts, boxes, emitters, images, leftovers
+from nacw.pipeline import artefacts, boxes, emitters, images, leftovers, tighten
 from tests._argus import cut_frames, write_sink
 from tests.test_argus_loop import follower, lib, scene  # noqa: F401  (fixtures)
 from tests.test_emitters import DUR, FRAME, recording
@@ -34,7 +34,8 @@ def boxes_of(path: Path) -> list[dict]:
 
 
 def classify(inp, report, *extra) -> int:
-    return cli.main(["classify", str(inp), "--attempt-decode", "--quiet", "--report-dir", str(report), *extra])
+    """The detector's boxes as they came (`--no-tighten`): this file is about their labels; the tight ones are tests/test_tighten.py's."""
+    return cli.main(["classify", str(inp), "--attempt-decode", "--no-tighten", "--quiet", "--report-dir", str(report), *extra])
 
 
 def load(p: Path) -> dict:
@@ -224,7 +225,7 @@ def test_a_decode_is_hard_and_the_look_up_keeps_to_the_schema_too(tmp_path):
 
 
 # ------------------------------------------------------------------------------------------------ the definition
-HOWS = {*boxes.HOWS, emitters.HOW_EMITTER, emitters.HOW_PIECE, artefacts.HOW_ARTEFACT, artefacts.HOW_CLOCK, leftovers.HOW_BAND, leftovers.HOW_SHARED}
+HOWS = {*boxes.HOWS, tighten.HOW_SLICE, emitters.HOW_EMITTER, emitters.HOW_PIECE, artefacts.HOW_ARTEFACT, artefacts.HOW_CLOCK, leftovers.HOW_BAND, leftovers.HOW_SHARED}
 
 
 def test_every_how_has_a_basis():

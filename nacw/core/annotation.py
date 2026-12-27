@@ -8,7 +8,7 @@ written file against it.
     nacw:label_type     unknown | soft | hard                  (from the text of the label: nothing, an estimate, a bare name)
     nacw:level          detected | candidate | verified | confirmed
     nacw:basis          where the label comes from (BASES), nacw:own_evidence whether something decoded or matched in this very region carries it
-    nacw:source         detector | emitter_search | split      (an annotation that came in, or one the tool added)
+    nacw:source         detector | emitter_search | split | tightened | remainder      (an annotation that came in, or one the tool added)
 
 Nothing here decides anything: every function writes down what a BoxLabel, an Emitter, a split child or a SnippetLabel already says.
 """
@@ -22,10 +22,12 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = "1.1.0"
+SCHEMA_VERSION = "1.2.0"                      # of a file that may hold tight boxes (phase 21T)
+SCHEMA_BOXES = "1.1.0"                        # of one that holds the detector's boxes as they came (`--no-tighten`, --in-place, the look-up): nothing in it is new
 SCHEMA_PATH = Path(__file__).with_name("annotation_schema.json")
 LABEL_TYPES = ("unknown", "soft", "hard")
-SOURCES = ("detector", "emitter_search", "split")
+SOURCES = ("detector", "emitter_search", "split", "tightened", "remainder")
+TIGHT = ("tightened", "remainder")            # ... those that stand in the place of a detected box (pipeline.tighten)
 ADDED = SOURCES[1:]                           # annotations of the tool's own: never read back as detector boxes, replaced by the next run
 DETECTIONS = "nacw:detections"                # which detector output a box was made from when the recording had no annotation for it
 LIVE_LEVEL = {"open detection": "detected", "best guess": "candidate"}
@@ -65,6 +67,7 @@ HOW_BASIS = {
     "contains": ("none", "none"),
     "emitters": ("emitter_inside", "emitter_inside"),
     "piece of an emitter": ("emitter_piece", "emitter_piece"),
+    "slice of an emitter": ("emission_slice", "emission_slice"),     # a tight box drawn on it (pipeline.tighten)
     "licensed band": ("rule_band_timing", "rule_band_timing"),
     "burst in a shared band": ("rule_band_timing", "rule_band_timing"),
     "clock interference": ("rule_clock_line", "rule_clock_line"),
@@ -199,6 +202,27 @@ def split_annotation(row: dict, cap: dict) -> dict:
             "nacw:split": {"part": str(row["track"]), "of_track": int(str(row["track"]).split(".")[0])}}
 
 
+def bare_annotation(a: dict) -> dict:
+    """An annotation as the detector gave it: without what this tool wrote into it."""
+    lab = a.get("argus:detector_label", a.get("core:label", ""))
+    out = {k: v for k, v in a.items() if k == DETECTIONS or not k.startswith(("nacw:", "argus:estimate_")) and k not in ("argus:sdw", "argus:decode", "argus:detector_label")}
+    return {**out, "core:label": lab}
+
+
+def tight_annotation(p, cap: dict, detected: list[dict]) -> dict:
+    """A box of the output set that is none of the detector's (pipeline.tighten.Piece): an emission's own box, or what is left of a detected one. `detected`: the detections it comes
+    from, [{index, annotation}] as they were: a later run on this file starts from them again (detector_annotations)."""
+    r = p.label.region
+    child = p.kind == "tightened"
+    place = _place(r.t0, r.t0 + r.dur, r.f_lo, r.f_hi, cap["rate"], cap.get("n_total"))
+    fields = box_fields(p.label)
+    fields["nacw:source"] = p.kind
+    row = p.row("")
+    return {**place, **fields, "nacw:tight": {"part": row["part"], "of": [{"track": int(b.track), "box": int(b.box)} for b in p.of],
+                                              **({"stated": {k: row[f"{k}_from"] for k in p.axes}} if child else {"over_floor_db": p.db} if p.db is not None else {})},
+            "nacw:detected": detected}
+
+
 def result_figures(cl) -> tuple[float | None, float | None]:
     """(log10 of the false-alarm bound, integrity bits) behind a Classification's waveform; None where there is none."""
     from ..pipeline.confidence import bound
@@ -233,7 +257,38 @@ def snippet_fields(x) -> dict:
     out.update({"nacw:level_text": x.level, "nacw:final": x.final, "nacw:entry": x.entry})
     if x.identity:
         out["nacw:identity"] = x.identity
+    if x.children:                                        # what lies in it has annotations of its own (snippet_children): what is left is open, as in file mode
+        held: dict = {}
+        for c in x.children:
+            lv, n = held.get(c["waveform"], ("detected", 0))
+            held[c["waveform"]] = (max(lv, LIVE_LEVEL.get(c["level"], c["level"]), key=RANK.get), n + 1)
+        out = {**label_fields("signal", "detected", "none", contains=[{"waveform": w, "level": lv, "events": n} for w, (lv, n) in held.items() if w]),
+               "nacw:level_text": "open detection", "nacw:final": x.final, "nacw:entry": "", "nacw:tight": {"part": str(x.annotation), "children": [f"{x.annotation}.{k}" for k in range(len(x.children))]}}
     return out
+
+
+def snippet_children(x, k: int, detected: dict) -> list[dict]:
+    """The annotations of a live detection's children, placed in its snippet: `detected` is annotation k of the snippet. A child whose time is the detection's has the detection's samples."""
+    a0, n0, out = int(detected.get("core:sample_start", 0)), int(detected.get("core:sample_count", 0)), []
+    rate = float(detected.get("wfgt:snippet_sample_rate") or (n0 / x.dur_s if x.dur_s else 0.0))
+    for n, c in enumerate(x.children):
+        level = LIVE_LEVEL.get(c["level"], c["level"])
+        a, z = a0, a0 + n0
+        if "time" in c["stated"]:                          # (at the snippet's start x.t0_s; what of it lies before is not in the snippet)
+            a = max(0, a0 + round((c["t0_s"] - x.t0_s) * rate))
+            z = max(a + 1, a0 + round((c["t1_s"] - x.t0_s) * rate))
+        ex = getattr(_verifier(c["waveform"]), "extent", None)
+        stated = {q: w for q, w in (("time", ex.time), ("band", ex.band)) if q in c["stated"]} if ex is not None else {}
+        out.append({"core:sample_start": a, "core:sample_count": z - a, "core:freq_lower_edge": c["f_lo_hz"], "core:freq_upper_edge": c["f_hi_hz"],
+                    **label_fields(c["label"], level, c["basis"], confidence=1.0 if label_type(c["label"]) == "hard" else x.confidence or 0.95, source="tightened", waveform=c["waveform"]),
+                    "nacw:level_text": c["level"], "nacw:final": x.final, "nacw:entry": c["entry"],
+                    "nacw:tight": {"part": f"{k}.{n}", "stated": stated}, "nacw:detected": []})
+    return out
+
+
+def _verifier(waveform: str):
+    from . import registry
+    return registry.verifier(waveform)
 
 
 # =========================================================================================== a file
@@ -242,8 +297,14 @@ def is_added(a: dict) -> bool:
 
 
 def detector_annotations(meta: dict) -> list[dict]:
-    """The annotations of a file without those the tool added: the detections a run starts from (Region.ann_index counts these)."""
-    return [a for a in meta.get("annotations", []) if not is_added(a)]
+    """The annotations of a file without those the tool added: the detections a run starts from (Region.ann_index counts these). A detection a tight box replaced is put back at its place
+    from what that box says of it (nacw:detected)."""
+    anns = meta.get("annotations", [])
+    out = [a for a in anns if not is_added(a)]
+    gone = {d["index"]: d["annotation"] for a in anns if is_added(a) for d in a.get("nacw:detected") or []}
+    for i in sorted(gone):
+        out.insert(i, dict(gone[i]))
+    return out
 
 
 def has_edges(a: dict) -> bool:
@@ -262,22 +323,23 @@ def in_order(anns: list[dict], added: list[dict]) -> list[dict]:
 
 def declare(g: dict, run: dict) -> dict:
     """The global object with the nacw extension declared and nacw:run set (in place)."""
-    ext, mine = g.get("core:extensions"), {"name": "nacw", "version": SCHEMA_VERSION, "optional": True}
+    version = run.get("schema", SCHEMA_VERSION)
+    ext, mine = g.get("core:extensions"), {"name": "nacw", "version": version, "optional": True}
     if isinstance(ext, dict):                             # the form of SigMF before 1.0: {name: version}
-        g["core:extensions"] = {**ext, "nacw": SCHEMA_VERSION}
+        g["core:extensions"] = {**ext, "nacw": version}
     else:
         g["core:extensions"] = [x for x in ext or [] if not (isinstance(x, dict) and x.get("name") == "nacw")] + [mine]
     g["nacw:run"] = run
     return g
 
 
-def run_info(tool: str, library: dict, engine: dict, options: dict) -> dict:
+def run_info(tool: str, library: dict, engine: dict, options: dict, schema: str = SCHEMA_VERSION) -> dict:
     """nacw:run: what wrote the labels, with which library, engine and options. No path in it."""
     from .. import __version__
     entries = library.get("entries") or []
     digest = hashlib.sha256(json.dumps(entries, sort_keys=True, default=str).encode()).hexdigest()[:12]
     c = commit()
-    return {"schema": SCHEMA_VERSION, "tool": tool, "version": __version__, **({"commit": c} if c else {}),
+    return {"schema": schema, "tool": tool, "version": __version__, **({"commit": c} if c else {}),
             "library": {"name": Path(str(library.get("_library_path") or "library")).name, "records": len(entries), "sha256": digest},
             "engine": engine, "options": options, "date": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
@@ -357,7 +419,8 @@ def _agrees(a: dict) -> list[str]:
     rule(kind == "unknown" or "nacw:confidence" in a, "a label without nacw:confidence")
     rule(level in ("verified", "confirmed") or not ({"nacw:log10_pfa", "nacw:integrity_bits"} & set(a)), f"a bound or integrity bits at level {level}")
     rule((src == "emitter_search") == ("nacw:emitter" in a) and (src == "split") == ("nacw:split" in a), f"source {src} and nacw:emitter / nacw:split disagree")
-    rule(src not in ADDED or kind != "unknown", "an added region without a label")
+    rule(src not in ADDED or (kind == "unknown") == (src == "remainder"), "an added region without a label, or a remainder with one")
+    rule((src in TIGHT) == ("nacw:detected" in a), f"source {src} and nacw:detected disagree")
     if has_edges(a):
         rule(a["core:freq_lower_edge"] < a["core:freq_upper_edge"], "frequency edges out of order")
     return out

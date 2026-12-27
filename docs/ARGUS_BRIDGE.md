@@ -88,6 +88,7 @@ One record per detection (`loop.SnippetLabel`; the same fields in `labels.jsonl`
 | `evidence` | only for a box that is the receiver's image of another emission: of which frequency, and how many dB weaker (below) |
 | `also` | other waveforms held on the same channel |
 | `contains` | what is held at verified or better inside the box's band and does not fill it: `[{waveform, level, events}]`, `events` being the number of stations, carriers or channels. A 144 MHz box over one television station is `signal` and contains `atsc_tv` once (phase 19N) |
+| `children` | what lies in the detection when it is clearly too wide for it, each with a place of its own: `[{label, level, waveform, entry, basis, t0_s, t1_s, f_lo_hz, f_hi_hz, stated}]` in stream seconds and absolute Hz (phase 21T; below). The detection is then open, as their parent |
 | `final` | no work is pending for it. A label may still rise when its channel's entry does |
 
 **In an annotation.** The follower's sidecars are written by the module file mode uses (`nacw/core/annotation.py`; `nacw check-annotations <--out folder>` checks them).
@@ -100,6 +101,21 @@ schema's words (`detected`, `candidate`, ... for `open detection`, `best guess`,
 
 `nacw classify` on a snippet folder no longer writes into it by default (phase 20A): the labels go to `<report folder>/annotated/`, one file for the
 recording; `--in-place` labels the snippets and `manifest.csv` as before.
+
+**Tight boxes** (`nacw/pipeline/live_tight.py`; the rule and the words of [`ANNOTATIONS.md`](ANNOTATIONS.md)). When what is known to lie in a detection is clearly smaller than it, the label has `children`:
+
+- packets a search of the channel found in it, and those its own decode gave: their own start and stop and their own band (`stated`: `time`, `band`);
+- what it is named for, or `contains`, from a held channel: the band only; the time is the detection's. A child with `basis` `channel_entry` is as much, or as little, as such a label is.
+- In time-only mode the message has no times of the detections, so only the band is tightened. The width of an NR carrier is not stated in either mode (a spectrum put together from cut-outs ends where the cut-outs do), nor
+  that of an LTE carrier whose MIB was not read.
+- `configure(tighten=False)` or `nacw argus-follow --no-tighten` turns it off; `--tighten-level verified` draws verified entries too. `label`, `level`, `basis` and the rest are what they are without it: whoever ignores `children` sees
+  the labels of before.
+
+A sidecar writes the detection as an open parent and a `tightened` annotation for every child, behind all detections of the file, placed in the snippet's samples.
+
+What the C++ side would have to carry: `SnippetClassification` needs a vector of `{label, level, waveform, entry, basis, t0_s, t1_s, f_lo_hz, f_hi_hz, stated}`. A sink that writes full-rate places needs
+`sample_start = round((t0_s - snippet t0_s) * rate) + orig_sample_start`; one that re-cuts snippets to a child can ask the snipper's ring for that place (item 7 below). Drawing a child instead of its parent on the dashboard
+needs nothing else. None of this is in the Holohub branch yet.
 
 Labels come twice: at once, with what the ledger knows, and again whenever that changes.
 

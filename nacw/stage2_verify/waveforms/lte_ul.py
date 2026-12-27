@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ...core.extent import DECODED, FRAMES, Extent
 from ...core.lte import uplink as U
 from ...core.lte import uplink_rx as rx
 from ...core.types import Event, OutOfSpan
@@ -164,6 +165,8 @@ class LteUlVerifier(Verifier):
                "n_PN and the q formula)")
 
     evidence_form = "events"          # one event per slot pair (a PUSCH subframe): its subframe, its allocation
+    extent = Extent(DECODED, 0.0, "the resource blocks its reference signals occupy (3GPP TS 36.211, 5.5)",
+                    FRAMES, "subframes of 1 ms on the cell's timing", join_s=0.0002)
 
     def bound_events(self, events, search):
         """uplink.pairs_bound over these pairs with the whole search's size (search: pairs, count_sum, count_max,

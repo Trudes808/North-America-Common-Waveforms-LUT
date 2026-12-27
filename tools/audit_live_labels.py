@@ -117,13 +117,14 @@ def run_band(stem: str, cap: dict, loops: int) -> dict:
         e = next((es[x] for x in (lab.explained_by if lab else []) if x in es), None)
         rows.append({"play": st, "t0": t, "f_lo": lo, "f_hi": hi, "label": lab.label if lab else "signal", "level": lab.entry_level if lab else "detected",
                      "waveform": e.waveform_id if e is not None else "", "entry": e.eid if e is not None else "", "entries": list(lab.explained_by) if lab else [],
-                     "status": lab.status if lab else "", "evidence": "", "basis": live.basis(i, lo, hi) if hasattr(live, "basis") else ""})
+                     "status": lab.status if lab else "", "evidence": "", "basis": live.basis(i, lo, hi) if hasattr(live, "basis") else "",
+                     "children": live.tight_of(i) if hasattr(live, "tight_of") else []})
     return _result(live, rows, {"budget": BUDGET, "took_s": took, "overruns": live.stats["overruns"], "overrun_s": live.overrun_s, "average_s": getattr(live, "average_s", 0.0),
                                 "items": [x for x in live.trace if x.get("item") == "average"], "longest": sorted(((x["s"], x["item"], x["entry"]) for x in live.trace), reverse=True)[:12]})
 
 
 def _result(live, rows: list, extra: dict | None = None) -> dict:
-    return {"rows": rows, "ledger": live.ledger.to_json(), "stats": dict(live.stats), "seconds": dict(live.seconds), "now": live.now, **(extra or {})}
+    return {"rows": rows, "ledger": live.ledger.to_json(), "stats": dict(live.stats), "seconds": dict(live.seconds), "now": live.now, "tight_s": getattr(live, "tight_s", 0.0), **(extra or {})}
 
 
 def _frames(cap: dict) -> dict[int, list]:

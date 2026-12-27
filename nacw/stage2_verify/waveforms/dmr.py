@@ -64,6 +64,7 @@ from ...core.dsp.correlate import hard_pattern_search
 from ...core.dsp.filters import fir_filter, moving_sum, rrc_taps
 from ...core.dsp.fsk import FskFront, fsk_front_end, phases_soft
 from ...core.events import burst_index, span_event
+from ...core.extent import FRAMES, STANDARD, Extent
 from ...core.fec.nxdn import FSW_SYMBOLS as NXDN_FSW
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_poisson_tail
 
@@ -451,6 +452,8 @@ class DmrVerifier(fr.DeviceRows, Verifier):
     sources = ("ETSI TS 102 361-1 V2.5.1 9.1, 9.2, 10.2", "MMDVMHost DMRDefines.h (sync patterns)", "op25 frame_sync_magics.h")
 
     evidence_form = "events"            # one event per kept sync (its burst, its carrier); stats for the grid statistic
+    extent = Extent(STANDARD, 7.6e3, "emission designator 7K60FXD (ETSI TS 102 361-1, 4FSK at 4800 sym/s)",
+                    FRAMES, "bursts of 27.5 ms from their sync (TS 102 361-1); a base station's follow each other in 2.5 ms", join_s=0.005)
 
     def bound_events(self, events, search):
         """The module bound over these syncs (bound_of: both union bounds, the grid cluster found among them, the

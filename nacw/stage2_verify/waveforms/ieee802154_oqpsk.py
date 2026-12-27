@@ -47,6 +47,7 @@ from ...core.dsp.basic import resample
 from ...core.dsp.fsk import FskFront, fsk_front_end, n_windows
 from ...core.dsp.paging_fe import find_sync_bank, merge_bank_hits, whole_record
 from ...core.events import span_event
+from ...core.extent import BURST, STANDARD, Extent
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_pattern_pfa
 
 WAVEFORM_ID = "ieee802154_oqpsk"
@@ -281,6 +282,8 @@ class Ieee802154Verifier(fr.DeviceRows, Verifier):
     sources = ("IEEE 802.15.4-2020 clause 12", "gr-ieee802-15-4 lib/packet_sink.cc (a210b11)")
 
     evidence_form = "events"            # one event per frame (its PPDU, its carrier), term HIT_LOG10_P
+    extent = Extent(STANDARD, 2.4e6, "O-QPSK of 2 Mchip/s with half-sine pulses (IEEE 802.15.4-2020): 99 % of the power, 1.2 x the chip rate",
+                    BURST, "preamble to the length its PHY header states")
 
     def bound_events(self, events, search):
         """(2 N p)^k / k! over these k frames, N the windows of the whole search: the base Poisson form over their

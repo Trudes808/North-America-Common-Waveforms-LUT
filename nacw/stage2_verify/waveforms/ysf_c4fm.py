@@ -22,6 +22,7 @@ from ...core.backend import to_host, xp_of
 from ...core.dsp import fm_sync
 from ...core.dsp.sync_grid import grid_bound, on_grid
 from ...core.events import span_event
+from ...core.extent import FRAMES, STANDARD, Extent
 from ..base import Verifier, log10_pattern_p
 
 WAVEFORM_ID = "ysf_c4fm"
@@ -96,6 +97,7 @@ class YsfVerifier(Verifier):
                    "are not counted")
     sources = ("Yaesu Amateur Radio Digital Standards 1.0, 3.2, 4.1", "MMDVMHost YSFDefines.h", "MMDVM YSFTX.cpp")
     evidence_form = "events"
+    extent = Extent(STANDARD, 9.4e3, "emission designator 9K36F7W", FRAMES, "frames of 100 ms from their sync", join_s=0.105)
     occupied_hz = OCCUPIED_HZ
     search_constants = ("samples",)
     rows_native = True

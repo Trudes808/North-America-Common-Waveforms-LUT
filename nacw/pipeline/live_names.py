@@ -94,6 +94,7 @@ class LiveNames:
             i = next(iter(self._boxes))
             for x in (self._boxes, self._named, self._contents, self._inside_of):
                 x.pop(i, None)
+            self._forget_tight(i)
         self._name_all(new)
         self.seconds["names"] += time.perf_counter() - t0
 
@@ -136,7 +137,9 @@ class LiveNames:
                 self._named[i] = self._name_text(d, es, level, [s for e in es for s in sibs.get(e.eid, ())])
             else:
                 self._named.pop(i, None)
-            c, recs = self._name_contents(i, d, {e.eid for e in es}, held)
+            c, recs, inside = self._name_contents(i, d, {e.eid for e in es}, held)
+            if inside or i in self._held_ids:
+                self._held_ids[i] = inside
             if recs:
                 self._inside_of[i] = recs
             else:
@@ -230,11 +233,12 @@ class LiveNames:
         return DetectionLabel(d.det_id, "~" + "|".join(dict.fromkeys(names)), "explained" if all(e.state != "pending" for e in es) else "pending", level.name.lower(),
                               min(min(e.confidence for e in es), CANDIDATE_CONF_CAP), [e.eid for e in es] + [s.eid for s in sibs], es[0].library_entry, self.now, [s.label_text for s in sibs])
 
-    def _name_contents(self, i: int, d, named: set, held: list) -> tuple[list, set]:
-        """([(waveform, level, entries)] held inside the box's band and not named by it, their records)."""
+    def _name_contents(self, i: int, d, named: set, held: list) -> tuple[list, set, list]:
+        """([(waveform, level, entries)] held inside the box's band and not named by it, their records, the entries)."""
         n: Counter = Counter()
         recs: set = set()
         best: dict = {}
+        inside: list = []
         crossed = self._packets_by.get(i, ())
         for e, a, b in held:
             if a >= d.f_hi or b <= d.f_lo or e.eid in named or b - a >= d.bw or min(b, d.f_hi) - max(a, d.f_lo) < 0.5 * (b - a):
@@ -242,8 +246,9 @@ class LiveNames:
             if e.waveform_id in ALWAYS or e.waveform_id in PEAKS and self._emitter_entry(e) or e.eid in crossed:
                 n[e.waveform_id] += 1
                 recs.add(e.library_entry)
+                inside.append(e.eid)
                 best[e.waveform_id] = max(best.get(e.waveform_id, e.level), e.level)
-        return sorted(((w, best[w].name.lower(), k) for w, k in n.items()), key=lambda x: (-int(Level[x[1].upper()]), -x[2], x[0])), recs
+        return sorted(((w, best[w].name.lower(), k) for w, k in n.items()), key=lambda x: (-int(Level[x[1].upper()]), -x[2], x[0])), recs, inside
 
 
 __all__ = ["LiveNames", "band_of"]

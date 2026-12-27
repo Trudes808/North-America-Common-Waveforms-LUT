@@ -52,6 +52,7 @@ import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.events import span_event
+from ...core.extent import MEASURED, STRETCH, Extent
 from ...core.nr import accumulate as A
 from ...core.nr import ssb as S
 from ...core.types import OutOfSpan
@@ -336,6 +337,8 @@ class NrFr1DlVerifier(Verifier):
                "3GPP TS 38.101-1 V19.7.0 5.4.3 (GSCN)", "srsRAN_4G pss_nr.c / sss_nr.c / dmrs_pbch.c (sequences, phase 3E)")
 
     evidence_form = "events"          # one event per SSB of the verified cells (its 4 symbols, its 240 subcarriers)
+    extent = Extent(MEASURED, 0.0, "the carrier's edges in the averaged spectrum: the block does not say its carrier's width (SIB1 does)",
+                    STRETCH, "a cell sends all the time")
 
     def bound_events(self, events, search):
         """cell_bounds: per cell, cell_bound over its SSBs with the whole search's N_cand (search["log10_n_cand"]),

@@ -23,6 +23,7 @@ from ...core.backend import on_gpu
 from ...core.dsp import fsk_packets as pk
 from ...core.dsp import fsk_rows as fr
 from ...core.events import span_event
+from ...core.extent import BURST, DECODED, Extent
 from ...core.fec import gridstream as gs
 from ..base import LOG10_2, Verifier, poisson_bound
 
@@ -32,6 +33,7 @@ RATES = {"9.6k": 9600.0, "19.2k": 19200.0, "38.4k": 38400.0}
 PLANS = tuple(pk.Plan(307200.0, (m,), pre_cut=c, smooth_s=0.8e-3, min_len_s=5e-3, gap_s=1e-3, margin_db=3.0, lag_piece=4096)
               for m, c in ((pk.Mode("9.6k", 32, 8, 8.5e3), 14e3), (pk.Mode("19.2k", 16, 8, 17e3), 22e3), (pk.Mode("38.4k", 8, 8, 34e3), 36e3)))
 WIDTH_HZ = {"9.6k": 28.8e3, "19.2k": 57.6e3, "38.4k": 100e3}      # Carson: twice (deviation + bit rate); at most the raster
+OBW_HZ = {"9.6k": 21e3, "19.2k": 41e3, "38.4k": 83e3}      # occupied: 99 % of the power of frames built to the standard
 RASTER_HZ, FIRST_HZ, LAST_HZ = 100e3, 902.1e6, 927.9e6
 SYNC, MAX_ERR = 40, 4
 _AFTER = {"v4": gs.char(0xFF), "idle 10": [1] * 10, "v5": [1] * 11}
@@ -98,8 +100,9 @@ def _search(st: pk.State) -> list[list[dict]]:
 def frame_event(r: int, h: dict, fc: float, **kw):
     st = h["st"]
     m = st.plan.mode(h["mode"])
-    return span_event(h["sample"] / st.fs, (h["start"] + 10 * h["n"] * m.sps) / st.fs, fc + st.carrier(r, h["mode"], h["burst"]), WIDTH_HZ[h["mode"]], kw.pop("kind", "frame"),
-                      log10_p=random_log10_p(h["n_err"], h["n"], h["bad"], h["fits"]), group=hash(h["octets"]), stats={"n_err": h["n_err"], "head_err": h["head_err"], "fits": h["fits"], **kw.pop("stats", {})}, **kw)
+    t0, t1, f = h["sample"] / st.fs, (h["start"] + 10 * h["n"] * m.sps) / st.fs, fc + st.carrier(r, h["mode"], h["burst"])
+    return span_event(t0, t1, f, WIDTH_HZ[h["mode"]], kw.pop("kind", "frame"),
+                      emission=st.on_air(r, h["burst"], t0, t1, f, OBW_HZ[h["mode"]]), log10_p=random_log10_p(h["n_err"], h["n"], h["bad"], h["fits"]), group=hash(h["octets"]), stats={"n_err": h["n_err"], "head_err": h["head_err"], "fits": h["fits"], **kw.pop("stats", {})}, **kw)
 
 
 def distinct(events: list) -> list:
@@ -129,6 +132,7 @@ class GridstreamVerifier(fr.DeviceRows, Verifier):
                    "frame's length; frames of equal content count once")
     sources = ("rtl_433 src/devices/gridstream.c", "measured on received frames: docs/dev/reports, wave 3G")
     evidence_form = "events"
+    extent = Extent(DECODED, 0.0, "the data rate: 99 % of the power at 9.6, 19.2 or 38.4 kbit/s", BURST, "the burst its frame lies in, preamble included")
     occupied_hz = 40e3
     row_bytes_factor = 10.0            # measured: 6 to 9
     extra_try = True                   # it shares the ISM 900 record with Itron ERT: pipeline.cascade.uses_try

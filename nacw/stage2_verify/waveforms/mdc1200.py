@@ -20,6 +20,7 @@ import numpy as np
 from ...core.backend import to_host
 from ...core.dsp import ffsk, nbfm
 from ...core.events import span_event
+from ...core.extent import NOT_STATED, STANDARD, Extent
 from ...core.fec import mdc1200 as fec
 from ..base import LOG10_2, Verifier, log10_pattern_p
 
@@ -77,6 +78,7 @@ class Mdc1200Verifier(Verifier):
                    "counted once")
     sources = ("mdc-encode-decode mdc_encode.c, mdc_decode.c",)
     evidence_form = "events"
+    extent = Extent(STANDARD, 11.2e3, "emission designator 11K2F2D", NOT_STATED, "a burst inside a voice transmission: the carrier is keyed before and after it")
     occupied_hz = OCCUPIED_HZ
     rows_native = True
     row_bytes_factor = 12.0            # 3.6 measured, 20 rows of one or two transmissions; more with many short ones

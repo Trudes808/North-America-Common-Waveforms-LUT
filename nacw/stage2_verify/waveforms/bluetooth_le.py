@@ -28,6 +28,7 @@ from ...core.ble.adv_phy import (AA_BITS, DEV_RANGE_HZ, LEGACY_PREAMBLE_BITS, PR
                                  SYNC_BITS, SYNC_MAX_ERR)
 from ...core.ble.rows import RowsThroughBatch
 from ...core.dsp.fsk import FskFront, phases_soft  # noqa: F401  (stage 3 slices through this module)
+from ...core.extent import BURST, STANDARD, Extent
 from ..base import Verifier, log10_pattern_pfa  # noqa: F401  (the bound adv_phy.HIT_LOG10_P reproduces)
 
 WAVEFORM_ID = "bluetooth_le"
@@ -76,6 +77,8 @@ class BluetoothLeVerifier(RowsThroughBatch, Verifier):
     sources = ("Bluetooth Core Specification 5.4 Vol 6 Part B 2.1",)
 
     evidence_form = "events"            # one event per packet (its burst, its carrier), term adv_phy.HIT_LOG10_P
+    extent = Extent(STANDARD, 1.05e6, "GFSK at 1 Msym/s, BT 0.5, index 0.5 (Bluetooth Core, vol 6 part A, 3.1): 99 % of the power",
+                    BURST, "preamble to CRC by the length its header states")
 
     # phase 8F1: the batched contract, native (every row's front end and search at once, rows of one length per batch)
     rows_native = True

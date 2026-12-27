@@ -31,6 +31,7 @@ from ...core.bits import int_to_bits
 from ...core.dsp import fsk_packets as pk
 from ...core.dsp import fsk_rows as fr
 from ...core.events import span_event
+from ...core.extent import BURST, DECODED, Extent
 from ...core.fec import sunfsk as fec
 from ..base import LOG10_2, Verifier, poisson_bound
 
@@ -40,6 +41,7 @@ RATES = {"50k": 50e3, "100k": 100e3, "150k": 150e3, "200k": 200e3, "300k": 300e3
 PLAN = pk.Plan(1.2e6, (pk.Mode("50k", 24, 6, 55e3), pk.Mode("100k", 12, 6, 80e3), pk.Mode("150k", 8, 8, 115e3), pk.Mode("200k", 6, 6, 150e3), pk.Mode("300k", 4, 4, 210e3)),
                pre_cut=230e3, smooth_s=0.05e-3, min_len_s=0.8e-3)
 WIDTH_HZ = {"50k": 100e3, "100k": 150e3, "150k": 225e3, "200k": 300e3, "300k": 450e3}
+OBW_HZ = {"50k": 91e3, "100k": 116e3, "150k": 165e3, "200k": 218e3, "300k": 320e3}      # occupied: 99 % of the power of frames built to the standard
 SFDS = (0x904E, 0x7A0E)
 PRE_MAX_ERR, SFD_MAX_ERR = 2, 1
 PATTERNS = np.stack([np.concatenate([np.resize(np.array([0, 1], dtype=np.uint8), 16), int_to_bits(s, 16)]) for s in SFDS])
@@ -92,7 +94,8 @@ def frame_event(st: pk.State, r: int, h: dict, fc: float, **kw):
     """The event of one frame: from its last 16 preamble bits to its FCS, on its own carrier."""
     m = st.plan.mode(h["mode"])
     b = h["start"] + 8 * h["phr"]["length"] * m.sps
-    return span_event(h["sample"] / st.fs, b / st.fs, fc + st.carrier(r, h["mode"], h["burst"]), WIDTH_HZ[h["mode"]], kw.pop("kind", "frame"), log10_p=sync_log10_p(*h["errs"]) + LOG10_H,
+    t0, t1, f = h["sample"] / st.fs, b / st.fs, fc + st.carrier(r, h["mode"], h["burst"])
+    return span_event(t0, t1, f, WIDTH_HZ[h["mode"]], kw.pop("kind", "frame"), emission=st.on_air(r, h["burst"], t0, t1, f, OBW_HZ[h["mode"]]), log10_p=sync_log10_p(*h["errs"]) + LOG10_H,
                       group=hash(h["bits"].tobytes()), stats={"mode": h["mode"], "n_err": h["n_err"], "sfd_err": h["errs"][1]}, **kw)
 
 
@@ -121,6 +124,7 @@ class SunFskVerifier(fr.DeviceRows, Verifier):
     sources = ("IEEE 802.15.4-2020 19.2 (through RIOT ieee802154.h, contiki-ng and zephyr CC13xx drivers)", "Amazon Sidewalk specification 1.0 rev A.2 (SubG-FSK)",
                "SiliconLabs wisun-br-linux ws_regdb.c")
     evidence_form = "events"
+    extent = Extent(DECODED, 0.0, "the data rate: 99 % of the power at 50 to 300 kbit/s", BURST, "the burst its frame lies in, preamble included")
     occupied_hz = 450e3
     row_bytes_factor = 45.0
     extra_try = True                   # it shares the ISM 900 record with Itron ERT: pipeline.cascade.uses_try

@@ -46,6 +46,7 @@ LEVELS = {"detected": "open detection", "candidate": "best guess", "verified": "
 # identities of infrastructure a label may carry: codes and numbers only, no free text and nothing that names a private network or a device
 LABEL_IDENTITY = ("pci", "nid1", "nid2", "duplex", "dl_bandwidth_rb", "tx_ports", "pi", "pty", "callsign", "call_sign", "facility_id", "country", "tsid",
                   "nac", "wacn", "system_id", "rfss_id", "site_id", "colour_code", "colour_codes", "channel", "mode", "baud", "chip_rate_hz", "variant")
+_PLACE = {"t0": ("t0_s", 6), "t1": ("t1_s", 6), "f_lo": ("f_lo_hz", 1), "f_hi": ("f_hi_hz", 1)}
 MERGED_HZ = 25e6                             # a box wider than this holds several emitters, or a carrier with little traffic: no one burst in it is its time
 BOXES_SHARE = 0.25                           # of the time `work` is given, at most, for asking boxes whether they are the receiver's image
 LATE_FRAMES = 4                              # a frame at most this many steps old is late; older, the application started again
@@ -75,6 +76,8 @@ class SnippetLabel:
     basis: str = ""                          # what the label rests on for THIS box, a word of core.annotation.BASES: decoded_here | packet_here | emitter_piece (always on, the box
                                              # lies in its band) | channel_entry (found there at another time: it says nothing of this box) | rule_receiver_image | none ('': not read yet)
     evidence: str = ""                       # why the box itself is not what its channel's entry is (the receiver's image of another emission)
+    children: list = field(default_factory=list)      # [{label, level, waveform, entry, basis, t0_s, t1_s, f_lo_hz, f_hi_hz, stated}]: what lies in this detection when it is clearly too
+                                             # wide for it, each with its own start, stop and band edges (pipeline.live_tight); the detection itself is then open as their parent
     used: float = 1.0                        # share of the snippet's band that is certainly its own (integrations.argus.stream)
 
     def to_dict(self) -> dict:
@@ -101,13 +104,17 @@ class _Tuned:
 class StreamLoop:
     def __init__(self, library: dict | None = None, ledger=None, config: LiveConfig | None = None, center_hz: float | dict | None = None,
                  snipper: SnipperConfig | None = None, detector_cols: int = 1024, hold_s: float = 5.0, hold_bytes: int = 2 << 30,
-                 backend: str | None = None, on_release=None, remember: int = 50000, fold_db: float = -25.0, receiver: dict | None = None):
+                 backend: str | None = None, on_release=None, remember: int = 50000, fold_db: float = -25.0, receiver: dict | None = None,
+                 tighten: bool | None = None, tighten_level: str | None = None):
         self.library = library or load_library(None, str(DEFAULT_LIBRARY))
         cfg = config or LiveConfig()
+        cfg.tighten = cfg.tighten if tighten is None else bool(tighten)      # (pipeline.live_tight; `config` says the same)
+        cfg.tighten_level = tighten_level or cfg.tighten_level
         cfg.iq_horizon_s = min(hold_s, cfg.iq_horizon_s or hold_s)
         if receiver is not None:                           # {"core:hw": "USRP N320", "core:serial": ...}: the message does not say which radio it is
             cfg.receiver = dict(receiver)
         self.live = LiveClassifier(self.library, ledger=ledger, config=cfg)
+        self.live.whole_band = False
         if ledger is not None:                             # stream time goes on from where the saved ledger ended
             self.live.now = max((e.last_seen for e in ledger.entries.values()), default=0.0)
         self.center_hz, self.snipper, self.cols = center_hz, snipper or SnipperConfig(), int(detector_cols)
@@ -303,7 +310,7 @@ class StreamLoop:
             return False
         es = [self.live.ledger.entries[e] for e in lab.explained_by if e in self.live.ledger.entries]
         e = es[0] if es else None
-        old = (x.label, x.level, x.payload, x.entry, x.final, x.confidence, len(x.identity), x.basis, x.contains)
+        old = (x.label, x.level, x.payload, x.entry, x.final, x.confidence, len(x.identity), x.basis, x.contains, x.children)
         text, level, conf = lab.label, lab.entry_level, lab.confidence
         if e is not None and lab.status != "own_decode" and len(lab.explained_by) == 1:         # the entry may have come further since
             text = "signal" if e.level < Level.CANDIDATE else "~" + e.label
@@ -316,11 +323,13 @@ class StreamLoop:
         x.contains = [{"waveform": w, "level": lv, "events": n} for w, lv, n in lab.contains]
         x.final = lab.status == "dropped" or (e.state != "pending" if e is not None else lab.status == "explained")       # (explained by no entry: open by the rule of live_names)
         x.basis = self.live.basis(i, x.f_lo_hz, x.f_hi_hz)
+        x.children = [{**{k: v for k, v in c.items() if k not in _PLACE}, "level": LEVELS[c["level"]], **{n: round(c[k], p) for k, (n, p) in _PLACE.items()}} for c in self.live.tight_of(i)]
         c = self._image_of.get(i)
         if c is not None and lab.status != "own_decode":   # a box of its own mind: whatever is on its channel, this is an image
             guess = self.live.cfg.guesses
             x.label, x.level, x.confidence = ("~" + self._image_label, "best guess", GUESS) if guess else ("signal", "open detection", 0.0)
             x.payload, x.identity, x.waveform, x.also, x.final, x.evidence, x.basis, e = "not_attempted", {}, "", [], True, c.why(), "", None
+            x.children = []
         x.basis = snippet_basis(x)
         eid = e.eid if e is not None else ""
         if eid != x.entry or i not in self._of_entry.get(eid, ()):
@@ -328,7 +337,7 @@ class StreamLoop:
             if eid:
                 self._of_entry.setdefault(eid, set()).add(i)
             x.entry = eid
-        return old != (x.label, x.level, x.payload, x.entry, x.final, x.confidence, len(x.identity), x.basis, x.contains)
+        return old != (x.label, x.level, x.payload, x.entry, x.final, x.confidence, len(x.identity), x.basis, x.contains, x.children)
 
     def changes(self) -> list[SnippetLabel]:
         """The labels that changed since the last call (whatever raised, merged or settled an entry changes the labels of its detections)."""
@@ -337,6 +346,9 @@ class StreamLoop:
         moved += [i for i in self._of_entry if i not in sig and i not in self._sig]      # opened and folded into another between two calls (phase 19L: their boxes stayed open)
         self._sig = sig
         out = []
+        for i in self.live.pop_tight():
+            if i in self.labels and self._read(i, self.labels[i]):
+                out.append(self.labels[i])
         for i in self.live.pop_guessed():                  # (a guess may name a box that another entry's id stands first on)
             if i in self.labels and self._read(i, self.labels[i]):
                 out.append(self.labels[i])

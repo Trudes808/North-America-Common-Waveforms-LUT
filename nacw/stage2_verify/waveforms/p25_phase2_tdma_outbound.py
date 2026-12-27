@@ -42,6 +42,7 @@ from ...core.dsp.dqpsk import burst_mask, burst_mask_rows, soft_symbols
 from ...core.dsp.correlate import hard_pattern_search
 from ...core.dsp.fsk import FskFront, fsk_front_end, in_bursts, n_windows
 from ...core.events import span_event
+from ...core.extent import FRAMES, STANDARD, Extent
 from ...core.fec import p25p2 as fec
 from ..base import Verifier
 
@@ -282,6 +283,7 @@ class P25Phase2Verifier(fr.DeviceRows, Verifier):
     sources = ("op25 frame_sync_magics.h, p25p2_isch.cc, p25p2_sync.cc", "sdrtrunk P25P2SuperFrameDetector.java, P25P2DecoderHDQPSK.java, ISCHDecoder.java",
                "dsd-fme dsd.h")
     evidence_form = "events"
+    extent = Extent(STANDARD, 9.8e3, "emission designator 9K80D7W (H-DQPSK, TIA-102.BBAB)", FRAMES, "slots of 30 ms", join_s=0.065)
     occupied_hz = OCCUPIED_HZ
     search_constants = ("q", "r", "share")
     row_bytes_factor = 12.0

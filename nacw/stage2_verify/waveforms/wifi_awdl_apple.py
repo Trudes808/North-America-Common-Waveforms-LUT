@@ -17,6 +17,7 @@ Events (phase 5F): one per matching PPDU, from its L-STF start to its end per L-
 from __future__ import annotations
 
 from ...core.ble.rows import RowsThroughBatch
+from ...core.extent import BURST, DECODED, Extent
 from ...core.wifi import ofdm_verify, special
 from ..base import Verifier
 
@@ -44,6 +45,8 @@ class WifiAwdlVerifier(ofdm_verify.FrontEndRows, RowsThroughBatch, Verifier):
     sources = ("seemoo-lab/owl src/frame.h (AWDL action frame, BSSID, OUI, type)", "Stute et al., One Billion Apples' Secret Sauce, MobiCom 2018", "on air: AWDL PSF / MIF frames with valid FCS in the 2026-11 captures")
 
     evidence_form = "events"            # one event per PPDU whose first octets match (special.hit_events)
+    extent = Extent(DECODED, 0.0, "the format and width its SIG field states, placed by the channel raster; 40 MHz at 2.4 GHz and 320 MHz are not placed",
+                    BURST, "L-STF to the end its L-SIG states")
 
     def centres(self, em, cand=None):
         return ofdm_verify.channel_centres(em.fc, em.bw)

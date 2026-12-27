@@ -60,6 +60,9 @@ class Plan:
         return next(m for m in self.modes if m.name == name)
 
 
+PREAMBLE_S = 10e-3                  # no longer preamble than this is taken for a frame's own
+
+
 @dataclass
 class State:
     plan: Plan
@@ -74,6 +77,12 @@ class State:
 
     def carrier(self, row: int, mode: str, burst: int) -> float:
         return float(self.f0[row][burst]) + float(self.dc[mode][row][burst])
+
+    def on_air(self, row: int, burst: int, t0: float, t1: float, f: float, width_hz: float) -> tuple:
+        """Event.emission of a frame known from t0 to t1 (s): from the start of its burst, its whole preamble as well, to the burst's end; where the burst reaches PREAMBLE_S
+        beyond the frame it is more than this frame (a line that is always on, a row of beams), and the frame's own edge stands."""
+        a, b = int(self.start[row][burst]) / self.fs, int(self.end[row][burst]) / self.fs
+        return (a if 0 <= t0 - a <= PREAMBLE_S else t0, b if 0 <= b - t1 <= PREAMBLE_S else t1, f - 0.5 * width_hz, f + 0.5 * width_hz)
 
     def windows(self, row: int, mode: Mode, n: int) -> int:
         """Windows of n symbols inside the row's bursts, over the phases of a mode."""

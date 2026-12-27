@@ -17,6 +17,7 @@ Events (phase 5F): one per matching PPDU, from its L-STF start to its end per L-
 from __future__ import annotations
 
 from ...core.ble.rows import RowsThroughBatch
+from ...core.extent import BURST, DECODED, Extent
 from ...core.wifi import ofdm_verify, special
 from ..base import Verifier
 
@@ -44,6 +45,8 @@ class WifiDirectNanVerifier(ofdm_verify.FrontEndRows, RowsThroughBatch, Verifier
     sources = ("Wi-Fi Alliance P2P Technical Specification (DIRECT- SSID, P2P IE OUI type 9)", "Wi-Fi Alliance NAN Specification via opendroneid-core-c wifi.c (SDF, cluster ID, OUI type 0x13)", "Linux include/linux/ieee80211.h (WLAN_OUI_TYPE_WFA_P2P)", "on air: DIRECT- group beacons with the P2P element and valid FCS on 2437 MHz")
 
     evidence_form = "events"            # one event per PPDU whose first octets match (special.hit_events)
+    extent = Extent(DECODED, 0.0, "the format and width its SIG field states, placed by the channel raster; 40 MHz at 2.4 GHz and 320 MHz are not placed",
+                    BURST, "L-STF to the end its L-SIG states")
 
     def centres(self, em, cand=None):
         return ofdm_verify.channel_centres(em.fc, em.bw)
