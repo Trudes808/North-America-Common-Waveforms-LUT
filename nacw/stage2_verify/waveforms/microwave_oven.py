@@ -20,6 +20,7 @@ import numpy as np
 
 from ...core.dsp import mains
 from ...core.events import span_event
+from ...core.extent import BURST, MEASURED, Extent
 from ...core.types import Level
 from ..base import Verifier
 
@@ -50,6 +51,7 @@ class MicrowaveOvenVerifier(Verifier):
     false_alarm = ("binomial tail of the mains cycles whose on-period begins and ends within 0.4 ms of its place, times all lattices tried; never below 10^-8, because a sender with a clock of 16.67 ms "
                    "is excluded by conditions (wander, repeated course, no modulation), not by a number")
     sources = ("US 8,295,773 B2 (on-times of the two supplies)", "Taher, Misurac, LoCicero, Ucci, CCNC 2008 (AM and FM at the mains frequency)", "47 CFR 18.301, 18.305(a)")
+    extent = Extent(MEASURED, 0.0, "the span the carrier covers in an on-period plus 1.5 MHz; no standard fixes it", BURST, "each on-period, in steps of 70 us; never the whole time")
     evidence_form = "events"
     occupied_hz = 5e6
     rows_native = True

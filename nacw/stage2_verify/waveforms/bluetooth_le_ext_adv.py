@@ -19,6 +19,7 @@ from ...core.ble.le_phy import channel_index
 from ...core.dsp import fsk_packets as pk
 from ...core.dsp import fsk_rows as fr
 from ...core.events import span_event
+from ...core.extent import BURST, DECODED, Extent
 from ..base import Verifier
 
 WAVEFORM_ID = "bluetooth_le_ext_adv"
@@ -47,6 +48,8 @@ class BluetoothLeExtAdvVerifier(fr.DeviceRows, Verifier):
     signature = "preamble and advertising access address 0x8E89BED6 on a secondary channel (LE 1M: 40 bits, LE 2M: 48, <= 2 wrong) or in LE Coded on any channel (336 symbols, <= 84 wrong)"
     false_alarm = "(N p)^k / k!, p of each packet's PHY, N the windows of all PHYs inside the bursts"
     sources = ("Bluetooth Core Specification 6.0 Vol 6 Part B 2.1, 2.2, 3.3",)
+    extent = Extent(DECODED, 0.0, "the PHY of each packet: 1.0 MHz at LE 1M and LE Coded, 2.0 MHz at LE 2M (GFSK, BT 0.5, index 0.5: Bluetooth Core Specification, Vol 6 Part A 3.1)",
+                    BURST, "from the measured rise of the burst to its measured end; an uncoded packet's length octet confirms the end")
     evidence_form = "events"
     row_bytes_factor = 14.0
     extra_try = True                   # it shares bluetooth_le's record: pipeline.cascade.uses_try

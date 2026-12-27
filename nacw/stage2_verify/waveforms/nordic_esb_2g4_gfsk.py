@@ -22,6 +22,7 @@ from ...core.backend import on_gpu
 from ...core.dsp import esb
 from ...core.dsp import fsk_rows as fr
 from ...core.events import span_event
+from ...core.extent import BURST, DECODED, Extent
 from ..base import LOG10_2, VERIFY_MAX_LOG10_PFA, Verifier
 
 WAVEFORM_ID = "nordic_esb_2g4_gfsk"
@@ -74,6 +75,8 @@ class NordicEsbVerifier(fr.DeviceRows, Verifier):
     signature = "frames of one address (3 to 5 octets) whose CRC-16 or CRC-8 holds over address, control field and payload and whose length field ends them with their burst; GFSK at 2 Mbit/s, 1 Mbit/s or 250 kbit/s"
     false_alarm = "3 tried 2^-c C(same - 1, k - 1) 2^-c(k - 1): every check made for the first frame, every check at its address for each further frame of independent content"
     sources = ("Nordic nRF24L01+ product specification v1.0, 7.3", "received frames: docs/dev/reports, wave 3H")
+    extent = Extent(DECODED, 0.0, "the rate of each frame: 2.0 MHz at 2 Mbit/s, 1.0 at 1 Mbit/s, 0.8 at 250 kbit/s (largest 20 dB bandwidth, radio table of the nRF24L01+ product specification; no 99 % figure)",
+                    BURST, "from the measured rise of the burst, its 13 to 50 us of plain carrier included, to its measured end, which the length field confirms")
     evidence_form = "events"
     occupied_hz = 2e6
     row_bytes_factor = 12.0
