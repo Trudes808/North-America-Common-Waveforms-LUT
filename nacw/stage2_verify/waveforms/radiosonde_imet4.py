@@ -98,7 +98,8 @@ def search(X, fs: float) -> tuple:
         kept = sorted((h for h in kept if not fr.constant(h["octets"])), key=lambda h: h["t0"])            # a constant is no packet, and keeps its place from what a slipped bit makes of it
         for i, h in enumerate(kept):
             h["behind"] = bool(i and h["t0"] - kept[i - 1]["t1"] < BEHIND_BITS / fr.BAUD)
-            h["ok"] = fr.check(h.pop("octets"))
+            o = h.pop("octets")
+            h["ok"], h["same"] = fr.check(o), hash(o)                              # (in memory: tells copies of a packet apart)
         out[st] = kept
     return a, out, places
 

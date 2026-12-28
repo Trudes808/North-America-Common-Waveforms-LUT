@@ -37,6 +37,11 @@ def distinct(events: list, word=lambda e: e.group) -> list:
     return list({word(e) if word(e) is not None else id(e): e for e in events}.values())
 
 
+def copies(events: list) -> int:
+    """How many of the events are copies of another by Event.group: taken off a search's "tried", where a word sent again is no further try either."""
+    return len(events) - len(distinct(events))
+
+
 def distinct_checks(events: list, packet) -> list:
     """`distinct` for packets of several checks (`packet`: an event's packet): the first check of every word (stats["word"]) stays, and a packet's sync term (log10_p) moves to
     the first of its checks that is left when the one that carried it goes."""
