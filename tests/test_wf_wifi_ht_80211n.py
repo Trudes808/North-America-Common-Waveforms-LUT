@@ -13,7 +13,9 @@ def test_one_ht_ppdu_verifies_three_sigs_confirm():
     big = tx.data_frame("00:11:22:33:44:55", "02:00:00:00:00:01", 400, rng)
     v, d = stages(WID, case_of([tx.ht_ppdu(big, 7)], 2437e6, snr_db=12.0))      # MCS 7 does not decode at 12 dB
     assert v.verified and not d.ok and d.integrity_bits == 8.0
-    v, d = stages(WID, case_of([tx.ht_ppdu(big, 7)] * 3, 2437e6, snr_db=12.0))
+    v, d = stages(WID, case_of([tx.ht_ppdu(big, 7)] * 6, 2437e6, snr_db=12.0))                   # equal signalling fields: one check
+    assert v.verified and not d.ok and d.integrity_bits == 8.0
+    v, d = stages(WID, case_of([tx.ht_ppdu(big + bytes(i), 7) for i in range(3)], 2437e6, snr_db=12.0))
     assert d.ok and d.integrity_bits >= 24 and d.depth == "D3"
 
 

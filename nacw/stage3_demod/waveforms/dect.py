@@ -11,7 +11,8 @@ information, 5 escape, 6 Mt MAC control, 7 Pt paging / first PP transmission), Q
 identification), Q2 a7. TA = 3 tails a8-a47 carry the 40-bit RFPI (RFP bursts) / identity.
 
 Integrity: 16 check bits per A-field that passes, net of every hypothesis tried (2 per hit): integrity_bits(16 n_ok,
-n_tried, n_ok). One A-field stays `weak` (VERIFIED); two or more may confirm.
+n_tried, n_ok). One A-field stays `weak` (VERIFIED); two or more may confirm. A-fields of equal bits are one check (2026-12-27: core.events.distinct, n_tried
+counts each word once too): a base that sends nothing but its identity stays VERIFIED until another A-field (Qt, Mt, Ct, a handset's) passes.
 Events (phase 5F): one per hit whose A-field passes (16 bits), over its packet on its burst's carrier, with the RFPI of
 an RFP Nt tail as identity; search = the hypotheses tried; check_events: the integrity form, weak below two A-fields.
 Not in the joint form (phase 6B round 2, nacw/stage3_demod/base.py): the sync term the verifier counts is the 16-bit
@@ -32,6 +33,7 @@ import numpy as np
 from ...core.backend import to_host, xp_of
 from ...core.bits import bits_to_int
 from ...core.dsp import fsk_rows as fr
+from ...core.events import distinct
 from ...core.fec.crc import crc_msb
 from ...core.fec.gf2 import crc_value
 from ...core.types import DemodResult, Payload
@@ -84,7 +86,7 @@ def decode_dect(y, fs: float, handoff: dict | None = None, fc: float = 0.0, afie
     full = ~(a == 2).any(axis=1)
     cand = np.concatenate([a[full], 1 - a[full]]).astype(np.uint8)          # as received, then inverted
     which = [(i, inv) for inv in (False, True) for i in np.flatnonzero(full)]
-    d.n_tried = int(len(cand))
+    d.n_tried = len({r.tobytes() for r in cand})
     ok = np.zeros(len(cand), dtype=bool)
     if len(cand):
         crc = crc_value(cand[:, :48], DECT_RCRC_GEN, 16, init=0, xorout=DECT_RCRC_XOROUT)
@@ -92,7 +94,7 @@ def decode_dect(y, fs: float, handoff: dict | None = None, fc: float = 0.0, afie
         ok = to_host(crc).astype(np.uint64) == rx
     kinds, tas, rfpis, qt, done = {}, {}, {}, 0, set()
     fields = []
-    passed, idents = [], []
+    passed, idents, words = [], [], []
     for j in np.flatnonzero(ok):
         i, inv = which[j]
         if i in done:
@@ -107,6 +109,7 @@ def decode_dect(y, fs: float, handoff: dict | None = None, fc: float = 0.0, afie
         tas[TA_NAMES[ta]] = tas.get(TA_NAMES[ta], 0) + 1
         idents.append({})
         passed.append(h)
+        words.append(hash(cand[j].tobytes()))
         if ta == 3:
             rf = f"{bits_to_int(a48[8:48]):010X}"
             rfpis[rf] = rfpis.get(rf, 0) + 1
@@ -119,6 +122,8 @@ def decode_dect(y, fs: float, handoff: dict | None = None, fc: float = 0.0, afie
     n = len(done)
     d.n_ok = n
     d.events = s2.hit_events(fe, passed, fc, kind="A-field", bits=16.0, identities=idents)
+    for e, w in zip(d.events, words):
+        e.group = w
     d.search = {"tried": max(d.n_tried, 1)}
     # = integrity_bits(16 n, max(n_tried, 1), n), ok with one A-field, weak below two: the band and any subset alike
     d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
@@ -150,7 +155,7 @@ class Dect(fr.DeviceDemodRows, Demodulator):
     centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = 0.0
     integrity = ("A-field R-CRC-16 (0x0589, init 0, XOR 0x0001, over a0-a47) after an RFP / PP S-field: 16 bits per A-field "
-                 "net of the hypotheses (2 per hit: as received and inverted); two A-fields to confirm")
+                 "net of the hypotheses (2 per hit: as received and inverted); two A-fields of different content to confirm")
     open_fields = ("carrier_offset_hz", "bursts", "syncs", "kinds", "ta", "rfpi", "qt", "a_fields")
     encryption = ("not read: no per-burst flag; ciphering is switched on by MT encryption-control messages, which are not "
                   "decoded (the B-field is not read)")
@@ -160,8 +165,9 @@ class Dect(fr.DeviceDemodRows, Demodulator):
     def check_events(self, events, search):
         """The integrity form over these A-fields (16 bits each net of the hypotheses of the whole search); ok with
         one, weak (VERIFIED only) with fewer than two."""
-        bits, ok, _ = super().check_events(events, search)
-        return bits, ok, len(events) < 2
+        es = distinct(events)
+        bits, ok, _ = super().check_events(es, search)
+        return bits, ok, len(es) < 2
 
     stage2 = s2.VERIFIER
 

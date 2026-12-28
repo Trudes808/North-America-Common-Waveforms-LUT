@@ -22,7 +22,7 @@ import numpy as np
 from ...core.backend import on_gpu
 from ...core.dsp import fsk_packets as pk
 from ...core.dsp import fsk_rows as fr
-from ...core.events import span_event
+from ...core.events import distinct, span_event
 from ...core.extent import BURST, DECODED, Extent
 from ...core.fec import gridstream as gs
 from ..base import LOG10_2, Verifier, poisson_bound
@@ -103,10 +103,6 @@ def frame_event(r: int, h: dict, fc: float, **kw):
     t0, t1, f = h["sample"] / st.fs, (h["start"] + 10 * h["n"] * m.sps) / st.fs, fc + st.carrier(r, h["mode"], h["burst"])
     return span_event(t0, t1, f, WIDTH_HZ[h["mode"]], kw.pop("kind", "frame"),
                       emission=st.on_air(r, h["burst"], t0, t1, f, OBW_HZ[h["mode"]]), log10_p=random_log10_p(h["n_err"], h["n"], h["bad"], h["fits"]), group=hash(h["octets"]), stats={"n_err": h["n_err"], "head_err": h["head_err"], "fits": h["fits"], **kw.pop("stats", {})}, **kw)
-
-
-def distinct(events: list) -> list:
-    return list({e.group if e.group is not None else id(e): e for e in events}.values())
 
 
 def bound_of(events: list, size: dict) -> float | None:

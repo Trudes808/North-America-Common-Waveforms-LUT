@@ -96,7 +96,14 @@ def test_demodulator_counts_every_codeword_and_reads_addresses():
     assert d.ok and d.fields["baud"] == 2400.0 and d.n_tried == 32 and d.n_ok == 32
     syncs = [e.log10_p for e in d.events if e.log10_p is not None]          # the joint form: one sync term per batch
     assert len(syncs) == 2
-    assert abs(d.integrity_bits - (11 * 32 - sum(syncs) / math.log10(2) - math.log2(math.comb(d.search["windows"], 2)))) < 1e-6
+    words = {e.stats["word"] for e in d.events}                             # the idle word fills the batches: equal codewords are one check
+    first = [{e.stats["word"] for e in d.events if e.group == g} for g in (1, 2)]
+    new = len(first[1] - first[0])
+    assert d.search["tried"] == 32 and len(words) == len(first[0]) + new
+    j = [k for k in (len(first[0]), new) if 11 * k - math.log2(math.comb(16, k)) >= 16]          # the batches above the floor
+    assert len(j) == 2
+    want = sum(11 * k - math.log2(math.comb(16, k)) for k in j) - sum(syncs) / math.log10(2) - math.log2(math.comb(d.search["windows"], 2))
+    assert abs(d.integrity_bits - want) < 1e-6
     got = {a["ric"] for a in d.fields["addresses"]}
     assert got and got <= set(rics)          # pocsag_stream's message words may overwrite a later page's address
     assert d.payload == Payload.UNKNOWN and "not retained" in d.encryption and d.depth == "D3"
@@ -118,7 +125,17 @@ def test_integrity_is_net_of_the_codewords_tried():
     d = s3.decode_pocsag(y, FS)
     assert d.n_tried == 16 and d.n_ok == 4
     a = -s3.ANCHOR_LOG10_P / math.log10(2)
+    assert len({e.stats["word"] for e in d.events}) == 4
     assert abs(d.integrity_bits - (44 - math.log2(math.comb(16, 4)) + a - math.log2(d.search["windows"]))) < 1e-9
+
+
+def test_an_idle_transmission_does_not_confirm():
+    """Two batches of the idle codeword: 32 times one word, one check of 11 bits."""
+    rng = np.random.default_rng(12)
+    one = np.concatenate([s2.SYNC_BITS] + [((s3.POCSAG_IDLE >> np.arange(31, -1, -1)) & 1).astype(np.uint8)] * 16)
+    bits = np.concatenate([(np.arange(576) + 1) % 2, one, one]).astype(np.uint8)
+    d = s3.decode_pocsag(add_noise(np.concatenate([np.zeros(2000, np.complex64), _fsk(bits, 1200.0), np.zeros(2000, np.complex64)]), FS, 20e3, 30.0, rng), FS)
+    assert d.n_ok == 32 and not d.ok and d.integrity_bits < 24
 
 
 def test_a_dead_carrier_after_the_sync_does_not_confirm():

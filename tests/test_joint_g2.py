@@ -113,24 +113,32 @@ def test_pocsag_one_sync_term_per_batch():
     assert -pg3.ANCHOR_LOG10_P * L2 == pytest.approx(22.95, abs=0.01)
 
 
+def _different(events):
+    """Equal codewords once, as check_events counts them."""
+    from nacw.core.events import distinct_checks
+    return distinct_checks(events, lambda e: e.group)
+
+
 def test_pocsag_one_codeword_one_batch_and_parts_of_it():
     _, d = _run("pocsag")
     n = d.search["windows"]
     tried = d.search["tried"]
-    es = next(iter(_batches(d).values()))
+    es = _different(next(iter(_batches(d).values())))
+    m = 16                                                       # the codewords read, copies included
+    assert len(es) >= 4
     a = -es[0].log10_p * L2
-    one = restrict_demod(d, [es[0]], "box")                      # the codeword carrying the sync: 11 - log2 16 < floor
-    assert packet_check_bits([es[0]]) == pytest.approx(7.0) and 7.0 < JOINT_MIN_CHECK_BITS
-    assert one.integrity_bits == pytest.approx(integrity_from([11.0], tried), abs=1e-9)   # its word alone (7.0 at 16)
+    one = restrict_demod(d, [es[0]], "box")                      # the codeword carrying the sync: 11 - log2 m < floor
+    assert packet_check_bits([es[0]]) == pytest.approx(11.0 - math.log2(m)) and 11.0 - math.log2(m) < JOINT_MIN_CHECK_BITS
+    assert one.integrity_bits == pytest.approx(integrity_from([11.0], tried), abs=1e-9)   # its word alone 
     assert not one.ok                                            # two codewords needed
-    whole = restrict_demod(d, es, "box")                         # ONE packet: 11 j - log2 C(16, j) + a - log2 N
+    whole = restrict_demod(d, es, "box")                         # ONE packet: 11 j - log2 C(m, j) + a - log2 N
     j = len(es)
-    assert whole.integrity_bits == pytest.approx(11.0 * j - _lg2c(16, j) + a - math.log2(n), abs=1e-9)
+    assert whole.integrity_bits == pytest.approx(11.0 * j - _lg2c(m, j) + a - math.log2(n), abs=1e-9)
     assert whole.ok and whole.integrity_bits >= CONFIRM_MIN_INTEGRITY_BITS
     three, two = restrict_demod(d, es[:3], "box"), restrict_demod(d, es[:2], "box")
-    assert packet_check_bits(es[:3]) >= JOINT_MIN_CHECK_BITS > packet_check_bits(es[:2])   # 23.9 / 15.1
-    assert three.integrity_bits == pytest.approx(33.0 - _lg2c(16, 3) + a - math.log2(n), abs=1e-9)     # 30.7
-    assert two.integrity_bits == pytest.approx(integrity_from([11.0, 11.0], tried), abs=1e-9)          # 15.1 at 16
+    assert packet_check_bits(es[:3]) >= JOINT_MIN_CHECK_BITS > packet_check_bits(es[:2])
+    assert three.integrity_bits == pytest.approx(33.0 - _lg2c(m, 3) + a - math.log2(n), abs=1e-9)
+    assert two.integrity_bits == pytest.approx(integrity_from([11.0, 11.0], tried), abs=1e-9)    
     assert three.integrity_bits >= CONFIRM_MIN_INTEGRITY_BITS > two.integrity_bits
     rest = restrict_demod(d, es[1:4], "box")                     # without the sync-carrying codeword: the words alone
     assert rest.integrity_bits == pytest.approx(integrity_from([11.0] * 3, tried), abs=1e-9)
@@ -139,7 +147,9 @@ def test_pocsag_one_codeword_one_batch_and_parts_of_it():
 def test_pocsag_window_penalty_counts_batches_not_codewords():
     _, d = _run("pocsag")
     n = d.search["windows"]
-    by = _batches(d)
+    by: dict = {}
+    for e in _different(d.events):
+        by.setdefault(e.group, []).append(e)
     assert all(packet_check_bits(es) >= JOINT_MIN_CHECK_BITS for es in by.values())     # full batches: all credited
     total = sum(packet_bits(es) for es in by.values())
     assert d.integrity_bits == pytest.approx(total - _lg2c(n, len(by)), abs=1e-9)

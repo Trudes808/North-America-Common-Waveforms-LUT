@@ -23,7 +23,7 @@ import numpy as np
 from ...core.backend import on_gpu
 from ...core.dsp import fsk_rows as fr
 from ...core.dsp import pie
-from ...core.events import span_event
+from ...core.events import distinct, span_event
 from ...core.extent import NOT_STATED, STANDARD, Extent
 from ...core.fec import gen2
 from ..base import LOG10_2, Verifier, poisson_bound
@@ -49,10 +49,6 @@ def command_event(c: dict, f_off: float, fc: float, **kw):
     lp = math.log10(P_HEAD) + len(c["bits"]) * math.log10(P_SYMBOL) + LOG10_P_CODE - n * LOG10_2
     return span_event(c["t0"] * 1e-6, c["t1"] * 1e-6, fc + f_off, min(5e6 / c["tari"], 500e3), kw.pop("kind", c["name"]), log10_p=lp, group=hash(c["bits"].tobytes()),
                       stats={"check": n}, **kw)
-
-
-def distinct(events: list) -> list:
-    return list({e.group if e.group is not None else id(e): e for e in events}.values())
 
 
 def bound_of(events: list, size: dict) -> float | None:
