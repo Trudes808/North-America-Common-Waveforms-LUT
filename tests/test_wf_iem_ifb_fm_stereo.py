@@ -88,6 +88,21 @@ def test_a_station_moved_to_the_television_band_is_no_monitor():
         assert v.attempted and not v.verified and "broadcast station's pilot" in v.evidence, v.evidence
 
 
+def test_a_studio_link_at_low_deviation_is_taken_for_a_monitor():
+    """A declared limit, not a wish: a station's multiplex (its own transmitter's, with RDS) on a studio link at 947 MHz. With the deviation of the air signal its pilot gives it away; set to 50 kHz it
+    is a monitor in everything this verifier reads (57 kHz is not read). It may not be more than verified, and the pair is in HARD_LIMITS."""
+    from nacw.synth import modulators
+    from tests.test_negative_sets import HARD_LIMITS
+    assert ("iem_ifb_fm_stereo", "stereo studio link at low deviation") in HARD_LIMITS
+    for dev, taken in ((75e3, False), (50e3, True)):
+        for k in range(3):
+            x = modulators.fm_stereo(FS, 0.1, 15e3, True, True, False, dev_hz=dev, rng=np.random.default_rng(k))
+            c = case(x, 25.0, fc=947.0e6)
+            v = V.verify(emission(c))
+            assert v.verified == taken, (dev, v.evidence)
+            assert ladder(0.5, v, D.demod(emission(c), v))[0] <= Level.VERIFIED
+
+
 def test_lines_of_another_origin():
     t = np.arange(int(0.1 * FS)) / FS
     fm = lambda f: np.exp(2j * np.pi * np.cumsum(f) / FS)                                # noqa: E731
