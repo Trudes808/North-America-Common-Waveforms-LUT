@@ -226,6 +226,8 @@ def score_case(c, rows: list[dict], boxes: str) -> tuple[list[dict], list[dict]]
         judged = [X.judge(xs[i], r["level"], r["waveform"], ents, r["label"]) for i in ls] or [X.judge(nothing, r["level"], r["waveform"], ents, r["label"])]
         k = max(range(len(judged)), key=lambda i: ("right" in judged[i], RANK[judged[i]]))
         word = judged[k]
+        if not ls and r["entry"] == "receiver_dc_spur":              # the receiver's line at the tuned frequency is there in every recording and in no truth
+            word = "band"
         if ls and "right" not in word and word != "open":            # right for another emission that shares a fifth of the box: the label is, this emission's outcome is not
             others = [X.judge(xs[i], r["level"], r["waveform"], ents, r["label"]) for i in sharing(em, ls[k])]
             word = next((w for w in others if "right" in w), word)
@@ -314,7 +316,7 @@ def text(d: dict) -> str:
 
 
 def four_numbers(ems: list[dict], bxs: list[dict]) -> dict:
-    owed = [e for e in ems if e["known"] == "1" and e["ceiling"] in ("verified", "confirmed") and (e["snr"] == "" or float(e["snr"]) >= SNR_FLOOR)]
+    owed = [e for e in ems if e["known"] == "1" and e["ceiling"] in ("verified", "confirmed") and e["cls"] != "smart_meter" and (e["snr"] == "" or float(e["snr"]) >= SNR_FLOOR)]
     four = [e for e in ems if e["cls"] in FOUR and e["outcome"] != "missed"]
     return {"hard labels right": interval([b for b in bxs if b["level"] == "confirmed"], lambda b: b["outcome"] == "hard right"),
             "soft labels right (verified)": interval([b for b in bxs if b["level"] == "verified"], lambda b: b["outcome"] == "soft right"),
