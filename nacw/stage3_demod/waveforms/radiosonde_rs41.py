@@ -5,6 +5,7 @@ correction; of a frame cut off by the record's ends the whole blocks are tried a
 Integrity: 16 bits for each block that passes, net of the choice among the blocks tried in that frame and of the two tries (as received, corrected); then the integrity form over the frames. The
 sync word is not counted, nor is the code's own redundancy, so that two blocks are needed (32 bits before the choices): 24 net bits confirm. Nothing that is constant counts: a block of one
 repeated octet, the filler (17 zeros), a codeword of one value.
+A block that comes again with the same octets, in this frame or in another, is one check (2026-12-28): Event.group holds a hash of each block of a frame that passed, in memory only.
 Read: frames, blocks by kind, octets corrected, bit rate, channel. The frame's number, the sonde's identity, its position and every measurement stay in the blocks: they are not read and not
 returned. The format of these sondes has no encryption.
 Sources: nacw/core/fec/rs41.py.
@@ -71,7 +72,7 @@ class RS41(Demodulator):
     centre_rule = s2.VERIFIER.centre_rule
     min_duration_s = s2.VERIFIER.min_duration_s
     integrity = ("CRC-16 (0x1021 from ones) of each block, as received or after RS(255, 231) correction: 16 bits a block net of the choice among the frame's blocks and of the two tries; the sync word "
-                 "and the parity are not counted; constant blocks count nothing; two blocks confirm")
+                 "and the parity are not counted; constant blocks count nothing; two blocks of different content confirm")
     open_fields = ("frames", "frames_ok", "frames_whole", "blocks", "octets_corrected", "frame_octets", "bit_rate_hz", "channel_mhz")
     encryption = "none: the format of these sondes has none"
     sources = s2.VERIFIER.sources
@@ -80,6 +81,17 @@ class RS41(Demodulator):
     occupied_hz = s2.OCCUPIED_HZ
     rows_native = True
     row_bytes_factor = s2.VERIFIER.row_bytes_factor
+
+    def check_events(self, events, search):
+        """The integrity form over the frames, each by the blocks no frame before it had."""
+        seen, new = set(), []
+        for e in sorted(events, key=lambda e: -e.bits):
+            words = set(e.group) - seen
+            seen |= words
+            bits = frame_net_bits(len(words), e.stats["tried"] - (len(e.group) - len(words)), e.stats["tries"])
+            if bits > 0:
+                new.append(replace(e, bits=bits))
+        return super().check_events(new, search)
 
     def demod_rows(self, X, fs, rows):
         t0 = time.time()
@@ -108,7 +120,7 @@ class RS41(Demodulator):
             octets = np.isfinite(soft).reshape(-1, 8).all(axis=1)
             raw = np.packbits((np.nan_to_num(soft) > 0).reshape(-1, 8), axis=1, bitorder="little")[:, 0] ^ np.frombuffer((fr.MASK * 9)[: h["n"]], dtype=np.uint8)
             good, tried = fr.blocks(raw, octets)
-            tries, n_fix = 1, 0
+            tries, n_fix, read = 1, 0, raw
             if octets.all():
                 whole += 1
                 better, n_err = fr.correct(raw[None, :])
@@ -116,14 +128,15 @@ class RS41(Demodulator):
                     tries = 2
                     g2, t2 = fr.blocks(better[0], octets)
                     if len(g2) > len(good):
-                        good, tried, n_fix = g2, t2, int(np.maximum(n_err[0], 0).sum())
+                        good, tried, n_fix, read = g2, t2, int(np.maximum(n_err[0], 0).sum()), better[0]
             bits = frame_net_bits(len(good), tried, tries)
             if bits <= 0:
                 continue
+            words = tuple(hash(bytes(read[p: p + n + 2])) for p, _, n in good)
             kinds.update(fr.KINDS[k] for _, k, _ in good)
             fixed += n_fix
             rates.append(rate)
-            events.append(replace(e, bits=bits, log10_p=None, stats={"blocks": len(good), "tried": tried}))
+            events.append(replace(e, bits=bits, log10_p=None, group=words, stats={"blocks": len(good), "tried": tried, "tries": tries}))
         d.n_tried, d.n_ok, d.events = len(got), len(events), events
         d.search = {"tried": len(got)}
         d.integrity_bits, d.ok, d.weak = self.check_events(events, d.search)
