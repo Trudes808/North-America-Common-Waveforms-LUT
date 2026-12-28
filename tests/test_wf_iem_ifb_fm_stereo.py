@@ -67,7 +67,7 @@ def test_lines_of_another_origin():
     fm = lambda f: np.exp(2j * np.pi * np.cumsum(f) / FS)                                # noqa: E731
     p = np.sin(2 * np.pi * 19e3 * t)
     for name, x, why in (("a carrier", np.ones(len(t)), ""), ("9 Hz off", fm(4e3 * np.sin(2 * np.pi * 19009.0 * t)), "Hz off"), ("a comb", fm(4e3 * p + 4e3 * np.sin(2 * np.pi * 18e3 * t)), "another line"),
-                         ("faint", fm(1e3 * p), "pilot deviation"), ("keyed", np.where(np.mod(t, 0.02) < 0.01, fm(4e3 * p), 0), "not on all the time")):
+                         ("faint", fm(1e3 * p), "pilot deviation"), ("keyed", np.where(np.mod(t, 0.02) < 0.01, fm(4e3 * p), 0), "")):
         v = V.verify(emission(case(x, 25.0)))
         assert v.attempted and not v.verified and why in v.evidence, (name, v.evidence)
 

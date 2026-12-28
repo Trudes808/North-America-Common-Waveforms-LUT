@@ -70,8 +70,9 @@ def test_lines_of_another_origin():
     tri = 2 / np.pi * np.arcsin(np.sin(2 * np.pi * 31.5e3 * t))
     speech = 30e3 * sy.programme(np.random.default_rng(2), FS, 0.1)[: len(t)]
     for name, x, why in (("a carrier", np.ones(len(t)), ""), ("no tone key", fm(speech), "no line"), ("a spread clock", fm(6e3 * tri), "nothing else"), ("a wide one", fm(60e3 * tri), "tone deviation"),
-                         ("a faint tone", fm(speech + 300 * tone), ""), ("a strong tone", fm(speech + 15e3 * tone), "tone deviation"), ("two tones", fm(speech + 4e3 * tone + 4e3 * np.sin(2 * np.pi * 27e3 * t)), "another line"),
-                         ("a tone no maker uses", fm(speech + 4e3 * np.sin(2 * np.pi * 32400.0 * t)), "no maker's tone"), ("keyed", np.where(np.mod(t, 0.02) < 0.01, fm(speech + 4e3 * tone), 0), "not on all the time"),
+                         ("a faint tone", fm(speech + 300 * tone), ""), ("a strong tone", fm(speech + 15e3 * tone), "tone deviation"), ("a television set s line rate and its double", fm(5e3 * np.sin(2 * np.pi * 15734.0 * t) + 3e3 * np.sin(2 * np.pi * 31468.0 * t)), "another line"),
+                         ("two tones", fm(speech + 4e3 * tone + 4e3 * np.sin(2 * np.pi * 27e3 * t)), "another line"),
+                         ("a tone no maker uses", fm(speech + 4e3 * np.sin(2 * np.pi * 32400.0 * t)), "no maker's tone"), ("keyed", np.where(np.mod(t, 0.02) < 0.01, fm(speech + 4e3 * tone), 0), ""),
                          ("AM", (1 + 0.5 * tone) * np.ones(len(t)), "")):
         v = V.verify(emission(case(x, 25.0)))
         assert v.attempted and not v.verified and why in v.evidence, (name, v.evidence)

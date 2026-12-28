@@ -9,7 +9,7 @@ Conditions, not in the number, because noise is not the only thing with a line:
   * constant envelope: <p^2> / <p>^2 at most KURT_MAX within a millisecond (1 for FM, 2 for noise; 1.45 at about 4 dB in 210 kHz). The pilot of a television station stands in the
     station's own noise-like signal and fails here, although its segment syncs put a line at 2 x 12.94 kHz = 25.87 kHz into the discriminator;
   * on all the time: no millisecond of the window 20 dB under the strongest;
-  * the only line from 17 to 40 kHz: another a quarter as strong excludes it (combs, stereo multiplexes with their 19 kHz, pulses, data);
+  * the only line from 15.6 to 40 kHz: another a quarter as strong excludes it (combs, stereo multiplexes with their 19 kHz, pulses, data);
   * the tone's deviation is 1.2 to 9 kHz (published: 2, 3, 5 and 6 kHz), the whole deviation's 99th percentile at most 80 kHz (47 CFR 74.861(e)(3): 75), asked where noise does not set it;
   * its frequency: one of LISTED (32.768, 30.720, 29.997 kHz: quartz) to 4 Hz and what the window resolves; or anywhere from 25 to 32 kHz (Lectrosonics' 256 tones, whose
     list is not public), and then only on a carrier that something else modulates as well: PROGRAMME_MIN_HZ rms and more beside the tone and the noise. A spread-spectrum clock sweeps at
@@ -41,7 +41,7 @@ LISTED = {32768.0: "32.768 kHz tone key", 30720.0: "30.720 kHz tone", 29997.0: "
 SEARCH_HZ = (24.9e3, 33.1e3)
 RANGE_HZ = (24.99e3, 32.01e3)
 RANGE_NAME = "one of 256 tones, 25 to 32 kHz"
-BESIDE_HZ = (17e3, 40e3)
+BESIDE_HZ = (15.6e3, 40e3)
 FLOOR_REACH_HZ = 3e3
 TOL_HZ, TOL_PER_S = 4.0, 0.1
 LEVEL_HZ = (1.2e3, 9e3)
@@ -89,7 +89,7 @@ class WirelessMicVerifier(Verifier):
     signature = ("one supersonic tone at a maker's frequency (32.768, 30.720, 29.997 kHz, or 25 to 32 kHz under a programme) and deviation (1.2 to 9 kHz) on an FM carrier of "
                  "constant envelope that is on all the time")
     false_alarm = ("n (1 + r / m)^-m: the strongest of n periodogram bins from 24.9 to 33.1 kHz over a floor estimated from m, floored at 1e-12: a statement about noise. Constant envelope, "
-                   "the only line from 17 to 40 kHz, its deviation and its frequency are conditions; against a line of another origin they are worth 10^-2.8 to 10^-3.2 (listed) or 10^-0.7 (range)")
+                   "the only line from 15.6 to 40 kHz, its deviation and its frequency are conditions; against a line of another origin they are worth 10^-2.8 to 10^-3.2 (listed) or 10^-0.7 (range)")
     sources = ("47 CFR 74.802, 74.861, 15.236", "Shure U2 and UC2 service manuals", "Lectrosonics IFBR1a, UM400, SMWB data", "FCC ID BEK9E3UH16 tuning procedure")
     evidence_form = "window"
     extent = Extent(MEASURED, 0.0, "99 % of the power of the averaged spectrum above its floor: products differ (+-20 to +-75 kHz), the rule allows 200 kHz", STRETCH, "the carrier is on as long as the microphone")

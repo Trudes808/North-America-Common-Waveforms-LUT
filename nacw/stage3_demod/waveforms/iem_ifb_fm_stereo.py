@@ -29,6 +29,7 @@ class Iem(Demodulator):
     encryption = "none: analogue (the sound is not demodulated)"
     sources = s2.VERIFIER.sources
     evidence_form = "events"
+    names_variant = True               # the record holds both, and digital microphones: the label says which this is
 
     def centres(self, em, cand=None):
         return s2.VERIFIER.centres(em, cand)
@@ -39,6 +40,7 @@ class Iem(Demodulator):
         d = DemodResult(WAVEFORM_ID, attempted=True, events=[], search={"tried": 0})
         if v.verified:
             d.fields = {k: v.measurements[k] for k in FIELDS}
+            d.variant = "in_ear_monitor"
             d.payload, d.encryption, d.depth = Payload.CLEAR, self.encryption, "D1"
         d.evidence = ("Stereo in-ear monitor, " if v.verified else "") + "no check exists in analogue sound: VERIFIED is the ceiling"
         d.seconds = time.time() - t0
