@@ -180,3 +180,13 @@ def test_detection_does_not_fall_with_snr():
             assert case.truth["n_rb"] >= sy.MIN_RB
             v = s2.VERIFIER.verify(emission(case))
             assert v.verified, (snr, k, case.truth["n_rb"], v.evidence)
+
+
+def test_a_comb_alone_needs_a_prefix_and_ordinary_symbols_between():
+    """CP-OFDM slots keep their figure (what it is divided by is 1, their prefix is there); a train of equal keyed frames, whose carriers are lines, does not verify on the combs it happens to show."""
+    from tools.audit_false_positives import other_trial
+    r = s2.VERIFIER.verify(emission(_case(lambda t: t["waveform"] == "cp-ofdm" and t["n_rb"] >= 4, 10.0)))
+    got = [e.stats for e in r.events if e.stats.get("cp") is not None]
+    assert r.verified and got and min(s["held"] for s in got) == 1.0 and min(s["cp"] for s in got) < -2.0
+    r = s2.VERIFIER.verify(other_trial("nr_ul", "frame without gaps", 10.0, 126)[1])              # 10^-7.7 before 2026-12-28
+    assert not r.verified and max(e.stats["held"] or 1.0 for e in r.events) > 3.0

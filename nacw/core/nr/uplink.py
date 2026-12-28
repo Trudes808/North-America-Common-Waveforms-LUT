@@ -271,6 +271,7 @@ def class_key(scs: float, name: str, k: int) -> str:
     return f"{scs / 1e3:g}kHz/{name}/{int(k)}"
 
 
+CP_LEAST = -1.5             # log10 p of the cyclic prefix under a comb alone: 10^-2.3 and better for slots that verify at 4 dB, 10^-0.9 and worse for keyed trains
 UNTESTED = -3.0             # the term of a match that was not tested against lines (its noise term is above the verified level)
 
 
@@ -298,10 +299,28 @@ def add_contrast(searches: list) -> None:
         for scs, rs in by_scs.items():
             jobs.append((out.per_scs[scs][0], [(r["b"], r["s0"], r["pattern"], r["k0"], r["M"], r["comb"]) for r in rs]))
             back.append(rs)
+    comb_jobs, combs = jobs, back
     for rs, res in zip(back, rx.contrast_many(jobs) if jobs else []):
         for r, (lp, r1, r2, held) in zip(rs, res):
             r["xc"], r["r_data"], r["r_dmrs"] = lp, round(r1, 3), round(r2, 3)
             r["held"] = round(held, 3) if r["form"].startswith("cp-ofdm") else 1.0
+    # a comb alone says nothing of OFDM: the symbols from its first DM-RS to its last have to begin with a copy of their ends (uplink_rx.cp_evidence_many)
+    jobs, back = [], []
+    for fe, rs in ((j[0], rs) for j, rs in zip(comb_jobs, combs)):
+        by_n: dict = {}
+        for r in rs:
+            if r["form"].startswith("cp-ofdm") and "y" in fe.meta:          # (a front end handed in without its samples: not tested)
+                by_n.setdefault(int(r["pattern"][-1]) + 1, []).append(r)
+        for n, group in by_n.items():
+            a = lambda k: np.array([r[k] for r in group], dtype=np.int64)  # noqa: E731, B023
+            jobs.append((fe, a("b"), a("s0"), n, a("k0"), a("M"), np.arange(len(group))))
+            back.append(group)
+    for group, (lp, rho) in zip(back, rx.cp_evidence_many(jobs) if jobs else []):
+        for r, p, c in zip(group, lp, rho):
+            r["cp"], r["cp_rho"] = round(float(p), 2), round(float(c), 3)
+    for out in searches:                                               # the samples have served: a result keeps the grid only
+        for per in out.per_scs.values():
+            per[0].meta.pop("y", None)
 
 
 VERIFY_LOG10 = -4.0         # stage2_verify.base.VERIFY_MAX_LOG10_PFA
@@ -318,7 +337,7 @@ def classes_bound(records, size: dict):
     Phase 17V: that is the bound for noise. A match also has to be a slot against lines that are there all the time (a
     clock, a comb): "xc" = log10 p of its contrast (add_contrast), with the places such lines were looked for,
     `size["contrast"]` {class: N}. The match's term is the weaker of the two. "held" (2026-12-28): what the statistic of a comb alone is
-    divided by, the comb test's own figure on this signal where no DM-RS is. A match without "xc" was not tested, as
+    divided by, the comb test's own figure on this signal where no DM-RS is; "cp": log10 p of its cyclic prefix, a condition (CP_LEAST). A match without "xc" was not tested, as
     its noise term alone does not verify; it keeps a term above that level."""
     classes = size.get("classes") or {}
     nc = size.get("contrast")
@@ -329,6 +348,8 @@ def classes_bound(records, size: dict):
         lp = _noise_term(r, classes)
         if nc is not None:
             lp = max(lp, math.log10(max(nc.get(r["cls"], 1.0), 1.0)) + float(r["xc"])) if r.get("xc") is not None else max(lp, UNTESTED)
+        if r.get("cp") is not None and r["cp"] > CP_LEAST:                   # a comb without a cyclic prefix
+            lp = max(lp, UNTESTED)
         if r["cls"] not in top or (lp, -r["x"]) < (top[r["cls"]][0], -top[r["cls"]][1]["x"]):
             top[r["cls"]] = (lp, r)
     best = None
@@ -428,7 +449,7 @@ def search_pusch(iq, fs: float, band_hz: float, fc_hz: float = 0.0, scs_list=SCS
     out = NrSearch()
     classes: dict = {}
     for scs in scs_list:
-        fe = (fronts or {}).get(scs) or rx.front_end(iq, fs, band_hz, scs, max_segments=max_segments, spans=spans)
+        fe = (fronts or {}).get(scs) or rx.front_end(iq, fs, band_hz, scs, max_segments=max_segments, spans=spans, keep_samples=True)
         if fe is None:
             continue
         hyp = rx.allocation_hypotheses(fe, ALLOWED_M, min_run=6)
@@ -468,7 +489,7 @@ def search_pusch_many(items: list, scs_list=SCS_LIST, local_max_log10: float = -
     for iq, fs, band, fc_hz, comb_form, spans in items:
         per = []
         for scs in scs_list:
-            fe = rx.front_end(iq, fs, band, scs, max_segments=rx.MAX_SEGMENTS, spans=spans)
+            fe = rx.front_end(iq, fs, band, scs, max_segments=rx.MAX_SEGMENTS, spans=spans, keep_samples=True)
             if fe is None:
                 continue
             hyp = rx.allocation_hypotheses(fe, ALLOWED_M, min_run=6)

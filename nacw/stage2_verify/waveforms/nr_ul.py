@@ -36,9 +36,10 @@ recordings, synthetic ones down to 10^-439): in a PUSCH only the DM-RS symbols l
 symbols between them carry data on all of them (TS 38.211 6.3.1.6, 6.4.1.1.3). uplink_rx.contrast_many measures it on every
 match that would verify against noise; the ten uplink finds of the recordings keep their bounds.
 
-What separates the comb alone (CP-OFDM) from a keyed signal (2026-12-28: 21 in 10^3 of trains of repeated frames verified, down to 10^-8): the comb's F test takes the subcarriers for
+What separates the comb alone (CP-OFDM) from a keyed signal (2026-12-28: 5 of 1600 trains of repeated frames verified, down to 10^-8): the comb's F test takes the subcarriers for
 independent. Those of a keyed carrier are lines or the sidebands of a few bits, and it finds a "comb" of 10^-5 to 10^-10 in any symbol. So the statistic is divided by the mean of the same
-test in the symbols between, where a slot has data and the mean is 1.
+test in the symbols between, where a slot has data and the mean is 1. And the symbols from the first DM-RS to the last must begin with a copy of their ends (uplink_rx.cp_evidence_many), which no
+part of the comb tests: coherence 0.6 to 0.95 in slots from 4 dB up, 0.27 to 0.50 in the trains. (An LTE uplink has the same prefix: this says OFDM of 15 or 30 kHz, not NR.)
 
 What separates it from lte_ul: the comb (an LTE PUSCH DM-RS fills every subcarrier: it fails the comb test, and the
 comb low-PAPR test does not count without the comb); the positions (an LTE SRS is one comb symbol per subframe, at
@@ -81,7 +82,7 @@ def match_events(res: N.NrSearch) -> list[Event]:
     """One Event per pattern match of the search (times relative to the band cut, absolute frequencies): kind "slot",
     log10_p its own p, group its class, stats what classes_bound reads."""
     return [Event(r["t0_s"], r["t1_s"], r["f_lo_hz"], r["f_hi_hz"], kind="slot", log10_p=r["log10_p"], group=r["cls"],
-                  stats={"cls": r["cls"], "k": r["k"], "x": r["x"], "xc": r.get("xc"), "held": r.get("held")}) for r in res.records]
+                  stats={"cls": r["cls"], "k": r["k"], "x": r["x"], "xc": r.get("xc"), "held": r.get("held"), "cp": r.get("cp")}) for r in res.records]
 
 
 def measurements(res: N.NrSearch, fc_hz: float, ppm=None, pcis=()) -> dict:
@@ -135,7 +136,7 @@ class NrUlVerifier(Verifier):
         "searched, <= 18). That is the bound for noise; each match's term is the weaker of it and of the one for lines that are "
         "there all the time (phase 17V, uplink_rx.contrast_many): the comb the DM-RS leaves empty must be filled by data in the "
         "symbols between (and empty again beyond the slot), x segments x first symbols x patterns x 2 x allocations; and the comb-only statistic is divided by the comb test's mean in the "
-        "symbols between (1 for independent carriers, more for a keyed signal's). MEASURED (2026-12-19): 300 noise records and 200 with every symbol searched (comb form on): "
+        "symbols between (1 for independent carriers, more for a keyed signal's), and a cyclic prefix at 10^-1.5 is a condition. MEASURED (2026-12-19): 300 noise records and 200 with every symbol searched (comb form on): "
         "0 verified, lowest bound 0.0; the 13 other synthetic waveforms at 20 dB, 5 cases each: 0 verified, lowest 0.0 "
         "(before the comb-spread condition the comb form verified 8 narrowband FSK / FM waveforms: a tone on one comb); "
         "LTE uplink frames incl. SRS, 40 cases at 10 and 25 dB: 0 verified, lowest 0.0; real downlink boxes: 0 verified; "
