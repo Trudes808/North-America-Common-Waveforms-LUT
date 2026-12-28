@@ -174,3 +174,17 @@ def test_the_repeaters_of_the_stored_look():
         other = next(g for g in (sdars.SIRIUS_T, sdars.XM_T) if g != f)
         assert sdars.search(iq[None], rate, other)[0]["log10_p"] > -2
     assert np.ptp(off) < 0.1 and math.fabs(np.mean(off)) < 1.0                                   # ppm: one clock error for the three
+
+
+def test_the_fixed_channels_are_searched_without_a_box():
+    """File mode asks every channel of the plan a capture covers, detector boxes or none: a repeater 6 dB below the noise is placed on its published channel, and every channel is paid for."""
+    from nacw.pipeline import emitters as em
+    rng, fs = np.random.default_rng(6), 12.5e6
+    x = resample_complex(ter.SYNTH.frames(rng)[0][: int(0.1 * ter.SYNTH.fs)], ter.SYNTH.fs, fs)
+    x = add_noise(x * np.exp(2j * np.pi * -0.95e6 / fs * np.arange(len(x))), fs, 4e6, -6.0, rng)
+    src = SnippetSource(x, fs, 2327.2e6)
+    (e,), sp = em.find_emitters(src, [], [], load_library(), None)
+    assert sp is None and (e.waveform, e.fc, e.level, e.source, e.entry["id"]) == ("sirius_xm_terrestrial", 2326.25e6, Level.VERIFIED, em.HOW_PLAN, "sirius_xm_repeater")
+    assert e.f_hi - e.f_lo == pytest.approx(1003 * 4000.067, rel=1e-5) and e.tried == 3                # 2322.293, 2326.25 and 2330.207 MHz lie whole in the capture
+    assert e.log10_pfa == pytest.approx(e.v.log10_pfa + math.log10(3))
+    assert em.find_emitters(SnippetSource(x, fs, 2427.2e6), [], [], load_library(), None) == ([], None)
