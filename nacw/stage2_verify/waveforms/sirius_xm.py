@@ -47,7 +47,7 @@ class SiriusXmVerifier(sdars.PlanRows, Verifier):
     signature = ("24 symbols that come back after 1024 at 3.7584 Msym/s (Sirius, 2322.293 and 2330.207 MHz) or 32 after 3456 at 1.64 Msym/s (XM, 2333.465, 2335.305, 2342.205, "
                  "2344.045 MHz), or the line of the envelope's square at that symbol rate")
     false_alarm = ("training: exp(-|sum (r - b)|^2 / sum (|r|^2 + |b|^2)) over the frames of 0.25 s, r a frame's normalised correlation with the next, b its mean elsewhere in the frame, x every start "
-                   "of the frame (2048 or 6912 samples); line: exp(-ratio to its surroundings) x twice the cells within 100 Hz; x 2 for the better of them x channels tried x "
+                   "of the frame (2048 or 6912 samples), the exponent divided by the row's own figure at 32 other distances (1 but for a signal that comes back); line: exp(-ratio to its surroundings) x twice the cells within 100 Hz; x 2 for the better of them x channels tried x "
                    "numerologies tried")
     sources = ("US 8,260,192 B2 / WO 2008/121413 (figures 5, 6, 7)", "US 9,036,720 B2 (1024-symbol frame)", "arXiv 2609.09393 (table I; preamble rate measured)",
                "FCC DOC-288552A1 (2320.0-2324.5 and 2328.0-2332.5 MHz, 4M50G7E)")
