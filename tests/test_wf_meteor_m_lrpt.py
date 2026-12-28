@@ -207,3 +207,21 @@ def test_a_long_look_is_read_in_pieces_and_each_frame_counted_once():
     assert lvl == Level.CONFIRMED and 25 <= d.fields["frames"] <= 26 and d.fields["frames_ok"] == d.fields["frames"], (v.evidence, d.evidence)
     t = np.array([e.t0 for e in d.events])
     assert np.allclose(np.diff(t), 8192 / 72e3, atol=1e-3) and s2.pieces(int(3 * 3e5), 3e5)[0][-1] + int(0.4 * 3e5) == int(3 * 3e5)
+
+
+def test_rows_of_a_long_look_read_as_each_alone():
+    from nacw.core.types import StageRow
+    cs = [piece(np.random.default_rng(20 + k), 0.8, 5.0, bool(k)) for k in range(2)] + [Case(noise_only(int(0.8 * 288e3), np.random.default_rng(3)), 288e3, FC, 115.2e3)]
+    n = min(len(c.iq) for c in cs)
+    X = np.stack([c.iq[:n] for c in cs])
+    for x, r in zip(X, V.verify_rows(X, 288e3, [StageRow(None, FC, 0.0, n) for _ in cs])):
+        one = V.verify_iq(x, 288e3, FC)
+        assert one.log10_pfa == r.log10_pfa and one.measurements == r.measurements and one.evidence == r.evidence and len(one.handoff.get("_pieces", [])) == len(r.handoff.get("_pieces", []))
+
+
+@pytest.mark.parametrize("fc", (137.1e6, 137.9e6, 137.9125e6))
+def test_every_channel_is_found_under_a_box_drawn_beside_it(fc):
+    for k, off in enumerate((-24e3, 0.0, 24e3)):                      # half a detector column of a wide look
+        c = piece(np.random.default_rng(30 + k), 0.24, 10.0, bool(k & 1), fs=400e3)
+        v, d, lvl = run(Emission(source=SnippetSource(c.iq, c.fs, fc), f_lo=fc + off - 60e3, f_hi=fc + off + 60e3))
+        assert lvl == Level.CONFIRMED and abs(v.handoff["fc_hz"] - fc) < 1, (off, v.evidence)

@@ -55,10 +55,7 @@ FEW_ERRORS = 0.05                   # coded bits wrong below which the decoder r
 
 def carriers(fc: float, bw: float) -> list:
     """Channels that a box holds or touches; its own centre where it holds none."""
-    got = [c for c in CHANNELS[:2] if abs(c - fc) <= 0.5 * bw + REACH_HZ]
-    if abs(fc - CHANNELS[2]) < 4e3:                     # drawn on the third, 12.5 kHz from the second
-        got = [CHANNELS[2]]
-    return got or [fc]
+    return [c for c in CHANNELS if abs(c - fc) <= 0.5 * bw + REACH_HZ] or [fc]
 
 
 def likeness(a) -> float:
