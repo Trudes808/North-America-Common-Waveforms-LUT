@@ -16,7 +16,8 @@ choice of stretches (2^PIECES) are counted.
 Both tests take the products of different samples, and the sums of different symbols, for independent. A signal that comes back is not like that: noise repeated every 10 ms shows a stretch of
 80 symbols ten times the same chance sums, both figures are ten times what they should be, and the next stretch holds the same chance again. So a figure that would verify is held against what the
 same signal gives where no prefix can be (without_prefix): the same symbol grid and guard interval, every start, at LAGS other distances up to 0.4 ms from Tu.
-  size       exp(-e) is right for a figure whose mean is 1. The mean over all those places is measured, and the figure divided by it (never multiplied).
+  size       exp(-e) is right for a figure whose mean is 1. The mean over all those places is measured, and the figure divided by it (never multiplied). The mean at Tu itself, at the starts more
+             than a guard interval from the one found, is taken too: a frame period that divides Tu makes a signal repeat there and at no other distance, but at every start.
   tail       the largest figure of all those places may not lie above what an exponential of mean 1 gives; if it does, the figure is divided again by what is over.
   stretches  the largest figure at each of the other distances, stretch against stretch: stretches that hold the same signal agree on it. With r the mean correlation of K
              stretches, their sum counts as K / (1 + (K - 1) r) of them.
@@ -33,7 +34,7 @@ import math
 import numpy as np
 
 from ..backend import to_host, xp_of
-from ..dsp.elsewhere import lags
+from ..dsp.elsewhere import away_from, lags, own_figure
 from .bootstrap import whitened
 from .tables import FFTS, FS, GUARDS
 
@@ -44,6 +45,7 @@ PAIRS = tuple((f, g) for f, top in ((0, 7), (1, 11), (2, 12)) for g in range(1, 
 STEP = 32                                       # grid starts tried, samples
 MIN_SYMBOLS = 6
 FAINT = 1e-7
+ECHO = 512                                       # samples: 74 us
 DOUBT = 1.0                                      # log10: a figure below this is held against the places without a prefix
 STEADY = 0.35                                    # least median over mean of a stretch's sample power
 
@@ -53,7 +55,7 @@ LAGS = lags(64, 40, 2600, avoid=(8192 / 128, 8192 / 96))
 
 
 def _figures(z, pw, lag: int, G: int, P: int, J: int, xp):
-    """(noise, symbols, r, d, starts): both tests of every stretch (R, size) at every start of a grid of J symbols of P samples, for a prefix of G samples `lag` before its copy."""
+    """(noise, symbols, sum of r, d, starts, sum of products, sum of |r|^2): both tests of every stretch (R, size) at every start of a grid of J symbols of P samples, for a prefix of G samples `lag` before its copy."""
     p = z[:, :-lag] * xp.conj(z[:, lag:])
     L = p.shape[1]
     c = xp.concatenate([xp.zeros((len(z), 1)), xp.cumsum(p.astype(xp.complex128), axis=1)], axis=1)
@@ -73,20 +75,28 @@ def _of_sums(c, v, pw, lag, G, P, J, L, xp):
     d = inside / (J * G) - rest / (L - J * G)
     noise = xp.abs(d) ** 2 / xp.maximum(v[:, None] * (1.0 / (J * G) + 1.0 / (L - J * G)), 1e-30) * BAND_HZ / FS
     m = r.sum(axis=1)
-    return noise, xp.abs(m) ** 2 / xp.maximum((xp.abs(r) ** 2).sum(axis=1), 1e-30), m, d, o
+    return noise, xp.abs(m) ** 2 / xp.maximum((xp.abs(r) ** 2).sum(axis=1), 1e-30), m, d, o, inside, (xp.abs(r) ** 2).sum(axis=1)
 
 
-def without_prefix(z, pw, Tu: int, G: int, J: int) -> dict:
-    """What one signal's stretches (K, size) give at LAGS instead of Tu: {"noise", "symbols" ((K,) means of the two figures, at least 1), "tail" (at least 1), "alike" (0 .. 1)}."""
+def without_prefix(z, pw, Tu: int, G: int, J: int, at) -> dict:
+    """What one signal's stretches (K, size) give at LAGS instead of Tu, and at Tu away from the starts `at` (K,) that were found: {"noise", "symbols" ((K,) means of the two figures, at least 1),
+    "tail" (at least 1), "alike" (0 .. 1)}."""
     xp = xp_of(z)
     P = Tu + G
     sums, tops = [], []
     for q in LAGS:
         j = min(J, (z.shape[1] - Tu - q - G) // P)
-        noise, sym, _, _, _ = _figures(z, pw, Tu + q, G, P, j, xp)
+        noise, sym = _figures(z, pw, Tu + q, G, P, j, xp)[:2]
         sums.append(xp.stack([noise.mean(axis=1), sym.mean(axis=1)]))
         tops.append((noise, sym))
     mean = xp.maximum(xp.stack(sums).mean(axis=0), 1.0)                             # (2, K)
+    # at Tu itself, more than a guard interval and an echo from the prefix found
+    p = z[:, :-Tu] * xp.conj(z[:, Tu:])
+    v = xp.maximum((xp.abs(p).astype(xp.float64) ** 2).mean(axis=1, keepdims=True), 1e-30)
+    _, _, turned, _, o, inside, spread = _figures(z, pw, Tu, G, P, J, xp)
+    away, n = away_from(o, xp.asarray(at), G + ECHO, P), (P - 2.0 * (G + ECHO)) / G
+    for i, (s, w) in enumerate(((inside, v * J * G * FS / BAND_HZ), (turned, spread))):
+        mean[i] = xp.maximum(mean[i], own_figure(s, w, away, n)[1])
     top = to_host(xp.stack([xp.minimum(a / mean[0][:, None], b / mean[1][:, None]).max(axis=1) for a, b in tops])).astype(np.float64)      # (lags, K)
     K = z.shape[0]
     alike = 0.0
@@ -131,7 +141,7 @@ def search(x, fs: float) -> list[dict]:
             J = (L - G) // P
             if J < MIN_SYMBOLS:
                 continue
-            noise, sym, m, d, o = _of_sums(c, v, pw, Tu, G, P, J, L, xp)
+            noise, sym, m, d, o, _, _ = _of_sums(c, v, pw, Tu, G, P, J, L, xp)
             w = xp.where(steady[:, None], xp.minimum(noise, sym), 0.0)
             k = xp.argmax(w, axis=1)
             a = xp.arange(len(k))
@@ -150,7 +160,7 @@ def search(x, fs: float) -> list[dict]:
         if own.sum() / math.log(10) - hyp > DOUBT:
             f, g, J, _ = got[q]
             rows = slice(b * count, (b + 1) * count)
-            held = without_prefix(z[rows], pw[rows], FFTS[f], GUARDS[g - 1], J)
+            held = without_prefix(z[rows], pw[rows], FFTS[f], GUARDS[g - 1], J, h[q, b, :, 3])
             both = np.minimum(h[q, b, :, 1] / held["noise"], h[q, b, :, 2] / held["symbols"]) / held["tail"]
             own = np.where(h[q, b, :, 0] > 0, np.maximum(both - starts[q], 0.0), 0.0) / (1.0 + (count - 1) * held["alike"])
         c1 = int(np.argmax(h[q, b, :, 0]))

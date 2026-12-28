@@ -113,7 +113,7 @@ def _grid(y, e, lag: int, f: Format, k: float, cycles: int, xp, every: int = 1):
         back[:, m - s:] += r[:, m - s - turn + s: m - turn + s]
     back /= f.elsewhere
     size = xp.abs(r) ** 2 + xp.abs(back) ** 2                                     # what the difference spreads by when neither has a direction; near 2 where all repeats
-    r = r - back
+    raw, r = r, r - back
     j = xp.asarray(np.round((np.arange(cycles)[:, None] * f.cycle + np.arange(f.group)[None] * f.period).ravel() * k / step).astype(np.int64))
     starts = xp.arange(0, int(f.cycle * k / step), every)
 
@@ -122,21 +122,35 @@ def _grid(y, e, lag: int, f: Format, k: float, cycles: int, xp, every: int = 1):
         i = xp.minimum(o[None] + j[:, None], m - 1)
         s = r[:, i].sum(axis=1)
         return o, s, size[:, i].sum(axis=1)
+
+    def bare(part_of: slice):
+        """(sum r, sum |r|^2), nothing taken off."""
+        q = raw[:, xp.minimum(starts[part_of][None] + j[:, None], m - 1)]
+        return q.sum(axis=1), (xp.abs(q) ** 2).sum(axis=1)
+    sums.bare, sums.starts = bare, starts
     return step, len(starts), sums
 
 
-def beside(y, e, f: Format, k: float, cycles: int):
-    """(B,) what the figure of `search` has to be divided by for each row: the same figure at LAGS other distances (core.dsp.elsewhere)."""
+def beside(y, e, f: Format, k: float, cycles: int, found):
+    """(B,) what the figure of `search` has to be divided by for each row: the same figure at LAGS other distances, and at its own away from the grid start `found` (B,) (core.dsp.elsewhere)."""
     xp = xp_of(y)
     figures = []
     for d in LAGS:
         lag = f.lag + d
         fit = min(cycles, int((y.shape[1] - lag - f.part - (f.group - 1) * f.period * k) / (f.cycle * k)))
         every = max(1, int(f.cycle * k / max(1, f.part // 16)) // 512)
-        _, count, sums = _grid(y, e, lag, f, k, fit, xp, every)
+        step, count, sums = _grid(y, e, lag, f, k, fit, xp, every)
         parts = [sums(slice(a, a + 256)) for a in range(0, count, 256)]
         figures.append(xp.concatenate([xp.abs(s) ** 2 / xp.maximum(spread, 1e-30) for _, s, spread in parts], axis=1))
-    return elsewhere.divisor(figures, math.log(f.cycle * len(LAGS)))
+    step, count, sums = _grid(y, e, f.lag, f, k, cycles, xp, every)
+    own, spread = (xp.concatenate(v, axis=1) for v in zip(*[sums.bare(slice(a, a + 256)) for a in range(0, count, 256)]))
+    # places a grid start shares symbols with the one found: every symbol of a group that is not evenly spaced
+    period = f.period * k / step
+    away = elsewhere.away_from(sums.starts, found, 1.5 * f.part / step + 1, period if f.group == 1 else f.cycle * k / step)
+    for q in range(1, f.group):
+        for sign in (1, -1):
+            away &= elsewhere.away_from(sums.starts, found + sign * q * period, 1.5 * f.part / step + 1, f.cycle * k / step)
+    return elsewhere.divisor(figures, math.log(f.cycle * len(LAGS)), (own, spread, away, 0.7 * f.period / f.part))
 
 
 def search(x, fs: float, f: Format) -> list[dict]:
@@ -169,7 +183,7 @@ def search(x, fs: float, f: Format) -> list[dict]:
     by = np.ones(B)
     ask = np.flatnonzero(-top[:, 0].real / math.log(10) + hyp < -DOUBT)          # what might be shown is held against the row's own figure at other distances
     if len(ask):
-        by[ask] = beside(y[xp.asarray(ask)], e[xp.asarray(ask)], f, k, cycles)
+        by[ask] = beside(y[xp.asarray(ask)], e[xp.asarray(ask)], f, k, cycles, keep[xp.asarray(ask), 0].real)
     out = []
     for i, (e1, o1, s1, _) in enumerate(top):
         out.append({"log10_p": min(0.0, max(-float(e1.real) / float(by[i]) / math.log(10) + hyp, LOG10_FLOOR)), "log10_hyp": hyp, "symbols": cycles * f.group, "coherence": float(abs(s1)) / (cycles * f.group),

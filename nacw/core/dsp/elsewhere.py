@@ -6,13 +6,15 @@ and the figure of a search over them is a number of periods too large. How much 
 measured: the same sums on the same grid at `lags`, other distances near the format's own, every start of the grid. An exponential has the mean 1 and, over N places, a largest value near ln N.
 
     divisor(figures, log_n)    what the figure asked about has to be divided by: the mean over those places (at least 1), times what the largest of them, so divided, exceeds ln N by (at least 1)
+    own=(sums, spread, away, n)      the same at the format's own distance, at the starts `away` from the one found: a signal may repeat there and nowhere near it (a frame period that divides it), and then
+                               does so all over the grid, while of the format's own signal nothing repeats there but what is the same at every start (whitening a spectrum of carriers leaves an
+                               echo at their distance), which is taken off. The mean of |sum|^2 over its spread, less one standard deviation of a mean of n, counts if it is larger
 
-It costs a signal of the format nothing: beside its own distance it is noise to itself (measured per waveform: docs/dev/reports/2026-12-28_bounds_on_dependent_samples.md).
-What it does not see: a signal that repeats at the format's own distance and nowhere near it. The searches take care of that themselves (the mean of the same products elsewhere in the symbol is taken
-off, so a repetition that goes on all the time cancels).
+It costs a signal of the format next to nothing: beside its own distance and place it is noise to itself (measured: docs/dev/reports/2026-12-28_bounds_on_dependent_samples.md).
 """
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 
 from ..backend import xp_of
@@ -33,10 +35,30 @@ def lags(count: int = 64, least: int = 40, most: int = 2600, avoid: tuple = ()) 
     return tuple(out)
 
 
-def divisor(figures: list, log_n: float):
-    """`figures`: arrays (K, starts) of a figure that is exponential with mean 1 for independent samples, one per lag; log_n: ln of the places in all of them. (K,) host values >= 1."""
+def away_from(starts, found, width: float, period: float):
+    """(K, starts) True where a start lies further than `width` from the one found, (K,), on a grid that is itself again after `period`."""
+    xp = xp_of(starts)
+    d = xp.abs(starts[None, :] - found[:, None]) % period
+    return xp.minimum(d, period - d) > width
+
+
+def own_figure(sums, spread, away, n: float):
+    """((K, starts) |sum - its mean over the starts `away`|^2 / spread, 0 at the others; (K,) its mean there less one standard deviation of a mean of n)."""
+    xp = xp_of(sums)
+    count = xp.maximum(away.sum(axis=1, keepdims=True), 1)
+    f = xp.abs(sums - (sums * away).sum(axis=1, keepdims=True) / count) ** 2 / xp.maximum(spread, 1e-30) * away
+    return f, f.sum(axis=1) / count[:, 0] - 1.0 / math.sqrt(max(n, 1.0))
+
+
+def divisor(figures: list, log_n: float, own: tuple | None = None):
+    """`figures`: arrays (K, starts) of a figure that is exponential with mean 1 for independent samples, one per lag; log_n: ln of the places in all of them; `own`: module docstring.
+    (K,) host values >= 1."""
     from ..backend import to_host
     xp = xp_of(figures[0])
     mean = xp.maximum(xp.stack([f.mean(axis=1) for f in figures]).mean(axis=0), 1.0)
-    top = xp.stack([f.max(axis=1) for f in figures]).max(axis=0) / mean
-    return to_host(mean * xp.maximum(top / log_n, 1.0))
+    top = xp.stack([f.max(axis=1) for f in figures]).max(axis=0)
+    if own is not None:
+        f, there = own_figure(*own)
+        mean = xp.maximum(mean, there)
+        top = xp.maximum(top, f.max(axis=1))
+    return to_host(mean * xp.maximum(top / mean / log_n, 1.0))
