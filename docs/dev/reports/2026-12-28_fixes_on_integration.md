@@ -124,7 +124,7 @@ Ledgers and replays were scratch and are deleted.
 
 ## 5. Final runs, NumPy, all with the repairs of section 6 in
 
-The fast suite and the first two slow rows ran at `085b821`; the commits after it change this report and one mark in the slow part of `tests/test_negative_sets.py`. The two lists and the last row ran at `94d321d`.
+The fast suite and the first slow row ran at `085b821`, the second slow row on the tree of the A6 commit, before A7 to A9; the commits after it change this report and one mark in the slow part of `tests/test_negative_sets.py`. The two lists and the last row ran at `94d321d`.
 
 | run | passed | skipped (not run) | failed |
 |---|---|---|---|
