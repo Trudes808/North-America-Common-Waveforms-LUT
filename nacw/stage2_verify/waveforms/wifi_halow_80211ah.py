@@ -18,6 +18,7 @@ from collections import Counter
 
 import numpy as np
 
+from ...core.backend import xp_of
 from ...core.extent import BURST, DECODED, Extent
 from ...core.events import span_event
 from ...core.wifi import s1g
@@ -91,7 +92,8 @@ class HalowVerifier(Verifier):
     extent = Extent(DECODED, 0.0, "the width its preamble and BW field state, on the US channel raster (tones of 31.25 kHz)", BURST, "STF to the end its SIG states")
     all_channels = True
     extra_try = True                   # rare beside the other devices of 902-928 MHz: pipeline.cascade.uses_try
-    row_bytes_factor = 20.0
+    rows_native = True
+    row_bytes_factor = 45.0            # three searches of ppdu.front_end's kind (15 each) a row; to be measured on the device
 
     def centres(self, em, cand=None):
         """The 2 MHz channels the box reaches into, nearest first."""
@@ -105,7 +107,21 @@ class HalowVerifier(Verifier):
         return self._result(search(iq, fs)[0], fc)
 
     def row_result(self, x, fs, row):
-        r = super().row_result(x, fs, row)
+        return self._with_source(super().row_result(x, fs, row), row)
+
+    def verify_rows(self, X, fs, rows):
+        """Rows of one length in one call of the front end (it takes many)."""
+        out, groups = [None] * len(rows), {}
+        for i, row in enumerate(rows):
+            groups.setdefault(int(row.n_valid or len(X[i])), []).append(i)
+        for n, ids in groups.items():
+            xp = xp_of(X[ids[0]])
+            for i, f in zip(ids, search(xp.stack([X[i][:n] for i in ids]), fs)):
+                out[i] = self._with_source(self._result(f, rows[i].fc), rows[i])
+        return out
+
+    @staticmethod
+    def _with_source(r, row):
         if "_found" in r.handoff:                                      # a PPDU of 4 MHz is decoded from a cut of its own channel
             r.handoff.update(_em=row.em, _t_start=float(row.t_start or 0.0))
         return r

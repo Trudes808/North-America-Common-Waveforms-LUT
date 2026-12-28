@@ -31,6 +31,9 @@ The weaker of two, over k PPDUs with different SIG fields among N SIG fields dec
 - **Another OFDM sender of the same clock and code:** p = 2^-(10 + fixed bits) times the share of LENGTH values that end where the power falls.
 
 So one PPDU verifies when its power falls where SIG says and its LENGTH is telling. One cut short does not, nor one NDP, nor one 4 MHz PPDU at a high MCS whose single symbol many lengths fit. A CRC-4 never confirms.
+Stage 3 counts one event a PPDU in the library's joint form: 32 bits net of the MPDUs and lengths tried in it, plus the SIG's chance net of the SIG fields decoded. With the plain form a lone frame on a channel with more than 256 tries fell under
+24 bits (seen on the synthetic look: half of the 4 MHz boxes).
+
 An all-zero SIG fails its CRC-4, an all-one SIG its tail. Constant payloads (0x00, 0xFF, 0x4E) confirm nothing.
 
 ## 3. Measurements on the test transmitter
@@ -66,7 +69,7 @@ D. Estevez published a recording of a baby monitor (866 MHz, 3.84 MSps, 2024-12)
 | frames that pass their FCS | 1,012 of 1,984 checks |
 | PSDUs passing at MCS 0 to 5 | 776 of 776 |
 | MCS 6 / MCS 7 | 64 of 83 / 126 of 155 |
-| level in every second | confirmed, log10 of the bound -73 to -146 |
+| level in every second | verified (log10 of the bound -73 to -146) and confirmed |
 
 - **What this settles:** SIG and SIG-A tables, CRC-4, the long format, travelling and fixed pilots with their polarity, the 8-bit SERVICE field, tail at the end, A-MPDUs. The short guard interval passed on one PPDU.
 - **LENGTH is rounded up to 4 octets by these radios.** Three shorter ends are therefore tried, and counted: hence more checks than frames.
@@ -76,7 +79,21 @@ D. Estevez published a recording of a baby monitor (866 MHz, 3.84 MSps, 2024-12)
 
 ## 5. The four stored 900 MHz looks
 
-LOOKS
+**No label changed, and none is HaLow.** Each look was run whole in file mode on this branch (host stages, batch measurement) and compared with the reviewer's run of the base commit `3106819` under the same settings.
+
+| look | boxes | boxes that differ | tight boxes that differ | HaLow labels |
+|---|---|---|---|---|
+| OTA 914-926 MHz, 12.5 MSps | 1,056 | 0 | 0 of 1,058 | 0 |
+| sweep 913.75-926.25 MHz, 12.5 MSps | 426 | 0 | 0 of 433 | 0 |
+| OTA 900-930 MHz, 30.72 MSps | 2,111 | 0 | 0 of 2,114 | 0 |
+| sweep 899.64-930.36 MHz, 30.72 MSps | 1,920 | 0 | 0 of 1,944 | 0 |
+
+Every column of the box tables is equal; the region tables differ in one column, a run time.
+
+Few boxes of these looks are wide enough to be asked, so the verifier was also run on every whole 2 MHz channel: 38 channel cuts, 3,094 STF-like plateaus, one SIG field decoded, no PPDU.
+
+**The whole path on a synthetic look** (50 MSps, four HaLow networks at 14 to 17 dB beside LoRa and SUN FSK): all four are named, on their channels and at their widths. 515 of 594 HaLow boxes are confirmed. The other 79 stay
+the track's estimate: NDPs, and frames whose check failed at that SNR. A smaller look of this kind is a test.
 
 ## 6. What rests on the test transmitter alone
 
@@ -86,6 +103,12 @@ LOOKS
 
 **What would prove it:** a receive-only capture near HaLow devices, 902 to 928 MHz: centre 911.3 MHz (off every channel), 50 MSps or more where the radio allows, else 30.72 MSps at 913.3 MHz; 10 s; the gain at which the noise floor is 10 dB above the
 converter's. Nobody operates a device for it.
+
+**Known limit:** a narrow burst that lies in time and band wholly under a HaLow PPDU can take the PPDU's label (seen with a Z-Wave transmitter placed inside a 4 MHz HaLow channel: 8 of its 10 boxes). The rule that attributes events to boxes is
+shared by all wide waveforms and was not touched.
+
+**A lead outside this package:** `nacw/core/wifi/psdu.py` and `tx.py` give HT DATA pilots as (1, 1, 1, -1) in every symbol. The standard rotates them by one place a symbol, and the received HaLow frames, whose PHY takes this from HT, need the rotation.
+Transmitter and receiver agree with each other, so no test shows it. Worth checking against 19.3.11.10 and received HT frames.
 
 ## 7. Sources
 
@@ -99,4 +122,4 @@ converter's. Nobody operates a device for it.
 
 - The device tests, the whole fast suite on both engines, the slow negative sets for this id both ways, the live list, the synthetic set (no scene was added, so no draw changes).
 - `docs/catalog/UNVERIFIED.md` and `docs/US_WAVEFORM_MAP.md` regenerated from the corrected catalogue record.
-- LDPC (HaLow chips offer it), 8 MHz DATA, 1 MHz duplicates, a native batch for stages 2 and 3 (the front end already takes many rows).
+- LDPC (HaLow chips offer it), 8 MHz DATA, 1 MHz duplicates, a native batch for stage 3 (stage 2 has one).
