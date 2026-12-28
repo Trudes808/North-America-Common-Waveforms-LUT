@@ -93,7 +93,7 @@ def test_legacy_defect_type_is_looked_up_by_kind_and_id():
 
 
 def test_chip_rate_is_measured_per_burst():
-    case = _train([scm_packet(99, 3, 5)] * 3, rate_err=0.011)                          # 1.1 % high, as seen on air
+    case = _train([scm_packet(99, 3, 5 + i) for i in range(3)], rate_err=0.011)        # 1.1 % high, as seen on air
     v = s2.VERIFIER.verify(emission(case))
     assert v.verified, v.evidence
     assert v.measurements["chip_rate_hz"] == pytest.approx(s2.ERT_CHIP_RATE * 1.011, rel=1e-3)
@@ -109,6 +109,15 @@ def test_one_packet_is_never_a_confirmation():
     d = s3.DEMODULATOR.demod(em, None)
     assert d.ok and d.weak and d.n_ok == 1 and d.integrity_bits < 24
     assert ladder(0.5, s2.VERIFIER.result(-10.0), d)[0] == Level.VERIFIED
+
+
+def test_copies_of_one_packet_are_one_check():
+    """Six times one reading: one check, verified. A second reading among them: two, confirmed."""
+    for pkts, level in (([scm_packet(99, 3, 5)] * 6, Level.VERIFIED), ([scm_packet(99, 3, 5)] * 3 + [scm_packet(99, 3, 6)] * 3, Level.CONFIRMED)):
+        case = _train(pkts)
+        v = s2.VERIFIER.verify(emission(case))
+        d = s3.DEMODULATOR.demod(emission(case), v if v.verified else None)
+        assert d.n_ok == 6 and d.ok and ladder(0.5, v, d)[0] == level, d.evidence
 
 
 def test_constant_envelope_bursts_are_not_manchester():
