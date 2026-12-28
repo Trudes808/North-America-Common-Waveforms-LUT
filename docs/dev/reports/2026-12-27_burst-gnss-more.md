@@ -71,13 +71,13 @@ One satellite in white noise, the verifier's own search with every cell paid for
 
 | | found / trials |
 |---|---|
-| GLONASS, 0.1 s | 31, 33, 35 and 37 dB-Hz: 6/6 each |
+| GLONASS, 0.1 s | 25 and 27 dB-Hz: 0/6, 29: 4/6, 31, 33, 35 and 37: 6/6 each |
 | GLONASS, 0.3 s | 28 and 30 dB-Hz: 4/4 each |
 | Galileo, 40 ms | 36 dB-Hz: 1/6, 38: 3/6, 40 and 42: 6/6 |
 | Galileo, 40 and 120 ms | 34 dB-Hz: 3/6 (higher levels not run) |
 | Galileo, 4.1 s, pages whose CRC agrees | 36 and 40 dB-Hz: 2 of 2 each |
 
-The level at which GLONASS begins to fail was not reached. The search for GLONASS went on to 1 s when nothing was found when these were run; no piece of the table is long enough to have used it. No satellite but the one sent was listed.
+No satellite but the one sent was listed.
 Single cases of the transmitters through both stages: six GLONASS satellites of 35 to 37 dB-Hz in 2.3 s, 6 of 6 strings, 32.8 net bits; four Galileo satellites of 32.5 to 34 dB-Hz (pilot) in 2.3 s, 3 of 3 pages, 34.1 net bits.
 0 dB SNR in the band of the test transmitters is 69.2 dB-Hz (GLONASS) and 66.1 dB-Hz (Galileo) for one satellite.
 
