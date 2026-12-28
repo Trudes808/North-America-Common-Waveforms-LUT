@@ -29,7 +29,7 @@ from collections import Counter
 import numpy as np
 
 from ...core.fec.crc import poly_remainder
-from ...core.types import DemodResult, Event, Payload
+from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import sensor_telemetry_433 as s2
 from ..base import CONFIRM_BITS, Demodulator, integrity_bits
 
@@ -126,7 +126,7 @@ def decode(h: dict, fc: float) -> DemodResult:
     tried: set = set()
     d.events = []
     kinds: dict[str, int] = {}
-    rates = []
+    rates, sent = [], []
     for b in bursts:
         if b["coding"] == "PPM" or b["coding"] == "PWM" and not (PERIOD_S[0] <= b["period"] <= PERIOD_S[1] and RATIO[0] <= b["long"] / b["short"] <= RATIO[1]):
             continue
@@ -150,21 +150,21 @@ def decode(h: dict, fc: float) -> DemodResult:
             fmt = sorted(g[0] for g in got)[0]
             kinds[fmt] = kinds.get(fmt, 0) + 1
             rates.append(1 / b["period"])
-            d.events.append(Event(b["t0"], b["t1"], f - 0.5 * s2.OCCUPIED_HZ, f + 0.5 * s2.OCCUPIED_HZ, kind="transmission", bits=worth(got, 1), group=tuple(sorted(got)),
-                                  stats={"format": fmt, "frame_bits": length, "copies": copies}))
+            sent.append({"frame_bits": length, "copies": copies})
+            d.events += s2.pulse_events(b, f, bits=worth(got, 1), group=tuple(sorted(got)), stats={"format": fmt, "frame_bits": length, "copies": copies})
     d.n_tried = len(tried)
     d.search = {"tried": max(len(tried), 1)}
     d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     n = len({g[:2] for e in d.events for g in e.group})
     d.n_ok = n
-    d.fields = {"transmissions": len(d.events), "distinct_frames": n, "formats": kinds, "frame_bits": sorted({e.stats["frame_bits"] for e in d.events}),
-                "copies": [e.stats["copies"] for e in d.events][:12], "bit_rate_bps": round(float(np.median(rates))) if rates else None}
+    d.fields = {"transmissions": len(sent), "distinct_frames": n, "formats": kinds, "frame_bits": sorted({x["frame_bits"] for x in sent}),
+                "copies": [x["copies"] for x in sent][:12], "bit_rate_bps": round(float(np.median(rates))) if rates else None}
     d.payload = Payload.CLEAR if d.ok else Payload.NOT_ATTEMPTED
     d.encryption = "none in the published formats; the content is not read" if d.ok else "not read"
     if n:
         d.variant = max(kinds, key=kinds.get)
         d.depth = "D2"
-        d.evidence = f"{n} different frame(s) of {', '.join(sorted(kinds))} pass their check in {len(d.events)} transmission(s), {d.integrity_bits:.1f} bits net" + (
+        d.evidence = f"{n} different frame(s) of {', '.join(sorted(kinds))} pass their check in {len(sent)} transmission(s), {d.integrity_bits:.1f} bits net" + (
             "" if d.ok and not d.weak else ": too few different frames to confirm")
     else:
         d.evidence = f"no frame passes the check of a published format ({len(tried)} tried)"

@@ -223,8 +223,15 @@ def search(fe) -> tuple[list[dict], int]:
         if not got:
             continue
         c = min(got, key=lambda c: (c["agree"]["log10_p"] if c["agree"] else 0.0, -max(len(f) for f, _, _ in c["frames"])))
-        out.append(dict(c, t0=(a + int(up[0])) / FS, t1=(a + int(dn[-1])) / FS))
+        out.append(dict(c, t0=(a + int(up[0])) / FS, t1=(a + int(dn[-1])) / FS, on=np.stack([a + up, a + dn], 1) / FS))
     return out, n
+
+
+def pulse_events(b: dict, f: float, **kw) -> list[Event]:
+    """One event per pulse, each standing for its whole transmission (`emission`; one `group`, which counts once): a detector whose rows are shorter than a gap draws a box
+    on every pulse, and none of those holds the transmission."""
+    lo, hi = f - 0.5 * OCCUPIED_HZ, f + 0.5 * OCCUPIED_HZ
+    return [Event(float(x), float(y), lo, hi, kind="pulse", emission=(b["t0"], b["t1"], lo, hi), **{k: dict(v) if isinstance(v, dict) else v for k, v in kw.items()}) for x, y in b["on"]]
 
 
 class SensorTelemetryVerifier(Verifier):
@@ -256,21 +263,21 @@ class SensorTelemetryVerifier(Verifier):
         fe = front_end(iq, fs)
         bursts, n = search(fe)
         f = fc + fe.f_off
-        events = [Event(b["t0"], b["t1"], f - 0.5 * OCCUPIED_HZ, f + 0.5 * OCCUPIED_HZ, kind="transmission", log10_p=b["agree"]["log10_p"], group=b["agree"]["_key"],
-                        stats={"frame_bits": b["agree"]["bits"], "copies": b["agree"]["copies"]}) for b in bursts if b["agree"] and b["agree"]["log10_p"] < 0]
+        own = [b for b in bursts if b["agree"] and b["agree"]["log10_p"] < 0]
+        events = [e for b in own for e in pulse_events(b, f, log10_p=b["agree"]["log10_p"], group=b["agree"]["_key"], stats={"frame_bits": b["agree"]["bits"], "copies": b["agree"]["copies"]})]
         size = {"n": max(n, 1)}
         lp = self.bound_events(events, size)
         handoff = {"carrier_offset_hz": fe.f_off, "_bursts": bursts, "_n": n}
         if not events:
             return self.result(None, evidence=f"{len(bursts)} keyed bursts on a grid, none sends a frame of a published length three times", handoff=handoff, events=[], search=size,
                                measurements={"transmissions": 0})
-        b = min((b for b in bursts if b["agree"]), key=lambda b: b["agree"]["log10_p"])
+        b = min(own, key=lambda b: b["agree"]["log10_p"])
         a = b["agree"]
-        meas = {"transmissions": len(events), "coding": b["coding"], "short_us": round(b["short"] * 1e6), "long_us": round(b["long"] * 1e6), "bit_rate_bps": round(1 / b["period"]),
+        meas = {"transmissions": len(own), "coding": b["coding"], "short_us": round(b["short"] * 1e6), "long_us": round(b["long"] * 1e6), "bit_rate_bps": round(1 / b["period"]),
                 "frame_bits": a["bits"], "copies": a["copies"], "copies_numbered": a["counter"], "distinct_frames": len({e.group for e in events}), "carrier_offset_hz": round(fe.f_off)}
-        ev = (f"{len(events)} transmission(s), {b['coding']} {meas['short_us']} / {meas['long_us']} us, {meas['bit_rate_bps']} bit/s: a {a['bits']}-bit frame sent {a['copies']} times, equal"
+        ev = (f"{len(own)} transmission(s), {b['coding']} {meas['short_us']} / {meas['long_us']} us, {meas['bit_rate_bps']} bit/s: a {a['bits']}-bit frame sent {a['copies']} times, equal"
               + (" but for the first and last octet" if a["counter"] else "") + "; the format is not told by this")
-        return self.result(lp, score=float(len(events)), evidence=ev, measurements=meas, handoff=handoff, events=events, search=size)
+        return self.result(lp, score=float(len(own)), evidence=ev, measurements=meas, handoff=handoff, events=events, search=size)
 
 
 VERIFIER = SensorTelemetryVerifier()

@@ -82,7 +82,7 @@ def test_equal_frames_are_one_frame():
     b = sy.acurite_frame(np.random.default_rng(3))
     v1, d1 = run(train("acurite_txr", [b], 3))
     v4, d4 = run(train("acurite_txr", [b] * 4, 3))
-    assert v1.verified and v4.verified and len(v4.events) == 4
+    assert v1.verified and v4.verified and v4.measurements["transmissions"] == 4 and len({e.emission for e in v4.events}) == 4
     assert v4.log10_pfa >= v1.log10_pfa                                      # the larger search, the same evidence
     assert d1.integrity_bits == d4.integrity_bits == 12.0 and d4.fields["distinct_frames"] == 1
     assert level(v4, d4) == Level.VERIFIED
@@ -180,3 +180,17 @@ def test_the_record_and_what_is_never_returned():
     assert set(d.fields) - {"fc_hz"} == set(s3.DEMODULATOR.open_fields)
     assert all(not e.identity for e in (v.events or []) + (d.events or []))
     assert set(v.measurements) == {"transmissions", "coding", "short_us", "long_us", "bit_rate_bps", "frame_bits", "copies", "copies_numbered", "distinct_frames", "carrier_offset_hz"}
+
+
+def test_end_to_end_in_a_recording_with_a_box_on_every_pulse(tmp_path):
+    """12.5 MSps centred 3 MHz off: the look-up reaches the id, and boxes shorter than a transmission are its own."""
+    import csv
+
+    from nacw.cli import main
+    from tools import wave3c_scene
+    wave3c_scene.build(tmp_path / "x", 12.5e6, 437e6, 0.6, 20.0, 1, scene=[(ID, 433.92e6, None), ("dmr", 442.5e6, None)], name="s433")
+    main(["classify", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
+    rows = {round(float(r["fc_hz"]) / 1e6, 1): r for r in csv.DictReader(open(tmp_path / "r" / "lut_regions.csv"))}
+    assert rows[433.9]["level"] == "confirmed" and rows[433.9]["variant"] == "acurite_txr" and rows[442.5]["decoded"] == "dmr"
+    boxes = [r for r in csv.DictReader(open(tmp_path / "r" / "lut_boxes.csv")) if float(r["f_hi_hz"]) < 435e6]
+    assert len(boxes) > 200 and sum(r["level"] == "verified" and r["waveform"] == ID for r in boxes) > 0.6 * len(boxes)
