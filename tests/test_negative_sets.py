@@ -173,6 +173,8 @@ HARD_FAST = [
     ("landis_gyr_gridstream_900", "spur comb", 30.0, (0, 1)), ("landis_gyr_gridstream_900", "chirp", 30.0, (0, 1)),
     ("uhf_rfid_gen2_reader_900", "OOK", 30.0, (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "pulses", 30.0, (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "tone", 30.0, (0, 1)), ("uhf_rfid_gen2_reader_900", "spur comb", 30.0, (0, 1)), ("uhf_rfid_gen2_reader_900", "AM", 30.0, (0, 1)),
     ("uhf_rfid_gen2_reader_900", "periodic noise", 10.0, (0, 1)),
+    # burst of 2026-12-27: sweeps, repetition (at its subframe and at three symbols) and OFDM beside the sidelink's fixed sequence
+    ("cv2x_pc5", "periodic noise", 10.0, (0, 1, 2, 3)), ("cv2x_pc5", "chirp", 30.0, (0, 1, 2)), ("cv2x_pc5", "OFDM", 30.0, (0, 1, 2)), ("cv2x_pc5", "spread-spectrum clock", 30.0, (0, 1)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -203,6 +205,10 @@ FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81
                ("atsc3_tv", "atsc_tv", (0, 1, 2)), ("atsc_tv", "atsc3_tv", (0, 1, 2)), ("atsc3_tv", "lte_downlink", (0, 1)), ("atsc3_tv", "nr_fr1_dl", (0, 1)), ("atsc3_tv", "hd_radio_fm", (0, 1)),
                ("atsc3_tv", "wifi_ofdm_80211ag", (0,)), ("lte_downlink", "atsc3_tv", (0, 1)), ("nr_fr1_dl", "atsc3_tv", (0, 1)), ("hd_radio_fm", "atsc3_tv", (0, 1)), ("nr_ul", "atsc3_tv", (0, 1)),
                ("lte_ul", "atsc3_tv", (0, 1)),
+               # burst of 2026-12-27: the LTE / NR uplinks (the sidelink's own waveform family) and Wi-Fi of the 5 GHz channels below it, both ways
+               ("cv2x_pc5", "lte_ul", (0, 1, 2, 3)), ("lte_ul", "cv2x_pc5", (0, 1, 2, 3)), ("cv2x_pc5", "nr_ul", (0, 1, 2)), ("nr_ul", "cv2x_pc5", (0, 1, 2, 3)),
+               ("cv2x_pc5", "wifi_ofdm_80211ag", (0, 1)), ("wifi_ofdm_80211ag", "cv2x_pc5", (0, 1)), ("cv2x_pc5", "wifi_ht_80211n", (0,)), ("wifi_ht_80211n", "cv2x_pc5", (0,)),
+               ("cv2x_pc5", "wifi_he_80211ax", (0,)), ("wifi_he_80211ax", "cv2x_pc5", (0,)),
                # wave 3G: the narrow FSK and OOK packets of ISM 900 and paging beside it, both ways
                ("landis_gyr_gridstream_900", "ism900_fhss_beacon_a", (0, 1)), ("ism900_fhss_beacon_a", "landis_gyr_gridstream_900", (0, 1)),
                ("landis_gyr_gridstream_900", "wisun_sun_fsk_900", (0, 1)), ("wisun_sun_fsk_900", "landis_gyr_gridstream_900", (0, 1)),

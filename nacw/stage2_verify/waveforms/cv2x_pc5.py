@@ -52,7 +52,7 @@ class Cv2xVerifier(Verifier):
 
     waveform_id = WAVEFORM_ID
     name = "C-V2X sidelink (LTE-V2X PC5, modes 3 and 4)"
-    bandwidth_hz = 9.0e6              # nominal cut (50 resource blocks): `verify` cuts the box plus margins instead
+    bandwidth_hz = 10.4e6             # nominal cut (a channel of 10 MHz and the oscillator's error, so that three channels cover the band): `verify` cuts the box plus margins instead
     oversample = 1.25
     centre_rule = "box"
     min_snr_db = -10.0
@@ -103,7 +103,7 @@ class Cv2xVerifier(Verifier):
         return r
 
     def verify_iq(self, iq, fs, fc):
-        return self._verify_band(iq, fs, fc, min(self.bandwidth_hz * 1.05, 0.9 * fs))
+        return self._verify_band(iq, fs, fc, min(self.bandwidth_hz, 0.9 * fs))
 
     def _verify_band(self, iq, fs, fc, band, spans=None) -> VerifyResult:
         if len(iq) < self.min_duration_s * fs:

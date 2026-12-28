@@ -102,7 +102,7 @@ class Cv2x(Demodulator):
 
     def demod_iq(self, iq, fs, fc, ver=None):
         h = usable_handoff(ver, fc, fs)
-        return demod_band(iq, fs, fc, (h or {}).get("band_hz", min(self.bandwidth_hz * 1.05, 0.9 * fs)), h)
+        return demod_band(iq, fs, fc, (h or {}).get("band_hz", min(self.bandwidth_hz, 0.9 * fs)), h)
 
     def demod(self, em, ver=None):
         """The verifier's cut and its search when it verified, else a search of our own."""
