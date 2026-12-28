@@ -294,8 +294,17 @@ def _bursts(x, fs: float, cell: Cell, syncs: list) -> None:
     like = np.array([np.median(c[use][r]) if r.any() else np.inf for c, r in zip(cp, ref)])
     on = cp >= np.maximum(PREFIX_MIN, 0.5 * like)[:, None]
     on[:, use] = ref
-    on &= found[:, None]
-    on = np.maximum.accumulate(on, axis=1) & np.maximum.accumulate(on[:, ::-1], axis=1)[:, ::-1]      # (its symbols between the reference signals are empty)
+    for k in range(len(on)):                                                        # from the reference symbols sent outwards, and no further than the first that was not
+        r = use[ref[k]] if found[k] else use[:0]
+        if not len(r):
+            on[k] = False
+            continue
+        i, j = int(r[0]), int(r[-1])
+        while i > 0 and on[k, i - 1]:
+            i -= 1
+        while j < 13 and on[k, j + 1]:
+            j += 1
+        on[k] = (np.arange(14) >= i) & (np.arange(14) <= j)                         # (a discovery signal's symbols between its reference signals are empty)
     # up to half a subframe missing between two that were sent, at no less power: another emission lies over them, nothing stopped
     on, P = on.reshape(-1), P.reshape(-1)
     d = np.flatnonzero(np.diff(np.concatenate([[0], on.astype(np.int8), [0]])))
