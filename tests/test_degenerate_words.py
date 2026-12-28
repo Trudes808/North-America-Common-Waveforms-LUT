@@ -767,6 +767,21 @@ def _once(real, b):
     return lambda *a, **k: kept.setdefault("x", real(*a, **k)) if "x" not in kept else kept["x"]
 
 
+def _once_worn(real, b):
+    """ERT: the same packet, but one bit of its first sixteen, which no check covers, is wrong in each copy, another one every time."""
+    kept: list = []
+
+    def f(*a, **k):
+        kept.append(1)
+        x = _once_worn.first.setdefault(id(kept), real(*a, **k))
+        n = len(kept) % 8 + 1
+        return bytes([x[0] ^ 1 << n - 1]) + x[1:] if isinstance(x, bytes) else np.where(np.arange(len(x)) == n, 1 - np.asarray(x), x)
+    return f
+
+
+_once_worn.first = {}
+
+
 def _idle(real, b):
     """DMR: the idle burst, whose only checks are the slot type and the CACH's."""
     from nacw.synth.waveforms.dmr import DT, IDLE_BLOCK
@@ -789,7 +804,8 @@ def _one_word(real, b):
 # else that repeats itself passes a check of c bits with 2^-c once, and then every time). The waveforms whose single check is short, and which do not say that copies count once.
 REPEATED = {
     "dect": [("", "dect_p32_bits", _once)], "dmr": [("", "voice_burst_bits", lambda real, b: _idle(importlib.import_module(SYNTHS + "dmr").data_burst_bits, b)), ("", "data_burst_bits", _idle), ("", "cach_bits", _once)],
-    "hd_radio_fm": [("", "sis_pdu", _once)], "itron_ert": [("", "scm_packet", _once), ("", "scmplus_packet", lambda real, b: lambda *a, **k: importlib.import_module(SYNTHS + "itron_ert").scm_packet(5, 4, 77))],
+    "hd_radio_fm": [("", "sis_pdu", _once)],
+    "itron_ert": [[("", "scm_packet", once), ("", "scmplus_packet", lambda real, b: lambda *a, **k: importlib.import_module(SYNTHS + "itron_ert").scm_packet(5, 4, 77))] for once in (_once, _once_worn)],
     "pocsag": [("", "pocsag_stream", _one_word)], "landis_gyr_gridstream_900": [("", "frame_text", _once)],
     "uhf_rfid_gen2_reader_900": [("", "with_crc16", _once), ("", "query", _once)],
     "wifi_ht_80211n": [(TX, "ht_ppdu", lambda real, b: _once(lambda psdu, *a, **k: real(psdu[:-1] + bytes([psdu[-1] ^ 1]), *a, **k), b))], "wifi_vht_80211ac": [(TX, "vht_ppdu", _once)],
@@ -807,7 +823,7 @@ REPEATED.update({
 # one frame confirms by itself: copies of it must not raise the figure (a search a thousand times as long would otherwise be paid for by copies)
 COPIES = {
     "bluetooth_le_ext_adv": [("", "symbols", _once)], "cv2x_pc5": [("", "sci", _once)], "dji_droneid_ocusync": [("", "DroneIdSynth.burst", _once)], "drone_wifi_link": [(TX, "nonht_ppdu", _once)],
-    "dsrc_80211p": [(TX, "nonht_ppdu", _once)], "public_safety_4940": [(TX, "nonht_ppdu", _once)], "itron_idm": [("", "packet", _once)],
+    "dsrc_80211p": [(TX, "nonht_ppdu", _once)], "public_safety_4940": [(TX, "nonht_ppdu", _once)], "itron_idm": [("", "packet", _once_worn)],
     "meteor_m_lrpt": [("", "frame", _once)], "neptune_r900": [("", "message_text", _once)], "packet_9600_g3ruh": [("", "frame", _once)], "radiosonde_dfm": [("", "frame", _once)],
     "radiosonde_lms6": [("", "coded", lambda real, b: lambda datas: real([datas[0]] * len(datas)))], "radiosonde_rs41": [("", "frame", _once)], "remote_id_astm_f3411": [("", "le_advertising_bits", _once)],
     "remote_id_wifi": [(TX, "nonht_ppdu", _once)], "vhf_dsc_ch70": [("", "DscSynth.frames", _tiled(3))], "wfb_broadcast_video": [(TX, "ht_ppdu", _once)],
