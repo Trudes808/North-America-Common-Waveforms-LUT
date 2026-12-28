@@ -240,3 +240,62 @@ def test_nothing_of_a_page_or_payload_is_kept():
         assert set(v.measurements) <= {"channel", "carrier_mhz", "bursts", "kinds", "snr_db", "level_db", "burst_ms", "symbol_rate_hz"}
         assert all(len(h["changes"]) <= 48 for h in v.handoff["_hits"]) and set(v.handoff) == {"_hits", "fc_hz", "fs_hz"}     # what the codes ask for and no symbol more, dropped after stage 3
         assert all(set(e.identity) <= {"satellite", "beam"} for e in d.events)
+
+
+# ------------------------------------------------------------------------------------------------ several channels under one box (the pipeline's search)
+def merged(tmp_path, sent, frames, name="merged"):
+    """(capture of 10 MSps centred on 1624 MHz with one box of 1 MHz over channels 202 to 225 wherever a burst is on, the carriers sent)."""
+    from nacw.core.tracks import Region
+    fs, fc, dur, f_s = 10e6, 1624e6, 0.09 * frames, 0.02
+    x, out = sy.scene(np.random.default_rng(21), fs, fc, dur, sent, 15.0)
+    p = tmp_path / f"{name}.sigmf-data"
+    (x * 0.01).astype(np.complex64).tofile(p)
+    lo, hi = channel(202) - 2e4, channel(225) + 2e4
+    regs = [Region("scene", lo, hi, i * f_s, f_s, i, fs, fc, fs / 1024, f_s / 512, f_s) for i in range(int(dur / f_s)) if any(s["t0"] < (i + 1) * f_s and s["t1"] > i * f_s for s in out)]
+    return {"regions": regs, "n_frames": int(dur / f_s), "data_path": p, "dtype": "cf32_le", "rate": fs, "fc": fc, "observed": [(0.0, dur)], "geometry": {"frame_s": f_s}}, \
+        sorted({s["carrier_hz"] for s in out})
+
+
+BUSY = [("broadcast", 204, 9e3), ("traffic", 208, -20e3), ("traffic", 214, 3e3), ("broadcast", 221, -12e3)]
+
+
+def busy(frames):
+    return [(kind, channel(k), 0.09 * i + 0.002 + 0.0084 * (n % 2), 0, off) for i in range(frames) for n, (kind, k, off) in enumerate(BUSY)]
+
+
+def test_channels_under_one_box_in_file_mode(tmp_path):
+    """Every channel in the box is searched and paid for; each emitter is drawn at its own carrier."""
+    from nacw.core.library import load_library
+    from nacw.pipeline import cascade
+    cap, want = merged(tmp_path, busy(3), 3)
+    cascade.run_capture("scene", cap, load_library(), 0.10, quiet=True, attempt_decode=True)
+    got = sorted((e for e in cap["emitters"] if e.waveform == "iridium"), key=lambda e: e.fc)
+    assert len(got) == 4 and all(abs(e.fc - f) < 200 and abs(0.5 * (e.f_lo + e.f_hi) - e.fc) < 1 and abs(e.f_hi - e.f_lo - 31.5e3) < 1 for e, f in zip(got, want))
+    assert all(e.tried == 24 and e.level == Level.CONFIRMED for e in got)
+
+
+def test_one_ring_alert_does_not_pay_for_a_box_of_a_megahertz(tmp_path):
+    """24 channels: one clean burst is 10^-3.4 in 0.36 s, short of verified; two are enough."""
+    from nacw.core.library import load_library
+    from nacw.pipeline import cascade
+    for n in (1, 2):
+        cap, want = merged(tmp_path, [("ring alert", channel(214), 0.002 + 0.09 * i, 0, 5e3) for i in range(n)], 4, f"ring{n}")
+        cascade.run_capture("scene", cap, load_library(), 0.10, quiet=True, attempt_decode=True)
+        got = [e for e in cap["emitters"] if e.waveform == "iridium"]
+        assert len(got) == n - 1 and all(e.level == Level.CONFIRMED and abs(e.fc - want[0]) < 200 for e in got)
+    assert s2.log10_word(0) + math.log10(4 * 0.36 / s2.LEADS_S) + math.log10(24) == pytest.approx(-3.4, abs=0.05)
+
+
+def test_channels_under_one_box_in_the_live_loop(tmp_path, monkeypatch):
+    """The channels of the raster under the covered columns are searched, each once found is one entry, at its channel."""
+    monkeypatch.setenv("NACW_BACKEND", "numpy")
+    from nacw.core.library import load_library
+    from nacw.pipeline.replay import Play, replay
+    from nacw.pipeline.scheduler import LiveClassifier, LiveConfig
+    cap, want = merged(tmp_path, busy(8), 8)
+    live = LiveClassifier(load_library(), config=LiveConfig(measure_engine="batch", max_credit_s=1e6, split_wide=False))
+    replay(live, [Play("scene", cap, 1)], 1000.0, warm_up=False)
+    got = sorted((e for e in live.ledger.entries.values() if e.waveform_id == "iridium" and e.level >= Level.VERIFIED), key=lambda e: e.fc)
+    assert len(got) == 4 and all(abs(e.fc - f) <= s2.REACH_HZ and e.level == Level.CONFIRMED for e, f in zip(got, want))
+    b = live._ebands["scene"]
+    assert b.listed["iridium"] == 24 and live.stats["emit_channels"] <= 48
