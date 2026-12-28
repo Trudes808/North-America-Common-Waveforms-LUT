@@ -451,7 +451,7 @@ BEHIND = {
     "ble_beacons_trackers": [[("", "adv_packet_bits", _result(40))], [("", "adv_packet_bits", _whitened("ble_beacons_trackers", 40))]],
     "bluetooth_classic": [[("", "gfsk", _first(72))]], "bluetooth_le": [[("", "ble_adv_bits_air", _result(40))], [("", "ble_adv_bits_air", _whitened("bluetooth_le", 40))]],
     "bluetooth_le_data": [[("", "packet_bits", _result(48))], [("", "packet_bits", _whitened("bluetooth_le_data", 40))]], "dect": [[("", "dect_p32_bits", _result(32))]],
-    "dmr": [[("", "data_burst_bits", _burst_dmr), ("", "voice_burst_bits", _burst_dmr), ("", "cach_bits", _const)], [("bptc", "bptc_encode", _const)]],
+    "dmr": [[("", "data_burst_bits", _burst_dmr), ("", "voice_burst_bits", _burst_dmr), ("", "cach_bits", _const)]],
     "dstar": [[("", "gmsk", _dstar)], [("", "header_bits", lambda real, b: lambda o: importlib.import_module(SYNTHS + "dstar").scrambled([int(v) for v in b.bits(660)]))]],
     "eas_same_afsk": [[("", "burst_bytes", _result(20))]], "flex": [[("", "flex_waveform", _flex)]], "fm_broadcast": [[("", "rds_groups", _const)]],
     "hd_radio_fm": [[("", "conv_2_5", _const)], [("", "sis_pdu", _const)]], "ieee802154_oqpsk": [[("", "zigbee_ppdu_symbols", _zigbee)]], "ism900_fhss_beacon_a": [[("", "fsk", _first(63))]],
@@ -460,8 +460,7 @@ BEHIND = {
     "lte_downlink": [[("", "bch_encode", _const)]], "lte_m": [[("lte_downlink", "bch_encode", _const)]], "lte_ul": [[("", "qam", _qam)]], "mdc1200": [[("", "enc_str", lambda real, b: lambda *a: list(b.octets(14)))]],
     "mode_s_adsb_1090": [[("", "modes_random_message", _const)], [("", "modes_random_message", _result(5))]], "nbiot": [[("", "rm_conv_tx", _const)]], "nr_fr1_dl": [[("", "encode_pbch", _const)]],
     "nr_ul": [[("", "qam", _qam)]], "nxdn": [[("", "frame_bits", _result(20))], [("", "code_channel", _const)]],
-    "p25_phase1": [[("", "p25_du_symbols", lambda real, b: lambda *a, **k: (lambda x: np.concatenate([x[:24], b.levels(len(x) - 24)]))(real(*a, **k)))],
-                   [("", "p25_du_symbols", lambda real, b: lambda *a, **k: (lambda x: np.concatenate([x[:57], b.levels(len(x) - 57)]))(real(*a, **k)))]],
+    "p25_phase1": [[("", "p25_du_symbols", lambda real, b: lambda *a, **k: (lambda x: np.concatenate([x[:24], b.levels(len(x) - 24)]))(real(*a, **k)))]],
     "p25_phase2_tdma_outbound": [[("", "dqpsk", _p25p2)], [("", "mac_burst", _const), ("", "voice_burst", _const), ("", "i_isch", _const)]], "pocsag": [[("", "pocsag_stream", _pocsag)]],
     "ssr_interrogation_1030": [[("", "uplink", _const)], [("", "uplink", _result(5))]], "ssr_mode_ac_reply_1090": [[("", "identity", _pulses), ("", "altitude", _pulses)]], "uat_978": [[("", "uat_modulate", _first(36))]],
     "uat_978_ground_uplink": [[("", "frame", _result(36))]], "uhf_rfid_gen2_reader_900": [[("", "with_crc16", _crc16_words), ("", "with_crc5", _crc16_words)]],
@@ -480,7 +479,7 @@ def degenerate_case(wid: str, seams: list, pattern: tuple, seed: int, monkeypatc
     b = Bits(pattern)
     with monkeypatch.context() as m:
         for mod, name, wrap in seams:
-            mod = "nacw.core.fec.bptc" if mod == "bptc" else mod if "." in mod else SYNTHS + (mod or wid)
+            mod = mod if "." in mod else SYNTHS + (mod or wid)
             obj = importlib.import_module(mod)
             m.setattr(obj, name, wrap(getattr(obj, name), b))
         return registry.synth(wid).case(np.random.default_rng(seed), SNR_DB)

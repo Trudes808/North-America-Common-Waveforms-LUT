@@ -288,7 +288,7 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0, segs:
         f_burst = fc + s2.burst_offset_hz(fe, h["sample"])
         joint = {"burst": int(h["sample"]), "check_tries": 1}          # the located burst; each check tried once on it
         slot = None
-        if h["family"] == "BS" and not np.any(cach == 2):
+        if h["family"] == "BS" and not np.any(cach == 2) and (cach[8:] != cach[:-8]).sum() > 2:  # a constant or repeating CACH holds valid TACTs
             n_tried += 1
             t, e = tact_decode(cach)
             if t is not None and e == 0:
@@ -310,8 +310,8 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0, segs:
         n_golay += 1
         st = int("".join(str(int(b)) for b in burst[SLOT_TYPE_POS]), 2)
         v, e = golay.decode2087(st)
-        if v is None:
-            continue
+        if v is None or (v == 0 and (np.any(burst[INFO_POS] == 2) or not crc_block_ok(bits_to_bytes(bptc.bptc_decode(burst[INFO_POS])[0]), 0))):
+            continue                                                   # the zero word (colour code 0, PI header) counts with its block's CRC only
         n_ok += 1
         n_golay_ok += 1
         golay_e.append(e)
