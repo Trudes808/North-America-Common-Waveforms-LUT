@@ -6,7 +6,7 @@ From the satellites stage 2 found (its handoff; its search without one): each GP
 Integrity. A word of 30 bits (0.6 s) carries 6 parity bits over its 24 and the last two of the word before. Where a word begins is one of 30 places: 4.9 bits. The open polarity costs
 nothing (the equations hold for both). So one satellite alone needs 5 words that follow one another, 6 x 5 - 4.9 = 25.1 net bits: 152 bits, 3.04 s, and up to 3.64 s from any start. Satellites
 start their words together and arrive within one bit of each other: j satellites pay 1 bit each and log2 of how many were asked, and 1.9 s with 3 satellites or more do (two whole words of each, wherever the first begins).
-A word of zeros, ones or alternating bits is refused (zeros after two zeros satisfy every equation), and a repeated word of a satellite counts once.
+A word of zeros, ones or alternating bits is refused (zeros after two zeros satisfy every equation), and a repeated word counts once, whichever satellite sends it.
 
 What comes out: which satellites (infrastructure), Doppler, C/N0, counts of words and preambles. No word is kept, no field of one is read: no time, no orbit, no position. An SBAS satellite is
 listed as acquired; its messages are not decoded."""
@@ -72,7 +72,7 @@ class GpsL1CaDemodulator(Demodulator):
                           words_passed=[per.get(s["prn"], (0, 0))[0] for s in gps], words_read=[per.get(s["prn"], (0, 0))[1] for s in gps], preambles=heads)
         if out.ok:
             out.depth, out.payload = "D2", Payload.CLEAR
-        out.evidence = (f"parity agrees in {w['passed']} of {w['words']} navigation words of {w['satellites']} of {len(gps)} satellites in {T:.1f} s, {heads} preambles, "
+        out.evidence = (f"parity agrees in {w['passed']} of {w['words']} different navigation words of {w['satellites']} of {len(gps)} satellites in {T:.1f} s, {heads} preambles, "
                         f"{w['bits']:.1f} net bits; no field read")
         return out
 
