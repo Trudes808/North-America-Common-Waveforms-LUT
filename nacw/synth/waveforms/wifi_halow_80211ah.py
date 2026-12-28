@@ -25,11 +25,12 @@ class HalowSynth(Synth):
     verify_min_snr_db = 10.0
     confirm_min_snr_db = 15.0
     mhz: int | None = None
+    mode: str | None = None               # the same, "1", "2" or "4", as the scene builders set it
     mcs: tuple = (0, 1, 2, 3, 4)
     n_ppdus = 6
 
     def frames(self, rng):
-        mhz = self.mhz or int(rng.choice([1, 2, 2, 4]))
+        mhz = self.mhz or (int(self.mode) if self.mode else int(rng.choice([1, 2, 2, 4])))
         parts, kinds, okm = [np.zeros(int(0.3e-3 * self.fs), dtype=np.complex64)], [], 0
         for i in range(self.n_ppdus):
             fmt = s1g.ONE if mhz == 1 else str(rng.choice([s1g.SHORT, s1g.LONG]))
