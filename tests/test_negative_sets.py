@@ -173,6 +173,8 @@ HARD_FAST = [
     ("landis_gyr_gridstream_900", "spur comb", 30.0, (0, 1)), ("landis_gyr_gridstream_900", "chirp", 30.0, (0, 1)),
     ("uhf_rfid_gen2_reader_900", "OOK", 30.0, (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "pulses", 30.0, (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "tone", 30.0, (0, 1)), ("uhf_rfid_gen2_reader_900", "spur comb", 30.0, (0, 1)), ("uhf_rfid_gen2_reader_900", "AM", 30.0, (0, 1)),
     ("uhf_rfid_gen2_reader_900", "periodic noise", 10.0, (0, 1)),
+    # Wi-Fi HaLow: repetition and lines at the spacing of its training field
+    ("wifi_halow_80211ah", "periodic noise", 10.0, (0, 1, 2, 3)), ("wifi_halow_80211ah", "spur comb", 30.0, (0, 1, 2)), ("wifi_halow_80211ah", "chirp", 30.0, (0, 1)), ("wifi_halow_80211ah", "tone", 30.0, (0, 1)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)

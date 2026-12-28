@@ -433,7 +433,7 @@ def labels(a) -> None:
 # ------------------------------------------------------------------------------------------------ real pieces
 # Where a waveform can be, beyond the bands its records name: the bands of every waveform of its family, and what is allocated to the service in the US.
 FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_beacons_trackers"}, []),
-            ({w for w in WAVEFORMS if w.startswith("wifi_")}, [(2400e6, 2500e6), (5150e6, 5895e6), (5925e6, 7125e6)]),
+            ({w for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_halow_80211ah"}, [(2400e6, 2500e6), (5150e6, 5895e6), (5925e6, 7125e6)]),
             ({"ieee802154_oqpsk"}, [(2400e6, 2485e6), (902e6, 928e6)]),
             ({"lte_downlink", "lte_m", "nbiot", "nr_fr1_dl"}, [(617e6, 652e6), (717e6, 768e6), (869e6, 894e6), (1525e6, 1559e6), (1930e6, 2020e6), (2110e6, 2200e6),
                                                                (2345e6, 2360e6), (2496e6, 2690e6), (3400e6, 4000e6), (859e6, 869e6), (935e6, 940e6)]),
@@ -448,7 +448,7 @@ FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_bea
 RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 25e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3, "p25_phase1_lsm": 12.5e3, "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 25e3, "mdc1200": 12.5e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "p25_phase2_tdma_outbound": 12.5e3, "flex": 25e3, "pocsag": 25e3,
           "bluetooth_le": 2e6, "ble_beacons_trackers": 2e6, "bluetooth_le_data": 2e6, "bluetooth_classic": 1e6, "dect": 1.728e6, "ieee802154_oqpsk": 5e6,
           "lte_downlink": 100e3, "nr_fr1_dl": 1.44e6, "lora_us915": 200e3, "ism900_fhss_beacon_a": 361.816e3, "wisun_sun_fsk_900": 200e3, "landis_gyr_gridstream_900": 100e3, "uhf_rfid_gen2_reader_900": 500e3, "mode_s_adsb_1090": 1e6, "uat_978": 1e6,
-          "wifi_80211b_dsss": 5e6, **{w: 20e6 for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_80211b_dsss"}}
+          "wifi_80211b_dsss": 5e6, **{w: 20e6 for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_80211b_dsss"}, "wifi_halow_80211ah": 2e6}
 MARGIN = 2e6
 
 
