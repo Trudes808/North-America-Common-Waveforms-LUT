@@ -130,6 +130,8 @@ def test_other_waveforms_fast(wid):
 # ------------------------------------------------------------------------------------------ neither noise nor a waveform of the library (phase 17V)
 # Pairs that verify because nothing in the signal tells them apart, each with its reason. Nothing here may confirm.
 HARD_LIMITS = {
+    ("microwave_oven", "mains-clocked sweep"): "the carrier of a device that sweeps a megahertz or more in 2 to 9 ms, once in every frame of 60 or 120 a second, meets every condition a magnetron does; "
+                                               "no measurement at hand tells them apart (audit of 2026-12-28; the level stops at verified)",
     ("air_band_voice", "AM"): "speech-like double-sideband AM on an air-band channel is what the waveform is; speech carries no check",
     ("noaa_weather_radio", "analogue FM"): "continuous FM voice on a weather channel is all a weather station sends between its alarms",
     ("noaa_weather_radio", "chirp"): "a slow sweep passes for voice under the discriminator (1 of 84)",
@@ -186,7 +188,7 @@ HARD_FAST = [
     # wave 3H: two-level FSK with no address of its own, repetition; what is switched, swept or steady beside a magnetron
     ("nordic_esb_2g4_gfsk", "GFSK", 30.0, (0, 1, 2)), ("nordic_esb_2g4_gfsk", "4-FSK", 30.0, (0, 1)), ("nordic_esb_2g4_gfsk", "periodic noise", 10.0, (0, 1, 2)), ("nordic_esb_2g4_gfsk", "OOK", 30.0, (0, 1)),
     ("bluetooth_le_ext_adv", "GFSK", 30.0, (0, 1, 2)), ("bluetooth_le_ext_adv", "periodic noise", 10.0, (0, 1, 2)), ("bluetooth_le_ext_adv", "chirp", 30.0, (0, 1)),
-    ("microwave_oven", "chirp", 30.0, (0, 1, 2)), ("microwave_oven", "spread-spectrum clock", 30.0, (0, 1, 2)), ("microwave_oven", "OOK", 30.0, (0, 1)), ("microwave_oven", "pulses", 30.0, (0, 1)), ("microwave_oven", "tone", 30.0, (0,)),
+    ("microwave_oven", "mains-clocked sweep", 30.0, (0, 1, 2, 3)), ("microwave_oven", "chirp", 30.0, (0, 1, 2)), ("microwave_oven", "spread-spectrum clock", 30.0, (0, 1, 2)), ("microwave_oven", "OOK", 30.0, (0, 1)), ("microwave_oven", "pulses", 30.0, (0, 1)), ("microwave_oven", "tone", 30.0, (0,)),
     # wave 3J: sweeps (a Zadoff-Chu sequence is one), repetition, lines and other carriers beside the aircraft links
     ("dji_ocusync_link", "chirp", 30.0, (0, 1, 2)), ("dji_ocusync_link", "periodic noise", 10.0, (0, 1, 2)), ("dji_ocusync_link", "spur comb", 30.0, (0, 1)),
     ("dji_ocusync_uplink", "chirp", 30.0, (0, 1, 2)), ("dji_ocusync_uplink", "periodic noise", 10.0, (0, 1, 2)), ("dji_ocusync_uplink", "spread-spectrum clock", 30.0, (0, 1)), ("dji_ocusync_uplink", "GFSK", 30.0, (0, 1)),

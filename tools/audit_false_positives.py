@@ -232,6 +232,13 @@ def other_piece(kind: str, target: str, n: int, fs: float, rng) -> np.ndarray:
         T = float(10 ** rng.uniform(-4, -1.5))
         u = np.mod(t, T)
         return np.exp(2j * np.pi * (-0.5 * bw * u + 0.5 * bw / T * u ** 2)) if rng.uniform() < 0.5 else np.exp(-2j * np.pi * (-0.5 * bw * u + 0.5 * bw / T * u ** 2))
+    if kind == "mains-clocked sweep":                            # a frame-based radar or motion sensor: one sweep of 2.5 to 7 ms in every frame of 60 or 120 a second, up or up and down, off in between
+        rate, on, span = float(rng.choice([60.0, 60.0, 120.0])), float(rng.uniform(2.5e-3, 7e-3)), min(float(rng.uniform(0.7, 2.0)) * bw, 0.8 * fs)
+        on = min(on, 0.7 / rate)
+        u = np.mod(t - float(rng.uniform(0, 1 / rate)), 1 / rate)
+        z = np.minimum(u / on, 1.0)
+        f = span * (np.abs(2 * z - 1) - 0.5) if rng.uniform() < 0.5 else span * (z - 0.5)
+        return np.where(u < on, np.exp(2j * np.pi * np.cumsum(np.where(u < on, f, 0.0)) / fs), 0)
     if kind == "pulses":
         pri, wid = float(10 ** rng.uniform(-4.5, -2.7)), 0.0
         wid = float(rng.uniform(0.02, 0.4)) * pri
@@ -298,7 +305,7 @@ PERIODS = {"lte_downlink": 5e-3, "lte_m": 10e-3, "nbiot": 10e-3, "nr_fr1_dl": 20
            "sirius_xm": (1024 / 3.7584e6, 3456 / 1.64e6), "sirius_xm_terrestrial": (2048 / 8.1921375e6, 2232 / 8.1921375e6, 7.2e-3)}
 PERIODS["meteor_m_lrpt"] = 8192 / 72e3
 OTHER = ("tone", "chirp", "pulses", "analogue FM", "AM", "OFDM", "GFSK", "4-FSK", "QPSK", "pi/4-DQPSK", "OOK", "spur comb", "spread-spectrum clock", "zeros",
-         "constant", "clipped noise", "periodic noise", "noise")
+         "constant", "clipped noise", "periodic noise", "noise", "mains-clocked sweep")
 NO_NOISE = ("zeros", "constant", "clipped noise", "periodic noise", "noise")      # as they are: noise would only hide them
 
 
