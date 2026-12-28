@@ -20,7 +20,6 @@ descriptor:
 variants:
   - {id: fm_voice, suffix: FM, descriptor: {modulation: [fm]}}
   - {id: aprs, suffix: APRS, descriptor: {modulation: [fm], spectral: {fm_tones_hz: [1200.0, 2200.0]}, symbol_rate_hz: [{value: 1200.0, tol: 0.03}], timing: {burst_s: {min: 0.2, max: 2.0}}}}
-  - {id: packet_9600, suffix: packet_9600, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 9600.0, tol: 0.02}]}}
 requires: [bandwidth]
 waveforms: [p25_phase1, dmr, aprs_ax25_1200, ysf_c4fm, dstar, packet_9600_g3ruh]
 

@@ -2057,7 +2057,7 @@ waveforms:
 
   - id: packet_9600_g3ruh
     name: "9600 bps packet radio: G3RUH direct-FSK AX.25 (scrambled NRZI) and IL2P, on 2 m / 1.25 m / 70 cm"
-    existing_entry: "variant packet_9600 of amateur_70cm and of amateur_2m"
+    existing_entry: "amateur_70cm and amateur_2m (listed under waveforms)"
     standards: ["J. Miller G3RUH, 9600 Baud Packet Radio Modem Design (AMSAT article 109)", "AX.25 v2.2 framing", "IL2P (Improved Layer 2 Protocol, as implemented in direwolf / NinoTNC)"]
     regulation: {us: "47 CFR 97.307(f)(5) on 2 m (<= 19.6 kbaud, 20 kHz) and 97.307(f)(6) on 1.25 m 222-225 MHz and 70 cm (<= 56 kbaud, 100 kHz)", ca: future, mx: future}
     bands_mhz: {us: [[144.9, 145.1], [145.8, 146.0], [223.52, 223.64], [430.0, 450.0]], ca: future, mx: future}

@@ -86,7 +86,7 @@ class G3ruh(Demodulator):
             d.depth = "D1" if frames else ""
             d.evidence = f"{len(frames)} address fields, {len(whole)} whole frames, no valid check sequence" if frames else "no AX.25 frame"
             return d
-        d.variant, d.depth, d.payload, d.encryption = "AX.25", "D3", Payload.CLEAR, self.encryption
+        d.variant, d.depth, d.payload, d.encryption = "AX.25 9600", "D3", Payload.CLEAR, self.encryption
         d.evidence = (f"{len(good)} of {len(whole)} AX.25 frames pass the CRC-16 (" + ", ".join(f"{k} x{n}" for k, n in d.fields["kinds"].items())
                       + f"; {d.fields['octets'][0]} to {d.fields['octets'][-1]} octets), {d.integrity_bits:.0f} integrity bits")
         return d

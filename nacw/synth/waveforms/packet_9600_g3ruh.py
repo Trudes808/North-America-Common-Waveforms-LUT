@@ -6,8 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ._base import Synth
-from .aprs_ax25_1200 import DIGITS, LETTERS, address, line_bits
+from ._base import DIGITS, LETTERS, Synth, address, line_bits
 
 BAUD, ROLL = 9600.0, 0.3125
 CONTROL = {"UI": b"\x03\xf0", "I": b"\x22\xf0", "S": b"\x41", "U": b"\x2f"}

@@ -24,11 +24,11 @@ import numpy as np
 from ...core.backend import to_host, xp_of
 from ...core.dsp import hdlc, nbfm
 from ...core.dsp._util import fft_len, fft_of
+from ...core.dsp.ax25 import CALL, CHARS, MAX_BAD, MAX_BYTES, MIN_BYTES
+from ...core.dsp.ax25 import frame_log10_p as address_log10_p
 from ...core.events import span_event
 from ...core.extent import NOT_STATED, STANDARD, Extent
 from ..base import LOG10_2, Verifier
-from .aprs_ax25_1200 import CALL, CHARS, MAX_BAD, MAX_BYTES, MIN_BYTES
-from .aprs_ax25_1200 import frame_log10_p as address_log10_p
 
 WAVEFORM_ID = "packet_9600_g3ruh"
 

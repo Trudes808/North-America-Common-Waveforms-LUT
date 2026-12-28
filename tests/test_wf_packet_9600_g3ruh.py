@@ -11,8 +11,7 @@ from nacw.pipeline.confidence import CONFIRM_MIN_INTEGRITY_BITS
 from nacw.stage2_verify.waveforms import packet_9600_g3ruh as s2
 from nacw.stage3_demod.waveforms import packet_9600_g3ruh as d3
 from nacw.synth.waveforms import packet_9600_g3ruh as tx
-from nacw.synth.waveforms._base import Case, add_noise, check_sequence, emission, noise_only, resample_complex
-from nacw.synth.waveforms.aprs_ax25_1200 import line_bits
+from nacw.synth.waveforms._base import Case, add_noise, check_sequence, emission, line_bits, noise_only, resample_complex
 
 from tests._stages import foreign_case
 
