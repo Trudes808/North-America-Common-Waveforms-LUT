@@ -763,7 +763,7 @@ waveforms:
     research_part: B
     name: "VHF omnidirectional range (CVOR and Doppler DVOR), incl. VOR test facility (VOT) and VOR voice (HIWAS/ATIS/FSS outlets)"
     existing_entry: "vor_ils_nav (variant vor)"
-    standards: ["ICAO Annex 10 Vol I 3.3 (VOR; not opened)", "FAA Order 6050.32B App. 6 (20K9A9W / 20K9A2A)", "AIM 1-1-3 (VOR), 1-1-4 (VOT), 1-1-7 (ident timing with DME)", "47 CFR 87.173 (108.000-117.950 MHz VHF omni-range)"]
+    standards: ["ICAO Annex 10 Vol I 3.3 (VOR; not opened; made US rule by 14 CFR 171.7)", "FAA Order 6050.32B App. 6 (20K9A9W / 20K9A2A)", "AIM 1-1-3 (VOR), 1-1-4 (VOT), 1-1-7 (ident timing with DME)", "47 CFR 87.173 (108.000-117.950 MHz VHF omni-range)"]
     regulation: {us: "FAA (Federal, NTIA Manual) for FAA-owned VORs; 47 CFR 87 subpart Q for non-Federal VORs and 108.0 MHz repair-station VOTs", ca: future, mx: future}
     bands_mhz: {us: [[108.0, 117.95]], ca: future, mx: future}
     channel: {raster_khz: 50.0, bandwidth_khz: [20.9], notes: "108.00-111.95 MHz: VOR only on even-tenth channels (x.x0 / x.x5 with even first decimal), odd tenths are ILS localizers; 112.00-117.95 MHz: all 50 kHz channels are VOR. VOR 'with voice' 20K9A9W, 'without voice' 20K9A2A (FAA6050). Repair-station VOT normally 108.0 MHz (AIM 1-1-4)."}
@@ -811,9 +811,11 @@ waveforms:
       - {url: "https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap1_section_1.html", supports: "108.0-117.95 MHz; Morse / voice identification; T-E-S-T maintenance code; VOR MON concept; VOT (108.0 MHz, dots or continuous tone); 1020 Hz VOR / LOC ident and 1350 Hz DME ident time sharing"}
       - {url: "https://www.faa.gov/documentLibrary/media/Order/6050.32B_with_Changes_1_2_3.pdf", supports: "emission designators 20K9A9W / 20K9A2A; VOR band 108.00-117.975 (fig 10-1)"}
       - {url: "https://www.itu.int/dms_pubrec/itu-r/rec/sm/R-REC-SM.1009-1-199510-I!!PDF-E.pdf", supports: "30 Hz and 9960 Hz are the critical VOR frequencies; reference / variable phase definition (also SM.1140 3.2)"}
+      - {url: "https://www.ecfr.gov/current/title-14/section-171.7", supports: "a VOR performs as Annex 10 Vol I 3.3 says, carrier tolerance 0.002 % in its place; 9960 Hz subcarrier harmonics (3.3.5.7)"}
+      - {url: "https://apps.dtic.mil/sti/tr/pdf/ADA087311.pdf", supports: "FAA report of 1978 (read as search extracts): 30 Hz reference on a 9960 Hz subcarrier, +-480 Hz, index 16; subcarrier 30 % of the carrier; 1020 Hz identification 6 %"}
       - {url: "https://en.wikipedia.org/w/index.php?title=VHF_omnidirectional_range&action=raw", supports: "WP-VOR (secondary): signal table 9960 Hz subcarrier, 480 Hz deviation, 1020 Hz ident at modulation index 0.07, 30 Hz AM index 0.30, voice index 0.30, 50 kHz spacing, odd/even tenth rule, DVOR 48-element array, 7 wpm ident"}
       - {url: "https://www.faa.gov/about/office_org/headquarters_offices/ato/service_units/techops/navservices/gbng/vormon", supports: "VOR MON timeline image (initial CONUS 896, end state 594, phase 2 FY21-FY30 ~220 VORs) and the 2026-01-08 discontinuance spreadsheet (213 discontinued to date, 89 candidates remaining)"}
-    unverified: ["mod_depth values (from WP-VOR table, ICAO Annex 10 not opened)", "ident repetition rate (ICAO: at least 3 times per 30 s, from memory)", "DVOR array element count and ring diameter (~13.5 m implied by 480 Hz Doppler at 30 rev/s)", "bearing tolerances +-4 / +-1 deg (WP-VOR, AIM only gives receiver-check tolerances)", "min_snr_db"]
+    unverified: ["the tolerances of Annex 10 3.3.5 and 3.3.6 (depths 28 to 32 %, ratio 15 to 17, 9960 and 30 Hz +-1 %, ident depth; not opened: the verifier allows wider ones)", "ident repetition rate (ICAO: at least 3 times per 30 s, from memory)", "DVOR array element count and ring diameter (~13.5 m implied by 480 Hz Doppler at 30 rev/s)", "bearing tolerances +-4 / +-1 deg (WP-VOR, AIM only gives receiver-check tolerances)", "min_snr_db"]
     notes: "Best LUT discriminator in 108-118 MHz: a 9960 Hz subcarrier line in the AM envelope with +-480 Hz FM. The geometric bearing check (measured radial vs the radial expected from the known station and sensor coordinates) is a very strong confirmation that needs no decoding. Many VOR voice channels carry HIWAS / AWOS / ATIS audio (AIM 4-1-13 allows ATIS on the voice portion of a NAVAID), so voice on a VOR frequency is expected. 87.173 also lists 108.000, 108.050, 108.100 and 108.150 MHz as radionavigation land test (RLT) frequencies: avionics-shop ramp test sets radiate low-power VOR / LOC test signals there."
 
   # =========================================================================== ILS ========================
@@ -821,7 +823,7 @@ waveforms:
     research_part: B
     name: "ILS localizer (and LDA / SDF / LOC-only), single-frequency and two-frequency (course + clearance, capture-effect) installations"
     existing_entry: "vor_ils_nav (variant ils)"
-    standards: ["ICAO Annex 10 Vol I 3.1.3 (localizer; not opened)", "ITU-R SM.1140-0 / SM.1009-1 (signal description, DDM)", "FAA Order 6050.32B App. 6 (2K04A2A localizer, 8K00A9W capture-effect localizer)", "AIM 1-1-9 (40 ILS channels, ident, LOC/GS pairing table TBL 1-1-9)"]
+    standards: ["ICAO Annex 10 Vol I 3.1.3 (localizer; edition with the 1999 amendment read)", "14 CFR 171.47", "ITU-R SM.1140-0 / SM.1009-1 (signal description, DDM)", "FAA Order 6050.32B App. 6 (2K04A2A localizer, 8K00A9W capture-effect localizer)", "AIM 1-1-9 (40 ILS channels, ident, LOC/GS pairing table TBL 1-1-9)"]
     regulation: {us: "FAA (Federal) for FAA ILS; 47 CFR 87.173 (108.100-111.950 MHz RLL) for non-Federal", ca: future, mx: future}
     bands_mhz: {us: [[108.1, 111.95]], ca: future, mx: future}
     channel: {raster_khz: 50.0, bandwidth_khz: [8.0], notes: "40 channels: odd tenths only (108.10, 108.15, 108.30, 108.35 ... 111.90, 111.95). Two-frequency localizers radiate a course carrier and a clearance carrier a few kHz either side of the assigned frequency (capture effect), designator 8K00A9W."}
@@ -837,7 +839,7 @@ waveforms:
       bit_rate_bps: null
       deviation_hz: null
       tones_hz: {nav_a: 90.0, nav_b: 150.0, ident: 1020.0}
-      mod_depth: {each_tone_on_course: 0.20, sum_depth_sdm: 0.40}
+      mod_depth: {each_tone_on_course: 0.20, sum_depth_sdm: 0.40, sum_within_coverage: [0.30, 0.60], ident: [0.05, 0.15]}
       ofdm: null
       spreading: null
       timing: {burst_ms: null, duty: 1.0, frame_ms: 33.33, slot_ms: null, superframe_ms: null, hop: null, notes: "90 and 150 Hz are harmonics 3 and 5 of 30 Hz, so the composite repeats every 1/30 s; ident 'I' + 3 letters in Morse at 1020 Hz"}
@@ -867,11 +869,12 @@ waveforms:
     references_impl: ["no well-known open decoder; DSP above is trivial"]
     sources:
       - {url: "https://www.faa.gov/air_traffic/publications/atpubs/aim_html/chap1_section_1.html", supports: "40 ILS channels 108.10-111.95 MHz; ident 'I' prefix; one ILS end active at a time; full LOC-GS frequency pairing table TBL 1-1-9; marker indications"}
+      - {url: "https://antena.fe.uni-lj.si/literatura/Razno/Avionika/ils/ILS_ICAO_Annex10.pdf", supports: "Annex 10 Vol I 3.1.3: two carriers 5 to 14 kHz apart, symmetrical (3.1.3.2.1); 20 % each on course, 18 to 22 % (3.1.3.5.1, .2); tones +-2.5 % (3.1.3.5.3 a), locked within 20 / 10 degrees (3.1.3.5.3.3); sum 30 to 60 % (3.1.3.5.3.6.1); ident 1020 Hz +-50, 5 to 15 %, two or three letters after an optional I, six times a minute, dots 0.1 to 0.16 s (3.1.3.9)"}
       - {url: "https://www.itu.int/dms_pubrec/itu-r/rec/sm/R-REC-SM.1140-0-199510-I!!PDF-E.pdf", supports: "90 Hz / 150 Hz AM course sector principle; DDM definition; 0.093 DDM standard deflection"}
       - {url: "https://www.itu.int/dms_pubrec/itu-r/rec/sm/R-REC-SM.1009-1-199510-I!!PDF-E.pdf", supports: "DDM 0.155 at sector edge in the DOC figure; 90 and 150 Hz as vulnerable ILS frequencies"}
       - {url: "https://www.faa.gov/documentLibrary/media/Order/6050.32B_with_Changes_1_2_3.pdf", supports: "2K04A2A localizer; 8K00A9W capture-effect localizer; LOC band 108.1-111.95"}
       - {url: "https://en.wikipedia.org/w/index.php?title=Instrument_landing_system&action=raw", supports: "WP-ILS (secondary): CSB / SBO generation, 1020 Hz ident starting with 'I', glide slope has no ident"}
-    unverified: ["mod_depth 20 % per tone / 40 % SDM (ICAO value from memory; Annex 10 not opened)", "two-frequency carrier separation (ICAO: 5-14 kHz symmetric about the assigned frequency, from memory)", "ident repetition rate (ICAO: at least 6 times per minute, from memory)", "phase-lock tolerance of 90/150 Hz", "min_snr_db"]
+    unverified: ["min_snr_db"]
     notes: "Paired-frequency check is the cheapest strong verifier: tune (in the same wideband capture if the IBW reaches 330 MHz, otherwise a second capture) the GS frequency from the AIM pairing table and look for the same 90/150 Hz modulation. A static sensor sees a constant DDM; a change in DDM over time means the active runway end changed or an aircraft is reflecting the signal (multipath scalloping)."
 
   - id: ils_glideslope
