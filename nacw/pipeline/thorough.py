@@ -67,7 +67,10 @@ class Ask:
     boxes: list = field(default_factory=list)       # indices of open boxes
     looks: int = 1
     known: bool = False        # a known place: asked without a box
-    result: tuple | None = None                     # (v, d) once asked
+    result: tuple | None = None                     # (v, d) once asked, until `keep` has read them
+    asked: bool = False
+    ran: bool = False                               # ... and it could be: a stage did not skip
+    verified: bool = False
 
 
 @dataclass
@@ -374,7 +377,7 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
     file_boxes = [b[:4] for b in boxes]
 
     def still(a) -> bool:
-        return a.result is None and id(a) not in waited and (a.known and not a.boxes or bool(open_ & set(a.boxes)))
+        return not a.asked and id(a) not in waited and (a.known and not a.boxes or bool(open_ & set(a.boxes)))
 
     def price(ws) -> float:
         out = 0.0
@@ -411,7 +414,6 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
                 for a, e, (v, d) in zip(here, ems, run_stages_many(w, ems)):
                     if len(ws) > 1:
                         cuts.setdefault(a.f, {}).update({k: c for k, c in e.cache.items() if isinstance(k, tuple) and k[0] == "extract"})
-                    a.result = (v, d)
                     if keep(a, v, d):
                         hit.update(a.boxes)
                 dt = time.perf_counter() - t0
@@ -422,7 +424,9 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
 
     def keep(a, v, d, source="comb") -> bool:
         if a.waveform in PEAKS and v is not None and v.verified and any(e.waveform == a.waveform and 1.0 < abs(e.fc - a.f) < 0.8 * band_of(a.waveform) for e in [*found, *emitters]):
+            a.asked = a.ran = True
             return False                                      # the receiver pulls a neighbour's channel in: one emitter (as find_emitters)
+        a.asked, a.ran, a.verified, a.result = True, any(x is not None and x.attempted for x in (v, d)), v is not None and v.verified, None
         pool.add(a.waveform, a.entry, v, d, "ladder", looks=a.looks)
         e = _judge(a.waveform, v, d, a.looks, a.entry, float(v.handoff.get("fc_hz") or a.f), source) if v is not None and v.verified else None
         if e is not None:
@@ -456,12 +460,12 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
             else:
                 keep(a, *a.result, OWN_TIME)
         asks += late
-        touched = {k for a in late if a.result is not None and a.result[0].verified for k in a.boxes}
+        touched = {k for a in late if a.verified for k in a.boxes}
         if touched:
             open_ -= explained(Emissions(pool, found, sp), boxes, cells, touched)
     asked = defaultdict(int)
     for a in asks:
-        asked[a.waveform] += a.result is not None
+        asked[a.waveform] += a.asked
     stats.update(asks={w: n for w, n in sorted(asked.items()) if n}, unasked=dict(unasked), explained_by_it=len(left) - len(open_), left_open=len(open_), found=dict(stats["found"]),
                  seconds_by_waveform={w: round(s, 2) for w, s in stats["seconds_by_waveform"].items()}, split_seconds=round(plan.pieces.seconds, 2),
                  always_on_not_the_box=stats.get("always_on_not_the_box", 0), looks_max=max((a.looks for a in asks), default=0), waveforms_per_box_max=_most(asks), seconds=round(time.perf_counter() - t_start, 2))
@@ -612,7 +616,7 @@ def say_what_was_asked(tracks: list, rows: list[dict], by_tid: dict, combed: Com
         tried = [w for w, _ in cl.attempts if w in ran] if cl is not None else []
         for b in by_tid.get(t.tid, []):
             mine = of.get(id(b.region), [])
-            ws = dict.fromkeys([*tried, *(a.waveform for a in mine if a.result is not None and any(x is not None and x.attempted for x in a.result)), *sorted(notes.over(float(b.region.f_lo), float(b.region.f_hi)))])
+            ws = dict.fromkeys([*tried, *(a.waveform for a in mine if a.ran), *sorted(notes.over(float(b.region.f_lo), float(b.region.f_hi)))])
             got = {w: Level(lv) for w, lv, _ in b.contains}
             for w, lv in [*b.also, (b.waveform, b.level)]:
                 got[w] = max(got.get(w, Level.DETECTED), Level(lv))
