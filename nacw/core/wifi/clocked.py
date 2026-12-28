@@ -89,6 +89,11 @@ def bound_events(events: list, search: dict) -> float | None:
     return _bound(len(events), high, int(search["n_lsig"]), int(search["n_low"]))
 
 
+def search(plan: Plan, iq, fs: float, fc: float) -> list:
+    """[(clock, front end)] of one cut around fc: every clock with a channel there (kept per array)."""
+    return [(k, ofdm_verify.cached_front_end(iq, fs, k)) for k in plan.clocks(fc)]
+
+
 def fronts(plan: Plan, X, fs: float, rows: list) -> list:
     """Per row the front ends of its centre's clocks, [(clock, front end)]; one batched call per clock."""
     out: list = [[] for _ in rows]
@@ -105,7 +110,7 @@ def lengths_of(v) -> dict:
 
 
 class ClockedRows:
-    """The batched contract of the verifiers (mixed in before core.ble.rows.RowsThroughBatch and Verifier); the subclass gives `plan`."""
+    """The batched contract of the verifiers (mixed in before core.ble.rows.RowsThroughBatch and Verifier); the subclass gives `plan` and `search`."""
 
     plan: Plan
     bandwidth_hz = CUT_HZ
@@ -132,7 +137,7 @@ class ClockedRows:
         return ofdm_verify.verify_many(self, ems, cands)
 
     def verify_iq(self, iq, fs, fc):
-        return self._judge([(k, ofdm_verify.cached_front_end(iq, fs, k)) for k in self.plan.clocks(fc)], fc)
+        return self._judge(self.search(iq, fs, fc), fc)
 
     def verify_rows(self, X, fs, rows):
         return [self._judge(fes, r.fc) for fes, r in zip(fronts(self.plan, X, fs, rows), rows)]
@@ -174,7 +179,7 @@ def check_events(events, search) -> tuple:
 
 
 class ClockedDecode:
-    """The demodulators' half (mixed in before Demodulator); the subclass gives `plan`."""
+    """The demodulators' half (mixed in before Demodulator); the subclass gives `plan` and `search`."""
 
     plan: Plan
     bandwidth_hz = CUT_HZ
@@ -200,7 +205,7 @@ class ClockedDecode:
     def demod_iq(self, iq, fs, fc, ver=None):
         t0 = time.time()
         h = self._handed(ver, fc, fs)
-        found = h["_clocked"] if h else [(k, fe, ofdm_verify.format_evidence(fe, GROUP)["idx"]) for k in self.plan.clocks(fc) for fe in [ofdm_verify.cached_front_end(iq, fs, k)]]
+        found = h["_clocked"] if h else [(k, fe, ofdm_verify.format_evidence(fe, GROUP)["idx"]) for k, fe in self.search(iq, fs, fc)]
         return self._decode([(found, h, fc)], t0)[0]
 
     def demod_rows(self, X, fs, rows):
@@ -256,4 +261,4 @@ class ClockedDecode:
         return d
 
 
-__all__ = ["Plan", "ClockedRows", "ClockedDecode", "bound_events", "check_events", "fronts", "width_mhz", "GROUP", "CONFIRM_BITS", "CUT_HZ", "MIN_FS"]
+__all__ = ["Plan", "ClockedRows", "ClockedDecode", "bound_events", "check_events", "search", "fronts", "width_mhz", "GROUP", "CONFIRM_BITS", "CUT_HZ", "MIN_FS"]

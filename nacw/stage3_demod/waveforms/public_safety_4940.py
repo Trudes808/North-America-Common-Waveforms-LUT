@@ -19,5 +19,8 @@ class PublicSafety4940Demodulator(clocked.ClockedDecode, Demodulator):
     encryption = "not read: neither the header nor the body of a frame is looked at"
     sources = s2.VERIFIER.sources
 
+    def search(self, iq, fs, fc):
+        return s2.search(iq, fs, fc)
+
 
 DEMODULATOR = PublicSafety4940Demodulator()

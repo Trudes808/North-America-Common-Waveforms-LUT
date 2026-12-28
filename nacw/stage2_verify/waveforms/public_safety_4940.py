@@ -16,6 +16,11 @@ CH_10 = tuple(4945e6 + 5e6 * k for k in range(9))
 PLAN = clocked.Plan(((0.5, 5e6, CH_10), (0.25, 5e6, CH_5)))
 
 
+def search(iq, fs: float, fc: float) -> list:
+    """The frames of one band cut at every clock that has a channel at fc (clocked.search)."""
+    return clocked.search(PLAN, iq, fs, fc)
+
+
 class PublicSafety4940Verifier(clocked.ClockedRows, RowsThroughBatch, Verifier):
     waveform_id = WAVEFORM_ID
     name = "4.9 GHz band, clause 17 OFDM at 10 and 5 MHz channel spacing"
@@ -26,6 +31,9 @@ class PublicSafety4940Verifier(clocked.ClockedRows, RowsThroughBatch, Verifier):
                    "rate (a later format of the same clock); the k' frames at other rates alone, (N_lsig 2^-18)^k' / k'!. N over every clock and centre searched")
     sources = ("47 CFR 90.1213 (band plan of 4940-4990 MHz)", "IEEE 802.11-2020 clause 17 (OFDM PHY at 10 and 5 MHz channel spacing: preamble, SIGNAL, SERVICE, scrambler)")
     extent = Extent(DECODED, 0.0, "the clock its SIGNAL field decodes at: 53 sub-carriers of 156.25 or 78.125 kHz", BURST, "short training field to the end its SIGNAL field states")
+
+    def search(self, iq, fs, fc):
+        return search(iq, fs, fc)
 
 
 VERIFIER = PublicSafety4940Verifier()
