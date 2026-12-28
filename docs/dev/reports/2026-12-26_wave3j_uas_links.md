@@ -178,9 +178,25 @@ Waiting for wave 3H: Remote ID on Bluetooth long range. Formats on ShockBurst fr
 
 ## 5. Measurements
 
-@@SENS@@
+**Bounds and sensitivity.** Lowest SNR in dB (in the transmitter's own band, while it is on) from which 90 % of 20 trials are verified / confirmed. Test transmitters in white noise, through the channelizer, NumPy; on the device `dji_droneid_ocusync` and `dji_ocusync_link` gave the same figures within 1 dB on 26 December. "-": never reaches it, by design.
 
-**Negative sets, complete** (`tests/test_negative_sets.py`, slow cases included, NumPy, commit `f70a05f`, `analog_video_fpv` at `4e6e5a6`): noise, every other waveform's test transmitter, the hard sources, and the family cases against Wi-Fi, LTE and NR downlinks, Bluetooth, 802.15.4 and LoRa.
+| id | bound counts | 50 MSps | 100 MSps | 491.52 MSps |
+|---|---|---|---|---|
+| `dji_ocusync_uplink` | (1 - rho)^(D - 1) of the best symbol x samples x roots x offsets | -3 / - | -2 / - | -3 / - |
+| `dji_ocusync_link` | the same | -15 / - | -14 / - | -14 / - |
+| `dji_droneid_ocusync` | the same; confirmed: 38 bits a message | -12 / -2 | -12 / -2 | -12 / -2 |
+| `dji_lightbridge_link` | the same, one preamble | -11 / - | -11 / - | -11 / - |
+| `dji_lightbridge_uplink` | (1 - c^2)^(D - 1), c the coherence over four prefixes, x every sample | 3 / - | 3 / - | not run |
+| `wifi_ofdm_5mhz` | as `wifi_ofdm_80211ag`; confirmed: FCS | 4 / 4 | 4 / 4 | not run |
+| `drone_wifi_link` | (n p)^k / k! over the headers read, p = 3 x 17 / 2^24, two frames at least; confirmed: FCS | 4 / 5 | 4 / 5 | 4 / 5 |
+| `remote_id_astm_f3411` | as `bluetooth_le`; confirmed: CRC-24 | 8 / 11 | 8 / 11 | not run |
+| `remote_id_wifi` | (n 2^-48)^k / k!; confirmed: FCS | 4 / 4 | 5 / 5 | not run |
+| `wfb_broadcast_video` | (n 2^-100)^k / k!; confirmed: FCS | 9 / 9 | 9 / 9 | not run |
+| `expresslrs_2g4` | the LoRa search's, over the packets of a train | 0 / - | -1 / - | not run |
+| `expresslrs_900` | the same | -4 / - | -3 / - | not run |
+| `analog_video_fpv` | 13^-lines, at most 20 lines | -1 / - | not run | not run |
+
+**Negative sets, complete** (`tests/test_negative_sets.py`, slow cases included, NumPy, commit `f70a05f`, `analog_video_fpv` on the last code, `ff5ac3c`): noise, every other waveform's test transmitter, the hard sources, and the family cases against Wi-Fi, LTE and NR downlinks, Bluetooth, 802.15.4 and LoRa.
 Each set holds both directions: the other transmitters on this id's verifier, and this id's transmitter on theirs (67 pairs each way). GPU copies of a case are not in it.
 
 | id | passed | failed |
@@ -239,7 +255,7 @@ So 12 to 60 s a look at 2.4 GHz. In the profile of the 200 MSps look the new ids
 **The scene** (`tools/wave3j_scene.py`: 0.25 s at 100 MSps, nine emitters of nine waveforms). File mode, NumPy: every emitter reaches its level at its place, nothing of a drone is named elsewhere (`tests/test_wave3j_scene.py` passes). Live loop, modes `band` and `frequency`: eight of nine at their level; the Lightbridge uplink was still
 in the queue when the 0.25 s ended, and is verified when the scene is played twice (52 of 52 boxes).
 
-**Suites.** Without the GPU (NumPy; the fast suite on the last code, the others on `f70a05f`, after which only the analogue video verifier changed):
+**Suites.** Without the GPU (NumPy; the fast suite on `4e6e5a6`, the others on `f70a05f`; after both only the analogue video verifier changed, and for it I ran every test that names it, its negative set and its three pinned captures again on `ff5ac3c`: 233 passed, 1 skipped, pins equal):
 
 | what | result |
 |---|---|
@@ -268,7 +284,7 @@ had failed. The truly unseen files are number 4 of `WIFI`, `BLUE` and `BOTH`: no
 5. ExpressLRS packets lay a third of a channel beside their boxes in the scene, because the LoRa search estimates its carrier from the occupied band. On a known raster it no longer does.
 6. File mode needed 211 s for one drone recording (36 s on `main`) until results were kept per cut.
 7. **Analogue video was verified on a plain frequency sweep** whose period lies near the line rate (the complete negative set found it, log10 bound -19.5). The bound counts lines and is right only when lines are independent; a periodic signal is not. Now the blanking level must stand on both sides of the pulse, and the pulse must stay at its place in the line:
-six in ten of the steps between blocks of 48 lines at least; test pictures reach 0.67 at 6 dB and 0.89 to 1.0 at 20 dB, sweeps at most 0.50. These are conditions, not part of the bound.
+eight in ten of the steps between blocks of 48 lines at least; 57 test pictures reach 1.0 at 6 and 15 dB, sweeps at most 0.61. My first form of this test missed one picture in fifteen; the sensitivity run showed it. These are conditions, not part of the bound.
 8. WFB-ng could not be found at all in file mode when it is alone on a channel: it was only looked for after ordinary Wi-Fi had been verified. It is tried on Wi-Fi boxes now.
 
 
@@ -290,6 +306,7 @@ My runs of the synthetic set held 70 GB together on 27 December and may have had
 - **Time.** Every look at 2.4 GHz takes longer (section 5). It is the price of a search on 80 channels that no detector box asks for.
 - The new records stand among the candidates of 2.4 GHz look-ups, so an estimate (`~label`) of a box that nothing verifies can change. On the 35 stored looks none did.
 - **A long box takes the name of a short burst.** A detector box of 26 ms that holds the wide downlink and one DroneID burst of 0.6 ms is labelled `DJI_DroneID`, confirmed, because the higher level wins (see the first figure, 0.891 to 0.917 s). Phase 21T's cut to the burst's own extent should mend it; I did not change the rule.
+- `expresslrs_2g4` needs 0 dB (50 MSps) or -1 dB (100 MSps). Before its carrier was fixed to the raster, 11 of 12 round trips passed at -3 dB. The two were not measured the same way, so a loss of some dB is possible and not shown.
 - In a drone recording the estimates of boxes with no evidence of their own changed from `~WiFi_2.4GHz` to `~Drone_control_video_OFDM`. For these files that is right.
 
 
@@ -302,6 +319,7 @@ My runs of the synthetic set held 70 GB together on 27 December and may have had
 - A `drone_wifi_link` does not change the label of a box: the box says Wi-Fi, and lists the drone link with its maker as the coexisting waveform, as AWDL and NAN are listed.
 - **Everything on the GPU for the final code** (no process could start CUDA from 27 December 15:36 to 18:18, and then it was reserved): the fast suite, nine captures and four derived looks, the synthetic set, the live list, the negative sets of 12 ids, sensitivity of 11 ids at 20 trials, the stored looks after the last two commits, the scene and the drone recordings. `<scratchpad>/w3j/gpu_owed.sh` runs all of it, the synthetic set only with `WITH_SYNTH=1`.
 - The synthetic set on NumPy: `NACW_SYNTH_DIR=<scratchpad>/w3j/synth NACW_BACKEND=numpy python -m pytest -q -m "slow or not slow" tests/test_lut_synthetic.py -k batch-numpy`. It grows beyond 42 GB in one process.
+- Sensitivity at 491.52 MSps for eight ids, and at 100 MSps for analogue video: too slow on NumPy in the time left.
 - In file mode: no Phantom 4 recording that was kept from tuning, none with added interference; no-antenna recordings were not run as a control.
 - DroneID in a long box takes the box (section 8).
 
