@@ -191,7 +191,7 @@ Measured, `tools/audit_thorough.py`:
 0 of n cannot show 10^-4; it shows less than 3 / n (95 %).
 
 **`uhf_rfid_gen2_reader_900`** (truth run, defect 5). On `x410_recordings` (five one-second pieces of the surrogate meters, detector's boxes, 1,578 boxes) it verified in 32 boxes before and in the same 32 after: the default already asks it there, and the option adds none. It was asked at every one of the other
-1,546 boxes and refused. On 194 boxes of the set's noise: none. So the option does not multiply this fault, and does not repair it: its bound is a matter for its own package.
+1,546 boxes and refused. On 194 boxes of the set's noise: none. (Run while RFID was asked up to 0.25 of its cut off centre; it is asked at 0.1 now, on more channels: not measured again here.) So the option does not multiply this fault, and does not repair it: its bound is a matter for its own package.
 The same runs hold LoRa pieces (three, 840 boxes): boxes that hold a verified LoRa packet 79 before, 171 after.
 
 ### 2.4 `--time-budget`
@@ -211,7 +211,8 @@ Not measured: how much of the gain a given number of seconds brings.
 | 6 price | done, measured as far as above |
 | 7 `attempts`, `unasked` | done: `confirmed`, `verified`, `refused`, `absent` per waveform, on the detected boxes (`lut_boxes.csv`, `nacw:box`); tight boxes do not carry them |
 
-Different from section 1: a find pays 4 W c looks, not W c (1.6). Stations and cells found on seldom drawn channels count only if they show where nothing was drawn: without that, LTE bursts became "always-on" carriers and named every box in their band.
+Different from section 1: there is no `core/places.py` and no `Verifier.places`; where a waveform is asked is worked out in `thorough.py` from the centre rule, the verifier's own `centres()` and its kind. The channel raster of a record is not used. Land-mobile and paging
+ids are asked by the comb at the pieces of each box, not by a second round of `find_emitters`; that round (`find_rare`) is for stations and cells only. Wi-Fi is asked channel by channel. A find pays 4 W c looks, not W c (1.6). Stations and cells found on seldom drawn channels count only if they show where nothing was drawn: without that, LTE bursts became "always-on" carriers and named every box in their band.
 
 **Limits**
 - A waveform without channels is asked no farther apart than its verifier was measured to tolerate: 0.25 of its cut for nine ids, 0.1 for all others (`Verifier.centre_tolerance`; new ids get 0.1). Measured at 20 dB on test transmitters: verified, and with all its check bits. Wi-SUN loses half of its check bits at 0.25, so it stays at 0.1.
@@ -248,7 +249,7 @@ The stored looks, scenes and truth sets ran on commits between 20:46 and the las
 
 ### Owed
 
-The device engine: `<scratchpad>/p23e/gpu_owed.sh` runs the tests of the changed parts and the 17 looks with the option. The synthetic set and `tests/test_negative_sets.py` were not run: they ask verifiers one by one, and no verifier, bound or record changed. The brief's "negative sets with the option on" is answered by the scenes of 2.3, through the whole file mode.
+The device engine: `<scratchpad>/p23e/gpu_owed.sh` runs the tests of the changed parts and the 17 looks with the option. Not run: the synthetic set (it runs the default, which is equal to the base wherever compared) and `tests/test_negative_sets.py` (it asks verifiers one by one; no verifier, bound or record changed). The brief's "negative sets with the option on" is answered by the scenes of 2.3, through the whole file mode.
 
 ### For a later package
 
