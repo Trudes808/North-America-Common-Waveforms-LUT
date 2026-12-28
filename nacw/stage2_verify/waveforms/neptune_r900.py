@@ -1,0 +1,187 @@
+"""Neptune R900 water-meter endpoint, signature: on-off keying at 32.768 kchip/s, a 64-chip preamble (32 Manchester bits 0x0000E564, one is on-off), then 42 words of four chips that are on
+for exactly two, every pair of them a legal symbol. One message is 232 chips, 7.08 ms.
+
+Stage-2 verifier (conventions in nacw/stage2_verify/base.py).
+
+  front end      resample to 524288 Sa/s (16 samples a chip), 65 kHz channel filter, bursts, centring, 45 kHz filter, envelope (nacw.core.dsp.fsk / fsk_rows)
+  search         every 2nd sample of every burst: the 16 bits 0xE564 at the nominal rate with at most SYNC_ERR errors; what is left at RATES (host): at most PRE_ERR errors in the 16
+                 bits before it, at most MAX_BAD of the 42 words not on for exactly two chips (against the mean of the whole message, which is on for exactly half its chips), every
+                 pair legal, and at least MIN_OWN words of the two that Manchester chips never make (0011, 1100)
+  bound          the weaker of
+    random chips           N x RATES x p(preamble) x P(>= 42 - MAX_BAD of 42 words on for two): a word of independent chips is on for two with 6 p^2 q^2 <= 3/8, whatever the threshold; k
+                           messages (N p)^k / k!
+    another on-off radio   whose alternating preamble and balanced words fit for free: 0xE564 once (two alignments to its chips), the legal pairs (8/9)^21 for every message
+  A constant message (its data one or two symbols over and over) is refused: zeros pass the format's check.
+
+Sources: rtlamr r900/r900.go (rate, preamble, words) and rtl_433 src/devices/neptune_r900.c (30 us chips, the same preamble and words). FCC ID P2SNTGR900IV3 (on-off keying, 50 channels,
+911.0815 to 919.0769 MHz); Neptune's RF emissions FAQ (05-19): one message every 14 s, seven milliseconds each. The channels: `CHANNELS_HZ`.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from ...core.backend import on_gpu, to_host, xp_of
+from ...core.dsp import fsk_rows as fr
+from ...core.dsp.fsk import fsk_front_end
+from ...core.events import span_event
+from ...core.extent import BURST, STANDARD, Extent
+from ...core.fec import r900
+from ..base import LOG10_2, Verifier, log10_pattern_p, poisson_bound
+
+WAVEFORM_ID = "neptune_r900"
+CHIP_RATE, FS, SPC = 32768.0, 524288.0, 16
+PREAMBLE = np.array([int(c) for c in f"{0xE564:032b}"], dtype=np.uint8)
+PRE_CHIPS, CHIPS = 64, 64 + 4 * r900.DIGITS
+STEP = 2                                      # samples between places searched
+RATES = (1.0, 1.002, 0.998, 1.004, 0.996)     # the sender's clock; the eye closes 0.25 % off over 232 chips
+SYNC_ERR, PRE_ERR, MAX_BAD, MIN_OWN = 1, 2, 8, 4
+OCCUPIED_HZ = 4 * CHIP_RATE                   # to the second nulls
+FRONT = dict(fs_out=FS, pre_cut=65e3, smooth_s=0.4e-3, min_len_s=4e-3, gap_s=0.6e-3, post_cut=45e3, margin_db=5.0, envelope=True)
+# 911.081472 MHz + k 131.072 kHz (four times the chip rate), k = 0 to 61 without the twelve about 914 MHz: the ends and the count are the FCC filing's, the raster and the gap
+# r900_esphome's (measured on one meter's hops)
+CHANNELS_HZ = tuple(911.081472e6 + 131.072e3 * k for k in (*range(17), *range(29, 62)))
+LOG10_PRE = log10_pattern_p(16, SYNC_ERR) + log10_pattern_p(16, PRE_ERR) + math.log10(len(RATES))      # one place: the preamble, at any of the rates
+LOG10_WORDS = math.log10(sum(math.comb(42, b) * 0.625 ** b * 0.375 ** (42 - b) for b in range(MAX_BAD + 1)))
+LOG10_LEGAL = -r900.LEGAL_BITS * LOG10_2
+LOG10_OTHER = log10_pattern_p(16, SYNC_ERR) + LOG10_2
+PLACES = 1 << 20                              # places searched in one pass
+
+
+def _starts(n: int, start, end) -> np.ndarray:
+    """The samples at which a message may begin: inside the bursts of a row of n, with room for all of it."""
+    out = [np.arange(max(int(a) - 4 * SPC, 0), min(int(b) + 8 * SPC, n) - CHIPS * SPC + 1, STEP) for a, b in zip(start, end)]
+    out = [o for o in out if len(o)]
+    return np.unique(np.concatenate(out)) if out else np.zeros(0, dtype=np.int64)
+
+
+def search(e, n, starts: list, ends: list) -> tuple[list[list[dict]], np.ndarray]:
+    """Messages in the envelopes e (B, N) of rows of n samples with these bursts: (per row, by time, {sample, rate, digits, n_err, bad, eye}, places searched per row)."""
+    xp, B, N = xp_of(e), int(e.shape[0]), int(e.shape[1])
+    at = [_starts(int(n[b]), starts[b], ends[b]) for b in range(B)]
+    places = np.array([len(a) for a in at], dtype=np.int64)
+    out: list[list[dict]] = [[] for _ in range(B)]
+    if not places.sum():
+        return out, places
+    c = xp.concatenate([xp.zeros((B, 1), dtype=xp.float64), xp.cumsum(e, axis=1, dtype=xp.float64)], axis=1).reshape(-1)      # each row's own running sum
+    flat = np.concatenate([a + b * (N + 1) for b, a in enumerate(at)])
+    left = []
+    for i in range(0, len(flat), PLACES):
+        t = xp.asarray(flat[i: i + PLACES])
+        err = xp.zeros(t.shape, dtype=xp.int32)
+        for k in range(16, 32):
+            j = t + 2 * SPC * k
+            err += (2 * c[j + SPC] - c[j] - c[j + 2 * SPC] > 0) != bool(PREAMBLE[k])
+        left.append(to_host(t[err <= SYNC_ERR]))
+    left = np.concatenate(left)
+    if not len(left):
+        return out, places
+    edges = np.stack([np.rint(np.arange(CHIPS + 1) * SPC * r).astype(np.int64) for r in RATES])                                 # (rates, chips + 1)
+    row = left // (N + 1)
+    last = row * (N + 1) + np.asarray(n, dtype=np.int64)[row]
+    j = np.minimum(left[:, None, None] + edges[None], last[:, None, None])
+    chips = np.diff(to_host(c[xp.asarray(j)]), axis=-1) / np.diff(edges, axis=-1)[None]                                         # (hits, rates, chips)
+    pre = chips[..., 0:PRE_CHIPS:2] - chips[..., 1:PRE_CHIPS:2]
+    wrong = (pre > 0) != PREAMBLE.astype(bool)
+    e0, e1 = wrong[..., :16].sum(-1), wrong[..., 16:].sum(-1)
+    pay = chips[..., PRE_CHIPS:]
+    bad = ((pay > chips.mean(-1, keepdims=True)).reshape(*pay.shape[:-1], -1, 4).sum(-1) != 2).sum(-1)
+    dig = r900.digits_of(pay)
+    ok = (e0 <= PRE_ERR) & (e1 <= SYNC_ERR) & (bad <= MAX_BAD) & (r900.symbols_of(dig) < 32).all(-1) & (np.isin(dig, (0, 3)).sum(-1) >= MIN_OWN)
+    eye = np.abs(pre).mean(-1) / np.maximum(chips.mean(-1), 1e-30)
+    hits = [(int(row[h]), {"sample": int(left[h] - row[h] * (N + 1)), "rate": RATES[r], "digits": dig[h, r].copy(), "n_err": int(e0[h, r] + e1[h, r]), "bad": int(bad[h, r]), "eye": float(eye[h, r])})
+            for h, r in zip(*np.nonzero(ok))]
+    for r, h in sorted(hits, key=lambda x: (x[1]["bad"] + x[1]["n_err"], -x[1]["eye"])):                                         # one message per place, the cleanest reading
+        if all(abs(x["sample"] - h["sample"]) >= CHIPS * SPC // 2 for x in out[r]) and not r900.constant(r900.symbols_of(h["digits"])):
+            out[r].append(h)
+    for hs in out:
+        hs.sort(key=lambda h: h["sample"])
+    return out, places
+
+
+def length(h: dict) -> int:
+    return int(round(CHIPS * SPC * h["rate"]))
+
+
+def carriers(y, hits: list[list[dict]]) -> None:
+    """Each message's carrier in the front end's band (the phase of its lag-1 product: the carrier's while it is on), `off_hz`."""
+    xp, N = xp_of(y), int(y.shape[1])
+    hs = [(b, h) for b, row in enumerate(hits) for h in row]
+    if not hs:
+        return
+    m = min(length(h) for _, h in hs)
+    m = min([m] + [N - h["sample"] for _, h in hs])
+    j = xp.asarray(np.array([b * N + h["sample"] for b, h in hs], dtype=np.int64))[:, None] + xp.arange(m)[None, :]
+    z = y.reshape(-1)[j]
+    z = to_host((z[:, 1:] * xp.conj(z[:, :-1])).astype(xp.complex128).sum(axis=1))
+    for (_, h), v in zip(hs, z):
+        h["off_hz"] = float(np.angle(v)) * FS / (2 * math.pi)
+
+
+def message_event(h: dict, fc: float, kind: str = "message", **kw):
+    t0 = h["sample"] / FS
+    return span_event(t0, t0 + length(h) / FS, fc + h["f_hz"], OCCUPIED_HZ, kind, group=hash(h["digits"].tobytes()), stats={"n_err": h["n_err"], "bad": h["bad"]}, **kw)
+
+
+def distinct(events: list) -> list:
+    """The same message twice says no more than once."""
+    return list({e.group if e.group is not None else id(e): e for e in events}.values())
+
+
+class R900Verifier(fr.DeviceRows, Verifier):
+    """R900 consumption messages: preamble, balanced words, legal pairs."""
+
+    waveform_id = WAVEFORM_ID
+    name = "Neptune R900"
+    bandwidth_hz = 150e3
+    oversample = 2.0
+    centre_rule = "box"
+    min_snr_db = 0.0
+    signature = (f"on-off keying at 32.768 kchip/s: the 32 Manchester bits 0x0000E564 (<= {PRE_ERR} errors in the first 16, <= {SYNC_ERR} in the last), then 42 four-chip words on for exactly two chips "
+                 f"(<= {MAX_BAD} not), all 21 pairs legal, >= {MIN_OWN} words Manchester chips never make")
+    false_alarm = ("the weaker of (N p)^k / k! for random chips (p: the preamble at 5 rates times the binomial tail of the balanced words at 3/8) and, for another on-off radio with an alternating "
+                   "preamble and balanced words, the 16 bits 0xE564 once at two alignments and (8/9)^21 for each message's pairs; messages of equal content count once")
+    sources = ("bemasher/rtlamr r900/r900.go", "merbanan/rtl_433 src/devices/neptune_r900.c", "FCC ID P2SNTGR900IV3", "Neptune Technology Group, R900 RF emissions FAQ, 05-19")
+    evidence_form = "events"
+    extent = Extent(STANDARD, OCCUPIED_HZ, "on-off keyed 32.768 kchip/s: to the second nulls", BURST, "a message: 232 chips from the preamble's first")
+    occupied_hz = OCCUPIED_HZ
+    row_bytes_factor = 8.0
+    extra_try = True                   # it shares the ISM 900 record with Itron ERT: pipeline.cascade.uses_try
+
+    def bound_events(self, events, search):
+        es = distinct(events)
+        if not es:
+            return None
+        return max(poisson_bound([LOG10_PRE + LOG10_WORDS] * len(es), float(search.get("n", 1))), LOG10_OTHER + len(es) * LOG10_LEGAL)
+
+    def rows_on_device(self, X, nv, fs, rows):
+        b = fr.front_end_rows(X, nv, fs, **FRONT)
+        hits, n = search(b.f, b.n, b.bt.start, b.bt.end)
+        carriers(b.y, hits)
+        return [self._result(hits[r], int(n[r]), len(b.bt.start[r]), float(b.f_off[r]), rows[r].fc) for r in range(b.B)]
+
+    def verify_iq(self, iq, fs, fc):
+        if on_gpu(iq):
+            return self.one_row(iq, fs, fc)
+        fe = fsk_front_end(iq, fs, **FRONT)
+        hits, n = search(fe.f[None, :], [fe.n], [fe.start], [fe.end])
+        carriers(fe.y[None, :], hits)
+        return self._result(hits[0], int(n[0]), len(fe.start), float(fe.f_off), fc)
+
+    def _result(self, hits, n, bursts, off, fc):
+        for h in hits:
+            h["f_hz"] = off + h.pop("off_hz")
+        events = [message_event(h, fc, log10_p=LOG10_PRE + LOG10_WORDS) for h in hits]
+        size = {"n": max(n, 1)}
+        pfa = self.bound_events(events, size)
+        meas = {"messages": len(hits), "places": n, "bursts": bursts, "preamble_errors": [h["n_err"] for h in hits[:12]], "unbalanced_words": [h["bad"] for h in hits[:12]]}
+        if hits:
+            meas["chip_rate_hz"] = CHIP_RATE / float(np.median([h["rate"] for h in hits]))
+            ev = f"{len(hits)} R900 messages: preamble 0x0000E564, 42 balanced four-chip words (at most {max(h['bad'] for h in hits)} not), legal pairs, in {n} places, log10 Pfa {pfa:.1f}"
+        else:
+            ev = f"no R900 message in {bursts} bursts"
+        return self.result(pfa, score=float(len(hits)), evidence=ev, measurements=meas, handoff={"windows": size["n"], "_hits": hits}, events=events, search=size)
+
+
+VERIFIER = R900Verifier()
