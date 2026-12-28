@@ -54,8 +54,8 @@ US 4,312,070 also has a flow chart with a generator in hexadecimal. It does not 
 | P25 phase 1, P25 simulcast, DMR, NXDN, analogue FM, MDC1200, POCSAG, FLEX, and each other: both ways | none |
 | all 55 older waveforms shown these two, 2 pieces each (220 cases) | one finding, below |
 
-**`noaa_weather_radio` verifies on EDACS frames in 4 of 20 pieces**, never confirmed. It needs an EDACS carrier on a weather channel of 162 MHz. It is the limit already declared there for 4-level FSK. The weather verifier was not changed and
-the pair is not in `HARD_LIMITS`: the complete negative set will show it and the reviewer should decide.
+**`noaa_weather_radio` verifies on EDACS frames in 4 of 20 pieces**, never confirmed. It needs an EDACS carrier on a weather channel of 162 MHz. It is the limit already declared there for 4-level FSK. The weather verifier was not changed.
+The pair is declared in `HARD_LIMITS` by the reviewer's decision: no band plan puts an EDACS carrier there. The negative tests now let a declared pair verify and still fail if it confirms.
 
 ## Recordings
 
