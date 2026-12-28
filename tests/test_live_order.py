@@ -245,3 +245,68 @@ def test_a_name_does_not_depend_on_waveforms_found_nowhere(library, crowd, backe
     assert {e[0] for e in ref[0]} >= {"bluetooth_le", "ieee802154_oqpsk"} and not {e[0] for e in ref[0]} & set(ABSENT)
     assert sum(len(y) > 1 for y in ref[1]) > 30 and any("|" in y[0] for y in ref[1] if len(y) > 1)
     assert said(ABSENT[:1]) == ref and said(ABSENT) == ref
+
+
+# ------------------------------------------------------------------------------------------------ an id more in the library (wave 3H, live loop)
+WAVE_3H = ("nordic_esb_2g4_gfsk", "bluetooth_le_ext_adv", "microwave_oven")
+
+
+def without(library, drop):
+    import copy
+    lib = copy.deepcopy(library)
+    for e in lib["entries"]:
+        for k in ("waveforms", "coexist", "coexist_rare"):
+            if e.get(k):
+                e[k] = [w for w in e[k] if w not in drop]
+    return lib
+
+
+def everywhere(library, ids):
+    """`ids` under `waveforms:` of every record that touches 2400-2483.5 MHz and has a waveform."""
+    lib = without(library, ids)
+    for e in lib["entries"]:
+        if e.get("waveforms") and any(a < 2483.5e6 and b > 2400e6 for a, b in e.get("freq_ranges_hz", [])):
+            e["waveforms"] = [*e["waveforms"], *ids]
+    return lib
+
+
+@pytest.fixture(scope="module")
+def bluetooth_only():
+    """Two piconets over the channels 2422 to 2429 MHz, each channel seldom, for 1.3 s; the detector draws the boxes as packets come: as wide as the packet, wider, cut, or over two channels."""
+    from nacw.synth.waveforms import bluetooth_classic as br
+    rng = np.random.default_rng(23)
+    dur = 1.3
+    x = np.zeros(int(dur * FS), np.complex64)
+    n = np.arange(len(x))
+    rows, slot = [], 6
+    nets = [(0x2A96EF, 0x47, 4 * 12345), (0x51C3B7, 0x9D, 4 * 777)]
+    while (slot + 6) * br.SLOT_S < dur:
+        lap, uap, clk0 = nets[int(rng.integers(2))]
+        f = 2422e6 + 1e6 * int(rng.choice(8, p=[0.05, 0.2, 0.05, 0.25, 0.1, 0.2, 0.05, 0.1]))
+        y = br.packet_iq(lap, uap, clk0 + 2 * slot, int(rng.choice([br.TYPE_POLL, br.TYPE_DM1, br.TYPE_DH1, br.TYPE_DH3])), 1, FS, 0.32, rng)
+        a = int(slot * br.SLOT_S * FS)
+        x[a: a + len(y)] += y * np.exp(2j * np.pi * (f - FC) / FS * n[a: a + len(y)]).astype(np.complex64)
+        w, c = [(1.1e6, f), (1.1e6, f), (2.3e6, f + 0.2e6), (3.6e6, f - 0.4e6), (0.5e6, f + 0.3e6), (4.6e6, f + 0.5e6)][int(rng.integers(6))]
+        rows.append((np.floor((c - w / 2) / BIN) * BIN, np.ceil((c + w / 2) / BIN) * BIN, a / FS, len(y) / FS + (0.007 if rng.random() < 0.1 else 0.0)))
+        slot += int(rng.integers(5, 14))
+    return (x + noise(rng, len(x), 0.01 * FS / 1e6)).astype(np.complex64) / 30.0, rows
+
+
+@pytest.mark.parametrize("mode", ["frequency", "time_only"])
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_an_id_more_that_is_found_nowhere_changes_no_entry_and_no_box(library, bluetooth_only, backend, mode, monkeypatch):
+    """Bluetooth BR/EDR only. The library without wave 3H's three ids, with them, and with them in every record of the band: the same entries and the same boxes, best guesses and open ones included."""
+    monkeypatch.setenv("NACW_BACKEND", backend)
+    fr = cut_frames(bluetooth_only[0], FS, FC, bluetooth_only[1], mode)
+
+    def said(lib):
+        lp, _ = play(lib, fr)
+        lp.changes()
+        es = lp.live.ledger.entries.values()
+        return ([(e.eid, e.waveform_id, e.level, e.label, e.channel, e.detections, e.state) for e in es], [(y.label, y.level, y.basis, y.waveform, y.contains) for y in lp.labels.values()]), lp
+    ref, _ = said(without(library, WAVE_3H))
+    assert sum(e[1] == "bluetooth_classic" and e[2] == Level.CONFIRMED for e in ref[0]) >= 4 and {e[1] for e in ref[0]} <= {"", "bluetooth_classic"}
+    for lib in (library, everywhere(library, WAVE_3H)):
+        got, lp = said(lib)
+        assert got == ref
+        assert {c.waveform for c in lp.live._chan.values() if c.n} >= {"nordic_esb_2g4_gfsk"}      # it was looked for
