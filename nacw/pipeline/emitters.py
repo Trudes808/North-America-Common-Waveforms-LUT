@@ -69,11 +69,12 @@ PULSED = {"mode_s_adsb_1090": (1090e6,), "ssr_mode_ac_reply_1090": (1090e6,), "s
           "dme": tuple(float(f) for f in range(962_000_000, 1_213_000_001, 1_000_000))}      # microseconds now and then on fixed channels (_pulsed)
 PULSED["landis_gyr_gridstream_900"] = tuple(902.1e6 + 100e3 * k for k in range(259))      # no pulses: frames of 10 to 100 ms on hop channels, each channel seldom (wave 3G)
 PULSED["uhf_rfid_gen2_reader_900"] = tuple(902.75e6 + 500e3 * k for k in range(50))       # a reader stays up to 0.4 s on a channel: any box over it will do
+PULSED["vhf_dsc_ch70"] = (156.525e6,)          # no pulses: calls of half a second, a few an hour, on one channel
 UNBOXED = {"landis_gyr_gridstream_900"}      # ... and often no box is drawn on one: every channel is searched once the look has any box in the band
 PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
 ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
 BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
-        "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3,
+        "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3, "vhf_dsc_ch70": 16e3,
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "mode_s_adsb_1090": 2.6e6,
         "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
 CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6, "atsc3_tv": 5.8e6}      # the box width handed to the stages (else BAND)

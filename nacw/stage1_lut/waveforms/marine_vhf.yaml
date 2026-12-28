@@ -23,6 +23,7 @@ variants:
   - {id: voice, suffix: voice, descriptor: {modulation: [fm]}}
   - {id: dsc, suffix: DSC, descriptor: {symbol_rate_hz: [{value: 1200.0, tol: 0.03}]}}
 requires: [bandwidth]
+waveforms: [vhf_dsc_ch70]              # calls of about half a second on channel 70, 156.525 MHz (ITU-R M.493-16); voice on the other channels has no signature of its own
 notes: Weather broadcasts on NWR frequencies are a separate entry (noaa_weather_radio).
 
 synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 4.0e3, ptt: true}
