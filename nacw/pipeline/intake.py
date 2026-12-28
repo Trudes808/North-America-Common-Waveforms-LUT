@@ -79,7 +79,7 @@ class Channel:
     done: bool = False                                     # confirmed, or the windows are used up
     waiting: set = field(default_factory=set)              # sighted entries (and the channel's own, waiting to confirm)
     last: object = None                                    # the newest detection whose geometry admits it
-    asked: deque = field(default_factory=lambda: deque(maxlen=ASKED_MAX))       # (stream time, detection) of the boxes that asked, one per frame (_sweep_asked)
+    asked: deque = field(default_factory=lambda: deque(maxlen=ASKED_MAX))       # (stream time, detection) of the boxes that asked, one per frame (_sweep_window)
     evidence: object = None                                # LE data: what its searches found so far (pipeline.accumulate)
     packets: list = field(default_factory=list)            # wide channels: (t0, t1) of the packets found, stream time
 
