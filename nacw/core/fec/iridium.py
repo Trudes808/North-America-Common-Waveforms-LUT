@@ -76,12 +76,17 @@ def number(bits) -> int:
     return int("".join(str(int(b)) for b in bits), 2)
 
 
+def says_nothing(words: list) -> bool:
+    """Whether every one of the words, as mended, is all zeros or all ones: both are words of the code, and a constant with a wrong bit or two (which `dull` lets through) is mended into one."""
+    return all(w.min() == w.max() for w in words)
+
+
 def ring_alert(changes):
     """{satellite, beam, bits, mended} of a ring alert's first 48 symbols, or None. The places in it are not returned."""
     if len(changes) < 48 or dull(changes[:48]):
         return None
     got = words(changes[:48], 3)
-    if got is None or not got[0][0][:21].any():
+    if got is None or not got[0][0][:21].any() or says_nothing(got[0]):
         return None
     a = got[0][0]
     return {"satellite": number(a[:7]), "beam": number(a[7:13]), "bits": got[2], "mended": got[1]}
@@ -95,7 +100,7 @@ def broadcast(changes):
     if remainder(h, HEAD):
         return None
     got = words(changes[3:35], 2)
-    if got is None or not got[0][0][:21].any():
+    if got is None or not got[0][0][:21].any() or says_nothing(got[0]):
         return None
     a, out = got[0][0], {"bits": 4.0 + got[2], "mended": got[1]}
     if not h.any():
