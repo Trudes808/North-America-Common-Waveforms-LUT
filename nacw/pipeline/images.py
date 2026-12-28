@@ -38,10 +38,12 @@ overlap in time: is it one signal, and is the second much weaker?
     a keyed waveform that did not pass (a product near the noise) is asked for SAME_FRAME, and only where the two began together. A
     waveform with a strong carrier (ACARS, an RFID reader) shows a line whatever it says, and has no answer (CARRIER). Nor have the waveforms that are on all the
     time (emitters.ALWAYS): the carriers of one site send the same reference signals on purpose.
-  * Much weaker, but not by an image's 20 dB: mixing with two carriers of like level gives 19 to 25 dB where both arms are clipped at 0.6 of their peak and 11 to 13 dB at 0.3, so MIXED_DB; clipping of
-    the message alone gives less, a hard limiter's product of order m being 20 log10 |m| dB down (-3: 9.5 dB, measured 10.3 to 37.7 from hard to slight clipping). So at the
-    places where clipping of the two arms puts the message itself, fc + m (f - fc) for m = -3, 5, -7, 9 folded into the band, that is the margin (`margin_of`), and the
-    phase of the message times m is looked for as well. At the mirrored place it stays an image's MARGIN_DB. One frame at like power on two channels stays two finds: some senders do that.
+  * Much weaker: MARGIN_DB, as an image. Clipping of the message alone gives less than that, a hard limiter's product of order m being 20 log10 |m| dB down (-3: 9.5 dB,
+    measured 10.3 to 37.7 from hard to slight clipping). So at the places where clipping of the two arms puts the message itself, fc + m (f - fc) for m = -3, 5, -7, 9 folded
+    into the band, that is the margin (`margin_of`), and the phase of the message times m is looked for as well. Mixing with two carriers of like level gives 21 to 26 dB
+    where both arms are clipped at 0.6 of their peak; at 0.3 it gives 10 to 13 dB, and that stays: channels of one site send one frame at one time by themselves (a recorded
+    P25 site: 6.5 ms on three channels, 4 to 11.5 dB apart).
+  * In step: where the recording decides, IN_STEP of the frames the two channels send at one time are one signal. A product copies all of them.
 
 Alone, a clipped message decodes at such a place when it is keyed on and off, or is O-QPSK (its phase steps of a quarter turn times -3 are steps of a quarter turn); mixed
 with two other strong carriers any narrow waveform does, at f + a - b. The strongest find is the message; its evidence names the products (`note`).
@@ -73,7 +75,7 @@ MIN_FFT, MAX_FFT, PLACES = 1024, 1 << 20, 4        # one transform holds a packe
 BATCH_SAMPLES = 1 << 24
 SAME_SIGNAL, CARRIER = 0.7, 0.6    # line_share of two finds that are one signal; more of the message's own power in one line than this: no answer
 SAME_FRAME = 0.5              # ... of two finds of a KEYED waveform that began together, one of which did not pass its check
-MIXED_DB = 10.0               # a product of mixing is this much weaker than its message at least
+IN_STEP = 0.5                 # of the frames two channels send at one time, that must be one signal
 ORDERS, LIMITER_DB = (-3, 5, -7, 9), 1.0           # what clipping of each arm makes of a tone; so much less than a hard limiter's level is allowed for
 SAME_START_S = 1e-4           # two finds of one frame begin together (27 of 27: within 36 us, a chip of the slowest)
 KEYED = ("neptune_r900", "itron_idm", "itron_ert")      # Event.group of a frame that passed its check is a key of the frame's bits
@@ -383,9 +385,7 @@ def order_at(a: float, b: float, rate: float, width: float) -> int:
 
 def margin_of(m: int) -> float:
     """How much weaker than its message a product of order m is at least (at the mirrored place: what an image is)."""
-    if m == -1:
-        return MARGIN_DB
-    return min(MIXED_DB, 20 * math.log10(abs(m)) - LIMITER_DB) if m else MIXED_DB
+    return min(MARGIN_DB, 20 * math.log10(abs(m)) - LIMITER_DB) if m in ORDERS else MARGIN_DB
 
 
 def _together(finds: list[Find]) -> list[tuple[int, int]]:
@@ -434,14 +434,16 @@ def find_products(iq, finds: list[Find]) -> list[Copy]:
         some = ps if FIRST_BT / w <= LONG_S or len(ps) <= FEW else [ps[int(n)] for n in np.linspace(0, len(ps) - 1, FEW)]
         now += [(c, p) for p in some]
         later[c] = [p for p in ps if p not in set(some)] if len(some) < len(ps) else []
-    of_pair = {p: c for c, p in now}
+    of_pair = {p: c for c, ps in asked.items() for p in ps}
 
     def good(got, whole=True):                                # (asked first of the middle of the frame; a steady tone there has no answer yet)
         return [x for x in got if (not whole if x[1][1] is None else x[1][1] >= (SAME_FRAME if finds[x[0][0]].waveform in KEYED else SAME_SIGNAL))]
     first = [p for p, _ in good(ask([p for _, p in now], False), False)]
     first += [p for p, _ in good(ask([p for c in dict.fromkeys(of_pair[p] for p in first) for p in later[c]], False), False)]
     best: dict[int, tuple] = {}
-    for (i, j), (db, share) in ask(keyed, True) + good(ask(first, True)):
+    same = good(ask(first, True))
+    hits = Counter(of_pair[p] for p, _ in same)
+    for (i, j), (db, share) in ask(keyed, True) + [x for x in same if hits[of_pair[x[0]]] >= IN_STEP * len(asked[of_pair[x[0]]])]:
         strong, weak = (i, j) if db < 0 else (j, i)
         if weak not in best or abs(db) > best[weak][0]:        # the strongest of them is the message
             best[weak] = (abs(db), strong, share)

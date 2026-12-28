@@ -337,7 +337,7 @@ def test_what_mixing_copies_is_taken_whatever_the_waveform(tmp_path):
 def test_the_margins_of_products():
     at = lambda a, b: im.order_at(a, b, 8e6, 100e3)                                   # noqa: E731
     assert [at(0.5e6, b) for b in (-1.5e6, 2.5e6, -3.5e6, -3.5e6 + 30e3, 1.5e6)] == [-3, 5, -7, -7, 0] and at(1.5e6, 3.5e6) == -3      # -4.5 MHz folded
-    assert im.margin_of(0) == im.MIXED_DB == im.margin_of(5) and 8.5 < im.margin_of(-3) < 8.6
+    assert im.margin_of(0) == im.MARGIN_DB and 12.9 < im.margin_of(5) < 13 and 8.5 < im.margin_of(-3) < 8.6
     assert at(0.5e6, -0.5e6) == -1 and im.margin_of(-1) == im.MARGIN_DB
 
 
@@ -355,6 +355,17 @@ def test_file_mode_shows_one_emitter_for_a_clipped_message(tmp_path, library, fc
     _, _, found = file_mode(cap, library)
     assert [(e.waveform, round(e.fc / 1e6, 2), e.level) for e in found] == [("neptune_r900", round(f0 / 1e6, 2), Level.CONFIRMED)]
     assert "the receiver's products of it were seen at" in found[0].row("scene", 0, [])["verified_by"] and cap["box_stats"]["copies"]["product:neptune_r900"] >= 1
+
+
+def test_one_frame_of_many_sent_by_two_channels_at_once(tmp_path):
+    """A site sends the same short frame on two channels now and then (seen on a recorded P25 site): the weaker channel's other frames are its own. A product copies all."""
+    fs, fc, bw, T = 2e6, 853e6, 12.5e3, 0.02
+    y, z = (message("p25_phase1", k, fs, 0.2)[: int(4 * T * fs)] for k in (1, 2))
+    part = np.arange(len(y)) < T * fs
+    ev = [Event((k + 0.1) * T, (k + 0.9) * T, fc + f - bw / 2, fc + f + bw / 2) for k in range(4) for f in (3e5, -5e5)]
+    for weak, n in ((np.where(part, y, z), 0), (y, 4)):
+        iq = held_in_memory(tmp_path, moved(y, 3e5, fs) + 10 ** (-25 / 20) * moved(weak, -5e5, fs), fs, fc, bw)
+        assert len(im.find_images(iq, [result("p25_phase1", *ev)])) == n
 
 
 def test_a_found_emitter_that_rests_on_products_in_part(library):
