@@ -105,6 +105,7 @@ And of wave 3E:
 | `lmr_analog_nbfm` | seconds keyed, deviation, CTCSS tone or DCS code | audio |
 | `aprs_ax25_1200` | frames, reports by class, hops asked and used | call signs, positions, texts |
 | `mdc1200` | bursts by kind of operation | the unit number |
+| `vhf_dsc_ch70` (2026-12-27) | calls by kind of format specifier, lengths | identities of vessels and coast stations, positions, times, every other field |
 | `ais` | messages by type, stations by class | the station's identity, position, contents |
 | `ysf_c4fm` | frames by type, call mode, data type, deviation, route | call signs, the squelch code (a group number) |
 | `dstar` | headers read, through a repeater or not, emergency, kinds of slow data | call signs, texts, positions |

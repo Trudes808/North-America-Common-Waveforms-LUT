@@ -1432,8 +1432,8 @@ waveforms:
       fm_tones_hz: [1300, 2100]
       ofdm: null
       spreading: null
-      timing: {burst_ms: 500, duty: null, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null,
-               notes: "20-bit dot pattern + phasing + call; DX/RX time-diversity interval 33 1/3 ms; a distress alert is about 0.5 s (derived) and is repeated (M.541)"}
+      timing: {burst_ms: [450, 535], duty: null, frame_ms: null, slot_ms: null, superframe_ms: null, hop: null,
+               notes: "20-bit dot pattern + phasing + call; DX/RX time-diversity interval 33 1/3 ms; derived from Tables A1-4.1 to A1-4.8 and Figure A1-1: 540 bits (450 ms) with 14 characters between format specifier and EOS (distress, all ships), 640 bits (533 ms) with 19 (individual, group); a distress alert may follow itself without a gap (11.1)"}
       spectral_marks: ["FM carrier with 1300 / 2100 Hz audio tones", "1200 bit/s AFSK line in the FM-demodulated audio"]
       emission_designator: "16K0G2B (ITU convention for VHF DSC); 47 CFR 80.205 lists 16K0F2B / 16K0G1D / 16K0F1D for radioprinter and data in 156-162 MHz"
     verify:
@@ -1444,7 +1444,7 @@ waveforms:
            position: "RX positions, consecutive, marking the start of the format specifier", period_ms: null}
       matched_filter: "after FM demodulation and de-emphasis: two-tone (1300 / 2100 Hz) non-coherent FSK correlators over 1/1200 s bits"
       known_structure: ["10-bit characters: 7 information bits sent LSB first + 3 check bits = binary count of B (0) elements in the 7 information bits, sent MSB first (M.493 Annex 1 1.1)",
-                        "time diversity: every character except phasing is sent twice, DX then RX 4 characters later",
+                        "time diversity: every character except phasing is sent twice, the RX copy five places behind its DX, four other characters between them (33 1/3 ms from the end of one to the start of the other)",
                         "phasing achieved on any 2 DX + 1 RX, 2 RX + 1 DX or 3 RX correct in position",
                         "format specifier sent twice: 112 distress, 116 all ships, 114 group, 120 individual, 102 geographic area, 123 individual semi-automatic / automatic",
                         "end of sequence sent 3 times DX + once RX: 117 acknowledge RQ, 122 acknowledge BQ, 127 other",
@@ -1452,17 +1452,17 @@ waveforms:
       measurable: ["1200 bit/s +- 30 ppm", "audio tones 1300 / 2100 Hz +- 10 Hz", "every character passes the B-count check", "DX/RX copies agree", "ECC vertical parity matches"]
     demod:
       chain: "channelize 25 kHz at 156.525 MHz -> FM discriminator -> de-emphasis -> 1300 / 2100 Hz FSK demod at 1200 bit/s -> bit sync on dot pattern -> phasing-character search (all bits examined) -> 10-bit character check -> DX/RX diversity combine -> format / category / address / telecommand decode -> ECC check"
-      integrity: ["per-character 3-bit B-count check (detects all odd and many even errors)", "DX / RX time-diversity copies", "error-check character (ECC): each of 7 information bits = even vertical parity (modulo-2 sum) over all information characters, counting one format specifier and one EOS, excluding phasing and RX copies"]
+      integrity: ["per-character 3-bit B-count check (detects all odd and many even errors)", "DX / RX time-diversity copies", "error-check character (ECC): each of 7 information bits = even vertical parity (modulo-2 sum) over all information characters, counting one format specifier and one EOS, excluding phasing and RX copies", "built (nacw/core/fec/dsc.py): 3 bits a different character + 7 of the ECC, 40 to 70 bits a call; the second copy counts for nothing"]
       open_fields: ["format specifier", "addressed MMSI (individual / group) or geographic area", "category (100 routine, 108 safety, 110 urgency, 112 distress)", "self-ID MMSI (10 digits, last digit 0 for ship MMSIs)", "telecommands (mode / channel)", "working channel or frequency", "distress: nature of distress, position (quadrant + degrees / minutes), UTC time", "position replies and M.821 expansion (enhanced position resolution)"]
       encryption: "None; DSC is entirely in clear."
-      min_snr_db: 10                 # estimate for FM + AFSK at 1200 bit/s; time diversity lowers it
+      min_snr_db: 6                  # in 16 kHz, on the library's own test transmitter: 96 of 100 calls confirmed at 6 dB, 100 at 7 dB; not measured on air
       min_capture_ms: 600
       complexity: low
     references_impl: ["https://github.com/f4exb/sdrangel (plugins/channelrx/demoddsc)", "YaDDNet / DSC decoder (YaDD)"]
     sources:
       - {url: "https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.493-16-202312-I!!PDF-E.pdf", supports: "10-bit code Table A1-1 (all symbol patterns quoted), Y/B mapping, check-bit rule, time diversity 33 1/3 / 400 ms, VHF 1300 / 2100 Hz subcarrier, 1200 bit/s, index 2.0, dot pattern 20 / 200 bits, phasing symbols 125 and 111-104, format specifiers, EOS 117 / 122 / 127, ECC rule, nature-of-distress codes (Table A1-3)"}
       - {url: "https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=80", supports: "80.359 DSC frequencies; 80.373(f) ch 70 = 156.525 MHz DSC"}
-    unverified: ["timing.burst_ms (derived from message length, not stated)", "deviation_hz (derived from index 2.0)", "emission_designator", "Rescue 21 ch 70 coverage (Wikipedia only: https://en.wikipedia.org/wiki/Rescue_21)", "references_impl file paths", "min_snr_db"]
+    unverified: ["timing.burst_ms (derived from message length, not stated; longer relays and position replies exist)", "deviation_hz (derived from index 2.0)", "emission_designator", "Rescue 21 ch 70 coverage (Wikipedia only: https://en.wikipedia.org/wiki/Rescue_21)", "references_impl file paths", "min_snr_db"]
     notes: "The library's marine_vhf source string ('1700 +-400 Hz subcarrier') is consistent with M.493. MOB devices (AMRD Group A, MMSI 972xxxxxx) send DSC distress alerts on ch 70 plus AIS bursts; check M.2135 for their DSC call sequence."
 
   - id: marine_vhf

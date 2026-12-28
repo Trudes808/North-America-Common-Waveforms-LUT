@@ -76,7 +76,7 @@ def test_calls_at_several_rates_and_off_the_centre(fs):
 
 
 def test_sensitivity():
-    """SNR in 16 kHz: verified in every call at 5 dB, confirmed in 9 of 10 at 7 dB (100 calls: 100 and 100 at 7 dB, 99 at 5 dB)."""
+    """SNR in 16 kHz: verified in every call at 5 dB, confirmed in 9 of 10 at 7 dB (of 100 calls: 100 at 7 dB, 96 at 6, 99 at 5, 84 at 4)."""
     for snr, least in ((7.0, 18), (5.0, 0)):
         n = 0
         for seed in range(20):
