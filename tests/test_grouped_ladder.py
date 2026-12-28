@@ -163,7 +163,7 @@ def _close(r1, r2):
                                  "ieee802154_oqpsk", "lora_us915", "zwave_908", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", "nordic_esb_2g4_gfsk", "bluetooth_le_ext_adv", "microwave_oven", "acars_vhf", "air_band_voice", "dme",
                                  "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "vdl2_136975", "uat_978_ground_uplink",
                                  "p25_phase1_lsm", "lmr_analog_nbfm", "aprs_ax25_1200", "mdc1200", "ais", "ysf_c4fm", "dstar",
-                                 "dji_ocusync_link", "dji_ocusync_uplink", "dji_droneid_ocusync", "dji_lightbridge_link", "dji_lightbridge_uplink", "wifi_ofdm_5mhz", "expresslrs_2g4", "expresslrs_900", "radiosonde_rs41", "radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6"])
+                                 "dji_ocusync_link", "dji_ocusync_uplink", "dji_droneid_ocusync", "dji_lightbridge_link", "dji_lightbridge_uplink", "wifi_ofdm_5mhz", "expresslrs_2g4", "expresslrs_900", "radiosonde_rs41", "radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "vhf_dsc_ch70"])
 def test_run_stages_many_on_the_device_equals_each_emission_alone(wid):
     """Phase 8F3: on the device engine one many-emission call (native batches of the broadcast and, phase 8F5/6,
     the narrowband waveforms) gives each

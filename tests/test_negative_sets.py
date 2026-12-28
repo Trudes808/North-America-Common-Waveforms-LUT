@@ -141,6 +141,8 @@ HARD_LIMITS = {
 }
 # (target, source, SNR, trials of the audit): the first ones that verified before phase 17V, with bounds down to 10^-24053
 HARD_FAST = [
+    # digital selective calling: tones, sweeps and voice under the discriminator, and noise repeated every 20 bits, as the phasing's own first character is
+    ("vhf_dsc_ch70", "periodic noise", 10.0, (0, 1, 2, 3)), ("vhf_dsc_ch70", "analogue FM", 30.0, (0, 1, 2)), ("vhf_dsc_ch70", "chirp", 30.0, (0, 1)), ("vhf_dsc_ch70", "GFSK", 30.0, (0, 1)),
     ("nr_ul", "spread-spectrum clock", 30.0, (8, 15, 16)), ("nr_ul", "spread-spectrum clock", 10.0, (1, 3, 4)), ("nr_ul", "spur comb", 30.0, (4, 15, 19)),
     ("nr_ul", "constant", 10.0, (5, 10)), ("fm_broadcast", "periodic noise", 10.0, (0, 2, 3, 9)), ("fm_broadcast", "chirp", 10.0, (34,)),
     ("fm_broadcast", "spread-spectrum clock", 30.0, (37,)), ("dmr", "GFSK", 30.0, (7, 12, 19, 38, 39)), ("dmr", "GFSK", 10.0, (4, 34, 43)),
@@ -194,7 +196,9 @@ HARD_FAST = [
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
-FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81, 168, 325)), ("nxdn", "dmr", (0, 1, 2)), ("nxdn", "p25_phase1", (0, 1, 2)),
+FAMILY_FAST = [("vhf_dsc_ch70", "ais", (0, 1)), ("ais", "vhf_dsc_ch70", (0, 1)), ("vhf_dsc_ch70", "lmr_analog_nbfm", (0, 1, 2)), ("lmr_analog_nbfm", "vhf_dsc_ch70", (0, 1, 2)), ("vhf_dsc_ch70", "aprs_ax25_1200", (0, 1)),
+               ("aprs_ax25_1200", "vhf_dsc_ch70", (0, 1)), ("vhf_dsc_ch70", "mdc1200", (0, 1)), ("mdc1200", "vhf_dsc_ch70", (0, 1)), ("noaa_weather_radio", "vhf_dsc_ch70", (0, 1)),      # marine channel 70
+               ("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81, 168, 325)), ("nxdn", "dmr", (0, 1, 2)), ("nxdn", "p25_phase1", (0, 1, 2)),
                ("nxdn", "p25_phase2_tdma_outbound", (0, 1)), ("p25_phase2_tdma_outbound", "p25_phase1", (0, 1, 2)), ("p25_phase2_tdma_outbound", "nxdn", (0, 1)),
                ("p25_phase1", "p25_phase2_tdma_outbound", (0, 1)), ("dmr", "p25_phase2_tdma_outbound", (0, 1)), ("zwave_908", "wisun_sun_fsk_900", (0, 1)),
                ("wisun_sun_fsk_900", "zwave_908", (0, 1)), ("zwave_908", "ism900_fhss_beacon_a", (0,)), ("wisun_sun_fsk_900", "ism900_fhss_beacon_a", (0,)),
