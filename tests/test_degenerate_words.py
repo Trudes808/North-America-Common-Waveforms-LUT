@@ -15,6 +15,8 @@ ALLOWED names the pairs where the signal is what the waveform is, with the reaso
 cases are expected failures (strict: a fix must take its line out).
 
   REPEATED  one good frame sent again and again, for the waveforms whose single check is too short to confirm: copies are no further checks.
+  COPIES    the same where one frame confirms by itself: the figure must not rise with the copies.
+  CONSTANT  frames of zeros or of ones with a right check behind them: nothing may confirm.
   BARE      the checks themselves on five words without information (which of them hold), before any refusal.
 
 NACW_DEGENERATE_LOG=<file> appends one JSON line per signal (level, bound, bits); no content of any kind.
@@ -844,6 +846,40 @@ def test_copies_add_nothing(wid, signal, monkeypatch):
 WORDS = {"zeros": (0,), "ones": (1,), "octet": (1, 0, 1, 0, 0, 1, 0, 1), "alternating": (0, 1), "three bits": (0, 1, 1)}
 
 
+def _bare_checks_new(B, O, M) -> dict:
+    """Those of the ids of waves 3H and 3J and of the burst (2026-12-28)."""
+    from nacw.core.dsp import ca_code, galileo_code, glonass_code
+    from nacw.core.fec import ccsds, dfm, dsc, edacs, imet, iridium, r900, rs41, smartnet
+    from nacw.core.fec.crc import crc16_ccitt_false, crc16_poly
+    from nacw.core.uas import droneid
+    from nacw.stage3_demod.waveforms import itron_idm, sensor_telemetry_433 as sensor
+    fives = lambda w: B(w, 105).reshape(21, 5) @ np.array([16, 8, 4, 2, 1])                                # noqa: E731
+    return {
+        "C-V2X control CRC-16": lambda w: crc16_poly(M(w, 4), 0x1021, 0) == int.from_bytes(M(w, 6)[4:], "big"),
+        "DroneID CRC-24A": lambda w: int(droneid.crc24a(B(w, droneid.K)[None])[0]) == 0,
+        "DroneID CRC-16": lambda w: any(droneid.crc16(M(w, n)[:-2]) == int.from_bytes(M(w, n)[-2:], "little") for n in range(5, 173)),
+        "EDACS BCH": lambda w: bool((B(w, 28).astype(int) @ edacs.CHECK % 2 == B(w, 40)[28:]).all()),
+        "SmartNet word": lambda w: bool(smartnet.decode(B(w, 76)[None])[1][0]),
+        "Iridium BCH and parity": lambda w: iridium.word(B(w, 32))[0] is not None and iridium.word(B(w, 32))[1] == 0,
+        "ERT interval packet": lambda w: itron_idm.checks(M(w, 92)),
+        "R900 Reed-Solomon": lambda w: bool(r900.passes(fives(w))),
+        "CCSDS Reed-Solomon": lambda w: int(ccsds.correct(np.frombuffer(M(w, 255), np.uint8)[None])[1][0]) == 0,
+        "RS41 Reed-Solomon": lambda w: int(rs41._RS.decode(np.frombuffer(M(w, 255), np.uint8)[None])[1][0]) == 0,
+        "RS41 block CRC-16": lambda w: any(crc16_ccitt_false(O(w, n)[:-2]) == int.from_bytes(O(w, n)[-2:], "little") for n in range(6, 92)),
+        "iMet CRC-16": lambda w: any(crc16_ccitt_false(O(w, n), init=0x1D0F) == 0 for n in range(8, 40)),
+        "DFM Hamming": lambda w: bool((np.asarray(B(w, 280))[dfm._ORDER].reshape(-1, 8)[:, None] == dfm.CODE[None]).all(axis=2).any(axis=1).all()),
+        "DSC characters": lambda w: bool((dsc.symbols(B(w, 200).reshape(-1, 10)) >= 0).all()),
+        "Galileo CRC-24": lambda w: bool(galileo_code.crc_ok(B(w, 220))),
+        "GLONASS string": lambda w: bool(glonass_code.string_checks(B(w, 85)).all()),
+        "GPS parity": lambda w: bool(ca_code.word_checks(B(w, 92))[0].all()),
+        "Z-Wave Long Range CRC-16": lambda w: any(crc16_poly(M(w, n)[:-2], 0x1021, 0x1D0F) == int.from_bytes(M(w, n)[-2:], "big") for n in range(14, 193)),
+        "AcuRite sum": lambda w: any(sum(M(w, n)[:-1]) & 0xFF == M(w, n)[-1] for n in set(sensor.ACURITE_OCTETS.values())),
+        "La Crosse digest": lambda w: sensor.digest(M(w, 4)) == M(w, 5)[4],
+        "La Crosse CRC-8": lambda w: sensor.poly_remainder(B(w, 64).tolist(), sensor.TX141_POLY, 8) == 0,
+        "Inkbird CRC-16": lambda w: sensor.crc16_reflected(M(w, 13)) == int.from_bytes(M(w, 15)[13:], "little"),
+    }
+
+
 def _bare_checks() -> dict:
     """{check: (word -> does it hold)}, WITHOUT the refusals the demodulators put around it: which checks hold for nothing. Octet checks at every length a frame can have."""
     from nacw.core.atsc3 import l1
@@ -912,6 +948,7 @@ def _bare_checks() -> dict:
         "System Fusion FICH": lambda w: bool(ysf.crc_ok(B(w, 48)[None])[0]),
         "Z-Wave checksum": lambda w: any(zwave_908.check("R1", M(w, n))[0] for n in range(9, 64)),
         "Z-Wave CRC-16": lambda w: any(zwave_908.check("R3", M(w, n))[0] for n in range(11, 170)),
+        **_bare_checks_new(B, O, M),
     }
 
 
@@ -936,6 +973,21 @@ HOLDS = {
     "P25 Reed-Solomon": ("zeros",),
     "UAT Reed-Solomon": ("zeros",),
     "Z-Wave checksum": ("ones",),
+    # 2026-12-28; the RS41's code is not what confirms it (its blocks' CRC-16 is), DroneID's zeros fail its second check
+    "C-V2X control CRC-16": ("zeros",),
+    "DroneID CRC-24A": ("zeros",),
+    "EDACS BCH": ("zeros",),
+    "Iridium BCH and parity": ("zeros", "ones"),
+    "R900 Reed-Solomon": ("zeros",),
+    "CCSDS Reed-Solomon": ("zeros", "ones", "octet", "alternating", "three bits"),
+    "RS41 Reed-Solomon": ("zeros", "three bits"),
+    "DFM Hamming": ("zeros", "ones", "alternating"),
+    "Galileo CRC-24": ("zeros",),
+    "GLONASS string": ("zeros",),
+    "GPS parity": ("zeros", "ones"),
+    "AcuRite sum": ("zeros",),
+    "La Crosse digest": ("zeros",),
+    "La Crosse CRC-8": ("zeros",),
 }
 
 
