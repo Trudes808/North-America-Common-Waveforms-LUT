@@ -51,6 +51,8 @@ ADDED_SINCE_FREEZE = {
     "dsrc_80211p": "burst of 2026-12-27: clause 17 OFDM at half clock, 5850-5925 MHz",
     "public_safety_4940": "burst of 2026-12-27: clause 17 OFDM at half clock, 4940-4990 MHz",
     "lte_laa_b46": "burst of 2026-12-27: LTE licensed-assisted access in the sub-bands of band 46 that laa_5g does not hold",
+    "glonass_l1": "burst of 2026-12-27: the GLONASS L1 carriers, under the noise (glonass_l1of)",
+    "galileo_e1": "burst of 2026-12-27: the Galileo E1 open service, under the noise (galileo_e1_os)",
 }
 # no waveform: pipeline.artefacts names the first two, pipeline.images the third, pipeline.leftovers the fourth
 ARTEFACTS = {"receiver_clock_line": "receiver_artifact", "receiver_image": "receiver_artifact", "clock_interference": "unintentional_emitter", "pulses_3450": "unknown"}

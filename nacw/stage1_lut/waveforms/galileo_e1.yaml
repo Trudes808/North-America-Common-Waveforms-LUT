@@ -1,0 +1,25 @@
+id: galileo_e1
+new: true
+label: Galileo_E1
+name: Galileo E1 open service (1575.42 MHz, main lobes 4.092 MHz) - below the noise floor, not detectable by an energy detector
+service: satellite
+tier: C
+
+freq_ranges_hz: [[1573.374e6, 1577.466e6]]
+band_exclusive: true
+channel_centers_hz: [1575.42e6]
+bandwidth_hz: {min: 3.6e6, nominal: 4.092e6, max: 24.552e6}
+
+temporal: continuous
+iq_signature: flat_top
+descriptor:
+  modulation: [noise, psk]
+  envelope: gaussian
+  symbol_rate_hz: [{value: 1.023e6, tol: 0.02, note: chip rate (not measurable below the floor)}]
+requires: [channels, bandwidth, temporal]
+waveforms: [galileo_e1_os]             # found by code correlation under the noise, without a box (pipeline.emitters BURIED); a box here is something else
+notes: Any energy here is interference or a repeater. The same carrier as GPS L1; the codes tell them apart.
+
+sweep: {default: false, antenna_group: high, centers_hz: [1575.42e6], rates_hz: [10.0e6], gain_start_db: 60}
+
+source: "Galileo Open Service Signal-In-Space ICD, issue 2.2 (November 2025): Table 2 (1575.42 MHz), Table 3 (24.552 MHz reference bandwidth), Table 10 (1.023 Mchip/s, sub-carriers 1.023 and 6.138 MHz), 3.6.1 (codes 1 to 36)"

@@ -79,6 +79,24 @@ def spectra(prns: tuple[int, ...], xp):
     return device_const(("ca_code", prns), lambda: _spectra_host(prns))
 
 
+@dataclass(frozen=True)
+class Family:
+    """What acquire, power_share and prompts need to know of a code family (other navigation signals bring their own: gnss_codes)."""
+
+    spectra: object                   # (ids, xp) -> (len(ids), per) spectrum lines of each code, unit energy
+    per: int = PER_MS                 # samples a code period
+    ms: int = 1                       # code period
+    carrier: float = L1_HZ            # the carrier the code's Doppler goes with
+    alone: bool = False               # few codes at once: the spread over the code phases is taken without the strongest cell, which would be a good part of it
+
+    @property
+    def rate(self) -> float:
+        return self.per / self.ms * 1e3
+
+
+CA = Family(spectra)
+
+
 # ------------------------------------------------------------------------------------------------ acquisition
 def to_rate(iq, fs: float, ms: int, start: int = 0):
     """`ms` milliseconds of iq from sample `start` on at about RATE: (samples, the rate they really have)."""
@@ -139,26 +157,27 @@ def _levelled(X, xp):
     return X * w.reshape(a.shape).astype(xp.float32)
 
 
-def acquire(x, rate: float, prns: tuple[int, ...], coherent_ms: int, span_hz: float) -> Acquired:
+def acquire(x, rate: float, prns: tuple[int, ...], coherent_ms: int, span_hz: float, fam: Family = CA) -> Acquired:
     """Every code x Doppler (bins 1/(2T) apart within +-span_hz) x code phase over x, whole blocks of coherent_ms at `rate` (to_rate)."""
     xp, F = xp_of(x), fft_of(x)
-    T, L = coherent_ms, coherent_ms * PER_MS
+    per, T, s_ = fam.per, coherent_ms // fam.ms, coherent_ms * 1e-3            # samples a code period, code periods and seconds a block
+    L = T * per
     M = len(x) // L
     X = _levelled(F.fft(x[: M * L].reshape(M, L), axis=-1), xp)
-    D = int(round(span_hz * T * 1e-3))
+    D = int(round(span_hz * s_))
     d = np.arange(-D, D + 2)                                         # one more, for the last half bin
-    k = np.fft.fftfreq(PER_MS, 1 / PER_MS).astype(np.int64)
+    k = np.fft.fftfreq(per, 1 / per).astype(np.int64)
     idx = xp.asarray((k[None, :] * T + d[:, None]) % L)
-    C = spectra(prns, xp)
+    C = fam.spectra(prns, xp)
     C2 = xp.abs(C) ** 2
-    slip = (d / (T * 1e-3)) / L1_HZ + (RATE / rate - 1.0)            # how much faster than its nominal rate the code runs
+    slip = (d / s_) / fam.carrier + (fam.rate / rate - 1.0)            # how much faster than its nominal rate the code runs
     P, nd = len(prns), len(d) - 1
-    S, squares = xp.zeros((P, 2 * nd, PER_MS), dtype=xp.float32), xp.zeros(2 * nd, dtype=xp.float64)
+    S, squares = xp.zeros((P, 2 * nd, per), dtype=xp.float32), xp.zeros(2 * nd, dtype=xp.float64)
     step = nd if on_gpu(x) else 4                                    # (the host: one pass of the transforms stays in its cache)
     kx, Cc = xp.asarray(k, dtype=xp.float32), xp.conj(C)[:, None, :]
     for a in range(0, nd, step):
         b = min(a + step, nd)
-        buf, sq = xp.empty((P, b - a + 1, PER_MS), dtype=xp.complex64), xp.empty((P, b - a, PER_MS), dtype=xp.float32)
+        buf, sq = xp.empty((P, b - a + 1, per), dtype=xp.complex64), xp.empty((P, b - a, per), dtype=xp.float32)
         for m in range(M):
             turn = xp.asarray(slip[a: b + 1] * m * T, dtype=xp.float32)
             z = X[m][idx[a: b + 1]] * xp.exp(-2j * np.pi * turn[:, None] * kx[None, :]).astype(xp.complex64)
@@ -167,46 +186,52 @@ def acquire(x, rate: float, prns: tuple[int, ...], coherent_ms: int, span_hz: fl
             xp.multiply(z[None, :, :], Cc, out=buf)
             c = F.ifft(buf, axis=-1, overwrite_x=True)                                              # (P, d + 1, code phase)
             for at, y, e in ((2 * a, c[:, :-1], e0), (2 * a + 1, c[:, :-1] - c[:, 1:], e1)):
-                g = (PER_MS ** 2 / xp.maximum(e.T, 1e-30)).astype(xp.float32)[:, :, None]
+                g = (per ** 2 / xp.maximum(e.T, 1e-30)).astype(xp.float32)[:, :, None]
                 xp.multiply(y.real, y.real, out=sq)
                 sq += y.imag * y.imag
                 sq *= g
                 S[:, at: 2 * b: 2] += sq
-                squares[at: 2 * b: 2] += xp.einsum("pdt,pdt->d", sq, sq) / (P * PER_MS)
-    var = to_host(S.var(axis=2, dtype=xp.float64).mean(axis=0))                                    # (the mean is M in every row, exactly)
+                squares[at: 2 * b: 2] += xp.einsum("pdt,pdt->d", sq, sq) / (P * per)
+    if fam.alone:
+        at = (S.argmax(axis=2)[:, :, None] + xp.arange(-4, 5)) % per
+        rest = S.copy()
+        xp.put_along_axis(rest, at, xp.float32(M), axis=2)
+        var = to_host(rest.var(axis=2, dtype=xp.float64).mean(axis=0))
+    else:
+        var = to_host(S.var(axis=2, dtype=xp.float64).mean(axis=0))                                    # (the mean is M in every row, exactly)
     one = np.clip(to_host(squares) / M - 1.0, 1e-9, 1.0)              # the variance of one block: 1 for random phases, less for what is even over the code phases (a pulse, a leaking line)
     common = np.sqrt(np.clip((var / one - M) / max(M * (M - 1), 1), 0.0, 1.0))
     j, top = to_host(S.argmax(axis=2)), to_host(S.max(axis=2)).astype(float)
     lp = log10_tail(M, common[None, :], top)
     b = lp.argmin(axis=1)
     i = np.arange(P)
-    f = (b / 2.0 - D) / (T * 1e-3)
+    f = (b / 2.0 - D) / s_
     ph = j[i, b].astype(float)
-    near = to_host(S[xp.asarray(i)[:, None], xp.asarray(b)[:, None], xp.asarray((j[i, b][:, None] + np.array([-1, 0, 1])) % PER_MS)]).astype(float)
+    near = to_host(S[xp.asarray(i)[:, None], xp.asarray(b)[:, None], xp.asarray((j[i, b][:, None] + np.array([-1, 0, 1])) % per)]).astype(float)
     y = np.sqrt(np.maximum(near - M, 0.0))
     ph += np.clip(0.5 * (y[:, 2] - y[:, 0]) / np.maximum(2 * y[:, 1] - y[:, 0] - y[:, 2], 1e-9), -0.5, 0.5)                # (the peak is a triangle)
-    return Acquired(prns, T, M, P * 2 * nd * PER_MS, lp[i, b], top[i, b] / M - 1.0, f, np.mod(ph, PER_MS), common[b])
+    return Acquired(prns, coherent_ms, M, P * 2 * nd * per, lp[i, b], top[i, b] / M - 1.0, f, np.mod(ph, per), common[b])
 
 
-def power_share(x, rate: float, prn: int, doppler_hz: float, phase: float) -> float:
+def power_share(x, rate: float, prn: int, doppler_hz: float, phase: float, fam: Family = CA) -> float:
     """The part of the band's power that one code holds (the samples as they are, 1 ms coherent, the chance share of 1 / 2048 taken off)."""
     xp, F = xp_of(x), fft_of(x)
-    ms = min(len(x) // PER_MS, 100)
-    k = xp.asarray(np.fft.fftfreq(PER_MS, 1 / PER_MS), dtype=xp.float32)
-    X = F.fft(mix(x[: ms * PER_MS], -doppler_hz, rate).reshape(ms, PER_MS), axis=-1)
-    at = phase / PER_MS - (doppler_hz / L1_HZ + (RATE / rate - 1.0)) * np.arange(ms)                  # in code periods
-    Y = X * xp.conj(spectra((prn,), xp)[0]) * xp.exp(2j * np.pi * xp.asarray(at, dtype=xp.float32)[:, None] * k[None, :]).astype(xp.complex64)
+    ms = min(len(x) // fam.per, 100)                                  # code periods
+    k = xp.asarray(np.fft.fftfreq(fam.per, 1 / fam.per), dtype=xp.float32)
+    X = F.fft(mix(x[: ms * fam.per], -doppler_hz, rate).reshape(ms, fam.per), axis=-1)
+    at = phase / fam.per - (doppler_hz / fam.carrier + (fam.rate / rate - 1.0)) * np.arange(ms)                  # in code periods
+    Y = X * xp.conj(fam.spectra((prn,), xp)[0]) * xp.exp(2j * np.pi * xp.asarray(at, dtype=xp.float32)[:, None] * k[None, :]).astype(xp.complex64)
     got = float((xp.abs(Y.sum(axis=1)) ** 2).sum()) / max(float(_power(X).sum()), 1e-30)
-    return max(got - 1.0 / PER_MS, 0.0)
+    return max(got - 1.0 / fam.per, 0.0)
 
 
 # ------------------------------------------------------------------------------------------------ following a code that was found
-def prompts(iq, fs: float, prn: int, doppler_hz: float, phase: float, seconds: float, reach_hz: float = 120.0):
+def prompts(iq, fs: float, prn: int, doppler_hz: float, phase: float, seconds: float, reach_hz: float = 120.0, fam: Family = CA, cut=to_rate):
     """(z, doppler, C/N0): one complex number a code period with the carrier taken out, from the first whole code period on, whose start is z's time base:
     returns (host complex array z, time of z[0]'s period start in s, Doppler of every piece in Hz). Pieces of a second: the squared prompts show twice the carrier left over
     (the data go), early and late correlations the drift of the code beside what the carrier says."""
     xp, F = xp_of(iq), fft_of(iq)
-    C = spectra((prn,), xp)[0]
+    C = fam.spectra((prn,), xp)[0]
     k = xp.asarray(np.fft.fftfreq(PER_MS, 1 / PER_MS), dtype=xp.float32)
     total = int(min(seconds, len(iq) / fs) * 1e3)
     tau, f, turn, out, dop = phase / RATE, float(doppler_hz), 0.0, [], []      # tau: start of a code period after the start of the piece, s
@@ -217,9 +242,9 @@ def prompts(iq, fs: float, prn: int, doppler_hz: float, phase: float, seconds: f
         ms = 1000 if total - done >= 1500 else total - done
         a = int(round(done * 1e-3 * fs))
         lag = a / fs - done * 1e-3                                              # the piece really starts here
-        y, r = to_rate(iq, fs, ms, a)
+        y, r = cut(iq, fs, ms, a)
         for again in range(2 if first else 1):
-            slip = f / L1_HZ + (RATE / r - 1.0)
+            slip = f / fam.carrier + (RATE / r - 1.0)
             Y = F.fft(mix(y, -f, r).reshape(ms, PER_MS), axis=-1) * xp.conj(C)
             at = (tau - lag) - slip * (np.arange(ms) + 0.5) * 1e-3              # where a code period starts, middle of each ms
             Y = Y * xp.exp(2j * np.pi * 1e3 * (xp.asarray(at, dtype=xp.float64)[:, None] * k[None, :])).astype(xp.complex64)
@@ -237,7 +262,7 @@ def prompts(iq, fs: float, prn: int, doppler_hz: float, phase: float, seconds: f
         turn = (turn + (f + df) * ms * 1e-3) % 1.0
         e, _, l = np.mean(np.abs(z) ** 2, axis=0)
         err = 0.5 * (math.sqrt(l) - math.sqrt(e)) / max(math.sqrt(l) + math.sqrt(e), 1e-12) / CHIP_HZ
-        tau += np.clip(err, -0.25 / CHIP_HZ, 0.25 / CHIP_HZ) - (f + df) / L1_HZ * ms * 1e-3
+        tau += np.clip(err, -0.25 / CHIP_HZ, 0.25 / CHIP_HZ) - (f + df) / fam.carrier * ms * 1e-3
         f += df
         out.append(p)
         dop.append(f)
@@ -246,17 +271,17 @@ def prompts(iq, fs: float, prn: int, doppler_hz: float, phase: float, seconds: f
     return (np.concatenate(out) if out else np.zeros(0, complex)), t0, np.array(dop)
 
 
-def bits_of(z: np.ndarray) -> tuple[np.ndarray, int, float, float]:
+def bits_of(z: np.ndarray, bit_ms: int = BIT_MS) -> tuple[np.ndarray, int, float, float]:
     """(bits 0 / 1, the code period the first bit starts at, margin of the bit edges over the runner-up not beside it, C/N0 in dB-Hz) of the prompts of one code. The polarity is open."""
-    n = len(z) // BIT_MS - 1
+    n = len(z) // bit_ms - 1
     if n < 8:
         return np.zeros(0, np.int8), 0, 0.0, 0.0
     c = np.concatenate([[0], np.cumsum(z)])
-    e = np.array([np.sum(np.abs(c[o + BIT_MS: o + BIT_MS * n + 1: BIT_MS] - c[o: o + BIT_MS * (n - 1) + 1: BIT_MS]) ** 2) for o in range(BIT_MS)])
+    e = np.array([np.sum(np.abs(c[o + bit_ms: o + bit_ms * n + 1: bit_ms] - c[o: o + bit_ms * (n - 1) + 1: bit_ms]) ** 2) for o in range(bit_ms)])
     o = int(e.argmax())
-    far = [e[i] for i in range(BIT_MS) if min((i - o) % BIT_MS, (o - i) % BIT_MS) > 1]
-    n = (len(z) - o) // BIT_MS
-    B = z[o: o + n * BIT_MS].reshape(n, BIT_MS)
+    far = [e[i] for i in range(bit_ms) if min((i - o) % bit_ms, (o - i) % bit_ms) > 1]
+    n = (len(z) - o) // bit_ms
+    B = z[o: o + n * bit_ms].reshape(n, bit_ms)
     b = B.sum(axis=1)
     u = np.convolve(b ** 2 / np.maximum(np.abs(b), 1e-12), np.ones(7), mode="same")
     th = 0.5 * np.unwrap(np.angle(u))

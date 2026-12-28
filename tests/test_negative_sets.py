@@ -209,6 +209,8 @@ HARD_FAST = [
     ("lte_laa_b46", "periodic noise", 10.0, (0, 1)), ("lte_laa_b46", "chirp", 30.0, (0, 1)), ("lte_laa_b46", "spur comb", 30.0, (0, 1)), ("lte_laa_b46", "QPSK", 30.0, (0,)),      # burst of 2026-12-27
     # GPS L1 C/A: what repeats every millisecond or stands in lines (a code does both), and its own modulation with other data
     ("gps_l1_ca", "periodic noise", 10.0, (0, 1)), ("gps_l1_ca", "spur comb", 30.0, (0, 1)), ("gps_l1_ca", "tone", 30.0, (0,)), ("gps_l1_ca", "chirp", 30.0, (0,)), ("gps_l1_ca", "QPSK", 30.0, (0,)),
+    ("glonass_l1of", "periodic noise", 10.0, (0,)), ("glonass_l1of", "spur comb", 30.0, (0,)), ("glonass_l1of", "tone", 30.0, (0,)), ("glonass_l1of", "chirp", 30.0, (0,)), ("glonass_l1of", "QPSK", 30.0, (0,)),
+    ("galileo_e1_os", "periodic noise", 10.0, (0,)), ("galileo_e1_os", "spur comb", 30.0, (0,)), ("galileo_e1_os", "tone", 30.0, (0,)), ("galileo_e1_os", "chirp", 30.0, (0,)), ("galileo_e1_os", "QPSK", 30.0, (0,)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -299,11 +301,15 @@ ZWAVE_LR_NEAR = ("zwave_908", "lora_us915", "wisun_sun_fsk_900", "landis_gyr_gri
 FAMILY_FAST += [p for w in ZWAVE_LR_NEAR for p in (("zwave_lr_912", w, (0, 1)), (w, "zwave_lr_912", (0, 1)))]      # the neighbours of Z-Wave Long Range, both directions
 HARD_FAST += [(w, s, 30.0 if s != "periodic noise" else 10.0, (0, 1, 2)) for w in ("motorola_type2_control", "edacs_control") for s in ("GFSK", "4-FSK", "periodic noise", "chirp", "analogue FM")]      # trunked control channels
 FAMILY_FAST += [p for w in ("motorola_type2_control", "edacs_control") for o in ("p25_phase1", "p25_phase1_lsm", "dmr", "nxdn", "flex", "pocsag", "ais", "dstar") for p in ((w, o, (0, 1)), (o, w, (0, 1)))]
-FAMILY_FAST += [("noaa_weather_radio", "edacs_control", tuple(range(8))),
+FAMILY_FAST += [("noaa_weather_radio", "edacs_control", tuple(range(8))),      # a limit: verified in some, confirmed in none
                # burst of 2026-12-27: Wi-Fi on the channel of a licensed-assisted carrier, both ways
                *((a, b, (0,)) for w in ("wifi_ofdm_80211ag", "wifi_ht_80211n", "wifi_vht_80211ac", "wifi_he_80211ax", "nr_fr1_dl", "lte_ul") for a, b in (("lte_laa_b46", w), (w, "lte_laa_b46"))),
                # GPS L1 C/A: the other direct-sequence format, both ways
-               ("gps_l1_ca", "wifi_80211b_dsss", (0,)), ("wifi_80211b_dsss", "gps_l1_ca", (0,))]      # a limit: verified in some, confirmed in none
+               ("gps_l1_ca", "wifi_80211b_dsss", (0,)), ("wifi_80211b_dsss", "gps_l1_ca", (0,)),
+               # GLONASS L1: the other navigation signal, both ways
+               ("glonass_l1of", "gps_l1_ca", (0,)), ("gps_l1_ca", "glonass_l1of", (0,)),
+               # Galileo E1: the same carrier as GPS L1, both ways; GLONASS
+               ("galileo_e1_os", "gps_l1_ca", (0,)), ("gps_l1_ca", "galileo_e1_os", (0,)), ("galileo_e1_os", "glonass_l1of", (0,)), ("glonass_l1of", "galileo_e1_os", (0,))]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 

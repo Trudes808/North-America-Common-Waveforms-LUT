@@ -607,6 +607,7 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
    `docs/dev/reports/2026-12-27_burst-r900.md`),
    `zwave_lr_912` (Z-Wave Long Range: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-27_burst-zwave-lr.md`).
    Also `gps_l1_ca` (from item 5: searched for under the noise without a box; **on air**, confirmed on two public recordings, no own one yet; `docs/dev/reports/2026-12-27_burst-gps-l1.md`).
+   Also `glonass_l1of` and `galileo_e1_os` (the same search, on their test transmitters only; `docs/dev/reports/2026-12-27_burst-gnss-more.md`).
 4. **Site specific**: marine DSC and voice, radars by PRI and pulse width (NEXRAD, ASR, ARSR, TDWR, marine
    S-band), VOR / ILS, AeroMACS, rail (EOT / HOT, ATCS), wireless microphones, ENG links,
    CBRS specifics, drone links and Remote ID, DJI DroneID. Built so far (wave 3J, `docs/dev/reports/2026-12-26_wave3j_uas_links.md`): `dji_ocusync_uplink`, `dji_ocusync_link`,

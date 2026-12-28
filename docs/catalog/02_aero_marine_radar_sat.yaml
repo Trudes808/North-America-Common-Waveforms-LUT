@@ -3111,7 +3111,7 @@ waveforms:
   - id: glonass_fdma
     research_part: E
     name: "GLONASS FDMA open signals L1OF / L2OF (standard-accuracy C/A-type code, 14 frequency channels)"
-    existing_entry: "gps_l1 (GLONASS L1 range given in its source string only)"
+    existing_entry: "glonass_l1 (2026-12-27; waveform glonass_l1of: the L1 signal only)"
     standards: ["GLONASS ICD L1, L2 Edition 5.1 (2008)", "GLONASS CDMA ICDs (L1OC / L2OC / L3OC, 2016) not opened"]
     regulation: {us: "Foreign RNSS downlink; receive-only in the USA. FCC grants waivers for certain receive-only uses of foreign GNSS in the USA; Galileo E1/E5 has a 2018 FCC grant, GLONASS has no comparable grant (not re-checked)", ca: future, mx: future}
     bands_mhz: {us: [[1597.552, 1605.886], [1242.4265, 1249.1365]], ca: future, mx: future}
@@ -3144,11 +3144,12 @@ waveforms:
       processing_gain: "1 ms coherent = 10log10(511) = 27.1 dB; 10 ms (meander half-bit) coherent = 37 dB"
     demod:
       chain: "channelise each K -> acquire / track the common 511-chip code -> 10 ms meander-aligned integration -> remove meander -> 20 ms data bits -> time-mark correlation (30 chips) -> relative-code decode (differential) -> Hamming check -> string parse"
-      integrity: ["per 85-bit string: Hamming code with 8 check bits (KX, bit positions 1-8) over data bits 9-84, corrects single errors and detects double errors (GLOICD 4.7 check-bit equations)", "time mark correlation (30 bits) as frame sync"]
+      integrity: ["per 85-bit string: Hamming code with 8 check bits (KX, bit positions 1-8) over data bits 9-84, corrects single errors and detects double errors (GLOICD 4.7 check-bit equations)", "time mark correlation (30 bits) as frame sync",
+                  "proof of decode: 4 strings of one satellite whose 8 check bits agree without a correction (32 bits, less 7.6 for the 200 places a string may begin at), or strings of several satellites together (glonass_l1of). An all-zero string passes the check and proves nothing; the almanac strings are the same from every satellite and count once"]
       open_fields: ["string number m, t_k (time of frame start), satellite state vector (PZ-90 position / velocity / acceleration) every 30 s", "tau_n clock, gamma_n frequency offset, health B_n / l_n, age E_n", "almanac with frequency channel number HnA for every slot", "GLONASS - UTC(SU) and GLONASS - GPS time offsets, day number, leap-second notice (GLONASS-M)"]
       encryption: "none on L1OF / L2OF; GLONASS high-accuracy (P-code, 5.11 Mcps) signals on L1 / L2 are not in the open ICD and are not decodable"
       min_snr_db: null
-      min_cn0_dbhz: 28
+      min_cn0_dbhz: 28            # estimate; what the test transmitter of glonass_l1of gives is in docs/dev/reports/2026-12-27_burst-gnss-more.md
       min_capture_ms: 2000
       complexity: medium
     references_impl: ["https://github.com/gnss-sdr/gnss-sdr (src/core/system_parameters/GLONASS_L1_L2_CA.h, glonass_gnav_navigation_message.cc; src/algorithms/libs/glonass_l1_signal_replica.cc)"]
@@ -3162,8 +3163,8 @@ waveforms:
   - id: galileo_e1_os
     research_part: E
     name: "Galileo E1 Open Service (E1-B data with I/NAV + OSNMA, E1-C pilot; CBOC(6,1,1/11)) at 1575.42 MHz"
-    existing_entry: null
-    standards: ["Galileo OS SIS ICD Issue 2.1 (Nov 2023)", "Galileo OSNMA SIS ICD (not opened)"]
+    existing_entry: "galileo_e1 (2026-12-27; waveform galileo_e1_os)"
+    standards: ["Galileo OS SIS ICD Issue 2.1 (Nov 2023)", "Issue 2.2 (Nov 2025; the primary codes as files attached to the PDF, C.7 and C.8)", "Galileo OSNMA SIS ICD (not opened)"]
     regulation: {us: "Foreign RNSS downlink, receive-only; FCC 2018 order granted the European Commission's request so US non-federal receivers may use Galileo E1 and E5 (not re-opened here)", ca: future, mx: future}
     bands_mhz: {us: [[1563.144, 1587.696]], ca: future, mx: future}
     channel: {raster_khz: null, bandwidth_khz: [4092, 24552], notes: "carrier 1575.42 MHz (same as GPS L1); receiver reference bandwidth 24.552 MHz (bands_mhz); BOC(1,1)-like main lobes at +-1.023 MHz plus BOC(6,1) lobes near +-6.138 MHz"}
@@ -3203,7 +3204,7 @@ waveforms:
       open_fields: ["GST week / TOW, health and data-validity bits per signal, SISA", "ephemeris / clock (IODnav), Nequick-G iono (ai0-ai2), BGD E1-E5a / E1-E5b, GST-UTC / GST-GPS (GGTO)", "almanac", "SAR return-link messages (Cospas-Sarsat beacon acknowledgements: beacon ID + message code) in the 22-bit SAR field", "OSNMA HKROOT / MACK data (in clear; authentication only)"]
       encryption: "No E1 OS encryption. OSNMA authenticates (does not encrypt) I/NAV: OSNMA field all-zero / NMA status in HKROOT indicates whether authentication is active. The E1-A Public Regulated Service component (also on 1575.42 MHz, BOCc(15,2.5)) is encrypted: detection only."
       min_snr_db: null
-      min_cn0_dbhz: 28
+      min_cn0_dbhz: 28            # estimate; what the test transmitter of galileo_e1_os gives is in docs/dev/reports/2026-12-27_burst-gnss-more.md
       min_capture_ms: 2000
       complexity: high
     references_impl: ["https://github.com/gnss-sdr/gnss-sdr (src/core/system_parameters/Galileo_E1.h incl. all E1-B / E1-C primary codes and CS25, Galileo_INAV.h, Galileo_OSNMA.h, osnma_*; src/algorithms/telemetry_decoder/gnuradio_blocks/galileo_telemetry_decoder_gs.cc)"]

@@ -83,7 +83,7 @@ PULSED["neptune_r900"] = NEPTUNE_HZ           # one message of 7 ms every 14 s, 
 UNBOXED = {"landis_gyr_gridstream_900", "microwave_oven", "neptune_r900"}      # ... and often no box is drawn on one: every channel is searched once the look has any box in the band
 PULSED.update({w: tuple(registry.verifier(w).raster_hz) for w in ("dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid_ocusync", "dji_lightbridge_uplink", "dji_lightbridge_link", "wifi_ofdm_5mhz")})      # wave 3J: hops and bursts of a drone's link
 UNBOXED |= set(PULSED) & {"dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid_ocusync", "dji_lightbridge_link"}
-BURIED = {"gps_l1_ca": (1575.42e6, 12.0)}      # under the noise: no box is ever theirs, so they are asked for whenever the look holds the channel, and they explain no box (centre, seconds stage 3 can use)
+BURIED = {"gps_l1_ca": (1575.42e6, 12.0), "glonass_l1of": (1601.71875e6, 10.5), "galileo_e1_os": (1575.42e6, 8.0)}      # under the noise: no box is ever theirs, so they are asked for whenever the look holds the channel, and they explain no box (centre, seconds stage 3 can use)
 BURIED_SAMPLES = 1 << 30       # ... and at most so many samples are read for stage 3 (2 s at 500 MSps)
 PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
 ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot", "sirius_xm", "sirius_xm_terrestrial"}
@@ -92,7 +92,7 @@ BAND = {"iridium": 31.5e3, "fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "vor": 25e3, "ils_localizer": 25e3, "mode_s_adsb_1090": 2.6e6,
         "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3,
         "dji_ocusync_uplink": 1.1e6, "dji_ocusync_link": 18e6, "dji_droneid_ocusync": 9e6, "dji_lightbridge_uplink": 1.2e6, "dji_lightbridge_link": 9.5e6, "wifi_ofdm_5mhz": 4.2e6, "nordic_esb_2g4_gfsk": 2e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 20e6, "cv2x_pc5": 9e6, "neptune_r900": 131e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3,
-        "radiosonde_rs41": 12.5e3, "radiosonde_dfm": 12.5e3, "radiosonde_imet4": 12.5e3, "radiosonde_lms6": 17e3, "sirius_xm": 4.5e6, "sirius_xm_terrestrial": 4.0e6, "gps_l1_ca": 2.046e6}
+        "radiosonde_rs41": 12.5e3, "radiosonde_dfm": 12.5e3, "radiosonde_imet4": 12.5e3, "radiosonde_lms6": 17e3, "sirius_xm": 4.5e6, "sirius_xm_terrestrial": 4.0e6, "gps_l1_ca": 2.046e6, "glonass_l1of": 8.3345e6, "galileo_e1_os": 4.092e6}
 BAND.update(motorola_type2_control=12.5e3, edacs_control=16e3)
 BAND["iem_ifb_fm_stereo"] = 200e3      # (a microphone's tone cannot pay for a search over channels: its own bound is 10^-4.1 at best)
 CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6, "atsc3_tv": 5.8e6, "sirius_xm": 1.8e6, "sirius_xm_terrestrial": 1.8e6}      # the box width handed to the stages (else BAND)

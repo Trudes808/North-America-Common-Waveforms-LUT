@@ -173,6 +173,8 @@ And of the burst of 2026-12-27:
 | Waveform | In `argus:decode` | Never returned by the demodulator |
 |---|---|---|
 | `gps_l1_ca` | satellites (PRN), Doppler, C/N0, how many navigation words pass the parity, how many preambles | the words and every field of them (time, orbit, health); no position is computed |
+| `glonass_l1of` | channel numbers, Doppler, C/N0, how many time marks, how many navigation strings pass the check | the strings and every field of them (time, orbit, health); no position is computed |
+| `galileo_e1_os` | satellites (SVID), Doppler, C/N0, how many page parts, how many pages pass the CRC | the pages and every field of them (time, orbit, health, search and rescue, authentication); no position is computed |
 
 ## Tight boxes
 
