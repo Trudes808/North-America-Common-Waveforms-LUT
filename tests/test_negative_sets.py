@@ -142,7 +142,6 @@ HARD_LIMITS = {
     ("noaa_weather_radio", "chirp"): "a slow sweep passes for voice under the discriminator (1 of 84)",
     ("noaa_weather_radio", "4-FSK"): "another constant-envelope FM emission on a weather channel (1 scene of the live audit of phase 19L)",
     ("noaa_weather_radio", "edacs_control"): "an EDACS carrier placed on a 162 MHz weather channel, which no band plan allows: constant-envelope FM again (4 of 20 pieces verified, none confirmed)",
-    ("nr_fr1_dl", "periodic noise"): "noise repeated every 20 ms, the SS/PBCH block's own period: its chance match comes back too (1 of 44)",
     ("iem_ifb_fm_stereo", "stereo studio link at low deviation"): "a station's multiplex on a 944 to 952 MHz link set to a monitor's deviation: the same pilot, subcarrier and level; its RDS, where it has any, is not read here (tests/test_wf_iem_ifb_fm_stereo.py)",
     ("pocsag", "periodic noise"): "noise repeated at the batch period of 544 bits: one chance match of the sync word (2 errors) comes back in every batch",
 }
@@ -224,7 +223,7 @@ HARD_FAST += [("atsc3_tv", "keyed train", 10.0, (107,)), ("atsc3_tv", "keyed tra
               ("sirius_xm_terrestrial", "frame without gaps", 10.0, (100, 159)), ("sirius_xm_terrestrial", "repeated band noise", 10.0, (40,)), ("sirius_xm_terrestrial", "stepped carrier", 10.0, (37,)),
               ("sirius_xm_terrestrial", "repeated band noise", 25.0, (145, 198)),
               ("sirius_xm", "repeated band noise", 10.0, (36,)), ("sirius_xm", "frame without gaps", 25.0, (11, 133)), ("sirius_xm", "repeated band noise", 25.0, (77, 118)),
-              ("nr_ul", "keyed train", 10.0, (103, 130)), ("nr_ul", "frame without gaps", 10.0, (78, 126, 163, 270)), ("nr_ul", "keyed train", 10.0, (547,)), ("fm_broadcast", "periodic noise", 10.0, (159, 378)),
+              ("nr_ul", "keyed train", 10.0, (103, 130)), ("nr_ul", "frame without gaps", 10.0, (78, 126, 163, 270)), ("nr_ul", "keyed train", 10.0, (547,)), ("fm_broadcast", "periodic noise", 10.0, (159, 378)), ("nr_fr1_dl", "periodic noise", 10.0, (19,)), ("sirius_xm", "periodic noise", 10.0, (194,)),
               *[(w, "periodic noise", 10.0, k) for w, k in (('cv2x_pc5', (17, 99, 129, 157)), ('atsc3_tv', (47, 65, 194)), ('sirius_xm_terrestrial', (13, 21, 33)))],      # (one of cv2x_pc5's confirmed)
               ("noaa_weather_radio", "frame without gaps", 10.0, (0, 10, 38)), ("noaa_weather_radio", "stepped carrier", 10.0, (2, 19, 22)), ("noaa_weather_radio", "stepped carrier", 25.0, (94,)), ("noaa_weather_radio", "repeated band noise", 25.0, (26, 52, 67))]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
