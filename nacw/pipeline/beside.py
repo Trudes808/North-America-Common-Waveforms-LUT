@@ -93,7 +93,11 @@ class LiveBeside:
                     if w not in self._beside or w in s.records:      # (the best record first)
                         continue
                     ver = registry.verifier(w)
-                    keys = [(w, float(f)) for f in ver.centres(em) if abs(f - fcc) + 0.5 * ver.bandwidth_hz <= 0.5 * rate]
+                    room = 0.49 * rate - 0.5 * ver.bandwidth_hz      # how far from the look's centre its cut may lie
+                    fs = [float(f) for f in ver.centres(em)] if room >= 0 else []
+                    if not S._channelized(ver):            # no channel of its own: the cut is moved into the look
+                        fs = [min(max(f, fcc - room), fcc + room) for f in fs]
+                    keys = [(w, f) for f in fs if abs(f - fcc) <= room]
                     if keys:
                         s.waveforms.append(w)
                         s.keys += keys
@@ -111,10 +115,10 @@ class LiveBeside:
 
     def _with_found(self, d, s):
         """The sighting of a box with the beside waveforms that are held on a channel it could mean; `s` itself when there is none."""
-        if not self._beside or not self._sweepable(d):
+        if not self._beside:
             return s
-        a = self._aside(d)
-        keys = [(w, f) for w, f in a.keys if self._channel(w, f).level >= Level.VERIFIED]
+        a = self._aside(d)                                 # (a remembered box has no samples any more: live_names)
+        keys = [(w, f) for w, f in a.keys if (c := self._channel(w, f)).level >= Level.VERIFIED or c.last is None and self._holder(w, f) is not None]      # (snippets ask for no search)
         if not keys:
             return s
         from .intake import Sighting

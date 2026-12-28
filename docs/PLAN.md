@@ -446,6 +446,10 @@ not have, and all were measured at 20 ms each. A new detection is therefore take
    a channel is due, and stay `unmeasured` in the ledger, with the reason, until then. Boxes of the other waveforms (FM, LTE, NR,
    TV: always on, few) are measured first as before.
 
+Which waveforms a box waits for is a list (`nacw/pipeline/beside.py`, `WAITED`), because everything above hangs on what a box admits: when it is folded, what its entry counts, which boxes
+ask for a channel again. **An id outside that list is, until it is verified on a channel the box can mean, as if no record named it**: every box asks for its channels, they are searched in a
+queue of their own (`LiveConfig.beside_share` of the budget first, the rest when nothing else is due), nothing waits for them. An id more in the library then changes no name of another one.
+
 A channel search also answers "what else is here": boxes the ledger already explains still say which waveforms they admit,
 and one never searched for on that channel is queued, so stacks grow; one searched for without success is looked for again
 every `resweep_after_s` (10 s) while such boxes keep coming. LE-data searches add up (`nacw/pipeline/accumulate.py`): each analyses
