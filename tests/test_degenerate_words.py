@@ -14,9 +14,12 @@ GENERIC and KEYED: neither verified nor confirmed. BEHIND: the sync word is the 
 ALLOWED names the pairs where the signal is what the waveform is, with the reason. DEFECTS names what the audit of 2026-12-27 found and did not fix: those
 cases are expected failures (strict: a fix must take its line out).
 
+  REPEATED  one good frame sent again and again, for the waveforms whose single check is too short to confirm: copies are no further checks.
+  BARE      the checks themselves on five words without information (which of them hold), before any refusal.
+
 NACW_DEGENERATE_LOG=<file> appends one JSON line per signal (level, bound, bits); no content of any kind.
 
-    python -m pytest tests/test_degenerate_words.py [-k ais]
+    python -m pytest tests/test_degenerate_words.py [-k ais] [-m "slow or not slow"]
 """
 from __future__ import annotations
 
@@ -66,7 +69,16 @@ ALLOWED = {
                                                               "(tests/test_negative_sets.py HARD_LIMITS)",
 }
 # (waveform, signal): what was found on 2026-12-27 and left, see docs/dev/reports/2026-12-27_burst_degenerate_words.md
-DEFECTS: dict = {}
+COPIES = "every copy of one frame counts as a check of its own: {} bits a frame, one chance however often it is sent"
+DEFECTS = {
+    ("atsc3_tv", "frames of one byte"): "OFDM body: the spread of the prefix products is that of independent samples; a keyed periodic signal has fewer (1 of 100 random ones, and this one)",
+    ("hd_radio_fm", "keyed 0x0F repeated"): "HD Radio's own OFDM with another word on its reference subcarriers: the 22 of them count as 22 (stage2_verify/waveforms/hd_radio_fm.py says so)",
+    ("dect", "one frame repeated"): COPIES.format(16), ("dmr", "one frame repeated"): COPIES.format("12 + 3"), ("hd_radio_fm", "one frame repeated"): COPIES.format(12),
+    ("itron_ert", "one frame repeated"): COPIES.format(16), ("pocsag", "one frame repeated"): COPIES.format(11),
+    ("wifi_ht_80211n", "one frame repeated"): COPIES.format(8), ("wifi_vht_80211ac", "one frame repeated"): COPIES.format(8),
+    ("wifi_he_80211ax", "one frame repeated"): COPIES.format(4), ("wifi_eht_80211be", "one frame repeated"): COPIES.format(4),
+}
+MARGINAL = {("atsc3_tv", "frames of one byte")}      # near the line: another engine's rounding may take it below
 
 
 # ------------------------------------------------------------------------------------------------------------------- the judge
@@ -99,9 +111,20 @@ def judge(wid: str, signal: str, what: str, case: Case, below: Level) -> None:
                         f"{(v.evidence or '')[:300]} || {(d.evidence or '')[:300]}")
 
 
+# seconds a case on the NumPy engine: the quick set shows these the words of zeros (exact and nearly) and the generic signals, `-m slow` the rest
+SLOW = ("atsc3_tv", "atsc_tv", "ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "hd_radio_fm", "ism900_fhss_beacon_a", "lora_us915", "lte_downlink", "lte_m",
+        "mode_s_adsb_1090", "nbiot", "nr_fr1_dl", "ssr_interrogation_1030")
+
+
 def params(signals, waveforms=WAVEFORMS) -> list:
-    return [pytest.param(w, s, id=f"{w}-{s}", marks=[pytest.mark.xfail(strict=True, reason=DEFECTS[(w, s)])] if (w, s) in DEFECTS else [])
-            for w in WAVEFORMS if w in waveforms for s in signals]
+    out = []
+    for w in WAVEFORMS:
+        for s in signals if w in waveforms else ():
+            marks = [pytest.mark.xfail(strict=(w, s) not in MARGINAL, reason=DEFECTS[(w, s)])] if (w, s) in DEFECTS else []
+            if w in SLOW and s.startswith(("keyed", "behind")) and not s.endswith("zeros"):
+                marks.append(pytest.mark.slow)
+            out.append(pytest.param(w, s, id=f"{w}-{s}", marks=marks))
+    return out
 
 
 # ------------------------------------------------------------------------------------------------------------------- generic signals

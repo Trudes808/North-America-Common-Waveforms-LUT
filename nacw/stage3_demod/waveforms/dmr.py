@@ -33,6 +33,8 @@ per BPTC block of a checked data type); a pass is worth golay.decode_bits(20, 8,
 after 1 / 2 / 3 corrections), 3 for a clean TACT (a corrected one adds nothing and does not count as passed), 16 for a
 CRC-CCITT, rs.decode_bits(12, 9, 8, e) (24 clean, 12.4 after one correction) for an RS(12,9). Each check is tried once
 on its burst, at the hit's phase and the fixed layout (the data type the slot type names picks the block's mask): m = 1.
+Words without information (2026-12-27): the slot type of zeros (colour code 0, PI header) counts only with its block's CRC, a CACH that repeats itself after
+8 bits is not tried, and a slot type that needed corrections counts once however often the same 20 bits come back.
 Integrity (phase 6B round 2, the joint form of nacw/stage3_demod/base.py per burst, nacw/core/lmr_joint.py): every
 check is tied to the burst the verifier LOCATED by its 48-bit sync (<= 5 errors, any of the 9 patterns: p =
 9 V(48, 5) / 2^48 per window, s = -log2 p = 23.95 bits, the verifier event's log10_p, stage2 HIT_LOG10_P; the grid
