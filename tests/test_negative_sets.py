@@ -213,6 +213,8 @@ FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81
                ("landis_gyr_gridstream_900", "flex", (0, 1)), ("flex", "landis_gyr_gridstream_900", (0, 1)),
                ("uhf_rfid_gen2_reader_900", "itron_ert", (0, 1, 2)), ("itron_ert", "uhf_rfid_gen2_reader_900", (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "lora_us915", (0,)), ("lora_us915", "uhf_rfid_gen2_reader_900", (0, 1)), ("uhf_rfid_gen2_reader_900", "landis_gyr_gridstream_900", (0,)),
                ("landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", (0, 1)), ("zwave_908", "uhf_rfid_gen2_reader_900", (0,)), ("wisun_sun_fsk_900", "uhf_rfid_gen2_reader_900", (0,)), ("ism900_fhss_beacon_a", "uhf_rfid_gen2_reader_900", (0,)), ("ssr_mode_ac_reply_1090", "uhf_rfid_gen2_reader_900", (0, 1)), ("dme", "uhf_rfid_gen2_reader_900", (0,))]
+HARD_FAST += [(w, s, 30.0 if s != "periodic noise" else 10.0, (0, 1, 2)) for w in ("motorola_type2_control", "edacs_control") for s in ("GFSK", "4-FSK", "periodic noise", "chirp", "analogue FM")]      # trunked control channels
+FAMILY_FAST += [p for w in ("motorola_type2_control", "edacs_control") for o in ("p25_phase1", "p25_phase1_lsm", "dmr", "nxdn", "flex", "pocsag", "ais", "dstar") for p in ((w, o, (0, 1)), (o, w, (0, 1)))]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 
