@@ -436,7 +436,6 @@ From [`03_lmr_paging_amateur.yaml`](03_lmr_paging_amateur.yaml): 280 unconfirmed
 ### Constants stages 2 and 3 rest on
 
 - `paging_flex` (wave 1, common): exact content of the last 16 bits of Sync 1; meaning of mode code 0x4C7C
-- `dcs_cdcss` (wave 3, common): turn-off code duration
 - `ysf_c4fm` (wave 3, common): vocoder details (AMBE+2 half-rate in DN mode, IMBE-class full rate in VW mode)
 - `p25_phase2_tdma_inbound` (wave 3, common): verify.sync value (not found in an opened source: null)
 - `rail_eot_hot` (wave 4, common): HOT frame sync value, HOT BCH generator and command codes (patent quotes only a 'special status update request 01 01 01 11 rather than 01 01 01 01')
@@ -454,7 +453,7 @@ From [`03_lmr_paging_amateur.yaml`](03_lmr_paging_amateur.yaml): 280 unconfirmed
 - `dmr` (wave 1, common): emission_designator list
 - `paging_flex` (wave 1, common): inner deviation +-1.6 kHz (from the existing library entry, not from a document opened here); emission_designator
 - `paging_pocsag` (wave 1, common): emission_designator
-- `ctcss` (wave 3, common): reverse-burst timing; which of the 51 listed tones are in the TIA-603 standard set versus vendor extras (69.3, 150.0, 159.8-254.1 odd values)
+- `ctcss` (wave 3, common): which of the 51 listed tones are in the TIA-603 standard set (ETSI TS 103 236 table 1 lists 39 of them)
 - `frs_gmrs` (wave 3, common): data burst modulation of GPS radios (Garmin Rino and similar): no public specification found; emission_designator
 - `aprs_ax25_1200` (wave 3, common): deviation_hz (typically 3-3.5 kHz for AFSK); emission_designator; beacon interval ranges and channel load
 - `p25_phase2_tdma_outbound` (wave 3, common): matched_filter (exact H-DQPSK filter); emission_designator

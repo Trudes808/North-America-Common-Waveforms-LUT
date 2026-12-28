@@ -36,6 +36,7 @@ class NbfmRows:
     kurt: np.ndarray                  # (S,) <p^2> / <p>^2 of the power in the channel, the median over pieces of 10 ms: 1 for a constant envelope, 2 for noise
     audio: object                     # (S, M) Hz of deviation about the carrier at fa, zero outside the stretch (device)
     fa: float
+    sub: list | None = None           # what subaudible() found per stretch, once a stage has asked
 
     def __len__(self) -> int:
         return len(self.row)

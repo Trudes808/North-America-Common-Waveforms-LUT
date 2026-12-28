@@ -51,7 +51,7 @@ def test_dcs_words():
             r = (r << 1) | int(b)
             r ^= 0xAE3 if r & 0x800 else 0
         assert r == 0
-    assert len(subaudible.CODES) == 104 and len(subaudible._words()) <= 2 * 23 * 104 and 23 - np.log2(len(subaudible._words())) - 2 >= subaudible.CODE_BITS - 0.3
+    assert len(subaudible.CODES) == 104 and len(subaudible._words()) <= 2 * 23 * 104 and 23 - np.log2(len(subaudible._words())) - 2 >= 8.7
 
 
 def test_pitch_statistics():

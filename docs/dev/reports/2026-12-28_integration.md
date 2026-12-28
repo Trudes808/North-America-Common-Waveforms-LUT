@@ -49,3 +49,4 @@ Commit trailer: `Claude Code` (this session's own attribution rule), not the lin
 | `burst-zwave-lr` | `787e795` | lists: both kept (also `ism_900_generic.yaml` `waveforms:`). `UNVERIFIED.md`: ours, regenerated at the end. The 802.15.4 chip search moved to `core/dsp/oqpsk_dsss.py`: taken, no earlier branch had changed the old place | TESTS:burst-zwave-lr |
 | `burst-trunking` | `5754081` | emitters, live_emitters, test_negative_sets: lists, both kept; the branch's reading of `HARD_LIMITS` in `test_other_waveforms` and `test_family_fast` taken as it is | TESTS:burst-trunking |
 | `burst-ax25-9600` | `23b5235` | lists: both kept. Address code moved from the APRS verifier to `core/dsp/ax25.py` and the frame builder to `synth/waveforms/_base.py`: taken; `_base.py` keeps the additions of `burst-vor-ils` beside it | TESTS:burst-ax25-9600 |
+| `burst-ctcss-dcs` | `fc51ce6` | none | TESTS:burst-ctcss-dcs |

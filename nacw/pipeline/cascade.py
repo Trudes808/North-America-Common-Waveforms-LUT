@@ -49,7 +49,8 @@ from ..core.tracks import Track, build_tracks, comb_pass
 from ..core.types import Candidate, Classification, Emission, Evidence, Level, Payload
 from ..stage1_lut.band_score import Match, iq_features, pilot_grids_from_manifest
 from ..stage1_lut.decide import Match2, decide_v2
-from ..stage1_lut.descriptor_score import WEAK_FIELDS
+from ..core.library import DESCRIPTOR_WEIGHTS, descriptor_fields
+from ..stage1_lut.descriptor_score import WEAK_FIELDS, FieldResult, combine
 from ..stage1_lut.measure import measure_band
 from ..stage1_lut.measure_batch import extract_backend, measure_all
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence, ladder
@@ -241,6 +242,20 @@ def drive(steps):
         return stop.value
 
 
+def _supported(best, cl: Classification) -> None:
+    """What a verifier measured and did not prove (measurements["supports"]: a name, a weight, the evidence) counts for the best guess as one more field of the record that agrees: listed among
+    its verified fields, the confidence lifted by the look-up's own formula (descriptor_score.combine). In a tie it is said in the evidence: it speaks for no one of the alternatives. The level stays candidate."""
+    for v in cl.verify:
+        h = v.measurements.get("supports")
+        if h and best is None:
+            cl.evidence += f"; {v.waveform_id}: {h['evidence']}" if cl.alternatives else ""
+        elif h and v.waveform_id in (best.entry.get("waveforms") or []) and h["name"] not in [r.name for r in best.verified]:
+            rest = sum(DESCRIPTOR_WEIGHTS.get(f, 1.0) for f in descriptor_fields(best.entry))
+            best.verified.append(FieldResult(h["name"], h["weight"], 1.0, True, h["evidence"]))
+            best.conf = combine(best.conf, 1.0, h["weight"] / (rest + h["weight"]))
+            cl.confidence = candidate_confidence(best.conf)
+
+
 def ladder_steps(t: Track, s: dict, best, matches: list, capiq, max_protocols: int = 4, cache: dict | None = None,
                  alternatives: list | None = None, support=None, skips_use_tries: bool = True, coexist: bool = False,
                  pool=None, boxes=None):
@@ -308,6 +323,7 @@ def ladder_steps(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
     if chosen is None:
         if alts:
             cl.evidence += "; stages 2 / 3: " + tried
+        _supported(best, cl)
         return best, cl
     _, pr, e, v, d, level, conf, why = chosen
     if alts and level < Level.CONFIRMED and any(c.entry_id == e["id"] for c in cl.alternatives):
