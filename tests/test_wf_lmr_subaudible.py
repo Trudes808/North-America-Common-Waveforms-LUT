@@ -94,10 +94,10 @@ def test_what_it_needs():
     assert not v.attempted and "needs" in v.evidence
 
 
-@pytest.mark.parametrize("snr,least", [(8.0, 19), (12.0, 19)])
+@pytest.mark.parametrize("snr,least", [(5.0, 18), (8.0, 19), (12.0, 19)])
 def test_most_verify(snr, least):
     for kind in ("ctcss", "dcs"):
-        assert sum(V.verify_iq(sent(np.random.default_rng(s), 1.0, kind, snr), FS, FC).verified for s in range(20)) >= least
+        assert sum(V.verify_iq(sent(np.random.default_rng(s), 1.0, kind, snr, sub_dev=600.0), FS, FC).verified for s in range(20)) >= least
 
 
 @pytest.mark.parametrize("fs,off", [(10e6 / 8, 310e3), (50e6 / 32, -520e3), (61.44e6 / 64, 201e3), (100e6 / 64, 404e3)])

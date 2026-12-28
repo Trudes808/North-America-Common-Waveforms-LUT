@@ -54,6 +54,7 @@ SAME_MAX = 0.75
 MOSTLY = 0.7                          # where this share of the frames is voiced two pitches will do (a word or two); paging idles between two rates in a third of its frames
 MIN_GLIDES, GLIDE_MAX = 3, 1.3         # a voice slides from one pitch to the next, a machine stands or jumps: FLEX 0 to 2 in 62 transmissions, speech 2 to 15, 3 and more in 116 of 119
 KURT_MAX = 1.45                       # <p^2> / <p>^2 in the channel: 1.3 at 7 dB, 2 for noise
+KURT_SUB = 1.6                        # ... for the second look, whose own test is the stronger: 4.5 dB (tests/test_wf_lmr_subaudible.py)
 DEV_HZ = (600.0, 6500.0)              # 99th percentile of the deviation
 DEV_SUB_HZ = 200.0                    # ... of a carrier with nothing but its tone or code
 OCCUPIED_HZ = 11e3
@@ -111,7 +112,7 @@ def second_look(m: dict, r: dict, dev: float) -> None:
     """A stretch whose speech test failed, judged by its sub-audible signalling (subaudible's result r)."""
     lp = r.get("log10_p", 0.0)
     by = "dcs" if r.get("dcs") else "ctcss"
-    if m["envelope"] > KURT_MAX or not DEV_SUB_HZ <= dev <= DEV_HZ[1]:
+    if m["envelope"] > KURT_SUB or not DEV_SUB_HZ <= dev <= DEV_HZ[1]:
         return
     data = r.get("over_voice", 0.0) < QUIET and m["voiced"] < max(2, SOME_VOICED * m["frames"])
     if lp >= 0 or (by == "ctcss" and (data or not TONE_VERIFIES)):
@@ -178,7 +179,7 @@ class LmrAnalogNbfmVerifier(Verifier):
         a, v, dev = search(X, fs)
         per = [[] for _ in fcs]
         ms = [measure(a, v, dev, s) for s in range(len(a))]
-        sub = subaudible(a) if any((m["fails"] or m["pitches"] == 2) and m["envelope"] <= KURT_MAX for m in ms) else None      # (stage 3 asks for it itself where nobody needed it here)
+        sub = subaudible(a) if any((m["fails"] or m["pitches"] == 2) and m["envelope"] <= KURT_SUB for m in ms) else None      # (stage 3 asks for it itself where nobody needed it here)
         a.sub = sub
         for s, m in enumerate(ms):
             if sub is not None and not m["fails"] and m["pitches"] == 2 and sub[s].get("over_voice", 0.0) > OVER_VOICE:
