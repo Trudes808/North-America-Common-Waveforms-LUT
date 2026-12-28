@@ -13,7 +13,9 @@ What a subframe holds (3GPP TS 36.211 V15.14.0 clause 9; symbols l = 0..13 of th
 The search (`search`) runs on the uplink front end (uplink_rx.front_end: active segments, cyclic-prefix timing, symbol grid). Every symbol is a possible start and every subcarrier a
 possible place; places whose reference symbols do not resemble one another are not tested further but are COUNTED. One symbol's test is uplink_rx's: the values are reduced to their
 phases, given independent Rayleigh magnitudes (so that any input with independent uniform phases becomes circular Gaussian exactly), multiplied by the conjugate sequence and
-transformed to delay; the energy fraction in W taps is Beta(W, L - W). The four symbols are independent and share one delay: sum of -ln p is Erlang(4), times the L delays.
+transformed to delay; the energy fraction in W taps is Beta(W, L - W). The four symbols are independent and share one delay. The bound rests on the THREE WEAKEST of them, whose sum of
+-ln p lies below an Erlang(3) variable, times the L delays: an emission of the family with one symbol that really carries the sequence (an LTE uplink of a cell with group 8 has two, seven
+symbols apart) proves nothing by it.
 
 Nothing here keeps a decoded word: `decode_control` returns the fields a report may hold (modulation and coding index, sub-channel arithmetic) and the CRC only inside the process.
 """
@@ -49,7 +51,7 @@ SUBFRAME_S = 1e-3
 ON_AIR_S = (30720 - 2192) * TS                 # the last symbol is a guard (TS 36.211 9.2.5)
 MAX_SEGMENTS = 128
 COH_CTL, COH_SYNC = 0.33, 0.30                 # resemblance of the reference symbols below which a place is counted but not tested
-MIN_LAM, CONTRAST = 1.0, 2.5                   # each reference symbol counts (p <= 0.37), and their mean stands above the data symbols' by this factor
+MIN_LAM, SHARE, CONTRAST = 1.0, 0.2, 2.5       # each reference symbol counts (p <= 0.37, a fifth of the mean evidence), and their mean stands above the data symbols' by this factor
 LISTED = -3.0                                  # log10 of the expected number of chance finds of a whole search at which one is listed
 MAX_TESTS = 1 << 17
 N_RAY = 509
@@ -212,9 +214,9 @@ def _control(fe, out: list) -> float:
     for i, j in _chunks(len(b)):
         rows = (b[i:j, None] * 131 + (s[i:j, None] + np.array([0, 3, 6, 9])) * 17 + k[i:j, None]).astype(np.int64)
         lam = delay_lambda(_values(G, b[i:j], s[i:j], k[i:j], (0, 3, 6, 9), M_CTL), ref, rows, 2)
-        tot = lam.sum(axis=1)
+        tot = lam.sum(axis=1) - lam.max(axis=1)
         tap = xp.argmax(tot, axis=-1)
-        lp = math.log10(M_CTL) + log10_erlang(4, xp.take_along_axis(tot, tap[:, None], axis=-1)[:, 0])
+        lp = math.log10(M_CTL) + log10_erlang(3, xp.take_along_axis(tot, tap[:, None], axis=-1)[:, 0])
         lp, tap = to_host(lp), to_host(tap)
         go = np.flatnonzero(lp + log10_n <= LISTED)
         if not len(go):
@@ -223,7 +225,7 @@ def _control(fe, out: list) -> float:
         # the six data symbols between them, against the same sequence at the same delay
         d = to_host(delay_lambda(_values(G, b[i:j][go], s[i:j][go], k[i:j][go], (1, 2, 4, 5, 7, 8), M_CTL), ref,
                                  rows[go][:, :1] + np.arange(1, 7), 2)[xp.arange(len(go)), :, xp.asarray(tap[go])])
-        keep = (lh.min(axis=1) >= MIN_LAM) & (lh.mean(axis=1) >= CONTRAST * np.maximum(d.mean(axis=1), 1.0))
+        keep = (lh.min(axis=1) >= np.maximum(MIN_LAM, SHARE * lh.mean(axis=1))) & (lh.mean(axis=1) >= CONTRAST * np.maximum(d.mean(axis=1), 1.0))
         for g, l4 in zip(go[keep], lh[keep]):
             bb, ss = int(b[i + g]), int(s[i + g])
             out.append(Found("control", bb, ss - 2, int(k[i + g]), float(fe.sym_t[bb, ss]) - symbol_start_ts(2) * TS, int(tap[g]), float(lp[g]), lam=tuple(l4)))
@@ -264,7 +266,7 @@ def _sync(fe, out: list) -> float:
                                           np.broadcast_to(rows[h: h + 1] + 7, (168, 2)), W)[:, :, t])
                 n1 = int(q[np.argmax(l2.sum(axis=1))])
                 l4 = np.concatenate([to_host(lam[h, :, t]), l2[n1]])
-                lp = math.log10(2 * M_SYNC * 168) + float(log10_erlang(4, np.float64(l4.sum())))
+                lp = math.log10(2 * M_SYNC * 168) + float(log10_erlang(3, np.float64(l4.sum() - l4.max())))
                 lp2 = math.log10(168) + float(log10_erlang(2, np.float64(l2[n1].sum())))
                 if lp + log10_n <= LISTED and lp2 <= -3.0 and l4.min() >= MIN_LAM:
                     bb, ss = int(b[i + h]), int(s[i + h])

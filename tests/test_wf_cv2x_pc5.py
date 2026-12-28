@@ -1,0 +1,206 @@
+"""LTE-V2X sidelink (cv2x_pc5): what the verifier finds, what the demodulator proves, and what neither lets out.
+
+  * one and several units, 10 and 20 MHz carriers, with and without a synchronisation subframe: every control block found at its place, its CRC passes, the shared channel's width,
+    the modulation and coding indices and the pool are the transmitter's;
+  * the carrier off the centre of a wide recording, a box on one allocation only, other sample rates; -3 dB on the channel;
+  * genuine reference symbols around arbitrary content verify and do not confirm; a repeated word counts once; a constant word is refused;
+  * no CRC value, identity or decoded word leaves the stages;
+  * the same fixed sequence in every symbol, or twice a subframe as an LTE uplink has it, is not claimed."""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pytest
+
+from nacw.core.capture import SnippetSource
+from nacw.core.lte import sidelink as S
+from nacw.core.seq.lte import sss_all
+from nacw.core.types import Emission, Level, Payload
+from nacw.pipeline.confidence import ladder
+from nacw.stage2_verify.waveforms import cv2x_pc5 as s2
+from nacw.stage3_demod.waveforms import cv2x_pc5 as s3
+from nacw.synth.waveforms import cv2x_pc5 as sy
+from nacw.synth.waveforms._base import Case, add_noise, emission, on_power, resample_complex
+
+FC = 5900e6
+
+
+def stages(em):
+    v = s2.VERIFIER.verify(em)
+    d = s3.DEMODULATOR.demod(em, v)
+    return v, d, ladder(0.5, v, d)[0]
+
+
+def carrier(seed, snr, n_rb=50, f_off=1700.0, **kw):
+    rng = np.random.default_rng(seed)
+    x, fs, tr = sy.carrier(rng, n_rb, **kw)
+    x = np.concatenate([np.zeros(int(0.7e-3 * fs), np.complex64), x, np.zeros(int(0.3e-3 * fs), np.complex64)])
+    x = (x * np.exp(2j * np.pi * f_off * np.arange(len(x)) / fs)).astype(np.complex64)
+    return Case(add_noise(x, fs, 180e3 * n_rb, snr, rng, on_power(x)), fs, FC, 180e3 * n_rb, tr, snr)
+
+
+# ------------------------------------------------------------------------------------------------ the sequences and the code, written twice
+def test_the_synchronisation_sequence_is_the_standard_s():
+    for n in (0, 77, 167, 168, 250, 335):
+        assert np.array_equal(sy.ssss(n), np.asarray(sss_all(5))[3 * (n % 168) + n // 168])
+
+
+def test_the_control_code_round_trip_and_its_check():
+    rng = np.random.default_rng(1)
+    for _ in range(20):
+        a = rng.integers(0, 2, 32)
+        b = (sy.interleave(sy.encode(a, 480), 10) + sy.c_seq(510, 480)) % 2
+        sym = sy.qpsk(b).reshape(10, 24)
+        sym[9] = 0.0                                              # the last symbol is not sent
+        got = S._block(sym[None].astype(np.complex64), 510, 32)
+        assert got is not None and np.array_equal(got[0], a) and got[1] == sy.crc16(a)
+        sym[:, ::2] = sym[::-1, ::2]
+        got = S._block(sym[None].astype(np.complex64), 510, 32)
+        assert got is None or np.array_equal(got[0], a)
+
+
+@pytest.mark.parametrize("word", (0, 1))
+def test_a_constant_word_is_refused(word):
+    a = np.full(32, word)
+    b = (sy.interleave(sy.encode(a, 480), 10) + sy.c_seq(510, 480)) % 2
+    assert S._block(sy.qpsk(b).reshape(1, 10, 24).astype(np.complex64), 510, 32) is None
+
+
+def test_allocation_values_of_the_resource_field():
+    for n in S.N_SUBCH:
+        seen = {}
+        for length in range(1, n + 1):
+            for start in range(n - length + 1):
+                v = sy.riv(length, start, n)
+                assert v not in seen and v < 2 ** S.riv_bits(n) and S.riv_length(v, n) == (length, start)
+                seen[v] = 1
+        assert S.riv_bits(n) == (0 if n == 1 else math.ceil(math.log2(n * (n + 1) / 2)))
+    assert [S.riv_bits(n) for n in S.N_SUBCH] == [0, 3, 4, 6, 6, 7, 8]
+
+
+# ------------------------------------------------------------------------------------------------ the transmitter through both stages
+@pytest.mark.parametrize("seed,n_rb,sync,units,snr", [(0, 50, True, 1, 15.0), (1, 100, False, 2, 15.0), (2, 50, False, 3, 10.0), (3, 100, True, 1, 10.0), (4, 50, True, 2, 20.0),
+                                                      (5, 100, False, 3, 5.0), (6, 50, False, 1, 0.0), (7, 100, True, 2, 0.0)])
+def test_every_block_is_found_and_read(seed, n_rb, sync, units, snr):
+    c = carrier(seed, snr, n_rb, sync=sync, units=units)
+    v, d, level = stages(emission(c))
+    tr = c.truth
+    assert v.verified and level == Level.CONFIRMED and d.integrity_bits > 40, (v.evidence, d.evidence)
+    ctl = sorted((e for e in d.events if e.kind == "control"), key=lambda e: (e.t0, e.f_lo))
+    assert len(ctl) == len(tr["blocks"]) and d.fields["broadcast_blocks"] == len(tr["syncs"])
+    for e, b in zip(ctl, tr["blocks"]):
+        assert abs(e.t0 - 0.7e-3 - b["t0"]) < 2e-6 and abs(e.t1 - e.t0 - 0.9287e-3) < 1e-6
+        lo = FC + (12 * b["rb0"] - 6 * n_rb) * 15e3 + 1700.0
+        assert abs(e.f_lo - lo) < 16e3 and abs(e.f_hi - e.f_lo - b["rb"] * 180e3) < 1.0
+    f = d.fields
+    assert {"subchannels": tr["n_subchannels"], "subchannel_rb": tr["subchannel_rb"]} in f["pools"]
+    if "mcs" in f:
+        assert sum(f["mcs"].values()) == len(ctl) and set(f["mcs"]) == {b["mcs"] for b in tr["blocks"]}
+    assert set(f["shared_channel_rb"]) == {b["shared_rb"] for b in tr["blocks"]}
+    if sync:
+        assert f["channel_rb"] == n_rb
+    assert d.payload == Payload.NOT_ATTEMPTED
+
+
+@pytest.mark.parametrize("rate,off", [(50e6, 13.3e6), (62.5e6, -17.21e6), (30e6, 4.4e6)])
+def test_off_the_centre_of_a_wide_recording(rate, off):
+    """The whole channel's box, then the box of one allocation, in a recording tuned elsewhere."""
+    c = carrier(11, 100.0, 50, units=2)
+    x = resample_complex(c.iq, c.fs, rate)
+    x = (x * np.exp(2j * np.pi * off * np.arange(len(x)) / rate)).astype(np.complex64)
+    x = add_noise(x, rate, 9e6, 12.0, np.random.default_rng(5), on_power(c.iq) / 1.0)
+    src = SnippetSource(x, rate, FC - off)
+    v, d, level = stages(Emission(source=src, f_lo=FC - 4.5e6, f_hi=FC + 4.5e6))
+    assert level == Level.CONFIRMED and d.fields["control_blocks"] == len(c.truth["blocks"]), d.evidence
+    b = c.truth["blocks"][0]
+    lo = FC + (12 * b["rb0"] - 300) * 15e3
+    v, d, level = stages(Emission(source=src, f_lo=lo, f_hi=lo + b["rb"] * 180e3))
+    mine = [e for e in d.events if abs(e.f_lo - lo) < 20e3]
+    assert level == Level.CONFIRMED and len(mine) == sum(x["rb0"] == b["rb0"] for x in c.truth["blocks"])
+
+
+def test_one_subframe_is_enough_and_a_box_of_it():
+    c = carrier(21, 10.0, 50, sent=1, n_sf=3)
+    b = c.truth["blocks"][0]
+    t0 = 0.7e-3 + b["t0"]
+    em = Emission(source=SnippetSource(c.iq, c.fs, FC), f_lo=FC - 4.5e6, f_hi=FC + 4.5e6, t0=max(0.0, t0 - 0.3e-3), t1=t0 + 1.3e-3)
+    v, d, level = stages(em)
+    assert level == Level.CONFIRMED and d.fields["control_blocks"] == 1
+    assert abs(d.events[0].t0 - t0) < 3e-6
+
+
+# ------------------------------------------------------------------------------------------------ what does not confirm, what is not claimed
+def grid_case(fill, seed=0, snr=20.0, n=6):
+    """n subframes, one in two on the air, their grid given by fill(rng, G)."""
+    rng = np.random.default_rng(seed)
+    parts = []
+    for _ in range(n):
+        G = np.zeros((14, 600), dtype=np.complex128)
+        fill(rng, G)
+        parts += [sy.waveform(G, 1024), np.zeros(15360)]
+    x = np.concatenate([np.zeros(5000), *parts]).astype(np.complex64)
+    return Case(add_noise(x, 15.36e6, 9e6, snr, rng, on_power(x)), 15.36e6, FC, 9e6, {}, snr)
+
+
+def arbitrary(rng, G, k, m):
+    for l in range(13):
+        G[l, k: k + m] = sy.spread(sy.qam_noise(rng, 2, m), m)[0]
+
+
+def test_genuine_reference_symbols_around_arbitrary_content_verify_only():
+    def fill(rng, G):
+        arbitrary(rng, G, 120, 24)
+        for l in (2, 5, 8, 11):
+            G[l, 120:144] = sy.rbar(8, 24)
+    v, d, level = stages(emission(grid_case(fill)))
+    assert v.verified and v.measurements["control_blocks"] == 6
+    assert level == Level.VERIFIED and not d.ok and d.integrity_bits == 0
+
+
+def test_a_word_counts_once():
+    rng = np.random.default_rng(3)
+    one = sy.unit_subframe(rng, 50, 10, 5, 1, 2, 2, 0)[0]
+
+    def fill(_, G):
+        G[:] = one
+    v, d, level = stages(emission(grid_case(fill)))
+    assert d.fields["control_blocks"] == 6 and d.fields["distinct_words"] == 1
+    single = max(s3.DEMODULATOR.check_events([e], d.search)[0] for e in d.events)
+    assert d.integrity_bits == pytest.approx(single)
+
+
+def test_the_same_sequence_elsewhere_is_not_claimed():
+    def everywhere(rng, G):                                       # in every symbol
+        G[:13, 120:144] = sy.rbar(8, 24)
+
+    def uplink(rng, G):                                           # two resource blocks of an LTE uplink of a cell with the same group: symbols 3 and 10
+        arbitrary(rng, G, 120, 24)
+        G[(3, 10), 120:144] = sy.rbar(8, 24)
+
+    def other_group(rng, G):
+        arbitrary(rng, G, 120, 24)
+        for l in (2, 5, 8, 11):
+            G[l, 120:144] = sy.rbar(9, 24)
+    for fill in (everywhere, uplink, other_group):
+        v, d, _ = stages(emission(grid_case(fill, snr=25.0)))
+        assert not v.verified and not d.ok, (fill.__name__, v.evidence)
+
+
+def test_nothing_said_on_the_air_leaves_the_stages():
+    """No CRC value, synchronisation identity or word: neither in the results' fields nor in their events, handoff keys aside (in-process, dropped by the ladder)."""
+    c = carrier(3, 20.0, 100, sync=True, units=2)
+    v, d, _ = stages(emission(c))
+    assert set(d.fields) <= {"control_blocks", "broadcast_blocks", "distinct_words", "subframes_found", "shared_channel_rb", "shared_channel_matches", "pools", "mcs", "modulation",
+                             "channel_rb", "fc_hz"}
+    assert set(v.measurements) <= {"control_blocks", "sync_subframes", "places_searched", "segments", "resource_blocks", "sync_roots", "log10_pfa"}
+    for e in [*v.events, *d.events]:
+        assert not e.identity and set(e.stats) <= {"rb", "snr_db", "index", "check_tries"} and (e.group is None or 0 <= e.group < len(d.events))
+    assert [k for k in v.handoff if not k.startswith("_")] == ["band_hz", "fc_hz", "fs_hz"]
+
+
+def test_too_short_and_empty():
+    r = s2.VERIFIER.verify_iq(np.zeros(5000, np.complex64), 15.36e6, FC)
+    assert not r.verified and "shorter" in r.evidence
+    for x in (np.zeros(80000, np.complex64), np.ones(80000, np.complex64)):
+        assert not s2.VERIFIER.verify_iq(x, 15.36e6, FC).verified and not s3.DEMODULATOR.demod_iq(x, 15.36e6, FC).ok

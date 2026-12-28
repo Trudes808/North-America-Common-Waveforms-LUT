@@ -62,10 +62,10 @@ class Cv2xVerifier(Verifier):
                  "the symbols between; synchronisation: two adjacent PSSS (Zadoff-Chu 63, root 26 or 37) and two adjacent SSSS (subframe-5 form) ten symbols later")
     false_alarm = (
         "One reference symbol: the L values reduced to their phases, given independent Rayleigh magnitudes (circular Gaussian for any input with independent uniform phases), times the "
-        "conjugate sequence, to delay: the energy fraction in W taps is Beta(W, L - W), exactly. Four symbols at one delay: sum of -ln p is Erlang(4); times the L delays (which hold all four "
+        "conjugate sequence, to delay: the energy fraction in W taps is Beta(W, L - W), exactly. Four symbols at one delay, of which the three weakest count (one symbol that really carries the sequence, as an LTE uplink's may, proves nothing): their sum of -ln p lies below an Erlang(3) variable; times the L delays (which hold all four "
         "cyclic shifts) [control, L = 24, W = 2], times 62 delays x 2 roots x 168 identities [synchronisation, L = 62, W = 3]. The bound is the Poisson form over the events, "
         "N = every start symbol of every active segment x every subcarrier of the band, for both kinds; places passed over because their reference symbols do not resemble one another are "
-        "counted. An event also needs each reference symbol at p <= 0.37 and their mean evidence 2.5 times that of the six data symbols between: conditions, which only take events away")
+        "counted. An event also needs each reference symbol at p <= 0.37 with a fifth of the mean evidence, and their mean evidence 2.5 times that of the six data symbols between: conditions, which only take events away")
     sources = SOURCES
     evidence_form = "events"
     extent = Extent(DECODED, 0.0, "the control block's two resource blocks and the shared channel its reference symbols follow (3GPP TS 36.213, 14.1.1.4C)",
