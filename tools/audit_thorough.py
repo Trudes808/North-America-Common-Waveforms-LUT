@@ -1,0 +1,191 @@
+"""What `nacw classify --thorough` calls signals that are not in the library: the chance of a false name per box, measured (phase 23E).
+
+    python -m tools.audit_thorough run --out <dir> [--bands 2440 915 ...] [--scenes 4] [--sources other|noise|library]
+    python -m tools.audit_thorough deaf --out <dir> --root <folder of recordings with nothing on the port> ... [--max-rate 125e6]
+    python -m tools.audit_thorough table --out <dir>
+
+A scene is half a second at 20 MSps on the centre of a band, holding bursts of sources no waveform of the library makes (tools.audit_false_positives.other_piece: tones, chirps, pulses, random FSK, PSK, OFDM,
+spur combs, clipped and periodic noise ...) shaped like the waveforms of that band, or only noise, or (library) the test transmitters of waveforms of OTHER bands. Every burst gets a box of its own
+size and place or, every other one, a box five times as long and four times as wide. File mode goes through each scene as the default does and with --thorough. All names at verified or better are false; `library` counts
+one as false only when the waveform it names is not the transmitter's or one it shares its signature with."""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import numpy as np
+
+from nacw.core import registry
+from nacw.core.library import load_library
+from nacw.core.tracks import Region
+from nacw.core.types import Level
+from nacw.pipeline import cascade
+from nacw.pipeline.thorough import Budget
+from nacw.synth.waveforms._base import on_power
+from tools.audit_false_positives import OTHER, library_piece, other_piece, overlap_declared, rng_of
+
+FS, SECONDS, ROWS = 20e6, 0.5, 512
+ROW, COL = 1024 / FS, FS / 1024
+BANDS = (2440, 915, 155, 460, 860, 98, 125, 1925, 836, 1090, 978, 930, 5250, 2140)
+SOURCES = [s for s in OTHER if s not in ("zeros", "constant", "noise")]
+PER_SCENE = 24
+
+
+def targets(library: dict, fc: float) -> list[str]:
+    lo, hi = fc - 0.4 * FS, fc + 0.4 * FS
+    return sorted({w for e in library["entries"] if e.get("kind") != "cross_track" for a, b in e.get("freq_ranges_hz", []) if a < hi and b > lo
+                   for w in e.get("waveforms") or [] if registry.synth(w) is not None})
+
+
+def scene(library: dict, mhz: float, k: int, sources: str) -> tuple[np.ndarray, list, list]:
+    """(samples, boxes (t0, t1, f_lo, f_hi), what each holds)."""
+    fc, rng, n = mhz * 1e6, rng_of("thorough", mhz, k, sources), int(SECONDS * FS)
+    x = ((rng.standard_normal(n) + 1j * rng.standard_normal(n)) * math.sqrt(0.5)).astype(np.complex64)
+    mine = targets(library, fc)
+    foreign = [w for w in registry.available("synth") if w not in mine and registry.verifier(w) is not None]
+    boxes, what = [], []
+    for j in range(PER_SCENE):
+        w = mine[int(rng.integers(len(mine)))]
+        bw = min(float(registry.synth(w).bw_hz), 0.4 * FS)
+        dur = float(np.clip(10 ** rng.uniform(-3.2, -1.2), 4 * ROW, 0.08))
+        t0 = float(rng.uniform(0.0, SECONDS - dur))
+        src = "noise"
+        if sources == "other":
+            src = SOURCES[(j + k) % len(SOURCES)]
+        elif sources == "library":
+            src = foreign[int(rng.integers(len(foreign)))]
+            bw = float(registry.synth(src).bw_hz)
+            if bw > 0.4 * FS:
+                continue
+        f = fc + float(rng.uniform(-0.45 * FS + bw, 0.45 * FS - bw))
+        if src != "noise":
+            m = int(dur * FS)
+            y = other_piece(src, w, m, FS, rng) if sources == "other" else library_piece(src, dur, FS, rng)
+            y = np.asarray(y, dtype=np.complex64)[:m]
+            p = on_power(y) if len(y) else 0.0
+            if p <= 0:
+                continue
+            snr = float(rng.uniform(5, 30))                    # in the source's own width
+            i = int(t0 * FS)
+            x[i: i + len(y)] += y * np.exp(2j * np.pi * (f - fc) / FS * np.arange(len(y))).astype(np.complex64) * np.float32(math.sqrt(10 ** (snr / 10) * bw / FS / p))
+        half = 0.5 * max(bw, 2 * COL)
+        a, b, lo, hi = t0, t0 + dur, f - half, f + half
+        if j % 2:
+            a, b, lo, hi = a - 1.5 * dur, b + 2.5 * dur, lo - 2 * half, hi + 4 * half
+        a, b = max(a, 0.0), min(b, SECONDS)
+        boxes.append((math.floor(a / ROW) * ROW, min(math.ceil(b / ROW) * ROW, SECONDS), max(fc - 0.5 * FS, fc + math.floor((lo - fc) / COL) * COL), min(fc + 0.5 * FS, fc + math.ceil((hi - fc) / COL) * COL)))
+        what.append((src, bool(j % 2)))
+    return x, boxes, what
+
+
+def regions(boxes: list, fc: float) -> list:
+    return [Region("scene", lo, hi, a, b - a, int(a / (ROWS * ROW)), FS, fc, COL, ROW, ROWS * ROW) for a, b, lo, hi in boxes]
+
+
+def cmd_run(a) -> None:
+    lib, out = load_library(), Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    for mhz in a.bands:
+        for k in range(a.first, a.first + a.scenes):
+            path = out / f"{a.sources}_{mhz:g}_{k:02d}.json"
+            if path.exists():
+                continue
+            x, boxes, what = scene(lib, mhz, k, a.sources)
+            data = out / f"{path.stem}.sigmf-data"
+            (x * 0.02).astype(np.complex64).tofile(data)
+            res = {"band": mhz, "sources": a.sources, "boxes": [[*b, *w] for b, w in zip(boxes, what)]}
+            for mode in ("default", "thorough"):
+                regs = regions(boxes, mhz * 1e6)
+                cap = {"regions": regs, "n_frames": int(SECONDS / (ROWS * ROW)), "data_path": data, "dtype": "cf32_le", "rate": FS, "fc": mhz * 1e6, "observed": [(0.0, SECONDS)]}
+                t0 = time.time()
+                tracks, rows, _, _ = cascade.run_capture("scene", cap, lib, 0.10, quiet=True, attempt_decode=True, thorough=Budget() if mode == "thorough" else None)
+                at = {id(r): i for i, r in enumerate(regs)}
+                res[mode] = {"seconds": round(time.time() - t0, 1), **({"comb": cap["combed"].stats} if mode == "thorough" else {}),
+                             "names": [names(at[id(b.region)], b) for r in rows for b in r["_boxes"] if names(at[id(b.region)], b)["held"]]}
+            data.unlink()
+            path.write_text(json.dumps(res))
+            print(path.stem, {m: (res[m]["seconds"], len(res[m]["names"])) for m in ("default", "thorough")}, [n for n in res["thorough"]["names"]][:6], flush=True)
+
+
+def names(i: int, b) -> dict:
+    held = {w: Level(lv).name.lower() for w, lv, *_ in [*b.contains, *b.also] if lv >= Level.VERIFIED}
+    if b.level >= Level.VERIFIED:
+        held[b.waveform] = b.level.name.lower()
+    return {"box": i, "held": held, "log10_pfa": b.log10_pfa, "evidence": b.evidence[:160] if b.level >= Level.VERIFIED else ""}
+
+
+def is_false(held: str, src: str) -> bool:
+    return registry.synth(src) is None or held != src and not overlap_declared(held, src)
+
+
+def cmd_table(a) -> None:
+    n, bad, boxes, seconds, asked, by = Counter(), defaultdict(Counter), Counter(), Counter(), Counter(), defaultdict(list)
+    for p in sorted(Path(a.out).glob("*.json")):
+        r = json.loads(p.read_text())
+        if "boxes" not in r:
+            continue
+        for *_, wide in r["boxes"]:
+            boxes[r["sources"], "wide" if wide else "own"] += 1
+        for m in ("default", "thorough"):
+            seconds[r["sources"], m] += r[m]["seconds"]
+            for x in r[m]["names"]:
+                src, wide = r["boxes"][x["box"]][4:6]
+                false = {w: lv for w, lv in x["held"].items() if is_false(w, src)}
+                if false:
+                    n[r["sources"], "wide" if wide else "own", m, max(false.values(), key=lambda v: v == "confirmed")] += 1
+                    for w, lv in false.items():
+                        bad[r["sources"], m][w, lv, src] += 1
+        c = r["thorough"]["comb"]
+        for w, k in c["asks"].items():
+            asked[w] += k
+        by[r["sources"]].append(c["waveforms_per_box_max"])
+    for (s, g), k in sorted(boxes.items()):
+        print(f"{s:8s} {g:5s} boxes {k:5d}: " + "; ".join(f"{m} verified {n[s, g, m, 'verified']}, confirmed {n[s, g, m, 'confirmed']}" for m in ("default", "thorough")))
+    for s, x in by.items():
+        print(f"{s}: waveforms asked of one box by the comb, at most {max(x)}; seconds " + ", ".join(f"{m} {seconds[s, m]:.0f}" for m in ("default", "thorough")))
+    for k, c in bad.items():
+        print(*k, c.most_common(20))
+    print("channels asked:", dict(asked.most_common()))
+
+
+def cmd_deaf(a) -> None:
+    """Recordings with nothing on the port, their own detector output (masks/M12S.npz)."""
+    from nacw import cli
+    for root in map(Path, a.root):
+        for d in sorted({m.parent.parent for m in root.rglob("masks/M12S.npz")}):
+            meta = next(iter(d.glob("*.sigmf-meta")), None)
+            if meta is None or not meta.with_suffix(".sigmf-data").exists() or json.loads(meta.read_text())["global"]["core:sample_rate"] > a.max_rate:
+                continue
+            for mode in ("default", "thorough"):
+                o = Path(a.out) / mode / root.name / d.name
+                if (o / "lut_boxes.csv").exists():
+                    continue
+                t0 = time.time()
+                cli.main(["classify", str(d), "--masks", "M12S", "--no-write", "--quiet", "--attempt-decode", "--report-dir", str(o), *(["--thorough"] if mode == "thorough" else [])])
+                with open(o / "lut_boxes.csv", newline="") as f:
+                    rows = list(csv.DictReader(f))
+                held = Counter(x.rsplit(":", 1)[0] for r in rows for x in [f"{r['waveform']}:{r['level']}:1" if r["level"] in ("verified", "confirmed") else "", *r["contains"].split(";")] if x)
+                print(f"{mode} {root.name}/{d.name}: {len(rows)} boxes, {dict(Counter(r['level'] for r in rows))}, held {dict(held)}, {time.time() - t0:.0f} s", flush=True)
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("command", choices=("run", "deaf", "table"))
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--bands", type=float, nargs="*", default=BANDS)
+    ap.add_argument("--scenes", type=int, default=4)
+    ap.add_argument("--first", type=int, default=0)
+    ap.add_argument("--sources", choices=("other", "noise", "library"), default="other")
+    ap.add_argument("--root", nargs="*", default=[])
+    ap.add_argument("--max-rate", type=float, default=125e6)
+    a = ap.parse_args(argv)
+    {"run": cmd_run, "deaf": cmd_deaf, "table": cmd_table}[a.command](a)
+
+
+if __name__ == "__main__":
+    main()
