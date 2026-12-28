@@ -2096,7 +2096,7 @@ waveforms:
       complexity: low
     references_impl: ["https://github.com/wb2osz/direwolf (src/demod_9600.c, demod_9600.h, il2p_*.c)", "https://github.com/EliasOenal/multimon-ng (demod_fsk96.c)"]
     sources:
-      - {url: "https://www.amsat.org/amsat/articles/g3ruh/109.html", supports: "polynomial 1 + X^12 + X^17; +-3 kHz deviation (one source), RF spectrum 20 kHz wide at -60 dB; pulse shape; 6 kHz receive filter"}
+      - {url: "https://www.amsat.org/amsat/articles/g3ruh/109.html", supports: "polynomial 1 + X^12 + X^17; +-3 kHz deviation (3.0 to 3.2 kHz measured on the public OPS-SAT recording of esa/gr-opssat), RF spectrum 20 kHz wide at -60 dB; pulse shape; 6 kHz receive filter"}
       - {url: "https://web.tapr.org/meetings/DCC_2020/DCC_2020_Proceedings_25MB.pdf", supports: "G3RUH 9600 is NRZI (differentially) encoded, IL2P is not"}
       - {url: "https://www.ax25.net/AX25.2.2-Jul%2098-2.pdf", supports: "flag 3.1, bit stuffing 3.6, check 3.7, bit order 3.8, least frame 136 bits 3.9, flags as fill 3.11, address field 3.12, N1 of 256 octets 6.7.2.1"}
       - {url: "https://github.com/wb2osz/direwolf (src/demod_9600.h, demod_9600.c, hdlc_rec.c, il2p.h)", supports: "descramble(): out = in ^ (state >> 16) ^ (state >> 11), i.e. taps 17 and 12; scrambling used for AX.25 and not for IL2P; IL2P_PREAMBLE 0x55, IL2P_SYNC_WORD 0xF15E48, header 13 + 2 parity, max payload 1023, 5 blocks, 16 parity symbols"}
