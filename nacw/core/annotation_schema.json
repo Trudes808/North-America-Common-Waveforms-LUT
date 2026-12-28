@@ -288,10 +288,10 @@
       },
       "unasked": {
        "type": "array",
-       "description": "only with --thorough: waveforms its time budget left unasked here",
+       "description": "only with --thorough: waveforms not asked here, or not on every channel: the time budget was over (the id alone), or by rule (a word behind the id)",
        "items": {
         "type": "string",
-        "description": "waveform id"
+        "description": "waveform id; with :band_limit, a band this mode keeps out of (nacw/pipeline/limits.py); with :best_guess_only, a waveform no test of which can reach verified"
        }
       }
      },

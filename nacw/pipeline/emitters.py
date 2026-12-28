@@ -48,6 +48,7 @@ from ..core.channelizer import CHUNK
 from ..core.types import Emission, Level, OutOfSpan, StageRow
 from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
 from ..stage2_verify.waveforms.neptune_r900 import CHANNELS_HZ as NEPTUNE_HZ
+from . import limits
 from .asks import note
 from .confidence import CONFIRM_MIN_INTEGRITY_BITS, ladder
 
@@ -513,6 +514,7 @@ def _buried(capiq, library: dict) -> list[Emitter]:
 
             def ask(stage, seconds, v=None):
                 y, fs, t = ch.extract_many([(f, ver.bandwidth_hz, ver.oversample, 0.0, min(dur, seconds))])[0]
+                note(w, long, [f], ver.occupied_hz or ver.bandwidth_hz)
                 y = y if device else to_host(y)
                 r = stage.run_rows([y], fs, [StageRow(None, f, float(t or 0.0), len(y), ver=v)])[0]
                 r.attempted = True
@@ -1238,9 +1240,10 @@ def annotation(emitters: list[Emitter], lo: float, hi: float, limit: int = 32) -
 TOUCHED = 1e-6                # --thorough: any box at all
 
 
-def find_rare(capiq, tracks: list, known: list[Emitter], library: dict, observed, waves: int = 1) -> tuple[list[Emitter], Spectrum | None, dict]:
+def find_rare(capiq, tracks: list, known: list[Emitter], library: dict, observed, waves: int = 1) -> tuple[list[Emitter], Spectrum | None, dict, dict]:
     """`--thorough`, after find_emitters: stations (FM, TV, weather radio), LTE and NR carriers on the channels boxes cover for less than MIN_ON of the time (a weak one of which the detector draws
-    a piece now and then). The same searches on the rest of the band; its channels (of FM and TV every channel there is), times `waves` kinds of emitter, are paid for. Returns them, the spectrum and {waveform: channels asked}."""
+    a piece now and then). The same searches on the rest of the band; its channels (of FM and TV every channel there is), times `waves` kinds of emitter, are paid for. Nothing is searched in the bands of
+    pipeline.limits. Returns them, the spectrum, {waveform: channels asked} and {waveform: channels those bands kept from being asked}."""
     obs_s = sum(b - a for a, b in observed) if observed else tracks[0].n_frames_total * tracks[0].regions[0].frame_s
     often, any_ = Cover(tracks, capiq, obs_s).runs(), Cover(tracks, capiq, obs_s, TOUCHED)
     rest = _beyond(any_.runs(), often)
@@ -1249,12 +1252,20 @@ def find_rare(capiq, tracks: list, known: list[Emitter], library: dict, observed
         for w in e.get("waveforms") or [] if e.get("kind") != "cross_track" and _inside(rest, e.get("freq_ranges_hz", [])) else []:
             if w in ("fm_broadcast", "atsc_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl"):
                 by_wave.setdefault(w, []).append(e)
+    lost: dict = {}
+    count = {"lte_downlink": lambda a, b: int((b - a) / LTE_RASTER), "nr_fr1_dl": lambda a, b: int((b - a) / NR_STEP) + 1}
+    for w, es in by_wave.items():
+        n = sum(count.get(w, lambda a, b: 1)(a, b) for a, b in _inside(_inside(rest, [b for e in es for b in e["freq_ranges_hz"]]), [x for x in limits.BANDS if limits.barred(w, *x)]))
+        if n:
+            lost[w] = n
+    by_wave = {w: es for w, es in by_wave.items() if limits.outside(w, _inside(rest, [b for e in es for b in e["freq_ranges_hz"]]))}
     if not by_wave:
-        return [], None, {}
+        return [], None, {}, lost
     sp, out, asked = Spectrum(capiq), [], {}
 
     def bands_of(w):
-        return _inside(rest, [b for e in by_wave[w] for b in e["freq_ranges_hz"]])
+        """(A band under 4 MHz gets a window of 4 MHz in the search for NR: none that would reach over the edge.)"""
+        return [(a, b) for a, b in limits.outside(w, _inside(rest, [b for e in by_wave[w] for b in e["freq_ranges_hz"]])) if w != "nr_fr1_dl" or not limits.barred(w, a, max(b, a + 4e6))]
 
     def entry_of(w):
         return lambda f: next((e for e in by_wave[w] if any(lo - 1e6 <= f <= hi + 1e6 for lo, hi in e["freq_ranges_hz"])), by_wave[w][0])
@@ -1262,7 +1273,7 @@ def find_rare(capiq, tracks: list, known: list[Emitter], library: dict, observed
     def channels(w, cs, half):
         """Of these the ones that reach into the rest, the first round had not and no emitter known holds."""
         return [f for f in cs if any(min(hi, f + half) - max(lo, f - half) >= 0.6 * half for lo, hi in rest) and not any(e.waveform == w and abs(e.fc - f) < half for e in known)
-                and abs(f - capiq.fc) + 0.5 * CUT.get(w, BAND[w]) <= 0.49 * capiq.rate]
+                and abs(f - capiq.fc) + 0.5 * CUT.get(w, BAND[w]) <= 0.49 * capiq.rate and not limits.barred(w, f - 0.5 * BAND[w], f + 0.5 * BAND[w])]
 
     def run(w, cs, n):
         asked[w] = len(cs)
@@ -1294,7 +1305,7 @@ def find_rare(capiq, tracks: list, known: list[Emitter], library: dict, observed
         near = [k for k in known if k.waveform == "nr_fr1_dl"]
         out += again(_nr(capiq, bands_of("nr_fr1_dl"), entry_of("nr_fr1_dl"), near))
         asked["nr_fr1_dl"] = sum(int((b - a) / NR_STEP) + 1 for a, b in bands_of("nr_fr1_dl"))
-    return out, sp, asked
+    return out, sp, asked, lost
 
 
 def fm_peak_in(sp, capiq, f: float) -> bool:

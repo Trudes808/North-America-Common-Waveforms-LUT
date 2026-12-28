@@ -19,6 +19,9 @@ over the whole recording, whatever the number of boxes on it, and the result goe
   price       a find on a channel pays for W x c looks: W waveforms planned for a box, c channels of this one in it, the largest product over the boxes on the channel, times ROUNDS (open boxes, riders, own time, under). So all that the
               comb asks of a box adds no more than one waveform's 10^-4 to its chance of a false name, and a false "confirmed" stays at 2^-24.
   budget      `Budget`: when the seconds are over, what is left is not asked and is listed.
+  limits      in the bands of pipeline.limits nothing is asked but what the table names there, whatever records and verifiers say; what is dropped is counted (`band_limited`) and named in the box.
+  no level    a waveform whose ceiling is a best guess (Verifier.ceiling: ExpressLRS, a wireless microphone's tone) is not asked: no answer of its test could name a box, and "asked, nothing shown" is no
+              evidence for or against it. The box lists it in `unasked` ("<waveform>:best_guess_only").
 """
 from __future__ import annotations
 
@@ -28,10 +31,13 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 
+import numpy as np
+
 from ..core import registry
 from ..core.types import Emission, Level, OutOfSpan
+from . import limits
 from .asks import Notes, noting
-from .emitters import PEAKS, Spectrum, _judge, band_of, find_rare
+from .emitters import BURIED, PEAKS, UNBOXED, Spectrum, _apart, _judge, band_of, find_rare
 
 OWN_TIME = "search on a box's own time"
 ROUNDS = 4                    # the kinds of question a box can get here (module docstring): each pays for all
@@ -45,6 +51,9 @@ BANDS_MAX = 4.0               # a verifier that searches a band is given at most
 BANDS_OVERLAP = 0.5           # ... overlapping by this many
 ON_CARRIERS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "lte_m", "nr_fr1_dl", "nbiot", "eas_same_afsk"}      # stations and
 #                             cells, and what rides on them: their channels need the rules of pipeline.emitters (a strong station's skirts, a carrier's raster)
+
+
+GUESS_WORD = "best_guess_only"       # after a waveform in `unasked`
 
 
 class Budget:
@@ -89,6 +98,8 @@ class Combed:
     spectrum: object = None    # the averaged spectrum the emitter rules read, made here where the emitter search had no need of one
     absent: dict = field(default_factory=dict)      # id of a region -> waveforms no piece of it is as wide as
     waited: set = field(default_factory=set)        # id of the asks the budget cut off
+    limited: dict = field(default_factory=dict)     # id of a region -> waveforms pipeline.limits kept from being asked there
+    guesses: dict = field(default_factory=dict)     # waveform whose ceiling is a best guess -> the bands of its records
 
 
 # ------------------------------------------------------------------------------------------------ channels
@@ -149,6 +160,12 @@ def channels_in(ver, source, bands: list) -> list[float]:
     return sorted(f for f in out if any(lo <= f <= hi for lo, hi in bands))
 
 
+def guess_only(w: str) -> bool:
+    """Can no result of this waveform's stages reach verified, by design?"""
+    from .ledger import waveform_ceiling
+    return waveform_ceiling(w) <= Level.CANDIDATE
+
+
 def is_packet(ver) -> bool:
     from ..core.extent import BURST
     return getattr(getattr(ver, "extent", None), "time", "") == BURST
@@ -192,13 +209,18 @@ class Plan:
         self.pieces = Pieces(source)
         self.main: dict = defaultdict(list)                  # waveform -> records it stands in for itself
         self.riders: dict = defaultdict(list)                # waveform -> records it rides in
+        self.guesses: dict = defaultdict(list)               # waveform that cannot verify -> the bands of its records
+        self.limited: dict = defaultdict(set)                # waveform -> what pipeline.limits dropped of it: channels, or boxes where no channel was looked for
+        self.limited_in: dict = defaultdict(set)             # box -> waveforms dropped there
         for e in library["entries"]:
             if e.get("kind") == "cross_track" or e.get("relative_to_capture_center"):
                 continue
             if any(lo < self.span[1] and hi > self.span[0] for lo, hi in e.get("freq_ranges_hz", [])):
                 co = set(e.get("coexist") or [])
                 for w in dict.fromkeys([*(e.get("waveforms") or []), *co]):
-                    if registry.verifier(w) is not None and w not in ON_CARRIERS:
+                    if registry.verifier(w) is not None and w not in ON_CARRIERS and guess_only(w):
+                        self.guesses[w] += e["freq_ranges_hz"]
+                    elif registry.verifier(w) is not None and w not in ON_CARRIERS:
                         (self.riders if w in co and not is_packet(registry.verifier(w)) else self.main)[w].append(e)
         self.planned: dict = {}                              # waveform -> its channels, where it has a plan of its own
         everywhere: dict = defaultdict(list)
@@ -207,7 +229,7 @@ class Plan:
                 everywhere[w].append(e)
         for w, es in everywhere.items():
             ver = registry.verifier(w)
-            if ver is not None and w not in ON_CARRIERS and w not in self.riders and plan_of_its_own(ver, source):
+            if ver is not None and w not in ON_CARRIERS and w not in self.riders and not guess_only(w) and plan_of_its_own(ver, source):
                 cs = [f for f in channels_in(ver, source, [self.span])]
                 if cs:
                     self.planned[w] = cs
@@ -242,18 +264,28 @@ class Plan:
         """Does the recording hold the channel at f, a tenth of its width at the edge aside? (Of the emission, not of the cut around it: a recording of one Wi-Fi channel is as wide as the cut.)"""
         return abs(f - self.source.fc) + 0.4 * width_of(ver) <= 0.5 * self.source.rate
 
+    def drop(self, w: str, what, k=None) -> None:
+        """An ask pipeline.limits does not allow: counted, and named in the box."""
+        self.limited[w].add(what)
+        if k is not None:
+            self.limited_in[k].add(w)
+
     def asks(self, w: str, ks: list) -> list[Ask]:
         """The channels of waveform w that the boxes `ks` touch and nothing searched yet."""
         ver = registry.verifier(w)
         bands = self.bands(w)
         kind, wide = self.kind(w), width_of(ver)
-        ks = [k for k in ks if any(lo < self.boxes[k][3] and hi > self.boxes[k][2] for lo, hi in bands)]
+        ks = [k for k in ks if any(lo < self.boxes[k][3] and hi > self.boxes[k][2] for lo, hi in bands)] if w not in BURIED else []
+        if w in UNBOXED and not getattr(ver, "probes", None) and self.notes.by.get(w):      # the emitter search went through every channel it has, box or no box, over the whole recording
+            return []
         out: dict = {}
 
         def add(f, k=None, half=None, known=False):
             a = out.get(f)
             if a is None:
                 h = 0.5 * wide if half is None else half
+                if limits.barred(w, f - h, f + h):
+                    return self.drop(w, round(f), k)
                 a = out[f] = Ask(w, self.entry(w, f), f, f - h, f + h, known=known)
             if k is not None and k not in a.boxes:
                 a.boxes.append(k)
@@ -261,6 +293,10 @@ class Plan:
             if not ks or self.notes.by.get(w):
                 return []
             lo, hi = max(self.span[0], min(b[0] for b in bands)), min(self.span[1], max(b[1] for b in bands))
+            if limits.barred(w, lo, hi):
+                for k in ks:
+                    self.drop(w, round(0.5 * (lo + hi)), k)
+                return []
             return [Ask(w, self.entry(w, 0.5 * (lo + hi)), 0.5 * (lo + hi), lo, hi, list(ks))]
         if kind in ("fixed", "centres"):
             if w not in self._channels:
@@ -276,14 +312,23 @@ class Plan:
                 for f in cs:
                     add(f, known=True)
         elif kind == "band":
-            for lo, hi, on in self._joined(ks, bands, ver):
+            for lo, hi, on in self._joined(ks, self._allowed(w, bands, ks), ver):
                 f = 0.5 * (lo + hi)
                 for k in on:
                     add(f, k, 0.5 * (hi - lo))
         else:
-            self._energy(ver, wide, bands, ks, add)
+            self._energy(ver, wide, self._allowed(w, bands, ks), ks, add)
         tol = max(tolerance(ver) if kind == "energy" else 0.0, 1.0)
         return [a for _, a in sorted(out.items()) if not self.notes.asked(w, a.f, tol)]
+
+    def _allowed(self, w: str, bands: list, ks: list) -> list:
+        """The parts of the bands pipeline.limits leaves this waveform. A box that reaches into the rest counts as one ask dropped: which channels it would be is not looked for there (that takes samples)."""
+        out = limits.outside(w, bands)
+        for k in ks if out != bands else []:
+            lo, hi = self.boxes[k][2:4]
+            if any(limits.barred(w, max(a, lo), min(b, hi)) for a, b in bands if min(b, hi) > max(a, lo)):
+                self.drop(w, ("box", k), k)
+        return out
 
     def _joined(self, ks: list, bands: list, ver) -> list:
         """The bands of boxes joined, inside the records' bands, in stretches of at most BANDS_MAX nominal widths: [(lo, hi, boxes)]."""
@@ -315,10 +360,11 @@ class Plan:
             some = same if len(same) <= SPLITS_ALWAYS_ON else [same[0], same[len(same) // 2], same[-1]]
             got = []
             for k in some:
-                t0, t1, lo, hi = self.boxes[k][:4]
-                if hi - lo <= PIECE_MAX * ver.bandwidth_hz:
-                    got.append(0.5 * (lo + hi))
-                got += [f for f, w, res in self.pieces.of(k, (t0, t1, lo, hi), wide) if PIECE_MIN * wide <= w <= PIECE_MAX * ver.bandwidth_hz + 2 * res]
+                t0, t1 = self.boxes[k][:2]
+                for lo, hi in limits.outside(ver.waveform_id, [self.boxes[k][2:4]]):       # no sample of a band the waveform is kept out of is read to cut a box
+                    if hi - lo <= PIECE_MAX * ver.bandwidth_hz:
+                        got.append(0.5 * (lo + hi))
+                    got += [f for f, w, res in self.pieces.of((k, lo, hi), (t0, t1, lo, hi), wide) if PIECE_MIN * wide <= w <= PIECE_MAX * ver.bandwidth_hz + 2 * res]
             for k in same:
                 at[k] = got
         runs: list = []                                       # pieces no more than two tolerances apart: one channel, midway
@@ -329,7 +375,7 @@ class Plan:
                 runs[-1][1] = f
         first = [r[0] for r in runs]
         for k, fs in at.items():
-            if not fs:
+            if not fs and ver.waveform_id not in self.limited_in.get(k, ()):
                 self.absent[k].append(ver.waveform_id)
             for f in fs:
                 i = bisect.bisect_right(first, f) - 1
@@ -362,10 +408,10 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
     from .grouped import run_stages_many
     from .tighten import Emissions
     t_start = time.perf_counter()
-    rare, rare_asked, n_rare = [], {}, 0
+    rare, rare_asked, n_rare, rare_limited = [], {}, 0, {}
     late_rare = budget.over()                                 # not even the seldom drawn stations and cells were asked for
     if not late_rare and any(t.regions for t in tracks):
-        rare, sp2, rare_asked = find_rare(capiq, tracks, found, library, observed, 5)
+        rare, sp2, rare_asked, rare_limited = find_rare(capiq, tracks, found, library, observed, 5)
         every = [(x.t0, x.t0 + x.dur, x.f_lo, x.f_hi, t.tid, x) for t in tracks for x in t.regions]
         n_rare = len(rare)
         rare = [e for e in rare if there_all_the_time(capiq, e, every, observed)]
@@ -394,11 +440,13 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
     stats: dict = {"boxes": len(boxes), "explained_before": len(first), "stations_and_cells_asked": rare_asked, "stations_and_cells_unasked": late_rare, "stations_and_cells_found": len(rare), "stations_and_cells_in_bursts": n_rare - len(rare), "stations_and_cells_seconds": rare_s, "asks": {}, "found": defaultdict(int), "seconds_by_waveform": defaultdict(float)}
     open_, emitters, unasked, waited = set(left), [], defaultdict(int), set()
     file_boxes = [b[:4] for b in boxes]
+    held: dict = defaultdict(list)                            # finds of a waveform that answers on neighbouring channels, until all are in
 
+    places = False                                            # after the open boxes: the known places no box touches
     under = False                                             # the last round: the boxes something explains
 
     def still(a) -> bool:
-        return not a.asked and id(a) not in waited and (under or a.known and not a.boxes or bool(open_ & set(a.boxes)))
+        return not a.asked and id(a) not in waited and (under or places and a.known and not a.boxes or bool(open_ & set(a.boxes)))
 
     def price(ws) -> float:
         out = 0.0
@@ -408,6 +456,13 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
         return out
 
     def run(ws) -> None:
+        nonlocal open_
+        through(ws)
+        hit = {k for w in ws for k in apart(w)} & open_
+        if hit:
+            open_ -= explained(Emissions(pool, found, sp), boxes, cells, hit)
+
+    def through(ws) -> None:
         """The channels of these waveforms, which cut the same bands: a batch of channels for all of them, then the next batch."""
         nonlocal open_
         at: dict = defaultdict(dict)                           # channel -> waveform -> its ask
@@ -443,13 +498,34 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
             if hit & open_:
                 open_ -= explained(Emissions(pool, found, sp), boxes, cells, hit & open_)
 
+    def apart(w) -> set:
+        """The finds of a waveform that answers on neighbouring channels too (Verifier.same_within_hz), once all its channels are asked: the best of each neighbourhood, none beside one known
+        (emitters._apart, as the emitter search has it). Returns the boxes on them."""
+        near, mine = float(getattr(registry.verifier(w), "same_within_hz", 0.0)), held.pop(w, [])
+        good = _apart([e for _, _, _, e in mine if all(abs(e.fc - x.fc) >= near for x in [*found, *emitters] if x.waveform == w)], near)
+        out: set = set()
+        for a, v, d, e in mine:
+            if any(e is x for x in good) and take(a, v, d, e):
+                out.update(a.boxes)
+        return out
+
     def keep(a, v, d, source="comb") -> bool:
         if a.waveform in PEAKS and v is not None and v.verified and any(e.waveform == a.waveform and 1.0 < abs(e.fc - a.f) < 0.8 * band_of(a.waveform) for e in [*found, *emitters]):
             a.asked = a.ran = True
             return False                                      # the receiver pulls a neighbour's channel in: one emitter (as find_emitters)
         a.asked, a.ran, a.verified, a.result = True, any(x is not None and x.attempted for x in (v, d)), v is not None and v.verified, None
-        pool.add(a.waveform, a.entry, v, d, "under" if under else "ladder", looks=a.looks)
         e = _judge(a.waveform, v, d, a.looks, a.entry, float(v.handoff.get("fc_hz") or a.f), source) if v is not None and v.verified else None
+        if e is not None and a.waveform == "iridium" and v.events:                      # as the emitter search: drawn at its bursts' own carrier
+            shift = float(np.median([x.fc for x in v.events])) - e.fc
+            e.fc, e.f_lo, e.f_hi = e.fc + shift, e.f_lo + shift, e.f_hi + shift
+        if e is not None and source == "comb" and getattr(registry.verifier(a.waveform), "same_within_hz", 0.0):
+            held[a.waveform].append((a, v, d, e))
+            return False                                      # `apart` decides
+        return take(a, v, d, e)
+
+    def take(a, v, d, e) -> bool:
+        if a.waveform not in BURIED:                          # (under the noise: they explain no box, as in the emitter search)
+            pool.add(a.waveform, a.entry, v, d, "under" if under else "ladder", looks=a.looks)
         if e is not None:
             emitters.append(e)
             stats["found"][f"{a.waveform}:{e.level.name.lower()}"] += 1
@@ -475,7 +551,7 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
                 a.looks = ROUNDS * max(len(riders), 1) * max(1, max(sum(k in b.boxes for b in xs) for k in a.boxes))
             asks += xs
             run([w])
-        late = own_time(whole, library, boxes, cells, sorted(open_), always, observed, found, budget, stats)
+        late = own_time(whole, library, boxes, cells, sorted(open_), always, observed, found, budget, stats, plan)
         for a in late:
             if a.result is None:
                 waited.add(id(a))
@@ -486,9 +562,13 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
         touched = {k for a in late if a.verified for k in a.boxes}
         if touched:
             open_ -= explained(Emissions(pool, found, sp), boxes, cells, touched)
-        n_open, under = len(open_), True
-        by_wave = {w: plan.asks(w, [k for k in range(len(boxes)) if k not in open_]) for w in sorted(plan.main)}
-        last = [a for xs in by_wave.values() for a in xs if a.boxes]
+        n_open, places, t0 = len(open_), True, time.perf_counter()
+        by_wave = {w: [a for a in xs if a.known and not a.boxes] for w, xs in by_wave.items()}
+        cheapest_first()
+        stats["known_places"] = {"asked": sum(a.asked for a in asks if a.known and not a.boxes), "seconds": round(time.perf_counter() - t0, 2)}
+        places, under = False, True
+        by_wave = {w: [a for a in plan.asks(w, [k for k in range(len(boxes)) if k not in open_]) if a.boxes] for w in sorted(plan.main)}
+        last = [a for xs in by_wave.values() for a in xs]
         charge(last)
         asks += last
         stats["asks_under_confirmed"] = len(last)
@@ -499,15 +579,19 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
     stats.update(asks={w: n for w, n in sorted(asked.items()) if n}, unasked=dict(unasked), explained_by_it=len(left) - n_open, left_open=n_open, found=dict(stats["found"]),
                  seconds_by_waveform={w: round(s, 2) for w, s in stats["seconds_by_waveform"].items()}, split_seconds=round(plan.pieces.seconds, 2),
                  always_on_not_the_box=stats.get("always_on_not_the_box", 0), looks_max=max((a.looks for a in asks), default=0), waveforms_per_box_max=_most(asks), seconds=round(time.perf_counter() - t_start, 2))
+    band_limited = {w: len(plan.limited.get(w, ())) + rare_limited.get(w, 0) for w in sorted({*plan.limited, *rare_limited})}
+    stats.update(band_limited=band_limited, best_guess_only=sorted(plan.guesses))
     if not quiet:
         print(f"   thorough: {sum(asked.values())} channels of {len(stats['asks'])} waveforms asked in {stats['seconds']:.0f} s, {stats['explained_by_it']} more boxes explained, {n_open} left open"
-              + (f"; time is up: {sum(unasked.values())} channels of {len(unasked)} waveforms not asked" if unasked else ""), flush=True)
+              + (f"; time is up: {sum(unasked.values())} channels of {len(unasked)} waveforms not asked" if unasked else "")
+              + (f"; {sum(band_limited.values())} asks dropped in the bands the mode keeps out of" if band_limited else ""), flush=True)
     # what is on for long and lies in a track that is always on: the emitter rules label that track (pipeline.emitters.label_tracks)
     lasting = [e for e in emitters if e.source == "comb" and (e.waveform in PEAKS or _lasts(e.waveform))]
     found += lasting
     if sp is None and lasting:
         sp = Spectrum(capiq)
-    return Combed(asks, emitters, stats, [id(b[5]) for b in boxes], sp, {id(boxes[k][5]): ws for k, ws in plan.absent.items()}, waited)
+    return Combed(asks, emitters, stats, [id(b[5]) for b in boxes], sp, {id(boxes[k][5]): ws for k, ws in plan.absent.items()}, waited,
+                  {id(boxes[k][5]): sorted(ws) for k, ws in plan.limited_in.items()}, dict(plan.guesses))
 
 
 # ------------------------------------------------------------------------------------------------ on its own time
@@ -515,7 +599,7 @@ NOTHING = -2.0                # log10 of what may be found of a carrier beside t
 BESIDE = 0.5                  # ... in a stretch at least this long, against the box's own time
 
 
-def own_time(source, library: dict, boxes: list, cells: list, ks: list, always_on: set, observed, found: list, budget: Budget, stats: dict) -> list[Ask]:
+def own_time(source, library: dict, boxes: list, cells: list, ks: list, always_on: set, observed, found: list, budget: Budget, stats: dict, plan: Plan) -> list[Ask]:
     """Stations and cells that send in bursts (module docstring, "own time"): the runs of open boxes of one band that touch in time, each asked every waveform of its band's records that is `on for as
     long as it is looked at`, on the samples of that run alone. A find counts when the same channel holds nothing (NOTHING) in a stretch beside the run where the detector drew no box:
     a carrier that is always on, under whatever burst the box is, shows there as well. Without such a stretch (at least BESIDE of the run) it does not count. Its event is each box's own time."""
@@ -524,7 +608,7 @@ def own_time(source, library: dict, boxes: list, cells: list, ks: list, always_o
     for e in library["entries"]:
         for w in e.get("waveforms") or [] if e.get("kind") != "cross_track" else []:
             ver = registry.verifier(w)
-            if ver is not None and w not in (e.get("coexist") or []) and getattr(getattr(ver, "extent", None), "time", "") == STRETCH:
+            if ver is not None and w not in (e.get("coexist") or []) and w not in BURIED and not guess_only(w) and getattr(getattr(ver, "extent", None), "time", "") == STRETCH:
                 waves.append((w, ver, e))
     runs: list = []                                           # [t0, t1, f_lo, f_hi, [boxes]] of one track, touching in time
     of: dict = defaultdict(list)
@@ -548,6 +632,10 @@ def own_time(source, library: dict, boxes: list, cells: list, ks: list, always_o
     for t0, t1, lo, hi, on in runs:
         ws = [(w, ver, e) for w, ver, e in waves if t1 - t0 >= ver.min_duration_s and hi - lo >= 0.8 * width_of(ver) and any(a <= 0.5 * (lo + hi) <= b for a, b in e["freq_ranges_hz"])
               and not any(x.waveform == w and x.f_lo < hi and x.f_hi > lo for x in found)]
+        for w in {w for w, _, _ in ws if limits.barred(w, lo, hi)}:
+            for k in on:
+                plan.drop(w, ("box", k), k)
+        ws = [x for x in ws if not limits.barred(x[0], lo, hi)]
         for w, ver, e in ws:
             a = Ask(w, e, 0.5 * (lo + hi), lo, hi, list(on), looks=ROUNDS * len(ws))
             out.append(a)
@@ -649,7 +737,8 @@ def _as_boxes(r, a: Ask, ver, d, bs: list):
 
 def say_what_was_asked(tracks: list, rows: list[dict], by_tid: dict, combed: Combed, notes: Notes) -> None:
     """Every box's `attempts` and `unasked`: the waveforms its track's ladder tried, those the comb asked on channels it touches, those the other searches asked at its place, each with the level
-    its own events in the box reach, or "refused": it was searched for there and not found, or "absent": no piece of the box is as wide as it, so there was no channel to search. A waveform that could not be asked (a cut too short, no channel at the place) is in neither list."""
+    its own events in the box reach, or "refused": it was searched for there and not found, or "absent": no piece of the box is as wide as it, so there was no channel to search. A waveform that could not be asked (a cut too short, no channel at the place) is in neither list.
+    `unasked` also names, with a word behind the id, what is not asked here by rule: limits.WORD, GUESS_WORD (whatever another search asked of the latter shows nothing)."""
     of: dict = {}
     for a in combed.asks:
         for k in a.boxes:
@@ -660,12 +749,15 @@ def say_what_was_asked(tracks: list, rows: list[dict], by_tid: dict, combed: Com
         tried = [w for w, _ in cl.attempts if w in ran] if cl is not None else []
         for b in by_tid.get(t.tid, []):
             mine = of.get(id(b.region), [])
-            ws = dict.fromkeys([*tried, *(a.waveform for a in mine if a.ran), *sorted(notes.over(float(b.region.f_lo), float(b.region.f_hi)))])
+            ws = dict.fromkeys(w for w in [*tried, *(a.waveform for a in mine if a.ran), *sorted(notes.over(float(b.region.f_lo), float(b.region.f_hi)))] if w not in combed.guesses)
             got = {w: Level(lv) for w, lv, _ in b.contains}
             for w, lv in [*b.also, (b.waveform, b.level)]:
                 got[w] = max(got.get(w, Level.DETECTED), Level(lv))
             b.attempts = [(w, got[w].name.lower() if got.get(w, 0) >= Level.VERIFIED else "refused") for w in ws] + [(w, "absent") for w in combed.absent.get(id(b.region), []) if w not in ws]
-            b.unasked = [w for w in dict.fromkeys(a.waveform for a in mine if id(a) in combed.waited) if w not in ws]
+            b.unasked = [w for w in dict.fromkeys(a.waveform for a in mine if id(a) in combed.waited) if got.get(w, 0) < Level.VERIFIED]
+            b.attempts = [(w, lv) for w, lv in b.attempts if lv != "refused" or w not in b.unasked]      # some of its channels were left: not "searched for on every one"
+            b.unasked += [f"{w}:{limits.WORD}" for w in combed.limited.get(id(b.region), []) if w not in ws]
+            b.unasked += [f"{w}:{GUESS_WORD}" for w, bands in sorted(combed.guesses.items()) if any(lo < b.region.f_hi and hi > b.region.f_lo for lo, hi in bands)]
 
 
 def _lasts(w: str) -> bool:

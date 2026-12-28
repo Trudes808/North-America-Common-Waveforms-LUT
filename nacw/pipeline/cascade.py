@@ -34,7 +34,6 @@ CLI: `nacw classify`. Moved from lut_classify.py; stage modules are reached thro
 from __future__ import annotations
 
 import json
-import sys
 import time
 from dataclasses import replace
 
@@ -54,7 +53,7 @@ from ..core.library import DESCRIPTOR_WEIGHTS, descriptor_fields
 from ..stage1_lut.descriptor_score import WEAK_FIELDS, FieldResult, combine
 from ..stage1_lut.measure import measure_band
 from ..stage1_lut.measure_batch import extract_backend, measure_all
-from . import asks
+from . import asks, limits
 from .asks import note_result
 from .thorough import comb as go_through, say_what_was_asked
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence, ladder
@@ -565,16 +564,15 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     analyses (CaptureIQ.max_samples) is gone through in windows (pipeline.windows; `whole=False`: the first pass only), and boxes left
     open that a receiver artefact explains take its label as a best guess (pipeline.artefacts; `receiver_profile`: the file or folder of the
     receiver's profile, "none", or None: the one kept for the serial in the recording's metadata, pipeline.receiver_profile). Phase 23E: `thorough`, a
-    pipeline.thorough.Budget: no caps on tracks, and after the ladder and the emitter search every other waveform a box could be is asked (thorough.comb)"""
+    pipeline.thorough.Budget: no caps on tracks (but in the bands of pipeline.limits), and after the ladder and the emitter search every other waveform a box could be is asked (thorough.comb)"""
     t0 = time.time()
-    if thorough is not None:
-        max_tracks = max_decode_tracks = sys.maxsize
+    free = None if thorough is None else lambda t: not limits.touches(t.f_lo, t.f_hi)      # the tracks no cap holds back
     tracks = build_tracks(cap["regions"], cap["n_frames"])
     capiq = None
     if cap.get("data_path"):
         capiq = CaptureIQ(cap["data_path"], cap["dtype"], cap["rate"], cap["fc"], backend=extract_backend())
         grids = pilot_grids_from_manifest(library)
-        for t in tracks[:max_tracks]:
+        for t in limits.within(tracks, max_tracks, free):
             try:
                 t.iq = iq_features(t, cap["data_path"], cap["dtype"], grids)
             except Exception as ex:  # noqa: BLE001
@@ -582,7 +580,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     sdws: dict[int, dict] = {}
     if measure and capiq is not None:
         # NACW_MEASURE / --measure: legacy (measure_track per track) or batch (measure_tracks, NumPy or CuPy)
-        sdws = measure_all(tracks[:max_tracks], capiq, quiet=quiet, stem=stem, t_start=t0)
+        sdws = measure_all(limits.within(tracks, max_tracks, free), capiq, quiet=quiet, stem=stem, t_start=t0)
     band = measure_band([(t, sdws[t.tid]) for t in tracks if t.tid in sdws], capiq.n / capiq.rate if capiq else 1.0) if sdws else {}
     empty = {"measured": False}
     # first pass: which tracks are explained on physical-layer evidence (never comb candidates). A band label alone
@@ -609,10 +607,10 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     # (track, sdw, decision, best, matches, why, Classification) of every track; its stage-1 record's candidate confidence
     with asks.noting(notes):
         per_track, s1_conf, n_dec = climb(tracks, sdws, band, library, margin, capiq, obs, pool, file_boxes, attempt_decode, max_decode_tracks,
-                                          band_evidence, looks)
+                                          band_evidence, looks, free)
         if parts:
             per_track = later_windows(parts, per_track, s1_conf, sdws, tracks, capiq, cap, library, margin, obs, pool, file_boxes, max_tracks,
-                                      max_decode_tracks, looks, quiet, stem)
+                                      max_decode_tracks, looks, quiet, stem, free)
             cap["windows"] = looks
     t_dec = time.time() - t1
     for t, s, dn, best, matches, why, cl in per_track:
@@ -723,7 +721,7 @@ def how_found(found: list) -> str:
 
 
 def climb(tracks: list, sdws: dict, band: dict, library: dict, margin: float, capiq, obs, pool, file_boxes, attempt_decode: bool,
-          max_decode_tracks: int, band_evidence: bool = False, looks: int = 1) -> tuple[list, dict, int]:
+          max_decode_tracks: int, band_evidence: bool = False, looks: int = 1, free=None) -> tuple[list, dict, int]:
     """Stage 1's decision and the evidence ladder of every track (grouped or per track, pipeline.grouped): ([(track, sdw, decision, best,
     matches, why, Classification)], {track: candidate confidence of its stage-1 record}, tracks that tried a waveform)."""
     from .attribution import Support
@@ -742,7 +740,7 @@ def climb(tracks: list, sdws: dict, band: dict, library: dict, margin: float, ca
         lead0 = best if best is not None else (dn.alternatives[0] if dn.alternatives else None)
         s1_conf[t.tid] = candidate_confidence(lead0.conf) if lead0 is not None else 0.0
         cl = None
-        if attempt_decode and n_dec < max_decode_tracks:
+        if attempt_decode and (n_dec < max_decode_tracks or free is not None and free(t)):
             if band_evidence:
                 args = dict(cache=dec_cache, alternatives=dn.alternatives)
             else:
@@ -772,7 +770,7 @@ def climb(tracks: list, sdws: dict, band: dict, library: dict, margin: float, ca
 
 
 def later_windows(parts: list, per_track: list, s1_conf: dict, sdws: dict, tracks: list, capiq, cap: dict, library: dict, margin: float, obs,
-                  pool, file_boxes, max_tracks: int, max_decode_tracks: int, looks: int, quiet: bool, stem: str) -> list:
+                  pool, file_boxes, max_tracks: int, max_decode_tracks: int, looks: int, quiet: bool, stem: str, free=None) -> list:
     """The recording after the first pass (phase 11A, pipeline.windows): stage 1 and the ladder in every window, its results in `pool` at
     the recording's times, and for each track the pass that speaks for it. Returns per_track with those; `sdws` and `s1_conf` follow."""
     from .attribution import Support
@@ -792,7 +790,7 @@ def later_windows(parts: list, per_track: list, s1_conf: dict, sdws: dict, track
     for k, w in enumerate(parts):
         t0 = time.time()
         off = w.start / rate
-        here = tracks_in([t for t in tracks if t.tid not in settled], w, rate)[:max_tracks]
+        here = limits.within(tracks_in([t for t in tracks if t.tid not in settled], w, rate), max_tracks, None if free is None else lambda x: free(x[0]))
         if not here:
             continue
         win = capiq.window(w.start, w.count)
@@ -807,7 +805,7 @@ def later_windows(parts: list, per_track: list, s1_conf: dict, sdws: dict, track
         lo, hi = w.start / rate, (w.start + w.count) / rate
         near = [(a - off, b - off, x, y) for a, b, x, y in file_boxes if b > lo and a < hi]
         mine = ResultPool(looks)
-        got, conf1, n_dec = climb(subs, found, band, library, margin, win, observed_in(obs, w, rate), mine, near, True, max_decode_tracks, False, looks)
+        got, conf1, n_dec = climb(subs, found, band, library, margin, win, observed_in(obs, w, rate), mine, near, True, max_decode_tracks, False, looks, free)
         for it in mine.items:
             pool.add(it.waveform, it.entry, to_recording(it.v, off), to_recording(it.d, off), it.role)
         pool.places += [(w, to_recording(v, off)) for w, v in mine.places]

@@ -344,8 +344,16 @@ And of the radiosondes (2026-12-27):
 | `refused` | searched for on every one of its channels the box touches, over the whole recording, and not found in the box |
 | `absent` | no piece of the box is as wide as this waveform, so there was no channel to search |
 
-`unasked` lists what a `--time-budget` cut off. A box that is `signal`, with nothing in `unasked`, is nothing the library knows and can hear at that strength. A best guess is still a best guess in this mode: if its
+`unasked` lists what was not asked, or not on every channel:
+
+| in `unasked` | means |
+|---|---|
+| an id alone | a `--time-budget` cut it off |
+| `<id>:band_limit` | a record or a verifier would put it here, but the mode keeps out of this band (`nacw/pipeline/limits.py`: 225-400, 1215-1400 and 3450-3550 MHz; in 960-1215 MHz only DME pairs, the 1030 / 1090 MHz formats and UAT are asked) |
+| `<id>:best_guess_only` | no test of this waveform can reach verified (ExpressLRS, a wireless microphone's tone key), so its answer names nothing here, whatever it is |
+
+A box that is `signal`, with no id alone and no `band_limit` in `unasked`, is nothing the library knows and can verify at that strength. A best guess is still a best guess in this mode: if its
 waveform is `refused`, it was looked for and not found.
 
-`run.json` beside the report files has, per recording, the channels asked by waveform, what was found, the seconds each took, and what was left unasked. A verified or confirmed find of this mode has paid for every
+`run.json` beside the report files has, per recording, the channels asked by waveform, what was found, the seconds each took, what was left unasked and what the bands above kept from being asked (`band_limited`). A verified or confirmed find of this mode has paid for every
 question asked of its box: all of them together add at most 1 in 10,000 to a box's chance of a false name.

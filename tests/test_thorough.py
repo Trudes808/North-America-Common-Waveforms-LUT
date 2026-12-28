@@ -10,7 +10,7 @@ from nacw.core import registry
 from nacw.core.library import load_library
 from nacw.core.tracks import Region
 from nacw.core.types import Emission, Level
-from nacw.pipeline import asks, cascade
+from nacw.pipeline import asks, cascade, limits
 from nacw.pipeline import thorough as th
 from nacw.synth.waveforms._base import on_power, resample_complex
 
@@ -79,8 +79,8 @@ def test_every_verifier_has_places(library):
 def test_a_plan_of_its_own_goes_beyond_the_records_of_the_band(library):
     """802.11ax at 2.4 GHz: no record of the band lists it, its channel plan holds the place; and a rule without a plan (a tuner that takes any centre) does not count as one."""
     plan = th.Plan(Band(2440e6, 80e6), library, [box(2402e6, 2422e6)], asks.Notes())
-    got = {w: [a.f for a in plan.asks(w, [0])] for w in plan.main}
-    assert 2412e6 in got["wifi_he_80211ax"] and 2412e6 in got["wifi_ht_80211n"]
+    got = {w: [a.f for a in plan.asks(w, [0])] for w in ("wifi_he_80211ax", "wifi_ht_80211n")}
+    assert set(got) <= set(plan.main) and 2412e6 in got["wifi_he_80211ax"] and 2412e6 in got["wifi_ht_80211n"]
     assert plan.entry("wifi_he_80211ax", 2412e6)["id"] == "wifi_2g4"
     assert not th.plan_of_its_own(registry.verifier("lmr_analog_nbfm"), Band(150e6, 8e6))
     assert not th.Plan(Band(1.3e9, 80e6), library, [], asks.Notes()).main.get("wifi_he_80211ax")
@@ -151,7 +151,7 @@ def test_a_packet_in_a_box_four_times_too_wide(tmp_path, library):
     b = bs(rows)[0]
     assert (b.contains and b.contains[0][:2] == ("ieee802154_oqpsk", Level.CONFIRMED)) or (b.waveform, b.level) == ("ieee802154_oqpsk", Level.CONFIRMED)
     said = dict(b.attempts)
-    assert said["ieee802154_oqpsk"] == "confirmed" and said["bluetooth_classic"] == "refused" and not b.unasked
+    assert said["ieee802154_oqpsk"] == "confirmed" and said["bluetooth_classic"] == "refused" and b.unasked == ["expresslrs_2g4:best_guess_only"] and "expresslrs_2g4" not in said
 
 
 def test_a_second_emitter_under_a_confirmed_one_is_asked_for(tmp_path, library):
@@ -187,7 +187,7 @@ def test_a_budget_that_is_over_says_what_it_left(tmp_path, library):
     p, (d,) = scene(tmp_path, fc, [("ieee802154_oqpsk", 2440e6, 0.05, 15)])
     _, rows, cap = classify(p, fc, [(0.045, 0.05 + 3 * d, fc - 3.7e6, fc + 3.7e6)], library, thorough=th.Budget(0.0))
     b, left = bs(rows)[0], cap["combed"].stats["unasked"]
-    assert "ieee802154_oqpsk" in left and set(b.unasked) == {w for w in left} and not cap["combed"].stats["asks"]
+    assert "ieee802154_oqpsk" in left and {w for w in b.unasked if ":" not in w} == set(left) and not cap["combed"].stats["asks"]
 
 
 def lte(tmp_path, library, on, boxes, extra=(), name="lte"):
@@ -275,3 +275,95 @@ def test_the_command_writes_what_was_asked_and_nothing_new_without_the_option(tm
         assert ("ieee802154_oqpsk:confirmed" in row["attempts"], "ieee802154_oqpsk" in row["unasked"], "ieee802154_oqpsk" in run["unasked"]) == ((True, False, False) if name == "all" else (False, True, True))
     with pytest.raises(SystemExit):
         cli.main(["classify", str(m), "--time-budget", "5"])
+
+
+# ------------------------------------------------------------------------------------------------ the bands the mode keeps out of (nacw.pipeline.limits): planned on made-up boxes, no samples
+def spots(lo, hi):
+    """Boxes in, over and at the edges of a band."""
+    w = hi - lo
+    return [box(lo + a * w, lo + b * w, 0.0, 0.05, tid=k) for k, (a, b) in enumerate([(0.0, 1.0), (0.3, 0.5), (0.61, 0.612), (0.4, 0.40002), (-0.01, 0.01), (0.99, 1.01), (-0.02, 1.02)])]
+
+
+LOOKS = [(lo, hi, fc, rate) for lo, hi in limits.BANDS for fc, rate in ((0.5 * (lo + hi), 1.2 * (hi - lo)), (hi, 491.52e6))]
+
+
+def everywhere(library, lo, hi):
+    """The library with one record more, which puts every waveform there is, cells and stations too, into [lo, hi] and 20 MHz to each side."""
+    e = {"id": "made_up", "label": "made up", "waveforms": sorted(registry.available("verify")), "freq_ranges_hz": [(lo - 20e6, hi + 20e6)]}
+    return {**library, "entries": [*library["entries"], e]}
+
+
+def touching(asked):
+    return [a for a in asked if limits.barred(a.waveform, a.f_lo, a.f_hi)]
+
+
+@pytest.mark.parametrize("lo,hi,fc,rate", LOOKS)
+@pytest.mark.parametrize("more", (False, True), ids=("the records as they are", "every waveform put there"))
+def test_no_ask_is_planned_in_the_bands_kept_out_of(library, more, lo, hi, fc, rate):
+    """Every way the comb plans an ask, on boxes in, over and at the edges of the band. No sample may be read: `Band.extract` raises, and so a box is not even cut to look for its pieces there."""
+    lib = everywhere(library, lo, hi) if more else library
+    boxes = [b for b in spots(lo, hi) if b[2] >= lo and b[3] <= hi]
+    plan = th.Plan(Band(fc, rate), lib, boxes, asks.Notes())
+    got = {w: plan.asks(w, list(range(len(boxes)))) for w in [*plan.main, *plan.riders]}
+    assert not touching(a for xs in got.values() for a in xs)
+    row = next(x for x in limits.LIMITS if x.f_lo == lo)
+    here = {a.waveform for xs in got.values() for a in xs if a.f_lo < hi and a.f_hi > lo}
+    assert here <= set(row.allowed)
+    if lo == 960e6:
+        assert here == set(row.allowed)                        # what the table allows is asked as before
+        assert {a.f for a in got["uat_978"]} == {978e6} and {a.f for a in got["mode_s_adsb_1090"]} == {1090e6}
+    if more:
+        dropped = {w for w in got if plan.limited.get(w)}
+        assert dropped >= {"analog_video_fpv", "lora_us915", "nr_ul"} and all(plan.limited_in[k] for k in range(len(boxes)))
+
+
+@pytest.mark.parametrize("lo,hi,fc,rate", LOOKS)
+def test_stations_cells_and_bursts_on_their_own_time_are_not_asked_there_either(library, monkeypatch, lo, hi, fc, rate):
+    """The two other ways in: the search of seldom drawn channels (find_rare) and a box's own time. Their stage calls are replaced by a list of the channels asked."""
+    from types import SimpleNamespace
+
+    from nacw.pipeline import emitters as em
+    lib, boxes, src = everywhere(library, lo, hi), spots(lo, hi), Band(fc, rate)
+    asked = []
+    monkeypatch.setattr(em, "Spectrum", lambda *_: SimpleNamespace(mean_db=lambda *_: 0.0))
+    monkeypatch.setattr(em, "fm_peak_in", lambda *_: True)
+    monkeypatch.setattr(em, "_run", lambda w, c, cs, *a, **k: asked.extend((w, f - 0.5 * em.BAND[w], f + 0.5 * em.BAND[w]) for f in cs) or [])
+    monkeypatch.setattr(em, "_lte", lambda c, bands, *a: asked.extend(("lte_downlink", *b) for b in bands) or [])
+    monkeypatch.setattr(em, "_nr", lambda c, bands, *a: asked.extend(("nr_fr1_dl", a, max(b, a + 4e6)) for a, b in bands) or [])
+    tracks = [SimpleNamespace(regions=[b[5]], tid=k) for k, b in enumerate(boxes)]
+    _, _, n, lost = em.find_rare(src, tracks, [], lib, [(0.0, 1.0)], 5)
+    assert lost.get("nr_fr1_dl") and lost.get("lte_downlink") and not [x for x in asked if limits.barred(*x)]
+    plan = th.Plan(src, lib, boxes, asks.Notes())
+    monkeypatch.setattr(th, "_look", lambda s, w, a, b, *_: asked.append((w, a, b)) or (registry.verifier(w).skipped("not run"), None))
+    late = th.own_time(src, lib, boxes, [(ROW, 8e3)] * len(boxes), list(range(len(boxes))), set(), [(0.0, 1.0)], [], th.Budget(), {"seconds_by_waveform": __import__("collections").defaultdict(float)}, plan)
+    assert not touching(late) and not [x for x in asked if limits.barred(*x)]
+    assert "nr_fr1_dl" in plan.limited_in[0] and "nr_fr1_dl" in plan.limited_in[1]
+
+
+def test_a_verifier_tuned_into_a_band_kept_out_of_is_not_asked(library, monkeypatch):
+    """A verifier added later with channels of its own there: known places are asked box or no box, but not here; nor UAT on another channel than its own."""
+    ver = type(registry.verifier("zwave_lr_912"))()
+    ver.centre_rule = "set:3500e6,3560e6:0.7e6"
+    uat = type(registry.verifier("uat_978"))()
+    uat.centre_rule = "set:978e6,1100e6"
+    real = registry.verifier
+    monkeypatch.setattr(registry, "verifier", lambda w: ver if w == "zwave_lr_912" else uat if w == "uat_978" else real(w))
+    e = {"id": "made_up", "label": "x", "waveforms": ["zwave_lr_912", "uat_978"], "freq_ranges_hz": [(3400e6, 3600e6), (960e6, 1215e6)]}
+    lib = {**library, "entries": [*library["entries"], e]}
+    plan = th.Plan(Band(3500e6, 200e6), lib, [box(3480e6, 3520e6)], asks.Notes())
+    assert [a.f for a in plan.asks("zwave_lr_912", [0])] == [3560e6] and plan.limited == {"zwave_lr_912": {3500000000}} and plan.limited_in == {0: {"zwave_lr_912"}}
+    plan = th.Plan(Band(1080e6, 240e6), lib, [box(1099e6, 1101e6)], asks.Notes())
+    assert [a.f for a in plan.asks("uat_978", [0])] == [978e6] and plan.limited["uat_978"] == {1100000000}
+
+
+def test_the_table_is_the_projects_rule():
+    assert limits.BANDS == ((225e6, 400e6), (960e6, 1215e6), (1215e6, 1400e6), (3450e6, 3550e6))
+    assert [sorted(x.allowed) for x in limits.LIMITS] == [[], ["dme", "mode_s_adsb_1090", "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "uat_978", "uat_978_ground_uplink"], [], []]
+    assert limits.outside("nr_ul", [(3400e6, 3600e6)]) == [(3400e6, 3450e6), (3550e6, 3600e6)] and limits.outside("dme", [(962e6, 1213e6)]) == [(962e6, 1213e6)]
+    assert limits.barred("nr_ul", 3549e6, 3551e6) and not limits.barred("nr_ul", 3550e6, 3560e6) and limits.barred("uat_978", 1000e6, 1001e6) and not limits.barred("dme", 1000e6, 1001e6)
+
+
+def test_the_caps_on_tracks_stay_in_those_bands():
+    """No cap holds a track back in this mode; in the bands of the table the default's does."""
+    f = [100e6, 3500e6, 3501e6, 101e6, 1300e6, 102e6]
+    assert limits.within(f, 2) == f[:2] and limits.within(f, 2, lambda x: not limits.touches(x, x + 1e4)) == [100e6, 3500e6, 101e6, 102e6]
