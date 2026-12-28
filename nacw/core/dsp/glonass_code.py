@@ -131,6 +131,6 @@ def strings_together(per: list[list]) -> dict:
         if K:
             ways = (math.lgamma(N + 1) - math.lgamma(K + 1) - math.lgamma(N - K + 1)) / math.log(2)
             bits = CHECK_BITS * K - ways - math.log2(STRING) - (j - 1) - math.log2(len(per))
-            if bits > best["bits"]:
-                best = {"bits": bits, "passed": K, "read": N, "satellites": j}
+            if bits > best["bits"] or not best["read"]:
+                best = {"bits": max(bits, 0.0), "passed": K, "read": N, "satellites": j}
     return best
