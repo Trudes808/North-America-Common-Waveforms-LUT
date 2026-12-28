@@ -1,0 +1,176 @@
+"""Wide-band FM of the 200 kHz class, read by the supersonic lines under its programme (wireless microphones, in-ear monitors).
+
+    a = wbfm_rows(X, fs)                                   one front end for every row of X (B, N)
+    l = supersonic_line(a, lo, hi, ...)                    the strongest line of a piece of the demodulated band
+
+What is kept of the discriminator output is its spectrum above PROGRAMME_HZ and three statistics of the deviation (mean, variance, 99th percentile). The
+programme itself, 0 to 15 kHz, is never filtered out, returned or stored: its bins of the spectrum are dropped where they are computed.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+from ..backend import to_host, xp_of
+from .fm import inst_freq
+from .fsk import lowpass
+from .resample import mix
+from .segments import row_percentiles
+
+PROGRAMME_HZ = 15.5e3          # nothing below this is kept
+TOP_HZ = 60e3
+CUT_HZ = 105e3                 # half the channel and the transmitter's tolerance left after the recentring
+SHIFT_MAX_HZ = 80e3
+BLOCK_S = 1e-3
+NFFT_WIDTH = 1024
+
+
+@dataclass
+class WbfmRows:
+    """One entry a row; host arrays but for the spectrum."""
+    S: object                  # (B, K) complex spectrum of the discriminator (Hz), Hann, bins k0 ... of nfft (backend)
+    k0: int
+    df: float
+    n: int                     # samples transformed
+    fs: float
+    carrier: np.ndarray        # Hz from the row's centre
+    var: np.ndarray            # variance of the deviation, Hz^2
+    p99: np.ndarray            # 99th percentile of |deviation|, Hz
+    kurt: np.ndarray           # <p^2> / <p>^2 of the power in the channel, median of the blocks of 1 ms: 1 for FM alone, 2 for noise
+    steady: np.ndarray         # weakest over strongest block
+    band: np.ndarray           # (B, 2) Hz from the row's centre: 99 % of the power above the floor
+
+    @property
+    def seconds(self) -> float:
+        return self.n / self.fs
+
+    def cnr_db(self, b: int) -> float:
+        """Carrier over noise in the 2 CUT_HZ filter, from the evenness of the power: k = (s^2 + 4 s + 2) / (s + 1)^2."""
+        k = min(max(float(self.kurt[b]), 1.0005), 1.9995)
+        q = math.sqrt(2.0 - k)               # k = 2 - (s / (s + 1))^2
+        return 10.0 * math.log10(q / (1.0 - q))
+
+
+@dataclass
+class Line:
+    freq: float
+    ratio: float               # peak bin over the mean noise bin beside it
+    amp: float                 # peak deviation of the tone, Hz
+    other: float               # the strongest other line of the band compared, as a share of this one's power
+    n_bins: int                # bins searched
+    m_floor: float             # independent bins the floor rests on, for the tail below
+    density: float             # one-sided noise density beside the line, Hz^2 / Hz
+
+    def log10_p(self) -> float:
+        """log10 P(the strongest of n_bins noise bins stands this high): an exponential over a mean estimated from m bins has the tail (1 + r / m)^-m."""
+        return min(0.0, math.log10(max(self.n_bins, 1)) - self.m_floor * math.log10(1.0 + self.ratio / self.m_floor))
+
+
+def _band(y, fs: float) -> tuple:
+    """99 % of the averaged spectrum's power above its floor (B, 2), host."""
+    xp = xp_of(y)
+    B, n = int(y.shape[0]), min(NFFT_WIDTH, int(y.shape[1]))
+    m = int(y.shape[1]) // n
+    P = xp.abs(xp.fft.fft(y[:, : m * n].reshape(B, m, n) * xp.asarray(np.hanning(n).astype(np.float32)), axis=-1)) ** 2
+    P = np.fft.fftshift(to_host(P.mean(axis=1)), axes=-1).astype(np.float64)
+    f = (np.arange(n) - n // 2) * fs / n
+    out = np.zeros((B, 2))
+    for b in range(B):
+        p = np.maximum(P[b] - 2.0 * np.percentile(P[b], 20), 0.0)
+        c = np.cumsum(p)
+        if c[-1] > 0:
+            out[b] = f[np.searchsorted(c, 0.005 * c[-1])], f[min(np.searchsorted(c, 0.995 * c[-1]), n - 1)]
+    return out
+
+
+def wbfm_rows(X, fs: float) -> WbfmRows:
+    xp = xp_of(X)
+    X = X.astype(xp.complex64)
+    first = inst_freq(lowpass(X, fs, min(CUT_HZ + 45e3, 0.5 * fs)), fs).mean(axis=1, dtype=xp.float64)
+    first = np.clip(to_host(first).astype(np.float64), -SHIFT_MAX_HZ, SHIFT_MAX_HZ)
+    raw = mix(X, -first, fs)
+    y = lowpass(raw, fs, CUT_HZ)
+    e = 48 if CUT_HZ < 0.48 * fs else 0
+    y = y[:, e: int(y.shape[1]) - e] if int(y.shape[1]) > 4 * e else y
+    f = inst_freq(y, fs)
+    mean = f.mean(axis=1, dtype=xp.float64)
+    f = (f - mean.astype(xp.float32)[:, None]).astype(xp.float32)
+    B, n = int(f.shape[0]), int(f.shape[1])
+    var = (f.astype(xp.float64) ** 2).mean(axis=1)
+    p99 = row_percentiles(xp.abs(f[:, :: max(1, n // 100_000)]), (99.0,))[0].astype(xp.float64)
+    nb = max(8, min(int(BLOCK_S * fs), n))
+    p = xp.abs(y[:, : int(y.shape[1]) // nb * nb].reshape(B, -1, nb)) ** 2
+    pm = p.mean(axis=2)
+    k = xp.median((p ** 2).mean(axis=2) / xp.maximum(pm ** 2, np.float32(1e-30)), axis=1)
+    nfft = 1 << int(math.ceil(math.log2(2 * n)))
+    df = fs / nfft
+    k0, k1 = int(math.ceil(PROGRAMME_HZ / df)), min(int(TOP_HZ / df), nfft // 2 - 1)
+    S = xp.fft.rfft(f * xp.asarray(np.hanning(n).astype(np.float32)), nfft, axis=1)[:, k0: k1 + 1]
+    h = to_host(xp.stack([mean, var, p99, k.astype(xp.float64), (pm.min(axis=1) / xp.maximum(pm.max(axis=1), np.float32(1e-30))).astype(xp.float64)]))
+    return WbfmRows(S, k0, df, n, float(fs), h[0] + first, h[1], h[2], h[3], h[4], _band(y, fs) + first[:, None])
+
+
+def supersonic_line(a: WbfmRows, lo: float, hi: float, floor_hz: float, beside: tuple[float, float], near_hz: float = 60.0) -> list:
+    """The strongest bin of [lo, hi] in every row, against the median of the bins within floor_hz of it, and what else stands out of `beside`.
+    Bins within near_hz (and the window's main lobe) of the line are the line's. None for a row whose band the rate or the length does not hold."""
+    xp = xp_of(a.S)
+    B, K = int(a.S.shape[0]), int(a.S.shape[1])
+    i0, i1 = int(math.ceil(lo / a.df)) - a.k0, int(math.floor(hi / a.df)) - a.k0
+    j0, j1 = int(math.ceil(beside[0] / a.df)) - a.k0, int(math.floor(beside[1] / a.df)) - a.k0
+    guard = int(math.ceil(max(near_hz, 4.0 / a.seconds) / a.df))
+    reach = int(floor_hz / a.df)
+    if i0 < 1 or i1 <= i0 or i1 + 1 >= K or j1 >= K or j0 < 0 or reach < guard + 16:
+        return [None] * B
+    P = a.S.real.astype(xp.float64) ** 2 + a.S.imag.astype(xp.float64) ** 2
+    kk = i0 + xp.argmax(P[:, i0: i1 + 1], axis=1)
+    rows = xp.arange(B)
+    off = np.concatenate([np.arange(-reach, -guard), np.arange(guard + 1, reach + 1)])
+    ix = kk[:, None] + xp.asarray(off)
+    med = xp.median(P[rows[:, None], xp.where((ix < 0) | (ix >= K), 2 * kk[:, None] - ix, ix) % K], axis=1) / math.log(2.0)
+    jj = xp.arange(j0, j1 + 1)
+    other = xp.where(xp.abs(jj[None, :] - kk[:, None]) > guard, P[:, j0: j1 + 1], 0.0).max(axis=1)
+    p3 = P[rows[:, None], kk[:, None] + xp.asarray([-1, 0, 1])]
+    h = to_host(xp.concatenate([kk[:, None].astype(xp.float64), med[:, None], other[:, None], p3], axis=1))
+    m = 0.48 * len(off) * a.df * a.seconds / 1.5          # the median's worth in independent bins of a Hann window (its variance is 2.1 times the mean's)
+    out = []
+    for k, floor, oth, pm, p0, pp in h:
+        if not p0 > 0:
+            out.append(None)
+            continue
+        l0, l1, l2 = (math.log(v + 1e-300) for v in (pm, p0, pp))
+        d = l0 - 2 * l1 + l2
+        dk = min(max(0.5 * (l0 - l2) / d, -0.5), 0.5) if d < 0 else 0.0
+        out.append(Line((k + a.k0 + dk) * a.df, p0 / max(floor, 1e-12 * p0), 4.0 * math.sqrt(p0) / a.n, oth / p0, i1 - i0 + 1, max(m, 1.0), 2.0 * floor / (0.375 * a.n * a.fs)))
+    return out
+
+
+def programme_rms(a: WbfmRows, b: int, line: Line) -> tuple[float, float]:
+    """(rms deviation left beside the tone and the noise, rms of the noise), Hz: the noise of a discriminator rises with the square of the frequency, so its density beside the line gives all of it."""
+    noise = line.density / line.freq ** 2 * CUT_HZ ** 3 / 3.0
+    return math.sqrt(max(float(a.var[b]) - 0.5 * line.amp ** 2 - noise, 0.0)), math.sqrt(noise)
+
+
+def suppressed_carrier(a: WbfmRows, lines: list, times: int, half_hz: float = 13e3) -> list:
+    """How well the two sidebands about times x the line mirror each other, a double-sideband signal whose carrier is locked to the line: |sum S(+k) S(-k)|^2 over
+    sum |S(+k)|^2 sum |S(-k)|^2 / K, one on average for noise, K for a clean one. The spectrum is taken 1 kHz to half_hz on either side."""
+    xp = xp_of(a.S)
+    live = [b for b, l in enumerate(lines) if l is not None]
+    out: list = [None] * len(lines)
+    if not live:
+        return out
+    # four times the spacing of the bins is one independent bin of a Hann window padded to twice its length
+    k = np.arange(int(1e3 / a.df), int(half_hz / a.df), 4)
+    c = np.array([int(round(times * lines[b].freq / a.df)) - a.k0 for b in live])
+    if not len(k) or c.min() - k[-1] < 0 or c.max() + k[-1] >= int(a.S.shape[1]):
+        return out
+    S, c, k, rows = a.S[xp.asarray(live)], xp.asarray(c)[:, None], xp.asarray(k)[None, :], xp.arange(len(live))[:, None]
+    u, v = S[rows, c + k].astype(xp.complex128), S[rows, c - k].astype(xp.complex128)
+    q = xp.abs((u * v).sum(axis=1)) ** 2 * int(k.shape[1]) / xp.maximum((xp.abs(u) ** 2).sum(axis=1) * (xp.abs(v) ** 2).sum(axis=1), 1e-300)
+    for b, x in zip(live, to_host(q)):
+        out[b] = float(x)
+    return out
+
+
+__all__ = ["CUT_HZ", "Line", "PROGRAMME_HZ", "WbfmRows", "programme_rms", "supersonic_line", "suppressed_carrier", "wbfm_rows"]

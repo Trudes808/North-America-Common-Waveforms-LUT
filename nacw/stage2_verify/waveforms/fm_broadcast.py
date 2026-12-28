@@ -508,6 +508,9 @@ class FmBroadcastVerifier(Verifier):
         l_pilot = float(win[0].log10_p) if win else 0.0
         return l_pilot + rds_term([e.log10_p for e in chains], int(search.get("n_windows", 0)))
 
+    def centres(self, em, cand=None):      # a pilot outside the band is an in-ear monitor's (iem_ifb_fm_stereo)
+        return [f for f in super().centres(em, cand) if 87.7e6 <= f <= 108.1e6]
+
     # phase 8F3: the batched contract, native. The rows of a call are grouped by length; each group is one front end and
     # one search (front_end_rows / search_rows: every row's arithmetic its own, a few transfers per call); verify_iq is
     # the one-row case. The RDS chain search and the bound stay on the host (a few hundred names per row).
