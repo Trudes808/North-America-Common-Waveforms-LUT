@@ -36,7 +36,9 @@ from .emitters import PEAKS, Spectrum, _judge, band_of, find_rare
 OWN_TIME = "search on a box's own time"
 ROUNDS = 4                    # the kinds of question a box can get here (module docstring): each pays for all
 BATCH = 16                    # channels asked in one call: the budget is looked at between calls
-SAME_PLACE = 0.1              # two centres closer than this share of the waveform's cut are one channel (energy places)
+SAME_PLACE = 0.1              # a waveform without channels is asked so that no piece lies farther than this share of its cut from a centre asked (Verifier.centre_tolerance) ...
+TOLERANCE = {w: 0.25 for w in ("dmr", "flex", "itron_ert", "lora_us915", "nxdn", "p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "pocsag", "uhf_rfid_gen2_reader_900",
+                               "wisun_sun_fsk_900")}      # ... measured on the test transmitters at 20 dB: found in 6 of 6 cases up to 0.3 (tests/test_thorough.py holds them to it)
 PIECE_MIN, PIECE_MAX = 0.15, 1.2     # a piece of a box is worth asking from this share of the emission's stated width to this share of the cut
 SPLITS_ALWAYS_ON = 3          # boxes of one band of an always-on track that are cut to find its pieces
 BANDS_MAX = 4.0               # a verifier that searches a band is given at most this many of its nominal widths at once ...
@@ -150,6 +152,12 @@ def channels_in(ver, source, bands: list) -> list[float]:
 def is_packet(ver) -> bool:
     from ..core.extent import BURST
     return getattr(getattr(ver, "extent", None), "time", "") == BURST
+
+
+def tolerance(ver) -> float:
+    """How far from a centre asked an emission may lie, Hz."""
+    share = getattr(ver, "centre_tolerance", None)
+    return ver.bandwidth_hz * (TOLERANCE.get(ver.waveform_id, SAME_PLACE) if share is None else share)
 
 
 class Pieces:
@@ -274,7 +282,7 @@ class Plan:
                     add(f, k, 0.5 * (hi - lo))
         else:
             self._energy(ver, wide, bands, ks, add)
-        tol = max(SAME_PLACE * ver.bandwidth_hz if kind == "energy" else 0.0, 1.0)
+        tol = max(tolerance(ver) if kind == "energy" else 0.0, 1.0)
         return [a for _, a in sorted(out.items()) if not self.notes.asked(w, a.f, tol)]
 
     def _joined(self, ks: list, bands: list, ver) -> list:
@@ -297,7 +305,7 @@ class Plan:
         return out
 
     def _energy(self, ver, wide: float, bands: list, ks: list, add) -> None:
-        tol, seen = SAME_PLACE * ver.bandwidth_hz, []
+        tol = tolerance(ver)
         cut: dict = defaultdict(list)                          # (track, band) of an always-on track -> its boxes
         for k in ks:
             tid = self.boxes[k][4]
@@ -313,16 +321,20 @@ class Plan:
                 got += [f for f, w, res in self.pieces.of(k, (t0, t1, lo, hi), wide) if PIECE_MIN * wide <= w <= PIECE_MAX * ver.bandwidth_hz + 2 * res]
             for k in same:
                 at[k] = got
+        runs: list = []                                       # pieces no more than two tolerances apart: one channel, midway
         for f in sorted(f for fs in at.values() for f in fs):
-            if (not seen or f - seen[-1] > tol) and any(lo <= f <= hi for lo, hi in bands) and self.holds(ver, f) and _at(ver, self.source, f):
-                seen.append(f)
+            if any(lo <= f <= hi for lo, hi in bands) and abs(f - self.source.fc) < 0.5 * self.source.rate and _at(ver, self.source, f):
+                if not runs or f - runs[-1][0] > 2 * tol:
+                    runs.append([f, f])
+                runs[-1][1] = f
+        first = [r[0] for r in runs]
         for k, fs in at.items():
             if not fs:
                 self.absent[k].append(ver.waveform_id)
             for f in fs:
-                i = bisect.bisect_right(seen, f) - 1
-                if i >= 0 and f - seen[i] <= tol:
-                    add(seen[i], k)
+                i = bisect.bisect_right(first, f) - 1
+                if i >= 0 and f <= runs[i][1]:
+                    add(0.5 * sum(runs[i]), k)
 
 
 def charge(asks: list) -> None:

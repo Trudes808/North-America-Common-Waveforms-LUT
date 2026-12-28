@@ -92,6 +92,18 @@ def test_the_raster_inside_a_wide_box(library):
     assert [a.f for a in plan.asks("bluetooth_le_data", [0])] == [2410e6, 2412e6, 2414e6]
 
 
+@pytest.mark.parametrize("wid", sorted(th.TOLERANCE))
+def test_off_its_centre_by_the_tolerance_stated(wid):
+    from nacw.core.capture import SnippetSource
+    ver = registry.verifier(wid)
+    for k in range(2):
+        c = registry.synth(wid).case(np.random.default_rng(100 + k), 20.0)
+        fs = max(4 * ver.bandwidth_hz, c.fs)
+        src = SnippetSource(c.iq if fs == c.fs else resample_complex(c.iq, c.fs, fs), fs, c.fc_hz)
+        f = c.fc_hz + th.tolerance(ver) * (1 if k else -1)
+        assert ver.verify(Emission(source=src, f_lo=f - 5e3, f_hi=f + 5e3)).verified
+
+
 def test_a_recording_of_one_channel_holds_that_channel(library):
     plan = th.Plan(Band(2442e6, 20e6), library, [box(2432e6, 2452e6)], asks.Notes())
     assert 2442e6 in [a.f for a in plan.asks("wifi_he_80211ax", [0])]
