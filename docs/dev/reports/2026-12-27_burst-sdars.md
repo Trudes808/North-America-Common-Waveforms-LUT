@@ -48,8 +48,22 @@ after exactly one frame left a tiny residue that all pointed one way) and the li
 The three offsets are one clock error of -0.39 ppm. Each channel at the other system's numerology: no better than chance. A strong unidentified emission near 2341 MHz (some 20 dB above the repeaters) lies over
 the edge of the upper ensemble. Controls on stored looks without satellite radio: 2355 MHz LTE (12 cuts, lowest 10^-0.5), 2.4 GHz Wi-Fi channel 11 (30 cuts, lowest 10^-0.1).
 
-**In file mode the look gets no label for them** (`tools.wideband_looks one`, 10 tracks, 104 boxes): the repeaters are 5 to 10 dB below the noise here and the detector draws no box on them. The one track
-that reached the new stages was rightly refused. A label needs a box, or a search of the fixed channels as television has (see "next").
+**File mode** (`tools.wideband_looks one`, NumPy). The detector draws no box on signals this far below the noise, so `_sdars` in `nacw/pipeline/emitters.py` asks every channel of the plan that
+lies whole in the capture, box or no box; each is paid for (9 here), and a find is drawn at its plan centre and published width, for the 0.25 s it was found in.
+
+| stored look | | base `3106819` | head |
+|---|---|---|---|
+| 2332.5 MHz, 31.25 MSps | emitters verified / confirmed | 0 / 0 | 3 / 0: 2326.25 (10^-299), 2337.49 (10^-264), 2340.02 MHz (10^-97) |
+| | boxes: candidate / open | 60 / 44 | 60 / 44, every row identical |
+| | tracks | 4 candidate, 6 open | the same labels and levels (one track lists that it also tried the two new waveforms) |
+| | whole run | 92.9 s | 112.7 s |
+| 2355 MHz (none of the band), 12.5 MSps | emitters, boxes, tracks | 0 emitters, 58 boxes and 19 tracks open, 61.2 s | the same, 61.9 s |
+| | the new search alone | | 0.00003 s |
+
+The search takes 10.6 and 11.0 s alone (two runs, nine channels cut from 1 s at 31.25 MSps, NumPy on a loaded machine); both runs of a look ran side by side. An emitter names a box only as far as it
+makes the power in it (`in_channel_share`, from the coherence): the strong emission near 2341 MHz stays open.
+The live loop is not changed. It needs more than a few lines: entries for both ids in its tables of windows, costs, chances, widths and steps, a branch in `_emit_list`, and, the real work, a way to
+ask a band in which no column is covered: its search lists channels under covered columns only.
 
 **Test transmitter**, 0.25 s, SNR in the signal's own width, 20 trials a point:
 
@@ -78,6 +92,13 @@ round trip) for both ids. The final counts are in the hand-back. Not run: the fa
 
 ## Next, in order
 1. The device tests and the fast suite (hand-back).
-2. The fixed channels searched wherever boxes touch the band, as `_atsc3` of `nacw/pipeline/emitters.py` does for television, and the live counterpart: the signature shows 15 dB below the noise, the detector's box does not.
+2. The live counterpart of the fixed-channel search (above).
 3. A capture as above; then the satellites' stage on air.
-4. The frozen `channel_centers_hz` of `sirius_xm`: 2333.465, 2335.305, 2342.205 and 2344.045 MHz for its two approximate XM centres (a pinned field: left alone here).
+4. For the reviewer to decide, not changed: the pinned `channel_centers_hz` of `sirius_xm` has 2333.4725 and 2344.0275 MHz for the XM satellites, and 2338.75 MHz for their repeaters. The four sourced centres:
+
+| centre MHz | pinned now | sources |
+|---|---|---|
+| 2333.465 | 2333.4725 | scivision.dev survey after FCC DA 01-699; search extract of FCC filing SAT-AMD-20080129-00031 |
+| 2335.305 | none | the same two |
+| 2342.205 | none | the same two |
+| 2344.045 | 2344.0275 | the same two, and arXiv 2609.09393 (the carrier its authors recorded) |

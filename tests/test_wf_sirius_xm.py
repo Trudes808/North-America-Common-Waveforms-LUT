@@ -185,6 +185,6 @@ def test_the_fixed_channels_are_searched_without_a_box():
     src = SnippetSource(x, fs, 2327.2e6)
     (e,), sp = em.find_emitters(src, [], [], load_library(), None)
     assert sp is None and (e.waveform, e.fc, e.level, e.source, e.entry["id"]) == ("sirius_xm_terrestrial", 2326.25e6, Level.VERIFIED, em.HOW_PLAN, "sirius_xm_repeater")
-    assert e.f_hi - e.f_lo == pytest.approx(1003 * 4000.067, rel=1e-5) and e.tried == 3                # 2322.293, 2326.25 and 2330.207 MHz lie whole in the capture
-    assert e.log10_pfa == pytest.approx(e.v.log10_pfa + math.log10(3))
+    assert e.f_hi - e.f_lo == pytest.approx(1003 * 4000.067, rel=1e-5) and e.tried == 2                # 2326.25 and 2330.207 MHz lie whole in the capture
+    assert e.log10_pfa == pytest.approx(e.v.log10_pfa + math.log10(2))
     assert em.find_emitters(SnippetSource(x, fs, 2427.2e6), [], [], load_library(), None) == ([], None)
