@@ -204,3 +204,29 @@ def gmsk(bits: list[int], fs: float, baud: float, bt: float, h: float = 0.5, ram
     k = np.arange(n)
     env = np.clip(k / r, 0, 1) * np.clip((n - 1 - k) / r, 0, 1)
     return (x * env).astype(np.complex64)
+
+
+# Morse of the navigation aids' identification
+MORSE_CODE = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --..".split()))
+
+
+def keying(word: str, unit: float, fs: float, dur: float, every: float, start: float) -> np.ndarray:
+    """On (1) and off (0) of `word` in Morse, sent every `every` s from `start` (which may be negative), edges of 5 ms."""
+    out = np.zeros(int(dur * fs))
+    t0 = start
+    while t0 < dur:
+        t = t0
+        for c in word:
+            for s in MORSE_CODE[c]:
+                d = unit * (3 if s == "-" else 1)
+                a, b = int(round(t * fs)), int(round((t + d) * fs))
+                out[max(a, 0): max(b, 0)] = 1.0
+                t += d + unit
+            t += 2 * unit
+        t0 += every
+    n = max(1, int(5e-3 * fs))
+    return np.convolve(out, np.ones(n) / n, mode="same")
+
+
+def letters(rng, n: int) -> str:
+    return "".join(chr(65 + int(k)) for k in rng.integers(0, 26, n))

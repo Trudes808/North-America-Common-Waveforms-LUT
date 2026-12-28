@@ -9,32 +9,7 @@ from __future__ import annotations
 import numpy as np
 from scipy import signal as sps
 
-from ._base import Synth, speech_like
-
-CODE = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", ".- -... -.-. -.. . ..-. --. .... .. .--- -.- .-.. -- -. --- .--. --.- .-. ... - ..- ...- .-- -..- -.-- --..".split()))
-
-
-def keying(word: str, unit: float, fs: float, dur: float, every: float, start: float) -> np.ndarray:
-    """On (1) and off (0) of `word` in Morse, sent every `every` s from `start` (which may be negative), edges of 5 ms."""
-    out = np.zeros(int(dur * fs))
-    t0 = start
-    while t0 < dur:
-        t = t0
-        for c in word:
-            for s in CODE[c]:
-                d = unit * (3 if s == "-" else 1)
-                a, b = int(round(t * fs)), int(round((t + d) * fs))
-                out[max(a, 0): max(b, 0)] = 1.0
-                t += d + unit
-            t += 2 * unit
-        t0 += every
-    n = max(1, int(5e-3 * fs))
-    return np.convolve(out, np.ones(n) / n, mode="same")
-
-
-def letters(rng, n: int) -> str:
-    return "".join(chr(65 + int(k)) for k in rng.integers(0, 26, n))
-
+from ._base import Synth, keying, letters, speech_like
 
 def vor(rng, fs: float, dur: float, word: str = "", unit: float = 0.12, every: float = 10.0, start: float = 0.5, voice: float = 0.0, doppler: bool = False, depths=(0.3, 0.3, 0.08),
         ratio: float = 16.0, f_sub: float = 9960.0) -> np.ndarray:

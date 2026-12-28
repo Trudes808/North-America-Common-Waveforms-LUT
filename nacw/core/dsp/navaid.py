@@ -243,7 +243,7 @@ def morse_ident(c: Carriers, r: int) -> tuple[list, float]:
     S = np.abs(np.fft.fft(s * np.hanning(len(s)))) ** 2                # the tone is 1020 Hz +- 50 (3.1.3.9.2)
     f = np.fft.fftfreq(len(s), 1 / fd)
     s = s * np.exp(-2j * np.pi * f[int(np.where(np.abs(f) <= 55, S, 0).argmax())] * np.arange(len(s)) / fd)
-    m = int(round(0.03 * fd)) | 1
+    m = int(round(0.06 * fd)) | 1
     e = np.abs(np.convolve(s, np.ones(m) / m, mode="same"))
     t = np.arange(0, len(e) / fd, 1 / IDENT_RATE)
     e = np.interp(t, np.arange(len(e)) / fd, e)

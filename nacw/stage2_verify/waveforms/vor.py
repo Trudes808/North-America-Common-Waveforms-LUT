@@ -38,6 +38,7 @@ WAVEFORM_ID = "vor"
 
 CHANNELS_HZ = tuple(108.0e6 + 50e3 * k for k in range(200) if k >= 80 or (k // 2) % 2 == 0)      # AIM 1-1-3, 1-1-9: 40 below 112 MHz, 120 from there to 117.95 MHz
 BAND_HZ = 20.9e3                    # 20K9A9W, 20K9A2A
+REACH_HZ = 5e3
 MAX_S = 1.0                         # of a longer cut the first second
 SHARE_MIN = 0.3                     # of the best block
 HOLD_MIN = 0.15                     # of a block that counts as holding it
@@ -70,6 +71,12 @@ def judge(s: navaid.Subcarrier, i: int) -> dict:
     return m
 
 
+def search(X, fs: float) -> tuple:
+    """(carriers, their figures block by block) of every row of X (B, N); None in place of the figures without a carrier."""
+    c = navaid.carriers(X, fs, REACH_HZ, max_s=MAX_S)
+    return c, navaid.vor_subcarrier(c) if len(c.row) else None
+
+
 class VorVerifier(Verifier):
     """The 9960 Hz subcarrier of a VOR on the 160 channels the plan gives them."""
 
@@ -78,7 +85,6 @@ class VorVerifier(Verifier):
     bandwidth_hz = 32e3               # 9960 + 480 + 30 Hz on either side, 5 kHz off the channel
     oversample = 2.0
     centre_rule = "set:" + ",".join(f"{f:.0f}" for f in CHANNELS_HZ) + ":37.5e3"      # (a box over a neighbour's edge is asked for both)
-    reach_hz = 5e3
     min_snr_db = 0.0
     min_duration_s = 0.02
     ceiling = Level.VERIFIED
@@ -105,10 +111,9 @@ class VorVerifier(Verifier):
         return self._many(iq[None, :], fs, [fc])[0]
 
     def _many(self, X, fs, fcs):
-        c = navaid.carriers(X, fs, self.reach_hz, max_s=MAX_S)
-        if not len(c.row):
+        c, s = search(X, fs)
+        if s is None:
             return [self.result(None, evidence="no carrier", search={"window_s": c.seconds}) for _ in fcs]
-        s = navaid.vor_subcarrier(c)
         nav = navaid.tone_depth(c, navaid.F_NAV) if c.seconds >= NAV_MIN_S else None
         per = [[] for _ in fcs]
         for i, b in enumerate(c.row):

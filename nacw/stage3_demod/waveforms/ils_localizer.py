@@ -51,7 +51,7 @@ class IlsLocalizer(Demodulator):
 
     @staticmethod
     def _ident(iq, fs, v) -> dict:
-        c = navaid.carriers(iq[None, :], fs, s2.VERIFIER.reach_hz, max_s=IDENT_MAX_S)
+        c = navaid.carriers(iq[None, :], fs, s2.REACH_HZ, max_s=IDENT_MAX_S)
         if not len(c.row):
             return {}
         r = int(abs(c.f0 - v.measurements["carrier_offset_hz"]).argmin())

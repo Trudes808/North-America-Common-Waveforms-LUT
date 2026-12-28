@@ -37,6 +37,7 @@ WAVEFORM_ID = "ils_localizer"
 
 CHANNELS_HZ = tuple(108.0e6 + 50e3 * k for k in range(80) if (k // 2) % 2 == 1)      # AIM TBL 1-1-9
 HALF_HZ = 1.02e3                    # 2K04A2A: the identification's side bands
+REACH_HZ = 9e3
 MAX_S = 1.0
 SHARE_MIN = 0.6
 STAYS_MIN = 0.5
@@ -69,6 +70,12 @@ def judge(s: navaid.Tones, i: int) -> dict:
     return m
 
 
+def search(X, fs: float) -> tuple:
+    """(carriers, their figures block by block) of every row of X (B, N); None in place of the figures without a carrier."""
+    c = navaid.carriers(X, fs, REACH_HZ, max_s=MAX_S)
+    return c, navaid.localizer_tones(c) if len(c.row) else None
+
+
 class IlsLocalizerVerifier(Verifier):
     """The 90 / 150 Hz pair on the 40 localizer channels."""
 
@@ -77,7 +84,6 @@ class IlsLocalizerVerifier(Verifier):
     bandwidth_hz = 25e3
     oversample = 2.0
     centre_rule = "set:" + ",".join(f"{f:.0f}" for f in CHANNELS_HZ) + ":37.5e3"
-    reach_hz = 9e3
     min_snr_db = 0.0
     min_duration_s = 0.2
     ceiling = Level.VERIFIED
@@ -103,10 +109,9 @@ class IlsLocalizerVerifier(Verifier):
         return self._many(iq[None, :], fs, [fc])[0]
 
     def _many(self, X, fs, fcs):
-        c = navaid.carriers(X, fs, self.reach_hz, max_s=MAX_S)
-        if not len(c.row):
+        c, s = search(X, fs)
+        if s is None:
             return [self.result(None, evidence="no carrier", search={"window_s": c.seconds}) for _ in fcs]
-        s = navaid.localizer_tones(c)
         per = [[] for _ in fcs]
         for i, b in enumerate(c.row):
             per[int(b)].append((judge(s, i), float(c.f0[i]), float(c.line_db[i])))

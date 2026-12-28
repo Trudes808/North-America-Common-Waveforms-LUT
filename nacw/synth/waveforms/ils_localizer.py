@@ -8,8 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ._base import Synth
-from .vor import keying, letters
+from ._base import Synth, keying, letters
 
 
 def localizer(rng, fs: float, dur: float, d90: float, d150: float, word: str = "", unit: float = 0.12, every: float = 9.0, start: float = 0.5, scale: float = 1.0, ident: float = 0.08,

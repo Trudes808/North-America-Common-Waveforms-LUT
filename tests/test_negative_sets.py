@@ -173,6 +173,9 @@ HARD_FAST = [
     ("landis_gyr_gridstream_900", "spur comb", 30.0, (0, 1)), ("landis_gyr_gridstream_900", "chirp", 30.0, (0, 1)),
     ("uhf_rfid_gen2_reader_900", "OOK", 30.0, (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "pulses", 30.0, (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "tone", 30.0, (0, 1)), ("uhf_rfid_gen2_reader_900", "spur comb", 30.0, (0, 1)), ("uhf_rfid_gen2_reader_900", "AM", 30.0, (0, 1)),
     ("uhf_rfid_gen2_reader_900", "periodic noise", 10.0, (0, 1)),
+    # navigation aids of 108 to 118 MHz: other amplitude modulation, lines, repetition
+    ("vor", "AM", 30.0, (0, 1, 2)), ("vor", "tone", 30.0, (0, 1, 2)), ("vor", "spur comb", 30.0, (0, 1, 2)), ("vor", "chirp", 30.0, (0, 1, 2)), ("vor", "OOK", 30.0, (0, 1, 2)), ("vor", "analogue FM", 30.0, (0, 1, 2)), ("vor", "periodic noise", 10.0, (0, 1, 2)),
+    ("ils_localizer", "AM", 30.0, (0, 1, 2)), ("ils_localizer", "tone", 30.0, (0, 1, 2)), ("ils_localizer", "spur comb", 30.0, (0, 1, 2)), ("ils_localizer", "chirp", 30.0, (0, 1, 2)), ("ils_localizer", "OOK", 30.0, (0, 1, 2)), ("ils_localizer", "analogue FM", 30.0, (0, 1, 2)), ("ils_localizer", "periodic noise", 10.0, (0, 1, 2)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -212,7 +215,15 @@ FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81
                ("landis_gyr_gridstream_900", "pocsag", (0, 1)), ("pocsag", "landis_gyr_gridstream_900", (0, 1)),
                ("landis_gyr_gridstream_900", "flex", (0, 1)), ("flex", "landis_gyr_gridstream_900", (0, 1)),
                ("uhf_rfid_gen2_reader_900", "itron_ert", (0, 1, 2)), ("itron_ert", "uhf_rfid_gen2_reader_900", (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "lora_us915", (0,)), ("lora_us915", "uhf_rfid_gen2_reader_900", (0, 1)), ("uhf_rfid_gen2_reader_900", "landis_gyr_gridstream_900", (0,)),
-               ("landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", (0, 1)), ("zwave_908", "uhf_rfid_gen2_reader_900", (0,)), ("wisun_sun_fsk_900", "uhf_rfid_gen2_reader_900", (0,)), ("ism900_fhss_beacon_a", "uhf_rfid_gen2_reader_900", (0,)), ("ssr_mode_ac_reply_1090", "uhf_rfid_gen2_reader_900", (0, 1)), ("dme", "uhf_rfid_gen2_reader_900", (0,))]
+               ("landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", (0, 1)), ("zwave_908", "uhf_rfid_gen2_reader_900", (0,)), ("wisun_sun_fsk_900", "uhf_rfid_gen2_reader_900", (0,)), ("ism900_fhss_beacon_a", "uhf_rfid_gen2_reader_900", (0,)), ("ssr_mode_ac_reply_1090", "uhf_rfid_gen2_reader_900", (0, 1)), ("dme", "uhf_rfid_gen2_reader_900", (0,)),
+               # the navigation aids of 108 to 118 MHz between themselves and beside their neighbours, both ways
+               ("vor", "ils_localizer", (0, 1, 2)), ("vor", "air_band_voice", (0, 1)), ("air_band_voice", "vor", (0, 1)), ("vor", "fm_broadcast", (0, 1)),
+               ("fm_broadcast", "vor", (0, 1)), ("vor", "hd_radio_fm", (0, 1)), ("hd_radio_fm", "vor", (0, 1)), ("vor", "noaa_weather_radio", (0, 1)),
+               ("noaa_weather_radio", "vor", (0, 1)), ("vor", "acars_vhf", (0, 1)), ("acars_vhf", "vor", (0, 1)), ("vor", "vdl2_136975", (0, 1)),
+               ("vdl2_136975", "vor", (0, 1)), ("ils_localizer", "vor", (0, 1, 2)), ("ils_localizer", "air_band_voice", (0, 1)), ("air_band_voice", "ils_localizer", (0, 1)),
+               ("ils_localizer", "fm_broadcast", (0, 1)), ("fm_broadcast", "ils_localizer", (0, 1)), ("ils_localizer", "hd_radio_fm", (0, 1)), ("hd_radio_fm", "ils_localizer", (0, 1)),
+               ("ils_localizer", "noaa_weather_radio", (0, 1)), ("noaa_weather_radio", "ils_localizer", (0, 1)), ("ils_localizer", "acars_vhf", (0, 1)), ("acars_vhf", "ils_localizer", (0, 1)),
+               ("ils_localizer", "vdl2_136975", (0, 1)), ("vdl2_136975", "ils_localizer", (0, 1))]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 
