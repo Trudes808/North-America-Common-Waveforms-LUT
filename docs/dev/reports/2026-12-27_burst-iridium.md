@@ -63,6 +63,29 @@ Single bursts at a random carrier, 40 a cell, SNR in 31.5 kHz, given as verified
 **What it does not take, on the final code:** the frames of every other waveform of the library at 20 dB on its channel, three seeds each: no hit. The 18 hard sources of the audit, 20 trials each at 10 and 30 dB (720 in all):
 no hit. **What does not take it:** every other verifier and demodulator on a channel holding all five kinds, two seeds each: none. `ais`, `vdl2_136975` and `uat_978` are in the permanent tests, both ways.
 
+## Several channels under one box
+
+The look-up asks for 25 to 50 kHz, so a merged box is never a candidate. Its channels are now searched as other waveforms' are: in file mode with the bursts on fixed channels (`emitters.PULSED`, where the 900 MHz hopper and
+the RFID reader are), in the live loop as a raster under the columns that boxes cover (`emitters.RASTER`, where the weather channels are). Searching on spectral peaks, as for `ais` and `vdl2_136975`, was tried first and
+dropped: in file mode it found 2 of 9 channels, because a burst of 8 ms in 90 ms hardly shows in an averaged spectrum.
+
+Made scene: nine busy channels with Doppler up to 36 kHz, 15 dB, the recording centred on 1624 MHz, two boxes of 0.43 and 0.96 MHz.
+
+| | channels searched | found | level | drawn |
+|---|---|---|---|---|
+| file mode, 10 and 50 MSps, 0.36 s | 33 | 9 of 9, no other | 7 confirmed; paging and time and location verified | within 0.1 kHz of the carrier |
+| live loop, 10 MSps, 1.08 s | 30, in 57 looks | 9 of 9, no other | 7 confirmed, 2 verified | at the channel, up to 19 kHz from the carrier |
+| live loop, 50 MSps, 0.72 s | 33, in 62 looks | 9 of 9, no other | 5 confirmed, 4 verified | the same |
+
+- **The live entry sits at the channel, not at the carrier.** The older splitting of wide boxes also makes entries at the channel, and the two must agree or one carrier gets two entries. In the live runs above some of
+  the nine were found by that splitting.
+- **The boxes themselves are not named by this in file mode.** Nine carriers of 31.5 kHz fill too little of them for the existing rule; they stay `signal`, and the emitters are listed.
+- **The cost is bounded** by the channels whose centre lies in a box, 252 at most. On NumPy, file mode took 5 to 8 s for the scene. A box over the whole band would take about 90 s for each second of signal.
+- **The bound pays for every channel searched**, in the live loop also for every look. One clean ring alert in a box of 1 MHz (24 channels) gives 10^-3.4 in a recording of 0.36 s and 10^-2.9 in 1 s: **not verified.**
+  Two different ones confirm. A box of its own needs only one.
+- **Live, a channel is searched only where boxes cover its columns a fifth of the time.** Rarer bursts need a box of their own.
+- A carrier within 0.5 kHz of the border between two channels is found from both sides. File mode keeps one; the live loop could make two entries.
+
 ## Sources
 
 | constant | source |
@@ -88,6 +111,5 @@ Ring alerts and time and location bursts are on air all the time under open sky.
 1. Device engine: `NACW_BACKEND=cupy python -m pytest tests/test_stages_gpu.py tests/test_stage_rows.py tests/test_wf_iridium.py -k "iridium or native"`.
 2. The whole fast suite; the slow negative sets and detection curves with `-m slow -k iridium`.
 3. The stored look at 491 MSps that covers the band.
-4. Boxes that merge several channels: the look-up asks for 25 to 50 kHz, so such a box never becomes a candidate. The verifier can search it (a box over 24 channels finds each of 12 bursts once), but nothing in
-   `pipeline/emitters.py` or `live_emitters.py` asks it to.
+4. Merged boxes on the device engine, and a time for a box over the whole band there.
 5. Not built: the terminals' uplink bursts (another lead-in and word), the newer wideband carriers (another word), bursts whose content is an idle pattern without quarter turns.
