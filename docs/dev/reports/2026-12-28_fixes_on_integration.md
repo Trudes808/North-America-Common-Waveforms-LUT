@@ -118,4 +118,31 @@ the signal of the moment the work is done. Not repaired here: a package of its o
 
 Ledgers and replays were scratch and are deleted.
 
-@@SUITE@@
+@@FINAL@@
+
+## 6. Repairs from the evidence audit
+
+An independent audit of the 44 ids came in while step 4 ran; its repairs in waveform files are here, one commit a row. Each test was run on the code before (it failed) and after.
+
+| row | id | test | repair | what moved |
+|---|---|---|---|---|
+| A1 | `sensor_telemetry_433` | `test_another_makers_sum_confirms_nothing`: another maker's sensor, 56 and 64 bits, plain sum last, two reports | a sum of octets and parity count no bits (`FREE`); the format is named in `likely_format` and in the evidence, not in the label | `acurite_txr`: confirmed (24.0 bits) -> verified (0 bits), always. The La Crosse and Ambient digests are keyed and count as before. The id's test transmitter sends `lacrosse_tx141w` by default now, four reports |
+| A2 | `sensor_telemetry_433` | `test_a_remote_control_verifies_as_what_it_is` | name, signature and evidence: a repeated keyed frame, "remote control or sensor" | text |
+| A3 | three radiosondes | section 2 | section 2 | section 2 |
+| A4 | `radiosonde_imet4` | `test_a_message_that_begins_like_a_packet_...`: a foreign message two and four times, and two to four different ones | equal packets once was not enough (two different foreign messages verify as well), so verified asks for one packet whose CRC-16 holds; bound 2^-16 for each different one, over the different packets found | foreign messages: verified -> candidate. One right packet alone: candidate -> **verified** (10^-4.8). Two different: confirmed as before |
+| A5 | `expresslrs_900`, `expresslrs_2g4` | `test_wf_expresslrs.py`: the audit's 300 private-link recordings (two of six parts failed before, seeds 98 and 201), and a link that keeps 10 ms by design | **the simple form**: no bound was written, because a link that sends every 10 or 20 ms by its own design meets the interval always, and no simulation of random links covers that. Ceiling candidate; the interval is measured and supports the guess | verified -> candidate, always. At 900 MHz the packets verify as `lora_us915`. The 2.4 GHz record went from tier C to B: in tier C stage 1 names no box, and `~ExpressLRS_2.4GHz` would never have been said |
+| A6 | `microwave_oven` | hard source "mains-clocked sweep" in `tools/audit_false_positives.py`, shown to every id in the slow set; `HARD_LIMITS` | text in the verifier | none |
+| A7 | `motorola_type2_control` | `test_a_carrier_of_another_generator_is_not_confirmed`, the three generators the patents leave, 8 carriers each | at least half of the words located must pass; `share_ok` in the fields, the share in the evidence (for `edacs_control` too, without a limit) | carriers of a wrong generator: confirmed -> verified |
+| A8 | `drone_wifi_link` | `test_wf_drone_wifi_link.py` | the different addresses count, not the frames; name and evidence say the maker, cameras and accessories included | a look with one station of the maker: bound n x 3.0e-6, so not verified beyond 32 headers read |
+| A9 | eleven ids | `test_family_fast`, 19 pairs, three seeds each (`dsrc_80211p`: section 3) | none needed | 0 verified |
+| F8 | text | | `docs/ANNOTATIONS.md`, the README's table, `nacw/stage3_demod/base.py`: confirmed is 24 bits jointly from the located structure and a demodulated check, the check alone at least 12 | text |
+
+The assumption behind a verdict on one 802.11p frame (question 1 of the audit) is written in the `false_alarm` text of `dsrc_80211p` and `public_safety_4940`.
+
+**Open, because it needs `nacw/pipeline/cascade.py`:** at 900 MHz the guess ~ExpressLRS is not said. The box is LoRa, verified; the interval stands in the attempt's evidence and in `measurements["supports"]`, but `_supported` reads that field only
+for the record that is the best guess already. A verified label with a further guess beside it would have to be made there.
+
+**Pins these rows move** (slow synthetic set, not run, not pinned again; expected by reading): in `lut_synth_regions_ladder.csv` and `lut_synthetic_rows_ladder.csv` the three `synth_expresslrs_2g4+expresslrs_2g4_*` captures,
+`expresslrs_2g4` verified with variants `ExpressLRS_50Hz`, `_333Hz`, `_100Hz` -> candidate without a variant. Rows of other captures could tie with the 2.4 GHz record now that it is in tier B; it asks for a measured chirp. No pinned row holds an iMet, AcuRite,
+Motorola or drone Wi-Fi label.
+

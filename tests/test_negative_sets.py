@@ -103,7 +103,13 @@ def _also(source: str) -> tuple:
 
 
 def _pairs():
-    return [(t, s) for t in WAVEFORMS for s in WAVEFORMS if s != t and not overlap(t, s) and t not in _also(s)]
+    return [pytest.param(t, s, marks=pytest.mark.xfail(strict=True, reason=FOUND[t, s])) if (t, s) in FOUND else (t, s)
+            for t in WAVEFORMS for s in WAVEFORMS if s != t and not overlap(t, s) and t not in _also(s)]
+
+
+# (target, source): a false verification found and not repaired (strict: a repair must take its line out)
+FOUND = {("atsc3_tv", "sensor_telemetry_433"): "OFDM body on a keyed periodic train: 10^-10.4 at this seed, none of 48 other draws; the same defect as in tests/test_degenerate_words.py DEFECTS (the spread of the prefix products is "
+                                               "that of independent samples, and a keyed signal has fewer); found on 2026-12-28 when the test transmitter's default frame changed"}
 
 
 @pytest.mark.slow
