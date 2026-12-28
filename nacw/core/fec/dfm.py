@@ -31,6 +31,12 @@ def check(bits) -> tuple[int, int, int]:
     return int((d == 1).sum()), int((d > 1).sum()), len(set(best[d <= 1].tolist()) - {0, 15})
 
 
+def values(bits) -> bytes:
+    """The nearest codeword's data of every place of a frame of 280 bits: the same for copies of a frame whatever bits were wrong. In memory only."""
+    w = np.asarray(bits, dtype=np.uint8)[_ORDER].reshape(WORDS, 8)
+    return (w[:, None, :] != CODE[None]).sum(axis=2).argmin(axis=1).astype(np.uint8).tobytes()
+
+
 def log2_p(fixed: int, failed: int, values: int) -> float:
     """log2 of the chance that random bits do as well, and no better than -4 for every different value: a frame that repeats itself (all zeros, an alternation: both are codewords throughout) says
     little or nothing. A codeword is right in 1 of 16 cases, one bit off in 8 of 16. 0 for a frame beyond the line."""

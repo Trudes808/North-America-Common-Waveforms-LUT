@@ -2,7 +2,7 @@
 
 The format has no CRC; its code is its check: 4 bits of redundancy a codeword, 132 a frame. Counted are 4 bits for each different value a frame's codewords take (0 and 15 not at all), less what the
 corrected bits give away: zeros and an alternation of bits are codewords throughout and count nothing. About 14 values and 50 bits in a frame of random contents. A frame is tried once, where the
-sync puts it; the sync is not counted. 24 net bits confirm: one frame.
+sync puts it; the sync is not counted. 24 net bits confirm: one frame, or two poorer ones of different content (a frame sent again is one check: 2026-12-28, core.events.distinct).
 Read: frames, bits corrected, chip rate, channel. Neither the sonde's identity nor its position or measurements are read or returned. The format has no encryption.
 Sources: nacw/core/fec/dfm.py.
 """
@@ -13,6 +13,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from ...core.events import copies, distinct
 from ...core.fec import dfm as fr
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import radiosonde_dfm as s2
@@ -40,6 +41,9 @@ class Dfm(Demodulator):
     rows_native = True
     row_bytes_factor = s2.VERIFIER.row_bytes_factor
 
+    def check_events(self, events, search):
+        return super().check_events(distinct(sorted(events, key=lambda e: e.bits)), search)
+
     def demod_rows(self, X, fs, rows):
         t0 = time.time()
         vs = [row.ver if usable_handoff(row.ver, row.fc, fs) is not None and "_frames" in row.ver.handoff else None for row in rows]
@@ -65,8 +69,8 @@ class Dfm(Demodulator):
         whole = [(h, e) for h, e in got if h["whole"]]
         good = [(h, e, -fr.log2_p(*h["code"])) for h, e in whole if fr.log2_p(*h["code"]) < 0]
         d.n_tried, d.n_ok = len(whole), len(good)
-        d.events = [replace(e, bits=b, log10_p=None, stats={"corrected": h["code"][0]}) for h, e, b in good]
-        d.search = {"tried": max(len(whole), 1)}
+        d.events = [replace(e, bits=b, log10_p=None, group=h["same"], stats={"corrected": h["code"][0]}) for h, e, b in good]
+        d.search = {"tried": max(len(whole) - copies(d.events), 1)}
         d.integrity_bits, d.ok, d.weak = self.check_events(d.events, d.search)
         d.fields = {"frames": len(got), "frames_whole": len(whole), "frames_ok": len(good), "bits_corrected": sum(h["code"][0] for h, _, _ in good),
                     "channel_mhz": round((fc + float(np.median([h["dc"] for h, _ in got]))) / 1e6, 3)}
