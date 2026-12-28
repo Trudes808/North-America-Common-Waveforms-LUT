@@ -138,6 +138,25 @@ def test_what_is_not_a_code_is_not_taken(kind):
     assert not s["found"], (kind, s["best"])
 
 
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_noise_repeated_every_ten_milliseconds_as_loud_as_the_rest(seed):
+    """The case the first form of the bound put at 10^-3.8 (0.3 s, 0 dB): half of every block is the same as in the one before."""
+    fs, rng = 2.8e6, np.random.default_rng(seed)
+    n, m = int(0.32 * fs), int(0.01 * fs)
+    x = noise_only(n, rng) + np.tile(noise_only(m, rng), n // m + 1)[:n]
+    s = s2.search(x.astype(np.complex64), fs)
+    print(f"periodic 10 ms, 0 dB, seed {seed}: best bound 10^{s['best']:.2f}")
+    assert s["ms"] == 300 and not s["found"] and s["best"] > -3
+
+
+@pytest.mark.parametrize("looks", [4, pytest.param(24, marks=pytest.mark.slow)])
+def test_looks_of_white_noise_stay_above_their_bound(looks):
+    """P(best bound of a look <= 10^-b) <= 10^-b: of 24 looks 2.4 at 10^-1 on average at most."""
+    b = np.array([s2.search(noise_only(int(0.1002 * 2.8e6), np.random.default_rng(9000 + k)), 2.8e6, looks_ms=(100,))["best"] for k in range(looks)])
+    print("noise looks, best bounds:", np.round(np.sort(b), 2))
+    assert b.min() > -3 and (b <= -1).sum() <= 6
+
+
 def test_a_strong_satellite_is_not_listed_as_others():
     x, _ = under_noise(np.random.default_rng(9), 2.8e6, 0.101, (62, 45), (7, 19), dopplers=(1000.0, -2300.0))
     assert [k["prn"] for k in s2.search(x, 2.8e6)["found"]] == [7, 19]
