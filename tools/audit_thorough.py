@@ -2,6 +2,7 @@
 
     python -m tools.audit_thorough run --out <dir> [--bands 2440 915 ...] [--scenes 4] [--sources other|noise|library]
     python -m tools.audit_thorough deaf --out <dir> --root <folder of recordings with nothing on the port> ... [--max-rate 125e6]
+    python -m tools.audit_thorough look --select <look id of tools.wideband_looks> --mode default|thorough --out <dir>
     python -m tools.audit_thorough table --out <dir>
 
 A scene is half a second at 20 MSps on the centre of a band, holding bursts of sources no waveform of the library makes (tools.audit_false_positives.other_piece: tones, chirps, pulses, random FSK, PSK, OFDM,
@@ -173,9 +174,70 @@ def cmd_deaf(a) -> None:
                 print(f"{mode} {root.name}/{d.name}: {len(rows)} boxes, {dict(Counter(r['level'] for r in rows))}, held {dict(held)}, {time.time() - t0:.0f} s", flush=True)
 
 
-def main(argv=None) -> None:
+def borrowed(rows: list, cap: dict) -> dict:
+    """Boxes named by a piece of an event while another single box holds that event whole (the spread of a label to boxes of another emission: report of the package on licensed-assisted LTE):
+    {"split": boxes whose name rests on split events, "borrowed": those of them that hold no event of the waveform whole while another box does, "by": {waveform:level: n}}."""
+    import bisect
+
+    from nacw.pipeline.boxes import HOW_LINKED, HOW_OWN, _piece_of, box_support
+    ctx = cap["box_stats"]["_ctx"]
+    pool = cap["copies"].clean(ctx["pool"]) if cap.get("copies") else ctx["pool"]
+    boxes = [b for r in rows for b in r["_boxes"]]
+    regs = sorted((b.region for b in boxes), key=lambda r: r.t0)
+    starts, longest = [r.t0 for r in regs], max((r.dur for r in regs), default=0.0)
+    evs = defaultdict(list)
+    for it in pool.items:
+        for x in (it.v, it.d):
+            evs[it.waveform] += [e for e in (x.events or []) if not e.window] if x is not None else []
+    for xs in evs.values():
+        xs.sort(key=lambda e: e.t0)
+    keys = {w: ([e.t0 for e in xs], max((e.t1 - e.t0 for e in xs), default=0.0)) for w, xs in evs.items()}
+    whole: dict = {}
+
+    def held_whole(e) -> bool:
+        if id(e) not in whole:
+            i, j = bisect.bisect_left(starts, e.t0 - longest - 1e-3), bisect.bisect_right(starts, e.t1 + 1e-3)
+            whole[id(e)] = any(r.f_hi >= e.f_lo and r.f_lo <= e.f_hi and box_support(r, ctx["obs"]).owns(e) for r in regs[i:j])
+        return whole[id(e)]
+    n, by = Counter(), Counter()
+    for b in boxes:
+        if b.level < Level.VERIFIED or b.how not in (HOW_OWN, HOW_LINKED) or not b.n_split:
+            continue
+        n["split"] += 1
+        sup, r = box_support(b.region, ctx["obs"]), b.region
+        ks, far = keys[b.waveform]
+        near = [e for e in evs[b.waveform][bisect.bisect_left(ks, r.t0 - far - 1e-3): bisect.bisect_right(ks, r.t0 + r.dur + 1e-3)] if e.t1 >= r.t0 - 1e-3]
+        if any(sup.owns(e) for e in near):
+            continue
+        pieces = [e for e in near if _piece_of(e, sup.boxes[0], sup.observed)]
+        if pieces and all(held_whole(e) for e in pieces):
+            n["borrowed"] += 1
+            by[f"{b.waveform}:{b.level.name.lower()}"] += 1
+    return {**n, "by": dict(by)}
+
+
+def cmd_look(a) -> int:
+    from tools import wideband_looks
+    run = cascade.run_capture
+    out = Path(a.out)
+
+    def counted(stem, cap, *args, **kw):
+        got = run(stem, cap, *args, **kw)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "borrowed.json").write_text(json.dumps(borrowed(got[1], cap)))
+        return got
+    cascade.run_capture = counted
+    from nacw.core import backend
+    return wideband_looks.main(["one", "--min-rate", "5e6", "--select", a.select, "--out", str(out), "--measure", "batch", "--stages", "device" if backend.default_xp() is not np else "host",
+                                *(["--thorough"] if a.mode == "thorough" else []), *(["--time-budget", str(a.time_budget)] if a.time_budget else [])])
+
+
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=("run", "deaf", "table"))
+    ap.add_argument("command", choices=("run", "deaf", "look", "table"))
+    ap.add_argument("--select")
+    ap.add_argument("--mode", choices=("default", "thorough"), default="thorough")
+    ap.add_argument("--time-budget", type=float, default=None)
     ap.add_argument("--out", required=True)
     ap.add_argument("--bands", type=float, nargs="*", default=BANDS)
     ap.add_argument("--scenes", type=int, default=4)
@@ -184,8 +246,8 @@ def main(argv=None) -> None:
     ap.add_argument("--root", nargs="*", default=[])
     ap.add_argument("--max-rate", type=float, default=125e6)
     a = ap.parse_args(argv)
-    {"run": cmd_run, "deaf": cmd_deaf, "table": cmd_table}[a.command](a)
+    return {"run": cmd_run, "deaf": cmd_deaf, "look": cmd_look, "table": cmd_table}[a.command](a) or 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

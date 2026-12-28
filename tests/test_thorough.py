@@ -116,9 +116,9 @@ def test_what_a_find_pays_for():
     """W waveforms times c channels of the box that is asked most: the chances of all of a box's asks add up to no more than one ask's."""
     a = [th.Ask("a", {}, f, 0, 0, [0]) for f in (1.0, 2.0, 3.0)] + [th.Ask("b", {}, 1.0, 0, 0, [0, 1])]
     th.charge(a)
-    assert [x.looks for x in a] == [6, 6, 6, 2]
+    assert [x.looks for x in a] == [6 * th.ROUNDS] * 3 + [2 * th.ROUNDS]
     for k in (0, 1):
-        assert sum(1 / x.looks for x in a if k in x.boxes) <= 1 + 1e-9
+        assert sum(1 / x.looks for x in a if k in x.boxes) <= 1 / th.ROUNDS + 1e-9
 
 
 # ------------------------------------------------------------------------------------------------ recordings
@@ -134,6 +134,34 @@ def test_a_packet_in_a_box_four_times_too_wide(tmp_path, library):
     assert (b.contains and b.contains[0][:2] == ("ieee802154_oqpsk", Level.CONFIRMED)) or (b.waveform, b.level) == ("ieee802154_oqpsk", Level.CONFIRMED)
     said = dict(b.attempts)
     assert said["ieee802154_oqpsk"] == "confirmed" and said["bluetooth_classic"] == "refused" and not b.unasked
+
+
+def test_a_second_emitter_under_a_confirmed_one_is_asked_for(tmp_path, library):
+    """A box one confirmed packet fits is explained, and is asked everything else all the same, last; its name stays."""
+    fc = 2425e6
+    p, (d,) = scene(tmp_path, fc, [("ieee802154_oqpsk", 2425e6, 0.05, 25)])
+    _, rows, cap = classify(p, fc, [(0.0495, 0.0505 + d, 2425e6 - 1.4e6, 2425e6 + 1.4e6)], library)
+    e = max((e for it in cap["box_stats"]["_ctx"]["pool"].items for e in it.d.events), key=lambda e: e.t1 - e.t0)
+    here = [(e.t0 - ROW, e.t1 + ROW, 2425e6 - 1.4e6, 2425e6 + 1.4e6)]
+    _, rows, cap = classify(p, fc, here, library, thorough=th.Budget())
+    b, stats = bs(rows)[0], cap["combed"].stats
+    assert b.level == Level.CONFIRMED and b.waveform == "ieee802154_oqpsk" and stats["left_open"] == 0 and stats["asks_under_confirmed"] > 0
+    assert {(w, x) for w, x in b.attempts if w != "ieee802154_oqpsk"} >= {("bluetooth_le", "refused"), ("bluetooth_classic", "refused"), ("bluetooth_le_data", "refused")}
+
+
+def test_what_lies_under_a_confirmed_box_never_takes_its_name():
+    """Results of the last round come into the pool in a role that ranks behind the ladder's and the comb's at the same level."""
+    from nacw.core.types import DemodResult, Event, VerifyResult
+    from nacw.pipeline.boxes import ResultPool, label_boxes
+    from types import SimpleNamespace
+    pool = ResultPool()
+    r = Region("x", 0.0, 1e6, 0.0, 0.01, 0, FS, 0.0, 8e3, ROW, FRAME)
+    for w, role in (("bluetooth_classic", "under"), ("ieee802154_oqpsk", "ladder")):
+        ev = [Event(0.001, 0.009, 0.1e6, 0.9e6, log10_p=-30.0)]
+        pool.add(w, {"id": w, "label": w}, VerifyResult(w, attempted=True, verified=True, log10_pfa=-20.0, events=ev, search={"n": 1}), DemodResult(w, ok=True, integrity_bits=50.0, events=ev, search={}), role)
+    t = SimpleNamespace(tid=0, regions=[r], core=[r], f_lo=0.0, f_hi=1e6)
+    b = label_boxes([t], [{"track": 0, "level": "detected", "estimate": "signal", "_class": None}], pool, [(0.0, 0.3)])[0][0]
+    assert b.waveform == "ieee802154_oqpsk" and [w for w, _ in b.also] == ["bluetooth_classic"]
 
 
 def test_a_budget_that_is_over_says_what_it_left(tmp_path, library):

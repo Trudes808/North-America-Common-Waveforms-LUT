@@ -13,8 +13,10 @@ over the whole recording, whatever the number of boxes on it, and the result goe
   riders      a waveform a record lists under `coexist:` that is no packet of its own (a tone, a sideband) is asked where the record's main waveform was found.
   own time    what is on for as long as it is looked at (a cell, a station) is judged by a tenth of a second of its channel, and a burst of it owns too little of that. A box that nothing
               explains is asked such waveforms on its own time (`own_time`); that it is not a carrier there all the time is shown by the same channel beside the box: nothing may be found there.
+  under       a confirmed box is not the end of it: a second emitter can lie under the first (a cell on an unlicensed channel that Wi-Fi holds as well). When every open box is done, the explained ones
+              are asked the same way, last of all, and what is found there stands beside the name they have (`also`, `contains`), never in its place.
   order       the cheapest first; after each, the boxes it explained leave, and channels only they touched are dropped.
-  price       a find on a channel pays for W x c looks: W waveforms planned for a box, c channels of this one in it, the largest product over the boxes on the channel. So all that the
+  price       a find on a channel pays for W x c looks: W waveforms planned for a box, c channels of this one in it, the largest product over the boxes on the channel, times ROUNDS (open boxes, riders, own time, under). So all that the
               comb asks of a box adds no more than one waveform's 10^-4 to its chance of a false name, and a false "confirmed" stays at 2^-24.
   budget      `Budget`: when the seconds are over, what is left is not asked and is listed.
 """
@@ -32,6 +34,7 @@ from .asks import Notes, noting
 from .emitters import PEAKS, Spectrum, _judge, band_of, find_rare
 
 OWN_TIME = "search on a box's own time"
+ROUNDS = 4                    # the kinds of question a box can get here (module docstring): each pays for all
 BATCH = 16                    # channels asked in one call: the budget is looked at between calls
 SAME_PLACE = 0.1              # two centres closer than this share of the waveform's cut are one channel (energy places)
 PIECE_MIN, PIECE_MAX = 0.15, 1.2     # a piece of a box is worth asking from this share of the emission's stated width to this share of the cut
@@ -329,7 +332,7 @@ def charge(asks: list) -> None:
             count[k, a.waveform] += 1
     free = [a for a in asks if not a.boxes]
     for a in asks:
-        a.looks = max((len(waves[k]) * count[k, a.waveform] for k in a.boxes), default=max(len(free), 1))
+        a.looks = ROUNDS * max((len(waves[k]) * count[k, a.waveform] for k in a.boxes), default=max(len(free), 1))
 
 
 # ------------------------------------------------------------------------------------------------ the comb
@@ -376,8 +379,10 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
     open_, emitters, unasked, waited = set(left), [], defaultdict(int), set()
     file_boxes = [b[:4] for b in boxes]
 
+    under = False                                             # the last round: the boxes something explains
+
     def still(a) -> bool:
-        return not a.asked and id(a) not in waited and (a.known and not a.boxes or bool(open_ & set(a.boxes)))
+        return not a.asked and id(a) not in waited and (under or a.known and not a.boxes or bool(open_ & set(a.boxes)))
 
     def price(ws) -> float:
         out = 0.0
@@ -427,7 +432,7 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
             a.asked = a.ran = True
             return False                                      # the receiver pulls a neighbour's channel in: one emitter (as find_emitters)
         a.asked, a.ran, a.verified, a.result = True, any(x is not None and x.attempted for x in (v, d)), v is not None and v.verified, None
-        pool.add(a.waveform, a.entry, v, d, "ladder", looks=a.looks)
+        pool.add(a.waveform, a.entry, v, d, "under" if under else "ladder", looks=a.looks)
         e = _judge(a.waveform, v, d, a.looks, a.entry, float(v.handoff.get("fc_hz") or a.f), source) if v is not None and v.verified else None
         if e is not None:
             emitters.append(e)
@@ -435,21 +440,23 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
         return e is not None
 
     with noting(notes):
-        families: dict = defaultdict(list)
-        for w, xs in by_wave.items():
-            ver = registry.verifier(w)
-            if xs:
-                families[(float(ver.bandwidth_hz), float(ver.oversample)) if plan.kind(w) in ("fixed", "centres") else w].append(w)
-        todo = list(families.values())
-        while todo:
-            ws = min(todo, key=lambda ws: (price(ws), ws))
-            todo.remove(ws)
-            run(ws)
+        def cheapest_first() -> None:
+            families: dict = defaultdict(list)
+            for w, xs in by_wave.items():
+                ver = registry.verifier(w)
+                if any(map(still, xs)):
+                    families[(float(ver.bandwidth_hz), float(ver.oversample)) if plan.kind(w) in ("fixed", "centres") else w].append(w)
+            todo = list(families.values())
+            while todo:
+                ws = min(todo, key=lambda ws: (price(ws), ws))
+                todo.remove(ws)
+                run(ws)
+        cheapest_first()
         riders = _riders(plan, pool, boxes)
         for w, ks in riders.items():
             by_wave[w] = xs = plan.asks(w, sorted(ks & open_))
             for a in xs:
-                a.looks = max(len(riders), 1) * max(1, max(sum(k in b.boxes for b in xs) for k in a.boxes))
+                a.looks = ROUNDS * max(len(riders), 1) * max(1, max(sum(k in b.boxes for b in xs) for k in a.boxes))
             asks += xs
             run([w])
         late = own_time(whole, library, boxes, cells, sorted(open_), always, observed, found, budget, stats)
@@ -463,14 +470,21 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
         touched = {k for a in late if a.verified for k in a.boxes}
         if touched:
             open_ -= explained(Emissions(pool, found, sp), boxes, cells, touched)
+        n_open, under = len(open_), True
+        by_wave = {w: plan.asks(w, [k for k in range(len(boxes)) if k not in open_]) for w in sorted(plan.main)}
+        last = [a for xs in by_wave.values() for a in xs if a.boxes]
+        charge(last)
+        asks += last
+        stats["asks_under_confirmed"] = len(last)
+        cheapest_first()
     asked = defaultdict(int)
     for a in asks:
         asked[a.waveform] += a.asked
-    stats.update(asks={w: n for w, n in sorted(asked.items()) if n}, unasked=dict(unasked), explained_by_it=len(left) - len(open_), left_open=len(open_), found=dict(stats["found"]),
+    stats.update(asks={w: n for w, n in sorted(asked.items()) if n}, unasked=dict(unasked), explained_by_it=len(left) - n_open, left_open=n_open, found=dict(stats["found"]),
                  seconds_by_waveform={w: round(s, 2) for w, s in stats["seconds_by_waveform"].items()}, split_seconds=round(plan.pieces.seconds, 2),
                  always_on_not_the_box=stats.get("always_on_not_the_box", 0), looks_max=max((a.looks for a in asks), default=0), waveforms_per_box_max=_most(asks), seconds=round(time.perf_counter() - t_start, 2))
     if not quiet:
-        print(f"   thorough: {sum(asked.values())} channels of {len(stats['asks'])} waveforms asked in {stats['seconds']:.0f} s, {stats['explained_by_it']} more boxes explained, {len(open_)} left open"
+        print(f"   thorough: {sum(asked.values())} channels of {len(stats['asks'])} waveforms asked in {stats['seconds']:.0f} s, {stats['explained_by_it']} more boxes explained, {n_open} left open"
               + (f"; time is up: {sum(unasked.values())} channels of {len(unasked)} waveforms not asked" if unasked else ""), flush=True)
     # what is on for long and lies in a track that is always on: the emitter rules label that track (pipeline.emitters.label_tracks)
     lasting = [e for e in emitters if e.source == "comb" and (e.waveform in PEAKS or _lasts(e.waveform))]
@@ -523,7 +537,7 @@ def own_time(source, library: dict, boxes: list, cells: list, ks: list, always_o
         ws = [(w, ver, e) for w, ver, e in waves if t1 - t0 >= ver.min_duration_s and hi - lo >= 0.8 * width_of(ver) and any(a <= 0.5 * (lo + hi) <= b for a, b in e["freq_ranges_hz"])
               and not any(x.waveform == w and x.f_lo < hi and x.f_hi > lo for x in found)]
         for w, ver, e in ws:
-            a = Ask(w, e, 0.5 * (lo + hi), lo, hi, list(on), looks=len(ws))
+            a = Ask(w, e, 0.5 * (lo + hi), lo, hi, list(on), looks=ROUNDS * len(ws))
             out.append(a)
             todo.append((a, ver, t0, t1))
     for a, ver, t0, t1 in todo:

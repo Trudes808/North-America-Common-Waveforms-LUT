@@ -68,3 +68,24 @@ The other cost: a weak emission in a wide box needs one to three decades more th
 ### 1.5 Order of work
 
 The option, the comb with places and notes (spec items 1, 2, 4), budget and `run.json` (5), columns and annotations (7), known places (3), charge measured (6), then the stored looks.
+
+### 1.6 Added the same evening, on the reviewer's input
+
+**The band's record does not list the waveform** (802.11ax at 2.4 GHz, truth run defect 3). Records alone are not enough. A verifier whose `centres()` is a channel plan of its own (it answers on its channels and
+nowhere else) is asked wherever its plan holds the box. The plan is what the standard says; a record of the band that names a relative gives the label. LoRa at 915 MHz needs nothing special: the comb has no limit on tries.
+
+**A cell that sends in bursts** (defect 2). `attribution.WINDOW_FRACTION` stays: what was found in 100 ms of a channel is no evidence about 20 ms of it. The comb instead asks what is `on for as long as it is looked at`
+(`extent.time == STRETCH`) again, on the samples of the box's own time alone, and gives each box of the run its own event. *What keeps a continuous carrier from naming an unrelated burst over it*: the same channel is
+then asked in a stretch beside the box where the detector drew nothing. A carrier that is always on shows there too. The find counts only when nothing is there (log10 Pfa above -2); if there is no such stretch at
+least half as long as the box (or half of 0.1 s), it does not count. Boxes inside a carrier already known are not asked.
+
+**A second emitter under a confirmed one** (licensed-assisted LTE under Wi-Fi). Rule 1.2 (1) said an explained box is asked no further. It is now asked last: when all open boxes are done, every waveform is asked on the channels the
+explained boxes touch as well. What is found stands beside the name (`also`, `contains`), never in its place: its pool role ranks behind. Cost: the channels of the band's waveforms that no open box had touched, once
+each; on a busy band most are asked already. A time budget cuts these first.
+
+**`attempts` for a later rule about best guesses.** Per box and waveform one of four words: `confirmed`, `verified`, `refused` (searched for on its channels here, not found), `absent` (no piece of the box is as wide as it, so there was
+no channel). What could not be asked at all (cut too short, budget over) is not in the list; the budget's are in `unasked`. So "asked, refused" can be told from "never asked".
+
+**The price, again.** A box can now get four kinds of question (open, riders, own time, under). Each pays for all four: `looks = 4 W c`. The sum over everything asked of a box stays at 10^-4.
+
+**Labels that spread to boxes of another emission** (`boxes._piece_of`, `_Cover`) are not changed here. More waveforms per box can multiply them; the count before and after is measured (`tools/audit_thorough.py look`).
