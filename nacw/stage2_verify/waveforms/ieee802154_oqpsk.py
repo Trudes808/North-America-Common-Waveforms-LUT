@@ -140,7 +140,7 @@ class ChipPhy:
     chip_rate: float
     length_at: int = 0                            # the octet after the SFD that holds the length
     length_mask: int = 0x7F
-    lengths: tuple = (5, 127)                     # a length outside is no frame's: the hit counts MIN_PPDU_CHIPS
+    lengths: tuple = (5, 127)                     # a length outside is no frame's: the hit counts MIN_PPDU_CHIPS ((1, 0): the caller judges the length)
     head_symbols: int = 12                        # symbols of a frame that the length does not count, from the template's first (8 + 2 + 2)
 
     @property
@@ -252,7 +252,7 @@ def _frames_of_hits(hits: list[dict], ang: np.ndarray, phy: ChipPhy = ZB_PHY) ->
         s0, s1 = (int(np.argmin((phy.table[:, 1:] != phr[k, 1:]).sum(axis=1))) for k in range(2))
         length = (s0 | (s1 << 4)) & phy.length_mask
         span = 32 * (phy.head_symbols + 2 * length) if phy.lengths[0] <= length <= phy.lengths[1] else MIN_PPDU_CHIPS
-        h.update({"inverted": bool(inv), "chip": h["sym"], "sfd_err": sfd_err, "span_chips": span,
+        h.update({"inverted": bool(inv), "chip": h["sym"], "sfd_err": sfd_err, "span_chips": span, "length": length,
                   "residual_hz": float(np.median(r) / (2 * math.pi) * phy.chip_rate)})
         cand.append(h)
     # a frame cannot start inside another: best hits first, drop the hits inside an accepted hit's PPDU (its PHR length)

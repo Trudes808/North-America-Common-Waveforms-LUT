@@ -71,7 +71,7 @@ class ZwaveLr(fr.DeviceDemodRows, Demodulator):
     centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = 2.0
     integrity = "CRC-16 0x1021 from 0x1D0F over the MAC frame, in the joint form with its preamble + delimiter term, net of log2 C(N, k) over the verifier's windows"
-    open_fields = ("frames", "frames_ok", "lengths", "header_types", "flags", "networks", "payloads")
+    open_fields = ("frames", "beams", "frames_ok", "lengths", "header_types", "flags", "networks", "payloads")
     encryption = "command class of the payload: S2 (0x9F) or S0 (0x98) security encapsulation"
     sources = s2.VERIFIER.sources + ("zwave-js MPDU.ts (header fields)", "ITU-T G.9959 (01/2015) 8.1.3.9 (CRC-16)")
     evidence_form = "events"
@@ -87,7 +87,7 @@ class ZwaveLr(fr.DeviceDemodRows, Demodulator):
         if handoff is None or "_front_end" not in handoff:
             fe = s2.front_end(iq, fs)
             hits, n_win = zb2.search(fe, s2.PHY)
-            hits = s2.with_preambles(fe, hits)
+            hits = s2.settled(fe, hits)
         else:
             fe, hits, n_win = handoff["_front_end"], handoff["hits"], handoff["windows"]
         rows = zb3._gather_chips(zb2.diff_chips(fe.y), hits, 2 * s2.LENGTHS[1]) if hits else []
@@ -103,14 +103,15 @@ class ZwaveLr(fr.DeviceDemodRows, Demodulator):
         classes = Counter(SECURITY.get(f[HEADER], "not encapsulated") for f in frames if f[8] & 7 == 1 and not f[8] & 0x40 and len(f) > HEADER + 2)
         flags = {k: v for k, v in (("acknowledge requested", sum(f[8] >> 7 for f in frames)), ("extended header", sum(f[8] >> 6 & 1 for f in frames))) if v}
         homes = len({f[:4] for f in frames})
-        d.fields = {"frames": len(hits), "frames_ok": len(got), "lengths": sorted(len(f) for f in frames), "header_types": dict(types), "flags": flags, "networks": homes, "payloads": dict(classes)}
+        d.fields = {"frames": sum(not h["beam"] for h in hits), "beams": sum(h["beam"] for h in hits), "frames_ok": len(got), "lengths": sorted(len(f) for f in frames), "header_types": dict(types), "flags": flags, "networks": homes, "payloads": dict(classes)}
         if d.ok:
+            d.variant = "Z-Wave_LR"
             enc = [k for k in classes if k in SECURITY.values()]
             d.payload = Payload.ENCRYPTED if enc else Payload.CLEAR if classes else Payload.UNKNOWN
             d.encryption = ("command class of the payload: " + ", ".join(enc) if enc else "none: the payload's command class is not a security encapsulation" if classes else
                             "not read (no singlecast payload)")
             d.depth = "D4" if classes else "D3"
-            d.evidence = (f"Z-Wave Long Range: {len(got)}/{len(hits)} frames pass their CRC-16; " + ", ".join(f"{k} x{v}" for k, v in types.items())
+            d.evidence = (f"Z-Wave Long Range: {len(got)}/{d.fields['frames']} frames pass their CRC-16; " + ", ".join(f"{k} x{v}" for k, v in types.items())
                           + f"; {homes} network{'s' if homes != 1 else ''} ({d.integrity_bits:.0f} integrity bits)")
         else:
             d.payload, d.encryption, d.depth = Payload.NOT_ATTEMPTED, "not read (no check passed)", "D1" if hits else ""

@@ -38,7 +38,8 @@ SPS = zb.ZB_SPS
 FS = SPS * CHIP_RATE
 CODE = 0xC8DD7892                  # symbol 0, first chip in bit 0
 SFD_SYMBOLS = (14, 5)              # 0x5E, low nibble first
-PREAMBLE_SYMBOLS = 80              # before a frame; a beam has 16
+PREAMBLE_SYMBOLS = 80              # before a frame
+BEAM_PREAMBLE, BEAM_OCTETS = 16, 3 # a beam: no length, no check
 LENGTH_AT = 7                      # octet of the MAC frame that holds its whole length
 LENGTHS = (14, 192)                # 12 octets of header + 2 of check; the longest frame
 PATTERNS = 2 * len(CHANNELS_HZ)    # polarities x channels
@@ -63,7 +64,7 @@ def _msk_view(symbols) -> np.ndarray:
 
 TABLE = np.array([_msk_view([s, s, s])[32: 64] for s in range(16)], dtype=np.uint8)
 TEMPLATE = _msk_view((0,) * 8 + SFD_SYMBOLS + (0,))[1: 320]
-PHY = zb.ChipPhy(np.stack([TEMPLATE, 1 - TEMPLATE]), TABLE, CHIP_RATE, length_at=LENGTH_AT, length_mask=0xFF, lengths=LENGTHS, head_symbols=10)
+PHY = zb.ChipPhy(np.stack([TEMPLATE, 1 - TEMPLATE]), TABLE, CHIP_RATE, length_at=LENGTH_AT, length_mask=0xFF, lengths=(1, 0))
 HIT_LOG10_P = log10_pattern_p(len(TEMPLATE), MAX_ERR) + math.log10(PATTERNS)
 FRONT = dict(fs_out=FS, pre_cut=0.6e6, smooth_s=10e-6, min_len_s=500e-6, gap_s=10e-6, post_cut=None, dc="none")
 
@@ -73,9 +74,10 @@ def front_end(iq, fs: float) -> FskFront:
     return fsk_front_end(iq, fs, **FRONT)
 
 
-def with_preambles(fe: FskFront, hits: list[dict]) -> list[dict]:
+def settled(fe: FskFront, hits: list[dict]) -> list[dict]:
     """Sets each hit's `before`: how many more zero symbols precede the eight of the template, the split of the 72 before it that fits zero symbols on its right and noise on its left best.
-    Returns the hits without those inside the preamble of a better one: at low SNR a stretch of the 80 zero symbols can pass for a frame of its own, which would count twice."""
+    That tells a beam (16 zero symbols, three octets) from a frame (80, as long as its length octet says), and so how long each is (`span_chips`, from the template's first chip).
+    Returns the hits without those inside a better one: at low SNR a stretch of the 80 zero symbols can pass for a frame of its own, which would count twice."""
     if not hits:
         return []
     xp = xp_of(fe.y)
@@ -89,7 +91,14 @@ def with_preambles(fe: FskFront, hits: list[dict]) -> list[dict]:
     score = np.concatenate([np.zeros((len(hits), 1)), np.cumsum(11.5 - err, axis=1)], axis=1)      # between the 7.75 a hit may have and the 15.5 of noise
     for h, k in zip(hits, np.argmax(score, axis=1)):
         h["before"] = int(k)
-    return [h for h in hits if not any(o["sample"] - 32 * SPS * o["before"] <= h["sample"] < o["sample"] and o["n_err"] <= h["n_err"] for o in hits)]
+        h["beam"] = 8 + h["before"] <= BEAM_PREAMBLE + 4 and h["sample"] >= 32 * SPS * (h["before"] + 1)        # (a frame's preamble cut off by the start of the record is no beam's)
+        octets = BEAM_OCTETS if h["beam"] else h["length"] if LENGTHS[0] <= h["length"] <= LENGTHS[1] else LENGTHS[0]
+        h["span_chips"] = 32 * (10 + 2 * octets)
+    out: list[dict] = []
+    for h in sorted(hits, key=lambda q: (q["n_err"], q["sample"])):
+        if not any(o["sample"] - 32 * SPS * o["before"] <= h["sample"] < o["sample"] + o["span_chips"] * SPS for o in out):
+            out.append(h)
+    return sorted(out, key=lambda q: q["sample"])
 
 
 def hit_events(fe: FskFront, hits: list[dict], fc: float, kind: str = "frame", bits: float = 0.0, lengths: list[int] | None = None) -> list:
@@ -138,7 +147,7 @@ class ZwaveLrVerifier(fr.DeviceRows, Verifier):
         return self._result(fe, *zb.search(fe, PHY), fc)
 
     def _result(self, fe, hits, n_win, fc):
-        hits = with_preambles(fe, hits)
+        hits = settled(fe, hits)
         k, n = len(hits), max(int(n_win), 1)
         meas = {"carrier_offset_hz": round(fe.f_off), "frames": k, "windows": n_win, "bursts": int(len(fe.start)), "chip_rate_hz": CHIP_RATE}
         events, size = hit_events(fe, hits, fc), {"n": n}
@@ -147,7 +156,7 @@ class ZwaveLrVerifier(fr.DeviceRows, Verifier):
             return self.result(None, 0.0, f"no preamble + delimiter in {len(fe.start)} bursts", meas, hand, events=events, search=size)
         pfa = self.bound_events(events, size)
         meas.update({"carrier_offset_hz": round(fe.f_off + float(np.median([h["residual_hz"] for h in hits]))), "chip_errors": [h["n_err"] for h in hits[:12]],
-                     "inverted": hits[0]["inverted"], "preamble_symbols": [8 + h["before"] for h in hits[:12]], "t_s": round(hits[0]["sample"] / fe.fs, 6)})
+                     "inverted": hits[0]["inverted"], "beams": sum(h["beam"] for h in hits), "preamble_symbols": [8 + h["before"] for h in hits[:12]], "t_s": round(hits[0]["sample"] / fe.fs, 6)})
         ev = (f"{k} Z-Wave Long Range preamble + delimiter (<= {MAX_ERR} of 319 chips wrong, median {int(np.median([h['n_err'] for h in hits]))}) "
               f"in {n_win} windows x 2 polarities x 2 channels, log10 Pfa {pfa:.1f}")
         return self.result(pfa, score=float(k), evidence=ev, measurements=meas, handoff=hand, events=events, search=size)
