@@ -6,7 +6,8 @@ What the loop does with a box hangs on the list of waveforms the box admits: whe
 next, and through that count which channels are asked for again. One id more on that list changes all of it, on the air or not: on a recording that holds none of wave 3H's three ids, three
 confirmed Bluetooth channels were lost because the search that had found them was never asked for. So an id is on the list only by name:
 
-  * `WAITED`: the waveforms boxes wait for, with the reason each is on it (`WAITS`). A waveform the band's own search looks for (live_emitters.EMIT) is not a box's business either way.
+  * `WAITED`: the waveforms boxes wait for, with the reason each is on it (`WAITS`). Being common is not enough to be put on it: Enhanced ShockBurst, waited for, is found no sooner than beside
+    the boxes and costs the others a tenth of their entries at real time. A waveform the band's own search looks for (live_emitters.EMIT) is not a box's business either way.
   * Any other id a record lists under `waveforms:` is looked for beside the boxes. `split` takes it out of the records the loop works with; every box of a recording asks for the channels it could
     mean of it (`_aside`: the look-up on the box alone, over those records only); the searches are those of pipeline.intake (`_sweep`), in a queue of their own, with `LiveConfig.beside_share`
     of the budget and what is left when nothing else is due. Nothing waits for them and they answer for nothing.

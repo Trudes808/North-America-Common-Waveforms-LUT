@@ -267,8 +267,10 @@ class LiveConfig:
     sweep_group_max: int = 64             # channels per batched search ...
     sweep_max_debt_s: float = 0.3         # ... which may run this far past the credit (a batch costs a third per channel of single
                                           # searches; the debt is paid back by the next steps, an overrun)
-    beside_share: float = 0.05            # searches for waveforms no box waits for (pipeline.beside) take this share of the budget given so far before
+    beside_share: float = 0.02            # searches for waveforms no box waits for (pipeline.beside) take this share of the budget given so far before
                                           # other work, as far as the credit pays for them, and what is left when nothing else is due
+                                          # (measured at real time on an overloaded 100 MSps look: 2 % costs the others nothing and finds a common id within
+                                          # half a second; 10 % and 20 % cost them 5 and 8 % of their entries)
     resweep_after_s: float | None = 10.0  # a waveform searched for without success is looked for again after this many stream
                                           # seconds while boxes that admit it keep coming (lowest priority; None: never)
     le_accumulate: bool = True            # LE-data searches analyse only new signal and are judged with the channel's earlier ones
