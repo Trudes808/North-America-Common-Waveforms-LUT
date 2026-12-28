@@ -1,6 +1,7 @@
 """Test transmitter of 433 MHz sensor telemetry: keyed frames with arbitrary content and a valid check, in memory only.
 
-Four published formats (AcuRite TXR family; La Crosse TX141TH and TX141W; Ambient F007TH) and a gap-coded frame without a check. The silence of 10 s and more
+Five published formats (AcuRite TXR family; La Crosse TX141TH and TX141W; Ambient F007TH; Inkbird ITH-20R, whose
+preamble of 1.4 s is shortened to 20 ms) and a gap-coded frame without a check. The silence of 10 s and more
 between two transmissions is shortened to 0.1 s; nothing in the receiver reads it. The checks are computed bit by bit here, not with the receiver's code."""
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ import numpy as np
 
 from ._base import Synth
 
-KINDS = ("acurite_txr", "lacrosse_tx141th", "lacrosse_tx141w", "ambient_f007th", "ppm")
+KINDS = ("acurite_txr", "lacrosse_tx141th", "lacrosse_tx141w", "ambient_f007th", "inkbird_ith20r", "ppm")
 TYPES = {0x04: 7, 0x38: 8, 0x31: 8, 0x2F: 9, 0x25: 10}
 
 
@@ -50,6 +51,23 @@ def f007th_frame(rng) -> list[int]:
         mask = (mask >> 1 | low << 7) ^ (0x18 if low else 0)
         c ^= mask if b else 0
     return [1] * 10 + [0, 1] + _bits(o + [c]) + [0] * 5       # 65 bits; how many are header and how many padding is not published
+
+
+def inkbird_frame(rng) -> list[int]:
+    """The bits after the sync; the CRC from D3 on, start value 0x2F61, computed most significant bit first on mirrored octets (the receiver does neither)."""
+    o = [0xD3, 0x91, 0x0F] + [int(v) for v in rng.integers(0, 256, 13)]
+    r = 0x2F61
+    for v in o:
+        for i in range(8):
+            r = (r << 1 & 0xFFFF) ^ (0x8005 if (r >> 15 & 1) ^ (v >> i & 1) else 0)
+    m = int(f"{r:016b}"[::-1], 2)
+    return _bits(o + [m & 0xFF, m >> 8])
+
+
+def fsk(bits, fs: float, rate: float = 10e3, deviation: float = 20e3) -> np.ndarray:
+    b = np.array([1, 0] * 100 + _bits([0x2D, 0xD4]) + list(bits) + [0, 0, 0]) * 2.0 - 1
+    n = int(len(b) * fs / rate)
+    return np.exp(2j * np.pi * deviation * np.cumsum(b[np.minimum((np.arange(n) * rate / fs).astype(int), len(b) - 1)]) / fs).astype(np.complex64)
 
 
 def pulses(kind: str, bits: list[int], copies: int) -> list[tuple[float, float]]:
@@ -100,15 +118,16 @@ class SensorTelemetrySynth(Synth):
 
     def frames(self, rng):
         make = {"acurite_txr": lambda: acurite_frame(rng, int(rng.choice(list(TYPES)))), "lacrosse_tx141th": lambda: tx141th_frame(rng), "lacrosse_tx141w": lambda: tx141w_frame(rng),
-                "ambient_f007th": lambda: f007th_frame(rng),
+                "inkbird_ith20r": lambda: inkbird_frame(rng), "ambient_f007th": lambda: f007th_frame(rng),
                 "ppm": lambda: [int(v) for v in rng.integers(0, 2, 36)]}[self.kind]
-        copies = {"acurite_txr": 3, "lacrosse_tx141th": 12, "lacrosse_tx141w": 4, "ambient_f007th": 3, "ppm": 7}[self.kind]
+        copies = {"acurite_txr": 3, "lacrosse_tx141th": 12, "lacrosse_tx141w": 4, "ambient_f007th": 3, "inkbird_ith20r": 1, "ppm": 7}[self.kind]
         clock = 1 + float(rng.uniform(-0.03, 0.03))
         parts, n = [], []
         for _ in range(self.transmissions):
             b = make()
             n.append(len(b))
-            parts += [keyed(pulses(self.kind, b, copies), self.fs, clock) * np.exp(2j * np.pi * rng.random()), np.zeros(int(0.1 * self.fs))]
+            w = fsk(b, self.fs) if self.kind == "inkbird_ith20r" else keyed(pulses(self.kind, b, copies), self.fs, clock)
+            parts += [w * np.exp(2j * np.pi * rng.random()), np.zeros(int(0.1 * self.fs))]
         return np.concatenate(parts[:-1]).astype(np.complex64), {"kind": self.kind, "frame_bits": sorted(set(n)), "transmissions": self.transmissions}
 
     def check(self, truth, d):

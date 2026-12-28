@@ -13,10 +13,13 @@ Formats (kinds of the one id: they share the band, the keying and the receive ch
   ambient_f007th    Manchester, 1 ms a bit, 65-bit packets three times without a gap: ones, 01, octet 0x45, four octets, a digest of the five: the sum (exclusive or) of
                 one key per set bit, the keys the states of a shift register (0x98) from 0x3E, begun at 0x64. Packet: github.com/floone/weathermon. Digest: described by a second
                 author (eclecticmusingsofachaoticmind.wordpress.com, 2015-01-21, not from rtl_433) and it holds on the two packets printed there.
+  inkbird_ith20r    2-FSK, 10 kbit/s, one frame a report (about 80 s): D3 91 0F, 13 octets, CRC-16. The CRC (0x8005 reflected, start 0xFFFF over what follows the length octet 0F, low
+                octet first) was found by a second author (rtl_433 issue 3003) and is the same map as the first one's (start 0x2F61 from D3 on); it holds on the two packets printed there.
 
-Bits. A frame is worth its check: 8 for the sum or the CRC, plus one per parity octet (AcuRite: 3 to 7). Copies of one frame are one frame, and frames that differ only in octet 0 and in
+Bits. A frame is worth its check: 16 for the CRC-16, 8 for the sum, the digests and the CRC-8, plus one per parity octet (AcuRite: 3 to 7). Copies of one frame are one frame, and frames that differ only in octet 0 and in
 the check (numbered copies) share their parity: it counts once. Everything tried is taken off: log2 C(tried, passed) over the distinct frames a check was
-tried on (a format's fixed fields come first and are not counted for it). So: two different frames of an AcuRite tower sensor (12 bits each) confirm; three of a La Crosse or Ambient one (8 bits each), none of them failing. One transmission of
+tried on (a format's fixed fields come first and are not counted for it). So: two different frames of an AcuRite tower sensor (12 bits each) confirm; three of a La Crosse or Ambient one (8 bits each), none of them failing; two of an Inkbird one (its sync is not
+counted: one frame alone stays verified). One transmission of
 one frame never confirms. A constant frame (all zero passes a sum, a digest and a CRC that start at 0) is refused, as is one with fewer than six of either bit.
 
 It returns the format, rates, lengths and counts. The sensor's number, its channel switch, battery flag and measurements are not read.
@@ -77,6 +80,15 @@ def candidates(fmt: str, x) -> list[np.ndarray]:
     return [x[i + 2: i + 50] for i in range(len(x) - 49) if np.array_equal(x[i: i + 10], head)]
 
 
+def crc16_reflected(octets) -> int:
+    c = 0xFFFF
+    for v in octets:
+        c ^= int(v)
+        for _ in range(8):
+            c = c >> 1 ^ (0xA001 if c & 1 else 0)
+    return c
+
+
 def applies(fmt: str, bits) -> bool:
     """The frame has what the format fixes besides its check (length by type, header, no constant): only then is the check tried, and counted as tried."""
     b = np.asarray(bits, dtype=np.uint8)
@@ -85,6 +97,8 @@ def applies(fmt: str, bits) -> bool:
     if fmt == "acurite_txr":
         o = _octets(b)
         return ACURITE_OCTETS.get(int(o[2]) & 0x3F) == len(o) and int(o[0]) >> 6 != 1
+    if fmt == "inkbird_ith20r":
+        return len(b) == s2.FSK_FRAME and _octets(b)[:3].tolist() == [0xD3, 0x91, 0x0F] and 6 <= int(b[24:].sum()) <= 114
     if fmt == "ambient_f007th":
         return int(_octets(b)[0]) == F007TH_MODEL
     if fmt == "lacrosse_tx141w":
@@ -104,6 +118,8 @@ def check(fmt: str, bits) -> tuple[int, int] | None:
         return 8, len(o) - 3
     if fmt == "lacrosse_tx141th":
         return (8, 0) if digest(o[:4]) == int(o[4]) else None
+    if fmt == "inkbird_ith20r":
+        return (16, 0) if crc16_reflected(o[3:16]) == int(o[16]) | int(o[17]) << 8 else None
     if fmt == "ambient_f007th":
         return (8, 0) if int(np.bitwise_xor.reduce(np.where(b[:40] > 0, F007TH_KEYS, 0))) ^ 0x64 == int(o[5]) else None
     return (8, 0) if poly_remainder(b[:64].tolist(), TX141_POLY, 8) == 0 else None
@@ -152,6 +168,16 @@ def decode(h: dict, fc: float) -> DemodResult:
             rates.append(1 / b["period"])
             sent.append({"frame_bits": length, "copies": copies})
             d.events += s2.pulse_events(b, f, bits=worth(got, 1), group=tuple(sorted(got)), stats={"format": fmt, "frame_bits": length, "copies": copies})
+    for q in h.get("_packets") or []:
+        x, fmt = q["bits"], "inkbird_ith20r"
+        if applies(fmt, x):
+            tried.add((fmt, x.tobytes()))
+            c = check(fmt, x)
+            if c:
+                kinds[fmt] = kinds.get(fmt, 0) + 1
+                rates.append(s2.FSK_RATE)
+                sent.append({"frame_bits": len(x), "copies": 1})
+                d.events += s2.pulse_events(q, f, bits=16.0, group=((fmt, x.tobytes(), *c),), stats={"format": fmt, "frame_bits": len(x), "copies": 1})
     d.n_tried = len(tried)
     d.search = {"tried": max(len(tried), 1)}
     d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
@@ -182,11 +208,11 @@ class SensorTelemetry(Demodulator):
     centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = s2.VERIFIER.min_snr_db
     min_duration_s = s2.VERIFIER.min_duration_s
-    integrity = "AcuRite: 8-bit sum and 3 to 7 parity bits; La Crosse TX141: 8-bit digest or CRC-8; Ambient F007TH: 8-bit digest. Different frames only, net of log2 C(tried, passed); 24 bits need two AcuRite or three La Crosse or Ambient frames of different content"
+    integrity = "AcuRite: 8-bit sum and 3 to 7 parity bits; La Crosse TX141: 8-bit digest or CRC-8; Ambient F007TH: 8-bit digest; Inkbird ITH-20R: CRC-16. Different frames only, net of log2 C(tried, passed); 24 bits need two AcuRite, two Inkbird or three La Crosse or Ambient frames of different content"
     open_fields = ("transmissions", "distinct_frames", "formats", "frame_bits", "copies", "bit_rate_bps")
     encryption = "none in the published formats"
     sources = ("rtl_433 device descriptions (cross-check, no code)", "gist.github.com/rct/b144c4c873aaa469545b06052c8f4136", "hackaday.io/project/4490 log 14725",
-               "github.com/floone/weathermon", "eclecticmusingsofachaoticmind.wordpress.com 2015-01-21")
+               "github.com/floone/weathermon", "github.com/merbanan/rtl_433/issues/3003", "eclecticmusingsofachaoticmind.wordpress.com 2015-01-21")
     evidence_form = "events"
     occupied_hz = s2.OCCUPIED_HZ
 

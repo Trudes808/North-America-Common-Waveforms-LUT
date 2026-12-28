@@ -43,15 +43,15 @@ def train(kind, frames, copies):
 
 
 # ------------------------------------------------------------------------------------------------ round trip
-@pytest.mark.parametrize("kind,bits", [("acurite_txr", None), ("lacrosse_tx141th", 40), ("lacrosse_tx141w", 64), ("ambient_f007th", 65)])
+@pytest.mark.parametrize("kind,bits", [("acurite_txr", None), ("lacrosse_tx141th", 40), ("lacrosse_tx141w", 64), ("ambient_f007th", 65), ("inkbird_ith20r", 144)])
 @pytest.mark.parametrize("snr", [10.0, 15.0, 30.0])
 def test_three_different_frames_confirm(kind, bits, snr):
     s = synth(kind)
     for seed in range(3):
         c = s.case(np.random.default_rng(seed), snr)
         v, d = run_stages(ID, emission(c))
-        assert v.verified and v.measurements["coding"] == ("MC" if kind == "ambient_f007th" else "PWM") and s.check(c.truth, d)
-        assert level(v, d) == Level.CONFIRMED or kind != "acurite_txr" and d.integrity_bits < 24        # (three 8-bit checks: a chance second reading of a frame costs them the level)
+        assert v.verified and v.measurements["coding"] == {"ambient_f007th": "MC", "inkbird_ith20r": "FSK"}.get(kind, "PWM") and s.check(c.truth, d)
+        assert level(v, d) == Level.CONFIRMED or kind not in ("acurite_txr", "inkbird_ith20r") and d.integrity_bits < 24        # (three 8-bit checks: a chance second reading of a frame costs them the level)
         assert d.fields["frame_bits"] == ([bits] if bits else c.truth["frame_bits"])
 
 
@@ -99,6 +99,21 @@ def test_two_tower_frames_or_three_la_crosse_frames_confirm():
     assert d.integrity_bits == 24.0 and level(v, d) == Level.CONFIRMED
 
 
+def test_two_inkbird_frames_confirm_and_a_repeat_of_one_does_not():
+    r = np.random.default_rng(11)
+    a, b = sy.inkbird_frame(r), sy.inkbird_frame(r)
+    gap = np.zeros(20000, np.complex64)
+    v, d = run(np.concatenate([sy.fsk(a, 400e3), gap, sy.fsk(a, 400e3)]))
+    assert v.verified and d.integrity_bits == 16.0 and level(v, d) == Level.VERIFIED
+    v1, _ = run(sy.fsk(a, 400e3))
+    assert v.log10_pfa >= v1.log10_pfa
+    v, d = run(np.concatenate([sy.fsk(a, 400e3), gap, np.conj(sy.fsk(b, 400e3))]))                          # (either polarity)
+    assert d.integrity_bits == 32.0 and level(v, d) == Level.CONFIRMED and d.fields["formats"] == {"inkbird_ith20r": 2}
+    c = np.zeros(144, np.uint8)
+    c[:24] = a[:24]
+    assert s3.check("inkbird_ith20r", c) is None                             # nothing but the constant octets
+
+
 def test_numbered_copies_share_their_parity():
     b = sy.acurite_frame(np.random.default_rng(6), 0x38)
     o = np.packbits(b).astype(int)
@@ -115,7 +130,7 @@ def test_numbered_copies_share_their_parity():
 
 
 def test_a_constant_passes_no_check():
-    for fmt, n in (("acurite_txr", 56), ("acurite_txr", 64), ("lacrosse_tx141th", 40), ("lacrosse_tx141w", 64), ("ambient_f007th", 48)):
+    for fmt, n in (("acurite_txr", 56), ("acurite_txr", 64), ("lacrosse_tx141th", 40), ("lacrosse_tx141w", 64), ("ambient_f007th", 48), ("inkbird_ith20r", 144)):
         assert s3.check(fmt, np.zeros(n, np.uint8)) is None and s3.check(fmt, np.ones(n, np.uint8)) is None
     assert s3.digest([0, 0, 0, 0]) == 0                                      # what it would have passed
     assert s2.log10_agreement(np.zeros(40)) == s2.log10_agreement(np.ones(40)) == s2.log10_agreement(np.arange(40) % 2) == 0.0
