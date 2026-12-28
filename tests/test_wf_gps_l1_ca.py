@@ -96,7 +96,7 @@ def test_found_under_the_noise_at_any_rate_and_tuning(fs, off):
     assert set(v.measurements["prns"]) == {3, 14, 27} and v.measurements["sbas_prns"] == [135]
     want = dict(zip((3, 14, 27, 135), truth["doppler_hz"]))
     for p, f in zip(v.measurements["prns"], v.measurements["doppler_hz"]):
-        assert abs(f - want[p]) <= 75
+        assert abs(f - want[p]) <= 100      # (a data edge inside the blocks moves the peak by up to a bin)
     assert v.measurements["power_share"] < 0.05
 
 
@@ -106,15 +106,25 @@ def test_twenty_milliseconds():
     assert s["ms"] == 20 and [k["prn"] for k in s["found"]] == [9] and s["cells"] == (32 * 402 + 11 * 42) * 2048
 
 
-def test_noise_has_as_many_degrees_as_blocks_and_repetition_one():
+def test_the_tail_is_that_of_blocks_with_something_in_common():
+    rng, M, n = np.random.default_rng(7), 10, 400000
+    for c in (0.0, 0.2, 0.6):
+        g = lambda *k: (rng.standard_normal(k) + 1j * rng.standard_normal(k)) * math.sqrt(0.5)                 # noqa: E731
+        S = (np.abs(math.sqrt(c) * g(n, 1) + math.sqrt(1 - c) * g(n, M)) ** 2).sum(axis=1)
+        for q in (0.1, 0.01, 1e-3):
+            x = float(np.quantile(S, 1 - q))
+            assert float(ca.log10_tail(M, c, x)) == pytest.approx(math.log10(q), abs=0.06), (c, q)
+
+
+def test_noise_shares_nothing_between_blocks_and_repetition_everything():
     rng = np.random.default_rng(6)
-    n = 10 * 20480
-    a = ca.acquire(noise_only(n, rng), ca.RATE, (1, 2, 3, 4, 5, 6, 7, 8), 10, 2e3)
-    assert a.degrees.min() >= 9 and (a.log10_p + math.log10(a.cells)).min() > -3
+    n, prns = 10 * 20480, tuple(range(1, 9))
+    a = ca.acquire(noise_only(n, rng), ca.RATE, prns, 10, 2e3)
+    assert a.common.max() < 0.1 and (a.log10_p + math.log10(a.cells)).min() > -3
     x = (3 * np.tile(noise_only(20480, rng), 10) + 0.1 * noise_only(n, rng)).astype(np.complex64)
-    a = ca.acquire(x, ca.RATE, (1, 2, 3, 4, 5, 6, 7, 8), 10, 2e3)
-    assert a.degrees.max() <= 2 and a.ratio.max() > 5 and (a.log10_p + math.log10(a.cells)).min() > -3
-    assert ca.log10_tail(np.array([10]), np.array([60.0]))[0] < -10      # what the same sum would have been worth in noise
+    a = ca.acquire(x, ca.RATE, prns, 10, 2e3)
+    assert a.common.min() > 0.8 and a.ratio.max() > 5 and (a.log10_p + math.log10(a.cells)).min() > -3
+    assert float(ca.log10_tail(10, 0.0, 60.0)) < -10      # what the same sum would have been worth in noise
 
 
 @pytest.mark.parametrize("kind", ["carrier", "comb", "pulses", "sweep every ms", "1.023 Mchip/s at random"])

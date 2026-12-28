@@ -14,9 +14,10 @@ code phases, T ms coherent, whatever T is. Doppler bins half-way between two are
 
 What keeps other signals out. Each bin of a block is divided by the median of the 128 around it and limited to CLIP times that, so a carrier, a comb or a
 neighbour's skirt weighs no more than the noise beside it. Each correlation is divided by its own energy (the mean over code phases is then 1, exactly, for any
-input), and a cell of a block exceeds r with probability e^-r. A sum of M blocks is a gamma variable of M degrees when the blocks are independent, as noise is; an interferer that
-repeats (a clock, a comb, periodic noise) gives the same chance value in every block. How far the blocks are independent is measured: the variance of the
-sum over all codes and code phases of a Doppler bin is M for independent blocks, M^2 for identical ones, and the tail is taken with M^2 / variance degrees (`degrees`).
+input), and a cell of a block exceeds r with probability e^-r. Over M blocks these add up to a gamma variable of M degrees when the blocks are independent, as noise is; an interferer that
+repeats (a clock, a comb, periodic noise) gives the same chance value in every block. How much the blocks have in common is measured: the sum's variance over all codes and code
+phases of a Doppler bin is the sum of the squared eigenvalues of the blocks' correlation, M for independent blocks and M^2 for equal ones. Of all correlations with that variance
+the one that is the same between any two blocks (`common`) has the largest eigenvalue, 1 + (M - 1) common, and so the longest tail; that tail is taken, in closed form (log10_tail).
 
 NumPy or CuPy, whichever owns the array."""
 from __future__ import annotations
@@ -98,16 +99,30 @@ class Acquired:
     ratio: np.ndarray                 # mean power of the cell per block, in units of the mean over code phases, less 1: the SNR of one block
     doppler_hz: np.ndarray
     phase: np.ndarray                 # the code period's start after the first sample, in samples of RATE (0 .. 2048)
-    degrees: np.ndarray               # independent blocks in its Doppler bin
+    common: np.ndarray                # correlation between any two blocks in its Doppler bin (0: noise, 1: every block the same)
 
 
-def log10_tail(k: np.ndarray, x: np.ndarray) -> np.ndarray:
-    """log10 P(a gamma variable of k (whole) degrees > x), elementwise."""
+def _ln_q(k: float, x):
+    """ln of the upper tail of a gamma variable of k whole degrees at x."""
     from scipy.special import gammaincc, gammaln
-    k, x = np.maximum(np.asarray(k, float), 1.0), np.asarray(x, float)
     p = gammaincc(k, x)
     far = (k - 1) * np.log(np.maximum(x, 1e-9)) - x - gammaln(k) - np.log(np.maximum(1 - (k - 1) / np.maximum(x, k), 1e-3))      # the leading term and a bound of the rest
-    return np.where(p > 1e-290, np.log10(np.maximum(p, 1e-300)), np.minimum(far / math.log(10), 0.0))
+    return np.where(p > 1e-290, np.log(np.maximum(p, 1e-300)), np.minimum(far, 0.0))
+
+
+def log10_tail(M: int, common, s) -> np.ndarray:
+    """log10 P(S > s), S the sum of M unit-mean powers of circular Gaussian values any two of which have the correlation `common`: one exponential of mean 1 + (M - 1) common beside
+    M - 1 of mean 1 - common. Exact (the convolution of an exponential and a gamma variable), elementwise."""
+    from scipy.special import gammainc
+    c, s = np.broadcast_arrays(np.clip(np.asarray(common, float), 0.0, 1.0 - 1e-9), np.asarray(s, float))
+    if M == 1:
+        return -s / math.log(10)
+    big, small = 1 + (M - 1) * c, 1 - c
+    even = c < 1e-6
+    b = np.where(even, 2.0, big)                                      # (a stand-in where the form below is not used)
+    one = -s / b + (M - 1) * np.log(b / (b - np.where(even, 1.0, small))) + np.log(np.maximum(gammainc(M - 1, s * (1 / np.where(even, 1.0, small) - 1 / b)), 1e-300))
+    ln = np.where(even, _ln_q(M, s), np.logaddexp(_ln_q(M - 1, s / np.where(even, 1.0, small)), one))
+    return np.minimum(ln / math.log(10), 0.0)
 
 
 def _power(z):
@@ -158,9 +173,9 @@ def acquire(x, rate: float, prns: tuple[int, ...], coherent_ms: int, span_hz: fl
                 sq *= g
                 S[:, at: 2 * b: 2] += sq
     var = to_host(S.var(axis=2, dtype=xp.float64).mean(axis=0))                                    # (the mean is M in every row, exactly)
-    deg = np.clip(np.floor(M * M / np.maximum(var, 1e-9) * 1.02), 1, M)
+    common = np.sqrt(np.clip((var - M) / max(M * (M - 1), 1), 0.0, 1.0))
     j, top = to_host(S.argmax(axis=2)), to_host(S.max(axis=2)).astype(float)
-    lp = log10_tail(deg[None, :], top * deg[None, :] / M)
+    lp = log10_tail(M, common[None, :], top)
     b = lp.argmin(axis=1)
     i = np.arange(P)
     f = (b / 2.0 - D) / (T * 1e-3)
@@ -168,11 +183,23 @@ def acquire(x, rate: float, prns: tuple[int, ...], coherent_ms: int, span_hz: fl
     near = to_host(S[xp.asarray(i)[:, None], xp.asarray(b)[:, None], xp.asarray((j[i, b][:, None] + np.array([-1, 0, 1])) % PER_MS)]).astype(float)
     y = np.sqrt(np.maximum(near - M, 0.0))
     ph += np.clip(0.5 * (y[:, 2] - y[:, 0]) / np.maximum(2 * y[:, 1] - y[:, 0] - y[:, 2], 1e-9), -0.5, 0.5)                # (the peak is a triangle)
-    return Acquired(prns, T, M, P * 2 * nd * PER_MS, lp[i, b], top[i, b] / M - 1.0, f, np.mod(ph, PER_MS), deg[b])
+    return Acquired(prns, T, M, P * 2 * nd * PER_MS, lp[i, b], top[i, b] / M - 1.0, f, np.mod(ph, PER_MS), common[b])
+
+
+def power_share(x, rate: float, prn: int, doppler_hz: float, phase: float) -> float:
+    """The part of the band's power that one code holds (the samples as they are, 1 ms coherent, the chance share of 1 / 2048 taken off)."""
+    xp, F = xp_of(x), fft_of(x)
+    ms = min(len(x) // PER_MS, 100)
+    k = xp.asarray(np.fft.fftfreq(PER_MS, 1 / PER_MS), dtype=xp.float32)
+    X = F.fft(mix(x[: ms * PER_MS], -doppler_hz, rate).reshape(ms, PER_MS), axis=-1)
+    at = phase / PER_MS - (doppler_hz / L1_HZ + (RATE / rate - 1.0)) * np.arange(ms)                  # in code periods
+    Y = X * xp.conj(spectra((prn,), xp)[0]) * xp.exp(2j * np.pi * xp.asarray(at, dtype=xp.float32)[:, None] * k[None, :]).astype(xp.complex64)
+    got = float((xp.abs(Y.sum(axis=1)) ** 2).sum()) / max(float(_power(X).sum()), 1e-30)
+    return max(got - 1.0 / PER_MS, 0.0)
 
 
 # ------------------------------------------------------------------------------------------------ following a code that was found
-def prompts(iq, fs: float, prn: int, doppler_hz: float, phase: float, seconds: float, reach_hz: float = 100.0):
+def prompts(iq, fs: float, prn: int, doppler_hz: float, phase: float, seconds: float, reach_hz: float = 120.0):
     """(z, doppler, C/N0): one complex number a code period with the carrier taken out, from the first whole code period on, whose start is z's time base:
     returns (host complex array z, time of z[0]'s period start in s, Doppler of every piece in Hz). Pieces of a second: the squared prompts show twice the carrier left over
     (the data go), early and late correlations the drift of the code beside what the carrier says."""
