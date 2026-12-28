@@ -146,15 +146,15 @@ def parse_mac(psdu: bytes) -> dict:
     return fr
 
 
-def _gather_chips(chips, hits: list[dict], n_sym: int = MAX_SYMBOLS) -> np.ndarray:
-    """(n_hits, 32 x n_sym) differential chips after each preamble + SFD (polarity applied), 2 past the end."""
+def _gather_chips(chips, hits: list[dict]) -> np.ndarray:
+    """(n_hits, 32 x MAX_SYMBOLS) differential chips after each preamble + SFD (polarity applied), 2 past the end."""
     xp = xp_of(chips)
     if not hits:
-        return np.zeros((0, 32 * n_sym), dtype=np.uint8)
+        return np.zeros((0, 32 * MAX_SYMBOLS), dtype=np.uint8)
     P, n = chips.shape
     rows = xp.asarray(np.array([h["row"] for h in hits], dtype=np.int64))
     st = xp.asarray(np.array([h["chip"] + s2.PHR_OFFSET for h in hits], dtype=np.int64))
-    idx = st[:, None] + xp.arange(32 * n_sym)[None, :]
+    idx = st[:, None] + xp.arange(32 * MAX_SYMBOLS)[None, :]
     v = chips[rows[:, None], xp.clip(idx, 0, n - 1)].astype(xp.uint8)
     inv = xp.asarray(np.array([h["inverted"] for h in hits], dtype=bool))
     v = xp.where(inv[:, None], 1 - v, v)

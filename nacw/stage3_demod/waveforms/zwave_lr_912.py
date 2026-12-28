@@ -28,12 +28,11 @@ from collections import Counter
 import numpy as np
 
 from ...core.dsp import fsk_rows as fr
+from ...core.dsp import oqpsk_dsss as dsss
 from ...core.fec.crc import crc16_poly
 from ...core.types import DemodResult, Payload
-from ...stage2_verify.waveforms import ieee802154_oqpsk as zb2
 from ...stage2_verify.waveforms import zwave_lr_912 as s2
 from ..base import Demodulator
-from . import ieee802154_oqpsk as zb3
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 TYPES = {1: "singlecast", 3: "acknowledgement"}
@@ -86,11 +85,11 @@ class ZwaveLr(fr.DeviceDemodRows, Demodulator):
         t0, d = time.time(), DemodResult(WAVEFORM_ID)
         if handoff is None or "_front_end" not in handoff:
             fe = s2.front_end(iq, fs)
-            hits, n_win = zb2.search(fe, s2.PHY)
+            hits, n_win = dsss.search(fe, s2.PHY)
             hits = s2.settled(fe, hits)
         else:
             fe, hits, n_win = handoff["_front_end"], handoff["hits"], handoff["windows"]
-        rows = zb3._gather_chips(zb2.diff_chips(fe.y), hits, 2 * s2.LENGTHS[1]) if hits else []
+        rows = dsss.gather_chips(dsss.diff_chips(fe.y), hits, len(s2.TEMPLATE), 64 * s2.LENGTHS[1]) if hits else []
         got = [(h, f) for h, f in ((h, frame_of(octets_of(r))) for h, r in zip(hits, rows)) if f is not None]
         frames = [f for _, f in got]
         d.n_tried, d.n_ok = len(hits), len(got)

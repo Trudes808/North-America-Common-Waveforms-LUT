@@ -121,6 +121,7 @@ And of wave 3G:
 |---|---|---|
 | `landis_gyr_gridstream_900` | bit rates, frame kinds and lengths, how many frames pass the check, how many networks, how many frames are marked encrypted | addresses, clocks, uptimes, payloads, the check's start value (it names the utility) |
 | `uhf_rfid_gen2_reader_900` | command types and counts, Tari, backscatter link frequency, encoding, session, target, Q | Select masks, handles, acknowledged numbers, access data; tags are not read |
+| `zwave_lr_912` | frame count, lengths and types, beams, how many networks, whether the payload is a security encapsulation | home and node ids, sequence numbers, noise and power reports, payloads |
 
 ## Tight boxes
 

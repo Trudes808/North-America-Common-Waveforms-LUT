@@ -10,10 +10,17 @@ import numpy as np
 
 from ...core.types import Payload
 from ._base import Synth
-from .zwave_908 import crc16_serial
 
 CODE = 0xC8DD7892
 CHIP_RATE = 800e3
+
+
+def crc16_serial(data) -> int:
+    r = 0x1D0F
+    for byte in data:
+        for i in range(7, -1, -1):
+            r = (r << 1 & 0xFFFF) ^ (0x1021 if (r >> 15 ^ byte >> i) & 1 else 0)
+    return r
 
 
 def symbols_of(octets, preamble: int = 80) -> list[int]:

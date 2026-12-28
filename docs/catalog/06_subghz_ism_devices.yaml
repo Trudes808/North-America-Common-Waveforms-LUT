@@ -1860,11 +1860,11 @@ waveforms:
   # ---------------------------------------------------------- 36. zwave_lr_912
   - id: zwave_lr_912
     name: "Z-Wave Long Range (LR): 100 kbps DSSS O-QPSK at 912 MHz (primary) and 920 MHz (backup)"
-    existing_entry: zwave_908
-    standards: ["Z-Wave Long Range PHY / MAC specification (Z-Wave Alliance); not found in an opened source"]
+    existing_entry: ism_900_generic
+    standards: ["Z-Wave Long Range PHY / MAC specification (Z-Wave Alliance): exists, not opened (its site refuses automated requests)", "constants below: Silicon Labs Gecko SDK 4.2, published radio configuration PHY_ZWave_100kbps_912MHz_OQPSK"]
     regulation: {us: "47 CFR 15.247 digital modulation (bandwidth above 500 kHz, up to +30 dBm)", ca: future, mx: future}
     bands_mhz: {us: [[911.4, 912.6], [919.4, 920.6]], ca: future, mx: future}
-    channel: {raster_khz: null, bandwidth_khz: [1200], notes: "Two channels: 912.0 and 920.0 MHz. Occupied bandwidth value is an estimate."}
+    channel: {raster_khz: null, bandwidth_khz: [1200], notes: "Two channels: 912.0 and 920.0 MHz. 99 % of the power of half-sine O-QPSK at 800 kchip/s is 0.96 MHz, main lobe 1.2 MHz."}
     prevalence: {us: occasional, ca: future, mx: future, note: "Shipping in 700 / 800-series Z-Wave products since 2021 (Ring Alarm Pro, newer hubs and sensors); growing."}
     us_sites: [indoor_home, outdoor_suburban, indoor_office]
     platform: ground_fixed
@@ -1872,32 +1872,34 @@ waveforms:
     us_activity: "bursty all day (star topology: end device to hub and back)"
     lut:
       modulation: "DSSS O-QPSK (IEEE 802.15.4-style half-sine shaped), 100 kbps"
-      symbol_rate_hz: null
+      symbol_rate_hz: 25000
       bit_rate_bps: 100000
       deviation_hz: null
       ofdm: null
-      spreading: {chip_rate_hz: null, code: null, sf: null}
-      timing: {burst_ms: null, duty: null, frame_ms: null, slot_ms: null, superframe_ms: null, hop: "none (fixed channel; the hub may move the network to the backup channel)"}
+      spreading: {chip_rate_hz: 800000, code: "32 chips per 4-bit symbol, symbol 0 = 0xC8DD7892 (first chip in bit 0), symbols 1-7 turned by 4 chips each, 8-15 with the odd chips inverted; NOT the sequence of IEEE 802.15.4 (0x744AC39B)", sf: 8}
+      timing: {burst_ms: [4.4, 18.6], duty: null, frame_ms: null, slot_ms: null, superframe_ms: null, hop: "none (fixed channel; the hub may move the network to the backup channel)"}
       spectral_marks: ["about 1 MHz wide noise-like burst centred exactly on 912.0 or 920.0 MHz"]
       emission_designator: null
     verify:
-      sync: [{name: "Preamble / SFD", value_hex: null, bits: null, as_symbols: null, position: "not confirmed", period_ms: null}]
+      sync: [{name: "Preamble / SFD", value_hex: "5E", bits: 8, as_symbols: "80 zero symbols, then 14, 5 (a beam: 16 zero symbols, then 14, 5)", position: "start of the frame; low nibble first", period_ms: null}]
       matched_filter: "chip-matched half-sine O-QPSK correlator"
-      known_structure: ["12-bit node IDs and HomeID as in classic Z-Wave (not confirmed from an opened source)"]
+      known_structure: ["MAC frame: home id 4 octets, source and destination 12 bits each, length of the whole frame (octet 7, 14 to 192), frame control, sequence number, noise floor, transmit power, payload, CRC-16"]
       measurable: ["centre frequency 912.0 / 920.0 MHz", "occupied bandwidth", "chip-rate line after squaring"]
     demod:
       chain: "O-QPSK chip demodulation -> despread -> frame sync -> CRC"
-      integrity: [null]
-      open_fields: [null]
-      encryption: "S2 is mandatory for Long Range devices; indicator as for classic Z-Wave (S2 encapsulation), not confirmed for LR frames."
+      integrity: ["CRC-16 0x1021 from 0x1D0F over the whole MAC frame, high octet first"]
+      open_fields: ["frame type", "length", "acknowledge requested", "security command class of the payload"]
+      encryption: "S2 is mandatory for Long Range devices; indicator as for classic Z-Wave (S2 encapsulation, command class 0x9F as first payload octet)."
       min_snr_db: null
       min_capture_ms: null
       complexity: medium
-    references_impl: []
+    references_impl: [{name: "zwave-js MPDU.ts", note: "header fields; cross-check only"}]
     sources:
       - {url: "https://en.wikipedia.org/wiki/Z-Wave", supports: "'Z-Wave LR is an extra 100-kb/s DSSS OQPSK modulation'; 912-920 MHz star topology; 30 dBm maximum"}
-    unverified: ["lut.spreading (chip rate and code)", "verify.sync", "demod.integrity", "channel.bandwidth_khz", "all frame constants"]
-    notes: "Stage 1 (frequency + bandwidth + noise-like spectrum) is reliable; stages 2 and 3 need the Z-Wave Alliance LR PHY specification."
+      - {url: "https://github.com/SiliconLabs/gecko_sdk/tree/gsdk_4.2/platform/radio/efr32_multiphy_configurator/pyradioconfig/unit_tests/fixed_phy_xml/target_sim/ocelot", supports: "bit rate, code, preamble, delimiter, length octet, CRC of the Long Range PHY and its beam"}
+      - {url: "https://github.com/zwave-js/zwave-js/blob/master/packages/core/src/protocol/MPDU.ts", supports: "fields of the MAC header, place of the length"}
+    unverified: ["lut.spreading.code (one source)", "verify.sync (one source)", "demod.integrity (one source for Long Range)"]
+    notes: "Stage 1 (frequency + bandwidth + noise-like spectrum) finds candidates. Stages 2 and 3 are built on the chip maker's published radio configuration and not yet seen on air."
 
   # ---------------------------------------------------------- 37. badger_orion_endpoint_fhss_900
   - id: badger_orion_endpoint_fhss_900

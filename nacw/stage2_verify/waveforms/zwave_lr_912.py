@@ -2,7 +2,7 @@
 800 kchip/s.
 
 The modulation is the O-QPSK of IEEE 802.15.4 (half-sine pulses, 4 bits a symbol, 32 chips a symbol, symbols 1-7 = symbol 0 turned by 4 chips each, 8-15 = 0-7 with the odd chips
-inverted), and the search is that id's own (ieee802154_oqpsk.search, search_rows with a ChipPhy). What differs, from the published radio configuration of the chip maker (below):
+inverted), and the search is that id's own (nacw/core/dsp/oqpsk_dsss.py, with a ChipPhy of its own). What differs, from the published radio configuration of the chip maker (below):
 
     chip rate       800 kchip/s (100 kbit/s x 32 chips / 4 bits), not 2 Mchip/s
     symbol 0        the chips of 0xC8DD7892, first chip in bit 0. NOT the sequence of 802.15.4 (0x744AC39B in the same notation), nor a rotation, an inversion or the MSK view of it
@@ -24,17 +24,17 @@ import numpy as np
 
 from ...core.backend import on_gpu, to_host, xp_of
 from ...core.dsp import fsk_rows as fr
+from ...core.dsp import oqpsk_dsss as dsss
 from ...core.dsp.fsk import FskFront, fsk_front_end
 from ...core.events import span_event
 from ...core.extent import BURST, STANDARD, Extent
 from ..base import Verifier, log10_pattern_p, log10_pattern_pfa
-from . import ieee802154_oqpsk as zb
 
 WAVEFORM_ID = "zwave_lr_912"
 
 CHANNELS_HZ = (912.0e6, 920.0e6)
 CHIP_RATE = 800e3
-SPS = zb.ZB_SPS
+SPS = dsss.SPS
 FS = SPS * CHIP_RATE
 CODE = 0xC8DD7892                  # symbol 0, first chip in bit 0
 SFD_SYMBOLS = (14, 5)              # 0x5E, low nibble first
@@ -42,9 +42,9 @@ PREAMBLE_SYMBOLS = 80              # before a frame
 BEAM_PREAMBLE, BEAM_OCTETS = 16, 3 # a beam: no length, no check
 LENGTH_AT = 7                      # octet of the MAC frame that holds its whole length
 LENGTHS = (14, 192)                # 12 octets of header + 2 of check; the longest frame
+MAX_ERR = 80                       # of the template's 319 chips
 PATTERNS = 2 * len(CHANNELS_HZ)    # polarities x channels
 OCCUPIED_HZ = 0.96e6               # 99 % of the power of half-sine O-QPSK: 1.2 x the chip rate
-MAX_ERR = zb.SYNC_MAX_ERR
 
 
 def chip_table() -> np.ndarray:
@@ -58,13 +58,13 @@ CHIPS = chip_table()
 
 
 def _msk_view(symbols) -> np.ndarray:
-    """The differential chips of a symbol sequence, by the ideal modulator (at 4 samples a chip, whatever the rate)."""
-    return zb._zb_diff_chips(zb.oqpsk_chips_waveform(zb.ZB_FS, CHIPS[np.array(symbols)].ravel()), SPS, 0).astype(np.uint8)
+    """The differential chips of a symbol sequence, by the ideal modulator."""
+    return dsss.msk_chips(dsss.oqpsk_chips_waveform(FS, CHIPS[np.array(symbols)].ravel(), CHIP_RATE), SPS, 0).astype(np.uint8)
 
 
 TABLE = np.array([_msk_view([s, s, s])[32: 64] for s in range(16)], dtype=np.uint8)
 TEMPLATE = _msk_view((0,) * 8 + SFD_SYMBOLS + (0,))[1: 320]
-PHY = zb.ChipPhy(np.stack([TEMPLATE, 1 - TEMPLATE]), TABLE, CHIP_RATE, length_at=LENGTH_AT, length_mask=0xFF, lengths=(1, 0))
+PHY = dsss.ChipPhy(np.stack([TEMPLATE, 1 - TEMPLATE]), TABLE, CHIP_RATE, length_at=LENGTH_AT, length_mask=0xFF, lengths=(1, 0), max_err=MAX_ERR)
 HIT_LOG10_P = log10_pattern_p(len(TEMPLATE), MAX_ERR) + math.log10(PATTERNS)
 FRONT = dict(fs_out=FS, pre_cut=0.6e6, smooth_s=10e-6, min_len_s=500e-6, gap_s=10e-6, post_cut=None, dc="none")
 
@@ -138,13 +138,13 @@ class ZwaveLrVerifier(fr.DeviceRows, Verifier):
 
     def rows_on_device(self, X, nv, fs, rows):
         b = fr.front_end_rows(X, nv, fs, **FRONT)
-        return [self._result(b.row(i), *f, rows[i].fc) for i, f in enumerate(zb.search_rows(b, PHY))]
+        return [self._result(b.row(i), *f, rows[i].fc) for i, f in enumerate(dsss.search_rows(b, PHY))]
 
     def verify_iq(self, iq, fs, fc):
         if on_gpu(iq):
             return self.one_row(iq, fs, fc)
         fe = front_end(iq, fs)
-        return self._result(fe, *zb.search(fe, PHY), fc)
+        return self._result(fe, *dsss.search(fe, PHY), fc)
 
     def _result(self, fe, hits, n_win, fc):
         hits = settled(fe, hits)
