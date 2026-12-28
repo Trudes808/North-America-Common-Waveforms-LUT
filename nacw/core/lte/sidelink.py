@@ -87,7 +87,7 @@ def _lambda(F, W: int, L: int):
     """-ln P(Beta(W, L - W) > F), the binomial sum (uplink_rx.log_beta_sf without the lgamma tables of the host)."""
     xp = xp_of(F)
     F = xp.clip(F.astype(xp.float64), 1e-12, 1.0 - 1e-12)
-    s = sum(math.comb(L - 1, i) * (F / (1.0 - F)) ** i for i in range(W))
+    s = sum(float(math.comb(L - 1, i)) * (F / (1.0 - F)) ** i for i in range(W))      # (float: a device array takes no integer beyond 64 bits)
     return -((L - 1) * xp.log1p(-F) + xp.log(s))
 
 

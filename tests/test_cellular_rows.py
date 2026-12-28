@@ -54,15 +54,20 @@ def _run(wid: str, cases, engine: str, many: bool):
     return vs, ds
 
 
+BITS_REL = 1e-5        # bits that hold a measured likelihood (C-V2X: the shared channel's reference symbols) follow the engine's arithmetic; a CRC's are whole numbers
+
+
 def _structure(v, d):
     return (v.attempted, v.verified, len(v.events or []), sorted((v.search or {}).keys()),
-            None if d is None else (d.attempted, d.ok, d.weak, d.n_ok, d.n_tried, round(float(d.integrity_bits), 6),
-                                    len(d.events or [])))
+            None if d is None else (d.attempted, d.ok, d.weak, d.n_ok, d.n_tried, len(d.events or [])))
 
 
 def _compare(a, b, tol: float, known: dict | None = None):
     for i, ((va, da), (vb, db)) in enumerate(zip(zip(*a), zip(*b))):
         assert _structure(va, da) == _structure(vb, db), (i, va.evidence, vb.evidence)
+        if da is not None:
+            x, y = float(da.integrity_bits), float(db.integrity_bits)
+            assert abs(x - y) <= (0.0 if tol == 0.0 else BITS_REL * max(1.0, abs(x))), (i, x, y)
         assert (va.log10_pfa is None) == (vb.log10_pfa is None), i
         if va.log10_pfa is not None:
             assert abs(va.log10_pfa - vb.log10_pfa) <= (known or {}).get(i, tol), (i, va.log10_pfa, vb.log10_pfa)

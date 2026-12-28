@@ -15,7 +15,7 @@ import pytest
 from nacw import cli
 from nacw.core import registry, stage_engine
 from nacw.core.capture import SnippetSource
-from nacw.core.types import Emission, VerifyResult
+from nacw.core.types import Emission, Level, VerifyResult
 from nacw.pipeline import cascade, grouped
 
 
@@ -175,7 +175,11 @@ def test_run_stages_many_on_the_device_equals_each_emission_alone(wid):
     with stage_engine.engine("device"):
         many = grouped.run_stages_many(wid, _emissions(wid, 5))
         alone = [cascade.run_stages(wid, em) for em in _emissions(wid, 5)]
-    assert any(v is not None and v.verified for v, _ in alone)
+    # an id whose evidence carries a best guess only (ceiling candidate, 2026-12-28: ExpressLRS) is compared on what it found
+    if registry.verifier(wid).ceiling == Level.CANDIDATE:
+        assert any(v is not None and v.attempted and v.events for v, _ in alone) and not any(v is not None and v.verified for v, _ in alone)
+    else:
+        assert any(v is not None and v.verified for v, _ in alone)
     for (v1, d1), (v2, d2) in zip(many, alone):
         _close(v1, v2)
         _close(d1, d2)
