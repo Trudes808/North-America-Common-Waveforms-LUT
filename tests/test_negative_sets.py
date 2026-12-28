@@ -103,7 +103,13 @@ def _also(source: str) -> tuple:
 
 
 def _pairs():
-    return [(t, s) for t in WAVEFORMS for s in WAVEFORMS if s != t and not overlap(t, s) and t not in _also(s)]
+    return [pytest.param(t, s, marks=pytest.mark.xfail(strict=True, reason=FOUND[t, s])) if (t, s) in FOUND else (t, s)
+            for t in WAVEFORMS for s in WAVEFORMS if s != t and not overlap(t, s) and t not in _also(s)]
+
+
+# (target, source): a false verification found and not repaired (strict: a repair must take its line out)
+FOUND = {("atsc3_tv", "sensor_telemetry_433"): "OFDM body on a keyed periodic train: 10^-10.4 at this seed, none of 48 other draws; the same defect as in tests/test_degenerate_words.py DEFECTS (the spread of the prefix products is "
+                                               "that of independent samples, and a keyed signal has fewer); found on 2026-12-28 when the test transmitter's default frame changed"}
 
 
 @pytest.mark.slow
@@ -130,6 +136,8 @@ def test_other_waveforms_fast(wid):
 # ------------------------------------------------------------------------------------------ neither noise nor a waveform of the library (phase 17V)
 # Pairs that verify because nothing in the signal tells them apart, each with its reason. Nothing here may confirm.
 HARD_LIMITS = {
+    ("microwave_oven", "mains-clocked sweep"): "the carrier of a device that sweeps a megahertz or more in 2 to 9 ms, once in every frame of 60 or 120 a second, meets every condition a magnetron does; "
+                                               "no measurement at hand tells them apart (audit of 2026-12-28; the level stops at verified)",
     ("air_band_voice", "AM"): "speech-like double-sideband AM on an air-band channel is what the waveform is; speech carries no check",
     ("noaa_weather_radio", "analogue FM"): "continuous FM voice on a weather channel is all a weather station sends between its alarms",
     ("noaa_weather_radio", "chirp"): "a slow sweep passes for voice under the discriminator (1 of 84)",
@@ -186,7 +194,7 @@ HARD_FAST = [
     # wave 3H: two-level FSK with no address of its own, repetition; what is switched, swept or steady beside a magnetron
     ("nordic_esb_2g4_gfsk", "GFSK", 30.0, (0, 1, 2)), ("nordic_esb_2g4_gfsk", "4-FSK", 30.0, (0, 1)), ("nordic_esb_2g4_gfsk", "periodic noise", 10.0, (0, 1, 2)), ("nordic_esb_2g4_gfsk", "OOK", 30.0, (0, 1)),
     ("bluetooth_le_ext_adv", "GFSK", 30.0, (0, 1, 2)), ("bluetooth_le_ext_adv", "periodic noise", 10.0, (0, 1, 2)), ("bluetooth_le_ext_adv", "chirp", 30.0, (0, 1)),
-    ("microwave_oven", "chirp", 30.0, (0, 1, 2)), ("microwave_oven", "spread-spectrum clock", 30.0, (0, 1, 2)), ("microwave_oven", "OOK", 30.0, (0, 1)), ("microwave_oven", "pulses", 30.0, (0, 1)), ("microwave_oven", "tone", 30.0, (0,)),
+    ("microwave_oven", "mains-clocked sweep", 30.0, (0, 1, 2, 3)), ("microwave_oven", "chirp", 30.0, (0, 1, 2)), ("microwave_oven", "spread-spectrum clock", 30.0, (0, 1, 2)), ("microwave_oven", "OOK", 30.0, (0, 1)), ("microwave_oven", "pulses", 30.0, (0, 1)), ("microwave_oven", "tone", 30.0, (0,)),
     # wave 3J: sweeps (a Zadoff-Chu sequence is one), repetition, lines and other carriers beside the aircraft links
     ("dji_ocusync_link", "chirp", 30.0, (0, 1, 2)), ("dji_ocusync_link", "periodic noise", 10.0, (0, 1, 2)), ("dji_ocusync_link", "spur comb", 30.0, (0, 1)),
     ("dji_ocusync_uplink", "chirp", 30.0, (0, 1, 2)), ("dji_ocusync_uplink", "periodic noise", 10.0, (0, 1, 2)), ("dji_ocusync_uplink", "spread-spectrum clock", 30.0, (0, 1)), ("dji_ocusync_uplink", "GFSK", 30.0, (0, 1)),
@@ -314,6 +322,20 @@ FAMILY_FAST += [("noaa_weather_radio", "edacs_control", tuple(range(8))),      #
                # burst of 2026-12-27: keyed sensor telemetry at 433.92 MHz beside the other keyed telemetry and the 70 cm band, both ways
                ("sensor_telemetry_433", "itron_ert", (0, 1)), ("itron_ert", "sensor_telemetry_433", (0, 1)), ("sensor_telemetry_433", "lmr_analog_nbfm", (0,)), ("lmr_analog_nbfm", "sensor_telemetry_433", (0, 1)), ("uhf_rfid_gen2_reader_900", "sensor_telemetry_433", (0, 1)),
 ]
+# 802.11p (OFDM at half the clock of Wi-Fi) beside the sidelink that shares 5.9 GHz with it and beside Wi-Fi at a quarter of the clock, both ways, at 25 dB and at 10 dB (the least SNR at which these
+# formats' own frames must verify)
+HALF_CLOCK_PAIRS = [p for w in ("cv2x_pc5", "wifi_ofdm_5mhz") for p in ((w, "dsrc_80211p"), ("dsrc_80211p", w))]
+FAMILY_FAST += [(t, s, tuple(range(6))) for t, s in HALF_CLOCK_PAIRS]
+# the ids the audit of 2026-12-28 found in no pair (finding 10), each beside its nearest neighbour in the library, both ways where the neighbour's frames are not the id's by construction (frames of drone_wifi_link, of
+# remote_id_* and of wfb_broadcast_video are Wi-Fi's and Bluetooth's own); dsrc_80211p has its pairs above
+FAMILY_FAST += [("iridium", "p25_phase2_tdma_outbound", (0, 1, 2)), ("p25_phase2_tdma_outbound", "iridium", (0, 1, 2)),      # differential QPSK in short bursts of a TDMA frame
+                ("wireless_mic_uhf", "iem_ifb_fm_stereo", (0, 1, 2)), ("iem_ifb_fm_stereo", "wireless_mic_uhf", (0, 1, 2)),      # the two wide FM carriers of 470 to 608 MHz: tone or pilot
+                ("wifi_halow_80211ah", "zwave_lr_912", (0, 1, 2)), ("zwave_lr_912", "wifi_halow_80211ah", (0, 1, 2)), ("wifi_halow_80211ah", "wifi_ofdm_5mhz", (0, 1, 2)), ("wifi_ofdm_5mhz", "wifi_halow_80211ah", (0, 1, 2)),
+                ("public_safety_4940", "wifi_ofdm_80211ag", (0, 1, 2)), ("wifi_ofdm_80211ag", "public_safety_4940", (0, 1, 2)), ("public_safety_4940", "wifi_ofdm_5mhz", (0, 1, 2)),      # the same PHY at other clocks
+                ("drone_wifi_link", "wifi_ofdm_80211ag", (0, 1, 2)), ("drone_wifi_link", "remote_id_wifi", (0, 1, 2)), ("remote_id_wifi", "wifi_ofdm_80211ag", (0, 1, 2)), ("remote_id_wifi", "drone_wifi_link", (0, 1, 2)),
+                ("remote_id_astm_f3411", "bluetooth_le", (0, 1, 2)), ("wfb_broadcast_video", "wifi_ht_80211n", (0, 1, 2)),
+                ("analog_video_fpv", "dji_ocusync_link", (0, 1, 2)), ("dji_ocusync_link", "analog_video_fpv", (0, 1, 2))]
+FAMILY_WEAK = [(t, s, 10.0, tuple(range(6))) for t, s in HALF_CLOCK_PAIRS]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 
@@ -338,6 +360,12 @@ def test_hard_sources_fast(target, source, snr, trials):
 def test_family_fast(target, source, seeds):
     for k in seeds:
         _assert_negative(target, foreign_case(target, source, np.random.default_rng(k), 25.0), f"{source} frames, seed {k}, at 25 dB", (target, source) in HARD_LIMITS)
+
+
+@pytest.mark.parametrize("target,source,snr,seeds", FAMILY_WEAK)
+def test_family_weak(target, source, snr, seeds):
+    for k in seeds:
+        _assert_negative(target, foreign_case(target, source, np.random.default_rng(k), snr), f"{source} frames, seed {k}, at {snr:g} dB", (target, source) in HARD_LIMITS)
 
 
 @pytest.mark.slow

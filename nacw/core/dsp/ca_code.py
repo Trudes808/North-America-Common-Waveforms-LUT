@@ -316,14 +316,15 @@ def words_together(streams: list[tuple[np.ndarray, int]]) -> dict:
     """The parity of all satellites' words judged together. streams: (bits, ms after a common start at which bit 0 begins), strongest satellite first.
     The satellites send their words at the same instants (their subframes start together, 3.3.4 and 20.3.2), and the ways to the receiver differ by less than one bit: once
     one of the 30 places a word may begin at is chosen, each satellite has two left. For every place, and for the first j satellites, K of the N words pass; by chance with probability
-    C(N, K) 2^-6K. What is stated is the best over 30 x 2^j x J tries (30 x J for one satellite alone), all paid for. A repeated word of one satellite counts once (neither in K nor in N again)."""
+    C(N, K) 2^-6K. What is stated is the best over 30 x 2^j x J tries (30 x J for one satellite alone), all paid for. A repeated word counts once (neither in K nor in N again), whichever
+    satellite sends it: the first two words of a subframe can be the same from all of them."""
     best = {"bits": 0.0, "passed": 0, "words": 0, "per": [], "satellites": 0}
     per_s = []
     for b, at in streams:
         ok, live = word_checks(b)
         rows = []
         for a in range(WORD_BITS):
-            seen, kk, nn, where = set(), 0, 0, []
+            seen, kk, nn, where, words = set(), 0, 0, [], {}
             for i in range(a, len(ok), WORD_BITS):
                 w = np.asarray(b[i + 2: i + 26]) ^ b[i + 1]
                 key = w.tobytes()
@@ -333,16 +334,20 @@ def words_together(streams: list[tuple[np.ndarray, int]]) -> dict:
                 nn += 1
                 kk += bool(ok[i])
                 where.append((i + 2, bool(ok[i])))
-            rows.append((kk, nn, where, (at + BIT_MS * (a + 2)) % (BIT_MS * WORD_BITS)))
+                words[key] = bool(ok[i])
+            rows.append((kk, nn, where, (at + BIT_MS * (a + 2)) % (BIT_MS * WORD_BITS), words))
         per_s.append(rows)
     J = len(per_s)
     for place in range(WORD_BITS):
         K = N = 0
-        per = []
+        per, known = [], {}                                          # known: the words counted so far, and whether they passed
         for j, rows in enumerate(per_s, 1):
             two = [r for r in rows if (r[3] - BIT_MS * place) % (BIT_MS * WORD_BITS) < 2 * BIT_MS]
-            r = max(two, key=lambda r: (r[0], -r[1])) if two else (0, 0, [], 0)
-            K, N = K + r[0], N + r[1]
+            new = [[ok for w, ok in r[4].items() if w not in known] for r in two]
+            i = max(range(len(two)), key=lambda i: (sum(new[i]), -len(new[i])), default=None)
+            r, n = (two[i], new[i]) if two else ((0, 0, [], 0, {}), [])
+            known.update(r[4])
+            K, N = K + sum(n), N + len(n)
             per.append((r[0], r[1], r[2]))
             if not K:
                 continue

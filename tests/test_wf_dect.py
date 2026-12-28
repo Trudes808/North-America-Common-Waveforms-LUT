@@ -60,13 +60,14 @@ def test_s_field_words():
     assert np.array_equal(pp, 1 - rfp)                                     # PP is the bit inverse of RFP
 
 
-def _bursts(times_slots, rfpi=b"\x12\x34\x56\x78\x9a", snr=25.0, seed=0, conj=False, dur=0.032):
-    """RFP bursts (NT identity) at the given slot indexes (480-bit grid) from t = 0.5 ms."""
+def _bursts(times_slots, rfpi=b"\x12\x34\x56\x78\x9a", snr=25.0, seed=0, conj=False, dur=0.032, other=()):
+    """RFP bursts (NT identity; a random Qt in the slots `other`) at the given slot indexes (480-bit grid) from t = 0.5 ms."""
     rng = np.random.default_rng(seed)
     fs = SYNTH.fs
     buf = np.zeros(int(dur * fs), dtype=np.complex64)
     for s in times_slots:
-        bits = dect_p32_bits(True, dect_a_field(3, bytes_to_bits_msb(rfpi)), rng)
+        a = dect_a_field(4, rng.integers(0, 2, 40).astype(np.uint8)) if s in other else dect_a_field(3, bytes_to_bits_msb(rfpi))
+        bits = dect_p32_bits(True, a, rng)
         place(buf, sm.cpm(bits.astype(np.float64) * 2 - 1, 1.152e6, fs, 0.5, 0.5, 2), fs, 0.0005 + s * 0.01 / 24)
     if conj:
         buf = np.conj(buf)
@@ -101,8 +102,17 @@ def test_one_a_field_does_not_confirm():
     assert ladder(0.5, s2.VERIFIER.result(-10.0), d)[0] == Level.VERIFIED
 
 
+def test_equal_a_fields_are_one_check():
+    """Three frames with the identity alone: one check, verified; with a Qt among them: two, confirmed."""
+    for other, level in (((), Level.VERIFIED), ((26,), Level.CONFIRMED)):
+        em = emission(_bursts([2, 26, 50], other=other))
+        v = s2.VERIFIER.verify(em)
+        d = s3.DEMODULATOR.demod(em, v)
+        assert v.verified and d.ok and d.n_ok == 3 and ladder(0.5, v, d)[0] == level, d.evidence
+
+
 def test_inverted_receiver_decodes_as_pp_hits():
-    case = _bursts([1, 25, 49], conj=True, seed=3)
+    case = _bursts([1, 25, 49], conj=True, seed=3, other=(49,))
     em = emission(case)
     v = s2.VERIFIER.verify(em)
     assert v.verified and v.measurements["kinds"] == {"PP": 3}

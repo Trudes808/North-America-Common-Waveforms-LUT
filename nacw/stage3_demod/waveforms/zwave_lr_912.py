@@ -10,9 +10,9 @@ with CRC-16 0x1021 from 0x1D0F over everything before it, octets top bit first (
 order for both).
 
 Integrity: 16 bits per frame in the joint form with its sync term (2 polarities x 2 channels x p(319, 80) = 10^-18.5, 61.5 bits), net of log2 C(N, k) over the verifier's windows: one frame
-gives 77.5 - log2 N, about 59 bits in 0.1 s: one frame confirms. Alone, without the place it was found at, one CRC would be 16 bits, below the 24 asked for, and two frames would be needed.
+gives 77.5 - log2 N, about 59 bits in 0.1 s: one frame confirms; a frame sent again is one check (2026-12-28). Alone, without the place it was found at, one CRC would be 16 bits, below the 24 asked for, and two frames would be needed.
 What the check gives on a word that is no frame: all zeros state the length 0 and are refused before the CRC; of the constant frames (one octet v repeated, so the length is v too) none
-from 14 to 192 passes this CRC, and one would be refused all the same; so is a frame whose octets are the preamble's.
+from 14 to 192 passes this CRC. A frame that is constant but for its length octet is refused though its CRC is right (2026-12-28); so is a frame whose octets are the preamble's.
 
 Counts, lengths and kinds only. Home and node ids are compared in memory for the number of networks and go no further; the first payload octet is compared with the security command
 classes (0x9F S2, 0x98 S0) and nothing else of the payload is looked at. Beams carry no check: they verify and never confirm.
@@ -29,6 +29,7 @@ import numpy as np
 
 from ...core.dsp import fsk_rows as fr
 from ...core.dsp import oqpsk_dsss as dsss
+from ...core.events import copies, distinct
 from ...core.fec.crc import crc16_poly
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import zwave_lr_912 as s2
@@ -55,7 +56,7 @@ def frame_of(o: bytes) -> bytes | None:
     if not s2.LENGTHS[0] <= n <= s2.LENGTHS[1] or len(o) < n:
         return None
     f = o[:n]
-    if len(set(f)) == 1 or crc16_poly(f[:-2], 0x1021, 0x1D0F) != f[-2] << 8 | f[-1]:
+    if len(set(f[: s2.LENGTH_AT] + f[s2.LENGTH_AT + 1: -2])) == 1 or crc16_poly(f[:-2], 0x1021, 0x1D0F) != f[-2] << 8 | f[-1]:
         return None
     return f
 
@@ -81,6 +82,9 @@ class ZwaveLr(fr.DeviceDemodRows, Demodulator):
     def frames_of(self, batch, hs):
         return [None] * len(hs)                 # each row reads its own chips (decode), on whichever engine holds them
 
+    def check_events(self, events, search):
+        return super().check_events(distinct(events), search)
+
     def decode(self, iq, fs, handoff, fc, data):
         t0, d = time.time(), DemodResult(WAVEFORM_ID)
         if handoff is None or "_front_end" not in handoff:
@@ -93,9 +97,9 @@ class ZwaveLr(fr.DeviceDemodRows, Demodulator):
         frames = [f for _, f in got]
         d.n_tried, d.n_ok = len(hits), len(got)
         d.events = s2.hit_events(fe, [h for h, _ in got], fc, bits=16.0, lengths=[len(f) for f in frames])
-        for e in d.events:
-            e.stats["check_tries"] = 1
-        d.search = {"tried": max(len(hits), 1), "windows": max(int(n_win), 1)}
+        for e, f in zip(d.events, frames):
+            e.stats["check_tries"], e.group = 1, hash(f)
+        d.search = {"tried": max(len(hits) - copies(d.events), 1), "windows": max(int(n_win), 1)}
         d.integrity_bits, d.ok, d.weak = self.check_events(d.events, d.search)
         types = Counter(TYPES.get(f[8] & 7, "other") for f in frames)
         classes = Counter(SECURITY.get(f[HEADER], "not encapsulated") for f in frames if f[8] & 7 == 1 and not f[8] & 0x40 and len(f) > HEADER + 2)

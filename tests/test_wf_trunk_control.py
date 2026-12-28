@@ -131,6 +131,40 @@ def test_one_word_repeated_does_not_confirm(wid):
     assert not v.verified and not d.ok, (v.evidence, d.evidence)
 
 
+def check_rows(generator: int) -> np.ndarray:
+    rows = []
+    for i in range(27):
+        r = 1 << (36 - i)
+        for b in range(36, 9, -1):
+            if r >> b & 1:
+                r ^= generator << (b - 10)
+        rows.append([r >> (9 - j) & 1 for j in range(10)])
+    return np.array(rows, np.uint8)
+
+
+@pytest.mark.parametrize("quartic,right", [(0b10011, True), (0b11001, False), (0b11111, False)])
+def test_a_carrier_of_another_generator_is_not_confirmed(quartic, right, monkeypatch):
+    """The three generators the patents leave share a factor: one genuine word in sixteen passes a wrong one, and two were enough (the audit of 2026-12-28, question 6: 13 and 17 of 20 carriers confirmed). The share of the
+    words that pass tells."""
+    from nacw.core.types import Level
+    from nacw.pipeline.confidence import ladder
+    from nacw.synth.waveforms._base import Case, emission
+    s, own = registry.synth(TYPE2), smartnet.CHECK
+    levels = []
+    for k in range(8):
+        r = np.random.default_rng(k)
+        words = r.integers(0, 2, (44, 27)).astype(np.uint8)
+        monkeypatch.setattr(smartnet, "CHECK", check_rows(gf2_mul(0b1001001, quartic)))
+        bits = smartnet.encode(words).reshape(-1)[30:]
+        monkeypatch.setattr(smartnet, "CHECK", own)
+        c = Case(add_noise(fsk(bits, TYPE2), s.fs, s.bw_hz, 20.0, r), s.fs, s.fc_hz, s.bw_hz)
+        v = registry.verifier(TYPE2).verify(emission(c))
+        d = registry.demodulator(TYPE2).demod(emission(c), v)
+        assert v.verified and (d.fields["share_ok"] > 0.95 if right else d.fields["share_ok"] < 0.3) and "%" in d.evidence
+        levels.append(ladder(0.5, v, d)[0])
+    assert set(levels) == {Level.CONFIRMED if right else Level.VERIFIED}
+
+
 # ------------------------------------------------------------------------------------------------ the bound
 def test_what_verifies():
     a, b = registry.verifier(TYPE2).frame, registry.verifier(EDACS).frame
@@ -179,7 +213,7 @@ def test_nothing_of_a_word_but_its_kind_comes_out():
     s = registry.synth(TYPE2)
     c = s.case(np.random.default_rng(6), 25.0)
     _, d = run_stages(TYPE2, c)[:2]
-    assert set(d.fields) <= {"carrier_offset_hz", "bit_rate_hz", "words", "words_ok", "distinct_words", "kinds", "frames", "frame_bits", "system_id", "fc_hz", "fs_hz"}
+    assert set(d.fields) <= {"carrier_offset_hz", "bit_rate_hz", "words", "words_ok", "distinct_words", "share_ok", "kinds", "frames", "frame_bits", "system_id", "fc_hz", "fs_hz"}
     assert set(d.fields["kinds"]) <= {"first of a pair", "system status", "system number", "other"} and d.fields["system_id"] == c.truth["system_id"]
     assert all(not e.identity and set(e.stats) == {"new"} for e in d.events)
     w = tx.words(np.random.default_rng(7), 43, 0x1234)                          # announced once only: not reported

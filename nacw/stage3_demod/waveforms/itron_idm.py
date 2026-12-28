@@ -3,7 +3,7 @@
 Stage-3 demodulator (conventions in nacw/stage3_demod/base.py). The verifier hands over every packet's bits. Both checks are CRC-16 0x1021 from 0xFFFF, sent inverted:
   bytes 88-89     over the endpoint number (bytes 9-12)
   bytes 90-91     over bytes 4-89
-A random word passes both with 2^-32: CHECK_BITS = 32 a packet, less log2 of the packets tried. **One packet confirms.** The all-zero word and every other constant word fail them (tests). A packet
+A random word passes both with 2^-32: CHECK_BITS = 32 a packet, less log2 of the packets tried. **One packet confirms**, and one sent again is the same check. The all-zero word and every other constant word fail them (tests). A packet
 whose endpoint number is zero, or whose content is one or two byte values over and over, is refused although its checks pass: it is no meter's.
 
 NetIDM is told from IDM by the low half of the endpoint type, 8 for a net meter (rtl_433); the checks are the same. The endpoint number, the readings, the intervals, the counters and flags stay
@@ -48,6 +48,7 @@ def decode(handoff: dict, fc: float) -> DemodResult:
             kind = "NetIDM" if p[8] & 15 == 8 else "IDM"
             kinds[kind] += 1
             d.events.append(s2.packet_event(h, fc, fs, kind=kind, bits=CHECK_BITS))
+            d.events[-1].group = hash(p[4:])                       # what the checks cover: a wrong bit in the preamble makes no other packet
     d.n_tried, d.n_ok = len(hits), sum(kinds.values())
     d.search = {"tried": max(len(hits), 1), "windows": max(int(handoff.get("windows", 1)), 1)}
     d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)

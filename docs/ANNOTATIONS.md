@@ -55,7 +55,7 @@ that is absent has nothing to say.
 |---|---|
 | `core:label` | `signal`: nothing named; `~name`: an estimate (`~A\|B`: a tie); `name`: confirmed |
 | `nacw:label_type` | `unknown`, `soft` (best guess or verified), `hard` (confirmed: a decode that passed its integrity check) |
-| `nacw:level` | `detected`, `candidate`, `verified`, `confirmed` |
+| `nacw:level` | `detected`, `candidate`, `verified`, `confirmed` (at least 24 bits jointly from the structure stage 2 located and a check of demodulated bits, net of everything tried, of which the check alone gives at least 12 (in most waveforms 16 or more)) |
 | `nacw:basis` | where the label comes from, one of the words below |
 | `nacw:own_evidence` | true: something decoded or matched inside this region carries the label |
 | `nacw:source` | `detector`: the box came in; `emitter_search`, `split`: added by the tool; `tightened`: an emission's own box, in the place of a detected one that was clearly too wide for it; `remainder`: what is left of such a box |
@@ -152,8 +152,8 @@ And of the trunked control channels:
 
 | Waveform | In `argus:decode` | Never returned by the demodulator |
 |---|---|---|
-| `motorola_type2_control` | bit rate, words sent, passed and distinct, words by kind (first of a pair, system status, system number, other), the system's number | talk groups, radio numbers, what a word grants |
-| `edacs_control` | bit rate, messages passed and distinct | everything a message says |
+| `motorola_type2_control` | bit rate, words sent, passed and distinct, the share that passes, words by kind (first of a pair, system status, system number, other), the system's number | talk groups, radio numbers, what a word grants |
+| `edacs_control` | bit rate, messages passed and distinct, the share that passes | everything a message says |
 
 And of the wireless microphones (burst of 2026-12-27):
 
@@ -209,10 +209,10 @@ And of wave 3J (links of small unmanned aircraft):
 | `dji_droneid_ocusync` | bursts, messages whose checks hold, their kinds, lengths and version, shortest interval, SNR | the serial number, every position (aircraft, home, pilot), the clock, state flags, the identifier; no digest of them either |
 | `dji_ocusync_link`, `dji_ocusync_uplink` | generation (1, 2, 3), reference symbols or hops counted, time on | nothing is demodulated: the coding is not public |
 | `dji_lightbridge_link`, `dji_lightbridge_uplink` | bursts or hops counted, width | the same |
-| `drone_wifi_link`, `wifi_ofdm_5mhz` | the maker (by the registered address prefix or the maker's element), frames by kind, whether data frames are protected | addresses, network names, any octet of a body |
+| `drone_wifi_link` (Wi-Fi from an address block of a maker of drones, its cameras and accessories included), `wifi_ofdm_5mhz` | the maker (by the registered address prefix or the maker's element), frames by kind, whether data frames are protected | addresses, network names, any octet of a body |
 | `remote_id_astm_f3411` (Bluetooth LE), `remote_id_wifi` | kinds of message counted, carrier, senders told apart in memory | the aircraft's identifier, any position, the operator, texts, addresses |
 | `wfb_broadcast_video` | frames and links counted | the link's number, the contents |
-| `expresslrs_2g4`, `expresslrs_900` | air rate, spreading factor, packets counted | the packets (their check needs the bind phrase) |
+| `expresslrs_2g4`, `expresslrs_900` (a best guess at most) | air rate, spreading factor, packets counted | the packets (their check needs the bind phrase) |
 | `analog_video_fpv` | television system, lines and field pulses counted | no picture or sound is formed |
 
 An added emitter region spans the first to the last thing its search found; where a detector's track settled the emitter, that track's boxes; else the

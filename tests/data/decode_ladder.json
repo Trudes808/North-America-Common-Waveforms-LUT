@@ -238,11 +238,11 @@
      "Nt": 7
     }
    },
-   "integrity_bits": 138.9,
+   "integrity_bits": 59.9,
    "level": "confirmed",
    "log10_pfa": -62.9,
    "n_ok": 11,
-   "n_tried": 56,
+   "n_tried": 44,
    "ok": true,
    "pass": true,
    "payload": "unknown",
@@ -368,11 +368,11 @@
      "Nt": 23
     }
    },
-   "integrity_bits": 517.6,
+   "integrity_bits": 209.2,
    "level": "confirmed",
    "log10_pfa": -114.4,
    "n_ok": 37,
-   "n_tried": 78,
+   "n_tried": 34,
    "ok": true,
    "pass": true,
    "payload": "unknown",
@@ -498,11 +498,11 @@
      "Nt": 20
     }
    },
-   "integrity_bits": 605.5,
+   "integrity_bits": 339.1,
    "level": "confirmed",
    "log10_pfa": -126.2,
    "n_ok": 43,
-   "n_tried": 86,
+   "n_tried": 48,
    "ok": true,
    "pass": true,
    "payload": "unknown",
@@ -628,11 +628,11 @@
      "Nt": 15
     }
    },
-   "integrity_bits": 507.4,
+   "integrity_bits": 311.1,
    "level": "confirmed",
    "log10_pfa": -105.4,
    "n_ok": 36,
-   "n_tried": 72,
+   "n_tried": 44,
    "ok": true,
    "pass": true,
    "payload": "unknown",
@@ -727,7 +727,7 @@
     },
     "tact_ok": 2
    },
-   "integrity_bits": 7.1,
+   "integrity_bits": 6.9,
    "level": "verified",
    "log10_pfa": -53.4,
    "n_ok": 7,
@@ -2980,7 +2980,7 @@
     "syncs": 3,
     "transmissions": 1
    },
-   "integrity_bits": 528.1,
+   "integrity_bits": 163.7,
    "level": "confirmed",
    "log10_pfa": -21.2,
    "n_ok": 47,
@@ -3036,7 +3036,7 @@
     "syncs": 3,
     "transmissions": 1
    },
-   "integrity_bits": 531.8,
+   "integrity_bits": 185.7,
    "level": "confirmed",
    "log10_pfa": -21.6,
    "n_ok": 47,
@@ -3087,7 +3087,7 @@
     "syncs": 3,
     "transmissions": 1
    },
-   "integrity_bits": 528.1,
+   "integrity_bits": 130.9,
    "level": "confirmed",
    "log10_pfa": -21.2,
    "n_ok": 47,
@@ -3148,7 +3148,7 @@
     "syncs": 3,
     "transmissions": 1
    },
-   "integrity_bits": 531.8,
+   "integrity_bits": 175.1,
    "level": "confirmed",
    "log10_pfa": -21.6,
    "n_ok": 47,

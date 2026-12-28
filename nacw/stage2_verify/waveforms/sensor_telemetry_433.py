@@ -1,7 +1,8 @@
-"""Short telemetry of consumer sensors at 433.92 MHz (weather and temperature sensors), signature: an on-off-keyed train of pulses on a constant grid
-that sends one frame three or more times, the copies equal bit for bit.
+"""Keyed frames that repeat themselves at 433.92 MHz (remote controls and weather, temperature and contact sensors), signature: an on-off-keyed train of pulses on a constant grid
+that sends one frame of a listed length three or more times, the copies equal bit for bit. **That is all it proves: a keyed frame, repeated.** A gate remote or an alarm fob of 32, 40 or 48 bits verifies as a sensor does (30 of 30, audit of
+2026-12-28), so name, signature and evidence say "remote control or sensor"; the id keeps its old name.
 
-These sensors have no common standard; what they share is the physical layer FCC rule 15.231(e) and a very cheap transmitter lead to: a keyed carrier, one
+These devices have no common standard; what they share is the physical layer FCC rule 15.231(e) and a very cheap transmitter lead to: a keyed carrier, one
 bit per pulse and gap, a frame of 32 to 88 bits, copies of the same frame a few milliseconds apart, then silence for ten seconds or more.
 
   front_end(iq, fs)   200 kSa/s, 70 kHz filter, carrier centring on what is above the noise, 9 kHz filter, envelope (nacw.core.dsp.fsk)
@@ -28,7 +29,7 @@ periodic (equal to itself shifted by 1 to 16 bits) is refused. The same frame in
 
 What it cannot say: a device that is not a sensor and repeats a frame of one of these lengths on such a grid looks the same. LENGTHS leaves out every length no
 sensor is published with (24 and 25 bits among them), and no more can be done without a check: only stage 3 names a sensor format. The level by the repeats alone
-is VERIFIED, as "433 MHz sensor telemetry (repeated keyed frame)", never a format.
+is VERIFIED, as "433 MHz keyed frame, repeated (remote control or sensor)", never a format and never a kind of device.
 """
 from __future__ import annotations
 
@@ -285,16 +286,16 @@ def pulse_events(b: dict, f: float, **kw) -> list[Event]:
 
 
 class SensorTelemetryVerifier(Verifier):
-    """Three equal copies of one keyed frame on a constant pulse grid."""
+    """Three equal copies of one keyed frame on a constant pulse grid: a remote control or a sensor."""
 
     waveform_id = WAVEFORM_ID
-    name = "433 MHz sensor telemetry (repeated keyed frame)"
+    name = "433 MHz keyed frame, repeated (remote control or sensor)"
     bandwidth_hz = 160e3
     oversample = 2.0
     centre_rule = "box"
     min_snr_db = 6.0
     min_duration_s = 0.05
-    signature = "OOK pulses on a constant grid (PWM with constant period, PPM with constant pulse, 120 us to 2.6 ms, or Manchester at 1 ms a bit), a frame of a published sensor length sent three or more times, the copies equal bit for bit; or 2-FSK at 10 kbit/s with AA 2DD4 D3910F (48 bits, <= 2 wrong, none in the last 24)"
+    signature = "OOK pulses on a constant grid (PWM with constant period, PPM with constant pulse, 120 us to 2.6 ms, or Manchester at 1 ms a bit), a keyed frame of a listed length sent three or more times, the copies equal bit for bit; or 2-FSK at 10 kbit/s with AA 2DD4 D3910F (48 bits, <= 2 wrong, none in the last 24)"
     false_alarm = ("the better of two, doubled. FSK: N x 1177 / 2^48 (positions x 10 phases x 2 polarities), never better than 2^-24 x the syncs AA 2DD4 found. Keyed: one agreement of L bits: N q^L, q the frame's own collision probability (independent or first order, the larger), N every pair of frames compared in each coding x 2 masks; "
                    "periodic frames refused; equal frames of later transmissions not counted. A device that is not a sensor but repeats a frame of such a length is not told apart")
     sources = ("47 CFR 15.231(e)", "docs/catalog/06_subghz_ism_devices.yaml: acurite_433, lacrosse_tx141_433, ambient_f007th_433, consumer_433_sensors_misc", "github.com/floone/weathermon")
@@ -335,7 +336,7 @@ class SensorTelemetryVerifier(Verifier):
         meas = {"transmissions": len(own), "coding": b["coding"], "short_us": round(b["short"] * 1e6), "long_us": round(b["long"] * 1e6), "bit_rate_bps": round(1 / b["period"]),
                 "frame_bits": a["bits"], "copies": a["copies"], "copies_numbered": a["counter"], "distinct_frames": len({e.group for e in events}), "carrier_offset_hz": round(fe.f_off)}
         ev = (f"{len(own)} transmission(s), {b['coding']} {meas['short_us']} / {meas['long_us']} us, {meas['bit_rate_bps']} bit/s: a {a['bits']}-bit frame sent {a['copies']} times, equal"
-              + (" but for the first and last octet" if a["counter"] else "") + "; the format is not told by this")
+              + (" but for the first and last octet" if a["counter"] else "") + "; a remote control or a sensor, neither the kind of device nor the format is told by this")
         return self.result(lp, score=float(len(own)), evidence=ev, measurements=meas, handoff=handoff, events=events, search=size)
 
 

@@ -2,7 +2,7 @@
 
 Stage 2 hands over whole frames; here the check decides, as for aprs_ax25_1200. The check sequence is 16 bits, less log2 of the bit phases it was tried at (at most eight). By itself that
 is under the library's 24 bits, so it counts jointly with the sync term of the frame it closes (stage3_demod.base): flag and address field, 30 to 41 bits, net of the bit places searched.
-One frame confirms. What a constant word gives: the check of an all-zero frame does not hold (the register starts from ones), and a frame of one repeated octet with a check computed for
+One frame confirms; a frame sent again is one check (2026-12-28). What a constant word gives: the check of an all-zero frame does not hold (the register starts from ones), and a frame of one repeated octet with a check computed for
 it never comes here, stage 2 refuses its address field; flags alone verify and never confirm.
 
 Returned: counts of frames, their kind by the control field (UI, I, S, U), their lengths. No call sign, address, position or content. No encryption exists in the amateur service (47 CFR
@@ -14,10 +14,10 @@ from __future__ import annotations
 import time
 from collections import Counter
 
-from ...core.events import span_event
+from ...core.events import copies, distinct, span_event
 from ...core.types import DemodResult, Payload, StageRow
 from ...stage2_verify.waveforms import packet_9600_g3ruh as s2
-from ..base import Demodulator, joint_from, usable_handoff
+from ..base import Demodulator, joint_from, joint_term, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 MIN_CHECK_BITS = 12.0
@@ -54,6 +54,7 @@ class G3ruh(Demodulator):
     def check_events(self, events, search):
         if not events:
             return 0.0, False, False
+        events = distinct(sorted(events, key=joint_term))
         return joint_from(events, search.get("windows", len(events)), search.get("tried", len(events)), MIN_CHECK_BITS), True, False
 
     def demod_rows(self, X, fs, rows):
@@ -77,8 +78,8 @@ class G3ruh(Demodulator):
         whole = [(f, g, lp) for f, g, lp in frames if g["closed"]]
         good = [(f, g, lp) for f, g, lp in whole if g["ok"]]
         d.n_tried, d.n_ok = sum(g["phases"] if not g["ok"] else g["tries"] for _, g, _ in whole), len(good)
-        d.events = [span_event(g["t0"], g["t1"], fc + f, s2.OCCUPIED_HZ, "frame", bits=16.0, log10_p=lp, stats={"check_tries": g["tries"]}) for f, g, lp in good]
-        d.search = {"tried": max(d.n_tried, 1), "windows": max(int(v.search.get("n", 1)), 1)}
+        d.events = [span_event(g["t0"], g["t1"], fc + f, s2.OCCUPIED_HZ, "frame", bits=16.0, log10_p=lp, group=hash(bytes(bytearray(int(v) for v in g["octets"][: g["n"]]))), stats={"check_tries": g["tries"]}) for f, g, lp in good]
+        d.search = {"tried": max(d.n_tried - copies(d.events), 1), "windows": max(int(v.search.get("n", 1)), 1)}
         d.integrity_bits, d.ok, d.weak = self.check_events(d.events, d.search)
         kinds = Counter(kind(g["octets"], g["n"]) for _, g, _ in good)
         d.fields = {"frames": len(frames), "check_ok": len(good), "kinds": dict(sorted(kinds.items())), "octets": sorted(g["n"] for _, g, _ in good)}

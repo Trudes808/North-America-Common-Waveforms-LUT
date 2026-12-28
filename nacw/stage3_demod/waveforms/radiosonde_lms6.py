@@ -1,7 +1,8 @@
 """LMS-6 blocks: Viterbi decoding, then the Reed-Solomon codeword behind the marker.
 
 A block is decoded where its marker puts it and only when all of it lies in the record (867 ms). Integrity: the 256 bits of the codeword's 32 parity octets less log2 V(255, e) for the e octets that were
-corrected and less the choice of e (17): 256 without an error, 41 with sixteen; one try a block, blocks charged by the integrity form. The marker is not counted. One block confirms.
+corrected and less the choice of e (17): 256 without an error, 41 with sixteen; one try a block, blocks charged by the integrity form. The marker is not counted. One block confirms; a block sent again is one
+check (2026-12-28).
 Every constant word is a codeword of this code (its length is the field's), zeros among them: a block needs MIN_VALUES different octets after correction, and there are 87 to 117 in received ones.
 Inside the blocks run the sonde's own frames, 223 octets that begin with 24 54 00 00 and end in a CRC-16: they are counted where the check holds, and add nothing to the integrity.
 Read: blocks, frames, octets corrected, bit rate, channel. The sonde's number, position, time and measurements are not read or returned. The format has no encryption.
@@ -17,6 +18,7 @@ import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.dsp import fm_sync
+from ...core.events import copies, distinct
 from ...core.fec import ccsds
 from ...core.fec.crc import crc16_ccitt_false
 from ...core.fec.viterbi_batch import viterbi_batch
@@ -99,6 +101,9 @@ class Lms6(Demodulator):
     rows_native = True
     row_bytes_factor = s2.VERIFIER.row_bytes_factor
 
+    def check_events(self, events, search):
+        return super().check_events(distinct(sorted(events, key=lambda e: e.bits)), search)
+
     def demod_rows(self, X, fs, rows):
         t0 = time.time()
         vs = [row.ver if usable_handoff(row.ver, row.fc, fs) is not None and "_blocks" in row.ver.handoff else None for row in rows]
@@ -136,8 +141,8 @@ class Lms6(Demodulator):
                     fixed += int(e)
                     rates.append(soft[i][1])
         d.n_tried, d.n_ok = len(whole), len(good)
-        d.events = [replace(got[i][1], bits=block_bits(e), log10_p=None, stats={"corrected": e}) for i, _, e in good]
-        d.search = {"tried": max(len(whole), 1)}
+        d.events = [replace(got[i][1], bits=block_bits(e), log10_p=None, group=hash(o.tobytes()), stats={"corrected": e}) for i, o, e in good]
+        d.search = {"tried": max(len(whole) - copies(d.events), 1)}
         d.integrity_bits, d.ok, d.weak = self.check_events(d.events, d.search)
         frames = frames_in([(got[i][0]["bit"], o) for i, o, _ in good])
         d.fields = {"blocks": len(got), "blocks_whole": len(whole), "blocks_ok": len(good), "frames": frames, "octets_corrected": fixed,

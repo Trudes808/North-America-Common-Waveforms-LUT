@@ -3,6 +3,7 @@ searches of an LE-data channel find (nacw.pipeline.accumulate), and places 802.1
 from __future__ import annotations
 
 import math
+import time
 
 import numpy as np
 import pytest
@@ -14,6 +15,7 @@ from nacw.core.types import DemodResult, Emission, Level, VerifyResult
 from nacw.pipeline import accumulate, live_emitters
 from nacw.pipeline.replay import Play, replay
 from nacw.pipeline.scheduler import LiveClassifier, LiveConfig
+from tests._clock import Clock
 from tests.test_emitters import BIN, DUR, FRAME, FS, recording
 
 
@@ -206,9 +208,9 @@ def test_a_named_channel_does_not_pay_for_the_search(tmp_path, library, monkeypa
     assert {e.attempts[0]["why"].split(",")[0] for e in held(paid, "fm_broadcast")} == {"channel inside boxes"}
 
 
-def test_no_debt_is_made_before_the_first_searches(tmp_path, library):
+def test_no_debt_is_made_before_the_first_searches(tmp_path, library, monkeypatch):
     """The stations need a quarter second of signal; until then boxes that can only be described wait, so that the search starts
-    with its credit. A box under the search is `sighted` meanwhile."""
+    with its credit. A box under the search is `sighted` meanwhile. (The budget is as long as the stream: on a made-up clock, or a busy machine never gets to the description.)"""
     fc = 95.0e6
     p = recording(tmp_path, "fm", fc, [("fm_broadcast", 94.7e6, 200e3), ("fm_broadcast", 95.5e6, 200e3)])
     live = LiveClassifier(library, config=LiveConfig(measure_engine="batch"))
@@ -221,6 +223,7 @@ def test_no_debt_is_made_before_the_first_searches(tmp_path, library):
         states.extend(live._waits_for(e) for e in live.ledger.entries.values() if e.f_lo < 95e6 and e.state == "pending" and live.now < 0.2)
         return r
     live.step = watch
+    monkeypatch.setattr(time, "perf_counter", Clock(1e-3))
     replay(live, [Play("scene", cap, 6)], 1.0, warm_up=False)
     items = [(x["item"], x["entry"]) for x in live.trace]
     assert items.index(("emit", "fm_broadcast")) < [k for k, _ in items].index("describe")

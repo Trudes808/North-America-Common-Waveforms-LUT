@@ -9,7 +9,7 @@ library says what it is, in three stages of rising cost and rising certainty:
 |---|---|---|---|
 | 1. Look-up | [`nacw/stage1_lut/`](nacw/stage1_lut/) | Which known waveforms have these parameters in this band? | candidates |
 | 2. Signature verification | [`nacw/stage2_verify/`](nacw/stage2_verify/) | Does it carry that waveform's sync word, pilots, rates and timing? | verified |
-| 3. Demodulation | [`nacw/stage3_demod/`](nacw/stage3_demod/) | Does it decode, and does the integrity check pass? | **confirmed**, with the open fields and the state of the payload (clear, encrypted, proprietary) |
+| 3. Demodulation | [`nacw/stage3_demod/`](nacw/stage3_demod/) | Does it decode, and does the integrity check pass? | **confirmed** (at least 24 bits jointly from the structure stage 2 located and a check of demodulated bits, net of everything tried, of which the check alone gives at least 12 (in most waveforms 16 or more)), with the open fields and the state of the payload (clear, encrypted, proprietary) |
 
 Stage 1 is an ELINT-style library match: a signal descriptor word is measured from the IQ of each
 detection (band, width, modulation class, symbol rate, OFDM numerology, burst and frame timing, tones)

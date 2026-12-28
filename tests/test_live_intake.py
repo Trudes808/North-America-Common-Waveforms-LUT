@@ -10,6 +10,7 @@ import pytest
 from nacw.core.types import Level
 from nacw.pipeline.ledger import Entry, Footprint, Ledger, Params
 from nacw.pipeline.scheduler import LiveClassifier, LiveConfig
+from tests._clock import Clock
 from tests.test_live_scheduler import LIB, det, run, world  # noqa: F401  (world: the stub stages)
 
 BR = {"label": "Bluetooth_BR_EDR", "waveform": "bluetooth_classic"}
@@ -97,9 +98,10 @@ def test_a_waveform_searched_without_success_is_looked_for_again_later(world):
     assert [e.level for e in entries(live, waveform_id="bluetooth_classic")] == [Level.CONFIRMED]
 
 
-def test_boxes_that_name_nothing_are_measured_last(world):
+def test_boxes_that_name_nothing_are_measured_last(world, monkeypatch):
     """Unlabelled channels first: the search of a hop channel runs before the measurement of a box no waveform fits, though that
     came first and is seen more often; with little credit the measurement stays queued, with its reason."""
+    monkeypatch.setattr(time, "perf_counter", Clock(1e-5))                                # (the first budget is 15 ms)
     w = world({2430.0: BR, 2440.5: {"label": None}})
     live = LiveClassifier(LIB, config=LiveConfig(spot_check_every=0, split_wide=False, measure_max_debt_s=0.0))
     live.submit([det(2440.5, 100, 0.12 + 0.001 * k, 6) for k in range(5)] + [det(2430.0, 1000, 0.13, 6)], 0.14, "A")
@@ -150,23 +152,25 @@ def test_the_choice_of_work_is_charged_too(world, monkeypatch):
     assert live.seconds["scheduling"] >= 0.02 and live.credit == pytest.approx(c0 + 0.5 - spent, abs=5e-3)
 
 
-def test_the_real_time_tool_counts_the_gate():
+def test_the_real_time_tool_counts_the_gate(monkeypatch):
     """tools/evaluate_live_realtime.py: the loop's fraction of the stream holds submit and all of step, timed from outside."""
     from tools.evaluate_live_realtime import WORK, charge_outside
     assert {"gate", "scheduling"} <= set(WORK)
+    clock = Clock(0.0)
+    monkeypatch.setattr(time, "perf_counter", clock)
 
     class L:
         def submit(self, *a):
-            time.sleep(0.02)
+            clock.sleep(0.02)
 
         def step(self, *a):
-            time.sleep(0.01)
+            clock.sleep(0.01)
             self.submit()                                   # a split's sub-channels: inside step, counted once
     live = L()
     out = charge_outside(live)
     live.submit()
     live.step()
-    assert 0.02 <= out["submit"] < 0.03 and 0.03 <= out["step"] < 0.045
+    assert out["submit"] == pytest.approx(0.02) and out["step"] == pytest.approx(0.03)
 
 
 def test_footprint_index_is_geometry_match():

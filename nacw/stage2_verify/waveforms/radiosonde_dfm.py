@@ -67,7 +67,7 @@ def search(X, fs: float) -> tuple:
         if bad > max(1, (n - 16) // 5):
             continue
         out[int(h.row[i])].append({"t0": (float(h.sample[i]) / b.sps - 0.5) / BAUD, "dc": float(h.dc[i]), "unit": float(h.unit[i]), "err": int(err[i]), "pairs": n - 16, "bad": bad, "whole": whole,
-                                   "code": fr.check(c > a) if whole else None})
+                                   "code": fr.check(c > a) if whole else None, "same": hash(fr.values(c > a)) if whole else None})
     return [_apart(q) for q in out], 2 * h.places
 
 

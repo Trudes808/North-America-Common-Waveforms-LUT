@@ -12,7 +12,7 @@ module only as a count, never as symbols.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -54,6 +54,7 @@ class Call:
     agree: int = 0                     # ... whose two copies were the same bits
     distinct: int = 0                  # different characters from the format specifier to the EOS
     ecc: bool = False                  # every character's check and the ECC hold
+    same: int = field(default=0, repr=False)      # tells copies of a call apart, in memory only
 
     @property
     def ok(self) -> bool:
@@ -97,7 +98,7 @@ def read_call(stream: np.ndarray) -> Call:
         return c
     c.n, c.places = end, 2 * FIRST + 2 * (end + 1) + 6
     info = s[1: end + 1]                                   # the format specifier once, the content, the EOS once
-    c.distinct = len(set(info.tolist()) - {-1})
+    c.distinct, c.same = len(set(info.tolist()) - {-1}), hash(info.tobytes())
     c.ecc = bool((s[: end + 2] >= 0).all() and MIN_CONTENT <= end - 2 <= MAX_CONTENT and np.bitwise_xor.reduce(info) == s[end + 1])
     return c
 

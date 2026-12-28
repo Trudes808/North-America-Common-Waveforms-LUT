@@ -29,6 +29,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..backend import xp_of
+from ..events import constant, copies, distinct
 from ..types import DemodResult, Payload
 from . import ofdm_demod, ofdm_verify, ppdu, psdu
 
@@ -161,7 +162,8 @@ class HalfClockDecodePart:
         return ch if ch is not None else centres(self.channels_hz, self.step_hz, em.fc, em.bw)
 
     def check_events(self, events, search):
-        return ofdm_demod.check_events(events, search, CONFIRM_BITS)
+        """The frames' check, a frame sent again once (2026-12-28)."""
+        return ofdm_demod.check_events([replace(e, group="fcs") for e in distinct(events)], search, CONFIRM_BITS)
 
     @staticmethod
     def handed(ver, fc: float, fs: float):
@@ -185,10 +187,12 @@ class HalfClockDecodePart:
 
     def judge(self, fe, fc: float, res: list, t0: float) -> DemodResult:
         d = DemodResult(self.waveform_id)
-        ok = [r for r in res if r.fcs_ok]
+        ok = [r for r in res if any(not constant(m) for m in r.mpdus)]                # (a frame of one repeated octet does not count, 2026-12-28: whether its check does or not)
         d.n_ok, d.n_tried = len(ok), sum(r.n_fcs_tried for r in res)
-        d.events = put_back(ofdm_verify.ppdu_events(fe, [r.index for r in ok], fc, kind="frame", bits=32.0, group="fcs"), fc)
-        d.search = {"fcs_tried": d.n_tried, "tried": d.n_tried}
+        d.events = put_back(ofdm_verify.ppdu_events(fe, [r.index for r in ok], fc, kind="frame", bits=32.0), fc)
+        for e, r in zip(d.events, ok):
+            e.group = hash(tuple(r.mpdus))                         # tells copies apart, in memory only
+        d.search = dict.fromkeys(("fcs_tried", "tried"), d.n_tried - copies(d.events))
         d.integrity_bits, d.ok, d.weak = self.check_events(d.events, d.search)
         d.fields = {"channel_mhz": round(fc / 1e6, 3)}
         d.encryption = "not read: neither the header nor the body of a frame is looked at"

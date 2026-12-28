@@ -37,7 +37,7 @@ import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.dsp import nrsc5 as N
-from ...core.events import span_event
+from ...core.events import distinct, span_event
 from ...core.fec import nrsc5_pids as P
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import hd_radio_fm as s2
@@ -108,10 +108,11 @@ def _accumulate(msgs: list[dict], f: dict) -> None:
 
 def pdu_check(events, tried: int) -> tuple[float, bool, bool]:
     """(integrity bits, ok, weak) of a set of PDUs that passed (one Event each, CHECK_BITS): their bits net of the L1
-    blocks tried in the whole record (integrity_from); ok with MIN_OK passes, weak below 24 net bits. decode_hd and
+    blocks tried in the whole record (integrity_from); ok with MIN_OK passes, weak below 24 net bits; PDUs of equal bits are one pass (2026-12-27). decode_hd and
     HdRadioFm.check_events (a track's own PDUs) count through here."""
     if not events:
         return 0.0, False, False
+    events = distinct(events)
     bits = integrity_from([e.bits for e in events], tried)
     ok = len(events) >= MIN_OK
     return bits, ok, ok and bits < 24
@@ -264,7 +265,7 @@ def _finish(d: DemodResult, h: dict, fc: float, fs_z: float, bcs: tuple, pbs: li
             sis = res["sis"]
             a = (t0_z + pb.block_start * N.NSYM) / fs_z                   # symbol s starts at t0 + s x 2160 (z samples)
             events.append(span_event(a, a + N.BLKSZ * N.NSYM / fs_z, fc, s2.CHANNEL_HZ, "PIDS PDU", bits=float(CHECK_BITS),
-                                     identity=_station_identity(sis), stats={"bc": int(bc)}))
+                                     identity=_station_identity(sis), stats={"bc": int(bc)}, group=hash(np.asarray(res["pdu"], dtype=np.uint8).tobytes())))
             info["msgs"] = [m.get("msg") for m in sis.get("messages", [])] if sis.get("type") == 0 else ["llds"]
             if sis.get("type") == 0:
                 _accumulate(sis["messages"], fields)

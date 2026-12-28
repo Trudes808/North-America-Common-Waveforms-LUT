@@ -12,6 +12,8 @@ False alarm, two alternatives, the weaker counts:
   * a device that sends every 16.667 ms by a clock of its own: it fits the lattice for nothing. It is excluded by conditions, not by the number: the carrier must stand alone in 1.5 MHz (no packet of
     Wi-Fi), stay on 2 to 9 ms, cover MIN_WANDER_HZ within that time (a sender on a channel keeps its carrier to 0.1 MHz) take the same course in every
     cycle, and be gone in between (a sweep that starts again is not). The bound never says more than CAP.
+**What it cannot tell from an oven** (2026-12-28, tests/test_negative_sets.py HARD_LIMITS): the carrier of another device that sweeps a megahertz or more in 2 to 9 ms at the mains rate, as a motion sensor or radar that sends one sweep per
+frame of 60 or 120 a second does. It meets every condition (9 of 9 verified in the audit); at 50 frames a second, or with a sweep of 0.3 MHz, none does.
 No integrity check exists, so this waveform stops at verified. It has not been seen on a recording: the levels and courses it was tried on are its test transmitter's.
 """
 from __future__ import annotations
@@ -49,7 +51,7 @@ class MicrowaveOvenVerifier(Verifier):
     ceiling = Level.VERIFIED
     signature = ("one carrier alone in 1.5 MHz, on for 2 to 9 ms in every cycle (or half cycle) of 60 +- 0.2 Hz at the same place of the cycle, moving 0.5 MHz or more on the same course each time")
     false_alarm = ("binomial tail of the mains cycles whose on-period begins and ends within 0.4 ms of its place, times all lattices tried; never below 10^-8, because a sender with a clock of 16.67 ms "
-                   "is excluded by conditions (wander, repeated course, no modulation), not by a number")
+                   "is excluded by conditions (wander, repeated course, no modulation), not by a number; NOT excluded: a device that sweeps 1 MHz or more in 2 to 9 ms, 60 or 120 times a second")
     sources = ("US 8,295,773 B2 (on-times of the two supplies)", "Taher, Misurac, LoCicero, Ucci, CCNC 2008 (AM and FM at the mains frequency)", "47 CFR 18.301, 18.305(a)")
     extent = Extent(MEASURED, 0.0, "the span the carrier covers in an on-period plus 1.5 MHz; no standard fixes it", BURST, "each on-period, in steps of 70 us; never the whole time")
     evidence_form = "events"

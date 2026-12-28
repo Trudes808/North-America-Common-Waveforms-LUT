@@ -43,17 +43,19 @@ def test_a_constant_counts_nothing(value):
     p = tx.packet(2, bytes([value]) * 14)
     assert not fr.check(p)                                             # its CRC is right, and it is refused
     v, d, lvl = run(tx.line(p) * 4)
-    assert (value == 1 or not v.verified) and lvl != Level.CONFIRMED and d.integrity_bits == 0 and not d.ok      # (among ones a packet seems to begin at every octet)
+    assert not v.verified and lvl != Level.CONFIRMED and d.integrity_bits == 0 and not d.ok
     v, d, lvl = run(tx.line(bytes([value])) * 80)
     assert not v.verified and not d.ok
 
 
-def test_one_packet_is_not_enough_and_a_pair_is():
+def test_one_packet_verifies_and_a_different_second_one_confirms():
     for seed in range(4):
         rng = np.random.default_rng(seed)
         a, b = tx.line(tx.random_packet(rng, 2)), tx.line(tx.random_packet(rng, 4))
         v, d, lvl = run(a, seed=seed)
-        assert len(v.events) == 1 and not v.verified and lvl == Level.CANDIDATE and d.integrity_bits == 16
+        assert len(v.events) == 1 and v.verified and -5 < v.log10_pfa < -4 and lvl == Level.VERIFIED and d.integrity_bits == 16
+        v, d, lvl = run(a * 3, seed=seed)                                        # copies say what one says
+        assert v.log10_pfa > -5 and lvl == Level.VERIFIED and d.integrity_bits == 16
         v, d, lvl = run(a + b, seed=seed)
         assert v.verified and v.log10_pfa < -5 and lvl == Level.CONFIRMED and d.integrity_bits == 32
         broken = b[:55] + ("0" if b[55] == "1" else "1") + b[56:]
@@ -68,6 +70,18 @@ def test_other_senders_of_characters():
         o = rng.integers(0, 256, 400) if seed % 2 else rng.integers(32, 127, 400)
         v, d, lvl = run(tx.line(bytes(int(x) for x in o)), seed=seed)
         assert v.attempted and not v.verified and not d.ok, v.evidence
+
+
+def test_a_message_that_begins_like_a_packet_verifies_nothing_however_often_it_comes():
+    """The audit of 2026-12-28, finding 5: a sender of Bell 202 characters whose messages begin with the octets 01 02. The same one twice reached 10^-4.4, verified, in 10 of 10; two different ones do as well by their framing alone. So
+    "verified" asks for a packet whose check holds."""
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        msg = lambda: tx.line(bytes([1, 2]) + bytes(int(v) for v in rng.integers(0, 256, 30))) + "1" * 60                      # noqa: E731
+        a, b, c = msg(), msg(), msg()
+        for text in (a * 2, a * 4, a + b, a + b + c + a):
+            v, d, lvl = run(text, seed=seed)
+            assert not v.verified and lvl == Level.CANDIDATE and v.measurements["packets"] >= 2 and v.measurements["packets_checked"] == 0, v.evidence
 
 
 def test_short_looks_reach_nothing():

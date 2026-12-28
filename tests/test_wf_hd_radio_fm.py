@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from scipy import stats
 
+from nacw.core.types import Event
 from nacw.core.dsp import nrsc5 as N
 from nacw.core.fec import nrsc5_pids as P
 from nacw.core.types import Level, Payload
@@ -301,6 +302,8 @@ def test_sidebands_verify_independently(keep_rf_upper):
 def test_counting_rules():
     from nacw.stage3_demod.base import integrity_bits
     assert integrity_bits(12, 10, 1) < 24 and integrity_bits(24, 10, 2) < 24 and integrity_bits(36, 10, 3) >= 24
+    ev = [Event(0.0, 0.1, 0.0, 1.0, kind="PIDS PDU", bits=12.0, group=g) for g in (1, 1, 1, 1, 2, 3)]             # equal PDUs are one check
+    assert s3.pdu_check(ev[:4], 10)[1:] == (False, False) and s3.pdu_check(ev, 10) == (integrity_bits(36, 10, 3), True, False)
     assert s3.MIN_OK == 2 and s3.CHECK_BITS == 12
 
 
