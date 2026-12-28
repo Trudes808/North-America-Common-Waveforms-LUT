@@ -191,7 +191,7 @@ def test_counts_come_out_and_no_content():
     v, d, lvl = run(emission(sy.SYNTH.case(np.random.default_rng(9), 20.0)))
     assert lvl == Level.CONFIRMED and set(d.fields) <= set(D.open_fields) | {"fc_hz"}
     assert all(k.startswith("_") or k in ("fc_hz", "fs_hz") for k in v.handoff)
-    assert all(not e.identity and e.group is None and not e.stats for e in d.events)
+    assert all(not e.identity and not e.stats and all(isinstance(w, int) for w, _ in e.group) for e in d.events)      # (group: hashes that tell copies apart, never written out)
 
 
 @pytest.mark.skipif(not os.environ.get("NACW_LRPT_FRAMES"), reason="NACW_LRPT_FRAMES: the public file of received frames named in docs/dev/reports/2026-12-27_burst-meteor-lrpt.md")
