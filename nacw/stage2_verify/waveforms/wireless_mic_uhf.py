@@ -9,10 +9,10 @@ The bound is the worse of two figures.
   * A LINE OF ANOTHER ORIGIN, anywhere in the 8.2 kHz searched and of any level that this look would have shown (its logarithm even from the weakest tone the noise term lets through to 100 kHz).
     The chance that it meets a LISTED tone: twice (50 ppm for the crystal, and what the reading may be off: three standard deviations, 4 Hz at 22 ms and 30 dB, 0.1 Hz at 0.25 s) over 8.2 kHz,
     times the share of the levels within the maker's deviation (32.768 kHz: 2.25 to 7.5 kHz; 29.997 kHz: 1.5 to 2.5 kHz), summed over the tones listed. The stronger and longer the look, the
-    less a chance is left: 10^-3.3 at 22 ms and 10 dB, 10^-3.9 at 0.25 s and 10 dB, 10^-4.1 at best. So a listed tone VERIFIES only in a strong, long look (0.25 s from about 25 to 30 dB, 1 s from 15 dB) and
-    is otherwise reported: a candidate with its tone.
-    A tone elsewhere from 25 to 32 kHz (Lectrosonics' 256 tones, whose list is not public) covers most of the band: 10^-0.4 to 10^-0.7. It is evidence and never verifies.
+    less a chance is left: 10^-3.3 at 22 ms and 10 dB, 10^-3.9 at 0.25 s and 10 dB, 10^-4.1 at best. So it would pass 10^-4 only in a strong, long look (0.25 s from about 25 dB, 1 s from 15 dB).
+    A tone elsewhere from 25 to 32 kHz (Lectrosonics' 256 tones, whose list is not public) covers most of the band: 10^-0.4 to 10^-0.7. It is evidence and would never verify.
     The even spread is an assumption: 32.768 kHz is the crystal of every clock, and a device that lets its clock into its own carrier at some kHz of deviation would be taken for a microphone.
+    Therefore TONE_VERIFIES is False: the figures, the tone and the conditions met are reported, no bound is claimed and the level stays CANDIDATE.
 Counted for nothing, because a clock's line has them as well or because no figure can be put on them (the tone's steadiness, the programme beside it, the 25 kHz steps of the carrier, whose tolerance is as wide):
   * constant envelope: <p^2> / <p>^2 at most KURT_MAX within a millisecond (1 for FM, 2 for noise; 1.45 at about 4 dB in 210 kHz). The pilot of a television station stands in the
     station's own noise-like signal and fails here;
@@ -23,7 +23,7 @@ Counted for nothing, because a clock's line has them as well or because no figur
 
 Time: 20 ms (min_duration_s) show the tone from 5 to 10 dB in 200 kHz and do not verify it; so does a stored look of 20 to 30 ms.
 What it cannot tell: whose system it is beyond the tone, a microphone from a cue transmitter (IFB), nor one without a tone. 30.720 kHz has one public source (the filing of FCC ID BEK9E3UH16) and is not
-listed until it has a second. No check exists in the format: VERIFIED is the ceiling. Digital microphones are another thing (proprietary, not built).
+listed until it has a second. No check exists in the format. Digital microphones are another thing (proprietary, not built).
 
 Sources: 47 CFR 74.802, 74.861, 15.236; Shure U2 and UC2 service manuals (tone key: 32.768 kHz crystal; 45 kHz deviation); Lectrosonics IFBR1a data (29.997 kHz, 2 kHz deviation, +-20 kHz),
 UM400 manual (256 tones, 25 to 32 kHz), LT and SMWB data (3 and 5 kHz deviation, +-75 kHz); tuning procedure of FCC ID BEK9E3UH16 (32.768 kHz, 6 kHz deviation), as a search engine quotes it.
@@ -38,6 +38,9 @@ from ...core.types import Level
 from ..base import VERIFY_MAX_LOG10_PFA, Verifier
 
 WAVEFORM_ID = "wireless_mic_uhf"
+
+TONE_VERIFIES = False                 # a tone is measured and reported, the level stays candidate: 10^-4.1 at best holds only if foreign lines are spread evenly, and at 32.768 kHz
+#                                       (every clock's crystal) they are not. Proof on air lifts it here (docs/dev/reports, the wireless-microphone package)
 
 # tone: (name, deviation it may have). 32.768 kHz: makers' figures of 3 to 6 kHz with a quarter on either side; 29.997 kHz: 2 kHz with a quarter
 LISTED = {32768.0: ("32.768 kHz tone key", (2.25e3, 7.5e3)), 29997.0: ("29.997 kHz pilot", (1.5e3, 2.5e3))}
@@ -91,7 +94,7 @@ class WirelessMicVerifier(Verifier):
     centre_rule = "box"
     min_snr_db = 0.0
     min_duration_s = 0.02
-    ceiling = Level.VERIFIED
+    ceiling = Level.VERIFIED if TONE_VERIFIES else Level.CANDIDATE
     signature = ("one supersonic tone at a maker's frequency (32.768, 29.997 kHz; from 25 to 32 kHz it is reported and never verifies) and deviation (1.2 to 9 kHz) on an FM carrier of "
                  "constant envelope that is on all the time")
     false_alarm = ("the worse of two. Noise: n (1 + r / m)^-m, the strongest of n periodogram bins from 24.9 to 33.1 kHz over a floor estimated from m, floored at 1e-12. A line of another origin: the "
@@ -103,6 +106,9 @@ class WirelessMicVerifier(Verifier):
     occupied_hz = 200e3
     rows_native = True
     row_bytes_factor = 12.0
+
+    def bound_events(self, events, search):
+        return super().bound_events(events, search) if TONE_VERIFIES else None
 
     def verify_rows(self, X, fs, rows):
         from ...core.ble.rows import by_length, stack_rows

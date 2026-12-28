@@ -1,11 +1,11 @@
 # Analogue wireless microphones and stereo in-ear monitors (burst of 2026-12-27)
 
-Two ids, both built through all stages; neither can be more than **verified** (analogue sound carries no check), and an analogue microphone seldom is. Both rest on the test transmitter alone: no recording was
+Two ids, both built through all stages; neither can be more than **verified** (analogue sound carries no check), and `wireless_mic_uhf` **stops at candidate for now**. Both rest on the test transmitter alone: no recording was
 opened. CPU only; the device engine has not run.
 
 | id | what is tested | level it reaches | catalogue record |
 |---|---|---|---|
-| `wireless_mic_uhf`, tone at 32.768 or 29.997 kHz | the tone's place and level on a constant-envelope FM carrier that is on all the time | candidate with the tone reported; verified in a strong, long look only | `wireless_mic_uhf` |
+| `wireless_mic_uhf`, tone at 32.768 or 29.997 kHz | the tone's place and level on a constant-envelope FM carrier that is on all the time | candidate with the tone, its deviation and both figures reported (`TONE_VERIFIES = False`) | `wireless_mic_uhf` |
 | `wireless_mic_uhf`, tone elsewhere from 25 to 32 kHz | the same, and a programme beside it | candidate with the tone reported, never more | |
 | `iem_ifb_fm_stereo` | the 19 kHz pilot and the difference signal locked to twice it, outside 87 to 109 MHz | verified; a mono mix is a candidate but in long looks | `iem_ifb_fm_stereo` |
 
@@ -67,9 +67,25 @@ of the 256 tones; it begins at 15.6 kHz now. (2) The pilot's upper limit went fr
 first; 4 of 13 mono mixes then verified at 22 ms and 20 dB on a lock of 10^-0.1 to 10^-0.8; none does now. All three refuse more than before. The tolerances and levels of the table above were set before the
 first run and not moved.
 
+## Why a microphone stops at candidate, and what would lift it
+
+By its own figure a listed tone reaches 10^-4.0 to 10^-4.1, and only if foreign lines are spread evenly. 32.768 kHz is the one frequency where they are not. So `TONE_VERIFIES` in
+`nacw/stage2_verify/waveforms/wireless_mic_uhf.py` is False: the tone, its deviation, the conditions met and both figures are reported, no bound is claimed, and the ceiling is candidate. Setting it
+to True restores the levels of the table below; nothing else changes.
+
+Proof on air that would lift it, all of it from receive-only recordings, the numbers fixed before the first is opened:
+- a hall with microphones known to be on: the same carriers report a listed tone in at least 9 of 10 looks of 0.25 s or more, at 25 dB or more in 200 kHz, on the frequencies the venue has on its list;
+- the same bands at two or more other places and hours without such equipment, and the band of a laboratory full of clocks: no carrier reports a listed tone in at least 100 looks. That measures how often a foreign line sits at 32.768 kHz, which
+  is the figure the even spread stands in for today;
+- the deviation of the tones seen, against the 2.25 to 7.5 kHz taken from makers' figures.
+
+One gap: in file mode a box whose only claim is a microphone's tone still reads "signal", level detected, because the record is of tier C and asks for a strong descriptor. The tone is in the verifier's result
+(`evidence`, and `measurements["supports"]` in the form the squelch-tone package's `cascade._supported` reads), and `decode_attempts` says `wireless_mic_uhf:candidate`. That function acts on a best guess or a tie
+only; to show the tone on such a box it has to take the first record that matched as the guess. Not done here, because that branch changes the same lines.
+
 ## Measurements (test transmitters, NumPy, SNR in 200 kHz)
 
-Verified, of 22 microphones at 32.768 kHz, 8 at 29.997 kHz, 10 with one of the 256 tones; of 16 wide monitors, 11 narrow, 13 mono. In brackets: tone or pilot reported at 10 dB.
+The microphones' rows are with `TONE_VERIFIES` set to True; as delivered they are 0 throughout, and the number in brackets is what is reported. Verified, of 22 microphones at 32.768 kHz, 8 at 29.997 kHz, 10 with one of the 256 tones; of 16 wide monitors, 11 narrow, 13 mono. In brackets: tone or pilot reported at 10 dB.
 
 | window | case | 5 dB | 10 dB | 15 dB | 20 dB | 25 dB | 30 dB |
 |---|---|---|---|---|---|---|---|
@@ -106,8 +122,8 @@ Negatives (NumPy):
   two television verifiers were offered both in the ids' own tests (3 seeds each but `atsc_tv` with the microphone): none taken.
 - `iem_ifb_fm_stereo` and `fm_broadcast` are declared as overlapping in the test transmitter: the multiplex is the same, the band divides them.
 
-Through file mode, 8 MSps, 0.5 s, 20 dB, carriers 1.2 to 2.9 MHz off the look's centre, final code: two microphones with a listed tone and one monitor in boxes of their own are looked up and verified under the right
-names; with carriers under one box the monitor is found on its carrier and the microphones are not looked for.
+Through file mode, 8 MSps, 0.5 s, 20 dB, carriers 1.2 to 2.9 MHz off the look's centre, the monitor in a box of its own is looked up and verified under the right name (two microphones with a listed tone were too, before they
+were stopped at candidate); with carriers under one box the monitor is found on its carrier and the microphones are not looked for.
 
 ## What tells a monitor from a station
 
@@ -133,7 +149,7 @@ The stored looks over 470 to 608 MHz are at 491 MSps: owed.
 
 ## Tests run (NumPy)
 
-On the final code:
+On the code before a microphone was stopped at candidate:
 - the ids' own files, round trip, own evidence, extents, noise, rows alone and in a batch (`test_stage_rows.py` native rows), registry and library: 89 passed, 7 skipped (6 want the GPU);
 - `test_emitters.py`, `test_live_emitters.py`, `test_box_labels.py`, `test_live_names.py`: 91 passed;
 - `test_other_waveforms_fast`: 57 passed.
@@ -145,6 +161,8 @@ On the first form of the bound: all of `test_stage_rows.py`, `test_wf_fm_broadca
 - 902 to 928 MHz: no record asks for these waveforms there. Consumer analogue sets of that band are the catalogue's analogue audio record; adding the band to the microphone record would put
   a new candidate on every continuous ISM box 100 to 300 kHz wide. The verifiers work there if a record names them. 1435 to 1525 MHz and 54 to 88 MHz are in the record.
 - A microphone without a tone, narrow-band VHF microphones (54 kHz) and mono cue links with an unknown tone are not verified.
+- The monitor's lock does not exclude another double-sideband signal at exactly twice the line, with a phase of its own: such a signal on a carrier with a line at 19 kHz agrees with the pilot every other time.
+  No emission of that kind is known in these bands; none was looked for.
 - A fade of 20 dB within a window refuses the carrier ("not on all the time").
 - One of the 256 tones that lies within some Hz of 29.997 or 30.720 kHz is named after the listed tone (their list is not public; 256 in 7 kHz are 27 Hz apart on average).
 - Owed: the whole fast suite; the device tests; the synthetic set (`synth_more` for both ids is not in the record, so that the reviewer's folder of captures stays complete); the time the peak search adds on a television-band look; the

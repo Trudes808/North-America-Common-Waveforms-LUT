@@ -227,8 +227,10 @@ def window_result(ver, limit: float, a: WbfmRows, b: int, line: Line, fc: float,
     ev = [Event(0.0, (a.n + 1) / a.fs, fc + lo, fc + hi, kind="window", window=True, log10_p=max(noise, other))]
     pfa = ver.bound_events(ev, size)
     text += f"; log10 P: noise {noise:.1f}, a line of another origin {other:.1f}"
-    text += "; no check exists" if pfa <= limit else ": not enough to verify"
-    return ver.result(pfa, score=-pfa, evidence=text, measurements=meas, handoff={"carrier_offset_hz": meas["carrier_offset_hz"]}, events=ev, search=size)
+    text += ": reported, not verified" if pfa is None else "; no check exists" if pfa <= limit else ": not enough to verify"
+    if pfa is None:                                       # the waveform claims no bound (it stops at candidate): what was measured counts for the look-up's guess
+        meas["supports"] = {"name": "supersonic tone", "weight": 1.0, "evidence": what}
+    return ver.result(pfa, score=-max(noise, other), evidence=text, measurements=meas, handoff={"carrier_offset_hz": meas["carrier_offset_hz"]}, events=ev, search=size)
 
 
 __all__ = ["CUT_HZ", "Line", "LOG10_FLOOR", "OTHER_MAX", "PROGRAMME_HZ", "WbfmRows", "carrier_fails", "programme_rms", "supersonic_line", "locked_subcarrier", "wbfm_rows", "window_result"]

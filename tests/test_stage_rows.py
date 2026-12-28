@@ -19,6 +19,7 @@ from nacw.core.events import span_event
 from nacw.core.types import Emission, StageRow
 from nacw.pipeline.attribution import Support, attribute
 from nacw.stage2_verify.base import Verifier
+from tests._stages import shows
 
 XPS = [pytest.param(np, id="numpy"), pytest.param("cupy", id="cupy", marks=pytest.mark.gpu)]
 
@@ -145,7 +146,7 @@ def test_native_rows_equal_each_row_alone(xp):
         fs = cuts[0][1]
         X = [xp.asarray(y) for y, _, _ in cuts]
         got = ver.verify_rows(X, fs, _rows(cuts))
-        assert any(r.verified for r in got) and not all(r.verified for r in got)
+        assert any(shows(wid, r) for r in got) and not all(shows(wid, r) for r in got)
         for x, (_, _, fc), r in zip(X, cuts, got):
             _same(ver.verify_iq(x, fs, fc), r, tol=1e-6 if xp is np else 0.1)
 

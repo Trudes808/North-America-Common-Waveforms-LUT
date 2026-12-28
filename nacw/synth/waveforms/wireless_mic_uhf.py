@@ -52,7 +52,7 @@ class WirelessMicSynth(Synth):
     max_f_off_hz = 26e3              # 0.005 % of the carrier (47 CFR 74.861(e)(4))
     max_t_off_s = 0.0                # the carrier is on all the time
     confirm_expected = False
-    verify_min_snr_db = 20.0
+    verify_min_snr_db = 99.0         # a tone is reported, not verified (stage 2, TONE_VERIFIES)
     confirm_min_snr_db = 99.0
 
     def frames(self, rng):

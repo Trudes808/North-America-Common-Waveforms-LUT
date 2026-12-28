@@ -1,4 +1,4 @@
-"""Analogue wireless microphone, stage 3: there is nothing to prove. Analogue sound carries no check, so this waveform stops at VERIFIED by design.
+"""Analogue wireless microphone, stage 3: there is nothing to prove. Analogue sound carries no check, and a tone alone does not verify (stage 2, TONE_VERIFIES): this waveform stops at CANDIDATE.
 
 What is reported is what stage 2 measured of the carrier and of the line above the programme. The programme is not demodulated, returned or kept. `ok` is never True.
 """
@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import time
 
-from ...core.types import DemodResult, Level, Payload
+from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import wireless_mic_uhf as s2
 from ..base import Demodulator, usable_handoff
 
@@ -23,7 +23,7 @@ class WirelessMic(Demodulator):
     oversample = s2.VERIFIER.oversample
     centre_rule = s2.VERIFIER.centre_rule
     min_duration_s = s2.VERIFIER.min_duration_s
-    ceiling = Level.VERIFIED
+    ceiling = s2.VERIFIER.ceiling
     integrity = "none: analogue sound carries no check"
     open_fields = FIELDS
     encryption = "none: analogue (the sound is not demodulated)"
@@ -36,13 +36,15 @@ class WirelessMic(Demodulator):
 
     def demod_iq(self, iq, fs, fc, ver=None):
         t0 = time.time()
-        v = ver if usable_handoff(ver, fc, fs) is not None else s2.VERIFIER.verify_iq(iq, fs, fc)
+        # (a candidate's figures are reused as a verified one's are: usable_handoff takes verified results only)
+        same = ver is not None and bool(ver.events) and (ver.handoff.get("fc_hz"), ver.handoff.get("fs_hz")) == (fc, fs)
+        v = ver if same or usable_handoff(ver, fc, fs) is not None else s2.VERIFIER.verify_iq(iq, fs, fc)
         d = DemodResult(WAVEFORM_ID, attempted=True, events=[], search={"tried": 0})
-        if v.verified:
+        if v.events:                          # the tone and every condition of stage 2, verified or only reported
             d.fields = {k: v.measurements[k] for k in FIELDS}
             d.variant = "analog_FM"
             d.payload, d.encryption, d.depth = Payload.CLEAR, self.encryption, "D1"
-        d.evidence = ("Analogue wireless microphone, " if v.verified else "") + "no check exists in analogue sound: VERIFIED is the ceiling"
+        d.evidence = ("Analogue wireless microphone, " if v.events else "") + "no check exists in analogue sound"
         d.seconds = time.time() - t0
         return d
 
