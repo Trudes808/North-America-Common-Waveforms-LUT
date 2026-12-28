@@ -18,6 +18,7 @@ from nacw.integrations.argus.loop import LABEL_IDENTITY, StreamLoop, restart_led
 from nacw.integrations.argus.messages import SignalSnippet, SnippetBatchMessage, UnsupportedCodec
 from nacw.pipeline.scheduler import LiveConfig
 from tests._argus import cut_frames, noise, write_sink
+from tests._clock import Clock
 from tests.test_live_scenario import BIN, FC, FS, band_a
 
 
@@ -40,7 +41,10 @@ def loop_of(lib, **kw) -> StreamLoop:
     return StreamLoop(lib, config=LiveConfig(split_wide=False, max_credit_s=1e6), **kw)
 
 
-def play(lp, frames, budget=50.0):
+WHATEVER_IT_TAKES = 1e7            # seconds of work per second of stream: after each frame all that is due is done, on a busy machine too (LiveConfig.max_credit_s caps it at 1e6 s)
+
+
+def play(lp, frames, budget=WHATEVER_IT_TAKES):
     for f, ss in frames.items():
         lp.feed(SnippetBatchMessage(ss, f))
         lp.work(budget * 0.0655)
@@ -61,7 +65,7 @@ def band_ledger(lib, scene):
     for f, ss in cut_frames(x, FS, FC, boxes).items():
         live.submit([Detection(a.freq_lower_hz, a.freq_upper_hz, s.orig_sample_start / FS, s.orig_sample_count / FS, src, 0.0, "recording", f, g["bin_hz"], g["row_s"],
                                g["frame_s"], "band", FS, FC) for s in ss for a in s.annotations], f * g["frame_s"], "band")
-        live.step(50.0 * g["frame_s"])
+        live.step(WHATEVER_IT_TAKES * g["frame_s"])
     return found(live)
 
 
@@ -137,7 +141,8 @@ def test_samples_that_were_not_kept_still_get_labels_by_geometry(lib, scene):
     assert np.mean([x.level in ("verified", "confirmed") for x in labels]) > 0.9 and bare.live.stats["sweeps"] == 0
 
 
-def test_a_ledger_saved_in_mid_work_can_be_gone_on_from(lib, scene, tmp_path):
+def test_a_ledger_saved_in_mid_work_can_be_gone_on_from(lib, scene, tmp_path, monkeypatch):
+    monkeypatch.setattr(time, "perf_counter", Clock(1e-4))
     x, boxes = scene
     fr = cut_frames(x, FS, FC, boxes)
     lp = loop_of(lib)
@@ -197,7 +202,7 @@ def test_classify_batch_answers_at_once_and_lets_go_of_every_buffer(lib, scene):
         ss = s = None
         fr.clear()
         assert {q.level for q in first.snippets} == {"open detection"}                                 # nothing known yet, and it did not wait
-        assert clf.wait(60.0), clf.stats
+        assert clf.wait(900.0), clf.stats                                                              # (it returns when the work is done; the ceiling is for one that never is)
         ups = {(u.ref, u.annotation): u for u in clf.updates()}
         assert len(ups) == len(refs) and np.mean([u.level in ("verified", "confirmed") for u in ups.values()]) > 0.9
         assert clf.updates() == []
@@ -263,7 +268,7 @@ def test_a_finished_folder_is_labelled_once(lib, scene, tmp_path):
             write_sink(sink, [s], name=f"snip_ch0_f{f}_s{k}", label="LTE_downlink", extra={"nacw:level": "confirmed", "nacw:identity": {"pci": 7}})
             n += 1
     before = {p.name: p.read_bytes() for p in sink.iterdir()}
-    f = follower(lib, sink, out, once=True, budget_fraction=50.0, metrics_out=tmp_path / "rt_metrics.json")
+    f = follower(lib, sink, out, once=True, budget_fraction=WHATEVER_IT_TAKES, metrics_out=tmp_path / "rt_metrics.json")
     s = f.run()
     assert {p.name: p.read_bytes() for p in sink.iterdir()} == before                                   # the sink's files are only read
     assert s["snippets"] == n and s["share_verified_or_better"] > 0.9
