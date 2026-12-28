@@ -7,6 +7,7 @@
 
 A burst with fewer than 16 check bits net of errors and ways (15 for traffic) does not count. All these codes are linear: a word of zeros passes every one, and a word of ones passes the BCH
 with its parity. Symbols that repeat every one to four symbols are therefore refused before a check is asked (core/fec/iridium.dull), and so is a first word without information.
+Bursts whose code words are the same bits are one check, whatever follows them (2026-12-28): traffic that repeats one link control word stays verified.
 Returned: bursts by kind, satellite and beam numbers of the infrastructure. Never: the pages behind a ring alert, the assignments behind a broadcast, link control words, payload.
 Payload state: clear says that the satellite's own numbers were read; unknown, that a link control word passed and nothing more was looked at. Encryption is not looked at.
 """
@@ -23,6 +24,7 @@ from ...stage2_verify.waveforms import iridium as s2
 from ..base import JOINT_MIN_CHECK_BITS, Demodulator, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
+SYMBOLS = {"ring alert": 48, "broadcast": 35, "traffic": 23}           # what the code covers, from the burst's first symbol behind the unique word
 
 
 def check(x: dict):
@@ -86,7 +88,7 @@ class Iridium(Demodulator):
                 sats[who["satellite"]] += 1
                 beams[who["beam"]] += 1
             noise, word = 27 * math.log10(max(1 - x["rho2"], 1e-12)), s2.log10_word(x["errors"])
-            events.append(span_event(max(x["t0"], 0.0), min(x["t1"], len(iq) / fs), fc + x["f_hz"], s2.WIDTH_HZ, kind, log10_p=max(noise, word), bits=bits, identity=who, group=x["same"],
+            events.append(span_event(max(x["t0"], 0.0), min(x["t1"], len(iq) / fs), fc + x["f_hz"], s2.WIDTH_HZ, kind, log10_p=max(noise, word), bits=bits, identity=who, group=(kind, hash(x["changes"][: SYMBOLS[kind]].tobytes())),
                                      stats={"check_tries": ways}))
         d.events, d.search = events, {"tried": max(tried, 1), "windows": v.search.get("n", 1.0)}
         d.n_tried, d.n_ok = len(hits), len(events)
