@@ -52,16 +52,15 @@ US 4,312,070 also has a flow chart with a generator in hexadecimal. It does not 
 | 80 s of noise, each id | none verified, best bound above 10^-3 |
 | 14 structured sources of the audit, 32 pieces each (448 an id) | none verified |
 | P25 phase 1, P25 simulcast, DMR, NXDN, analogue FM, MDC1200, POCSAG, FLEX, and each other: both ways | none |
-| 39 of the 55 older waveforms shown these two, 2 pieces each | one finding, below |
+| all 55 older waveforms shown these two, 2 pieces each (220 cases) | one finding, below |
 
 **`noaa_weather_radio` verifies on EDACS frames in 4 of 20 pieces**, never confirmed. It needs an EDACS carrier on a weather channel of 162 MHz. It is the limit already declared there for 4-level FSK. The weather verifier was not changed and
 the pair is not in `HARD_LIMITS`: the complete negative set will show it and the reviewer should decide.
 
-The 16 older waveforms not shown these two: ATSC and ATSC 3.0, the aviation pulses, LTE and NR uplinks and the eight Wi-Fi formats.
-
 ## Recordings
 
-Both looks were run on this branch and on the base commit (NumPy, `--measure batch --stages host`).
+Both looks were run on this branch and on the base commit (NumPy, `--measure batch --stages host`). The branch was at `9e0d0f3`: later commits moved the shared code and let a
+wrong flush bit be put right in a Type II word, neither of which touches another waveform. The tables of candidates name the two new ids beside the old ones.
 
 | look | boxes | boxes whose label, level, confidence or annotation changed | new ids |
 |---|---|---|---|
