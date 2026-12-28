@@ -95,7 +95,7 @@ carrier 115 kHz wide at 137.1 or 137.9 MHz, up to 3.4 kHz off. One second is eno
 - `tests/test_wf_meteor_m_lrpt.py` with the received frames, `tests/test_meteor_m_lrpt_scene.py`, library, registry: 63 passed.
 - Every fast test of the suite whose name holds `meteor`, the two files above left out: 33 passed. The negative sets of `meteor_m_lrpt`, slow ones included: 152 passed.
 - Channels, annotations, alternatives: passed. Emitters, live emitters, live order, live names: 71 passed.
-- The negative sets and the live lists ran before the last change (all three channels are tried under a box that touches them); the others ran after it.
+- The emitters and live lists ran while the last change was made (all three channels are tried under a box that touches them); everything else ran after it.
 
 ## Owed
 
