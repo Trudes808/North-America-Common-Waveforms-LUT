@@ -27,7 +27,7 @@ variants:
   - {id: nxdn, suffix: NXDN, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 2400.0, tol: 0.02}]}}
 requires: [bandwidth]
 requires_descriptors: 0            # deliberately coarse catch-all: the band + timing label stands; descriptors add the variant
-waveforms: [p25_phase1, p25_phase1_lsm, p25_phase2_tdma_outbound, dmr, nxdn, lmr_analog_nbfm, mdc1200]
+waveforms: [p25_phase1, p25_phase1_lsm, p25_phase2_tdma_outbound, dmr, nxdn, lmr_analog_nbfm, mdc1200, motorola_type2_control, edacs_control]
 coexist: [mdc1200]                     # signalling bursts inside a voice transmission
 coexist_rare: [mdc1200]
 

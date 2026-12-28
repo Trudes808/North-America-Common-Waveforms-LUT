@@ -147,6 +147,13 @@ And of the burst of 2026-12-27 (LRPT):
 | `meteor_m_lrpt` | whole frames, those with right words, frames of zeros, modulation, symbol rate, the spacecraft number | the frames' content: no picture is decoded |
 | `zwave_lr_912` | frame count, lengths and types, beams, how many networks, whether the payload is a security encapsulation | home and node ids, sequence numbers, noise and power reports, payloads |
 
+And of the trunked control channels:
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `motorola_type2_control` | bit rate, words sent, passed and distinct, words by kind (first of a pair, system status, system number, other), the system's number | talk groups, radio numbers, what a word grants |
+| `edacs_control` | bit rate, messages passed and distinct | everything a message says |
+
 ## Tight boxes
 
 A detector box ends on the detector's cells, joins what lies close together and takes in skirts. What was decoded in it is placed to the symbol. So:

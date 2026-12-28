@@ -479,7 +479,7 @@ waveforms:
       matched_filter: "integrate-and-dump at 3600 bps after FM discrimination"
       known_structure: ["84-bit frame = 8-bit sync + 76 interleaved bits", "deinterleave 76 bits as 19 x 4 (bit i goes to position 1, 20, 39, 58, 2, 21, ...)",
                         "76 bits = 38 information bits each followed by a parity bit p[i] = d[i] xor d[i-1] (single-error-correcting rate 1/2)",
-                        "38 bits = 27 data bits (16-bit address + 1 group flag + 10-bit command) + 10-bit CRC + 1", "data are sent inverted; address XOR 0x33C7 and command XOR 0x32A restore the plain values"]
+                        "38 bits = 27 data bits (16-bit address + 1 group flag + 10-bit command) + 10 check bits of a cyclic (45, 35) code shortened to (37, 27) + a zero flush bit (US 4,312,070)", "the 37 bits are sent XOR the autosynchronisation sequence 0x198703565B (US 5,784,388); the open receivers' inversion with 0x33C7 and 0x32A is its first 16 and its last 10 of 27 bits"]
       measurable: ["bit rate 3600", "0xAC autocorrelation every 84 bits", "system ID and control-channel frequency recur every few seconds"]
     demod:
       chain: "channelize 25 kHz -> FM discriminator -> 3600 bps clock recovery -> slicer -> 0xAC framing (two syncs 84 bits apart) -> deinterleave -> parity error correction -> CRC-10 -> un-XOR -> OSW state machine (1-, 2- and 3-word messages)"
@@ -491,6 +491,10 @@ waveforms:
       complexity: low
     references_impl: ["https://github.com/boatbod/op25 (lib/rx_smartnet.cc, rx_smartnet.h, rx_subchannel.cc; apps/tk_smartnet.py)", "https://github.com/robotastic/trunk-recorder (lib/smartnet)", "https://github.com/DSheirer/sdrtrunk (module/decode/moto)"]
     sources:
+      - {url: "https://patents.google.com/patent/US5784388A", supports: "preamble 0xAC, 84 / 76 / 38 / 37 / 27 bits, interleaving order, autosynchronisation sequence 0x198703565B, parity rule (figs. 2, 6, 8, 12)"}
+      - {url: "https://patents.google.com/patent/US4312070A", supports: "the same coding: cyclic (45, 35) code shortened to (37, 27), autosynchronisation, rate 1/2 parity, interleaving (the generator is not printed; x^10+x^6+x^3+x+1 is the one of the three possible ones that the open receivers' CRC constants are)"}
+      - {url: "https://patents.google.com/patent/US4692945A", supports: "27 bits to 84, 3600 bit/s, 0x308 the first word of a pair"}
+      - {url: "https://patents.google.com/patent/US5239680A", supports: "0x3C0 system status; 0x308 then 0x30B with opcode 001010: the 16-bit system number, about every three seconds"}
       - {url: "https://github.com/boatbod/op25 (lib/rx_smartnet.h, rx_smartnet.cc, frame_sync_magics.h)", supports: "sync 0xAC (8 bits), frame 84 bits, payload 76, data 27, CRC 10, XOR masks 0x33C7 / 0x32A, deinterleave order, parity rule, CRC constants, sub-channel sync 0x08 (5 bits)"}
       - {url: "https://github.com/boatbod/op25 (apps/multi_rx.py)", supports: "3600 bps FSK demodulator type"}
     unverified: ["deviation_hz", "emission_designator", "channel.bandwidth_khz", "status-bit meaning for encryption", "prevalence", "sub-audible rate 150 bps"]
@@ -537,6 +541,9 @@ waveforms:
       complexity: low
     references_impl: ["https://github.com/lwvmobile/dsd-fme (src/edacs-fme.c, provoice.c)", "https://github.com/DSheirer/sdrtrunk (module/decode/edacs)"]
     sources:
+      - {url: "https://patents.google.com/patent/US5864762A", supports: "30 ms frame: dotting, Barker word, two messages of 40 bits (12 of them BCH), each three times with the middle one inverted"}
+      - {url: "https://patents.google.com/patent/US7546135B2", supports: "288 bits at 9600 baud; 16 dotting + (5 dotting + 11-bit Barker word) + 16 dotting = 0x555557125555; two of three vote; a 12-bit pattern may be added to the BCH bits"}
+      - {url: "https://patents.google.com/patent/US4939746A", supports: "16 dotting + 16 Barker + 16 dotting"}
       - {url: "https://github.com/lwvmobile/dsd-fme (include/dsd.h, src/edacs-fme.c)", supports: "EDACS_SYNC string (= 0x555557125555), 288-bit frame with 240 payload bits, two 40-bit messages x 3 copies with middle inverted, 28 data + 12 BCH, generator 0x1539, ESK mask 0xA0, ProVoice sync strings"}
     unverified: ["deviation_hz", "emission_designator", "prevalence", "encryption call-type flag", "min_snr_db"]
     notes: ""

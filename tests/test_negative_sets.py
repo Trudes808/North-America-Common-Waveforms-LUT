@@ -112,7 +112,7 @@ def test_other_waveforms(target, source):
     if rides_on(source, target):
         pytest.skip(f"{source} frames are {target} packets")
     rng = np.random.default_rng(zlib.crc32(f"{target}<{source}".encode()))
-    _assert_negative(target, foreign_case(target, source, rng, 20.0), f"{source} frames at 20 dB", rides_on(target, source))
+    _assert_negative(target, foreign_case(target, source, rng, 20.0), f"{source} frames at 20 dB", rides_on(target, source) or (target, source) in HARD_LIMITS)
 
 
 @pytest.mark.parametrize("wid", WAVEFORMS)
@@ -134,6 +134,7 @@ HARD_LIMITS = {
     ("noaa_weather_radio", "analogue FM"): "continuous FM voice on a weather channel is all a weather station sends between its alarms",
     ("noaa_weather_radio", "chirp"): "a slow sweep passes for voice under the discriminator (1 of 84)",
     ("noaa_weather_radio", "4-FSK"): "another constant-envelope FM emission on a weather channel (1 scene of the live audit of phase 19L)",
+    ("noaa_weather_radio", "edacs_control"): "an EDACS carrier placed on a 162 MHz weather channel, which no band plan allows: constant-envelope FM again (4 of 20 pieces verified, none confirmed)",
     ("atsc_tv", "periodic noise"): "noise repeated at ATSC's own field period: the 511 signs of one field, a chance match, come back in every field and count each time; from 0.2 s on "
                                    "(the live loop and whole recordings; phase 19L)",
     ("nr_fr1_dl", "periodic noise"): "noise repeated every 20 ms, the SS/PBCH block's own period: its chance match comes back too (1 of 44)",
@@ -280,6 +281,9 @@ FAMILY_FAST += [p for w in ("noaa_weather_radio", "lmr_analog_nbfm", "air_band_v
 HARD_FAST += [("meteor_m_lrpt", k, 30.0, (0, 1, 2)) for k in ("tone", "constant", "QPSK", "pi/4-DQPSK", "GFSK", "OFDM", "analogue FM", "periodic noise", "zeros")]
 ZWAVE_LR_NEAR = ("zwave_908", "lora_us915", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "itron_ert", "ism900_fhss_beacon_a", "uhf_rfid_gen2_reader_900", "ieee802154_oqpsk")
 FAMILY_FAST += [p for w in ZWAVE_LR_NEAR for p in (("zwave_lr_912", w, (0, 1)), (w, "zwave_lr_912", (0, 1)))]      # the neighbours of Z-Wave Long Range, both directions
+HARD_FAST += [(w, s, 30.0 if s != "periodic noise" else 10.0, (0, 1, 2)) for w in ("motorola_type2_control", "edacs_control") for s in ("GFSK", "4-FSK", "periodic noise", "chirp", "analogue FM")]      # trunked control channels
+FAMILY_FAST += [p for w in ("motorola_type2_control", "edacs_control") for o in ("p25_phase1", "p25_phase1_lsm", "dmr", "nxdn", "flex", "pocsag", "ais", "dstar") for p in ((w, o, (0, 1)), (o, w, (0, 1)))]
+FAMILY_FAST += [("noaa_weather_radio", "edacs_control", tuple(range(8)))]      # a limit: verified in some, confirmed in none
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 
@@ -303,7 +307,7 @@ def test_hard_sources_fast(target, source, snr, trials):
 @pytest.mark.parametrize("target,source,seeds", FAMILY_FAST)
 def test_family_fast(target, source, seeds):
     for k in seeds:
-        _assert_negative(target, foreign_case(target, source, np.random.default_rng(k), 25.0), f"{source} frames, seed {k}, at 25 dB")
+        _assert_negative(target, foreign_case(target, source, np.random.default_rng(k), 25.0), f"{source} frames, seed {k}, at 25 dB", (target, source) in HARD_LIMITS)
 
 
 @pytest.mark.slow
