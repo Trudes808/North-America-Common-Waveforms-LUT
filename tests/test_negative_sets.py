@@ -184,6 +184,9 @@ HARD_FAST = [
     ("dji_lightbridge_link", "periodic noise", 10.0, (0, 1, 2)), ("dji_lightbridge_link", "GFSK", 30.0, (0, 1)), ("dji_lightbridge_link", "spur comb", 30.0, (0, 1)),
     ("dji_lightbridge_uplink", "GFSK", 30.0, (0, 1, 2)), ("dji_lightbridge_uplink", "periodic noise", 10.0, (0, 1, 2)), ("dji_lightbridge_uplink", "tone", 30.0, (0, 1)), ("dji_lightbridge_uplink", "spur comb", 30.0, (0, 1)),
     ("dji_lightbridge_uplink", "constant", 10.0, (0, 1)), ("expresslrs_2g4", "chirp", 30.0, (0, 1, 2)), ("analog_video_fpv", "chirp", 30.0, (0, 1, 7)), ("analog_video_fpv", "chirp", 20.0, (7, 11)), ("expresslrs_900", "chirp", 30.0, (0, 1, 2)), ("expresslrs_2g4", "periodic noise", 10.0, (0, 1)),
+    # navigation aids of 108 to 118 MHz: other amplitude modulation, lines, repetition
+    ("vor", "AM", 30.0, (0, 1, 2)), ("vor", "tone", 30.0, (0, 1, 2)), ("vor", "spur comb", 30.0, (0, 1, 2)), ("vor", "chirp", 30.0, (0, 1, 2)), ("vor", "OOK", 30.0, (0, 1, 2)), ("vor", "analogue FM", 30.0, (0, 1, 2)), ("vor", "periodic noise", 10.0, (0, 1, 2)),
+    ("ils_localizer", "AM", 30.0, (0, 1, 2)), ("ils_localizer", "tone", 30.0, (0, 1, 2)), ("ils_localizer", "spur comb", 30.0, (0, 1, 2)), ("ils_localizer", "chirp", 30.0, (0, 1, 2)), ("ils_localizer", "OOK", 30.0, (0, 1, 2)), ("ils_localizer", "analogue FM", 30.0, (0, 1, 2)), ("ils_localizer", "periodic noise", 10.0, (0, 1, 2)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -237,7 +240,16 @@ FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81
                ("dji_lightbridge_uplink", "dji_lightbridge_link", (0, 1, 2)), ("dji_lightbridge_uplink", "dji_ocusync_uplink", (0, 1)), ("dji_lightbridge_uplink", "ieee802154_oqpsk", (0, 1)), ("dji_lightbridge_uplink", "lte_ul", (0,)),
                ("wifi_ofdm_5mhz", "wifi_ofdm_80211ag", (0, 1)), ("wifi_ofdm_80211ag", "wifi_ofdm_5mhz", (0, 1)), ("wifi_ofdm_5mhz", "dji_ocusync_uplink", (0,)), ("expresslrs_2g4", "bluetooth_classic", (0,)), ("expresslrs_2g4", "lora_us915", (0, 1)),
                ("expresslrs_900", "lora_us915", (0, 1, 2)), ("lora_us915", "expresslrs_2g4", (0, 1)), ("lte_downlink", "dji_ocusync_link", (0, 1)), ("lte_ul", "dji_ocusync_uplink", (0, 1)), ("nr_fr1_dl", "dji_ocusync_link", (0,)), ("nr_ul", "dji_ocusync_uplink", (0,)),
-               ("wifi_ofdm_80211ag", "dji_ocusync_link", (0,)), ("bluetooth_classic", "dji_ocusync_uplink", (0,)), ("ieee802154_oqpsk", "dji_lightbridge_uplink", (0,)), ("bluetooth_le", "dji_lightbridge_uplink", (0,)), ("nbiot", "dji_ocusync_uplink", (0,))]
+               ("wifi_ofdm_80211ag", "dji_ocusync_link", (0,)), ("bluetooth_classic", "dji_ocusync_uplink", (0,)), ("ieee802154_oqpsk", "dji_lightbridge_uplink", (0,)), ("bluetooth_le", "dji_lightbridge_uplink", (0,)), ("nbiot", "dji_ocusync_uplink", (0,)),
+               # the navigation aids of 108 to 118 MHz between themselves and beside their neighbours, both ways. A third of both carry speech: seeds 1, 3, 6, 7 of the VOR and 0, 1, 5, 6, 7 of the
+               # localizer verified as air-band voice before it asked whose navigation tones are on the carrier
+               ("vor", "ils_localizer", (0, 1, 2)), ("vor", "air_band_voice", (0, 1)), ("air_band_voice", "vor", (0, 1, 3, 6, 7)), ("vor", "fm_broadcast", (0, 1)),
+               ("fm_broadcast", "vor", (0, 1)), ("vor", "hd_radio_fm", (0, 1)), ("hd_radio_fm", "vor", (0, 1)), ("vor", "noaa_weather_radio", (0, 1)),
+               ("noaa_weather_radio", "vor", (0, 1)), ("vor", "acars_vhf", (0, 1)), ("acars_vhf", "vor", (0, 1)), ("vor", "vdl2_136975", (0, 1)),
+               ("vdl2_136975", "vor", (0, 1)), ("ils_localizer", "vor", (0, 1, 2)), ("ils_localizer", "air_band_voice", (0, 1)), ("air_band_voice", "ils_localizer", (0, 1, 5, 6, 7)),
+               ("ils_localizer", "fm_broadcast", (0, 1)), ("fm_broadcast", "ils_localizer", (0, 1)), ("ils_localizer", "hd_radio_fm", (0, 1)), ("hd_radio_fm", "ils_localizer", (0, 1)),
+               ("ils_localizer", "noaa_weather_radio", (0, 1)), ("noaa_weather_radio", "ils_localizer", (0, 1)), ("ils_localizer", "acars_vhf", (0, 1)), ("acars_vhf", "ils_localizer", (0, 1)),
+               ("ils_localizer", "vdl2_136975", (0, 1)), ("vdl2_136975", "ils_localizer", (0, 1))]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 

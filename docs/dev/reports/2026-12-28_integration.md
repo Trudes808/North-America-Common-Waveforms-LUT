@@ -35,3 +35,8 @@ Commit trailer: `Claude Code` (this session's own attribution rule), not the lin
 
 ## Merges
 
+| branch | head | conflicts and how each was resolved | tests on NumPy |
+|---|---|---|---|
+| `wave3j-uas` | `5976b8b` | lists: both kept. `emitters._pulsed`: 3H's oven clause first, then 3J's `channels_at_once` / `_answering` / `same_within_hz`; 3H's `hasattr(frames_together)` guard kept. `lora_us915.py`: 3J's move of the search to `core/dsp/lora_search.py` taken; 21T's `extent` kept in the verifier and its `emission=` applied in the moved `packet_events`. `bluetooth_le.yaml`: one `coexist` and one `synth_more` list of both. Three pinned CSV: see "Pins". | TESTS:wave3j-uas |
+| `wave3j-uas` extents | commit `0090739` | 13 `extent` lines by its report's table; `wifi_ofdm_5mhz.put_back` now stretches `Event.emission` as it stretches the event (its burst lay at a quarter of its time) | test_tighten 88 passed |
+| `burst-vor-ils` | `bb737e2` | ANNOTATIONS, PLAN, emitters `BAND`, test_narrowband_rows, test_negative_sets: lists, both kept | TESTS:burst-vor-ils |

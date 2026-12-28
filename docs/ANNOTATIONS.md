@@ -130,6 +130,13 @@ And of wave 3H:
 | `bluetooth_le_ext_adv` | channel, PHYs and coding, kinds of PDU, which header fields are present, octets of advertising data, the numbers of the AD types | advertiser addresses, set identifiers, names, the data |
 | `microwave_oven` | kind of supply, on-time, mains frequency, how far the carrier moves, its centre, on-periods | there is nothing else in it |
 
+And of the VHF navigation aids (2026-12-27):
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `vor` | channel, carrier offset, subcarrier frequency, deviation ratio and depth; the station's Morse letters from a cut of about 15 s | the phase between the two 30 Hz modulations (the receiver's bearing), speech |
+| `ils_localizer` | channel, carrier offset, depth of the two tones together, one or two carriers; the Morse letters from a cut of about 16 s | the difference of the two depths (the receiver's side of the course), speech |
+
 ## Tight boxes
 
 A detector box ends on the detector's cells, joins what lies close together and takes in skirts. What was decoded in it is placed to the symbol. So:
