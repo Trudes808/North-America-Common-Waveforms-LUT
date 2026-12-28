@@ -13,7 +13,8 @@ confirmed Bluetooth channels were lost because the search that had found them wa
   * Once one of them is verified on a channel, it is there like any other: the boxes that hold its packets are its boxes, and a box that could mean that channel admits it (`_with_found`).
   * A snippet holds its own packet only: nothing can be searched beside it, and its ladder tries every waveform of its records (`_library_of`).
 
-A record's `coexist:` waveforms are not concerned: they are probed on entries that settled, each into an entry of its own (scheduler._sibling)."""
+A record's `coexist:` waveforms are not concerned: they are probed on entries that settled, each into an entry of its own (scheduler._sibling). Those marked `coexist_rare:` are looked for here
+as well, as file mode does (emitters._pulsed): Bluetooth's extended advertising is mostly on channels where nothing else of its record settles."""
 from __future__ import annotations
 
 import math
@@ -40,9 +41,10 @@ def split(library: dict, waited=()) -> tuple[dict, dict]:
     entries = []
     for e in library.get("entries", []):
         ws = [w for w in e.get("waveforms") or [] if is_beside(w, waited)]
-        if ws and e.get("kind") != "cross_track":
-            for w in ws:
-                beside.setdefault(w, []).append(e)
+        cross = e.get("kind") == "cross_track"
+        for w in dict.fromkeys(ws + [w for w in e.get("coexist_rare") or [] if is_beside(w, waited)]) if not cross else ():
+            beside.setdefault(w, []).append(e)
+        if ws and not cross:
             e = {k: v for k, v in e.items() if k != "waveforms"} | ({"waveforms": left} if (left := [w for w in e["waveforms"] if w not in ws]) else {})
         entries.append(e)
     return (dict(library, entries=entries), beside) if beside else (library, {})
@@ -89,7 +91,7 @@ class LiveBeside:
             s = self._asides[key] = Sighting()
             em = Emission(source=_Rate(rate, fcc), f_lo=d.f_lo, f_hi=d.f_hi)
             for m in S.decide_v2(self._box_track(d, 2.0 ** (0.5 * q)), {}, {}, lib, self.cfg.margin)[1]:
-                for w in m.entry.get("waveforms") or [] if m.conf >= MIN_CONF else ():
+                for w in [*(m.entry.get("waveforms") or []), *(m.entry.get("coexist_rare") or [])] if m.conf >= MIN_CONF else ():
                     if w not in self._beside or w in s.records:      # (the best record first)
                         continue
                     ver = registry.verifier(w)
@@ -129,6 +131,16 @@ class LiveBeside:
         """The windows of its searches: none shorter than its verifier needs, and none twice."""
         least = 1.5 * float(getattr(registry.verifier(w), "min_duration_s", 0.0) or 0.0)
         return ws if ws[0] >= least else (least, *(x for x in ws if x >= 1.5 * least))
+
+    def _beside_half(self, w: str, fc: float, half: float, src) -> float:
+        """Half the width of the box a search hands to the stages: `half`, or as much as makes the verifier name the channel it is about (some ask that a box cover their channel)."""
+        from .intake import _Rate
+        ver = registry.verifier(w)
+        for h in (half, 0.25 * ver.bandwidth_hz, 0.45 * ver.bandwidth_hz, 0.6 * ver.bandwidth_hz):
+            fs = ver.centres(Emission(source=_Rate(src.rate, src.fc), f_lo=fc - h, f_hi=fc + h)) if h >= half else []
+            if len(fs) and abs(float(fs[0]) - fc) < 1.0:
+                return h
+        return half
 
     # ------------------------------------------------------------------ the queue
     def _beside_next(self) -> list[tuple]:

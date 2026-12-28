@@ -465,6 +465,8 @@ class Intake:
         if not jobs:
             return 0
         half = min(0.25 * float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 1e6), 0.25e6)
+        if w in self._beside:
+            half = self._beside_half(w, jobs[0][0].fc, half, jobs[0][1])
         ems = [Emission(source=view, f_lo=c.fc - half, f_hi=c.fc + half, snr_db=None) for c, view, _ in jobs]
         t0 = time.perf_counter()
         acc = self._accumulates(w, self._chan[keys[0]].last)

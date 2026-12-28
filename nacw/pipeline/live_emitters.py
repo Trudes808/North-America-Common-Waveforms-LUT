@@ -53,7 +53,7 @@ WINDOWS = {"iridium": (0.25, 1.0), "fm_broadcast": (0.25, 0.5, 1.0), "atsc_tv": 
            "dmr": (0.25, 0.5, 1.0), "nxdn": (0.25, 0.5, 1.0), "p25_phase1_lsm": (0.25, 0.5, 1.0), "ysf_c4fm": (0.25, 0.5, 1.0),
            "dstar": (0.5, 1.0), "aprs_ax25_1200": (0.5, 1.0), "packet_9600_g3ruh": (0.25, 1.0), "ais": (0.25, 1.0), "lmr_analog_nbfm": (0.75, 1.0), "p25_phase2_tdma_outbound": (0.25, 0.5, 1.0),
            "acars_vhf": (0.5, 1.0), "vdl2_136975": (0.5, 1.0), "air_band_voice": (0.5, 1.0), "vor": (0.1, 0.5), "ils_localizer": (0.25, 1.0), "flex": (0.25, 1.0), "pocsag": (0.25, 1.0), "vhf_dsc_ch70": (1.0,), "lte_downlink": (0.06, 0.15, 0.5, 1.0), "nr_fr1_dl": (0.105, 0.105), "cv2x_pc5": (0.12, 0.45)}
-WINDOWS.update(radiosonde_rs41=(0.5, 1.0), radiosonde_dfm=(0.5, 1.0), radiosonde_imet4=(0.5, 1.0), radiosonde_lms6=(0.5, 1.0))      # one frame or pair of packets a second
+WINDOWS.update(radiosonde_rs41=(0.5, 1.6), radiosonde_dfm=(0.5, 1.6), radiosonde_imet4=(0.5, 1.6), radiosonde_lms6=(0.5, 1.6))      # one frame or pair of packets a second, 0.53 s long: 1.6 s hold a whole one from any instant
 WINDOWS["meteor_m_lrpt"] = (0.25, 1.0)                     # 228 ms hold a whole frame from any instant; frames of zeros confirm nothing
 UNFOUND_LOOKS = {"lte_downlink": 2}                       # its search reads 0.1 s whatever the window (the MIB of a held carrier reads all of it)
 ONE_BY_ONE = ("nr_fr1_dl",)                               # a batch saves nothing per window, and a cell found makes its neighbours pointless

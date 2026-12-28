@@ -34,16 +34,41 @@ def without(library: dict, drop) -> dict:
     return lib
 
 
+def noise(rng, n: int, power: float) -> np.ndarray:
+    return (rng.standard_normal(2 * n, dtype=np.float32) * np.float32(math.sqrt(0.5 * power))).view(np.complex64)
+
+
 def ranges_of(library: dict, w: str) -> list[tuple]:
     return [tuple(r) for e in library["entries"] if w in (e.get("waveforms") or []) + (e.get("coexist") or []) for r in e.get("freq_ranges_hz", [])]
 
 
-def transmitter(w: str, rng, dur: float) -> tuple:
-    """(samples at its own rate, that rate, width, [(start, length)] of its bursts or None, centre) of `dur` seconds of the waveform's test transmitter, repeated where its case is shorter."""
+def transmitter(library: dict, w: str, rng, dur: float) -> tuple:
+    """(samples at its own rate, that rate, width, [(start, length)] of its bursts or None, centre) of the waveform's test transmitter as its record's `synth_more` sets it: one case, again
+    and again for `dur` seconds. A case its own stages do not verify (some draws of a transmitter that has many are not meant to) is drawn again."""
     from nacw.core import registry
-    from nacw.synth.scenes import r_transmitter
-    x, fs, bw, spans, p = r_transmitter(None, None, {"waveform": w}, rng, dur)
-    f = float(p.get("f_center_hz") or registry.synth(w).fc_hz)
+    from nacw.core.capture import SnippetSource
+    from nacw.core.types import Emission
+    from nacw.pipeline.cascade import run_stages
+    sy = copy.copy(registry.synth(w))
+    syn = next((s for e in library["entries"] for s in e.get("synth_more") or [] if s.get("waveform") == w), {})
+    if syn.get("mode"):
+        sy.mode = syn["mode"]
+    for _ in range(6):
+        if hasattr(sy, "draw_mode") and not syn.get("mode"):
+            sy.draw_mode(rng)
+        x = np.asarray(sy.frames(rng)[0], dtype=np.complex64)
+        v, _d = run_stages(w, Emission(source=SnippetSource(x + noise(rng, len(x), 1e-3), sy.fs, sy.fc_hz), f_lo=sy.fc_hz - 0.5 * sy.bw_hz, f_hi=sy.fc_hz + 0.5 * sy.bw_hz, snr_db=25.0))
+        if v is not None and v.verified:
+            break
+    fs, bw, f = float(sy.fs), float(syn.get("bw_hz", sy.bw_hz)), float(syn.get("f_center_hz") or sy.fc_hz)
+    on = np.flatnonzero(np.diff(np.concatenate([[0], (np.abs(x) > 0).astype(np.int8), [0]])))
+    bursts: list = []
+    for a, b in zip(on[::2], on[1::2]):
+        if bursts and a - bursts[-1][1] < 0.1e-3 * fs:
+            bursts[-1][1] = b
+        else:
+            bursts.append([a, b])
+    spans = None if sum(b - a for a, b in bursts) > 0.95 * len(x) else [(a / fs, (b - a) / fs) for a, b in bursts]
     n, one = int(dur * fs), max(len(x), 1)
     if one < 0.95 * n:
         k = -(-n // one)
@@ -62,7 +87,7 @@ def scene(library: dict, w: str, seconds: float = 1.6, present: bool = True, snr
     from nacw.synth.waveforms._base import on_power, resample_complex
     from tools.audit_live_labels import channels_in
     rng = np.random.default_rng([11, zlib.crc32(w.encode())])
-    own = transmitter(w, rng, seconds)
+    own = transmitter(library, w, rng, seconds)
     need = max(2.4 * own[2], 1.25 * float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 0.0) + own[2])
     rate = next((r for r in RATES if r >= need), RATES[-1])
     fc = own[4] + (0.13 * rate if need < 0.6 * rate else 0.03 * rate)
@@ -84,12 +109,12 @@ def scene(library: dict, w: str, seconds: float = 1.6, present: bool = True, snr
             fs_ = []
         if not fs_:
             continue
-        part = transmitter(u, rng2, seconds)
+        part = transmitter(library, u, rng2, seconds)
         parts.append((u, (*part[:4], fs_[0])))
         taken.append((fs_[0], part[2]))
         chosen.append((u, fs_[0]))
     n = int(seconds * rate)
-    x = (rng2.standard_normal(2 * n, dtype=np.float32)).view(np.complex64) * np.float32(math.sqrt(0.5))
+    x = noise(rng2, n, 1.0)
     geo = frame_geometry(rate)
     bin_hz, row, FS = geo["bin_hz"], geo["row_s"], int(geo["frame_samples"])
     frame_s = FS / rate

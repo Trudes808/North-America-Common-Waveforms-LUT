@@ -409,11 +409,12 @@ def test_which_waveforms_are_looked_for_beside_the_boxes(library):
     from nacw.pipeline import beside
     lib, aside = beside.split(library)
     from nacw.pipeline.live_emitters import EMIT
-    listed = {w for e in library["entries"] if e.get("kind") != "cross_track" for w in e.get("waveforms") or []}
+    listed = {w for e in library["entries"] if e.get("kind") != "cross_track" for w in [*(e.get("waveforms") or []), *(e.get("coexist_rare") or [])]}
     assert set(aside) == listed - beside.WAITED - set(EMIT) >= {"nordic_esb_2g4_gfsk", "microwave_oven", "expresslrs_2g4", "gps_l1_ca"} and lib is not library
     assert {w for e in lib["entries"] for w in e.get("waveforms") or []} == {w for e in library["entries"] for w in e.get("waveforms") or []} - set(aside)
+    assert "bluetooth_le_ext_adv" in aside
     assert [e.get("coexist") for e in lib["entries"]] == [e.get("coexist") for e in library["entries"]]
-    assert beside.split(lib) == (lib, {}) and "microwave_oven" not in beside.split(library, ("microwave_oven",))[1]
+    assert beside.split(lib)[1].keys() == {"bluetooth_le_ext_adv"} and "microwave_oven" not in beside.split(library, ("microwave_oven",))[1]
     assert set(LiveConfig().sweep_waveforms) <= beside.WAITED and all(registry.verifier(w) is not None for w in beside.WAITED)
     live = LiveClassifier(library)
     assert live._windows_of("microwave_oven") == pytest.approx((0.15, 0.4)) and live._windows_of("nordic_esb_2g4_gfsk") == LiveConfig().sweep_windows_s
