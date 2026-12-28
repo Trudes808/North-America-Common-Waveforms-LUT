@@ -78,6 +78,31 @@ def transmitter(library: dict, w: str, rng, dur: float) -> tuple:
     return x, fs, bw, spans, f
 
 
+def channels_of(library: dict, w: str, fc: float, half: float, rng) -> list[float]:
+    """The channels of a waveform within `half` of fc, in no order: those its verifier names in its records' bands."""
+    from nacw.core import registry
+    from nacw.core.types import Emission
+    from nacw.pipeline.intake import _Rate
+    sy, ver, out = registry.synth(w), registry.verifier(w), set()
+    if getattr(sy, "channels_hz", None):
+        out = {float(f) for f in sy.channels_hz}
+    else:
+        for e in library["entries"]:
+            if w not in (e.get("waveforms") or []) + (e.get("coexist") or []):
+                continue
+            r = e.get("raster") or {}
+            step, off = float(r.get("spacing_hz") or max(sy.bw_hz, 25e3)), float(r.get("offset_hz") or 0.0)
+            for lo, hi in e.get("freq_ranges_hz", []):
+                a, b = max(lo + 0.5 * sy.bw_hz, fc - half), min(hi - 0.5 * sy.bw_hz, fc + half)
+                k = np.arange(math.ceil((a - off) / step), math.floor((b - off) / step) + 1) if b >= a else []
+                for i in rng.permutation(len(k))[:40]:
+                    f = off + float(k[i]) * step
+                    cs = ver.centres(Emission(source=_Rate(2.5 * half, fc), f_lo=f - 0.5 * sy.bw_hz, f_hi=f + 0.5 * sy.bw_hz)) if ver is not None else [f]
+                    out |= {float(cs[0])} if len(cs) else set()
+    got = sorted(f for f in out if abs(f - fc) <= half and any(a <= f <= b for a, b in ranges_of(library, w)))
+    return [got[i] for i in rng.permutation(len(got))]
+
+
 def scene(library: dict, w: str, seconds: float = 1.6, present: bool = True, snr_db: float = 25.0, usual: int = 3) -> dict:
     """A capture for audit_live_labels.run_plugin: {rate, fc, regions, geometry, n, x, usual: [(waveform, centre)], at: the waveform's centre}."""
     from nacw.core import registry
@@ -85,12 +110,12 @@ def scene(library: dict, w: str, seconds: float = 1.6, present: bool = True, snr
     from nacw.integrations.argus.geometry import frame_geometry
     from nacw.pipeline.beside import WAITED
     from nacw.synth.waveforms._base import on_power, resample_complex
-    from tools.audit_live_labels import channels_in
     rng = np.random.default_rng([11, zlib.crc32(w.encode())])
     own = transmitter(library, w, rng, seconds)
     need = max(2.4 * own[2], 1.25 * float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 0.0) + own[2])
     rate = next((r for r in RATES if r >= need), RATES[-1])
-    fc = own[4] + (0.13 * rate if need < 0.6 * rate else 0.03 * rate)
+    has = lambda at: {u for u in WAITED if registry.synth(u) is not None and registry.synth(u).bw_hz < 0.7 * rate and any(a < at + 0.42 * rate and b > at - 0.42 * rate for a, b in ranges_of(library, u))}      # noqa: E731
+    fc = max((own[4] + x * rate for x in ((0.13, -0.13, 0.35, -0.35) if need < 0.6 * rate else (0.03,)) if abs(x) * rate + 0.5 * own[2] < 0.45 * rate), key=lambda at: len(has(at)))
     parts, taken = [(w, own)] if present else [], [(own[4], own[2])]
     mine = ranges_of(library, w)
     cands = [u for u in sorted(WAITED) if any(a < fc + 0.4 * rate and b > fc - 0.4 * rate for a, b in ranges_of(library, u)) and registry.synth(u) is not None]
@@ -102,11 +127,7 @@ def scene(library: dict, w: str, seconds: float = 1.6, present: bool = True, snr
         sy = registry.synth(u)
         if sy.bw_hz > 0.7 * rate:
             continue
-        try:
-            fs_ = [f for f in channels_in(u, fc, rate, sy.fc_hz, rng2) if abs(f - fc) < 0.45 * rate - 0.5 * sy.bw_hz and any(a <= f <= b for a, b in ranges_of(library, u))
-                   and all(abs(f - g) > 0.6 * (sy.bw_hz + bw) for g, bw in taken)]
-        except Exception:  # noqa: BLE001  (a waveform the audit has no band of)
-            fs_ = []
+        fs_ = [f for f in channels_of(library, u, fc, 0.45 * rate - 0.5 * sy.bw_hz, rng2) if all(abs(f - g) > 0.6 * (sy.bw_hz + bw) for g, bw in taken)]
         if not fs_:
             continue
         part = transmitter(library, u, rng2, seconds)
@@ -189,6 +210,9 @@ def main(argv=None) -> int:
         except Exception as ex:  # noqa: BLE001
             print(f"{w}: no stream ({type(ex).__name__}: {str(ex)[:120]})", flush=True)
             bad += 1
+            continue
+        if not cap["regions"]:
+            print(f"{w}: no usual signal in its band", flush=True)
             continue
         where = f"{w}: {cap['fc'] / 1e6:.2f} MHz, {cap['rate'] / 1e6:g} MSps, usual {[f'{u} {f / 1e6:.3f}' for u, f in cap['usual']]}"
         for m in a.modes:
