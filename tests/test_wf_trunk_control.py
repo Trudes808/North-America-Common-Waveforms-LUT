@@ -228,3 +228,23 @@ def test_carriers_tones_and_dotting(wid):
     for name, x in kinds.items():
         for snr in (10.0, 30.0):
             assert not v.verify_iq(add_noise(x.astype(np.complex64), s.fs, s.bw_hz, snr, rng), s.fs, 0.0).verified, name
+
+
+# ------------------------------------------------------------------------------------------------ a look
+def test_a_look_names_both_beside_their_neighbours(tmp_path):
+    """File mode over half a second of 20 MSps: each control channel confirmed at its own place and named, the neighbours as before, nothing taken for another."""
+    import csv
+
+    from nacw.cli import main
+    from tools import wave3c_scene
+    scene = [(TYPE2, 855.2375e6, None), (EDACS, 857.4375e6, None), ("p25_phase1", 852.0125e6, None), ("dmr", 853.8625e6, None), ("lmr_analog_nbfm", 859.9625e6, None)]
+    wave3c_scene.build(tmp_path / "x", 20e6, 861.3e6, 1.0, 22.0, scene=scene, name="trunk_scene")
+    main(["classify", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
+    rows = list(csv.DictReader(open(tmp_path / "r" / "lut_boxes.csv")))
+    mid = lambda r: 0.5 * (float(r["f_lo_hz"]) + float(r["f_hi_hz"]))
+    for w, f, name in ((TYPE2, 855.2375e6, "/SmartNet"), (EDACS, 857.4375e6, "/EDACS")):
+        here = [r for r in rows if abs(mid(r) - f) < 3e4]
+        assert here and all(r["waveform"] == w and r["level"] == "confirmed" and name in r["label"] for r in here), [(r["label"], r["level"], r["waveform"]) for r in here]
+    for r in rows:
+        if r["level"] in ("verified", "confirmed"):
+            assert any(r["waveform"] == w and abs(mid(r) - f) < 0.1e6 for w, f, _ in scene), (r["label"], r["waveform"], mid(r))
