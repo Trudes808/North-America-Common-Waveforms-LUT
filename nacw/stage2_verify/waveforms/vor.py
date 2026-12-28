@@ -10,9 +10,13 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py); the measuring is n
 What is tested, and what does not have it
 -----------------------------------------
   * THE SUBCARRIER'S OWN MODULATION (the bound). The share r of the energy within 750 Hz of 9960 Hz that one template explains. Noise there gives r > x with probability
-    (1 - x)^(D - 1) in D = 1500 Hz x block dimensions (50 for 1/30 s, 30 for 20 ms), exactly. The bound is that of the BEST block alone, times every template, frequency, block
+    (1 - x)^(D - 1) in D = 1500 Hz x block dimensions (50 for 1/30 s, 30 for 20 ms), exactly. The first bound is that of the BEST block alone, times every template, frequency, block
     and line evaluated: a signal that repeats itself every 1/30 s would bring one chance match back in every block, so blocks are not multiplied. A tone at 9960 Hz, a comb,
     data or a sweep spreads over the templates: r stays below 0.3.
+  * OR ALL BLOCKS TOGETHER, from 0.13 s on: in noise -(D - 1) ln(1 - r) of one template is exponential, so the sum over K blocks is a gamma variable, exactly; one template, one frequency and
+    one 30 Hz (41 rates within 1 %) for all blocks, all of them counted. That needs independent blocks, so what the template leaves may not repeat from block to block (correlation over lags of 1 to 10
+    blocks below 0.15: noise 0.02 to 0.1, noise repeated with a period that fits 30 Hz 0.8 and more), and either half of the window must hold a quarter of the sum. This reaches some 9 dB lower than a block.
+    Two tests are made, so both bounds are doubled.
   * AMPLITUDE modulation of the carrier: both side bands, mirrored, in phase with the carrier (3 dB or more over quadrature), 8 to 60 % deep (nominal 30 %).
   * IT STAYS: half of the blocks or more hold it, at one phase of 30 Hz (within a tenth of a turn) and one subcarrier frequency.
   * ITS CHANNEL: an even tenth of a megahertz (x.x0, x.x5) below 112 MHz, any 50 kHz channel above; the odd tenths are localizers (`ils_localizer`).
@@ -32,7 +36,7 @@ import numpy as np
 from ...core.dsp import navaid
 from ...core.extent import STANDARD, STRETCH, Extent
 from ...core.types import Level
-from ..base import Verifier
+from ..base import LOG10_2, VERIFY_MAX_LOG10_PFA, Verifier, log10_gamma_tail
 
 WAVEFORM_ID = "vor"
 
@@ -48,6 +52,7 @@ MIRROR_MIN_DB = 3.0
 DEPTH_RANGE = (0.08, 0.60)
 PHASE_TURNS, SUB_HZ = 0.1, 45.0
 NAV_MIN_S = 2.0 / navaid.F_NAV
+REPEAT_MAX, HALF_MIN = 0.15, 0.25   # the blocks together: what the template leaves does not repeat, and either half of the window has its part
 
 
 def judge(s: navaid.Subcarrier, i: int) -> dict:
@@ -77,6 +82,14 @@ def search(X, fs: float) -> tuple:
     return c, navaid.vor_subcarrier(c) if len(c.row) else None
 
 
+def judge_pool(p: dict, i: int) -> dict | None:
+    """The same figures from all blocks together; None where the blocks are not independent, or the sum is one half's."""
+    m = {"share": None, "log10_p": log10_gamma_tail(p["blocks"], float(p["sum"][i])), "subcarrier_hz": float(p["f_sub"][i]), "deviation_ratio": float(p["ratio"][i]), "subcarrier_depth": float(p["depth"][i]),
+         "mirror_db": float(p["mirror_db"][i]), "blocks": int(p["blocks"]), "repeat": float(p["repeat"][i]), "fails": []}
+    ok = m["repeat"] <= REPEAT_MAX and p["half"][i] >= HALF_MIN and m["mirror_db"] >= MIRROR_MIN_DB and DEPTH_RANGE[0] <= m["subcarrier_depth"] <= DEPTH_RANGE[1]
+    return m if ok else None
+
+
 class VorVerifier(Verifier):
     """The 9960 Hz subcarrier of a VOR on the 160 channels the plan gives them."""
 
@@ -89,8 +102,9 @@ class VorVerifier(Verifier):
     min_duration_s = 0.02
     ceiling = Level.VERIFIED
     signature = "carrier amplitude-modulated by a 9960 Hz subcarrier that is itself frequency-modulated at 30 Hz with a deviation ratio of 16, both side bands mirrored, held from block to block"
-    false_alarm = ("(1 - r)^(D - 1): the chance that one template holds the share r of white noise in D = 1500 Hz x block dimensions, for the best block alone, times templates x frequencies "
-                   "(about 5,000 a block) x blocks x lines; mirrored side bands, depth and staying from block to block are conditions")
+    false_alarm = ("the better of two, each doubled. One block: (1 - r)^(D - 1): the chance that one template holds the share r of white noise in D = 1500 Hz x block dimensions, for the best block alone, times templates x frequencies "
+                   "(about 5,000 a block) x blocks x lines. All blocks: the gamma tail of the sum of -(D - 1) ln(1 - r), times templates x frequencies x 41 rates of the 30 Hz (about 200,000) x lines, only where what the "
+                   "template leaves does not repeat from block to block; mirrored side bands, depth and staying are conditions")
     sources = ("14 CFR 171.7 (VOR: Annex 10 Vol I 3.3)", "ITU-R SM.1009-1, SM.1140 (30 Hz, 9960 Hz)", "FAA report, DTIC ADA087311 (480 Hz, index 16, 30 % each)", "FAA Order 6050.32B app. 6 (20K9A9W, 20K9A2A)",
                "AIM 1-1-3, 1-1-9 (channels)")
     evidence_form = "window"
@@ -117,24 +131,32 @@ class VorVerifier(Verifier):
         nav = navaid.tone_depth(c, navaid.F_NAV) if c.seconds >= NAV_MIN_S else None
         per = [[] for _ in fcs]
         for i, b in enumerate(c.row):
-            per[int(b)].append((judge(s, i), float(c.f0[i]), float(c.line_db[i]), None if nav is None else float(nav[i])))
+            m, p = judge(s, i), judge_pool(s.pooled, i) if s.pooled else None
+            m["log10_n"] = math.log10(s.tried * m["blocks"])
+            if p is not None:
+                p["log10_n"] = math.log10(s.pooled["tried"])
+                p["share"], p["stays"] = m["share"], m["stays"]
+                if p["log10_p"] + p["log10_n"] < (0.0 if m["fails"] else m["log10_p"] + m["log10_n"]) and (m["fails"] or m["log10_p"] + m["log10_n"] > 2 * VERIFY_MAX_LOG10_PFA):
+                    m = p                      # (a block that says it alone is left to say it)
+            per[int(b)].append((m, float(c.f0[i]), float(c.line_db[i]), None if nav is None else float(nav[i])))
         return [self._result(fc, q, s, c.seconds) for fc, q in zip(fcs, per)]
 
     def _result(self, fc, found, s, dur):
         if not found:
             return self.result(None, evidence="no carrier", search={"window_s": dur})
-        m, f, db, nav = min(found, key=lambda q: (len(q[0]["fails"]) > 0, q[0]["log10_p"]))
-        n = s.tried * m["blocks"] * len(found)
-        pfa = min(0.0, m["log10_p"] + math.log10(n)) if not m["fails"] else None
+        m, f, db, nav = min(found, key=lambda q: (len(q[0]["fails"]) > 0, q[0]["log10_p"] + q[0]["log10_n"]))
+        together = "repeat" in m
+        n = m["log10_n"] + math.log10(len(found)) + LOG10_2
+        pfa = min(0.0, m["log10_p"] + n) if not m["fails"] else None
         meas = {"channel_mhz": round(fc / 1e6, 3), "carrier_offset_hz": round(f), "line_db": round(db, 1), "seconds": round(dur, 3), "subcarrier_share": round(m["share"], 3),
                 "subcarrier_hz": round(m["subcarrier_hz"]), "deviation_ratio": round(m["deviation_ratio"], 1), "subcarrier_depth": round(m["subcarrier_depth"], 3),
-                "mirror_db": round(m["mirror_db"], 1), "stays": round(m["stays"], 2), "blocks": m["blocks"]}
+                "mirror_db": round(m["mirror_db"], 1), "stays": round(m["stays"], 2), "blocks": m["blocks"], "together": together}
         if nav is not None:
             meas["nav_30hz_depth"] = round(nav, 3)
-        text = (f"carrier {f:+.0f} Hz from {fc / 1e6:.2f} MHz: {100 * m['share']:.0f} % of the energy about 9960 Hz is a subcarrier at {m['subcarrier_hz']:.0f} Hz swung {m['deviation_ratio']:.1f} x 30 Hz, "
+        text = (f"carrier {f:+.0f} Hz from {fc / 1e6:.2f} MHz: {'all blocks together, ' if together else ''}{100 * m['share']:.0f} % of the energy about 9960 Hz in the best block is a subcarrier at {m['subcarrier_hz']:.0f} Hz swung {m['deviation_ratio']:.1f} x 30 Hz, "
                 f"{100 * m['subcarrier_depth']:.0f} % deep, in {100 * m['stays']:.0f} % of {m['blocks']} blocks" + (f"; 30 Hz {100 * nav:.0f} % deep" if nav is not None else ""))
         ev = [self.window_event(fc + f, 0.0, dur, log10_p=pfa)]
-        search = {"n": n, "window_s": dur}
+        search = {"n": 10.0 ** n, "window_s": dur}
         if m["fails"]:
             return self.result(None, evidence="no VOR: " + "; ".join(m["fails"]) + f" ({text})", measurements=meas, events=ev, search=search)
         return self.result(pfa, score=-pfa, evidence=text + f", log10 Pfa {pfa:.1f}; a VOR carries no check", measurements=meas, handoff={"carrier_offset_hz": f}, events=ev, search=search)

@@ -131,6 +131,47 @@ class Subcarrier:
     mirror_db: np.ndarray         # the template's power in phase over that in quadrature
     tried: int                    # templates x frequencies evaluated per block
     block_s: float
+    pooled: dict | None = None    # all blocks together (K >= POOL_MIN), arrays (R,): see _pool
+
+
+POOL_MIN = 4
+NAV_RATES = tuple(5e-4 * k for k in range(-20, 21))      # the 30 Hz of a station within 1 %: over a second this decides which phase each block has
+REPEAT_LAGS = 10
+
+
+def _pool(a2, en, s, q, W, D: float, block_s: float, fd: float, f_c: float, nf: int, j) -> dict:
+    """The blocks taken together. In white noise -(D - 1) ln(1 - r) of one template is exponential with mean 1 and the blocks are independent, so their sum over K blocks is a gamma variable,
+    exactly. One hypothesis is one template, one frequency and one rate of the 30 Hz for all blocks (the phase of block k follows from the first's). Blocks that repeat each other are not independent:
+    `repeat` is the largest correlation, over lags of 1 to REPEAT_LAGS blocks (half of them at most), of what the template leaves (0.02 to 0.1 for noise)."""
+    xp = xp_of(a2)
+    R, K, n = s.shape
+    J = len(j)
+    L = -(D - 1) * xp.log1p(-xp.minimum(a2.reshape(R * K, -1) / xp.maximum(n * en[:, None], 1e-30), 1 - 1e-9)).reshape(R, K, len(RATIOS), PHASES, J)
+    top, arg, at = np.full(R, -1.0), np.zeros(R, np.int64), np.zeros(R, np.int64)
+    turns = np.array([[int(round((F_NAV * (1 + e) * k * block_s % 1.0) * PHASES)) % PHASES for k in range(K)] for e in NAV_RATES])
+    for i, sh in enumerate(turns):
+        T = xp.zeros((R, len(RATIOS), PHASES, J), dtype=L.dtype)
+        for k in range(K):
+            T += xp.roll(L[:, k], -int(sh[k]), axis=2)
+        T = T.reshape(R, -1)
+        b = T.argmax(axis=1)
+        v, b = to_host(T[xp.arange(R), b]).astype(np.float64), to_host(b).astype(np.int64)
+        better = v > top
+        top, arg, at = np.where(better, v, top), np.where(better, b, arg), np.where(better, i, at)
+    u, p0, jj = np.unravel_index(arg, (len(RATIOS), PHASES, J))
+    ph = (p0[:, None] + turns[at]) % PHASES                                                          # (R, K) phase of each block
+    w = W[:, xp.asarray(((u[:, None] * PHASES + ph) * J + jj[:, None]).reshape(-1))].T.reshape(R, K, n)
+    a_i, a_q = (s * w).sum(axis=2), (q * w).sum(axis=2)
+    rest = s - (a_i / n)[:, :, None] * xp.conj(w)
+    e0 = xp.maximum((xp.abs(rest) ** 2).sum(axis=(1, 2)) / K, 1e-30)
+    rep = [xp.abs((rest[:, g:] * xp.conj(rest[:, :-g])).sum(axis=2).mean(axis=1)) / e0 for g in range(1, min(REPEAT_LAGS, K // 2) + 1)]
+    parts = L[xp.asarray(np.repeat(np.arange(R), K)), xp.asarray(np.tile(np.arange(K), R)), xp.asarray(np.repeat(u, K)), xp.asarray(ph.reshape(-1)), xp.asarray(np.repeat(jj, K))].reshape(R, K)
+    parts, a_i, a_q = (to_host(v) for v in (parts, a_i, a_q))
+    pi, pq = (np.abs(a_i) ** 2).sum(axis=1), (np.abs(a_q) ** 2).sum(axis=1)
+    h = K // 2
+    return {"sum": top, "blocks": K, "f_sub": f_c + np.asarray(j)[jj] * fd / nf, "ratio": np.array(RATIOS)[u], "rate_hz": F_NAV * (1 + np.array(NAV_RATES)[at]), "depth": 2 * np.sqrt(pi / K) / n,
+            "mirror_db": 10 * np.log10(np.maximum(pi, 1e-30) / np.maximum(pq, 1e-30)), "half": np.minimum(parts[:, :h].sum(axis=1), parts[:, K - h:].sum(axis=1)) / np.maximum(parts.sum(axis=1), 1e-30),
+            "repeat": to_host(xp.stack(rep).max(axis=0)).astype(np.float64), "tried": L[0, 0].size * len(NAV_RATES)}
 
 
 def vor_subcarrier(c: Carriers) -> Subcarrier:
@@ -155,6 +196,7 @@ def vor_subcarrier(c: Carriers) -> Subcarrier:
     best = a2.argmax(axis=1)
     pk = a2[xp.arange(R * K), best]
     en = (xp.abs(s) ** 2).sum(axis=2).reshape(-1)
+    pooled = _pool(a2, en, s, q, W, D, n / fd, fd, f_c, nf, j) if K >= POOL_MIN else None
     aq = xp.abs((q.reshape(R * K, n) * W[:, best].T).sum(axis=1)) ** 2
     pk, en, aq, best = (to_host(v).astype(np.float64) for v in (pk, en, aq, best))
     best = best.astype(np.int64)
@@ -164,7 +206,7 @@ def vor_subcarrier(c: Carriers) -> Subcarrier:
     turn = (ph[tpl % PHASES] - F_NAV * k * n / fd) % 1.0
     sh = lambda v: np.asarray(v).reshape(R, K)                                                     # noqa: E731
     return Subcarrier(sh(r), sh((D - 1) * np.log10(1 - r)), sh(f_c + j[jj] * fd / nf), sh(np.array(RATIOS)[tpl // PHASES]), sh(turn), sh(2 * np.sqrt(pk) / n),
-                      sh(10 * np.log10(np.maximum(pk, 1e-30) / np.maximum(aq, 1e-30))), W.shape[1], n / fd)
+                      sh(10 * np.log10(np.maximum(pk, 1e-30) / np.maximum(aq, 1e-30))), W.shape[1], n / fd, pooled)
 
 
 def tone_depth(c: Carriers, f: float) -> np.ndarray:

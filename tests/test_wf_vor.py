@@ -8,6 +8,7 @@ from nacw.core import registry
 from nacw.core.dsp import navaid
 from nacw.core.types import Level, Payload
 from nacw.pipeline.confidence import ladder
+from nacw.stage2_verify.base import log10_gamma_tail
 from nacw.stage2_verify.waveforms import ils_localizer as loc
 from nacw.stage2_verify.waveforms import vor as s2
 from nacw.synth.waveforms._base import Case, add_noise, emission, noise_only
@@ -64,6 +65,27 @@ def test_a_stored_look_of_20_to_30_ms_is_enough(dur, want):
         assert v.attempted or not want
         hits += v.verified
     assert hits == (8 if want else 0)
+
+
+def test_all_blocks_together_reach_further_and_not_for_what_repeats():
+    """At -8 dB in 20.9 kHz no block says it alone and a second together does; noise that repeats at a period which fits 30 Hz does not pass for it."""
+    fs, rng = 64e3, np.random.default_rng(8)
+    for k in range(4):
+        v = V.verify(emission(case(vor(np.random.default_rng(k), fs, 1.0, doppler=bool(k % 2)), fs, -8.0, off=900.0, seed=k)))
+        assert v.verified and v.measurements["together"] and abs(v.measurements["subcarrier_hz"] - 9960) < 15, v.evidence
+    n = int(0.6 * fs)
+    for per in (1 / 30, 1 / 15, 0.05, 0.02, 0.1):
+        for share in (0.3, 0.6, 1.0):
+            m = int(round(per * fs))
+            x = 3 + share * np.tile(noise_only(m, rng), n // m + 1)[:n] + np.sqrt(1 - share ** 2) * noise_only(n, rng)
+            v = V.verify(emission(Case(x.astype(np.complex64), fs, 113.5e6, BW)))
+            assert v.attempted and not v.verified, (per, share, v.evidence)
+    lp = []
+    for _ in range(4):
+        X = np.stack([np.exp(2j * np.pi * rng.uniform(-3e3, 3e3) * np.arange(n) / fs) * 3 + noise_only(n, rng) for _ in range(16)]).astype(np.complex64)
+        p = navaid.vor_subcarrier(navaid.carriers(X, fs, 5e3, n_lines=1)).pooled
+        lp += [log10_gamma_tail(p["blocks"], q) + np.log10(p["tried"]) for q in p["sum"]]
+    assert len(lp) == 64 and min(lp) > -3.5 and np.mean(np.array(lp) < -1) < 0.12
 
 
 def test_the_tolerances_and_the_doppler_station():
