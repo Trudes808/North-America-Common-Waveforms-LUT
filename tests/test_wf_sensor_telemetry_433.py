@@ -43,14 +43,14 @@ def train(kind, frames, copies):
 
 
 # ------------------------------------------------------------------------------------------------ round trip
-@pytest.mark.parametrize("kind,bits", [("acurite_txr", None), ("lacrosse_tx141th", 40), ("lacrosse_tx141w", 64)])
+@pytest.mark.parametrize("kind,bits", [("acurite_txr", None), ("lacrosse_tx141th", 40), ("lacrosse_tx141w", 64), ("ambient_f007th", 65)])
 @pytest.mark.parametrize("snr", [10.0, 15.0, 30.0])
 def test_three_different_frames_confirm(kind, bits, snr):
     s = synth(kind)
     for seed in range(3):
         c = s.case(np.random.default_rng(seed), snr)
         v, d = run_stages(ID, emission(c))
-        assert v.verified and v.measurements["coding"] == "PWM" and s.check(c.truth, d)
+        assert v.verified and v.measurements["coding"] == ("MC" if kind == "ambient_f007th" else "PWM") and s.check(c.truth, d)
         assert level(v, d) == Level.CONFIRMED or kind != "acurite_txr" and d.integrity_bits < 24        # (three 8-bit checks: a chance second reading of a frame costs them the level)
         assert d.fields["frame_bits"] == ([bits] if bits else c.truth["frame_bits"])
 
@@ -115,7 +115,7 @@ def test_numbered_copies_share_their_parity():
 
 
 def test_a_constant_passes_no_check():
-    for fmt, n in (("acurite_txr", 56), ("acurite_txr", 64), ("lacrosse_tx141th", 40), ("lacrosse_tx141w", 64)):
+    for fmt, n in (("acurite_txr", 56), ("acurite_txr", 64), ("lacrosse_tx141th", 40), ("lacrosse_tx141w", 64), ("ambient_f007th", 48)):
         assert s3.check(fmt, np.zeros(n, np.uint8)) is None and s3.check(fmt, np.ones(n, np.uint8)) is None
     assert s3.digest([0, 0, 0, 0]) == 0                                      # what it would have passed
     assert s2.log10_agreement(np.zeros(40)) == s2.log10_agreement(np.ones(40)) == s2.log10_agreement(np.arange(40) % 2) == 0.0
@@ -127,13 +127,16 @@ def test_random_frames_pass_as_often_as_the_check_says():
     b = r.integers(0, 2, (60000, 40)).astype(np.uint8)
     n = sum(s3.check("lacrosse_tx141th", x) is not None for x in b)
     assert 170 < n < 300                                                     # 234 expected at 2^-8
+    b = r.integers(0, 2, (60000, 48)).astype(np.uint8)
+    b[:, :8] = [0, 1, 0, 0, 0, 1, 0, 1]
+    assert 170 < sum(s3.check("ambient_f007th", x) is not None for x in b) < 300
 
 
 # ------------------------------------------------------------------------------------------------ what must not pass
 def test_square_wave_keyed_carrier_and_morse():
     r = np.random.default_rng(8)
     n = 400
-    for pg in ([(306, 306)] * n, [(220, 392)] * n, [(408, 204)] * n, [(500, 2000)] * 150, [(220, 392), (408, 204)] * (n // 2), [(300000, 100000)] * 2):
+    for pg in ([(306, 306)] * n, [(220, 392)] * n, [(408, 204)] * n, [(500, 2000)] * 150, [(220, 392), (408, 204)] * (n // 2), [(500, 500)] * n, [(1000, 1000)] * n, [(500, 1000), (1000, 500)] * (n // 2), [(300000, 100000)] * 2):
         v, d = run(sy.keyed(pg, 400e3))
         assert not v.verified and not (d is not None and d.ok), (pg[0], v.evidence)
     dots = [(60000 * (3 if q else 1), 60000 * (3 if g else 1)) for q, g in r.integers(0, 2, (12, 2))]        # 20 words a minute

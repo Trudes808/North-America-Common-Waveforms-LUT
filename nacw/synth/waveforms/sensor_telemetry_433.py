@@ -1,6 +1,6 @@
 """Test transmitter of 433 MHz sensor telemetry: keyed frames with arbitrary content and a valid check, in memory only.
 
-Three published formats (AcuRite TXR family; La Crosse TX141TH and TX141W) and a gap-coded frame without a check. The silence of 10 s and more
+Four published formats (AcuRite TXR family; La Crosse TX141TH and TX141W; Ambient F007TH) and a gap-coded frame without a check. The silence of 10 s and more
 between two transmissions is shortened to 0.1 s; nothing in the receiver reads it. The checks are computed bit by bit here, not with the receiver's code."""
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 
 from ._base import Synth
 
-KINDS = ("acurite_txr", "lacrosse_tx141th", "lacrosse_tx141w", "ppm")
+KINDS = ("acurite_txr", "lacrosse_tx141th", "lacrosse_tx141w", "ambient_f007th", "ppm")
 TYPES = {0x04: 7, 0x38: 8, 0x31: 8, 0x2F: 9, 0x25: 10}
 
 
@@ -42,9 +42,26 @@ def tx141w_frame(rng) -> list[int]:
     return b + _bits([r])
 
 
+def f007th_frame(rng) -> list[int]:
+    o = [0x45] + [int(v) for v in rng.integers(0, 256, 4)]
+    mask, c = 0x7C, 0x64                               # as its author states it: rotate right, 0x18 where a one went round, the mask added for every set bit
+    for b in _bits(o):
+        low = mask & 1
+        mask = (mask >> 1 | low << 7) ^ (0x18 if low else 0)
+        c ^= mask if b else 0
+    return [1] * 10 + [0, 1] + _bits(o + [c]) + [0] * 5       # 65 bits; how many are header and how many padding is not published
+
+
 def pulses(kind: str, bits: list[int], copies: int) -> list[tuple[float, float]]:
     """(pulse, gap) in us."""
     out: list = []
+    if kind == "ambient_f007th":
+        chips = [c for b in bits * copies for c in ((1, 0) if b else (0, 1))]
+        e = [0] + [i for i in range(1, len(chips)) if chips[i] != chips[i - 1]] + [len(chips)]
+        w = [500 * (j - i) for i, j in zip(e, e[1:])]
+        if not chips[0]:
+            w = w[1:]
+        return list(zip(w[::2], w[1::2] + [500]))
     for c in range(copies):
         if kind == "ppm":
             out += [(500, 4000 if b else 2000) for b in bits] + [(500, 9000)]
@@ -83,8 +100,9 @@ class SensorTelemetrySynth(Synth):
 
     def frames(self, rng):
         make = {"acurite_txr": lambda: acurite_frame(rng, int(rng.choice(list(TYPES)))), "lacrosse_tx141th": lambda: tx141th_frame(rng), "lacrosse_tx141w": lambda: tx141w_frame(rng),
+                "ambient_f007th": lambda: f007th_frame(rng),
                 "ppm": lambda: [int(v) for v in rng.integers(0, 2, 36)]}[self.kind]
-        copies = {"acurite_txr": 3, "lacrosse_tx141th": 12, "lacrosse_tx141w": 4, "ppm": 7}[self.kind]
+        copies = {"acurite_txr": 3, "lacrosse_tx141th": 12, "lacrosse_tx141w": 4, "ambient_f007th": 3, "ppm": 7}[self.kind]
         clock = 1 + float(rng.uniform(-0.03, 0.03))
         parts, n = [], []
         for _ in range(self.transmissions):

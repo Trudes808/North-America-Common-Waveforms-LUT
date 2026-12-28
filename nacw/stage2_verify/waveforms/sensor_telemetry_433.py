@@ -7,15 +7,16 @@ bit per pulse and gap, a frame of 32 to 88 bits, copies of the same frame a few 
   front_end(iq, fs)   200 kSa/s, 70 kHz filter, carrier centring on what is above the noise, 9 kHz filter, envelope (nacw.core.dsp.fsk)
   transmissions(e)    stretches with pulses, gaps up to 12 ms bridged, >= 40 ms
   slice_burst(e)      on and off level, crossings of the middle with hysteresis: the pulse and gap widths
-  frames_of(...)      two codings, each read off the burst itself:
+  frames_of(...)      three codings, each read off the burst itself:
                         PWM  pulse + gap constant, the pulse short or long (long = 1)
                         PPM  pulse constant, the gap short or long (long = 1)
+                        MC   Manchester: pulses and gaps of one or two half bits (high first = 1); its copies follow without a gap, 65 bits each
                       every symbol within GRID_TOL of its class; whatever does not fit (sync pulses, packet gaps) parts one frame from the next
   VERIFIER            verified when three frames of a published length (LENGTHS) of one burst are equal
 
 The bound. Equal copies of one frame are one frame: the evidence is ONE agreement of its bits, however often it is sent. A bit of an unrelated frame agrees by
 chance with the collision probability q of the frame's own statistics, the larger of the independent and of the first-order (previous bit known) figure, so a
-constant, a square wave or a frame of nearly equal bits gives nothing. p = q^L, times every pair of frames compared, both codings, and two masks: the whole
+constant, a square wave or a frame of nearly equal bits gives nothing. p = q^L, times every pair of frames compared, in each coding, and two masks: the whole
 frame, or all but its first and last octet (stations that number their copies in the first octet change the checksum in the last). A frame that is
 periodic (equal to itself shifted by 1 to 16 bits) is refused. The same frame in a later transmission adds nothing.
 
@@ -47,6 +48,8 @@ MAX_PERIODIC = 0.9
 POST_CUT = 9e3                     # Hz: a 200 us pulse keeps its width at half height
 GLITCH_S = 60e-6                   # a pulse or a gap shorter than this is noise on an edge
 GAP_S, MIN_LEN_S = 12e-3, 40e-3    # the longest gap inside a transmission (packet gaps up to 9 ms), the shortest transmission
+MC_BITS, MC_COPIES = 65, 3          # the one published format whose copies follow without a gap (docs/catalog/06, ambient_f007th_433; github.com/floone/weathermon)
+HALF_S = (0.35e-3, 0.65e-3)        # its half bit, 0.48 to 0.5 ms
 MASKS = 2                          # the whole frame; without its first and last octet
 OCCUPIED_HZ = 20e3                 # an event's band for attribution: the first two lobes of a 200 us pulse
 
@@ -133,6 +136,27 @@ def frames_of(p: np.ndarray, g: np.ndarray) -> list[dict]:
             near = np.minimum(np.abs(g - s), np.abs(g - l)) < GRID_TOL * (l - s)
             out.append({"coding": "PPM", "short": s, "long": l, "period": w + 0.5 * (s + l),
                         "frames": [((g[a:b] > 0.5 * (s + l)).astype(np.uint8), a, b) for a, b in _runs(fit & near)]})
+    # Manchester: a pulse and a gap have their own short width (the receiver's threshold moves time from one to the other), together one bit
+    c, k = _classes(p), _classes(g[g < 3.6 * np.percentile(g, 10)])
+    if c and k and 2 * HALF_S[0] <= c[0] + k[0] <= 2 * HALF_S[1] and abs((c[1] + k[1]) / (c[0] + k[0]) - 2) < 0.4:
+        T = c[0] + k[0]
+        np_, ng = np.where(p > 0.5 * sum(c), 2, 1), np.where(g > 0.5 * sum(k), 2, 1)
+        near = np.minimum(np.abs(p - c[0]), np.abs(p - c[1])) < GRID_TOL * (c[1] - c[0])
+        nearg = np.minimum(np.abs(g - k[0]), np.abs(g - k[1])) < GRID_TOL * (k[1] - k[0])
+        fr = []
+        for a, b in _runs(near):
+            for i, j in _runs(nearg[a:b]):
+                i, j = a + i, min(a + j + 1, b)                      # the last pulse of a run may end in the silence
+                ng_ = ng[i:j].copy()
+                if not nearg[j - 1]:
+                    ng_[-1] = 1
+                chips = np.repeat(np.tile([1, 0], j - i), np.stack([np_[i:j], ng_], 1).ravel()).astype(np.uint8)
+                rows = [chips[o:][: (len(chips) - o) // 2 * 2].reshape(-1, 2) for o in (0, 1)]
+                bits = min(rows, key=lambda r: int(np.sum(r[:, 0] == r[:, 1])))
+                for u, w in _runs(bits[:, 0] != bits[:, 1]):
+                    if w - u >= MC_BITS * MC_COPIES:
+                        fr += [(bits[u + q * MC_BITS: u + (q + 1) * MC_BITS, 0], i, j) for q in range((w - u) // MC_BITS)]
+        out.append({"coding": "MC", "short": 0.5 * T, "long": T, "period": T, "frames": fr})
     return out
 
 
@@ -213,10 +237,10 @@ class SensorTelemetryVerifier(Verifier):
     centre_rule = "box"
     min_snr_db = 6.0
     min_duration_s = 0.05
-    signature = "OOK pulses on a constant grid (PWM with constant period or PPM with constant pulse, 120 us to 2.6 ms), a frame of a published sensor length sent three or more times, the copies equal bit for bit"
-    false_alarm = ("one agreement of L bits: N q^L, q the frame's own collision probability (independent or first order, the larger), N every pair of frames compared x 2 codings x 2 masks; "
+    signature = "OOK pulses on a constant grid (PWM with constant period, PPM with constant pulse, 120 us to 2.6 ms, or Manchester at 1 ms a bit), a frame of a published sensor length sent three or more times, the copies equal bit for bit"
+    false_alarm = ("one agreement of L bits: N q^L, q the frame's own collision probability (independent or first order, the larger), N every pair of frames compared in each coding x 2 masks; "
                    "periodic frames refused; equal frames of later transmissions not counted. A device that is not a sensor but repeats a frame of such a length is not told apart")
-    sources = ("47 CFR 15.231(e)", "docs/catalog/06_subghz_ism_devices.yaml: acurite_433, lacrosse_tx141_433, consumer_433_sensors_misc")
+    sources = ("47 CFR 15.231(e)", "docs/catalog/06_subghz_ism_devices.yaml: acurite_433, lacrosse_tx141_433, ambient_f007th_433, consumer_433_sensors_misc", "github.com/floone/weathermon")
     evidence_form = "events"
     occupied_hz = OCCUPIED_HZ
     extent = Extent(NOT_STATED, 0.0, "no standard: the width follows each maker's pulse edges", FRAMES, "each transmission from its first pulse to its last, sync pulses included", join_s=12e-3)
