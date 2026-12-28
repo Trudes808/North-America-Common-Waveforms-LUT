@@ -59,8 +59,8 @@ The pair is declared in `HARD_LIMITS` by the reviewer's decision: no band plan p
 
 ## Recordings
 
-Both looks were run on this branch and on the base commit (NumPy, `--measure batch --stages host`). The branch was at `9e0d0f3`: later commits moved the shared code and let a
-wrong flush bit be put right in a Type II word, neither of which touches another waveform. The tables of candidates name the two new ids beside the old ones.
+Both looks were run on this branch and on the base commit (NumPy, `--measure batch --stages host`). The branch was at `340a7fe`, after which only tests and this report changed.
+The tables of candidates name the two new ids beside the old ones.
 
 | look | boxes | boxes whose label, level, confidence or annotation changed | new ids |
 |---|---|---|---|
