@@ -216,11 +216,12 @@ FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81
                ("landis_gyr_gridstream_900", "flex", (0, 1)), ("flex", "landis_gyr_gridstream_900", (0, 1)),
                ("uhf_rfid_gen2_reader_900", "itron_ert", (0, 1, 2)), ("itron_ert", "uhf_rfid_gen2_reader_900", (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "lora_us915", (0,)), ("lora_us915", "uhf_rfid_gen2_reader_900", (0, 1)), ("uhf_rfid_gen2_reader_900", "landis_gyr_gridstream_900", (0,)),
                ("landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", (0, 1)), ("zwave_908", "uhf_rfid_gen2_reader_900", (0,)), ("wisun_sun_fsk_900", "uhf_rfid_gen2_reader_900", (0,)), ("ism900_fhss_beacon_a", "uhf_rfid_gen2_reader_900", (0,)), ("ssr_mode_ac_reply_1090", "uhf_rfid_gen2_reader_900", (0, 1)), ("dme", "uhf_rfid_gen2_reader_900", (0,)),
-               # the navigation aids of 108 to 118 MHz between themselves and beside their neighbours, both ways
-               ("vor", "ils_localizer", (0, 1, 2)), ("vor", "air_band_voice", (0, 1)), ("air_band_voice", "vor", (0, 1)), ("vor", "fm_broadcast", (0, 1)),
+               # the navigation aids of 108 to 118 MHz between themselves and beside their neighbours, both ways. A third of both carry speech: seeds 1, 3, 6, 7 of the VOR and 0, 1, 5, 6, 7 of the
+               # localizer verified as air-band voice before it asked whose navigation tones are on the carrier
+               ("vor", "ils_localizer", (0, 1, 2)), ("vor", "air_band_voice", (0, 1)), ("air_band_voice", "vor", (0, 1, 3, 6, 7)), ("vor", "fm_broadcast", (0, 1)),
                ("fm_broadcast", "vor", (0, 1)), ("vor", "hd_radio_fm", (0, 1)), ("hd_radio_fm", "vor", (0, 1)), ("vor", "noaa_weather_radio", (0, 1)),
                ("noaa_weather_radio", "vor", (0, 1)), ("vor", "acars_vhf", (0, 1)), ("acars_vhf", "vor", (0, 1)), ("vor", "vdl2_136975", (0, 1)),
-               ("vdl2_136975", "vor", (0, 1)), ("ils_localizer", "vor", (0, 1, 2)), ("ils_localizer", "air_band_voice", (0, 1)), ("air_band_voice", "ils_localizer", (0, 1)),
+               ("vdl2_136975", "vor", (0, 1)), ("ils_localizer", "vor", (0, 1, 2)), ("ils_localizer", "air_band_voice", (0, 1)), ("air_band_voice", "ils_localizer", (0, 1, 5, 6, 7)),
                ("ils_localizer", "fm_broadcast", (0, 1)), ("fm_broadcast", "ils_localizer", (0, 1)), ("ils_localizer", "hd_radio_fm", (0, 1)), ("hd_radio_fm", "ils_localizer", (0, 1)),
                ("ils_localizer", "noaa_weather_radio", (0, 1)), ("noaa_weather_radio", "ils_localizer", (0, 1)), ("ils_localizer", "acars_vhf", (0, 1)), ("acars_vhf", "ils_localizer", (0, 1)),
                ("ils_localizer", "vdl2_136975", (0, 1)), ("vdl2_136975", "ils_localizer", (0, 1))]

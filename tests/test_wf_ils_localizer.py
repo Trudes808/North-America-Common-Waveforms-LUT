@@ -56,6 +56,17 @@ def test_how_long_a_look_must_be():
         assert v.verified == want and v.attempted == want, (dur, v.evidence)
 
 
+def test_speech_on_a_localizer_costs_nothing_and_it_is_no_air_band_voice():
+    """Speech of 50 % peak depth, the most 3.1.3.8.3.2 allows, lies above the pair. Air-band voice asked on the same carrier says whose it is."""
+    air = registry.verifier("air_band_voice")
+    mk = lambda k, voice, dur, apart=0.0: localizer(np.random.default_rng(k), FS, dur, 0.24, 0.16, "IABC", start=-1.0, voice=voice, ident=0.055, apart_hz=apart)      # noqa: E731
+    n = [sum(V.verify(emission(case(mk(k, voice, 0.8), snr=1.0, seed=k))).verified for k in range(12)) for voice in (0.0, 0.5)]
+    assert n[1] >= n[0] - 1 and n[0] >= 9, n
+    for k in range(4):
+        a = air.verify_iq(case(mk(k, 0.5, 1.2, 9e3 * (k == 3)), snr=30.0, seed=k).iq, FS, FC)
+        assert not a.verified and "a localizer's" in a.evidence, a.evidence
+
+
 def test_what_is_no_localizer():
     t = np.arange(int(0.6 * FS)) / FS
     c = lambda f, a=0.2: a * np.cos(2 * np.pi * f * t)                                      # noqa: E731

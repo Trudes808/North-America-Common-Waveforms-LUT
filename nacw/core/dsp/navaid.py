@@ -270,6 +270,25 @@ def localizer_tones(c: Carriers) -> Tones:
                  sh(other), sh(10 * np.log10(np.maximum(e_i, 1e-30) / np.maximum(e_q, 1e-30))), len(SCALES), n / fd)
 
 
+def aid_on(X, fs: float, reach_hz: float = 9e3) -> list:
+    """"VOR", "localizer" or "" for every row of X: whose navigation tones stand on a carrier of the row in its middle block. For a waveform that shares the carrier (speech on an aid is speech all the
+    same); the aids' own verifiers bound what they claim. In noise the middle block's share is 0.15 to 0.2 for a VOR's templates and 0.05 for a localizer's pair."""
+    c = carriers(X, fs, reach_hz, max_s=1.0)
+    out = [""] * X.shape[0]
+    if not len(c.row):
+        return out
+    if c.seconds >= LOC_BLOCK_S:
+        t = localizer_tones(c)
+        weak = np.minimum(t.d90, t.d150)
+        for i in np.flatnonzero((np.median(t.r, axis=1) >= 0.6) & (np.median(weak, axis=1) >= np.maximum(0.05, np.median(t.other, axis=1))) & (np.median(t.mirror_db, axis=1) >= 6.0)):
+            out[int(c.row[i])] = "localizer"
+    if fs >= 2 * (F_SUB + SUB_HALF_HZ[1]):
+        s = vor_subcarrier(c)
+        for i in np.flatnonzero((np.median(s.r, axis=1) >= 0.3) & (np.median(s.mirror_db, axis=1) >= 3.0)):
+            out[int(c.row[i])] = "VOR"
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ the identification
 MORSE = {".-": "A", "-...": "B", "-.-.": "C", "-..": "D", ".": "E", "..-.": "F", "--.": "G", "....": "H", "..": "I", ".---": "J", "-.-": "K", ".-..": "L", "--": "M", "-.": "N",
          "---": "O", ".--.": "P", "--.-": "Q", ".-.": "R", "...": "S", "-": "T", "..-": "U", "...-": "V", ".--": "W", "-..-": "X", "-.--": "Y", "--..": "Z"}
@@ -327,4 +346,4 @@ def morse_ident(c: Carriers, r: int) -> tuple[list, float]:
     return groups, len(t) / IDENT_RATE
 
 
-__all__ = ["Carriers", "Subcarrier", "Tones", "carriers", "localizer_tones", "morse_ident", "tone_depth", "vor_subcarrier"]
+__all__ = ["Carriers", "Subcarrier", "Tones", "aid_on", "carriers", "localizer_tones", "morse_ident", "tone_depth", "vor_subcarrier"]

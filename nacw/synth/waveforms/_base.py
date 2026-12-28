@@ -230,3 +230,21 @@ def keying(word: str, unit: float, fs: float, dur: float, every: float, start: f
 
 def letters(rng, n: int) -> str:
     return "".join(chr(65 + int(k)) for k in rng.integers(0, 26, n))
+
+
+def voice_band(rng, fs: float, dur: float, depth: float) -> np.ndarray:
+    """A voice-band test signal of 300 to 3000 Hz and peak depth `depth`: the synthetic speech above, or as often noise that falls 6 dB an octave from 500 Hz in syllables of 120 to 300 ms with pauses."""
+    from scipy import signal as sps
+    n = int(dur * fs)
+    if rng.random() < 0.5:
+        s = speech_like(rng, fs, dur)
+    else:
+        env, t = np.zeros(n), 0.0
+        while t < dur:
+            d = rng.uniform(0.12, 0.3)
+            k = np.arange(int(t * fs), min(int((t + d) * fs), n))
+            env[k] = rng.uniform(0.4, 1.0) * np.sin(np.pi * np.clip((k / fs - t) / d, 0, 1)) ** 0.8
+            t += d + (rng.uniform(0.06, 0.25) if rng.random() < 0.3 else 0.0)
+        s = env * sps.lfilter(*sps.butter(1, 500, fs=fs), rng.standard_normal(n))
+    s = np.convolve(s, sps.firwin(401, [300, 3000], pass_zero=False, fs=fs), mode="same")
+    return depth * np.clip(s / max(float(np.percentile(np.abs(s), 99.9)), 1e-12), -1, 1)

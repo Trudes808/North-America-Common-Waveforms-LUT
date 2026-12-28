@@ -1,15 +1,16 @@
 """Reference transmitter of a VOR (VHF omnidirectional range), written from its description, not from the receiver.
 
 14 CFR 171.7 (Annex 10 Vol I 3.3), ITU-R SM.1009-1 and an FAA report (DTIC ADA087311): one carrier (+- 0.002 %) amplitude-modulated 30 % by 30 Hz, 30 % by a 9960 Hz subcarrier that a second
-30 Hz swings by 480 Hz (index 16), and by 1020 Hz keyed in Morse; speech on some. The phase between the two 30 Hz is arbitrary here. A Doppler station's subcarrier is
+30 Hz swings by 480 Hz (index 16), and by 1020 Hz keyed in Morse; one in three carries a voice-band signal 30 % deep
+(the catalogue's figure for stations with voice). The phase between the two 30 Hz is arbitrary here. A Doppler station's subcarrier is
 also amplitude-modulated by the motion of its antennas. Letters are drawn at random.
 """
 from __future__ import annotations
 
 import numpy as np
-from scipy import signal as sps
 
-from ._base import Synth, keying, letters, speech_like
+from ._base import Synth, keying, letters, voice_band
+
 
 def vor(rng, fs: float, dur: float, word: str = "", unit: float = 0.12, every: float = 10.0, start: float = 0.5, voice: float = 0.0, doppler: bool = False, depths=(0.3, 0.3, 0.08),
         ratio: float = 16.0, f_sub: float = 9960.0) -> np.ndarray:
@@ -22,10 +23,10 @@ def vor(rng, fs: float, dur: float, word: str = "", unit: float = 0.12, every: f
     m = depths[0] * np.cos(2 * np.pi * 30.0 * t + c) + depths[1] * sub
     if word:
         m = m + depths[2] * keying(word, unit, fs, dur, every, start) * np.sin(2 * np.pi * 1020.0 * t)
-    if voice:
-        s = np.convolve(speech_like(rng, fs, dur), sps.firwin(401, [300, 3000], pass_zero=False, fs=fs), mode="same")
-        m = m + voice * s / max(float(np.percentile(np.abs(s), 99.9)), 1e-12)
-    return ((1 + m) * np.exp(1j * rng.uniform(0, 2 * np.pi))).astype(np.complex64)
+    turn = np.exp(1j * rng.uniform(0, 2 * np.pi))
+    if voice:                              # (drawn last: the same station with and without)
+        m = m + voice_band(rng, fs, dur, voice)
+    return ((1 + m) * turn).astype(np.complex64)
 
 
 class VorSynth(Synth):
@@ -44,7 +45,7 @@ class VorSynth(Synth):
 
     def frames(self, rng):
         dv = bool(rng.random() < 0.5)
-        x = vor(rng, self.fs, self.duration_s, letters(rng, 3), start=float(rng.uniform(-3.0, 0.3)), doppler=dv)
+        x = vor(rng, self.fs, self.duration_s, letters(rng, 3), start=float(rng.uniform(-3.0, 0.3)), doppler=dv, voice=0.3 if rng.random() < 1 / 3 else 0.0)
         return x, {"doppler": dv}
 
     def check(self, truth, d):

@@ -11,7 +11,7 @@ from nacw.pipeline.confidence import ladder
 from nacw.stage2_verify.base import log10_gamma_tail
 from nacw.stage2_verify.waveforms import ils_localizer as loc
 from nacw.stage2_verify.waveforms import vor as s2
-from nacw.synth.waveforms._base import Case, add_noise, emission, noise_only
+from nacw.synth.waveforms._base import Case, add_noise, emission, noise_only, voice_band
 from nacw.synth.waveforms.ils_localizer import localizer
 from nacw.synth.waveforms.vor import vor
 
@@ -93,6 +93,20 @@ def test_the_tolerances_and_the_doppler_station():
         for sub in (9860.0, 10060.0):
             v = V.verify(emission(case(vor(np.random.default_rng(1), 80e3, 0.3, ratio=ratio, f_sub=sub, doppler=True))))
             assert v.verified and abs(v.measurements["subcarrier_hz"] - sub) < 20, (ratio, sub, v.evidence)
+
+
+def test_speech_on_a_vor_costs_nothing_and_speech_alone_is_no_vor():
+    """Speech 30 % deep lies between the 30 Hz and the subcarrier: near the threshold the same cases verify with it as without. Alone it is neither aid, and on a VOR it is no air-band voice."""
+    fs, air = 64e3, registry.verifier("air_band_voice")
+    n = [sum(V.verify(emission(case(vor(np.random.default_rng(k), fs, 0.6, "ABC", start=-1.0, voice=voice), fs, -9.0, seed=k))).verified for k in range(12)) for voice in (0.0, 0.3)]
+    assert n[1] >= n[0] - 1 and n[0] >= 9, n
+    for k in range(4):
+        said = case(1 + voice_band(np.random.default_rng(k), fs, 1.0, (0.3, 0.95)[k % 2]), fs, 30.0, seed=k)
+        for w, fc in (("vor", 113.5e6), ("ils_localizer", 110.3e6)):
+            v = registry.verifier(w).verify(emission(Case(said.iq, fs, fc, BW)))
+            assert v.attempted and not v.verified and v.log10_pfa is None, (w, k, v.evidence)
+        a = air.verify_iq(case(vor(np.random.default_rng(k), fs, 1.2, "ABC", start=-1.0, voice=0.3, doppler=bool(k % 2)), fs, 34.0, seed=k).iq, fs, 113.5e6)
+        assert not a.verified and "a VOR's" in a.evidence, a.evidence
 
 
 def test_what_is_no_vor():
