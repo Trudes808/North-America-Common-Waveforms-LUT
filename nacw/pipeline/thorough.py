@@ -370,9 +370,7 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
     rare_s = round(time.perf_counter() - t_start, 2)
     whole = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
     boxes, cells, always, settled = [], [], set(), set()
-    for t, r in zip(tracks, rows):
-        if t.forced_label:                                    # a line of the receiver's own comb, by its spacing
-            continue
+    for t, r in zip(tracks, rows):                            # those named by their spacing (a spur comb: Track.forced_label) are asked too: that name is a guess
         if t.regions and Support.of(t, observed).always_on:
             always.add(t.tid)
             cl = r.get("_class")
