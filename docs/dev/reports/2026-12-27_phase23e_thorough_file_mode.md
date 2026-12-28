@@ -2,7 +2,33 @@
 
 Branch `phase23e-thorough` from the head of phase 21T (`3106819`). Scratch: `<scratchpad>/p23e/`.
 
-<!--RESULTS-->
+## Results
+
+`nacw classify --thorough` asks every built waveform a box could be, on every channel of it the box touches, and says per box what it asked. The default is unchanged. All figures: NumPy engine, branch of this report.
+
+**What it finds more** (default > thorough)
+
+| set | what is counted | default | thorough |
+|---|---|---|---|
+| 30 synthetic captures, boxes 5 x too long and 4 x too wide | waveforms, of the six with real frames, that verify | 2 as the brief counts; UAT too, by the emitter search | **6 of 6** |
+| T-PRIME, 802.11ax presented at 2.4 GHz | files confirmed | 0 of 100 | **100 of 100** |
+| LoRaIQ, presented at 915 MHz | frames named, of the 273 that verify when asked directly | 156 | **267** |
+| LTE companion set at 2155 MHz, bursts of 20 ms, 4 SNRs (+6 to +36 dB) | boxes named `lte_downlink`, of the 16 whose carrier lies on LTE's 100 kHz raster there | 0 | **16** |
+| stored look 2387-2487 MHz, 100 MSps | boxes confirmed / verified | 876 / 70 | **1,035 / 91** |
+| the same | tight boxes confirmed / verified | 2,728 / 166 | **3,452 / 298** |
+| 2350-2550 MHz, 200 MSps | boxes confirmed / verified | 549 / 55 | **685 / 111** |
+| the same | tight boxes confirmed / verified | 2,224 / 154 | **2,941 / 323** |
+| the other 14 stored looks | boxes confirmed | 1,536 | 1,537 |
+
+The six LoRa frames still missing are not in their box: asked directly, the verifier found another frame of the same recording.
+
+**What it costs.** The 16 stored looks took 76 min before and 103 min with the option (one process each, on a shared machine: the times are good to about a third). The comb is cheap where bands are narrow-band or cellular and costs most at 900 MHz and 2.4 GHz.
+
+**What it gets wrong.** No name at verified or confirmed on 3,416 boxes of signals that are not in the library and 3,007 boxes of recordings with nothing on the port, default or thorough. On the stored looks no verified or confirmed name was lost and no level fell.
+
+![Wi-SUN frames in wide boxes](../../figures/phase23e_wide_boxes.jpg)
+
+*Synthetic. All eight boxes on the left were open in the default.*
 
 ## 1. Design (1.1 to 1.5 written before any code; where the build differs, section 3 says so)
 
@@ -91,3 +117,135 @@ no channel). What could not be asked at all (cut too short, budget over) is not 
 **The price, again.** A box can now get four kinds of question (open, riders, own time, under). Each pays for all four: `looks = 4 W c`. The sum over everything asked of a box stays at 10^-4.
 
 **Labels that spread to boxes of another emission** (`boxes._piece_of`, `_Cover`) are not changed here. More waveforms per box can multiply them; the count before and after is measured (`tools/audit_thorough.py look`).
+
+## 2. Measurements
+
+### 2.1 The stored N320 looks
+
+"Before" is the reviewer's CPU run of `main` (`<scratchpad>/review_21t/cpu`). My own default runs of 14 of these looks have the same `lut_boxes.csv`, `lut_tight.csv` and `lut_emitters.csv` to the byte; `lut_regions.csv` differs in the
+seconds column only.
+
+| look | boxes | before: confirmed / verified / best guess / open | thorough | tight boxes confirmed | channels the comb asked | seconds |
+|---|---|---|---|---|---|---|
+| OTA cell1900_pcs_downlink_1929-1991MHz | 572 | 195 / 1 / 130 / 246 | the same | 29 > 29 | 1 | 99 > 130 |
+| OTA cell2100_aws_downlink_2107-2157MHz | 1,486 | 401 / 169 / 777 / 139 | the same | 13 > 13 | 1 | 303 > 327 |
+| OTA cell850_downlink_850-900MHz_offcentre | 1,615 | 113 / 0 / 1139 / 363 | 114 / 0 / 1138 / 363 | 123 > 125 | 2,598 | 57 > 83 |
+| OTA cell850_uplink_814-876MHz_wide | 2,493 | 389 / 1 / 1960 / 143 | the same | 208 > 208 | 2,316 | 82 > 104 |
+| OTA fm_broadcast_69-119MHz_wide | 1,715 | 25 / 696 / 226 / 768 | the same | 24 > 24 | 5 | 46 > 70 |
+| OTA fm_broadcast_88-108MHz | 1,804 | 64 / 169 / 1064 / 507 | the same | 9 > 9 | 0 | 35 > 35 |
+| OTA ism900_900-930MHz | 2,111 | 5 / 0 / 2020 / 86 | the same | 6 > 6 | 188 | 126 > 165 |
+| sweep cell_850_ul_wide_ul_dl_814.28-875.72MHz | 1,378 | 124 / 9 / 1103 / 142 | the same | 391 > 441 | 620 | 104 > 115 |
+| sweep cell_cband_tdd_3400-3600MHz | 625 | 0 / 0 / 507 / 118 | the same | 0 > 0 | 5 | 439 > 510 |
+| sweep cell_cband_tdd_3700-3900MHz | 253 | 38 / 26 / 189 / 0 | the same | 29 > 29 | 22 | 688 > 844 |
+| sweep fm_broadcast_73-123MHz | 641 | 123 / 243 / 37 / 238 | 123 / 243 / 63 / 212 | 85 > 85 | 20 | 59 > 65 |
+| sweep ism_900_generic_899.64-930.36MHz | 1,920 | 13 / 0 / 1819 / 88 | the same | 26 > 26 | 213 | 72 > 153 |
+| sweep ism_900_generic_narrow_913.75-926.25MHz | 426 | 15 / 0 / 312 / 99 | the same | 14 > 14 | 94 | 55 > 103 |
+| sweep wifi_2g4_2387-2487MHz | 1,828 | 876 / 70 / 664 / 218 | 1035 / 91 / 531 / 171 | 2728 > 3452 | 136 | 795 > 1284 |
+| sweep wifi_2g4_wide_2350-2550MHz | 2,191 | 549 / 55 / 1416 / 171 | 685 / 111 / 1260 / 135 | 2224 > 2941 | 202 | 1474 > 2035 |
+| sweep_b cell_850_dl_856.5-906.5MHz | 865 | 31 / 1 / 677 / 156 | the same | 30 > 30 | 378 | 112 > 137 |
+
+Every box whose label changed, by kind, all looks:
+
+| change | boxes |
+|---|---|
+| best guess > confirmed | 255 |
+| best guess > best guess, another name | 216 |
+| contents gained | 151 |
+| open > best guess | 81 |
+| best guess > verified | 63 |
+| open > verified | 28 |
+| open > confirmed | 27 |
+| best guess > open | 27 |
+| verified > confirmed | 14 |
+| confirmed > confirmed, another name | 13 |
+| verified > verified, another name | 1 |
+
+- **2387-2487 MHz.** The comb asked 136 channels of 11 waveforms; nearly all of the gain is Bluetooth BR/EDR on hop channels no track had named. 5 boxes have another name at the same level: one changes variant (BR > EDR), four go from
+  802.11b or LE data to a BR/EDR packet of their own, and the old name stays in `also`. 3 boxes "lose" contents only in level: verified became confirmed.
+- **2350-2550 MHz.** The same picture: 202 channels of 14 waveforms. 9 boxes have another name at the same level: four change only the variant, in the other five the old name stands in `also`.
+- **850 MHz, three looks.** New: P25 control channels at 857.1869 and 853.8506 MHz (confirmed), 856.7131 MHz (verified), a DMR base station at 859.8875 MHz (confirmed in one look, verified in another of another day).
+  The one `guess > open` is a box named clock interference that now lists three DMR bursts.
+- **Undecided:** `nr_ul` verified twice at 826.4 and 828.4 MHz (10^-15.9, 10^-7.1, reference-signal comb only) and once in the 3700-3900 MHz look. These are 5G uplink or TDD bands, but nothing else supports it. An FM station at 98.9 MHz verified weakly in the 73-123 MHz look; it is there where no box was
+  drawn, too. It turns 26 open boxes into best guesses.
+- **900 MHz:** nothing new. The boxes there are clock lines and frames of kinds the library does not know: they now say `refused` for the waveforms asked.
+
+### 2.2 Boxes that take a label from an event another box holds whole
+
+Counted as the reviewer asked (name rests on split events, no event of the waveform held whole, another single box holds it whole). 2387-2487 MHz: **25 before, 23 after**. 2350-2550 MHz: **@B0@ before, 11 after**. 13 other looks: 0 before, 0 after where both were counted (12), 0 after on the 3700-3900 and 3400-3600 MHz looks. The option does not multiply the effect here;
+no look with two emissions of long bursts over one another was available.
+
+### 2.3 Family-wise chance of a false name
+
+By the bounds: the default asks a box up to four waveforms at 10^-4 (more with `extra_try` and coexisting ones), about 4 x 10^-4. The comb adds at most 10^-4 a box over everything it asks, and stations and cells at most 10^-4 a recording. A false
+"confirmed": 6 x 10^-8 a box from the comb. These hold for noise.
+
+Measured, `tools/audit_thorough.py`:
+
+| source | recordings | boxes | verified or confirmed: default | thorough |
+|---|---|---|---|---|
+| test transmitters of other bands, the same boxes | 42 scenes, 14 bands | 848 | 0 | 0 |
+| boxes on noise | 28 scenes, 14 bands | 672 | 0 | 0 |
+| signals no waveform makes (13 kinds: tones, chirps, random FSK, PSK, OFDM, combs, clipped and periodic noise ...), half of the boxes 5 x too long and 4 x too wide | 79 scenes, 14 bands | 1,896 | 0 | 0 |
+| nothing on the port, two radios, 50 to 125 MSps | 24 | 3,007 | 0 | 0 |
+
+0 of n cannot show 10^-4; it shows less than 3 / n (95 %).
+
+**`uhf_rfid_gen2_reader_900`** (truth run, defect 5). On `x410_recordings` (five one-second pieces of the surrogate meters, detector's boxes, 1,578 boxes) it verified in 32 boxes before and in the same 32 after: the default already asks it there, and the option adds none. It was asked at every one of the other
+1,546 boxes and refused. On 194 boxes of the set's noise: none. So the option does not multiply this fault, and does not repair it: its bound is a matter for its own package.
+The same runs hold LoRa pieces (three, 840 boxes): boxes that hold a verified LoRa packet 79 before, 171 after.
+
+### 2.4 `--time-budget`
+
+Looked at before every batch of 16 channels, so a run overshoots by at most one batch, and by the default's own work, which is always done. With the budget at 0 the comb asks nothing, and `run.json` and every box list all that was planned (tests).
+Not measured: how much of the gain a given number of seconds brings.
+
+## 3. What is built, and what is not
+
+| Brief | State |
+|---|---|
+| 1 every possibility | done. Order: the look-up's candidates (the ladder), then the cheapest first. Channels under confirmed boxes last |
+| 2 inside wide and merged boxes | done, by what verifiers declare; `split_box` gained a width argument |
+| 3 known places | done for every `fixed:` / `set:` centre rule. An id whose channels are only in its own `centres()` is asked where a box touches them, not without a box |
+| 4 whole capture | done: every ask of the comb reads the recording to its end. The ladder's own asks in a recording longer than one pass stay per window |
+| 5 no caps, `--time-budget` | done |
+| 6 price | done, measured as far as above |
+| 7 `attempts`, `unasked` | done: `confirmed`, `verified`, `refused`, `absent` per waveform |
+
+Different from section 1: a find pays 4 W c looks, not W c (1.6). Stations and cells found on seldom drawn channels count only if they show where nothing was drawn: without that, LTE bursts became "always-on" carriers and named every box in their band.
+
+**Limits**
+- A waveform without channels is asked no farther apart than its verifier was measured to tolerate: 0.25 of its cut for nine ids, 0.1 for all others (`Verifier.centre_tolerance`; new ids get 0.1). Measured at 20 dB on test transmitters: verified, and with all its check bits. Wi-SUN loses half of its check bits at 0.25, so it stays at 0.1.
+- A burst below the noise of its box shows no piece: such a waveform is `absent`, not `refused`.
+- LTE off its raster by 50 kHz is not found (8 of the 24 boxes of the LTE set, by the choice of the presented centre). Bursts shorter than 11 ms are not asked.
+- Best guesses are made as before. Where a track gets a verified name, its other boxes take it as an estimate: more best guesses, by the old rule (10 to 20 a capture on the LTE set, where they are right).
+- LoRa costs most: about 4 s a channel and second on NumPy.
+- One look was not run: 914-926 MHz (OTA). The default itself needs more than 8 GB there on NumPy. An earlier state of the code ran on it: no box changed.
+
+### Shared files changed
+
+| File | Change |
+|---|---|
+| `pipeline/cascade.py` | `run_capture(thorough=)`; the calls into the comb; `attempts` in the annotation |
+| `pipeline/emitters.py` | `Cover(min_on=)`, `band_of` (an id without a row in `BAND`), `find_rare`, a note in `_pulsed` |
+| `pipeline/grouped.py` | one line: what was asked is noted |
+| `pipeline/boxes.py` | `BoxLabel.attempts`, `.unasked`; two columns when set |
+| `pipeline/subchannels.py` | `split_box(width_hz=)` |
+| `stage2_verify/base.py` | `Verifier.centre_tolerance = None` |
+| `core/annotation_schema.json` | `attempts`, `unasked` in `nacw:box` |
+| `cli.py`, `tools/wideband_looks.py` | the options |
+
+No waveform file and no record changed.
+
+### Suites (NumPy)
+
+(to come)
+
+### Owed
+
+The device engine: `<scratchpad>/p23e/gpu_owed.sh` runs the tests of the changed parts and the 17 looks with the option. The synthetic set and `tests/test_negative_sets.py` were not run: they ask verifiers one by one, and no verifier, bound or record changed. The brief's "negative sets with the option on" is answered by the scenes of 2.3, through the whole file mode.
+
+### For a later package
+
+- `lora_us915`, `itron_ert` and others could state `centre_tolerance` themselves; the table in `thorough.py` then goes.
+- A best guess whose waveform is `refused` in the same box is now visible: the rule for best guesses can use it.
+- Known places from an id's own channel plan, without a box, for ids that want it.
