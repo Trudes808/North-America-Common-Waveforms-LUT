@@ -1,7 +1,7 @@
 """Bluetooth LE extended advertising: the CRC-24 of each packet the verifier found, then what kind of PDU it is.
 
 Stage-3 demodulator (conventions in nacw/stage3_demod/base.py; receive chain nacw/core/ble/ext_adv.py). Uncoded packets are read at the hit's phase and its two neighbours; LE Coded through a Viterbi decoder (S = 8
-or S = 2, as the packet's coding indicator says). Integrity: the joint form of bluetooth_le (24 bits less the places tried, with the packet's sync term, net of the windows searched): one packet confirms.
+or S = 2, as the packet's coding indicator says). Integrity: the joint form of bluetooth_le (24 bits less the places tried, with the packet's sync term, net of the windows searched): one packet confirms. A PDU sent again is one check (2026-12-28).
 
 Returned: PHYs, coding, PDU kinds, which fields of the extended header are present, octets of advertising data, the kinds of AD structure. Not returned: addresses, set identifiers, names, data.
 """
@@ -13,9 +13,10 @@ from collections import Counter
 from ...core.ble import adv_data, adv_phy
 from ...core.ble import ext_adv as xa
 from ...core.dsp import fsk_rows as fr
+from ...core.events import copies, distinct
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import bluetooth_le_ext_adv as s2
-from ..base import Demodulator
+from ..base import Demodulator, joint_term
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 
@@ -27,8 +28,8 @@ def decode(h: dict, fc: float) -> DemodResult:
     tried = xa.pdus(st, [hits if k == r else [] for k in range(len(st.n))], [h["channel"]] * len(st.n))
     good = [x for x in hits if x["pdu"]]
     d.n_tried, d.n_ok, d.ok = tried, len(good), bool(good)
-    d.events = [s2.packet_event(st, r, x, fc, kind="PDU", bits=24.0, stats={"check_tries": 1 if x["phy"] == "Coded" else len(xa.OFFSETS)}) for x in good]
-    d.search = {"tried": max(tried, 1), "windows": max(int(h["windows"]), 1)}
+    d.events = [s2.packet_event(st, r, x, fc, kind="PDU", bits=24.0, stats={"check_tries": 1 if x["phy"] == "Coded" else len(xa.OFFSETS)}, group=hash(bytes(x["pdu"]))) for x in good]
+    d.search = {"tried": max(tried - copies(d.events), 1), "windows": max(int(h["windows"]), 1)}
     d.integrity_bits = DEMODULATOR.check_events(d.events, d.search)[0]
     kinds, modes, fields, octets, ads = Counter(), Counter(), Counter(), Counter(), Counter()
     for x in good:
@@ -72,6 +73,9 @@ class BluetoothLeExtAdv(fr.DeviceDemodRows, Demodulator):
     joint_form = True
     stage2 = s2.VERIFIER
     row_bytes_factor = 2.0
+
+    def check_events(self, events, search):
+        return super().check_events(distinct(sorted(events, key=joint_term)), search)
 
     def demod_rows(self, X, fs, rows):
         out = []
