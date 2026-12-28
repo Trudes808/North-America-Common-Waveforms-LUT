@@ -16,6 +16,7 @@ from collections import Counter
 
 from ...core.backend import on_gpu
 from ...core.dsp import known_symbol as ks
+from ...core.extent import Extent, NOT_STATED
 from ...core.uas import links, ocusync as oc
 from ..base import Verifier
 
@@ -52,6 +53,7 @@ class OcuSyncDownlink(links.KeptRows, Verifier):
     false_alarm = "(1 - rho)^(D - 1) of the best symbol, D the independent carriers of its window, times samples x 3 symbols x 2 offsets; the root measured on it within 0.12"
     sources = ("dji/ocusync2 notes of T. Binns (numerology, lengths)", "Schiller et al., NDSS 2023", "roots: measured on DroneDetect V2")
     evidence_form = "events"
+    extent = Extent(NOT_STATED, 0.0, "1200 carriers of 15 kHz fill 18 MHz, but the centre is known only to about 3 MHz: a box must not be cut by it", NOT_STATED, "reference symbols are placed; bursts are 1 to 6 ms")
     occupied_hz = 18e6
     row_bytes_factor = 8.0
     max_rows = 8

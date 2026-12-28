@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 
 from ...core.ble.rows import RowsThroughBatch
+from ...core.extent import BURST, DECODED, Extent
 from ...core.uas import remote_id as um
 from ...core.uas import wifi_link as wl
 from ...core.wifi import detect, ofdm_verify
@@ -43,6 +44,7 @@ class RemoteIdWifi(ofdm_verify.FrontEndRows, RowsThroughBatch, Verifier):
     false_alarm = "(n 2^-48)^k / k! over the n frames read, k with the structure; their FCS is stage 3's to count"
     sources = ("ASTM F3411-22a through opendroneid-core-c (Apache-2.0)", "14 CFR 89.310, 89.320")
     evidence_form = "events"
+    extent = Extent(DECODED, 0.0, "the format and width the PPDU's SIG field states, placed by the channel raster", BURST, "L-STF to the end the L-SIG states")
     rides_on = "wifi_ofdm_80211ag"
 
     def centres(self, em, cand=None):

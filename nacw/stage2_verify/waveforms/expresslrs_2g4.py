@@ -9,6 +9,7 @@ condition and is not counted. What it cannot tell: another LoRa link that copies
 from __future__ import annotations
 
 from ...core.dsp import lora_search as ls
+from ...core.extent import BURST, Extent, STANDARD
 from ...core.uas import elrs
 from ..base import Verifier
 
@@ -38,6 +39,7 @@ class ExpressLrs2g4(Verifier):
     sources = ("ExpressLRS firmware src/src/common.cpp, src/lib/FHSS/FHSS.cpp (GPL-3.0; read, not copied)", "Semtech AN1200.22")
     extra_try = True
     evidence_form = "events"
+    extent = Extent(STANDARD, 812.5e3, "the spreading bandwidth of every LoRa rate", BURST, "the run of symbols, to about one symbol; a train is several bursts")
     occupied_hz = 812.5e3
 
     def verify_iq(self, iq, fs, fc):

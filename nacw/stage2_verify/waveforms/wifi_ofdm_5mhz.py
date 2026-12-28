@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from ...core.extent import BURST, Extent, STANDARD
 from ...core.wifi import ofdm_verify
 from ..base import Verifier
 
@@ -24,7 +25,9 @@ def search(iq, fs: float):
 
 def put_back(events: list, fc: float) -> list:
     """Events of the front end in the signal's own time and frequency."""
-    return [replace(e, t0=e.t0 * SLOW, t1=e.t1 * SLOW, f_lo=fc + (e.f_lo - fc) / SLOW, f_hi=fc + (e.f_hi - fc) / SLOW) for e in events]
+    f = lambda x: None if x is None else fc + (x - fc) / SLOW                                    # noqa: E731
+    return [replace(e, t0=e.t0 * SLOW, t1=e.t1 * SLOW, f_lo=f(e.f_lo), f_hi=f(e.f_hi),
+                    emission=None if e.emission is None else (e.emission[0] * SLOW, e.emission[1] * SLOW, f(e.emission[2]), f(e.emission[3]))) for e in events]
 
 
 class NarrowOfdmVerifier(Verifier):
@@ -41,6 +44,7 @@ class NarrowOfdmVerifier(Verifier):
     false_alarm = "as wifi_ofdm_80211ag: the larger of two union bounds over the passing PPDUs (L-SIG decodes; PPDUs in class)"
     sources = ("IEEE 802.11-2020 clause 17 (5 MHz channel spacing)", "seen on air: DroneDetect V2, Mavic Mini")
     evidence_form = "events"
+    extent = Extent(STANDARD, 4.15e6, "802.11 OFDM at a quarter of the clock: 53 carriers of 78.125 kHz", BURST, "L-STF to the end the L-SIG states, times four")
     search_constants = ("bits_a", "bits_b")
     occupied_hz = 4.15e6
     extra_try = True                    # found by the channel search of pipeline.emitters: takes none of the ladder's tries (pipeline.cascade.uses_try)

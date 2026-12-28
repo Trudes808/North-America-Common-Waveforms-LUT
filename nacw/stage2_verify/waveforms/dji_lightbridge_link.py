@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from ...core.backend import on_gpu
 from ...core.dsp import known_symbol as ks
+from ...core.extent import Extent, NOT_STATED, STANDARD
 from ...core.uas import lightbridge as lb
 from ...core.uas import links
 from ..base import Verifier
@@ -44,6 +45,7 @@ class LightbridgeDownlink(links.KeptRows, Verifier):
     false_alarm = "(1 - rho)^(D - 1) of the best preamble, D the independent carriers of its window, times samples x 4 offsets"
     sources = ("o-gs/dji-firmware-tools wiki, P3X OFDM receiver board (derived from WiMAX)", "IEEE 802.16 (numerology, pilot generator)", "preamble: measured on DroneDetect V2")
     evidence_form = "events"
+    extent = Extent(STANDARD, 9.45e6, "864 carriers of 10.9375 kHz, measured (wave 3J)", NOT_STATED, "the preamble is placed; the burst's length is not said, 1 to 8 ms")
     occupied_hz = 9.46e6
     row_bytes_factor = 8.0
     max_rows = 8

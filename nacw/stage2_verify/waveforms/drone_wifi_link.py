@@ -13,6 +13,7 @@ import math
 from collections import Counter
 
 from ...core.ble.rows import RowsThroughBatch
+from ...core.extent import BURST, DECODED, Extent
 from ...core.uas import wifi_link as wl
 from ...core.wifi import ofdm_verify, special
 from ..base import Verifier, log10_poisson_tail
@@ -39,6 +40,7 @@ class DroneWifiVerifier(ofdm_verify.FrontEndRows, RowsThroughBatch, Verifier):
     false_alarm = "(n p)^k / k! over the n headers decoded, p = 3 x 17 / 2^24; two frames at least"
     sources = ("IEEE registry of assigned prefixes (MA-L)", "IEEE 802.11-2020 9.2 (address fields)")
     evidence_form = "events"
+    extent = Extent(DECODED, 0.0, "the format and width the PPDU's SIG field states, placed by the channel raster", BURST, "L-STF to the end the L-SIG states")
     rides_on = "wifi_ofdm_80211ag"
 
     def centres(self, em, cand=None):

@@ -16,6 +16,7 @@ from __future__ import annotations
 import numpy as np
 
 from ...core.backend import on_gpu
+from ...core.extent import Extent, MEASURED, NOT_STATED
 from ...core.types import Event
 from ...core.uas import lightbridge as lb
 from ...core.uas import links
@@ -50,6 +51,7 @@ class LightbridgeUplink(links.KeptRows, Verifier):
     false_alarm = "(1 - |c|^2)^(D - 1), c the coherence over four prefixes, D = 40 us x the width filled, times every sample; no repetition between the prefixes, both edges seen"
     sources = ("o-gs/dji-firmware-tools wiki, P3X OFDM receiver board (derived from WiMAX)", "IEEE 802.16 (numerology)", "width and hops: measured on DroneDetect V2")
     evidence_form = "events"
+    extent = Extent(MEASURED, 0.0, "the hop's band from its spectrum (1.19 MHz)", NOT_STATED, "the stretch where symbols repeat is found; it can begin after and end before the hop")
     occupied_hz = 1.19e6
     row_bytes_factor = 12.0
     max_rows = 16

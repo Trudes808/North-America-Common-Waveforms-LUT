@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from ...core.ble import adv_data, adv_phy
 from ...core.ble.rows import RowsThroughBatch
+from ...core.extent import BURST, Extent, STANDARD
 from ...core.uas import remote_id as rid
 from ..base import Verifier
 
@@ -41,6 +42,7 @@ class RemoteIdBle(RowsThroughBatch, Verifier):
     false_alarm = "bluetooth_le's: P(>= k packets) <= (2 N 821 / 2^40)^k / k!; the service data is required but not counted"
     sources = ("ASTM F3411-22a through opendroneid-core-c (Apache-2.0) and the opendroneid dissector", "Bluetooth Core Specification 5.4 Vol 6 Part B 2.1")
     evidence_form = "events"
+    extent = Extent(STANDARD, 1.05e6, "GFSK at 1 Msym/s, BT 0.5, index 0.5 (Bluetooth Core, vol 6 part A, 3.1): 99 % of the power", BURST, "preamble to CRC, by the header's length")
     rows_native = True
     row_bytes_factor = 10.0
 

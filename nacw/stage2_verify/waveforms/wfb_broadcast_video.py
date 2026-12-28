@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 
 from ...core.ble.rows import RowsThroughBatch
+from ...core.extent import BURST, DECODED, Extent
 from ...core.uas import wifi_link as wl
 from ...core.wifi import detect, ofdm_verify
 from ..base import Verifier, log10_poisson_tail
@@ -43,6 +44,7 @@ class WfbVideo(ofdm_verify.FrontEndRows, RowsThroughBatch, Verifier):
     sources = ("svpcom/wfb-ng src/wifibroadcast.hpp (GPL-3.0; read, not copied)",)
     extra_try = True                    # a sender of its own, seldom met: it takes none of the ladder's tries (pipeline.cascade.uses_try)
     evidence_form = "events"
+    extent = Extent(DECODED, 0.0, "the format and width the PPDU's SIG field states, placed by the channel raster", BURST, "L-STF to the end the L-SIG states")
     rides_on = "wifi_ht_80211n"
 
     def centres(self, em, cand=None):

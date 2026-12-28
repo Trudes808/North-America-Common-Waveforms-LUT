@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 
 from ...core.dsp import fm_video as fv
+from ...core.extent import Extent, NOT_STATED, STRETCH
 from ...core.types import Event
 from ..base import Verifier
 
@@ -42,6 +43,7 @@ class AnalogVideo(Verifier):
     sources = ("ITU-R BT.1700, SMPTE 170M (composite video timing)", "47 CFR 15.249, 97")
     extra_try = True
     evidence_form = "window"
+    extent = Extent(NOT_STATED, 0.0, "the deviation is not measured; channels are 18 to 20 MHz wide", STRETCH, "a video sender is on all the time")
     occupied_hz = 18e6
 
     def verify_iq(self, iq, fs, fc):

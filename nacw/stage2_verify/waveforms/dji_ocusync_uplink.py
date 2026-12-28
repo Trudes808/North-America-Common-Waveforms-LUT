@@ -17,6 +17,7 @@ import numpy as np
 
 from ...core.backend import on_gpu
 from ...core.dsp import known_symbol as ks
+from ...core.extent import BURST, Extent, STANDARD
 from ...core.types import Event
 from ...core.uas import links, ocusync as oc
 from ..base import Verifier
@@ -97,6 +98,7 @@ class OcuSyncUplink(links.KeptRows, Verifier):
     false_alarm = "(1 - rho)^(D - 1) of the best symbol, D the independent carriers of its window, times samples x 3 symbols x 3 offsets; the root measured on it within 0.06"
     sources = ("dji/ocusync2 notes of T. Binns (numerology)", "Schiller et al., NDSS 2023, DroneSecurity (73 carriers, 7 symbols, references first and last)", "roots and raster: measured on DroneDetect V2")
     evidence_form = "events"
+    extent = Extent(STANDARD, 1.08e6, "72 carriers of 15 kHz (measured: 1.1 MHz)", BURST, "the hop's own edges about its reference symbol, measured")
     occupied_hz = 1.1e6
     row_bytes_factor = 8.0
     extra_try = True                    # found by the channel search of pipeline.emitters: takes none of the ladder's tries (pipeline.cascade.uses_try)

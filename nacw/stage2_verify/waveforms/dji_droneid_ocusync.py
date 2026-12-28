@@ -12,6 +12,7 @@ import numpy as np
 
 from ...core.backend import on_gpu
 from ...core.dsp import known_symbol as ks
+from ...core.extent import BURST, Extent, STANDARD
 from ...core.types import Event
 from ...core.uas import droneid as di
 from ...core.uas import links
@@ -74,6 +75,7 @@ class DroneIdVerifier(links.KeptRows, Verifier):
     false_alarm = "(1 - rho)^(D - 1) of the better symbol, D the independent carriers of its window, times samples x 2 symbols x 2 offsets; the other symbol is a condition"
     sources = ("Schiller et al., Drone Security and the Mysterious Case of DJI's DroneID, NDSS 2023", "DroneSecurity (AGPL-3.0)", "dji_droneid (MIT)")
     evidence_form = "events"
+    extent = Extent(STANDARD, 9.0e6, "600 carriers of 15 kHz (Schiller et al., NDSS 2023)", BURST, "nine symbols, 0.643 ms, from the first reference symbol")
     occupied_hz = 9e6
     row_bytes_factor = 8.0
     max_rows = 8
