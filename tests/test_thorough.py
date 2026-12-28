@@ -101,7 +101,8 @@ def test_off_its_centre_by_the_tolerance_stated(wid):
         fs = max(4 * ver.bandwidth_hz, c.fs)
         src = SnippetSource(c.iq if fs == c.fs else resample_complex(c.iq, c.fs, fs), fs, c.fc_hz)
         f = c.fc_hz + th.tolerance(ver) * (1 if k else -1)
-        assert ver.verify(Emission(source=src, f_lo=f - 5e3, f_hi=f + 5e3)).verified
+        bits = [cascade.run_stages(wid, Emission(source=src, f_lo=x - 5e3, f_hi=x + 5e3))[1].integrity_bits for x in (c.fc_hz, f)]
+        assert bits[1] >= 0.8 * bits[0] > 0
 
 
 def test_a_recording_of_one_channel_holds_that_channel(library):

@@ -37,8 +37,8 @@ OWN_TIME = "search on a box's own time"
 ROUNDS = 4                    # the kinds of question a box can get here (module docstring): each pays for all
 BATCH = 16                    # channels asked in one call: the budget is looked at between calls
 SAME_PLACE = 0.1              # a waveform without channels is asked so that no piece lies farther than this share of its cut from a centre asked (Verifier.centre_tolerance) ...
-TOLERANCE = {w: 0.25 for w in ("dmr", "flex", "itron_ert", "lora_us915", "nxdn", "p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "pocsag", "uhf_rfid_gen2_reader_900",
-                               "wisun_sun_fsk_900")}      # ... measured on the test transmitters at 20 dB: found in 6 of 6 cases up to 0.3 (tests/test_thorough.py holds them to it)
+TOLERANCE = {w: 0.25 for w in ("dmr", "flex", "itron_ert", "lora_us915", "nxdn", "p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "pocsag")}      # ... measured on the
+#                             test transmitters at 20 dB: up to 0.3 found in 6 of 6 cases and with all the check bits it has on its centre (tests/test_thorough.py). Not Wi-SUN, which loses half of its at 0.25
 PIECE_MIN, PIECE_MAX = 0.15, 1.2     # a piece of a box is worth asking from this share of the emission's stated width to this share of the cut
 SPLITS_ALWAYS_ON = 3          # boxes of one band of an always-on track that are cut to find its pieces
 BANDS_MAX = 4.0               # a verifier that searches a band is given at most this many of its nominal widths at once ...
