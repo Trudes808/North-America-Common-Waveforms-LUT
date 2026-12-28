@@ -149,6 +149,9 @@ The stored looks over 470 to 608 MHz are at 491 MSps: owed.
 
 ## Tests run (NumPy)
 
+On the final code, one after the other: `test_stage_rows.py` whole 11 passed, 1 skipped (GPU); `test_wf_fm_broadcast.py` 19 passed; `test_annotations.py` 28 passed; `test_wf_hd_radio_fm.py` 25 passed; the ids'
+two files 44 passed; the microphone in the shared lists (round trip, rows, own evidence, extents, noise) and the registry 34 passed, 3 skipped (some of the 44 among them).
+
 On the code before a microphone was stopped at candidate:
 - the ids' own files, round trip, own evidence, extents, noise, rows alone and in a batch (`test_stage_rows.py` native rows), registry and library: 89 passed, 7 skipped (6 want the GPU);
 - `test_emitters.py`, `test_live_emitters.py`, `test_box_labels.py`, `test_live_names.py`: 91 passed;
