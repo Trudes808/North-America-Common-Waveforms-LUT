@@ -83,7 +83,7 @@ class GlonassL1ofSynth(Synth):
     confirm_min_snr_db = 10.0
 
     def frames(self, rng):
-        ch = sorted(int(c) for c in rng.choice(np.arange(-7, 7), 6, replace=False))
+        ch = [-7, *sorted(int(c) for c in rng.choice(np.arange(-6, 6), 4, replace=False)), 6]                 # (both ends: the band is as wide as the plan)
         x, truth = sky(rng, self.fs, self.duration_s, ch, lead=int(rng.integers(175, 200)))
         return x[:-8], truth                                       # (`case` puts eight zeros behind it)
 

@@ -90,7 +90,7 @@ class GalileoE1OsVerifier(Verifier):
         s = search(iq, fs)
         size = {"n": float(max(s["cells"], 1)), "window_s": s["ms"] * 1e-3}
         if not s["found"]:
-            return self.result(s["best"] if s["ms"] else None, evidence=f"no Galileo E1-C code in {s['ms']} ms (log10 Pfa {s['best']:.1f}, {s['cells']:.2g} cells)", search=size)
+            return self.result(s["best"] if s["ms"] else None, evidence=f"no Galileo E1-C code in {s['ms']} ms (log10 Pfa {s['best']:.1f}, {s['cells']:.2g} cells)", search=size, measurements={"searched_ms": s["ms"]})
         lead = min(s["found"], key=lambda k: k["log10_pfa"])
         lp = lead["log10_pfa"]
         share = 2 * sum(k["share"] for k in s["found"])                                   # the pilot is half of a satellite's power

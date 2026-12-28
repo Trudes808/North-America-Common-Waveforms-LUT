@@ -42,8 +42,8 @@ class GalileoE1OsDemodulator(Demodulator):
     def demod_iq(self, iq, fs, fc, ver=None):
         h = usable_handoff(ver, fc, fs)
         sats = h.get("satellites") if h is not None else None
-        if sats is None:
-            sats = s2.search(iq, fs)["found"]
+        if sats is None:                                          # (stage 2 has searched the same band with the same search: nothing there, or a box that is something else)
+            sats = [] if ver is not None and not ver.verified and (ver.measurements or {}).get("searched_ms") else s2.search(iq, fs)["found"]
         sats = sats[:MAX_SATELLITES]
         T = min(len(iq) / fs, MAX_S)
         out = DemodResult(self.waveform_id, attempted=True, fields={"svids": [s["svid"] for s in sats]}, depth="D1", search={"window_s": T})

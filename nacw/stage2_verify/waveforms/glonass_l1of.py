@@ -101,7 +101,8 @@ class GlonassL1ofVerifier(Verifier):
         if not s["channels"]:
             return self.result(None, evidence="no channel of the raster lies in the band", search=size)
         if not s["found"]:
-            return self.result(s["best"] if s["ms"] else None, evidence=f"no GLONASS code on {len(s['channels'])} channels in {s['ms']} ms (log10 Pfa {s['best']:.1f}, {s['cells']:.2g} cells)", search=size)
+            return self.result(s["best"] if s["ms"] else None, evidence=f"no GLONASS code on {len(s['channels'])} channels in {s['ms']} ms (log10 Pfa {s['best']:.1f}, {s['cells']:.2g} cells)", search=size,
+                               measurements={"searched_ms": s["ms"]})
         lead = min(s["found"], key=lambda k: k["log10_pfa"])
         lp = lead["log10_pfa"]
         meas = {"channels": [k["channel"] for k in s["found"]], "doppler_hz": [round(k["doppler_hz"]) for k in s["found"]], "cn0_dbhz": [round(k["cn0_dbhz"], 1) for k in s["found"]],
