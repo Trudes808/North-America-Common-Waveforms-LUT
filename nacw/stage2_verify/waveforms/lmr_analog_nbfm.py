@@ -17,8 +17,8 @@ The second look (nacw/core/dsp/subaudible.py): a transmission in which nobody sp
 analogue land mobile: a CTCSS tone or the repeated word of a digital coded squelch (DCS). Where the speech test fails on a carrier of constant envelope, that signalling is looked for, below
 300 Hz only, and verifies the transmission by itself (`by`: "ctcss" or "dcs" in place of "speech"). It is no waveform id of its own: the same carrier, channel and box, and the speech over it
 belongs to it. Its bound is the chance that noise, the residue of speech or a drifting carrier hold one of the 51 tones in frequency and phase through the pieces of 140 ms, or repeat one of
-the 104 words, floored at 10^FLOOR_TONE and 10^FLOOR, and charged for the three ways to verify. A tone takes 0.6 s of carrier and more (what the bound needs: 0.74 s where all pieces hold it),
-a code 0.55 s (three words of 171 ms). What the bound does not cover, and no measurement can: a machine's own steady line, of 200 to 1100 Hz of deviation, on a land-mobile channel and within
+the 104 words, floored at 10^FLOOR_TONE and 10^FLOOR, and charged for the three ways to verify. A tone needs 0.74 s of keyed
+carrier (five pieces), a code 0.58 s (three words of 171 ms, and the edges); a cut of 0.5 s (min_duration_s) is speech's own need. What the bound does not cover, and no measurement can: a machine's own steady line, of 200 to 1100 Hz of deviation, on a land-mobile channel and within
 0.5 % of a listed tone (two in five of all lines are that near one). Mains hum is left out by its frequencies, combs of lines (the frame rates of digital voice: 100.0, 200.0 and 233.3 Hz are multiples of 1 / 60 ms) by the share of one line and by the data over them.
 
 Sources: 47 CFR 90.207, 90.209, 90.211 (emissions, deviation); the catalogue records lmr_analog_nbfm, ctcss, dcs_cdcss.

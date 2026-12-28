@@ -269,3 +269,21 @@ def test_the_device_gives_the_same():
         x = sent(np.random.default_rng(s), 1.0, ("ctcss", "dcs", "none")[s % 3], 15.0)
         h, g = V.verify_iq(x, FS, FC), V.verify_iq(cp.asarray(x), FS, FC)
         assert h.verified == g.verified and h.measurements["by"] == g.measurements["by"] and h.log10_pfa == g.log10_pfa
+
+
+@pytest.mark.parametrize("fc,channels,label", [(459.7e6, (462.5625e6, 462.6125e6, 462.7e6), "FRS_GMRS"), (144.2e6, (146.94e6, 147.12e6, 145.23e6), "Amateur_2m")])
+def test_file_mode_names_the_transmission(fc, channels, label, tmp_path, monkeypatch):
+    """A look of 10 MSps with three keyed carriers nobody speaks into: the one with a tone and the one with a code are verified, the bare one stays a candidate."""
+    import csv
+
+    from nacw.cli import main
+    from tools import wave3c_scene
+    kinds = iter(("ctcss", "dcs", "none"))
+    monkeypatch.setattr(wave3c_scene, "clean", lambda w, mode, seconds, rng: (tx.squelch_only(rng, FS, seconds - 0.1, next(kinds), tone_hz=123.0, lead_s=0.05), FS, 12.5e3))
+    wave3c_scene.build(tmp_path / "x", 10e6, fc, 1.0, 18.0, scene=[("lmr_analog_nbfm", c, None) for c in channels], name="squelch")
+    main(["classify", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
+    rows = list(csv.DictReader(open(tmp_path / "r" / "lut_boxes.csv")))
+    for c, level in zip(channels, ("verified", "verified", "candidate")):
+        here = [r for r in rows if abs(0.5 * (float(r["f_lo_hz"]) + float(r["f_hi_hz"])) - c) < 10e3]
+        assert here and {r["level"] for r in here} == {level}, (c, here)
+        assert level == "candidate" or all(r["waveform"] == "lmr_analog_nbfm" and label in r["label"] and "analog_FM" in r["label"] for r in here)
