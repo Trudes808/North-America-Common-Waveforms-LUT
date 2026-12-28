@@ -8,6 +8,7 @@ from nacw.core import registry
 from nacw.core.dsp import navaid
 from nacw.core.types import Level, Payload
 from nacw.pipeline.confidence import ladder
+from nacw.stage2_verify.waveforms import ils_localizer as s2
 from nacw.synth.waveforms._base import Case, add_noise, emission, noise_only, speech_like
 from nacw.synth.waveforms.ils_localizer import localizer
 from nacw.synth.waveforms.vor import vor
@@ -54,6 +55,22 @@ def test_how_long_a_look_must_be():
     for dur, want in ((0.03, False), (0.15, False), (0.21, True), (1.5, True)):
         v = V.verify(emission(case(localizer(np.random.default_rng(1), FS, dur, 0.2, 0.2))))
         assert v.verified == want and v.attempted == want, (dur, v.evidence)
+
+
+def test_what_repeats_every_thirtieth_of_a_second_is_no_localizer():
+    """Noise repeated every 1/30 s has seven lines below 250 Hz: in 16 of 4,000 records the pair held 60 % of them and passed every condition, with a bound for white noise of 10^-14 and better."""
+    fs, rng, n = 6e3, np.random.default_rng(3), 1200
+    lp, passed = [], 0
+    for _ in range(20):
+        rep = (rng.standard_normal((100, 200)) + 1j * rng.standard_normal((100, 200))) / 2 ** 0.5
+        X = 1 + rng.uniform(0.3, 3, (100, 1)) * np.tile(rep, (1, n // 200)) / 8 ** 0.5 + 0.01 * (rng.standard_normal((100, n)) + 1j * rng.standard_normal((100, n)))
+        t = navaid.localizer_tones(navaid.carriers(X.astype(np.complex64), fs, 20.0, n_lines=1))
+        lp += list(t.log10_p[:, 0])
+        for i in range(len(t.r)):
+            m = s2.judge(t, i)
+            passed += not m["fails"] and m["log10_p"] + np.log10(t.tried) <= -4
+    lp = np.array(lp)
+    assert passed == 0 and len(lp) > 1900 and (lp <= -1).mean() <= 0.12 and (lp <= -2).mean() <= 0.02 and lp.min() > -5
 
 
 def test_speech_on_a_localizer_costs_nothing_and_it_is_no_air_band_voice():

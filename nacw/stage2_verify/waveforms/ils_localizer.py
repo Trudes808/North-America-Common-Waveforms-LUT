@@ -11,6 +11,8 @@ What is tested, and what does not have it
 -----------------------------------------
   * THE PAIR (the bound). r is the share of the in-phase energy between 40 and 250 Hz in the two tones. White noise gives r > x with probability (1 - x)^b (1 + b x), b = (D - 4) / 2, in the
     D = 80 or so dimensions of a block, exactly. The bound is the BEST block's alone (what repeats every 0.2 s repeats its chance match), times scales, blocks and lines. r >= 0.6.
+    Noise that repeats every 1/30 s has only seven lines there, two of them the pair's: the pair is four of its 28 dimensions, its share of the energy on those lines exceeds x with
+    probability (1 - x)^12 (1 + 12 x), and the bound is never better than that.
   * BOTH TONES: each 5 % deep or more, together 15 to 80 % (3.1.3.5.3.6.1: 30 to 60 % within coverage), and each deeper than any other line at 45 to 245 Hz. Mains hum is at 60, 120 and 180 Hz: orthogonal
     to both tones over 0.2 s. A voice's pitch gives one of the two at most, with its double.
   * AMPLITUDE modulation: 6 dB or more in phase over quadrature (hum on an oscillator is frequency modulation).
@@ -88,7 +90,8 @@ class IlsLocalizerVerifier(Verifier):
     min_duration_s = 0.2
     ceiling = Level.VERIFIED
     signature = "carrier amplitude-modulated in phase by two tones at 90 and 150 Hz, locked to each other, that hold 60 % or more of the modulation between 40 and 250 Hz, block after block"
-    false_alarm = ("(1 - r)^b (1 + b r), b = (D - 4) / 2: the chance that two tones hold the share r of white noise in the D dimensions of a 0.2 s block, for the best block alone, times 11 frequency scales x "
+    false_alarm = ("(1 - r)^b (1 + b r), b = (D - 4) / 2: the chance that two tones hold the share r of white noise in the D dimensions of a 0.2 s block, or the like share of noise that repeats every 1/30 s "
+                   "(four of 28 dimensions) if that is larger, for the best block alone, times 11 frequency scales x "
                    "blocks x lines; both tones present and deeper than any other line, their depth, mirrored side bands and staying are conditions")
     sources = ("ICAO Annex 10 Vol I 3.1.3.2.1, 3.1.3.5.1 to 3.1.3.5.3.6.1, 3.1.3.9 (localizer)", "14 CFR 171.47", "ITU-R SM.1009-1, SM.1140", "FAA Order 6050.32B app. 6 (2K04A2A, 8K00A9W)", "AIM 1-1-9 (channels)")
     evidence_form = "window"

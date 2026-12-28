@@ -38,6 +38,7 @@ TONES = (90.0, 150.0)
 LOW_HZ = 250.0
 LOC_BLOCK_S = 0.2                 # six periods of 30 Hz: 60, 90, 120, 150 and 180 Hz are orthogonal over it
 SCALES = tuple(1.0 + 0.005 * k for k in range(-5, 6))      # both tones +- 2.5 % (Annex 10 Vol I 3.1.3.5.3 a), locked to each other (3.1.3.5.3.3)
+COMB = tuple(range(2, 9))         # the multiples of 30 Hz from 60 to 240: what repeats every 1/30 s has nothing else below 250 Hz (30 Hz itself is taken out)
 SLOW_HZ = tuple(5.0 * k for k in range(1, 9))              # 5 to 40 Hz: fading and a VOR's own 30 Hz, taken out before the test
 F_IDENT = 1020.0
 
@@ -222,7 +223,8 @@ def tone_depth(c: Carriers, f: float) -> np.ndarray:
 class Tones:
     """Per carrier and block (R, K)."""
     r: np.ndarray                 # share of the in-phase energy below 250 Hz (less the slow part) in the two tones
-    log10_p: np.ndarray           # of one pair in noise
+    log10_p: np.ndarray           # of one pair in noise, or in noise that repeats every 1/30 s: the larger
+    comb: np.ndarray              # share of the pair in all energy on the multiples of 30 Hz, in phase and in quadrature
     scale: np.ndarray             # both tones over 90 and 150 Hz
     d90: np.ndarray               # depths
     d150: np.ndarray
@@ -233,7 +235,10 @@ class Tones:
 
 
 def localizer_tones(c: Carriers) -> Tones:
-    """Every block of 0.2 s (the whole of a shorter row): the least-squares pair at 90 and 150 Hz, both scaled by -2.5 to +2.5 %."""
+    """Every block of 0.2 s (the whole of a shorter row): the least-squares pair at 90 and 150 Hz, both scaled by -2.5 to +2.5 %.
+
+    White noise is not the only alternative: noise that repeats every 1/30 s has seven lines below 250 Hz, two of which are the pair's. There the pair is four of 28 real dimensions (seven lines, two phases, in phase
+    and in quadrature), so its share of the energy on those lines exceeds x with probability (1 - x)^12 (1 + 12 x), exactly. The larger of the two probabilities is returned."""
     xp = xp_of(c.Z)
     Nf = c.Z.shape[1]
     df = c.fs / Nf
@@ -253,11 +258,14 @@ def localizer_tones(c: Carriers) -> Tones:
     fits = []
     for a in SCALES:
         G = keep @ cs([a * f for f in TONES]).T
-        fits.append((np.linalg.qr(G)[0], np.linalg.pinv(G)))
-    ex = xp.stack([((x @ xp.asarray(q)) ** 2).sum(axis=1) for q, _ in fits])                                                                         # (scales, 2 R K)
+        fits.append((np.linalg.qr(G)[0], np.linalg.pinv(G), np.linalg.qr(keep @ cs([a * F_NAV * k for k in COMB]).T)[0]))
+    ex = xp.stack([((x @ xp.asarray(q)) ** 2).sum(axis=1) for q, _, _ in fits])                                                                         # (scales, 2 R K)
     b = to_host(ex[:, : R * K].argmax(axis=0)).astype(np.int64)
     e_i, e_q, en = to_host(ex).astype(np.float64)[b, np.arange(R * K)], to_host(ex).astype(np.float64)[b, R * K + np.arange(R * K)], to_host(en).astype(np.float64)
     r = np.clip(e_i / np.maximum(en, 1e-30), 0, 1 - 1e-12)
+    on = to_host(xp.stack([((x @ xp.asarray(q)) ** 2).sum(axis=1) for _, _, q in fits])).astype(np.float64)
+    on = on[b, np.arange(R * K)] + on[b, R * K + np.arange(R * K)]
+    rc, hc = np.clip(e_i / np.maximum(on, 1e-30), 0, 1 - 1e-12), 0.5 * (4 * len(COMB) - 4)
     xh = to_host(x[: R * K]).astype(np.float64)
     co = np.stack([fits[b[i]][1] @ xh[i] for i in range(R * K)]) if R * K else np.zeros((0, 4))
     rest = xh - np.stack([(keep @ cs([SCALES[b[i]] * f for f in TONES]).T) @ co[i] for i in range(R * K)]) if R * K else xh
@@ -266,7 +274,7 @@ def localizer_tones(c: Carriers) -> Tones:
     D = n - Q0.shape[1]
     h = 0.5 * (D - 4)
     sh = lambda v: np.asarray(v).reshape(R, K)                                                                                                       # noqa: E731
-    return Tones(sh(r), sh(h * np.log10(1 - r) + np.log10(1 + h * r)), sh(np.array(SCALES)[b]), sh(np.hypot(co[:, 0], co[:, 1])), sh(np.hypot(co[:, 2], co[:, 3])),
+    return Tones(sh(r), sh(np.maximum(h * np.log10(1 - r) + np.log10(1 + h * r), hc * np.log10(1 - rc) + np.log10(1 + hc * rc))), sh(rc), sh(np.array(SCALES)[b]), sh(np.hypot(co[:, 0], co[:, 1])), sh(np.hypot(co[:, 2], co[:, 3])),
                  sh(other), sh(10 * np.log10(np.maximum(e_i, 1e-30) / np.maximum(e_q, 1e-30))), len(SCALES), n / fd)
 
 
