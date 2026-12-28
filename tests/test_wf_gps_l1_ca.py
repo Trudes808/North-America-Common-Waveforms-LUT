@@ -176,6 +176,26 @@ def test_the_pipeline_finds_it_without_a_box(tmp_path):
     assert em.explain(spec, got, FC - 1e6, FC + 1e6) is None                    # it explains no box
 
 
+def test_a_carrier_over_the_satellites_keeps_its_box(tmp_path):
+    """The whole file pipeline: a detector's box on a wide interferer at L1 with satellites beneath it. The satellites are a row of the emitter table; the box is not theirs."""
+    from nacw.core.tracks import Region
+    from nacw.pipeline import cascade
+    fs, fc, dur, frame = 5e6, FC - 1.2e6, 0.5, 0.02
+    rng = np.random.default_rng(13)
+    x, _ = under_noise(rng, fs, dur, (47, 46, 45), (2, 12, 21), (), 1.2e6)
+    j = np.fft.fft(noise_only(len(x), rng))
+    j[np.abs(np.fft.fftfreq(len(x), 1 / fs)) > 1.0e6] = 0
+    x = x + 1.4 * np.fft.ifft(j) * np.exp(2j * np.pi * 1.2e6 * np.arange(len(x)) / fs)
+    k = int(dur / frame)
+    regs = [Region("scene", FC - 1e6, FC + 1e6, i * frame, frame, i, fs, fc, fs / 1024, frame / 512, frame) for i in range(k)]
+    cap = {"regions": regs, "n_frames": k, "data_path": write(tmp_path, x), "dtype": "cf32_le", "rate": fs, "fc": fc, "observed": [(0.0, dur)]}
+    _, rows, _, _ = cascade.run_capture("scene", cap, load_library(), 0.10, quiet=True, attempt_decode=True)
+    assert [(e.waveform, e.level) for e in cap["emitters"]] == [("gps_l1_ca", Level.VERIFIED)]
+    assert set(cap["emitters"][0].v.measurements["prns"]) == {2, 12, 21}
+    for r in rows:
+        assert r["level"] not in ("verified", "confirmed"), (r["estimate"], r["verified_by"])
+
+
 def test_not_asked_for_off_its_channel(tmp_path):
     src = CaptureIQ(write(tmp_path, noise_only(200000, np.random.default_rng(1))), "cf32_le", 5e6, FC + 2.4e6)
     assert em.find_emitters(src, [], [], load_library(), None) == ([], None)
