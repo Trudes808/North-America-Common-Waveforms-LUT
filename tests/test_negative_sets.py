@@ -138,6 +138,7 @@ HARD_LIMITS = {
     ("atsc_tv", "periodic noise"): "noise repeated at ATSC's own field period: the 511 signs of one field, a chance match, come back in every field and count each time; from 0.2 s on "
                                    "(the live loop and whole recordings; phase 19L)",
     ("nr_fr1_dl", "periodic noise"): "noise repeated every 20 ms, the SS/PBCH block's own period: its chance match comes back too (1 of 44)",
+    ("iem_ifb_fm_stereo", "stereo studio link at low deviation"): "a station's multiplex on a 944 to 952 MHz link set to a monitor's deviation: the same pilot, subcarrier and level; its RDS, where it has any, is not read here (tests/test_wf_iem_ifb_fm_stereo.py)",
     ("pocsag", "periodic noise"): "noise repeated at the batch period of 544 bits: one chance match of the sync word (2 errors) comes back in every batch",
 }
 # (target, source, SNR, trials of the audit): the first ones that verified before phase 17V, with bounds down to 10^-24053

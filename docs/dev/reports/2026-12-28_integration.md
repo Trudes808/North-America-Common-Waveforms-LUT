@@ -18,7 +18,7 @@ The reviewer added `burst-gnss-more` (after `burst-gps-l1`) to the order while t
 | `burst-zwave-lr` | `787e795` | PLAN, UNVERIFIED, test_grouped_ladder, test_narrowband_rows, test_negative_sets, test_stage_rows, test_tighten, audit_false_positives |
 | `burst-trunking` | `5754081` | ANNOTATIONS, emitters, test_negative_sets |
 | `burst-ax25-9600` | `23b5235` | follow, test_narrowband_rows, test_stage_rows |
-| `burst-ctcss-dcs` | `fc51ce6` | none |
+| `burst-ctcss-dcs` | `fc51ce6` | `waveforms:` of `amateur_2m.yaml`, `amateur_70cm.yaml`: both kept; `nbfm.py` merged by itself (`grow_s` and `sub`) |
 | `burst-wireless-mic` | `33a90c7` | ANNOTATIONS, emitters, test_stage_rows |
 | `burst-sdars` | `6fc12bd` | UNVERIFIED, emitters, test_stage_rows |
 | `burst-halow` | `8538640` | test_negative_sets, test_stage_rows, audit_false_positives |
@@ -49,4 +49,5 @@ Commit trailer: `Claude Code` (this session's own attribution rule), not the lin
 | `burst-zwave-lr` | `787e795` | lists: both kept (also `ism_900_generic.yaml` `waveforms:`). `UNVERIFIED.md`: ours, regenerated at the end. The 802.15.4 chip search moved to `core/dsp/oqpsk_dsss.py`: taken, no earlier branch had changed the old place | TESTS:burst-zwave-lr |
 | `burst-trunking` | `5754081` | emitters, live_emitters, test_negative_sets: lists, both kept; the branch's reading of `HARD_LIMITS` in `test_other_waveforms` and `test_family_fast` taken as it is | TESTS:burst-trunking |
 | `burst-ax25-9600` | `23b5235` | lists: both kept. Address code moved from the APRS verifier to `core/dsp/ax25.py` and the frame builder to `synth/waveforms/_base.py`: taken; `_base.py` keeps the additions of `burst-vor-ils` beside it | TESTS:burst-ax25-9600 |
-| `burst-ctcss-dcs` | `fc51ce6` | none | TESTS:burst-ctcss-dcs |
+| `burst-ctcss-dcs` | `fc51ce6` | `waveforms:` of `amateur_2m.yaml`, `amateur_70cm.yaml`: both kept; `nbfm.py` merged by itself (`grow_s` and `sub`) | TESTS:burst-ctcss-dcs |
+| `burst-wireless-mic` | `33a90c7` | emitters, live_emitters, test_narrowband_rows, test_stage_rows: lists, both kept | TESTS:burst-wireless-mic |

@@ -20,6 +20,8 @@ descriptor:
   envelope: constant
   deviation_hz: {peak_min: 20.0e3, peak_max: 75.0e3}
 
+waveforms: [wireless_mic_uhf, iem_ifb_fm_stereo]      # the maker's supersonic tone; the stereo multiplex's 19 kHz pilot
+
 sweep: {default: false}
 
 source: "47 CFR 74 Subpart H / 15.236 (200 kHz channels in vacant TV channels, 614-616 MHz guard band, 653-663 MHz duplex gap, 169-172 MHz, 941.5-960 and 1435-1525 MHz; FM up to +-75 kHz peak (74.861), typically +-45-48 kHz companded, or digital PSK/FSK ~200 kHz)"

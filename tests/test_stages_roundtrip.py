@@ -21,7 +21,7 @@ from nacw.core.types import Level
 from nacw.pipeline.confidence import CONFIRM_MIN_INTEGRITY_BITS
 from nacw.synth.waveforms._base import emission
 
-from tests._stages import WAVEFORMS, run_stages
+from tests._stages import WAVEFORMS, run_stages, shows
 
 SNRS = (10.0, 15.0, 20.0, 30.0)
 
@@ -56,7 +56,7 @@ def test_demodulator_uses_the_handoff_and_works_alone(wid, monkeypatch):
     s2 = importlib.import_module(f"nacw.stage2_verify.waveforms.{wid}")
     em = emission(case)
     v = registry.verifier(wid).verify(em)
-    assert v.verified, v.evidence
+    assert shows(wid, v), v.evidence
     calls = []
     real = s2.search
     monkeypatch.setattr(s2, "search", lambda *a, **k: calls.append(1) or real(*a, **k))

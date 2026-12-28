@@ -82,6 +82,11 @@ def rides_on(child: str, parent: str) -> bool:
     return v is not None and getattr(v, "rides_on", None) == parent
 
 
+def shows(wid: str, v) -> bool:
+    """The verifier found its signature: verified, or, for a waveform that stops at candidate (its ceiling), reported with every condition met."""
+    return bool(v.verified or (registry.verifier(wid).ceiling == Level.CANDIDATE and v.events))
+
+
 def confirmed(level) -> bool:
     return level == Level.CONFIRMED
 
