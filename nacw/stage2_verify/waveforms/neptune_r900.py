@@ -37,6 +37,7 @@ PRE_CHIPS, CHIPS = 64, 64 + 4 * r900.DIGITS
 STEP = 2                                      # samples between places searched
 RATES = (1.0, 1.002, 0.998, 1.004, 0.996)     # the sender's clock; the eye closes 0.25 % off over 232 chips
 SYNC_ERR, PRE_ERR, MAX_BAD, MIN_OWN = 1, 2, 8, 4
+REACH_HZ = 70e3                               # half the raster and a little: farther off, a message belongs to the next channel
 OCCUPIED_HZ = 4 * CHIP_RATE                   # to the second nulls
 FRONT = dict(fs_out=FS, pre_cut=65e3, smooth_s=0.4e-3, min_len_s=4e-3, gap_s=0.6e-3, post_cut=45e3, margin_db=5.0, envelope=True)
 # 911.081472 MHz + k 131.072 kHz (four times the chip rate), k = 0 to 61 without the twelve about 914 MHz: the ends and the count are the FCC filing's, the raster and the gap
@@ -93,30 +94,38 @@ def search(e, n, starts: list, ends: list) -> tuple[list[list[dict]], np.ndarray
     hits = [(int(row[h]), {"sample": int(left[h] - row[h] * (N + 1)), "rate": RATES[r], "digits": dig[h, r].copy(), "n_err": int(e0[h, r] + e1[h, r]), "bad": int(bad[h, r]), "eye": float(eye[h, r])})
             for h, r in zip(*np.nonzero(ok))]
     for r, h in sorted(hits, key=lambda x: (x[1]["bad"] + x[1]["n_err"], -x[1]["eye"])):                                         # one message per place, the cleanest reading
-        if all(abs(x["sample"] - h["sample"]) >= CHIPS * SPC // 2 for x in out[r]) and not r900.constant(r900.symbols_of(h["digits"])):
+        if all(abs(x["sample"] - h["sample"]) >= CHIPS * SPC // 2 for x in out[r]):
             out[r].append(h)
-    for hs in out:
-        hs.sort(key=lambda h: h["sample"])
-    return out, places
+    return [sorted((h for h in hs if not r900.constant(r900.symbols_of(h["digits"]))), key=lambda h: h["sample"]) for hs in out], places      # a constant one keeps its place from a worse reading
 
 
 def length(h: dict) -> int:
     return int(round(CHIPS * SPC * h["rate"]))
 
 
-def carriers(y, hits: list[list[dict]]) -> None:
-    """Each message's carrier in the front end's band (the phase of its lag-1 product: the carrier's while it is on), `off_hz`."""
-    xp, N = xp_of(y), int(y.shape[1])
-    hs = [(b, h) for b, row in enumerate(hits) for h in row]
+def carriers(X, fs: float, hits: list[list[dict]]) -> list[list[dict]]:
+    """The messages whose carrier lies within REACH_HZ of their cut's centre, each with it (`f_hz`). A strong message is read from its sidebands in the cut of the next channel too, so the
+    carrier is measured before any filter: the message's own chips, +1 where it is on and -1 where it is off, turn it into a line and spread everything else."""
+    hs = [(r, h) for r, row in enumerate(hits) for h in row]
     if not hs:
-        return
-    m = min(length(h) for _, h in hs)
-    m = min([m] + [N - h["sample"] for _, h in hs])
-    j = xp.asarray(np.array([b * N + h["sample"] for b, h in hs], dtype=np.int64))[:, None] + xp.arange(m)[None, :]
-    z = y.reshape(-1)[j]
-    z = to_host((z[:, 1:] * xp.conj(z[:, :-1])).astype(xp.complex128).sum(axis=1))
-    for (_, h), v in zip(hs, z):
-        h["off_hz"] = float(np.angle(v)) * FS / (2 * math.pi)
+        return hits
+    xp = xp_of(X[0])
+    m = int(CHIPS / CHIP_RATE * fs)
+    nfft = 1 << int(math.ceil(math.log2(2 * m)))
+    z = xp.zeros((len(hs), m), dtype=xp.complex64)
+    for i, (r, h) in enumerate(hs):
+        a = int(round(h["sample"] / FS * fs))
+        v = X[r][a: a + m]
+        on = np.concatenate([np.stack([PREAMBLE, 1 - PREAMBLE], axis=1).reshape(-1), r900.WORDS[h["digits"]].reshape(-1)])
+        k = np.minimum((np.arange(len(v)) / fs * CHIP_RATE / h["rate"]).astype(np.int64), CHIPS - 1)
+        z[i, : len(v)] = v * xp.asarray(2.0 * on[k] - 1.0, dtype=xp.float32)
+    f = to_host(xp.argmax(xp.abs(xp.fft.fft(z, nfft, axis=1)), axis=1))
+    out: list[list[dict]] = [[] for _ in hits]
+    for (r, h), k in zip(hs, f):
+        h["f_hz"] = (int(k) - nfft * (int(k) >= nfft // 2)) * fs / nfft
+        if abs(h["f_hz"]) <= REACH_HZ:
+            out[r].append(h)
+    return out
 
 
 def message_event(h: dict, fc: float, kind: str = "message", **kw):
@@ -158,20 +167,17 @@ class R900Verifier(fr.DeviceRows, Verifier):
     def rows_on_device(self, X, nv, fs, rows):
         b = fr.front_end_rows(X, nv, fs, **FRONT)
         hits, n = search(b.f, b.n, b.bt.start, b.bt.end)
-        carriers(b.y, hits)
-        return [self._result(hits[r], int(n[r]), len(b.bt.start[r]), float(b.f_off[r]), rows[r].fc) for r in range(b.B)]
+        hits = carriers(X, fs, hits)
+        return [self._result(hits[r], int(n[r]), len(b.bt.start[r]), rows[r].fc) for r in range(b.B)]
 
     def verify_iq(self, iq, fs, fc):
         if on_gpu(iq):
             return self.one_row(iq, fs, fc)
         fe = fsk_front_end(iq, fs, **FRONT)
         hits, n = search(fe.f[None, :], [fe.n], [fe.start], [fe.end])
-        carriers(fe.y[None, :], hits)
-        return self._result(hits[0], int(n[0]), len(fe.start), float(fe.f_off), fc)
+        return self._result(carriers([iq], fs, hits)[0], int(n[0]), len(fe.start), fc)
 
-    def _result(self, hits, n, bursts, off, fc):
-        for h in hits:
-            h["f_hz"] = off + h.pop("off_hz")
+    def _result(self, hits, n, bursts, fc):
         events = [message_event(h, fc, log10_p=LOG10_PRE + LOG10_WORDS) for h in hits]
         size = {"n": max(n, 1)}
         pfa = self.bound_events(events, size)
