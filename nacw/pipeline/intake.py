@@ -689,7 +689,7 @@ class Intake:
         """How many of the entry's boxes hold one of these packets (time and frequency; padded by one row and one bin). A
         box much longer than the packets in it is another emission crossing them: at least a quarter of it must be on."""
         n = 0
-        for d in self._evidence.get(e.eid, ()):
+        for d in self._seen_of(e.eid):
             if d.source is not view.base or d.src_t0 != view.src_t0:
                 continue
             a, b = d.t0 - d.src_t0 - view.w0, d.end - d.src_t0 - view.w0
@@ -701,7 +701,7 @@ class Intake:
 
     def _same_times(self, e: Entry, view, packets: list) -> bool:
         """One of the entry's boxes starts and ends with one of these packets (within two detector rows)."""
-        for d in self._evidence.get(e.eid, ()):
+        for d in self._seen_of(e.eid):
             if d.source is view.base and d.src_t0 == view.src_t0:
                 a, b, tol = d.t0 - d.src_t0 - view.w0, d.end - d.src_t0 - view.w0, 2.0 * (d.row_s or 0.0)
                 if any(abs(x.t0 - a) <= tol and abs(x.t1 - b) <= tol for x in packets):
@@ -730,7 +730,7 @@ class Intake:
             if not wide:
                 # and the fragments of the channel seen before it was held
                 for o in self.ledger.overlap(c.fc - half, c.fc + half, ("pending",)):
-                    ev = self._evidence.get(o.eid)
+                    ev = self._seen_of(o.eid)
                     if o.stage == "unmeasured" and o.sighting.get("low") and not o.sighting.get("waveforms") and ev:
                         hits, _ = self.known(ev[-1])
                         if hits and hits[0].eid != o.eid:

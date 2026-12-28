@@ -80,10 +80,16 @@ class LiveDue:
 
     def _seen_of(self, eid: str) -> list:
         """An entry's detections that had come at the time the loop works at."""
-        ev = self._evidence.get(eid) or ()
-        if self.now >= self._stream or not ev:
-            return ev
-        return [x for x in ev if self._came(x) <= self.now + 1e-12] or [ev[0]]
+        ev, n = self._evidence.get(eid) or (), self.cfg.max_evidence
+        if self.now < self._stream and ev:
+            ev = [x for x in ev if self._came(x) <= self.now + 1e-12] or [ev[0]]
+        return ev if len(ev) <= n else list(ev)[-n:]
+
+    def _bound_evidence(self, ev: deque) -> None:
+        """What is kept of an entry's detections: `max_evidence`, and those before them that late work may still ask for (references; snippets hold their samples: `max_evidence`)."""
+        most = REMEMBER if ev and ev[-1].kind == "recording" else self.cfg.max_evidence
+        while len(ev) > self.cfg.max_evidence and (len(ev) > most or self._came(ev[0]) < self._held_from()):
+            ev.popleft()
 
     @contextmanager
     def _at(self, t: float):

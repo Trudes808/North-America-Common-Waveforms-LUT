@@ -785,11 +785,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         ev.append(d)
         if e.eid in self._asks:
             self._guess_seen(e, d)
-        while len(ev) > self.cfg.max_evidence:
-            if self._stage_at.get(e.eid, math.inf) < self._came(ev[1]):      # work on it is late, and will read the detections it was due on: the middle goes
-                del ev[len(ev) // 2]
-            else:
-                ev.popleft()
+        self._bound_evidence(ev)
         if d.kind == "snippet":
             snips = [x for x in ev if x.kind == "snippet"]
             while len(snips) > self.cfg.max_snippets_per_entry:
@@ -878,7 +874,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         return v * p / max(c, 1e-3), v, p, c
 
     def _window_s_estimate(self, e: Entry) -> float:
-        ev = self._evidence.get(e.eid)
+        ev = self._seen_of(e.eid)
         if ev and all(x.kind == "snippet" for x in ev):
             return sum(x.dur for x in list(ev)[-self.cfg.max_snippets_per_attempt:])
         return self._next_window(e)
@@ -966,7 +962,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         if kind == "measure" and key in self._pre:
             return self.cost.decide_s                                     # measured ahead: the look-up is left
         if kind == "measure" and self.cost.n_stage1_batch:
-            ev = [x for x in self._evidence.get(key, ()) if x.source is not None]
+            ev = [x for x in self._seen_of(key) if x.source is not None]
             if ev and self._batchable(ev):
                 return self.cost.stage1_entry_s            # this item measures a batch sized to the credit (_prefetch)
         if kind == "spot" and self._spots:
@@ -1370,7 +1366,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         is folded instead."""
         low = []
         for e in self._low():
-            ev = self._evidence.get(e.eid)
+            ev = self._seen_of(e.eid)
             hits = [h for h in (self.known(ev[-1])[0] if ev and self._sweepable(ev[-1]) else []) if h.eid != e.eid]
             if hits:
                 self._fold(e, hits[0], "folded_channel")
@@ -1749,7 +1745,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
     def _ladder_dn(self, e: Entry, t: Track, sdw: dict, band: dict):
         """The stage-1 decision an attempt's ladder starts from: fresh matches (the ladder edits them); an entry verified and
         waiting for more signal tries only its waveform again."""
-        ev = self._evidence.get(e.eid)
+        ev = self._seen_of(e.eid)
         dn = self._ladder_view(decide_v2(t, sdw, band, self._library_of(ev[-1]) if ev else self.library, self.cfg.margin))
         if (e.level == Level.VERIFIED and e.waveform_id and not e.alternatives
                 and any(e.waveform_id in m.entry.get("waveforms", []) for m in dn[1])):
@@ -1853,12 +1849,12 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             self._park(e, "no IQ for an attempt")
             return
         view, win_s, own, ids = best_win
-        for v in cl.verify if self._evidence.get(eid) else ():
-            self._ask_places(v.waveform_id, v, view, self._evidence[eid][-1].src_t0, e.look)
+        for v in cl.verify if self._seen_of(eid) else ():
+            self._ask_places(v.waveform_id, v, view, self._seen_of(eid)[-1].src_t0, e.look)
         if cl.level >= Level.VERIFIED:
             self._in_its_box(e, cl)
-        if cl.level >= Level.VERIFIED and self._evidence.get(eid):
-            self._own_result(cl, view, self._evidence[eid][-1].src_t0, e.look)      # phase 17A: not the receiver's image of another emission
+        if cl.level >= Level.VERIFIED and self._seen_of(eid):
+            self._own_result(cl, view, self._seen_of(eid)[-1].src_t0, e.look)      # phase 17A: not the receiver's image of another emission
         if cl.level >= Level.VERIFIED:
             self._won_view[eid] = view                   # the signal it verified on: its coexisting waveforms are probed there first
         e.attempts.append({"t": round(self.now, 4), "window_s": round(win_s, 4), "level": cl.level.name.lower(), "seconds": round(secs, 3),
@@ -2119,9 +2115,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             other.stage1_s += e.stage1_s
             if other.state == "pending":
                 ev = self._evidence.setdefault(other.eid, deque())
-                ev.extend(x for x in self._evidence.get(e.eid, []) if x not in ev)
-                while len(ev) > self.cfg.max_evidence:
-                    ev.popleft()
+                ev.extend(x for x in self._seen_of(e.eid) if x not in ev)
+                self._bound_evidence(ev)
             if cl.level > other.level:
                 if e.eid in self._won_view:
                     self._won_view[other.eid] = self._won_view[e.eid]
@@ -2429,10 +2424,9 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         into.stage1_s += e.stage1_s
         if into.state == "pending":
             ev = self._evidence.setdefault(into.eid, deque())
-            for x in self._evidence.get(e.eid, []):
+            for x in self._seen_of(e.eid):
                 ev.append(x)
-            while len(ev) > self.cfg.max_evidence:
-                ev.popleft()
+            self._bound_evidence(ev)
         self.stats[stat] += 1
         self._fold_members(e, into, text)
         self._guess_fold(e, into, text)

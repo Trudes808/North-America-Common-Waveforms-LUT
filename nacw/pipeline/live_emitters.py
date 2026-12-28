@@ -1037,11 +1037,13 @@ class LiveEmitters:
 
     def _emit_release(self, e: Entry) -> None:
         """Nothing here explains the box: on to what else it admits. The waveforms searched for here are not tried again."""
-        self._stage_at[e.eid] = max(self.now, e.first_seen)
+        b = self._ebands.get(e.look)                       # it waited for the last of the looks under it, whichever was made last
+        looks = [s.t1 for ss in b.spots.values() for s in ss if s.n and _overlap(s.f_lo, s.f_hi, e.f_lo, e.f_hi) > 0] if b is not None else []
+        self._stage_at[e.eid] = max(self.now, e.first_seen, *looks)
         e.sighting.pop("emit", None)
         if e.level >= Level.VERIFIED:                      # found meanwhile by a search beside the boxes: it waits for nothing here
             return
-        s, ev = self._sight_of.get(e.eid), self._evidence.get(e.eid)
+        s, ev = self._sight_of.get(e.eid), self._seen_of(e.eid)
         self.stats["emit_released"] += 1
         left = [w for w in s.waveforms if w not in EMIT] if s is not None else []
         if s is not None and ev and left:
