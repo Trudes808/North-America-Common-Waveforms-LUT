@@ -196,5 +196,5 @@ def test_expresslrs_packets_lie_on_their_channel():
         wave3j_scene.build(Path(d), scene=[("expresslrs_2g4", 2436.4e6, "250")], rate=20e6, fc=2440e6, seconds=0.05)
         cap = CaptureIQ(next(Path(d).rglob("*.sigmf-data")), "ci16_le", 20e6, 2440e6, backend="numpy")
         v = registry.verifier("expresslrs_2g4").verify(Emission(source=cap, f_lo=2435.87e6, f_hi=2436.85e6))
-    assert v.verified and v.events
+    assert v.events and not v.verified      # (whose LoRa packets they are has no bound: a best guess)
     assert all(abs(0.5 * (e.f_lo + e.f_hi) - 2436.4e6) < 50e3 for e in v.events)

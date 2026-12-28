@@ -22,6 +22,7 @@ class ExpressLrs2g4Synth(Synth):
     max_t_off_s = 2e-3
     duration_s = 0.1
     confirm_expected = False
+    verify_min_snr_db = 99.0         # other LoRa links keep such intervals too: a best guess at most (stage 2)
     confirm_min_snr_db = 99.0
     also_valid_as = ()
     rate: int | None = None

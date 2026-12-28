@@ -212,7 +212,7 @@ And of wave 3J (links of small unmanned aircraft):
 | `drone_wifi_link`, `wifi_ofdm_5mhz` | the maker (by the registered address prefix or the maker's element), frames by kind, whether data frames are protected | addresses, network names, any octet of a body |
 | `remote_id_astm_f3411` (Bluetooth LE), `remote_id_wifi` | kinds of message counted, carrier, senders told apart in memory | the aircraft's identifier, any position, the operator, texts, addresses |
 | `wfb_broadcast_video` | frames and links counted | the link's number, the contents |
-| `expresslrs_2g4`, `expresslrs_900` | air rate, spreading factor, packets counted | the packets (their check needs the bind phrase) |
+| `expresslrs_2g4`, `expresslrs_900` (a best guess at most) | air rate, spreading factor, packets counted | the packets (their check needs the bind phrase) |
 | `analog_video_fpv` | television system, lines and field pulses counted | no picture or sound is formed |
 
 An added emitter region spans the first to the last thing its search found; where a detector's track settled the emitter, that track's boxes; else the
