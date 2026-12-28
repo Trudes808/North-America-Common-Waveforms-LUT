@@ -107,6 +107,25 @@ def read(sy: lw.Symbols, h: int):
             "t1": float(sy.t0[h]) + (27.5 + n) / RATE}
 
 
+def search(X, fs: float) -> tuple:
+    """(samples x carriers searched in each row, the bursts of each row as `read` has them, with their symbol rate) of X (B, N), one channel a row."""
+    y, fy = lw.front(X, fs, RATE, 39e3, 8e3)
+    known = 1j ** KNOWN
+    c = lw.find(y, fy, RATE, known, ROLLOFF, REACH_HZ, 70)
+    per = [[] for _ in range(len(X))]
+    if not len(c.row):
+        return c.windows, per
+    sy = lw.symbols(y, fy, RATE, c, known, ROLLOFF, LONG - SHORT, DATA_LONG)
+    good = [x for x in (read(sy, h) for h in range(len(c.row))) if x is not None and abs(x["f_hz"]) <= REACH_HZ]
+    if good:
+        n = np.zeros(len(c.row), int)
+        n[[x["h"] for x in good]] = [x["symbols"] for x in good]
+        rate = lw.clock(sy, np.full(len(n), LONG + 12), n, RATE)
+        for x in good:
+            per[int(c.row[x["h"]])].append(dict(x, rate=float(rate[x["h"]])))
+    return c.windows, per
+
+
 class IridiumVerifier(Verifier):
     """Bursts of the Iridium satellites: lead-in, unique word, QPSK behind them."""
 
@@ -153,21 +172,9 @@ class IridiumVerifier(Verifier):
         return self._many(iq[None, :], fs, [fc])[0]
 
     def _many(self, X, fs, fcs):
-        y, fy = lw.front(X, fs, RATE, 39e3, 8e3)
-        known = 1j ** KNOWN
-        c = lw.find(y, fy, RATE, known, ROLLOFF, REACH_HZ, 70)
-        per = [[] for _ in fcs]
-        if len(c.row):
-            sy = lw.symbols(y, fy, RATE, c, known, ROLLOFF, LONG - SHORT, DATA_LONG)
-            good = [x for x in (read(sy, h) for h in range(len(c.row))) if x is not None and abs(x["f_hz"]) <= REACH_HZ]
-            if good:
-                n = np.zeros(len(c.row), int)
-                n[[x["h"] for x in good]] = [x["symbols"] for x in good]
-                rate = lw.clock(sy, np.full(len(n), LONG + 12), n, RATE)
-            for x in good:
-                per[int(c.row[x["h"]])].append(dict(x, rate=float(rate[x["h"]])))
+        windows, per = search(X, fs)
         dur = X.shape[1] / fs
-        return [self._row(q, fc, dur, {"n": max(float(c.windows[b]), 1.0), "leads": 4 * max(1.0, dur / LEADS_S)}) for b, (q, fc) in enumerate(zip(per, fcs))]
+        return [self._row(q, fc, dur, {"n": max(float(windows[b]), 1.0), "leads": 4 * max(1.0, dur / LEADS_S)}) for b, (q, fc) in enumerate(zip(per, fcs))]
 
     def _row(self, q, fc, dur, size):
         if not q:

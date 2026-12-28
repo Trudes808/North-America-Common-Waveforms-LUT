@@ -8,7 +8,7 @@
 A burst with fewer than 16 check bits net of errors and ways (15 for traffic) does not count. All these codes are linear: a word of zeros passes every one, and a word of ones passes the BCH
 with its parity. Symbols that repeat every one to four symbols are therefore refused before a check is asked (core/fec/iridium.dull), and so is a first word without information.
 Returned: bursts by kind, satellite and beam numbers of the infrastructure. Never: the pages behind a ring alert, the assignments behind a broadcast, link control words, payload.
-Encryption: not looked at; nothing the payload holds is read.
+Payload state: clear says that the satellite's own numbers were read; unknown, that a link control word passed and nothing more was looked at. Encryption is not looked at.
 """
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ class Iridium(Demodulator):
     min_duration_s = s2.VERIFIER.min_duration_s
     integrity = "BCH(31,21) with parity: three words of a ring alert (33 bits), two and a (7,3) word of a broadcast (26), the link control word of a traffic burst (16); net of errors mended and ways tried"
     open_fields = ("channel", "kinds", "bursts_checked", "satellites", "beams", "words_mended")
-    encryption = "not looked at: no payload is read"
+    encryption = "not looked at: no user payload is read"
     sources = s2.VERIFIER.sources + ("arXiv 2402.05042 II-B", "31C3 talk 'Iridium Pager Hacking', 2014", "muccc/iridium-toolkit (field order, broadcast and link control codes: one source)")
     evidence_form = "events"
     occupied_hz = s2.WIDTH_HZ
@@ -90,7 +90,7 @@ class Iridium(Demodulator):
         d.integrity_bits, d.ok, d.weak = self.check_events(events, d.search)
         d.fields = {"channel": s2.channel_of(fc), "kinds": dict(kinds), "bursts_checked": len(events), "satellites": dict(sats), "beams": dict(beams), "words_mended": mended}
         if d.ok:
-            d.payload, d.encryption, d.depth = Payload.NOT_ATTEMPTED, "", "D2"
+            d.payload, d.encryption, d.depth = (Payload.CLEAR if sats else Payload.UNKNOWN), self.encryption, "D3" if sats else "D2"      # (clear: the station's own numbers)
         d.evidence = f"{len(events)} of {len(hits)} bursts with the right block code (" + ", ".join(f"{n} {k}" for k, n in kinds.items()) + ")"
         d.seconds = time.time() - t0
         return d

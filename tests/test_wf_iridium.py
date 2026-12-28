@@ -112,7 +112,7 @@ def test_every_kind_on_its_own_channel(fs, fc, snr):
         assert abs(v.measurements["symbol_rate_hz"] - 25e3) < 25
         if "satellite" in own[0]:
             assert sum(d.fields["satellites"].values()) == 2 and set(d.fields["satellites"]) == {s["satellite"] for s in own}
-        assert d.payload.value == "not_attempted" and not d.encryption
+        assert d.payload.value == ("clear" if "satellite" in own[0] else "unknown" if kind == "traffic" else "not_attempted")
     wide = Emission(source=SnippetSource(x, fs, fc), f_lo=channel(229), f_hi=channel(252))                 # one box over all of them: every burst once
     v, d, level = run(wide)
     assert level == Level.CONFIRMED and len(v.events) == 12
