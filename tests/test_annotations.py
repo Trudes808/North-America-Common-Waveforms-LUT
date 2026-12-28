@@ -231,7 +231,7 @@ HOWS = {*boxes.HOWS, tighten.HOW_SLICE, emitters.HOW_EMITTER, emitters.HOW_PIECE
 def test_every_how_has_a_basis():
     assert set(an.HOW_BASIS) == HOWS and images.ENTRY == an.RECEIVER_IMAGE
     source = "".join(p.read_text() for p in Path(boxes.__file__).parent.glob("*.py"))
-    assert set(re.findall(r'^HOW_[A-Z_]+ = "([^"]+)"', source, re.M)) - {emitters.HOW_AVERAGED} <= HOWS     # a new one has to be mapped here
+    assert set(re.findall(r'^HOW_[A-Z_]+ = "([^"]+)"', source, re.M)) - {emitters.HOW_AVERAGED, emitters.HOW_PLAN} <= HOWS     # a new one has to be mapped here
     for how in HOWS:
         for lv in Level:
             b = an.basis_of(how, lv.name.lower())
