@@ -85,8 +85,7 @@ class ZwaveLr(fr.DeviceDemodRows, Demodulator):
         t0, d = time.time(), DemodResult(WAVEFORM_ID)
         if handoff is None or "_front_end" not in handoff:
             fe = s2.front_end(iq, fs)
-            hits, n_win = dsss.search(fe, s2.PHY)
-            hits = s2.settled(fe, hits)
+            hits, n_win = s2.search(fe)
         else:
             fe, hits, n_win = handoff["_front_end"], handoff["hits"], handoff["windows"]
         rows = dsss.gather_chips(dsss.diff_chips(fe.y), hits, len(s2.TEMPLATE), 64 * s2.LENGTHS[1]) if hits else []

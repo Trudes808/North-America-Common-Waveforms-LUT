@@ -101,6 +101,12 @@ def settled(fe: FskFront, hits: list[dict]) -> list[dict]:
     return sorted(out, key=lambda q: q["sample"])
 
 
+def search(fe: FskFront) -> tuple[list[dict], int]:
+    """(hits, windows searched per polarity) of one record."""
+    hits, n = dsss.search(fe, PHY)
+    return settled(fe, hits), n
+
+
 def hit_events(fe: FskFront, hits: list[dict], fc: float, kind: str = "frame", bits: float = 0.0, lengths: list[int] | None = None) -> list:
     """One event per frame: from the first symbol of its preamble to the end its length octet gives, on its own carrier."""
     out = []
@@ -138,16 +144,15 @@ class ZwaveLrVerifier(fr.DeviceRows, Verifier):
 
     def rows_on_device(self, X, nv, fs, rows):
         b = fr.front_end_rows(X, nv, fs, **FRONT)
-        return [self._result(b.row(i), *f, rows[i].fc) for i, f in enumerate(dsss.search_rows(b, PHY))]
+        return [self._result(b.row(i), settled(b.row(i), hits), n, rows[i].fc) for i, (hits, n) in enumerate(dsss.search_rows(b, PHY))]
 
     def verify_iq(self, iq, fs, fc):
         if on_gpu(iq):
             return self.one_row(iq, fs, fc)
         fe = front_end(iq, fs)
-        return self._result(fe, *dsss.search(fe, PHY), fc)
+        return self._result(fe, *search(fe), fc)
 
     def _result(self, fe, hits, n_win, fc):
-        hits = settled(fe, hits)
         k, n = len(hits), max(int(n_win), 1)
         meas = {"carrier_offset_hz": round(fe.f_off), "frames": k, "windows": n_win, "bursts": int(len(fe.start)), "chip_rate_hz": CHIP_RATE}
         events, size = hit_events(fe, hits, fc), {"n": n}
