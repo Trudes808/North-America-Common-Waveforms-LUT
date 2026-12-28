@@ -11,16 +11,27 @@ False alarm: the binomial tail of the voiced among the loud frames, P_VOICED eac
 tests/test_wf_lmr_analog_nbfm.py); P_VOICED = 0.02 is what the bound charges. It is not let below 10^FLOOR a transmission: other sound with a moving pitch, music or a siren, passes as well.
 
 What it cannot tell: whose voice it is, nor the service: the weather channels are left out by their frequencies (noaa_weather_radio), a marine or a railroad channel looks
-the same. Speech carries no check, so VERIFIED is the ceiling. The sub-audible tone or code (nacw/core/dsp/subaudible.py) is a parameter of the channel that stage 3 reports.
+the same. Speech carries no check, so VERIFIED is the ceiling.
+
+The second look (nacw/core/dsp/subaudible.py): a transmission in which nobody speaks, or too little, has no voiced frames, and yet most of them carry the squelch signalling of
+analogue land mobile: a CTCSS tone or the repeated word of a digital coded squelch (DCS). Where the speech test fails on a carrier of constant envelope, that signalling is looked for, below
+300 Hz only, and verifies the transmission by itself (`by`: "ctcss" or "dcs" in place of "speech"). It is no waveform id of its own: the same carrier, channel and box, and the speech over it
+belongs to it. Its bound is the chance that noise, the residue of speech or a drifting carrier hold one of the 51 tones in frequency and phase through the pieces of 140 ms, or repeat one of
+the 104 words, floored at 10^FLOOR_TONE and 10^FLOOR, and charged for the three ways to verify. A tone takes 0.6 s of carrier and more (what the bound needs: 0.74 s where all pieces hold it),
+a code 0.55 s (three words of 171 ms). What the bound does not cover, and no measurement can: a machine's own steady line, of 200 to 1100 Hz of deviation, on a land-mobile channel and within
+0.5 % of a listed tone (two in five of all lines are that near one). Mains hum is left out by its frequencies, combs of lines (the frame rates of digital voice) by the share of one line.
 
 Sources: 47 CFR 90.207, 90.209, 90.211 (emissions, deviation); the catalogue records lmr_analog_nbfm, ctcss, dcs_cdcss.
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from ...core.channels import NWR_CHANNELS_HZ
 from ...core.dsp import nbfm
+from ...core.dsp.subaudible import subaudible
 from ...core.events import span_event
 from ...core.extent import FRAMES, STANDARD, Extent
 from ...core.tails import log10_binom_sf
@@ -31,6 +42,8 @@ WAVEFORM_ID = "lmr_analog_nbfm"
 
 P_VOICED = 0.02
 FLOOR = -8.0
+FLOOR_TONE = -5.0                     # another steady line at a listed tone: only its frequency, strength and purity speak against it
+WAYS = 3                              # speech, tone, code
 MIN_VOICED = 5
 MIN_PITCHES, PITCH_APART = 3, 0.05    # different: more than 5 % apart, and not a multiple of each other
 SAME_MAX = 0.75
@@ -38,6 +51,7 @@ MOSTLY = 0.7                          # where this share of the frames is voiced
 MIN_GLIDES, GLIDE_MAX = 3, 1.3         # a voice slides from one pitch to the next, a machine stands or jumps: FLEX 0 to 2 in 62 transmissions, speech 2 to 15, 3 and more in 116 of 119
 KURT_MAX = 1.45                       # <p^2> / <p>^2 in the channel: 1.3 at 7 dB, 2 for noise
 DEV_HZ = (600.0, 6500.0)              # 99th percentile of the deviation
+DEV_SUB_HZ = 200.0                    # ... of a carrier with nothing but its tone or code
 OCCUPIED_HZ = 11e3
 NWR_GUARD_HZ = 6e3
 
@@ -85,7 +99,25 @@ def measure(a: "nbfm.NbfmRows", v: "nbfm.Voiced", dev: np.ndarray, s: int) -> di
     elif slide < MIN_GLIDES:
         f.append(f"the pitch jumps and does not slide ({slide} glides)")
     m["fails"] = f
+    m["by"] = "speech"
     return m
+
+
+def second_look(m: dict, r: dict, dev: float) -> None:
+    """A stretch whose speech test failed, judged by its sub-audible signalling (subaudible's result r)."""
+    lp = r.get("log10_p", 0.0)
+    if m["envelope"] > KURT_MAX or not DEV_SUB_HZ <= dev <= DEV_HZ[1] or lp >= 0:
+        return
+    by = "dcs" if r.get("dcs") else "ctcss"
+    m.update(by=by, log10_p=max(FLOOR if by == "dcs" else FLOOR_TONE, lp + math.log10(WAYS)), fails=[])
+
+
+def sub_text(r: dict) -> str:
+    if r.get("ctcss_hz"):
+        return f"CTCSS {r['ctcss_hz']:.1f} Hz in {r['tone_pieces']} of {r['pieces']} pieces of 140 ms, {r['line_dev_hz']} Hz of deviation"
+    if r.get("dcs"):
+        return f"a DCS word {r['dcs_words']} times, {r['dcs_wrong']} of {r['dcs_bits']} bits wrong"
+    return "no sub-audible tone or code"
 
 
 def search(X, fs: float) -> tuple:
@@ -107,10 +139,11 @@ class LmrAnalogNbfmVerifier(Verifier):
     ceiling = Level.VERIFIED
     extra_try = True                  # tried besides the ladder's four
     signature = (f"keyed carrier of constant envelope and land-mobile deviation whose audio is voiced: 50 ms frames that repeat 75 to 330 times a second, at {MIN_PITCHES} "
-                 "different pitches or more")
+                 "different pitches or more; or, without speech, a listed CTCSS tone held in frequency and phase, or a DCS word that repeats, below 300 Hz")
     false_alarm = (f"binomial tail of the voiced among the loud 50 ms frames at {P_VOICED} each (below 0.001 measured on audio that does not repeat), not below 10^{FLOOR:.0f} a "
-                   "transmission; constant envelope, deviation and a pitch that moves are conditions")
-    sources = ("47 CFR 90.207, 90.209, 90.211", "docs/catalog/03_lmr_paging_amateur.yaml: lmr_analog_nbfm")
+                   f"transmission; constant envelope, deviation and a pitch that moves are conditions. Without speech: noise, speech residue or drift holding one of 51 tones through the pieces "
+                   f"of 140 ms, not below 10^{FLOOR_TONE:.0f}, or repeating one of 104 DCS words, not below 10^{FLOOR:.0f}, times {WAYS} ways to verify")
+    sources = ("47 CFR 90.207, 90.209, 90.211", "docs/catalog/03_lmr_paging_amateur.yaml: lmr_analog_nbfm", "ETSI TS 103 236 V1.1.1 (CTCSS, DCS)")
     evidence_form = "events"
     extent = Extent(STANDARD, 11e3, "emission designator 11K0F3E (47 CFR 90.207, 90.209): Carson, 2 x (2.5 + 3.0) kHz",
                     FRAMES, "the keyed carrier, measured to 5 ms", keyed=True)
@@ -135,8 +168,12 @@ class LmrAnalogNbfmVerifier(Verifier):
     def _many(self, X, fs, fcs):
         a, v, dev = search(X, fs)
         per = [[] for _ in fcs]
-        for s in range(len(a)):
-            m = measure(a, v, dev, s)
+        ms = [measure(a, v, dev, s) for s in range(len(a))]
+        sub = subaudible(a) if any(m["fails"] and m["envelope"] <= KURT_MAX for m in ms) else None      # (stage 3 asks for it itself where nobody needed it here)
+        a.sub = sub
+        for s, m in enumerate(ms):
+            if m["fails"] and sub is not None:
+                second_look(m, sub[s], float(dev[s]))
             if min(abs(fcs[int(a.row[s])] + a.carrier[s] - c) for c in NWR_CHANNELS_HZ) <= NWR_GUARD_HZ:
                 m["fails"].append("a weather channel's carrier")
             per[int(a.row[s])].append((s, m))
@@ -145,17 +182,19 @@ class LmrAnalogNbfmVerifier(Verifier):
     def _result(self, fc, found, a):
         good = [(s, m) for s, m in found if not m["fails"]]
         size = {"n": max(len(found), 1)}
-        ev = [span_event(a.t0[s], a.t1[s], fc + a.carrier[s], OCCUPIED_HZ, "transmission", log10_p=m["log10_p"], stats={"voiced": m["voiced"], "frames": m["frames"]}) for s, m in good]
+        ev = [span_event(a.t0[s], a.t1[s], fc + a.carrier[s], OCCUPIED_HZ, "transmission", log10_p=m["log10_p"], stats={"voiced": m["voiced"], "frames": m["frames"], "by": m["by"]}) for s, m in good]
         if not found:
             return self.result(None, evidence="no carrier keyed on the channel", events=[], search=size)
         s, m = min(good or found, key=lambda q: (q[1]["log10_p"], -q[1]["frames"]))
         meas = {"carrier_offset_hz": round(float(a.carrier[s])), "transmissions": len(good), "keyed_s": round(float(sum(a.t1[i] - a.t0[i] for i, _ in good)), 3),
                 **{k: x for k, x in m.items() if k not in ("fails", "log10_p")}}
         text = f"carrier {a.carrier[s]:+.0f} Hz, {a.t1[s] - a.t0[s]:.2f} s: {m['voiced']} of {m['frames']} frames voiced at {m['pitches']} pitches, deviation {m['deviation_p99_hz']} Hz"
+        if m["by"] != "speech":
+            text = f"carrier {a.carrier[s]:+.0f} Hz, {a.t1[s] - a.t0[s]:.2f} s: {sub_text(a.sub[s])}; {m['voiced']} of {m['frames']} frames voiced"
         if not good:
             return self.result(None, evidence="not voice: " + "; ".join(m["fails"]) + f" ({text})", measurements=meas, events=[], search=size)
         pfa = self.bound_events(ev, size)
-        return self.result(pfa, score=-pfa, evidence=text + f", log10 Pfa {pfa:.1f}; speech carries no check", measurements=meas,
+        return self.result(pfa, score=-pfa, evidence=text + f", log10 Pfa {pfa:.1f}; " + ("speech carries no check" if m["by"] == "speech" else "neither tone nor code carries a check that confirms"), measurements=meas,
                            handoff={"_audio": a, "_stretches": [i for i, _ in good]}, events=ev, search=size)
 
 
