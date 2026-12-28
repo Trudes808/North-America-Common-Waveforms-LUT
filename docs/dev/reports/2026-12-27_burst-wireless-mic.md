@@ -73,10 +73,11 @@ Time of stage 2 on one carrier, one second of signal at 600 kHz, two threads, on
 What a stored look of 20 to 30 ms reaches: a listed tone and the pilot as in the table; one of the 256 tones only when somebody speaks in those milliseconds.
 
 Negatives (NumPy):
-- every other waveform's frames at 25 dB, 3 seeds each: 0 of 168 verified by either id;
-- the audit's 18 hard sources at 10 and 30 dB, 12 pieces each: 0 of 432 for either id (before the two limits above were tightened, which can only refuse more);
+- every other waveform's frames at 25 dB, 3 seeds each: 0 of 168 verified by either id (before the two limits above were tightened, which can only refuse more);
+- the audit's 18 hard sources at 10 and 30 dB, 12 pieces each: 0 of 432 for either id, on the final limits;
 - the ATSC pilot at the centre of the box and 40 kHz off it: refused, no line above the noise in 36 ms;
-- the other way round, frames of each new id at 25 dB offered to the other verifiers but Wi-Fi, television, LTE and NR downlinks: 0 of 126 for the microphone; MONITOR.
+- the other way round, frames of each new id at 25 dB offered to the other verifiers but Wi-Fi, television, LTE and NR downlinks: 0 of 126 for the microphone, 0 of 129 for the monitor. The
+  two television verifiers were offered both in the ids' own tests (3 seeds each but `atsc_tv` with the microphone): none taken.
 - `iem_ifb_fm_stereo` and `fm_broadcast` are declared as overlapping in the test transmitter: the multiplex is the same, the band divides them.
 
 Through file mode, 8 MSps, 0.5 s, 20 dB, carriers 1.2 to 2.9 MHz off the look's centre: two microphones and one monitor in boxes of their own are looked up and verified under the right names; under one box
@@ -103,12 +104,18 @@ Nobody is asked to operate anything, and nothing is listened to.
 
 The stored looks over 470 to 608 MHz are at 491 MSps: owed.
 
+## Tests run (NumPy)
+
+- the ids' own files, round trip, own evidence, extents, noise, rows alone and in a batch: passed;
+- `test_other_waveforms_fast`, `test_stage_rows.py`, `test_wf_fm_broadcast.py`, `test_wf_hd_radio_fm.py`, both own files, registry, library, annotations: 196 passed, 1 skipped;
+- `test_emitters.py`, `test_live_emitters.py`, `test_box_labels.py`, `test_live_names.py`, with the two ids in the peak search: 91 passed.
+
 ## Limits and what is owed
 
 - 902 to 928 MHz: no record asks for these waveforms there. Consumer analogue sets of that band are the catalogue's analogue audio record; adding the band to the microphone record would put
   a new candidate on every continuous ISM box 100 to 300 kHz wide. The verifiers work there if a record names them. 1435 to 1525 MHz and 54 to 88 MHz are in the record.
 - A microphone without a tone, narrow-band VHF microphones (54 kHz) and mono cue links with an unknown tone are not verified.
 - A fade of 20 dB within a window refuses the carrier ("not on all the time").
-- Two of the 256 tones lie within a few Hz of 29.997 and 30.720 kHz and are then named after the listed tone.
+- One of the 256 tones that lies within 5 to 9 Hz of 29.997 or 30.720 kHz is named after the listed tone (their list is not public; 256 in 7 kHz are 27 Hz apart on average).
 - Owed: the whole fast suite; the device tests; the synthetic set (`synth_more` for both ids is not in the record, so that the reviewer's folder of captures stays complete); the time the peak search adds on a television-band look; the
   catalogue tables through their generator (the YAML was edited, the tables were not made anew); the stored looks.
