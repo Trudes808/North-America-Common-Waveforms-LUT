@@ -1,7 +1,7 @@
 """Graw DFM radiosonde (400.15 to 406 MHz), signature: the 16-bit sync of a frame in Manchester code at 2500 chips/s, two opposite chips for every bit behind it, and codewords that are codewords.
 
   search      the discriminator behind a one-chip mean (nacw.core.dsp.fm_sync); the 32 chips of the sync fitted at every sample, either polarity, at most MAX_ERR wrong
-  frame       the 264 bits behind it where the record holds them: pairs of equal chips (VIOLATIONS at most in all pairs seen), Hamming (8, 4) codewords (nacw/core/fec/dfm.py)
+  frame       the 264 bits behind it where the record holds them: pairs of equal chips (at most a fifth of those seen), Hamming (8, 4) codewords (nacw/core/fec/dfm.py)
 
 False alarm, the weaker of two bounds over the frames, Poisson form:
   random chips                 V(32, e) / 2^32, the tier charged, x V(n, f) / 2^n for f violations in n pairs; N = samples searched x 2 polarities
@@ -24,12 +24,11 @@ from ..base import LOG10_2, Verifier, log10_ball, poisson_bound
 
 WAVEFORM_ID = "radiosonde_dfm"
 
-BAUD, HALF_HZ = fr.BAUD, 5.0e3
+BAUD, HALF_HZ = fr.BAUD, 4.5e3
 CHIPS, MAX_ERR = 32, 3
 SYNC = np.array([c for j in range(15, -1, -1) for c in ((0, 1) if fr.SYNC >> j & 1 else (1, 0))], dtype=np.uint8)
 RHO_MIN = 0.6
 UNIT_HZ = (800.0, 4500.0)
-MIN_PAIRS = 8
 OCCUPIED_HZ = 12e3
 FRAME_S = 2 * fr.BITS / BAUD
 
@@ -64,7 +63,7 @@ def search(X, fs: float) -> tuple:
         a, c = s[: 2 * n: 2], s[1: 2 * n: 2]
         bad = int(((a[16:] > 0) == (c[16:] > 0)).sum())
         whole = n == fr.BITS
-        if bad > max(1, (n - 16) // 10):
+        if bad > max(1, (n - 16) // 5):
             continue
         out[int(h.row[i])].append({"t0": (float(h.sample[i]) / b.sps - 0.5) / BAUD, "dc": float(h.dc[i]), "unit": float(h.unit[i]), "err": int(err[i]), "pairs": n - 16, "bad": bad, "whole": whole,
                                    "code": fr.check(c > a) if whole else None})
@@ -88,7 +87,7 @@ class DfmVerifier(Verifier):
     centre_rule = "box"
     min_snr_db = 0.0
     min_duration_s = 0.05
-    signature = (f"the 32 chips of the DFM sync (at most {MAX_ERR} wrong) in 2-FSK at 2500 chips/s, opposite chips in every pair behind it (at most a tenth not), Hamming (8, 4) codewords in the frame")
+    signature = (f"the 32 chips of the DFM sync (at most {MAX_ERR} wrong) in 2-FSK at 2500 chips/s, opposite chips in every pair behind it (at most a fifth not), Hamming (8, 4) codewords in the frame")
     false_alarm = ("the weaker of V(32, e) / 2^32 x V(n, f) / 2^n for random chips and V(16, e) / 2^16 x the chance of the codewords for another Manchester sender, over every sample (8 a chip) or place of "
                    "a bit, both polarities; Poisson form over frames")
     sources = ("Graw DFM-17 data sheet (GFSK, below 12 kHz)", "sondedump and rs1729/RS (two descriptions of the frame: constants compared, no code)")

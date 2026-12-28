@@ -10,7 +10,7 @@ False alarm. V(64, e) / 2^64, tier e charged MAX_ERR + 1; N = samples searched x
 among the 38,400 samples of a second: 10^-13; with 6 errors 10^-5.
 The alternating bits before the header (a tone of 2400 Hz) and the cadence of one frame a second are measured and count nothing.
 
-What a short look reaches: a word takes 13.3 ms and lies whole in a look of 20 to 30 ms only when that look falls on the header or on the filler (one look in 30 to one in 20 of a sonde on the air).
+What a short look reaches: a word takes 13.3 ms and lies whole in a look of 20 to 30 ms only when that look falls on the header or on the filler (10, 17 and 19 of 400 looks of 20, 25 and 30 ms at a sonde on the air).
 The look then verifies; nothing between the two is known beforehand, so any other look of that length says "FSK at 4800 bit/s" and no more.
 
 Sources: Vaisala RS41 data sheets (400.15 to 406 MHz, GFSK, 4800 bit/s, deviation 4.8 kHz peak to peak, EN 302 054); header, whitening and layout: nacw/core/fec/rs41.py.
