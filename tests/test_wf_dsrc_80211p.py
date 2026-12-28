@@ -161,6 +161,20 @@ def test_rows_of_a_batch_equal_each_alone():
         assert d.ok and (d.fields, d.n_ok, d.integrity_bits) == (one.fields, one.n_ok, one.integrity_bits)
 
 
+def test_the_batched_front_end_equals_each_row(monkeypatch):
+    """The device engine's path (rows of one length in one front end call), run on host arrays: the same frames, bound and checks to rounding."""
+    from nacw.core.lte import rows as lte_rows
+    ver, dem, sy = registry.verifier("dsrc_80211p"), registry.demodulator("dsrc_80211p"), registry.synth("dsrc_80211p")
+    n = 60000
+    X = [add_noise(np.resize(sy.frames(np.random.default_rng(k))[0], n), 20e6, 10e6, 20.0, np.random.default_rng(k)) for k in range(3)] + [np.zeros(n - 1000, np.complex64)]
+    rows = [StageRow(em=None, fc=5900e6, n_valid=len(x)) for x in X]
+    alone = [ver.verify_iq(x, 20e6, 5900e6) for x in X]
+    monkeypatch.setattr(lte_rows, "device_engine", lambda: True)
+    got = ver.verify_rows(X, 20e6, rows)
+    assert [(v.log10_pfa, v.search, v.measurements["passed"]) for v in got] == [(v.log10_pfa, v.search, v.measurements["passed"]) for v in alone] and got[0].verified and not got[3].verified
+    assert [d.n_ok for d in dem.demod_rows(X, 20e6, rows)] == [dem.demod_iq(x, 20e6, 5900e6).n_ok for x in X]
+
+
 def test_frames_of_5_mhz_spacing_are_not_half_clocked():
     """The quarter clock is wifi_ofdm_5mhz's: its frames, on the channel's centre and on either half of it, are not taken."""
     for k, off in enumerate((0.0, 2.5e6, -2.5e6)):

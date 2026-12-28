@@ -26,7 +26,7 @@ requires: [bandwidth, burst]
 requires_fields: [ofdm]
 waveforms: [public_safety_4940]
 
-sweep: {default: false, antenna_group: high, centers_hz: [4975.0e6], rates_hz: [100.0e6]}
+sweep: {default: false, antenna_group: high, centers_hz: [4963.0e6], rates_hz: [100.0e6]}
 
 notes: The same engine as dsrc_80211p. Rule 90.1213 gives channels, not a waveform; that equipment there follows clause 17 is the catalogue's statement and unverified, so a signal of
   the band that this id does not verify stays unknown. The 5 MHz

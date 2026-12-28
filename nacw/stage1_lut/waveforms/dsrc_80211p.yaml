@@ -28,7 +28,7 @@ requires: [bandwidth, burst]
 requires_fields: [ofdm]                                         # the sidelink of the same band is as wide: the sub-carrier spacing must be seen
 waveforms: [dsrc_80211p]
 
-sweep: {default: false, antenna_group: high, centers_hz: [5880.0e6], rates_hz: [100.0e6]}
+sweep: {default: false, antenna_group: high, centers_hz: [5877.0e6], rates_hz: [100.0e6]}
 
 notes: Verified on the clause 17 preamble, SIGNAL and SERVICE fields at half clock, confirmed on the frame check sequence. Width, rates, lengths and counts are
   reported; no address and nothing of a body, which in this band holds a vehicle's position. No synthetic scene, because one more would change the random draws of every
