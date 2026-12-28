@@ -18,6 +18,7 @@ from nacw.integrations.argus.messages import SnippetBatchMessage
 from nacw.integrations.argus.stream import SnippetStream
 from nacw.pipeline.ledger import Params
 from nacw.pipeline.scheduler import Detection, LiveClassifier, LiveConfig, WindowSource
+from tests._clock import Clock
 from tests._argus import cut_frames, noise, snip
 from tests.test_live_scenario import BIN, FC, FS, band_a
 
@@ -253,17 +254,6 @@ def test_a_name_does_not_depend_on_waveforms_found_nowhere(library, crowd, backe
     assert {e[0] for e in ref[0]} >= {"bluetooth_le", "ieee802154_oqpsk"} and not {e[0] for e in ref[0]} & set(ABSENT)
     assert sum(len(y) > 1 for y in ref[1]) > 30 and any("|" in y[0] for y in ref[1] if len(y) > 1)
     assert said_of(library, fr, ABSENT[:1])[0] == ref and said_of(library, fr, ABSENT)[0] == ref
-
-
-class Clock:
-    """time.perf_counter of a machine on which everything takes long: each reading is `step` seconds after the one before."""
-
-    def __init__(self, step: float):
-        self.t, self.step = 0.0, step
-
-    def __call__(self) -> float:
-        self.t += self.step
-        return self.t
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
