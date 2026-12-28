@@ -11,7 +11,8 @@ Bound: a hit must beat two alternatives, and the worse one counts.
                                        at most), over four places a lead-in and one lead-in every 5 ms
 Bursts with the same symbols count once: a chance match sent again is no second one.
 Any other QPSK of this rate would have to send the lead-in too: 4^-27, below both. Polarity: none is free, the lead-in gives it.
-Held against what is not QPSK: the symbols behind the word lie on the four phases of the lead-in's carrier, and are not one tone.
+Held against what is not QPSK: the symbols behind the word lie on the four phases of the lead-in's carrier and use all four (a carrier keyed in two phases, an RFID reader's, falls into the word
+by 2^-12 and not 4^-12: a fifth of the changes at least must be quarter turns, half are in QPSK data), they are not one tone, and the word fits as well as the lead-in's own noise lets it.
 Kinds by form: 64 symbols of lead-in are a simplex burst, 16 a duplex one; the fixed words that open a paging or a time and location burst name those two (one source, so they add nothing to the
 bound). Paging is counted and never read. Uplink bursts (another lead-in and word) are not searched for.
 Sources: the "Iridium AMS(R)S technical specification" for ICAO, draft 1.1, 2.3.1 (90 ms frame, 20.32 and 8.28 ms), 2.3.2-2.3.4 (channels), 2.4.1 (25 ksym/s, root raised cosine 0.4, 31.5 kHz,
@@ -41,6 +42,7 @@ KNOWN = np.concatenate([np.zeros(SHORT, int), WORD])
 DATA_SHORT, DATA_LONG = 207 - 28, 508 - 76                            # symbols behind the word of 8.28 ms and 20.32 ms
 DATA_MIN = 60
 RHO2_MIN, GRID_MIN, LEAD_MIN = 0.65, 0.25, 0.5
+AGREE_MIN, QUARTERS_MIN = 0.8, 0.2
 LEADS_S = 5e-3
 PAGING = np.array([0, 2, 0, 2, 2, 2, 0, 2, 0, 2, 0, 2, 2, 2, 0, 2])   # phase changes behind the word, quarter turns
 TIME_LOCATION = np.array([2] + [0] * 47)
@@ -77,7 +79,7 @@ def read(sy: lw.Symbols, h: int):
     ref = tone.mean()
     level = abs(ref) ** 2
     noise = max(float(np.mean(np.abs(tone) ** 2)) - level, 0.0) * SHORT / (SHORT - 1)
-    if level < LEAD_MIN * (level + noise):
+    if level < LEAD_MIN * (level + noise) or sy.rho2[h] < AGREE_MIN * level / (level + noise):
         return None
     turns = np.round(np.angle(s[b + SHORT: b + 28] * np.conj(ref)) / (np.pi / 2)).astype(int) % 4
     errors = int((turns != WORD).sum())
@@ -97,12 +99,13 @@ def read(sy: lw.Symbols, h: int):
     changes = np.diff(np.concatenate([[int(WORD[-1])], k])) % 4
     if grid < GRID_MIN or np.bincount(changes, minlength=4).max() > 0.9 * n:
         return None
+    kind, said = "simplex" if long else "duplex", 0
     if long and (changes[:16] != PAGING).sum() <= 2:
-        kind = "paging"
+        kind, said = "paging", 16
     elif long and (changes[:48] != TIME_LOCATION).sum() <= 8:
-        kind = "time and location"
-    else:
-        kind = "simplex" if long else "duplex"
+        kind, said = "time and location", 48
+    if (changes[said:] % 2).mean() < QUARTERS_MIN:
+        return None
     return {"h": h, "kind": kind, "long": long, "errors": errors, "rho2": float(sy.rho2[h]), "symbols": n, "grid": grid, "changes": changes[:48], "same": hash(changes[: 112 if n >= 120 else DATA_MIN].tobytes()), "level_db": 10 * math.log10(level),
             "snr_db": 10 * math.log10(level / max(noise, 1e-4 * level)), "f_hz": float(sy.f_hz[h]), "t0": float(sy.t0[h]) - (LONG - SHORT + 0.5 if long else 0.5) / RATE,
             "t1": float(sy.t0[h]) + (27.5 + n) / RATE}

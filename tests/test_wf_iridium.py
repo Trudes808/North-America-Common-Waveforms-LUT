@@ -177,6 +177,21 @@ def test_neighbours_both_ways(source):
             assert v.attempted and not v.verified and not d.ok, (target, src, k, v.evidence)
 
 
+@pytest.mark.parametrize("seed", (1, 2, 5, 11))
+def test_a_carrier_keyed_in_two_phases(seed):
+    """An RFID reader's carrier with reversals at about this rate: each of these gave a word with one error in the first form, seed 11 two of them and so a false verification."""
+    v = V.verify(emission(foreign_case("iridium", "uhf_rfid_gen2_reader_900", np.random.default_rng(seed), 20.0)))
+    assert v.attempted and v.score == 0, v.evidence
+
+
+def test_a_lead_in_and_the_word_before_two_phases():
+    """The very word, then BPSK: no QPSK behind it."""
+    a, _ = sy.burst(np.random.default_rng(13), "traffic")
+    a[28:] = a[0] * np.random.default_rng(14).choice([-1, 1], len(a) - 28)
+    x = np.concatenate([np.zeros(1500), sy.shape(a, 250e3), np.zeros(1500)])
+    assert V.verify_iq((x + 0.05 * noise_only(len(x), np.random.default_rng(15))).astype(np.complex64), 250e3, sy.RING).score == 0
+
+
 @pytest.mark.parametrize("source,snr,trials", (("GFSK", 30.0, (0, 1, 5)), ("QPSK", 30.0, (0, 1)), ("pi/4-DQPSK", 30.0, (0, 1)), ("periodic noise", 10.0, (0, 1, 2)), ("tone", 30.0, (0, 1)), ("chirp", 30.0, (0, 1))))
 def test_nearest_of_the_hard_sources(source, snr, trials):
     for k in trials:
