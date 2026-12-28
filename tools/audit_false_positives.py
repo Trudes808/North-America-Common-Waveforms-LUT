@@ -175,7 +175,8 @@ SYMBOL_RATE = {"atsc_tv": 10.762238e6, "bluetooth_le": 1e6, "ble_beacons_tracker
                "mdc1200": 1200.0, "lmr_analog_nbfm": 2400.0, "p25_phase2_tdma_outbound": 6000.0,
                "zwave_908": (19200.0, 40000.0, 100000.0), "wisun_sun_fsk_900": (50e3, 100e3, 150e3, 200e3, 300e3), "landis_gyr_gridstream_900": (9600.0, 19200.0, 38400.0), "uhf_rfid_gen2_reader_900": (40e3, 80e3, 160e3), "nordic_esb_2g4_gfsk": (2e6, 1e6, 250e3), "bluetooth_le_ext_adv": (1e6, 2e6), "microwave_oven": (1e6, 2e6),
                "acars_vhf": 2400.0, "air_band_voice": 2400.0, "vdl2_136975": 10500.0, "uat_978_ground_uplink": 1.041667e6, "ssr_mode_ac_reply_1090": (1 / 1.45e-6, 2 / 1.45e-6),
-               "ssr_interrogation_1030": (4e6, 1.25e6), "dme": (1 / 3.5e-6, 1 / 12e-6)}
+               "ssr_interrogation_1030": (4e6, 1.25e6), "dme": (1 / 3.5e-6, 1 / 12e-6),
+               "dji_ocusync_uplink": 1.08e6, "dji_lightbridge_uplink": 1e6, "remote_id_astm_f3411": 1e6}
 
 
 def _own(table: dict, target: str, default: float, rng) -> float:
@@ -284,7 +285,10 @@ PERIODS = {"lte_downlink": 5e-3, "lte_m": 10e-3, "nbiot": 10e-3, "nr_fr1_dl": 20
            "dmr": 30e-3, "hd_radio_fm": 32 * 2160 / 744187.5, "pocsag": 544 / 1200, "p25_phase1": 7.5e-3, "fm_broadcast": 26 / 1187.5, "uat_978": 1e-3,
            "nxdn": (80e-3, 40e-3), "p25_phase1_lsm": 7.5e-3, "ysf_c4fm": 100e-3, "dstar": 420e-3, "ais": 256 / 9600, "aprs_ax25_1200": 8 / 1200, "mdc1200": 64 / 1200, "lmr_analog_nbfm": 7e-3, "p25_phase2_tdma_outbound": 30e-3,
            "dme": (12e-6, 30e-6, 36e-6), "ssr_mode_ac_reply_1090": (20.3e-6, 1.45e-6), "ssr_interrogation_1030": (2e-6, 8e-6, 21e-6), "uat_978_ground_uplink": 5.5e-3,
-           "vdl2_136975": 16 / 10500, "acars_vhf": 24 / 2400, "air_band_voice": 5e-3}
+           "vdl2_136975": 16 / 10500, "acars_vhf": 24 / 2400, "air_band_voice": 5e-3,
+           # wave 3J: the symbol without and with its prefix, and the distance of the reference symbols
+           "dji_ocusync_link": (1 / 15e3, 1096 / 15.36e6, 7 * 1096 / 15.36e6), "dji_ocusync_uplink": (1 / 15e3, 137 / 1.92e6, 6 * 137 / 1.92e6), "dji_droneid_ocusync": (1 / 15e3, 2 * 1096 / 15.36e6),
+           "dji_lightbridge_link": (1 / 10937.5, 1152 / 11.2e6), "dji_lightbridge_uplink": (1 / 10937.5, 1152 / 11.2e6), "expresslrs_2g4": (32 / 812.5e3, 2e-3, 4e-3), "expresslrs_900": (64 / 500e3, 5e-3)}
 OTHER = ("tone", "chirp", "pulses", "analogue FM", "AM", "OFDM", "GFSK", "4-FSK", "QPSK", "pi/4-DQPSK", "OOK", "spur comb", "spread-spectrum clock", "zeros",
          "constant", "clipped noise", "periodic noise", "noise")
 NO_NOISE = ("zeros", "constant", "clipped noise", "periodic noise", "noise")      # as they are: noise would only hide them
@@ -434,6 +438,9 @@ def labels(a) -> None:
 # Where a waveform can be, beyond the bands its records name: the bands of every waveform of its family, and what is allocated to the service in the US.
 FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_beacons_trackers", "bluetooth_le_ext_adv", "nordic_esb_2g4_gfsk", "microwave_oven"}, []),
             ({w for w in WAVEFORMS if w.startswith("wifi_")}, [(2400e6, 2500e6), (5150e6, 5895e6), (5925e6, 7125e6)]),
+            ({"dji_ocusync_link", "dji_ocusync_uplink", "dji_droneid_ocusync", "dji_lightbridge_link", "dji_lightbridge_uplink", "drone_wifi_link", "remote_id_wifi", "wfb_broadcast_video", "remote_id_astm_f3411",
+              "expresslrs_2g4"}, [(2400e6, 2500e6), (5725e6, 5850e6)]),
+            ({"expresslrs_900"}, [(902e6, 928e6)]),
             ({"ieee802154_oqpsk"}, [(2400e6, 2485e6), (902e6, 928e6)]),
             ({"lte_downlink", "lte_m", "nbiot", "nr_fr1_dl"}, [(617e6, 652e6), (717e6, 768e6), (869e6, 894e6), (1525e6, 1559e6), (1930e6, 2020e6), (2110e6, 2200e6),
                                                                (2345e6, 2360e6), (2496e6, 2690e6), (3400e6, 4000e6), (859e6, 869e6), (935e6, 940e6)]),
@@ -448,6 +455,8 @@ FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_bea
 RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 25e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3, "p25_phase1_lsm": 12.5e3, "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 25e3, "mdc1200": 12.5e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "p25_phase2_tdma_outbound": 12.5e3, "flex": 25e3, "pocsag": 25e3,
           "bluetooth_le": 2e6, "ble_beacons_trackers": 2e6, "bluetooth_le_data": 2e6, "bluetooth_classic": 1e6, "dect": 1.728e6, "ieee802154_oqpsk": 5e6,
           "lte_downlink": 100e3, "nr_fr1_dl": 1.44e6, "lora_us915": 200e3, "ism900_fhss_beacon_a": 361.816e3, "wisun_sun_fsk_900": 200e3, "landis_gyr_gridstream_900": 100e3, "uhf_rfid_gen2_reader_900": 500e3, "nordic_esb_2g4_gfsk": 1e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 10e6, "mode_s_adsb_1090": 1e6, "uat_978": 1e6,
+          "dji_ocusync_link": 2e6, "dji_ocusync_uplink": 2e6, "dji_droneid_ocusync": 15e6, "dji_lightbridge_link": 10e6, "dji_lightbridge_uplink": 1e6, "drone_wifi_link": 20e6, "remote_id_wifi": 20e6,
+          "wfb_broadcast_video": 20e6, "remote_id_astm_f3411": 2e6, "expresslrs_2g4": 1e6, "expresslrs_900": 0.6e6,
           "wifi_80211b_dsss": 5e6, **{w: 20e6 for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_80211b_dsss"}}
 MARGIN = 2e6
 

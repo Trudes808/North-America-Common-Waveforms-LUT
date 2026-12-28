@@ -603,7 +603,8 @@ def r_transmitter(e, d, syn, rng, dur):
             bursts.append([a, b])
     cover = sum(b - a for a, b in bursts) / max(len(x), 1)
     spans = None if cover > 0.95 else [(a / sy.fs, (b - a) / sy.fs) for a, b in bursts]
-    p = {"kind": str(tr.get("kind", "")), "waveform": syn["waveform"], **({"f_center_hz": syn["f_center_hz"]} if syn.get("f_center_hz") else {})}
+    f = syn.get("f_center_hz") or (_rng_choice(rng, list(sy.channels_hz)) if getattr(sy, "channels_hz", None) else None)      # a transmitter that is only heard on channels of its own
+    p = {"kind": str(tr.get("kind", "")), "waveform": syn["waveform"], **({"f_center_hz": f} if f else {})}
     return x, float(sy.fs), float(syn.get("bw_hz", sy.bw_hz)), spans, p
 
 

@@ -257,6 +257,7 @@ order:
   - ism_2g4_proprietary_gfsk
   - analog_video_fpv
   - drone_link_ofdm
+  - expresslrs_2g4
   - ism_remotes_300_400
 
   # ------------------------------------------------------------------ radar --------------------------

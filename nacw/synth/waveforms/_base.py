@@ -81,6 +81,7 @@ class Synth:
     confirm_expected: bool = True
     verify_min_snr_db: float = 10.0
     confirm_min_snr_db: float = 15.0
+    channels_hz: tuple = ()         # the channels a synthetic capture puts it on (scenes.r_transmitter); empty: anywhere the record allows
 
     def frames(self, rng) -> tuple[np.ndarray, dict]:
         raise NotImplementedError

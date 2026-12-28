@@ -961,10 +961,11 @@ waveforms:
     references_impl: ["https://github.com/RUB-SysSec/DroneSecurity (src/Packet.py, helpers.py, qpsk.py, goldgen.py, droneid_packet.py)", "https://github.com/proto17/dji_droneid (matlab/updated_scripts)"]
     sources:
       - {url: "https://github.com/RUB-SysSec/DroneSecurity (commit 9ff81984)", supports: "15.36 MSps, NFFT 1024, 601 carriers, CP lengths 80/72, ZC roots 600 and 147 in symbols 3 and 5 (legacy 2 and 4), Gold sequence Nc 1600 seed 0x12345678, LTE turbo rate matching offset 4148 / 1412 bits, CRC poly 0x11021 init 0x3692, payload struct and field scaling, observed centre frequencies"}
+      - {url: "https://github.com/proto17/dji_droneid (cpp/remove_turbo.cc, matlab/updated_scripts/transmit)", supports: "1,408 information bits, 7,200 coded bits, redundancy version 0, CRC-24A at the end of the block, first symbol a repeat of the scrambler, message length octet, type 0x10, version 2"}
       - {url: "https://github.com/proto17/dji_droneid (commit 7c6dddad, README.md)", supports: "~600 ms burst interval, 10 MHz (15.36 MHz with guards), 9 OFDM symbols with two long CPs, ZC roots 600 / 147, observed frequencies 2399.5-2459.5 and 5756.5-5796.5 MHz"}
       - {url: "https://www.ndss-symposium.org/wp-content/uploads/2023/02/ndss2023_f217_paper.pdf", supports: "reference paper (cited by the repos; not opened directly)"}
-    unverified: ["burst length 0.65 ms (arithmetic: 9 symbols x ~71.6 us)", "whether OcuSync 4 / O4 drones (2024+) keep identical numerology", "DroneID still transmitted by all 2025-2026 DJI models"]
-    notes: "Highest-value drone detector: works for any OcuSync DJI drone even when ASTM Remote ID is out of range, and reveals the pilot location."
+    unverified: ["whether OcuSync 4 / O4 drones (2024+) keep identical numerology", "DroneID still transmitted by all 2025-2026 DJI models"]
+    notes: "Highest-value drone detector: works for any OcuSync DJI drone even when ASTM Remote ID is out of range, and reveals the pilot location. Built in wave 3J (dji_droneid_ocusync): confirmed on DroneDetect V2 (Mavic 2 Pro and Air 2S); the block of 1,408 bits also ends in CRC-24A (dji_droneid, cpp/remove_turbo.cc). The library checks the message and returns none of its contents."
 
   - id: dji_wifi_droneid_legacy
     name: "DJI legacy Wi-Fi DroneID (vendor IE in Wi-Fi beacons of Wi-Fi-linked DJI drones)"
@@ -1023,7 +1024,7 @@ waveforms:
     verify:
       sync: [{name: "ZC reference symbols", value_hex: null, bits: null, as_symbols: "LTE-like ZC length 1201 (20 MHz) / 601 (10 MHz); pattern RS0 | D x6 | RS1 | D x6 | RS0", position: "downlink packet", period_ms: null}]
       matched_filter: "None (OFDM); ZC correlation."
-      known_structure: ["CP 144 samples (20 MHz @ 30.72 MSps) / 72 (10 MHz @ 15.36 MSps), long CP 144+16 / 72+8 on first, middle and last symbols", "DC subcarrier unused, at reduced amplitude with ~20 deg + k x 90 deg phase"]
+      known_structure: ["CP 144 samples (20 MHz @ 30.72 MSps) / 72 (10 MHz @ 15.36 MSps), long CP 144+16 / 72+8 on first, middle and last symbols", "DC subcarrier unused, at reduced amplitude with ~20 deg + k x 90 deg phase", "reference symbols of the 20 MHz downlink: Zadoff-Chu length 1201, root 193 (OcuSync 1, Mavic Pro), 822 (OcuSync 2, Mavic 2 Pro), 734 (OcuSync 3, Air 2S); measured on DroneDetect V2, wave 3J", "uplink hop: 6 or 7 symbols of 72 carriers + DC, reference symbols of length 73, root 40 / 50 / 26 for the same three, symbols 0 and 5 (and 6) / 0 and 5 / 0 and 6; hops on odd steps of 1 MHz + 0.5 MHz, 2 MHz apart, 2401.5 to 2469.5 MHz seen; measured, wave 3J"]
       measurable: ["15 kHz SCS", "1201 or 601 used subcarriers", "~1 ms packet length", "uplink 1.4 MHz hopping"]
     demod:
       chain: "ZC correlation -> OFDM demod -> QPSK / QAM -> (payload decode not public)"
@@ -1037,8 +1038,8 @@ waveforms:
     sources:
       - {url: "https://raw.githubusercontent.com/tmbinc/random/master/dji/ocusync2/README.md", supports: "20 / 10 / 3 / 1.4 MHz packets, 1.4MHz-CA hopping uplink, 1201 subcarriers x 15 kHz at 20 MHz, 30.72 MSps / 2048 FFT, CP 144 / 72 with longer CP on some symbols, 15-symbol downlink structure with ZC RS, ~1 ms packets, DC subcarrier behaviour"}
       - {url: "https://www.ecfr.gov/current/title-47/part-15/section-15.407", supports: "6 GHz may not be used for UAS control"}
-    unverified: ["40 MHz mode for O3/O4", "AES encryption claim", "O4 numerology identical to OcuSync 2"]
-    notes: "Existing library entry drone_link_ofdm should gain the 15 kHz SCS / 1024-2048 FFT descriptor (see corrections)."
+    unverified: ["40 MHz mode for O3/O4", "AES encryption claim", "O4 numerology identical to OcuSync 2", "roots of the 3 and 10 MHz modes and of the 40 MHz mode", "that the roots belong to the generation and not to the model (one aircraft of each was measured)", "uplink raster at 5.8 GHz"]
+    notes: "Existing library entry drone_link_ofdm should gain the 15 kHz SCS / 1024-2048 FFT descriptor (see corrections). Built in wave 3J as two waveform ids: dji_ocusync_link (the downlink) and dji_ocusync_uplink; the generation is read from the root of the reference symbols."
 
   - id: drone_wifi_link
     name: "Wi-Fi-based drone links (Parrot ANAFI, Skydio (Wi-Fi mode), Autel SkyLink-Wi-Fi models, DJI Tello / Spark / Mini SE, toy drones)"
@@ -1072,8 +1073,191 @@ waveforms:
       complexity: medium
     references_impl: []
     sources: []
-    unverified: ["vendor list and their Wi-Fi usage (general knowledge, no source opened)"]
+    unverified: ["vendor list and their Wi-Fi usage (general knowledge, no source opened) but for two seen on DroneDetect V2: Parrot Disco (802.11n, channel 6) and DJI Mavic Mini (802.11 OFDM in a 5 MHz channel, see wifi_ofdm_5mhz)"]
     notes: "Classify by Wi-Fi PHY + MAC identity + kinematics."
+
+  - id: wifi_ofdm_5mhz
+    name: "802.11 OFDM in a 5 MHz channel (quarter clock), among others the DJI Mavic Mini's 'enhanced Wi-Fi'"
+    existing_entry: drone_link_ofdm
+    standards: ["IEEE 802.11-2020 clause 17, 5 MHz channel spacing"]
+    regulation: {us: "47 CFR 15.247", ca: future, mx: future}
+    bands_mhz: {us: [[2400.0, 2483.5], [5725.0, 5850.0]], ca: future, mx: future}
+    channel: {raster_khz: 5000, bandwidth_khz: [4150], notes: "Every time of the 20 MHz PHY four times as long: symbols of 16 us, 78.125 kHz between carriers. Seen at 2437 MHz."}
+    prevalence: {us: occasional, ca: future, mx: future, note: "Some drones and long-range point-to-point kits; how common is not known."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural]
+    platform: [aircraft, ground_mobile]
+    rx_level: moderate
+    us_activity: "while the aircraft is on"
+    lut:
+      modulation: "OFDM, 52 carriers of 78.125 kHz, BPSK to 64-QAM"
+      ofdm: {scs_hz: 78125, cp_us: [3.2], fft_size: 64, n_used: 52, symbol_us: 16, sample_rate_hz: 5.0e6}
+      timing: {burst_ms: [0.1, 5]}
+      spectral_marks: ["bursts 4.2 MHz wide on a Wi-Fi channel's centre"]
+      emission_designator: null
+    verify:
+      sync: [{name: "L-STF and L-LTF at a quarter of the clock", value_hex: null, bits: null, as_symbols: "as wifi_ofdm_80211ag", position: "PPDU start, 80 us", period_ms: null}]
+      matched_filter: "as wifi_ofdm_80211ag"
+      known_structure: ["L-SIG parity, rate and tail; SERVICE field"]
+      measurable: ["lag 12.8 us of the long training symbols", "4.2 MHz"]
+    demod:
+      chain: "resample as if four times as fast -> Wi-Fi chain -> MAC"
+      integrity: ["FCS CRC-32"]
+      open_fields: ["frame kinds, the maker by the registered address prefix"]
+      encryption: "Protected Frame bit"
+      min_snr_db: 5
+      min_capture_ms: 5
+      complexity: low
+    references_impl: []
+    sources:
+      - {url: "https://doi.org/10.21227/5jjj-1m32", supports: "recordings of a DJI Mavic Mini, on which the PHY was measured and frames pass their FCS (wave 3J)"}
+    unverified: ["prevalence"]
+    notes: "Found in the recordings, wave 3J: the library's Wi-Fi ids look at 20 MHz only and gave this link no name."
+
+  - id: dji_lightbridge_link
+    name: "DJI Lightbridge 2 control and video link (WiMAX-derived OFDM, 2.4 and 5.8 GHz)"
+    existing_entry: drone_link_ofdm
+    standards: ["proprietary (DJI)"]
+    regulation: {us: "47 CFR 15.247", ca: future, mx: future}
+    bands_mhz: {us: [[2400.0, 2483.5], [5725.0, 5850.0]], ca: future, mx: future}
+    channel: {raster_khz: 10000, bandwidth_khz: [9450, 1190], notes: "Downlink channels 10 MHz apart from 2406.5 MHz (2416.5, 2426.5, 2436.5, 2446.5 and 2456.5 MHz seen). Uplink hops of 1.19 MHz, 1.7 MHz apart (Inspire 2) or 2 MHz (Phantom 4)."}
+    prevalence: {us: occasional, ca: future, mx: future, note: "Phantom 4 and Inspire 2 generation; still flown in survey and film work."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural, event_venue]
+    platform: [aircraft, ground_mobile]
+    rx_level: strong
+    us_activity: "daylight flying hours"
+    lut:
+      modulation: "OFDM, 10.9375 kHz between carriers (11.2 MHz / 1024), prefix 1/8"
+      ofdm: {scs_hz: 10937.5, cp_us: [11.43], fft_size: 1024, n_used: 864, symbol_us: 102.86, sample_rate_hz: 11.2e6}
+      timing: {burst_ms: [0.35, 8]}
+      spectral_marks: ["9.5 MHz blocks of 1 to 8 ms", "1.2 MHz hops of 0.35 to 3 ms, often after a millisecond of plain carrier"]
+      emission_designator: null
+    verify:
+      sync: [{name: "downlink preamble", value_hex: null, bits: 432, as_symbols: "one period of 1024 samples without prefix, BPSK on the even carriers, bits of x^11 + x^2 + 1 from ones, from the fifth on", position: "burst start", period_ms: null}]
+      matched_filter: "the preamble at 11.2 MHz"
+      known_structure: ["no published frame"]
+      measurable: ["prefix repetition after 91.43 us", "widths"]
+    demod:
+      chain: "not public"
+      integrity: []
+      open_fields: []
+      encryption: "AES-256 per the maker, not verified"
+      min_snr_db: 0
+      min_capture_ms: 1
+      complexity: very_high
+    references_impl: []
+    sources:
+      - {url: "https://github.com/o-gs/dji-firmware-tools/wiki/P3X-OFDM-Receiver-board", supports: "Lightbridge is based on WiMAX with its own processing; Artosyn radio chips"}
+      - {url: "https://doi.org/10.21227/5jjj-1m32", supports: "recordings of an Inspire 2 and a Phantom 4, on which every number here was measured (wave 3J)"}
+    unverified: ["everything at 5.8 GHz", "whether other links on Artosyn chips (Walksnail, SIYI) send the same preamble"]
+    notes: "Built in wave 3J as dji_lightbridge_link (downlink) and dji_lightbridge_uplink. Verified at most."
+
+  - id: wfb_broadcast_video
+    name: "Wi-Fi broadcast video (WFB-ng and relatives)"
+    existing_entry: wifi_5g
+    standards: ["open projects: svpcom/wfb-ng (GPL-3.0), OpenHD (GPL-3.0), Ruby"]
+    regulation: {us: "47 CFR 15.247 / 15.407 / 97", ca: future, mx: future}
+    bands_mhz: {us: [[2400.0, 2483.5], [5150.0, 5895.0]], ca: future, mx: future}
+    channel: {raster_khz: 5000, bandwidth_khz: [17800, 36000], notes: "Any Wi-Fi channel, HT 20 or 40 MHz, often 5.8 GHz"}
+    prevalence: {us: occasional, ca: future, mx: future, note: "University teams and builders of long-range video."}
+    us_sites: [outdoor_suburban, outdoor_rural, office]
+    platform: [aircraft, ground_mobile]
+    rx_level: moderate
+    us_activity: "during flights and on the bench"
+    lut:
+      modulation: "802.11n OFDM (HT, MCS 0 to 7)"
+      timing: {duty: 0.5}
+      spectral_marks: ["a one-way stream of Wi-Fi data frames without acknowledgements"]
+      emission_designator: null
+    verify:
+      sync: [{name: "802.11 header", value_hex: "0801", bits: 100, as_symbols: "frame control 08 01, receiver ff x 6, transmitter and third address equal and beginning 57 42", position: "MPDU start", period_ms: null}]
+      matched_filter: "as wifi_ht_80211n"
+      known_structure: ["WFB-ng header as above; OpenHD and Ruby use other headers (not opened)"]
+      measurable: ["no acknowledgements"]
+    demod:
+      chain: "Wi-Fi chain -> MAC"
+      integrity: ["FCS CRC-32"]
+      open_fields: ["frames and links counted"]
+      encryption: "ChaCha20-Poly1305 inside the frame"
+      min_snr_db: 10
+      min_capture_ms: 10
+      complexity: low
+    references_impl: ["https://github.com/svpcom/wfb-ng"]
+    sources:
+      - {url: "https://github.com/svpcom/wfb-ng/blob/master/src/wifibroadcast.hpp", supports: "802.11 header, addresses, packet kinds, encryption"}
+    unverified: ["prevalence", "OpenHD and Ruby headers"]
+    notes: "Built in wave 3J, on its test transmitter only."
+
+  - id: uas_proprietary_ofdm_links
+    name: "Other drone links without a public description: Autel SkyLink, Skydio Connect, CubePilot Herelink, SIYI, Skydroid, Microhard pMDDL, Doodle Labs Mesh Rider, Walksnail, HDZero"
+    existing_entry: drone_link_ofdm
+    standards: ["proprietary"]
+    regulation: {us: "47 CFR 15.247 / 15.407; some 97", ca: future, mx: future}
+    bands_mhz: {us: [[2400.0, 2483.5], [5150.0, 5925.0]], ca: future, mx: future}
+    channel: {raster_khz: null, bandwidth_khz: [10000, 20000, 40000], notes: "From product pages; no channel plan opened."}
+    prevalence: {us: occasional, ca: future, mx: future, note: "Commercial and research aircraft; not measured."}
+    us_sites: [outdoor_urban, outdoor_suburban, outdoor_rural]
+    platform: [aircraft, ground_mobile]
+    rx_level: moderate
+    us_activity: "during flights"
+    lut:
+      modulation: "OFDM by the makers' words; numbers not published"
+      timing: {duty: null}
+      spectral_marks: ["flat OFDM blocks of 10 to 40 MHz"]
+      emission_designator: null
+    verify:
+      sync: []
+      matched_filter: "unknown"
+      known_structure: []
+      measurable: ["width and duty only"]
+    demod:
+      chain: "not public"
+      integrity: []
+      open_fields: []
+      encryption: "AES by the makers' words"
+      min_snr_db: null
+      min_capture_ms: null
+      complexity: very_high
+    references_impl: []
+    sources:
+      - {url: "https://support.skydio.com/hc/en-us/articles/31073327882907", supports: "names of Skydio's links only"}
+    unverified: ["every number"]
+    notes: "Record only (wave 3J): no public description, so no code. A box of theirs keeps `signal` or the family estimate."
+
+  - id: mlrs_lora
+    name: "mLRS radio control and MAVLink link (LoRa and FSK, 2.4 GHz, 915 / 868 MHz, 433 MHz)"
+    existing_entry: ism_900_generic
+    standards: ["open project: olliw42/mLRS (GPL-3.0)"]
+    regulation: {us: "47 CFR 15.247", ca: future, mx: future}
+    bands_mhz: {us: [[2400.0, 2480.0], [902.0, 928.0]], ca: future, mx: future}
+    channel: {raster_khz: null, bandwidth_khz: [800, 500], notes: "not opened"}
+    prevalence: {us: rare, ca: future, mx: future, note: "ArduPilot builders."}
+    us_sites: [outdoor_rural, outdoor_suburban]
+    platform: [aircraft, ground_mobile]
+    rx_level: weak
+    us_activity: "during flights"
+    lut:
+      modulation: "LoRa CSS; 50, 31 and 19 frames a second"
+      timing: {frame_ms: [20, 32, 53]}
+      spectral_marks: ["pairs of LoRa packets, up and down, in each frame"]
+      emission_designator: null
+    verify:
+      sync: []
+      matched_filter: "as lora_us915"
+      known_structure: ["frame rates 50, 31, 19 Hz by the project page"]
+      measurable: ["packet interval, spreading factor"]
+    demod:
+      chain: "LoRa"
+      integrity: ["CRC-16 (not opened)"]
+      open_fields: []
+      encryption: "none known"
+      min_snr_db: null
+      min_capture_ms: 200
+      complexity: medium
+    references_impl: ["https://github.com/olliw42/mLRS"]
+    sources:
+      - {url: "https://github.com/olliw42/mLRS", supports: "bands, chips, frame rates"}
+    unverified: ["spreading factors, bandwidths, channels"]
+    notes: "Record only (wave 3J). At 900 MHz its packets verify as lora_us915."
 
   # ======================================================================================== FPV video and RC control links
   - id: analog_video_fpv
