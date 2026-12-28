@@ -15,6 +15,7 @@ class PublicSafety4940Synth(Synth):
     duration_s = 0.01
     verify_min_snr_db = 10.0
     confirm_min_snr_db = 10.0
+    also_valid_as = ("dsrc_80211p",)          # one PHY in two bands 900 MHz apart: the carrier tells them apart
 
     def frames(self, rng):
         return half_clock_tx.case(rng, self.fs)
