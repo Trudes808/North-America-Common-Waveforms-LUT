@@ -39,7 +39,7 @@ SNR is a burst's power over the noise in 18 MHz. 20 cases a cell, 45 ms each; no
 | several bursts and a discovery signal (about 5) | 20 | 20 | 20 | 18 | 5 |
 | one burst of 3 ms, one synchronisation signal | 20 | 18 | 16 | - | - |
 
-Verified of 20; - : not run. 90 % is reached at -5 dB for a carrier with several bursts and at -3 dB for a single 3 ms burst. Bursts found: 105 of 105 down to -4 dB, 96 at -5 dB, 37 at -6 dB. One discovery signal
+Verified of 20; - : not run. 90 % is reached at -5 dB for a carrier with several bursts and at -3 dB for a single 3 ms burst. Bursts found: 105 of 105 down to -4 dB, 98 at -5 dB, 42 at -6 dB. One discovery signal
 alone was verified in 20 of 20 at -4 dB by an earlier form of the day; the last code was not run on it. (That form had 20 and 7 at -5 and -6 dB: the six weightings cost a little there.)
 
 Largest T on signals that are none (10 looks each, 25 dB; about 40 is needed to verify):
@@ -70,7 +70,7 @@ End to end (file mode, 0.3 s at 61.44 MSps, looks centred off the channels, 22 +
 | 5757 MHz | 5765 MHz: 33 of 33 verified | 802.11ac at 5745 MHz: 180 verified or confirmed, 64 candidates |
 | 5512 MHz, both on 5500 MHz | 174 boxes verified | see the next section |
 
-No box of a Wi-Fi channel took the new label in the first three (they were run before the edges of a burst were placed as described below). A look of 0.3 s took 41 to 84 s to classify, with other jobs running; the
+No box of a Wi-Fi channel took the new label in the first three. A look of 0.3 s took 41 to 84 s to classify, with other jobs running; the
 share of the new stage was not measured. A first form left 3 of 33 bursts a candidate in each of them: a last subframe of three symbols was drawn to its end, and the event no longer fitted the box.
 
 ## Two emissions over one another on one channel: what the shared box rules do
@@ -80,8 +80,8 @@ listen-before-talk. 332 detector boxes. No shared file was changed.
 **The two boxes under no real burst.** Both hold a Wi-Fi packet just behind a burst.
 - 195.55-195.75 ms, behind a burst that ended at 195.43 ms: **the verifier was wrong.** It drew the burst to 195.71 ms, because it told the symbols sent by their power and the packet began inside the last
   subframe. The same fault began a discovery signal 0.21 ms late (103.21 instead of 103.00 ms) and ended it 0.14 ms late. Now the edges come from the carrier's own structure: each reference symbol by its
-  own pilots, the others by their cyclic prefix; and the four symbols are weighed so that a strong emission over some of them does not hide the rest. 32 of the 33 bursts are now within 50 us at both ends; the last
-  is two cells' bursts that touch, which are rightly two events. This box is no longer named.
+  own pilots, the others by their cyclic prefix; and the four symbols are weighed so that a strong emission over some of them does not hide the rest. 30 of the 33 bursts are now within 50 us at both ends, two
+  end 0.14 and 0.21 ms early where packets cover their last symbols, and one is two cells' bursts that touch, rightly two events. This box is no longer named.
 - 103.90-104.10 ms, behind the discovery signal, now placed at 103.00-103.86 ms: **the pipeline's padding.** `boxes._one_box` pads every box by `PAD_ROWS` = 1 detector row (50 us). The gap is 43 us, so 7 us of
   the event lie in the padded box, and `boxes._piece_of` asks for any overlap in time greater than zero. The box is still named VERIFIED on the strength of those 7 us.
 
@@ -102,7 +102,7 @@ packet exactly, 3 partly, 1 under none).
   true pieces. Not tried.
 
 **The reverse, Wi-Fi 12 dB stronger.** No box gets the new label: 228 are confirmed as Wi-Fi, 104 candidates, and all 33 boxes of the carrier's own bursts are among the confirmed Wi-Fi ones. The verifier, asked
-directly, does verify the carrier there (38 events for 33 bursts, 8 of them within 50 us at both ends). It is not asked: everything is one track, `wifi_ofdm_80211ag` confirms it, and
+directly, does verify the carrier there (67 events for 33 bursts, 2 of them within 50 us at both ends: the packets cut the bursts into pieces). It is not asked: everything is one track, `wifi_ofdm_80211ag` confirms it, and
 `cascade.ladder_steps` ends the ladder at a confirmed waveform with the majority of the boxes; `wifi_5g` does not list `lte_laa_b46` under `coexist:`. Adding it there would have it asked, at the cost of one search per
 5 GHz Wi-Fi track. Not done: a shared record.
 
@@ -137,6 +137,7 @@ At 50 MSps: centres 5192, 5232, 5272, 5312, 5512, 5552, 5592, 5632, 5672, 5712, 
 - 10 MHz carriers are told by the width of their reference signal, but their raster (5730, 5830 MHz) is not searched.
 - An ordinary LTE downlink on such a channel would verify too, and the reverse: only the band tells them apart.
 - A box is read over its first 1 s (six segments of 165 ms).
-- Tests on NumPy: on the last code 71 passed (the id's own file, registry, and the lists over every id for this id) and the 18 hard sources; `lte_downlink`'s own file, library and alternatives passed before the
+- The hard sources and the table of largest T were run one step before the last code; what came after moves only the edges of bursts.
+- Tests on NumPy: on the last code 71 passed (the id's own file, registry, and the lists over every id for this id); `lte_downlink`'s own file, library and alternatives passed before the
   last changes, which touch only this id's files. None of the array code has run on CuPy.
 - Owed: device tests, the whole fast suite, the synthetic set (no recipe was added, so no capture changes; rows of `wifi_5g` captures could in principle tie with the new record), the live loop.
