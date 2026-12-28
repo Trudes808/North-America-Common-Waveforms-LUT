@@ -11,3 +11,7 @@ class Clock:
     def __call__(self) -> float:
         self.t += self.step
         return self.t
+
+    def sleep(self, seconds: float) -> None:
+        """time.sleep on this clock: work that takes so long, at once (with step 0 nothing else takes any time)."""
+        self.t += seconds
