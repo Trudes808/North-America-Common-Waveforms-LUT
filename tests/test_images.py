@@ -247,3 +247,142 @@ def test_a_piece_of_a_copy_is_the_copys(library):
     c = im.Copies([im.Copy("bluetooth_classic", 0.0, 3e-3, 2426.6e6, 2427.6e6, False, 2422.9e6, 2425e6, db=36.0)])
     by = {0: [BoxLabel(Region("s", 2426.4e6, 2427.7e6, t, d, 0, 12.5e6, 2425e6, 12.2e3, 5e-6, 1e-2), 0, k) for k, (t, d) in enumerate([(0.0, 1.5e-3), (2.9e-3, 5e-3)])]}
     assert c.label(by, [(0.0, 1.0)], library) == 1 and [b.label for b in by[0]] == ["~receiver_image", "signal"]      # the second only touches it
+
+
+# ------------------------------------------------------------------------------------------------ products of a clipping or mixing receiver (audit of 2026-12-28)
+METERS = ("neptune_r900", "itron_idm", "itron_ert")
+P_FS = 6e6
+
+
+def message(w, seed, fs=P_FS, seconds=None):
+    """One frame (or `seconds` of frames) at fs, its largest sample 1."""
+    s = registry.synth(w)
+    x = np.asarray(s.frames(np.random.default_rng(seed))[0], np.complex64)
+    y = resample_complex(x if seconds is None else x[: int(seconds * s.fs)], s.fs, fs)
+    return y / np.abs(y).max()
+
+
+def clipped(y, c):
+    return np.clip(y.real, -c, c) + 1j * np.clip(y.imag, -c, c)
+
+
+def moved(y, f, fs=P_FS):
+    return y * np.exp(2j * np.pi * f * np.arange(len(y)) / fs)
+
+
+def begin_together(y, z):
+    """z moved so that its first sample on is y's."""
+    on = [int(np.flatnonzero(np.abs(v) > 0.3 * np.abs(v).max())[0]) for v in (y, z)]
+    n = min(len(y), len(z))
+    return y[:n], np.roll(z, on[0] - on[1])[:n]
+
+
+def held_in_memory(tmp_path, x, fs, fc, bw, snr=50.0):
+    rng = np.random.default_rng(3)
+    p = tmp_path / "p.sigmf-data"
+    x = x + math.sqrt(0.5 * 10 ** (-snr / 10) * fs / bw) * (rng.standard_normal(len(x)) + 1j * rng.standard_normal(len(x)))
+    (x * 0.1).astype(np.complex64).tofile(p)
+    return CaptureIQ(p, "cf32_le", fs, fc, backend="numpy")
+
+
+def judged(w, iq, places):
+    """What stages 2 and 3 reach at each place, before and after the copies are taken out; the copies."""
+    from nacw.core.types import Emission
+    from nacw.pipeline.confidence import ladder
+    bw, res = registry.synth(w).bw_hz, []
+    for f in places:
+        e = Emission(source=iq, f_lo=iq.fc + f - bw / 2, f_hi=iq.fc + f + bw / 2)
+        v = registry.verifier(w).verify(e)
+        res.append((w, v, registry.demodulator(w).demod(e, v if v.verified else None)))
+    c = im.Copies(im.find_images(iq, res))
+    return [(ladder(0.0, v, d)[0], ladder(0.0, *c.without(w, v, d))[0]) for _, v, d in res], c.copies
+
+
+@pytest.mark.parametrize("w", METERS)
+def test_a_clipped_message_is_one_emitter(tmp_path, w):
+    """The audit's case: one message, each arm clipped at 0.6 of its peak, is confirmed at -3 f as well, 15 to 21 dB down."""
+    fc, bw = registry.synth(w).fc_hz, registry.synth(w).bw_hz
+    (m, p), copies = judged(w, held_in_memory(tmp_path, clipped(moved(message(w, 1), 0.5e6), 0.6), P_FS, fc, bw), (0.5e6, -1.5e6))
+    assert m == (Level.CONFIRMED, Level.CONFIRMED) and p[0] == Level.CONFIRMED and p[1] < Level.VERIFIED
+    assert copies and all(c.kind == "product" and abs(c.of_hz - fc - 0.5e6) < 2e4 and 14 < c.db < 22 for c in copies)
+    assert "a product of the receiver" in copies[0].why() and "-2.0" in copies[0].why()
+
+
+@pytest.mark.parametrize("w", METERS)
+def test_two_senders_and_one_frame_on_two_channels_keep_their_labels(tmp_path, w):
+    fc, bw = registry.synth(w).fc_hz, registry.synth(w).bw_hz
+    y, z = begin_together(message(w, 1), message(w, 51))
+    for x, f in ((moved(y, 0.5e6) + 10 ** (-25 / 20) * moved(z, -1.5e6), -1.5e6),          # content of its own where a product would lie, at one instant
+                 (moved(y, 0.5e6) + 10 ** (-25 / 20) * moved(z, 2.5e6), 2.5e6),
+                 (moved(y, 0.5e6) + moved(y, -1.5e6), -1.5e6),                              # one frame at like power
+                 (moved(y, 0.5e6) + 0.5 * moved(y, -0.9e6), -0.9e6)):
+        got, copies = judged(w, held_in_memory(tmp_path, x, P_FS, fc, bw), (0.5e6, f))
+        assert copies == [] and got == [(Level.CONFIRMED, Level.CONFIRMED)] * 2
+
+
+def test_what_mixing_copies_is_taken_whatever_the_waveform(tmp_path):
+    """Two strong carriers and a front end that clips: P25 is confirmed at f + a - b too; alone, clipped, it is found once. O-QPSK decodes at -3 f."""
+    w, fs, f, a, b = "p25_phase1", 8e6, 0.6e6, 1.4e6, -1.2e6
+    fc, bw = registry.synth(w).fc_hz - f, registry.synth(w).bw_hz
+    y = moved(message(w, 0, fs, 0.2), f, fs)
+    x = y + moved(np.ones(len(y)), a, fs) + moved(np.ones(len(y)), b, fs)
+    (m, p), copies = judged(w, held_in_memory(tmp_path, clipped(x, 0.6 * np.abs(x).max()), fs, fc, bw), (f, f + a - b))
+    assert m == (Level.CONFIRMED, Level.CONFIRMED) and p[0] == Level.CONFIRMED and p[1] < Level.VERIFIED and all(20 < c.db < 26 and c.share > 0.9 for c in copies)
+    w, fs, f = "ieee802154_oqpsk", 40e6, -2.5e6
+    fc, bw = registry.synth(w).fc_hz - f, registry.synth(w).bw_hz
+    (m, p), copies = judged(w, held_in_memory(tmp_path, clipped(moved(message(w, 0, fs, 0.02), f, fs), 0.6), fs, fc, bw), (f, -3 * f))
+    assert m == (Level.CONFIRMED, Level.CONFIRMED) and p[0] == Level.CONFIRMED and p[1] < Level.VERIFIED and all(c.share > 0.8 for c in copies)
+
+
+def test_the_margins_of_products():
+    at = lambda a, b: im.order_at(a, b, 8e6, 100e3)                                   # noqa: E731
+    assert [at(0.5e6, b) for b in (-1.5e6, 2.5e6, -3.5e6, -3.5e6 + 30e3, 1.5e6)] == [-3, 5, -7, -7, 0] and at(1.5e6, 3.5e6) == -3      # -4.5 MHz folded
+    assert im.margin_of(0) == im.MIXED_DB == im.margin_of(5) and 8.5 < im.margin_of(-3) < 8.6
+    assert at(0.5e6, -0.5e6) == -1 and im.margin_of(-1) == im.MARGIN_DB
+
+
+@pytest.mark.parametrize("fc", (912.9e6, None))
+def test_file_mode_shows_one_emitter_for_a_clipped_message(tmp_path, library, fc):
+    """The audit's scene: one R900 message at 911.475 MHz was confirmed on one or two more channels, and verified on a third."""
+    from nacw.stage2_verify.waveforms.neptune_r900 import CHANNELS_HZ
+    from tests.test_emitters import FS as E_FS, capture, classify as file_mode
+    fc, f0 = fc or 0.5 * (CHANNELS_HZ[3] + CHANNELS_HZ[20]) + 3e3, CHANNELS_HZ[3]
+    y = message("neptune_r900", 12, E_FS)
+    x = np.zeros(int(0.3 * E_FS), complex)
+    x[int(0.05 * E_FS):][: len(y)] = y[: len(x) - int(0.05 * E_FS)]
+    iq = held_in_memory(tmp_path, clipped(moved(x, f0 - fc, E_FS), 0.6), E_FS, fc, 100e3)
+    cap = capture(iq.path if hasattr(iq, "path") else tmp_path / "p.sigmf-data", fc, [(fc - 1e5, fc + 1e5)], 0.3)
+    _, _, found = file_mode(cap, library)
+    assert [(e.waveform, round(e.fc / 1e6, 2), e.level) for e in found] == [("neptune_r900", round(f0 / 1e6, 2), Level.CONFIRMED)]
+    assert "the receiver's products of it were seen at" in found[0].row("scene", 0, [])["verified_by"] and cap["box_stats"]["copies"]["product:neptune_r900"] >= 1
+
+
+def test_a_found_emitter_that_rests_on_products_in_part(library):
+    """One frame of its own and one product: judged on its own frame."""
+    from nacw.pipeline.emitters import _judge
+    from nacw.stage3_demod.waveforms import neptune_r900 as d3
+    from nacw.core.types import DemodResult
+    ev = [Event(t, t + 0.007, 914.8e6, 914.93e6, bits=28.6, log10_p=-9.0, group=t) for t in (0.1, 0.2)]
+    entry = next(e for e in library["entries"] if "neptune_r900" in (e.get("waveforms") or []))
+    size = {"n": 100, "tried": 2, "windows": 100}
+    v = VerifyResult("neptune_r900", True, True, log10_pfa=-9.0, events=ev, search=size)
+    d = DemodResult("neptune_r900", True, True, integrity_bits=60.0, events=ev, search=size)
+    d.integrity_bits, d.ok, d.weak = d3.DEMODULATOR.check_events(ev, size)
+    em = _judge("neptune_r900", v, d, 50, entry, 914.865e6)
+    whole = em.bits
+    c = lambda *ts: im.Copies([im.Copy("neptune_r900", t, t + 0.007, 914.8e6, 914.93e6, False, 911.5e6, 913e6, "product", 20.0) for t in ts])      # noqa: E731
+    assert c(0.1, 0.2).settle_found([em]) == []
+    assert c(0.3).settle_found([em]) == [em] and em.bits == whole
+    assert c(0.1).settle_found([em]) == [em] and em.bits < whole and [e.t0 for e in em.d.events] == [0.2]
+
+
+@pytest.mark.gpu
+def test_the_device_finds_the_same_products(tmp_path):
+    pytest.importorskip("cupy")
+    y = moved(message("neptune_r900", 1), 0.5e6)
+    iq = held_in_memory(tmp_path, clipped(y, 0.6), P_FS, 912e6, 100e3)
+    dev = CaptureIQ(tmp_path / "p.sigmf-data", "cf32_le", P_FS, 912e6, backend="cupy")
+    n = len(y) / P_FS
+    ask = [(0.1 * n, 0.9 * n, 0.5e6, -1.5e6, 131e3, -3, 0), (0.1 * n, 0.9 * n, 0.5e6, -0.9e6, 131e3, 0, 0)]
+    for h, d in zip(im.line_share(iq, ask), im.line_share(dev, ask)):
+        assert h[0] == pytest.approx(d[0], abs=1e-2) and h[1] == pytest.approx(d[1], abs=1e-3)

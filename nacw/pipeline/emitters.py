@@ -432,16 +432,22 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
                     if e is not None:
                         mine.append(e)
                 del cuts, ys, vs
-        near = float(getattr(ver, "same_within_hz", 0.0))      # a wide signal answers on neighbouring channels of its raster too: the best one stands,
-        # which is the one of the higher level, and of one level the one of the better bound
-        for e in mine if not near else sorted(mine, key=lambda e: (-int(e.level), e.log10_pfa)):
-            if near and any(k.waveform == w and abs(k.fc - e.fc) < near for k in out):
-                continue
+        for e in _apart(mine, float(getattr(ver, "same_within_hz", 0.0))):
             out.append(e)
             if pool is not None:
                 pool.add(w, e.entry, e.v, e.d, "ladder", looks=n_all)
         if w in UNBOXED and hasattr(dem, "frames_together"):
             _hops_together(w, [e for e in out if e.waveform == w])
+    return out
+
+
+def _apart(found: list[Emitter], near: float) -> list[Emitter]:
+    """The finds of one waveform without those less than `near` Hz (Verifier.same_within_hz) from a better one: a wide signal answers on neighbouring channels of its raster
+    too. Better is the higher level, and of one level the better bound."""
+    out: list[Emitter] = []
+    for e in found if not near else sorted(found, key=lambda e: (-int(e.level), e.log10_pfa)):
+        if not near or all(abs(k.fc - e.fc) >= near for k in out):
+            out.append(e)
     return out
 
 

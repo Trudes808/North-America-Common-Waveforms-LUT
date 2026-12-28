@@ -41,7 +41,7 @@ overlap in time: is it one signal, and is the second much weaker?
   * Much weaker, but not by an image's 20 dB: mixing with two carriers of like level gives 19 to 25 dB where both arms are clipped at 0.6 of their peak and 11 to 13 dB at 0.3, so MIXED_DB; clipping of
     the message alone gives less, a hard limiter's product of order m being 20 log10 |m| dB down (-3: 9.5 dB, measured 10.3 to 37.7 from hard to slight clipping). So at the
     places where clipping of the two arms puts the message itself, fc + m (f - fc) for m = -3, 5, -7, 9 folded into the band, that is the margin (`margin_of`), and the
-    phase of the message times m is looked for as well. One frame at like power on two channels stays two finds: some senders do that.
+    phase of the message times m is looked for as well. At the mirrored place it stays an image's MARGIN_DB. One frame at like power on two channels stays two finds: some senders do that.
 
 Alone, a clipped message decodes at such a place when it is keyed on and off, or is O-QPSK (its phase steps of a quarter turn times -3 are steps of a quarter turn); mixed
 with two other strong carriers any narrow waveform does, at f + a - b. The strongest find is the message; its evidence names the products (`note`).
@@ -377,12 +377,14 @@ def _share_of_order(X, a: int, b: int, k: int, m: int, xp) -> float:
 
 
 def order_at(a: float, b: float, rate: float, width: float) -> int:
-    """The order of the product that clipping of the two arms puts at offset b from the tuned frequency for a message at offset a, 0 for none."""
-    return next((m for m in ORDERS if abs(b - m * a - rate * round((b - m * a) / rate)) <= tolerance(width)), 0)
+    """The order of the product that clipping of the two arms puts at offset b from the tuned frequency for a message at offset a (-1: the mirrored place), 0 for none."""
+    return next((m for m in (-1, *ORDERS) if abs(b - m * a - rate * round((b - m * a) / rate)) <= tolerance(width)), 0)
 
 
 def margin_of(m: int) -> float:
-    """How much weaker than its message a product of order m is at least."""
+    """How much weaker than its message a product of order m is at least (at the mirrored place: what an image is)."""
+    if m == -1:
+        return MARGIN_DB
     return min(MIXED_DB, 20 * math.log10(abs(m)) - LIMITER_DB) if m else MIXED_DB
 
 

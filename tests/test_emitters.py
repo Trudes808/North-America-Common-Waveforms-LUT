@@ -400,3 +400,13 @@ def test_the_sidebands_of_a_station_are_the_station(library):
     cs = [("fm_broadcast", 95.37, 95.63, C), ("hd_radio_fm", 95.3, 95.7, V), ("fm_broadcast", 96.17, 96.43, V), ("hd_radio_fm", 96.1, 96.5, C)]
     bs, n = inherited(library, "fm_broadcast", (C, "fm_broadcast", "FM_broadcast/stereo"), cs, [(95.63, 95.7), (95.4, 95.5), (96.42, 96.5)], col=24e3)
     assert [(b.label, b.level, b.waveform) for b in bs] == [("FM_broadcast/stereo", C, "fm_broadcast")] * 2 + [("FM_broadcast", C, "hd_radio_fm")] and n == 1
+
+
+def test_of_two_close_finds_the_higher_level_stays():
+    """same_within_hz (the audit's question 5): a confirmed carrier beside a verified one with the better bound."""
+    def find(fc, level, lp):
+        return em.Emitter("iridium", {}, fc, fc - 15e3, fc + 15e3, level, 0.9, lp, 30.0, "search")
+    a, b, c = find(1625.20e6, Level.VERIFIED, -40.0), find(1625.22e6, Level.CONFIRMED, -12.0), find(1625.24e6, Level.CONFIRMED, -15.0)
+    assert em._apart([a, b], 25.2e3) == [b] and em._apart([b, a], 25.2e3) == [b]
+    assert em._apart([a, b, c], 25.2e3) == [c, a]                  # of one level the better bound; what is far enough from it stays
+    assert em._apart([a, b, c], 0.0) == [a, b, c]
