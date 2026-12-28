@@ -51,6 +51,8 @@ class SiriusXmTerrestrialVerifier(sdars.PlanRows, Verifier):
     plan = PLAN
     what = "cyclic prefix"
 
+    verify_iq = sdars.PlanRows.verify_iq      # named here so that Verifier.__init_subclass__ guards it (core.stage_engine)
+
     def look(self, x, fs, f):
         return search(x, fs, f)
 
