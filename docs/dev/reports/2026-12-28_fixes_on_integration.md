@@ -57,8 +57,8 @@ Fifteen ids have no check and cannot confirm (`CHECKLESS` in the test file); `si
 All count a frame once now. Copies are taken off "tried" as well, so that a beacon sent 300 times is not worth less than one.
 **Right before:** `cv2x_pc5`, `dji_droneid_ocusync`, `edacs_control`, `motorola_type2_control`, `galileo_e1_os`, `glonass_l1of`, `neptune_r900`, `nordic_esb_2g4_gfsk`, `sensor_telemetry_433`.
 
-One commit per id (the two half-clock ids share an engine and a commit); no verifier's bound changed. No case is left open, so there is no `xfail` among the new ids. The three expected failures of the audit branch stay
-(`atsc3_tv`, two of `hd_radio_fm`'s kind).
+One commit per id (the two half-clock ids share an engine and a commit); no verifier's bound changed. No case is left open, so there is no `xfail` among the new ids. The two expected failures of the audit branch stay
+(`atsc3_tv`, `hd_radio_fm`).
 
 ### What this does not show
 - The 38 older ids listed under `ALONE` in the test file (`aprs_ax25_1200`, `bluetooth_le`, `wifi_ofdm_80211ag` and others) confirm on one frame or have their own rule; whether copies raise their figure was not looked at.
@@ -77,6 +77,45 @@ Tests of the changed ids: their own files 412 passed, 2 skipped, 7 failed at fir
 `tests/test_negative_sets.py`: `cv2x_pc5` and `wifi_ofdm_5mhz` against `dsrc_80211p`, both directions, six seeds each, at 25 dB (`test_family_fast`) and at 10 dB (`test_family_weak`), the least SNR at which these formats' own frames must
 verify. 8 passed.
 
-@@LIVE@@
+## 4. `burst-flaky-order` merged (`b13fc96`), and the replay under load it owed
+
+No conflict. "Before" is this branch in front of the merge, "after" the merge. Each stream was played twice on each tree through the plug-in's loop, in frequency and in time-only mode:
+**on time** (all the budget it wants) and **late** (a budget of the stream's own length on `tests/_clock.py`, each reading of the clock 0.02 s: nearly nothing is worked while the stream runs, and what waits is worked to the end
+afterwards). 0.1 and 0.4 s a reading give the same as 0.02. NumPy, seconds of `perf_counter` made up, so nothing depends on the machine.
+
+On time, before and after are equal everywhere: every box and every entry of the 6 synthetic and 16 recorded replays. Late:
+
+| stream | mode | boxes | changed by the merge | late = on time, before | late = on time, after | entries verified or better the merge changes |
+|---|---|---|---|---|---|---|
+| synthetic, seed 1 (LE advertising and 802.15.4, 1.6 s) | frequency | 318 | 318 | 0 | 318 | LE verified -> confirmed |
+| synthetic, seeds 3 and 7 | frequency | 320, 316 | 20, 18 | 300, 298 | 320, 316 | none |
+| synthetic, seeds 1, 3, 7 | time only | 954 | 0 | 954 | 954 | none |
+| 900 MHz, four looks of 12.5 and 30.72 MSps | both | 11,026 | **0** | same | same | none |
+| 450 and 860 MHz land mobile, 25 MSps | both | 2,586 | **0** | 2,467 | 2,467 | none |
+| 2.4 GHz, 12.5 MSps | frequency | 346 | 236 | 91 | 297 | 2 leave, 3 come |
+| 2.4 GHz, 12.5 MSps | time only | 346 | 288 | 84 | 320 | 3 leave, 3 come |
+| 2.4 GHz, 20 MSps | frequency | 374 | 137 | 146 | 207 | 1 comes |
+| 2.4 GHz, 20 MSps | time only | 374 | 114 | 157 | 194 | 1 comes |
+
+The four 900 MHz looks hold no waveform that is searched for by channel, so they do not touch the change; the other looks were added for that reason.
+
+**Which is right.** Of the 1,131 boxes that change, "after" is what the loop on time says in 939, "before" in 43, neither in 149. The synthetic ones: after, in all of them (the transmitters are known). Entries at verified or better
+that change on the 2.4 GHz looks, against the loop on time and against file mode of the same look (run here, NumPy):
+
+| entry | late before | late after | on time | file mode | right |
+|---|---|---|---|---|---|
+| LE data 2424 MHz (both modes) | confirmed | none | none | only in wider boxes | after |
+| LE data 2430 MHz | verified | confirmed | confirmed | confirmed | after |
+| LE data 2422, 2420, 2466 MHz | none | confirmed | confirmed | confirmed | after |
+| BR/EDR 2426 MHz (both modes), 2454 MHz | none | confirmed | confirmed | confirmed (2454: only in wider boxes) | after |
+| BR/EDR 2431 MHz | confirmed | verified | verified | verified | after |
+| LE extended advertising 2422 MHz, time only | verified | none | verified | verified | **before** |
+
+**The goal is not reached by this merge alone.** A late loop still names less than a loop on time. Entries at verified or better that are the same as on time, after the merge, frequency and time-only mode: 23 of 32 and 25 of 34 at
+2.4 GHz, 20 MSps; 15 of 16 and 16 of 17 at 12.5 MSps; 6 of 12 and 7 of 14 at 860 MHz; 3 of 5 and 3 of 5 at 450 MHz; **0 of 2 and 0 of 2** (12.5 MSps) and 0 of 2 and 0 of 3 (30.72 MSps) in the two 900 MHz looks that hold any, all
+`ism900_fhss_beacon_a`. Before the merge the losses at 450, 860 and 900 MHz are the same ones. What is left is what the branch names itself: the searches of stations and cells (`_emit_view`), `_windows`, `_sib_job` and `_more_windows` read
+the signal of the moment the work is done. Not repaired here: a package of its own. One entry is named late and not on time (BR/EDR 2460 MHz at 20 MSps, confirmed), before and after alike.
+
+Ledgers and replays were scratch and are deleted.
 
 @@SUITE@@
