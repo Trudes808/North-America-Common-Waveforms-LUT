@@ -20,6 +20,7 @@ WINDOW_FLOOR = -300.0             # numerical floor of a window's log10 p inside
 PRE_MIN = 4                       # identical symbols that make a preamble
 PURITY_MIN = 0.45                 # css.window_purity of a hit (LoRa symbols: 5th percentile 0.42-0.44, median 0.7-0.8)
 LONG_RUN = 16                     # data symbols an unframed run needs
+WITHOUT_CHIRP = 0.25              # share of a run's log10 p that it may keep without its chirp (follows_anything)
 STEPS_ALIKE_MAX = 0.6             # length of the mean step phasor of an unframed run's symbol values (lora_structured)
 SYNC_WORDS = {0x34: "LoRaWAN public", 0x12: "private / plain LoRa", 0x2B: "Meshtastic"}
 
@@ -204,7 +205,7 @@ def search_batch(x, fs: float, n_valid=None, hyps=None, on_channel: bool = False
     for r in range(R):
         pk = _link(kept[r])
         n_runs.append(len(pk))
-        pk = [p for p in pk if lora_structured(p)]
+        pk = [p for p in pk if lora_structured(p) and not follows_anything(state, r, p)]
         pk.sort(key=lambda p: p["log10_p"])
         out.append(pk)
     state["runs"] = n_runs
@@ -372,6 +373,20 @@ def _frame_batch(state: dict, kept: list[list[dict]]) -> None:
                 if swd >= 0:
                     sync["sync_word"] = swd
             p["frame"] = sync
+
+
+def follows_anything(state: dict, r: int, p: dict) -> bool:
+    """Whether the windows of a run collapse nearly as well without the chirp: multiplied by the opposite chirp, or by nothing. A LoRa symbol spreads over all bins then, whatever its strength (its
+    log10 p stays above a twentieth of what the chirp gives). The windows' p are about noise, so a strong signal that lies in few bins of a short symbol anyway, a keyed or a stepped carrier at
+    spreading factor 5, passes each at 10^-3 to 10^-5 and 16 or 89 of them at 10^-44 and 10^-222 (2026-12-28: 2 of 1,000): 0.6 and 0.8 of it without the chirp."""
+    xp = state["xp"]
+    (bw, sf), N = (p["bw"], p["sf"]), css.OS << p["sf"]
+    k = np.unique(np.linspace(p["w0"], p["w1"] - 1, min(p["w1"] - p["w0"], 128)).astype(np.int64))
+    st, rows = xp.asarray(p["grid"] + N * k), xp.full(len(k), r, dtype=xp.int64)
+    sums = [css.window_scores(css.folded_spectra(state["z"][bw], sf, st, rows, ref=ref))[1].astype(xp.float64).sum()
+            for ref in (None, css.base_upchirp_ref(sf, xp), xp.ones(N, dtype=xp.complex64))]
+    own, down, plain = (float(v) for v in to_host(xp.stack(sums)))
+    return min(down, plain) < WITHOUT_CHIRP * own
 
 
 def lora_structured(p: dict) -> bool:

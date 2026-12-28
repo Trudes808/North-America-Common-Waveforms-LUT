@@ -31,7 +31,8 @@ transmitters verified at 20 dB: BR/EDR, DMR, FLEX, FM broadcast, HD Radio, ERT, 
 dechirped symbol is ONE tone, so most of a window's power over the noise sits in the peak bin and its neighbours (purity
 0.42-0.9 for LoRa at -5 to 30 dB; most foreign hits 0.3 or less); (2) a LoRa packet is a frame (identical up-chirps, then
 two down-chirps) or a long run of data symbols, whose values are random (phase 17V, lora_structured: a chirp repeated with a
-period near the symbol's verified in 13 of 84 trials). Measured on the negative sets (tests/test_negative_sets.py: 0 of 31 at 20
+period near the symbol's verified in 13 of 84 trials); (3) without the chirp nothing of it is left (follows_anything:
+keyed and stepped carriers at SF 5, 2 of 1,000 draws of 2026-12-28, down to 10^-222). Measured on the negative sets (tests/test_negative_sets.py: 0 of 31 at 20
 dB, 0 of 25 noise records) and on the real ISM 900 tracks (none of the 9.6 kbit/s FSK hopper's bursts verifies).
 
 Measured: bandwidth, SF, symbol count, carrier offset (spectrum), preamble length, sync word, SFD.
@@ -72,7 +73,7 @@ class LoraVerifier(fr.DeviceRows, Verifier):
                    "noise); per packet: gamma tail of the product of its window p-values; poisson_bound over the packets "
                    "with N = sum over BW x SF x 8 grid offsets of W^2 (starts x lengths). Other waveforms: hits need purity "
                    ">= 0.45 and a packet a frame (preamble + SFD) or >= 16 data symbols that neither repeat one value nor advance by "
-                   "one step (a repeated sweep does); 0 verified of 31 other test "
+                   "one step (a repeated sweep does), and that collapse with this chirp only, not with the opposite one or with none; 0 verified of 31 other test "
                    "transmitters at 20 dB and of 25 noise records")
     sources = ("Semtech AN1200.22 LoRa modulation basics", "LoRa Alliance RP002-1.0.4 US902-928",
                "gr-lora_sdr (EPFL): modulate_impl.cc, fft_demod_impl.cc")
