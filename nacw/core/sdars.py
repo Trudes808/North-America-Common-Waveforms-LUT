@@ -267,7 +267,7 @@ class PlanRows:
 
     def report(self, f, r, fc, lp):
         c = min(r.get("coherence", 0.0), 0.999)
-        m = {"system": f.name, "symbols": r["symbols"], "coherence": round(c, 4), "log10_hypotheses": round(r["log10_hyp"], 2)}
+        m = {"system": f.name, "symbols": r["symbols"], "coherence": round(c, 4), "log10_hypotheses": round(r["log10_hyp"], 2), **{k: r[k] for k in ("log10_line", "log10_training") if k in r}}
         if lp <= -4.0:
             if r.get("log10_training", lp) <= -4.0:                                  # (only the repeated part measures these)
                 m.update({"snr_db": round(10 * math.log10(max(c, 1e-6) / (1 - c)), 1), "cfo_hz": round(r["cfo_hz"], 1)})
