@@ -52,12 +52,19 @@ the edge of the upper ensemble. Controls on stored looks without satellite radio
 that reached the new stages was rightly refused. A label needs a box, or a search of the fixed channels as television has (see "next").
 
 **Test transmitter**, 0.25 s, SNR in the signal's own width, 20 trials a point:
-SENS
+
+| signal | all 20 of 20 down to | next steps | 90 % |
+|---|---|---|---|
+| Sirius repeaters | -16 dB | 18 at -17, 11 at -18 | -17 dB |
+| XM repeaters | -16 dB | 18 at -17, 5 at -18 | -17 dB |
+| Sirius satellites | -14 dB | 18 at -15, 8 at -16 | -15 dB |
+| XM satellites | -10 dB | 14 at -12, 8 at -13, 2 at -14 | about -11 dB (not measured at -11) |
 
 Time: 0.2 to 0.5 s a channel for 0.25 s of signal on NumPy on a heavily loaded machine (the satellites up to twice that).
 
 ## Tests
-TESTS
+NumPy only. Own file 57; the hard sources at both levels and the noise seeds (3 + 25) for both ids 49; the enumerating tests (registry, library, tight boxes, negative fast cases, native rows,
+round trip) for both ids. The final counts are in the hand-back. Not run: the fast suite, the slow pairs against every other waveform, anything on the device.
 
 ## What rests on what
 - Both repeater numerologies: published and measured on air. One site, one second, one receiver.
@@ -67,7 +74,7 @@ TESTS
 ## What a recording would add (receive only)
 - 100 MSps centred on 2300 or 2360 MHz, or 50 MSps centred on 2341.26 MHz (between two channels; 2316 to 2366 MHz), 1 s, so that all nine signals and the neighbouring
   services are in one look; one look downtown near a repeater (strong boxes: shows the label end to end, both ensembles in one box or in two), one with a view of the southern sky.
-- For the satellites a left-hand circular antenna with a low-noise amplifier, 0.25 s or more: -14 dB (Sirius) and -12 dB (XM) in the carrier's width suffice.
+- For the satellites a left-hand circular antenna with a low-noise amplifier, 0.25 s or more: -14 dB (Sirius) and -10 dB (XM) in the carrier's width suffice.
 
 ## Next, in order
 1. The device tests and the fast suite (hand-back).
