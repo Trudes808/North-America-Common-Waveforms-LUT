@@ -59,7 +59,7 @@ STEP_BINS = 8                 # the widest step the detector draws a narrow emis
 HOW_EMITTER = "emitters"      # a box labelled from the emitters inside it
 HOW_PIECE = "piece of an emitter"
 
-RASTER = {"fm_broadcast": (200e3, 87.9e6), "atsc_tv": None, "atsc3_tv": None, "noaa_weather_radio": (25e3, 162.4e6)}
+RASTER = {"iridium": (1e7 / 240, 1616e6 + 0.5e7 / 240), "fm_broadcast": (200e3, 87.9e6), "atsc_tv": None, "atsc3_tv": None, "noaa_weather_radio": (25e3, 162.4e6)}
 PEAKS = ("p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "dmr", "nxdn", "ysf_c4fm", "dstar", "aprs_ax25_1200", "ais", "lmr_analog_nbfm", "flex", "pocsag", "acars_vhf",
          "vdl2_136975", "air_band_voice",
          "vor", "ils_localizer", "radiosonde_rs41", "radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6")
@@ -74,12 +74,13 @@ PULSED["uhf_rfid_gen2_reader_900"] = tuple(902.75e6 + 500e3 * k for k in range(5
 PULSED["nordic_esb_2g4_gfsk"] = tuple(2401e6 + 1e6 * k for k in range(82))                # no hopping: a link stays on one channel until it is disturbed (wave 3H)
 PULSED["bluetooth_le_ext_adv"] = tuple(2402e6 + 2e6 * k for k in range(40))
 PULSED["microwave_oven"] = (2427e6, 2447e6, 2467e6)      # cuts of 24 MHz that overlap: the carrier wanders over a few of them
+PULSED["iridium"] = tuple(RASTER["iridium"][1] + RASTER["iridium"][0] * k for k in range(252))      # bursts of 5 to 20 ms, each channel seldom; a row takes any carrier within half a step (Doppler)
 UNBOXED = {"landis_gyr_gridstream_900", "microwave_oven"}      # ... and often no box is drawn on one: every channel is searched once the look has any box in the band
 PULSED.update({w: tuple(registry.verifier(w).raster_hz) for w in ("dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid_ocusync", "dji_lightbridge_uplink", "dji_lightbridge_link", "wifi_ofdm_5mhz")})      # wave 3J: hops and bursts of a drone's link
 UNBOXED |= set(PULSED) & {"dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid_ocusync", "dji_lightbridge_link"}
 PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
 ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
-BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
+BAND = {"iridium": 31.5e3, "fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
         "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3,
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "vor": 25e3, "ils_localizer": 25e3, "mode_s_adsb_1090": 2.6e6,
         "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3,
@@ -415,6 +416,9 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
                     for k in [k for k in v.handoff if k.startswith("_")]:
                         del v.handoff[k]
                     e = _judge(w, v, d, n_all, next((x for x in by_wave[w] if any(lo - 1e6 <= f <= hi + 1e6 for lo, hi in x["freq_ranges_hz"])), by_wave[w][0]), f)
+                    if e is not None and w == "iridium":      # drawn at its bursts' own carrier, up to half a step from the channel (Doppler)
+                        e.fc = float(np.median([x.fc for x in v.events]))
+                        e.f_lo, e.f_hi = e.fc - 0.5 * BAND[w], e.fc + 0.5 * BAND[w]
                     if e is not None:
                         mine.append(e)
                 del cuts, ys, vs

@@ -177,7 +177,7 @@ SYMBOL_RATE = {"atsc_tv": 10.762238e6, "bluetooth_le": 1e6, "ble_beacons_tracker
                "acars_vhf": 2400.0, "air_band_voice": 2400.0, "vdl2_136975": 10500.0, "uat_978_ground_uplink": 1.041667e6, "ssr_mode_ac_reply_1090": (1 / 1.45e-6, 2 / 1.45e-6),
                "ssr_interrogation_1030": (4e6, 1.25e6), "dme": (1 / 3.5e-6, 1 / 12e-6),
                "dji_ocusync_uplink": 1.08e6, "dji_lightbridge_uplink": 1e6, "remote_id_astm_f3411": 1e6,
-               "radiosonde_rs41": 4800.0, "radiosonde_dfm": 2500.0, "radiosonde_imet4": 1200.0, "radiosonde_lms6": 4800.0}
+               "radiosonde_rs41": 4800.0, "radiosonde_dfm": 2500.0, "radiosonde_imet4": 1200.0, "radiosonde_lms6": 4800.0, "iridium": 25e3}
 
 SYMBOL_RATE["meteor_m_lrpt"] = 72e3
 
@@ -292,7 +292,7 @@ PERIODS = {"lte_downlink": 5e-3, "lte_m": 10e-3, "nbiot": 10e-3, "nr_fr1_dl": 20
            # wave 3J: the symbol without and with its prefix, and the distance of the reference symbols
            "dji_ocusync_link": (1 / 15e3, 1096 / 15.36e6, 7 * 1096 / 15.36e6), "dji_ocusync_uplink": (1 / 15e3, 137 / 1.92e6, 6 * 137 / 1.92e6), "dji_droneid_ocusync": (1 / 15e3, 2 * 1096 / 15.36e6),
            "dji_lightbridge_link": (1 / 10937.5, 1152 / 11.2e6), "dji_lightbridge_uplink": (1 / 10937.5, 1152 / 11.2e6), "expresslrs_2g4": (32 / 812.5e3, 2e-3, 4e-3), "expresslrs_900": (64 / 500e3, 5e-3),
-           "radiosonde_rs41": (1.0, 512 / 4800), "radiosonde_dfm": 560 / 2500, "radiosonde_imet4": (1.0, 380 / 1200), "radiosonde_lms6": 4160 / 4800}
+           "radiosonde_rs41": (1.0, 512 / 4800), "radiosonde_dfm": 560 / 2500, "radiosonde_imet4": (1.0, 380 / 1200), "radiosonde_lms6": 4160 / 4800, "iridium": (90e-3, 28 / 25e3)}
 PERIODS["meteor_m_lrpt"] = 8192 / 72e3
 OTHER = ("tone", "chirp", "pulses", "analogue FM", "AM", "OFDM", "GFSK", "4-FSK", "QPSK", "pi/4-DQPSK", "OOK", "spur comb", "spread-spectrum clock", "zeros",
          "constant", "clipped noise", "periodic noise", "noise")

@@ -128,6 +128,7 @@ NATIVE_VERIFY = sorted(["atsc3_tv", "atsc_tv"] + BLUETOOTH + ["lte_downlink", "l
                        + ["ism900_fhss_beacon_a"] + WIFI_FRONT_END + NARROWBAND + AVIATION + LAND_MOBILE + WAVE_3G + WAVE_3H + WAVE_3J_V + ["microwave_oven", "uat_978_ground_uplink"] + ["radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "radiosonde_rs41"])
 NATIVE_DEMOD = sorted(["atsc3_tv"] + BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + ["ism900_fhss_beacon_a"]
                       + WIFI_FRONT_END + NARROWBAND + LAND_MOBILE + WAVE_3G + WAVE_3H + WAVE_3J_D + ["radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "radiosonde_rs41"])
+NATIVE_VERIFY = sorted(NATIVE_VERIFY + ["iridium"])                    # its decode is host work on what the verifier hands over
 
 
 def test_native_declarations():
