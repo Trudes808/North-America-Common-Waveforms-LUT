@@ -18,7 +18,7 @@ analogue land mobile: a CTCSS tone or the repeated word of a digital coded squel
 300 Hz only. A DCS word verifies the transmission by itself (`by`: "dcs" in place of "speech"). A tone does not: it is reported (`ctcss_hz` in the measurements, and in the evidence) and the level stays
 candidate, because every steady line within 0.5 % of a listed tone is one to it, two in five of all lines, and carriers of digital voice have such lines (TONE_VERIFIES). It is no waveform id of its own: the same carrier, channel and box, and the speech over it
 belongs to it. Its bound is the chance that noise, the residue of speech or a drifting carrier hold one of the 51 tones in frequency and phase through the pieces of 140 ms, or repeat one of
-the 104 words, floored at 10^FLOOR_TONE and 10^FLOOR, and charged for the three ways to verify. A tone needs 0.74 s of keyed
+the 104 words, floored at 10^FLOOR_TONE and 10^FLOOR_DCS, and charged for the three ways to verify. A tone needs 0.74 s of keyed
 carrier (five pieces), a code 0.58 s (three words of 171 ms, and the edges); a cut of 0.5 s (min_duration_s) is speech's own need. The tone's number holds against noise, speech and drift only. Mains hum is left out by its frequencies, combs of lines (the frame rates of digital voice: 100.0, 200.0 and 233.3 Hz are multiples of 1 / 60 ms) by the share of one line and by the data over them.
 
 Sources: 47 CFR 90.207, 90.209, 90.211 (emissions, deviation); the catalogue records lmr_analog_nbfm, ctcss, dcs_cdcss.
@@ -42,6 +42,9 @@ WAVEFORM_ID = "lmr_analog_nbfm"
 
 P_VOICED = 0.02
 FLOOR = -8.0
+FLOOR_DCS = -4.8                      # what a code word is worth against a sender that repeats itself: 2,392 of the 2^23 words, one word tried (10^-3.54); a sender at 134.4 bit/s whose frame of 4 to
+                                      # 64 bits comes back after 171.1 ms (0.0153 of 30,000; at a rate of its own 0.003 to 0.0045); WAYS. More repeats do not lower it
+DCS_VERIFIES = True                   # False: a code is only reported, like a tone
 FLOOR_TONE = -5.0                     # another steady line at a listed tone: only its frequency, strength and purity speak against it
 TONE_VERIFIES = False                 # a tone is measured and reported, the level stays candidate: 108 of 300 steady lines placed at random in 60 to 260 Hz pass for a listed one
 TONE_WEIGHT = 1.0                     # ... and counts among the measured fields that agree with the record as much as the deviation does (core.library.DESCRIPTOR_WEIGHTS): it is worth 1.3 bits
@@ -116,7 +119,7 @@ def second_look(m: dict, r: dict, dev: float) -> None:
     if m["envelope"] > KURT_SUB or not DEV_SUB_HZ <= dev <= DEV_HZ[1]:
         return
     data = r.get("over_voice", 0.0) < QUIET and m["voiced"] < max(2, SOME_VOICED * m["frames"])
-    if lp >= 0 or (by == "ctcss" and (data or not TONE_VERIFIES)):
+    if lp >= 0 or (by == "ctcss" and (data or not TONE_VERIFIES)) or (by == "dcs" and not DCS_VERIFIES):
         if r.get("ctcss_hz") and lp + math.log10(WAYS) <= -4 and not data:        # what a best guess is raised by (pipeline.cascade._supported)
             m["supports"] = {"name": "ctcss_tone", "weight": TONE_WEIGHT, "evidence": sub_text(r) + ", not proof: other steady lines lie as near a listed tone"}
         if r.get("ctcss_hz"):
@@ -124,7 +127,7 @@ def second_look(m: dict, r: dict, dev: float) -> None:
         if r.get("ctcss_hz") or r.get("dcs"):
             m["fails"].append(sub_text(r) + (": data over it" if lp < 0 and TONE_VERIFIES else ": a multiple of the mains frequency" if r.get("mains") else ": not enough by itself"))
         return
-    m.update(by=by, log10_p=max(FLOOR if by == "dcs" else FLOOR_TONE, lp + math.log10(WAYS)), fails=[])
+    m.update(by=by, log10_p=max(FLOOR_DCS if by == "dcs" else FLOOR_TONE, lp + math.log10(WAYS)), fails=[])
 
 
 def sub_text(r: dict) -> str:
@@ -157,7 +160,8 @@ class LmrAnalogNbfmVerifier(Verifier):
                  "different pitches or more; or, without speech, a DCS word that repeats, below 300 Hz (a CTCSS tone is reported and does not verify)")
     false_alarm = (f"binomial tail of the voiced among the loud 50 ms frames at {P_VOICED} each (below 0.001 measured on audio that does not repeat), not below 10^{FLOOR:.0f} a "
                    f"transmission; constant envelope, deviation and a pitch that moves are conditions. Without speech: noise, speech residue or drift "
-                   f"repeating one of 104 DCS words, not below 10^{FLOOR:.0f}, times {WAYS} ways to verify")
+                   f"repeating one of 104 DCS words, times {WAYS} ways to verify, not below 10^{FLOOR_DCS:.1f}: against a sender that repeats itself the word counts once (10^-3.5), and that it does so after "
+                   "171.1 ms (10^-1.8 or less, measured)")
     sources = ("47 CFR 90.207, 90.209, 90.211", "docs/catalog/03_lmr_paging_amateur.yaml: lmr_analog_nbfm", "ETSI TS 103 236 V1.1.1 (CTCSS, DCS)")
     evidence_form = "events"
     extent = Extent(STANDARD, 11e3, "emission designator 11K0F3E (47 CFR 90.207, 90.209): Carson, 2 x (2.5 + 3.0) kHz",
@@ -168,6 +172,12 @@ class LmrAnalogNbfmVerifier(Verifier):
 
     def centres(self, em, cand=None):
         return [f for f in super().centres(em, cand) if min(abs(f - c) for c in NWR_CHANNELS_HZ) > NWR_GUARD_HZ]
+
+    def bound_events(self, events, search):
+        """Transmissions with speech each count. Those with a code word count as one, the best: it is one sender's one word, however often it is keyed."""
+        dcs = sorted((e for e in events if e.stats.get("by") == "dcs"), key=lambda e: e.log10_p)[:1]
+        ps = [super(LmrAnalogNbfmVerifier, self).bound_events(q, search) for q in ([e for e in events if e.stats.get("by") != "dcs"], dcs) if q]
+        return min(ps, default=None)
 
     def verify_rows(self, X, fs, rows):
         from ...core.ble.rows import by_length, stack_rows

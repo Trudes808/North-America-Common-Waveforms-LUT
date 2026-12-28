@@ -11,8 +11,10 @@ Two separate things are measured of each transmission:
       tone   the transmission in pieces of SEG_S side by side. In each the strongest line of 60 to 262 Hz lies within SEG_HZ + TONE_TOL of the tone, and its phase within SEG_RAD of
              that of one continuous sine. A piece does both by chance with q = P_DENSE 2 (SEG_HZ + TONE_TOL f) / 202 Hz x SEG_RAD / pi; k of the M pieces: the binomial tail, summed
              over the 51 tones, times what fitting a phase and a frequency gives away (two pieces' phases, and FIT places of the fit).
+             (The number is about sources without a line. It says nothing against one with a line: the verifier does not rest on it.)
       code   n bits read against the repeated word with e errors: 2^-(n/2) times the ways to place e/2 errors in n/2 bits (neighbouring bits of a signal without content below 60 Hz are not
              independent: two count as one), times the words, places, timings and rates tried.
+             Against a sender that repeats itself the repeats are worth nothing and the word counts once: the verifier floors the number at what is left (FLOOR_DCS there).
     Mains hum: a tone within MAINS_HZ of a multiple of 60 Hz (179.9 Hz always, 118.8 and 241.8 Hz when they are read that near) has no log10_p.
 
 Sources: ETSI TS 103 236 V1.1.1: 4.1 and table 1 (tones), 4.2 and table 2 (word: nine code bits, least significant first, fixed bits 12 to 10 = 100, eleven check bits of the

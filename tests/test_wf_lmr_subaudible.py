@@ -180,6 +180,43 @@ def test_words_that_are_none():
     assert abs(np.isin(draws, np.array(sorted(words))).mean() / (len(words) / 2 ** 23) - 1) < 0.25
 
 
+def slow(rng, bits, rate, fl, n):
+    """NRZ of `bits`, again and again, below 260 Hz: the sub-audible signal as _code gets it."""
+    t = np.arange(8 * n) / (8 * fl)
+    x = np.where(bits[np.floor((t + rng.uniform(0, 1)) * rate).astype(int) % len(bits)] > 0, 500.0, -500.0)
+    h = np.sinc(2 * 260 / (8 * fl) * (np.arange(161) - 80)) * np.hamming(161)
+    return np.convolve(x, h / h.sum(), mode="same")[::8] + 20 * rng.standard_normal(n)
+
+
+def test_slow_senders_that_are_none():
+    """What the DCS bound is worth against structure (measured on 30,000 of each; here 400). Data that does not repeat never fits; a wave of one period never reads as a listed word, at any phase and
+    duty; a frame that repeats at any rate fits after 171.1 ms in under 1 of 50; and one word at the right period is one chance in 3,500, which alone would not verify."""
+    words, fl, n = sa._words(), 1344.0, 1344
+    for k in range(1, 12):                                                          # the waves with a whole number of periods in 23 bits
+        for dc in np.linspace(-0.9, 0.9, 19):
+            b = np.sin(2 * np.pi * (k * (np.arange(23) + 0.5) / 23 + np.arange(0, 1, 1 / 92)[:, None])) > dc
+            assert not {int(v) for v in b @ (1 << np.arange(22, -1, -1))} & set(words)
+    fits = {"data": 0, "own rate": 0, "134.4": 0}
+    for seed in range(400):
+        rng = np.random.default_rng(seed)
+        frame = rng.integers(0, 2, int(rng.integers(4, 65)))
+        for name, x in (("data", slow(rng, rng.integers(0, 2, 2000), 134.4, fl, n)), ("own rate", slow(rng, frame, rng.uniform(50, 300), fl, n)), ("134.4", slow(rng, frame, 134.4, fl, n))):
+            q = sa._code(x, fl)
+            fits[name] += q["dcs_fit"] >= sa.DCS_FIT
+            assert not q["dcs"], name
+    assert fits["data"] == 0 and fits["own rate"] <= 8 and fits["134.4"] <= 16
+    word, lock = len(words) / 2 ** 23, 0.0153
+    assert word * s2.WAYS > 1e-4 > 10 ** s2.FLOOR_DCS >= word * lock * s2.WAYS
+
+
+def test_repeats_and_keyings_of_one_word_count_once():
+    long, short = (V.verify_iq(sent(np.random.default_rng(0), d, "dcs", 20.0), FS, FC) for d in (3.0, 0.8))
+    assert long.log10_pfa == short.log10_pfa == s2.FLOOR_DCS
+    twice = np.concatenate([sent(np.random.default_rng(0), 0.8, "dcs", 20.0, lead_s=0.1)] * 2)
+    v = V.verify_iq(twice, FS, FC)
+    assert v.measurements["transmissions"] == 2 and v.log10_pfa >= s2.FLOOR_DCS
+
+
 def test_the_place_of_the_strongest_line_without_a_tone():
     """P_DENSE: in carriers with noise, speech or drift the strongest line of a piece lies at any one listed tone no more often than the bound charges; and no transmission holds 3 of 4 pieces."""
     t = np.arange(int(FS)) / FS
