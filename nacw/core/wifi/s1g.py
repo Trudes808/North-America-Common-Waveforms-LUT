@@ -3,7 +3,7 @@
     fes = front_end(X, fs)                       # X (N,) or (E, N) around a 2 MHz channel of the raster, fs >= 2 MSps: one Found per row
     fes[0].ppdus                                 # [Ppdu]: format, SIG fields, timing, carrier, end; SIG CRC-4, tail and fixed bits hold
     decode(fes[0].x, ppdus, 2)                   # DATA to the FCS of every MPDU: 1 and 2 MHz PPDUs from the cut itself
-    decode(x4, ppdus, 4, shift=..., f_shift=..)  # 4 MHz PPDUs from a cut of their own channel at 4 MSps
+    decode(x4, ppdus, 4, start_s=...)            # 4 MHz PPDUs from a cut of their own channel at 4 MSps
 
 The S1G PHY is the 802.11ac PHY clocked ten times slower: 31.25 kHz subcarriers, 40 us symbols (36 us with the short guard), so at 2 MSps the L-STF search, the L-LTF timing and the
 HT-SIG chain of nacw.core.wifi.ppdu apply sample for sample and are used here. What is new:
@@ -204,7 +204,7 @@ def layout(p: Ppdu) -> None:
     s = p.sig
     pre = 1120 if p.fmt == ONE else 480                                # STF, LTF1, SIG at 2 MSps
     if p.ndp:
-        p.n_sym, p.data, p.end, p.n_lengths = 0, p.start + pre, p.start + pre, 1
+        p.n_sym, p.data, p.end, p.n_lengths = 0, p.start + pre, p.start + pre, 64      # it states no length: that a burst ends with its SIG is worth 3 bits
         return
     if s.get("mu"):
         p.data = p.end = p.start + pre
@@ -460,9 +460,9 @@ def _octets(p: Ppdu, nd: int) -> int:
     return (p.n_sym * nd - 14) // 8 if p.sig["aggregation"] else int(p.sig["length"])
 
 
-def decode(x, ps: list, grid_mhz: int = 2, start_s=None, f_shift: float = 0.0) -> list[Decoded]:
-    """The PSDUs of `ps` (decodable ones) from a row at grid_mhz MSps (2: 1 and 2 MHz PPDUs, 4: 4 MHz ones). start_s: seconds to add to a PPDU's place to have it in this row; f_shift: Hz to add to its
-    carrier offset. PPDUs of one width, MCS, guard, pilots and format go through the chain together."""
+def decode(x, ps: list, grid_mhz: int = 2, start_s: float = 0.0) -> list[Decoded]:
+    """The PSDUs of `ps` (decodable ones) from a row at grid_mhz MSps (2: 1 and 2 MHz PPDUs, 4: 4 MHz ones). start_s: seconds to add to a PPDU's place to have it in
+    this row. PPDUs of one width, MCS, guard, pilots and format go through the chain together."""
     groups: dict = {}
     for p in ps:
         s = p.sig
@@ -476,11 +476,11 @@ def decode(x, ps: list, grid_mhz: int = 2, start_s=None, f_shift: float = 0.0) -
             xx = band[off]
         else:
             xx = x
-        out += _decode_group(xx, g, grid_mhz, start_s or 0.0, f_shift)
+        out += _decode_group(xx, g, grid_mhz, start_s)
     return sorted(out, key=lambda d: d.ppdu.start)
 
 
-def _decode_group(x, ps: list, grid: int, dt: float, df: float) -> list[Decoded]:
+def _decode_group(x, ps: list, grid: int, dt: float) -> list[Decoded]:
     xp = xp_of(x)
     p0 = ps[0]
     w, fs, nfft, m = WIDTHS[p0.mhz], grid * 1e6, 32 * grid, grid / 2
@@ -489,7 +489,7 @@ def _decode_group(x, ps: list, grid: int, dt: float, df: float) -> list[Decoded]
     start = np.array([int(round((p.start / FS + dt) * fs)) for p in ps])
     ltf = start + int((320 if p0.fmt == ONE else 160) * m)
     data = start + np.array([int((p.data - p.start) * m) for p in ps])
-    cfo = xp.asarray(np.array([p.cfo_hz + df for p in ps]))
+    cfo = xp.asarray(np.array([p.cfo_hz for p in ps]))
     S = max(p.n_sym for p in ps)
     n_sym = np.array([p.n_sym for p in ps])
     seg_len = int(data.max() - start.min() if len(ps) == 1 else (data - start).max()) + (S + 1) * (nfft + cp)

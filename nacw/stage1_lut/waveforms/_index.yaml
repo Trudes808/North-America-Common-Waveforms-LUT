@@ -204,6 +204,7 @@ order:
   - lora_us915
   - ism900_fhss_beacon_a          # added after the freeze (wave 3B round 3): tests/test_library.py ADDED_SINCE_FREEZE
   - zwave_908
+  - wifi_halow                    # added after the freeze (2026-12-27): tests/test_library.py ADDED_SINCE_FREEZE
 
   # ------------------------------------------------------------------ 2.4 GHz ISM --------------------
   - wifi_2g4
