@@ -1,0 +1,159 @@
+"""433 MHz sensor telemetry to the check of a published format.
+
+Formats (kinds of the one id: they share the band, the keying and the receive chain, and stage 1 cannot tell them apart). All are PWM, a long pulse is a 1:
+
+  acurite_txr   220 / 408 us pulses, 612 us per bit; 6 to 10 octets by the message type in the low six bits of octet 2. Last octet: the sum of the octets before
+                it, modulo 256 (8 bits). Octets 2 to n-2 carry even parity in their top bit (one bit each). A channel field 01 is not used.
+                Sources: rtl_433's description (docs/catalog/06, acurite_433); message lengths, types, parity and checksum also in the independent notes of a
+                second author (gist.github.com/rct/b144c4c873aaa469545b06052c8f4136); sum and parity also hold on the packets printed in
+                hackaday.io/project/4490 (log 14725). The pulse widths have one source.
+  lacrosse_tx141th  208 / 417 us pulses, 625 us per bit; 40 bits (41 in a later revision, the last without meaning). Octet 4 = M(x) 0xF4 mod x^8 + x^5 + x^4 + 1, M the first
+                four octets. ONE LINEAGE: rtl_433 and ports of it. No published packet was found to check it against.
+  lacrosse_tx141w   the same pulses, 64 or 65 bits; first five bits 00001; CRC-8 0x31, start value 0, over 7 octets. ONE LINEAGE, as above.
+
+Bits. A frame is worth its check: 8 for the sum or the CRC, plus one per parity octet (AcuRite: 3 to 7). Copies of one frame are one frame, and frames that differ only in octet 0 and in
+the check (numbered copies) share their parity: it counts once. Everything tried is taken off: log2 C(tried, passed) over the distinct frames times the
+formats of their length. So: two different frames of an AcuRite tower sensor (12 bits each) confirm; three of a La Crosse one (8 bits each), none of them failing. One transmission of
+one frame never confirms. A constant frame (all zero passes a sum, a digest and a CRC that start at 0) is refused, as is one with fewer than six of either bit.
+
+It returns the format, rates, lengths and counts. The sensor's number, its channel switch, battery flag and measurements are not read.
+"""
+from __future__ import annotations
+
+import time
+
+import numpy as np
+
+from ...core.fec.crc import poly_remainder
+from ...core.types import DemodResult, Event, Payload
+from ...stage2_verify.waveforms import sensor_telemetry_433 as s2
+from ..base import CONFIRM_BITS, Demodulator, integrity_bits
+
+WAVEFORM_ID = s2.WAVEFORM_ID
+ACURITE_OCTETS = {0x01: 7, 0x04: 7, 0x05: 8, 0x06: 8, 0x07: 8, 0x08: 6, 0x09: 6, 0x20: 8, 0x25: 10, 0x26: 10, 0x27: 10, 0x2F: 9, 0x30: 8, 0x31: 8, 0x38: 8}
+PERIOD_S = (540e-6, 700e-6)            # 612 and 625 us per bit, resonator clocks a tenth off
+RATIO = (1.5, 2.4)                     # 408 / 220, 417 / 208
+TX141_KEY, TX141_POLY = 0xF4, 0x131
+FORMATS = {48: ("acurite_txr",), 56: ("acurite_txr",), 64: ("acurite_txr", "lacrosse_tx141w"), 65: ("lacrosse_tx141w",), 72: ("acurite_txr",), 80: ("acurite_txr",),
+           40: ("lacrosse_tx141th",), 41: ("lacrosse_tx141th",)}
+
+
+def _octets(b) -> np.ndarray:
+    return np.packbits(np.asarray(b, dtype=np.uint8)[: len(b) // 8 * 8]).astype(np.int64)
+
+
+def digest(octets) -> int:
+    """M(x) key(x) mod P(x), M the octets as one polynomial (the shift-register digest of the published description, in closed form)."""
+    m = int.from_bytes(bytes(int(o) for o in octets), "big")
+    prod = 0
+    for i in range(8):
+        if TX141_KEY >> i & 1:
+            prod ^= m << i
+    return poly_remainder([int(c) for c in bin(prod)[2:].zfill(8 * len(octets) + 8)], TX141_POLY, 8)
+
+
+def check(fmt: str, bits) -> tuple[int, int] | None:
+    """(bits of the check, parity bits) of a frame that passes the format's check; None where it fails or says nothing."""
+    b = np.asarray(bits, dtype=np.uint8)
+    if min(int(b.sum()), int(len(b) - b.sum())) < 6:
+        return None
+    o = _octets(b)
+    if fmt == "acurite_txr":
+        if ACURITE_OCTETS.get(int(o[2]) & 0x3F) != len(o) or int(o[0]) >> 6 == 1 or int(o[:-1].sum()) & 0xFF != int(o[-1]):
+            return None
+        par = [bin(int(v)).count("1") & 1 for v in o[2:-1]]
+        return None if any(par) else (8, len(par))
+    if fmt == "lacrosse_tx141th":
+        return (8, 0) if o[:4].any() and digest(o[:4]) == int(o[4]) else None
+    if b[:5].tolist() != [0, 0, 0, 0, 1]:
+        return None
+    return (8, 0) if poly_remainder(b[:64].tolist(), TX141_POLY, 8) == 0 else None
+
+
+def worth(passed, tried: int) -> float:
+    """Net bits of a set of passed frames {(format, frame bytes, check bits, parity bits)}: distinct frames, parity once for frames equal between octet 0 and the check."""
+    fr = {(f, k): (c, p) for f, k, c, p in passed}
+    if not fr:
+        return 0.0
+    par = {(f, k[8:-8]): p for (f, k), (_, p) in fr.items()}
+    return integrity_bits(sum(c for c, _ in fr.values()) + sum(par.values()), max(tried, len(fr)), len(fr))
+
+
+def decode(h: dict, fc: float) -> DemodResult:
+    t = time.time()
+    d = DemodResult(WAVEFORM_ID, attempted=True)
+    bursts = h.get("_bursts") or []
+    f = fc + float(h.get("carrier_offset_hz", 0.0))
+    tried: set = set()
+    d.events = []
+    kinds: dict[str, int] = {}
+    rates = []
+    for b in bursts:
+        if b["coding"] != "PWM" or not PERIOD_S[0] <= b["period"] <= PERIOD_S[1] or not RATIO[0] <= b["long"] / b["short"] <= RATIO[1]:
+            continue
+        got = set()
+        copies = 0
+        for x, _, _ in b["frames"]:
+            for fmt in FORMATS.get(len(x), ()):
+                tried.add((fmt, x.tobytes()))
+                c = check(fmt, x)
+                if c:
+                    got.add((fmt, x.tobytes(), *c))
+                    copies += 1
+        if got:
+            fmt = sorted(g[0] for g in got)[0]
+            kinds[fmt] = kinds.get(fmt, 0) + 1
+            rates.append(1 / b["period"])
+            d.events.append(Event(b["t0"], b["t1"], f - 0.5 * s2.OCCUPIED_HZ, f + 0.5 * s2.OCCUPIED_HZ, kind="transmission", bits=worth(got, 1), group=tuple(sorted(got)),
+                                  stats={"format": fmt, "frame_bits": len(next(iter(got))[1]), "copies": copies}))
+    d.n_tried = len(tried)
+    d.search = {"tried": max(len(tried), 1)}
+    d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
+    n = len({g[:2] for e in d.events for g in e.group})
+    d.n_ok = n
+    d.fields = {"transmissions": len(d.events), "distinct_frames": n, "formats": kinds, "frame_bits": sorted({e.stats["frame_bits"] for e in d.events}),
+                "copies": [e.stats["copies"] for e in d.events][:12], "bit_rate_bps": round(float(np.median(rates))) if rates else None}
+    d.payload = Payload.CLEAR if d.ok else Payload.NOT_ATTEMPTED
+    d.encryption = "none in the published formats; the content is not read" if d.ok else "not read"
+    if n:
+        d.variant = max(kinds, key=kinds.get)
+        d.depth = "D2"
+        d.evidence = f"{n} different frame(s) of {', '.join(sorted(kinds))} pass their check in {len(d.events)} transmission(s), {d.integrity_bits:.1f} bits net" + (
+            "" if d.ok and not d.weak else ": too few different frames to confirm")
+    else:
+        d.evidence = f"no frame passes the check of a published format ({len(tried)} tried)"
+    d.seconds = time.time() - t
+    return d
+
+
+class SensorTelemetry(Demodulator):
+    """Published sensor formats to their check."""
+
+    waveform_id = WAVEFORM_ID
+    name = s2.VERIFIER.name
+    bandwidth_hz = s2.VERIFIER.bandwidth_hz
+    oversample = s2.VERIFIER.oversample
+    centre_rule = s2.VERIFIER.centre_rule
+    min_snr_db = s2.VERIFIER.min_snr_db
+    min_duration_s = s2.VERIFIER.min_duration_s
+    integrity = "AcuRite: 8-bit sum and 3 to 7 parity bits; La Crosse TX141: 8-bit digest or CRC-8. Different frames only, net of log2 C(tried, passed); 24 bits need two AcuRite or three La Crosse frames of different content"
+    open_fields = ("transmissions", "distinct_frames", "formats", "frame_bits", "copies", "bit_rate_bps")
+    encryption = "none in the published formats"
+    sources = ("rtl_433 device descriptions (cross-check, no code)", "gist.github.com/rct/b144c4c873aaa469545b06052c8f4136", "hackaday.io/project/4490 log 14725")
+    evidence_form = "events"
+    occupied_hz = s2.OCCUPIED_HZ
+
+    def check_events(self, events, search):
+        passed = {g for e in events or [] for g in (e.group or ())}
+        bits = worth(passed, int(search.get("tried", 1)))
+        n = len({g[:2] for g in passed})
+        return bits, bool(passed), n < 2 or bits < CONFIRM_BITS
+
+    def demod_iq(self, iq, fs, fc, ver=None):
+        h = ver.handoff if ver is not None else {}
+        if "_bursts" not in h:
+            h = s2.VERIFIER.verify_iq(iq, fs, fc).handoff
+        return decode(h, fc)
+
+
+DEMODULATOR = SensorTelemetry()

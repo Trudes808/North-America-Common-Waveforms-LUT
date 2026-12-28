@@ -1,0 +1,230 @@
+"""Short telemetry of consumer sensors at 433.92 MHz (weather and temperature sensors), signature: an on-off-keyed train of pulses on a constant grid
+that sends one frame three or more times, the copies equal bit for bit.
+
+These sensors have no common standard; what they share is the physical layer FCC rule 15.231(e) and a very cheap transmitter lead to: a keyed carrier, one
+bit per pulse and gap, a frame of 32 to 88 bits, copies of the same frame a few milliseconds apart, then silence for ten seconds or more.
+
+  front_end(iq, fs)   200 kSa/s, 70 kHz filter, bursts (gaps up to 12 ms bridged, >= 40 ms), carrier centring, 12 kHz filter, envelope (nacw.core.dsp.fsk)
+  slice_burst(e)      on and off level, crossings of the middle with hysteresis: the pulse and gap widths
+  frames_of(...)      two codings, each read off the burst itself:
+                        PWM  pulse + gap constant, the pulse short or long (long = 1)
+                        PPM  pulse constant, the gap short or long (long = 1)
+                      every symbol within GRID_TOL of its class; whatever does not fit (sync pulses, packet gaps) parts one frame from the next
+  VERIFIER            verified when three frames of a published length (LENGTHS) of one burst are equal
+
+The bound. Equal copies of one frame are one frame: the evidence is ONE agreement of its bits, however often it is sent. A bit of an unrelated frame agrees by
+chance with the collision probability q of the frame's own statistics, the larger of the independent and of the first-order (previous bit known) figure, so a
+constant, a square wave or a frame of nearly equal bits gives nothing. p = q^L, times every pair of frames compared, both codings, and two masks: the whole
+frame, or all but its first and last octet (stations that number their copies in the first octet change the checksum in the last). A frame that is
+periodic (equal to itself shifted by 1 to 16 bits) is refused. The same frame in a later transmission adds nothing.
+
+What it cannot say: a device that is not a sensor and repeats a frame of one of these lengths on such a grid looks the same. LENGTHS leaves out every length no
+sensor is published with (24 and 25 bits among them), and no more can be done without a check: only stage 3 names a sensor format. The level by the repeats alone
+is VERIFIED, as "433 MHz sensor telemetry (repeated keyed frame)", never a format.
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from ...core.backend import to_host
+from ...core.dsp.fsk import fsk_front_end
+from ...core.extent import FRAMES, NOT_STATED, Extent
+from ...core.types import Event
+from ..base import Verifier, poisson_bound
+
+WAVEFORM_ID = "sensor_telemetry_433"
+FS = 200e3
+LENGTHS = (32, 36, 37, 40, 41, 42, 44, 48, 52, 56, 64, 65, 72, 73, 74, 80, 88)      # bits of the published sensor frames (docs/catalog/06: acurite_433, lacrosse_tx141_433, consumer_433_sensors_misc)
+MIN_COPIES = 3
+GRID_TOL = 0.3                     # a width lies within this share of (long - short) of its class ...
+CONST_TOL = 0.2                    # ... and the constant part (period of PWM, pulse of PPM) within this share of itself
+RATIO = (1.4, 3.6)                 # long / short
+PULSE_S = (120e-6, 2.6e-3)         # pulses these sensors use
+MAX_PERIODIC = 0.9
+MASKS = 2                          # the whole frame; without its first and last octet
+OCCUPIED_HZ = 20e3                 # an event's band for attribution: the first two lobes of a 200 us pulse
+
+
+def front_end(iq, fs: float):
+    return fsk_front_end(iq, fs, FS, pre_cut=70e3, smooth_s=0.5e-3, min_len_s=40e-3, gap_s=12e-3, post_cut=12e3, envelope=True)
+
+
+def slice_burst(e: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """(rising, falling) sample positions of the pulses of one burst's envelope; None where it is not keyed."""
+    if len(e) < 64:
+        return None
+    on = float(np.percentile(e, 95))
+    low = e[e < 0.5 * on]
+    if len(low) < 0.2 * len(e):                      # a constant envelope is not keyed
+        return None
+    off = float(np.median(low))
+    thr, h = 0.5 * (on + off), 0.12 * (on - off)
+    known = np.where(e > thr + h, 1, np.where(e < thr - h, 0, -1))
+    known[0] = known[-1] = 0
+    i = np.maximum.accumulate(np.where(known >= 0, np.arange(len(e)), 0))
+    d = np.diff(known[i].astype(np.int8))
+    return np.flatnonzero(d == 1) + 1, np.flatnonzero(d == -1) + 1
+
+
+def _classes(v: np.ndarray) -> tuple[float, float] | None:
+    """The short and the long width of a set that has two; None where it has one or is spread."""
+    if len(v) < 8:
+        return None
+    mid = 0.5 * (np.percentile(v, 5) + np.percentile(v, 95))
+    a, b = v[v <= mid], v[v > mid]
+    if len(a) < 2 or len(b) < 2:
+        return None
+    s, l = float(np.median(a)), float(np.median(b))
+    return (s, l) if RATIO[0] <= l / s <= RATIO[1] else None
+
+
+def _runs(ok: np.ndarray) -> list[tuple[int, int]]:
+    d = np.flatnonzero(np.diff(np.concatenate([[0], ok.astype(np.int8), [0]])))
+    return list(zip(d[::2].tolist(), d[1::2].tolist()))
+
+
+def frames_of(p: np.ndarray, g: np.ndarray) -> list[dict]:
+    """The frames of one burst in each coding it fits: p, g pulse and following gap in s (the last gap is the silence)."""
+    out = []
+    # PWM: the period is constant
+    T = float(np.median(p + g))
+    fit = np.abs(p + g - T) < CONST_TOL * T
+    c = _classes(p[fit])
+    if c and PULSE_S[0] <= c[0] and c[1] <= PULSE_S[1]:
+        s, l = c
+        near = np.minimum(np.abs(p - s), np.abs(p - l)) < GRID_TOL * (l - s)
+        fr = []
+        for a, b in _runs(fit & near):
+            if b < len(p) and near[b] and g[b] > T - p[b]:           # the last bit's gap runs into the packet gap
+                b += 1
+            fr.append((a, b))
+        out.append({"coding": "PWM", "short": s, "long": l, "period": T, "frames": [((p[a:b] > 0.5 * (s + l)).astype(np.uint8), a, b) for a, b in fr]})
+    # PPM: the pulse is constant
+    w = float(np.median(p))
+    fit = np.abs(p - w) < CONST_TOL * w + 20e-6
+    if PULSE_S[0] <= w <= PULSE_S[1] and fit.mean() > 0.8:
+        c = _classes(g[fit & (g < 3.6 * np.percentile(g, 10))])
+        if c and c[0] > 0.8 * w:
+            s, l = c
+            near = np.minimum(np.abs(g - s), np.abs(g - l)) < GRID_TOL * (l - s)
+            out.append({"coding": "PPM", "short": s, "long": l, "period": w + 0.5 * (s + l),
+                        "frames": [((g[a:b] > 0.5 * (s + l)).astype(np.uint8), a, b) for a, b in _runs(fit & near)]})
+    return out
+
+
+def log10_agreement(b: np.ndarray) -> float:
+    """log10 P(an unrelated frame with this one's statistics equals it): 0 for a constant, a square wave or any short period."""
+    b = np.asarray(b, dtype=np.int64)
+    n = len(b)
+    if n < 16:
+        return 0.0
+    for d in range(1, 17):
+        if n - d >= 16 and np.mean(b[d:] == b[:-d]) >= MAX_PERIODIC:
+            return 0.0
+    p1 = b.mean()
+    q = p1 * p1 + (1 - p1) ** 2
+    q1 = 0.0
+    for v in (0, 1):                                 # the next bit, the one before known
+        nxt = b[1:][b[:-1] == v]
+        if len(nxt):
+            r = nxt.mean()
+            q1 += len(nxt) / (n - 1) * (r * r + (1 - r) ** 2)
+    return n * math.log10(max(q, q1))
+
+
+def agreement(frames: list[np.ndarray]) -> dict | None:
+    """The best set of MIN_COPIES or more equal frames of a published length: {bits, copies, log10_p, counter}."""
+    best = None
+    for L in LENGTHS:
+        fr = [f for f in frames if len(f) == L]
+        if len(fr) < MIN_COPIES:
+            continue
+        for counter in (False, True):
+            if counter and L < 48:
+                continue
+            keys: dict[bytes, list] = {}
+            for f in fr:
+                k = f[8:-8] if counter else f
+                keys.setdefault(k.tobytes(), []).append(f)
+            top = max(keys.values(), key=len)
+            if len(top) < MIN_COPIES:
+                continue
+            k = top[0][8:-8] if counter else top[0]
+            lp = log10_agreement(k)
+            if best is None or lp < best["log10_p"] - 1e-9:
+                best = {"bits": L, "copies": len(top), "log10_p": lp, "counter": counter, "_key": k.tobytes()}
+    return best
+
+
+def search(fe) -> tuple[list[dict], int]:
+    """One entry per keyed burst with frames, and the pairs of frames compared (codings and masks counted)."""
+    e = to_host(fe.f)                                # one transfer: the envelope at 200 kSa/s
+    out, n = [], 0
+    for a, b in zip(fe.start.tolist(), fe.end.tolist()):
+        a, b = max(int(a) - 100, 0), min(int(b) + 100, len(e))
+        ed = slice_burst(e[a:b])
+        if ed is None or len(ed[0]) < 32 * MIN_COPIES:
+            continue
+        up, dn = ed
+        p, g = (dn - up) / FS, np.concatenate([up[1:] - dn[:-1], [b - a]]) / FS
+        got = [c for c in frames_of(p, g) if c["frames"]]
+        for c in got:
+            k = sum(len(f) in LENGTHS for f, _, _ in c["frames"])
+            n += MASKS * k * (k - 1) // 2
+            c["agree"] = agreement([f for f, _, _ in c["frames"]])
+        if not got:
+            continue
+        c = min(got, key=lambda c: (c["agree"]["log10_p"] if c["agree"] else 0.0, -max(len(f) for f, _, _ in c["frames"])))
+        out.append(dict(c, t0=(a + int(up[0])) / FS, t1=(a + int(dn[-1])) / FS))
+    return out, n
+
+
+class SensorTelemetryVerifier(Verifier):
+    """Three equal copies of one keyed frame on a constant pulse grid."""
+
+    waveform_id = WAVEFORM_ID
+    name = "433 MHz sensor telemetry (repeated keyed frame)"
+    bandwidth_hz = 160e3
+    oversample = 2.0
+    centre_rule = "box"
+    min_snr_db = 6.0
+    min_duration_s = 0.05
+    signature = "OOK pulses on a constant grid (PWM with constant period or PPM with constant pulse, 120 us to 2.6 ms), a frame of a published sensor length sent three or more times, the copies equal bit for bit"
+    false_alarm = ("one agreement of L bits: N q^L, q the frame's own collision probability (independent or first order, the larger), N every pair of frames compared x 2 codings x 2 masks; "
+                   "periodic frames refused; equal frames of later transmissions not counted. A device that is not a sensor but repeats a frame of such a length is not told apart")
+    sources = ("47 CFR 15.231(e)", "docs/catalog/06_subghz_ism_devices.yaml: acurite_433, lacrosse_tx141_433, consumer_433_sensors_misc")
+    evidence_form = "events"
+    occupied_hz = OCCUPIED_HZ
+    extent = Extent(NOT_STATED, 0.0, "no standard: the width follows each maker's pulse edges", FRAMES, "each transmission from its first pulse to its last, sync pulses included", join_s=12e-3)
+
+    def bound_events(self, events, search):
+        first = {}
+        for e in events or []:
+            if e.log10_p is not None and (e.group not in first or e.log10_p < first[e.group].log10_p):
+                first[e.group] = e
+        return poisson_bound([e.log10_p for e in first.values()], search.get("n", 1.0)) if first else None
+
+    def verify_iq(self, iq, fs, fc):
+        fe = front_end(iq, fs)
+        bursts, n = search(fe)
+        f = fc + fe.f_off
+        events = [Event(b["t0"], b["t1"], f - 0.5 * OCCUPIED_HZ, f + 0.5 * OCCUPIED_HZ, kind="transmission", log10_p=b["agree"]["log10_p"], group=b["agree"]["_key"],
+                        stats={"frame_bits": b["agree"]["bits"], "copies": b["agree"]["copies"]}) for b in bursts if b["agree"] and b["agree"]["log10_p"] < 0]
+        size = {"n": max(n, 1)}
+        lp = self.bound_events(events, size)
+        handoff = {"carrier_offset_hz": fe.f_off, "_bursts": bursts, "_n": n}
+        if not events:
+            return self.result(None, evidence=f"{len(bursts)} keyed bursts on a grid, none sends a frame of a published length three times", handoff=handoff, events=[], search=size,
+                               measurements={"transmissions": 0})
+        b = min((b for b in bursts if b["agree"]), key=lambda b: b["agree"]["log10_p"])
+        a = b["agree"]
+        meas = {"transmissions": len(events), "coding": b["coding"], "short_us": round(b["short"] * 1e6), "long_us": round(b["long"] * 1e6), "bit_rate_bps": round(1 / b["period"]),
+                "frame_bits": a["bits"], "copies": a["copies"], "copies_numbered": a["counter"], "distinct_frames": len({e.group for e in events}), "carrier_offset_hz": round(fe.f_off)}
+        ev = (f"{len(events)} transmission(s), {b['coding']} {meas['short_us']} / {meas['long_us']} us, {meas['bit_rate_bps']} bit/s: a {a['bits']}-bit frame sent {a['copies']} times, equal"
+              + (" but for the first and last octet" if a["counter"] else "") + "; the format is not told by this")
+        return self.result(lp, score=float(len(events)), evidence=ev, measurements=meas, handoff=handoff, events=events, search=size)
+
+
+VERIFIER = SensorTelemetryVerifier()
