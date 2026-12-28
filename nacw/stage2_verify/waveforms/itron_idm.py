@@ -1,7 +1,7 @@
 """Itron ERT interval data messages (IDM, and NetIDM of net meters), signature: on-off keyed Manchester at 32.768 kchip/s, the bits 0x5555 16A3, packet type 0x1C, length 0x5C, and 92 bytes
 (1472 chips, 44.9 ms) of valid Manchester.
 
-Stage-2 verifier (conventions in nacw/stage2_verify/base.py) on the receiver of itron_ert: its front end with longer bursts, its chip rate per burst, its Manchester bits at the best clock offset (host and
+Stage-2 verifier (conventions in nacw/stage2_verify/base.py) on the receiver of itron_ert (core.dsp.ert_rx): its front end with longer bursts, its chip rate per burst, its Manchester bits at the best clock offset (host and
 device), with long bursts cut in 150 ms pieces, 50 ms overlapping, so that a whole packet lies in one. This module looks in those bits, which are on the host.
 
   search      both polarities: 0x16A3 with at most 1 error, 0x5555 before it with at most 3, 0x1C5C after it exact; the packet inside its piece; at least 3/4 of its bits valid Manchester
@@ -23,12 +23,12 @@ import numpy as np
 
 from ...core.backend import on_gpu, to_host, xp_of
 from ...core.bits import int_to_bits
+from ...core.dsp import ert_rx as ert
 from ...core.dsp import fsk_rows as fr
 from ...core.dsp.fsk import fsk_front_end
 from ...core.events import span_event
 from ...core.extent import BURST, STANDARD, Extent
 from ..base import LOG10_2, Verifier, log10_pattern_p, poisson_bound
-from . import itron_ert as ert
 
 WAVEFORM_ID = "itron_idm"
 BITS, BYTES = 736, 92
@@ -42,7 +42,7 @@ LOG10_OTHER = log10_pattern_p(16, 0)
 
 
 def find(info: dict, fs: float) -> tuple[list[dict], int]:
-    """(packets by time {sample, rate, bits, n_err, manchester}, windows) in the pieces' Manchester bits (itron_ert.search's info)."""
+    """(packets by time {sample, rate, bits, n_err, manchester}, windows) in the pieces' Manchester bits (ert_rx.search's info)."""
     out: list[dict] = []
     windows = 0
     for r, (bits, good) in enumerate(zip(info["_bits"], info["_valid"])):
@@ -62,6 +62,12 @@ def find(info: dict, fs: float) -> tuple[list[dict], int]:
                 out.append({"row": r, "bit": s, "inv": bool(inv), "rate": float(info["rates"][r]), "spb": spb, "bits": np.asarray(bits[s: s + BITS], dtype=np.uint8) ^ inv, "n_err": int(e[s].sum()),
                             "manchester": round(valid, 3)})
     return out, windows
+
+
+def search(info: dict, fs: float) -> tuple[list[dict], int]:
+    """(packets by time, one per place, windows searched) in the bits of the receiver."""
+    hits, windows = find(info, fs)
+    return place(hits, info), windows
 
 
 def place(hits: list[dict], info: dict) -> list[dict]:
@@ -108,8 +114,8 @@ class ItronIdmVerifier(fr.DeviceRows, Verifier):
 
     waveform_id = WAVEFORM_ID
     name = "Itron ERT interval data (IDM / NetIDM)"
-    bandwidth_hz = ert.VERIFIER.bandwidth_hz
-    oversample = ert.VERIFIER.oversample
+    bandwidth_hz = 150e3
+    oversample = 2.0
     centre_rule = "box"
     min_snr_db = 0.0
     signature = (f"on-off keyed Manchester at 32.768 kchip/s (rate measured per burst): 0x5555 (<= {PRE_ERR} errors), 0x16A3 (<= {SYNC_ERR}), 0x1C5C exact, both polarities; 92 bytes with >= 75 % "
@@ -120,7 +126,7 @@ class ItronIdmVerifier(fr.DeviceRows, Verifier):
     evidence_form = "events"
     extent = Extent(STANDARD, 131e3, "on-off keyed 32.768 kchip/s Manchester: to the second nulls, 98 % of the power", BURST, "a packet: 92 bytes from its preamble")
     occupied_hz = ert.OCCUPIED_HZ
-    row_bytes_factor = ert.VERIFIER.row_bytes_factor
+    row_bytes_factor = 5.0
     extra_try = True                   # it shares the ISM 900 record with Itron ERT: pipeline.cascade.uses_try
 
     def bound_events(self, events, search):
@@ -138,8 +144,7 @@ class ItronIdmVerifier(fr.DeviceRows, Verifier):
         return self._result(fe, ert.search(fe, PIECES)[1], fc)
 
     def _result(self, fe, info, fc):
-        hits, windows = find(info, fe.fs)
-        hits = place(hits, info)
+        hits, windows = search(info, fe.fs)
         carriers(fe, hits)
         events = [packet_event(h, fc, fe.fs, log10_p=LOG10_P) for h in hits]
         size = {"n": max(windows, 1)}

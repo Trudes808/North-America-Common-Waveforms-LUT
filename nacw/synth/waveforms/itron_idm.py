@@ -1,5 +1,5 @@
 """Reference transmitter of Itron ERT interval data messages (IDM and NetIDM), apart from the receiver: the checks by polynomial division, the packet as a text of bits. All contents and
-endpoint numbers are random. Keying is that of the other ERT packets (synth/waveforms/itron_ert.py).
+endpoint numbers are random. A one is on then off.
 
 SYNTH: 0.25 s of one channel with a packet every 60 to 85 ms, each of a meter of its own with a chip rate within 1.2 % of 32,768 (1.1 % high was seen on air with SCM).
 """
@@ -8,7 +8,8 @@ from __future__ import annotations
 import numpy as np
 
 from ._base import Synth
-from .itron_ert import ERT_CHIP_RATE, ert_manchester_chips, ook_chips
+
+CHIP_RATE = 32768.0
 
 
 def crc_by_division(msg: bytes) -> bytes:
@@ -31,6 +32,13 @@ def bits_of(p: bytes) -> np.ndarray:
     return np.unpackbits(np.frombuffer(p, dtype=np.uint8))
 
 
+def keyed(bits: np.ndarray, rate: float, fs: float) -> np.ndarray:
+    """The envelope of Manchester keyed bits, edges of two samples."""
+    chips = np.stack([bits, 1 - bits], axis=1).reshape(-1).astype(np.float32)
+    k = np.minimum((np.arange(int(len(chips) * fs / rate)) * rate / fs).astype(np.int64), len(chips) - 1)
+    return np.convolve(chips[k], np.full(2, 0.5, dtype=np.float32), mode="same").astype(np.complex64)
+
+
 class ItronIdmSynth(Synth):
     waveform_id = "itron_idm"
     fs = 524288.0
@@ -48,7 +56,7 @@ class ItronIdmSynth(Synth):
             net = bool(rng.random() < 0.3)
             number = int(rng.integers(1, 2 ** 32)).to_bytes(4, "big")
             p = packet(number, 0x18 if net else int(rng.choice([0x07, 0x17, 0x04])), bytes(int(v) for v in rng.integers(0, 256, 75)))
-            x = ook_chips(ert_manchester_chips(bits_of(p)), ERT_CHIP_RATE * (1 + float(rng.uniform(-0.012, 0.012))), self.fs)
+            x = keyed(bits_of(p), CHIP_RATE * (1 + float(rng.uniform(-0.012, 0.012))), self.fs)
             i = int(t * self.fs)
             buf[i: i + len(x)] = x * np.complex64(float(rng.uniform(0.8, 1.0)) * np.exp(2j * np.pi * rng.random()))
             sent.append("NetIDM" if net else "IDM")
