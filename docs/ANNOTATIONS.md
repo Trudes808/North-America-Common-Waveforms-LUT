@@ -15,7 +15,7 @@ detector boxes that are clearly too wide for it. Schema version 1.2.0 (1.1.0 had
 | `nacw classify <input>` | one complete `<recording>.sigmf-meta` per recording into `<report folder>/annotated/` (`--out-dir` names another folder). **The input is never changed.** The samples are not copied: the file has the recording's name, so it can be put beside the `.sigmf-data` as it is |
 | `... --in-place` | into the input. Annotated SigMF: its annotations. Snippet folder: every snippet's annotations and the label column of `manifest.csv`; the added regions have no snippet and are left out, with a note. Masks: one annotation per box into the recording's own `.sigmf-meta` |
 | `... --no-write` | reports only |
-| `... --thorough` | no clock: every built waveform that could be in a box is asked, on every channel of it the box touches (below); minutes to hours a recording |
+| `... --thorough` | no clock: every built waveform that could be in a box is asked, on every channel of it the box touches (below); on the stored looks 1.0 to 2.1 times as long as the default |
 | `... --thorough --time-budget 600` | the same, but no further question once 600 s have gone into a recording; what was left unasked is listed |
 | `... --no-added-regions` | no regions for emitters and `--split-wide` children |
 | `... --no-tighten` | the detector's boxes as they came: the file of schema 1.1.0, to the byte |

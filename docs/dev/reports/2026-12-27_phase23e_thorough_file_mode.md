@@ -24,7 +24,7 @@ The six LoRa frames still missing are not in their box: asked directly, the veri
 
 **What it costs.** The 16 stored looks took 76 min before and 103 min with the option (one process each, on a shared machine: the times are good to about a third). The comb is cheap where bands are narrow-band or cellular and costs most at 900 MHz and 2.4 GHz.
 
-**What it gets wrong.** No name at verified or confirmed on 3,416 boxes of signals that are not in the library and 3,007 boxes of recordings with nothing on the port, default or thorough. On the stored looks no verified or confirmed name was lost and no level fell.
+**What it gets wrong.** No name at verified or confirmed on 3,536 boxes of signals that are not in the library and 3,007 boxes of recordings with nothing on the port, default or thorough. On the stored looks no verified or confirmed name was lost and no level fell.
 
 ![Wi-SUN frames in wide boxes](../../figures/phase23e_wide_boxes.jpg)
 
@@ -122,7 +122,7 @@ no channel). What could not be asked at all (cut too short, budget over) is not 
 
 ### 2.1 The stored N320 looks
 
-"Before" is the reviewer's CPU run of `main` (`<scratchpad>/review_21t/cpu`). My own default runs of 14 of these looks have the same `lut_boxes.csv`, `lut_tight.csv` and `lut_emitters.csv` to the byte; `lut_regions.csv` differs in the
+"Before" is the reviewer's CPU run of `main` (`<scratchpad>/review_21t/cpu`). My own default runs of 15 looks (14 of these, and 914-926 MHz) have the same `lut_boxes.csv`, `lut_tight.csv` and `lut_emitters.csv` to the byte; `lut_regions.csv` differs in the
 seconds column only.
 
 | look | boxes | before: confirmed / verified / best guess / open | thorough | tight boxes confirmed | channels the comb asked | seconds |
@@ -171,7 +171,7 @@ Every box whose label changed, by kind, all looks:
 
 ### 2.2 Boxes that take a label from an event another box holds whole
 
-Counted as the reviewer asked (name rests on split events, no event of the waveform held whole, another single box holds it whole). 2387-2487 MHz: **25 before, 23 after**. 2350-2550 MHz: **@B0@ before, 11 after**. 13 other looks: 0 before, 0 after where both were counted (12), 0 after on the 3700-3900 and 3400-3600 MHz looks. The option does not multiply the effect here;
+Counted as the reviewer asked (name rests on split events, no event of the waveform held whole, another single box holds it whole). 2387-2487 MHz: **25 before, 23 after**. 2350-2550 MHz: **8 before, 11 after** (all 802.11b, whose boxes there went from 24 named by split events to 42). 14 other looks: 0 with the option; 0 without on the 12 of them counted. So 33 before, 34 after: the option does not multiply the effect on these looks;
 no look with two emissions of long bursts over one another was available.
 
 ### 2.3 Family-wise chance of a false name
@@ -184,8 +184,8 @@ Measured, `tools/audit_thorough.py`:
 | source | recordings | boxes | verified or confirmed: default | thorough |
 |---|---|---|---|---|
 | test transmitters of other bands, the same boxes | 42 scenes, 14 bands | 848 | 0 | 0 |
+| signals no waveform makes (15 kinds: tones, chirps, random FSK, PSK, OFDM, combs, clipped and periodic noise ...), half of the boxes 5 x too long and 4 x too wide | 84 scenes, 14 bands | 2,016 | 0 | 0 |
 | boxes on noise | 28 scenes, 14 bands | 672 | 0 | 0 |
-| signals no waveform makes (13 kinds: tones, chirps, random FSK, PSK, OFDM, combs, clipped and periodic noise ...), half of the boxes 5 x too long and 4 x too wide | 79 scenes, 14 bands | 1,896 | 0 | 0 |
 | nothing on the port, two radios, 50 to 125 MSps | 24 | 3,007 | 0 | 0 |
 
 0 of n cannot show 10^-4; it shows less than 3 / n (95 %).
@@ -209,7 +209,7 @@ Not measured: how much of the gain a given number of seconds brings.
 | 4 whole capture | done: every ask of the comb reads the recording to its end. The ladder's own asks in a recording longer than one pass stay per window |
 | 5 no caps, `--time-budget` | done |
 | 6 price | done, measured as far as above |
-| 7 `attempts`, `unasked` | done: `confirmed`, `verified`, `refused`, `absent` per waveform |
+| 7 `attempts`, `unasked` | done: `confirmed`, `verified`, `refused`, `absent` per waveform, on the detected boxes (`lut_boxes.csv`, `nacw:box`); tight boxes do not carry them |
 
 Different from section 1: a find pays 4 W c looks, not W c (1.6). Stations and cells found on seldom drawn channels count only if they show where nothing was drawn: without that, LTE bursts became "always-on" carriers and named every box in their band.
 
@@ -238,7 +238,13 @@ No waveform file and no record changed.
 
 ### Suites (NumPy)
 
-(to come)
+- Fast suite, whole: 3,076 passed, 426 skipped (`main`: 3,049 and 426; the rest are `tests/test_thorough.py`). It ran before the last code change (which waveforms may be asked 0.25 of their cut apart, in `thorough.py` only); the 13 files that touch the changed
+  parts ran again after it: 371 passed, 36 skipped.
+- Live list: 272 passed, 45 skipped, as `main`.
+- Recorded captures and wide looks (`tests/test_real_captures.py`, `tests/test_wideband_looks.py`, `batch-numpy`): 12 passed, 1 skipped (the slow capture that needs `NACW_SLOW_REAL=1`).
+- Default against the base, 10 synthetic captures with annotations: every file equal but for run times, commit, date and folder names. The 15 stored looks above: the same.
+
+The stored looks, scenes and truth sets ran on commits between 20:46 and the last one on 2026-12-27. What changed after a run touches only what a budget says, the price of LTE and NR on seldom drawn channels (they found none in these runs) and the spacing of Wi-SUN and RFID; the 900 MHz looks and the widened captures of that band ran again after the last.
 
 ### Owed
 
