@@ -50,6 +50,7 @@ ON_AIR_S = (30720 - 2192) * TS                 # the last symbol is a guard (TS 
 MAX_SEGMENTS = 128
 COH_CTL, COH_SYNC = 0.33, 0.30                 # resemblance of the reference symbols below which a place is counted but not tested
 MIN_LAM, CONTRAST = 1.0, 2.5                   # each reference symbol counts (p <= 0.37), and their mean stands above the data symbols' by this factor
+LISTED = -3.0                                  # log10 of the expected number of chance finds of a whole search at which one is listed
 MAX_TESTS = 1 << 17
 N_RAY = 509
 # TS 36.331 V15.13.0 SL-CommResourcePoolV2X-r14: numSubchannel-r14, and the values of sizeSubchannel-r14 where control and shared channel are adjacent
@@ -215,7 +216,7 @@ def _control(fe, out: list) -> float:
         tap = xp.argmax(tot, axis=-1)
         lp = math.log10(M_CTL) + log10_erlang(4, xp.take_along_axis(tot, tap[:, None], axis=-1)[:, 0])
         lp, tap = to_host(lp), to_host(tap)
-        go = np.flatnonzero(lp + log10_n <= -1.0)
+        go = np.flatnonzero(lp + log10_n <= LISTED)
         if not len(go):
             continue
         lh = to_host(lam[xp.asarray(go), :, xp.asarray(tap[go])])
@@ -265,7 +266,7 @@ def _sync(fe, out: list) -> float:
                 l4 = np.concatenate([to_host(lam[h, :, t]), l2[n1]])
                 lp = math.log10(2 * M_SYNC * 168) + float(log10_erlang(4, np.float64(l4.sum())))
                 lp2 = math.log10(168) + float(log10_erlang(2, np.float64(l2[n1].sum())))
-                if lp + log10_n <= -1.0 and lp2 <= -3.0 and l4.min() >= MIN_LAM:
+                if lp + log10_n <= LISTED and lp2 <= -3.0 and l4.min() >= MIN_LAM:
                     bb, ss = int(b[i + h]), int(s[i + h])
                     out.append(Found("sync", bb, ss - 1, int(k[i + h]), float(fe.sym_t[bb, ss]) - symbol_start_ts(1) * TS, t, lp, root=ROOTS[ir], n_sl=168 * ir + n1, rb=6,
                                      lam=tuple(l4)))
