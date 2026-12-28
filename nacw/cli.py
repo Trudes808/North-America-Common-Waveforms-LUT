@@ -37,6 +37,7 @@ from .core.sigmf_io import ALTERNATIVES_SEP, collect_inputs, inputs_of, regions_
 from .core.tracks import build_tracks
 from .core.types import Emission, Level
 from .pipeline import cascade, grouped, lookup, tighten
+from .pipeline.thorough import Budget
 from .stage1_lut import measure as md
 from .stage1_lut import measure_batch as mb
 
@@ -57,6 +58,12 @@ def cmd_classify(a) -> int:
     inp = Path(a.input).expanduser()
     if a.out_dir and (a.in_place or a.no_write):
         a._parser.error("--out-dir names the folder for the labelled metadata: not with --in-place or --no-write")
+    if a.time_budget is not None and not a.thorough:
+        a._parser.error("--time-budget is an option of --thorough")
+    if a.thorough:
+        a.attempt_decode = True
+        if a.band_evidence:
+            a._parser.error("--thorough labels boxes from their own evidence: not with --band-evidence")
     caps, default_report, _ = collect_inputs(inp, a.masks, a.cols, a.data_root)
     report_dir = Path(a.report_dir) if a.report_dir else default_report
     out_dir = None if a.in_place or a.no_write else Path(a.out_dir).expanduser() if a.out_dir else report_dir / "annotated"
@@ -85,7 +92,8 @@ def cmd_classify(a) -> int:
             tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode,
                                                            a.max_decode_tracks, band_evidence=a.band_evidence,
                                                            box_estimates=not a.no_box_estimates, emitters=not a.no_emitters,
-                                                           whole=not a.first_part_only, artefacts=not a.no_artefacts, receiver_profile=a.receiver_profile)
+                                                           whole=not a.first_part_only, artefacts=not a.no_artefacts, receiver_profile=a.receiver_profile,
+                                                           thorough=Budget(a.time_budget) if a.thorough else None)
             all_rows.extend(rows)
             cap["tracks_"] = tracks
             done[stem] = rows
@@ -160,13 +168,25 @@ def cmd_classify(a) -> int:
             "regions_added": Counter(x["nacw:source"] for xs in added.values() for x in xs) if where else {}, "seconds": round(time.time() - t_all, 1),
             **({"tight": {stem: {**t.stats, "strips_db": {k: [round(float(q), 1) for q in np.percentile(v, [0, 10, 50, 90, 100])] for k, v in t.strips_db.items() if v}}
                           for stem, t in tight.items()}} if tight else {}),
+            **({"thorough": thorough_figures(caps, a.time_budget)} if a.thorough else {}),
             **({"split_children": len(split_rows), "split_labelled": Counter(r["level"] for r in split_rows)} if a.split_wide else {})}
     (report_dir / "lut_summary.json").write_text(json.dumps(summ, indent=1) + "\n")
+    if a.thorough:                              # what was asked and what the budget left unasked: a run is never silently partial
+        (report_dir / "run.json").write_text(json.dumps({"tool": cascade.VERSION, "input": str(inp), "seconds": summ["seconds"], "thorough": summ["thorough"]}, indent=1) + "\n")
+        left = {stem: x["unasked"] for stem, x in summ["thorough"]["captures"].items() if x["unasked"]}
+        if left:
+            print(f"note: --time-budget {a.time_budget:g} left waveforms unasked on {len(left)} of {len(done)} recordings (run.json lists them; stations and cells the detector seldom drew: "
+                  + ("not looked for" if any(x["stations_and_cells_unasked"] for x in summ["thorough"]["captures"].values()) else "looked for") + "): "
+                  + ", ".join(sorted({w for x in left.values() for w in x})), file=sys.stderr)
     if not a.quiet:
         print(f"tracks {summ['tracks']}, labelled {summ['labelled']} ({summ['levels']}; {summ['tied']} tied, {summ['resolved']} ties settled): "
               f"{summ['labels']} -> {report_dir / 'lut_regions.csv'}; boxes {summ['boxes']} ({summ['box_levels']}) -> lut_boxes.csv"
               + (f"; {n_written} annotations labelled in {where}" if where else ""))
     return 0
+
+
+def thorough_figures(caps: dict, budget: float | None) -> dict:
+    return {"time_budget_s": budget, "captures": {stem: cap["combed"].stats for stem, cap in caps.items() if cap.get("combed") is not None}}
 
 
 def label_options(a) -> dict:
@@ -175,7 +195,7 @@ def label_options(a) -> dict:
             "max_decode_tracks": a.max_decode_tracks, "band_evidence": a.band_evidence, "box_estimates": not a.no_box_estimates,
             "emitters": not a.no_emitters, "whole_recording": not a.first_part_only, "artefacts": not a.no_artefacts,
             "receiver_profile": "default" if a.receiver_profile is None else "none" if a.receiver_profile == "none" else "given", "split_wide": a.split_wide,
-            **({} if a.no_tighten or a.in_place else {"tighten": a.tighten_level})}
+            **({} if a.no_tighten or a.in_place else {"tighten": a.tighten_level}), **({"thorough": True, "time_budget_s": a.time_budget or 0} if a.thorough else {})}
 
 
 def add_classify(sub) -> None:
@@ -241,6 +261,11 @@ def add_classify(sub) -> None:
     ap.add_argument("--data-root", action="append", default=None, help=DATA_ROOT_HELP)
     ap.add_argument("--split-wide", action="store_true", help="also cut unlabelled or very wide tracks into sub-channels (pipeline.subchannels) "
                     "and classify each child; child rows (track <parent>.<k>) are added to lut_regions.csv, those with a label to the labelled metadata")
+    ap.add_argument("--thorough", action="store_true",
+                    help="no clock: go through every possibility. After the ladder and the emitter search every built waveform whose bands hold a box that nothing confirmed explains is asked, on every channel "
+                         "of it the box touches, over the whole recording; no caps on tracks; implies --attempt-decode. lut_boxes.csv says per box what was asked (pipeline.thorough)")
+    ap.add_argument("--time-budget", type=float, default=None, metavar="S",
+                    help="with --thorough: ask no further waveform of a recording once S seconds have gone into it, the cheapest first until then; run.json and the boxes list what was left unasked")
     ap.add_argument("--quiet", action="store_true")
     ap.set_defaults(func=cmd_classify, _parser=ap)
 

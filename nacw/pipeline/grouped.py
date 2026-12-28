@@ -32,6 +32,7 @@ import os
 
 from ..core import registry, stage_engine
 from ..core.blas import blas_threads
+from .asks import note_result
 
 LADDERS = ("grouped", "per-track")
 GROUP_BYTES = 512 << 20          # cuts held at once by one run_stages_many chunk (estimated: window x rate / q x 8 bytes)
@@ -118,7 +119,8 @@ def run_stages_many(pr: str, ems: list, cands: list | None = None) -> list[tuple
             if need:
                 for k, d in zip(need, dem.demod_many([chunk[k] for k in need], [vs[k] for k in need])):
                     ds[k] = d
-        for v, d in zip(vs, ds):
+        for em, v, d in zip(chunk, vs, ds):
+            note_result(pr, em, v, d)
             if v is not None:
                 for key in [key for key in v.handoff if key.startswith("_")]:
                     del v.handoff[key]

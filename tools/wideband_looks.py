@@ -146,6 +146,8 @@ def classify(look: Look, out: Path, measure: str, stages: str, extra: list[str] 
             "stage_fallbacks": stage_engine.fallback_count(), "fallback_events": [str(e)[:300] for e in stage_engine.fallback_events()][:20]}
     if "--first-part-only" not in (extra or []):
         info["analysed_s"] = look.seconds            # phase 11A: file mode goes through the whole recording
+    if (out / "run.json").exists() and "--thorough" in (extra or []):
+        info["thorough"] = json.loads((out / "run.json").read_text())["thorough"]
     for p in out.glob("sdw_*.json"):                 # every measured number of every track: large, and not scored
         p.unlink()
     (out / "run.json").write_text(json.dumps(info, indent=1))
@@ -163,6 +165,8 @@ def main(argv=None) -> int:
     ap.add_argument("--measure", default="batch")
     ap.add_argument("--stages", default="device")
     ap.add_argument("--split-wide", action="store_true")
+    ap.add_argument("--thorough", action="store_true", help="nacw classify --thorough")
+    ap.add_argument("--time-budget", type=float, default=None, help="with --thorough: seconds a look")
     ap.add_argument("--wait-gpu", type=float, default=0.0, metavar="S", help="before each look wait up to S seconds for the GPU to be free")
     a = ap.parse_args(argv)
     looks = [x for x in discover(None, a.min_rate, a.max_rate) if not a.select or any(s in x.id for s in a.select)]
@@ -173,9 +177,10 @@ def main(argv=None) -> int:
         return 0
     if not a.out:
         ap.error("run needs --out")
+    more = [*(["--split-wide"] if a.split_wide else []), *(["--thorough"] if a.thorough else []), *(["--time-budget", str(a.time_budget)] if a.time_budget is not None else [])]
     if a.command == "one":
         x = next(x for x in looks if x.id == a.select[0])
-        return classify(x, Path(a.out), a.measure, a.stages, ["--split-wide"] if a.split_wide else None)["rc"]
+        return classify(x, Path(a.out), a.measure, a.stages, more or None)["rc"]
     for i, x in enumerate(looks):
         out = Path(a.out) / x.id
         if (out / "run.json").exists() and not a.redo:
@@ -184,7 +189,7 @@ def main(argv=None) -> int:
         # one process per look: the GPU is released between looks, and a crash ends one look only
         r = subprocess.run([sys.executable, "-m", "tools.wideband_looks", "one", "--select", x.id, "--out", str(out), "--measure", a.measure,
                             "--min-rate", str(a.min_rate), "--max-rate", str(a.max_rate),
-                            "--stages", a.stages, *(["--split-wide"] if a.split_wide else [])], capture_output=True, text=True)
+                            "--stages", a.stages, *more], capture_output=True, text=True)
         if r.returncode == 0:
             info = json.loads((out / "run.json").read_text())
             print(f"[{i + 1}/{len(looks)}] {x.id}: {info['run_seconds']:.0f} s (waited {waited:.0f}), {info['stage_fallbacks']} stage fallbacks", flush=True)

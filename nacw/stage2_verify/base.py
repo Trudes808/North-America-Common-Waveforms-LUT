@@ -112,6 +112,8 @@ class Verifier:
     bandwidth_hz: float = 0.0
     oversample: float = 2.0
     centre_rule: str = "box"          # see core.channels.centres_for
+    centre_tolerance: float | None = None     # share of bandwidth_hz an emission may lie off the centre given and still be found (phase 23E: how close together pipeline.thorough
+    #                                   asks a waveform that has no channels of its own). None: 0.1, or what was measured (thorough.TOLERANCE)
     min_snr_db: float = 0.0           # below this the signature cannot be found: skip, do not fail
     min_duration_s: float = 0.0
     cost: float = 1.0                 # relative GPU cost, used to order work inside a time budget

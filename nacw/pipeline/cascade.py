@@ -34,6 +34,7 @@ CLI: `nacw classify`. Moved from lut_classify.py; stage modules are reached thro
 from __future__ import annotations
 
 import json
+import sys
 import time
 from dataclasses import replace
 
@@ -53,6 +54,9 @@ from ..core.library import DESCRIPTOR_WEIGHTS, descriptor_fields
 from ..stage1_lut.descriptor_score import WEAK_FIELDS, FieldResult, combine
 from ..stage1_lut.measure import measure_band
 from ..stage1_lut.measure_batch import extract_backend, measure_all
+from . import asks
+from .asks import note_result
+from .thorough import comb as go_through, say_what_was_asked
 from .confidence import CANDIDATE_CONF_CAP, candidate_confidence, ladder
 from .windows import choose, observed_in, pay, plan, to_recording, tracks_in
 from .grouped import run_ladders  # noqa: E402,F401  (phase 8P: the grouped ladder; timed by name in tests and tools)
@@ -108,6 +112,7 @@ def run_stages(waveform_id: str, em: Emission, cand: Candidate | None = None):
             again = next((r for r in (v, d) if stage_engine.is_error(r)), None)
             rerun = "host ok" if again is None else f"host failed: {again.evidence[:120]}"
         stage_engine.record("error result", waveform_id, 1, bad.evidence[:200], rerun=rerun)
+    note_result(waveform_id, em, v, d)
     if v is not None:
         for k in [k for k in v.handoff if k.startswith("_")]:
             del v.handoff[k]
@@ -550,7 +555,7 @@ def observed_time(cap: dict, tracks: list) -> list[tuple[float, float]] | None:
 
 def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: bool = True, max_tracks: int = 600, quiet: bool = False,
                 attempt_decode: bool = False, max_decode_tracks: int = 400, band_evidence: bool = False, box_estimates: bool = True,
-                emitters: bool = True, whole: bool = True, artefacts: bool = True, receiver_profile: str | None = None):
+                emitters: bool = True, whole: bool = True, artefacts: bool = True, receiver_profile: str | None = None, thorough=None):
     """Classify one capture (module docstring). Phase 5F: the ladder labels each track from its own evidence (the
     events inside its detector regions, pipeline.attribution), a skipped waveform does not use one of the four tries,
     and a settled track tries its record's coexisting waveforms; `band_evidence=True` turns the three off (a track takes
@@ -559,8 +564,11 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     stays `signal` instead of taking the track's label as a candidate estimate). Phase 11A: a recording longer than one pass
     analyses (CaptureIQ.max_samples) is gone through in windows (pipeline.windows; `whole=False`: the first pass only), and boxes left
     open that a receiver artefact explains take its label as a best guess (pipeline.artefacts; `receiver_profile`: the file or folder of the
-    receiver's profile, "none", or None: the one kept for the serial in the recording's metadata, pipeline.receiver_profile)."""
+    receiver's profile, "none", or None: the one kept for the serial in the recording's metadata, pipeline.receiver_profile). Phase 23E: `thorough`, a
+    pipeline.thorough.Budget: no caps on tracks, and after the ladder and the emitter search every other waveform a box could be is asked (thorough.comb)"""
     t0 = time.time()
+    if thorough is not None:
+        max_tracks = max_decode_tracks = sys.maxsize
     tracks = build_tracks(cap["regions"], cap["n_frames"])
     capiq = None
     if cap.get("data_path"):
@@ -593,16 +601,19 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     if whole and measure and attempt_decode and capiq is not None and not band_evidence:
         parts = plan(cap["regions"], obs, capiq.rate, capiq.n_total, capiq.n, capiq.max_samples)
     looks = 1 + len(parts)
+    comb = thorough is not None and attempt_decode and capiq is not None and not band_evidence
+    notes = asks.Notes(looks) if comb else None
     pool = None if band_evidence else ResultPool(looks)     # phase 6B: every whole-band result, for the box labels
     file_boxes = None if band_evidence else capture_boxes(tracks)
     t1 = time.time()
     # (track, sdw, decision, best, matches, why, Classification) of every track; its stage-1 record's candidate confidence
-    per_track, s1_conf, n_dec = climb(tracks, sdws, band, library, margin, capiq, obs, pool, file_boxes, attempt_decode, max_decode_tracks,
-                                      band_evidence, looks)
-    if parts:
-        per_track = later_windows(parts, per_track, s1_conf, sdws, tracks, capiq, cap, library, margin, obs, pool, file_boxes, max_tracks,
-                                  max_decode_tracks, looks, quiet, stem)
-        cap["windows"] = looks
+    with asks.noting(notes):
+        per_track, s1_conf, n_dec = climb(tracks, sdws, band, library, margin, capiq, obs, pool, file_boxes, attempt_decode, max_decode_tracks,
+                                          band_evidence, looks)
+        if parts:
+            per_track = later_windows(parts, per_track, s1_conf, sdws, tracks, capiq, cap, library, margin, obs, pool, file_boxes, max_tracks,
+                                      max_decode_tracks, looks, quiet, stem)
+            cap["windows"] = looks
     t_dec = time.time() - t1
     for t, s, dn, best, matches, why, cl in per_track:
         if cl.level >= Level.VERIFIED:
@@ -650,11 +661,15 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
         n_v = sum(1 for r in rows if r["level"] == "verified")
         print(f"   {stem}: stages 2 / 3 attempted on {n_dec} tracks ({t_dec:.0f} s): {n_c} confirmed, {n_v} verified", flush=True)
     # phase 10W: the channels merged or coarse boxes cover, searched with the waveforms' own stages (pipeline.emitters)
-    found, spectrum, copies = [], None, None
+    found, spectrum, copies, combed = [], None, None, None
     if emitters and attempt_decode and capiq is not None and not band_evidence:
         from .emitters import drop_mixed_variants, find_emitters, label_tracks
         t1 = time.time()
-        found, spectrum = find_emitters(capiq, tracks, rows, library, obs, pool)
+        with asks.noting(notes):
+            found, spectrum = find_emitters(capiq, tracks, rows, library, obs, pool)
+        if comb:
+            combed = go_through(capiq, tracks, rows, library, obs, pool, found, spectrum, notes, thorough, quiet)
+            spectrum = combed.spectrum
         t2 = time.time()
         # phase 17A: what the receiver shows a second time at the mirrored frequency is no emitter (pipeline.images)
         copies = copies_in(capiq, pool, found)
@@ -670,16 +685,23 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
             print(f"   {stem}: {len(found)} emitters ({how_found(found)}, "
                   f"{cap['emitters_seconds']:.1f} s), {n_lab} tracks labelled from them", flush=True)
     elif attempt_decode and capiq is not None and not band_evidence:
+        if comb:
+            combed = go_through(capiq, tracks, rows, library, obs, pool, found, spectrum, notes, thorough, quiet)
+            spectrum = combed.spectrum
         t2 = time.time()
         copies = copies_in(capiq, pool, [])
         copies.settle_again(tracks, rows, copies.clean(pool), obs)
         cap["copies_seconds"] = round(time.time() - t2, 3)
     cap["emitters"], cap["receiver_profile"], cap["copies"] = found, receiver_profile, copies
+    if comb:
+        cap["combed"], cap["notes"] = combed, notes
     if capiq is not None:
         cap["source"] = capiq
         cap["n_total"], cap["analysed_s"] = int(capiq.n_total), capiq.n / capiq.rate
     cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates, found, spectrum,
                                       capiq if (attempt_decode and artefacts and not band_evidence) else None, library, cap)
+    if combed is not None:                              # what the comb found on channels of their own: listed, and no box is labelled from the list
+        cap["emitters"] = [*found, *(e for e in combed.emitters if all(e is not x for x in found) and (not copies or not copies.is_copy(e)))]
     return tracks, rows, sdws, band
 
 
@@ -878,6 +900,8 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
                 follow_noise(r, by_tid.get(r["track"], []))
     t_art = time.time() - t_art
     box_figures(by_tid, rows, emitters)
+    if (cap or {}).get("combed") is not None:
+        say_what_was_asked(tracks, rows, by_tid, cap["combed"], cap["notes"])
     for t, r in zip(tracks, rows):
         bs = by_tid.get(t.tid, [])
         res, small, moved = moved_of[t.tid]
@@ -1122,7 +1146,8 @@ def annotate(a: dict, row: dict, region=None) -> None:
         same = bx.level >= Level.VERIFIED and bx.waveform and bx.waveform == track.get("waveform") and not lent
         a.update(box_fields(bx, *((track.get("payload", ""), track.get("encryption", "")) if same else ())))
         a["nacw:box"] = {"box": bx.box, "how": bx.how, "own_events": bx.n_events, **({"evidence": bx.evidence[:240]} if bx.evidence else {}),
-                         **({"also": [{"waveform": w, "level": Level(lv).name.lower()} for w, lv in bx.also]} if bx.also else {})}
+                         **({"also": [{"waveform": w, "level": Level(lv).name.lower()} for w, lv in bx.also]} if bx.also else {}),
+                         **({"attempts": [{"waveform": w, "level": lv} for w, lv in bx.attempts], "unasked": list(bx.unasked)} if bx.attempts is not None else {})}
 
 
     held = (row.get("_emitters_of") or {}).get(id(region)) if region is not None else None
