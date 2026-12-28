@@ -8,6 +8,7 @@ SNR is that of all satellites together in 8.33 MHz: C/N0 = SNR + 69.2 dB for one
 from __future__ import annotations
 
 import numpy as np
+from scipy import fft as sfft
 
 from ._base import Synth
 
@@ -52,8 +53,9 @@ def satellite(fs: float, n: int, offset: float, doppler: float, delay_s: float, 
 
 def sky(rng, fs: float, seconds: float, channels, levels_db=None, dopplers=None, f_mid: float = CENTRE_HZ, lead: int | None = None) -> tuple[np.ndarray, dict]:
     """Satellites on `channels` in a band centred on f_mid; `lead`: elements of the first string that went by before the start."""
-    n = int(seconds * fs)
-    x = np.zeros(n, np.complex64)
+    q = max(int(fs // 2.15e6), 1)                                  # each satellite is made at fs / q and set on its place among the lines of the whole
+    n = int(seconds * fs) // q * q
+    lines, m = np.zeros(n, np.complex64), n // q
     lead = int(rng.integers(0, 200)) if lead is None else lead
     levels = rng.uniform(-4, 0, len(channels)) if levels_db is None else np.asarray(levels_db, float)
     dop = rng.uniform(-5e3, 5e3, len(channels)) if dopplers is None else np.asarray(dopplers, float)
@@ -62,13 +64,16 @@ def sky(rng, fs: float, seconds: float, channels, levels_db=None, dopplers=None,
     for i, c in enumerate(channels):
         e = np.concatenate([string(rng) for _ in range((k + lead) // 200 + 1)])[lead: lead + k]
         f = F0_HZ + c * STEP_HZ
-        x += np.float32(np.sqrt(p[i] / p.sum())) * satellite(fs, n, f - f_mid, dop[i], float(rng.uniform(0, 0.02)) % 0.01, e, float(rng.random()), f)
+        at = int(round((f - f_mid) * n / fs))
+        S = sfft.fft(satellite(fs / q, m, f - f_mid - at * fs / n, dop[i], float(rng.uniform(0, 0.01)), e, float(rng.random()), f))
+        lines[(np.fft.fftfreq(m, 1 / m).astype(np.int64) + at) % n] += np.float32(q * np.sqrt(p[i] / p.sum())) * S
+    x = sfft.ifft(lines, overwrite_x=True)
     return x, {"channels": [int(c) for c in channels], "doppler_hz": dop.tolist()}
 
 
 class GlonassL1ofSynth(Synth):
     waveform_id = "glonass_l1of"
-    fs = 10e6
+    fs = 9e6
     fc_hz = CENTRE_HZ
     bw_hz = 8.3345e6
     max_f_off_hz = 50.0
