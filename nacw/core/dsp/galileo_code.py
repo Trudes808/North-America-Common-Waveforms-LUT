@@ -160,7 +160,7 @@ def pages_of(symbols: np.ndarray) -> dict:
     if n < 1:
         return {"at": 0, "sync": 0.0, "parts": 0, "pages": []}
     m = np.correlate(np.clip(s, -1.5, 1.5), 1.0 - 2.0 * SYNC, mode="valid")
-    p = int(np.argmax([m[i: n: PART].mean() if i < n else -99.0 for i in range(PART)]))
+    p = int(np.argmax([m[i: n: PART].sum() if i < n else -99.0 for i in range(PART)]))      # (summed: ten symbols of data look like one pattern in 1024 places, like two in a million)
     starts = list(range(p, n, PART))
     bits = decode_part(np.stack([s[i + 10: i + 250] for i in starts]))
     out = []

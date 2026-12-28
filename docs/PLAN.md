@@ -601,6 +601,7 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
    `docs/dev/reports/2026-12-25_wave3f_atsc3.md`), `landis_gyr_gridstream_900` (wave 3G: **on air**, verified in two stored recordings, not confirmed on air),
    `uhf_rfid_gen2_reader_900` (wave 3G: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-25_wave3g_ism900.md`).
    Also `gps_l1_ca` (from item 5: searched for under the noise without a box; on its test transmitter only; `docs/dev/reports/2026-12-27_burst-gps-l1.md`).
+   Also `glonass_l1of` and `galileo_e1_os` (the same search, on their test transmitters only; `docs/dev/reports/2026-12-27_burst-gnss-more.md`).
 4. **Site specific**: marine DSC and voice, radars by PRI and pulse width (NEXRAD, ASR, ARSR, TDWR, marine
    S-band), VOR / ILS, AeroMACS, rail (EOT / HOT, ATCS), wireless microphones, ENG links,
    CBRS specifics, drone links and Remote ID, DJI DroneID.
