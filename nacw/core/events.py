@@ -29,6 +29,12 @@ def span_event(t0: float, t1: float, f_centre: float, width_hz: float, kind: str
     return Event(float(t0), float(t1), float(f_centre) - 0.5 * float(width_hz), float(f_centre) + 0.5 * float(width_hz), kind=kind, **kw)
 
 
+def distinct(events: list) -> list:
+    """The events with equal content once (Event.group: the hash of the word its check covers; without a group each stands for itself). A word sent again with the same bits is no
+    new evidence: another transmitter that repeats itself passes a check once by chance and then every time."""
+    return list({e.group if e.group is not None else id(e): e for e in events}.values())
+
+
 def burst_event(start, end, fs: float, i: int, sample: int, f_centre: float, width_hz: float, kind: str = "packet",
                 min_s: float = 0.0, **kw) -> Event:
     """The event of a hit at `sample` (at fs): the burst i around it (from the hit to at least min_s after it when the
