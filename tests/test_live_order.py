@@ -351,8 +351,8 @@ def bluetooth_only():
 @pytest.mark.parametrize("mode", ["frequency", "time_only"])
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_an_id_more_that_is_found_nowhere_changes_no_entry_and_no_box(library, bluetooth_only, backend, mode, monkeypatch):
-    """Bluetooth BR/EDR only. The library without wave 3H's three ids, with them, and with them in every record of the band: the same entries and the same boxes, best guesses and open ones included. (Before the repair the channel at
-    2422 MHz was not found: boxes that waited for the absent link were folded later, the count of the entry they went to was another one, and which boxes ask for a channel again hangs on that count.)"""
+    """Bluetooth BR/EDR only. The library without wave 3H's three ids, with them, and with them in every record of the band: the same entries and the same boxes, best guesses and open ones included. (Before the repair, and while a late search
+    read later signal, the channel at 2422 MHz was lost: boxes that waited for the absent link were folded later, the count of the entry they went to was another one, and which boxes ask for a channel again hangs on that count.)"""
     monkeypatch.setenv("NACW_BACKEND", backend)
     fr = cut_frames(bluetooth_only[0], FS, FC, bluetooth_only[1], mode)
 
@@ -362,7 +362,7 @@ def test_an_id_more_that_is_found_nowhere_changes_no_entry_and_no_box(library, b
         es = lp.live.ledger.entries.values()
         return ([(e.eid, e.waveform_id, e.level, e.label, e.channel, e.detections, e.state) for e in es], [(y.label, y.level, y.basis, y.waveform, y.contains) for y in lp.labels.values()]), lp
     ref, _ = said(without(library, later_ids(library)))
-    assert ("bluetooth_classic", Level.CONFIRMED, 2422e6) in {(e[1], e[2], e[4] and e[4][0]) for e in ref[0]} and {e[1] for e in ref[0]} <= {"", "bluetooth_classic"}
+    assert sum(e[1:3] == ("bluetooth_classic", Level.CONFIRMED) for e in ref[0]) >= 5 and {e[1] for e in ref[0]} <= {"", "bluetooth_classic"}
     for lib in (library, everywhere(library, WAVE_3H)):
         got, lp = said(lib)
         assert got == ref

@@ -1347,7 +1347,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         low = []
         for e in self._low():
             ev = self._evidence.get(e.eid)
-            hits = self.known(ev[-1])[0] if ev and self._sweepable(ev[-1]) else []
+            hits = [h for h in (self.known(ev[-1])[0] if ev and self._sweepable(ev[-1]) else []) if h.eid != e.eid]
             if hits:
                 self._fold(e, hits[0], "folded_channel")
             else:

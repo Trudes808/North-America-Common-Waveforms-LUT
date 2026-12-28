@@ -1013,6 +1013,8 @@ class LiveEmitters:
     def _emit_release(self, e: Entry) -> None:
         """Nothing here explains the box: on to what else it admits. The waveforms searched for here are not tried again."""
         e.sighting.pop("emit", None)
+        if e.level >= Level.VERIFIED:                      # found meanwhile by a search beside the boxes: it waits for nothing here
+            return
         s, ev = self._sight_of.get(e.eid), self._evidence.get(e.eid)
         self.stats["emit_released"] += 1
         left = [w for w in s.waveforms if w not in EMIT] if s is not None else []
