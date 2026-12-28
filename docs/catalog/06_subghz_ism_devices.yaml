@@ -243,7 +243,7 @@ waveforms:
       measurable: ["chip rate 32.768 kchip/s", "burst length 5.86 / 7.81 / 44.9 ms", "OOK modulation depth 100 %", "hop-to-hop frequency spread across 902-928 MHz"]
     demod:
       chain: "channelise about 200 kHz -> magnitude -> Manchester chip-pair matched filter at 32.768 kchip/s -> bit slicer -> search sync 0x1F2A60 / 0x16A3 -> checksum"
-      integrity: ["SCM: BCH(255,239) shortened, generator polynomial 0x6F63, computed over the 80 bits after the sync (rtl_433: crc16 over bytes 2-11 with poly 0x6F63 init 0 must be 0)", "SCM+: CRC-16 CCITT poly 0x1021 over the packet starting at ProtocolID (rtlamr: init 0xFFFF residue 0x1D0F; rtl_433 equivalent: 12 bytes after the sync with init 0x0971)", "IDM / NetIDM: CRC-16 CCITT poly 0x1021 over the packet starting at packet type (rtl_433: 86 bytes after the sync with init 0xD895), plus a CRC-16 of the meter ID"]
+      integrity: ["SCM: BCH(255,239) shortened, generator polynomial 0x6F63, computed over the 80 bits after the sync (rtl_433: crc16 over bytes 2-11 with poly 0x6F63 init 0 must be 0)", "SCM+: CRC-16 CCITT poly 0x1021 over the packet starting at ProtocolID (rtlamr: init 0xFFFF residue 0x1D0F; rtl_433 equivalent: 12 bytes after the sync with init 0x0971)", "IDM / NetIDM: CRC-16 CCITT poly 0x1021 over the packet starting at packet type (rtlamr: init 0xFFFF residue 0x1D0F; rtl_433: 86 bytes after the sync with init 0xD895: the same), plus a CRC-16 of the meter ID by the same rule: 32 bits together"]
       open_fields: ["endpoint ID (matches the number printed on the meter)", "endpoint / commodity type", "consumption register", "tamper flags", "IDM: 47 five-minute differential intervals, outage flags"]
       encryption: "None in SCM, SCM+ or IDM (all fields clear). Newer Itron security modes are not seen on these message types; no encryption indicator exists."
       min_snr_db: 10
@@ -257,7 +257,7 @@ waveforms:
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/ert_scm.c", supports: "SCM bit layout, OOK Manchester 30 us chips, CRC check"}
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/ert_idm.c", supports: "IDM / NetIDM layouts, sync 0x16A31C, CRC init"}
     unverified: ["lut.timing.hop (channel list and count)", "us_activity bubble-up interval", "channel.bandwidth_khz"]
-    notes: "Existing library variant `ert_meter` (under ism_900_generic) matches this record. The 16-bit SCM checksum is strong proof of decode; repeated IDs across hops confirm."
+    notes: "Existing library variant `ert_meter` (under ism_900_generic) matches this record. The 16-bit SCM checksum is strong proof of decode; repeated IDs across hops confirm. Built as `itron_ert` (SCM, SCM+) and `itron_idm` (IDM, NetIDM, 2026-12-27: two CRC-16s, one packet confirms)."
 
   # ---------------------------------------------------------- 5. amazon_sidewalk_fsk_900
   - id: amazon_sidewalk_fsk_900
@@ -423,14 +423,14 @@ waveforms:
     name: "Neptune R900 water-meter MIU (E-CODER / ProCoder / MACH 10 R900): OOK, 6-ary 4-chip symbols, Reed-Solomon over GF(32)"
     existing_entry: ism_900_generic
     standards: ["Neptune Technology Group proprietary; de-facto description in bemasher/rtlamr (r900 package, protocol wiki) and rtl_433 neptune_r900.c"]
-    regulation: {us: "47 CFR 15.247 (FHSS) (assumed; no FCC grant opened)", ca: future, mx: future}
+    regulation: {us: "47 CFR 15.247, frequency hopping (Neptune product sheets; FCC ID P2SNTGR900IV3)", ca: future, mx: future}
     bands_mhz: {us: [[902.0, 928.0]], ca: future, mx: future}
-    channel: {raster_khz: null, bandwidth_khz: null, notes: "rtlamr tunes 912.380 MHz by default for R900 and catches a subset of the transmissions; hop list not found in an opened source."}
+    channel: {raster_khz: 131.072, bandwidth_khz: 131, notes: "50 hop channels, 911.0815 to 919.0769 MHz, on-off keying (FCC ID P2SNTGR900IV3; the test report itself was not opened, its figures are those of the filing's index); 131.072 kHz apart (four times the chip rate) with a gap of 1.7 MHz about 914 MHz: 17 channels below, 33 above (r900_esphome, measured on one meter). On three public recordings the carriers lie +3 to -22 kHz from that raster. Product sheets give 902-928 or 910-920 MHz."}
     prevalence: {us: common, ca: future, mx: future, note: "Neptune is one of the largest US water-meter AMR / AMI vendors; R900 MIUs are read by drive-by vehicles and fixed collectors and transmit continuously whether or not a reader is present."}
     us_sites: [indoor_home, outdoor_suburban, outdoor_urban, outdoor_rural, roadside]
     platform: ground_fixed
     rx_level: moderate
-    us_activity: "bursty 24/7: each MIU bubbles up a ~6 ms consumption message every few seconds to tens of seconds (interval not confirmed)"
+    us_activity: "bursty 24/7: each MIU sends one 7 ms consumption message every 14 s, on another channel each time (700 s round all 50), and a stronger fixed-network message every 7.5 min whose format is not described"
     lut:
       modulation: "OOK; 4-chip symbols drawn from a 6-symbol alphabet (1100, 1010, 1001 and their inversions)"
       symbol_rate_hz: 8192
@@ -438,31 +438,34 @@ waveforms:
       deviation_hz: null
       ofdm: null
       spreading: {chip_rate_hz: 32768, code: "6-ary 4-chip symbol alphabet; two base-6 digits carry one 5-bit GF(32) symbol", sf: null}
-      timing: {burst_ms: 6.1, duty: null, frame_ms: null, slot_ms: null, superframe_ms: null, hop: "probably FHSS in 902-928 MHz (rtlamr / rtl_433 catch only part of the traffic on one frequency); not confirmed"}
-      spectral_marks: ["OOK carrier with chip-rate sidebands (32.768 kchip/s, nulls at multiples of 32.768 kHz)", "message = 32-chip preamble + 168 payload chips (200 chips, about 6.1 ms; my arithmetic)"]
+      timing: {burst_ms: 7.08, duty: 0.0005, frame_ms: 14000, slot_ms: null, superframe_ms: 700000, hop: "FHSS, 50 channels, one message each"}
+      spectral_marks: ["OOK carrier with chip-rate sidebands (32.768 kchip/s, nulls at multiples of 32.768 kHz)", "message = 64-chip preamble (32 Manchester bits) + 168 payload chips = 232 chips, 7.08 ms (Neptune: seven milliseconds; corrected 2026-12-27, it said 200 chips)"]
       emission_designator: null
     verify:
       sync:
-        - {name: "R900 preamble (rtlamr)", value_hex: "0000E564", bits: 32, as_symbols: "32 chips 00000000000000001110010101100100, MSB first", position: "start of every message", period_ms: null}
-        - {name: "R900 preamble (rtl_433 view, PCM 30 us)", value_hex: "55555555A9666965", bits: 64, as_symbols: "raw chip stream after inserting a leading zero (rtl_433 searches 0x555555A9666965); same signal, different alignment / polarity convention", position: "start of every message", period_ms: null}
+        - {name: "R900 preamble (rtlamr)", value_hex: "0000E564", bits: 32, as_symbols: "32 Manchester bits 00000000000000001110010101100100, MSB first, one = on then off: 64 chips", position: "start of every message", period_ms: null}
+        - {name: "R900 preamble (rtl_433 view, PCM 30 us)", value_hex: "55555555A9666965", bits: 64, as_symbols: "raw chip stream after inserting a leading zero (rtl_433 searches 0x555555A9666965); the same 64 chips, off-on for zero", position: "start of every message", period_ms: null}
       matched_filter: "magnitude, then correlate each 4-chip window (chip 30.52 us) with the three base symbols 1100 / 1010 / 1001; sign selects the symbol or its inversion (rtlamr cumulative-sum filter)"
       known_structure: ["42 base-6 digits after the preamble; digit pairs form 21 five-bit symbols (pairs > 31 are illegal: a free validity check)", "21 symbols = 16 data symbols (80 bits) + 5 Reed-Solomon parity symbols", "decoded fields (rtlamr): ID 32, Unkn1 8, NoUse 6, BackFlow 6, Consumption 24, Unkn3 2, Leak 4, LeakNow 2 (rtl_433 lays out 104 bits with a 4-bit meter type and 3-bit wrap)"]
-      measurable: ["chip rate 32.768 kchip/s", "4-chip symbol period 122 us", "burst about 6.1 ms", "fraction of illegal base-6 digit pairs (should be 0 on a real R900)"]
+      measurable: ["chip rate 32.768 kchip/s", "4-chip symbol period 122 us", "burst 7.08 ms", "fraction of illegal base-6 digit pairs (should be 0 on a real R900)"]
     demod:
       chain: "channelise ~100-200 kHz -> magnitude -> 4-chip symbol correlator bank -> preamble 0x0000E564 search -> 42 base-6 digits -> 21 GF(32) symbols -> RS syndrome check (correct up to 2 symbol errors) -> fields"
-      integrity: ["Reed-Solomon over GF(32), field polynomial 37 decimal (x^5 + x^2 + 1), generator alpha = 2, 5 parity symbols with roots alpha^29..alpha^33; shortened RS(31,26) to 21 symbols (16 data + 5 parity); rtlamr accepts only a zero syndrome", "illegal digit pairs (> 31) reject the frame"]
+      integrity: ["Reed-Solomon over GF(32), field polynomial 37 decimal (x^5 + x^2 + 1), generator alpha = 2, 5 parity symbols with roots alpha^29..alpha^33; shortened RS(31,26) to 21 symbols (16 data, ten zeros, 5 parity); one source (rtlamr), and five public recordings of meters pass it. 25 bits; zeros pass", "illegal digit pairs (> 31) reject the frame"]
       open_fields: ["meter / MIU ID (32 bits)", "consumption register (24 bits, 1/10 gallon or BCD by meter family)", "backflow, no-use and leak day-bins"]
       encryption: "None; all fields clear. No indicator."
-      min_snr_db: 10
+      min_snr_db: 8
       min_capture_ms: 20
       complexity: low
     references_impl: ["https://github.com/bemasher/rtlamr (r900/r900.go, r900bcd/)", "https://github.com/merbanan/rtl_433 (src/devices/neptune_r900.c)"]
     sources:
+      - {url: "https://fccid.io/P2SNTGR900IV3", supports: "50 channels 911.0815-919.0769 MHz, on-off keying, FHSS"}
+      - {url: "https://dam.neptunetg.com/m/5ba2fbee0af38582/original/FAQ-R900-RF-EMISSIONS-05-19.pdf", supports: "one mobile message every 14 s, seven milliseconds at a time, less than 100 mW; more than seventeen million deployed"}
+      - {url: "https://github.com/Entropy512/r900_esphome", supports: "channel spacing 131.072 kHz, gap about 914 MHz, hop every 14 s, 700 s cycle"}
       - {url: "https://github.com/bemasher/rtlamr/blob/master/r900/r900.go", supports: "centre 912380000 Hz, data rate 32768, 32-symbol preamble string, 116 packet symbols, 42 payload symbols, 6-symbol 4-chip alphabet, GF(32) poly 37 generator 2, RS syndrome over roots a^29..a^33, 16 + 5 symbol layout, illegal-digit check"}
       - {url: "https://github.com/bemasher/rtlamr/wiki/Protocol", supports: "R900 consumption message fields and preamble 0x0000E564"}
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/neptune_r900.c", supports: "OOK PCM 30 us pulses, 320 us end gap, preamble 0xAAAAAAAB52CCD2 / 0x55555555A9666965 view, 104-bit layout, BCD variant"}
-    unverified: ["regulation.us", "lut.timing.hop and channel plan", "us_activity interval", "lut.symbol_rate_hz and bit_rate_bps (my arithmetic from 4-chip symbols and 5 bits per 8 chips)", "demod.min_snr_db"]
-    notes: "Stage 2 is strong even without the RS check: the six-symbol alphabet makes random OOK fail quickly. R900 gateways (Neptune R450 / R900 v4 collectors) are a separate, unresearched emitter."
+    unverified: ["lut.symbol_rate_hz and bit_rate_bps (my arithmetic from 4-chip symbols and 5 bits per 8 chips)", "the raster and its gap (one source; the ends and the count are the FCC filing's)", "the Reed-Solomon code (one source, and recordings)", "the fixed-network message", "channels of models outside FCC ID P2SNTGR900IV3"]
+    notes: "Built as `neptune_r900` (2026-12-27). Stage 2 is strong even without the RS check: the six-symbol alphabet makes random OOK fail quickly. R900 gateways (Neptune R450 / R900 v4 collectors) are a separate, unresearched emitter."
 
   # ---------------------------------------------------------- 9. uhf_rfid_gen2_reader_900
   - id: uhf_rfid_gen2_reader_900
@@ -3839,4 +3842,4 @@ gaps:
   - "Trilliant SecureMesh / UnityMesh AMI uses 2.4 GHz 802.15.4 (Wi-Fi / 802.15.4 family) and was not researched here."
   - "Kamstrup US water meters (READy / flexNet?), Honeywell / Elster gas AMR modules, Itron 100W+ / 500G Gen5 FSK modes beyond Wi-SUN, Neptune R900 v4 gateway downlinks and Sensus RadioRead (unlicensed AMR) have no open PHY description found."
   - "Encrypted 319.5 MHz devices (Qolsys / Interlogix 'S-Line') and 2GIG eSeries encrypted sensors: no open frame description beyond what security_sensor_honeywell_345 records."
-  - "Neptune R900 and Mueller Hot Rod carrier / hop plans and bubble-up intervals: FCC grants not opened."
+  - "Mueller Hot Rod carrier / hop plans and bubble-up intervals: FCC grants not opened."

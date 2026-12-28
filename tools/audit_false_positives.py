@@ -173,7 +173,7 @@ SYMBOL_RATE = {"atsc_tv": 10.762238e6, "bluetooth_le": 1e6, "ble_beacons_tracker
                "ieee802154_oqpsk": 2e6, "ism900_fhss_beacon_a": 9595.87, "itron_ert": 32768.0, "mode_s_adsb_1090": 2e6, "uat_978": 1.041667e6,
                "wifi_80211b_dsss": 11e6, "noaa_weather_radio": 2400.0, "nxdn": (2400.0, 4800.0), "p25_phase1_lsm": 4800.0, "ysf_c4fm": 4800.0, "dstar": 4800.0, "ais": 9600.0, "aprs_ax25_1200": 1200.0,
                "mdc1200": 1200.0, "lmr_analog_nbfm": 2400.0, "p25_phase2_tdma_outbound": 6000.0,
-               "zwave_908": (19200.0, 40000.0, 100000.0), "wisun_sun_fsk_900": (50e3, 100e3, 150e3, 200e3, 300e3), "landis_gyr_gridstream_900": (9600.0, 19200.0, 38400.0), "uhf_rfid_gen2_reader_900": (40e3, 80e3, 160e3), "nordic_esb_2g4_gfsk": (2e6, 1e6, 250e3), "bluetooth_le_ext_adv": (1e6, 2e6), "microwave_oven": (1e6, 2e6),
+               "zwave_908": (19200.0, 40000.0, 100000.0), "wisun_sun_fsk_900": (50e3, 100e3, 150e3, 200e3, 300e3), "landis_gyr_gridstream_900": (9600.0, 19200.0, 38400.0), "uhf_rfid_gen2_reader_900": (40e3, 80e3, 160e3), "nordic_esb_2g4_gfsk": (2e6, 1e6, 250e3), "bluetooth_le_ext_adv": (1e6, 2e6), "microwave_oven": (1e6, 2e6), "neptune_r900": 32768.0, "itron_idm": 32768.0,
                "acars_vhf": 2400.0, "air_band_voice": 2400.0, "vdl2_136975": 10500.0, "uat_978_ground_uplink": 1.041667e6, "ssr_mode_ac_reply_1090": (1 / 1.45e-6, 2 / 1.45e-6),
                "ssr_interrogation_1030": (4e6, 1.25e6), "dme": (1 / 3.5e-6, 1 / 12e-6),
                "dji_ocusync_uplink": 1.08e6, "dji_lightbridge_uplink": 1e6, "remote_id_astm_f3411": 1e6,
@@ -454,14 +454,14 @@ FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_bea
             ({"cv2x_pc5"}, [(5855e6, 5925e6)]),
             ({"p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "dmr", "nxdn", "ysf_c4fm", "dstar", "aprs_ax25_1200", "mdc1200", "ais", "lmr_analog_nbfm", "flex", "pocsag", "vhf_dsc_ch70"}, [(30e6, 50e6), (136e6, 174e6), (380e6, 512e6), (764e6, 776e6), (794e6, 824e6), (851e6, 869e6), (896e6, 902e6),
                                                        (929e6, 941e6)]),
-            ({"itron_ert", "lora_us915", "ism900_fhss_beacon_a", "zwave_908", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900"}, [(902e6, 928e6), (433e6, 435e6)]),
+            ({"itron_ert", "lora_us915", "ism900_fhss_beacon_a", "zwave_908", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", "neptune_r900", "itron_idm"}, [(902e6, 928e6), (433e6, 435e6)]),
             ({"fm_broadcast", "hd_radio_fm", "eas_same_afsk"}, [(76e6, 108e6)]),
             ({"eas_same_afsk", "noaa_weather_radio"}, [(162e6, 163e6)])]
 FAMILIES.append(({"meteor_m_lrpt"}, [(137e6, 138e6)]))
 # half of each is how far `off raster` moves an emission
 RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 25e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3, "p25_phase1_lsm": 12.5e3, "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 25e3, "mdc1200": 12.5e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "p25_phase2_tdma_outbound": 12.5e3, "flex": 25e3, "pocsag": 25e3, "vhf_dsc_ch70": 25e3,
           "bluetooth_le": 2e6, "ble_beacons_trackers": 2e6, "bluetooth_le_data": 2e6, "bluetooth_classic": 1e6, "dect": 1.728e6, "ieee802154_oqpsk": 5e6,
-          "lte_downlink": 100e3, "nr_fr1_dl": 1.44e6, "lora_us915": 200e3, "ism900_fhss_beacon_a": 361.816e3, "wisun_sun_fsk_900": 200e3, "landis_gyr_gridstream_900": 100e3, "uhf_rfid_gen2_reader_900": 500e3, "nordic_esb_2g4_gfsk": 1e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 10e6, "mode_s_adsb_1090": 1e6, "uat_978": 1e6,
+          "lte_downlink": 100e3, "nr_fr1_dl": 1.44e6, "lora_us915": 200e3, "ism900_fhss_beacon_a": 361.816e3, "wisun_sun_fsk_900": 200e3, "landis_gyr_gridstream_900": 100e3, "uhf_rfid_gen2_reader_900": 500e3, "nordic_esb_2g4_gfsk": 1e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 10e6, "neptune_r900": 131.072e3, "mode_s_adsb_1090": 1e6, "uat_978": 1e6,
           "dji_ocusync_link": 2e6, "dji_ocusync_uplink": 2e6, "dji_droneid_ocusync": 15e6, "dji_lightbridge_link": 10e6, "dji_lightbridge_uplink": 1e6, "drone_wifi_link": 20e6, "remote_id_wifi": 20e6,
           "wfb_broadcast_video": 20e6, "remote_id_astm_f3411": 2e6, "expresslrs_2g4": 1e6, "expresslrs_900": 0.6e6,
           "wifi_80211b_dsss": 5e6, **{w: 20e6 for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_80211b_dsss"}}
