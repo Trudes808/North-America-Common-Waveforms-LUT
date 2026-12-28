@@ -228,6 +228,19 @@ def test_too_short_to_read_is_verified():
     assert v.verified and not d.ok and d.fields["prns"] == [30] and d.integrity_bits == 0
 
 
+@pytest.mark.parametrize("cn0", [30, 38, 46])
+def test_an_oscillator_that_wanders_costs_no_words_and_no_level(cn0):
+    """A free-running receiver's phase drifts by tens of degrees a data bit (seen on public recordings, 2026-12-27): the bits are read all the same, and C/N0 is that of the noise."""
+    rng, n = np.random.default_rng(cn0), 4000
+    data = tx.words(rng, 8, 0)[: n // 20].astype(np.int8)
+    t = np.arange(n) * 1e-3
+    phase = 2 * np.pi * (1.5 * np.cos(2 * np.pi * 0.3 * t) + 0.02 * np.sin(2 * np.pi * 3 * t))
+    z = np.repeat(1 - 2.0 * data, 20) * np.exp(1j * phase) * math.sqrt(10 ** (cn0 / 10) * 1e-3) + noise_only(n, rng)
+    b, at, _, got = ca.bits_of(z)
+    assert at == 0 and abs(got - cn0) < 1.0
+    assert ca.words_together([(b, 0)])["passed"] >= 5
+
+
 def test_one_satellite_alone_in_four_seconds():
     x, truth = under_noise(np.random.default_rng(15), 2.8e6, 4.0, (38,), (17,), dopplers=(-3210.0,))
     src = Emission(source=SnippetSource(x, 2.8e6, FC), f_lo=FC - 1e6, f_hi=FC + 1e6)

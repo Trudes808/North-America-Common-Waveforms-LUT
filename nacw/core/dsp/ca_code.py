@@ -256,12 +256,16 @@ def bits_of(z: np.ndarray) -> tuple[np.ndarray, int, float, float]:
     o = int(e.argmax())
     far = [e[i] for i in range(BIT_MS) if min((i - o) % BIT_MS, (o - i) % BIT_MS) > 1]
     n = (len(z) - o) // BIT_MS
-    b = z[o: o + n * BIT_MS].reshape(n, BIT_MS).sum(axis=1)
+    B = z[o: o + n * BIT_MS].reshape(n, BIT_MS)
+    b = B.sum(axis=1)
     u = np.convolve(b ** 2 / np.maximum(np.abs(b), 1e-12), np.ones(7), mode="same")
     th = 0.5 * np.unwrap(np.angle(u))
     s = (b * np.exp(-1j * th))
-    a, v = float(np.mean(np.abs(s.real))), float(np.mean(s.imag ** 2))
-    cn0 = 10 * math.log10(max(a * a / max(2 * v, 1e-30) / (BIT_MS * 1e-3), 1e-3))
+    # C/N0 from inside the bits: the power of their sum against the sum of the powers. An oscillator's slow wander does not enter; the first and last ms may hold a piece of the next bit
+    I = B[:, 1:-1]
+    k, whole, parts = I.shape[1], float(np.mean(np.abs(I.sum(axis=1)) ** 2)), float(np.mean((np.abs(I) ** 2).sum(axis=1)))
+    noise = max((parts - whole / k) / (k - 1), 1e-30)
+    cn0 = 10 * math.log10(max((whole - k * noise) / k ** 2 / noise / 1e-3, 1e-3))
     return (s.real < 0).astype(np.int8), o, float(e[o] / max(max(far), 1e-30)), cn0
 
 
