@@ -224,7 +224,8 @@ HARD_FAST += [("atsc3_tv", "keyed train", 10.0, (107,)), ("atsc3_tv", "keyed tra
               ("sirius_xm_terrestrial", "frame without gaps", 10.0, (100, 159)), ("sirius_xm_terrestrial", "repeated band noise", 10.0, (40,)), ("sirius_xm_terrestrial", "stepped carrier", 10.0, (37,)),
               ("sirius_xm_terrestrial", "repeated band noise", 25.0, (145, 198)),
               ("sirius_xm", "repeated band noise", 10.0, (36,)), ("sirius_xm", "frame without gaps", 25.0, (11, 133)), ("sirius_xm", "repeated band noise", 25.0, (77, 118)),
-              ("nr_ul", "keyed train", 10.0, (103, 130)), ("nr_ul", "frame without gaps", 10.0, (78, 126, 163))]
+              ("nr_ul", "keyed train", 10.0, (103, 130)), ("nr_ul", "frame without gaps", 10.0, (78, 126, 163)),
+              ("noaa_weather_radio", "frame without gaps", 10.0, (0, 10, 38)), ("noaa_weather_radio", "stepped carrier", 10.0, (2, 19, 22)), ("noaa_weather_radio", "stepped carrier", 25.0, (94,)), ("noaa_weather_radio", "repeated band noise", 25.0, (26, 52, 67))]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
 FAMILY_FAST = [("vhf_dsc_ch70", "ais", (0, 1)), ("ais", "vhf_dsc_ch70", (0, 1)), ("vhf_dsc_ch70", "lmr_analog_nbfm", (0, 1, 2)), ("lmr_analog_nbfm", "vhf_dsc_ch70", (0, 1, 2)), ("vhf_dsc_ch70", "aprs_ax25_1200", (0, 1)),
