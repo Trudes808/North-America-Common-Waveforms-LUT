@@ -14,7 +14,7 @@ from nacw.core.wifi import half_clock_tx as htx
 from nacw.core.wifi import ofdm_verify, tx
 from nacw.stage2_verify.waveforms import dsrc_80211p as s2
 from nacw.stage2_verify.waveforms import public_safety_4940 as p2
-from nacw.synth.waveforms._base import add_noise, emission, on_power
+from nacw.synth.waveforms._base import add_noise, emission, on_power, resample_complex
 from tests._half_clock_foreign import FS as FS_WIDE
 from tests._half_clock_foreign import approach, cellular
 from tests._stages import foreign_case, noise_case
@@ -136,6 +136,15 @@ def test_20_mhz_frames_do_not_pass_the_first_repetition_test(wid, old, seed, snr
     with approach() as a:
         v = registry.verifier(wid).verify(emission(c))
     assert v.measurements["plateaus"] > 0 and not v.verified and not a["lag64"]
+
+
+@pytest.mark.parametrize("target,new,seed,snr,bw", [("nr_fr1_dl", "public_safety_4940", 507, 15, 18e6), ("nr_ul", "dsrc_80211p", 519, 30, 9e6)])
+def test_the_nearest_half_clock_frames_are_not_nr(target, new, seed, snr, bw):
+    """The nearest of 320 cases against the cellular ids: one block of an NR cell at 10^-2 (one never verifies), an NR uplink comb at 10^-0.1."""
+    c = foreign_case(target, new, np.random.default_rng(seed), snr)
+    c.iq, c.fs, c.bw_hz = resample_complex(c.iq, c.fs, FS_WIDE), FS_WIDE, bw
+    v = registry.verifier(target).verify(emission(c))
+    assert v.attempted and not v.verified and (v.log10_pfa or 0.0) > -3, v.evidence
 
 
 @pytest.mark.parametrize("wid", NEW)

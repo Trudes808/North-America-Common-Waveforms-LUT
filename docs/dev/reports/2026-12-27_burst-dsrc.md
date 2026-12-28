@@ -36,18 +36,58 @@ Sensitivity: SNR over the occupied 8.3 MHz while the frame is on, 300 octets a f
 
 Time per second of signal, one channel, one run each: verify 3.6 s at 20 MSps and 10.7 s at 100 MSps (the cut included), demodulate 0.9 s and 2.5 s.
 
-Neighbours, 25 dB, on the channel and 2.5 and 5 MHz off it, 30 cases a pair, each case repeated to at least 20 ms:
+### Neighbours, and how near they come
+Four tests stand between a plateau of the short training field and a counted frame: (1) the lag-64 correlation before synchronisation, 0.7 needed; (2) the same at the timing found, 0.7; (3) the
+share of the channel's energy within 16 taps ("compact"), 0.7; (4) L-SIG and SERVICE, 18 bits. Own frames give, at 5 / 7 / 10 / 15 / 25 dB (100 frames each), a median of 0.77 / 0.84 / 0.91 / 0.97 / 1.00
+on (2), and 0.84 at least on (3).
 
-| Direction | verified or confirmed | L-SIG decoded |
-|---|---|---|
-| 802.11a/g, n, ac, ax, be at 20 MHz taken as 10 MHz (either id) | 0 of 300 | 0, of about 15 500 short-training plateaus |
-| 10 MHz (either id) taken as 802.11a/g, n, ac, ax, be | 0 of 300 | 0; no plateau at all |
-| LTE uplink and downlink, NR uplink and downlink taken as 10 MHz (2 cases a pair) | 0 of 16 | 0 |
-| 10 MHz taken as LTE uplink, NR uplink, LTE downlink | 0 of 36 | not applicable |
+20 MHz Wi-Fi taken as 10 MHz, on the channel and 2.5 and 5 MHz off it, 60 cases per format and SNR range over the two ids; nothing reached test (2), so (3) and (4) never ran:
 
-The margin, on 802.11a/g frames: the first long-training test needs a lag-64 correlation of 0.7. A frame of the right clock gives 1.00. A 20 MHz frame searched at 10 MHz gives 0.36 in the
-median of 799 plateaus, but up to 0.93, so that test alone does not separate them; the timing and channel tests behind it do. A 10 MHz frame searched at 20 MHz gives no plateau at all. A
-5 MHz frame searched at 10 MHz gives at most 0.47.
+| Format | plateaus, 5-15 dB | largest on (1), 5-15 dB | plateaus, 20-30 dB | largest on (1), 20-30 dB |
+|---|---|---|---|---|
+| 802.11a/g | 2902 | 0.53 | 3731 | 0.57 |
+| n | 2145 | 0.46 | 2874 | 0.50 |
+| ac | 2446 | 0.43 | 3264 | 0.45 |
+| ax | 2198 | 0.57 | 2864 | 0.58 |
+| be | 2226 | 0.43 | 2904 | 0.50 |
+
+A separate run at 5-15 dB with 60 cases a format for each id (600 in all): none verified, none confirmed.
+
+**A correction.** The first version of this report gave 0.93 for a 20 MHz frame searched at 10 MHz. That came from the measuring script, which skipped the 10 MHz cut of the pipeline and
+brought the samples down by a transform with a square edge. The places above 0.7 looked at lie in the gaps just before a frame, where the ringing of that edge would lie (not proved). On
+the same 90 signals through the pipeline's cut no such place appears. A signal that did arrive that way got no further: 0.43 at most on the lesser of (2) and (3).
+
+LTE and NR taken as 10 MHz: carriers of 10 and 20 MHz from the library's own grids and modulators (`tests/_half_clock_foreign.py`), 5-30 dB, on the channel and 2.5 and 5 MHz off it, 20 cases
+for each id and width, 320 in all; none verified, none confirmed, no L-SIG decoded:
+
+| Source (80 cases) | plateaus | past (1) | largest on (2) | largest on (3) |
+|---|---|---|---|---|
+| LTE uplink | 455 | 222 | 0.85 | 0.53 |
+| NR uplink | 216 | 178 | 0.96 | 0.47 |
+| LTE downlink | 0 | 0 | - | - |
+| NR downlink | 3 | 0 | - | - |
+
+So the repetition tests do **not** keep the uplinks out; the compact channel does, with 0.53 against 0.7 at the nearest, and behind it stand the 18 bits of (4), which no foreign signal reached.
+
+10 MHz frames (either id) taken as something else:
+
+| Target | cases | verified | nearest |
+|---|---|---|---|
+| 802.11a/g, n, ac, ax, be at 5-15 dB | 200 | 0 | no plateau of the short training field |
+| LTE downlink, boxes of 9 and 18 MHz, 5-30 dB | 80 | 0 | log10 bound 0.0 (-4 verifies) |
+| LTE uplink, the same | 80 | 0 | 0.0 |
+| NR uplink, the same | 80 | 0 | -0.1 |
+| NR downlink, the same | 80 | 0 | -2.0 on one block, which never verifies; one strong block at most |
+
+The nearest cases of both tables are permanent fast tests (`tests/test_wf_dsrc_80211p.py`).
+
+### Why one frame above the lowest rate may verify alone
+The single-frame term is 2^-18 for each L-SIG decoded, doubled: 10^-5.1 for one, and 10^-4 is passed only while at most 13 are decoded in the search. A structured signal must first be decoded
+as an L-SIG at all, and of the signals above none was: 0 of 600 cases of 20 MHz Wi-Fi, 0 of 320 of LTE and NR, and 0 of 600 frames of 5 MHz spacing (3-15 dB). The one family that does get there is
+a later format at half clock, whose L-SIG is genuine; it always states the lowest rate, so it can enter this term only if its RATE is misread. Of 2400 such PPDUs (n, ac, ax, be, 3-15 dB)
+1820 had their L-SIG decoded, one was classed as non-HT, at the lowest rate, and none at another; none passed SERVICE. Zero in 1820 puts a misread RATE below 1.6 x 10^-3 a PPDU (95 %), and
+the 9 SERVICE bits behind it bring that below 3.2 x 10^-6, no worse than the 2^-18 = 3.8 x 10^-6 the term charges. Two things are assumed and not measured: that the SERVICE bits
+of a misread PPDU fall like coins, and that every later format keeps to the lowest RATE code (the standard's rule; a proprietary format need not). `wifi_ofdm_80211ag` does not use the argument and counts only the 9 SERVICE bits.
 
 File mode on two synthetic looks of 61.44 MSps, 0.25 s: 802.11a/g at 5865 MHz with DSRC at 5890 and 5910 MHz, and 4.9 GHz frames at 4950 and 4975 MHz. Every emission had confirmed boxes under
 its own name on its own channel, and no box had another's name.
@@ -66,6 +106,7 @@ Nobody is asked to drive, transmit or operate anything. Only counts, rates, leng
 ## Owed
 - The device tests, and the whole fast suite.
 - `lte_v2x_sidelink` against both ids, both directions (another branch).
+- The NR uplink's and LTE uplink's stage 3 was not run on its own in the last table for every row (it cannot confirm by design).
 - `wifi_ofdm_5mhz` against both ids, both directions. Only one direction ran here: frames of 5 MHz spacing from this package's transmitter are not taken.
 - `public_safety_4940.yaml` naming `wifi_ofdm_5mhz` once both are merged. That id's `centres()` offers only its 2.4 GHz channels below 5 GHz, so it needs the 4.9 GHz centres (4942.5 + 5 k MHz).
 - The generated tables (`US_WAVEFORM_MAP.md`, `UNVERIFIED.md`), not rebuilt here.
