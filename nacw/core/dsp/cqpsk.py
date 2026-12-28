@@ -57,7 +57,6 @@ def front(X, fs: float, rate: float, roll: float, reach_hz: float) -> tuple:
     b = fz / m
     win = xp.asarray(np.hanning(L).astype(np.float32))
     z2 = z * z
-    rows = xp.arange(B)
     # the pair of offset QPSK
     P = (xp.abs(F.fft(z2 * win, m, axis=2)) ** 2).sum(axis=1)
     k = np.arange(-int(2 * reach_hz / b), int(2 * reach_hz / b) + 1)
@@ -74,8 +73,27 @@ def front(X, fs: float, rate: float, roll: float, reach_hz: float) -> tuple:
         s = xp.round(f / df).astype(xp.int64)
         out.append(_cut(F, xp, S, nf, K, w, q, s)[:, : int(N / nf * K)])
         f0.append(to_host(s) * df)
-    del rows
     return tuple(out), K * df / rate, tuple(f0)
+
+
+def elsewhere(y, sps: float, rate: float, offset: bool):
+    """(B,) the strongest line of the symbol clock at any other rate from 0.6 to 1.4 times `rate`, over the one at `rate` (powers): well below 1 for a signal of that rate. Rows of another
+    rate agree with this one for some symbols at a time, which is enough for a test on short runs of symbols."""
+    xp = xp_of(y)
+    F = fft_of(y)
+    fs = sps * rate
+    L = min(int(SEG_S * fs), y.shape[1])
+    M = y.shape[1] // L
+    z = y[:, : M * L].reshape(y.shape[0], M, L)
+    z = z * z if offset else z.real ** 2 + z.imag ** 2
+    m = fft_len(2 * L)
+    P = (xp.abs(F.fft((z - z.mean(axis=2, keepdims=True)) * xp.asarray(np.hanning(L).astype(np.float32)), m, axis=2)) ** 2).sum(axis=1)
+    b = fs / m
+    k = np.arange(int(0.6 * rate / b), int(1.4 * rate / b))
+    up, down = P[:, xp.asarray(k)], P[:, xp.asarray(m - k)]
+    line = xp.minimum(up, down) if offset else up
+    own = np.abs(k * b - rate) <= 2.5 * fs / L                          # the window's lobe, and what is left of the carrier
+    return line[:, xp.asarray(~own)].max(axis=1) / xp.maximum(line[:, xp.asarray(own)].max(axis=1), 1e-30)
 
 
 def _at(y, at):
@@ -130,6 +148,7 @@ def symbols(y, sps: float, offset: bool) -> tuple:
     th = np.angle(to_host(v))
     if th.shape[1] > 1:                                                          # the phase's steps change little from one to the next
         d = np.unwrap(np.diff(th, axis=1), axis=1)
+        d -= 2 * np.pi * np.round(np.median(d, axis=1, keepdims=True) / (2 * np.pi))      # and are small: the carrier was found
         th = th[:, :1] + np.concatenate([np.zeros((B, 1)), np.cumsum(d, axis=1)], axis=1)
     x = (np.arange(n) - 0.5 * (BLOCK - 1)) / BLOCK                               # in blocks, straight lines between their middles, carried on at the ends
     i = np.clip(np.floor(x).astype(np.int64), 0, max(th.shape[1] - 2, 0))
@@ -140,4 +159,4 @@ def symbols(y, sps: float, offset: bool) -> tuple:
     return (a * r).real, (b * r).imag, 1.0 / (1.0 - slope / (2 * np.pi * h * BLOCK))
 
 
-__all__ = ["BLOCK", "SPS", "front", "symbols"]
+__all__ = ["BLOCK", "SPS", "elsewhere", "front", "symbols"]

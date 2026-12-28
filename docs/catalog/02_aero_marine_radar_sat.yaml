@@ -4350,7 +4350,8 @@ waveforms:
     name: "Meteor-M LRPT (Low Rate Picture Transmission), Meteor-M N2-3 and N2-4, 137 MHz"
     existing_entry: "variant lrpt of vhf_satellite_137"
     standards: ["CCSDS 131.0-B (TM synchronization and channel coding: ASM, K=7 r1/2 convolutional code, RS(255,223), pseudo-randomizer)",
-                "CCSDS 132.0-B (VCDU / AOS transfer frame) as used by Roscosmos LRPT", "No public Roscosmos ICD opened: constants below are from SatDump / meteor_decode"]
+                "CCSDS 132.0-B (VCDU / AOS transfer frame) as used by Roscosmos LRPT",
+                "CGMS 04 LRPT/AHRPT Global Specification 1.0 (1998): frame, randomiser, marker, code, interleaver, QPSK, root raised cosine 0.6, 72 kbit/s", "No public Roscosmos ICD opened: what CGMS 04 leaves open (offset QPSK, NRZ-M, the 0x27 marker) is from SatDump / meteor_decode and URSI GASS 2026 paper 0572"]
     regulation: {us: "47 CFR 2.106: 137-138 MHz METEOROLOGICAL-SATELLITE (space-to-Earth) (FCC-TABLE); receive-only in the US", ca: future, mx: future}
     bands_mhz: {us: [[137.05, 137.15], [137.85, 137.975]], ca: future, mx: future}
     channel:
@@ -4384,7 +4385,7 @@ waveforms:
         - {name: "Convolutionally encoded ASM, differential (NRZ-M) mode", value_hex: "0xFC4EF4FD0CC2DF89", bits: 64, position: "same", period_ms: 113.8}
         - {name: "80k mode interleaver sync marker", value_hex: "0x27", bits: 8,
            as_symbols: "one byte inserted every 80 coded bits (72 data bits + 8 marker bits)", position: "periodic in the raw coded stream", period_ms: 0.5}
-      matched_filter: "root raised cosine, alpha 0.6 (meteor_demod RRC_ALPHA) or 0.5 (SatDump pipelines), 72 or 80 ksym/s"
+      matched_filter: "root raised cosine, alpha 0.6 (CGMS 04 5.1.5.2; meteor_demod RRC_ALPHA; SatDump pipelines use 0.5), 72 or 80 ksym/s"
       known_structure: ["convolutional interleaver in 80k mode: 36 branches, branch delay 2048 symbols (SatDump deint.h / meteor_decode deinterleave.h)",
                         "VCDU primary header 6 bytes (version, spacecraft ID, VCID; imagery on VCID 5), 2-byte insert zone (encryption flag byte, key number), 2-byte M_PDU header (5 spare bits + 11-bit first-header pointer, 0x7FF = no header), 882 data bytes, 128 RS parity bytes",
                         "MSU-MR imagery in CCSDS space packets on APIDs 64-69 (three are active at a time), APID 70 = telemetry / time",
@@ -4411,8 +4412,8 @@ waveforms:
       - {url: "https://space.oscar.wmo.int/satellites/view/meteor_m_n2_3", supports: "N2-3 operational with limitations, LRPT 137.1 / 137.9 / 137.9125 MHz 150 kHz RHCP, HRPT 1700 MHz, DCS 401.9-402.5 MHz"}
       - {url: "https://space.oscar.wmo.int/satellites/view/meteor_m_n2_4", supports: "N2-4 operational (launched 2024-02-29), same frequencies"}
       - {url: "https://db.satnogs.org/satellite/57166/", supports: "N2-3 transmitters 72k / 80k LRPT, data reported 2026-12-19"}
-    unverified: ["which LRPT mode (72k QPSK, 72k OQPSK or 80k) each satellite uses in late 2026 (operator switches it)", "spectral_marks Doppler figure (computed)", "encryption byte semantics", "min_snr_db"]
-    notes: "The existing library variant says 'QPSK 72 ksym/s' only: add 80 ksym/s and OQPSK. The 64-bit encoded ASM 0xFCA2B63DB00D9794 is the bitwise complement of goestools' LRIT phase-0 word 0x035D49C24FF2686B, i.e. the same CCSDS code; a single 64-bit correlator family serves Meteor LRPT and (with NRZ-M) GOES HRIT."
+    unverified: ["which LRPT mode (72k QPSK, 72k OQPSK or 80k) each satellite uses in late 2026 (operator switches it)", "spectral_marks Doppler figure (computed)", "encryption byte semantics", "0x27 as the marker of the interleaved mode (CGMS 04 5.1.3 says TBD)"]
+    notes: "Conventional (not dual) basis of the Reed-Solomon symbols checked on 3,293 received frames of 2009 published at r00t.cz (all 13,172 words decode); 47 percent of them are frames of zeros. The existing library variant says 'QPSK 72 ksym/s' only: add 80 ksym/s and OQPSK. The 64-bit encoded ASM 0xFCA2B63DB00D9794 is the bitwise complement of goestools' LRIT phase-0 word 0x035D49C24FF2686B, i.e. the same CCSDS code; a single 64-bit correlator family serves Meteor LRPT and (with NRZ-M) GOES HRIT."
 
   # ====================================================================== GOES-R L-BAND BROADCASTS =========
   - id: goes_hrit

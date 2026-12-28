@@ -7,7 +7,9 @@ connection vector equals c2 through the first), in random bits a fair coin each 
 
     log10 Pfa = log10 H - 2 n (g / n - 1/2)^2 / ln 10,     H = 4 carriers x (QPSK: 2 orders of the axes; offset QPSK: 2 orders x 2 pairings) x 2 senses = 48
 
-(the sense: one axis inverted turns every equation round). 20 ms at 10 dB give 10^-600. The bound is against bits that are not coded. Two things it does not cover are refused:
+(the sense: one axis inverted turns every equation round). 20 ms at 10 dB give 10^-600. The bound is against bits that are not coded. Three things it does not cover are refused:
+  * the same code at another rate: symbols taken at 72,000 a second agree with those of 70,000 or 80,000 for runs that hold whole equations. The line of the symbol clock is sought from
+    0.6 to 1.4 times the rate; one elsewhere of OTHER_CLOCK times the power is refused, and over more than a frame a clock CLOCK off.
   * bits that repeat: a carrier, a tone or an idle pattern obeys many equations. The downlink is randomised, so its symbols are balanced and unlike themselves at lags of 1 to 64; a
     correlation above LIKE is refused.
   * another link with this code at this rate (it is a common one): a look long enough for two markers in which the code is read with few errors and no marker stands is refused. In a
@@ -40,6 +42,8 @@ WAYS = {"QPSK": ((0, 1, 0), (1, 0, 0)), "OQPSK": ((0, 1, 0), (1, 0, 0), (0, 1, 1
 HYPOTHESES = 2 * CARRIERS * sum(len(w) for w in WAYS.values())
 LAGS = 64
 LIKE = 0.3                          # correlation of an axis with itself or the other: randomised bits over 1,400 symbols stay below 0.13
+OTHER_CLOCK = 4.0                   # 15 ms of the downlink at 2 dB stay below 3.3, 20 ms below 2.0; the same frames at 57.6 to 80 thousand symbols/s that pass the code reach 9.6 and more
+CLOCK = 300e-6
 FRAME_BITS = 8 * ccsds.FRAME
 MARKER_ERRORS = 2                   # of 32 bits
 FEW_ERRORS = 0.05                   # coded bits wrong below which the decoder reads without error
@@ -132,25 +136,27 @@ class MeteorLrptVerifier(Verifier):
         for mode, y, f in zip(("QPSK", "OQPSK"), copies, f0):
             I, Q, k = cqpsk.symbols(y, sps, mode == "OQPSK")
             read[mode] = (I, Q)
-            k = to_host(k)
+            k, other = to_host(k), to_host(cqpsk.elsewhere(y, sps, RATE, mode == "OQPSK"))
             hard = ((I < 0).astype(xp.uint8), (Q < 0).astype(xp.uint8))
             for a, b, late in WAYS[mode]:
                 pair = (hard[0][:, 1:], hard[1][:, :-1]) if late else hard
                 v = ccsds.parity(pair[a], pair[b])
                 n = int(v.shape[1])
                 for r, g in enumerate(to_host(v.sum(axis=1, dtype=xp.int64)).tolist()):
-                    tried[r].append((max(g, n - g), g < n - g, n, mode, a, b, late, float(f[r]), float(k[r])))
+                    tried[r].append((max(g, n - g), g < n - g, n, mode, a, b, late, float(f[r]), float(k[r]), float(other[r])))
         return [self._one(max(t, key=lambda q: q[0] / q[2]), {m: (x[0][r], x[1][r]) for m, x in read.items()}) for r, t in enumerate(tried)]
 
     def _one(self, best, read):
-        good, turned, n, mode, a, b, late, f0, clock = best
+        good, turned, n, mode, a, b, late, f0, clock, other = best
         xp = xp_of(read[mode][0])
         lp = log10_chance(good, n)
         wrong = 0.5 * (1 - max(2 * good / n - 1, 0.0) ** 0.1)
-        meas = {"carrier_offset_hz": round(f0), "modulation": mode, "code_right": round(good / n, 3), "coded_bit_errors": round(wrong, 3)}
+        meas = {"carrier_offset_hz": round(f0), "modulation": mode, "code_right": round(good / n, 3), "coded_bit_errors": round(wrong, 3), "other_clock": round(other, 3)}
         said = f"{mode} at 72 ksym/s: {good} of {n} equations of the K = 7 code right"
         if lp > VERIFY_MAX_LOG10_PFA:
             return self.result(lp if lp < 0 else None, score=good / n, evidence=said, measurements=meas)
+        if other > OTHER_CLOCK or n > FRAME_BITS and abs(clock - 1) > CLOCK:
+            return self.result(None, score=good / n, evidence=said + f", but its symbol clock is another (line elsewhere {other:.1f} times the one at 72 kHz, clock off by {1e6 * (clock - 1):.0f} ppm)", measurements=meas)
         I, Q = read[mode]
         ax = (I[1:], Q[:-1]) if late else (I, Q)
         like = likeness(xp.stack([xp.where(v < 0, -1.0, 1.0).astype(xp.float32) for v in (ax[0], ax[1])]))

@@ -62,6 +62,7 @@ HOW_PIECE = "piece of an emitter"
 RASTER = {"fm_broadcast": (200e3, 87.9e6), "atsc_tv": None, "atsc3_tv": None, "noaa_weather_radio": (25e3, 162.4e6)}
 PEAKS = ("p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "dmr", "nxdn", "ysf_c4fm", "dstar", "aprs_ax25_1200", "ais", "lmr_analog_nbfm", "flex", "pocsag", "acars_vhf",
          "vdl2_136975", "air_band_voice")
+PEAKS += ("meteor_m_lrpt",)
 RIDERS = ("mdc1200",)          # bursts inside another waveform's transmissions: searched on the narrow peaks too, and what they are found on is searched on (file mode)
 AIR_HZ = (118.0e6, 25e3)      # the raster of the air band: a narrow peak there asks for its channel, whatever line in it made the peak (wave 3D)
 AIR = ("acars_vhf", "vdl2_136975", "air_band_voice")
@@ -77,6 +78,7 @@ BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv":
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "mode_s_adsb_1090": 2.6e6,
         "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
 CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6, "atsc3_tv": 5.8e6}      # the box width handed to the stages (else BAND)
+BAND["meteor_m_lrpt"] = 124e3   # 115 kHz, and 4 kHz of Doppler shift to either side
 FM_PEAK_DB = 0.0              # an FM channel is searched where it is no weaker than both neighbours 200 kHz away
 FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger may be that station's, in its skirts: the programmes decide
 FM_PROGRAMME_S = 1.0          # over this much of the recording (the live loop's last window)
