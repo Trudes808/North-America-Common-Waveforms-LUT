@@ -16,7 +16,7 @@ What keeps other signals out. Each bin of a block is divided by the median of th
 neighbour's skirt weighs no more than the noise beside it. Each correlation is divided by its own energy (the mean over code phases is then 1, exactly, for any
 input), and a cell of a block exceeds r with probability e^-r. Over M blocks these add up to a gamma variable of M degrees when the blocks are independent, as noise is; an interferer that
 repeats (a clock, a comb, periodic noise) gives the same chance value in every block. How much the blocks have in common is measured: the sum's variance over all codes and code
-phases of a Doppler bin is the sum of the squared eigenvalues of the blocks' correlation, M for independent blocks and M^2 for equal ones. Of all correlations with that variance
+phases of a Doppler bin, in units of one block's own, is the sum of the squared eigenvalues of the blocks' correlation: M for independent blocks and M^2 for equal ones. Of all correlations with that variance
 the one that is the same between any two blocks (`common`) has the largest eigenvalue, 1 + (M - 1) common, and so the longest tail; that tail is taken, in closed form (log10_tail).
 
 NumPy or CuPy, whichever owns the array."""
@@ -153,7 +153,7 @@ def acquire(x, rate: float, prns: tuple[int, ...], coherent_ms: int, span_hz: fl
     C2 = xp.abs(C) ** 2
     slip = (d / (T * 1e-3)) / L1_HZ + (RATE / rate - 1.0)            # how much faster than its nominal rate the code runs
     P, nd = len(prns), len(d) - 1
-    S = xp.zeros((P, 2 * nd, PER_MS), dtype=xp.float32)
+    S, squares = xp.zeros((P, 2 * nd, PER_MS), dtype=xp.float32), xp.zeros(2 * nd, dtype=xp.float64)
     step = nd if on_gpu(x) else 4                                    # (the host: one pass of the transforms stays in its cache)
     kx, Cc = xp.asarray(k, dtype=xp.float32), xp.conj(C)[:, None, :]
     for a in range(0, nd, step):
@@ -172,8 +172,10 @@ def acquire(x, rate: float, prns: tuple[int, ...], coherent_ms: int, span_hz: fl
                 sq += y.imag * y.imag
                 sq *= g
                 S[:, at: 2 * b: 2] += sq
+                squares[at: 2 * b: 2] += xp.einsum("pdt,pdt->d", sq, sq) / (P * PER_MS)
     var = to_host(S.var(axis=2, dtype=xp.float64).mean(axis=0))                                    # (the mean is M in every row, exactly)
-    common = np.sqrt(np.clip((var - M) / max(M * (M - 1), 1), 0.0, 1.0))
+    one = np.clip(to_host(squares) / M - 1.0, 1e-9, 1.0)              # the variance of one block: 1 for random phases, less for what is even over the code phases (a pulse, a leaking line)
+    common = np.sqrt(np.clip((var / one - M) / max(M * (M - 1), 1), 0.0, 1.0))
     j, top = to_host(S.argmax(axis=2)), to_host(S.max(axis=2)).astype(float)
     lp = log10_tail(M, common[None, :], top)
     b = lp.argmin(axis=1)

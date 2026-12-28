@@ -127,14 +127,14 @@ def test_noise_shares_nothing_between_blocks_and_repetition_everything():
     assert float(ca.log10_tail(10, 0.0, 60.0)) < -10      # what the same sum would have been worth in noise
 
 
-@pytest.mark.parametrize("kind", ["carrier", "comb", "pulses", "sweep every ms", "1.023 Mchip/s at random"])
+@pytest.mark.parametrize("kind", ["carrier", "comb", "pulses", "sweep every ms", "1.023 Mchip/s at random", "carrier without noise"])
 def test_what_is_not_a_code_is_not_taken(kind):
     fs, rng = 2.8e6, np.random.default_rng(8)
-    t = np.arange(int(0.1 * fs)) / fs
+    t = np.arange(int((0.301 if kind == "carrier without noise" else 0.1) * fs)) / fs
     x = {"carrier": lambda: 100 * np.exp(2j * np.pi * 12345.6 * t), "comb": lambda: 30 * sum(np.exp(2j * np.pi * (1e5 * k * t + rng.random())) for k in range(-9, 10)),
          "pulses": lambda: 100.0 * (np.arange(len(t)) % 280 < 3), "sweep every ms": lambda: 30 * np.exp(2j * np.pi * (-1e6 * (t % 1e-3) + 1e9 * (t % 1e-3) ** 2)),
-         "1.023 Mchip/s at random": lambda: 10 * np.exp(0.5j * np.pi * rng.integers(0, 4, 200000))[(t * 1.023e6).astype(int)]}[kind]()
-    s = s2.search((x + noise_only(len(t), rng)).astype(np.complex64), fs, looks_ms=(100,))
+         "carrier without noise": lambda: 1e4 * np.exp(2j * np.pi * 4321 * t), "1.023 Mchip/s at random": lambda: 10 * np.exp(0.5j * np.pi * rng.integers(0, 4, 200000))[(t * 1.023e6).astype(int)]}[kind]()
+    s = s2.search((x + noise_only(len(t), rng) * (kind != "carrier without noise")).astype(np.complex64), fs, looks_ms=(100, 300) if kind == "carrier without noise" else (100,))
     assert not s["found"], (kind, s["best"])
 
 
