@@ -109,6 +109,19 @@ def test_a_newcomer_on_a_held_channel_of_a_merged_box_is_found(tmp_path, library
     assert live.stats["emit_relisted"] == 1 and live.stats["spot_new"] == 0 and len(live.ledger) == 4
 
 
+@pytest.mark.parametrize("box,parts", [((156.50e6, 156.55e6), True), ((155.9e6, 157.1e6), True), ((155.9e6, 157.1e6), False)])
+def test_a_call_on_channel_70_is_waited_for(tmp_path, library, box, parts):
+    """Half a second of a call in two of a look covers nothing: a box over the channel, a second late here, asks for it once the call is over, whatever its width. Noise under the
+    box is searched every half second at most and named nothing."""
+    fc = 158.0e6
+    p = recording(tmp_path, "dsc", fc, [("vhf_dsc_ch70", 156.525e6, 16e3)] if parts else [], dur=2.4)
+    live = live_run(capture(p, fc, [(*box, 50)], dur=2.4), library, loops=1)
+    got = held(live, "vhf_dsc_ch70")
+    assert [(e.level, round(e.fc / 1e6, 2)) for e in got] == ([(Level.CONFIRMED, 156.53)] if parts else [])
+    s, = live._ebands["scene"].spots["vhf_dsc_ch70"]
+    assert abs(s.fc - 156.525e6) < 1 and 1 <= s.n <= 3
+
+
 @pytest.mark.parametrize("fc,box,parts", [(95.0e6, (93.5e6, 96.5e6), []), (853.0e6, (851.2e6, 854.8e6), []),
                                           (95.0e6, (93.5e6, 96.5e6), [("flat", 95.0e6, 2.4e6)]), (853.0e6, (851.5e6, 854.5e6), [("flat", 853.0e6, 2.4e6)]),
                                           (1952.5e6, (1949.5e6, 1955.5e6), [("flat", 1952.5e6, 4.5e6)])])
