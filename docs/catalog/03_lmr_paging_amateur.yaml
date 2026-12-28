@@ -2057,10 +2057,10 @@ waveforms:
 
   - id: packet_9600_g3ruh
     name: "9600 bps packet radio: G3RUH direct-FSK AX.25 (scrambled NRZI) and IL2P, on 2 m / 1.25 m / 70 cm"
-    existing_entry: null
-    standards: ["G3RUH 9600 baud modem (AMSAT, 1995 design article; not opened)", "AX.25 v2.2 framing", "IL2P (Improved Layer 2 Protocol, as implemented in direwolf / NinoTNC)"]
+    existing_entry: "variant packet_9600 of amateur_70cm and of amateur_2m"
+    standards: ["J. Miller G3RUH, 9600 Baud Packet Radio Modem Design (AMSAT article 109)", "AX.25 v2.2 framing", "IL2P (Improved Layer 2 Protocol, as implemented in direwolf / NinoTNC)"]
     regulation: {us: "47 CFR 97.307(f)(5) on 2 m (<= 19.6 kbaud, 20 kHz) and 97.307(f)(6) on 1.25 m 222-225 MHz and 70 cm (<= 56 kbaud, 100 kHz)", ca: future, mx: future}
-    bands_mhz: {us: [[144.9, 145.1], [223.52, 223.64], [430.0, 450.0]], ca: future, mx: future}
+    bands_mhz: {us: [[144.9, 145.1], [145.8, 146.0], [223.52, 223.64], [430.0, 450.0]], ca: future, mx: future}
     channel: {raster_khz: null, bandwidth_khz: [16.0, 25.0], notes: "local packet / node / BBS and Winlink channels; amateur CubeSat 9600 bps downlinks at 435-438 MHz use the same modulation but belong to the satellite family"}
     prevalence: {us: rare, ca: future, mx: future, note: "A few packet networks, Winlink RMS gateways and emergency-communications groups; the modulation is far more often heard from CubeSats passing overhead."}
     us_sites: [tower_site, outdoor_urban, outdoor_suburban, outdoor_rural, indoor_home]
@@ -2068,7 +2068,7 @@ waveforms:
     rx_level: moderate
     us_activity: "bursty on demand (BBS / node traffic, Winlink sessions), quiet most of the time"
     lut:
-      modulation: "direct-FM baseband FSK (2-level, filtered) at 9600 baud of NRZI data scrambled by a self-synchronising x^17+x^12+1 scrambler; IL2P frames use the same 2-level FSK without the G3RUH scrambler"
+      modulation: "direct-FM baseband FSK (2-level; pulse flat to 3300 Hz, 6 dB down at 4800 Hz, nothing past 6300 Hz) at 9600 baud of NRZI data scrambled by a self-synchronising x^17+x^12+1 scrambler; IL2P frames use the same 2-level FSK without the G3RUH scrambler"
       symbol_rate_hz: 9600
       bit_rate_bps: 9600
       deviation_hz: [3000]
@@ -2096,11 +2096,14 @@ waveforms:
       complexity: low
     references_impl: ["https://github.com/wb2osz/direwolf (src/demod_9600.c, demod_9600.h, il2p_*.c)", "https://github.com/EliasOenal/multimon-ng (demod_fsk96.c)"]
     sources:
+      - {url: "https://www.amsat.org/amsat/articles/g3ruh/109.html", supports: "polynomial 1 + X^12 + X^17; +-3 kHz deviation (one source), RF spectrum 20 kHz wide at -60 dB; pulse shape; 6 kHz receive filter"}
+      - {url: "https://web.tapr.org/meetings/DCC_2020/DCC_2020_Proceedings_25MB.pdf", supports: "G3RUH 9600 is NRZI (differentially) encoded, IL2P is not"}
+      - {url: "https://www.ax25.net/AX25.2.2-Jul%2098-2.pdf", supports: "flag 3.1, bit stuffing 3.6, check 3.7, bit order 3.8, least frame 136 bits 3.9, flags as fill 3.11, address field 3.12, N1 of 256 octets 6.7.2.1"}
       - {url: "https://github.com/wb2osz/direwolf (src/demod_9600.h, demod_9600.c, hdlc_rec.c, il2p.h)", supports: "descramble(): out = in ^ (state >> 16) ^ (state >> 11), i.e. taps 17 and 12; scrambling used for AX.25 and not for IL2P; IL2P_PREAMBLE 0x55, IL2P_SYNC_WORD 0xF15E48, header 13 + 2 parity, max payload 1023, 5 blocks, 16 parity symbols"}
       - {url: "https://github.com/EliasOenal/multimon-ng (demod_fsk96.c)", supports: "descrambler taps 0x20000 / 0x01000 / 0x00001 (shifts 17, 12, 0)"}
       - {url: "https://en.wikipedia.org/wiki/AX.25", supports: "9600 baud G3RUH FSK used on VHF / UHF"}
       - {url: "https://www.ecfr.gov/api/versioner/v1/full/2026-12-17/title-47.xml?part=97", supports: "97.307(f)(5) and (f)(6) symbol-rate and bandwidth limits; 97.305(c) bands"}
-    unverified: ["deviation_hz", "emission_designator", "bands (local channel choice)", "prevalence", "min_snr_db"]
+    unverified: ["emission_designator", "bands (local channel choice)", "prevalence", "min_snr_db"]
     notes: "VARA FM (proprietary Winlink modem, audio OFDM-like) also runs on 2 m / 70 cm FM channels: see hf_winlink_digital."
 
   - id: dstar

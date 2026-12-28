@@ -116,7 +116,7 @@ def flag_runs(bits, line, count) -> list:
 
 def search(X, fs: float) -> tuple:
     """(stretches, [frames of each stretch], [flag runs of each stretch], bit places searched per stretch). A frame as in aprs_ax25_1200; a run: {t0, t1, flags}."""
-    a = nbfm.nbfm_rows(X, fs, min_s=MIN_S, half_hz=HALF_HZ, audio_hz=AUDIO_HZ)
+    a = nbfm.nbfm_rows(X, fs, min_s=MIN_S, half_hz=HALF_HZ, audio_hz=AUDIO_HZ, grow_s=nbfm.TRACK_S)
     S = len(a)
     frames, runs = [[] for _ in range(S)], [[] for _ in range(S)]
     if not S:
@@ -186,7 +186,7 @@ class G3ruhVerifier(Verifier):
                    "best single event, repeats are not multiplied; polarity cancels in the descrambler")
     sources = ("J. Miller G3RUH, 9600 Baud Packet Radio Modem Design (AMSAT)", "AX.25 Link Access Protocol 2.2, 3.1 to 3.12")
     evidence_form = "events"
-    extent = Extent(STANDARD, 13.6e3, "Carson: 2 x (3.0 kHz deviation + 3.8 kHz, where the article's pulse is still within 3 dB)",
+    extent = Extent(STANDARD, 15.6e3, "Carson: 2 x (3.0 kHz deviation + 4.8 kHz, half the bit rate)",
                     NOT_STATED, "frames and flags are placed; the key-up delay before them has no fixed length")
     occupied_hz = OCCUPIED_HZ
     rows_native = True

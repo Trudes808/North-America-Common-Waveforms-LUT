@@ -61,7 +61,8 @@ def stretches(p: np.ndarray, thr: float, min_n: int, gap_n: int) -> list[tuple[i
     return [(a, b) for a, b in out if b - a >= min_n]
 
 
-def nbfm_rows(X, fs: float, min_s: float = 0.1, gap_s: float = 0.04, half_hz: float = HALF_HZ, audio_hz: float = AUDIO_HZ) -> NbfmRows:
+def nbfm_rows(X, fs: float, min_s: float = 0.1, gap_s: float = 0.04, half_hz: float = HALF_HZ, audio_hz: float = AUDIO_HZ, grow_s: float = 0.0) -> NbfmRows:
+    """grow_s: the audio is kept this much beyond both ends of a stretch as the power track places it (in steps of TRACK_S; what is left of a row past its last whole step is lost else)."""
     xp = xp_of(X)
     B, N = X.shape
     F = fft_of(X)
@@ -116,6 +117,9 @@ def nbfm_rows(X, fs: float, min_s: float = 0.1, gap_s: float = 0.04, half_hz: fl
     i = xp.arange(n - 1)[None, :]
     on = (i >= xp.asarray(a0)[:, None]) & (i < xp.asarray(a1 - 1)[:, None])
     dc = xp.where(on, d, 0).sum(axis=1, dtype=xp.float64) / xp.maximum(on.sum(axis=1), 1)
+    if grow_s:
+        a0, a1 = np.maximum(a0 - int(round(grow_s * fy)), 0), np.minimum(a1 + int(round(grow_s * fy)), n)
+        on = (i >= xp.asarray(a0)[:, None]) & (i < xp.asarray(a1 - 1)[:, None])
     d = xp.where(on, d - dc[:, None].astype(xp.float32), 0).astype(xp.float32)
     # the audio: 0 to audio_hz, at 8/3 of it
     nf = fft_len(n)

@@ -494,7 +494,7 @@ From [`03_lmr_paging_amateur.yaml`](03_lmr_paging_amateur.yaml): 280 unconfirmed
 - `olivia_mfsk` (wave 4, rare): bands_mhz exact channel centres (community convention); emission_designator
 - `freedv_hf` (wave 4, rare): US activity frequencies (14.236, 7.177, 3.625 MHz are commonly quoted, not confirmed); emission_designator
 - `tetra` (wave 4, rare): emission_designator
-- `packet_9600_g3ruh` (wave 4, rare): deviation_hz; emission_designator; bands (local channel choice)
+- `packet_9600_g3ruh` (wave 4, rare): emission_designator; bands (local channel choice)
 - `motorola_smartnet_3600` (wave 4, rare): deviation_hz; emission_designator; channel.bandwidth_khz; sub-audible rate 150 bps
 - `amateur_atv` (wave 4, rare): NTSC timing constants (standard values, not re-opened); digital ATV symbol rates and bandwidths; emission_designator
 - `ltr_standard` (wave 4, rare): deviation_hz
