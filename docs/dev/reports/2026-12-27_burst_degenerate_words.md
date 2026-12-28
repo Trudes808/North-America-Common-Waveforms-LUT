@@ -72,14 +72,18 @@ repeated (`test_which_checks_hold_for_nothing`; octet checks at every length tri
 ## 2. What was sent
 All at 30 dB over the id's band, each piece at the id's own rate and at most its transmitter's length (2 M samples).
 
-| class | what | must not reach | COUNT_HEAD |
-|---|---|---|---|
-| GENERIC | 8 kinds at the id's rates and deviation | verified | COUNT_GENERIC |
-| KEYED | its own modulator, every bit zeros / ones / 01 / 0x0F (40 ids; the other 15 have no signal of their own without their training: listed with the reason) | verified | COUNT_KEYED |
-| BEHIND | its own sync word, then zeros / ones / 01 / 0x0F / constant but for one bit in 41; on the line, and before the scrambler where there is one (51 ids) | confirmed | COUNT_BEHIND |
-| REPEATED | one good frame again and again (11 ids with a short check) | confirmed | COUNT_REPEATED |
+| class | what | must not reach | signals | candidate | verified | confirmed |
+|---|---|---|---|---|---|---|
+| GENERIC | 8 kinds at the id's rates and deviation | verified | 927 | 925 | 2 | 0 |
+| KEYED | its own modulator, every bit zeros / ones / 01 / 0x0F (40 ids; the other 15 have no signal of their own without their training: listed with the reason) | verified | 319 | 318 | 1 | 0 |
+| BEHIND | its own sync word, then zeros / ones / 01 / 0x0F / constant but for one bit in 41; on the line, and before the scrambler where there is one (51 ids) | confirmed | 768 | 311 | 457 (its own sync word) | 0 (after the fixes) |
+| REPEATED | one good frame again and again (11 ids with a short check) | confirmed | 13 | 0 | 4 | 9 |
 
-RESULT_LINES
+The two GENERIC ones: `atsc3_tv` on frames of 0x0F at 768 kbit/s, bound 10^-5.1; `noaa_weather_radio` on a square wave of 1050 Hz, 10^-5.0. The KEYED one: `hd_radio_fm`, 0x0F, 10^-17.4. The nine
+REPEATED ones are in section 4 (a defect's case stops at its first seed, so the 11 ids gave 13 signals). Every verifier ran on every signal (none skipped as too short), none raised.
+GENERIC was counted before the fixes of section 3. Before them BEHIND confirmed on `dmr` (zeros, nearly ones), `p25_phase1_lsm` (zeros) and `wisun_sun_fsk_900` (zeros).
+
+The quick set runs QUICK; `-m "slow or not slow"` adds the other patterns of the 15 wide-band ids.
 
 ## 3. Fixed
 | id | what it did | the line | its own tests |
@@ -107,5 +111,13 @@ RESULT_LINES
 ## 5. What this does not show
 - NumPy only; no recording was run, so the cost of the three fixes on real traffic is not measured (they refuse words, they tune nothing).
 - Bits are degenerate, levels and timing are the test transmitter's. Clipped, saturated or zero-filled captures are only touched by "silence with a step".
+- On 14 ids no BEHIND signal verified, because their signature already asks for content (`acars_vhf`, `ais`, `aprs_ax25_1200`, `ble_beacons_trackers`, `bluetooth_le_data`, `fm_broadcast`,
+  `p25_phase2_tdma_outbound`, `uhf_rfid_gen2_reader_900`, `wifi_awdl_apple`, `wifi_direct_nan`, `wifi_ht_80211n`, `wifi_vht_80211ac`, `wifi_he_80211ax`, `wifi_eht_80211be`). There the signals show that
+  nothing confirms, not that the check was reached; for the check itself the word table of section 1 is the evidence.
 - `dmr`: a clean 20-bit code word at the slot type's place in repeated foreign content (2^-12) still counts in every burst.
 - `fm_broadcast`, `nxdn`, `p25_phase2`: read, not in REPEATED: one RDS group (40 bits) or one NXDN frame confirms or stays weak by its own rule.
+
+## 6. Runs
+NumPy engine, one process each. This file: 306 BEHIND passed (26 min on a busy machine); KEYED, REPEATED and the bare checks 163 passed, 10 expected failures (9 min). The ids changed: their own
+test files with `tests/test_joint_payload_g1.py` and `_g3.py`, 90 passed, 2 skipped; the quick negative, box-negative, tight-box, own-evidence, registry, round-trip and row tests with
+`-k "dmr or p25_phase1 or wisun or registry"`, 92 passed. The full quick suite, the slow negative sets, the device engine and the recordings are owed.
