@@ -1,0 +1,171 @@
+"""LRPT downlink of the Meteor-M weather satellites (137.1 and 137.9 MHz), signature: QPSK or offset QPSK of 72,000 symbols/s whose two axes are the two outputs of the CCSDS
+convolutional code, and in what that code carries the attached sync marker every 1024 bytes.
+
+Stage-2 verifier (conventions in nacw/stage2_verify/base.py); core/dsp/cqpsk.py reads the symbols, core/fec/ccsds.py holds the coding.
+A frame lasts 113.8 ms, longer than a short look; the code is there in every symbol. Its two outputs obey one parity equation of ten bits at every step (c1 through the second
+connection vector equals c2 through the first), in random bits a fair coin each time and all of them independent. So with g of n equations right the bound is Hoeffding's:
+
+    log10 Pfa = log10 H - 2 n (g / n - 1/2)^2 / ln 10,     H = 4 carriers x (QPSK: 2 orders of the axes; offset QPSK: 2 orders x 2 pairings) x 2 senses = 48
+
+(the sense: one axis inverted turns every equation round). 20 ms at 10 dB give 10^-600. The bound is against bits that are not coded. Two things it does not cover are refused:
+  * bits that repeat: a carrier, a tone or an idle pattern obeys many equations. The downlink is randomised, so its symbols are balanced and unlike themselves at lags of 1 to 64; a
+    correlation above LIKE is refused.
+  * another link with this code at this rate (it is a common one): a look long enough for two markers in which the code is read with few errors and no marker stands is refused. In a
+    shorter look the code, the rate and the band are the evidence, and `markers` says 0.
+The mode at 80,000 symbols/s, which interleaves the coded bits over 16 s, is not read.
+Sources: CGMS 04, LRPT/AHRPT Global Specification 1.0 (1998): 3 (VCDU-ID), 4.5-4.8 (Reed-Solomon depth 4, randomiser, marker 1ACFFC1D, frame of 8192 bits, 72 kbit/s), 5.1.1 (code), 5.1.5
+(QPSK, Gray mapping, root raised cosine 0.6); CCSDS 131.0-B-5 3.3, 4.3, 9.3, 10.4; WMO OSCAR (137.1, 137.9, 137.9125 MHz, 150 kHz); URSI GASS 2026 paper 0572 (offset QPSK and NRZ-M of the
+satellites in use).
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from ...core.backend import to_host, xp_of
+from ...core.dsp import cqpsk
+from ...core.extent import STANDARD, STRETCH, Extent
+from ...core.fec import ccsds
+from ..base import VERIFY_MAX_LOG10_PFA, Verifier
+
+WAVEFORM_ID = "meteor_m_lrpt"
+RATE = 72e3
+ROLL = 0.6
+OCCUPIED_HZ = RATE * (1 + ROLL)
+REACH_HZ = 5000.0                   # 3.4 kHz of Doppler shift, the rest for the receiver's oscillator or the box
+CHANNELS = (137.1e6, 137.9e6, 137.9125e6)
+CARRIERS = len(CHANNELS) + 1        # the box's own centre where it holds none of them
+WAYS = {"QPSK": ((0, 1, 0), (1, 0, 0)), "OQPSK": ((0, 1, 0), (1, 0, 0), (0, 1, 1), (1, 0, 1))}      # (axis of c1, axis of c2, the in-phase axis one symbol later)
+HYPOTHESES = 2 * CARRIERS * sum(len(w) for w in WAYS.values())
+LAGS = 64
+LIKE = 0.3                          # correlation of an axis with itself or the other: randomised bits over 1,400 symbols stay below 0.13
+FRAME_BITS = 8 * ccsds.FRAME
+MARKER_ERRORS = 2                   # of 32 bits
+FEW_ERRORS = 0.05                   # coded bits wrong below which the decoder reads without error
+
+
+def carriers(fc: float, bw: float) -> list:
+    """Channels that a box holds or touches; its own centre where it holds none."""
+    got = [c for c in CHANNELS[:2] if abs(c - fc) <= 0.5 * bw + REACH_HZ]
+    if abs(fc - CHANNELS[2]) < 4e3:                     # drawn on the third, 12.5 kHz from the second
+        got = [CHANNELS[2]]
+    return got or [fc]
+
+
+def likeness(a) -> float:
+    """The largest correlation of two rows of +-1 (2, n) with themselves at lags of 1 to LAGS, with each other, and with a constant."""
+    xp = xp_of(a)
+    n = a.shape[1]
+    v = [abs(float(x)) for x in to_host(a.mean(axis=1))]
+    r = [xp.abs((a[:, :-k] * a[:, k:]).mean(axis=1)).max() for k in range(1, min(LAGS, n // 2) + 1)]
+    r += [xp.abs((a[0, k:] * a[1, : n - k]).mean()) for k in range(9)] + [xp.abs((a[1, k:] * a[0, : n - k]).mean()) for k in range(1, 9)]
+    return max(v + [float(to_host(xp.stack(r).max()))])
+
+
+def log10_chance(good: float, n: int) -> float:
+    """Hoeffding's bound for one side, over everything tried."""
+    return min(0.0, math.log10(HYPOTHESES) - 2 * n * (good / n - 0.5) ** 2 / math.log(10)) if n > 0 else 0.0
+
+
+def markers(bits) -> tuple:
+    """((first place modulo a frame, sense, differential), places) of the frame grid with most markers in decoded bits (n,); (None, []) without one."""
+    xp = xp_of(bits)
+    best: tuple = (None, [])
+    for diff in (0, 1):
+        u = bits[1:] ^ bits[:-1] if diff else bits
+        n = int(u.shape[0]) - 31
+        if n < 1:
+            break
+        wrong = xp.zeros(n, dtype=xp.uint8)
+        for j in range(32):
+            wrong += u[j: j + n] ^ (ccsds.MARKER >> (31 - j) & 1)
+        for sense in ((0,) if diff else (0, 1)):                      # the differential code reads the same either way up
+            hit = to_host(xp.nonzero((wrong >= 32 - MARKER_ERRORS) if sense else (wrong <= MARKER_ERRORS))[0])
+            for p in np.unique(hit % FRAME_BITS).tolist():
+                at = hit[hit % FRAME_BITS == p].tolist()
+                if len(at) > len(best[1]):
+                    best = ((p, sense, diff), at)
+    return best
+
+
+class MeteorLrptVerifier(Verifier):
+    """The convolutional code in every symbol, the marker once a frame."""
+
+    waveform_id = WAVEFORM_ID
+    name = "Meteor-M LRPT downlink, 72,000 symbols/s"
+    bandwidth_hz = 150e3
+    oversample = 2.0
+    centre_rule = "box"                                                       # (centres: the channels in it)
+    min_snr_db = 0.0
+    min_duration_s = 0.01
+    signature = "QPSK or offset QPSK at 72,000 symbols/s whose axes obey the parity of the rate-1/2 K = 7 code (171, 133) at every symbol, with the marker 1ACFFC1D every 8192 bits of it"
+    false_alarm = "Hoeffding's bound on fair coins, one a symbol, over 48 hypotheses (carriers, modulation, order and pairing of the axes, sense); symbols that repeat are refused"
+    sources = ("CGMS 04 LRPT/AHRPT Global Specification 1.0, 3, 4.5-4.8, 5.1", "CCSDS 131.0-B-5 3.3, 4.3, 9.3, 10.4", "WMO OSCAR (channels, 150 kHz)", "URSI GASS 2026 paper 0572 (offset QPSK, NRZ-M)")
+    evidence_form = "window"
+    extent = Extent(STANDARD, OCCUPIED_HZ, "72,000 symbols/s x (1 + 0.6), CGMS 04 5.1.5", STRETCH, "sent without a pause through a pass")
+    occupied_hz = OCCUPIED_HZ
+    all_channels = True
+    rows_native = True
+    row_bytes_factor = 24.0
+
+    def centres(self, em, cand=None):
+        return carriers(em.fc, em.bw)
+
+    def verify_rows(self, X, fs, rows):
+        from ...core.ble.rows import by_length, stack_rows
+        out = [None] * len(rows)
+        for n, ids in by_length(rows, X).items():
+            for i, r in zip(ids, self._many(stack_rows(X, ids, n), fs)):
+                out[i] = r
+        return out
+
+    def verify_iq(self, iq, fs, fc):
+        return self._many(iq[None, :], fs)[0]
+
+    def _many(self, X, fs):
+        xp = xp_of(X)
+        B = X.shape[0]
+        copies, sps, f0 = cqpsk.front(X, fs, RATE, ROLL, REACH_HZ)
+        tried: list = [[] for _ in range(B)]
+        read = {}
+        for mode, y, f in zip(("QPSK", "OQPSK"), copies, f0):
+            I, Q, k = cqpsk.symbols(y, sps, mode == "OQPSK")
+            read[mode] = (I, Q)
+            k = to_host(k)
+            hard = ((I < 0).astype(xp.uint8), (Q < 0).astype(xp.uint8))
+            for a, b, late in WAYS[mode]:
+                pair = (hard[0][:, 1:], hard[1][:, :-1]) if late else hard
+                v = ccsds.parity(pair[a], pair[b])
+                n = int(v.shape[1])
+                for r, g in enumerate(to_host(v.sum(axis=1, dtype=xp.int64)).tolist()):
+                    tried[r].append((max(g, n - g), g < n - g, n, mode, a, b, late, float(f[r]), float(k[r])))
+        return [self._one(max(t, key=lambda q: q[0] / q[2]), {m: (x[0][r], x[1][r]) for m, x in read.items()}) for r, t in enumerate(tried)]
+
+    def _one(self, best, read):
+        good, turned, n, mode, a, b, late, f0, clock = best
+        xp = xp_of(read[mode][0])
+        lp = log10_chance(good, n)
+        wrong = 0.5 * (1 - max(2 * good / n - 1, 0.0) ** 0.1)
+        meas = {"carrier_offset_hz": round(f0), "modulation": mode, "code_right": round(good / n, 3), "coded_bit_errors": round(wrong, 3)}
+        said = f"{mode} at 72 ksym/s: {good} of {n} equations of the K = 7 code right"
+        if lp > VERIFY_MAX_LOG10_PFA:
+            return self.result(lp if lp < 0 else None, score=good / n, evidence=said, measurements=meas)
+        I, Q = read[mode]
+        ax = (I[1:], Q[:-1]) if late else (I, Q)
+        like = likeness(xp.stack([xp.where(v < 0, -1.0, 1.0).astype(xp.float32) for v in (ax[0], ax[1])]))
+        if like > LIKE:
+            return self.result(None, score=good / n, evidence=said + f", but its symbols repeat (correlation {like:.2f}): a carrier, a tone or an idle pattern", measurements=meas)
+        soft = xp.stack([-ax[a] if turned else ax[a], ax[b]], axis=-1)
+        soft = (soft / xp.maximum(xp.abs(soft).mean(), 1e-30)).astype(xp.float32)
+        bits = ccsds.decode(soft[None])[0]
+        grid, at = markers(bits)
+        due = (len(bits) - 32) // FRAME_BITS                               # at least so many stand in the look, wherever it begins
+        meas.update(symbol_rate_hz=round(RATE * clock, 1), markers=len(at), markers_due=due)
+        if due >= 2 and 2 * len(at) < due and wrong < FEW_ERRORS:
+            return self.result(None, score=good / n, evidence=said + f", but {len(at)} markers where {due} are due: another link with this code", measurements=meas)
+        return self.result(lp, score=good / n, evidence=said + f", {len(at)} sync markers on one frame grid ({due} due), log10 Pfa {lp:.0f}", measurements=meas,
+                           handoff={"_bits": bits, "_grid": grid, "_at": at, "_measured": dict(meas)})
+
+
+VERIFIER = MeteorLrptVerifier()
