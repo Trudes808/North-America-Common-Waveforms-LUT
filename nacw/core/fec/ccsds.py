@@ -6,7 +6,7 @@ Reed-Solomon (255,223) in four interleaved words. For many rows on NumPy or CuPy
     data, errs = rs_words(cvcdu)             # (P, 4, 255) words of (P, 1020) bytes, derandomised; symbols corrected per word, -1: no word of the code
 
 Sources, CCSDS 131.0-B-5: 3.3 the code (connection vectors 1111001 and 1011011), 4.3 the Reed-Solomon code (F(x) = x^8 + x^7 + x^2 + x + 1, roots alpha^(11 j) for j = 112 .. 143),
-8.3 / 9.3 the marker 1ACFFC1D, 10.4 the randomiser x^8 + x^7 + x^5 + x^3 + 1 of 255 bits. The standard sends its Reed-Solomon symbols in the dual basis; this module takes the
+9.3.1 the marker 1ACFFC1D, 10.4.2 the randomiser x^8 + x^7 + x^5 + x^3 + 1 of 255 bits. The standard sends its Reed-Solomon symbols in the dual basis; this module takes the
 conventional one, which is what the downlink in question sends (docs/dev/reports/2026-12-27_burst-meteor-lrpt.md: checked on received frames).
 
 The library's batched decoder (rs_batch) has roots at successive powers of the generator x of its field. alpha^11 is a generator too: written in its own powers the field is the same,

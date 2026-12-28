@@ -7,7 +7,7 @@ connection vector equals c2 through the first), in random bits a fair coin each 
 
     log10 Pfa = log10 H - 2 n (g / n - 1/2)^2 / ln 10,     H = 4 carriers x (QPSK: 2 orders of the axes; offset QPSK: 2 orders x 2 pairings) x 2 senses = 48
 
-(the sense: one axis inverted turns every equation round). 20 ms at 10 dB give 10^-600. The bound is against bits that are not coded. Four things it does not cover are refused:
+(the sense: one axis inverted turns every equation round). 20 ms at 10 dB give 10^-30 to 10^-250. The bound is against bits that are not coded. Four things it does not cover are refused:
   * structure that favours the equations a little: over a long look 52 % right would do for the bound. At least RIGHT of them must be.
   * the same code at another rate: symbols taken at 72,000 a second agree with those of 70,000 or 80,000 for runs that hold whole equations. The line of the symbol clock is sought from
     0.6 to 1.4 times the rate; one elsewhere of OTHER_CLOCK times the power is refused, and over more than a frame a clock CLOCK off.
