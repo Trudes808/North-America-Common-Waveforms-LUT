@@ -111,7 +111,7 @@ The Bell 202 sonde of universities and field campaigns; the iMet-1-RS before it 
 - **Integrity**: 16 bits a packet, tried once, net of the choice. One packet is 16 bits and does not confirm; two are 32.
 - **Constants**: a packet whose contents are a constant (or all but two octets of one) is refused although its CRC is right. Repeated packets full of 0x01 still verify, because a packet seems to begin at every octet; they
   count 0 bits.
-- **Looks**: LOOKS_IMET
+- **Looks**: 20 to 30 ms and 0.25 s: nothing (of 200 and 40); 0.5 s: 7 of 40 verified and confirmed; 1.0 s: 29 of 40; 1.5 s: 40 of 40. A pair of packets takes 270 to 480 ms and there is one a second. Noise alone, 88 s: no hit. NumPy: 7 ms to verify and 2 ms to demodulate a second of signal, under load
 - **Received** (60 s): a GPS packet and a PTUX packet right behind it every second, the carrier on throughout; 119 of 119 checks right, no framing bit wrong. With noise added to 10 s of it, all 19 packets pass at 8 dB, 13 at
   7 dB, 11 at 6 dB; it verifies down to 3 dB.
 - **Transmitter**, of 40, verified / confirmed: 12 dB 40 / 39, 10 dB 40 / 36, 8 dB 40 / 31, 7 dB 40 / 21, 6 dB 38 / 6, 5 dB 32 / 0.
