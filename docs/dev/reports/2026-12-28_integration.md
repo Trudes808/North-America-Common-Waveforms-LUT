@@ -101,7 +101,7 @@ To be re-pinned, by reading the branches (no run behind it unless a failing test
 | **the head's code, `4c18a57`** (repairs and `main` in; only this log changed after it) | **4961 passed, 573 skipped, 15663 deselected, 14 warnings in 4046.48s (1:07:26)** |
 
 For comparison `main` `41b92a3`: 3,049 passed, 426 skipped. 99 waveform ids are registered. No pinned test of the fast suite fails; the pins of the slow and data tests were not run. The three wall-clock tests known as unreliable passed in every run.
-The suite takes 51 to 90 minutes on one core now; the longest single test is 179 s, and `galileo_e1_os` alone costs 104 s in the noise cases.
+The last tree took 67 and 86 minutes on one core (wave 3J alone 51); the longest single test is 179 s, and `galileo_e1_os` alone costs 104 s in the noise cases.
 
 ## Edits beyond a merge
 
