@@ -4,8 +4,8 @@ discriminator's output; the voice band is neither read nor returned. The number 
 Two separate things are measured of each transmission:
 
   * what it is (`ctcss_hz`, `dcs`), a parameter of the channel. Against ANOTHER steady line or ANOTHER repeated word this is worth little: a line somewhere in 60 to 260 Hz falls
-    within TONE_TOL of one of the 51 tones in two cases of five, 1.3 bits; and the 104 codes in either polarity at any of the 23 places are 4,784 of the 2^23 words, 10.8 bits,
-    less those for the timings tried: 7 to 9 bits (`dcs_net_bits`), however often the word comes back. Repeats of one word are one word.
+    within TONE_TOL of one of the 51 tones in two cases of five, 1.3 bits; and the 104 codes at any of the 23 places are 2,392 of the 2^23 words, 11.8 bits (inverted, each of them is another
+    of the 104, so polarity adds none and cannot be told), less those for the timings and rates tried: 7 to 9 bits (`dcs_net_bits`), however often the word comes back. Repeats of one word are one word.
   * what does not make it (`log10_p`), the bound of the second look (stage2_verify/waveforms/lmr_analog_nbfm.py): noise, the residue of speech, a carrier that drifts. None of them
     holds a line, or repeats itself after 171.1 ms.
       tone   the transmission in pieces of SEG_S side by side. In each the strongest line of 60 to 262 Hz lies within SEG_HZ + TONE_TOL of the tone, and its phase within SEG_RAD of
@@ -18,7 +18,7 @@ Two separate things are measured of each transmission:
 Sources: ETSI TS 103 236 V1.1.1: 4.1 and table 1 (tones), 4.2 and table 2 (word: nine code bits, least significant first, fixed bits 12 to 10 = 100, eleven check bits of the
 (23,12) Golay code; 134.4 bit/s, a 1 is a positive shift), 6.1.3 (+-0.75 %), table 3 (300 to 500 Hz of deviation at 12.5 kHz, 400 to 800 Hz at 25 kHz). TIA-603 through the public overview
 at repeater-builder.com (tech-info/ctcss/ctcss-overview.html): 12 % of the deviation, 500 Hz to 1 kHz in amateur sets, 134.4 +-0.4 bit/s, turn-off code of 0.2 s of alternating
-bits at twice the rate = a 134.4 Hz square wave; 118.8 and 179.9 Hz are the tones that hum opens. The 51 tones: catalogue record `ctcss` (ETSI's 38 and 13 that radios add); the 104 codes: the
+bits at twice the rate = a 134.4 Hz square wave; 118.8 and 179.9 Hz are the tones that hum opens. The 51 tones: catalogue record `ctcss` (ETSI's 39 and 12 that radios add); the 104 codes: the
 83 standard ones and the 21 that radios add.
 """
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """Analogue land-mobile FM voice, stage 3: there is nothing to prove, speech carries no check, and this waveform stops at VERIFIED by design. What is read is the channel's
 squelch signalling: the CTCSS tone, or that a DCS code is sent (nacw/core/dsp/subaudible.py), with what they were measured on. Neither confirms: a listed tone is worth 1 bit against another
 steady line, a code word 7 to 9 against another repeated word, however often it repeats (24 confirm), and no word but the listed ones passes (all zeros or ones do not). The tone's frequency is a
-parameter of the channel and returned; the number of a DCS code is not, only that there is one: its polarity cannot be told without the number either, for most words are one code upright and another inverted. Voice inversion leaves no mark that could be read, so "clear" is not claimed. No audio is returned or kept. `ok` is never True.
+parameter of the channel and returned; the number of a DCS code is not, only that there is one. Its polarity cannot be told: every listed word is one code upright and another inverted. Voice inversion leaves no mark that could be read, so "clear" is not claimed. No audio is returned or kept. `ok` is never True.
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ class LmrAnalogNbfm(Demodulator):
     integrity = "none: analogue speech carries no check; a DCS word is worth 7 to 9 bits net however often it repeats, a CTCSS tone 1"
     open_fields = ("carrier_offset_hz", "transmissions", "keyed_s", "deviation_p99_hz", "verified_by", "ctcss_hz", "dcs", "dcs_turn_off", "sub_audible")
     encryption = "not signalled: an inverted (scrambled) voice carries no indicator; the audio is not kept"
-    sources = s2.VERIFIER.sources + ("ETSI TS 103 236 table 2 (DCS)",)
+    sources = s2.VERIFIER.sources + ("ETSI TS 103 236 V1.1.1, tables 1 and 2",)
     evidence_form = "events"
     rows_native = True
     row_bytes_factor = s2.VERIFIER.row_bytes_factor

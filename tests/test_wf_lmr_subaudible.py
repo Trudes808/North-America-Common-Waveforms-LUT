@@ -143,6 +143,7 @@ def test_carriers_without_signalling(source):
 def test_words_that_are_none():
     """All zeros, all ones, and words with a valid check but no listed code (0 0 0 with its fixed bits) do not pass; words drawn at random pass about as rarely as dcs_net_bits says."""
     words = sa._words()
+    assert len(words) == 104 * 23 and all((1 << 23) - 1 - w in words for w in words)          # inverted, every listed word is another listed one: no polarity to report
     assert 0 not in words and (1 << 23) - 1 not in words
     zero_code = "".join(map(str, sa.dcs_word(0)))
     rng = np.random.default_rng(0)
