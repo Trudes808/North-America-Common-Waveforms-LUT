@@ -111,7 +111,7 @@ def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         rows_bits = info["_bits"]
         n_win = int(info["n21"]) + int(info["n24"])
     d.fields["carrier_offset_hz"] = round(fe.f_off)
-    pkts, passed = [], []
+    pkts, passed, keys = [], [], []
     for h in hits:
         b = np.asarray(rows_bits[h["row"]], dtype=np.uint8)
         if h["inv"]:
@@ -130,11 +130,14 @@ def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
         if r:
             r["chip_rate_hz"] = h["chip_rate_hz"]
             r["inverted"] = h["inv"]
+            keys.append(hash(b[p: p + (s2.SCM_BITS if h["kind"] == "SCM" else s2.SCMPLUS_BITS)].tobytes()))
             pkts.append(r)
             passed.append(h)
     n = len(pkts)
     d.n_ok = n
     d.events = s2.hit_events(fe, passed, fc, kind="packet", bits=16.0)
+    for e, k in zip(d.events, keys):
+        e.group = k                                    # of the packet's bits, in memory only: pipeline.images tells a receiver's product of a packet by it
     for e, h in zip(d.events, passed):                 # the joint form: the sync term of the hit the check passed at
         e.log10_p = s2.SYNC_LOG10_P[h["kind"]]
         e.stats["check_tries"] = CHECK_TRIES[h["kind"]]

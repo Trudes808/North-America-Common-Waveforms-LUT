@@ -432,8 +432,9 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
                     if e is not None:
                         mine.append(e)
                 del cuts, ys, vs
-        near = float(getattr(ver, "same_within_hz", 0.0))      # a wide signal answers on neighbouring channels of its raster too: the best one stands
-        for e in mine if not near else sorted(mine, key=lambda e: e.log10_pfa):
+        near = float(getattr(ver, "same_within_hz", 0.0))      # a wide signal answers on neighbouring channels of its raster too: the best one stands,
+        # which is the one of the higher level, and of one level the one of the better bound
+        for e in mine if not near else sorted(mine, key=lambda e: (-int(e.level), e.log10_pfa)):
             if near and any(k.waveform == w and abs(k.fc - e.fc) < near for k in out):
                 continue
             out.append(e)

@@ -28,6 +28,23 @@ place is asked too (`VerifyResult.places`): what is an image there is one whatev
 Where only cut-outs of the band were delivered (ARGUS's frequency-mode snippets) the source answers `compare` itself, from the two cut-outs at the mirrored
 places (integrations.argus.mirror: the same statistic); a place whose mirrored side was not delivered has no answer (`missing`).
 
+A second relative, the products of a strong message (audit of 2026-12-28; `find_products`). A front end that clips, or mixes strong emissions with one another, puts a
+message on frequencies where nobody sends, and it decodes there. Such a place is not the mirrored one, so the question is put to two finds of one waveform that
+overlap in time: is it one signal, and is the second much weaker?
+
+  * One signal: by the frames where both passed their check and the waveform's events are keyed by the frame's bits (KEYED; the key is compared in memory and
+    never written) and began together; else by the recording: y_b conj(y_a), of the two bands' samples, is one line (`line_share`) for SAME_SIGNAL of the power or
+    more. Clean products have 0.9 and more, two on-off keyed messages of their own that begin together 0.53 at most, frequency or phase keyed ones 0.42. A frame of
+    a keyed waveform that did not pass (a product near the noise) is asked for SAME_FRAME, and only where the two began together. A
+    waveform with a strong carrier (ACARS, an RFID reader) shows a line whatever it says, and has no answer (CARRIER). Nor have the waveforms that are on all the
+    time (emitters.ALWAYS): the carriers of one site send the same reference signals on purpose.
+  * Much weaker: MARGIN_DB, as an image. Clipping gives less than that: a hard limiter's product of order m is 20 log10 |m| dB down (-3: 9.5 dB, measured 10.3 to 37.7
+    from hard to slight clipping). So at the places where clipping of the two arms puts the message itself, fc + m (f - fc) for m = -3, 5, -7, 9 folded into the band,
+    that is the margin (`margin_at`). Everywhere else one frame at like power on two channels stays two finds: some senders do that.
+
+Alone, a clipped message decodes at such a place only when it is keyed on and off (phase and frequency keying are multiplied by m); mixed with two other strong
+carriers any waveform does, at f + a - b. The strongest find is the message; its evidence names the products (`note`).
+
 What becomes of a copy: its events leave the pool, the emitters and the tracks that rest on them (`clean`, `settle_again`), so no box, track or
 identity counts them; a box they fill gets the best guess `~receiver_image` (how = "receiver artefact"), its evidence says of what and by how many dB.
 The spectra are made on the arrays of the recording's backend, all finds of one transform length together; four sums a find come back.
@@ -37,7 +54,7 @@ from __future__ import annotations
 import math
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -53,6 +70,11 @@ TOL_WIDTH, TOL_HZ = 0.4, 0.4e6    # how far two finds may be from one place, or 
 MIN_OVERLAP = 0.5             # ... and how much of the shorter one's time they share
 MIN_FFT, MAX_FFT, PLACES = 1024, 1 << 20, 4        # one transform holds a packet; an emission that goes on is asked at four places
 BATCH_SAMPLES = 1 << 24
+SAME_SIGNAL, CARRIER = 0.7, 0.6    # line_share of two finds that are one signal; more of the message's own power in one line than this: no answer
+SAME_FRAME = 0.5              # ... of two finds of a KEYED waveform that began together, one of which did not pass its check
+ORDERS, LIMITER_DB = (-3, 5, -7, 9), 1.0           # what clipping of each arm makes of a tone; so much less than a hard limiter's level is allowed for
+SAME_START_S = 1e-4           # two finds of one frame begin together (27 of 27: within 36 us, a chip of the slowest)
+KEYED = ("neptune_r900", "itron_idm", "itron_ert")      # Event.group of a frame that passed its check is a key of the frame's bits
 ENTRY = "receiver_image"      # the record of the label
 
 
@@ -63,6 +85,7 @@ class Find:
     waveform: str
     e: Event
     listed: bool = True             # False: a place a search asks about, no find of it
+    key: object = field(default=None, repr=False)       # what it said, where its check passed (KEYED); in memory only
 
     @property
     def fc(self) -> float:
@@ -75,7 +98,8 @@ class Find:
 
 @dataclass
 class Copy:
-    """A find that is a copy of another one: the receiver's image of it ("image") or the same samples at the other end of the band ("edge")."""
+    """A find that is a copy of another one: the receiver's image of it ("image"), the same samples at the other end of the band ("edge"), or
+    what clipping or mixing made of it ("product")."""
 
     waveform: str
     t0: float
@@ -103,6 +127,9 @@ class Copy:
         if self.kind == "edge":
             return (f"the edge of the band: the same samples as the {self.waveform} emission at {self.of_hz / 1e6:.2f} MHz, which carries the label; the "
                     "recording cannot say which of the two frequencies is right")
+        if self.kind == "product":
+            return (f"a product of the receiver (clipping or mixing), no second emitter: the same signal as the {self.waveform} emission at {self.of_hz / 1e6:.3f} MHz at the "
+                    f"same instant, {(self.fc - self.of_hz) / 1e6:+.3f} MHz from it, {self.db:.1f} dB weaker")
         sense = "" if self.reversed is None else ", its spectrum reversed" if self.reversed else ", its spectrum not reversed"
         what = f"the {self.waveform} emission" if self.twin else "what lies"
         return (f"the receiver's image of {what} at {self.of_hz / 1e6:.2f} MHz at the same instant, mirrored about the tuned "
@@ -116,21 +143,23 @@ def tolerance(width: float) -> float:
 # ------------------------------------------------------------------------------------------------ pairs of finds
 def finds_of(results) -> list[Find]:
     """Every event of (waveform, verifier's result, demodulator's result), each place in time and frequency once per waveform."""
-    seen, out = set(), []
+    seen, out = {}, []
     for w, *rs in results:
         for r in rs:
             for e in (r.events or []) if r is not None else []:
                 k = (w, round(e.t0, 5), round(e.t1, 5), round(e.fc / 1e4))
                 if k not in seen and e.t1 > e.t0 and e.f_hi > e.f_lo:
-                    seen.add(k)
-                    out.append(Find(w, e))
+                    seen[k] = Find(w, e)
+                    out.append(seen[k])
+                if k in seen and w in KEYED and e.bits > 0 and e.group is not None:
+                    seen[k].key = e.group                     # (stage 2 lists the frame first, stage 3 says that it passed)
     for w, *rs in results:                                 # ... and the places a search names without counting what it found there
         for r in rs:
             for e in getattr(r, "places", None) or []:
                 k = (w, round(e.t0, 5), round(e.t1, 5), round(e.fc / 1e4))
                 if k not in seen and e.t1 > e.t0 and e.f_hi > e.f_lo:
-                    seen.add(k)
-                    out.append(Find(w, e, False))
+                    seen[k] = Find(w, e, False)
+                    out.append(seen[k])
     return out
 
 
@@ -274,6 +303,121 @@ def find_images(iq, results, asked: dict | None = None) -> list[Copy]:
         copies[hi] = (0.0, 1.0)
         e = finds[hi].e
         out.append(Copy(finds[hi].waveform, e.t0, e.t1, e.f_lo, e.f_hi, e.window, finds[lo].fc, fc, "edge"))
+    return out + find_products(iq, [f for i, f in enumerate(finds) if f.listed and i not in copies])
+
+
+# ------------------------------------------------------------------------------------------------ products of the receiver: one signal at two places
+def line_share(iq, pairs: list[tuple[float, float, float, float, float]]) -> list[tuple[float, float | None] | None]:
+    """For (t0, t1, offset a, offset b, width): (the power at fc + b over that at fc + a in dB, the share of the power at either place that is the other's
+    signal moved in frequency, mirrored or not). y_b conj(y_a), of the two bands' samples, is one line when b is a at another carrier: its share is
+    |line|^2 / (sum |y_a|^2 sum |y_b|^2), 1 for a clean copy, one over the number of symbols for two keyed messages of their own. No share (None) where the
+    stronger one is mostly a carrier, which is a line beside any other; None alone where the recording does not hold the time or the band."""
+    from .artefacts import arrays_of, held
+    xp = arrays_of(iq)
+    out: list = [None] * len(pairs)
+    groups: dict[tuple, list] = defaultdict(list)
+    for i, (t0, t1, a, b, w) in enumerate(pairs):
+        s, n = int(math.ceil(t0 * iq.rate)), int((t1 - t0) * iq.rate)
+        if n >= 64 and held(iq, s, n) and max(abs(a), abs(b)) + 0.5 * w <= 0.5 * iq.rate:
+            nfft = bs.padded_nfft(n, MIN_FFT, MAX_FFT)
+            starts, m = bs.places(s, n, nfft, PLACES)
+            groups[nfft, max(4, int(w / iq.rate * nfft))] += [(i, q, m) for q in starts]
+    got: dict[int, list] = defaultdict(list)
+    carrier: dict[int, float] = {}
+    for (nfft, k), rows in sorted(groups.items()):
+        step = 1 if xp is np else max(1, BATCH_SAMPLES // nfft)
+        size = 1 << math.ceil(math.log2(2 * k))                               # (both bands' samples at twice their rate: their product has twice the width)
+        for q in range(0, len(rows), step):
+            here = rows[q: q + step]
+            X = bs.transform(bs._windowed(iq.read_rows([r[1] for r in here], [r[2] for r in here], nfft, xp), [r[2] for r in here], xp), xp)
+            at = [[int(round(pairs[i][c] / iq.rate * nfft - 0.5 * k)) for i, _, _ in here] for c in (2, 3)]
+            ya, yb = (bs.fft_of(X).ifft(xp.concatenate([X[xp.arange(len(here))[:, None], (xp.asarray(np.array(a))[:, None] + xp.arange(k)[None, :]) % nfft],
+                                                        xp.zeros((len(here), size - k), dtype=X.dtype)], axis=1), axis=-1) for a in at)
+            pa, pb = ((y.real.astype(xp.float64) ** 2 + y.imag.astype(xp.float64) ** 2).sum(axis=1) for y in (ya, yb))
+            top = [bs.power(bs.fft_of(X).fft(yb * y, n=2 * size, axis=-1)).max(axis=1) for y in (ya.conj(), ya)]
+            own = bs.power(bs.fft_of(X).fft(xp.where((pa > pb)[:, None], ya, yb), n=2 * size, axis=-1)).max(axis=1)
+            sums = to_host(xp.stack([pa, pb, *top, own]))
+            for n, (i, _, m) in enumerate(here):
+                carrier[i] = size * m / nfft * 2 / 3               # a line alone under the Hann window: (sum h)^2 / (N sum h^2) = 2/3
+                got[i].append(sums[:, n])
+    for i, v in got.items():
+        a, b = (float(sum(x[k] for x in v)) for k in (0, 1))
+        if a > 0 and b > 0:
+            c = max(sum(math.sqrt(float(x[k])) for x in v) for k in (2, 3))   # each place by itself: the two carriers need not keep step
+            line = sum(float(x[4]) for x in v) / (carrier[i] * max(a, b))
+            out[i] = (10 * math.log10(b / a), min(1.0, c * c / (a * b)) if line <= CARRIER else None)
+    return out
+
+
+def margin_at(a: float, b: float, rate: float, width: float) -> float:
+    """How much weaker a product at offset b from the tuned frequency is at least than its message at offset a."""
+    for m in ORDERS:
+        d = b - m * a
+        if abs(d - rate * round(d / rate)) <= tolerance(width):
+            return min(MARGIN_DB, 20 * math.log10(abs(m)) - LIMITER_DB)
+    return MARGIN_DB
+
+
+def _together(finds: list[Find]) -> list[tuple[int, int]]:
+    """(i, j), once each, of finds of one waveform that overlap in time (MIN_OVERLAP of the shorter) a width or more apart."""
+    by: dict[str, list[int]] = defaultdict(list)
+    for i, f in enumerate(finds):
+        by[f.waveform].append(i)
+    out = []
+    for ids in by.values():
+        ids.sort(key=lambda i: finds[i].e.t0)
+        live: list[int] = []
+        for i in ids:
+            a = finds[i]
+            live = [j for j in live if finds[j].e.t1 > a.e.t0]
+            out += [(j, i) for j in live if abs(finds[j].fc - a.fc) >= min(finds[j].width, a.width)
+                    and min(a.e.t1, finds[j].e.t1) - a.e.t0 >= MIN_OVERLAP * min(a.e.t1 - a.e.t0, finds[j].e.t1 - finds[j].e.t0)]
+            live.append(i)
+    return out
+
+
+def find_products(iq, finds: list[Find]) -> list[Copy]:
+    """The finds that are a stronger find's product in the receiver (module docstring)."""
+    from .emitters import ALWAYS
+    fc, rate = float(iq.fc), float(iq.rate)
+    keyed, asked = [], defaultdict(list)
+    for i, j in _together(finds):
+        a, b = finds[i], finds[j]
+        if a.key is not None and b.key is not None:
+            if a.key == b.key and abs(a.e.t0 - b.e.t0) <= SAME_START_S:
+                keyed.append((i, j))                           # (two frames that passed and differ are two messages)
+        elif a.waveform not in ALWAYS and (a.waveform not in KEYED or abs(a.e.t0 - b.e.t0) <= SAME_START_S):
+            w = max(min(a.width, b.width), 1.0)
+            asked[a.waveform, *sorted((round(a.fc / w), round(b.fc / w)))].append((i, j))
+
+    def ask(pairs, whole):
+        out = []
+        for i, j in pairs:
+            a, b = finds[i], finds[j]
+            t0, t1, w = max(a.e.t0, b.e.t0), min(a.e.t1, b.e.t1), min(a.width, b.width)
+            out.append((t0, t1 if whole else min(t1, t0 + max(FIRST_BT / w, FIRST_S)), a.fc - fc, b.fc - fc, w))
+        return [(p, q[2:], m) for p, q, m in zip(pairs, out, line_share(iq, out)) if m is not None and abs(m[0]) >= margin_at(*(q[2:4] if m[0] < 0 else q[3:1:-1]), rate, q[4])]
+    now, later = [], {}
+    for c, ps in asked.items():                               # a pair of channels with long frames is asked FEW times, and every time where one of these was a product
+        w = min(finds[ps[0][0]].width, finds[ps[0][1]].width)
+        some = ps if FIRST_BT / w <= LONG_S or len(ps) <= FEW else [ps[int(n)] for n in np.linspace(0, len(ps) - 1, FEW)]
+        now += [(c, p) for p in some]
+        later[c] = [p for p in ps if p not in set(some)] if len(some) < len(ps) else []
+    of_pair = {p: c for c, p in now}
+
+    def good(got):
+        return [x for x in got if x[2][1] is not None and x[2][1] >= (SAME_FRAME if finds[x[0][0]].waveform in KEYED else SAME_SIGNAL)]
+    first = [p for p, _, _ in good(ask([p for _, p in now], False))]
+    first += [p for p, _, _ in good(ask([p for c in dict.fromkeys(of_pair[p] for p in first) for p in later[c]], False))]
+    best: dict[int, tuple] = {}
+    for (i, j), _, (db, share) in ask(keyed, True) + good(ask(first, True)):
+        strong, weak = (i, j) if db < 0 else (j, i)
+        if weak not in best or abs(db) > best[weak][0]:        # the strongest of them is the message
+            best[weak] = (abs(db), strong, share)
+    out = []
+    for i, (db, k, share) in sorted(best.items()):
+        e = finds[i].e
+        out.append(Copy(finds[i].waveform, e.t0, e.t1, e.f_lo, e.f_hi, e.window, finds[k].fc, fc, "product", db, 1.0 if share is None else share))
     return out
 
 
@@ -334,6 +478,44 @@ class Copies:
         es = [e for r in (em.v, em.d) if r is not None for e in r.events or []]
         return bool(es) and all(self.of(em.waveform, e) is not None for e in es)
 
+    def settle_found(self, found: list) -> list:
+        """The emitters (pipeline.emitters.Emitter) without those that rest on copies alone. One that a search of channels found and that rests on copies in part is
+        judged on what is left."""
+        from .emitters import _judge
+        out = []
+        for em in found:
+            if self.is_copy(em):
+                continue
+            v, d = self.without(em.waveform, em.v, em.d)
+            if (v is not em.v or d is not em.d) and not em.source.startswith("track"):
+                own = _judge(em.waveform, v, d, em.tried, em.entry, em.fc, em.source)
+                if own is None:
+                    continue
+                if own.level <= em.level:
+                    em.level, em.confidence, em.log10_pfa, em.bits = own.level, own.confidence, own.log10_pfa, own.bits
+                em.v, em.d = v, d
+            out.append(em)
+        return out
+
+    def seen_of(self, waveform: str, events: list, f_lo: float, f_hi: float) -> str:
+        """What a message's own evidence says of its products: "" when none was seen."""
+        ps = [c for c in self.copies if c.kind == "product" and c.waveform == waveform and f_lo <= c.of_hz <= f_hi and any(e.t0 < c.t1 and e.t1 > c.t0 for e in events)]
+        if not ps:
+            return ""
+        at: dict[int, Copy] = {}
+        for c in sorted(ps, key=lambda c: c.db):               # each place once, the strongest first
+            if all(abs(c.fc - o.fc) > tolerance(c.f_hi - c.f_lo) for o in at.values()):
+                at[len(at)] = c
+        few = ", ".join(f"{c.fc / 1e6:.3f} MHz ({(c.fc - c.of_hz) / 1e6:+.3f} MHz, {c.db:.1f} dB weaker)" for c in list(at.values())[:3])
+        return f"; the receiver's products of it were seen at {few}" + (f" and {len(at) - 3} more places" if len(at) > 3 else "")
+
+    def note(self, found: list) -> None:
+        """An emitter whose products were seen says so (within the 300 characters its row holds)."""
+        for em in found:
+            t = self.seen_of(em.waveform, [e for r in (em.v, em.d) if r is not None for e in r.events or []], em.f_lo, em.f_hi)
+            if t:
+                em.evidence = em.evidence[:300 - len(t)] + t
+
     def settle_again(self, tracks: list, rows: list[dict], pool, observed) -> int:
         """A track whose label rests on copies: what its own evidence without them (`pool`, cleaned) reaches is its level; below verified it is open
         again. Returns how many rows changed."""
@@ -389,6 +571,9 @@ class Copies:
                     continue
                 if b.level >= Level.VERIFIED:
                     c = next((c for c in here if c.kind == "edge" and c.waveform == b.waveform and r.f_lo - pf <= c.of_hz <= r.f_hi + pf), None)
+                    t = self.seen_of(b.waveform, [Event(r.t0, r.t0 + r.dur, r.f_lo, r.f_hi)], r.f_lo - pf, r.f_hi + pf)
+                    if t:
+                        bs_[i] = b = replace(b, evidence=b.evidence + t)
                     if c is not None:
                         bs_[i] = replace(b, evidence=f"{b.evidence}; at the edge of the band: {c.of_hz / 1e6:.2f} and {c.fc / 1e6:.2f} MHz are one frequency here")
                     continue
