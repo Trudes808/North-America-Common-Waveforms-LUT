@@ -830,7 +830,7 @@ waveforms:
   notes: Keep as a low-prior candidate behind Wi-Fi in 5/6 GHz.
 - id: cv2x_pc5
   name: 'C-V2X PC5 sidelink (LTE-V2X Rel-14/15, sidelink transmission modes 3/4) at 5.9 GHz: roadside units and vehicle OBUs'
-  existing_entry: null
+  existing_entry: cv2x_pc5
   standards: ['3GPP TS 36.211 V19.3.0 sec 9 (sidelink: 9.7 SLSS, 9.8 DMRS, 9.3/9.4 PSSCH/PSCCH scrambling)', '3GPP TS 36.212 V19.3.0 sec 5.4.3.1.2 (SCI format 1), 5.4.1 (SL-BCH)', 3GPP
       TS 36.213 sec 14 (sidelink resource selection / sensing), 3GPP TS 36.331 V19.4.0 (MasterInformationBlock-SL-V2X), 3GPP TS 36.101 (band 47 5855-5925 MHz), SAE J3161/1 (LTE-V2X US
       profile) and SAE J2735 (BSM/SPaT/MAP) (not opened), IEEE 1609.2 (security) (not opened)]
@@ -846,7 +846,7 @@ waveforms:
     raster_khz: 100
     bandwidth_khz: [10000, 20000]
     notes: '3GPP band 47 = 5855-5925 MHz (TDD-like, sidelink only; EARFCN 54540-55239, F = 5855 + 0.1*(N - 54540) MHz). US usable 5895-5925: 10 MHz carriers at 5900/5910/5920 MHz or
-      20 MHz at 5915 MHz (5905-5925). SAE J3161/1 profile channel choice not verified.'
+      20 MHz at 5915 MHz (5905-5925), the carrier deployments use (channel 183; 5GAA FAQ on 5.9 GHz, US DOT LTE-V2X summary of 2021-12).'
   prevalence: {us: occasional, ca: future, mx: future, note: 'Deployed at signalised intersections and corridors by several state/city DOTs (RSUs) and in a small number of vehicle models;
       numbers not verified this session. DSRC (802.11p) had to leave 5895-5925 MHz by 2026-12-13/14, so new 5.9 GHz roadside emissions should be C-V2X.'}
   us_sites: [roadside, outdoor_urban, outdoor_suburban, rail, airport, coastal_port]
@@ -870,7 +870,7 @@ waveforms:
     sync:
     - {name: PSSS (primary sidelink sync), definition: LTE PSS formula (length-63 ZC minus centre) with root u = 26 if N_ID_SL <= 167 (in-coverage / GNSS-derived set id_net) and u =
         37 otherwise (id_oon); transmitted in TWO adjacent SC-FDMA symbols; N_ID_SL 0..335, position: 'symbols l = 1, 2 of the first slot of a sync subframe (normal CP), central 62 subcarriers',
-      period_ms: SLSS period 160 ms (unverified)}
+      period_ms: SLSS and MIB-SL-V2X period 160 ms (TS 36.331 V15.13.0)}
     - {name: SSSS (secondary sidelink sync), definition: 'LTE SSS formula with N_ID1 = N_ID_SL mod 168, N_ID2 = floor(N_ID_SL/168), using the subframe-5 variant for transmission modes
         3/4 (V2X); two adjacent symbols', position: 'symbols l = 4, 5 of the second slot (subframe symbols 11, 12)'}
     - {name: PSCCH / PSSCH DM-RS (V2X), definition: 'LTE UL ZC DMRS in FOUR symbols per subframe: l = 2, 5 (slot 0) and l = 1, 4 (slot 1) = subframe symbols 2, 5, 8, 11; PSCCH: f_ss
@@ -911,8 +911,7 @@ waveforms:
   - {url: 'https://docs.fcc.gov/public/attachments/FCC-24-123A1.txt', supports: 'US channel plan 3 x 10 MHz 5895-5925, 33 dBm EIRP RSU, OBU coordination-zone limits, rule sections (via
       helper)'}
   - {url: 'https://www.federalregister.gov/api/v1/documents/2024-28980.json', supports: 'FR publication 2024-12-13, effective 2025-02-11, DSRC cessation by Dec 2026 (via helper)'}
-  unverified: [SLSS period 160 ms, US channel actually used by deployed RSUs (20 MHz centred 5915 MHz per SAE J3161/1 is my understanding), 'deployment counts (RSUs, vehicle models)',
-    turbo code for PSSCH and TBCC for PSCCH (from LTE sidelink knowledge; 36.212 5.4 not fully re-read), srsRAN file names pscch.c/pssch.c/sci.c]
+  unverified: ['deployment counts (RSUs, vehicle models)', 'sub-channel size and number of the US profile (SAE J3161/1 not opened)', srsRAN file names pscch.c/pssch.c/sci.c]
   notes: NR-V2X (Rel-16 PC5, n47) is not deployed in the US as far as found. Legacy DSRC/802.11p (dsrc_80211p record) is the main confuser at the same frequencies until stragglers disappear.
 - id: starlink_d2c_lte
   name: 'SpaceX Starlink Direct to Cell (T-Mobile T-Satellite): LTE eNodeB on LEO satellites in the PCS G block'

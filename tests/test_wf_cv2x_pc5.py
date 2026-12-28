@@ -5,10 +5,13 @@
   * the carrier off the centre of a wide recording, a box on one allocation only, other sample rates; -3 dB on the channel;
   * genuine reference symbols around arbitrary content verify and do not confirm; a repeated word counts once; a constant word is refused;
   * no CRC value, identity or decoded word leaves the stages;
+  * (where NACW_SIDELINK_SIGNALS names a folder with them) the sidelink test signals of the srsRAN 4G project, sent by three instruments and a commercial chipset: not in this repository;
   * the same fixed sequence in every symbol, or twice a subframe as an LTE uplink has it, is not claimed."""
 from __future__ import annotations
 
 import math
+import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -204,3 +207,30 @@ def test_too_short_and_empty():
     assert not r.verified and "shorter" in r.evidence
     for x in (np.zeros(80000, np.complex64), np.ones(80000, np.complex64)):
         assert not s2.VERIFIER.verify_iq(x, 15.36e6, FC).verified and not s3.DEMODULATOR.demod_iq(x, 15.36e6, FC).ok
+
+
+# ------------------------------------------------------------------------------------------------ signals nobody here wrote
+SIGNALS = Path(os.environ.get("NACW_SIDELINK_SIGNALS", "/nonexistent"))
+# file (srsRAN_4G lib/src/phy/phch/test/signal_sidelink_*.dat) -> rate, carrier, control blocks, broadcast blocks, shared channel's resource blocks, pool and MCS where its name gives them
+RECORDED = {"cmw500_f5.92e9_s11.52e6_50prb_0offset_1ms": (11.52e6, 50, 1, 0, 8, None, None), "cmw500_f5.92e9_s11.52e6_50prb_slss_id169": (11.52e6, 50, 0, 1, None, None, None),
+            "huawei_s11.52e6_50prb_10prb_offset_with_retx": (11.52e6, 50, 2, 0, 36, None, None), "qc9150_f5.92e9_s15.36e6_50prb_20offset": (15.36e6, 50, 1, 0, 18, None, None),
+            "uxm_s15.36e6_50prb_0prb_offset_mcs12": (15.36e6, 50, 2, 0, 8, (10, 5), None), "uxm_s15.36e6_50prb_0prb_offset_mcs28_padding_5ms": (15.36e6, 50, 5, 0, 20, (10, 5), 28),
+            "uxm_s23.04e6_100prb_1prb_offset_mcs12_padding": (23.04e6, 100, 4, 0, 48, (10, 10), 12), "uxm_s30.72e6_100prb_1prb_offset_mcs12_its": (30.72e6, 100, 1, 0, 48, (10, 10), 12)}
+
+
+@pytest.mark.parametrize("name", RECORDED)
+def test_signals_of_instruments_and_a_chipset(name):
+    p = SIGNALS / f"signal_sidelink_{name}.dat"
+    if not p.exists():
+        pytest.skip("NACW_SIDELINK_SIGNALS does not hold the srsRAN sidelink test signals")
+    fs, n_rb, n_ctl, n_bch, shared, pool, mcs = RECORDED[name]
+    x = np.fromfile(p, np.complex64)
+    gap = np.zeros(int(0.4e-3 * fs), np.complex64)                # the files begin and end with their subframes
+    x = add_noise(np.concatenate([gap, x, gap]), fs, 180e3 * n_rb, 25.0, np.random.default_rng(0), on_power(x))
+    v, d, level = stages(emission(Case(x, fs, 5920e6, 180e3 * n_rb, {}, 25.0)))
+    f = d.fields
+    assert level == Level.CONFIRMED and (f["control_blocks"], f["broadcast_blocks"]) == (n_ctl, n_bch), d.evidence
+    assert shared is None or f["shared_channel_rb"] == {shared: n_ctl}
+    assert pool is None or {"subchannels": pool[0], "subchannel_rb": pool[1]} in f["pools"]
+    assert mcs is None or f["mcs"] == {mcs: n_ctl}
+    assert not n_bch or f["channel_rb"] == n_rb

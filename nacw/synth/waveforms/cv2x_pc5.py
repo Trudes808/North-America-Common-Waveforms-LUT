@@ -19,7 +19,7 @@ from ...core.seq.gold import gold_c
 from ._base import Synth
 
 SCS = 15e3
-CARRIER_HZ = 5900e6                             # 5895-5905 MHz (47 CFR 90.387 / 95.3201: three channels of 10 MHz)
+CARRIER_HZ = 5900e6                             # 5895-5905 MHz (47 CFR 90.390 and 95.3203: channels of 10 and 20 MHz in 5895-5925 MHz)
 POOLS = {50: ((10, 5), (5, 10), (15, 3), (50, 1)), 100: ((10, 10), (20, 5), (5, 20))}      # (resource blocks of a sub-channel, sub-channels)
 MODS = {2: (0, 10), 4: (11, 20), 6: (21, 28)}
 GEN = (0o133, 0o171, 0o165)

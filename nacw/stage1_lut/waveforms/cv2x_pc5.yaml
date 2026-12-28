@@ -5,7 +5,8 @@ name: "C-V2X sidelink (LTE-V2X PC5, transmission modes 3 and 4): vehicles and ro
 service: its
 tier: B
 
-# 47 CFR 90 subpart M (roadside units) and 95 subpart L (on-board units), as amended by FCC 24-123: 5895-5925 MHz, three channels of 10 MHz, which may be used together as 20 or 30 MHz.
+# 47 CFR 90 subpart M (roadside units) and 95 subpart L (on-board units), as amended by FCC 24-123: 5895-5925 MHz, channels of 10 MHz
+# (5895-5905, 5905-5915, 5915-5925), 20 MHz (5895-5915, 5905-5925) and 30 MHz (47 CFR 90.390, 95.3203); deployments use 5905-5925 MHz as one LTE carrier of 20 MHz (5GAA, US DOT).
 # LTE band 47 begins at 5855 MHz; 5850-5895 MHz is U-NII-4 in the US (wifi_5g)
 freq_ranges_hz: [[5895.0e6, 5925.0e6]]
 band_exclusive: false                 # IEEE 802.11p at 10 MHz held the band until December 2026 and may still be on the air
