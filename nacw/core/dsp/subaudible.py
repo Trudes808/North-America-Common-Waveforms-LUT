@@ -50,7 +50,7 @@ MIN_S = 0.35
 EDGE_S = 0.02                         # left out at both ends of a transmission: the filter's and the keying's transients
 # the second look
 SEG_S, SEG_HZ, SEG_RAD = 0.14, 2.0, 0.6
-P_DENSE = 2.5                         # the strongest line of noise, speech residue or drift is this much likelier at the worst place of the band than on average (tests/test_wf_lmr_analog_nbfm.py)
+P_DENSE = 4.0                         # the strongest line of noise, speech residue or drift is this much likelier at the worst place of the band than on average (tests/test_wf_lmr_analog_nbfm.py)
 FIT = 4.0
 SEG_SHARE = 0.75                      # of the pieces, at least, hold the tone
 TONE_SHARE = 0.5                      # of the power of the sub-audible band, at least, is the tone's: the lines of a frame rate come in combs
@@ -198,7 +198,7 @@ def _code(x: np.ndarray, fs: float) -> dict:
 def subaudible(a) -> list[dict]:
     """Per stretch of nbfm.NbfmRows: the strongest line of 60 to 262 Hz (line_hz, line_dev_hz, line_db), ctcss_hz (a listed tone or None), dcs (a code word repeats; which one is not
     said), dcs_fit, dcs_words (how many the stretch holds), and with a tone or a code log10_p, the bound on noise, speech or drift giving it (0 where the second look may not rest on it).
-    Empty for a stretch shorter than MIN_S."""
+    over_voice: the power of 60 to 262 Hz over that of 300 to 1200 Hz. Empty for a stretch shorter than MIN_S."""
     S = len(a)
     if not S:
         return []
@@ -212,7 +212,11 @@ def subaudible(a) -> list[dict]:
     nf = 2 * fft_len(N, real=True)
     f = np.arange(nf // 2 + 1) * a.fa / nf
     K = int(np.searchsorted(f, 300.0))
-    A = to_host(xp.abs(F.rfft(a.audio * w, nf, axis=1)[:, :K])).astype(np.float64) * 2 / np.maximum(t1 - t0, 1)[:, None] / 0.5
+    W = xp.abs(F.rfft(a.audio * w, nf, axis=1))
+    A = to_host(W[:, :K]).astype(np.float64) * 2 / np.maximum(t1 - t0, 1)[:, None] / 0.5
+    k300, k1200 = K, int(np.searchsorted(f, 1200.0))
+    above = to_host((W[:, k300: k1200] ** 2).sum(axis=1)).astype(np.float64) * (2 / np.maximum(t1 - t0, 1) / 0.5) ** 2      # 300 to 1200 Hz, one number: is there anything but the line
+    del W
     D = F.rfft(a.audio, nf, axis=1)[:, :K]
     J = fft_len(int(math.ceil(DCS_OS * DCS_BAUD / (a.fa / nf))), real=True)
     J += J % 2
@@ -229,6 +233,7 @@ def subaudible(a) -> list[dict]:
             out.append({})
             continue
         r = _tone(f[:K], A[s], T)
+        r["over_voice"] = round(float((A[s][band] ** 2).sum() / max(above[s], 1e-30)), 2)
         if r["ctcss_hz"] is None:
             r.update(_code(low[s, spans[s][0]: spans[s][1]], fl))
         else:

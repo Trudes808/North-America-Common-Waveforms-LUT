@@ -43,6 +43,8 @@ WAVEFORM_ID = "lmr_analog_nbfm"
 P_VOICED = 0.02
 FLOOR = -8.0
 FLOOR_TONE = -5.0                     # another steady line at a listed tone: only its frequency, strength and purity speak against it
+TONE_VERIFIES = True                  # False: a tone is only reported, a code word still verifies
+OVER_VOICE = 2.0                      # two pitches will do for speech only where the power below 262 Hz is no more than this times that of 300 to 1200 Hz: hum of two mains lines gives two
 WAYS = 3                              # speech, tone, code
 MIN_VOICED = 5
 MIN_PITCHES, PITCH_APART = 3, 0.05    # different: more than 5 % apart, and not a multiple of each other
@@ -106,9 +108,13 @@ def measure(a: "nbfm.NbfmRows", v: "nbfm.Voiced", dev: np.ndarray, s: int) -> di
 def second_look(m: dict, r: dict, dev: float) -> None:
     """A stretch whose speech test failed, judged by its sub-audible signalling (subaudible's result r)."""
     lp = r.get("log10_p", 0.0)
-    if m["envelope"] > KURT_MAX or not DEV_SUB_HZ <= dev <= DEV_HZ[1] or lp >= 0:
-        return
     by = "dcs" if r.get("dcs") else "ctcss"
+    if m["envelope"] > KURT_MAX or not DEV_SUB_HZ <= dev <= DEV_HZ[1]:
+        return
+    if lp >= 0 or (by == "ctcss" and not TONE_VERIFIES):
+        if r.get("ctcss_hz") or r.get("dcs"):
+            m["fails"].append(sub_text(r) + (": a multiple of the mains frequency" if r.get("mains") else ": not enough by itself"))
+        return
     m.update(by=by, log10_p=max(FLOOR if by == "dcs" else FLOOR_TONE, lp + math.log10(WAYS)), fails=[])
 
 
@@ -169,9 +175,11 @@ class LmrAnalogNbfmVerifier(Verifier):
         a, v, dev = search(X, fs)
         per = [[] for _ in fcs]
         ms = [measure(a, v, dev, s) for s in range(len(a))]
-        sub = subaudible(a) if any(m["fails"] and m["envelope"] <= KURT_MAX for m in ms) else None      # (stage 3 asks for it itself where nobody needed it here)
+        sub = subaudible(a) if any((m["fails"] or m["pitches"] == 2) and m["envelope"] <= KURT_MAX for m in ms) else None      # (stage 3 asks for it itself where nobody needed it here)
         a.sub = sub
         for s, m in enumerate(ms):
+            if sub is not None and not m["fails"] and m["pitches"] == 2 and sub[s].get("over_voice", 0.0) > OVER_VOICE:
+                m["fails"].append(f"two pitches, and {sub[s]['over_voice']:.0f} times the power below the voice band")
             if m["fails"] and sub is not None:
                 second_look(m, sub[s], float(dev[s]))
             if min(abs(fcs[int(a.row[s])] + a.carrier[s] - c) for c in NWR_CHANNELS_HZ) <= NWR_GUARD_HZ:
