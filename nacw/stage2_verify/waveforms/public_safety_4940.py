@@ -26,7 +26,7 @@ class PublicSafety4940Verifier(hc.HalfClockVerifierPart, Verifier):
     signature = ("L-STF, L-LTF (lag-64 repetition, compact channel), L-SIG (parity, RATE, reserved, tail) and SERVICE (reserved bits zero) of 802.11 non-HT OFDM, every time twice as long; no "
                  "later format behind the lowest rate")
     false_alarm = ("twice the better of two bounds: all k frames, the larger of (N_lsig 2^-18)^k / k! (noise, anything not of this clock) and (N_low 2^-9)^k / k! over the frames at the lowest "
-                   "rate (a later format at half clock); the k' frames at other rates alone, (N_lsig 2^-18)^k' / k'!. N over every channel searched")
+                   "rate (a later format at half clock); the k' frames at other rates alone, (N_lsig 2^-18)^k' / k'!. N over every channel searched. Assumed, and what a verdict on one frame rests on: every later format at half clock sends the lowest RATE code")
     sources = ("47 CFR 90.1213 (band plan of 4940-4990 MHz)", "IEEE 802.11-2020 clause 17 (OFDM PHY at 10 MHz channel spacing: preamble, SIGNAL, SERVICE, scrambler)")
     extent = Extent(STANDARD, hc.OCCUPIED_HZ, "clause 17 at 10 MHz channel spacing: 53 sub-carriers of 156.25 kHz", BURST, "L-STF to the end its L-SIG states")
 
