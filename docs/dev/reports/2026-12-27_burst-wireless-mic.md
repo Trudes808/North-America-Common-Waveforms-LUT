@@ -1,12 +1,13 @@
 # Analogue wireless microphones and stereo in-ear monitors (burst of 2026-12-27)
 
-Two ids, both built through all stages, both stop at **verified** by design (analogue sound carries no check). Both rest on the test transmitter alone: no recording was
+Two ids, both built through all stages; neither can be more than **verified** (analogue sound carries no check), and an analogue microphone seldom is. Both rest on the test transmitter alone: no recording was
 opened. CPU only; the device engine has not run.
 
-| id | verified by | confirmed | catalogue record |
+| id | what is tested | level it reaches | catalogue record |
 |---|---|---|---|
-| `wireless_mic_uhf` | one supersonic tone at a maker's frequency and deviation on a constant-envelope FM carrier that is on all the time | never | `wireless_mic_uhf` |
-| `iem_ifb_fm_stereo` | the 19 kHz pilot of stereo FM at 2.5 to 5.8 kHz deviation on such a carrier, outside 87 to 109 MHz | never | `iem_ifb_fm_stereo` |
+| `wireless_mic_uhf`, tone at 32.768 or 29.997 kHz | the tone's place and level on a constant-envelope FM carrier that is on all the time | candidate with the tone reported; verified in a strong, long look only | `wireless_mic_uhf` |
+| `wireless_mic_uhf`, tone elsewhere from 25 to 32 kHz | the same, and a programme beside it | candidate with the tone reported, never more | |
+| `iem_ifb_fm_stereo` | the 19 kHz pilot and the difference signal locked to twice it, outside 87 to 109 MHz | verified; a mono mix is a candidate but in long looks | `iem_ifb_fm_stereo` |
 
 ## What is built
 
@@ -14,7 +15,8 @@ opened. CPU only; the device engine has not run.
   programme (0 to 15.5 kHz) are dropped where the spectrum is computed; no sound is filtered out, returned or kept (a test holds it to that).
 - Stage 1: `wireless_mic_uhf` (the existing record) now names both waveforms. No matched field was changed. Output labels: `Wireless_microphone_UHF/analog_FM` and `.../in_ear_monitor`.
 - Stage 2 and 3, test transmitters and tests for each id. Extent: band measured (99 % of the power above the floor), time as long as the box. `min_duration_s` 0.02.
-- File mode and the live loop search the peaks of a merged box for both (`emitters.PEAKS`). Before that line a box over two carriers 1.3 MHz apart stayed open; with it both are found and listed.
+- File mode and the live loop search the peaks of a merged box for the monitor (`emitters.PEAKS`). A microphone's tone cannot pay for a search over two channels (its bound is 10^-4.1 at best), so microphones
+  under one merged box are not looked for; a box of its own is needed.
 - `fm_broadcast` no longer looks outside 87.7 to 108.1 MHz (`centres`): given a monitor at 540 MHz it could have verified on its pilot.
 
 ## Tones and their sources
@@ -23,70 +25,95 @@ opened. CPU only; the device engine has not run.
 |---|---|---|---|
 | 32.768 kHz, quartz | not stated | 45 kHz | Shure U2 service manual (read); UC1 / UC2 (search text) |
 | 32.768 kHz | not stated | 40 kHz | TOA WS-5225 data (search text) |
-| 32.768 or 30.720 kHz | 6 kHz | about 25 kHz | tuning procedure of FCC ID BEK9E3UH16 (search text; the page refuses automated reading) |
+| 32.768 (or 30.720) kHz | 6 kHz | about 25 kHz | tuning procedure of FCC ID BEK9E3UH16 (search text; the page refuses automated reading) |
 | 29.997 kHz | 2 kHz | 20 kHz | Lectrosonics IFBR1a data (read) |
 | one of 256, 25 to 32 kHz | 3 to 5 kHz | 75 kHz | Lectrosonics UM400 manual, SMWB data (read), LT data (search text) |
 | 19 kHz pilot | 5 kHz | 48 kHz | Sennheiser ew G4 specifications (as the catalogue has them; not reopened) |
 | 19 kHz pilot | not stated | 34 kHz nominal | Shure PSM 300 and PSM 900 sheets (search text) |
 
 "Search text" is what a search engine quotes from the page, not a page read. Rules: 47 CFR 74.861(e)(3) +-75 kHz, (e)(4) 0.005 %, (e)(5) 200 kHz; 74.802(c) and 15.236(f) 25 kHz steps from
-the band's edge; masks ETSI EN 300 422-1 V2.2.1 clause 4.2 through 15.236(g). Not found: the tone of Sennheiser, Audio-Technica, AKG and Sony systems. A system with a tone outside
-the table's list and outside 25 to 32 kHz is not verified.
+the band's edge; masks ETSI EN 300 422-1 V2.2.1 clause 4.2 through 15.236(g). **30.720 kHz is not on the list**: that filing is its only public source; until there
+is a second it counts as one of the range. Not found: the tone of Sennheiser, Audio-Technica, AKG and Sony systems. A system with a tone outside
+the table's list and outside 25 to 32 kHz is refused.
 
-## The bound
+## The bound: the worse of two figures
 
-P <= n (1 + r / m)^-m: the strongest of n periodogram bins against a floor taken from the median of the bins beside it, worth m independent ones; floored at 10^-12. It counts every bin searched
-(24.9 to 33.1 kHz; 19 kHz +- 6 Hz and what the window resolves). On 16,000 rows of 20 ms and 6,000 of 100 ms of noise, each id, it was reached 0.17 to 0.81 times as often as it allows at
-10^-1, 10^-2 and 10^-3; at 10^-4 one row in 16,000 passed for each id (allowed: 1.6), and those rows fail the envelope test.
+**Noise.** P <= n (1 + r / m)^-m: the strongest of n periodogram bins against a floor taken from the median of the bins beside it, worth m independent ones; floored at 10^-12. It counts every bin
+searched (24.9 to 33.1 kHz; 19 kHz +- 6 Hz and what the window resolves). On 16,000 rows of 20 ms and 6,000 of 100 ms of noise, each id, it was reached 0.17 to 0.81 times as often as it allows at
+10^-1, 10^-2 and 10^-3; at 10^-4 one row in 16,000 passed for each id (allowed: 1.6).
 
-That is a statement about noise. Against a line of another origin the conditions decide: constant envelope, on all the time, the only line of its band, deviation, frequency. A listed tone
-meets place and level by chance in one line of 10^2.8 (20 ms) to 10^3.2 (0.25 s), the pilot in one of 10^3.6 to 10^4.0, one of the 256 tones in one of 10^0.7 only. So a tone that is not listed counts only on a carrier
-that something else modulates as well (1.5 kHz rms or more beside tone and noise): a spread-spectrum clock sweeps at 30 to 33 kHz and carries nothing else. **The evidence for one of the 256 tones is the weakest here.**
+**A line of another origin**, anywhere in the band searched, its level even in the logarithm from the weakest line this look would have shown to 100 kHz:
 
-Changed after seeing a result: the band in which another line excludes the tone began at 17 kHz; a carrier with 15.734 kHz and its double 31.468 kHz (a television set's line rate) then
-passed for one of the 256 tones in 20 of 20 cases at 30 dB. It begins at 15.6 kHz now, and that case is a test. The pilot's upper limit went from 6.5 to 5.8 kHz, because the station transmitter's pilot measured
-6.4 to 6.8 kHz (the rule: 6.0 to 7.5).
+| factor | microphone, listed tone | one of 256 | monitor |
+|---|---|---|---|
+| place | (50 ppm for the crystal and three standard deviations of the reading), both sides, of 8.2 kHz | 7.0 of 8.2 kHz | (2 Hz and the reading), both sides, of 5 kHz |
+| level | 2.25 to 7.5 kHz (32.768), 1.5 to 2.5 kHz (29.997) | 1.2 to 9 kHz | 2.5 to 5.8 kHz |
+| summed over | the two tones listed | | |
+| structure | nothing | nothing | the difference signal's lock |
+| together | 10^-3.0 to 10^-3.9 at 22 and 30 ms, 10^-4.1 at best | 10^-0.4 to 10^-0.7 | place and level 10^-3.1 to 10^-4.1, times the lock |
+
+- *The reading*: three standard deviations are 1.35 / (T sqrt(r)), plus a hundredth of a bin. On 600 tones of 22 ms at 8 dB 0.3 % lay beyond it, as three standard deviations should.
+- *The lock*: the bins at +k and -k of 38 kHz form a pair whose phases must add up to four times the pilot's and half a turn. With K pairs and a sum of cosines C, P <= exp(-C^2 / K) (exact inequality for free phases). It
+  counts from 10^-1 on. It is worth, in the median, for a wide mix (difference 0.8 of the sum) 10^-8 at 22 ms and 20 dB, 10^-12 at 30 ms, 10^-65 at 0.25 s; for a narrow one (0.3) 10^-2.0, 10^-2.4 and 10^-18.
+  With no signal at 38 kHz or with a mono programme squared by the receiver it reached 10^-1 in 2 % of 600 carriers and 10^-2 in 0.3 %. What it does not exclude is another
+  double-sideband signal exactly about twice the line with a phase of its own: its pairs agree with one another, and with the pilot every other time.
+- *Left out*, because a clock's line has it as well or because no honest figure can be put on it: the tone's steadiness, the programme beside it, constant envelope, the 25 kHz steps of the carrier (its tolerance is
+  as wide). They stay conditions: failing one refuses the carrier.
+- *The assumption that carries it*: foreign lines are spread evenly. 32.768 kHz is the crystal of every clock; a device that lets its clock into its own carrier at some kHz of deviation would be taken for a microphone.
+  A listed tone that verifies does so at 10^-4.0 to 10^-4.1, at the edge of the rule, and does not get better.
+
+Changed after seeing a result: (1) the band in which another line excludes the tone began at 17 kHz; a carrier with 15.734 kHz and its double 31.468 kHz (a television set's line rate) then passed for one
+of the 256 tones; it begins at 15.6 kHz now. (2) The pilot's upper limit went from 6.5 to 5.8 kHz, because the station transmitter's pilot measured 6.4 to 6.8 kHz (the rule: 6.0 to 7.5). (3) The lock counted from 10^-0 on at
+first; 4 of 13 mono mixes then verified at 22 ms and 20 dB on a lock of 10^-0.1 to 10^-0.8; none does now. All three refuse more than before. The tolerances and levels of the table above were set before the
+first run and not moved.
 
 ## Measurements (test transmitters, NumPy, SNR in 200 kHz)
 
-Verified, of 43 microphones with a listed tone (one in five silent), 17 with one of the 256 tones, 60 monitors:
+Verified, of 22 microphones at 32.768 kHz, 8 at 29.997 kHz, 10 with one of the 256 tones; of 16 wide monitors, 11 narrow, 13 mono. In brackets: tone or pilot reported at 10 dB.
 
-| window | id | 5 dB | 7 dB | 9 dB | 10 dB | 12 dB | 20 dB | 90 % from |
-|---|---|---|---|---|---|---|---|---|
-| 22 ms | listed tone | 25 | 31 | 41 | 43 | 43 | 43 | 9 dB |
-| | one of 256 | 0 | 0 | 5 | 6 | 6 | 10 | not reached (10 of 17 at 30 dB) |
-| | monitor | 54 | 60 | 60 | 60 | 60 | 60 | 5 dB |
-| 30 ms | listed tone | 28 | 36 | 42 | 43 | 43 | 43 | 8 dB |
-| | one of 256 | 0 | 2 | 5 | 5 | 6 | 8 | not reached (8 of 17 at 30 dB) |
-| | monitor | 59 | 60 | 60 | 60 | 60 | 60 | 5 dB |
-| 50 ms | listed tone | 33 | 40 | 43 | 43 | 43 | 43 | 7 dB |
-| | one of 256 | 0 | 0 | 4 | 6 | 6 | 8 | not reached (8 of 17 at 30 dB) |
-| | monitor | 60 | 60 | 60 | 60 | 60 | 60 | 5 dB or less |
-| 0.25 s | listed tone | 43 | 43 | 43 | 43 | 43 | 43 | 5 dB or less |
-| | one of 256 | 0 | 3 | 12 | 16 | 17 | 17 | 10 dB |
-| | monitor | 60 | 60 | 60 | 60 | 60 | 60 | 5 dB or less |
+| window | case | 5 dB | 10 dB | 15 dB | 20 dB | 25 dB | 30 dB |
+|---|---|---|---|---|---|---|---|
+| 22 ms | 32.768 kHz | 0 | 0 (22) | 0 | 0 | 0 | 0 |
+| | 29.997 kHz | 0 | 0 (8) | 0 | 0 | 0 | 0 |
+| | one of 256 | 0 | 0 (5) | 0 | 0 | 0 | 0 |
+| | monitor, wide | 3 | 9 (16) | 16 | 16 | 16 | 16 |
+| | monitor, narrow | 1 | 0 (11) | 5 | 9 | 11 | 11 |
+| | monitor, mono | 0 | 0 (13) | 0 | 0 | 0 | 0 |
+| 30 ms | 32.768 kHz | 0 | 0 (22) | 0 | 0 | 0 | 0 |
+| | 29.997 kHz | 0 | 0 (8) | 0 | 0 | 0 | 0 |
+| | one of 256 | 0 | 0 (5) | 0 | 0 | 0 | 0 |
+| | monitor, wide | 1 | 11 (16) | 16 | 16 | 16 | 16 |
+| | monitor, narrow | 3 | 0 (11) | 2 | 10 | 11 | 11 |
+| | monitor, mono | 0 | 0 (13) | 0 | 0 | 0 | 0 |
+| 0.25 s | 32.768 kHz | 0 | 0 (22) | 0 | 0 | 22 | 22 |
+| | 29.997 kHz | 0 | 0 (8) | 0 | 0 | 8 | 8 |
+| | one of 256 | 0 | 0 (9) | 0 | 0 | 0 | 0 |
+| | monitor, wide | 5 | 16 (16) | 16 | 16 | 16 | 16 |
+| | monitor, narrow | 0 | 6 (11) | 11 | 11 | 11 | 11 |
+| | monitor, mono | 0 | 0 (13) | 9 | 13 | 13 | 13 |
 
-A 256-tone microphone misses in short windows because the synthetic speech pauses there, and below 10 dB because the discriminator's noise hides the programme.
+In 1 s a listed tone verifies from 15 dB (13 of 13; 0 of 13 at 10 dB), one of the 256 never. Under the first form of the bound (noise alone) the listed tones had verified from 9 dB at 22 ms: those are candidates now.
 
-Time of stage 2 on one carrier, one second of signal at 600 kHz, two threads, on a machine under heavy load: 0.19 s of CPU for the microphone, 0.20 s for the monitor (0.20 and 0.37 s by the clock).
+Time of stage 2 on one carrier, one second of signal at 600 kHz, two threads, on a loaded machine, before the lock was added: 0.19 s of CPU for the microphone, 0.20 s for the monitor.
 
-What a stored look of 20 to 30 ms reaches: a listed tone and the pilot as in the table; one of the 256 tones only when somebody speaks in those milliseconds.
+What a stored look of 20 to 30 ms reaches: a stereo monitor verified from about 15 dB; a microphone reported with its tone, not verified.
 
 Negatives (NumPy):
-- every other waveform's frames at 25 dB, 3 seeds each: 0 of 168 verified by either id (before the two limits above were tightened, which can only refuse more);
-- the audit's 18 hard sources at 10 and 30 dB, 12 pieces each: 0 of 432 for either id, on the final limits;
+- every other waveform's frames at 25 dB, 3 seeds each: 0 of 168 verified by either id (first form of the bound; every change since refuses more);
+- the audit's 18 hard sources at 10 and 30 dB, 12 pieces each: 0 of 432 for either id (first form of the bound, final conditions);
 - the ATSC pilot at the centre of the box and 40 kHz off it: refused, no line above the noise in 36 ms;
 - the other way round, frames of each new id at 25 dB offered to the other verifiers but Wi-Fi, television, LTE and NR downlinks: 0 of 126 for the microphone, 0 of 129 for the monitor. The
   two television verifiers were offered both in the ids' own tests (3 seeds each but `atsc_tv` with the microphone): none taken.
 - `iem_ifb_fm_stereo` and `fm_broadcast` are declared as overlapping in the test transmitter: the multiplex is the same, the band divides them.
 
-Through file mode, 8 MSps, 0.5 s, 20 dB, carriers 1.2 to 2.9 MHz off the look's centre: two microphones and one monitor in boxes of their own are looked up and verified under the right names; under one box
-they are found on their carriers.
+Through file mode, 8 MSps, 0.5 s, 20 dB, carriers 1.2 to 2.9 MHz off the look's centre: with three carriers under one box the monitor is found on its carrier, the two microphones are not looked for. (Boxes of their
+own were run before the bound changed and not again.)
 
 ## What tells a monitor from a station
 
 The band. Beyond it: the pilot's deviation (5 kHz against 6.0 to 7.5), the peak deviation (48 against 75 kHz), RDS on 57 kHz. A studio-to-transmitter link at 944 to 952 MHz carries a station's multiplex: refused by the pilot's
-deviation; it stays a look-up candidate. A link set to lower deviation would pass for a monitor.
+deviation; it stays a look-up candidate. **Declared limit**: a link set to 50 kHz passes for a monitor and is verified (3 of 3; `HARD_LIMITS` and a test document it). Its RDS
+on 57 kHz could tell where there is any; it is not read.
 
 ## Digital wireless microphones
 
@@ -116,6 +143,6 @@ The stored looks over 470 to 608 MHz are at 491 MSps: owed.
   a new candidate on every continuous ISM box 100 to 300 kHz wide. The verifiers work there if a record names them. 1435 to 1525 MHz and 54 to 88 MHz are in the record.
 - A microphone without a tone, narrow-band VHF microphones (54 kHz) and mono cue links with an unknown tone are not verified.
 - A fade of 20 dB within a window refuses the carrier ("not on all the time").
-- One of the 256 tones that lies within 5 to 9 Hz of 29.997 or 30.720 kHz is named after the listed tone (their list is not public; 256 in 7 kHz are 27 Hz apart on average).
+- One of the 256 tones that lies within some Hz of 29.997 or 30.720 kHz is named after the listed tone (their list is not public; 256 in 7 kHz are 27 Hz apart on average).
 - Owed: the whole fast suite; the device tests; the synthetic set (`synth_more` for both ids is not in the record, so that the reviewer's folder of captures stays complete); the time the peak search adds on a television-band look; the
   catalogue tables through their generator (the YAML was edited, the tables were not made anew); the stored looks.

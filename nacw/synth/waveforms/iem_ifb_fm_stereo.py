@@ -48,7 +48,7 @@ class IemSynth(Synth):
     max_f_off_hz = 26e3
     max_t_off_s = 0.0
     confirm_expected = False
-    verify_min_snr_db = 10.0
+    verify_min_snr_db = 15.0
     confirm_min_snr_db = 99.0
 
     def frames(self, rng):
