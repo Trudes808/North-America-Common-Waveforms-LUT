@@ -423,8 +423,8 @@ def find_products(iq, finds: list[Find]) -> list[Copy]:
         for i, j in pairs:
             a, b = finds[i], finds[j]
             t0, t1, w = max(a.e.t0, b.e.t0), min(a.e.t1, b.e.t1), min(a.width, b.width)
-            x, y = a.fc - fc, b.fc - fc
-            out.append((t0, t1 if whole else min(t1, t0 + max(FIRST_BT / w, FIRST_S)), x, y, w, order_at(x, y, rate, w), order_at(y, x, rate, w)))
+            x, y, cut = a.fc - fc, b.fc - fc, 0.0 if whole else 0.5 * max(0.0, t1 - t0 - max(FIRST_BT / w, FIRST_S))
+            out.append((t0 + cut, t1 - cut, x, y, w, order_at(x, y, rate, w), order_at(y, x, rate, w)))
         return [(p, m) for p, q, m in zip(pairs, out, line_share(iq, out)) if m is not None and abs(m[0]) >= margin_of(q[5] if m[0] < 0 else q[6])]
     now, later = [], {}
     for c, ps in asked.items():                               # a pair of channels with long frames is asked FEW times, and every time where one of these was a product
@@ -434,7 +434,7 @@ def find_products(iq, finds: list[Find]) -> list[Copy]:
         later[c] = [p for p in ps if p not in set(some)] if len(some) < len(ps) else []
     of_pair = {p: c for c, p in now}
 
-    def good(got, whole=True):                                # (a frame may begin with a steady tone, which has no answer yet)
+    def good(got, whole=True):                                # (asked first of the middle of the frame; a steady tone there has no answer yet)
         return [x for x in got if (not whole if x[1][1] is None else x[1][1] >= (SAME_FRAME if finds[x[0][0]].waveform in KEYED else SAME_SIGNAL))]
     first = [p for p, _ in good(ask([p for _, p in now], False), False)]
     first += [p for p, _ in good(ask([p for c in dict.fromkeys(of_pair[p] for p in first) for p in later[c]], False), False)]
