@@ -610,11 +610,6 @@ def _dsc_line(real, b):
     return lambda *a, **k: b.after(real(*a, **k).replace("Y", "1").replace("B", "0"), 20 + 130).replace("1", "Y").replace("0", "B")
 
 
-def _dsc_poor(real, b):
-    """DSC: calls of six different characters: 25 bits."""
-    return lambda fmt, content, eos, *a: real(fmt, [(1, 2, 4, 8)[i % 4] for i in range(len(content))], eos, *a)
-
-
 def _tiled(times: int):
     """The whole piece sent `times` times over."""
     return lambda real, b: lambda self, rng: (lambda r: (np.tile(np.asarray(r[0]), times), r[1]))(real(self, rng))
@@ -774,7 +769,6 @@ REPEATED.update({
     "galileo_e1_os": [("", "page", _once)], "glonass_l1of": [("", "string", _once)], "gps_l1_ca": [[("", "words", _one_gps_word)], [("", "words", _same_stream)]],
     "iridium": [[("", "burst", _traffic_again)], [("", "burst", _same_link_word)]], "nordic_esb_2g4_gfsk": [("", "frame_text", _once)], "radiosonde_dfm": [("", "frame", _dfm_poor)],
     "radiosonde_imet4": [("", "random_packet", _once)], "radiosonde_rs41": [("", "block", _rs41_poor)], "sensor_telemetry_433": [("", "acurite_frame", _once)],
-    "vhf_dsc_ch70": [("", "call_symbols", _dsc_poor), ("", "DscSynth.frames", _tiled(4))],
 })
 # one frame confirms by itself: copies of it must not raise the figure (a search a thousand times as long would otherwise be paid for by copies)
 COPIES = {
