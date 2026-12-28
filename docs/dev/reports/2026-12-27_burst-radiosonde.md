@@ -140,7 +140,7 @@ No longer in weather-service use by the catalogue's source; the record keeps it 
   is why `tests/test_tighten.py` lists the id under `WIDER`.
 - **Transmitter**, of 40, verified / confirmed: 4 dB 40 / 40, 3 dB 40 / 39, 2 dB 38 / 13, 1 dB 21 / 0, 0 dB 11 / 0. Noise alone, 88 s: no hit.
 - NumPy: 8 ms to verify and 99 ms to demodulate a second of signal (Viterbi), under load.
-- NEG_LMS
+- Negative sets on NumPy, both directions, slow ones included, with the short lists: 170 passed, 4 skipped (device).
 
 Each of the four was run on 60 s of every recording of the public set that is not its own (iMet-4, iMet-54, LMS-6, M10, M20, MRZ, MTS-01, DFM-09, RS41): no verification.
 
