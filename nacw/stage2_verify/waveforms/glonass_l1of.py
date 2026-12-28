@@ -4,7 +4,7 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py); the arithmetic is 
 L1 / L2, edition 5.1 (2008), 3.3.1.1 (carriers), 3.3.1.6 (-161 dBW and up), 3.3.2.1 (code), 3.3.2.2 (elements of 10 ms).
 
 What is searched: every channel whose main lobe the band holds (14 at most), 5 ms coherent (an element is 10 ms: every other block at least holds no edge), Doppler +-SPAN_HZ in bins 100 Hz apart,
-2048 code phases; over 0.1 s, then over 0.3 s and over 1 s while nothing is found.
+2048 code phases; over 0.1 s, and over 0.3 s when nothing is found there.
 
 The bound. A cell's tail (ca_code.acquire: exact for noise of any spectrum, for lines, and for what repeats) times every cell of every look. The code's own side: at another Doppler or on another
 channel it stands 27 dB down (1 / sqrt(511)), so a channel NEAR_FAR_DB under another one whose carrier is a whole number of kHz away is not listed.
@@ -25,7 +25,7 @@ from ..base import VERIFY_MAX_LOG10_PFA, Verifier
 WAVEFORM_ID = "glonass_l1of"
 SPAN_HZ = 10e3
 BLOCK_MS = 5
-LOOKS_MS = (100, 300, 1000)
+LOOKS_MS = (100, 300)                 # `search` takes any: 1 s should gain some 2.5 dB on 0.3 s for three times the work
 NEAR_FAR_DB = 20.0
 BOX_SHARE = 0.25
 
@@ -79,7 +79,7 @@ class GlonassL1ofVerifier(Verifier):
     cost = 50.0
     signature = "the 511-chip code 1 + X^5 + X^9 repeated every 1 ms at 511 kchip/s on carriers 1602 MHz + k x 562.5 kHz, k = -7 to +6, by correlation over channel, Doppler and code phase"
     false_alarm = ("tail of the strongest cell's power summed over the blocks (what the blocks have in common measured from the spread over the code phases) times all cells of all looks: "
-                   "14 channels x 202 Doppler bins x 2048 code phases a look, 10^6.8; 10^7.2 cells after three looks")
+                   "14 channels x 202 Doppler bins x 2048 code phases a look, 10^6.8; 10^7.1 cells after both looks")
     sources = ("GLONASS ICD L1, L2, edition 5.1 (2008), 3.3.1.1, 3.3.1.6, 3.3.2.1, 3.3.2.2",)
     evidence_form = "window"
     occupied_hz = 8.3345e6

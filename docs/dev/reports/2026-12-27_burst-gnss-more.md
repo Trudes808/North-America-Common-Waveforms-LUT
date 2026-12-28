@@ -36,8 +36,8 @@ is given away is not for this report.
 |---|---|---|
 | coherent | 5 ms | 4 ms (one code period) |
 | Doppler | +-10 kHz, 202 bins of 100 Hz | +-8 kHz, 130 bins of 125 Hz |
-| looks | 0.1, 0.3, 1 s | 40, 120 ms |
-| cells of the first look / all | 5.8e6 / 1.7e7 | 7.7e7 / 1.5e8 |
+| looks | 0.1, 0.3 s | 40, 120 ms |
+| cells of the first look / all | 5.8e6 / 1.2e7 | 7.7e7 / 1.5e8 |
 
 Every cell of every look is paid for. The tail is that of `gps_l1_ca`. For GLONASS one code is searched at a time, so the spread that measures what the blocks have in common is taken without the nine code phases at the
 strongest cell (`Family.alone`); otherwise a satellite would count as its own interference.
