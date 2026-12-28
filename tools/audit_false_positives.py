@@ -175,7 +175,8 @@ SYMBOL_RATE = {"atsc_tv": 10.762238e6, "bluetooth_le": 1e6, "ble_beacons_tracker
                "mdc1200": 1200.0, "lmr_analog_nbfm": 2400.0, "p25_phase2_tdma_outbound": 6000.0,
                "zwave_908": (19200.0, 40000.0, 100000.0), "wisun_sun_fsk_900": (50e3, 100e3, 150e3, 200e3, 300e3), "landis_gyr_gridstream_900": (9600.0, 19200.0, 38400.0), "uhf_rfid_gen2_reader_900": (40e3, 80e3, 160e3),
                "acars_vhf": 2400.0, "air_band_voice": 2400.0, "vdl2_136975": 10500.0, "uat_978_ground_uplink": 1.041667e6, "ssr_mode_ac_reply_1090": (1 / 1.45e-6, 2 / 1.45e-6),
-               "ssr_interrogation_1030": (4e6, 1.25e6), "dme": (1 / 3.5e-6, 1 / 12e-6)}
+               "ssr_interrogation_1030": (4e6, 1.25e6), "dme": (1 / 3.5e-6, 1 / 12e-6),
+               "sirius_xm": (3.7584e6, 1.64e6)}
 
 
 def _own(table: dict, target: str, default: float, rng) -> float:
@@ -284,7 +285,8 @@ PERIODS = {"lte_downlink": 5e-3, "lte_m": 10e-3, "nbiot": 10e-3, "nr_fr1_dl": 20
            "dmr": 30e-3, "hd_radio_fm": 32 * 2160 / 744187.5, "pocsag": 544 / 1200, "p25_phase1": 7.5e-3, "fm_broadcast": 26 / 1187.5, "uat_978": 1e-3,
            "nxdn": (80e-3, 40e-3), "p25_phase1_lsm": 7.5e-3, "ysf_c4fm": 100e-3, "dstar": 420e-3, "ais": 256 / 9600, "aprs_ax25_1200": 8 / 1200, "mdc1200": 64 / 1200, "lmr_analog_nbfm": 7e-3, "p25_phase2_tdma_outbound": 30e-3,
            "dme": (12e-6, 30e-6, 36e-6), "ssr_mode_ac_reply_1090": (20.3e-6, 1.45e-6), "ssr_interrogation_1030": (2e-6, 8e-6, 21e-6), "uat_978_ground_uplink": 5.5e-3,
-           "vdl2_136975": 16 / 10500, "acars_vhf": 24 / 2400, "air_band_voice": 5e-3}
+           "vdl2_136975": 16 / 10500, "acars_vhf": 24 / 2400, "air_band_voice": 5e-3,
+           "sirius_xm": (1024 / 3.7584e6, 3456 / 1.64e6), "sirius_xm_terrestrial": (2048 / 8.1921375e6, 2232 / 8.1921375e6, 7.2e-3)}
 OTHER = ("tone", "chirp", "pulses", "analogue FM", "AM", "OFDM", "GFSK", "4-FSK", "QPSK", "pi/4-DQPSK", "OOK", "spur comb", "spread-spectrum clock", "zeros",
          "constant", "clipped noise", "periodic noise", "noise")
 NO_NOISE = ("zeros", "constant", "clipped noise", "periodic noise", "noise")      # as they are: noise would only hide them

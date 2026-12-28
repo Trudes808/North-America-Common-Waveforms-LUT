@@ -24,7 +24,7 @@ def shaped(sym: np.ndarray, beta: float, os: int = 2) -> np.ndarray:
 
 
 class SatelliteSynth(Synth):
-    """0.26 s of one carrier at two samples a symbol."""
+    """0.26 s of one carrier at two (Sirius) or four samples a symbol."""
 
     waveform_id = "sirius_xm"
     duration_s = 0.26
@@ -37,14 +37,15 @@ class SatelliteSynth(Synth):
     def __init__(self, system: str = "Sirius", fc_hz: float = 2322.293e6):
         self.system, self.fc_hz = system, fc_hz
         self.baud, self.beta, self.word, self.frame = (3.7584e6, 0.20, 24, 1024) if system == "Sirius" else (1.64e6, 0.15, 32, 3456)
-        self.fs, self.bw_hz = 2 * self.baud, self.baud * (1 + self.beta)
+        self.os = 2 if system == "Sirius" else 4                             # (6.56 MSps: the verifier's cut fits)
+        self.fs, self.bw_hz = self.os * self.baud, self.baud * (1 + self.beta)
 
     def frames(self, rng):
         q = lambda *shape: np.exp(1j * (np.pi / 4 + np.pi / 2 * rng.integers(0, 4, shape)))                  # noqa: E731
         k = int(self.duration_s * self.baud / self.frame) + 1
         s = q(k, self.frame)
         s[:, : self.word] = q(self.word)
-        x = shaped(np.roll(s.ravel(), -int(rng.integers(0, self.frame)))[: int(self.duration_s * self.baud)], self.beta)
+        x = shaped(np.roll(s.ravel(), -int(rng.integers(0, self.frame)))[: int(self.duration_s * self.baud)], self.beta, self.os)
         return x, {"system": self.system}
 
     def check(self, truth, d):

@@ -31,6 +31,8 @@ from .atsc3.bootstrap import whitened
 from .backend import to_host, xp_of
 
 WINDOW_S = 0.25                                     # one stretch: 20 ppm of clock move the grid by 41 of Sirius' 184 guard samples
+LOG10_FLOOR = -300.0                                # no smaller figure is stated
+SURROUND_HZ = 10e3                                  # of the symbol-rate line: holds the neighbours of a comb of 3670 Hz (a signal that repeats with the frame)
 FAINT = 1e-7                                        # as core.atsc3.body: one narrow line alone in the band is no multicarrier signal
 
 
@@ -114,7 +116,6 @@ def search(x, fs: float, f: Format) -> list[dict]:
         back[:, m - s:] += r[:, m - s - int(round(f.period * k / step)) + s: m - int(round(f.period * k / step)) + s]
     r = r - back / f.elsewhere
     j = (np.arange(cycles)[:, None] * f.cycle + np.arange(f.group)[None] * f.period).ravel() * k
-    top = np.zeros((B, 5))
     best = xp.zeros(B) - 1.0
     keep = xp.zeros((B, 2), dtype=xp.complex128)                                  # (start, sum)
     starts = xp.arange(0, int(f.cycle * k / step))
@@ -133,13 +134,13 @@ def search(x, fs: float, f: Format) -> list[dict]:
     top = to_host(xp.concatenate([best[:, None].astype(xp.complex128), keep], axis=1))
     out = []
     for e1, o1, s1 in top:
-        out.append({"log10_p": min(0.0, -float(e1.real) / math.log(10) + hyp), "log10_hyp": hyp, "symbols": len(j), "coherence": float(abs(s1)) / len(j),
+        out.append({"log10_p": min(0.0, max(-float(e1.real) / math.log(10) + hyp, LOG10_FLOOR)), "log10_hyp": hyp, "symbols": len(j), "coherence": float(abs(s1)) / len(j),
                     "t0_s": float(o1.real) * step / rate, "cfo_hz": -float(np.angle(s1)) / (2 * math.pi * f.lag / rate), "span_s": n / rate})
     return out
 
 
 def line(x, fs: float, f: Format, width_hz: float = 100.0) -> list[dict]:
-    """The symbol-rate line of a single carrier: the spectrum of |y|^2 at the published rate +-width_hz (40 ppm), over the mean of the 6 kHz around it (the line's own
+    """The symbol-rate line of a single carrier: the spectrum of |y|^2 at the published rate +-width_hz (40 ppm), over the mean of the 20 kHz around it (the line's own
     cells left out). {"log10_p", "ratio", "offset_hz"}: exp(-ratio) times the cells looked at, doubled for the taper-free transform's half cells."""
     import scipy.fft as sf
     xp = xp_of(x)
@@ -151,7 +152,7 @@ def line(x, fs: float, f: Format, width_hz: float = 100.0) -> list[dict]:
     t = (xp.arange(n) + 0.5) / n
     z = (z - z.mean(axis=1, keepdims=True)) * (0.5 - 0.5 * xp.cos(2 * math.pi * t))
     Z = xp.abs(sf.fft(z.astype(xp.complex64), axis=1)) ** 2
-    c, h, w = int(round(f.symbol_rate_hz / rate * n)), int(3000 / rate * n), max(1, int(width_hz / rate * n))
+    c, h, w = int(round(f.symbol_rate_hz / rate * n)), int(SURROUND_HZ / rate * n), max(1, int(width_hz / rate * n))
     if h < 8 * w or c + h >= n // 2:
         return [{"log10_p": 0.0, "ratio": 0.0} for _ in range(len(x))]
     S = to_host(Z[:, c - h: c + h + 1]).astype(np.float64)
@@ -161,7 +162,7 @@ def line(x, fs: float, f: Format, width_hz: float = 100.0) -> list[dict]:
         k = int(np.argmax(s[h - w: h + w + 1]))
         q = float(s[h - w + k] / max(rest.mean(), 1e-30))
         q = min(q, float(s[h - w + k] / max(rest.max(), 1e-30)) * math.log(len(rest)))       # other lines as high beside it: a comb, not a symbol rate
-        out.append({"log10_p": min(0.0, -q / math.log(10) + math.log10(2 * (2 * w + 1))), "ratio": q, "offset_hz": (k - w + c) * rate / n - f.symbol_rate_hz})
+        out.append({"log10_p": min(0.0, max(-q / math.log(10) + math.log10(2 * (2 * w + 1)), LOG10_FLOOR)), "ratio": q, "offset_hz": (k - w + c) * rate / n - f.symbol_rate_hz})
     return out
 
 
@@ -215,9 +216,11 @@ class PlanRows:
         c = min(r.get("coherence", 0.0), 0.999)
         m = {"system": f.name, "symbols": r["symbols"], "coherence": round(c, 4), "log10_hypotheses": round(r["log10_hyp"], 2)}
         if lp <= -4.0:
-            m.update({"snr_db": round(10 * math.log10(max(c, 1e-6) / (1 - c)), 1), "cfo_hz": round(r["cfo_hz"], 1), "symbol_us": round(f.period / f.rate * 1e6, 3),
+            if r.get("log10_training", lp) <= -4.0:                                  # (only the repeated part measures these)
+                m.update({"snr_db": round(10 * math.log10(max(c, 1e-6) / (1 - c)), 1), "cfo_hz": round(r["cfo_hz"], 1)})
+            m.update({"symbol_us": round(f.period / f.rate * 1e6, 3),
                       "useful_us": round(f.lag / f.rate * 1e6, 3), **{k: r[k] for k in ("how", "rate_offset_hz") if k in r}})
-        text = (f"{f.name}: {self.what} over {r['symbols']} symbols, coherence {c:.3f}" if lp <= -4.0 else f"no {self.what} of {f.name}") + f", log10 Pfa {lp:.1f}"
+        text = (f"{f.name}: {r.get('how', self.what)}, {r['symbols']} symbols or frames, coherence {c:.3f}" if lp <= -4.0 else f"no {self.what} of {f.name}") + f", log10 Pfa {lp:.1f}"
         ev = self.window_event(fc, 0.0, r.get("span_s", 0.0), log10_p=lp)
         ev.f_lo, ev.f_hi = fc - 0.5 * f.band_hz, fc + 0.5 * f.band_hz
         return self.result(lp, score=float(np.clip(-lp, 0, 400)), evidence=text, measurements=m, events=[ev], search={"channels": 1},

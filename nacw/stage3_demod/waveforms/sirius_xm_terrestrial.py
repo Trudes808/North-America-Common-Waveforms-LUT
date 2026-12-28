@@ -36,7 +36,7 @@ class SiriusXmTerrestrial(Demodulator):
         m = v.measurements
         d.fields = {"channel_mhz": round(fc / 1e6, 3), "system": m.get("system", "") if v.verified else ""}
         if v.verified:
-            d.fields.update({"carrier_offset_hz": m["cfo_hz"], "snr_db": m["snr_db"]})
+            d.fields.update({n: m[k] for n, k in (("carrier_offset_hz", "cfo_hz"), ("snr_db", "snr_db")) if k in m})
             d.payload, d.encryption, d.depth = Payload.NOT_ATTEMPTED, self.encryption, "D1"
         d.evidence = (f"{m['system']} signal, " if v.verified else "") + "no public check exists: VERIFIED is the ceiling"
         d.seconds = time.time() - t0
