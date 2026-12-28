@@ -157,6 +157,15 @@ def test_neighbours_both_ways(src):
         assert dem is None or not confirmed(dem.demod(em, v))
 
 
+def test_flags_in_front_of_a_damaged_address_still_count():
+    e = V.verify(emission(tx.SYNTH.case(np.random.default_rng(3), 20.0))).events[0]
+    assert e.kind == "frame" and e.stats["flags"] >= 40
+    e.log10_p = s2.frame_log10_p(2)
+    assert V.bound_events([e], {"n": 1e7}) < -80
+    e.stats["flags"] = 1
+    assert V.bound_events([e], {"n": 1e7}) > -4
+
+
 def test_nothing_personal_is_returned():
     for seed in range(10):
         c = tx.SYNTH.case(np.random.default_rng(seed), 20.0)

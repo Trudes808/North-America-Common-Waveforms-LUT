@@ -217,7 +217,7 @@ class G3ruhVerifier(Verifier):
         size = {"n": max(places, 1.0)}
         if not hits and not idle:
             return self.result(None, evidence="no flags and no AX.25 address field behind the descrambler" + ("" if places else " (no carrier)"), events=[], search=size, handoff={"_frames": []})
-        ev = [span_event(g["t0"], g["t1"], fc + f, OCCUPIED_HZ, "frame", log10_p=frame_log10_p(g["bad"]), stats={"bad_characters": g["bad"]}) for f, g in hits]
+        ev = [span_event(g["t0"], g["t1"], fc + f, OCCUPIED_HZ, "frame", log10_p=frame_log10_p(g["bad"]), stats={"bad_characters": g["bad"], "flags": g["flags"]}) for f, g in hits]
         fl = [span_event(g["t0"], g["t1"], fc + f, OCCUPIED_HZ, "flags", log10_p=run_log10_p(g["flags"]), stats={"flags": g["flags"]}) for f, g in idle]
         pfa = self.bound_events(ev + fl, size)
         meas = {"carrier_offset_hz": round((hits or idle)[0][0]), "frames": len(hits), "wrong_characters": sum(g["bad"] for _, g in hits), "flags_before": [g["flags"] for _, g in hits][:8],
@@ -228,8 +228,8 @@ class G3ruhVerifier(Verifier):
                            handoff={"_frames": [(f, g, e.log10_p) for (f, g), e in zip(hits, ev)]}, events=ev + fl, search=size)
 
     def bound_events(self, events, search):
-        """The best single event times the places (module docstring)."""
-        ps = [e.log10_p for e in events if e.log10_p is not None]
+        """The best single event times the places (module docstring); a frame counts by its address field or by the flags in front of it, whichever is the less likely."""
+        ps = [min(e.log10_p, run_log10_p(e.stats["flags"]) if e.stats.get("flags", 0) >= RUN else 0.0) for e in events if e.log10_p is not None]
         return min(0.0, min(ps) + math.log10(max(search.get("n", 1.0), 1.0))) if ps else None
 
 
