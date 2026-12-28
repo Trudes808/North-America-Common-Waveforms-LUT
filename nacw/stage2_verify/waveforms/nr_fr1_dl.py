@@ -250,6 +250,32 @@ def _burst(cell: dict, ssbs: list) -> None:
     cell["ssb_period_ms"] = round(float(np.min(per)) * 1e3, 2) if per else None
 
 
+COPY_COHERENCE = 0.4             # of the broadcast symbols of two blocks, over 60 subcarriers at a time; different ones give 0.13 +- 0.03
+
+
+def different(fe: NrFront, row: int, ssbs: list, pci: int) -> list[dict]:
+    """The SSBs (best first) whose broadcast channel is not that of a better one. A cell's differ: the frame number and the half frame are in the payload and in its scrambling (TS 38.212 7.1.1 and
+    7.1.2, TS 38.211 7.3.3.1), whatever the reference signals do. Noise or anything else that repeats at the block's own period of 20 ms brings one chance match back in every period."""
+    k = np.array([i for i in range(S.SSB_SC) if i % 4 != pci % 4])
+    at = []
+    for s in ssbs:
+        g = fe.grids[s["grid"]]
+        xp = xp_of(g.Y)
+        col = np.clip(s["k0"] - S.K_SSB_PSS + k, 0, g.nfft - 1)                      # (k0: the column of the PSS's first value)
+        at.append(g.Y[row, xp.asarray(np.array([[s["sym"] + 1], [s["sym"] + 3]])), xp.asarray(col)[None]])
+    if not at:
+        return []
+    v = to_host(xp_of(at[0]).stack(at)).reshape(len(ssbs), -1, 45)
+    out: list = []
+
+    def like(a, b):
+        return float(np.abs((a * np.conj(b)).sum(axis=1)).sum() / max(float((np.linalg.norm(a, axis=1) * np.linalg.norm(b, axis=1)).sum()), 1e-30))
+    for s, a in zip(ssbs, v):
+        if all(like(a, b) < COPY_COHERENCE for _, b in out):
+            out.append((s, a))
+    return [s for s, _ in out]
+
+
 def search(fe: NrFront) -> list[dict]:
     """Per emission row: {"cells": verified cells (best first), "best": the best cell (verified or not) or None,
     "n_pos": positions searched, "n_candidates": ...}. A cell: PCI, SCS, case, L_max, its SSBs (symbol, column,
@@ -268,6 +294,13 @@ def search(fe: NrFront) -> list[dict]:
             ssbs.sort(key=lambda d: d["log10_p"])
             lp = np.array([s["log10_p"] for s in ssbs])
             bound, k = S.cell_bound(lp, log10_n)
+            if bound <= VERIFY_LOG10 and int(np.sum(lp + log10_n <= STRONG_LOG10)) >= MIN_SSB:      # the blocks that carry a verdict have to be different ones
+                strong = [s for s in ssbs if s["log10_p"] + log10_n <= STRONG_LOG10]
+                kept = different(fe, row, strong, pci)
+                if len(kept) < len(strong):
+                    ssbs = kept + ssbs[len(strong):]
+                    lp = np.array([s["log10_p"] for s in ssbs])
+                    bound, k = S.cell_bound(lp, log10_n)
             cell = {"pci": pci, "nid1": pci // 3, "nid2": pci % 3, "scs_hz": scs, "case": ssbs[0]["case"],
                     "l_max": ssbs[0]["l_max"], "log10_pfa": bound, "k_used": k, "n_ssb": len(ssbs), "ssbs": ssbs,
                     "best_log10_p": float(lp[0]), "f_ssb_hz": ssbs[0]["f_ssb_hz"], "half_shift": ssbs[0]["half_shift"]}

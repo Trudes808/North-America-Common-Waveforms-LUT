@@ -142,8 +142,6 @@ HARD_LIMITS = {
     ("noaa_weather_radio", "chirp"): "a slow sweep passes for voice under the discriminator (1 of 84)",
     ("noaa_weather_radio", "4-FSK"): "another constant-envelope FM emission on a weather channel (1 scene of the live audit of phase 19L)",
     ("noaa_weather_radio", "edacs_control"): "an EDACS carrier placed on a 162 MHz weather channel, which no band plan allows: constant-envelope FM again (4 of 20 pieces verified, none confirmed)",
-    ("atsc_tv", "periodic noise"): "noise repeated at ATSC's own field period: the 511 signs of one field, a chance match, come back in every field and count each time; from 0.2 s on "
-                                   "(the live loop and whole recordings; phase 19L)",
     ("nr_fr1_dl", "periodic noise"): "noise repeated every 20 ms, the SS/PBCH block's own period: its chance match comes back too (1 of 44)",
     ("iem_ifb_fm_stereo", "stereo studio link at low deviation"): "a station's multiplex on a 944 to 952 MHz link set to a monitor's deviation: the same pilot, subcarrier and level; its RDS, where it has any, is not read here (tests/test_wf_iem_ifb_fm_stereo.py)",
     ("pocsag", "periodic noise"): "noise repeated at the batch period of 544 bits: one chance match of the sync word (2 errors) comes back in every batch",
