@@ -40,7 +40,7 @@ TABLE = {
     "acars_vhf": (STANDARD, NOT_STATED), "air_band_voice": (STANDARD, FRAMES), "ais": (STANDARD, BURST), "aprs_ax25_1200": (STANDARD, NOT_STATED), "atsc3_tv": (STANDARD, STRETCH),
     "atsc_tv": (STANDARD, STRETCH), "ble_beacons_trackers": (STANDARD, BURST), "bluetooth_classic": (STANDARD, BURST), "bluetooth_le": (STANDARD, BURST), "bluetooth_le_data": (DECODED, BURST),
     "dect": (STANDARD, BURST), "dme": (STANDARD, BURST), "dmr": (STANDARD, FRAMES), "dstar": (STANDARD, FRAMES), "eas_same_afsk": (NOT_STATED, NOT_STATED), "flex": (STANDARD, NOT_STATED),
-    "fm_broadcast": (STANDARD, STRETCH), "hd_radio_fm": (STANDARD, STRETCH), "ieee802154_oqpsk": (STANDARD, BURST), "ism900_fhss_beacon_a": (STANDARD, BURST), "itron_ert": (STANDARD, BURST),
+    "fm_broadcast": (STANDARD, STRETCH), "hd_radio_fm": (STANDARD, STRETCH), "ieee802154_oqpsk": (STANDARD, BURST), "ism900_fhss_beacon_a": (STANDARD, BURST), "itron_ert": (STANDARD, BURST), "itron_idm": (STANDARD, BURST),
     "landis_gyr_gridstream_900": (DECODED, BURST), "lmr_analog_nbfm": (STANDARD, FRAMES), "lora_us915": (DECODED, BURST), "lte_downlink": (DECODED, STRETCH), "lte_m": (NOT_STATED, STRETCH),
     "lte_ul": (DECODED, FRAMES), "mdc1200": (STANDARD, NOT_STATED), "mode_s_adsb_1090": (STANDARD, BURST), "nbiot": (STANDARD, STRETCH), "neptune_r900": (STANDARD, BURST), "noaa_weather_radio": (STANDARD, STRETCH),
     "nr_fr1_dl": ("measured", STRETCH), "nr_ul": (DECODED, NOT_STATED), "nxdn": (DECODED, FRAMES), "p25_phase1": (STANDARD, FRAMES), "p25_phase1_lsm": (STANDARD, FRAMES),

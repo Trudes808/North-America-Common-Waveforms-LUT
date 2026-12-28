@@ -173,7 +173,7 @@ SYMBOL_RATE = {"atsc_tv": 10.762238e6, "bluetooth_le": 1e6, "ble_beacons_tracker
                "ieee802154_oqpsk": 2e6, "ism900_fhss_beacon_a": 9595.87, "itron_ert": 32768.0, "mode_s_adsb_1090": 2e6, "uat_978": 1.041667e6,
                "wifi_80211b_dsss": 11e6, "noaa_weather_radio": 2400.0, "nxdn": (2400.0, 4800.0), "p25_phase1_lsm": 4800.0, "ysf_c4fm": 4800.0, "dstar": 4800.0, "ais": 9600.0, "aprs_ax25_1200": 1200.0,
                "mdc1200": 1200.0, "lmr_analog_nbfm": 2400.0, "p25_phase2_tdma_outbound": 6000.0,
-               "zwave_908": (19200.0, 40000.0, 100000.0), "wisun_sun_fsk_900": (50e3, 100e3, 150e3, 200e3, 300e3), "landis_gyr_gridstream_900": (9600.0, 19200.0, 38400.0), "uhf_rfid_gen2_reader_900": (40e3, 80e3, 160e3), "neptune_r900": 32768.0,
+               "zwave_908": (19200.0, 40000.0, 100000.0), "wisun_sun_fsk_900": (50e3, 100e3, 150e3, 200e3, 300e3), "landis_gyr_gridstream_900": (9600.0, 19200.0, 38400.0), "uhf_rfid_gen2_reader_900": (40e3, 80e3, 160e3), "neptune_r900": 32768.0, "itron_idm": 32768.0,
                "acars_vhf": 2400.0, "air_band_voice": 2400.0, "vdl2_136975": 10500.0, "uat_978_ground_uplink": 1.041667e6, "ssr_mode_ac_reply_1090": (1 / 1.45e-6, 2 / 1.45e-6),
                "ssr_interrogation_1030": (4e6, 1.25e6), "dme": (1 / 3.5e-6, 1 / 12e-6)}
 
@@ -441,7 +441,7 @@ FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_bea
                                    (2496e6, 2690e6), (3400e6, 4000e6)]),
             ({"p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "dmr", "nxdn", "ysf_c4fm", "dstar", "aprs_ax25_1200", "mdc1200", "ais", "lmr_analog_nbfm", "flex", "pocsag"}, [(30e6, 50e6), (136e6, 174e6), (380e6, 512e6), (764e6, 776e6), (794e6, 824e6), (851e6, 869e6), (896e6, 902e6),
                                                        (929e6, 941e6)]),
-            ({"itron_ert", "lora_us915", "ism900_fhss_beacon_a", "zwave_908", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", "neptune_r900"}, [(902e6, 928e6), (433e6, 435e6)]),
+            ({"itron_ert", "lora_us915", "ism900_fhss_beacon_a", "zwave_908", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", "neptune_r900", "itron_idm"}, [(902e6, 928e6), (433e6, 435e6)]),
             ({"fm_broadcast", "hd_radio_fm", "eas_same_afsk"}, [(76e6, 108e6)]),
             ({"eas_same_afsk", "noaa_weather_radio"}, [(162e6, 163e6)])]
 # half of each is how far `off raster` moves an emission

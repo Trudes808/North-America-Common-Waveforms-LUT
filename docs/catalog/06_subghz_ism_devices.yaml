@@ -243,7 +243,7 @@ waveforms:
       measurable: ["chip rate 32.768 kchip/s", "burst length 5.86 / 7.81 / 44.9 ms", "OOK modulation depth 100 %", "hop-to-hop frequency spread across 902-928 MHz"]
     demod:
       chain: "channelise about 200 kHz -> magnitude -> Manchester chip-pair matched filter at 32.768 kchip/s -> bit slicer -> search sync 0x1F2A60 / 0x16A3 -> checksum"
-      integrity: ["SCM: BCH(255,239) shortened, generator polynomial 0x6F63, computed over the 80 bits after the sync (rtl_433: crc16 over bytes 2-11 with poly 0x6F63 init 0 must be 0)", "SCM+: CRC-16 CCITT poly 0x1021 over the packet starting at ProtocolID (rtlamr: init 0xFFFF residue 0x1D0F; rtl_433 equivalent: 12 bytes after the sync with init 0x0971)", "IDM / NetIDM: CRC-16 CCITT poly 0x1021 over the packet starting at packet type (rtl_433: 86 bytes after the sync with init 0xD895), plus a CRC-16 of the meter ID"]
+      integrity: ["SCM: BCH(255,239) shortened, generator polynomial 0x6F63, computed over the 80 bits after the sync (rtl_433: crc16 over bytes 2-11 with poly 0x6F63 init 0 must be 0)", "SCM+: CRC-16 CCITT poly 0x1021 over the packet starting at ProtocolID (rtlamr: init 0xFFFF residue 0x1D0F; rtl_433 equivalent: 12 bytes after the sync with init 0x0971)", "IDM / NetIDM: CRC-16 CCITT poly 0x1021 over the packet starting at packet type (rtlamr: init 0xFFFF residue 0x1D0F; rtl_433: 86 bytes after the sync with init 0xD895: the same), plus a CRC-16 of the meter ID by the same rule: 32 bits together"]
       open_fields: ["endpoint ID (matches the number printed on the meter)", "endpoint / commodity type", "consumption register", "tamper flags", "IDM: 47 five-minute differential intervals, outage flags"]
       encryption: "None in SCM, SCM+ or IDM (all fields clear). Newer Itron security modes are not seen on these message types; no encryption indicator exists."
       min_snr_db: 10
@@ -257,7 +257,7 @@ waveforms:
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/ert_scm.c", supports: "SCM bit layout, OOK Manchester 30 us chips, CRC check"}
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/ert_idm.c", supports: "IDM / NetIDM layouts, sync 0x16A31C, CRC init"}
     unverified: ["lut.timing.hop (channel list and count)", "us_activity bubble-up interval", "channel.bandwidth_khz"]
-    notes: "Existing library variant `ert_meter` (under ism_900_generic) matches this record. The 16-bit SCM checksum is strong proof of decode; repeated IDs across hops confirm."
+    notes: "Existing library variant `ert_meter` (under ism_900_generic) matches this record. The 16-bit SCM checksum is strong proof of decode; repeated IDs across hops confirm. Built as `itron_ert` (SCM, SCM+) and `itron_idm` (IDM, NetIDM, 2026-12-27: two CRC-16s, one packet confirms)."
 
   # ---------------------------------------------------------- 5. amazon_sidewalk_fsk_900
   - id: amazon_sidewalk_fsk_900
