@@ -24,6 +24,9 @@ class TrunkControlDemodulator(Demodulator):
         """([(first bit, last bit from the lock's frame k, k, key, kind)] of the words that pass, words tried)."""
         raise NotImplementedError
 
+    def search(self, iq, fs):
+        return self.stage2.locks(iq, fs)
+
     def about(self, words: list) -> dict:
         return {}
 
@@ -43,7 +46,7 @@ class TrunkControlDemodulator(Demodulator):
         if h is not None and "_locks" in h:
             locks, n, f_off = h["_locks"], float(ver.search.get("n", 1.0)), h["_f_off"]
         else:
-            locks, n, f_off = s2.locks(iq, fs)
+            locks, n, f_off = self.search(iq, fs)
             locks = [k for k in locks if k["log10_pfa"] < 0.0]
         seen, ev, words, tried, kinds = set(), [], [], 0, {}
         fr = s2.frame.length

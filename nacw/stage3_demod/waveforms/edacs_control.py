@@ -32,6 +32,9 @@ class EdacsControl(TrunkControlDemodulator):
                  "net of log2 C(distinct tried, passed)")
     sources = ("US 5,864,762", "US 7,546,135", "BCH (63, 51): any textbook")
 
+    def search(self, iq, fs):
+        return s2.search(iq, fs)
+
     def read(self, lock):
         body = (lock["soft"] > 0).astype(np.uint8)[:, s2.LEAD * 2: s2.LEAD * 2 + 240]
         m, agree, ok = fec.decode(body)

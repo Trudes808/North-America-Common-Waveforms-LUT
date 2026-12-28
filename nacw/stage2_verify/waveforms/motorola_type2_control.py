@@ -28,3 +28,8 @@ class MotorolaType2Verifier(TrunkControlVerifier):
 
 
 VERIFIER = MotorolaType2Verifier()
+
+
+def search(iq, fs: float):
+    """(locks, places searched, carrier offset) of a cut: what stage 3 calls when no verifier result is handed over."""
+    return VERIFIER.locks(iq, fs)

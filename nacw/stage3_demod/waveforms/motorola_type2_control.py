@@ -35,6 +35,9 @@ class MotorolaType2Control(TrunkControlDemodulator):
     open_fields = TrunkControlDemodulator.open_fields + ("system_id",)
     sources = ("US 4,312,070", "US 5,784,388", "US 5,239,680 (fields)")
 
+    def search(self, iq, fs):
+        return s2.search(iq, fs)
+
     def read(self, lock):
         d, ok, _ = fec.decode(lock["soft"][:, 8:] > 0)
         out = []
