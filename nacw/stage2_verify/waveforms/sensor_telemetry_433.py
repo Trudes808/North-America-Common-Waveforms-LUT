@@ -4,7 +4,8 @@ that sends one frame three or more times, the copies equal bit for bit.
 These sensors have no common standard; what they share is the physical layer FCC rule 15.231(e) and a very cheap transmitter lead to: a keyed carrier, one
 bit per pulse and gap, a frame of 32 to 88 bits, copies of the same frame a few milliseconds apart, then silence for ten seconds or more.
 
-  front_end(iq, fs)   200 kSa/s, 70 kHz filter, bursts (gaps up to 12 ms bridged, >= 40 ms), carrier centring, 12 kHz filter, envelope (nacw.core.dsp.fsk)
+  front_end(iq, fs)   200 kSa/s, 70 kHz filter, carrier centring on what is above the noise, 9 kHz filter, envelope (nacw.core.dsp.fsk)
+  transmissions(e)    stretches with pulses, gaps up to 12 ms bridged, >= 40 ms
   slice_burst(e)      on and off level, crossings of the middle with hysteresis: the pulse and gap widths
   frames_of(...)      two codings, each read off the burst itself:
                         PWM  pulse + gap constant, the pulse short or long (long = 1)
@@ -43,12 +44,27 @@ CONST_TOL = 0.2                    # ... and the constant part (period of PWM, p
 RATIO = (1.4, 3.6)                 # long / short
 PULSE_S = (120e-6, 2.6e-3)         # pulses these sensors use
 MAX_PERIODIC = 0.9
+POST_CUT = 9e3                     # Hz: a 200 us pulse keeps its width at half height
+GLITCH_S = 60e-6                   # a pulse or a gap shorter than this is noise on an edge
+GAP_S, MIN_LEN_S = 12e-3, 40e-3    # the longest gap inside a transmission (packet gaps up to 9 ms), the shortest transmission
 MASKS = 2                          # the whole frame; without its first and last octet
 OCCUPIED_HZ = 20e3                 # an event's band for attribution: the first two lobes of a 200 us pulse
 
 
 def front_end(iq, fs: float):
-    return fsk_front_end(iq, fs, FS, pre_cut=70e3, smooth_s=0.5e-3, min_len_s=40e-3, gap_s=12e-3, post_cut=12e3, envelope=True)
+    return fsk_front_end(iq, fs, FS, pre_cut=70e3, smooth_s=0.5e-3, min_len_s=40e-3, gap_s=12e-3, post_cut=POST_CUT, envelope=True)
+
+
+def transmissions(e: np.ndarray) -> list[tuple[int, int]]:
+    """Stretches of the filtered envelope that hold pulses with no gap above GAP_S: three times the rms of the noise, which is read off the lowest fifth (Rayleigh)."""
+    if len(e) < 256:
+        return []
+    k = np.flatnonzero(e > max(3.0 * float(np.percentile(e, 20)) / 0.472, 0.05 * float(e.max())))
+    if not len(k):
+        return []
+    c = np.flatnonzero(np.diff(k) > GAP_S * FS)
+    a, b = k[np.concatenate([[0], c + 1])], k[np.concatenate([c, [len(k) - 1]])] + 1
+    return [(int(i), int(j)) for i, j in zip(a, b) if j - i >= MIN_LEN_S * FS]
 
 
 def slice_burst(e: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
@@ -64,7 +80,13 @@ def slice_burst(e: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     known = np.where(e > thr + h, 1, np.where(e < thr - h, 0, -1))
     known[0] = known[-1] = 0
     i = np.maximum.accumulate(np.where(known >= 0, np.arange(len(e)), 0))
-    d = np.diff(known[i].astype(np.int8))
+    x = known[i].astype(np.int8)
+    for v in (0, 1):                                 # first the notches in a pulse, then the spikes in a gap
+        d = np.flatnonzero(np.diff(x)) + 1
+        for a, b in zip(d[:-1], d[1:]):
+            if x[a] == v and b - a < GLITCH_S * FS:
+                x[a:b] = 1 - v
+    d = np.diff(x)
     return np.flatnonzero(d == 1) + 1, np.flatnonzero(d == -1) + 1
 
 
@@ -162,8 +184,8 @@ def search(fe) -> tuple[list[dict], int]:
     """One entry per keyed burst with frames, and the pairs of frames compared (codings and masks counted)."""
     e = to_host(fe.f)                                # one transfer: the envelope at 200 kSa/s
     out, n = [], 0
-    for a, b in zip(fe.start.tolist(), fe.end.tolist()):
-        a, b = max(int(a) - 100, 0), min(int(b) + 100, len(e))
+    for a, b in transmissions(e):
+        a, b = max(a - 100, 0), min(b + 100, len(e))
         ed = slice_burst(e[a:b])
         if ed is None or len(ed[0]) < 32 * MIN_COPIES:
             continue

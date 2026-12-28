@@ -12,8 +12,8 @@ Formats (kinds of the one id: they share the band, the keying and the receive ch
   lacrosse_tx141w   the same pulses, 64 or 65 bits; first five bits 00001; CRC-8 0x31, start value 0, over 7 octets. ONE LINEAGE, as above.
 
 Bits. A frame is worth its check: 8 for the sum or the CRC, plus one per parity octet (AcuRite: 3 to 7). Copies of one frame are one frame, and frames that differ only in octet 0 and in
-the check (numbered copies) share their parity: it counts once. Everything tried is taken off: log2 C(tried, passed) over the distinct frames times the
-formats of their length. So: two different frames of an AcuRite tower sensor (12 bits each) confirm; three of a La Crosse one (8 bits each), none of them failing. One transmission of
+the check (numbered copies) share their parity: it counts once. Everything tried is taken off: log2 C(tried, passed) over the distinct frames a check was
+tried on (a format's fixed fields come first and are not counted for it). So: two different frames of an AcuRite tower sensor (12 bits each) confirm; three of a La Crosse one (8 bits each), none of them failing. One transmission of
 one frame never confirms. A constant frame (all zero passes a sum, a digest and a CRC that start at 0) is refused, as is one with fewer than six of either bit.
 
 It returns the format, rates, lengths and counts. The sensor's number, its channel switch, battery flag and measurements are not read.
@@ -21,6 +21,7 @@ It returns the format, rates, lengths and counts. The sensor's number, its chann
 from __future__ import annotations
 
 import time
+from collections import Counter
 
 import numpy as np
 
@@ -52,21 +53,31 @@ def digest(octets) -> int:
     return poly_remainder([int(c) for c in bin(prod)[2:].zfill(8 * len(octets) + 8)], TX141_POLY, 8)
 
 
-def check(fmt: str, bits) -> tuple[int, int] | None:
-    """(bits of the check, parity bits) of a frame that passes the format's check; None where it fails or says nothing."""
+def applies(fmt: str, bits) -> bool:
+    """The frame has what the format fixes besides its check (length by type, header, no constant): only then is the check tried, and counted as tried."""
     b = np.asarray(bits, dtype=np.uint8)
     if min(int(b.sum()), int(len(b) - b.sum())) < 6:
+        return False
+    if fmt == "acurite_txr":
+        o = _octets(b)
+        return ACURITE_OCTETS.get(int(o[2]) & 0x3F) == len(o) and int(o[0]) >> 6 != 1
+    if fmt == "lacrosse_tx141w":
+        return b[:5].tolist() == [0, 0, 0, 0, 1]
+    return bool(b[:32].any())
+
+
+def check(fmt: str, bits) -> tuple[int, int] | None:
+    """(bits of the check, parity bits) of a frame that passes the format's check; None where it fails or the format does not apply."""
+    b = np.asarray(bits, dtype=np.uint8)
+    if not applies(fmt, b):
         return None
     o = _octets(b)
     if fmt == "acurite_txr":
-        if ACURITE_OCTETS.get(int(o[2]) & 0x3F) != len(o) or int(o[0]) >> 6 == 1 or int(o[:-1].sum()) & 0xFF != int(o[-1]):
+        if int(o[:-1].sum()) & 0xFF != int(o[-1]) or any(bin(int(v)).count("1") & 1 for v in o[2:-1]):
             return None
-        par = [bin(int(v)).count("1") & 1 for v in o[2:-1]]
-        return None if any(par) else (8, len(par))
+        return 8, len(o) - 3
     if fmt == "lacrosse_tx141th":
-        return (8, 0) if o[:4].any() and digest(o[:4]) == int(o[4]) else None
-    if b[:5].tolist() != [0, 0, 0, 0, 1]:
-        return None
+        return (8, 0) if digest(o[:4]) == int(o[4]) else None
     return (8, 0) if poly_remainder(b[:64].tolist(), TX141_POLY, 8) == 0 else None
 
 
@@ -93,8 +104,14 @@ def decode(h: dict, fc: float) -> DemodResult:
             continue
         got = set()
         copies = 0
+        n = Counter(x.tobytes() for x, _, _ in b["frames"] if len(x) in FORMATS)
+        twice = {k for k, v in n.items() if v > 1}                   # copies that agree are the frame; only where none do is each its own candidate (decided before any check)
         for x, _, _ in b["frames"]:
+            if twice and x.tobytes() not in twice:
+                continue
             for fmt in FORMATS.get(len(x), ()):
+                if not applies(fmt, x):
+                    continue
                 tried.add((fmt, x.tobytes()))
                 c = check(fmt, x)
                 if c:
