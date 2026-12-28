@@ -83,7 +83,8 @@ The two GENERIC ones: `atsc3_tv` on frames of 0x0F at 768 kbit/s, bound 10^-5.1;
 REPEATED ones are in section 4 (a defect's case stops at its first seed, so the 11 ids gave 13 signals). Every verifier ran on every signal (none skipped as too short), none raised.
 GENERIC was counted before the fixes of section 3. Before them BEHIND confirmed on `dmr` (zeros, nearly ones), `p25_phase1_lsm` (zeros) and `wisun_sun_fsk_900` (zeros).
 
-The quick set runs QUICK; `-m "slow or not slow"` adds the other patterns of the 15 wide-band ids.
+The quick set holds 721 of the 919 cases (the 15 wide-band ids show it 5 signals each): 712 passed, 9 expected failures, 16.6 min on a machine shared with a dozen
+other runs. That is long for the quick suite: more of it can go to `slow` by adding ids to `SLOW`. `-m "slow or not slow"` runs all.
 
 ## 3. Fixed
 | id | what it did | the line | its own tests |

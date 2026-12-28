@@ -111,9 +111,10 @@ def judge(wid: str, signal: str, what: str, case: Case, below: Level) -> None:
                         f"{(v.evidence or '')[:300]} || {(d.evidence or '')[:300]}")
 
 
-# seconds a case on the NumPy engine: the quick set shows these the words of zeros (exact and nearly) and the generic signals, `-m slow` the rest
+# seconds a case on the NumPy engine: the quick set shows these the signals of QUICK, `-m slow` the rest
 SLOW = ("atsc3_tv", "atsc_tv", "ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "hd_radio_fm", "ism900_fhss_beacon_a", "lora_us915", "lte_downlink", "lte_m",
         "mode_s_adsb_1090", "nbiot", "nr_fr1_dl", "ssr_interrogation_1030")
+QUICK = ("carrier", "square wave at half the symbol rate", "keyed zeros", "behind the sync word: zeros", "one frame repeated")
 
 
 def params(signals, waveforms=WAVEFORMS) -> list:
@@ -121,7 +122,7 @@ def params(signals, waveforms=WAVEFORMS) -> list:
     for w in WAVEFORMS:
         for s in signals if w in waveforms else ():
             marks = [pytest.mark.xfail(strict=(w, s) not in MARGINAL, reason=DEFECTS[(w, s)])] if (w, s) in DEFECTS else []
-            if w in SLOW and s.startswith(("keyed", "behind")) and not s.endswith("zeros"):
+            if w in SLOW and s not in QUICK:
                 marks.append(pytest.mark.slow)
             out.append(pytest.param(w, s, id=f"{w}-{s}", marks=marks))
     return out
