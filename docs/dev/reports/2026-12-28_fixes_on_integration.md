@@ -1,0 +1,82 @@
+# Fixes on the integrated tree: copies counted once, live order, pair tests (2026-12-28)
+
+Branch `integ-fixes-2026-12-28`, from `integ-2026-12-27` `a143c62`. NumPy engine only: nothing here ran on the device. Not pushed.
+A skipped test is counted as not run. Device runs owed by this branch alone: `<scratchpad>/fixes/gpu_owed.sh`.
+
+## 1. `burst-audit-constant` merged (`6c503f1`)
+
+No conflict. `tests/data/decode_ladder.json`, old against new, the nine cases; no level, label, payload or field moved in any:
+
+| case | level | bits | checks tried | pinned again |
+|---|---|---|---|---|
+| `pocsag` 10, 15, 20, 30 dB | confirmed | 528.1, 531.8, 528.1, 531.8 -> 163.7, 185.7, 130.9, 175.1 | same | yes |
+| `dmr` 15 dB | verified | 7.1 -> 6.9 | same | yes |
+| `dect` 10, 15, 20, 30 dB | confirmed | 138.9, 517.6, 605.5, 507.4 -> 59.9, 209.2, 339.1, 311.1 | 56, 78, 86, 72 -> 44, 34, 48, 44 | **no** |
+
+DECT's `n_tried` moved with its bits (it counts each different A-field once now), so by the rule "only the bit count" it is left:
+`test_levels_and_outputs_equal_the_ladder_baseline` fails on `dect@10` until that is accepted (`python -m tests.test_decode_synthetic --write-baseline`).
+
+Slow negative cases of `wifi_ht_80211n`, `wifi_vht_80211ac`, `wifi_he_80211ax`, `wifi_eht_80211be` as targets, all of them on this tree: **480 passed, 0 skipped, 0 failed**.
+
+**A hole in the merged repair, found here and closed:** `itron_ert` compared copies over all 96 (128) bits. The first 16 are the sync's, no check covers them, and the search allows wrong ones: nine copies of one SCM packet with another
+preamble bit wrong in each **confirmed with 156 bits**. The word is now what the check covers. `itron_idm` had the same (one packet confirms there, so only the figure was wrong).
+
+## 2. The audit on the 44 ids the integrated tree added
+
+`tests/test_degenerate_words.py` holds all 99 ids: every table (generic keying, own modulator, behind the sync word, copies) names an id or gives the reason why it does not apply. Two tests are new:
+`test_copies_add_nothing` (one frame confirms by itself: the figure must not rise with its copies) and `test_constant_content_with_a_right_check` (frames of zeros or ones with the check a sender would compute).
+
+Signals shown to the 44 ids at 30 dB, quick and slow set:
+
+| class | signals | candidate | verified | confirmed, as found | confirmed now |
+|---|---|---|---|---|---|
+| generic (carrier, hum, tones, square waves, frames of one byte) | 688 | 688 | 0 | 0 | 0 |
+| own modulator, every bit constant or periodic | 136 | 136 | 0 | 0 | 0 |
+| behind its own sync word | 336 | 137 | 199 (its own sync word) | 1 id (`iridium`) | 0 |
+| zeros or ones with a right check | 92 | 28 | 64 | 5 ids | 0 |
+
+Fifteen ids have no check and cannot confirm (`CHECKLESS` in the test file); `sirius_xm_terrestrial` is one of them.
+
+### Labels that rested on equal copies or on constant content
+
+| id | what confirmed | repair |
+|---|---|---|
+| `radiosonde_imet4` | two equal packets (16 bits each) | a packet once |
+| `radiosonde_dfm` | copies of a frame of six values (under 24 bits alone) | a frame once, compared as decoded |
+| `radiosonde_rs41` | one good block, the same in frame after frame | a block once, in one frame or several |
+| `iridium` | two traffic bursts behind one link control word, whatever their payload | the word the code covers, once |
+| `iridium` | a ring alert of ones with a wrong bit: mended into three constant code words (24.9 bits) | constant words refused after mending |
+| `gps_l1_ca` | one word sent by six satellites; the same stream from all of them | a word once, whichever satellite sends it (as GLONASS and Galileo had it) |
+| `dsrc_80211p`, `public_safety_4940` | frames of one repeated octet with a right CRC-32 (their text said they do not count; the test looked at the check too) | refused |
+| `wifi_ofdm_5mhz`, `wifi_halow_80211ah` | the same | refused |
+| `zwave_lr_912` | frames constant but for the length octet, right CRC | refused |
+| `itron_ert` | section 1 | the bits its check covers |
+
+**Copies raised the figure but one frame confirms by itself**, so a label could rest on them only where the search is long (a CRC-32 frame falls under 24 net bits beyond 256 frames tried): `bluetooth_le_ext_adv`, `drone_wifi_link`,
+`dsrc_80211p`, `public_safety_4940`, `meteor_m_lrpt`, `packet_9600_g3ruh`, `radiosonde_lms6`, `remote_id_astm_f3411`, `remote_id_wifi`, `vhf_dsc_ch70`, `wfb_broadcast_video`, `wifi_halow_80211ah`, `wifi_ofdm_5mhz`, `zwave_lr_912`.
+All count a frame once now. Copies are taken off "tried" as well, so that a beacon sent 300 times is not worth less than one.
+**Right before:** `cv2x_pc5`, `dji_droneid_ocusync`, `edacs_control`, `motorola_type2_control`, `galileo_e1_os`, `glonass_l1of`, `neptune_r900`, `nordic_esb_2g4_gfsk`, `sensor_telemetry_433`.
+
+One commit per id (the two half-clock ids share an engine and a commit); no verifier's bound changed. No case is left open, so there is no `xfail` among the new ids. The three expected failures of the audit branch stay
+(`atsc3_tv`, two of `hd_radio_fm`'s kind).
+
+### What this does not show
+- The 38 older ids listed under `ALONE` in the test file (`aprs_ax25_1200`, `bluetooth_le`, `wifi_ofdm_80211ag` and others) confirm on one frame or have their own rule; whether copies raise their figure was not looked at.
+  By reading, the shared `integrity_from` / `joint_from` count every event, so the CRC-32 and CRC-24 ids among them probably do.
+- A periodic content with a right check (an alternation, 0x0F, one bit in 41) still confirms on most ids: the check was computed by a sender of that format, and does not hold for a trivial reason.
+- No recording was run for the repairs of this section. At risk of going from confirmed to verified on air: an Iridium channel whose traffic bursts repeat one link control word; GPS looks of about 2 s with few satellites (the first two
+  words of a subframe can be equal from all).
+- Rows on the device: the new hashes are made of host octets; not run there.
+
+Tests of the changed ids: their own files 412 passed, 2 skipped, 7 failed at first (all `meteor_m_lrpt`: `check()` had grown a field; put back, then 66 passed, 1 skipped); again after the refusals of constant content, six files:
+213 passed, 1 skipped. Fast negatives, box negatives, tight boxes, round trips and rows of the 19 ids: 389 passed, 24 skipped.
+`test_wf_meteor_m_lrpt.py::test_counts_come_out_and_no_content` asked that events carry no group; it now allows hashes (in memory, never written out).
+
+## 3. Pair tests
+
+`tests/test_negative_sets.py`: `cv2x_pc5` and `wifi_ofdm_5mhz` against `dsrc_80211p`, both directions, six seeds each, at 25 dB (`test_family_fast`) and at 10 dB (`test_family_weak`), the least SNR at which these formats' own frames must
+verify. 8 passed.
+
+@@LIVE@@
+
+@@SUITE@@

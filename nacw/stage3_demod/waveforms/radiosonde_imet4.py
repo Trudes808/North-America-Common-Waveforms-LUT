@@ -1,6 +1,6 @@
 """iMet packets: the CRC-16 of each.
 
-The packets come from stage 2, each placed and chosen by its start and stop bits before its check was looked at, so a check is tried once a packet. Integrity: 16 bits each, net of which of the
+The packets come from stage 2, each placed and chosen by its start and stop bits before its check was looked at, so a check is tried once a packet. Integrity: 16 bits each (stage 2 asks for one of them; the ladder takes the better of the two figures and never adds them), net of which of the
 packets passed; the start character, the kind and the start and stop bits are not counted. One packet is 16 bits and does not confirm; two of different content do (24 net bits), and these sondes
 send two every second. A packet sent again with the same octets is one check (2026-12-28: core.events.distinct).
 A packet whose contents are one repeated value is not looked at (stage 2).
@@ -70,7 +70,7 @@ class Imet4(Demodulator):
             return d
         good = [(h, e) for h, e in got if h["ok"]]
         d.n_tried, d.n_ok = len(got), len(good)
-        d.events = [replace(e, bits=16.0, log10_p=None, group=h["same"], stats={}) for h, e in good]
+        d.events = [replace(e, bits=16.0, log10_p=None, stats={}) for h, e in good]
         d.search = {"tried": len(got) - copies(d.events)}
         d.integrity_bits, d.ok, d.weak = self.check_events(d.events, d.search)
         kinds = Counter(fr.KINDS[h["kind"]] for h, _ in good)
