@@ -123,6 +123,13 @@ def test_a_cell_is_followed_where_it_sends_no_synchronisation_signal(monkeypatch
     assert np.allclose([(e.t0, e.t1) for e in v.events], [(1e-3, 3e-3), (19e-3, 22e-3), (31e-3, 34e-3)], atol=2e-5)
 
 
+@pytest.mark.parametrize("n", tx.DWPTS)
+def test_a_last_subframe_of_a_few_symbols_ends_where_it_does(n):
+    """Of 3 symbols only one carries the reference signal: the burst does not run on to the subframe's end."""
+    v = V.verify(emission(_case([(14 * 4, 14 * 7 + n, False)], n)))
+    assert len(v.events) == 1 and abs(v.events[0].t1 - 7e-3 - tx.symbol_starts()[n] / tx.FS) < 2e-5
+
+
 def test_two_cells_on_one_channel():
     a, b = _case([(14 * 3, 14 * 9, False)], 5, 60.0, pci=100), _case([(14 * 18, 14 * 22, False)], 6, 60.0, pci=301)
     v = V.verify(emission(Case(add_noise(a.iq + b.iq, tx.FS, 18e6, 15.0, np.random.default_rng(1), 1.0), tx.FS, S.fc_hz, 18e6, {}, 15.0)))
