@@ -49,8 +49,8 @@ A bound at 10^-4 allows 0.16 in 1,600.
 | `fm_broadcast` | 19 kHz pilot, its file | 0 / 1600 | 11 / 2944, 10^-12 | 0 / 1600; 0 / 2000 |
 | `atsc_tv` | 511 signs a field, `core/dsp/vsb_eq.py` | 0 / 1600 (one field a piece) | noise at the field period: 3 / 12 in 0.2 s, 8 / 12 in 0.5 s | 0 / 1600; 0 / 24 and 0 / 24 |
 | `nr_fr1_dl` | SS/PBCH blocks of one cell, its file | 0 / 1600 | 1 / 200, 10^-4.0 | 0 / 1600; 0 / 200 |
-| `lora_us915` | dechirped windows of a run, `core/dsp/lora_search.py` | 2 / 1600, 10^-222 | 0 / 200 | @LO@ |
-| `expresslrs_900` | the same search | 0 / 1600 | 0 / 200 | @EL@ |
+| `lora_us915` | dechirped windows of a run, `core/dsp/lora_search.py` | 2 / 1600, 10^-222 | 0 / 200 | 0 / 1600; 0 / 200 |
+| `expresslrs_900` | the same search | 0 / 1600 | 0 / 200 | 0 / 1600; 0 / 200 |
 | `lte_ul` | reference symbol pairs; prefix and F test since phase 17V | 0 / 1600 | 0 / 200 | not changed |
 | `lte_laa_b46` | reference signal, Hoeffding for any signal | 0 / 1600 | 0 / 200 | not changed |
 | `lte_downlink`, `lte_m`, `nbiot` | PSS fold, repetition, NPSS / NSSS | 0 / 1600 each | 0 / 200 each | not changed |
@@ -91,8 +91,11 @@ Test transmitters, the same trials before and after; SNR as each transmitter def
 - ATSC 3.0 at 575 MHz (stored, weak), body alone: 13 cuts of 0.1, 0.2 and 0.4 s; verified in the same ones, the bound equal or up to 6 decades weaker (10^-24 to 10^-18 in the worst).
 - Satellite radio repeaters, 31 MSps look: the same counts in 72 cuts at 0.25, 0.05 and 0.02 s on three channels.
 - NR at 600 MHz: the same two of twelve boxes, the same bounds.
+- C-V2X: the eight public instrument signals its tests know, all as expected, the one with retransmissions included.
+- LoRa, 120 records spread over the public set LoRaIQ: 110 verify before and after, with the same bounds.
 - File mode, `lut_regions.csv` and `lut_boxes.csv` cell by cell (run seconds left out): no difference on FM 88-108, 700 MHz downlink, 900 MHz ISM, 1090 MHz, television at 515 and 575 MHz, 5170-5190 MHz, 850 MHz uplink 824-849. On
-  850 MHz uplink 825-835 two boxes of `nr_ul` keep "verified" with weaker bounds (10^-12.1 to 10^-7.7 and 10^-6.0; this look ran before the prefix condition was added).
+  850 MHz uplink 825-835 two boxes of `nr_ul` keep "verified" with weaker bounds (10^-12.1 to 10^-7.7 and 10^-6.0; this look ran before the prefix condition was added; the two boxes asked again by themselves on the later code verify, 10^-8.9 and 10^-5.7). 1090 MHz and
+  5170-5190 MHz were compared on that earlier tree too; none of the ten ids is asked there. The 700 MHz uplink could not be compared (memory).
 - **Is a recorded `nr_ul` on its comb alone real?** That one, 2 resource blocks at 826.17 MHz: its symbols have the normal cyclic prefix of 15 kHz OFDM (coherence 0.71, 10^-3.8, nothing the comb test uses). It is an OFDM uplink, no keyed
   signal. An LTE uplink has the same prefix, so this does not say NR.
 
@@ -114,4 +117,8 @@ Time: the check runs only on a figure that would count: about 1 to 2 s a channel
 
 ## 7. Suites
 
-@SUITES@
+| what | result |
+|---|---|
+| fast suite, NumPy, in two parts at once, on `7960e00`: negative sets and degenerate words | 2,265 passed |
+| the rest | 4,125 passed, 572 skipped (not run: device, data), **1 failed**: `test_wf_cv2x_pc5.py::test_nothing_said_on_the_air_leaves_the_stages`, a figure this package had added to an event's `stats`. Taken out in the next commit; every fast test that names `cv2x` then passed (66, 16 skipped). The whole suite was not run again after that one line |
+| slow negative sets and degenerate words, every case that names one of the ten ids or `expresslrs_900`, as target or as source | 2,356 passed, none failed (in two halves; begun on `7960e00`) |
