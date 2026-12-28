@@ -17,7 +17,8 @@ transformed to delay; the energy fraction in W taps is Beta(W, L - W). The four 
 -ln p lies below an Erlang(3) variable, times the L delays: an emission of the family with one symbol that really carries the sequence (an LTE uplink of a cell with group 8 has two, seven
 symbols apart) proves nothing by it.
 
-Nothing here keeps a decoded word: `decode_control` returns the fields a report may hold (modulation and coding index, sub-channel arithmetic) and the CRC only inside the process.
+A decoded word and its CRC stay in the process: the demodulator (nacw/stage3_demod/waveforms/cv2x_pc5.py) reads the modulation and coding index and the sub-channel arithmetic from them and
+lets nothing else out.
 """
 from __future__ import annotations
 
@@ -29,6 +30,7 @@ import numpy as np
 
 from ..backend import to_host, xp_of
 from ..dsp._util import fft_of
+from ..dsp.ofdm_rx import extract_symbols
 from ..fec.convcode import lte_conv_rate_dematch
 from ..fec.gf2 import crc_value
 from ..fec.viterbi_batch import viterbi_tailbiting
@@ -147,6 +149,8 @@ class Found:
     rb: int = 2                    # resource blocks from k0 up that belong to it (measured)
     snr_db: float = 0.0
     lam: tuple = ()
+    grid: object = None            # (14, K) the subframe's own symbols, cut on its own slot structure (_own_grids)
+    valid: np.ndarray = None       # (14,) those inside the segment
 
 
 @dataclass
@@ -285,13 +289,39 @@ def _distinct(found: list) -> list:
     return sorted(keep, key=lambda f: (f.t0, f.k0))
 
 
+def _own_grids(fe, found: list) -> None:
+    """The 14 symbols of every subframe found, cut again where the slot structure of the subframe itself puts them. The front end's timing leaves open which symbol of a slot has the
+    longer cyclic prefix (16 Ts more): a wrong one shifts some windows by 0.5 us against the others, which turns a subcarrier 3 MHz from the centre by more than a whole turn."""
+    y, useful = fe.meta["y"], fe.meta["useful"]
+    xp = xp_of(y)
+    num, bo = fe.num, int(fe.num.cp[1]) // 2
+    nominal = np.array([int(round(symbol_start_ts(l) * TS * fe.fs)) for l in range(14)])
+    pad, need = 2 * bo, 2 * num.period + 4 * bo
+    for i, j in _chunks(len(found), 64):
+        X = xp.zeros((j - i, need), dtype=xp.complex64)
+        at = []
+        for r, f in enumerate(found[i:j]):
+            ls = CTL_RS if f.kind == "control" else (1, 2, 11, 12)
+            s0 = int(round(float(np.mean([useful[f.b, f.s0 + l] - nominal[l] for l in ls]))))
+            a, b = max(0, s0 - pad), min(y.shape[1], s0 - pad + need)
+            X[r, a - (s0 - pad): b - (s0 - pad)] = y[f.b, a:b]
+            at.append(s0)
+        G, _ = extract_symbols(X, np.full(j - i, pad), 14, num.nfft, num.cp, cfo_hz=fe.cfo_hz[[f.b for f in found[i:j]]], fs=fe.fs, first=0, backoff=bo, used_bins=fe.bins)
+        end = np.round((fe.seg_t1 - fe.seg_t0) * fe.fs)
+        for r, f in enumerate(found[i:j]):
+            u = at[r] + nominal
+            f.grid, f.valid = G[r], (u - bo >= 0) & (u + num.nfft <= end[f.b] + 1)
+            f.t0 = float(fe.seg_t0[f.b]) + at[r] / fe.fs
+
+
 def _width(fe, f: Found, tops: list) -> None:
     """Resource blocks from the control block up that hold energy in this subframe, to the next control block at most (a pool with adjacent resource blocks), and the SNR per
     resource element of the control block."""
-    xp = xp_of(fe.grid)
-    s = [f.s0 + l for l in CTL_DATA if 0 <= f.s0 + l < fe.S and fe.valid[f.b, f.s0 + l]]
+    s, _ = _symbols(f, 0, 1, CTL_DATA)
+    if not s:
+        return
     top = min([k for k in tops if k > f.k0] + [fe.K])
-    y = fe.grid[f.b, xp.asarray(s)][:, f.k0: top]
+    _, y = _symbols(f, f.k0, top - f.k0, CTL_DATA)
     p = to_host((y.real ** 2 + y.imag ** 2).mean(axis=0)) / fe.floor
     p = p[: len(p) // 12 * 12].reshape(-1, 12).mean(axis=1)
     thr = max(1.0 + 4.0 / math.sqrt(12 * len(s)), 0.05 * float(p[:2].mean()))
@@ -303,13 +333,16 @@ def _width(fe, f: Found, tops: list) -> None:
 
 def search(iq, fs: float, band_hz: float, spans=None) -> Search:
     """Every control block and synchronisation subframe of one band (complex baseband at fs, the band around 0 Hz)."""
-    fe = rx.front_end(iq, fs, band_hz, SCS, max_segments=MAX_SEGMENTS, spans=spans)
+    fe = rx.front_end(iq, fs, band_hz, SCS, max_segments=MAX_SEGMENTS, spans=spans, keep_samples=True)
     if fe is None:
         return Search(None)
     found: list = []
     n = _control(fe, found)
     n += _sync(fe, found)
     found = _distinct(found)
+    if found:
+        _own_grids(fe, found)
+    fe.meta.pop("y", None)
     for f in found:
         if f.kind == "control":
             _width(fe, f, [g.k0 for g in found if g is not f and g.b == f.b and abs(g.t0 - f.t0) < 0.5e-3])
@@ -324,11 +357,10 @@ def place_hz(fe, f: Found) -> tuple:
 
 
 # ============================================================================================ control and broadcast blocks
-def _symbols(fe, f: Found, k0: int, M: int, ls):
+def _symbols(f: Found, k0: int, M: int, ls):
     """(those of ls that lie in the segment, their (n, M) grid values)."""
-    ls = [l for l in ls if 0 <= f.s0 + l < fe.S and fe.valid[f.b, f.s0 + l]]
-    xp = xp_of(fe.grid)
-    return ls, fe.grid[f.b, xp.asarray([f.s0 + l for l in ls], dtype=xp.int64), k0: k0 + M]
+    ls = [l for l in ls if f.valid[l]]
+    return ls, f.grid[xp_of(f.grid).asarray(ls, dtype=np.int64), k0: k0 + M]
 
 
 def _turns(z) -> float:
@@ -344,7 +376,7 @@ def _equalise(fe, f: Found, k0: int, M: int, rs: tuple, refs: list, data: tuple,
     xp, F = xp_of(fe.grid), fft_of(fe.grid)
     if k0 < 0 or k0 + M > fe.K:
         return None
-    ls, Y = _symbols(fe, f, k0, M, rs)
+    ls, Y = _symbols(f, k0, M, rs)
     if len(ls) < len(rs):
         return None
     h = F.ifft(Y * xp.asarray(np.conj(np.stack(refs)).astype(np.complex64)), axis=1)
@@ -362,7 +394,7 @@ def _equalise(fe, f: Found, k0: int, M: int, rs: tuple, refs: list, data: tuple,
         alts = [per_symbol]
     slot = l >= 7
     out = np.zeros((len(alts), len(data), M), dtype=np.complex64)
-    dl, D = _symbols(fe, f, k0, M, data)
+    dl, D = _symbols(f, k0, M, data)
     at = [data.index(x) for x in dl]
     for i, r in enumerate(alts):
         c = np.exp(-2j * np.pi * r * l)
@@ -409,7 +441,7 @@ def decode_control(fe, f: Found):
 def decode_broadcast(fe, f: Found):
     """(48 bits, CRC) of a synchronisation subframe's broadcast block, or None. The phase per symbol comes from the synchronisation signals, each sent twice in adjacent symbols."""
     xp = xp_of(fe.grid)
-    ls, Y = _symbols(fe, f, f.k0, M_SYNC, (1, 2, 11, 12))
+    ls, Y = _symbols(f, f.k0, M_SYNC, (1, 2, 11, 12))
     if len(ls) < 4 or f.k0 < 5:
         return None
     adv = _turns((Y[1] * xp.conj(Y[0])).sum() + (Y[3] * xp.conj(Y[2])).sum())
@@ -426,9 +458,8 @@ def broadcast_bandwidth(a: np.ndarray) -> int:
 def shared_width(fe, f: Found, n_x: int) -> tuple:
     """(resource blocks, log10 p) of the shared channel right above a control block, from its reference symbols alone: their sequences follow from the control block's CRC. 0 where no
     width fits at 10^-4 with every width, subframe number and delay counted."""
-    G = fe.grid
-    xp = xp_of(G)
-    l = [i for i in CTL_RS if 0 <= f.s0 + i < fe.S and fe.valid[f.b, f.s0 + i]]
+    xp = xp_of(f.grid)
+    l, Y = _symbols(f, 0, fe.K, CTL_RS)
     k = f.k0 + M_CTL
     widths = [w for w in WIDTHS_RB if k + 12 * w <= fe.K]
     if len(l) < 4 or not widths:
@@ -438,7 +469,7 @@ def shared_width(fe, f: Found, n_x: int) -> tuple:
     for w in widths:
         M = 12 * w
         ref = np.stack([[base_sequence(int(u), 0, M) for u in row] for row in us]) * np.exp(2j * np.pi * n_cs / 12 * np.arange(M))
-        y = G[f.b, xp.asarray([f.s0 + i for i in l]), k: k + M]
+        y = Y[:, k: k + M]
         W = rx.rs_window(M, 1, SCS)
         lam = delay_lambda(xp.broadcast_to(y, (10, 4, M)), xp.asarray(ref.astype(np.complex64)), np.broadcast_to(np.arange(4), (10, 4)), W)
         near = xp.asarray(np.r_[0: W + 1, M - W - 1: M])          # the sequence's own cyclic shift is known: the delay is the timing's
