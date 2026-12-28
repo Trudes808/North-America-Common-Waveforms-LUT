@@ -133,7 +133,10 @@ shared by all wide waveforms and was not touched.
 
 **What the standard says.** In DATA symbol n, pilot j of an HT frame of one stream has the base value at place (n + j) mod 4 of (1, 1, 1, -1), times p(n+3). Read in the public HT PHY proposal the clause comes from (IEEE 802.11-05/1102r4,
 "Pilot Subcarriers": "symbol number modulo 4", "the pilot patterns are cyclically rotated over symbols") and, for VHT, in the public draft of its clause (IEEE 802.11-10/1361r3, "Pilot subcarriers", which takes the one-stream row of the HT table).
-The clauses of the published standard, 19.3.11.10 and 21.3.10.10, were not opened.
+The formulas themselves are pictures in both files and were not readable; the direction of the turn is as the published notes on 802.11ah give it for the same clause, and the received frames fit it (below). The clauses of the
+published standard, 19.3.11.10 and 21.3.10.10, were not opened.
+
+**Tests after the change:** the Wi-Fi ids' own files 160 passed, 34 skipped (device, recordings); the slow negative cases with `wifi_ht_80211n` or `wifi_vht_80211ac` on either side 254 passed.
 
 **What the code did.** `psdu.py` and `tx.py` used (1, 1, 1, -1) in every symbol. In three symbols of four, two pilots of the four then have the wrong sign and cancel the other two, so the phase correction is random. The round-trip tests passed because both
 sides did it.
@@ -147,7 +150,7 @@ sides did it.
 | VHT, one stream | `T-PRIME`, 12 files, 364 frames | agreement 0.34 to 0.40 | 0.94 to 0.985 |
 | **frame check, 802.11n, one stream, BCC** | `DroneDetect_V2`, the 28 files that hold such frames, of 40 read, Wi-Fi beside the aircraft | **0 of 845 frames** | **39 of 845 frames, 65 MPDUs** |
 
-Most of the 845 frames are sent at MCS 4 to 7; where the SNR was looked at (16 frames) it was 8 to 14 dB, too little for those rates. That is why 39 pass and not more.
+Most of the 845 frames are sent at MCS 4 to 7; where the SNR was looked at (16 frames) it was 8 to 14 dB, too little for those rates. That is the likely reason why no more than 39 pass.
 
 **`T-PRIME` does not test it, and two other reasons explain why the library reads almost none of its files:**
 
