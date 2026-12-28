@@ -65,7 +65,23 @@ Within a system a weaker entry is dropped 19 dB (Galileo) or 20 dB (GLONASS, onl
 - All-zero strings and pages satisfy their checks. Constant, alternating (strings) and nearly empty ones are refused, tested.
 - Returned: channel or satellite numbers, Doppler, C/N0, counts. No string or page leaves the function, no field of one is read: no time, orbit, health or position; nothing of the Galileo search-and-rescue and authentication fields.
 
-@SENS@
+## 5. How much signal is needed, and time
+
+One satellite in white noise, the verifier's own search with every cell paid for (`tools/gnss_sensitivity.py`). Few trials: an indication, not a curve. C/N0 of Galileo is data and pilot together; the pilot searched has 3 dB less, and 1 dB lies outside the band.
+
+| | found / trials |
+|---|---|
+| GLONASS, 0.1 s | 31, 33, 35 and 37 dB-Hz: 6/6 each |
+| GLONASS, 0.3 s | 28 and 30 dB-Hz: 4/4 each |
+| Galileo, 40 ms | 36 dB-Hz: 1/6, 38: 3/6, 40 and 42: 6/6 |
+| Galileo, 40 and 120 ms | 34 dB-Hz: 3/6 (higher levels not run) |
+| Galileo, 4.1 s, pages whose CRC agrees | 36 and 40 dB-Hz: 2 of 2 each |
+
+The level at which GLONASS begins to fail was not reached. The search for GLONASS went on to 1 s when nothing was found when these were run; no piece of the table is long enough to have used it. No satellite but the one sent was listed.
+Single cases of the transmitters through both stages: six GLONASS satellites of 35 to 37 dB-Hz in 2.3 s, 6 of 6 strings, 32.8 net bits; four Galileo satellites of 32.5 to 34 dB-Hz (pilot) in 2.3 s, 3 of 3 pages, 34.1 net bits.
+0 dB SNR in the band of the test transmitters is 69.2 dB-Hz (GLONASS) and 66.1 dB-Hz (Galileo) for one satellite.
+
+Elapsed on NumPy with two threads on a loaded machine: GLONASS 0.1 s look 7 to 10 s, strings of six satellites in 2.3 s 14 s; Galileo 40 ms look 8 to 9 s, pages of four satellites 6 to 9 s. The 120 ms look costs three times the first.
 
 ## 6. What rests on the test transmitters alone
 
