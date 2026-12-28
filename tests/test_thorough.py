@@ -222,6 +222,14 @@ def test_a_cell_that_sends_in_bursts(tmp_path, library):
     assert b.waveform == "lte_downlink" and b.level >= Level.VERIFIED, (b, cap["combed"].stats)
 
 
+def test_a_cell_that_sends_in_bursts_owns_no_band(tmp_path, library):
+    """Found on its channel by the search for seldom drawn stations, it is no emitter that is always on: another burst in its band stays open."""
+    _, rows, cap = lte(tmp_path, library, [(0.02, 0.05)], [(0.02, 0.05), (0.2, 0.205)], [(0.2, 0.205, 5.0)], "burst")
+    b = sorted(bs(rows), key=lambda b: b.region.t0)[-1]
+    assert b.level < Level.VERIFIED and "emitter" not in b.how, b
+    assert not [e for e in cap["emitters"] if e.waveform == "lte_downlink" and e.source == "search"]
+
+
 def test_a_burst_over_a_cell_that_is_always_on_is_not_the_cell(tmp_path, library):
     """The same box over a carrier that is on all the time: the carrier shows beside the box as well, so what was found in it names nothing."""
     _, rows, cap = lte(tmp_path, library, [(0.0, 0.3)], [(0.1, 0.12)], [(0.1, 0.12, 6.0)], "always")

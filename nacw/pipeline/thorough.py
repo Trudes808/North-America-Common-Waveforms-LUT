@@ -362,9 +362,12 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
     from .grouped import run_stages_many
     from .tighten import Emissions
     t_start = time.perf_counter()
-    rare, rare_asked = [], {}
+    rare, rare_asked, n_rare = [], {}, 0
     if not budget.over() and any(t.regions for t in tracks):
         rare, sp2, rare_asked = find_rare(capiq, tracks, found, library, observed, 5)
+        every = [(x.t0, x.t0 + x.dur, x.f_lo, x.f_hi, t.tid, x) for t in tracks for x in t.regions]
+        n_rare = len(rare)
+        rare = [e for e in rare if there_all_the_time(capiq, e, every, observed)]
         found += rare
         sp = sp or sp2
     rare_s = round(time.perf_counter() - t_start, 2)
@@ -387,7 +390,7 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
     asks = [a for xs in by_wave.values() for a in xs]
     charge(asks)
     rate: dict = {}
-    stats: dict = {"boxes": len(boxes), "explained_before": len(first), "stations_and_cells_asked": rare_asked, "stations_and_cells_found": len(rare), "stations_and_cells_seconds": rare_s, "asks": {}, "found": defaultdict(int), "seconds_by_waveform": defaultdict(float)}
+    stats: dict = {"boxes": len(boxes), "explained_before": len(first), "stations_and_cells_asked": rare_asked, "stations_and_cells_found": len(rare), "stations_and_cells_in_bursts": n_rare - len(rare), "stations_and_cells_seconds": rare_s, "asks": {}, "found": defaultdict(int), "seconds_by_waveform": defaultdict(float)}
     open_, emitters, unasked, waited = set(left), [], defaultdict(int), set()
     file_boxes = [b[:4] for b in boxes]
 
@@ -515,11 +518,7 @@ def own_time(source, library: dict, boxes: list, cells: list, ks: list, always_o
     """Stations and cells that send in bursts (module docstring, "own time"): the runs of open boxes of one band that touch in time, each asked every waveform of its band's records that is `on for as
     long as it is looked at`, on the samples of that run alone. A find counts when the same channel holds nothing (NOTHING) in a stretch beside the run where the detector drew no box:
     a carrier that is always on, under whatever burst the box is, shows there as well. Without such a stretch (at least BESIDE of the run) it does not count. Its event is each box's own time."""
-    from ..core.capture import SnippetSource
     from ..core.extent import STRETCH
-    from ..core.backend import to_host
-    from .cascade import run_stages
-    from .windows import to_recording
     waves = []
     for e in library["entries"]:
         for w in e.get("waveforms") or [] if e.get("kind") != "cross_track" else []:
@@ -557,15 +556,8 @@ def own_time(source, library: dict, boxes: list, cells: list, ks: list, always_o
             break
         t_start = time.perf_counter()
         lo, hi = a.f_lo, a.f_hi
-        width = min(max(1.3 * (hi - lo), 2.0 * ver.bandwidth_hz), 2 * (0.5 * source.rate - abs(a.f - source.fc)))
-
-        def look(b0, b1):
-            y, fs, ts = source.extract(a.f, width, 1.25, b0, b1)
-            snip = SnippetSource(to_host(y), fs, source.fc + round((a.f - source.fc) / source.rate * _chunk()) * source.rate / _chunk())
-            v, d = run_stages(a.waveform, Emission(source=snip, f_lo=lo, f_hi=hi, t0=0.0, t1=snip.duration))
-            return to_recording(v, float(ts or 0.0)), to_recording(d, float(ts or 0.0))
         try:
-            v, d = look(t0, t1)
+            v, d = _look(source, a.waveform, lo, hi, t0, t1)
             if v.verified:
                 key = (round(t0, 6), round(lo), round(hi))
                 if key not in quiet_:
@@ -574,7 +566,7 @@ def own_time(source, library: dict, boxes: list, cells: list, ks: list, always_o
                 if gap is None or gap[1] - gap[0] < max(BESIDE * min(t1 - t0, 0.1), ver.min_duration_s):
                     why = "no stretch beside the box to tell it from a carrier that is always on"
                 else:
-                    o = look(*gap)[0]
+                    o = _look(source, a.waveform, lo, hi, *gap)[0]
                     if o.verified or (o.log10_pfa or 0.0) < NOTHING:
                         why = f"the same channel shows it beside the box too (log10 Pfa {o.log10_pfa:.1f}): a carrier that is always on"
                 if why:
@@ -589,12 +581,37 @@ def own_time(source, library: dict, boxes: list, cells: list, ks: list, always_o
     return out
 
 
-def _chunk() -> int:
+def _look(source, w: str, lo: float, hi: float, t0: float, t1: float) -> tuple:
+    """(v, d) of a waveform on [lo, hi] over [t0, t1] alone: a recording of its own, cut out."""
+    from ..core.backend import to_host
+    from ..core.capture import SnippetSource
     from ..core.channelizer import CHUNK
-    return CHUNK
+    from .cascade import run_stages
+    from .windows import to_recording
+    f = 0.5 * (lo + hi)
+    width = min(max(1.3 * (hi - lo), 2.0 * registry.verifier(w).bandwidth_hz), 2 * (0.5 * source.rate - abs(f - source.fc)))
+    y, fs, ts = source.extract(f, width, 1.25, t0, t1)
+    snip = SnippetSource(to_host(y), fs, source.fc + round((f - source.fc) / source.rate * CHUNK) * source.rate / CHUNK)
+    v, d = run_stages(w, Emission(source=snip, f_lo=lo, f_hi=hi, t0=0.0, t1=snip.duration))
+    return to_recording(v, float(ts or 0.0)), to_recording(d, float(ts or 0.0))
 
 
-def _beside(boxes: list, observed, duration: float, t0: float, t1: float, lo: float, hi: float) -> tuple | None:
+def there_all_the_time(source, e, boxes: list, observed) -> bool:
+    """Does a station or cell found on a channel the detector seldom drew a box on show where it drew none? One that sends in bursts does not: it is no emitter whose band every box belongs to."""
+    ver = registry.verifier(e.waveform)
+    want = max(0.1, 1.2 * ver.min_duration_s)
+    gap = _beside(boxes, observed, source.duration, 0.0, want, e.f_lo, e.f_hi, want)
+    if gap is None or gap[1] - gap[0] < max(0.5 * want, ver.min_duration_s):
+        return False
+    half = 0.5 * max(width_of(ver), 1e5)
+    try:
+        v, _ = _look(source, e.waveform, e.fc - half, e.fc + half, *gap)
+    except OutOfSpan:
+        return False
+    return v.verified or (v.log10_pfa or 0.0) < NOTHING
+
+
+def _beside(boxes: list, observed, duration: float, t0: float, t1: float, lo: float, hi: float, want: float | None = None) -> tuple | None:
     """The longest stretch the detector looked at in which it drew nothing over [lo, hi], at most as long as [t0, t1] or 0.1 s; the nearest of the longest."""
     from .attribution import _intersect, _merge
     busy = _merge([(b[0] - b[5].row_s, b[1] + b[5].row_s) for b in boxes if b[2] < hi and b[3] > lo])
@@ -604,7 +621,7 @@ def _beside(boxes: list, observed, duration: float, t0: float, t1: float, lo: fl
             free.append((at, min(a, duration)))
         at = max(at, b)
     free = _intersect(free, _merge([(float(a), float(b)) for a, b in observed])) if observed else free
-    want = min(t1 - t0, 0.1)
+    want = min(t1 - t0, 0.1) if want is None else want
     best = max(free, key=lambda g: (min(g[1] - g[0], want), -abs(g[0] - t1)), default=None)
     return None if best is None else (best[0], min(best[1], best[0] + want)) if best[0] >= t1 else (max(best[0], best[1] - want), best[1])
 
