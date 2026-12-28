@@ -33,7 +33,7 @@ from . import detect, ofdm_verify, ppdu, psdu
 from .frames import FrameSummary
 
 SIG_BITS = {"ht": 8, "vht": 8, "he": 4, "eht": 4}
-SIG_FIELD = {"he": "he_bits", "eht": "he_bits"}      # the signalling field that CRC is part of, where equal ones count once
+SIG_FIELD = {"ht": "ht_bits", "vht": "vht_bits", "he": "he_bits", "eht": "he_bits"}      # the signalling field that CRC is part of, where equal ones count once
 MAX_PSDUS = 96                 # DATA fields decoded per emission (management first: lowest rate, shortest)
 CHECKS = (("sig", "signalling CRC"), ("fcs", "FCS"))      # the two checks, in the order their bits are summed
 

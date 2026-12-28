@@ -16,6 +16,8 @@ def test_sig_fields_and_confirmation():
     assert v.verified and d.ok and d.integrity_bits == 24.0
     assert d.fields["mcs_su"] == {1: 1, 5: 1, 8: 1} and d.fields["n_partial_aids"] == 1
     assert d.payload == Payload.UNKNOWN and d.encryption.startswith("not read") and d.depth == "D3"
+    v, d = stages(WID, case_of([ppdus[0]] * 6, 5180e6))                                        # equal signalling fields: one check
+    assert v.verified and not d.ok and d.integrity_bits == 8.0
 
 
 def test_ht_is_not_vht():

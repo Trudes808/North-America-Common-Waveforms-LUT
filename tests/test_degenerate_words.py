@@ -75,7 +75,6 @@ DEFECTS = {
     ("hd_radio_fm", "keyed 0x0F repeated"): "HD Radio's own OFDM with another word on its reference subcarriers: the 22 of them count as 22 (stage2_verify/waveforms/hd_radio_fm.py says so)",
     ("dect", "one frame repeated"): COPIES.format(16), ("dmr", "one frame repeated"): COPIES.format("12 + 3"), ("hd_radio_fm", "one frame repeated"): COPIES.format(12),
     ("pocsag", "one frame repeated"): COPIES.format(11),
-    ("wifi_ht_80211n", "one frame repeated"): COPIES.format(8), ("wifi_vht_80211ac", "one frame repeated"): COPIES.format(8),
 }
 MARGINAL = {("atsc3_tv", "frames of one byte")}      # near the line: another engine's rounding may take it below
 
