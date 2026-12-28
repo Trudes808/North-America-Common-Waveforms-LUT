@@ -92,6 +92,11 @@ def test_the_raster_inside_a_wide_box(library):
     assert [a.f for a in plan.asks("bluetooth_le_data", [0])] == [2410e6, 2412e6, 2414e6]
 
 
+def test_a_recording_of_one_channel_holds_that_channel(library):
+    plan = th.Plan(Band(2442e6, 20e6), library, [box(2432e6, 2452e6)], asks.Notes())
+    assert 2442e6 in [a.f for a in plan.asks("wifi_he_80211ax", [0])]
+
+
 def test_a_channel_searched_before_is_not_asked_again(library):
     notes = asks.Notes()
     plan = th.Plan(Band(2440e6, 80e6), library, [box(2409.6e6, 2415.4e6)], notes)

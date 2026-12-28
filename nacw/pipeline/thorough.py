@@ -230,7 +230,8 @@ class Plan:
         return here or es[0]
 
     def holds(self, ver, f: float) -> bool:
-        return abs(f - self.source.fc) + 0.5 * ver.bandwidth_hz <= 0.49 * self.source.rate
+        """Does the recording hold the channel at f, a tenth of its width at the edge aside? (Of the emission, not of the cut around it: a recording of one Wi-Fi channel is as wide as the cut.)"""
+        return abs(f - self.source.fc) + 0.4 * width_of(ver) <= 0.5 * self.source.rate
 
     def asks(self, w: str, ks: list) -> list[Ask]:
         """The channels of waveform w that the boxes `ks` touch and nothing searched yet."""
