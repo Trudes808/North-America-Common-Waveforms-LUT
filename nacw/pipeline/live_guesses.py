@@ -247,7 +247,7 @@ class LiveGuesses:
         now = min(int((self.now - d.src_t0) * src.rate), src.n)
         after = s + n + int(2 * d.row_s * src.rate) + int(np.clip(n, 256, padded_nfft(n, af.MIN_FFT, af.BOX_FFT))) + 1
         h = self.cfg.iq_horizon_s
-        if n < 256 or s < 0 or s + n > src.n or (h is not None and d.t0 < self.now - h):
+        if n < 256 or s < 0 or s + n > src.n or (h is not None and d.t0 < self._held_from()):
             return "gone"
         if now < min(after, src.n):
             return "wait"
@@ -326,7 +326,7 @@ class LiveGuesses:
         g, h = w.growing, self.cfg.iq_horizon_s
         parts, span = [], 0.0
         for p in w.plays:
-            a, b = max(p.done, self.now - h if h is not None else -math.inf), min(p.end, p.src_t0 + p.src.duration)
+            a, b = max(p.done, self._held_from()), min(p.end, p.src_t0 + p.src.duration)
             if b > a:
                 see = Seen(p.src, int((a - p.src_t0) * p.src.rate), int((b - p.src_t0) * p.src.rate))
                 parts += [(see, x, y) for x, y in see.runs() if y - x >= g.n]
@@ -356,7 +356,7 @@ class LiveGuesses:
                 by.setdefault(id(d.source), []).append((e, a, d))
         for rows in by.values():
             src, h, t0s = rows[0][2].source, self.cfg.iq_horizon_s, [d.src_t0 for _, _, d in rows]
-            see = Seen(src, int((self.now - h - min(t0s)) * src.rate) if h is not None and min(t0s) == max(t0s) else 0, int((self.now - min(t0s)) * src.rate))
+            see = Seen(src, int((self._held_from() - min(t0s)) * src.rate) if h is not None and min(t0s) == max(t0s) else 0, int((self.now - min(t0s)) * src.rate))
             boxes = [(d.t0 - d.src_t0, d.t0 - d.src_t0 + d.dur, d.f_lo, d.f_hi, d.bin_hz, d.row_s) for _, _, d in rows]
             ms = af.measure_boxes(see, boxes, af.BOX_FFT)
             self._guess_prefix(src, rows, ms)

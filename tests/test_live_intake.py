@@ -266,7 +266,7 @@ def test_searches_go_first_by_what_they_label_per_second(world):
     c.waiting.clear()
     assert live._sweep_items()[0][0] == 1.1
     live.cost.sweep["bluetooth_classic"] = [50, 0.05, 0, 50]                 # 0 of 50 found, 20 ms for the longer window: under 1 per s
-    assert not live._more_windows(c, 10.0)
+    assert live._more_windows(c, 10.0) and not live._worth(c, 0.4)          # made all the same, behind the others
     live.cost.sweep["bluetooth_classic"] = [50, 0.005, 0, 50]                # the same at 2 ms: worth it
     assert live._more_windows(c, 10.0)
 

@@ -40,6 +40,7 @@ from ..core.types import Classification, Emission, Level, StageRow
 from .emitters import (ALWAYS, BAND, CUT, FM_SKIRT_DB, FM_SKIRT_HZ, HOW_AVERAGED, LTE_CARRIERS_IN_BOUND, LTE_EDGE, LTE_RASTER, LTE_WIDTHS, MIN_COVER,
                        MIN_ON, NR_STEP, NR_WINDOW, PEAKS, PIECE_COVER, PULSED, RASTER, SWING_HZ, Cover, Emitter, Spectrum, _clip_to_band, _judge, _nr_apart, explain,
                        fm_peak, narrow_peaks)
+from .due import REMEMBER
 from .fm_programme import programme_correlation, verdict
 from .ledger import Entry, Footprint, Params, waveform_ceiling
 
@@ -210,7 +211,8 @@ class Band:
     scanned_t: float = -math.inf
     on_at_scan: object = None
     first_t: float = -math.inf                             # stream time of its first frame
-    fresh: bool = False                                    # a box waits that came after the last scan
+    fresh_at: deque = field(default_factory=lambda: deque(maxlen=REMEMBER))      # when boxes came that wait and came after the last scan
+    past: deque = field(default_factory=lambda: deque(maxlen=REMEMBER))      # (stream time, cover, newest detections, named and asked channels) of the frames within the IQ horizon (pipeline.due)
     waiting: set = field(default_factory=set)
     relisted: dict = field(default_factory=dict)           # entry -> when its channel was searched for a newcomer
     named: dict = field(default_factory=dict)              # waveform -> centres of the channels a box of their own named
@@ -220,6 +222,10 @@ class Band:
     avg_job: object = None                                 # ... the stretch in work
     pieces: deque = field(default_factory=lambda: deque(maxlen=20000))      # (detection, edges, bin) of the newest boxes where a carrier may be found that way
     asked: set = field(default_factory=set)                # FM channels a box outside the covered columns named (looked at again by each scan)
+
+    @property
+    def fresh(self) -> bool:
+        return bool(self.fresh_at)
 
     def ranges(self, w: str) -> list[tuple]:
         return [b for e in self.records.get(w, []) for b in e["freq_ranges_hz"]]
@@ -291,6 +297,11 @@ class LiveEmitters:
             for d in ds:
                 self._emit_name(b, d)
             self._emit_fixed(b, ds)
+            n, was = (sum(map(len, b.named.values())), len(b.asked)), b.past[-1] if b.past else None
+            same = was is not None and n == (sum(map(len, was[6].values())), len(was[7]))
+            b.past.append((self.now, b.cover.acc, b.cover.seen, b.cover.on, b.last, b.before, was[6] if same else {w: list(v) for w, v in b.named.items()}, was[7] if same else set(b.asked)))
+            while len(b.past) > 1 and b.past[1][0] < self._held_from():
+                b.past.popleft()
 
     def _emit_fixed(self, b: Band, ds: list) -> None:
         """A box over a channel of FIXED asks for it FIXED_AFTER_S later, when a call that has just begun is over; one already waiting is not put off. The columns' cover is not
@@ -448,7 +459,7 @@ class LiveEmitters:
         e.stage = "sighted"
         e.sighting["emit"] = True
         b.waiting.add(e.eid)
-        b.fresh = True
+        b.fresh_at.append(self.now)
         if b.scans:                                        # its columns were scanned: hold it only for channels still to be looked at
             c = b.cover
             i0, i1 = int(math.floor((d.f_lo - c.lo) / c.df)), int(math.ceil((d.f_hi - c.lo) / c.df))
@@ -468,13 +479,14 @@ class LiveEmitters:
             wait = self._emit_first(b, f - 1.0, f + 1.0)
         elif b.sp is None:                                 # the first scan lists it
             b.asked.add(round(f))
-            wait = b.fresh = True
+            wait = True
+            b.fresh_at.append(self.now)
         else:
             b.asked.add(round(f))
             wait = fm_peak(b.sp, f, NAMED_SLACK_DB if self._emit_named(b, "fm_broadcast", f) else 0.0) and any(lo <= f <= hi for lo, hi in b.ranges("fm_broadcast"))
             if wait:
                 b.spots.setdefault("fm_broadcast", []).append(Spot("fm_broadcast", f, b.record_at("fm_broadcast", f), f - 0.5 * BAND["fm_broadcast"],
-                                                                   f + 0.5 * BAND["fm_broadcast"], 0.5 * P_FIRST["fm_broadcast"]))
+                                                                   f + 0.5 * BAND["fm_broadcast"], 0.5 * P_FIRST["fm_broadcast"], next_ok=self.now))
                 b.listed["fm_broadcast"] += 1
         if wait:
             e.stage = "sighted"
@@ -497,7 +509,7 @@ class LiveEmitters:
                 continue
             dur = d.source.duration
             end, LL = min(dur, self.now - d.src_t0), min(L, dur)
-            if end < LL - 1e-9 or (h is not None and d.src_t0 + end - LL < self.now - h):
+            if end < LL - 1e-9 or (h is not None and d.src_t0 + end - LL < self._held_from()):
                 continue
             return d, max(0.0, end - LL), end
         return None
@@ -509,7 +521,7 @@ class LiveEmitters:
     def _emit_scan_due(self, b: Band) -> bool:
         if b.last is None or self.now < b.next_scan or not b.cover.on.any():
             return False
-        if b.scans == 0 or b.fresh or (self.cfg.resweep_after_s is not None and self.now - b.scanned_t >= self.cfg.resweep_after_s):
+        if b.scans == 0 or b.fresh and b.fresh_at[0] <= self.now or (self.cfg.resweep_after_s is not None and self.now - b.scanned_t >= self.cfg.resweep_after_s):
             return True
         return bool((b.cover.on & ~b.on_at_scan).any())
 
@@ -528,6 +540,11 @@ class LiveEmitters:
                 continue
             out.append(s)
         return out
+
+    def _emit_ready(self, b: Band, s: Spot) -> bool:
+        """The signal of this channel's next look is there."""
+        v = self._emit_view(b, self._next_len(s)) if s.next_ok <= self.now else None
+        return v is not None and v[0].src_t0 + v[2] > s.t1 + 1e-9
 
     def _emit_value(self, b: Band, s: Spot) -> float:
         """What a find here is expected to label, in channels: one, and one more per MHz of covered band under it that no held
@@ -605,7 +622,9 @@ class LiveEmitters:
                     s.done, s.n = False, len(WINDOWS[s.waveform]) - 1
         b.scans += 1
         b.scanned_t, b.next_scan = self.now, self.now + min(RESCAN_S[1], RESCAN_S[0] * 2 ** (b.scans - 1))
-        b.on_at_scan, b.fresh = b.cover.on.copy(), False
+        b.on_at_scan = b.cover.on.copy()
+        while b.fresh_at and b.fresh_at[0] <= self.now:
+            b.fresh_at.popleft()
         b.version += 1
         self._emit_resolve(b)
         self._scan_s = 0.5 * self._scan_s + 0.5 * (time.perf_counter() - t0)
@@ -619,7 +638,7 @@ class LiveEmitters:
         out: list[Spot] = []
 
         def add(fc, half, p=None, first=True, lo=None, hi=None):
-            out.append(Spot(w, float(fc), b.record_at(w, fc), fc - half if lo is None else lo, fc + half if hi is None else hi, P_FIRST[w] if p is None else p, first))
+            out.append(Spot(w, float(fc), b.record_at(w, fc), fc - half if lo is None else lo, fc + half if hi is None else hi, P_FIRST[w] if p is None else p, first, next_ok=self.now))
         runs = [(max(a, lo, cap_lo), min(z, hi, cap_hi)) for a, z in cov.runs() for lo, hi in b.ranges(w) if min(z, hi, cap_hi) > max(a, lo, cap_lo)]
         runs = sorted(set(runs))
         if w == "fm_broadcast":
@@ -677,7 +696,11 @@ class LiveEmitters:
 
     # ------------------------------------------------------------------ the search
     def _emit_work(self, key: tuple) -> int:
-        """One scan, or one batched search of the channels of a waveform that the credit pays for. Returns the channels."""
+        """One scan, or one batched search of the channels of a waveform that the credit pays for, on the signal it was due on. Returns the channels."""
+        with self._at(self._emit_time(key)):
+            return self._emit_do(key)
+
+    def _emit_do(self, key: tuple) -> int:
         b = self._ebands[key[0]]
         w = key[1]
         self.stats["emit_scans" if w == "scan" else "emit_searches"] += 1
@@ -685,6 +708,8 @@ class LiveEmitters:
             self._emit_scan(b)
             return 0
         due = self._emit_due(b, w)
+        if any(s.first and s.n == 0 for s in due) and self.now - b.first_t < 0.5:
+            self._hold_end = max(self._hold_end, self.now)      # (_emit_soon)
         due.sort(key=lambda s: -self._emit_value(b, s) * self._emit_p(b, s))
         L = self._next_len(due[0])
         cost = self._emit_cost.get(w, COST_S[w])
@@ -1012,6 +1037,7 @@ class LiveEmitters:
 
     def _emit_release(self, e: Entry) -> None:
         """Nothing here explains the box: on to what else it admits. The waveforms searched for here are not tried again."""
+        self._stage_at[e.eid] = max(self.now, e.first_seen)
         e.sighting.pop("emit", None)
         if e.level >= Level.VERIFIED:                      # found meanwhile by a search beside the boxes: it waits for nothing here
             return
