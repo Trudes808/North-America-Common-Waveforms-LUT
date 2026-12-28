@@ -41,7 +41,7 @@ RATES = (1.0, 1.002, 0.998, 1.004, 0.996)     # the sender's clock; the eye clos
 SYNC_ERR, PRE_ERR, MAX_BAD, MIN_OWN = 1, 2, 8, 4
 REACH_HZ = 70e3                               # half the raster and a little: farther off, a message belongs to the next channel
 OCCUPIED_HZ = 4 * CHIP_RATE                   # to the second nulls
-FRONT = dict(fs_out=FS, pre_cut=65e3, smooth_s=0.4e-3, min_len_s=4e-3, gap_s=0.6e-3, post_cut=45e3, margin_db=5.0, envelope=True)
+FRONT = dict(fs_out=FS, pre_cut=65e3, smooth_s=0.4e-3, min_len_s=4e-3, gap_s=0.6e-3, post_cut=45e3, margin_db=3.0, envelope=True)
 # 911.081472 MHz + k 131.072 kHz (four times the chip rate), k = 0 to 61 without the twelve about 914 MHz: the ends and the count are the FCC filing's, the raster and the gap
 # r900_esphome's (measured on one meter's hops)
 CHANNELS_HZ = tuple(911.081472e6 + 131.072e3 * k for k in (*range(17), *range(29, 62)))
