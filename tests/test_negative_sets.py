@@ -314,6 +314,11 @@ FAMILY_FAST += [("noaa_weather_radio", "edacs_control", tuple(range(8))),      #
                # burst of 2026-12-27: keyed sensor telemetry at 433.92 MHz beside the other keyed telemetry and the 70 cm band, both ways
                ("sensor_telemetry_433", "itron_ert", (0, 1)), ("itron_ert", "sensor_telemetry_433", (0, 1)), ("sensor_telemetry_433", "lmr_analog_nbfm", (0,)), ("lmr_analog_nbfm", "sensor_telemetry_433", (0, 1)), ("uhf_rfid_gen2_reader_900", "sensor_telemetry_433", (0, 1)),
 ]
+# 802.11p (OFDM at half the clock of Wi-Fi) beside the sidelink that shares 5.9 GHz with it and beside Wi-Fi at a quarter of the clock, both ways, at 25 dB and at 10 dB (the least SNR at which these
+# formats' own frames must verify)
+HALF_CLOCK_PAIRS = [p for w in ("cv2x_pc5", "wifi_ofdm_5mhz") for p in ((w, "dsrc_80211p"), ("dsrc_80211p", w))]
+FAMILY_FAST += [(t, s, tuple(range(6))) for t, s in HALF_CLOCK_PAIRS]
+FAMILY_WEAK = [(t, s, 10.0, tuple(range(6))) for t, s in HALF_CLOCK_PAIRS]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 
@@ -338,6 +343,12 @@ def test_hard_sources_fast(target, source, snr, trials):
 def test_family_fast(target, source, seeds):
     for k in seeds:
         _assert_negative(target, foreign_case(target, source, np.random.default_rng(k), 25.0), f"{source} frames, seed {k}, at 25 dB", (target, source) in HARD_LIMITS)
+
+
+@pytest.mark.parametrize("target,source,snr,seeds", FAMILY_WEAK)
+def test_family_weak(target, source, snr, seeds):
+    for k in seeds:
+        _assert_negative(target, foreign_case(target, source, np.random.default_rng(k), snr), f"{source} frames, seed {k}, at {snr:g} dB", (target, source) in HARD_LIMITS)
 
 
 @pytest.mark.slow
