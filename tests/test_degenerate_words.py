@@ -681,7 +681,7 @@ KEYING.update({
     "wifi_ofdm_5mhz": ((62.5e3, 312.5e3), 1.25e6), "wireless_mic_uhf": ((1000.0, 32e3), 40e3), "zwave_lr_912": ((25e3, 800e3), 200e3),
 })
 KEYED.update({
-    "bluetooth_le_ext_adv": [("", "symbols", _const)], "edacs_control": [("nacw.core.fec.edacs", "encode", _const)], "glonass_l1of": [("", "string", _const)], "gps_l1_ca": [("", "words", _const)],
+    "bluetooth_le_ext_adv": [("", "symbols", _const)], "edacs_control": [("nacw.core.fec.edacs", "encode", _const)],
     "iridium": [("", "burst", _turns)], "itron_idm": [("", "packet", _octets_after(0))], "meteor_m_lrpt": [("", "code", _const)], "motorola_type2_control": [("nacw.core.fec.smartnet", "encode", _const)],
     "neptune_r900": [("", "message_text", _const)], "nordic_esb_2g4_gfsk": [("", "frame_text", _const)], "packet_9600_g3ruh": [("", "scramble", _const)], "radiosonde_dfm": [("", "chips", _const)],
     "radiosonde_imet4": [("", "line", _const)], "radiosonde_lms6": [("", "coded", _const)], "radiosonde_rs41": [("", "on_air", _const)], "remote_id_astm_f3411": [("", "le_advertising_bits", _const)],
@@ -690,7 +690,7 @@ KEYED.update({
 })
 NOT_KEYED.update({
     **{w: f"never confirms ({why}); its signature is the signal itself" for w, why in CHECKLESS.items()},
-    "cv2x_pc5": "the reference symbols are the signal", "dji_droneid_ocusync": "the two reference symbols are the signal", "galileo_e1_os": "the pilot is the signal",
+    "cv2x_pc5": "the reference symbols are the signal", "dji_droneid_ocusync": "the two reference symbols are the signal", "galileo_e1_os": "the pilot is the signal", "glonass_l1of": "the spreading code is the signal", "gps_l1_ca": "the spreading code is the signal",
     **{w: "the training fields are the signal" for w in ("drone_wifi_link", "dsrc_80211p", "public_safety_4940", "remote_id_wifi", "wfb_broadcast_video", "wifi_halow_80211ah", "wifi_ofdm_5mhz")},
 })
 BEHIND.update({
