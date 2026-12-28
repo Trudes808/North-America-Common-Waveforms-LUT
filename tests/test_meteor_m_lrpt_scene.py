@@ -8,7 +8,7 @@ from tools import wave3c_scene
 
 def test_scene_reaches_its_levels(tmp_path):
     from nacw.cli import main
-    scene = [("air_band_voice", 124.35e6, None), ("vdl2_136975", 136.975e6, None), ("meteor_m_lrpt", 137.1021e6, None), ("meteor_m_lrpt", 137.8979e6, None), ("dmr", 158.4e6, None)]
+    scene = [("air_band_voice", 124.35e6, None), ("vdl2_136975", 136.65e6, None), ("meteor_m_lrpt", 137.1021e6, "QPSK"), ("meteor_m_lrpt", 137.8979e6, "OQPSK"), ("dmr", 158.4e6, None)]
     want = {"air_band_voice": 2, "vdl2_136975": 3, "meteor_m_lrpt": 3, "dmr": 3}
     rank = {"candidate": 1, "verified": 2, "confirmed": 3}
     wave3c_scene.build(tmp_path / "x", 50e6, 140e6, 1.0, 20.0, scene=scene, name="lrpt_scene")

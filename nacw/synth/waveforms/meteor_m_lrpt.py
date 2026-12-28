@@ -120,13 +120,14 @@ class MeteorLrptSynth(Synth):
     max_f_off_hz = 4000.0
     max_t_off_s = 1e-3
     duration_s = 0.26
+    mode: str | None = None            # "QPSK", "OQPSK"; None: drawn
     verify_min_snr_db = 10.0
     confirm_min_snr_db = 10.0
 
     def frames(self, rng):
-        offset = bool(rng.integers(0, 2))
+        offset = bool(rng.integers(0, 2)) if self.mode is None else self.mode == "OQPSK"
         sat = int(rng.integers(0, 256))
-        c = stream(rng, 4, sat, offset)
+        c = stream(rng, int(self.duration_s * RATE / 8192) + 3, sat, offset)
         n = int(self.duration_s * RATE)
         s = int(rng.integers(0, len(c) - n - 30))
         x = waveform(c[s: s + n + 24], self.fs, offset)
