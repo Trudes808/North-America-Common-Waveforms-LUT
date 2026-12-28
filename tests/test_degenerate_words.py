@@ -73,7 +73,7 @@ COPIES = "every copy of one frame counts as a check of its own: {} bits a frame,
 DEFECTS = {
     ("atsc3_tv", "frames of one byte"): "OFDM body: the spread of the prefix products is that of independent samples; a keyed periodic signal has fewer (1 of 100 random ones, and this one)",
     ("hd_radio_fm", "keyed 0x0F repeated"): "HD Radio's own OFDM with another word on its reference subcarriers: the 22 of them count as 22 (stage2_verify/waveforms/hd_radio_fm.py says so)",
-    ("dmr", "one frame repeated"): COPIES.format("12 + 3"), ("hd_radio_fm", "one frame repeated"): COPIES.format(12),
+    ("dmr", "one frame repeated"): COPIES.format("12 + 3"),
 }
 MARGINAL = {("atsc3_tv", "frames of one byte")}      # near the line: another engine's rounding may take it below
 
