@@ -46,7 +46,7 @@ A bound at 10^-4 allows 0.16 in 1,600.
 | `nr_ul` | reference comb alone (F test), `core/nr/uplink.py` | 5 / 1600, 10^-7.7 | 0 / 200 | 0 / 4800; 0 / 200 |
 | `cv2x_pc5` | four reference symbols, `core/lte/sidelink.py` | 0 / 1600 | **51 / 200, 10^-102, one confirmed** | 0 / 1600; 0 / 200 |
 | `noaa_weather_radio` | envelope pairs, its file | 37 / 1600 (floor 10^-5) | not run | 0 / 1600; 0 / 200 |
-| `fm_broadcast` | 19 kHz pilot, its file | 0 / 1600 | 11 / 2944, 10^-12 | 0 / 1600; 0 / 2000 |
+| `fm_broadcast` | 19 kHz pilot, its file | 0 / 1600 | 11 / 2944, 10^-12 | 0 / 3200; 0 / 6000 |
 | `atsc_tv` | 511 signs a field, `core/dsp/vsb_eq.py` | 0 / 1600 (one field a piece) | noise at the field period: 3 / 12 in 0.2 s, 8 / 12 in 0.5 s | 0 / 1600; 0 / 24 and 0 / 24 |
 | `nr_fr1_dl` | SS/PBCH blocks of one cell, its file | 0 / 1600 | 1 / 200, 10^-4.0 | 0 / 1600; 0 / 200 |
 | `lora_us915` | dechirped windows of a run, `core/dsp/lora_search.py` | 2 / 1600, 10^-222 | 0 / 200 | 0 / 1600; 0 / 200 |
@@ -79,7 +79,7 @@ Test transmitters, the same trials before and after; SNR as each transmitter def
 | `nr_ul` | the comb's statistic is divided by the comb test's own mean in the symbols between the reference symbols (1 for data); and those symbols have to show a cyclic prefix, 10^-1.5 at least, which no part of the comb tests. With the first alone 4 of about 960 further draws still verified | none: 5, 43, 59 of 60 at 0, 2, 4 dB, both (1 of 20 at -2 dB before, 0 after) |
 | `cv2x_pc5` | the data symbols are compared at the distances of the reference symbols: alike, the four count as one; a subframe whose data are a better one's is not counted | none: 21, 53, 59 of 60 at -6, -4, -2 dB, both |
 | `noaa_weather_radio` | audio like itself after 0.2 to 0.4 s (0.6 or more; speech 0.02 to 0.5, the draws 0.77 to 1.00) is no station; the 1050 Hz tone is taken out first and may not have strong harmonics | none: 2, 42, 58 of 60 at 6, 7.5, 9 dB, both. A steady test tone other than 1050 Hz would not verify any more |
-| `fm_broadcast` | the multiplex above the subcarriers may not repeat (0.5 or more; 18 recorded stations 0.02 to 0.04) | none: 40 of 40 at 0 dB, both (the edge was not looked for) |
+| `fm_broadcast` | the multiplex above RDS may not repeat (0.5 or more; 18 recorded stations 0.02 to 0.03). The pilot's harmonics and the two strongest lines there are taken out first (review of the same day: the first form refused stations with an idle 67 or 92 kHz subcarrier at 30 dB, 0 of 4; now they verify up to 55 dB). A comb of one or two lines above 62 kHz is not caught any more; one of three is from 20 dB with lines of 10 % each, not at 10 dB nor with lines of 2 %. Same counts before and after that change: 0 / 6000 at the own period, 0 / 3200 (0 / 1600 before) on the returning sources, and the 11 draws are still refused | none: 40 of 40 at 0 dB, both (the edge was not looked for) |
 | `lora_us915` (and what shares its search: `expresslrs_900`, `expresslrs_2g4`) | the windows of a run are read again with the opposite chirp and with none: a run that keeps a quarter of its evidence follows no chirp (LoRa keeps up to a twentieth, the two draws 0.6 and 0.8) | none: 1, 4, 12 of 20 at -14, -11, -8 dB, both |
 | `atsc_tv` | data of the fields compared: copies of one field count once (`HARD_LIMITS` no longer names it) | none: 3, 14, 30 of 30 at -12, -9, -6 dB, both |
 | `nr_fr1_dl` | blocks with the same broadcast symbols count once (`HARD_LIMITS` no longer names it) | none: 15, 28, 29 of 30 at -8, -5, -2 dB, both |

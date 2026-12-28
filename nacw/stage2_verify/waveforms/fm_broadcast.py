@@ -40,7 +40,8 @@ False alarm (log10_pfa = pilot term + RDS term, independent spectral regions of 
     multiplies it by the channels searched, which says how often noise was asked and nothing about lines. So 10^-12 in the
     evidence of a station known by its pilot alone means "not noise", and 10^-4.4 to 10^-5.6 "not another line".
     That figure is for one line. Whatever repeats every 0.1 to 0.5 ms has a line in the guard band every time and met the numbers in about 1 of 600 pieces (2026-12-28), so the multiplex above the
-    subcarriers must not repeat itself (`returns`).
+    subcarriers must not repeat itself (`returns`), the pilot's harmonics and the two strongest lines there left out: an idle 67 or 92 kHz subcarrier is a station's own. A comb of one or two
+    lines above 62 kHz is therefore not told from a station; one of three is from 20 dB up with lines of 10 % injection each, not at 10 dB nor with lines of 2 %.
   * RDS: a 26-bit window of random bits has its syndrome equal to one given offset word with p = 2^-10; a chain of
     m blocks in a valid cyclic order has p = s(m) 2^-10m, s(m) = the number of valid offset sequences of length m
     (5 starts, two choices after B). For the disjoint chains found, P <= prod_i (N s(m_i) 2^-10 m_i), N = windows
@@ -91,6 +92,8 @@ LEVEL_PCT = ((1.0, 12.0), (6.0, 12.0))         # injection, per cent of 75 kHz (
 CARRIER_TOL_HZ = (15e3, 5e3)                   # mean of the discriminator about the channel's centre (programme, neighbours)
 LEVEL_DECADES = 4.0                 # a line of any level: 0.01 to 100 %
 ABOVE_HZ = (62e3, 108e3)            # of the multiplex: above RDS, inside the channel filter
+LINES_OUT = 2                       # subsidiary carriers a station may leave without programme (67 and 92 kHz)
+NOTCH_HZ = 500.0
 RETURNS_MAX = 0.5
 STEADY = 0.05                       # weakest / strongest millisecond of the window (power in the channel): FM has a constant envelope and
 STEADY_BLOCK_S = 1e-3               # a station never stops; 0.21 at least on the recordings' stations, 10^-3 on Bluetooth LE bursts
@@ -372,12 +375,24 @@ def _rds_bits_rows(fr: FmRows, pilots: list):
     return raw[:, 1:] ^ raw[:, :-1], infos
 
 
-def returns(m, fs: float):
-    """(B,) host: how much the multiplex above the subcarriers is like itself 0.1 to 0.3 s on (a sixth to half of a shorter window). A station has noise there, or a subsidiary signal, and gives a few
-    per cent. The discriminator of whatever repeats within that time is a comb of lines from one end to the other, and one of them may lie at 19 kHz."""
-    F, n = fft_of(m), m.shape[-1]
+def returns(m, fs: float, pilot_hz):
+    """(B,) host: how much the multiplex above RDS is like itself 0.1 to 0.3 s on (a sixth to half of a shorter window), its few isolated lines taken out first. A station has noise there and a
+    subsidiary signal or two, and gives a few per cent. A subsidiary carrier without programme is one line, and one line is like itself at any distance: the harmonics of the pilot `pilot_hz` (B,)
+    and then the LINES_OUT strongest lines go, each with NOTCH_HZ on both sides (hum on it). The discriminator of whatever repeats within that time is a comb from one end to the other; the
+    likeness is normalised by what is left, so the lines that stay carry it."""
+    xp, F, (B, n) = xp_of(m), fft_of(m), m.shape
     f = np.fft.rfftfreq(n, 1.0 / fs)
-    x = F.irfft(F.rfft(m, axis=1) * xp_of(m).asarray((f > ABOVE_HZ[0]) & (f < ABOVE_HZ[1])), n, axis=1)
+    w = xp.asarray(np.hanning(n + 2)[1:-1].astype(np.float32))                          # a line stays inside its notch
+    X = F.rfft(m * w, axis=1)
+    f0 = np.asarray(pilot_hz, dtype=np.float64)[:, None]
+    keep = xp.asarray((f > ABOVE_HZ[0]) & (f < ABOVE_HZ[1]) & np.all([np.abs(f - k * f0) > NOTCH_HZ for k in (4, 5)], axis=0))
+    P, fd = X.real ** 2 + X.imag ** 2, xp.asarray(f)
+    for _ in range(LINES_OUT):
+        top = xp.argmax(P * keep, axis=1)
+        keep = keep & (xp.abs(fd[None, :] - fd[top][:, None]) > NOTCH_HZ)
+    e = n // 8                                                                          # the taper is undone where it is not small
+    x = F.irfft(X * keep, n, axis=1)[:, e: n - e] / w[e: n - e]
+    n -= 2 * e
     return self_likeness(x, int(min(0.1 * fs, n / 6)), int(min(0.3 * fs, n / 2)))
 
 
@@ -404,7 +419,7 @@ def search_rows(fr: FmRows) -> list[dict]:
                 out["pilot"] = pl
     lock = [b for b in range(B) if outs[b]["pilot"] is not None]
     if lock:
-        for b, v in zip(lock, returns(m[xp.asarray(lock)], fs)):
+        for b, v in zip(lock, returns(m[xp.asarray(lock)], fs, [outs[b]["pilot"]["freq"] for b in lock])):
             outs[b]["pilot"]["returns"] = float(v)
         # L-R: the 38 kHz DSB-SC band (23-53 kHz) at 2 x pilot, squared: a line at twice its carrier error
         h = lowpass_taps(201, 14.0e3, fs, xp=xp)
