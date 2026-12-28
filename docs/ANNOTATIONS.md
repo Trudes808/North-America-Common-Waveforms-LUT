@@ -122,6 +122,13 @@ And of wave 3G:
 | `landis_gyr_gridstream_900` | bit rates, frame kinds and lengths, how many frames pass the check, how many networks, how many frames are marked encrypted | addresses, clocks, uptimes, payloads, the check's start value (it names the utility) |
 | `uhf_rfid_gen2_reader_900` | command types and counts, Tari, backscatter link frequency, encoding, session, target, Q | Select masks, handles, acknowledged numbers, access data; tags are not read |
 
+And of the wireless microphones (burst of 2026-12-27):
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `wireless_mic_uhf` | carrier offset, width, deviation, frequency and deviation of the supersonic tone | sound: it is not demodulated |
+| `iem_ifb_fm_stereo` | carrier offset, width, deviation, offset and deviation of the 19 kHz pilot, strength of the difference signal | sound: it is not demodulated |
+
 ## Tight boxes
 
 A detector box ends on the detector's cells, joins what lies close together and takes in skirts. What was decoded in it is placed to the symbol. So:

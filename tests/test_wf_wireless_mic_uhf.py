@@ -1,0 +1,99 @@
+"""Analogue wireless microphones: the bound on noise, the tones and what refuses a line of another origin, the neighbours of the television band, and that no sound leaves the stages."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from nacw.core import registry
+from nacw.core.capture import SnippetSource
+from nacw.core.types import Emission, Level, Payload
+from nacw.pipeline.confidence import ladder
+from nacw.stage2_verify.waveforms import wireless_mic_uhf as s2
+from nacw.synth.waveforms._base import Case, add_noise, emission, noise_only
+from nacw.synth.waveforms import wireless_mic_uhf as sy
+from tests._stages import foreign_case
+
+V, D = registry.verifier("wireless_mic_uhf"), registry.demodulator("wireless_mic_uhf")
+FS, FC = 600e3, 522.125e6
+
+
+def case(x, snr=20.0, seed=0, fs=FS):
+    return Case(add_noise(np.asarray(x, dtype=np.complex64), fs, 200e3, snr, np.random.default_rng(seed), 1.0), fs, FC, 200e3)
+
+
+def fm(f):
+    return np.exp(2j * np.pi * np.cumsum(f) / FS)
+
+
+def test_the_bound_covers_noise():
+    """800 rows of 20 ms of noise: the strongest bin stands as high as the bound says, or less often."""
+    lp = []
+    for k in range(8):
+        rng = np.random.default_rng(k)
+        lp += [q.log10_p() for q in s2.search(np.stack([noise_only(8000, rng) for _ in range(100)]), 4e5)[1]]
+    lp = np.array(lp)
+    for q in (-1.0, -2.0):
+        assert (lp <= q).mean() <= 1.2 * 10 ** q + 2 * (10 ** q / len(lp)) ** 0.5, q
+    assert lp.min() > -4
+
+
+@pytest.mark.parametrize("fs", (420e3, 600e3, 1.25e6, 10e6))
+@pytest.mark.parametrize("offset", (-60e3, 0.0, 45e3))
+def test_a_microphone_verifies_at_any_rate_and_off_the_box_s_centre_and_never_more(fs, offset):
+    rng = np.random.default_rng(3)
+    x = sy.microphone(rng, fs, 0.05, 32768.0, 4e3, 40e3)
+    c = case(x * np.exp(2j * np.pi * offset * np.arange(len(x)) / fs), 15.0, fs=fs)
+    v = V.verify(emission(c))
+    d = D.demod(emission(c), v)
+    assert v.verified and v.measurements["tone_hz"] == 32768.0 and abs(v.measurements["carrier_offset_hz"] - offset) < 8e3, v.evidence
+    assert ladder(0.5, v, d)[0] == Level.VERIFIED and not d.ok and d.integrity_bits == 0 and d.payload == Payload.CLEAR
+    assert not any(np.ndim(q) for q in d.fields.values()) and not any(np.ndim(q) for q in v.handoff.values())      # numbers, no sound
+    lo, hi = v.events[0].f_lo, v.events[0].f_hi
+    assert lo < FC + offset < hi and 50e3 < hi - lo < 200e3
+
+
+def test_nothing_of_the_programme_is_kept():
+    a, _ = s2.search(sy.microphone(np.random.default_rng(1), FS, 0.05, 32768.0, 4e3, 40e3)[None], FS)
+    assert a.k0 * a.df >= 15e3 and all(np.size(v) <= 2 for k, v in vars(a).items() if k != "S")
+
+
+def test_a_silent_microphone_shows_a_listed_tone_and_not_one_of_the_256():
+    rng = np.random.default_rng(5)
+    assert V.verify(emission(case(sy.microphone(rng, FS, 0.05, 29997.0, 2e3, 20e3, speaking=False)))).verified
+    v = V.verify(emission(case(sy.microphone(rng, FS, 0.05, 27333.0, 4e3, 60e3, speaking=False))))
+    assert not v.verified and "nothing else on the carrier" in v.evidence
+
+
+def test_lines_of_another_origin():
+    t = np.arange(int(0.1 * FS)) / FS
+    tone = np.sin(2 * np.pi * 32768.0 * t)
+    tri = 2 / np.pi * np.arcsin(np.sin(2 * np.pi * 31.5e3 * t))
+    speech = 30e3 * sy.programme(np.random.default_rng(2), FS, 0.1)[: len(t)]
+    for name, x, why in (("a carrier", np.ones(len(t)), ""), ("no tone key", fm(speech), "no line"), ("a spread clock", fm(6e3 * tri), "nothing else"), ("a wide one", fm(60e3 * tri), "tone deviation"),
+                         ("a faint tone", fm(speech + 300 * tone), ""), ("a strong tone", fm(speech + 15e3 * tone), "tone deviation"), ("two tones", fm(speech + 4e3 * tone + 4e3 * np.sin(2 * np.pi * 27e3 * t)), "another line"),
+                         ("a tone no maker uses", fm(speech + 4e3 * np.sin(2 * np.pi * 32400.0 * t)), "no maker's tone"), ("keyed", np.where(np.mod(t, 0.02) < 0.01, fm(speech + 4e3 * tone), 0), "not on all the time"),
+                         ("AM", (1 + 0.5 * tone) * np.ones(len(t)), "")):
+        v = V.verify(emission(case(x, 25.0)))
+        assert v.attempted and not v.verified and why in v.evidence, (name, v.evidence)
+
+
+def test_the_pilot_of_a_television_station_is_no_microphone():
+    """8-VSB: the pilot 309 kHz above the channel's lower edge, a steady line, with the segment syncs every 77.3 us around it."""
+    c = registry.synth("atsc_tv").case(np.random.default_rng(0), 30.0)
+    f = c.fc_hz + c.truth["f_off_hz"] - 2.690559e6
+    for w in ("wireless_mic_uhf", "iem_ifb_fm_stereo"):
+        for fc in (f, f + 40e3, c.fc_hz):
+            v = registry.verifier(w).verify(Emission(source=SnippetSource(c.iq, c.fs, c.fc_hz), f_lo=fc - 5e4, f_hi=fc + 5e4))
+            assert v.attempted and not v.verified, v.evidence
+
+
+NEAR = ("fm_broadcast", "atsc3_tv", "lmr_analog_nbfm", "noaa_weather_radio", "p25_phase1", "iem_ifb_fm_stereo")
+
+
+@pytest.mark.parametrize("other", NEAR)
+def test_neighbours_both_ways(other):
+    for k in range(3):
+        v = V.verify(emission(foreign_case("wireless_mic_uhf", other, np.random.default_rng(k), 25.0)))
+        assert v.attempted and not v.verified, v.evidence
+        v = registry.verifier(other).verify(emission(foreign_case(other, "wireless_mic_uhf", np.random.default_rng(k), 25.0)))
+        assert v.attempted and not v.verified, v.evidence
