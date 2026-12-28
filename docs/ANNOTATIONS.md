@@ -162,6 +162,12 @@ And of the wireless microphones (burst of 2026-12-27):
 | `wireless_mic_uhf` | carrier offset, width, deviation, frequency and deviation of the supersonic tone | sound: it is not demodulated |
 | `iem_ifb_fm_stereo` | carrier offset, width, deviation, offset and deviation of the 19 kHz pilot, how well the difference signal is locked to it | sound: it is not demodulated |
 
+And of 2026-12-27:
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `dsrc_80211p`, `public_safety_4940` | channel width, how many frames pass the check per rate, frame lengths (least, median, greatest) | addresses, any header field, any octet of a body (a vehicle's message holds its position) |
+
 ## Tight boxes
 
 A detector box ends on the detector's cells, joins what lies close together and takes in skirts. What was decoded in it is placed to the symbol. So:

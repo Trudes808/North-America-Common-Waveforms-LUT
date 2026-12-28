@@ -1222,7 +1222,7 @@ waveforms:
     as an anomaly class.'
 - id: dsrc_80211p
   name: DSRC / IEEE 802.11p (WAVE) 10 MHz OFDM at 5.9 GHz (legally sunset 2026-12-13)
-  existing_entry: null
+  existing_entry: dsrc_80211p
   standards: ['IEEE 802.11-2020 Clause 17 OFDM PHY, 10 MHz channel spacing (''half-clocked'' 802.11a), operated outside the context of a BSS (OCB; formerly IEEE 802.11p-2010)', 'IEEE
       1609.3 (WAVE Short Message Protocol, WSMP v3), IEEE 1609.4 (multichannel operation), IEEE 1609.2 (security services), IEEE 1609.12 (PSID allocations)', 'SAE J2735 (message set
       incl. BasicSafetyMessage), SAE J2945/1 (V2V BSM minimum performance)']
@@ -1266,7 +1266,7 @@ waveforms:
       dc_null: true
     spreading: null
     timing:
-      burst_ms: [0.1, 1.5]
+      burst_ms: [0.08, 11.0]
       duty: <0.05 per transmitter
       frame_ms: null
       slot_ms: 0.013
@@ -1352,6 +1352,8 @@ waveforms:
   notes: 'Replacement: C-V2X (3GPP LTE-V2X PC5 sidelink mode 4, later NR-V2X) in 5895-5925 MHz, 10/20/30 MHz channels (47 CFR 90.390), RSU max 33 dBm EIRP (90.391), OBU 23-33 dBm EIRP
     (95.3204); the C-V2X PHY is in the cellular lead''s record. DSRC 802.11p frames are the same Clause 17 OFDM as Wi-Fi 802.11a but with every time constant doubled; a Wi-Fi 20 MHz
     detector run at half sample rate will decode them.'
+  built: '2026-12-27: nacw dsrc_80211p (stages 1 to 3) at 10 MHz channel spacing. It reports width, rates, lengths and counts and reads no header or body. The burst length reaches 11 ms
+    (4095 octets at 3 Mb/s), not 1.5 ms.'
   researched_by: helper (fixed/legacy sub-task), merged and spot-checked by the cellular researcher
 - id: fixed_microwave_6ghz
   name: 'Part 101 point-to-point microwave, Lower 6 GHz (5925-6425), Upper 6 GHz (6525-6875) and 6875-7125 MHz fixed links: single-carrier adaptive QAM'
@@ -1962,7 +1964,7 @@ waveforms:
   researched_by: helper (fixed/legacy sub-task), merged and spot-checked by the cellular researcher
 - id: public_safety_4940
   name: '4.9 GHz public safety band (4940-4990 MHz, 47 CFR 90 Subpart Y): 802.11a-derived OFDM mesh / point-to-point / video links'
-  existing_entry: null
+  existing_entry: public_safety_4940
   standards: [47 CFR 90.1201-90.1217, IEEE 802.11 OFDM (5/10/20 MHz channel widths; vendor 4.9 GHz radios) - not opened]
   regulation: {us: '47 CFR 90 Subpart Y: public-safety eligibility (90.1203); unattended continuous operation, voice/data/video, aeronautical mobile prohibited (90.1205); band plan 90.1213:
       ch 1-5 and 14-18 are 1 MHz (4940.5-4944.5, 4985.5-4989.5), ch 6-13 are 5 MHz (4947.5-4982.5), aggregable up to 50 MHz; power 90.1215: high-power 20-37 dBm conducted for 1-50 MHz
@@ -2024,6 +2026,9 @@ waveforms:
   unverified: ['modulation/OFDM numerology of deployed 4.9 GHz equipment (vendor gear, 802.11 Annex E 4.9 GHz operating classes not opened)', Band Manager selection / FirstNet deployment
       status after 2024, prevalence]
   notes: Wi-Fi-family PHY in a licensed public-safety band. For decoding, reuse the 802.11 OFDM chain (wifi_5g at 20 MHz, dsrc_80211p at 10 MHz, half again at 5 MHz).
+  built: '2026-12-27: nacw public_safety_4940, the engine of dsrc_80211p at 10 MHz channel spacing on the centres that 90.1213 allows. The 5 MHz spacing is wifi_ofdm_5mhz (not yet
+    named by the record); the 20 MHz spacing and the 1 MHz channels are not searched. That deployed equipment follows clause 17 stays unverified: a verified frame shows it for that
+    emission only.'
   researched_by: helper (fixed/legacy sub-task), merged and spot-checked by the cellular researcher
 band_plan:
 - band: n71 / b71 (n105 extension)

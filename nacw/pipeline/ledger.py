@@ -90,7 +90,8 @@ def carrier_channel(e) -> bool:
 _WIFI_OFDM = (("ofdm",), (312500.0, 78125.0), 0.0)
 WAVEFORM_CLASS = {"wifi_80211b_dsss": (("psk",), (), 5.0e6),
                   **{w: _WIFI_OFDM for w in ("wifi_ofdm_80211ag", "wifi_ht_80211n", "wifi_vht_80211ac", "wifi_he_80211ax",
-                                             "wifi_eht_80211be", "wifi_awdl_apple", "wifi_direct_nan")}}
+                                             "wifi_eht_80211be", "wifi_awdl_apple", "wifi_direct_nan")},
+                  **{w: (("ofdm",), (156250.0,), 0.0) for w in ("dsrc_80211p", "public_safety_4940")}}
 
 
 # =========================================================================================== waveform ceilings
