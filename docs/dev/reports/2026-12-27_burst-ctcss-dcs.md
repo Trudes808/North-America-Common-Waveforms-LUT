@@ -68,6 +68,8 @@ SNR is in 12.5 kHz, carrier on. 60 transmissions of 1.0 s per point; 179.9 Hz le
 Time: 16 ms per second of one channel for the verifier, of which 1.7 ms is the second look, on a machine shared with about a dozen other jobs.
 
 False verifications by tone or code: 0 of 500 each for a bare carrier, speech with its fundamental left in, drift, hum of several mains lines, one mains line, and slow random NRZ (4.5 to 30 dB).
+Neighbours' own frames, 100 seconds each of `p25_phase1`, `p25_phase1_lsm`, `dmr`, `nxdn`, `ysf_c4fm`, `dstar`, `pocsag`, `flex`, `aprs_ax25_1200` and `mdc1200`: 0 verified by tone or code. Their frame-rate lines sit at one place up to 14 times
+more often than chance (DMR read as a tone in 31 of 100), above the factor 4 the bound charges; against them the conditions hold, not the number.
 File mode on two synthetic looks of 10 MSps, channels 0.9 to 3.2 MHz off the centre: tone and code carriers verified, the bare carrier a candidate, at 462 MHz and at 145-147 MHz.
 
 **An old fault found on the way:** the speech test took mains hum for speech in 6 of 300 cases (two hum lines read as "two pitches", 10^-8). Two pitches now count only where the power below 262 Hz is no more than twice that of
