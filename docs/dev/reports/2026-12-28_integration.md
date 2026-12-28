@@ -55,3 +55,4 @@ Commit trailer: `Claude Code` (this session's own attribution rule), not the lin
 | `burst-halow` | `8538640` | test_negative_sets, test_stage_rows, audit_false_positives: lists, both kept | TESTS:burst-halow |
 | `burst-dsrc` | `6e914aa` | `_index.yaml`, test_library: lists, both kept | TESTS:burst-dsrc |
 | `burst-lte-laa` | `d9f171d` | `_index.yaml`, test_library, test_negative_sets: lists, both kept | TESTS:burst-lte-laa |
+| `burst-gps-l1` | `7bb6a91` | lists: both kept | TESTS:burst-gps-l1 |

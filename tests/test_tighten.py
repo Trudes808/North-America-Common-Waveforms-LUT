@@ -50,7 +50,7 @@ TABLE = {
     "wifi_ht_80211n": (DECODED, BURST), "wifi_ofdm_80211ag": (DECODED, BURST), "wifi_vht_80211ac": (DECODED, BURST), "wisun_sun_fsk_900": (DECODED, BURST), "ysf_c4fm": (STANDARD, FRAMES),
     "zwave_908": (DECODED, BURST),
     "bluetooth_le_ext_adv": (DECODED, BURST), "microwave_oven": ("measured", BURST), "nordic_esb_2g4_gfsk": (DECODED, BURST),
-    "zwave_lr_912": (STANDARD, BURST)}                                     # wave 3H
+    "zwave_lr_912": (STANDARD, BURST), "gps_l1_ca": (STANDARD, STRETCH)}                                     # wave 3H
 # hard-keyed pulses have no edge at 99 %: the main lobe is stated. Voice under a designator fills less of it than the designator allows. An NB-IoT frame of the transmitter is keyed.
 LOBES = {"mode_s_adsb_1090", "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "nbiot"}
 WIDER = {"air_band_voice", "fm_broadcast", "lmr_analog_nbfm", "mdc1200", "noaa_weather_radio", "p25_phase1_lsm", "radiosonde_lms6", "ysf_c4fm"}

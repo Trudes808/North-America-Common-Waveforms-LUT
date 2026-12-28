@@ -207,6 +207,8 @@ HARD_FAST = [
     # Wi-Fi HaLow: repetition and lines at the spacing of its training field
     ("wifi_halow_80211ah", "periodic noise", 10.0, (0, 1, 2, 3)), ("wifi_halow_80211ah", "spur comb", 30.0, (0, 1, 2)), ("wifi_halow_80211ah", "chirp", 30.0, (0, 1)), ("wifi_halow_80211ah", "tone", 30.0, (0, 1)),
     ("lte_laa_b46", "periodic noise", 10.0, (0, 1)), ("lte_laa_b46", "chirp", 30.0, (0, 1)), ("lte_laa_b46", "spur comb", 30.0, (0, 1)), ("lte_laa_b46", "QPSK", 30.0, (0,)),      # burst of 2026-12-27
+    # GPS L1 C/A: what repeats every millisecond or stands in lines (a code does both), and its own modulation with other data
+    ("gps_l1_ca", "periodic noise", 10.0, (0, 1)), ("gps_l1_ca", "spur comb", 30.0, (0, 1)), ("gps_l1_ca", "tone", 30.0, (0,)), ("gps_l1_ca", "chirp", 30.0, (0,)), ("gps_l1_ca", "QPSK", 30.0, (0,)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -299,7 +301,9 @@ HARD_FAST += [(w, s, 30.0 if s != "periodic noise" else 10.0, (0, 1, 2)) for w i
 FAMILY_FAST += [p for w in ("motorola_type2_control", "edacs_control") for o in ("p25_phase1", "p25_phase1_lsm", "dmr", "nxdn", "flex", "pocsag", "ais", "dstar") for p in ((w, o, (0, 1)), (o, w, (0, 1)))]
 FAMILY_FAST += [("noaa_weather_radio", "edacs_control", tuple(range(8))),
                # burst of 2026-12-27: Wi-Fi on the channel of a licensed-assisted carrier, both ways
-               *((a, b, (0,)) for w in ("wifi_ofdm_80211ag", "wifi_ht_80211n", "wifi_vht_80211ac", "wifi_he_80211ax", "nr_fr1_dl", "lte_ul") for a, b in (("lte_laa_b46", w), (w, "lte_laa_b46")))]      # a limit: verified in some, confirmed in none
+               *((a, b, (0,)) for w in ("wifi_ofdm_80211ag", "wifi_ht_80211n", "wifi_vht_80211ac", "wifi_he_80211ax", "nr_fr1_dl", "lte_ul") for a, b in (("lte_laa_b46", w), (w, "lte_laa_b46"))),
+               # GPS L1 C/A: the other direct-sequence format, both ways
+               ("gps_l1_ca", "wifi_80211b_dsss", (0,)), ("wifi_80211b_dsss", "gps_l1_ca", (0,))]      # a limit: verified in some, confirmed in none
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 

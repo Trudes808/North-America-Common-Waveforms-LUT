@@ -178,7 +178,8 @@ SYMBOL_RATE = {"atsc_tv": 10.762238e6, "bluetooth_le": 1e6, "ble_beacons_tracker
                "ssr_interrogation_1030": (4e6, 1.25e6), "dme": (1 / 3.5e-6, 1 / 12e-6),
                "dji_ocusync_uplink": 1.08e6, "dji_lightbridge_uplink": 1e6, "remote_id_astm_f3411": 1e6,
                "radiosonde_rs41": 4800.0, "radiosonde_dfm": 2500.0, "radiosonde_imet4": 1200.0, "radiosonde_lms6": 4800.0, "iridium": 25e3, "vhf_dsc_ch70": 1200.0,
-               "sirius_xm": (3.7584e6, 1.64e6)}
+               "sirius_xm": (3.7584e6, 1.64e6),
+               "gps_l1_ca": 1.023e6}
 
 SYMBOL_RATE["meteor_m_lrpt"] = 72e3
 
@@ -466,6 +467,7 @@ RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "atsc3_tv
           "lte_downlink": 100e3, "nr_fr1_dl": 1.44e6, "lora_us915": 200e3, "ism900_fhss_beacon_a": 361.816e3, "wisun_sun_fsk_900": 200e3, "landis_gyr_gridstream_900": 100e3, "uhf_rfid_gen2_reader_900": 500e3, "nordic_esb_2g4_gfsk": 1e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 10e6, "neptune_r900": 131.072e3, "zwave_lr_912": 8e6, "mode_s_adsb_1090": 1e6, "uat_978": 1e6,
           "dji_ocusync_link": 2e6, "dji_ocusync_uplink": 2e6, "dji_droneid_ocusync": 15e6, "dji_lightbridge_link": 10e6, "dji_lightbridge_uplink": 1e6, "drone_wifi_link": 20e6, "remote_id_wifi": 20e6,
           "wfb_broadcast_video": 20e6, "remote_id_astm_f3411": 2e6, "expresslrs_2g4": 1e6, "expresslrs_900": 0.6e6,
+          "gps_l1_ca": 1e3,
           "wifi_80211b_dsss": 5e6, **{w: 20e6 for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_80211b_dsss"}, "wifi_halow_80211ah": 2e6}
 RASTER["meteor_m_lrpt"] = 800e3
 MARGIN = 2e6
