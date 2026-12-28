@@ -19,6 +19,8 @@ search(x, fs, f)   the products y(n) y*(n + lag) of a row (whitened, at the publ
 divided by the energies of its two stretches: r_j, one number of size <= 1 a symbol, so one loud burst is one symbol and counts as one. From each r_j goes the mean
 of the same sums taken elsewhere in that symbol, b_j: what repeats after `lag` everywhere (a tone, noise of that period) cancels. Without a common repeated part they point
 anywhere: P(|sum (r - b)|^2 / sum (|r|^2 + |b|^2) > e) = exp(-e), times every start of the grid (every sample of one period). Nothing else is chosen: place, rate and lag are published.
+That takes the symbols for independent. A signal that comes back every few milliseconds shows them the same chance again and again, so a figure that would count is divided by what the same sums
+give on this very row at 32 other distances (`beside`, core.dsp.elsewhere): 1 for noise and for a station.
 """
 from __future__ import annotations
 
@@ -29,11 +31,14 @@ import numpy as np
 
 from .atsc3.bootstrap import whitened
 from .backend import to_host, xp_of
+from .dsp import elsewhere
 
 WINDOW_S = 0.25                                     # one stretch: 20 ppm of clock move the grid by 41 of Sirius' 184 guard samples
 LOG10_FLOOR = -300.0                                # no smaller figure is stated
 FLAT = 0.1                                          # the line needs a flat band: its median step of 2 kHz holds this much of the mean (0.8 for a carrier; lines of a comb leave less)
 SURROUND_HZ = 10e3                                  # of the symbol-rate line: holds the neighbours of a comb of 3670 Hz (a signal that repeats with the frame)
+DOUBT = 1.0                                         # log10: a figure below this is held against other distances
+LAGS = elsewhere.lags(32, 40, 900)                  # samples from the format's own
 FAINT = 1e-7                                        # as core.atsc3.body: one narrow line alone in the band is no multicarrier signal
 
 
@@ -90,9 +95,53 @@ def least_s(f: Format) -> float:
     return (24 * f.period + f.lag + f.insert * (24 // f.group)) / f.rate
 
 
+def _grid(y, e, lag: int, f: Format, k: float, cycles: int, xp, every: int = 1):
+    """The sums of `search` at one distance: (step, w = |sum (r - b)|^2, the sum, its spread), the last three functions of a slice of grid starts; and the number of starts."""
+    n = y.shape[1]
+    L = n - lag - f.part
+    p = y[:, : n - lag] * xp.conj(y[:, lag:])
+    c = xp.concatenate([xp.zeros((len(y), 1)), xp.cumsum(p.astype(xp.complex128), axis=1)], axis=1)
+    step = max(1, f.part // 16)
+    at = xp.arange(0, L, step)
+    r = (c[:, at + f.part] - c[:, at]) / xp.sqrt(xp.maximum((e[:, at + f.part] - e[:, at]) * (e[:, at + lag + f.part] - e[:, at + lag]), 1e-30))
+    m = r.shape[1]
+    turn = int(round(f.period * k / step))
+    back = xp.zeros_like(r)
+    for q in range(1, f.elsewhere + 1):                                          # the same symbol on; a symbol back at the end of the row
+        s = int(round(f.period * k * q / (f.elsewhere + 1) / step))
+        back[:, : m - s] += r[:, s:]
+        back[:, m - s:] += r[:, m - s - turn + s: m - turn + s]
+    back /= f.elsewhere
+    size = xp.abs(r) ** 2 + xp.abs(back) ** 2                                     # what the difference spreads by when neither has a direction; near 2 where all repeats
+    r = r - back
+    j = xp.asarray(np.round((np.arange(cycles)[:, None] * f.cycle + np.arange(f.group)[None] * f.period).ravel() * k / step).astype(np.int64))
+    starts = xp.arange(0, int(f.cycle * k / step), every)
+
+    def sums(part_of: slice):
+        o = starts[part_of]
+        i = xp.minimum(o[None] + j[:, None], m - 1)
+        s = r[:, i].sum(axis=1)
+        return o, s, size[:, i].sum(axis=1)
+    return step, len(starts), sums
+
+
+def beside(y, e, f: Format, k: float, cycles: int):
+    """(B,) what the figure of `search` has to be divided by for each row: the same figure at LAGS other distances (core.dsp.elsewhere)."""
+    xp = xp_of(y)
+    figures = []
+    for d in LAGS:
+        lag = f.lag + d
+        fit = min(cycles, int((y.shape[1] - lag - f.part - (f.group - 1) * f.period * k) / (f.cycle * k)))
+        every = max(1, int(f.cycle * k / max(1, f.part // 16)) // 512)
+        _, count, sums = _grid(y, e, lag, f, k, fit, xp, every)
+        parts = [sums(slice(a, a + 256)) for a in range(0, count, 256)]
+        figures.append(xp.concatenate([xp.abs(s) ** 2 / xp.maximum(spread, 1e-30) for _, s, spread in parts], axis=1))
+    return elsewhere.divisor(figures, math.log(f.cycle * len(LAGS)))
+
+
 def search(x, fs: float, f: Format) -> list[dict]:
     """Every row of (B, N): {"log10_p" (grid starts counted), "symbols", "coherence" (mean r: signal over signal and noise), "t0_s" (start of the grid),
-    "cfo_hz" (modulo 1 / lag), "span_s", "log10_hyp"}."""
+    "cfo_hz" (modulo 1 / lag), "span_s", "log10_hyp", "dependent" (what the figure was divided by: 1 for independent samples, None where nothing was found)}."""
     xp = xp_of(x)
     y, rate, part = whitened(x[:, : int(WINDOW_S * fs)], fs, f.band_hz, f.rate, background=True)
     B, n = y.shape
@@ -102,45 +151,30 @@ def search(x, fs: float, f: Format) -> list[dict]:
     hyp = math.log10(f.cycle)
     if cycles * f.group < 16:
         return [{"log10_p": 0.0, "log10_hyp": hyp, "symbols": 0} for _ in range(B)]
-    zero = xp.zeros((B, 1))
-    p = y[:, : -f.lag] * xp.conj(y[:, f.lag:])
-    c = xp.concatenate([zero, xp.cumsum(p.astype(xp.complex128), axis=1)], axis=1)
-    e = xp.concatenate([zero, xp.cumsum(xp.abs(y).astype(xp.float64) ** 2, axis=1)], axis=1)
-    step = max(1, f.part // 16)
-    at = xp.arange(0, L, step)
-    r = (c[:, at + f.part] - c[:, at]) / xp.sqrt(xp.maximum((e[:, at + f.part] - e[:, at]) * (e[:, at + f.lag + f.part] - e[:, at + f.lag]), 1e-30))
-    m = r.shape[1]
-    shift = [int(round(f.period * k * q / (f.elsewhere + 1) / step)) for q in range(1, f.elsewhere + 1)]
-    back = xp.zeros_like(r)
-    for s in shift:                                                              # the same symbol on; a symbol back at the end of the row
-        back[:, : m - s] += r[:, s:]
-        back[:, m - s:] += r[:, m - s - int(round(f.period * k / step)) + s: m - int(round(f.period * k / step)) + s]
-    back /= f.elsewhere
-    size = xp.abs(r) ** 2 + xp.abs(back) ** 2                                     # what the difference spreads by when neither has a direction; near 2 where all repeats
-    r = r - back
-    j = (np.arange(cycles)[:, None] * f.cycle + np.arange(f.group)[None] * f.period).ravel() * k
+    e = xp.concatenate([xp.zeros((B, 1)), xp.cumsum(xp.abs(y).astype(xp.float64) ** 2, axis=1)], axis=1)
+    step, count, sums = _grid(y, e, f.lag, f, k, cycles, xp)
     best = xp.zeros(B) - 1.0
     keep = xp.zeros((B, 3), dtype=xp.complex128)                                  # (start, sum, spread)
-    starts = xp.arange(0, int(f.cycle * k / step))
-    for part_of in range(0, len(starts), 256):
-        o = starts[part_of: part_of + 256]
-        i = xp.minimum(o[None] + xp.asarray(np.round(j / step).astype(np.int64))[:, None], m - 1)
-        q = r[:, i]                                                              # (B, J, O)
-        s = q.sum(axis=1)
+    b = xp.arange(B)
+    for part_of in range(0, count, 256):
+        o, s, spread = sums(slice(part_of, part_of + 256))
         w = xp.abs(s) ** 2
         a = xp.argmax(w, axis=1)                                                 # the largest sum: where the background alone meets the copy the ratio is as good and the sum is not
-        b = xp.arange(B)
         better = w[b, a] > best
-        spread = size[:, i].sum(axis=1)[b, a]
-        keep = xp.where(better[:, None], xp.stack([o[a].astype(xp.complex128), s[b, a], spread.astype(xp.complex128)], axis=1), keep)
+        keep = xp.where(better[:, None], xp.stack([o[a].astype(xp.complex128), s[b, a], spread[b, a].astype(xp.complex128)], axis=1), keep)
         best = xp.where(better, w[b, a], best)
     best = best / xp.maximum(keep[:, 2].real, 1e-30)
     best = xp.where(part >= FAINT, best, 0.0)
     top = to_host(xp.concatenate([best[:, None].astype(xp.complex128), keep], axis=1))
+    by = np.ones(B)
+    ask = np.flatnonzero(-top[:, 0].real / math.log(10) + hyp < -DOUBT)          # what might be shown is held against the row's own figure at other distances
+    if len(ask):
+        by[ask] = beside(y[xp.asarray(ask)], e[xp.asarray(ask)], f, k, cycles)
     out = []
-    for e1, o1, s1, _ in top:
-        out.append({"log10_p": min(0.0, max(-float(e1.real) / math.log(10) + hyp, LOG10_FLOOR)), "log10_hyp": hyp, "symbols": len(j), "coherence": float(abs(s1)) / len(j),
-                    "t0_s": float(o1.real) * step / rate, "cfo_hz": -float(np.angle(s1)) / (2 * math.pi * f.lag / rate), "span_s": n / rate})
+    for i, (e1, o1, s1, _) in enumerate(top):
+        out.append({"log10_p": min(0.0, max(-float(e1.real) / float(by[i]) / math.log(10) + hyp, LOG10_FLOOR)), "log10_hyp": hyp, "symbols": cycles * f.group, "coherence": float(abs(s1)) / (cycles * f.group),
+                    "t0_s": float(o1.real) * step / rate, "cfo_hz": -float(np.angle(s1)) / (2 * math.pi * f.lag / rate), "span_s": n / rate,
+                    "dependent": round(float(by[i]), 2) if i in ask else None})
     return out
 
 

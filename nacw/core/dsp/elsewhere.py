@@ -1,0 +1,42 @@
+"""A bound on something repeated (a guard interval, a training field), held against what the same signal gives at distances where nothing of the format repeats.
+
+The figures of such searches, |sum of J correlations|^2 over their spread, have the chance exp(-e) if the J correlations are independent. Those of noise are. Those of a signal that comes back
+are not: a keyed train, a frame sent without gaps, noise repeated with a period hold far fewer independent values than samples, a chance sum of the first period is there again in every other one,
+and the figure of a search over them is a number of periods too large. How much too large is a property of the signal and of the grid the sums are taken on, not of the distance asked about. So it is
+measured: the same sums on the same grid at `lags`, other distances near the format's own, every start of the grid. An exponential has the mean 1 and, over N places, a largest value near ln N.
+
+    divisor(figures, log_n)    what the figure asked about has to be divided by: the mean over those places (at least 1), times what the largest of them, so divided, exceeds ln N by (at least 1)
+
+It costs a signal of the format nothing: beside its own distance it is noise to itself (measured per waveform: docs/dev/reports/2026-12-28_bounds_on_dependent_samples.md).
+What it does not see: a signal that repeats at the format's own distance and nowhere near it. The searches take care of that themselves (the mean of the same products elsewhere in the symbol is taken
+off, so a repetition that goes on all the time cancels).
+"""
+from __future__ import annotations
+
+from functools import lru_cache
+
+from ..backend import xp_of
+
+
+@lru_cache(maxsize=32)
+def lags(count: int = 64, least: int = 40, most: int = 2600, avoid: tuple = ()) -> tuple:
+    """`count` offsets from a format's own distance, samples, on both sides, of no pattern (the golden section), none within 3 samples of a multiple of one of `avoid`."""
+    out: list = []
+    k = 0
+    while len(out) < count:
+        k += 1
+        d = least + int((most - least) * (k * 0.6180339887498949 % 1.0))
+        if all(abs(d - g * round(d / g)) > 3 for g in avoid) and d not in map(abs, out):
+            out.append(d if len(out) % 2 else -d)
+        if k > 100 * count:
+            raise ValueError("no room for so many")
+    return tuple(out)
+
+
+def divisor(figures: list, log_n: float):
+    """`figures`: arrays (K, starts) of a figure that is exponential with mean 1 for independent samples, one per lag; log_n: ln of the places in all of them. (K,) host values >= 1."""
+    from ..backend import to_host
+    xp = xp_of(figures[0])
+    mean = xp.maximum(xp.stack([f.mean(axis=1) for f in figures]).mean(axis=0), 1.0)
+    top = xp.stack([f.max(axis=1) for f in figures]).max(axis=0) / mean
+    return to_host(mean * xp.maximum(top / log_n, 1.0))

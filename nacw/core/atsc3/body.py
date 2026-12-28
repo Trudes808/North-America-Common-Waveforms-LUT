@@ -33,6 +33,7 @@ import math
 import numpy as np
 
 from ..backend import to_host, xp_of
+from ..dsp.elsewhere import lags
 from .bootstrap import whitened
 from .tables import FFTS, FS, GUARDS
 
@@ -47,18 +48,8 @@ DOUBT = 1.0                                      # log10: a figure below this is
 STEADY = 0.35                                    # least median over mean of a stretch's sample power
 
 
-def _other_lags(count: int = 64, least: int = 40, most: int = 2600) -> tuple:
-    """Distances from Tu, samples, on both sides, of no pattern, away from those at which pilots every 3 to 128 carriers repeat."""
-    out, k = [], 0
-    while len(out) < count:
-        k += 1
-        d = least + int((most - least) * (k * 0.6180339887498949 % 1.0))
-        if all(abs(d - g * round(d / g)) > 3 for g in (8192 / 128, 8192 / 96)) and d not in map(abs, out):
-            out.append(d if len(out) % 2 else -d)
-    return tuple(out)
-
-
-LAGS = _other_lags()
+# distances from Tu, samples; away from those at which pilots every 3 to 128 carriers repeat
+LAGS = lags(64, 40, 2600, avoid=(8192 / 128, 8192 / 96))
 
 
 def _figures(z, pw, lag: int, G: int, P: int, J: int, xp):
