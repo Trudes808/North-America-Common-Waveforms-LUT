@@ -926,7 +926,7 @@ From [`06_subghz_ism_devices.yaml`](06_subghz_ism_devices.yaml): 301 unconfirmed
 - `toll_iag_tdm_915` (wave 3, common): channel.bandwidth_khz (derived from 500 kbps Manchester)
 - `toll_title21_sego_ata` (wave 3, common): mapping of emission designators to protocols
 - `badger_orion_916` (wave 3, common): lut.timing.burst_ms (my arithmetic); lut.bit_rate_bps (100 kbaud x 4/6); us_activity interval; lut.deviation_hz
-- `neptune_r900_900` (wave 3, common): lut.timing.hop and channel plan; us_activity interval; lut.symbol_rate_hz and bit_rate_bps (my arithmetic from 4-chip symbols and 5 bits per 8 chips)
+- `neptune_r900_900` (wave 3, common): lut.symbol_rate_hz and bit_rate_bps (my arithmetic from 4-chip symbols and 5 bits per 8 chips); the raster and its gap (one source; ends and count from the FCC filing); the Reed-Solomon code (one source, and recordings); the fixed-network message; channels of other models
 - `consumer_433_sensors_misc` (wave 3, common): Ambient TX-8300 US frequency (433.92 MHz for the TFA version; not stated for the US unit); channel.bandwidth_khz
 - `zwave_908` (wave 3, common): lut.timing.burst_ms beam duration
 - `hf_rfid_nfc_13_56` (wave 4, common): channel.bandwidth_khz lower value 14 kHz (carrier tolerance band, not an occupied bandwidth)
@@ -993,7 +993,6 @@ From [`06_subghz_ism_devices.yaml`](06_subghz_ism_devices.yaml): 301 unconfirmed
 - `toll_title21_sego_ata` (wave 3, common): SeGo / eGo PHY parameters (specification behind registration; ISO 18000-6B paywalled); prevalence.note list of SeGo states; whether any Title 21-only readers remain on the air in December 2026
 - `amazon_sidewalk_fsk_900` (wave 3, common): whether Sidewalk operates outside the USA
 - `badger_orion_916` (wave 3, common): regulation.us
-- `neptune_r900_900` (wave 3, common): regulation.us
 - `consumer_433_sensors_misc` (wave 3, common): prevalence (vendor mix judged from rtl_433 coverage and US retail presence, not measured); Kidde alarm / test / low-battery message formats (only the heartbeat is known)
 - `zwave_908` (wave 3, common): regulation.us (15.249 statement from a search summary)
 - `hf_rfid_nfc_13_56` (wave 4, common): us_activity (idle-reader polling cadence: EMVCo Book D not opened); rx_level (depends strongly on antenna; tag replies are below noise beyond about 1 m); prevalence.note FeliCa share in the US
@@ -1101,7 +1100,7 @@ From [`06_subghz_ism_devices.yaml`](06_subghz_ism_devices.yaml): 301 unconfirmed
 - Trilliant SecureMesh / UnityMesh AMI uses 2.4 GHz 802.15.4 (Wi-Fi / 802.15.4 family) and was not researched here.
 - Kamstrup US water meters (READy / flexNet?), Honeywell / Elster gas AMR modules, Itron 100W+ / 500G Gen5 FSK modes beyond Wi-SUN, Neptune R900 v4 gateway downlinks and Sensus RadioRead (unlicensed AMR) have no open PHY description found.
 - Encrypted 319.5 MHz devices (Qolsys / Interlogix 'S-Line') and 2GIG eSeries encrypted sensors: no open frame description beyond what security_sensor_honeywell_345 records.
-- Neptune R900 and Mueller Hot Rod carrier / hop plans and bubble-up intervals: FCC grants not opened.
+- Mueller Hot Rod carrier / hop plans and bubble-up intervals: FCC grants not opened.
 
 ## 08. Between the families: leakage, industrial, military HF / VHF and site-specific emitters
 

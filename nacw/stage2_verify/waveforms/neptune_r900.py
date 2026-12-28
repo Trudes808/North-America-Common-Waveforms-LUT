@@ -10,7 +10,9 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py).
   bound          the weaker of
     random chips           N x RATES x p(preamble) x P(>= 42 - MAX_BAD of 42 words on for two): a word of independent chips is on for two with 6 p^2 q^2 <= 3/8, whatever the threshold; k
                            messages (N p)^k / k!
-    another on-off radio   whose alternating preamble and balanced words fit for free: 0xE564 once (two alignments to its chips), the legal pairs (8/9)^21 for every message
+    another on-off radio   whose alternating preamble fits for free: 0xE564 once (two alignments to its chips); for every message the words, at 1/2 each, and the legal pairs (8/9)^21.
+                           1/2 is the best a line code of two chips a bit does (biphase mark or space, Manchester read a chip late: a word is on for two chips when its two bits agree);
+                           Manchester read in step is on for two in every word, but makes neither 0011 nor 1100, and MIN_OWN of those are asked for
   A constant message (its data one or two symbols over and over) is refused: zeros pass the format's check.
 
 Sources: rtlamr r900/r900.go (rate, preamble, words) and rtl_433 src/devices/neptune_r900.c (30 us chips, the same preamble and words). FCC ID P2SNTGR900IV3 (on-off keying, 50 channels,
@@ -44,7 +46,14 @@ FRONT = dict(fs_out=FS, pre_cut=65e3, smooth_s=0.4e-3, min_len_s=4e-3, gap_s=0.6
 # r900_esphome's (measured on one meter's hops)
 CHANNELS_HZ = tuple(911.081472e6 + 131.072e3 * k for k in (*range(17), *range(29, 62)))
 LOG10_PRE = log10_pattern_p(16, SYNC_ERR) + log10_pattern_p(16, PRE_ERR) + math.log10(len(RATES))      # one place: the preamble, at any of the rates
-LOG10_WORDS = math.log10(sum(math.comb(42, b) * 0.625 ** b * 0.375 ** (42 - b) for b in range(MAX_BAD + 1)))
+
+
+def _words(p: float) -> float:
+    """log10 P(at most MAX_BAD of the 42 words are not on for two chips) where one is with probability p."""
+    return math.log10(sum(math.comb(42, b) * (1 - p) ** b * p ** (42 - b) for b in range(MAX_BAD + 1)))
+
+
+LOG10_WORDS, LOG10_WORDS_OTHER = _words(3 / 8), _words(1 / 2)
 LOG10_LEGAL = -r900.LEGAL_BITS * LOG10_2
 LOG10_OTHER = log10_pattern_p(16, SYNC_ERR) + LOG10_2
 PLACES = 1 << 20                              # places searched in one pass
@@ -150,7 +159,8 @@ class R900Verifier(fr.DeviceRows, Verifier):
     signature = (f"on-off keying at 32.768 kchip/s: the 32 Manchester bits 0x0000E564 (<= {PRE_ERR} errors in the first 16, <= {SYNC_ERR} in the last), then 42 four-chip words on for exactly two chips "
                  f"(<= {MAX_BAD} not), all 21 pairs legal, >= {MIN_OWN} words Manchester chips never make")
     false_alarm = ("the weaker of (N p)^k / k! for random chips (p: the preamble at 5 rates times the binomial tail of the balanced words at 3/8) and, for another on-off radio with an alternating "
-                   "preamble and balanced words, the 16 bits 0xE564 once at two alignments and (8/9)^21 for each message's pairs; messages of equal content count once")
+                   "preamble, the 16 bits 0xE564 once at two alignments and for each message the tail of its words at 1/2 (the best line code but Manchester in step, which the words 0011 and 1100 "
+                   "rule out) and (8/9)^21 for its pairs; messages of equal content count once")
     sources = ("bemasher/rtlamr r900/r900.go", "merbanan/rtl_433 src/devices/neptune_r900.c", "FCC ID P2SNTGR900IV3", "Neptune Technology Group, R900 RF emissions FAQ, 05-19")
     evidence_form = "events"
     extent = Extent(STANDARD, OCCUPIED_HZ, "on-off keyed 32.768 kchip/s: to the second nulls", BURST, "a message: 232 chips from the preamble's first")
@@ -162,7 +172,7 @@ class R900Verifier(fr.DeviceRows, Verifier):
         es = distinct(events)
         if not es:
             return None
-        return max(poisson_bound([LOG10_PRE + LOG10_WORDS] * len(es), float(search.get("n", 1))), LOG10_OTHER + len(es) * LOG10_LEGAL)
+        return max(poisson_bound([LOG10_PRE + LOG10_WORDS] * len(es), float(search.get("n", 1))), LOG10_OTHER + len(es) * (LOG10_WORDS_OTHER + LOG10_LEGAL))
 
     def rows_on_device(self, X, nv, fs, rows):
         b = fr.front_end_rows(X, nv, fs, **FRONT)

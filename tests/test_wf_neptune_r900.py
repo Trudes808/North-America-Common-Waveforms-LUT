@@ -104,8 +104,12 @@ def test_a_failed_check_stays_verified():
 def test_other_on_off_senders():
     rng = np.random.default_rng(6)
     manchester = lambda n: "".join(rng.choice(["01", "10"]) for _ in range(n))  # noqa: E731
+    biphase, on = "", 0
+    for b in rng.integers(0, 2, 84):
+        a, on = 1 - on, (1 - on) ^ int(b)
+        biphase += f"{a}{on}"
     texts = {"R900's own preamble before Manchester data": sy.HEAD + manchester(84), "an alternating line": "01" * 116, "R900's words after another sync": "01" * 32 + sy.message_text(_data(7))[64:],
-             "unbalanced chips after the preamble": sy.HEAD + "".join(str(b) for b in rng.integers(0, 2, 168))}
+             "biphase mark after R900's preamble": sy.HEAD + biphase, "Manchester a chip late": sy.HEAD + "0" + manchester(83) + "1", "unbalanced chips after the preamble": sy.HEAD + "".join(str(b) for b in rng.integers(0, 2, 168))}
     for what, t in texts.items():
         v, d, _ = _run(_case([t] * 3, 30.0))
         assert not v.verified and not d.ok, what
@@ -128,3 +132,24 @@ def test_the_channels():
     assert len(c) == 50 and abs(c[0] - 911.0815e6) < 100 and abs(c[-1] - 919.0769e6) < 100 and np.allclose(np.sort(np.diff(c))[:-1], 4 * sy.RATE)
     from nacw.pipeline import emitters
     assert emitters.PULSED[WID] == s2.CHANNELS_HZ and WID in emitters.UNBOXED
+
+
+def test_the_channel_search_of_file_mode(tmp_path):
+    """An 8 MSps recording with one message on each of three hop channels, no box on any but one elsewhere in the band: each message is found on its own
+    channel and on no other, and confirmed with the channels searched paid for."""
+    from nacw.core.library import load_library
+    from tests.test_emitters import capture, classify
+    fs, fc, rng = 8e6, 912.9e6, np.random.default_rng(12)
+    n = int(0.3 * fs)
+    x = (rng.standard_normal(n) + 1j * rng.standard_normal(n)) * np.sqrt(0.5)
+    want = [s2.CHANNELS_HZ[3] + 4e3, s2.CHANNELS_HZ[4] - 20e3, s2.CHANNELS_HZ[20] + 1e3]
+    for k, f in enumerate(want):
+        e = sy.keyed(sy.message_text(_data(30 + k)), fs)
+        i = int((0.03 + 0.08 * k) * fs)
+        x[i: i + len(e)] += np.sqrt(2 * 10 ** 1.5 * 100e3 / fs) * e * np.exp(2j * np.pi * (f - fc) * np.arange(len(e)) / fs)
+    p = tmp_path / "r900.sigmf-data"
+    (x * 0.01).astype(np.complex64).tofile(p)
+    _, rows, found = classify(capture(p, fc, [(912.8e6, 913.0e6)], 0.3), load_library())
+    got = [e for e in found if e.waveform == WID]
+    assert sorted(e.fc for e in got) == [s2.CHANNELS_HZ[i] for i in (3, 4, 20)] and all(e.level == Level.CONFIRMED and e.bits >= 24 and e.label == "ISM_900MHz_device" for e in got)
+    assert len(found) == len(got)
