@@ -13,10 +13,12 @@ bit per pulse and gap, a frame of 32 to 88 bits, copies of the same frame a few 
                         MC   Manchester: pulses and gaps of one or two half bits (high first = 1); its copies follow without a gap, 65 bits each
                       every symbol within GRID_TOL of its class; whatever does not fit (sync pulses, packet gaps) parts one frame from the next
   search_fsk(iq, fs)  the one published format that is not keyed (Inkbird ITH-20R: 2-FSK, 10 kbit/s, one frame a report): discriminator, bit means at ten phases, the last
-                      preamble octet, sync 2DD4 and the constant octets D3 91 0F (48 bits, at most 2 wrong, either polarity)
+                      preamble octet, sync 2DD4 and the constant octets D3 91 0F (48 bits, at most 2 wrong and none of them in the constant octets, either polarity)
   VERIFIER            verified when three frames of a published length (LENGTHS) of one burst are equal
 
-The FSK format is verified by its 48 bits: N P(at most 2 wrong), N every bit position, phase and polarity; the two bounds are never added to one another.
+The FSK format is verified by its 48 bits: N P(at most 2 wrong), N every bit position, phase and polarity. AA 2DD4 is also
+the default sync of a common radio chip, so other links send it: against those only the 24 constant bits speak, and the bound is never better than 2^-24 times the syncs
+found. The keyed and the FSK bound are never added to one another.
 
 The bound. Equal copies of one frame are one frame: the evidence is ONE agreement of its bits, however often it is sent. A bit of an unrelated frame agrees by
 chance with the collision probability q of the frame's own statistics, the larger of the independent and of the first-order (previous bit known) figure, so a
@@ -236,11 +238,11 @@ def search(fe) -> tuple[list[dict], int]:
     return out, n
 
 
-def search_fsk(iq, fs: float) -> tuple[list[dict], int]:
-    """The FSK frames by their preamble end, sync and constant octets, and the windows compared."""
+def search_fsk(iq, fs: float) -> tuple[list[dict], int, float]:
+    """The FSK frames by their preamble end, sync and constant octets, the windows compared, and log10 of one frame's term (module docstring)."""
     fe = fsk_front_end(iq, fs, FS, pre_cut=75e3, smooth_s=1e-3, min_len_s=15e-3, gap_s=2e-3, post_cut=60e3, dc="none")
     d = to_host(fe.f)
-    out, n = [], 0
+    out, n, syncs = [], 0, 0
     sps = int(FS / FSK_RATE)
     pat = 2.0 * np.array([FSK_WORD >> (47 - i) & 1 for i in range(48)]) - 1
     for a, b in zip(fe.start.tolist(), fe.end.tolist()):
@@ -259,7 +261,10 @@ def search_fsk(iq, fs: float) -> tuple[list[dict], int]:
                 continue
             r = np.correlate(x, pat, "valid")
             n += 2 * len(r)
+            syncs += int(np.sum(np.abs(np.correlate(x, pat[:24], "valid")) >= 24 - 2 * FSK_MAX_ERR))       # (every phase that sees one: more than there are)
             for i in np.flatnonzero(np.abs(r) >= 48 - 2 * FSK_MAX_ERR):
+                if abs(np.dot(x[i + 24: i + 48], pat[24:])) < 24:
+                    continue
                 w = v[i: i + 48] * pat
                 got.append((ph + int(i) * sps, float(abs(w.sum())), r[i] < 0, (x[i + 24: i + 24 + FSK_FRAME] > 0).astype(np.uint8)))
         last = -10 * sps
@@ -269,7 +274,7 @@ def search_fsk(iq, fs: float) -> tuple[list[dict], int]:
             elif q > out[-1]["q"]:
                 out[-1].update(q=q, bits=1 - bits if inv else bits)
             last = at
-    return out, n
+    return out, n, max(FSK_LOG10_P, -24 * LOG10_2 + math.log10(max(syncs, 1)) - math.log10(max(n, 1)))
 
 
 def pulse_events(b: dict, f: float, **kw) -> list[Event]:
@@ -289,8 +294,8 @@ class SensorTelemetryVerifier(Verifier):
     centre_rule = "box"
     min_snr_db = 6.0
     min_duration_s = 0.05
-    signature = "OOK pulses on a constant grid (PWM with constant period, PPM with constant pulse, 120 us to 2.6 ms, or Manchester at 1 ms a bit), a frame of a published sensor length sent three or more times, the copies equal bit for bit; or 2-FSK at 10 kbit/s with AA 2DD4 D3910F (48 bits, <= 2 wrong)"
-    false_alarm = ("the better of two, doubled. FSK: N x 1177 / 2^48 (positions x 10 phases x 2 polarities). Keyed: one agreement of L bits: N q^L, q the frame's own collision probability (independent or first order, the larger), N every pair of frames compared in each coding x 2 masks; "
+    signature = "OOK pulses on a constant grid (PWM with constant period, PPM with constant pulse, 120 us to 2.6 ms, or Manchester at 1 ms a bit), a frame of a published sensor length sent three or more times, the copies equal bit for bit; or 2-FSK at 10 kbit/s with AA 2DD4 D3910F (48 bits, <= 2 wrong, none in the last 24)"
+    false_alarm = ("the better of two, doubled. FSK: N x 1177 / 2^48 (positions x 10 phases x 2 polarities), never better than 2^-24 x the syncs AA 2DD4 found. Keyed: one agreement of L bits: N q^L, q the frame's own collision probability (independent or first order, the larger), N every pair of frames compared in each coding x 2 masks; "
                    "periodic frames refused; equal frames of later transmissions not counted. A device that is not a sensor but repeats a frame of such a length is not told apart")
     sources = ("47 CFR 15.231(e)", "docs/catalog/06_subghz_ism_devices.yaml: acurite_433, lacrosse_tx141_433, ambient_f007th_433, consumer_433_sensors_misc", "github.com/floone/weathermon")
     evidence_form = "events"
@@ -312,8 +317,8 @@ class SensorTelemetryVerifier(Verifier):
         f = fc + fe.f_off
         own = [b for b in bursts if b["agree"] and b["agree"]["log10_p"] < 0]
         events = [e for b in own for e in pulse_events(b, f, log10_p=b["agree"]["log10_p"], group=b["agree"]["_key"], stats={"frame_bits": b["agree"]["bits"], "copies": b["agree"]["copies"]})]
-        packets, m = search_fsk(iq, fs)
-        fsk = [e for q in packets for e in pulse_events(q, f, log10_p=FSK_LOG10_P, group=q["bits"].tobytes(), stats={"coding": "FSK", "frame_bits": FSK_FRAME})]
+        packets, m, lq = search_fsk(iq, fs)
+        fsk = [e for q in packets for e in pulse_events(q, f, log10_p=lq, group=q["bits"].tobytes(), stats={"coding": "FSK", "frame_bits": FSK_FRAME})]
         events += fsk
         size = {"n": max(n, 1), "n_fsk": max(m, 1)}
         lp = self.bound_events(events, size)

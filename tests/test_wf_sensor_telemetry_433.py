@@ -114,6 +114,14 @@ def test_two_inkbird_frames_confirm_and_a_repeat_of_one_does_not():
     assert s3.check("inkbird_ith20r", c) is None                             # nothing but the constant octets
 
 
+def test_other_links_with_the_same_sync():
+    """AA 2DD4 is a radio chip's default: forty packets with other content behind it verify nothing."""
+    r = np.random.default_rng(12)
+    x = np.concatenate([np.concatenate([sy.fsk(r.integers(0, 2, 144), 400e3), np.zeros(4000, np.complex64)]) for _ in range(40)])
+    v, d = run(x)
+    assert not v.verified and not (d is not None and d.ok)
+
+
 def test_numbered_copies_share_their_parity():
     b = sy.acurite_frame(np.random.default_rng(6), 0x38)
     o = np.packbits(b).astype(int)
