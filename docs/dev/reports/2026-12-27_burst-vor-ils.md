@@ -50,7 +50,7 @@ By length of the look, `vor` (of 20): 21 ms all from 4 dB on; 31 ms all from 2 d
 Time on NumPy, one thread, on a machine under heavy load: 41 ms (`vor`) and 23 ms (`ils_localizer`) of processor time for a second of one channel, in calls of 8 to 32 rows; a call of one row 50 and 25 ms.
 
 Negative sets, NumPy, on the final code: the complete pairs of both ids with every other waveform of the library (each way, 20 dB), with every hard source (10 and 30 dB) and noise over many seeds: 260 passed, nothing verified. `air_band_voice` against
-everything else, because it changed: 127 passed. The fast cases of the three ids with their own tests, the tight boxes, rows, round trip and scene: 116 passed, 9 skipped (GPU). Library, registry, own evidence, channels: 162 passed. They hold air-band voice, ACARS,
+everything else, because it changed: 127 passed (one commit earlier; what followed changed only the localizer's bound, which it does not read). The fast cases of the three ids with their own tests, the tight boxes, rows, round trip and scene: 116 passed, 9 skipped (GPU). Library, registry, own evidence, channels: 162 passed. They hold air-band voice, ACARS,
 VDL2, FM broadcast, HD Radio and weather radio against both ids, both ways. An unmodulated carrier, mains hum, a plain tone or a comb at 9960 Hz, half the deviation, 60 Hz deviation, the same tones as frequency modulation, one tone of the pair alone: none
 verifies (the ids' own tests).
 
