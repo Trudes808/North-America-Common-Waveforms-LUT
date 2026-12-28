@@ -183,6 +183,7 @@ def main(argv=None) -> int:
         waited = wait_gpu(a.wait_gpu) if a.wait_gpu else 0.0
         # one process per look: the GPU is released between looks, and a crash ends one look only
         r = subprocess.run([sys.executable, "-m", "tools.wideband_looks", "one", "--select", x.id, "--out", str(out), "--measure", a.measure,
+                            "--min-rate", str(a.min_rate), "--max-rate", str(a.max_rate),
                             "--stages", a.stages, *(["--split-wide"] if a.split_wide else [])], capture_output=True, text=True)
         if r.returncode == 0:
             info = json.loads((out / "run.json").read_text())
