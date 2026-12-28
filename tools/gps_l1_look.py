@@ -9,6 +9,7 @@ The recording is mapped and read in pieces; nothing else of it is analysed, noth
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import math
 import resource
@@ -20,6 +21,7 @@ import numpy as np
 from nacw.core.backend import to_host
 from nacw.core.blas import blas_threads
 from nacw.core.capture import CaptureIQ
+from nacw.core.channelizer import HOP
 from nacw.core.dsp.ca_code import L1_HZ
 from nacw.core.types import StageRow
 from nacw.pipeline.confidence import ladder
@@ -28,6 +30,7 @@ from nacw.stage3_demod.waveforms.gps_l1_ca import DEMODULATOR as DEM
 from nacw.synth.waveforms import gps_l1_ca as tx
 
 VER = s2.VERIFIER
+PIECE = 32                            # steps of the channelizer (33 million samples) cut from one mapping
 
 
 def look(y, fs: float, fc: float) -> str:
@@ -53,6 +56,18 @@ def injected(y, fs: float, cn0: float, seed: int) -> str:
     return f"{cn0:g}: {'found' if hit else 'missed'}" + (f" (10^{hit[0]['log10_pfa']:.0f})" if hit else "") + (f" and {len(s['found']) - len(hit)} other" if len(s["found"]) > len(hit) else "")
 
 
+def cut(path: Path, dtype: str, rate: float, fc: float, f: float, seconds: float):
+    """The band about f over `seconds`, PIECE channelizer steps at a time, each from a mapping of its own that is dropped after it: the pages of a long recording never add up."""
+    n, out, fs = int(seconds * rate), [], 0.0
+    for a in range(0, n, PIECE * HOP):
+        src = CaptureIQ(path, dtype, rate, fc, max_samples=n)
+        y, fs, _ = src.channelizer(np).extract_many([(f, VER.bandwidth_hz, VER.oversample, (a + 0.5) / rate, (min(a + PIECE * HOP, n) + 0.5) / rate)])[0]
+        out.append(np.array(to_host(y)))
+        del src, y
+        gc.collect()
+    return np.concatenate(out), fs
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("meta", nargs="+", type=Path)
@@ -66,14 +81,13 @@ def main():
         if max(abs(L1_HZ - fc), abs(L1_HZ + (a.control or 0.0) - fc)) + 0.5 * VER.bandwidth_hz > 0.5 * rate:
             print(f"file {i + 1}: {rate / 1e6:g} MSps at {fc / 1e6:g} MHz does not hold the cuts asked for: not opened", flush=True)
             continue
-        src = CaptureIQ(p.with_name(p.name.replace(".sigmf-meta", ".sigmf-data")), m["global"]["core:datatype"], rate, fc)
-        long = src.whole() if callable(getattr(src, "whole", None)) else src
-        print(f"file {i + 1}: {rate / 1e6:g} MSps at {fc / 1e6:g} MHz, {long.n / rate:.3f} s", flush=True)
+        data, dtype = p.with_name(p.name.replace(".sigmf-meta", ".sigmf-data")), m["global"]["core:datatype"]
+        T = CaptureIQ(data, dtype, rate, fc).n_total / rate
+        print(f"file {i + 1}: {rate / 1e6:g} MSps at {fc / 1e6:g} MHz, {T:.3f} s", flush=True)
         with blas_threads(1):
             for name, f in [("L1", L1_HZ)] + ([("control", L1_HZ + a.control)] if a.control else []):
                 t = time.time()
-                y, fs, _ = long.channelizer(np).extract_many([(f, VER.bandwidth_hz, VER.oversample, 0.0, min(long.n / rate, 12.0))])[0]
-                y = to_host(y)
+                y, fs = cut(data, dtype, rate, fc, f, min(T, 12.0))
                 print(f"  {name} {f / 1e6:.2f} MHz, cut {time.time() - t:.1f} s: {look(y, fs, f)}", flush=True)
                 if a.deep:
                     s = s2.search(y, fs, looks_ms=(a.deep,))
