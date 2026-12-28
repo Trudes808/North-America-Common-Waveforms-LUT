@@ -49,7 +49,7 @@ def events_of(res: S.Search, fc: float) -> list:
     out = []
     for i, f in enumerate(res.found):
         lo, hi = S.place_hz(res.fe, f)
-        out.append(Event(f.t0, f.t0 + S.ON_AIR_S, fc + lo, fc + hi, kind=f.kind, log10_p=f.log10_p, stats={"rb": f.rb, "snr_db": round(f.snr_db, 1), "index": i}))
+        out.append(Event(f.t0, f.t0 + S.ON_AIR_S, fc + lo, fc + hi, kind=f.kind, log10_p=None if f.copy else f.log10_p, stats={"rb": f.rb, "repeats": round(f.repeats, 2), "snr_db": round(f.snr_db, 1), "index": i}))
     return out
 
 
@@ -71,7 +71,8 @@ class Cv2xVerifier(Verifier):
         "conjugate sequence, to delay: the energy fraction in W taps is Beta(W, L - W), exactly. Four symbols at one delay, of which the three weakest count (one symbol that really carries the sequence, as an LTE uplink's may, proves nothing): their sum of -ln p lies below an Erlang(3) variable; times the L delays (which hold all four "
         "cyclic shifts) [control, L = 24, W = 2], times 62 delays x 2 roots x 168 identities x 2 forms [synchronisation, L = 62, W = 3]. The bound is the Poisson form over the events, "
         "N = every start symbol of every active segment x every subcarrier of the band, for both kinds; places passed over because their reference symbols do not resemble one another are "
-        "counted. An event also needs each reference symbol at p <= 0.37 with a fifth of the mean evidence, and their mean evidence 2.5 times that of the six data symbols between: conditions, which only take events away")
+        "counted. An event also needs each reference symbol at p <= 0.37 with a fifth of the mean evidence, and their mean evidence 2.5 times that of the six data symbols between: conditions, which only take events away. "
+        "Where the data symbols between repeat at the reference symbols' distance too, the four count as one; a subframe whose data are those of a better one does not count")
     sources = SOURCES
     evidence_form = "events"
     extent = Extent(DECODED, 0.0, "the control block's two resource blocks and the shared channel its reference symbols follow (3GPP TS 36.213, 14.1.1.4C)",

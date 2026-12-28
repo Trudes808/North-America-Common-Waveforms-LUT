@@ -18,6 +18,11 @@ transformed to delay; the energy fraction in W taps is Beta(W, L - W). The four 
 -ln p lies below an Erlang(3) variable, times the L delays: an emission of the family with one symbol that really carries the sequence (an LTE uplink of a cell with group 8 has two, seven
 symbols apart) proves nothing by it.
 
+"Independent" is a property of the signal (2026-12-28). Noise, or anything else, that repeats every three symbols shows the four reference symbols one content: one chance match counts three times, and
+where it repeats with the subframe as well, once more in each (51 of 200 pieces of such noise verified, down to 10^-102; one was confirmed). Of the sidelink only the reference symbols are alike; the
+data symbols beside them at the same distances are not. So these are compared (`_repeats`): where they are alike too, the four symbols count as one; and a subframe whose data symbols are those
+of a better one is a copy, listed but not counted.
+
 A decoded word and its CRC stay in the process: the demodulator (nacw/stage3_demod/waveforms/cv2x_pc5.py) reads the modulation and coding index and the sub-channel arithmetic from them and
 lets nothing else out.
 """
@@ -168,6 +173,8 @@ class Found:
     n_sl: int = -1
     rb: int = 2                    # resource blocks from k0 up that belong to it (measured)
     snr_db: float = 0.0
+    repeats: float = 0.0           # likeness of its data symbols at the distances of its reference symbols (_repeats)
+    copy: bool = False             # its data symbols are those of a better find
     lam: tuple = ()
     grid: object = None            # (14, K) the subframe's own symbols, cut on its own slot structure (_own_grids)
     valid: np.ndarray = None       # (14,) those inside the segment
@@ -389,6 +396,48 @@ def _width(fe, f: Found, tops: list) -> None:
     f.rb, f.snr_db = rb, 10 * math.log10(max(float(p[:2].mean()) - 1.0, 1e-3))
 
 
+REPEATS = 0.3                                  # likeness (0 .. 1) from which data symbols are one content: different ones give 0.10 +- 0.03, a repetition s / (s + n)
+DATA_PAIRS = {"control": ((0, 3), (1, 4), (3, 6), (4, 7), (6, 9), (7, 10), (9, 12)),          # data symbols as far apart as the reference symbols: 3; and as PSSS and SSSS: 1
+              "sync": ((3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 9), (9, 10))}
+
+
+def _likeness(a, b) -> float:
+    """Of two host arrays (symbols, subcarriers): the coherence, 12 subcarriers at a time (a common delay of a few microseconds costs nothing)."""
+    m = a.shape[1] // 12 * 12
+    c = (a[:, :m] * np.conj(b[:, :m])).reshape(len(a), -1, 12).sum(axis=(0, 2))
+    e = np.sqrt((np.abs(a[:, :m]) ** 2).sum() * (np.abs(b[:, :m]) ** 2).sum())
+    return float(np.abs(c).sum() / max(float(e), 1e-30))
+
+
+def _repeats(found: list) -> None:
+    """Whether the four symbols of a find, and the finds among themselves, are different contents (module docstring); takes back what was counted twice."""
+    if not found:
+        return
+    G = to_host(xp_of(found[0].grid).stack([f.grid for f in found]))
+    kept: list = []
+    for i in sorted(range(len(found)), key=lambda i: found[i].log10_p):
+        f, g = found[i], G[i]
+        k0, w = (f.k0, 12 * f.rb) if f.kind == "control" else (max(f.k0 - 5, 0), M_PSBCH)
+        own = slice(f.k0, f.k0 + (M_CTL if f.kind == "control" else M_SYNC))
+        pairs = [(a, b) for a, b in DATA_PAIRS[f.kind] if f.valid[a] and f.valid[b]]
+        if pairs:
+            a, b = np.array(pairs).T
+            f.repeats = _likeness(g[a][:, own], g[b][:, own])
+        if f.repeats >= REPEATS:                       # one symbol's evidence, at the best of the delays (and roots and identities)
+            tot, ways = sum(f.lam) - max(f.lam), M_CTL if f.kind == "control" else 2 * M_SYNC * 336
+            f.log10_p = max(f.log10_p, min(0.0, math.log10(ways) - tot / 3.0 / math.log(10.0)))
+        ls = np.array([l for l in CTL_DATA if f.valid[l]], dtype=np.int64)
+        for h, j in kept:
+            if h.kind == f.kind and h.k0 == f.k0:
+                m = np.array([l for l in ls if h.valid[l]], dtype=np.int64)
+                n = min(w, 12 * h.rb if h.kind == "control" else M_PSBCH)
+                if len(m) and _likeness(g[m][:, k0: k0 + n], G[j][m][:, k0: k0 + n]) >= REPEATS:
+                    f.copy = True
+                    break
+        if not f.copy:
+            kept.append((f, i))
+
+
 def search(iq, fs: float, band_hz: float, spans=None) -> Search:
     """Every control block and synchronisation subframe of one band (complex baseband at fs, the band around 0 Hz)."""
     return search_many([(iq, fs, band_hz, spans)])[0]
@@ -414,6 +463,7 @@ def search_many(jobs: list) -> list:
         for f in fs_:
             if f.kind == "control":
                 _width(fe, f, [g.k0 for g in fs_ if g is not f and g.b == f.b and abs(g.t0 - f.t0) < 0.5e-3])
+        _repeats(fs_)
         res.append(Search(fe, fs_, sum(p.n for p in (c, y) if p is not None), len(fs_)))
     return res
 
