@@ -100,14 +100,14 @@ What a stored look of 20 to 30 ms reaches: a stereo monitor verified from about 
 
 Negatives (NumPy):
 - every other waveform's frames at 25 dB, 3 seeds each: 0 of 168 verified by either id (first form of the bound; every change since refuses more);
-- the audit's 18 hard sources at 10 and 30 dB, 12 pieces each: 0 of 432 for either id (first form of the bound, final conditions);
+- the audit's 18 hard sources at 10 and 30 dB, 12 pieces each: 0 of 432 for either id (first form of the bound); again on the final code with 4 pieces each: 0 of 144;
 - the ATSC pilot at the centre of the box and 40 kHz off it: refused, no line above the noise in 36 ms;
 - the other way round, frames of each new id at 25 dB offered to the other verifiers but Wi-Fi, television, LTE and NR downlinks: 0 of 126 for the microphone, 0 of 129 for the monitor. The
   two television verifiers were offered both in the ids' own tests (3 seeds each but `atsc_tv` with the microphone): none taken.
 - `iem_ifb_fm_stereo` and `fm_broadcast` are declared as overlapping in the test transmitter: the multiplex is the same, the band divides them.
 
-Through file mode, 8 MSps, 0.5 s, 20 dB, carriers 1.2 to 2.9 MHz off the look's centre: with three carriers under one box the monitor is found on its carrier, the two microphones are not looked for. (Boxes of their
-own were run before the bound changed and not again.)
+Through file mode, 8 MSps, 0.5 s, 20 dB, carriers 1.2 to 2.9 MHz off the look's centre, final code: two microphones with a listed tone and one monitor in boxes of their own are looked up and verified under the right
+names; with carriers under one box the monitor is found on its carrier and the microphones are not looked for.
 
 ## What tells a monitor from a station
 
@@ -133,9 +133,12 @@ The stored looks over 470 to 608 MHz are at 491 MSps: owed.
 
 ## Tests run (NumPy)
 
-- the ids' own files, round trip, own evidence, extents, noise, rows alone and in a batch: passed;
-- `test_other_waveforms_fast`, `test_stage_rows.py`, `test_wf_fm_broadcast.py`, `test_wf_hd_radio_fm.py`, both own files, registry, library, annotations: 196 passed, 1 skipped;
-- `test_emitters.py`, `test_live_emitters.py`, `test_box_labels.py`, `test_live_names.py`, with the two ids in the peak search: 91 passed.
+On the final code:
+- the ids' own files, round trip, own evidence, extents, noise, rows alone and in a batch (`test_stage_rows.py` native rows), registry and library: 89 passed, 7 skipped (6 want the GPU);
+- `test_emitters.py`, `test_live_emitters.py`, `test_box_labels.py`, `test_live_names.py`: 91 passed;
+- `test_other_waveforms_fast`: 57 passed.
+
+On the first form of the bound: all of `test_stage_rows.py`, `test_wf_fm_broadcast.py`, `test_wf_hd_radio_fm.py`, `test_annotations.py`: passed (196 with the ids' own, 1 skipped).
 
 ## Limits and what is owed
 
