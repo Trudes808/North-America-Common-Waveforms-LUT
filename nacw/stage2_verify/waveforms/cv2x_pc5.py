@@ -49,7 +49,7 @@ def events_of(res: S.Search, fc: float) -> list:
     out = []
     for i, f in enumerate(res.found):
         lo, hi = S.place_hz(res.fe, f)
-        out.append(Event(f.t0, f.t0 + S.ON_AIR_S, fc + lo, fc + hi, kind=f.kind, log10_p=None if f.copy else f.log10_p, stats={"rb": f.rb, "repeats": round(f.repeats, 2), "snr_db": round(f.snr_db, 1), "index": i}))
+        out.append(Event(f.t0, f.t0 + S.ON_AIR_S, fc + lo, fc + hi, kind=f.kind, log10_p=None if f.copy else f.log10_p, stats={"rb": f.rb, "snr_db": round(f.snr_db, 1), "index": i}))
     return out
 
 
