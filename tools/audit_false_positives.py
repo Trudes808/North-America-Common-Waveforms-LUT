@@ -290,7 +290,46 @@ def other_piece(kind: str, target: str, n: int, fs: float, rng) -> np.ndarray:
         m = int(round((T or float(10 ** rng.uniform(-4, -1.7))) * fs))
         m = min(max(m, 64), max(n // 3, 64))
         return np.resize(noise_only(m, rng), n)
+    if kind in REPEATING:
+        return repeating_piece(kind, n, fs, bw, rng)
     raise ValueError(kind)
+
+
+# What breaks a bound that counts samples, symbols or tones as independent values: a signal that comes back. After one period nothing in it is new, however long the
+# piece is, and a chance match of the first period is there again in every other one (package of 2026-12-28, bounds on dependent samples).
+REPEATING = ("keyed train", "frame without gaps", "repeated band noise", "stepped carrier")
+REPEAT_S = (0.2e-3, 50e-3)
+
+
+def repeating_piece(kind: str, n: int, fs: float, bw: float, rng) -> np.ndarray:
+    """n samples of one of REPEATING inside the width bw. The period is drawn evenly on a log scale over REPEAT_S (at most a third of the piece), and is no whole
+    number of samples but for the noise. The two of bits are switched on and off, or between two frequencies; the carrier goes on under the keying."""
+    T = min(float(10 ** rng.uniform(*np.log10(REPEAT_S))), n / fs / 3)
+    t = np.arange(n) / fs
+    if kind == "repeated band noise":
+        m = max(int(round(T * fs)), 64)
+        f = np.abs(np.fft.fftfreq(m, 1 / fs))
+        X = noise_only(m, rng) * (f <= 0.5 * bw * float(rng.uniform(0.2, 1.0)))
+        if not X.any():
+            X[1] = 1.0
+        return np.resize(np.fft.ifft(X) * m / math.sqrt(max(np.count_nonzero(X), 1)), n)
+    u = np.mod(t + float(rng.uniform(0, T)), T)
+    if kind == "stepped carrier":
+        k = int(rng.integers(2, 9))
+        f = rng.uniform(-0.45, 0.45, k) * bw
+        return np.exp(2j * np.pi * np.cumsum(f[np.minimum((u / T * k).astype(np.int64), k - 1)]) / fs)
+    on = T * (float(rng.uniform(0.1, 0.9)) if kind == "keyed train" else 1.0)
+    top = min(0.7 * fs, 0.7 * bw)
+    bits = int(np.clip(on * 10 ** rng.uniform(math.log10(min(8 / on, 0.5 * top)), math.log10(top)), 8, 1e6))      # of one frame
+    a = rng.integers(0, 2, bits)
+    a[0] = 1
+    a = a[np.minimum((u / on * bits).astype(np.int64), bits - 1)]
+    fc = float(rng.uniform(-0.2, 0.2)) * bw
+    if rng.uniform() < 0.5:
+        x = a * np.exp(2j * np.pi * fc * t)
+    else:
+        x = np.exp(2j * np.pi * np.cumsum(fc + (a - 0.5) * float(rng.uniform(0.1, 0.5)) * bw) / fs)
+    return np.where(u < on, x, 0)
 
 
 PERIODS = {"lte_downlink": 5e-3, "lte_m": 10e-3, "nbiot": 10e-3, "nr_fr1_dl": 20e-3, "lte_ul": 0.5e-3, "nr_ul": 1e-3, "cv2x_pc5": (1e-3, 214.0625e-6), "atsc_tv": 313 * 832 / 10.762238e6, "atsc3_tv": 16384 / 6.912e6, "dect": 10e-3,
@@ -305,7 +344,7 @@ PERIODS = {"lte_downlink": 5e-3, "lte_m": 10e-3, "nbiot": 10e-3, "nr_fr1_dl": 20
            "sirius_xm": (1024 / 3.7584e6, 3456 / 1.64e6), "sirius_xm_terrestrial": (2048 / 8.1921375e6, 2232 / 8.1921375e6, 7.2e-3)}
 PERIODS["meteor_m_lrpt"] = 8192 / 72e3
 OTHER = ("tone", "chirp", "pulses", "analogue FM", "AM", "OFDM", "GFSK", "4-FSK", "QPSK", "pi/4-DQPSK", "OOK", "spur comb", "spread-spectrum clock", "zeros",
-         "constant", "clipped noise", "periodic noise", "noise", "mains-clocked sweep")
+         "constant", "clipped noise", "periodic noise", "noise", "mains-clocked sweep") + REPEATING
 NO_NOISE = ("zeros", "constant", "clipped noise", "periodic noise", "noise")      # as they are: noise would only hide them
 
 
