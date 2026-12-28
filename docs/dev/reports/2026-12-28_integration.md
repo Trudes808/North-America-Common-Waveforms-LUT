@@ -49,17 +49,17 @@ Commit trailer: `Claude Code` (this session's own attribution rule), not the lin
 | `burst-cv2x` | `2466ea9` | lists: both kept. `FIXED` of `live_emitters.py`: neither form holds the other (DSC's asks from any box over the channel's centre after 0.55 s, whatever the columns' cover, and the box never asks for itself; C-V2X's asks from covered columns that touch any part of a 10 MHz channel, and an uncovered box still asks through its record), so both are kept: `FIXED` / `_emit_fixed` (DSC), `FIXED_COVERED` in `_emit_list` (C-V2X) | common + own files: 1 failed, 224 passed, 23 skipped; negative sets of its ids: 16 passed |
 | `burst-r900` | `651d01c` | lists: both kept. The receiver of `itron_ert` moved to `core/dsp/ert_rx.py`: taken (nothing before it had changed the old place) | common + own files: 1 failed, 294 passed, 208 skipped; negative sets of its ids: 52 passed |
 | `burst-zwave-lr` | `787e795` | lists: both kept (also `ism_900_generic.yaml` `waveforms:`). `UNVERIFIED.md`: ours, regenerated at the end. The 802.15.4 chip search moved to `core/dsp/oqpsk_dsss.py`: taken, no earlier branch had changed the old place | common + own files: 1 failed, 326 passed, 212 skipped; negative sets of its ids: 33 passed |
-| `burst-trunking` | `5754081` | emitters, live_emitters, test_negative_sets: lists, both kept; the branch's reading of `HARD_LIMITS` in `test_other_waveforms` and `test_family_fast` taken as it is | TESTS:burst-trunking |
-| `burst-ax25-9600` | `23b5235` | lists: both kept. Address code moved from the APRS verifier to `core/dsp/ax25.py` and the frame builder to `synth/waveforms/_base.py`: taken; `_base.py` keeps the additions of `burst-vor-ils` beside it | TESTS:burst-ax25-9600 |
-| `burst-ctcss-dcs` | `fc51ce6` | `waveforms:` of `amateur_2m.yaml`, `amateur_70cm.yaml`: both kept; `nbfm.py` merged by itself (`grow_s` and `sub`) | TESTS:burst-ctcss-dcs |
-| `burst-wireless-mic` | `33a90c7` | emitters, live_emitters, test_narrowband_rows, test_stage_rows: lists, both kept | TESTS:burst-wireless-mic |
-| `burst-sdars` | `6fc12bd` | lists: both kept; `UNVERIFIED.md`: ours, regenerated at the end | TESTS:burst-sdars |
-| `burst-halow` | `8538640` | test_negative_sets, test_stage_rows, audit_false_positives: lists, both kept | TESTS:burst-halow |
-| `burst-dsrc` | `6e914aa` | `_index.yaml`, test_library: lists, both kept | TESTS:burst-dsrc |
-| `burst-lte-laa` | `d9f171d` | `_index.yaml`, test_library, test_negative_sets: lists, both kept | TESTS:burst-lte-laa |
-| `burst-gps-l1` | `7bb6a91` | lists: both kept | TESTS:burst-gps-l1 |
-| `burst-gnss-more` | `606df8c` | lists: both kept. `ca_code.bits_of`: the C/N0 measured inside each bit (GPS branch) with the branch's `bit_ms` in place of the fixed 20 ms; `Family` and `fam=` taken. `galileo_e1.json` as the branch has it | TESTS:burst-gnss-more |
-| `burst-ism433` | `2ab609a` | test_negative_sets: lists, both kept | TESTS:burst-ism433 |
+| `burst-trunking` | `5754081` | emitters, live_emitters, test_negative_sets: lists, both kept; the branch's reading of `HARD_LIMITS` in `test_other_waveforms` and `test_family_fast` taken as it is | common + own files: 1 failed, 243 passed, 2 skipped; negative sets of its ids: 47 passed |
+| `burst-ax25-9600` | `23b5235` | lists: both kept. Address code moved from the APRS verifier to `core/dsp/ax25.py` and the frame builder to `synth/waveforms/_base.py`: taken; `_base.py` keeps the additions of `burst-vor-ils` beside it | common + own files: 1 failed, 291 passed, 216 skipped; negative sets of its ids: 42 passed |
+| `burst-ctcss-dcs` | `fc51ce6` | `waveforms:` of `amateur_2m.yaml`, `amateur_70cm.yaml`: both kept; `nbfm.py` merged by itself (`grow_s` and `sub`) | common + own files: 1 failed, 344 passed, 3 skipped; negative sets of its ids: 30 passed |
+| `burst-wireless-mic` | `33a90c7` | emitters, live_emitters, test_narrowband_rows, test_stage_rows: lists, both kept | common + own files: 1 failed, 835 passed, 167 skipped; negative sets of its ids: 4 passed |
+| `burst-sdars` | `6fc12bd` | lists: both kept; `UNVERIFIED.md`: ours, regenerated at the end | common + own files: 1 failed, 283 passed, 3 skipped; negative sets of its ids: 23 passed |
+| `burst-halow` | `8538640` | test_negative_sets, test_stage_rows, audit_false_positives: lists, both kept | common + own files: 1 failed, 307 passed, 3 skipped; negative sets of its ids: 12 passed |
+| `burst-dsrc` | `6e914aa` | `_index.yaml`, test_library: lists, both kept | common + own files: 1 failed, 306 passed, 16 skipped; negative sets of its ids: 4 passed |
+| `burst-lte-laa` | `d9f171d` | `_index.yaml`, test_library, test_negative_sets: lists, both kept | common + own files: 1 failed, 244 passed, 2 skipped; negative sets of its ids: 18 passed |
+| `burst-gps-l1` | `7bb6a91` | lists: both kept | common + own files: 1 failed, 226 passed, 2 skipped; negative sets of its ids: 9 passed |
+| `burst-gnss-more` | `606df8c` | lists: both kept. `ca_code.bits_of`: the C/N0 measured inside each bit (GPS branch) with the branch's `bit_ms` in place of the fixed 20 ms; `Family` and `fam=` taken. `galileo_e1.json` as the branch has it | common + own files: 1 failed, 281 passed, 2 skipped; negative sets of its ids: 29 passed |
+| `burst-ism433` | `2ab609a` | test_negative_sets: lists, both kept | common + own files: 1 failed, 234 passed, 2 skipped; negative sets of its ids: 10 passed |
 
 Commits of this branch beside the merges: `0090739` (3J's extents), the regenerated catalogue tables, `test_stage_rows.py` (`vor` and `ils_localizer` declare native rows, their branch had not listed them), the count of captures in the docstring of `test_lut_synthetic.py`.
 
