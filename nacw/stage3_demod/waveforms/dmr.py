@@ -34,7 +34,8 @@ after 1 / 2 / 3 corrections), 3 for a clean TACT (a corrected one adds nothing a
 CRC-CCITT, rs.decode_bits(12, 9, 8, e) (24 clean, 12.4 after one correction) for an RS(12,9). Each check is tried once
 on its burst, at the hit's phase and the fixed layout (the data type the slot type names picks the block's mask): m = 1.
 Words without information (2026-12-27): the slot type of zeros (colour code 0, PI header) counts only with its block's CRC, a CACH that repeats itself after
-8 bits is not tried, and a slot type that needed corrections counts once however often the same 20 bits come back.
+8 bits is not tried. Copies: a TACT, a slot type (as decoded) or a block that comes again is one check (stats["word"], core.events.distinct_checks), and
+search["tried"] counts the different words tried: a repeater's idle bursts are worth 12 bits and 3 for every different TACT, however many there are.
 Integrity (phase 6B round 2, the joint form of nacw/stage3_demod/base.py per burst, nacw/core/lmr_joint.py): every
 check is tied to the burst the verifier LOCATED by its 48-bit sync (<= 5 errors, any of the 9 patterns: p =
 9 V(48, 5) / 2^48 per window, s = -log2 p = 23.95 bits, the verifier event's log10_p, stage2 HIT_LOG10_P; the grid
@@ -78,7 +79,7 @@ from ...core.dsp import fsk_rows as fr
 from ...core.fec import bptc, golay, rs
 from ...core.fec.crc import crc16_poly
 from ...core.fec.hamming import HammingCode
-from ...core.events import span_event
+from ...core.events import distinct_checks, span_event
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import dmr as s2
 from ..base import CONFIRM_BITS, JOINT_MIN_CHECK_BITS, Demodulator, integrity_bits, integrity_from, usable_handoff  # noqa: F401
@@ -282,7 +283,7 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0, segs:
     syncs: dict[str, int] = {}
     csbks, lcs, pis, dhs, tacts = [], [], [], [], []
     golay_e, n_golay, n_golay_ok, n_crc, n_crc_ok, n_tact_ok = [], 0, 0, 0, 0, 0
-    events, words = [], set()
+    events, tried = [], set()                                          # tried: the different words the checks were tried on
     for h, seg in zip(hits, segs):
         syncs[h["sync"]] = syncs.get(h["sync"], 0) + 1
         burst, cach, _ = _burst_bits(seg, h)
@@ -293,6 +294,8 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0, segs:
         if h["family"] == "BS" and not np.any(cach == 2) and (cach[8:] != cach[:-8]).sum() > 2:  # a constant or repeating CACH holds valid TACTs
             n_tried += 1
             t, e = tact_decode(cach)
+            word = hash(("TACT", cach[TACT_POS].tobytes()))
+            tried.add(word)
             if t is not None and e == 0:
                 n_ok += 1
                 n_tact_ok += 1
@@ -301,7 +304,7 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0, segs:
                 tacts.append(t)
                 c0 = max(int(h["sample"]) - (s2.SYNC_START_SYM + s2.CACH_SYMBOLS) * s2.DMR_SPS, 0)
                 events.append(span_event(c0 / fe.fs, max(a, c0 + 1) / fe.fs, f_burst, s2.OCCUPIED_HZ, "TACT", bits=TACT_BITS,
-                                         stats=dict(joint)))
+                                         stats=dict(joint, word=word)))
         elif h["family"] == "DM":
             slot = 1 if "TS1" in h["sync"] else 2
         if slot is not None:
@@ -312,18 +315,17 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0, segs:
         n_golay += 1
         st = int("".join(str(int(b)) for b in burst[SLOT_TYPE_POS]), 2)
         v, e = golay.decode2087(st)
+        word = hash(("slot type", st if v is None else ("read", v)))
+        tried.add(word)
         if v is None or (v == 0 and (np.any(burst[INFO_POS] == 2) or not crc_block_ok(bits_to_bytes(bptc.bptc_decode(burst[INFO_POS])[0]), 0))):
             continue                                                   # the zero word (colour code 0, PI header) counts with its block's CRC only
-        if e and st in words:                                          # a third of all words decode with three corrections: the same faulty word again is no new check
-            continue
-        words.add(st)
         n_ok += 1
         n_golay_ok += 1
         golay_e.append(e)
         bits_ok += golay.decode_bits(20, 8, e)
         cc, dt = v >> 4, v & 0xF
         events.append(span_event(a / fe.fs, b / fe.fs, f_burst, s2.OCCUPIED_HZ, "slot type", bits=float(golay.decode_bits(20, 8, e)),
-                                 log10_p=s2.HIT_LOG10_P, identity={"colour_code": int(cc)}, stats=dict(joint)))
+                                 log10_p=s2.HIT_LOG10_P, identity={"colour_code": int(cc)}, stats=dict(joint, word=word)))
         ccs[cc] = ccs.get(cc, 0) + 1
         dname = DATA_TYPES.get(dt, f"reserved {dt}")
         dts[dname] = dts.get(dname, 0) + 1
@@ -333,6 +335,8 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0, segs:
         n_crc += 1
         data96, _, _ = bptc.bptc_decode(burst[INFO_POS])
         blk = bits_to_bytes(data96)
+        word = hash((dt, blk))
+        tried.add(word)
         rec = {"slot": slot, "cc": cc, "t_s": round(h["sample"] / fe.fs, 4)}
         if dt in RS_MASKS:
             lc, e = rs_block_decode(blk, dt)
@@ -357,9 +361,9 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0, segs:
         n_ok += 1
         n_crc_ok += 1
         events.append(span_event(a / fe.fs, b / fe.fs, f_burst, s2.OCCUPIED_HZ, dname, bits=blk_bits,
-                                 identity={"colour_code": int(cc)}, stats=dict(joint)))
+                                 identity={"colour_code": int(cc)}, stats=dict(joint, word=word)))
     d.n_tried, d.n_ok = n_tried, n_ok
-    d.events, d.search = events, {"tried": n_tried, "windows": n_win}
+    d.events, d.search = events, {"tried": len(tried), "windows": n_win}
     # the joint form per burst (module docstring), ok >= OK_MIN_BITS: the band and a track's own checks count alike
     d.integrity_bits, ok, d.weak = DEMODULATOR.check_events(events, d.search)
     ids = sorted({r[k] for r in lcs + csbks + dhs + pis for k in ("src", "dst") if k in r})
@@ -443,6 +447,7 @@ class Dmr(fr.DeviceDemodRows, Demodulator):
         ok when that is at least OK_MIN_BITS (a sync alone, or one TACT, never is)."""
         if not events:
             return 0.0, False, False
+        events = distinct_checks(events, lambda e: e.stats.get("burst"))
         bits = lmr_joint.packet_joint_bits(events, search, "burst", JOINT_MIN_CHECK_BITS)
         return bits, bits >= OK_MIN_BITS, False
 
