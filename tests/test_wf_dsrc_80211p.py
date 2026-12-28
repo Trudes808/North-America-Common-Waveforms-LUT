@@ -15,6 +15,8 @@ from nacw.core.wifi import ofdm_verify, tx
 from nacw.stage2_verify.waveforms import dsrc_80211p as s2
 from nacw.stage2_verify.waveforms import public_safety_4940 as p2
 from nacw.synth.waveforms._base import add_noise, emission, on_power
+from tests._half_clock_foreign import FS as FS_WIDE
+from tests._half_clock_foreign import approach, cellular
 from tests._stages import foreign_case, noise_case
 
 NEW = ("dsrc_80211p", "public_safety_4940")
@@ -107,6 +109,33 @@ def test_no_address_and_no_body_leaves():
     for s in ("not-to-be-read", mac, mac.replace(":", ""), "ssid", "bssid"):
         assert s not in text
     assert set(d.fields) <= {"channel_mhz", "fc_hz", "width_mhz", "frames_ok", "frames_tried", "octets", "fcs_per_rate"} | {"fs_hz"}
+
+
+# the cellular cases that came nearest among 320 (2026-12-27: 20 a pair, 10 and 20 MHz carriers, 5-30 dB, on the channel and 2.5 and 5 MHz off it)
+@pytest.mark.parametrize("wid,kind,mhz,seed,snr,off", [("public_safety_4940", "lte_ul", 10, 152135, 15, 5e6), ("public_safety_4940", "lte_ul", 20, 177062, 15, -5e6), ("dsrc_80211p", "lte_ul", 10, 27709, 30, -5e6),
+                                                       ("dsrc_80211p", "nr_ul", 20, 82593, 30, 2.5e6), ("dsrc_80211p", "nr_ul", 10, 50396, 15, 5e6), ("dsrc_80211p", "lte_downlink", 20, 28720, 30, 0.0),
+                                                       ("public_safety_4940", "nr_fr1_dl", 20, 156606, 30, 0.0)])
+def test_wide_cellular_carriers_stay_away_from_the_later_tests(wid, kind, mhz, seed, snr, off):
+    """The repetition test alone does not keep them out (an NR uplink reached 0.96 of 1); that the channel it gives is not compact does: 0.53 at most, 0.7 needed."""
+    fc = registry.synth(wid).fc_hz
+    em = Emission(source=SnippetSource(cellular(kind, mhz, seed, snr, off), FS_WIDE, fc), f_lo=fc - 4.5e6, f_hi=fc + 4.5e6)
+    ofdm_verify.clear_cache()
+    with approach() as a:
+        v = registry.verifier(wid).verify(em)
+    assert v.attempted and not v.verified and v.measurements["lsig_decodes"] == 0 and max(a["compact"], default=0.0) < 0.6
+    assert not registry.demodulator(wid).demod(em, None).ok
+
+
+@pytest.mark.parametrize("wid,old,seed,snr,off", [("dsrc_80211p", "wifi_ofdm_80211ag", 19, 15, 2.5e6), ("dsrc_80211p", "wifi_ofdm_80211ag", 10, 25, 2.5e6), ("public_safety_4940", "wifi_he_80211ax", 1024, 20, -5e6),
+                                                  ("dsrc_80211p", "wifi_ht_80211n", 25, 25, -5e6)])
+def test_20_mhz_frames_do_not_pass_the_first_repetition_test(wid, old, seed, snr, off):
+    """The nearest of the 20 MHz frames at 5-30 dB: 0.58 at most of the 0.7 the pre-test asks, so nothing is synchronised."""
+    c = foreign_case(wid, old, np.random.default_rng(seed), snr)
+    c.iq = (c.iq * np.exp(2j * np.pi * off / c.fs * np.arange(len(c.iq)))).astype(np.complex64)
+    ofdm_verify.clear_cache()
+    with approach() as a:
+        v = registry.verifier(wid).verify(emission(c))
+    assert v.measurements["plateaus"] > 0 and not v.verified and not a["lag64"]
 
 
 @pytest.mark.parametrize("wid", NEW)
