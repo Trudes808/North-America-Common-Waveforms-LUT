@@ -6,6 +6,7 @@ right is enough, so one frame confirms: 113.8 ms if the look holds exactly it, 2
 **Words that say nothing.** The code is linear and cyclic: a word of zeros passes, so does any byte repeated 255 times, and patterns of 3 and 5 bytes. The randomiser itself is a word
 of the code, so a dead stream passes with it on or off. A word counts only if its 32 check symbols hold DIFFERENT values or more both before and after the randomiser is taken off (random
 symbols hold 30). The real downlink sends frames of zeros as filler, up to six in a row in one recording of received frames of 2009: they are counted apart and confirm nothing.
+A word that comes again is one check (2026-12-28): Event.group holds (hash, bits) of each word of a frame that counts, in memory only.
 Reported: counts, the modulation, the measured symbol rate, whether the message is differentially coded, and the spacecraft number (8 bits, CGMS 04 section 3). Not returned: any
 content; no picture is decoded.
 Encryption: the header's insert zone is mission specific and not read.
@@ -49,7 +50,7 @@ def frames(bits, grid) -> tuple:
 
 
 def check(sent) -> list:
-    """Per frame of (P, 1020) bytes: (words right, bits that count, words that say nothing, version, spacecraft number)."""
+    """Per frame of (P, 1020) bytes: (words right, bits that count, words that say nothing, version, spacecraft number, (hash, bits) of the words that count)."""
     xp = xp_of(sent)
     pn = ccsds.randomiser()
     words, errs = (to_host(v) for v in ccsds.rs_words(sent ^ xp.asarray(pn)))
@@ -59,7 +60,8 @@ def check(sent) -> list:
         ok = e >= 0
         says = [bool(o) and min(len(set(x[223:].tolist())) for x in (q, z)) >= DIFFERENT for o, q, z in zip(ok, w, r)]
         head = (int(w[0][0]) << 8 | int(w[1][0])) if ok[0] and ok[1] and says[0] and says[1] else None
-        out.append((int(ok.sum()), sum(BITS[int(n)] for n, s in zip(e, says) if s), int(ok.sum()) - sum(says), None if head is None else head >> 14, None if head is None else head >> 6 & 255))
+        out.append((int(ok.sum()), sum(BITS[int(n)] for n, s in zip(e, says) if s), int(ok.sum()) - sum(says), None if head is None else head >> 14, None if head is None else head >> 6 & 255,
+                    tuple((hash(q.tobytes()), BITS[int(n)]) for q, n, s in zip(w, e, says) if s)))
     return out
 
 
@@ -85,7 +87,11 @@ class MeteorLrpt(Demodulator):
         return ch if ch is not None else s2.carriers(em.fc, em.bw)
 
     def check_events(self, events, search):
-        bits = sum(e.bits for e in events)
+        worth: dict = {}
+        for e in events:
+            for word, b in e.group or ((id(e), e.bits),):
+                worth[word] = max(b, worth.get(word, 0.0))
+        bits = sum(worth.values())
         if not bits:
             return 0.0, False, False
         return max(bits - math.log2(max(search.get("starts", STARTS), 1.0)), 0.0), True, False
@@ -116,7 +122,7 @@ class MeteorLrpt(Demodulator):
         for a in sorted(got):
             m, _, g = got[a]
             if g[1]:
-                d.events.append(span_event(a, min(a + s2.FRAME_BITS / RATE, len(iq) / fs), fc + m["carrier_offset_hz"], s2.OCCUPIED_HZ, "frame", bits=float(g[1])))
+                d.events.append(span_event(a, min(a + s2.FRAME_BITS / RATE, len(iq) / fs), fc + m["carrier_offset_hz"], s2.OCCUPIED_HZ, "frame", bits=float(g[1]), group=g[5]))
         d.n_ok, d.n_tried = len(d.events), len(got)
         d.integrity_bits, d.ok, d.weak = self.check_events(d.events, d.search)
         m, diff, _ = max(got.values(), key=lambda v: v[2][1])
