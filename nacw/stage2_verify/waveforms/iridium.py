@@ -39,7 +39,7 @@ SHORT, LONG = 16, 64
 KNOWN = np.concatenate([np.zeros(SHORT, int), WORD])
 DATA_SHORT, DATA_LONG = 207 - 28, 508 - 76                            # symbols behind the word of 8.28 ms and 20.32 ms
 DATA_MIN = 60
-RHO2_MIN, GRID_MIN, LEAD_MIN = 0.5, 0.25, 0.4
+RHO2_MIN, GRID_MIN, LEAD_MIN = 0.65, 0.25, 0.5
 LEADS_S = 5e-3
 PAGING = np.array([0, 2, 0, 2, 2, 2, 0, 2, 0, 2, 0, 2, 2, 2, 0, 2])   # phase changes behind the word, quarter turns
 TIME_LOCATION = np.array([2] + [0] * 47)
@@ -84,11 +84,11 @@ def read(sy: lw.Symbols, h: int):
         return None
     lead = s[:b]
     long = bool(inside[:b].all() and abs(lead.mean()) ** 2 >= LEAD_MIN * np.mean(np.abs(lead) ** 2) and np.mean(np.abs(lead) ** 2) >= 0.4 * level)
-    # where it ends: the power over twelve symbols falls below half the burst's
+    # where it ends: the power over 24 symbols falls to two fifths of the burst's (the symbols past the cut count as silent)
     d = s[b + 28: b + 28 + (DATA_LONG if long else DATA_SHORT)]
     d = d[: int(inside[b + 28: b + 28 + len(d)].sum())]
-    p = np.convolve(np.abs(d) ** 2, np.ones(12) / 12, mode="valid") < noise + 0.5 * level
-    n = int(p.argmax()) + 6 if p.any() else len(d)
+    p = np.convolve(np.concatenate([np.abs(d) ** 2, np.full(24, noise)]), np.ones(24) / 24, mode="valid") < noise + 0.4 * level
+    n = min(int(p.argmax()) + 10, len(d))
     if n < DATA_MIN:
         return None
     start = float(np.angle((s[b: b + 28] * np.conj(1j ** KNOWN)).sum()))
@@ -96,15 +96,15 @@ def read(sy: lw.Symbols, h: int):
     changes = np.diff(np.concatenate([[int(WORD[-1])], k])) % 4
     if grid < GRID_MIN or np.bincount(changes, minlength=4).max() > 0.9 * n:
         return None
-    if long and (changes[:16] != PAGING).sum() <= 1:
+    if long and (changes[:16] != PAGING).sum() <= 2:
         kind = "paging"
-    elif long and (changes[:48] != TIME_LOCATION).sum() <= 3:
+    elif long and (changes[:48] != TIME_LOCATION).sum() <= 8:
         kind = "time and location"
     else:
         kind = "simplex" if long else "duplex"
     return {"h": h, "kind": kind, "long": long, "errors": errors, "rho2": float(sy.rho2[h]), "symbols": n, "grid": grid, "changes": changes[:48], "level_db": 10 * math.log10(level),
-            "snr_db": 10 * math.log10(level / max(noise, 1e-4 * level)), "f_hz": float(sy.f_hz[h]), "t0": float(sy.t0[h]) - (LONG - SHORT if long else 0) / RATE,
-            "t1": float(sy.t0[h]) + (28 + n) / RATE}
+            "snr_db": 10 * math.log10(level / max(noise, 1e-4 * level)), "f_hz": float(sy.f_hz[h]), "t0": float(sy.t0[h]) - (LONG - SHORT + 0.5 if long else 0.5) / RATE,
+            "t1": float(sy.t0[h]) + (27.5 + n) / RATE}
 
 
 class IridiumVerifier(Verifier):

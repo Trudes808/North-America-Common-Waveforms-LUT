@@ -120,7 +120,7 @@ From [`02_aero_marine_radar_sat.yaml`](02_aero_marine_radar_sat.yaml): 468 uncon
 - `galileo_e1_os` (wave 5, common): SAR RLM content (beacon ID + message code) beyond the 22-bit field size
 - `galileo_e5` (wave 5, common): per-PRN register-2 start values not transcribed (GALICD Tables 16-19; gnss-sdr stores the full codes as hex)
 - `gps_military_py_m` (wave 5, common): M-code BOC(10,5) parameters (public literature, not from an opened ICD); M-code power levels; W-code rate \~0.5 MHz (literature)
-- `iridium` (wave 5, common): which frame types use the 64-symbol preamble (gr-iridium comment only)
+- `iridium` (wave 5, common): 16-symbol preamble of the duplex bursts, messaging and time-location headers, LCW and IBC header codes (gr-iridium / iridium-toolkit only)
 - `beidou_b1` (wave 5, common): B1C pilot secondary Weil length 3607 (from memory, ICD section not transcribed)
 - `goes_dcs_dcp_uplink` (wave 5, common): BCH polynomial of the GOES ID
 - `mil_uhf_satcom_legacy` (wave 5, common): preamble bit pattern (figure only)
@@ -243,7 +243,7 @@ From [`02_aero_marine_radar_sat.yaml`](02_aero_marine_radar_sat.yaml): 468 uncon
 - `gps_l2c` (wave 5, common): OCX cancellation (April 2026) is from news search results, not an opened primary source; the CGSIC briefing opened says OCX is still used for GPS III launch and checkout
 - `gps_l5` (wave 5, common): whether L5 was set healthy between April and December 2026 (no later source opened)
 - `sbas_l1` (wave 5, common): SBAS received power; message-type list (from DO-229 knowledge, standard not opened); transmit status of non-WAAS GEOs toward the USA and the low-elevation geometry figures; QZS-7 launch status; L5 DFMC status
-- `iridium` (wave 5, common): rx_level; messaging FA ranking (sigidwiki only); ITL = Iridium PNT / STL service; Rocket Lab acquisition (single secondary source)
+- `iridium` (wave 5, common): rx_level; ITL = Iridium PNT / STL service; Rocket Lab acquisition (single secondary source)
 - `beidou_b1` (wave 5, common): number of BeiDou MEO satellites in service late 2026; GEO / IGSO visibility from Hawaii / Alaska (own geometry estimate); regulation sentence
 - `beidou_b2_b3` (wave 5, common): B2b power level; PPP-B2b only on GEOs (from the user's brief and B2b ICD context; PPP-B2b ICD not opened); B2I phase-out status
 - `galileo_e6` (wave 5, common): HAS initial service date and current operational status (from the brief, not re-opened)

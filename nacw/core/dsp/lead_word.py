@@ -21,7 +21,8 @@ SPS = 4
 NFFT = 256                        # lines of the coherent search: rate x SPS / NFFT apart (391 Hz at 25,000 symbols/s; 28 symbols resolve 893 Hz)
 UP = 4                            # timing is settled to 1 / (SPS UP) of a symbol
 MAX_HITS = 256                    # per row, the strongest
-COARSE = 0.2                      # share of a window's energy the shaped word explains
+COARSE = 0.3                      # share of the energy of a window, in the band about the carrier tried, that the shaped word explains
+BANDS = 5                         # ... of which there are this many: a stronger burst on the next channel is not in it
 CHUNK_BYTES = 64 << 20
 
 
@@ -78,20 +79,29 @@ def find(y, fy: float, rate: float, known: np.ndarray, rolloff: float, reach_hz:
     none = Places(np.zeros(0, np.int64), np.zeros(0, np.int64), np.zeros(0), windows)
     if not P:
         return none
-    a = y.real ** 2 + y.imag ** 2
-    c = xp.concatenate([xp.zeros((B, 1), dtype=xp.float64), xp.cumsum(a.astype(xp.float64), axis=1)], axis=1)
     at = xp.arange(P) * 2
-    e = c[:, at + M] - c[:, at]
-    e = xp.maximum(e, 1e-9 * xp.maximum(e.max(axis=1, keepdims=True), 1e-30))
+    edges = np.linspace(-reach_hz, reach_hz, BANDS + 1)
+    half = 0.5 * (edges[1] - edges[0]) + 0.5 * (1 + rolloff) * rate
+    nf = fft_len(N + M)
+    fr = np.fft.fftfreq(nf, 1 / fy)
+    S = F.fft(y, nf, axis=1)
+    e = xp.empty((B, P, BANDS), dtype=xp.float32)
+    for g in range(BANDS):
+        m = np.clip(1 + (half - np.abs(fr - 0.5 * (edges[g] + edges[g + 1]))) / (0.1 * rate), 0, 1).astype(np.float32)
+        v = F.ifft(S * xp.asarray(m), axis=1)[:, :N]
+        c = xp.concatenate([xp.zeros((B, 1), dtype=xp.float64), xp.cumsum((v.real ** 2 + v.imag ** 2).astype(xp.float64), axis=1)], axis=1)
+        e[..., g] = c[:, at + M] - c[:, at]
+    e = 1 / xp.maximum(e, 1e-9 * xp.maximum(e.max(axis=(1, 2), keepdims=True), 1e-30))
+    band = xp.asarray(np.clip(np.searchsorted(edges, lines * fy / NFFT, side="right") - 1, 0, BANDS - 1))
     cw, idx, sel = xp.asarray(np.conj(w)), xp.arange(M)[None, :], xp.asarray(lines % NFFT)
     step = max(1, CHUNK_BYTES // (8 * NFFT * B))
     best, which = xp.empty((B, P), dtype=xp.float32), xp.empty((B, P), dtype=xp.int16)
     for p in range(0, P, step):
         z = F.fft(y[:, at[p: p + step, None] + idx] * cw, NFFT, axis=-1)[..., sel]
-        z = z.real ** 2 + z.imag ** 2
+        z = (z.real ** 2 + z.imag ** 2) * e[:, p: p + step][..., band]
         k = z.argmax(axis=-1)
         which[:, p: p + step] = k
-        best[:, p: p + step] = xp.take_along_axis(z, k[..., None], axis=-1)[..., 0] / e[:, p: p + step]
+        best[:, p: p + step] = xp.take_along_axis(z, k[..., None], axis=-1)[..., 0]
     b, p = xp.nonzero(best > COARSE)
     if not int(b.shape[0]):
         return none
