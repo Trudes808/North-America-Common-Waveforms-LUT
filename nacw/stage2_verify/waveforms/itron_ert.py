@@ -60,6 +60,8 @@ SCM_BITS = 96
 SCMPLUS_BITS = 128
 SCM_SYNC = int_to_bits(SCM_PREAMBLE, 21)
 SCMPLUS_SYNC = int_to_bits((SCMPLUS_PREAMBLE << 8) | SCMPLUS_PROTOCOL_ID, 24)
+IDM_PROTOCOL_ID = 0x1C              # behind the same 16 bits: an IDM or NetIDM packet, one bit from SCM+ (itron_idm)
+IDM_SYNC = int_to_bits((SCMPLUS_PREAMBLE << 8) | IDM_PROTOCOL_ID, 24)
 SYNC_MAX_ERR = 2
 RATE_BAND = (0.94, 1.06)           # chip-rate search band around 32768 Hz
 CLOCK_OFFSETS = 32                 # chip-integration offsets per bit (two chips)
@@ -84,9 +86,10 @@ def front_end(iq, fs: float) -> FskFront:
 FRONT = dict(fs_out=ERT_FS, pre_cut=90e3, smooth_s=0.4e-3, min_len_s=2.5e-3, gap_s=1e-3, post_cut=60e3, envelope=True)    # front_end's
 
 
-def _rows(fe: FskFront) -> list[tuple[int, int]]:
+def _rows(fe: FskFront, pieces: tuple[float, float] = (PIECE_S, PIECE_HOP_S)) -> list[tuple[int, int]]:
+    """The stretches searched; `pieces` (s): the length and step a long burst is cut in (itron_idm, whose packet is 45 ms, asks for longer ones)."""
     n = fe.n
-    piece, hop = int(PIECE_S * ERT_FS), int(PIECE_HOP_S * ERT_FS)
+    piece, hop = int(pieces[0] * ERT_FS), int(pieces[1] * ERT_FS)
     out = []
     for a, b in zip(fe.start.tolist(), fe.end.tolist()):
         a0, b0 = max(int(a) - MARGIN, 0), min(int(b) + MARGIN, n)
@@ -157,13 +160,13 @@ def chip_soft(e, valid, spc):
     return v, en, ok
 
 
-def search(fe: FskFront) -> tuple[list[dict], dict]:
+def search(fe: FskFront, pieces: tuple[float, float] = (PIECE_S, PIECE_HOP_S)) -> tuple[list[dict], dict]:
     """SCM / SCM+ sync hits (one per packet, each with its Manchester-valid share) and the search bookkeeping.
     Returns (hits, info): info holds the window counts for the bound, the rows, the per-row chip rates and the host
     bits of every row."""
     f = fe.f
     xp = xp_of(f)
-    rows = _rows(fe)
+    rows = _rows(fe, pieces)
     info = {"rows": rows, "n21": 0, "n24": 0, "rates": np.zeros(0), "line_ratio": np.zeros(0), "_bits": [], "_valid": []}
     if not rows:
         return [], info
@@ -205,6 +208,8 @@ def search(fe: FskFront) -> tuple[list[dict], dict]:
                 continue
             err = to_host(nerr[xp.asarray(r_i), xp.asarray(p_i), xp.asarray(s_i)]).astype(np.int64)
             for r, p, s, ne in zip(r_i, p_i, s_i, err):
+                if kind == "SCM+" and is_idm(bits_h[r, s: s + m], p):
+                    continue
                 hits.append(_hit(kind, n_pkt, int(c0 + r), good_h[r], int(nvalid[r]), int(p), int(s), int(ne), int(a[r]),
                                  float(rates[r]), fe.fs, int(koff[r])))
         rates_all.append(rates)
@@ -229,6 +234,11 @@ def _hit(kind: str, n_pkt: int, row: int, good, nvalid: int, p: int, s: int, ne:
     return {"kind": kind, "row": row, "bit": s, "inv": bool(p == 1), "n_err": ne,
             "sample": int(a + round(koff * bit_samp / CLOCK_OFFSETS + s * bit_samp)), "chip_rate_hz": round(rate, 1),
             "manchester": round(float(span.mean()) if len(span) else 0.0, 3)}
+
+
+def is_idm(bits24, inv) -> bool:
+    """These 24 bits are exactly the sync and protocol id of an IDM packet: no SCM+ packet with an error."""
+    return bool(np.array_equal(np.asarray(bits24) ^ int(inv), IDM_SYNC))
 
 
 def _one_per_packet(hits: list[dict]) -> list[dict]:
@@ -350,14 +360,14 @@ def _find_syncs(bits: np.ndarray, nvalid: np.ndarray, pat: np.ndarray):
     return r, p, s, err[r, p, s]
 
 
-def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], dict]]:
+def search_rows(b: "fr.FskRows", pieces: tuple[float, float] = (PIECE_S, PIECE_HOP_S)) -> list[tuple[list[dict], dict]]:
     """search of every row of a device front end: the 60 ms pieces of all emissions together (each with the FFT length and
     bit count it has in its own emission's search), their bits in one transfer per pass, the syncs found on the host's
     bits, and every Manchester-valid hit's carrier (`_lag1`, what hit_events reads). Each row's result is search's."""
     out: list = []
     pc: list = []                                        # (emission, chunk, start, end) of every piece
     for i in range(b.B):
-        rows = _rows(b.row(i))
+        rows = _rows(b.row(i), pieces)
         out.append(([], {"rows": rows, "n21": 0, "n24": 0, "rates": np.zeros(0), "line_ratio": np.zeros(0), "_bits": [], "_valid": []}))
         pc += [(i, j // ROW_CHUNK, x, y) for j, (x, y) in enumerate(rows)]
     if not pc:
@@ -398,7 +408,8 @@ def search_rows(b: "fr.FskRows") -> list[tuple[list[dict], dict]]:
             bits[q], good[q] = bt[x, : nvalid[q]].copy(), gd[x, : nvalid[q]].copy()
         for kind, pat, n_pkt in (("SCM", SCM_SYNC, SCM_BITS), ("SCM+", SCMPLUS_SYNC, SCMPLUS_BITS)):
             for r, p, s, ne in zip(*(v.tolist() for v in _find_syncs(bt, nvalid[k], pat))):
-                raw.setdefault((int(k[r]), kind), []).append((n_pkt, p, s, ne))
+                if not (kind == "SCM+" and is_idm(bt[r, s: s + len(pat)], p)):
+                    raw.setdefault((int(k[r]), kind), []).append((n_pkt, p, s, ne))
     first = np.searchsorted(em, np.arange(b.B + 1))
     for i, (hits, info) in enumerate(out):
         q0, q1 = int(first[i]), int(first[i + 1])
