@@ -55,7 +55,7 @@ that is absent has nothing to say.
 |---|---|
 | `core:label` | `signal`: nothing named; `~name`: an estimate (`~A\|B`: a tie); `name`: confirmed |
 | `nacw:label_type` | `unknown`, `soft` (best guess or verified), `hard` (confirmed: a decode that passed its integrity check) |
-| `nacw:level` | `detected`, `candidate`, `verified`, `confirmed` |
+| `nacw:level` | `detected`, `candidate`, `verified`, `confirmed` (at least 24 bits jointly from the structure stage 2 located and a check of demodulated bits, net of everything tried, of which the check alone gives at least 12 (in most waveforms 16 or more)) |
 | `nacw:basis` | where the label comes from, one of the words below |
 | `nacw:own_evidence` | true: something decoded or matched inside this region carries the label |
 | `nacw:source` | `detector`: the box came in; `emitter_search`, `split`: added by the tool; `tightened`: an emission's own box, in the place of a detected one that was clearly too wide for it; `remainder`: what is left of such a box |
