@@ -22,6 +22,7 @@ from collections import deque
 
 from ..core import registry
 from ..core.types import Emission, Level
+from .ledger import waveform_ceiling
 from .live_emitters import EMIT
 
 # Who waits, and why: what a receiver in a city, a laboratory, on a campus or a test range is likely to have on the air now, for what one search of a channel costs. The one place where this is said.
@@ -62,11 +63,12 @@ def split(library: dict, waited=()) -> tuple[dict, dict]:
         ws = [w for w in e.get("waveforms") or [] if is_beside(w, waited)]
         cross = e.get("kind") == "cross_track"
         for w in dict.fromkeys(ws + [w for w in e.get("coexist_rare") or [] if is_beside(w, waited)]) if not cross else ():
-            beside.setdefault(w, []).append(e)
+            if waveform_ceiling(w) >= Level.VERIFIED:      # (one that never verifies by design: a search would find nothing to say)
+                beside.setdefault(w, []).append(e)
         if ws and not cross:
             e = {k: v for k, v in e.items() if k != "waveforms"} | ({"waveforms": left} if (left := [w for w in e["waveforms"] if w not in ws]) else {})
         entries.append(e)
-    return (dict(library, entries=entries), beside) if beside else (library, {})
+    return (dict(library, entries=entries), beside) if any(a is not b for a, b in zip(entries, library.get("entries", []))) or beside else (library, {})
 
 
 class LiveBeside:
@@ -172,11 +174,12 @@ class LiveBeside:
         return [k for k in due if k[0] == due[0][0]][: self.cfg.sweep_group_max] if due else []
 
     def _beside_work(self, keys: list[tuple], credit: float) -> tuple[str, int]:
-        """Search as many of these channels as the credit pays for, and at least one. Returns (waveform, channels searched)."""
+        """Search as many of these channels as the credit and a bounded debt pay for (as every channel search: a batch costs a third per channel of single ones; `beside_share` holds over the whole
+        run, so a large batch is followed by a longer pause), and at least one. Returns (waveform, channels searched)."""
         group, tot = [], 0.0
         for k in keys:
             tot += self._estimate(("sweep", k))
-            if group and tot > credit:
+            if group and tot > credit + self.cfg.sweep_max_debt_s:
                 break
             group.append(k)
         self._beside_due = None
