@@ -20,7 +20,7 @@ SHARE = 0.7
 SPREAD = 0.35
 LINES_COUNTED = 20
 FIELDS = 2
-PORCH, STEP, STEADY = (0.2, 1.3), 0.5, 0.6                # the blanking level: this far above the tip at least, and the same before and after the pulse within this (of the picture's height above the tip); the share of pieces whose pulse stays in place
+PORCH, STEP, STEADY = (0.2, 1.3), 0.5, 0.8                # the blanking level: this far above the tip at least, and the same before and after the pulse within this (of the picture's height above the tip); the share of pieces whose pulse stays in place
 
 
 def search(iq, fs: float):

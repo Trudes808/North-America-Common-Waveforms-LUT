@@ -81,7 +81,10 @@ def _judge(f: np.ndarray, fs: float, system: str, sign: int) -> Sync | None:
         if ok.any():
             tips.append(float(np.median(tip[ok])))
             bodies.append(float(np.median(m[:, away][ok])))
-        place.append((int(first) + j) % n_line)
+        deep = np.roll(fold, nb // 2 - j) < fold[j] + 0.15 * (np.median(fold) - fold[j])              # the floor of the pulse: its middle is its place, the lowest point may lie anywhere on it
+        lo = nb // 2 - int(np.argmin(deep[nb // 2:: -1])) + 1
+        hi = nb // 2 + int(np.argmin(deep[nb // 2:])) - 1
+        place.append((int(first) + j + 0.5 * (lo + hi) - nb // 2) % n_line)
         line = np.median(y[at], axis=0)
         before.append(float(line[(j - np.array([2, 3])) % nb].mean()))                                  # the front porch, 1.5 us
         after.append(float(fold[(j + w + 3) % nb]))                                                     # the back porch, from 1.2 us after the pulse
