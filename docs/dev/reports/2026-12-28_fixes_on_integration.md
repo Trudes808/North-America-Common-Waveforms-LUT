@@ -1,5 +1,9 @@
 # Fixes on the integrated tree: copies counted once, live order, pair tests (2026-12-28)
 
+**A false verification of an id that is on `main`, found here and not repaired:** `atsc3_tv` says *verified* at 10^-10.4 on the keyed train of a 433 MHz sensor placed on its channel at 20 dB ("OFDM body: cyclic prefix of 8K symbols"). One seed
+of 49 drawn; the same defect as in `DEFECTS` of `tests/test_degenerate_words.py` (a keyed signal has fewer independent samples than the bound assumes). It is an expected failure (strict) in `tests/test_negative_sets.py`, `FOUND`. To repeat:
+`python -m pytest -q -m slow --runxfail tests/test_negative_sets.py -k "test_other_waveforms and atsc3_tv-sensor_telemetry_433"`.
+
 Branch `integ-fixes-2026-12-28`, from `integ-2026-12-27` `a143c62`. NumPy engine only: nothing here ran on the device. Not pushed.
 A skipped test is counted as not run. Device runs owed by this branch alone: `<scratchpad>/fixes/gpu_owed.sh`.
 
@@ -118,7 +122,21 @@ the signal of the moment the work is done. Not repaired here: a package of its o
 
 Ledgers and replays were scratch and are deleted.
 
-@@FINAL@@
+## 5. Final runs, NumPy, all with the repairs of section 6 in
+
+The fast suite and the first two slow rows ran at `085b821`; the commits after it change this report and one mark in the slow part of `tests/test_negative_sets.py`. The two lists and the last row ran at `94d321d`.
+
+| run | passed | skipped (not run) | failed |
+|---|---|---|---|
+| whole fast suite, 1 h 11 min | 6,353 | 574 | 1: `test_levels_and_outputs_equal_the_ladder_baseline`, DECT's count (section 1) |
+| live list | 278 | 66 | 0 |
+| plug-in list | 85 | 17 | 0 |
+| slow: every library source against eight changed ids, and those eight against every id | 1,510 | 0 | 1: `atsc3_tv` (top of this report) |
+| slow: the new hard source against all 99 ids, and all of the oven's pairs | 341 | 0 | 0 |
+| slow: `test_degenerate_words.py`, `test_wf_expresslrs.py` | 243, and 2 expected failures | 0 | 0 |
+
+Eight changed ids: `radiosonde_imet4`, `sensor_telemetry_433`, `motorola_type2_control`, `drone_wifi_link`, `wifi_ofdm_5mhz`, `wifi_halow_80211ah`, `zwave_lr_912`, `iridium`. For the other changed ids only the fast negatives ran.
+Not run: anything on the device; the synthetic set; looks of 100 MSps and more; the slow parts of the other test files.
 
 ## 6. Repairs from the evidence audit
 
