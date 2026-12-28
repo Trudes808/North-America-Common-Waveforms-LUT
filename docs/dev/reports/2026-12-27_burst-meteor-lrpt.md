@@ -42,7 +42,7 @@ It is a bound against bits that are not coded. What else could pass is refused b
 | Fewer than 54 % of the equations right | sweeps in noise reached 52 % of 18,711 and verified at 10^-4.7 |
 | No marker where two are due, or fewer than half of them at few errors | another link with this code |
 
-The last three were added after a test failed. The limit of 54 % was set on one sweep; 40 other pieces each of 14 kinds of structured signal then gave none verified. **A look under 0.24 s cannot tell this downlink
+The second and the third were added after a test had failed; the fourth was tightened then (one marker at least at any error rate). The limit of 54 % was set on one sweep; 40 other pieces each of 14 kinds of structured signal then gave none verified. **A look under 0.23 s cannot tell this downlink
 from another link with this code at this rate**; none is known in the band.
 
 **Integrity.** A word without errors counts 256 bits, one with sixteen corrections 45, less 20.6 bits (8192 places x 4 senses x 48) and the pieces.
@@ -61,17 +61,17 @@ SNR over 115.2 kHz (Es/N0 is 2 dB more). 40 trials each; the box as wide as the 
 | QPSK, 240 ms: verified and confirmed | 0 | 37 | 40 | 40 | 40 | 40 |
 | Offset QPSK, 20 ms: verified | 0 | 1 | 32 | 40 | 40 | 40 |
 | Offset QPSK, 30 ms: verified | 0 | 16 | 40 | 40 | 40 | 40 |
-@@OQ240@@
+| Offset QPSK, 240 ms: verified and confirmed | 0 | 39 | 40 | 40 | 40 | 40 |
 
 **A stored look of 20 to 30 ms reaches verified, by the code alone, and never confirmed.**
 
 | Length of the look | 100 | 120 | 140 | 160 | 180 | 200 | 220 | 230 ms |
 |---|---|---|---|---|---|---|---|---|
-@@LEN@@
+| Test transmitter at 15 dB, frames with content: confirmed, of 60 | 0 | 5 | 12 | 25 | 34 | 43 | 57 | 60 |
 
 With the frames of zeros where the received recording has them, the share of looks that hold a whole frame with content: 0.17 at 150 ms, 0.40 at 200, 0.53 at 228, 0.75 at 400, 0.85 at 500, 0.95 at 700, 1.00 at 1 s.
 
-- @@TIME@@
+- Time on NumPy per second of signal at 288 kHz, on a machine with other work: stage 2 0.20 to 0.23 s (0.11 to 0.19 s on noise), stage 3 0.16 to 0.31 s. The looks per second on the device are not known.
 - Rates of 0.4, 2.4, 10 and 50 MSps with the channel up to 13.7 MHz off centre, a drift of 45 Hz a second, a clock 50 ppm off and roll-off 0.5 are in the tests.
 - A synthetic look at 50 MSps with air-band voice, VDL2 at 136.65 MHz, both LRPT channels and DMR: each reaches its level, nothing else verifies. The live loop confirms both channels.
 - **With VDL2 at 136.975 MHz in that look, VDL2 was not named**: at columns of 49 kHz the detector's track joins it to the LRPT carrier 127 kHz away, and its boxes take the LRPT label, verified. Not
@@ -83,7 +83,7 @@ With the frames of zeros where the received recording has them, the share of loo
 - `noaa_weather_radio`, `lmr_analog_nbfm`, `air_band_voice`, `vdl2_136975`, `acars_vhf`: none either way (3 seeds at 12 and 25 dB), each moved to the other's channel.
 - Look-alikes, 6 seeds each, none verified: QPSK and offset QPSK of 72,000 symbols/s with other bits, the same frames at 57,600, 70,000, 72,060 and 80,000, another rate-1/2 code, this code without a frame, on
   zeros and on a repeated byte, a carrier, noise.
-- @@NEG@@
+- The library's negative sets for this id, slow ones included: every other id both ways and all hard sources, 152 passed.
 
 ## Capture plan (receive only, when a radio is available)
 
@@ -92,7 +92,10 @@ carrier 115 kHz wide at 137.1 or 137.9 MHz, up to 3.4 kHz off. One second is eno
 
 ## Tests run (NumPy)
 
-@@TESTS@@
+- `tests/test_wf_meteor_m_lrpt.py` with the received frames, `tests/test_meteor_m_lrpt_scene.py`, library, registry: 63 passed.
+- Every fast test of the suite whose name holds `meteor`, the two files above left out: 33 passed. The negative sets of `meteor_m_lrpt`, slow ones included: 152 passed.
+- Channels, annotations, alternatives: passed. Emitters, live emitters, live order, live names: 71 passed.
+- The negative sets and the live lists ran before the last change (all three channels are tried under a box that touches them); the others ran after it.
 
 ## Owed
 
