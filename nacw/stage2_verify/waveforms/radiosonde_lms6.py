@@ -7,7 +7,7 @@
 False alarm. V(64, e) / 2^64, tier e charged MAX_ERR + 1; N = samples searched x 2; Poisson form over markers. One marker without an error in a second: 10^-13.8.
 What it does not tell: the marker and both codes are a standard of space telemetry. Another sender of such blocks at 4800 bit/s in FSK would verify; stage 3 tells it apart, by the order of the bits in
 an octet (nacw/core/fec/ccsds.py).
-A look of 20 to 30 ms verifies when a marker lies whole in it (13.3 ms of every 867 ms: about one look in 100).
+A look of 20 to 30 ms verifies when a marker lies whole in it (13.3 ms of every 867 ms; 3, 6 and 9 of 200 looks of 20, 25 and 30 ms).
 
 Sources: CCSDS 131.0-B (marker, codes); rs1729/RS lms6/README.md (that this sonde uses them; no code read); RECESSIM wiki, LMS-6 (the 16 carriers in steps of 375 kHz, FSK, 16K8F1D).
 """
