@@ -64,6 +64,9 @@ class Iridium(Demodulator):
     def channel_summary(self, r):
         return {k: r.fields[k] for k in ("channel", "kinds", "satellites", "beams") if k in r.fields}
 
+    def check_events(self, events, search):
+        return super().check_events(s2.distinct(events), search)
+
     def demod_iq(self, iq, fs, fc, ver=None):
         t0 = time.time()
         h = usable_handoff(ver, fc, fs)
@@ -83,7 +86,7 @@ class Iridium(Demodulator):
                 sats[who["satellite"]] += 1
                 beams[who["beam"]] += 1
             noise, word = 27 * math.log10(max(1 - x["rho2"], 1e-12)), s2.log10_word(x["errors"])
-            events.append(span_event(max(x["t0"], 0.0), min(x["t1"], len(iq) / fs), fc + x["f_hz"], s2.WIDTH_HZ, kind, log10_p=max(noise, word), bits=bits, identity=who,
+            events.append(span_event(max(x["t0"], 0.0), min(x["t1"], len(iq) / fs), fc + x["f_hz"], s2.WIDTH_HZ, kind, log10_p=max(noise, word), bits=bits, identity=who, group=x["same"],
                                      stats={"check_tries": ways}))
         d.events, d.search = events, {"tried": max(tried, 1), "windows": v.search.get("n", 1.0)}
         d.n_tried, d.n_ok = len(hits), len(events)

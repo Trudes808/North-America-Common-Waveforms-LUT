@@ -9,6 +9,7 @@ Bound: a hit must beat two alternatives, and the worse one counts.
     noise                              (1 - rho^2)^27 over samples x carriers searched: rho^2 is the share of the 28 known symbols' energy that lead-in and word explain
     another burst with a lead-in       its tone fixes carrier, phase and place; the twelve symbols behind it are four-valued by chance: C(12, e) 3^e / 4^12 with e of them wrong (one
                                        at most), over four places a lead-in and one lead-in every 5 ms
+Bursts with the same symbols count once: a chance match sent again is no second one.
 Any other QPSK of this rate would have to send the lead-in too: 4^-27, below both. Polarity: none is free, the lead-in gives it.
 Held against what is not QPSK: the symbols behind the word lie on the four phases of the lead-in's carrier, and are not one tone.
 Kinds by form: 64 symbols of lead-in are a simplex burst, 16 a duplex one; the fixed words that open a paging or a time and location burst name those two (one source, so they add nothing to the
@@ -102,9 +103,19 @@ def read(sy: lw.Symbols, h: int):
         kind = "time and location"
     else:
         kind = "simplex" if long else "duplex"
-    return {"h": h, "kind": kind, "long": long, "errors": errors, "rho2": float(sy.rho2[h]), "symbols": n, "grid": grid, "changes": changes[:48], "level_db": 10 * math.log10(level),
+    return {"h": h, "kind": kind, "long": long, "errors": errors, "rho2": float(sy.rho2[h]), "symbols": n, "grid": grid, "changes": changes[:48], "same": hash(changes[: 112 if n >= 120 else DATA_MIN].tobytes()), "level_db": 10 * math.log10(level),
             "snr_db": 10 * math.log10(level / max(noise, 1e-4 * level)), "f_hz": float(sy.f_hz[h]), "t0": float(sy.t0[h]) - (LONG - SHORT + 0.5 if long else 0.5) / RATE,
             "t1": float(sy.t0[h]) + (27.5 + n) / RATE}
+
+
+def distinct(events: list) -> list:
+    """Of bursts whose symbols are the same one: a chance match that a generator or a loop sends again and again is one match (Event.group: a hash, in memory only)."""
+    best: dict = {}
+    for i, e in enumerate(events):
+        k = ("alone", i) if e.group is None else e.group
+        if k not in best or (e.bits, -(e.log10_p or 0.0)) > (best[k].bits, -(best[k].log10_p or 0.0)):
+            best[k] = e
+    return list(best.values())
 
 
 def search(X, fs: float) -> tuple:
@@ -155,6 +166,7 @@ class IridiumVerifier(Verifier):
     def bound_events(self, events, search):
         if not events:
             return None
+        events = distinct(events)
         return max(poisson_bound([e.stats["noise"] for e in events], search.get("n", 1.0)), poisson_bound([e.stats["word"] for e in events], search.get("leads", 1.0)))
 
     def channel_summary(self, r):
@@ -182,7 +194,7 @@ class IridiumVerifier(Verifier):
         ev = []
         for x in q:
             noise, word = 27 * math.log10(max(1 - x["rho2"], 1e-12)), log10_word(x["errors"])
-            ev.append(span_event(max(x["t0"], 0.0), min(x["t1"], dur), fc + x["f_hz"], WIDTH_HZ, x["kind"], log10_p=max(noise, word), stats={"noise": noise, "word": word}))
+            ev.append(span_event(max(x["t0"], 0.0), min(x["t1"], dur), fc + x["f_hz"], WIDTH_HZ, x["kind"], log10_p=max(noise, word), group=x["same"], stats={"noise": noise, "word": word}))
         pfa = self.bound_events(ev, size)
         kinds = {k: sum(x["kind"] == k for x in q) for k in dict.fromkeys(x["kind"] for x in q)}
         w = np.array([x["symbols"] ** 1.5 if np.isfinite(x["rate"]) else 0.0 for x in q])

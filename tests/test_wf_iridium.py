@@ -206,6 +206,16 @@ def test_the_bound_counts_the_search():
     assert V.bound_events(v.events[:1], {"n": v.search["n"], "leads": 4e3}) > -4                                     # one word in five seconds of lead-ins proves nothing
 
 
+def test_the_same_burst_again_is_one_burst():
+    """A generator that repeats one traffic burst: its 15 net bits do not add up, so it stays verified; two different ones confirm (test_every_kind_on_its_own_channel)."""
+    a, _ = sy.burst(np.random.default_rng(11), "traffic")
+    w = sy.shape(a, 250e3)
+    x = np.concatenate([np.zeros(1000), *([w, np.zeros(4000)] * 5)])
+    x = (x + 0.1 * noise_only(len(x), np.random.default_rng(12))).astype(np.complex64)
+    v, d, level = run(box(x, 250e3, sy.RING, sy.RING))
+    assert v.score == 5 and d.fields["kinds"] == {"traffic": 5} and d.integrity_bits < 16.1 and level == Level.VERIFIED
+
+
 def test_nothing_of_a_page_or_payload_is_kept():
     rng = np.random.default_rng(10)
     x, _ = sy.scene(rng, 1e6, 1626.3e6, 0.1, [("ring alert", channel(247), 0.002, 0, 0.0), ("paging", channel(251), 0.03, 0, 0.0), ("traffic", channel(243), 0.06, 0, 0.0)], 20.0)
