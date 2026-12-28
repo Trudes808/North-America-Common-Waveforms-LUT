@@ -652,7 +652,6 @@ From [`04_cellular.yaml`](04_cellular.yaml): 87 unconfirmed facts in 23 records,
 - `lte_dl` (wave 1, common): TBCC octal 133/171/165 rests on srsRAN code (the spec gives a figure)
 - `lte_ul` (wave 2, common): PUSCH scrambling c_init formula quoted from memory (TS 36.211 5.3.1 not re-read); PUCCH Reed-Muller details (36.212 5.2.2.6 not re-read)
 - `nr_ul` (wave 2, common): exact PUSCH DM-RS c_init form (the PDF text extraction was garbled; structure as in Rel-16+)
-- `cv2x_pc5` (wave 3, occasional): turbo code for PSSCH and TBCC for PSCCH (from LTE sidelink knowledge; 36.212 5.4 not fully re-read)
 - `cdma2000_1x_evdo_legacy` (wave 4, rare): EV-DO half-slot layout data 400 chips (derived: 1024 - 64 - 96 - 64 = 800 data chips split around the MAC/pilot block)
 - `umts_wcdma_legacy` (wave 0, sunset): BCH CRC-16
 
@@ -663,7 +662,7 @@ From [`04_cellular.yaml`](04_cellular.yaml): 87 unconfirmed facts in 23 records,
 - `fixed_microwave_6ghz` (wave 3, common): lut.estimated_symbol_rate_msps (inferred from occupied BW and capacity tables; vendors do not publish symbol rates); lut.rolloff value; lut.emission_designator examples (typical ULS form, not checked against specific licences)
 - `cbrs_3550` (wave 4, common): special subframe configuration 7 as the CBRS default
 - `nbiot` (wave 3, occasional): emission designators
-- `cv2x_pc5` (wave 3, occasional): SLSS period 160 ms; US channel actually used by deployed RSUs (20 MHz centred 5915 MHz per SAE J3161/1 is my understanding)
+- `cv2x_pc5` (wave 3, occasional): sub-channel size and number of the US profile (SAE J3161/1 not opened)
 - `public_safety_4940` (wave 3, occasional): modulation/OFDM numerology of deployed 4.9 GHz equipment (vendor gear, 802.11 Annex E 4.9 GHz operating classes not opened)
 - `cdma2000_1x_evdo_legacy` (wave 4, rare): channel.notes band class 0/1 channel formulas (3GPP2 C.S0057 band-class spec could not be downloaded; from memory); exact Gogo carrier frequencies inside 849-851 / 894-896 MHz; lut.emission_designator
 - `laa_5g` (wave 4, rare): DRS periods

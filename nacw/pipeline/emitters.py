@@ -76,6 +76,7 @@ PULSED["bluetooth_le_ext_adv"] = tuple(2402e6 + 2e6 * k for k in range(40))
 PULSED["microwave_oven"] = (2427e6, 2447e6, 2467e6)      # cuts of 24 MHz that overlap: the carrier wanders over a few of them
 PULSED["iridium"] = tuple(RASTER["iridium"][1] + RASTER["iridium"][0] * k for k in range(252))      # bursts of 5 to 20 ms, each channel seldom; a row takes any carrier within half a step (Doppler)
 PULSED["vhf_dsc_ch70"] = (156.525e6,)          # no pulses: calls of half a second, a few an hour, on one channel
+PULSED["cv2x_pc5"] = (5900e6, 5910e6, 5920e6)      # subframes of 1 ms from many senders in channels of 10 MHz, two of which may be one carrier of 20 (burst of 2026-12-27)
 UNBOXED = {"landis_gyr_gridstream_900", "microwave_oven"}      # ... and often no box is drawn on one: every channel is searched once the look has any box in the band
 PULSED.update({w: tuple(registry.verifier(w).raster_hz) for w in ("dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid_ocusync", "dji_lightbridge_uplink", "dji_lightbridge_link", "wifi_ofdm_5mhz")})      # wave 3J: hops and bursts of a drone's link
 UNBOXED |= set(PULSED) & {"dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid_ocusync", "dji_lightbridge_link"}
@@ -85,7 +86,7 @@ BAND = {"iridium": 31.5e3, "fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv
         "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3, "vhf_dsc_ch70": 16e3,
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "vor": 25e3, "ils_localizer": 25e3, "mode_s_adsb_1090": 2.6e6,
         "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3,
-        "dji_ocusync_uplink": 1.1e6, "dji_ocusync_link": 18e6, "dji_droneid_ocusync": 9e6, "dji_lightbridge_uplink": 1.2e6, "dji_lightbridge_link": 9.5e6, "wifi_ofdm_5mhz": 4.2e6, "nordic_esb_2g4_gfsk": 2e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 20e6, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3,
+        "dji_ocusync_uplink": 1.1e6, "dji_ocusync_link": 18e6, "dji_droneid_ocusync": 9e6, "dji_lightbridge_uplink": 1.2e6, "dji_lightbridge_link": 9.5e6, "wifi_ofdm_5mhz": 4.2e6, "nordic_esb_2g4_gfsk": 2e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 20e6, "cv2x_pc5": 9e6, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3,
         "radiosonde_rs41": 12.5e3, "radiosonde_dfm": 12.5e3, "radiosonde_imet4": 12.5e3, "radiosonde_lms6": 17e3}
 CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6, "atsc3_tv": 5.8e6}      # the box width handed to the stages (else BAND)
 BAND["meteor_m_lrpt"] = 124e3   # 115 kHz, and 4 kHz of Doppler shift to either side

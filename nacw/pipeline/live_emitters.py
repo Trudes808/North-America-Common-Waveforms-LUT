@@ -45,12 +45,13 @@ from .ledger import Entry, Footprint, Params, waveform_ceiling
 
 CELLS = ("lte_downlink", "nr_fr1_dl")
 FIXED = {w: PULSED[w] for w in ('vhf_dsc_ch70',)}          # seldom bursts on channels of their own: a box over one asks for it (_emit_fixed), however short it is
-EMIT = tuple(RASTER) + PEAKS + CELLS + tuple(FIXED)                      # what is searched for by channel here (HD Radio, NB-IoT, LTE-M: coexist)
+FIXED_COVERED = ("cv2x_pc5",)                             # fixed channels wide enough for boxes to cover: asked for from the covered columns (_emit_list), by any part of the channel; a box in columns not covered still asks for its own
+EMIT = tuple(RASTER) + PEAKS + CELLS + tuple(FIXED) + FIXED_COVERED     # what is searched for by channel here (HD Radio, NB-IoT, LTE-M: coexist)
 BY_BAND = set(RASTER) | set(CELLS) | set(FIXED)                       # their channels are the band's: a box never asks for one of its own
 WINDOWS = {"iridium": (0.25, 1.0), "fm_broadcast": (0.25, 0.5, 1.0), "atsc_tv": (0.05, 0.2), "atsc3_tv": (0.1, 0.5), "noaa_weather_radio": (0.4, 1.0), "p25_phase1": (0.25, 0.5, 1.0),
            "dmr": (0.25, 0.5, 1.0), "nxdn": (0.25, 0.5, 1.0), "p25_phase1_lsm": (0.25, 0.5, 1.0), "ysf_c4fm": (0.25, 0.5, 1.0),
            "dstar": (0.5, 1.0), "aprs_ax25_1200": (0.5, 1.0), "ais": (0.25, 1.0), "lmr_analog_nbfm": (0.75, 1.0), "p25_phase2_tdma_outbound": (0.25, 0.5, 1.0),
-           "acars_vhf": (0.5, 1.0), "vdl2_136975": (0.5, 1.0), "air_band_voice": (0.5, 1.0), "vor": (0.1, 0.5), "ils_localizer": (0.25, 1.0), "flex": (0.25, 1.0), "pocsag": (0.25, 1.0), "vhf_dsc_ch70": (1.0,), "lte_downlink": (0.06, 0.15, 0.5, 1.0), "nr_fr1_dl": (0.105, 0.105)}
+           "acars_vhf": (0.5, 1.0), "vdl2_136975": (0.5, 1.0), "air_band_voice": (0.5, 1.0), "vor": (0.1, 0.5), "ils_localizer": (0.25, 1.0), "flex": (0.25, 1.0), "pocsag": (0.25, 1.0), "vhf_dsc_ch70": (1.0,), "lte_downlink": (0.06, 0.15, 0.5, 1.0), "nr_fr1_dl": (0.105, 0.105), "cv2x_pc5": (0.12, 0.45)}
 WINDOWS.update(radiosonde_rs41=(0.5, 1.0), radiosonde_dfm=(0.5, 1.0), radiosonde_imet4=(0.5, 1.0), radiosonde_lms6=(0.5, 1.0))      # one frame or pair of packets a second
 WINDOWS["meteor_m_lrpt"] = (0.25, 1.0)                     # 228 ms hold a whole frame from any instant; frames of zeros confirm nothing
 UNFOUND_LOOKS = {"lte_downlink": 2}                       # its search reads 0.1 s whatever the window (the MIB of a held carrier reads all of it)
@@ -58,11 +59,11 @@ ONE_BY_ONE = ("nr_fr1_dl",)                               # a batch saves nothin
 COST_S = {"iridium": 4e-3, "fm_broadcast": 1e-3, "atsc_tv": 0.05, "atsc3_tv": 0.02, "noaa_weather_radio": 2e-3, "p25_phase1": 1e-3, "dmr": 1e-3, "nxdn": 2e-3, "p25_phase2_tdma_outbound": 2e-3, "p25_phase1_lsm": 2e-3, "ysf_c4fm": 2e-3, "dstar": 2e-3, "aprs_ax25_1200": 3e-3, "ais": 2e-3, "lmr_analog_nbfm": 2e-3, "flex": 2e-3, "pocsag": 2e-3,
           "acars_vhf": 2e-3, "vdl2_136975": 2e-3, "air_band_voice": 2e-3, "vor": 5e-3, "ils_localizer": 2e-3,
           "radiosonde_rs41": 2e-3, "radiosonde_dfm": 2e-3, "radiosonde_imet4": 3e-3, "radiosonde_lms6": 5e-3, "vhf_dsc_ch70": 2e-3,
-          "lte_downlink": 2e-3, "nr_fr1_dl": 0.055}       # seconds per channel before any was timed
+          "lte_downlink": 2e-3, "nr_fr1_dl": 0.055, "cv2x_pc5": 0.1}       # seconds per channel before any was timed
 P_FIRST = {"iridium": 0.2, "fm_broadcast": 0.8, "atsc_tv": 0.6, "atsc3_tv": 0.2, "noaa_weather_radio": 0.3, "p25_phase1": 0.4, "dmr": 0.1, "nxdn": 0.05, "p25_phase2_tdma_outbound": 0.1, "p25_phase1_lsm": 0.4, "ysf_c4fm": 0.05, "dstar": 0.05, "aprs_ax25_1200": 0.2, "ais": 0.1, "lmr_analog_nbfm": 0.2, "flex": 0.1, "pocsag": 0.05,
            "acars_vhf": 0.05, "vdl2_136975": 0.05, "air_band_voice": 0.1, "vor": 0.3, "ils_localizer": 0.3,
            "radiosonde_rs41": 0.1, "radiosonde_dfm": 0.05, "radiosonde_imet4": 0.05, "radiosonde_lms6": 0.02, "vhf_dsc_ch70": 0.2,
-           "lte_downlink": 0.2, "nr_fr1_dl": 0.3}         # chance that a listed channel holds it, before any was tried
+           "lte_downlink": 0.2, "nr_fr1_dl": 0.3, "cv2x_pc5": 0.3}         # chance that a listed channel holds it, before any was tried
 COST_S["meteor_m_lrpt"], P_FIRST["meteor_m_lrpt"] = 0.02, 0.2
 WIDTH = {"lte_downlink": 9e6, "nr_fr1_dl": 12e6, "atsc_tv": 6e6, "atsc3_tv": 6e6}       # what a find is expected to label (else BAND)
 LTE_FIRST, LTE_DIP_DB = 32, 3.0                           # raster points searched first: the best of the DC test, and every one this clear
@@ -637,6 +638,10 @@ class LiveEmitters:
             step, off = RASTER[w]
             for f in (off + k * step for k in range(7 if w == "noaa_weather_radio" else 252)):
                 if cap_lo < f < cap_hi and cov.fraction(f - 8e3, f + 8e3) >= MIN_COVER and not any(abs(x.fc - f) < 1e3 for x in have + [e for e in held if e.waveform == w]):
+                    add(f, 0.5 * BAND[w])
+        elif w in FIXED_COVERED:
+            for f in PULSED[w]:
+                if cap_lo < f - 0.5 * BAND[w] and f + 0.5 * BAND[w] < cap_hi and any(a < f + 0.5 * BAND[w] and z > f - 0.5 * BAND[w] for a, z in runs) and not any(abs(s.fc - f) < 1.0 for s in have):
                     add(f, 0.5 * BAND[w])
         elif w in PEAKS:
             taken = [e.fc for e in held if e.waveform in PEAKS] + [s.fc for s in have]

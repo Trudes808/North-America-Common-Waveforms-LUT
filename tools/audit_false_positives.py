@@ -284,7 +284,7 @@ def other_piece(kind: str, target: str, n: int, fs: float, rng) -> np.ndarray:
     raise ValueError(kind)
 
 
-PERIODS = {"lte_downlink": 5e-3, "lte_m": 10e-3, "nbiot": 10e-3, "nr_fr1_dl": 20e-3, "lte_ul": 0.5e-3, "nr_ul": 1e-3, "atsc_tv": 313 * 832 / 10.762238e6, "atsc3_tv": 16384 / 6.912e6, "dect": 10e-3,
+PERIODS = {"lte_downlink": 5e-3, "lte_m": 10e-3, "nbiot": 10e-3, "nr_fr1_dl": 20e-3, "lte_ul": 0.5e-3, "nr_ul": 1e-3, "cv2x_pc5": (1e-3, 214.0625e-6), "atsc_tv": 313 * 832 / 10.762238e6, "atsc3_tv": 16384 / 6.912e6, "dect": 10e-3,
            "dmr": 30e-3, "hd_radio_fm": 32 * 2160 / 744187.5, "pocsag": 544 / 1200, "p25_phase1": 7.5e-3, "fm_broadcast": 26 / 1187.5, "uat_978": 1e-3,
            "nxdn": (80e-3, 40e-3), "p25_phase1_lsm": 7.5e-3, "ysf_c4fm": 100e-3, "dstar": 420e-3, "ais": 256 / 9600, "aprs_ax25_1200": 8 / 1200, "mdc1200": 64 / 1200, "lmr_analog_nbfm": 7e-3, "p25_phase2_tdma_outbound": 30e-3,
            "dme": (12e-6, 30e-6, 36e-6), "ssr_mode_ac_reply_1090": (20.3e-6, 1.45e-6), "ssr_interrogation_1030": (2e-6, 8e-6, 21e-6), "uat_978_ground_uplink": 5.5e-3,
@@ -451,6 +451,7 @@ FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_bea
                                                                (2345e6, 2360e6), (2496e6, 2690e6), (3400e6, 4000e6), (859e6, 869e6), (935e6, 940e6)]),
             ({"lte_ul", "nr_ul"}, [(663e6, 716e6), (776e6, 798e6), (814e6, 849e6), (896e6, 901e6), (1626e6, 1661e6), (1695e6, 1780e6), (1850e6, 1920e6), (2305e6, 2320e6),
                                    (2496e6, 2690e6), (3400e6, 4000e6)]),
+            ({"cv2x_pc5"}, [(5855e6, 5925e6)]),
             ({"p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "dmr", "nxdn", "ysf_c4fm", "dstar", "aprs_ax25_1200", "mdc1200", "ais", "lmr_analog_nbfm", "flex", "pocsag", "vhf_dsc_ch70"}, [(30e6, 50e6), (136e6, 174e6), (380e6, 512e6), (764e6, 776e6), (794e6, 824e6), (851e6, 869e6), (896e6, 902e6),
                                                        (929e6, 941e6)]),
             ({"itron_ert", "lora_us915", "ism900_fhss_beacon_a", "zwave_908", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900"}, [(902e6, 928e6), (433e6, 435e6)]),
