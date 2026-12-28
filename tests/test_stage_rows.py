@@ -119,7 +119,8 @@ NARROWBAND = ["dect", "dmr", "flex", "ieee802154_oqpsk", "itron_ert", "lora_us91
               "p25_phase1", "p25_phase2_tdma_outbound", "pocsag", "uat_978", "wisun_sun_fsk_900", "zwave_908"]                                                       # phase 8F5/6, both stages
 AVIATION = ["acars_vhf", "air_band_voice", "dme", "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "vdl2_136975"]      # wave 3D: their decode is host work on what the verifier hands over
 AVIATION += ["meteor_m_lrpt"]
-WAVE_3G = ["landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", "neptune_r900", "itron_idm"]                                                             # both stages
+ZWAVE_LR = ["zwave_lr_912"]                                                             # both stages
+WAVE_3G = ZWAVE_LR + ["landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", "neptune_r900", "itron_idm"]                                                             # both stages
 WAVE_3H = ["bluetooth_le_ext_adv", "nordic_esb_2g4_gfsk"]                                                                      # both stages
 WAVE_3J_V = ["dji_droneid_ocusync", "dji_lightbridge_link", "dji_lightbridge_uplink", "dji_ocusync_link", "dji_ocusync_uplink", "drone_wifi_link", "remote_id_astm_f3411", "remote_id_wifi", "wfb_broadcast_video"]
 WAVE_3J_D = ["dji_droneid_ocusync", "drone_wifi_link", "remote_id_astm_f3411", "remote_id_wifi", "wfb_broadcast_video"]

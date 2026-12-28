@@ -197,6 +197,7 @@ HARD_FAST = [
     ("radiosonde_lms6", "GFSK", 30.0, (0, 1, 2)), ("radiosonde_lms6", "tone", 30.0, (0, 1)), ("radiosonde_lms6", "periodic noise", 10.0, (0, 1)),
     # burst of 2026-12-27: sweeps, repetition (at its subframe and at three symbols) and OFDM beside the sidelink's fixed sequence
     ("cv2x_pc5", "periodic noise", 10.0, (0, 1, 2, 3)), ("cv2x_pc5", "chirp", 30.0, (0, 1, 2)), ("cv2x_pc5", "OFDM", 30.0, (0, 1, 2)), ("cv2x_pc5", "spread-spectrum clock", 30.0, (0, 1)),
+    ("zwave_lr_912", "GFSK", 30.0, (0, 1)), ("zwave_lr_912", "periodic noise", 10.0, (0, 1)), ("zwave_lr_912", "chirp", 30.0, (0, 1)), ("zwave_lr_912", "OOK", 30.0, (0,)), ("zwave_lr_912", "spur comb", 30.0, (0,)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -277,6 +278,8 @@ FAMILY_FAST = [("vhf_dsc_ch70", "ais", (0, 1)), ("ais", "vhf_dsc_ch70", (0, 1)),
 # Meteor-M LRPT: what lies beside 137-138 MHz, both ways
 FAMILY_FAST += [p for w in ("noaa_weather_radio", "lmr_analog_nbfm", "air_band_voice", "acars_vhf", "vdl2_136975", "ais") for p in (("meteor_m_lrpt", w, (0, 1)), (w, "meteor_m_lrpt", (0, 1)))]
 HARD_FAST += [("meteor_m_lrpt", k, 30.0, (0, 1, 2)) for k in ("tone", "constant", "QPSK", "pi/4-DQPSK", "GFSK", "OFDM", "analogue FM", "periodic noise", "zeros")]
+ZWAVE_LR_NEAR = ("zwave_908", "lora_us915", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "itron_ert", "ism900_fhss_beacon_a", "uhf_rfid_gen2_reader_900", "ieee802154_oqpsk")
+FAMILY_FAST += [p for w in ZWAVE_LR_NEAR for p in (("zwave_lr_912", w, (0, 1)), (w, "zwave_lr_912", (0, 1)))]      # the neighbours of Z-Wave Long Range, both directions
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 

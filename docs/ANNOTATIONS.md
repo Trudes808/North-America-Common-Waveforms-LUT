@@ -145,6 +145,7 @@ And of the burst of 2026-12-27 (LRPT):
 | Waveform | In `argus:decode` | Never returned by the demodulator |
 |---|---|---|
 | `meteor_m_lrpt` | whole frames, those with right words, frames of zeros, modulation, symbol rate, the spacecraft number | the frames' content: no picture is decoded |
+| `zwave_lr_912` | frame count, lengths and types, beams, how many networks, whether the payload is a security encapsulation | home and node ids, sequence numbers, noise and power reports, payloads |
 
 ## Tight boxes
 

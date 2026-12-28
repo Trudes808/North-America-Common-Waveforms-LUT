@@ -604,7 +604,8 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
    LE Coded on the test transmitter only), `microwave_oven` (wave 3H: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-26_wave3h_ism2g4.md`).
    `vor`, `ils_localizer` (2026-12-27, from wave 4: on their test transmitters and negative sets only; `docs/dev/reports/2026-12-27_burst-vor-ils.md`),
    `neptune_r900` (burst of 2026-12-27: confirmed on public recordings of meters, not in our own), `itron_idm` (the same day: on its test transmitter and negative sets only; both in
-   `docs/dev/reports/2026-12-27_burst-r900.md`).
+   `docs/dev/reports/2026-12-27_burst-r900.md`),
+   `zwave_lr_912` (Z-Wave Long Range: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-27_burst-zwave-lr.md`).
 4. **Site specific**: marine DSC and voice, radars by PRI and pulse width (NEXRAD, ASR, ARSR, TDWR, marine
    S-band), VOR / ILS, AeroMACS, rail (EOT / HOT, ATCS), wireless microphones, ENG links,
    CBRS specifics, drone links and Remote ID, DJI DroneID. Built so far (wave 3J, `docs/dev/reports/2026-12-26_wave3j_uas_links.md`): `dji_ocusync_uplink`, `dji_ocusync_link`,
