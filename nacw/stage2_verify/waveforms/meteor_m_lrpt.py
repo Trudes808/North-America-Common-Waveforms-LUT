@@ -7,13 +7,14 @@ connection vector equals c2 through the first), in random bits a fair coin each 
 
     log10 Pfa = log10 H - 2 n (g / n - 1/2)^2 / ln 10,     H = 4 carriers x (QPSK: 2 orders of the axes; offset QPSK: 2 orders x 2 pairings) x 2 senses = 48
 
-(the sense: one axis inverted turns every equation round). 20 ms at 10 dB give 10^-600. The bound is against bits that are not coded. Three things it does not cover are refused:
+(the sense: one axis inverted turns every equation round). 20 ms at 10 dB give 10^-600. The bound is against bits that are not coded. Four things it does not cover are refused:
+  * structure that favours the equations a little: over a long look 52 % right would do for the bound. At least RIGHT of them must be.
   * the same code at another rate: symbols taken at 72,000 a second agree with those of 70,000 or 80,000 for runs that hold whole equations. The line of the symbol clock is sought from
     0.6 to 1.4 times the rate; one elsewhere of OTHER_CLOCK times the power is refused, and over more than a frame a clock CLOCK off.
   * bits that repeat: a carrier, a tone or an idle pattern obeys many equations. The downlink is randomised, so its symbols are balanced and unlike themselves at lags of 1 to 64; a
     correlation above LIKE is refused.
-  * another link with this code at this rate (it is a common one): a look long enough for two markers in which the code is read with few errors and no marker stands is refused. In a
-    shorter look the code, the rate and the band are the evidence, and `markers` says 0.
+  * another link with this code at this rate (it is a common one): a look long enough for two markers is refused if it shows none, or fewer than half of those due while the code is
+    read with few errors. In a shorter look the code, the rate and the band are the evidence, and `markers` says 0.
 The mode at 80,000 symbols/s, which interleaves the coded bits over 16 s, is not read.
 Sources: CGMS 04, LRPT/AHRPT Global Specification 1.0 (1998): 3 (VCDU-ID), 4.5-4.8 (Reed-Solomon depth 4, randomiser, marker 1ACFFC1D, frame of 8192 bits, 72 kbit/s), 5.1.1 (code), 5.1.5
 (QPSK, Gray mapping, root raised cosine 0.6); CCSDS 131.0-B-5 3.3, 4.3, 9.3, 10.4; WMO OSCAR (137.1, 137.9, 137.9125 MHz, 150 kHz); URSI GASS 2026 paper 0572 (offset QPSK and NRZ-M of the
@@ -48,6 +49,7 @@ FRAME_BITS = 8 * ccsds.FRAME
 PIECE_S, STEP_S = 0.4, 0.28         # a longer look is read in pieces, each at its own carrier (it drifts by 45 Hz a second) and clock; every frame lies whole in one
 ROWS = 32
 MARKER_ERRORS = 2                   # of 32 bits
+RIGHT = 0.54                        # of the equations at least: coded bits 11 % wrong, 0 dB, where Reed-Solomon frames end too (sweeps in noise: right in 0.52 of 18,711)
 FEW_ERRORS = 0.05                   # coded bits wrong below which the decoder reads without error
 
 
@@ -187,6 +189,8 @@ class MeteorLrptVerifier(Verifier):
         wrong = 0.5 * (1 - max(2 * good / n - 1, 0.0) ** 0.1)
         meas = {"carrier_offset_hz": round(f0), "modulation": mode, "code_right": round(good / n, 3), "coded_bit_errors": round(wrong, 3), "other_clock": round(other, 3)}
         said = f"{mode} at 72 ksym/s: {good} of {n} equations of the K = 7 code right"
+        if good < RIGHT * n:                                                 # a look below 0 dB, or something structured that is right a little too often
+            lp = 0.0
         if lp > VERIFY_MAX_LOG10_PFA:
             return self.result(lp if lp < 0 else None, score=good / n, evidence=said, measurements=meas)
         if other > OTHER_CLOCK or n > FRAME_BITS and abs(clock - 1) > CLOCK:
@@ -202,7 +206,7 @@ class MeteorLrptVerifier(Verifier):
         grid, at = markers(bits)
         due = (len(bits) - 32) // FRAME_BITS                               # at least so many stand in the look, wherever it begins
         meas.update(symbol_rate_hz=round(RATE * clock, 1), markers=len(at), markers_due=due)
-        if due >= 2 and 2 * len(at) < due and wrong < FEW_ERRORS:
+        if due >= 2 and (not at or 2 * len(at) < due and wrong < FEW_ERRORS):
             return self.result(None, score=good / n, evidence=said + f", but {len(at)} markers where {due} are due: another link with this code", measurements=meas)
         return self.result(lp, score=good / n, evidence=said + f", {len(at)} sync markers on one frame grid ({due} due), log10 Pfa {lp:.0f}", measurements=meas,
                            handoff={"_bits": bits, "_grid": grid, "_at": at, "_measured": dict(meas)})
