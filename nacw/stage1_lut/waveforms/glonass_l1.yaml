@@ -1,0 +1,25 @@
+id: glonass_l1
+new: true
+label: GLONASS_L1
+name: GLONASS L1OF (14 carriers 1598.0625-1605.375 MHz, 1.022 MHz each) - below the noise floor, not detectable by an energy detector
+service: satellite
+tier: C
+
+freq_ranges_hz: [[1597.5515e6, 1605.886e6]]
+band_exclusive: true
+channel_centers_hz: [1598.0625e6, 1598.625e6, 1599.1875e6, 1599.75e6, 1600.3125e6, 1600.875e6, 1601.4375e6, 1602.0e6, 1602.5625e6, 1603.125e6, 1603.6875e6, 1604.25e6, 1604.8125e6, 1605.375e6]
+bandwidth_hz: {min: 0.9e6, nominal: 1.022e6, max: 8.3345e6}
+
+temporal: continuous
+iq_signature: flat_top
+descriptor:
+  modulation: [noise, psk]
+  envelope: gaussian
+  symbol_rate_hz: [{value: 511.0e3, tol: 0.02, note: chip rate (not measurable below the floor)}]
+requires: [channels, bandwidth, temporal]
+waveforms: [glonass_l1of]              # found by code correlation under the noise, without a box (pipeline.emitters BURIED); a box here is something else
+notes: Any energy here is interference or a repeater. One code for all satellites, one carrier for each pair on opposite sides of the Earth.
+
+sweep: {default: false, antenna_group: high, centers_hz: [1601.71875e6], rates_hz: [10.0e6], gain_start_db: 60}
+
+source: "GLONASS Interface Control Document, L1 / L2, edition 5.1 (2008): 3.3.1.1 (1602 MHz + k x 562.5 kHz, k = -7 to +6), 3.3.1.4 (+-0.511 MHz), 3.3.1.6 (-161 dBW and up), 3.3.2.1 (511 chips, 511 kchip/s), 3.3.2.2 (50 bit/s, 100 Hz meander, time mark)"

@@ -78,13 +78,14 @@ class GlonassL1ofSynth(Synth):
     bw_hz = 8.3345e6
     max_f_off_hz = 50.0
     max_t_off_s = 1e-3
-    duration_s = 2.3                  # one whole string of every satellite: the start is drawn so that it fits
+    duration_s = 2.304                # 2^11 x 3^4 x 5^3 samples (the transforms are short work); one whole string of every satellite: the start is drawn so that it fits
     verify_min_snr_db = 10.0
     confirm_min_snr_db = 10.0
 
     def frames(self, rng):
         ch = sorted(int(c) for c in rng.choice(np.arange(-7, 7), 6, replace=False))
-        return sky(rng, self.fs, self.duration_s, ch, lead=int(rng.integers(175, 200)))
+        x, truth = sky(rng, self.fs, self.duration_s, ch, lead=int(rng.integers(175, 200)))
+        return x[:-8], truth                                       # (`case` puts eight zeros behind it)
 
     def check(self, truth, d):
         got = set(d.fields.get("channels", ()))
