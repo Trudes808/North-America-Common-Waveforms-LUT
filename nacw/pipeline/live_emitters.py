@@ -523,6 +523,8 @@ class LiveEmitters:
             return False
         if b.scans == 0 or b.fresh and b.fresh_at[0] <= self.now or (self.cfg.resweep_after_s is not None and self.now - b.scanned_t >= self.cfg.resweep_after_s):
             return True
+        if not any(b.spots.values()) and not b.emitters:   # the scan listed nothing: it may have come at the first instant of a transmission (a radiosonde's frame), and boxes keep coming
+            return b.last.end > b.scanned_t
         return bool((b.cover.on & ~b.on_at_scan).any())
 
     def _emit_due(self, b: Band, w: str) -> list[Spot]:

@@ -469,3 +469,24 @@ def test_work_as_of_a_frame_sees_what_had_come(library):
         assert live.now == 0.3
     assert live.now == pytest.approx(0.7) and live._last_det.get(e.eid).frame == 7 and live._measure_due(e.eid) == pytest.approx(0.1)
     assert live._first_time(0.25, lambda: live.now > 0.45) == pytest.approx(0.5) and live._first_time(0.0, lambda: False) == live.now
+
+
+NEVER_VERIFIED = {"expresslrs_2g4", "expresslrs_900", "wireless_mic_uhf"}      # what their transmitters send reaches candidate only, in file mode too
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("part", range(6))
+def test_each_later_id_is_found_where_it_is_on_the_air_and_takes_nothing_where_it_is_not(library, part, monkeypatch):
+    """One made-up stream an id: its transmitter among the usual signals of its band. Alone, the usual signals are named as without all the later ids; with it, it is found."""
+    from tools import live_bands as B
+    monkeypatch.setenv("NACW_BACKEND", "numpy")
+    later = B.later_ids(library)
+    ref = without(library, later)
+    for w in later[part::6]:
+        cap = B.scene(library, w, 1.2, present=False)
+        if cap["regions"]:
+            a, b = B.play(cap, ref), B.play(cap, library)
+            assert B.entries(a) == B.entries(b) and B.boxes(a) == B.boxes(b), w
+        if w not in NEVER_VERIFIED:
+            r = B.play(B.scene(library, w, 2.8 if w.startswith("radiosonde") else 1.6), library)
+            assert w in {e[0] for e in B.entries(r)}, w
