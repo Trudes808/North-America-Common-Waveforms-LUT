@@ -11,7 +11,7 @@ from ...stage2_verify.waveforms import iem_ifb_fm_stereo as s2
 from ..base import Demodulator, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
-FIELDS = ("carrier_offset_hz", "occupied_hz", "deviation_p99_hz", "pilot_offset_hz", "pilot_deviation_hz", "difference_db")
+FIELDS = ("carrier_offset_hz", "occupied_hz", "deviation_p99_hz", "pilot_offset_hz", "pilot_deviation_hz", "subcarrier_lock")
 
 
 class Iem(Demodulator):

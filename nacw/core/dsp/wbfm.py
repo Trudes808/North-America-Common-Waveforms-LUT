@@ -30,7 +30,7 @@ OTHER_MAX = 0.25
 KURT_MAX = 1.45
 STEADY_MIN = 0.01
 P99_MAX_HZ, P99_KURT = 80e3, 1.15       # ... asked from about 10 dB in the filter on: below it the discriminator's noise reaches further than any programme
-LEVEL_DECADES = 4.0            # a line of any level: 10 Hz to 100 kHz
+TOP_LEVEL_HZ = 100e3            # the strongest tone the channel filter lets through
 LOG10_FLOOR = -12.0
 
 
@@ -73,6 +73,16 @@ class Line:
     def log10_p(self) -> float:
         """log10 P(the strongest of n_bins noise bins stands this high): an exponential over a mean estimated from m bins has the tail (1 + r / m)^-m."""
         return min(0.0, math.log10(max(self.n_bins, 1)) - self.m_floor * math.log10(1.0 + self.ratio / self.m_floor))
+
+    def accuracy_hz(self, seconds: float) -> float:
+        """How far the reading may be off: three standard deviations of a line's frequency in white noise under a Hann window, and a hundredth of a bin for the interpolation."""
+        return (3.0 * 0.45 / math.sqrt(max(self.ratio, 1e-9)) + 0.01) / seconds
+
+    def level_share(self, lo: float, hi: float) -> float:
+        """The chance that a line of any level (its logarithm even from the weakest that this look would have shown, log10_p = -4, to TOP_LEVEL_HZ) lies within lo to hi, Hz of deviation."""
+        weakest = self.m_floor * ((max(self.n_bins, 1) * 1e4) ** (1.0 / self.m_floor) - 1.0)
+        a0 = min(self.amp * math.sqrt(weakest / max(self.ratio, 1e-9)), 0.1 * TOP_LEVEL_HZ)
+        return min(1.0, max(math.log10(hi / max(lo, a0)) if hi > max(lo, a0) else 0.0, 0.0) / math.log10(TOP_LEVEL_HZ / a0))
 
 
 def _band(y, fs: float) -> tuple:
@@ -159,24 +169,32 @@ def programme_rms(a: WbfmRows, b: int, line: Line) -> tuple[float, float]:
     return math.sqrt(max(float(a.var[b]) - 0.5 * line.amp ** 2 - noise, 0.0)), math.sqrt(noise)
 
 
-def suppressed_carrier(a: WbfmRows, lines: list, times: int, half_hz: float = 13e3) -> list:
-    """How well the two sidebands about times x the line mirror each other, a double-sideband signal whose carrier is locked to the line: |sum S(+k) S(-k)|^2 over
-    sum |S(+k)|^2 sum |S(-k)|^2 / K, one on average for noise, K for a clean one. The spectrum is taken 1 kHz to half_hz on either side."""
+def locked_subcarrier(a: WbfmRows, lines: list, lo_hz: float = 1e3, hi_hz: float = 13e3) -> list:
+    """The double-sideband signal on twice the line, its suppressed carrier locked to the line as in the stereo multiplex (47 CFR 73.322(a)(1): the second harmonic, crossing zero upwards
+    with the pilot): per row (log10 P, mean cosine, pairs of bins), None where there is no line.
+
+    A pilot sin(p) and m(t) sin(2 p) put into the bins at +k and -k of the subcarrier a pair whose phases add up to 4 q + pi, q the phase of the pilot's own bin, whatever m is. Each pair is one
+    look at that sum, the cosine of its distance from what the pilot says. With contents of the two sides that know nothing of each other and of the line, every sum is anybody's, the pairs are
+    independent (bins 3 / T apart under a Hann window), and P(sum of K cosines >= C) <= exp(-C^2 / K) (Hoeffding's lemma for a uniform phase, whose cosine has the generating function
+    I0(s) <= exp(s^2 / 4)). Only phases are read. A programme distorted by the receiver puts m(t) cos(2 p) there, half a turn away: the cosines are negative then.
+    What it does not exclude is another double-sideband signal exactly about twice the line, with a phase of its own: its pairs agree with one another, and with the line every other time."""
     xp = xp_of(a.S)
     live = [b for b, l in enumerate(lines) if l is not None]
     out: list = [None] * len(lines)
-    if not live:
+    step = max(1, int(math.ceil(3.0 / (a.seconds * a.df))))
+    k = np.arange(int(lo_hz / a.df), int(hi_hz / a.df), step)
+    c = np.array([int(round(2 * lines[b].freq / a.df)) for b in live])
+    if not live or not len(k) or c.min() - k[-1] < a.k0 or c.max() + k[-1] - a.k0 >= int(a.S.shape[1]):
         return out
-    # four times the spacing of the bins is one independent bin of a Hann window padded to twice its length
-    k = np.arange(int(1e3 / a.df), int(half_hz / a.df), 4)
-    c = np.array([int(round(times * lines[b].freq / a.df)) - a.k0 for b in live])
-    if not len(k) or c.min() - k[-1] < 0 or c.max() + k[-1] >= int(a.S.shape[1]):
-        return out
-    S, c, k, rows = a.S[xp.asarray(live)], xp.asarray(c)[:, None], xp.asarray(k)[None, :], xp.arange(len(live))[:, None]
-    u, v = S[rows, c + k].astype(xp.complex128), S[rows, c - k].astype(xp.complex128)
-    q = xp.abs((u * v).sum(axis=1)) ** 2 * int(k.shape[1]) / xp.maximum((xp.abs(u) ** 2).sum(axis=1) * (xp.abs(v) ** 2).sum(axis=1), 1e-300)
-    for b, x in zip(live, to_host(q)):
-        out[b] = float(x)
+    p = np.array([int(round(lines[b].freq / a.df)) for b in live])
+    mid = 0.5 * (a.n - 1) * 2.0 * np.pi * a.df / a.fs                          # turns a bin's phase to the middle of the window, where the window's own is zero
+    S, rows = a.S[xp.asarray(live)], xp.arange(len(live))
+    q = xp.angle(S[rows, xp.asarray(p - a.k0)]) + xp.asarray(np.mod(mid * p, 2 * np.pi))
+    kk, cc = xp.asarray(k)[None, :], xp.asarray(c - a.k0)[:, None]
+    both = xp.angle(S[rows[:, None], cc + kk]).astype(xp.float64) + xp.angle(S[rows[:, None], cc - kk]) + xp.asarray(np.mod(2.0 * mid * c, 2 * np.pi))[:, None]
+    s = to_host(xp.cos(both - 4.0 * q[:, None] - np.pi).sum(axis=1))
+    for b, x in zip(live, s):
+        out[b] = (-(max(float(x), 0.0) ** 2) / len(k) / math.log(10), float(x) / len(k), len(k))
     return out
 
 
@@ -193,20 +211,24 @@ def carrier_fails(a: WbfmRows, b: int) -> list:
 
 
 def window_result(ver, limit: float, a: WbfmRows, b: int, line: Line, fc: float, m: dict, what: str, dev: float):
-    """The VerifyResult of one row from its measurements (`log10_p`, `fails`): one window event over the band measured. ver: the verifier; limit: the bound it verifies at."""
+    """The VerifyResult of one row from its measurements: `log10_p_noise`, `log10_p_line` (noise, a line of another origin: the bound is the worse of the two) and `fails` (what excludes the
+    waveform whatever the numbers). One window event over the band measured. ver: the verifier; limit: the bound it verifies at."""
     size = {"n": line.n_bins}
-    fails, lp = m.pop("fails"), m.pop("log10_p")
+    fails, noise, other = m.pop("fails"), m["log10_p_noise"], m["log10_p_line"]
+    m.update(log10_p_noise=round(noise, 2), log10_p_line=round(other, 2))
     lo, hi = (float(x) for x in a.band[b])
     meas = {"carrier_offset_hz": round(float(a.carrier[b])), "occupied_hz": round(hi - lo), "deviation_p99_hz": round(float(a.p99[b])), "envelope": round(float(a.kurt[b]), 2),
             "cnr_db": round(a.cnr_db(b), 1), "line_db": round(10 * math.log10(max(line.ratio, 1e-12)), 1), "bins": line.n_bins, **m}
     text = f"{what} {meas['line_db']:.0f} dB over the noise, deviation {dev / 1e3:.1f} kHz, carrier {a.carrier[b] / 1e3:+.1f} kHz, {(hi - lo) / 1e3:.0f} kHz wide"
-    if lp > limit:
+    if noise > limit:
         return ver.result(None, evidence=f"no line above the noise ({text})", measurements=meas, events=[], search=size)
     if fails:
         return ver.result(None, evidence="refused: " + "; ".join(fails) + f" ({text})", measurements=meas, events=[], search=size)
-    ev = [Event(0.0, (a.n + 1) / a.fs, fc + lo, fc + hi, kind="window", window=True, log10_p=lp)]
+    ev = [Event(0.0, (a.n + 1) / a.fs, fc + lo, fc + hi, kind="window", window=True, log10_p=max(noise, other))]
     pfa = ver.bound_events(ev, size)
-    return ver.result(pfa, score=-pfa, evidence=text + f", log10 Pfa {pfa:.1f}; no check exists", measurements=meas, handoff={"carrier_offset_hz": meas["carrier_offset_hz"]}, events=ev, search=size)
+    text += f"; log10 P: noise {noise:.1f}, a line of another origin {other:.1f}"
+    text += "; no check exists" if pfa <= limit else ": not enough to verify"
+    return ver.result(pfa, score=-pfa, evidence=text, measurements=meas, handoff={"carrier_offset_hz": meas["carrier_offset_hz"]}, events=ev, search=size)
 
 
-__all__ = ["CUT_HZ", "Line", "LEVEL_DECADES", "LOG10_FLOOR", "OTHER_MAX", "PROGRAMME_HZ", "WbfmRows", "carrier_fails", "programme_rms", "supersonic_line", "suppressed_carrier", "wbfm_rows", "window_result"]
+__all__ = ["CUT_HZ", "Line", "LOG10_FLOOR", "OTHER_MAX", "PROGRAMME_HZ", "WbfmRows", "carrier_fails", "programme_rms", "supersonic_line", "locked_subcarrier", "wbfm_rows", "window_result"]

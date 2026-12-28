@@ -1061,7 +1061,7 @@ waveforms:
       - {url: "https://www.manualsdir.com/manuals/336394/lectrosonics-um400.html?page=7", supports: "UM400: one of 256 supersonic tones between 25 and 32 kHz, chosen by the channel; +-75 kHz deviation"}
       - {url: "https://daleproaudio.com/products/lectrosonics-smwb-single-battery-digital-hybrid-wireless-transmitter-block-b1-537-608-mhz", supports: "SMWB: pilot tone 25 to 32 kHz at 5 kHz deviation, +-75 kHz maximum, 25 or 100 kHz steps"}
       - {url: "https://fccid.io/BEK9E3UH16/Parts-List/Tune-Up-Info/tuning-procedure-251956", supports: "tuning procedure of FCC ID BEK9E3UH16: pilot tone 32.768 or 30.720 kHz, about 6 kHz deviation (search-result text; the page refuses automated reading)"}
-    unverified: ["tone frequency of Sennheiser, Audio-Technica, AKG and Sony systems (not found in public data)", "compander ratio", "emission_designator", "min_snr_db"]
+    unverified: ["30.720 kHz tone (one filing only; not used)", "tone frequency of Sennheiser, Audio-Technica, AKG and Sony systems (not found in public data)", "compander ratio", "emission_designator", "min_snr_db"]
     notes: "Stage 2 separates analog mics from narrowband LMR (12.5 kHz, CTCSS < 260 Hz) and from digital mics (non-constant envelope, symbol-rate line). The 608-614 MHz (channel 37) slot is WMTS / radio astronomy, never mics. A sensor at an event sees dozens to hundreds of these within 470-608 MHz."
 
   - id: wireless_mic_digital

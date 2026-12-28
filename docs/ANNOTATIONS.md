@@ -127,7 +127,7 @@ And of the wireless microphones (burst of 2026-12-27):
 | Waveform | In `argus:decode` | Never returned by the demodulator |
 |---|---|---|
 | `wireless_mic_uhf` | carrier offset, width, deviation, frequency and deviation of the supersonic tone | sound: it is not demodulated |
-| `iem_ifb_fm_stereo` | carrier offset, width, deviation, offset and deviation of the 19 kHz pilot, strength of the difference signal | sound: it is not demodulated |
+| `iem_ifb_fm_stereo` | carrier offset, width, deviation, offset and deviation of the 19 kHz pilot, how well the difference signal is locked to it | sound: it is not demodulated |
 
 ## Tight boxes
 

@@ -42,9 +42,35 @@ def test_a_monitor_verifies_off_the_box_s_centre_and_never_more(offset):
     assert not any(np.ndim(q) for q in d.fields.values())
 
 
-def test_the_difference_signal_is_seen_and_not_asked_for():
-    db = [V.verify(emission(case(monitor(np.random.default_rng(4), FS, 0.1, width=w)))) for w in (0.0, 0.8)]
-    assert all(v.verified for v in db) and db[1].measurements["difference_db"] > db[0].measurements["difference_db"] + 6
+def test_the_subcarrier_is_in_the_bound():
+    """The pilot's place and level alone are not enough at 20 dB and 0.1 s, and a mono mix has nothing else (what chance gives it is counted); the difference signal verifies the same look."""
+    mono, wide = (V.verify(emission(case(monitor(np.random.default_rng(4), FS, 0.1, width=w)))) for w in (0.0, 0.8))
+    alone = [v.measurements["log10_p_line"] - v.measurements["log10_p_subcarrier"] for v in (mono, wide)]
+    assert all(-4 < x < -3 for x in alone) and mono.measurements["log10_p_subcarrier"] > -1.5 and wide.verified and wide.measurements["log10_p_subcarrier"] < -5, (mono.evidence, wide.evidence)
+    assert wide.log10_pfa == pytest.approx(max(wide.measurements["log10_p_noise"], wide.measurements["log10_p_line"]), abs=0.01)
+
+
+@pytest.mark.parametrize("kind", ("nothing", "not locked", "a quarter turn off", "distorted"))
+def test_what_is_not_locked_counts_for_nothing(kind):
+    """150 carriers of 30 ms with a line at 19 kHz and, about 38 kHz, no signal, one of a free phase, one with m(t) cos(2 p), or what a receiver's distortion makes of a mono programme."""
+    rng, t, lp = np.random.default_rng(6), np.arange(int(0.03 * FS)) / FS, []
+    from nacw.synth.waveforms.iem_ifb_fm_stereo import music
+    for _ in range(15):
+        X = []
+        for _ in range(10):
+            p = 2 * np.pi * 19e3 * t + rng.uniform(0, 2 * np.pi)
+            f = 8e3 * music(rng, FS, len(t)) + 4e3 * np.sin(p)
+            m = 4e3 * music(rng, FS, len(t))
+            f = f + {"nothing": 0.0, "not locked": m * np.sin(2 * np.pi * 38e3 * t + rng.uniform(0, 2 * np.pi)), "a quarter turn off": m * np.cos(2 * p), "distorted": f ** 2 / 60e3}[kind]
+            X.append(np.exp(2j * np.pi * np.cumsum(f) / FS))
+        X = np.array(X)
+        X = X + np.sqrt(0.5 * FS / 200e3 / 100) * (rng.standard_normal(X.shape) + 1j * rng.standard_normal(X.shape))
+        lp += [q[0] for q in s2.search(X.astype(np.complex64), FS)[2]]
+    lp = np.array(lp)
+    if kind == "not locked":                    # one free phase a carrier: the pairs agree with each other, and with the pilot as often as chance has it, half of the time
+        assert 0.2 < (lp < -1).mean() < 0.7
+    else:
+        assert (lp <= -1).mean() <= 0.1 and (lp <= -2).mean() <= 0.02, np.sort(lp)[:5]
 
 
 def test_the_band_divides_monitors_from_stations():
@@ -90,7 +116,7 @@ def test_the_look_up_names_both_waveforms():
 
 
 def test_carriers_under_one_box_are_found_apart(tmp_path):
-    """Two microphones and a monitor in a vacant channel that the detector drew as one box, 8 MSps, all off the look's centre: file mode finds each on its own carrier."""
+    """Two microphones and a monitor in a vacant channel that the detector drew as one box, 8 MSps, all off the look's centre: file mode finds the monitor on its own carrier. A microphone's tone cannot pay for a search over channels and is not looked for."""
     from nacw.core.library import load_library
     from nacw.synth.waveforms.wireless_mic_uhf import microphone
     from tests import test_emitters as te
@@ -104,5 +130,5 @@ def test_carriers_under_one_box_are_found_apart(tmp_path):
     p = tmp_path / "mics.sigmf-data"
     (0.01 * x).astype(np.complex64).tofile(p)
     _, rows, found = te.classify(te.capture(p, fc, [(522.0e6, 523.95e6)]), load_library())
-    assert sorted((e.waveform, round(e.fc / 1e6, 1)) for e in found) == sorted((w, round(f, 1)) for f, w in want.items())
+    assert sorted((e.waveform, round(e.fc / 1e6, 1)) for e in found) == [("iem_ifb_fm_stereo", 523.8)]
     assert all(e.level == Level.VERIFIED for e in found)

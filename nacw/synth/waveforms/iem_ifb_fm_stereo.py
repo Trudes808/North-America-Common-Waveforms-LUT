@@ -52,7 +52,7 @@ class IemSynth(Synth):
     confirm_min_snr_db = 99.0
 
     def frames(self, rng):
-        dev, width = float(rng.uniform(34e3, 48e3)), float(rng.choice([0.0, 0.3, 0.8]))
+        dev, width = float(rng.uniform(34e3, 48e3)), float(rng.uniform(0.4, 0.9))      # (a mono mix has no difference signal: tested by itself)
         return monitor(rng, self.fs, self.duration_s, dev, float(rng.uniform(3.4e3, 5.2e3)), width), {"dev": dev, "width": width}
 
     def check(self, truth, d):

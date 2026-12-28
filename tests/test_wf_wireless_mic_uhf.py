@@ -37,19 +37,45 @@ def test_the_bound_covers_noise():
     assert lp.min() > -4
 
 
-@pytest.mark.parametrize("fs", (420e3, 600e3, 1.25e6, 10e6))
-@pytest.mark.parametrize("offset", (-60e3, 0.0, 45e3))
-def test_a_microphone_verifies_at_any_rate_and_off_the_box_s_centre_and_never_more(fs, offset):
+@pytest.mark.parametrize("fs", (420e3, 600e3, 1.25e6))
+@pytest.mark.parametrize("offset", (-60e3, 45e3))
+def test_a_strong_microphone_verifies_at_any_rate_and_off_the_box_s_centre_and_never_more(fs, offset):
     rng = np.random.default_rng(3)
-    x = sy.microphone(rng, fs, 0.05, 32768.0, 4e3, 40e3)
-    c = case(x * np.exp(2j * np.pi * offset * np.arange(len(x)) / fs), 15.0, fs=fs)
+    x = sy.microphone(rng, fs, 1.0, 32768.0, 4e3, 40e3)
+    c = case(x * np.exp(2j * np.pi * offset * np.arange(len(x)) / fs), 25.0, fs=fs)
     v = V.verify(emission(c))
     d = D.demod(emission(c), v)
     assert v.verified and v.measurements["tone_hz"] == 32768.0 and abs(v.measurements["carrier_offset_hz"] - offset) < 8e3, v.evidence
+    assert -4.4 < v.log10_pfa <= -4                      # a tone's place and level are worth no more than this, however strong it is
     assert ladder(0.5, v, d)[0] == Level.VERIFIED and not d.ok and d.integrity_bits == 0 and d.payload == Payload.CLEAR
     assert not any(np.ndim(q) for q in d.fields.values()) and not any(np.ndim(q) for q in v.handoff.values())      # numbers, no sound
     lo, hi = v.events[0].f_lo, v.events[0].f_hi
     assert lo < FC + offset < hi and 50e3 < hi - lo < 200e3
+
+
+@pytest.mark.parametrize("fs", (420e3, 10e6))
+def test_a_short_look_reports_the_tone_and_stays_a_candidate(fs):
+    v = V.verify(emission(case(sy.microphone(np.random.default_rng(3), fs, 0.025, 32768.0, 4e3, 40e3), 15.0, fs=fs)))
+    m = v.measurements
+    assert not v.verified and -4 < v.log10_pfa < -3 and m["tone_system"] == "32.768 kHz tone key" and "not enough to verify" in v.evidence, v.evidence
+    assert v.log10_pfa == pytest.approx(max(m["log10_p_noise"], m["log10_p_line"]), abs=0.01) and ladder(0.5, v, None)[0] == Level.CANDIDATE
+
+
+@pytest.mark.parametrize("tone", (30720.0, 27333.0, 31500.0))
+def test_a_tone_of_the_range_is_evidence_and_never_verifies(tone):
+    """25 to 32 kHz is where 256 tones may be, and where anything may be: 1 s at 40 dB. 30.720 kHz has one public source and is not listed."""
+    v = V.verify(emission(case(sy.microphone(np.random.default_rng(4), FS, 1.0, tone, 4e3, 50e3), 40.0)))
+    assert not v.verified and v.log10_pfa > -1 and v.measurements["tone_system"] == s2.RANGE_NAME and abs(v.measurements["tone_hz"] - tone) < 0.5, v.evidence
+
+
+def test_the_reading_is_as_good_as_it_says():
+    """Three standard deviations of the tone's frequency: 300 tones of 22 ms at 10 dB, beyond it in fewer than 1.5 %."""
+    rng, t = np.random.default_rng(8), np.arange(13200) / FS
+    f0 = rng.uniform(26e3, 32e3, 300)
+    X = np.exp(1j * (4e3 / f0[:, None]) * np.sin(2 * np.pi * f0[:, None] * t)).astype(np.complex64)
+    X += np.sqrt(0.5 * FS / 200e3 / 10) * (rng.standard_normal(X.shape) + 1j * rng.standard_normal(X.shape)).astype(np.complex64)
+    a, l = s2.search(X, FS)
+    assert np.mean([abs(q.freq - f) > q.accuracy_hz(a.seconds) for q, f in zip(l, f0)]) < 0.015
 
 
 def test_nothing_of_the_programme_is_kept():
@@ -59,9 +85,10 @@ def test_nothing_of_the_programme_is_kept():
 
 def test_a_silent_microphone_shows_a_listed_tone_and_not_one_of_the_256():
     rng = np.random.default_rng(5)
-    assert V.verify(emission(case(sy.microphone(rng, FS, 0.05, 29997.0, 2e3, 20e3, speaking=False)))).verified
+    v = V.verify(emission(case(sy.microphone(rng, FS, 0.05, 29997.0, 2e3, 20e3, speaking=False))))
+    assert v.log10_pfa is not None and v.measurements["tone_system"] == "29.997 kHz pilot"
     v = V.verify(emission(case(sy.microphone(rng, FS, 0.05, 27333.0, 4e3, 60e3, speaking=False))))
-    assert not v.verified and "nothing else on the carrier" in v.evidence
+    assert v.log10_pfa is None and "nothing else on the carrier" in v.evidence
 
 
 def test_lines_of_another_origin():
@@ -75,7 +102,7 @@ def test_lines_of_another_origin():
                          ("a tone no maker uses", fm(speech + 4e3 * np.sin(2 * np.pi * 32400.0 * t)), "no maker's tone"), ("keyed", np.where(np.mod(t, 0.02) < 0.01, fm(speech + 4e3 * tone), 0), ""),
                          ("AM", (1 + 0.5 * tone) * np.ones(len(t)), "")):
         v = V.verify(emission(case(x, 25.0)))
-        assert v.attempted and not v.verified and why in v.evidence, (name, v.evidence)
+        assert v.attempted and not v.verified and v.log10_pfa is None and why in v.evidence, (name, v.evidence)      # refused: no look is long enough
 
 
 def test_the_pilot_of_a_television_station_is_no_microphone():
