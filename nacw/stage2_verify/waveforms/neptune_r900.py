@@ -56,7 +56,7 @@ def _words(p: float) -> float:
 LOG10_WORDS, LOG10_WORDS_OTHER = _words(3 / 8), _words(1 / 2)
 LOG10_LEGAL = -r900.LEGAL_BITS * LOG10_2
 LOG10_OTHER = log10_pattern_p(16, SYNC_ERR) + LOG10_2
-PLACES = 1 << 20                              # places searched in one pass
+PLACES, READ = 1 << 20, 1 << 13               # places searched, and messages read, in one pass
 
 
 def _starts(n: int, start, end) -> np.ndarray:
@@ -88,20 +88,23 @@ def search(e, n, starts: list, ends: list) -> tuple[list[list[dict]], np.ndarray
     if not len(left):
         return out, places
     edges = np.stack([np.rint(np.arange(CHIPS + 1) * SPC * r).astype(np.int64) for r in RATES])                                 # (rates, chips + 1)
-    row = left // (N + 1)
-    last = row * (N + 1) + np.asarray(n, dtype=np.int64)[row]
-    j = np.minimum(left[:, None, None] + edges[None], last[:, None, None])
-    chips = np.diff(to_host(c[xp.asarray(j)]), axis=-1) / np.diff(edges, axis=-1)[None]                                         # (hits, rates, chips)
-    pre = chips[..., 0:PRE_CHIPS:2] - chips[..., 1:PRE_CHIPS:2]
-    wrong = (pre > 0) != PREAMBLE.astype(bool)
-    e0, e1 = wrong[..., :16].sum(-1), wrong[..., 16:].sum(-1)
-    pay = chips[..., PRE_CHIPS:]
-    bad = ((pay > chips.mean(-1, keepdims=True)).reshape(*pay.shape[:-1], -1, 4).sum(-1) != 2).sum(-1)
-    dig = r900.digits_of(pay)
-    ok = (e0 <= PRE_ERR) & (e1 <= SYNC_ERR) & (bad <= MAX_BAD) & (r900.symbols_of(dig) < 32).all(-1) & (np.isin(dig, (0, 3)).sum(-1) >= MIN_OWN)
-    eye = np.abs(pre).mean(-1) / np.maximum(chips.mean(-1), 1e-30)
-    hits = [(int(row[h]), {"sample": int(left[h] - row[h] * (N + 1)), "rate": RATES[r], "digits": dig[h, r].copy(), "n_err": int(e0[h, r] + e1[h, r]), "bad": int(bad[h, r]), "eye": float(eye[h, r])})
-            for h, r in zip(*np.nonzero(ok))]
+    hits: list = []
+    for i in range(0, len(left), READ):
+        here = left[i: i + READ]
+        row = here // (N + 1)
+        last = row * (N + 1) + np.asarray(n, dtype=np.int64)[row]
+        j = np.minimum(here[:, None, None] + edges[None], last[:, None, None])
+        chips = np.diff(to_host(c[xp.asarray(j)]), axis=-1) / np.diff(edges, axis=-1)[None]                                         # (hits, rates, chips)
+        pre = chips[..., 0:PRE_CHIPS:2] - chips[..., 1:PRE_CHIPS:2]
+        wrong = (pre > 0) != PREAMBLE.astype(bool)
+        e0, e1 = wrong[..., :16].sum(-1), wrong[..., 16:].sum(-1)
+        pay = chips[..., PRE_CHIPS:]
+        bad = ((pay > chips.mean(-1, keepdims=True)).reshape(*pay.shape[:-1], -1, 4).sum(-1) != 2).sum(-1)
+        dig = r900.digits_of(pay)
+        ok = (e0 <= PRE_ERR) & (e1 <= SYNC_ERR) & (bad <= MAX_BAD) & (r900.symbols_of(dig) < 32).all(-1) & (np.isin(dig, (0, 3)).sum(-1) >= MIN_OWN)
+        eye = np.abs(pre).mean(-1) / np.maximum(chips.mean(-1), 1e-30)
+        hits += [(int(row[h]), {"sample": int(here[h] - row[h] * (N + 1)), "rate": RATES[r], "digits": dig[h, r].copy(), "n_err": int(e0[h, r] + e1[h, r]), "bad": int(bad[h, r]), "eye": float(eye[h, r])})
+                for h, r in zip(*np.nonzero(ok))]
     for r, h in sorted(hits, key=lambda x: (x[1]["bad"] + x[1]["n_err"], -x[1]["eye"])):                                         # one message per place, the cleanest reading
         if all(abs(x["sample"] - h["sample"]) >= CHIPS * SPC // 2 for x in out[r]):
             out[r].append(h)
