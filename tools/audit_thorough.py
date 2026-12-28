@@ -1,12 +1,13 @@
 """What `nacw classify --thorough` calls signals that are not in the library: the chance of a false name per box, measured (phase 23E).
 
-    python -m tools.audit_thorough run --out <dir> [--bands 2440 915 ...] [--scenes 4] [--sources other|noise|library]
+    python -m tools.audit_thorough run --out <dir> [--bands 2440 915 ...] [--scenes 4] [--sources other|returning|noise|library]
     python -m tools.audit_thorough deaf --out <dir> --root <folder of recordings with nothing on the port> ... [--max-rate 125e6]
     python -m tools.audit_thorough look --select <look id of tools.wideband_looks> --mode default|thorough --out <dir>
     python -m tools.audit_thorough table --out <dir>
 
 A scene is half a second at 20 MSps on the centre of a band, holding bursts of sources no waveform of the library makes (tools.audit_false_positives.other_piece: tones, chirps, pulses, random FSK, PSK, OFDM,
-spur combs, clipped and periodic noise ...) shaped like the waveforms of that band, or only noise, or (library) the test transmitters of waveforms of OTHER bands. Every burst gets a box of its own
+spur combs, clipped and periodic noise ...) shaped like the waveforms of that band, or (returning) up to 0.4 s of what defeats a bound that counts samples as independent (REPEATING, and noise repeated at the
+own period of the waveform it is shaped like), or only noise, or (library) the test transmitters of waveforms of OTHER bands. Every burst gets a box of its own
 size and place or, every other one, a box five times as long and four times as wide. File mode goes through each scene as the default does and with --thorough. All names at verified or better are false; `library` counts
 one as false only when the waveform it names is not the transmitter's or one it shares its signature with."""
 from __future__ import annotations
@@ -28,12 +29,15 @@ from nacw.core.types import Level
 from nacw.pipeline import cascade
 from nacw.pipeline.thorough import Budget
 from nacw.synth.waveforms._base import on_power
-from tools.audit_false_positives import OTHER, library_piece, other_piece, overlap_declared, rng_of
+from tools.audit_false_positives import OTHER, PERIODS, REPEATING, _own, library_piece, noise_only, other_piece, overlap_declared, rng_of
 
 FS, SECONDS, ROWS = 20e6, 0.5, 512
 ROW, COL = 1024 / FS, FS / 1024
 BANDS = (2440, 915, 155, 460, 860, 98, 125, 1925, 836, 1090, 978, 930, 5250, 2140)
+BANDS += (433.92, 1575.42, 2332, 5800, 5900, 137.5, 411, 1621, 4965)      # where the ids of 2026-12-27 are (411: the radiosondes above 400.15 MHz)
 SOURCES = [s for s in OTHER if s not in ("zeros", "constant", "noise")]
+OWN_PERIOD = "noise at its own period"
+RETURNING = (*REPEATING, OWN_PERIOD)
 PER_SCENE = 24
 
 
@@ -54,10 +58,14 @@ def scene(library: dict, mhz: float, k: int, sources: str) -> tuple[np.ndarray, 
         w = mine[int(rng.integers(len(mine)))]
         bw = min(float(registry.synth(w).bw_hz), 0.4 * FS)
         dur = float(np.clip(10 ** rng.uniform(-3.2, -1.2), 4 * ROW, 0.08))
+        if sources == "returning":
+            dur = float(10 ** rng.uniform(-2.2, -0.4))
         t0 = float(rng.uniform(0.0, SECONDS - dur))
         src = "noise"
         if sources == "other":
             src = SOURCES[(j + k) % len(SOURCES)]
+        elif sources == "returning":
+            src = RETURNING[(j + k) % len(RETURNING)]
         elif sources == "library":
             src = foreign[int(rng.integers(len(foreign)))]
             bw = float(registry.synth(src).bw_hz)
@@ -66,7 +74,10 @@ def scene(library: dict, mhz: float, k: int, sources: str) -> tuple[np.ndarray, 
         f = fc + float(rng.uniform(-0.45 * FS + bw, 0.45 * FS - bw))
         if src != "noise":
             m = int(dur * FS)
-            y = other_piece(src, w, m, FS, rng) if sources == "other" else library_piece(src, dur, FS, rng)
+            if src == OWN_PERIOD:
+                y = own_period(w, bw, m, rng)
+            else:
+                y = library_piece(src, dur, FS, rng) if sources == "library" else other_piece(src, w, m, FS, rng)
             y = np.asarray(y, dtype=np.complex64)[:m]
             p = on_power(y) if len(y) else 0.0
             if p <= 0:
@@ -82,6 +93,14 @@ def scene(library: dict, mhz: float, k: int, sources: str) -> tuple[np.ndarray, 
         boxes.append((math.floor(a / ROW) * ROW, min(math.ceil(b / ROW) * ROW, SECONDS), max(fc - 0.5 * FS, fc + math.floor((lo - fc) / COL) * COL), min(fc + 0.5 * FS, fc + math.ceil((hi - fc) / COL) * COL)))
         what.append((src, bool(j % 2)))
     return x, boxes, what
+
+
+def own_period(w: str, bw: float, n: int, rng) -> np.ndarray:
+    """Noise as wide as waveform w that repeats at the period of w's own frames (tools.audit_false_positives.PERIODS), or at any where w has none."""
+    T = _own(PERIODS, w, 0.0, rng) or float(10 ** rng.uniform(-4, -1.7))
+    m = min(max(int(round(T * FS)), 64), max(n // 3, 64))
+    X = np.fft.fft(noise_only(m, rng)) * (np.abs(np.fft.fftfreq(m, 1 / FS)) <= max(0.5 * bw, 0.6 * FS / m))
+    return np.resize(np.fft.ifft(X), n)
 
 
 def regions(boxes: list, fc: float) -> list:
@@ -242,7 +261,7 @@ def main(argv=None) -> int:
     ap.add_argument("--bands", type=float, nargs="*", default=BANDS)
     ap.add_argument("--scenes", type=int, default=4)
     ap.add_argument("--first", type=int, default=0)
-    ap.add_argument("--sources", choices=("other", "noise", "library"), default="other")
+    ap.add_argument("--sources", choices=("other", "returning", "noise", "library"), default="other")
     ap.add_argument("--root", nargs="*", default=[])
     ap.add_argument("--max-rate", type=float, default=125e6)
     a = ap.parse_args(argv)
