@@ -108,8 +108,7 @@ def _pairs():
 
 
 # (target, source): a false verification found and not repaired (strict: a repair must take its line out)
-FOUND = {("atsc3_tv", "sensor_telemetry_433"): "OFDM body on a keyed periodic train: 10^-10.4 at this seed, none of 48 other draws; the same defect as in tests/test_degenerate_words.py DEFECTS (the spread of the prefix products is "
-                                               "that of independent samples, and a keyed signal has fewer); found on 2026-12-28 when the test transmitter's default frame changed"}
+FOUND: dict = {}
 
 
 @pytest.mark.slow
