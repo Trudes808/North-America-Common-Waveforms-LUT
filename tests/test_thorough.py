@@ -12,6 +12,7 @@ from nacw.core.tracks import Region
 from nacw.core.types import Emission, Level
 from nacw.pipeline import asks, cascade, limits
 from nacw.pipeline import thorough as th
+from nacw.pipeline.ledger import waveform_ceiling
 from nacw.synth.waveforms._base import on_power, resample_complex
 
 FS, FRAME, ROW = 8e6, 0.02, 0.02 / 512
@@ -101,8 +102,10 @@ def test_off_its_centre_by_the_tolerance_stated(wid):
         fs = max(4 * ver.bandwidth_hz, c.fs)
         src = SnippetSource(c.iq if fs == c.fs else resample_complex(c.iq, c.fs, fs), fs, c.fc_hz)
         f = c.fc_hz + th.tolerance(ver) * (1 if k else -1)
-        bits = [cascade.run_stages(wid, Emission(source=src, f_lo=x - 5e3, f_hi=x + 5e3))[1].integrity_bits for x in (c.fc_hz, f)]
-        assert bits[1] >= 0.8 * bits[0] > 0
+        h = 0.5 * th.width_of(ver)                             # the emission the comb hands over
+        (v0, d0), (v1, d1) = (cascade.run_stages(wid, Emission(source=src, f_lo=x - h, f_hi=x + h)) for x in (c.fc_hz, f))
+        assert v0.verified and v1.verified and d1.integrity_bits >= 0.8 * d0.integrity_bits
+        assert d0.integrity_bits > 0 or waveform_ceiling(wid) == Level.VERIFIED
 
 
 def test_a_recording_of_one_channel_holds_that_channel(library):
