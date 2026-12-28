@@ -283,7 +283,7 @@ class Intake:
 
     # ------------------------------------------------------------------ sweeps: which channels are due
     def _note_time(self) -> None:
-        """A frame was taken at self.now."""
+        """The stream has got to self.now: a frame was taken, or work is asked for."""
         if not self._times or self._times[-1] < self.now:
             self._times.append(self.now)
             while self.cfg.iq_horizon_s is not None and self._times[0] < self.now - self.cfg.iq_horizon_s:
@@ -301,6 +301,7 @@ class Intake:
             return None
         if c.done or not c.asked:
             return self._window_at(c, c.last, self.now)
+        self._note_time()                                  # (work may be asked for at a time no frame ended at)
         h, times = self.cfg.iq_horizon_s, self._times
         for i, (ta, d) in enumerate(c.asked):
             if h is not None and d.end < self.now - h or not c.waiting and d.end <= c.t1:
