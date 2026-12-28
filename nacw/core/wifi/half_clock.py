@@ -29,7 +29,7 @@ from dataclasses import replace
 import numpy as np
 
 from ..backend import xp_of
-from ..events import copies, distinct
+from ..events import constant, copies, distinct
 from ..types import DemodResult, Payload
 from . import ofdm_demod, ofdm_verify, ppdu, psdu
 
@@ -187,7 +187,7 @@ class HalfClockDecodePart:
 
     def judge(self, fe, fc: float, res: list, t0: float) -> DemodResult:
         d = DemodResult(self.waveform_id)
-        ok = [r for r in res if r.fcs_ok]
+        ok = [r for r in res if any(not constant(m) for m in r.mpdus)]                # (a frame of one repeated octet does not count, 2026-12-28: whether its check does or not)
         d.n_ok, d.n_tried = len(ok), sum(r.n_fcs_tried for r in res)
         d.events = put_back(ofdm_verify.ppdu_events(fe, [r.index for r in ok], fc, kind="frame", bits=32.0), fc)
         for e, r in zip(d.events, ok):

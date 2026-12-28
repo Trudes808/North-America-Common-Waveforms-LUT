@@ -37,6 +37,11 @@ def distinct(events: list, word=lambda e: e.group) -> list:
     return list({word(e) if word(e) is not None else id(e): e for e in events}.values())
 
 
+def constant(frame: bytes, check: int = 4) -> bool:
+    """Whether the octets of a frame before its check are all alike: it says nothing, and a right check behind it is no evidence of a format."""
+    return len(set(frame[:-check])) < 2
+
+
 def copies(events: list) -> int:
     """How many of the events are copies of another by Event.group: taken off a search's "tried", where a word sent again is no further try either."""
     return len(events) - len(distinct(events))
