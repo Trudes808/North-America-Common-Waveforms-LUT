@@ -1,0 +1,30 @@
+id: sirius_xm_repeater
+new: true
+label: SiriusXM_terrestrial_repeater
+name: "SiriusXM terrestrial repeaters (multicarrier), 2324.2-2328.3 and 2336.2-2341.3 MHz"
+service: broadcast
+tier: B
+
+freq_ranges_hz: [[2323.9e6, 2328.6e6], [2335.9e6, 2341.6e6]]
+band_exclusive: true
+channel_centers_hz: [2326.25e6, 2337.49e6, 2338.755e6, 2340.02e6]      # Sirius; XM ensemble, both ensembles in one box, XM ensemble
+channel_tolerance_hz: 250.0e3
+bandwidth_hz: {min: 2.2e6, nominal: 4.0e6, max: 5.3e6}
+
+temporal: continuous
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [4000.067, 3893.75], cp_s: [22.46e-6, 53.55e-6]}
+  spectral: {rolloff: steep}
+  timing: {duty: {min: 0.98, max: 1.0}}
+requires: [channels, bandwidth, temporal]
+requires_descriptors: 1
+notes: "Strong downtown, absent in open country. The satellites beside it (record sirius_xm) are 20 dB and more weaker near a repeater. One XM ensemble is 2.48 MHz wide, both together 5.0 MHz, Sirius 4.0 MHz."
+
+waveforms: [sirius_xm_terrestrial]            # cyclic prefix at the published symbol time; no public check: verified at most
+
+sweep: {default: false, antenna_group: high, centers_hz: [2340.0e6], rates_hz: [50.0e6]}
+
+source: "Blocks: FCC 10-82 (2324.54-2327.96 and 2336.225-2341.285 MHz), FCC 07-215 (2324.1-2328.4 and 2336.2-2341.3 MHz). Numerology: US 8,260,192 B2 (Sirius 1002 carriers, 250 us + 22.45 us; XM 2 x 637 carriers, 256.856 us + 53.512 us, 23 symbols and a synchronisation sequence in 7.2 ms), US 9,036,720 B2 (Sirius: 1275 symbols a frame, 2.878676471 frames/s). Both measured on air in a stored recording (docs/dev/reports/2026-12-27_burst-sdars.md)."

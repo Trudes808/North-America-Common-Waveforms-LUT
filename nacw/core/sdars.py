@@ -163,3 +163,63 @@ def line(x, fs: float, f: Format, width_hz: float = 100.0) -> list[dict]:
         q = min(q, float(s[h - w + k] / max(rest.max(), 1e-30)) * math.log(len(rest)))       # other lines as high beside it: a comb, not a symbol rate
         out.append({"log10_p": min(0.0, -q / math.log(10) + math.log10(2 * (2 * w + 1))), "ratio": q, "offset_hz": (k - w + c) * rate / n - f.symbol_rate_hz})
     return out
+
+
+class PlanRows:
+    """What the two verifiers of the band share (mixed into stage2_verify.base.Verifier): the channels a box covers, one search a row at the numerology of its channel,
+    the bound, the result. Each sets `plan` and `what`, and may add to `look`."""
+
+    plan: tuple = ()
+    what = ""
+
+    def centres(self, em, cand=None):
+        return centres_in(em, self.plan)
+
+    def channel_summary(self, r):
+        return {k: (r.measurements or {}).get(k) for k in ("system", "snr_db")}
+
+    def bound_events(self, events, search):
+        """The best channel's bound, the channels tried paid for."""
+        ps = [e.log10_p for e in events if e.log10_p is not None]
+        return min(0.0, min(ps) + math.log10(max(float(search.get("channels", 1)), 1.0))) if ps else None
+
+    def verify_iq(self, iq, fs, fc):
+        return self.rows_of(iq[None], fs, [fc])[0]
+
+    def verify_rows(self, X, fs, rows):
+        out: list = [None] * len(rows)
+        groups: dict = {}
+        cap = int(WINDOW_S * fs)
+        for i, row in enumerate(rows):
+            n = min(int(row.n_valid or len(X[i])), cap)
+            groups.setdefault((n, tuple(formats_at(row.fc, self.plan))), []).append(i)
+        for (n, _), ids in groups.items():
+            xp = xp_of(X[ids[0]])
+            for i, r in zip(ids, self.rows_of(xp.stack([X[i][:n] for i in ids]), fs, [rows[i].fc for i in ids])):
+                out[i] = r
+        return out
+
+    def rows_of(self, x, fs, fcs):
+        """Rows whose channels share their numerologies."""
+        tries = [(f, self.look(x, fs, f)) for f in formats_at(fcs[0], self.plan)]
+        out = []
+        for i, fc in enumerate(fcs):
+            f, r = min(((f, rs[i]) for f, rs in tries), key=lambda t: t[1]["log10_p"])
+            out.append(self.report(f, r, fc, min(0.0, r["log10_p"] + math.log10(len(tries)))))
+        return out
+
+    def look(self, x, fs, f):
+        return search(x, fs, f)
+
+    def report(self, f, r, fc, lp):
+        c = min(r.get("coherence", 0.0), 0.999)
+        m = {"system": f.name, "symbols": r["symbols"], "coherence": round(c, 4), "log10_hypotheses": round(r["log10_hyp"], 2)}
+        if lp <= -4.0:
+            m.update({"snr_db": round(10 * math.log10(max(c, 1e-6) / (1 - c)), 1), "cfo_hz": round(r["cfo_hz"], 1), "symbol_us": round(f.period / f.rate * 1e6, 3),
+                      "useful_us": round(f.lag / f.rate * 1e6, 3), **{k: r[k] for k in ("how", "rate_offset_hz") if k in r}})
+        text = (f"{f.name}: {self.what} over {r['symbols']} symbols, coherence {c:.3f}" if lp <= -4.0 else f"no {self.what} of {f.name}") + f", log10 Pfa {lp:.1f}"
+        ev = self.window_event(fc, 0.0, r.get("span_s", 0.0), log10_p=lp)
+        ev.f_lo, ev.f_hi = fc - 0.5 * f.band_hz, fc + 0.5 * f.band_hz
+        return self.result(lp, score=float(np.clip(-lp, 0, 400)), evidence=text, measurements=m, events=[ev], search={"channels": 1},
+                           handoff={"system": f.name, "t0_s": r.get("t0_s"), "cfo_hz": r.get("cfo_hz")})
+
