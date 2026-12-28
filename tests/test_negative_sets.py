@@ -204,6 +204,8 @@ HARD_FAST = [
     # burst of 2026-12-27: sweeps, repetition (at its subframe and at three symbols) and OFDM beside the sidelink's fixed sequence
     ("cv2x_pc5", "periodic noise", 10.0, (0, 1, 2, 3)), ("cv2x_pc5", "chirp", 30.0, (0, 1, 2)), ("cv2x_pc5", "OFDM", 30.0, (0, 1, 2)), ("cv2x_pc5", "spread-spectrum clock", 30.0, (0, 1)),
     ("zwave_lr_912", "GFSK", 30.0, (0, 1)), ("zwave_lr_912", "periodic noise", 10.0, (0, 1)), ("zwave_lr_912", "chirp", 30.0, (0, 1)), ("zwave_lr_912", "OOK", 30.0, (0,)), ("zwave_lr_912", "spur comb", 30.0, (0,)),
+    # Wi-Fi HaLow: repetition and lines at the spacing of its training field
+    ("wifi_halow_80211ah", "periodic noise", 10.0, (0, 1, 2, 3)), ("wifi_halow_80211ah", "spur comb", 30.0, (0, 1, 2)), ("wifi_halow_80211ah", "chirp", 30.0, (0, 1)), ("wifi_halow_80211ah", "tone", 30.0, (0, 1)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)

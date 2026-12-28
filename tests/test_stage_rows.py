@@ -127,7 +127,7 @@ WAVE_3J_V = ["dji_droneid_ocusync", "dji_lightbridge_link", "dji_lightbridge_upl
 WAVE_3J_D = ["dji_droneid_ocusync", "drone_wifi_link", "remote_id_astm_f3411", "remote_id_wifi", "wfb_broadcast_video"]
 LAND_MOBILE = ["ais", "aprs_ax25_1200", "dstar", "lmr_analog_nbfm", "mdc1200", "p25_phase1_lsm", "ysf_c4fm", "vhf_dsc_ch70", "packet_9600_g3ruh"]       # wave 3E, both stages
 NATIVE_VERIFY = sorted(["atsc3_tv", "atsc_tv"] + BLUETOOTH + ["cv2x_pc5", "lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V
-                       + ["ism900_fhss_beacon_a"] + WIFI_FRONT_END + NARROWBAND + AVIATION + LAND_MOBILE + WAVE_3G + WAVE_3H + WAVE_3J_V + ["microwave_oven", "uat_978_ground_uplink"] + ["radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "radiosonde_rs41"]
+                       + ["ism900_fhss_beacon_a"] + WIFI_FRONT_END + NARROWBAND + AVIATION + LAND_MOBILE + WAVE_3G + WAVE_3H + WAVE_3J_V + ["microwave_oven", "uat_978_ground_uplink", "wifi_halow_80211ah"] + ["radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "radiosonde_rs41"]
                        + ["iem_ifb_fm_stereo", "wireless_mic_uhf"] + ["sirius_xm", "sirius_xm_terrestrial"])
 NATIVE_DEMOD = sorted(["atsc3_tv"] + BLUETOOTH + ["cv2x_pc5", "lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + ["ism900_fhss_beacon_a"]
                       + WIFI_FRONT_END + NARROWBAND + LAND_MOBILE + WAVE_3G + WAVE_3H + WAVE_3J_D + ["radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "radiosonde_rs41"])

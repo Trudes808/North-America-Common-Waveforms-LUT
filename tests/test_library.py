@@ -47,6 +47,7 @@ ADDED_SINCE_FREEZE = {
     "cell_3450_tdd": "phase 14P (2026-12-23): the carrier of that band, named by its verified SS/PBCH block only (tier C, nr_fr1_dl)",
     "expresslrs_2g4": "wave 3J (2026-12-26): ExpressLRS radio control, LoRa of 812.5 kHz on its 1 MHz raster",
     "cv2x_pc5": "burst of 2026-12-27: the LTE-V2X sidelink in 5895-5925 MHz, a band no record covered",
+    "wifi_halow": "2026-12-27: IEEE 802.11ah in 902-928 MHz, named by its verified PPDUs or a frame check only (tier C)",
 }
 # no waveform: pipeline.artefacts names the first two, pipeline.images the third, pipeline.leftovers the fourth
 ARTEFACTS = {"receiver_clock_line": "receiver_artifact", "receiver_image": "receiver_artifact", "clock_interference": "unintentional_emitter", "pulses_3450": "unknown"}

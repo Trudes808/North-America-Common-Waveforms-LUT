@@ -444,7 +444,7 @@ def labels(a) -> None:
 # ------------------------------------------------------------------------------------------------ real pieces
 # Where a waveform can be, beyond the bands its records name: the bands of every waveform of its family, and what is allocated to the service in the US.
 FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_beacons_trackers", "bluetooth_le_ext_adv", "nordic_esb_2g4_gfsk", "microwave_oven"}, []),
-            ({w for w in WAVEFORMS if w.startswith("wifi_")}, [(2400e6, 2500e6), (5150e6, 5895e6), (5925e6, 7125e6)]),
+            ({w for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_halow_80211ah"}, [(2400e6, 2500e6), (5150e6, 5895e6), (5925e6, 7125e6)]),
             ({"dji_ocusync_link", "dji_ocusync_uplink", "dji_droneid_ocusync", "dji_lightbridge_link", "dji_lightbridge_uplink", "drone_wifi_link", "remote_id_wifi", "wfb_broadcast_video", "remote_id_astm_f3411",
               "expresslrs_2g4"}, [(2400e6, 2500e6), (5725e6, 5850e6)]),
             ({"expresslrs_900"}, [(902e6, 928e6)]),
@@ -466,7 +466,7 @@ RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "atsc3_tv
           "lte_downlink": 100e3, "nr_fr1_dl": 1.44e6, "lora_us915": 200e3, "ism900_fhss_beacon_a": 361.816e3, "wisun_sun_fsk_900": 200e3, "landis_gyr_gridstream_900": 100e3, "uhf_rfid_gen2_reader_900": 500e3, "nordic_esb_2g4_gfsk": 1e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 10e6, "neptune_r900": 131.072e3, "zwave_lr_912": 8e6, "mode_s_adsb_1090": 1e6, "uat_978": 1e6,
           "dji_ocusync_link": 2e6, "dji_ocusync_uplink": 2e6, "dji_droneid_ocusync": 15e6, "dji_lightbridge_link": 10e6, "dji_lightbridge_uplink": 1e6, "drone_wifi_link": 20e6, "remote_id_wifi": 20e6,
           "wfb_broadcast_video": 20e6, "remote_id_astm_f3411": 2e6, "expresslrs_2g4": 1e6, "expresslrs_900": 0.6e6,
-          "wifi_80211b_dsss": 5e6, **{w: 20e6 for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_80211b_dsss"}}
+          "wifi_80211b_dsss": 5e6, **{w: 20e6 for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_80211b_dsss"}, "wifi_halow_80211ah": 2e6}
 RASTER["meteor_m_lrpt"] = 800e3
 MARGIN = 2e6
 

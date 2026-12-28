@@ -577,9 +577,9 @@ waveforms:
       spectral_marks: ["10x down-clocked 802.11ac numerology: 31.25 kHz tones, 32 us useful symbol"]
       emission_designator: null
     verify:
-      sync: [{name: "S1G STF", value_hex: null, bits: null, as_symbols: "two 40 us symbols on every 4th subcarrier, no GI (80 us)", position: "PPDU start", period_ms: null}, {name: "SIG / SIG-A", value_hex: null, bits: 48, as_symbols: "2 BPSK symbols, K=7 rate 1/2, CRC-4 + 6 tail, pilots +-7, +-21", position: "after LTF1", period_ms: null}]
+      sync: [{name: "S1G STF", value_hex: null, bits: null, as_symbols: "two 40 us symbols on every 4th subcarrier, no GI (80 us)", position: "PPDU start", period_ms: null}, {name: "SIG / SIG-A", value_hex: null, bits: 48, as_symbols: "2 symbols on 48 + 4 tones, K=7 rate 1/2, CRC-4 (x^4+x+1, preset ones, complemented) + 6 tail, pilots +-7, +-21; S1G_SHORT: QBPSK, QBPSK; S1G_LONG: QBPSK, BPSK", position: "after LTF1", period_ms: null}]
       matched_filter: "None (OFDM)."
-      known_structure: ["S1G_SHORT (>= 2 MHz): STF, LTF1 (double CP), SIG, LTF2..N, data", "S1G_LONG: adds D-STF, D-LTF, SIG-B (MU / beamformed)", "S1G_1M: 1 MHz format with longer (repeated) preamble", "scrambler = 802.11a LFSR"]
+      known_structure: ["S1G_SHORT (>= 2 MHz): STF, LTF1 (double CP), SIG, LTF2..N, data", "S1G_LONG: adds D-STF, D-LTF, SIG-B (MU / beamformed)", "S1G_1M: 26 tones (+-13), STF 160 us, LTF1 160 us (four symbols), SIG 6 BPSK symbols of 36 bits (rate 1/2, every 12 coded bits sent twice), 560 us preamble", "scrambler = 802.11a LFSR", "SERVICE field of 8 bits; the six tail bits end the last DATA symbol"]
       measurable: ["CP autocorrelation at Tu = 32 us", "56 tones in 2 MHz", "1/2/4/8/16 MHz occupied widths on the 0.5 MHz raster"]
     demod:
       chain: "as wifi_ofdm_80211ag scaled by 1/10 (2 MSps per 2 MHz) -> SIG (CRC-4) -> BCC/LDPC -> A-MPDU -> MAC (S1G beacon / short frames)"
@@ -594,7 +594,8 @@ waveforms:
       - {url: "https://destevez.net/2025/01/decoding-ieee-802-11ah/", supports: "31.25 kHz SCS, 32 us useful symbol, 40 / 36 us symbols, 56 occupied subcarriers, STF 2 symbols 80 us, SIG 48 bits BPSK K=7 with CRC-4, S1G_SHORT/LONG/1M formats, 802.11a scrambler, a HaLow baby monitor (FCC ID 2AG7C-BABY1M)"}
       - {url: "https://en.wikipedia.org/wiki/IEEE_802.11ah (raw wikitext)", supports: "26 channels in 902-928 MHz, 1-16 MHz widths, up to 433 Mbps"}
       - {url: "https://raw.githubusercontent.com/torvalds/linux/master/net/wireless/util.c", supports: "S1G centre = 902000 kHz + 500 kHz x channel"}
-    unverified: ["MCS 10 definition", "1 MHz FFT size 32", "prevalence estimate"]
+      - {url: "https://mentor.ieee.org/802.11/dcn/13/11-13-0500-00-00ah-proposed-tgah-draft-amendment.pdf", supports: "P802.11ah/D0.1 clause 24 (23 in the published standard): the three formats, STF / LTF sequences at 1 MHz (32-point FFT), SIG tables, CRC-4 with an example, MCS 10 = MCS 0 with each symbol's 12 coded bits repeated XOR a mask, interleaver at 1 MHz, travelling pilots"}
+    unverified: ["prevalence estimate", "order of the last two flags of the 1 MHz SIG (B24 travelling pilots, B25 NDP: by analogy with the published 2 MHz SIG)"]
     notes: "Cross-reference for the sub-GHz researcher (902-928 MHz): this record carries the PHY detail."
 
   # ======================================================================================== IEEE 802.15.4 family

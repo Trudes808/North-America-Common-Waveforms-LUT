@@ -52,3 +52,4 @@ Commit trailer: `Claude Code` (this session's own attribution rule), not the lin
 | `burst-ctcss-dcs` | `fc51ce6` | `waveforms:` of `amateur_2m.yaml`, `amateur_70cm.yaml`: both kept; `nbfm.py` merged by itself (`grow_s` and `sub`) | TESTS:burst-ctcss-dcs |
 | `burst-wireless-mic` | `33a90c7` | emitters, live_emitters, test_narrowband_rows, test_stage_rows: lists, both kept | TESTS:burst-wireless-mic |
 | `burst-sdars` | `6fc12bd` | lists: both kept; `UNVERIFIED.md`: ours, regenerated at the end | TESTS:burst-sdars |
+| `burst-halow` | `8538640` | test_negative_sets, test_stage_rows, audit_false_positives: lists, both kept | TESTS:burst-halow |

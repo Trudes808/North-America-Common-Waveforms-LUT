@@ -223,3 +223,17 @@ def test_real_channel_36_capture():
         for m in r.mpdus:
             s.add(m, r.kind)
     assert s.n >= 100 and "eduroam" in s.ssids and s.awdl.get("awdl_mif", 0) >= 5
+
+
+def test_ht_data_pilots_turn_by_a_place_a_symbol():
+    """802.11-2020 19.3.11.10: in DATA symbol n pilot j has base value (n + j) mod 4 of (1, 1, 1, -1); received HT frames have them so (docs/dev/reports/2026-12-27_burst-halow.md, section 9). Transmitter
+    and receiver are held to it apart, so that they cannot agree on something else."""
+    from nacw.core.seq import wifi as wseq
+    p = np.asarray(wseq.PILOT_POLARITY)
+    want = [[1, 1, 1, -1], [1, 1, -1, 1], [1, -1, 1, 1], [-1, 1, 1, 1], [1, 1, 1, -1]]
+    assert np.array_equal(wseq.pilots(5, first=3, rotate=True), np.array(want) * p[3:8, None])
+    assert np.array_equal(wseq.pilots(5, first=3), np.array([want[0]] * 5) * p[3:8, None])           # non-HT and the SIG fields: held still
+    x = tx.ht_ppdu(bytes(range(60)), 0)
+    for n in range(4):
+        X = np.fft.fft(x[720 + 80 * n + 16: 720 + 80 * n + 80])[[-21, -7, 7, 21]]
+        assert np.allclose(X, np.array(want[n]) * p[3 + n], atol=1e-4)
