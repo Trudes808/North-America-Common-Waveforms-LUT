@@ -200,3 +200,10 @@ def test_received_frames_are_words_of_the_code():
     got = s3.check(a[:, 4:] ^ ccsds.randomiser())                     # (the file has the randomiser taken off)
     assert all(g[0] == 4 for g in got) and {g[3] for g in got} == {None, 1} and {g[4] for g in got} == {None, 0}
     assert 0.4 < np.mean([g[2] == 4 for g in got]) < 0.55             # frames of zeros
+
+
+def test_a_long_look_is_read_in_pieces_and_each_frame_counted_once():
+    v, d, lvl = run(emission(piece(np.random.default_rng(11), 3.0, 6.0, True, drift=-45.0, f=2000.0)))
+    assert lvl == Level.CONFIRMED and 25 <= d.fields["frames"] <= 26 and d.fields["frames_ok"] == d.fields["frames"], (v.evidence, d.evidence)
+    t = np.array([e.t0 for e in d.events])
+    assert np.allclose(np.diff(t), 8192 / 72e3, atol=1e-3) and s2.pieces(int(3 * 3e5), 3e5)[0][-1] + int(0.4 * 3e5) == int(3 * 3e5)

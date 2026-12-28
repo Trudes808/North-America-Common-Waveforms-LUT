@@ -45,6 +45,8 @@ LIKE = 0.3                          # correlation of an axis with itself or the 
 OTHER_CLOCK = 4.0                   # 15 ms of the downlink at 2 dB stay below 3.3, 20 ms below 2.0; the same frames at 57.6 to 80 thousand symbols/s that pass the code reach 9.6 and more
 CLOCK = 300e-6
 FRAME_BITS = 8 * ccsds.FRAME
+PIECE_S, STEP_S = 0.4, 0.28         # a longer look is read in pieces, each at its own carrier (it drifts by 45 Hz a second) and clock; every frame lies whole in one
+ROWS = 32
 MARKER_ERRORS = 2                   # of 32 bits
 FEW_ERRORS = 0.05                   # coded bits wrong below which the decoder reads without error
 
@@ -91,6 +93,15 @@ def markers(bits) -> tuple:
                 if len(at) > len(best[1]):
                     best = ((p, sense, diff), at)
     return best
+
+
+def pieces(n: int, fs: float) -> tuple:
+    """(first samples, length) of the pieces that n samples are read in."""
+    size, step = int(PIECE_S * fs), int(STEP_S * fs)
+    if n <= 1.25 * size:
+        return [0], n
+    m = -(-(n - size) // step)
+    return [min(k * step, n - size) for k in range(m + 1)], size
 
 
 def search(X, fs: float) -> list:
@@ -150,7 +161,24 @@ class MeteorLrptVerifier(Verifier):
         return self._many(iq[None, :], fs)[0]
 
     def _many(self, X, fs):
-        return [self._one(best, read) for best, read in search(X, fs)]
+        starts, size = pieces(X.shape[1], fs)
+        if len(starts) == 1:
+            return [self._whole([(0.0, self._one(*r))]) for r in search(X, fs)]
+        rows = xp_of(X).concatenate([X[:, s: s + size] for s in starts])
+        got = []
+        for a in range(0, rows.shape[0], ROWS):                              # (memory: a row is read at 8 samples a symbol, twice)
+            got += [self._one(*r) for r in search(rows[a: a + ROWS], fs)]
+        B = X.shape[0]
+        return [self._whole([(s / fs, got[i * B + r]) for i, s in enumerate(starts)]) for r in range(B)]
+
+    def _whole(self, parts):
+        """One result from those of the pieces: the best one's, its bound paid for the choice; every piece that stands on its own goes on to stage 3."""
+        good = [(t, r) for t, r in parts if r.verified]
+        t, best = min(good or parts, key=lambda q: 0.0 if q[1].log10_pfa is None else q[1].log10_pfa)
+        lp = None if best.log10_pfa is None else min(0.0, best.log10_pfa + math.log10(len(parts)))
+        h = {"_pieces": [(u, r.handoff) for u, r in good]} if good else {}
+        said = best.evidence + (f"; {len(good)} of {len(parts)} pieces of {PIECE_S:g} s" if len(parts) > 1 else "")
+        return self.result(lp, score=best.score, evidence=said, measurements=dict(best.measurements), handoff=h)
 
     def _one(self, best, read):
         good, turned, n, mode, a, b, late, f0, clock, other = best

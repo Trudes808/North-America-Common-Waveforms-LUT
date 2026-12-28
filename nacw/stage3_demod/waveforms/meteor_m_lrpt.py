@@ -28,6 +28,7 @@ from ..base import Demodulator, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 DIFFERENT = 12                      # values among the 32 check symbols of a word that counts
+RATE = s2.RATE
 STARTS = 4.0 * s2.FRAME_BITS * s2.HYPOTHESES
 BITS = tuple(decode_bits(255, 223, 8, e) for e in range(17))
 
@@ -92,27 +93,36 @@ class MeteorLrpt(Demodulator):
     def demod_iq(self, iq, fs, fc, ver=None):
         t0 = time.time()
         h = usable_handoff(ver, fc, fs)
-        h = h if h is not None and "_bits" in h else s2.VERIFIER.verify_iq(iq, fs, fc).handoff
+        h = h if h is not None and "_pieces" in h else s2.VERIFIER.verify_iq(iq, fs, fc).handoff
         d = DemodResult(WAVEFORM_ID, attempted=True)
-        d.events, d.search = [], {"starts": STARTS}
-        grid = h.get("_grid")
-        if grid is None:
-            d.evidence = "no sync marker in the look" if "_bits" in h else "no signal with this code"
+        d.events, d.search = [], {"starts": STARTS * len(s2.pieces(len(iq), fs)[0])}
+        parts = h.get("_pieces", [])
+        got: dict = {}                                                          # start in seconds -> (what was measured, differential, what check() says)
+        for t, p in parts:
+            if p["_grid"] is None:
+                continue
+            first, sent = frames(p["_bits"], p["_grid"])
+            m = p["_measured"]
+            for k, g in zip(first.tolist(), check(sent) if len(first) else []):
+                a = max(t + k / RATE, 0.0)
+                near = next((q for q in got if abs(q - a) < 0.01), None)        # the same frame in the next piece
+                if near is None or g[1] > got[near][2][1]:
+                    got.pop(near, None)
+                    got[a] = (m, bool(p["_grid"][2]), g)
+        if not got:
+            d.evidence = "no whole frame in the look" if parts else "no signal with this code"
             d.seconds = time.time() - t0
             return d
-        m = h["_measured"]
-        first, sent = frames(h["_bits"], grid)
-        got = check(sent) if len(first) else []
-        rate = m["symbol_rate_hz"]
-        for k, (right, bits, _, _, _) in zip(first.tolist(), got):
-            if bits:
-                a = max(k / rate, 0.0)
-                d.events.append(span_event(a, min(a + s2.FRAME_BITS / rate, len(iq) / fs), fc + m["carrier_offset_hz"], s2.OCCUPIED_HZ, "frame", bits=float(bits)))
+        for a in sorted(got):
+            m, _, g = got[a]
+            if g[1]:
+                d.events.append(span_event(a, min(a + s2.FRAME_BITS / RATE, len(iq) / fs), fc + m["carrier_offset_hz"], s2.OCCUPIED_HZ, "frame", bits=float(g[1])))
         d.n_ok, d.n_tried = len(d.events), len(got)
         d.integrity_bits, d.ok, d.weak = self.check_events(d.events, d.search)
-        d.fields = {"frames": len(got), "frames_ok": d.n_ok, "frames_of_zeros": sum(right == 4 and nothing == 4 for right, _, nothing, _, _ in got), "modulation": m["modulation"],
-                    "differential": bool(grid[2]), "symbol_rate_hz": rate}
-        ids = Counter(s for _, _, _, v, s in got if v == 1)                    # version 01: the VCDU
+        m, diff, _ = max(got.values(), key=lambda v: v[2][1])
+        d.fields = {"frames": len(got), "frames_ok": d.n_ok, "frames_of_zeros": sum(g[0] == 4 and g[2] == 4 for _, _, g in got.values()), "modulation": m["modulation"], "differential": diff,
+                    "symbol_rate_hz": m["symbol_rate_hz"]}
+        ids = Counter(g[4] for _, _, g in got.values() if g[3] == 1)            # version 01: the VCDU
         if ids:
             s, n = ids.most_common(1)[0]
             if 2 * n > sum(ids.values()):
