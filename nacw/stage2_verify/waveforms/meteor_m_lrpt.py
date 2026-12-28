@@ -93,6 +93,28 @@ def markers(bits) -> tuple:
     return best
 
 
+def search(X, fs: float) -> list:
+    """Per row of X (B, N): (its best reading: equations right, whether the sense is turned, their number, modulation, axis of c1, of c2, pairing, carrier in Hz, clock over the nominal one,
+    the clock's line elsewhere), {modulation: (soft values in phase, in quadrature)}."""
+    xp = xp_of(X)
+    B = X.shape[0]
+    copies, sps, f0 = cqpsk.front(X, fs, RATE, ROLL, REACH_HZ)
+    tried: list = [[] for _ in range(B)]
+    read = {}
+    for mode, y, f in zip(("QPSK", "OQPSK"), copies, f0):
+        I, Q, k = cqpsk.symbols(y, sps, mode == "OQPSK")
+        read[mode] = (I, Q)
+        k, other = to_host(k), to_host(cqpsk.elsewhere(y, sps, RATE, mode == "OQPSK"))
+        hard = ((I < 0).astype(xp.uint8), (Q < 0).astype(xp.uint8))
+        for a, b, late in WAYS[mode]:
+            pair = (hard[0][:, 1:], hard[1][:, :-1]) if late else hard
+            v = ccsds.parity(pair[a], pair[b])
+            n = int(v.shape[1])
+            for r, g in enumerate(to_host(v.sum(axis=1, dtype=xp.int64)).tolist()):
+                tried[r].append((max(g, n - g), g < n - g, n, mode, a, b, late, float(f[r]), float(k[r]), float(other[r])))
+    return [(max(t, key=lambda q: q[0] / q[2]), {m: (x[0][r], x[1][r]) for m, x in read.items()}) for r, t in enumerate(tried)]
+
+
 class MeteorLrptVerifier(Verifier):
     """The convolutional code in every symbol, the marker once a frame."""
 
@@ -128,23 +150,7 @@ class MeteorLrptVerifier(Verifier):
         return self._many(iq[None, :], fs)[0]
 
     def _many(self, X, fs):
-        xp = xp_of(X)
-        B = X.shape[0]
-        copies, sps, f0 = cqpsk.front(X, fs, RATE, ROLL, REACH_HZ)
-        tried: list = [[] for _ in range(B)]
-        read = {}
-        for mode, y, f in zip(("QPSK", "OQPSK"), copies, f0):
-            I, Q, k = cqpsk.symbols(y, sps, mode == "OQPSK")
-            read[mode] = (I, Q)
-            k, other = to_host(k), to_host(cqpsk.elsewhere(y, sps, RATE, mode == "OQPSK"))
-            hard = ((I < 0).astype(xp.uint8), (Q < 0).astype(xp.uint8))
-            for a, b, late in WAYS[mode]:
-                pair = (hard[0][:, 1:], hard[1][:, :-1]) if late else hard
-                v = ccsds.parity(pair[a], pair[b])
-                n = int(v.shape[1])
-                for r, g in enumerate(to_host(v.sum(axis=1, dtype=xp.int64)).tolist()):
-                    tried[r].append((max(g, n - g), g < n - g, n, mode, a, b, late, float(f[r]), float(k[r]), float(other[r])))
-        return [self._one(max(t, key=lambda q: q[0] / q[2]), {m: (x[0][r], x[1][r]) for m, x in read.items()}) for r, t in enumerate(tried)]
+        return [self._one(best, read) for best, read in search(X, fs)]
 
     def _one(self, best, read):
         good, turned, n, mode, a, b, late, f0, clock, other = best

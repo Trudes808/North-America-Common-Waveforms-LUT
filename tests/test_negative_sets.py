@@ -213,6 +213,9 @@ FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81
                ("landis_gyr_gridstream_900", "flex", (0, 1)), ("flex", "landis_gyr_gridstream_900", (0, 1)),
                ("uhf_rfid_gen2_reader_900", "itron_ert", (0, 1, 2)), ("itron_ert", "uhf_rfid_gen2_reader_900", (0, 1, 2)), ("uhf_rfid_gen2_reader_900", "lora_us915", (0,)), ("lora_us915", "uhf_rfid_gen2_reader_900", (0, 1)), ("uhf_rfid_gen2_reader_900", "landis_gyr_gridstream_900", (0,)),
                ("landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", (0, 1)), ("zwave_908", "uhf_rfid_gen2_reader_900", (0,)), ("wisun_sun_fsk_900", "uhf_rfid_gen2_reader_900", (0,)), ("ism900_fhss_beacon_a", "uhf_rfid_gen2_reader_900", (0,)), ("ssr_mode_ac_reply_1090", "uhf_rfid_gen2_reader_900", (0, 1)), ("dme", "uhf_rfid_gen2_reader_900", (0,))]
+# Meteor-M LRPT: what lies beside 137-138 MHz, both ways
+FAMILY_FAST += [p for w in ("noaa_weather_radio", "lmr_analog_nbfm", "air_band_voice", "acars_vhf", "vdl2_136975", "ais") for p in (("meteor_m_lrpt", w, (0, 1)), (w, "meteor_m_lrpt", (0, 1)))]
+HARD_FAST += [("meteor_m_lrpt", k, 30.0, (0, 1, 2)) for k in ("tone", "constant", "QPSK", "pi/4-DQPSK", "GFSK", "OFDM", "analogue FM", "periodic noise", "zeros")]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 
