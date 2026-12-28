@@ -90,6 +90,19 @@ To be re-pinned, by reading the branches (no run behind it unless a failing test
 - the synthetic set: 300 captures now, 297 in the pins (three `synth_vhf_satellite_137+meteor_m_lrpt_*` missing); `decode_attempts` of rows in `marine_vhf` (`vhf_dsc_ch70`), `amateur_2m` and `amateur_70cm` (`lmr_analog_nbfm`, `packet_9600_g3ruh`), `ism_900_generic` (`neptune_r900`, `itron_idm`, `zwave_lr_912`), `ism_433` (`sensor_telemetry_433`, may rise to verified), and other records that gained ids; `wifi_5g` rows may tie with `lte_laa_b46`, `dsrc_80211p`
 - `real_regions_ladder.csv`: the joined cells; five rows of the 100 MSps 2.4 GHz look that name HT (`burst-halow`'s pilots); rows of the 900 MHz looks (three ids more in what was tried)
 
+## Whole fast suite, NumPy
+
+| tree | result |
+|---|---|
+| after wave 3J and its extents, `0090739` | 3,410 passed, 479 skipped, 0 failed |
+| after the sixth burst merge, `bfb10fc` | 3,945 passed, 531 skipped, 1 failed (native list) |
+| after the twelfth, `d995b09` | 4,436 passed, 562 skipped, 1 failed (native list) |
+| after the last, before the repairs below | 4,959 passed, 573 skipped, 2 failed (`test_every_how_has_a_basis`, `test_every_registered_stage_is_guarded`, both from `burst-sdars`) |
+| **the head's code, `4c18a57`** (repairs and `main` in; only this log changed after it) | **4961 passed, 573 skipped, 15663 deselected, 14 warnings in 4046.48s (1:07:26)** |
+
+For comparison `main` `41b92a3`: 3,049 passed, 426 skipped. 99 waveform ids are registered. No pinned test of the fast suite fails; the pins of the slow and data tests were not run. The three wall-clock tests known as unreliable passed in every run.
+The suite takes 51 to 90 minutes on one core now; the longest single test is 179 s, and `galileo_e1_os` alone costs 104 s in the noise cases.
+
 ## Edits beyond a merge
 
 Each is a commit of its own. The last two repair something a branch had left, which its agent could not see because the whole fast suite was not run during the burst.
