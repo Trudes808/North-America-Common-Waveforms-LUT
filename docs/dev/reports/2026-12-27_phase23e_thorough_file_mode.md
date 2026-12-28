@@ -2,7 +2,9 @@
 
 Branch `phase23e-thorough` from the head of phase 21T (`3106819`). Scratch: `<scratchpad>/p23e/`.
 
-## 1. Design (written before any code)
+<!--RESULTS-->
+
+## 1. Design (1.1 to 1.5 written before any code; where the build differs, section 3 says so)
 
 `nacw classify --thorough [--time-budget S]`. Without the option nothing changes: no output file differs by a byte.
 
