@@ -370,3 +370,42 @@ def test_the_caps_on_tracks_stay_in_those_bands():
     """No cap holds a track back in this mode; in the bands of the table the default's does."""
     f = [100e6, 3500e6, 3501e6, 101e6, 1300e6, 102e6]
     assert limits.within(f, 2) == f[:2] and limits.within(f, 2, lambda x: not limits.touches(x, x + 1e4)) == [100e6, 3500e6, 101e6, 102e6]
+
+
+# ------------------------------------------------------------------------------------------------ the ids of the integrated tree
+def test_an_id_that_cannot_verify_is_not_asked(library):
+    """ExpressLRS stops at a best guess by design: whatever its test says names nothing, so it is no question (and no share of the price) of the comb."""
+    plan = th.Plan(Band(915e6, 30e6), library, [box(910e6, 916e6)], asks.Notes())
+    assert "expresslrs_900" not in plan.main and "expresslrs_900" not in plan.riders and "expresslrs_900" in plan.guesses and "lora_us915" in plan.main
+    assert all(waveform_ceiling(w) >= Level.VERIFIED for w in [*plan.main, *plan.riders])
+
+
+def test_every_built_id_has_a_way_in(library):
+    """Each of the ids is the comb's in some band of its records, or the emitter search's (stations and cells, what rides on them), or cannot verify."""
+    left = set()
+    for w in registry.available("verify"):
+        es = [e for e in library["entries"] if w in [*(e.get("waveforms") or []), *(e.get("coexist") or [])]]
+        lo, hi = es[0]["freq_ranges_hz"][0]
+        plan = th.Plan(Band(0.5 * (lo + hi), max(1.5 * (hi - lo), 60e6)), library, [], asks.Notes())
+        if not (w in plan.main or w in plan.riders or w in th.ON_CARRIERS or w in plan.guesses):
+            left.add(w)
+    assert not left
+
+
+def test_what_the_emitter_search_went_through_is_not_asked_again(library):
+    """Signals under the noise are asked on their channel by the emitter search, box or no box, and explain no box; a hopper all of whose channels it searched is not asked beside them."""
+    notes = asks.Notes()
+    plan = th.Plan(Band(1575e6, 20e6), library, [box(1570e6, 1580e6)], notes)
+    assert [(a.f, a.boxes, a.known) for a in plan.asks("gps_l1_ca", [0])] == [(1575.42e6, [], True)]
+    notes.add("gps_l1_ca", None, [1575.42e6], 2e6)
+    assert plan.asks("gps_l1_ca", [0]) == []
+    notes.add("neptune_r900", None, [911e6], 131e3)
+    assert th.Plan(Band(915e6, 30e6), library, [box(912e6, 912.1e6)], notes).asks("neptune_r900", [0]) == []
+
+
+def test_known_places_are_asked_without_a_box(library):
+    plan = th.Plan(Band(113e6, 20e6), library, [], asks.Notes())
+    got = plan.asks("vor", [])
+    assert len(got) == 160 and all(a.known and not a.boxes for a in got)
+    th.charge(got)
+    assert {a.looks for a in got} == {th.ROUNDS * 160}
