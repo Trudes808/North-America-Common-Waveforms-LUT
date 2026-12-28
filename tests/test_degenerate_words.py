@@ -76,7 +76,6 @@ DEFECTS = {
     ("dect", "one frame repeated"): COPIES.format(16), ("dmr", "one frame repeated"): COPIES.format("12 + 3"), ("hd_radio_fm", "one frame repeated"): COPIES.format(12),
     ("pocsag", "one frame repeated"): COPIES.format(11),
     ("wifi_ht_80211n", "one frame repeated"): COPIES.format(8), ("wifi_vht_80211ac", "one frame repeated"): COPIES.format(8),
-    ("wifi_he_80211ax", "one frame repeated"): COPIES.format(4), ("wifi_eht_80211be", "one frame repeated"): COPIES.format(4),
 }
 MARGINAL = {("atsc3_tv", "frames of one byte")}      # near the line: another engine's rounding may take it below
 
