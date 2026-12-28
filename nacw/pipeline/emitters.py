@@ -70,12 +70,14 @@ PULSED = {"mode_s_adsb_1090": (1090e6,), "ssr_mode_ac_reply_1090": (1090e6,), "s
 PULSED["landis_gyr_gridstream_900"] = tuple(902.1e6 + 100e3 * k for k in range(259))      # no pulses: frames of 10 to 100 ms on hop channels, each channel seldom (wave 3G)
 PULSED["uhf_rfid_gen2_reader_900"] = tuple(902.75e6 + 500e3 * k for k in range(50))       # a reader stays up to 0.4 s on a channel: any box over it will do
 UNBOXED = {"landis_gyr_gridstream_900"}      # ... and often no box is drawn on one: every channel is searched once the look has any box in the band
+BURIED = {"gps_l1_ca": (1575.42e6, 12.0)}      # under the noise: no box is ever theirs, so they are asked for whenever the look holds the channel, and they explain no box (centre, seconds stage 3 can use)
+BURIED_SAMPLES = 1 << 30       # ... and at most so many samples are read for stage 3 (2 s at 500 MSps)
 PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
 ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
 BAND = {"fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
         "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3,
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "mode_s_adsb_1090": 2.6e6,
-        "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3}
+        "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3, "gps_l1_ca": 2.046e6}
 CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6, "atsc3_tv": 5.8e6}      # the box width handed to the stages (else BAND)
 FM_PEAK_DB = 0.0              # an FM channel is searched where it is no weaker than both neighbours 200 kHz away
 FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger may be that station's, in its skirts: the programmes decide
@@ -411,6 +413,40 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
     return out
 
 
+def _buried(capiq, library: dict) -> list[Emitter]:
+    """The waveforms of BURIED on their own channel, wherever the look is tuned as long as it holds it. The verifier reads the first `search_s` of the recording; what it finds is read on
+    for as long as stage 3 has use for."""
+    out = []
+    for w, (f, most_s) in BURIED.items():
+        ver, dem = registry.verifier(w), registry.demodulator(w)
+        entry = next((e for e in library["entries"] if w in (e.get("waveforms") or [])), None)
+        if entry is None or abs(f - capiq.fc) + 0.5 * ver.bandwidth_hz > 0.49 * capiq.rate:
+            continue
+        long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
+        dur, device = long.n / long.rate, stage_engine.current_engine() == "device"
+        if dur < ver.min_duration_s:
+            continue
+        with blas_threads(1), stage_engine.stage_scope():
+            ch = long.channelizer(None if long.backend in ("numpy", "cupy") else np)
+
+            def ask(stage, seconds, v=None):
+                y, fs, t = ch.extract_many([(f, ver.bandwidth_hz, ver.oversample, 0.0, min(dur, seconds))])[0]
+                y = y if device else to_host(y)
+                r = stage.run_rows([y], fs, [StageRow(None, f, float(t or 0.0), len(y), ver=v)])[0]
+                r.attempted = True
+                if v is None:
+                    r.handoff.update(fc_hz=f, fs_hz=fs)
+                else:
+                    r.fields.setdefault("fc_hz", f)
+                return stage.place(r, f, float(t or 0.0), len(y), fs)
+            v = ask(ver, ver.search_s)
+            d = ask(dem, max(ver.search_s, min(most_s, BURIED_SAMPLES / long.rate)), v) if v.verified else None
+        e = _judge(w, v, d, 1, entry, f)
+        if e is not None:
+            out.append(e)
+    return out
+
+
 def _hops_together(w: str, hops: list[Emitter]) -> None:
     """A hopper seldom sends twice on a channel, and one frame may not be enough for "confirmed": the checks of all the channels it verified on are judged together (the
     demodulator's `frames_together`: frames of different content that agree on what they share), the channels searched paid for once, and the channels whose frames took part
@@ -704,7 +740,7 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
     (module docstring). Results of the traffic waveforms (P25, DMR, paging) are added to `pool`, so that each box over
     them is labelled or listed as containing them from its own events (pipeline.boxes)."""
     entries = {e["id"]: e for e in library["entries"]}
-    known = ladder_emitters(tracks, rows, entries)
+    known = ladder_emitters(tracks, rows, entries) + _buried(capiq, library)
     if not tracks:
         return known, None
     obs_s = sum(b - a for a, b in observed) if observed else tracks[0].n_frames_total * tracks[0].regions[0].frame_s
@@ -876,7 +912,7 @@ def explain(sp: Spectrum, emitters: list[Emitter], lo: float, hi: float, col_hz:
     record does. `stations`: always-on emitters need not fill it (a track merged over the FM band is its stations'; what each of its boxes
     is, keep_inside decides)."""
     best = None
-    for (lab, eid), es in _by_record([e for e in emitters if makes(sp, e, lo, hi)], lo, hi).items():
+    for (lab, eid), es in _by_record([e for e in emitters if e.waveform not in BURIED and makes(sp, e, lo, hi)], lo, hi).items():
         for lv in (Level.CONFIRMED, Level.VERIFIED):
             at = [e for e in es if e.level >= lv]
             sh = sp.share(lo, hi, [(e.f_lo, e.f_hi) for e in at]) if at else 0.0

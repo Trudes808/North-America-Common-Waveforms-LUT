@@ -18,6 +18,7 @@ descriptor:
   envelope: gaussian
   symbol_rate_hz: [{value: 1.023e6, tol: 0.02, note: C/A chip rate (not measurable below the floor)}]
 requires: [channels, bandwidth, temporal]
+waveforms: [gps_l1_ca]                 # found by code correlation under the noise, without a box (pipeline.emitters BURIED); a box here is something else
 notes: Listed so sweeps can include a known-empty look; any energy here is interference or a repeater.
 
 sweep: {default: false, antenna_group: high, centers_hz: [1575.42e6], rates_hz: [10.0e6], gain_start_db: 60}

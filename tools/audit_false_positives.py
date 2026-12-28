@@ -175,7 +175,8 @@ SYMBOL_RATE = {"atsc_tv": 10.762238e6, "bluetooth_le": 1e6, "ble_beacons_tracker
                "mdc1200": 1200.0, "lmr_analog_nbfm": 2400.0, "p25_phase2_tdma_outbound": 6000.0,
                "zwave_908": (19200.0, 40000.0, 100000.0), "wisun_sun_fsk_900": (50e3, 100e3, 150e3, 200e3, 300e3), "landis_gyr_gridstream_900": (9600.0, 19200.0, 38400.0), "uhf_rfid_gen2_reader_900": (40e3, 80e3, 160e3),
                "acars_vhf": 2400.0, "air_band_voice": 2400.0, "vdl2_136975": 10500.0, "uat_978_ground_uplink": 1.041667e6, "ssr_mode_ac_reply_1090": (1 / 1.45e-6, 2 / 1.45e-6),
-               "ssr_interrogation_1030": (4e6, 1.25e6), "dme": (1 / 3.5e-6, 1 / 12e-6)}
+               "ssr_interrogation_1030": (4e6, 1.25e6), "dme": (1 / 3.5e-6, 1 / 12e-6),
+               "gps_l1_ca": 1.023e6}
 
 
 def _own(table: dict, target: str, default: float, rng) -> float:
@@ -448,6 +449,7 @@ FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_bea
 RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 25e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3, "p25_phase1_lsm": 12.5e3, "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 25e3, "mdc1200": 12.5e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "p25_phase2_tdma_outbound": 12.5e3, "flex": 25e3, "pocsag": 25e3,
           "bluetooth_le": 2e6, "ble_beacons_trackers": 2e6, "bluetooth_le_data": 2e6, "bluetooth_classic": 1e6, "dect": 1.728e6, "ieee802154_oqpsk": 5e6,
           "lte_downlink": 100e3, "nr_fr1_dl": 1.44e6, "lora_us915": 200e3, "ism900_fhss_beacon_a": 361.816e3, "wisun_sun_fsk_900": 200e3, "landis_gyr_gridstream_900": 100e3, "uhf_rfid_gen2_reader_900": 500e3, "mode_s_adsb_1090": 1e6, "uat_978": 1e6,
+          "gps_l1_ca": 1e3,
           "wifi_80211b_dsss": 5e6, **{w: 20e6 for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_80211b_dsss"}}
 MARGIN = 2e6
 

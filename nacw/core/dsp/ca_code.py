@@ -110,6 +110,10 @@ def log10_tail(k: np.ndarray, x: np.ndarray) -> np.ndarray:
     return np.where(p > 1e-290, np.log10(np.maximum(p, 1e-300)), np.minimum(far / math.log(10), 0.0))
 
 
+def _power(z):
+    return z.real ** 2 + z.imag ** 2
+
+
 def _levelled(X, xp):
     """Bins of each block over the median of their group, limited."""
     a = xp.abs(X)
@@ -135,23 +139,24 @@ def acquire(x, rate: float, prns: tuple[int, ...], coherent_ms: int, span_hz: fl
     slip = (d / (T * 1e-3)) / L1_HZ + (RATE / rate - 1.0)            # how much faster than its nominal rate the code runs
     P, nd = len(prns), len(d) - 1
     S = xp.zeros((P, 2 * nd, PER_MS), dtype=xp.float32)
-    step = nd if on_gpu(x) else 8
-    kx = xp.asarray(k, dtype=xp.float32)
-    for m in range(M):
-        turn = xp.asarray(slip * m * T, dtype=xp.float32)
-        Z = X[m][idx] * xp.exp(-2j * np.pi * turn[:, None] * kx[None, :]).astype(xp.complex64)
-        for a in range(0, nd, step):
-            z = Z[a: a + step + 1]
-            half = (z[:-1] - z[1:]) * np.float32(math.sqrt(0.5))
-            e0, e1 = (xp.abs(z[:-1]) ** 2) @ C2.T, (xp.abs(half) ** 2) @ C2.T                      # (d, P)
-            c = F.ifft(z[None, :, :] * xp.conj(C)[:, None, :], axis=-1)                             # (P, d+1, code phase)
-            h = c[:, :-1] - c[:, 1:]
-            c = c[:, :-1]
-            g0 = (PER_MS ** 2 / xp.maximum(e0.T, 1e-30)).astype(xp.float32)[:, :, None]
-            g1 = (0.5 * PER_MS ** 2 / xp.maximum(e1.T, 1e-30)).astype(xp.float32)[:, :, None]
-            b = a + z.shape[0] - 1
-            S[:, 2 * a: 2 * b: 2] += (c.real ** 2 + c.imag ** 2) * g0
-            S[:, 2 * a + 1: 2 * b: 2] += (h.real ** 2 + h.imag ** 2) * g1
+    step = nd if on_gpu(x) else 4                                    # (the host: one pass of the transforms stays in its cache)
+    kx, Cc = xp.asarray(k, dtype=xp.float32), xp.conj(C)[:, None, :]
+    for a in range(0, nd, step):
+        b = min(a + step, nd)
+        buf, sq = xp.empty((P, b - a + 1, PER_MS), dtype=xp.complex64), xp.empty((P, b - a, PER_MS), dtype=xp.float32)
+        for m in range(M):
+            turn = xp.asarray(slip[a: b + 1] * m * T, dtype=xp.float32)
+            z = X[m][idx[a: b + 1]] * xp.exp(-2j * np.pi * turn[:, None] * kx[None, :]).astype(xp.complex64)
+            half = z[:-1] - z[1:]
+            e0, e1 = _power(z[:-1]) @ C2.T, _power(half) @ C2.T                                     # (d, P)
+            xp.multiply(z[None, :, :], Cc, out=buf)
+            c = F.ifft(buf, axis=-1, overwrite_x=True)                                              # (P, d + 1, code phase)
+            for at, y, e in ((2 * a, c[:, :-1], e0), (2 * a + 1, c[:, :-1] - c[:, 1:], e1)):
+                g = (PER_MS ** 2 / xp.maximum(e.T, 1e-30)).astype(xp.float32)[:, :, None]
+                xp.multiply(y.real, y.real, out=sq)
+                sq += y.imag * y.imag
+                sq *= g
+                S[:, at: 2 * b: 2] += sq
     var = to_host(S.var(axis=2, dtype=xp.float64).mean(axis=0))                                    # (the mean is M in every row, exactly)
     deg = np.clip(np.floor(M * M / np.maximum(var, 1e-9) * 1.02), 1, M)
     j, top = to_host(S.argmax(axis=2)), to_host(S.max(axis=2)).astype(float)

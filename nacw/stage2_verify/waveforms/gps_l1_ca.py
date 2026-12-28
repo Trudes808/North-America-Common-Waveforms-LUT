@@ -1,13 +1,13 @@
-"""Civil GPS L1 C/A (and SBAS L1, the same code family), signature: one of the family's 71 codes, found by correlation under the noise at 1575.42 MHz.
+"""Civil GPS L1 C/A (and SBAS L1, the same code family), signature: one of the family's codes, found by correlation under the noise at 1575.42 MHz.
 
 Stage-2 verifier (conventions in nacw/stage2_verify/base.py); the arithmetic is nacw/core/dsp/ca_code.py. Sources: IS-GPS-200N 3.3.1.1 (carrier), 3.3.2.3 and Table 3-Ia (codes),
 3.3.2.4 (20 code periods a data bit), 6.3.1 (-158.5 dBW and up); L1 C/A PRN code assignments, January 2026 (SBAS codes).
 
 What is searched
   GPS   PRN 1 to 32, 10 ms coherent (a data bit is 20 ms: every other block at least holds no bit edge), Doppler bins 50 Hz apart
-  SBAS  PRN 120 to 158, 1 ms coherent (its symbols are 2 ms), Doppler bins 500 Hz apart
+  SBAS  the 11 of PRN 120 to 158 in sight of the USA, 1 ms coherent (its symbols are 2 ms), Doppler bins 500 Hz apart
 over +-SPAN_HZ (5 kHz for a satellite and a receiver at rest, the rest for a receiver's clock: 3 ppm) and 2048 code phases; first over 0.1 s, and when nothing is found there over up to
-1 s, the code's drift with the Doppler followed.
+0.3 s, the code's drift with the Doppler followed.
 
 The bound. A cell's tail (ca_code.acquire) times every cell of every look: codes x Doppler bins x code phases. The tail holds for noise of any spectrum, a carrier or
 a comb (no bin weighs more than the noise beside it) and for signals that repeat (as many degrees as blocks that are independent, measured). A strong satellite shows in other codes 21.6 dB
@@ -31,9 +31,10 @@ from ..base import VERIFY_MAX_LOG10_PFA, Verifier
 WAVEFORM_ID = "gps_l1_ca"
 FC_HZ = ca.L1_HZ
 SPAN_HZ = 10e3
-GPS, SBAS = tuple(ca.GPS_DELAY), tuple(ca.SBAS_DELAY)
+GPS = tuple(ca.GPS_DELAY)
+SBAS = (121, 124, 125, 131, 133, 135, 136, 138, 139, 148, 158)      # WAAS (131, 133, 135, 138) and those whose place over the equator can be seen from a part of the USA, Alaska and Hawaii with it
 GPS_MS, SBAS_MS = 10, 1
-LOOKS_MS = (100, 1000)
+LOOKS_MS = (100, 300)                 # `search` takes any: 1 s gains 3 dB on 0.3 s for three times the work
 NEAR_FAR_DB = 19.0
 BOX_SHARE = 0.25
 
@@ -76,10 +77,11 @@ class GpsL1CaVerifier(Verifier):
     centre_rule = f"fixed:{FC_HZ}"
     min_snr_db = -60.0
     min_duration_s = 0.02
+    search_s = LOOKS_MS[-1] * 1e-3 + 1e-3      # as much of a recording as the search reads
     cost = 50.0
-    signature = "a C/A code of PRN 1 to 32 or an SBAS code of PRN 120 to 158, repeated every 1 ms at 1.023 Mchip/s, by correlation over Doppler and code phase"
+    signature = "a C/A code of PRN 1 to 32 or an SBAS code of those of PRN 120 to 158 in sight of the USA, repeated every 1 ms at 1.023 Mchip/s, by correlation over Doppler and code phase"
     false_alarm = ("gamma tail of the strongest cell (its degrees: the independent blocks, measured from the spread over the codes) times all cells of all looks: 32 codes x 402 Doppler "
-                   "bins x 2048 code phases and 39 x 42 x 2048 a look, 10^7.5")
+                   "bins x 2048 code phases and 11 x 42 x 2048 a look, 10^7.4; 10^7.7 cells after both looks")
     sources = ("IS-GPS-200N 3.3.1.1, 3.3.2.3, 3.3.2.4, Table 3-Ia, 6.3.1", "L1 C/A PRN Code Assignments, January 2026 (SBAS)")
     evidence_form = "window"
     occupied_hz = 2.046e6
