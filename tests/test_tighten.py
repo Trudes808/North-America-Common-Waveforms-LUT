@@ -52,7 +52,7 @@ TABLE = {
     "bluetooth_le_ext_adv": (DECODED, BURST), "microwave_oven": ("measured", BURST), "nordic_esb_2g4_gfsk": (DECODED, BURST)}                                     # wave 3H
 # hard-keyed pulses have no edge at 99 %: the main lobe is stated. Voice under a designator fills less of it than the designator allows. An NB-IoT frame of the transmitter is keyed.
 LOBES = {"mode_s_adsb_1090", "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "nbiot"}
-WIDER = {"air_band_voice", "fm_broadcast", "lmr_analog_nbfm", "mdc1200", "noaa_weather_radio", "p25_phase1_lsm", "ysf_c4fm"}
+WIDER = {"air_band_voice", "fm_broadcast", "lmr_analog_nbfm", "mdc1200", "noaa_weather_radio", "p25_phase1_lsm", "radiosonde_lms6", "ysf_c4fm"}
 # the product specification states a 20 dB bandwidth: 0.8 MHz at 250 kbit/s, of which the test transmitter (BT 0.5 at every rate) fills 0.48 MHz at 99 %
 SPEC = {"nordic_esb_2g4_gfsk": 1.75}
 

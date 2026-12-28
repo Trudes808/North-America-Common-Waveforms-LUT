@@ -23,6 +23,7 @@ descriptor:
 variants:
   - {id: rs41, suffix: RS41, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}]}}
   - {id: dfm, suffix: DFM, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 2500.0, tol: 0.02}]}}
+waveforms: [radiosonde_rs41, radiosonde_dfm, radiosonde_imet4, radiosonde_lms6]
 
 sweep: {default: false}
 

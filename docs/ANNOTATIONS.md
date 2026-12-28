@@ -282,3 +282,12 @@ An added region (a station found under a box that covers several):
  "nacw:evidence": "fm_broadcast signature found at 100.7000 MHz, 12 channels searched",
  "nacw:emitter": {"part": "E4", "fc_hz": 100700000.0, "found_by": "search", "channels_tried": 12}}
 ```
+
+And of the radiosondes (2026-12-27):
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `radiosonde_rs41` | frames, blocks by kind, octets corrected, frame length, bit rate, channel | the sonde's serial number, frame number, position, measurements, settings |
+| `radiosonde_dfm` | frames, bits corrected, chip rate, channel | the sonde's serial number, position, time, measurements |
+| `radiosonde_imet4` | packets by kind, bit rate, channel | the sonde's position, time, measurements, what an attached instrument says |
+| `radiosonde_lms6` | blocks, frames, octets corrected, bit rate, channel | the sonde's number, position, time, measurements |

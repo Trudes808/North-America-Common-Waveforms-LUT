@@ -4595,7 +4595,7 @@ waveforms:
     standards: ["No public Vaisala air-interface spec; constants from RS1729 rs41mod.c (used by radiosonde_auto_rx)", "WMO GRUAN / NWS upper-air programme (operations)"]
     regulation: {us: "47 CFR 2.106 400.15-406 MHz METEOROLOGICAL AIDS (radiosonde) US70 (FCC-TABLE); Federal (NWS) and non-Federal use; NWS flies 400-405.9 MHz (NWS-UA)", ca: future, mx: future}
     bands_mhz: {us: [[400.15, 406.0]], ca: future, mx: future}
-    channel: {raster_khz: null, bandwidth_khz: [10], notes: "tunable synthesizer; the frequency is set per launch (stored in calibration sub-frame 0x00 at offset 0x055). Several sondes in one region are separated by a few hundred kHz."}
+    channel: {raster_khz: null, bandwidth_khz: [10], notes: "tunable synthesizer, 400.16-405.99 MHz, stability +-2 kHz (RS41-SGP data sheet); the frequency is set per launch (stored in calibration sub-frame 0x00 at offset 0x055). Several sondes in one region are separated by a few hundred kHz."}
     prevalence: {us: common, ca: future, mx: future,
                  note: "NWS currently flies three sonde types: Vaisala RS41-NG (manual stations), Vaisala RS41-SG (automatic / Autosonde stations) and Graw DFM-17 (manual stations) (NWS-UA). 92 NWS stations (69 CONUS, 13 Alaska, 9 Pacific, 1 Puerto Rico) plus 10 supported Caribbean stations; also used by DoD ranges, NOAA ships, universities and field campaigns."}
     us_sites: [sky_view, outdoor_rural, outdoor_suburban, outdoor_urban, roadside, airport, coastal_port, at_sea, military_range, tower_site]
@@ -4610,8 +4610,8 @@ waveforms:
       mod_index: 1.0
       ofdm: null
       spreading: null
-      timing: {burst_ms: [533, 863], duty: null, frame_ms: 1000, slot_ms: null, superframe_ms: 51000, hop: null,
-               notes: "one frame per second: 320 bytes (2560 bits = 533 ms) standard, 518 bytes (863 ms) with aux xdata (e.g. ozone); 51 calibration sub-frames (counter 0x00-0x32) give a 51 s calibration superframe"}
+      timing: {burst_ms: [600, 930], duty: null, frame_ms: 1000, slot_ms: null, superframe_ms: 51000, hop: null,
+               notes: "one frame per second, 320 alternating bits (66.7 ms) in front of each (RS41_Decoding): 320 bytes (2560 bits = 533 ms) standard, 518 bytes (863 ms) with aux xdata (e.g. ozone); 51 calibration sub-frames (counter 0x00-0x32) give a 51 s calibration superframe"}
       spectral_marks: ["two-tone FSK spectrum, peaks about +-2.4 kHz", "1 Hz frame cadence", "slow downward drift of a few hundred Hz is typical as the sonde cools (not specified)"]
       emission_designator: null
     verify:
@@ -4646,7 +4646,11 @@ waveforms:
       - {url: "https://github.com/rs1729/RS (scan/dft_detect.c)", supports: "4800 Bd, BT 0.5 template for RS41"}
       - {url: "https://www.weather.gov/upperair/factsheet", supports: "NWS sonde types (DFM-17, RS41-NG, RS41-SG), 400-405.9 MHz, 92 stations, launch up to 1 h before 00/12 UTC, >2 h flights, 35 km, 300 km drift"}
       - {url: "FCC-TABLE (research/dl00/fcctable_2026.txt)", supports: "400.15-406 MHz METEOROLOGICAL AIDS (radiosonde) US70"}
-    unverified: ["deviation_hz 2400 (from the existing library entry, Vaisala data sheet not opened)", "spectral_marks drift", "timing.burst_ms as on-air duration (assumes the transmitter keys only for the frame)", "min_snr_db"]
+      - {url: "https://spaces.awi.de/download/attachments/183009332/RS41SGP_Datasheet.pdf", supports: "deviation 4.8 kHz peak to peak, tuning range 400.16-405.99 MHz, stability +-2 kHz, EN 302 054 (search summary of the data sheet; the file itself did not open)"}
+      - {url: "https://github.com/bazjo/RS41_Decoding", supports: "second description: header, whitening, 48 parity octets, frame type, blocks with CRC-16, 518-octet frames, 320 alternating bits in front"}
+      - {url: "https://www.sigidwiki.com/wiki/File:RS41.zip", supports: "public recording, 32 s: keyed 600 ms a second and off in between, 320 alternating bits, 99 % of the power in 7.7 kHz, 33 of 33 frames with valid checks (radiosonde report of 2026-12-27)"}
+      - {url: "https://github.com/dbdexter-dev/sondedump (MIT)", supports: "independent: 4800 Bd, whitening, RS(255,231) 0x11D from root 0 with interleaving 2, CRC-16 0x1021 from 0xFFFF, block kinds"}
+    unverified: ["spectral_marks drift", "Gaussian BT 0.5", "min_snr_db"]
     notes: "XOR mask bytes in order: 96 83 3E 51 B1 49 08 98 32 05 59 0E F9 44 C6 26 21 60 C2 EA 79 5D 6D A1 54 69 47 0C DC E8 5C F1 F7 76 82 7F 07 99 A2 2C 93 7C 30 63 F5 10 2E 61 D0 BC B4 B6 06 AA F4 23 78 6E 3B AE BF 7B 4C C1. RS92 (the RS41 predecessor) is retired in the US. Find-and-chase hobbyists (SondeHub) track these flights live; recovered sondes are often relaunched by amateurs (cross-reference amateur family)."
 
   - id: radiosonde_dfm
@@ -4656,20 +4660,20 @@ waveforms:
     standards: ["No public Graw air-interface spec; constants from RS1729 dfm09mod.c (handles DFM-06 / -09 / -17)"]
     regulation: {us: "47 CFR 2.106 400.15-406 MHz METEOROLOGICAL AIDS (radiosonde) US70 (FCC-TABLE)", ca: future, mx: future}
     bands_mhz: {us: [[400.15, 406.0]], ca: future, mx: future}
-    channel: {raster_khz: null, bandwidth_khz: [10], notes: "tunable; launch frequency chosen per flight"}
+    channel: {raster_khz: 20, bandwidth_khz: [12], notes: "300 channels in 20 kHz steps, bandwidth below 12 kHz, frequency drift below 1 kHz (DFM-17 data sheet); launch frequency chosen per flight"}
     prevalence: {us: common, ca: future, mx: future, note: "NWS lists the GRAWMET DFM-17 as one of its three current sonde types (manual stations) (NWS-UA)."}
     us_sites: [sky_view, outdoor_rural, outdoor_suburban, outdoor_urban, roadside, airport, coastal_port, tower_site]
     platform: balloon
     rx_level: moderate
     us_activity: "scheduled twice daily (about 23:00 and 11:00 UTC) at the NWS stations that fly DFM-17, 2+ h per flight"
     lut:
-      modulation: "2-FSK carrying Manchester-coded data (Manchester '01' = 1, '10' = 0), 2500 chips/s"
+      modulation: "GFSK (DFM-17 data sheet) carrying Manchester-coded data (Manchester '01' = 1, '10' = 0), 2500 chips/s"
       symbol_rate_hz: 2500
       bit_rate_bps: 1250
       deviation_hz: null
       ofdm: null
       spreading: null
-      timing: {burst_ms: null, duty: null, frame_ms: 224, slot_ms: null, superframe_ms: null, hop: null,
+      timing: {burst_ms: null, duty: 1.0, frame_ms: 224, slot_ms: null, superframe_ms: null, hop: null,
                notes: "frame = 280 data bits = 560 chips = 224 ms at 1250 bit/s"}
       spectral_marks: ["FSK with Manchester spectrum (no energy concentration at the tone frequencies' DC)", "signal polarity may be inverted between DFM-06 and DFM-09/17 (RS1729 README option -i)"]
       emission_designator: null
@@ -4695,7 +4699,10 @@ waveforms:
       - {url: "https://github.com/rs1729/RS (demod/mod/dfm09mod.c)", supports: "2500 Bd Manchester, header 0x45CF, frame layout 16/56/104/104, Hamming G / H / syndromes, interleave 7 and 13, DFM-06/09/17 subtypes"}
       - {url: "https://github.com/rs1729/RS (scan/dft_detect.c)", supports: "raw header string, 2500 sps, BT 1.0"}
       - {url: "https://www.weather.gov/upperair/factsheet", supports: "NWS uses DFM-17 at manual stations"}
-    unverified: ["deviation_hz", "frame cadence (frames per second; 224 ms is the frame length)", "min_snr_db", "which NWS stations fly DFM-17"]
+      - {url: "https://www.weather.gov/media/upperair/Documents/DB-DFM-17-EN_V01.06.pdf", supports: "GFSK, bandwidth below 12 kHz, 300 channels in 20 kHz steps, EN 302 054, 1 Hz sampling"}
+      - {url: "https://github.com/dbdexter-dev/sondedump (MIT)", supports: "independent: 2500 chips/s, sync 0x9A995A55 as chips, 560-chip frames, interleaving 7 and 13, Hamming (8,4) parity checks"}
+      - {url: "https://rfhead.net/sondes/sonde_samples.tar.gz (dfm09_96k_float.bin)", supports: "public recording: frames follow one another without a gap, 267 of 267 frames of codewords in 60 s (radiosonde report of 2026-12-27)"}
+    unverified: ["deviation_hz", "min_snr_db", "which NWS stations fly DFM-17"]
     notes: "Same 400-406 MHz band and launch times as RS41; the two are separated by symbol rate (4800 vs 2500 Manchester) and sync word."
 
   # ====================================================================== 1.7 GHz LEO DIRECT BROADCAST ======
@@ -4815,11 +4822,11 @@ waveforms:
   - id: radiosonde_imet
     research_part: G1
     name: "InterMet iMet radiosondes: iMet-4 / iMet-1-RS (Bell-202 AFSK on FM, 403 MHz class) and iMet-54 (GFSK 4800 Bd)"
-    existing_entry: null
-    standards: ["No public InterMet air-interface spec; constants from radiosonde_auto_rx imet/imet4iq.c and RS1729 demod/mod/imet54mod.c, imet/imet54.txt"]
+    existing_entry: "radiosonde_403 (built: radiosonde_imet4, the Bell 202 sondes; iMet-54 not)"
+    standards: ["NOAA, iMet-1-RSB Radiosonde Protocol, version 1.11 (2009): packets, kinds, lengths, CRC polynomial", "No public InterMet air-interface spec for the iMet-54; constants from radiosonde_auto_rx imet/imet4iq.c and RS1729 demod/mod/imet54mod.c, imet/imet54.txt"]
     regulation: {us: "47 CFR 2.106 400.15-406 MHz METEOROLOGICAL AIDS (radiosonde) US70 (FCC-TABLE)", ca: future, mx: future}
     bands_mhz: {us: [[400.15, 406.0]], ca: future, mx: future}
-    channel: {raster_khz: null, bandwidth_khz: [12, 20], notes: "FM carrier with audio-frequency AFSK (iMet-4 / iMet-1-RS); narrow GFSK for iMet-54"}
+    channel: {raster_khz: null, bandwidth_khz: [12, 20], notes: "iMet-4: 402 to 405 MHz in steps of 0.5 MHz, others on order, 1200 baud (data sheet, which says GFSK; received ones are AFSK on FM); FM carrier with audio-frequency AFSK (iMet-4 / iMet-1-RS); narrow GFSK for iMet-54"}
     prevalence: {us: occasional, ca: future, mx: future,
                  note: "Not an NWS synoptic sonde (NWS-UA lists only DFM-17 and RS41). InterMet sondes appear in US field campaigns, university and fire-weather / incident-meteorologist launches and some DoD range work (users not confirmed from an opened source)."}
     us_sites: [sky_view, outdoor_rural, outdoor_suburban, military_range, event_venue]
@@ -4830,7 +4837,7 @@ waveforms:
       modulation: "iMet-4 / iMet-1-RS: FM carrier modulated by Bell-202 AFSK, 1200 Bd, mark 1200 Hz = 1, space 2200 Hz = 0, 8N1 async bytes. iMet-54: GFSK 4800 Bd (4798), 8N1"
       symbol_rate_hz: [1200, 4800]
       bit_rate_bps: [1200, 4800]
-      deviation_hz: null
+      deviation_hz: 3200
       subcarrier_hz: [1200, 2200]
       ofdm: null
       spreading: null
@@ -4863,17 +4870,21 @@ waveforms:
       - {url: "https://github.com/rs1729/RS (demod/mod/imet54mod.c, imet/imet54.txt)", supports: "iMet-54 GFSK 4800 (4798) Bd 8N1, preamble / sync bytes, 27 x 64-bit Hamming blocks, CRC constants"}
       - {url: "https://github.com/rs1729/RS (scan/dft_detect.c)", supports: "iMet preamble and iMet-54 header templates, BT values"}
       - {url: "https://www.weather.gov/upperair/factsheet", supports: "iMet not among NWS sonde types; other sondes found in the US include those of IMETs, academia, hobbyists"}
-    unverified: ["prevalence and US user list", "channel.bandwidth_khz", "FM deviation", "min_snr_db"]
+      - {url: "https://gml.noaa.gov/aftp/pub/fritz/iMet%20Radiosonde%20Protocol.pdf", supports: "packet formats, lengths, CRC-16 0x1021"}
+      - {url: "https://data.eol.ucar.edu/file/download/546F46509B60E/Intermet_iMet-4_data_sheet.pdf", supports: "1200 baud, 402 to 405 MHz in 0.5 MHz steps (search summary; the file did not open)"}
+      - {url: "https://github.com/dbdexter-dev/sondedump (MIT)", supports: "tones, 8N1, CRC start value 0x1D0F"}
+      - {url: "https://rfhead.net/sondes/sonde_samples.tar.gz (imet4_96k_float.bin)", supports: "public recording: carrier always on, a GPS packet and a PTUX packet right behind it every second, 119 of 119 checks right (radiosonde report of 2026-12-27)"}
+    unverified: ["prevalence and US user list", "channel.bandwidth_khz", "FM deviation of the type (3.2 kHz measured on one received iMet-4)", "min_snr_db"]
     notes: "iMet-1-AB (older, 'idle' tone pattern, ID 0x96) is decoded by imet1ab.c; treat as rare legacy."
 
   - id: radiosonde_lms6
     research_part: G1
     name: "Lockheed Martin LMS-6 radiosonde (403 MHz convolutional + RS) and LMS6-1680 / Mk2a (1680 MHz, 9616 Bd)"
-    existing_entry: null
-    standards: ["No public spec; constants from RS1729 demod/mod/lms6Xmod.c, lms6/README.md and radiosonde_auto_rx mk2a/mk2a_lms1680.c"]
+    existing_entry: "radiosonde_403 (built: radiosonde_lms6, the 403 MHz model)"
+    standards: ["CCSDS 131.0-B (sync marker, convolutional and Reed-Solomon code of the 403 MHz model)", "No public spec of the frames; constants from RS1729 demod/mod/lms6Xmod.c, lms6/README.md and radiosonde_auto_rx mk2a/mk2a_lms1680.c"]
     regulation: {us: "47 CFR 2.106 400.15-406 MHz and 1675-1695 MHz METEOROLOGICAL AIDS (radiosonde) (FCC-TABLE)", ca: future, mx: future}
     bands_mhz: {us: [[400.15, 406.0], [1675.0, 1683.0]], ca: future, mx: future}
-    channel: {raster_khz: null, bandwidth_khz: [10, 150], notes: "403 MHz version is narrow FSK; the 1680 MHz Mk2a needs a ~160 kHz IF filter in auto_rx (--lpbw 160)"}
+    channel: {raster_khz: 375, bandwidth_khz: [16.8, 150], notes: "403 MHz version: 16 carriers from 400.250 to 405.875 MHz in steps of 375 kHz, narrow FSK; the 1680 MHz Mk2a needs a ~160 kHz IF filter in auto_rx (--lpbw 160)"}
     prevalence: {us: sunset, ca: future, mx: future,
                  note: "The NWS once flew LMS-6 (403 MHz, earlier 1680 MHz) at many stations but its current list (NWS-UA) names only DFM-17, RS41-NG and RS41-SG, so LMS-6 is no longer in NWS synoptic use; possibly still flown by other US users (not confirmed)."}
     us_sites: [sky_view, outdoor_rural, outdoor_suburban, military_range]
@@ -4887,10 +4898,10 @@ waveforms:
       deviation_hz: null
       ofdm: null
       spreading: null
-      timing: {burst_ms: null, duty: 1.0, frame_ms: 1000, slot_ms: null, superframe_ms: null, hop: null,
-               notes: "403: one 260-byte block (5 sync + 255 RS) per frame = 4160 coded bits = 867 ms at 4800 Bd (decoder frame window 300 bytes)"}
+      timing: {burst_ms: null, duty: 1.0, frame_ms: 867, slot_ms: null, superframe_ms: null, hop: null,
+               notes: "403: blocks of 260 octets (zero octet, 4 of marker, 255 RS) = 4160 coded bits = 867 ms, one behind the other without a gap; octets least significant bit first; the sonde's 223-octet frames run through the blocks, about one a second"}
       spectral_marks: ["two-tone FSK; LMS-X variant at 4797.8 Bd"]
-      emission_designator: null
+      emission_designator: 16K8F1D
     verify:
       sync:
         - {name: "LMS6-403 encoded sync (conv-coded, second output inverted)", value_hex: "0x56081C971AA73D3E", bits: 64,
@@ -4918,7 +4929,10 @@ waveforms:
       - {url: "https://github.com/rs1729/RS (lms6/README.md)", supports: "FSK 4800 bit/s, R=1/2 K=7, RS(255,223) CCSDS"}
       - {url: "https://github.com/projecthorus/radiosonde_auto_rx (mk2a/mk2a_lms1680.c)", supports: "9616 Bd, 8N1, header, frame length, CRC-16, offsets"}
       - {url: "https://www.weather.gov/upperair/factsheet", supports: "LMS-6 absent from current NWS sonde list"}
-    unverified: ["prevalence / current US users", "deviation", "channel.bandwidth_khz", "1680 MHz exact US band edges in use", "min_snr_db"]
+      - {url: "https://wiki.recessim.com/view/LMS-6_Radiosonde", supports: "403 MHz model: 16 carriers, FSK, 16K8F1D, 3 dB bandwidth +-5 kHz, tolerance 30 ppm"}
+      - {url: "https://ccsds.org/Pubs/131x0b5.pdf", supports: "marker 0x1ACFFC1D, K=7 rate 1/2 (171, 133) with inverter, RS(255,223) over x8+x7+x2+x+1"}
+      - {url: "https://rfhead.net/sondes/sonde_samples.tar.gz (lms6-400_96k_float.bin)", supports: "public recording: 68 of 68 blocks valid codewords, spacing 4160 bits, 4800.1 bit/s, inner frames with CRC-16 right (radiosonde report of 2026-12-27)"}
+    unverified: ["prevalence / current US users", "deviation (2.3 kHz after a one-bit mean on a received one)", "1680 MHz exact US band edges in use", "min_snr_db"]
     notes: "Keep in the library for legacy / special-user flights; lower priority than RS41 and DFM-17."
 
   - id: dropsonde_rd41
