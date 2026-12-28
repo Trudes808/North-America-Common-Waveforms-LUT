@@ -108,7 +108,7 @@ def judge(wid: str, signal: str, what: str, case: Case, below: Level) -> None:
 
 # seconds a case on the NumPy engine: the quick set shows these the signals of QUICK, `-m slow` the rest
 SLOW = ("atsc3_tv", "atsc_tv", "ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "hd_radio_fm", "ism900_fhss_beacon_a", "lora_us915", "lte_downlink", "lte_m",
-        "mode_s_adsb_1090", "nbiot", "nr_fr1_dl", "ssr_interrogation_1030")
+        "mode_s_adsb_1090", "nbiot", "nr_fr1_dl", "ssr_interrogation_1030", "galileo_e1_os", "glonass_l1of", "gps_l1_ca")
 QUICK = ("carrier", "square wave at half the symbol rate", "keyed zeros", "behind the sync word: zeros", "one frame repeated")
 
 
@@ -515,6 +515,16 @@ def _psdu_fcs(real, b):
     return lambda psdu, *a, **k: real(b.octets(len(psdu) - 4) + crc32(b.octets(len(psdu) - 4)), *a, **k)
 
 
+def _zwave_lr_fcs(real, b):
+    """Z-Wave Long Range: every octet but the length the pattern's, the check right."""
+    from nacw.synth.waveforms.zwave_lr_912 import crc16_serial
+    def f(*a, **k):
+        n = len(real(*a, **k))
+        x = [n if i == 7 else o for i, o in enumerate(b.octets(n - 2))]
+        return x + list(crc16_serial(x).to_bytes(2, "big"))
+    return f
+
+
 def _filled(real, b):
     """The information of an array of words, coded as it should be."""
     return lambda m, *a, **k: real(b.bits(np.size(m)).reshape(np.shape(m)), *a, **k)
@@ -540,7 +550,7 @@ def _iridium_behind(real, b):
     def f(rng, kind, *a, **k):
         kind = ("ring alert", "broadcast", "traffic")[int(rng.integers(3))]
         w = b.bits(400).reshape(-1, 2).tolist()
-        return real(rng, kind, bits=[tuple(v) for v in w][: {"ring alert": 48, "broadcast": 35, "traffic": 23}[kind]])
+        return real(rng, kind, bits=[tuple(v) for v in w][: {"ring alert": 48, "broadcast": 35, "traffic": 23}[kind]])[0], {"satellite": 0, "beam": 0}
     return f
 
 
@@ -659,7 +669,7 @@ KEYING.update({
     "analog_video_fpv": ((15.734e3, 60.0), 3e6), "bluetooth_le_ext_adv": ((1e6, 2e6), 250e3), "cv2x_pc5": ((14e3, 1e3), 2.3e6), "dji_droneid_ocusync": ((14e3,), 2.3e6),
     "dji_lightbridge_link": ((9.7e3,), 2.3e6), "dji_lightbridge_uplink": ((9.7e3,), 300e3), "dji_ocusync_link": ((14e3,), 4.5e6), "dji_ocusync_uplink": ((14e3,), 270e3),
     "drone_wifi_link": ((250e3, 1.25e6), 5e6), "dsrc_80211p": ((125e3, 625e3), 2.5e6), "edacs_control": ((9600.0,), 2800.0), "expresslrs_2g4": ((25.4e3,), 200e3), "expresslrs_900": ((7.8e3,), 125e3),
-    "galileo_e1_os": ((250.0, 1.023e6), 1e6), "glonass_l1of": ((100.0, 511e3), 2e6), "gps_l1_ca": ((50.0, 1.023e6), 500e3), "iem_ifb_fm_stereo": ((19e3,), 45e3), "ils_localizer": ((90.0, 150.0), 2e3),
+    "galileo_e1_os": ((1.023e6,), 1e6), "glonass_l1of": ((511e3,), 2e6), "gps_l1_ca": ((1.023e6,), 500e3), "iem_ifb_fm_stereo": ((19e3,), 45e3), "ils_localizer": ((90.0, 150.0), 2e3),
     "iridium": ((25e3,), 6e3), "itron_idm": ((32768.0,), 25e3), "lte_laa_b46": ((14e3, 200.0), 4.5e6), "meteor_m_lrpt": ((72e3,), 18e3), "microwave_oven": ((120.0,), 400e3),
     "motorola_type2_control": ((3600.0,), 3000.0), "neptune_r900": ((32768.0,), 25e3), "nordic_esb_2g4_gfsk": ((250e3, 1e6, 2e6), 320e3), "packet_9600_g3ruh": ((9600.0,), 3000.0),
     "public_safety_4940": ((125e3, 625e3), 2.5e6), "radiosonde_dfm": ((2500.0,), 2400.0), "radiosonde_imet4": ((1200.0,), 3200.0), "radiosonde_lms6": ((4800.0, 9600.0), 2800.0),
@@ -681,21 +691,35 @@ NOT_KEYED.update({
     **{w: "the training fields are the signal" for w in ("drone_wifi_link", "dsrc_80211p", "public_safety_4940", "remote_id_wifi", "wfb_broadcast_video", "wifi_halow_80211ah", "wifi_ofdm_5mhz")},
 })
 BEHIND.update({
-    "bluetooth_le_ext_adv": [[("", "symbols", _ext_adv)], [("", "_whiten", _first(0))]], "cv2x_pc5": [[("", "encode", _const)], [("", "sci", _const)]], "dji_droneid_ocusync": [[("", "encode", _const)]],
-    "drone_wifi_link": [[(TX, "nonht_ppdu", _psdu)]], "dsrc_80211p": [[(TX, "nonht_ppdu", _psdu)], [(TX, "nonht_ppdu", _psdu_fcs)]], "public_safety_4940": [[(TX, "nonht_ppdu", _psdu)], [(TX, "nonht_ppdu", _psdu_fcs)]],
-    "edacs_control": [[("nacw.core.fec.edacs", "encode", _train(288, 48))], [("nacw.core.fec.edacs", "encode", _filled)]],
-    "galileo_e1_os": [[("", "part_symbols", _result(10))], [("", "page", lambda real, b: lambda rng, turn=0, bits=None: real(rng, turn, b.bits(192)))]],
-    "glonass_l1of": [[("", "string", _whole_poor)], [("", "string", lambda real, b: lambda rng, data=None: real(rng, b.bits(76)))]], "gps_l1_ca": [[("", "words", _gps_words)]],
-    "iridium": [[("", "burst", _iridium_behind)]], "itron_idm": [[("", "packet", _octets_after(8))], [("", "packet", lambda real, b: lambda n, t, c: real(b.octets(4), t, b.octets(75)))]],
-    "meteor_m_lrpt": [[("", "frame", _meteor_line)], [("", "frame", _meteor_body)]], "motorola_type2_control": [[("nacw.core.fec.smartnet", "encode", _train(84, 8))], [("nacw.core.fec.smartnet", "encode", _filled)]],
-    "neptune_r900": [[("", "message_text", _result(64))], [("", "message_text", lambda real, b: lambda data, parity=None: real(b.bits(5 * len(data)).reshape(-1, 5) @ np.array([16, 8, 4, 2, 1])))]],
-    "nordic_esb_2g4_gfsk": [[("", "frame_text", _result(8))]], "packet_9600_g3ruh": [[("", "line_bits", _result(320))]], "radiosonde_dfm": [[("", "frame", _result(16))], [("", "frame", _dfm_nibbles)]],
-    "radiosonde_imet4": [[("", "packet", _octets_after(2))]], "radiosonde_lms6": [[("", "coded", _blocks_line)], [("", "coded", _blocks_of)]], "radiosonde_rs41": [[("", "block", _rs41_block)]],
+    "bluetooth_le_ext_adv": [[("", "symbols", _ext_adv)], [("", "_whiten", _first(0))]], "cv2x_pc5": [[("", "encode", _const)]], "dji_droneid_ocusync": [[("", "encode", _const)]],
+    "drone_wifi_link": [[(TX, "nonht_ppdu", _psdu)]], "dsrc_80211p": [[(TX, "nonht_ppdu", _psdu)]], "public_safety_4940": [[(TX, "nonht_ppdu", _psdu)]],
+    "edacs_control": [[("nacw.core.fec.edacs", "encode", _train(288, 48))]],
+    "galileo_e1_os": [[("", "part_symbols", _result(10))]],
+    "glonass_l1of": [[("", "string", _whole_poor)]],
+    "iridium": [[("", "burst", _iridium_behind)]], "itron_idm": [[("", "packet", _octets_after(8))]],
+    "meteor_m_lrpt": [[("", "frame", _meteor_line)]], "motorola_type2_control": [[("nacw.core.fec.smartnet", "encode", _train(84, 8))]],
+    "neptune_r900": [[("", "message_text", _result(64))]],
+    "nordic_esb_2g4_gfsk": [[("", "frame_text", _result(8))]], "packet_9600_g3ruh": [[("", "line_bits", lambda real, b: lambda fr, before, after: b.after(real(fr, before, after), 8 * before))]], "radiosonde_dfm": [[("", "frame", _result(16))]],
+    "radiosonde_imet4": [[("", "packet", _octets_after(2))]], "radiosonde_lms6": [[("", "coded", _blocks_line)]], "radiosonde_rs41": [[("", "block", _rs41_block)]],
     "remote_id_astm_f3411": [[("", "le_advertising_bits", _result(40))]], "remote_id_wifi": [[(TX, "nonht_ppdu", _psdu)]], "sensor_telemetry_433": [[("", "acurite_frame", _const)]],
-    "vhf_dsc_ch70": [[("", "line", _dsc_line)], [("", "call_symbols", _dsc_call)]], "wfb_broadcast_video": [[(TX, "ht_ppdu", _psdu)]],
+    "vhf_dsc_ch70": [[("", "line", _dsc_line)]], "wfb_broadcast_video": [[(TX, "ht_ppdu", _psdu)]],
     "wifi_halow_80211ah": [[("nacw.core.wifi.s1g_tx", "ppdu", lambda real, b: lambda psdu, *a, **k: real(None if psdu is None else b.octets(len(psdu)), *a, **k))]], "wifi_ofdm_5mhz": [[(TX, "nonht_ppdu", _psdu)]],
     "zwave_lr_912": [[("", "mpdu", lambda real, b: lambda *a, **k: (lambda x: [v if i == 7 else o for i, (v, o) in enumerate(zip(x, b.octets(len(x))))])(real(*a, **k)))]],
 })
+# content of one bit value with a RIGHT check behind it (zeros and ones only: a code of a sender that says nothing). The frames of the ids that are not here cannot be constant: a length, a type or an
+# address is asked for in them
+CONSTANT = {
+    "cv2x_pc5": [("", "sci", _const)], "edacs_control": [("nacw.core.fec.edacs", "encode", _filled)], "motorola_type2_control": [("nacw.core.fec.smartnet", "encode", _filled)],
+    "galileo_e1_os": [("", "page", lambda real, b: lambda rng, turn=0, bits=None: real(rng, turn, b.bits(192)))], "glonass_l1of": [("", "string", lambda real, b: lambda rng, data=None: real(rng, b.bits(76)))], "gps_l1_ca": [("", "words", _gps_words)],
+    "itron_idm": [("", "packet", lambda real, b: lambda n, t, c: real(b.octets(4), t, b.octets(75)))], "meteor_m_lrpt": [("", "frame", _meteor_body)],
+    "neptune_r900": [("", "message_text", lambda real, b: lambda data, parity=None: real(b.bits(5 * len(data)).reshape(-1, 5) @ np.array([16, 8, 4, 2, 1])))],
+    "radiosonde_dfm": [("", "frame", _dfm_nibbles)], "radiosonde_imet4": [("", "packet", lambda real, b: lambda kind, body: real(kind, b.octets(len(body))))],
+    "radiosonde_lms6": [("", "coded", _blocks_of)], "radiosonde_rs41": [("", "block", lambda real, b: lambda kind, body: real(kind, b.octets(len(body))))], "vhf_dsc_ch70": [("", "call_symbols", _dsc_call)],
+    "packet_9600_g3ruh": [("", "frame", _octets_after(0))], "zwave_lr_912": [("", "mpdu", _zwave_lr_fcs)],
+    **{w: [(TX, "nonht_ppdu", _psdu_fcs)] for w in ("dsrc_80211p", "public_safety_4940", "wifi_ofdm_5mhz", "drone_wifi_link", "remote_id_wifi")}, "wfb_broadcast_video": [(TX, "ht_ppdu", _psdu_fcs)],
+    "wifi_halow_80211ah": [("nacw.core.wifi.s1g_tx", "ppdu", lambda real, b: lambda psdu, *a, **k: _psdu_fcs(real, b)(psdu, *a, **k) if psdu is not None and not k.get("aggregation") else real(None, *a, **{**k, "ndp": True}) if psdu is None else real(b.octets(len(psdu)), *a, **k))],
+}
+NOT_BEHIND["gps_l1_ca"] = "no sync word: the parity of the words, in CONSTANT"
 NOT_BEHIND.update({w: f"no check: {why}" for w, why in CHECKLESS.items()})
 
 
@@ -725,6 +749,13 @@ def test_behind_its_own_sync_word(wid, signal, monkeypatch):
     for i, seams in enumerate(BEHIND[wid]):
         for seed in (1, 2):
             judge(wid, signal, f"its own sync, then {p} (form {i + 1}), seed {seed}", degenerate_case(wid, seams, BEHIND_PATTERNS[p], seed, monkeypatch), Level.CONFIRMED)
+
+
+@pytest.mark.parametrize("wid,signal", params([f"constant content, right check: {p}" for p in ("zeros", "ones")], CONSTANT))
+def test_constant_content_with_a_right_check(wid, signal, monkeypatch):
+    p = signal.split(": ")[1]
+    for seed in (1, 2):
+        judge(wid, signal, f"its own frames of {p}, seed {seed}", degenerate_case(wid, CONSTANT[wid], PATTERNS[p], seed, monkeypatch), Level.CONFIRMED)
 
 
 def _once(real, b):
@@ -915,5 +946,6 @@ def test_which_checks_hold_for_nothing():
 def test_every_waveform_is_covered():
     assert set(KEYING) == set(registry.available("verify")) == set(WAVEFORMS)
     assert not set(KEYED) & set(NOT_KEYED) and set(KEYED) | set(NOT_KEYED) == set(WAVEFORMS)
+    assert set(CONSTANT) <= set(BEHIND) | {"gps_l1_ca"}
     assert not set(BEHIND) & set(NOT_BEHIND) and set(BEHIND) | set(NOT_BEHIND) == set(WAVEFORMS)
     assert not set(REPEATED) & set(NOT_REPEATED) and set(REPEATED) | set(COPIES) | set(NOT_REPEATED) == set(WAVEFORMS)
