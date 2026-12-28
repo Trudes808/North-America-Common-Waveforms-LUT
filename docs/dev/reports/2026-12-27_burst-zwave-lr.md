@@ -48,7 +48,16 @@ SNR in 1 MHz while the burst is on, test transmitter, 40 cases of 90 ms a level,
 
 The four stored 900 MHz looks and four further stored recordings below 100 MSps that hold a channel (7.0 s in all) were read with a script that cuts out 912 and 920 MHz only: 59 cuts of 0.23 s, **no preamble + delimiter in any**. So nothing is known about a real transmitter; the constants could still be wrong and this would look the same.
 
-The whole-look comparison with the base commit was **not done**. One look was started and stopped after about nine minutes: it held 4.5 GB, over the limit of the day, on a machine short of memory. That no other label changes is expected (the id is only added to a list, it finds nothing on its channels there, and the 802.15.4 results are bit-identical), not shown. The lists of what was tried (`decode_attempts`, `decodable`) will change for rows of `ism_900_generic`.
+The four looks were run whole at `26b1097` (`--measure batch --stages host`, NumPy) against the reviewer's runs of the base commit `3106819`:
+
+| look | boxes | boxes changed in any column | rows (tracks) | rows whose `decode_attempts` changed |
+|---|---|---|---|---|
+| OTA 914-926 MHz, 12.5 MSps | 1056 | 0 | 162 | 148 |
+| sweep 913.75-926.25 MHz, 12.5 MSps | 426 | 0 | 29 | 18 |
+| sweep 899.64-930.36 MHz, 30.72 MSps | 1920 | 0 | 36 | 7 |
+| OTA 900-930 MHz, 30.72 MSps | 2111 | 0 | 84 | 33 |
+
+No box and no tight box differs in anything. In all 206 changed rows (and in the text of `evidence` / `alternatives` of 14 of them) the only change is that `zwave_lr_912` is listed as tried and not verified; apart from that and the measuring time the rows are equal. `ieee802154_oqpsk` is not asked about in this band, so these looks say nothing about its moved search: for that there are the 40 bit-identical cases above, its own tests, and no recorded data.
 
 ## What would prove it, and how to capture it
 
@@ -57,5 +66,5 @@ A hub and one device of the Long Range kind within range, at any site where they
 ## Owed
 
 - Device runs (GPU down): `NACW_TEST_GPU=1 python -m pytest -q tests/test_narrowband_rows.py tests/test_stage_rows.py tests/test_grouped_ladder.py -k "zwave_lr or 802154 or native"`, then `NACW_BACKEND=cupy python -m pytest -q tests/test_wf_zwave_lr_912.py tests/test_wf_ieee802154_oqpsk.py tests/test_negative_sets.py -k "zwave_lr or 802154"`. The device path of stage 2 (`search_rows`) runs through the moved kernels and has not been executed since the move. Stage 3 reads its chips row by row, not in one kernel.
-- The whole fast suite; the four looks against the base commit; the synthetic set with this id in `synth_more` of `ism_900_generic`, and the pins of `decodable` / `decode_attempts`.
+- The whole fast suite; a stored 2.4 GHz look with 802.15.4 against the base commit; the synthetic set with this id in `synth_more` of `ism_900_generic`, and the pins of `decodable` / `decode_attempts`.
 - A stage-1 variant (800 kHz chip-rate line, 0.8 to 1.4 MHz wide) in place of the `SUN-FSK` guess.
