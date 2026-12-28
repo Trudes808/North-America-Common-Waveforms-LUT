@@ -1,0 +1,37 @@
+id: dsrc_80211p
+new: true
+label: DSRC_802.11p
+name: "DSRC / IEEE 802.11p (WAVE), clause 17 OFDM at 10 MHz channel spacing, 5.9 GHz"
+service: vehicular
+tier: B
+
+# the band of the former 47 CFR 90 subpart M (DSRC channels 172-184); since FCC 20-164 the lower 45 MHz are U-NII-4 (wifi_5g) and since 2026-12-13 no DSRC station is licensed in
+# the rest (FCC 24-123): what is left is roadside units not yet taken down, older vehicles, and test tracks and testbeds under an experimental licence (47 CFR 5)
+freq_ranges_hz: [[5850.0e6, 5925.0e6]]
+band_exclusive: false                                           # U-NII-4 Wi-Fi below 5895 MHz, LTE-V2X sidelink above it
+raster: {spacing_hz: 10.0e6, offset_hz: 5860.0e6}               # channel n = 5000 + 5 n MHz, n = 172, 174 ... 184
+bandwidth_hz: {min: 7.5e6, nominal: 8.3e6, max: 11.0e6}         # sub-carriers +-26 x 156.25 kHz
+
+temporal: bursty
+burst_s: {min: 80.0e-6, max: 12.0e-3}                           # 40 us + 8 us a symbol: an acknowledgement at 12 Mbit/s to 4095 octets at 3 Mbit/s
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [156.25e3], cp_s: [1.6e-6]}
+  spectral: {carrier_line: false, rolloff: steep}
+  timing:
+    burst_s: {min: 80.0e-6, max: 12.0e-3}
+    gap_s: [{value: 32.0e-6, tol: 0.2, note: SIFS at 10 MHz spacing}]
+    duty: {min: 0.0, max: 0.6}
+requires: [bandwidth, burst]
+requires_fields: [ofdm]                                         # the sidelink of the same band is as wide: the sub-carrier spacing must be seen
+waveforms: [dsrc_80211p]
+
+sweep: {default: false, antenna_group: high, centers_hz: [5880.0e6], rates_hz: [100.0e6]}
+
+notes: Verified on the clause 17 preamble, SIGNAL and SERVICE fields at half (and quarter) clock, confirmed on the frame check sequence. Width, rates, lengths and counts are
+  reported; no address and nothing of a body, which in this band holds a vehicle's position. No synthetic scene, because one more would change the random draws of every
+  synthetic capture after it.
+
+source: "IEEE 802.11-2020 clause 17 (table 17-4 rates and table 17-5 timing at 10 MHz channel spacing) and annex E; channel centres: ns-3 wifi-phy-operating-channel.cc (172-184 at 5860-5920 MHz); FCC 20-164 and FCC 24-123 (89 FR 100838): DSRC stations cease by 2026-12-13"

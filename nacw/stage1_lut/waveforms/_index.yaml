@@ -252,6 +252,8 @@ order:
   # ------------------------------------------------------------------ cellular -----------------------
   - wcs_2300
   - laa_5g
+  - dsrc_80211p                   # burst of 2026-12-27 (tests/test_library.py ADDED_SINCE_FREEZE)
+  - public_safety_4940            # the same
 
   # ------------------------------------------------------------------ unlicensed ---------------------
   - ism_2g4_proprietary_gfsk
