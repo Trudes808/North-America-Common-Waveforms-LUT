@@ -1132,7 +1132,7 @@ TOUCHED = 1e-6                # --thorough: any box at all
 
 def find_rare(capiq, tracks: list, known: list[Emitter], library: dict, observed, waves: int = 1) -> tuple[list[Emitter], Spectrum | None, dict]:
     """`--thorough`, after find_emitters: stations (FM, TV, weather radio), LTE and NR carriers on the channels boxes cover for less than MIN_ON of the time (a weak one of which the detector draws
-    a piece now and then). The same searches on the rest of the band; every channel of both rounds, times `waves` kinds of emitter, is paid for. Returns them, the spectrum and {waveform: channels asked}."""
+    a piece now and then). The same searches on the rest of the band; its channels (of FM and TV every channel there is), times `waves` kinds of emitter, are paid for. Returns them, the spectrum and {waveform: channels asked}."""
     obs_s = sum(b - a for a, b in observed) if observed else tracks[0].n_frames_total * tracks[0].regions[0].frame_s
     often, any_ = Cover(tracks, capiq, obs_s).runs(), Cover(tracks, capiq, obs_s, TOUCHED)
     rest = _beyond(any_.runs(), often)
@@ -1162,6 +1162,10 @@ def find_rare(capiq, tracks: list, known: list[Emitter], library: dict, observed
         for e in got:
             e.entry = entry_of(w)(e.fc)
         return got
+
+    def again(es):
+        """The carriers of the first round's own searches, which pay for this round's channels: for the kinds of emitter too."""
+        return [x for x in (_judge(e.waveform, e.v, e.d, e.tried * waves, e.entry, e.fc) for e in es) if x is not None]
     if "fm_broadcast" in by_wave:
         step, off = RASTER["fm_broadcast"]
         lo, hi = by_wave["fm_broadcast"][0]["freq_ranges_hz"][0]
@@ -1176,11 +1180,11 @@ def find_rare(capiq, tracks: list, known: list[Emitter], library: dict, observed
         step, off = RASTER["noaa_weather_radio"]
         out += run("noaa_weather_radio", channels("noaa_weather_radio", [off + k * step for k in range(7)], 8e3), 7)
     if "lte_downlink" in by_wave:
-        out += _lte(capiq, bands_of("lte_downlink"), entry_of("lte_downlink"), known, sp)
+        out += again(_lte(capiq, bands_of("lte_downlink"), entry_of("lte_downlink"), known, sp))
         asked["lte_downlink"] = sum(int((b - a) / LTE_RASTER) for a, b in bands_of("lte_downlink"))
     if "nr_fr1_dl" in by_wave:
         near = [k for k in known if k.waveform == "nr_fr1_dl"]
-        out += _nr(capiq, bands_of("nr_fr1_dl"), entry_of("nr_fr1_dl"), near)
+        out += again(_nr(capiq, bands_of("nr_fr1_dl"), entry_of("nr_fr1_dl"), near))
         asked["nr_fr1_dl"] = sum(int((b - a) / NR_STEP) + 1 for a, b in bands_of("nr_fr1_dl"))
     return out, sp, asked
 
