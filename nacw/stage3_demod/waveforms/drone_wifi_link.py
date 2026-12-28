@@ -1,12 +1,13 @@
 """Wi-Fi link of a drone: the FCS of the frames whose addresses named the maker.
 
-Stage-3 demodulator (conventions in nacw/stage3_demod/base.py). 32 bits for each frame that passes its FCS and still holds the maker's prefix, net of log2 C(PSDUs tried, passed). Returned: the maker, counts by
+Stage-3 demodulator (conventions in nacw/stage3_demod/base.py). 32 bits for each frame that passes its FCS and still holds the maker's prefix, net of log2 C(PSDUs tried, passed); a frame sent again is one check (2026-12-28). Returned: the maker, counts by
 kind of frame, whether data frames are protected. **Not returned: addresses, network names, any octet of a body.**
 """
 from __future__ import annotations
 
 import time
 
+from ...core.events import copies, distinct
 from ...core.types import DemodResult, Payload
 from ...core.uas import wifi_link as wl
 from ...core.wifi import ofdm_demod, ofdm_verify, psdu, special
@@ -40,8 +41,9 @@ def _finish(fe, idx: list, res: list, fc: float, t0: float) -> DemodResult:
     d.events = ofdm_verify.ppdu_events(fe, ppdus, fc, kind="MPDU", bits=32.0)
     for e, m in zip(d.events, frames):
         e.identity = {"maker": wl.maker(m) or wl.maker_elements(m)}            # the maker's name, nothing of the address
-    d.search = {"tried": int(d.n_tried)}
-    d.integrity_bits, d.ok, d.weak = special.check_events(d.events, d.search, CONFIRM_BITS)
+        e.group = hash(m)                                                      # tells copies apart, in memory only
+    d.search = {"tried": int(d.n_tried) - copies(d.events)}
+    d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     d.fields = {"frames_checked": len(frames), "channel_mhz": round(fc / 1e6, 1), **wl.summary(frames)}
     makers = list(d.fields["makers"])
     if d.ok:
@@ -77,7 +79,7 @@ class DroneWifi(ofdm_demod.DecodeRows, Demodulator):
         return ofdm_verify.channel_centres(em.fc, em.bw)
 
     def check_events(self, events, search):
-        return special.check_events(events, search, CONFIRM_BITS)
+        return special.check_events(distinct(events), search, CONFIRM_BITS)
 
     def demod_iq(self, iq, fs, fc, ver=None):
         t0 = time.time()
