@@ -1,7 +1,7 @@
 """802.11 OFDM in a 5 MHz channel: the FCS of its frames, and whose they are when an address says so.
 
 Stage-3 demodulator (conventions in nacw/stage3_demod/base.py) on the front end of stage 2. 32 bits for each frame that passes its FCS and the 18 of the
-L-SIG and SERVICE checks that located it, net of log2 C(L-SIG decodes, frames) (the joint form of the base class); a frame sent again is one check (2026-12-28). Returned: counts by kind of frame, the
+L-SIG and SERVICE checks that located it, net of log2 C(L-SIG decodes, frames) (the joint form of the base class); a frame sent again is one check and one of a repeated octet none (2026-12-28). Returned: counts by kind of frame, the
 maker when an address or an element belongs to a maker of small aircraft (nacw/core/uas/wifi_link.py), the state of the Protected bit. Not returned: addresses, network names, any octet of a body.
 """
 from __future__ import annotations
@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import time
 
-from ...core.events import copies, distinct
+from ...core.events import constant, copies, distinct
 from ...core.types import DemodResult, Payload
 from ...core.uas import wifi_link as wl
 from ...core.wifi import ofdm_demod, ofdm_verify, psdu
@@ -52,7 +52,7 @@ class NarrowOfdm(Demodulator):
         fe = h["_fe"] if h is not None and "_fe" in h else s2.search(iq, fs)
         idx = list(ofdm_verify.format_evidence(fe, s2.GROUP)["idx"]) if fe.n else []
         res = psdu.decode(fe, ofdm_demod.pick_in_spans(fe, idx, MAX_PSDUS, None, order=lambda fe_, ix, n: ix[:n]))
-        got = [(r.index, m) for r in res for m in r.mpdus]
+        got = [(r.index, m) for r in res for m in r.mpdus if not constant(m)]
         d = DemodResult(WAVEFORM_ID)
         d.n_ok, d.n_tried = len(got), sum(r.n_fcs_tried for r in res)
         d.events = s2.put_back(ofdm_verify.ppdu_events(fe, [i for i, _ in got], fc, kind="MPDU", bits=32.0, log10_p=-ofdm_verify.BITS_A[s2.GROUP] * math.log10(2)), fc)
