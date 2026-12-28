@@ -558,6 +558,11 @@ in a box is clearly smaller than the box, the output has the emission's own star
 before and do not change; `lut_boxes.csv` stays the detector's. File mode writes this by default (`--no-tighten`, `--tighten-level`), the live labels carry it as `children`. `--split-wide`, which cuts a wide box
 where its spectrum has valleys, stays for what no waveform was found in ([`ANNOTATIONS.md`](ANNOTATIONS.md), "Tight boxes").
 
+**Without a clock: `--thorough` (phase 23E, `nacw/pipeline/thorough.py`).** After the ladder and the emitter search the comb asks every built waveform on every channel an open box touches, each channel once over the whole recording. A
+waveform's channels follow from what its verifier declares: its centre rule, its own channel plan (which counts wherever it holds the box, also where the band's record does not list the waveform: 802.11ax at 2.4 GHz), else the
+pieces of the box that are as wide as it is. Cells and stations that send in bursts are asked on the box's own time and count only when the same channel is empty beside the box. Every box lists what was asked and refused
+([`ANNOTATIONS.md`](ANNOTATIONS.md), "Thorough mode"). W waveforms on c channels of a box are paid for as W x c looks.
+
 **The floor of the gap noise does not depend on the order of work (phase 19M).** The noise that fills what no snippet covers has its floor fixed per frame on arrival, so another waveform's search cannot move it. Boxes parked at a best guess
 go to the entry of that record when it verifies in their band later, as if it had come first (`scheduler._take_parked`, `live_emitters._emit_resolve`). That a label
 still depended on what else the library holds where several waveforms share channels had another cause, the way of a box through the queues; phase 19N's rule removed most of it (above).

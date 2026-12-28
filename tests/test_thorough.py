@@ -191,3 +191,33 @@ def test_noise_in_every_band_names_nothing(tmp_path, library):
         _, rows, cap = classify(p, fc, [(0.02, 0.06, fc - 2.2e6, fc - 0.2e6), (0.1, 0.13, fc + 0.4e6, fc + 0.6e6), (0.2, 0.22, fc - 3e6, fc + 3e6)], library, thorough=th.Budget())
         assert all(b.level < Level.VERIFIED and not b.contains for b in bs(rows)) and not cap["combed"].stats["found"]
         assert all({x for _, x in b.attempts} <= {"refused", "absent"} and b.attempts for b in bs(rows) if fc != 1925e6), fc
+
+
+def test_the_command_writes_what_was_asked_and_nothing_new_without_the_option(tmp_path):
+    """run.json, the columns and the annotations of --thorough keep to the schema; without it there is no trace of them."""
+    import csv
+    import json
+
+    from nacw import cli
+    from nacw.core import annotation
+    fc = 2440e6
+    p, (d,) = scene(tmp_path, fc, [("ieee802154_oqpsk", 2440e6, 0.05, 15)], dur=0.1, name="z")
+    meta = {"global": {"core:datatype": "cf32_le", "core:sample_rate": FS, "core:version": "1.0.0"}, "captures": [{"core:sample_start": 0, "core:frequency": fc}],
+            "annotations": [{"core:sample_start": int(0.045 * FS), "core:sample_count": int((0.005 + 3 * d) * FS), "core:freq_lower_edge": fc - 3.7e6, "core:freq_upper_edge": fc + 3.7e6,
+                             "core:label": "signal"}]}
+    m = p.with_suffix(".sigmf-meta")
+    m.write_text(json.dumps(meta))
+    for name, more in (("plain", ["--attempt-decode"]), ("all", ["--thorough"]), ("none", ["--thorough", "--time-budget", "0"])):
+        out = tmp_path / name
+        assert cli.main(["classify", str(m), "--quiet", "--report-dir", str(out), *more]) == 0
+        a = out / "annotated" / "z.sigmf-meta"
+        assert annotation.check_file(a) == []
+        with open(out / "lut_boxes.csv", newline="") as f:
+            row = next(csv.DictReader(f))
+        if name == "plain":
+            assert "attempts" not in row and not (out / "run.json").exists() and '"thorough"' not in a.read_text() and '"thorough"' not in (out / "lut_summary.json").read_text()
+            continue
+        run = json.loads((out / "run.json").read_text())["thorough"]["captures"]["z"]
+        assert ("ieee802154_oqpsk:confirmed" in row["attempts"], "ieee802154_oqpsk" in row["unasked"], "ieee802154_oqpsk" in run["unasked"]) == ((True, False, False) if name == "all" else (False, True, True))
+    with pytest.raises(SystemExit):
+        cli.main(["classify", str(m), "--time-budget", "5"])
