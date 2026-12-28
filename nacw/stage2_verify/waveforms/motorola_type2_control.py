@@ -1,10 +1,10 @@
 """Motorola Type II (SmartNet / SmartZone) trunking control channel: 3600 bit/s two-level FSK, one 84-bit outbound signalling word after the other, each behind the preamble 10101100.
-Search and bound: _trunk_control. N = 8 bit phases x 84 places x 2 polarities (1344) a second; three distinct words with every preamble whole are 24 bits against 10.4 of search: 10^-4.1."""
+Search and bound: core.trunk.verify. N = 8 bit phases x 84 places x 2 polarities (1344) a second; three distinct words with every preamble whole are 24 bits against 10.4 of search: 10^-4.1."""
 from __future__ import annotations
 
 from ...core.dsp.frame_train import Frame
 from ...core.fec import smartnet as fec
-from ._trunk_control import TrunkControlVerifier, stretch
+from ...core.trunk.verify import TrunkControlVerifier, stretch
 
 WAVEFORM_ID = "motorola_type2_control"
 RATE = 3600.0

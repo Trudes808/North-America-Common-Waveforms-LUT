@@ -50,13 +50,14 @@ def encode(d) -> np.ndarray:
 
 def decode(bits) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """(H, 76) bits after the sync -> (information bits (H, 27), passed (H,), wrong bits put right (H,)). An information bit that is wrong upsets its own parity and the next, a parity bit its
-    own only; at most MAX_FIXED are put right, the flush bit must be zero and the cyclic check must hold."""
+    own only; at most MAX_FIXED are put right and the cyclic check must hold."""
     b = np.atleast_2d(np.asarray(bits, dtype=np.uint8))
     coded = np.zeros_like(b)
     coded[:, _CODED] = b
     i, p = coded[:, ::2].copy(), coded[:, 1::2]
+    n = i[:, 37].astype(int)                                   # the flush bit is known: a one there is a wrong bit
+    i[:, 37] = 0
     s = i ^ p ^ np.concatenate([np.zeros((len(i), 1), np.uint8), i[:, :-1]], axis=1)
-    n = np.zeros(len(b), dtype=int)
     for j in range(38):
         n += s[:, j]
         if j < 37:
@@ -64,5 +65,5 @@ def decode(bits) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
             i[:, j] ^= both
             s[:, j + 1] ^= both
     d = i[:, :37] ^ AUTOSYNC
-    ok = (n <= MAX_FIXED) & (i[:, 37] == 0) & ((d[:, :27].astype(int) @ CHECK % 2) == d[:, 27:]).all(axis=1)
+    ok = (n <= MAX_FIXED) & ((d[:, :27].astype(int) @ CHECK % 2) == d[:, 27:]).all(axis=1)
     return d[:, :27], ok, n

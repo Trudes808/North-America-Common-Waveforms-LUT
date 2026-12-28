@@ -4,10 +4,10 @@ Bound, per lock (one stretch of about a second): N V(m b, e) / 2^(m b), b the sy
 phases x places in the frame x 2 polarities x stretches of the whole search. The record's bound is its best lock's; the channels of a box add their N (merge_search)."""
 from __future__ import annotations
 
-from ...core.dsp import frame_train as ft
-from ...core.events import span_event
-from ...core.extent import STANDARD, STRETCH, Extent
-from ..base import VERIFY_MAX_LOG10_PFA, Verifier
+from ..dsp import frame_train as ft
+from ..events import span_event
+from ..extent import STANDARD, STRETCH, Extent
+from ...stage2_verify.base import VERIFY_MAX_LOG10_PFA, Verifier
 
 
 class TrunkControlVerifier(Verifier):

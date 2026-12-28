@@ -12,7 +12,7 @@ import numpy as np
 
 from ...core.fec import smartnet as fec
 from ...stage2_verify.waveforms import motorola_type2_control as s2
-from ._trunk_control import TrunkControlDemodulator
+from ...core.trunk.demod import TrunkControlDemodulator
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 PAIR, STATUS, SYSTEM = 0x308, 0x3C0, 0x30B

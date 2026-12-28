@@ -1,11 +1,11 @@
 """EDACS control channel: 9600 bit/s two-level (Gaussian) FSK, 288-bit frames of 30 ms, each opened by 16 dotting bits, a 16-bit Barker field and 16 dotting bits (5555 5712 5555).
-Search and bound: _trunk_control. Only the Barker field counts: dotting is what an idle data link sends too. N = 8 bit phases x 288 places x 2 polarities (4608) a second: two distinct frames
+Search and bound: core.trunk.verify. Only the Barker field counts: dotting is what an idle data link sends too. N = 8 bit phases x 288 places x 2 polarities (4608) a second: two distinct frames
 with the field whole are 32 bits against 12.2 of search, 10^-6. The 4800 bit/s narrow-band variant is not searched for: its frame has one public description only."""
 from __future__ import annotations
 
 from ...core.dsp.frame_train import Frame
 from ...core.fec import edacs as fec
-from ._trunk_control import TrunkControlVerifier, stretch
+from ...core.trunk.verify import TrunkControlVerifier, stretch
 
 WAVEFORM_ID = "edacs_control"
 RATE = 9600.0

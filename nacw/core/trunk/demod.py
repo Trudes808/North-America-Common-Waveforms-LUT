@@ -5,9 +5,9 @@ from __future__ import annotations
 import math
 import time
 
-from ...core.events import span_event
-from ...core.types import DemodResult, Payload
-from ..base import CONFIRM_BITS, Demodulator, integrity_from, usable_handoff
+from ..events import span_event
+from ..types import DemodResult, Payload
+from ...stage3_demod.base import CONFIRM_BITS, Demodulator, integrity_from, usable_handoff
 
 
 class TrunkControlDemodulator(Demodulator):

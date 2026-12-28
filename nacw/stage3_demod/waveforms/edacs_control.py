@@ -11,7 +11,7 @@ import numpy as np
 
 from ...core.fec import edacs as fec
 from ...stage2_verify.waveforms import edacs_control as s2
-from ._trunk_control import TrunkControlDemodulator
+from ...core.trunk.demod import TrunkControlDemodulator
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 
