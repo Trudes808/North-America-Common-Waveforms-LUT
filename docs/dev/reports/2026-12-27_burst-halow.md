@@ -110,8 +110,7 @@ converter's. Nobody operates a device for it.
 **Known limit:** a narrow burst that lies in time and band wholly under a HaLow PPDU can take the PPDU's label (seen with a Z-Wave transmitter placed inside a 4 MHz HaLow channel: 8 of its 10 boxes). The rule that attributes events to boxes is
 shared by all wide waveforms and was not touched.
 
-**A lead outside this package:** `nacw/core/wifi/psdu.py` and `tx.py` give HT DATA pilots as (1, 1, 1, -1) in every symbol. The standard rotates them by one place a symbol, and the received HaLow frames, whose PHY takes this from HT, need the rotation.
-Transmitter and receiver agree with each other, so no test shows it. Worth checking against 19.3.11.10 and received HT frames.
+**A fault found outside this package:** the DATA pilots of 802.11n frames. Section 9.
 
 ## 7. Sources
 
@@ -126,3 +125,48 @@ Transmitter and receiver agree with each other, so no test shows it. Worth check
 - The device tests, the whole fast suite on both engines, the negative sets on the device, the live list, the synthetic set (no scene was added, so no draw changes).
 - `docs/catalog/UNVERIFIED.md` and `docs/US_WAVEFORM_MAP.md` regenerated from the corrected catalogue record.
 - LDPC (HaLow chips offer it), 8 MHz DATA, 1 MHz duplicates, a native batch for stage 3 (stage 2 has one).
+
+## 9. The DATA pilots of 802.11n (HT), a fix in the shared Wi-Fi engine
+
+**Our receiver and our test transmitter held the four pilot values still; the standard turns them by one place a symbol. Corrected in both, in a commit of its own. On received one-stream 802.11n frames the frame check passed in
+0 of 845 before and in 39 of 845 after.**
+
+**What the standard says.** In DATA symbol n, pilot j of an HT frame of one stream has the base value at place (n + j) mod 4 of (1, 1, 1, -1), times p(n+3). Read in the public HT PHY proposal the clause comes from (IEEE 802.11-05/1102r4,
+"Pilot Subcarriers": "symbol number modulo 4", "the pilot patterns are cyclically rotated over symbols") and, for VHT, in the public draft of its clause (IEEE 802.11-10/1361r3, "Pilot subcarriers", which takes the one-stream row of the HT table).
+The clauses of the published standard, 19.3.11.10 and 21.3.10.10, were not opened.
+
+**What the code did.** `psdu.py` and `tx.py` used (1, 1, 1, -1) in every symbol. In three symbols of four, two pilots of the four then have the wrong sign and cancel the other two, so the phase correction is random. The round-trip tests passed because both
+sides did it.
+
+**Measured on received frames** (counts only; phase agreement before any tracking, 1 = all four pilots in phase):
+
+| frames | data | held still | turned |
+|---|---|---|---|
+| 802.11n, one stream | `DroneDetect_V2`, 16 frames | agreement 0.48 | 0.996 |
+| 802.11n, two space-time streams (STBC) | `DroneDetect_V2`, 107 frames | misfit 0.79 to 0.99 of the pilots' power | 0.14 to 0.50; the better fit in 97 frames |
+| VHT, one stream | `T-PRIME`, 12 files, 364 frames | agreement 0.34 to 0.40 | 0.94 to 0.985 |
+| **frame check, 802.11n, one stream, BCC** | `DroneDetect_V2`, the 28 files that hold such frames, of 40 read, Wi-Fi beside the aircraft | **0 of 845 frames** | **39 of 845 frames, 65 MPDUs** |
+
+Most of the 845 frames are sent at MCS 4 to 7; where the SNR was looked at (16 frames) it was 8 to 14 dB, too little for those rates. That is why 39 pass and not more.
+
+**`T-PRIME` does not test it, and two other reasons explain why the library reads almost none of its files:**
+
+| 12 files each | kept at the documented 31.25 MSps | kept at 19.53125 MSps | SIG fields that decode there, frame by frame |
+|---|---|---|---|
+| `802.11n` | 0 | 13 | 372 of 372 |
+| `802.11ax` | 0 | 356 | 355 of 356 |
+
+- **The sample rate is not the documented one.** The useful symbol of the files is 62.5 samples (250 for 802.11ax), so on the 20 MHz Wi-Fi clock they are at 19.53125 MSps. At 31.25 MSps nothing is found in any file.
+- **The files named 802.11n hold no HT frame.** Every one that decodes is VHT (802.11ac): MCS 3, BCC, short guard. Their payload passes no frame check, with the pilots either way.
+- **Frames that follow each other without a gap are dropped.** `ppdu.front_end` takes the length from L-SIG, which a short-guard frame rounds up to 4 us; the next frame starts 3.5 us before that and is taken for part of the one before, and so on
+  down the file: 13 of 372 are kept. Not changed here.
+- In the folder `RM_573C_1` the four files looked at (two n, two ax) hold nothing the front end finds at five rates from 19.53 to 40 MSps.
+- The library does not decode the DATA field of VHT or HE frames, so no frame check can pass on them.
+
+The stored looks below 100 MSps with 2.4 or 5 GHz Wi-Fi in them hold no HT frame: 1,164 non-HT, 13 VHT and 2 HE frames in 23 channel cuts.
+
+**Lines changed:** `nacw/core/seq/wifi.py` `pilots` (a keyword `rotate`, off by default), `nacw/core/wifi/psdu.py` one call (`rotate=kind == "ht"`), `nacw/core/wifi/tx.py` `_pilots` (a keyword `turn`), its call for HT DATA and its call for the random VHT DATA
+symbols. SIG fields and non-HT DATA are as before. One test holds each side to the clause by itself.
+
+**Pinned files that may move, none re-pinned:** `tests/data/real_regions_ladder.csv`, five rows of the 100 MSps 2.4 GHz look that name HT; not run (100 MSps is over today's limit). The rows of the 5 GHz channel 36 look should not: it holds no HT frame.
+The synthetic scenes use another generator (`nacw/synth/scenes.py`), so their pins cannot move.
