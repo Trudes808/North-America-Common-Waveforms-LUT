@@ -87,3 +87,27 @@ To be re-pinned, by reading the branches (no run behind it unless a failing test
 
 - the synthetic set: 300 captures now, 297 in the pins (three `synth_vhf_satellite_137+meteor_m_lrpt_*` missing); `decode_attempts` of rows in `marine_vhf` (`vhf_dsc_ch70`), `amateur_2m` and `amateur_70cm` (`lmr_analog_nbfm`, `packet_9600_g3ruh`), `ism_900_generic` (`neptune_r900`, `itron_idm`, `zwave_lr_912`), `ism_433` (`sensor_telemetry_433`, may rise to verified), and other records that gained ids; `wifi_5g` rows may tie with `lte_laa_b46`, `dsrc_80211p`
 - `real_regions_ladder.csv`: the joined cells; five rows of the 100 MSps 2.4 GHz look that name HT (`burst-halow`'s pilots); rows of the 900 MHz looks (three ids more in what was tried)
+
+## Edits beyond a merge
+
+Each is a commit of its own. The last two repair something a branch had left, which its agent could not see because the whole fast suite was not run during the burst.
+
+- `wifi_ofdm_5mhz.put_back`: the emission's place is stretched like the event's (found by `test_tighten.py`).
+- `test_stage_rows.py`: `vor`, `ils_localizer` in the list of native rows.
+- `test_annotations.py::test_every_how_has_a_basis`: `HOW_PLAN` (satellite radio) is an emitter's source like `HOW_AVERAGED`, so it is excepted beside it.
+- `sirius_xm`, `sirius_xm_terrestrial`: `verify_iq` came from a mixin and so passed by the guard that counts a failing stage and repeats a device failure on the host; named in both classes, one line each.
+
+## Device runs owed
+
+`<scratchpad>/integ/gpu_owed.sh`: asks CuPy first, one job at a time, a log per step. It replaces the lists of the single reports and wave 3J's own script. In this order: rows and both engines alike; every id's own file; scenes; the whole fast suite; live and ARGUS lists and real captures; negative sets and bounds id by id (27 ids of the burst, 13 of wave 3J, 9 whose code moved or changed); memory per call (`row_bytes_factor` is an estimate in most new ids); wave 3J's scene and sensitivity; stored looks against the references; with `WITH_SYNTH=1` the synthetic set.
+Not in the script: an overloaded replay before and after `burst-flaky-order` (belongs to that branch); the looks of 200 and 491 MSps over 137, 435, 470 to 608, 1575 and 1620 MHz that single reports ask for.
+
+## Questions for the reviewer
+
+1. `FIXED` and `FIXED_COVERED` in `live_emitters.py`: two mechanisms stay, for the reasons in the table. One could serve both if it had the trigger as a field; that would be a third design.
+2. Iridium: of two finds within 25.2 kHz the better one stands now, by 3J's rule, where its branch kept the first. The branch's form would also have touched `nordic_esb_2g4_gfsk`, whose channels lie closer (1 MHz) than 0.8 of its width.
+3. A microphone's supersonic tone (`measurements["supports"]`, `burst-wireless-mic`) now meets `cascade._supported` (`burst-ctcss-dcs`). Neither branch had both: where the look-up has already made `wireless_mic_uhf` its best guess, the tone now raises its confidence. The level stays candidate.
+4. `public_safety_4940.yaml` says that `wifi_ofdm_5mhz` is to be named there once both are merged. Not done: that id does not search the 4.9 GHz centres.
+5. `cv2x_pc5` against `dsrc_80211p` was owed after both merges. Measured here on NumPy, 6 seeds each way at 25 dB: 0 verified; the same for `wifi_ofdm_5mhz` against `dsrc_80211p`. Not added as a test.
+6. The joined pins (section "Pins"): keep them until the device run, or go back to one side's?
+7. `CORRECTIONS_TO_LIBRARY.md` and `COVERAGE.md` were rewritten by the tool that makes `UNVERIFIED.md`: keep?
