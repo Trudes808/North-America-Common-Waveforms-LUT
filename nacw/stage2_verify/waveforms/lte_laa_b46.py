@@ -46,9 +46,10 @@ def _cuts(x, n23: int, n192: int, shifts):
 
 
 def search(iq, fs: float) -> list:
-    """[(first sample, its cells (laa.find), hypotheses counted)] of the segments of a carrier's cut."""
+    """[(first sample, its cells (laa.find), hypotheses counted)] of the segments of a carrier's cut. A cell found in one segment is followed on its clock in those where none of
+    its synchronisation signals was found: the count of the search holds for any cell and place, so nothing is added to it."""
     seg, off = int(SEGMENT_S * fs), np.array(OFFSETS_HZ)
-    out = []
+    out, records = [], []
     for a in range(0, min(len(iq), MAX_SEGMENTS * seg), seg):
         x = iq[a: a + seg]
         n = len(x)
@@ -57,6 +58,14 @@ def search(iq, fs: float) -> list:
         n23, n192 = int(round(n * laa.FS_CRS / fs)), int(round(n * laa.LTE_FS / fs))
         x23, x192 = _cuts(x, n23, n192, np.rint(off * n / fs).astype(int))
         out.append((a, laa.find(x23, n23 / n * fs, x192, n192 / n * fs, off), laa.hypotheses(n192, len(off))))
+        records.append((x23, n23 / n * fs))
+    known = [(a, c) for a, cells, _ in out for c in cells]
+    for (a, cells, _), (x23, fs23) in zip(out, records):
+        for pci in {c.pci for _, c in known} - {c.pci for c in cells}:
+            b, c = min(((b, c) for b, c in known if c.pci == pci), key=lambda k: abs(k[0] - a))
+            more = laa.follow(x23, fs23, c, c.clock + (b - a) / fs)
+            if more is not None:
+                cells.append(more)
     return out
 
 

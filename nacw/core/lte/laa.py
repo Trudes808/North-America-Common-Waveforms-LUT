@@ -21,7 +21,7 @@ identities and 10 subframe numbers, though the PSS and the SSS have thrown nearl
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 
 import numpy as np
@@ -98,6 +98,7 @@ class Cell:
     sss: float                               # the SSS correlation (0..1)
     n_rb: int = 0
     syncs: int = 0
+    clock: float = 0.0                       # s in the record: where a subframe with a synchronisation signal begins
     bursts: list = field(default_factory=list)
 
 
@@ -224,9 +225,18 @@ def find(x23, fs23: float, x192, fs192: float, offsets) -> list:
     if cells:
         power = _power(x23)
         for c in cells:
-            c.syncs = len(syncs[c.pci])
+            c.syncs, c.clock = len(syncs[c.pci]), syncs[c.pci][0]
             _bursts(x23, fs23, power, c, syncs[c.pci])
     return [c for c in cells if c.bursts]
+
+
+def follow(x23, fs23: float, cell: Cell, clock: float) -> Cell | None:
+    """The bursts of a cell found in another record on its clock (s in this record, before or after it) where none of its synchronisation signals was found."""
+    c = replace(cell, bursts=[], syncs=0, clock=clock)
+    _bursts(x23, fs23, _power(x23), c, [clock])
+    for b in c.bursts:
+        b.synced = False
+    return c if c.bursts else None
 
 
 def _power(x):

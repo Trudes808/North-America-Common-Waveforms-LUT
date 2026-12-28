@@ -116,6 +116,13 @@ def test_a_burst_over_the_seam_of_two_segments_is_one(monkeypatch):
     assert np.allclose([(e.t0, e.t1) for e in v.events], [(13e-3, 22e-3), (25e-3, 28e-3), (32e-3, 37e-3)], atol=2e-5)
 
 
+def test_a_cell_is_followed_where_it_sends_no_synchronisation_signal(monkeypatch):
+    monkeypatch.setattr(s2, "SEGMENT_S", 0.0151)
+    v = V.verify(emission(_case([(14 * 1, 14 * 3, False), (14 * 19, 14 * 22, False), (14 * 31, 14 * 34, False)], 3)))
+    assert v.verified and [e.stats["synced"] for e in v.events] == [False, True, False] and v.measurements["sync_signals"] == 1
+    assert np.allclose([(e.t0, e.t1) for e in v.events], [(1e-3, 3e-3), (19e-3, 22e-3), (31e-3, 34e-3)], atol=2e-5)
+
+
 def test_two_cells_on_one_channel():
     a, b = _case([(14 * 3, 14 * 9, False)], 5, 60.0, pci=100), _case([(14 * 18, 14 * 22, False)], 6, 60.0, pci=301)
     v = V.verify(emission(Case(add_noise(a.iq + b.iq, tx.FS, 18e6, 15.0, np.random.default_rng(1), 1.0), tx.FS, S.fc_hz, 18e6, {}, 15.0)))
