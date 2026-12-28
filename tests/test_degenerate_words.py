@@ -502,6 +502,208 @@ BEHIND["p25_phase1_lsm"] = [[("p25_phase1",) + x[1:] for x in y] for y in BEHIND
 NOT_BEHIND = {"air_band_voice": "no sync word and no check", "dme": "no bits", "lmr_analog_nbfm": "no sync word and no check", "noaa_weather_radio": "no sync word; its SAME header is eas_same_afsk's"}
 
 
+
+# ------------------------------------------------------------------------------------------------------------------- the ids of waves 3H and 3J and of the burst (2026-12-28)
+def _octets_after(keep: int):
+    """Octets a function returns, replaced after the first `keep`."""
+    return lambda real, b: lambda *a, **k: (lambda x: bytes(x[:keep]) + b.octets(len(x) - keep))(bytes(real(*a, **k)))
+
+
+def _psdu_fcs(real, b):
+    """A Wi-Fi PPDU of the pattern with a right frame check behind it."""
+    from nacw.core.wifi.tx import crc32
+    return lambda psdu, *a, **k: real(b.octets(len(psdu) - 4) + crc32(b.octets(len(psdu) - 4)), *a, **k)
+
+
+def _filled(real, b):
+    """The information of an array of words, coded as it should be."""
+    return lambda m, *a, **k: real(b.bits(np.size(m)).reshape(np.shape(m)), *a, **k)
+
+
+def _same_words(real, b):
+    """One word of an array of words in every place."""
+    return lambda m, *a, **k: real(np.broadcast_to(np.reshape(m, (-1, np.shape(m)[-1]))[0], np.shape(m)).copy(), *a, **k)
+
+
+def _train(period: int, keep: int):
+    """Frames of `period` bits whose first `keep` stay."""
+    return lambda real, b: lambda *a, **k: (lambda x: np.where(np.arange(x.size) % period < keep, x.reshape(-1), b.bits(x.size)).reshape(x.shape).astype(np.uint8))(np.asarray(real(*a, **k)))
+
+
+def _ext_adv(real, b):
+    """LE extended advertising: preamble and access address stay (coded: spread eight times)."""
+    return lambda pdu, ch, phy: b.after(real(pdu, ch, phy), {"1M": 40, "2M": 48}.get(phy, 336))
+
+
+def _iridium_behind(real, b):
+    """Lead-in and unique word stay; the block code's symbols are the pattern. Traffic too: the only kind whose check is short."""
+    def f(rng, kind, *a, **k):
+        kind = ("ring alert", "broadcast", "traffic")[int(rng.integers(3))]
+        w = b.bits(400).reshape(-1, 2).tolist()
+        return real(rng, kind, bits=[tuple(v) for v in w][: {"ring alert": 48, "broadcast": 35, "traffic": 23}[kind]])
+    return f
+
+
+def _traffic_again(real, b):
+    """One traffic burst again and again."""
+    kept: dict = {}
+    return lambda rng, kind, *a, **k: kept.setdefault("x", (real(rng, "traffic")[0], {"satellite": 0, "beam": 0})) if not kept else kept["x"]
+
+
+def _same_link_word(real, b):
+    """Traffic bursts of different payload behind one link control word."""
+    from nacw.synth.waveforms.iridium import link_word
+    w = link_word(np.random.default_rng(3))
+    return lambda rng, kind, *a, **k: (real(rng, "traffic", bits=w)[0], {"satellite": 0, "beam": 0})
+
+
+def _dfm_nibbles(real, b):
+    """DFM: the 33 codewords are those of the pattern's nibbles."""
+    return lambda nibbles: real([int(v) for v in b.bits(4 * len(nibbles)).reshape(-1, 4) @ np.array([8, 4, 2, 1])])
+
+
+def _dfm_poor(real, b):
+    """One DFM frame that holds six values besides 0: 23.6 bits."""
+    return lambda nibbles: real([(0, 1, 2, 3, 5, 8, 13)[i % 7] for i in range(len(nibbles))])
+
+
+def _blocks_of(real, b):
+    """LMS-6: blocks of the pattern, their parity right (every constant is a code word)."""
+    return lambda datas: real([b.octets(len(d)) for d in datas])
+
+
+def _blocks_line(real, b):
+    """LMS-6: the marker of every block stays, on the line."""
+    return lambda datas: (lambda x: [v if i % 4160 < 80 else int(w) for i, (v, w) in enumerate(zip(x, b.bits(len(x))))])(real(datas))
+
+
+def _rs41_block(real, b):
+    """RS41: kind and length of a block stay, its octets and its check are the pattern."""
+    return lambda kind, body: (lambda x: x[:2] + b.octets(len(x) - 2))(real(kind, body))
+
+
+def _rs41_poor(real, b):
+    """RS41: only the first block of a frame has a right check, and it is the same block in every frame."""
+    def f(kind, body):
+        x = real(kind, bytes((7 * i + 1) & 255 for i in range(len(body))) if kind == 0x79 else body)
+        return x if kind == 0x79 else x[:-1] + bytes([x[-1] ^ 1])
+    return f
+
+
+def _meteor_line(real, b):
+    """LRPT: the marker of every frame stays."""
+    return lambda body, *a, **k: (lambda x: x[:4] + list(b.octets(len(x) - 4)))(real(body, *a, **k))
+
+
+def _meteor_body(real, b):
+    """LRPT: frames of the pattern, coded and randomised as the filler of zeros is."""
+    return lambda body, *a, **k: real(list(b.octets(len(body))), *a, **k)
+
+
+def _dsc_call(real, b):
+    """DSC: a call whose content is one character over and over, its check right."""
+    return lambda fmt, content, eos, *a: real(fmt, [int(b.octets(1)[0]) & 127] * len(content), eos, *a)
+
+
+def _dsc_line(real, b):
+    """DSC: dots and phasing stay (as far as the first character of the call)."""
+    return lambda *a, **k: b.after(real(*a, **k).replace("Y", "1").replace("B", "0"), 20 + 130).replace("1", "Y").replace("0", "B")
+
+
+def _dsc_poor(real, b):
+    """DSC: calls of six different characters: 25 bits."""
+    return lambda fmt, content, eos, *a: real(fmt, [(1, 2, 4, 8)[i % 4] for i in range(len(content))], eos, *a)
+
+
+def _tiled(times: int):
+    """The whole piece sent `times` times over."""
+    return lambda real, b: lambda self, rng: (lambda r: (np.tile(np.asarray(r[0]), times), r[1]))(real(self, rng))
+
+
+def _gps_words(real, b):
+    """GPS: every word's 24 data bits are the pattern, its parity right for the word before it."""
+    def f(rng, n, first):
+        from nacw.synth.waveforms.gps_l1_ca import MASKS
+        m, s29, s30, out = np.array([[int(c) for c in row] for row in MASKS]), 0, 0, []
+        for w in range(n):
+            d = b.bits(24).astype(int)
+            par = (m @ d + np.array([s29, s30, s29, s30, s30, s29])) % 2
+            out.append(np.concatenate([d ^ s30, par]))
+            s29, s30 = int(par[4]), int(par[5])
+        return np.concatenate(out)
+    return f
+
+
+def _one_gps_word(real, b):
+    """GPS: one word in every place of every satellite's stream."""
+    return _gps_words(real, Bits(tuple(np.random.default_rng(7).integers(0, 2, 24))))
+
+
+def _same_stream(real, b):
+    """GNSS: every satellite sends the same words."""
+    return lambda rng, *a, **k: real(np.random.default_rng(5), *a, **k)
+
+
+def _whole_poor(real, b):
+    """GLONASS: elements of the pattern in front of the time mark."""
+    return lambda rng, *a, **k: b.after(real(rng, *a, **k)[::-1], 30)[::-1]
+
+
+def _turns(real, b):
+    """Iridium: symbols whose phase turns by the pattern."""
+    return lambda *a, **k: (lambda r: (np.exp(0.5j * np.pi * np.cumsum(b.bits(len(r[0])))), r[1]))(real(*a, **k))
+
+
+CHECKLESS = {
+    "analog_video_fpv": "analogue video", "dji_lightbridge_link": "no public check", "dji_lightbridge_uplink": "no public check", "dji_ocusync_link": "no public check",
+    "dji_ocusync_uplink": "no public check", "expresslrs_2g4": "its CRC starts from the bind phrase", "expresslrs_900": "its CRC starts from the bind phrase",
+    "iem_ifb_fm_stereo": "analogue sound", "ils_localizer": "tones", "lte_laa_b46": "no broadcast channel, control channels masked", "microwave_oven": "no message",
+    "sirius_xm": "no public check", "sirius_xm_terrestrial": "no public check", "vor": "tones", "wireless_mic_uhf": "analogue sound",
+}
+KEYING.update({
+    "analog_video_fpv": ((15.734e3, 60.0), 3e6), "bluetooth_le_ext_adv": ((1e6, 2e6), 250e3), "cv2x_pc5": ((14e3, 1e3), 2.3e6), "dji_droneid_ocusync": ((14e3,), 2.3e6),
+    "dji_lightbridge_link": ((9.7e3,), 2.3e6), "dji_lightbridge_uplink": ((9.7e3,), 300e3), "dji_ocusync_link": ((14e3,), 4.5e6), "dji_ocusync_uplink": ((14e3,), 270e3),
+    "drone_wifi_link": ((250e3, 1.25e6), 5e6), "dsrc_80211p": ((125e3, 625e3), 2.5e6), "edacs_control": ((9600.0,), 2800.0), "expresslrs_2g4": ((25.4e3,), 200e3), "expresslrs_900": ((7.8e3,), 125e3),
+    "galileo_e1_os": ((250.0, 1.023e6), 1e6), "glonass_l1of": ((100.0, 511e3), 2e6), "gps_l1_ca": ((50.0, 1.023e6), 500e3), "iem_ifb_fm_stereo": ((19e3,), 45e3), "ils_localizer": ((90.0, 150.0), 2e3),
+    "iridium": ((25e3,), 6e3), "itron_idm": ((32768.0,), 25e3), "lte_laa_b46": ((14e3, 200.0), 4.5e6), "meteor_m_lrpt": ((72e3,), 18e3), "microwave_oven": ((120.0,), 400e3),
+    "motorola_type2_control": ((3600.0,), 3000.0), "neptune_r900": ((32768.0,), 25e3), "nordic_esb_2g4_gfsk": ((250e3, 1e6, 2e6), 320e3), "packet_9600_g3ruh": ((9600.0,), 3000.0),
+    "public_safety_4940": ((125e3, 625e3), 2.5e6), "radiosonde_dfm": ((2500.0,), 2400.0), "radiosonde_imet4": ((1200.0,), 3200.0), "radiosonde_lms6": ((4800.0, 9600.0), 2800.0),
+    "radiosonde_rs41": ((4800.0,), 2400.0), "remote_id_astm_f3411": ((1e6,), 250e3), "remote_id_wifi": ((250e3, 1.25e6), 5e6), "sensor_telemetry_433": ((1600.0, 10e3), 20e3), "sirius_xm": ((1.64e6,), 1.1e6),
+    "sirius_xm_terrestrial": ((4e3,), 1e6), "vhf_dsc_ch70": ((1200.0,), 3000.0), "vor": ((30.0, 9960.0), 5e3), "wfb_broadcast_video": ((250e3, 1.25e6), 5e6), "wifi_halow_80211ah": ((25e3, 125e3), 500e3),
+    "wifi_ofdm_5mhz": ((62.5e3, 312.5e3), 1.25e6), "wireless_mic_uhf": ((1000.0, 32e3), 40e3), "zwave_lr_912": ((25e3, 800e3), 200e3),
+})
+KEYED.update({
+    "bluetooth_le_ext_adv": [("", "symbols", _const)], "edacs_control": [("nacw.core.fec.edacs", "encode", _const)], "glonass_l1of": [("", "string", _const)], "gps_l1_ca": [("", "words", _const)],
+    "iridium": [("", "burst", _turns)], "itron_idm": [("", "packet", _octets_after(0))], "meteor_m_lrpt": [("", "code", _const)], "motorola_type2_control": [("nacw.core.fec.smartnet", "encode", _const)],
+    "neptune_r900": [("", "message_text", _const)], "nordic_esb_2g4_gfsk": [("", "frame_text", _const)], "packet_9600_g3ruh": [("", "scramble", _const)], "radiosonde_dfm": [("", "chips", _const)],
+    "radiosonde_imet4": [("", "line", _const)], "radiosonde_lms6": [("", "coded", _const)], "radiosonde_rs41": [("", "on_air", _const)], "remote_id_astm_f3411": [("", "le_advertising_bits", _const)],
+    "sensor_telemetry_433": [("", "acurite_frame", _const)], "vhf_dsc_ch70": [("", "line", lambda real, b: lambda *a, **k: b.after("0" * len(real(*a, **k)), 0).replace("1", "Y").replace("0", "B"))],
+    "zwave_lr_912": [("", "chips_of", _const)],
+})
+NOT_KEYED.update({
+    **{w: f"never confirms ({why}); its signature is the signal itself" for w, why in CHECKLESS.items()},
+    "cv2x_pc5": "the reference symbols are the signal", "dji_droneid_ocusync": "the two reference symbols are the signal", "galileo_e1_os": "the pilot is the signal",
+    **{w: "the training fields are the signal" for w in ("drone_wifi_link", "dsrc_80211p", "public_safety_4940", "remote_id_wifi", "wfb_broadcast_video", "wifi_halow_80211ah", "wifi_ofdm_5mhz")},
+})
+BEHIND.update({
+    "bluetooth_le_ext_adv": [[("", "symbols", _ext_adv)], [("", "_whiten", _first(0))]], "cv2x_pc5": [[("", "encode", _const)], [("", "sci", _const)]], "dji_droneid_ocusync": [[("", "encode", _const)]],
+    "drone_wifi_link": [[(TX, "nonht_ppdu", _psdu)]], "dsrc_80211p": [[(TX, "nonht_ppdu", _psdu)], [(TX, "nonht_ppdu", _psdu_fcs)]], "public_safety_4940": [[(TX, "nonht_ppdu", _psdu)], [(TX, "nonht_ppdu", _psdu_fcs)]],
+    "edacs_control": [[("nacw.core.fec.edacs", "encode", _train(288, 48))], [("nacw.core.fec.edacs", "encode", _filled)]],
+    "galileo_e1_os": [[("", "part_symbols", _result(10))], [("", "page", lambda real, b: lambda rng, turn=0, bits=None: real(rng, turn, b.bits(192)))]],
+    "glonass_l1of": [[("", "string", _whole_poor)], [("", "string", lambda real, b: lambda rng, data=None: real(rng, b.bits(76)))]], "gps_l1_ca": [[("", "words", _gps_words)]],
+    "iridium": [[("", "burst", _iridium_behind)]], "itron_idm": [[("", "packet", _octets_after(8))], [("", "packet", lambda real, b: lambda n, t, c: real(b.octets(4), t, b.octets(75)))]],
+    "meteor_m_lrpt": [[("", "frame", _meteor_line)], [("", "frame", _meteor_body)]], "motorola_type2_control": [[("nacw.core.fec.smartnet", "encode", _train(84, 8))], [("nacw.core.fec.smartnet", "encode", _filled)]],
+    "neptune_r900": [[("", "message_text", _result(64))], [("", "message_text", lambda real, b: lambda data, parity=None: real(b.bits(5 * len(data)).reshape(-1, 5) @ np.array([16, 8, 4, 2, 1])))]],
+    "nordic_esb_2g4_gfsk": [[("", "frame_text", _result(8))]], "packet_9600_g3ruh": [[("", "line_bits", _result(320))]], "radiosonde_dfm": [[("", "frame", _result(16))], [("", "frame", _dfm_nibbles)]],
+    "radiosonde_imet4": [[("", "packet", _octets_after(2))]], "radiosonde_lms6": [[("", "coded", _blocks_line)], [("", "coded", _blocks_of)]], "radiosonde_rs41": [[("", "block", _rs41_block)]],
+    "remote_id_astm_f3411": [[("", "le_advertising_bits", _result(40))]], "remote_id_wifi": [[(TX, "nonht_ppdu", _psdu)]], "sensor_telemetry_433": [[("", "acurite_frame", _const)]],
+    "vhf_dsc_ch70": [[("", "line", _dsc_line)], [("", "call_symbols", _dsc_call)]], "wfb_broadcast_video": [[(TX, "ht_ppdu", _psdu)]],
+    "wifi_halow_80211ah": [[("nacw.core.wifi.s1g_tx", "ppdu", lambda real, b: lambda psdu, *a, **k: real(None if psdu is None else b.octets(len(psdu)), *a, **k))]], "wifi_ofdm_5mhz": [[(TX, "nonht_ppdu", _psdu)]],
+    "zwave_lr_912": [[("", "mpdu", lambda real, b: lambda *a, **k: (lambda x: [v if i == 7 else o for i, (v, o) in enumerate(zip(x, b.octets(len(x))))])(real(*a, **k)))]],
+})
+NOT_BEHIND.update({w: f"no check: {why}" for w, why in CHECKLESS.items()})
+
+
 def degenerate_case(wid: str, seams: list, pattern: tuple, seed: int, monkeypatch) -> Case:
     """A case of the waveform's own transmitter with those functions replaced."""
     b = Bits(pattern)
@@ -509,6 +711,8 @@ def degenerate_case(wid: str, seams: list, pattern: tuple, seed: int, monkeypatc
         for mod, name, wrap in seams:
             mod = mod if "." in mod else SYNTHS + (mod or wid)
             obj = importlib.import_module(mod)
+            *of, name = name.split(".")
+            obj = getattr(obj, of[0]) if of else obj
             m.setattr(obj, name, wrap(getattr(obj, name), b))
         return registry.synth(wid).case(np.random.default_rng(seed), SNR_DB)
 
@@ -564,10 +768,50 @@ REPEATED = {
 }
 
 
+# the ids of waves 3H and 3J and of the burst: what one frame says must be under 24 net bits here (a frame that confirms by itself is in COPIES)
+REPEATED.update({
+    "edacs_control": [("nacw.core.fec.edacs", "encode", _same_words)], "motorola_type2_control": [("nacw.core.fec.smartnet", "encode", _same_words)],
+    "galileo_e1_os": [("", "page", _once)], "glonass_l1of": [("", "string", _once)], "gps_l1_ca": [[("", "words", _one_gps_word)], [("", "words", _same_stream)]],
+    "iridium": [[("", "burst", _traffic_again)], [("", "burst", _same_link_word)]], "nordic_esb_2g4_gfsk": [("", "frame_text", _once)], "radiosonde_dfm": [("", "frame", _dfm_poor)],
+    "radiosonde_imet4": [("", "random_packet", _once)], "radiosonde_rs41": [("", "block", _rs41_poor)], "sensor_telemetry_433": [("", "acurite_frame", _once)],
+    "vhf_dsc_ch70": [("", "call_symbols", _dsc_poor), ("", "DscSynth.frames", _tiled(4))],
+})
+# one frame confirms by itself: copies of it must not raise the figure (a search a thousand times as long would otherwise be paid for by copies)
+COPIES = {
+    "bluetooth_le_ext_adv": [("", "symbols", _once)], "cv2x_pc5": [("", "sci", _once)], "dji_droneid_ocusync": [("", "DroneIdSynth.burst", _once)], "drone_wifi_link": [(TX, "nonht_ppdu", _once)],
+    "dsrc_80211p": [(TX, "nonht_ppdu", _once)], "public_safety_4940": [(TX, "nonht_ppdu", _once)], "itron_idm": [("", "packet", _once)],
+    "meteor_m_lrpt": [("", "frame", _once)], "neptune_r900": [("", "message_text", _once)], "packet_9600_g3ruh": [("", "frame", _once)], "radiosonde_dfm": [("", "frame", _once)],
+    "radiosonde_lms6": [("", "coded", lambda real, b: lambda datas: real([datas[0]] * len(datas)))], "radiosonde_rs41": [("", "frame", _once)], "remote_id_astm_f3411": [("", "le_advertising_bits", _once)],
+    "remote_id_wifi": [(TX, "nonht_ppdu", _once)], "vhf_dsc_ch70": [("", "DscSynth.frames", _tiled(3))], "wfb_broadcast_video": [(TX, "ht_ppdu", _once)],
+    "wifi_halow_80211ah": [("nacw.core.wifi.s1g_tx", "ppdu", _once)], "wifi_ofdm_5mhz": [(TX, "nonht_ppdu", _once)], "zwave_lr_912": [("", "mpdu", _once)],
+}
+NO_CHECK = ("air_band_voice", "dme", "lmr_analog_nbfm", "lte_ul", "nr_ul", "ssr_mode_ac_reply_1090")
+ALONE = "one of its frames confirms by itself, or its own rule asks for different ones (docs/dev/reports/2026-12-27_burst_degenerate_words.md, section 1); whether copies raise the figure was not looked at"
+NOT_REPEATED = {
+    **{w: f"no check: {why}" for w, why in CHECKLESS.items()}, **{w: "no check: verified at most" for w in NO_CHECK},
+    **{w: ALONE for w in ("acars_vhf", "ais", "aprs_ax25_1200", "atsc3_tv", "atsc_tv", "ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "dstar", "eas_same_afsk", "flex",
+                          "fm_broadcast", "ieee802154_oqpsk", "ism900_fhss_beacon_a", "lora_us915", "lte_downlink", "lte_m", "mdc1200", "mode_s_adsb_1090", "nbiot", "noaa_weather_radio", "nr_fr1_dl", "nxdn",
+                          "p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "ssr_interrogation_1030", "uat_978", "uat_978_ground_uplink", "vdl2_136975", "wifi_80211b_dsss", "wifi_awdl_apple",
+                          "wifi_direct_nan", "wifi_ofdm_80211ag", "wisun_sun_fsk_900", "ysf_c4fm", "zwave_908")},
+}
+
+
 @pytest.mark.parametrize("wid,signal", params(["one frame repeated"], REPEATED))
 def test_one_frame_repeated(wid, signal, monkeypatch):
-    for seed in (1, 2):
-        judge(wid, signal, f"one of its frames again and again, seed {seed}", degenerate_case(wid, REPEATED[wid], (0,), seed, monkeypatch), Level.CONFIRMED)
+    forms = REPEATED[wid] if isinstance(REPEATED[wid][0], list) else [REPEATED[wid]]
+    for i, seams in enumerate(forms):
+        for seed in (1, 2):
+            judge(wid, signal, f"one of its frames again and again (form {i + 1}), seed {seed}", degenerate_case(wid, seams, (0,), seed, monkeypatch), Level.CONFIRMED)
+
+
+@pytest.mark.parametrize("wid,signal", params(["copies of a frame that confirms"], COPIES))
+def test_copies_add_nothing(wid, signal, monkeypatch):
+    """Several copies of one frame are worth what the best of them is worth alone in the same search."""
+    d = results(wid, degenerate_case(wid, COPIES[wid], (0,), 1, monkeypatch))[2]
+    passed = [e for e in d.events or [] if e.bits > 0]
+    assert len(passed) >= 2, f"{wid}: {len(passed)} copies passed, nothing is shown ({d.evidence})"
+    alone = max(registry.demodulator(wid).check_events([e], d.search)[0] for e in passed)
+    assert d.integrity_bits <= alone + 0.05, f"{wid}: {len(passed)} copies of one frame are worth {d.integrity_bits:.1f} bits, one {alone:.1f}"
 
 
 # ------------------------------------------------------------------------------------------------------------------- the checks alone
@@ -678,3 +922,4 @@ def test_every_waveform_is_covered():
     assert set(KEYING) == set(registry.available("verify")) == set(WAVEFORMS)
     assert not set(KEYED) & set(NOT_KEYED) and set(KEYED) | set(NOT_KEYED) == set(WAVEFORMS)
     assert not set(BEHIND) & set(NOT_BEHIND) and set(BEHIND) | set(NOT_BEHIND) == set(WAVEFORMS)
+    assert not set(REPEATED) & set(NOT_REPEATED) and set(REPEATED) | set(COPIES) | set(NOT_REPEATED) == set(WAVEFORMS)
