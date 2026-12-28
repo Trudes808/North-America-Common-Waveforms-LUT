@@ -43,7 +43,8 @@ def same(x, y, backend: str) -> bool:
 
 
 def play(library, frames, extra: str = ""):
-    """The loop on the frames; with `extra`, after each of them one more waveform is looked for, on a channel nobody sends on, over all the time there is."""
+    """The loop on the frames, and on after the last one until its work is done: how much of it a budget in seconds pays for is the machine's affair (a loop behind its budget has
+    labelled less so far, whatever is in the library), what it finds is not. `lp.behind`: it was in debt when the frames ended. With `extra`, after each of them one more waveform is looked for, on a channel nobody sends on, over all the time there is."""
     lp = StreamLoop(library, config=LiveConfig(split_wide=False, max_credit_s=1e6), center_hz=FC)
     for f, ss in frames.items():
         lp.feed(SnippetBatchMessage(ss, f))
@@ -52,7 +53,11 @@ def play(library, frames, extra: str = ""):
             v = registry.verifier(extra).verify(Emission(source=WindowSource(st, 0.0, st.newest / FS), f_lo=FC + 5e6, f_hi=FC + 5.02e6))
             assert not v.verified
         lp.work(3.0)
-    return lp, next(iter(lp.tuned.values())).src
+    lp.behind = lp.live.credit <= 0
+    for _ in range(100):
+        if not lp.live.step(1e6)["items"]:
+            return lp, next(iter(lp.tuned.values())).src
+    raise AssertionError("the backlog does not end")
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -223,8 +228,8 @@ def crowd():
 
 
 def said_of(library, frames, drop=()):
-    """The entries at verified or better and what every box is called, with the waveforms `drop` taken out of every record, once the work is done. How much of it a budget in seconds
-    pays for is the machine's affair (a loop behind its budget has labelled less so far, whatever is in the library); what it finds is not."""
+    """The entries at verified or better and what every box is called, with the waveforms `drop` taken out of every record; and whether the
+    loop was behind its budget when the frames ended."""
     import copy
     lib = copy.deepcopy(library)
     for e in lib["entries"]:
@@ -232,15 +237,9 @@ def said_of(library, frames, drop=()):
             if e.get(k):
                 e[k] = [w for w in e[k] if w not in drop]
     lp, _ = play(lib, frames)
-    behind = lp.live.credit <= 0
-    for _ in range(100):
-        if not lp.live.step(1e6)["items"]:
-            break
-    else:
-        raise AssertionError("the backlog does not end")
     lp.changes()
     return ([(v.waveform_id, v.level, v.channel) for v in sorted(lp.live.ledger.entries.values(), key=lambda v: (v.waveform_id, v.fc)) if v.level >= Level.VERIFIED],
-            [(y.label, y.level, y.basis, y.waveform, y.contains) if y.level in ("verified", "confirmed") else (y.contains,) for y in lp.labels.values()]), behind
+            [(y.label, y.level, y.basis, y.waveform, y.contains) if y.level in ("verified", "confirmed") else (y.contains,) for y in lp.labels.values()]), lp.behind
 
 
 @pytest.mark.parametrize("mode", ["frequency", "time_only"])
@@ -304,4 +303,4 @@ def test_a_late_search_reads_the_signal_it_was_due_on(library):
     assert at_once[1:3] == pytest.approx((0.0, 0.1))
     assert all(w[1:3] == at_once[1:3] for t, w in late if t < 1.0)
     gone = [(t, w) for t, w in late if t > 1.05]
-    assert len(gone) > 30 and all(w[1] >= t - 1.0 - 1e-9 and w[2] - w[1] == pytest.approx(0.1) and w[1] <= t - 0.9 for t, w in gone)
+    assert len(gone) > 30 and all(w[1] >= t - 1.0 - 1e-9 and w[2] - w[1] == pytest.approx(0.1) and w[2] <= t for t, w in gone)

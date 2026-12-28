@@ -454,6 +454,11 @@ time a channel without a find is looked at again after 1 s, then less often. An 
 name. First probes for coexisting waveforms are batched and compete with the searches. Work is ordered by what it is expected to label per second;
 spot checks beyond 2 % of the budget wait while anything that may label a channel is due.
 
+**What a search reads is a matter of the stream, not of the clock on the wall** (`Intake._sweep_window`). A search the loop gets to late reads the signal it was due on: the window
+that ended at the first frame at which it could have been made, as long as those samples are held (`iq_horizon_s`). The budget decides how much is done by when; once the
+backlog is worked, the names are those of a loop that kept up, whatever else was searched for in between (`tests/test_live_order.py`). A loop that stays behind for longer
+than the horizon does read other signal. The searches of a band's stations and cells still read the newest signal.
+
 **The accounts hold everything.** The gate and the choice of the next item are charged to the budget like any other work
 (`seconds["gate"]`, `seconds["scheduling"]`). `intake_summary()` says how many detections were explained (by footprint, channel,
 fragment, carrier), joined, queued (and for what), folded and measured.
