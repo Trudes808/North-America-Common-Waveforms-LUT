@@ -76,6 +76,7 @@ class RS41(Demodulator):
     encryption = "none: the format of these sondes has none"
     sources = s2.VERIFIER.sources
     evidence_form = "events"
+    names_variant = True               # the record holds other makers' sondes too: the verified signature says which this is
     occupied_hz = s2.OCCUPIED_HZ
     rows_native = True
     row_bytes_factor = s2.VERIFIER.row_bytes_factor
@@ -133,7 +134,7 @@ class RS41(Demodulator):
         n = sum(kinds.values())
         d.evidence = (f"{len(events)} of {len(got)} RS41 frames ({whole} whole) with {n} blocks that pass the CRC-16" + (": " + ", ".join(f"{k} x{c}" for k, c in d.fields["blocks"].items()) if n else "")
                       + f"; {fixed} octets corrected; {d.integrity_bits:.0f} integrity bits")
-        d.depth = "D2" if d.ok else "D1"
+        d.depth, d.variant = "D2" if d.ok else "D1", "RS41"
         if d.ok:
             d.payload, d.encryption = Payload.CLEAR, self.encryption
         return d
