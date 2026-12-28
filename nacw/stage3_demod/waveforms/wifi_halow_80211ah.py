@@ -1,6 +1,7 @@
 """Wi-Fi HaLow (IEEE 802.11ah): stage 3 on the PPDUs the verifier found (no second search).
 
-What it proves: the frame check sequence (CRC-32) of every MPDU of a decoded PSDU, 32 bits each net of the MPDUs tried. Decoded: one stream, BCC, no STBC, one user, every MCS the width has (0 to 9; 10 at
+What it proves: the frame check sequence (CRC-32) of an MPDU of a PPDU whose SIG field held: one event a PPDU, 32 bits net of the MPDUs and lengths tried in it, and the SIG's own chance (at least 2^-10) net of
+the SIG fields decoded (stage3 base, joint_from: the penalty is the places searched, not the frames read, so a frame on a busy channel is worth what it is worth on a quiet one). Decoded: one stream, BCC, no STBC, one user, every MCS the width has (0 to 9; 10 at
 1 MHz), long and short guard, fixed and travelling pilots, single MPDUs and A-MPDUs, 1 and 2 MHz from the verifier's cut and 4 MHz from a cut of the 4 MHz channel. Not decoded: LDPC, 8 and 16 MHz,
 more streams, multi-user. Where LENGTH is a multiple of 4 the three shorter ends are tried too and counted: radios on the market round it up.
 
@@ -14,7 +15,7 @@ from collections import Counter
 from ...core.wifi import ppdu, s1g
 from ...core.types import DemodResult, OutOfSpan, Payload
 from ...stage2_verify.waveforms import wifi_halow_80211ah as s2
-from ..base import CONFIRM_BITS, Demodulator, integrity_from, usable_handoff
+from ..base import CONFIRM_BITS, Demodulator, joint_from, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
 MAX_PSDUS = 400                        # of one channel, the first in time
@@ -41,10 +42,12 @@ def decode(h: dict, fc: float, channels=()) -> DemodResult:
     lower = c4 is None or fc < c4 or not any(abs(c - (fc - s2.STEP_HZ)) < 1 for c in channels)      # both halves of a 4 MHz PPDU were found: the lower one decodes it
     res = s1g.decode(f.x, [p for p in ps if p.mhz <= 2], 2) + _four(f, [p for p in ps if p.mhz == 4 and lower], fc, h)
     tried, good = sum(r.n_tried for r in res), [r for r in res if r.mpdus]
-    d.events = [s2.ppdu_event(r.ppdu, fc, kind="MPDU", bits=32.0, group="fcs") for r in good for _ in r.mpdus]
-    d.search = {"tried": max(tried, 1)}
+    d.events = [s2.ppdu_event(r.ppdu, fc, kind="MPDU", bits=32.0, group="fcs", stats={"check_tries": r.n_tried}) for r in good]
+    for e in d.events:
+        e.log10_p = e.stats["other"]                                   # the weaker of the verifier's two
+    d.search = {"tried": max(tried, 1), "windows": max(f.n_sigs, 1)}
     d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
-    d.n_tried, d.n_ok = tried, len(d.events)
+    d.n_tried, d.n_ok = tried, sum(len(r.mpdus) for r in good)
     m = s2.measurements(f)
     kinds = [s1g.frame_kind(b) for r in good for b in r.mpdus]
     d.fields.update({k: v for k, v in m.items() if k not in ("plateaus", "sig_decodes")})
@@ -79,18 +82,19 @@ class Halow(Demodulator):
     oversample = s2.VERIFIER.oversample
     centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = 0.0
-    integrity = "FCS CRC-32 per MPDU (one stream, BCC, 1, 2 and 4 MHz), net of the MPDUs tried"
+    integrity = "FCS CRC-32 per MPDU (one stream, BCC, 1, 2 and 4 MHz), one a PPDU, net of the MPDUs tried in it and, with the SIG's chance, of the SIG fields decoded"
     open_fields = ("formats", "bw_mhz", "mcs", "ndp", "aggregated", "snr_db_median", "cfo_hz_median", "psdus_ok", "mpdus_ok", "frame_kinds", "mpdu_octets", "protected_data_frames")
     encryption = "Protected Frame bit of the data frames read"
     sources = s2.VERIFIER.sources
     evidence_form = "events"
     all_channels = True
+    joint_form = True
 
     def centres(self, em, ver=None):
         return self.verified_channels(ver) or s2.VERIFIER.centres(em)
 
     def check_events(self, events, search):
-        bits = integrity_from([e.bits for e in events], search.get("tried", len(events)))
+        bits = joint_from(events, search.get("windows", len(events)), search.get("tried", len(events)))
         return bits, bits >= CONFIRM_BITS, False
 
     def demod_iq(self, iq, fs, fc, ver=None):

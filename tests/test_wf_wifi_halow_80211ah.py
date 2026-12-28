@@ -82,7 +82,7 @@ def test_every_rate_to_its_fcs(mhz, fmt):
 def test_length_rounded_up_to_four_octets_is_found_and_counted():
     f = sy.mpdu(45, np.random.default_rng(4))
     v, d, level = _run(_case([s1g_tx.ppdu(f + b"\0\0\0", 1)], fs=2e6))
-    assert d.ok and d.n_tried == 4 and d.integrity_bits == 30 and d.fields["mpdu_octets"] == {45: 1} and level == Level.CONFIRMED
+    assert d.ok and d.n_tried == 4 and d.integrity_bits == pytest.approx(32 - 2 - d.events[0].log10_p / np.log10(2)) and d.fields["mpdu_octets"] == {45: 1} and level == Level.CONFIRMED
 
 
 def test_one_ppdu_verifies_by_its_end_and_a_repeat_adds_nothing():
@@ -119,7 +119,15 @@ def test_a_4_mhz_ppdu_seen_on_both_halves_counts_once():
     c = _case([s1g_tx.ppdu(sy.mpdu(80, rng), 2, 4, fs=8e6), s1g_tx.ppdu(sy.mpdu(50, rng), 3, 4, s1g.LONG, fs=8e6)], fs=8e6, fc=914e6)
     c.bw_hz = 4e6
     v, d, level = _run(c)
-    assert len(v.events) == 2 and d.n_ok == 2 and d.integrity_bits == 64 and level == Level.CONFIRMED
+    assert len(v.events) == 2 and d.n_ok == 2 and len(d.events) == 2 and level == Level.CONFIRMED
+
+
+def test_one_frame_is_worth_the_same_on_a_busy_channel():
+    """The penalty is the places searched: a box with one frame of a thousand is confirmed by it alone, two failed ends and a wrong frame are not."""
+    v, d, _ = _run(_case([s1g_tx.ppdu(sy.mpdu(60, np.random.default_rng(11)), 1)], fs=2e6))
+    one = D.check_events(d.events, d.search)
+    busy = D.check_events(d.events, {"tried": 4000, "windows": 1000})
+    assert one[1] and busy[1] and one[0] - busy[0] == pytest.approx(np.log2(1000), abs=0.1) and not D.check_events([], d.search)[1]
 
 
 def test_channels_of_the_us_plan():
@@ -207,6 +215,22 @@ def test_random_words_pass_the_sig_as_often_as_the_bound_says():
     assert 20 <= int(s1g.sig_ok(bits, s1g.SHORT).sum()) <= 62                                   # 39 expected
     p = s1g.Ppdu(s1g.SHORT, 2, 0, {}, b"", 0.0, 0.0, 14, 96, 2, 0.0)
     assert s1g.log10_random_sig(p) == pytest.approx(-12 * np.log10(2)) and s1g.log10_random_sig(s1g.Ppdu(s1g.SHORT, 2, 0, {}, b"", 0.0, 0.0, 0, 96, 2, 0.0)) < -17
+
+
+def test_boxes_of_a_look_get_its_label(tmp_path):
+    """File mode end to end, 12.5 MSps: a 2 MHz, a 4 MHz and a 1 MHz network, each on its own channel. A PPDU without a frame that passes (an NDP) stays the track's estimate."""
+    import csv
+
+    from nacw.cli import main
+    from tools import wave3c_scene
+    wave3c_scene.build(tmp_path / "x", 12.5e6, 908.3e6, 0.12, 22.0, seed=4, scene=[(WID, 905e6, "2"), (WID, 911e6, "4"), (WID, 913e6, "1")], name="halow")
+    main(["classify", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
+    rows = list(csv.DictReader(open(tmp_path / "r" / "lut_boxes.csv")))
+    for f, width in ((905e6, 1.78e6), (910e6, 3.66e6), (912.5e6, 0.84e6)):
+        on = [r for r in rows if abs(0.5 * (float(r["f_lo_hz"]) + float(r["f_hi_hz"])) - f) < 1e5]
+        assert len(on) > 20 and {r["entry"] for r in on} == {"wifi_halow"} and {r["level"] for r in on} <= {"confirmed", "verified", "candidate"}, (f, len(on))
+        assert np.mean([r["level"] == "confirmed" for r in on]) > 0.7
+        assert abs(np.median([float(r["f_hi_hz"]) - float(r["f_lo_hz"]) for r in on]) - width) < 0.15e6
 
 
 @pytest.mark.gpu
