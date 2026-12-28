@@ -53,7 +53,8 @@ SEG_S, SEG_HZ, SEG_RAD = 0.14, 2.0, 0.6
 P_DENSE = 4.0                         # the strongest line of noise, speech residue or drift is this much likelier at the worst place of the band than on average (tests/test_wf_lmr_analog_nbfm.py)
 FIT = 4.0
 SEG_SHARE = 0.75                      # of the pieces, at least, hold the tone
-TONE_SHARE = 0.5                      # of the power of the sub-audible band, at least, is the tone's: the lines of a frame rate come in combs
+TONE_SHARE = 0.7                      # of the power of the sub-audible band, at least, is the tone's: the lines of a frame rate come in combs (0.41 and 0.57 on two carriers of a stored
+                                      # look at 450-470 MHz, lines at 12 and 14 times 1 / 60 ms; tones 0.75 and more at 6 dB, 0.97 under speech)
 MAINS_HZ = 0.4
 PROOF_DEV_HZ = (200.0, 1100.0)
 MIN_WORDS = 3.0

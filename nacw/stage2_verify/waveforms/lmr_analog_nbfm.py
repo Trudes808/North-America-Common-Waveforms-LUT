@@ -19,7 +19,7 @@ analogue land mobile: a CTCSS tone or the repeated word of a digital coded squel
 belongs to it. Its bound is the chance that noise, the residue of speech or a drifting carrier hold one of the 51 tones in frequency and phase through the pieces of 140 ms, or repeat one of
 the 104 words, floored at 10^FLOOR_TONE and 10^FLOOR, and charged for the three ways to verify. A tone takes 0.6 s of carrier and more (what the bound needs: 0.74 s where all pieces hold it),
 a code 0.55 s (three words of 171 ms). What the bound does not cover, and no measurement can: a machine's own steady line, of 200 to 1100 Hz of deviation, on a land-mobile channel and within
-0.5 % of a listed tone (two in five of all lines are that near one). Mains hum is left out by its frequencies, combs of lines (the frame rates of digital voice) by the share of one line.
+0.5 % of a listed tone (two in five of all lines are that near one). Mains hum is left out by its frequencies, combs of lines (the frame rates of digital voice: 100.0, 200.0 and 233.3 Hz are multiples of 1 / 60 ms) by the share of one line and by the data over them.
 
 Sources: 47 CFR 90.207, 90.209, 90.211 (emissions, deviation); the catalogue records lmr_analog_nbfm, ctcss, dcs_cdcss.
 """
@@ -45,6 +45,8 @@ FLOOR = -8.0
 FLOOR_TONE = -5.0                     # another steady line at a listed tone: only its frequency, strength and purity speak against it
 TONE_VERIFIES = True                  # False: a tone is only reported, a code word still verifies
 OVER_VOICE = 2.0                      # two pitches will do for speech only where the power below 262 Hz is no more than this times that of 300 to 1200 Hz: hum of two mains lines gives two
+QUIET, SOME_VOICED = 0.5, 0.15         # a tone verifies where the voice band is quiet (power below 262 Hz over that of 300 to 1200 Hz), or where some of its frames are voiced: a data carrier
+                                      # is as loud as speech there (0.18 to 0.30 on air) and never voiced
 WAYS = 3                              # speech, tone, code
 MIN_VOICED = 5
 MIN_PITCHES, PITCH_APART = 3, 0.05    # different: more than 5 % apart, and not a multiple of each other
@@ -111,9 +113,10 @@ def second_look(m: dict, r: dict, dev: float) -> None:
     by = "dcs" if r.get("dcs") else "ctcss"
     if m["envelope"] > KURT_MAX or not DEV_SUB_HZ <= dev <= DEV_HZ[1]:
         return
-    if lp >= 0 or (by == "ctcss" and not TONE_VERIFIES):
+    data = r.get("over_voice", 0.0) < QUIET and m["voiced"] < max(2, SOME_VOICED * m["frames"])
+    if lp >= 0 or (by == "ctcss" and (data or not TONE_VERIFIES)):
         if r.get("ctcss_hz") or r.get("dcs"):
-            m["fails"].append(sub_text(r) + (": a multiple of the mains frequency" if r.get("mains") else ": not enough by itself"))
+            m["fails"].append(sub_text(r) + (": data over it" if lp < 0 and TONE_VERIFIES else ": a multiple of the mains frequency" if r.get("mains") else ": not enough by itself"))
         return
     m.update(by=by, log10_p=max(FLOOR if by == "dcs" else FLOOR_TONE, lp + math.log10(WAYS)), fails=[])
 

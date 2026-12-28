@@ -140,6 +140,27 @@ def test_carriers_without_signalling(source):
         assert not v.verified, v.evidence
 
 
+def tdma(rng, n, period_s=0.06, fixed=0.6):
+    """4-FSK at 4800 sym/s whose frames of 60 ms (or 80 ms) repeat most of their symbols, as an idle repeater's do: a comb of lines at the frame rate below 300 Hz."""
+    m = int(round(4800 * period_s))
+    lead, k = rng.integers(0, 4, m), int(n / FS / period_s) + 2
+    s = np.where(np.arange(m) < fixed * m, lead, rng.integers(0, 4, (k, m))).ravel()
+    y = np.convolve(np.repeat(1296.0 * (s - 1.5), 2), [0.25, 0.5, 0.25], mode="same")
+    return np.interp(np.arange(n) / FS * 9600, np.arange(len(y)), y)
+
+
+@pytest.mark.parametrize("period_s", (0.03, 0.04, 0.06, 0.08))
+def test_the_frame_rates_of_digital_voice(period_s):
+    """Seen on air: an idle TDMA carrier has lines within 0.3 % of 100.0, 199.5 and 233.6 Hz, as strong and as steady as a tone."""
+    read = 0
+    for seed in range(60):
+        rng = np.random.default_rng(seed)
+        v = V.verify_iq(fm(rng, tdma(rng, int(FS), period_s, float(rng.uniform(0.3, 1.0)))), FS, FC)
+        assert not v.verified, v.evidence
+        read += "CTCSS" in v.evidence
+    assert period_s in (0.03, 0.04) or read >= 1                                    # (the source is hard enough: a tone was read)
+
+
 def test_words_that_are_none():
     """All zeros, all ones, and words with a valid check but no listed code (0 0 0 with its fixed bits) do not pass; words drawn at random pass about as rarely as dcs_net_bits says."""
     words = sa._words()
