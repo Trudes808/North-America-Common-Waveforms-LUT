@@ -153,7 +153,8 @@ def is_packet(ver) -> bool:
 
 
 class Pieces:
-    """Where the energy of a box is, at the resolution of a waveform's width: [(centre, width)], each box cut once per octave of width."""
+    """Where the energy of a box is, at the resolution of a waveform's width: [(centre, width, resolution)], each box cut once per octave of width. A short box shows
+    no finer than a few times 1 / its length."""
 
     def __init__(self, source):
         self.source, self.kept, self.seconds = source, {}, 0.0
@@ -165,10 +166,10 @@ class Pieces:
         if (key, octave) not in self.kept:
             t = time.perf_counter()
             try:
-                kids, _ = split_box(self.source, lo, hi, t0, t1, None, max_children=256, width_hz=2.0 ** octave)
+                kids, said = split_box(self.source, lo, hi, t0, t1, None, max_children=256, width_hz=2.0 ** octave)
             except OutOfSpan:
                 kids = []
-            self.kept[key, octave] = [(0.5 * (k["f_lo"] + k["f_hi"]), k["f_hi"] - k["f_lo"]) for k in kids]
+            self.kept[key, octave] = [(0.5 * (k["f_lo"] + k["f_hi"]), k["f_hi"] - k["f_lo"], said["res_hz"]) for k in kids]
             self.seconds += time.perf_counter() - t
         return self.kept[key, octave]
 
@@ -309,7 +310,7 @@ class Plan:
                 t0, t1, lo, hi = self.boxes[k][:4]
                 if hi - lo <= PIECE_MAX * ver.bandwidth_hz:
                     got.append(0.5 * (lo + hi))
-                got += [f for f, w in self.pieces.of(k, (t0, t1, lo, hi), wide) if PIECE_MIN * wide <= w <= PIECE_MAX * ver.bandwidth_hz]
+                got += [f for f, w, res in self.pieces.of(k, (t0, t1, lo, hi), wide) if PIECE_MIN * wide <= w <= PIECE_MAX * ver.bandwidth_hz + 2 * res]
             for k in same:
                 at[k] = got
         for f in sorted(f for fs in at.values() for f in fs):
