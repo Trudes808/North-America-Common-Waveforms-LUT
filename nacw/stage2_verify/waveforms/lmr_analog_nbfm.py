@@ -15,11 +15,11 @@ the same. Speech carries no check, so VERIFIED is the ceiling.
 
 The second look (nacw/core/dsp/subaudible.py): a transmission in which nobody speaks, or too little, has no voiced frames, and yet most of them carry the squelch signalling of
 analogue land mobile: a CTCSS tone or the repeated word of a digital coded squelch (DCS). Where the speech test fails on a carrier of constant envelope, that signalling is looked for, below
-300 Hz only, and verifies the transmission by itself (`by`: "ctcss" or "dcs" in place of "speech"). It is no waveform id of its own: the same carrier, channel and box, and the speech over it
+300 Hz only. A DCS word verifies the transmission by itself (`by`: "dcs" in place of "speech"). A tone does not: it is reported (`ctcss_hz` in the measurements, and in the evidence) and the level stays
+candidate, because every steady line within 0.5 % of a listed tone is one to it, two in five of all lines, and carriers of digital voice have such lines (TONE_VERIFIES). It is no waveform id of its own: the same carrier, channel and box, and the speech over it
 belongs to it. Its bound is the chance that noise, the residue of speech or a drifting carrier hold one of the 51 tones in frequency and phase through the pieces of 140 ms, or repeat one of
 the 104 words, floored at 10^FLOOR_TONE and 10^FLOOR, and charged for the three ways to verify. A tone needs 0.74 s of keyed
-carrier (five pieces), a code 0.58 s (three words of 171 ms, and the edges); a cut of 0.5 s (min_duration_s) is speech's own need. What the bound does not cover, and no measurement can: a machine's own steady line, of 200 to 1100 Hz of deviation, on a land-mobile channel and within
-0.5 % of a listed tone (two in five of all lines are that near one). Mains hum is left out by its frequencies, combs of lines (the frame rates of digital voice: 100.0, 200.0 and 233.3 Hz are multiples of 1 / 60 ms) by the share of one line and by the data over them.
+carrier (five pieces), a code 0.58 s (three words of 171 ms, and the edges); a cut of 0.5 s (min_duration_s) is speech's own need. The tone's number holds against noise, speech and drift only. Mains hum is left out by its frequencies, combs of lines (the frame rates of digital voice: 100.0, 200.0 and 233.3 Hz are multiples of 1 / 60 ms) by the share of one line and by the data over them.
 
 Sources: 47 CFR 90.207, 90.209, 90.211 (emissions, deviation); the catalogue records lmr_analog_nbfm, ctcss, dcs_cdcss.
 """
@@ -43,7 +43,8 @@ WAVEFORM_ID = "lmr_analog_nbfm"
 P_VOICED = 0.02
 FLOOR = -8.0
 FLOOR_TONE = -5.0                     # another steady line at a listed tone: only its frequency, strength and purity speak against it
-TONE_VERIFIES = True                  # False: a tone is only reported, a code word still verifies
+TONE_VERIFIES = False                 # a tone is measured and reported, the level stays candidate: 108 of 300 steady lines placed at random in 60 to 260 Hz pass for a listed one
+TONE_WEIGHT = 1.0                     # ... and counts among the measured fields that agree with the record as much as the deviation does (core.library.DESCRIPTOR_WEIGHTS): it is worth 1.3 bits
 OVER_VOICE = 2.0                      # two pitches will do for speech only where the power below 262 Hz is no more than this times that of 300 to 1200 Hz: hum of two mains lines gives two
 QUIET, SOME_VOICED = 0.5, 0.15         # a tone verifies where the voice band is quiet (power below 262 Hz over that of 300 to 1200 Hz), or where some of its frames are voiced: a data carrier
                                       # is as loud as speech there (0.18 to 0.30 on air) and never voiced
@@ -116,6 +117,10 @@ def second_look(m: dict, r: dict, dev: float) -> None:
         return
     data = r.get("over_voice", 0.0) < QUIET and m["voiced"] < max(2, SOME_VOICED * m["frames"])
     if lp >= 0 or (by == "ctcss" and (data or not TONE_VERIFIES)):
+        if r.get("ctcss_hz") and lp + math.log10(WAYS) <= -4 and not data:        # what a best guess is raised by (pipeline.cascade._supported)
+            m["supports"] = {"name": "ctcss_tone", "weight": TONE_WEIGHT, "evidence": sub_text(r) + ", not proof: other steady lines lie as near a listed tone"}
+        if r.get("ctcss_hz"):
+            m["ctcss_hz"] = r["ctcss_hz"]
         if r.get("ctcss_hz") or r.get("dcs"):
             m["fails"].append(sub_text(r) + (": data over it" if lp < 0 and TONE_VERIFIES else ": a multiple of the mains frequency" if r.get("mains") else ": not enough by itself"))
         return
@@ -149,10 +154,10 @@ class LmrAnalogNbfmVerifier(Verifier):
     ceiling = Level.VERIFIED
     extra_try = True                  # tried besides the ladder's four
     signature = (f"keyed carrier of constant envelope and land-mobile deviation whose audio is voiced: 50 ms frames that repeat 75 to 330 times a second, at {MIN_PITCHES} "
-                 "different pitches or more; or, without speech, a listed CTCSS tone held in frequency and phase, or a DCS word that repeats, below 300 Hz")
+                 "different pitches or more; or, without speech, a DCS word that repeats, below 300 Hz (a CTCSS tone is reported and does not verify)")
     false_alarm = (f"binomial tail of the voiced among the loud 50 ms frames at {P_VOICED} each (below 0.001 measured on audio that does not repeat), not below 10^{FLOOR:.0f} a "
-                   f"transmission; constant envelope, deviation and a pitch that moves are conditions. Without speech: noise, speech residue or drift holding one of 51 tones through the pieces "
-                   f"of 140 ms, not below 10^{FLOOR_TONE:.0f}, or repeating one of 104 DCS words, not below 10^{FLOOR:.0f}, times {WAYS} ways to verify")
+                   f"transmission; constant envelope, deviation and a pitch that moves are conditions. Without speech: noise, speech residue or drift "
+                   f"repeating one of 104 DCS words, not below 10^{FLOOR:.0f}, times {WAYS} ways to verify")
     sources = ("47 CFR 90.207, 90.209, 90.211", "docs/catalog/03_lmr_paging_amateur.yaml: lmr_analog_nbfm", "ETSI TS 103 236 V1.1.1 (CTCSS, DCS)")
     evidence_form = "events"
     extent = Extent(STANDARD, 11e3, "emission designator 11K0F3E (47 CFR 90.207, 90.209): Carson, 2 x (2.5 + 3.0) kHz",

@@ -51,7 +51,7 @@ def test_dcs_words():
             r = (r << 1) | int(b)
             r ^= 0xAE3 if r & 0x800 else 0
         assert r == 0
-    assert len(subaudible.CODES) == 104 and len(subaudible._words()) <= 2 * 23 * 104
+    assert len(subaudible.CODES) == 104 and len(subaudible._words()) <= 2 * 23 * 104 and 23 - np.log2(len(subaudible._words())) - 2 >= 8.7
 
 
 def test_pitch_statistics():
@@ -67,12 +67,11 @@ def test_the_weather_channels_are_left_out():
 
 
 def test_an_unmodulated_carrier_is_not_voice():
-    """... and one with nothing but a squelch tone is no voice either: it is land mobile by the tone (tests/test_wf_lmr_subaudible.py)."""
     x = np.exp(2j * np.pi * 300.0 * np.arange(60_000) / 50e3).astype(np.complex64)
     for tone in (0.0, 100.0):                                                       # with and without a squelch tone
         y = x * np.exp(1j * 5.0 * np.sin(2 * np.pi * tone * np.arange(60_000) / 50e3))
         v = V.verify_iq(add_noise(y, 50e3, 12.5e3, 25.0, np.random.default_rng(0)), 50e3, 155e6)
-        assert "voiced" in v.evidence and v.verified == bool(tone) and v.measurements["by"] == ("ctcss" if tone else "speech")
+        assert not v.verified and "voiced" in v.evidence
 
 
 @pytest.mark.parametrize("snr", (8.0, 12.0))

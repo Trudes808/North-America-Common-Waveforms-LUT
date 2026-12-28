@@ -1,4 +1,4 @@
-"""The second look of lmr_analog_nbfm: squelch signalling (CTCSS, DCS) below 300 Hz verifies a transmission nobody speaks in. What it finds, what it needs, what it refuses, and what it cannot
+"""The second look of lmr_analog_nbfm: squelch signalling below 300 Hz in a transmission nobody speaks in. A DCS word verifies it, a CTCSS tone is reported and raises the best guess. What it finds, what it needs, what it refuses, and what it cannot
 tell. Test transmitter: synth/waveforms/lmr_analog_nbfm.squelch_only."""
 from __future__ import annotations
 
@@ -36,12 +36,12 @@ def through(iq, fs, fc=FC):
 
 @pytest.mark.parametrize("tone", [t for t in sa.TONES if t != 179.9])
 def test_every_tone(tone):
-    """0.8 s, 15 dB, the encoder up to 0.3 % off: named right, verified, never confirmed."""
+    """0.8 s, 15 dB, the encoder up to 0.3 % off: named right, reported as what speaks for the record, and not verified."""
     rng = np.random.default_rng(int(10 * tone))
     v, d, level = through(sent(rng, 0.8, "ctcss", 15.0, tone_hz=tone, sub_dev=float(rng.uniform(300, 750)), ppm=float(rng.uniform(-3000, 3000))), FS)
-    assert v.verified and v.measurements["by"] == "ctcss" and level == Level.VERIFIED, v.evidence
-    assert d.fields["ctcss_hz"] == tone and not d.fields["dcs"] and not d.ok and d.fields["verified_by"] == "ctcss"
-    assert s2.FLOOR_TONE <= v.log10_pfa <= -4
+    assert not v.verified and level == Level.CANDIDATE and not v.events and v.log10_pfa is None and d is None
+    m = v.measurements
+    assert m["ctcss_hz"] == tone and m["supports"]["name"] == "ctcss_tone" and f"CTCSS {tone:.1f} Hz" in v.evidence, v.evidence
 
 
 @pytest.mark.parametrize("word", sorted(tx.WORDS))
@@ -81,7 +81,8 @@ def test_under_speech():
         rng = np.random.default_rng(seed)
         kind = ("ctcss", "dcs")[seed % 2]
         v, d, _ = through(sent(rng, 1.0, kind, 20.0, sub_dev=300.0, voice_dev=2000.0), FS)
-        assert v.verified and (d.fields["ctcss_hz"] == 100.0 if kind == "ctcss" else d.fields["dcs"]), v.evidence
+        assert v.verified or kind == "ctcss", v.evidence
+        assert (d.fields["ctcss_hz"] == 100.0 if kind == "ctcss" else d.fields["dcs"]) if v.verified else v.measurements["ctcss_hz"] == 100.0
 
 
 def test_what_it_needs():
@@ -89,7 +90,7 @@ def test_what_it_needs():
     assert 10 ** sa.log10_tone(5, 5) * s2.WAYS <= 1e-4 < 10 ** sa.log10_tone(4, 4) * s2.WAYS
     rng = np.random.default_rng(0)
     for dur, tone, code in ((0.55, False, False), (0.62, False, True), (0.76, True, True)):
-        assert V.verify_iq(sent(rng, dur, "ctcss", 15.0), FS, FC).verified == tone and V.verify_iq(sent(rng, dur, "dcs", 15.0), FS, FC).verified == code, dur
+        assert ("supports" in V.verify_iq(sent(rng, dur, "ctcss", 15.0), FS, FC).measurements) == tone and V.verify_iq(sent(rng, dur, "dcs", 15.0), FS, FC).verified == code, dur
     v = V.verify(emission(Case(sent(rng, 0.03, "dcs", 30.0), FS, FC, 12.5e3)))
     assert not v.attempted and "needs" in v.evidence
 
@@ -97,7 +98,8 @@ def test_what_it_needs():
 @pytest.mark.parametrize("snr,least", [(5.0, 18), (8.0, 19), (12.0, 19)])
 def test_most_verify(snr, least):
     for kind in ("ctcss", "dcs"):
-        assert sum(V.verify_iq(sent(np.random.default_rng(s), 1.0, kind, snr, sub_dev=600.0), FS, FC).verified for s in range(20)) >= least
+        vs = [V.verify_iq(sent(np.random.default_rng(s), 1.0, kind, snr, sub_dev=600.0), FS, FC) for s in range(20)]
+        assert sum(v.verified if kind == "dcs" else "supports" in v.measurements for v in vs) >= least and not (kind == "ctcss" and any(v.verified for v in vs))
 
 
 @pytest.mark.parametrize("fs,off", [(10e6 / 8, 310e3), (50e6 / 32, -520e3), (61.44e6 / 64, 201e3), (100e6 / 64, 404e3)])
@@ -111,6 +113,9 @@ def test_other_rates_off_the_centre(fs, off):
         from nacw.core.types import Emission
         em = Emission(source=SnippetSource(x.astype(np.complex64), fs, FC), f_lo=FC + off - 6e3, f_hi=FC + off + 6e3)
         v = V.verify(em)
+        if kind == "ctcss":
+            assert not v.verified and v.measurements["ctcss_hz"] == 123.0 and abs(v.measurements["carrier_offset_hz"]) < 60, v.evidence
+            continue
         assert v.verified and v.measurements["by"] == kind, (kind, v.evidence)
         e = v.events[0]
         assert abs(0.5 * (e.f_lo + e.f_hi) - FC - off) < 60 and e.t1 - e.t0 > 0.95
@@ -197,23 +202,16 @@ def test_the_place_of_the_strongest_line_without_a_tone():
         assert (q <= charged + 3 * np.sqrt(charged * (1 - charged) / n)).all(), (name, q / charged)
 
 
-def test_what_it_cannot_tell():
-    """Another steady line within half a percent of a listed tone IS a tone to it: two of five lines anywhere in the band. Stated in the verifier; TONE_VERIFIES = False takes the way out."""
+def test_why_a_tone_does_not_verify():
+    """Another steady line within half a percent of a listed tone IS a tone to it: two of five lines anywhere in the band are reported as one, and none verifies."""
     t = np.arange(int(FS)) / FS
     k = 0
     for seed in range(60):
         rng = np.random.default_rng(seed)
         v = V.verify_iq(fm(rng, rng.uniform(300, 1000) * np.sin(2 * np.pi * rng.uniform(60, 260) * t)), FS, FC)
-        k += v.verified
-        assert not v.verified or v.log10_pfa >= s2.FLOOR_TONE
+        k += "supports" in v.measurements
+        assert not v.verified, v.evidence
     assert 0.2 <= k / 60 <= 0.55
-
-
-def test_tones_only_reported(monkeypatch):
-    monkeypatch.setattr(s2, "TONE_VERIFIES", False)
-    v = V.verify_iq(sent(np.random.default_rng(0), 1.0, "ctcss", 20.0), FS, FC)
-    assert not v.verified and "CTCSS 100.0 Hz" in v.evidence
-    assert V.verify_iq(sent(np.random.default_rng(0), 1.0, "dcs", 20.0), FS, FC).verified
 
 
 def test_the_bound_counts():
@@ -273,7 +271,8 @@ def test_the_device_gives_the_same():
 
 @pytest.mark.parametrize("fc,channels,label", [(459.7e6, (462.5625e6, 462.6125e6, 462.7e6), "FRS_GMRS"), (144.2e6, (146.94e6, 147.12e6, 145.23e6), "Amateur_2m")])
 def test_file_mode_names_the_transmission(fc, channels, label, tmp_path, monkeypatch):
-    """A look of 10 MSps with three keyed carriers nobody speaks into: the one with a tone and the one with a code are verified, the bare one stays a candidate."""
+    """A look of 10 MSps with three keyed carriers nobody speaks into: the one with a code is verified; the one with a tone stays a candidate, the tone among its verified fields and its confidence
+    above the bare carrier's."""
     import csv
 
     from nacw.cli import main
@@ -283,7 +282,27 @@ def test_file_mode_names_the_transmission(fc, channels, label, tmp_path, monkeyp
     wave3c_scene.build(tmp_path / "x", 10e6, fc, 1.0, 18.0, scene=[("lmr_analog_nbfm", c, None) for c in channels], name="squelch")
     main(["classify", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
     rows = list(csv.DictReader(open(tmp_path / "r" / "lut_boxes.csv")))
-    for c, level in zip(channels, ("verified", "verified", "candidate")):
+    for c, level in zip(channels, ("candidate", "verified", "candidate")):
         here = [r for r in rows if abs(0.5 * (float(r["f_lo_hz"]) + float(r["f_hi_hz"])) - c) < 10e3]
         assert here and {r["level"] for r in here} == {level}, (c, here)
         assert level == "candidate" or all(r["waveform"] == "lmr_analog_nbfm" and label in r["label"] and "analog_FM" in r["label"] for r in here)
+    tracks = list(csv.DictReader(open(tmp_path / "r" / "lut_regions.csv")))
+    tone, bare = (next(r for r in tracks if abs(float(r["fc_hz"]) - c) < 10e3) for c in (channels[0], channels[2]))
+    assert "CTCSS 123.0 Hz" in tone["evidence"] and "CTCSS" not in bare["evidence"]
+    assert ("ctcss_tone" in tone["verified"]) == ("|" not in tone["estimate"]) and "ctcss_tone" not in bare["verified"]      # (at 462 MHz two records tie: the tone speaks for both)
+
+
+def test_a_tone_raises_the_best_guess():
+    """The look-up's own formula, one more field that agrees; the level stays, a second search of the same track does not count it twice, another waveform's record gets nothing."""
+    from types import SimpleNamespace
+
+    from nacw.core.types import Classification
+    from nacw.pipeline.cascade import _supported
+    v = V.verify_iq(sent(np.random.default_rng(0), 1.0, "ctcss", 20.0), FS, FC)
+    for names, up in ((["lmr_analog_nbfm"], True), (["dmr"], False)):
+        best = SimpleNamespace(entry={"waveforms": names, "descriptor": {"modulation": ["fm"], "deviation_hz": {"peak_max": 6e3}}}, verified=[], conf=0.6)
+        cl = Classification(verify=[v], level=Level.CANDIDATE, confidence=0.6)
+        _supported(best, cl)
+        first = best.conf
+        _supported(best, cl)
+        assert best.conf == first and (0.6 < first < 0.9) == up and cl.level == Level.CANDIDATE and cl.confidence == first and len(best.verified) == up
