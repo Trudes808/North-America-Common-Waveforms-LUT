@@ -42,6 +42,7 @@ SNR in 1 MHz while the burst is on, test transmitter, 40 cases of 90 ms a level,
 - One frame confirms at 4, 5, 12.5, 30.72 and 50 MSps input, 0 to 10 MHz off centre, with the frame's start and end within 60 us.
 - A made recording (12.5 MSps, centre 2.3 MHz off the channel, 35 bursts, 18 dB, detector boxes given) through `nacw classify --attempt-decode`: 35 of 35 boxes confirmed as `ISM_900MHz_device/Z-Wave_LR`. With the channel busy 58 % of the time the same command, without the decode stages, left the track `signal`: the record asks for bursts.
 - Neighbours, both directions, 2 seeds each at 25 dB: `zwave_908`, `lora_us915`, `wisun_sun_fsk_900`, `landis_gyr_gridstream_900`, `itron_ert`, `ism900_fhss_beacon_a`, `uhf_rfid_gen2_reader_900`, `ieee802154_oqpsk`: nothing taken. `ieee802154_oqpsk` slowed to 800 kchip/s: 0 of 6. A run of any one 802.15.4 symbol, at any turn, is at least 106 chips from this template (111 the other way); the threshold is 80.
+- The slow negative cases that name this id (every hard source against it, it against every other waveform and the reverse, noise): 129 passed, no entry in `HARD_LIMITS` needed.
 
 ## Recorded data
 
