@@ -50,6 +50,7 @@ ADDED_SINCE_FREEZE = {
     "wifi_halow": "2026-12-27: IEEE 802.11ah in 902-928 MHz, named by its verified PPDUs or a frame check only (tier C)",
     "dsrc_80211p": "burst of 2026-12-27: clause 17 OFDM at half clock, 5850-5925 MHz",
     "public_safety_4940": "burst of 2026-12-27: clause 17 OFDM at half clock, 4940-4990 MHz",
+    "lte_laa_b46": "burst of 2026-12-27: LTE licensed-assisted access in the sub-bands of band 46 that laa_5g does not hold",
 }
 # no waveform: pipeline.artefacts names the first two, pipeline.images the third, pipeline.leftovers the fourth
 ARTEFACTS = {"receiver_clock_line": "receiver_artifact", "receiver_image": "receiver_artifact", "clock_interference": "unintentional_emitter", "pulses_3450": "unknown"}

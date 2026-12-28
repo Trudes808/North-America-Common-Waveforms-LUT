@@ -257,6 +257,7 @@ order:
   - cv2x_pc5                      # added after the freeze (burst of 2026-12-27)
   - dsrc_80211p                   # burst of 2026-12-27 (tests/test_library.py ADDED_SINCE_FREEZE)
   - public_safety_4940            # the same
+  - lte_laa_b46
 
   # ------------------------------------------------------------------ unlicensed ---------------------
   - ism_2g4_proprietary_gfsk

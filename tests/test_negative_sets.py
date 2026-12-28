@@ -206,6 +206,7 @@ HARD_FAST = [
     ("zwave_lr_912", "GFSK", 30.0, (0, 1)), ("zwave_lr_912", "periodic noise", 10.0, (0, 1)), ("zwave_lr_912", "chirp", 30.0, (0, 1)), ("zwave_lr_912", "OOK", 30.0, (0,)), ("zwave_lr_912", "spur comb", 30.0, (0,)),
     # Wi-Fi HaLow: repetition and lines at the spacing of its training field
     ("wifi_halow_80211ah", "periodic noise", 10.0, (0, 1, 2, 3)), ("wifi_halow_80211ah", "spur comb", 30.0, (0, 1, 2)), ("wifi_halow_80211ah", "chirp", 30.0, (0, 1)), ("wifi_halow_80211ah", "tone", 30.0, (0, 1)),
+    ("lte_laa_b46", "periodic noise", 10.0, (0, 1)), ("lte_laa_b46", "chirp", 30.0, (0, 1)), ("lte_laa_b46", "spur comb", 30.0, (0, 1)), ("lte_laa_b46", "QPSK", 30.0, (0,)),      # burst of 2026-12-27
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -296,7 +297,9 @@ ZWAVE_LR_NEAR = ("zwave_908", "lora_us915", "wisun_sun_fsk_900", "landis_gyr_gri
 FAMILY_FAST += [p for w in ZWAVE_LR_NEAR for p in (("zwave_lr_912", w, (0, 1)), (w, "zwave_lr_912", (0, 1)))]      # the neighbours of Z-Wave Long Range, both directions
 HARD_FAST += [(w, s, 30.0 if s != "periodic noise" else 10.0, (0, 1, 2)) for w in ("motorola_type2_control", "edacs_control") for s in ("GFSK", "4-FSK", "periodic noise", "chirp", "analogue FM")]      # trunked control channels
 FAMILY_FAST += [p for w in ("motorola_type2_control", "edacs_control") for o in ("p25_phase1", "p25_phase1_lsm", "dmr", "nxdn", "flex", "pocsag", "ais", "dstar") for p in ((w, o, (0, 1)), (o, w, (0, 1)))]
-FAMILY_FAST += [("noaa_weather_radio", "edacs_control", tuple(range(8)))]      # a limit: verified in some, confirmed in none
+FAMILY_FAST += [("noaa_weather_radio", "edacs_control", tuple(range(8))),
+               # burst of 2026-12-27: Wi-Fi on the channel of a licensed-assisted carrier, both ways
+               *((a, b, (0,)) for w in ("wifi_ofdm_80211ag", "wifi_ht_80211n", "wifi_vht_80211ac", "wifi_he_80211ax", "nr_fr1_dl", "lte_ul") for a, b in (("lte_laa_b46", w), (w, "lte_laa_b46")))]      # a limit: verified in some, confirmed in none
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 

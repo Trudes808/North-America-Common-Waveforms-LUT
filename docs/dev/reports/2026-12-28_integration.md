@@ -54,3 +54,4 @@ Commit trailer: `Claude Code` (this session's own attribution rule), not the lin
 | `burst-sdars` | `6fc12bd` | lists: both kept; `UNVERIFIED.md`: ours, regenerated at the end | TESTS:burst-sdars |
 | `burst-halow` | `8538640` | test_negative_sets, test_stage_rows, audit_false_positives: lists, both kept | TESTS:burst-halow |
 | `burst-dsrc` | `6e914aa` | `_index.yaml`, test_library: lists, both kept | TESTS:burst-dsrc |
+| `burst-lte-laa` | `d9f171d` | `_index.yaml`, test_library, test_negative_sets: lists, both kept | TESTS:burst-lte-laa |
