@@ -287,7 +287,7 @@ def words_together(streams: list[tuple[np.ndarray, int]]) -> dict:
     """The parity of all satellites' words judged together. streams: (bits, ms after a common start at which bit 0 begins), strongest satellite first.
     The satellites send their words at the same instants (their subframes start together, 3.3.4 and 20.3.2), and the ways to the receiver differ by less than one bit: once
     one of the 30 places a word may begin at is chosen, each satellite has two left. For every place, and for the first j satellites, K of the N words pass; by chance with probability
-    C(N, K) 2^-6K. What is stated is the best over 30 x 2^j x J tries, all paid for. A repeated word of one satellite counts once (neither in K nor in N again)."""
+    C(N, K) 2^-6K. What is stated is the best over 30 x 2^j x J tries (30 x J for one satellite alone), all paid for. A repeated word of one satellite counts once (neither in K nor in N again)."""
     best = {"bits": 0.0, "passed": 0, "words": 0, "per": [], "satellites": 0}
     per_s = []
     for b, at in streams:
@@ -318,7 +318,7 @@ def words_together(streams: list[tuple[np.ndarray, int]]) -> dict:
             if not K:
                 continue
             ways = (math.lgamma(N + 1) - math.lgamma(K + 1) - math.lgamma(N - K + 1)) / math.log(2)
-            bits = PARITY_BITS * K - ways - math.log2(WORD_BITS) - j - math.log2(J)
+            bits = PARITY_BITS * K - ways - math.log2(WORD_BITS) - (j if j > 1 else 0) - math.log2(J)      # (alone, a satellite has the 30 places and no more)
             if bits > best["bits"]:
                 best = {"bits": bits, "passed": K, "words": N, "per": list(per), "satellites": j}
     return best
