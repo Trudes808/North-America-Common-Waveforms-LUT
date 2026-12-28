@@ -70,7 +70,7 @@ def symbol_start_ts(l: int) -> int:
 
 
 # ============================================================================================ one symbol's test
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=64)
 def _magnitudes(L: int) -> np.ndarray:
     r = np.random.default_rng([36211, int(L)])
     return np.sqrt(r.exponential(1.0, (N_RAY, L))).astype(np.float32)
@@ -84,15 +84,20 @@ def _lambda(F, W: int, L: int):
     return -((L - 1) * xp.log1p(-F) + xp.log(s))
 
 
-def delay_lambda(Y, ref, rows, W: int):
-    """Y (H, n, L) received values, ref broadcastable to it, rows (H, n) int: -ln p of the energy fraction in the W taps from each delay, (H, n, L)."""
+def delay_fraction(Y, ref, rows, W: int):
+    """Y (H, n, L) received values, ref broadcastable to it, rows (H, n) int: the energy fraction in the W taps from each delay, (H, n, L)."""
     xp = xp_of(Y)
     L = Y.shape[-1]
     R = xp.asarray(_magnitudes(L))[xp.asarray(rows) % N_RAY]
     Z = fft_of(Y).ifft(Y / (xp.abs(Y) + np.float32(1e-20)) * R * xp.conj(ref), axis=-1)
     P = (Z.real ** 2 + Z.imag ** 2).astype(xp.float32)
-    S = sum(xp.roll(P, -i, axis=-1) for i in range(W))
-    return _lambda(S / xp.maximum(P.sum(axis=-1, keepdims=True), np.float32(1e-30)), W, L)
+    c = xp.cumsum(xp.concatenate([xp.zeros(P.shape[:-1] + (1,), P.dtype), P, P[..., : W - 1]], axis=-1), axis=-1, dtype=xp.float64)
+    return (c[..., W:] - c[..., :-W]) / xp.maximum(c[..., L: L + 1], 1e-30)
+
+
+def delay_lambda(Y, ref, rows, W: int):
+    """-ln p of delay_fraction, (H, n, L)."""
+    return _lambda(delay_fraction(Y, ref, rows, W), W, Y.shape[-1])
 
 
 def log10_erlang(k: int, x):
@@ -455,6 +460,12 @@ def broadcast_bandwidth(a: np.ndarray) -> int:
     return BANDWIDTH_RB[i] if i < 6 else 0
 
 
+def _shared_refs(n_x: int, M: int) -> np.ndarray:
+    """(10, 4, M) the reference sequences of a shared channel of M subcarriers, a row per subframe number of the pool; the signs of Table 9.8-1 are left out (each symbol is judged alone)."""
+    us = shared_groups(n_x)
+    return (np.stack([base_sequence(int(u), 0, M) for u in us.reshape(-1)]).reshape(10, 4, M) * np.exp(2j * np.pi * ((int(n_x) // 2) % 8) / 12 * np.arange(M))).astype(np.complex64)
+
+
 def shared_width(fe, f: Found, n_x: int) -> tuple:
     """(resource blocks, log10 p) of the shared channel right above a control block, from its reference symbols alone: their sequences follow from the control block's CRC. 0 where no
     width fits at 10^-4 with every width, subframe number and delay counted."""
@@ -464,16 +475,16 @@ def shared_width(fe, f: Found, n_x: int) -> tuple:
     widths = [w for w in WIDTHS_RB if k + 12 * w <= fe.K]
     if len(l) < 4 or not widths:
         return 0, 0.0
-    us, n_cs = shared_groups(n_x), (int(n_x) // 2) % 8
     best = (0, 0.0)
     for w in widths:
         M = 12 * w
-        ref = np.stack([[base_sequence(int(u), 0, M) for u in row] for row in us]) * np.exp(2j * np.pi * n_cs / 12 * np.arange(M))
         y = Y[:, k: k + M]
         W = rx.rs_window(M, 1, SCS)
-        lam = delay_lambda(xp.broadcast_to(y, (10, 4, M)), xp.asarray(ref.astype(np.complex64)), np.broadcast_to(np.arange(4), (10, 4)), W)
+        F = delay_fraction(xp.broadcast_to(y, (10, 4, M)), xp.asarray(_shared_refs(n_x, M)), np.broadcast_to(np.arange(4), (10, 4)), W)
         near = xp.asarray(np.r_[0: W + 1, M - W - 1: M])          # the sequence's own cyclic shift is known: the delay is the timing's
-        x = float(lam.sum(axis=1)[:, near].max())
+        F = F[:, :, near]
+        r, t = divmod(int(xp.argmax(F.sum(axis=1))), len(near))   # the best place by its energy; its p is what counts, against every place
+        x = float(_lambda(F[r, :, t], W, M).sum())
         lp = math.log10(10 * len(widths) * M) + float(log10_erlang(4, np.float64(x)))
         if lp < best[1]:
             best = (w, lp)
