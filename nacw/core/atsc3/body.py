@@ -89,7 +89,7 @@ def without_prefix(z, pw, Tu: int, G: int, J: int, at) -> dict:
         noise, sym = _figures(z, pw, Tu + q, G, P, j, xp)[:2]
         sums.append(xp.stack([noise.mean(axis=1), sym.mean(axis=1)]))
         tops.append((noise, sym))
-    mean = xp.maximum(xp.stack(sums).mean(axis=0), 1.0)                             # (2, K)
+    mean = xp.maximum(xp.median(xp.stack(sums), axis=0), 1.0)                       # (2, K): the usual distance (a few are those of a station's pilots)
     # at Tu itself, more than a guard interval and an echo from the prefix found
     p = z[:, :-Tu] * xp.conj(z[:, Tu:])
     v = xp.maximum((xp.abs(p).astype(xp.float64) ** 2).mean(axis=1, keepdims=True), 1e-30)
@@ -101,7 +101,7 @@ def without_prefix(z, pw, Tu: int, G: int, J: int, at) -> dict:
     K = z.shape[0]
     alike = 0.0
     if K > 1:
-        t = top - top.mean(axis=0)
+        t = np.argsort(np.argsort(top, axis=0, kind="stable"), axis=0, kind="stable") - 0.5 * (len(top) - 1)      # ranks: a few distances with a large figure do not make two stretches alike
         n = np.sqrt((t ** 2).sum(axis=0))
         R = (t.T @ t) / np.maximum(np.outer(n, n), 1e-30)
         alike = float(np.clip((R.sum() - np.trace(R)) / (K * (K - 1)), 0.0, 1.0))
