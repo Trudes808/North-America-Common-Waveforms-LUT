@@ -261,3 +261,5 @@ And of the radiosondes (2026-12-27):
 |---|---|---|
 | `radiosonde_rs41` | frames, blocks by kind, octets corrected, frame length, bit rate, channel | the sonde's serial number, frame number, position, measurements, settings |
 | `radiosonde_dfm` | frames, bits corrected, chip rate, channel | the sonde's serial number, position, time, measurements |
+| `radiosonde_imet4` | packets by kind, bit rate, channel | the sonde's position, time, measurements, what an attached instrument says |
+| `radiosonde_lms6` | blocks, frames, octets corrected, bit rate, channel | the sonde's number, position, time, measurements |
