@@ -69,7 +69,7 @@ Of 40 cases each (SNR in 10 kHz), verified / confirmed:
 
 - Noise added to the received signals: 12 s of the RS41 keep all their 12 confirmed frames at 6 dB, 8 at 5 dB, none at 4 dB, and verify down to 0 dB; 10 s of the DFM-09 keep 44 frames of 44 at 5 dB, 32 at 3 dB, 9 at 2 dB.
   The transmitter is no kinder than the air.
-- Noise alone, 350 s for each: no hit.
+- Noise alone, 350 s (RS41) and 175 s (DFM): no hit.
 - Other received sondes of the same public set (60 s each of iMet-4, iMet-54, LMS-6, M10, M20, MRZ, MTS-01): no verification by either. The MRZ, Manchester at another rate, gave three chance DFM syncs, bound 1.
 - Time on NumPy, the machine under heavy load from other work: RS41 46 ms to verify and 39 ms to demodulate a second of signal, DFM 3 and 0.4 ms.
 - Received RS41: 99 % of the power in 7.7 kHz; extent stated 8.5 kHz. The transmitter's (BT 0.5) is 8.0 kHz.
