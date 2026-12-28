@@ -61,7 +61,10 @@ GENERIC = ("carrier", "carrier off centre", "carrier with 60 Hz hum", "two tones
            "frames of one byte", "silence with a step")
 FRAME_BYTES = (0x0F, 0x7E, 0xA5, 0x00)
 # (waveform, signal): why it may verify. Nothing here may confirm.
-ALLOWED: dict = {}
+ALLOWED = {
+    ("noaa_weather_radio", "square wave at the symbol rate"): "1050 Hz is a weather station's own warning tone, and any continuous FM on its channel verifies at the floor of 10^-5 "
+                                                              "(tests/test_negative_sets.py HARD_LIMITS)",
+}
 # (waveform, signal): what was found on 2026-12-27 and left, see docs/dev/reports/2026-12-27_burst_degenerate_words.md
 DEFECTS: dict = {}
 
@@ -160,6 +163,8 @@ def test_generic(wid, signal):
 
 # ------------------------------------------------------------------------------------------------------------------- the waveform's own transmitter, degenerate bits
 PATTERNS = {"zeros": (0,), "ones": (1,), "alternating": (0, 1), "0x0F repeated": (0, 0, 0, 0, 1, 1, 1, 1)}
+# behind the sync word also words that are constant but for one bit in 41: a decoder corrects them to the constant code word
+BEHIND_PATTERNS = {**PATTERNS, "nearly zeros": (0,) * 20 + (1,) + (0,) * 20, "nearly ones": (1,) * 20 + (0,) + (1,) * 20}
 
 
 class Bits:
@@ -176,6 +181,8 @@ class Bits:
 
     def after(self, x, keep: int):
         """x (list, string or array of bits) with everything from place `keep` on replaced."""
+        if getattr(x, "ndim", 1) > 1:
+            return self.after(x.reshape(-1), keep).reshape(x.shape)
         keep = min(int(keep), len(x))
         y = self.bits(len(x) - keep)
         if isinstance(x, str):
@@ -401,10 +408,12 @@ def _nr_grid(real, b):
 
 
 def _symbol_const(real, b):
-    """LTE / NR uplink: every symbol, reference symbols included, one point across the allocation."""
+    """LTE / NR uplink: every symbol, reference symbols included, one point on every subcarrier of the allocation."""
     def f(x, cp):
-        s = (1 - 2.0 * b.bits(2 * len(x))).reshape(-1, 2)
-        return real(np.where(np.abs(x) > 0, (s[:, 0] + 1j * s[:, 1]) / np.sqrt(2), 0), cp)
+        s, k, y = (1 - 2.0 * b.bits(2 * len(x))).reshape(-1, 2), np.flatnonzero(np.abs(x) > 0), np.zeros(len(x), complex)
+        if len(k):
+            y[k[0]: k[-1] + 1] = ((s[:, 0] + 1j * s[:, 1]) / np.sqrt(2))[k[0]: k[-1] + 1]
+        return real(y, cp)
     return f
 
 
@@ -452,7 +461,7 @@ BEHIND = {
     "bluetooth_classic": [[("", "gfsk", _first(72))]], "bluetooth_le": [[("", "ble_adv_bits_air", _result(40))], [("", "ble_adv_bits_air", _whitened("bluetooth_le", 40))]],
     "bluetooth_le_data": [[("", "packet_bits", _result(48))], [("", "packet_bits", _whitened("bluetooth_le_data", 40))]], "dect": [[("", "dect_p32_bits", _result(32))]],
     "dmr": [[("", "data_burst_bits", _burst_dmr), ("", "voice_burst_bits", _burst_dmr), ("", "cach_bits", _const)]],
-    "dstar": [[("", "gmsk", _dstar)], [("", "header_bits", lambda real, b: lambda o: importlib.import_module(SYNTHS + "dstar").scrambled([int(v) for v in b.bits(660)]))]],
+    "dstar": [[("", "gmsk", _dstar)], [("", "header_octets", lambda real, b: lambda *a: b.octets(41))]],
     "eas_same_afsk": [[("", "burst_bytes", _result(20))]], "flex": [[("", "flex_waveform", _flex)]], "fm_broadcast": [[("", "rds_groups", _const)]],
     "hd_radio_fm": [[("", "conv_2_5", _const)], [("", "sis_pdu", _const)]], "ieee802154_oqpsk": [[("", "zigbee_ppdu_symbols", _zigbee)]], "ism900_fhss_beacon_a": [[("", "fsk", _first(63))]],
     "itron_ert": [[("", "ert_manchester_chips", _first(21))], [("", "ert_manchester_chips", _first(24))]], "landis_gyr_gridstream_900": [[("", "frame_text", _chars)]],
@@ -492,12 +501,158 @@ def test_keyed_without_information(wid, signal, monkeypatch):
         judge(wid, signal, f"its own transmitter, all bits {p}, seed {seed}", degenerate_case(wid, KEYED[wid], PATTERNS[p], seed, monkeypatch), Level.VERIFIED)
 
 
-@pytest.mark.parametrize("wid,signal", params([f"behind the sync word: {p}" for p in PATTERNS], BEHIND))
+@pytest.mark.parametrize("wid,signal", params([f"behind the sync word: {p}" for p in BEHIND_PATTERNS], BEHIND))
 def test_behind_its_own_sync_word(wid, signal, monkeypatch):
     p = signal.removeprefix("behind the sync word: ")
     for i, seams in enumerate(BEHIND[wid]):
         for seed in (1, 2):
-            judge(wid, signal, f"its own sync, then {p} (form {i + 1}), seed {seed}", degenerate_case(wid, seams, PATTERNS[p], seed, monkeypatch), Level.CONFIRMED)
+            judge(wid, signal, f"its own sync, then {p} (form {i + 1}), seed {seed}", degenerate_case(wid, seams, BEHIND_PATTERNS[p], seed, monkeypatch), Level.CONFIRMED)
+
+
+def _once(real, b):
+    """The first thing a coder makes, whatever it is asked for afterwards."""
+    kept: dict = {}
+    return lambda *a, **k: kept.setdefault("x", real(*a, **k)) if "x" not in kept else kept["x"]
+
+
+def _idle(real, b):
+    """DMR: the idle burst, whose only checks are the slot type and the CACH's."""
+    from nacw.synth.waveforms.dmr import DT, IDLE_BLOCK
+    x = real("BS_data", 5, DT["idle"], IDLE_BLOCK)
+    return lambda *a, **k: x
+
+
+def _one_word(real, b):
+    """POCSAG: one message code word in every place of every batch."""
+    def f(rng, *a, **k):
+        from nacw.core.bits import int_to_bits
+        from nacw.synth.waveforms.pocsag import pocsag_message_codeword
+        bits, rics = real(rng, *a, **k)
+        w, i = np.asarray(int_to_bits(pocsag_message_codeword(int(rng.integers(1, 1 << 20))), 32)), np.arange(len(bits)) - 576
+        return np.where((i < 0) | (i % 544 < 32), bits, w[i % 32]).astype(np.uint8), rics
+    return f
+
+
+# one frame of the waveform, its check right, sent again and again. Its check is one check: where one frame does not confirm, copies of it must not (a transmitter of something
+# else that repeats itself passes a check of c bits with 2^-c once, and then every time). The waveforms whose single check is short, and which do not say that copies count once.
+REPEATED = {
+    "dect": [("", "dect_p32_bits", _once)], "dmr": [("", "voice_burst_bits", lambda real, b: _idle(importlib.import_module(SYNTHS + "dmr").data_burst_bits, b)), ("", "data_burst_bits", _idle), ("", "cach_bits", _once)],
+    "hd_radio_fm": [("", "sis_pdu", _once)], "itron_ert": [("", "scm_packet", _once), ("", "scmplus_packet", lambda real, b: lambda *a, **k: importlib.import_module(SYNTHS + "itron_ert").scm_packet(5, 4, 77))],
+    "pocsag": [("", "pocsag_stream", _one_word)], "landis_gyr_gridstream_900": [("", "frame_text", _once)],
+    "uhf_rfid_gen2_reader_900": [("", "with_crc16", _once), ("", "query", _once)],
+    "wifi_ht_80211n": [(TX, "ht_ppdu", lambda real, b: _once(lambda psdu, *a, **k: real(psdu[:-1] + bytes([psdu[-1] ^ 1]), *a, **k), b))], "wifi_vht_80211ac": [(TX, "vht_ppdu", _once)],
+    "wifi_he_80211ax": [(TX, "he_su_ppdu", _once)], "wifi_eht_80211be": [(TX, "eht_mu_ppdu", _once)],
+}
+
+
+@pytest.mark.parametrize("wid,signal", params(["one frame repeated"], REPEATED))
+def test_one_frame_repeated(wid, signal, monkeypatch):
+    for seed in (1, 2):
+        judge(wid, signal, f"one of its frames again and again, seed {seed}", degenerate_case(wid, REPEATED[wid], (0,), seed, monkeypatch), Level.CONFIRMED)
+
+
+# ------------------------------------------------------------------------------------------------------------------- the checks alone
+WORDS = {"zeros": (0,), "ones": (1,), "octet": (1, 0, 1, 0, 0, 1, 0, 1), "alternating": (0, 1), "three bits": (0, 1, 1)}
+
+
+def _bare_checks() -> dict:
+    """{check: (word -> does it hold)}, WITHOUT the refusals the demodulators put around it: which checks hold for nothing. Octet checks at every length a frame can have."""
+    from nacw.core.atsc3 import l1
+    from nacw.core.ble import le_phy
+    from nacw.core.dsp import acars, hdlc, same, ssr_uplink
+    from nacw.core.fec import bch, crc, dstar, gen2, golay, lora, lte_bch, mdc1200, nrsc5_pids, nxdn, p25_fec, p25p2, polar, sunfsk, uat_fec, vdl2, ysf
+    from nacw.core.fec.gf2 import crc_value
+    from nacw.core.fec.rs import ReedSolomon
+    from nacw.core.lte import nbiot
+    from nacw.core.wifi import dsss_plcp, lsig, mac, ppdu, sig
+    from nacw.stage2_verify.waveforms import fm_broadcast
+    from nacw.stage3_demod.waveforms import bluetooth_classic, dect, dmr, flex, itron_ert, zwave_908
+    from nacw.stage3_demod.waveforms import mode_s_adsb_1090 as modes
+    B = lambda w, n: np.resize(np.array(w, dtype=np.uint8), n)  # noqa: E731
+    O = lambda w, n: np.packbits(B(w, 8 * n), bitorder="little").tobytes()  # noqa: E731, E741  sent least significant bit first
+    M = lambda w, n: np.packbits(B(w, 8 * n)).tobytes()  # noqa: E731
+    I = lambda b: int("".join(map(str, b)), 2)  # noqa: E731, E741
+    le = lambda o: int.from_bytes(o, "little")  # noqa: E731
+    rs = ReedSolomon(8, 0x11D, 0, 1, 20)
+    hexbits = lambda w, n: [I(B(w, 6 * n)[6 * i: 6 * i + 6]) for i in range(n)]  # noqa: E731
+    return {
+        "ACARS block check": lambda w: any(acars.crc(O(w, n)) == 0 for n in range(15, 240)),
+        "HDLC frame check (AIS, AX.25, VDL2)": lambda w: any(hdlc.fcs(O(w, n)[:-2]) == le(O(w, n)[-2:]) for n in range(7, 332)),
+        "VDL2 Reed-Solomon": lambda w: vdl2.decode_block(list(M(w, 249)), list(M(w, 6)))[1] == 0,
+        "ATSC 3.0 L1 CRC-32": lambda w: bool(l1.crc_ok(B(w, 200)[None])[0]),
+        "ATSC Reed-Solomon": lambda w: list(rs.parity(list(M(w, 187)))) == list(M(w, 207)[187:]),
+        "BLE CRC-24": lambda w: any(le_phy.crc24(B(w, 8 * n)[:-24], 0x555555) == I(B(w, 8 * n)[-24:]) for n in range(5, 42)),
+        "BR/EDR payload CRC-16, any UAP": lambda w: any(bluetooth_classic.crc16_ok(B(w, n), u) for u in range(256) for n in (40, 80, 240)),
+        "DECT R-CRC": lambda w: dect.dect_rcrc(B(w, 48)) == I(B(w, 64)[48:]),
+        "DMR slot type": lambda w: golay.decode2087(I(B(w, 20)))[1] == 0,
+        "DMR TACT": lambda w: dmr.tact_decode(B(w, 24))[1] == 0,
+        "DMR CRC and RS blocks": lambda w: any(dmr.crc_block_ok(M(w, 12), t) for t in dmr.CRC_MASKS) or any(dmr.rs_block_decode(M(w, 12), t)[0] is not None for t in dmr.RS_MASKS),
+        "D-STAR header": lambda w: dstar.crc_ok(np.frombuffer(O(w, 41), np.uint8)),
+        "SAME grammar": lambda w: same.parse_header(same.bits_to_text(B(w, 1600))[0]) is not None,
+        "FLEX / POCSAG code word": lambda w: bool(bch.bch3121_check(I(B(w, 32)))),
+        "FLEX checksum": lambda w: flex.flex_checksum_ok(I(B(w, 21))),
+        "RDS offset words": lambda w: bool((np.asarray(fm_broadcast._syndrome_names(B(w, 200))) >= 0).any()),
+        "NRSC-5 SIS CRC-12": lambda w: nrsc5_pids.crc_ok(B(w, 80)),
+        "802.15.4 CRC-16": lambda w: any(crc.crc16_kermit(O(w, n)[:-2]) == le(O(w, n)[-2:]) for n in range(5, 128)),
+        "SUN FSK CRC-32": lambda w: any(sunfsk.fcs_ok(O(w, n), 32) for n in range(5, 300)),
+        "ERT SCM": lambda w: crc.crc16_poly(M(w, 12)[2:], itron_ert.SCM_BCH_POLY, 0) == 0,
+        "ERT SCM+": lambda w: crc.crc16_ccitt_false(M(w, 14)[2:], 0xFFFF) ^ 0xFFFF == int.from_bytes(M(w, 16)[14:], "big"),
+        "LoRa header": lambda w: lora.header_checksum(*[I(B(w, 12)[4 * i: 4 * i + 4]) for i in range(3)]) == I(B(w, 20)[12:]) & 31,
+        "LoRa payload CRC": lambda w: any(lora.crc16_lora(M(w, n)[:-2]) == le(M(w, n)[-2:]) for n in range(5, 60)),
+        "LTE MIB, one port": lambda w: lte_bch.bch_crc(B(w, 24)) ^ lte_bch.CRC_MASKS[1] == I(B(w, 40)[24:]),
+        "NB-IoT MIB, one port": lambda w: int(crc_value(B(w, 34)[None], 0x1021, 16)[0]) ^ nbiot.CRC_MASK[1] == I(B(w, 50)[34:]),
+        "NR PBCH CRC-24C": lambda w: bool(np.all(polar.crc24c_ok(B(w, 56)))),
+        "MDC1200": lambda w: mdc1200.crc(list(O(w, 4)) + [0]) == le(O(w, 6)[4:]),
+        "Mode S parity (DF17, DF18, DF11)": lambda w: modes.check_message(B(w, 112))[0] != "",
+        "NXDN CRCs": lambda w: any(int(nxdn.crc_rows(B(w, n)[None], c, g)[0]) == I(B(w, n + c)[n:]) for n, c, g in ((80, 12, 0x80F), (184, 15, 0x4CC5), (155, 16, 0x1021))),
+        "NXDN CRC-6": lambda w: int(nxdn.crc_rows(B(w, 26)[None], 6, 0x27)[0]) == I(B(w, 32)[26:]),
+        "P25 network id": lambda w: p25_fec.nid_decode(B(w, 64))[0] is not None,
+        "P25 CRC-16": lambda w: p25_fec.crc16_ok(M(w, 12)),
+        "P25 Reed-Solomon": lambda w: any(p25_fec.rs_code(n, k).decode(hexbits(w, n), max_errors=0)[0] is not None for n, k in ((36, 20), (24, 16), (24, 12))),
+        "P25 phase 2 I-ISCH": lambda w: int(p25p2.isch_decode(B(w, 40)[None])[0][0]) >= 0,
+        "P25 phase 2 CRC-12": lambda w: p25p2.crc12_ok(B(w, 156)),
+        "Mode S uplink parity": lambda w: any(ssr_uplink.to_everybody(B(w, n)) for n in (56, 112)),
+        "UAT Reed-Solomon": lambda w: bool(uat_fec.decode_adsb(M(w, 48)).kind or uat_fec.decode_uplink(M(w, 552)).kind),
+        "Gen2 CRC-5": lambda w: gen2.crc5_ok(B(w, 22)),
+        "Gen2 CRC-16": lambda w: any(gen2.crc16_ok(B(w, n)) for n in range(40, 80)),
+        "802.11 FCS": lambda w: any(mac.fcs_ok(O(w, n)) for n in range(14, 400)),
+        "802.11 L-SIG": lambda w: bool(lsig.lsig_parse(B(w, 24)[None])["ok"][0]),
+        "802.11 SIG CRC-8": lambda w: bool(np.ravel(sig.crc8_sig_ok(B(w, 48)[None]))[0]),
+        "802.11 SIG CRC-4": lambda w: bool(np.ravel(ppdu.sig_crc4_ok(B(w, 52)[None]))[0]),
+        "802.11b PLCP header": lambda w: bool(dsss_plcp.plcp_header_parse(B(w, 48)[None])["crc_ok"][0]),
+        "System Fusion FICH": lambda w: bool(ysf.crc_ok(B(w, 48)[None])[0]),
+        "Z-Wave checksum": lambda w: any(zwave_908.check("R1", M(w, n))[0] for n in range(9, 64)),
+        "Z-Wave CRC-16": lambda w: any(zwave_908.check("R3", M(w, n))[0] for n in range(11, 170)),
+    }
+
+
+# the checks that hold on a word without information; each is refused in the demodulator (the report names the line), which the BEHIND cases show
+HOLDS = {
+    "ACARS block check": ("zeros",),
+    "VDL2 Reed-Solomon": ("zeros", "ones", "octet", "alternating", "three bits"),
+    "ATSC Reed-Solomon": ("zeros",),
+    "DMR slot type": ("zeros",),
+    "DMR TACT": ("zeros", "ones", "alternating"),
+    "FLEX / POCSAG code word": ("zeros", "ones"),
+    "802.15.4 CRC-16": ("zeros",),
+    "SUN FSK CRC-32": ("ones",),
+    "ERT SCM": ("zeros",),
+    "LoRa header": ("zeros",),
+    "LoRa payload CRC": ("zeros",),
+    "LTE MIB, one port": ("zeros",),
+    "NB-IoT MIB, one port": ("zeros",),
+    "NR PBCH CRC-24C": ("zeros",),
+    "NXDN CRC-6": ("three bits",),
+    "P25 network id": ("zeros", "ones"),
+    "P25 Reed-Solomon": ("zeros",),
+    "UAT Reed-Solomon": ("zeros",),
+    "Z-Wave checksum": ("ones",),
+}
+
+
+def test_which_checks_hold_for_nothing():
+    got = {k: tuple(w for w, p in WORDS.items() if f(p)) for k, f in _bare_checks().items()}
+    assert {k: v for k, v in got.items() if v} == HOLDS
 
 
 def test_every_waveform_is_covered():

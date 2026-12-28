@@ -280,7 +280,7 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0, segs:
     syncs: dict[str, int] = {}
     csbks, lcs, pis, dhs, tacts = [], [], [], [], []
     golay_e, n_golay, n_golay_ok, n_crc, n_crc_ok, n_tact_ok = [], 0, 0, 0, 0, 0
-    events = []
+    events, words = [], set()
     for h, seg in zip(hits, segs):
         syncs[h["sync"]] = syncs.get(h["sync"], 0) + 1
         burst, cach, _ = _burst_bits(seg, h)
@@ -312,6 +312,9 @@ def decode_dmr(y, fs: float, handoff: dict | None = None, fc: float = 0.0, segs:
         v, e = golay.decode2087(st)
         if v is None or (v == 0 and (np.any(burst[INFO_POS] == 2) or not crc_block_ok(bits_to_bytes(bptc.bptc_decode(burst[INFO_POS])[0]), 0))):
             continue                                                   # the zero word (colour code 0, PI header) counts with its block's CRC only
+        if e and st in words:                                          # a third of all words decode with three corrections: the same faulty word again is no new check
+            continue
+        words.add(st)
         n_ok += 1
         n_golay_ok += 1
         golay_e.append(e)
