@@ -34,7 +34,7 @@ class SiriusXmTerrestrialVerifier(sdars.PlanRows, Verifier):
     ceiling = Level.VERIFIED
     signature = ("cyclic prefix of the symbols: 22.46 us copied 250.0 us later, every 272.46 us (Sirius, 2326.25 MHz), or 53.55 us copied 256.82 us later, 23 symbols and "
                  "61.54 us in 7.2 ms (XM, 2337.49 and 2340.02 MHz)")
-    false_alarm = ("exp(-|sum r|^2 / sum |r|^2) over the symbols of 0.25 s, r a symbol's normalised prefix correlation less its mean elsewhere in the symbol, x every start of the grid "
+    false_alarm = ("exp(-|sum (r - b)|^2 / sum (|r|^2 + |b|^2)) over the symbols of 0.25 s, r a symbol's normalised prefix correlation, b its mean elsewhere in the symbol, x every start of the grid "
                    "(2232 or 57416 samples) x channels tried x numerologies tried")
     sources = ("US 8,260,192 B2 / WO 2008/121413 (figures 8, 10, 12)", "US 9,036,720 B2 (1275 symbols, 2.8787 frames a second)", "FCC 10-82 and FCC 07-215 (repeater blocks)")
     evidence_form = "window"

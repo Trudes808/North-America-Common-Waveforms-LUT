@@ -17,8 +17,8 @@ Satellites (single carrier, QPSK, root raised cosine), a training sequence that 
 
 search(x, fs, f)   the products y(n) y*(n + lag) of a row (whitened, at the published rate), summed over the repeated part of every symbol or frame and
 divided by the energies of its two stretches: r_j, one number of size <= 1 a symbol, so one loud burst is one symbol and counts as one. From each r_j goes the mean
-of the same sums taken elsewhere in that symbol: what repeats after `lag` everywhere (a tone, noise of that period) cancels. Without a common repeated part the r_j point
-anywhere: P(|sum r|^2 / sum |r|^2 > e) = exp(-e), times every start of the grid (every sample of one period). Nothing else is chosen: place, rate and lag are published.
+of the same sums taken elsewhere in that symbol, b_j: what repeats after `lag` everywhere (a tone, noise of that period) cancels. Without a common repeated part they point
+anywhere: P(|sum (r - b)|^2 / sum (|r|^2 + |b|^2) > e) = exp(-e), times every start of the grid (every sample of one period). Nothing else is chosen: place, rate and lag are published.
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from .backend import to_host, xp_of
 
 WINDOW_S = 0.25                                     # one stretch: 20 ppm of clock move the grid by 41 of Sirius' 184 guard samples
 LOG10_FLOOR = -300.0                                # no smaller figure is stated
+FLAT = 0.1                                          # the line needs a flat band: its median step of 2 kHz holds this much of the mean (0.8 for a carrier; lines of a comb leave less)
 SURROUND_HZ = 10e3                                  # of the symbol-rate line: holds the neighbours of a comb of 3670 Hz (a signal that repeats with the frame)
 FAINT = 1e-7                                        # as core.atsc3.body: one narrow line alone in the band is no multicarrier signal
 
@@ -114,26 +115,30 @@ def search(x, fs: float, f: Format) -> list[dict]:
     for s in shift:                                                              # the same symbol on; a symbol back at the end of the row
         back[:, : m - s] += r[:, s:]
         back[:, m - s:] += r[:, m - s - int(round(f.period * k / step)) + s: m - int(round(f.period * k / step)) + s]
-    r = r - back / f.elsewhere
+    back /= f.elsewhere
+    size = xp.abs(r) ** 2 + xp.abs(back) ** 2                                     # what the difference spreads by when neither has a direction; near 2 where all repeats
+    r = r - back
     j = (np.arange(cycles)[:, None] * f.cycle + np.arange(f.group)[None] * f.period).ravel() * k
     best = xp.zeros(B) - 1.0
-    keep = xp.zeros((B, 2), dtype=xp.complex128)                                  # (start, sum)
+    keep = xp.zeros((B, 3), dtype=xp.complex128)                                  # (start, sum, spread)
     starts = xp.arange(0, int(f.cycle * k / step))
     for part_of in range(0, len(starts), 256):
         o = starts[part_of: part_of + 256]
         i = xp.minimum(o[None] + xp.asarray(np.round(j / step).astype(np.int64))[:, None], m - 1)
         q = r[:, i]                                                              # (B, J, O)
         s = q.sum(axis=1)
-        w = xp.abs(s) ** 2 / xp.maximum((xp.abs(q) ** 2).sum(axis=1), 1e-30)
-        a = xp.argmax(w, axis=1)
+        w = xp.abs(s) ** 2
+        a = xp.argmax(w, axis=1)                                                 # the largest sum: where the background alone meets the copy the ratio is as good and the sum is not
         b = xp.arange(B)
         better = w[b, a] > best
-        keep = xp.where(better[:, None], xp.stack([o[a].astype(xp.complex128), s[b, a]], axis=1), keep)
+        spread = size[:, i].sum(axis=1)[b, a]
+        keep = xp.where(better[:, None], xp.stack([o[a].astype(xp.complex128), s[b, a], spread.astype(xp.complex128)], axis=1), keep)
         best = xp.where(better, w[b, a], best)
+    best = best / xp.maximum(keep[:, 2].real, 1e-30)
     best = xp.where(part >= FAINT, best, 0.0)
     top = to_host(xp.concatenate([best[:, None].astype(xp.complex128), keep], axis=1))
     out = []
-    for e1, o1, s1 in top:
+    for e1, o1, s1, _ in top:
         out.append({"log10_p": min(0.0, max(-float(e1.real) / math.log(10) + hyp, LOG10_FLOOR)), "log10_hyp": hyp, "symbols": len(j), "coherence": float(abs(s1)) / len(j),
                     "t0_s": float(o1.real) * step / rate, "cfo_hz": -float(np.angle(s1)) / (2 * math.pi * f.lag / rate), "span_s": n / rate})
     return out
@@ -146,7 +151,7 @@ def line(x, fs: float, f: Format, width_hz: float = 100.0) -> list[dict]:
     xp = xp_of(x)
     if xp is not np:
         import cupyx.scipy.fft as sf                 # noqa: F811
-    y, rate = whitened(x[:, : int(WINDOW_S * fs)], fs, f.band_hz, 1.5 * f.rate, white=False)
+    y, rate, part = whitened(x[:, : int(WINDOW_S * fs)], fs, f.band_hz, 1.5 * f.rate, background=True)
     n = y.shape[1]
     z = xp.abs(y) ** 2
     t = (xp.arange(n) + 0.5) / n
@@ -155,7 +160,7 @@ def line(x, fs: float, f: Format, width_hz: float = 100.0) -> list[dict]:
     c, h, w = int(round(f.symbol_rate_hz / rate * n)), int(SURROUND_HZ / rate * n), max(1, int(width_hz / rate * n))
     if h < 8 * w or c + h >= n // 2:
         return [{"log10_p": 0.0, "ratio": 0.0} for _ in range(len(x))]
-    S = to_host(Z[:, c - h: c + h + 1]).astype(np.float64)
+    S = to_host(Z[:, c - h: c + h + 1] * (part >= FLAT)[:, None]).astype(np.float64)
     out = []
     for s in S:
         rest = np.concatenate([s[: h - w - 3], s[h + w + 4:]])
