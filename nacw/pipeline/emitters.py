@@ -84,16 +84,16 @@ UNBOXED = {"landis_gyr_gridstream_900", "microwave_oven", "neptune_r900"}      #
 PULSED.update({w: tuple(registry.verifier(w).raster_hz) for w in ("dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid_ocusync", "dji_lightbridge_uplink", "dji_lightbridge_link", "wifi_ofdm_5mhz")})      # wave 3J: hops and bursts of a drone's link
 UNBOXED |= set(PULSED) & {"dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid_ocusync", "dji_lightbridge_link"}
 PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
-ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
+ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot", "sirius_xm", "sirius_xm_terrestrial"}
 BAND = {"iridium": 31.5e3, "fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
         "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "packet_9600_g3ruh": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3, "vhf_dsc_ch70": 16e3,
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "vor": 25e3, "ils_localizer": 25e3, "mode_s_adsb_1090": 2.6e6,
         "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3,
         "dji_ocusync_uplink": 1.1e6, "dji_ocusync_link": 18e6, "dji_droneid_ocusync": 9e6, "dji_lightbridge_uplink": 1.2e6, "dji_lightbridge_link": 9.5e6, "wifi_ofdm_5mhz": 4.2e6, "nordic_esb_2g4_gfsk": 2e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 20e6, "cv2x_pc5": 9e6, "neptune_r900": 131e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3,
-        "radiosonde_rs41": 12.5e3, "radiosonde_dfm": 12.5e3, "radiosonde_imet4": 12.5e3, "radiosonde_lms6": 17e3}
+        "radiosonde_rs41": 12.5e3, "radiosonde_dfm": 12.5e3, "radiosonde_imet4": 12.5e3, "radiosonde_lms6": 17e3, "sirius_xm": 4.5e6, "sirius_xm_terrestrial": 4.0e6}
 BAND.update(motorola_type2_control=12.5e3, edacs_control=16e3)
 BAND["iem_ifb_fm_stereo"] = 200e3      # (a microphone's tone cannot pay for a search over channels: its own bound is 10^-4.1 at best)
-CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6, "atsc3_tv": 5.8e6}      # the box width handed to the stages (else BAND)
+CUT = {"fm_broadcast": 200e3, "hd_radio_fm": 400e3, "atsc_tv": 5.6e6, "atsc3_tv": 5.8e6, "sirius_xm": 1.8e6, "sirius_xm_terrestrial": 1.8e6}      # the box width handed to the stages (else BAND)
 BAND["meteor_m_lrpt"] = 124e3   # 115 kHz, and 4 kHz of Doppler shift to either side
 FM_PEAK_DB = 0.0              # an FM channel is searched where it is no weaker than both neighbours 200 kHz away
 FM_SKIRT_HZ, FM_SKIRT_DB = 401e3, 8.0      # a pilot this close to a station this much stronger may be that station's, in its skirts: the programmes decide
@@ -108,6 +108,7 @@ NR_WINDOW, NR_STEP = 12e6, 4e6      # an SS/PBCH block at 30 kHz is 7.2 MHz wide
 NR_AVERAGED = ("cell_cband_tdd", "cell_2500_tdd")      # the records whose carriers are also searched for by averaging their block (_nr_averaged)
 NR_SPAN, NR_CUTS = 32e6, 4          # block centres this close together share one cut of the recording; so many cuts are held at once (0.5 GB each)
 HOW_AVERAGED = "search over the whole recording"
+HOW_PLAN = "search of the band's fixed channels"      # box or no box (_sdars)
 LTE_WIDTHS = (1.08e6, 2.7e6, 4.5e6, 9.0e6, 13.5e6, 18.0e6)      # what 1.4 to 20 MHz carriers occupy
 PSD_N, PSD_FRAMES = 1 << 20, 16
 SWING_HZ, GUARD_HZ = 200e3, 1.4e6   # the guard between two NR carriers: the piece this wide, in steps of about 200 kHz, whose power changes least (Spectrum.quietest)
@@ -746,14 +747,31 @@ def _atsc3(capiq, tracks: list, entry_of, known: list[Emitter]) -> list[Emitter]
     return out
 
 
+def _sdars(capiq, entries: dict, known: list[Emitter]) -> list[Emitter]:
+    """Satellite radio on every channel of its plan the capture covers, box or no box: its repeaters show 15 dB below the noise, where no box is drawn. Every channel is paid for."""
+    from ..core.sdars import SATELLITE, TERRESTRIAL
+    plan = {"sirius_xm_terrestrial": (TERRESTRIAL, "sirius_xm_repeater"), "sirius_xm": (SATELLITE, "sirius_xm")}
+    cs = {w: [f for f, x in p if abs(f - capiq.fc) + 0.5 * x.band_hz <= 0.5 * capiq.rate and not any(e.waveform == w and abs(e.fc - f) < 0.5e6 for e in known)]
+          for w, (p, r) in plan.items() if r in entries}
+    if not any(cs.values()):
+        return []
+    long = capiq.whole() if callable(getattr(capiq, "whole", None)) else capiq
+    out = [e for w in cs for e in _run(w, long, cs[w], entries[plan[w][1]], tried=sum(map(len, cs.values())))]
+    for e in out:
+        half = 0.5 * next(x.band_hz for f, x in plan[e.waveform][0] if f == e.fc)                    # (known ones: BAND's width)
+        e.f_lo, e.f_hi, e.source = e.fc - half, e.fc + half, HOW_PLAN
+    return out
+
+
 def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed, pool=None) -> tuple[list[Emitter], Spectrum | None]:
     """Every always-on emitter the ladder settled, and those found by searching the channels the detector's boxes cover
     (module docstring). Results of the traffic waveforms (P25, DMR, paging) are added to `pool`, so that each box over
     them is labelled or listed as containing them from its own events (pipeline.boxes)."""
     entries = {e["id"]: e for e in library["entries"]}
     known = ladder_emitters(tracks, rows, entries)
+    planned = _sdars(capiq, entries, known)
     if not tracks:
-        return known, None
+        return known + planned, None
     obs_s = sum(b - a for a, b in observed) if observed else tracks[0].n_frames_total * tracks[0].regions[0].frame_s
     cover = Cover(tracks, capiq, obs_s)
     runs = cover.runs()
@@ -768,7 +786,7 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
         for w in list(e.get("waveforms") or []) + list(e.get("coexist_rare") or []):
             if w in PULSED and e.get("kind") != "cross_track":
                 pulsed.setdefault(w, []).append(e)
-    found: list[Emitter] = _pulsed(capiq, tracks, pulsed, pool)
+    found: list[Emitter] = _pulsed(capiq, tracks, pulsed, pool) + planned
     if not set(by_wave) & (set(RASTER) | set(PEAKS) | {"lte_downlink", "nr_fr1_dl"}):
         return sorted(known + found, key=lambda e: (e.f_lo, e.f_hi)), None
     sp = Spectrum(capiq)
@@ -860,15 +878,15 @@ def find_emitters(capiq, tracks: list, rows: list[dict], library: dict, observed
 
 # ------------------------------------------------------------------------------------------------ labels
 def in_channel_share(e: Emitter) -> float | None:
-    """The part of its channel's power that is a station's own, for one that is searched for below the noise and is flat over its channel (ATSC 3.0): from the SNR of its
+    """The part of its channel's power that is a station's own, for one that is searched for below the noise and is flat over its channel (ATSC 3.0, satellite radio): from the SNR of its
     pilots, else of its bootstraps, or from the coherence of its cyclic prefix. None for every other waveform."""
-    if e.waveform != "atsc3_tv":
+    if e.waveform not in ("atsc3_tv", "sirius_xm", "sirius_xm_terrestrial"):
         return None
     m, f = getattr(e.v, "measurements", None) or {}, getattr(e.d, "fields", None) or {}
     for c in m.get("channels") or []:                     # several stations in one result: this one's figures
         if abs(float(c.get("fc_hz", 0.0)) - e.fc) < 1e3:
             m = c
-    if m.get("path") == "body" and m.get("coherence"):
+    if (m.get("path") == "body" or "system" in m) and m.get("coherence"):
         return float(m["coherence"])
     snr = [float(x) for x in (m.get("snr_db"), None if f.get("channels") else f.get("snr_db")) if x is not None]
     return 1.0 - 1.0 / (1.0 + 10 ** (max(snr) / 10)) if snr else None

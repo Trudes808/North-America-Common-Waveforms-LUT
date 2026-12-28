@@ -43,6 +43,7 @@ ADDED_SINCE_FREEZE = {
     "clock_interference": "phase 12G (2026-12-23): split off receiver_clock_line: clock lines that come in through the port or whose source is unknown",
     "receiver_image": "phase 17A (2026-12-24): the receiver's copy of an emission at the mirrored frequency (pipeline.images)",
     "pulses_3450": "phase 14N (2026-12-23): split off cell_cband_tdd: 3450-3550 MHz, which cellular TDD and federal radars share",
+    "sirius_xm_repeater": "burst of 2026-12-27: the repeaters of satellite radio on their published centres, apart from the satellites (sirius_xm)",
     "cell_3450_tdd": "phase 14P (2026-12-23): the carrier of that band, named by its verified SS/PBCH block only (tier C, nr_fr1_dl)",
     "expresslrs_2g4": "wave 3J (2026-12-26): ExpressLRS radio control, LoRa of 812.5 kHz on its 1 MHz raster",
     "cv2x_pc5": "burst of 2026-12-27: the LTE-V2X sidelink in 5895-5925 MHz, a band no record covered",

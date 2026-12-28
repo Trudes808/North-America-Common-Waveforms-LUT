@@ -173,6 +173,9 @@ HARD_FAST = [
     # wave 3F: noise repeated after ATSC 3.0's own 16K symbol, sweeps (a Zadoff-Chu sequence is one) and lines in its channel
     ("atsc3_tv", "periodic noise", 10.0, (0, 1, 2, 3)), ("atsc3_tv", "chirp", 30.0, (0, 1, 2)), ("atsc3_tv", "spur comb", 30.0, (0, 1, 2)), ("atsc3_tv", "spread-spectrum clock", 30.0, (0, 1)),
     ("atsc3_tv", "tone", 30.0, (0, 1)), ("atsc3_tv", "pulses", 30.0, (0, 1)),
+    # burst sdars: noise repeated after the format's own symbol or frame, other single and multicarrier signals
+    ("sirius_xm_terrestrial", "periodic noise", 10.0, (0, 1, 2, 3)), ("sirius_xm_terrestrial", "OFDM", 30.0, (0, 1)), ("sirius_xm_terrestrial", "pulses", 30.0, (0, 1)), ("sirius_xm_terrestrial", "tone", 30.0, (0,)),
+    ("sirius_xm", "periodic noise", 10.0, (0, 1, 2, 3)), ("sirius_xm", "QPSK", 30.0, (0, 1, 2)), ("sirius_xm", "pulses", 30.0, (0, 1)), ("sirius_xm", "tone", 30.0, (0,)), ("sirius_xm", "spur comb", 30.0, (0, 1)),
     # wave 3G: two-level FSK, repetition and lines beside Gridstream's
     ("landis_gyr_gridstream_900", "GFSK", 30.0, (0, 1, 2)), ("landis_gyr_gridstream_900", "4-FSK", 30.0, (0, 1)), ("landis_gyr_gridstream_900", "periodic noise", 10.0, (0, 1, 2)), ("landis_gyr_gridstream_900", "OOK", 30.0, (0, 1)),
     ("landis_gyr_gridstream_900", "spur comb", 30.0, (0, 1)), ("landis_gyr_gridstream_900", "chirp", 30.0, (0, 1)),
@@ -239,6 +242,10 @@ FAMILY_FAST = [("vhf_dsc_ch70", "ais", (0, 1)), ("ais", "vhf_dsc_ch70", (0, 1)),
                ("cv2x_pc5", "lte_ul", (0, 1, 2, 3)), ("lte_ul", "cv2x_pc5", (0, 1, 2, 3)), ("cv2x_pc5", "nr_ul", (0, 1, 2)), ("nr_ul", "cv2x_pc5", (0, 1, 2, 3)),
                ("cv2x_pc5", "wifi_ofdm_80211ag", (0, 1)), ("wifi_ofdm_80211ag", "cv2x_pc5", (0, 1)), ("cv2x_pc5", "wifi_ht_80211n", (0,)), ("wifi_ht_80211n", "cv2x_pc5", (0,)),
                ("cv2x_pc5", "wifi_he_80211ax", (0,)), ("wifi_he_80211ax", "cv2x_pc5", (0,)),
+               # burst sdars: the wireless communications service on both sides of satellite radio, both ways
+               ("sirius_xm_terrestrial", "lte_downlink", (0, 1)), ("sirius_xm_terrestrial", "nr_fr1_dl", (0, 1)), ("sirius_xm_terrestrial", "atsc3_tv", (0,)), ("sirius_xm_terrestrial", "sirius_xm", (0, 1)),
+               ("sirius_xm", "lte_downlink", (0, 1)), ("sirius_xm", "nr_fr1_dl", (0, 1)), ("sirius_xm", "sirius_xm_terrestrial", (0, 1)), ("lte_downlink", "sirius_xm_terrestrial", (0,)),
+               ("nr_fr1_dl", "sirius_xm_terrestrial", (0,)), ("atsc3_tv", "sirius_xm_terrestrial", (0,)),
                # wave 3G: the narrow FSK and OOK packets of ISM 900 and paging beside it, both ways
                ("landis_gyr_gridstream_900", "ism900_fhss_beacon_a", (0, 1)), ("ism900_fhss_beacon_a", "landis_gyr_gridstream_900", (0, 1)),
                ("landis_gyr_gridstream_900", "wisun_sun_fsk_900", (0, 1)), ("wisun_sun_fsk_900", "landis_gyr_gridstream_900", (0, 1)),

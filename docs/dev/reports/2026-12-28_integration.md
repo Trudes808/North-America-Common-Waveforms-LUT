@@ -51,3 +51,4 @@ Commit trailer: `Claude Code` (this session's own attribution rule), not the lin
 | `burst-ax25-9600` | `23b5235` | lists: both kept. Address code moved from the APRS verifier to `core/dsp/ax25.py` and the frame builder to `synth/waveforms/_base.py`: taken; `_base.py` keeps the additions of `burst-vor-ils` beside it | TESTS:burst-ax25-9600 |
 | `burst-ctcss-dcs` | `fc51ce6` | `waveforms:` of `amateur_2m.yaml`, `amateur_70cm.yaml`: both kept; `nbfm.py` merged by itself (`grow_s` and `sub`) | TESTS:burst-ctcss-dcs |
 | `burst-wireless-mic` | `33a90c7` | emitters, live_emitters, test_narrowband_rows, test_stage_rows: lists, both kept | TESTS:burst-wireless-mic |
+| `burst-sdars` | `6fc12bd` | lists: both kept; `UNVERIFIED.md`: ours, regenerated at the end | TESTS:burst-sdars |

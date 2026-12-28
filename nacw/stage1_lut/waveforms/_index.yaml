@@ -224,6 +224,7 @@ order:
   - l_band_radar
   - s_band_radar
   - sirius_xm
+  - sirius_xm_repeater
   - iridium
   - gps_l1
 
