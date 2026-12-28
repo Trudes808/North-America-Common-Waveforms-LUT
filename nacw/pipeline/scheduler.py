@@ -2286,7 +2286,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             self._drop_child(c, "re-opened: stage 1 only")
 
     def _reach(self, e: Entry, what: str) -> None:
-        e.reached.setdefault(what, round(self.now, 4))
+        e.reached.setdefault(what, round(max(self._stream, self.now), 4))      # when it was said, not the time of the signal it rests on (pipeline.due)
 
     def _apply_cl(self, e: Entry, cl, ch) -> None:
         self._reach(e, cl.level.name.lower())
