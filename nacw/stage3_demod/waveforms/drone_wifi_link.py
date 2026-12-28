@@ -1,4 +1,4 @@
-"""Wi-Fi link of a drone: the FCS of the frames whose addresses named the maker.
+"""Wi-Fi from an address block of a maker of drones: the FCS of the frames whose addresses named the maker.
 
 Stage-3 demodulator (conventions in nacw/stage3_demod/base.py). 32 bits for each frame that passes its FCS and still holds the maker's prefix, net of log2 C(PSDUs tried, passed); a frame sent again is one check (2026-12-28). Returned: the maker, counts by
 kind of frame, whether data frames are protected. **Not returned: addresses, network names, any octet of a body.**

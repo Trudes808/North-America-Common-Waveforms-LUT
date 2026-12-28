@@ -22,16 +22,21 @@ P_HEADER = 3 * len(_OF) * 2.0 ** -24            # a header of random octets: one
 
 
 def maker(octets: bytes) -> str | None:
-    """The maker one of the frame's addresses belongs to. `octets`: the frame from its first octet; control frames have one or two addresses, the others three."""
+    """The maker one of the frame's addresses belongs to (maker_address)."""
+    return maker_address(octets)[0]
+
+
+def maker_address(octets: bytes) -> tuple[str | None, int]:
+    """(the maker one of the frame's addresses belongs to, a hash of that address: in memory only, it tells frames of one station from those of another). `octets`: the frame from its first octet; control frames have one or two addresses, the others three."""
     if len(octets) < 10 or octets[0] & 3:
-        return None
+        return None, 0
     kind, sub = octets[0] >> 2 & 3, octets[0] >> 4
     n = 3 if kind in (0, 2) else (1 if sub in (12, 13) else 2 if sub in (8, 9, 10, 11, 14, 15) else 0)
     for i in range(n):
         m = _OF.get(bytes(octets[4 + 6 * i: 7 + 6 * i]))
         if m:
-            return m
-    return None
+            return m, hash(bytes(octets[4 + 6 * i: 10 + 6 * i]))
+    return None, 0
 
 
 def maker_elements(mpdu: bytes) -> str | None:

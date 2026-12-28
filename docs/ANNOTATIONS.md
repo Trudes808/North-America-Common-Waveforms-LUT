@@ -152,8 +152,8 @@ And of the trunked control channels:
 
 | Waveform | In `argus:decode` | Never returned by the demodulator |
 |---|---|---|
-| `motorola_type2_control` | bit rate, words sent, passed and distinct, words by kind (first of a pair, system status, system number, other), the system's number | talk groups, radio numbers, what a word grants |
-| `edacs_control` | bit rate, messages passed and distinct | everything a message says |
+| `motorola_type2_control` | bit rate, words sent, passed and distinct, the share that passes, words by kind (first of a pair, system status, system number, other), the system's number | talk groups, radio numbers, what a word grants |
+| `edacs_control` | bit rate, messages passed and distinct, the share that passes | everything a message says |
 
 And of the wireless microphones (burst of 2026-12-27):
 
@@ -209,7 +209,7 @@ And of wave 3J (links of small unmanned aircraft):
 | `dji_droneid_ocusync` | bursts, messages whose checks hold, their kinds, lengths and version, shortest interval, SNR | the serial number, every position (aircraft, home, pilot), the clock, state flags, the identifier; no digest of them either |
 | `dji_ocusync_link`, `dji_ocusync_uplink` | generation (1, 2, 3), reference symbols or hops counted, time on | nothing is demodulated: the coding is not public |
 | `dji_lightbridge_link`, `dji_lightbridge_uplink` | bursts or hops counted, width | the same |
-| `drone_wifi_link`, `wifi_ofdm_5mhz` | the maker (by the registered address prefix or the maker's element), frames by kind, whether data frames are protected | addresses, network names, any octet of a body |
+| `drone_wifi_link` (Wi-Fi from an address block of a maker of drones, its cameras and accessories included), `wifi_ofdm_5mhz` | the maker (by the registered address prefix or the maker's element), frames by kind, whether data frames are protected | addresses, network names, any octet of a body |
 | `remote_id_astm_f3411` (Bluetooth LE), `remote_id_wifi` | kinds of message counted, carrier, senders told apart in memory | the aircraft's identifier, any position, the operator, texts, addresses |
 | `wfb_broadcast_video` | frames and links counted | the link's number, the contents |
 | `expresslrs_2g4`, `expresslrs_900` (a best guess at most) | air rate, spreading factor, packets counted | the packets (their check needs the bind phrase) |
