@@ -659,7 +659,8 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
         # phase 17A: what the receiver shows a second time at the mirrored frequency is no emitter (pipeline.images)
         copies = copies_in(capiq, pool, found)
         if copies:
-            found = [e for e in found if not copies.is_copy(e)]
+            found = copies.settle_found(found)
+            copies.note(found)
             copies.settle_again(tracks, rows, copies.clean(pool), obs)
         cap["copies_seconds"] = round(time.time() - t2, 3)
         n_lab = label_tracks(tracks, rows, found, spectrum, obs)

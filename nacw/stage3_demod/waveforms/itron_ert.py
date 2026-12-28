@@ -147,7 +147,8 @@ def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
     d.n_ok = n
     d.events = s2.hit_events(fe, passed, fc, kind="packet", bits=16.0)
     for e, h, w in zip(d.events, passed, words):       # the joint form: the sync term of the hit the check passed at
-        e.group = hash(w)
+        e.group = hash(w)                              # of the packet's checked bits, in memory only: copies count once by it (core.events.distinct), and
+        #                                                pipeline.images tells a receiver's product of a packet by it (a product's unchecked sync bits may differ)
         e.log10_p = s2.SYNC_LOG10_P[h["kind"]]
         e.stats["check_tries"] = CHECK_TRIES[h["kind"]]
     d.search = {"tried": max(d.n_tried, 1), "windows": max(int(n_win), 1)}

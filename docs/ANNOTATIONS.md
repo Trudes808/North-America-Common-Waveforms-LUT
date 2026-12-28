@@ -237,7 +237,7 @@ time searched.
 | `rule_band_timing` | a burst of fitting width and length in a licensed or shared band | `licensed band`, `burst in a shared band` |
 | `rule_clock_line` | a line of a clock of unknown source | `clock interference` |
 | `rule_receiver_line` | a line of the receiver | `receiver artefact` |
-| `rule_receiver_image` | the receiver's mirror image of a stronger emission | `receiver artefact`, record `receiver_image` |
+| `rule_receiver_image` | the receiver's mirror image of a stronger emission, or a product of one (clipping, mixing) on a frequency where nobody sends | `receiver artefact`, record `receiver_image` |
 
 `nacw:own_evidence` is true for `decoded_here`, `matched_here`, `packet_here`, and for `emitter_inside` from verified up (such a box holds frames of the emitter).
 `identity_elsewhere` is false: the box holds frames, but alone they would not carry the label.
