@@ -244,3 +244,17 @@ def test_the_places_of_the_blocks_narrow_the_pool():
     two = S.pools([(a, 18, 0.0), (b, 8, 30.01)])
     assert (5, 10) in two and set(two) < set(one)
     assert all((30 / q) % 1 == 0 and 30 / q < n for n, q in two)
+
+
+@pytest.mark.parametrize("fc", (5900e6, 5910e6, 5920e6))
+def test_half_rate_80211a_is_not_taken(fc):
+    """802.11p is 802.11a at half its clock: that transmitter's frames played at half the rate, 10 MHz wide, on the band's three channels. (The pair with dsrc_80211p's own transmitter is
+    owed after the merge of its branch.)"""
+    from nacw.core import registry
+    for k, snr in enumerate((8.0, 15.0, 25.0)):
+        c = registry.synth("wifi_ofdm_80211ag").case(np.random.default_rng(100 + k), snr)
+        x = np.concatenate([c.iq] * math.ceil(0.004 * c.fs / 2 / len(c.iq)))
+        em = Emission(source=SnippetSource(x, c.fs / 2, fc), f_lo=fc - 4.2e6, f_hi=fc + 4.2e6)
+        v = s2.VERIFIER.verify(em)
+        d = s3.DEMODULATOR.demod(em, None)
+        assert v.attempted and v.search["n"] > 0 and not v.events and not v.verified and d.attempted and not d.ok, (v.evidence, d.evidence)
