@@ -685,7 +685,7 @@ KEYED.update({
     "iridium": [("", "burst", _turns)], "itron_idm": [("", "packet", _octets_after(0))], "meteor_m_lrpt": [("", "code", _const)], "motorola_type2_control": [("nacw.core.fec.smartnet", "encode", _const)],
     "neptune_r900": [("", "message_text", _const)], "nordic_esb_2g4_gfsk": [("", "frame_text", _const)], "packet_9600_g3ruh": [("", "scramble", _const)], "radiosonde_dfm": [("", "chips", _const)],
     "radiosonde_imet4": [("", "line", _const)], "radiosonde_lms6": [("", "coded", _const)], "radiosonde_rs41": [("", "on_air", _const)], "remote_id_astm_f3411": [("", "le_advertising_bits", _const)],
-    "sensor_telemetry_433": [("", "acurite_frame", _const)], "vhf_dsc_ch70": [("", "line", lambda real, b: lambda *a, **k: b.after("0" * len(real(*a, **k)), 0).replace("1", "Y").replace("0", "B"))],
+    "sensor_telemetry_433": [("", "tx141w_frame", _const)], "vhf_dsc_ch70": [("", "line", lambda real, b: lambda *a, **k: b.after("0" * len(real(*a, **k)), 0).replace("1", "Y").replace("0", "B"))],
     "zwave_lr_912": [("", "chips_of", _const)],
 })
 NOT_KEYED.update({
@@ -704,7 +704,7 @@ BEHIND.update({
     "neptune_r900": [[("", "message_text", _result(64))]],
     "nordic_esb_2g4_gfsk": [[("", "frame_text", _result(8))]], "packet_9600_g3ruh": [[("", "line_bits", lambda real, b: lambda fr, before, after: b.after(real(fr, before, after), 8 * before))]], "radiosonde_dfm": [[("", "frame", _result(16))]],
     "radiosonde_imet4": [[("", "packet", _octets_after(2))]], "radiosonde_lms6": [[("", "coded", _blocks_line)]], "radiosonde_rs41": [[("", "block", _rs41_block)]],
-    "remote_id_astm_f3411": [[("", "le_advertising_bits", _result(40))]], "remote_id_wifi": [[(TX, "nonht_ppdu", _psdu)]], "sensor_telemetry_433": [[("", "acurite_frame", _const)]],
+    "remote_id_astm_f3411": [[("", "le_advertising_bits", _result(40))]], "remote_id_wifi": [[(TX, "nonht_ppdu", _psdu)]], "sensor_telemetry_433": [[("", "tx141w_frame", _const)]],
     "vhf_dsc_ch70": [[("", "line", _dsc_line)]], "wfb_broadcast_video": [[(TX, "ht_ppdu", _psdu)]],
     "wifi_halow_80211ah": [[("nacw.core.wifi.s1g_tx", "ppdu", lambda real, b: lambda psdu, *a, **k: real(None if psdu is None else b.octets(len(psdu)), *a, **k))]], "wifi_ofdm_5mhz": [[(TX, "nonht_ppdu", _psdu)]],
     "zwave_lr_912": [[("", "mpdu", lambda real, b: lambda *a, **k: (lambda x: [v if i == 7 else o for i, (v, o) in enumerate(zip(x, b.octets(len(x))))])(real(*a, **k)))]],
@@ -818,7 +818,7 @@ REPEATED.update({
     "edacs_control": [("nacw.core.fec.edacs", "encode", _same_words)], "motorola_type2_control": [("nacw.core.fec.smartnet", "encode", _same_words)],
     "galileo_e1_os": [("", "page", _once)], "glonass_l1of": [("", "string", _once)], "gps_l1_ca": [[("", "words", _one_gps_word)], [("", "words", _same_stream)]],
     "iridium": [[("", "burst", _traffic_again)], [("", "burst", _same_link_word)]], "nordic_esb_2g4_gfsk": [("", "frame_text", _once)], "radiosonde_dfm": [("", "frame", _dfm_poor)],
-    "radiosonde_imet4": [("", "random_packet", _once)], "radiosonde_rs41": [("", "block", _rs41_poor)], "sensor_telemetry_433": [("", "acurite_frame", _once)],
+    "radiosonde_imet4": [("", "random_packet", _once)], "radiosonde_rs41": [("", "block", _rs41_poor)], "sensor_telemetry_433": [("", "tx141w_frame", _once)],
 })
 # one frame confirms by itself: copies of it must not raise the figure (a search a thousand times as long would otherwise be paid for by copies)
 COPIES = {

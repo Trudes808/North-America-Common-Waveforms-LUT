@@ -113,8 +113,8 @@ class SensorTelemetrySynth(Synth):
     duration_s = 1.0
     verify_min_snr_db = 10.0
     confirm_min_snr_db = 10.0
-    kind = "acurite_txr"                # the default of the stage tests; the format's own tests draw each
-    transmissions = 3
+    kind = "lacrosse_tx141w"            # the default of the stage tests (a format with a CRC: AcuRite's sum confirms nothing); the format's own tests draw each
+    transmissions = 4
 
     def frames(self, rng):
         make = {"acurite_txr": lambda: acurite_frame(rng, int(rng.choice(list(TYPES)))), "lacrosse_tx141th": lambda: tx141th_frame(rng), "lacrosse_tx141w": lambda: tx141w_frame(rng),

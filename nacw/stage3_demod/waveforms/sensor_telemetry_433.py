@@ -16,10 +16,11 @@ Formats (kinds of the one id: they share the band, the keying and the receive ch
   inkbird_ith20r    2-FSK, 10 kbit/s, one frame a report (about 80 s): D3 91 0F, 13 octets, CRC-16. The CRC (0x8005 reflected, start 0xFFFF over what follows the length octet 0F, low
                 octet first) was found by a second author (rtl_433 issue 3003) and is the same map as the first one's (start 0x2F61 from D3 on); it holds on the two packets printed there.
 
-Bits. A frame is worth its check: 16 for the CRC-16, 8 for the sum, the digests and the CRC-8, plus one per parity octet (AcuRite: 3 to 7). Copies of one frame are one frame, and frames that differ only in octet 0 and in
-the check (numbered copies) share their parity: it counts once. Everything tried is taken off: log2 C(tried, passed) over the distinct frames a check was
-tried on (a format's fixed fields come first and are not counted for it). So: two different frames of an AcuRite tower sensor (12 bits each) confirm; three of a La Crosse or Ambient one (8 bits each), none of them failing; two of an Inkbird one (its sync is not
-counted: one frame alone stays verified). One transmission of
+Bits. A frame is worth its check: 16 for the CRC-16, 8 for the digests and the CRC-8. **A plain sum of octets and parity bits are worth nothing** (2026-12-28): a sum in the last octet is the commonest check among such
+sensors, and another maker's passes it for free (of 400,000 simulated ones, 5 to 8 in 10,000 had been confirmed as acurite_txr by two frames). A frame that passes them makes the format LIKELY: it is named in `likely_format` and in the
+evidence, the label carries no format, and acurite_txr stops at verified. Everything tried is taken off: log2 C(tried, passed) over the distinct frames a check that counts was
+tried on (a format's fixed fields come first and are not counted for it). So: three different frames of a La Crosse or Ambient sensor (8 bits each) confirm, none of them failing; two of an Inkbird one (its sync is not
+counted: one frame alone stays verified). Copies of one frame are one frame. One transmission of
 one frame never confirms. A constant frame (all zero passes a sum, a digest and a CRC that start at 0) is refused, as is one with fewer than six of either bit.
 
 It returns the format, rates, lengths and counts. The sensor's number, its channel switch, battery flag and measurements are not read.
@@ -70,6 +71,7 @@ def _keys(n: int) -> np.ndarray:
 
 
 F007TH_KEYS = _keys(40)
+FREE = ("acurite_txr",)                # formats whose only check is a plain sum and parity: any sender with a sum passes it, so it counts no bits
 
 
 def candidates(fmt: str, x) -> list[np.ndarray]:
@@ -126,12 +128,9 @@ def check(fmt: str, bits) -> tuple[int, int] | None:
 
 
 def worth(passed, tried: int) -> float:
-    """Net bits of a set of passed frames {(format, frame bytes, check bits, parity bits)}: distinct frames, parity once for frames equal between octet 0 and the check."""
-    fr = {(f, k): (c, p) for f, k, c, p in passed}
-    if not fr:
-        return 0.0
-    par = {(f, k[8:-8]): p for (f, k), (_, p) in fr.items()}
-    return integrity_bits(sum(c for c, _ in fr.values()) + sum(par.values()), max(tried, len(fr)), len(fr))
+    """Net bits of a set of passed frames {(format, frame bytes, check bits, parity bits)}: distinct frames, of formats whose check is more than a sum (FREE)."""
+    fr = {(f, k): c for f, k, c, _ in passed if f not in FREE}
+    return integrity_bits(sum(fr.values()), max(tried, len(fr)), len(fr)) if fr else 0.0
 
 
 def decode(h: dict, fc: float) -> DemodResult:
@@ -157,7 +156,8 @@ def decode(h: dict, fc: float) -> DemodResult:
                 for y in candidates(fmt, x):
                     if not applies(fmt, y):
                         continue
-                    tried.add((fmt, y.tobytes()))
+                    if fmt not in FREE:
+                        tried.add((fmt, y.tobytes()))
                     c = check(fmt, y)
                     if c:
                         got.add((fmt, y.tobytes(), *c))
@@ -187,8 +187,12 @@ def decode(h: dict, fc: float) -> DemodResult:
                 "copies": [x["copies"] for x in sent][:12], "bit_rate_bps": round(float(np.median(rates))) if rates else None}
     d.payload = Payload.CLEAR if d.ok else Payload.NOT_ATTEMPTED
     d.encryption = "none in the published formats; the content is not read" if d.ok else "not read"
-    if n:
-        d.variant = max(kinds, key=kinds.get)
+    d.fields["likely_format"] = max(kinds, key=kinds.get) if kinds and not d.integrity_bits else None
+    if n and not d.integrity_bits:
+        d.payload, d.encryption, d.depth = Payload.NOT_ATTEMPTED, "not read", "D1"
+        d.evidence = f"{n} different frame(s) have the length, the parity and the sum of octets of {d.fields['likely_format']}: likely that format, not proven, other makers' sensors end in a sum too"
+    elif n:
+        d.variant = max((k for k in kinds if k not in FREE), key=kinds.get)
         d.depth = "D2"
         d.evidence = f"{n} different frame(s) of {', '.join(sorted(kinds))} pass their check in {len(sent)} transmission(s), {d.integrity_bits:.1f} bits net" + (
             "" if d.ok and not d.weak else ": too few different frames to confirm")
@@ -208,8 +212,8 @@ class SensorTelemetry(Demodulator):
     centre_rule = s2.VERIFIER.centre_rule
     min_snr_db = s2.VERIFIER.min_snr_db
     min_duration_s = s2.VERIFIER.min_duration_s
-    integrity = "AcuRite: 8-bit sum and 3 to 7 parity bits; La Crosse TX141: 8-bit digest or CRC-8; Ambient F007TH: 8-bit digest; Inkbird ITH-20R: CRC-16. Different frames only, net of log2 C(tried, passed); 24 bits need two AcuRite, two Inkbird or three La Crosse or Ambient frames of different content"
-    open_fields = ("transmissions", "distinct_frames", "formats", "frame_bits", "copies", "bit_rate_bps")
+    integrity = "AcuRite: 8-bit sum and parity, worth no bits (likely format only); La Crosse TX141: 8-bit digest or CRC-8; Ambient F007TH: 8-bit digest; Inkbird ITH-20R: CRC-16. Different frames only, net of log2 C(tried, passed); 24 bits need two Inkbird or three La Crosse or Ambient frames of different content"
+    open_fields = ("transmissions", "distinct_frames", "formats", "frame_bits", "copies", "bit_rate_bps", "likely_format")
     encryption = "none in the published formats"
     sources = ("rtl_433 device descriptions (cross-check, no code)", "gist.github.com/rct/b144c4c873aaa469545b06052c8f4136", "hackaday.io/project/4490 log 14725",
                "github.com/floone/weathermon", "github.com/merbanan/rtl_433/issues/3003", "eclecticmusingsofachaoticmind.wordpress.com 2015-01-21")
@@ -219,7 +223,7 @@ class SensorTelemetry(Demodulator):
     def check_events(self, events, search):
         passed = {g for e in events or [] for g in (e.group or ())}
         bits = worth(passed, int(search.get("tried", 1)))
-        n = len({g[:2] for g in passed})
+        n = len({g[:2] for g in passed if g[0] not in FREE})
         return bits, bool(passed), n < 2 or bits < CONFIRM_BITS
 
     def demod_iq(self, iq, fs, fc, ver=None):

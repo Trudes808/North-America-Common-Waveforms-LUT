@@ -51,7 +51,10 @@ def test_three_different_frames_confirm(kind, bits, snr):
         c = s.case(np.random.default_rng(seed), snr)
         v, d = run_stages(ID, emission(c))
         assert v.verified and v.measurements["coding"] == {"ambient_f007th": "MC", "inkbird_ith20r": "FSK"}.get(kind, "PWM") and s.check(c.truth, d)
-        assert level(v, d) == Level.CONFIRMED or kind not in ("acurite_txr", "inkbird_ith20r") and d.integrity_bits < 24        # (three 8-bit checks: a chance second reading of a frame costs them the level)
+        if kind == "acurite_txr":                                             # its check is a plain sum: likely, not proven
+            assert level(v, d) == Level.VERIFIED and d.integrity_bits == 0 and d.fields["likely_format"] == kind
+        else:                                                                 # (three 8-bit checks: a chance second reading of a frame costs them the confirmation)
+            assert level(v, d) == Level.CONFIRMED or kind != "inkbird_ith20r" and d.integrity_bits < 24
         assert d.fields["frame_bits"] == ([bits] if bits else c.truth["frame_bits"])
 
 
@@ -59,7 +62,7 @@ def test_three_different_frames_confirm(kind, bits, snr):
 def test_off_centre_in_a_wider_recording(rate, off):
     from nacw.core.capture import SnippetSource
     from nacw.core.types import Emission
-    c = synth("acurite_txr", 2).case(np.random.default_rng(4), 60.0, f_off_hz=0.0)
+    c = synth("lacrosse_tx141w", 4).case(np.random.default_rng(4), 60.0, f_off_hz=0.0)
     x = resample_complex(c.iq, c.fs, rate)
     x = add_noise(x * np.exp(2j * np.pi * off * np.arange(len(x)) / rate), rate, 50e3, 20.0, np.random.default_rng(1))
     f = 433.92e6
@@ -79,24 +82,64 @@ def test_a_gap_coded_frame_without_a_check_stops_at_verified():
 # ------------------------------------------------------------------------------------------------ what a repeat and a check are worth
 def test_equal_frames_are_one_frame():
     """Four transmissions of one frame: the bound and the bits of one."""
-    b = sy.acurite_frame(np.random.default_rng(3))
-    v1, d1 = run(train("acurite_txr", [b], 3))
-    v4, d4 = run(train("acurite_txr", [b] * 4, 3))
+    b = sy.tx141w_frame(np.random.default_rng(3))
+    v1, d1 = run(train("lacrosse_tx141w", [b], 4))
+    v4, d4 = run(train("lacrosse_tx141w", [b] * 4, 4))
     assert v1.verified and v4.verified and v4.measurements["transmissions"] == 4 and len({e.emission for e in v4.events}) == 4
     assert v4.log10_pfa >= v1.log10_pfa                                      # the larger search, the same evidence
-    assert d1.integrity_bits == d4.integrity_bits == 12.0 and d4.fields["distinct_frames"] == 1
+    assert d1.integrity_bits == d4.integrity_bits == 8.0 and d4.fields["distinct_frames"] == 1
     assert level(v4, d4) == Level.VERIFIED
 
 
-def test_two_tower_frames_or_three_la_crosse_frames_confirm():
+def test_three_la_crosse_frames_confirm_and_no_number_of_tower_frames():
     r = np.random.default_rng(5)
     v, d = run(train("acurite_txr", [sy.acurite_frame(r) for _ in range(2)], 3))
-    assert d.integrity_bits == 24.0 and level(v, d) == Level.CONFIRMED
+    assert d.integrity_bits == 0.0 and level(v, d) == Level.VERIFIED and d.fields["distinct_frames"] == 2
     f = [sy.tx141th_frame(r) for _ in range(3)]
     v, d = run(train("lacrosse_tx141th", f[:2], 12))
     assert d.integrity_bits == 16.0 and level(v, d) == Level.VERIFIED
     v, d = run(train("lacrosse_tx141th", f, 12))
     assert d.integrity_bits == 24.0 and level(v, d) == Level.CONFIRMED
+
+
+def foreign_sum(rng, n: int):
+    """Two reports of another maker's sensor: random identity, two octets of measurement that change, a plain sum last; drawn until both have AcuRite's type, length and parity."""
+    while True:
+        a = rng.integers(0, 256, n - 1)
+        b = a.copy()
+        b[rng.integers(3, n - 1, 2)] = rng.integers(0, 256, 2)
+        f = [np.unpackbits(np.r_[o, o.sum() & 255].astype(np.uint8)) for o in (a, b)]
+        if not np.array_equal(*f) and all(s3.check("acurite_txr", x) for x in f):
+            return f
+
+
+def test_a_remote_control_verifies_as_what_it_is():
+    """The audit's finding 7: a gate remote of 40 bits repeats one frame. The label of the record says remote; so do name and evidence now, and none of them says sensor alone."""
+    b = np.random.default_rng(1).integers(0, 2, 40)
+    row = [(800 if v else 400, 1200 - (800 if v else 400)) for v in b]
+    row[-1] = (row[-1][0], row[-1][1] + 6000)
+    v, d = run(sy.keyed(row * 5, 400e3))
+    assert level(v, d) == Level.VERIFIED
+    for text in (s2.VERIFIER.name, s3.DEMODULATOR.name, s2.VERIFIER.signature, v.evidence):
+        assert "sensor telemetry" not in text and "keyed frame" in text or "frame sent" in text
+    assert "remote control or a sensor" in v.evidence and "remote control or sensor" in s2.VERIFIER.name
+
+
+@pytest.mark.parametrize("octets", (7, 8))
+def test_another_makers_sum_confirms_nothing(octets):
+    """The audit of 2026-12-28, finding 1: 250 / 500 us in 700 us, three copies a report, two reports: it was confirmed as acurite_txr with 24.0 bits."""
+    f = foreign_sum(np.random.default_rng(octets), octets)
+
+    def report(bits):
+        pg = []
+        for _ in range(3):
+            row = [(500 if x else 250, 700 - (500 if x else 250)) for x in bits]
+            row[-1] = (row[-1][0], row[-1][1] + 5000)
+            pg += [(700, 700)] * 2 + row
+        return sy.keyed([(p * 0.97, g * 0.97) for p, g in pg], 400e3)
+    v, d = run(np.concatenate([report(f[0]), np.zeros(60000), report(f[1])]), snr=20.0)
+    assert v.verified and level(v, d) == Level.VERIFIED and d.integrity_bits == 0 and not d.variant
+    assert d.fields["likely_format"] == "acurite_txr" and "likely" in d.evidence
 
 
 def test_two_inkbird_frames_confirm_and_a_repeat_of_one_does_not():
@@ -122,7 +165,7 @@ def test_other_links_with_the_same_sync():
     assert not v.verified and not (d is not None and d.ok)
 
 
-def test_numbered_copies_share_their_parity():
+def test_numbered_copies_are_worth_nothing_either():
     b = sy.acurite_frame(np.random.default_rng(6), 0x38)
     o = np.packbits(b).astype(int)
     rows = []
@@ -134,7 +177,7 @@ def test_numbered_copies_share_their_parity():
     x = np.concatenate([sy.keyed(sy.pulses("acurite_txr", w, 1), 400e3) for w in rows])
     v, d = run(x)
     assert v.verified and v.measurements["copies_numbered"] and v.measurements["copies"] == 3
-    assert d.fields["distinct_frames"] == 3 and d.integrity_bits <= 3 * 8 + 5
+    assert d.fields["distinct_frames"] == 3 and d.integrity_bits == 0      # (a sum and parity are worth nothing, numbered or not)
 
 
 def test_a_constant_passes_no_check():
@@ -211,9 +254,9 @@ def test_end_to_end_in_a_recording_with_a_box_on_every_pulse(tmp_path):
 
     from nacw.cli import main
     from tools import wave3c_scene
-    wave3c_scene.build(tmp_path / "x", 12.5e6, 437e6, 0.6, 20.0, 1, scene=[(ID, 433.92e6, None), ("dmr", 442.5e6, None)], name="s433")
+    wave3c_scene.build(tmp_path / "x", 12.5e6, 437e6, 1.2, 20.0, 1, scene=[(ID, 433.92e6, None), ("dmr", 442.5e6, None)], name="s433")
     main(["classify", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
     rows = {round(float(r["fc_hz"]) / 1e6, 1): r for r in csv.DictReader(open(tmp_path / "r" / "lut_regions.csv"))}
-    assert rows[433.9]["level"] == "confirmed" and rows[433.9]["variant"] == "acurite_txr" and rows[442.5]["decoded"] == "dmr"
+    assert rows[433.9]["level"] == "confirmed" and rows[433.9]["variant"] == "lacrosse_tx141w" and rows[442.5]["decoded"] == "dmr"
     boxes = [r for r in csv.DictReader(open(tmp_path / "r" / "lut_boxes.csv")) if float(r["f_hi_hz"]) < 435e6]
     assert len(boxes) > 200 and sum(r["level"] == "verified" and r["waveform"] == ID for r in boxes) > 0.6 * len(boxes)
