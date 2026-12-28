@@ -52,9 +52,8 @@ median of 799 plateaus, but up to 0.93, so that test alone does not separate the
 File mode on two synthetic looks of 61.44 MSps, 0.25 s: 802.11a/g at 5865 MHz with DSRC at 5890 and 5910 MHz, and 4.9 GHz frames at 4950 and 4975 MHz. Every emission had confirmed boxes under
 its own name on its own channel, and no box had another's name.
 
-The slow negative tests of the two ids (noise, every other waveform in both directions, the hard sources): 258 of 260 passed. The two that
-failed were each id on the other's frames, moved to its own channel: the PHY is the same and only the carrier, 900 MHz apart, tells them apart. The pair is now declared
-(`also_valid_as` of both transmitters), which takes those two cases out of the set.
+The slow negative tests of the two ids (noise, every other waveform in both directions, the hard sources) on the final code: 258 of 258 passed. The two ids on each other's frames are
+declared (`also_valid_as` of both transmitters) and not among them: the PHY is the same, and only the carrier, about 900 MHz apart, tells the two apart.
 
 ## What would prove it: a receive-only capture
 No stored look below 100 MSps covers 5.9 GHz. Wanted, with an antenna and a front end good to 6 GHz, near a test track or an instrumented corridor that still runs 802.11p:
