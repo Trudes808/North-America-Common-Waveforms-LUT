@@ -56,10 +56,10 @@ def test_the_band_divides_monitors_from_stations():
 
 
 def test_a_station_moved_to_the_television_band_is_no_monitor():
-    """What else tells them apart: the pilot of a station is 6.75 to 7.5 kHz of deviation (a studio link carries it so at 944 to 952 MHz)."""
-    x = monitor(np.random.default_rng(6), FS, 0.1, dev=75e3, pilot_dev=7e3)
-    v = V.verify(emission(case(x, fc=947.0e6)))
-    assert v.attempted and not v.verified and "broadcast station's pilot" in v.evidence, v.evidence
+    """What else tells them apart: the pilot of a station is 6.0 to 7.5 kHz of deviation (a studio link carries it so at 944 to 952 MHz)."""
+    for pilot in (6.0e3, 7.5e3):
+        v = V.verify(emission(case(monitor(np.random.default_rng(6), FS, 0.1, dev=75e3, pilot_dev=pilot), fc=947.0e6)))
+        assert v.attempted and not v.verified and "broadcast station's pilot" in v.evidence, v.evidence
 
 
 def test_lines_of_another_origin():
@@ -87,3 +87,22 @@ def test_neighbours_both_ways(other):
 def test_the_look_up_names_both_waveforms():
     from nacw.core.library import entry_by_id, load_library
     assert entry_by_id(load_library())["wireless_mic_uhf"]["waveforms"] == ["wireless_mic_uhf", "iem_ifb_fm_stereo"]
+
+
+def test_carriers_under_one_box_are_found_apart(tmp_path):
+    """Two microphones and a monitor in a vacant channel that the detector drew as one box, 8 MSps, all off the look's centre: file mode finds each on its own carrier."""
+    from nacw.core.library import load_library
+    from nacw.synth.waveforms.wireless_mic_uhf import microphone
+    from tests import test_emitters as te
+    want = {522.125: "wireless_mic_uhf", 523.4: "wireless_mic_uhf", 523.8: "iem_ifb_fm_stereo"}
+    rng, n, fc = np.random.default_rng(5), int(te.DUR * te.FS), 525e6
+    t = np.arange(n) / te.FS
+    x = noise_only(n, rng)
+    for (f, w), tone in zip(want.items(), (32768.0, 26784.3, None)):
+        y = microphone(rng, te.FS, te.DUR, tone, 4e3, 40e3) if tone else monitor(rng, te.FS, te.DUR)
+        x = x + np.sqrt(100 * 200e3 / te.FS) * y[:n] * np.exp(2j * np.pi * (f * 1e6 - fc) * t)
+    p = tmp_path / "mics.sigmf-data"
+    (0.01 * x).astype(np.complex64).tofile(p)
+    _, rows, found = te.classify(te.capture(p, fc, [(522.0e6, 523.95e6)]), load_library())
+    assert sorted((e.waveform, round(e.fc / 1e6, 1)) for e in found) == sorted((w, round(f, 1)) for f, w in want.items())
+    assert all(e.level == Level.VERIFIED for e in found)

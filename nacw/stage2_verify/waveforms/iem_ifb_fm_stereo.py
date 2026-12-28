@@ -3,16 +3,16 @@
 Measuring and conditions as in wireless_mic_uhf (nacw/core/dsp/wbfm.py; nothing of the discriminator output below 15.5 kHz is kept):
   * THE PILOT (the bound): the strongest bin within 19 kHz +- 6 Hz (and what the window resolves) against the noise within 2.5 kHz of it: P <= n (1 + r / m)^-m, floored at 10^-12;
   * conditions: constant envelope, on all the time; at 19 kHz to 2 Hz and what the window resolves; the only line from 16.5 to 21.5 kHz (another a quarter as strong excludes it: the guard band
-    of the multiplex holds nothing else); its deviation 2.5 to 6.5 kHz (Sennheiser: 5 kHz; Shure states 34 kHz nominal and the pilot's frequency); the 99th percentile of the whole deviation at most 80 kHz.
+    of the multiplex holds nothing else); its deviation 2.5 to 5.8 kHz (Sennheiser: 5 kHz; Shure states 34 kHz nominal and the pilot's frequency); the 99th percentile of the whole deviation at most 80 kHz.
 The difference signal on 38 kHz is measured (the line of its square at twice the pilot's double) and reported, not asked for: a mono mix has none.
 
 Against fm_broadcast, whose multiplex is the same:
   * the band decides. A carrier from 87 to 109 MHz is never tried here (`centres`), and fm_broadcast does not look outside 87.8 to 108.1 MHz;
-  * what else differs is measured and says "station" or "monitor" to a reader, not to the verifier: a station peaks at 75 kHz and its pilot is 6.75 to 7.5 kHz (47 CFR 73.322; monitors: 34 to 48 kHz and
-    3.4 to 5 kHz), it carries RDS on 57 kHz nine times in ten, and it sits on odd tenths of a MHz. A translator's studio link at 944 to 952 MHz carries a station's whole multiplex:
-    there only those figures tell (`like_a_station` in the measurements: pilot deviation of 6.5 kHz and more), and such a carrier is refused.
+  * what else differs is measured and says "station" or "monitor" to a reader, not to the verifier: a station peaks at 75 kHz and its pilot is 6.0 to 7.5 kHz (47 CFR 73.322; monitors: 34 to 48 kHz and
+    5 kHz where it is stated), it carries RDS on 57 kHz nine times in ten, and it sits on odd tenths of a MHz. A translator's studio link at 944 to 952 MHz carries a station's whole multiplex:
+    there only those figures tell, and a carrier with a pilot of 5.8 kHz and more is refused.
 
-log10_p_line: what the conditions are worth against a line of another origin (its place among the 5 kHz compared, its level among four decades), 10^-3.5 at 0.02 s, 10^-4.0 at 0.25 s.
+log10_p_line: what the conditions are worth against a line of another origin (its place among the 5 kHz compared, its level among four decades), 10^-3.6 at 0.02 s, 10^-4.0 at 0.25 s.
 No check exists: VERIFIED is the ceiling. The mono variants (cue, IFB) have a tone key and are wireless_mic_uhf's.
 
 Sources: Sennheiser ew G4 specifications (SR IEM G4: MPX pilot 19 kHz, +-5 kHz; nominal / peak +-24 / +-48 kHz, via the catalogue); Shure PSM 300 and PSM 900 specification sheets (FM, MPX stereo, +-34 kHz
@@ -33,7 +33,7 @@ PILOT_HZ, SEARCH_HALF_HZ = 19e3, 6.0
 TOL_HZ, TOL_PER_S = 2.0, 0.1
 BESIDE_HZ = (16.5e3, 21.5e3)
 FLOOR_REACH_HZ = 2.5e3
-LEVEL_HZ = (2.5e3, 6.5e3)              # from the upper end on it is a broadcast station's pilot (8 to 10 % of 75 kHz, less what a narrower filter takes)
+LEVEL_HZ = (2.5e3, 5.8e3)              # monitors: 5 kHz; from the upper end on it is a broadcast station's pilot (8 to 10 % of 75 kHz: 6.0 to 7.5 kHz)
 BROADCAST_HZ = (87e6, 109e6)
 
 
@@ -56,9 +56,9 @@ class IemVerifier(Verifier):
     min_snr_db = 0.0
     min_duration_s = 0.02
     ceiling = Level.VERIFIED
-    signature = "19 kHz pilot of stereo FM at 2.5 to 6.5 kHz deviation on an FM carrier of constant envelope that is on all the time, outside 87 to 109 MHz"
+    signature = "19 kHz pilot of stereo FM at 2.5 to 5.8 kHz deviation on an FM carrier of constant envelope that is on all the time, outside 87 to 109 MHz"
     false_alarm = ("n (1 + r / m)^-m: the strongest of the n periodogram bins at 19 kHz over a floor estimated from m, floored at 1e-12: a statement about noise. Constant envelope, the only line "
-                   "from 16.5 to 21.5 kHz, its deviation and its frequency are conditions, worth 10^-3.5 to 10^-4.0 against a line of another origin")
+                   "from 16.5 to 21.5 kHz, its deviation and its frequency are conditions, worth 10^-3.6 to 10^-4.0 against a line of another origin")
     sources = ("Sennheiser ew G4 specifications", "Shure PSM 300 and PSM 900 specification sheets", "47 CFR 73.322, 74.802, 74.861")
     evidence_form = "window"
     extent = Extent(MEASURED, 0.0, "99 % of the power of the averaged spectrum above its floor; the rule allows 200 kHz", STRETCH, "the transmitter is on all the time")
