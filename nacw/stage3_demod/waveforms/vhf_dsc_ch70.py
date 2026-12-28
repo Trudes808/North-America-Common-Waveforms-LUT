@@ -4,6 +4,7 @@ The calls and their bits come from stage 2; nacw/core/fec/dsc.py adds the two co
 Integrity: 3 bits for every different character of the call (the count of zeros in its ten bits) and 7 for the error-check character. The second copy of a character counts for nothing,
 nor does a character that comes again. A call of 14 random characters is worth about 55 bits: one call confirms. Six different characters (25 bits) are asked for: with fewer the content
 is constant and the call is refused. A stream of one bit value or of one character has no phasing and never comes here.
+A call sent again (a distress call is sent five times) is one check (2026-12-28: core.events.distinct).
 A call cut off before its error-check character stays verified.
 Read: how many calls, the kind of each (distress, all ships, group, individual) and its length in characters. The rest of a call names a vessel or a coast station, a place, a time: it is
 summed for the check and not returned.
@@ -14,7 +15,7 @@ from __future__ import annotations
 import time
 from collections import Counter
 
-from ...core.events import span_event
+from ...core.events import copies, distinct, span_event
 from ...core.fec import dsc
 from ...core.types import DemodResult, Payload
 from ...stage2_verify.waveforms import vhf_dsc_ch70 as s2
@@ -41,6 +42,9 @@ class VhfDsc(Demodulator):
     occupied_hz = s2.OCCUPIED_HZ
     rows_native = True
     row_bytes_factor = s2.VERIFIER.row_bytes_factor
+
+    def check_events(self, events, search):
+        return super().check_events(distinct(events), search)
 
     def demod_rows(self, X, fs, rows):
         t0 = time.time()
@@ -76,8 +80,8 @@ class VhfDsc(Demodulator):
             d.n_ok += 1
             kinds[c.kind] += 1
             lengths[c.n] += 1
-            d.events.append(span_event(g["t0"], g["t1"], fc + f, s2.OCCUPIED_HZ, "call", bits=c.bits, stats={"check_tries": 1}))
-        d.search = {"tried": max(d.n_tried, 1)}
+            d.events.append(span_event(g["t0"], g["t1"], fc + f, s2.OCCUPIED_HZ, "call", bits=c.bits, group=c.same, stats={"check_tries": 1}))
+        d.search = {"tried": max(d.n_tried - copies(d.events), 1)}
         d.integrity_bits, d.ok, d.weak = self.check_events(d.events, d.search)
         d.fields = {"calls": len(calls), "check_ok": d.n_ok, "kinds": dict(kinds), "lengths": dict(lengths)}
         if not d.ok:
