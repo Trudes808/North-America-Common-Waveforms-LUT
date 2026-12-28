@@ -1,7 +1,9 @@
 """Motorola Type II trunking control channel: the outbound signalling words behind the preambles stage 2 found (core.fec.smartnet: rate 1/2 parity, 10-bit cyclic check, flush bit).
 
 What a word is worth: 76 bits carry 27, so 49 check bits; at most two wrong bits are put right, log2(1 + 76 + 2850) = 11.5 given back: 37.5 bits. A search that chose among 1344 places a second
-pays 10.4 (11.4 for two seconds): one word would do by the numbers; TWO DISTINCT words are asked for, because one pattern that repeats every 84 bits is one chance, not many. A constant or
+pays 10.4 (11.4 for two seconds): one word would do by the numbers; TWO DISTINCT words are asked for, because one pattern that repeats every 84 bits is one chance, not many. **And at least half of the
+words located on the carrier must pass** (2026-12-28): the generator is one of three that two sources leave, the three share a factor, and a genuine word passes a wrong one in one case of sixteen, so that carriers of either other
+generator had been confirmed. A genuine carrier passes nearly all. A constant or
 alternating stretch does not pass (the autosynchronisation sequence is there for that), and the word whose 27 bits are all zero or all one is turned down all the same.
 
 Kinds, by the 10-bit field, from US 4,692,945 (308: the first of a pair) and US 5,239,680 (3C0 system status; 308 then 30B with the six bits 001010 in front: the system's own number, in the first
@@ -29,9 +31,10 @@ class MotorolaType2Control(TrunkControlDemodulator):
     stage2 = s2.VERIFIER
     suffix = "SmartNet"
     word_bits = fec.WORD_BITS
+    min_share = 0.5
     occupied_hz = s2.WIDTH_HZ
     integrity = ("rate 1/2 parity, 10-bit cyclic check and flush bit of every signalling word: 49 bits less log2 of the 2927 patterns of up to two wrong bits put right, 37.5 a word; words that repeat "
-                 "count once, two distinct ones are asked for, net of log2 C(tried, passed) and of the places stage 2 chose from")
+                 "count once, two distinct ones and half of all located are asked for, net of log2 C(tried, passed) and of the places stage 2 chose from")
     open_fields = TrunkControlDemodulator.open_fields + ("system_id",)
     sources = ("US 4,312,070", "US 5,784,388", "US 5,239,680 (fields)")
 

@@ -35,6 +35,9 @@ class EdacsControl(TrunkControlDemodulator):
     def search(self, iq, fs):
         return s2.search(iq, fs)
 
+    def located(self, lock, tried):
+        return 2 * len(lock["soft"])                               # (tried counts the different messages only)
+
     def read(self, lock):
         body = (lock["soft"] > 0).astype(np.uint8)[:, s2.LEAD * 2: s2.LEAD * 2 + 240]
         m, agree, ok = fec.decode(body)
