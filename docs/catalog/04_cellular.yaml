@@ -778,7 +778,7 @@ waveforms:
     ca: future
     mx: future
   channel:
-    raster_khz: 20 MHz Wi-Fi channel grid (LTE EARFCN restricted list for band 46; NR-ARFCN Table 5.4.2.3-2/-3/-4 allowed lists)
+    raster_khz: 20 MHz Wi-Fi channel grid (LTE EARFCN list for band 46, TS 36.104 5.7.3 NOTE 3, 32 channels each up to two 100 kHz steps off; NR-ARFCN Table 5.4.2.3-2/-3/-4 allowed lists)
     bandwidth_khz: [20000]
     notes: 'LAA: 20 MHz LTE carriers aligned to Wi-Fi channels (5180, 5200, ... MHz), always aggregated with a licensed anchor. PSS/SSS appear only inside discovery-signal occasions
       or non-empty subframes with >= 12 symbols (TS 36.211 6.11.1.2 for frame structure 3).'
@@ -824,6 +824,7 @@ waveforms:
   sources:
   - {url: 'https://www.etsi.org/deliver/etsi_ts/136200_136299/136211/19.03.00_60/ts_136211v190300p.pdf', supports: 'frame structure type 3, PSS rules for type 3 and discovery signals'}
   - {url: 'https://www.etsi.org/deliver/etsi_ts/136100_136199/136101/19.06.00_60/ts_136101v190600p.pdf', supports: 'band 46 5150-5925 TDD, licensed-assisted only'}
+  - {url: 'https://www.etsi.org/deliver/etsi_ts/136100_136199/136104/18.08.00_60/ts_136104v180800p.pdf', supports: 'band 46 sub-bands (Table 5.5-1A) and carrier list (5.7.3 NOTE 3)'}
   - {url: 'https://www.etsi.org/deliver/etsi_ts/138100_138199/13810101/19.07.00_60/ts_13810101v190700p.pdf', supports: 'n46/n96/n102 bands, shared spectrum, GSCN n96 9531-10363, n102
       9531-9877'}
   unverified: [US LAA still on air in late 2026, DRS periods, no NR-U in the US]

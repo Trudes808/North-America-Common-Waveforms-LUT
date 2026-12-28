@@ -8,11 +8,12 @@ with a device's own number) is not read.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
 from ...core.backend import xp_of
-from ...core.dsp.resample import fft_resample, mix
+from ...core.dsp._util import fft_of
 from ...core.extent import BURST, DECODED, Extent
 from ...core.lte import laa
 from ...core.types import Event, Level
@@ -24,8 +25,53 @@ CHANNELS_HZ = tuple(1e6 * f for f in (*range(5160, 5341, 20), *range(5480, 5721,
 OFFSETS_HZ = (0.0, -100e3, 100e3, -200e3, 200e3)
 SEGMENT_S = 0.165                       # one search covers this much: a discovery signal comes every 40, 80 or 160 ms
 MAX_SEGMENTS = 6                        # ... and so many of them are read from a long box
+MIN_S = 0.8e-3                          # a discovery signal lasts 12 symbols, 0.86 ms
 OCCUPIED_HZ = 18.0e6
 MAX_CHANNELS = 8
+
+
+def _cuts(x, n23: int, n192: int, shifts):
+    """The record at 23.04 MSps (n23,) and its middle at 1.92 MSps about each raster offset (O, n192), all from one Fourier transform; shifts: the offsets in its bins."""
+    xp, F = xp_of(x), fft_of(x)
+    n = len(x)
+    X = F.fft(x.astype(xp.complex64))
+
+    def part(m, shift):
+        m2 = min(m, n)
+        k = np.arange(-(m2 // 2), m2 - m2 // 2)
+        Y = xp.zeros(m, dtype=xp.complex64)
+        Y[xp.asarray(k % m)] = X[xp.asarray((k + shift) % n)]
+        return Y * (m / n)
+    return F.ifft(part(n23, 0)), F.ifft(xp.stack([part(n192, int(s)) for s in shifts]), axis=-1)
+
+
+def search(iq, fs: float) -> list:
+    """[(first sample, its cells (laa.find), hypotheses counted)] of the segments of a carrier's cut."""
+    seg, off = int(SEGMENT_S * fs), np.array(OFFSETS_HZ)
+    out = []
+    for a in range(0, min(len(iq), MAX_SEGMENTS * seg), seg):
+        x = iq[a: a + seg]
+        n = len(x)
+        if n < MIN_S * fs:
+            continue
+        n23, n192 = int(round(n * laa.FS_CRS / fs)), int(round(n * laa.LTE_FS / fs))
+        x23, x192 = _cuts(x, n23, n192, np.rint(off * n / fs).astype(int))
+        out.append((a, laa.find(x23, n23 / n * fs, x192, n192 / n * fs, off), laa.hypotheses(n192, len(off))))
+    return out
+
+
+def _joined(events: list, seg_s: float) -> list:
+    """A burst that runs over the seam of two segments is one: the subframe on the seam is whole in neither, so up to 1.1 ms there may be unread."""
+    out: list = []
+    for e in events:
+        p = out[-1] if out else None
+        seam = round(e.t0 / seg_s) * seg_s
+        if p is not None and p.group == e.group and seam > 0 and seam - 1.1e-3 <= p.t1 <= seam + 1e-6 and e.t0 - p.t1 <= 1.1e-3:
+            st = {"subframes": p.stats["subframes"] + e.stats["subframes"], "synced": p.stats["synced"] or e.stats["synced"]}
+            out[-1] = replace(p, t1=e.t1, log10_p=min(p.log10_p, e.log10_p), stats=st)
+        else:
+            out.append(e)
+    return out
 
 
 class LteLaaVerifier(Verifier):
@@ -38,7 +84,7 @@ class LteLaaVerifier(Verifier):
     occupied_hz = OCCUPIED_HZ
     centre_rule = "box"                 # centres() below: the channels of the band's own list
     min_snr_db = -6.0
-    min_duration_s = 0.8e-3
+    min_duration_s = MIN_S
     cost = 4.0
     ceiling = Level.VERIFIED
     all_channels = True
@@ -67,39 +113,32 @@ class LteLaaVerifier(Verifier):
         return {k: r.measurements[k] for k in ("pci", "carrier_mhz", "bursts") if k in r.measurements}
 
     def verify_iq(self, iq, fs, fc):
-        xp = xp_of(iq)
-        seg = int(SEGMENT_S * fs)
-        parts = [(a, iq[a: a + seg]) for a in range(0, min(len(iq), MAX_SEGMENTS * seg), seg)]
-        parts = [(a, x) for a, x in parts if len(x) >= self.min_duration_s * fs]
         n_hyp, events, cells = 0.0, [], {}
-        for a, x in parts:
-            n = len(x)
-            n23, n192 = int(round(n * laa.FS_CRS / fs)), int(round(n * laa.LTE_FS / fs))
-            x23 = fft_resample(x, n23) if n23 != n else x.astype(xp.complex64)
-            off = np.array(OFFSETS_HZ)
-            x192 = xp.stack([fft_resample(mix(x, -o, fs) if o else x, n192) for o in off])
-            n_hyp += laa.hypotheses(n192, len(off))
-            for c in laa.find(x23, n23 / n * fs, x192, n192 / n * fs, off):
-                k = cells.setdefault(c.pci, {"cell": c, "bursts": 0, "syncs": 0, "n_rb": 0})
-                k["bursts"] += len(c.bursts)
+        for a, found, n in search(iq, fs):
+            n_hyp += n
+            for c in found:
+                k = cells.setdefault(c.pci, {"cell": c, "syncs": 0, "n_rb": 0})
                 k["syncs"] += c.syncs
                 k["n_rb"] = max(k["n_rb"], c.n_rb)
                 f = fc + c.offset_hz + c.cfo_hz
                 half = 0.5 * c.n_rb * 180e3
                 events += [Event(a / fs + b.t0, a / fs + b.t1, f - half, f + half, kind="downlink burst", log10_p=b.log10_p, group=c.pci,
                                  identity={"pci": int(c.pci)}, stats={"subframes": b.subframes, "synced": b.synced}) for b in c.bursts]
-        search = {"n": n_hyp, "window_s": len(iq) / fs}
+        size = {"n": n_hyp, "window_s": len(iq) / fs}
         if not cells:
-            return self.result(None, evidence=f"no cell reference signal behind the synchronisation signals of {fc / 1e6:g} MHz", events=[], search=search)
-        lp = self.bound_events(events, search)
+            return self.result(None, evidence=f"no cell reference signal behind the synchronisation signals of {fc / 1e6:g} MHz", events=[], search=size)
+        events = _joined(sorted(events, key=lambda e: (e.group, e.t0)), int(SEGMENT_S * fs) / fs)
+        for p, k in cells.items():
+            k["bursts"] = sum(e.group == p for e in events)
+        lp = self.bound_events(events, size)
         top = max(cells.values(), key=lambda k: -k["cell"].log10_p)
         c = top["cell"]
         events.sort(key=lambda e: e.t0)
         meas = {"pci": int(c.pci), "cells": sorted(int(p) for p in cells), "carrier_mhz": round(top["n_rb"] / 5), "bursts": top["bursts"], "sync_signals": top["syncs"],
                 "raster_offset_hz": int(c.offset_hz), "carrier_offset_hz": int(round(c.cfo_hz)), "longest_burst_ms": round(1e3 * max(e.t1 - e.t0 for e in events), 2)}
-        ev = (f"LTE cell {c.pci} without a broadcast channel at {fc / 1e6:g} MHz: PSS / SSS in {top['syncs']} subframes, its reference signal over {top['n_rb']} resource blocks in "
+        ev = (f"LTE cell {c.pci} at {fc / 1e6:g} MHz: PSS / SSS in {top['syncs']} subframes, its reference signal over {top['n_rb']} resource blocks in "
               f"{top['bursts']} bursts (log10 Pfa {lp:.1f})")
-        return self.result(lp, score=-lp, evidence=ev, measurements=meas, handoff={k: meas[k] for k in ("pci", "carrier_mhz", "bursts")}, events=events, search=search)
+        return self.result(lp, score=-lp, evidence=ev, measurements=meas, handoff={k: meas[k] for k in ("pci", "carrier_mhz", "bursts")}, events=events, search=size)
 
 
 VERIFIER = LteLaaVerifier()
