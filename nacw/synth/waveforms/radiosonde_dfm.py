@@ -1,5 +1,6 @@
 """Reference transmitter of DFM frames, apart from the receiver: random nibbles in Hamming (8, 4) by a generator table, interleaved, Manchester, GFSK at 2500 chips/s, frame behind frame. In memory
-only; no frame holds a sonde's identity, a place or a measurement. The deviation (2.4 kHz) and the frames' following one another without a gap are assumptions: no source gives either.
+only; no frame holds a sonde's identity, a place or a measurement. Frames follow one another without a gap, as on a received recording of a DFM-09
+(docs/dev/reports, 2026-12-27); the deviation (2.4 kHz) is an assumption: no source gives it.
 """
 from __future__ import annotations
 

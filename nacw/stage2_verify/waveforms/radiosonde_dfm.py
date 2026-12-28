@@ -8,6 +8,7 @@ False alarm, the weaker of two bounds over the frames, Poisson form:
   another Manchester FSK       its chips are opposite for free: V(16, e) / 2^16, the tier charged, x the chance of its codewords; N = the places a bit can begin
 A sync alone therefore verifies nothing against another Manchester sender: a whole frame does (224 ms), or three syncs. A look of 20 to 30 ms never does.
 Sources: Graw DFM-17 data sheet (GFSK, below 12 kHz, 20 kHz steps); frame: nacw/core/fec/dfm.py. The deviation is not published: 0.8 to 4.5 kHz is accepted.
+Received: a public recording of a DFM-09 (60 s) has 267 of 267 whole frames right, one behind the other without a gap.
 """
 from __future__ import annotations
 
@@ -92,7 +93,7 @@ class DfmVerifier(Verifier):
                    "a bit, both polarities; Poisson form over frames")
     sources = ("Graw DFM-17 data sheet (GFSK, below 12 kHz)", "sondedump and rs1729/RS (two descriptions of the frame: constants compared, no code)")
     evidence_form = "events"
-    extent = Extent(NOT_STATED, 0.0, "the maker gives an upper limit (12 kHz) and no deviation", FRAMES, "from the first frame found to the last (280 bits each)", join_s=0.5)
+    extent = Extent(NOT_STATED, 0.0, "the maker gives an upper limit (12 kHz) and no deviation", FRAMES, "frames follow one another without a gap: from the first found to the last (280 bits each)", join_s=0.5)
     occupied_hz = OCCUPIED_HZ
     rows_native = True
     row_bytes_factor = 16.0            # estimated from AIS (10.6 measured); to be measured on a device

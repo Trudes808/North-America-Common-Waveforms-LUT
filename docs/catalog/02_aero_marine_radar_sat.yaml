@@ -4645,8 +4645,9 @@ waveforms:
       - {url: "FCC-TABLE (research/dl00/fcctable_2026.txt)", supports: "400.15-406 MHz METEOROLOGICAL AIDS (radiosonde) US70"}
       - {url: "https://spaces.awi.de/download/attachments/183009332/RS41SGP_Datasheet.pdf", supports: "deviation 4.8 kHz peak to peak, tuning range 400.16-405.99 MHz, stability +-2 kHz, EN 302 054 (search summary of the data sheet; the file itself did not open)"}
       - {url: "https://github.com/bazjo/RS41_Decoding", supports: "second description: header, whitening, 48 parity octets, frame type, blocks with CRC-16, 518-octet frames, 320 alternating bits in front"}
+      - {url: "https://www.sigidwiki.com/wiki/File:RS41.zip", supports: "public recording, 32 s: keyed 600 ms a second and off in between, 320 alternating bits, 99 % of the power in 7.7 kHz, 33 of 33 frames with valid checks (radiosonde report of 2026-12-27)"}
       - {url: "https://github.com/dbdexter-dev/sondedump (MIT)", supports: "independent: 4800 Bd, whitening, RS(255,231) 0x11D from root 0 with interleaving 2, CRC-16 0x1021 from 0xFFFF, block kinds"}
-    unverified: ["spectral_marks drift", "timing.burst_ms as on-air duration (whether the carrier is keyed off between frames; the 320 alternating bits have one source)", "Gaussian BT 0.5", "min_snr_db"]
+    unverified: ["spectral_marks drift", "Gaussian BT 0.5", "min_snr_db"]
     notes: "XOR mask bytes in order: 96 83 3E 51 B1 49 08 98 32 05 59 0E F9 44 C6 26 21 60 C2 EA 79 5D 6D A1 54 69 47 0C DC E8 5C F1 F7 76 82 7F 07 99 A2 2C 93 7C 30 63 F5 10 2E 61 D0 BC B4 B6 06 AA F4 23 78 6E 3B AE BF 7B 4C C1. RS92 (the RS41 predecessor) is retired in the US. Find-and-chase hobbyists (SondeHub) track these flights live; recovered sondes are often relaunched by amateurs (cross-reference amateur family)."
 
   - id: radiosonde_dfm
@@ -4669,7 +4670,7 @@ waveforms:
       deviation_hz: null
       ofdm: null
       spreading: null
-      timing: {burst_ms: null, duty: null, frame_ms: 224, slot_ms: null, superframe_ms: null, hop: null,
+      timing: {burst_ms: null, duty: 1.0, frame_ms: 224, slot_ms: null, superframe_ms: null, hop: null,
                notes: "frame = 280 data bits = 560 chips = 224 ms at 1250 bit/s"}
       spectral_marks: ["FSK with Manchester spectrum (no energy concentration at the tone frequencies' DC)", "signal polarity may be inverted between DFM-06 and DFM-09/17 (RS1729 README option -i)"]
       emission_designator: null
@@ -4697,7 +4698,8 @@ waveforms:
       - {url: "https://www.weather.gov/upperair/factsheet", supports: "NWS uses DFM-17 at manual stations"}
       - {url: "https://www.weather.gov/media/upperair/Documents/DB-DFM-17-EN_V01.06.pdf", supports: "GFSK, bandwidth below 12 kHz, 300 channels in 20 kHz steps, EN 302 054, 1 Hz sampling"}
       - {url: "https://github.com/dbdexter-dev/sondedump (MIT)", supports: "independent: 2500 chips/s, sync 0x9A995A55 as chips, 560-chip frames, interleaving 7 and 13, Hamming (8,4) parity checks"}
-    unverified: ["deviation_hz", "frame cadence (frames per second; 224 ms is the frame length)", "min_snr_db", "which NWS stations fly DFM-17"]
+      - {url: "https://rfhead.net/sondes/sonde_samples.tar.gz (dfm09_96k_float.bin)", supports: "public recording: frames follow one another without a gap, 267 of 267 frames of codewords in 60 s (radiosonde report of 2026-12-27)"}
+    unverified: ["deviation_hz", "min_snr_db", "which NWS stations fly DFM-17"]
     notes: "Same 400-406 MHz band and launch times as RS41; the two are separated by symbol rate (4800 vs 2500 Manchester) and sync word."
 
   # ====================================================================== 1.7 GHz LEO DIRECT BROADCAST ======

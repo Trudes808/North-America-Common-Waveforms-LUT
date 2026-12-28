@@ -1,5 +1,6 @@
 """The frame of the Vaisala RS41 radiosonde: whitening, Reed-Solomon parity, blocks with a CRC-16 each. The maker publishes the air interface (GFSK, 4800 bit/s, error correction) and not the
-frame; the frame is as two independent readings of received frames describe it, and every constant here is in both unless marked (one source).
+frame; the frame is as two independent readings of received frames describe it, and every constant here is in both unless marked (one source). A public recording (33 frames) bears out header, whitening, parity (31 whole frames, no octet
+wrong), block kinds, places and checks of a frame of 320 octets; frames of 518 octets have not been seen by this library.
 
 Octets go out least significant bit first, the whole frame XORed with MASK (64 octets, over and over from the frame's first octet).
 

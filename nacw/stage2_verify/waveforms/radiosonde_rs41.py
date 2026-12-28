@@ -13,6 +13,8 @@ The alternating bits before the header (a tone of 2400 Hz) and the cadence of on
 What a short look reaches: a word takes 13.3 ms and lies whole in a look of 20 to 30 ms only when that look falls on the header or on the filler (10, 17 and 19 of 400 looks of 20, 25 and 30 ms at a sonde on the air).
 The look then verifies; nothing between the two is known beforehand, so any other look of that length says "FSK at 4800 bit/s" and no more.
 
+Received: a public recording of an RS41 (32 s) has 33 of 33 frames, keyed off in between (600 ms on, 400 ms off), 320 alternating bits in front of each, 99 % of the power in 7.7 kHz.
+
 Sources: Vaisala RS41 data sheets (400.15 to 406 MHz, GFSK, 4800 bit/s, deviation 4.8 kHz peak to peak, EN 302 054); header, whitening and layout: nacw/core/fec/rs41.py.
 """
 from __future__ import annotations
@@ -39,7 +41,7 @@ LINES = 2.0 * WORDS - 1.0                                                       
 RHO_MIN = 0.55
 UNIT_HZ = (1100.0, 3400.0)
 WHITE = 8 * len(fr.MASK)
-LEAD_BITS = 320                                                                  # alternating bits before the header (one source)
+LEAD_BITS = 320                                                                  # alternating bits before the header (one source, and seen on a received recording)
 OCCUPIED_HZ = 10e3
 
 
