@@ -399,3 +399,32 @@ Commits: (a) `711e8ce`, (b) `8cf3083`, (c) `fc36132`, the last one that touches 
 - `emitters.py` was not touched.
 
 No bound, threshold or gate of a verifier or demodulator was changed.
+
+## 11. Reviewer's runs
+
+On head `3106819`, 2026-12-27, with runs of `main` `fecb00f` of my own as the reference. Every count below equals the one this report gives.
+
+**Suites.**
+
+| suite | device engine | NumPy |
+|---|---|---|
+| fast | 3,475 passed | 3,049 passed, 426 skipped |
+| live list | 317 passed | 272 passed, 45 skipped |
+| plug-in, annotations, tight boxes | 174 passed | 157 passed, 17 skipped |
+| recorded captures and derived looks | 13 passed | 13 passed |
+| negative sets, verifier bounds | 4,336 passed, 1 skipped | |
+| synthetic set (249 captures) | 1 passed | |
+
+**File mode.** The 27 stored looks on the device engine: 35,565 boxes, none changed in any column but seconds. The 17 looks at 12.5 to 200 MSps also on the CPU engine (NumPy, host stages): 22,979 boxes, none changed.
+
+**Tight boxes of those runs** (`lut_tight.csv`, both engines): 2,604 detector boxes replaced or kept as parents, 9,713 tight boxes (7,722 confirmed), 1,680 remainders, 495 parents; per look the table of section 5. A check of my own over every row found no fault: a remainder is unnamed and lies in its box and on none of its box's tight boxes; a parent is open, lists its children and has not moved; a tight box is verified or confirmed with the label form of its level and overlaps its box; an axis that is not stated has not moved; a replaced box has a confirmed emission; a box that stays has not moved.
+
+**The switch.** `--no-tighten` on two looks (914-926 MHz, 88-108 MHz, CPU engine) against `main`: `lut_boxes.csv` and `lut_emitters.csv` byte-equal, `lut_regions.csv` equal in every column but `sdw_seconds`, no `lut_tight.csv`.
+
+**Live.** Nine looks replayed through the plug-in in their modes on `main` and on this head: 36,372 boxes and all entries equal (band 10,507, frequency 13,059, time only 12,806); the comparison with file mode and the truth tables are equal line by line. Three looks a second time on this head: equal. White noise, 76 runs: nothing verified.
+
+**The fit, measured another way.** Thirty synthetic captures with every box drawn five times as long and four times as wide, joined and cut at the detector's frames; edges of the bursts taken from the samples, not from the set's boxes. Mode S: tight boxes start 0.6 us after and stop 0.4 us before the measured burst of 121 us (overlap in time 0.99). Wi-SUN: 24 us early and 26 us late on bursts of 2,957 us (0.98). The set's own boxes lie late by a median of 89 us, as section 4 says.
+
+**A limit this found, not of this phase.** With every box four times too wide the look-up proposes no candidate for Bluetooth LE, 802.15.4, Gridstream and UAT, so nothing is decoded and nothing tightened there; Mode S and Wi-SUN still decode because their searches cover the band. Of the six waveforms that verify with the set's own boxes in those captures, two do with the widened ones. A tight box needs something found; finding it in a box that is much too wide is the subject of phase 23E.
+
+**One failure that is not of this phase.** `tests/test_live_order.py::test_a_name_does_not_depend_on_waveforms_found_nowhere[numpy-frequency]` failed once on NumPy on a loaded machine and passed in the full run. Its cause is on `main` as well: a live channel search read the signal of the moment the work was done, not of the moment it was due (found on 2026-12-27, to be merged separately).
