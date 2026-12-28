@@ -261,7 +261,7 @@
       },
       "attempts": {
        "type": "array",
-       "description": "only with --thorough: every waveform asked at this box's place, with the level its own events in the box reach (candidate: asked, not verified)",
+       "description": "only with --thorough: every waveform asked at this box's place, with what its own events in the box reach, or refused",
        "items": {
         "type": "object",
         "description": "",
@@ -271,7 +271,13 @@
           "description": "waveform id"
          },
          "level": {
-          "$ref": "#/$defs/level"
+          "enum": [
+           "confirmed",
+           "verified",
+           "refused",
+           "absent"
+          ],
+          "description": "refused: searched for at this place and not found; absent: no piece of the box is as wide as this waveform"
          }
         },
         "required": [

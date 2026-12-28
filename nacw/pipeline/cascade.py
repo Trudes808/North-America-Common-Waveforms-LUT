@@ -653,6 +653,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
             found, spectrum = find_emitters(capiq, tracks, rows, library, obs, pool)
         if comb:
             combed = go_through(capiq, tracks, rows, library, obs, pool, found, spectrum, notes, thorough, quiet)
+            spectrum = combed.spectrum
         t2 = time.time()
         # phase 17A: what the receiver shows a second time at the mirrored frequency is no emitter (pipeline.images)
         copies = copies_in(capiq, pool, found)
@@ -669,6 +670,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     elif attempt_decode and capiq is not None and not band_evidence:
         if comb:
             combed = go_through(capiq, tracks, rows, library, obs, pool, found, spectrum, notes, thorough, quiet)
+            spectrum = combed.spectrum
         t2 = time.time()
         copies = copies_in(capiq, pool, [])
         copies.settle_again(tracks, rows, copies.clean(pool), obs)
@@ -682,7 +684,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates, found, spectrum,
                                       capiq if (attempt_decode and artefacts and not band_evidence) else None, library, cap)
     if combed is not None:                              # what the comb found on channels of their own: listed, and no box is labelled from the list
-        cap["emitters"] = [*found, *(e for e in combed.emitters if not copies or not copies.is_copy(e))]
+        cap["emitters"] = [*found, *(e for e in combed.emitters if all(e is not x for x in found) and (not copies or not copies.is_copy(e)))]
     return tracks, rows, sdws, band
 
 
