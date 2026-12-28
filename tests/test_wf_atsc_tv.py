@@ -57,6 +57,18 @@ def test_noise_and_short_windows_do_not_verify(seed):
     assert v.verified == (v.measurements.get("compared", 0) > 0 and v.log10_pfa <= -4)
 
 
+@pytest.mark.parametrize("seed", range(6))
+def test_noise_that_repeats_with_the_field_is_one_field(seed):
+    """0.5 s of noise repeated every 313 segments: a chance match with the PN511 comes back in each of the 20 fields and used to count 20 times (8 of 12 verified, to 10^-21)."""
+    rng = np.random.default_rng([28, seed])
+    fs = 7.5e6
+    one = noise_only(int(round(313 * 832 / tx.FSYM * fs)), rng)
+    v = s2.VERIFIER.verify_iq(np.resize(one, int(0.5 * fs)), fs, 575e6)
+    assert v.measurements["n_fields"] >= 20 and all(e.stats["alike"] > 10 for e in v.events) and not v.verified, v.evidence
+    v = s2.VERIFIER.verify(emission(SY.case(rng, 0.0)))                                  # a station's fields are different ones
+    assert v.verified and all(e.stats["alike"] == 1.0 for e in v.events)
+
+
 def test_vsb_without_field_sync_does_not_verify():
     """8-level data with segment syncs and pilot but the field-sync segments replaced by data: the comb is there, the
     signature is not."""

@@ -943,7 +943,11 @@ def contrast_many(jobs: list) -> list:
     smaller, over that in the reference symbols and the symbols the slot cannot reach (before SLOT_REACH[0], from
     SLOT_REACH[1] on, at most a slot's length: empty around a burst). R = level of the empty comb / level of the reference's
     comb, in the symbols between (R1) and in the reference symbols (R2). 0.0 when the ratio itself did not change (one true
-    ratio, any gain per symbol: p > CONTRAST_GATE_LOG10), or when fewer than half of the symbols between were measured."""
+    ratio, any gain per symbol: p > CONTRAST_GATE_LOG10), or when fewer than half of the symbols between were measured.
+    A fourth value is how large the comb test itself comes out on this signal where no reference is: per symbol between, the larger -ln p of
+    the two combs less ln 2 is exponential with mean 1 for independent carriers (two complementary p); a keyed signal's carriers are lines or
+    the sidebands of a few bits, and its figures are several times that, in the pattern's symbols as well. The mean over those symbols, one
+    standard deviation of such a mean taken off, at least 1."""
     out = [[] for _ in jobs]
     packs, xp = [], None
     for j, (fe, items) in enumerate(jobs):
@@ -973,19 +977,22 @@ def contrast_many(jobs: list) -> list:
         ot = (P * xp.asarray((inside & ~comb).astype(np.float32))[:, None, :]).sum(axis=2)
         w = [xp.asarray((role == r).astype(np.float32)) for r in (1, 2, 3)]
         packs.append((j, role, xp.stack([(rs * w[0]).sum(axis=1), (rs * w[1]).sum(axis=1), (ot * w[0]).sum(axis=1),
-                                         (ot * w[1]).sum(axis=1), (ot * w[2]).sum(axis=1)]).reshape(-1)))
+                                         (ot * w[1]).sum(axis=1), (ot * w[2]).sum(axis=1)]).reshape(-1),
+                      xp.stack([rs, ot]).reshape(-1)))
     if not packs:
         return out
-    raw = to_host(xp.concatenate([p[2] for p in packs]) if len(packs) > 1 else packs[0][2]).astype(np.float64)          # the one read
+    raw = to_host(xp.concatenate([v for p in packs for v in p[2:]])).astype(np.float64)          # the one read
     i = 0
-    for j, role, h in packs:
+    for j, role, h, each in packs:
         rs_d, rs_b, o_d, o_b, o_f = np.maximum(raw[i: i + len(h)].reshape(5, -1), 1e-30)
         i += len(h)
+        on, off = np.maximum(raw[i: i + len(each)].reshape(2, *role.shape), 1e-30)
+        i += len(each)
         for r, it in enumerate(jobs[j][1]):
             nd, nb, nf = (int((role[r] == x).sum()) for x in (1, 2, 3))
             L = int(it[4]) // 2
             if nd < len(it[2]) or 2 * nb < it[2][-1] + 1 - len(it[2]):
-                out[j].append((0.0, 0.0, 0.0))
+                out[j].append((0.0, 0.0, 0.0, 1.0))
                 continue
             R1, R2 = float(o_b[r] / rs_b[r]), float(o_d[r] / rs_d[r])
             lp = 0.0
@@ -994,7 +1001,9 @@ def contrast_many(jobs: list) -> list:
                 lp = min(log10_ratio_tail(math.log(m * nd * L / float(o_d[r])), nb * L, nd * L),
                          log10_ratio_tail(math.log(m * (nd + nf) * L / float(o_d[r] + o_f[r])), nb * L, (nd + nf) * L) if nf else 0.0)
                 lp = min(0.0, lp + math.log10(2.0))
-            out[j].append((lp, R1, R2))
+            q = off[r][role[r] == 2] / on[r][role[r] == 2]
+            lam = np.maximum(-log_f_cdf(q, 2 * L), -log_f_cdf(1.0 / q, 2 * L)) - math.log(2.0)
+            out[j].append((lp, R1, R2, max(1.0, float(lam.mean()) - 1.0 / math.sqrt(nb))))
     return out
 
 

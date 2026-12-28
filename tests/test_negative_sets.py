@@ -108,8 +108,7 @@ def _pairs():
 
 
 # (target, source): a false verification found and not repaired (strict: a repair must take its line out)
-FOUND = {("atsc3_tv", "sensor_telemetry_433"): "OFDM body on a keyed periodic train: 10^-10.4 at this seed, none of 48 other draws; the same defect as in tests/test_degenerate_words.py DEFECTS (the spread of the prefix products is "
-                                               "that of independent samples, and a keyed signal has fewer); found on 2026-12-28 when the test transmitter's default frame changed"}
+FOUND: dict = {}
 
 
 @pytest.mark.slow
@@ -143,9 +142,6 @@ HARD_LIMITS = {
     ("noaa_weather_radio", "chirp"): "a slow sweep passes for voice under the discriminator (1 of 84)",
     ("noaa_weather_radio", "4-FSK"): "another constant-envelope FM emission on a weather channel (1 scene of the live audit of phase 19L)",
     ("noaa_weather_radio", "edacs_control"): "an EDACS carrier placed on a 162 MHz weather channel, which no band plan allows: constant-envelope FM again (4 of 20 pieces verified, none confirmed)",
-    ("atsc_tv", "periodic noise"): "noise repeated at ATSC's own field period: the 511 signs of one field, a chance match, come back in every field and count each time; from 0.2 s on "
-                                   "(the live loop and whole recordings; phase 19L)",
-    ("nr_fr1_dl", "periodic noise"): "noise repeated every 20 ms, the SS/PBCH block's own period: its chance match comes back too (1 of 44)",
     ("iem_ifb_fm_stereo", "stereo studio link at low deviation"): "a station's multiplex on a 944 to 952 MHz link set to a monitor's deviation: the same pilot, subcarrier and level; its RDS, where it has any, is not read here (tests/test_wf_iem_ifb_fm_stereo.py)",
     ("pocsag", "periodic noise"): "noise repeated at the batch period of 544 bits: one chance match of the sync word (2 errors) comes back in every batch",
 }
@@ -221,6 +217,15 @@ HARD_FAST = [
     ("galileo_e1_os", "periodic noise", 10.0, (0,)), ("galileo_e1_os", "spur comb", 30.0, (0,)), ("galileo_e1_os", "tone", 30.0, (0,)), ("galileo_e1_os", "chirp", 30.0, (0,)), ("galileo_e1_os", "QPSK", 30.0, (0,)),
     ("sensor_telemetry_433", "OOK", 30.0, (0, 1, 2)), ("sensor_telemetry_433", "pulses", 30.0, (0, 1, 2)), ("sensor_telemetry_433", "periodic noise", 10.0, (0, 1, 2)),
 ]
+# signals that come back (tools/audit_false_positives.py REPEATING): the draws that verified before 2026-12-28, down to 10^-44, where a bound counted samples, symbols or subcarriers as independent
+HARD_FAST += [("atsc3_tv", "keyed train", 10.0, (107,)), ("atsc3_tv", "keyed train", 25.0, (96,)), ("atsc3_tv", "frame without gaps", 25.0, (84, 124)), ("atsc3_tv", "repeated band noise", 10.0, (112, 179)),
+              ("atsc3_tv", "repeated band noise", 25.0, (1, 105, 128)),
+              ("sirius_xm_terrestrial", "frame without gaps", 10.0, (100, 159)), ("sirius_xm_terrestrial", "repeated band noise", 10.0, (40,)), ("sirius_xm_terrestrial", "stepped carrier", 10.0, (37,)),
+              ("sirius_xm_terrestrial", "repeated band noise", 25.0, (145, 198)),
+              ("sirius_xm", "repeated band noise", 10.0, (36,)), ("sirius_xm", "frame without gaps", 25.0, (11, 133)), ("sirius_xm", "repeated band noise", 25.0, (77, 118)),
+              ("nr_ul", "keyed train", 10.0, (103, 130)), ("nr_ul", "frame without gaps", 10.0, (78, 126, 163, 270)), ("nr_ul", "keyed train", 10.0, (547,)), ("fm_broadcast", "periodic noise", 10.0, (159, 378)), ("lora_us915", "stepped carrier", 10.0, (55,)), ("lora_us915", "keyed train", 25.0, (119,)), ("nr_fr1_dl", "periodic noise", 10.0, (19,)), ("sirius_xm", "periodic noise", 10.0, (194,)), ("sirius_xm", "keyed train", 10.0, (231,)),
+              *[(w, "periodic noise", 10.0, k) for w, k in (('cv2x_pc5', (17, 99, 129, 157)), ('atsc3_tv', (47, 65, 194)), ('sirius_xm_terrestrial', (13, 21, 33)))],      # (one of cv2x_pc5's confirmed)
+              ("noaa_weather_radio", "frame without gaps", 10.0, (0, 10, 38)), ("noaa_weather_radio", "stepped carrier", 10.0, (2, 19, 22)), ("noaa_weather_radio", "stepped carrier", 25.0, (94,)), ("noaa_weather_radio", "repeated band noise", 25.0, (26, 52, 67))]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
 FAMILY_FAST = [("vhf_dsc_ch70", "ais", (0, 1)), ("ais", "vhf_dsc_ch70", (0, 1)), ("vhf_dsc_ch70", "lmr_analog_nbfm", (0, 1, 2)), ("lmr_analog_nbfm", "vhf_dsc_ch70", (0, 1, 2)), ("vhf_dsc_ch70", "aprs_ax25_1200", (0, 1)),

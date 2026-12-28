@@ -17,7 +17,9 @@ with probability 1/2, independently (the real part of white noise through the VS
 the symbol instants: (g * g)(m T) = r(m T) j^m is imaginary at odd m and zero at even m != 0). k agreements out of
 n = 511 x field syncs: P <= P(Bin(n, 1/2) >= k) x H, H = the hypotheses searched: 313 field phases x 1664 segment
 phases at 2 samples per symbol x the symbol-clock hypotheses (one per sample of drift over the window within +-200
-ppm, at least 1). The pilot, the segment-sync comb (comb_z) and the field-parity alternation are measured and
+ppm, at least 1). The signs of different fields are independent only where the fields are: a signal that repeats with the
+field period shows one chance match in every field. So the data around the syncs are compared from field to field
+(vsb_eq.fields_alike) and both n and k divided by how often one field was counted: 1 for a station. The pilot, the segment-sync comb (comb_z) and the field-parity alternation are measured and
 reported, not counted. Needs one whole field sync in the window (>= 24.3 ms); the window is capped at MAX_WINDOW_S.
 Sources: ATSC A/53 Part 2 through GNU Radio gr-dtv (atsc_consts.h, atsc_field_sync_mux_impl.cc, atsc_pnXXX_impl.h), as
 the catalog record atsc_tv; sequences in nacw.core.seq.atsc (checked against the catalog hex).
@@ -85,7 +87,7 @@ def field_events(fe, fs: float, fc: float, r: dict, row: int = 0) -> list:
     clock = segment_clock(fe, row, r.get("seg_start"), r.get("clock_ppm"))
     for k, a in enumerate(r["agree_per_field"]):
         t = clock(r["field_phase"] + vsb.FIELD_SEGMENTS * k, fs)
-        out.append(span_event(t, t + t_seg, fc, CHANNEL_HZ, "field sync", stats={"agree": int(a), "compared": vsb_eq.PN511_LEN}))
+        out.append(span_event(t, t + t_seg, fc, CHANNEL_HZ, "field sync", stats={"agree": int(a), "compared": vsb_eq.PN511_LEN, "alike": r.get("fields_alike", 1.0)}))
     return out
 
 
@@ -93,6 +95,11 @@ def hypotheses(n_samples2: int) -> float:
     """H of the bound: 313 field phases x 1664 segment phases x clock hypotheses over n_samples2 samples at 2 fsym."""
     clock = max(1.0, 2 * MAX_PPM * 1e-6 * float(n_samples2))
     return 313.0 * 2 * vsb.SEGMENT_SYMBOLS * clock
+
+
+def tail_of(compared: int, agree: int, alike: float = 1.0) -> float:
+    """log10 P(Bin(n, 1/2) >= k) for the signs compared and agreeing, both divided by `alike` (vsb_eq.fields_alike: copies of one field count once)."""
+    return vsb_eq.log10_binom_tail_half(int(compared / alike), int(agree / alike))
 
 
 def search(fe) -> list[dict]:
@@ -127,17 +134,18 @@ def search(fe) -> list[dict]:
     echo_d, echo_r = to_host(fe.echo_delay_us), to_host(fe.echo_rel_db)
     n2 = int(fe.symbols.shape[-1]) * 2
     H = hypotheses(n2)
+    alike = vsb_eq.fields_alike(fe.symbols, S, fp.phase)
     out = []
     for b in range(B):
         ph, sc, sec, nf, kk, nn = host[b]
         pars = [int(v) for v in par_h[b] if v >= 0]
         alt = all(pars[i] != pars[i + 1] for i in range(len(pars) - 1)) if len(pars) > 1 else None
-        tail = vsb_eq.log10_binom_tail_half(int(nn), int(kk)) if nn > 0 else 0.0
+        tail = tail_of(int(nn), int(kk), alike[b]) if nn > 0 else 0.0
         lp = min(0.0, tail + math.log10(H)) if nn > 0 else 0.0
         out.append({"field_phase": int(ph), "fold_score": float(sc), "fold_second": float(sec), "n_fields": int(nf),
                     "agree": int(kk), "compared": int(nn), "agree_per_field": [int(v) for v in per_h[b] if v >= 0],
                     "parities": pars, "parity0": (pars[0] if pars else -1), "parity_alternates": alt,
-                    "log10_tail": tail, "log10_hyp": math.log10(H), "log10_pfa": lp,
+                    "log10_tail": tail, "fields_alike": float(alike[b]), "log10_hyp": math.log10(H), "log10_pfa": lp,
                     "pilot_offset_hz": float(pil[b, 0]), "pilot_snr_db": float(pil[b, 1]), "comb_z": float(pil[b, 2]),
                     "clock_ppm": float(pil[b, 3]), "mer_unequalised_db": float(pil[b, 4]), "pn511_psr_db": float(pil[b, 5]),
                     "echo_delay_us": [round(float(v), 2) for v in echo_d[b] if np.isfinite(v)],
@@ -163,7 +171,7 @@ class AtscTvVerifier(Verifier):
                  "PN63 field-parity alternation and echo profile measured")
     false_alarm = ("P(Bin(511 x fields, 1/2) >= agreements) x 313 field phases x 1664 segment phases x clock hypotheses "
                    "(+-200 ppm drift over the window, one per sample at 2 fsym); signs of noise through the VSB matched "
-                   "filter are independent at the symbol instants; pilot / comb / parity not counted")
+                   "filter are independent at the symbol instants, and fields that repeat (their data compared) count once; pilot / comb / parity not counted")
     sources = ("ATSC A/53 Part 2 (via GNU Radio gr-dtv atsc_consts.h, atsc_field_sync_mux_impl.cc, atsc_pnXXX_impl.h)",
                "47 CFR 73.682(d)")
 
@@ -186,7 +194,7 @@ class AtscTvVerifier(Verifier):
         if n <= 0:
             return None
         k = sum(int(e.stats.get("agree", 0)) for e in events)
-        return min(0.0, vsb_eq.log10_binom_tail_half(n, k) + float(search.get("log10_hyp", 0.0)))
+        return min(0.0, tail_of(n, k, max(float(e.stats.get("alike", 1.0)) for e in events)) + float(search.get("log10_hyp", 0.0)))
 
     def centres(self, em, cand=None):
         """TV channels the box covers by at least half a channel (3 MHz), nearest the box centre first: detector boxes

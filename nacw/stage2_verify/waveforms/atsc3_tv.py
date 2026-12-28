@@ -5,7 +5,7 @@ Stage-2 verifier (conventions in nacw/stage2_verify/base.py), two paths:
               symbols 1 to 3 at all their shifts; the signalled fields come with it. One bootstrap carries the bound. The spacing of several is
               measured and held against the signalled least time to the next frame: reported, not counted.
   body        only where no bootstrap is found (a frame lasts 0.05 to 5 s, a look may hold none): nacw.core.atsc3.body.search, the cyclic prefix at
-              the 30 pairs of transform length and guard interval of A/322 at 6.912 MSps. Nothing else in a television channel has symbols of
+              the 30 pairs of transform length and guard interval of A/322 at 6.912 MSps, held against the signal's own figure where no prefix can be. Nothing else in a television channel has symbols of
               1.185, 2.370 or 4.741 ms, so it verifies on its own; the evidence says which path it was.
 Neither path is the check of a decoder: a station known by either is verified, never confirmed.
 
@@ -72,7 +72,8 @@ class Atsc3TvVerifier(Verifier):
                  "samples), or the cyclic prefix of OFDM symbols of 8192 / 16384 / 32768 samples at 6.912 MSps with guard intervals GI1 to GI12")
     false_alarm = ("bootstrap: P(sum of four unit exponentials > s) x independent places (4.5 million a second) x 8 frequency cells x 256^3 shifts, D = 2250 numbers a symbol, best bootstrap only; body: "
                    "the weaker of exp(-prefix coherence over that of the rest) and exp(-|sum r|^2 / sum |r|^2) over the symbols, x grid starts, x 30 pairs x "
-                   "choice of stretches")
+                   "choice of stretches; each exponent is divided by what the same signal gives where no prefix can be (64 other distances, and the other starts at this one: 1 for "
+                   "noise and a station, up to 30 for a signal that comes back), and stretches that hold the same signal count once")
     sources = ("ATSC A/321 (bootstrap), A/322 (guard intervals) via gr-atsc3", "US 10,158,518 (bootstrap sequence)")
     evidence_form = "events"          # one event per bootstrap (its chance at one place), or per stretch of the body
     extent = Extent(STANDARD, 5.83e6, "ATSC A/322: 6913 carriers of 843.75 Hz (8K, C_red_coeff 0)", STRETCH, "a station is on all the time")

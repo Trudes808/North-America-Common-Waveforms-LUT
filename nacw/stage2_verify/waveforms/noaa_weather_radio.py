@@ -44,6 +44,8 @@ What it can tell apart
     its own. Constant-amplitude FSK audio is also caught by its levels at all times: fewer than 20 % of the audio
     samples below 0.2 x the 99th percentile of |audio| vetoes (voice 50-80 %). The 1050 Hz WAT and SAME (both
     constant-amplitude tones) are excused from the level tests when they are found.
+  * What comes back with a period (2026-12-28: 37 of 1600 trains of equal frames, repeated noise and stepped carriers verified): the pairs of the envelope test are the same few again and again,
+    so their number says nothing, and the audio of a station that speaks is never like itself after 0.2 s (audio_repeats). The 1050 Hz WAT is taken out first; SAME is excused.
   * Not NWR because it is not on an NWR channel: the centre rule tries only 162.400-162.550 MHz.
 
 What it cannot tell apart
@@ -70,6 +72,7 @@ import numpy as np
 from ...core.backend import to_host, xp_of
 from ...core.dsp import same
 from ...core.dsp._util import fft_of, flat
+from ...core.dsp.elsewhere import self_likeness
 from ...core.dsp.filters import fir_filter
 from ...core.dsp.fm import inst_freq
 from ...core.dsp.same_audio import AUDIO_FS, _to_audio, chan_taps, tone_track
@@ -95,6 +98,10 @@ LINE_DB_ALONE = 30.0                # a symbol-rate line this strong vetoes on i
 LINE_DB_LEVELS = 10.0               # from here the symbol-centre levels decide
 NEAR0_MAX = 0.18                    # fewer symbol-centre samples near zero than this: discrete levels
 LEVEL_Q_MIN = 0.2                   # fewer audio samples below 0.2 x p99 than this: constant-amplitude FSK audio
+REPEAT_LAG_S = (0.2, 0.4)
+NOTCH_HZ = 25.0
+HARMONICS_MAX = 0.15                # a square wave's third is 0.11
+REPEAT_MAX = 0.6                    # voice 0.02 to 0.27, equal frames and steps 0.77 to 1.00 at 10 and 25 dB
 PAIR_DELTA = 0.1
 PAIR_GAP = 40                       # samples added to the filter length between pair samples
 LOG10_FLOOR = -5.0
@@ -220,6 +227,30 @@ def voice_band_ratio(fe: NwrFront):
     return to_host(row_percentiles(r.astype(xp.float32), (BAND_QUANTILE,))[0]).astype(np.float64)
 
 
+def audio_repeats(audio, fs: float, tone_hz: np.ndarray):
+    """(repeats, harmonics), (B,) host each. repeats: the largest normalised autocorrelation of the audio at lags of 0.2 to 0.4 s (a quarter to half of a shorter window). Speech is like itself for a few pitch periods, not after 0.2 s;
+    a train of equal frames, noise with a period, a carrier stepped round a few frequencies is, however long the period. `tone_hz` (B,): a warning tone found in the row, or NaN; it repeats too, so it
+    and its two harmonics are taken out first (a stepped carrier whose frame has a harmonic at 1050 Hz has others). harmonics: the power of those two
+    over the tone's (0 without one): the steps of a carrier 1050 times a second make some, an audio oscillator does not."""
+    xp = xp_of(audio)
+    B, n = audio.shape
+    lo, hi = int(min(REPEAT_LAG_S[0] * fs, 0.25 * n)), int(min(REPEAT_LAG_S[1] * fs, 0.5 * n))
+    harmonics = np.zeros(B)
+    if hi - lo < 8:
+        return np.zeros(B), harmonics
+    F = fft_of(audio)
+    if np.isfinite(tone_hz).any():
+        f = np.fft.rfftfreq(n, 1.0 / fs)[None, :]
+        t = np.nan_to_num(np.asarray(tone_hz, dtype=np.float64), nan=-1e9)[:, None]
+        near = [xp.asarray(np.abs(f - h * t) <= NOTCH_HZ) for h in (1, 2, 3)]
+        A = F.rfft(audio.astype(xp.float32), axis=1)
+        P = A.real ** 2 + A.imag ** 2
+        p = to_host(xp.stack([(P * m).sum(axis=1) for m in near])).astype(np.float64)
+        harmonics = np.where(np.isfinite(tone_hz), (p[1] + p[2]) / np.maximum(p[0], 1e-30), 0.0)
+        audio = F.irfft(A * ~(near[0] | near[1] | near[2]), n, axis=1)
+    return self_likeness(audio, lo, hi), harmonics
+
+
 def search(fe: NwrFront) -> dict:
     """Every test of the module docstring on every row; host arrays (B,) / (B, rates); `_same` the SAME search."""
     xp = xp_of(fe.audio)
@@ -244,8 +275,9 @@ def search(fe: NwrFront) -> dict:
             if ss.bursts.n else np.zeros(B))
     same_pfa = np.array([log10_pattern_pfa(same.SYNC_CHECKED, same.SYNC_MAX_ERR, max(npos[b], 1), int(hits[b]), n_patterns=2)
                          if hits[b] else 0.0 for b in range(B)])
+    repeats, harmonics = audio_repeats(a, fe.fs_audio, np.where(wat_ok, wat.freq_hz, np.nan))
     return {"K": K, "k": k, "log10_env": env, "f_off": fe.f_off, "dev_p50": p50, "dev_p99": p99, "dev_p999": p999,
-            "level_q": q, "band": band, "lines": lines, "near0": near0, "wat_fill": wat_fill, "wat_hz": wat.freq_hz,
+            "level_q": q, "band": band, "repeats": repeats, "harmonics": harmonics, "lines": lines, "near0": near0, "wat_fill": wat_fill, "wat_hz": wat.freq_hz,
             "wat_ok": wat_ok, "wat_dur": wat.duration_s, "same_hits": hits, "same_log10_pfa": same_pfa,
             "same_ok": same_pfa <= -4.0, "_wat": wat, "_same": ss}
 
@@ -272,6 +304,10 @@ def decide(r: dict, i: int = 0) -> tuple[bool, list[str], list[str]]:
                            "symbol-centre samples near zero")
         if r["level_q"][i] < LEVEL_Q_MIN:
             bad.append(f"audio sits at discrete levels ({100 * r['level_q'][i]:.0f} % below 0.2 x its 99th percentile)")
+    if r["repeats"][i] > REPEAT_MAX and not r["same_ok"][i]:
+        bad.append(f"the audio repeats itself after 0.2 s or more ({100 * r['repeats'][i]:.0f} %)")
+    if r["harmonics"][i] > HARMONICS_MAX and not r["same_ok"][i]:
+        bad.append(f"the 1050 Hz tone has harmonics of {100 * r['harmonics'][i]:.0f} % of its power")
     if r["wat_ok"][i]:
         ok.append(f"1050 Hz WAT at {r['wat_hz'][i]:.1f} Hz in {100 * r['wat_fill'][i]:.0f} % of the window")
     if r["same_ok"][i]:
@@ -297,7 +333,7 @@ class NoaaWeatherRadioVerifier(Verifier):
     false_alarm = ("noise: exact binomial tail P(Bin(K, 0.2) >= k) of the envelope pair test (independent pairs, uniform "
                    "power ratio under Gaussian noise); floored at 1e-5 because another analog NBFM voice transmitter on an "
                    "NWR channel passes every test (only the channel plan separates it); digital FSK / C4FM vetoed by "
-                   "symbol-rate lines with discrete levels and by constant audio levels (empirical). Measured: 300 noise "
+                   "symbol-rate lines with discrete levels and by constant audio levels, a signal that comes back by its audio after 0.2 s (empirical). Measured: 300 noise "
                    "records of 0.8 s, 0 verified, smallest envelope bound 10^-3.6; the 14 other registered waveforms' frames "
                    "on the NWR channel at 10 / 20 / 30 dB (210 cases), 0 verified; continuous P25 C4FM, DMR 4-FSK, POCSAG "
                    "512 / 1200 / 2400, AFSK-1200 at 10-30 dB, 0 verified")
@@ -346,7 +382,7 @@ class NoaaWeatherRadioVerifier(Verifier):
                 "voice_band_db": round(10 * math.log10(max(float(r["band"][b]), 1e-12)), 1),
                 "envelope_pairs": int(r["K"]), "envelope_agree": int(r["k"][b]), "log10_noise_bound": round(env, 1),
                 "digital_line_db": round(10 * math.log10(max(float(r["lines"][b][j]), 1e-12)), 1),
-                "digital_line_rate_hz": DIGITAL_RATES_HZ[j], "symbol_near0": round(float(r["near0"][b][j]), 3),
+                "audio_repeats": round(float(r["repeats"][b]), 2), "digital_line_rate_hz": DIGITAL_RATES_HZ[j], "symbol_near0": round(float(r["near0"][b][j]), 3),
                 "level_q": round(float(r["level_q"][b]), 3), "wat_fill": round(float(r["wat_fill"][b]), 3),
                 "wat_hz": (round(float(r["wat_hz"][b]), 2) if np.isfinite(r["wat_hz"][b]) else None),
                 "same_sync_bursts": int(r["same_hits"][b])}

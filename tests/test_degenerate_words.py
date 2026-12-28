@@ -72,10 +72,9 @@ ALLOWED = {
 }
 # (waveform, signal): what was found on 2026-12-27 and left, see docs/dev/reports/2026-12-27_burst_degenerate_words.md
 DEFECTS = {
-    ("atsc3_tv", "frames of one byte"): "OFDM body: the spread of the prefix products is that of independent samples; a keyed periodic signal has fewer (1 of 100 random ones, and this one)",
     ("hd_radio_fm", "keyed 0x0F repeated"): "HD Radio's own OFDM with another word on its reference subcarriers: the 22 of them count as 22 (stage2_verify/waveforms/hd_radio_fm.py says so)",
 }
-MARGINAL = {("atsc3_tv", "frames of one byte")}      # near the line: another engine's rounding may take it below
+MARGINAL: set = set()      # near the line: another engine's rounding may take it below
 
 
 # ------------------------------------------------------------------------------------------------------------------- the judge
