@@ -44,6 +44,7 @@ from ...core.dsp import same
 from ...core.dsp._util import flat
 from ...core.dsp.same_audio import am_audio, fm_audio
 from ...core.events import span_event
+from ...core.extent import NOT_STATED, Extent
 from ...core.types import Candidate, Emission, OutOfSpan, VerifyResult
 from ..base import LOG10_2, Verifier, _better, log10_pattern_p, log10_pattern_pfa
 
@@ -159,6 +160,7 @@ class EasSameAfskVerifier(Verifier):
     sources = ("47 CFR 11.31(a)(1), (c)", "NWSI 10-1712 (April 2022) A.1-A.2", "multimon-ng demod_eas.c")
 
     evidence_form = "events"            # one event per burst whose sync matched, on every host row
+    extent = Extent(NOT_STATED, 0.0, "tones in the audio of a station: the station's own waveform has the carrier", NOT_STATED, "part of a station's programme")
 
     def bound_events(self, events, search):
         """bound() over a set of burst events: (2 N p)^k / k!, k = the events of the host row with the most of them, N =

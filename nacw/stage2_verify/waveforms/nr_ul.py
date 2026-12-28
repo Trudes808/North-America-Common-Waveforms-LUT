@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import time
 
+from ...core.extent import DECODED, NOT_STATED, Extent
 from ...core.lte.uplink_rx import MAX_CUT_SAMPLES, cut, cut_bandwidth, cut_spans, dl_cells, grid_offset, lo_ppm
 from ...core.nr import uplink as N
 from ...core.types import Event, OutOfSpan, VerifyResult
@@ -140,6 +141,8 @@ class NrUlVerifier(Verifier):
                "srsRAN_4G lib/src/phy/common/zc_sequence.c (second source of Tables 5.2.2.2-1..-4)")
 
     evidence_form = "events"          # one event per DM-RS pattern match (a PUSCH slot): its DM-RS span, its allocation
+    extent = Extent(DECODED, 0.0, "the resource blocks its reference signals occupy (3GPP TS 38.211, 6.4.1.1)",
+                    NOT_STATED, "the symbols between its reference signals are placed; the allocation can begin before and end after them")
 
     def bound_events(self, events, search):
         """nr.uplink.classes_bound over these matches with the classes of the whole search (search["classes"]: N_k of

@@ -75,6 +75,7 @@ from ...core.dsp.fm import inst_freq
 from ...core.dsp.same_audio import AUDIO_FS, _to_audio, chan_taps, tone_track
 from ...core.dsp.segments import row_percentiles
 from ...core.channels import NWR_CHANNELS_HZ
+from ...core.extent import STANDARD, STRETCH, Extent
 from ...core.tails import log10_binom_sf  # noqa: F401
 from ..base import Verifier, log10_pattern_pfa
 
@@ -303,6 +304,7 @@ class NoaaWeatherRadioVerifier(Verifier):
     sources = ("NWSI 10-1712 (April 2022) A.1-A.1.4", "catalog record noaa_weather_radio (NWS NWR channel plan)")
 
     evidence_form = "window"            # the continuous-carrier (envelope pair) test and its companions cover the whole cut
+    extent = Extent(STANDARD, 16e3, "emission designator 16K0F3E", STRETCH, "a station is on all the time")
     occupied_hz = CHANNEL_HZ
 
     def bound_events(self, events, search):

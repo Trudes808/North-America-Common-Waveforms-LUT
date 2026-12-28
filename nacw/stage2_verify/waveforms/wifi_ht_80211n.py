@@ -25,6 +25,7 @@ of the whole search.
 from __future__ import annotations
 
 from ...core.ble.rows import RowsThroughBatch
+from ...core.extent import BURST, DECODED, Extent
 from ...core.wifi import ofdm_verify
 from ..base import Verifier
 
@@ -53,6 +54,8 @@ class WifiHtVerifier(ofdm_verify.FrontEndRows, RowsThroughBatch, Verifier):
     sources = ("IEEE 802.11-2020 Clause 19 (HT PHY: HT-SIG, CRC-8)", "cloud9477/gr-ieee80211 (HT-SIG layout and CRC-8)")
 
     evidence_form = "events"            # one event per PPDU that passes the format's checks (ofdm_verify.ppdu_events)
+    extent = Extent(DECODED, 0.0, "the format and width its SIG field states, placed by the channel raster; 40 MHz at 2.4 GHz and 320 MHz are not placed",
+                    BURST, "L-STF to the end its L-SIG states")
 
     # every 20 MHz channel of the box is tried and every distinct one that verifies is reported (phase 6G,
     # Verifier.merge_channels); the bound's bit counts are per format, the L-SIG decodes and PPDUs in class add over

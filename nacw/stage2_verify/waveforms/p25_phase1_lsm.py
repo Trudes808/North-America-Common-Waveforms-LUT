@@ -27,6 +27,7 @@ from ...core.backend import on_gpu, to_host, xp_of
 from ...core.dsp import dqpsk
 from ...core.dsp import fsk_rows as fr
 from ...core.dsp.fsk import FskFront, fsk_front_end, lowpass
+from ...core.extent import FRAMES, STANDARD, Extent
 from ...core.p25 import frames_verify as p1
 from ..base import Verifier
 
@@ -107,6 +108,7 @@ class P25Phase1LsmVerifier(p1.Phase1Verify, Verifier):
     sources = ("TIA-102.BAAA-A 8.1, 9.2, 9.3", "op25 p25_demodulator", "op25 frame_sync_magics.h")
     occupied_hz = OCCUPIED_HZ
     evidence_form = "events"
+    extent = Extent(STANDARD, 8.7e3, "emission designator 8K70D1W (CQPSK, TIA-102.BAAA)", FRAMES, "frames from their sync, up to 180 ms", join_s=0.19)
     extra_try = True                   # it shares its records with p25_phase1: pipeline.cascade.uses_try
     linear = True
     min_fit = FIT_MIN

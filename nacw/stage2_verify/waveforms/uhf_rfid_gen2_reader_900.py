@@ -24,6 +24,7 @@ from ...core.backend import on_gpu
 from ...core.dsp import fsk_rows as fr
 from ...core.dsp import pie
 from ...core.events import span_event
+from ...core.extent import NOT_STATED, STANDARD, Extent
 from ...core.fec import gen2
 from ..base import LOG10_2, Verifier, poisson_bound
 
@@ -76,6 +77,8 @@ class Gen2ReaderVerifier(fr.DeviceRows, Verifier):
                    "2^-4 / 20 x 2^-check for each content")
     sources = ("GS1 EPC Radio-Frequency Identity Protocols Generation-2 v2.0.1 6.3.1.2, table 6.28, annex F",)
     evidence_form = "events"
+    extent = Extent(STANDARD, 250e3, "Gen2 v2 (6.3.1.2) commands at Tari 6.25 to 25 us: 99 % of the power of such a carrier lies within 0.2 to 0.35 MHz",
+                    NOT_STATED, "commands are placed; the reader's carrier stays on between and after them to power the tags")
     occupied_hz = 500e3
     row_bytes_factor = 15.0            # measured: 12 to 14
     extra_try = True                   # it shares the ISM 900 record with Itron ERT: pipeline.cascade.uses_try

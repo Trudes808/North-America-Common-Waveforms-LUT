@@ -46,6 +46,7 @@ BODY_BITS = 32                              # field 16 + check 16 (de-stuffed)
 RAW_BODY = 40                               # bits read after the pattern (at most 4 stuffed bits in 32)
 LEAD_S = 0.95e-3
 PACKET_S = (len(PATTERN) + BODY_BITS + 2) / RATE      # preamble start to the end of the check (~10.1 ms)
+ON_AIR_S = 12.2e-3                          # lead-in to the end of the burst (12.1 to 12.4 ms): what follows the check is not decoded
 CH_FS = 240e3                               # per-channel rate of the rows (25.0 samples per symbol)
 CH_GUARD_HZ = 80e3                          # a channel is searched when f_k +- this lies inside the cut
 EVENT_HALF_HZ = 60e3                        # an event's band: the two tones and their keying sidebands (the detector's boxes on these packets are 90-360 kHz)

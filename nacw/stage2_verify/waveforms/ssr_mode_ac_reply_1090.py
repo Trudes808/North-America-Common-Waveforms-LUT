@@ -20,6 +20,7 @@ import numpy as np
 from ...core.dsp import pulse_edges, ssr
 from ...core.dsp.fsk import lowpass
 from ...core.events import span_event
+from ...core.extent import BURST, STANDARD, Extent
 from ..base import Verifier
 
 WAVEFORM_ID = "ssr_mode_ac_reply_1090"
@@ -51,6 +52,8 @@ class ModeACVerifier(Verifier):
                    "Poisson form over the replies; repetition not counted")
     sources = ("ICAO Annex 10 Vol IV 3.1.1.2, 3.1.1.6",)
     evidence_form = "events"
+    extent = Extent(STANDARD, 4.4e6, "0.45 us pulses (ICAO Annex 10 vol IV, 3.1.1.6): the main lobe, null to null",
+                    BURST, "framing pulse to framing pulse, 20.75 us")
     occupied_hz = OCCUPIED_HZ
     rows_native = True
     row_bytes_factor = 6.0

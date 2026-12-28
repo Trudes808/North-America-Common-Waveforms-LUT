@@ -205,6 +205,8 @@ How deep stage 3 goes is stated per waveform, in four steps:
 4. Golden vectors from the standard or from an independent implementation, where either exists.
 5. Seen on a real capture, or listed in the "not yet seen on air" table with the reason.
 6. Runs on NumPy and on CuPy with the same results; batch throughput recorded in the benchmark table.
+7. Its verifier states the extent of an emission it can vouch for (`extent = Extent(...)`, `nacw/core/extent.py`): start and stop, occupied width, each with its source, or that it cannot
+   (phase 21T). `tests/test_tighten.py` holds it against the frames of its own test transmitter.
 
 Most waveforms are thin. They sit on a few shared engines, built once in `nacw/core/dsp`:
 
@@ -550,6 +552,11 @@ and as long as the loop holds the samples of its time: the packets found in it; 
 length. Two entries that explain it equally both name it (`A|B`). Below verified a box says what its own entry says. So a name does not depend on which of two entries came first, nor by itself on what was looked for and not found. (Which channel is searched when still can, where several waveforms share channels: on one of six looks a few Bluetooth entries at their limits come and go with the 802.15.4 search; report of phase 19N, 1.4.)
 **A region that holds a station is not that station**: entries of one record name a box only when their bands cover half of its width (`emitters.NAME_SHARE`, `cover_share`; a narrow channel counts as 400 kHz or one detector column, the width it may be
 drawn at). The same share holds in file mode for what emitters say of boxes (`emitters.fills`, `not_filled`). Otherwise the box is what its own samples make it, and lists what is held in it (`contains`).
+
+**Tight boxes (phase 21T, `nacw/pipeline/tighten.py`, `live_tight.py`).** A detector box is where a mask found energy: it ends on the detector's cells, joins neighbours and takes in skirts. Where what was found
+in a box is clearly smaller than the box, the output has the emission's own start, stop and band edges, one box per emission, and what is left as open `signal` where it holds energy. Labels and levels are decided
+before and do not change; `lut_boxes.csv` stays the detector's. File mode writes this by default (`--no-tighten`, `--tighten-level`), the live labels carry it as `children`. `--split-wide`, which cuts a wide box
+where its spectrum has valleys, stays for what no waveform was found in ([`ANNOTATIONS.md`](ANNOTATIONS.md), "Tight boxes").
 
 **The floor of the gap noise does not depend on the order of work (phase 19M).** The noise that fills what no snippet covers has its floor fixed per frame on arrival, so another waveform's search cannot move it. Boxes parked at a best guess
 go to the entry of that record when it verifies in their band later, as if it had come first (`scheduler._take_parked`, `live_emitters._emit_resolve`). That a label

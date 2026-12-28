@@ -42,6 +42,7 @@ from ...core.bits import int_to_bits
 from ...core.dsp import fsk_rows as fr
 from ...core.dsp.fsk import FskFront, find_sync, fsk_front_end, in_bursts, merge_hits, n_windows, phases_soft
 from ...core.events import burst_index, span_event
+from ...core.extent import BURST, STANDARD, Extent
 from ..base import Verifier, log10_pattern_pfa
 
 WAVEFORM_ID = "dect"
@@ -234,6 +235,8 @@ class DectVerifier(fr.DeviceRows, Verifier):
     sources = ("ETSI EN 300 175-2 V2.9.1", "gr-dect2 lib/packet_receiver_impl.h")
 
     evidence_form = "events"            # one event per S-field (its packet, its carrier); stats for both bounds
+    extent = Extent(STANDARD, 1.2e6, "GFSK at 1.152 Mbit/s, BT 0.5 (ETSI EN 300 175-2): 99 % of the power",
+                    BURST, "S-field to the end of the packet type (EN 300 175-3)")
 
     def bound_events(self, events, search):
         """bound_of over these S-fields with the windows of the whole search (search["n"])."""

@@ -19,6 +19,7 @@ import numpy as np
 from ...core.dsp import pulse_edges, ssr_uplink
 from ...core.dsp.fsk import lowpass
 from ...core.events import span_event
+from ...core.extent import BURST, STANDARD, Extent
 from ..base import Verifier, poisson_bound
 
 WAVEFORM_ID = "ssr_interrogation_1030"
@@ -49,6 +50,8 @@ class SsrInterrogationVerifier(Verifier):
     false_alarm = "pulses at random instants falling on the places of a format (n! (0.44 / 24.5)^n x 2), and the binomial tail of P6's phase changes (0.32 each), over every pulse of the record; Poisson form"
     sources = ("ICAO Annex 10 Vol IV 3.1.1.1-3.1.1.5, 3.1.2.1 (as reproduced in CAD 10 Vol IV; catalogue)",)
     evidence_form = "events"
+    extent = Extent(STANDARD, 6e6, "0.8 us pulses and 0.25 us phase chips (ICAO Annex 10 vol IV, 3.1.1.4 and 3.1.2.1): nine tenths of the power",
+                    BURST, "P1 to P3 or P4, or to the end of P6")
     occupied_hz = OCCUPIED_HZ
     rows_native = True
     row_bytes_factor = 6.0

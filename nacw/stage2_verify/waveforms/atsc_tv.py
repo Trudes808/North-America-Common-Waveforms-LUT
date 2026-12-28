@@ -32,6 +32,7 @@ from ...core.backend import to_host, xp_of
 from ...core.dsp import vsb
 from ...core.dsp import vsb_eq
 from ...core.events import span_event
+from ...core.extent import STANDARD, STRETCH, Extent
 from ..base import Verifier
 
 WAVEFORM_ID = "atsc_tv"
@@ -167,6 +168,8 @@ class AtscTvVerifier(Verifier):
                "47 CFR 73.682(d)")
 
     evidence_form = "events"            # one event per field sync (every 24.2 ms): its PN511 signs agreeing / compared
+    extent = Extent(STANDARD, 5.51e6, "ATSC A/53 part 2: 10.762 Msym/s vestigial sideband, roll-off 0.0576, 5.38 MHz at half power; 99 % of the power",
+                    STRETCH, "a station is on all the time")
     # a detector box over adjacent stations (n x 6 MHz) is searched on every TV channel it covers and each station that
     # verifies is reported on its own channel (phase 6G; base Verifier.merge_channels): the merged bound pools the field
     # syncs of the verified channels with the hypotheses of every channel searched (log10 counts add)

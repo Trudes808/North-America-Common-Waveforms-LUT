@@ -18,6 +18,7 @@ import numpy as np
 
 from ...core.dsp import acars, am
 from ...core.events import span_event
+from ...core.extent import NOT_STATED, STANDARD, Extent
 from ..base import LOG10_2, Verifier, log10_ball
 
 WAVEFORM_ID = "acars_vhf"
@@ -53,6 +54,8 @@ class AcarsVerifier(Verifier):
     false_alarm = "24-bit sync within 2 errors in either polarity times the binomial tail of the parity of the characters behind it, over every sample of the keyed stretches (8 a bit); Poisson form"
     sources = ("TLeconte/acarsdec msk.c, acars.c", "szpajder/libacars acars.c", "47 CFR 87.173")
     evidence_form = "events"
+    extent = Extent(STANDARD, 6e3, "AM of 2400 bit/s MSK about 1800 Hz (ARINC 618): 2 x (1800 + 1200) Hz",
+                    NOT_STATED, "the block is placed; the carrier is keyed up to 128 characters before it")
     occupied_hz = BAND_HZ
     rows_native = True
     row_bytes_factor = 16.0

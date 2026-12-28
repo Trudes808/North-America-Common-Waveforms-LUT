@@ -333,32 +333,59 @@ def inputs_of(cap: dict) -> set[Path]:
     return {Path(p).resolve() for p in files}
 
 
-def write_recording(path: Path, cap: dict, rows: list[dict], annotate, run: dict, added: list[dict] = ()) -> int:
+def write_recording(path: Path, cap: dict, rows: list[dict], annotate, run: dict, added: list[dict] = (), tight=None) -> int:
     """One complete metadata file for a recording: its global and captures, every annotation it has, each detection with its label, and the
     regions the tool added. Boxes that are no annotation of the recording (masks, snippets) become one each, and replace those an earlier run made
-    of such boxes. Returns how many detections were labelled."""
+    of such boxes. `tight` (pipeline.tighten.TightSet): detections it replaced give way to its boxes, each of which names them. Returns how many detections were labelled."""
     meta = json.loads(Path(cap["meta"]).read_text())
     anns = an.detector_annotations(meta)
     per_region, done, n = _takes_region(annotate), set(), 0
+    of: dict = {}                                         # region -> its annotation
     if cap["detections"]:
         anns = [a for a in anns if an.DETECTIONS not in a]
         made = []
         for row, reg in sorted(((row, r) for row in rows for r in row["_track"].regions), key=lambda x: (x[1].t0, x[1].f_lo, x[1].f_hi)):
             a = {**an.region_place(reg), an.DETECTIONS: cap["detections"]}
+            of[id(reg)] = a
             _one(annotate, a, row, reg, per_region)
             made.append(a)
         n, anns = len(made), an.in_order(anns, made)
     else:
         for row in rows:
             for reg in row["_track"].regions:
+                of[id(reg)] = anns[reg.ann_index]
                 _one(annotate, anns[reg.ann_index], row, reg, per_region)
                 done.add(reg.ann_index)
         n = len(done)
         _unlabelled(anns, done)
+    if tight is not None:
+        anns, mine = _tight(anns, of, tight, cap)
+        added = [*added, *mine]
     meta["annotations"] = an.in_order(anns, list(added))
     an.declare(meta.setdefault("global", {}), run)
     write_meta(path, meta)
     return n
+
+
+def _tight(anns: list[dict], of: dict, tight, cap: dict) -> tuple[list[dict], list[dict]]:
+    """(the annotations that stay, the tight boxes) of a recording: a detection that was replaced goes, one that stayed as a parent is open and names its children."""
+    at = {id(a): i for i, a in enumerate(anns)}
+    was = {id(b.region): {"index": at[id(of[id(b.region)])], "annotation": an.bare_annotation(of[id(b.region)])} for p in tight.pieces for b in p.of if id(b.region) in of}
+    parents = {id(p.label.region) for p in tight.pieces if p.kind == "parent"}
+    mine = []
+    for p in tight.pieces:
+        if not p.of:
+            continue
+        if p.kind == "parent":
+            a = of[id(p.label.region)]
+            for k in [k for k in a if k.startswith("nacw:") and k not in (an.DETECTIONS, "nacw:track", "nacw:emitters")]:
+                del a[k]
+            a["nacw:box"] = {"box": p.label.box, "how": "contains", "own_events": 0}
+            a.update({**an.box_fields(p.label), "nacw:tight": {"part": f"T{p.n}", "children": [f"T{k}" for k in p.children]}})
+        else:
+            mine.append(an.tight_annotation(p, cap, [was[id(b.region)] for b in p.of if id(b.region) not in parents]))      # (a parent is still there)
+    gone = {id(of[id(b.region)]) for p in tight.pieces for b in p.of if id(b.region) not in parents}
+    return [a for a in anns if id(a) not in gone], mine
 
 
 def write_labels(rows: list[dict], root_for_manifest: Path | None, annotate, exact_key_first: bool = False, run: dict | None = None,

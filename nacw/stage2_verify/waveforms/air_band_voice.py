@@ -34,6 +34,7 @@ import numpy as np
 
 from ...core.dsp import am
 from ...core.events import span_event
+from ...core.extent import FRAMES, STANDARD, Extent
 from ..base import LOG10_2, Verifier
 
 WAVEFORM_ID = "air_band_voice"
@@ -108,6 +109,7 @@ class AirBandVoiceVerifier(Verifier):
                    "pulse trains, FSK, PSK, combs, clocks and periodic noise: none passes")
     sources = ("47 CFR 87.137, 87.141, 87.263", "ICAO Annex 10 Vol III Part II ch 2 (via the catalogue)")
     evidence_form = "events"
+    extent = Extent(STANDARD, 6e3, "emission designator 6K00A3E (47 CFR 87.137)", FRAMES, "the keyed carrier, measured to 10 ms", keyed=True)
     occupied_hz = BAND_HZ
     rows_native = True
     row_bytes_factor = 16.0

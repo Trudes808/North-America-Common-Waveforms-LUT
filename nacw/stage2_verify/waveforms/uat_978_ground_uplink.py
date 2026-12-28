@@ -17,6 +17,7 @@ import numpy as np
 from ...core.backend import on_gpu
 from ...core.dsp import fsk_rows as fr
 from ...core.dsp import uat
+from ...core.extent import BURST, STANDARD, Extent
 from ..base import LOG10_2, Verifier, log10_pattern_p, log10_pattern_pfa
 
 WAVEFORM_ID = "uat_978_ground_uplink"
@@ -43,6 +44,7 @@ class UatUplinkVerifier(fr.DeviceRows, Verifier):
     false_alarm = "(N_f 667 / 2^36)^k / k!, N_f = bursts x 13 places x 4 bit phases, or (N 7807 / 2^36)^k / k! for k >= 2 syncs in N windows; the better times 2"
     sources = ("mutability/dump978 uat.h, dump978.c", "RTCA DO-282B (through dump978)")
     evidence_form = "events"
+    extent = Extent(STANDARD, 1.3e6, "CPFSK at 1.041667 Mbit/s, index 0.6 (RTCA DO-282B): 99 % of the power", BURST, "sync to the last of 4416 bits (DO-282B)")
     occupied_hz = uat.OCCUPIED_HZ
     row_bytes_factor = 4.0
 

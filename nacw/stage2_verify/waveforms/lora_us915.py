@@ -51,6 +51,7 @@ from ...core.backend import to_host, xp_of
 from ...core.dsp import css
 from ...core.dsp import fsk_rows as fr
 from ...core.events import span_event
+from ...core.extent import BURST, DECODED, Extent
 from ..base import VERIFY_MAX_LOG10_PFA, Verifier, log10_gamma_tail, poisson_bound
 
 WAVEFORM_ID = "lora_us915"
@@ -458,7 +459,8 @@ def packet_events(packets: list[dict], fc: float, f_off: float) -> list:
         sync = p["frame"]
         out.append(span_event(p["t0"], p["t1"], fc + f_off, p["bw"], "LoRa packet", log10_p=float(p["log10_p"]), group=k,
                               stats={"bw": p["bw"], "sf": p["sf"], "windows": int(p["n"]),
-                                     "preamble": int(sync.get("preamble", 0)), "sfd": bool(sync.get("sfd", False))}))
+                                     "preamble": int(sync.get("preamble", 0)), "sfd": bool(sync.get("sfd", False))},
+                              emission=None if sync.get("sfd") else (None, None, fc + f_off - 0.5 * p["bw"], fc + f_off + 0.5 * p["bw"])))      # (symbols alone: no first or last one)
     return out
 
 
@@ -484,6 +486,7 @@ class LoraVerifier(fr.DeviceRows, Verifier):
     sources = ("Semtech AN1200.22 LoRa modulation basics", "LoRa Alliance RP002-1.0.4 US902-928",
                "gr-lora_sdr (EPFL): modulate_impl.cc, fft_demod_impl.cc")
     evidence_form = "events"            # one event per LoRa packet (run of dechirped symbols), log10_p its own bound
+    extent = Extent(DECODED, 0.0, "the spreading bandwidth the packet was dechirped at", BURST, "first preamble symbol to the last data symbol, to one symbol")
 
     row_bytes_factor = 12.0           # measured: device memory a call holds per byte of its rows
 

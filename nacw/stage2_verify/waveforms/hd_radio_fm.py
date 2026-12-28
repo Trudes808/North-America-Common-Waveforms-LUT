@@ -54,6 +54,7 @@ import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.dsp import nrsc5 as N
+from ...core.extent import STANDARD, STRETCH, Extent
 from ..base import VERIFY_MAX_LOG10_PFA, Verifier
 
 WAVEFORM_ID = "hd_radio_fm"
@@ -343,6 +344,7 @@ class HdRadioFmVerifier(Verifier):
                "theori-io/nrsc5 acquire.c, sync.c, defines.h", "argilo/gr-nrsc5 l1_fm_encoder_impl.cc")
 
     evidence_form = "window"            # one agreement count over the OFDM symbols of the analysed window
+    extent = Extent(STANDARD, 396.8e3, "NRSC-5-D: subcarriers to +-546 of 363.4 Hz about the station", STRETCH, "a station is on all the time")
     occupied_hz = CHANNEL_HZ
 
     def bound_events(self, events, search):

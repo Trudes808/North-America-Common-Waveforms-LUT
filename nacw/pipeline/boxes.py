@@ -584,6 +584,12 @@ def _one_box(reg, tid: int, k: int, pool: ResultPool, idx: _Index, ids: Identiti
             own[i] = o
     if not own:
         return b
+    return _judge(b, own, pieces, pool, ids, track_cl, min_hz, min_time)
+
+
+def _judge(b: BoxLabel, own: dict, pieces: set, pool: ResultPool, ids: Identities, track_cl, min_hz: float | None = None, min_time: float = 0.0) -> BoxLabel:
+    """The label the events `own` {pooled index: {"v": [...], "d": [...]}} of a region give it (_one_box's second half; pipeline.tighten asks it of single emissions)."""
+    reg = b.region
     box_own_ids = {i: {id(e) for e in o["v"] + o["d"]} for i, o in own.items()}
     for i, o in own.items():
         w = pool.items[i].waveform

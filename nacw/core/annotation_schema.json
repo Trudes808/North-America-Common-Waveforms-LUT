@@ -1,7 +1,7 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "title": "nacw SigMF extension: labelled detections",
- "version": "1.1.0",
+ "version": "1.2.0",
  "description": "SigMF metadata whose annotations carry the labels of the nacw classifier. Text and examples: docs/ANNOTATIONS.md. Keys of other namespaces (core:, argus:, wfgt:) are allowed and only partly described. `nacw check-annotations` checks this schema and the rules between fields.",
  "type": "object",
  "required": [
@@ -128,11 +128,13 @@
     },
     "nacw:source": {
      "type": "string",
-     "description": "detector: the box came in; emitter_search, split: a region the tool added",
+     "description": "detector: the box came in; emitter_search, split: a region the tool added; tightened: an emission's own box in the place of a detected one that was clearly too wide; remainder: what is left of such a box",
      "enum": [
       "detector",
       "emitter_search",
-      "split"
+      "split",
+      "tightened",
+      "remainder"
      ]
     },
     "nacw:detections": {
@@ -396,6 +398,101 @@
      "type": "object",
      "description": "live loop: codes of infrastructure (loop.LABEL_IDENTITY)",
      "properties": {}
+    },
+    "nacw:tight": {
+     "type": "object",
+     "description": "on a tightened or remainder region, and on a detected box that stayed as the parent of tightened ones: its row in lut_tight.csv",
+     "properties": {
+      "part": {
+       "type": "string",
+       "description": "row of lut_tight.csv"
+      },
+      "of": {
+       "type": "array",
+       "description": "the detected boxes it comes from, as nacw:track.track and nacw:box.box number them",
+       "items": {
+        "type": "object",
+        "description": "",
+        "properties": {
+         "track": {
+          "type": "integer",
+          "description": "track number"
+         },
+         "box": {
+          "type": "integer",
+          "description": "number within the track"
+         }
+        },
+        "required": [
+         "track",
+         "box"
+        ]
+       }
+      },
+      "stated": {
+       "type": "object",
+       "description": "what the emission's own extent rests on, per axis it states (the other axis is the detected box's)",
+       "properties": {
+        "time": {
+         "type": "string",
+         "description": "burst: one packet, first to last sample; frames: from the first to the last frame found, within the detected box",
+         "enum": [
+          "burst",
+          "frames"
+         ]
+        },
+        "band": {
+         "type": "string",
+         "description": "decoded: from the frame's own fields; standard: the occupied width of the standard about the measured carrier; measured: from the averaged spectrum",
+         "enum": [
+          "decoded",
+          "standard",
+          "measured"
+         ]
+        }
+       },
+       "additionalProperties": false
+      },
+      "children": {
+       "type": "array",
+       "description": "of a parent: the parts drawn inside it",
+       "items": {
+        "type": "string"
+       }
+      },
+      "over_floor_db": {
+       "type": "number",
+       "description": "of a remainder: its mean power over the noise floor"
+      }
+     },
+     "required": [
+      "part"
+     ],
+     "additionalProperties": false
+    },
+    "nacw:detected": {
+     "type": "array",
+     "description": "the detections a tightened or remainder region stands in the place of, as they came in; a later run on this file starts from them. Empty where the detected box is still there (a parent)",
+     "items": {
+      "type": "object",
+      "description": "",
+      "properties": {
+       "index": {
+        "type": "integer",
+        "description": "position among the detector's annotations",
+        "minimum": 0
+       },
+       "annotation": {
+        "type": "object",
+        "description": "the annotation"
+       }
+      },
+      "required": [
+       "index",
+       "annotation"
+      ],
+      "additionalProperties": false
+     }
     }
    },
    "required": [
@@ -418,8 +515,11 @@
    "properties": {
     "schema": {
      "type": "string",
-     "description": "version of this schema",
-     "const": "1.1.0"
+     "description": "version of this schema: 1.1.0 where no box was tightened (nothing in such a file is new in 1.2.0)",
+     "enum": [
+      "1.1.0",
+      "1.2.0"
+     ]
     },
     "tool": {
      "type": "string",

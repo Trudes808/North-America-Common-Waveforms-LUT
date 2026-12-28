@@ -22,6 +22,7 @@ import numpy as np
 from ...core.backend import to_host, xp_of
 from ...core.dsp import fm_sync, hdlc
 from ...core.events import span_event
+from ...core.extent import BURST, STANDARD, Extent
 from ..base import LOG10_2, Verifier, log10_ball
 
 WAVEFORM_ID = "ais"
@@ -105,6 +106,8 @@ class AisVerifier(Verifier):
                    "does not count")
     sources = ("ITU-R M.1371-5 annexes 2 and 8", "AIS-catcher")
     evidence_form = "events"
+    extent = Extent(STANDARD, 10e3, "GMSK at 9600 bit/s, BT 0.4 (ITU-R M.1371-5 annex 2): 99 % of the power",
+                    BURST, "training sequence to end flag (M.1371-5 annex 2); the ramps, 8 bits at each end, are outside")
     occupied_hz = OCCUPIED_HZ
     rows_native = True
     row_bytes_factor = 20.0            # 10.6 measured, 20 rows

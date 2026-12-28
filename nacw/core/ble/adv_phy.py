@@ -485,10 +485,14 @@ PDU_OFFSETS = (0, -1, 1)                # bit phases a hit's PDU is checked at (
 def pdu_events(fe: FskFront, hits: list[dict], fc: float, kind: str = "PDU") -> list:
     """Joint-form events (phase 6B round 2, stage3_demod.base.joint_from) of the PDUs whose CRC-24 passed at these hits:
     the check (24 bits, at one of len(PDU_OFFSETS) bit phases) on the packet the verifier located, with the hit's sync
-    term HIT_LOG10_P (preamble + access address, <= 2 errors, 2 patterns, per window of the search)."""
+    term HIT_LOG10_P (preamble + access address, <= 2 errors, 2 patterns, per window of the search). A hit with `octets`, the length of
+    its PDU, is placed by it (Event.emission): the energy burst around it may hold the next packet of a dense channel as well."""
     out = hit_events(fe, hits, fc, kind=kind, log10_p=HIT_LOG10_P, bits=24.0)
-    for e in out:
+    for e, h in zip(out, hits):
         e.stats["check_tries"] = len(PDU_OFFSETS)
+        if "octets" in h:
+            t0 = h["sample"] / fe.fs
+            e.emission = (t0, t0 + (len(SYNC_BITS) + 8 * h["octets"] + 24) * SPS / FS, e.f_lo, e.f_hi)
     return out
 
 

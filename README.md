@@ -61,13 +61,14 @@ no detector of its own.
 
 ```bash
 .venv/bin/nacw classify my_look.sigmf-meta --attempt-decode --report-dir out    # stages 1 to 3 on every detection
-ls out/annotated/                                                               # my_look.sigmf-meta: the labels, one annotation per detection
+ls out/annotated/                                                               # my_look.sigmf-meta: the labels, one annotation per detection or emission
 .venv/bin/nacw check-annotations out/annotated                                  # keeps to the schema? how many unknown, soft, hard?
 ```
 
 The input is not changed. Put `out/annotated/my_look.sigmf-meta` beside the samples under the recording's name to open both in a SigMF viewer, or use `--in-place`
 to have the labels written into the input. In each annotation `core:label` is the name, `nacw:label_type` says `unknown`, `soft` or `hard`, `nacw:basis` where the label comes
 from, and `nacw:source` tells the detector's boxes from the regions the tool added. All fields: [`docs/ANNOTATIONS.md`](docs/ANNOTATIONS.md).
+A detector box that is clearly too wide for what was decoded in it gives way to one box per emission, with the emission's own start, stop and band edges (phase 21T; `--no-tighten` keeps the detector's).
 Until phase 20A (2026-12-24) `classify` wrote into the input by default; a script that relied on it needs `--in-place`.
 
 Real-capture tests look for recordings under `NACW_DATA` (on the lab machine:

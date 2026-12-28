@@ -22,6 +22,7 @@ import numpy as np
 from ...core.channels import NWR_CHANNELS_HZ
 from ...core.dsp import nbfm
 from ...core.events import span_event
+from ...core.extent import FRAMES, STANDARD, Extent
 from ...core.tails import log10_binom_sf
 from ...core.types import Level
 from ..base import Verifier
@@ -111,6 +112,8 @@ class LmrAnalogNbfmVerifier(Verifier):
                    "transmission; constant envelope, deviation and a pitch that moves are conditions")
     sources = ("47 CFR 90.207, 90.209, 90.211", "docs/catalog/03_lmr_paging_amateur.yaml: lmr_analog_nbfm")
     evidence_form = "events"
+    extent = Extent(STANDARD, 11e3, "emission designator 11K0F3E (47 CFR 90.207, 90.209): Carson, 2 x (2.5 + 3.0) kHz",
+                    FRAMES, "the keyed carrier, measured to 5 ms", keyed=True)
     occupied_hz = OCCUPIED_HZ
     rows_native = True
     row_bytes_factor = 12.0            # 3.6 measured, 20 rows of one or two transmissions; more with many short ones

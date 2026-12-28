@@ -46,6 +46,7 @@ from ...core.dsp import fsk_rows as fr
 from ...core.dsp.fsk import FskFront, n_windows, phases_soft
 from ...core.dsp.paging_fe import bit_rate_from_crossings, find_sync_bank, merge_bank_hits, paging_front_end, soft_at, whole_record
 from ...core.events import span_event
+from ...core.extent import NOT_STATED, STANDARD, Extent
 from ..base import VERIFY_MAX_LOG10_PFA, Verifier, log10_pattern_p
 
 WAVEFORM_ID = "pocsag"
@@ -263,6 +264,7 @@ class PocsagVerifier(fr.DeviceRows, Verifier):
     sources = ("ITU-R M.584-2 Annex 1", "multimon-ng pocsag.c (4b396ad)")
 
     evidence_form = "events"            # one event per sync codeword of a chain (its batch), grouped by chain
+    extent = Extent(STANDARD, 16e3, "emission designator 16K0F1D", NOT_STATED, "the batches are placed; the preamble before them is 576 bits or more")
 
     def bound_events(self, events, search):
         """bound_of: the best chain bound over these syncs with the whole search's windows (search["n"])."""

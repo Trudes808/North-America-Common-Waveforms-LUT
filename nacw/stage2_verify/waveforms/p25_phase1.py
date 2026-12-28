@@ -46,6 +46,7 @@ TERMLC 54, TSDU 45 bytes; status bits 70 / 71, every 72 bits).
 """
 from __future__ import annotations
 
+from ...core.extent import FRAMES, STANDARD, Extent
 from ...core.p25.frames_verify import (  # noqa: F401  the engine, under the names it had here
     CQPSK_ROLLOFF, DEV_INNER_HZ, DEV_OUTER_HZ, DIBIT_LEVEL, DISC_CUT_HZ, DU_DIBITS, FIT_OFFSETS_HZ, FIT_SPAN, FS_DIBITS, FS_SIGN, FS_SYMBOLS,
     GRID_TOL, LOG10_2, MAX_FRAME_DIBITS, MERGE_SYM, MODULATION, N_AFTER, N_NEAR, OCCUPIED_HZ, OUTER_RANGE_HZ, P25_FS, P25_RATE, P25_SPS,
@@ -77,6 +78,7 @@ class P25Phase1Verifier(Phase1Verify, Verifier):
     sources = ("TIA-102.BAAA-A 8.1, 8.2, 9.2", "op25 frame_sync_magics.h / p25_framer.cc", "MMDVMHost P25Defines.h")
 
     evidence_form = "events"            # one event per frame sync (its frame, its burst's carrier); stats for the grid
+    extent = Extent(STANDARD, 8.1e3, "emission designator 8K10F1E (C4FM, TIA-102.BAAA)", FRAMES, "frames from their sync, up to 180 ms", join_s=0.19)
     row_bytes_factor = 7.0           # measured: device memory a call holds per byte of its rows
 
     def verify_iq(self, iq, fs, fc):

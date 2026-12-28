@@ -36,7 +36,7 @@ from .core.library import DEFAULT_LIBRARY, check_manifest, load_library, load_ma
 from .core.sigmf_io import ALTERNATIVES_SEP, collect_inputs, inputs_of, regions_from_masks, regions_from_preprocessed, regions_from_sigmf, write_labels, write_recording
 from .core.tracks import build_tracks
 from .core.types import Emission, Level
-from .pipeline import cascade, grouped, lookup
+from .pipeline import cascade, grouped, lookup, tighten
 from .stage1_lut import measure as md
 from .stage1_lut import measure_batch as mb
 
@@ -67,6 +67,7 @@ def cmd_classify(a) -> int:
     report_dir.mkdir(parents=True, exist_ok=True)
     done: dict[str, list] = {}                  # capture -> its rows, and the regions the tool adds
     added: dict[str, list] = {}
+    tight: dict = {}                            # capture -> its output set (phase 21T)
     run = None
     all_rows = []
     split_rows: list[dict] = []                 # --split-wide: sub-channel rows (report only, never written into annotations)
@@ -79,7 +80,8 @@ def cmd_classify(a) -> int:
         with mb.engine(a.measure), stage_engine.engine(a.stages), grouped.ladder(a.ladder):
             run = run or annotation.run_info(cascade.VERSION, library, {
                 "measure": mb.current_engine(), "stages": stage_engine.current_engine(), "ladder": grouped.current_ladder(),
-                "arrays": mb.extract_backend() or "numpy"}, label_options(a))
+                "arrays": mb.extract_backend() or "numpy"}, label_options(a),
+                annotation.SCHEMA_BOXES if a.no_tighten or a.in_place else annotation.SCHEMA_VERSION)
             tracks, rows, sdws, band = cascade.run_capture(stem, cap, library, a.margin, not a.no_measure, a.max_tracks, a.quiet, a.attempt_decode,
                                                            a.max_decode_tracks, band_evidence=a.band_evidence,
                                                            box_estimates=not a.no_box_estimates, emitters=not a.no_emitters,
@@ -92,6 +94,8 @@ def cmd_classify(a) -> int:
                 ctx = (cap.get("box_stats") or {}).get("_ctx") or {}
                 split_rows.extend(split_capture(stem, cap, tracks, rows, library, a.margin, a.attempt_decode, pool=ctx.get("pool")))
                 cascade.relabel_boxes(stem, cap, tracks, rows, a.quiet)                # the parents' boxes, with the sub-channels pooled
+            if not a.no_tighten:
+                tight[stem] = tighten.of_capture(cap, rows, a.tighten_level)
         added[stem] = [] if a.no_added_regions else (
             [annotation.emitter_annotation(e, f"E{k}", cap) for k, e in enumerate(cap.get("emitters") or []) if e.level >= Level.CANDIDATE]
             + [annotation.split_annotation(r, cap) for r in split_rows[n_split:] if r["level"] != "detected"])
@@ -102,9 +106,11 @@ def cmd_classify(a) -> int:
     n_written, where = 0, ""
     if out_dir is not None:
         out_dir.mkdir(parents=True, exist_ok=True)
-        n_written = sum(write_recording(out_dir / f"{stem}.sigmf-meta", caps[stem], rows, cascade.annotate, run, added[stem]) for stem, rows in done.items())
+        n_written = sum(write_recording(out_dir / f"{stem}.sigmf-meta", caps[stem], rows, cascade.annotate, run, added[stem], tight.get(stem)) for stem, rows in done.items())
         where = str(out_dir)
     elif a.in_place:
+        if any(t.stats.get("replaced") for t in tight.values()):
+            print("note: --in-place keeps the detector's boxes, which are the input's own; without it the labelled metadata has the tight ones (lut_tight.csv lists them)", file=sys.stderr)
         made = [stem for stem in done if caps[stem]["detections"].startswith("masks:")]
         n_written = sum(write_recording(caps[stem]["meta"], caps[stem], done[stem], cascade.annotate, run, added[stem]) for stem in made)
         rest = [r for stem, rows in done.items() if stem not in made for r in rows]
@@ -125,6 +131,12 @@ def cmd_classify(a) -> int:
         w = csv.DictWriter(f, fieldnames=list(box_rows[0]) if box_rows else ["capture"], extrasaction="ignore")
         w.writeheader()
         w.writerows(box_rows)
+    if tight:                                                              # phase 21T: the boxes that go out, children in the place of what was too wide
+        t_rows = [p.row(stem) for stem, t in tight.items() for p in t.pieces]
+        with open(report_dir / "lut_tight.csv", "w", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=list(t_rows[0]) if t_rows else ["capture"])
+            w.writeheader()
+            w.writerows(t_rows)
     em_rows = [e.row(stem, k, cap.get("tracks_", [])) for stem, cap in caps.items() for k, e in enumerate(cap.get("emitters") or [])]
     if em_rows:                                                            # phase 10W: what the boxes hold, channel by channel
         with open(report_dir / "lut_emitters.csv", "w", newline="") as f:
@@ -146,6 +158,8 @@ def cmd_classify(a) -> int:
                           if cap.get("box_stats") is not None},
             "measured": sum(1 for r in all_rows if r.get("sdw_measured")), "annotations_written": n_written, "written_to": where,
             "regions_added": Counter(x["nacw:source"] for xs in added.values() for x in xs) if where else {}, "seconds": round(time.time() - t_all, 1),
+            **({"tight": {stem: {**t.stats, "strips_db": {k: [round(float(q), 1) for q in np.percentile(v, [0, 10, 50, 90, 100])] for k, v in t.strips_db.items() if v}}
+                          for stem, t in tight.items()}} if tight else {}),
             **({"split_children": len(split_rows), "split_labelled": Counter(r["level"] for r in split_rows)} if a.split_wide else {})}
     (report_dir / "lut_summary.json").write_text(json.dumps(summ, indent=1) + "\n")
     if not a.quiet:
@@ -160,7 +174,8 @@ def label_options(a) -> dict:
     return {"masks": a.masks or "", "cols": a.cols or 0, "measured": not a.no_measure, "margin": a.margin, "max_tracks": a.max_tracks, "attempt_decode": a.attempt_decode,
             "max_decode_tracks": a.max_decode_tracks, "band_evidence": a.band_evidence, "box_estimates": not a.no_box_estimates,
             "emitters": not a.no_emitters, "whole_recording": not a.first_part_only, "artefacts": not a.no_artefacts,
-            "receiver_profile": "default" if a.receiver_profile is None else "none" if a.receiver_profile == "none" else "given", "split_wide": a.split_wide}
+            "receiver_profile": "default" if a.receiver_profile is None else "none" if a.receiver_profile == "none" else "given", "split_wide": a.split_wide,
+            **({} if a.no_tighten or a.in_place else {"tighten": a.tighten_level})}
 
 
 def add_classify(sub) -> None:
@@ -183,6 +198,11 @@ def add_classify(sub) -> None:
                          "input is not changed. docs/ANNOTATIONS.md says what is in it")
     ap.add_argument("--no-added-regions", action="store_true",
                     help="label the detector's boxes only: no annotations of the tool's own for the emitters (and --split-wide children) found inside them")
+    ap.add_argument("--no-tighten", action="store_true",
+                    help="write the detector's boxes as they came. By default a box that is clearly too wide for what was found in it gives way to one box per emission, with the emission's own start, stop and band "
+                         "edges (pipeline.tighten; lut_tight.csv, docs/ANNOTATIONS.md); lut_boxes.csv lists the detector's boxes either way")
+    ap.add_argument("--tighten-level", choices=tuple(tighten.LEVELS), default="confirmed",
+                    help="the least an emission must have reached for a box to be tightened to it: confirmed (a decode passed its check; the default) or verified (its signature was found)")
     ap.add_argument("--margin", type=float, default=0.10)
     ap.add_argument("--max-tracks", type=int, default=600, help="measure at most this many tracks per capture")
     ap.add_argument("--report-dir", default=None)
@@ -258,7 +278,7 @@ def cmd_lookup(a) -> int:
     n_written = 0
     if can_write and not a.no_write:
         n_written = write_labels(all_rows, inp if inp.is_dir() else None, lookup.annotate_v1, exact_key_first=True,
-                                 run=annotation.run_info(lookup.VERSION, m, {}, {"margin": a.margin, "iq_features": not a.no_iq}))
+                                 run=annotation.run_info(lookup.VERSION, m, {}, {"margin": a.margin, "iq_features": not a.no_iq}, annotation.SCHEMA_BOXES))
     fields = [k for k in all_rows[0].keys() if not k.startswith("_")] if all_rows else ["capture"]
     with open(report_dir / "lookup_regions.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")

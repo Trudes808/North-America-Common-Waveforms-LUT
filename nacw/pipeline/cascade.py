@@ -659,6 +659,7 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
         cap["copies_seconds"] = round(time.time() - t2, 3)
     cap["emitters"], cap["receiver_profile"], cap["copies"] = found, receiver_profile, copies
     if capiq is not None:
+        cap["source"] = capiq
         cap["n_total"], cap["analysed_s"] = int(capiq.n_total), capiq.n / capiq.rate
     cap["box_stats"] = add_box_labels(stem, tracks, rows, pool, obs, s1_conf, band_evidence, quiet, box_estimates, found, spectrum,
                                       capiq if (attempt_decode and artefacts and not band_evidence) else None, library, cap)
@@ -808,7 +809,7 @@ def add_box_labels(stem: str, tracks: list, rows: list[dict], pool, obs, s1_conf
     from .boxes import HOW_INHERIT, BoxLabel, event_coverage, label_boxes, track_counts, written
     t0 = time.time()
     cap_ctx = {"pool": pool, "obs": obs, "s1_conf": s1_conf, "band_evidence": band_evidence, "estimates": estimates,
-               "emitters": emitters, "spectrum": spectrum, "iq": iq, "library": library}
+               "emitters": emitters, "spectrum": spectrum, "iq": iq, "library": library, "source": (cap or {}).get("source")}
     copies = (cap or {}).get("copies")
     if copies:
         pool = copies.clean(pool)
