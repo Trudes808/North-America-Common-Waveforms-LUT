@@ -3,6 +3,8 @@
 Branch `integ-2026-12-27`, from `wave3h-ism2g4` `47ca517`. NumPy engine only; nothing here ran on the device. Resume: the last row of "Merges" is the last branch done.
 The reviewer added `burst-gnss-more` (after `burst-gps-l1`) to the order while this ran.
 
+`main` moved to `41b92a3` meanwhile (phase 21T merged; one report section more than this branch's base, no code): merged as `9a34200` after the last branch, no conflict, so that this tree descends from the pushed `main`.
+
 ## Expected conflicts (dry runs against `47ca517`, before the first merge)
 
 | branch | head | files that conflict |
