@@ -1,0 +1,155 @@
+"""Waveforms the live loop looks for beside its boxes (docs/dev/reports/2026-12-26_wave3h_ism2g4.md, "Live loop: what the new ids cost and the repair").
+
+The rule: until a waveform outside `WAITED` is verified on one of the channels a box can mean, the loop treats that box as if no record named the waveform.
+
+What the loop does with a box hangs on the list of waveforms the box admits: whether an entry explains it, how long it waits, whether it is measured and when, which box an entry counts
+next, and through that count which channels are asked for again. One id more on that list changes all of it, on the air or not: on a recording that holds none of wave 3H's three ids, three
+confirmed Bluetooth channels were lost because the search that had found them was never asked for. So an id is on the list only by name:
+
+  * `WAITED`: the waveforms boxes wait for. What the loop finds was measured with these. A waveform the band's own search looks for (live_emitters.EMIT) is not a box's business either way.
+  * Any other id a record lists under `waveforms:` is looked for beside the boxes. `split` takes it out of the records the loop works with; every box of a recording asks for the channels it could
+    mean of it (`_aside`: the look-up on the box alone, over those records only); the searches are those of pipeline.intake (`_sweep`), in a queue of their own, with `LiveConfig.beside_share`
+    of the budget and what is left when nothing else is due. Nothing waits for them and they answer for nothing.
+  * Once one of them is verified on a channel, it is there like any other: the boxes that hold its packets are its boxes, and a box that could mean that channel admits it (`_with_found`).
+  * A snippet holds its own packet only: nothing can be searched beside it, and its ladder tries every waveform of its records (`_library_of`).
+
+A record's `coexist:` waveforms are not concerned: they are probed on entries that settled, each into an entry of its own (scheduler._sibling)."""
+from __future__ import annotations
+
+import math
+from collections import deque
+
+from ..core import registry
+from ..core.types import Emission, Level
+from .live_emitters import EMIT
+
+WAITED = frozenset("""acars_vhf air_band_voice ais aprs_ax25_1200 atsc3_tv atsc_tv bluetooth_classic bluetooth_le bluetooth_le_data dect dme dmr dstar eas_same_afsk flex fm_broadcast hd_radio_fm
+ieee802154_oqpsk ism900_fhss_beacon_a itron_ert landis_gyr_gridstream_900 lmr_analog_nbfm lora_us915 lte_downlink lte_m lte_ul mdc1200 mode_s_adsb_1090 nbiot noaa_weather_radio nr_fr1_dl nr_ul
+nxdn p25_phase1 p25_phase1_lsm p25_phase2_tdma_outbound pocsag ssr_interrogation_1030 ssr_mode_ac_reply_1090 uat_978 uat_978_ground_uplink uhf_rfid_gen2_reader_900 vdl2_136975 wifi_80211b_dsss
+wifi_eht_80211be wifi_he_80211ax wifi_ofdm_80211ag wifi_vht_80211ac wisun_sun_fsk_900 ysf_c4fm zwave_908""".split())
+MIN_CONF = 0.2                     # the look-up's least score for a record to be tried (scheduler.ladder_waveforms)
+
+
+def is_beside(w: str, waited=()) -> bool:
+    return w not in WAITED and w not in waited and w not in EMIT and registry.verifier(w) is not None
+
+
+def split(library: dict, waited=()) -> tuple[dict, dict]:
+    """`waited`: waveforms boxes wait for besides `WAITED` (a configuration's own `sweep_waveforms`). Returns (the library without the waveforms looked for beside the boxes, {such a waveform: its records as they are})."""
+    beside: dict = {}
+    entries = []
+    for e in library.get("entries", []):
+        ws = [w for w in e.get("waveforms") or [] if is_beside(w, waited)]
+        if ws and e.get("kind") != "cross_track":
+            for w in ws:
+                beside.setdefault(w, []).append(e)
+            e = {k: v for k, v in e.items() if k != "waveforms"} | ({"waveforms": left} if (left := [w for w in e["waveforms"] if w not in ws]) else {})
+        entries.append(e)
+    return (dict(library, entries=entries), beside) if beside else (library, {})
+
+
+class LiveBeside:
+    """The part of LiveClassifier that looks for these waveforms (mixed into it; see the module docstring)."""
+
+    def _init_beside(self) -> None:
+        self._asides: dict[tuple, object] = {}             # box geometry -> its sighting over the beside records
+        self._aside_libs: dict[tuple, dict | None] = {}    # tuned band -> those of them whose bands it touches
+        self._beside_due: deque | None = None              # the channels due, best first; None: to be listed
+        self._no_aside = None
+
+    def _library_of(self, d) -> dict:
+        """The records a measurement of this detection is matched with."""
+        return self.library if not self._beside or self._sweepable(d) else self._whole
+
+    def _swept(self, w: str) -> bool:
+        """Is this waveform searched for by channel?"""
+        return w in self.cfg.sweep_waveforms or w in self._beside
+
+    # ------------------------------------------------------------------ what a box asks for
+    def _aside(self, d):
+        """The sighting (Intake.sight) of a box over the beside records alone: which of their waveforms it could be, on which channels."""
+        from . import scheduler as S
+        from .intake import Sighting, _Rate
+        if self._no_aside is None:
+            self._no_aside = Sighting()
+        rate, fcc = d.rate or getattr(d.source, "rate", 0.0), d.fc_cap or getattr(d.source, "fc", 0.0)
+        band = (rate, fcc)
+        if band not in self._aside_libs:
+            lo, hi = fcc - 0.5 * rate, fcc + 0.5 * rate
+            recs = list({id(e): e for es in self._beside.values() for e in es if any(a <= hi and b >= lo for a, b in e.get("freq_ranges_hz", [(-math.inf, math.inf)]))}.values())
+            self._aside_libs[band] = dict(self._whole, entries=recs) if recs else None
+        lib = self._aside_libs[band]
+        if lib is None:
+            return self._no_aside
+        q, key = self._box_key(d)
+        s = self._asides.get(key)
+        if s is None:
+            if len(self._asides) > 20000:
+                self._asides.clear()
+            s = self._asides[key] = Sighting()
+            em = Emission(source=_Rate(rate, fcc), f_lo=d.f_lo, f_hi=d.f_hi)
+            for m in S.decide_v2(self._box_track(d, 2.0 ** (0.5 * q)), {}, {}, lib, self.cfg.margin)[1]:
+                for w in m.entry.get("waveforms") or [] if m.conf >= MIN_CONF else ():
+                    if w not in self._beside or w in s.records:      # (the best record first)
+                        continue
+                    ver = registry.verifier(w)
+                    room = 0.49 * rate - 0.5 * ver.bandwidth_hz      # how far from the look's centre its cut may lie
+                    fs = [float(f) for f in ver.centres(em)] if room >= 0 else []
+                    if not S._channelized(ver):            # no channel of its own: the cut is moved into the look
+                        fs = [min(max(f, fcc - room), fcc + room) for f in fs]
+                    keys = [(w, f) for f in fs if abs(f - fcc) <= room]
+                    if keys:
+                        s.waveforms.append(w)
+                        s.keys += keys
+                        s.score[w], s.records[w] = float(m.conf), m.entry
+                        s.burst_max[w] = (m.entry.get("burst_s") or {}).get("max")
+        return s
+
+    def _beside_ask(self, d) -> None:
+        """Every box asks: which boxes were counted, and to what entry, plays no part."""
+        from .intake import _note
+        for w, f in self._aside(d).keys:
+            _note(self._channel(w, f), d, self.now, self.cfg.iq_horizon_s)
+            self._beside_due = None
+
+    def _with_found(self, d, s):
+        """The sighting of a box with the beside waveforms that are held on a channel it could mean; `s` itself when there is none."""
+        if not self._beside:
+            return s
+        a = self._aside(d)                                 # (a remembered box has no samples any more: live_names)
+        keys = [(w, f) for w, f in a.keys if (c := self._channel(w, f)).level >= Level.VERIFIED or c.last is None and self._holder(w, f) is not None]      # (snippets ask for no search)
+        if not keys:
+            return s
+        from .intake import Sighting
+        ws = list(dict.fromkeys(w for w, _ in keys))
+        pick = lambda x: {w: x[w] for w in ws if w in x}                                                                                # noqa: E731
+        return Sighting([*s.waveforms, *ws], [*s.keys, *keys], {**s.score, **pick(a.score)}, {**s.records, **pick(a.records)}, s.named, {**s.burst_max, **pick(a.burst_max)})
+
+    def _beside_windows(self, w: str, ws: tuple) -> tuple:
+        """The windows of its searches: none shorter than its verifier needs, and none twice."""
+        least = 1.5 * float(getattr(registry.verifier(w), "min_duration_s", 0.0) or 0.0)
+        return ws if ws[0] >= least else (least, *(x for x in ws if x >= 1.5 * least))
+
+    # ------------------------------------------------------------------ the queue
+    def _beside_next(self) -> list[tuple]:
+        """The channels of one waveform that are due, the most promising waveform first ([]: nothing is)."""
+        if not self._beside:
+            return []
+        if self._beside_due is None:
+            self._beside_due = deque(x[-1] for x in sorted(self._sweep_items(beside=True), key=lambda x: (x[0], x[1])))
+        due = self._beside_due
+        return [k for k in due if k[0] == due[0][0]][: self.cfg.sweep_group_max] if due else []
+
+    def _beside_work(self, keys: list[tuple], credit: float) -> tuple[str, int]:
+        """Search as many of these channels as the credit pays for, and at least one. Returns (waveform, channels searched)."""
+        group, tot = [], 0.0
+        for k in keys:
+            tot += self._estimate(("sweep", k))
+            if group and tot > credit:
+                break
+            group.append(k)
+        self._beside_due = None
+        return keys[0][0], self._sweep(group)
+
+
+__all__ = ["LiveBeside", "WAITED", "is_beside", "split"]

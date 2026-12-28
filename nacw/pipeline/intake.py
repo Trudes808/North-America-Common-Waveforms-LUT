@@ -17,6 +17,8 @@ the records' bands and rasters: the look-up without a descriptor) already named 
     verified ones its geometry fits as well as any (within the look-up's own margin); if none verified it is measured.
   * `known`: the same question at the gate for a box shape no entry was seen with. Nothing new about the spot: explained,
     counted, no entry. A waveform the box admits that has not been searched for there: something new, a sweep.
+  * A waveform no box waits for (pipeline.beside: every id that is not named there) is none a box admits, here or below,
+    until it is found on one of the box's channels: its channels are searched beside all this.
   * A box that names no waveform any stage could test can gain a descriptor from a measurement, at best a candidate
     label: it is measured last (`low`), in bulk, when nothing else is due.
 
@@ -125,8 +127,7 @@ class Intake:
         """The look-up on the detector box alone. Remembered per box geometry: its edges, and its duration in steps of a factor
         1.41 (the look-up is made at the step's middle), which is finer than the records' burst limits and coarse enough
         that boxes repeat (60 us for a new geometry, 2 us for a remembered one)."""
-        q = round(2.0 * math.log2(max(d.dur, 1e-6)))
-        key = (round(d.f_lo), round(d.f_hi), q, d.bin_hz, d.rate, d.fc_cap, d.look)
+        q, key = self._box_key(d)
         s = self._sights.get(key)
         if s is None:
             if len(self._sights) > 20000:
@@ -134,12 +135,24 @@ class Intake:
             s = self._sights[key] = self._sight(d, 2.0 ** (0.5 * q))
         return s
 
-    def _sight(self, d, dur: float) -> Sighting:
-        from . import scheduler as S                       # decide_v2 is looked up there (the tests replace it there)
+    @staticmethod
+    def _box_key(d) -> tuple:
+        """(the step of its duration, a key of all the look-up on the box alone depends on)."""
+        q = round(2.0 * math.log2(max(d.dur, 1e-6)))
+        return q, (round(d.f_lo), round(d.f_hi), q, d.bin_hz, d.rate, d.fc_cap, d.look)
+
+    @staticmethod
+    def _box_track(d, dur: float) -> Track:
         rate, fcc = d.rate or getattr(d.source, "rate", 0.0), d.fc_cap or getattr(d.source, "fc", 0.0)
         t = Track(0, [Region(d.look, d.f_lo, d.f_hi, 0.0, dur, 0, rate, fcc, d.bin_hz, d.row_s or dur, d.frame_s or max(dur, 1e-6))])
         t.core = list(t.regions)
         _track_stats(t, 1)
+        return t
+
+    def _sight(self, d, dur: float) -> Sighting:
+        from . import scheduler as S                       # decide_v2 is looked up there (the tests replace it there)
+        rate, fcc = d.rate or getattr(d.source, "rate", 0.0), d.fc_cap or getattr(d.source, "fc", 0.0)
+        t = self._box_track(d, dur)
         dn = self._ladder_view(S.decide_v2(t, {}, {}, self._band_lib(d), self.cfg.margin))
         out = Sighting(S.ladder_waveforms(t, dn[0], dn[1], rate, 99), named=[m.entry["label"] for m in dn[1] if m.conf >= 0.2])
         em, drop = Emission(source=_Rate(rate, fcc), f_lo=d.f_lo, f_hi=d.f_hi), set()
@@ -196,7 +209,7 @@ class Intake:
         a fragment of the packet channel it lies in: inside the nominal width of a held channel, or of adjacent held
         channels together (one detector bin of slack), at least channel_min_frac of a channel wide, no longer than its
         longest burst. Not inside a channel wide enough to hold other emitters' (Wi-Fi)."""
-        s = s or self.sight(d)
+        s = self._with_found(d, s or self.sight(d))
         if s.waveforms:
             if len({w for w, _ in s.keys}) < len(set(s.waveforms)):
                 return [], "admits a waveform that is not swept"
@@ -215,7 +228,7 @@ class Intake:
         out, spans = [], []
         slack = self.ledger.tol.channel_slack_bins * d.bin_hz
         for e in self.ledger.overlap(d.f_lo - slack, d.f_hi + slack, ("settled", "pending")):
-            if e.level < Level.VERIFIED or e.waveform_id not in self.cfg.sweep_waveforms or e.kind == "sibling" or _wide(e.waveform_id):
+            if e.level < Level.VERIFIED or not self._swept(e.waveform_id) or e.kind == "sibling" or _wide(e.waveform_id):
                 continue
             rec = self._records.get(e.library_entry) or {}
             w = float((rec.get("bandwidth_hz") or {}).get("nominal") or 0.0)
@@ -353,7 +366,8 @@ class Intake:
 
     def _windows_of(self, w: str) -> tuple:
         bw = float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 0.0)
-        return self.cfg.sweep_windows_wide_s if bw >= 5e6 else self.cfg.sweep_windows_narrow_s if 0 < bw < 100e3 else self.cfg.sweep_windows_s
+        ws = self.cfg.sweep_windows_wide_s if bw >= 5e6 else self.cfg.sweep_windows_narrow_s if 0 < bw < 100e3 else self.cfg.sweep_windows_s
+        return self._beside_windows(w, ws) if w in self._beside else ws
 
     def _more_windows(self, c: Channel, dur: float) -> bool:
         """Another search of this channel would present clearly more signal than the longest so far, and is worth it: a waveform
@@ -380,13 +394,15 @@ class Intake:
             return self._check_s() > self.cfg.check_min_share * self._budget_total
         return self._top_sweep >= 0.5 / max(self.cost.stage1_entry_s, 1e-3)
 
-    def _sweep_items(self) -> list[tuple]:
+    def _sweep_items(self, beside: bool = False) -> list[tuple]:
         """[(queue class, -score, "sweep", channel key)] of the channels due: something waits there, or a box admits a
         waveform never searched for, and the next window's signal exists. Scored as attempts are (V x P / C): V 1 for a
-        channel no entry labels, 0.5 for one more waveform on a labelled one, weighted by how often it is seen."""
+        channel no entry labels, 0.5 for one more waveform on a labelled one, weighted by how often it is seen. `beside`: those of the waveforms no box waits for (pipeline.beside), which are a queue of their own."""
         out = []
         held = sorted(c.fc for c in self._chan.values() if c.level >= Level.VERIFIED)
         for key, c in self._chan.items():
+            if (c.waveform in self._beside) != beside:
+                continue
             c.waiting = {i for i in c.waiting if i in self.ledger.entries and self.ledger.entries[i].state == "pending"}
             if c.last is None or not self._sweep_rested(c):
                 continue
@@ -408,7 +424,8 @@ class Intake:
             s = v * p / max(self.cost.sweep_cost(c.waveform, win[2] - win[1]), 1e-4)
             again = c.n > 0 and not c.waiting              # a longer look that no box waits for: behind the coexisting waveforms
             out.append((3 if refresh else 2 if kids else 1.1 if again else 0, -s, "sweep", key))
-        self._top_sweep = max((-x[1] for x in out if x[0] == 0), default=0.0)
+        if not beside:
+            self._top_sweep = max((-x[1] for x in out if x[0] == 0), default=0.0)
         return out
 
     @staticmethod
@@ -590,7 +607,10 @@ class Intake:
         if tgt is None:
             tgt = self._host(c, view, packets)
         s = self._sight_of.get(tgt.eid) or (self.sight(c.last) if c.last is not None else None)
-        rec = (s.records.get(w) if s else None) or next((x for x in self.library.get("entries", []) if w in (x.get("waveforms") or [])), {})
+        if w in self._beside:
+            rec = (self._aside(c.last).records.get(w) if c.last is not None else None) or self._beside[w][0]
+        else:
+            rec = (s.records.get(w) if s else None) or next((x for x in self.library.get("entries", []) if w in (x.get("waveforms") or [])), {})
         self._records.setdefault(rec.get("id", ""), rec)
         var = d.variant if (d is not None and d.ok and d.variant) else ""
         cl = Classification(label=rec.get("label", w) + (f"/{var}" if var else ""), level=level, confidence=conf, entry_id=rec.get("id", ""), variant=var,
@@ -623,9 +643,12 @@ class Intake:
         """The entry a newly verified channel is written to: the waiting one that holds most of its packets, else the one
         nearest to it; without any, a new entry from the box that asked for the channel."""
         rows = []
-        for eid in c.waiting:
+        half, near = 0.5 * float(getattr(registry.verifier(c.waveform), "bandwidth_hz", 0.0) or 0.0), c.waiting
+        if c.waveform in self._beside:                     # no box waits for it: any that holds its packets and has no name yet
+            near = [e.eid for e in self.ledger.overlap(c.fc - half, c.fc + half, ("pending",)) if e.level < Level.CANDIDATE and self._holds(e, view, packets)]
+        for eid in near:
             e = self.ledger.entries.get(eid)
-            if e is not None and e.stage == "sighted":
+            if e is not None and (e.stage == "sighted" or near is not c.waiting and e.stage == "unmeasured"):
                 rows.append((self._holds(e, view, packets), -abs(e.params.fc_hz - c.fc) - 0.1 * e.params.bw_hz, e.detections, eid))
         if rows:
             return self.ledger.entries[max(rows)[3]]
@@ -744,7 +767,7 @@ class Intake:
             e = self.ledger.entries.get(eid)
             if e is None:
                 continue
-            if len(jobs) < most and not d.meta.get("spot_missed") and (e.waveform_id in self.cfg.sweep_waveforms or self._emitter_entry(e)) \
+            if len(jobs) < most and not d.meta.get("spot_missed") and (self._swept(e.waveform_id) or self._emitter_entry(e)) \
                     and e.level >= Level.VERIFIED and self._sweepable(d):
                 L = max(self.cfg.spot_verify_min_s, spot_window(e.waveform_id), 1.5 * float(getattr(registry.verifier(e.waveform_id), "min_duration_s", 0.0) or 0.0))
                 end = max(0.0, min(d.source.duration, self.now - d.src_t0, max(d.end - d.src_t0, L)))
@@ -799,7 +822,7 @@ class Intake:
         lo, hi, rate = source.fc - 0.45 * source.rate, source.fc + 0.45 * source.rate, _Rate(source.rate, source.fc)
         t0 = 0.0137 * source.duration                      # no window the stream will use
         seen: set = set()
-        for e in self.library.get("entries", []):
+        for e in self._whole.get("entries", []):
             band = next(((max(a, lo), min(b, hi)) for a, b in e.get("freq_ranges_hz", []) if a < hi and b > lo), None)
             if band is None or "bandwidth_hz" not in e:
                 continue
@@ -808,7 +831,7 @@ class Intake:
                 if ver is None or w in seen:
                     continue
                 seen.add(w)
-                n, half = (8, 5e3) if w in self.cfg.sweep_waveforms else (1, 0.5 * min(float(e["bandwidth_hz"].get("nominal", 0.0) or 0.0), band[1] - band[0]))
+                n, half = (8, 5e3) if self._swept(w) else (1, 0.5 * min(float(e["bandwidth_hz"].get("nominal", 0.0) or 0.0), band[1] - band[0]))
                 mids = [band[0] + (x + 0.45) / n * (band[1] - band[0]) for x in range(n)]
                 fcs = sorted({f for m in mids for f in ver.centres(Emission(source=rate, f_lo=m - half, f_hi=m + half))} | set(mids[:1])) if n > 1 else mids
                 Ls = self._windows_of(w)[:2] if n > 1 else [max(self.cfg.first_window_s, 1.5 * _min_duration([w])) * self.cfg.window_growth ** k for k in (0, 1)]

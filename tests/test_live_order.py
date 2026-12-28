@@ -294,3 +294,132 @@ def test_a_late_search_reads_the_signal_it_was_due_on(library):
     assert all(w[1:3] == at_once[1:3] for t, w in late if t < 1.0)
     gone = [(t, w) for t, w in late if t > 1.05]
     assert len(gone) > 30 and all(w[1] >= t - 1.0 - 1e-9 and w[2] - w[1] == pytest.approx(0.1) and w[2] <= t for t, w in gone)
+
+
+# ------------------------------------------------------------------------------------------------ an id more in the library (wave 3H, live loop)
+def later_ids(library) -> tuple:
+    """Every id of the records that came after the ones boxes wait for were listed, coexisting ones and those the band's own search looks for included."""
+    from nacw.pipeline.beside import WAITED
+    before = WAITED | {"ble_beacons_trackers", "wifi_awdl_apple", "wifi_direct_nan", "wifi_ht_80211n"}
+    return tuple(sorted({w for e in library["entries"] for k in ("waveforms", "coexist") for w in e.get(k) or []} - before))
+
+
+WAVE_3H = ("nordic_esb_2g4_gfsk", "bluetooth_le_ext_adv", "microwave_oven")
+
+
+def without(library, drop):
+    import copy
+    lib = copy.deepcopy(library)
+    for e in lib["entries"]:
+        for k in ("waveforms", "coexist", "coexist_rare"):
+            if e.get(k):
+                e[k] = [w for w in e[k] if w not in drop]
+    return lib
+
+
+def everywhere(library, ids):
+    """`ids` under `waveforms:` of every record that touches 2400-2483.5 MHz and has a waveform."""
+    lib = without(library, ids)
+    for e in lib["entries"]:
+        if e.get("waveforms") and any(a < 2483.5e6 and b > 2400e6 for a, b in e.get("freq_ranges_hz", [])):
+            e["waveforms"] = [*e["waveforms"], *ids]
+    return lib
+
+
+@pytest.fixture(scope="module")
+def bluetooth_only():
+    """Two piconets over the channels 2422 to 2429 MHz for a second, some channels seldom; the detector draws the boxes as wide as the packet, wider, cut, over two channels, or longer than any packet."""
+    from nacw.synth.waveforms import bluetooth_classic as br
+    rng = np.random.default_rng(0)
+    dur = 1.0
+    x = np.zeros(int(dur * FS), np.complex64)
+    n = np.arange(len(x))
+    rows, slot = [], 6
+    nets = [(0x2A96EF, 0x47, 4 * 12345), (0x51C3B7, 0x9D, 4 * 777)]
+    while (slot + 6) * br.SLOT_S < dur:
+        lap, uap, clk0 = nets[int(rng.integers(2))]
+        f = 2422e6 + 1e6 * int(rng.choice(8, p=[0.02, 0.28, 0.02, 0.3, 0.02, 0.3, 0.03, 0.03]))
+        y = br.packet_iq(lap, uap, clk0 + 2 * slot, int(rng.choice([br.TYPE_POLL, br.TYPE_DM1, br.TYPE_DH1, br.TYPE_DH3])), 1, FS, 0.32, rng)
+        a = int(slot * br.SLOT_S * FS)
+        x[a: a + len(y)] += y * np.exp(2j * np.pi * (f - FC) / FS * n[a: a + len(y)]).astype(np.complex64)
+        w, c = [(1.1e6, f), (1.1e6, f), (2.3e6, f + 0.2e6), (3.6e6, f - 0.4e6), (0.5e6, f + 0.3e6), (4.6e6, f + 0.5e6)][int(rng.integers(6))]
+        rows.append((np.floor((c - w / 2) / BIN) * BIN, np.ceil((c + w / 2) / BIN) * BIN, a / FS, len(y) / FS + (0.007 if rng.random() < 0.1 else 0.0)))
+        slot += int(rng.integers(5, 14))
+    return (x + noise(rng, len(x), 0.01 * FS / 1e6)).astype(np.complex64) / 30.0, rows
+
+
+@pytest.mark.parametrize("mode", ["frequency", "time_only"])
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_an_id_more_that_is_found_nowhere_changes_no_entry_and_no_box(library, bluetooth_only, backend, mode, monkeypatch):
+    """Bluetooth BR/EDR only. The library without wave 3H's three ids, with them, and with them in every record of the band: the same entries and the same boxes, best guesses and open ones included. (Before the repair the channel at
+    2422 MHz was not found: boxes that waited for the absent link were folded later, the count of the entry they went to was another one, and which boxes ask for a channel again hangs on that count.)"""
+    monkeypatch.setenv("NACW_BACKEND", backend)
+    fr = cut_frames(bluetooth_only[0], FS, FC, bluetooth_only[1], mode)
+
+    def said(lib):
+        lp, _ = play(lib, fr)
+        lp.changes()
+        es = lp.live.ledger.entries.values()
+        return ([(e.eid, e.waveform_id, e.level, e.label, e.channel, e.detections, e.state) for e in es], [(y.label, y.level, y.basis, y.waveform, y.contains) for y in lp.labels.values()]), lp
+    ref, _ = said(without(library, later_ids(library)))
+    assert ("bluetooth_classic", Level.CONFIRMED, 2422e6) in {(e[1], e[2], e[4] and e[4][0]) for e in ref[0]} and {e[1] for e in ref[0]} <= {"", "bluetooth_classic"}
+    for lib in (library, everywhere(library, WAVE_3H)):
+        got, lp = said(lib)
+        assert got == ref
+        assert {c.waveform for c in lp.live._chan.values() if c.n and c.waveform in lp.live._beside} >= ({"nordic_esb_2g4_gfsk"} if lib is library else set(WAVE_3H[:2]))      # looked for (an oven's 24 MHz do not fit into this band)
+
+
+@pytest.mark.parametrize("mode", ["frequency", "time_only"])
+def test_an_id_more_that_is_there_is_found_beside_and_then_names_its_boxes(library, bluetooth_only, mode, monkeypatch):
+    """The same band with a ShockBurst link at 2424 MHz: it is found and names the boxes on its channel; what lies on channels it cannot mean keeps its name."""
+    from nacw.synth.waveforms.nordic_esb_2g4_gfsk import SYNTH
+    monkeypatch.setenv("NACW_BACKEND", "numpy")
+    x, rows = bluetooth_only
+    case = SYNTH.case(np.random.default_rng(4), 30.0, 0.0, 0.0)
+    y = case.iq[:: int(round(case.fs / FS))] if case.fs > FS else case.iq
+    assert abs(case.fs / int(round(case.fs / FS)) - FS) < 1
+    y = y / np.sqrt(np.mean(np.abs(y[np.abs(y) > 0.5 * np.abs(y).max()]) ** 2)) / 30.0
+    at = int(0.05 * FS)
+    z = x.copy()
+    n = np.arange(len(y))
+    z[at: at + len(y)] += (y * np.exp(2j * np.pi * (2424e6 - FC) / FS * n)).astype(np.complex64)[: len(z) - at]
+    on = np.convolve(np.abs(y) > 0.5 / 30.0, np.ones(80), "same") > 40
+    edges = np.flatnonzero(np.diff(np.r_[0, on.astype(int), 0]))
+    link = [(np.floor(2422.9e6 / BIN) * BIN, np.ceil(2425.1e6 / BIN) * BIN, (at + a) / FS, (b - a) / FS) for a, b in zip(edges[::2], edges[1::2]) if b - a > 400]
+    assert len(link) >= 8
+
+    def said(rows, x, lib):
+        lp, _ = play(lib, cut_frames(x, FS, FC, sorted(rows, key=lambda r: r[2]), mode))
+        lp.changes()
+        return lp
+    a, b = said(rows + link, z, without(library, later_ids(library))), said(rows + link, z, library)
+    held = lambda lp: {(e.waveform_id, e.channel[0]) for e in lp.live.ledger.entries.values() if e.level == Level.CONFIRMED}                       # noqa: E731
+    assert held(b) - held(a) == {("nordic_esb_2g4_gfsk", 2424e6)} and held(a) - held(b) == set()
+    of = lambda lp: {(round(v.t0_s, 6), v.f_lo_hz, v.f_hi_hz): v for v in lp.labels.values()}                                                      # noqa: E731
+    la, lb = of(a), of(b)
+    assert la.keys() == lb.keys()
+    far = [k for k in la if k[1] > 2426.2e6]
+    assert len(far) > 30 and all((la[k].label, la[k].level) == (lb[k].label, lb[k].level) for k in far)
+    its = [v.label for k, v in lb.items() if abs(0.5 * (k[1] + k[2]) - 2424e6) < 5e4 and abs(k[2] - k[1] - 2.2e6) < 1e5]
+    assert its and np.mean(["ESB" in t for t in its]) > 0.9
+
+
+def test_which_waveforms_are_looked_for_beside_the_boxes(library):
+    """Those no list names: every id that came later, and any a record lists from now on. The records the loop works with do not list them; what a record says of coexisting waveforms stays."""
+    from nacw.pipeline import beside
+    lib, aside = beside.split(library)
+    from nacw.pipeline.live_emitters import EMIT
+    listed = {w for e in library["entries"] if e.get("kind") != "cross_track" for w in e.get("waveforms") or []}
+    assert set(aside) == listed - beside.WAITED - set(EMIT) >= {"nordic_esb_2g4_gfsk", "microwave_oven", "expresslrs_2g4", "gps_l1_ca"} and lib is not library
+    assert {w for e in lib["entries"] for w in e.get("waveforms") or []} == {w for e in library["entries"] for w in e.get("waveforms") or []} - set(aside)
+    assert [e.get("coexist") for e in lib["entries"]] == [e.get("coexist") for e in library["entries"]]
+    assert beside.split(lib) == (lib, {}) and "microwave_oven" not in beside.split(library, ("microwave_oven",))[1]
+    assert set(LiveConfig().sweep_waveforms) <= beside.WAITED and all(registry.verifier(w) is not None for w in beside.WAITED)
+    live = LiveClassifier(library)
+    assert live._windows_of("microwave_oven") == pytest.approx((0.15, 0.4)) and live._windows_of("nordic_esb_2g4_gfsk") == LiveConfig().sweep_windows_s
+    d = Detection(2423e6, 2425e6, 0.1, 3e-4, None, 0.0, bin_hz=BIN, row_s=1e-4, frame_s=0.02, look="x", rate=FS, fc_cap=FC)
+    assert live._library_of(d) is library and "nordic_esb_2g4_gfsk" not in live.sight(d).waveforms and "nordic_esb_2g4_gfsk" in live._aside(d).waveforms
+    oven = [live._aside(Detection(f - 5e6, f + 5e6, 0.1, 8e-3, None, 0.0, bin_hz=BIN, row_s=1e-4, frame_s=0.02, look="x", rate=30e6, fc_cap=2450e6)).keys for f in (2441e6, 2450e6)]
+    oven = [[k for k in ks if k[0] == "microwave_oven"] for ks in oven]
+    assert oven == [[("microwave_oven", 2447.3e6)], [("microwave_oven", 2450e6)]]      # it has no channels: its cut is moved into the look
+    assert LiveClassifier(library, config=LiveConfig(sweeps=False)).library is library

@@ -102,6 +102,8 @@ from .confidence import CANDIDATE_CONF_CAP, candidate_confidence
 from .emitters import BAND
 from .intake import Intake
 from .live_average import LiveAverage
+from .beside import LiveBeside
+from .beside import split as split_library
 from .live_basis import LiveBasis
 from .live_emitters import LiveEmitters, paid, spot_window
 from .live_guesses import LiveGuesses
@@ -250,7 +252,7 @@ class LiveConfig:
     attempt_group_max: int = 32           # ... at most this many entries per group
     sweeps: bool = True                   # phase 9L (pipeline.intake): a new box whose geometry admits a packet waveform below is not
                                           # measured: one search per channel and waveform answers for every box waiting there
-    sweep_waveforms: tuple = ("bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "ieee802154_oqpsk", "nordic_esb_2g4_gfsk", "p25_phase1", "p25_phase1_lsm", "dmr", "nxdn", "ysf_c4fm", "dstar",
+    sweep_waveforms: tuple = ("bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "ieee802154_oqpsk", "p25_phase1", "p25_phase1_lsm", "dmr", "nxdn", "ysf_c4fm", "dstar",
                               "p25_phase2_tdma_outbound",
                               "wifi_ofdm_80211ag", "wifi_80211b_dsss")
                                           # verifiers that list every packet of a channel cut, on the channels of a raster
@@ -264,6 +266,8 @@ class LiveConfig:
     sweep_group_max: int = 64             # channels per batched search ...
     sweep_max_debt_s: float = 0.3         # ... which may run this far past the credit (a batch costs a third per channel of single
                                           # searches; the debt is paid back by the next steps, an overrun)
+    beside_share: float = 0.05            # searches for waveforms no box waits for (pipeline.beside) take this share of the budget given so far before
+                                          # other work, as far as the credit pays for them, and what is left when nothing else is due
     resweep_after_s: float | None = 10.0  # a waveform searched for without success is looked for again after this many stream
                                           # seconds while boxes that admit it keep coming (lowest priority; None: never)
     le_accumulate: bool = True            # LE-data searches analyse only new signal and are judged with the channel's earlier ones
@@ -471,12 +475,15 @@ def _min_duration(waveforms: list[str]) -> float:
 
 
 # =========================================================================================== the live classifier
-class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages, LiveBasis, LiveNames, LiveTight):
+class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages, LiveBasis, LiveNames, LiveTight, LiveBeside):
     """The live loop behind one small API (module docstring)."""
 
     def __init__(self, library: dict, ledger: Ledger | None = None, config: LiveConfig | None = None, splitter=None):
-        self.library = library
         self.cfg = config or LiveConfig()
+        # what the boxes are matched with, and what is looked for beside them (pipeline.beside)
+        self._whole = library
+        self.library, self._beside = split_library(library, self.cfg.sweep_waveforms) if self.cfg.sweeps else (library, {})
+        library = self.library
         self.ledger = ledger or Ledger(stale_after_s=self.cfg.stale_after_s, expire_after_s=self.cfg.expire_after_s)
         self.cost = CostModel()
         self.grids = pilot_grids_from_manifest(library)
@@ -534,7 +541,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
                                       "sweep_named", "emit_relisted", "emit_skirt_tests", "emit_skirts",
                                       "guess_averages", "guess_batches", "guess_boxes", "copies", "copies_refused", "images_asked", "images_unasked", "guessed_copy", "guessed_line", "guessed_band", "guess_withdrawn", "guess_undone")}
         self.seconds = {"stage1": 0.0, "stage23": 0.0, "spot": 0.0, "spot_verify": 0.0, "recheck": 0.0, "split": 0.0, "children": 0.0,
-                        "siblings": 0.0, "followups": 0.0, "child_checks": 0.0, "guesses": 0.0, "gate": 0.0, "scheduling": 0.0}
+                        "siblings": 0.0, "followups": 0.0, "child_checks": 0.0, "guesses": 0.0, "beside": 0.0, "gate": 0.0, "scheduling": 0.0}
         self.sweep_s = 0.0                           # of stage23 and children: the batched channel searches (pipeline.intake)
         self.linked_s = 0.0                          # of stage23: the identity-linked searches and decodes (_linked)
         self.overrun_s = 0.0
@@ -546,6 +553,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         self.warm_up_s = 0.0
         self._budget_total = 0.0                     # seconds of budget given to step() so far (check_share)
         self._back_class = 0.0                       # queue class of the first item _backlog_items listed last
+        self._init_beside()
         self._init_intake()
         self._init_emitters()
         self._init_guesses()
@@ -621,6 +629,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             self._next_det += 1
             d.meta.setdefault("look_frame", self.look_frames.get(d.look, 0))
             self.stats["detections"] += 1
+            if self._beside and self._sweepable(d):
+                self._beside_ask(d)
             out.append(self._gate(d, hits))
         if count_frame and self.cfg.emitters and self.cfg.nr_average:
             self._avg_note(detections)
@@ -909,7 +919,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
     def idle(self) -> bool:
         """Nothing can be worked now: no intake, no attempt due, no split queued."""
         return (not self._intake_items() and not self._backlog_items() and not (self.cfg.split_wide and self._split_queue)
-                and not self._low() and self._guess_due() is None)
+                and not self._low() and self._guess_due() is None and not self._beside_next())
 
     def backlog(self) -> dict:
         """Lengths of the queues (pending entries by stage, spot checks, re-checks, splits, waiting on back-off)."""
@@ -927,6 +937,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             c = self._chan[key]
             win = self._sweep_window(c)
             return self.cost.sweep_cost(c.waveform, win[2] - win[1] if win else 0.0)
+        if kind == "beside":
+            return self._estimate(("sweep", key[0]))
         if kind == "emit":
             return self._emit_estimate(key)
         if kind == "average":
@@ -946,7 +958,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
                 return self.cost.stage1_entry_s            # this item measures a batch sized to the credit (_prefetch)
         if kind == "spot" and self._spots:
             e = self.ledger.entries.get(self._spots[0][1])
-            if e is not None and e.waveform_id in self.cfg.sweep_waveforms and self._sweepable(self._spots[0][0]):
+            if e is not None and self._swept(e.waveform_id) and self._sweepable(self._spots[0][0]):
                 return self._spot_cost                                    # the first of a batch (Intake._spot_channels)
         if kind in ("measure", "spot"):
             return self.cost.stage1_s
@@ -973,12 +985,13 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         self.stats["steps"] += 1
         self._budget_total += float(budget_s)
         self.credit = min(self.credit + float(budget_s), self.cfg.max_credit_s)
-        done = {"items": 0, "intake_s": 0.0, "backlog_s": 0.0, "split_s": 0.0, "describe_s": 0.0, "deferred": 0, "overrun": False}
+        done = {"items": 0, "intake_s": 0.0, "backlog_s": 0.0, "split_s": 0.0, "describe_s": 0.0, "beside_s": 0.0, "deferred": 0, "overrun": False}
         if len(self.ledger.entries) and self.cfg.max_pending:
             self._bound_backlog()
         intake: deque = deque()
         back: deque = deque()
         mark = time.perf_counter()
+        self._beside_due = None                          # (the signal of more channels is there now)
         while self.credit > 0:
             intake = deque(x for x in intake if self._valid(x)) or deque(self._intake_items())
             back = deque(x for x in back if self._valid(x)) or deque(self._backlog_items())
@@ -988,7 +1001,9 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             split_due = self.cfg.split_wide and self._split_queue and self.splitter is not None
             hold = self._emit_soon()                     # the first searches of a band wait for their quarter second of signal: no debt is
                                                          # made meanwhile with work that can only describe
-            if split_due and (intake or back) and self.seconds["split"] < self.cfg.split_share * self._budget_total:
+            if self.seconds["beside"] < self.cfg.beside_share * self._budget_total and (aside := self._beside_next()) and self._estimate(("sweep", aside[0])) <= self.credit:
+                q, bucket = deque([("beside", aside)]), "beside_s"
+            elif split_due and (intake or back) and self.seconds["split"] < self.cfg.split_share * self._budget_total:
                 # a split is cheap (a spectrogram of one box) and it is what finds sub-channels: it does not wait until
                 # nothing else is left (on LMR 800 at 1x it never ran), it takes up to split_share of the budget first
                 q, bucket = deque([("split", min(self._split_queue, key=self._split_queue.get))]), "split_s"
@@ -1016,6 +1031,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
                 q, bucket = deque([("guess", due)]), "describe_s"
             elif low := self._low():
                 q, bucket = deque([("describe", low[0].eid)]), "describe_s"
+            elif aside := self._beside_next():
+                q, bucket = deque([("beside", aside)]), "beside_s"
             else:
                 break
             item = q[0]
@@ -1062,6 +1079,11 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
                 self.seconds["children" if kids else "stage23"] += dt
                 self.sweep_s += dt
                 self.trace.append({"t": round(self.now, 4), "item": "sweep", "entry": item[1][0], "s": round(dt, 4), "channels": n})
+            elif item[0] == "beside":
+                w, n = self._beside_work(item[1], self.credit)
+                dt = time.perf_counter() - t0
+                self.seconds["beside"] += dt
+                self.trace.append({"t": round(self.now, 4), "item": "beside", "entry": w, "s": round(dt, 4), "channels": n})
             elif item[0] == "emit":
                 n = self._emit_work(item[1])
                 dt = time.perf_counter() - t0
@@ -1081,7 +1103,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             else:
                 self._run(item)
             dt = time.perf_counter() - t0
-            if item[0] != "attempt":                     # intake, spot checks, re-checks and splits change the queues
+            if item[0] not in ("attempt", "beside"):                     # intake, spot checks, re-checks and splits change the queues
                 intake, back = deque(), deque()
             now_ = time.perf_counter()
             self.credit -= now_ - mark                   # the item and what choosing it took
@@ -1280,7 +1302,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
             t, view, dets = self._track_of(dets)
             sdw, dt_pre = self._sdw_one(t, view, dets), 0.0
         band = self._band_stats(dets[-1].look, t, sdw, dets[-1].src_t0 + view.w0)
-        dn = decide_v2(t, sdw, band, self.library, self.cfg.margin)
+        dn = decide_v2(t, sdw, band, self._library_of(dets[-1]), self.cfg.margin)
         if pre is not None:
             self.cost.learn_decide(time.perf_counter() - t0)
         dt = time.perf_counter() - t0 + dt_pre
@@ -1698,7 +1720,8 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
     def _ladder_dn(self, e: Entry, t: Track, sdw: dict, band: dict):
         """The stage-1 decision an attempt's ladder starts from: fresh matches (the ladder edits them); an entry verified and
         waiting for more signal tries only its waveform again."""
-        dn = self._ladder_view(decide_v2(t, sdw, band, self.library, self.cfg.margin))
+        ev = self._evidence.get(e.eid)
+        dn = self._ladder_view(decide_v2(t, sdw, band, self._library_of(ev[-1]) if ev else self.library, self.cfg.margin))
         if (e.level == Level.VERIFIED and e.waveform_id and not e.alternatives
                 and any(e.waveform_id in m.entry.get("waveforms", []) for m in dn[1])):
             dn = self._only(dn, {e.waveform_id})
