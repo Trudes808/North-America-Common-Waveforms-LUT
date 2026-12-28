@@ -46,6 +46,8 @@ What it can tell apart
     constant-amplitude tones) are excused from the level tests when they are found.
   * What comes back with a period (2026-12-28: 37 of 1600 trains of equal frames, repeated noise and stepped carriers verified): the pairs of the envelope test are the same few again and again,
     so their number says nothing, and the audio of a station that speaks is never like itself after 0.2 s (audio_repeats). The 1050 Hz WAT is taken out first; SAME is excused.
+  * A carrier that is not there all the time (steadiness: the weakest 10 ms of the channel below a twentieth of the strongest): a station never stops, and what a carrier's coming on does to
+    the discriminator is a click, not speech.
   * Not NWR because it is not on an NWR channel: the centre rule tries only 162.400-162.550 MHz.
 
 What it cannot tell apart
@@ -98,6 +100,8 @@ LINE_DB_ALONE = 30.0                # a symbol-rate line this strong vetoes on i
 LINE_DB_LEVELS = 10.0               # from here the symbol-centre levels decide
 NEAR0_MAX = 0.18                    # fewer symbol-centre samples near zero than this: discrete levels
 LEVEL_Q_MIN = 0.2                   # fewer audio samples below 0.2 x p99 than this: constant-amplitude FSK audio
+STEADY = 0.05                       # weakest over strongest 10 ms of the channel's power: a station never stops (as fm_broadcast.STEADY)
+STEADY_BLOCK_S = 10e-3
 REPEAT_LAG_S = (0.2, 0.4)
 NOTCH_HZ = 25.0
 HARMONICS_MAX = 0.15                # a square wave's third is 0.11
@@ -227,6 +231,21 @@ def voice_band_ratio(fe: NwrFront):
     return to_host(row_percentiles(r.astype(xp.float32), (BAND_QUANTILE,))[0]).astype(np.float64)
 
 
+def steadiness(fe: NwrFront):
+    """(B,) host: the weakest 10 ms of the channel's power over the strongest, the filter's ends left out. A weather station is on all the time. Where the carrier is not there the discriminator
+    reads nothing of it, and the one click of its coming on is no modulation (2026-12-28: exact silence, then a dead carrier: the click alone gave the peak deviation and the loud frame; verified
+    on the device engine, refused on NumPy only because the click came out at 8 kHz there)."""
+    xp = xp_of(fe.y)
+    B, N = fe.y.shape
+    L, e = max(int(STEADY_BLOCK_S * fe.fs), 16), fe.n_taps
+    F = (N - 2 * e) // L
+    if F < 2:
+        return np.ones(B)
+    y = fe.y[:, e: e + F * L]
+    p = (y.real ** 2 + y.imag ** 2).reshape(B, F, L).mean(axis=2)
+    return to_host(p.min(axis=1) / xp.maximum(p.max(axis=1), 1e-30)).astype(np.float64)
+
+
 def audio_repeats(audio, fs: float, tone_hz: np.ndarray):
     """(repeats, harmonics), (B,) host each. repeats: the largest normalised autocorrelation of the audio at lags of 0.2 to 0.4 s (a quarter to half of a shorter window). Speech is like itself for a few pitch periods, not after 0.2 s;
     a train of equal frames, noise with a period, a carrier stepped round a few frequencies is, however long the period. `tone_hz` (B,): a warning tone found in the row, or NaN; it repeats too, so it
@@ -276,7 +295,7 @@ def search(fe: NwrFront) -> dict:
     same_pfa = np.array([log10_pattern_pfa(same.SYNC_CHECKED, same.SYNC_MAX_ERR, max(npos[b], 1), int(hits[b]), n_patterns=2)
                          if hits[b] else 0.0 for b in range(B)])
     repeats, harmonics = audio_repeats(a, fe.fs_audio, np.where(wat_ok, wat.freq_hz, np.nan))
-    return {"K": K, "k": k, "log10_env": env, "f_off": fe.f_off, "dev_p50": p50, "dev_p99": p99, "dev_p999": p999,
+    return {"K": K, "k": k, "log10_env": env, "steady": steadiness(fe), "f_off": fe.f_off, "dev_p50": p50, "dev_p99": p99, "dev_p999": p999,
             "level_q": q, "band": band, "repeats": repeats, "harmonics": harmonics, "lines": lines, "near0": near0, "wat_fill": wat_fill, "wat_hz": wat.freq_hz,
             "wat_ok": wat_ok, "wat_dur": wat.duration_s, "same_hits": hits, "same_log10_pfa": same_pfa,
             "same_ok": same_pfa <= -4.0, "_wat": wat, "_same": ss}
@@ -289,6 +308,8 @@ def decide(r: dict, i: int = 0) -> tuple[bool, list[str], list[str]]:
         ok.append(f"constant envelope in {int(r['k'][i])}/{r['K']} pairs (noise bound 10^{r['log10_env'][i]:.0f})")
     else:
         bad.append(f"envelope not constant ({int(r['k'][i])}/{r['K']} pairs agree, noise bound 10^{r['log10_env'][i]:.1f})")
+    if r["steady"][i] < STEADY:
+        bad.append(f"the carrier is not there all the time (its weakest 10 ms holds {100 * r['steady'][i]:.2g} % of the strongest)")
     dv = r["dev_p999"][i]
     (ok if DEV_RANGE_HZ[0] <= dv <= DEV_RANGE_HZ[1] else bad).append(f"peak deviation {dv:.0f} Hz")
     (ok if r["band"][i] >= BAND_DENSITY_MIN else bad).append(
