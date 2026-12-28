@@ -275,7 +275,9 @@ UNTESTED = -3.0             # the term of a match that was not tested against li
 
 
 def _noise_term(r, classes: dict) -> float:
-    return math.log10(classes[r["cls"]]) + rx.log10_gamma_tail(int(r["k"]), float(r["x"]))
+    """The class's places x the Erlang tail of the match's statistic; of a comb alone (CP-OFDM), divided by what the comb test gives on the same subcarriers in the symbols between
+    ("held", add_contrast: 1 for independent carriers)."""
+    return math.log10(classes[r["cls"]]) + rx.log10_gamma_tail(int(r["k"]), float(r["x"]) / float(r.get("held") or 1.0))
 
 
 def add_contrast(searches: list) -> None:
@@ -297,8 +299,9 @@ def add_contrast(searches: list) -> None:
             jobs.append((out.per_scs[scs][0], [(r["b"], r["s0"], r["pattern"], r["k0"], r["M"], r["comb"]) for r in rs]))
             back.append(rs)
     for rs, res in zip(back, rx.contrast_many(jobs) if jobs else []):
-        for r, (lp, r1, r2) in zip(rs, res):
+        for r, (lp, r1, r2, held) in zip(rs, res):
             r["xc"], r["r_data"], r["r_dmrs"] = lp, round(r1, 3), round(r2, 3)
+            r["held"] = round(held, 3) if r["form"].startswith("cp-ofdm") else 1.0
 
 
 VERIFY_LOG10 = -4.0         # stage2_verify.base.VERIFY_MAX_LOG10_PFA
@@ -314,7 +317,8 @@ def classes_bound(records, size: dict):
 
     Phase 17V: that is the bound for noise. A match also has to be a slot against lines that are there all the time (a
     clock, a comb): "xc" = log10 p of its contrast (add_contrast), with the places such lines were looked for,
-    `size["contrast"]` {class: N}. The match's term is the weaker of the two. A match without "xc" was not tested, as
+    `size["contrast"]` {class: N}. The match's term is the weaker of the two. "held" (2026-12-28): what the statistic of a comb alone is
+    divided by, the comb test's own figure on this signal where no DM-RS is. A match without "xc" was not tested, as
     its noise term alone does not verify; it keeps a term above that level."""
     classes = size.get("classes") or {}
     nc = size.get("contrast")
