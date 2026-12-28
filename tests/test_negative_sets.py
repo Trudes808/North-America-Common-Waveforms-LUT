@@ -176,6 +176,7 @@ HARD_FAST = [
     # GPS L1 C/A: what repeats every millisecond or stands in lines (a code does both), and its own modulation with other data
     ("gps_l1_ca", "periodic noise", 10.0, (0, 1)), ("gps_l1_ca", "spur comb", 30.0, (0, 1)), ("gps_l1_ca", "tone", 30.0, (0,)), ("gps_l1_ca", "chirp", 30.0, (0,)), ("gps_l1_ca", "QPSK", 30.0, (0,)),
     ("glonass_l1of", "periodic noise", 10.0, (0,)), ("glonass_l1of", "spur comb", 30.0, (0,)), ("glonass_l1of", "tone", 30.0, (0,)), ("glonass_l1of", "chirp", 30.0, (0,)), ("glonass_l1of", "QPSK", 30.0, (0,)),
+    ("galileo_e1_os", "periodic noise", 10.0, (0,)), ("galileo_e1_os", "spur comb", 30.0, (0,)), ("galileo_e1_os", "tone", 30.0, (0,)), ("galileo_e1_os", "chirp", 30.0, (0,)), ("galileo_e1_os", "QPSK", 30.0, (0,)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -219,7 +220,9 @@ FAMILY_FAST = [("dmr", "nxdn", (7, 28, 41, 50, 109)), ("p25_phase1", "nxdn", (81
                # GPS L1 C/A: the other direct-sequence format, both ways
                ("gps_l1_ca", "wifi_80211b_dsss", (0,)), ("wifi_80211b_dsss", "gps_l1_ca", (0,)),
                # GLONASS L1: the other navigation signal, both ways
-               ("glonass_l1of", "gps_l1_ca", (0,)), ("gps_l1_ca", "glonass_l1of", (0,))]
+               ("glonass_l1of", "gps_l1_ca", (0,)), ("gps_l1_ca", "glonass_l1of", (0,)),
+               # Galileo E1: the same carrier as GPS L1, both ways; GLONASS
+               ("galileo_e1_os", "gps_l1_ca", (0,)), ("gps_l1_ca", "galileo_e1_os", (0,)), ("galileo_e1_os", "glonass_l1of", (0,)), ("glonass_l1of", "galileo_e1_os", (0,))]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 

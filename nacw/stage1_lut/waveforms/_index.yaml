@@ -265,4 +265,5 @@ order:
   # ------------------------------------------------------------------ satellite ----------------------
   - inmarsat_l_band
   - glonass_l1
+  - galileo_e1
   - globalstar_2480

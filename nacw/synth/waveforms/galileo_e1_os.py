@@ -61,34 +61,32 @@ def page(rng, turn: int = 0, bits=None) -> np.ndarray:
     return np.concatenate([part_symbols(even), part_symbols([*odd, *crc([*even, *odd]), *map(int, SSP[turn % 3])])])
 
 
-def _wave(svid: int) -> tuple[np.ndarray, np.ndarray]:
-    """The running sums of data and pilot over one period, twelve steps a chip (CBOC, Eq. 12)."""
+@lru_cache(maxsize=64)
+def _wave(svid: int, half_hz: float) -> tuple[np.ndarray, np.ndarray]:
+    """One period of data and of pilot with their CBOC sub-carriers (Eq. 12), 24 steps a chip, only the lines within +-half_hz (what a receiver's filter leaves)."""
     a, b = np.sqrt(10 / 11), np.sqrt(1 / 11)
-    slow, fast = np.repeat([1.0, -1.0], 6), np.tile([1.0, -1.0], 6)
-    return tuple(np.concatenate([[0.0], np.cumsum((code(svid, p)[:, None] * (a * slow + s * b * fast)[None, :]).ravel())]) for p, s in (("E1B", 1), ("E1C", -1)))
+    slow, fast, out = np.repeat([1.0, -1.0], 12), np.tile(np.repeat([1.0, -1.0], 2), 6), []
+    for part, s in (("E1B", 1), ("E1C", -1)):
+        X = np.fft.fft((code(svid, part)[:, None] * (a * slow + s * b * fast)[None, :]).ravel())
+        X[np.abs(np.fft.fftfreq(len(X), 1 / len(X))) * 250.0 > half_hz] = 0
+        y = np.fft.ifft(X).real
+        out.append(np.append(y, y[0]))
+    return tuple(out)
 
 
 def satellite(svid: int, fs: float, n: int, offset: float, doppler: float, delay_s: float, symbols: np.ndarray, second: int, turn: float) -> np.ndarray:
-    data, pilot = _wave(svid)
-    out, w = np.empty(n, np.complex64), 12 * CHIP_HZ / fs
+    data, pilot = _wave(svid, 0.49 * fs)
+    out, L = np.empty(n, np.complex64), 24 * 4092
     cs = np.array([1 - 2 * int(c) for c in SECONDARY])
-    L = 12 * 4092
-    grid = np.arange(L + 1)
     for a in range(0, n, 1 << 20):
         t = np.arange(a, min(n, a + (1 << 20))) / fs
-        u = (t * (1 + doppler / CARRIER_HZ) - delay_s) * 12 * CHIP_HZ + L
-        m, m2 = np.floor(u / L).astype(int), np.floor((u + w) / L).astype(int)
-        lo, hi = u - L * m, u + w - L * m2
-
-        def comp(run, sign):
-            one = np.interp(hi, grid, run) - np.interp(lo, grid, run)                       # (both codes are balanced: a whole period adds nothing)
-            split = m2 != m
-            if split.any():
-                one[split] = sign[m[split]] * (run[-1] - np.interp(lo[split], grid, run)) + sign[m2[split]] * np.interp(hi[split], grid, run)
-            one[~split] *= sign[m[~split]]
-            return one / w
-        k = np.arange(m[-1] + 3)
-        y = comp(data, 1.0 - 2.0 * symbols[: len(k)]) - comp(pilot, cs[(k + second) % 25].astype(float))
+        u = (t * (1 + doppler / CARRIER_HZ) - delay_s) * 24 * CHIP_HZ + L
+        m = np.floor(u / L).astype(int)
+        u = u - L * m + 0.5                                        # (a step of the table stands for its middle)
+        i = np.minimum(u.astype(int), L - 1)
+        w = u - i
+        wave = lambda y: y[i - 1] + (y[i] - y[i - 1]) * w                                                              # noqa: E731
+        y = (1.0 - 2.0 * symbols[m]) * wave(data) - cs[(m + second) % 25] * wave(pilot)
         out[a: a + len(t)] = y * np.sqrt(0.5) * np.exp(2j * np.pi * (((offset + doppler) * t + turn) % 1.0))
     return out
 

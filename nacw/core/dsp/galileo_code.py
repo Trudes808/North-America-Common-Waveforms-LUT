@@ -76,48 +76,49 @@ def follow(iq, fs: float, svid: int, doppler_hz: float, phase: float, seconds: f
     xp, F = xp_of(iq), fft_of(iq)
     C = xp.conj(xp.concatenate([spectra((svid,), xp, "E1C"), spectra((svid,), xp, "E1B")]))
     k = xp.asarray(np.fft.fftfreq(PER, 1 / PER), dtype=xp.float32)
-    total = int(min(seconds, len(iq) / fs) * 1e3) // 100 * 100
     tau, f, turn, place = phase / RATE, float(doppler_hz), 0.0, None
     t0, T = tau, CODE_MS * 1e-3
-    lead = xp.exp(2j * np.pi * 250.0 * k[:, None] * xp.asarray(np.array([-0.2, 0.0, 0.2]) / CHIP_HZ, dtype=xp.float32)[None, :]).astype(xp.complex64)
+    total = int((min(seconds, len(iq) / fs) - tau) * 1e3 - 0.01) // CODE_MS * CODE_MS
+    taps = np.arange(-6, 7) * 0.05                                              # in chips: the acquisition's grid is a quarter of one, and the peak only a third of one wide
+    lead = xp.exp(2j * np.pi * 250.0 * k[:, None] * xp.asarray(taps / CHIP_HZ, dtype=xp.float32)[None, :]).astype(xp.complex64)
     out, dop, zs, done = [], [], [], 0
     while total - done >= 200:
         ms = 1000 if total - done >= 1500 else total - done
         n = ms // CODE_MS
-        a = int(round(done * 1e-3 * fs))
+        a = max(int(round((done * 1e-3 + tau) * fs)), 0)                          # every block is one code period: the next one may be turned over
         lag = a / fs - done * 1e-3
         y, r = to_rate(iq, fs, ms, a)
         m = np.arange(n)
-        for again in range(2 if place is None else 1):
+        for again in range(2 if place is None else 1):                          # the first piece twice: with the carrier and the code where they were found
             slip = f / ca.L1_HZ + (RATE / r - 1.0)
             Y = F.fft(mix(y, -f, r).reshape(n, PER), axis=-1)
             at = (tau - lag) - slip * (m + 0.5) * T
             Y = Y * xp.exp(2j * np.pi * 250.0 * (xp.asarray(at, dtype=xp.float64)[:, None] * k[None, :])).astype(xp.complex64)
-            z = to_host((Y * C[0]) @ lead)                                      # early, prompt, late of the pilot
-            if again:
-                break
+            z = to_host((Y * C[0]) @ lead)                                      # the pilot, early to late
+            e = np.mean(np.abs(z) ** 2, axis=0)
+            i = int(np.clip(e.argmax(), 1, len(taps) - 2))
+            late = (taps[i] + 0.05 * float(np.clip(0.5 * (e[i + 1] - e[i - 1]) / max(2 * e[i] - e[i + 1] - e[i - 1], 1e-30), -1, 1))) / CHIP_HZ
             N = 1 << int(math.ceil(math.log2(8 * n)))
             w = np.fft.fftfreq(N, T)
             tries = range(25) if place is None else (place,)
-            q = np.abs(np.fft.fft(np.stack([z[:, 1] * (1.0 - 2.0 * CS25[(m + o) % 25]) for o in tries]), N, axis=1)) ** 2
+            zi = z[:, i if place is None else len(taps) // 2]
+            q = np.abs(np.fft.fft(np.stack([zi * (1.0 - 2.0 * CS25[(m + o) % 25]) for o in tries]), N, axis=1)) ** 2
             if place is not None:
                 q[:, np.abs(w) > 12.0] = 0
-            i, j = np.unravel_index(int(q.argmax()), q.shape)
+            o, j = np.unravel_index(int(q.argmax()), q.shape)
             df = float(w[j])
             if place is None:
-                place, f = int(i), f + df
-        if again:
-            df, share = 0.0, float(q.max() / (n * np.sum(np.abs(z[:, 1]) ** 2) + 1e-30))
+                place, share = int(o), float(q.max() / (n * np.sum(np.abs(zi) ** 2) + 1e-30))
+                f, tau = f + df, tau + late
+                t0 = tau
         t = (m + 0.5) * T
         spin = np.exp(-2j * np.pi * (df * t + turn))
-        p = z[:, 1] * (1.0 - 2.0 * CS25[(m + place) % 25]) * spin
+        p = z[:, len(taps) // 2] * (1.0 - 2.0 * CS25[(m + place) % 25]) * spin
         b = to_host((Y * C[1]).sum(axis=1)) * spin
         out.append(b)
         zs.append(p)
         turn = (turn + (f + df) * n * T) % 1.0
-        e, _, l = np.mean(np.abs(z) ** 2, axis=0)
-        err = (math.sqrt(l) - math.sqrt(e)) / max(math.sqrt(l) + math.sqrt(e), 1e-12) * 0.8 / 3 / CHIP_HZ                 # (the peak falls three times as steeply as a plain chip's)
-        tau += float(np.clip(err, -0.1 / CHIP_HZ, 0.1 / CHIP_HZ)) - (f + df) / ca.L1_HZ * n * T
+        tau += float(np.clip(late, -0.1 / CHIP_HZ, 0.1 / CHIP_HZ)) - (f + df) / ca.L1_HZ * n * T
         f += df
         place = (place + n) % 25
         dop.append(f)
@@ -151,7 +152,7 @@ def decode_part(soft: np.ndarray) -> np.ndarray:
 
 
 def pages_of(symbols: np.ndarray) -> dict:
-    """The whole nominal pages in the symbols: {at: symbol a page part begins at, sync: the least number of its ten sync symbols that agree on average, parts, pages: [(196 bits, passed, live)]}.
+    """The whole nominal pages in the symbols: {at: symbol a page part begins at, sync: the least number of its ten sync symbols that agree on average, parts, pages: [(220 bits, passed, live)]}.
     The place is the one of the 250 where the sync patterns agree best; the CRC has no say in it. A page is an even part and the odd one behind it, told by their first bit. `live`:
     the bits say something (zeros satisfy every CRC)."""
     s = np.asarray(symbols, float)
@@ -165,8 +166,8 @@ def pages_of(symbols: np.ndarray) -> dict:
     out = []
     for a, b in zip(bits, bits[1:]):
         if a[0] == 0 and b[0] == 1 and a[1] == 0 and b[1] == 0:
-            w = np.concatenate([a, b[:82]])
-            data = np.concatenate([a[2:], b[2:58]])
+            w = np.concatenate([a, b[:106]])                                # the 196 bits the CRC is over, and its 24
+            data = np.concatenate([a[2:], b[2:82]])
             out.append((w, bool(crc_ok(w)), 10 <= int(data.sum()) <= len(data) - 10 and int((data[1:] ^ data[:-1]).sum()) >= 10))
     agree = float(np.mean([((s[i: i + 10] < 0) == SYNC).sum() for i in starts]))
     return {"at": p, "sync": agree, "parts": len(starts), "pages": out}
