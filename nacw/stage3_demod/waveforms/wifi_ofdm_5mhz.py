@@ -1,7 +1,7 @@
 """802.11 OFDM in a 5 MHz channel: the FCS of its frames, and whose they are when an address says so.
 
 Stage-3 demodulator (conventions in nacw/stage3_demod/base.py) on the front end of stage 2. 32 bits for each frame that passes its FCS and the 18 of the
-L-SIG and SERVICE checks that located it, net of log2 C(L-SIG decodes, frames) (the joint form of the base class). Returned: counts by kind of frame, the
+L-SIG and SERVICE checks that located it, net of log2 C(L-SIG decodes, frames) (the joint form of the base class); a frame sent again is one check (2026-12-28). Returned: counts by kind of frame, the
 maker when an address or an element belongs to a maker of small aircraft (nacw/core/uas/wifi_link.py), the state of the Protected bit. Not returned: addresses, network names, any octet of a body.
 """
 from __future__ import annotations
@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import time
 
+from ...core.events import copies, distinct
 from ...core.types import DemodResult, Payload
 from ...core.uas import wifi_link as wl
 from ...core.wifi import ofdm_demod, ofdm_verify, psdu
@@ -41,6 +42,7 @@ class NarrowOfdm(Demodulator):
         return ch if ch is not None else s2.VERIFIER.centres(em)
 
     def check_events(self, events, search):
+        events = distinct(events)
         bits = joint_from(events, search.get("windows", len(events)), search.get("tried", len(events)))
         return bits, bits >= CONFIRM_BITS, False
 
@@ -54,7 +56,9 @@ class NarrowOfdm(Demodulator):
         d = DemodResult(WAVEFORM_ID)
         d.n_ok, d.n_tried = len(got), sum(r.n_fcs_tried for r in res)
         d.events = s2.put_back(ofdm_verify.ppdu_events(fe, [i for i, _ in got], fc, kind="MPDU", bits=32.0, log10_p=-ofdm_verify.BITS_A[s2.GROUP] * math.log10(2)), fc)
-        d.search = {"tried": int(d.n_tried), "windows": int(ofdm_verify.format_evidence(fe, s2.GROUP)["n_lsig"]) if fe.n else 1}
+        for e, (_, m) in zip(d.events, got):
+            e.group = hash(m)                                      # tells copies apart, in memory only
+        d.search = {"tried": int(d.n_tried) - copies(d.events), "windows": int(ofdm_verify.format_evidence(fe, s2.GROUP)["n_lsig"]) if fe.n else 1}
         d.integrity_bits, d.ok, d.weak = self.check_events(d.events, d.search)
         frames = [m for _, m in got]
         d.fields = {"frames_checked": len(got), "channel_mhz": round(fc / 1e6, 1), **wl.summary(frames)}
