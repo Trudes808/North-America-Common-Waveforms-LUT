@@ -52,9 +52,8 @@ def in_spans(fe, idx: list, spans) -> list[bool]:
     if not idx or not spans:
         return [False] * len(idx)
     i = np.asarray(idx, dtype=np.int64)
-    rate = ppdu.FS * getattr(fe, "clock", 1.0)
-    t0 = np.asarray(fe.host("stf_start"))[i] / rate
-    t1 = np.asarray(fe.host("end"))[i] / rate
+    t0 = np.asarray(fe.host("stf_start"))[i] / ppdu.FS
+    t1 = np.asarray(fe.host("end"))[i] / ppdu.FS
     sp = sorted(spans)
     starts = np.array([a for a, _ in sp])
     ends = np.maximum.accumulate(np.array([b for _, b in sp]))

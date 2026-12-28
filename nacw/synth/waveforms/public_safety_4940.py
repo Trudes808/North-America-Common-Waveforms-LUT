@@ -1,10 +1,7 @@
-"""Test transmitter of public_safety_4940: clause 17 frames of random octets, 10 MHz on two neighbouring 5 MHz channels taken together (4950 MHz) or 5 MHz on the upper of the two
-(nacw.core.wifi.clocked_tx)."""
+"""Test transmitter of public_safety_4940: clause 17 frames of random octets at 10 MHz channel spacing (nacw.core.wifi.half_clock_tx)."""
 from __future__ import annotations
 
-import numpy as np
-
-from ...core.wifi import clocked_tx
+from ...core.wifi import half_clock_tx
 from ._base import Synth
 
 
@@ -19,14 +16,11 @@ class PublicSafety4940Synth(Synth):
     verify_min_snr_db = 10.0
     confirm_min_snr_db = 10.0
 
-    def frames(self, rng, clock: float | None = None):
-        x, truth = clocked_tx.case(rng, self.fs, clock)
-        if truth["width_mhz"] == 5.0:
-            x = (x * np.exp(2j * np.pi * 2.5e6 / self.fs * np.arange(len(x)))).astype(np.complex64)
-        return x, truth
+    def frames(self, rng):
+        return half_clock_tx.case(rng, self.fs)
 
     def check(self, truth, d):
-        return clocked_tx.recovered(truth, d)
+        return half_clock_tx.recovered(truth, d)
 
 
 SYNTH = PublicSafety4940Synth()

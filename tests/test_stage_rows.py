@@ -115,7 +115,7 @@ BROADCAST_V = ["eas_same_afsk", "fm_broadcast", "hd_radio_fm", "noaa_weather_rad
 BROADCAST_D = ["hd_radio_fm"]
 WIFI_FRONT_END = ["wifi_awdl_apple", "wifi_direct_nan", "wifi_eht_80211be", "wifi_he_80211ax", "wifi_ht_80211n",
                   "wifi_ofdm_80211ag", "wifi_vht_80211ac"]                     # phase 8F4: the shared OFDM front end
-WIFI_FRONT_END += ["dsrc_80211p", "public_safety_4940"]                         # 2026-12-27: the same front end at half and quarter clock
+WIFI_FRONT_END += ["dsrc_80211p", "public_safety_4940"]                         # 2026-12-27: the same front end at half clock
 NARROWBAND = ["dect", "dmr", "flex", "ieee802154_oqpsk", "itron_ert", "lora_us915", "mode_s_adsb_1090", "nxdn",
               "p25_phase1", "p25_phase2_tdma_outbound", "pocsag", "uat_978", "wisun_sun_fsk_900", "zwave_908"]                                                       # phase 8F5/6, both stages
 AVIATION = ["acars_vhf", "air_band_voice", "dme", "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "vdl2_136975"]      # wave 3D: their decode is host work on what the verifier hands over

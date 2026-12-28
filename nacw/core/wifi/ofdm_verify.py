@@ -82,21 +82,13 @@ _CACHE: list = []
 _CACHE_MAX = 4
 
 
-def clocked_front_end(x, fs: float, clock: float = 1.0) -> ppdu.Ppdus:
-    """ppdu.front_end of a PHY run at `clock` times the 20 MHz channel's clock: its samples at 20 MSps x clock are those of a 20 MHz PPDU at 20 MSps, so the whole front end
-    is the same computation on the same numbers; `Ppdus.clock` turns its times, offsets and rates into the emission's."""
-    fe = ppdu.front_end(x, fs / clock)
-    fe.clock = float(clock)
-    return fe
-
-
-def cached_front_end(iq, fs: float, clock: float = 1.0) -> ppdu.Ppdus:
+def cached_front_end(iq, fs: float) -> ppdu.Ppdus:
     """ppdu.front_end of this very array (the band cut that Emission.extract_cached shares between the
-    verifiers and demodulators of one emission), computed once per clock."""
+    verifiers and demodulators of one emission), computed once."""
     for ref, f, fe in _CACHE:
-        if ref() is iq and f == fs and fe.clock == clock:
+        if ref() is iq and f == fs:
             return fe
-    fe = clocked_front_end(iq, fs, clock)
+    fe = ppdu.front_end(iq, fs)
     try:
         _CACHE.append((weakref.ref(iq), fs, fe))
     except TypeError:                                   # an array type without weak references: no caching
@@ -143,11 +135,11 @@ def band_cut(em, fc: float, bw: float, oversample: float):
     return val[0], val[1], val[2]
 
 
-def box_spans(boxes, fc: float, t_start: float, half_hz: float = 8.3e6) -> list[tuple[float, float]]:
+def box_spans(boxes, fc: float, t_start: float) -> list[tuple[float, float]]:
     """File mode (phase 6B round 2): the time spans (s from the cut's start, merged) of the detector boxes (t0, t1,
     f_lo, f_hi; Emission.meta["boxes"]) that overlap this 20 MHz channel's occupied band by half of the narrower of the
     two: the demodulators decode every PSDU inside them (ofdm_demod.pick_in_spans), the cap applies to the rest."""
-    lo, hi = fc - half_hz, fc + half_hz
+    lo, hi = fc - OCCUPIED_HALF_HZ, fc + OCCUPIED_HALF_HZ
     out: list[list[float]] = []
     for a, b in sorted((a - t_start, b - t_start) for a, b, f0, f1 in boxes
                        if min(f1, hi) - max(f0, lo) >= 0.5 * min(f1 - f0, hi - lo) - 1e-6):
@@ -201,7 +193,7 @@ def verify_emissions(ver, ems: list, cands: list | None = None) -> list:
                 fc = st["fcs"][st["k"]]
                 st["k"] += 1
                 iq, fs, ts = band_cut(st["em"], fc, ver.bandwidth_hz, ver.oversample)
-                if iq is None or fs < getattr(ver, "min_fs", MIN_FS) or len(iq) < 256 or len(iq) < ver.min_duration_s * fs:
+                if iq is None or fs < MIN_FS or len(iq) < 256 or len(iq) < ver.min_duration_s * fs:
                     continue
                 rows.append((st, iq, fs, ts, fc))
                 if not every:
@@ -222,7 +214,7 @@ def verify_emissions(ver, ems: list, cands: list | None = None) -> list:
             r.handoff.setdefault("fc_hz", fc)
             r.handoff.setdefault("fs_hz", fs)
             if st["em"].meta.get("boxes"):                          # file mode: the detector's boxes on this channel
-                r.handoff["box_spans"] = box_spans(st["em"].meta["boxes"], fc, float(ts or 0.0), getattr(ver, "occupied_half_hz", OCCUPIED_HALF_HZ))
+                r.handoff["box_spans"] = box_spans(st["em"].meta["boxes"], fc, float(ts or 0.0))
             ver.place(r, fc, float(ts or 0.0), len(iq), fs)
             if st["done"]:
                 continue
@@ -264,25 +256,22 @@ FE_ROW_BYTES_FACTOR = 15.0       # device bytes held by a ppdu.front_end call pe
                                  # (CuPy pool peak on real cuts of the 100 MSps capture, 1-16 rows of 0.02-0.5 s: 12-15)
 
 
-def front_ends(X, fs: float, rows: list, clock: float = 1.0, bandwidth_hz: float = CUT_BANDWIDTH_HZ) -> list:
+def front_ends(X, fs: float, rows: list) -> list:
     """The shared OFDM front end of every row of a stage call (core.types.StageRow; X an (R, N) array or a sequence of
     rows), each the row's own (a one-row Ppdus). Rows whose cut was searched before are served from FRONTS (a row
     without an emission: from the array-identity cache, cached_front_end); the others go through ppdu.front_end: on the
     device engine one call over the rows of one valid length (at most MAX_BATCH_BYTES of working set, Ppdus.split), on
     the host engine each row alone (the exact reference: NumPy's FFT over several rows is not bit for bit the FFT of
-    each row alone). Rows of one cut in a call are computed once. `clock`, `bandwidth_hz`: a half- or quarter-clocked PHY
-    and the band its cuts have (core.wifi.clocked); the front end is kept per cut and clock."""
+    each row alone). Rows of one cut in a call are computed once."""
     from ..lte.rows import device_engine
     out: list = [None] * len(rows)
     todo: dict = {}
     keys = []
     for i, row in enumerate(rows):
-        ck = cut_key(row, bandwidth_hz, CUT_OVERSAMPLE)
-        if ck is not None and clock != 1.0:
-            ck = (ck[0], ck[1] + (clock,))
+        ck = cut_key(row, CUT_BANDWIDTH_HZ, CUT_OVERSAMPLE)
         keys.append(ck)
         if ck is None:
-            out[i] = cached_front_end(_valid(X[i], row), fs, clock)
+            out[i] = cached_front_end(_valid(X[i], row), fs)
             continue
         hit = FRONTS.get(*ck)
         if hit is not None:
@@ -304,11 +293,11 @@ def front_ends(X, fs: float, rows: list, clock: float = 1.0, bandwidth_hz: float
                 xp = xp_of(X[part[0]])
                 Xg = _valid(X[part[0]], rows[part[0]])[None] if len(part) == 1 else \
                     xp.stack([_valid(X[i], rows[i]) for i in part])
-                for i, fe in zip(part, clocked_front_end(Xg, fs, clock).split()):
+                for i, fe in zip(part, ppdu.front_end(Xg, fs).split()):
                     out[i] = fe
     else:
         for i in lead:
-            out[i] = clocked_front_end(_valid(X[i], rows[i]), fs, clock)
+            out[i] = ppdu.front_end(_valid(X[i], rows[i]), fs)
     for ids in todo.values():
         i0 = ids[0]
         FRONTS.put(keys[i0][0], keys[i0][1], out[i0])
@@ -430,14 +419,14 @@ def measurements(fe: ppdu.Ppdus, group: str, ev: dict) -> dict:
     if i.size == 0:
         return out
     out["snr_db_median"] = round(float(np.median(fe.host("snr_db")[i])), 1)
-    out["cfo_hz_median"] = round(float(np.median(fe.host("cfo_hz")[i])) * fe.clock)
+    out["cfo_hz_median"] = round(float(np.median(fe.host("cfo_hz")[i])))
     out["ltf_lag64_median"] = round(float(np.median(fe.host("lag64_corr")[i])), 3)
     out["ltf_compact_median"] = round(float(np.median(fe.host("compact")[i])), 3)
-    ts = fe.host("stf_start")[i] / (ppdu.FS * fe.clock)
+    ts = fe.host("stf_start")[i] / ppdu.FS
     out["first_ppdu_s"] = round(float(ts.min()), 6)
     rate = fe.hval("lsig", "rate_mbps")[i]
     if group == "non_ht":
-        out["rates_mbps"] = {int(r) if fe.clock == 1.0 else r * fe.clock: int(n) for r, n in Counter(rate.tolist()).most_common()}
+        out["rates_mbps"] = {int(r): int(n) for r, n in Counter(rate.tolist()).most_common()}
     elif group == "ht":
         h = {k: fe.hval("ht", k)[i] for k in fe.ht}
         out["mcs"] = {int(m): int(n) for m, n in Counter(h["mcs"].tolist()).most_common()}
@@ -481,7 +470,7 @@ def handoff(fe: ppdu.Ppdus, ev: dict) -> dict:
     return {"_fe": fe, "ppdus": ev["idx"], "n_class": ev["n_class"]}
 
 
-__all__ = ["CH_2G4", "CH_5G", "CH_6G", "ALL_CHANNELS", "SET_RULE", "channel_centres", "cached_front_end", "clocked_front_end",
+__all__ = ["CH_2G4", "CH_5G", "CH_6G", "ALL_CHANNELS", "SET_RULE", "channel_centres", "cached_front_end",
            "clear_cache", "band_cut", "verify_emission", "verify_emissions", "front_ends", "verify_fe", "FRONTS", "CENTRE_RULE", "MIN_BOX_HZ", "GROUPS", "BITS_A", "BITS_B", "CHECKS", "passes", "format_evidence", "log10_terms",
            "measurements", "handoff", "OCCUPIED_HALF_HZ", "ppdu_events", "search_of", "bound_events"]
 
@@ -528,12 +517,12 @@ TONES = {20e6: (57 * 312.5e3, 245 * 78.125e3), 40e6: (117 * 312.5e3, 489 * 78.12
 def ppdu_bands(fe: ppdu.Ppdus, i, fc: float) -> list:
     """Per PPDU index its (f_lo, f_hi) by the format and the bandwidth field of its SIG (phase 21T: Event.emission), (None, None) where the width or the place is not known; without
     its CFO. A legacy PPDU repeated on several channels (non-HT duplicate) does not say so: it is 16.6 MHz here."""
-    f, out, half0 = np.asarray(fe.host("fmt"))[i], [], OCCUPIED_HALF_HZ * fe.clock
+    f, out = np.asarray(fe.host("fmt"))[i], []
     said = {k: np.asarray(fe.hval(src, name))[i].astype(int) for k, src, name in (("ht", "ht", "cbw40"), ("vht", "vht", "bw"), ("he", "he", "bw"), ("mu", "he", "mu_bw"), ("eht", "usig", "bw"))
             if name in (getattr(fe, src, None) or {})}
     for j, x in enumerate(f.tolist()):
         if x in (detect.NON_HT, detect.UNKNOWN):
-            out.append((fc - half0, fc + half0))
+            out.append((fc - OCCUPIED_HALF_HZ, fc + OCCUPIED_HALF_HZ))
             continue
         code, new = 0, x not in (detect.HT_MF, detect.HT_GF, detect.VHT)
         if x in (detect.HE_TB, detect.HE_SU_OR_TB, detect.HE_MU_OR_ER_SU):             # a station's part of a triggered PPDU: not the whole of it
@@ -560,12 +549,11 @@ def ppdu_events(fe: ppdu.Ppdus, idx, fc: float, kind: str = "PPDU", bits: float 
     if not len(idx):
         return []
     i = np.asarray(idx, dtype=np.int64)
-    rate = ppdu.FS * fe.clock
-    dur = fe.n_samples / rate
-    t0 = np.clip(fe.host("stf_start")[i] / rate, 0.0, dur)
-    t1 = np.clip(fe.host("end")[i] / rate, 0.0, dur)
-    cfo = fe.host("cfo_hz")[i] * fe.clock
-    return [span_event(a, max(b, a), fc + float(c), 2 * OCCUPIED_HALF_HZ * fe.clock, kind, log10_p=log10_p, bits=float(bits),
+    dur = fe.n_samples / ppdu.FS
+    t0 = np.clip(fe.host("stf_start")[i] / ppdu.FS, 0.0, dur)
+    t1 = np.clip(fe.host("end")[i] / ppdu.FS, 0.0, dur)
+    cfo = fe.host("cfo_hz")[i]
+    return [span_event(a, max(b, a), fc + float(c), 2 * OCCUPIED_HALF_HZ, kind, log10_p=log10_p, bits=float(bits),
                        group=group, stats={"ppdu": int(j)}, emission=(a, max(b, a), *(None if x is None else x + float(c) for x in band)))
             for a, b, c, j, band in zip(t0.tolist(), t1.tolist(), cfo.tolist(), i.tolist(), ppdu_bands(fe, i, fc))]
 

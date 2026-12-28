@@ -30,7 +30,7 @@ waveforms: [dsrc_80211p]
 
 sweep: {default: false, antenna_group: high, centers_hz: [5880.0e6], rates_hz: [100.0e6]}
 
-notes: Verified on the clause 17 preamble, SIGNAL and SERVICE fields at half (and quarter) clock, confirmed on the frame check sequence. Width, rates, lengths and counts are
+notes: Verified on the clause 17 preamble, SIGNAL and SERVICE fields at half clock, confirmed on the frame check sequence. Width, rates, lengths and counts are
   reported; no address and nothing of a body, which in this band holds a vehicle's position. No synthetic scene, because one more would change the random draws of every
   synthetic capture after it.
 

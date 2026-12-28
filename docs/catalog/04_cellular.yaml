@@ -1239,7 +1239,7 @@ waveforms:
     mx: future
   channel:
     raster_khz: 10000
-    bandwidth_khz: [10000, 5000]
+    bandwidth_khz: [10000]
     notes: 'Channel number n -> fc = 5000 + 5n MHz. 10 MHz channels 172 (5860), 174 (5870), 176 (5880), 178 (5890, historical Control Channel), 180 (5900), 182 (5910), 184 (5920) (ns-3
       wifi-phy-operating-channel.cc). Combined 20 MHz channels 175 and 181 also existed in the old rules. After the 2020 First R&O only 180/182/184 (5895-5925 MHz) remained for ITS;
       from 2026-12-13 none. Note: 5850-5895 MHz is now U-NII-4 Wi-Fi (20/40/80 MHz channels 169/173/177 etc.), so OFDM seen there is Wi-Fi, not DSRC; 5895-5925 now carries C-V2X (3GPP
@@ -1353,9 +1353,8 @@ waveforms:
   notes: 'Replacement: C-V2X (3GPP LTE-V2X PC5 sidelink mode 4, later NR-V2X) in 5895-5925 MHz, 10/20/30 MHz channels (47 CFR 90.390), RSU max 33 dBm EIRP (90.391), OBU 23-33 dBm EIRP
     (95.3204); the C-V2X PHY is in the cellular lead''s record. DSRC 802.11p frames are the same Clause 17 OFDM as Wi-Fi 802.11a but with every time constant doubled; a Wi-Fi 20 MHz
     detector run at half sample rate will decode them.'
-  built: '2026-12-27: nacw dsrc_80211p (stages 1 to 3) at 10 and 5 MHz channel spacing. It reports width, rates, lengths and counts and reads no header or body. The centres of the 5 MHz
-    channels are unverified: ns-3 places them on the 10 MHz centres for simplification, annex E was not opened; both that raster and 5852.5 + 5k MHz are searched. The burst length
-    reaches 11 ms (4095 octets at 3 Mb/s), not 1.5 ms.'
+  built: '2026-12-27: nacw dsrc_80211p (stages 1 to 3) at 10 MHz channel spacing. It reports width, rates, lengths and counts and reads no header or body. The burst length reaches 11 ms
+    (4095 octets at 3 Mb/s), not 1.5 ms.'
   researched_by: helper (fixed/legacy sub-task), merged and spot-checked by the cellular researcher
 - id: fixed_microwave_6ghz
   name: 'Part 101 point-to-point microwave, Lower 6 GHz (5925-6425), Upper 6 GHz (6525-6875) and 6875-7125 MHz fixed links: single-carrier adaptive QAM'
@@ -2028,8 +2027,9 @@ waveforms:
   unverified: ['modulation/OFDM numerology of deployed 4.9 GHz equipment (vendor gear, 802.11 Annex E 4.9 GHz operating classes not opened)', Band Manager selection / FirstNet deployment
       status after 2024, prevalence]
   notes: Wi-Fi-family PHY in a licensed public-safety band. For decoding, reuse the 802.11 OFDM chain (wifi_5g at 20 MHz, dsrc_80211p at 10 MHz, half again at 5 MHz).
-  built: '2026-12-27: nacw public_safety_4940, the engine of dsrc_80211p at 10 and 5 MHz channel spacing on the centres that 90.1213 allows. The 20 MHz spacing and the 1 MHz channels
-    are not searched. That deployed equipment follows clause 17 stays unverified: a verified frame shows it for that emission only.'
+  built: '2026-12-27: nacw public_safety_4940, the engine of dsrc_80211p at 10 MHz channel spacing on the centres that 90.1213 allows. The 5 MHz spacing is wifi_ofdm_5mhz (not yet
+    named by the record); the 20 MHz spacing and the 1 MHz channels are not searched. That deployed equipment follows clause 17 stays unverified: a verified frame shows it for that
+    emission only.'
   researched_by: helper (fixed/legacy sub-task), merged and spot-checked by the cellular researcher
 band_plan:
 - band: n71 / b71 (n105 extension)

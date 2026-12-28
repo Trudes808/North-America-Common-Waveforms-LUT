@@ -1,5 +1,5 @@
-"""dsrc_80211p and public_safety_4940: clause 17 frames at half and quarter clock. Both widths through both stages at several rates and places off the centre; how many frames a verdict
-needs; what never leaves; the 20 MHz Wi-Fi ids and the cellular uplinks both ways; noise; rows of a batch equal to each alone."""
+"""dsrc_80211p and public_safety_4940: clause 17 frames at half clock. Both stages at several rates and places off the centre; how many frames a verdict needs; what never leaves; the
+20 MHz Wi-Fi ids and the cellular uplinks both ways, frames of 5 MHz channel spacing one way (the id wifi_ofdm_5mhz is on another branch); noise; rows of a batch equal to each alone."""
 import json
 
 import numpy as np
@@ -9,7 +9,9 @@ from nacw.core import registry
 from nacw.core.capture import SnippetSource
 from nacw.core.library import entry_by_id, load_library
 from nacw.core.types import Emission, StageRow
-from nacw.core.wifi import clocked, clocked_tx, ofdm_verify, tx
+from nacw.core.wifi import half_clock as hc
+from nacw.core.wifi import half_clock_tx as htx
+from nacw.core.wifi import ofdm_verify, tx
 from nacw.stage2_verify.waveforms import dsrc_80211p as s2
 from nacw.stage2_verify.waveforms import public_safety_4940 as p2
 from nacw.synth.waveforms._base import add_noise, emission, on_power
@@ -22,7 +24,7 @@ CELL = ("lte_ul", "nr_ul", "lte_downlink")
 
 def look(x, fs_x: float, fs: float, shift_hz: float, fc: float, bw: float, snr_db: float = 25.0, seed: int = 0) -> Emission:
     """x (at fs_x, a divisor of fs) at the carrier fc, `shift_hz` off the centre of a look at fs; the box is bw wide."""
-    y = clocked_tx.at_rate(x, fs_x / 20e6, fs)
+    y = htx.at_rate(x, fs_x, fs)
     p = on_power(x)
     y = (y * np.exp(2j * np.pi * shift_hz / fs * np.arange(len(y)))).astype(np.complex64)
     y = add_noise(y, fs, bw, snr_db, np.random.default_rng(seed), p)
@@ -34,22 +36,21 @@ def both(wid, em):
     return v, (registry.demodulator(wid).demod(em, v) if v.verified else None)
 
 
-@pytest.mark.parametrize("wid,clock,fc", [("dsrc_80211p", 0.5, 5890e6), ("dsrc_80211p", 0.25, 5880e6), ("dsrc_80211p", 0.25, 5917.5e6),
-                                          ("public_safety_4940", 0.5, 4965e6), ("public_safety_4940", 0.25, 4982.5e6)])
+@pytest.mark.parametrize("wid,fc", [("dsrc_80211p", 5890e6), ("dsrc_80211p", 5920e6), ("public_safety_4940", 4965e6), ("public_safety_4940", 4980e6)])
 @pytest.mark.parametrize("fs,shift", [(20e6, 1.3e6), (40e6, -11e6), (100e6, 23.4e6)])
-def test_both_widths_off_centre_at_several_rates(wid, clock, fc, fs, shift):
-    x, tr = clocked_tx.case(np.random.default_rng(3), 20e6, clock)
-    v, d = both(wid, look(x, 20e6, fs, shift, fc, 16.6e6 * clock))
-    assert v.verified and v.log10_pfa < -10 and v.measurements["width_mhz"] == 20 * clock
-    assert d.ok and d.n_ok == tr["n_frames"] and d.variant == f"{20 * clock:g}MHz" and d.integrity_bits >= 150
-    assert all(abs(0.5 * (e.f_lo + e.f_hi) - fc) < 5e3 and abs(e.f_hi - e.f_lo - 16.6e6 * clock) < 1 for e in v.events)
-    assert sum(e.t1 - e.t0 for e in v.events) < len(x) / 20e6
+def test_off_centre_at_several_rates(wid, fc, fs, shift):
+    x, tr = htx.case(np.random.default_rng(3), 20e6)
+    v, d = both(wid, look(x, 20e6, fs, shift, fc, 8.3e6))
+    assert v.verified and v.log10_pfa < -10 and v.measurements["width_mhz"] == 10
+    assert d.ok and d.n_ok == tr["n_frames"] and d.variant == "10MHz" and d.integrity_bits >= 150
+    assert all(abs(0.5 * (e.f_lo + e.f_hi) - fc) < 5e3 and abs(e.f_hi - e.f_lo - 8.3e6) < 1 for e in v.events + d.events)
+    assert 0.3 * len(x) / 20e6 < sum(e.t1 - e.t0 for e in v.events) < len(x) / 20e6
 
 
-@pytest.mark.parametrize("rate", clocked_tx.RATES)
+@pytest.mark.parametrize("rate", htx.RATES)
 def test_every_rate_and_its_length(rate):
     rng = np.random.default_rng(rate)
-    x = clocked_tx.train(rng, [clocked_tx.frame(rng, 123, rate)] * 2, 0.5, 20e6)
+    x = htx.train(rng, [htx.frame(rng, 123, rate)] * 2, 20e6)
     v, d = both("dsrc_80211p", look(x, 20e6, 20e6, 0.0, 5900e6, 8.3e6, 30.0))
     assert d.ok and d.fields["fcs_per_rate"] == {f"{rate / 2:g} Mbit/s": "2/2"} and d.fields["octets"] == {"min": 123, "median": 123, "max": 123}
     n_sym = -(-(16 + 8 * 123 + 6) // (rate * 4))
@@ -59,7 +60,7 @@ def test_every_rate_and_its_length(rate):
 def test_one_frame_verifies_unless_it_is_at_the_lowest_rate():
     """At the lowest rate a later format of the same clock is the alternative, and only 9 bits stand against it."""
     rng = np.random.default_rng(1)
-    one = lambda r, n=1: both("dsrc_80211p", look(clocked_tx.train(rng, [clocked_tx.frame(rng, 200, r) for _ in range(n)], 0.5, 20e6), 20e6, 20e6, 0.0, 5900e6, 8.3e6))  # noqa: E731
+    one = lambda r, n=1: both("dsrc_80211p", look(htx.train(rng, [htx.frame(rng, 200, r) for _ in range(n)], 20e6), 20e6, 20e6, 0.0, 5900e6, 8.3e6))  # noqa: E731
     v, d = one(12)
     assert v.verified and -5.2 < v.log10_pfa < -5.0 and d.ok and d.integrity_bits == 32.0
     v, d = one(6)
@@ -69,10 +70,10 @@ def test_one_frame_verifies_unless_it_is_at_the_lowest_rate():
 
 
 def test_the_bound_counts_the_whole_search():
-    b = clocked._bound
+    b = hc.bound
     assert b(0, 0, 9, 9) is None
-    assert b(1, 1, 1, 0) == pytest.approx(-18 * clocked.LOG10_2 + clocked.LOG10_2) and b(1, 1, 100, 0) == pytest.approx(b(1, 1, 1, 0) + 2)
-    assert b(1, 0, 1, 1) == pytest.approx(-8 * clocked.LOG10_2) and b(1, 1, 13, 0) <= -4 < b(1, 1, 14, 0)
+    assert b(1, 1, 1, 0) == pytest.approx(-18 * hc.LOG10_2 + hc.LOG10_2) and b(1, 1, 100, 0) == pytest.approx(b(1, 1, 1, 0) + 2)
+    assert b(1, 0, 1, 1) == pytest.approx(-8 * hc.LOG10_2) and b(1, 1, 13, 0) <= -4 < b(1, 1, 14, 0)
     assert b(5, 0, 5, 5) > b(5, 0, 5, 1) and b(3, 1, 3, 2) <= b(1, 1, 3, 2)
 
 
@@ -80,7 +81,7 @@ def test_a_later_format_at_half_clock_is_not_non_ht():
     """HT, VHT, HE and EHT PPDUs sent at half clock carry a right L-SIG; none is counted."""
     rng = np.random.default_rng(2)
     later = [tx.ht_ppdu(rng.integers(0, 256, 100, dtype=np.uint8).tobytes(), 0)] * 2 + [tx.vht_ppdu(6, rng=rng), tx.he_su_ppdu(5, rng=rng), tx.eht_mu_ppdu(5, rng=rng)] * 2
-    v, _ = both("dsrc_80211p", look(clocked_tx.train(rng, later, 0.5, 20e6), 20e6, 20e6, 0.0, 5900e6, 8.3e6))
+    v, _ = both("dsrc_80211p", look(htx.train(rng, later, 20e6), 20e6, 20e6, 0.0, 5900e6, 8.3e6))
     assert not v.verified and v.measurements["ppdus"] == len(later) and v.measurements["in_class"] == 0
 
 
@@ -90,7 +91,7 @@ def test_a_constant_frame_confirms_nothing():
     assert tx.crc32(bytes(96)) != bytes(4)
     wrong = bytearray(rng.integers(0, 256, 100, dtype=np.uint8).tobytes())
     for psdu in (bytes(100), b"\xff" * 100, bytes(wrong)):
-        x = clocked_tx.train(rng, [tx.nonht_ppdu(psdu, 12, 77)] * 3, 0.5, 20e6)
+        x = htx.train(rng, [tx.nonht_ppdu(psdu, 12, 77)] * 3, 20e6)
         v, d = both("dsrc_80211p", look(x, 20e6, 20e6, 0.0, 5900e6, 8.3e6))
         assert v.verified and not d.ok and d.n_ok == 0 and d.n_tried == 3 and d.integrity_bits == 0
 
@@ -100,12 +101,12 @@ def test_no_address_and_no_body_leaves():
     mac = "02:5a:a5:3c:c3:71"
     psdu = tx.beacon(mac, "NOT-TO-BE-READ", 180)
     rng = np.random.default_rng(5)
-    v, d = both("dsrc_80211p", look(clocked_tx.train(rng, [tx.nonht_ppdu(psdu, 12, 9), tx.nonht_ppdu(psdu, 6, 5)], 0.5, 20e6), 20e6, 20e6, 0.0, 5900e6, 8.3e6))
+    v, d = both("dsrc_80211p", look(htx.train(rng, [tx.nonht_ppdu(psdu, 12, 9), tx.nonht_ppdu(psdu, 6, 5)], 20e6), 20e6, 20e6, 0.0, 5900e6, 8.3e6))
     assert d.ok and d.n_ok == 2
     text = json.dumps([d.fields, d.evidence, d.encryption, d.variant, d.search, [[e.kind, e.stats, e.group] for e in d.events], v.evidence, v.measurements, v.search], default=str).lower()
     for s in ("not-to-be-read", mac, mac.replace(":", ""), "ssid", "bssid"):
         assert s not in text
-    assert set(d.fields) <= {"channel_mhz", "fc_hz", "widths", "width_mhz", "frames_ok", "frames_tried", "octets", "fcs_per_rate"} | {"fs_hz"}
+    assert set(d.fields) <= {"channel_mhz", "fc_hz", "width_mhz", "frames_ok", "frames_tried", "octets", "fcs_per_rate"} | {"fs_hz"}
 
 
 @pytest.mark.parametrize("wid", NEW)
@@ -129,7 +130,7 @@ def test_neighbours_both_ways(new, old):
 def test_a_wifi_channel_beside_it_does_not_hide_it():
     """A 20 MHz frame at 5865 MHz and DSRC at 5890 MHz in one look of 100 MSps: each id finds its own."""
     rng = np.random.default_rng(6)
-    x, tr = clocked_tx.case(rng, 20e6, 0.5)
+    x, tr = htx.case(rng, 20e6)
     w, _ = tx.scene([tx.nonht_ppdu(tx.data_frame("02:00:00:00:00:01", "02:00:00:00:00:02", 200, rng), 24, 5)] * 4, rng)
     a, b = look(x, 20e6, 100e6, 15e6, 5890e6, 8.3e6), look(w, 20e6, 100e6, -10e6, 5865e6, 16.6e6)
     n = max(len(a.source.iq), len(b.source.iq))
@@ -145,7 +146,7 @@ def test_a_wifi_channel_beside_it_does_not_hide_it():
 def test_rows_of_a_batch_equal_each_alone():
     ver, dem = registry.verifier("dsrc_80211p"), registry.demodulator("dsrc_80211p")
     sy = registry.synth("dsrc_80211p")
-    X = [add_noise(sy.frames(np.random.default_rng(k), c)[0], 20e6, 10e6, 20.0, np.random.default_rng(k)) for k, c in ((0, 0.5), (1, 0.25), (2, 0.5))]
+    X = [add_noise(sy.frames(np.random.default_rng(k))[0], 20e6, 10e6, 20.0, np.random.default_rng(k)) for k in range(3)]
     rows = [StageRow(em=None, fc=5900e6, n_valid=len(x)) for x in X]
     got = ver.verify_rows(X, 20e6, rows)
     assert all(v.verified for v in got)
@@ -160,15 +161,28 @@ def test_rows_of_a_batch_equal_each_alone():
         assert d.ok and (d.fields, d.n_ok, d.integrity_bits) == (one.fields, one.n_ok, one.integrity_bits)
 
 
-def test_the_channel_plans_are_the_records():
+def test_frames_of_5_mhz_spacing_are_not_half_clocked():
+    """The quarter clock is wifi_ofdm_5mhz's: its frames, on the channel's centre and on either half of it, are not taken."""
+    for k, off in enumerate((0.0, 2.5e6, -2.5e6)):
+        rng = np.random.default_rng(20 + k)
+        x = htx.train(rng, [htx.frame(rng, 200, r) for r in (6, 12, 24, 12)], 20e6, fs_in=5e6)
+        x = (x * np.exp(2j * np.pi * off / 20e6 * np.arange(len(x)))).astype(np.complex64)
+        em = look(x, 20e6, 20e6, 0.0, 5900e6, 8.3e6)
+        v = registry.verifier("dsrc_80211p").verify(em)
+        assert v.attempted and not v.verified and v.measurements["lsig_decodes"] == 0 and not registry.demodulator("dsrc_80211p").demod(em, None).ok
+
+
+def test_a_look_below_10_msps_is_not_tried():
+    v = registry.verifier("dsrc_80211p").verify(Emission(source=SnippetSource(np.ones(8192, np.complex64), 8e6, 5900e6), f_lo=5896e6, f_hi=5904e6))
+    assert not v.attempted and not v.verified
+
+
+def test_the_channels_are_the_records():
     lib = entry_by_id(load_library())
     for wid, m in (("dsrc_80211p", s2), ("public_safety_4940", p2)):
         e = lib[wid]
         (lo, hi), r = e["freq_ranges_hz"][0], e["raster"]
-        assert e["waveforms"] == [wid] and m.VERIFIER.min_fs < 10e6
-        for c in m.CH_10:
-            assert lo <= c - 5e6 and c + 5e6 <= hi and any(((c - o) / r["spacing_hz"]) % 1 < 1e-9 for o in [r["offset_hz"], *r.get("more_offsets_hz", [])])
-        assert all(lo <= c - 2.5e6 and c + 2.5e6 <= hi for c in m.CH_5)
-    assert p2.CH_5[1:9] == tuple(4947.5e6 + 5e6 * k for k in range(8))            # 47 CFR 90.1213(a), channels 6-13
-    assert s2.PLAN.clocks(5900e6) == (0.5, 0.25) and s2.PLAN.clocks(5902.5e6) == (0.25,) and s2.PLAN.centres(5901e6, 8.3e6)[0] == 5900e6
-    assert not s2.PLAN.centres(5180e6, 20e6) and set(s2.PLAN.centres(5887.5e6, 75e6)) == set(s2.CH_5)
+        assert e["waveforms"] == [wid]
+        assert all(lo <= c - 5e6 and c + 5e6 <= hi and (c - r["offset_hz"]) % r["spacing_hz"] == 0 for c in m.CHANNELS_HZ)
+    at = lambda fc, bw: hc.centres(s2.CHANNELS_HZ, s2.STEP_HZ, fc, bw)                             # noqa: E731
+    assert at(5901e6, 8.3e6) == [5900e6] and at(5180e6, 20e6) == [] and set(at(5887.5e6, 75e6)) == set(s2.CHANNELS_HZ)

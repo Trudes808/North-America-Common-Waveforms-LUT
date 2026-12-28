@@ -1,39 +1,37 @@
-"""DSRC / IEEE 802.11p (clause 17 OFDM at 10 and 5 MHz channel spacing, 5.9 GHz), signature: the 20 MHz Wi-Fi front end at half and quarter clock (nacw.core.wifi.clocked: what a frame must show, the
-bound, what is never read). This file holds the channel plan.
+"""DSRC / IEEE 802.11p, clause 17 OFDM at 10 MHz channel spacing, 5.9 GHz. Stage-2 verifier: the shared Wi-Fi front end on a band cut 10 MHz wide and read at twice its rate
+(nacw.core.wifi.half_clock: what a frame must show, the bound, what is never read). This file holds the channels.
 """
 from __future__ import annotations
 
-from ...core.ble.rows import RowsThroughBatch
-from ...core.extent import BURST, DECODED, Extent
-from ...core.wifi import clocked
+from ...core.extent import BURST, STANDARD, Extent
+from ...core.wifi import half_clock as hc
 from ..base import Verifier
 
 WAVEFORM_ID = "dsrc_80211p"
-# 10 MHz channels 172, 174 ... 184 at 5000 + 5 n MHz. The centres of the 5 MHz channels were not found in an open source: ns-3 puts them on the 10 MHz centres "for simplification";
-# the other raster is the band cut into 5 MHz from 5850 MHz (unverified). Both are searched, and the bound counts both
-CH_10 = tuple(5860e6 + 10e6 * k for k in range(7))
-CH_5 = CH_10 + tuple(5852.5e6 + 5e6 * k for k in range(15))
-PLAN = clocked.Plan(((0.5, 10e6, CH_10), (0.25, 5e6, CH_5)))
+# channels 172, 174 ... 184 at 5000 + 5 n MHz
+CHANNELS_HZ = tuple(5860e6 + 10e6 * k for k in range(7))
+STEP_HZ = 10e6
 
 
-def search(iq, fs: float, fc: float) -> list:
-    """The frames of one band cut at every clock that has a channel at fc (clocked.search)."""
-    return clocked.search(PLAN, iq, fs, fc)
+def search(iq, fs: float):
+    """The frames of one 10 MHz cut, in the time of a 20 MHz channel."""
+    return hc.search(iq, fs)
 
 
-class DsrcVerifier(clocked.ClockedRows, RowsThroughBatch, Verifier):
+class DsrcVerifier(hc.HalfClockVerifierPart, Verifier):
     waveform_id = WAVEFORM_ID
-    name = "DSRC / IEEE 802.11p (clause 17 OFDM at 10 and 5 MHz channel spacing, 5.9 GHz)"
-    plan = PLAN
-    signature = ("short and long training fields at 10 or 5 MHz channel spacing (lag-64 repetition, compact channel), SIGNAL (parity, RATE, reserved, tail), no later format behind the "
-                 "lowest rate, SERVICE reserved bits zero")
+    name = "DSRC / IEEE 802.11p, clause 17 OFDM at 10 MHz channel spacing, 5.9 GHz"
+    channels_hz = CHANNELS_HZ
+    step_hz = STEP_HZ
+    signature = ("L-STF, L-LTF (lag-64 repetition, compact channel), L-SIG (parity, RATE, reserved, tail) and SERVICE (reserved bits zero) of 802.11 non-HT OFDM, every time twice as long; no "
+                 "later format behind the lowest rate")
     false_alarm = ("twice the better of two bounds: all k frames, the larger of (N_lsig 2^-18)^k / k! (noise, anything not of this clock) and (N_low 2^-9)^k / k! over the frames at the lowest "
-                   "rate (a later format of the same clock); the k' frames at other rates alone, (N_lsig 2^-18)^k' / k'!. N over every clock and centre searched")
-    sources = ("IEEE 802.11-2020 clause 17 (OFDM PHY at 10 and 5 MHz channel spacing: preamble, SIGNAL, SERVICE, scrambler) and annex E", "ns-3 wifi-phy-operating-channel.cc (channels 172-184)", "FCC 24-123 (89 FR 100838)")
-    extent = Extent(DECODED, 0.0, "the clock its SIGNAL field decodes at: 53 sub-carriers of 156.25 or 78.125 kHz", BURST, "short training field to the end its SIGNAL field states")
+                   "rate (a later format at half clock); the k' frames at other rates alone, (N_lsig 2^-18)^k' / k'!. N over every channel searched")
+    sources = ("IEEE 802.11-2020 clause 17 (OFDM PHY at 10 MHz channel spacing: preamble, SIGNAL, SERVICE, scrambler) and annex E", "ns-3 wifi-phy-operating-channel.cc (channels 172-184)", "FCC 24-123 (89 FR 100838)")
+    extent = Extent(STANDARD, hc.OCCUPIED_HZ, "clause 17 at 10 MHz channel spacing: 53 sub-carriers of 156.25 kHz", BURST, "L-STF to the end its L-SIG states")
 
     def verify_iq(self, iq, fs, fc):
-        return self.judge(search(iq, fs, fc), fc)
+        return self.judge(search(iq, fs), fc)
 
 
 VERIFIER = DsrcVerifier()

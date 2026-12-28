@@ -306,8 +306,6 @@ class Ppdus:
     sym_eq: object = None             # (n, 1 + N_POST, 56) equalised L-SIG and following symbols (in-process)
     n_tested: int = 0                 # plateaus that passed the lag-64 pre-test and were synchronised
     n_phy: int = 0                    # of those, passing both L-LTF tests (their L-SIG was decoded)
-    clock: float = 1.0                # the PHY's clock over the 20 MHz channel's (clause 17: 0.5 at 10 MHz, 0.25 at 5 MHz). Every field above is in units of the 20 MHz
-                                      # clock: a time is samples / (FS clock), a frequency the field x clock, a rate the field x clock (ofdm_verify.front_ends sets it)
     # phase 8F4: the counts of every row ((E,) host int64; the scalars above are their sums), the PPDUs of each row
     # (contiguous: PPDUs are ordered by row, then time) and, on the device, every per-PPDU 1-D field on the host from the
     # front end's one final transfer (`host`, `hval`: no read per field)
@@ -355,7 +353,6 @@ class Ppdus:
             lo, hi = int(off[b]), int(off[b + 1])
             p = Ppdus(xp, self.x20[b: b + 1], 1, self.n_samples, hi - lo, int(self.n_candidates_rows[b]),
                       int(self.n_tested_rows[b]) * (2 * LTF_HALF_WIDTH + 1))
-            p.clock = self.clock
             p.n_tested, p.n_phy = int(self.n_tested_rows[b]), int(self.n_phy_rows[b])
             p.n_candidates_rows = self.n_candidates_rows[b: b + 1]
             p.n_tested_rows, p.n_phy_rows = self.n_tested_rows[b: b + 1], self.n_phy_rows[b: b + 1]

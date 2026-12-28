@@ -45,7 +45,7 @@ ADDED_SINCE_FREEZE = {
     "pulses_3450": "phase 14N (2026-12-23): split off cell_cband_tdd: 3450-3550 MHz, which cellular TDD and federal radars share",
     "cell_3450_tdd": "phase 14P (2026-12-23): the carrier of that band, named by its verified SS/PBCH block only (tier C, nr_fr1_dl)",
     "dsrc_80211p": "burst of 2026-12-27: clause 17 OFDM at half clock, 5850-5925 MHz",
-    "public_safety_4940": "burst of 2026-12-27: clause 17 OFDM at half and quarter clock, 4940-4990 MHz",
+    "public_safety_4940": "burst of 2026-12-27: clause 17 OFDM at half clock, 4940-4990 MHz",
 }
 # no waveform: pipeline.artefacts names the first two, pipeline.images the third, pipeline.leftovers the fourth
 ARTEFACTS = {"receiver_clock_line": "receiver_artifact", "receiver_image": "receiver_artifact", "clock_interference": "unintentional_emitter", "pulses_3450": "unknown"}
