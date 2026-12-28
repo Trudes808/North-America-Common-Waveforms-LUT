@@ -79,6 +79,19 @@ def test_a_run_of_flags_is_as_rare_as_the_bound_says(monkeypatch):
     assert s2.run_log10_p(6) == pytest.approx(-47 * np.log10(2)) and s2.frame_log10_p(0) < s2.frame_log10_p(2) < -8.5
 
 
+def test_runs_are_counted_whole():
+    """Runs of 5 to 40 flags between random bits: found from RUN flags on, each at its place with its number."""
+    rng = np.random.default_rng(8)
+    for k in (5, 6, 7, 9, 15, 40):
+        data = [int(b) for b in rng.integers(0, 2, 101)] + [1] * 9 + FLAG * k + [1] * 9 + [int(b) for b in rng.integers(0, 2, 200)]
+        level, line = 1, []
+        for b in data:
+            level = level if b else 1 - level
+            line.append(level)
+        s = np.array([tx.scramble(line, 4242)], np.uint8)
+        assert s2.flag_runs(s2.descrambled(s), s, np.array([s.shape[1] - s2.MEMORY])) == ([(0, 110 - s2.MEMORY, k)] if k >= s2.RUN else [])
+
+
 def test_a_line_that_repeats_after_eight_bits_is_no_run_of_flags():
     rows = np.array([[(v >> (j % 8)) & 1 for j in range(600)] for v in range(256)], np.uint8)
     bits = s2.descrambled(rows)

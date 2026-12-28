@@ -95,9 +95,10 @@ def flag_runs(bits, line, count) -> list:
     for j, v in enumerate(hdlc.FLAG):
         bad |= bits[:, j: K - 7 + j] ^ v
     n = K - 8 * RUN + 1
+    any_bad = bad[:, :n].copy()
     for k in range(1, RUN):
-        bad[:, :n] |= bad[:, 8 * k: 8 * k + n].copy()
-    rw, ps = (to_host(v).astype(np.int64) for v in xp.nonzero(bad[:, :n] == 0))
+        any_bad |= bad[:, 8 * k: 8 * k + n]
+    rw, ps = (to_host(v).astype(np.int64) for v in xp.nonzero(any_bad == 0))
     ok = ps + 8 * RUN <= count[rw]
     rw, ps = rw[ok], ps[ok]
     order = np.lexsort((ps, ps % 8, rw))
