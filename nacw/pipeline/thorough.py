@@ -363,7 +363,8 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
     from .tighten import Emissions
     t_start = time.perf_counter()
     rare, rare_asked, n_rare = [], {}, 0
-    if not budget.over() and any(t.regions for t in tracks):
+    late_rare = budget.over()                                 # not even the seldom drawn stations and cells were asked for
+    if not late_rare and any(t.regions for t in tracks):
         rare, sp2, rare_asked = find_rare(capiq, tracks, found, library, observed, 5)
         every = [(x.t0, x.t0 + x.dur, x.f_lo, x.f_hi, t.tid, x) for t in tracks for x in t.regions]
         n_rare = len(rare)
@@ -390,7 +391,7 @@ def comb(capiq, tracks: list, rows: list[dict], library: dict, observed, pool, f
     asks = [a for xs in by_wave.values() for a in xs]
     charge(asks)
     rate: dict = {}
-    stats: dict = {"boxes": len(boxes), "explained_before": len(first), "stations_and_cells_asked": rare_asked, "stations_and_cells_found": len(rare), "stations_and_cells_in_bursts": n_rare - len(rare), "stations_and_cells_seconds": rare_s, "asks": {}, "found": defaultdict(int), "seconds_by_waveform": defaultdict(float)}
+    stats: dict = {"boxes": len(boxes), "explained_before": len(first), "stations_and_cells_asked": rare_asked, "stations_and_cells_unasked": late_rare, "stations_and_cells_found": len(rare), "stations_and_cells_in_bursts": n_rare - len(rare), "stations_and_cells_seconds": rare_s, "asks": {}, "found": defaultdict(int), "seconds_by_waveform": defaultdict(float)}
     open_, emitters, unasked, waited = set(left), [], defaultdict(int), set()
     file_boxes = [b[:4] for b in boxes]
 

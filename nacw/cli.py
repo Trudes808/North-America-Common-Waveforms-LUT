@@ -175,7 +175,8 @@ def cmd_classify(a) -> int:
         (report_dir / "run.json").write_text(json.dumps({"tool": cascade.VERSION, "input": str(inp), "seconds": summ["seconds"], "thorough": summ["thorough"]}, indent=1) + "\n")
         left = {stem: x["unasked"] for stem, x in summ["thorough"]["captures"].items() if x["unasked"]}
         if left:
-            print(f"note: --time-budget {a.time_budget:g} left waveforms unasked on {len(left)} of {len(done)} recordings (run.json lists them): "
+            print(f"note: --time-budget {a.time_budget:g} left waveforms unasked on {len(left)} of {len(done)} recordings (run.json lists them; stations and cells the detector seldom drew: "
+                  + ("not looked for" if any(x["stations_and_cells_unasked"] for x in summ["thorough"]["captures"].values()) else "looked for") + "): "
                   + ", ".join(sorted({w for x in left.values() for w in x})), file=sys.stderr)
     if not a.quiet:
         print(f"tracks {summ['tracks']}, labelled {summ['labelled']} ({summ['levels']}; {summ['tied']} tied, {summ['resolved']} ties settled): "
