@@ -15,33 +15,20 @@ Sources: AX.25 2.2 sections 3.1, 3.12; direwolf demod_afsk.c, hdlc_rec.c; the ca
 """
 from __future__ import annotations
 
-import math
-
 import numpy as np
 
 from ...core.backend import to_host, xp_of
 from ...core.dsp import hdlc, nbfm
 from ...core.dsp.afsk_channel import nrzi, tone_bits
+from ...core.dsp.ax25 import CALL, CHARS, MAX_BAD, MAX_BYTES, MIN_BYTES, P_CHAR, frame_log10_p  # noqa: F401  (P_CHAR: the tests)
 from ...core.events import span_event
 from ...core.extent import NOT_STATED, STANDARD, Extent
-from ..base import LOG10_2, Verifier
+from ..base import Verifier
 
 WAVEFORM_ID = "aprs_ax25_1200"
 
 BAUD, TONES = 1200.0, (1200.0, 2200.0)
-MIN_BYTES, MAX_BYTES = 17, 332                 # two addresses, control, check; ten addresses, 256 octets
-MAX_BAD = 2                                     # of the twelve characters
 OCCUPIED_HZ = 16e3
-CALL = np.zeros(256, dtype=bool)
-CALL[[ord(c) << 1 for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 "]] = True
-CHARS = np.r_[0:6, 7:13]
-P_CHAR = 37 / 256
-
-
-def frame_log10_p(bad: int) -> float:
-    """log10 P(a flag and an address field with at most `bad` wrong characters at one bit place of random bits), the choice of tier paid."""
-    tail = sum(math.comb(12, i) * (1 - P_CHAR) ** i * P_CHAR ** (12 - i) for i in range(bad + 1))
-    return math.log10(tail) - 9 * LOG10_2 + math.log10(MAX_BAD + 1)
 
 
 def search(X, fs: float) -> tuple:

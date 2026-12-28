@@ -44,7 +44,7 @@ TABLE = {
     "landis_gyr_gridstream_900": (DECODED, BURST), "lmr_analog_nbfm": (STANDARD, FRAMES), "lora_us915": (DECODED, BURST), "lte_downlink": (DECODED, STRETCH), "lte_m": (NOT_STATED, STRETCH),
     "lte_ul": (DECODED, FRAMES), "mdc1200": (STANDARD, NOT_STATED), "mode_s_adsb_1090": (STANDARD, BURST), "nbiot": (STANDARD, STRETCH), "neptune_r900": (STANDARD, BURST), "noaa_weather_radio": (STANDARD, STRETCH),
     "nr_fr1_dl": ("measured", STRETCH), "nr_ul": (DECODED, NOT_STATED), "nxdn": (DECODED, FRAMES), "p25_phase1": (STANDARD, FRAMES), "p25_phase1_lsm": (STANDARD, FRAMES),
-    "p25_phase2_tdma_outbound": (STANDARD, FRAMES), "pocsag": (STANDARD, NOT_STATED), "ssr_interrogation_1030": (STANDARD, BURST), "ssr_mode_ac_reply_1090": (STANDARD, BURST),
+    "p25_phase2_tdma_outbound": (STANDARD, FRAMES), "packet_9600_g3ruh": (STANDARD, NOT_STATED), "pocsag": (STANDARD, NOT_STATED), "ssr_interrogation_1030": (STANDARD, BURST), "ssr_mode_ac_reply_1090": (STANDARD, BURST),
     "uat_978": (STANDARD, BURST), "uat_978_ground_uplink": (STANDARD, BURST), "uhf_rfid_gen2_reader_900": (STANDARD, NOT_STATED), "vdl2_136975": (STANDARD, BURST), "vhf_dsc_ch70": (STANDARD, BURST),
     "wifi_80211b_dsss": (STANDARD, BURST), "wifi_awdl_apple": (DECODED, BURST), "wifi_direct_nan": (DECODED, BURST), "wifi_eht_80211be": (DECODED, BURST), "wifi_he_80211ax": (DECODED, BURST),
     "wifi_ht_80211n": (DECODED, BURST), "wifi_ofdm_80211ag": (DECODED, BURST), "wifi_vht_80211ac": (DECODED, BURST), "wisun_sun_fsk_900": (DECODED, BURST), "ysf_c4fm": (STANDARD, FRAMES),

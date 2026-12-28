@@ -61,7 +61,7 @@ HOW_EMITTER = "emitters"      # a box labelled from the emitters inside it
 HOW_PIECE = "piece of an emitter"
 
 RASTER = {"iridium": (1e7 / 240, 1616e6 + 0.5e7 / 240), "fm_broadcast": (200e3, 87.9e6), "atsc_tv": None, "atsc3_tv": None, "noaa_weather_radio": (25e3, 162.4e6)}
-PEAKS = ("p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "dmr", "nxdn", "ysf_c4fm", "dstar", "aprs_ax25_1200", "ais", "lmr_analog_nbfm", "flex", "pocsag", "acars_vhf",
+PEAKS = ("p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "dmr", "nxdn", "ysf_c4fm", "dstar", "aprs_ax25_1200", "packet_9600_g3ruh", "ais", "lmr_analog_nbfm", "flex", "pocsag", "acars_vhf",
          "vdl2_136975", "air_band_voice",
          "vor", "ils_localizer", "radiosonde_rs41", "radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6")
 PEAKS += ("meteor_m_lrpt",)
@@ -86,7 +86,7 @@ UNBOXED |= set(PULSED) & {"dji_ocusync_uplink", "dji_ocusync_link", "dji_droneid
 PULSED_AT_ONCE = 64           # channels cut in one pass over the recording (2 GB of device memory for a second of them)
 ALWAYS = {"fm_broadcast", "hd_radio_fm", "atsc_tv", "atsc3_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl", "nbiot"}
 BAND = {"iridium": 31.5e3, "fm_broadcast": 260e3, "hd_radio_fm": 400e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 16e3, "p25_phase1": 12.5e3, "p25_phase1_lsm": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3,
-        "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3, "vhf_dsc_ch70": 16e3,
+        "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 16e3, "packet_9600_g3ruh": 16e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "mdc1200": 12.5e3, "vhf_dsc_ch70": 16e3,
         "p25_phase2_tdma_outbound": 12.5e3, "flex": 16e3, "pocsag": 16e3, "acars_vhf": 25e3, "vdl2_136975": 25e3, "air_band_voice": 25e3, "vor": 25e3, "ils_localizer": 25e3, "mode_s_adsb_1090": 2.6e6,
         "ssr_mode_ac_reply_1090": 3e6, "ssr_interrogation_1030": 6e6, "uat_978": 1.3e6, "uat_978_ground_uplink": 1.3e6, "dme": 0.5e6, "landis_gyr_gridstream_900": 40e3, "uhf_rfid_gen2_reader_900": 500e3,
         "dji_ocusync_uplink": 1.1e6, "dji_ocusync_link": 18e6, "dji_droneid_ocusync": 9e6, "dji_lightbridge_uplink": 1.2e6, "dji_lightbridge_link": 9.5e6, "wifi_ofdm_5mhz": 4.2e6, "nordic_esb_2g4_gfsk": 2e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 20e6, "cv2x_pc5": 9e6, "neptune_r900": 131e3, "lte_downlink": 4.5e6, "nr_fr1_dl": 3.6e6, "nbiot": 180e3,

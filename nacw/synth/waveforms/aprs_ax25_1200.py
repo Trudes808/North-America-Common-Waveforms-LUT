@@ -6,13 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ._base import Synth, check_sequence
-
-LETTERS, DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "0123456789"
-
-
-def address(call: str, ssid: int, last: bool, used: bool = False) -> bytes:
-    return bytes([ord(c) << 1 for c in call.ljust(6)]) + bytes([0x60 | (0x80 if used else 0) | (ssid << 1) | int(last)])
+from ._base import DIGITS, LETTERS, Synth, address, line_bits
 
 
 def ui_frame(rng, kind: str, hops: int) -> bytes:
@@ -26,26 +20,6 @@ def ui_frame(rng, kind: str, hops: int) -> bytes:
     for h in range(hops):
         a += address("WIDE" + str(1 + h), 1, h == hops - 1, used=bool(rng.random() < 0.5))
     return a + b"\x03\xf0" + body.encode()
-
-
-def line_bits(frame: bytes, flags_before: int, flags_after: int) -> list[int]:
-    """Flags, stuffed frame and check, flags; NRZI coded (0: change)."""
-    flag = [0, 1, 1, 1, 1, 1, 1, 0]
-    out, ones = flag * flags_before, 0
-    for v in frame + check_sequence(frame):
-        for j in range(8):
-            x = (v >> j) & 1
-            out.append(x)
-            ones = ones + 1 if x else 0
-            if ones == 5:
-                out.append(0)
-                ones = 0
-    out += flag * flags_after
-    level, line = 1, []
-    for x in out:
-        level = level if x else 1 - level
-        line.append(level)
-    return line
 
 
 def afsk_audio(line: list[int], fs: float, baud: float = 1200.0, tones=(2200.0, 1200.0), twist_db: float = 0.0) -> np.ndarray:

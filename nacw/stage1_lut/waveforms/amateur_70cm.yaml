@@ -24,7 +24,7 @@ variants:
   - {id: digital_voice, suffix: digital_voice, descriptor: {modulation: [fsk], symbol_rate_hz: [{value: 4800.0, tol: 0.02}]}}
   - {id: weak_signal, suffix: weak_signal, descriptor: {modulation: [ssb, cw, fsk], envelope: linear}}
 requires: [bandwidth]
-waveforms: [p25_phase1, dmr, ysf_c4fm, dstar]
+waveforms: [p25_phase1, dmr, ysf_c4fm, dstar, packet_9600_g3ruh]
 
 synth: {kind: nbfm_voice, audio_bw_hz: 3.0e3, deviation_hz: 4.0e3, ptt: true}
 synth_more: [{kind: transmitter, waveform: ysf_c4fm}]

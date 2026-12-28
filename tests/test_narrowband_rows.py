@@ -26,10 +26,10 @@ VERIFY = ("p25_phase1", "p25_phase2_tdma_outbound", "dmr", "nxdn", "pocsag", "fl
           "ieee802154_oqpsk", "lora_us915", "zwave_908", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", "nordic_esb_2g4_gfsk", "bluetooth_le_ext_adv", "microwave_oven", "neptune_r900", "itron_idm", "zwave_lr_912", "acars_vhf", "air_band_voice", "dme",
           "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "vdl2_136975", "uat_978_ground_uplink",
           "p25_phase1_lsm", "lmr_analog_nbfm", "aprs_ax25_1200", "mdc1200", "ais", "ysf_c4fm", "dstar",
-          "dji_ocusync_link", "dji_ocusync_uplink", "dji_droneid_ocusync", "dji_lightbridge_link", "dji_lightbridge_uplink", "vor", "ils_localizer", "radiosonde_rs41", "radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "vhf_dsc_ch70")
+          "dji_ocusync_link", "dji_ocusync_uplink", "dji_droneid_ocusync", "dji_lightbridge_link", "dji_lightbridge_uplink", "vor", "ils_localizer", "radiosonde_rs41", "radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "vhf_dsc_ch70", "packet_9600_g3ruh")
 DEMOD = ("p25_phase1", "p25_phase2_tdma_outbound", "dmr", "nxdn", "pocsag", "flex", "dect", "itron_ert", "uat_978", "mode_s_adsb_1090",
           "ieee802154_oqpsk", "lora_us915", "zwave_908", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900", "nordic_esb_2g4_gfsk", "bluetooth_le_ext_adv", "neptune_r900", "itron_idm", "zwave_lr_912",
-         "p25_phase1_lsm", "lmr_analog_nbfm", "aprs_ax25_1200", "mdc1200", "ais", "ysf_c4fm", "dstar", "dji_droneid_ocusync", "radiosonde_rs41", "radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "vhf_dsc_ch70")
+         "p25_phase1_lsm", "lmr_analog_nbfm", "aprs_ax25_1200", "mdc1200", "ais", "ysf_c4fm", "dstar", "dji_droneid_ocusync", "radiosonde_rs41", "radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "vhf_dsc_ch70", "packet_9600_g3ruh")
 # SNR of the signal rows (dB); three rows in a call are weaker, near the waveform's threshold
 SNR = {"lora_us915": 12.0}
 # a printed measurement that is a float32 reduction may round to the next unit on the device

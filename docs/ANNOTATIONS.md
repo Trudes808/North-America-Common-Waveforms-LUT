@@ -104,6 +104,7 @@ And of wave 3E:
 | `p25_phase1_lsm` | network code, WACN, system, RFSS and site, channels, algorithm and key id | unit and talk-group numbers (`p25_phase1` is older and does return them) |
 | `lmr_analog_nbfm` | seconds keyed, deviation, CTCSS tone or DCS code | audio |
 | `aprs_ax25_1200` | frames, reports by class, hops asked and used | call signs, positions, texts |
+| `packet_9600_g3ruh` | frames, their kind (UI, I, S, U) and length | call signs, addresses, positions, content |
 | `mdc1200` | bursts by kind of operation | the unit number |
 | `vhf_dsc_ch70` (2026-12-27) | calls by kind of format specifier, lengths | identities of vessels and coast stations, positions, times, every other field |
 | `ais` | messages by type, stations by class | the station's identity, position, contents |

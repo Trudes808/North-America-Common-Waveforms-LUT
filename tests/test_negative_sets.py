@@ -168,6 +168,7 @@ HARD_FAST = [
     ("lmr_analog_nbfm", "periodic noise", 10.0, (0, 1, 2)), ("lmr_analog_nbfm", "AM", 30.0, (0, 1)), ("aprs_ax25_1200", "analogue FM", 30.0, (0, 1)), ("aprs_ax25_1200", "periodic noise", 10.0, (0, 1)),
     ("mdc1200", "analogue FM", 30.0, (0, 1)), ("mdc1200", "periodic noise", 10.0, (0, 1, 2)), ("ais", "GFSK", 30.0, (0, 1, 2)), ("ais", "chirp", 30.0, (0, 1)), ("ais", "periodic noise", 10.0, (0, 1)),
     ("ysf_c4fm", "4-FSK", 30.0, (0, 1, 2)), ("ysf_c4fm", "periodic noise", 10.0, (0, 1, 2)), ("dstar", "GFSK", 30.0, (0, 1, 2)), ("dstar", "periodic noise", 10.0, (0, 1, 2)),
+    ("packet_9600_g3ruh", "GFSK", 30.0, (0, 1, 2)), ("packet_9600_g3ruh", "tone", 30.0, (0, 1)), ("packet_9600_g3ruh", "analogue FM", 30.0, (0, 1)), ("packet_9600_g3ruh", "periodic noise", 10.0, (0, 1, 2)),
     # wave 3F: noise repeated after ATSC 3.0's own 16K symbol, sweeps (a Zadoff-Chu sequence is one) and lines in its channel
     ("atsc3_tv", "periodic noise", 10.0, (0, 1, 2, 3)), ("atsc3_tv", "chirp", 30.0, (0, 1, 2)), ("atsc3_tv", "spur comb", 30.0, (0, 1, 2)), ("atsc3_tv", "spread-spectrum clock", 30.0, (0, 1)),
     ("atsc3_tv", "tone", 30.0, (0, 1)), ("atsc3_tv", "pulses", 30.0, (0, 1)),
@@ -227,6 +228,8 @@ FAMILY_FAST = [("vhf_dsc_ch70", "ais", (0, 1)), ("ais", "vhf_dsc_ch70", (0, 1)),
                ("mdc1200", "pocsag", (0,)), ("pocsag", "mdc1200", (0, 1)), ("flex", "aprs_ax25_1200", (0,)), ("eas_same_afsk", "aprs_ax25_1200", (0,)), ("acars_vhf", "aprs_ax25_1200", (0,)),
                ("ais", "lmr_analog_nbfm", (3, 15, 34)), ("atsc_tv", "ais", (0, 1, 2)), ("lmr_analog_nbfm", "flex", (0, 1, 4)), ("lmr_analog_nbfm", "pocsag", (0, 1)), ("lmr_analog_nbfm", "aprs_ax25_1200", (0, 1)),
                ("lmr_analog_nbfm", "air_band_voice", (0, 1)), ("lmr_analog_nbfm", "fm_broadcast", (0, 1)), ("air_band_voice", "lmr_analog_nbfm", (0, 1)), ("fm_broadcast", "lmr_analog_nbfm", (0,)),
+               # 9600 bit/s packets beside the FSK of the same bands, both ways
+               *[(a, b, (0, 1)) for o in ("aprs_ax25_1200", "ais", "lmr_analog_nbfm", "dmr", "nxdn", "p25_phase1", "ysf_c4fm", "dstar", "pocsag", "flex") for a, b in (("packet_9600_g3ruh", o), (o, "packet_9600_g3ruh"))],
                # wave 3F: the other station of a television channel, and the OFDM waveforms, both ways
                ("atsc3_tv", "atsc_tv", (0, 1, 2)), ("atsc_tv", "atsc3_tv", (0, 1, 2)), ("atsc3_tv", "lte_downlink", (0, 1)), ("atsc3_tv", "nr_fr1_dl", (0, 1)), ("atsc3_tv", "hd_radio_fm", (0, 1)),
                ("atsc3_tv", "wifi_ofdm_80211ag", (0,)), ("lte_downlink", "atsc3_tv", (0, 1)), ("nr_fr1_dl", "atsc3_tv", (0, 1)), ("hd_radio_fm", "atsc3_tv", (0, 1)), ("nr_ul", "atsc3_tv", (0, 1)),
