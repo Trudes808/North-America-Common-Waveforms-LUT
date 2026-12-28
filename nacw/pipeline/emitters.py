@@ -47,6 +47,7 @@ from ..core.capture import SnippetSource
 from ..core.channelizer import CHUNK
 from ..core.types import Emission, Level, OutOfSpan, StageRow
 from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
+from .asks import note
 from .confidence import CONFIRM_MIN_INTEGRITY_BITS, ladder
 
 MIN_ON = 0.2                  # a channel is searched where boxes cover it for this fraction of the analysed time
@@ -294,6 +295,15 @@ def ladder_emitters(tracks: list, rows: list[dict], entries: dict) -> list[Emitt
 
 
 # ------------------------------------------------------------------------------------------------ the search
+def band_of(w: str) -> float:
+    """The width an emitter of this waveform is drawn with: BAND's, else what its verifier states (its extent, the band of its events, its cut)."""
+    if w in BAND:
+        return BAND[w]
+    ver = registry.verifier(w)
+    ex = getattr(ver, "extent", None)
+    return float(getattr(ex, "band_hz", 0.0) or getattr(ver, "occupied_hz", 0.0) or getattr(ver, "bandwidth_hz", 0.0) or 1.0)
+
+
 def _judge(w: str, v, d, tried: float, entry: dict, fc: float, source: str = "search") -> Emitter | None:
     """An emitter from one channel's results with the search over `tried` channels paid for; None below verified."""
     if v is None or not v.verified or v.log10_pfa is None:
@@ -306,7 +316,8 @@ def _judge(w: str, v, d, tried: float, entry: dict, fc: float, source: str = "se
     level, conf, _ = ladder(0.0, v2, d2)
     if level < Level.VERIFIED:
         return None
-    return Emitter(w, entry, fc, fc - 0.5 * BAND[w], fc + 0.5 * BAND[w], level, conf, lp, d2.integrity_bits if d2 is not None else 0.0, source,
+    half = 0.5 * band_of(w)
+    return Emitter(w, entry, fc, fc - half, fc + half, level, conf, lp, d2.integrity_bits if d2 is not None else 0.0, source,
                    v.evidence, d.variant if d is not None and (d.ok or getattr(registry.demodulator(w), "names_variant", False)) else "", int(max(tried, 1)), v, d)
 
 
@@ -387,6 +398,7 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
                 ys = [c[0] if device else to_host(c[0]) for c in cuts]
                 fs = cuts[0][1]
                 vs = ver.run_rows(ys, fs, [StageRow(None, f, float(c[2] or 0.0), len(y)) for f, c, y in zip(here, cuts, ys)])
+                note(w, long, here, ver.occupied_hz or ver.bandwidth_hz)
                 for f, c, y, v in zip(here, cuts, ys, vs):
                     v.attempted = True
                     v.handoff.setdefault("fc_hz", f)

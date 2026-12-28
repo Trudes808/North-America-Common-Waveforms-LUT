@@ -166,6 +166,8 @@ class BoxLabel:
     encryption: str = ""
     linked: dict = field(default_factory=dict)        # identity-linked: {"waveform", "known", "events"}
     log10_pfa: float | None = None                    # the false-alarm bound behind the level, from verified up (phase 20A)
+    attempts: list | None = None                      # --thorough: [(waveform, level its events in the box reach; "candidate": asked, not verified)]; None: not kept
+    unasked: list = field(default_factory=list)       # ... and the waveforms its time budget left unasked
 
     def row(self, capture: str, track_label: str, track_level: str) -> dict:
         r = self.region
@@ -181,7 +183,8 @@ class BoxLabel:
                 "track_label": track_label, "track_level": track_level,
                 "annotation": r.ann_index if getattr(r, "ann_index", None) is not None else "",
                 "label_type": label_type(self.label), "basis": basis_of(self.how, level, self.entry),       # phase 20A: core.annotation's words
-                "log10_pfa": x if sure and (x := figure(self.log10_pfa)) is not None else "", "integrity_bits": (figure(self.bits) if sure else 0) or ""}
+                "log10_pfa": x if sure and (x := figure(self.log10_pfa)) is not None else "", "integrity_bits": (figure(self.bits) if sure else 0) or "",
+                **({"attempts": ";".join(f"{w}:{lv}" for w, lv in self.attempts), "unasked": ";".join(self.unasked)} if self.attempts is not None else {})}
 
 
 def written(label: str, level: Level) -> str:

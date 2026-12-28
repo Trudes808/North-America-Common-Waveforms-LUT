@@ -258,6 +258,35 @@
          "level"
         ]
        }
+      },
+      "attempts": {
+       "type": "array",
+       "description": "only with --thorough: every waveform asked at this box's place, with the level its own events in the box reach (candidate: asked, not verified)",
+       "items": {
+        "type": "object",
+        "description": "",
+        "properties": {
+         "waveform": {
+          "type": "string",
+          "description": "waveform id"
+         },
+         "level": {
+          "$ref": "#/$defs/level"
+         }
+        },
+        "required": [
+         "waveform",
+         "level"
+        ]
+       }
+      },
+      "unasked": {
+       "type": "array",
+       "description": "only with --thorough: waveforms its time budget left unasked here",
+       "items": {
+        "type": "string",
+        "description": "waveform id"
+       }
       }
      },
      "required": [
