@@ -567,6 +567,9 @@ where its spectrum has valleys, stays for what no waveform was found in ([`ANNOT
 waveform's channels follow from what its verifier declares: its centre rule, its own channel plan (which counts wherever it holds the box, also where the band's record does not list the waveform: 802.11ax at 2.4 GHz), else the
 pieces of the box that are as wide as it is. Cells and stations that send in bursts are asked on the box's own time and count only when the same channel is empty beside the box. Every box lists what was asked and refused
 ([`ANNOTATIONS.md`](ANNOTATIONS.md), "Thorough mode"). W waveforms on c channels of a box are paid for as W x c looks.
+The bands this mode keeps out of are a table of their own (`nacw/pipeline/limits.py`), read before an ask is planned, whatever a record or a verifier says: nothing in 225-400 and 1215-1400 MHz, nothing beyond the default's search for the 5G block in
+3450-3550 MHz, and in 960-1215 MHz only DME pairs, the 1030 / 1090 MHz formats and UAT. An id that cannot reach verified by design (ExpressLRS) is not asked. State on the tree of 99 ids:
+[`dev/reports/2026-12-28_thorough_on_integration.md`](dev/reports/2026-12-28_thorough_on_integration.md).
 
 **The floor of the gap noise does not depend on the order of work (phase 19M).** The noise that fills what no snippet covers has its floor fixed per frame on arrival, so another waveform's search cannot move it. Boxes parked at a best guess
 go to the entry of that record when it verifies in their band later, as if it had come first (`scheduler._take_parked`, `live_emitters._emit_resolve`). That a label
