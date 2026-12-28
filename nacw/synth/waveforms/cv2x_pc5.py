@@ -148,14 +148,16 @@ def _m_sequence(taps: tuple) -> np.ndarray:
     return 1 - 2 * np.array(x)
 
 
-def ssss(n_sl: int) -> np.ndarray:
-    """TS 36.211 6.11.2.1 for subframe 5 with N_ID1 = N mod 168, N_ID2 = N // 168."""
+def ssss(n_sl: int, form: int = 5) -> np.ndarray:
+    """TS 36.211 6.11.2.1 for subframe 5 (form 0: for subframe 0, as modes 1 and 2 send it) with N_ID1 = N mod 168, N_ID2 = N // 168."""
     n1, n2 = n_sl % 168, n_sl // 168
     qp = n1 // 30
     q = (n1 + qp * (qp + 1) // 2) // 30
     mp = n1 + q * (q + 1) // 2
     m0 = mp % 31
     m1 = (m0 + mp // 31 + 1) % 31
+    if form == 0:
+        m0, m1 = m1, m0
     s, c, z = _m_sequence((0, 2)), _m_sequence((0, 3)), _m_sequence((0, 1, 2, 4))
     n = np.arange(31)
     d = np.zeros(62)
@@ -164,7 +166,7 @@ def ssss(n_sl: int) -> np.ndarray:
     return d
 
 
-def sync_subframe(rng, n_rb: int, n_sl: int) -> tuple:
+def sync_subframe(rng, n_rb: int, n_sl: int, form: int = 5) -> tuple:
     """Synchronisation signals and broadcast channel on the six middle resource blocks."""
     G = np.zeros((14, 12 * n_rb), dtype=np.complex128)
     k = 6 * n_rb - 36
@@ -173,7 +175,7 @@ def sync_subframe(rng, n_rb: int, n_sl: int) -> tuple:
     for l in (1, 2):
         G[l, k + 5: k + 67] = p
     for l in (11, 12):
-        G[l, k + 5: k + 67] = ssss(n_sl)
+        G[l, k + 5: k + 67] = ssss(n_sl, form)
     a = np.concatenate([[(3 >> i) & 1 if n_rb == 50 else (5 >> i) & 1 for i in (2, 1, 0)], rng.integers(0, 2, 18), np.zeros(27, dtype=np.int64)]).astype(np.int64)
     z = spread(qpsk((interleave(encode(a, 1008), 7) + c_seq(n_sl, 1008)) % 2), 72)
     for i, l in enumerate((0, 3, 5, 7, 8, 10)):

@@ -6,7 +6,8 @@ Stage-2 verifier (nacw/stage2_verify/base.py has the conventions; the search is 
   search(...)  active segments, cyclic-prefix timing at 15 kHz, the symbol grid; then at every start symbol and every subcarrier
                  1. the control channel: 24 subcarriers that carry one fixed sequence (TS 36.211 Table 9.8-2) in symbols 2, 5, 8 and 11 of a subframe at one common delay, and do
                     not carry it in the data symbols between. Every sender uses the same sequence, so one test finds all; most units keep satellite time and send nothing else known
-                 2. the synchronisation subframe: PSSS (root 26 or 37) in two adjacent symbols and one of 168 SSSS in two more, ten symbols later, at the same delay
+                 2. the synchronisation subframe: PSSS (root 26 or 37) in two adjacent symbols and one of 168 SSSS in two more, ten symbols later, at the same delay. Both forms
+                    of the SSSS are tried; the subframe-0 form is the device-to-device sidelink's (modes 1 and 2), and where it fits better this id says nothing
 
 One event per control block or synchronisation subframe: its time on the air (a subframe less its last symbol, a guard) and the resource blocks that hold energy from the control block
 up. Two senders side by side are two events: each begins with a control block of its own.
@@ -63,7 +64,7 @@ class Cv2xVerifier(Verifier):
     false_alarm = (
         "One reference symbol: the L values reduced to their phases, given independent Rayleigh magnitudes (circular Gaussian for any input with independent uniform phases), times the "
         "conjugate sequence, to delay: the energy fraction in W taps is Beta(W, L - W), exactly. Four symbols at one delay, of which the three weakest count (one symbol that really carries the sequence, as an LTE uplink's may, proves nothing): their sum of -ln p lies below an Erlang(3) variable; times the L delays (which hold all four "
-        "cyclic shifts) [control, L = 24, W = 2], times 62 delays x 2 roots x 168 identities [synchronisation, L = 62, W = 3]. The bound is the Poisson form over the events, "
+        "cyclic shifts) [control, L = 24, W = 2], times 62 delays x 2 roots x 168 identities x 2 forms [synchronisation, L = 62, W = 3]. The bound is the Poisson form over the events, "
         "N = every start symbol of every active segment x every subcarrier of the band, for both kinds; places passed over because their reference symbols do not resemble one another are "
         "counted. An event also needs each reference symbol at p <= 0.37 with a fifth of the mean evidence, and their mean evidence 2.5 times that of the six data symbols between: conditions, which only take events away")
     sources = SOURCES

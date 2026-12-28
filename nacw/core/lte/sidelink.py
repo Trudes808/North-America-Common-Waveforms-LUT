@@ -7,7 +7,8 @@ What a subframe holds (3GPP TS 36.211 V15.14.0 clause 9; symbols l = 0..13 of th
                             convolutional code, 480 bits after rate matching, interleaved time first over C_mux = 10 columns (TS 36.212 V15.12.0 5.4.3)
   shared channel (PSSCH)    right above it in a pool with adjacent resource blocks (TS 36.213 V15.13.0 14.1.1.4C): 2^a 3^b 5^c resource blocks, the same four reference symbols, their
                             sequences drawn from n_X = the CRC of this subframe's control block (Table 9.8-1). NEVER decoded: only its width is measured, by those sequences
-  synchronisation           PSSS in l = 1, 2 (Zadoff-Chu 63, root 26 or 37), SSSS in l = 11, 12 (the subframe-5 form), PSBCH on the 72 subcarriers around, reference symbols
+  synchronisation           PSSS in l = 1, 2 (Zadoff-Chu 63, root 26 or 37), SSSS in l = 11, 12 (the subframe-5 form; modes 1 and 2, device to device, send the
+                            subframe-0 form: both are tried, and where that one fits better nothing is claimed), PSBCH on the 72 subcarriers around, reference symbols
                             l = 4, 6, 9, QPSK in l = 0, 3, 5, 7, 8, 10 (13 not sent), c_init = N_ID_SL, 48 bits + CRC-16 (5.4.1)
 
 The search (`search`) runs on the uplink front end (uplink_rx.front_end: active segments, cyclic-prefix timing, symbol grid). Every symbol is a possible start and every subcarrier a
@@ -119,9 +120,22 @@ def _psss() -> np.ndarray:
     return np.stack([np.delete(np.asarray(zadoff_chu(u, 63)), 31) for u in ROOTS]).astype(np.complex64)
 
 
+@lru_cache(maxsize=2)
 def _ssss(i_root: int) -> np.ndarray:
-    """(168, 62): the subframe-5 form (transmission modes 3 and 4) of N_ID1 = N mod 168, N_ID2 = floor(N / 168)."""
-    return np.asarray(sss_all(5))[3 * np.arange(168) + int(i_root)].astype(np.float32)
+    """(336, 62) for N_ID2 = floor(N / 168) = i_root: the subframe-5 form (transmission modes 3 and 4) of the 168 identities, then their subframe-0 form (modes 1 and 2, device to device;
+    TS 36.211 9.7.2.1)."""
+    return np.concatenate([np.asarray(sss_all(form))[3 * np.arange(168) + int(i_root)] for form in (5, 0)]).astype(np.float32)
+
+
+def _ssss_lambda(Y, rows, taps, i_root: int, W: int):
+    """Y (H, 2, 62) the two SSSS symbols of each place, rows (H, 2), taps (H,): -ln p of the energy fraction in the W taps from the place's own delay against every row of _ssss,
+    (H, 2, 336). delay_lambda at one delay only."""
+    xp = xp_of(Y)
+    x = Y / (xp.abs(Y) + np.float32(1e-20)) * xp.asarray(_magnitudes(M_SYNC))[xp.asarray(rows) % N_RAY]
+    turn = np.exp(2j * np.pi / M_SYNC * (np.asarray(taps)[:, None, None] + np.arange(W)[None, :, None]) * np.arange(M_SYNC)).astype(np.complex64)
+    Z = (x[:, :, None, :] * xp.asarray(turn)[:, None]) @ xp.asarray(_ssss(i_root).T.astype(np.complex64))
+    F = (Z.real ** 2 + Z.imag ** 2).sum(axis=2) / (M_SYNC * xp.maximum((x.real ** 2 + x.imag ** 2).sum(axis=-1), 1e-30))[:, :, None]
+    return _lambda(F, W, M_SYNC)
 
 
 def broadcast_refs(n_sl: int) -> list:
@@ -268,31 +282,31 @@ def _sync(fe, out: list) -> float:
             lp1 = to_host(math.log10(2 * M_SYNC) + log10_erlang(2, tot.max(axis=-1)))
             go = np.flatnonzero(lp1 <= -4.0)                       # (a chance pass here costs time only: the joint bound below counts everything)
             go = go[np.argsort(lp1[go], kind="stable")[:2000]]
-            q = np.arange(168)
-            for h in go:
-                t = int(tap[h])
-                y2 = _values(G, b[i + h: i + h + 1], s[i + h: i + h + 1], k[i + h: i + h + 1], (10, 11), M_SYNC)
-                l2 = to_host(delay_lambda(xp.broadcast_to(y2, (168, 2, M_SYNC)), xp.asarray(_ssss(ir))[:, None, :],
-                                          np.broadcast_to(rows[h: h + 1] + 7, (168, 2)), W)[:, :, t])
-                n1 = int(q[np.argmax(l2.sum(axis=1))])
-                l4 = np.concatenate([to_host(lam[h, :, t]), l2[n1]])
-                lp = math.log10(2 * M_SYNC * 168) + float(log10_erlang(3, np.float64(l4.sum() - l4.max())))
-                lp2 = math.log10(168) + float(log10_erlang(2, np.float64(l2[n1].sum())))
-                if lp + log10_n <= LISTED and lp2 <= -3.0 and l4.min() >= MIN_LAM:
-                    bb, ss = int(b[i + h]), int(s[i + h])
-                    out.append(Found("sync", bb, ss - 1, int(k[i + h]), float(fe.sym_t[bb, ss]) - symbol_start_ts(1) * TS, t, lp, root=ROOTS[ir], n_sl=168 * ir + n1, rb=6,
-                                     lam=tuple(l4)))
+            for u, w in _chunks(len(go), 256):
+                g = go[u:w]
+                l2 = to_host(_ssss_lambda(_values(G, b[i + g], s[i + g], k[i + g], (10, 11), M_SYNC), rows[g] + 7, tap[g], ir, W))
+                l1 = to_host(lam[xp.asarray(g), :, xp.asarray(tap[g])])
+                best = l2.sum(axis=1).argmax(axis=1)
+                for r, h in enumerate(g):
+                    l4 = np.concatenate([l1[r], l2[r, :, best[r]]])
+                    lp = math.log10(2 * M_SYNC * 336) + float(log10_erlang(3, np.float64(l4.sum() - l4.max())))
+                    lp2 = math.log10(336) + float(log10_erlang(2, np.float64(l4[2:].sum())))
+                    if lp + log10_n <= LISTED and lp2 <= -3.0 and l4.min() >= MIN_LAM:
+                        bb, ss = int(b[i + h]), int(s[i + h])
+                        out.append(Found("sync" if best[r] < 168 else "other mode", bb, ss - 1, int(k[i + h]), float(fe.sym_t[bb, ss]) - symbol_start_ts(1) * TS, int(tap[h]), lp,
+                                         root=ROOTS[ir], n_sl=168 * ir + int(best[r]) % 168, rb=6, lam=tuple(l4)))
     return n
 
 
 def _distinct(found: list) -> list:
-    """The best of each place: two finds are one when they overlap in time and band (a piece of a long run repeats 0.6 ms of the one before it)."""
+    """The best of each place: two finds are one when they overlap in time and band (a piece of a long run repeats 0.6 ms of the one before it). A synchronisation
+    subframe of modes 1 and 2 (its subframe-0 form fits better) takes its place and says nothing: that is another format."""
     keep: list = []
+    wide = {"control": M_CTL, "sync": M_PSBCH, "other mode": M_PSBCH}
     for f in sorted(found, key=lambda f: f.log10_p):
-        wide = {"control": M_CTL, "sync": M_PSBCH}
         if all(abs(f.t0 - g.t0) > 0.9e-3 or f.k0 >= g.k0 + wide[g.kind] or g.k0 >= f.k0 + wide[f.kind] for g in keep):
             keep.append(f)
-    return sorted(keep, key=lambda f: (f.t0, f.k0))
+    return sorted((f for f in keep if f.kind != "other mode"), key=lambda f: (f.t0, f.k0))
 
 
 def _own_grids(fe, found: list) -> None:

@@ -46,7 +46,8 @@ def carrier(seed, snr, n_rb=50, f_off=1700.0, **kw):
 # ------------------------------------------------------------------------------------------------ the sequences and the code, written twice
 def test_the_synchronisation_sequence_is_the_standard_s():
     for n in (0, 77, 167, 168, 250, 335):
-        assert np.array_equal(sy.ssss(n), np.asarray(sss_all(5))[3 * (n % 168) + n // 168])
+        for form in (5, 0):
+            assert np.array_equal(sy.ssss(n, form), np.asarray(sss_all(form))[3 * (n % 168) + n // 168])
 
 
 def test_the_control_code_round_trip_and_its_check():
@@ -173,6 +174,20 @@ def test_a_word_counts_once():
     assert d.integrity_bits == pytest.approx(single)
 
 
+@pytest.mark.parametrize("snr", (25.0, 10.0, 3.0))
+def test_only_the_vehicular_form_of_the_synchronisation_is_taken(snr):
+    """The same subframe with the secondary signal in its subframe-5 form (modes 3 and 4) and in its subframe-0 form (modes 1 and 2): the first is found and its broadcast block read, the
+    second is not claimed, though all else in it is the same."""
+    for k, n_sl in enumerate((0, 84, 167, 169, 252, 335)):
+        for form in (5, 0):
+            c = grid_case(lambda rng, G: G.__iadd__(sy.sync_subframe(rng, 50, n_sl, form)[0]), seed=k, snr=snr, n=2)
+            v, d, level = stages(emission(c))
+            if form == 5:
+                assert v.measurements["sync_subframes"] == 2 and level == Level.CONFIRMED and d.fields["broadcast_blocks"] == 2, (n_sl, v.evidence, d.evidence)
+            else:
+                assert not v.events and not v.verified and not d.ok, (n_sl, v.evidence)
+
+
 def test_the_same_sequence_elsewhere_is_not_claimed():
     def everywhere(rng, G):                                       # in every symbol
         G[:13, 120:144] = sy.rbar(8, 24)
@@ -258,3 +273,15 @@ def test_half_rate_80211a_is_not_taken(fc):
         v = s2.VERIFIER.verify(em)
         d = s3.DEMODULATOR.demod(em, None)
         assert v.attempted and v.search["n"] > 0 and not v.events and not v.verified and d.attempted and not d.ok, (v.evidence, d.evidence)
+
+
+@pytest.mark.parametrize("name", ("p6_c0_s1.92e6", "p15_c84_s3.84e6", "p25_c168_s7.68e6", "p50_c252_s15.36e6", "p100_c335_s30.72e6"))
+def test_signals_of_the_device_to_device_mode_are_not_taken(name):
+    p = SIGNALS / f"signal_sidelink_ideal_tm2_{name}.dat"
+    if not p.exists():
+        pytest.skip("NACW_SIDELINK_SIGNALS does not hold the srsRAN sidelink test signals")
+    n_rb, fs = int(name.split("_")[0][1:]), float(name.split("_s")[1])
+    x = np.fromfile(p, np.complex64)
+    for snr in (60.0, 25.0, 10.0):
+        v, d, _ = stages(emission(Case(add_noise(x, fs, 180e3 * n_rb, snr, np.random.default_rng(0), on_power(x)), fs, 5920e6, 180e3 * n_rb, {}, snr)))
+        assert not v.verified and not v.events and not d.ok, v.evidence
