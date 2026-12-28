@@ -38,12 +38,13 @@ overlap in time: is it one signal, and is the second much weaker?
     a keyed waveform that did not pass (a product near the noise) is asked for SAME_FRAME, and only where the two began together. A
     waveform with a strong carrier (ACARS, an RFID reader) shows a line whatever it says, and has no answer (CARRIER). Nor have the waveforms that are on all the
     time (emitters.ALWAYS): the carriers of one site send the same reference signals on purpose.
-  * Much weaker: MARGIN_DB, as an image. Clipping gives less than that: a hard limiter's product of order m is 20 log10 |m| dB down (-3: 9.5 dB, measured 10.3 to 37.7
-    from hard to slight clipping). So at the places where clipping of the two arms puts the message itself, fc + m (f - fc) for m = -3, 5, -7, 9 folded into the band,
-    that is the margin (`margin_at`). Everywhere else one frame at like power on two channels stays two finds: some senders do that.
+  * Much weaker, but not by an image's 20 dB: mixing with two carriers of like level gives 19 to 25 dB where both arms are clipped at 0.6 of their peak and 11 to 13 dB at 0.3, so MIXED_DB; clipping of
+    the message alone gives less, a hard limiter's product of order m being 20 log10 |m| dB down (-3: 9.5 dB, measured 10.3 to 37.7 from hard to slight clipping). So at the
+    places where clipping of the two arms puts the message itself, fc + m (f - fc) for m = -3, 5, -7, 9 folded into the band, that is the margin (`margin_of`), and the
+    phase of the message times m is looked for as well. One frame at like power on two channels stays two finds: some senders do that.
 
-Alone, a clipped message decodes at such a place only when it is keyed on and off (phase and frequency keying are multiplied by m); mixed with two other strong
-carriers any waveform does, at f + a - b. The strongest find is the message; its evidence names the products (`note`).
+Alone, a clipped message decodes at such a place when it is keyed on and off, or is O-QPSK (its phase steps of a quarter turn times -3 are steps of a quarter turn); mixed
+with two other strong carriers any narrow waveform does, at f + a - b. The strongest find is the message; its evidence names the products (`note`).
 
 What becomes of a copy: its events leave the pool, the emitters and the tracks that rest on them (`clean`, `settle_again`), so no box, track or
 identity counts them; a box they fill gets the best guess `~receiver_image` (how = "receiver artefact"), its evidence says of what and by how many dB.
@@ -72,6 +73,7 @@ MIN_FFT, MAX_FFT, PLACES = 1024, 1 << 20, 4        # one transform holds a packe
 BATCH_SAMPLES = 1 << 24
 SAME_SIGNAL, CARRIER = 0.7, 0.6    # line_share of two finds that are one signal; more of the message's own power in one line than this: no answer
 SAME_FRAME = 0.5              # ... of two finds of a KEYED waveform that began together, one of which did not pass its check
+MIXED_DB = 10.0               # a product of mixing is this much weaker than its message at least
 ORDERS, LIMITER_DB = (-3, 5, -7, 9), 1.0           # what clipping of each arm makes of a tone; so much less than a hard limiter's level is allowed for
 SAME_START_S = 1e-4           # two finds of one frame begin together (27 of 27: within 36 us, a chip of the slowest)
 KEYED = ("neptune_r900", "itron_idm", "itron_ert")      # Event.group of a frame that passed its check is a key of the frame's bits
@@ -307,16 +309,16 @@ def find_images(iq, results, asked: dict | None = None) -> list[Copy]:
 
 
 # ------------------------------------------------------------------------------------------------ products of the receiver: one signal at two places
-def line_share(iq, pairs: list[tuple[float, float, float, float, float]]) -> list[tuple[float, float | None] | None]:
-    """For (t0, t1, offset a, offset b, width): (the power at fc + b over that at fc + a in dB, the share of the power at either place that is the other's
-    signal moved in frequency, mirrored or not). y_b conj(y_a), of the two bands' samples, is one line when b is a at another carrier: its share is
+def line_share(iq, pairs: list[tuple]) -> list[tuple[float, float | None] | None]:
+    """For (t0, t1, offset a, offset b, width, m of b if a is the stronger, m of a if b is): (the power at fc + b over that at fc + a in dB, the share of the power at either place that is the other's
+    signal moved in frequency, mirrored or not, or what clipping makes of it at order m: its phase times m; 0: not at such a place). y_b conj(y_a), of the two bands' samples, is one line when b is a at another carrier: its share is
     |line|^2 / (sum |y_a|^2 sum |y_b|^2), 1 for a clean copy, one over the number of symbols for two keyed messages of their own. No share (None) where the
     stronger one is mostly a carrier, which is a line beside any other; None alone where the recording does not hold the time or the band."""
     from .artefacts import arrays_of, held
     xp = arrays_of(iq)
     out: list = [None] * len(pairs)
     groups: dict[tuple, list] = defaultdict(list)
-    for i, (t0, t1, a, b, w) in enumerate(pairs):
+    for i, (t0, t1, a, b, w, *_) in enumerate(pairs):
         s, n = int(math.ceil(t0 * iq.rate)), int((t1 - t0) * iq.rate)
         if n >= 64 and held(iq, s, n) and max(abs(a), abs(b)) + 0.5 * w <= 0.5 * iq.rate:
             nfft = bs.padded_nfft(n, MIN_FFT, MAX_FFT)
@@ -335,27 +337,53 @@ def line_share(iq, pairs: list[tuple[float, float, float, float, float]]) -> lis
                                                         xp.zeros((len(here), size - k), dtype=X.dtype)], axis=1), axis=-1) for a in at)
             pa, pb = ((y.real.astype(xp.float64) ** 2 + y.imag.astype(xp.float64) ** 2).sum(axis=1) for y in (ya, yb))
             top = [bs.power(bs.fft_of(X).fft(yb * y, n=2 * size, axis=-1)).max(axis=1) for y in (ya.conj(), ya)]
-            own = bs.power(bs.fft_of(X).fft(xp.where((pa > pb)[:, None], ya, yb), n=2 * size, axis=-1)).max(axis=1)
-            sums = to_host(xp.stack([pa, pb, *top, own]))
+            up = (pa > pb)[:, None]
+            own = bs.power(bs.fft_of(X).fft(xp.where(up, ya, yb), n=2 * size, axis=-1)).max(axis=1)
+            sums = to_host(xp.stack([pa, pb, own, *top]))
+            for n, (i, _, _) in enumerate(here):                                  # ... and where clipping puts order m of the stronger, that
+                c = 0 if sums[0, n] > sums[1, n] else 1
+                if m := pairs[i][5 + c]:
+                    sums[3:5, n] = np.maximum(sums[3:5, n], _share_of_order(X[n], at[c][n], at[1 - c][n], k, m, xp) * sums[0, n] * sums[1, n])
             for n, (i, _, m) in enumerate(here):
                 carrier[i] = size * m / nfft * 2 / 3               # a line alone under the Hann window: (sum h)^2 / (N sum h^2) = 2/3
                 got[i].append(sums[:, n])
     for i, v in got.items():
         a, b = (float(sum(x[k] for x in v)) for k in (0, 1))
         if a > 0 and b > 0:
-            c = max(sum(math.sqrt(float(x[k])) for x in v) for k in (2, 3))   # each place by itself: the two carriers need not keep step
-            line = sum(float(x[4]) for x in v) / (carrier[i] * max(a, b))
+            c = max(sum(math.sqrt(float(x[k])) for x in v) for k in (3, 4))   # each place by itself: the two carriers need not keep step
+            line = sum(float(x[2]) for x in v) / (carrier[i] * max(a, b))
             out[i] = (10 * math.log10(b / a), min(1.0, c * c / (a * b)) if line <= CARRIER else None)
     return out
 
 
-def margin_at(a: float, b: float, rate: float, width: float) -> float:
-    """How much weaker a product at offset b from the tuned frequency is at least than its message at offset a."""
-    for m in ORDERS:
-        d = b - m * a
-        if abs(d - rate * round(d / rate)) <= tolerance(width):
-            return min(MARGIN_DB, 20 * math.log10(abs(m)) - LIMITER_DB)
-    return MARGIN_DB
+def _share_of_order(X, a: int, b: int, k: int, m: int, xp) -> float:
+    """The share of the k bins of spectrum X from b on that is what clipping of each arm makes, at order m, of the k bins from a on: their phase times m, as much of it
+    as lies in the band at b (it is |m| times as wide)."""
+    n, F = len(X), bs.fft_of(X)
+    bins = xp.arange(k) - k // 2
+    size = 1 << math.ceil(math.log2(2 * abs(m) * k))
+
+    def wave(v, size):
+        y = xp.zeros(size, dtype=X.dtype)
+        y[bins % size] = v
+        return F.ifft(y)
+    s = wave(X[(bins + a + k // 2) % n], size)
+    off = (b + k // 2 - m * (a + k // 2) + n // 2) % n - n // 2
+    like = F.fft((xp.abs(s) * xp.exp(1j * m * xp.angle(s))).astype(X.dtype))
+    size = 1 << math.ceil(math.log2(2 * k))
+    y, z = wave(X[(bins + b + k // 2) % n], size), wave(like[(bins + off) % len(like)], size)
+    p = [float(bs.power(v).sum()) for v in (y, z)]
+    return float(bs.power(F.fft(y * z.conj(), n=2 * size)).max()) / (p[0] * p[1]) if min(p) > 0 else 0.0
+
+
+def order_at(a: float, b: float, rate: float, width: float) -> int:
+    """The order of the product that clipping of the two arms puts at offset b from the tuned frequency for a message at offset a, 0 for none."""
+    return next((m for m in ORDERS if abs(b - m * a - rate * round((b - m * a) / rate)) <= tolerance(width)), 0)
+
+
+def margin_of(m: int) -> float:
+    """How much weaker than its message a product of order m is at least."""
+    return min(MIXED_DB, 20 * math.log10(abs(m)) - LIMITER_DB) if m else MIXED_DB
 
 
 def _together(finds: list[Find]) -> list[tuple[int, int]]:
@@ -395,8 +423,9 @@ def find_products(iq, finds: list[Find]) -> list[Copy]:
         for i, j in pairs:
             a, b = finds[i], finds[j]
             t0, t1, w = max(a.e.t0, b.e.t0), min(a.e.t1, b.e.t1), min(a.width, b.width)
-            out.append((t0, t1 if whole else min(t1, t0 + max(FIRST_BT / w, FIRST_S)), a.fc - fc, b.fc - fc, w))
-        return [(p, q[2:], m) for p, q, m in zip(pairs, out, line_share(iq, out)) if m is not None and abs(m[0]) >= margin_at(*(q[2:4] if m[0] < 0 else q[3:1:-1]), rate, q[4])]
+            x, y = a.fc - fc, b.fc - fc
+            out.append((t0, t1 if whole else min(t1, t0 + max(FIRST_BT / w, FIRST_S)), x, y, w, order_at(x, y, rate, w), order_at(y, x, rate, w)))
+        return [(p, m) for p, q, m in zip(pairs, out, line_share(iq, out)) if m is not None and abs(m[0]) >= margin_of(q[5] if m[0] < 0 else q[6])]
     now, later = [], {}
     for c, ps in asked.items():                               # a pair of channels with long frames is asked FEW times, and every time where one of these was a product
         w = min(finds[ps[0][0]].width, finds[ps[0][1]].width)
@@ -405,12 +434,12 @@ def find_products(iq, finds: list[Find]) -> list[Copy]:
         later[c] = [p for p in ps if p not in set(some)] if len(some) < len(ps) else []
     of_pair = {p: c for c, p in now}
 
-    def good(got):
-        return [x for x in got if x[2][1] is not None and x[2][1] >= (SAME_FRAME if finds[x[0][0]].waveform in KEYED else SAME_SIGNAL)]
-    first = [p for p, _, _ in good(ask([p for _, p in now], False))]
-    first += [p for p, _, _ in good(ask([p for c in dict.fromkeys(of_pair[p] for p in first) for p in later[c]], False))]
+    def good(got, whole=True):                                # (a frame may begin with a steady tone, which has no answer yet)
+        return [x for x in got if (not whole if x[1][1] is None else x[1][1] >= (SAME_FRAME if finds[x[0][0]].waveform in KEYED else SAME_SIGNAL))]
+    first = [p for p, _ in good(ask([p for _, p in now], False), False)]
+    first += [p for p, _ in good(ask([p for c in dict.fromkeys(of_pair[p] for p in first) for p in later[c]], False), False)]
     best: dict[int, tuple] = {}
-    for (i, j), _, (db, share) in ask(keyed, True) + good(ask(first, True)):
+    for (i, j), (db, share) in ask(keyed, True) + good(ask(first, True)):
         strong, weak = (i, j) if db < 0 else (j, i)
         if weak not in best or abs(db) > best[weak][0]:        # the strongest of them is the message
             best[weak] = (abs(db), strong, share)
