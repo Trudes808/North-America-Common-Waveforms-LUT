@@ -598,6 +598,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         if now is None:
             now = max([d.end for d in detections] + [self.now])
         self.now = max(self.now, float(now))
+        self._note_time()
         for lk in (({look} if look else set()) | {d.look for d in detections}) if count_frame else ():
             self.look_frames[lk] = self.look_frames.get(lk, 0) + 1
         if count_frame and self.cfg.emitters:
