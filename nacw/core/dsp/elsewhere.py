@@ -17,6 +17,8 @@ from __future__ import annotations
 import math
 from functools import lru_cache
 
+import numpy as np
+
 from ..backend import xp_of
 
 
@@ -62,3 +64,19 @@ def divisor(figures: list, log_n: float, own: tuple | None = None):
         mean = xp.maximum(mean, there)
         top = xp.maximum(top, f.max(axis=1))
     return to_host(mean * xp.maximum(top / mean / log_n, 1.0))
+
+
+def self_likeness(x, lo: int, hi: int):
+    """(B,) host: the largest normalised autocorrelation of real rows (B, n) at lags of lo to hi samples: near 1 for whatever comes back, however long its period, if hi - lo holds one of its multiples."""
+    from ..backend import to_host
+    from ._util import fft_of
+    xp = xp_of(x)
+    B, n = x.shape
+    nf = 1 << int(math.ceil(math.log2(2 * n)))
+    F = fft_of(x)
+    X = F.rfft(x.astype(xp.float32), nf, axis=1)
+    r = F.irfft(X.real ** 2 + X.imag ** 2, nf, axis=1)[:, lo:hi]
+    c = xp.concatenate([xp.zeros((B, 1)), xp.cumsum(x.astype(xp.float64) ** 2, axis=1)], axis=1)
+    L = xp.arange(lo, hi)
+    e = xp.sqrt(xp.maximum(c[:, n - L] * (c[:, -1:] - c[:, L]), 1e-30))
+    return to_host((r / e).max(axis=1)).astype(np.float64)

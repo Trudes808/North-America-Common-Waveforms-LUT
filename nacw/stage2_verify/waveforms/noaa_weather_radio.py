@@ -72,6 +72,7 @@ import numpy as np
 from ...core.backend import to_host, xp_of
 from ...core.dsp import same
 from ...core.dsp._util import fft_of, flat
+from ...core.dsp.elsewhere import self_likeness
 from ...core.dsp.filters import fir_filter
 from ...core.dsp.fm import inst_freq
 from ...core.dsp.same_audio import AUDIO_FS, _to_audio, chan_taps, tone_track
@@ -237,7 +238,6 @@ def audio_repeats(audio, fs: float, tone_hz: np.ndarray):
     harmonics = np.zeros(B)
     if hi - lo < 8:
         return np.zeros(B), harmonics
-    nf = 1 << int(math.ceil(math.log2(2 * n)))
     F = fft_of(audio)
     if np.isfinite(tone_hz).any():
         f = np.fft.rfftfreq(n, 1.0 / fs)[None, :]
@@ -248,12 +248,7 @@ def audio_repeats(audio, fs: float, tone_hz: np.ndarray):
         p = to_host(xp.stack([(P * m).sum(axis=1) for m in near])).astype(np.float64)
         harmonics = np.where(np.isfinite(tone_hz), (p[1] + p[2]) / np.maximum(p[0], 1e-30), 0.0)
         audio = F.irfft(A * ~(near[0] | near[1] | near[2]), n, axis=1)
-    X = F.rfft(audio.astype(xp.float32), nf, axis=1)
-    r = F.irfft(X.real ** 2 + X.imag ** 2, nf, axis=1)[:, lo:hi]
-    c = xp.concatenate([xp.zeros((B, 1)), xp.cumsum(audio.astype(xp.float64) ** 2, axis=1)], axis=1)
-    L = xp.arange(lo, hi)
-    e = xp.sqrt(xp.maximum(c[:, n - L] * (c[:, -1:] - c[:, L]), 1e-30))
-    return to_host((r / e).max(axis=1)).astype(np.float64), harmonics
+    return self_likeness(audio, lo, hi), harmonics
 
 
 def search(fe: NwrFront) -> dict:

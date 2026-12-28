@@ -39,6 +39,8 @@ False alarm (log10_pfa = pilot term + RDS term, independent spectral regions of 
     evidence at all, and the bound of one that meets it stays the statement about noise it always was, because the pipeline
     multiplies it by the channels searched, which says how often noise was asked and nothing about lines. So 10^-12 in the
     evidence of a station known by its pilot alone means "not noise", and 10^-4.4 to 10^-5.6 "not another line".
+    That figure is for one line. Whatever repeats every 0.1 to 0.5 ms has a line in the guard band every time and met the numbers in about 1 of 600 pieces (2026-12-28), so the multiplex above the
+    subcarriers must not repeat itself (`returns`).
   * RDS: a 26-bit window of random bits has its syndrome equal to one given offset word with p = 2^-10; a chain of
     m blocks in a valid cyclic order has p = s(m) 2^-10m, s(m) = the number of valid offset sequences of length m
     (5 starts, two choices after B). For the disjoint chains found, P <= prod_i (N s(m_i) 2^-10 m_i), N = windows
@@ -57,6 +59,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from ...core.backend import to_host, xp_of
+from ...core.dsp._util import fft_of
+from ...core.dsp.elsewhere import self_likeness
 from ...core.dsp.filters import fir_filter, lowpass_taps
 from ...core.dsp.fm import inst_freq
 from ...core.dsp.fsk import lowpass
@@ -86,6 +90,8 @@ CLEAN_RATIO_S = 1500.0              # pilot over the guard band's noise, per sec
 LEVEL_PCT = ((1.0, 12.0), (6.0, 12.0))         # injection, per cent of 75 kHz (8 to 10 by the rule)
 CARRIER_TOL_HZ = (15e3, 5e3)                   # mean of the discriminator about the channel's centre (programme, neighbours)
 LEVEL_DECADES = 4.0                 # a line of any level: 0.01 to 100 %
+ABOVE_HZ = (62e3, 108e3)            # of the multiplex: above RDS, inside the channel filter
+RETURNS_MAX = 0.5
 STEADY = 0.05                       # weakest / strongest millisecond of the window (power in the channel): FM has a constant envelope and
 STEADY_BLOCK_S = 1e-3               # a station never stops; 0.21 at least on the recordings' stations, 10^-3 on Bluetooth LE bursts
 MPX_FS = 228e3                      # nominal multiplex rate (4 x 57 kHz)
@@ -366,6 +372,15 @@ def _rds_bits_rows(fr: FmRows, pilots: list):
     return raw[:, 1:] ^ raw[:, :-1], infos
 
 
+def returns(m, fs: float):
+    """(B,) host: how much the multiplex above the subcarriers is like itself 0.1 to 0.3 s on (a sixth to half of a shorter window). A station has noise there, or a subsidiary signal, and gives a few
+    per cent. The discriminator of whatever repeats within that time is a comb of lines from one end to the other, and one of them may lie at 19 kHz."""
+    F, n = fft_of(m), m.shape[-1]
+    f = np.fft.rfftfreq(n, 1.0 / fs)
+    x = F.irfft(F.rfft(m, axis=1) * xp_of(m).asarray((f > ABOVE_HZ[0]) & (f < ABOVE_HZ[1])), n, axis=1)
+    return self_likeness(x, int(min(0.1 * fs, n / 6)), int(min(0.3 * fs, n / 2)))
+
+
 def search(fe: FmFront) -> dict:
     """Pilot line, harmonic suppressed carriers and RDS block chains. Returns a host dict (plus `_rds_bits`)."""
     return search_rows(FmRows.of(fe))[0]
@@ -389,6 +404,8 @@ def search_rows(fr: FmRows) -> list[dict]:
                 out["pilot"] = pl
     lock = [b for b in range(B) if outs[b]["pilot"] is not None]
     if lock:
+        for b, v in zip(lock, returns(m[xp.asarray(lock)], fs)):
+            outs[b]["pilot"]["returns"] = float(v)
         # L-R: the 38 kHz DSB-SC band (23-53 kHz) at 2 x pilot, squared: a line at twice its carrier error
         h = lowpass_taps(201, 14.0e3, fs, xp=xp)
         d38 = decimate_fir(mix(m[xp.asarray(lock)], -2 * np.array([outs[b]["pilot"]["freq"] for b in lock]), fs), 4, h)
@@ -423,6 +440,7 @@ def line_log10_p(pl: dict, f_off: float, steady: float, seconds: float) -> tuple
     why = (f"another line of the guard band is {pl['other'] / pl['ratio']:.2g} times as strong" if pl["other"] >= pl["ratio"] else
            f"{pl['freq'] - PILOT_HZ:+.1f} Hz off" if abs(pl["freq"] - PILOT_HZ) > tol else
            f"injection {pct:.2g} %" if not lo <= pct <= hi else
+           f"the whole multiplex repeats itself ({100 * pl.get('returns', 0.0):.0f} %)" if pl.get("returns", 0.0) > RETURNS_MAX else
            f"the carrier is {f_off / 1e3:+.0f} kHz off the channel" if abs(f_off) > car else
            "the signal is not there all the time" if steady < STEADY else "")
     if why:
