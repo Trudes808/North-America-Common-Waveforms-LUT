@@ -185,6 +185,15 @@ def test_nearest_of_the_hard_sources(source, snr, trials):
         assert v.attempted and v.score == 0, v.evidence
 
 
+def test_rows_together_equal_each_alone():
+    from tests.test_stage_rows import _cuts, _rows, _same
+    cuts = _cuts("iridium", 5, frac=(1.0, 0.8))
+    got = V.verify_rows([y for y, _, _ in cuts], cuts[0][1], _rows(cuts))
+    assert any(r.verified for r in got) and not all(r.verified for r in got)
+    for (y, fs, fc), r in zip(cuts, got):
+        _same(V.verify_iq(y, fs, fc), r, tol=1e-6)
+
+
 # ------------------------------------------------------------------------------------------------ the bound, and what is kept
 def test_the_bound_counts_the_search():
     a, b = math.log10(1 / 4 ** 12), math.log10(37 / 4 ** 12)
