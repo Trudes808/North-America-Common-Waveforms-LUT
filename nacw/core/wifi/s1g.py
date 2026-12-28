@@ -19,7 +19,7 @@ DATA (one stream, BCC, no STBC): SERVICE 8 bits, PSDU, pad, six tail bits at the
 
 Sources: IEEE P802.11ah/D0.1 (IEEE 802.11-13/0500r0, public) clause 24.3, the clause that is 23.3 in IEEE 802.11-2020: LTF 24.3.8.2.1.3 and 24.3.8.3.3, SIG tables 24-11, 24-14, 24-19, CRC-4
 24.3.8.2.1.5, repetition 24.3.9.5, interleaver table 24-21, pilots 24.3.9.10 and tables 24-22 to 24-24, DATA 24.3.9.11; the 40 MHz VHT-LTF of 21.3.8.3.5. The published standard names bit 2 of SIG
-Uplink Indication and swaps the last two flags of SIG (Traveling Pilots before NDP Indication): D. Estevez, "Decoding IEEE 802.11ah" (2025), who decodes received 2 MHz frames that way. In
+Uplink Indication and swaps the last two flags of SIG (Traveling Pilots before NDP Indication): "Decoding IEEE 802.11ah" (destevez.net, 2025), which decodes received 2 MHz frames that way. In
 the 1 MHz SIG the same order is assumed (B24 Traveling Pilots, B25 NDP Indication): not confirmed by a second source.
 """
 from __future__ import annotations
@@ -536,7 +536,7 @@ def _decode_group(x, ps: list, grid: int, dt: float) -> list[Decoded]:
             d.n_tried, d.mpdus = len(subs), [m_ for m_, f in subs if f]
         else:
             d.n_tried, d.mpdus = 1, [b] if good and not flat else []
-            for cut in range(1, 4) if no % 4 == 0 and not d.mpdus else ():      # radios on the market round LENGTH up to 4 octets (D. Estevez, 2025): each shorter end is a try of its own
+            for cut in range(1, 4) if no % 4 == 0 and not d.mpdus else ():      # radios on the market round LENGTH up to 4 octets (destevez.net, 2025): each shorter end is a try of its own
                 d.n_tried += 1
                 if not psdu._constant(b[:-cut]) and mac.fcs_ok(b[:-cut]):
                     d.mpdus = [b[:-cut]]

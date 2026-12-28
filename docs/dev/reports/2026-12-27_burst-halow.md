@@ -57,9 +57,12 @@ per second of signal.
 **Neighbours, three cases each at 25 dB:** `lora_us915`, `wisun_sun_fsk_900`, `landis_gyr_gridstream_900`, `itron_ert`, `zwave_908`, `ism900_fhss_beacon_a`, `uhf_rfid_gen2_reader_900`, `lte_downlink`, `nbiot`, and 802.11a/g, n, ac, ax, be and b at
 a tenth of their clock. None is taken for HaLow, and none of them takes HaLow (for Wi-Fi: HaLow at ten times its clock).
 
+**Against every waveform and hard source of the library** (`tests/test_negative_sets.py`, the slow cases of this id, 128): none is taken for HaLow at 20 dB, and HaLow is taken for none of them. Run before stage 2 got its batched rows,
+which the host engine does not use.
+
 ## 4. A published recording
 
-D. Estevez published a recording of a baby monitor (866 MHz, 3.84 MSps, 2024-12) with his description of 802.11ah. The first 16 s were read, in pieces of 1 s; only counts were kept.
+The description of 802.11ah at destevez.net comes with a published recording of a baby monitor (866 MHz, 3.84 MSps, 2024-12). The first 16 s were read, in pieces of 1 s; only counts were kept.
 
 | | |
 |---|---|
@@ -114,12 +117,12 @@ Transmitter and receiver agree with each other, so no test shows it. Worth check
 
 - IEEE P802.11ah/D0.1, IEEE 802.11-13/0500r0 (public), clause 24.3 (23.3 of IEEE 802.11-2020): formats 24.3.2, STF and LTF 24.3.8.2.1.3 and 24.3.8.3.2 to .3, SIG tables 24-11, 24-14, 24-19, CRC-4 24.3.8.2.1.5 (its example is a test), DATA 24.3.9.
 - TGah specification framework, IEEE 802.11-11/1137r15: the same 1 MHz sequences.
-- D. Estevez, "Decoding IEEE 802.11ah", 2025: the SIG flags as published in 802.11ah-2016; his notebook (CC BY 4.0) was read as a cross-check of the travelling pilots, no code was copied.
+- "Decoding IEEE 802.11ah", destevez.net, 2025: the SIG flags as published in 802.11ah-2016; its notebook (CC BY 4.0) was read as a cross-check of the travelling pilots, no code was copied.
 - US channels: IEEE 802.11-2020 annex E by the RIPE 89 HaLow slides and Linux `net/wireless/util.c`.
 - The published standard itself was not opened: it is not free.
 
 ## 8. Owed
 
-- The device tests, the whole fast suite on both engines, the slow negative sets for this id both ways, the live list, the synthetic set (no scene was added, so no draw changes).
+- The device tests, the whole fast suite on both engines, the negative sets on the device, the live list, the synthetic set (no scene was added, so no draw changes).
 - `docs/catalog/UNVERIFIED.md` and `docs/US_WAVEFORM_MAP.md` regenerated from the corrected catalogue record.
 - LDPC (HaLow chips offer it), 8 MHz DATA, 1 MHz duplicates, a native batch for stage 3 (stage 2 has one).

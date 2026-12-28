@@ -87,7 +87,7 @@ class HalowVerifier(Verifier):
                  "corrected, LENGTH against the packet's end")
     false_alarm = ("the weaker of (N p)^k / k! for random bits (p: the passing code words with the errors found, over all words) and for an OFDM sender of the same clock and code with other contents "
                    "(2^-10 and the fixed bits, times the LENGTH values that fit the end of the packet); N = SIG fields decoded; equal SIG fields count once")
-    sources = ("IEEE 802.11-2020 clause 23 (S1G PHY) by its public draft IEEE 802.11-13/0500r0 (P802.11ah/D0.1 clause 24)", "D. Estevez, Decoding IEEE 802.11ah, 2025 (SIG flags as published)", "IEEE 802.11-2020 annex E (US channels)")
+    sources = ("IEEE 802.11-2020 clause 23 (S1G PHY) by its public draft IEEE 802.11-13/0500r0 (P802.11ah/D0.1 clause 24)", '"Decoding IEEE 802.11ah", destevez.net, 2025 (SIG flags as published)', "IEEE 802.11-2020 annex E (US channels)")
     evidence_form = "events"
     extent = Extent(DECODED, 0.0, "the width its preamble and BW field state, on the US channel raster (tones of 31.25 kHz)", BURST, "STF to the end its SIG states")
     all_channels = True
