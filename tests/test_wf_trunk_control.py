@@ -167,7 +167,7 @@ def test_rates_and_offsets(wid, fs):
         c.iq = resample_complex(c.iq, c.fs, fs)
         c.iq = add_noise(c.iq * np.exp(2j * np.pi * off / fs * np.arange(len(c.iq))), fs, s.bw_hz, 25.0, np.random.default_rng(k)).astype(np.complex64)
         c.fs = fs
-        v, d = run_stages(wid, c)
+        v, d = run_stages(wid, c)[:2]
         assert v.verified and d.ok and s.check(c.truth, d), (v.evidence, d.evidence)
         assert abs(v.measurements["carrier_offset_hz"] - off) < 400
         flipped = registry.demodulator(wid).demod_iq(np.conj(c.iq), fs, c.fc_hz)
@@ -178,7 +178,7 @@ def test_nothing_of_a_word_but_its_kind_comes_out():
     """Neither the fields nor the events nor the text hold a 16-bit field of any word but the system's own number."""
     s = registry.synth(TYPE2)
     c = s.case(np.random.default_rng(6), 25.0)
-    _, d = run_stages(TYPE2, c)
+    _, d = run_stages(TYPE2, c)[:2]
     assert set(d.fields) <= {"carrier_offset_hz", "bit_rate_hz", "words", "words_ok", "distinct_words", "kinds", "frames", "frame_bits", "system_id", "fc_hz", "fs_hz"}
     assert set(d.fields["kinds"]) <= {"first of a pair", "system status", "system number", "other"} and d.fields["system_id"] == c.truth["system_id"]
     assert all(not e.identity and set(e.stats) == {"new"} for e in d.events)
