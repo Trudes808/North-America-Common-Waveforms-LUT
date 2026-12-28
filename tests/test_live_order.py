@@ -424,3 +424,48 @@ def test_which_waveforms_are_looked_for_beside_the_boxes(library):
     oven = [[k for k in ks if k[0] == "microwave_oven"] for ks in oven]
     assert oven == [[("microwave_oven", 2447.3e6)], [("microwave_oven", 2450e6)]]      # it has no channels: its cut is moved into the look
     assert LiveClassifier(library, config=LiveConfig(sweeps=False)).library is library
+
+
+# ------------------------------------------------------------------------------------------------ late work (pipeline.due)
+@pytest.mark.parametrize("w,mode", [("motorola_type2_control", "frequency"), ("zwave_lr_912", "frequency"), ("zwave_lr_912", "time_only"), ("sensor_telemetry_433", "time_only"), ("nordic_esb_2g4_gfsk", "frequency")])
+def test_a_loop_that_falls_behind_ends_where_one_that_keeps_up_does(library, w, mode, monkeypatch):
+    """The band searches of land mobile, the meters and hoppers of 900 MHz, 433 MHz, 2.4 GHz: worked at once, and worked nearly all after the stream is over: the same entries and boxes."""
+    from tools import live_bands as B
+    monkeypatch.setenv("NACW_BACKEND", "numpy")
+    cap = B.scene(library, w, 1.2)
+    a, b = B.play(cap, library, mode), B.play(cap, library, mode, step=0.02)
+    assert b["left"]["unmeasured"] + b["left"]["measured"] > 0 and len(B.entries(a)) >= 1
+    assert B.entries(a) == B.entries(b)
+    x, y = B.boxes(a), B.boxes(b)
+    assert x.keys() == y.keys() and [k for k in x if x[k][1] in ("verified", "confirmed") and x[k] != y[k]] == []
+
+
+def test_a_box_whose_signal_is_gone_says_so_and_is_not_measured(library):
+    from nacw.core.capture import SnippetSource
+    from nacw.pipeline.due import GONE
+    src = SnippetSource(noise(np.random.default_rng(1), int(2.0 * FS)), FS, FC)
+    live = LiveClassifier(library, config=LiveConfig(iq_horizon_s=0.3, emitters=False, guesses=False, split_wide=False, sweeps=False))
+    box = lambda t, k: Detection(FC - 0.2e6, FC + 0.2e6, t, 0.01, src, 0.0, "recording", k, BIN, 1e-4, 0.02, "x", FS, FC)                      # noqa: E731
+    live.submit([box(0.1, 0)], 0.12, "x")
+    live.submit([], 1.0, "x")                                                                                     # nothing was worked meanwhile
+    live.step(10.0)
+    e, = live.ledger.entries.values()
+    assert e.note == GONE and e.state == "pending" and e.stage == "unmeasured" and live.stats["measured"] == 0
+    live.submit([box(1.1, 5)], 1.12, "x")
+    live.step(10.0)
+    assert live.stats["measured"] == 1 and e.note != GONE
+
+
+def test_work_as_of_a_frame_sees_what_had_come(library):
+    live = LiveClassifier(library, config=LiveConfig(emitters=False, guesses=False, sweeps=False))
+    src = SimpleNamespace(rate=FS, fc=FC, duration=10.0)
+    for k in range(1, 8):
+        live.submit([Detection(FC - 1e5, FC + 1e5, 0.1 * k - 0.05, 0.01, src, 0.0, "recording", k, BIN, 1e-4, 0.02, "x", FS, FC)], 0.1 * k, "x")
+    e, = live.ledger.entries.values()
+    with live._at(0.3):
+        assert live.now == 0.3 and len(live._seen_of(e.eid)) == 3 and live._last_det.get(e.eid).frame == 3 and live._held_from() == pytest.approx(0.7 - 5.0)
+        with live._at(0.1):
+            assert len(live._seen_of(e.eid)) == 1
+        assert live.now == 0.3
+    assert live.now == pytest.approx(0.7) and live._last_det.get(e.eid).frame == 7 and live._measure_due(e.eid) == pytest.approx(0.1)
+    assert live._first_time(0.25, lambda: live.now > 0.45) == pytest.approx(0.5) and live._first_time(0.0, lambda: False) == live.now

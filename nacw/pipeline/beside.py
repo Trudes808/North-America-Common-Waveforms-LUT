@@ -6,7 +6,7 @@ What the loop does with a box hangs on the list of waveforms the box admits: whe
 next, and through that count which channels are asked for again. One id more on that list changes all of it, on the air or not: on a recording that holds none of wave 3H's three ids, three
 confirmed Bluetooth channels were lost because the search that had found them was never asked for. So an id is on the list only by name:
 
-  * `WAITED`: the waveforms boxes wait for. What the loop finds was measured with these. A waveform the band's own search looks for (live_emitters.EMIT) is not a box's business either way.
+  * `WAITED`: the waveforms boxes wait for, with the reason each is on it (`WAITS`). A waveform the band's own search looks for (live_emitters.EMIT) is not a box's business either way.
   * Any other id a record lists under `waveforms:` is looked for beside the boxes. `split` takes it out of the records the loop works with; every box of a recording asks for the channels it could
     mean of it (`_aside`: the look-up on the box alone, over those records only); the searches are those of pipeline.intake (`_sweep`), in a queue of their own, with `LiveConfig.beside_share`
     of the budget and what is left when nothing else is due. Nothing waits for them and they answer for nothing.
@@ -24,10 +24,29 @@ from ..core import registry
 from ..core.types import Emission, Level
 from .live_emitters import EMIT
 
-WAITED = frozenset("""acars_vhf air_band_voice ais aprs_ax25_1200 atsc3_tv atsc_tv bluetooth_classic bluetooth_le bluetooth_le_data dect dme dmr dstar eas_same_afsk flex fm_broadcast hd_radio_fm
-ieee802154_oqpsk ism900_fhss_beacon_a itron_ert landis_gyr_gridstream_900 lmr_analog_nbfm lora_us915 lte_downlink lte_m lte_ul mdc1200 mode_s_adsb_1090 nbiot noaa_weather_radio nr_fr1_dl nr_ul
-nxdn p25_phase1 p25_phase1_lsm p25_phase2_tdma_outbound pocsag ssr_interrogation_1030 ssr_mode_ac_reply_1090 uat_978 uat_978_ground_uplink uhf_rfid_gen2_reader_900 vdl2_136975 wifi_80211b_dsss
-wifi_eht_80211be wifi_he_80211ax wifi_ofdm_80211ag wifi_vht_80211ac wisun_sun_fsk_900 ysf_c4fm zwave_908""".split())
+# Who waits, and why: what a receiver in a city, a laboratory, on a campus or a test range is likely to have on the air now, for what one search of a channel costs. The one place where this is said.
+WAITS = {
+    "an indoor receiver has it at all times; 1 to 5 ms a channel": "bluetooth_classic bluetooth_le bluetooth_le_data ieee802154_oqpsk wifi_80211b_dsss wifi_ofdm_80211ag",
+    "carried by nearly every access point of the last ten years; tried on the box only": "wifi_he_80211ax wifi_vht_80211ac wifi_eht_80211be",
+    "a cell is on the air wherever people are; its band is licensed to it": "lte_downlink lte_ul lte_m nbiot nr_fr1_dl nr_ul",
+    "on the air all day over every city, on channels of its own": "fm_broadcast hd_radio_fm atsc_tv atsc3_tv noaa_weather_radio eas_same_afsk",
+    "police, fire, works and business radio of every county; a narrow channel is cheap (1 to 3 ms)": "p25_phase1 p25_phase1_lsm p25_phase2_tdma_outbound dmr nxdn ysf_c4fm dstar lmr_analog_nbfm mdc1200",
+    "paging and packet radio on fixed channels, minutes apart at most; cheap": "flex pocsag aprs_ax25_1200",
+    "aircraft are in sight of every city; pulses and short messages on fixed channels": "mode_s_adsb_1090 ssr_mode_ac_reply_1090 ssr_interrogation_1030 uat_978 uat_978_ground_uplink dme acars_vhf vdl2_136975 air_band_voice",
+    "ships, where there is a coast or a river; two channels": "ais",
+    "the meters, readers, alarms and sensors of the 902-928 MHz band; every street and store has some": "itron_ert landis_gyr_gridstream_900 wisun_sun_fsk_900 zwave_908 lora_us915 uhf_rfid_gen2_reader_900 ism900_fhss_beacon_a",
+    "cordless telephones in offices; ten channels": "dect",
+}
+WAITED = frozenset(w for ws in WAITS.values() for w in ws.split())
+# The chance that a channel some box could mean holds it, before any was searched: what is looked for first among the ids no box waits for. An id not named here: UNLIKELY.
+UNLIKELY = 0.02
+LIKELY = {"nordic_esb_2g4_gfsk": 0.2,                      # wireless mice, keyboards and presenters: every office and laboratory
+          "bluetooth_le_ext_adv": 0.1,                     # telephones and beacons since Bluetooth 5
+          "itron_idm": 0.1, "neptune_r900": 0.1,           # electricity and water meters: many US cities
+          "sensor_telemetry_433": 0.1,                     # weather stations, tyre pressure sensors
+          "sirius_xm": 0.2, "sirius_xm_terrestrial": 0.2,  # satellites over all of the country, repeaters in cities
+          "wireless_mic_uhf": 0.05, "lte_laa_b46": 0.05, "microwave_oven": 0.05,        # halls, city centres, kitchens
+          "dji_droneid_ocusync": 0.05, "dji_ocusync_link": 0.05, "dji_ocusync_uplink": 0.05}      # drones: test ranges
 MIN_CONF = 0.2                     # the look-up's least score for a record to be tried (scheduler.ladder_waveforms)
 
 

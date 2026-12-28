@@ -7,7 +7,8 @@ Here every job is given the stream time it was due at: the first frame after whi
 brought), and is done as of then (`_at`): `self.now` is that time, an entry's detections are those that had come, a band's cover and its boxes are those of that frame. Back-offs and the times
 written to the ledger follow from it. So a job done late is the job a loop that keeps up would have done, and what follows from it is due when it would have been.
 
-  * The samples must still be there. A frame whose window the ring buffer no longer holds whole is passed over for the next one that will do; past that, the job reads what is held, as before.
+  * The samples must still be there. A frame whose window the ring buffer no longer holds whole is passed over for the next one that will do. An entry whose newest box is gone altogether is not
+    measured: it says so and waits to be seen again (`_gone`); checks of such a box are dropped.
   * What the budget decides is order: which of the waiting jobs is done first. Jobs that change each other's subject (two entries that become one) can still end differently.
   * Intake._sweep_window does the same for the channel searches of one batch, each of which has a frame of its own."""
 from __future__ import annotations
@@ -18,6 +19,7 @@ import math
 from collections import deque
 from contextlib import contextmanager
 
+GONE = "its signal was gone before it was worked: waits to be seen again"
 REMEMBER = 1024                    # frames (5 s of 21 ms frames: 240)
 
 
@@ -42,7 +44,7 @@ class AsOf:
         if not q:
             return default
         now = self.live.now
-        return next((d for t, d in reversed(q) if t <= now), q[0][1])
+        return next((d for t, d in reversed(q) if t <= now + 1e-12), q[0][1])
 
     def __contains__(self, k: str) -> bool:
         return k in self.of
@@ -121,6 +123,17 @@ class LiveDue:
                     return t
         return self.now
 
+    def _gone(self, e) -> bool:
+        """The signal of the newest box of this entry is no longer held: nothing can be said of it until it is seen again. The entry says so (`note`), and is not measured on what is left in
+        its place."""
+        ev = self._evidence.get(e.eid)
+        if not ev or ev[-1].kind != "recording" or ev[-1].source is None or ev[-1].t0 >= self._held_from():
+            if e.note == GONE:
+                e.note = ""
+            return False
+        e.note = GONE
+        return True
+
     # ------------------------------------------------------------------ when each kind of work was due
     def _measure_due(self, eid: str) -> float:
         e = self.ledger.entries.get(eid)
@@ -176,4 +189,4 @@ class LiveDue:
         return min(self._first_time(s.next_ok, lambda s=s: self._emit_ready(b, s)) for s in kinds.values())
 
 
-__all__ = ["AsOf", "LiveDue"]
+__all__ = ["AsOf", "GONE", "LiveDue"]

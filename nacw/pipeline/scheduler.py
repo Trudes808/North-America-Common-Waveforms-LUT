@@ -397,8 +397,11 @@ class CostModel:
         r[1] = x if r[0] == 0 else (1 - 0.1 * self.alpha) * r[1] + 0.1 * self.alpha * x      # one call per channel of the batch
         r[0], r[2], r[3] = r[0] + 1, r[2] + (1 if won else 0), r[3] + 1
 
-    def p_sweep(self, w: str, n: int) -> float:
+    def p_sweep(self, w: str, n: int, prior: float | None = None) -> float:
+        """The chance that one more search of a channel finds the waveform, after n; `prior`: the chance before any was searched (four searches' weight), else even."""
         r = self._sweep_row(w)
+        if prior is not None:
+            return (r[2] + 4.0 * prior) / (r[3] + 4.0) * 0.7 ** n
         return (r[2] + 1.0) / (r[3] + 2.0) * 0.7 ** n
 
     def table(self) -> dict:
@@ -1177,16 +1180,21 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         elif kind == "spot":
             if not self._spot_channels():
                 d, eid = self._spots.popleft()
-                with self._at(self._came(d)):
-                    self._spot_check(d, eid)
+                if d.end >= self._held_from():
+                    with self._at(self._came(d)):
+                        self._spot_check(d, eid)
         elif kind == "child":
             d, cid = self._child_checks.popleft()
-            with self._at(self._came(d)):
-                self._child_check(d, cid)
+            if d.end >= self._held_from():
+                with self._at(self._came(d)):
+                    self._child_check(d, cid)
         elif kind == "recheck":
             d = self._rechecks.pop(key)
-            with self._at(self._came(d)):
-                self._recheck(key, d)
+            if d.end < self._held_from():                  # the box that saw it again is gone: its newest one, if that is held
+                d = self._last_det.get(key) or d
+            if d.end >= self._held_from():                 # (else the entry stays stale, and is asked again when it is seen again)
+                with self._at(self._came(d)):
+                    self._recheck(key, d)
         elif kind == "attempt":
             self._attempt(key)
         elif kind == "split":
@@ -1336,7 +1344,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
 
     def _unmeasured(self) -> list[Entry]:
         """Unmeasured pending entries in intake order (children last, second looks after first ones, most seen first)."""
-        unm = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured" and not e.sighting.get("low")]
+        unm = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured" and not e.sighting.get("low") and not self._gone(e)]
         unm.sort(key=lambda e: (e.kind == "child", self._child_rank.get(e.eid, (0, 0.0)), self._spot_labelled(e), -e.detections, e.first_seen))
         return unm
 

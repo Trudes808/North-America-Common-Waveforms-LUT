@@ -173,7 +173,7 @@ def play(cap: dict, library: dict, mode: str = "frequency", step: float | None =
         A.CountingClock.perf_counter = tick
     late = {"credit": 0.0, "per_frame": cap["geometry"]["frame_samples"] / cap["rate"]} if step is not None else {}
     try:
-        return A.run_plugin(cap, mode, 1, source=lambda a, n: cap["x"][a: a + n], **({"late": late} if late else {}))
+        return {**A.run_plugin(cap, mode, 1, source=lambda a, n: cap["x"][a: a + n], **({"late": late} if late else {})), "left": late.get("left")}
     finally:
         A._library, A.CountingClock.t, A.CountingClock.perf_counter = keep
 

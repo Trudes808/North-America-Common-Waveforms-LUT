@@ -41,6 +41,8 @@ from .accumulate import OVERLAP_S, Evidence
 from .accumulate import WAVEFORM as ACC_WAVEFORM
 from .accumulate import search as acc_search
 from .attribution import freq_overlaps
+from .beside import LIKELY, UNLIKELY
+from .due import GONE
 from .ledger import Entry, Footprint, Params, waveform_ceiling
 from .live_emitters import BY_BAND, EMIT, Spot, spot_window
 
@@ -428,7 +430,7 @@ class Intake:
             kids = bool(c.waiting) and all(self.ledger.entries[i].kind == "child" for i in c.waiting)
             seen = max((self.persistence(self.ledger.entries[i]) for i in c.waiting), default=0.0)
             v = (1.0 if c.waiting and not self._labelled_at(c, held) else 0.5) * (0.5 + 0.5 * seen)
-            p = self.cost.p_sweep(c.waveform, c.n)
+            p = self.cost.p_sweep(c.waveform, c.n, LIKELY.get(c.waveform, UNLIKELY) if beside else None)
             s = v * p / max(self.cost.sweep_cost(c.waveform, win[2] - win[1]), 1e-4)
             again = c.n > 0 and not c.waiting              # a longer look that no box waits for: behind the coexisting waveforms
             out.append((3 if refresh else 2 if kids else 1.1 if again or not self._worth(c, win[2] - win[1]) else 0, -s, "sweep", key))
@@ -784,7 +786,7 @@ class Intake:
         most = max(1, min(self.cfg.sweep_group_max, int(left / max(self._spot_cost, 1e-3))))       # what is left of the checks' share
         for d, eid in self._spots:
             e = self.ledger.entries.get(eid)
-            if e is None:
+            if e is None or d.end < self._held_from():
                 continue
             if len(jobs) < most and not d.meta.get("spot_missed") and (self._swept(e.waveform_id) or self._emitter_entry(e)) \
                     and e.level >= Level.VERIFIED and self._sweepable(d):
@@ -865,12 +867,12 @@ class Intake:
     def _low(self) -> list[Entry]:
         """Unmeasured entries a measurement can at best describe, the most promising first: boxes some record admits before
         boxes none does, then the most unlabelled spectrum x sightings per second of work."""
-        out = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured" and e.sighting.get("low")]
+        out = [e for e in self.ledger.entries.values() if e.state == "pending" and e.stage == "unmeasured" and e.sighting.get("low") and not self._gone(e)]
         out.sort(key=lambda e: (e.kind == "child", not e.sighting.get("admits"), self._spot_labelled(e), -e.detections, e.first_seen))
         return out
 
     def _any_low(self) -> bool:
-        return any(e.stage == "unmeasured" and e.state == "pending" and e.sighting.get("low") for e in self.ledger.entries.values())
+        return any(e.stage == "unmeasured" and e.state == "pending" and e.sighting.get("low") and not self._gone(e) for e in self.ledger.entries.values())
 
     def intake_summary(self) -> dict:
         """Detections by what became of them at the gate, and the pending entries by what they wait for."""
@@ -888,6 +890,8 @@ class Intake:
         if e.stage == "swept":
             return "verified, waiting for a longer search"
         if e.stage == "unmeasured":
+            if self._gone(e):
+                return GONE
             if not e.sighting.get("low"):
                 return "unmeasured"
             return "unmeasured, its channels searched without success" if e.sighting.get("searched") else "unmeasured, names no waveform to test"
