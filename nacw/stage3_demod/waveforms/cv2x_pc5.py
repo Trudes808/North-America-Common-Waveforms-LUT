@@ -22,7 +22,7 @@ from ...stage2_verify.waveforms import cv2x_pc5 as s2
 from ..base import Demodulator, joint_from, joint_term, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
-ENCRYPTION = "not read: the control block carries no indicator, and the shared channel (signed messages of IEEE 1609.2) is left alone by design"
+ENCRYPTION = "none on the control and broadcast blocks; the shared channel (signed messages of IEEE 1609.2) is not decoded, by design"
 MODULATION = {2: "QPSK", 4: "16QAM", 6: "64QAM"}
 
 
@@ -64,7 +64,7 @@ def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = Non
                 d.fields["mcs"] = dict(sorted(mcs[0].items()))
                 d.fields["modulation"] = sorted({MODULATION[S.modulation_order(m)] for m in mcs[0]})
     if d.ok:
-        d.depth = "D2"
+        d.depth, d.payload = "D2", Payload.CLEAR                                # of the control and broadcast blocks, as lte_downlink says it of a cell's system information
     d.evidence = (f"C-V2X sidelink: {n_ctl} control block(s) and {len(events) - n_ctl} broadcast block(s) with a valid CRC-16 of {tried} found, {len(words)} different, "
                   f"{d.fields.get('shared_channel_matches', 0)} with the shared channel their CRC predicts; {d.integrity_bits:.1f} integrity bits net" if events
                   else f"no valid control or broadcast block of {tried} found")

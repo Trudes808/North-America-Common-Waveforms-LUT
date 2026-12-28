@@ -103,7 +103,7 @@ def test_every_block_is_found_and_read(seed, n_rb, sync, units, snr):
     assert set(f["shared_channel_rb"]) == {b["shared_rb"] for b in tr["blocks"]}
     if sync:
         assert f["channel_rb"] == n_rb
-    assert d.payload == Payload.NOT_ATTEMPTED
+    assert d.payload == Payload.CLEAR and "shared channel" in d.encryption and "not decoded" in d.encryption
 
 
 @pytest.mark.parametrize("rate,off", [(50e6, 13.3e6), (62.5e6, -17.21e6), (30e6, 4.4e6)])
