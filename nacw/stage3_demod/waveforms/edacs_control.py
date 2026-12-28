@@ -23,6 +23,7 @@ class EdacsControl(TrunkControlDemodulator):
     oversample = s2.VERIFIER.oversample
     min_snr_db = 6.0
     stage2 = s2.VERIFIER
+    suffix = "EDACS"
     word_bits = fec.CHECK_BITS
     min_checks = 3
     pays_places = False

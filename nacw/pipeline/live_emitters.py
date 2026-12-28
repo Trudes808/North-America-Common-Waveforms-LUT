@@ -58,6 +58,8 @@ COST_S = {"fm_broadcast": 1e-3, "atsc_tv": 0.05, "atsc3_tv": 0.02, "noaa_weather
 P_FIRST = {"fm_broadcast": 0.8, "atsc_tv": 0.6, "atsc3_tv": 0.2, "noaa_weather_radio": 0.3, "p25_phase1": 0.4, "dmr": 0.1, "nxdn": 0.05, "p25_phase2_tdma_outbound": 0.1, "p25_phase1_lsm": 0.4, "ysf_c4fm": 0.05, "dstar": 0.05, "aprs_ax25_1200": 0.2, "ais": 0.1, "lmr_analog_nbfm": 0.2, "flex": 0.1, "pocsag": 0.05,
            "acars_vhf": 0.05, "vdl2_136975": 0.05, "air_band_voice": 0.1,
            "lte_downlink": 0.2, "nr_fr1_dl": 0.3}         # chance that a listed channel holds it, before any was tried
+for _w in ("motorola_type2_control", "edacs_control"):      # on all the time: a quarter of a second holds eight frames or more
+    WINDOWS[_w], COST_S[_w], P_FIRST[_w] = (0.25, 0.5, 1.0), 2e-3, 0.05
 WIDTH = {"lte_downlink": 9e6, "nr_fr1_dl": 12e6, "atsc_tv": 6e6, "atsc3_tv": 6e6}       # what a find is expected to label (else BAND)
 LTE_FIRST, LTE_DIP_DB = 32, 3.0                           # raster points searched first: the best of the DC test, and every one this clear
 P_LTE_REST = 0.004                                        # chance per raster point after those

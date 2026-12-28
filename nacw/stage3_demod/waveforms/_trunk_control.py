@@ -12,6 +12,7 @@ from ..base import CONFIRM_BITS, Demodulator, integrity_from, usable_handoff
 
 class TrunkControlDemodulator(Demodulator):
     stage2 = None
+    suffix: str = ""                   # of the label
     word_bits: float = 0.0             # check bits of one word net of what was put right in it
     min_checks = 2                     # distinct words: one that comes back is one
     pays_places = True                 # the words were read where stage 2 locked: the places it chose from are paid for here
@@ -62,7 +63,7 @@ class TrunkControlDemodulator(Demodulator):
                          "kinds": kinds, "frames": int(sum(len(k["t"]) for k in locks)), "frame_bits": fr})
         if d.ok:
             d.fields.update(self.about(words))
-            d.variant, d.depth, d.payload = self.name, "D2", Payload.CLEAR
+            d.variant, d.depth, d.payload = self.suffix, "D2", Payload.CLEAR
             d.encryption = self.encryption
         d.evidence = (f"{s2.what}: {len(words)} of {tried} words pass their check, {len(seen)} differ, {d.integrity_bits:.0f} integrity bits" if locks else f"no {s2.what} frames")
         d.seconds = time.time() - t0

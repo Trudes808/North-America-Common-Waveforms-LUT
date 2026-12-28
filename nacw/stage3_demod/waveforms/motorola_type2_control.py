@@ -27,6 +27,7 @@ class MotorolaType2Control(TrunkControlDemodulator):
     oversample = s2.VERIFIER.oversample
     min_snr_db = 6.0
     stage2 = s2.VERIFIER
+    suffix = "SmartNet"
     word_bits = fec.WORD_BITS
     occupied_hz = s2.WIDTH_HZ
     integrity = ("rate 1/2 parity, 10-bit cyclic check and flush bit of every signalling word: 49 bits less log2 of the 2927 patterns of up to two wrong bits put right, 37.5 a word; words that repeat "
