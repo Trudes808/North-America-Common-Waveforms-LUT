@@ -44,7 +44,7 @@ def test_the_reference_signal_is_the_transmitter_s():
 
 @pytest.mark.parametrize("kind", ["noise", "one strong pilot", "constant", "alternating", "another cell"])
 def test_the_bound_holds_for_any_signal_without_the_sequence(kind):
-    """T of 100 received subframes against 40 identities x 10 subframe numbers: P(T >= t) stays below 8 exp(-0.854 t)."""
+    """T of 100 received subframes against 40 identities x 10 subframe numbers: P(T >= t) stays below 48 exp(-0.854 t)."""
     rng = np.random.default_rng(3)
     Y = (rng.standard_normal((100, 4, 200)) + 1j * rng.standard_normal((100, 4, 200))) / math.sqrt(2)
     if kind == "one strong pilot":
@@ -58,9 +58,9 @@ def test_the_bound_holds_for_any_signal_without_the_sequence(kind):
         Y = np.tile(r, (10, 1, 1)) + 0.1 * Y
     w = (Y[..., 1:] * np.conj(Y[..., :-1])).astype(np.complex64)
     pcis = [p for p in rng.permutation(504)[:41] if p != 77][:40]
-    T = np.concatenate([laa.crs_stat(w, laa.crs_ratios(int(p))) for p in pcis]).ravel()
-    for t in (3.0, 5.0, 7.0, 9.0):
-        assert np.mean(T >= t) <= min(1.0, 8 * math.exp(-laa.COS2 * t)), (kind, t)
+    T = np.concatenate([laa.crs_stat(w, laa.crs_ratios(int(p)))[0] for p in pcis]).ravel()
+    for t in (5.0, 7.0, 9.0):
+        assert np.mean(T >= t) <= min(1.0, 8 * laa.FORMS * math.exp(-laa.COS2 * t)), (kind, t)
     assert T.max() < 40
 
 
@@ -193,6 +193,21 @@ def test_a_burst_of_wifi_between_the_bursts_changes_nothing():
     x[a: b] += 2 * y / math.sqrt(np.mean(np.abs(y) ** 2))
     v = V.verify(emission(Case(add_noise(x, tx.FS, 18e6, 15.0, np.random.default_rng(1), 1.0), tx.FS, S.fc_hz, 18e6, {}, 15.0)))
     assert v.verified and np.allclose([(e.t0, e.t1) for e in v.events], [(4e-3, 9e-3), (20e-3, 24e-3)], atol=1e-4)
+
+
+def test_a_burst_ends_where_the_carrier_does_and_not_where_the_power_does():
+    """Wi-Fi 10 dB stronger from 0.1 ms after a burst's last symbol, inside its last subframe; and right behind a discovery signal, whose own symbols are far weaker."""
+    y = foreign_case("lte_laa_b46", "wifi_ofdm_80211ag", np.random.default_rng(3), 60.0).iq
+    y = y[np.abs(y) > 0.3 * np.sqrt(np.mean(np.abs(y) ** 2))]
+    y = np.resize(y / np.sqrt(np.mean(np.abs(y) ** 2)), int(0.4e-3 * tx.FS)) * math.sqrt(10)
+    for sched, t1 in (([(14 * 4, 14 * 7 + 6, False)], 7e-3 + tx.symbol_starts()[6] / tx.FS), ([(14 * 13, 14 * 13 + 12, True)], 13e-3 + tx.symbol_starts()[12] / tx.FS)):
+        c = _case(sched, 11, 60.0)
+        a = int((t1 + (0.1e-3 if t1 < 10e-3 else 0.03e-3)) * tx.FS)
+        x = c.iq.copy()
+        x[a: a + len(y)] += y
+        v = V.verify(emission(Case(add_noise(x, tx.FS, 18e6, 15.0, np.random.default_rng(1), 1.0), tx.FS, S.fc_hz, 18e6, {}, 15.0)))
+        assert v.verified and len(v.events) == 1
+        assert abs(v.events[0].t0 - c.truth["bursts"][0][0]) < 2e-5 and abs(v.events[0].t1 - t1) < 2e-5, v.events
 
 
 def test_nothing_in_noise_and_short_cuts():

@@ -99,8 +99,8 @@ class LteLaaVerifier(Verifier):
     all_channels = True
     signature = ("PSS (3 roots x 5 carrier offsets) and SSS (168 x subframe 0 / 5) once, then the cell reference signal of the identity they give: 796 products of neighbouring "
                  "pilots over the four reference symbols and 100 resource blocks of that subframe; every other subframe on the same clock for the extent of the bursts")
-    false_alarm = ("log10 Pfa = log10(places at 1.92 MSps x 5 raster offsets x channels x 504 identities x 10 subframe numbers) + log10 8 - 0.854 T / ln 10, T = |sum w conj(rho)|^2 / "
-                   "sum |w|^2: a Hoeffding bound over the pseudo-random QPSK reference sequence, for any received signal that does not hold it, noise or not (nacw/core/lte/laa.py). "
+    false_alarm = ("log10 Pfa = log10(places at 1.92 MSps x 5 raster offsets x channels x 504 identities x 10 subframe numbers) + log10 48 - 0.854 T / ln 10, T = |sum w conj(rho)|^2 / "
+                   "sum |w|^2, the best of six weightings of the symbols: a Hoeffding bound over the pseudo-random QPSK reference sequence, for any received signal that does not hold it, noise or not (nacw/core/lte/laa.py). "
                    "The PSS and SSS are extra conditions, not counted")
     sources = ("3GPP TS 36.211 V19.3.0 4.3, 6.6, 6.10.1, 6.11.1, 6.11.2, 6.11A", "3GPP TS 36.104 V18.8.0 5.7.3 (the carriers of band 46)", "3GPP TS 37.213 V18.4.0 4.1.1")
     evidence_form = "events"

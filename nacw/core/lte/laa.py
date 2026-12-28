@@ -14,7 +14,8 @@ The bound (`crs_log10_p`). Y_k are the received values at the 200 places of one 
 rho_k = r_{k+1} conj(r_k), D = sum w_k conj(rho_k) over the symbols of a subframe. A delay or a phase is common to all k and leaves |D| alone. For a signal that does not
 hold this cell's reference sequence, however strong, periodic or structured it is, the w_k are given numbers and the rho_k, ratios of the values of a pseudo-random QPSK
 sequence, are independent and uniform on {1, j, -1, -j}. For such a term E exp(t Re(w rho)) <= exp(t^2 |w|^2 / 4), so P(Re(D e^{ja}) >= s) <= exp(-s^2 / E),
-E = sum |w_k|^2, for one direction a; eight directions leave |D| cos(pi / 8) at least: P(|D|^2 / E >= T) <= 8 exp(-cos^2(pi / 8) T). No assumption on the signal is made, noise
+E = sum |w_k|^2, for one direction a; eight directions leave |D| cos(pi / 8) at least: P(|D|^2 / E >= T) <= 8 exp(-cos^2(pi / 8) T),
+and 6 times that for the best of six weightings of the four symbols (`crs_stat`). No assumption on the signal is made, noise
 or not; what is assumed is that the sequence is as good as random against it. The search counted is every place of the 1.92 MSps record at every raster offset, for all 504
 identities and 10 subframe numbers, though the PSS and the SSS have thrown nearly all of them out.
 """
@@ -44,8 +45,11 @@ MIN_C2 = 0.10                               # a PSS place below this correlation
 BACKOFF_S = 1.0e-6                          # FFT windows start this early, inside the cyclic prefix
 SYMBOLS = (0, 4, 7, 11)                     # the symbols of a subframe that carry the CRS of ports 0 and 1
 COS2 = math.cos(math.pi / 8) ** 2
-LOG10_8 = math.log10(8.0)
+FORMS = 6                                   # the ways crs_stat weighs the symbols: the best is taken
+LOG10_TRIES = math.log10(8.0 * FORMS)
 FOUND_LOG10 = -8.0                          # a subframe of a known cell counts as sent below this: 170 subframes x 10 numbers leave 10^-4.8
+REF_MIN = 6.0                               # one reference symbol's own statistic (chance: about e^-T) from which it counts as sent
+PREFIX_S, PREFIX_LATE_S, PREFIX_MIN = 3.6e-6, 0.4e-6, 0.15      # of the 4.7 us of a cyclic prefix, clear of the clock's error; the least likeness that counts
 MAX_CELLS = 4
 IDENTITIES, NUMBERS = 504, 10
 SYM_USEFUL = np.array([160 + s * (2048 + 144) + (16 if s >= 7 else 0) for s in range(14)]) * TS            # start of each symbol's useful part in its subframe
@@ -76,7 +80,7 @@ def crs_ratios(pci: int) -> np.ndarray:
 
 def crs_log10_p(T: float) -> float:
     """log10 of the bound on P(|D|^2 / E >= T) for one identity, one subframe number and one place (module docstring)."""
-    return min(0.0, LOG10_8 - COS2 * float(T) / math.log(10))
+    return min(0.0, LOG10_TRIES - COS2 * float(T) / math.log(10))
 
 
 @dataclass
@@ -124,12 +128,19 @@ def _products(Y4, pci: int):
 
 
 def crs_stat(w, ratios):
-    """T = |D|^2 / E of (M, 4, 199) products against (S, 4, 199) conjugate ratios: (M, S)."""
+    """(T, (M, S, 4)): T (M, S) of (M, 4, 199) products against (S, 4, 199) conjugate ratios, the best of the FORMS ways to weigh the four symbols: as received; each at the same
+    energy (another emission that is strong in some of them drowns the sum otherwise); each alone (a subframe of which one was sent). And each symbol's own |D|^2 / E.
+    Weights taken from the received values alone leave the bound as it is; the choice of the form is counted in it."""
     xp = xp_of(w)
-    M = w.shape[0]
-    D = w.reshape(M, -1) @ xp.asarray(ratios).reshape(len(ratios), -1).T
-    E = (xp.abs(w) ** 2).sum(axis=(1, 2))
-    return xp.abs(D) ** 2 / xp.maximum(E, 1e-30)[:, None]
+    R = xp.asarray(ratios)
+    D = xp.stack([w[:, s] @ R[:, s].T for s in range(4)], axis=2)                    # (M, S, 4)
+    E = (xp.abs(w) ** 2).sum(axis=2)[:, None, :]
+    there = E > 0
+    E1 = xp.where(there, E, 1.0)
+    each = xp.abs(D) ** 2 / E1
+    plain = xp.abs(D.sum(axis=2)) ** 2 / xp.maximum(E.sum(axis=2), 1e-30)
+    even = xp.abs((D / xp.sqrt(E1)).sum(axis=2)) ** 2 / xp.maximum(there.sum(axis=2), 1)
+    return xp.maximum(xp.maximum(plain, even), each.max(axis=2)), each
 
 
 def _places(x192, fs: float) -> list:
@@ -207,7 +218,7 @@ def find(x23, fs23: float, x192, fs192: float, offsets) -> list:
     for n, (p, (_, best)) in enumerate(zip(places, ids)):
         for corr, half, nid1 in best:
             pci = 3 * nid1 + p[2] // len(CFO_GRID_HZ)
-            T.append(crs_stat(_products(Y[n: n + 1], pci), crs_ratios(pci)[5 * half][None])[0, 0])
+            T.append(crs_stat(_products(Y[n: n + 1], pci), crs_ratios(pci)[5 * half][None])[0][0, 0])
             tag.append((n, pci, corr))
     if not T:
         return []
@@ -223,29 +234,35 @@ def find(x23, fs23: float, x192, fs192: float, offsets) -> list:
         if all(c.pci != pci for c in cells) and len(cells) < MAX_CELLS:
             cells.append((Cell(pci, float(offsets[places[n][1]]), float(ids[n][0]), lp, places[n][0], corr)))
     if cells:
-        power = _power(x23)
         for c in cells:
             c.syncs, c.clock = len(syncs[c.pci]), syncs[c.pci][0]
-            _bursts(x23, fs23, power, c, syncs[c.pci])
+            _bursts(x23, fs23, c, syncs[c.pci])
     return [c for c in cells if c.bursts]
 
 
 def follow(x23, fs23: float, cell: Cell, clock: float) -> Cell | None:
     """The bursts of a cell found in another record on its clock (s in this record, before or after it) where none of its synchronisation signals was found."""
     c = replace(cell, bursts=[], syncs=0, clock=clock)
-    _bursts(x23, fs23, _power(x23), c, [clock])
+    _bursts(x23, fs23, c, [clock])
     for b in c.bursts:
         b.synced = False
     return c if c.bursts else None
 
 
-def _power(x):
-    """Running sum of |x|^2 (n + 1,)."""
+def _prefix(x, fs: float, t_sf, f_hz: float):
+    """(M, 14): how alike the cyclic prefix of each symbol of the subframes beginning at t_sf (s) is to the symbol's end: near S / (S + N) where this carrier's symbol is, near 0
+    under noise and under anything without 15 kHz subcarriers on this clock. Symbols off the record: 0."""
     xp = xp_of(x)
-    return xp.concatenate([xp.zeros(1), xp.cumsum(xp.abs(x).astype(xp.float64) ** 2)])
+    n = int(PREFIX_S * fs)
+    st = xp.rint(xp.asarray(t_sf[:, None] + SYM_USEFUL - PREFIX_S - PREFIX_LATE_S) * fs).astype(xp.int64)
+    ok = (st >= 0) & (st + n + N_CRS <= len(x))
+    i = xp.clip(st, 0, max(len(x) - N_CRS - n, 0))[..., None] + xp.arange(n)
+    a, b = x[i], x[i + N_CRS]
+    c = xp.real((a * xp.conj(b)).sum(axis=-1) * np.exp(2j * np.pi * f_hz * N_CRS / fs))
+    return xp.where(ok, c / xp.maximum(0.5 * ((xp.abs(a) ** 2).sum(axis=-1) + (xp.abs(b) ** 2).sum(axis=-1)), 1e-30), 0.0)
 
 
-def _bursts(x, fs: float, cum, cell: Cell, syncs: list) -> None:
+def _bursts(x, fs: float, cell: Cell, syncs: list) -> None:
     """Every subframe of the record on the cell's clock in which its CRS is found, cut into bursts at the symbols that were not sent."""
     xp = xp_of(x)
     n = len(x)
@@ -257,23 +274,34 @@ def _bursts(x, fs: float, cum, cell: Cell, syncs: list) -> None:
     w = xp.concatenate([_products(_symbols(x, fs, t_sf[a: a + 64, None] + SYM_USEFUL[use] - BACKOFF_S, np.full((len(t_sf[a: a + 64]), 4), f)), cell.pci)
                         for a in range(0, len(t_sf), 64)])
     R = crs_ratios(cell.pci)
-    T = crs_stat(w, R)
+    T, each = crs_stat(w, R)
     outer = np.abs(np.arange(2 * N_RB - 1) - (N_RB - 1)) > N_RB // 2 + 2                 # pilots outside the middle 50 resource blocks
-    To = crs_stat(w[:, :, xp.asarray(outer)], R[:, :, outer])
+    To = crs_stat(w[:, :, xp.asarray(outer)], R[:, :, outer])[0]
+    best = T.argmax(axis=1)
+    each = each[xp.arange(len(best)), best]                                         # (M, 4): each reference symbol's own statistic
     e = np.clip(np.rint((t_sf[:, None] + SYM_EDGE) * fs), 0, n).astype(np.int64)
+    cum = xp.concatenate([xp.zeros(1), xp.cumsum(xp.abs(x).astype(xp.float64) ** 2)])
     P = xp.diff(cum[xp.asarray(e)], axis=1) / xp.maximum(xp.asarray(np.diff(e, axis=1)), 1)
-    h = to_host(xp.concatenate([T.max(axis=1)[:, None], To.max(axis=1)[:, None], P], axis=1))
-    T, To, P = h[:, 0], h[:, 1], h[:, 2:]
+    h = to_host(xp.concatenate([T.max(axis=1)[:, None], To.max(axis=1)[:, None], each, _prefix(x, fs, t_sf, f), P], axis=1))
+    T, To, each, cp, P = h[:, 0], h[:, 1], h[:, 2:6], h[:, 6:20], h[:, 20:]
     lp = np.array([crs_log10_p(v) for v in T])
     found = lp <= FOUND_LOG10
     if not found.any():
         return
     cell.n_rb = 100 if crs_log10_p(To[found].max()) <= -4.0 - math.log10(NUMBERS * len(T)) else 50
-    inside = np.diff(e, axis=1) > 0.5 * np.diff(SYM_EDGE) * fs
-    floor = float(np.percentile(P[inside], 5))
-    level = np.max(P[:, use], axis=1)[:, None]                                       # (a discovery signal alone is far weaker than a loaded subframe)
-    on = found[:, None] & inside & ((P > floor + 0.4 * (level - floor)) | (level < 1.3 * floor))
+    # which symbols were sent is asked of the carrier's own structure, never of the power: what follows a burst at once may be somebody else's
+    ref = each >= np.maximum(REF_MIN, 0.15 * each.max(axis=1))[:, None]
+    like = np.array([np.median(c[use][r]) if r.any() else np.inf for c, r in zip(cp, ref)])
+    on = cp >= np.maximum(PREFIX_MIN, 0.5 * like)[:, None]
+    on[:, use] = ref
+    on &= found[:, None]
     on = np.maximum.accumulate(on, axis=1) & np.maximum.accumulate(on[:, ::-1], axis=1)[:, ::-1]      # (its symbols between the reference signals are empty)
+    # up to half a subframe missing between two that were sent, at no less power: another emission lies over them, nothing stopped
+    on, P = on.reshape(-1), P.reshape(-1)
+    d = np.flatnonzero(np.diff(np.concatenate([[0], on.astype(np.int8), [0]])))
+    for a, b in zip(d[1:-1:2], d[2::2]):
+        if b - a <= 7 and P[a: b].min() > 0.3 * min(P[a - 1], P[b]):
+            on[a: b] = True
     flat = np.concatenate([[0], on.reshape(-1).astype(np.int8), [0]])
     d = np.diff(flat)
     at = {int(round((s - t) / 1e-3)) for s in syncs}
