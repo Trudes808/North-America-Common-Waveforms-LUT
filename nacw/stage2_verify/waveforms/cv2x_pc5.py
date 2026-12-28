@@ -39,6 +39,11 @@ def search(iq, fs: float, fc_hz: float = 0.0, band_hz: float | None = None, span
     return S.search(iq, fs, min(0.95 * fs, band_hz or 0.9 * fs), spans)
 
 
+def search_many(jobs: list) -> list:
+    """`search` of many bands: [(iq, fs, band_hz, spans)]."""
+    return S.search_many([(iq, fs, min(0.95 * fs, band or 0.9 * fs), spans) for iq, fs, band, spans in jobs])
+
+
 def events_of(res: S.Search, fc: float) -> list:
     """One Event per subframe found, times from the start of the cut, absolute frequencies. `stats` holds measurements only."""
     out = []
@@ -82,34 +87,85 @@ class Cv2xVerifier(Verifier):
         iq, fs, t0, band = cut(em, self.oversample)
         return iq, fs, float(t0 or 0.0), band
 
-    def verify(self, em, cand=None):
-        """The box plus margins, as the uplink waveforms cut it (one array for all of them); in file mode only the track's own time (em.meta["spans"])."""
-        t_start = time.time()
+    def _ready(self, em):
+        """(iq, fs, t0, band, spans) of an emission, or the result that says why it is not tried."""
         if em.snr_db is not None and em.snr_db < self.min_snr_db:
             return self.skipped(f"SNR {em.snr_db:.0f} dB")
         try:
             iq, fs, t0, band = self._cut(em)
         except OutOfSpan:
             return self.skipped("band outside the source")
-        try:
-            r = self._verify_band(iq, fs, em.fc, band, cut_spans(em, t0, len(iq), fs))
-        except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture
-            r = self.error_result(ex)
+        return iq, fs, t0, band, cut_spans(em, t0, len(iq), fs)
+
+    def _placed(self, r, em, cut_, seconds: float):
+        iq, fs, t0, band, _ = cut_
         r.attempted = True
         r.handoff.setdefault("fc_hz", em.fc)
         r.handoff.setdefault("fs_hz", fs)
-        r.handoff["band_hz"] = band
+        r.handoff.update(band_hz=band, _t0_s=t0, _n=len(iq))
         self.place(r, em.fc, t0, len(iq), fs)
-        r.seconds = time.time() - t_start
+        r.seconds = seconds
         return r
+
+    def verify(self, em, cand=None):
+        """The box plus margins, as the uplink waveforms cut it (one array for all of them); in file mode only the track's own time (em.meta["spans"])."""
+        t_start = time.time()
+        c = self._ready(em)
+        if isinstance(c, VerifyResult):
+            return c
+        try:
+            r = self._verify_band(c[0], c[1], em.fc, c[3], c[4])
+        except Exception as ex:  # noqa: BLE001  one bad emission must not stop a capture
+            r = self.error_result(ex)
+        return self._placed(r, em, c, time.time() - t_start)
+
+    # many emissions at once (device engine), as lte_ul: every band's front end and count of places are its own, the sequence tests of all bands run together
+    rows_native = True
+
+    def est_cut_bytes(self, em) -> int:
+        """Device bytes of one emission's cut (the grouped ladder's chunks): the box plus margins over its window."""
+        from ...core.channelizer import decimation
+        rate = float(getattr(em.source, "rate", 0.0) or 0.0)
+        if rate <= 0:
+            return 0
+        band = rx.cut_bandwidth(em.bw)
+        fs = rate / decimation(rate, band, self.oversample)
+        return int(min((em.source.duration if em.t1 is None else em.t1 - em.t0) * fs, rx.MAX_CUT_SAMPLES * fs / (self.oversample * band))) * 8
+
+    def verify_many(self, ems, cands=None):
+        """verify() of many emissions: host engine, verify() of each (the reference); device engine, every emission cut as verify() cuts it and searched in one call."""
+        from ...core.lte import rows as R
+        cands = list(cands) if cands is not None else [None] * len(ems)
+        if not R.device_engine() or len(ems) <= 1:
+            return [self.verify(em, c) for em, c in zip(ems, cands)]
+        return R.guarded_many(self, "verify_many", len(ems), lambda: self._verify_many_device(ems), lambda i: self.verify(ems[i], cands[i]))
+
+    def _verify_many_device(self, ems):
+        t_start = time.time()
+        cuts = [self._ready(em) for em in ems]
+        go = [i for i, c in enumerate(cuts) if not isinstance(c, VerifyResult) and len(c[0]) >= self.min_duration_s * c[1]]
+        res = dict(zip(go, search_many([(cuts[i][0], cuts[i][1], cuts[i][3], cuts[i][4]) for i in go]) if go else []))
+        out = [c if isinstance(c, VerifyResult) else self._placed(self._verify_band(c[0], c[1], em.fc, c[3], c[4], res.get(i)), em, c, 0.0) for i, (em, c) in enumerate(zip(ems, cuts))]
+        for r in out:
+            r.seconds = (time.time() - t_start) / len(out)
+        return out
+
+    def verify_rows(self, X, fs, rows):
+        """verify_iq of every row, the searches in one call."""
+        xs = [X[i][: int(r.n_valid or len(X[i]))] for i, r in enumerate(rows)]
+        band = min(self.bandwidth_hz, 0.9 * fs)
+        go = [i for i, x in enumerate(xs) if len(x) >= self.min_duration_s * fs]
+        res = dict(zip(go, search_many([(xs[i], fs, band, None) for i in go]) if go else []))
+        return [self._verify_band(x, fs, r.fc, band, res=res.get(i)) for i, (x, r) in enumerate(zip(xs, rows))]
 
     def verify_iq(self, iq, fs, fc):
         return self._verify_band(iq, fs, fc, min(self.bandwidth_hz, 0.9 * fs))
 
-    def _verify_band(self, iq, fs, fc, band, spans=None) -> VerifyResult:
+    def _verify_band(self, iq, fs, fc, band, spans=None, res=None) -> VerifyResult:
         if len(iq) < self.min_duration_s * fs:
             return self.result(None, evidence=f"record shorter than {self.min_duration_s * 1e3:.1f} ms", events=[])
-        res = search(iq, fs, fc, band, spans)
+        if res is None:
+            res = search(iq, fs, fc, band, spans)
         size = {"n": res.n}
         events = events_of(res, fc)
         ctl, syn = [e for e in events if e.kind == "control"], [e for e in events if e.kind == "sync"]

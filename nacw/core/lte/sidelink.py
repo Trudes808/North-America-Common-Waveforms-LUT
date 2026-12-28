@@ -171,6 +171,7 @@ class Found:
     lam: tuple = ()
     grid: object = None            # (14, K) the subframe's own symbols, cut on its own slot structure (_own_grids)
     valid: np.ndarray = None       # (14,) those inside the segment
+    power: np.ndarray = None       # (K,) mean power of its data symbols (host)
 
 
 @dataclass
@@ -218,84 +219,120 @@ def _chunks(n: int, step: int = 1 << 14):
     return [(a, min(a + step, n)) for a in range(0, n, step)]
 
 
-def _control(fe, out: list) -> float:
+@dataclass
+class _Places:
+    """The places of one band to be tested, and the finds."""
+    fe: object
+    n: float                       # places searched (tested or passed over)
+    b: np.ndarray
+    s: np.ndarray
+    k: np.ndarray
+    out: list
+
+
+def _control_places(fe, out: list) -> _Places | None:
+    """Where the symbols s, s + 3, s + 6, s + 9 of 24 subcarriers resemble one another."""
     G = fe.grid
     xp = xp_of(G)
     B, S, K = G.shape
     if S < 10 or K < M_CTL:
-        return 0.0
+        return None
     v = fe.valid
     ok = v[:, :-9] & v[:, 3:-6] & v[:, 6:-3] & v[:, 9:]
     n = float(ok.sum()) * (K - M_CTL + 1)
     if not n:
-        return 0.0
-    E = (G.real ** 2 + G.imag ** 2).astype(xp.float32)
-    a = _alike(G, E, 3, M_CTL)
-    score = (a[:, :-6] + a[:, 3:-3] + a[:, 6:]) / 3.0 * xp.asarray(ok)[:, :, None]
-    b, s, k = _pick(score, COH_CTL)
-    ref = xp.asarray(_control_ref())
-    log10_n = math.log10(n)
-    for i, j in _chunks(len(b)):
-        rows = (b[i:j, None] * 131 + (s[i:j, None] + np.array([0, 3, 6, 9])) * 17 + k[i:j, None]).astype(np.int64)
-        lam = delay_lambda(_values(G, b[i:j], s[i:j], k[i:j], (0, 3, 6, 9), M_CTL), ref, rows, 2)
-        tot = lam.sum(axis=1) - lam.max(axis=1)
-        tap = xp.argmax(tot, axis=-1)
-        lp = math.log10(M_CTL) + log10_erlang(3, xp.take_along_axis(tot, tap[:, None], axis=-1)[:, 0])
-        lp, tap = to_host(lp), to_host(tap)
-        go = np.flatnonzero(lp + log10_n <= LISTED)
-        if not len(go):
-            continue
-        lh = to_host(lam[xp.asarray(go), :, xp.asarray(tap[go])])
-        # the six data symbols between them, against the same sequence at the same delay
-        d = to_host(delay_lambda(_values(G, b[i:j][go], s[i:j][go], k[i:j][go], (1, 2, 4, 5, 7, 8), M_CTL), ref,
-                                 rows[go][:, :1] + np.arange(1, 7), 2)[xp.arange(len(go)), :, xp.asarray(tap[go])])
-        keep = (lh.min(axis=1) >= np.maximum(MIN_LAM, SHARE * lh.mean(axis=1))) & (lh.mean(axis=1) >= CONTRAST * np.maximum(d.mean(axis=1), 1.0))
-        for g, l4 in zip(go[keep], lh[keep]):
-            bb, ss = int(b[i + g]), int(s[i + g])
-            out.append(Found("control", bb, ss - 2, int(k[i + g]), float(fe.sym_t[bb, ss]) - symbol_start_ts(2) * TS, int(tap[g]), float(lp[g]), lam=tuple(l4)))
-    return n
+        return None
+    a = _alike(G, (G.real ** 2 + G.imag ** 2).astype(xp.float32), 3, M_CTL)
+    return _Places(fe, n, *_pick((a[:, :-6] + a[:, 3:-3] + a[:, 6:]) / 3.0 * xp.asarray(ok)[:, :, None], COH_CTL), out)
 
 
-def _sync(fe, out: list) -> float:
+def _sync_places(fe, out: list) -> _Places | None:
+    """Where the symbols s, s + 1 and s + 10, s + 11 of 62 subcarriers resemble one another in pairs."""
     G = fe.grid
     xp = xp_of(G)
     B, S, K = G.shape
     if S < 12 or K < M_PSBCH:
-        return 0.0
+        return None
     v = fe.valid
     ok = v[:, :-11] & v[:, 1:-10] & v[:, 10:-1] & v[:, 11:]
     n = float(ok.sum()) * (K - M_SYNC + 1)
     if not n:
-        return 0.0
-    E = (G.real ** 2 + G.imag ** 2).astype(xp.float32)
-    a = _alike(G, E, 1, M_SYNC)
-    score = xp.minimum(a[:, :-10], a[:, 10:]) * xp.asarray(ok)[:, :, None]
-    b, s, k = _pick(score, COH_SYNC)
-    log10_n, W = math.log10(n), 3
-    for i, j in _chunks(len(b), 1 << 12):
-        rows = (b[i:j, None] * 131 + (s[i:j, None] + np.array([0, 1])) * 17 + k[i:j, None]).astype(np.int64)
-        Y = _values(G, b[i:j], s[i:j], k[i:j], (0, 1), M_SYNC)
+        return None
+    a = _alike(G, (G.real ** 2 + G.imag ** 2).astype(xp.float32), 1, M_SYNC)
+    return _Places(fe, n, *_pick(xp.minimum(a[:, :-10], a[:, 10:]) * xp.asarray(ok)[:, :, None], COH_SYNC), out)
+
+
+class _Pool:
+    """The places of many bands in one list, in the bands' order: what a test needs of place i does not depend on the others (its random magnitudes follow from its own segment, symbol and
+    subcarrier), so many bands go through one call."""
+
+    def __init__(self, places: list):
+        self.places = [p for p in places if p is not None and len(p.b)]
+        cat = lambda f: np.concatenate([f(p) for p in self.places]) if self.places else np.zeros(0, np.int64)  # noqa: E731
+        self.b, self.s, self.k = (cat(lambda p, a=a: getattr(p, a)) for a in "bsk")
+        self.j = np.repeat(np.arange(len(self.places)), [len(p.b) for p in self.places])
+        self.log10_n = np.array([math.log10(p.n) for p in self.places])[self.j] if self.places else np.zeros(0)
+
+    def rows(self, i, lags) -> np.ndarray:
+        return (self.b[i, None] * 131 + (self.s[i, None] + np.asarray(lags)) * 17 + self.k[i, None]).astype(np.int64)
+
+    def values(self, i, lags, L: int):
+        """(len(i), n, L) grid values of the places i (ascending)."""
+        parts = [_values(self.places[j].fe.grid, self.b[g], self.s[g], self.k[g], lags, L) for j in np.unique(self.j[i]) for g in [i[self.j[i] == j]]]
+        return parts[0] if len(parts) == 1 else xp_of(parts[0]).concatenate(parts)
+
+    def found(self, i: int, kind: str, first: int, **kw) -> None:
+        """Lists place i, whose symbol s is symbol `first` of the subframe."""
+        p, b, s = self.places[self.j[i]], int(self.b[i]), int(self.s[i])
+        p.out.append(Found(kind, b, s - first, int(self.k[i]), float(p.fe.sym_t[b, s]) - symbol_start_ts(first) * TS, **kw))
+
+
+def _control(places: list) -> None:
+    P, lags = _Pool(places), (0, 3, 6, 9)
+    for u, w in _chunks(len(P.b)):
+        i = np.arange(u, w)
+        rows, Y = P.rows(i, lags), P.values(i, lags, M_CTL)
+        xp = xp_of(Y)
+        ref = xp.asarray(_control_ref())
+        lam = delay_lambda(Y, ref, rows, 2)
+        tot = lam.sum(axis=1) - lam.max(axis=1)
+        tap = xp.argmax(tot, axis=-1)
+        lp = math.log10(M_CTL) + log10_erlang(3, xp.take_along_axis(tot, tap[:, None], axis=-1)[:, 0])
+        lp, tap = to_host(lp), to_host(tap)
+        go = np.flatnonzero(lp + P.log10_n[i] <= LISTED)
+        if not len(go):
+            continue
+        at = xp.asarray(tap[go])
+        lh = to_host(lam[xp.asarray(go), :, at])
+        # the six data symbols between them, against the same sequence at the same delay
+        d = to_host(delay_lambda(P.values(i[go], (1, 2, 4, 5, 7, 8), M_CTL), ref, rows[go][:, :1] + np.arange(1, 7), 2)[xp.arange(len(go)), :, at])
+        keep = (lh.min(axis=1) >= np.maximum(MIN_LAM, SHARE * lh.mean(axis=1))) & (lh.mean(axis=1) >= CONTRAST * np.maximum(d.mean(axis=1), 1.0))
+        for g, l4 in zip(go[keep], lh[keep]):
+            P.found(i[g], "control", 2, tap=int(tap[g]), log10_p=float(lp[g]), lam=tuple(l4))
+
+
+def _sync(places: list) -> None:
+    P, W = _Pool(places), 3
+    for u, w in _chunks(len(P.b), 1 << 12):
+        i = np.arange(u, w)
+        rows, Y = P.rows(i, (0, 1)), P.values(i, (0, 1), M_SYNC)
+        xp = xp_of(Y)
         for ir in range(2):
             lam = delay_lambda(Y, xp.asarray(_psss()[ir]), rows, W)
             tot = lam.sum(axis=1)
             tap = to_host(xp.argmax(tot, axis=-1))
-            lp1 = to_host(math.log10(2 * M_SYNC) + log10_erlang(2, tot.max(axis=-1)))
-            go = np.flatnonzero(lp1 <= -4.0)                       # (a chance pass here costs time only: the joint bound below counts everything)
-            go = go[np.argsort(lp1[go], kind="stable")[:2000]]
-            for u, w in _chunks(len(go), 256):
-                g = go[u:w]
-                l2 = to_host(_ssss_lambda(_values(G, b[i + g], s[i + g], k[i + g], (10, 11), M_SYNC), rows[g] + 7, tap[g], ir, W))
+            go = np.flatnonzero(to_host(math.log10(2 * M_SYNC) + log10_erlang(2, tot.max(axis=-1))) <= -4.0)      # (a chance pass costs time only: the joint bound counts everything)
+            for a, z in _chunks(len(go), 256):
+                g = go[a:z]
+                l2 = to_host(_ssss_lambda(P.values(i[g], (10, 11), M_SYNC), rows[g] + 7, tap[g], ir, W))
                 l1 = to_host(lam[xp.asarray(g), :, xp.asarray(tap[g])])
                 best = l2.sum(axis=1).argmax(axis=1)
-                for r, h in enumerate(g):
-                    l4 = np.concatenate([l1[r], l2[r, :, best[r]]])
-                    lp = math.log10(2 * M_SYNC * 336) + float(log10_erlang(3, np.float64(l4.sum() - l4.max())))
-                    lp2 = math.log10(336) + float(log10_erlang(2, np.float64(l4[2:].sum())))
-                    if lp + log10_n <= LISTED and lp2 <= -3.0 and l4.min() >= MIN_LAM:
-                        bb, ss = int(b[i + h]), int(s[i + h])
-                        out.append(Found("sync" if best[r] < 168 else "other mode", bb, ss - 1, int(k[i + h]), float(fe.sym_t[bb, ss]) - symbol_start_ts(1) * TS, int(tap[h]), lp,
-                                         root=ROOTS[ir], n_sl=168 * ir + int(best[r]) % 168, rb=6, lam=tuple(l4)))
-    return n
+                l4 = np.concatenate([l1, l2[np.arange(len(g)), :, best]], axis=1)
+                lp = math.log10(2 * M_SYNC * 336) + log10_erlang(3, l4.sum(axis=1) - l4.max(axis=1))
+                lp2 = math.log10(336) + log10_erlang(2, l4[:, 2:].sum(axis=1))
+                for r in np.flatnonzero((lp + P.log10_n[i[g]] <= LISTED) & (lp2 <= -3.0) & (l4.min(axis=1) >= MIN_LAM)):
+                    P.found(i[g[r]], "sync" if best[r] < 168 else "other mode", 1, tap=int(tap[g[r]]), log10_p=float(lp[r]), root=ROOTS[ir], n_sl=168 * ir + int(best[r]) % 168, rb=6,
+                            lam=tuple(l4[r]))
 
 
 def _distinct(found: list) -> list:
@@ -328,23 +365,24 @@ def _own_grids(fe, found: list) -> None:
             at.append(s0)
         G, _ = extract_symbols(X, np.full(j - i, pad), 14, num.nfft, num.cp, cfo_hz=fe.cfo_hz[[f.b for f in found[i:j]]], fs=fe.fs, first=0, backoff=bo, used_bins=fe.bins)
         end = np.round((fe.seg_t1 - fe.seg_t0) * fe.fs)
+        E = to_host((G.real ** 2 + G.imag ** 2).astype(xp.float64)[:, xp.asarray(CTL_DATA)])
         for r, f in enumerate(found[i:j]):
             u = at[r] + nominal
             f.grid, f.valid = G[r], (u - bo >= 0) & (u + num.nfft <= end[f.b] + 1)
             f.t0 = float(fe.seg_t0[f.b]) + at[r] / fe.fs
+            on = f.valid[list(CTL_DATA)]
+            f.power = E[r][on].mean(axis=0) if on.any() else None
 
 
 def _width(fe, f: Found, tops: list) -> None:
     """Resource blocks from the control block up that hold energy in this subframe, to the next control block at most (a pool with adjacent resource blocks), and the SNR per
     resource element of the control block."""
-    s, _ = _symbols(f, 0, 1, CTL_DATA)
-    if not s:
+    if f.power is None:
         return
     top = min([k for k in tops if k > f.k0] + [fe.K])
-    _, y = _symbols(f, f.k0, top - f.k0, CTL_DATA)
-    p = to_host((y.real ** 2 + y.imag ** 2).mean(axis=0)) / fe.floor
+    p = f.power[f.k0: top] / fe.floor
     p = p[: len(p) // 12 * 12].reshape(-1, 12).mean(axis=1)
-    thr = max(1.0 + 4.0 / math.sqrt(12 * len(s)), 0.05 * float(p[:2].mean()))
+    thr = max(1.0 + 4.0 / math.sqrt(12 * int(f.valid[list(CTL_DATA)].sum())), 0.05 * float(p[:2].mean()))
     rb = 2
     while rb < len(p) and (p[rb] > thr or (rb + 1 < len(p) and p[rb + 1] > thr)):
         rb += 1
@@ -353,20 +391,31 @@ def _width(fe, f: Found, tops: list) -> None:
 
 def search(iq, fs: float, band_hz: float, spans=None) -> Search:
     """Every control block and synchronisation subframe of one band (complex baseband at fs, the band around 0 Hz)."""
-    fe = rx.front_end(iq, fs, band_hz, SCS, max_segments=MAX_SEGMENTS, spans=spans, keep_samples=True)
-    if fe is None:
-        return Search(None)
-    found: list = []
-    n = _control(fe, found)
-    n += _sync(fe, found)
-    found = _distinct(found)
-    if found:
-        _own_grids(fe, found)
-    fe.meta.pop("y", None)
-    for f in found:
-        if f.kind == "control":
-            _width(fe, f, [g.k0 for g in found if g is not f and g.b == f.b and abs(g.t0 - f.t0) < 0.5e-3])
-    return Search(fe, found, n, len(found))
+    return search_many([(iq, fs, band_hz, spans)])[0]
+
+
+def search_many(jobs: list) -> list:
+    """`search` of many bands (iq, fs, band_hz, spans): every band's segments, timing, grid and count of places are its own, the sequence tests of all run together."""
+    fes = [rx.front_end(iq, fs, band, SCS, max_segments=MAX_SEGMENTS, spans=spans, keep_samples=True) for iq, fs, band, spans in jobs]
+    found: list = [[] for _ in jobs]
+    ctl = [_control_places(fe, out) if fe is not None else None for fe, out in zip(fes, found)]
+    syn = [_sync_places(fe, out) if fe is not None else None for fe, out in zip(fes, found)]
+    _control(ctl)
+    _sync(syn)
+    res = []
+    for fe, c, y, out in zip(fes, ctl, syn, found):
+        if fe is None:
+            res.append(Search(None))
+            continue
+        fs_ = _distinct(out)
+        if fs_:
+            _own_grids(fe, fs_)
+        fe.meta.pop("y", None)
+        for f in fs_:
+            if f.kind == "control":
+                _width(fe, f, [g.k0 for g in fs_ if g is not f and g.b == f.b and abs(g.t0 - f.t0) < 0.5e-3])
+        res.append(Search(fe, fs_, sum(p.n for p in (c, y) if p is not None), len(fs_)))
+    return res
 
 
 def place_hz(fe, f: Found) -> tuple:
@@ -377,96 +426,104 @@ def place_hz(fe, f: Found) -> tuple:
 
 
 # ============================================================================================ control and broadcast blocks
-def _symbols(f: Found, k0: int, M: int, ls):
-    """(those of ls that lie in the segment, their (n, M) grid values)."""
-    ls = [l for l in ls if f.valid[l]]
-    return ls, f.grid[xp_of(f.grid).asarray(ls, dtype=np.int64), k0: k0 + M]
+def _turns(z):
+    return np.angle(z) / (2 * math.pi)
 
 
-def _turns(z) -> float:
-    return float(np.angle(complex(to_host(z)))) / (2 * math.pi)
-
-
-def _equalise(fe, f: Found, k0: int, M: int, rs: tuple, refs: list, data: tuple, per_symbol: float | None = None):
-    """Soft QPSK symbols (alternatives, len(data), M) of the data symbols after channel equalisation and de-spreading (TS 36.211 5.3.3 inverted), zeros where one lies outside the
-    segment; None without all reference symbols.
+def _equalise(items: list, M: int, rs: tuple, data: tuple):
+    """Soft QPSK symbols (items, alternatives, len(data), M) of the data symbols after channel equalisation and de-spreading (TS 36.211 5.3.3 inverted), zeros where one lies outside its
+    segment. items: (subframe, first subcarrier, reference sequences (len(rs), M), turns per symbol or None), all with or all without the last, every reference symbol inside.
     Phase: every symbol of a transmitter starts at phase 0, whatever its place in the grid, so against a grid cut about another centre the phase advances by a constant amount per
     symbol and by one more step where the slot changes (its first cyclic prefix is 16 Ts longer). Both come from the reference symbols; three symbols apart they leave the advance open by a
-    third of a turn (three alternatives), unless `per_symbol` (turns) is known. The channel: the mean of the reference symbols' delay taps around zero."""
-    xp, F = xp_of(fe.grid), fft_of(fe.grid)
-    if k0 < 0 or k0 + M > fe.K:
-        return None
-    ls, Y = _symbols(f, k0, M, rs)
-    if len(ls) < len(rs):
-        return None
-    h = F.ifft(Y * xp.asarray(np.conj(np.stack(refs)).astype(np.complex64)), axis=1)
+    third of a turn (three alternatives), unless the turns per symbol are known. The channel: the mean of the reference symbols' delay taps around zero."""
+    xp, F = xp_of(items[0][0].grid), fft_of(items[0][0].grid)
+    l, dl = np.array(rs), np.array(data)
+    X = xp.stack([f.grid[:, k0: k0 + M] for f, k0, _, _ in items])
+    h = F.ifft(X[:, xp.asarray(l)] * xp.asarray(np.conj(np.stack([np.stack(r) for _, _, r, _ in items])).astype(np.complex64)), axis=2)
     m = np.zeros(M, dtype=np.float32)
     m[: max(2, math.ceil(4.0e-6 * M * SCS)) + 1] = 1.0
     m[-max(1, math.ceil(2.0e-6 * M * SCS)):] = 1.0
-    noise = float((xp.abs(h) ** 2 * xp.asarray(1.0 - m)[None, :]).sum()) / (len(ls) * float((1.0 - m).sum())) * M
-    H = F.fft(h * xp.asarray(m)[None, :], axis=1)
-    Q = to_host(H @ xp.conj(H).T)                                  # Q[i, j] = sum over the subcarriers of H_i conj(H_j)
-    l = np.array(ls)
-    if per_symbol is None:
-        adv = _turns(Q[1, 0] + Q[3, 2]) / 3.0
-        alts = [adv, adv + 1 / 3, adv - 1 / 3]
+    noise = (xp.abs(h) ** 2 * xp.asarray(1.0 - m)).sum(axis=(1, 2)) / (len(l) * float((1.0 - m).sum())) * M
+    H = F.fft(h * xp.asarray(m), axis=2)
+    Q = to_host(H @ xp.conj(H).swapaxes(1, 2)).astype(np.complex128)      # Q[i, a, b] = sum over the subcarriers of H_a conj(H_b)
+    if items[0][3] is None:
+        adv = _turns(Q[:, 1, 0] + Q[:, 3, 2]) / 3.0
+        r = np.stack([adv, adv + 1 / 3, adv - 1 / 3], axis=1)
     else:
-        alts = [per_symbol]
+        r = np.array([[t] for _, _, _, t in items])
+    c = np.exp(-2j * np.pi * r[:, :, None] * l)                            # (items, alternatives, reference symbols)
     slot = l >= 7
-    out = np.zeros((len(alts), len(data), M), dtype=np.complex64)
-    dl, D = _symbols(f, k0, M, data)
-    at = [data.index(x) for x in dl]
-    for i, r in enumerate(alts):
-        c = np.exp(-2j * np.pi * r * l)
-        step = _turns((Q * c[:, None] * np.conj(c)[None, :])[np.ix_(slot, ~slot)].sum())
-        turn = lambda x: np.exp(-2j * np.pi * (r * np.asarray(x) + step * (np.asarray(x) >= 7))).astype(np.complex64)  # noqa: E731
-        Hm = (H * xp.asarray(turn(l))[:, None]).mean(axis=0)
-        z = F.ifft(D * xp.asarray(turn(dl))[:, None] * xp.conj(Hm) / (xp.abs(Hm) ** 2 + np.float32(noise + 1e-30)), axis=1) * math.sqrt(M)
-        out[i, at] = to_host(z)
+    step = _turns(np.einsum("iab,ira,irb->ir", Q[:, slot][:, :, ~slot], c[:, :, slot], np.conj(c[:, :, ~slot])))
+    turn = lambda x: xp.asarray(np.exp(-2j * np.pi * (r[:, :, None] * x + step[:, :, None] * (x >= 7))).astype(np.complex64))  # noqa: E731
+    Hm = (H[:, None] * turn(l)[..., None]).mean(axis=2)                    # (items, alternatives, M)
+    z = X[:, None, xp.asarray(dl)] * turn(dl)[..., None] * xp.conj(Hm)[:, :, None] / (xp.abs(Hm) ** 2 + (noise.astype(xp.float32) + np.float32(1e-30))[:, None, None])[:, :, None]
+    on = np.stack([f.valid[dl] for f, _, _, _ in items]).astype(np.float32)
+    return F.ifft(z, axis=3) * np.float32(math.sqrt(M)) * xp.asarray(on)[:, None, :, None]
+
+
+def _blocks(sym, c_init, n_info: int) -> list:
+    """Equalised symbols (items, alternatives, C, M), a row per column of the interleaver, and the scrambling's c_init of each -> per item (the n_info bits, the CRC as an integer) where the
+    CRC-16 passes and the word is not constant, else None. The alternative is chosen by the decoder's path metric, before the CRC is looked at: one check is made."""
+    xp = xp_of(sym)
+    I, A, C, M = sym.shape
+    soft = xp.stack([sym.real, sym.imag], axis=-1).reshape(I, A, 2 * C * M)
+    sign = 1.0 - 2.0 * np.asarray(gold_c(np.asarray(c_init, dtype=np.int64), 2 * C * M)).astype(np.float32)
+    soft = soft * xp.asarray(sign)[:, None]
+    e = xp.ascontiguousarray(soft.reshape(I, A, C, M, 2).transpose(0, 1, 3, 2, 4)).reshape(I * A, -1).astype(xp.float32)
+    bits, metric = viterbi_tailbiting(lte_conv_rate_dematch(e, n_info + 16))
+    pick = to_host(metric).reshape(I, A).argmax(axis=1)
+    w = to_host(bits).reshape(I, A, -1)[np.arange(I), pick].astype(np.uint8)
+    a = w[:, :n_info]
+    crc = np.asarray(crc_value(a, 0x1021, 16)).astype(np.int64)
+    got = (w[:, n_info:].astype(np.int64) << np.arange(15, -1, -1)).sum(axis=1)
+    # the all-zero word passes a CRC that starts from zero: a constant word is refused
+    return [(a[i], int(crc[i])) if crc[i] == got[i] and a[i].min() != a[i].max() else None for i in range(I)]
+
+
+DECODE_AT_ONCE = 256
+
+
+def _decode(items: list, M: int, rs: tuple, data: tuple, c_init: list, n_info: int) -> list:
+    out: list = []
+    for i, j in _chunks(len(items), DECODE_AT_ONCE):
+        y = _equalise(items[i:j], M, rs, data)
+        xp = xp_of(y)
+        out += _blocks(xp.concatenate([y, xp.zeros(y.shape[:2] + (1, M), y.dtype)], axis=2), c_init[i:j], n_info)      # (the last symbol is counted and not sent)
     return out
 
 
-def _block(sym: np.ndarray, c_init: int, n_info: int):
-    """Equalised symbols (alternatives, C, M), a row per column of the interleaver -> (the n_info bits, the CRC as an integer) where the CRC-16 passes and the word is not constant, else
-    None. The alternative is chosen by the decoder's path metric, before the CRC is looked at: one check is made."""
-    A, C, M = sym.shape
-    soft = np.stack([sym.real, sym.imag], axis=-1).reshape(A, -1)
-    soft = soft * (1.0 - 2.0 * np.asarray(gold_c(int(c_init), soft.shape[1])).astype(np.float32))
-    e = np.ascontiguousarray(soft.reshape(A, C, M, 2).transpose(0, 2, 1, 3)).reshape(A, -1)
-    if not np.any(e):
-        return None
-    bits, metric = viterbi_tailbiting(lte_conv_rate_dematch(e.astype(np.float32), n_info + 16))
-    w = np.asarray(bits)[int(np.argmax(np.asarray(metric)))].astype(np.uint8)
-    a, p = w[:n_info], w[n_info:]
-    if a.min() == a.max():                                         # the all-zero word passes a CRC that starts from zero: a constant word is refused
-        return None
-    crc = int(crc_value(a[None], 0x1021, 16)[0])
-    return (a, crc) if crc == int((p.astype(np.int64) << np.arange(15, -1, -1)).sum()) else None
-
-
-def decode_control(fe, f: Found):
-    """(32 bits, CRC) of a control block, or None. One check: the cyclic shift is the one of four nearest to the delay found (the four lie 16.7 us apart, the timing is known to a
+def decode_controls(found: list) -> list:
+    """Per control block found: (32 bits, CRC), or None. One check each: the cyclic shift is the one of four nearest to the delay found (the four lie 16.7 us apart, the timing is known to a
     fraction of the cyclic prefix)."""
-    n_cs = CTL_SHIFTS[int(np.argmin([min((f.tap + 0.5 + 2 * c) % M_CTL, (-2 * c - f.tap - 0.5) % M_CTL) for c in CTL_SHIFTS]))]
-    ref = _control_ref() * np.exp(2j * np.pi * n_cs / 12 * np.arange(M_CTL))
-    y = _equalise(fe, f, f.k0, M_CTL, CTL_RS, [ref] * 4, CTL_DATA)
-    if y is None:
-        return None
-    r = _block(np.concatenate([y, np.zeros((len(y), 1, M_CTL), np.complex64)], axis=1), SCRAMBLE_CTL, SCI_BITS)
-    if r is None or int((r[0][3:7].astype(np.int64) << np.arange(3, -1, -1)).sum()) > 12:          # reservation 13..15 is reserved (TS 36.213 Table 14.2.1-2)
-        return None
-    return r
+    out: list = [None] * len(found)
+    go, items = [], []
+    for i, f in enumerate(found):
+        if f.k0 + M_CTL > f.grid.shape[1] or not f.valid[list(CTL_RS)].all():
+            continue
+        n_cs = CTL_SHIFTS[int(np.argmin([min((f.tap + 0.5 + 2 * c) % M_CTL, (-2 * c - f.tap - 0.5) % M_CTL) for c in CTL_SHIFTS]))]
+        go.append(i)
+        items.append((f, f.k0, [_control_ref() * np.exp(2j * np.pi * n_cs / 12 * np.arange(M_CTL))] * 4, None))
+    for i, r in zip(go, _decode(items, M_CTL, CTL_RS, CTL_DATA, [SCRAMBLE_CTL] * len(items), SCI_BITS)):
+        if r is not None and int((r[0][3:7].astype(np.int64) << np.arange(3, -1, -1)).sum()) <= 12:      # reservation 13..15 is reserved (TS 36.213 Table 14.2.1-2)
+            out[i] = r
+    return out
 
 
-def decode_broadcast(fe, f: Found):
-    """(48 bits, CRC) of a synchronisation subframe's broadcast block, or None. The phase per symbol comes from the synchronisation signals, each sent twice in adjacent symbols."""
-    xp = xp_of(fe.grid)
-    ls, Y = _symbols(f, f.k0, M_SYNC, (1, 2, 11, 12))
-    if len(ls) < 4 or f.k0 < 5:
-        return None
-    adv = _turns((Y[1] * xp.conj(Y[0])).sum() + (Y[3] * xp.conj(Y[2])).sum())
-    y = _equalise(fe, f, f.k0 - 5, M_PSBCH, BCH_RS, broadcast_refs(f.n_sl), BCH_DATA, adv)
-    return None if y is None else _block(np.concatenate([y, np.zeros((len(y), 1, M_PSBCH), np.complex64)], axis=1), f.n_sl, MIB_BITS)
+def decode_broadcasts(found: list) -> list:
+    """Per synchronisation subframe found: (48 bits, CRC) of its broadcast block, or None. The phase per symbol comes from the synchronisation signals, each sent twice in adjacent symbols."""
+    out: list = [None] * len(found)
+    go, items = [], []
+    for i, f in enumerate(found):
+        if f.k0 < 5 or f.k0 - 5 + M_PSBCH > f.grid.shape[1] or not f.valid[[1, 2, 11, 12, *BCH_RS]].all():
+            continue
+        Y = f.grid[:, f.k0: f.k0 + M_SYNC]
+        xp = xp_of(Y)
+        adv = _turns(complex(to_host((Y[2] * xp.conj(Y[1])).sum() + (Y[12] * xp.conj(Y[11])).sum())))
+        go.append(i)
+        items.append((f, f.k0 - 5, broadcast_refs(f.n_sl), adv))
+    for i, r in zip(go, _decode(items, M_PSBCH, BCH_RS, BCH_DATA, [f.n_sl for f, _, _, _ in items], MIB_BITS)):
+        out[i] = r
+    return out
 
 
 def broadcast_bandwidth(a: np.ndarray) -> int:
@@ -481,31 +538,41 @@ def _shared_refs(n_x: int, M: int) -> np.ndarray:
     return (np.stack([base_sequence(int(u), 0, M) for u in us.reshape(-1)]).reshape(10, 4, M) * np.exp(2j * np.pi * ((int(n_x) // 2) % 8) / 12 * np.arange(M))).astype(np.complex64)
 
 
-def shared_width(fe, f: Found, n_x: int) -> tuple:
-    """(resource blocks, log10 p) of the shared channel right above a control block, from its reference symbols alone: their sequences follow from the control block's CRC. 0 where no
-    width fits at 10^-4 with every width, subframe number and delay counted. The widths are tried from the one the energy suggests outwards, to the first that fits at SURE."""
-    xp = xp_of(f.grid)
-    l, Y = _symbols(f, 0, fe.K, CTL_RS)
-    k = f.k0 + M_CTL
-    widths = [w for w in WIDTHS_RB if k + 12 * w <= fe.K]
-    if len(l) < 4 or not widths:
-        return 0, 0.0
-    best = (0, 0.0)
-    for w in sorted(widths, key=lambda w: (abs(w - (f.rb - 2)), w)):
-        M = 12 * w
-        y = Y[:, k: k + M]
-        W = rx.rs_window(M, 1, SCS)
-        F = delay_fraction(xp.broadcast_to(y, (10, 4, M)), xp.asarray(_shared_refs(n_x, M)), np.broadcast_to(np.arange(4), (10, 4)), W)
-        near = xp.asarray(np.r_[0: W + 1, M - W - 1: M])          # the sequence's own cyclic shift is known: the delay is the timing's
-        F = F[:, :, near]
-        r, t = divmod(int(xp.argmax(F.sum(axis=1))), len(near))   # the best place by its energy; its p is what counts, against every place
-        x = float(_lambda(F[r, :, t], W, M).sum())
-        lp = math.log10(10 * len(widths) * M) + float(log10_erlang(4, np.float64(x)))
-        if lp < best[1]:
-            best = (w, lp)
-        if lp <= SURE:
-            break
-    return best if best[1] <= -4.0 else (0, 0.0)
+def shared_widths(blocks: list) -> list:
+    """Per (control block, its CRC): (resource blocks, log10 p) of the shared channel right above it, from its reference symbols alone: their sequences follow from the control block's CRC. 0
+    where no width fits at 10^-4 with every width, subframe number and delay counted. The widths are tried from the one the energy suggests outwards, to the first that fits at SURE; the blocks
+    that try one width at one time go together."""
+    best: list = [(0, 0.0)] * len(blocks)
+    todo, count = {}, {}
+    for i, (f, _) in enumerate(blocks):
+        ws = [w for w in WIDTHS_RB if f.k0 + M_CTL + 12 * w <= f.grid.shape[1]] if f.valid[list(CTL_RS)].all() else []
+        if ws:
+            todo[i], count[i] = sorted(ws, key=lambda w: (abs(w - (f.rb - 2)), w)), len(ws)
+    while todo:
+        turn: dict = {}
+        for i, ws in todo.items():
+            turn.setdefault(ws.pop(0), []).append(i)
+        for w, ids in turn.items():
+            M = 12 * w
+            W = rx.rs_window(M, 1, SCS)
+            near = np.r_[0: W + 1, M - W - 1: M]                  # the sequence's own cyclic shift is known: the delay is the timing's
+            for u, v in _chunks(len(ids), max(1, (1 << 21) // (40 * M))):
+                part = ids[u:v]
+                g0 = blocks[part[0]][0].grid
+                xp = xp_of(g0)
+                l = xp.asarray(CTL_RS)
+                y = xp.stack([blocks[i][0].grid[l, blocks[i][0].k0 + M_CTL: blocks[i][0].k0 + M_CTL + M] for i in part])
+                ref = xp.asarray(np.stack([_shared_refs(blocks[i][1], M) for i in part]))
+                F = delay_fraction(xp.broadcast_to(y[:, None], (len(part), 10, 4, M)), ref, np.broadcast_to(np.arange(4), (len(part), 10, 4)), W)[..., xp.asarray(near)]
+                k = xp.argmax(F.sum(axis=2).reshape(len(part), -1), axis=1)      # the best place by its energy; its p is what counts, against every place
+                x = to_host(_lambda(F[xp.arange(len(part)), k // len(near), :, k % len(near)], W, M).sum(axis=1))
+                for i, q in zip(part, x):
+                    lp = math.log10(10 * count[i] * M) + float(log10_erlang(4, np.float64(q)))
+                    if lp < best[i][1]:
+                        best[i] = (w, lp)
+                    if lp <= SURE or not todo[i]:
+                        del todo[i]
+    return [b if b[1] <= -4.0 else (0, 0.0) for b in best]
 
 
 # ============================================================================================ the fields of SCI format 1

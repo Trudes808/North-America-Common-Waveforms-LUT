@@ -120,9 +120,9 @@ NARROWBAND = ["dect", "dmr", "flex", "ieee802154_oqpsk", "itron_ert", "lora_us91
 AVIATION = ["acars_vhf", "air_band_voice", "dme", "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "vdl2_136975"]      # wave 3D: their decode is host work on what the verifier hands over
 WAVE_3G = ["landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900"]                                                             # both stages
 LAND_MOBILE = ["ais", "aprs_ax25_1200", "dstar", "lmr_analog_nbfm", "mdc1200", "p25_phase1_lsm", "ysf_c4fm"]       # wave 3E, both stages
-NATIVE_VERIFY = sorted(["atsc3_tv", "atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V
+NATIVE_VERIFY = sorted(["atsc3_tv", "atsc_tv"] + BLUETOOTH + ["cv2x_pc5", "lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V
                        + ["ism900_fhss_beacon_a"] + WIFI_FRONT_END + NARROWBAND + AVIATION + LAND_MOBILE + WAVE_3G + ["uat_978_ground_uplink"])
-NATIVE_DEMOD = sorted(["atsc3_tv"] + BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + ["ism900_fhss_beacon_a"]
+NATIVE_DEMOD = sorted(["atsc3_tv"] + BLUETOOTH + ["cv2x_pc5", "lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + ["ism900_fhss_beacon_a"]
                       + WIFI_FRONT_END + NARROWBAND + LAND_MOBILE + WAVE_3G)
 
 

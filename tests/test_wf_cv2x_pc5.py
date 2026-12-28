@@ -57,10 +57,10 @@ def test_the_control_code_round_trip_and_its_check():
         b = (sy.interleave(sy.encode(a, 480), 10) + sy.c_seq(510, 480)) % 2
         sym = sy.qpsk(b).reshape(10, 24)
         sym[9] = 0.0                                              # the last symbol is not sent
-        got = S._block(sym[None].astype(np.complex64), 510, 32)
+        got = S._blocks(sym[None, None].astype(np.complex64), [510], 32)[0]
         assert got is not None and np.array_equal(got[0], a) and got[1] == sy.crc16(a)
         sym[:, ::2] = sym[::-1, ::2]
-        got = S._block(sym[None].astype(np.complex64), 510, 32)
+        got = S._blocks(sym[None, None].astype(np.complex64), [510], 32)[0]
         assert got is None or np.array_equal(got[0], a)
 
 
@@ -68,7 +68,7 @@ def test_the_control_code_round_trip_and_its_check():
 def test_a_constant_word_is_refused(word):
     a = np.full(32, word)
     b = (sy.interleave(sy.encode(a, 480), 10) + sy.c_seq(510, 480)) % 2
-    assert S._block(sy.qpsk(b).reshape(1, 10, 24).astype(np.complex64), 510, 32) is None
+    assert S._blocks(sy.qpsk(b).reshape(1, 1, 10, 24).astype(np.complex64), [510], 32) == [None]
 
 
 def test_allocation_values_of_the_resource_field():
@@ -285,3 +285,63 @@ def test_signals_of_the_device_to_device_mode_are_not_taken(name):
     for snr in (60.0, 25.0, 10.0):
         v, d, _ = stages(emission(Case(add_noise(x, fs, 180e3 * n_rb, snr, np.random.default_rng(0), on_power(x)), fs, 5920e6, 180e3 * n_rb, {}, snr)))
         assert not v.verified and not v.events and not d.ok, v.evidence
+
+
+# ------------------------------------------------------------------------------------------------ many boxes in one call
+def _figures(v, d):
+    """What two runs of one row must share: structure exactly, figures to 1e-6 (the rule of tests/test_row_independence.py)."""
+    ev = [(e.kind, e.stats["rb"]) for e in v.events], [(e.kind, e.group, e.stats["rb"]) for e in d.events]
+    num = [v.log10_pfa, v.search.get("n", 0.0), d.integrity_bits] + [x for e in [*v.events, *d.events] for x in (e.t0 * 1e6, e.t1 * 1e6, e.f_lo / 1e3, e.f_hi / 1e3, e.log10_p)]
+    return (v.verified, d.ok, v.measurements, {k: x for k, x in d.fields.items() if k != "fc_hz"}, ev), np.array(num, dtype=float)
+
+
+def _alike(a, b):
+    assert a[0] == b[0] and len(a[1]) == len(b[1])
+    np.testing.assert_allclose(a[1], b[1], rtol=0, atol=1e-6)
+
+
+def _boxes():
+    """Eleven bands of two rates and several lengths: one to three units, a synchronisation subframe in some, noise alone, one too short to try."""
+    rng = np.random.default_rng(5)
+    out = []
+    for k in range(9):
+        c = carrier(40 + k, (15.0, 5.0, 0.0)[k % 3], 100 if k % 4 == 3 else 50, sync=k % 2 == 0, units=1 + k % 3, n_sf=8 + k % 4)
+        out.append(emission(c))
+    for n in (90000, 9000):
+        x = ((rng.standard_normal(n) + 1j * rng.standard_normal(n)) / 2).astype(np.complex64)
+        out.append(Emission(source=SnippetSource(x, 15.36e6, FC), f_lo=FC - 4.5e6, f_hi=FC + 4.5e6))
+    return out
+
+
+@pytest.mark.parametrize("backend", ["numpy", pytest.param("cupy", marks=pytest.mark.gpu)])
+def test_rows_equal_each_row_alone(backend):
+    from nacw.core.types import StageRow
+    V, D = s2.VERIFIER, s3.DEMODULATOR
+    ems = [e for e in _boxes() if e.source.rate == 15.36e6]
+    X = [e.source.iq for e in ems]
+    if backend == "cupy":
+        import cupy
+        X = [cupy.asarray(x) for x in X]
+    fs, rows = 15.36e6, [StageRow(None, FC, 0.0, len(x) - (k % 3) * 777) for k, x in enumerate(X)]
+    got = V.verify_rows(X, fs, rows)
+    for r, v in zip(rows, got):
+        v.handoff.update(fc_hz=FC, fs_hz=fs)
+        r.ver = v
+    dem = D.demod_rows(X, fs, rows)
+    assert sum(v.verified for v in got) == len(ems) - 2 and sum(len(v.events) for v in got) > 20
+    for x, r, v, d in zip(X, rows, got, dem):
+        one = V.verify_iq(x[: r.n_valid], fs, FC)
+        one.handoff.update(fc_hz=FC, fs_hz=fs)
+        _alike(_figures(v, d), _figures(one, D.demod_iq(x[: r.n_valid], fs, FC, one)))
+        _alike(_figures(v, d), _figures(V.verify_rows([x], fs, [r])[0], D.demod_rows([x], fs, [StageRow(None, FC, 0.0, r.n_valid)])[0]))      # (alone, and with a search of its own)
+
+
+def test_many_boxes_equal_each_box_alone():
+    """The device engine's path (one search and one decode for all boxes), here on host arrays: each box gets what verify() and demod() give it alone, whatever its rate and length."""
+    V, D, ems = s2.VERIFIER, s3.DEMODULATOR, _boxes()
+    vs = V._verify_many_device(ems)
+    ds = D._demod_many_device(ems, vs)
+    for em, v, d in zip(ems, vs, ds):
+        one = V.verify(em)
+        _alike(_figures(v, d), _figures(one, D.demod(em, one)))
+        assert (v.attempted, v.evidence, d.evidence) == (one.attempted, one.evidence, D.demod(em, one).evidence)

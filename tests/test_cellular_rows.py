@@ -73,7 +73,7 @@ def _compare(a, b, tol: float, known: dict | None = None):
 KNOWN_HOST_DEVICE: dict = {}
 
 
-NATIVE = ["nr_fr1_dl", "lte_downlink", "lte_m", "nbiot", "lte_ul", "nr_ul"]
+NATIVE = ["nr_fr1_dl", "lte_downlink", "lte_m", "nbiot", "lte_ul", "nr_ul", "cv2x_pc5"]
 
 
 @pytest.mark.parametrize("wid", NATIVE)

@@ -27,27 +27,41 @@ MODULATION = {2: "QPSK", 4: "16QAM", 6: "64QAM"}
 
 
 def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = None, spans=None) -> DemodResult:
-    t0 = time.time()
     res = handoff["_search"] if handoff is not None and "_search" in handoff else s2.search(iq, fs, fc, band, spans)
+    return demod_found([(res, fc)])[0]
+
+
+def demod_found(searches: list) -> list:
+    """[(what a band's search found, its centre)] -> one result each. The blocks of all bands are decoded together, and what comes of a band is its own."""
+    t0 = time.time()
+    of = {kind: [(i, f) for i, (res, _) in enumerate(searches) for f in res.found if f.kind == kind] for kind in ("control", "sync")}
+    word = {id(f): r for (_, f), r in zip(of["control"], S.decode_controls([f for _, f in of["control"]]))}
+    word.update({id(f): r for (_, f), r in zip(of["sync"], S.decode_broadcasts([f for _, f in of["sync"]]))})
+    passed = [f for _, f in of["control"] if word[id(f)] is not None]
+    width = {id(f): w for f, (w, _) in zip(passed, S.shared_widths([(f, word[id(f)][1]) for f in passed]))}
+    out = [_result(res, fc, word, width) for res, fc in searches]
+    for d in out:
+        d.seconds = (time.time() - t0) / len(out)
+    return out
+
+
+def _result(res, fc: float, word: dict, width: dict) -> DemodResult:
     d = DemodResult(WAVEFORM_ID, attempted=True, ok=False, payload=Payload.NOT_ATTEMPTED, encryption=ENCRYPTION, variant="LTE-V2X")
-    fe, events, words, blocks, tried, rb = res.fe, [], {}, [], 0, []
+    fe, events, words, blocks, tried, rb = res.fe, [], {}, [], len(res.found), []
     for f in res.found:
-        r = S.decode_control(fe, f) if f.kind == "control" else S.decode_broadcast(fe, f)
-        tried += 1
-        if r is None:
+        if word[id(f)] is None:
             continue
-        bits, crc = r
+        bits, own = word[id(f)][0], f.rb
         if f.kind == "control":
-            w, _ = S.shared_width(fe, f, crc)
+            w = width[id(f)]
             blocks.append((bits, w, S.place_hz(fe, f)[0] / 180e3))
-            if w:
-                f.rb = 2 + w
+            own = 2 + w if w else f.rb
             rb.append(w)
         else:
             d.fields["channel_rb"] = S.broadcast_bandwidth(bits)
         g = words.setdefault((f.kind, bits.tobytes()), len(words))              # which blocks say the same: a number, in this process
-        lo, hi = S.place_hz(fe, f)
-        events.append(Event(f.t0, f.t0 + S.ON_AIR_S, fc + lo, fc + hi, kind=f.kind, log10_p=f.log10_p, bits=16.0, group=g, stats={"check_tries": 1, "rb": f.rb}))
+        lo = S.place_hz(fe, f)[0]
+        events.append(Event(f.t0, f.t0 + S.ON_AIR_S, fc + lo, fc + lo + 12 * own * S.SCS, kind=f.kind, log10_p=f.log10_p, bits=16.0, group=g, stats={"check_tries": 1, "rb": own}))
     d.events, d.search = events, {"windows": res.n, "tried": tried}
     d.n_ok, d.n_tried = len(events), tried
     d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(events, d.search)
@@ -68,7 +82,6 @@ def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = Non
     d.evidence = (f"C-V2X sidelink: {n_ctl} control block(s) and {len(events) - n_ctl} broadcast block(s) with a valid CRC-16 of {tried} found, {len(words)} different, "
                   f"{d.fields.get('shared_channel_matches', 0)} with the shared channel their CRC predicts; {d.integrity_bits:.1f} integrity bits net" if events
                   else f"no valid control or broadcast block of {tried} found")
-    d.seconds = time.time() - t0
     return d
 
 
@@ -99,6 +112,40 @@ class Cv2x(Demodulator):
         if not best:
             return 0.0, False, False
         return joint_from(list(best.values()), search.get("windows", len(best)), search.get("tried", len(best))), True, False
+
+    rows_native = True
+
+    def demod_rows(self, X, fs, rows):
+        """demod_iq of every row: the searches that are still to be made in one call, then the blocks of all rows in one."""
+        hs = [usable_handoff(r.ver, r.fc, fs) for r in rows]
+        res = [h.get("_search") if h else None for h in hs]
+        go = [i for i, r in enumerate(res) if r is None]
+        xs = [X[i][: int(rows[i].n_valid or len(X[i]))] for i in go]
+        for i, r in zip(go, s2.search_many([(x, fs, min(self.bandwidth_hz, 0.9 * fs), None) for x in xs]) if go else []):
+            res[i] = r
+        return demod_found([(r, row.fc) for r, row in zip(res, rows)]) if rows else []
+
+    def demod_many(self, ems, vers=None):
+        """demod() of each emission. Device engine: the verified ones' searches come with the verifier's results, and the blocks of all emissions are decoded in one call."""
+        from ...core.lte import rows as R
+        vers = list(vers) if vers is not None else [None] * len(ems)
+        if not R.device_engine() or len(ems) <= 1:
+            return [self.demod(em, v) for em, v in zip(ems, vers)]
+        return R.guarded_many(self, "demod_many", len(ems), lambda: self._demod_many_device(ems, vers), lambda i: self.demod(ems[i], vers[i]))
+
+    def _demod_many_device(self, ems, vers):
+        out: list = [None] * len(ems)
+        held = []
+        for i, (em, v) in enumerate(zip(ems, vers)):
+            h = None if v is None or em.snr_db is not None and em.snr_db < self.min_snr_db else usable_handoff(v, em.fc, float(v.handoff.get("fs_hz", 0.0)))
+            if h is None or "_search" not in h or "_t0_s" not in h:
+                out[i] = self.demod(em, v)
+            else:
+                held.append((i, em, h))
+        for (i, em, h), r in zip(held, demod_found([(h["_search"], em.fc) for _, em, h in held]) if held else []):
+            r.fields.setdefault("fc_hz", em.fc)
+            out[i] = self.place(r, em.fc, h["_t0_s"], h["_n"], float(h["fs_hz"]))
+        return out
 
     def demod_iq(self, iq, fs, fc, ver=None):
         h = usable_handoff(ver, fc, fs)
