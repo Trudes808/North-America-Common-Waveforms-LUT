@@ -220,6 +220,13 @@ HARD_FAST = [
     ("galileo_e1_os", "periodic noise", 10.0, (0,)), ("galileo_e1_os", "spur comb", 30.0, (0,)), ("galileo_e1_os", "tone", 30.0, (0,)), ("galileo_e1_os", "chirp", 30.0, (0,)), ("galileo_e1_os", "QPSK", 30.0, (0,)),
     ("sensor_telemetry_433", "OOK", 30.0, (0, 1, 2)), ("sensor_telemetry_433", "pulses", 30.0, (0, 1, 2)), ("sensor_telemetry_433", "periodic noise", 10.0, (0, 1, 2)),
 ]
+# signals that come back (tools/audit_false_positives.py REPEATING): the draws that verified before 2026-12-28, down to 10^-44, where a bound counted samples, symbols or subcarriers as independent
+HARD_FAST += [("atsc3_tv", "keyed train", 10.0, (107,)), ("atsc3_tv", "keyed train", 25.0, (96,)), ("atsc3_tv", "frame without gaps", 25.0, (84, 124)), ("atsc3_tv", "repeated band noise", 10.0, (112, 179)),
+              ("atsc3_tv", "repeated band noise", 25.0, (1, 105, 128)),
+              ("sirius_xm_terrestrial", "frame without gaps", 10.0, (100, 159)), ("sirius_xm_terrestrial", "repeated band noise", 10.0, (40,)), ("sirius_xm_terrestrial", "stepped carrier", 10.0, (37,)),
+              ("sirius_xm_terrestrial", "repeated band noise", 25.0, (145, 198)),
+              ("sirius_xm", "repeated band noise", 10.0, (36,)), ("sirius_xm", "frame without gaps", 25.0, (11, 133)), ("sirius_xm", "repeated band noise", 25.0, (77, 118)),
+              ("nr_ul", "keyed train", 10.0, (103, 130)), ("nr_ul", "frame without gaps", 10.0, (78, 126, 163))]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
 FAMILY_FAST = [("vhf_dsc_ch70", "ais", (0, 1)), ("ais", "vhf_dsc_ch70", (0, 1)), ("vhf_dsc_ch70", "lmr_analog_nbfm", (0, 1, 2)), ("lmr_analog_nbfm", "vhf_dsc_ch70", (0, 1, 2)), ("vhf_dsc_ch70", "aprs_ax25_1200", (0, 1)),
