@@ -101,7 +101,7 @@ def test_the_extent_stated_is_the_transmitter_s(w):
     x, tr = sy.frames(rng)
     lead = int(1.3e-3 * sy.fs)
     x = np.concatenate([np.zeros(lead, np.complex64), np.asarray(x, np.complex64), np.zeros(lead, np.complex64)])
-    gap = {"dme": 14e-6, "ssr_interrogation_1030": 25e-6}.get(w, 5e-6 if sy.fs > 1e6 else 3e-4)
+    gap = {"dme": 14e-6, "ssr_interrogation_1030": 25e-6, "lte_laa_b46": 3e-4}.get(w, 5e-6 if sy.fs > 1e6 else 3e-4)
     truth = bursts_of(x, sy.fs, gap)
     v, d = run_stages(w, emission(Case(add_noise(x, sy.fs, sy.bw_hz, 20.0, rng, on_power(x)), sy.fs, sy.fc_hz, sy.bw_hz, tr, 20.0)))
     got = [ex.of(e) for r in (v, d) if r is not None for e in r.events or [] if not e.window]

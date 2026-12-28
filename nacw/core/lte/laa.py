@@ -261,8 +261,9 @@ def _bursts(x, fs: float, cum, cell: Cell, syncs: list) -> None:
     cell.n_rb = 100 if crs_log10_p(To[found].max()) <= -4.0 - math.log10(NUMBERS * len(T)) else 50
     inside = np.diff(e, axis=1) > 0.5 * np.diff(SYM_EDGE) * fs
     floor = float(np.percentile(P[inside], 5))
-    level = float(np.median(P[found][:, use]))
+    level = np.median(P[:, use], axis=1)[:, None]                                    # (a discovery signal alone is far weaker than a loaded subframe)
     on = found[:, None] & inside & ((P > floor + 0.4 * (level - floor)) | (level < 1.3 * floor))
+    on = np.maximum.accumulate(on, axis=1) & np.maximum.accumulate(on[:, ::-1], axis=1)[:, ::-1]      # (its symbols between the reference signals are empty)
     flat = np.concatenate([[0], on.reshape(-1).astype(np.int8), [0]])
     d = np.diff(flat)
     at = {int(round((s - t) / 1e-3)) for s in syncs}

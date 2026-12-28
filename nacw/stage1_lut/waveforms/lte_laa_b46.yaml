@@ -1,0 +1,37 @@
+id: lte_laa_b46
+new: true
+label: LTE-LAA_5GHz
+name: "LTE licensed-assisted access in band 46 outside U-NII-1 (20 MHz downlink bursts of a secondary cell on Wi-Fi channel centres)"
+service: cellular
+tier: B
+parent: laa_5g
+
+# band 46 is 46a 5150-5250, 46b 5250-5350, 46c 5470-5725 and 46d 5725-5925 MHz (TS 36.104 Table 5.5-1A). laa_5g, a frozen record, holds 46a and part of 46d on a 20 MHz raster from
+# 5180 MHz, which misses every channel from 5745 MHz on; this one holds the other sub-bands with the standard's own list
+freq_ranges_hz: [[5250.0e6, 5350.0e6], [5470.0e6, 5925.0e6]]
+band_exclusive: false
+# TS 36.104 5.7.3 NOTE 3 (20 MHz carriers); each may lie up to two 100 kHz steps off
+channel_centers_hz: [5260.0e6, 5280.0e6, 5300.0e6, 5320.0e6, 5340.0e6,
+                     5480.0e6, 5500.0e6, 5520.0e6, 5540.0e6, 5560.0e6, 5580.0e6, 5600.0e6, 5620.0e6, 5640.0e6, 5660.0e6, 5680.0e6, 5700.0e6, 5720.0e6,
+                     5745.0e6, 5765.0e6, 5785.0e6, 5805.0e6, 5825.0e6, 5845.0e6, 5865.0e6, 5885.0e6, 5905.0e6]
+bandwidth_hz: {min: 17.0e6, nominal: 18.0e6, max: 20.0e6}
+
+temporal: bursty
+burst_s: {min: 0.8e-3, max: 10.0e-3}
+iq_signature: flat_top
+descriptor:
+  modulation: [ofdm]
+  envelope: gaussian
+  ofdm: {scs_hz: [15.0e3], cp_s: [4.69e-6]}
+  spectral: {rolloff: steep}
+  timing: {burst_s: {min: 0.8e-3, max: 10.0e-3}, pri_s: [{value: 1.0e-3, tol: 0.03, note: subframe}]}
+requires: [channels, bandwidth, burst]
+requires_descriptors: 1
+requires_fields: [ofdm]                 # Wi-Fi fills the same channels with bursts of the same width: only the 15 kHz subcarriers tell them apart here
+waveforms: [lte_laa_b46]
+notes: A secondary cell of a licensed carrier. Deployed by US operators from 2017 on in dense places; whether any is on the air in late 2026 is not known (docs/catalog/UNVERIFIED.md).
+
+synth: null
+sweep: {default: false}
+
+source: "3GPP TS 36.211 V19.3.0 4.3 (frame structure type 3), 6.6 (no PBCH), 6.11A (discovery signal: 12 symbols); TS 36.104 V18.8.0 Table 5.5-1A, 5.7.3 NOTE 3 (sub-bands and carriers of band 46); TS 37.213 V18.4.0 4.1.1 (channel occupancy 2, 3, 8 or 10 ms by priority class)"

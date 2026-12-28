@@ -7,17 +7,22 @@ symbols are sent (6.11.1.2, 6.11.2.2), and a discovery signal of 12 symbols in a
 from __future__ import annotations
 
 import math
+import sys
 
 import numpy as np
 
-from ...stage3_demod.waveforms.lte_downlink import crs_v, lte_pss_freq, lte_sss_freq, pbch_re
+from ...core import registry
 from ._base import Synth
-from .lte_downlink import _crs_full, lte_dl_frame_grid, lte_dl_ofdm, lte_mib_bits
 
 FS, NFFT, CP = 30.72e6, 2048, (160, 144)
 SF = 30720                                         # samples of a subframe
 DWPTS = (3, 6, 9, 10, 11, 12)                      # TS 36.211 Table 4.2-1, normal cyclic prefix
 DRS_SYMBOLS = 12
+
+
+def _lte():
+    """The lte_downlink test transmitter's module (frame grid, reference and synchronisation signals, OFDM modulator)."""
+    return sys.modules[type(registry.synth("lte_downlink")).__module__]
 
 
 def symbol_starts() -> np.ndarray:
@@ -28,8 +33,8 @@ def symbol_starts() -> np.ndarray:
 
 def frame_grid(pci: int, n_rb: int, ports: int, rng) -> np.ndarray:
     """One radio frame (ports, 140, 12 n_rb) with data where the broadcast block of an ordinary carrier would be."""
-    G = lte_dl_frame_grid(pci, n_rb, ports, 0, lte_mib_bits(n_rb, 0, 0, 0), rng)
-    ls, ks = pbch_re(pci)
+    G = _lte().lte_dl_frame_grid(pci, n_rb, ports, 0, _lte().lte_mib_bits(n_rb, 0, 0, 0), rng)
+    ls, ks = _lte().pbch_re(pci)
     c0 = 6 * n_rb - 36
     G[:, 7 + ls, c0 + ks] = 0
     G[0, 7 + ls, c0 + ks] = (rng.choice([-1, 1], len(ks)) + 1j * rng.choice([-1, 1], len(ks))) / math.sqrt(2)
@@ -42,16 +47,16 @@ def discovery_grid(pci: int, n_rb: int, ports: int, half: int) -> np.ndarray:
     for p in range(ports):
         for s in (0, 4, 7, 11):
             ns, l = 10 * half + s // 7, s % 7
-            G[p, s, 6 * np.arange(2 * n_rb) + (crs_v(p, ns, l) + pci % 6) % 6] = _crs_full(pci, ns, l, n_rb)
+            G[p, s, 6 * np.arange(2 * n_rb) + (_lte().crs_v(p, ns, l) + pci % 6) % 6] = _lte()._crs_full(pci, ns, l, n_rb)
     c = 6 * n_rb - 31
-    G[0, 6, c: c + 62] = lte_pss_freq(pci % 3)
-    G[0, 5, c: c + 62] = lte_sss_freq(pci // 3, pci % 3, 5 * half)
+    G[0, 6, c: c + 62] = _lte().lte_pss_freq(pci % 3)
+    G[0, 5, c: c + 62] = _lte().lte_sss_freq(pci // 3, pci % 3, 5 * half)
     return G
 
 
 class LteLaaSynth(Synth):
     """A 20 MHz licensed-assisted carrier with 1 or 2 CRS ports, a random identity and raster offset (up to two 100 kHz steps), each port through its own static channel
-    (a gain and a weak echo inside the prefix): bursts of 1 to 10 ms with gaps of one symbol to 8 ms, whole or partial first and last subframes, and a discovery signal by
+    (a gain and a weak echo inside the prefix): bursts of 1 to 10 ms with gaps of 1 to 8 ms, whole or partial first and last subframes, and a discovery signal by
     itself in one of the gaps. The SNR is a burst's over the occupied 18 MHz."""
 
     waveform_id = "lte_laa_b46"
@@ -99,7 +104,7 @@ class LteLaaSynth(Synth):
             if on[a: a + 14].sum() < 12 and on[s]:
                 c = 6 * n_rb - 31
                 G[0, s - 1: s + 1, c: c + 62] = (rng.choice([-1, 1], (2, 62)) + 1j * rng.choice([-1, 1], (2, 62))) / math.sqrt(2)
-        sig = lte_dl_ofdm(G, NFFT, CP)[:, : n_sf * SF]
+        sig = _lte().lte_dl_ofdm(G, NFFT, CP)[:, : n_sf * SF]
         x = np.zeros(sig.shape[1], dtype=np.complex128)
         for p in range(ports):
             d, g = int(rng.integers(1, 16)), float(rng.uniform(0.5, 1.0)) * np.exp(2j * np.pi * rng.random())

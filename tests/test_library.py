@@ -44,6 +44,7 @@ ADDED_SINCE_FREEZE = {
     "receiver_image": "phase 17A (2026-12-24): the receiver's copy of an emission at the mirrored frequency (pipeline.images)",
     "pulses_3450": "phase 14N (2026-12-23): split off cell_cband_tdd: 3450-3550 MHz, which cellular TDD and federal radars share",
     "cell_3450_tdd": "phase 14P (2026-12-23): the carrier of that band, named by its verified SS/PBCH block only (tier C, nr_fr1_dl)",
+    "lte_laa_b46": "burst of 2026-12-27: LTE licensed-assisted access in the sub-bands of band 46 that laa_5g does not hold",
 }
 # no waveform: pipeline.artefacts names the first two, pipeline.images the third, pipeline.leftovers the fourth
 ARTEFACTS = {"receiver_clock_line": "receiver_artifact", "receiver_image": "receiver_artifact", "clock_interference": "unintentional_emitter", "pulses_3450": "unknown"}
