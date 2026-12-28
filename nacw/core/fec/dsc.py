@@ -76,11 +76,11 @@ def read_call(stream: np.ndarray) -> Call:
     """The call behind a phasing sequence. stream (C, 10): soft bits, > 0 for a 1, 0 where nothing was received; character 0 is the first format specifier's first copy."""
     c = Call()
     C = len(stream)
-    J = min((C - 5 + 1) // 2, MAX_CONTENT + 4)             # characters whose both copies the stream has room for
+    J = min((C - 5 + 1) // 2, MAX_CONTENT + 4)             # characters both of whose copies the stream has room for
     if J < 4:
         return c
     dx, rx = stream[0: 2 * J: 2], stream[5: 5 + 2 * J: 2]
-    there = (dx != 0).all(axis=1) & (rx != 0).all(axis=1)
+    there = (dx != 0).all(axis=1) | (rx != 0).all(axis=1)      # (the carrier's edges are known to 5 ms: the last copy may lack a bit)
     J = int(np.argmin(there)) if not there.all() else J    # up to where the carrier ends
     if J < 4:
         return c

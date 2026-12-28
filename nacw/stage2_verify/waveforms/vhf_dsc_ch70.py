@@ -5,6 +5,7 @@
              the wrong way round changes nothing of it
   phasing    the DX character 125 in six places and the RX characters 111, 110 ... 104 in eight, the format specifier's two places left open (nacw.core.fec.dsc), at every bit place of
              every phase, the places where only a part of the sequence lies inside the stretch as well
+  call       the bits behind the phasing read once more, five at a time (tone_sequence)
   end        where the end-of-sequence character stands with its repeats; no check is looked at here
 
 False alarm. A place is judged on n bits: the RX characters that lie in the stretch (80 at most) and the DX character once (10), with its mean number of wrong bits rounded up: the same
@@ -24,6 +25,7 @@ import numpy as np
 from ...core.backend import to_host, xp_of
 from ...core.dsp import nbfm
 from ...core.dsp.afsk_channel import PHASES, tone_bits
+from ...core.dsp.tone_sequence import tone_sequence
 from ...core.events import span_event
 from ...core.extent import BURST, STANDARD, Extent
 from ...core.fec import dsc
@@ -93,12 +95,12 @@ def search(X, fs: float) -> tuple:
             last[s].append(at)
             kept.append((s, at, int(i)))
     kept.sort()
-    rr, pp = xp.asarray([int(r[i]) for *_, i in kept]), xp.asarray([int(p[i]) for *_, i in kept])
-    read = soft[rr[:, None], pp[:, None] + xp.arange(READ)[None, :]]
-    before = to_host(hard[rr[:, None], xp.maximum(pp[:, None] - DOTS + xp.arange(DOTS)[None, :], 0)] * (pp[:, None] - DOTS + xp.arange(DOTS)[None, :] >= 0))
+    begin = np.array([float(b.t0[r[i]]) + (p[i] - lead) / BAUD for *_, i in kept])          # of the first phasing bit
+    read = tone_sequence(a, [s for s, *_ in kept], begin - DOTS / BAUD, DOTS + READ, *TONES, BAUD)
+    before, read = to_host(xp.sign(read[:, :DOTS])), read[:, DOTS:]
     alt = np.where(np.arange(DOTS) % 2, 1, -1)
     for h, ((s, _, i), st) in enumerate(zip(kept, dsc.streams(read))):
-        t = float(b.t0[r[i]]) + (p[i] - lead) / BAUD                        # of the first phasing bit
+        t = float(begin[h])
         c = dsc.read_call(st)
         nxt = next((float(b.t0[r[j]]) + (p[j] - lead - DOTS) / BAUD for s2, _, j in kept[h + 1: h + 2] if s2 == s), math.inf)
         t1 = t + 10 * c.places / BAUD if c.n else min(float(a.t1[s]), nxt)
