@@ -45,7 +45,7 @@ By length of the look, `vor` (of 20): 21 ms all from 4 dB on; 31 ms all from 2 d
 Time on NumPy, one thread, on a machine under heavy load: 41 ms (`vor`) and 23 ms (`ils_localizer`) of processor time for a second of one channel, in calls of 8 to 32 rows; a call of one row 50 and 25 ms.
 
 Negative sets, NumPy: the complete pairs of both ids with every other waveform of the library (each way, 20 dB) and with every hard source (10 and 30 dB), and noise over many seeds: 260 passed, nothing verified (run on the tree before the last change
-of the VOR's arithmetic from single to double precision). The fast cases, repeated for both ids: 44 passed, before the same change. They hold air-band voice, ACARS, VDL2, FM broadcast, HD Radio and weather radio against both ids, both ways. An unmodulated
+of the VOR's arithmetic from single to double precision). The fast cases of both ids were repeated on the final tree: 44 passed. They hold air-band voice, ACARS, VDL2, FM broadcast, HD Radio and weather radio against both ids, both ways. An unmodulated
 carrier, mains hum, a plain tone or a comb at 9960 Hz, half the deviation, 60 Hz deviation, the same tones as frequency modulation, one tone of the pair alone: none verifies (the ids' own tests).
 
 A synthetic look of 10 MSps with two VORs, two localizers (one 350 kHz from a VOR) and an FM station goes through file mode: each aid is a verified emitter on its own channel, and nothing verifies as another (`tests/test_vor_ils_scene.py`).
