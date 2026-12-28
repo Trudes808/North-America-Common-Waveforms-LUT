@@ -85,7 +85,7 @@ waves:
   opensky: 0   # 03; off the air (rule 6)
   gsm_legacy: 0   # 04; off the air (rule 4)
   umts_wcdma_legacy: 0   # 04; off the air (rule 4)
-  dsrc_80211p: 0   # 04; off the air (rule 4)
+  dsrc_80211p: 0   # 04; off the air (rule 4); built all the same on 2026-12-27 (test tracks, testbeds, units not yet taken down)
   omnipod_eros_433: 0   # 06; off the air (rule 4)
   # ---- wave 1: exists today, becomes three-stage
   fm_broadcast: 1   # 01; rule: a decoder exists today

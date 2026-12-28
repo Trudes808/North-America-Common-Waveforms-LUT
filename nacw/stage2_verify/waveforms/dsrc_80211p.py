@@ -32,8 +32,8 @@ class DsrcVerifier(clocked.ClockedRows, RowsThroughBatch, Verifier):
     sources = ("IEEE 802.11-2020 clause 17 (OFDM PHY at 10 and 5 MHz channel spacing: preamble, SIGNAL, SERVICE, scrambler) and annex E", "ns-3 wifi-phy-operating-channel.cc (channels 172-184)", "FCC 24-123 (89 FR 100838)")
     extent = Extent(DECODED, 0.0, "the clock its SIGNAL field decodes at: 53 sub-carriers of 156.25 or 78.125 kHz", BURST, "short training field to the end its SIGNAL field states")
 
-    def search(self, iq, fs, fc):
-        return search(iq, fs, fc)
+    def verify_iq(self, iq, fs, fc):
+        return self.judge(search(iq, fs, fc), fc)
 
 
 VERIFIER = DsrcVerifier()

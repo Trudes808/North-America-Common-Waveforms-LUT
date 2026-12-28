@@ -32,8 +32,8 @@ class PublicSafety4940Verifier(clocked.ClockedRows, RowsThroughBatch, Verifier):
     sources = ("47 CFR 90.1213 (band plan of 4940-4990 MHz)", "IEEE 802.11-2020 clause 17 (OFDM PHY at 10 and 5 MHz channel spacing: preamble, SIGNAL, SERVICE, scrambler)")
     extent = Extent(DECODED, 0.0, "the clock its SIGNAL field decodes at: 53 sub-carriers of 156.25 or 78.125 kHz", BURST, "short training field to the end its SIGNAL field states")
 
-    def search(self, iq, fs, fc):
-        return search(iq, fs, fc)
+    def verify_iq(self, iq, fs, fc):
+        return self.judge(search(iq, fs, fc), fc)
 
 
 VERIFIER = PublicSafety4940Verifier()

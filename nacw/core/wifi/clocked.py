@@ -110,7 +110,8 @@ def lengths_of(v) -> dict:
 
 
 class ClockedRows:
-    """The batched contract of the verifiers (mixed in before core.ble.rows.RowsThroughBatch and Verifier); the subclass gives `plan` and `search`."""
+    """The batched contract of the verifiers (mixed in before core.ble.rows.RowsThroughBatch and Verifier); the subclass gives `plan` and
+    its verify_iq, judge() of the front ends of one cut."""
 
     plan: Plan
     bandwidth_hz = CUT_HZ
@@ -136,13 +137,10 @@ class ClockedRows:
     def verify_many(self, ems, cands=None):
         return ofdm_verify.verify_many(self, ems, cands)
 
-    def verify_iq(self, iq, fs, fc):
-        return self._judge(self.search(iq, fs, fc), fc)
-
     def verify_rows(self, X, fs, rows):
-        return [self._judge(fes, r.fc) for fes, r in zip(fronts(self.plan, X, fs, rows), rows)]
+        return [self.judge(fes, r.fc) for fes, r in zip(fronts(self.plan, X, fs, rows), rows)]
 
-    def _judge(self, fes: list, fc: float):
+    def judge(self, fes: list, fc: float):
         """One row's result from its front ends (host work)."""
         events, idx, n_lsig, n_class, n_low, seen = [], [], 0, 0, 0, []
         for clock, fe in fes:
@@ -179,7 +177,7 @@ def check_events(events, search) -> tuple:
 
 
 class ClockedDecode:
-    """The demodulators' half (mixed in before Demodulator); the subclass gives `plan` and `search`."""
+    """The demodulators' half (mixed in before Demodulator); the subclass gives `plan` and its demod_iq, decode_one() with its own search."""
 
     plan: Plan
     bandwidth_hz = CUT_HZ
@@ -202,10 +200,10 @@ class ClockedDecode:
         h = usable_handoff(ver, fc, fs)
         return h if h is not None and "_clocked" in h else None
 
-    def demod_iq(self, iq, fs, fc, ver=None):
+    def decode_one(self, search, iq, fs, fc, ver=None):
         t0 = time.time()
         h = self._handed(ver, fc, fs)
-        found = h["_clocked"] if h else [(k, fe, ofdm_verify.format_evidence(fe, GROUP)["idx"]) for k, fe in self.search(iq, fs, fc)]
+        found = h["_clocked"] if h else [(k, fe, ofdm_verify.format_evidence(fe, GROUP)["idx"]) for k, fe in search(iq, fs, fc)]
         return self._decode([(found, h, fc)], t0)[0]
 
     def demod_rows(self, X, fs, rows):
