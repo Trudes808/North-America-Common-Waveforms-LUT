@@ -829,6 +829,8 @@ waveforms:
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/acurite_01185m.c", supports: "01185M PWM timing, 8 repeats, inverted and reflected 56-bit frame, add-with-carry checksum"}
       - {url: "https://acurite.com/temperature-and-humidity-sensor-06002rm-592txr.html", supports: "592TXR / 06002M: 433 MHz, transmits every 16 s, range up to 330 ft"}
       - {url: "https://www.ecfr.gov/current/title-47/part-15/section-15.231", supports: "15.231(e) periodic-operation limits (local copy of the eCFR section)"}
+      - {url: "https://gist.github.com/rct/b144c4c873aaa469545b06052c8f4136", supports: "second author: message lengths by type, even parity on every octet but 0, 1 and the last, 8-bit sum in the last, copy number of the 5-in-1 (0x30) and Atlas (0x0C) in octet 0"}
+      - {url: "https://hackaday.io/project/4490/log/14725", supports: "printed 7-octet packets of two temperature sensors on which the sum and the parity hold (checked 2026-12-27)"}
     unverified: ["verify.sync count of TXR sync pulses per copy (4, commonly quoted; rtl_433 gives only the width)", "lut.timing.burst_ms (3 copies x about 40 ms computed from rtl_433 widths, not measured)", "number of copies for the tower sensor (3 stated in rtl_433 only for Atlas)", "5-in-1 cadence (18 s per message, 36 s per message type, commonly quoted; a retailer listing says 36 s)", "channel.bandwidth_khz", "demod.min_snr_db"]
     notes: "One receive chain (433.92 MHz OOK, pulse-width / gap classification) covers every AcuRite model; per-model differences are constants only. The TXR family is the one to search first: 220 / 408 us pulses, 612 us bit period, 56-80 bits, 3 copies. Newer AcuRite Iris / Atlas sensors can also be read by AcuRite Access / myAcuRite hubs (same RF). Confusable with other 433.92 MHz PWM thermometers (LaCrosse TX141 uses 208 / 417 us pulses and 833 us sync)."
 
@@ -1039,6 +1041,7 @@ waveforms:
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/maverick_et73x.c", supports: "ET-73x: 433.92 MHz, 4 messages every 12 s, OOK 2000 bit/s Manchester, 8 carrier pulses, preamble 0x55666A / 0xFA8, digest-16 0x8810 / 0xDD38"}
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/maverick_xr30.c", supports: "XR-30: 433.92 MHz, FSK PCM 360 us, preamble 0xAAAAAAAA, sync 0xD391D391, digest-16 0x8810 / 0x0D42, 4 messages every 12 s"}
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/maverick_et73.c", supports: "ET-73 PPM 1050 / 2050 us, 48-bit rows x 14, unknown check"}
+      - {url: "https://github.com/merbanan/rtl_433/issues/3003", supports: "Inkbird ITH-20R: 0x0F is a length octet; the CRC is CRC-16/MODBUS (0x8005 reflected, start 0xFFFF) over what follows it, low octet first: the same map as start 0x2F61 from D3 on; holds on the two frames printed there (checked 2026-12-27)"}
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/inkbird_ith20r.c", supports: "433.92 MHz FSK PCM 100 us, 14400-bit 0xAA preamble, sync 0x2DD4, 147 data bits, CRC-16 0x8005 init 0x2F61 reflected, ~80 s interval, IBS-P01R pool variant"}
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/govee.c", supports: "H5054 / B5023 OOK PWM, 48 bits, nibble parity; 2021 boards CRC-16 0x1021 init 0x1D0F; leak repeated every 5 s"}
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/nexus.c", supports: "Nexus PPM 500 / 1000 / 2000 / 4000 us, 36 bits x 12, constant nibble 0xF, no checksum"}
@@ -2176,8 +2179,10 @@ waveforms:
     references_impl: ["https://github.com/merbanan/rtl_433 (src/devices/ambient_weather.c)"]
     sources:
       - {url: "https://github.com/merbanan/rtl_433/blob/master/src/devices/ambient_weather.c", supports: "device list, OOK Manchester 500 us, three repeats, preamble 0x00145 / search patterns, 48-bit layout, LFSR digest 0x98 / 0x3E xor 0x64, statement that 915 MHz WH sensors use a different format"}
+      - {url: "https://github.com/floone/weathermon", supports: "Manchester, high to low = 1, 1 ms per bit; 195 bits = 3 x 65-bit packets; header of ones ending in 01, 0x45, ID, battery, channel, temperature, humidity, checksum, zeros; report every 53 / 57 / 59 / 61 / 67 / 71 / 73 / 79 s on channels 1 to 8"}
+      - {url: "https://eclecticmusingsofachaoticmind.wordpress.com/2015/01/21/home-automation-temperature-sensors/", supports: "the digest, described by its own author (mask 0x7C rotated right, 0x18, start 0x64: the same map as generator 0x98 key 0x3E xor 0x64); holds on the two packets printed there (checked 2026-12-27)"}
       - {url: "https://fccid.io/S2SF007TH", supports: "433.92 MHz, 15.231(e), grant 2013-04-16"}
-    unverified: ["us_activity 60 s update (from the Ambient manual quoted in a search result; the manual itself was not opened)", "lut.timing.burst_ms (computed)", "lut.symbol_rate_hz (derived from the 500 us rtl_433 half-bit width)", "demod.min_snr_db"]
+    unverified: ["lut.timing.burst_ms (195 bits of 1 ms, not measured)", "demod.min_snr_db"]
     notes: "Record id differs from the task's suggested 'ambient_f007th_915': the F007TH is a 433.92 MHz device (FCC grant S2SF007TH, 15.231(e)). Ambient Weather's 915 MHz sensors (WH31E / WH31B / WH40 / WH31L etc.) are Fine Offset designs and are in fineoffset_ecowitt_915. Ambient TX-8300 (433 MHz PPM) is listed in consumer_433_sensors_misc."
 
   # ---------------------------------------------------------- 43. consumer_915_sensors_misc

@@ -57,3 +57,4 @@ Commit trailer: `Claude Code` (this session's own attribution rule), not the lin
 | `burst-lte-laa` | `d9f171d` | `_index.yaml`, test_library, test_negative_sets: lists, both kept | TESTS:burst-lte-laa |
 | `burst-gps-l1` | `7bb6a91` | lists: both kept | TESTS:burst-gps-l1 |
 | `burst-gnss-more` | `606df8c` | lists: both kept. `ca_code.bits_of`: the C/N0 measured inside each bit (GPS branch) with the branch's `bit_ms` in place of the fixed 20 ms; `Family` and `fam=` taken. `galileo_e1.json` as the branch has it | TESTS:burst-gnss-more |
+| `burst-ism433` | `2ab609a` | test_negative_sets: lists, both kept | TESTS:burst-ism433 |

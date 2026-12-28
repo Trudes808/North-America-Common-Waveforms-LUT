@@ -211,6 +211,7 @@ HARD_FAST = [
     ("gps_l1_ca", "periodic noise", 10.0, (0, 1)), ("gps_l1_ca", "spur comb", 30.0, (0, 1)), ("gps_l1_ca", "tone", 30.0, (0,)), ("gps_l1_ca", "chirp", 30.0, (0,)), ("gps_l1_ca", "QPSK", 30.0, (0,)),
     ("glonass_l1of", "periodic noise", 10.0, (0,)), ("glonass_l1of", "spur comb", 30.0, (0,)), ("glonass_l1of", "tone", 30.0, (0,)), ("glonass_l1of", "chirp", 30.0, (0,)), ("glonass_l1of", "QPSK", 30.0, (0,)),
     ("galileo_e1_os", "periodic noise", 10.0, (0,)), ("galileo_e1_os", "spur comb", 30.0, (0,)), ("galileo_e1_os", "tone", 30.0, (0,)), ("galileo_e1_os", "chirp", 30.0, (0,)), ("galileo_e1_os", "QPSK", 30.0, (0,)),
+    ("sensor_telemetry_433", "OOK", 30.0, (0, 1, 2)), ("sensor_telemetry_433", "pulses", 30.0, (0, 1, 2)), ("sensor_telemetry_433", "periodic noise", 10.0, (0, 1, 2)),
 ]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
@@ -309,7 +310,10 @@ FAMILY_FAST += [("noaa_weather_radio", "edacs_control", tuple(range(8))),      #
                # GLONASS L1: the other navigation signal, both ways
                ("glonass_l1of", "gps_l1_ca", (0,)), ("gps_l1_ca", "glonass_l1of", (0,)),
                # Galileo E1: the same carrier as GPS L1, both ways; GLONASS
-               ("galileo_e1_os", "gps_l1_ca", (0,)), ("gps_l1_ca", "galileo_e1_os", (0,)), ("galileo_e1_os", "glonass_l1of", (0,)), ("glonass_l1of", "galileo_e1_os", (0,))]
+               ("galileo_e1_os", "gps_l1_ca", (0,)), ("gps_l1_ca", "galileo_e1_os", (0,)), ("galileo_e1_os", "glonass_l1of", (0,)), ("glonass_l1of", "galileo_e1_os", (0,)),
+               # burst of 2026-12-27: keyed sensor telemetry at 433.92 MHz beside the other keyed telemetry and the 70 cm band, both ways
+               ("sensor_telemetry_433", "itron_ert", (0, 1)), ("itron_ert", "sensor_telemetry_433", (0, 1)), ("sensor_telemetry_433", "lmr_analog_nbfm", (0,)), ("lmr_analog_nbfm", "sensor_telemetry_433", (0, 1)), ("uhf_rfid_gen2_reader_900", "sensor_telemetry_433", (0, 1)),
+]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
 
