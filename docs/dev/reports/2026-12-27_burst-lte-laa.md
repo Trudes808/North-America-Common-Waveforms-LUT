@@ -17,7 +17,7 @@ verified by design. Everything here rests on the test transmitter: no recording 
 - **Test transmitter**: bursts of 1 to 10 ms with gaps of 1 to 8 ms; whole or partial first and last subframes (TS 36.211 4.3); synchronisation signals only in subframes 0 and 5 with at least 12 symbols
   (6.11.1.2); a discovery signal of 12 symbols by itself, in any subframe, numbered as subframe 0 or 5 (6.10.1.1, 6.11A); 1 or 2 reference-signal ports; the carrier up to 200 kHz off the channel's centre.
 - **Verifier** (`nacw/core/lte/laa.py`, `nacw/stage2_verify/waveforms/lte_laa_b46.py`): one PSS and SSS name a cell and a subframe; the cell reference signal of that identity over the 100 resource blocks of
-  the same subframe proves it; then every subframe on that clock is tested, which gives the bursts, also those without a synchronisation signal. `lte_downlink`'s sequences and windows are imported; its
+  the same subframe proves it; then every subframe on that clock is tested, over the whole box, which gives the bursts, also those without a synchronisation signal. `lte_downlink`'s sequences and windows are imported; its
   files are not changed.
 - **Stage 3** reads no check: `ceiling = Level.VERIFIED`. It returns the cell identity, the carrier's width and the count of bursts. The checks of the control channels are masked with a device's number:
   not looked for.
@@ -41,7 +41,8 @@ SNR is a burst's power over the noise in 18 MHz. 20 cases a cell, 45 ms each; no
 | one discovery signal alone, 0.86 ms | 20 | 20 | 20 | 20 | 20 | - | - |
 
 Verified of 20; - : not run. 90 % is reached at -5 dB for a carrier with several bursts and at -3 dB for a single 3 ms burst; the discovery signal was not taken lower than -4 dB. Bursts found: all 105 of 105 down to
--4 dB; at -5 dB 108 for 105 (some are split), at -6 dB 48. The figures come from the code before the seam of two segments was handled, which these 45 ms looks do not reach.
+-4 dB; at -5 dB 108 for 105 (some are split), at -6 dB 48. (The rows of the last code are 0, -2, -3 and -4 dB of the single burst and -3 to -6 dB of the first; the others come from earlier forms of the day, which differ in where bursts
+end and in what is done over 165 ms.)
 
 Largest T on signals that are none (10 looks each, 25 dB; about 40 is needed to verify):
 
@@ -58,7 +59,7 @@ Largest T on signals that are none (10 looks each, 25 dB; about 40 is needed to 
 | ATSC 3.0 | 0 | 452 | 6.0 | -1.3 |
 
 The other way (3 looks each for Wi-Fi, 2 for the others): `wifi_ofdm_80211ag`, `wifi_ht_80211n`, `wifi_vht_80211ac`, `wifi_he_80211ax`, `nr_fr1_dl` and `lte_ul` do not verify the licensed-assisted carrier. A cell's
-perfect PSS and SSS over another cell's reference signal does not verify.
+perfect PSS and SSS over another cell's reference signal does not verify. The 18 kinds of hard sources of the false-positive audit (lines, sweeps, repeated noise, FSK, PSK), 3 trials at 10 and at 30 dB: none verifies.
 
 Time: about 1 s for 165 ms of signal at 30.72 MSps, extraction included (machine shared with other jobs).
 
@@ -66,14 +67,15 @@ End to end (file mode, 0.3 s at 61.44 MSps, looks centred off the channels, 22 +
 
 | look | licensed-assisted carrier (33 bursts) | beside it |
 |---|---|---|
-| 5512 MHz | 5500 MHz: 30 of 33 boxes verified, 3 candidates | 802.11a/g at 5520 MHz: 208 confirmed, 91 candidates |
-| 5189 MHz | 5180 MHz (`laa_5g`): 30 of 33 verified, 3 candidates | 802.11ax at 5200 MHz: 10 verified, 205 candidates |
-| 5757 MHz | 5765 MHz: 30 of 33 verified, 3 candidates | 802.11ac at 5745 MHz: 180 verified or confirmed, 64 candidates |
-| 5512 MHz, both on 5500 MHz | 145 boxes verified | 112 confirmed as 802.11a/g, 75 candidates |
+| 5512 MHz | 5500 MHz: 33 of 33 boxes verified | 802.11a/g at 5520 MHz: 208 confirmed, 91 candidates |
+| 5189 MHz | 5180 MHz (`laa_5g`): 33 of 33 verified | 802.11ax at 5200 MHz: 10 verified, 205 candidates |
+| 5757 MHz | 5765 MHz: 33 of 33 verified | 802.11ac at 5745 MHz: 180 verified or confirmed, 64 candidates |
+| 5512 MHz, both on 5500 MHz | 161 boxes verified | 112 confirmed as 802.11a/g, 59 candidates |
 
-No box of a Wi-Fi channel took the new label in the first three. In the last the two transmit over one another, which listen-before-talk would mostly prevent: of the 145 boxes 140 lie for at least half their
+No box of a Wi-Fi channel took the new label in the first three. In the last the two transmit over one another, which listen-before-talk would mostly prevent: of the 161 boxes 156 lie for at least half their
 time under one of the 33 bursts (most are the Wi-Fi packets drawn there: two emissions, one label), 2 under none; those 2 were not looked into. A look of 0.3 s took 41 to 84 s to classify, with other jobs
-running; the share of the new stage was not measured. The 3 candidates in each look were not looked into either.
+running; the share of the new stage was not measured. A first form left 3 of 33 bursts a
+candidate in each of the first three looks: a last subframe of three symbols was drawn to its end, and the event no longer fitted the box.
 
 ## NR-U (n46, n96): what `nr_fr1_dl` would need
 No code. An NR-U cell can stand alone and then sends an SS/PBCH block with a MIB and its CRC-24, so confirmed is reachable, unlike here. The block is of the kind `nr_fr1_dl` reads (case C, 30 kHz; in n46 and n96
@@ -106,4 +108,5 @@ At 50 MSps: centres 5192, 5232, 5272, 5312, 5512, 5552, 5592, 5632, 5672, 5712, 
 - 10 MHz carriers are told by the width of their reference signal, but their raster (5730, 5830 MHz) is not searched.
 - An ordinary LTE downlink on such a channel would verify too, and the reverse: only the band tells them apart.
 - A box is read over its first 1 s (six segments of 165 ms).
+- Tests on NumPy: 125 passed (the id's own file, `lte_downlink`'s own file, library, registry, alternatives, and the lists over every id for this id). None of the array code has run on CuPy.
 - Owed: device tests, the whole fast suite, the synthetic set (no recipe was added, so no capture changes; rows of `wifi_5g` captures could in principle tie with the new record), the live loop.
