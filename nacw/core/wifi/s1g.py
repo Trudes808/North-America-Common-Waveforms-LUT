@@ -49,6 +49,7 @@ OCCUPIED_HZ = {1: 27 * SCS, 2: 57 * SCS, 4: 117 * SCS, 8: 245 * SCS, 16: 501 * S
 LAG_MIN, COMPACT_MIN, Q_MIN = ppdu.LAG64_MIN, ppdu.COMPACT_MIN, 0.35
 MAX_BAD = {96: 14, 144: 36}            # hard decisions of the SIG that may differ from the code word found
 PRE, BACKOFF = ppdu.PRE, 4
+TAIL = 1100
 DRIFT = 5e-3                           # 2 pi / 64 x 16 symbols x 80 samples x 40 ppm
 END_DB = 3.0                           # the power falls by this much where the SIG says the PPDU ends
 MAX_OCTETS = 4096                      # PSDUs decoded; an A-MPDU may be longer: its first symbols are not cut, it is left out
@@ -354,10 +355,10 @@ def front_end(X, fs: float) -> list[Found]:
     xp = xp_of(X)
     x = (X if X.ndim > 1 else X[None]).astype(xp.complex64, copy=False)
     x = ppdu.to_20msps(x, fs * SCALE)
-    E, N = x.shape
+    E, n_row = x.shape
+    x = xp.concatenate([x, xp.zeros((E, TAIL), dtype=xp.complex64)], axis=1)      # ppdu.stf_candidates leaves the last 1024 samples of a row, half a millisecond here, to a next block
+    N = n_row + TAIL
     out = [Found(x[r]) for r in range(E)]
-    if N < 1200:
-        return out
     h = halves(x)
     for one, xx, offs in ((False, x, (0.0,)), (True, h.reshape(2 * E, N), (-HALF_HZ, HALF_HZ))):
         rows, starts, cfo, _, _, _, per_row = ppdu.stf_candidates(xx, per_row=True)
@@ -385,7 +386,7 @@ def front_end(X, fs: float) -> list[Found]:
             out[int(rows[i]) % E].ppdus.append(p)
     for f, xr in zip(out, x):
         f.ppdus = _apart(f.ppdus)
-        _ends(xr, f.ppdus)
+        _ends(xr[:n_row], f.ppdus)
     return out
 
 
@@ -546,10 +547,11 @@ def _decode_group(x, ps: list, grid: int, dt: float) -> list[Decoded]:
 
 # ------------------------------------------------------------------------------------------------------ chance
 def log10_random_sig(p: Ppdu, scale: float = 1.0) -> float:
-    """log10 of the chance that random hard decisions come out as this SIG: the code words that pass the CRC-4, the tail and the fixed bits, each with the ball of the errors it had, over all words."""
+    """log10 of the chance that random hard decisions come out as this SIG: the code words that pass the CRC-4, the tail and the fixed bits, each with the ball of the errors it had, over all words; never
+    more than the CRC-4, the tail and the fixed bits alone allow (tests: random words)."""
     info = (36 if p.fmt == ONE else 48) - 10 - p.n_fixed
     ball = math.log10(sum(math.comb(p.n_coded, i) for i in range(p.n_bad + 1)))
-    return min(0.0, info * math.log10(2) + ball - p.n_coded * math.log10(2))
+    return min(-(10 + p.n_fixed) * math.log10(2), info * math.log10(2) + ball - p.n_coded * math.log10(2))
 
 
 def log10_other_ofdm(p: Ppdu) -> float:

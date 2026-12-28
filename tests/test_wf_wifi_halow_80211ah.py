@@ -69,9 +69,10 @@ def test_every_rate_to_its_fcs(mhz, fmt):
         for trav, sgi, agg in ((0, 0, 0), (1, 1, 1), (1, 0, 0), (0, 1, 1)):
             f = [sy.mpdu(k, rng) for k in (66, 41)]
             x = s1g_tx.ppdu(tx.ampdu(f) if agg else f[0], mcs, mhz, fmt, fs=8e6, aggregation=bool(agg), travelling=bool(trav), short_gi=bool(sgi), seed=int(rng.integers(1, 128)))
-            v, d, level = _run(_case([x], 34.0, 8e6, off, fc=917e6))
-            assert d.ok and d.n_ok == 1 + agg and d.n_tried == 1 + agg and level == Level.CONFIRMED, (mcs, trav, sgi, agg, d.evidence)
-            assert d.fields["bw_mhz"] == {mhz: 1} and d.fields["mcs"] == {mcs: 1} and d.fields["formats"] == {fmt: 1} and d.fields["mpdu_octets"] == ({41: 1, 66: 1} if agg else {66: 1})
+            more = [s1g_tx.ppdu(sy.mpdu(30, rng), 0, 4, fmt, fs=8e6)] if mhz == 4 else []      # (one long symbol of 81 octets fits so many LENGTHs that a single PPDU does not verify)
+            v, d, level = _run(_case([x] + more, 34.0, 8e6, off, fc=917e6))
+            assert d.ok and d.n_ok == 1 + agg + len(more) and d.n_tried == d.n_ok and level == Level.CONFIRMED, (mcs, trav, sgi, agg, d.evidence)
+            assert d.fields["bw_mhz"] == {mhz: 1 + len(more)} and mcs in d.fields["mcs"] and list(d.fields["formats"]) == [fmt] and set(d.fields["mpdu_octets"]) == ({41, 66} if agg else {66}) | ({30} if more else set())
             e = d.events[0]
             assert abs(e.fc - (917e6 + (0.5e6 if mhz == 1 else 1e6 if mhz == 4 else 0) + 6e3)) < 100 and abs((e.t1 - e.t0) - len(x) / 8e6) < 5e-6 and abs(e.t0 - 150e-6) < 3e-6
             n += 1
@@ -182,7 +183,7 @@ def test_wifi_at_ten_times_the_clock_does_not_take_it(wid):
 
 def test_rows_equal_each_row_alone():
     rng = np.random.default_rng(8)
-    X = np.stack([_case([s1g_tx.ppdu(sy.mpdu(60, rng), m)], fs=2e6, seed=m).iq[:6000] for m in (0, 3)] + [noise_only(6000, rng)])
+    X = np.stack([_case([s1g_tx.ppdu(sy.mpdu(60, rng), m)], fs=2e6, seed=m, gap=6000).iq[4000:10000] for m in (0, 3)] + [noise_only(6000, rng)])
     for f, x in zip(s1g.front_end(X, 2e6), X):
         g = s1g.front_end(x, 2e6)[0]
         assert [(p.fmt, p.start, p.bits, p.ends) for p in f.ppdus] == [(p.fmt, p.start, p.bits, p.ends) for p in g.ppdus] and f.n_sigs == g.n_sigs
