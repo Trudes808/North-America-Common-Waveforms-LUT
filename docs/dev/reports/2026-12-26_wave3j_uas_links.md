@@ -2,7 +2,11 @@
 
 Branch `wave3j-uas`, from `main` `fecb00f`. Not pushed. 2026-12-26. Pins that changed: `tests/data/wave3j_changes.md`. Scratch: `<scratchpad>/w3j/`.
 
-@@LEAD@@
+**In short.** On 59 labelled drone recordings that no code of mine had read before, the library names the right link in all 59, and gives no OcuSync, Lightbridge or 5 MHz Wi-Fi name to an aircraft that does not use it. On 97 more, run a second time after a fault was mended, it is right in 96. One unseen file also
+holds Wi-Fi frames with a DJI address that its label does not explain.
+Before this wave 93 % of the boxes on such links had no name, and 6 % a guess of another family. DroneID, the 5 MHz Wi-Fi of the Mavic Mini and the Parrot's Wi-Fi are **confirmed** by their checks; OcuSync and Lightbridge are **verified** and can go no higher, because their coding is not public.
+Thirteen ids are new. Seven are proven on air. **Six rest on their test transmitters alone**: Remote ID over Bluetooth LE and over Wi-Fi, WFB-ng, ExpressLRS at 2.4 GHz and at 900 MHz, analogue video.
+The 35 stored looks (47,132 boxes) keep every label. A look at 2.4 GHz takes 12 to 60 s longer. **The last code has not run on the GPU**, which was out of reach on 27 December; what is owed is in section 9.
 
 ## 1. The truth test on DroneDetect V2
 
@@ -174,7 +178,27 @@ Waiting for wave 3H: Remote ID on Bluetooth long range. Formats on ShockBurst fr
 
 @@SENS@@
 
-@@NEG@@
+**Negative sets, complete** (`tests/test_negative_sets.py`, slow cases included, NumPy, commit `f70a05f`, `analog_video_fpv` at `4e6e5a6`): noise, every other waveform's test transmitter, the hard sources, and the family cases against Wi-Fi, LTE and NR downlinks, Bluetooth, 802.15.4 and LoRa.
+Each set holds both directions: the other transmitters on this id's verifier, and this id's transmitter on theirs (67 pairs each way). GPU copies of a case are not in it.
+
+| id | passed | failed |
+|---|---|---|
+| `analog_video_fpv` | 157 | 0 |
+| `dji_droneid_ocusync` | 161 | 0 |
+| `dji_lightbridge_link` | 162 | 0 |
+| `dji_lightbridge_uplink` | 169 | 0 |
+| `dji_ocusync_link` | 169 | 0 |
+| `dji_ocusync_uplink` | 171 | 0 |
+| `drone_wifi_link` | 154 | 0 |
+| `expresslrs_2g4` | 160 | 0 |
+| `expresslrs_900` | 156 | 0 |
+| `remote_id_astm_f3411` | 154 | 0 |
+| `remote_id_wifi` | 153 | 0 |
+| `wfb_broadcast_video` | 154 | 0 |
+| `wifi_ofdm_5mhz` | 158 | 0 |
+
+Declared limits (the only pairs left out) are in `HARD_FAST` and `FAMILY_FAST` of the test and in the tables of `tools/audit_false_positives.py`: an id that rides on another (Remote ID and drone Wi-Fi on Bluetooth LE or Wi-Fi, ExpressLRS 900 on LoRa) is not negative for it.
+On the device `dji_ocusync_link` passed its 169 cases (26 December, `fd1e603`), and `dji_ocusync_uplink` 171 on an earlier state.
 
 **Stored recordings, before and after** (device engine, 26 December, commit `fd1e603`; "before" are runs of `main` `fecb00f` for 28 looks and of `79928b1`, one step before its merge, for 7: 35 looks at 2.4 GHz, 5 GHz, 900 MHz, FM, AWS and 850 MHz, 12.5 to 491.52 MSps.
 47,132 boxes: **none changed its label**, no look gained a drone label, no stage call fell back. Two later commits touch these paths: ExpressLRS packets are placed on their channel, and WFB-ng is tried on Wi-Fi boxes. They were compared on the nine pinned captures only (below), because the GPU was gone.
@@ -192,13 +216,46 @@ T-PRIME is a weak control for the Wi-Fi ids: our own 802.11 receiver reads almos
 
 So 12 to 60 s a look at 2.4 GHz. In the profile of the 200 MSps look the new ids take 16 of 91 s; the largest are the Lightbridge uplink (5.0 s), the OcuSync downlink (4.5 s) and uplink (2.1 s). I did not find where the rest of the largest difference comes from; the machine was loaded.
 
-@@STORED2@@
+**Drone recordings before and after**, file mode, the same boxes, NumPy (the GPU was gone; times are of loaded runs):
 
-@@SUITES@@
+| recording (all but the last kept from tuning) | boxes | boxes with a new verified or confirmed label | seconds, `main` and after |
+|---|---|---|---|
+| `AIR_ON` 1 | 12,348 | 2,013 downlink, 190 uplink | 479, 553 |
+| `AIR_FY` 1 | 10,229 | 30 downlink, 179 uplink, 2 DroneID confirmed | 159, 282 |
+| `AIR_HO` 1 | 3,434 | 102 uplink | 2452, 2139 |
+| `MP2_ON` 1 | 4,150 | 870 downlink, 235 uplink | 1117, 1556 |
+| `MP1_ON` 1 | 2,170 | 103 downlink, 182 uplink, 1 DroneID confirmed | 710, 1013 |
+| `INS_FY` 1 | 8,592 | 106 downlink, 40 uplink | 2876, 4680 |
+| `MIN_FY` 1 | 3,325 | 101 of 5 MHz Wi-Fi, 87 of them confirmed | 739, 1227 |
+| `MIN_ON` 1 (the file the truth test missed) | 1,505 | 0 | 655, 957 |
+| `DIS_FY` 1 | 10,151 | 0: the boxes stay `WiFi_2.4GHz/OFDM`; Parrot is listed as coexisting, confirmed | 155, 248 |
+| `DIS_ON` 1 | 1,981 | 0 | 123, 263 |
+| `PHA_HO` 0, Phantom 4 (a tuning file) | 2,719 | 67 uplink | - |
+
+**No verified or confirmed label of `main` changed in any of these 60,604 boxes**, so no box moved from Wi-Fi or Bluetooth to a new id at those levels, and there is no such case to list. File mode names fewer drone boxes than there are hops: the detector draws none on many, and a box longer than its burst can stay a guess.
+
+**The scene** (`tools/wave3j_scene.py`: 0.25 s at 100 MSps, nine emitters of nine waveforms). File mode, NumPy: every emitter reaches its level at its place, nothing of a drone is named elsewhere (`tests/test_wave3j_scene.py` passes). Live loop, modes `band` and `frequency`: eight of nine at their level; the Lightbridge uplink was still
+in the queue when the 0.25 s ended, and is verified when the scene is played twice (52 of 52 boxes).
+
+**Suites.** Without the GPU (NumPy; the fast suite on the last code, the others on `f70a05f`, after which only the analogue video verifier changed):
+
+| what | result |
+|---|---|
+| fast suite | 3,196 passed, 0 failed, 462 skipped (they need the GPU) |
+| nine real captures, legacy engine | made the new pins: 5 equal, 4 differ in the listed columns |
+| nine real captures, batched engine on NumPy, against the new pins | 9 passed |
+| four derived looks, batched engine on NumPy | 4 passed |
+| 288 synthetic captures, legacy engine | made the new pins; the 249 old captures keep every label and level |
+| 288 synthetic captures, batched engine on NumPy | **not finished**: stopped by the reviewer for memory (42 GB); void and owed |
+| recorded live streams against their ledgers, and the three tests on DroneDetect files | 5 passed |
+| `tests/test_argus_*.py`, `tests/test_annotations.py` | passed, within the fast suite and their two slow cases |
+
+One test of the plug-in (`test_classify_batch_answers_at_once_...`) failed once on the loaded machine by its 60 s limit, passed alone and in the last full run. An earlier fast run had eight failures; six were mine and are fixed, one is the image test (`tests/data/wave3j_changes.md`).
+**With the GPU: nothing of the final code.** CuPy could not start from 27 December, about 15:36, to 18:18; after that the GPU was reserved for other work. What is owed is in section 9.
 
 ## 6. What the held-out files and the tests found
 
-Faults of my own code, in the order found. For 1 and 5 I ran the new test on the code before the fix and saw it fail; 4 and 6 have no test of their own, the stored looks and the timing found them.
+Faults of my own code, in the order found. For 1 and 5 I ran the new test on the code before the fix and saw it fail, and for 7 the cases that failed are tests now; 4 and 6 have no test of their own, the stored looks and the timing found them.
 
 1. **The Lightbridge uplink was named on files of other aircraft.** The first blind run on the held-out files gave it to all 12 Air 2S files, 10 Mavic Pro, 9 Mavic 2 and 2 Mavic Mini files, from single strong hops and Bluetooth packets:
 a repetition in one of four symbols was enough. Now the evidence must be shared by the four prefixes and the envelope must be that of OFDM. **So the second run on the same files is not blind**; I tuned the fix on files 0, 2 and 3 only, but knew that these files
@@ -208,6 +265,9 @@ had failed. The truly unseen files are number 4 of `WIFI`, `BLUE` and `BOTH`: no
 4. The drone links used up tries of the ladder. The first run over the stored looks lost confirmed Bluetooth and Wi-Fi labels in 56 of 11,988 boxes, because the look-alikes were no longer reached. They take none of the tries now (`extra_try`), and one channel per box.
 5. ExpressLRS packets lay a third of a channel beside their boxes in the scene, because the LoRa search estimates its carrier from the occupied band. On a known raster it no longer does.
 6. File mode needed 211 s for one drone recording (36 s on `main`) until results were kept per cut.
+7. **Analogue video was verified on a plain frequency sweep** whose period lies near the line rate (the complete negative set found it, log10 bound -19.5). The bound counts lines and is right only when lines are independent; a periodic signal is not. Now the blanking level must stand on both sides of the pulse, and the pulse must stay at its place in the line:
+six in ten of the steps between blocks of 48 lines at least; test pictures reach 0.67 at 6 dB and 0.89 to 1.0 at 20 dB, sweeps at most 0.50. These are conditions, not part of the bound.
+8. WFB-ng could not be found at all in file mode when it is alone on a channel: it was only looked for after ordinary Wi-Fi had been verified. It is tried on Wi-Fi boxes now.
 
 
 ## 7. Catalogue
@@ -231,7 +291,10 @@ had failed. The truly unseen files are number 4 of `WIFI`, `BLUE` and `BOTH`: no
 - 5.8 GHz: nothing was seen there. The channels searched without a box are those of 2.4 GHz (DroneID: both bands).
 - ExpressLRS in file mode needs a box on the hop; no channel search was added because its cost would fall on every 2.4 GHz look.
 - A `drone_wifi_link` does not change the label of a box: the box says Wi-Fi, and lists the drone link with its maker as the coexisting waveform, as AWDL and NAN are listed.
-@@NOTDONE@@
+- **Everything on the GPU for the final code** (no process could start CUDA from 27 December 15:36 to 18:18, and then it was reserved): the fast suite, nine captures and four derived looks, the synthetic set, the live list, the negative sets of 12 ids, sensitivity of 11 ids at 20 trials, the stored looks after the last two commits, the scene and the drone recordings. `<scratchpad>/w3j/gpu_owed.sh` runs all of it, the synthetic set only with `WITH_SYNTH=1`.
+- The synthetic set on NumPy: `NACW_SYNTH_DIR=<scratchpad>/w3j/synth NACW_BACKEND=numpy python -m pytest -q -m "slow or not slow" tests/test_lut_synthetic.py -k batch-numpy`. It grows beyond 42 GB in one process.
+- In file mode: no Phantom 4 recording that was kept from tuning, none with added interference; no-antenna recordings were not run as a control.
+- DroneID in a long box takes the box (section 8).
 
 ## 10. Capture plan
 
