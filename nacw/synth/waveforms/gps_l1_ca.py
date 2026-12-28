@@ -86,7 +86,7 @@ class GpsL1CaSynth(Synth):
     bw_hz = 2.046e6
     max_f_off_hz = 50.0               # (a receiver's clock error turns carrier and code together: it is in the Dopplers drawn)
     max_t_off_s = 1e-3
-    duration_s = 1.7
+    duration_s = 1.9                  # two whole words of every satellite, wherever the first begins
     verify_min_snr_db = 10.0
     confirm_min_snr_db = 10.0
 
