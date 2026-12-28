@@ -25,9 +25,15 @@ def octets_of(kind: int, third: int) -> int:
     return LENGTH.get(kind, 5 + third if kind == 3 and third else 0)
 
 
+def constant(p: bytes) -> bool:
+    """Whether the octets between kind and check are all alike, or all but two (what a bit read wrongly makes of a constant)."""
+    b = p[2:-2]
+    return max(b.count(v) for v in set(b)) >= len(b) - 2
+
+
 def check(p: bytes) -> bool:
-    """Whether the check holds; a packet whose octets between kind and check are all alike says nothing and has none."""
-    return len(set(p[2:-2])) > 1 and crc16_ccitt_false(p, init=0x1D0F) == 0
+    """Whether the check holds; a packet of a constant says nothing and has none."""
+    return not constant(p) and crc16_ccitt_false(p, init=0x1D0F) == 0
 
 
 def log10_framing(n: int, bad: int) -> float:

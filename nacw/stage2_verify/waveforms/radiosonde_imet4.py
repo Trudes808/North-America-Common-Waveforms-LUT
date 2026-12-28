@@ -30,6 +30,7 @@ from ..base import LOG10_2, Verifier, poisson_bound
 
 WAVEFORM_ID = "radiosonde_imet4"
 OCCUPIED_HZ = 12e3
+HALF_HZ, AUDIO_HZ = 5.5e3, 3.2e3              # Carson: 3.2 kHz of deviation (measured) and the 2.2 kHz tone
 BEHIND_BITS = 20                               # a packet this close behind another one is in its place
 MAX_PACKETS = 4096
 
@@ -62,7 +63,7 @@ def _heads(bits, count: np.ndarray):
 
 def search(X, fs: float) -> tuple:
     """(stretches, [packets of each stretch], bit places searched per stretch). A packet: {t0, t1, kind, n, bad, ok (its check), behind}."""
-    a = nbfm.nbfm_rows(X, fs, min_s=0.1)
+    a = nbfm.nbfm_rows(X, fs, min_s=0.1, half_hz=HALF_HZ, audio_hz=AUDIO_HZ)
     b = tone_bits(a, *fr.TONES, fr.BAUD)
     out: list[list[dict]] = [[] for _ in range(len(a))]
     places = np.bincount(b.stretch, np.maximum(b.count, 0), minlength=len(a)) if len(a) else np.zeros(0)
@@ -87,8 +88,6 @@ def search(X, fs: float) -> tuple:
         if bad > (2 * n - 4) // 5:
             continue
         o = np.packbits(c[:, 1:9], axis=1, bitorder="little")[:, 0].tobytes()
-        if len(set(o[2:-2])) < 2:                                      # a constant is no packet
-            continue
         t = float(b.t0[i] + s / fr.BAUD)
         hits[int(b.stretch[i])].append({"t0": t, "t1": t + 10 * n / fr.BAUD, "kind": o[1], "n": n, "bad": bad, "octets": o, "eye": float(np.abs(eye[int(i)][s: s + 10 * n]).mean())})
     for st, hs in enumerate(hits):
@@ -96,7 +95,7 @@ def search(X, fs: float) -> tuple:
         for h in sorted(hs, key=lambda h: (h["bad"] / h["n"], -round(h["eye"], 4), h["t0"])):              # chosen before any check is looked at
             if len(kept) < MAX_PACKETS and all(h["t0"] >= k["t1"] - 1.5 / fr.BAUD or h["t1"] <= k["t0"] + 1.5 / fr.BAUD for k in kept):
                 kept.append(h)
-        kept.sort(key=lambda h: h["t0"])
+        kept = sorted((h for h in kept if not fr.constant(h["octets"])), key=lambda h: h["t0"])            # a constant is no packet, and keeps its place from what a slipped bit makes of it
         for i, h in enumerate(kept):
             h["behind"] = bool(i and h["t0"] - kept[i - 1]["t1"] < BEHIND_BITS / fr.BAUD)
             h["ok"] = fr.check(h.pop("octets"))
