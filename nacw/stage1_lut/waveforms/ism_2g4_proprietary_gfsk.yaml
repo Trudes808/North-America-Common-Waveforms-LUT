@@ -18,6 +18,8 @@ descriptor:
   envelope: constant
   symbol_rate_hz: [{value: 1.0e6, tol: 0.03}, {value: 2.0e6, tol: 0.03}, {value: 250.0e3, tol: 0.03}]
 
+waveforms: [nordic_esb_2g4_gfsk]
+synth_more: [{kind: transmitter, waveform: nordic_esb_2g4_gfsk}]
 sweep: {default: false}
 
 source: "Nordic nRF24 / nRF5 data sheets (GFSK 250 kbps / 1 Mbps / 2 Mbps, +-160 / 170 / 500 kHz, 1 MHz raster; nRF24L01+ 20 dB bandwidth 0.8 / 1.0 / 2.0 MHz at 250k / 1M / 2M, 2 Mbps ESB (Logitech Unifying) ~2 MHz wide); ANT protocol (2457 MHz, 1 Msym/s GFSK, +-160 kHz, 4-8 ms channel period). Xbox One / Series controllers are 802.11-style OFDM on 2.4 and 5 GHz, not GFSK (xone transport/mt76.c), so game controllers are no longer named here (corrected 2026-12-19 C089, C090)"

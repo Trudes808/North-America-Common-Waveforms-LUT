@@ -173,7 +173,7 @@ SYMBOL_RATE = {"atsc_tv": 10.762238e6, "bluetooth_le": 1e6, "ble_beacons_tracker
                "ieee802154_oqpsk": 2e6, "ism900_fhss_beacon_a": 9595.87, "itron_ert": 32768.0, "mode_s_adsb_1090": 2e6, "uat_978": 1.041667e6,
                "wifi_80211b_dsss": 11e6, "noaa_weather_radio": 2400.0, "nxdn": (2400.0, 4800.0), "p25_phase1_lsm": 4800.0, "ysf_c4fm": 4800.0, "dstar": 4800.0, "ais": 9600.0, "aprs_ax25_1200": 1200.0,
                "mdc1200": 1200.0, "lmr_analog_nbfm": 2400.0, "p25_phase2_tdma_outbound": 6000.0,
-               "zwave_908": (19200.0, 40000.0, 100000.0), "wisun_sun_fsk_900": (50e3, 100e3, 150e3, 200e3, 300e3), "landis_gyr_gridstream_900": (9600.0, 19200.0, 38400.0), "uhf_rfid_gen2_reader_900": (40e3, 80e3, 160e3),
+               "zwave_908": (19200.0, 40000.0, 100000.0), "wisun_sun_fsk_900": (50e3, 100e3, 150e3, 200e3, 300e3), "landis_gyr_gridstream_900": (9600.0, 19200.0, 38400.0), "uhf_rfid_gen2_reader_900": (40e3, 80e3, 160e3), "nordic_esb_2g4_gfsk": (2e6, 1e6, 250e3), "bluetooth_le_ext_adv": (1e6, 2e6), "microwave_oven": (1e6, 2e6),
                "acars_vhf": 2400.0, "air_band_voice": 2400.0, "vdl2_136975": 10500.0, "uat_978_ground_uplink": 1.041667e6, "ssr_mode_ac_reply_1090": (1 / 1.45e-6, 2 / 1.45e-6),
                "ssr_interrogation_1030": (4e6, 1.25e6), "dme": (1 / 3.5e-6, 1 / 12e-6)}
 
@@ -432,7 +432,7 @@ def labels(a) -> None:
 
 # ------------------------------------------------------------------------------------------------ real pieces
 # Where a waveform can be, beyond the bands its records name: the bands of every waveform of its family, and what is allocated to the service in the US.
-FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_beacons_trackers"}, []),
+FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_beacons_trackers", "bluetooth_le_ext_adv", "nordic_esb_2g4_gfsk", "microwave_oven"}, []),
             ({w for w in WAVEFORMS if w.startswith("wifi_")}, [(2400e6, 2500e6), (5150e6, 5895e6), (5925e6, 7125e6)]),
             ({"ieee802154_oqpsk"}, [(2400e6, 2485e6), (902e6, 928e6)]),
             ({"lte_downlink", "lte_m", "nbiot", "nr_fr1_dl"}, [(617e6, 652e6), (717e6, 768e6), (869e6, 894e6), (1525e6, 1559e6), (1930e6, 2020e6), (2110e6, 2200e6),
@@ -447,7 +447,7 @@ FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_bea
 # half of each is how far `off raster` moves an emission
 RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 25e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3, "p25_phase1_lsm": 12.5e3, "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 25e3, "mdc1200": 12.5e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "p25_phase2_tdma_outbound": 12.5e3, "flex": 25e3, "pocsag": 25e3,
           "bluetooth_le": 2e6, "ble_beacons_trackers": 2e6, "bluetooth_le_data": 2e6, "bluetooth_classic": 1e6, "dect": 1.728e6, "ieee802154_oqpsk": 5e6,
-          "lte_downlink": 100e3, "nr_fr1_dl": 1.44e6, "lora_us915": 200e3, "ism900_fhss_beacon_a": 361.816e3, "wisun_sun_fsk_900": 200e3, "landis_gyr_gridstream_900": 100e3, "uhf_rfid_gen2_reader_900": 500e3, "mode_s_adsb_1090": 1e6, "uat_978": 1e6,
+          "lte_downlink": 100e3, "nr_fr1_dl": 1.44e6, "lora_us915": 200e3, "ism900_fhss_beacon_a": 361.816e3, "wisun_sun_fsk_900": 200e3, "landis_gyr_gridstream_900": 100e3, "uhf_rfid_gen2_reader_900": 500e3, "nordic_esb_2g4_gfsk": 1e6, "bluetooth_le_ext_adv": 2e6, "microwave_oven": 10e6, "mode_s_adsb_1090": 1e6, "uat_978": 1e6,
           "wifi_80211b_dsss": 5e6, **{w: 20e6 for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_80211b_dsss"}}
 MARGIN = 2e6
 

@@ -30,8 +30,10 @@ variants:
   - {id: le2m, suffix: 2M, descriptor: {symbol_rate_hz: [{value: 2.0e6, tol: 0.02}]}}
 requires: [raster, bandwidth, burst]
 waveforms: [bluetooth_le, bluetooth_le_data]   # advertising (37 / 38 / 39), then connections and LE 2M (the 37 data channels): alternatives
-coexist: [ble_beacons_trackers]                 # beacon / tracker formats inside the same advertising PDUs: probed after the channel settles
+coexist: [ble_beacons_trackers, bluetooth_le_ext_adv]   # beacon / tracker formats inside the same advertising PDUs, Bluetooth 5's extended advertising: probed after the channel settles; the latter also by channel (pipeline/emitters.PULSED)
+coexist_rare: [bluetooth_le_ext_adv]
 
+synth_more: [{kind: transmitter, waveform: bluetooth_le_ext_adv, mode: 17, f_center_hz: 2440.0e+6}]
 synth: {kind: ble_adv, h: 0.5, bt: 0.5, adv_interval_s: [0.02, 0.3], pdu_bytes: [10, 47], scan_req_prob: 0.3}
 sweep: {default: false}
 

@@ -45,7 +45,7 @@ ROW, BIN, FRAME = 51.2e-6, 20e3, 512 * 51.2e-6
 
 
 def test_the_covered_waveforms():
-    assert set(LINKED) == {"bluetooth_classic", "bluetooth_le_data", "ism900_fhss_beacon_a"}
+    assert set(LINKED) == {"bluetooth_classic", "bluetooth_le_data", "ism900_fhss_beacon_a", "nordic_esb_2g4_gfsk"}
     assert {"bluetooth_le", "ble_beacons_trackers"} <= set(JOINT)
 
 

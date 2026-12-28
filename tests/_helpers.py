@@ -147,6 +147,12 @@ _UNIT = re.compile(r"\s?(kHz|MHz|Hz|dB|ppm|ms|us|s|%)(?![\w%])")
 # with its reason; it is empty: no flip was found (docs/dev/reports/2026-12-21_phase8p_device_pipeline.md).
 LOG10_PFA_TOL = 0.1
 _LOG10_PFA = re.compile(r"log10[ _]Pfa\s*[:=]?\s*$", re.IGNORECASE)
+# One count is no finding but the size of a search, counted off the IQ: the checks a verifier without a sync word made
+# ("<n> checks in <m> bursts", "bits net of <n> checks": nordic_esb_2g4_gfsk, every preamble-like place of a burst). How
+# many places look like a preamble turns on the last digits of the samples, so on the device engine that count may differ
+# by MEASURED_REL (measured on the synthetic set, wave 3H review: 25721 -> 25705 and 16487 -> 16488 with the same frames,
+# contents, bits and bound). The frames, bursts and bits beside it stay exact, and so does every count of the host engines.
+_TRIES = re.compile(r" checks(?: in \d+ bursts\b|$)")
 # (capture, track, column) -> (why it differs on the device, unit tolerances that replace MEASURED_REL / MEASURED_DB for
 # that cell, e.g. {"dB": 0.25}; None: the pinned value is taken, a flip). Every entry is listed by the tests' `inside`.
 KNOWN_DEVICE_FLIPS: dict[tuple[str, str, str], tuple[str, dict | None]] = {
@@ -155,12 +161,13 @@ KNOWN_DEVICE_FLIPS: dict[tuple[str, str, str], tuple[str, dict | None]] = {
 }
 
 
-def _numbers(text: str) -> tuple[str, list[tuple[str, str | None, bool]]]:
-    """(text with every whole-word number replaced by '#', [(number, unit or None, is a printed log10 Pfa), ...])."""
+def _numbers(text: str) -> tuple[str, list[tuple[str, str | None, bool, bool]]]:
+    """(text with every whole-word number replaced by '#', [(number, unit or None, is a printed log10 Pfa, is the size of a search), ...])."""
     nums, parts, pos = [], [], 0
     for m in _NUMBER.finditer(text):
         u = _UNIT.match(text, m.end())
-        nums.append((m.group(0), u.group(1) if u else None, bool(_LOG10_PFA.search(text[max(0, m.start() - 16): m.start()]))))
+        nums.append((m.group(0), u.group(1) if u else None, bool(_LOG10_PFA.search(text[max(0, m.start() - 16): m.start()])),
+                     bool(_TRIES.match(text, m.end()))))
         parts.append(text[pos: m.start()])
         parts.append("#")
         pos = m.end()
@@ -170,7 +177,8 @@ def _numbers(text: str) -> tuple[str, list[tuple[str, str | None, bool]]]:
 
 def measured_text_diff(a: str, b: str, log10_tol: float | None = None, unit_tol: dict | None = None) -> str | None:
     """None when the texts are equal under the rule above, else the first reason they are not. `log10_tol` (the device
-    engine's rule): a number printed right after "log10 Pfa" may differ by that much. `unit_tol` {unit: absolute
+    engine's rule): a number printed right after "log10 Pfa" may differ by that much, and the size of a search (_TRIES)
+    by MEASURED_REL. `unit_tol` {unit: absolute
     tolerance} replaces the rule for those units (a known difference, KNOWN_DEVICE_FLIPS)."""
     if a == b:
         return None
@@ -178,12 +186,16 @@ def measured_text_diff(a: str, b: str, log10_tol: float | None = None, unit_tol:
     tb, nb = _numbers(b or "")
     if ta != tb or len(na) != len(nb):
         return "text differs beyond its numbers"
-    for (x, ux, lx), (y, uy, _) in zip(na, nb):
+    for (x, ux, lx, tx), (y, uy, _, ty) in zip(na, nb):
         if x == y:
             continue
         if log10_tol is not None and lx and ux is None and uy is None:
             if abs(float(x) - float(y)) > log10_tol + 1e-9:
                 return f"log10 Pfa {x} -> {y}"
+            continue
+        if log10_tol is not None and tx and ty:                   # the size of a search (_TRIES), the device engine only
+            if abs(float(x) - float(y)) > MEASURED_REL * max(abs(float(x)), abs(float(y))):
+                return f"{x} checks of a search -> {y}"
             continue
         if ux != uy or ux is None:
             return f"unitless number {x} -> {y}"

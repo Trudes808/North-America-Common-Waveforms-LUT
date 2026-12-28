@@ -508,9 +508,9 @@ def _only_narrow(b, t_wave: str) -> bool:
 
 def _is_packets(pool: ResultPool, entry_id: str) -> bool:
     """Does record `entry_id`, as the pool holds it, come in bursts only: packets (temporal: bursty), or a phone's uplink (`either`: short or
-    long bursts)? A trunked or paging channel (`either` as well) can be on all the time."""
+    long bursts)? A trunked or paging channel (`either` as well) can be on all the time, and a microwave oven is on for half of the time and more: its on-periods are the track."""
     e = next((it.entry for it in pool.items if (it.entry or {}).get("id") == entry_id), None) if entry_id else None
-    return e is not None and (e.get("temporal") == "bursty" or bool(e.get("waveforms")) and set(e["waveforms"]) <= {"lte_ul", "nr_ul"})
+    return e is not None and e["id"] != "microwave_oven" and (e.get("temporal") == "bursty" or bool(e.get("waveforms")) and set(e["waveforms"]) <= {"lte_ul", "nr_ul"})
 
 
 def _time_cover(events: list, t0: float, dur: float) -> float:

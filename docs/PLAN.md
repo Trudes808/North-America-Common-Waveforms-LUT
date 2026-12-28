@@ -446,6 +446,10 @@ not have, and all were measured at 20 ms each. A new detection is therefore take
    a channel is due, and stay `unmeasured` in the ledger, with the reason, until then. Boxes of the other waveforms (FM, LTE, NR,
    TV: always on, few) are measured first as before.
 
+Which waveforms a box waits for is a list (`nacw/pipeline/beside.py`, `WAITED`), because everything above hangs on what a box admits: when it is folded, what its entry counts, which boxes
+ask for a channel again. **An id outside that list is, until it is verified on a channel the box can mean, as if no record named it**: every box asks for its channels, they are searched in a
+queue of their own (`LiveConfig.beside_share` of the budget first, the rest when nothing else is due), nothing waits for them. An id more in the library then changes no name of another one.
+
 A channel search also answers "what else is here": boxes the ledger already explains still say which waveforms they admit,
 and one never searched for on that channel is queued, so stacks grow; one searched for without success is looked for again
 every `resweep_after_s` (10 s) while such boxes keep coming. LE-data searches add up (`nacw/pipeline/accumulate.py`): each analyses
@@ -599,7 +603,9 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
    `lmr_analog_nbfm` with CTCSS and DCS, `aprs_ax25_1200`, `mdc1200`, `ais`, `ysf_c4fm`, `dstar` (wave 3E: on their test transmitters and negative sets only;
    `docs/dev/reports/2026-12-25_wave3e_vhf_uhf.md`), `atsc3_tv` (wave 3F: **on air**, two stations confirmed in the stored recordings;
    `docs/dev/reports/2026-12-25_wave3f_atsc3.md`), `landis_gyr_gridstream_900` (wave 3G: **on air**, verified in two stored recordings, not confirmed on air),
-   `uhf_rfid_gen2_reader_900` (wave 3G: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-25_wave3g_ism900.md`).
+   `uhf_rfid_gen2_reader_900` (wave 3G: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-25_wave3g_ism900.md`),
+   `nordic_esb_2g4_gfsk` (wave 3H: **on air**, three links confirmed in recordings of three weeks), `bluetooth_le_ext_adv` (wave 3H: **on air** at 1 Msym/s; 2 Msym/s and
+   LE Coded on the test transmitter only), `microwave_oven` (wave 3H: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-26_wave3h_ism2g4.md`).
 4. **Site specific**: marine DSC and voice, radars by PRI and pulse width (NEXRAD, ASR, ARSR, TDWR, marine
    S-band), VOR / ILS, AeroMACS, rail (EOT / HOT, ATCS), wireless microphones, ENG links,
    CBRS specifics, drone links and Remote ID, DJI DroneID.

@@ -122,6 +122,14 @@ And of wave 3G:
 | `landis_gyr_gridstream_900` | bit rates, frame kinds and lengths, how many frames pass the check, how many networks, how many frames are marked encrypted | addresses, clocks, uptimes, payloads, the check's start value (it names the utility) |
 | `uhf_rfid_gen2_reader_900` | command types and counts, Tari, backscatter link frequency, encoding, session, target, Q | Select masks, handles, acknowledged numbers, access data; tags are not read |
 
+And of wave 3H:
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `nordic_esb_2g4_gfsk` | bit rates, length of the check, counts of frames, devices, acknowledgements and packet ids, lengths of payloads and addresses | addresses, payloads (they may be what somebody types), in any form |
+| `bluetooth_le_ext_adv` | channel, PHYs and coding, kinds of PDU, which header fields are present, octets of advertising data, the numbers of the AD types | advertiser addresses, set identifiers, names, the data |
+| `microwave_oven` | kind of supply, on-time, mains frequency, how far the carrier moves, its centre, on-periods | there is nothing else in it |
+
 ## Tight boxes
 
 A detector box ends on the detector's cells, joins what lies close together and takes in skirts. What was decoded in it is placed to the symbol. So:

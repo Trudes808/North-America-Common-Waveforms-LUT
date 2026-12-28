@@ -48,10 +48,13 @@ TABLE = {
     "uat_978": (STANDARD, BURST), "uat_978_ground_uplink": (STANDARD, BURST), "uhf_rfid_gen2_reader_900": (STANDARD, NOT_STATED), "vdl2_136975": (STANDARD, BURST),
     "wifi_80211b_dsss": (STANDARD, BURST), "wifi_awdl_apple": (DECODED, BURST), "wifi_direct_nan": (DECODED, BURST), "wifi_eht_80211be": (DECODED, BURST), "wifi_he_80211ax": (DECODED, BURST),
     "wifi_ht_80211n": (DECODED, BURST), "wifi_ofdm_80211ag": (DECODED, BURST), "wifi_vht_80211ac": (DECODED, BURST), "wisun_sun_fsk_900": (DECODED, BURST), "ysf_c4fm": (STANDARD, FRAMES),
-    "zwave_908": (DECODED, BURST)}
+    "zwave_908": (DECODED, BURST),
+    "bluetooth_le_ext_adv": (DECODED, BURST), "microwave_oven": ("measured", BURST), "nordic_esb_2g4_gfsk": (DECODED, BURST)}                                     # wave 3H
 # hard-keyed pulses have no edge at 99 %: the main lobe is stated. Voice under a designator fills less of it than the designator allows. An NB-IoT frame of the transmitter is keyed.
 LOBES = {"mode_s_adsb_1090", "ssr_interrogation_1030", "ssr_mode_ac_reply_1090", "nbiot"}
 WIDER = {"air_band_voice", "fm_broadcast", "lmr_analog_nbfm", "mdc1200", "noaa_weather_radio", "p25_phase1_lsm", "ysf_c4fm"}
+# the product specification states a 20 dB bandwidth: 0.8 MHz at 250 kbit/s, of which the test transmitter (BT 0.5 at every rate) fills 0.48 MHz at 99 %
+SPEC = {"nordic_esb_2g4_gfsk": 1.75}
 
 
 # ------------------------------------------------------------------------------------------------ the declarations
@@ -109,7 +112,7 @@ def test_the_extent_stated_is_the_transmitter_s(w):
     obw = occupied(one, sy.fs)
     widths = [hi - lo for _, _, lo, hi in got if lo is not None] or ([ex.band_hz] if ex.band == STANDARD else [])
     if ex.band in (STANDARD, DECODED) and widths and w not in LOBES and w != "lte_downlink":      # (its width is the MIB's: tests/test_emitters.py)
-        assert 0.75 * obw <= np.median(widths) <= (3.5 if w in WIDER else 1.45) * obw, (np.median(widths), obw)
+        assert 0.75 * obw <= np.median(widths) <= SPEC.get(w, 3.5 if w in WIDER else 1.45) * obw, (np.median(widths), obw)
     if ex.time == BURST:
         assert got or w in ("bluetooth_le_data", "lora_us915"), "nothing was placed"
         starts: list = []
