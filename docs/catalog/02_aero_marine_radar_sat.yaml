@@ -4927,7 +4927,7 @@ waveforms:
       - {url: "https://github.com/projecthorus/radiosonde_auto_rx (mk2a/mk2a_lms1680.c)", supports: "9616 Bd, 8N1, header, frame length, CRC-16, offsets"}
       - {url: "https://www.weather.gov/upperair/factsheet", supports: "LMS-6 absent from current NWS sonde list"}
       - {url: "https://wiki.recessim.com/view/LMS-6_Radiosonde", supports: "403 MHz model: 16 carriers, FSK, 16K8F1D, 3 dB bandwidth +-5 kHz, tolerance 30 ppm"}
-      - {url: "https://public.ccsds.org/Pubs/131x0b5.pdf", supports: "marker 0x1ACFFC1D, K=7 rate 1/2 with inverted second output, RS(255,223); not opened today, constants as in the catalogue"}
+      - {url: "https://ccsds.org/Pubs/131x0b5.pdf", supports: "marker 0x1ACFFC1D, K=7 rate 1/2 (171, 133) with inverter, RS(255,223) over x8+x7+x2+x+1"}
       - {url: "https://rfhead.net/sondes/sonde_samples.tar.gz (lms6-400_96k_float.bin)", supports: "public recording: 68 of 68 blocks valid codewords, spacing 4160 bits, 4800.1 bit/s, inner frames with CRC-16 right (radiosonde report of 2026-12-27)"}
     unverified: ["prevalence / current US users", "deviation (2.3 kHz after a one-bit mean on a received one)", "1680 MHz exact US band edges in use", "min_snr_db"]
     notes: "Keep in the library for legacy / special-user flights; lower priority than RS41 and DFM-17."

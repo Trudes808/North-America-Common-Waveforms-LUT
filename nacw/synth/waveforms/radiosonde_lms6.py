@@ -1,5 +1,6 @@
 """Reference transmitter of LMS-6 blocks, apart from the receiver: frames of random octets with a CRC-16 and random octets between them, Reed-Solomon parity by division by the generator, the convolutional
-code from its register, 2-FSK at 4800 bit/s, block behind block. In memory only; no frame holds a sonde's number, a place or a measurement. The deviation (2.8 kHz) is an assumption near what was received.
+code from its register, 2-FSK at 4800 bit/s, block behind block. In memory only; no frame holds a sonde's number, a place or a measurement. The deviation (2.8 kHz) is near what was received;
+the received sonde's shoulders (99 % of the power in 18 kHz, here 10 kHz) are not modelled.
 """
 from __future__ import annotations
 

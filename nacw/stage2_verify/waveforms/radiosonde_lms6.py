@@ -20,7 +20,7 @@ import numpy as np
 from ...core.backend import to_host, xp_of
 from ...core.dsp import fm_sync
 from ...core.events import span_event
-from ...core.extent import FRAMES, STANDARD, Extent
+from ...core.extent import NOT_STATED, STANDARD, Extent
 from ...core.fec import ccsds
 from ..base import LOG10_2, Verifier, log10_ball
 
@@ -67,7 +67,7 @@ class Lms6Verifier(Verifier):
     false_alarm = ("V(64, e) / 2^64 over every sample (8 a bit), both polarities, tiers charged; Poisson form over markers; another FSK sender of CCSDS blocks at this rate is not told apart before stage 3")
     sources = ("CCSDS 131.0-B (marker and codes)", "rs1729/RS lms6/README.md (their use by this sonde)", "RECESSIM wiki LMS-6 (carriers, 16K8F1D)")
     evidence_form = "events"
-    extent = Extent(STANDARD, OCCUPIED_HZ, "emission designator 16K8F1D (RECESSIM wiki, LMS-6)", FRAMES, "blocks of 867 ms, one behind the other", join_s=1.0)
+    extent = Extent(STANDARD, OCCUPIED_HZ, "emission designator 16K8F1D (RECESSIM wiki, LMS-6); a received one has 99 % of its power in 18.3 kHz", FRAMES, "blocks of 867 ms, one behind the other", join_s=1.0)
     occupied_hz = OCCUPIED_HZ
     rows_native = True
     row_bytes_factor = 16.0            # estimated from AIS (10.6 measured); to be measured on a device
