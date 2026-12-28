@@ -5,7 +5,7 @@
   * the carrier off the centre of a wide recording, a box on one allocation only, other sample rates; -3 dB on the channel;
   * genuine reference symbols around arbitrary content verify and do not confirm; a repeated word counts once; a constant word is refused;
   * no CRC value, identity or decoded word leaves the stages;
-  * (where NACW_SIDELINK_SIGNALS names a folder with them) the sidelink test signals of the srsRAN 4G project, sent by three instruments and a commercial chipset: not in this repository;
+  * (where NACW_SIDELINK_SIGNALS names a folder with them) the sidelink test signals of the srsRAN 4G project, sent by two instruments, a Huawei unit and a commercial chipset: not in this repository;
   * the same fixed sequence in every symbol, or twice a subframe as an LTE uplink has it, is not claimed."""
 from __future__ import annotations
 

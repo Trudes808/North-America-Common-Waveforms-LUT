@@ -55,6 +55,7 @@ MAX_SEGMENTS = 128
 COH_CTL, COH_SYNC = 0.33, 0.30                 # resemblance of the reference symbols below which a place is counted but not tested
 MIN_LAM, SHARE, CONTRAST = 1.0, 0.2, 2.5       # each reference symbol counts (p <= 0.37, a fifth of the mean evidence), and their mean stands above the data symbols' by this factor
 LISTED = -3.0                                  # log10 of the expected number of chance finds of a whole search at which one is listed
+SURE = -12.0
 MAX_TESTS = 1 << 17
 N_RAY = 509
 # TS 36.331 V15.13.0 SL-CommResourcePoolV2X-r14: numSubchannel-r14, and the values of sizeSubchannel-r14 where control and shared channel are adjacent
@@ -468,7 +469,7 @@ def _shared_refs(n_x: int, M: int) -> np.ndarray:
 
 def shared_width(fe, f: Found, n_x: int) -> tuple:
     """(resource blocks, log10 p) of the shared channel right above a control block, from its reference symbols alone: their sequences follow from the control block's CRC. 0 where no
-    width fits at 10^-4 with every width, subframe number and delay counted."""
+    width fits at 10^-4 with every width, subframe number and delay counted. The widths are tried from the one the energy suggests outwards, to the first that fits at SURE."""
     xp = xp_of(f.grid)
     l, Y = _symbols(f, 0, fe.K, CTL_RS)
     k = f.k0 + M_CTL
@@ -476,7 +477,7 @@ def shared_width(fe, f: Found, n_x: int) -> tuple:
     if len(l) < 4 or not widths:
         return 0, 0.0
     best = (0, 0.0)
-    for w in widths:
+    for w in sorted(widths, key=lambda w: (abs(w - (f.rb - 2)), w)):
         M = 12 * w
         y = Y[:, k: k + M]
         W = rx.rs_window(M, 1, SCS)
@@ -488,6 +489,8 @@ def shared_width(fe, f: Found, n_x: int) -> tuple:
         lp = math.log10(10 * len(widths) * M) + float(log10_erlang(4, np.float64(x)))
         if lp < best[1]:
             best = (w, lp)
+        if lp <= SURE:
+            break
     return best if best[1] <= -4.0 else (0, 0.0)
 
 
