@@ -611,7 +611,7 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
    negative sets only).
 5. **From the sky**: GPS and other GNSS by despreading acquisition, Iridium, Globalstar, Inmarsat, Orbcomm,
    Meteor LRPT, GOES HRIT, SDARS satellite carriers, Cospas-Sarsat beacons, direct-to-cell, the ISS and
-   amateur satellites.
+   amateur satellites. Built: `meteor_m_lrpt` (72 ksym/s modes; test transmitter only).
 6. **Named, not decoded**: unintentional emitters (switching-supply combs, cable leakage, microwave ovens,
    RF lighting), jammers and boosters, proprietary links whose framing is unpublished (the research found no
    published sync word or integrity check for rail PTC 220 ITCR, WMTS, licence-free industrial FHSS radios or the

@@ -179,6 +179,8 @@ SYMBOL_RATE = {"atsc_tv": 10.762238e6, "bluetooth_le": 1e6, "ble_beacons_tracker
                "dji_ocusync_uplink": 1.08e6, "dji_lightbridge_uplink": 1e6, "remote_id_astm_f3411": 1e6,
                "radiosonde_rs41": 4800.0, "radiosonde_dfm": 2500.0, "radiosonde_imet4": 1200.0, "radiosonde_lms6": 4800.0}
 
+SYMBOL_RATE["meteor_m_lrpt"] = 72e3
+
 
 def _own(table: dict, target: str, default: float, rng) -> float:
     """The target's own rate or period; of a waveform with several (a tuple) one of them, drawn."""
@@ -291,6 +293,7 @@ PERIODS = {"lte_downlink": 5e-3, "lte_m": 10e-3, "nbiot": 10e-3, "nr_fr1_dl": 20
            "dji_ocusync_link": (1 / 15e3, 1096 / 15.36e6, 7 * 1096 / 15.36e6), "dji_ocusync_uplink": (1 / 15e3, 137 / 1.92e6, 6 * 137 / 1.92e6), "dji_droneid_ocusync": (1 / 15e3, 2 * 1096 / 15.36e6),
            "dji_lightbridge_link": (1 / 10937.5, 1152 / 11.2e6), "dji_lightbridge_uplink": (1 / 10937.5, 1152 / 11.2e6), "expresslrs_2g4": (32 / 812.5e3, 2e-3, 4e-3), "expresslrs_900": (64 / 500e3, 5e-3),
            "radiosonde_rs41": (1.0, 512 / 4800), "radiosonde_dfm": 560 / 2500, "radiosonde_imet4": (1.0, 380 / 1200), "radiosonde_lms6": 4160 / 4800}
+PERIODS["meteor_m_lrpt"] = 8192 / 72e3
 OTHER = ("tone", "chirp", "pulses", "analogue FM", "AM", "OFDM", "GFSK", "4-FSK", "QPSK", "pi/4-DQPSK", "OOK", "spur comb", "spread-spectrum clock", "zeros",
          "constant", "clipped noise", "periodic noise", "noise")
 NO_NOISE = ("zeros", "constant", "clipped noise", "periodic noise", "noise")      # as they are: noise would only hide them
@@ -453,6 +456,7 @@ FAMILIES = [({"bluetooth_le", "bluetooth_le_data", "bluetooth_classic", "ble_bea
             ({"itron_ert", "lora_us915", "ism900_fhss_beacon_a", "zwave_908", "wisun_sun_fsk_900", "landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900"}, [(902e6, 928e6), (433e6, 435e6)]),
             ({"fm_broadcast", "hd_radio_fm", "eas_same_afsk"}, [(76e6, 108e6)]),
             ({"eas_same_afsk", "noaa_weather_radio"}, [(162e6, 163e6)])]
+FAMILIES.append(({"meteor_m_lrpt"}, [(137e6, 138e6)]))
 # half of each is how far `off raster` moves an emission
 RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "atsc3_tv": 6e6, "noaa_weather_radio": 25e3, "p25_phase1": 12.5e3, "dmr": 12.5e3, "nxdn": 12.5e3, "p25_phase1_lsm": 12.5e3, "ysf_c4fm": 12.5e3, "dstar": 12.5e3, "aprs_ax25_1200": 25e3, "mdc1200": 12.5e3, "ais": 25e3, "lmr_analog_nbfm": 12.5e3, "p25_phase2_tdma_outbound": 12.5e3, "flex": 25e3, "pocsag": 25e3,
           "bluetooth_le": 2e6, "ble_beacons_trackers": 2e6, "bluetooth_le_data": 2e6, "bluetooth_classic": 1e6, "dect": 1.728e6, "ieee802154_oqpsk": 5e6,
@@ -460,6 +464,7 @@ RASTER = {"fm_broadcast": 200e3, "hd_radio_fm": 200e3, "atsc_tv": 6e6, "atsc3_tv
           "dji_ocusync_link": 2e6, "dji_ocusync_uplink": 2e6, "dji_droneid_ocusync": 15e6, "dji_lightbridge_link": 10e6, "dji_lightbridge_uplink": 1e6, "drone_wifi_link": 20e6, "remote_id_wifi": 20e6,
           "wfb_broadcast_video": 20e6, "remote_id_astm_f3411": 2e6, "expresslrs_2g4": 1e6, "expresslrs_900": 0.6e6,
           "wifi_80211b_dsss": 5e6, **{w: 20e6 for w in WAVEFORMS if w.startswith("wifi_") and w != "wifi_80211b_dsss"}}
+RASTER["meteor_m_lrpt"] = 800e3
 MARGIN = 2e6
 
 
