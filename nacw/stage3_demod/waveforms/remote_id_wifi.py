@@ -1,14 +1,16 @@
 """Drone Remote ID over Wi-Fi: the FCS of the frames that carry it, and the kinds of message.
 
-Stage-3 demodulator (conventions in nacw/stage3_demod/base.py). 32 bits a frame, net of log2 C(PSDUs tried, passed). **Returned: counts of message kinds and the carrier frame. Not returned: the identifier of the
+Stage-3 demodulator (conventions in nacw/stage3_demod/base.py). 32 bits a frame, net of log2 C(PSDUs tried, passed); a frame sent again is one check (2026-12-28). **Returned: counts of message kinds and the carrier frame. Not returned: the identifier of the
 aircraft, any position, the operator, any text or address.**
 """
 from __future__ import annotations
 
 import time
 
+from ...core.events import copies, distinct
 from ...core.types import DemodResult, Payload
 from ...core.uas import remote_id as um
+from ...core.uas import wifi_link as wl
 from ...core.wifi import ofdm_demod, ofdm_verify, special
 from ...stage2_verify.waveforms import remote_id_wifi as s2
 from ..base import Demodulator, usable_handoff
@@ -22,8 +24,10 @@ def _finish(fe, fc: float, t0: float) -> DemodResult:
     hits, tried = s2.found(fe)
     d.n_ok, d.n_tried = len(hits), tried
     d.events = ofdm_verify.ppdu_events(fe, [i for i, _ in hits], fc, kind="MPDU", bits=32.0)
-    d.search = {"tried": int(tried)}
-    d.integrity_bits, d.ok, d.weak = special.check_events(d.events, d.search, CONFIRM_BITS)
+    for e, f in zip(d.events, [f for _, f in wl.whole_frames(fe, s2.FORMATS, s2.FIRST)[0] if um.in_mpdu(f)]):
+        e.group = hash(f)                                          # tells copies apart, in memory only
+    d.search = {"tried": int(tried) - copies(d.events)}
+    d.integrity_bits, d.ok, d.weak = DEMODULATOR.check_events(d.events, d.search)
     d.fields = {"frames_checked": len(hits), "channel_mhz": round(fc / 1e6, 1)}
     if d.ok:
         d.fields["carriers"] = sorted({c for _, (c, _) in hits})
@@ -57,7 +61,7 @@ class RemoteIdWifi(ofdm_demod.DecodeRows, Demodulator):
         return ofdm_verify.channel_centres(em.fc, em.bw)
 
     def check_events(self, events, search):
-        return special.check_events(events, search, CONFIRM_BITS)
+        return special.check_events(distinct(events), search, CONFIRM_BITS)
 
     def demod_iq(self, iq, fs, fc, ver=None):
         h = usable_handoff(ver, fc, fs)
