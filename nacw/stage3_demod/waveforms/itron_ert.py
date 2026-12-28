@@ -98,6 +98,9 @@ def meter_summary(pkts: list[dict], limit: int = 3) -> str:
     return ", ".join(parts)
 
 
+UNCHECKED = 16                   # the first bits of a packet of either kind, the sync's, are not covered by its check: a wrong one there makes no other word (2026-12-28)
+
+
 def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> DemodResult:
     """SCM / SCM+ packets at the verifier's hits (handoff) or after a fresh stage-2 front end + search. Every packet
     whose check passes is one event (16 bits with its hit's sync term, its span, its carrier at fc + the measured
@@ -130,11 +133,12 @@ def decode_ert(y, fs: float, handoff: dict | None = None, fc: float = 0.0) -> De
                 continue
             w = b[p: p + s2.SCMPLUS_BITS]
             r = scmplus_parse(w)
-        if (h["kind"], w.tobytes()) not in tried:
-            tried.add((h["kind"], w.tobytes()))
+        word = w[UNCHECKED:].tobytes()
+        if (h["kind"], word) not in tried:
+            tried.add((h["kind"], word))
             d.n_tried += CHECK_TRIES[h["kind"]]
         if r:
-            words.append(w.tobytes())
+            words.append(word)
             r["chip_rate_hz"] = h["chip_rate_hz"]
             r["inverted"] = h["inv"]
             pkts.append(r)
