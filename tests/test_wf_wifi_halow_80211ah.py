@@ -196,3 +196,31 @@ def test_no_address_and_no_payload_leaves():
     text = json.dumps([v.evidence, v.measurements, d.evidence, d.fields, d.encryption], default=str).lower()
     assert d.ok and d.payload == Payload.ENCRYPTED and "ident" not in text and not re.search(r"([0-9a-f]{2}[:-]){3}", text)
     assert not any(f[i: i + 4].hex() in text for i in range(0, 60)) and str(0x1A5) not in text
+
+
+def test_random_words_pass_the_sig_as_often_as_the_bound_says():
+    """Random soft values through the decoder: the CRC-4 and the tail hold in 2^-10 of them, and the bound of what is kept is never below its own rate."""
+    from nacw.core.fec import convcode as cc
+    from nacw.core.fec.viterbi_batch import viterbi_batch
+    llr = np.random.default_rng(10).normal(size=(40000, 96)).astype(np.float32)
+    bits = viterbi_batch(cc.sig2_coded_llr(llr), 48)[0]
+    assert 20 <= int(s1g.sig_ok(bits, s1g.SHORT).sum()) <= 62                                   # 39 expected
+    p = s1g.Ppdu(s1g.SHORT, 2, 0, {}, b"", 0.0, 0.0, 14, 96, 2, 0.0)
+    assert s1g.log10_random_sig(p) == pytest.approx(-12 * np.log10(2)) and s1g.log10_random_sig(s1g.Ppdu(s1g.SHORT, 2, 0, {}, b"", 0.0, 0.0, 0, 96, 2, 0.0)) < -17
+
+
+@pytest.mark.gpu
+def test_the_same_on_the_device():
+    import cupy as cp
+    for mhz in (1, 2, 4):
+        t = type(SY)()
+        t.mhz = mhz
+        for seed in range(3):
+            c = t.case(np.random.default_rng(seed), 15.0)
+            em = emission(c)
+            iq, fs, _ = em.extract_cached(915e6, V.bandwidth_hz, V.oversample)
+            a, b = s1g.front_end(np.asarray(iq), fs)[0], s1g.front_end(cp.asarray(iq), fs)[0]
+            assert [(p.fmt, p.mhz, p.start, p.bits, p.ends) for p in a.ppdus] == [(p.fmt, p.mhz, p.start, p.bits, p.ends) for p in b.ppdus] and a.ppdus
+            for x, f in ((a.x, a), (b.x, b)):
+                f.got = [(d.n_tried, d.mpdus) for d in s1g.decode(x, [p for p in f.ppdus if s1g.decodable(p, (1, 2))], 2)]
+            assert a.got == b.got
