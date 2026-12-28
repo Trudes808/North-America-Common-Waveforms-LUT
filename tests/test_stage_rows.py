@@ -121,9 +121,9 @@ AVIATION = ["acars_vhf", "air_band_voice", "dme", "ssr_interrogation_1030", "ssr
 WAVE_3G = ["landis_gyr_gridstream_900", "uhf_rfid_gen2_reader_900"]                                                             # both stages
 LAND_MOBILE = ["ais", "aprs_ax25_1200", "dstar", "lmr_analog_nbfm", "mdc1200", "p25_phase1_lsm", "ysf_c4fm"]       # wave 3E, both stages
 NATIVE_VERIFY = sorted(["atsc3_tv", "atsc_tv"] + BLUETOOTH + ["lte_downlink", "lte_ul", "nbiot", "nr_fr1_dl", "nr_ul"] + BROADCAST_V
-                       + ["ism900_fhss_beacon_a"] + WIFI_FRONT_END + NARROWBAND + AVIATION + LAND_MOBILE + WAVE_3G + ["uat_978_ground_uplink"] + ["radiosonde_dfm", "radiosonde_imet4", "radiosonde_rs41"])
+                       + ["ism900_fhss_beacon_a"] + WIFI_FRONT_END + NARROWBAND + AVIATION + LAND_MOBILE + WAVE_3G + ["uat_978_ground_uplink"] + ["radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "radiosonde_rs41"])
 NATIVE_DEMOD = sorted(["atsc3_tv"] + BLUETOOTH + ["lte_downlink", "nbiot", "nr_fr1_dl"] + BROADCAST_D + ["ism900_fhss_beacon_a"]
-                      + WIFI_FRONT_END + NARROWBAND + LAND_MOBILE + WAVE_3G + ["radiosonde_dfm", "radiosonde_imet4", "radiosonde_rs41"])
+                      + WIFI_FRONT_END + NARROWBAND + LAND_MOBILE + WAVE_3G + ["radiosonde_dfm", "radiosonde_imet4", "radiosonde_lms6", "radiosonde_rs41"])
 
 
 def test_native_declarations():
