@@ -14,6 +14,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..backend import to_host, xp_of
+from ..types import Event
 from .fm import inst_freq
 from .fsk import lowpass
 from .resample import mix
@@ -25,6 +26,12 @@ CUT_HZ = 105e3                 # half the channel and the transmitter's toleranc
 SHIFT_MAX_HZ = 80e3
 BLOCK_S = 1e-3
 NFFT_WIDTH = 1024
+OTHER_MAX = 0.25
+KURT_MAX = 1.45
+STEADY_MIN = 0.01
+P99_MAX_HZ, P99_KURT = 80e3, 1.15       # ... asked from about 10 dB in the filter on: below it the discriminator's noise reaches further than any programme
+LEVEL_DECADES = 4.0            # a line of any level: 10 Hz to 100 kHz
+LOG10_FLOOR = -12.0
 
 
 @dataclass
@@ -173,4 +180,33 @@ def suppressed_carrier(a: WbfmRows, lines: list, times: int, half_hz: float = 13
     return out
 
 
-__all__ = ["CUT_HZ", "Line", "PROGRAMME_HZ", "WbfmRows", "programme_rms", "supersonic_line", "suppressed_carrier", "wbfm_rows"]
+def carrier_fails(a: WbfmRows, b: int) -> list:
+    """What speaks against a frequency-modulated carrier that is on all the time."""
+    f = []
+    if a.kurt[b] > KURT_MAX:
+        f.append(f"envelope not constant ({a.kurt[b]:.2f})")
+    if a.steady[b] < STEADY_MIN:
+        f.append("not on all the time")
+    if a.p99[b] > P99_MAX_HZ and a.kurt[b] <= P99_KURT:
+        f.append(f"deviation {a.p99[b] / 1e3:.0f} kHz")
+    return f
+
+
+def window_result(ver, limit: float, a: WbfmRows, b: int, line: Line, fc: float, m: dict, what: str, dev: float):
+    """The VerifyResult of one row from its measurements (`log10_p`, `fails`): one window event over the band measured. ver: the verifier; limit: the bound it verifies at."""
+    size = {"n": line.n_bins}
+    fails, lp = m.pop("fails"), m.pop("log10_p")
+    lo, hi = (float(x) for x in a.band[b])
+    meas = {"carrier_offset_hz": round(float(a.carrier[b])), "occupied_hz": round(hi - lo), "deviation_p99_hz": round(float(a.p99[b])), "envelope": round(float(a.kurt[b]), 2),
+            "cnr_db": round(a.cnr_db(b), 1), "line_db": round(10 * math.log10(max(line.ratio, 1e-12)), 1), "bins": line.n_bins, **m}
+    text = f"{what} {meas['line_db']:.0f} dB over the noise, deviation {dev / 1e3:.1f} kHz, carrier {a.carrier[b] / 1e3:+.1f} kHz, {(hi - lo) / 1e3:.0f} kHz wide"
+    if lp > limit:
+        return ver.result(None, evidence=f"no line above the noise ({text})", measurements=meas, events=[], search=size)
+    if fails:
+        return ver.result(None, evidence="refused: " + "; ".join(fails) + f" ({text})", measurements=meas, events=[], search=size)
+    ev = [Event(0.0, (a.n + 1) / a.fs, fc + lo, fc + hi, kind="window", window=True, log10_p=lp)]
+    pfa = ver.bound_events(ev, size)
+    return ver.result(pfa, score=-pfa, evidence=text + f", log10 Pfa {pfa:.1f}; no check exists", measurements=meas, handoff={"carrier_offset_hz": meas["carrier_offset_hz"]}, events=ev, search=size)
+
+
+__all__ = ["CUT_HZ", "Line", "LEVEL_DECADES", "LOG10_FLOOR", "OTHER_MAX", "PROGRAMME_HZ", "WbfmRows", "carrier_fails", "programme_rms", "supersonic_line", "suppressed_carrier", "wbfm_rows", "window_result"]

@@ -25,8 +25,7 @@ import math
 from ...core.dsp import wbfm
 from ...core.extent import MEASURED, STRETCH, Extent
 from ...core.types import Level
-from ..base import Verifier
-from .wireless_mic_uhf import LEVEL_DECADES, LOG10_FLOOR, OTHER_MAX, carrier_fails, window_result
+from ..base import VERIFY_MAX_LOG10_PFA, Verifier
 
 WAVEFORM_ID = "iem_ifb_fm_stereo"
 
@@ -36,6 +35,14 @@ BESIDE_HZ = (16.5e3, 21.5e3)
 FLOOR_REACH_HZ = 2.5e3
 LEVEL_HZ = (2.5e3, 6.5e3)              # from the upper end on it is a broadcast station's pilot (8 to 10 % of 75 kHz, less what a narrower filter takes)
 BROADCAST_HZ = (87e6, 109e6)
+
+
+def search(X, fs: float) -> tuple:
+    """(front end, the strongest line at 19 kHz, how well the sidebands about its double mirror each other) of every row of X (B, N)."""
+    a = wbfm.wbfm_rows(X, fs)
+    half = SEARCH_HALF_HZ + 1.0 / a.seconds
+    lines = wbfm.supersonic_line(a, PILOT_HZ - half, PILOT_HZ + half, FLOOR_REACH_HZ, BESIDE_HZ)
+    return a, lines, wbfm.suppressed_carrier(a, lines, 2)
 
 
 class IemVerifier(Verifier):
@@ -74,10 +81,7 @@ class IemVerifier(Verifier):
         return self._many(iq[None, :], fs, [fc])[0]
 
     def _many(self, X, fs, fcs):
-        a = wbfm.wbfm_rows(X, fs)
-        half = SEARCH_HALF_HZ + 1.0 / a.seconds
-        lines = wbfm.supersonic_line(a, PILOT_HZ - half, PILOT_HZ + half, FLOOR_REACH_HZ, BESIDE_HZ)
-        diff = wbfm.suppressed_carrier(a, lines, 2)
+        a, lines, diff = search(X, fs)
         return [self._result(a, b, lines[b], diff[b], fc) for b, fc in enumerate(fcs)]
 
     def _result(self, a, b, line, diff, fc):
@@ -86,8 +90,8 @@ class IemVerifier(Verifier):
         if BROADCAST_HZ[0] <= fc + a.carrier[b] <= BROADCAST_HZ[1]:
             return self.result(None, evidence="in the FM broadcast band", events=[], search={"n": line.n_bins})
         tol = TOL_HZ + TOL_PER_S / a.seconds
-        fails = carrier_fails(a, b)
-        if line.other > OTHER_MAX:
+        fails = wbfm.carrier_fails(a, b)
+        if line.other > wbfm.OTHER_MAX:
             fails.append(f"another line of the guard band {line.other:.2g} times as strong")
         if abs(line.freq - PILOT_HZ) > tol:
             fails.append(f"{line.freq - PILOT_HZ:+.1f} Hz off")
@@ -97,8 +101,8 @@ class IemVerifier(Verifier):
             fails.append(f"pilot deviation {line.amp / 1e3:.2g} kHz")
         share = 2 * tol / (BESIDE_HZ[1] - BESIDE_HZ[0])
         m = {"pilot_offset_hz": round(float(line.freq - PILOT_HZ), 2), "pilot_deviation_hz": round(line.amp), "difference_db": None if diff is None else round(10 * math.log10(max(diff, 1e-12)), 1),
-             "log10_p": max(LOG10_FLOOR, line.log10_p()), "log10_p_line": round(math.log10(share) + math.log10(math.log10(LEVEL_HZ[1] / LEVEL_HZ[0]) / LEVEL_DECADES), 2), "fails": fails}
-        return window_result(self, a, b, line, fc, m, f"pilot {line.freq:.1f} Hz", line.amp)
+             "log10_p": max(wbfm.LOG10_FLOOR, line.log10_p()), "log10_p_line": round(math.log10(share) + math.log10(math.log10(LEVEL_HZ[1] / LEVEL_HZ[0]) / wbfm.LEVEL_DECADES), 2), "fails": fails}
+        return wbfm.window_result(self, VERIFY_MAX_LOG10_PFA, a, b, line, fc, m, f"pilot {line.freq:.1f} Hz", line.amp)
 
 
 VERIFIER = IemVerifier()

@@ -32,7 +32,7 @@ import math
 
 from ...core.dsp import wbfm
 from ...core.extent import MEASURED, STRETCH, Extent
-from ...core.types import Event, Level
+from ...core.types import Level
 from ..base import VERIFY_MAX_LOG10_PFA, Verifier
 
 WAVEFORM_ID = "wireless_mic_uhf"
@@ -45,25 +45,7 @@ BESIDE_HZ = (17e3, 40e3)
 FLOOR_REACH_HZ = 3e3
 TOL_HZ, TOL_PER_S = 4.0, 0.1
 LEVEL_HZ = (1.2e3, 9e3)
-LEVEL_DECADES = 4.0
-OTHER_MAX = 0.25
-KURT_MAX = 1.45
-STEADY_MIN = 0.01
-P99_MAX_HZ, P99_KURT = 80e3, 1.15       # ... asked from about 10 dB in the filter on: below it the discriminator's noise reaches further than any programme
 PROGRAMME_MIN_HZ = 1.5e3
-LOG10_FLOOR = -12.0
-
-
-def carrier_fails(a: wbfm.WbfmRows, b: int) -> list[str]:
-    """What speaks against a frequency-modulated carrier that is on all the time."""
-    f = []
-    if a.kurt[b] > KURT_MAX:
-        f.append(f"envelope not constant ({a.kurt[b]:.2f})")
-    if a.steady[b] < STEADY_MIN:
-        f.append("not on all the time")
-    if a.p99[b] > P99_MAX_HZ and a.kurt[b] <= P99_KURT:
-        f.append(f"deviation {a.p99[b] / 1e3:.0f} kHz")
-    return f
 
 
 def measure(a: wbfm.WbfmRows, b: int, l: wbfm.Line) -> dict:
@@ -71,8 +53,8 @@ def measure(a: wbfm.WbfmRows, b: int, l: wbfm.Line) -> dict:
     near = min(LISTED, key=lambda f: abs(f - l.freq))
     listed = abs(near - l.freq) <= tol
     prog, noise = wbfm.programme_rms(a, b, l)
-    fails = carrier_fails(a, b)
-    if l.other > OTHER_MAX:
+    fails = wbfm.carrier_fails(a, b)
+    if l.other > wbfm.OTHER_MAX:
         fails.append(f"another line {l.other:.2g} times as strong")
     if not LEVEL_HZ[0] <= l.amp <= LEVEL_HZ[1]:
         fails.append(f"tone deviation {l.amp / 1e3:.2g} kHz")
@@ -83,8 +65,14 @@ def measure(a: wbfm.WbfmRows, b: int, l: wbfm.Line) -> dict:
             fails.append(f"a tone at {l.freq:.0f} Hz and nothing else on the carrier ({prog / 1e3:.1f} kHz rms)")
     share = 2 * tol * len(LISTED) / (SEARCH_HZ[1] - SEARCH_HZ[0]) if listed else (RANGE_HZ[1] - RANGE_HZ[0]) / (SEARCH_HZ[1] - SEARCH_HZ[0])
     return {"tone_hz": round(float(near if listed else l.freq), 1), "tone_offset_hz": round(float(l.freq - near), 1) if listed else None, "tone_system": LISTED[near] if listed else RANGE_NAME,
-            "tone_deviation_hz": round(l.amp), "programme_rms_hz": round(prog), "log10_p": max(LOG10_FLOOR, l.log10_p()),
-            "log10_p_line": round(math.log10(share) + math.log10(math.log10(LEVEL_HZ[1] / LEVEL_HZ[0]) / LEVEL_DECADES), 2), "fails": fails}
+            "tone_deviation_hz": round(l.amp), "programme_rms_hz": round(prog), "log10_p": max(wbfm.LOG10_FLOOR, l.log10_p()),
+            "log10_p_line": round(math.log10(share) + math.log10(math.log10(LEVEL_HZ[1] / LEVEL_HZ[0]) / wbfm.LEVEL_DECADES), 2), "fails": fails}
+
+
+def search(X, fs: float) -> tuple:
+    """(front end, the strongest supersonic line) of every row of X (B, N)."""
+    a = wbfm.wbfm_rows(X, fs)
+    return a, wbfm.supersonic_line(a, *SEARCH_HZ, FLOOR_REACH_HZ, BESIDE_HZ)
 
 
 class WirelessMicVerifier(Verifier):
@@ -121,32 +109,14 @@ class WirelessMicVerifier(Verifier):
         return self._many(iq[None, :], fs, [fc])[0]
 
     def _many(self, X, fs, fcs):
-        a = wbfm.wbfm_rows(X, fs)
-        lines = wbfm.supersonic_line(a, *SEARCH_HZ, FLOOR_REACH_HZ, BESIDE_HZ)
+        a, lines = search(X, fs)
         return [self._result(a, b, lines[b], fc) for b, fc in enumerate(fcs)]
 
     def _result(self, a, b, line, fc):
         if line is None:
             return self.result(None, evidence="no spectrum above the programme", events=[], search={"n": 1})
         m = measure(a, b, line)
-        return window_result(self, a, b, line, fc, m, f"tone {line.freq:.1f} Hz ({m['tone_system']})", m["tone_deviation_hz"])
-
-
-def window_result(ver, a, b, line, fc, m, what: str, dev: float):
-    """The VerifyResult of one row from its measurements (`log10_p`, `fails`): one window event over the band measured."""
-    size = {"n": line.n_bins}
-    fails, lp = m.pop("fails"), m.pop("log10_p")
-    lo, hi = (float(x) for x in a.band[b])
-    meas = {"carrier_offset_hz": round(float(a.carrier[b])), "occupied_hz": round(hi - lo), "deviation_p99_hz": round(float(a.p99[b])), "envelope": round(float(a.kurt[b]), 2),
-            "cnr_db": round(a.cnr_db(b), 1), "line_db": round(10 * math.log10(max(line.ratio, 1e-12)), 1), "bins": line.n_bins, **m}
-    text = f"{what} {meas['line_db']:.0f} dB over the noise, deviation {dev / 1e3:.1f} kHz, carrier {a.carrier[b] / 1e3:+.1f} kHz, {(hi - lo) / 1e3:.0f} kHz wide"
-    if lp > VERIFY_MAX_LOG10_PFA:
-        return ver.result(None, evidence=f"no line above the noise ({text})", measurements=meas, events=[], search=size)
-    if fails:
-        return ver.result(None, evidence="refused: " + "; ".join(fails) + f" ({text})", measurements=meas, events=[], search=size)
-    ev = [Event(0.0, (a.n + 1) / a.fs, fc + lo, fc + hi, kind="window", window=True, log10_p=lp)]
-    pfa = ver.bound_events(ev, size)
-    return ver.result(pfa, score=-pfa, evidence=text + f", log10 Pfa {pfa:.1f}; no check exists", measurements=meas, handoff={"carrier_offset_hz": meas["carrier_offset_hz"]}, events=ev, search=size)
+        return wbfm.window_result(self, VERIFY_MAX_LOG10_PFA, a, b, line, fc, m, f"tone {line.freq:.1f} Hz ({m['tone_system']})", m["tone_deviation_hz"])
 
 
 VERIFIER = WirelessMicVerifier()

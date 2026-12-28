@@ -9,7 +9,10 @@ import numpy as np
 from scipy import signal as sps
 
 from ._base import Synth
-from .wireless_mic_uhf import fm
+
+
+def fm(f: np.ndarray, fs: float, rng) -> np.ndarray:
+    return np.exp(1j * (2 * np.pi * np.cumsum(f) / fs + rng.uniform(0, 2 * np.pi))).astype(np.complex64)
 
 
 def music(rng, fs: float, n: int) -> np.ndarray:
