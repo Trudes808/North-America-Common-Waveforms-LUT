@@ -95,8 +95,7 @@ cut off before its end stays verified.
 3. The pinned synthetic set: the three `synth_marine_vhf_*` rows of `lut_synthetic_rows_ladder.csv` gain the attempt named above. `synth_more` was left out of the record so that no capture is added unasked.
 4. The stored 491.52 MSps look `x410/x410_atsc_tv_vhf_high_4.24-495.76MHz` (0.137 s analysed in one pass, 1 s in file mode), not run.
 5. The generated tables (`US_WAVEFORM_MAP.md`, `UNVERIFIED.md`) after the change of the catalogue record.
-6. The live loop has no search of its own for this channel: a call is tried only where the detector's track asks for it. Not tested live.
-7. `tools/wideband_looks run` does not hand `--min-rate` to its child process, so every look below 50 MSps fails under `run`; `one` works. Not changed here.
+6. The live loop's search (section 9) on the device and on a real stream.
 
 Not read: the position expansion that may follow a distress alert (M.821), and MF/HF calls (`mf_hf_dsc`: the same characters at 100 bit/s, below 20 MHz for the most part).
 
@@ -110,3 +109,41 @@ One call confirmed on air, with an error-check character that holds, proves the 
 | the same place | the same look | the same | `ais` confirmed in the same records shows that the receiver hears ships |
 
 Records of 1 s cut half of all calls: 2 s or more, one after the other without a gap. What would count against the verifier: a carrier on channel 70, 10 dB or more above the noise and 0.4 to 0.6 s long, that does not verify.
+
+## 9. Added the same evening: the live loop
+
+**A box over channel 70, of any width, now asks for the channel, and the search waits 0.55 s, until a call that has just begun is over.** It then reads the last second. The usual rule, a channel is searched
+where boxes cover it for a fifth of the last two seconds, hardly ever holds for a call of half a second. A box that stays has the channel searched every half second or so, 1 s of it at a time, until a call
+is confirmed. Every look pays for the ones before it.
+
+On twelve synthetic streams at 8 MSps (one to three calls at different times, under a box 50 kHz, 500 kHz or 1.2 MHz wide), on NumPy:
+
+| | before | after |
+|---|---|---|
+| confirmed | 0 of 12 | 12 of 12 |
+| verified only | 8 | 0 |
+| neither | 4 | 0 |
+
+Under the wide boxes the call has its own entry in the ledger; the box itself keeps `signal` in most cases, since the call fills little of it.
+`FIXED` in `live_emitters.py` takes further waveforms of the kind by name, from `emitters.PULSED`.
+
+## 10. Added the same evening: the two-tone reader on two other waveforms
+
+Measured in scratch on their own test transmitters, 40 cases a step; neither waveform was changed. Verified / confirmed of 40:
+
+| `aprs_ax25_1200`, SNR in 12.5 kHz | 10 dB | 9 | 8 | 7 | 6 | 5 | 4 |
+|---|---|---|---|---|---|---|---|
+| as it is | 40 / 39 | 40 / 31 | 39 / 16 | 39 / 3 | 30 / 0 | 19 / 0 | 2 / 0 |
+| five bits at a time, levels evened as measured | 40 / 39 | 40 / 38 | 40 / 33 | 40 / 25 | 40 / 14 | 40 / 2 | 9 / 0 |
+| five bits at a time, tones weighted by 1 / f | 40 / 39 | 40 / 38 | 40 / 31 | 40 / 23 | 40 / 9 | 40 / 1 | 9 / 0 |
+
+**The gain is 1.0 dB at 90 % confirmed and 1.7 dB at 50 %, about 1.8 dB at 90 % verified: under the 2 dB set for a change, so nothing was changed.** The figures are read between steps of 1 dB. Tones 1000 Hz apart
+overlap by 0.19 only, against 0.41 on channel 70, so a single bit says more there to begin with.
+
+| `eas_same_afsk`, SNR in 10 kHz | 6 dB | 3 | 1 | -1 |
+|---|---|---|---|---|
+| as it is | 40 / 36 | 20 / 10 | 1 / 0 | 0 / 0 |
+| five bits at a time, levels evened as measured | 40 / 36 | 20 / 11 | 2 / 0 | 0 / 0 |
+
+**No gain: the bits are not what limits it.** The burst finder is. Of 60 header bursts it finds 53 whole at 6 dB, 10 at 3 dB and none at 1 dB; at 3 dB it misses 26 altogether. Its threshold on the tones' share of the
+audio (`same.find_bursts`) is the place to look for sensitivity.
