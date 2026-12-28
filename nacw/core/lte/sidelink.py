@@ -531,13 +531,18 @@ def modulation_order(mcs: int) -> int:
 
 
 def pools(blocks: list) -> list:
-    """The (sub-channels, resource blocks of one) pools every control block fits: blocks = [(32 bits, shared channel's resource blocks or 0)]."""
+    """The (sub-channels, resource blocks of one) pools every control block fits: blocks = [(32 bits, shared channel's resource blocks or 0, first resource block, from any origin)]. In a
+    pool with adjacent resource blocks a control block begins a sub-channel (TS 36.213 14.2.4), so any two lie a whole number of sub-channels apart, fewer than there are, and an allocation
+    does not reach past the last one."""
     out = []
+    first = min((p for _, _, p in blocks), default=0)
     for n in N_SUBCH:
-        fs = [sci_fields(a, n) for a, _ in blocks]
+        fs = [sci_fields(a, n) for a, _, _ in blocks]
         if any(x is None for x in fs):
             continue
         for size in SUBCH_RB:
-            if n * size <= 100 and all(w == 0 or largest_width(x["length"] * size - 2) == w for x, (_, w) in zip(fs, blocks)) and any(w for _, w in blocks):
+            at = [(p - first) / size for _, _, p in blocks]
+            if (n * size <= 100 and any(w for _, w, _ in blocks) and all(w == 0 or largest_width(x["length"] * size - 2) == w for x, (_, w, _) in zip(fs, blocks))
+                    and all(abs(q - round(q)) < 0.1 and round(q) + x["length"] <= n for q, x in zip(at, fs))):
                 out.append((n, size))
     return out

@@ -234,3 +234,13 @@ def test_signals_of_instruments_and_a_chipset(name):
     assert pool is None or {"subchannels": pool[0], "subchannel_rb": pool[1]} in f["pools"]
     assert mcs is None or f["mcs"] == {mcs: n_ctl}
     assert not n_bch or f["channel_rb"] == n_rb
+
+
+def test_the_places_of_the_blocks_narrow_the_pool():
+    """One block of two sub-channels of 10 fits several pools; a second one 30 resource blocks above leaves those whose sub-channels have places for both."""
+    rng = np.random.default_rng(2)
+    a, b = sy.sci(rng, 5, 2, 0, 4), sy.sci(rng, 5, 1, 3, 7)
+    one = S.pools([(a, 18, 0.0)])
+    two = S.pools([(a, 18, 0.0), (b, 8, 30.01)])
+    assert (5, 10) in two and set(two) < set(one)
+    assert all((30 / q) % 1 == 0 and 30 / q < n for n, q in two)

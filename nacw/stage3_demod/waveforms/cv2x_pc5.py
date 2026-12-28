@@ -39,7 +39,7 @@ def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = Non
         bits, crc = r
         if f.kind == "control":
             w, _ = S.shared_width(fe, f, crc)
-            blocks.append((bits, w))
+            blocks.append((bits, w, S.place_hz(fe, f)[0] / 180e3))
             if w:
                 f.rb = 2 + w
             rb.append(w)
@@ -59,7 +59,7 @@ def demod_band(iq, fs: float, fc: float, band: float, handoff: dict | None = Non
         d.fields["shared_channel_matches"] = sum(1 for w in rb if w)
         d.fields["pools"] = [{"subchannels": n, "subchannel_rb": q} for n, q in pools]
         if pools:
-            mcs = [Counter(S.sci_fields(a, n)["mcs"] for a, _ in blocks) for n in sorted({n for n, _ in pools})]
+            mcs = [Counter(S.sci_fields(a, n)["mcs"] for a, _, _ in blocks) for n in sorted({n for n, _ in pools})]
             if all(m == mcs[0] for m in mcs):                                   # (the place of the field depends on the number of sub-channels)
                 d.fields["mcs"] = dict(sorted(mcs[0].items()))
                 d.fields["modulation"] = sorted({MODULATION[S.modulation_order(m)] for m in mcs[0]})
