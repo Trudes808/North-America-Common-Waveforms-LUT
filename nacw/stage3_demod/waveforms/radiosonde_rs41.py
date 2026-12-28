@@ -26,7 +26,7 @@ from ...stage2_verify.waveforms import radiosonde_rs41 as s2
 from ..base import Demodulator, usable_handoff
 
 WAVEFORM_ID = s2.WAVEFORM_ID
-HALF_HZ = 5.0e3                            # about the frame's own carrier
+HALF_HZ = 4.0e3                            # about the frame's own carrier
 CLOCKS = np.arange(-4, 5) * 25e-6          # clock errors looked at, by the size of the soft bits alone: no check is tried for it
 
 

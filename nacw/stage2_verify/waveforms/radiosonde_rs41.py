@@ -30,19 +30,31 @@ from ..base import LOG10_2, Verifier, log10_ball
 
 WAVEFORM_ID = "radiosonde_rs41"
 
-BAUD, HALF_HZ = fr.BAUD, 6.5e3
+BAUD, HALF_HZ = fr.BAUD, 5.5e3
 BITS, MAX_ERR = 64, 6
 PLACES = {0: "header", **{fr.FILLER_AT + k: "filler" for k in (0, 6, 13)}}       # first octet of each word
+PLAIN = (fr.FILLER_AT, fr.FILLER_AT + 13)                                         # these two hold the length 17 or its check: only a plain frame has them
 WORDS = np.array([fr.line_bits(fr.whiten((fr.HEADER if p == 0 else fr.FILLER[p - fr.FILLER_AT:])[:8], p)) for p in PLACES], dtype=np.uint8)
 LINES = 2.0 * WORDS - 1.0                                                        # a 1 is the higher frequency
 RHO_MIN = 0.55
 UNIT_HZ = (1100.0, 3400.0)
+WHITE = 8 * len(fr.MASK)
 LEAD_BITS = 320                                                                  # alternating bits before the header (one source)
 OCCUPIED_HZ = 10e3
 
 
 def word_log10_p(e: int) -> float:
     return log10_ball(BITS, e) - BITS * LOG10_2 + math.log10(MAX_ERR + 1)
+
+
+def _one_frame(have: float, bit: float, p: int) -> bool:
+    """Whether a word that puts a frame's start at `bit` belongs to the frame that starts at `have`. Whitening comes back every 64 octets, so that a long filler (518 octets) holds the zeros'
+    words again and again: such a hit says where the whitening is and not which 64 octets of the frame these are."""
+    d = bit - have
+    if p == 0:
+        return abs(d) < 2.0
+    k = round(d / WHITE)
+    return abs(d - k * WHITE) < 2.0 and abs(k) * WHITE < 8 * fr.LONG
 
 
 def search(X, fs: float) -> tuple:
@@ -58,21 +70,22 @@ def search(X, fs: float) -> tuple:
         v = fm_sync.read(b, h.row, h.sample, h.dc, h.unit, 0, BITS)
         err = to_host(((v > 0) != xp_of(v).asarray(w > 0)).sum(axis=1))
         got += [(int(e), -float(q), int(r), float(s) / b.sps - 8 * p, p, float(d), float(u)) for e, q, r, s, d, u in zip(err, np.round(h.rho, 5), h.row, h.sample, h.dc, h.unit) if e <= MAX_ERR]
-    for e, _, r, bit, p, dc, unit in sorted(got):
-        same = next((q for q in out[r] if abs(q["bit"] - bit) < 2.0), None)
+    for e, _, r, bit, p, dc, unit in sorted(got, key=lambda g: (g[4] > 0, *g)):
+        same = next((q for q in out[r] if _one_frame(q["bit"], bit, p)), None)
         if same is None:
-            out[r].append({"bit": bit, "dc": dc, "unit": unit, "err": e, "words": {p}, "n": fr.SHORT, "typed": p > 0})
+            out[r].append({"bit": bit, "dc": dc, "unit": unit, "err": e, "words": {p}, "n": fr.SHORT, "typed": p in PLAIN})
         else:
             same["words"].add(p)
-            same["typed"] |= p > 0
+            same["typed"] |= p in PLAIN and abs(same["bit"] - bit) < 2.0
     ask = [(r, q) for r, qs in enumerate(out) for q in qs if not q["typed"]]
     if ask:                                                                       # the frame's length, from its own octet
-        t = to_host(fm_sync.read(b, [r for r, _ in ask], np.array([q["bit"] * b.sps for _, q in ask]), [q["dc"] for _, q in ask], [q["unit"] for _, q in ask], 8 * fr.DATA, 8))
+        t = to_host(fm_sync.read(b, [r for r, _ in ask], np.array([round(q["bit"] * b.sps) for _, q in ask], dtype=np.int64), [q["dc"] for _, q in ask], [q["unit"] for _, q in ask], 8 * fr.DATA, 8))
         want = np.array([fr.line_bits(fr.whiten(bytes([fr.TYPES[n]]), fr.DATA)) for n in (fr.SHORT, fr.LONG)])
         for (_, q), v in zip(ask, t):
             if np.isfinite(v).all():
                 wrong = ((v > 0) != want).sum(axis=1)
-                q.update(n=(fr.SHORT, fr.LONG)[int(wrong[1] < wrong[0])], typed=True)
+                if wrong.min() <= 1:
+                    q.update(n=(fr.SHORT, fr.LONG)[int(wrong[1] < wrong[0])], typed=True)
     for qs in out:
         qs.sort(key=lambda q: q["bit"])
     return out, places, b
