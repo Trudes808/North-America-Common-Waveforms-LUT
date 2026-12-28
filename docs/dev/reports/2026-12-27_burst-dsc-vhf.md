@@ -72,6 +72,8 @@ cut off before its end stays verified.
 - **A synthetic look** at 50 MSps, centred 11.5 MHz above channel 70, with a call, a voice channel and AIS: the call is confirmed at its channel and named `Marine_VHF/DSC`; AIS is confirmed; nothing else takes the name.
 - **Channel 70 is searched as one fixed channel** wherever a detector box covers it, over the whole recording: half a second now and then never covers a channel for long.
 - **Marine voice** keeps its label and confidence (three synthetic captures, before and after). Its list of attempts gains `vhf_dsc_ch70:candidate` in front.
+- **Suites run on NumPy**: `test_stage_rows`, `test_stage_fallbacks`, `test_own_evidence`, `test_registry`, `test_library`, `test_annotations` and the id's own file, 212 passed, 3 skipped; `test_emitters`,
+  `test_box_labels`, `test_wave3e_scene`, 65 passed; this id's cases of the narrow-band rows, tight boxes, transmitter and round-trip files passed.
 - **A stored look**: `sweep/n320_lmr_vhf_high_149.5-174.5MHz` (25 MSps, 1.0 s). No carrier is keyed on channel 70. File mode: 10 boxes, none verified, as this waveform or any other.
 
 ## 6. Sources
