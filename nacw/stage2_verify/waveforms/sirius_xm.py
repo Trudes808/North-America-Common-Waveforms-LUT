@@ -22,6 +22,16 @@ WAVEFORM_ID = "sirius_xm"
 PLAN = sdars.SATELLITE
 
 
+def search(x, fs: float, f) -> list[dict]:
+    """Every row of (B, N) at the numerology f: the better of the repeated training sequence and the symbol-rate line, the choice paid for."""
+    out = []
+    for r, s in zip(sdars.search(x, fs, f), sdars.line(x, fs, f)):
+        how = "training sequence" if r["log10_p"] <= s["log10_p"] else "symbol-rate line"
+        out.append({**r, "log10_p": min(0.0, min(r["log10_p"], s["log10_p"]) + math.log10(2)), "how": how, "rate_offset_hz": round(s.get("offset_hz", 0.0), 1),
+                    "log10_line": round(s["log10_p"], 1), "log10_training": round(r["log10_p"], 1)})
+    return out
+
+
 class SiriusXmVerifier(sdars.PlanRows, Verifier):
     """Training sequence or symbol rate of the satellites' QPSK carriers."""
 
@@ -51,12 +61,7 @@ class SiriusXmVerifier(sdars.PlanRows, Verifier):
     what = "training sequence"
 
     def look(self, x, fs, f):
-        out = []
-        for r, s in zip(sdars.search(x, fs, f), sdars.line(x, fs, f)):
-            how = "training sequence" if r["log10_p"] <= s["log10_p"] else "symbol-rate line"
-            out.append({**r, "log10_p": min(0.0, min(r["log10_p"], s["log10_p"]) + math.log10(2)), "how": how, "rate_offset_hz": round(s.get("offset_hz", 0.0), 1),
-                        "log10_line": round(s["log10_p"], 1), "log10_training": round(r["log10_p"], 1)})
-        return out
+        return search(x, fs, f)
 
 
 VERIFIER = SiriusXmVerifier()

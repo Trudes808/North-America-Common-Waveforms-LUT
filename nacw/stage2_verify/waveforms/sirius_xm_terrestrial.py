@@ -20,6 +20,11 @@ WAVEFORM_ID = "sirius_xm_terrestrial"
 PLAN = sdars.TERRESTRIAL
 
 
+def search(x, fs: float, f) -> list[dict]:
+    """The cyclic prefix of every row of (B, N) at the numerology f (core.sdars.search); the demodulator calls it when no verifier ran."""
+    return sdars.search(x, fs, f)
+
+
 class SiriusXmTerrestrialVerifier(sdars.PlanRows, Verifier):
     """Cyclic prefix of the repeaters' multicarrier signals."""
 
@@ -45,6 +50,9 @@ class SiriusXmTerrestrialVerifier(sdars.PlanRows, Verifier):
     row_bytes_factor = 60.0
     plan = PLAN
     what = "cyclic prefix"
+
+    def look(self, x, fs, f):
+        return search(x, fs, f)
 
 
 VERIFIER = SiriusXmTerrestrialVerifier()
