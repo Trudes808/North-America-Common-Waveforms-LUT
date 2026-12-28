@@ -225,6 +225,7 @@ HARD_FAST += [("atsc3_tv", "keyed train", 10.0, (107,)), ("atsc3_tv", "keyed tra
               ("sirius_xm_terrestrial", "repeated band noise", 25.0, (145, 198)),
               ("sirius_xm", "repeated band noise", 10.0, (36,)), ("sirius_xm", "frame without gaps", 25.0, (11, 133)), ("sirius_xm", "repeated band noise", 25.0, (77, 118)),
               ("nr_ul", "keyed train", 10.0, (103, 130)), ("nr_ul", "frame without gaps", 10.0, (78, 126, 163)),
+              *[(w, "periodic noise", 10.0, k) for w, k in (('cv2x_pc5', (17, 99, 129, 157)), ('atsc3_tv', (47, 65, 194)), ('sirius_xm_terrestrial', (13, 21, 33)))],      # (one of cv2x_pc5's confirmed)
               ("noaa_weather_radio", "frame without gaps", 10.0, (0, 10, 38)), ("noaa_weather_radio", "stepped carrier", 10.0, (2, 19, 22)), ("noaa_weather_radio", "stepped carrier", 25.0, (94,)), ("noaa_weather_radio", "repeated band noise", 25.0, (26, 52, 67))]
 # (target, source waveform, seeds): the family of each wave-3C waveform. DMR verified on NXDN control channels in 21 of 400 records (their post field and sync word are 5 bits
 # from MS_data), P25 phase 1 in 5 of 400 (one sync-like stretch of the noise beside the signal)
