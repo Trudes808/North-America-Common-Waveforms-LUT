@@ -154,7 +154,7 @@ Each id's own test file has a case for equal copies (not confirmed) and one for 
 `_eht`, `_ht` (equal PPDUs), `test_wf_dect` (three equal A-fields), and the formulas of `test_joint_g1`, `_g2`, `_g3` and `test_wf_pocsag`.
 
 Slow negative and box-negative cases (NumPy, the changed id as the target, every other transmitter and hard source): `itron_ert` 135 passed; `dect`, `pocsag`, `dmr` 347 passed; `hd_radio_fm` 77 passed;
-WIFI_NEG
+the four Wi-Fi ids: stopped by the clock after 89 of about 300 cases, 0 failed (the rest is owed).
 
 Pinned files that move (not re-pinned):
 - `tests/data/decode_ladder.json`: 9 cases, bits only, no level: `dect` at 10, 15, 20, 30 dB (138.9, 517.6, 605.5, 507.4 to 59.9, 209.2, 339.1, 311.1, and the count tried), `pocsag` at the same four (528 to 532, now 131 to 186), `dmr` at
