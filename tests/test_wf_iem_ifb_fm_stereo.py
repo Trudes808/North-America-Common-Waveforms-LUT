@@ -43,10 +43,10 @@ def test_a_monitor_verifies_off_the_box_s_centre_and_never_more(offset):
 
 
 def test_the_subcarrier_is_in_the_bound():
-    """The pilot's place and level alone are not enough at 20 dB and 0.1 s, and a mono mix has nothing else (what chance gives it is counted); the difference signal verifies the same look."""
+    """The pilot's place and level alone are not enough at 20 dB and 0.1 s, and a mono mix has nothing else; the difference signal verifies the same look."""
     mono, wide = (V.verify(emission(case(monitor(np.random.default_rng(4), FS, 0.1, width=w)))) for w in (0.0, 0.8))
-    alone = [v.measurements["log10_p_line"] - v.measurements["log10_p_subcarrier"] for v in (mono, wide)]
-    assert all(-4 < x < -3 for x in alone) and mono.measurements["log10_p_subcarrier"] > -1.5 and wide.verified and wide.measurements["log10_p_subcarrier"] < -5, (mono.evidence, wide.evidence)
+    alone = wide.measurements["log10_p_line"] - wide.measurements["log10_p_subcarrier"]
+    assert not mono.verified and -4 < mono.log10_pfa < -3 and -4 < alone < -3 and wide.verified and wide.measurements["log10_p_subcarrier"] < -5, (mono.evidence, wide.evidence)
     assert wide.log10_pfa == pytest.approx(max(wide.measurements["log10_p_noise"], wide.measurements["log10_p_line"]), abs=0.01)
 
 

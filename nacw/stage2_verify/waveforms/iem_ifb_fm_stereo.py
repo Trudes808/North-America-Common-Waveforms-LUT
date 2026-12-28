@@ -5,7 +5,7 @@ The bound is the worse of two figures.
   * NOISE: the strongest bin within 19 kHz +- 6 Hz (and what the window resolves) against the noise within 2.5 kHz of it: P <= n (1 + r / m)^-m, floored at 10^-12.
   * A LINE OF ANOTHER ORIGIN: its place in the guard band (2 Hz and three standard deviations of the reading, on either side, of 5 kHz) times its level (2.5 to 5.8 kHz among those the look would have
     shown), 10^-3.0 to 10^-3.9 together at 22 ms, times what a line does not have: THE DIFFERENCE SIGNAL, two sidebands about twice the pilot that mirror each other with the phase the pilot sets
-    (wbfm.locked_subcarrier): exp(-C^2 / K). A wide mix is worth 10^-8 at 22 ms and 20 dB. A mono mix has the pilot alone, is reported and stays a candidate in all but the strongest looks.
+    (wbfm.locked_subcarrier): exp(-C^2 / K). It counts from 10^-1 on. A wide mix is worth 10^-8 at 22 ms and 20 dB. A mono mix has the pilot alone, is reported and stays a candidate in all but the strongest looks.
   * conditions, counted for nothing: constant envelope, on all the time; the only line from 16.5 to 21.5 kHz (another a quarter as strong excludes it: the guard band of the multiplex holds nothing
     else); the 99th percentile of the whole deviation at most 80 kHz.
 
@@ -35,6 +35,7 @@ PILOT_HZ, SEARCH_HALF_HZ = 19e3, 6.0
 TOL_HZ = 2.0                            # 47 CFR 73.322(a)(3); a monitor's sheet says 1 Hz
 BESIDE_HZ = (16.5e3, 21.5e3)
 FLOOR_REACH_HZ = 2.5e3
+PAIR_MIN = -1.0                         # log10: a lock that chance gives one carrier in ten counts for nothing
 LEVEL_HZ = (2.5e3, 5.8e3)              # monitors: 5 kHz; from the upper end on it is a broadcast station's pilot (8 to 10 % of 75 kHz: 6.0 to 7.5 kHz)
 BROADCAST_HZ = (87e6, 109e6)
 
@@ -105,7 +106,7 @@ class IemVerifier(Verifier):
         pair, cosine, _ = diff or (0.0, 0.0, 0)
         chance = 2 * tol / (BESIDE_HZ[1] - BESIDE_HZ[0]) * line.level_share(*LEVEL_HZ)
         m = {"pilot_offset_hz": round(float(line.freq - PILOT_HZ), 2), "pilot_deviation_hz": round(line.amp), "subcarrier_lock": round(cosine, 2), "log10_p_subcarrier": round(pair, 1),
-             "log10_p_noise": max(wbfm.LOG10_FLOOR, line.log10_p()), "log10_p_line": min(0.0, math.log10(max(chance, 1e-12)) + pair), "fails": fails}
+             "log10_p_noise": max(wbfm.LOG10_FLOOR, line.log10_p()), "log10_p_line": min(0.0, math.log10(max(chance, 1e-12)) + (pair if pair <= PAIR_MIN else 0.0)), "fails": fails}
         return wbfm.window_result(self, VERIFY_MAX_LOG10_PFA, a, b, line, fc, m, f"pilot {line.freq:.1f} Hz", line.amp)
 
 
