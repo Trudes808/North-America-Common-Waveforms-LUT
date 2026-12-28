@@ -153,3 +153,22 @@ def test_the_channel_search_of_file_mode(tmp_path):
     got = [e for e in found if e.waveform == WID]
     assert sorted(e.fc for e in got) == [s2.CHANNELS_HZ[i] for i in (3, 4, 20)] and all(e.level == Level.CONFIRMED and e.bits >= 24 and e.label == "ISM_900MHz_device" for e in got)
     assert len(found) == len(got)
+    # a detector box on the first message alone: the ladder itself names it
+    cap = capture(p, fc, [(want[0] - 60e3, want[0] + 60e3)], 0.3)
+    cap["regions"] = cap["regions"][1:2]
+    _, rows, _ = classify(cap, load_library(), emitters=False)
+    assert rows[0]["level"] == "confirmed" and rows[0]["entry"] == "ism_900_generic" and "R900" in str(rows[0]["estimate"]), rows[0]
+
+
+def test_rows_searched_together_are_the_rows_alone():
+    """The search takes many rows at once (the device path): each has the result it has alone."""
+    from nacw.core.dsp.fsk import fsk_front_end
+    fes = [fsk_front_end(_case([sy.message_text(_data(40 + k + i)) for i in range(k)] or ["0" * 232], 12.0).iq, 400e3, **s2.FRONT) for k in range(4)]
+    e = np.zeros((4, max(f.n for f in fes)), dtype=np.float32)
+    for r, f in enumerate(fes):
+        e[r, : f.n] = f.f
+    many, n = s2.search(e, [f.n for f in fes], [f.start for f in fes], [f.end for f in fes])
+    assert [len(h) for h in many] == [0, 1, 2, 3]
+    for r, f in enumerate(fes):
+        (one,), m = s2.search(f.f[None, :], [f.n], [f.start], [f.end])
+        assert m[0] == n[r] and [h["sample"] for h in one] == [h["sample"] for h in many[r]] and all((a["digits"] == b["digits"]).all() for a, b in zip(one, many[r]))
