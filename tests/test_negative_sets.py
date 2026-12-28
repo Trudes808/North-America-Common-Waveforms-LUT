@@ -320,6 +320,15 @@ FAMILY_FAST += [("noaa_weather_radio", "edacs_control", tuple(range(8))),      #
 # formats' own frames must verify)
 HALF_CLOCK_PAIRS = [p for w in ("cv2x_pc5", "wifi_ofdm_5mhz") for p in ((w, "dsrc_80211p"), ("dsrc_80211p", w))]
 FAMILY_FAST += [(t, s, tuple(range(6))) for t, s in HALF_CLOCK_PAIRS]
+# the ids the audit of 2026-12-28 found in no pair (finding 10), each beside its nearest neighbour in the library, both ways where the neighbour's frames are not the id's by construction (frames of drone_wifi_link, of
+# remote_id_* and of wfb_broadcast_video are Wi-Fi's and Bluetooth's own); dsrc_80211p has its pairs above
+FAMILY_FAST += [("iridium", "p25_phase2_tdma_outbound", (0, 1, 2)), ("p25_phase2_tdma_outbound", "iridium", (0, 1, 2)),      # differential QPSK in short bursts of a TDMA frame
+                ("wireless_mic_uhf", "iem_ifb_fm_stereo", (0, 1, 2)), ("iem_ifb_fm_stereo", "wireless_mic_uhf", (0, 1, 2)),      # the two wide FM carriers of 470 to 608 MHz: tone or pilot
+                ("wifi_halow_80211ah", "zwave_lr_912", (0, 1, 2)), ("zwave_lr_912", "wifi_halow_80211ah", (0, 1, 2)), ("wifi_halow_80211ah", "wifi_ofdm_5mhz", (0, 1, 2)), ("wifi_ofdm_5mhz", "wifi_halow_80211ah", (0, 1, 2)),
+                ("public_safety_4940", "wifi_ofdm_80211ag", (0, 1, 2)), ("wifi_ofdm_80211ag", "public_safety_4940", (0, 1, 2)), ("public_safety_4940", "wifi_ofdm_5mhz", (0, 1, 2)),      # the same PHY at other clocks
+                ("drone_wifi_link", "wifi_ofdm_80211ag", (0, 1, 2)), ("drone_wifi_link", "remote_id_wifi", (0, 1, 2)), ("remote_id_wifi", "wifi_ofdm_80211ag", (0, 1, 2)), ("remote_id_wifi", "drone_wifi_link", (0, 1, 2)),
+                ("remote_id_astm_f3411", "bluetooth_le", (0, 1, 2)), ("wfb_broadcast_video", "wifi_ht_80211n", (0, 1, 2)),
+                ("analog_video_fpv", "dji_ocusync_link", (0, 1, 2)), ("dji_ocusync_link", "analog_video_fpv", (0, 1, 2))]
 FAMILY_WEAK = [(t, s, 10.0, tuple(range(6))) for t, s in HALF_CLOCK_PAIRS]
 HARD_TRIALS = {10.0: 3, 30.0: 3}
 
