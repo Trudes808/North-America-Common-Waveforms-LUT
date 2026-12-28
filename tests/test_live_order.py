@@ -18,6 +18,7 @@ from nacw.integrations.argus.messages import SnippetBatchMessage
 from nacw.integrations.argus.stream import SnippetStream
 from nacw.pipeline.ledger import Params
 from nacw.pipeline.scheduler import Detection, LiveClassifier, LiveConfig, WindowSource
+from tests._clock import Clock
 from tests._argus import cut_frames, noise, snip
 from tests.test_live_scenario import BIN, FC, FS, band_a
 
@@ -43,7 +44,8 @@ def same(x, y, backend: str) -> bool:
 
 
 def play(library, frames, extra: str = ""):
-    """The loop on the frames; with `extra`, after each of them one more waveform is looked for, on a channel nobody sends on, over all the time there is."""
+    """The loop on the frames, and on after the last one until its work is done: how much of it a budget in seconds pays for is the machine's affair (a loop behind its budget has
+    labelled less so far, whatever is in the library), what it finds is not. `lp.behind`: it was in debt when the frames ended. With `extra`, after each of them one more waveform is looked for, on a channel nobody sends on, over all the time there is."""
     lp = StreamLoop(library, config=LiveConfig(split_wide=False, max_credit_s=1e6), center_hz=FC)
     for f, ss in frames.items():
         lp.feed(SnippetBatchMessage(ss, f))
@@ -52,7 +54,11 @@ def play(library, frames, extra: str = ""):
             v = registry.verifier(extra).verify(Emission(source=WindowSource(st, 0.0, st.newest / FS), f_lo=FC + 5e6, f_hi=FC + 5.02e6))
             assert not v.verified
         lp.work(3.0)
-    return lp, next(iter(lp.tuned.values())).src
+    lp.behind = lp.live.credit <= 0
+    for _ in range(100):
+        if not lp.live.step(1e6)["items"]:
+            return lp, next(iter(lp.tuned.values())).src
+    raise AssertionError("the backlog does not end")
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
@@ -222,26 +228,69 @@ def crowd():
     return x, sorted(rows, key=lambda r: r[2])
 
 
+def said_of(library, frames, drop=()):
+    """The entries at verified or better and what every box is called, with the waveforms `drop` taken out of every record; and whether the
+    loop was behind its budget when the frames ended."""
+    import copy
+    lib = copy.deepcopy(library)
+    for e in lib["entries"]:
+        for k in ("waveforms", "coexist"):
+            if e.get(k):
+                e[k] = [w for w in e[k] if w not in drop]
+    lp, _ = play(lib, frames)
+    lp.changes()
+    return ([(v.waveform_id, v.level, v.channel) for v in sorted(lp.live.ledger.entries.values(), key=lambda v: (v.waveform_id, v.fc)) if v.level >= Level.VERIFIED],
+            [(y.label, y.level, y.basis, y.waveform, y.contains) if y.level in ("verified", "confirmed") else (y.contains,) for y in lp.labels.values()]), lp.behind
+
+
 @pytest.mark.parametrize("mode", ["frequency", "time_only"])
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_a_name_does_not_depend_on_waveforms_found_nowhere(library, crowd, backend, mode, monkeypatch):
     """One absent waveform, and all of them, taken out of every record: the boxes named at verified or better, their levels, bases and contents stay, and so do the entries."""
-    import copy
     monkeypatch.setenv("NACW_BACKEND", backend)
     x, rows = crowd
     fr = cut_frames(x, FS, FC, rows, mode)
-
-    def said(drop):
-        lib = copy.deepcopy(library)
-        for e in lib["entries"]:
-            for k in ("waveforms", "coexist"):
-                if e.get(k):
-                    e[k] = [w for w in e[k] if w not in drop]
-        lp, _ = play(lib, fr)
-        lp.changes()
-        return ([(v.waveform_id, v.level, v.channel) for v in sorted(lp.live.ledger.entries.values(), key=lambda v: (v.waveform_id, v.fc)) if v.level >= Level.VERIFIED],
-                [(y.label, y.level, y.basis, y.waveform, y.contains) if y.level in ("verified", "confirmed") else (y.contains,) for y in lp.labels.values()])
-    ref = said(())
+    ref, _ = said_of(library, fr)
     assert {e[0] for e in ref[0]} >= {"bluetooth_le", "ieee802154_oqpsk"} and not {e[0] for e in ref[0]} & set(ABSENT)
     assert sum(len(y) > 1 for y in ref[1]) > 30 and any("|" in y[0] for y in ref[1] if len(y) > 1)
-    assert said(ABSENT[:1]) == ref and said(ABSENT) == ref
+    assert said_of(library, fr, ABSENT[:1])[0] == ref and said_of(library, fr, ABSENT)[0] == ref
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_a_name_does_not_depend_on_how_busy_the_machine_is(library, crowd, backend, monkeypatch):
+    """The same frames on a machine that keeps up and on two that fall behind: the searches come frames late, and in between waveforms that are nowhere are searched for or
+    not. The names are the same. (Before 2026-12-27 a late search read later signal: LE advertising under 802.15.4 frames, verified there and never confirmed.)"""
+    import time
+    monkeypatch.setenv("NACW_BACKEND", backend)
+    x, rows = crowd
+    fr = cut_frames(x, FS, FC, rows, "frequency")
+
+    def at(step, drop=()):
+        with monkeypatch.context() as m:
+            m.setattr(time, "perf_counter", Clock(step))
+            return said_of(library, fr, drop)
+    ref, behind = at(1e-6)
+    assert not behind and ("bluetooth_le", Level.CONFIRMED) in {e[:2] for e in ref[0]}
+    for step, drop in ((0.3, ()), (0.5, ()), (0.5, ABSENT)):
+        got, behind = at(step, drop)
+        assert behind and got == ref, (step, drop)
+
+
+def test_a_late_search_reads_the_signal_it_was_due_on(library):
+    """Channel searches by the clock of the stream (Intake._sweep_window): the same window at once and any number of frames later; past the IQ horizon the first that is whole."""
+    from nacw.pipeline.intake import _key
+    live = LiveClassifier(library, config=LiveConfig(iq_horizon_s=1.0, emitters=False, guesses=False))
+    src = SimpleNamespace(rate=20e6, fc=2426e6, duration=1e3)
+    key, at_once, late = _key("bluetooth_le", 2426e6), None, []
+    for k in range(1, 61):
+        t = 0.05 * k
+        live.submit([Detection(2425e6, 2427e6, t - 0.02, 1e-3, src, 0.0, frame=k, bin_hz=2e4, row_s=1e-4, frame_s=0.05, look="x", rate=20e6, fc_cap=2426e6)], t, "x")
+        win = live._sweep_window(live._chan[key])
+        if win is not None and at_once is None:
+            at_once = win
+        if win is not None:
+            late.append((t, win))
+    assert at_once[1:3] == pytest.approx((0.0, 0.1))
+    assert all(w[1:3] == at_once[1:3] for t, w in late if t < 1.0)
+    gone = [(t, w) for t, w in late if t > 1.05]
+    assert len(gone) > 30 and all(w[1] >= t - 1.0 - 1e-9 and w[2] - w[1] == pytest.approx(0.1) and w[2] <= t for t, w in gone)

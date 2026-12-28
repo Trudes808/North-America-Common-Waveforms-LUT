@@ -43,6 +43,7 @@ from .ledger import Entry, Footprint, Params, waveform_ceiling
 from .live_emitters import BY_BAND, EMIT, Spot, spot_window
 
 EPS = 1e-9
+ASKED_MAX = 1024               # frames remembered of what asked for a channel (5 s of 21 ms frames: 240)
 
 
 @dataclass
@@ -78,8 +79,19 @@ class Channel:
     done: bool = False                                     # confirmed, or the windows are used up
     waiting: set = field(default_factory=set)              # sighted entries (and the channel's own, waiting to confirm)
     last: object = None                                    # the newest detection whose geometry admits it
+    asked: deque = field(default_factory=lambda: deque(maxlen=ASKED_MAX))       # (stream time, detection) of the boxes that asked, one per frame (_sweep_window)
     evidence: object = None                                # LE data: what its searches found so far (pipeline.accumulate)
     packets: list = field(default_factory=list)            # wide channels: (t0, t1) of the packets found, stream time
+
+
+def _note(c: Channel, d, now: float, horizon: float | None) -> None:
+    """Box `d` of the frame taken at stream time `now` admits the waveform of this channel."""
+    c.last = d
+    if c.asked and c.asked[-1][0] >= now:
+        c.asked.pop()
+    c.asked.append((now, d))
+    while horizon is not None and len(c.asked) > 1 and c.asked[0][1].end < now - horizon:       # their samples are gone
+        c.asked.popleft()
 
 
 class Intake:
@@ -94,6 +106,7 @@ class Intake:
         self.why: Counter = Counter()                      # detections by what the gate did with them, and why
         self._links: dict = {}                             # the running batch's identity-linked results
         self._spot_cost = 0.015                            # seconds per spot check of a channel entry (learned)
+        self._times: deque = deque(maxlen=ASKED_MAX)       # stream times at which frames were taken, within the IQ horizon
         self._top_sweep = 0.0                              # score of the best sweep listed last
 
     # ------------------------------------------------------------------ geometry only
@@ -233,7 +246,7 @@ class Intake:
             if held and w in EMIT:
                 continue
             c = self._channel(w, f)
-            c.last = d
+            _note(c, d, self.now, self.cfg.iq_horizon_s)
 
     def _enlist(self, e: Entry, d, s: Sighting, emit: bool = True) -> bool:
         """Place a new pending entry by geometry: sighted (True: every waveform it admits is searched for by channel, it waits
@@ -263,38 +276,72 @@ class Intake:
             c = self._channel(w, f)
             if not c.done:
                 c.waiting.add(e.eid)
-            c.last = d
+            _note(c, d, self.now, self.cfg.iq_horizon_s)
         self.stats["sighted"] += 1
         self._resolve(e)                                   # its channels were searched already, and nothing of it is there
         return True
 
     # ------------------------------------------------------------------ sweeps: which channels are due
+    def _note_time(self) -> None:
+        """The stream has got to self.now: a frame was taken, or work is asked for."""
+        if not self._times or self._times[-1] < self.now:
+            self._times.append(self.now)
+            while self.cfg.iq_horizon_s is not None and self._times[0] < self.now - self.cfg.iq_horizon_s:
+                self._times.popleft()
+
     def _sweep_window(self, c: Channel) -> tuple | None:
-        """(source, start, end, src_t0) of the next search of this channel in source time, or None when its signal is not
-        there yet (or gone). The window ends now (causal) and holds the newest box that asks for it."""
-        d = c.last
-        if d is None or d.source is None:
+        """(source, start, end, src_t0, stream time it was due) of the next search of this channel in source time, or None when its signal is not there yet (or gone).
+
+        The search is made on the signal it was due on, however late the loop gets to it: the first frame after which the back-off was over and a window was there, with the
+        newest box that had asked by then. A loop that keeps up works at that frame, so this is what it would have searched. (Until 2026-12-27 the window ended where the
+        stream had got to when the work was done. What stood before a search in the queue, a waveform that is nowhere for one, and how busy the machine was decided which
+        packets were looked at, and with them whether a channel was verified or confirmed.) Once the samples are gone (iq_horizon_s) the next frame that will do is taken.
+        A look repeated after a rest (Channel.done) has no such frame: it reads the newest signal."""
+        if c.last is None:
+            return None
+        if c.done or not c.asked:
+            return self._window_at(c, c.last, self.now)
+        self._note_time()                                  # (work may be asked for at a time no frame ended at)
+        h, times = self.cfg.iq_horizon_s, self._times
+        for i, (ta, d) in enumerate(c.asked):
+            if h is not None and d.end < self.now - h or not c.waiting and d.end <= c.t1:
+                continue
+            over = d.src_t0 + d.source.duration - EPS if d.source is not None else math.inf       # the recording's end: no back-off is waited for after it
+            tb = c.asked[i + 1][0] if i + 1 < len(c.asked) else math.inf
+            for k in range(bisect.bisect_left(times, max(ta, min(c.next_ok, over))), len(times)):
+                if times[k] >= tb:
+                    break
+                win = self._window_at(c, d, times[k])
+                if win is not None:
+                    return win
+        return None
+
+    def _window_at(self, c: Channel, d, now: float) -> tuple | None:
+        """The window of a search of this channel made at stream time `now` for box `d`: it ends there (causal) and holds the box."""
+        if d.source is None:
             return None
         h = self.cfg.iq_horizon_s
         if h is not None and d.end < self.now - h:
             return None
         src, dur = d.source, d.source.duration
-        loc_now = min(dur, self.now - d.src_t0)
+        loc_now = min(dur, now - d.src_t0)
         ws = self._windows_of(c.waveform)
         acc = self._accumulates(c.waveform, d)
         L = min(max(ws[min(c.n, len(ws) - 1)] - (c.window_s if acc and c.n < len(ws) else 0.0), 1.5 * float(getattr(registry.verifier(c.waveform), "min_duration_s", 0.0) or 0.0)), dur)
         if loc_now < L - EPS:
             return None
         end = loc_now
-        if d.t0 - d.src_t0 < end - L:                      # worked late: the window is put around the box, on a grid of half
+        if d.t0 - d.src_t0 < end - L:                      # an old box: the window is put around it, on a grid of half
             end = max(L, min(loc_now, 0.5 * L * math.ceil((d.end - d.src_t0) / (0.5 * L))))      # windows, so that the channels of
                                                            # a batch read the same few cuts of the recording
         start = max(0.0, end - L)
-        if h is not None:
-            start = max(start, self.now - h - d.src_t0)
+        if h is not None and start < self.now - h - d.src_t0:
+            if now < self.now:                             # its samples are going: a later frame has them all
+                return None
+            start = self.now - h - d.src_t0
         if acc:                                            # only what was not searched yet
             start = max(start, min(c.t1 - OVERLAP_S - d.src_t0, end))
-        return (src, start, end, d.src_t0) if end - start >= 0.5 * L else None
+        return (src, start, end, d.src_t0, now) if end - start >= 0.5 * L else None
 
     def _sweep_rested(self, c: Channel) -> bool:
         """The back-off after the last search is over, or the recording is: no more signal comes, and the longer window that is left reads what there is."""
@@ -378,7 +425,7 @@ class Intake:
         from .grouped import run_stages_many
         from .scheduler import WindowSource
         w = keys[0][0]
-        jobs, views = [], {}
+        jobs, views, due = [], {}, {}
         for key in keys:
             c = self._chan[key]
             win = self._sweep_window(c)
@@ -388,6 +435,7 @@ class Intake:
             view = views.setdefault(k, WindowSource(win[0], win[1], win[2]))
             view.src_t0 = win[3]                           # the play its times belong to
             jobs.append((c, view, win[3]))
+            due[key] = win[4]
         if not jobs:
             return 0
         half = min(0.25 * float(getattr(registry.verifier(w), "bandwidth_hz", 0.0) or 1e6), 0.25e6)
@@ -424,7 +472,9 @@ class Intake:
                 if e is not None and e.state == "pending" and e.stage == "swept":
                     self._settle(e, f"verified; not confirmed in {c.n} searches of the channel")
             else:
-                c.next_ok = self.now + self.cfg.sweep_backoff_s * 2 ** (c.n - 1)
+                c.next_ok = due[_key(w, c.fc)] + self.cfg.sweep_backoff_s * 2 ** (c.n - 1)       # (stream time: from the frame it was due at)
+            while len(c.asked) > 1 and c.asked[1][0] <= due[_key(w, c.fc)]:
+                c.asked.popleft()
             for eid in list(c.waiting):
                 touched[eid] = True
             if c.done:
@@ -513,7 +563,7 @@ class Intake:
         if ln is not None and (int(ln[0]), ln[1]) > (int(level), conf):
             level, conf, why, v, d = ln
             how = f"identity-linked:{w}"
-        st0 = c.last.src_t0 if c.last is not None else 0.0
+        st0 = getattr(view, "src_t0", c.last.src_t0 if c.last is not None else 0.0)
         self._ask_places(w, v, view, st0, c.last.look if c.last is not None else "")
         if level >= Level.VERIFIED and level > c.level:    # what rests on the receiver's image of another emission is nothing found here
             v, d, some = self._own_finds(w, v, d, view, st0, c.last.look if c.last is not None else "")

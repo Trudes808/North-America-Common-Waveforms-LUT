@@ -16,6 +16,7 @@ from nacw.pipeline import cascade, grouped, scheduler
 from nacw.pipeline.ledger import Ledger
 from nacw.pipeline.scheduler import Detection, LiveClassifier, LiveConfig
 from nacw.stage1_lut.band_score import Decision
+from tests._clock import Clock
 
 LIB = {"entries": []}
 
@@ -221,7 +222,10 @@ def test_score_formula_terms(world):
     assert live.score(a)[3] > ca
 
 
-def test_budget_credit_deferral_and_overrun(world):
+def test_budget_credit_deferral_and_overrun(world, monkeypatch):
+    clock = Clock(0.0)                                    # the attempt takes 0.05 s of it, all else nothing
+    monkeypatch.setattr(time, "perf_counter", clock)
+    monkeypatch.setattr(time, "sleep", clock.sleep)
     w = world({100.0: {"label": "A", "waveform": "fm_broadcast", "sleep_s": 0.05}})
     live = LiveClassifier(LIB, config=LiveConfig(max_credit_s=1.0))
     live.cost.stage1_s = 0.0

@@ -51,6 +51,10 @@ an item only when its expected cost fits the credit (an item that cannot fit eve
 is full). Verifiers are not interruptible, so the budget is checked between items: an item that runs past the credit
 leaves a debt that the next steps pay back (an overrun, counted). Items that wait for credit are counted as deferred;
 entries that leave the backlog unworked (bounded backlog, expired evidence) are counted as dropped.
+What the budget decides is how much of the work is done by when, not what it finds: a channel search that comes late reads the signal it
+was due on (Intake._sweep_window), as long as that is held (iq_horizon_s). So once the backlog is worked the names do not depend on how
+busy the machine was, nor on searches for waveforms that are nowhere. A loop behind its budget has said less so far; one that stays
+behind for longer than the horizon searches other signal than one that keeps up.
 
 More signal over time: attempt k of a pending entry presents a window of first_window x growth^k (at least the
 verifiers' min_duration_s x 1.5, at most max_window_s). On a recording it is one contiguous window of the same
@@ -598,6 +602,7 @@ class LiveClassifier(Intake, LiveEmitters, LiveAverage, LiveGuesses, LiveImages,
         if now is None:
             now = max([d.end for d in detections] + [self.now])
         self.now = max(self.now, float(now))
+        self._note_time()
         for lk in (({look} if look else set()) | {d.look for d in detections}) if count_frame else ():
             self.look_frames[lk] = self.look_frames.get(lk, 0) + 1
         if count_frame and self.cfg.emitters:
