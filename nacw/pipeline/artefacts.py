@@ -49,6 +49,9 @@ COMB_SPACING = (0.995e6, 1.005e6)
 COMB_MIN_TEETH = 12
 SSC_SPACING, SSC_WINDOW, SSC_MIN_LINES, SSC_FILL = (30.8e3, 35.0e3), 4e6, 12, 0.3
 LINE_SHARE = 0.4
+CENTRE_SHARE = 0.05               # the leakage holds at least this much of a box about the tuned frequency, in the average or during the box (measured: 0.11 and
+                                  # more on 161 recorded boxes; an emission tuned to, whose spectrum has a peak there too: 0.03 at most)
+CENTRE_ON_DB = 10.0               # ... and a box whose power steps up by this much, with no line that holds it, is a burst (recorded leakage: 9.2 dB at most)
 STEADY_ON_DB = 1.0                # a box with no more power than its band had just before and after holds no burst
 STEADY_SIGMA = 8.0                # ... nor does one whose step in power is within this many standard deviations of noise (the detector
                                   # keeps the largest of some 10^6 cells: 5 are reached by chance)
@@ -604,19 +607,23 @@ def explains(art: Artefacts, m: dict, lo: float, hi: float, column_hz: float, se
     """(kind, why) of the artefact that explains a box of this length measured as `m` (measure_box), or None (module docstring).
     `labelled`: the box carries stage 1's guess, which the leakage at the centre replaces only when the average has an unmodulated line
     there and the box peaks on it or holds no burst, or when the line holds the box's power (a narrowband emission tuned to the centre peaks
-    there too, but is no line). `holds`: verified events cross the box: only a line that holds the box's
+    there too, but is no line). Leakage is there all the time at one level, so the line must hold CENTRE_SHARE of the box, and the box
+    may not step up by CENTRE_ON_DB; a box that fills the recording has no time outside it and is not taken for steady. `holds`: verified events cross the box: only a line that holds the box's
     power during the box is it (they stay listed as its contents)."""
     if hi - lo > MAX_LINE_BOX_HZ or not m:
         return None
     on = float(m["on_db"]) if m.get("on_db") not in (None, "") else 0.0
     ls, bands, share = art.in_box(lo, hi)
+    compared = m.get("on_db") not in (None, "")                         # there was a time outside the box to compare it with
     quiet = on <= STEADY_ON_DB or (seconds > 0 and sigma_of(on, hi - lo, seconds) < STEADY_SIGMA)
     if not holds and is_centre(lo, hi, art.av.fc, column_hz):
         here = m.get("line_hz") not in (None, "") and abs(float(m["line_hz"]) - art.av.fc) <= max(2 * float(m["rbw_hz"]), 3e3)
         line = any(x.kind == "centre" for x in ls)
-        if line and (here or quiet) or here and float(m.get("line_share") or 0.0) >= LINE_SHARE:
+        held = float(m.get("line_share") or 0.0)
+        steady = max(held, share) >= CENTRE_SHARE and on < CENTRE_ON_DB
+        if line and steady and (here or compared and quiet) or here and held >= LINE_SHARE:
             return "centre", f"the box lies on the tuned frequency {art.av.fc / 1e6:.4f} MHz"
-    if not holds and quiet and m.get("mirror_db") not in (None, "") and art.av.skirt(lo, hi) and abs(float(m["mirror_db"])) <= max(
+    if not holds and compared and quiet and m.get("mirror_db") not in (None, "") and art.av.skirt(lo, hi) and abs(float(m["mirror_db"])) <= max(
             1.5, 3 * 4.34 * math.sqrt(2.0 / max((hi - lo) * seconds, 1.0))):
         return "centre", (f"on the phase-noise skirt of the oscillator tuned to {art.av.fc / 1e6:.4f} MHz, "
                           f"as strong at the mirror frequency ({float(m['mirror_db']):+.1f} dB) during the box")
