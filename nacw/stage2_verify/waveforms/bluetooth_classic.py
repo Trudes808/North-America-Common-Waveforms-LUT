@@ -27,11 +27,11 @@ the smallest of them:
   * an inquiry access code (GIAC 0x9E8B33 or a DIAC 0x9E8B00-3F, 64 known LAPs): N p_i 64 / 2^24
   * k distinct packets with one LAP: C(N, k) prod p_i / 2^(24 (k-1)) (the same 24-bit LAP k times)
 Distinct is said of the header as its rate-1/3 code reads it, not of the bits on the air, because noise makes the bits
-of one packet's copies differ: both headers read (at most 3 of the 18 triples disagree) and at least 4 triples say one
-thing with all three bits in one packet and the other thing with all three in the other. At a bit error rate p a copy
+of one packet's copies differ: in both headers at most 6 of the 18 triples disagree within themselves (random bits do that
+with 10^-3.6), and at least 4 triples say one thing with all three bits in one packet and the other thing with all three in the other. At a bit error rate p a copy
 does that with C(18, 4) (2 p^3)^4: 10^-7.3 a pair at p = 0.1 (where a sync word passes one time in ten), 10^-10.9 at
 0.05. Two headers of one link that are not copies differ in 9 of 18 triples as a rule and in fewer than 4 in 0.6 % of
-pairs. A packet whose header does not read, or that has none, cannot be shown to be another one: beside others it adds
+pairs. A packet whose header is worse, or that has none, cannot be shown to be another one: beside others it adds
 nothing. So a source that repeats its content (a BLE advertiser repeating its PDU) gives no second chance.
 
 Labelling: stage 2 searches the whole capture in the box's band, and BR/EDR hops over every channel; since phase 5F
@@ -81,7 +81,8 @@ CHECK_BITS = 40                        # 2^24 valid sync words among 2^64
 TIER_UNION = 16                        # error tiers x preamble exact or not x trailer exact or not
 HDR_BITS = 54                          # 18 header bits at rate 1/3
 AFTER_SYNC = 4 + HDR_BITS              # trailer + header
-HDR_MAX_BAD = 3                        # a header reads when at most so many of its 18 triples disagree
+HDR_MAX_BAD = 3                        # a header is decoded when at most so many of its 18 triples disagree ...
+HDR_TELLS_BAD = 6                      # ... and can tell two packets apart with so many
 DISTINCT_MIN_TRIPLES = 4               # triples, unanimous in both headers, that must say the opposite for a second packet to count
 DEV_RANGE_HZ = (50e3, 290e3)
 SLOT_S = 625e-6
@@ -438,8 +439,8 @@ def clear_triples(hdr: int) -> tuple[int, int]:
 
 
 def distinct_packets(hits: list[dict]) -> list[dict]:
-    """The hits of one LAP that count as independent packets, best first: those whose header reads (HDR_MAX_BAD) and says the opposite of every one kept before in >= DISTINCT_MIN_TRIPLES
-    triples that are unanimous in both, so that bit errors do not make a copy a second packet. Where no header reads, the best hit alone."""
+    """The hits of one LAP that count as independent packets, best first: those whose header is clean enough (HDR_TELLS_BAD) and says the opposite of every one kept before in >= DISTINCT_MIN_TRIPLES
+    triples that are unanimous in both, so that bit errors do not make a copy a second packet. Where no header is, the best hit alone."""
     kept: list[dict] = []
     said: list[tuple[int, int]] = []
     order = sorted(hits, key=hit_log10_p)
@@ -447,7 +448,7 @@ def distinct_packets(hits: list[dict]) -> list[dict]:
         if not h["has_header"]:
             continue
         ones, zeros = clear_triples(int(h["hdr"]))
-        if (ones | zeros).bit_count() < HDR_BITS // 3 - HDR_MAX_BAD:
+        if (ones | zeros).bit_count() < HDR_BITS // 3 - HDR_TELLS_BAD:
             continue
         if all((ones & z | zeros & o).bit_count() >= DISTINCT_MIN_TRIPLES for o, z in said):
             kept.append(h)
