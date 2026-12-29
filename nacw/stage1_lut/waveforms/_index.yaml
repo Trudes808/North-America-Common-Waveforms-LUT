@@ -117,6 +117,8 @@
 #   requires_descriptors  minimum number of verified descriptor fields before a label is emitted (default 1 for
 #                     shared bands, 0 for band_exclusive entries)
 #   requires_fields   descriptor fields that must be verified before this entry is labelled (e.g. [pulse_pair] for DME)
+#   requires_strict   true: what `requires` names must have been verified. Without it 3.0 of verified strong descriptor weight (a subcarrier spacing, a symbol rate) with nothing
+#                     against it stands in for a raster, a width or a burst length that was not
 # variants            [{id, suffix, descriptor}] sub-types of one entry (P25 vs DMR vs analogue voice, LTE vs NR,
 #                     DSSS vs OFDM Wi-Fi). When exactly one variant is verified the label becomes ~<label>/<suffix>.
 # shown_as            {waveform id: {variant: label}}: the text of a box that shows this waveform with this variant ("" for none), where <label>/<variant> would say more or

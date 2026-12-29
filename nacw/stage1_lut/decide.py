@@ -155,7 +155,8 @@ def decide_v2(t: Track, s: dict, band: dict, library: dict, margin: float) -> De
         if _n_strong(m) == 0 and m.v1.conf < 0.5:
             return False                    # weak fields may confirm a plausible band score, never rescue a poor one
         thr = THRESH[m.entry["tier"]] - (0.05 if m.verified else 0.0)
-        return (m.v1.requires_ok or (_strong(m) >= 3.0 and not any(r.membership < 0.6 for r in m.contradictions))) \
+        waived = not m.entry.get("requires_strict") and _strong(m) >= 3.0     # verified physical-layer evidence stands in for a raster or a width that was not
+        return (m.v1.requires_ok or (waived and not any(r.membership < 0.6 for r in m.contradictions))) \
             and m.conf >= thr and _n_strong(m) >= int(m.entry.get("requires_descriptors", 0)) and _fields_ok(m)
     eligible = [m for m in matches if _eligible(m)]
     for m in matches:

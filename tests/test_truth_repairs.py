@@ -109,3 +109,14 @@ def test_shown_as_is_checked():
     for bad in ({"u": {"": "T"}}, {"w": "T"}, {"w": {}}):
         with pytest.raises(ValueError):
             check_shown_as(dict(e, shown_as=bad))
+
+
+def test_a_strict_record_needs_what_it_requires_whatever_the_subcarriers_say(library):
+    """The scene's two tracks: 20.7 MHz wide, 3 MHz off the channel, bursts of 17 ms; 15 kHz subcarriers alone made them LAA."""
+    e = entry_by_id(library)["lte_laa_b46"]
+    assert e["requires_strict"] is True and [x["id"] for x in library["entries"] if x.get("requires_strict")] == ["lte_laa_b46"]
+    s = dict(sdw(peak(15e3, 0.066)), frame={}, packet={}, coarse={"n": 0}, fine={}, periods=[], lines={}, fs_hz=61.44e6)
+    for fc, bw, want in ((5300e6, 18e6, True), (5302.9e6, 20.7e6, False)):
+        regs = [Region("x", fc - bw / 2, fc + bw / 2, 0.1 * k, 0.005, k, 245.76e6, 5250e6, 60e3, 1e-4, 0.02) for k in range(6)]
+        _, matches, _ = decide_v2(build_tracks(regs, 20)[0], s, {}, library, 0.10)
+        assert any(m.entry["id"] == "lte_laa_b46" and m.eligible for m in matches) is want

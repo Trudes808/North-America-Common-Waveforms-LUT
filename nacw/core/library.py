@@ -122,7 +122,7 @@ def entries_covering(manifest: dict, fc_hz: float) -> list[dict]:
 # waveform and variant, where <label>/<variant> would say more or less than was shown (shown_as below)
 LIBRARY_ONLY_KEYS = ("new", "descriptor", "variants", "synth", "synth_more", "source", "requires_descriptors", "waveforms", "coexist", "coexist_rare", "shown_as")
 # keys a band-plan entry never had: dropped from the band-plan view
-_DESCRIPTOR_LAYER_KEYS = LIBRARY_ONLY_KEYS + ("requires_fields", "weights", "grid")
+_DESCRIPTOR_LAYER_KEYS = LIBRARY_ONLY_KEYS + ("requires_fields", "requires_strict", "weights", "grid")
 DESCRIPTOR_WEIGHTS = {"symbol_rate": 3.0, "ofdm": 3.0, "chirp": 3.0, "pri": 2.0, "period": 2.0, "gap": 2.0, "pulse": 2.0,
                       "pulse_pair": 3.0, "modulation": 2.0, "deviation": 1.0, "fm_tones": 3.0, "am_tones": 2.0,
                       "carrier_line": 1.0, "hop": 2.0, "hd_sidebands": 3.0, "duty": 1.0, "burst": 1.5}
