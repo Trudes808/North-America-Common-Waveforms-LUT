@@ -88,6 +88,9 @@ themselves).
 | rfchallenge | truth | 915.0 | CommSignal3 | 30 | - | - | - | 30 | - | - | - | - | - | 0 |
 | rfchallenge | truth | 915.0 | CommSignal5G1 | 30 | - | - | - | 26 | - | 4 | - | - | - | 0 |
 | rfchallenge | truth | 915.0 | EMISignal1 | 30 | - | - | - | 19 | - | 11 | - | - | - | 0 |
+| scene | direct | - | 5G_Downlink | 792 | - | - | - | 792 | - | - | - | - | - | 0 |
+| scene | direct | - | 802_11ax | 288 | - | 90 | - | 198 | - | - | - | - | - | 0 |
+| scene | direct | - | Bluetooth | 252 | 15 | 68 | - | 169 | - | - | - | - | - | 0 |
 | scene | truth | 5250.0 | 16QAM | 720 | - | - | - | 576 | - | - | - | - | 144 | 0 |
 | scene | truth | 5250.0 | 5G_Downlink | 528 | - | - | 24 | 392 | - | - | - | - | 112 | 0 |
 | scene | truth | 5250.0 | 802_11ax | 192 | - | 42 | 30 | 102 | - | - | - | - | 18 | 0 |
@@ -185,10 +188,10 @@ Ten frames of each class at 10, 25 and 61.44 MSps, in four bands: 480 presentati
 | 3 | ids the band's record does not ask for | Wi-Fi **still there**; LoRa **changed: mostly the presentation's fault** | 802.11ax and n: 0 of 200 single files, `wifi_he_80211ax` asked in 0 of 810 tracks, although 157 of 220 ax emissions verify when asked directly. LoRa: 252 of the 273 frames that verify directly are found on a channel, 156 between two channels |
 | 4 | a signal at the tuned frequency becomes the receiver's leakage | **still there** | 9 of 9 surrogate meters, 2 of 7 NB-IoT, 1 of 9 802.15.4 say `~DC_spur_LO_leakage`, with true boxes |
 | 5 | RFID reader verified on ambient meters | **still there** | the same 14 boxes in the same 3 chunks verify, at 10^-5 to 10^-6, and 18 more in a chunk 22T had no time for: 32 boxes in 4 of 5 chunks. Whether a reader was there stays undecided, probably not |
-| 6 | 802.11ax confirms less on a busy channel | **changed** | 42 of 192 emissions found at 5250 MHz as before, 13 confirmed then, 0 now: equal signalling fields count once. On T-PRIME, asked directly, 129 went from confirmed to verified: its frames repeat one signalling field |
-| 7 | Bluetooth BR/EDR confirms on bit errors | pending | stages alone at +4 dB, running |
+| 6 | 802.11ax confirms less on a busy channel | **changed** | 42 of 192 emissions found at 5250 MHz as before, 13 confirmed then, 0 now: equal signalling fields count once. On T-PRIME, asked directly, 129 went from confirmed to verified: its frames repeat one signalling field. On the scene, asked directly, 81 did (+14 and +24 dB) |
+| 7 | Bluetooth BR/EDR confirms on bit errors | **still there** | stages alone, +4 dB: 15 of the 23 emissions that verify are confirmed; at +14 and +24 dB 0 of 30 and 0 of 30, though the packet is the same and only cleaner. The same emissions as in 22T |
 | 8 | POWDER's stated rate hides LTE | **still there** (the set's fault) | 0 of 40 at 7.69 MSps, 39 of 40 at 7.68 |
-| 9 | Bluetooth LE 2M and coded named `~Bluetooth_BR_EDR` | pending | scene at 2440 MHz |
+| 9 | Bluetooth LE 2M and coded named `~Bluetooth_BR_EDR` | **the new id does not help here**; the names: pending | `bluetooth_le_ext_adv` asked directly on 144 LE emissions at +4, +14 and +24 dB verifies none (the packets do not carry the advertising address, as expected). Which guess the boxes get needs the scene at 2440 MHz |
 
 ## 7. New findings, by what they cost
 
@@ -210,6 +213,7 @@ Ten frames of each class at 10, 25 and 61.44 MSps, in four bands: 480 presentati
 | defect 2 | `pipeline/attribution.py`, `Support.owns`, the branch `if e.window`, with `WINDOW_FRACTION` = 0.5; the event is made in `stage2_verify/waveforms/lte_downlink.py` (`window_event` from 0 to `window_s`) | the verifier states one event over its whole window of about 100 ms; a box or track that fills less than half of it does not own it. `pipeline/emitters.py` does not help: `MIN_ON` = 0.2 asks for a channel covered a fifth of the time |
 | defect 3, Wi-Fi | `stage1_lut/waveforms/wifi_2g4.yaml`, `waveforms:` | lists 802.11a/g, b and WFB-ng; n is under `coexist:`, which only the live ledger probes; ax and ac are nowhere. The record's comment gives the reason: four tries |
 | defect 3, LoRa; new finding 2 | `stage1_lut/band_score.py`, `score_entry`, part 5 (channel raster): `conf *= _gauss(d - tol, 2 * tol, 0.15)`; then `pipeline/cascade.py`, `ladder_steps`, where `order` is built (`m.conf >= 0.2`, or a verifier with fixed channels, which LoRa's is not) | off the raster the record is not asked at all |
+| defect 7 | `stage3_demod/waveforms/bluetooth_classic.py`: step 1 of its head keeps "the distinct packets (header regions that differ)" | a bit error in the header region makes a copy distinct. `tests/test_degenerate_words.py` lists the id under `ALONE`, so its copies were not looked at |
 | defect 4 | `pipeline/artefacts.py`, `explains`, the branch on `is_centre`, reached from `label_open` | a narrow box on the tuned frequency with a line in the average is the oscillator's leakage; a signal with a carrier of its own looks the same. The rule does not ask whether the line is there outside the box's time |
 | new finding 1 (LAA) | `stage1_lut/waveforms/lte_laa_b46.yaml`: tier B, `requires: [channels, bandwidth, burst]`, one descriptor (`ofdm`) enough | two tracks 20.7 MHz wide at 5297 and 5323 MHz get 0.87 and 0.86. Their measured subcarrier spacing is 400 Hz, not 15 kHz, and `ofdm` still counts as agreeing (`lut_regions.csv`, `sdw_ofdm_scs_hz` and `verified`): the descriptor's comparison is the first place to look. A verifier that ran and refused does not lower the guess (`pipeline/cascade.py`, `ladder_steps`: `best` stays) |
 | new finding 3 | `stage1_lut/waveforms/drone_link_ofdm.yaml` (`label`, and `wifi_ofdm_5mhz` in its `waveforms:`); the text is put together in `pipeline/boxes.py`, `_label_for` | without a frame that passes, no variant is named, so the record's label stands alone |
@@ -217,6 +221,8 @@ Ten frames of each class at 10, 25 and 61.44 MSps, in four bands: 480 presentati
 ## 8. Method, limits, and what is missing
 
 - **Trees.** What finished before 22:47 on 2026-12-28 ran on `28b6695`; the rest on `964a670`, which adds the live loop and documents and changes nothing file mode runs. Tools are this branch's.
+- **A fault of mine in the runs of 2026-12-29, 13:20 to 16:48**: two copies of the job queue ran at once, so each of these jobs was done twice, into the same files. Every table was checked for missing, doubled and broken rows (none), and all that 22T or 3J has too was compared with it. What has no such counterpart
+  (LoRaIQ at 914.9 MHz, meter chunk 04, the +24 dB scene at 5250 MHz) is being run again by itself.
 - **Engine.** NumPy only. 22T ran the LTE scenes on the device; the labels are the same.
 - Denominators: by the second edition of the expectations. Scoring 22T's stored runs with either edition gives the same four numbers except the best guesses (8.3 and 8.5 %).
 - `T-PRIME` is used at its corrected clock, `POWDER` LTE at 7.68 MSps, as 22T found them to be.
