@@ -78,7 +78,7 @@ NO_ID = "no waveform id: any name is a false name"
 def _wifi(gen: str, e: dict) -> Expect:
     """Wi-Fi of a known generation, on 20 MHz channels, 20 MSps or more."""
     fc, dur = 0.5 * (e["f_lo"] + e["f_hi"]), e["t1"] - e["t0"]
-    right = {"b": ("wifi_80211b_dsss",), "g": ("wifi_ofdm_80211ag",), "n": ("wifi_ht_80211n",), "ax": ("wifi_he_80211ax",)}[gen]
+    right = {"b": ("wifi_80211b_dsss",), "g": ("wifi_ofdm_80211ag",), "n": ("wifi_ht_80211n", "wifi_vht_80211ac"), "ax": ("wifi_he_80211ax",)}[gen]
     kin = tuple(w for w in WIFI if w not in right)
     if e.get("clock", 1.0) == 0.25 and gen == "g" and inside(e["f_lo"], e["f_hi"], B_DRONE):
         on = fc > 5e9 or any(abs(fc - c) <= 0.5e6 for c in WIFI5M_RASTER)      # the recordings are 5 MSps wide: only their own centre can be cut
