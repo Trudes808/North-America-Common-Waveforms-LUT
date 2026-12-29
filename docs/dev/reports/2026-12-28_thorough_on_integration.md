@@ -185,7 +185,18 @@ So the family is up to 1.6 times larger: 0.2 of a decade on a bound, 0.7 of a bi
 
 ## 4. False names with the option on
 
-@NEG@
+`tools/audit_thorough.py`: half a second at 20 MSps, up to 24 boxes a scene, half of them the burst's own, half five times as long and four times as wide; the whole file mode, default and with the option. To the earlier fourteen bands nine are added: 433.92, 1575.42, 2332, 5800, 5900 MHz as asked, and 137.5, 411, 1621 and 4965 MHz.
+New as a source set, `returning`: the four `REPEATING` sources and noise that repeats at the own period of the waveform it is shaped like, up to 0.4 s long (the others last 0.08 s at most).
+
+| source | scenes | boxes | verified or confirmed: default | `--thorough` |
+|---|---|---|---|---|
+| signals that come back | 46 | 1,104 | 0 | 0 |
+| signals no waveform makes (all of `OTHER`: 20 kinds, the same four and `periodic noise` among them) | 46 | 1,104 | 0 | 0 |
+| test transmitters of other bands | 23 | 435 | 0 | 0 |
+| boxes on noise | 23 | 552 | 0 | 0 |
+@DEAF@
+
+There is no finding to name, so no expected failure was added to the tests. 0 of 3,195 boxes says less than 1 in 1,000 (95 %) for these sources, not 10^-4. Two scenes a band were run of the first two rows and one of the others (the earlier package: six, three and two); the machine was too crowded for more.
 
 ## 5. The stored looks
 
@@ -315,4 +326,17 @@ A single capture needs what it needed: 3.5 GB on the first look, 2.3 GB on the s
 
 ## 9. Suites
 
-@SUITES@
+NumPy, on `e7d5d25` (the code of `f20379c`: `964a670` merged; later commits change this report alone):
+
+| run | passed | skipped (not run) | failed |
+|---|---|---|---|
+| fast suite, 3 h 26 min beside some fifteen other processes | 6,519 | 575 | 1: `test_synth_reproducible.py::test_the_same_samples_in_every_process`, a time limit of 300 s on a process of its own; run again alone: passed (129 s) |
+| `tests/test_thorough.py` again by itself | 73 | 0 | 0 |
+| live list with data and slow marks, 378 tests, in two parts | 304 | 69 | 0; **5 not run**: `test_live_order.py::test_each_later_id_...`, cases 1 to 5 of 6, stopped after half an hour in one |
+| `python -m tools.waveform_status --check` | exit 0 | | |
+
+Not run: `tests/test_real_captures.py`, `tests/test_wideband_looks.py`, the synthetic set, the slow negative sets (no verifier, bound or record is changed here).
+
+**Owed on the device**, `<scratchpad>/thorough2/gpu_owed.sh`: the tests of the changed parts; the sixteen looks, default and with the option, against each other and against the NumPy runs; two rounds of the scenes of section 4; forty captures in one folder before and after the step of section 7.
+
+**Limits passed.** None of the memory limits for the audit and the looks except once: the default at 2387-2487 MHz reached 8.2 GB beside another run, was stopped, and ran again alone. The "before" runs of section 7 took 26.8 and 21.3 GB, alone, as allowed. For some minutes three small processes ran at once.
