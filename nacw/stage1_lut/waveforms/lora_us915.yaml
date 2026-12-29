@@ -10,6 +10,9 @@ band_exclusive: false
 raster: {spacing_hz: 200.0e3, offset_hz: 902.3e6}        # 64 x 125 kHz uplink channels 902.3-914.9
 channel_centers_hz: [903.0e6, 904.6e6, 906.2e6, 907.8e6, 909.4e6, 911.0e6, 912.6e6, 914.2e6,   # 8 x 500 kHz UL
                      923.3e6, 923.9e6, 924.5e6, 925.1e6, 925.7e6, 926.3e6, 926.9e6, 927.5e6]   # 8 x 500 kHz DL
+# LoRa is also sent off LoRaWAN's plan (private links, mesh networks with slots of their own, test transmitters), and the verifier finds the chirps wherever they
+# are: off the raster the record is not labelled by stage 1 (requires), but its waveform is asked for
+grid: preferred
 bandwidth_hz: {min: 100.0e3, nominal: 125.0e3, max: 600.0e3}
 bandwidth_sets_hz: [[100.0e3, 160.0e3], [200.0e3, 300.0e3], [400.0e3, 600.0e3]]
 

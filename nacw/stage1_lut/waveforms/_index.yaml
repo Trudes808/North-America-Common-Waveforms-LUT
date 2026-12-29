@@ -33,6 +33,9 @@
 #                        checked when the detector's frequency resolution is fine enough.
 #   * raster.more_offsets_hz: further offsets of the same spacing, where a service has several channel plans (television).
 #   * channel_centers_hz: explicit list of channel centres (used instead of / in addition to raster).
+#   * grid             : preferred = the raster and the channel list are where a service's own plan puts the waveform, which is also sent elsewhere and is found
+#                        without them: off the plan the record is still not labelled by stage 1 where `requires` names it, but its waveforms are asked for
+#                        (stage1_lut.decide.asked_at). Without the field a record off its raster is not asked.
 #   * bandwidth_hz     : {min, nominal, max} of the OCCUPIED width a detector box will show
 #                        (e.g. an LTE 10 MHz carrier occupies ~9 MHz; FM with HD Radio sidebands ~400 kHz).
 #   * temporal         : continuous | bursty | either | tdd
