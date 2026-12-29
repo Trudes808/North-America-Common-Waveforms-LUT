@@ -6,7 +6,7 @@ Final report of the agent that did the work, as delivered.
 
 All twelve waveforms now have a verifier, a demodulator that uses the verifier's handoff, and a test transmitter. The evidence ladder is on in the pipeline. No verifier passed falsely, no demodulator passed falsely and nothing was confirmed falsely on the negative sets. On real captures every decode found before is still found and is now confirmed. There are two exceptions. The 2026-11 "853.54 MHz" P25 row could not be reproduced by the old decoder or the new one. 2D2F (KLBJ) at 93.7 MHz is only verified, by its pilot, in the stress capture (as before, no RDS group decodes there); it is confirmed in the sweep capture. The stage-1 columns are unchanged against the corrected-library runs.
 
-Worktree `/home/sat3737/Documents/NACW-LUT-phase2a`, branch `phase2a-three-stages`, HEAD **2471798**. Nothing was pushed or installed. I wrote nothing under /srv/shared and nothing of mine is still running.
+Worktree `<worktrees>/NACW-LUT-phase2a`, branch `phase2a-three-stages`, HEAD **2471798**. Nothing was pushed or installed. I wrote nothing under /srv/shared and nothing of mine is still running.
 
 **Baselines commit:** the `_ladder` baselines were produced on **db3d4c5**, which is this branch with main **0eaf5f4** (phase 2B, merge 6efca35) merged in. I then merged main **a538ee9** (wave-2 engines fa0ebc0, additions only, no file names collide) and re-ran the fast suite on the result.
 
@@ -62,7 +62,7 @@ Columns: what the verifier tests and its false-alarm bound; what the demodulator
 | **pocsag** | Sync codeword ≤2 errors, plus preamble and the next batch's sync at 544 bits; one sync alone gives about −0.7 (not verified) | 11 bits per uncorrected BCH codeword, constant words excluded; ok needs ≥2 codewords and ≥16 bits | D3 | no indicator: `unknown`, content not kept | 5 / 5 dB |
 | **uat_978** | Both 36-bit syncs ≤3 errors × 2 polarities × 4 phases; bit rate within 0.4 %; deviation 150–480 kHz. Path A: ≥2 consistent syncs. Path B: one framed sync at a burst start with a UAT-length burst. Bound (4N·7807/2^36)^k/k! or (4N_f·667/2^36)^k/k!, + log10 2 | RS(48,34) / RS(30,18) / 6×RS(92,72) via `rs.decode_bits` (96 / 112 / 960 bits clean, about 29 at the correction limit); the frame must lie inside its burst | D4 | none | 5 / 10 dB |
 
-Full curves (P(verified) / P(confirmed) at −5 to 30 dB) are in `/tmp/claude-1072903897/s/319337503655/scratchpad/phase2a/detection_curves.md` (also `tests/results/`, which is git-ignored).
+Full curves (P(verified) / P(confirmed) at −5 to 30 dB) are in `<scratchpad>/phase2a/detection_curves.md` (also `tests/results/`, which is git-ignored).
 
 ### Negative sets
 - Zero false verifications, zero demodulator passes and zero confirmations, for both the verifier and the standalone demodulator:

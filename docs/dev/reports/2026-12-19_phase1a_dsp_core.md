@@ -4,7 +4,7 @@ _Final report of the implementing agent (Claude Opus 5.5), kept verbatim. Paths 
 
 ## Phase 1A report: batched DSP core
 
-Phase 1A is built and committed on branch `phase1a-dsp-core` in `/home/sat3737/Documents/NACW-LUT-phase1a`. It is not pushed.
+Phase 1A is built and committed on branch `phase1a-dsp-core` in `<worktrees>/NACW-LUT-phase1a`. It is not pushed.
 - **Files:** only new files were added (32 files), and `git diff --name-status f60ea81..HEAD` shows no existing file changed. `nacw/core/backend.py` needed nothing, so there is no `_backend_extra.py`.
 - **Forks:** two forks of me wrote `nacw/core/fec/gf2.py` and `nacw/core/channelizer.py` (each with its tests) in parallel. I re-ran their tests and committed their files.
 - **Status:** the GPU is idle and nothing is left running.
@@ -54,7 +54,7 @@ How to read the table:
 - **The NumPy column is missing for 1024 × 262144**, because the CPU run is capped at 2^26 samples per batch (CPU time, not memory).
 - **No nvmath or cuFFT warning appeared** in any cell.
 - **Which run each row comes from:** `fir_filter_97`, `mix`, `inst_freq` and `smooth_box_80` were re-measured after `e1f9d39`. The other rows come from the run at `f6a5f96`. The later commits do not touch their code paths, except that `find_lines` lost one scalar host copy, so it can only be slightly faster than shown.
-- **Raw output:** `/tmp/claude-1072903897/s/319337503655/scratchpad/bench_full.md`, `/tmp/claude-1072903897/s/319337503655/scratchpad/bench_rerun.md` and `/tmp/claude-1072903897/s/319337503655/scratchpad/bench_compact.md`.
+- **Raw output:** `<scratchpad>/bench_full.md`, `<scratchpad>/bench_rerun.md` and `<scratchpad>/bench_compact.md`.
 
 | primitive | B | N = 16384 | N = 65536 | N = 262144 |
 |---|---:|---|---|---|

@@ -2,7 +2,7 @@
 
 Branch `phase13s-stage1-wide` from local `main` `5e0247e`. Not pushed. 2026-12-23.
 Code: `f03ef62` (`b8bef0c` before it holds item 1's documents and figures; later commits hold one figure and this report).
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p13s/` (`ref/` the wide looks on `5e0247e`, `new/` on `f03ef62`).
+Scratch: `<scratchpad>/p13s/` (`ref/` the wide looks on `5e0247e`, `new/` on `f03ef62`).
 
 ## In short
 

@@ -72,8 +72,8 @@ No sync word disagrees across files. The cable-TV 64-QAM sync differs only in no
 - **Left as found:** file 06's `regulatory_notes` keeps its superseded EnOcean text on purpose (its correction #97 says so).
 
 ## Key files
-- `/home/sat3737/Documents/North-America-Common-Waveforms-LUT/docs/US_WAVEFORM_MAP.md`
-- `/home/sat3737/Documents/North-America-Common-Waveforms-LUT/docs/catalog/priorities.yaml`
-- `/home/sat3737/Documents/North-America-Common-Waveforms-LUT/docs/catalog/COVERAGE.md`
-- `/home/sat3737/Documents/North-America-Common-Waveforms-LUT/tools/dev/build_catalog_tables.py`
-- `/home/sat3737/Documents/North-America-Common-Waveforms-LUT/tools/dev/check_catalog_coverage.py`
+- `<repo>/docs/US_WAVEFORM_MAP.md`
+- `<repo>/docs/catalog/priorities.yaml`
+- `<repo>/docs/catalog/COVERAGE.md`
+- `<repo>/tools/dev/build_catalog_tables.py`
+- `<repo>/tools/dev/check_catalog_coverage.py`

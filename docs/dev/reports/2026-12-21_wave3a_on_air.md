@@ -20,7 +20,7 @@ Two wave-3 waveforms turned out to be on air in the real captures. I built both 
   - In the pipeline, track 41 of OTA cell700 now lists `nbiot` confirmed (PCI 319) among the waveforms also present on the LTE track. The sweep b12_b13 look shows the same.
   - The anchor-free LTE carriers at 734–744 and 729–734 MHz (OTA and X410) do not verify.
 
-### Survey (full table: `/tmp/claude-1072903897/s/319337503655/scratchpad/w3a/SURVEY.md`)
+### Survey (full table: `<scratchpad>/w3a/SURVEY.md`)
 | id | where | how strong | how sure | what would verify it |
 |---|---|---|---|---|
 | lora_us915 | OTA ISM 900 and X410, 910.53 MHz | ~20 dB in band | certain | BUILT |
@@ -152,7 +152,7 @@ Two wave-3 waveforms turned out to be on air in the real captures. I built both 
   - synth_cell_700_dl 00 / 01 / 02: decode_attempts and coexist.
   - ism_900_generic_02 and zwave_908 00 / 01 / 02: decode_attempts.
 - **`lut_synthetic_rows_ladder.csv`:** 10 rows kept from this branch's earlier re-pin; they merged without conflict.
-- main's `tools/evaluate_box_rows.py --write-pinned` refuses rows in its "other" category, so I re-pinned with an equivalent script (`/tmp/claude-1072903897/s/319337503655/scratchpad/w3a/runs/repin.py`) and checked the changed columns row by row.
+- main's `tools/evaluate_box_rows.py --write-pinned` refuses rows in its "other" category, so I re-pinned with an equivalent script (`<scratchpad>/w3a/runs/repin.py`) and checked the changed columns row by row.
 
 **Final suites, all on the merged tree:**
 - Real captures (cell700 and ISM 900) on legacy, batch-numpy and batch-cupy: pass.
@@ -208,4 +208,4 @@ No shared primitive in `nacw/core/dsp` or `nacw/core/fec` needed changing; I edi
   - `tests/test_wf_nbiot.py`
   - `tools/bench_nbiot.py`
 - Stage 1: `nacw/stage1_lut/waveforms/cell_700_dl.yaml`, `nacw/stage1_lut/waveforms/lora_us915.yaml`
-- Audit tables: `/tmp/claude-1072903897/s/319337503655/scratchpad/w3a/audit/table.md` (raw records `synth.jsonl` and `tolerance.jsonl` in the same folder).
+- Audit tables: `<scratchpad>/w3a/audit/table.md` (raw records `synth.jsonl` and `tolerance.jsonl` in the same folder).

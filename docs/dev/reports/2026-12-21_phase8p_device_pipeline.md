@@ -1,10 +1,10 @@
 ## Phase 8P report: stages 2 and 3 on GPU arrays in the pipeline (the engine, the tests, the batched contract, the grouped ladders)
 
 **Where the work is:**
-- Branch `phase8p-device-pipeline` in `/home/sat3737/Documents/NACW-LUT-phase8p-device-pipeline`, from `main` `25d4ca7`.
+- Branch `phase8p-device-pipeline` in `<worktrees>/NACW-LUT-phase8p-device-pipeline`, from `main` `25d4ca7`.
 - `main` `47d67a9` (wave 3A: `lora_us915`, `nbiot`) was merged before the final suites.
 - Not pushed; `main` and the other worktrees were not touched.
-- Scratch paths below are under `/tmp/claude-1072903897/s/319337503655/scratchpad/p8p/` (written `p8p/`).
+- Scratch paths below are under `<scratchpad>/p8p/` (written `p8p/`).
 - I did all the work myself (no sub-agents).
 
 ### The nine stress captures: host arrays against device arrays

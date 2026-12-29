@@ -1,6 +1,6 @@
 ## Phase 5F report: each file-mode track is now labelled from its own bursts
 
-Branch `phase5f-own-bursts`, worktree `/home/sat3737/Documents/NACW-LUT-phase5f-own-bursts`. HEAD is **4d1a36a**. It includes your merge of `phase1b-stage1-batch` at 82e52c2 (merge commit d3a8ea5). The tree is clean, nothing is pushed, and nothing of mine is running.
+Branch `phase5f-own-bursts`, worktree `<worktrees>/NACW-LUT-phase5f-own-bursts`. HEAD is **4d1a36a**. It includes your merge of `phase1b-stage1-batch` at 82e52c2 (merge commit d3a8ea5). The tree is clean, nothing is pushed, and nothing of mine is running.
 
 All three engines pass on the final tree, with zero fallbacks. The labels move a lot on 2.4 GHz and on the 850 MHz uplink. Some of that is not a clear improvement; those rows are listed below.
 
@@ -237,7 +237,7 @@ Effects: 18 BR/EDR gains on 100 MSps, 1 on narrow, plus Wi-Fi track 130. The dou
 - The `in_band` column names only waveforms tried on that track. On the scene the 802.15.4 and Wi-Fi boxes cannot name BR/EDR, whose search is the box's own hop channel; the scene test encodes that expectation.
 - The sweep rows are compared in scratch runs only, for 3 of its 2.4 GHz looks.
 
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p5f/`:
+Scratch: `<scratchpad>/p5f/`:
 - `runs/` holds the legacy runs (`a4_legacy` is the re-pinned one) and the sweep runs before / after;
 - `cost_before.jsonl` and `cost_after.jsonl` hold the cost runs;
 - `padding.json` holds the padding check;

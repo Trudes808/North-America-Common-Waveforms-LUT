@@ -107,7 +107,7 @@ This is the per-track time-support issue you have scoped out of this package.
 - **On-air advertising, 20 channels across the 12 looks:**
   - Sync-word packets: 8622 → 9755. Every channel rose, none fell.
   - CRC-24 PDUs: 6828 → 6894. Two channels lost one each: OTA wide ch38 145 → 144 and sweep oddrate ch38 321 → 320. The rest are equal or higher.
-  - The per-channel table is in `/tmp/claude-1072903897/s/319337503655/scratchpad/w2d/ble_counts/` (`before.json`, `after4.json`).
+  - The per-channel table is in `<scratchpad>/w2d/ble_counts/` (`before.json`, `after4.json`).
 - **Re-pins from this fix:** 7 real and 3 synthetic rows, counts only, no label changes.
 
 ### Part 2, item 7: shared BLE pieces in core (ed4c897)

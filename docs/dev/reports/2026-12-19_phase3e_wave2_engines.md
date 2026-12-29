@@ -4,7 +4,7 @@ Final report of the agent that did the work, as delivered.
 
 ## Phase 3e report: shared receiver engines and reference-sequence generators
 
-All the engines are built and committed (8 commits) on `phase3e-wave2-engines` in `/home/sat3737/Documents/NACW-LUT-phase3e`. Nothing is pushed and no existing file was edited. The whole quick suite passes: **589 passed, 13 deselected** (245 before, 344 new). The 3GPP polar reliability table did not need a provisional stand-in: the real one is in and checked entry by entry against srsRAN.
+All the engines are built and committed (8 commits) on `phase3e-wave2-engines` in `<worktrees>/NACW-LUT-phase3e`. Nothing is pushed and no existing file was edited. The whole quick suite passes: **589 passed, 13 deselected** (245 before, 344 new). The 3GPP polar reliability table did not need a provisional stand-in: the real one is in and checked entry by entry against srsRAN.
 
 **One process problem, already resolved.** The Agent calls blocked my own thread until the agents finished. So `nacw/core/seq` was written after the OFDM and DSSS/VSB agents had finished. They built their engines on the API contract and tested against stand-ins. I then wrote `seq` to that contract and ran their chain tests against it: all 31 pass with no changes on their side.
 
@@ -145,4 +145,4 @@ Arrays are `(..., N)` on NumPy or CuPy; bits are uint8 0/1 in transmission order
 
 ### Other findings
 - `resample.fft_resample` at awkward lengths falls back to Bluestein and is about 3x slower (for example 46672 = 16·2917); choose 7-smooth lengths.
-- Scratch, including the downloaded reference sources and the cross-check scripts: `/tmp/claude-1072903897/s/319337503655/scratchpad/phase3e/`.
+- Scratch, including the downloaded reference sources and the cross-check scripts: `<scratchpad>/phase3e/`.

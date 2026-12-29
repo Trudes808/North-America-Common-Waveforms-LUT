@@ -1,9 +1,9 @@
 ## Phase 8A report: GPU readiness of stages 2 and 3, measured per waveform
 
-**Where the work is.** Branch `phase8a-gpu-audit` in `/home/sat3737/Documents/NACW-LUT-phase8a-gpu-audit`, from `main`
+**Where the work is.** Branch `phase8a-gpu-audit` in `<worktrees>/NACW-LUT-phase8a-gpu-audit`, from `main`
 `ed2c20c`. Not pushed; `main` and the other worktrees were not touched. No waveform, base-class or pipeline file was
 changed: the branch adds `tools/audit_gpu_stages.py`, `tests/test_audit_gpu_stages.py` and this report. Every
-measurement file named below is under `/tmp/claude-1072903897/s/319337503655/scratchpad/p8a/` (written `p8a/` here).
+measurement file named below is under `<scratchpad>/p8a/` (written `p8a/` here).
 The registry on `main` holds **31** waveform ids (the brief says 32); all 31 were measured.
 
 ### The three numbers
