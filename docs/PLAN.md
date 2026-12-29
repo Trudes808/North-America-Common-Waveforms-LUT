@@ -683,6 +683,8 @@ From the "owed" and "not done" sections of the reports; the report has the detai
   it: how often hard and soft labels are right, how many known waveforms are found, how many signals without an id stay unnamed, how the stated bounds and confidences hold, how the boxes
   fit. What each class should get is written down before the runs (`docs/dev/truth_expectations.md`, `tools/truth_expect.py`). To repeat it after a package: `tools/truth_run_all.sh <work
   folder>`, then `python -m tools.truth_run score --work <work> --out <out>` and `tables --out <out>`; figures with `tools/truth_figures.py`. The sets are instruments: nothing is tuned on them.
+  Since 2026-12-28 it is a standing test: `tools/truth_score.py compare` holds a run against `tests/data/truth_floor.csv`, `tests/test_truth_sets.py` runs a small part (`-m data`), and DroneDetect V2, RFChallenge and WiSig are in it
+  (`docs/dev/reports/2026-12-28_truth_run_on_integration.md`).
 - **Both backends.** Each test runs on NumPy; GPU tests assert the same results on CuPy.
 - **Benchmarks.** Samples per second per stage and per waveform on the GB10, as a regression gate.
 
