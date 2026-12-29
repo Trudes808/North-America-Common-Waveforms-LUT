@@ -49,17 +49,18 @@ most 0.95); a verified label 0.95 to 0.99 from its false-alarm bound; a confirme
 ## Labels
 
 Every name a label can be made of, with the records, the waveform ids behind it and the best level it can reach, is listed in [`WAVEFORM_STATUS.md`](WAVEFORM_STATUS.md#labels), generated from the look-up
-records. `NAME` below is such a name. It is the name of a **record** (a service, a band or a family: `cellular_downlink_700`, `ISM_900MHz_device`), not of a waveform id: the id is in `nacw:waveform` and `nacw:also`.
+records. `NAME` below is such a name. It is the name of a **record** (a service, a band or a family: `cellular_downlink_700`, `ISM_900MHz_device`; a record can keep another text for one of its waveforms, field `shown_as`), not of a waveform id: the id is in `nacw:waveform` and `nacw:also`.
 
 | `core:label` | Says |
 |---|---|
 | `signal` | nothing named: an unknown, with `nacw:contains` where something inside it is known |
 | `~NAME` | an estimate, best guess or verified (`nacw:level` tells which) |
 | `NAME` | confirmed |
-| `~NAME/variant` or `NAME/variant` | the same, with a kind: from stage 1 one of the record's variants, from verified up what the demodulator read (a mode, a rate, a maker: `WiFi_2.4GHz/OFDM`, `LoRa_US915/62.5 kHz SF7`) |
+| `~NAME/variant` or `NAME/variant` | the same, with a kind: from stage 1 one of the record's variants, from verified up what the demodulator read (a mode, a rate, a maker: `WiFi_2.4GHz/OFDM`, `LoRa_US915/62.5 kHz SF7`). A box verified by the signature of 802.11n, ac, ax or be names that format as well (`~WiFi_5GHz/HE_ax`): the signature is the format's own |
+| `WiFi_OFDM_5MHz` | 802.11 OFDM on a 5 MHz channel, shown by its signature or by a frame. It is on the record of the drones' links because some drones use it; `Drone_control_video_OFDM/DJI_5MHz` is said only where a frame that passes carries the maker's address |
 | `~A\|B`, `~A\|B\|C` | "A or B": stage 1 could not separate two or three records and no later stage has; more than three stay `signal`. In the live loop also the entries that explain a box equally well |
 | band and family names alone | the last rules: a burst in a band licensed to one service takes that record's name (`~cellular_uplink_850`), one in a band two services share a name that says so (`~pulses_3.45GHz_cellular_or_radar`); basis `rule_band_timing` |
-| `~DC_spur_LO_leakage`, `~receiver_clock_line`, `~receiver_image` | a product of the receiver: its oscillator, a line of its own, the copy of a stronger emission |
+| `~DC_spur_LO_leakage`, `~receiver_clock_line`, `~receiver_image` | a product of the receiver: its oscillator (a line at the tuned frequency that is there all the time and holds a good part of the box: an emission tuned to is not renamed), a line of its own, the copy of a stronger emission |
 | `~clock_interference`, `~spur_comb`, `~spur_comb_1MHz` | lines of a clock whose source is not known; a comb of them carries its spacing |
 
 The receiver's and the clock's names are best guesses and never more, as is every record without a waveform. An id whose highest level is below confirmed never gives a bare name by itself.
