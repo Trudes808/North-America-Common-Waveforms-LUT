@@ -442,7 +442,7 @@ def home(e: dict) -> tuple[list[str], float] | None:
     if c == "802_11ax":
         return ["wifi_he_80211ax"], {1: 5180e6, 2: 5190e6, 4: 5210e6, 8: 5250e6}[max(1, round(bw / 20e6))]
     if c == "Bluetooth":
-        return (["bluetooth_classic"], 2441e6) if "_le" not in var else (["bluetooth_le", "bluetooth_le_data"], 2426e6)
+        return (["bluetooth_classic"], 2441e6) if "_le" not in var else (["bluetooth_le", "bluetooth_le_data", "bluetooth_le_ext_adv"], 2426e6)
     if c == "5G_Downlink":
         return ["nr_fr1_dl"], 2593e6
     if c == "LTE":
@@ -457,6 +457,10 @@ def home(e: dict) -> tuple[list[str], float] | None:
         return ["lte_downlink"], 2685e6
     if c == "NR_POWDER":
         return ["nr_fr1_dl"], 2685e6
+    if c == "wifi_a":
+        return ["wifi_ofdm_5mhz"], 2452e6
+    if c == "wifi_cut":
+        return ["wifi_ofdm_80211ag"], 2462e6
     return None
 
 
@@ -473,6 +477,11 @@ def cmd_direct(a) -> int:
     for c in cases_of(a):
         if c.set == "loraiq":
             rows += direct_lora(c)
+            continue
+        if c.set == "drone":
+            rows += direct_drone(c)
+            write(Path(a.out), rows)
+            print(c.name, len(rows), flush=True)
             continue
         size = np.dtype(NP_OF[c.dtype]).itemsize
         for i, e in enumerate(c.truth):
@@ -499,6 +508,17 @@ def cmd_direct(a) -> int:
         write(Path(a.out), rows)
     write(Path(a.out), rows)
     return 0
+
+
+def direct_drone(c) -> list[dict]:
+    """The channel search of tools/drone_truth.py (what file mode searches these channels with, no detector) and the Wi-Fi ids on seven channels: one row per find, or one that says none."""
+    from tools import drone_truth as D
+    e = c.emissions()[0]
+    x = X.expect(e)
+    got = D.one((str(c.data), c.meta["condition"], c.meta["folder"], c.meta["place"], True, "numpy", D.IDS))["found"]
+    base = {"set": c.set, "case": c.name, "recording": c.recording, "snr": "", "emission": 0, "cls": e["cls"], "var": e["var"], "dur": e["t1"] - e["t0"], "bw": "", **c.meta}
+    return [{**base, "waveform": w, "attempted": 1, "level": lv, "log10_pfa": p, "bits": "", "link": D.link_of(w, v) or "", "mhz": mhz, "outcome": X.judge(x, lv, w, "", v or "")}
+            for w, lv, v, mhz, p in got] or [{**base, "waveform": "", "attempted": 1, "level": "detected", "log10_pfa": "", "bits": "", "link": "", "mhz": "", "outcome": "open"}]
 
 
 def direct_lora(c) -> list[dict]:

@@ -260,6 +260,71 @@ def genesys(n: int = 25, seed: int = 22, select=None, **_):
                        meta={"mhz": mhz})
 
 
+# ----------------------------------------------------------------------------------------------- drones, cut packets, signals without a name
+def drone(places=(4,), select=None, **_):
+    """DroneDetect_V2, whole files (2 s at 60 MSps about 2437.5 MHz), the files at `places` of every sorted folder in all four conditions. The truth is the aircraft of the folder: one emission over
+    the band the receiver passes, so a box is judged by the link it names. Wave 3J tuned on places 0, 2 and 3; no folder has a place above 4."""
+    base = ROOT / "DroneDetect_V2"
+    for cond in ("CLEAN", "BLUE", "WIFI", "BOTH"):
+        for d in sorted((base / cond).iterdir()):
+            files = sorted(d.glob("*.dat"))
+            for k in places:
+                name = f"drone_{cond}_{d.name}_{k}"
+                if k < len(files) and (not select or any(s in name for s in select)):
+                    n = files[k].stat().st_size // 8
+                    yield Case(name, "drone", files[k], "cf32_le", 60e6, 2437.5e6, [{"cls": f"drone_{d.name.split('_')[0]}", "var": f"{cond}_{d.name.split('_')[1]}", "t0": 0.0, "t1": n / 60e6,
+                                                                                    "f_off_lo": -29.4e6, "f_off_hi": 29.4e6}], name, meta={"condition": cond, "folder": d.name, "place": k})
+
+
+RFC = {"CommSignal2": (100, 43560), "CommSignal3": (139, 260000), "CommSignal5G1": (149, 230000), "EMISignal1": (530, 230000)}      # frames, samples in a frame
+RFC_HEAD = 2048 // 8                      # the HDF5 files hold one contiguous array of complex64 from byte 2048 on (looked up with h5py, which this environment has not)
+RFC_RATES = (10e6, 25e6, 61.44e6)         # assumed: the set does not state the rate
+RFC_BANDS = (2440e6, 915e6, 5800e6, 2600e6)
+
+
+def power_band(x: np.ndarray, share: float = 0.98, n: int = 1024) -> tuple[float, float]:
+    """The band that holds the middle `share` of the power, in cycles per sample."""
+    k = len(x) // n
+    p = np.fft.fftshift(np.mean(np.abs(np.fft.fft(x[: k * n].reshape(k, n) * np.hanning(n), axis=1)) ** 2, axis=0))
+    c = np.cumsum(p) / p.sum()
+    lo, hi = np.searchsorted(c, [(1 - share) / 2, (1 + share) / 2])
+    return (lo - n / 2) / n, (hi + 1 - n / 2) / n
+
+
+def rfchallenge(n: int = 10, seed: int = 22, fc: float = 2440e6, select=None, **_):
+    """`n` frames of each interference class of the training set, at each of three assumed rates; presented at `fc`. The box is the band of 98 % of the frame's power."""
+    rng = np.random.default_rng(seed)
+    for cls, (frames, size) in RFC.items():
+        p = ROOT / "RFChallenge/dataset/interferenceset_frame" / f"{cls}_raw_data.h5"
+        assert p.stat().st_size == 2048 + frames * size * 8 + 4112, p.name                  # the layout above, else nothing is read
+        for k in sorted(rng.choice(frames, n, replace=False)):
+            lo, hi = None, None
+            for rate in RFC_RATES:
+                name = f"rfc_{cls}_{k:03d}_r{rate / 1e6:g}"
+                if select and not any(s in name for s in select):
+                    continue
+                c = Case(name, "rfchallenge", p, "cf32_le", rate, fc, [], f"rfc_{cls}_{k:03d}", None, RFC_HEAD + int(k) * size, size)
+                if lo is None:
+                    lo, hi = power_band(c.samples())
+                c.truth = [{"cls": cls, "var": f"{rate / 1e6:g} MSps", "t0": 0.0, "t1": size / rate, "f_off_lo": lo * rate, "f_off_hi": hi * rate}]
+                yield c
+
+
+def wisig(n: int = 40, select=None, **_):
+    """The packets tools/truth_wisig.py wrote into $NACW_TRUTH_WISIG as plain arrays: 256 samples at 25 MSps from the start of an 802.11a/g frame, 10.2 us."""
+    base = Path(os.environ.get("NACW_TRUTH_WISIG", "/nonexistent"))
+    for p in sorted(base.glob("wisig_*.npy")):
+        with open(p, "rb") as f:
+            np.lib.format.read_magic(f)
+            shape, _, _ = np.lib.format.read_array_header_1_0(f)
+            head = f.tell() // 8
+        for k in range(min(n, shape[0])):
+            name = f"{p.stem}_{k:02d}"
+            if not select or any(s in name for s in select):
+                yield Case(name, "wisig", p, "cf32_le", 25e6, 2462e6, [{"cls": "wifi_cut", "var": "equalised" if "_eq_" in p.stem else "raw", "t0": 0.0, "t1": shape[1] / 25e6, "f_off_lo": -8.5e6, "f_off_hi": 8.5e6}],
+                           p.stem, None, head + k * shape[1], shape[1])
+
+
 # ----------------------------------------------------------------------------------------------- a synthetic scene (tests)
 def folder(path: str = "", **_):
     """Any folder of `<name>.sigmf-meta` + `<name>.truth.json` (the harness's own test scenes)."""
@@ -271,4 +336,5 @@ def folder(path: str = "", **_):
                    t.get("snr"))
 
 
-SETS = {"scene": scene, "scene_lte": scene_lte, "tprime": tprime, "tprime_clock": tprime_clock, "x410": x410, "loraiq": loraiq, "powder": powder, "oracle": oracle, "genesys": genesys, "folder": folder}
+SETS = {"scene": scene, "scene_lte": scene_lte, "tprime": tprime, "tprime_clock": tprime_clock, "x410": x410, "loraiq": loraiq, "powder": powder, "oracle": oracle, "genesys": genesys, "drone": drone, "rfchallenge": rfchallenge, "wisig": wisig,
+        "folder": folder}
