@@ -48,6 +48,24 @@ hard  = [a for a in boxes if a["nacw:label_type"] == "hard"]
 most 0.95); a verified label 0.95 to 0.99 from its false-alarm bound; a confirmed one 1.0. Nobody has measured how often a label with 0.8 is right.
 `nacw:log10_pfa` is a bound: the logarithm of the probability that noise or another signal gives this evidence, with the search paid for.
 
+## Labels
+
+Every name a label can be made of, with the records, the waveform ids behind it and the best level it can reach, is listed in [`WAVEFORM_STATUS.md`](WAVEFORM_STATUS.md#labels), generated from the look-up
+records. `NAME` below is such a name. It is the name of a **record** (a service, a band or a family: `cellular_downlink_700`, `ISM_900MHz_device`), not of a waveform id: the id is in `nacw:waveform` and `nacw:also`.
+
+| `core:label` | Says |
+|---|---|
+| `signal` | nothing named: an unknown, with `nacw:contains` where something inside it is known |
+| `~NAME` | an estimate, best guess or verified (`nacw:level` tells which) |
+| `NAME` | confirmed |
+| `~NAME/variant` or `NAME/variant` | the same, with a kind: from stage 1 one of the record's variants, from verified up what the demodulator read (a mode, a rate, a maker: `WiFi_2.4GHz/OFDM`, `LoRa_US915/62.5 kHz SF7`) |
+| `~A\|B`, `~A\|B\|C` | "A or B": stage 1 could not separate two or three records and no later stage has; more than three stay `signal`. In the live loop also the entries that explain a box equally well |
+| band and family names alone | the last rules: a burst in a band licensed to one service takes that record's name (`~cellular_uplink_850`), one in a band two services share a name that says so (`~pulses_3.45GHz_cellular_or_radar`); basis `rule_band_timing` |
+| `~DC_spur_LO_leakage`, `~receiver_clock_line`, `~receiver_image` | a product of the receiver: its oscillator, a line of its own, the copy of a stronger emission |
+| `~clock_interference`, `~spur_comb`, `~spur_comb_1MHz` | lines of a clock whose source is not known; a comb of them carries its spacing |
+
+The receiver's and the clock's names are best guesses and never more, as is every record without a waveform. An id whose highest level is below confirmed never gives a bare name by itself.
+
 ## Fields of an annotation
 
 Always there on a detection or added region: `core:sample_start`, `core:sample_count`, `core:freq_lower_edge`, `core:freq_upper_edge`, and the first six rows. A field
@@ -55,7 +73,7 @@ that is absent has nothing to say.
 
 | Field | Meaning |
 |---|---|
-| `core:label` | `signal`: nothing named; `~name`: an estimate (`~A\|B`: a tie); `name`: confirmed |
+| `core:label` | `signal`: nothing named; `~name`: an estimate (`~A\|B`: a tie); `name`: confirmed ([Labels](#labels)) |
 | `nacw:label_type` | `unknown`, `soft` (best guess or verified), `hard` (confirmed: a decode that passed its integrity check) |
 | `nacw:level` | `detected`, `candidate`, `verified`, `confirmed` (at least 24 bits jointly from the structure stage 2 located and a check of demodulated bits, net of everything tried, of which the check alone gives at least 12 (in most waveforms 16 or more)) |
 | `nacw:basis` | where the label comes from, one of the words below |
@@ -178,6 +196,30 @@ And of the burst of 2026-12-27:
 | `glonass_l1of` | channel numbers, Doppler, C/N0, how many time marks, how many navigation strings pass the check | the strings and every field of them (time, orbit, health); no position is computed |
 | `galileo_e1_os` | satellites (SVID), Doppler, C/N0, how many page parts, how many pages pass the CRC | the pages and every field of them (time, orbit, health, search and rescue, authentication); no position is computed |
 
+And of wave 3J (links of small unmanned aircraft):
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `dji_droneid_ocusync` | bursts, messages whose checks hold, their kinds, lengths and version, shortest interval, SNR | the serial number, every position (aircraft, home, pilot), the clock, state flags, the identifier; no digest of them either |
+| `dji_ocusync_link`, `dji_ocusync_uplink` | generation (1, 2, 3), reference symbols or hops counted, time on | nothing is demodulated: the coding is not public |
+| `dji_lightbridge_link`, `dji_lightbridge_uplink` | bursts or hops counted, width | the same |
+| `drone_wifi_link` (Wi-Fi from an address block of a maker of drones, its cameras and accessories included), `wifi_ofdm_5mhz` | the maker (by the registered address prefix or the maker's element), frames by kind, whether data frames are protected | addresses, network names, any octet of a body |
+| `remote_id_astm_f3411` (Bluetooth LE), `remote_id_wifi` | kinds of message counted, carrier, senders told apart in memory | the aircraft's identifier, any position, the operator, texts, addresses |
+| `wfb_broadcast_video` | frames and links counted | the link's number, the contents |
+| `expresslrs_2g4`, `expresslrs_900` (a best guess at most) | air rate, spreading factor, packets counted | the packets (their check needs the bind phrase) |
+| `analog_video_fpv` | television system, lines and field pulses counted | no picture or sound is formed |
+
+And of the radiosondes (2026-12-27):
+
+| Waveform | In `argus:decode` | Never returned by the demodulator |
+|---|---|---|
+| `radiosonde_rs41` | frames, blocks by kind, octets corrected, frame length, bit rate, channel | the sonde's serial number, frame number, position, measurements, settings |
+| `radiosonde_dfm` | frames, bits corrected, chip rate, channel | the sonde's serial number, position, time, measurements |
+| `radiosonde_imet4` | packets by kind, bit rate, channel | the sonde's position, time, measurements, what an attached instrument says |
+| `radiosonde_lms6` | blocks, frames, octets corrected, bit rate, channel | the sonde's number, position, time, measurements |
+
+Of the ids of 2026-12-27 without a row here (`cv2x_pc5`, `iridium`, `lte_laa_b46`, `sensor_telemetry_433`, `sirius_xm`, `sirius_xm_terrestrial`, `wifi_halow_80211ah`) their reports in `docs/dev/reports/` say what is read.
+
 ## Tight boxes
 
 A detector box ends on the detector's cells, joins what lies close together and takes in skirts. What was decoded in it is placed to the symbol. So:
@@ -203,19 +245,6 @@ What each waveform states, with its source, is `extent` in its file under `nacw/
 (track/box of the detected boxes), `detected_*` (their extent), `children`, `over_floor_db`.
 
 In the live sidecars the detected region always stays, open, as the parent; its `tightened` children follow all detections of the file.
-
-And of wave 3J (links of small unmanned aircraft):
-
-| Waveform | In `argus:decode` | Never returned by the demodulator |
-|---|---|---|
-| `dji_droneid_ocusync` | bursts, messages whose checks hold, their kinds, lengths and version, shortest interval, SNR | the serial number, every position (aircraft, home, pilot), the clock, state flags, the identifier; no digest of them either |
-| `dji_ocusync_link`, `dji_ocusync_uplink` | generation (1, 2, 3), reference symbols or hops counted, time on | nothing is demodulated: the coding is not public |
-| `dji_lightbridge_link`, `dji_lightbridge_uplink` | bursts or hops counted, width | the same |
-| `drone_wifi_link` (Wi-Fi from an address block of a maker of drones, its cameras and accessories included), `wifi_ofdm_5mhz` | the maker (by the registered address prefix or the maker's element), frames by kind, whether data frames are protected | addresses, network names, any octet of a body |
-| `remote_id_astm_f3411` (Bluetooth LE), `remote_id_wifi` | kinds of message counted, carrier, senders told apart in memory | the aircraft's identifier, any position, the operator, texts, addresses |
-| `wfb_broadcast_video` | frames and links counted | the link's number, the contents |
-| `expresslrs_2g4`, `expresslrs_900` (a best guess at most) | air rate, spreading factor, packets counted | the packets (their check needs the bind phrase) |
-| `analog_video_fpv` | television system, lines and field pulses counted | no picture or sound is formed |
 
 An added emitter region spans the first to the last thing its search found; where a detector's track settled the emitter, that track's boxes; else the
 time searched.
@@ -323,15 +352,6 @@ An added region (a station found under a box that covers several):
  "nacw:evidence": "fm_broadcast signature found at 100.7000 MHz, 12 channels searched",
  "nacw:emitter": {"part": "E4", "fc_hz": 100700000.0, "found_by": "search", "channels_tried": 12}}
 ```
-
-And of the radiosondes (2026-12-27):
-
-| Waveform | In `argus:decode` | Never returned by the demodulator |
-|---|---|---|
-| `radiosonde_rs41` | frames, blocks by kind, octets corrected, frame length, bit rate, channel | the sonde's serial number, frame number, position, measurements, settings |
-| `radiosonde_dfm` | frames, bits corrected, chip rate, channel | the sonde's serial number, position, time, measurements |
-| `radiosonde_imet4` | packets by kind, bit rate, channel | the sonde's position, time, measurements, what an attached instrument says |
-| `radiosonde_lms6` | blocks, frames, octets corrected, bit rate, channel | the sonde's number, position, time, measurements |
 
 ## Thorough mode
 

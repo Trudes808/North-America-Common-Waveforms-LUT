@@ -98,9 +98,9 @@ Ambiguous look-ups now get a tie label, and no row that had a label before chang
 - **GPU tests not run** (the GPU is shared).
 
 Files:
-- Worktree: /home/sat3737/Documents/NACW-LUT-phase2c-alternatives
-- Change list: /home/sat3737/Documents/NACW-LUT-phase2c-alternatives/tests/data/alternatives_changes.md
-- Before / after runs: /tmp/claude-1072903897/s/319337503655/scratchpad/p2c/before and /tmp/claude-1072903897/s/319337503655/scratchpad/p2c/after2
-- Run script: /tmp/claude-1072903897/s/319337503655/scratchpad/p2c/run_all.sh
+- Worktree: <worktrees>/NACW-LUT-phase2c-alternatives
+- Change list: <worktrees>/NACW-LUT-phase2c-alternatives/tests/data/alternatives_changes.md
+- Before / after runs: <scratchpad>/p2c/before and <scratchpad>/p2c/after2
+- Run script: <scratchpad>/p2c/run_all.sh
 
 Nothing of mine is still running.

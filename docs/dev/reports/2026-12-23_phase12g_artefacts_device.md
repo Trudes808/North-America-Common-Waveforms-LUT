@@ -1,7 +1,7 @@
 # Phase 12G: receiver artefacts on the device, a receiver profile, deaf-port looks
 
 Branch `phase12g-artefacts-device` from `main` `7ee6f6d`. Not pushed. 2026-12-22 to 23.
-Code: `98a13c9`. Later commits change pins, the unused `alone` notes of `clock_interference.yaml` and this report only. Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p12g/`.
+Code: `98a13c9`. Later commits change pins, the unused `alone` notes of `clock_interference.yaml` and this report only. Scratch: `<scratchpad>/p12g/`.
 
 ## In short
 

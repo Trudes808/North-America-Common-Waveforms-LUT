@@ -1,4 +1,4 @@
-## Wave 3B report: the 9.6 kBd FSK hopper in ISM 900 (branch `wave3b-ism900-hopper`, worktree `/home/sat3737/Documents/NACW-LUT-wave3b-ism900-hopper`, head `179d6a2` on main `47d67a9`, not pushed)
+## Wave 3B report: the 9.6 kBd FSK hopper in ISM 900 (branch `wave3b-ism900-hopper`, worktree `<worktrees>/NACW-LUT-wave3b-ism900-hopper`, head `179d6a2` on main `47d67a9`, not pushed)
 
 ### What it is, and how sure
 **I could not identify the hopper, so I built no waveform for it.** The brief says not to build under a guessed id, so nothing was registered with the stages. Instead I measured its full signature and decoded it, including a working integrity check.
@@ -165,7 +165,7 @@ None sits on the 500 kHz RFID raster, and none shows a structure a verifier coul
 - The stage-1 record, verifier, demodulator and transmitter, which wait for an id.
 
 ### Where things are
-Scratch scripts and runs are in `/tmp/claude-1072903897/s/319337503655/scratchpad/w3b/`; per-look survey JSON is in `/tmp/claude-1072903897/s/319337503655/scratchpad/w3b/runs/tool/`.
+Scratch scripts and runs are in `<scratchpad>/w3b/`; per-look survey JSON is in `<scratchpad>/w3b/runs/tool/`.
 
 ## Round 2: the beacon as a waveform, `ism900_fhss_beacon_a` (branch `wave3b-ism900-hopper`, main `70de0ef` merged)
 

@@ -1,10 +1,10 @@
 ## Phase 8F1 report: the Bluetooth family on the GPU (bluetooth_le, ble_beacons_trackers, bluetooth_le_data, bluetooth_classic)
 
-**Where the work is.** Branch `phase8f1-bluetooth` in `/home/sat3737/Documents/NACW-LUT-phase8f1-bluetooth`, from `main`
+**Where the work is.** Branch `phase8f1-bluetooth` in `<worktrees>/NACW-LUT-phase8f1-bluetooth`, from `main`
 `70de0ef` (`main` has not moved since; nothing to merge). Not pushed; `main` and the other worktrees were not touched. Four
 code commits, one per waveform (`dbf8f51` bluetooth_le with the shared row machinery, `e1f7876` ble_beacons_trackers,
 `87e85c3` bluetooth_le_data, `10cb7a1` bluetooth_classic), each with its row-independence test, then this report.
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p8f1/` (written `p8f1/` below). I did the work myself (no
+Scratch: `<scratchpad>/p8f1/` (written `p8f1/` below). I did the work myself (no
 sub-agents).
 
 ### Before / after

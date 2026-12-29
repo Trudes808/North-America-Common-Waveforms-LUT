@@ -1,7 +1,7 @@
 # Phase 8N: NB-IoT gives the same answer on host and device arrays (2026-12-22)
 
 Branch `phase8n-nbiot-determinism` from `main` `69ea665` (`main` had not moved at the end). Scratch and logs:
-`/tmp/claude-1072903897/s/319337503655/scratchpad/p8n/` (called `p8n/` below).
+`<scratchpad>/p8n/` (called `p8n/` below).
 
 **Both cases have one cause, and it is neither of the reported ones.** The engines part at the first decision of the
 chain, the symbol timing. It is fixed at that point. On a 400-case sweep, host / device differences beyond 0.1 went from

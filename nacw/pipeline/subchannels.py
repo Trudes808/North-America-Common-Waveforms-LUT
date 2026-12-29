@@ -209,8 +209,7 @@ def split_entry(live, e) -> tuple[list, dict]:
     else:
         w1 = min(src.duration, max(d.end, live.now) - d.src_t0)
         w0 = max(0.0, min(d.t0 - d.src_t0, w1 - SPLIT_WINDOW_S))
-    if live.cfg.iq_horizon_s is not None:
-        w0 = max(w0, live.now - live.cfg.iq_horizon_s - d.src_t0)
+    w0 = max(w0, live._held_from() - d.src_t0)
     if w1 - w0 <= 0:
         return [], {"method": "none", "why": "IQ gone"}
     kids, summ = split_box(src, e.f_lo, e.f_hi, w0, w1, live.library, live.cfg.max_children, min_ratio=live.cfg.split_ratio)

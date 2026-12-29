@@ -1,6 +1,6 @@
 ## W2-D Bluetooth report
 
-Worktree `/home/sat3737/Documents/NACW-LUT-wave2d-bluetooth`, branch `wave2d-bluetooth`. 7 commits on top of `ba6e17b`. Nothing is pushed or installed. Nothing of mine is running, and nothing was written under /srv/shared.
+Worktree `<worktrees>/NACW-LUT-wave2d-bluetooth`, branch `wave2d-bluetooth`. 7 commits on top of `ba6e17b`. Nothing is pushed or installed. Nothing of mine is running, and nothing was written under /srv/shared.
 
 I applied your correction: step 3 is header / **UAP** recovery.
 
@@ -118,4 +118,4 @@ I applied your correction: step 3 is header / **UAP** recovery.
 - **iBeacon layout:** confirmed by Sniffle.
 - **Still unchecked:** the AirTag 2-s separated-mode interval.
 
-Scratch (surveys, per-look JSON, scripts): `/tmp/claude-1072903897/s/319337503655/scratchpad/w2d/`. The per-look table is printed by `/tmp/claude-1072903897/s/319337503655/scratchpad/w2d/table.py`.
+Scratch (surveys, per-look JSON, scripts): `<scratchpad>/w2d/`. The per-look table is printed by `<scratchpad>/w2d/table.py`.

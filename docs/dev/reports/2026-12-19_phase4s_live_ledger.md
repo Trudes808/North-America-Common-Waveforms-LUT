@@ -1,6 +1,6 @@
 # Phase 4S: the live operating mode (channel ledger, backlog with a budget, sub-channel splitting)
 
-Worktree `/home/sat3737/Documents/NACW-LUT-phase4s-live`, branch `phase4s-live-ledger`, nine commits on `84a02a0` (seven of code, two of this report). Nothing was
+Worktree `<worktrees>/NACW-LUT-phase4s-live`, branch `phase4s-live-ledger`, nine commits on `84a02a0` (seven of code, two of this report). Nothing was
 pushed or installed. Nothing was written under `/srv/shared`. Nothing of mine is still running. All timings were taken on
 NumPy (`NACW_BACKEND=numpy`) while four other agents shared the machine (load average about 20). They are noisy.
 
@@ -199,7 +199,7 @@ measures).
   - 2.4 GHz at 25 MSps: BLE, BR/EDR-like GFSK (h 0.32), 802.15.4 O-QPSK, Wi-Fi OFDM and 802.11b.
   - LMR at a 24.4 kHz detector bin: P25, DMR, NBFM and POCSAG.
   - Boxes come from a simple spectrogram detector at the resolution of a 1024-column detector.
-- **Search:** a grid over the tolerances (`/tmp/claude-1072903897/s/319337503655/scratchpad/p4s/sweep.py`).
+- **Search:** a grid over the tolerances (`<scratchpad>/p4s/sweep.py`).
 
 ### Tolerances chosen (`Tolerances` defaults)
 
@@ -268,9 +268,9 @@ Per real capture (labelled tracks):
 ## Replay tables
 
 - **Run:** `tools/evaluate_live_replay.py`, at 20× real time, 3 loops, splitting on.
-- **Outputs:** `/tmp/claude-1072903897/s/319337503655/scratchpad/p4s/replay/<run>/summary.md`, plus `ledger.md`, `ledger.json` and
+- **Outputs:** `<scratchpad>/p4s/replay/<run>/summary.md`, plus `ledger.md`, `ledger.json` and
   `replay.json`.
-- **File-mode figures:** from `/tmp/claude-1072903897/s/319337503655/scratchpad/p4s/file/all.json` (`run_capture --attempt-decode` on the
+- **File-mode figures:** from `<scratchpad>/p4s/file/all.json` (`run_capture --attempt-decode` on the
   same recordings).
 - **Seconds** are wall clock under shared load.
 
@@ -461,7 +461,7 @@ New tests: 34.
 
 ## Where things are
 
-- Scratch, all runs: `/tmp/claude-1072903897/s/319337503655/scratchpad/p4s/`
+- Scratch, all runs: `<scratchpad>/p4s/`
   - `replay/<run>/summary.md`
   - `nov3/` (novelty data and `eval_final2.json`)
   - `file/all.json` (file-mode baselines)

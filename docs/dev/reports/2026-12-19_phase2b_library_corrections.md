@@ -4,7 +4,7 @@ Final report of the agent that did the work, as delivered.
 
 ## Phase 2b: library corrections. Done. 13 commits on `phase2b-library-corrections`, not pushed. Classifier is no worse.
 
-Worktree: /home/sat3737/Documents/NACW-LUT-phase2b. The full record is in /home/sat3737/Documents/NACW-LUT-phase2b/docs/catalog/CORRECTIONS_APPLIED.md (C001–C107 = the order of CORRECTIONS_TO_LIBRARY.md, which is left untouched).
+Worktree: <worktrees>/NACW-LUT-phase2b. The full record is in <worktrees>/NACW-LUT-phase2b/docs/catalog/CORRECTIONS_APPLIED.md (C001–C107 = the order of CORRECTIONS_TO_LIBRARY.md, which is left untouched).
 
 **Code changed:** 54 waveform YAMLs, `_index.yaml` (comments only), and `nacw/core/library.py`, which gains `skip_off_air`. An entry or variant marked `status: off_air` (with `off_air_since`) is kept in its file but neither loader returns it for matching. This is tested. The NOAA APT variant is marked off air since 2025-08-19. Each changed value carries a comment with the correction number, its source and the old value.
 
@@ -85,4 +85,4 @@ New pinned files in tests/data: `library_corrected.json`, `manifest_corrected.js
 - New entries, decoders, a multi-range pulse test, and per-channel synth symbol rates are left for later.
 - CPU only throughout.
 
-The corrected 189-capture generation (22 GB) is kept for reuse as `NACW_SYNTH_DIR`: /tmp/claude-1072903897/s/319337503655/scratchpad/phase2b/synth_new
+The corrected 189-capture generation (22 GB) is kept for reuse as `NACW_SYNTH_DIR`: <scratchpad>/phase2b/synth_new

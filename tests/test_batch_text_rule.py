@@ -137,3 +137,31 @@ def test_known_device_differences():
     entry added later must say why and must not be a flip without its cause."""
     assert all(tol is not None for _, tol in H.KNOWN_DEVICE_FLIPS.values())
     assert list(H.KNOWN_DEVICE_FLIPS) == []
+
+
+# The size of a search without a sync word (wave 3H review): the device engine may count a few preamble-like places more or less.
+ESB_V = "nordic_esb_2g4_gfsk: {} Enhanced ShockBurst frames (2M x{}) of 1 address, contents that count 153, CRC-16 holds; {} checks in {} bursts, log10 Pfa -549.8"
+ESB_D = "{} frames whose CRC-16 holds, 1 address, 2M, 496 acknowledgements; {} bits net of {} checks"
+
+
+@pytest.mark.parametrize("a,b", [
+    (ESB_V.format(987, 987, 25721, 1000), ESB_V.format(987, 987, 25705, 1000)),
+    (ESB_D.format(987, 1826, 25721), ESB_D.format(987, 1826, 25705)),
+    (ESB_D.format(996, 737, 16487), ESB_D.format(996, 737, 16488)),
+])
+def test_device_rule_accepts_the_size_of_a_search_within_a_thousandth(a, b):
+    assert measured_text_diff(a, b, H.LOG10_PFA_TOL) is None
+    assert measured_text_diff(a, b) is not None                                              # the host engines count alike
+
+
+@pytest.mark.parametrize("a,b", [
+    (ESB_V.format(987, 987, 25721, 1000), ESB_V.format(987, 987, 25600, 1000)),             # more than a thousandth
+    (ESB_V.format(987, 987, 25721, 1000), ESB_V.format(986, 986, 25721, 1000)),             # frames: exact
+    (ESB_V.format(987, 987, 25721, 1000), ESB_V.format(987, 987, 25721, 999)),              # bursts: exact
+    (ESB_D.format(987, 1826, 25721), ESB_D.format(987, 1825, 25721)),                        # bits: exact
+    (ESB_V.format(987, 987, 812, 40), ESB_V.format(987, 987, 813, 40)),                      # a small search: one more is more than a thousandth
+    ("NRSC-5 reference sync 5000/6132 checks (primary), shift +0", "NRSC-5 reference sync 5000/6133 checks (primary), shift +0"),     # checks of a structure, no search
+    ("own regions: 12 of 3400 checks passed", "own regions: 12 of 3401 checks passed"),
+])
+def test_device_rule_keeps_every_other_count_exact(a, b):
+    assert measured_text_diff(a, b, H.LOG10_PFA_TOL) is not None

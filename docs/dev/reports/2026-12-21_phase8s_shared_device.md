@@ -1,6 +1,6 @@
 ## Phase 8S report: the shared stage-2/3 primitives on the device, deterministic and row-independent
 
-**Where the work is.** Branch `phase8s-shared-device` in `/home/sat3737/Documents/NACW-LUT-phase8s-shared-device`, from
+**Where the work is.** Branch `phase8s-shared-device` in `<worktrees>/NACW-LUT-phase8s-shared-device`, from
 `main` `1b6669b`, with `main` `25d4ca7` (phase 6B rounds 2 and 3) and then `47d67a9` (wave 3A: LoRa, NB-IoT) merged
 in; the end suites ran on the merge `0def818`. Not pushed. 16 code commits of this package (`5167a96` .. `4cf72df`)
 and this report; files changed: `nacw/core/dsp/` (`_util`, `afsk`, `bursts`,
@@ -9,7 +9,7 @@ and this report; files changed: `nacw/core/dsp/` (`_util`, `afsk`, `bursts`,
 `nacw/core/wifi/ppdu.py` and `nacw/core/wifi/dsss_burst.py`. No stage base class, pipeline file, `types.py`, waveform
 stage file, `css.py` or `lora.py` was touched. New tests: `tests/dsp/test_device_determinism.py`,
 `tests/dsp/test_device_frontends.py`, `tests/dsp/test_device_coders.py`, `tests/test_row_independence.py`.
-Measurement files are under `/tmp/claude-1072903897/s/319337503655/scratchpad/p8s/` (written `p8s/` below).
+Measurement files are under `<scratchpad>/p8s/` (written `p8s/` below).
 
 **How it was measured.** The audit tool `tools/audit_gpu_stages.py`, unchanged. "Before" is `main` `25d4ca7` exported
 to `p8s/main_export` (the same code as this branch minus this package, before the wave 3A merge); "after" is this branch. Counts (device-to-host

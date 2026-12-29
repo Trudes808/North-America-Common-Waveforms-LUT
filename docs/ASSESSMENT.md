@@ -56,7 +56,7 @@ Fresh venv (Python 3.12, NumPy 2.5, SciPy 1.18), unchanged code.
 Two things about the real-capture results do **not** carry over to this machine without a fix:
 
 1. **The detector output points at a folder that no longer exists.** `preprocess_summary.json` in every
-   `*_preprocessed_*` folder records `dataset_dir: /home/genesys-dgx1/Datasets/...` (the account of the
+   `*_preprocessed_*` folder records `dataset_dir: /home/<detector host account>/Datasets/...` (the account of the
    old machine). `regions_from_preprocessed` finds no recording there, sets `data_path = None`, and the
    run silently degrades to band-only scoring: no descriptor measurement, no decode, no error. The
    recordings are at `/srv/shared/Datasets/ARGUS/OOD_captures/`. There is no option to say so.

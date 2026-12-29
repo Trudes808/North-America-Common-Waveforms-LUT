@@ -2360,7 +2360,7 @@ waveforms:
       - {url: "https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1460-2-201502-I!!PDF-E.pdf", supports: "Table 4 IMO radars (30-75 kW magnetron, 3020-3080 MHz, 0.05-1.2 us, 375-4000 Hz, 20-60 rpm, duty 7.5e-4, rise/fall, 8 / 43 MHz bandwidth); Table 1 Radars 3B / 3C solid state; section 2.2 frequency concentration 3020-3080 MHz; section 3 ships > 3000 GT"}
       - {url: "https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.1313-1-200005-W!!PDF-E.pdf", supports: "Table 2 IMO category S-band values (3020-3080 MHz, 0.05-1.2 us, 375-4000 Hz, 20-60 rpm), > 300 000 IMO radars worldwide"}
       - {url: "https://www.ntia.gov/files/ntia/publications/compendium/2900.00-3100.00_01MAY15.pdf", supports: "~70 000 SOLAS vessels in US waters, default near 3050 MHz, USCG VTS, AN/SPS-73, racons"}
-      - {url: "/tmp/claude-1072903897/s/319337503655/scratchpad/research/dl03/ecfr/part80.txt (eCFR part 80, 2026-12-17)", supports: "80.375(d) band list, 80.209(b), IEC 62388 / MSC.192(79) incorporation"}
+      - {url: "<scratchpad>/research/dl03/ecfr/part80.txt (eCFR part 80, 2026-12-17)", supports: "80.375(d) band list, 80.209(b), IEC 62388 / MSC.192(79) incorporation"}
     unverified: ["Radar 3B PRI values (printed values look garbled)", "SPS-73 frequency band", "share of solid-state vs magnetron S-band radars in the US fleet", "min_snr_db"]
     notes: "The same S-band marine radars are re-used as airport and wind-farm bird-detection radars and some coastal surveillance radars (not verified here). Search-and-rescue transponders (SART) respond only at X-band and are out of scope."
 
@@ -2415,7 +2415,7 @@ waveforms:
     references_impl: []
     sources:
       - {url: "https://www.itu.int/dms_pubrec/itu-r/rec/m/R-REC-M.824-4-201302-I!!PDF-E.pdf", supports: "Annex 1: polarisation, receive band, recovery <= 100 us, pulse-length gating 0.05-2 us, frequency match +-3.5 / +-1.5 MHz, sawtooth sweep 60-120 s per 200 MHz, response delay <= 0.7 us, Morse ratio and start with dash, duration ~20 % of max range or <= 5 miles"}
-      - {url: "/tmp/claude-1072903897/s/319337503655/scratchpad/research/dl03/ecfr/part80.txt (eCFR part 80, 2026-12-17)", supports: "80.213(h): Morse starting with dash, dot = space = 1/3 dash, response code <= 50 us, -10 dBm trigger threshold, polarisation; 80.605(b)"}
+      - {url: "<scratchpad>/research/dl03/ecfr/part80.txt (eCFR part 80, 2026-12-17)", supports: "80.213(h): Morse starting with dash, dot = space = 1/3 dash, response code <= 50 us, -10 dBm trigger threshold, polarisation; 80.605(b)"}
       - {url: "https://www.ntia.gov/files/ntia/publications/compendium/2900.00-3100.00_01MAY15.pdf", supports: "USCG racons at 2900-3100 and 9300-9500 MHz, private racons on oil platforms, maps CONUS / Alaska / Hawaii"}
     unverified: ["number of US S-band racons (maps only, no count in opened sources)", "share of swept vs frequency-agile racons in the US", "min_snr_db"]
     notes: "Decoding the racon letter is the one radar-family case with true 'content in the clear'. Most racons answer both S- and X-band; only the S-band response is in range for this SDR."
@@ -2819,7 +2819,7 @@ waveforms:
       complexity: low
     references_impl: []
     sources:
-      - {url: "/tmp/claude-1072903897/s/319337503655/scratchpad/research/dl03/ecfr/part15.txt (eCFR part 15, 2026-12-17)", supports: "15.256 (a)-(j): bands, 50 MHz minimum bandwidth, EIRP limits, beamwidth, sidelobes, installation rules"}
+      - {url: "<scratchpad>/research/dl03/ecfr/part15.txt (eCFR part 15, 2026-12-17)", supports: "15.256 (a)-(j): bands, 50 MHz minimum bandwidth, EIRP limits, beamwidth, sidelobes, installation rules"}
     unverified: ["waveform type (pulse vs FMCW), PRF and sweep rates of 6 GHz gauges", "prevalence share of 6 GHz vs 24-29 / 75-85 GHz gauges", "rx_level outside the plant"]
     notes: "Shares 5.925-7.125 GHz with 6 GHz unlicensed Wi-Fi 6E / 7 and fixed microwave links; a weak wideband periodic emission here that is not OFDM points to an LPR."
 
