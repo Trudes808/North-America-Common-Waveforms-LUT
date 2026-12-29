@@ -33,9 +33,11 @@ CLI: `nacw classify`. Moved from lut_classify.py; stage modules are reached thro
 """
 from __future__ import annotations
 
+import gc
 import json
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -701,6 +703,22 @@ def run_capture(stem: str, cap: dict, library: dict, margin: float, measure: boo
     if combed is not None:                              # what the comb found on channels of their own: listed, and no box is labelled from the list
         cap["emitters"] = [*found, *(e for e in combed.emitters if all(e is not x for x in found) and (not copies or not copies.is_copy(e)))]
     return tracks, rows, sdws, band
+
+
+def let_go(cap: dict) -> None:
+    """Drop from a capture that is done what only its own labelling needed: the recording's samples and every array made of them, the pool of stage results, the receiver's copies, the comb's asks.
+    What the writers of a run read stays: the loader's fields, `tracks_`, `emitters`, `n_total`, `analysed_s`, `box_stats` without its context, and of the comb its figures (`combed.stats`)."""
+    source, stats, combed = cap.pop("source", None), cap.get("box_stats"), cap.get("combed")
+    if source is not None:
+        source.free()
+    if stats is not None:
+        cap["box_stats"] = {k: v for k, v in stats.items() if not k.startswith("_")}
+    for k in ("copies", "notes", "artefacts"):
+        cap.pop(k, None)
+    if combed is not None:
+        cap["combed"] = SimpleNamespace(stats=combed.stats)
+    del source, stats, combed
+    gc.collect()                                        # results and labels point at one another: left alone, their arrays wait for a collection that may not come before the next capture
 
 
 def copies_in(capiq, pool, found: list):

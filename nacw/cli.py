@@ -77,6 +77,7 @@ def cmd_classify(a) -> int:
     tight: dict = {}                            # capture -> its output set (phase 21T)
     run = None
     all_rows = []
+    ctx = None
     split_rows: list[dict] = []                 # --split-wide: sub-channel rows (report only, never written into annotations)
     t_all = time.time()
     for stem, cap in caps.items():
@@ -111,6 +112,8 @@ def cmd_classify(a) -> int:
         if not a.quiet:
             c = Counter(r["estimate"] for r in rows)
             print(f"{stem}: {len(cap['regions'])} regions -> {len(tracks)} tracks in {time.time() - t0:.0f} s; " + ", ".join(f"{k} {v}" for k, v in c.most_common()), flush=True)
+        ctx = None
+        cascade.let_go(cap)                     # nothing below reads the recording again: a folder needs the memory of its largest capture, not of all
     n_written, where = 0, ""
     if out_dir is not None:
         out_dir.mkdir(parents=True, exist_ok=True)

@@ -419,3 +419,25 @@ def test_the_channels_at_the_edge_that_the_emitter_search_leaves_out_are_asked(l
     notes.add("dji_droneid_ocusync", None, inside, 9e6)
     left = [a.f for a in th.Plan(src, library, [box(2396e6, 2478e6)], notes).asks("dji_droneid_ocusync", [0])]
     assert left == [2474.5e6] and not set(left) & set(inside)
+
+
+@pytest.mark.parametrize("option", ([], ["--thorough"], ["--split-wide"], ["--no-write"]), ids=("default", "thorough", "split-wide", "no-write"))
+def test_a_folder_run_keeps_no_recording(tmp_path, monkeypatch, option):
+    """When a capture of a folder is done its samples go: none of the recordings opened is alive when the next one starts."""
+    import json
+    import weakref
+
+    from nacw import cli
+    from nacw.core.capture import CaptureIQ
+    fc, opened, left = 2440e6, [], []
+    for k in range(3):
+        p, (d,) = scene(tmp_path, fc, [("ieee802154_oqpsk", 2440e6, 0.05, 15)], dur=0.1, seed=k, name=f"f{k}")
+        meta = {"global": {"core:datatype": "cf32_le", "core:sample_rate": FS, "core:version": "1.0.0"}, "captures": [{"core:sample_start": 0, "core:frequency": fc}],
+                "annotations": [{"core:sample_start": int(0.045 * FS), "core:sample_count": int((0.005 + 3 * d) * FS), "core:freq_lower_edge": fc - 3.7e6, "core:freq_upper_edge": fc + 3.7e6,
+                                 "core:label": "signal"}]}
+        p.with_suffix(".sigmf-meta").write_text(json.dumps(meta))
+    init, go = CaptureIQ.__init__, cascade.let_go
+    monkeypatch.setattr(CaptureIQ, "__init__", lambda s, *a, **k: (init(s, *a, **k), opened.append(weakref.ref(s)))[0])
+    monkeypatch.setattr(cascade, "let_go", lambda cap: (go(cap), left.append(sum(r() is not None for r in opened)))[0])
+    assert cli.main(["classify", str(tmp_path), "--quiet", "--attempt-decode", "--report-dir", str(tmp_path / "out"), *option]) == 0
+    assert len(opened) >= 3 and left == [0, 0, 0]
