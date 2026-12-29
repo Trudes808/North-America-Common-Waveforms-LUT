@@ -2,6 +2,10 @@
 
 Identify the common wireless waveforms in a wideband capture, then prove it.
 
+The aim, in the owner's words: a classifier used "either on live or already captured data in a fast manner to provide some confidence about what waveforms are seen in the scenes".
+A region that matches known parameters is likely that waveform; one that demodulates, at least partially, is confirmed. That goes into the signal detection annotation as a soft or a hard label.
+It is "done in a traditional dsp fashion rather than a ML approach so that we can also leave unknown signals detected as unknown signal", and it is GPU-optimised from 10 MSps to wideband rates.
+
 A detector (ARGUS, or any tool that draws boxes on a spectrogram) says *there is a signal here*. This
 library says what it is, in three stages of rising cost and rising certainty:
 
@@ -10,6 +14,11 @@ library says what it is, in three stages of rising cost and rising certainty:
 | 1. Look-up | [`nacw/stage1_lut/`](nacw/stage1_lut/) | Which known waveforms have these parameters in this band? | candidates |
 | 2. Signature verification | [`nacw/stage2_verify/`](nacw/stage2_verify/) | Does it carry that waveform's sync word, pilots, rates and timing? | verified |
 | 3. Demodulation | [`nacw/stage3_demod/`](nacw/stage3_demod/) | Does it decode, and does the integrity check pass? | **confirmed** (at least 24 bits jointly from the structure stage 2 located and a check of demodulated bits, net of everything tried, of which the check alone gives at least 12 (in most waveforms 16 or more)), with the open fields and the state of the payload (clear, encrypted, proprietary) |
+
+So a region has one of four levels: **detected** (the detector's box, `signal`), **candidate** (a best guess, `~name`), **verified** (`~name`) and **confirmed** (`name`, the hard label).
+
+**99 waveform ids** have all three stages and a test transmitter. [`docs/WAVEFORM_STATUS.md`](docs/WAVEFORM_STATUS.md) lists them, generated from the code: what each stage
+tests, the highest level each id can reach and why, what is pinned of it, and every label.
 
 Stage 1 is an ELINT-style library match: a signal descriptor word is measured from the IQ of each
 detection (band, width, modulation class, symbol rate, OFDM numerology, burst and frame timing, tones)
@@ -28,13 +37,22 @@ The same code runs on NumPy and, through CuPy, on the GPU, including directly on
 over by ARGUS's signal snipper.
 
 **Scope today: the United States**, every site type (indoor, outdoor, coastal, airports, rail, ranges,
-venues, tower sites) and everything that arrives from space. Canada and Mexico are future work.
+venues, tower sites) and everything that arrives from space. Canada and Mexico, and anything below 20 MHz, are paused.
+
+## Two modes
+
+- **File** (`nacw classify`): every detection of a recording is taken through the stages, without a time budget;
+  each box, and each emitter found under one, gets a label of its own in the SigMF metadata.
+- **Live** (`nacw live` replays recordings through the same loop; behind ARGUS: [`docs/ARGUS_BRIDGE.md`](docs/ARGUS_BRIDGE.md)): channels are labelled, not packets. A ledger
+  keeps what was found on each channel, and work inside a time budget goes to what it cannot explain yet.
 
 ## Where things are
 
 | | |
 |---|---|
-| [`docs/PLAN.md`](docs/PLAN.md) | The plan, the US waveform map, architecture, phases, open decisions |
+| [`docs/WAVEFORM_STATUS.md`](docs/WAVEFORM_STATUS.md) | Status of every waveform and the list of labels (`python -m tools.waveform_status` writes it) |
+| [`docs/PLAN.md`](docs/PLAN.md) | The plan, architecture, phases, what was built when, what is owed |
+| [`docs/US_WAVEFORM_MAP.md`](docs/US_WAVEFORM_MAP.md) | Every waveform to expect at a US site; the ones built are marked |
 | [`docs/ANNOTATIONS.md`](docs/ANNOTATIONS.md) | What is written into SigMF metadata: every field, the schema, examples |
 | [`docs/ASSESSMENT.md`](docs/ASSESSMENT.md) | State of the code when it left ARGUS-RFAI-Dataset (2026-12-19) |
 | [`docs/catalog/`](docs/catalog/) | Sourced research records behind the waveform map |
@@ -43,7 +61,6 @@ venues, tower sites) and everything that arrives from space. Canada and Mexico a
 | `nacw/pipeline/` | The cascade and the confidence rules |
 | `nacw/integrations/argus/` | The ARGUS adapter |
 | `tools/` | Sweep collector, figures, evaluations |
-| `tests/` | pytest; `-m "not slow and not data"` for the quick set |
 
 ## Setup
 
@@ -51,8 +68,17 @@ venues, tower sites) and everything that arrives from space. Canada and Mexico a
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python -e ".[dev]"            # CPU
 uv pip install --python .venv/bin/python -e ".[dev,gpu]"        # + CuPy for CUDA 13 (cupy-cuda12x on CUDA 12)
-.venv/bin/python -m pytest -q -m "not slow and not data"
 ```
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest -q                                                       # the fast set (more than an hour on one CPU core)
+NACW_BACKEND=numpy NACW_TEST_GPU=0 .venv/bin/python -m pytest -q                    # the same without the GPU
+.venv/bin/python -m pytest -q -m "slow or data"                                     # synthetic captures end to end, negative sets, recordings
+```
+
+Tests on recordings look for them under `NACW_DATA` and are skipped where there are none.
 
 ## Quick start: label one recording
 
@@ -68,11 +94,9 @@ ls out/annotated/                                                               
 The input is not changed. Put `out/annotated/my_look.sigmf-meta` beside the samples under the recording's name to open both in a SigMF viewer, or use `--in-place`
 to have the labels written into the input. In each annotation `core:label` is the name, `nacw:label_type` says `unknown`, `soft` or `hard`, `nacw:basis` where the label comes
 from, and `nacw:source` tells the detector's boxes from the regions the tool added. All fields: [`docs/ANNOTATIONS.md`](docs/ANNOTATIONS.md).
-A detector box that is clearly too wide for what was decoded in it gives way to one box per emission, with the emission's own start, stop and band edges (phase 21T; `--no-tighten` keeps the detector's).
-Until phase 20A (2026-12-24) `classify` wrote into the input by default; a script that relied on it needs `--in-place`.
+A detector box that is clearly too wide for what was decoded in it gives way to one box per emission, with the emission's own start, stop and band edges (`--no-tighten` keeps the detector's).
 
-Real-capture tests look for recordings under `NACW_DATA` (on the lab machine:
-`/srv/shared/Datasets/ARGUS/OOD_captures`). `classify` writes into a dataset only with `--in-place`; `nacw lookup` still does so unless `--no-write` is given.
+`classify` writes into a dataset only with `--in-place`; `nacw lookup` still does so unless `--no-write` is given.
 
 ## Origin
 
