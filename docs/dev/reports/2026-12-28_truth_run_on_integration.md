@@ -15,12 +15,12 @@ Yes: nine sets with known content, one command (`tools/truth_run_all.sh`), a pin
 | **T-PRIME**, one transmitter, 802.11b and g | lab Wi-Fi | 190 | **190** | 0 | 0 | the transmitted frames carry no check that passes |
 | T-PRIME, one transmitter, 802.11n and ax | the same | 200 | **0** | 0 | 0 | **file mode does not ask these ids at 2.4 GHz** |
 | T-PRIME, two transmitters at once | the same | 480 | 43 | 0 | 11, all 802.11b: beacons of a real network, which the truth does not list | overlap; n and ax not asked |
-| **LoRaIQ**, moved to 915 MHz | LoRa frames, -17 to +33 dB | 384 | **156** | 146 | 0 | **111 verify when asked directly, but file mode never asks**; 6 are asked and lost; 111 do not verify directly either (22T's answers) |
+| **LoRaIQ**, moved to 915 MHz | LoRa frames, -17 to +46 dB | 384 | **156** | 146 | 0 | **111 verify when asked directly, but file mode never asks**; 6 are asked and lost; 111 do not verify directly either (22T's answers) |
 | **x410_recordings**, LoRa | 900 MHz field set | 8 | **8** | 0 | 0 | - |
 | x410, signals without an id (OFDM, surrogate meters, 802.15.4, NB-IoT, 5G at 915 MHz) | the same | 51 | nothing to find | - | **0** | 12 of them are guessed to be the receiver's own leakage |
 | **POWDER**, LTE | 4 base stations | 40 | **39** | 0 | 0 | only after correcting the stated sample rate by 0.13 % |
 | **ORACLE** and POWDER, 802.11a at 5 MSps, put on a channel | radio fingerprinting | 52 | **42** | 0 | 0, but the label reads "Drone_control_video_OFDM" | 10 of POWDER's 40 do not verify; cause not looked for |
-| **Composed LTE scene**, bursts of 20 ms at +11 dB and more | our own 200 MHz recordings | 432 | **0** | 0 | 0 | **stage 2 finds them (142 of 144 in 22T), the pipeline drops the answer** (defect 2) |
+| **Composed LTE scene**, bursts of 20 ms at +11 dB and more | our own 200 MHz recordings | 432 | **0** | 0 | 0 | **stage 2 finds 142 of the 144 when asked directly, the pipeline drops the answer** (defect 2) |
 | **GENESYS_CBRS** | LTE in CBRS, 6.7 ms | 100 | 0 | 0 | 0 | too short; the band's record asks for 5G only |
 | **RFChallenge** | four classes of unnamed signals | 480 | nothing to find | - | **0**: the 7 names given are right (section 4) | - |
 | **WiSig** | the first 10 us of 802.11a/g frames | 960 | not possible | - | 0 | cut before anything that could be tested |
@@ -164,7 +164,7 @@ Ten frames of each class at 10, 25 and 61.44 MSps, in four bands: 480 presentati
 | | defect | now | measured by |
 |---|---|---|---|
 | 1 | best guesses taken from the track or the band | **still there** | LTE scene at 2593 MHz: all 546 of the scene's own metadata bursts are named; scene runs pending |
-| 2 | LTE that is not always on is dropped | **still there** | 0 of 432 bursts of 20 ms at +11 dB and more (0 of 1,404 emissions at each of three frequencies) |
+| 2 | LTE that is not always on is dropped | **still there** | 0 of 432 bursts of 20 ms at +11 dB and more (144 at each of three frequencies); stage 2 asked directly verifies 142 of the 144, as in 22T |
 | 3 | ids the band's record does not ask for | **still there** | 802.11ax and n: 0 of 200 single files, `wifi_he_80211ax` asked in 0 of 810 tracks. LoRa: 111 frames that verify directly were never asked for `lora_us915` |
 | 4 | a signal at the tuned frequency becomes the receiver's leakage | **still there** | 9 of 9 surrogate meters, 2 of 7 NB-IoT, 1 of 9 802.15.4 say `~DC_spur_LO_leakage`, with true boxes |
 | 5 | RFID reader verified on ambient meters | running | the same chunks with the same boxes |
