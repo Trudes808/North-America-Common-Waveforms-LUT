@@ -29,12 +29,13 @@ def test_the_page_and_the_code_name_the_same_classes():
 
 @pytest.mark.parametrize("e, known, ceiling", [
     (em("QPSK", 5170e6, 5190e6), False, "detected"),
-    (em("802_11ax", 5170e6, 5190e6, packet_s=1e-3), True, "confirmed"),
+    (em("802_11ax", 5170e6, 5190e6, packet_s=1e-3), True, "verified"),
     (em("802_11ax", 5170e6, 5190e6, t1=3e-3, packet_s=1e-3), True, "verified"),
     (em("802_11ax", 5177e6, 5197e6, packet_s=1e-3), True, "candidate"),                      # 7 MHz off the raster
     (em("802_11ax", 1990e6, 2010e6, packet_s=1e-3), False, "detected"),
     (em("LTE", 1940e6, 1950e6), True, "verified"), (em("LTE", 1940e6, 1950e6, t1=0.01), True, "candidate"), (em("LTE", 2050e6, 2060e6), False, "detected"),
-    (em("wifi_a", 2447e6, 2451e6, clock=0.25), False, "detected"), (em("Bluetooth", 2440e6, 2441e6, var="Bluetooth_br_dh1"), True, "confirmed")])
+    (em("wifi_a", 2447e6, 2451e6, clock=0.25), True, "candidate"), (em("wifi_a", 2450e6, 2454e6, clock=0.25), True, "confirmed"), (em("wifi_a", 2683e6, 2687e6, clock=0.25), False, "detected"),
+    (em("Bluetooth", 2440e6, 2441e6, var="Bluetooth_br_dh1"), True, "verified"), (em("wifi_cut", 2452e6, 2472e6, t1=10.2e-6), True, "candidate"), (em("EMISignal1", 5790e6, 5810e6), False, "detected")])
 def test_ceilings(e, known, ceiling):
     x = X.expect(e)
     assert (x.known, x.ceiling) == (known, ceiling)
@@ -49,6 +50,18 @@ def test_judging_a_label():
     assert X.judge(none, "detected", "", "", "signal") == "open"
     assert X.judge(none, "confirmed", "wifi_ofdm_80211ag", "wifi_2g4", "WiFi_2.4GHz/OFDM") == "wrong hard"
     assert X.judge(ism, "candidate", "", "ism_900_generic", "~ISM_900MHz_device") == "band"
+
+
+def test_judging_a_drone_link():
+    mp1 = X.expect(em("drone_MP1", 2408e6, 2467e6))
+    up = "Drone_control_video_OFDM/DJI_OcuSync_%d_uplink"
+    assert X.judge(mp1, "verified", "dji_ocusync_uplink", "drone_link_ofdm", up % 1) == "soft right"
+    assert X.judge(mp1, "verified", "dji_ocusync_uplink", "drone_link_ofdm", up % 2) == "wrong soft"                # another generation
+    assert X.judge(mp1, "confirmed", "dji_droneid_ocusync", "drone_link_ofdm", "x") == "hard right"
+    assert X.judge(mp1, "verified", "dji_lightbridge_link", "drone_link_ofdm", "x/DJI_Lightbridge") == "wrong soft"
+    assert X.judge(mp1, "confirmed", "bluetooth_classic", "bluetooth_classic", "Bluetooth_BR_EDR") == "ambient"
+    assert X.judge(mp1, "candidate", "", "wifi_2g4", "~WiFi_2.4GHz") == "ambient"
+    assert X.judge(X.expect(em("drone_DIS", 2408e6, 2467e6)), "confirmed", "wifi_ht_80211n", "wifi_2g4", "WiFi_2.4GHz/HT") == "hard right"
 
 
 def test_a_tie_names_all_its_records():

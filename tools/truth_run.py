@@ -36,7 +36,7 @@ from tools.truth_sets import SETS, prepare
 
 QUIET = Path(os.environ.get("NACW_QUIET_SLOT", "/nonexistent"))
 DROP = ("decode_summary", "decode_fields", "verified_by", "coexist", "encryption", "evidence", "in_band")          # lut_regions.csv: what was read off the air
-RANK = {"hard right": 6, "soft right": 5, "guess right": 4, "wrong hard": 3.9, "kin": 3.5, "wrong soft": 3, "wrong guess": 2, "band": 1, "open": 0}
+RANK = {"hard right": 6, "soft right": 5, "guess right": 4, "wrong hard": 3.9, "kin": 3.5, "wrong soft": 3, "wrong guess": 2, "band": 1, "ambient": 0.5, "open": 0}
 FOUR = ("BPSK", "QPSK", "16QAM", "OFDM")
 SNR_FLOOR = 9.0                                   # "known waveforms found" counts captures from here up
 
