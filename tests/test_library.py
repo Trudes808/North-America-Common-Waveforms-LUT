@@ -84,6 +84,11 @@ def _json(x):
 LISTED_SINCE_FREEZE = {("public_safety_700", "p25_phase1"): "wave 3C (2026-12-24): the 700 MHz P25 record named no waveform, so nothing there could be verified"}
 # parts of a frozen record that it holds only since the freeze: (record, key, part) -> (value, why)
 PARTS_SINCE_FREEZE = {("atsc3_tv", "raster", "more_offsets_hz"): ([177.0e6, 79.0e6], "wave 3F (2026-12-25): 473 + 6 k MHz misses every VHF television channel")}
+# whole fields of a frozen record that it holds only since the freeze: (record, field) -> why
+TRUTH_REPAIRS = "truth repairs of 2026-12-29: "
+FIELDS_SINCE_FREEZE = {("lora_us915", "grid"): TRUTH_REPAIRS + "LoRa off LoRaWAN's raster is asked for",
+                       **{(r, "shown_as"): TRUTH_REPAIRS + "a verified format names itself" for r in ("wifi_2g4", "wifi_5g", "wifi_6e")},
+                       ("drone_link_ofdm", "shown_as"): TRUTH_REPAIRS + "802.11 on a 5 MHz channel is Wi-Fi"}
 PHASE2A_IDS = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert",
                "p25_phase1", "dmr", "dect", "ieee802154_oqpsk", "uat_978"}
 
@@ -97,6 +102,9 @@ def _phase2a_waveforms(entries: list[dict]) -> list[dict]:
     for e in entries:
         e = dict(e)
         e.pop("synth_more", None)                        # wave 3C: further synthetic captures, no part of the record's facts
+        for rid, key in FIELDS_SINCE_FREEZE:
+            if e["id"] == rid:
+                del e[key]                               # (listed and gone from the record: a KeyError)
         for (rid, key, part), (value, _) in PARTS_SINCE_FREEZE.items():
             if e["id"] == rid:
                 assert e[key][part] == value
