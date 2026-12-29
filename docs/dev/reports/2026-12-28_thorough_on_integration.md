@@ -30,7 +30,12 @@ One fault of the branch itself, found by a test on the larger family: under a ti
 
 **The default is the base's.** Without the option, this branch against a copy of `0a80951`:
 
-@EQUAL@
+| set | compared | different |
+|---|---|---|
+| ten synthetic captures (`ais`, `bluetooth_le_ext_adv`, DroneID, 433 MHz sensors, 800 MHz trunked, `iridium`, ADS-B, `meteor_m_lrpt`, WFB video, satellite radio), annotations written | 25 files | 0 |
+| six stored looks: 2418.75-2431.25 MHz, 2452-2472 MHz, 900-930 MHz, 73-123 MHz, 850-900 MHz, 1929-1991 MHz | 47 files | 0 |
+
+Compared byte for byte; left out: run times (the seconds column of `lut_regions.csv` too), commit, date, folder names. The runs are of `a4f10d8`; the one code change after it (`49f9a80`) is in the comb alone.
 
 ## 2. The bands the comb keeps out of
 
@@ -69,7 +74,50 @@ below the first loss. Seconds: one channel, one second of noise, one process.
 
 | id | the comb finds its channels by | best level | tolerance | s |
 |---|---|---|---|---|
-@IDS@
+| `analog_video_fpv` | pieces of a box as wide as it | verified | 0.25 | 1.73 |
+| `bluetooth_le_ext_adv` | raster, where a box touches | confirmed | - | 1.75 |
+| `cv2x_pc5` | the boxes' bands joined | confirmed | - | 0.32 |
+| `dji_droneid_ocusync` | places: every channel by the emitter search, box or no box; the comb adds those at the edge | confirmed | - | 1.90 |
+| `dji_lightbridge_link` | raster, where a box touches | verified | - | 1.63 |
+| `dji_lightbridge_uplink` | raster, where a box touches | verified | - | 0.34 |
+| `dji_ocusync_link` | raster, where a box touches | verified | - | 2.01 |
+| `dji_ocusync_uplink` | places: every channel by the emitter search, box or no box; the comb adds those at the edge | verified | - | 0.39 |
+| `drone_wifi_link` | its own channel plan | confirmed | - | 3.86 |
+| `dsrc_80211p` | its own channel plan | confirmed | - | 1.95 |
+| `edacs_control` | pieces of a box as wide as it | confirmed | 0.25 | 0.04 |
+| `expresslrs_2g4` | not asked: cannot verify | candidate | - | 1.29 |
+| `expresslrs_900` | not asked: cannot verify | candidate | - | 0.79 |
+| `galileo_e1_os` | by the emitter search, box or no box; names no box | confirmed | - | 11.27 |
+| `glonass_l1of` | by the emitter search, box or no box; names no box | confirmed | - | 7.09 |
+| `gps_l1_ca` | by the emitter search, box or no box; names no box | confirmed | - | 5.01 |
+| `iem_ifb_fm_stereo` | pieces of a box as wide as it | verified | 0.25 | 0.06 |
+| `ils_localizer` | 40 fixed places, box or no box | verified | - | 0.04 |
+| `iridium` | raster, where a box touches | confirmed | - | 0.11 |
+| `itron_idm` | pieces of a box as wide as it | confirmed | 0.20 | 0.14 |
+| `lte_laa_b46` | its own channel plan | verified | - | 4.95 |
+| `meteor_m_lrpt` | pieces of a box as wide as it | confirmed | 0.25 | 0.09 |
+| `microwave_oven` | every channel by the emitter search; the comb adds none | verified | - | 2.10 |
+| `motorola_type2_control` | pieces of a box as wide as it | confirmed | 0.25 | 0.04 |
+| `neptune_r900` | every channel by the emitter search; the comb adds none | confirmed | - | 0.26 |
+| `nordic_esb_2g4_gfsk` | raster, where a box touches | confirmed | - | 6.83 |
+| `packet_9600_g3ruh` | pieces of a box as wide as it | confirmed | 0.15 | 0.03 |
+| `public_safety_4940` | its own channel plan | confirmed | - | 2.43 |
+| `radiosonde_dfm` | pieces of a box as wide as it | confirmed | 0.05 | 0.03 |
+| `radiosonde_imet4` | pieces of a box as wide as it | confirmed | 0.15 | 0.03 |
+| `radiosonde_lms6` | pieces of a box as wide as it | confirmed | 0.10 | 0.04 |
+| `radiosonde_rs41` | pieces of a box as wide as it | confirmed | 0.10 | 0.04 |
+| `remote_id_astm_f3411` | 3 fixed places, box or no box | confirmed | - | 1.69 |
+| `remote_id_wifi` | its own channel plan | confirmed | - | 4.71 |
+| `sensor_telemetry_433` | pieces of a box as wide as it | confirmed | 0.25 | 0.11 |
+| `sirius_xm` | 6 fixed places, box or no box | verified | - | 0.65 |
+| `sirius_xm_terrestrial` | 3 fixed places, box or no box | verified | - | 0.47 |
+| `vhf_dsc_ch70` | raster, where a box touches | confirmed | - | 0.03 |
+| `vor` | 160 fixed places, box or no box | verified | - | 0.07 |
+| `wfb_broadcast_video` | its own channel plan | confirmed | - | 4.36 |
+| `wifi_halow_80211ah` | its own channel plan | confirmed | - | 1.04 |
+| `wifi_ofdm_5mhz` | 13 fixed places, box or no box | confirmed | - | 1.00 |
+| `wireless_mic_uhf` | not asked: cannot verify | candidate | - | 0.09 |
+| `zwave_lr_912` | 2 fixed places, box or no box | confirmed | - | 0.48 |
 
 ### 3.2 Ids that stop at a best guess
 
@@ -79,7 +127,21 @@ The ids that have no check but can verify (`ceiling == Level.VERIFIED`: VOR, ILS
 
 ### 3.3 Known places without a box
 
-@KNOWN@
+One second of made-up noise, one box far from every channel, NumPy, seconds on a shared machine:
+
+| recording | default | with the option | of which known places |
+|---|---|---|---|
+| 1575.42 MHz, 10 MSps (GPS, Galileo) | 16.5 | 16.0 | 15.4, by the emitter search, so in the default as well |
+| 1601.7 MHz, 20 MSps (GLONASS) | 6.6 | 6.7 | 5.8, the same |
+| 1590 MHz, 61.44 MSps (all three) | 30.5 | 29.2 | 26.6, the same |
+| 2332.5 MHz, 31.25 MSps (satellite radio, 9 channels) | 3.8 | 3.2 | 2.1, the same |
+| 113 MHz, 20 MSps (160 VOR and 40 ILS channels) | 1.2 | 13.6 | 2.4 |
+| 915 MHz, 30.72 MSps (Z-Wave, 4) | 2.0 | 2.7 | 1.2 |
+| 2437 MHz, 100 MSps (13 channels of 5 MHz Wi-Fi, 5 of DroneID, 3 advertising channels for 3 ids) | 3.6 | 65.5 | **62.5** |
+| 5787 MHz, 125 MSps | 24.2 | 29.1 | 0 (none in the comb) |
+
+So the ids below the noise cost the option nothing: the default searches them already, box or no box, and no budget holds that back. What is dear is 2.4 GHz at a high rate. **The order now:** open boxes first, then boxes on their own time, then the known places no box touches, then what lies under
+confirmed boxes; a `--time-budget` cuts from the end. Before, the known places went in with the boxes by cost alone. `run.json` has their number and seconds (`known_places`).
 
 ### 3.4 The price
 
