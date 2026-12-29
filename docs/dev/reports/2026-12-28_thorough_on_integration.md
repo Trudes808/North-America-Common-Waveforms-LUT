@@ -279,7 +279,9 @@ What is left after a capture is its rows; the peak is one capture's own work. (S
 | twenty captures, `--thorough`, written and `--no-write` | 47 and 27 | 0 |
 | four captures, `--split-wide` written, and `--split-wide --no-tighten --no-write` | 13 and 8 | 0 |
 | four copies of captures, `--in-place`: the report, and the input files themselves | 9 and 8 | 0 |
-@MEMLOOKS@
+| two stored looks (900-930 and 88-108 MHz), default and `--thorough`, each written and `--no-write` | 60 | 0 |
+
+A single capture needs what it needed: 3.5 GB on the first look, 2.3 GB on the second, before and after.
 
 ## 8. Not done, not known
 
