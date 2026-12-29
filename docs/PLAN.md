@@ -449,6 +449,8 @@ not have, and all were measured at 20 ms each. A new detection is therefore take
 Which waveforms a box waits for is a list (`nacw/pipeline/beside.py`, `WAITED`), because everything above hangs on what a box admits: when it is folded, what its entry counts, which boxes
 ask for a channel again. **An id outside that list is, until it is verified on a channel the box can mean, as if no record named it**: every box asks for its channels, they are searched in a
 queue of their own (`LiveConfig.beside_share` of the budget first, the rest when nothing else is due), nothing waits for them. An id more in the library then changes no name of another one.
+The list gives each id's reason (`WAITS`); ids off it are searched the likely ones first (`LIKELY`). Work done late is done as of the frame it was due at (`nacw/pipeline/due.py`): what a loop finds does not depend on how far behind
+it is, as long as the signal is held; an entry whose signal is gone says so and waits to be seen again.
 
 A channel search also answers "what else is here": boxes the ledger already explains still say which waveforms they admit,
 and one never searched for on that channel is queued, so stacks grow; one searched for without success is looked for again
