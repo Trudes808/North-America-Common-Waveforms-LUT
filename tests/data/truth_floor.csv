@@ -1,0 +1,16 @@
+scope,set,boxes,fc_mhz,cls,recordings,n,found,confirmed,floor,false_max,known_false
+small,loraiq,truth,862.5,LoRa,2,2,0,0,0.0,0,0
+small,loraiq,truth,915.0,LoRa,8,8,7,5,0.75,0,0
+small,oracle,truth,2452.0,wifi_a,2,2,2,0,1.0,0,0
+small,powder,truth,2685.0,LTE_POWDER,1,1,1,0,1.0,0,0
+small,powder,truth,2685.0,wifi_a,1,1,0,0,0.0,0,0
+small,tprime_clock,truth,2442.0,wifi_ax,1,1,0,0,0.0,0,0
+small,tprime_clock,truth,2442.0,wifi_b,2,2,2,0,1.0,0,0
+small,tprime_clock,truth,2442.0,wifi_g,2,2,2,0,1.0,0,0
+small,tprime_clock,truth,2442.0,wifi_n,1,1,0,0,0.0,0,0
+small,tprime_clock,truth,2450.0,wifi_b,1,1,0,0,0.0,0,0
+small,tprime_clock,truth,2450.0,wifi_g,2,2,2,0,1.0,0,0
+small,tprime_clock,truth,2450.0,wifi_n,1,1,0,0,0.0,0,0
+small,x410,truth,915.0,LoRa,1,1,1,0,1.0,0,0
+small,x410,truth,915.0,SSM,1,1,0,0,0.0,0,0
+small,x410,truth,915.0,Zigbee_915,1,1,0,0,0.0,0,0

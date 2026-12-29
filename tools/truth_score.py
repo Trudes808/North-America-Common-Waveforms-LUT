@@ -33,9 +33,30 @@ KEY = ("set", "boxes", "fc_mhz", "cls")
 COLS = (*KEY, "n", "confirmed", "verified", "guess", "open", "missed", "band", "ambient", "kin", "wrong_guess", "false")
 RIGHT = {"hard right": "confirmed", "soft right": "verified", "guess right": "guess"}
 # (set, waveform) of false names that are known and not repaired, or that the truth is wrong about: the reason
-KNOWN: dict = {}
+KNOWN: dict = {
+    ("tprime_clock", "wifi_80211b_dsss"): "the truth is wrong: 802.11b beacons of a network on the air (1 Mbit/s, 11 Mchip/s, FCS passing) in recordings at 62.5 MSps, found by phase 22T",
+}
 # The fixed part of the sets behind tests/test_truth_sets.py: (run or direct, set, centre frequency or None, names of cases). small: a few minutes on NumPy; slow: with NACW_SLOW_REAL=1
-SCOPES: dict = {"small": [], "slow": []}
+SCOPES: dict = {
+    "small": [
+        ("run", "tprime_clock", None, ("RM_142_1_80211b_0010", "RM_573C_power_80211b_0_0102", "RM_142_1_80211g_0013", "RM_573C_1_80211g_0074", "RM_142_1_80211ax_0003", "RM_572C_2_80211n_0094",
+                                       "pair_SR625MHZ_OVERLAP25_bg_0065", "pair_SR625MHZ_OVERLAP50_ng_0023")),
+        ("run", "loraiq", 915e6, ("loraiq_sf7_indoor_0_008", "loraiq_sf7_indoor_4_013", "loraiq_sf7_pedestrian_nlos_4_004", "loraiq_sf7_pedestrian_partial_los_2_005", "loraiq_sf10_drone_los_2_014",
+                                  "loraiq_sf10_drone_nlos_3_015", "loraiq_sf10_drone_los_4_008", "loraiq_sf7_indoor_0_000")),
+        ("run", "loraiq", 862.5e6, ("loraiq_sf7_indoor_4_013", "loraiq_sf10_drone_los_4_008")),
+        ("run", "oracle", 2452e6, ("oracle_14ft_00", "oracle_50ft_08")),
+        ("run", "powder", 2685e6, ("powder_4G_00_r768", "powder_WiFi_00")),
+        ("run", "x410", None, ("x410_LoRa_01", "x410_Zigbee_915_02", "x410_SSM_02")),
+        ("run", "rfchallenge", 2440e6, ("rfc_",)),
+    ],
+    "slow": [
+        ("run", "scene", 5250e6, ("capture_snr_p24dB",)),
+        ("run", "scene_lte", 2155e6, ("capture_snr_p26dB",)),
+        ("run", "x410", None, ("x410_LoRa", "x410_OFDM", "x410_NBIoT", "x410_5GNR", "x410_SSM", "x410_Zigbee")),
+        ("run", "rfchallenge", 915e6, ("rfc_",)), ("run", "rfchallenge", 5800e6, ("rfc_",)), ("run", "rfchallenge", 2600e6, ("rfc_",)),
+        ("direct", "drone", None, tuple(f"drone_CLEAN_{d}_4" for d in ("AIR_FY", "DIS_FY", "INS_HO", "MIN_FY", "MP1_HO", "MP2_FY", "PHA_ON")) + ("drone_WIFI_AIR_ON_4",)),
+    ],
+}
 
 
 def rows_of(path: Path) -> list[dict]:
@@ -156,7 +177,7 @@ def compare(rows: list[dict], floor: list[dict]) -> tuple[list[str], list[str]]:
     return bad, say
 
 
-def used(ems: list[dict], cases: list) -> list[dict]:
+def used(cases: list) -> list[dict]:
     """The recordings behind the scored cases: set, case, and the file by its place in its folder (some sets' file names hold serial numbers)."""
     from tools.truth_sets import ROOT as DATA
     out, listing = [], {}
@@ -169,12 +190,12 @@ def used(ems: list[dict], cases: list) -> list[dict]:
     return out
 
 
-def pin(rows: list[dict], scope: str, floor: list[dict], recordings: dict[tuple, int]) -> list[dict]:
+def pin(rows: list[dict], scope: str, floor: list[dict], recordings: dict[tuple, int], known: Counter) -> list[dict]:
     keep = [f for f in floor if f["scope"] != scope]
     new = []
     for r in rows:
         n, k = int(r["n"]), int(r["confirmed"]) + int(r["verified"])
-        new.append({"scope": scope, **{c: r[c] for c in KEY}, "recordings": recordings.get(tuple(r[c] for c in KEY), ""), "n": n, "found": k, "confirmed": r["confirmed"], "floor": floor_of(k, n), "false_max": 0, "known_false": r["false"]})
+        new.append({"scope": scope, **{c: r[c] for c in KEY}, "recordings": recordings.get(tuple(r[c] for c in KEY), ""), "n": n, "found": k, "confirmed": r["confirmed"], "floor": floor_of(k, n), "false_max": 0, "known_false": known[tuple(str(r[c]) for c in KEY)]})
     return keep + new
 
 
@@ -192,7 +213,7 @@ def main(argv=None) -> int:
     ap.add_argument("--direct", default=None)
     ap.add_argument("--floor", default=str(FLOOR))
     ap.add_argument("--scope", default="full", choices=("full", *SCOPES))
-    ap.add_argument("--work", default=None, help="run: the scratch folder; pin: the same, so that the recordings are listed")
+    ap.add_argument("--work", default=None, help="run: the scratch folder; pin does not need it")
     a = ap.parse_args(argv)
     out = Path(a.out)
     if a.cmd == "run":
@@ -209,10 +230,29 @@ def main(argv=None) -> int:
         bad, say = compare([{k: str(v) for k, v in r.items()} for r in rows], [f for f in rows_of(Path(a.floor)) if f["scope"] == a.scope])
         print("\n".join(["Worse:", *(bad or ["nothing"]), "", "Also:", *(say or ["nothing"])]))
         return int(bool(bad))
+    if a.scope != "full":                                      # a scope's rows can be pinned from the results of the whole run
+        def wanted(how, r):
+            return any(h == how and name == r["set"] and (fc is None or fc == float(r["fc_mhz"]) * 1e6) and any(n in r["case"] for n in names) for h, name, fc, names in SCOPES[a.scope])
+        ems = [e for e in ems if e["boxes"] == "truth" and wanted("run", e)]
+        kept = {tuple(e[c] for c in KEY[:3]) + (e["case"],) for e in ems}
+        bxs = [b for b in bxs if tuple(b[c] for c in KEY[:3]) + (b["case"],) in kept]
+        direct = [r for r in direct if wanted("direct", r)]
+        rows = card(ems, bxs, direct)
     recs = defaultdict(set)
     for e in [*ems, *({**r, "boxes": "direct", "fc_mhz": ""} for r in direct)]:
         recs[tuple(e[c] for c in KEY)].add(e["recording"])
-    write(Path(a.floor), pin(rows, a.scope, rows_of(Path(a.floor)), {k: len(v) for k, v in recs.items()}), FLOOR_COLS)
+    from tools.truth_sets import SETS
+    seen, listed = {(r["set"], r["case"]) for r in [*ems, *direct]}, {(r["set"], r["case"]): r for r in rows_of(RECORDINGS)}
+    for name, fc in sorted({(e["set"], float(e["fc_mhz"]) * 1e6) for e in ems} | {(r["set"], 0.0) for r in direct}):
+        cases = [c for c in SETS[name](**({"fc": fc} if name in ("scene", "scene_lte", "loraiq", "oracle", "powder", "rfchallenge") and fc else {})) if (name, c.name) in seen]
+        listed.update({(r["set"], r["case"]): r for r in used(cases)})
+    write(RECORDINGS, [listed[k] for k in sorted(listed)], ("set", "case", "folder", "place", "start", "count", "rate"))
+    names = false_names(bxs, direct)                            # only those with a reason in KNOWN are pinned as known; the others stay failures
+    known = Counter(tuple(r[c] for c in KEY) for r in names if (r["set"], r["waveform"]) in KNOWN)
+    for r in names:
+        if (r["set"], r["waveform"]) not in KNOWN:
+            print("not known, stays a failure:", r["set"], r["boxes"], r["case"], r["cls"], r["waveform"], r["level"], r["log10_pfa"])
+    write(Path(a.floor), pin(rows, a.scope, rows_of(Path(a.floor)), {k: len(v) for k, v in recs.items()}, known), FLOOR_COLS)
     return 0
 
 
