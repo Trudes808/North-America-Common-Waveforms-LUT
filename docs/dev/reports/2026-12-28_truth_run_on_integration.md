@@ -15,7 +15,7 @@ Yes: nine sets with known content, one command (`tools/truth_run_all.sh`), a pin
 | **T-PRIME**, one transmitter, 802.11b and g | lab Wi-Fi | 190 | **190** | 0 | 0 | the transmitted frames carry no check that passes |
 | T-PRIME, one transmitter, 802.11n and ax | the same | 200 | **0** | 0 | 0 | **file mode does not ask these ids at 2.4 GHz** |
 | T-PRIME, two transmitters at once | the same | 480 | 43 | 0 | 11, all 802.11b: beacons of a real network, which the truth does not list | overlap; n and ax not asked |
-| **LoRaIQ**, moved to 915 MHz | LoRa frames, -17 to +46 dB | 384 | **156** | 146 | 0 | **111 verify when asked directly, but file mode never asks**; 6 are asked and lost; 111 do not verify directly either (22T's answers) |
+| **LoRaIQ**, moved to 915 MHz | LoRa frames, -17 to +46 dB | 384 | **156** | 146 | 0 | **111 verify when asked directly, but file mode never asks: 915.0 MHz is between two LoRaWAN channels** (section 7, 2); 6 are asked and lost; 111 do not verify directly either (22T's answers) |
 | **x410_recordings**, LoRa | 900 MHz field set | 8 | **8** | 0 | 0 | - |
 | x410, signals without an id (OFDM, surrogate meters, 802.15.4, NB-IoT, 5G at 915 MHz) | the same | 51 | nothing to find | - | **0** | 12 of them are guessed to be the receiver's own leakage |
 | **POWDER**, LTE | 4 base stations | 40 | **39** | 0 | 0 | only after correcting the stated sample rate by 0.13 % |
@@ -26,7 +26,7 @@ Yes: nine sets with known content, one command (`tools/truth_run_all.sh`), a pin
 | **WiSig** | the first 10 us of 802.11a/g frames | 960 | not possible | - | 0 | cut before anything that could be tested |
 
 **What this says.**
-- **A name at verified or confirmed can be trusted.** On these sets none was shown to be false. 20 are not in the truth files: 18 are 802.11b (14 of them with a frame whose 32-bit check passes, 4 by the signature alone, at 10^-8), and 2 are frames with a DJI address and a passing check in files of other DJI aircraft.
+- **A name at verified or confirmed can be trusted.** With the true boxes none was shown to be false. **With a detector's boxes one id gives names that are probably false**: the RFID reader on bursts of ambient meters (defect 5). Of the names given with true boxes, 20 are not in the truth files: 18 are 802.11b (14 of them with a frame whose 32-bit check passes, 4 by the signature alone, at 10^-8), and 2 are frames with a DJI address and a passing check in files of other DJI aircraft.
 - **The verifiers and demodulators work where they are asked.** The largest losses are the pipeline's: it does not ask (802.11n and ax at 2.4 GHz, LoRa behind other devices of its band), or drops the answer (short LTE bursts).
 - **Nothing that phase 22T measured has changed on this tree**: 13,060 boxes of 1,818 presentations, the same label and level in every one. The 44 new ids cost no label and give no false one on these recordings; they also repair none of 22T's losses in file mode.
 
@@ -93,6 +93,7 @@ themselves).
 | scene | truth | 5250.0 | OFDM | 144 | - | - | - | 144 | - | - | - | - | - | 0 |
 | scene | truth | 5250.0 | QPSK | 360 | - | - | - | 359 | - | - | - | - | 1 | 0 |
 | scene | truth | 5250.0 | ZC | 936 | - | - | - | 936 | - | - | - | - | - | 0 |
+| scene_lte | direct | - | LTE | 1404 | - | 170 | - | 1234 | - | - | - | - | - | 0 |
 | scene_lte | truth | 2000.0 | LTE | 1404 | - | - | 198 | 1206 | - | - | - | - | - | 0 |
 | scene_lte | truth | 2000.0 | METADATA | 546 | - | - | - | 510 | - | - | - | - | 36 | 0 |
 | scene_lte | truth | 2000.0 | ZC | 546 | - | - | - | 510 | - | - | - | - | 36 | 0 |
@@ -112,6 +113,9 @@ themselves).
 | tprime_clock | truth | 2450.0 | wifi_n | 60 | - | - | 19 | 35 | - | - | - | 6 | - | 2 |
 | wisig | direct | - | wifi_cut | 960 | - | - | - | 960 | - | - | - | - | - | 0 |
 | wisig | truth | 2462.0 | wifi_cut | 960 | - | - | - | 960 | - | - | - | - | - | 0 |
+| x410 | detector | 915.0 | SSM | 3 | - | - | - | - | - | - | - | - | 3 | 0 |
+| x410 | detector | 915.0 | no truth | 0 | - | - | - | - | - | - | - | - | - | 10 |
+| x410 | detector | 915.0 | smart_meter | 2 | - | - | - | 2 | - | - | - | - | - | 0 |
 | x410 | truth | 915.0 | 5GNR_915 | 8 | - | - | - | 8 | - | - | - | - | - | 0 |
 | x410 | truth | 915.0 | LoRa | 8 | - | 8 | - | - | - | - | - | - | - | 0 |
 | x410 | truth | 915.0 | NBIoT_915 | 7 | - | - | - | 5 | - | - | - | - | 2 | 0 |
@@ -167,7 +171,7 @@ Ten frames of each class at 10, 25 and 61.44 MSps, in four bands: 480 presentati
 | 2 | LTE that is not always on is dropped | **still there** | 0 of 432 bursts of 20 ms at +11 dB and more (144 at each of three frequencies); stage 2 asked directly verifies 142 of the 144, as in 22T |
 | 3 | ids the band's record does not ask for | **still there** | 802.11ax and n: 0 of 200 single files, `wifi_he_80211ax` asked in 0 of 810 tracks. LoRa: 111 frames that verify directly were never asked for `lora_us915` |
 | 4 | a signal at the tuned frequency becomes the receiver's leakage | **still there** | 9 of 9 surrogate meters, 2 of 7 NB-IoT, 1 of 9 802.15.4 say `~DC_spur_LO_leakage`, with true boxes |
-| 5 | RFID reader verified on ambient meters | running | the same chunks with the same boxes |
+| 5 | RFID reader verified on ambient meters | **still there** | in the two chunks repeated so far the same 10 boxes verify, at 10^-6 (22T: 14 boxes in 3 chunks; the third is still to run). Whether a reader was there stays undecided, probably not |
 | 6 | 802.11ax confirms less on a busy channel | pending | needs the +24 dB scene |
 | 7 | Bluetooth BR/EDR confirms on bit errors | pending | stages alone at +4 dB, running |
 | 8 | POWDER's stated rate hides LTE | **still there** (the set's fault) | 0 of 40 at 7.69 MSps, 39 of 40 at 7.68 |
@@ -177,9 +181,22 @@ Ten frames of each class at 10, 25 and 61.44 MSps, in four bands: 480 presentati
 
 1. **A laboratory's 802.11a at 5 MSps is labelled `~Drone_control_video_OFDM`, verified** (42 of 52 recordings of ORACLE and POWDER on a channel of `wifi_ofdm_5mhz`). The waveform id is right; the words a user reads are not. The record says "drone" of a format any 5 MHz Wi-Fi uses.
    To repeat: `python -m tools.truth_run run oracle --fc 2452e6 --work <scratch> --cpu`.
-2. **The tries, not the verifiers, limit LoRa.** Of the 117 frames that verify directly and are missed in the pipeline, 111 were never asked for `lora_us915`. The generic record's ids went from four asked to seven, without a change here: those added take no try.
+2. **LoRa off the LoRaWAN channel raster is not asked for, and 22T explained this loss wrongly** (so did the first state of this report). Of the 117 LoRaIQ frames that verify directly and are missed in the pipeline, 111 were never asked for `lora_us915`. The four tries are not the reason: three
+   were used. 22T moved the frames to 915.0 MHz, which lies 100 kHz from the raster of 902.3 + 0.2 k MHz the record requires; that takes the record's score below 0.2, and records below 0.2 are not asked. So part of the loss is made by the presentation. The same frames at 914.9 MHz, a real channel, are in the queue. What stays true: LoRa devices
+   that do not follow LoRaWAN's channels (many do not) are missed the same way.
 3. **Parrot's link lost on one file** (section 3).
 4. **A sentence of 22T's report is wrong.** "49,512 questions, none verified" on foreign signals: its stored table holds one, `nr_fr1_dl` verified at 10^-19.1 on a plain OFDM burst at +54 dB. On this tree the same question to all 96 OFDM bursts of that recording verifies none.
+
+### Where in the code each loss happens (by reading; nothing was changed)
+
+| | place | what it does |
+|---|---|---|
+| defect 1 | `pipeline/boxes.py`, `label_boxes`: the branch that sets `HOW_TRACK`, and the one that sets `HOW_ALWAYS_ON` | a box without evidence of its own takes its track's label, with the track's confidence, although the track's guess comes from other boxes. In licensed bands also `pipeline/leftovers.py`, `label_licensed` / `named` (any burst that fits the band's record) |
+| defect 2 | `pipeline/attribution.py`, `Support.owns`, the branch `if e.window`, with `WINDOW_FRACTION` = 0.5; the event is made in `stage2_verify/waveforms/lte_downlink.py` (`window_event` from 0 to `window_s`) | the verifier states one event over its whole window of about 100 ms; a box or track that fills less than half of it does not own it. `pipeline/emitters.py` does not help: `MIN_ON` = 0.2 asks for a channel covered a fifth of the time |
+| defect 3, Wi-Fi | `stage1_lut/waveforms/wifi_2g4.yaml`, `waveforms:` | lists 802.11a/g, b and WFB-ng; n is under `coexist:`, which only the live ledger probes; ax and ac are nowhere. The record's comment gives the reason: four tries |
+| defect 3, LoRa (new finding 2) | `stage1_lut/band_score.py`, `score_entry`, part 5 (channel raster): `conf *= _gauss(d - tol, 2 * tol, 0.15)`; then `pipeline/cascade.py`, `ladder_steps`, where `order` is built (`m.conf >= 0.2`, or a verifier with fixed channels, which LoRa's is not) | off the raster the record is not asked at all |
+| defect 4 | `pipeline/artefacts.py`, `explains`, the branch on `is_centre`, reached from `label_open` | a narrow box on the tuned frequency with a line in the average is the oscillator's leakage; a signal with a carrier of its own looks the same. The rule does not ask whether the line is there outside the box's time |
+| new finding 1 | `stage1_lut/waveforms/drone_link_ofdm.yaml` (`label`, and `wifi_ofdm_5mhz` in its `waveforms:`); the text is put together in `pipeline/boxes.py`, `_label_for` | without a frame that passes, no variant is named, so the record's label stands alone |
 
 ## 8. Method, limits, and what is missing
 
@@ -187,9 +204,10 @@ Ten frames of each class at 10, 25 and 61.44 MSps, in four bands: 480 presentati
 - **Engine.** NumPy only. 22T ran the LTE scenes on the device; the labels are the same.
 - Denominators: by the second edition of the expectations. Scoring 22T's stored runs with either edition gives the same four numbers except the best guesses (8.3 and 8.5 %).
 - `T-PRIME` is used at its corrected clock, `POWDER` LTE at 7.68 MSps, as 22T found them to be.
-- **Running on NumPy**: DroneDetect `BLUE` and `BOTH`; x410 with the detector's boxes; stages 2 and 3 alone on T-PRIME, POWDER, ORACLE, LoRaIQ, x410, LTE and the scene, and on foreign signals; the composed scene at +24, +14 and +4 dB. A scene takes 76 minutes a presentation.
+- **Queued on NumPy, state of 2026-12-29, 13:30** (it waits while the device chain fills the shared memory): LoRaIQ at 914.9 MHz; DroneDetect `BLUE` and `BOTH`; x410 with the detector's boxes (8 of 36 chunks done); stages 2 and 3 alone on T-PRIME, POWDER, ORACLE, LoRaIQ, x410, LTE and the scene, and on foreign signals; the composed scene at +24, +14 and +4 dB. A scene takes 76 minutes a presentation.
 - **Owed on the device**: the detector's boxes on DroneDetect_V2, T-PRIME, LTE, the rest of x410 and the scene; the scene's other SNRs.
-- **Not measured**: the detector's own share of the misses on every set with true boxes; the live loop; thorough mode (not merged). A rate of names on noise.
+- **Noise**: three seconds of x410's cleared noise with the detector's boxes: 194 boxes, 3 `~ISM_900MHz_device`, none verified.
+- **Not measured**: the detector's own share of the misses on every set with true boxes; the live loop; thorough mode (not merged). A rate of names on noise from more than three seconds.
 
 ## 9. The test that stays
 

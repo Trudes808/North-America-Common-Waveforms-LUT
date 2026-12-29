@@ -130,4 +130,4 @@ is used in all four conditions (never tuned on), which gives a before and after 
 
 ## Changes to the second edition
 
-None.
+- 2026-12-29: LoRaIQ is also presented at 914.9 MHz (known, ceiling confirmed, as at 915.0). 915.0 MHz, 22T's choice, lies between two channels of the raster the record requires; found by reading the code after the first results.
