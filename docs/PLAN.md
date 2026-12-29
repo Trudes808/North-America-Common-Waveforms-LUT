@@ -640,6 +640,10 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
 - **Golden vectors** from the standards and from independent implementations.
 - **Truth by decode.** A confirmed decode is ground truth for stage 1 and stage 2 on the same emission:
   real captures score the earlier stages without hand labels.
+- **The truth run (phase 22T).** `tools/truth_run.py` runs file mode over labelled recordings made by others (a composed 200 MHz scene, LTE, Wi-Fi, LoRa, a 900 MHz field set) and scores
+  it: how often hard and soft labels are right, how many known waveforms are found, how many signals without an id stay unnamed, how the stated bounds and confidences hold, how the boxes
+  fit. What each class should get is written down before the runs (`docs/dev/truth_expectations.md`, `tools/truth_expect.py`). To repeat it after a package: `tools/truth_run_all.sh <work
+  folder>`, then `python -m tools.truth_run score --work <work> --out <out>` and `tables --out <out>`; figures with `tools/truth_figures.py`. The sets are instruments: nothing is tuned on them.
 - **Both backends.** Each test runs on NumPy; GPU tests assert the same results on CuPy.
 - **Benchmarks.** Samples per second per stage and per waveform on the GB10, as a regression gate.
 
