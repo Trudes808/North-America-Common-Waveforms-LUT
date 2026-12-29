@@ -5,7 +5,25 @@ Scratch: `<scratchpad>/thorough2/`. The mode itself: `2026-12-27_phase23e_thorou
 
 ## Results
 
-@RESULTS@
+`--thorough` is on the tree of 99 ids. The default is byte for byte the base's wherever compared. Against the same boxes without the option:
+
+| | default | `--thorough` |
+|---|---|---|
+| **finds more**: 2387-2487 MHz look, boxes confirmed / verified | 880 / 70 | **1,038 / 91** |
+| 2350-2550 MHz | 553 / 55 | **686 / 114** |
+| 2452-2472 MHz | 174 / 19 | 184 / 19 |
+| 2418.75-2431.25 MHz | 148 / 2 | 151 / 2 |
+| the other 14 stored looks | 1,536 / 1,314 | 1,537 / 1,314 |
+| **costs**: seconds, the 14 / the four at 2.4 GHz | 2,197 / 3,789 | 2,878 / 6,421 |
+| **gets wrong**: names on signals that are not in the library, on noise | @NEGSHORT@ | @NEGSHORT2@ |
+| verified or confirmed names lost on the 18 looks | | **0** |
+
+- **The bands** (225-400, 960-1215, 1215-1400, 3450-3550 MHz) are kept out of by a table with a test, not by what the records hold. The earlier package did ask there: two of its four ways to plan an ask reached into 3450-3550 MHz (section 2).
+- **The larger family** costs one find (BR/EDR at 2425 MHz) and probably one level on 8 boxes. None of the 44 new ids was found by the comb on a stored look.
+- **ExpressLRS and the wireless microphone** are not asked: they cannot verify.
+- **A folder run** lets each capture go when it is done: forty captures peak at 7.2 GB instead of 21.3 (batch), 9.9 instead of 26.8 (legacy), every file the same (section 7).
+
+*Seconds are of a shared machine.*
 
 ## 1. The merge, and the default
 
@@ -35,7 +53,7 @@ One fault of the branch itself, found by a test on the larger family: under a ti
 | ten synthetic captures (`ais`, `bluetooth_le_ext_adv`, DroneID, 433 MHz sensors, 800 MHz trunked, `iridium`, ADS-B, `meteor_m_lrpt`, WFB video, satellite radio), annotations written | 25 files | 0 |
 | six stored looks: 2418.75-2431.25 MHz, 2452-2472 MHz, 900-930 MHz, 73-123 MHz, 850-900 MHz, 1929-1991 MHz | 47 files | 0 |
 
-Compared byte for byte; left out: run times (the seconds column of `lut_regions.csv` too), commit, date, folder names. The runs are of `a4f10d8`; the one code change after it (`49f9a80`) is in the comb alone.
+Compared byte for byte; left out: run times (the seconds column of `lut_regions.csv` too), commit, date, folder names. The runs are of `a4f10d8`. The final tree (`f20379c`, with the live loop merged and the step of section 7) against the final base `964a670`, the same ten captures: 25 files, 0 different; section 7 compares 60 more captures and two looks.
 
 ## 2. The bands the comb keeps out of
 
@@ -232,7 +250,7 @@ copies with the option against 22 without, at 2350-2550 MHz 48 against 23, nearl
 
 *2387-2487 MHz look, 50 ms of it. Frequency hoppers (small boxes) and tight boxes gained; the Wi-Fi blocks were known already.*
 
-@FM@
+The base's FM repair came in after these runs: the three FM looks again on it, default and `--thorough`, have the same counts of every level as in the table, and the same 26 boxes change at 73-123 MHz.
 
 ## 6. For and against making it the default
 
