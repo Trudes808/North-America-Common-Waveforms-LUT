@@ -63,7 +63,7 @@ ask, and the samples are not read: a box is cut into pieces only outside the ban
 Tests (`tests/test_thorough.py`, 19 cases, no samples: the made-up source raises when read): every ask planned by each way for boxes in, over and at the edges of each band, on two recordings a band, with the records as they are and with a record more that puts all 99 ids
 there; a verifier with a fixed channel at 3500 MHz; UAT on a second channel; the caps. With the rule switched off 18 of them fail. Where the table allows an id it is still asked (all six are).
 
-@LIMITRUN@
+On a stored look (3400-3600 MHz, a whole run, label and level columns read): 6 asks of `nr_fr1_dl` dropped, no label differs from the default's. The earlier package made such asks there (its report lists the look with five channels asked); it found nothing.
 
 ## 3. The forty-four ids
 
@@ -145,7 +145,25 @@ confirmed boxes; a `--time-budget` cuts from the end. Before, the known places w
 
 ### 3.4 The price
 
-@PRICE@
+`looks = 4 W c`. W, the waveforms planned for a box, over the boxes the comb asks something of ("before": the 55 ids of the earlier package on the same boxes):
+
+| looks | W before: median, largest | W now: median, largest |
+|---|---|---|
+| 900 MHz, three | 2 to 3, 5 | 3 to 5, 7 |
+| 850 MHz, four | 2 to 6, 6 | 2 to 8, 8 |
+| FM, three | 0, 1 | 1, 2 |
+| 3400-3600, 3700-3900 MHz | 1, 1 | 1, 1 |
+| 1929-1991, 2107-2157 MHz | nothing left to ask | the same |
+| 2387-2487 MHz | 9, 11 | 12, 17 |
+| 2350-2550 MHz | 3, 13 | 5, 21 |
+
+So the family is up to 1.6 times larger: 0.2 of a decade on a bound, 0.7 of a bit on a check. Each find was judged with both charges:
+
+- **One find is lost to the charge alone**: BR/EDR at 2425 MHz in the 2350-2550 MHz look, verified by the earlier package, 10^-7.7 before a charge of 5,440 looks: it now misses 10^-4 by a few hundredths. All 104 other finds of that look, and all of the other looks, keep their level.
+- Box by box against the earlier package's stored runs: 8 boxes at 2.4 GHz that held a waveform confirmed hold it verified (LE data 6, BR/EDR 2). The charge is the likely cause (a box pays in bits too); not traced one by one.
+- Not the charge: HD Radio at 92.5 MHz (17 boxes confirmed > verified) and one `nr_ul` box at 850 MHz are the same in the default of this tree, and come from its repairs.
+
+**What is dear.** At 2350-2550 MHz the comb took 1,871 s, longer than the whole default; 878 s of them are 25 channels of `dji_ocusync_link` (18 MHz wide, 35 s each), which the default only samples in four short pieces, 382 s BR/EDR, 191 s LE data. Nothing was found on the 25.
 
 ## 4. False names with the option on
 
@@ -153,7 +171,68 @@ confirmed boxes; a `--time-budget` cuts from the end. Before, the known places w
 
 ## 5. The stored looks
 
-@LOOKS@
+Default (`0a80951`) against `--thorough` (`a4f10d8`; the two 2.4 GHz looks of 100 and 200 MSps `49f9a80`), one process a look, NumPy, a shared machine: seconds are good to a third at best. The three FM looks again on the later base: below.
+
+| look | boxes | default: confirmed / verified / best guess / open | thorough | tight boxes confirmed | channels the comb asked | seconds |
+|---|---|---|---|---|---|---|
+| OTA cell1900_pcs_downlink_1929-1991MHz | 572 | 195 / 1 / 130 / 246 | the same | 29 > 29 | 1 | 84 > 118 (comb 2) |
+| OTA cell2100_aws_downlink_2107-2157MHz | 1,486 | 401 / 169 / 777 / 139 | the same | 13 > 13 | 1 | 260 > 285 (comb 2) |
+| OTA cell850_downlink_850-900MHz_offcentre | 1,615 | 113 / 0 / 1139 / 363 | 114 / 0 / 1138 / 363 | 123 > 125 | 3,219 | 54 > 72 (comb 19) |
+| OTA cell850_uplink_814-876MHz_wide | 2,493 | 389 / 1 / 1960 / 143 | the same | 208 > 208 | 2,950 | 73 > 106 (comb 18) |
+| OTA fm_broadcast_69-119MHz_wide | 1,715 | 25 / 696 / 226 / 768 | the same | 24 > 24 | 226 | 45 > 80 (comb 5) |
+| OTA fm_broadcast_88-108MHz | 1,804 | 64 / 169 / 1064 / 507 | the same | 9 > 9 | 44 | 32 > 35 (comb 3) |
+| OTA ism900_900-930MHz | 2,111 | 5 / 0 / 2020 / 86 | the same | 6 > 6 | 152 | 163 > 205 (comb 69) |
+| sweep cell_850_ul_wide_ul_dl_814.28-875.72MHz | 1,378 | 124 / 8 / 1104 / 142 | the same | 391 > 441 | 783 | 76 > 106 (comb 13) |
+| sweep cell_cband_tdd_3400-3600MHz | 625 | 0 / 0 / 507 / 118 | the same | 0 > 0 | 5 | 452 > 480 (comb 35) |
+| sweep cell_cband_tdd_3700-3900MHz | 253 | 38 / 26 / 189 / 0 | the same | 29 > 29 | 22 | 656 > 879 (comb 160) |
+| sweep fm_broadcast_73-123MHz | 641 | 123 / 243 / 37 / 238 | 123 / 243 / 63 / 212 | 85 > 85 | 225 | 56 > 104 (comb 8) |
+| sweep ism_900_generic_899.64-930.36MHz | 1,920 | 13 / 0 / 1819 / 88 | the same | 26 > 26 | 213 | 84 > 189 (comb 110) |
+| sweep ism_900_generic_narrow_913.75-926.25MHz | 426 | 15 / 0 / 312 / 99 | the same | 14 > 14 | 78 | 63 > 97 (comb 45) |
+| sweep wifi_2g4_2387-2487MHz | 1,828 | 880 / 70 / 659 / 219 | 1038 / 91 / 526 / 173 | 2738 > 3458 | 173 | 1371 > 1662 (comb 273) |
+| sweep wifi_2g4_wide_2350-2550MHz | 2,191 | 553 / 55 / 1412 / 171 | 686 / 114 / 1256 / 135 | 2233 > 2916 | 277 | 1886 > 4074 (comb 1871) |
+| sweep_b cell_850_dl_856.5-906.5MHz | 865 | 31 / 1 / 677 / 156 | the same | 30 > 30 | 419 | 99 > 125 (comb 14) |
+
+And two narrower 2.4 GHz looks, not in the earlier table:
+
+| look | boxes | default | thorough | tight boxes confirmed | channels | seconds |
+|---|---|---|---|---|---|---|
+| sweep wifi_2g4_between_ch3_ch5_2418.75-2431.25MHz | 346 | 148 / 2 / 157 / 39 | 151 / 2 / 156 / 37 | 609 > 623 | 5 | 169 > 249 (comb 9) |
+| sweep wifi_2g4_ch11_2452-2472MHz | 374 | 174 / 19 / 150 / 31 | 184 / 19 / 147 / 24 | 202 > 221 | 8 | 363 > 435 (comb 4) |
+
+Every box whose label changed, by kind (all 18):
+
+| change | boxes |
+|---|---|
+| contents gained | 568 |
+| best guess > confirmed | 258 |
+| best guess > best guess, another name | 214 |
+| open > best guess | 85 |
+| best guess > verified | 65 |
+| open > confirmed | 33 |
+| best guess > open (what it holds is now listed) | 30 |
+| open > verified | 29 |
+| verified > confirmed | 14 |
+| confirmed > confirmed, another name | 13 |
+| verified > verified, another name | 1 |
+
+- **Nothing verified or confirmed is lost**: no waveform that a box holds in the default (label, `also` or `contains`) is missing with the option or stands at a lower level; 0 of the boxes of the 18 looks. The 14 boxes with another name keep the old one in `also` or `contains`.
+- **The gain is at 2.4 GHz**, as before: BR/EDR on hop channels nobody asked, LE data, some 802.11b. None of the 44 new ids was found by the comb on any look. The one new id on these looks, `bluetooth_le_ext_adv`, is found by the default.
+- **850 MHz**: the P25 carriers at 853.8506, 856.7131 (verified) and 857.1861 MHz and the DMR station at 859.89 MHz, as in the earlier report.
+- **`nr_ul`** at 826.43 and 828.35 MHz (10^-12.5, 10^-7.1 after the charge) and at 3845.5 MHz (10^-11.4): the same three as before. They verify on the repaired verifier, which wants a cyclic prefix beside the comb, so they are OFDM uplinks and no keyed signal.
+  The prefix is LTE's as well: that they are NR rests on the comb alone still.
+- **73-123 MHz**: 26 open boxes become best guesses by the FM station at 98.9 MHz, as before.
+- **3400-3600 MHz**: six asks dropped (`band_limited`: `nr_fr1_dl` 6), no label changed. Labels, levels and counts are all that was read.
+
+**Copies the receiver makes.** The rule for products (`images.find_products`) runs after the comb and took back **0** of its finds, on any look: there is no meter or P25 pair to ask about among them. The older rule for the mirrored place did work: at 2387-2487 MHz it holds 39 finds for
+copies with the option against 22 without, at 2350-2550 MHz 48 against 23, nearly all BR/EDR packets. No channel the comb found rests on copies alone (0 of the 181 finds).
+
+**Labels that spread** (boxes named by a piece of an event another box holds whole), with the option: 23 at 2387-2487 MHz, 11 at 2350-2550 MHz, 16 at 2452-2472 MHz, 0 elsewhere; the earlier package had 23 and 11 on the first two.
+
+![2.4 GHz, default beside thorough](../../figures/thorough_on_integration_2g4.jpg)
+
+*2387-2487 MHz look, 50 ms of it. Frequency hoppers (small boxes) and tight boxes gained; the Wi-Fi blocks were known already.*
+
+@FM@
 
 ## 6. For and against making it the default
 
