@@ -1,7 +1,7 @@
 # Phase 14N: 3450-3550 MHz named as unknown pulses; the NR sync block averaged over the recording
 
 Branch `phase14n-nr-blocks` from `main` `b913d09`. Not pushed. 2026-12-23. Code: `0037244` (later commits hold pins, documents, a figure and this report).
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p14n/` (`final/` the 61 wide looks, `synth/` the synthetic set).
+Scratch: `<scratchpad>/p14n/` (`final/` the 61 wide looks, `synth/` the synthetic set).
 
 ## In short
 

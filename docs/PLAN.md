@@ -1,6 +1,7 @@
 # Plan: identify, verify and demodulate every common US waveform, GPU native, inside ARGUS
 
-2026-12-19. Companion documents: [`ASSESSMENT.md`](ASSESSMENT.md) (where the code stands today),
+2026-12-19; states brought up to the tree on 2026-12-28. Companion documents: [`WAVEFORM_STATUS.md`](WAVEFORM_STATUS.md) (which stages
+exist for each waveform and how far it can go, generated from the code), [`ASSESSMENT.md`](ASSESSMENT.md) (where the code stood on 2026-12-19),
 [`catalog/`](catalog/) (the sourced research records behind the tables here).
 
 ## 0. Scope
@@ -10,7 +11,7 @@
 coast and at sea, near airports, rail, military and test ranges, event venues and tower sites, plus
 everything that arrives from space.
 
-**Parked as future work: Canada and Mexico** (section 10). The repository keeps its name; the library
+**Paused: Canada and Mexico, and anything below 20 MHz** (section 10). The repository keeps its name; the library
 gains a `region` key so the other two countries are an addition, not a rewrite.
 
 For each waveform the library holds three things, and a waveform is the same id in every stage folder:
@@ -23,7 +24,7 @@ For each waveform the library holds three things, and a waveform is the same id 
 
 ### The second stage is called signature verification
 
-**Signature verification** ("verify" in code; name confirmed by Sage on 2026-12-19). It answers one question: does this emission carry the
+**Signature verification** ("verify" in code; name confirmed by the owner on 2026-12-19). It answers one question: does this emission carry the
 signature of the candidate waveform? It is what a receiver calls acquisition (find the preamble, estimate
 carrier offset and timing) plus what technical ELINT calls parametric verification (measure the fine
 parameters and compare them with the emitter record). "Verify" also names the evidence level it grants,
@@ -446,6 +447,12 @@ not have, and all were measured at 20 ms each. A new detection is therefore take
    a channel is due, and stay `unmeasured` in the ledger, with the reason, until then. Boxes of the other waveforms (FM, LTE, NR,
    TV: always on, few) are measured first as before.
 
+Which waveforms a box waits for is a list (`nacw/pipeline/beside.py`, `WAITED`), because everything above hangs on what a box admits: when it is folded, what its entry counts, which boxes
+ask for a channel again. **An id outside that list is, until it is verified on a channel the box can mean, as if no record named it**: every box asks for its channels, they are searched in a
+queue of their own (`LiveConfig.beside_share` of the budget first, the rest when nothing else is due), nothing waits for them. An id more in the library then changes no name of another one.
+The list gives each id's reason (`WAITS`); ids off it are searched the likely ones first (`LIKELY`). Work done late is done as of the frame it was due at (`nacw/pipeline/due.py`): what a loop finds does not depend on how far behind
+it is, as long as the signal is held; an entry whose signal is gone says so and waits to be seen again.
+
 A channel search also answers "what else is here": boxes the ledger already explains still say which waveforms they admit,
 and one never searched for on that channel is queued, so stacks grow; one searched for without success is looked for again
 every `resweep_after_s` (10 s) while such boxes keep coming. LE-data searches add up (`nacw/pipeline/accumulate.py`): each analyses
@@ -576,12 +583,12 @@ snippets it is done where a block was delivered whole for a quarter of the secon
 
 | Phase | Content | Proof | State |
 |---|---|---|---|
-| 0. Own repository | Split with history; package skeleton and contracts; legacy code moved into the stage layout, one file per waveform; pytest suite pinned to the November numbers; data-root fix | every baseline reproduced bit for bit | **in progress** |
-| 1. GPU core | Backend-neutral DSP primitives; batched channelizer; stage 1 measurement ported and batched; benchmark harness; confidence ladder switched on | same labels as phase 0 on all captures; 50x on stage 1 | next |
-| 2. Three real stages for what exists | The twelve decoders split into verifier + demodulator on the engines; integrity bits and payload state; LTE MIB, DMR slot type, UAT Reed-Solomon so they can confirm; library migrated to bands table + waveform records | round trips, negative sets, real captures (RDS, BLE, LTE, P25, DMR, FLEX decodes still found) | |
-| 3. Build-out | The US map, in priority order, engine by engine (section 5) | definition of done per waveform | |
-| 4. ARGUS in-graph | Bridge operator, tracker with emitter memory, time budget, output message, dashboard class markers | live on the X410 at 491.52 MSps without lowering the detector's packet rate | |
-| 5. Truth and scale | Truth-by-decode datasets, false-positive audits on long recordings, per-site evaluations (indoor, rooftop, coast) | precision measured against decoded truth, not band plausibility | |
+| 0. Own repository | Split with history; package skeleton and contracts; legacy code moved into the stage layout, one file per waveform; pytest suite pinned to the November numbers; data-root fix | every baseline reproduced bit for bit | done |
+| 1. GPU core | Backend-neutral DSP primitives; batched channelizer; stage 1 measurement ported and batched; benchmark harness; confidence ladder switched on | same labels as phase 0 on all captures; 50x on stage 1 | done; stages 2 and 3 run on device arrays too (phases 8 and 13) |
+| 2. Three real stages for what exists | The twelve decoders split into verifier + demodulator on the engines; integrity bits and payload state; LTE MIB, DMR slot type, UAT Reed-Solomon so they can confirm; library migrated to one record per file | round trips, negative sets, real captures (RDS, BLE, LTE, P25, DMR, FLEX decodes still found) | done |
+| 3. Build-out | The US map, in priority order, engine by engine (section 5) | definition of done per waveform | 99 waveform ids have all three stages ([`WAVEFORM_STATUS.md`](WAVEFORM_STATUS.md)); proof on the air is owed for many of them (section 5) |
+| 4. ARGUS in-graph | Bridge operator, tracker with emitter memory, time budget, output message, dashboard class markers | live on the X410 at 491.52 MSps without lowering the detector's packet rate | the live loop and the plug-in run on recordings and on snippets; the C++ operator is not compiled, and nothing has run live in the graph ([`ARGUS_BRIDGE.md`](ARGUS_BRIDGE.md)) |
+| 5. Truth and scale | Truth-by-decode datasets, false-positive audits on long recordings, per-site evaluations (indoor, rooftop, coast) | precision measured against decoded truth, not band plausibility | an audit of false positives (phase 16F) and the drone recordings of wave 3J; the truth run on labelled data sets is not in this tree |
 
 ## 5. Build order
 
@@ -597,36 +604,68 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
    weather radio and SAME.
 3. **Outdoor and roadside**: AIS, ACARS, VDL Mode 2, Mode A/C, DME / TACAN, APRS, NXDN, P25 phase 2 and
    trunking control channels, analog FM with CTCSS / DCS, TPMS, LoRa, Z-Wave, Wi-SUN / smart-meter mesh,
-   RFID readers, toll tags, C-V2X. Built so far: `lora_us915`, `nbiot` (on air), `nxdn`, `p25_phase2_tdma_outbound`, `zwave_908`, `wisun_sun_fsk_900` (wave 3C: proven on
-   their test transmitters and negative sets, **not yet seen on air**; capture plan in `docs/dev/reports/2026-12-24_wave3c_lmr_ism900.md`), `dme` (wave 3D: **on air**, aircraft interrogations in
-   stored recordings), `air_band_voice`, `acars_vhf`, `vdl2_136975`, `ssr_mode_ac_reply_1090`, `ssr_interrogation_1030`, `uat_978_ground_uplink` (wave 3D: on their test transmitters and
-   negative sets only; `docs/dev/reports/2026-12-24_wave3d_aviation.md`), `p25_phase1_lsm` (wave 3E: **on air**, every P25 carrier of 851-869 MHz in the stored recordings),
-   `lmr_analog_nbfm` with CTCSS and DCS, `aprs_ax25_1200`, `mdc1200`, `ais`, `ysf_c4fm`, `dstar` (wave 3E: on their test transmitters and negative sets only;
-   `docs/dev/reports/2026-12-25_wave3e_vhf_uhf.md`), `atsc3_tv` (wave 3F: **on air**, two stations confirmed in the stored recordings;
-   `docs/dev/reports/2026-12-25_wave3f_atsc3.md`), `landis_gyr_gridstream_900` (wave 3G: **on air**, verified in two stored recordings, not confirmed on air),
-   `uhf_rfid_gen2_reader_900` (wave 3G: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-25_wave3g_ism900.md`),
-   `nordic_esb_2g4_gfsk` (wave 3H: **on air**, three links confirmed in recordings of three weeks), `bluetooth_le_ext_adv` (wave 3H: **on air** at 1 Msym/s; 2 Msym/s and
-   LE Coded on the test transmitter only), `microwave_oven` (wave 3H: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-26_wave3h_ism2g4.md`).
-   `vor`, `ils_localizer` (2026-12-27, from wave 4: on their test transmitters and negative sets only; `docs/dev/reports/2026-12-27_burst-vor-ils.md`),
-   `neptune_r900` (burst of 2026-12-27: confirmed on public recordings of meters, not in our own), `itron_idm` (the same day: on its test transmitter and negative sets only; both in
-   `docs/dev/reports/2026-12-27_burst-r900.md`),
-   `zwave_lr_912` (Z-Wave Long Range: on its test transmitter and negative sets only; `docs/dev/reports/2026-12-27_burst-zwave-lr.md`).
-   Also `gps_l1_ca` (from item 5: searched for under the noise without a box; **on air**, confirmed on two public recordings, no own one yet; `docs/dev/reports/2026-12-27_burst-gps-l1.md`).
-   Also `glonass_l1of` and `galileo_e1_os` (the same search, on their test transmitters only; `docs/dev/reports/2026-12-27_burst-gnss-more.md`).
+   RFID readers, toll tags, C-V2X.
 4. **Site specific**: marine DSC and voice, radars by PRI and pulse width (NEXRAD, ASR, ARSR, TDWR, marine
    S-band), VOR / ILS, AeroMACS, rail (EOT / HOT, ATCS), wireless microphones, ENG links,
-   CBRS specifics, drone links and Remote ID, DJI DroneID. Built so far (wave 3J, `docs/dev/reports/2026-12-26_wave3j_uas_links.md`): `dji_ocusync_uplink`, `dji_ocusync_link`,
-   `dji_lightbridge_uplink`, `dji_lightbridge_link` (**on air**, verified and no further: their coding is not public), `dji_droneid_ocusync`, `wifi_ofdm_5mhz`, `drone_wifi_link` (**on air**, confirmed),
-   all in the labelled recordings of DroneDetect V2; `remote_id_astm_f3411`, `remote_id_wifi`, `wfb_broadcast_video`, `expresslrs_2g4`, `expresslrs_900`, `analog_video_fpv` (on their test transmitters and
-   negative sets only).
+   CBRS specifics, drone links and Remote ID, DJI DroneID.
 5. **From the sky**: GPS and other GNSS by despreading acquisition, Iridium, Globalstar, Inmarsat, Orbcomm,
    Meteor LRPT, GOES HRIT, SDARS satellite carriers, Cospas-Sarsat beacons, direct-to-cell, the ISS and
-   amateur satellites. Built: `meteor_m_lrpt` (72 ksym/s modes; test transmitter only).
+   amateur satellites.
 6. **Named, not decoded**: unintentional emitters (switching-supply combs, cable leakage, microwave ovens,
    RF lighting), jammers and boosters, proprietary links whose framing is unpublished (the research found no
    published sync word or integrity check for rail PTC 220 ITCR, WMTS, licence-free industrial FHSS radios or the
    SiriusXM terrestrial repeaters, so these are named here rather than decoded). A good name for these removes most of what is
    left as `signal`.
+
+### Built, wave by wave
+
+"On the air" names what a report states; "transmitter only" means its own test transmitter and the negative sets, no received signal. What each id can reach by design and what is pinned of it:
+[`WAVEFORM_STATUS.md`](WAVEFORM_STATUS.md). Reports are in [`dev/reports/`](dev/reports/).
+
+| When | Ids | On the air | Report |
+|---|---|---|---|
+| Wave 1 (12) | `mode_s_adsb_1090`, `uat_978`, `fm_broadcast`, `bluetooth_le`, `lte_downlink`, `pocsag`, `flex`, `itron_ert`, `p25_phase1`, `dmr`, `dect`, `ieee802154_oqpsk` | not seen by 2026-12-19: UAT, DECT, POCSAG, 802.15.4, ERT, ADS-B; the others in the report | `2026-12-19_phase2a_three_stages.md` |
+| Wave 2 (19) | `wifi_ofdm_80211ag`, `wifi_80211b_dsss`, `wifi_ht_80211n`, `wifi_vht_80211ac`, `wifi_he_80211ax`, `wifi_eht_80211be`, `wifi_awdl_apple`, `wifi_direct_nan`, `bluetooth_classic`, `bluetooth_le_data`, `ble_beacons_trackers`, `nr_fr1_dl`, `nr_ul`, `lte_ul`, `lte_m`, `atsc_tv`, `hd_radio_fm`, `noaa_weather_radio`, `eas_same_afsk` | see the reports | `2026-12-19_wave2a_wifi.md` to `wave2d_bluetooth.md` |
+| Waves 3A, 3B (3) | `lora_us915`, `nbiot`, `ism900_fhss_beacon_a` | all three | `2026-12-21_wave3a_on_air.md`, `2026-12-21_wave3b_ism900_hopper.md` |
+| Wave 3C (4) | `nxdn`, `p25_phase2_tdma_outbound`, `zwave_908`, `wisun_sun_fsk_900` | transmitter only | `2026-12-24_wave3c_lmr_ism900.md` |
+| Wave 3D (7) | `dme`; `air_band_voice`, `acars_vhf`, `vdl2_136975`, `ssr_mode_ac_reply_1090`, `ssr_interrogation_1030`, `uat_978_ground_uplink` | `dme`: aircraft interrogations in stored recordings; the others transmitter only | `2026-12-24_wave3d_aviation.md` |
+| Wave 3E (7) | `p25_phase1_lsm`; `lmr_analog_nbfm`, `aprs_ax25_1200`, `mdc1200`, `ais`, `ysf_c4fm`, `dstar` | `p25_phase1_lsm`: every P25 carrier of 851-869 MHz in the stored recordings; the others transmitter only | `2026-12-25_wave3e_vhf_uhf.md` |
+| Wave 3F (1) | `atsc3_tv` | two stations confirmed | `2026-12-25_wave3f_atsc3.md` |
+| Wave 3G (2) | `landis_gyr_gridstream_900`, `uhf_rfid_gen2_reader_900` | Gridstream verified in two stored recordings, not confirmed; the reader transmitter only | `2026-12-25_wave3g_ism900.md` |
+| Wave 3H (3) | `nordic_esb_2g4_gfsk`, `bluetooth_le_ext_adv`, `microwave_oven` | three ShockBurst links confirmed; extended advertising at 1 Msym/s (2 Msym/s and LE Coded transmitter only); the oven transmitter only | `2026-12-26_wave3h_ism2g4.md` |
+| Wave 3J (13) | `dji_droneid_ocusync`, `wifi_ofdm_5mhz`, `drone_wifi_link`, `dji_ocusync_link`, `dji_ocusync_uplink`, `dji_lightbridge_link`, `dji_lightbridge_uplink`; `remote_id_astm_f3411`, `remote_id_wifi`, `wfb_broadcast_video`, `expresslrs_2g4`, `expresslrs_900`, `analog_video_fpv` | the first three confirmed and the next four verified (their coding is not public) in the labelled recordings of DroneDetect V2; the last six transmitter only | `2026-12-26_wave3j_uas_links.md` |
+| Burst of 2026-12-27 (28): aviation, sea, sondes | `vor`, `ils_localizer`; `vhf_dsc_ch70`; `radiosonde_rs41`, `radiosonde_dfm`, `radiosonde_imet4`, `radiosonde_lms6` | the four sondes on public recordings; the others transmitter only | `2026-12-27_burst-vor-ils.md`, `-dsc-vhf`, `-radiosonde` |
+| ... satellites | `gps_l1_ca`; `glonass_l1of`, `galileo_e1_os`; `iridium`; `meteor_m_lrpt`; `sirius_xm`, `sirius_xm_terrestrial` | GPS confirmed on two public recordings, none of our own; the repeaters of satellite radio verified in a stored recording, its satellites not seen; the others transmitter only | `-gps-l1`, `-gnss-more`, `-iridium`, `-meteor-lrpt`, `-sdars` |
+| ... land mobile, amateur, microphones | `motorola_type2_control`, `edacs_control`; `packet_9600_g3ruh`; `wireless_mic_uhf`, `iem_ifb_fm_stereo`; squelch tones and codes inside `lmr_analog_nbfm` | 9600 bit/s packets confirmed on a public recording; the others transmitter only | `-trunking`, `-ax25-9600`, `-wireless-mic`, `-ctcss-dcs` |
+| ... unlicensed below 1 GHz | `neptune_r900`, `itron_idm`; `zwave_lr_912`; `wifi_halow_80211ah`; `sensor_telemetry_433` | R900 confirmed on five public recordings, HaLow on one; the others transmitter only | `-r900`, `-zwave-lr`, `-halow`, `-ism433` |
+| ... 4.9 to 5.9 GHz | `cv2x_pc5`; `dsrc_80211p`, `public_safety_4940`; `lte_laa_b46` | transmitter only | `-cv2x`, `-dsrc`, `-lte-laa` |
+
+**The packages of 2026-12-28** add no id; they join and repair what the burst built:
+
+| Package | What it did | Report |
+|---|---|---|
+| Integration | wave 3J and the 19 branches of the burst merged on wave 3H; pins joined | `2026-12-28_integration.md` |
+| Fixes | equal copies of a frame count once; a late live loop reads the signal it was due on; the repairs of an evidence audit: ExpressLRS stops at a best guess, a plain-sum sensor format at verified | `2026-12-28_fixes_on_integration.md` |
+| Receiver's products | a clipped or mixed copy of a strong message is no second emitter | `2026-12-28_receiver_products.md` |
+| Bounds on dependent samples | ten verifiers no longer count a signal that comes back as independent evidence | `2026-12-28_bounds_on_dependent_samples.md` |
+
+### Owed
+
+From the "owed" and "not done" sections of the reports; the report has the detail and the commands.
+
+- **Device runs.** The burst, its integration and the packages of 2026-12-28 were developed on NumPy; their reports owe the device runs, among them memory per call (`row_bytes_factor` is an estimate in most new ids). A first device run
+  has led to fixes in this tree, but no report here gives its result. What the satellite-navigation searches cost per look on the GPU is owed too.
+- **Proof on the air** for every "transmitter only" above, and an own recording for the ids seen only in public ones (GPS, sondes, R900, HaLow, 9600 bit/s packets). Capture plans, receive only, are in the reports. Stored recordings at 200 and 491 MSps over
+  137, 156, 403, 435, 470-608, 1575 and 1620 MHz have not been run with the new ids.
+- **Live loop.** GNSS is not searched for (an entry that claims no box is needed); channels of ISM-band messages (Gridstream, R900) are named only where a box lies on them; a product of the receiver can still open a second entry; a loop that runs
+  late still names less than one on time (searches for stations and cells read the signal of the moment the work is done).
+- **Known defects and limits.** `hd_radio_fm` verifies on its own OFDM with another word on the reference subcarriers (expected failure in `tests/test_degenerate_words.py`); the printed bound of `lte_downlink` is too good for noise that repeats every 5 ms; pairs no
+  measurement tells apart are `HARD_LIMITS` in `tests/test_negative_sets.py`; whether equal copies raise the figure of 38 older ids was not looked at.
+- **Records.** `public_safety_4940` does not name `wifi_ofdm_5mhz` (that id does not search the 4.9 GHz centres); 935-940 MHz has no record, so no trunking control channel is looked for there; the satellite centres of `sirius_xm` differ from the sourced ones;
+  the record of `sensor_telemetry_433` is still called `ISM_433MHz_remote`; at 900 MHz the guess `~ExpressLRS` beside a verified LoRa label is not said.
+- **Not built within what is built**, by report: the 80 ksym/s mode of LRPT; Iridium uplinks and wideband carriers; SBAS messages; LDPC and 8 MHz of HaLow; 10 MHz LAA carriers on their raster; two-copy sensor formats; other sondes (iMet-54, M10 / M20);
+  EDACS at 4800 bit/s; OcuSync downlinks other than 20 MHz; LE Coded connections; ANT.
+- **Not in this tree**: Orbcomm (`burst-orbcomm`), the live package of 2026-12-28, the truth run on labelled data sets (phase 22T), the thorough mode (phase 23E), and the last commits of wave 3H on `main` (the live loop's search beside the boxes).
 
 ## 6. How it is tested
 
@@ -694,10 +733,11 @@ Ranked by what they add.
 
 ## 8. Decisions taken, and ones that are yours
 
-Confirmed by Sage (2026-12-19):
+Confirmed by the owner (2026-12-19):
 
 - The second stage is called signature verification.
-- US only for now; Canada and Mexico are future work (section 10).
+- US only; Canada and Mexico are paused (section 10).
+- Nothing is built below 20 MHz (2026-12-26): no test is possible there (section 10).
 - The repository lives at `github.com/Trudes808/North-America-Common-Waveforms-LUT`.
 - Bulk work (implementation, research, generated documents) goes to Opus or smaller models; Fable is kept
   for the reviews that matter.
@@ -734,12 +774,15 @@ Yours:
 
 ## 9. Not planned
 
-Decryption of anything. Decoding of user traffic on cellular or Wi-Fi beyond the broadcast and header
+What is paused is in section 10. Decryption of anything. Decoding of user traffic on cellular or Wi-Fi beyond the broadcast and header
 fields that identify the network. Anything above 7.2 GHz.
 
-## 10. Future work: Canada and Mexico
+## 10. Paused, not planned
 
-Parked on 2026-12-19. What will differ, so the design leaves room for it: band plans (Mexico's 700 MHz APT
+**Below 20 MHz** (the owner, 2026-12-26): no test is possible there even with the proper antenna, so nothing is built. The look-up records that exist (AM broadcast, shortwave, time signals) stay as they are;
+rows of the waveform map below 20 MHz keep their wave numbers and are not worked on.
+
+**Canada and Mexico.** Paused since 2026-12-19. What would differ, so the design leaves room for it: band plans (Mexico's 700 MHz APT
 plan, the 2.5 GHz and 3.3 to 3.6 GHz bands, Canadian 3.5 / 3.8 GHz and 600 MHz blocks), legacy air
 interfaces still on the air (GSM and UMTS), public-safety systems (TETRA and TETRAPOL in Mexico), channel
 plans for broadcast, and the licence-exempt rules. The bands table is per region (`bands_us.yaml`); the

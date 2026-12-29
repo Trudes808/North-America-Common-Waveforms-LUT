@@ -1,7 +1,7 @@
 ## Phase 9L report: live mode's intake
 
-**Where the work is:** branch `phase9l-live-intake` in `/home/sat3737/Documents/NACW-LUT-phase9l-live-intake`, `main` `1a261dd` merged
-in (`2d900b6`). Not pushed. Scratch paths are relative to `/tmp/claude-1072903897/s/319337503655/scratchpad/p9l/`.
+**Where the work is:** branch `phase9l-live-intake` in `<worktrees>/NACW-LUT-phase9l-live-intake`, `main` `1a261dd` merged
+in (`2d900b6`). Not pushed. Scratch paths are relative to `<scratchpad>/p9l/`.
 
 **The result**
 - **2.4 GHz at 100 MSps is still not real time at 1x, but it reaches 90-93 of the 100 reference channels, against 34-46 on `main`**,

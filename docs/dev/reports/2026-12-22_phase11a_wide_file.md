@@ -1,7 +1,7 @@
 # Phase 11A: every detected region of a wide look (file mode)
 
 Branch `phase11a-wide-file` from `main` `7a60c59`. Not pushed. 2026-12-22.
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p11a/` (`r11/` the final runs, `meas0/` and `meas1/` the measured boxes, before in `../p10w/final/`).
+Scratch: `<scratchpad>/p11a/` (`r11/` the final runs, `meas0/` and `meas1/` the measured boxes, before in `../p10w/final/`).
 
 ## In short
 

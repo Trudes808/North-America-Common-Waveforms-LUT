@@ -1,7 +1,7 @@
 # Phase 15L: the last best guesses in the live loop and the plug-in
 
 Branch `phase15l-live-guesses` from `main` `cb8f191`. Not pushed. 2026-12-23. Code: `866d635` (later commits hold the figure, PLAN 3.6 and this report).
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p15l/`.
+Scratch: `<scratchpad>/p15l/`.
 
 ## In short
 
@@ -242,7 +242,7 @@ The live comparisons of sections 3 and 4 ran on `4182386` and `866d635`, which d
 Tests new here: `tests/test_live_guesses.py` (34), one in `test_live_scheduler.py` (item a: it failed with the KeyError before the fix), one in `test_emitters.py` (item b).
 
 ```
-# scratch = /tmp/claude-1072903897/s/319337503655/scratchpad ; p15l/run.sh main|dev runs the project's Python in that tree on the GPU
+# scratch = <scratchpad> ; p15l/run.sh main|dev runs the project's Python in that tree on the GPU
 python -m tools.wideband_looks run --out p15l/final        # NACW_RECEIVER_PROFILES= NACW_BACKEND=cupy
 python p13s/cmp_boxes.py p14n/final p15l/final             # file mode, every box
 p15l/run.sh main p15l/live.py p15l/v5/main <look id> --loops 2 --whole      # one look, call-counting clock; the list: p15l/looks3.sh

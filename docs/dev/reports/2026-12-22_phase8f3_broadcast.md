@@ -1,9 +1,9 @@
 ## Phase 8F3 report: the broadcast family on GPU pathways (atsc_tv, fm_broadcast, hd_radio_fm, noaa_weather_radio, eas_same_afsk)
 
-**Where the work is.** Branch `phase8f3-broadcast` in `/home/sat3737/Documents/NACW-LUT-phase8f3-broadcast`, from `main`
+**Where the work is.** Branch `phase8f3-broadcast` in `<worktrees>/NACW-LUT-phase8f3-broadcast`, from `main`
 `9bdc131`; `main` `954b65c` (a report-only commit) merged before the end suites. Not pushed; `main` and the other
 worktrees were not touched; I did all the work myself (no sub-agents). Scratch:
-`/tmp/claude-1072903897/s/319337503655/scratchpad/p8f3/` (written `p8f3/` below). "Before" is `main` `9bdc131` exported
+`<scratchpad>/p8f3/` (written `p8f3/` below). "Before" is `main` `9bdc131` exported
 to `p8f3/before_tree`; "after" is this branch (code at `0e3b14e`; `3b597fa` restores a test, below). No pinned file
 changed and nothing was re-pinned.
 

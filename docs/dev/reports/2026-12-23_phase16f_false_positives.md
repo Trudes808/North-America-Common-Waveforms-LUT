@@ -1,7 +1,7 @@
 # Phase 16F: an audit of false positives at the verified and confirmed levels
 
 Branch `phase16f-false-positives` from `main` `cb8f191`. Not pushed. 2026-12-23. No file under `nacw/`, no existing test and no pinned data changed. Tool: `tools/audit_false_positives.py`.
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p16f/` (called `<s>` below; `<runs>` = `.../scratchpad/p14n/final`).
+Scratch: `<scratchpad>/p16f/` (called `<s>` below; `<runs>` = `.../scratchpad/p14n/final`).
 
 ## The answer
 

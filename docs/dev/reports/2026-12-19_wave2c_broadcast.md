@@ -1,6 +1,6 @@
 ## W2-C Broadcast report: atsc_tv, hd_radio_fm, noaa_weather_radio, eas_same_afsk
 
-Branch `wave2c-broadcast` in /home/sat3737/Documents/NACW-LUT-wave2c-broadcast, HEAD fd97f2a, with main d5568b2 (tie labels) merged in. Nothing is pushed and nothing of mine is still running. Two opus sub-agents built the HD Radio and the SAME/NOAA files; I re-ran all of their tests and spot-checked their real-capture results (they reproduce).
+Branch `wave2c-broadcast` in <worktrees>/NACW-LUT-wave2c-broadcast, HEAD fd97f2a, with main d5568b2 (tie labels) merged in. Nothing is pushed and nothing of mine is still running. Two opus sub-agents built the HD Radio and the SAME/NOAA files; I re-ran all of their tests and spot-checked their real-capture results (they reproduce).
 
 ### What is confirmed on real captures
 - **ATSC, K32OJ-D (RF 32, 581 MHz), 2026-11-10 sweep look 565-585 MHz.**

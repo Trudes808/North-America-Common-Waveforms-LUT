@@ -169,7 +169,7 @@ class LiveNames:
         if car:
             e = max(car, key=lambda e: (round(share(e) / d.bw, 3), int(e.level), -abs(e.fc - d.fc), e.fc))
             return [e], e.level, "carrier"
-        s = self.sight(d) if self.cfg.sweeps else Sighting()
+        s = self._with_found(d, self.sight(d)) if self.cfg.sweeps else Sighting()
         longest = lambda e: ((self._records.get(e.library_entry) or {}).get("burst_s") or {}).get("max")                                      # noqa: E731
         fit: dict = {}
         for w, f in s.keys:

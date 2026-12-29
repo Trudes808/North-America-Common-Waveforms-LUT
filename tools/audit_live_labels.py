@@ -139,9 +139,9 @@ def _frames(cap: dict) -> dict[int, list]:
     return dict(sorted(by.items()))
 
 
-def run_plugin(cap: dict, mode: str, loops: int, source=None, observed: list | None = None) -> dict:
+def run_plugin(cap: dict, mode: str, loops: int, source=None, observed: list | None = None, late: dict | None = None) -> dict:
     """The same boxes through the plug-in's loop: the sink's own snippets, or cut from the recording as the snipper cuts them. `source`: (a, n) -> full-rate samples
-    (a synthetic band); else the recording on disk."""
+    (a synthetic band); else the recording on disk. `late`: {per_frame: seconds of budget}: a loop that falls behind, and works what waits once the stream is over."""
     from nacw.integrations.argus.loop import StreamLoop
     from nacw.integrations.argus.messages import SignalSnippet, SnippetBatchMessage
     from nacw.integrations.argus.sink import read_folder
@@ -174,7 +174,9 @@ def run_plugin(cap: dict, mode: str, loops: int, source=None, observed: list | N
     meta = recording_meta(cap["data_path"]).get("global") if cap.get("data_path") else None
     lp = StreamLoop(_library(), config=_config(), center_hz=fc, hold_s=5.0, hold_bytes=16 << 30, receiver=meta)
     lp.warm_up(rate, fc)
-    lp.live.credit = 1e6
+    lp.live.credit = 1e6 if late is None else 0.0
+    if late is not None:
+        lp.live.cfg.max_credit_s = 30.0
     n = cap["n"] // FS
     src0, when = {}, {}
     for k in range(loops):
@@ -189,10 +191,14 @@ def run_plugin(cap: dict, mode: str, loops: int, source=None, observed: list | N
             t = next(iter(lp.tuned.values()))
             t.src.n = t.src._ch.n = n * FS                       # a live stream has no end: here the loop may know it, as it does of a recording
             src0[k] = t.src_t0 - t.src.origin / rate
-            lp.work(1000.0 * FS / rate)
+            lp.work(1000.0 * FS / rate if late is None else late["per_frame"])
         # the rest of the recording is stream time too
         lp.live.submit([], src0[k] + n * FS / rate, t.look)
-        lp.work(1000.0 * FS / rate)
+        lp.work(1000.0 * FS / rate if late is None else late["per_frame"])
+    if late is not None:
+        late["left"] = lp.live.backlog()
+        lp.live.cfg.max_credit_s = 1e9
+        lp.live.credit = 1e9
     lp.work(1000.0)
     lp.changes()
     es, rows = lp.live.ledger.entries, []

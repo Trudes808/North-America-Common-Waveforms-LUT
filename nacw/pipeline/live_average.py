@@ -59,6 +59,7 @@ class Job:
     value: float = 1.0                                     # `_avg_value` of the stretch
     finds: list = field(default_factory=list)
     spent: float = 0.0
+    at: float = math.inf                                   # stream time the stretch was due at (pipeline.due)
 
 
 def guard_spectrum(sp, src, w0: float, w1: float):
@@ -180,6 +181,10 @@ class LiveAverage:
     def _avg_work(self, look: str) -> int:
         """The cut of a stretch, or some of its positions. Returns the positions."""
         b = self._ebands[look]
+        with self._at(b.avg_job.at if b.avg_job is not None else self._first_time(max(b.scanned_t, b.first_t), lambda: self._avg_due(b))):
+            return self._avg_do(b)
+
+    def _avg_do(self, b) -> int:
         t0 = time.perf_counter()
         n = 0
         if b.avg_job is None:
@@ -214,7 +219,7 @@ class LiveAverage:
         for f in g:
             b.averaged[f] = (looks, d.src_t0 + w1)
         self.stats["average_cuts"] += 1
-        return Job(list(g), y if stage_engine.current_engine() == "device" else to_host(y), rate, fc, float(t0 or 0.0) - w0, d, (w0, w1), looks, value)
+        return Job(list(g), y if stage_engine.current_engine() == "device" else to_host(y), rate, fc, float(t0 or 0.0) - w0, d, (w0, w1), looks, value, at=self.now)
 
     def _avg_done(self, b, j: Job) -> None:
         """A stretch is searched: its finds, the best first, each a carrier of its own."""

@@ -1,7 +1,7 @@
 # Phase 10W: wideband, off-centre, at the radio's real rates
 
 Branch `phase10w-wideband`, `main` `eb3317e` merged (code head `ed3f298`). Not pushed. 2026-12-22.
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p10w/` (`base/` before, `final/` after, `study/`, `suites/`).
+Scratch: `<scratchpad>/p10w/` (`base/` before, `final/` after, `study/`, `suites/`).
 
 ## In short
 

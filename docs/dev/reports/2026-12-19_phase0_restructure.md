@@ -17,7 +17,7 @@ Phase 0 is finished on `phase0-restructure`. Every comparison I ran came out ide
 The repository root holds no `*.py` or `*.yaml`, the old test scripts are gone, there are no `sys.path` hacks, and `docs/` is unchanged.
 
 ## 2. Tests
-Python is `/home/sat3737/Documents/North-America-Common-Waveforms-LUT/.venv/bin/python`, run from the worktree.
+Python is `<repo>/.venv/bin/python`, run from the worktree.
 
 | set | command | result |
 |---|---|---|
@@ -103,4 +103,4 @@ Classifying the 189 synthetic captures took about 17.5 min (old) and 17 min 54 s
 - **Unused code:** `RDS_SEQ` (`decode_waveforms.py:430`), `_lowpass_complex` (`:493`), `DECT_P32_BITS` (`:1479`), the loop variable `sf` (`:913`), and the imports `field` (collector) and `defaultdict` (OTA evaluation script).
 - **Old script names in outputs:** the VERSION strings and `core:description "synthetic (synth_lut_scenes.py)"` still name the old scripts. I kept them so outputs stay byte-identical.
 
-Baselines, comparison scripts and logs are in `/tmp/claude-1072903897/s/319337503655/scratchpad/phase0/`; the definition-by-definition diff is `defs_report.txt` there.
+Baselines, comparison scripts and logs are in `<scratchpad>/phase0/`; the definition-by-definition diff is `defs_report.txt` there.

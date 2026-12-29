@@ -1,7 +1,7 @@
 # Phase 18I: the receiver's image in ARGUS's frequency-mode snippets, and the image 17V lost
 
 Branch `phase18i-snippet-images` from `main` `ad7d398`. Not pushed. 2026-12-24. Code: `6241ce2`, then the fix of section 6, `510fc97`; other commits hold documents and the figure.
-Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p18i/`. "Before" is `main`, "after" is `6241ce2`.
+Scratch: `<scratchpad>/p18i/`. "Before" is `main`, "after" is `6241ce2`.
 
 ## Result
 

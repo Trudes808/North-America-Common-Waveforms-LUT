@@ -1,9 +1,9 @@
 ## Phase 7S report: stages 2/3 speed, batched stage 1 in the live loop, live mode at real time, ledger clutter
 
 **Where the work is**
-- Branch `phase7s-speed` in `/home/sat3737/Documents/NACW-LUT-phase7s-speed`, HEAD `fc9fa43`. Not pushed. `main` was not touched.
+- Branch `phase7s-speed` in `<worktrees>/NACW-LUT-phase7s-speed`, HEAD `fc9fa43`. Not pushed. `main` was not touched.
 - Main `9dc6037` (per-box labels) is merged in `8a6e024`. It merged cleanly, and every final suite ran after the merge.
-- Scratch is under `/tmp/claude-1072903897/s/319337503655/scratchpad/p7s/`. Every path below is relative to it.
+- Scratch is under `<scratchpad>/p7s/`. Every path below is relative to it.
 
 ### 1. Live mode at 1x real time
 
@@ -289,7 +289,7 @@ Logs: `suites/*.log`.
 
 **Where the work is**
 - Same branch, on top of main `60f76e4` (merged at the start of the round, fast-forward). Commits `66137c9` … `4165188` plus this report; not pushed.
-- Scratch paths below are relative to `/tmp/claude-1072903897/s/319337503655/scratchpad/p7s/`.
+- Scratch paths below are relative to `<scratchpad>/p7s/`.
 - In file mode no stage is skipped on the stage-1 SNR any more (6G), so every "before" of this round was re-taken on main `60f76e4` (`base3/`).
 
 ### R1. Live mode at 1x real time, this tree

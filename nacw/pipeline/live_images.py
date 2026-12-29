@@ -153,7 +153,7 @@ class LiveImages:
         """An entry no stage identified, most of whose boxes are copies, is named so."""
         if not self._copies or not self.cfg.guesses or e.waveform_id or e.kind != "detection" or e.stage_level > Level.CANDIDATE:
             return
-        ds = [d for d in list(self._evidence.get(e.eid, ()))[-ASKED:] if hasattr(d.source, "read_rows") and hasattr(d.source, "n_total")]
+        ds = [d for d in list(self._seen_of(e.eid))[-ASKED:] if hasattr(d.source, "read_rows") and hasattr(d.source, "n_total")]
         ds = [d for d in ds if d.source is ds[-1].source]
         c = next((c for look, c in reversed(self._copies) if look == e.look and ds and freq_overlaps(c.f_lo, c.f_hi, ds[-1].f_lo - ds[-1].bin_hz, ds[-1].f_hi + ds[-1].bin_hz)
                   and c.f_hi - c.f_lo >= 0.3 * ds[-1].bw), None)

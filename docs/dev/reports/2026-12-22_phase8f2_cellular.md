@@ -1,8 +1,8 @@
 ## Phase 8F2 report: the cellular family on GPU pathways (LTE downlink, LTE-M, NR downlink, NB-IoT, LTE and NR uplink)
 
-**Where the work is.** Branch `phase8f2-cellular` in `/home/sat3737/Documents/NACW-LUT-phase8f2-cellular`, from `main`
+**Where the work is.** Branch `phase8f2-cellular` in `<worktrees>/NACW-LUT-phase8f2-cellular`, from `main`
 `70de0ef` (main did not move; nothing to merge). Not pushed; `main` and the other worktrees were not touched. I did all
-the work myself (no sub-agents). Scratch: `/tmp/claude-1072903897/s/319337503655/scratchpad/p8f2/` (written `p8f2/`).
+the work myself (no sub-agents). Scratch: `<scratchpad>/p8f2/` (written `p8f2/`).
 No pinned file was changed and nothing was re-pinned.
 
 ### Before / after
