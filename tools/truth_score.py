@@ -35,6 +35,8 @@ RIGHT = {"hard right": "confirmed", "soft right": "verified", "guess right": "gu
 # (set, waveform) of false names that are known and not repaired, or that the truth is wrong about: the reason
 KNOWN: dict = {
     ("tprime_clock", "wifi_80211b_dsss"): "the truth is wrong: 802.11b beacons of a network on the air (1 Mbit/s, 11 Mchip/s, FCS passing) in recordings at 62.5 MSps, found by phase 22T",
+    ("rfchallenge", "wifi_80211b_dsss"): "the class CommSignal2 is 802.11b at 25 MSps: the FCS (CRC-32) of its frames passes at that rate and at no other; the set does not say so",
+    ("drone", "drone_wifi_link"): "20 MHz Wi-Fi frames with an address of DJI's block and a passing FCS on recordings of two other DJI aircraft (wave 3J): another device near the receiver, or the label is short",
 }
 # The fixed part of the sets behind tests/test_truth_sets.py: (run or direct, set, centre frequency or None, names of cases). small: a few minutes on NumPy; slow: with NACW_SLOW_REAL=1
 SCOPES: dict = {
