@@ -252,6 +252,70 @@ CAPTURE = Path("/srv/shared/Datasets/ARGUS/OOD_captures/OTA/n320_cell700_downlin
                "n320_cell700_downlink_726-758MHz_c742M_r31p25M_g40_ch1.sigmf-meta")
 
 
+def _burst(on_s, at_s, total_s, snr=15.0, seed=3, pci=101):
+    """(IQ of a record of noise with one cell on the air from at_s for on_s, its fs)."""
+    rng = np.random.default_rng(seed)
+    x = np.zeros(int(total_s * FS), dtype=np.complex64)
+    n, i = int(on_s * FS), int(at_s * FS)
+    x[i: i + n] = _carrier(pci, 25, 1, 40, int(np.ceil(on_s / 0.01)) + 1, rng)[:n]
+    return add_noise(x, FS, 4.5e6, snr, rng, p_on=1.0)
+
+
+def _track(boxes, total_s, spans=True):
+    """(Support of a detector track with these time spans on the carrier, meta of its emission)."""
+    from nacw.pipeline.attribution import Support
+    b = [(t0, t1, 751e6 - 2.25e6, 751e6 + 2.25e6) for t0, t1 in boxes]
+    s = Support(b, b[0][2:], [(0.0, total_s)], sum(t1 - t0 for t0, t1 in boxes) / total_s, _cover=list(boxes))
+    return s, ({"spans": s.spans()} if spans else {})
+
+
+def _seen(x, meta):
+    from nacw.core.types import Emission
+    em = Emission(SnippetSource(x, FS, 751e6), 751e6 - 2.25e6, 751e6 + 2.25e6, meta=meta)
+    return em, s2.VERIFIER.verify(em)
+
+
+@pytest.mark.parametrize("at", [0.03, 0.151])
+def test_a_burst_of_20_ms_owns_what_was_found_in_it(at):
+    """Defect 2 of the truth run: inside the first 0.1 s and behind it, the event lies in the burst; a box over the empty rest of the record owns nothing."""
+    x = _burst(0.02, at, 0.3)
+    own, meta = _track([(at, at + 0.02)], 0.3)
+    em, v = _seen(x, meta)
+    assert v.verified and v.log10_pfa <= -4.0 and v.events
+    assert all(at - 1e-4 <= e.t0 and e.t1 <= at + 0.0201 and own.owns(e) for e in v.events), [(e.t0, e.t1) for e in v.events]
+    empty, _ = _track([(at + 0.025, at + 0.09)], 0.3)
+    assert not any(empty.owns(e) for e in v.events)
+    if at > 0.1:
+        assert not _seen(x, {})[1].verified                                              # without the track's time only the first record is looked at
+        d = s3.DEMODULATOR.demod(em, v)
+        assert d.fields["pci"] == 101 and all(at <= e.t0 for e in d.events)              # the demodulator reads the record the cell was found in
+
+
+def test_every_burst_of_a_track_is_looked_at_and_paid_for():
+    x = _burst(0.02, 0.15, 0.4) + _burst(0.02, 0.25, 0.4, seed=4)
+    own, meta = _track([(0.15, 0.17), (0.2, 0.205), (0.25, 0.27), (0.3, 0.33)], 0.4)       # one too short, one empty
+    _, v = _seen(x, meta)
+    assert v.verified and v.search["records"] == 4 and len(v.events) == 2 and [own.owns(e) for e in v.events] == [True, True]
+    one = _seen(x, _track([(0.15, 0.17)], 0.4)[1])[1]
+    assert v.events[0].log10_p == pytest.approx(one.events[0].log10_p + math.log10(4 / 2))
+
+
+def test_an_always_on_carrier_is_looked_at_once():
+    x = _burst(0.3, 0.0, 0.3)
+    own, meta = _track([(0.0, 0.3)], 0.3)
+    _, v = _seen(x, meta)
+    assert v.verified and "records" not in v.search and len(v.events) == 1 and own.owns(v.events[0]) and v.events[0].t1 - v.events[0].t0 > 0.08
+    assert v.log10_pfa == _seen(x, {})[1].log10_pfa and s2.burst_windows(_seen(x, meta)[0]) == []
+
+
+def test_bursts_with_too_few_half_frames_do_not_verify():
+    for on in (0.005, 0.009):
+        x = _burst(on, 0.15, 0.3, snr=30.0)
+        assert not _seen(x, _track([(0.15, 0.15 + on)], 0.3)[1])[1].verified
+    noise = _burst(0.0, 0.0, 0.5)
+    assert not _seen(noise, _track([(0.12 + 0.05 * k, 0.15 + 0.05 * k) for k in range(6)], 0.5)[1])[1].verified
+
+
 @pytest.mark.slow
 @pytest.mark.skipif(not CAPTURE.exists(), reason="real capture not available")
 def test_on_air_mib_crc_passes():
