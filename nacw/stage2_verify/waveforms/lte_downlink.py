@@ -25,7 +25,8 @@ a burst of 20 ms owns the event because its four half-frames lie in it, a box ov
 Bursts (file mode, em.meta["spans"]: the track's own time). A carrier that is on for 20 ms now and then need not be on in
 the first MAX_RECORD_S of a recording. Where the track fills less than half of that record, its longest stretches of
 MIN_BURST_S or more that begin outside it (at most MAX_BURSTS) are searched too, each a record of its own; every event's
-bound then pays for the number of records searched (+ log10 of it). A shorter record has fewer half-frames and less
+bound then pays for the number of records searched (+ log10 of it). The band of such an event is as wide as the cell's
+own reference signals are found (width_rb), because a box is named by what covers its width. A shorter record has fewer half-frames and less
 to show: at K = 3 (20 ms) the two smaller terms have to sum to 30 (32 with 7 records searched; K = 16: the 15 smaller
 ones to 60), and a term is at most the effective dimension, some 60 to 120; below MIN_BURST_S (K < 2) nothing can verify and the burst stays a best guess.
 
@@ -67,6 +68,7 @@ from ...core.dsp.correlate import xcorr_bank
 from ...core.dsp.resample import resample_to
 from ...core.dsp.spectral import scipy_welch_twosided
 from ...core.extent import DECODED, STRETCH, Extent
+from ...core.lte.crs_width import RB_HZ, WIDTHS_RB, carrier_rb
 from ...core.memo import copy_result, source_memo
 from ...core.types import OutOfSpan
 from ..base import VERIFY_MAX_LOG10_PFA, Verifier, log10_gamma_tail
@@ -183,11 +185,13 @@ def _pss_bank(fs: float) -> np.ndarray:
 
 
 # ------------------------------------------------------------------------------------------ carrier candidates
-def lte_candidates(cap, fc_box: float, bw_box: float, max_cands: int = MAX_CARRIERS) -> list[float]:
+def lte_candidates(cap, fc_box: float, bw_box: float, max_cands: int = MAX_CARRIERS, window: tuple | None = None) -> list[float]:
     """Carrier centres inside a (possibly merged or cut) box: occupied blocks >= 1 MHz in the box's PSD, each
     snapped to the 100 kHz raster with its neighbours; falls back to the raster around the box centre. At most
-    min(max_cands, 30) centres (the legacy code capped with max, so the limit never applied)."""
+    min(max_cands, 30) centres (the legacy code capped with max, so the limit never applied). `window`: the seconds whose PSD it is (a burst's), else the recording's first."""
     bw, req = _psd_request(cap, fc_box, bw_box)
+    if window is not None:
+        req = (*req[:3], window[0], min(window[1], window[0] + req[4]))
     try:
         # only the first 2^21 samples enter the PSD: extract a little more than that (power-of-2 decimation keeps
         # fs below 2 x 1.3 x bw), not the whole recording
@@ -299,10 +303,11 @@ def carrier_candidates(em) -> list[float]:
     """lte_candidates of an emission's box, computed once per recording and box (every track of a carrier, the
     verifier and the demodulator, LTE-M through the LTE verifier, ask for the same box's centres)."""
     memo = source_memo(em.source, "lte_candidates", 256)
-    key = (float(em.fc), float(em.bw))
+    w = (em.meta or {}).get("burst")                   # set by _with_bursts: a burst's carriers are looked for while it is on
+    key = (float(em.fc), float(em.bw)) + (tuple(w) if w is not None else ())
     hit = memo.get(key)
     if hit is None:
-        hit = tuple(lte_candidates(em.source, em.fc, em.bw))
+        hit = tuple(lte_candidates(em.source, em.fc, em.bw, window=w))
         memo.put(key, hit)
     return list(hit)
 
@@ -316,6 +321,8 @@ def carrier_candidates_many(ems) -> None:
     from ...core.lte.welch import welch_twosided_rows
     todo: dict = {}
     for em in ems:
+        if (em.meta or {}).get("burst") is not None:   # carrier_candidates finds them one at a time, on their own seconds
+            continue
         memo = source_memo(em.source, "lte_candidates", 256)
         key = (float(em.fc), float(em.bw))
         if memo.get(key) is None and (id(em.source), key) not in todo:
@@ -717,15 +724,15 @@ def found_span(res: dict, fs: float, n: int) -> tuple[float, float]:
     return max(res["pss_pos"][int(hit[0])] - before, 0) / fs, min(res["pss_pos"][int(hit[-1])] + LTE_N, n) / fs
 
 
-def burst_windows(em, looked_s: float = MAX_RECORD_S) -> list[tuple[float, float]]:
-    """The stretches of a track's own time (em.meta["spans"], file mode) to search beside the first record of the emission's window: none for a track that fills half of that record
-    or has no stretch of MIN_BURST_S outside it; else the longest MAX_BURSTS, in time order."""
+def burst_windows(em, looked_s: float = MAX_RECORD_S) -> list[tuple[float, float]] | None:
+    """The stretches of a track's own time (em.meta["spans"], file mode) to search beside the first record of the emission's window: the longest MAX_BURSTS of those of MIN_BURST_S
+    or more that end outside it, in time order. None for a track that fills half of that record (it is on whenever it is looked at), and where no track is known."""
     spans = (em.meta or {}).get("spans") if getattr(em, "meta", None) else None
     if not spans:
-        return []
+        return None
     a0 = float(em.t0 or 0.0)
     if sum(max(0.0, min(b, a0 + looked_s) - max(a, a0)) for a, b in spans) >= 0.5 * looked_s:
-        return []
+        return None
     out = [(float(a), float(b)) for a, b in spans if b - a >= MIN_BURST_S and b > a0 + looked_s and (em.t1 is None or b <= em.t1)]
     return sorted(sorted(out, key=lambda s: s[0] - s[1])[:MAX_BURSTS])
 
@@ -813,21 +820,20 @@ class LteDownlinkVerifier(Verifier):
         return copy_result(hit, handoff={**hit.handoff, "_memo": key}, seconds=time.time() - t0)
 
     def _with_bursts(self, ems, cands, looks):
-        """`looks` (emissions, candidates -> results, one record each) on the first record of every emission and on the bursts of its track (burst_windows). Of an emission with
-        more than one record: the first that verified, with the events of all that did, each paying log10(records); bound_events takes the best."""
+        """`looks` (emissions, candidates -> results, one record each) on the first record of every emission and on the bursts of its track (burst_windows). Of a track of bursts: the first that verified, with the events of all that did, each paying log10(records); bound_events takes the best."""
         first = looks(ems, cands)
-        subs = [(i, w) for i, em in enumerate(ems) for w in burst_windows(em)]
-        if not subs:
-            return first
-        more = looks([dataclasses.replace(ems[i], t0=a, t1=b) for i, (a, b) in subs], [cands[i] for i, _ in subs])
+        wins = [burst_windows(em) for em in ems]
+        subs = [(i, w) for i, ws in enumerate(wins) for w in ws or ()]
+        more = [] if not subs else looks([dataclasses.replace(ems[i], t0=a, t1=b, meta={**ems[i].meta, "burst": (a, b)}) for i, (a, b) in subs], [cands[i] for i, _ in subs])
         out = list(first)
-        for i in sorted({i for i, _ in subs}):
+        for i in [i for i, ws in enumerate(wins) if ws is not None and (ws or first[i].verified)]:
             rs = [(None, first[i])] + [(w, r) for (j, w), r in zip(subs, more) if j == i]
             pay = math.log10(len(rs))
             good = []
             for w, r in rs:
                 if r.verified and r.log10_pfa + pay <= VERIFY_MAX_LOG10_PFA:
-                    good.append((w, r, [dataclasses.replace(e, log10_p=min(e.log10_p + pay, 0.0)) for e in r.events]))
+                    half, n_rb = 0.5 * RB_HZ, self.width_rb(ems[i], w, r)
+                    good.append((w, r, [dataclasses.replace(e, log10_p=min(e.log10_p + pay, 0.0), f_lo=min(e.f_lo, e.fc - n_rb * half), f_hi=max(e.f_hi, e.fc + n_rb * half)) for e in r.events], n_rb))
             seconds = sum(r.seconds for _, r in rs)
             if not good:
                 if first[i].verified:                       # not strong enough for as many records as were searched
@@ -835,12 +841,28 @@ class LteDownlinkVerifier(Verifier):
                 else:
                     out[i] = dataclasses.replace(first[i], seconds=seconds)
                 continue
-            w, r, _ = good[0]
-            events = [e for _, _, es in good for e in es]
+            w, r, _, n_rb = good[0]
+            events = [e for _, _, es, _ in good for e in es]
             out[i] = dataclasses.replace(r, events=events, log10_pfa=self.bound_events(events, r.search), seconds=seconds, search={**r.search, "records": len(rs)},
                                          handoff={**r.handoff, **({"burst": w} if w is not None else {})},
-                                         evidence=f"{r.evidence}; {len(good)} of {len(rs)} records of the track's time hold a cell")
+                                         measurements={**r.measurements, "width_rb": n_rb},
+                                         evidence=f"{r.evidence}; {len(good)} of {len(rs)} records of the track's time hold a cell, its reference signals fill {n_rb} resource blocks")
         return out
+
+    @staticmethod
+    def width_rb(em, window, r) -> int:
+        """Resource blocks the cell's own reference signals fill in a record that verified (core.lte.crs_width). A box takes a waveform's name when its events cover the box's width, and the PSS lies in the central
+        six blocks of up to a hundred: a burst has no always-on track to take its name from. Not needed where the track is on for the whole record."""
+        res, fe, fc = r.handoff["_search"], r.handoff["_front_end"], float(r.handoff["fc_hz"])
+        a, b = window if window is not None else (float(em.t0 or 0.0), float(em.t0 or 0.0) + MAX_RECORD_S)
+        ts0 = r.events[0].t0 - found_span(res, fe.fs, len(fe.x))[0]                                # where the verifier's cut begins in the source
+        for n in [n for n in WIDTHS_RB[:0:-1] if n * RB_HZ <= 1.3 * em.bw]:
+            try:
+                x, fs, ts = em.source.extract(fc, 1.06 * n * RB_HZ, 1.2, a, b)
+            except OutOfSpan:
+                continue
+            return carrier_rb(x, fs, res["pci"], res["cfo_hz"], [f / fe.fs + ts0 - float(ts or 0.0) for f in frame_starts(res)], res["duplex"], max_rb=n)
+        return 6
 
     # ---------------------------------------------------------------------------------- many emissions (phase 8F2)
     # A row is one carrier candidate of one emission. On the device engine verify_many computes every carrier of every

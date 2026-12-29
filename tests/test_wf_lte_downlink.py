@@ -283,12 +283,26 @@ def test_a_burst_of_20_ms_owns_what_was_found_in_it(at):
     em, v = _seen(x, meta)
     assert v.verified and v.log10_pfa <= -4.0 and v.events
     assert all(at - 1e-4 <= e.t0 and e.t1 <= at + 0.0201 and own.owns(e) for e in v.events), [(e.t0, e.t1) for e in v.events]
+    assert all(e.f_hi - e.f_lo == pytest.approx(25 * 180e3) for e in v.events)            # the band its own reference signals fill: the box is the carrier's
     empty, _ = _track([(at + 0.025, at + 0.09)], 0.3)
     assert not any(empty.owns(e) for e in v.events)
     if at > 0.1:
         assert not _seen(x, {})[1].verified                                              # without the track's time only the first record is looked at
         d = s3.DEMODULATOR.demod(em, v)
         assert d.fields["pci"] == 101 and all(at <= e.t0 for e in d.events)              # the demodulator reads the record the cell was found in
+
+
+@pytest.mark.parametrize("n_rb", [6, 15, 25])
+def test_the_width_is_where_the_cells_own_reference_signals_are(n_rb):
+    from nacw.core.lte.crs_width import carrier_rb
+    rng = np.random.default_rng(n_rb)
+    x = _carrier(77, n_rb, 2, 5, 3, rng, start=1234)[: int(0.02 * FS)]
+    x = add_noise(x, FS, n_rb * 180e3, 6.0, rng)
+    at = [-1234 / FS]
+    assert carrier_rb(x, FS, 77, 0.0, at) == n_rb
+    for wrong in (80, 78, 83):                                                            # another cell of the same PSS, of any, of the same shift
+        assert carrier_rb(x, FS, wrong, 0.0, at) == 6
+    assert carrier_rb(x, FS, 77, 0.0, [at[0] + 0.0013]) == 6 and carrier_rb(x[:100], FS, 77, 0.0, at) == 6
 
 
 def test_every_burst_of_a_track_is_looked_at_and_paid_for():
@@ -305,7 +319,7 @@ def test_an_always_on_carrier_is_looked_at_once():
     own, meta = _track([(0.0, 0.3)], 0.3)
     _, v = _seen(x, meta)
     assert v.verified and "records" not in v.search and len(v.events) == 1 and own.owns(v.events[0]) and v.events[0].t1 - v.events[0].t0 > 0.08
-    assert v.log10_pfa == _seen(x, {})[1].log10_pfa and s2.burst_windows(_seen(x, meta)[0]) == []
+    assert v.log10_pfa == _seen(x, {})[1].log10_pfa and s2.burst_windows(_seen(x, meta)[0]) is None
 
 
 def test_bursts_with_too_few_half_frames_do_not_verify():
