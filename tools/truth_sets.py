@@ -219,10 +219,12 @@ def loraiq(n: int = 400, seed: int = 22, fc: float = 862.5e6, select=None, **_):
 
 
 # ----------------------------------------------------------------------------------------------- low rates
-def powder(n: int = 40, seed: int = 22, select=None, **_):
-    """Every LTE and NR recording twice: at 7.69 MSps, as its metadata says, and at 7.68 (`_r768`), the rate at which LTE's 5 ms repetition fits (found in the first trial)."""
+def powder(n: int = 40, seed: int = 22, fc: float = 2685e6, select=None, **_):
+    """With another `fc` the Wi-Fi recordings only, presented there. Every LTE and NR recording twice: at 7.69 MSps, as its metadata says, and at 7.68 (`_r768`), the rate at which LTE's 5 ms repetition fits (found in the first trial)."""
     rng = np.random.default_rng(seed)
     for kind, cls, bw in (("4G", "LTE_POWDER", 4.5e6), ("5G", "NR_POWDER", 4.5e6), ("WiFi", "wifi_a", 4.2e6)):
+        if fc != 2685e6 and kind != "WiFi":
+            continue
         files = sorted((ROOT / "POWDER/GlobecomPOWDER").glob(f"{kind}_*.bin"))
         for k in sorted(rng.choice(len(files), min(n, len(files)), replace=False)):
             total = files[k].stat().st_size // 8
@@ -230,18 +232,18 @@ def powder(n: int = 40, seed: int = 22, select=None, **_):
                 name = f"powder_{kind}_{k:02d}" + ("_r768" if rate == 7.68e6 else "")
                 if select and not any(s in name for s in select):
                     continue
-                yield Case(name, "powder", files[k], "cf32_le", rate, 2685e6, [{"cls": cls, "t0": 0.0, "t1": total / rate, "f_off_lo": -bw / 2, "f_off_hi": bw / 2,
+                yield Case(name, "powder", files[k], "cf32_le", rate, fc, [{"cls": cls, "t0": 0.0, "t1": total / rate, "f_off_lo": -bw / 2, "f_off_hi": bw / 2,
                                                                                 **({"clock": 0.25} if kind == "WiFi" else {})}], f"powder_{kind}_{k:02d}")
 
 
-def oracle(n: int = 12, seed: int = 22, piece_s: float = 0.5, select=None, **_):
+def oracle(n: int = 12, seed: int = 22, piece_s: float = 0.5, fc: float = 2450e6, select=None, **_):
     rng = np.random.default_rng(seed)
     files = sorted((ROOT / "ORACLE/KRI-16Devices-RawData").glob("*/*.sigmf-data"))
     for j, k in enumerate(sorted(rng.choice(len(files), n, replace=False))):
         name = f"oracle_{files[k].parent.name}_{j:02d}"
         if select and not any(s in name for s in select):
             continue
-        yield Case(name, "oracle", files[k], "cf64_le", 5e6, 2450e6, [{"cls": "wifi_a", "t0": 0.0, "t1": piece_s, "f_off_lo": -2.1e6, "f_off_hi": 2.1e6, "clock": 0.25}], name,
+        yield Case(name, "oracle", files[k], "cf64_le", 5e6, fc, [{"cls": "wifi_a", "t0": 0.0, "t1": piece_s, "f_off_lo": -2.1e6, "f_off_hi": 2.1e6, "clock": 0.25}], name,
                    None, 0, int(piece_s * 5e6))
 
 

@@ -23,6 +23,8 @@ import argparse
 import csv
 import json
 import os
+import resource
+import shutil
 import subprocess
 import sys
 import time
@@ -93,8 +95,9 @@ def detect(cases: list, work: Path, device: str = "cuda") -> None:
 
 
 def trim(out: Path) -> None:
-    for p in out.glob("sdw_*.json"):
-        p.unlink()
+    for p in out.iterdir():                                     # everything else holds identities, or is not read here (annotated files, tight boxes, emitters, summaries)
+        if p.name not in KEEP:
+            shutil.rmtree(p) if p.is_dir() else p.unlink()
     p = out / "lut_regions.csv"
     if p.exists():
         with open(p, newline="") as f:
@@ -105,11 +108,12 @@ def trim(out: Path) -> None:
             w = csv.DictWriter(f, fieldnames=keep)
             w.writeheader()
             w.writerows(rows)
-    for q in ("lut_emitters.csv", "lut_summary.json"):          # identities of stations and cells
-        (out / q).unlink(missing_ok=True)
 
 
-def run_group(cases: list, work: Path, boxes: str, cpu: bool, tag: str) -> dict:
+KEEP = ("lut_boxes.csv", "lut_regions.csv", "run.json", "failed.json")
+
+
+def run_group(cases: list, work: Path, boxes: str, cpu: bool, tag: str, more: tuple = ()) -> dict:
     """One `nacw classify` over a few recordings; its report in <work>/out/<tag>."""
     out, src = work / "out" / tag, work / "in" / tag.replace("/", "_")
     if (out / "run.json").exists():
@@ -131,9 +135,9 @@ def run_group(cases: list, work: Path, boxes: str, cpu: bool, tag: str) -> dict:
     waited = 0.0 if cpu else wait_gpu()
     t0 = time.time()
     r = subprocess.run([sys.executable, "-W", "ignore", "-m", "nacw.cli", "classify", str(src), *(["--masks", "M12S"] if boxes == "detector" else []), "--no-write", "--attempt-decode",
-                        "--quiet", "--report-dir", str(out), "--measure", "batch", "--stages", "host" if cpu else "device"], env=env, capture_output=True, text=True)
+                        "--quiet", "--report-dir", str(out), "--measure", "batch", "--stages", "host" if cpu else "device", *more], env=env, capture_output=True, text=True)
     info = {"set": cases[0].set, "boxes": boxes, "fc": cases[0].fc, "cases": [c.name for c in cases], "signal_s": sum(c.seconds for c in cases), "rate": cases[0].rate,
-            "run_s": round(time.time() - t0, 1), "waited_s": round(waited, 1), "cpu": cpu, "rc": r.returncode, "stderr": r.stderr[-1500:] if r.returncode else ""}
+            "run_s": round(time.time() - t0, 1), "waited_s": round(waited, 1), "cpu": cpu, "options": list(more), "peak_gb": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 2 ** 20, 1), "rc": r.returncode, "stderr": r.stderr[-1500:] if r.returncode else ""}
     trim(out)
     for p in src.rglob("*.sigmf-data"):
         p.unlink()
@@ -146,7 +150,8 @@ def run_group(cases: list, work: Path, boxes: str, cpu: bool, tag: str) -> dict:
 
 
 def group_size(name: str) -> int:
-    return {"scene": 1, "scene_lte": 1, "x410": 1, "tprime": 50, "tprime_clock": 50, "loraiq": 100, "powder": 10, "oracle": 4, "genesys": 25}.get(name, 10)
+    """File mode keeps every recording of a folder until its end, so a run holds at most 20, and long ones go alone."""
+    return {"scene": 1, "scene_lte": 1, "x410": 1, "drone": 1, "powder": 10, "oracle": 4}.get(name, 20)
 
 
 def cases_of(a) -> list:
@@ -163,8 +168,8 @@ def cmd_run(a) -> int:
     for (rate, _), cs in groups.items():
         for i in range(0, len(cs), k):
             g = cs[i: i + k]
-            tag = f"{a.set}/{a.boxes}/{g[0].fc / 1e6:g}/" + (g[0].name if k == 1 else f"r{rate / 1e6:g}_{i // k:03d}")
-            bad += run_group(g, Path(a.work), a.boxes, a.cpu, tag)["rc"] != 0
+            tag = f"{a.set}/{a.boxes}{'_thorough' if a.thorough else ''}/{g[0].fc / 1e6:g}/" + (g[0].name if k == 1 else f"r{rate / 1e6:g}_{i // k:03d}")
+            bad += run_group(g, Path(a.work), a.boxes, a.cpu, tag, ("--thorough",) if a.thorough else ())["rc"] != 0
     return int(bad > 0)
 
 
@@ -209,7 +214,7 @@ def sharing(em: list[dict], i: int) -> list[int]:
     return [j for j, b in enumerate(em) if j != i and min(a["t1"], b["t1"]) > max(a["t0"], b["t0"]) and min(a["f_hi"], b["f_hi"]) - max(a["f_lo"], b["f_lo"]) >= 0.2 * (a["f_hi"] - a["f_lo"])]
 
 
-def score_case(c, rows: list[dict], boxes: str) -> tuple[list[dict], list[dict]]:
+def score_case(c, rows: list[dict], boxes: str, mode: str = "") -> tuple[list[dict], list[dict]]:
     """(one row per true emission, one row per output box)."""
     em = c.emissions()
     xs = [X.expect(e) for e in em]
@@ -220,7 +225,7 @@ def score_case(c, rows: list[dict], boxes: str) -> tuple[list[dict], list[dict]]
                       np.array([[e["t0"], e["t1"], e["f_lo"], e["f_hi"]] for e in em]).reshape(-1, 4))
     nothing = X.unknown("no emission of the truth here")
     out_b, of = [], defaultdict(list)
-    base = {"set": c.set, "boxes": boxes, "fc_mhz": c.fc / 1e6, "case": c.name, "recording": c.recording or c.name, "snr": "" if c.snr is None else c.snr}
+    base = {"set": c.set, "boxes": boxes + mode, "fc_mhz": c.fc / 1e6, "case": c.name, "recording": c.recording or c.name, "snr": "" if c.snr is None else c.snr}
     for r, ls in zip(rows, links):
         ents = entries_of(r["label"], r["entry"])
         judged = [X.judge(xs[i], r["level"], r["waveform"], ents, r["label"]) for i in ls] or [X.judge(nothing, r["level"], r["waveform"], ents, r["label"])]
@@ -271,7 +276,7 @@ def cmd_score(a) -> int:
         info = json.loads(rj.read_text())
         key = (info["set"], info["fc"])
         if key not in index:
-            kw = {"fc": info["fc"]} if info["set"] in ("scene", "scene_lte", "loraiq") else {}
+            kw = {"fc": info["fc"]} if info["set"] in ("scene", "scene_lte", "loraiq", "oracle", "rfchallenge") or (info["set"], info["fc"]) == ("powder", 2452e6) else {}
             kw.update({k: v for k, v in (("path", a.path), ("n", a.n)) if v is not None})
             index[key] = {c.name: c for c in SETS[info["set"]](**kw)}
         by = defaultdict(list)
@@ -280,7 +285,7 @@ def cmd_score(a) -> int:
                 by[r["capture"]].append(r)
         runs.append({k: v for k, v in info.items() if k not in ("cases", "stderr")})
         for name in info["cases"]:
-            e, b = score_case(index[key][name], by.get(name, []), info["boxes"])
+            e, b = score_case(index[key][name], by.get(name, []), info["boxes"], "_thorough" if "--thorough" in info.get("options", ()) else "")
             ems += e
             bxs += b
     write(out / "emissions.csv", ems)
@@ -535,6 +540,7 @@ def main(argv=None) -> int:
             p.add_argument("--boxes", choices=("truth", "detector"), default="truth")
             p.add_argument("--cpu", action="store_true")
             p.add_argument("--group", type=int, default=None)
+            p.add_argument("--thorough", action="store_true", help="passed on to `nacw classify` (a tree that has the option); such runs are kept and scored beside the others")
         if name == "direct":
             p.add_argument("--ids", nargs="*", default=None, help="ask these waveforms instead of the class's own, at --at")
             p.add_argument("--at", type=float, default=2441e6)
