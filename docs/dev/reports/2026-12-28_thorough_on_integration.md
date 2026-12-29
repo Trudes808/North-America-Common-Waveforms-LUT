@@ -159,10 +159,28 @@ confirmed boxes; a `--time-budget` cuts from the end. Before, the known places w
 
 @DEFAULT@
 
-## 7. Not done, not known
+## 7. File mode over a folder lets each capture go
+
+Asked for by the reviewer while this ran: `classify` over a folder kept every capture to the end (76 GB after 237 synthetic captures). At the end of a capture's turn, `cascade.let_go` now drops what only its own labelling read:
+
+| of a capture | read after the loop by | now |
+|---|---|---|
+| `source` (the samples, spectra, cuts), `box_stats["_ctx"]` (samples, pool of stage results, spectrum), `copies`, `notes`, `artefacts` | nothing. `--split-wide`, `relabel_boxes`, the tight boxes and the comb read them inside the loop | dropped |
+| `combed` (the comb's asks, emitters, spectrum) | `run.json` and `lut_summary.json` read its figures | its `stats` alone |
+| `tracks_`, `emitters` | `lut_emitters.csv` (which boxes lie in an emitter) | kept |
+| `box_stats` without the context | `lut_summary.json` | kept |
+| the loader's fields (`meta`, `detections`, `regions`, `rate`, `fc`, `data_path`), `n_total`, `analysed_s` | `write_recording`, `--in-place`, `tight_annotation` (place in samples) | kept |
+| the rows (`_track`, `_class`, `_boxes`, `_emitters_of`), the added regions, the tight set | the CSV files, `write_recording`, `write_labels` | kept |
+
+`emitter_annotation`, `emitter_span` and `split_annotation` run inside the loop already. Nothing after it needed the samples, so nothing had to move. Results and labels point at one another, so a collection is forced after each capture; without it the arrays could wait past the next one.
+Test: with the default, `--thorough`, `--split-wide` and `--no-write`, no recording opened is alive after its turn, three captures each.
+
+@MEM@
+
+## 8. Not done, not known
 
 @OPEN@
 
-## 8. Suites
+## 9. Suites
 
 @SUITES@
