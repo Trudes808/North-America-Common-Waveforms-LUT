@@ -238,8 +238,8 @@ copies with the option against 22 without, at 2350-2550 MHz 48 against 23, nearl
 
 The owner's decision. From these numbers:
 
-- **For:** nothing verified or confirmed is lost on 18 looks; 291 boxes more confirmed or verified by best guess or open boxes becoming so at 2.4 GHz (a sixth more confirmed boxes at 100 MSps, a quarter at 200); no false name so far (section 4); every box says what was asked.
-- **Against:** outside 2.4 GHz it named one box more on 14 looks, for a third more time. At 200 MSps it took more than twice the default's time on NumPy. Never run on the device on this tree. The gain rests on looks of one city's bands; none of the 44 new ids has been found by the comb on air.
+- **For:** nothing verified or confirmed is lost on 18 looks; 384 boxes at 2.4 GHz (four looks) that were open or a best guess are verified or confirmed (confirmed boxes: 18 % more at 100 MSps, 24 % at 200); no false name so far (section 4); every box says what was asked.
+- **Against:** outside 2.4 GHz it named one box more on 14 looks, for a third more time. At 200 MSps it took more than twice the default's time on NumPy. Never run on the device on this tree. None of the 44 new ids has been found by the comb on air.
 
 An option for looks at 2.4 GHz and for recordings whose boxes stay open is what the numbers support today; a default needs the device's times.
 
