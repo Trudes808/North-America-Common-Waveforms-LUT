@@ -236,7 +236,12 @@ copies with the option against 22 without, at 2350-2550 MHz 48 against 23, nearl
 
 ## 6. For and against making it the default
 
-@DEFAULT@
+The owner's decision. From these numbers:
+
+- **For:** nothing verified or confirmed is lost on 18 looks; 291 boxes more confirmed or verified by best guess or open boxes becoming so at 2.4 GHz (a sixth more confirmed boxes at 100 MSps, a quarter at 200); no false name so far (section 4); every box says what was asked.
+- **Against:** outside 2.4 GHz it named one box more on 14 looks, for a third more time. At 200 MSps it took more than twice the default's time on NumPy. Never run on the device on this tree. The gain rests on looks of one city's bands; none of the 44 new ids has been found by the comb on air.
+
+An option for looks at 2.4 GHz and for recordings whose boxes stay open is what the numbers support today; a default needs the device's times.
 
 ## 7. File mode over a folder lets each capture go
 
@@ -258,7 +263,15 @@ Test: with the default, `--thorough`, `--split-wide` and `--no-write`, no record
 
 ## 8. Not done, not known
 
-@OPEN@
+- Nothing ran on the device.
+- False names are counted on made-up scenes and on noise; 0 of n shows less than 3 / n, not the 10^-4 of the bounds.
+- The 8 boxes at 2.4 GHz that fell from confirmed to verified against the earlier package are put down to the charge without tracing them.
+- `dji_ocusync_link` takes half of the comb's time at 200 MSps. Asking it whole only where one of its short pieces shows something (as the emitter search does) would save it, and would give up links that send in fewer places than the four pieces; not decided here.
+- Cutting a box at the edge of a band kept out of reads a tenth of the box's width beyond the edge, for the noise floor beside it. Nothing is asked there.
+- The default's own search in 3450-3550 MHz (block of `nr_fr1_dl`) is unchanged and is not under this table.
+- The satellite-navigation ids are the default's work and no `--time-budget` holds them back (up to 27 s a recording at 61 MSps).
+- The truth sets of the earlier package (T-PRIME, LoRaIQ, the LTE set) were not run again on this tree.
+- The gain per second of a `--time-budget` is still not measured.
 
 ## 9. Suites
 
