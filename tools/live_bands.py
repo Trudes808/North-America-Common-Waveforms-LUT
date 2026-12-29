@@ -159,10 +159,13 @@ def scene(library: dict, w: str, seconds: float = 1.6, present: bool = True, snr
 def play(cap: dict, library: dict, mode: str = "frequency", step: float | None = None, budget: float | None = None) -> dict:
     """The loop on the stream. On time: all the budget it wants, a clock that counts calls. Late (`step`): each reading of the clock takes `step` seconds, a budget of the stream's own length;
     what waits is worked to the end afterwards."""
+    import importlib
+
     import tools.audit_live_labels as A
-    if not hasattr(A, "_time_of"):
-        A.count_calls()
-        A._time_of = True
+    from nacw.integrations.argus import loop
+    mods = [importlib.import_module(f"nacw.pipeline.{m}") for m in A.LIVE_MODULES] + [loop]
+    was = [(m, m.time) for m in mods if hasattr(m, "time")]
+    A.count_calls()
     keep = A._library, A.CountingClock.t, A.CountingClock.perf_counter
     A._library = lambda: library
     A.CountingClock.t = 0.0
@@ -176,6 +179,8 @@ def play(cap: dict, library: dict, mode: str = "frequency", step: float | None =
         return {**A.run_plugin(cap, mode, 1, source=lambda a, n: cap["x"][a: a + n], **({"late": late} if late else {})), "left": late.get("left")}
     finally:
         A._library, A.CountingClock.t, A.CountingClock.perf_counter = keep
+        for m, t in was:                                   # (a test that comes after runs on the real clock)
+            m.time = t
 
 
 def entries(r: dict, least: int = 2) -> list[tuple]:
