@@ -107,6 +107,32 @@ def test_mono_station_with_rds_verifies_by_block_sync_alone():
     assert ladder(0.5, v, d)[0] == Level.CONFIRMED
 
 
+def _multiplex(lines, snr: float, seed: int, programme: bool = True) -> Case:
+    """0.6 s of a stereo multiplex with unmodulated lines [(Hz, share of the peak deviation)] beside its pilot, no RDS."""
+    fs, dur, rng = 480e3, 0.6, np.random.default_rng([7, seed])
+    t = np.arange(int(dur * fs)) / fs
+    x = 0.09 * np.sin(2 * np.pi * 19e3 * t) + sum(a * np.sin(2 * np.pi * f * t + f) for f, a in lines)
+    if programme:
+        x = x + 0.6 * sm.audio_like(fs, dur, 15e3, rng) + 0.2 * sm.audio_like(fs, dur, 15e3, rng) * np.sin(2 * np.pi * 38e3 * t)
+    return Case(add_noise(sm.normalise(sm.fm_mod(x.astype(np.float32), fs, 75e3)), fs, 200e3, snr, rng), fs, 98.1e6, 200e3, {}, snr)
+
+
+@pytest.mark.parametrize("programme", (True, False))
+@pytest.mark.parametrize("lines", ([(67e3, 0.1)], [(67e3, 0.03)], [(92e3, 0.1)], [(92e3, 0.03)], [(67e3, 0.1), (92e3, 0.1)], [(67e3, 0.03), (92e3, 0.03)],
+                                   [(67e3, 0.1), (92e3, 0.1), (76e3, 0.02), (95e3, 0.02)]))
+def test_idle_subsidiary_carriers_are_no_comb(lines, programme):
+    """A 67 or 92 kHz subcarrier without programme is one line and like itself at any distance (such stations failed at 30 dB, 2026-12-28); harmonics of the pilot are the station's own too."""
+    for seed in range(2):
+        v = s2.VERIFIER.verify(emission(_multiplex(lines, 30.0, seed, programme)))
+        assert v.verified and v.measurements["pilot"], v.evidence
+
+
+@pytest.mark.parametrize("lines", ((64e3, 71e3, 83e3), (66.5e3, 85.5e3, 104.5e3)))
+def test_three_other_lines_are_a_comb(lines):
+    v = s2.VERIFIER.verify(emission(_multiplex([(f, 0.1) for f in lines], 30.0, 0, False)))
+    assert not v.verified, v.evidence
+
+
 def test_stereo_measurements_pilot_harmonics():
     case = SYNTH.case(np.random.default_rng(8), 30.0)
     v = s2.VERIFIER.verify(emission(case))
