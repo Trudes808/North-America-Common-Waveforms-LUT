@@ -278,8 +278,8 @@ class Plan:
         bands = self.bands(w)
         kind, wide = self.kind(w), width_of(ver)
         ks = [k for k in ks if any(lo < self.boxes[k][3] and hi > self.boxes[k][2] for lo, hi in bands)] if w not in BURIED else []
-        if w in UNBOXED and not getattr(ver, "probes", None) and self.notes.by.get(w):      # the emitter search went through every channel it has, box or no box, over the whole recording
-            return []
+        if w in UNBOXED and kind not in ("fixed", "centres") and self.notes.by.get(w):      # the emitter search went through every channel it has, box or no box, over the whole recording
+            return []                                         # (of the others each channel is noted: the few at the edge of the recording it leaves out are asked)
         out: dict = {}
 
         def add(f, k=None, half=None, known=False):

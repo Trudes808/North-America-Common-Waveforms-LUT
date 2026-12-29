@@ -409,3 +409,13 @@ def test_known_places_are_asked_without_a_box(library):
     assert len(got) == 160 and all(a.known and not a.boxes for a in got)
     th.charge(got)
     assert {a.looks for a in got} == {th.ROUNDS * 160}
+
+
+def test_the_channels_at_the_edge_that_the_emitter_search_leaves_out_are_asked(library):
+    """DroneID is searched box or no box, but not on a channel whose cut the recording just fails to hold; the comb asks that one, since the emission itself is in."""
+    src, notes = Band(2437e6, 85e6), asks.Notes()
+    ver = registry.verifier("dji_droneid_ocusync")
+    inside = [f for f in ver.raster_hz if abs(f - src.fc) + 0.5 * ver.bandwidth_hz <= 0.49 * src.rate]
+    notes.add("dji_droneid_ocusync", None, inside, 9e6)
+    left = [a.f for a in th.Plan(src, library, [box(2396e6, 2478e6)], notes).asks("dji_droneid_ocusync", [0])]
+    assert left == [2474.5e6] and not set(left) & set(inside)
