@@ -259,7 +259,27 @@ Asked for by the reviewer while this ran: `classify` over a folder kept every ca
 `emitter_annotation`, `emitter_span` and `split_annotation` run inside the loop already. Nothing after it needed the samples, so nothing had to move. Results and labels point at one another, so a collection is forced after each capture; without it the arrays could wait past the next one.
 Test: with the default, `--thorough`, `--split-wide` and `--no-write`, no recording opened is alive after its turn, three captures each.
 
-@MEM@
+**Peak memory** (`/usr/bin/time -f %M`), forty synthetic captures spread over the set of 300 (4.3 GB of samples, the largest 0.25 GB), NumPy, `--attempt-decode --no-write`; before is `2153ea2`, after is this branch's `995ea96`:
+
+| engine | before | after | seconds |
+|---|---|---|---|
+| `--measure legacy` | 26.8 GB | **9.9 GB** | 859 > 808 |
+| `--measure batch` | 21.3 GB | **7.2 GB** | 789 > 739 |
+| twenty other captures, `batch`, default | 11.9 GB | 5.5 GB | 235 > 266 |
+| the same, `--thorough` | 12.3 GB | 6.0 GB | 717 > 859 |
+
+What is left after a capture is its rows; the peak is one capture's own work. (Seconds on a shared machine: no difference can be read from them.)
+
+**The files are the same.** Byte for byte but for run times, commit, date and folder names; for `--thorough`, "before" is this branch without the step (`0e178e7`):
+
+| run | files | different |
+|---|---|---|
+| forty captures, `--no-write`, legacy and batch | 46 and 46 | 0 |
+| twenty captures, default, written and `--no-write` | 46 and 26 | 0 |
+| twenty captures, `--thorough`, written and `--no-write` | 47 and 27 | 0 |
+| four captures, `--split-wide` written, and `--split-wide --no-tighten --no-write` | 13 and 8 | 0 |
+| four copies of captures, `--in-place`: the report, and the input files themselves | 9 and 8 | 0 |
+@MEMLOOKS@
 
 ## 8. Not done, not known
 
