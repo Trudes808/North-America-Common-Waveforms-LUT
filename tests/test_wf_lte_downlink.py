@@ -305,6 +305,24 @@ def test_the_width_is_where_the_cells_own_reference_signals_are(n_rb):
     assert carrier_rb(x, FS, 77, 0.0, [at[0] + 0.0013]) == 6 and carrier_rb(x[:100], FS, 77, 0.0, at) == 6
 
 
+@pytest.mark.gpu
+def test_bursts_on_the_device_are_those_of_the_host():
+    from nacw.core import stage_engine
+    x = _burst(0.02, 0.15, 0.4) + _burst(0.02, 0.25, 0.4, seed=4)
+    meta = _track([(0.15, 0.17), (0.25, 0.27)], 0.4)[1]
+    got = []
+    for engine in ("host", "device"):
+        with stage_engine.engine(engine), stage_engine.stage_scope():
+            em, v = _seen(x, meta)
+            many = s2.VERIFIER.verify_many([em, em], None)
+            got.append((v, s3.DEMODULATOR.demod(em, v)))
+            assert [len(m.events) for m in many] == [2, 2]
+    (v, d), (w, e) = got
+    assert v.verified and w.verified and v.search["records"] == w.search["records"] == 3 and w.log10_pfa == pytest.approx(v.log10_pfa, abs=0.1)
+    assert [(q.f_lo, q.f_hi) for q in v.events] == [(q.f_lo, q.f_hi) for q in w.events] and d.fields["pci"] == e.fields["pci"]
+    assert [q.t0 for q in w.events] == pytest.approx([q.t0 for q in v.events], abs=1e-6)
+
+
 def test_every_burst_of_a_track_is_looked_at_and_paid_for():
     x = _burst(0.02, 0.15, 0.4) + _burst(0.02, 0.25, 0.4, seed=4)
     own, meta = _track([(0.15, 0.17), (0.2, 0.205), (0.25, 0.27), (0.3, 0.33)], 0.4)       # one too short, one empty
