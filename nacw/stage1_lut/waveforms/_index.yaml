@@ -119,6 +119,8 @@
 #   requires_fields   descriptor fields that must be verified before this entry is labelled (e.g. [pulse_pair] for DME)
 # variants            [{id, suffix, descriptor}] sub-types of one entry (P25 vs DMR vs analogue voice, LTE vs NR,
 #                     DSSS vs OFDM Wi-Fi). When exactly one variant is verified the label becomes ~<label>/<suffix>.
+# shown_as            {waveform id: {variant: label}}: the text of a box that shows this waveform with this variant ("" for none), where <label>/<variant> would say more or
+#                     less than was shown: a drone's link for 802.11 on a 5 MHz channel, "Wi-Fi" for a verified 802.11ax signature (nacw.core.library.shown_as)
 # synth               generator recipe for synth_lut_scenes.py (kind + parameters not implied by the descriptor).
 # source              the standard(s) the numbers come from.
 # status              off_air (with off_air_since: <date>) on an entry or a variant: a decommissioned transmitter, kept as the

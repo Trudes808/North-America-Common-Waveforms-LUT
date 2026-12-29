@@ -46,6 +46,7 @@ from types import SimpleNamespace
 
 from ..core import registry
 from ..core.annotation import basis_of, figure, label_type
+from ..core.library import shown_as
 from ..core.sigmf_io import ESTIMATE_PREFIX
 from ..core.types import DemodResult, Event, Level, VerifyResult
 from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
@@ -422,12 +423,16 @@ def _names_variant(w: str) -> bool:
 
 def _label_for(it: Pooled, d, track_cl) -> str:
     """The record label of a pooled waveform: the track's own label when the box confirms the track's waveform under
-    the track's record, else the record's label with the demodulator's variant."""
-    if track_cl is not None and it.waveform == track_cl.waveform_id and it.entry.get("id") == track_cl.entry_id:
-        return bare(track_cl.label)
+    the track's record, else the record's label with the demodulator's variant; or the text the record keeps for that waveform and variant (`shown_as`)."""
     lab = it.entry.get("label") or it.waveform
-    var = d.variant if d is not None and d.variant and (d.ok or _names_variant(it.waveform)) else ""
-    return lab + (f"/{var}" if var else "")
+    if track_cl is not None and it.waveform == track_cl.waveform_id and it.entry.get("id") == track_cl.entry_id:
+        text = bare(track_cl.label)
+        if text != lab and not text.startswith(lab + "/"):
+            return text
+        var = text[len(lab) + 1:]
+    else:
+        var = d.variant if d is not None and d.variant and (d.ok or _names_variant(it.waveform)) else ""
+    return shown_as(it.entry, it.waveform, var)
 
 
 def label_boxes(tracks: list, rows: list[dict], pool: ResultPool | None, observed: list[tuple[float, float]] | None,
