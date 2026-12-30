@@ -48,6 +48,12 @@ waveforms: [wifi_ofdm_80211ag, wifi_he_80211ax, wifi_vht_80211ac, wfb_broadcast_
 # a 5 GHz BSS sends non-HT beacons and, besides, whichever PPDU generations its clients use: HE and VHT ride on the
 # channel with the non-HT frames (the live ladder tries non-HT, then probes these), as do HT and AWDL
 coexist: [wifi_he_80211ax, wifi_vht_80211ac, wifi_ht_80211n, wifi_awdl_apple, drone_wifi_link, remote_id_wifi, wfb_broadcast_video]
+# the signature of each of these formats is its own (its signalling field, the format told apart from the others), so a verified box names it as a confirmed one does; "OFDM" is what
+# stage 1 read of the numerology of the non-HT part
+shown_as:
+  wifi_he_80211ax: {"": WiFi_5GHz/HE_ax, OFDM: WiFi_5GHz/HE_ax}
+  wifi_vht_80211ac: {"": WiFi_5GHz/VHT_ac, OFDM: WiFi_5GHz/VHT_ac}
+  wifi_ht_80211n: {"": WiFi_5GHz/HT_n, OFDM: WiFi_5GHz/HT_n}
 synth_more: [{kind: transmitter, waveform: wfb_broadcast_video}]
 
 synth: {kind: wifi_ofdm, bw_hz: [20.0e6, 40.0e6, 80.0e6], beacon_s: 102.4e-3, sifs_s: 16.0e-6, ack_s: [28.0e-6, 44.0e-6], packet_s: [0.1e-3, 3.0e-3], load: [0.05, 0.5]}

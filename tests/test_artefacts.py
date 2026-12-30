@@ -308,6 +308,34 @@ def test_a_short_burst_on_the_tuned_frequency_is_not_the_leakage(tmp_path, libra
     assert [b.label for b in out] == ["signal", "~DC_spur_LO_leakage"] and n_art == 1
 
 
+@pytest.mark.parametrize("case", ["fills the recording", "a burst over the leakage", "a keyed carrier", "a symmetric carrier that fills the recording"])
+def test_an_emission_on_the_tuned_frequency_is_not_the_leakage(tmp_path, library, case):
+    """x410_recordings, tuned to 915 MHz: a keyed carrier's own spectrum has steady lines, one of them within 2 kHz of the tuned frequency, and its box, which fills the
+    recording, read as leakage (9 of 9 surrogate meters). The leakage in the same places keeps its name."""
+    fc, n = 915e6, int(FS * SECONDS)
+    r = np.random.default_rng(3)
+    dev = np.repeat(np.tile(r.permutation([-1.0, 1.0] * 16), n // 12800 + 1), 400)[:n] * 12.5e3       # one word of 32 symbols again and again, 50 kBd: a line every 1.6 kHz
+    keyed = (0.3 * np.exp(2j * np.pi * np.cumsum(dev) / FS)).astype(np.complex64)
+    leak = tone(fc, fc, 0.03, n)
+    if case == "a symmetric carrier that fills the recording":
+        f = np.fft.fftfreq(n, 1 / FS)
+        cusp = np.sqrt(1 + (0.8e6 / np.maximum(np.abs(f), 2e4)) ** 1.5 * 2)
+        x, b = np.fft.ifft(np.fft.fft(noise(n, 3)) * cusp).astype(np.complex64), [box(fc, 3e6, 0.0, SECONDS, fc)]
+    elif case == "fills the recording":
+        x, b = noise(n) + keyed, [box(fc, 6 * BIN, 0.0, SECONDS, fc)]
+    elif case == "a keyed carrier":                                            # the composed scene's FM without speech at 5250 MHz; the same at the recording's start: the receiver settling
+        x, b = noise(n) + leak + tone(fc, fc, 1.0, n, 0.05, 0.07) + tone(fc, fc, 1.0, n, 0.0, 0.01), [box(fc, 3 * BIN, 0.05, 0.02, fc), box(fc, 3 * BIN, 0.0, 0.01, fc)]
+    else:
+        gate = np.zeros(n, np.float32)
+        gate[int(0.05 * FS): int(0.0503 * FS)] = 1
+        x, b = noise(n) + leak + keyed * gate, [box(fc, 6 * BIN, 0.05, 0.0003, fc), box(fc, 6 * BIN, 0.1, 0.004, fc)]
+    out, _ = run(recording(tmp_path, x, fc, ""), b, library)
+    assert [o.label for o in out] == ["signal", "~DC_spur_LO_leakage"][:len(b)]
+    if case == "fills the recording":                                          # the leakage itself, in a box that fills the recording
+        out, _ = run(recording(tmp_path, noise(n) + leak, fc, ""), b, library)
+        assert out[0].label == "~DC_spur_LO_leakage"
+
+
 @pytest.mark.parametrize("case", ["noise", "a weak burst", "a weak steady carrier", "a continuous service", "verified", "radar pulses"])
 def test_a_guess_on_nothing_but_noise_is_withdrawn(tmp_path, library, case):
     """A deaf port: 40 of 131 boxes of receiver noise read "ISM 900 device". A burst 3 dB over the noise in its box, or a carrier that stands in

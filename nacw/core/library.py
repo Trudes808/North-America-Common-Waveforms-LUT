@@ -118,10 +118,11 @@ def entries_covering(manifest: dict, fc_hz: float) -> list[dict]:
 # keys of the descriptor layer (the former lut_library_usa.yaml); `waveforms` replaced its `decode`. `coexist` names
 # waveforms present together with the record's main one (an FM station's HD Radio sidebands and the SAME bursts in its
 # audio; LTE-M on an LTE cell; HT, Wi-Fi Direct and AWDL frames on a Wi-Fi channel), not instead of it; they need not be in
-# `waveforms:` (the file pipeline tries only that list); `coexist_rare` those of them that are on air only now and then
-LIBRARY_ONLY_KEYS = ("new", "descriptor", "variants", "synth", "synth_more", "source", "requires_descriptors", "waveforms", "coexist", "coexist_rare")
+# `waveforms:` (the file pipeline tries only that list); `coexist_rare` those of them that are on air only now and then. `shown_as`: the text of a box, by
+# waveform and variant, where <label>/<variant> would say more or less than was shown (shown_as below)
+LIBRARY_ONLY_KEYS = ("new", "descriptor", "variants", "synth", "synth_more", "source", "requires_descriptors", "waveforms", "coexist", "coexist_rare", "shown_as")
 # keys a band-plan entry never had: dropped from the band-plan view
-_DESCRIPTOR_LAYER_KEYS = LIBRARY_ONLY_KEYS + ("requires_fields", "weights")
+_DESCRIPTOR_LAYER_KEYS = LIBRARY_ONLY_KEYS + ("requires_fields", "requires_strict", "weights", "grid")
 DESCRIPTOR_WEIGHTS = {"symbol_rate": 3.0, "ofdm": 3.0, "chirp": 3.0, "pri": 2.0, "period": 2.0, "gap": 2.0, "pulse": 2.0,
                       "pulse_pair": 3.0, "modulation": 2.0, "deviation": 1.0, "fm_tones": 3.0, "am_tones": 2.0,
                       "carrier_line": 1.0, "hop": 2.0, "hd_sidebands": 3.0, "duty": 1.0, "burst": 1.5}
@@ -235,6 +236,7 @@ def _load_folder(folder: Path, band_plan: bool) -> dict:
             if k not in e:
                 raise ValueError(f"{p}: entry {eid} lacks '{k}'")
         check_coexist(e, p)
+        check_shown_as(e, p)
         if e.get("new"):
             n_new += 1
             if band_plan:
@@ -278,6 +280,26 @@ def check_coexist(e: dict, where="") -> None:
     bad = [w for w in (rare or []) if w not in (co or [])]
     if bad:
         raise ValueError(f"{where}: entry {e.get('id')}: coexist_rare {bad} not in its coexist list")
+
+
+def check_shown_as(e: dict, where="") -> None:
+    """`shown_as:` {waveform id: {variant: label}}; the waveforms are among those the record tries."""
+    x = e.get("shown_as")
+    if x is None:
+        return
+    ids = [*(e.get("waveforms") or []), *(e.get("coexist") or [])]
+    if not isinstance(x, dict) or not all(isinstance(t, dict) and t and all(isinstance(k, str) and isinstance(v, str) and v for k, v in t.items()) for t in x.values()):
+        raise ValueError(f"{where}: entry {e.get('id')}: shown_as must be {{waveform id: {{variant: label}}}}")
+    bad = [w for w in x if w not in ids]
+    if bad:
+        raise ValueError(f"{where}: entry {e.get('id')}: shown_as names {bad}, in neither waveforms nor coexist")
+
+
+def shown_as(e: dict, waveform: str, variant: str = "") -> str:
+    """The label of a box that shows this waveform of a record, `variant` being what its demodulator (or stage 1) added, "" for nothing: the record's own text for it
+    (`shown_as`), else <label>/<variant>. For a waveform whose signature says more than the record's label (802.11ax on a Wi-Fi channel) or less (a drone's link)."""
+    lab = e.get("label") or waveform
+    return ((e.get("shown_as") or {}).get(waveform) or {}).get(variant) or lab + (f"/{variant}" if variant else "")
 
 
 def coexisting(e: dict) -> tuple[list[str], list[str]]:
@@ -344,5 +366,8 @@ def check_manifest(m: dict) -> int:
             if r == "channels" and not e.get("channel_centers_hz") and not e.get("raster"):
                 print(f"{e['id']}: requires channels but has none")
                 bad += 1
+        if e.get("grid", "preferred") != "preferred":
+            print(f"{e['id']}: grid {e['grid']} (only `preferred` is known)")
+            bad += 1
     print(f"{len(m['entries'])} entries, {bad} problems")
     return 1 if bad else 0

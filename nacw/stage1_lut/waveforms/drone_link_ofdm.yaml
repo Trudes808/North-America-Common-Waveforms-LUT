@@ -22,6 +22,9 @@ descriptor:
   timing: {burst_s: {min: 0.5e-3, max: 10.0e-3}, period_s: [{value: 0.6, tol: 0.02, note: DroneID burst period}]}
 
 waveforms: [dji_ocusync_uplink, dji_ocusync_link, dji_droneid_ocusync, dji_lightbridge_uplink, dji_lightbridge_link, wifi_ofdm_5mhz]
+# 802.11 OFDM on a 5 MHz channel is Wi-Fi, which some drones use and laboratories too: only a frame with a maker's address (variant DJI_5MHz) is a drone's link
+shown_as:
+  wifi_ofdm_5mhz: {"": WiFi_OFDM_5MHz, "5MHz": WiFi_OFDM_5MHz}
 synth_more: [{kind: transmitter, waveform: dji_ocusync_link}, {kind: transmitter, waveform: dji_ocusync_uplink}, {kind: transmitter, waveform: dji_droneid_ocusync}, {kind: transmitter, waveform: dji_lightbridge_link}, {kind: transmitter, waveform: dji_lightbridge_uplink}, {kind: transmitter, waveform: wifi_ofdm_5mhz}]
 
 sweep: {default: false}
