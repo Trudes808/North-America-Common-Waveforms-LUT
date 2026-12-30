@@ -648,24 +648,27 @@ much of its chain already exists. The Wave column of [`US_WAVEFORM_MAP.md`](US_W
 | Fixes | equal copies of a frame count once; a late live loop reads the signal it was due on; the repairs of an evidence audit: ExpressLRS stops at a best guess, a plain-sum sensor format at verified | `2026-12-28_fixes_on_integration.md` |
 | Receiver's products | a clipped or mixed copy of a strong message is no second emitter | `2026-12-28_receiver_products.md` |
 | Bounds on dependent samples | ten verifiers no longer count a signal that comes back as independent evidence | `2026-12-28_bounds_on_dependent_samples.md` |
+| Live loop on 99 ids | an id that is not on the air takes nothing from the others (it is searched beside the boxes, in a queue of its own); work done late is done as of the frame it was due at; which ids a box waits for is a stated table | `2026-12-28_live_loop_many_ids.md` |
+| Review on the device | the first device runs of all of the above: five device-only faults repaired (one of them a false name), an FM repair, pins of the synthetic set and the recorded captures made again from runs | the reviewer's section of `2026-12-28_integration.md` |
 
 ### Owed
 
 From the "owed" and "not done" sections of the reports; the report has the detail and the commands.
 
-- **Device runs.** The burst, its integration and the packages of 2026-12-28 were developed on NumPy; their reports owe the device runs, among them memory per call (`row_bytes_factor` is an estimate in most new ids). A first device run
-  has led to fixes in this tree, but no report here gives its result. What the satellite-navigation searches cost per look on the GPU is owed too.
+- **Device runs.** The device results of this tree (fast suite, negative sets, synthetic set, recorded captures, live list, 27 stored looks) are in the reviewer's section of `2026-12-28_integration.md`. Still owed on the device: memory per
+  call (`row_bytes_factor` is an estimate in most new ids), what the satellite-navigation searches cost per look, and the looks the single reports ask for.
 - **Proof on the air** for every "transmitter only" above, and an own recording for the ids seen only in public ones (GPS, sondes, R900, HaLow, 9600 bit/s packets). Capture plans, receive only, are in the reports. Stored recordings at 200 and 491 MSps over
   137, 156, 403, 435, 470-608, 1575 and 1620 MHz have not been run with the new ids.
-- **Live loop.** GNSS is not searched for (an entry that claims no box is needed); channels of ISM-band messages (Gridstream, R900) are named only where a box lies on them; a product of the receiver can still open a second entry; a loop that runs
-  late still names less than one on time (searches for stations and cells read the signal of the moment the work is done).
+- **Live loop.** A product of the receiver can still open a second entry (the receiver's products are used in file mode only); channels of ISM-band messages (Gridstream, R900) are named only where a box lies on them; an id that the
+  band's own search looks for still stands on the list its boxes wait for; a loop that stays behind for longer than the buffer holds searches other signal than one that keeps up; in an overloaded loop the bookkeeping (the gate, naming
+  the boxes, choosing work) takes more time than the stages. Nothing was run on the air since 2026-12-26: the antenna is away.
 - **Known defects and limits.** `hd_radio_fm` verifies on its own OFDM with another word on the reference subcarriers (expected failure in `tests/test_degenerate_words.py`); the printed bound of `lte_downlink` is too good for noise that repeats every 5 ms; pairs no
   measurement tells apart are `HARD_LIMITS` in `tests/test_negative_sets.py`; whether equal copies raise the figure of 38 older ids was not looked at.
 - **Records.** `public_safety_4940` does not name `wifi_ofdm_5mhz` (that id does not search the 4.9 GHz centres); 935-940 MHz has no record, so no trunking control channel is looked for there; the satellite centres of `sirius_xm` differ from the sourced ones;
   the record of `sensor_telemetry_433` is still called `ISM_433MHz_remote`; at 900 MHz the guess `~ExpressLRS` beside a verified LoRa label is not said.
 - **Not built within what is built**, by report: the 80 ksym/s mode of LRPT; Iridium uplinks and wideband carriers; SBAS messages; LDPC and 8 MHz of HaLow; 10 MHz LAA carriers on their raster; two-copy sensor formats; other sondes (iMet-54, M10 / M20);
   EDACS at 4800 bit/s; OcuSync downlinks other than 20 MHz; LE Coded connections; ANT.
-- **Not in this tree**: Orbcomm (`burst-orbcomm`), the live package of 2026-12-28, the truth run on labelled data sets (phase 22T), the thorough mode (phase 23E), and the last commits of wave 3H on `main` (the live loop's search beside the boxes).
+- **Not in this tree**: Orbcomm (`burst-orbcomm`); the truth run on labelled open data sets as standing test sets, and the repairs of what it showed; the thorough mode of file mode. Each is on a branch of its own and is reviewed next.
 
 ## 6. How it is tested
 
