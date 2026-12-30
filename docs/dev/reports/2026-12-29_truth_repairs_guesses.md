@@ -51,7 +51,15 @@ each box takes the track's guess (defect 1, `pipeline/boxes.py`). A veto in stag
 At 915.0 MHz the raster **and** the list of 500 kHz channels each took a factor 0.15, so 0.89 became 0.02 (0.0225 of it, not 0.15 as read in the truth run). **Repair**: a record may say `grid: preferred` (documented in `_index.yaml`; only `lora_us915` does). Off its plan such a record keeps
 the confidence it had, but not less than 0.2 when it would have passed 0.2 on the plan (`decide.asked_at`, `ASK_MIN`): the later stages ask it **last**, after every record that scored better, so no other waveform loses its try. Stage 1 still does not label it: `requires: [raster, ...]` holds. No other record's score can move.
 
-@@LORA@@
+Measured (20 runs a frequency, 384 frames, true boxes; the whole of the drawn set):
+
+| LoRaIQ at | found before | found now | confirmed | wrong names |
+|---|---|---|---|---|
+| 915.0 MHz, between two channels | 156 | **262** | 146 -> 248 | 0 -> 0 |
+| 914.9 MHz, on a channel | 252 | **262** | 238 -> 248 | 0 -> 0 |
+
+No frame lost its name at either. At 914.9 MHz the ten more are frames whose own carrier error puts them off the raster. The two stages asked directly verify 273 of the 384: 11 are still lost, 6 of them asked (the pipeline drops the answer), 5 not asked because the record fails for other reasons too.
+x410's LoRa: 8 of 8 verified as before. RFChallenge at 915 MHz, 120 foreign signals: nothing verified before or after, no label changed; its six runs took 86 s before and 113 s now, on a machine whose load was not the same.
 
 **Records that would deserve the same mark** (not changed). Their verifiers follow the carrier from the box (`centre_rule = "box"`, no channel list of their own), so the plan is not needed to find them, and off it the record falls to 0.13 and is not asked:
 
@@ -76,7 +84,14 @@ The rule named a narrow box on the tuned frequency with a steady line in the ave
 - a box whose power steps up by `CENTRE_ON_DB` = 10 dB is a burst, unless a line holds 0.4 of it (recorded leakage: 9.2 dB at most; the three boxes above that begin at 0.0 s, are 99 % one line and are the receiver settling: they keep the name);
 - a box without a time outside it is not taken for steady, neither here nor for the phase noise's skirt (the 802.15.4 emission).
 
-@@X410@@
+Measured, x410 with true boxes, the 35 recordings of the classes at the tuned frequency and of the hopping surrogate (of 88; of the rest, 5 of 16 plain OFDM ran and are unchanged, and 11 OFDM, 8 of 5G, 9 meters and 20 of noise are owed: `gpu_owed.sh truth`; none of these is narrow and at the tuned frequency):
+
+| emission | labelled as leakage before | now | reads now |
+|---|---|---|---|
+| surrogate meters | 9 of 9 | **0** | `~ISM_900MHz_device` 6, `~ISM_900MHz_device/RFID_reader` 3: the band's label, as elsewhere in the band; the variant is stage 1's and not right |
+| NB-IoT | 2 of 7 | **0** | `signal` |
+| 802.15.4 | 1 of 9 | **0** | `signal` |
+| LoRa | 0 of 8 | 0 | verified, 8 |
 
 **The cost on recorded looks: none of the boxes that had the name lost it.** Of all stored looks of both radios that reach none of the three bands out of bounds, 21 have boxes so labelled (19 of the N320, 2 of the X410). Their 181 boxes were measured again with the old and the new rule: the old one names 155 today
 (the rest were stored by older code), the new one the same 155. The X410 gives one box only.
@@ -89,7 +104,14 @@ New field `shown_as: {waveform: {variant: text}}` of a record (`core/library.sho
 - The other ids whose confirmations came down on 2026-12-28 lose nothing: the radiosondes name their maker from verified up already (`names_variant`), `iridium`, `gps_l1_ca`, `dsrc_80211p`, `public_safety_4940` and `wifi_halow_80211ah` are alone on their records, `zwave_lr_912` and `itron_ert` share one with other formats and
   read as the band's device at verified (`names_variant` is stage 3's to set: part V).
 
-@@TEXT@@
+Measured:
+
+| | before | now |
+|---|---|---|
+| ORACLE at 2452 MHz, 12 recordings, 12 verified | `~Drone_control_video_OFDM` | `~WiFi_OFDM_5MHz`, 12 |
+| POWDER at 2452 MHz, 40 recordings, 30 verified | `~Drone_control_video_OFDM` | `~WiFi_OFDM_5MHz`, 30 |
+| DroneDetect_V2, Mavic Mini, CLEAN, the three files the harness draws | `Drone_control_video_OFDM/DJI_5MHz`, confirmed | the same, 3 of 3 |
+@@AXROW@@
 
 **Not complete: the track's own text.** `lut_boxes.csv` and the annotations of boxes are right; the `estimate` column of `lut_regions.csv`, boxes an emitter labels, the tight boxes made from emitters and the live loop still put record and variant together themselves (`cascade.ladder_steps`, `Emitter.label` and `Emitter.row`,
 `tighten._of_emitter`), files that are not this package's. The change is one call in each; `<scratchpad>/truthfix_g/shown_as_elsewhere.patch` has it (7 lines). @@PATCH@@
