@@ -361,7 +361,7 @@ After the look-up, the waveforms it proposes and the search for stations, cells 
 | in `attempts` | means |
 |---|---|
 | `confirmed`, `verified` | the box's own samples hold it at this level: it is the box's label, or is listed in `also` or `contains` |
-| `refused` | searched for on every one of its channels the box touches, over the whole recording, and not found in the box |
+| `refused` | searched for on every one of its channels the box touches, over the whole recording, and not found in the box (a DJI downlink, 9 to 18 MHz wide: in four pieces of 50 ms spread over it, and where one of them answers over the whole) |
 | `absent` | no piece of the box is as wide as this waveform, so there was no channel to search |
 
 `unasked` lists what was not asked, or not on every channel:

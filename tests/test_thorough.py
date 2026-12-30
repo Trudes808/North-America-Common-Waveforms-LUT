@@ -504,3 +504,21 @@ def test_files_written_before_the_mode_was_recorded_still_validate():
         assert not said, said
     meta["global"]["nacw:run"]["options"] = {"mode": "slow"}
     assert any("mode" in x for x in annotation.check_meta(meta))
+
+
+def test_a_wide_downlink_silent_in_its_short_pieces_is_not_read_whole(library, monkeypatch):
+    """OcuSync's and Lightbridge's downlinks are asked in four short pieces of the recording on every channel by the emitter search; the comb asks no channel again that was silent in them (2026-12-29:
+    none of the finds on DroneDetect V2 lay on such a channel, and reading them whole took half of the comb's time at 200 MSps)."""
+    from types import SimpleNamespace
+
+    from nacw.pipeline import emitters as em
+    w, src, notes = "dji_ocusync_link", Band(2440e6, 60e6), asks.Notes()
+    src.backend, src.window = "numpy", None
+    monkeypatch.setattr(em, "_answering", lambda *a: [])
+    with asks.noting(notes):
+        assert em._pulsed(src, [SimpleNamespace(regions=[box(2430e6, 2450e6)[5]])], {w: [{"freq_ranges_hz": [(2400e6, 2483.5e6)]}]}, None) == []
+    named = [f for f in em.PULSED[w] if abs(f - src.fc) + 0.5 * registry.verifier(w).bandwidth_hz <= 0.49 * src.rate]
+    assert len(named) > 10 and all(notes.asked(w, f, 1.0) for f in named)
+    left = [a.f for a in th.Plan(src, library, [box(2412e6, 2468e6)], notes).asks(w, [0])]
+    assert not set(left) & set(named)
+    assert th.Plan(src, library, [box(2412e6, 2468e6)], asks.Notes()).asks(w, [0])

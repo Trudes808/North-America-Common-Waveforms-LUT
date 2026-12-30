@@ -30,7 +30,7 @@ they say `thorough: true`. `cascade.run_capture(thorough=None)` is quick mode fo
 
 ## 2. Everything that calls the command
 
-Forty-one calls. "Quick" passes `--quick` and says so in its head; "follows" is the default with `--quick` passed through.
+Forty-two calls: 30 quick, 3 follow the command, 5 run both, 1 quick unless told otherwise, 3 only parse. "Quick" passes `--quick` and says so in its head; "follows" is the default with `--quick` passed through.
 
 | file | calls | mode | why |
 |---|---|---|---|

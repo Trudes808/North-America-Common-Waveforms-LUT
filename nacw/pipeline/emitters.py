@@ -431,7 +431,8 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
         if w == "microwave_oven" and not cs and ver.bandwidth_hz <= 0.98 * capiq.rate and any(a < channels[-1] and b > channels[0] for a, b in regs):
             cs = [capiq.fc]                                   # it has no channels: a look too narrow for one of the three cuts is searched whole
         at_once, n_all, mine = int(getattr(ver, "channels_at_once", PULSED_AT_ONCE)), len(cs), []
-        cs = _answering(ver, long, cs, at_once, device)
+        named, cs = cs, _answering(ver, long, cs, at_once, device)
+        note(w, long, [f for f in named if f not in cs], ver.occupied_hz or ver.bandwidth_hz)      # asked in short pieces, silent in all: the comb does not read them whole
         for i in range(0, len(cs), at_once):
             here = cs[i: i + at_once]
             with blas_threads(1), stage_engine.stage_scope():
