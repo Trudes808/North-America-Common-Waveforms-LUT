@@ -74,12 +74,16 @@ One thing had to be guarded: the command itself writes a `run.json` in the defau
 ## 5. `dji_ocusync_link`
 
 The emitter search asks every channel of the two wide DJI downlinks in four pieces of 50 ms and reads whole those that answer. The comb then read whole every channel that had not. **It no longer does** (`emitters._pulsed` notes them as asked). Would a find be lost? The same cuts and charges as
-file mode's, every channel both ways, on DroneDetect_V2 (one file of 2 s from each of the 48 folders of four aircraft, all four conditions of interference) and the six synthetic captures of the two links:
+file mode's, every channel both ways, on DroneDetect_V2 (one file of 2 s from each of the 48 folders of four aircraft, all four conditions of interference) and the four synthetic captures of the two links that lie at 2.4 GHz
+(the other two are at 5.7 and 5.8 GHz, where neither link has a channel in the emitter search's list: they test nothing here):
 
 | link | channels asked | verified over the whole | of these silent in the four pieces | files with a find: whole / pieces |
 |---|---|---|---|---|
 | `dji_ocusync_link` | 1,198 | 128 | **0** | 22 / 22 |
 | `dji_lightbridge_link` | 250 | 11 | **0** | 11 / 11 |
+
+Of the finds, 119 and 8 are on the recordings, 9 and 3 on the synthetic captures. **The change holds at 2.4 GHz only.** At 5.8 GHz the emitter search asks no channel of these links, nothing is noted, and the comb goes on reading them whole. It has to: on one synthetic capture at 5,830.6 MHz
+that is the only way the link is found (section 4).
 
 17 channels answer in a piece and do not verify over the whole. 0 of 128 says that less than about 2 % (95 %) of finds would be lost on signals like these, which are on for much of the file. A link that sends for a few milliseconds in a long recording can fall between the pieces, in `--quick` and now in the default.
 On the 200 MSps look this was 878 of the comb's 1,871 s on NumPy, for nothing. `attempts` says `refused` of such a channel; `ANNOTATIONS.md` says what that rests on.
