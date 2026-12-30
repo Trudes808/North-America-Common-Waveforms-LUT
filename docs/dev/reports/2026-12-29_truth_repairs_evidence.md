@@ -140,3 +140,40 @@ other 258, and `lut_synthetic_rows_ladder.csv`, were not compared.
 - `GENESYS_CBRS` was not run: its recordings last 6.7 ms, below the 11 ms any LTE search needs, and the band's record asks for 5G only.
 - Whether copies raise the figure of the 37 ids left in `ALONE` was not looked at.
 - LTE below +6 dB: the stages find some bursts when asked, the pipeline none, because stage 1 does not name them. Not a verifier's matter.
+
+## Reviewer's section (2026-12-30)
+
+Read: every changed line under `nacw/`, the tests, the floor table. Joined with the guesses-and-labels package on `integ-truthfix-2026-12-29` (from `main` `8209d1e`); everything below is that joint tree on the device, unless it says NumPy.
+
+**Two faults found in the joint tree, both in the burst search, both fixed there.**
+
+1. `50d2ae8`. With thorough mode, a box drawn over a carrier that is always on became that carrier's burst and took its name (`tests/test_thorough.py::test_a_burst_over_a_cell_that_is_always_on_is_not_the_cell`). Now a cell that the first record also finds while the track is off (`found_beside`, two half-frames or more, 5 ms away from the track's own time) is no burst of the track, and the box is labelled as before bursts were looked at.
+2. `86db21f`. The burst search read `em.meta`; a caller's own object with `fc`, `bw` and `source` has none (`tests/test_stages_gpu.py`, the device comparison of `lte_downlink` and `lte_m`). It is read as empty.
+
+**Suites.** Plug-in, annotations and tight boxes 218 passed. Fast suite 7,168 passed, 14 skipped, 2 failed (fault 2; both pass after it). The package's own device script: 147 + 149 + 1,345 + 128 passed, every step exit 0.
+
+**NumPy and the device agree** on this package's truth runs with true boxes: 1,928 of 1,928 boxes (the LTE scene at three frequencies and three levels, POWDER). With the detector's boxes on the five meter recordings both give 32 verified names, 28 of them the RFID reader.
+
+**The 27 stored looks** against the device runs of the tree before (35,565 boxes): 10 boxes moved, none appeared or vanished, 1,120 s before and 1,143 s now.
+
+| look | moved | what |
+|---|---|---|
+| 2387-2487 MHz, 100 MSps | 8 of 1,828 | Bluetooth BR/EDR, confirmed before: 7 verified now, 1 a best guess. 872 stay confirmed. None rises |
+| 1929-1991 MHz | 2 of 572 | a swap: the first frame's box goes from verified to confirmed and the last frame's from confirmed to verified |
+| the other 25 | 0 | |
+
+The swap, and three cells at 700 MHz below, have one cause. The cell's event used to cover the whole record of 100 ms and now runs from 2.9 ms to 98 ms, where the sync was found. A box owns a window event from half of the event's analysed time: the first frame held 51 % of the old event and holds 49.6 % of the new one, the last frame the other way round. Which of the two boxes lists the cell changed; no name did.
+
+**Pinned cells, read one by one and written from NumPy reference runs of the joint tree** (`86db21f`; the device run moves the same cells):
+
+| table | cells | what |
+|---|---|---|
+| recorded captures, 2419-2431 MHz | `decode_summary` of 7 tracks | this report's list: Bluetooth counts |
+| recorded captures, 2387-2487 MHz at 100 MSps | `decode_summary` of 18 tracks, `integrity_bits` of 4, `verified_by` of 7 | **not in this report's list** (the package ran without this capture). The same rule: fewer packets counted, weaker bounds. No label and no level moved |
+| recorded captures, 726-758 MHz | `box_contains` of 3 tracks; in the box table one box from "own events" to "slice of an always-on track" | **not in the list**: the 50 % edge above. Label and level of all 172 boxes as before |
+| synthetic set | `box_contains` of 4 captures, `verified_by` of 3 | this report's list |
+
+The Bluetooth summaries in that table are sentences of counts that were pinned before; they were rewritten only where the table already held one and the new text is the same sentence with other numbers.
+
+**Still owed.** The negatives of the touched ids with the slow ones, and the recorded captures and the synthetic set against the new pins, ran after this was written; their results are in the merge commit's message. The whole truth run on the device with this tree (the LTE floors at 2155 and 2000 MHz are still 0).
+

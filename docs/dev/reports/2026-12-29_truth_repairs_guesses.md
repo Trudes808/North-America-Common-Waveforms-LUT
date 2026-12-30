@@ -203,3 +203,26 @@ the synthetic set was run by `s1dump.py` and `s1score.py` on copies of the metad
 - **LoRa**: whether the 10 more questions a second of 900 MHz delay the live loop was not measured; its loop asks from the same scores.
 - **Track text, emitters, tight boxes and the live loop** keep the old words until the patch of section 5 is taken.
 - The 28 synthetic captures out of bounds, and any stored look that reaches those bands (14 of the wide ones), were not opened.
+
+## Reviewer's section (2026-12-30)
+
+Read: every changed line under `nacw/` and the records, the tests. Joined with the evidence package on `integ-truthfix-2026-12-29` (from `main` `8209d1e`), with the patch of section 5 taken (`7de52b8`: the track's text, the emitters' rows and the tight boxes say what was shown too). Everything below is that joint tree on the device, unless it says NumPy. The live loop keeps its words until its next package.
+
+**Suites.** Plug-in, annotations and tight boxes 218 passed; fast suite 7,168 passed, 14 skipped, 2 failed, both in the other package's burst search and fixed (`86db21f`).
+
+**The 27 stored looks** (35,565 boxes) against the device runs of the tree before: no box moved by this package. In particular every box called the receiver's leakage keeps that label, and asking LoRa off its raster changes no label in the four looks at 900 MHz (the list of what was asked grows by one id).
+
+**Pinned cells, read one by one and written from NumPy reference runs of the joint tree** (`86db21f`):
+
+| table | cells | what |
+|---|---|---|
+| recorded captures, 900-930 MHz | `decode_attempts` of 10 tracks, `in_band` of 1 | this report's list: `lora_us915` is asked, and one track now lists the LoRa that was confirmed in its band |
+| recorded captures, 2419-2431 MHz | one box of track 158 from `~DC_spur_LO_leakage` to `signal` (three cells of the row, two of the box table) | **not in this report's list**. A box of 0.16 ms and 85 kHz at the tuned frequency, between leakage boxes of 61 kHz: keyed, so left open. In that band a hop crossing the centre is the likely thing; accepted |
+| synthetic set | `estimate` and `box_labels` of two captures of 802.11 at 5 MHz | this report's list |
+
+**One thing the label change needed and did not have.** The synthetic set's score compared the label with the record's name and would have called those two captures wrong at confirmed. `tests/test_lut_synthetic.py::score` now takes the record's own text for the waveform that was sent (`shown_as`) as the truth's label. The pinned scores: 272 exact and 0 wrong of 300, as before.
+
+**Not taken from section 6 (suggestions), kept for the next package:** raster marks for six more records, `requires_strict` for another 5 GHz record, and the wrong best guesses a box takes from its track (1,213 `~WiFi_5GHz` on the composed scene), which is the larger repair.
+
+**Still owed.** This package's own device script (`truth`, `scene`) and the whole truth run with this tree, into a new work folder; the numbers of section 1 are NumPy's until then.
+
