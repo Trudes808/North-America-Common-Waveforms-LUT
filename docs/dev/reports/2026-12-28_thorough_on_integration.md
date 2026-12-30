@@ -78,7 +78,7 @@ ask, and the samples are not read: a box is cut into pieces only outside the ban
 | a box on its own time (`own_time`) | the 5G block search on the samples of each run of boxes | dropped |
 | the caps on tracks (600 measured, 400 tried), which the mode lifts | lifted there too | the default's caps stay for tracks that touch a band of the table |
 
-Tests (`tests/test_thorough.py`, 19 cases, no samples: the made-up source raises when read): every ask planned by each way for boxes in, over and at the edges of each band, on two recordings a band, with the records as they are and with a record more that puts all 99 ids
+Tests (`tests/test_thorough.py`, 27 cases, no samples: the made-up source raises when read): every ask planned by each way for boxes in, over and at the edges of each band, on two recordings a band, with the records as they are and with a record more that puts all 99 ids
 there; a verifier with a fixed channel at 3500 MHz; UAT on a second channel; the caps. With the rule switched off 18 of them fail. Where the table allows an id it is still asked (all six are).
 
 On a stored look (3400-3600 MHz, a whole run, label and level columns read): 6 asks of `nr_fr1_dl` dropped, no label differs from the default's. The earlier package made such asks there (its report lists the look with five channels asked); it found nothing.
