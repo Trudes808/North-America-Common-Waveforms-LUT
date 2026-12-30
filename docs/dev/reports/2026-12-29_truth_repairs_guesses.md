@@ -35,7 +35,17 @@ tier A, and its two spacings are Wi-Fi's own in this band. 15 kHz is not LAA's o
 only: what `requires` names is needed whatever else agrees. A second descriptor was not asked for: the 1 ms interval between subframes is not seen in the synthetic LAA captures (`pri` contradicts, 10 ms), so it would cost the guess on the waveform itself.
 Either repair alone takes the 282 guesses away. `laa_5g` (frozen, 5150-5250 and 5725-5850 MHz) would deserve the field as well: listed, not changed.
 
-@@SCENE@@
+Measured, the scene at 5250 MHz, +24 dB, all 3,594 emissions, true boxes (82 minutes; the first run took 197 on a busier machine). 475 boxes changed, no other:
+
+| before | now | boxes |
+|---|---|---|
+| `~LTE-LAA_5GHz` | `signal` | **282, all** (72 each of BPSK, QPSK and 16QAM, 36 OFDM, 24 5G, 6 FM) |
+| `~LTE-LAA_NR-U_5GHz` | `signal` | 42 (24 5G, 18 802.11ax) |
+| `~WiFi_5GHz\|LTE-LAA_NR-U_5GHz` | `~WiFi_5GHz` | 109 (98 metadata bursts, 11 5G: wrong before and after) |
+| `~WiFi_5GHz`, verified as 802.11ax | `~WiFi_5GHz/HE_ax`, verified | 42 (section 5) |
+
+802.11ax keeps its 30 right guesses and 42 verified. The four unknown classes are left without a name in 970 of 1,224 emissions (79.2 %), before 718 (58.7 %).
+**A cost by the letter of the expectations: 24 guesses `LTE-LAA_NR-U` on 5G_Downlink bursts of 17 to 20 MHz counted as right.** They rested on the 33.3 us repeat, not on a prefix; the same tracks named 18 bursts of 802.11ax so.
 
 **The other records of the burst of 2026-12-27.** The scene's stage-1 measurements were stored once (`s1dumpw.py`, @@NWIN@@ of its 25 windows) and scored at other centres. `cv2x_pc5`, `dsrc_80211p`, `wifi_halow`, `sirius_xm_repeater`, `public_safety_4940`, `glonass_l1`, `galileo_e1`: @@OTHERS@@
 
@@ -43,7 +53,7 @@ Either repair alone takes the 282 guesses away. `laa_5g` (frozen, 5150-5250 and 
 
 837 MHz stands for 900 MHz: the scene is 246 MHz wide and must stay under 960 MHz, so 902-928 MHz sees its upper part only. Not looked at: 4.9 GHz, 5.9 GHz (`cv2x_pc5`, half of `dsrc_80211p`), 2.3 GHz and L band, which the brief did not list; the ids the burst added to old records have no record of their own to guess with.
 
-**What stays.** Most wrong guesses on this scene are not the new record's: `~WiFi_5GHz` on @@WIFIWRONG@@ emissions that are not Wi-Fi, as in phase 22T. They come from two tracks 50 and 98 MHz wide that hold every class, 802.11ax among them: the spacing contradicts (0.29, 0.59), burst, duty and class agree, and
+**What stays.** Most wrong guesses on this scene are not the new record's: `~WiFi_5GHz` on 1,213 emissions that are not Wi-Fi, as in phase 22T. They come from two tracks 50 and 98 MHz wide that hold every class, 802.11ax among them: the spacing contradicts (0.29, 0.59), burst, duty and class agree, and
 each box takes the track's guess (defect 1, `pipeline/boxes.py`). A veto in stage 1 by the contradicted spacing would clear them and take the 30 right guesses at 802.11ax with them, and Wi-Fi whose frames repeat; it was not made.
 
 ## 3. LoRa off the LoRaWAN raster
@@ -59,7 +69,9 @@ Measured (20 runs a frequency, 384 frames, true boxes; the whole of the drawn se
 | 914.9 MHz, on a channel | 252 | **262** | 238 -> 248 | 0 -> 0 |
 
 No frame lost its name at either. At 914.9 MHz the ten more are frames whose own carrier error puts them off the raster. The two stages asked directly verify 273 of the 384: 11 are still lost, 6 of them asked (the pipeline drops the answer), 5 not asked because the record fails for other reasons too.
-x410's LoRa: 8 of 8 verified as before. RFChallenge at 915 MHz, 120 foreign signals: nothing verified before or after, no label changed; its six runs took 86 s before and 113 s now, on a machine whose load was not the same.
+x410's LoRa: 8 of 8 verified as before. RFChallenge at 915 MHz, 120 foreign signals: nothing verified before or after, no label changed.
+
+**What the question costs**: on the stored look 900-930 MHz (1 s at 30.72 MSps, 84 tracks, 2,111 boxes) 10 more tracks are asked (21 before, 31 now), 2.2 to 2.5 s of processor time each on NumPy, 23 s together, where the whole look takes about 135 to 170 s. Its 2,111 labels are the same.
 
 **Records that would deserve the same mark** (not changed). Their verifiers follow the carrier from the box (`centre_rule = "box"`, no channel list of their own), so the plan is not needed to find them, and off it the record falls to 0.13 and is not asked:
 
@@ -81,7 +93,8 @@ The rule named a narrow box on the tuned frequency with a steady line in the ave
 (0.022 to 0.029 of it here; NB-IoT 0.008 to 0.018), and a box that fills the recording has nothing before or after it, which was read as "no step in power".
 **Repair** (`pipeline/artefacts.py`, `explains`):
 - the line holds at least `CENTRE_SHARE` = 0.05 of the box, in the average or during the box (recorded leakage: 0.116 at least);
-- a box whose power steps up by `CENTRE_ON_DB` = 10 dB is a burst, unless a line holds 0.4 of it (recorded leakage: 9.2 dB at most; the three boxes above that begin at 0.0 s, are 99 % one line and are the receiver settling: they keep the name);
+- a box whose power steps up by `CENTRE_ON_DB` = 10 dB is a burst (recorded leakage: 9.2 dB at most), unless a line holds 0.4 of it; and by `CENTRE_LINE_ON_DB` = 20 dB even then, unless the box begins the recording. The three recorded boxes above 10 dB (15 to 26) begin at 0.0 s and are 99 % one
+  line, the receiver settling: they keep the name. The scene at 5250 MHz had eight such boxes at each level, FM without speech and two pieces of BPSK and QPSK, 31 to 68 dB above the time around them;
 - a box without a time outside it is not taken for steady, neither here nor for the phase noise's skirt (the 802.15.4 emission).
 
 Measured, x410 with true boxes, the 35 recordings of the classes at the tuned frequency and of the hopping surrogate (of 88; of the rest, 5 of 16 plain OFDM ran and are unchanged, and 11 OFDM, 8 of 5G, 9 meters and 20 of noise are owed: `gpu_owed.sh truth`; none of these is narrow and at the tuned frequency):
@@ -92,6 +105,8 @@ Measured, x410 with true boxes, the 35 recordings of the classes at the tuned fr
 | NB-IoT | 2 of 7 | **0** | `signal` |
 | 802.15.4 | 1 of 9 | **0** | `signal` |
 | LoRa | 0 of 8 | 0 | verified, 8 |
+
+@@DC14@@
 
 **The cost on recorded looks: none of the boxes that had the name lost it.** Of all stored looks of both radios that reach none of the three bands out of bounds, 21 have boxes so labelled (19 of the N320, 2 of the X410). Their 181 boxes were measured again with the old and the new rule: the old one names 155 today
 (the rest were stored by older code), the new one the same 155. The X410 gives one box only.
@@ -111,7 +126,7 @@ Measured:
 | ORACLE at 2452 MHz, 12 recordings, 12 verified | `~Drone_control_video_OFDM` | `~WiFi_OFDM_5MHz`, 12 |
 | POWDER at 2452 MHz, 40 recordings, 30 verified | `~Drone_control_video_OFDM` | `~WiFi_OFDM_5MHz`, 30 |
 | DroneDetect_V2, Mavic Mini, CLEAN, the three files the harness draws | `Drone_control_video_OFDM/DJI_5MHz`, confirmed | the same, 3 of 3 |
-@@AXROW@@
+| the scene at 5250 MHz, +24 dB | `~WiFi_5GHz`, 802.11ax verified | `~WiFi_5GHz/HE_ax`, 42 |
 
 **Not complete: the track's own text.** `lut_boxes.csv` and the annotations of boxes are right; the `estimate` column of `lut_regions.csv`, boxes an emitter labels, the tight boxes made from emitters and the live loop still put record and variant together themselves (`cascade.ladder_steps`, `Emitter.label` and `Emitter.row`,
 `tighten._of_emitter`), files that are not this package's. The change is one call in each; `<scratchpad>/truthfix_g/shown_as_elsewhere.patch` has it (7 lines). @@PATCH@@
