@@ -301,11 +301,16 @@ def occupied_block(cap, fc: float, span_hz: float, t0: float = 0.0, t1: float | 
     return fc + float(f[lo]), fc + float(f[hi])
 
 
+def _meta(em) -> dict:
+    """An emission's meta, {} where it has none (a caller's own object with fc, bw and source is an emission to centres)."""
+    return getattr(em, "meta", None) or {}
+
+
 def carrier_candidates(em) -> list[float]:
     """lte_candidates of an emission's box, computed once per recording and box (every track of a carrier, the
     verifier and the demodulator, LTE-M through the LTE verifier, ask for the same box's centres)."""
     memo = source_memo(em.source, "lte_candidates", 256)
-    w = (em.meta or {}).get("burst")                   # set by _with_bursts: a burst's carriers are looked for while it is on
+    w = _meta(em).get("burst")                         # set by _with_bursts: a burst's carriers are looked for while it is on
     key = (float(em.fc), float(em.bw)) + (tuple(w) if w is not None else ())
     hit = memo.get(key)
     if hit is None:
@@ -323,7 +328,7 @@ def carrier_candidates_many(ems) -> None:
     from ...core.lte.welch import welch_twosided_rows
     todo: dict = {}
     for em in ems:
-        if (em.meta or {}).get("burst") is not None:   # carrier_candidates finds them one at a time, on their own seconds
+        if _meta(em).get("burst") is not None:         # carrier_candidates finds them one at a time, on their own seconds
             continue
         memo = source_memo(em.source, "lte_candidates", 256)
         key = (float(em.fc), float(em.bw))
@@ -736,7 +741,7 @@ def found_beside(r, em) -> int:
     """Half-frames of a verified record whose PSS was there at a time the track is off (em.meta["spans"], BESIDE_GUARD_S away from it). BESIDE_HALVES of them, and the cell is on
     beside the track's own time: a box drawn over an always-on carrier (another burst on top of it, a fade) is not the carrier switching on, and what is found in it names nothing."""
     res, fe = r.handoff.get("_search"), r.handoff.get("_front_end")
-    spans = (em.meta or {}).get("spans") if getattr(em, "meta", None) else None
+    spans = _meta(em).get("spans")
     if res is None or fe is None or not r.events or not spans:
         return 0
     start = r.events[0].t0 - found_span(res, fe.fs, len(fe.x))[0]                                # where the record begins in the source
@@ -747,7 +752,7 @@ def found_beside(r, em) -> int:
 def burst_windows(em, looked_s: float = MAX_RECORD_S) -> list[tuple[float, float]] | None:
     """The stretches of a track's own time (em.meta["spans"], file mode) to search beside the first record of the emission's window: the longest MAX_BURSTS of those of MIN_BURST_S
     or more that end outside it, in time order. None for a track that fills half of that record (it is on whenever it is looked at), and where no track is known."""
-    spans = (em.meta or {}).get("spans") if getattr(em, "meta", None) else None
+    spans = _meta(em).get("spans")
     if not spans:
         return None
     a0 = float(em.t0 or 0.0)
@@ -847,7 +852,7 @@ class LteDownlinkVerifier(Verifier):
             if wins[i] is not None and r.verified and found_beside(r, ems[i]) >= BESIDE_HALVES:
                 wins[i] = None
         subs = [(i, w) for i, ws in enumerate(wins) for w in ws or ()]
-        more = [] if not subs else looks([dataclasses.replace(ems[i], t0=a, t1=b, meta={**ems[i].meta, "burst": (a, b)}) for i, (a, b) in subs], [cands[i] for i, _ in subs])
+        more = [] if not subs else looks([dataclasses.replace(ems[i], t0=a, t1=b, meta={**_meta(ems[i]), "burst": (a, b)}) for i, (a, b) in subs], [cands[i] for i, _ in subs])
         out = list(first)
         for i in [i for i, ws in enumerate(wins) if ws is not None and (ws or first[i].verified)]:
             rs = [(None, first[i])] + [(w, r) for (j, w), r in zip(subs, more) if j == i]
