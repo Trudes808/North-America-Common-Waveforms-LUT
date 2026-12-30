@@ -92,13 +92,13 @@ def _split_at_valleys(P: np.ndarray, a: int, b: int, valley_db: float) -> list[t
 
 def split_box(source, f_lo: float, f_hi: float, t0: float = 0.0, t1: float | None = None, library: dict | None = None,
               max_children: int = 24, occ_db: float = 6.0, valley_db: float = 6.0, on_db: float = 6.0, one_signal_frac: float = 0.7,
-              min_ratio: float = 4.0, max_bins: int = 1 << 15) -> tuple[list[dict], dict]:
+              min_ratio: float = 4.0, max_bins: int = 1 << 15, width_hz: float | None = None) -> tuple[list[dict], dict]:
     """Sub-channels of the box [f_lo, f_hi] over [t0, t1) of `source` (source time). Returns (children, summary);
-    a child is {f_lo, f_hi, t0, dur, method, energy_db}."""
+    a child is {f_lo, f_hi, t0, dur, method, energy_db}. `width_hz` (phase 23E): the width of what is looked for, where no record's raster says it."""
     bw = f_hi - f_lo
     fc = 0.5 * (f_lo + f_hi)
     recs = records_over(library or {"entries": []}, f_lo, f_hi, min_ratio)
-    res = min([r["spacing"] for r in recs] + [r["width"] for r in recs], default=bw / 128.0) / 4.0
+    res = min([r["spacing"] for r in recs] + [r["width"] for r in recs] + ([width_hz] if width_hz else []), default=bw / 128.0) / 4.0
     y, fs, ts = source.extract(fc, 1.1 * bw, 1.25, t0, t1)
     y = to_host(y)
     nfft = int(2 ** math.ceil(math.log2(max(fs / max(res, 1.0), 16))))
@@ -121,7 +121,7 @@ def split_box(source, f_lo: float, f_hi: float, t0: float = 0.0, t1: float | Non
     Pb = P[idx]
     # valleys are looked for on a spectrum smoothed to half the narrowest channel of the records (1 / 64 of the box
     # blind): a null narrower than a channel (OFDM's DC sub-carrier) is not a gap between two signals
-    w_s = max(1, int(round(0.5 * min([r["width"] for r in recs], default=bw / 32.0) / (fs / nfft))))
+    w_s = max(1, int(round(0.5 * min([r["width"] for r in recs] + ([width_hz] if width_hz else []), default=bw / 32.0) / (fs / nfft))))
     Ps = 10 * np.log10(np.convolve(10 ** (Pb / 10), np.ones(w_s) / w_s, mode="same") + 1e-30) if w_s > 1 else Pb
     occ = Pb > floor + occ_db
     runs = []

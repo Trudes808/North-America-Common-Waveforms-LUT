@@ -258,6 +258,41 @@
          "level"
         ]
        }
+      },
+      "attempts": {
+       "type": "array",
+       "description": "only with --thorough: every waveform asked at this box's place, with what its own events in the box reach, or refused",
+       "items": {
+        "type": "object",
+        "description": "",
+        "properties": {
+         "waveform": {
+          "type": "string",
+          "description": "waveform id"
+         },
+         "level": {
+          "enum": [
+           "confirmed",
+           "verified",
+           "refused",
+           "absent"
+          ],
+          "description": "refused: searched for at this place and not found; absent: no piece of the box is as wide as this waveform"
+         }
+        },
+        "required": [
+         "waveform",
+         "level"
+        ]
+       }
+      },
+      "unasked": {
+       "type": "array",
+       "description": "only with --thorough: waveforms not asked here, or not on every channel: the time budget was over (the id alone), or by rule (a word behind the id)",
+       "items": {
+        "type": "string",
+        "description": "waveform id; with :band_limit, a band this mode keeps out of (nacw/pipeline/limits.py); with :best_guess_only, a waveform no test of which can reach verified"
+       }
       }
      },
      "required": [

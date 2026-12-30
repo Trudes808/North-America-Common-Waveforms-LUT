@@ -48,6 +48,8 @@ from ..core.channelizer import CHUNK
 from ..core.types import Emission, Level, OutOfSpan, StageRow
 from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
 from ..stage2_verify.waveforms.neptune_r900 import CHANNELS_HZ as NEPTUNE_HZ
+from . import limits
+from .asks import note
 from .confidence import CONFIRM_MIN_INTEGRITY_BITS, ladder
 
 MIN_ON = 0.2                  # a channel is searched where boxes cover it for this fraction of the analysed time
@@ -249,7 +251,7 @@ class Spectrum:
 class Cover:
     """How much of the analysed time detector boxes cover each detector column."""
 
-    def __init__(self, tracks: list, capiq, observed_s: float):
+    def __init__(self, tracks: list, capiq, observed_s: float, min_on: float = MIN_ON):
         regs = [r for t in tracks for r in t.regions]
         self.df = min((float(r.bin_hz) for r in regs), default=capiq.rate / 1024)
         self.lo = capiq.fc - 0.5 * capiq.rate
@@ -260,7 +262,7 @@ class Cover:
             b = int(np.clip(round((r.f_hi - self.lo) / self.df), a + 1 if a < n else a, n))
             d[a] += r.dur
             d[b] -= r.dur
-        self.on = np.cumsum(d)[:-1] / max(observed_s, 1e-9) >= MIN_ON
+        self.on = np.cumsum(d)[:-1] / max(observed_s, 1e-9) >= min_on
 
     def fraction(self, lo: float, hi: float) -> float:
         """The part of [lo, hi] in columns that are on (a channel narrower than a column takes its column's state)."""
@@ -275,6 +277,21 @@ class Cover:
     def runs(self) -> list[tuple[float, float]]:
         x = np.flatnonzero(np.diff(np.concatenate([[0], self.on.astype(np.int8), [0]])))
         return [(self.lo + a * self.df, self.lo + b * self.df) for a, b in zip(x[::2], x[1::2])]
+
+
+def _beyond(runs, old) -> list[tuple[float, float]]:
+    """The parts of the bands `runs` that lie outside the bands `old`."""
+    out = []
+    for a, b in runs:
+        for lo, hi in old:
+            if hi <= a or lo >= b:
+                continue
+            if lo > a:
+                out.append((a, lo))
+            a = max(a, hi)
+        if b > a:
+            out.append((a, b))
+    return out
 
 
 def _inside(runs, bands) -> list[tuple[float, float]]:
@@ -315,6 +332,15 @@ def ladder_emitters(tracks: list, rows: list[dict], entries: dict) -> list[Emitt
 
 
 # ------------------------------------------------------------------------------------------------ the search
+def band_of(w: str) -> float:
+    """The width an emitter of this waveform is drawn with: BAND's, else what its verifier states (its extent, the band of its events, its cut)."""
+    if w in BAND:
+        return BAND[w]
+    ver = registry.verifier(w)
+    ex = getattr(ver, "extent", None)
+    return float(getattr(ex, "band_hz", 0.0) or getattr(ver, "occupied_hz", 0.0) or getattr(ver, "bandwidth_hz", 0.0) or 1.0)
+
+
 def _judge(w: str, v, d, tried: float, entry: dict, fc: float, source: str = "search") -> Emitter | None:
     """An emitter from one channel's results with the search over `tried` channels paid for; None below verified."""
     if v is None or not v.verified or v.log10_pfa is None:
@@ -327,7 +353,8 @@ def _judge(w: str, v, d, tried: float, entry: dict, fc: float, source: str = "se
     level, conf, _ = ladder(0.0, v2, d2)
     if level < Level.VERIFIED:
         return None
-    return Emitter(w, entry, fc, fc - 0.5 * BAND[w], fc + 0.5 * BAND[w], level, conf, lp, d2.integrity_bits if d2 is not None else 0.0, source,
+    half = 0.5 * band_of(w)
+    return Emitter(w, entry, fc, fc - half, fc + half, level, conf, lp, d2.integrity_bits if d2 is not None else 0.0, source,
                    v.evidence, d.variant if d is not None and (d.ok or getattr(registry.demodulator(w), "names_variant", False)) else "", int(max(tried, 1)), v, d)
 
 
@@ -412,6 +439,7 @@ def _pulsed(capiq, tracks: list, by_wave: dict, pool) -> list[Emitter]:
                 ys = [c[0] if device else to_host(c[0]) for c in cuts]
                 fs = cuts[0][1]
                 vs = ver.run_rows(ys, fs, [StageRow(None, f, float(c[2] or 0.0), len(y)) for f, c, y in zip(here, cuts, ys)])
+                note(w, long, here, ver.occupied_hz or ver.bandwidth_hz)
                 for f, c, y, v in zip(here, cuts, ys, vs):
                     v.attempted = True
                     v.handoff.setdefault("fc_hz", f)
@@ -486,6 +514,7 @@ def _buried(capiq, library: dict) -> list[Emitter]:
 
             def ask(stage, seconds, v=None):
                 y, fs, t = ch.extract_many([(f, ver.bandwidth_hz, ver.oversample, 0.0, min(dur, seconds))])[0]
+                note(w, long, [f], ver.occupied_hz or ver.bandwidth_hz)
                 y = y if device else to_host(y)
                 r = stage.run_rows([y], fs, [StageRow(None, f, float(t or 0.0), len(y), ver=v)])[0]
                 r.attempted = True
@@ -1205,3 +1234,79 @@ def annotation(emitters: list[Emitter], lo: float, hi: float, limit: int = 32) -
     es = [e for e in emitters if min(e.f_hi, hi) - max(e.f_lo, lo) >= 0.5 * min(hi - lo, e.f_hi - e.f_lo)]
     return [{"waveform": e.waveform, "label": e.label if e.level == Level.CONFIRMED else "~" + e.label, "level": e.level.name.lower(),
              "f_lo": round(e.f_lo, 1), "f_hi": round(e.f_hi, 1)} for e in es[:limit]]
+
+
+# ------------------------------------------------------------------------------------------------ stations and cells that boxes touch only now and then (phase 23E)
+TOUCHED = 1e-6                # --thorough: any box at all
+
+
+def find_rare(capiq, tracks: list, known: list[Emitter], library: dict, observed, waves: int = 1) -> tuple[list[Emitter], Spectrum | None, dict, dict]:
+    """`--thorough`, after find_emitters: stations (FM, TV, weather radio), LTE and NR carriers on the channels boxes cover for less than MIN_ON of the time (a weak one of which the detector draws
+    a piece now and then). The same searches on the rest of the band; its channels (of FM and TV every channel there is), times `waves` kinds of emitter, are paid for. Nothing is searched in the bands of
+    pipeline.limits. Returns them, the spectrum, {waveform: channels asked} and {waveform: channels those bands kept from being asked}."""
+    obs_s = sum(b - a for a, b in observed) if observed else tracks[0].n_frames_total * tracks[0].regions[0].frame_s
+    often, any_ = Cover(tracks, capiq, obs_s).runs(), Cover(tracks, capiq, obs_s, TOUCHED)
+    rest = _beyond(any_.runs(), often)
+    by_wave: dict = {}
+    for e in library["entries"]:
+        for w in e.get("waveforms") or [] if e.get("kind") != "cross_track" and _inside(rest, e.get("freq_ranges_hz", [])) else []:
+            if w in ("fm_broadcast", "atsc_tv", "noaa_weather_radio", "lte_downlink", "nr_fr1_dl"):
+                by_wave.setdefault(w, []).append(e)
+    lost: dict = {}
+    count = {"lte_downlink": lambda a, b: int((b - a) / LTE_RASTER), "nr_fr1_dl": lambda a, b: int((b - a) / NR_STEP) + 1}
+    for w, es in by_wave.items():
+        n = sum(count.get(w, lambda a, b: 1)(a, b) for a, b in _inside(_inside(rest, [b for e in es for b in e["freq_ranges_hz"]]), [x for x in limits.BANDS if limits.barred(w, *x)]))
+        if n:
+            lost[w] = n
+    by_wave = {w: es for w, es in by_wave.items() if limits.outside(w, _inside(rest, [b for e in es for b in e["freq_ranges_hz"]]))}
+    if not by_wave:
+        return [], None, {}, lost
+    sp, out, asked = Spectrum(capiq), [], {}
+
+    def bands_of(w):
+        """(A band under 4 MHz gets a window of 4 MHz in the search for NR: none that would reach over the edge.)"""
+        return [(a, b) for a, b in limits.outside(w, _inside(rest, [b for e in by_wave[w] for b in e["freq_ranges_hz"]])) if w != "nr_fr1_dl" or not limits.barred(w, a, max(b, a + 4e6))]
+
+    def entry_of(w):
+        return lambda f: next((e for e in by_wave[w] if any(lo - 1e6 <= f <= hi + 1e6 for lo, hi in e["freq_ranges_hz"])), by_wave[w][0])
+
+    def channels(w, cs, half):
+        """Of these the ones that reach into the rest, the first round had not and no emitter known holds."""
+        return [f for f in cs if any(min(hi, f + half) - max(lo, f - half) >= 0.6 * half for lo, hi in rest) and not any(e.waveform == w and abs(e.fc - f) < half for e in known)
+                and abs(f - capiq.fc) + 0.5 * CUT.get(w, BAND[w]) <= 0.49 * capiq.rate and not limits.barred(w, f - 0.5 * BAND[w], f + 0.5 * BAND[w])]
+
+    def run(w, cs, n):
+        asked[w] = len(cs)
+        got = _run(w, capiq, cs, {}, tried=max(n, 1) * waves)
+        for e in got:
+            e.entry = entry_of(w)(e.fc)
+        return got
+
+    def again(es):
+        """The carriers of the first round's own searches, which pay for this round's channels: for the kinds of emitter too."""
+        return [x for x in (_judge(e.waveform, e.v, e.d, e.tried * waves, e.entry, e.fc) for e in es) if x is not None]
+    if "fm_broadcast" in by_wave:
+        step, off = RASTER["fm_broadcast"]
+        lo, hi = by_wave["fm_broadcast"][0]["freq_ranges_hz"][0]
+        cs = channels("fm_broadcast", [off + k * step for k in range(math.ceil((lo - off) / step), math.floor((hi - off) / step) + 1) if fm_peak_in(sp, capiq, off + k * step)], 0.5 * step)
+        fm = run("fm_broadcast", cs, 100)
+        level = {e.fc: sp.mean_db(e.fc - 50e3, e.fc + 50e3) for e in fm + [k for k in known if k.waveform == "fm_broadcast"]}
+        out += _fm_own(capiq, fm, level)
+    if "atsc_tv" in by_wave:
+        from ..stage2_verify.waveforms.atsc_tv import CHANNEL_CENTRES_HZ
+        out += run("atsc_tv", channels("atsc_tv", CHANNEL_CENTRES_HZ, 2.8e6), len(CHANNEL_CENTRES_HZ))
+    if "noaa_weather_radio" in by_wave:
+        step, off = RASTER["noaa_weather_radio"]
+        out += run("noaa_weather_radio", channels("noaa_weather_radio", [off + k * step for k in range(7)], 8e3), 7)
+    if "lte_downlink" in by_wave:
+        out += again(_lte(capiq, bands_of("lte_downlink"), entry_of("lte_downlink"), known, sp))
+        asked["lte_downlink"] = sum(int((b - a) / LTE_RASTER) for a, b in bands_of("lte_downlink"))
+    if "nr_fr1_dl" in by_wave:
+        near = [k for k in known if k.waveform == "nr_fr1_dl"]
+        out += again(_nr(capiq, bands_of("nr_fr1_dl"), entry_of("nr_fr1_dl"), near))
+        asked["nr_fr1_dl"] = sum(int((b - a) / NR_STEP) + 1 for a, b in bands_of("nr_fr1_dl"))
+    return out, sp, asked, lost
+
+
+def fm_peak_in(sp, capiq, f: float) -> bool:
+    return abs(f - capiq.fc) + 0.4e6 <= 0.49 * capiq.rate and fm_peak(sp, f)
