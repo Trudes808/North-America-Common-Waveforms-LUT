@@ -38,7 +38,7 @@ The correlation at the useful symbol length is the share of the signal that the 
 |---|---|---|
 | LTE and NR of the synthetic set, 42 captures | 0.047 to 0.066 | 0.066 (4.7 us of 71.4) |
 | LTE on the air, the AWS and 700 MHz downlink looks, tracks of 0.1 to 9 MHz | 64 tracks: 0.027 to 0.068 (weak ones lower); the right peak is the second or third in 25 | 0.066 |
-| the scene's OFDM, measured by itself, 5298 and 5322 MHz | 0.207 and 0.210 | 0.066: here the prefix is a fifth of the symbol |
+| the scene's OFDM, measured by itself, 5298 and 5322 MHz | 0.207 and 0.210 (0.16 in the two tracks) | 0.066: here the prefix is a fifth of the symbol |
 | the scene's tracks that read `~LTE-LAA_NR-U_5GHz` (30 kHz) | 0.58 to 0.76, and as high at 15, 10 and 7.5 kHz | 0.066: a content that repeats every 33.3 us, no prefix at all |
 
 Asking the strongest peak alone would have been wrong. Under real LTE with few resource blocks the strongest peak is often the shape of the band (300 to 900 kHz: 4 captures of the narrow uplinks, 88 of 114 tracks of the LTE scene, 10 of 13 of POWDER), and under real Wi-Fi of T-PRIME it is
@@ -51,7 +51,7 @@ speaks against the record like any other wrong spacing (membership 0.25). This h
 **Repair in the record.** `lte_laa_b46` asks for `requires: [channels, bandwidth, burst]`, but a verified spacing (weight 3) stood in for all three: the tracks are 20.7 MHz wide (the record: 17 to 20), 3 MHz off the channel, with bursts of 17 ms (10 at most). `wifi_5g` has the same waiver; it is
 tier A, and its two spacings are Wi-Fi's own in this band. 15 kHz is not LAA's own: OcuSync's 18 MHz link at 5.8 GHz has it too, with the same prefix and the same bursts (in the synthetic set one of three such captures ties with an LAA record at stage 1). New field `requires_strict: true`, set on this record
 only: what `requires` names is needed whatever else agrees. A second descriptor was not asked for: the 1 ms interval between subframes is not seen in the synthetic LAA captures (`pri` contradicts, 10 ms), so it would cost the guess on the waveform itself.
-Either repair alone takes the 282 guesses away. `laa_5g` (frozen, 5150-5250 and 5725-5850 MHz) would deserve the field as well: listed, not changed.
+Either repair alone takes the 282 guesses away (each tried by itself on the stored measurements). `laa_5g` (frozen, 5150-5250 and 5725-5850 MHz) would deserve the field as well: listed, not changed.
 
 Measured, the scene at 5250 MHz, +24 dB, all 3,594 emissions, true boxes (82 minutes; the first run took 197 on a busier machine). 475 boxes changed, no other:
 
@@ -68,9 +68,20 @@ Measured, the scene at 5250 MHz, +24 dB, all 3,594 emissions, true boxes (82 min
 **The same scene at 2593 MHz, +24 dB, whole**, because `cell_2500_tdd` lists 15 and 30 kHz too and 5G is at home there: 488 unknown emissions lose `~cellular_TDD_2500` (390 ZC, 24 each of BPSK, QPSK and 16QAM, 12 OFDM, 12 802.11ax, 2 FM), and `/LTE_15kHz` stands on 54 boxes instead of 1,788 (none of them is LTE).
 **The cost: 26 of 242 guesses on 5G_Downlink are lost** (216 stay; 22 of the 26 had read `/LTE_15kHz`, so the kind was wrong). These are tracks of 20 MHz whose content repeats. Nothing was verified there before or after.
 
-**The other records of the burst of 2026-12-27.** The scene's stage-1 measurements were stored once (`s1dumpw.py`, @@NWIN@@ of its 25 windows) and scored at other centres. `cv2x_pc5`, `dsrc_80211p`, `wifi_halow`, `sirius_xm_repeater`, `public_safety_4940`, `glonass_l1`, `galileo_e1`: @@OTHERS@@
+**The other records of the burst of 2026-12-27.** The scene's stage-1 measurements were stored once (`s1dumpw.py`, all 25 windows of the +24 dB recording) and scored at other centres. `cv2x_pc5`, `dsrc_80211p`, `wifi_halow`, `sirius_xm_repeater`, `public_safety_4940`, `glonass_l1`, `galileo_e1`: none of them names a box of the scene at any of the seven centres, before or now; `lte_laa_b46` is the only one that did. (`wifi_halow` is tier C and never labels at stage 1; satellite navigation, 2.3 and 4.9 GHz have no scene here.)
 
-@@UNK@@
+Boxes of the scene named by stage 1, window by window (3,598 boxes; a whole run gives more, because a track takes one window's label for all its boxes, so compare columns and not with the tables above):
+
+| centre | named by | with | before | now |
+|---|---|---|---|---|
+| 5250, 5775 MHz | `lte_laa_b46` | class, spacing, burst | 6, 8 | 0, 0 |
+| 5250, 5775 MHz | `laa_5g` | class, spacing, burst | 16, 7 | 0, 0 |
+| 5250, 5600, 5775 MHz | `wifi_5g` | class, burst, period, duty; the spacing contradicts | 70, 70, 42 | the same |
+| 5800 MHz | - | | 0 | 0 |
+| 2440 MHz | `cell_2500_tdd` (the part above 2496) | class, spacing, burst, period | 54 | 11 |
+| 2440 MHz | `bluetooth_classic` (23 of 30 right), `wifi_2g4` (4 of 7 right) | symbol rate, hop; burst, period | 37 | the same |
+| 2593 MHz | `cell_2500_tdd` | class, burst, period, duty | 312 | 190 |
+| 837 MHz | `cell_850_ul` 61, `cell_700_ul` 50, `ism_900_generic` 43, `cell_850_dl` | class, burst, duty; licensed bands and the band's own label | 159 | 156 |
 
 837 MHz stands for 900 MHz: the scene is 246 MHz wide and must stay under 960 MHz, so 902-928 MHz sees its upper part only. Not looked at: 4.9 GHz, 5.9 GHz (`cv2x_pc5`, half of `dsrc_80211p`), 2.3 GHz and L band, which the brief did not list; the ids the burst added to old records have no record of their own to guess with.
 
@@ -115,7 +126,7 @@ The rule named a narrow box on the tuned frequency with a steady line in the ave
 **Repair** (`pipeline/artefacts.py`, `explains`):
 - the line holds at least `CENTRE_SHARE` = 0.05 of the box, in the average or during the box (recorded leakage: 0.116 at least);
 - a box whose power steps up by `CENTRE_ON_DB` = 10 dB is a burst (recorded leakage: 9.2 dB at most), unless a line holds 0.4 of it; and by `CENTRE_LINE_ON_DB` = 15 dB even then, unless the box begins the recording. The four recorded boxes above 10 dB (15 to 26) begin at 0.0 s and are 95 to 99 % one
-  line, the receiver settling: they keep the name. The scene at 5250 MHz had eight such boxes at each level, FM without speech and two pieces of BPSK and QPSK, 31 to 68 dB above the time around them;
+  line, the receiver settling: they keep the name. The scene at 5250 MHz had eight such boxes at each level, FM without speech and two pieces of BPSK and QPSK, 18 to 68 dB above the time around them;
 - a box without a time outside it is not taken for steady, neither here nor for the phase noise's skirt (the 802.15.4 emission).
 
 Measured, x410 with true boxes, the 35 recordings of the classes at the tuned frequency and of the hopping surrogate (of 88; of the rest, 5 of 16 plain OFDM ran and are unchanged, and 11 OFDM, 8 of 5G, 9 meters and 20 of noise are owed: `gpu_owed.sh truth`; none of these is narrow and at the tuned frequency):
@@ -137,8 +148,8 @@ The composed scene, +14 dB, run whole on the repaired rule: 7 of its 8 boxes los
 New field `shown_as: {waveform: {variant: text}}` of a record (`core/library.shown_as`), read by `_label_for`:
 - `wifi_ofdm_5mhz` reads `WiFi_OFDM_5MHz`; with a maker's address in a frame that passes, `Drone_control_video_OFDM/DJI_5MHz` as before.
 - Verified 802.11n, ac, ax and be name their format (`~WiFi_5GHz/HE_ax`), in the records of 2.4, 5 and 6 GHz that list them. These four share the rule by which equal signalling fields count once, and each verifier rests on the format's own signalling field. Where stage 1 had read "OFDM" from the non-HT part, the format replaces it.
-- The other ids whose confirmations came down on 2026-12-28 lose nothing: the radiosondes name their maker from verified up already (`names_variant`), `iridium`, `gps_l1_ca`, `dsrc_80211p`, `public_safety_4940` and `wifi_halow_80211ah` are alone on their records, `zwave_lr_912` and `itron_ert` share one with other formats and
-  read as the band's device at verified (`names_variant` is stage 3's to set: part V).
+- The other ids whose confirmations came down on 2026-12-28 lose nothing: the radiosondes name their maker from verified up already (`names_variant`), `iridium`, `gps_l1_ca`, `dsrc_80211p`, `public_safety_4940` and `wifi_halow_80211ah` are alone on their records. `itron_ert` and `zwave_lr_912`, which share the
+  record of 902-928 MHz, read as the band's device and name themselves now (`~ISM_900MHz_device/ERT_meter`, `/Z-Wave_LR`; by test only, no set here has one at verified). The other ids of that report's list confirm on one frame and were not looked at.
 
 Measured:
 
@@ -174,6 +185,10 @@ text would change: no cell should move. The eighth (1078-1102 MHz) was not opene
 - Stage 1 alone: `s1dump.py`, `s1dumpw.py` (stored measurements), `s1score.py` (the decision with the tree in `PYTHONPATH`), `cmp.py` (what moved), `unk.py` (the scene at another centre), `pk.py` (peaks at a record's spacing).
 - Leakage: `looks2.py` (which stored looks have such boxes), `dcboxes.py` (measured again), `cen.py` (x410).
 - Tests: `tests/test_truth_repairs.py`, `tests/test_artefacts.py` (`test_an_emission_on_the_tuned_frequency_is_not_the_leakage`: its three cases fail on the old rule).
+
+Suites on NumPy: fast 6,504 passed, 575 skipped (90 minutes, at `0fb2c82`; one constant of `artefacts.py` went from 20 to 15 dB while it ran, and the truth branch was merged after it: the seven test files these touch were run again, 148 passed, 2 skipped); `tests/test_truth_sets.py -m data` 1 passed, 1 skipped (the slow part);
+`truth_score compare` on everything run here: nothing worse, exit 0 (83 rows of the pinned table were not run); LoRaIQ stands at 262 against floors made from 252 and 156, which can be raised. `check-library`, `waveform_status --check` and `build_catalog_tables.py --check`: no problem. The stage-1 part of
+the synthetic set was run by `s1dump.py` and `s1score.py` on copies of the metadata, not by `tests/test_lut_synthetic.py`, whose `--no-classify` scores an existing report only.
 
 ## 8. Not done, not known
 
