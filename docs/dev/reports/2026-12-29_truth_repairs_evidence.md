@@ -116,12 +116,20 @@ Recordings where LTE is always on: POWDER (whole set) and the 700 MHz look give 
 
 ## 6. Suites and pinned tables
 
-@@SUITES@@
+All on NumPy, on `484a075` (every later commit changes the harness, its tables and this report only), unless said.
+
+| what | result |
+|---|---|
+| fast suite (`-m "not slow and not data"`) | 6,505 passed, 578 skipped (not run: device), 98 minutes |
+| the files of the ids touched, `test_degenerate_words.py`, `test_events.py`, `test_decode_synthetic.py`, slow cases included | 1,727 passed, 4 skipped, 1 expected failure (as before) |
+| negative sets, slow ones included, every case that names a touched id | 1,826 passed |
+| `test_truth_sets.py -m data` | on `484a075` **1 failed**: seven names on `rfchallenge` that are right but had no pinned row there; the row came with the truth run's last commits. On the merged head: passes, with `test_truth_run.py` and `test_events.py` 39 passed, 1 skipped (the slow part) |
+| `truth_score compare` on what was run here | nothing worse |
 
 **Cells that move in the large pinned tables** (not edited). `real_regions_ladder.csv`, 2.4 GHz narrow capture (2419-2431 MHz), column `decode_summary` only, tracks 16, 24, 46, 71, 91, 109, 331 (Bluetooth BR/EDR): the count of distinct packets falls by one or the sum of bits changes, because a copy or a packet with a poor header is not counted; label, level and `integrity_bits` stand. No other capture of that table was run here.
 `lut_synth_regions_ladder.csv`, column `box_contains`, empty -> `lte_downlink:verified:1`, track 0 of four captures: `synth_cell_850_dl_00_c882.188M_r50M_snr14`, `synth_cell_aws_dl_00_c2010.990M_r50M_snr15`, `synth_cell_aws_dl_01_c2183.816M_r50M_snr24`, `synth_cell_aws_dl_02_c2008.079M_r50M_snr18`: a box that held too
-little of the 0.1 s window now owns the shorter event, which covers less than 0.3 of its width, so it is listed as contents and labels nothing. From 39 of the 300 synthetic captures, before and after, by name (LTE and NR downlinks, 900 MHz ISM, Z-Wave, Bluetooth BR/EDR): **no label, level or waveform changed**, and no other cell but these four. The Bluetooth BR/EDR and Z-Wave captures verify nothing on either tree, so they show nothing about those changes. The
-other 261, and `lut_synthetic_rows_ladder.csv`, were not compared.
+little of the 0.1 s window now owns the shorter event, which covers less than 0.3 of its width, so it is listed as contents and labels nothing. Column `verified_by`, track 0 of `synth_zwave_908+zwave_908_00_c922.989M`, `_01_c916.376M` and `_02_c912.387M` (names shortened to their centre): the bound of the Z-Wave verifier is weaker, frames alike in four fifths of their bits counting once; confirmed before and after. From 42 of the 300 synthetic captures, before and after, by name (LTE and NR downlinks, 900 MHz ISM, Z-Wave, Bluetooth BR/EDR): **no label, level or waveform changed**, and no other cell but these seven. The three Bluetooth BR/EDR captures and three of the six Z-Wave ones verify nothing on either tree, so they show nothing about it. The
+other 258, and `lut_synthetic_rows_ladder.csv`, were not compared.
 
 `tests/data/truth_floor.csv`, raised for the four rows measured whole: LTE of `scene_lte` at 2593 MHz (0 -> 85 found), 2155 (31), 2000 (46), and `wifi_n` of `tprime_clock` asked directly (0 -> 167). At 2155 and 2000 MHz the floor stays 0, because 2 to 3 % less its allowance of 5 % is nothing.
 
