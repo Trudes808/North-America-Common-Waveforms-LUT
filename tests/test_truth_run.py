@@ -211,3 +211,45 @@ def test_a_run_cut_off_after_the_command_wrote_its_own_file_is_done_again(tmp_pa
     monkeypatch.setattr(R, "prepare", lambda *a: (_ for _ in ()).throw(RuntimeError("runs")))
     with pytest.raises(RuntimeError, match="runs"):
         R.run_locked([SimpleNamespace(truth=[], name="a")], tmp_path, "truth", True, "s/truth/1/a", "quick")
+
+
+def test_scoring_reads_the_set_as_the_run_did_and_lists_what_is_not_in_it(tmp_path, monkeypatch, capsys):
+    """A run keeps how its cases were drawn (--n, --select, --path, --fc). Scoring a work folder whose runs were drawn differently from the call's own choice ended in a
+    KeyError (2026-12-30, a device run of five sets): now each run's set is read as the run read it, and a recording that is not in it is listed, not an error."""
+    asked = []
+
+    def cases(**kw):
+        asked.append(kw)
+        return [SimpleNamespace(name=n) for n in (("eq_a", "eq_b") if kw.get("select") == "eq" else ("a",))]
+    monkeypatch.setitem(R.SETS, "oracle", cases)
+    monkeypatch.setattr(R, "score_case", lambda c, rows, boxes, mode="": ([{"recording": c.name, "boxes": boxes, "rows": len(rows)}], []))
+    for tag, info in (("new", {"cases": ["eq_a", "eq_b"], "chosen": {"select": "eq"}}), ("old", {"cases": ["a", "gone"]}), ("cut", None)):
+        d = tmp_path / "out" / "oracle" / "truth" / "1000" / tag
+        d.mkdir(parents=True)
+        (d / "run.json").write_text(json.dumps({"tool": "nacw classify"} if info is None else {"set": "oracle", "boxes": "truth", "fc": 1e9, **info}))
+        (d / "lut_boxes.csv").write_text("capture,label\neq_a,x\n")
+    assert R.main(["score", "--work", str(tmp_path), "--out", str(tmp_path / "s")]) == 0
+    with open(tmp_path / "s" / "emissions.csv", newline="") as f:
+        got = {r["recording"]: r["rows"] for r in csv.DictReader(f)}
+    assert got == {"eq_a": "1", "eq_b": "0", "a": "0"}
+    assert {"select": "eq"} in asked and {"fc": 1e9} in asked
+    out = capsys.readouterr().out
+    assert "2 runs" in out and "NOT SCORED: 1 recordings" in out and "gone" in out
+
+
+def test_a_recording_the_detector_makes_no_frame_of_is_listed_and_the_others_run(tmp_path, monkeypatch, capsys):
+    """The detector's script ends in an error on a recording shorter than one of its frames, which ended the whole run (2026-12-30). The others of the group are run and
+    run.json names the ones without a mask; a group of nothing else is no run and no error."""
+    cs = [SimpleNamespace(set="s", name=n, fc=1e9, rate=1e6, seconds=1.0, truth=[]) for n in "ab"]
+    monkeypatch.setattr(R, "prepare", lambda c, src, boxes: src.mkdir(parents=True, exist_ok=True))
+    monkeypatch.setattr(R, "trim", lambda out: None)
+    ran = []
+    monkeypatch.setattr(R.subprocess, "run", lambda cmd, **k: ran.append(cmd) or subprocess.CompletedProcess(cmd, 0, "", ""))
+    monkeypatch.setattr(R, "detect", lambda cases, work, device: ["b"])
+    info = R.run_locked(cs, tmp_path, "detector", True, "s/detector/1000/g", "quick", {"n": 2})
+    assert (info["cases"], info["no_mask"], info["chosen"]) == (["a"], ["b"], {"n": 2}) and len(ran) == 1
+    assert json.loads((tmp_path / "out" / "s" / "detector" / "1000" / "g" / "run.json").read_text())["no_mask"] == ["b"]
+    assert not (tmp_path / "in" / "s_detector_1000_g" / "b").exists() and "no frame of 1 of 2" in capsys.readouterr().out
+    monkeypatch.setattr(R, "detect", lambda cases, work, device: ["a", "b"])
+    assert R.run_locked(cs, tmp_path, "detector", True, "s/detector/1000/h", "quick") == {"rc": 0, "cases": [], "no_mask": ["a", "b"]}
+    assert len(ran) == 1 and not (tmp_path / "out" / "s" / "detector" / "1000" / "h").exists()

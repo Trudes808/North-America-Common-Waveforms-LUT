@@ -72,7 +72,9 @@ def wait_gpu(gap_s: float = 6.0) -> float:
 
 
 # ------------------------------------------------------------------------------------------------ running
-def detect(cases: list, work: Path, device: str = "cuda") -> None:
+def detect(cases: list, work: Path, device: str = "cuda") -> list:
+    """The detector's masks of these recordings in <work>/masks; the names it made none of (the detector makes no frame of a recording shorter than one of its frames, and
+    its script then ends in an error: such a recording has no detector boxes, and the rest of the run is not lost with it). Any other failure of the detector is an error."""
     from tools import detect_look as D
     todo = []
     for c in cases:
@@ -81,7 +83,7 @@ def detect(cases: list, work: Path, device: str = "cuda") -> None:
             out.parent.mkdir(parents=True, exist_ok=True)
             todo.append(f"{prepare(c, work / 'in' / 'detect' / c.name, 'none').resolve()} {out.resolve()}")
     if not todo:
-        return
+        return []
     lst = work / f"detect_{os.getpid()}.txt"
     lst.write_text("\n".join(todo) + "\n")
     if device == "cuda":
@@ -94,6 +96,7 @@ def detect(cases: list, work: Path, device: str = "cuda") -> None:
             q.unlink()
     if r.returncode:
         raise RuntimeError(f"detector failed: {r.stderr[-1500:]}")
+    return [c.name for c in cases if not (work / "masks" / c.set / f"{c.name}.npz").exists()]
 
 
 def trim(out: Path) -> None:
@@ -116,7 +119,7 @@ MODES = {"quick": ("--quick", "--attempt-decode"), "default": ()}      # of `nac
 KEEP = ("lut_boxes.csv", "lut_regions.csv", "run.json", "failed.json")
 
 
-def run_group(cases: list, work: Path, boxes: str, cpu: bool, tag: str, mode: str = "quick") -> dict:
+def run_group(cases: list, work: Path, boxes: str, cpu: bool, tag: str, mode: str = "quick", chosen: dict | None = None) -> dict:
     """run_locked under a lock of its own (<work>/locks/<tag>.lock, held by the kernel until the process ends): a run another process is doing now is left to it."""
     lock = work / "locks" / (tag.replace("/", "_") + ".lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
@@ -126,7 +129,7 @@ def run_group(cases: list, work: Path, boxes: str, cpu: bool, tag: str, mode: st
         except BlockingIOError:
             print(f"{tag}: skipped, another process is doing it", flush=True)
             return {"rc": 0, "skipped": True}
-        return run_locked(cases, work, boxes, cpu, tag, mode)
+        return run_locked(cases, work, boxes, cpu, tag, mode, chosen)
 
 
 def mode_of(info: dict) -> str:
@@ -134,13 +137,18 @@ def mode_of(info: dict) -> str:
     return info.get("mode") or ("default" if "--thorough" in info.get("options", ()) else "quick")
 
 
-def run_locked(cases: list, work: Path, boxes: str, cpu: bool, tag: str, mode: str) -> dict:
-    """One `nacw classify` over a few recordings; its report in <work>/out/<tag>."""
+def run_locked(cases: list, work: Path, boxes: str, cpu: bool, tag: str, mode: str, chosen: dict | None = None) -> dict:
+    """One `nacw classify` over a few recordings; its report in <work>/out/<tag>. `chosen`: how the cases were drawn from their set (--fc, --n, --path, --select), kept in
+    run.json so that scoring reads the set the same way."""
     out, src = work / "out" / tag, work / "in" / tag.replace("/", "_")
     if (out / "run.json").exists() and "cases" in (old := json.loads((out / "run.json").read_text())):      # (the command itself writes a run.json too: that is no end of a run)
         return old
-    if boxes == "detector":
-        detect(cases, work, "cpu" if cpu else "cuda")
+    none = detect(cases, work, "cpu" if cpu else "cuda") if boxes == "detector" else []
+    if none:
+        print(f"{tag}: the detector made no frame of {len(none)} of {len(cases)} recordings (shorter than one of its frames), no boxes of them: {', '.join(none[:4])}{' ...' if len(none) > 4 else ''}", flush=True)
+        cases = [c for c in cases if c.name not in none]
+    if not cases:
+        return {"rc": 0, "cases": [], "no_mask": none}
     for c in cases:
         if boxes == "truth":
             prepare(c, src, "truth" if c.truth else "none")
@@ -158,7 +166,7 @@ def run_locked(cases: list, work: Path, boxes: str, cpu: bool, tag: str, mode: s
     r = subprocess.run([sys.executable, "-W", "ignore", "-m", "nacw.cli", "classify", str(src), *(["--masks", "M12S"] if boxes == "detector" else []), "--no-write", *MODES[mode],
                         "--quiet", "--report-dir", str(out), "--measure", "batch", "--stages", "host" if cpu else "device"], env=env, capture_output=True, text=True)
     info = {"set": cases[0].set, "boxes": boxes, "fc": cases[0].fc, "cases": [c.name for c in cases], "signal_s": sum(c.seconds for c in cases), "rate": cases[0].rate,
-            "run_s": round(time.time() - t0, 1), "waited_s": round(waited, 1), "cpu": cpu, "mode": mode, "options": list(MODES[mode]), "peak_gb": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 2 ** 20, 1), "rc": r.returncode, "stderr": r.stderr[-1500:] if r.returncode else ""}
+            "run_s": round(time.time() - t0, 1), "waited_s": round(waited, 1), "cpu": cpu, "mode": mode, "options": list(MODES[mode]), "chosen": chosen or {}, "no_mask": none, "peak_gb": round(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss / 2 ** 20, 1), "rc": r.returncode, "stderr": r.stderr[-1500:] if r.returncode else ""}
     trim(out)
     for p in src.rglob("*.sigmf-data"):
         p.unlink()
@@ -176,9 +184,13 @@ def group_size(name: str) -> int:
     return {"scene": 1, "scene_lte": 1, "x410": 1, "drone": 1, "powder": 10, "oracle": 4}.get(name, 20)
 
 
+def chosen_of(a) -> dict:
+    """How this call draws its cases from the set."""
+    return {k: v for k, v in (("fc", a.fc), ("n", a.n), ("path", a.path), ("select", a.select)) if v is not None}
+
+
 def cases_of(a) -> list:
-    kw = {k: v for k, v in (("fc", a.fc), ("n", a.n), ("path", a.path), ("select", a.select)) if v is not None}
-    return list(SETS[a.set](**kw))
+    return list(SETS[a.set](**chosen_of(a)))
 
 
 def cmd_run(a) -> int:
@@ -191,7 +203,7 @@ def cmd_run(a) -> int:
         for i in range(0, len(cs), k):
             g = cs[i: i + k]
             tag = f"{a.set}/{a.boxes}{'_default' if a.mode == 'default' else ''}/{g[0].fc / 1e6:g}/" + (g[0].name if k == 1 else f"r{rate / 1e6:g}_{i // k:03d}")
-            bad += run_group(g, Path(a.work), a.boxes, a.cpu, tag, a.mode)["rc"] != 0
+            bad += run_group(g, Path(a.work), a.boxes, a.cpu, tag, a.mode, chosen_of(a))["rc"] != 0
     return int(bad > 0)
 
 
@@ -293,13 +305,17 @@ def write(path: Path, rows: list[dict]) -> None:
 def cmd_score(a) -> int:
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    ems, bxs, runs, index = [], [], [], {}
+    ems, bxs, runs, index, gone = [], [], [], {}, []
     for rj in sorted((Path(a.work) / "out").rglob("run.json")):
         info = json.loads(rj.read_text())
-        key = (info["set"], info["fc"])
-        if key not in index:
+        if "cases" not in info:                           # the command's own run.json of a run that was cut off
+            continue
+        kw = info.get("chosen")
+        if kw is None:                                    # a run from before 2026-12-30 does not say how its cases were drawn: as this call says, else as the set gives them
             kw = {"fc": info["fc"]} if info["set"] in ("scene", "scene_lte", "loraiq", "oracle", "rfchallenge") or (info["set"], info["fc"]) == ("powder", 2452e6) else {}
             kw.update({k: v for k, v in (("path", a.path), ("n", a.n)) if v is not None})
+        key = (info["set"], info["fc"], json.dumps(kw, sort_keys=True, default=str))
+        if key not in index:
             index[key] = {c.name: c for c in SETS[info["set"]](**kw)}
         by = defaultdict(list)
         with open(rj.with_name("lut_boxes.csv"), newline="") as f:
@@ -307,6 +323,9 @@ def cmd_score(a) -> int:
                 by[r["capture"]].append(r)
         runs.append({k: v for k, v in info.items() if k not in ("cases", "stderr")})
         for name in info["cases"]:
+            if name not in index[key]:
+                gone.append(name)
+                continue
             e, b = score_case(index[key][name], by.get(name, []), info["boxes"], "_default" if mode_of(info) == "default" else "")
             ems += e
             bxs += b
@@ -314,6 +333,9 @@ def cmd_score(a) -> int:
     write(out / "boxes.csv", bxs)
     write(out / "runs.csv", runs)
     print(f"{len(runs)} runs, {len(ems)} true emissions, {len(bxs)} boxes -> {out}")
+    if gone:
+        print(f"NOT SCORED: {len(gone)} recordings are not in their set as it is read now ({', '.join(gone[:4])}{' ...' if len(gone) > 4 else ''}): "
+              "a run from before 2026-12-30 keeps no --n, --select or --path: give the run's own, and NACW_TRUTH_WISIG as the run had it")
     return 0
 
 

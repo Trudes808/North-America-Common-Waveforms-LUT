@@ -21,8 +21,17 @@ for line in open(todo):
     meta, out = line.split()
     with tempfile.TemporaryDirectory(dir=os.path.dirname(out)) as tmp:
         sys.argv = ["run", "--ts", ts, "--capture", meta, "--out", tmp, "--png", "0", "--device", device]
-        script.main()
-        z = dict(np.load(os.path.join(tmp, "masks.npz")))
+        try:
+            script.main()
+            z = dict(np.load(os.path.join(tmp, "masks.npz")))
+        except ValueError as e:                           # no frame (a recording shorter than one): the script's last line then takes the largest of an empty list. No mask of this
+            if "zero-size array" not in str(e):           # one, and the caller lists it; anything else is an error as before
+                raise
+            print(f"no mask: {os.path.basename(os.path.dirname(meta))}: no frame", file=sys.stderr, flush=True)
+            continue
+        if not z["packed"].shape[0]:
+            print(f"no mask: {os.path.basename(os.path.dirname(meta))}: no frame", file=sys.stderr, flush=True)
+            continue
     z["frame_index"] = np.arange(z["packed"].shape[0])
     part = out[:-4] + ".part.npz"
     np.savez_compressed(part, **z)
