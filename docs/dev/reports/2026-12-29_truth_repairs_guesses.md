@@ -36,6 +36,7 @@ The correlation at the useful symbol length is the share of the signal that the 
 | signal | height of the peak at the record's spacing | a prefix gives |
 |---|---|---|
 | LTE and NR of the synthetic set, 42 captures | 0.047 to 0.066 | 0.066 (4.7 us of 71.4) |
+| LTE on the air, the AWS and 700 MHz downlink looks, tracks of 0.1 to 9 MHz | 64 tracks: 0.027 to 0.068 (weak ones lower); the right peak is the second or third in 25 | 0.066 |
 | the scene's OFDM, measured by itself, 5298 and 5322 MHz | 0.207 and 0.210 | 0.066: here the prefix is a fifth of the symbol |
 | the scene's tracks that read `~LTE-LAA_NR-U_5GHz` (30 kHz) | 0.58 to 0.76, and as high at 15, 10 and 7.5 kHz | 0.066: a content that repeats every 33.3 us, no prefix at all |
 
@@ -145,7 +146,7 @@ Measured:
 | the scene at 5250 MHz, +24 dB | `~WiFi_5GHz`, 802.11ax verified | `~WiFi_5GHz/HE_ax`, 42 |
 
 **Not complete: the track's own text.** `lut_boxes.csv` and the annotations of boxes are right; the `estimate` column of `lut_regions.csv`, boxes an emitter labels, the tight boxes made from emitters and the live loop still put record and variant together themselves (`cascade.ladder_steps`, `Emitter.label` and `Emitter.row`,
-`tighten._of_emitter`), files that are not this package's. The change is one call in each; `<scratchpad>/truthfix_g/shown_as_elsewhere.patch` has it (7 lines). @@PATCH@@
+`tighten._of_emitter`), files that are not this package's. The change is one call in each; `<scratchpad>/truthfix_g/shown_as_elsewhere.patch` has it (one import and one or two lines a file). Tried in a copy of the tree: on the 12 ORACLE recordings the track says `~WiFi_OFDM_5MHz` as its boxes do, and the DJI capture of the synthetic set keeps `Drone_control_video_OFDM/DJI_5MHz`. The live loop (`scheduler.py`, `live_emitters.py`) is not in the patch.
 
 ## 6. Pinned cells that move (not edited)
 
@@ -155,7 +156,7 @@ changed here, so nothing is expected to move. The reviewer's whole run will say.
 
 | table | capture | row | column | old | new | why |
 |---|---|---|---|---|---|---|
-| `lut_synth_regions_ladder.csv` | `synth_drone_link_ofdm+wifi_ofdm_5mhz_01_c2411.229M_r10M_snr18` and `..._02_c2444.568M_r50M_snr20` | 0 | `box_labels` | `confirmed:Drone_control_video_OFDM/5MHz:7` | `confirmed:WiFi_OFDM_5MHz:7` | frames that pass, no maker's address (@@SYNRUN@@) |
+| `lut_synth_regions_ladder.csv` | `synth_drone_link_ofdm+wifi_ofdm_5mhz_01_c2411.229M_r10M_snr18` and `..._02_c2444.568M_r50M_snr20` | 0 | `box_labels` | `confirmed:Drone_control_video_OFDM/5MHz:7` | `confirmed:WiFi_OFDM_5MHz:7` | frames that pass, no maker's address (both captures and the third of the kind classified whole on NumPy: these two cells differ and no other) |
 | the same, and `lut_synthetic_rows_ladder.csv` | the same two | 0 | `estimate` | `Drone_control_video_OFDM/5MHz` | unchanged here; `WiFi_OFDM_5MHz` with the patch of section 5 | the track's own text |
 | `real_regions_ladder.csv` | `n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1` | 21, 28, 29, 35, 53, 61, 65, 68, 72, 77 | `decode_attempts` | ... | ends `;lora_us915:candidate` more | asked off the raster |
 | the same | the same | 29 | `in_band` | `ism900_fhss_beacon_a:confirmed` | `ism900_fhss_beacon_a:confirmed;lora_us915:confirmed` | a LoRa packet elsewhere in this wide band, found on its own channel before |
