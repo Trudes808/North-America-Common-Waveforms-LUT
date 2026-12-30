@@ -5,11 +5,27 @@ Scripts and raw tables: `<scratchpad>/truthfix_g/`. "Before" is the truth run's 
 
 ## 1. Results
 
-@@RESULTS@@
+| item | measured on | before | now | what it cost elsewhere |
+|---|---|---|---|---|
+| 1. wrong guess `~LTE-LAA_5GHz` | the scene at 5250 MHz, +24 dB, whole | 282 | **0** | none on Wi-Fi: 30 right guesses and 42 verified 802.11ax stay |
+| 1. unknown signals left without a name | the scene's four classes, +14 and +24 dB together (2,448) | 1,940, 79.2 % | **2,193, 89.6 %** | 24 guesses at LTE-LAA_NR-U on 5G bursts are lost (they rested on a repeat) |
+| 2. LoRa found | LoRaIQ at 915.0 MHz, 384 frames | 156 | **262** | no wrong name; 23 s of processor time on a 1 s look of 900 MHz |
+| 2. the same on the raster | LoRaIQ at 914.9 MHz, 384 frames | 252 | **262** | none lost |
+| 3. emissions called the receiver's leakage | x410, true boxes, the 35 at the tuned frequency | 12 | **0** | none of 155 recorded leakage boxes in 21 stored looks |
+| 3. the same | the scene at 5250 MHz, 8 boxes at +14 and 8 at +24 dB | 16 | **0** (9 of them by the rule alone, not a whole run) | |
+| 4. "Drone_control_video_OFDM" on a laboratory's Wi-Fi | ORACLE and POWDER at 2452 MHz, verified | 42 of 42 | **0 of 42** (`~WiFi_OFDM_5MHz`) | the Mavic Mini keeps `Drone_control_video_OFDM/DJI_5MHz`, 3 of 3 files; the track's own column is not repaired (section 5) |
+| 4. verified 802.11ax without its format | the scene at 5250 MHz, +24 dB | 42 | **0** (`~WiFi_5GHz/HE_ax`) | |
+
+No name at verified or confirmed was lost on any set, and no wrong one appeared.
 
 A guess lost on an unknown signal is a gain, one lost on the real waveform a cost:
 
-@@LOSSES@@
+| change | guesses lost on unknown signals | guesses lost on real ones | names gained |
+|---|---|---|---|
+| the spacing needs a prefix that can have made it; `requires_strict` | 5250 MHz, +24 dB: 300 (258 `~LTE-LAA_5GHz` on signals of no standard and 24 on 5G too wide for the record; 18 `~LTE-LAA_NR-U` on 802.11ax). @@UNKSUM@@ | 24 (5G_Downlink of 17 to 20 MHz) at 5250 MHz. 0 of 870 T-PRIME emissions, @@LTECOST@@ | - |
+| `grid: preferred` | none (no label changes) | none | 106 LoRa frames at 915.0, 10 at 914.9 MHz |
+| the leakage rule | 12 on x410, 16 on the scene, none of them right | 0 of 155 recorded boxes | - |
+| texts | none | none | - |
 
 ## 2. A guess at LTE-LAA where there is none
 
@@ -106,7 +122,7 @@ Measured, x410 with true boxes, the 35 recordings of the classes at the tuned fr
 | 802.15.4 | 1 of 9 | **0** | `signal` |
 | LoRa | 0 of 8 | 0 | verified, 8 |
 
-The composed scene, +14 dB, run whole on the repaired rule: 7 of its 8 boxes lost the name (6 FM bursts, 1 BPSK) and nothing else changed among 3,594; the eighth, a QPSK burst of 40 us, stood just under the 20 dB the limit was then; it is 15 dB now (this last box was not run again). At +24 dB the rule was asked by itself: none of the eight is explained any more.
+The composed scene, +14 dB, run whole on the repaired rule: 7 of its 8 boxes lost the name (6 FM bursts, 1 BPSK) and nothing else changed among 3,594; the eighth, a QPSK burst of 40 us, stood at 18.4 dB, under the 20 dB the limit was in that run; it is 15 dB now, and this box measured again by itself is not explained any more. At +24 dB the rule was asked by itself: none of the eight is explained any more.
 
 **The cost on recorded looks: none of the boxes that had the name lost it.** Of all stored looks of both radios that reach none of the three bands out of bounds, 21 have boxes so labelled (19 of the N320, 2 of the X410). Their 181 boxes were measured again with the old and the new rule: the old one names 155 today
 (the rest were stored by older code), the new one the same 155. The X410 gives one box only.
