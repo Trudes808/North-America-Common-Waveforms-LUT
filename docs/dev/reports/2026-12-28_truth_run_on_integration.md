@@ -232,7 +232,7 @@ Ten frames of each class at 10, 25 and 61.44 MSps, in four bands: 480 presentati
 
 | | defect | now | measured by |
 |---|---|---|---|
-| 1 | best guesses taken from the track or the band | **still there, one more source** | unknown signals with a name: 5250 MHz 2 of 1,224 at +14 dB and 506 at +24 dB (252 in 22T; 252 are the new LAA guess); 2440 MHz 296 and 384; 2593 MHz 411 at +4 dB and 659 at +14 dB; 2000 MHz 2. None verified |
+| 1 | best guesses taken from the track or the band | **still there, one more source** | unknown signals with a name: 5250 MHz 2 of 1,224 at +14 dB and 506 at +24 dB (254 in 22T; the other 252 are the new LAA guess); 2440 MHz 296 and 384; 2593 MHz 411 at +4 dB and 659 at +14 dB; 2000 MHz 2. None verified |
 | 2 | LTE that is not always on is dropped | **still there** | 0 of 432 bursts of 20 ms at +11 dB and more (144 at each of three frequencies); stage 2 asked directly verifies 142 of the 144, as in 22T |
 | 3 | ids the band's record does not ask for | Wi-Fi **still there**; LoRa **changed: mostly the presentation's fault** | 802.11ax and n: 0 of 200 single files, `wifi_he_80211ax` asked in 0 of 810 tracks, although 157 of 220 ax emissions verify when asked directly. LoRa: 252 of the 273 frames that verify directly are found on a channel, 156 between two channels |
 | 4 | a signal at the tuned frequency becomes the receiver's leakage | **still there** | 9 of 9 surrogate meters, 2 of 7 NB-IoT, 1 of 9 802.15.4 say `~DC_spur_LO_leakage`, with true boxes |
