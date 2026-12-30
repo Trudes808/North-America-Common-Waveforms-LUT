@@ -9,10 +9,11 @@ Scripts and raw tables: `<scratchpad>/truthfix_g/`. "Before" is the truth run's 
 |---|---|---|---|---|
 | 1. wrong guess `~LTE-LAA_5GHz` | the scene at 5250 MHz, +24 dB, whole | 282 | **0** | none on Wi-Fi: 30 right guesses and 42 verified 802.11ax stay |
 | 1. unknown signals left without a name | the scene's four classes, +14 and +24 dB together (2,448) | 1,940, 79.2 % | **2,193, 89.6 %** | 24 guesses at LTE-LAA_NR-U on 5G bursts are lost (they rested on a repeat) |
+| 1. unknown emissions named `~cellular_TDD_2500` | the scene at 2593 MHz, +24 dB, everything but 5G | 2,916 | **2,428** | 26 of 242 guesses on 5G |
 | 2. LoRa found | LoRaIQ at 915.0 MHz, 384 frames | 156 | **262** | no wrong name; 23 s of processor time on a 1 s look of 900 MHz |
 | 2. the same on the raster | LoRaIQ at 914.9 MHz, 384 frames | 252 | **262** | none lost |
 | 3. emissions called the receiver's leakage | x410, true boxes, the 35 at the tuned frequency | 12 | **0** | none of 155 recorded leakage boxes in 21 stored looks |
-| 3. the same | the scene at 5250 MHz, 8 boxes at +14 and 8 at +24 dB | 16 | **0** (9 of them by the rule alone, not a whole run) | |
+| 3. the same | the scene at 5250 MHz, 8 boxes at +14 and 8 at +24 dB | 16 | **0** (the 8 at +24 dB and one at +14 by the rule alone; at 2593 MHz a whole run of the final code: 8 -> 0) | |
 | 4. "Drone_control_video_OFDM" on a laboratory's Wi-Fi | ORACLE and POWDER at 2452 MHz, verified | 42 of 42 | **0 of 42** (`~WiFi_OFDM_5MHz`) | the Mavic Mini keeps `Drone_control_video_OFDM/DJI_5MHz`, 3 of 3 files; the track's own column is not repaired (section 5) |
 | 4. verified 802.11ax without its format | the scene at 5250 MHz, +24 dB | 42 | **0** (`~WiFi_5GHz/HE_ax`) | |
 
@@ -22,9 +23,9 @@ A guess lost on an unknown signal is a gain, one lost on the real waveform a cos
 
 | change | guesses lost on unknown signals | guesses lost on real ones | names gained |
 |---|---|---|---|
-| the spacing needs a prefix that can have made it; `requires_strict` | 5250 MHz, +24 dB: 300 (258 `~LTE-LAA_5GHz` on signals of no standard and 24 on 5G too wide for the record; 18 `~LTE-LAA_NR-U` on 802.11ax). @@UNKSUM@@ | 24 (5G_Downlink of 17 to 20 MHz) at 5250 MHz. 0 of 870 T-PRIME emissions, 0 of 1,404 LTE emissions at 2593 MHz (751 right guesses, all kept), 0 of 240 of RFChallenge at 2440 and 2600 MHz, 0 of 200 of POWDER at 2685 MHz (39 LTE verified before and after); 1 of 4,893 tracks of 48 recorded looks (section 8) | - |
+| the spacing needs a prefix that can have made it; `requires_strict` | 5250 MHz, +24 dB: 300 (258 `~LTE-LAA_5GHz` on signals of no standard and 24 on 5G too wide for the record; 18 `~LTE-LAA_NR-U` on 802.11ax); 2593 MHz, +24 dB: 488 `~cellular_TDD_2500` | 24 (5G_Downlink of 17 to 20 MHz) at 5250 MHz, 26 of 242 (5G_Downlink) at 2593 MHz. 0 of 870 T-PRIME emissions, 0 of 1,404 LTE emissions at 2593 MHz (751 right guesses, all kept), 0 of 240 of RFChallenge at 2440 and 2600 MHz, 0 of 200 of POWDER at 2685 MHz (39 LTE verified before and after); 1 of 4,893 tracks of 48 recorded looks (section 8) | - |
 | `grid: preferred` | none (no label changes) | none | 106 LoRa frames at 915.0, 10 at 914.9 MHz |
-| the leakage rule | 12 on x410, 16 on the scene, none of them right | 0 of 155 recorded boxes | - |
+| the leakage rule | 12 on x410, 16 on the scene at 5250 and 8 at 2593 MHz, none of them right | 0 of 155 recorded boxes | - |
 | texts | none | none | - |
 
 ## 2. A guess at LTE-LAA where there is none
@@ -63,6 +64,9 @@ Measured, the scene at 5250 MHz, +24 dB, all 3,594 emissions, true boxes (82 min
 
 802.11ax keeps its 30 right guesses and 42 verified. The four unknown classes are left without a name in 970 of 1,224 emissions (79.2 %), before 718 (58.7 %).
 **A cost by the letter of the expectations: 24 guesses `LTE-LAA_NR-U` on 5G_Downlink bursts of 17 to 20 MHz counted as right.** They rested on the 33.3 us repeat, not on a prefix; the same tracks named 18 bursts of 802.11ax so.
+
+**The same scene at 2593 MHz, +24 dB, whole**, because `cell_2500_tdd` lists 15 and 30 kHz too and 5G is at home there: 488 unknown emissions lose `~cellular_TDD_2500` (390 ZC, 24 each of BPSK, QPSK and 16QAM, 12 OFDM, 12 802.11ax, 2 FM), and `/LTE_15kHz` stands on 54 boxes instead of 1,788 (none of them is LTE).
+**The cost: 26 of 242 guesses on 5G_Downlink are lost** (216 stay; 22 of the 26 had read `/LTE_15kHz`, so the kind was wrong). These are tracks of 20 MHz whose content repeats. Nothing was verified there before or after.
 
 **The other records of the burst of 2026-12-27.** The scene's stage-1 measurements were stored once (`s1dumpw.py`, @@NWIN@@ of its 25 windows) and scored at other centres. `cv2x_pc5`, `dsrc_80211p`, `wifi_halow`, `sirius_xm_repeater`, `public_safety_4940`, `glonass_l1`, `galileo_e1`: @@OTHERS@@
 
