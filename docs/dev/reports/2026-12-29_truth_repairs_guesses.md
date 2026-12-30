@@ -19,11 +19,11 @@ The correlation at the useful symbol length is the share of the signal that the 
 
 | signal | height of the peak at the record's spacing | a prefix gives |
 |---|---|---|
-| LTE and NR of the synthetic set, @@NLTE@@ captures | 0.047 to 0.067 | 0.066 (4.7 us of 71.4) |
+| LTE and NR of the synthetic set, 42 captures | 0.047 to 0.066 | 0.066 (4.7 us of 71.4) |
 | the scene's OFDM, measured by itself, 5298 and 5322 MHz | 0.207 and 0.210 | 0.066: here the prefix is a fifth of the symbol |
 | the scene's tracks that read `~LTE-LAA_NR-U_5GHz` (30 kHz) | 0.58 to 0.76, and as high at 15, 10 and 7.5 kHz | 0.066: a content that repeats every 33.3 us, no prefix at all |
 
-Asking the strongest peak alone would have been wrong. Under real LTE with few resource blocks the strongest peak is often the shape of the band (300 to 900 kHz: 1 capture in 3 of the narrow uplinks, 88 of 114 tracks of the LTE scene, 10 of 13 of POWDER), and under real Wi-Fi of T-PRIME it is
+Asking the strongest peak alone would have been wrong. Under real LTE with few resource blocks the strongest peak is often the shape of the band (300 to 900 kHz: 4 captures of the narrow uplinks, 88 of 114 tracks of the LTE scene, 10 of 13 of POWDER), and under real Wi-Fi of T-PRIME it is
 the interval at which a frame is sent again (556 and 581 Hz, 52 tracks). In both the second or third peak is the right one.
 
 **Repair in the comparison** (`stage1_lut/descriptor_score.py`, `t_ofdm`, `cp_ceiling`): a peak at a spacing of the record agrees only where a cyclic prefix can have made it: it may be `CP_MARGIN` = 2 times as high as the record's longest prefix gives (preambles repeat their symbols too). Above that it
@@ -93,7 +93,7 @@ The rule named a narrow box on the tuned frequency with a steady line in the ave
 (0.022 to 0.029 of it here; NB-IoT 0.008 to 0.018), and a box that fills the recording has nothing before or after it, which was read as "no step in power".
 **Repair** (`pipeline/artefacts.py`, `explains`):
 - the line holds at least `CENTRE_SHARE` = 0.05 of the box, in the average or during the box (recorded leakage: 0.116 at least);
-- a box whose power steps up by `CENTRE_ON_DB` = 10 dB is a burst (recorded leakage: 9.2 dB at most), unless a line holds 0.4 of it; and by `CENTRE_LINE_ON_DB` = 20 dB even then, unless the box begins the recording. The three recorded boxes above 10 dB (15 to 26) begin at 0.0 s and are 99 % one
+- a box whose power steps up by `CENTRE_ON_DB` = 10 dB is a burst (recorded leakage: 9.2 dB at most), unless a line holds 0.4 of it; and by `CENTRE_LINE_ON_DB` = 20 dB even then, unless the box begins the recording. The four recorded boxes above 10 dB (15 to 26) begin at 0.0 s and are 95 to 99 % one
   line, the receiver settling: they keep the name. The scene at 5250 MHz had eight such boxes at each level, FM without speech and two pieces of BPSK and QPSK, 31 to 68 dB above the time around them;
 - a box without a time outside it is not taken for steady, neither here nor for the phase noise's skirt (the 802.15.4 emission).
 
@@ -133,7 +133,18 @@ Measured:
 
 ## 6. Pinned cells that move (not edited)
 
-@@PINS@@
+**Synthetic set, stage 1.** 272 of the 300 captures, the measurements stored once on the old code and decided with the old and the new: no label, no list of records asked and no score moves, but one score nobody reads (`lora_us915` 0.011 -> 0.079 in one RFID capture, still not asked). **So stage 1 moves no pinned
+cell of these.** The other 28 captures reach 960-1400 or 225-400 MHz and were not opened (`left_out.json`: DME, 1030 / 1090 MHz, UAT, L-band radar, 315 MHz remotes, one VHF television); no record of those bands states a subcarrier spacing except `atsc3_tv`, whose three captures elsewhere do not move, and none is
+changed here, so nothing is expected to move. The reviewer's whole run will say.
+
+| table | capture | row | column | old | new | why |
+|---|---|---|---|---|---|---|
+| `lut_synth_regions_ladder.csv` | `synth_drone_link_ofdm+wifi_ofdm_5mhz_01_c2411.229M_r10M_snr18` and `..._02_c2444.568M_r50M_snr20` | 0 | `box_labels` | `confirmed:Drone_control_video_OFDM/5MHz:7` | `confirmed:WiFi_OFDM_5MHz:7` | frames that pass, no maker's address (@@SYNRUN@@) |
+| the same, and `lut_synthetic_rows_ladder.csv` | the same two | 0 | `estimate` | `Drone_control_video_OFDM/5MHz` | unchanged here; `WiFi_OFDM_5MHz` with the patch of section 5 | the track's own text |
+| `real_regions_ladder.csv` | `n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1` | 21, 28, 29, 35, 53, 61, 65, 68, 72, 77 | `decode_attempts` | ... | ends `;lora_us915:candidate` more | asked off the raster |
+| the same | the same | 29 | `in_band` | `ism900_fhss_beacon_a:confirmed` | `ism900_fhss_beacon_a:confirmed;lora_us915:confirmed` | a LoRa packet elsewhere in this wide band, found on its own channel before |
+
+@@REALPINS@@
 
 ## 7. How to repeat
 
