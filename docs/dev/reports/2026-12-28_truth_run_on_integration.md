@@ -1,7 +1,7 @@
 # The truth run on the integrated tree: the open data sets of this machine as test sets
 
 Branch `integ-truth-2026-12-28`. 99 waveform ids. NumPy engine only. Not pushed; no file under `nacw/` changed. Expectations were committed before the first run: [`truth_expectations.md`](../truth_expectations.md), second edition.
-State of this text: 2026-12-29. **What was still running when it was last changed is named in section 8.**
+State of this text: 2026-12-29. What the device still owes is named in section 8.
 
 ## 1. Are the open data sets used as test sets, and do classifier and demodulators work on them?
 
@@ -29,7 +29,7 @@ Yes: nine sets with known content, one command (`tools/truth_run_all.sh`), a pin
 **What this says.**
 - **A name at verified or confirmed can be trusted.** With the true boxes none was shown to be false. **With a detector's boxes one id gives names that are probably false**: the RFID reader on bursts of ambient meters (defect 5). Of the names given with true boxes, 20 are not in the truth files: 18 are 802.11b (14 of them with a frame whose 32-bit check passes, 4 by the signature alone, at 10^-8), and 2 are frames with a DJI address and a passing check in files of other DJI aircraft.
 - **The verifiers and demodulators work where they are asked.** The largest losses are the pipeline's: it does not ask (802.11n and ax at 2.4 GHz, LoRa behind other devices of its band), or drops the answer (short LTE bursts).
-- **Against phase 22T little has changed.** 96,996 of 98,524 boxes on 1,858 common presentations have the same label and level. What changed: 802.11ax on the composed scene is verified and no longer confirmed (as intended: a repeated frame counts once), and **282 unknown signals at 5.25-5.35 GHz have a new wrong best guess,
+- **Against phase 22T little has changed.** 100,590 of 102,118 boxes on 1,859 common presentations have the same label and level. What changed: 802.11ax on the composed scene is verified and no longer confirmed (as intended: a repeated frame counts once), and **282 unknown signals at 5.25-5.35 GHz have a new wrong best guess,
   `~LTE-LAA_5GHz`** (section 7, 1). No new id gives a false name at verified or confirmed, and none repairs a loss 22T found.
 
 The four numbers of phase 22T, on the presentations that both runs have:
@@ -39,8 +39,8 @@ The four numbers of phase 22T, on the presentations that both runs have:
 | confirmed labels right, by the letter of the truth | 159 of 167, 95.2 % (91.1 to 98.7) | 146 of 154, 94.8 % (90.4 to 98.0) |
 | verified labels right | 371 of 388, 95.6 % (90.3 to 99.2) | 384 of 401, 95.8 % (90.5 to 99.3) |
 | known waveforms found | 395 of 801, 49.3 % (36.0 to 66.5) | the same |
-| unknown signals left without a name | 6,576 of 8,584, 76.6 % (66.6 to 100) | **6,324 of 8,584, 73.7 %** (63.8 to 100) |
-| best guesses right | 1,593 of 17,759, 9.0 % | 1,593 of 18,041, 8.8 % |
+| unknown signals left without a name | 6,920 of 9,808, 70.5 % (58.8 to 100) | **6,668 of 9,808, 68.0 %** (51.9 to 100) |
+| best guesses right | 1,835 of 20,925, 8.8 % | 1,835 of 21,207, 8.6 % |
 
 Wrong by the letter in both columns: 11 beacons (8 confirmed, 3 verified) and 14 RFID names (defect 5). 22T's headline has other shares because it also holds the scene with a detector's boxes, which needs the device.
 Intervals are 95 %, over recordings.
@@ -127,17 +127,17 @@ themselves).
 | scene | truth | 2440.0 | OFDM | 288 | - | - | - | 212 | - | - | - | - | 76 | 0 |
 | scene | truth | 2440.0 | QPSK | 720 | - | - | - | 518 | - | - | - | - | 202 | 0 |
 | scene | truth | 2440.0 | ZC | 1872 | - | - | - | 1482 | - | - | - | - | 390 | 0 |
-| scene | truth | 2593.0 | 16QAM | 720 | - | - | - | 407 | - | - | - | - | 313 | 0 |
-| scene | truth | 2593.0 | 5G_Downlink | 528 | - | - | 264 | 264 | - | - | - | - | - | 0 |
-| scene | truth | 2593.0 | 802_11ax | 192 | - | - | - | 136 | - | - | - | - | 56 | 0 |
-| scene | truth | 2593.0 | BPSK | 720 | - | - | - | 405 | - | - | - | - | 315 | 0 |
-| scene | truth | 2593.0 | Bluetooth | 168 | - | - | - | 56 | - | - | - | - | 112 | 0 |
-| scene | truth | 2593.0 | Broadband_FM | 60 | - | - | - | 39 | - | - | - | - | 21 | 0 |
-| scene | truth | 2593.0 | METADATA | 1872 | - | - | - | - | - | - | - | - | 1872 | 0 |
-| scene | truth | 2593.0 | Narrowband_FM | 48 | - | - | - | 36 | - | - | - | - | 12 | 0 |
-| scene | truth | 2593.0 | OFDM | 288 | - | - | - | 158 | - | - | - | - | 130 | 0 |
-| scene | truth | 2593.0 | QPSK | 720 | - | - | - | 408 | - | - | - | - | 312 | 0 |
-| scene | truth | 2593.0 | ZC | 1872 | - | - | - | 1872 | - | - | - | - | - | 0 |
+| scene | truth | 2593.0 | 16QAM | 1080 | - | - | - | 519 | - | - | - | - | 561 | 0 |
+| scene | truth | 2593.0 | 5G_Downlink | 792 | - | - | 506 | 286 | - | - | - | - | - | 0 |
+| scene | truth | 2593.0 | 802_11ax | 288 | - | - | - | 138 | - | - | - | - | 150 | 0 |
+| scene | truth | 2593.0 | BPSK | 1080 | - | - | - | 516 | - | - | - | - | 564 | 0 |
+| scene | truth | 2593.0 | Bluetooth | 252 | - | - | - | 84 | - | - | - | - | 168 | 0 |
+| scene | truth | 2593.0 | Broadband_FM | 90 | - | - | - | 53 | - | - | - | - | 37 | 0 |
+| scene | truth | 2593.0 | METADATA | 2808 | - | - | - | - | - | - | - | - | 2808 | 0 |
+| scene | truth | 2593.0 | Narrowband_FM | 72 | - | - | - | 54 | - | - | - | - | 18 | 0 |
+| scene | truth | 2593.0 | OFDM | 432 | - | - | - | 168 | - | - | - | - | 264 | 0 |
+| scene | truth | 2593.0 | QPSK | 1080 | - | - | - | 519 | - | - | - | - | 561 | 0 |
+| scene | truth | 2593.0 | ZC | 2808 | - | - | - | 1872 | - | - | - | - | 936 | 0 |
 | scene | truth | 5250.0 | 16QAM | 720 | - | - | - | 576 | - | - | - | - | 144 | 0 |
 | scene | truth | 5250.0 | 5G_Downlink | 528 | - | - | 24 | 392 | - | - | - | - | 112 | 0 |
 | scene | truth | 5250.0 | 802_11ax | 192 | - | 42 | 30 | 102 | - | - | - | - | 18 | 0 |
@@ -232,7 +232,7 @@ Ten frames of each class at 10, 25 and 61.44 MSps, in four bands: 480 presentati
 
 | | defect | now | measured by |
 |---|---|---|---|
-| 1 | best guesses taken from the track or the band | **still there, one more source** | unknown signals with a name: 5250 MHz 2 of 1,224 at +14 dB and 506 at +24 dB (254 in 22T; the other 252 are the new LAA guess); 2440 MHz 296 and 384; 2593 MHz 411 at +4 dB and 659 at +14 dB; 2000 MHz 2. None verified |
+| 1 | best guesses taken from the track or the band | **still there, one more source** | unknown signals with a name: 5250 MHz 2 of 1,224 at +14 dB and 506 at +24 dB (254 in 22T; the other 252 are the new LAA guess); 2440 MHz 296 and 384; 2593 MHz 411 at +4 dB, 659 at +14 dB and 880 at +24 dB; 2000 MHz 2. None verified |
 | 2 | LTE that is not always on is dropped | **still there** | 0 of 432 bursts of 20 ms at +11 dB and more (144 at each of three frequencies); stage 2 asked directly verifies 142 of the 144, as in 22T |
 | 3 | ids the band's record does not ask for | Wi-Fi **still there**; LoRa **changed: mostly the presentation's fault** | 802.11ax and n: 0 of 200 single files, `wifi_he_80211ax` asked in 0 of 810 tracks, although 157 of 220 ax emissions verify when asked directly. LoRa: 252 of the 273 frames that verify directly are found on a channel, 156 between two channels |
 | 4 | a signal at the tuned frequency becomes the receiver's leakage | **still there** | 9 of 9 surrogate meters, 2 of 7 NB-IoT, 1 of 9 802.15.4 say `~DC_spur_LO_leakage`, with true boxes |
@@ -281,8 +281,8 @@ Ten frames of each class at 10, 25 and 61.44 MSps, in four bands: 480 presentati
 - **Engine.** NumPy only. 22T ran the LTE scenes on the device; the labels are the same.
 - Denominators: by the second edition of the expectations. Scoring 22T's stored runs with either edition gives the same four numbers except the best guesses (8.3 and 8.5 %).
 - `T-PRIME` is used at its corrected clock, `POWDER` LTE at 7.68 MSps, as 22T found them to be.
-- **Still running on NumPy, state of 2026-12-29, 19:35**: one run, the composed scene at 2593 MHz, +24 dB. It is not in any number above.
-- **Owed on the device**: the detector's boxes on DroneDetect_V2, T-PRIME, LTE, the rest of x410 (52 chunks) and the scene; the scene's other SNRs.
+- **All NumPy runs are finished** (2026-12-29, 20:01).
+- **Owed on the device**, running since that evening and in no number here: the detector's boxes on DroneDetect_V2, T-PRIME, LTE, the rest of x410 (52 chunks) and the scene; the scene's other SNRs.
 - **Noise**: three seconds of x410's cleared noise with the detector's boxes: 194 boxes, 3 `~ISM_900MHz_device`, none verified.
 - **Not measured**: the detector's own share of the misses on every set with true boxes; the live loop. Thorough mode is handed back (2026-12-29) and not merged; it has not been measured on these sets. A rate of names on noise from more than three seconds.
 
