@@ -1,0 +1,110 @@
+# Truth repairs, part G: guesses that were wrong, a question that was not asked, words that said too much
+
+Branch `integ-truthfix-g-2026-12-29`, from `303e502` (the integrated tree of 99 ids plus the truth harness). NumPy engine only; what the device owes is in the last section. Findings: [the truth run](2026-12-28_truth_run_on_integration.md).
+Scripts and raw tables: `<scratchpad>/truthfix_g/`. "Before" is the truth run's own stored output, scored again with the same tools.
+
+## 1. Results
+
+@@RESULTS@@
+
+A guess lost on an unknown signal is a gain, one lost on the real waveform a cost:
+
+@@LOSSES@@
+
+## 2. A guess at LTE-LAA where there is none
+
+**Why the subcarrier spacing counted as agreeing. The truth run's reading was half right.** The two tracks list 400 Hz because the strongest peak of the correlation is shown. That peak is a repeat: the scene's OFDM bursts send one frame of 2.5 ms again and again
+(400 Hz; every class of the scene is such a loop). `t_ofdm` looks at the three strongest peaks, and the third is at 15 kHz: **the subcarriers of this signal are 15 kHz apart**, as LTE's are. What does not fit is the cyclic prefix.
+The correlation at the useful symbol length is the share of the signal that the prefix repeats, cp / (Tu + cp):
+
+| signal | height of the peak at the record's spacing | a prefix gives |
+|---|---|---|
+| LTE and NR of the synthetic set, @@NLTE@@ captures | 0.047 to 0.067 | 0.066 (4.7 us of 71.4) |
+| the scene's OFDM, measured by itself, 5298 and 5322 MHz | 0.207 and 0.210 | 0.066: here the prefix is a fifth of the symbol |
+| the scene's tracks that read `~LTE-LAA_NR-U_5GHz` (30 kHz) | 0.58 to 0.76, and as high at 15, 10 and 7.5 kHz | 0.066: a content that repeats every 33.3 us, no prefix at all |
+
+Asking the strongest peak alone would have been wrong. Under real LTE with few resource blocks the strongest peak is often the shape of the band (300 to 900 kHz: 1 capture in 3 of the narrow uplinks, 88 of 114 tracks of the LTE scene, 10 of 13 of POWDER), and under real Wi-Fi of T-PRIME it is
+the interval at which a frame is sent again (556 and 581 Hz, 52 tracks). In both the second or third peak is the right one.
+
+**Repair in the comparison** (`stage1_lut/descriptor_score.py`, `t_ofdm`, `cp_ceiling`): a peak at a spacing of the record agrees only where a cyclic prefix can have made it: it may be `CP_MARGIN` = 2 times as high as the record's longest prefix gives (preambles repeat their symbols too). Above that it
+speaks against the record like any other wrong spacing (membership 0.25). This holds for every record that states a spacing, 27 of them; the ceilings: 0.13 to 0.16 (LTE, NR), 0.25 (30 kHz where the record also lists the 15 kHz prefix), 0.35 (satellite radio's repeaters), 0.4 (802.11ax, the half clock,
+802.11ah), 0.26 to 0.75 (ATSC 3.0), 1.0 at 312.5 kHz (Wi-Fi: no limit, because the record lists the 3.2 us prefix of 802.11ax, and short frames are mostly preamble). A record without a stated prefix has no ceiling.
+
+**Repair in the record.** `lte_laa_b46` asks for `requires: [channels, bandwidth, burst]`, but a verified spacing (weight 3) stood in for all three: the tracks are 20.7 MHz wide (the record: 17 to 20), 3 MHz off the channel, with bursts of 17 ms (10 at most). `wifi_5g` has the same waiver; it is
+tier A, and its two spacings are Wi-Fi's own in this band. 15 kHz is not LAA's own: OcuSync's 18 MHz link at 5.8 GHz has it too, with the same prefix and the same bursts (in the synthetic set one of three such captures ties with an LAA record at stage 1). New field `requires_strict: true`, set on this record
+only: what `requires` names is needed whatever else agrees. A second descriptor was not asked for: the 1 ms interval between subframes is not seen in the synthetic LAA captures (`pri` contradicts, 10 ms), so it would cost the guess on the waveform itself.
+Either repair alone takes the 282 guesses away. `laa_5g` (frozen, 5150-5250 and 5725-5850 MHz) would deserve the field as well: listed, not changed.
+
+@@SCENE@@
+
+**The other records of the burst of 2026-12-27.** The scene's stage-1 measurements were stored once (`s1dumpw.py`, @@NWIN@@ of its 25 windows) and scored at other centres. `cv2x_pc5`, `dsrc_80211p`, `wifi_halow`, `sirius_xm_repeater`, `public_safety_4940`, `glonass_l1`, `galileo_e1`: @@OTHERS@@
+
+@@UNK@@
+
+837 MHz stands for 900 MHz: the scene is 246 MHz wide and must stay under 960 MHz, so 902-928 MHz sees its upper part only. Not looked at: 4.9 GHz, 5.9 GHz (`cv2x_pc5`, half of `dsrc_80211p`), 2.3 GHz and L band, which the brief did not list; the ids the burst added to old records have no record of their own to guess with.
+
+**What stays.** Most wrong guesses on this scene are not the new record's: `~WiFi_5GHz` on @@WIFIWRONG@@ emissions that are not Wi-Fi, as in phase 22T. They come from two tracks 50 and 98 MHz wide that hold every class, 802.11ax among them: the spacing contradicts (0.29, 0.59), burst, duty and class agree, and
+each box takes the track's guess (defect 1, `pipeline/boxes.py`). A veto in stage 1 by the contradicted spacing would clear them and take the 30 right guesses at 802.11ax with them, and Wi-Fi whose frames repeat; it was not made.
+
+## 3. LoRa off the LoRaWAN raster
+
+At 915.0 MHz the raster **and** the list of 500 kHz channels each took a factor 0.15, so 0.89 became 0.02 (0.0225 of it, not 0.15 as read in the truth run). **Repair**: a record may say `grid: preferred` (documented in `_index.yaml`; only `lora_us915` does). Off its plan such a record keeps
+the confidence it had, but not less than 0.2 when it would have passed 0.2 on the plan (`decide.asked_at`, `ASK_MIN`): the later stages ask it **last**, after every record that scored better, so no other waveform loses its try. Stage 1 still does not label it: `requires: [raster, ...]` holds. No other record's score can move.
+
+@@LORA@@
+
+**Records that would deserve the same mark** (not changed). Their verifiers follow the carrier from the box (`centre_rule = "box"`, no channel list of their own), so the plan is not needed to find them, and off it the record falls to 0.13 and is not asked:
+
+| record | waveforms that need no channel | what off-plan use there is |
+|---|---|---|
+| `lmr_800_trunked` | P25 (3 ids), DMR, NXDN, analogue FM, MDC 1200, Motorola and EDACS control | 12.5 kHz raster; 6.25 kHz offsets of narrow channels |
+| `frs_gmrs` | analogue FM, MDC 1200 | repeater inputs, radios off frequency |
+| `murs_151` | P25, analogue FM, MDC 1200 | five channels only; anything beside them |
+| `amateur_2m` | P25, DMR, APRS, System Fusion, D-STAR, 9600 packet, analogue FM | 5 kHz raster: hardly off it |
+| `paging_929` | POCSAG, FLEX | 25 kHz raster |
+| `ism900_fhss_beacon_a` | the beacon (searches the whole band) | a hopper whose grid was measured on one site |
+
+Not on the list: `wifi_2g4`, `wifi_5g`, `wifi_6e`, `bluetooth_classic`, `bluetooth_le`, `wifi_halow`, `dsrc_80211p`, `public_safety_4940`, `laa_5g`, `lte_laa_b46`. Their rule is "box" too, but their `centres()` go to the standard's own channels, so an emission off the plan would not be found; what they lose off the
+raster are boxes that cover a channel in part.
+
+## 4. A signal on the tuned frequency
+
+The rule named a narrow box on the tuned frequency with a steady line in the average. The surrogate meters send one keyed pattern again and again: their spectrum is some 15 steady lines 4 to 7 kHz apart, and one lies 1 kHz from the centre. Two faults: the line was not asked how much of the box it holds
+(0.022 to 0.029 of it here; NB-IoT 0.008 to 0.018), and a box that fills the recording has nothing before or after it, which was read as "no step in power".
+**Repair** (`pipeline/artefacts.py`, `explains`):
+- the line holds at least `CENTRE_SHARE` = 0.05 of the box, in the average or during the box (recorded leakage: 0.116 at least);
+- a box whose power steps up by `CENTRE_ON_DB` = 10 dB is a burst, unless a line holds 0.4 of it (recorded leakage: 9.2 dB at most; the three boxes above that begin at 0.0 s, are 99 % one line and are the receiver settling: they keep the name);
+- a box without a time outside it is not taken for steady, neither here nor for the phase noise's skirt (the 802.15.4 emission).
+
+@@X410@@
+
+**The cost on recorded looks: none of the boxes that had the name lost it.** Of all stored looks of both radios that reach none of the three bands out of bounds, 21 have boxes so labelled (19 of the N320, 2 of the X410). Their 181 boxes were measured again with the old and the new rule: the old one names 155 today
+(the rest were stored by older code), the new one the same 155. The X410 gives one box only.
+
+## 5. Label text
+
+New field `shown_as: {waveform: {variant: text}}` of a record (`core/library.shown_as`), read by `_label_for`:
+- `wifi_ofdm_5mhz` reads `WiFi_OFDM_5MHz`; with a maker's address in a frame that passes, `Drone_control_video_OFDM/DJI_5MHz` as before.
+- Verified 802.11n, ac, ax and be name their format (`~WiFi_5GHz/HE_ax`), in the records of 2.4, 5 and 6 GHz that list them. These four share the rule by which equal signalling fields count once, and each verifier rests on the format's own signalling field. Where stage 1 had read "OFDM" from the non-HT part, the format replaces it.
+- The other ids whose confirmations came down on 2026-12-28 lose nothing: the radiosondes name their maker from verified up already (`names_variant`), `iridium`, `gps_l1_ca`, `dsrc_80211p`, `public_safety_4940` and `wifi_halow_80211ah` are alone on their records, `zwave_lr_912` and `itron_ert` share one with other formats and
+  read as the band's device at verified (`names_variant` is stage 3's to set: part V).
+
+@@TEXT@@
+
+**Not complete: the track's own text.** `lut_boxes.csv` and the annotations of boxes are right; the `estimate` column of `lut_regions.csv`, boxes an emitter labels, the tight boxes made from emitters and the live loop still put record and variant together themselves (`cascade.ladder_steps`, `Emitter.label` and `Emitter.row`,
+`tighten._of_emitter`), files that are not this package's. The change is one call in each; `<scratchpad>/truthfix_g/shown_as_elsewhere.patch` has it (7 lines). @@PATCH@@
+
+## 6. Pinned cells that move (not edited)
+
+@@PINS@@
+
+## 7. How to repeat
+
+- Truth runs: `python -m tools.truth_run run <set> --fc <Hz> --work <scratch> --cpu`, then `score`, `tools.truth_score card` and `compare`.
+- Stage 1 alone: `s1dump.py`, `s1dumpw.py` (stored measurements), `s1score.py` (the decision with the tree in `PYTHONPATH`), `cmp.py` (what moved), `unk.py` (the scene at another centre), `pk.py` (peaks at a record's spacing).
+- Leakage: `looks2.py` (which stored looks have such boxes), `dcboxes.py` (measured again), `cen.py` (x410).
+- Tests: `tests/test_truth_repairs.py`, `tests/test_artefacts.py` (`test_an_emission_on_the_tuned_frequency_is_not_the_leakage`: its three cases fail on the old rule).
+
+## 8. Not done, not known
+
+@@OPEN@@
