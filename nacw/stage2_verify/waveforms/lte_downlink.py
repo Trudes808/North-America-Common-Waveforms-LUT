@@ -100,6 +100,8 @@ LEGACY_PEAK = 0.08             # the legacy single-window threshold on the norma
 MIN_BURST_S = 0.011            # two half-frames and a symbol, as min_duration_s: a shorter stretch holds no repetition
 MAX_BURSTS = 6                 # stretches of a track searched beside the first record (file mode)
 FOUND_TERM = (5.0, 0.1)        # a half-frame's PSS was there: its term of the fold (unit exponential under noise) is at least this, and this share of the largest
+BESIDE_HALVES = 2              # a cell whose PSS was there in so many half-frames at a time the track is off is on beside the track: an always-on carrier, not the track's bursts
+BESIDE_GUARD_S = 0.005         # ... a half-frame farther than this from the track's own time (a box may be drawn that much short of what it holds)
 MAX_CELLS = 4                  # verified cells kept per carrier (strongest PSS first)
 CENTRE_RULE = "grid:100e3"     # the 100 kHz raster around the box centre, widened by the detector resolution
 PSS_BINS = np.concatenate([np.arange(-31, 0), np.arange(1, 32)])
@@ -708,20 +710,38 @@ def frame_starts(res: dict) -> list[int]:
     return [p - off for k, p in enumerate(res["pss_pos"]) if (k + res["sf0_parity"]) % 2 == 0]
 
 
-def found_span(res: dict, fs: float, n: int) -> tuple[float, float]:
-    """(start, end) in seconds of the stretch the cell was found in: from the SSS before the first half-frame whose PSS was there to the end of the last such PSS. The terms of the
-    fold are the correlation powers at the cell's offset over the CFAR mean; `stat` is their sum over the half-frames folded. The whole record when no term stands out."""
+def found_halves(res: dict) -> np.ndarray:
+    """The half-frames whose PSS was there (FOUND_TERM), as indices into res["pss_pos"]. The terms of the fold are the correlation powers at the cell's offset over the CFAR mean;
+    `stat` is their sum over the half-frames folded."""
     c2 = np.asarray(res.get("pss_c2", ()), dtype=float)
     K = min(int(res.get("half_frames", len(c2))), len(c2))
     total = float(c2[:K].sum())
     if total <= 0:
-        return 0.0, n / fs
+        return np.zeros(0, dtype=int)
     term = c2 * float(res["stat"]) / total
-    hit = np.flatnonzero(term >= max(FOUND_TERM[0], FOUND_TERM[1] * float(term.max())))
+    return np.flatnonzero(term >= max(FOUND_TERM[0], FOUND_TERM[1] * float(term.max())))
+
+
+def found_span(res: dict, fs: float, n: int) -> tuple[float, float]:
+    """(start, end) in seconds of the stretch the cell was found in: from the SSS before the first half-frame whose PSS was there to the end of the last such PSS (found_halves).
+    The whole record when no term stands out."""
+    hit = found_halves(res)
     if not len(hit):
         return 0.0, n / fs
     before = SSS_LAG[res.get("duplex", "FDD")] + LTE_CP
     return max(res["pss_pos"][int(hit[0])] - before, 0) / fs, min(res["pss_pos"][int(hit[-1])] + LTE_N, n) / fs
+
+
+def found_beside(r, em) -> int:
+    """Half-frames of a verified record whose PSS was there at a time the track is off (em.meta["spans"], BESIDE_GUARD_S away from it). BESIDE_HALVES of them, and the cell is on
+    beside the track's own time: a box drawn over an always-on carrier (another burst on top of it, a fade) is not the carrier switching on, and what is found in it names nothing."""
+    res, fe = r.handoff.get("_search"), r.handoff.get("_front_end")
+    spans = (em.meta or {}).get("spans") if getattr(em, "meta", None) else None
+    if res is None or fe is None or not r.events or not spans:
+        return 0
+    start = r.events[0].t0 - found_span(res, fe.fs, len(fe.x))[0]                                # where the record begins in the source
+    at = [start + res["pss_pos"][int(h)] / fe.fs for h in found_halves(res)]
+    return sum(1 for t in at if not any(a - BESIDE_GUARD_S <= t <= b + BESIDE_GUARD_S for a, b in spans))
 
 
 def burst_windows(em, looked_s: float = MAX_RECORD_S) -> list[tuple[float, float]] | None:
@@ -823,6 +843,9 @@ class LteDownlinkVerifier(Verifier):
         """`looks` (emissions, candidates -> results, one record each) on the first record of every emission and on the bursts of its track (burst_windows). Of a track of bursts: the first that verified, with the events of all that did, each paying log10(records); bound_events takes the best."""
         first = looks(ems, cands)
         wins = [burst_windows(em) for em in ems]
+        for i, r in enumerate(first):                       # found while the track is off: the carrier is always on, and the track's boxes are not its bursts (as before bursts were looked at)
+            if wins[i] is not None and r.verified and found_beside(r, ems[i]) >= BESIDE_HALVES:
+                wins[i] = None
         subs = [(i, w) for i, ws in enumerate(wins) for w in ws or ()]
         more = [] if not subs else looks([dataclasses.replace(ems[i], t0=a, t1=b, meta={**ems[i].meta, "burst": (a, b)}) for i, (a, b) in subs], [cands[i] for i, _ in subs])
         out = list(first)

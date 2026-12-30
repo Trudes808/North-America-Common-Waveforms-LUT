@@ -340,6 +340,17 @@ def test_an_always_on_carrier_is_looked_at_once():
     assert v.log10_pfa == _seen(x, {})[1].log10_pfa and s2.burst_windows(_seen(x, meta)[0]) is None
 
 
+def test_a_box_over_a_carrier_that_is_always_on_is_not_its_burst():
+    """A box of 20 ms drawn over a carrier that is on all the time (another burst on top of it): the cell is found while the track is off, so the box owns nothing of it."""
+    x = _burst(0.3, 0.0, 0.3)
+    for at in (0.03, 0.15):
+        own, meta = _track([(at, at + 0.02)], 0.3)
+        _, v = _seen(x, meta)
+        assert v.verified and "records" not in v.search and len(v.events) == 1, (at, v.search, len(v.events))
+        e = v.events[0]
+        assert e.t1 - e.t0 > 0.08 and e.f_hi - e.f_lo == pytest.approx(1.08e6) and not own.owns(e), (at, e.t0, e.t1, e.f_hi - e.f_lo)
+
+
 def test_bursts_with_too_few_half_frames_do_not_verify():
     for on in (0.005, 0.009):
         x = _burst(on, 0.15, 0.3, snr=30.0)
