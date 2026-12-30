@@ -22,7 +22,7 @@ A guess lost on an unknown signal is a gain, one lost on the real waveform a cos
 
 | change | guesses lost on unknown signals | guesses lost on real ones | names gained |
 |---|---|---|---|
-| the spacing needs a prefix that can have made it; `requires_strict` | 5250 MHz, +24 dB: 300 (258 `~LTE-LAA_5GHz` on signals of no standard and 24 on 5G too wide for the record; 18 `~LTE-LAA_NR-U` on 802.11ax). @@UNKSUM@@ | 24 (5G_Downlink of 17 to 20 MHz) at 5250 MHz. 0 of 870 T-PRIME emissions, @@LTECOST@@ | - |
+| the spacing needs a prefix that can have made it; `requires_strict` | 5250 MHz, +24 dB: 300 (258 `~LTE-LAA_5GHz` on signals of no standard and 24 on 5G too wide for the record; 18 `~LTE-LAA_NR-U` on 802.11ax). @@UNKSUM@@ | 24 (5G_Downlink of 17 to 20 MHz) at 5250 MHz. 0 of 870 T-PRIME emissions, 0 of 1,404 LTE emissions at 2593 MHz (751 right guesses, all kept), 0 of 240 of RFChallenge at 2440 and 2600 MHz, 0 of 200 of POWDER at 2685 MHz (39 LTE verified before and after) | - |
 | `grid: preferred` | none (no label changes) | none | 106 LoRa frames at 915.0, 10 at 914.9 MHz |
 | the leakage rule | 12 on x410, 16 on the scene, none of them right | 0 of 155 recorded boxes | - |
 | texts | none | none | - |
@@ -171,4 +171,13 @@ changed here, so nothing is expected to move. The reviewer's whole run will say.
 
 ## 8. Not done, not known
 
-@@OPEN@@
+- **The device.** Nothing here ran on it. `<scratchpad>/truthfix_g/gpu_owed.sh` (parts `tests truth scene looks synth`) runs the changed rules' tests, items 2 to 4 on their sets, the scene at 5250 MHz, six recorded looks and the synthetic set, each step waiting for the device. The new code is host arithmetic on
+  numbers both engines already gave; `at_start` is a flag, not a measured number.
+- **x410 whole**: 40 of 88 recordings with true boxes, 0 with the detector's.
+- **An emission on the tuned frequency that steps up by less than 10 dB** and has a line in the average, or by less than 15 dB and is mostly one line, still reads as leakage: recorded leakage flickers by up to 9 dB. No data set here has such a signal.
+- **A carrier without modulation that fills the recording at the tuned frequency** cannot be told from leakage by this rule and is still called so.
+- **OcuSync's 18 MHz link on a Wi-Fi channel of 5.8 GHz** agrees with everything `lte_laa_b46` asks for; stage 1 guesses LAA until the drone's verifier answers (it does, in the synthetic set). Of the synthetic LAA captures one of three has a guess, before and after; no LAA from the air is on this machine.
+- **The ceiling of 2** was set on synthetic LTE and NR, the scene, T-PRIME and the LTE scene. @@LOOKS@@
+- **LoRa**: whether the 10 more questions a second of 900 MHz delay the live loop was not measured; its loop asks from the same scores.
+- **Track text, emitters, tight boxes and the live loop** keep the old words until the patch of section 5 is taken.
+- The 28 synthetic captures out of bounds, and any stored look that reaches those bands (14 of the wide ones), were not opened.
