@@ -1,0 +1,114 @@
+# What the open data sets showed, part V: evidence in stages 2 and 3 (2026-12-29)
+
+Branch `integ-truthfix-v-2026-12-29`, from `integ-truth-2026-12-28` `303e502`. NumPy engine only: nothing here ran on the device (owed: `<scratchpad>/truthfix_v/gpu_owed.sh`). Not pushed. "Before" is `303e502`.
+
+## 1. Results
+
+| item | before | after | what it cost elsewhere |
+|---|---|---|---|
+| 1. RFID reader on x410's meters | 32 boxes verified, thought false | **the names are right**: a reader is on the air beside the meters. Verifier not changed; 32 boxes, 1,578 of 1,578 boxes of the five pieces with the same label | nothing |
+| 2. Bluetooth BR/EDR confirmed by bit errors, composed scene, stages alone, +4 dB | 15 confirmed and 8 verified of 36 | **0 confirmed**, 22 verified (14 confirmed ones are verified, one is a best guess). +14 and +24 dB: 30 of 36 verified, none confirmed, as before | test transmitter: 8 dB 16 / 15 of 30 verified / confirmed -> 10 / 8; 9 dB 27 / 27 -> 26 / 26; from 10 dB on equal. Two recordings: every box keeps its label |
+@@LTE@@
+| 4a. POWDER 802.11a, 10 of 40 not verified | cause unknown | the ten are one site's, received at about 2 dB; the verifier needs 3. No fault of the library | - |
+| 4b. T-PRIME "802.11n" | 0 of 220 as `wifi_ht_80211n` | the files hold 802.11ac frames: `wifi_vht_80211ac` verifies 167 of 220. The set's label is wrong; the truth run now expects and asks both | - |
+
+## 2. The RFID reader (defect 5)
+
+**Found: a reader.** The recordings called ambient meters hold, in seven of nine pieces of one second, a transmitter that no meter is. Every one of the 50 channels of 500 kHz was searched over each whole piece (not only the detector's boxes); printed were counts and times, never what a command says.
+
+| measured | value | what a meter sends |
+|---|---|---|
+| carrier | on without a break for up to 0.39 s, on 902.75 + 0.5 k MHz, then on another such channel | bursts of 6 to 45 ms (the library's meter ids) |
+| commands (delimiter, Tari, RTcal, symbols of two lengths) | 1,595, **every one a command of the standard by code and length**; none is left over | none |
+| symbol lengths | Tari 19.5 to 21 us, RTcal 2.92 to 3.04 Tari, TRcal 1.41 to 1.44 RTcal, the same in all seven pieces | - |
+| Queries | 83, and the CRC-5 holds in **83 of 83**; one content a piece | - |
+| QueryRep and QueryAdjust | 1,423 on channels where a Query was read, and **1,423 name the session that Query opened** (two bits; by chance a quarter would) | - |
+| order | an inventory round every 36 ms: a Query, 11 QueryReps, 5 QueryAdjusts | - |
+
+The verifier rests on one Query and its check: 10^-6.0 a box (10^-5.1 for one). That is a bound on one box. The structure around it is what settles that the name is right: short commands have no check, and the verifier does not count them, but 1,595 of 1,595 cannot be chance.
+So the brief's second outcome: **the verifier stays as it is.** Asked by itself on the 32 boxes, with a cut made here that is not the pipeline's, 26 verify; in the other 6 the Query is not found in that cut.
+
+*Why the truth run called it false*: the set's metadata names the meters only, and the detector's boxes on the reader had no true emission. `tools/truth_score.py`, `KNOWN`, now says so. The floor's count stays (32 names are still not in the truth file).
+
+*The negatives asked for*: 11 waveforms of 902-928 MHz (`itron_ert`, `itron_idm`, `neptune_r900`, Gridstream, SUN FSK, Z-Wave, Z-Wave LR, the hopping beacon, LoRa, ExpressLRS, HaLow), 140 draws each from 0 to 40 dB: 0 of 1,540 verify and **no command at all is read in any**.
+Those not yet in the fast negative set are there now. Sensitivity of the reader's test transmitter (not changed): 0 of 20 at 10 dB, 1 at 12, 20 of 20 at 15 dB and above.
+
+To repeat: `python -m tools.truth_run run x410 --boxes detector --select x410_smart_meter --work <scratch> --cpu` (needs the detector's masks).
+
+## 3. Bluetooth BR/EDR (defect 7)
+
+**Cause, as the truth run read it.** Two packets of one LAP counted as different when 8 of the 54 bits after the trailer differed. Those bits are the header's 18, sent three times, and noise reaches 8. Among copies of one packet from the test transmitter 16 % of the pairs did at 10 dB (1,553 of 9,776), 0.6 % at 12 dB.
+
+**Repair** (`stage2_verify/waveforms/bluetooth_classic.py`, `distinct_packets`; stage 3 uses the same). The headers are compared as their repetition code reads them:
+- a header tells packets apart only when at most 6 of its 18 triples disagree within themselves (random bits do that with 10^-3.6);
+- a second packet is one whose header says the opposite in at least 4 triples that are unanimous in both. For a copy at bit error rate p that is C(18,4) (2 p^3)^4: 10^-7.3 a pair at p = 0.1, 10^-10.9 at 0.05;
+- a packet without a header, or with a worse one, cannot be shown to be another one and adds nothing beside others (before, an ID packet or a cut-off copy counted as a second one).
+
+Two more ways a copy counted, closed in stage 3: equal headers a multiple of 64 slots apart agree on the UAP whatever they are (now one vote), and their payload CRC is one check.
+
+**Measured.** 71,728 pairs of copies at 8 to 15 dB: not one has even a single opposite unanimous triple (four are needed). Two different headers of one link differ in fewer than 4 of 18 triples in 0.6 % of pairs: that is what the rule costs a clean signal.
+
+**The bound after it.** Unchanged in form: C(N,k) prod p_i / 2^(24(k-1)) over k different packets. What it now rests on: a chance match of a sync word that comes back in every copy is one, unless two of the copies carry clean and opposite headers. For another transmitter that repeats a word and changes what follows, each frame gets a clean header by chance with 10^-3.6, on top of the chance match itself.
+
+`ALONE` in `tests/test_degenerate_words.py` no longer names the id; it is in `REPEATED` and passes. New tests: copies at 10, 12 and 25 dB, 6 and 64 slots apart, never confirm; four packets of one link, and of each of two links, do.
+
+**The same pattern elsewhere** (a copy made distinct by an error):
+
+| where | state |
+|---|---|
+| SUN FSK, Z-Wave, Gridstream, R900 **verifiers**: "frames of different content" compared the raw bits, which no check has passed | **repaired**, the same few lines: `core.events.alike`, two frames of one length are one content when at most a fifth of their bits differ. One frame verifies by itself in all four, so levels did not rest on it; the bound did (it grew by a factor h or p for every noisy copy). Two frames of a sender that differ in a counter only now count once too |
+| `iridium` (symbols of a burst), `sensor_telemetry_433` (its FSK frames) verifiers | the same form, **not repaired**: Iridium's hash is also what stage 3 counts by, and its broadcast bursts share long beginnings. `itron_idm`: raw bits too, but its bound is capped at one packet's |
+| Bluetooth LE data, hopping beacon | safe: an error changes the CRC start value the packet implies, so it does not agree |
+| Wi-Fi SIG fields (CRC-4, CRC-8) | an error passes the check one time in 16 (256); the tries it takes are subtracted and outweigh it |
+| ids that count frames whose CRC passed | safe: a flipped bit fails the check. Bits outside the check were `itron_ert`'s case, repaired on 2026-12-28 |
+
+## 4. LTE that is on for 20 ms (defect 2)
+
+**The cause has four parts; the truth run named the first.**
+1. The event covered the whole analysed record. *Now* it runs from the SSS before the first half-frame whose PSS was there to the end of the last such PSS (`found_span`). A half-frame counts as there when its term of the fold is at least 5 (a unit exponential under noise) and a tenth of the largest.
+2. **The verifier never looked at the bursts.** It analyses the first 0.1 s of a recording, and the scene's bursts begin at 0.15 s. *Now*, when the track (its own time, `Emission.meta["spans"]`, which the uplink verifiers read already) fills less than half of that record, its longest stretches of 11 ms or more are searched as well, six at most.
+3. A box takes a name only from events that cover 0.3 of its width, and the PSS is 1.08 MHz wide: a carrier of 5 MHz or more could not be named. A continuous carrier takes the name of its track instead. *Now* the event of a burst is as wide as **the cell's own reference signals** are found (`core/lte/crs_width.py`): their values follow from the identity and timing just verified, and each part of the spectrum between two standard bandwidths, on both sides, has to show them at 10^-5. Of 29 bursts of 20 ms that verified, at -4, +1, +11 and +31 dB, 28 gave the true width and one the central six blocks; with a wrong identity always six.
+4. Left as it is: bursts whose centre is not on LTE's 100 kHz raster. That is the presentation's doing: at 2593, 2155 and 2000 MHz 6 of the 18 carriers of each recording fall between the raster's points (asked directly at those frequencies they do not verify either). **So 12 of 18 is the most that can be found there**, not 18.
+
+Continuous carriers (a track on for half of the first 0.1 s or more) take the same path as before, with one record and the same bound.
+
+**The bound for a burst.** The fold's bound is unchanged: over K half-frames, the largest term dropped. 20 ms hold K = 3; the two smaller terms have to sum to 30, and a term is some 100 at most, so a burst has far less to spare than a record of 0.1 s, but at +11 dB it reads 10^-26 to 10^-73. Every event pays log10(records searched), at most 0.85. A burst of 10 ms can verify when padding gives it K = 2 (two occurrences 5 ms apart, one of them dropped); shorter ones never. Where the bound fails 10^-4 the burst stays a best guess.
+*False alarms on short records*: 19,200 draws of 12, 20 and 40 ms (noise and all sources of the audit, the returning ones among them): 0 verified. The PSS fold alone passed 10^-4 in 175 of them, all signals that repeat after 5 ms or a divisor; the SSS condition (z >= 6) refused every one, the largest z was 5.1. As the report on dependent samples says, for such a signal the printed bound is not right and the SSS is what holds.
+
+@@LTE2@@
+
+**The other verifiers that state a window.** Each was given a signal that is on for a fifth of the record (3 draws at 30 dB):
+
+| id | window | on for a fifth of it |
+|---|---|---|
+| `lte_downlink`, `lte_m` (which takes over its event) | first 0.1 s; now where the PSS is | verified and owned |
+| `nbiot` | whole frames of the first second | verified, **not owned**: the same loss. Left: an anchor carrier is never off |
+| `meteor_m_lrpt` | the whole cut | verified, **not owned**. Left: a pass lasts minutes |
+| `fm_broadcast` | the cut; its RDS events are placed | verified, owned in 2 of 3 |
+| `hd_radio_fm` | 1.5 s at most | verified in 1 of 3, not owned. Left: a station is never off |
+| `vor`, `ils_localizer`, `noaa_weather_radio`, `sirius_xm`, `sirius_xm_terrestrial` | 0.25 to 4 s from the start | not verified on such a record: nothing to own. Never off |
+| `analog_video_fpv`, `iem_ifb_fm_stereo` | the cut | not verified either. These **can** be switched on during a recording; to find them the search would have to go where the track is, as for LTE. Not done |
+| `wireless_mic_uhf` | the cut | no draw verified even alone at this SNR definition: nothing shown |
+| `gps_l1_ca`, `galileo_e1_os`, `glonass_l1of` | the cut | not run (satellites are never off) |
+
+## 5. Two causes (item 4)
+
+**POWDER, 802.11a at 5 MSps.** The ten recordings that do not verify are all those of one of the four sites, on both days. They hold the same frames every 5.44 ms (the training field's repetition shows it), but the band lies only 4 dB above the noise at its edges, an SNR of about 2 dB; the other thirty are at 8 to 19 dB. Noise added to two good recordings: 110 of 110 frames found at 5 dB, about 40 at 3 dB, 0 and 5 at 2 dB. The front end finds no frame because its test of the short training field needs a correlation of 0.67, 3 dB. A limit of sensitivity, not a fault; not changed.
+
+**T-PRIME, 802.11n.** All single-transmitter files hold one frame whose preamble is 802.11ac's: `wifi_vht_80211ac` verifies 91 of 100 of them and 76 of the 120 in overlapping pairs (10^-4.8 each: the CRC-8, tail and reserved bits of VHT-SIG-A hold); `wifi_ht_80211n` verifies none of the 220. The 9 single files that do not verify are of one room, recorded at two thirds of the others' rate, narrower than the channel; there all fields read the same and only the last tail bit is wrong.
+**At fault: the set's label**, and with it the truth run's expectation. `tools/truth_expect.py` takes both ids as right and `direct` asks both. No verifier was changed. In 2.4 GHz file mode asks neither (defect 3).
+
+## 6. Suites and pinned tables
+
+@@SUITES@@
+
+**Cells that move in the large pinned tables** (not edited). `real_regions_ladder.csv`, 2.4 GHz narrow capture (2419-2431 MHz), column `decode_summary` only, tracks 16, 24, 46, 71, 91, 109, 331 (Bluetooth BR/EDR): the count of distinct packets falls by one or the sum of bits changes, because a copy or a packet with a poor header is not counted; label, level and `integrity_bits` stand. No other capture of that table was run here.
+@@PINS@@
+
+## 7. Not done, not known
+
+- Nothing ran on the device. The new device path (bursts through `verify_many`) has a test that is skipped here.
+- The time-division looks at 2500 MHz (100 MSps) and every other wideband LTE look but the ones in section 4: not run. They are where LTE is on and off in a real recording; `gpu_owed.sh`, part `looks`.
+- `GENESYS_CBRS` was not run: its recordings last 6.7 ms, below the 11 ms any LTE search needs, and the band's record asks for 5G only.
+- Whether copies raise the figure of the 37 ids left in `ALONE` was not looked at.
+- LTE below +6 dB: the stages find some bursts when asked, the pipeline none, because stage 1 does not name them. Not a verifier's matter.
