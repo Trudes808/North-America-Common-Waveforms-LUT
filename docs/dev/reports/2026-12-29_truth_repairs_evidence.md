@@ -8,7 +8,7 @@ Branch `integ-truthfix-v-2026-12-29`, from `integ-truth-2026-12-28` `303e502`. N
 |---|---|---|---|
 | 1. RFID reader on x410's meters | 32 boxes verified, thought false | **the names are right**: a reader is on the air beside the meters. Verifier not changed; 32 boxes, 1,578 of 1,578 boxes of the five pieces with the same label | nothing |
 | 2. Bluetooth BR/EDR confirmed by bit errors, composed scene, stages alone, +4 dB | 15 confirmed and 8 verified of 36 | **0 confirmed**, 22 verified (14 confirmed ones are verified, one is a best guess). +14 and +24 dB: 30 of 36 verified, none confirmed, as before | test transmitter: 8 dB 16 / 15 of 30 verified / confirmed -> 10 / 8; 9 dB 27 / 27 -> 26 / 26; from 10 dB on 30 / 30, both. Cut to 40 ms (one to four packets): 10 dB 26 / 19 -> 25 / 17, 11 dB 28 / 24 -> 27 / 23, from 12 dB equal. Two recordings: every box keeps its label |
-@@LTE@@
+| 3. LTE bursts of 20 ms at +11 dB and more, through the pipeline (whole runs: 13 recordings, three frequencies) | 0 of 432 verified | **150 of 432**: 77 of 144 at 2593 MHz, 29 at 2155, 44 at 2000. Of the 156 on LTE's raster in tracks the pipeline asked, 147. At +6 dB 8 of 54, below none | no wrong name: every box verified in the 39 runs is LTE (161). POWDER 39 of 40 as before, all 161 boxes equal. A stored 700 MHz look: all 213 boxes and every compared cell equal |
 | 4a. POWDER 802.11a, 10 of 40 not verified | cause unknown | the ten are one site's, received at about 2 dB; the verifier needs 3. No fault of the library | - |
 | 4b. T-PRIME "802.11n" | 0 of 220 as `wifi_ht_80211n` | the files hold 802.11ac frames: `wifi_vht_80211ac` verifies 167 of 220. The set's label is wrong; the truth run now expects and asks both | - |
 
@@ -69,14 +69,23 @@ Two more ways a copy counted, closed in stage 3: equal headers a multiple of 64 
 2. **The verifier never looked at the bursts.** It analyses the first 0.1 s of a recording, and the scene's bursts begin at 0.15 s. *Now*, when the track (its own time, `Emission.meta["spans"]`, which the uplink verifiers read already) fills less than half of that record, its longest stretches of 11 ms or more are searched as well, six at most.
 3. A box takes a name only from events that cover 0.3 of its width, and the PSS is 1.08 MHz wide: a carrier of 5 MHz or more could not be named. A continuous carrier takes the name of its track instead. *Now* the event of a burst is as wide as **the cell's own reference signals** are found (`core/lte/crs_width.py`): their values follow from the identity and timing just verified, and each part of the spectrum between two standard bandwidths, on both sides, has to show them at 10^-5. Of 29 bursts of 20 ms that verified, at -4, +1, +11 and +31 dB, 28 gave the true width and one the central six blocks; with a wrong identity always six.
 4. Left as it is: bursts whose centre is not on LTE's 100 kHz raster, or not in the band's downlink. Both are the presentation's doing: every recording is 200 MHz wide and moved as a whole, so carriers fall between the raster's points and
-   outside the band. **What can be found** (centre within 10 kHz of the raster, carrier inside the band) is 88 of 144 bursts at 2593 MHz, 32 at 2155 MHz and 24 at 2000 MHz, not 144; the truth run's 142 of 144 moved each burst onto a channel of its own.
+   outside the band. The truth run's 142 of 144 moved each burst onto a channel of its own; here:
+
+   | bursts of 20 ms, +11 dB and more | on the raster, asked: verified | on the raster, not asked: verified | off the raster |
+   |---|---|---|---|
+   | 2593 MHz | 74 of 80 | 3 of 8 | 0 of 56 |
+   | 2155 MHz | 29 of 30 | 0 of 58 | 0 of 56 |
+   | 2000 MHz | 44 of 46 | 0 of 42 | 0 of 56 |
+
+   (*asked*: the track's list of tries names `lte_downlink`; on the raster: centre within 10 kHz of a multiple of 100 kHz.) What is not asked is outside the band's downlink or scored too low by stage 1: not this package's files.
 
 Continuous carriers (a track on for half of the first 0.1 s or more) take the same path as before, with one record and the same bound.
 
 **The bound for a burst.** The fold's bound is unchanged: over K half-frames, the largest term dropped. 20 ms hold K = 3; the two smaller terms have to sum to 30, and a term is some 100 at most, so a burst has far less to spare than a record of 0.1 s, but at +11 dB it reads 10^-26 to 10^-73. Every event pays log10(records searched), at most 0.85. A burst of 10 ms can verify when padding gives it K = 2 (two occurrences 5 ms apart, one of them dropped); shorter ones never. Where the bound fails 10^-4 the burst stays a best guess.
 *False alarms on short records*: 19,200 draws of 12, 20 and 40 ms (noise and all sources of the audit, the returning ones among them): 0 verified. The PSS fold alone passed 10^-4 in 175 of them, all signals that repeat after 5 ms or a divisor; the SSS condition (z >= 6) refused every one, the largest z was 5.5. As the report on dependent samples says, for such a signal the printed bound is not right and the SSS is what holds.
 
-@@LTE2@@
+**Measured.** `python -m tools.truth_run run scene_lte --fc 2593e6 --work <scratch> --cpu` (and 2155e6, 2000e6), all 13 recordings each. Four bursts of 10 ms verify as well (LTE too). Beside the verified ones, boxes of the same tracks that were `signal` or the bare band now carry the guess `/LTE`.
+Recordings where LTE is always on: POWDER (whole set) and the 700 MHz look give the same boxes, 39 of 40 and 213 of 213. **No box of that look gains the label**, none loses it. It holds no burst, so a real recording of LTE that is on and off has not been tested here (section 7).
 
 **The other verifiers that state a window.** Each was given a signal that is on for a fifth of the record (3 draws at 30 dB):
 
