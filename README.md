@@ -92,7 +92,9 @@ ls out/annotated/                                                               
 .venv/bin/nacw check-annotations out/annotated                                  # keeps to the schema? how many unknown, soft, hard?
 ```
 
-@TIME@
+How long: sixteen recordings of 0.5 to 1 s at 12.5 to 200 MSps take 8 minutes on a GPU, 6 with `--quick`; on a CPU alone a crowded band takes many minutes a second of recording.
+`--quick --attempt-decode` stops at the first answers (the waveforms the look-up proposes for each box, and the search for stations, cells and channels), and
+`--time-budget 300` asks nothing further once 300 s have gone into a recording and lists what was left.
 
 The input is not changed. Put `out/annotated/my_look.sigmf-meta` beside the samples under the recording's name to open both in a SigMF viewer, or use `--in-place`
 to have the labels written into the input. In each annotation `core:label` is the name, `nacw:label_type` says `unknown`, `soft` or `hard`, `nacw:basis` where the label comes
