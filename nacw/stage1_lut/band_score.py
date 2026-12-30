@@ -161,6 +161,7 @@ class Match:
     evidence: list
     requires_ok: bool
     eligible: bool | None = None        # could this record be labelled alone (set by decide)
+    free: float | None = None           # a record with `grid: preferred`, off its raster: the confidence it would have on it (decide.asked_at)
 
     @property
     def label(self) -> str:
@@ -199,6 +200,7 @@ def score_entry(t: Track, e: dict) -> Match | None:
     verified: set = set()
     conf = 1.0
     merged_n = 0
+    grid = 1.0                          # what the raster and the channel list took from the confidence
     pilots = [f for tag, f in t.iq.get("pilots", []) if tag == e["id"]] if e.get("pilot_grids") else []
     # ---- 1. band gate -----------------------------------------------------------------------
     if e.get("relative_to_capture_center"):
@@ -387,7 +389,7 @@ def score_entry(t: Track, e: dict) -> Match | None:
                 verified.add("raster")
                 ev.append(f"on the {spacing / 1e3:g} kHz raster ({d / 1e3:.1f} kHz off)")
             else:
-                conf *= _gauss(d - tol, 2 * tol, 0.15)
+                grid *= _gauss(d - tol, 2 * tol, 0.15)
                 ev.append(f"off raster by {d / 1e3:.1f} kHz")
     if chans:
         chans_arr = np.asarray(chans, dtype=float)
@@ -402,13 +404,14 @@ def score_entry(t: Track, e: dict) -> Match | None:
                     grid_checked = True
                 ev.append(f"channel {chans_arr[j] / 1e6:.4g} MHz ({d / 1e3:.1f} kHz off)")
             elif not ("raster" in verified):
-                conf *= _gauss(d - tol, 2 * tol, 0.15)
+                grid *= _gauss(d - tol, 2 * tol, 0.15)
                 ev.append(f"nearest channel {chans_arr[j] / 1e6:.4g} MHz is {d / 1e3:.0f} kHz away")
     if "raster" in verified and "channels" not in verified and chans:
         # LoRa-style: raster OR channel list satisfies the grid requirement
         verified.add("channels")
     if "channels" in verified and ras and "raster" not in verified:
         verified.add("raster")
+    conf *= grid
     # ---- 6. spectral shape (IQ) -----------------------------------------------------------------------
     sig = e.get("iq_signature", "any")
     if pilots:
@@ -444,7 +447,7 @@ def score_entry(t: Track, e: dict) -> Match | None:
     if e.get("tier") == "B":
         conf *= 0.97
     req_ok = all(r in verified for r in e.get("requires", []))
-    return Match(e, conf, verified, ev, req_ok)
+    return Match(e, conf, verified, ev, req_ok, free=conf / grid if grid < 1.0 and e.get("grid") == "preferred" else None)
 
 
 THRESH = {"A": 0.75, "B": 0.85}

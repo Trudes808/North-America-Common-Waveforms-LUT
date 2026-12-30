@@ -666,6 +666,7 @@ class LteDownlink(Demodulator):
         """_demod, remembered per recording for a verifier result the LTE verifier's memo handed out
         (ver.handoff["_memo"]): LTE-M decodes the MIB of the cell lte_downlink just decoded, on the same emission."""
         from ...core.lte import rows as R
+        em = s2.look_of(em, ver)
         if R.device_engine() and self._batch_row(em, ver) is not None:     # phase 8F2: the one-emission case of the batch
             return R.guarded_many(self, "demod_many", 1, lambda: self._demod_many_device([em], [ver]),
                                   lambda i: self.demod(em, ver))[0]
@@ -698,6 +699,7 @@ class LteDownlink(Demodulator):
 
     def _demod_many_device(self, ems, vers):
         t_start = time.time()
+        ems = [s2.look_of(em, ver) for em, ver in zip(ems, vers)]
         out: list = [None] * len(ems)
         keys: dict = {}
         jobs, plan, rows = [], {}, []

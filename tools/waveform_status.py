@@ -244,10 +244,21 @@ def labels_md(entries: list[dict], top: dict) -> list[str]:
            f"What `core:label` can be made of ([`ANNOTATIONS.md`](ANNOTATIONS.md) has the rules). A label is `signal`, `{ESTIMATE_PREFIX}NAME`, `NAME` (confirmed), or a tie "
            f"`{ESTIMATE_PREFIX}A{ALTERNATIVES_SEP}B` (stage 1: at most {MAX_ALTERNATIVES} names). NAME is the label of a look-up record, alone or with a suffix `/variant`: "
            "one of the record's variants below (stage 1), or what the demodulator read (its `variant`: a mode, a rate, a maker), which is not listed here. "
+           "A record may keep a text of its own for a waveform (`shown_as`): those that are not NAME with a suffix have a row too. "
            "The waveform's id is in `nacw:waveform`, not in the label. The last column is the best level a waveform of the record can give; "
            "a record without waveforms is a best guess and never more.", "",
            "| Name | Record | Variants of stage 1 | Waveforms, and those looked for beside them | Best level |", "|---|---|---|---|---|"]
-    for name in sorted(names, key=str.lower):
+    own = defaultdict(dict)                                      # a record's own text for one of its waveforms (`shown_as`), where it is not the record's name with a variant
+    for e in entries:
+        for w, texts in (e.get("shown_as") or {}).items():
+            for text in texts.values():
+                if not text.startswith(e["label"] + "/"):
+                    own[text].setdefault(e["id"], []).append(w)
+    for name in sorted([*names, *own], key=str.lower):
+        if name in own:
+            ws = list(dict.fromkeys(w for v in own[name].values() for w in v))
+            out.append(f"| `{name}` | {ticks(own[name])} |  | {ticks(ws)} | {SAID[max(top[w][0] for w in ws).name.lower()]} |")
+            continue
         es = names[name]
         ws = list(dict.fromkeys(w for e in es for w in e.get("waveforms") or ()))
         co = [w for w in dict.fromkeys(w for e in es for w in [*(e.get("coexist") or ()), *(e.get("coexist_rare") or ())]) if w not in ws]

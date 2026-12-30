@@ -81,8 +81,8 @@ def related(by_id: dict, truth: dict, entry_id: str) -> bool:
 
 def score(out: Path, report: Path) -> list[dict]:
     """One row per synthetic capture: the track that overlaps the emission most, its label and SDW next to the truth.
-    Status: exact (the truth's label), parent (parent / child entry), tie (an unresolved tie that names the truth or its
-    parent / child), signal, none (no track), wrong (another label, or a tie without the truth)."""
+    Status: exact (the truth's label, or the text the truth's record keeps for the waveform that was sent: `shown_as`), parent (parent / child entry), tie (an unresolved tie that
+    names the truth or its parent / child), signal, none (no track), wrong (another label, or a tie without the truth)."""
     lib = load_library()
     by_id = entry_by_id(lib)
     truths = {}
@@ -106,6 +106,8 @@ def score(out: Path, report: Path) -> list[dict]:
         r = best[1] if best else None
         e = by_id[t["entry"]]
         want = "~" + e["label"]
+        sent = (t.get("params") or {}).get("waveform") if isinstance(t.get("params"), dict) else None
+        shown = {"~" + x.split("/")[0] for x in ((e.get("shown_as") or {}).get(sent) or {}).values()}       # the record's own text for what was sent (a 5 MHz 802.11 signal of the drone link's record reads as Wi-Fi)
         got = r["estimate"] if r else "no track"
         base = got.split("/")[0]
         base = base if base.startswith("~") or base in ("signal", "no track") else "~" + base     # CONFIRMED labels are bare
@@ -113,7 +115,7 @@ def score(out: Path, report: Path) -> list[dict]:
         if alts:
             status = "tie" if any("~" + a["label"].split("/")[0] == want or related(by_id, e, a["entry"]) for a in alts) else "wrong"
         else:
-            status = "exact" if base == want else ("parent" if (r and r.get("entry") and related(by_id, e, r["entry"])) else ("signal" if got == "signal" else ("none" if not r else "wrong")))
+            status = "exact" if base == want or (base in shown and r and r.get("entry") == t["entry"]) else ("parent" if (r and r.get("entry") and related(by_id, e, r["entry"])) else ("signal" if got == "signal" else ("none" if not r else "wrong")))
         results.append({"capture": stem, "entry": t["entry"], "label": want, "snr_db": round(t["snr_db"], 1), "rate_hz": t["rate_hz"], "bw_hz": t["bw_hz"], "n_bursts": t["n_bursts"],
                         "estimate": got, "status": status, "level": r.get("level", "") if r else "", "confidence": r["confidence"] if r else "", "v1_confidence": r["v1_confidence"] if r else "",
                         "descriptor_factor": r["descriptor_factor"] if r else "", "verified": r["verified"] if r else "", "contradictions": r["contradictions"] if r else "",

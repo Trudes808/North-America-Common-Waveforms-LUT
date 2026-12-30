@@ -51,7 +51,7 @@ from ..core.tracks import Track, build_tracks, comb_pass
 from ..core.types import Candidate, Classification, Emission, Evidence, Level, Payload
 from ..stage1_lut.band_score import Match, iq_features, pilot_grids_from_manifest
 from ..stage1_lut.decide import Match2, decide_v2
-from ..core.library import DESCRIPTOR_WEIGHTS, descriptor_fields
+from ..core.library import DESCRIPTOR_WEIGHTS, descriptor_fields, shown_as
 from ..stage1_lut.descriptor_score import WEAK_FIELDS, FieldResult, combine
 from ..stage1_lut.measure import measure_band
 from ..stage1_lut.measure_batch import extract_backend, measure_all
@@ -361,7 +361,7 @@ def ladder_steps(t: Track, s: dict, best, matches: list, capiq, max_protocols: i
         m.decode = d
     if d is not None and d.variant:
         m.variant, m.variant_evidence = d.variant, d.evidence
-    cl.label, cl.entry_id, cl.variant, cl.waveform_id = m.label, e["id"], m.variant, pr
+    cl.label, cl.entry_id, cl.variant, cl.waveform_id = shown_as(e, pr, m.variant), e["id"], m.variant, pr
     cl.level, cl.confidence = level, conf
     cl.evidence = why
     if v is not None:

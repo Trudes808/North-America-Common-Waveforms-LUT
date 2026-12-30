@@ -149,7 +149,18 @@ def t_symbol_rate(d: dict, s: dict) -> FieldResult:
     return r
 
 
+CP_MARGIN = 2.0         # a peak at the useful symbol length may be this many times what the record's longest cyclic prefix gives (preambles repeat their symbols too)
+
+
+def cp_ceiling(scs: float, cps: list) -> float:
+    """How high the correlation at the useful symbol length 1 / scs can be for a record with the cyclic prefixes `cps` (s): the prefix is all that repeats after that time, and it
+    is cp / (Tu + cp) of the signal (LTE 0.07, Wi-Fi 0.2), less with noise. Higher, and something else repeats: a longer prefix than the record's, or the content itself."""
+    return CP_MARGIN * max((c * scs / (1.0 + c * scs) for c in cps), default=math.inf)
+
+
 def t_ofdm(d: dict, s: dict) -> FieldResult:
+    """The strongest peaks of the correlation against the record's subcarrier spacings. Not the strongest alone: under a real carrier a frame sent again and again repeats at a
+    longer lag, and the band's shape gives peaks at shorter ones. So a peak at a spacing of the record agrees, whichever of the three it is, if a cyclic prefix can have made it."""
     r = FieldResult("ofdm", 0)
     o = s.get("ofdm", {})
     scs_list = [float(x) for x in d.get("ofdm", {}).get("scs_hz", [])]
@@ -158,19 +169,22 @@ def t_ofdm(d: dict, s: dict) -> FieldResult:
     peaks = o.get("peaks", [])
     measured = bool(peaks) and peaks[0].get("ratio", 0) >= 6 and peaks[0].get("excess", 0) >= 0.02
     if measured:
-        best = None
+        best, other = None, None
+        cps = [float(x) for x in d.get("ofdm", {}).get("cp_s", [])]
         for pk in peaks[:3]:
             if pk.get("ratio", 0) < 4:
                 continue
             for scs in scs_list:
                 err = abs(pk["scs_hz"] - scs) / scs
                 mem = _gauss(err, 0.03)
+                if mem >= 0.6 and pk.get("height", 0.0) > cp_ceiling(scs, cps):
+                    other = (pk, scs)
+                    continue
                 if best is None or mem > best[0]:
                     best = (mem, pk, scs)
         if best and best[0] >= 0.6:
             mem, pk, scs = best
             ev = f"OFDM Tu {pk['tu_s'] * 1e6:.2f} us = {pk['scs_hz'] / 1e3:.4g} kHz subcarriers (library {scs / 1e3:g} kHz)"
-            cps = [float(x) for x in d.get("ofdm", {}).get("cp_s", [])]
             if o.get("cp_s") and cps:
                 cp_mem = max(_gauss(abs(o["cp_s"] - c) / c, 0.3) for c in cps)
                 ev += f", CP {o['cp_s'] * 1e6:.2f} us" + ("" if cp_mem >= 0.4 else f" (library {', '.join(f'{c * 1e6:.2f}' for c in cps)} us)")
@@ -181,6 +195,11 @@ def t_ofdm(d: dict, s: dict) -> FieldResult:
             r.evidence = ev
             return r
         r.membership = 0.25
+        if other:
+            pk, scs = other
+            r.evidence = (f"repeats after {pk['tu_s'] * 1e6:.2f} us (library {scs / 1e3:g} kHz) at {pk['height']:.2f} of its power: more than a cyclic prefix of "
+                          f"{', '.join(f'{c * 1e6:.2f}' for c in cps)} us gives")
+            return r
         r.evidence = f"OFDM with {peaks[0]['scs_hz'] / 1e3:.4g} kHz subcarriers, library expects {', '.join(f'{x / 1e3:g}' for x in scs_list)} kHz"
         return r
     m = s["mod"]

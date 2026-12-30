@@ -45,6 +45,7 @@ from ..core.backend import to_host, xp_of
 from ..core.blas import blas_threads
 from ..core.capture import SnippetSource
 from ..core.channelizer import CHUNK
+from ..core.library import shown_as
 from ..core.types import Emission, Level, OutOfSpan, StageRow
 from ..stage2_verify.base import VERIFY_MAX_LOG10_PFA
 from ..stage2_verify.waveforms.neptune_r900 import CHANNELS_HZ as NEPTUNE_HZ
@@ -141,14 +142,14 @@ class Emitter:
 
     @property
     def label(self) -> str:
-        return self.entry.get("label", self.waveform)
+        return shown_as(self.entry, self.waveform, self.variant).split("/")[0]
 
     @property
     def always(self) -> bool:
         return self.waveform in ALWAYS
 
     def row(self, capture: str, k: int, tracks: list) -> dict:
-        lab = self.label + (f"/{self.variant}" if self.variant else "")
+        lab = shown_as(self.entry, self.waveform, self.variant)
         inside = [t.tid for t in tracks if min(t.f_hi, self.f_hi) - max(t.f_lo, self.f_lo) >= 0.5 * min(t.bw, self.f_hi - self.f_lo)]
         return {"capture": capture, "part": f"E{k}", "waveform": self.waveform, "entry": self.entry.get("id", ""),
                 "estimate": lab if self.level == Level.CONFIRMED else "~" + lab, "level": self.level.name.lower(),

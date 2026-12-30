@@ -16,13 +16,14 @@ Sources: rtl_433 src/devices/gridstream.c (rates, sync, framing, layouts, check)
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
 from ...core.backend import on_gpu
 from ...core.dsp import fsk_packets as pk
 from ...core.dsp import fsk_rows as fr
-from ...core.events import distinct, span_event
+from ...core.events import alike, distinct, span_event
 from ...core.extent import BURST, DECODED, Extent
 from ...core.fec import gridstream as gs
 from ..base import LOG10_2, Verifier, poisson_bound
@@ -125,7 +126,7 @@ class GridstreamVerifier(fr.DeviceRows, Verifier):
     signature = (f"the 40 bits before a Gridstream frame's subtype (preamble, 0x00, 0xFF or idle line, 0x2A; <= {MAX_ERR} wrong), a published subtype, a length inside the packet and the start "
                  "and stop bits of every octet (<= 10 % wrong), 2-FSK at 9600, 19200 or 38400 bit/s")
     false_alarm = ("the weaker of (N p)^k / k! for random bits and, for another radio that sends 8N1 characters after an alternating preamble, the 24 + 6.4 header bits once and 6 / 2^8 for each "
-                   "frame's length; frames of equal content count once")
+                   "frame's length; frames of equal content, but for a fifth of their bits, count once")
     sources = ("rtl_433 src/devices/gridstream.c", "measured on received frames: docs/dev/reports, wave 3G")
     evidence_form = "events"
     extent = Extent(DECODED, 0.0, "the data rate: 99 % of the power at 9.6, 19.2 or 38.4 kbit/s", BURST, "the burst its frame lies in, preamble included")
@@ -148,7 +149,7 @@ class GridstreamVerifier(fr.DeviceRows, Verifier):
 
     def _result(self, sts, r, hits, fc):
         size = {"n": int(sum(st.windows(r, m, SYNC) for st in sts for m in st.plan.modes))}
-        events = [frame_event(r, h, fc) for h in hits]
+        events = [replace(frame_event(r, h, fc), group=k) for h, k in zip(hits, alike([bytes(bytearray(int(v) for v in h["octets"])) for h in hits]))]
         pfa = self.bound_events(events, size)
         meas = {"frames": len(hits), "windows": size["n"], "bursts": max(len(st.start[r]) for st in sts), "rates": {k: c for k in RATES if (c := sum(h["mode"] == k for h in hits))}}
         if hits:

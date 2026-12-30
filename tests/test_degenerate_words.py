@@ -802,6 +802,7 @@ def _one_word(real, b):
 # one frame of the waveform, its check right, sent again and again. Its check is one check: where one frame does not confirm, copies of it must not (a transmitter of something
 # else that repeats itself passes a check of c bits with 2^-c once, and then every time). The waveforms whose single check is short, and which do not say that copies count once.
 REPEATED = {
+    "bluetooth_classic": [("", "packet_iq", _once)],
     "dect": [("", "dect_p32_bits", _once)], "dmr": [("", "voice_burst_bits", lambda real, b: _idle(importlib.import_module(SYNTHS + "dmr").data_burst_bits, b)), ("", "data_burst_bits", _idle), ("", "cach_bits", _once)],
     "hd_radio_fm": [("", "sis_pdu", _once)],
     "itron_ert": [[("", "scm_packet", once), ("", "scmplus_packet", lambda real, b: lambda *a, **k: importlib.import_module(SYNTHS + "itron_ert").scm_packet(5, 4, 77))] for once in (_once, _once_worn)],
@@ -832,7 +833,7 @@ NO_CHECK = ("air_band_voice", "dme", "lmr_analog_nbfm", "lte_ul", "nr_ul", "ssr_
 ALONE = "one of its frames confirms by itself, or its own rule asks for different ones (docs/dev/reports/2026-12-27_burst_degenerate_words.md, section 1); whether copies raise the figure was not looked at"
 NOT_REPEATED = {
     **{w: f"no check: {why}" for w, why in CHECKLESS.items()}, **{w: "no check: verified at most" for w in NO_CHECK},
-    **{w: ALONE for w in ("acars_vhf", "ais", "aprs_ax25_1200", "atsc3_tv", "atsc_tv", "ble_beacons_trackers", "bluetooth_classic", "bluetooth_le", "bluetooth_le_data", "dstar", "eas_same_afsk", "flex",
+    **{w: ALONE for w in ("acars_vhf", "ais", "aprs_ax25_1200", "atsc3_tv", "atsc_tv", "ble_beacons_trackers", "bluetooth_le", "bluetooth_le_data", "dstar", "eas_same_afsk", "flex",
                           "fm_broadcast", "ieee802154_oqpsk", "ism900_fhss_beacon_a", "lora_us915", "lte_downlink", "lte_m", "mdc1200", "mode_s_adsb_1090", "nbiot", "noaa_weather_radio", "nr_fr1_dl", "nxdn",
                           "p25_phase1", "p25_phase1_lsm", "p25_phase2_tdma_outbound", "ssr_interrogation_1030", "uat_978", "uat_978_ground_uplink", "vdl2_136975", "wifi_80211b_dsss", "wifi_awdl_apple",
                           "wifi_direct_nan", "wifi_ofdm_80211ag", "wisun_sun_fsk_900", "ysf_c4fm", "zwave_908")},

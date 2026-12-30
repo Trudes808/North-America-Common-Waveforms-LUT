@@ -25,13 +25,14 @@ frequencies: the stage-1 record's.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
 from ...core.backend import on_gpu
 from ...core.dsp import fsk_packets as pk
 from ...core.dsp import fsk_rows as fr
-from ...core.events import span_event
+from ...core.events import alike, span_event
 from ...core.extent import BURST, DECODED, Extent
 from ..base import LOG10_2, Verifier, poisson_bound
 
@@ -154,7 +155,7 @@ class ZwaveVerifier(fr.DeviceRows, Verifier):
     signature = (f"preamble 0x55 (23 bits, <= {PRE_MAX_ERR} wrong) and start of frame 0xF0 at 9.6 (Manchester), 40 or 100 kbit/s 2-FSK, followed by a header whose length byte ends "
                  "at the end of the packet, or by the beam tag")
     false_alarm = ("the weaker of (N p)^k / k! for random bits (N windows inside the bursts x places, 10^-11.9 a window without an error and with a fitting header) and 2^-8 h^k for another packet radio "
-                   "with an alternating preamble (h = 2.0e-3: length, header type, source node); frames of equal content count once")
+                   "with an alternating preamble (h = 2.0e-3: length, header type, source node); frames of equal content, but for a fifth of their bits, count once")
     sources = ("ITU-T G.9959 (01/2015) 7.1.2, 7.1.3, 8.1.3", "baol/waving-z wavingz.h", "andersesbensen/rtl-zwave rtl_zwave.cpp")
     evidence_form = "events"
     extent = Extent(DECODED, 0.0, "the data rate: 99 % of the power at 9.6, 40 or 100 kbit/s", BURST, "the burst its frame lies in, preamble included")
@@ -182,7 +183,7 @@ class ZwaveVerifier(fr.DeviceRows, Verifier):
 
     def _result(self, st, r, hits, fc):
         n = sum(st.windows(r, m, 32) for m in st.plan.modes)
-        events = [frame_event(st, r, h, fc) for h in hits]
+        events = [replace(frame_event(st, r, h, fc), group=k) for h, k in zip(hits, alike([h["bits"] for h in hits]))]
         size = {"n": int(n)}
         pfa = self.bound_events(events, size)
         by: dict = {}
