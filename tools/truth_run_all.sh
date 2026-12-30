@@ -14,7 +14,7 @@ d() { o=$1; shift; [ -s "$W/direct/$o.done" ] && return; NACW_BACKEND=numpy CUDA
 export NACW_TRUTH_WISIG="$W/wisig"
 if [ ! -f "$W/wisig/index.json" ] && [ -d "$D/WiSig" ]; then mkdir -p "$W/wisig"; (cd "$W/wisig" && "$PY" -I "$HERE/tools/truth_wisig.py" "$D/WiSig" "$W/wisig" --files 3 --packets 40 > convert.log); fi
 if has quick; then
-  r oracle "$@"; r oracle --fc 2452e6 "$@"; r genesys "$@"; r tprime_clock "$@"; r loraiq --fc 915e6 "$@"; r loraiq "$@"; r wisig "$@"
+  r oracle "$@"; r oracle --fc 2452e6 "$@"; r genesys "$@"; r tprime_clock "$@"; r loraiq --fc 914.9e6 "$@"; r loraiq --fc 915e6 "$@"; r loraiq "$@"; r wisig "$@"
   for fc in 2440e6 915e6 5800e6 2600e6; do r rfchallenge --fc $fc "$@"; done
   r x410 "$@"; r powder --fc 2452e6 "$@"; r powder "$@"
 fi

@@ -44,7 +44,7 @@ SCOPES: dict = {
     "small": [
         ("run", "tprime_clock", None, ("RM_142_1_80211b_0010", "RM_573C_power_80211b_0_0102", "RM_142_1_80211g_0013", "RM_573C_1_80211g_0074", "RM_142_1_80211ax_0003", "RM_572C_2_80211n_0094",
                                        "pair_SR625MHZ_OVERLAP25_bg_0065", "pair_SR625MHZ_OVERLAP50_ng_0023")),
-        ("run", "loraiq", 915e6, ("loraiq_sf7_indoor_0_008", "loraiq_sf7_indoor_4_013", "loraiq_sf7_pedestrian_nlos_4_004", "loraiq_sf7_pedestrian_partial_los_2_005", "loraiq_sf10_drone_los_2_014",
+        ("run", "loraiq", 914.9e6, ("loraiq_sf7_indoor_0_008", "loraiq_sf7_indoor_4_013", "loraiq_sf7_pedestrian_nlos_4_004", "loraiq_sf7_pedestrian_partial_los_2_005", "loraiq_sf10_drone_los_2_014",
                                   "loraiq_sf10_drone_nlos_3_015", "loraiq_sf10_drone_los_4_008", "loraiq_sf7_indoor_0_000")),
         ("run", "loraiq", 862.5e6, ("loraiq_sf7_indoor_4_013", "loraiq_sf10_drone_los_4_008")),
         ("run", "oracle", 2452e6, ("oracle_14ft_00", "oracle_50ft_08")),
