@@ -5,7 +5,16 @@ The owner's decision of 2026-12-29: "make it the default with the flag instead t
 
 ## Results
 
-@RESULTS@
+`nacw classify` goes through every possibility; `--quick` is the former default, to the byte.
+
+| | |
+|---|---|
+| `--quick` against the former default | 0 files differ: options one by one, `--in-place`, four stored looks, 60 synthetic captures |
+| default against `--quick`, 300 synthetic captures | 0 wrong labels, 0 lost, 86 boxes of one capture gained; +48 % seconds on NumPy |
+| nine recorded captures | 0 lost, 56 boxes gained, all in the 100 MSps look at 2.4 GHz; +15 % |
+| callers | 42: 30 pass `--quick`, 3 follow the command, 5 run both, 1 is quick unless told otherwise, 3 only parse. No pinned cell moved |
+| the DJI downlinks at 2.4 GHz | no longer read whole where their short pieces were silent: 0 of 139 finds lost |
+| **not known yet** | the 22 looks at 491.52 MSps: seconds and memory without a cap on tracks. Device only |
 
 ## 1. The command
 
@@ -87,7 +96,21 @@ All of the gain is one capture: an OcuSync 1 downlink at 5,830.6 MHz, 86 boxes f
 
 **The recorded captures** of `tests/test_real_captures.py`:
 
-@REAL@
+| capture | boxes | quick: confirmed / verified / best guess / open | default | seconds | peak, GB |
+|---|---|---|---|---|---|
+| 88-108 MHz | 1,804 | 64 / 169 / 1064 / 507 | the same | 41 > 38 | 2.3 |
+| 726-758 MHz | 172 | 54 / 19 / 99 / 0 | the same | 111 > 120 | 3.6 |
+| 900-930 MHz | 2,111 | 5 / 0 / 2020 / 86 | the same | 124 > 169 | 3.6 |
+| 1078-1102 MHz | 888 | 0 / 0 / 90 / 798 | the same | 75 > 74 | 2.4 |
+| 499-531 MHz | 1,633 | 0 / 715 / 586 / 332 | the same | 64 > 74 | 3.6 > 3.7 |
+| 5170-5190 MHz | 410 | 24 / 0 / 47 / 339 | the same | 76 > 73 | 2.7 |
+| 825-835 MHz | 3,325 | 0 / 2 / 855 / 2468 | the same | 177 > 185 | 9.5 > **10.6** |
+| 2419-2431 MHz | 1,926 | 343 / 20 / 402 / 1161 | the same | 449 > 501 | 5.4 |
+| 2387-2487 MHz, 100 MSps | 1,969 | 929 / 74 / 722 / 244 | **937 / 122** / 707 / 203 | 692 > 846 | 6.8 > 6.7 |
+| all nine | 14,238 | | 56 more verified or confirmed, **0 lost** | 1,809 > 2,080 (+15 %) | |
+
+These have no truth of their own, so "nothing wrong" cannot be said of them, only that nothing was lost. Pins of `real_regions_ladder.csv` that would differ, quick against default on 1,932 tracks: at 2387-2487 MHz 18 estimates and 17 levels, with the columns that go with them; at 825-835 MHz `decode_attempts` of 59 tracks and at 2419-2431 MHz
+`integrity_bits` of 18 and `verified_by` of 8, with no label, level or estimate changed (no cap on tracks any more is the likely cause; not traced). Proposed tables: `<scratchpad>/default/proposed/real_regions_{quick,default}.csv`.
 
 **The looks at 491.52 MSps** (22: eleven recordings, each with two sets of boxes): not run. They are for the device; `gpu_owed.sh` runs each quick, as the default, and with quick mode's own time as budget, stops one that passes an hour or 60 GB, and prints labels, levels, seconds and memory. What a recording of thousands of tracks costs without a cap is therefore **open**.
 
@@ -110,8 +133,23 @@ On the 200 MSps look this was 878 of the comb's 1,871 s on NumPy, for nothing. `
 
 ## 6. Not done, not known
 
-@OPEN@
+- **The looks at 491.52 MSps.** This is the one place where the new default could be bad (thousands of tracks, no cap), and it has not been run. Until it has, `--quick` or `--time-budget` is the careful choice for such recordings.
+- Nothing ran on the device.
+- The truth sets were not run in the new mode; that is the truth run's next step, with `--mode default`.
+- The time budget is looked at between batches of the comb only. The ladder without a cap on tracks comes before it and is not held back by it, so on a recording of thousands of tracks a budget may not bound the run. The third series of `gpu_owed.sh` shows it.
+- At 5.8 GHz the comb still reads the DJI downlinks whole.
 
 ## 7. Suites
 
-@SUITES@
+NumPy, on `fa130c0` (`main` `8209d1e` merged; every commit after it changes this report alone):
+
+| run | result |
+|---|---|
+| fast suite, 86 min | 6,558 passed, 575 skipped (not run), **1 failed**: `test_annotations.py::test_the_input_stays_and_both_ways_of_writing_agree` |
+| that test alone; the whole file again | passed; 28 passed |
+| `tests/test_truth_run.py`, `tests/test_truth_sets.py` | 34 passed (2 deselected) |
+| `python -m tools.waveform_status --check` | exit 0 |
+
+The failed test runs the command twice and wants the same file. The file names the commit, and this report was being edited and committed while the suite ran: the likely cause, not proven. A suite on a tree nobody touches will say.
+
+Limit passed: the 825-835 MHz capture needs 9.5 GB in quick mode and 10.6 in the default (resident memory, mapped files included), over the 8 GB for a process that is not alone; seen afterwards.
