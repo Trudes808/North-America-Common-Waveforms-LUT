@@ -21,13 +21,14 @@ Sources: rtlamr r900/r900.go (rate, preamble, words) and rtl_433 src/devices/nep
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
 from ...core.backend import on_gpu, to_host, xp_of
 from ...core.dsp import fsk_rows as fr
 from ...core.dsp.fsk import fsk_front_end
-from ...core.events import span_event
+from ...core.events import alike, span_event
 from ...core.extent import BURST, STANDARD, Extent
 from ...core.fec import r900
 from ..base import LOG10_2, Verifier, log10_pattern_p, poisson_bound
@@ -163,7 +164,7 @@ class R900Verifier(fr.DeviceRows, Verifier):
                  f"(<= {MAX_BAD} not), all 21 pairs legal, >= {MIN_OWN} words Manchester chips never make")
     false_alarm = ("the weaker of (N p)^k / k! for random chips (p: the preamble at 5 rates times the binomial tail of the balanced words at 3/8) and, for another on-off radio with an alternating "
                    "preamble, the 16 bits 0xE564 once at two alignments and for each message the tail of its words at 1/2 (the best line code but Manchester in step, which the words 0011 and 1100 "
-                   "rule out) and (8/9)^21 for its pairs; messages of equal content count once")
+                   "rule out) and (8/9)^21 for its pairs; messages of equal content, but for a fifth of their chips, count once")
     sources = ("bemasher/rtlamr r900/r900.go", "merbanan/rtl_433 src/devices/neptune_r900.c", "FCC ID P2SNTGR900IV3", "Neptune Technology Group, R900 RF emissions FAQ, 05-19")
     evidence_form = "events"
     extent = Extent(STANDARD, OCCUPIED_HZ, "on-off keyed 32.768 kchip/s: to the second nulls", BURST, "a message: 232 chips from the preamble's first")
@@ -191,7 +192,8 @@ class R900Verifier(fr.DeviceRows, Verifier):
         return self._result(carriers([iq], fs, hits)[0], int(n[0]), len(fe.start), fc)
 
     def _result(self, hits, n, bursts, fc):
-        events = [message_event(h, fc, log10_p=LOG10_PRE + LOG10_WORDS) for h in hits]
+        same = alike([r900.WORDS[h["digits"]].reshape(-1) for h in hits])
+        events = [replace(message_event(h, fc, log10_p=LOG10_PRE + LOG10_WORDS), group=k) for h, k in zip(hits, same)]
         size = {"n": max(n, 1)}
         pfa = self.bound_events(events, size)
         meas = {"messages": len(hits), "places": n, "bursts": bursts, "preamble_errors": [h["n_err"] for h in hits[:12]], "unbalanced_words": [h["bad"] for h in hits[:12]]}

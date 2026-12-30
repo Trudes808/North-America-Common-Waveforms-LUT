@@ -31,7 +31,7 @@ def test_every_id_is_marked_in_the_map(ids):
 
 def test_every_record_label_is_listed():
     table = ws.read(ws.STATUS).split("## Labels", 1)[1]
-    assert Counter(re.findall(r"^\| `([^`]+)`", table, re.M)) == Counter({e["label"] for e in ws.load_library()["entries"]})
+    assert Counter(re.findall(r"^\| `([^`]+)`", table, re.M)) == Counter({e["label"] for e in ws.load_library()["entries"]} | {"WiFi_OFDM_5MHz"})     # and a record's own text for one of its waveforms
 
 
 def test_a_stale_document_is_noticed(tmp_path, monkeypatch, capsys):

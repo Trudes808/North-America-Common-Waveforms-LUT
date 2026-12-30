@@ -33,6 +33,9 @@
 #                        checked when the detector's frequency resolution is fine enough.
 #   * raster.more_offsets_hz: further offsets of the same spacing, where a service has several channel plans (television).
 #   * channel_centers_hz: explicit list of channel centres (used instead of / in addition to raster).
+#   * grid             : preferred = the raster and the channel list are where a service's own plan puts the waveform, which is also sent elsewhere and is found
+#                        without them: off the plan the record is still not labelled by stage 1 where `requires` names it, but its waveforms are asked for
+#                        (stage1_lut.decide.asked_at). Without the field a record off its raster is not asked.
 #   * bandwidth_hz     : {min, nominal, max} of the OCCUPIED width a detector box will show
 #                        (e.g. an LTE 10 MHz carrier occupies ~9 MHz; FM with HD Radio sidebands ~400 kHz).
 #   * temporal         : continuous | bursty | either | tdd
@@ -114,8 +117,12 @@
 #   requires_descriptors  minimum number of verified descriptor fields before a label is emitted (default 1 for
 #                     shared bands, 0 for band_exclusive entries)
 #   requires_fields   descriptor fields that must be verified before this entry is labelled (e.g. [pulse_pair] for DME)
+#   requires_strict   true: what `requires` names must have been verified. Without it 3.0 of verified strong descriptor weight (a subcarrier spacing, a symbol rate) with nothing
+#                     against it stands in for a raster, a width or a burst length that was not
 # variants            [{id, suffix, descriptor}] sub-types of one entry (P25 vs DMR vs analogue voice, LTE vs NR,
 #                     DSSS vs OFDM Wi-Fi). When exactly one variant is verified the label becomes ~<label>/<suffix>.
+# shown_as            {waveform id: {variant: label}}: the text of a box that shows this waveform with this variant ("" for none), where <label>/<variant> would say more or
+#                     less than was shown: a drone's link for 802.11 on a 5 MHz channel, "Wi-Fi" for a verified 802.11ax signature (nacw.core.library.shown_as)
 # synth               generator recipe for synth_lut_scenes.py (kind + parameters not implied by the descriptor).
 # source              the standard(s) the numbers come from.
 # status              off_air (with off_air_since: <date>) on an entry or a variant: a decommissioned transmitter, kept as the

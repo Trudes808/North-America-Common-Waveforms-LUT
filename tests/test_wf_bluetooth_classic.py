@@ -226,15 +226,72 @@ def test_bound_values():
     assert s2.bound([_hit(dev=400e3)], n)[0] is None                      # outside the deviation window: not counted
 
 
+def _hdr(h18: int) -> int:
+    return sum(7 << 3 * i for i in range(18) if h18 >> i & 1)
+
+
 def test_identical_repeats_count_once():
-    a = _hit(hdr=0x2AAAAAAAAAAAAA)
-    assert len(s2.distinct_packets([a, dict(a), dict(a, hdr=a["hdr"] ^ 0b111)])) == 1     # copies, and 3 bits of noise
-    assert len(s2.distinct_packets([a, dict(a, hdr=a["hdr"] ^ 0xFF)])) == 2
+    w = 0b101100111000101101
+    a = _hit(hdr=_hdr(w))
+    noise = [1 << 0 | 1 << 1, 1 << 4, 1 << 30 | 1 << 31, 1 << 53]                               # two triples read wrong, two disagree
+    copies = [a, dict(a), dict(a, hdr=a["hdr"] ^ sum(noise[:3])), dict(a, hdr=a["hdr"] ^ noise[1] ^ noise[3], n_err=2)]
+    assert len(s2.distinct_packets(copies)) == 1
+    assert len(s2.distinct_packets([a, dict(a, hdr=a["hdr"] ^ 0o1111111111)])) == 1            # ten bits wrong in ten triples: the header does not read, and says nothing
+    assert len(s2.distinct_packets([a, dict(a, hdr=_hdr(w ^ 0b111))])) == 1                    # three triples
+    assert len(s2.distinct_packets([a, dict(a, hdr=_hdr(w ^ 0b11110))])) == 2                  # four
     ids = [_hit(has_header=False) for _ in range(5)]
-    assert len(s2.distinct_packets(ids)) == 1                              # an ID-packet train is one chance
+    assert len(s2.distinct_packets(ids)) == 1 and s2.distinct_packets([*ids, a]) == [a]        # no header: an ID-packet train is one chance, a cut-off copy none
     p1, _, _ = s2.bound([a], 10 ** 6)
     p5, _, _ = s2.bound([dict(a) for _ in range(5)], 10 ** 6)
     assert p5 == pytest.approx(p1)
+
+
+def test_equal_headers_at_equal_clocks_are_one_check():
+    """A packet sent again every 64 slots implies one UAP every time, whatever its header is: no agreement of headers, and its payload CRC is one check."""
+    pk = [dict(_hit(hdr=_hdr(0b101100111000101101)), sample=int(round(64 * i * s2.SLOT_S * s2.BT_FS)), h18=0b101100111000101101, crc_ok=True) for i in range(6)]
+    r = s3.recover_uap(pk)
+    assert r["m"] == r["k"] == 1 and r["bits"] == 0 and len(r["agree"]) == 6
+    assert s3.crc_passed(pk) == 1 and s3.lap_bits(pk, 10 ** 6, 6)[1] == 1
+
+
+def _train(packets, snr: float, seed: int, every: int = 6):
+    """Packets (waveforms at 8 MSps) one after another, `every` slots apart."""
+    from nacw.synth.waveforms._base import Case, add_noise
+    rng = np.random.default_rng(seed)
+    buf = np.zeros(int((0.002 + every * sy.SLOT_S * len(packets)) * 8e6), dtype=np.complex64)
+    for i, x in enumerate(packets):
+        buf[int((0.001 + every * sy.SLOT_S * i) * 8e6):][: len(x)] += x
+    return Case(add_noise(buf, 8e6, 1e6, snr, rng, p_on=1.0), 8e6, 2441e6, 1e6, {})
+
+
+@pytest.mark.parametrize("snr", [10.0, 12.0, 25.0])
+@pytest.mark.parametrize("every", [6, 64])
+def test_copies_of_one_packet_never_confirm_at_any_noise(snr, every):
+    from nacw.core import registry
+    v_, d_ = registry.verifier("bluetooth_classic"), registry.demodulator("bluetooth_classic")
+    n = 0
+    for seed in range(3):
+        rng = np.random.default_rng(seed)
+        x = sy.packet_iq(0x123456 + seed, 0x42, 4000, sy.TYPE_DH1, 1, 8e6, 0.32, rng)
+        c = _train([x] * (30 if every == 6 else 6), snr, seed, every)
+        v = v_.verify(emission(c))
+        d = d_.demod(emission(c), v)
+        n += v.measurements["packets"]
+        assert not d.ok, d.evidence
+    assert n >= 10                                                      # copies are there, and noise did flip bits
+
+
+@pytest.mark.parametrize("links", [1, 2])
+def test_different_packets_confirm(links):
+    """Four packets of one link, and of each of two links on the channel: the sync words with their LAPs confirm, without a payload."""
+    from nacw.core import registry
+    for snr in (15.0, 25.0):
+        rng = np.random.default_rng(links)
+        xs = [sy.packet_iq(0x123456 + 0x1111 * (i % links), 0x42 + i % links, 4000 + 12 * i, sy.TYPE_DH1 if i % 3 else sy.TYPE_POLL, 1, 8e6, 0.32, rng, seqn=i & 1) for i in range(4 * links)]
+        c = _train(xs, snr, links)
+        d = registry.demodulator("bluetooth_classic").demod(emission(c), None)
+        det = d.fields["lap_detail"]
+        assert d.ok and d.integrity_bits >= 24 and len(det) == links and all(r["distinct"] >= 2 and r["bits"] >= 24 for r in det.values()), det
 
 
 # ---------------------------------------------------------------------------------------- on synthetic frames

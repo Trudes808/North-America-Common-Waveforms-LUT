@@ -23,6 +23,7 @@ plans: SiliconLabs wisun-br-linux ws_regdb.c. See nacw/core/fec/sunfsk.py.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
@@ -30,7 +31,7 @@ from ...core.backend import on_gpu
 from ...core.bits import int_to_bits
 from ...core.dsp import fsk_packets as pk
 from ...core.dsp import fsk_rows as fr
-from ...core.events import span_event
+from ...core.events import alike, span_event
 from ...core.extent import BURST, DECODED, Extent
 from ...core.fec import sunfsk as fec
 from ..base import LOG10_2, Verifier, poisson_bound
@@ -120,7 +121,7 @@ class SunFskVerifier(fr.DeviceRows, Verifier):
     signature = (f"16 preamble bits 0x5555 (<= {PRE_MAX_ERR} wrong) and the delimiter 0x904E or 0x7A0E (<= {SFD_MAX_ERR}) at 50, 100, 150, 200 or 300 kbit/s 2-FSK, followed by a PHY header "
                  "whose length ends at the end of the packet")
     false_alarm = ("the weaker of (N p)^k / k! for random bits (N windows inside the bursts x places over five rates, 10^-12.3 a window without an error and with a fitting header) and 10^-4.2 h^k for another "
-                   "packet radio with an alternating preamble (h = 1.8e-4: header bits, length); frames of equal content count once")
+                   "packet radio with an alternating preamble (h = 1.8e-4: header bits, length); frames of equal content, but for a fifth of their bits, count once")
     sources = ("IEEE 802.15.4-2020 19.2 (through RIOT ieee802154.h, contiki-ng and zephyr CC13xx drivers)", "Amazon Sidewalk specification 1.0 rev A.2 (SubG-FSK)",
                "SiliconLabs wisun-br-linux ws_regdb.c")
     evidence_form = "events"
@@ -144,7 +145,7 @@ class SunFskVerifier(fr.DeviceRows, Verifier):
 
     def _result(self, st, r, hits, fc):
         n = sum(st.windows(r, m, SYNC) for m in st.plan.modes)
-        events = [frame_event(st, r, h, fc) for h in hits]
+        events = [replace(frame_event(st, r, h, fc), group=k) for h, k in zip(hits, alike([h["bits"] for h in hits]))]
         size = {"n": int(n)}
         pfa = self.bound_events(events, size)
         rates = {k: sum(1 for h in hits if h["mode"] == k) for k in RATES if any(h["mode"] == k for h in hits)}

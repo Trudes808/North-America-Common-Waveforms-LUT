@@ -26,6 +26,7 @@ descriptor:
   spectral: {rolloff: steep}
   timing: {burst_s: {min: 0.8e-3, max: 10.0e-3}, pri_s: [{value: 1.0e-3, tol: 0.03, note: subframe}]}
 requires: [channels, bandwidth, burst]
+requires_strict: true                   # ... and the subcarriers do not stand in for them: OcuSync's 20 MHz links and any other 15 kHz OFDM show the same, off these channels
 requires_descriptors: 1
 requires_fields: [ofdm]                 # Wi-Fi fills the same channels with bursts of the same width: only the 15 kHz subcarriers tell them apart here
 waveforms: [lte_laa_b46]

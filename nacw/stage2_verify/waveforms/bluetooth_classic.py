@@ -26,9 +26,13 @@ the smallest of them:
   * one sync word:        N p_i
   * an inquiry access code (GIAC 0x9E8B33 or a DIAC 0x9E8B00-3F, 64 known LAPs): N p_i 64 / 2^24
   * k distinct packets with one LAP: C(N, k) prod p_i / 2^(24 (k-1)) (the same 24-bit LAP k times)
-Distinct means the 54 bits after the trailer differ in >= 8 places (or, for packets without a header, only one
-counts): a source that repeats identical content (a BLE advertiser repeating its PDU) gives no second, independent
-chance.
+Distinct is said of the header as its rate-1/3 code reads it, not of the bits on the air, because noise makes the bits
+of one packet's copies differ: in both headers at most 6 of the 18 triples disagree within themselves (random bits do that
+with 10^-3.6), and at least 4 triples say one thing with all three bits in one packet and the other thing with all three in the other. At a bit error rate p a copy
+does that with C(18, 4) (2 p^3)^4: 10^-7.3 a pair at p = 0.1 (where a sync word passes one time in ten), 10^-10.9 at
+0.05. Two headers of one link that are not copies differ in 9 of 18 triples as a rule and in fewer than 4 in 0.6 % of
+pairs. A packet whose header is worse, or that has none, cannot be shown to be another one: beside others it adds
+nothing. So a source that repeats its content (a BLE advertiser repeating its PDU) gives no second chance.
 
 Labelling: stage 2 searches the whole capture in the box's band, and BR/EDR hops over every channel; since phase 5F
 the file pipeline labels a box only from the access codes inside its own detector regions (nacw.pipeline.attribution),
@@ -77,7 +81,9 @@ CHECK_BITS = 40                        # 2^24 valid sync words among 2^64
 TIER_UNION = 16                        # error tiers x preamble exact or not x trailer exact or not
 HDR_BITS = 54                          # 18 header bits at rate 1/3
 AFTER_SYNC = 4 + HDR_BITS              # trailer + header
-DISTINCT_MIN_DIFF = 8                  # header-region bits that must differ for a second packet to count
+HDR_MAX_BAD = 3                        # a header is decoded when at most so many of its 18 triples disagree ...
+HDR_TELLS_BAD = 6                      # ... and can tell two packets apart with so many
+DISTINCT_MIN_TRIPLES = 4               # triples, unanimous in both headers, that must say the opposite for a second packet to count
 DEV_RANGE_HZ = (50e3, 290e3)
 SLOT_S = 625e-6
 CHANNELS_HZ = tuple(2402e6 + 1e6 * k for k in range(79))
@@ -422,20 +428,32 @@ def hit_log10_p(h: dict) -> float:
     return lp
 
 
+def clear_triples(hdr: int) -> tuple[int, int]:
+    """(18-bit mask of the header's triples that are 111, the same for 000)."""
+    ones = zeros = 0
+    for i in range(HDR_BITS // 3):
+        v = hdr >> 3 * i & 7
+        ones |= (v == 7) << i
+        zeros |= (v == 0) << i
+    return ones, zeros
+
+
 def distinct_packets(hits: list[dict]) -> list[dict]:
-    """The hits of one LAP that count as independent packets: header region differing in >= DISTINCT_MIN_DIFF bits
-    from every one kept before (best hits first); packets without a header region count once."""
+    """The hits of one LAP that count as independent packets, best first: those whose header is clean enough (HDR_TELLS_BAD) and says the opposite of every one kept before in >= DISTINCT_MIN_TRIPLES
+    triples that are unanimous in both, so that bit errors do not make a copy a second packet. Where no header is, the best hit alone."""
     kept: list[dict] = []
-    no_hdr = False
-    for h in sorted(hits, key=hit_log10_p):
+    said: list[tuple[int, int]] = []
+    order = sorted(hits, key=hit_log10_p)
+    for h in order:
         if not h["has_header"]:
-            if not no_hdr:
-                kept.append(h)
-                no_hdr = True
             continue
-        if all((not o["has_header"]) or bin(h["hdr"] ^ o["hdr"]).count("1") >= DISTINCT_MIN_DIFF for o in kept):
+        ones, zeros = clear_triples(int(h["hdr"]))
+        if (ones | zeros).bit_count() < HDR_BITS // 3 - HDR_TELLS_BAD:
+            continue
+        if all((ones & z | zeros & o).bit_count() >= DISTINCT_MIN_TRIPLES for o, z in said):
             kept.append(h)
-    return kept
+            said.append((ones, zeros))
+    return kept or order[:1]
 
 
 def log10_comb(n: float, k: int) -> float:
@@ -515,7 +533,7 @@ class BluetoothClassicVerifier(RowsThroughBatch, Verifier):
     signature = ("64-bit sync word = codeword of the expurgated (64,30) BCH code with the PN overlay (40 check bits, <= 3 "
                  "errors), LAP recovered blind; 4-bit preamble and trailer; 1 Msym/s GFSK, deviation 50-290 kHz")
     false_alarm = ("min of N p (one sync word), N p 64 / 2^24 (inquiry access code), C(N, k) prod p / 2^(24 (k-1)) (one LAP on "
-                   "k distinct packets); p = 16 V(64, e) / 2^40 (/ 2^4 per exact preamble / trailer); N = 64-bit windows in "
+                   "k packets whose headers, as the rate-1/3 code reads them, differ); p = 16 V(64, e) / 2^40 (/ 2^4 per exact preamble / trailer); N = 64-bit windows in "
                    "bursts x 4 phases x 2 polarities; + log10 3")
     sources = ("Bluetooth Core Specification 6.0 Vol 2 Part B 6.3 (access code), 1.2 (LAP, GIAC / DIAC)",
                "libbtbb lib/src/bluetooth_packet.c (PN, generator, Barker, sync-word tables reproduced bit for bit)")

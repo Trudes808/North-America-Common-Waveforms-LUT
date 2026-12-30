@@ -305,3 +305,17 @@ The three questions at hand-back, answered:
 3. The 32 RFID names on meter bursts stay listed as known in `tests/data/truth_floor.csv` until the verifier's repair is merged (repair package of 2026-12-29, evidence); from then on that row allows none.
 
 What the report shows beyond its own list and is owed after the repairs: with the detector's boxes on the 900 MHz field set LoRa is found in 1 of 8 recordings where the true boxes give 8 of 8. How much of every miss is the detector's box and how much the library's is the next thing to measure, because labelling detected regions is what this library is for.
+
+## Correction (2026-12-30, reviewer): defect 5 is withdrawn
+
+Defect 5 above (the RFID reader verified on bursts of ambient meters, called probably false in the summary, in the table of
+defects and in point 3 of the reviewer's note) was no defect. Two checks made independently of each other after this report
+found Gen2 readers on the air in those recordings: the first read 248 Query commands and the CRC-5 held in 247; the second
+(`2026-12-29_truth_repairs_evidence.md`, section 2) read 1,595 commands, every one a command of the standard, with the CRC-5
+right in 83 of 83 Queries and all 32 boxes on the reader raster of 902.75 + 0.5 k MHz. The 32 names are right names that the
+truth files of that set do not list. The verifier was not changed. In `tests/data/truth_floor.csv` they stay as the 32 listed
+names of the row `x410, detector, 915.0, no truth` (the column is called `known_false` for its use elsewhere: names the truth
+files do not hold); the sentence that the row would allow none after a repair does not apply.
+
+So the first finding of this report reads without its exception: **with the true boxes and with a detector's boxes, no name
+at verified or confirmed was shown to be false.**

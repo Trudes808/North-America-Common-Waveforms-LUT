@@ -40,6 +40,10 @@ waveforms: [wifi_ofdm_80211ag, wifi_80211b_dsss, wfb_broadcast_video]
 # on a channel that carries plain 802.11a/g or b frames, together with them (not tried by the file pipeline: they are
 # not in waveforms:; the live ledger probes them after the channel settles, each into its own stack entry)
 coexist: [wifi_ht_80211n, wifi_direct_nan, wifi_awdl_apple, drone_wifi_link, remote_id_wifi, wfb_broadcast_video]
+# the signature of each of these formats is its own (its signalling field, the format told apart from the others), so a verified box names it as a confirmed one does; "OFDM" is what
+# stage 1 read of the numerology of the non-HT part
+shown_as:
+  wifi_ht_80211n: {"": WiFi_2.4GHz/HT_n, OFDM: WiFi_2.4GHz/HT_n}
 synth_more: [{kind: transmitter, waveform: drone_wifi_link}, {kind: transmitter, waveform: remote_id_wifi}]
 
 synth: {kind: wifi_ofdm, bw_hz: [20.0e6, 40.0e6], beacon_s: 102.4e-3, sifs_s: 10.0e-6, ack_s: [28.0e-6, 44.0e-6], packet_s: [0.1e-3, 3.0e-3], load: [0.05, 0.5]}

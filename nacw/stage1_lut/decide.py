@@ -20,6 +20,7 @@ from .band_score import MAX_ALTERNATIVES, THRESH, Decision, Match, score_entry
 from .descriptor_score import WEAK_FIELDS, combine, descriptor_score
 
 LOW_SNR_DB = 6.0        # below this a label needs verified descriptor evidence (or a decode): no band-only guesses on weak signals
+ASK_MIN = 0.2           # the later stages ask the waveforms of every record at this confidence or more (pipeline.cascade.ladder_steps)
 SUPPORT_TIE_BREAK = 0.15  # clearly more verified descriptor weight settles a tie inside the margin
 
 
@@ -104,6 +105,13 @@ def pick_variant(e: dict, s: dict, band: dict) -> tuple[str, str]:
     return "", ""
 
 
+def asked_at(m1: Match, factor: float, support: float) -> float:
+    """The confidence of a scored record with its descriptor. A record whose waveform is found without its channel plan (`grid: preferred`: LoRa outside LoRaWAN) does not fall
+    under ASK_MIN for being off that plan when it would have passed on it: the later stages are asked, last of all records; a label still needs what the record requires."""
+    conf = combine(m1.conf, factor, support)
+    return conf if m1.free is None else max(conf, min(ASK_MIN, combine(m1.free, factor, support)))
+
+
 def decide_v2(t: Track, s: dict, band: dict, library: dict, margin: float) -> Decision:
     """(best match or None, every scored match in confidence order, why), plus `.alternatives`: the tie set when the
     rule could not separate two or three records (best is then None, as before). See choose()."""
@@ -119,7 +127,7 @@ def decide_v2(t: Track, s: dict, band: dict, library: dict, margin: float) -> De
         if m1 is None:
             continue
         f, support, ver, contra = descriptor_score(e.get("descriptor", {}), s, band, e.get("weights", {}))
-        matches.append(Match2(e, m1, combine(m1.conf, f, support), f, support, ver, contra))
+        matches.append(Match2(e, m1, asked_at(m1, f, support), f, support, ver, contra))
     matches.sort(key=lambda m: -m.conf)
     def _fields_ok(m):
         need = set(m.entry.get("requires_fields", []))
@@ -147,7 +155,8 @@ def decide_v2(t: Track, s: dict, band: dict, library: dict, margin: float) -> De
         if _n_strong(m) == 0 and m.v1.conf < 0.5:
             return False                    # weak fields may confirm a plausible band score, never rescue a poor one
         thr = THRESH[m.entry["tier"]] - (0.05 if m.verified else 0.0)
-        return (m.v1.requires_ok or (_strong(m) >= 3.0 and not any(r.membership < 0.6 for r in m.contradictions))) \
+        waived = not m.entry.get("requires_strict") and _strong(m) >= 3.0     # verified physical-layer evidence stands in for a raster or a width that was not
+        return (m.v1.requires_ok or (waived and not any(r.membership < 0.6 for r in m.contradictions))) \
             and m.conf >= thr and _n_strong(m) >= int(m.entry.get("requires_descriptors", 0)) and _fields_ok(m)
     eligible = [m for m in matches if _eligible(m)]
     for m in matches:

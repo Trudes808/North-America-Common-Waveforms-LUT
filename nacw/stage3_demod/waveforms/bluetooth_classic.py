@@ -4,8 +4,8 @@ EDR detection.
 It takes the access codes the verifier found (stage2_verify/waveforms/bluetooth_classic.py: front end, sync-word
 syndrome search) and, without searching again:
 
-  1. groups them by LAP and keeps the distinct packets (header regions that differ: a repeated identical burst is
-     one chance, not two). The sync words of k distinct packets carrying one LAP are the first check: each is a
+  1. groups them by LAP and keeps the distinct packets (s2.distinct_packets: headers that differ as their rate-1/3
+     code reads them; a packet sent again is one chance, not two, whether or not noise flipped a bit of the copy). The sync words of k distinct packets carrying one LAP are the first check: each is a
      codeword with 40 check bits (+ 4 per exact preamble / trailer, net of the error tier), and every packet after the
      first repeats the same 24-bit LAP: sync bits = sum_i (-log2 p_i) + 24 (k - 1) - log2 C(N, k), N the windows
      searched (the verifier's bound, in bits).
@@ -13,7 +13,8 @@ syndrome search) and, without searching again:
      CLK6-1 inverts the HEC to the UAP it implies (a 2^18 table: the HEC register is linear, so (bits, HEC) gives one
      UAP). Packets of one piconet share the master clock: packet j at s_j slots after the first was whitened with
      CLK6-1 + s_j, so the right first clock makes every header imply the same UAP. m agreeing packets out of k give
-     8 (m - 1) - 6 - log2 C(k, m) bits (64 clocks tried; libbtbb's UAP-from-HEC, done across packets at once).
+     8 (m - 1) - 6 - log2 C(k, m) bits (64 clocks tried; libbtbb's UAP-from-HEC, done across packets at once). Equal
+     headers at equal clocks (a packet sent again after a multiple of 64 slots) agree by themselves and count once.
   3. with the UAP and the clock: TYPE, LT_ADDR, FLOW / ARQN / SEQN of every agreeing header, and the CRC-16
      (initialised with the UAP) of every DM1 / DH1 / DM3 / DH3 / DM5 / DH5 / FHS payload, 16 bits each, net of the
      packets tried; an FHS gives the whole BD_ADDR (LAP, UAP, NAP) and the class of device.
@@ -227,15 +228,16 @@ def recover_uap(pk: list[dict]) -> dict | None:
     tab, w18 = uap_table(), _w18()
     c0 = np.arange(64)[:, None]
     u = tab[h[None, :] ^ w18[(c0 + s[None, :]) % 64]]                          # (64 clocks, k packets)
+    first = np.unique(np.stack([h, s % 64]), axis=1, return_index=True)[1]     # equal headers at equal clocks imply one UAP whatever they are: one vote
     best = None
     for c in range(32):
-        vals, cnt = np.unique(u[c], return_counts=True)
+        vals, cnt = np.unique(u[c, first], return_counts=True)
         j = int(np.argmax(cnt))
         if best is None or cnt[j] > best[2]:
             best = (c, int(vals[j]), int(cnt[j]))
     c, uap, m = best
-    k = len(pk)
-    agree = [i for i in range(k) if u[c, i] == uap]
+    k = len(first)
+    agree = [i for i in range(len(pk)) if u[c, i] == uap]
     uap2 = int(u[c + 32, agree[0]])
     assert all(int(u[c + 32, i]) == uap2 for i in agree)
     bits = 8 * (m - 1) - 5 - math.log2(math.comb(k, m))                       # 32 distinguishable clock pairs
@@ -275,7 +277,12 @@ def header_packets(hs: list[dict]) -> list[dict]:
     if not hh:
         return []
     h18, bad = majority18_many([h["hdr"] for h in hh])
-    return [dict(h, h18=int(a), hdr_bad=int(b)) for h, a, b in zip(hh, h18, bad) if b <= 3]
+    return [dict(h, h18=int(a), hdr_bad=int(b)) for h, a, b in zip(hh, h18, bad) if b <= s2.HDR_MAX_BAD]
+
+
+def crc_passed(pk: list[dict]) -> int:
+    """How many payload CRCs passed among the packets of one LAP, a packet sent again (the same header at the same clock) once."""
+    return len({(p["h18"], int(round((p["sample"] - pk[0]["sample"]) / FS / s2.SLOT_S)) % 64) for p in pk if p.get("crc_ok")})
 
 
 def lap_bits(hs: list[dict], n_win: int, crc_tried: int) -> tuple[float, int, dict | None]:
@@ -292,7 +299,7 @@ def lap_bits(hs: list[dict], n_win: int, crc_tried: int) -> tuple[float, int, di
     rec = recover_uap(pk) if (pk and not s2.is_iac(hs[0]["lap"])) else None
     if rec is not None and rec["bits"] >= UAP_MIN_BITS:
         net += rec["bits"]
-    ok = sum(1 for h in hs if h.get("crc_ok"))
+    ok = crc_passed(pk)
     if ok:
         net += integrity_bits(16 * ok, max(crc_tried, ok), ok)
     return float(net), k, rec
@@ -306,12 +313,12 @@ def linked_bits(hs: list[dict], n_win: int, n_known: int, crc_tried: int) -> flo
     p_i) - log2 C(n_win, k); plus the payload CRCs that passed, net of the payloads tried for that LAP (as lap_bits).
     Past 256 known LAPs the check falls below the joint form's floor (JOINT_MIN_CHECK_BITS): the packets then count
     their checks alone, net of log2 C(n_win, k) (every window was tried against the known LAPs)."""
-    dp = s2.distinct_packets(hs)[:MAX_K]
+    dp, pk = s2.distinct_packets(hs)[:MAX_K], header_packets(hs)
     if not dp:
         return 0.0
     check = 24.0 - math.log2(max(int(n_known), 1))
     net = joint_from([Event(0.0, 0.0, 0.0, 0.0, log10_p=s2.hit_log10_p(h), bits=check) for h in dp], n_win, n_win)
-    ok = sum(1 for h in hs if h.get("crc_ok"))
+    ok = crc_passed(pk)
     if ok:
         net += integrity_bits(16 * ok, max(crc_tried, ok), ok)
     return float(net)

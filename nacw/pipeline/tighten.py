@@ -27,6 +27,7 @@ import numpy as np
 
 from ..core import registry
 from ..core.backend import to_host
+from ..core.library import shown_as
 from ..core.extent import BURST, DECODED, FRAMES, NOT_STATED, STRETCH
 from ..core.tracks import Region
 from ..core.types import Level
@@ -273,7 +274,7 @@ def held(emitters: list) -> list:
 
 
 def _of_emitter(e, also: list) -> BoxLabel:
-    lab = e.label + (f"/{e.variant}" if e.variant else "")
+    lab = shown_as(e.entry, e.waveform, e.variant)
     sure = e.level == Level.CONFIRMED
     d = e.d if sure else None
     return BoxLabel(None, -1, 0, lab if sure else "~" + lab, e.level, float(e.confidence), e.waveform, e.entry.get("id", ""), HOW_SLICE, log10_pfa=e.log10_pfa,
