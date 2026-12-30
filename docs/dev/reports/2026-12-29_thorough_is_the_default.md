@@ -33,7 +33,7 @@ they say `thorough: true`. `cascade.run_capture(thorough=None)` is quick mode fo
 | `--split-wide`; `--band-evidence --no-write`; `--max-tracks 3 --max-decode-tracks 1`; `--first-part-only --no-emitters --no-artefacts --no-box-estimates`; `--no-tighten --no-added-regions --no-measure`, each with `--attempt-decode` | 14, 9, 14, 14, 13 | 0 |
 | `--in-place` on copies: the report, the input files | 9, 10 | 0 |
 | four stored looks (900-930, 88-108, 850-900, 2419-2431 MHz), detector's masks, written | 26 | 0 |
-| sixty synthetic captures (chunks 0, 7 and 14 of the set), `--attempt-decode --no-write` | 75 | @E14@ |
+| sixty synthetic captures (chunks 0, 7 and 14 of the set), `--attempt-decode --no-write` | 75 | 0 |
 
 ## 2. Everything that calls the command
 
@@ -69,7 +69,27 @@ One thing had to be guarded: the command itself writes a `run.json` in the defau
 
 ## 4. What the default costs where the earlier package did not look
 
-@COSTS@
+**The synthetic set**, all 300 captures in 15 chunks by name, NumPy, on a shared machine:
+
+| | `--quick --attempt-decode` | default |
+|---|---|---|
+| captures by the set's own truth: exact / parent / tie / signal / none / **wrong** | 272 / 2 / 5 / 20 / 1 / **0** | the same, capture by capture |
+| boxes confirmed / verified / best guess / open (27,595) | 5,145 / 3,039 / 18,852 / 559 | 5,145 / **3,125** / 18,766 / 559 |
+| labels a box held at verified or confirmed and lost | | **0** |
+| seconds | 6,066 | 8,983 (+48 %) |
+| peak memory of a chunk of 20 | 8.1 GB | 9.8 GB |
+
+All of the gain is one capture: an OcuSync 1 downlink at 5,830.6 MHz, 86 boxes from best guess to verified, the right name. These captures hold one transmitter with boxes that fit it, so there is little for the comb to add; that nothing wrong came in is what they show.
+(Chunks ran on `aaa177e`, before the change of section 5; that capture ran again after it: the same files. The other captures at 2.4 GHz did not run again.)
+
+*What pins would move.* None of `lut_synthetic_rows_ladder.csv`. In `lut_synth_regions_ladder.csv` one row: `synth_drone_link_ofdm+dji_ocusync_link_02`, columns `boxes_verified`, `boxes_candidate`, `box_labels`. Proposed tables of both modes, for the reviewer: `<scratchpad>/default/proposed/`. They hold the numbers of this NumPy run: measured numbers
+(`sdw_dev_hz`, `sdw_chirp_hz_s`, `sdw_obw99_hz`) and 12 `decode_summary` cells differ from the pinned files in quick mode as well, so they are to be compared with one another, not copied over the pins.
+
+**The recorded captures** of `tests/test_real_captures.py`:
+
+@REAL@
+
+**The looks at 491.52 MSps** (22: eleven recordings, each with two sets of boxes): not run. They are for the device; `gpu_owed.sh` runs each quick, as the default, and with quick mode's own time as budget, stops one that passes an hour or 60 GB, and prints labels, levels, seconds and memory. What a recording of thousands of tracks costs without a cap is therefore **open**.
 
 ## 5. `dji_ocusync_link`
 
