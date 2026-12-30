@@ -461,8 +461,10 @@ def home(e: dict) -> tuple[list[str], float] | None:
         return ["nr_fr1_dl"], 2593e6
     if c == "LTE":
         return ["lte_downlink"], 2145e6
-    if c in ("wifi_b", "wifi_g", "wifi_n", "wifi_ax"):
-        return [{"wifi_b": "wifi_80211b_dsss", "wifi_g": "wifi_ofdm_80211ag", "wifi_n": "wifi_ht_80211n", "wifi_ax": "wifi_he_80211ax"}[c]], 2442e6
+    if c == "wifi_n":                               # T-PRIME's files of this name hold VHT frames (2026-12-29)
+        return ["wifi_ht_80211n", "wifi_vht_80211ac"], 2442e6
+    if c in ("wifi_b", "wifi_g", "wifi_ax"):
+        return [{"wifi_b": "wifi_80211b_dsss", "wifi_g": "wifi_ofdm_80211ag", "wifi_ax": "wifi_he_80211ax"}[c]], 2442e6
     if c == "NBIoT_915":
         return ["nbiot"], 915e6
     if c == "5GNR_915":

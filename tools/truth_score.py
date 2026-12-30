@@ -36,7 +36,7 @@ RIGHT = {"hard right": "confirmed", "soft right": "verified", "guess right": "gu
 KNOWN: dict = {
     ("tprime_clock", "wifi_80211b_dsss"): "the truth is wrong: 802.11b beacons of a network on the air (1 Mbit/s, 11 Mchip/s, FCS passing) in recordings at 62.5 MSps, found by phase 22T",
     ("rfchallenge", "wifi_80211b_dsss"): "the class CommSignal2 is 802.11b at 25 MSps: the FCS (CRC-32) of its frames passes at that rate and at no other; the set does not say so",
-    ("x410", "uhf_rfid_gen2_reader_900"): "an open defect (5 of phase 22T): verified on bursts of ambient meters, detector's boxes only; undecided, probably false. Its repair should bring the count to 0",
+    ("x410", "uhf_rfid_gen2_reader_900"): "the truth is incomplete: a reader was on the air beside the meters. 1,595 commands in seven one-second pieces, on the 500 kHz channels of 902-928 MHz for at most 0.4 s each, every one of the standard, all 83 Queries with a CRC-5 that holds, all 1,423 short commands with the Query's session (docs/dev/reports/2026-12-29_truth_repairs_evidence.md)",
     ("drone", "drone_wifi_link"): "20 MHz Wi-Fi frames with an address of DJI's block and a passing FCS on recordings of two other DJI aircraft (wave 3J): another device near the receiver, or the label is short",
 }
 # The fixed part of the sets behind tests/test_truth_sets.py: (run or direct, set, centre frequency or None, names of cases). small: a few minutes on NumPy; slow: with NACW_SLOW_REAL=1

@@ -37,6 +37,24 @@ def distinct(events: list, word=lambda e: e.group) -> list:
     return list({word(e) if word(e) is not None else id(e): e for e in events}.values())
 
 
+ALIKE = 0.2                                # two readings of one word at a bit error rate of 0.1 differ in 18 % of their bits, two random words of 64 bits or more in 50 +- 6 %
+
+
+def alike(words: list, share: float = ALIKE) -> list:
+    """One key a word (arrays of bits, or bytes): the hash of the first word before it that has its length and differs in at most `share` of its bits, else its own. For words that no
+    check has passed: a copy that noise has flipped a bit of is a copy (`distinct` compares keys only). Two short frames of one sender that differ in a counter count once by it too."""
+    first: list = []
+    out = []
+    for w in words:
+        b = np.unpackbits(np.frombuffer(w, dtype=np.uint8)) if isinstance(w, (bytes, bytearray)) else np.asarray(w).astype(np.uint8)
+        k = next((k for f, k in first if len(f) == len(b) and np.count_nonzero(f != b) <= share * len(b)), None)
+        if k is None:
+            k = hash((len(b), b.tobytes()))
+            first.append((b, k))
+        out.append(k)
+    return out
+
+
 def constant(frame: bytes, check: int = 4) -> bool:
     """Whether the octets of a frame before its check are all alike: it says nothing, and a right check behind it is no evidence of a format."""
     return len(set(frame[:-check])) < 2

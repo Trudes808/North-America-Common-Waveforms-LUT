@@ -16,10 +16,19 @@ Stage-2 verifier (see nacw/stage2_verify/base.py for the conventions):
   VERIFIER            LteDownlinkVerifier: verified when the fold bound is <= 1e-4 AND the SSS decodes (z >= 6)
 
 Evidence (phase 5F): "window". The PSS fold (CFAR-normalised over the neighbouring offsets, the largest of the K terms
-dropped) and the SSS summed over the half-frames are statements about the whole analysed record (the first
-MAX_RECORD_S of the cut): a verified result lists one window event over that record (search["window_s"]) on the
-central 1.08 MHz, log10_p = the bound, identity = the cell (PCI, NID1, NID2, duplex). An LTE carrier is an always-on
-track, which owns the window.
+dropped) and the SSS summed over the half-frames are one statement about the analysed record (the first MAX_RECORD_S of
+the cut), and it rests on the half-frames whose PSS was there: a verified result lists one window event from the SSS
+before the first of them to the end of the last PSS (found_span), on the central 1.08 MHz, log10_p = the bound of the
+whole record's search, identity = the cell (PCI, NID1, NID2, duplex). An always-on carrier has them all along the record;
+a burst of 20 ms owns the event because its four half-frames lie in it, a box over the empty rest of the record does not.
+
+Bursts (file mode, em.meta["spans"]: the track's own time). A carrier that is on for 20 ms now and then need not be on in
+the first MAX_RECORD_S of a recording. Where the track fills less than half of that record, its longest stretches of
+MIN_BURST_S or more that begin outside it (at most MAX_BURSTS) are searched too, each a record of its own; every event's
+bound then pays for the number of records searched (+ log10 of it). The band of such an event is as wide as the cell's
+own reference signals are found (width_rb), because a box is named by what covers its width. A shorter record has fewer half-frames and less
+to show: at K = 3 (20 ms) the two smaller terms have to sum to 30 (32 with 7 records searched; K = 16: the 15 smaller
+ones to 60), and a term is at most the effective dimension, some 60 to 120; below MIN_BURST_S (K < 2) nothing can verify and the burst stays a best guess.
 
 False alarm (the bound): under noise the normalised correlation power c of one 128-sample window is Beta(1, N-1)
 (N = effective dimension, >= 62 for the PSS band), so (N-1) c / (N c_mean) is dominated by a unit exponential and the
@@ -45,6 +54,7 @@ samples at 1.92 MSps); 36.101 5.7.3 (100 kHz raster). Moved from the legacy deco
 """
 from __future__ import annotations
 
+import dataclasses
 import math
 import time
 from dataclasses import dataclass
@@ -58,9 +68,10 @@ from ...core.dsp.correlate import xcorr_bank
 from ...core.dsp.resample import resample_to
 from ...core.dsp.spectral import scipy_welch_twosided
 from ...core.extent import DECODED, STRETCH, Extent
+from ...core.lte.crs_width import RB_HZ, WIDTHS_RB, carrier_rb
 from ...core.memo import copy_result, source_memo
 from ...core.types import OutOfSpan
-from ..base import Verifier, log10_gamma_tail
+from ..base import VERIFY_MAX_LOG10_PFA, Verifier, log10_gamma_tail
 
 WAVEFORM_ID = "lte_downlink"
 
@@ -86,6 +97,9 @@ H_SMOOTH = 9                   # subcarriers averaged in the PSS channel estimat
 FFT_BACKOFF = 2                # FFT windows start this many samples inside the cyclic prefix
 MAX_CARRIERS = 15              # lte_candidates cap: carriers a verifier may try for one box (counted in the bound)
 LEGACY_PEAK = 0.08             # the legacy single-window threshold on the normalised correlation power (reported only)
+MIN_BURST_S = 0.011            # two half-frames and a symbol, as min_duration_s: a shorter stretch holds no repetition
+MAX_BURSTS = 6                 # stretches of a track searched beside the first record (file mode)
+FOUND_TERM = (5.0, 0.1)        # a half-frame's PSS was there: its term of the fold (unit exponential under noise) is at least this, and this share of the largest
 MAX_CELLS = 4                  # verified cells kept per carrier (strongest PSS first)
 CENTRE_RULE = "grid:100e3"     # the 100 kHz raster around the box centre, widened by the detector resolution
 PSS_BINS = np.concatenate([np.arange(-31, 0), np.arange(1, 32)])
@@ -171,11 +185,13 @@ def _pss_bank(fs: float) -> np.ndarray:
 
 
 # ------------------------------------------------------------------------------------------ carrier candidates
-def lte_candidates(cap, fc_box: float, bw_box: float, max_cands: int = MAX_CARRIERS) -> list[float]:
+def lte_candidates(cap, fc_box: float, bw_box: float, max_cands: int = MAX_CARRIERS, window: tuple | None = None) -> list[float]:
     """Carrier centres inside a (possibly merged or cut) box: occupied blocks >= 1 MHz in the box's PSD, each
     snapped to the 100 kHz raster with its neighbours; falls back to the raster around the box centre. At most
-    min(max_cands, 30) centres (the legacy code capped with max, so the limit never applied)."""
+    min(max_cands, 30) centres (the legacy code capped with max, so the limit never applied). `window`: the seconds whose PSD it is (a burst's), else the recording's first."""
     bw, req = _psd_request(cap, fc_box, bw_box)
+    if window is not None:
+        req = (*req[:3], window[0], min(window[1], window[0] + req[4]))
     try:
         # only the first 2^21 samples enter the PSD: extract a little more than that (power-of-2 decimation keeps
         # fs below 2 x 1.3 x bw), not the whole recording
@@ -287,10 +303,11 @@ def carrier_candidates(em) -> list[float]:
     """lte_candidates of an emission's box, computed once per recording and box (every track of a carrier, the
     verifier and the demodulator, LTE-M through the LTE verifier, ask for the same box's centres)."""
     memo = source_memo(em.source, "lte_candidates", 256)
-    key = (float(em.fc), float(em.bw))
+    w = (em.meta or {}).get("burst")                   # set by _with_bursts: a burst's carriers are looked for while it is on
+    key = (float(em.fc), float(em.bw)) + (tuple(w) if w is not None else ())
     hit = memo.get(key)
     if hit is None:
-        hit = tuple(lte_candidates(em.source, em.fc, em.bw))
+        hit = tuple(lte_candidates(em.source, em.fc, em.bw, window=w))
         memo.put(key, hit)
     return list(hit)
 
@@ -304,6 +321,8 @@ def carrier_candidates_many(ems) -> None:
     from ...core.lte.welch import welch_twosided_rows
     todo: dict = {}
     for em in ems:
+        if (em.meta or {}).get("burst") is not None:   # carrier_candidates finds them one at a time, on their own seconds
+            continue
         memo = source_memo(em.source, "lte_candidates", 256)
         key = (float(em.fc), float(em.bw))
         if memo.get(key) is None and (id(em.source), key) not in todo:
@@ -689,6 +708,41 @@ def frame_starts(res: dict) -> list[int]:
     return [p - off for k, p in enumerate(res["pss_pos"]) if (k + res["sf0_parity"]) % 2 == 0]
 
 
+def found_span(res: dict, fs: float, n: int) -> tuple[float, float]:
+    """(start, end) in seconds of the stretch the cell was found in: from the SSS before the first half-frame whose PSS was there to the end of the last such PSS. The terms of the
+    fold are the correlation powers at the cell's offset over the CFAR mean; `stat` is their sum over the half-frames folded. The whole record when no term stands out."""
+    c2 = np.asarray(res.get("pss_c2", ()), dtype=float)
+    K = min(int(res.get("half_frames", len(c2))), len(c2))
+    total = float(c2[:K].sum())
+    if total <= 0:
+        return 0.0, n / fs
+    term = c2 * float(res["stat"]) / total
+    hit = np.flatnonzero(term >= max(FOUND_TERM[0], FOUND_TERM[1] * float(term.max())))
+    if not len(hit):
+        return 0.0, n / fs
+    before = SSS_LAG[res.get("duplex", "FDD")] + LTE_CP
+    return max(res["pss_pos"][int(hit[0])] - before, 0) / fs, min(res["pss_pos"][int(hit[-1])] + LTE_N, n) / fs
+
+
+def burst_windows(em, looked_s: float = MAX_RECORD_S) -> list[tuple[float, float]] | None:
+    """The stretches of a track's own time (em.meta["spans"], file mode) to search beside the first record of the emission's window: the longest MAX_BURSTS of those of MIN_BURST_S
+    or more that end outside it, in time order. None for a track that fills half of that record (it is on whenever it is looked at), and where no track is known."""
+    spans = (em.meta or {}).get("spans") if getattr(em, "meta", None) else None
+    if not spans:
+        return None
+    a0 = float(em.t0 or 0.0)
+    if sum(max(0.0, min(b, a0 + looked_s) - max(a, a0)) for a, b in spans) >= 0.5 * looked_s:
+        return None
+    out = [(float(a), float(b)) for a, b in spans if b - a >= MIN_BURST_S and b > a0 + looked_s and (em.t1 is None or b <= em.t1)]
+    return sorted(sorted(out, key=lambda s: s[0] - s[1])[:MAX_BURSTS])
+
+
+def look_of(em, ver):
+    """The emission as the verifier's chosen record saw it: its own window, unless that record was one of the track's bursts (handoff["burst"])."""
+    w = ver.handoff.get("burst") if ver is not None else None
+    return em if w is None else dataclasses.replace(em, t0=w[0], t1=w[1])
+
+
 # ------------------------------------------------------------------------------------------ verifier
 CUT_S = 0.105                  # the window a carrier is cut over on the device engine (MAX_RECORD_S and a margin)
 VERIFY_MEMO = 8                # results remembered per recording (host engine, as before) ...
@@ -749,8 +803,12 @@ class LteDownlinkVerifier(Verifier):
         not depend on `cand` (the centres come from the box's PSD)."""
         from ...core.lte import rows as R
         if R.device_engine():            # phase 8F2: one emission on the device is the one-emission case of the batch
-            return R.guarded_many(self, "verify_many", 1, lambda: self._verify_many_device([em], [cand]),
+            return R.guarded_many(self, "verify_many", 1, lambda: self._with_bursts([em], [cand], self._verify_many_device),
                                   lambda i: self.verify(em, cand))[0]
+        return self._with_bursts([em], [cand], lambda es, cs: [self._verify_look(e, c) for e, c in zip(es, cs)])[0]
+
+    def _verify_look(self, em, cand):
+        """The base loop on one record (host engine), remembered."""
         t0 = time.time()
         memo = verify_memo(em)
         key = memo_key(em)
@@ -760,6 +818,51 @@ class LteDownlinkVerifier(Verifier):
             memo.put(key, hit)
             return copy_result(hit, handoff={**hit.handoff, "_memo": key})
         return copy_result(hit, handoff={**hit.handoff, "_memo": key}, seconds=time.time() - t0)
+
+    def _with_bursts(self, ems, cands, looks):
+        """`looks` (emissions, candidates -> results, one record each) on the first record of every emission and on the bursts of its track (burst_windows). Of a track of bursts: the first that verified, with the events of all that did, each paying log10(records); bound_events takes the best."""
+        first = looks(ems, cands)
+        wins = [burst_windows(em) for em in ems]
+        subs = [(i, w) for i, ws in enumerate(wins) for w in ws or ()]
+        more = [] if not subs else looks([dataclasses.replace(ems[i], t0=a, t1=b, meta={**ems[i].meta, "burst": (a, b)}) for i, (a, b) in subs], [cands[i] for i, _ in subs])
+        out = list(first)
+        for i in [i for i, ws in enumerate(wins) if ws is not None and (ws or first[i].verified)]:
+            rs = [(None, first[i])] + [(w, r) for (j, w), r in zip(subs, more) if j == i]
+            pay = math.log10(len(rs))
+            good = []
+            for w, r in rs:
+                if r.verified and r.log10_pfa + pay <= VERIFY_MAX_LOG10_PFA:
+                    half, n_rb = 0.5 * RB_HZ, self.width_rb(ems[i], w, r)
+                    good.append((w, r, [dataclasses.replace(e, log10_p=min(e.log10_p + pay, 0.0), f_lo=min(e.f_lo, e.fc - n_rb * half), f_hi=max(e.f_hi, e.fc + n_rb * half)) for e in r.events], n_rb))
+            seconds = sum(r.seconds for _, r in rs)
+            if not good:
+                if first[i].verified:                       # not strong enough for as many records as were searched
+                    out[i] = dataclasses.replace(first[i], verified=False, log10_pfa=min(first[i].log10_pfa + pay, 0.0), seconds=seconds)
+                else:
+                    out[i] = dataclasses.replace(first[i], seconds=seconds)
+                continue
+            w, r, _, n_rb = good[0]
+            events = [e for _, _, es, _ in good for e in es]
+            out[i] = dataclasses.replace(r, events=events, log10_pfa=self.bound_events(events, r.search), seconds=seconds, search={**r.search, "records": len(rs)},
+                                         handoff={**r.handoff, **({"burst": w} if w is not None else {})},
+                                         measurements={**r.measurements, "width_rb": n_rb},
+                                         evidence=f"{r.evidence}; {len(good)} of {len(rs)} records of the track's time hold a cell, its reference signals fill {n_rb} resource blocks")
+        return out
+
+    @staticmethod
+    def width_rb(em, window, r) -> int:
+        """Resource blocks the cell's own reference signals fill in a record that verified (core.lte.crs_width). A box takes a waveform's name when its events cover the box's width, and the PSS lies in the central
+        six blocks of up to a hundred: a burst has no always-on track to take its name from. Not needed where the track is on for the whole record."""
+        res, fe, fc = r.handoff["_search"], r.handoff["_front_end"], float(r.handoff["fc_hz"])
+        a, b = window if window is not None else (float(em.t0 or 0.0), float(em.t0 or 0.0) + MAX_RECORD_S)
+        ts0 = r.events[0].t0 - found_span(res, fe.fs, len(fe.x))[0]                                # where the verifier's cut begins in the source
+        for n in [n for n in WIDTHS_RB[:0:-1] if n * RB_HZ <= 1.3 * em.bw]:
+            try:
+                x, fs, ts = em.source.extract(fc, 1.06 * n * RB_HZ, 1.2, a, b)
+            except OutOfSpan:
+                continue
+            return carrier_rb(x, fs, res["pci"], res["cfo_hz"], [f / fe.fs + ts0 - float(ts or 0.0) for f in frame_starts(res)], res["duplex"], max_rb=n)
+        return 6
 
     # ---------------------------------------------------------------------------------- many emissions (phase 8F2)
     # A row is one carrier candidate of one emission. On the device engine verify_many computes every carrier of every
@@ -788,7 +891,7 @@ class LteDownlinkVerifier(Verifier):
         cands = list(cands) if cands is not None else [None] * len(ems)
         if not R.device_engine() or len(ems) <= 1:
             return [self.verify(em, c) for em, c in zip(ems, cands)]
-        return R.guarded_many(self, "verify_many", len(ems), lambda: self._verify_many_device(ems, cands),
+        return R.guarded_many(self, "verify_many", len(ems), lambda: self._with_bursts(ems, cands, self._verify_many_device),
                               lambda i: self.verify(ems[i], cands[i]))
 
     def _verify_many_device(self, ems, cands):
@@ -853,7 +956,6 @@ class LteDownlinkVerifier(Verifier):
                 r.attempted = True
                 r.handoff.setdefault("fc_hz", fc)
                 r.handoff.setdefault("fs_hz", fs)
-                # the short cut is never shorter than the window event (min(window_s, n / fs)) a full one would give
                 self.place(r, fc, float(ts or 0.0), len(iq), fs)
                 if best is None or _better(r, best):
                     best = r
@@ -927,7 +1029,7 @@ class LteDownlinkVerifier(Verifier):
                   f"(x {x:.0f}, log10 Pfa {pfa:.1f}), SSS z {res['sss_z']:.1f} -> PCI {res['pci']} (NID1 {res['nid1']}, "
                   f"{res['duplex']}), CFO {res['cfo_hz']:.0f} Hz" + (f"; cells {pcis}" if len(pcis) > 1 else ""))
             idn = {"pci": int(res["pci"]), "nid1": int(res["nid1"]), "nid2": int(res["nid2"]), "duplex": res["duplex"]}
-            events = [self.window_event(fc, 0.0, size["window_s"], log10_p=pfa, identity=idn)]
+            events = [self.window_event(fc, *found_span(res, fe.fs, len(fe.x)), log10_p=pfa, identity=idn)]
             return self.result(self.bound_events(events, size), score=x, evidence=ev, measurements=meas, handoff=handoff,
                                events=events, search=size)
         why = (f"PSS fold x {x:.1f} over {K} half-frames (log10 Pfa {pfa:.1f})" +
