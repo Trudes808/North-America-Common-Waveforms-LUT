@@ -160,3 +160,19 @@ def test_a_cut_is_the_piece_that_was_asked_for(tmp_path):
     prepare(c, tmp_path / "in")
     y = np.fromfile(tmp_path / "in" / "cut.sigmf-data", np.complex64)
     assert len(y) == 50 and y[0] == 100 and c.seconds == 0.05
+
+
+def test_a_run_another_process_is_doing_is_left_to_it(tmp_path, monkeypatch, capsys):
+    import subprocess
+    import sys
+    done = []
+    monkeypatch.setattr(R, "run_locked", lambda *a: done.append(a[4]) or {"rc": 0})
+    (tmp_path / "locks").mkdir()
+    hold = subprocess.Popen([sys.executable, "-c", "import fcntl, sys; f = open(sys.argv[1], 'w'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); sys.stdin.read()", str(tmp_path / "locks/s_truth_1_a.lock")],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    assert hold.stdout.readline() == "held\n"
+    assert R.run_group([], tmp_path, "truth", True, "s/truth/1/a").get("skipped") and "skipped" in capsys.readouterr().out
+    assert R.run_group([], tmp_path, "truth", True, "s/truth/1/b") == {"rc": 0}
+    hold.kill()
+    hold.wait()
+    assert R.run_group([], tmp_path, "truth", True, "s/truth/1/a") == {"rc": 0} and done == ["s/truth/1/b", "s/truth/1/a"]

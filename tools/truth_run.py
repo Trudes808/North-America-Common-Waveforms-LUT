@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import fcntl
 import json
 import os
 import resource
@@ -114,6 +115,19 @@ KEEP = ("lut_boxes.csv", "lut_regions.csv", "run.json", "failed.json")
 
 
 def run_group(cases: list, work: Path, boxes: str, cpu: bool, tag: str, more: tuple = ()) -> dict:
+    """run_locked under a lock of its own (<work>/locks/<tag>.lock, held by the kernel until the process ends): a run another process is doing now is left to it."""
+    lock = work / "locks" / (tag.replace("/", "_") + ".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f"{tag}: skipped, another process is doing it", flush=True)
+            return {"rc": 0, "skipped": True}
+        return run_locked(cases, work, boxes, cpu, tag, more)
+
+
+def run_locked(cases: list, work: Path, boxes: str, cpu: bool, tag: str, more: tuple) -> dict:
     """One `nacw classify` over a few recordings; its report in <work>/out/<tag>."""
     out, src = work / "out" / tag, work / "in" / tag.replace("/", "_")
     if (out / "run.json").exists():
