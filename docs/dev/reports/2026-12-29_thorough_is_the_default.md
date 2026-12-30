@@ -153,3 +153,51 @@ NumPy, on `fa130c0` (`main` `8209d1e` merged; every commit after it changes this
 The failed test runs the command twice and wants the same file. The file names the commit, and this report was being edited and committed while the suite ran: the likely cause, not proven. A suite on a tree nobody touches will say.
 
 Limit passed: the 825-835 MHz capture needs 9.5 GB in quick mode and 10.6 in the default (resident memory, mapped files included), over the 8 GB for a process that is not alone; seen afterwards.
+
+## 8. Reviewer's section (2026-12-30)
+
+Read: the whole diff against `main` (the command, the looks tool, the truth harness, the callers, the new tests). No objection. The checks below ran on the device on `ae8e8d9` (this branch with `main` `6ba4118`, the truth repairs, merged in), one job at a time.
+
+### The looks at 491.52 MSps (section 6, first point)
+
+22 looks (11 bands, two sets), each as a whole run in three modes: `--quick`, the default, and the default with quick mode's own seconds as `--time-budget`. Label and level columns read; no figure.
+
+| | `--quick` | default | default with the budget |
+|---|---|---|---|
+| seconds, 22 looks | 1,221 | 2,586 | 1,409 |
+| slowest look | 146 | 298 | 154 |
+| default over quick, per look | | 0.98 to 4.4, median 1.65 | |
+| peak memory, largest | 5.1 GB | 5.1 GB | 4.6 GB |
+| stopped at an hour or 60 GB | 0 | 0 | 0 |
+| boxes (33,384) newly verified or confirmed | | 243 | 1 |
+| boxes that hold a name at a lower level than in `--quick` | | **1** | 0 |
+
+- **No blow-up.** The thousands of tracks without a cap cost little: the runs with the budget, where the comb asks next to nothing, take 15 % more than `--quick`. What the default costs is the comb.
+- **Where the comb is dear and finds next to nothing:** below 1.15 GHz it asks every narrow channel (air-band voice, land mobile, P25) that a wide box touches: 4,786 and 4,140 asks at 4 to 496 MHz (121 and 118 s), 5,760 at 354 to 846 MHz (201 s), 4,404 at 654 to 1146 MHz (141 s), for one new name. At 5.45 to 5.95 GHz it takes 131 and 135 s, about 80 s of them the two DJI links and LTE-LAA, for 3 boxes each: section 5's open point, measured.
+- **What it finds:** the 243 are 137 `bluetooth_classic` (116 confirmed), 47 `bluetooth_le_data` (44 confirmed), 44 `wifi_80211b_dsss` (5 confirmed), 7 `wifi_ofdm_80211ag`, 6 `wifi_awdl_apple`, 1 `wifi_direct_nan`, 1 `dmr`: the four looks over 2.2 to 2.9 GHz, the two over 5.45 to 5.95 GHz and one land-mobile channel.
+- **The budget bounds a run.** With quick mode's time as the budget every look ends within 27 s of quick mode (36 s against 24 s at worst in proportion: the budget is looked at between batches, and one batch of LTE-LAA at 5 GHz is 12 to 14 s), and `unasked` lists what was left (up to 5,683 channels of 18 waveforms).
+
+**The one box that loses.** 654 to 1146 MHz, the track of the 700 MHz downlink (confirmed, always on), one of its 24 boxes: 733.4 to 783.4 MHz, 21 ms. `--quick`: `cellular_downlink_700` confirmed as a slice of its always-on track, holding four confirmed P25 events. Default: the comb verifies one LTE uplink burst in it (780.3 to 782.5 MHz, 1 ms, 0.043 of the box's width: where `--quick` itself verifies uplink bursts in two narrow boxes of another track), and the box becomes `~cellular_downlink_700`, a best guess, holding both. The find is right and the tight boxes are the better for it: the three downlink carriers keep their levels (confirmed, confirmed, verified) and the burst is cut out as a part of its own, `~cellular_uplink_700` verified. Only the detector's box loses: the rule that lets a slice keep its track's label beside something small (`boxes._only_narrow`) knows the narrow land-mobile carriers only, and the default should never hold a name at a lower level than `--quick`. Not repaired here: `label_boxes` is being changed by the package on what a box takes from its track, and the repair is its item 6 (any content under a tenth of the box's width leaves the slice its label), with this box as its check.
+
+### The recorded captures
+
+Nine captures, 14,238 boxes: 125 s in `--quick`, 142 s in the default (0.96 to 1.38 a capture), peak 1.9 GB in both, 56 boxes newly verified or confirmed (48 `wifi_80211b_dsss` verified and 2 confirmed, 3 `bluetooth_le_data`, 3 `wifi_ofdm_80211ag`, all in the 2.4 GHz sweep at 100 MSps), none lower. The 825 to 835 MHz capture peaks at 1.4 GB (largest resident size) on the device in both modes; the 9.5 and 10.6 GB of section 7 were the NumPy runs.
+
+### Suites on the device
+
+On `ae8e8d9` with nothing changed in it, one after the other on the GPU:
+
+| suite | result | time |
+|---|---|---|
+| fast suite | 7,177 passed, 14 skipped | 57 min |
+| recorded captures against their pins | 13 passed | 2 min 53 s |
+| synthetic set (300 captures) against its pins | 1 passed | 7 min 3 s |
+| ARGUS plug-in | 218 passed | 1 min 46 s |
+
+The pinned tests run `--quick`, so the pins did not move. The one failure section 7 lists (`tests/test_annotations.py::test_the_input_stays_and_both_ways_of_writing_agree`, NumPy) does not come back on a tree that nothing is committed to while the suite runs: the test compares two runs that both name the commit.
+
+### Still open
+
+- The truth sets in the default (`tools/truth_run.py ... --mode default`): the truth run's next step, on `main` after this merge.
+- The comb on a look whose mask is flooded asks every narrow channel of the band of every such box. It is correct and it is what the mode is for, and it is two thirds of the time of those looks.
+- The reviewer's device chain (`looks`) passes `--quick` from here on: its reference looks are quick mode's.
