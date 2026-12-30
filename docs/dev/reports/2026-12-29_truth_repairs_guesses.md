@@ -22,7 +22,7 @@ A guess lost on an unknown signal is a gain, one lost on the real waveform a cos
 
 | change | guesses lost on unknown signals | guesses lost on real ones | names gained |
 |---|---|---|---|
-| the spacing needs a prefix that can have made it; `requires_strict` | 5250 MHz, +24 dB: 300 (258 `~LTE-LAA_5GHz` on signals of no standard and 24 on 5G too wide for the record; 18 `~LTE-LAA_NR-U` on 802.11ax). @@UNKSUM@@ | 24 (5G_Downlink of 17 to 20 MHz) at 5250 MHz. 0 of 870 T-PRIME emissions, 0 of 1,404 LTE emissions at 2593 MHz (751 right guesses, all kept), 0 of 240 of RFChallenge at 2440 and 2600 MHz, 0 of 200 of POWDER at 2685 MHz (39 LTE verified before and after) | - |
+| the spacing needs a prefix that can have made it; `requires_strict` | 5250 MHz, +24 dB: 300 (258 `~LTE-LAA_5GHz` on signals of no standard and 24 on 5G too wide for the record; 18 `~LTE-LAA_NR-U` on 802.11ax). @@UNKSUM@@ | 24 (5G_Downlink of 17 to 20 MHz) at 5250 MHz. 0 of 870 T-PRIME emissions, 0 of 1,404 LTE emissions at 2593 MHz (751 right guesses, all kept), 0 of 240 of RFChallenge at 2440 and 2600 MHz, 0 of 200 of POWDER at 2685 MHz (39 LTE verified before and after); 1 of 4,893 tracks of 48 recorded looks (section 8) | - |
 | `grid: preferred` | none (no label changes) | none | 106 LoRa frames at 915.0, 10 at 914.9 MHz |
 | the leakage rule | 12 on x410, 16 on the scene, none of them right | 0 of 155 recorded boxes | - |
 | texts | none | none | - |
@@ -161,7 +161,8 @@ changed here, so nothing is expected to move. The reviewer's whole run will say.
 | `real_regions_ladder.csv` | `n320_ism900_900-930MHz_c915M_r30p72M_g60_ch1` | 21, 28, 29, 35, 53, 61, 65, 68, 72, 77 | `decode_attempts` | ... | ends `;lora_us915:candidate` more | asked off the raster |
 | the same | the same | 29 | `in_band` | `ism900_fhss_beacon_a:confirmed` | `ism900_fhss_beacon_a:confirmed;lora_us915:confirmed` | a LoRa packet elsewhere in this wide band, found on its own channel before |
 
-@@REALPINS@@
+The other captures of `real_regions_ladder.csv`: seven (700 and 850 MHz, FM, television, the two at 2.4 GHz, channel 36) have the same stage-1 labels, scores and lists of records asked with the old and the new code, their leakage boxes keep the name, and none holds a verified 802.11n, ac, ax or be box whose
+text would change: no cell should move. The eighth (1078-1102 MHz) was not opened; nothing changed here concerns it.
 
 ## 7. How to repeat
 
@@ -178,7 +179,8 @@ changed here, so nothing is expected to move. The reviewer's whole run will say.
 - **An emission on the tuned frequency that steps up by less than 10 dB** and has a line in the average, or by less than 15 dB and is mostly one line, still reads as leakage: recorded leakage flickers by up to 9 dB. No data set here has such a signal.
 - **A carrier without modulation that fills the recording at the tuned frequency** cannot be told from leakage by this rule and is still called so.
 - **OcuSync's 18 MHz link on a Wi-Fi channel of 5.8 GHz** agrees with everything `lte_laa_b46` asks for; stage 1 guesses LAA until the drone's verifier answers (it does, in the synthetic set). Of the synthetic LAA captures one of three has a guess, before and after; no LAA from the air is on this machine.
-- **The ceiling of 2** was set on synthetic LTE and NR, the scene, T-PRIME and the LTE scene. @@LOOKS@@
+- **The ceiling of 2** was set on synthetic LTE and NR, the scene, T-PRIME and the LTE scene. On 48 recorded looks (4,893 tracks, first pass of each, of the 73 looks in bounds and not recorded twice; the X410's five wide ones and 20 of the sweep's were not reached) it takes one guess: `~cellular_uplink_700` on a track 0.32 MHz wide at 704.5 MHz, peak 15.2 kHz at more than 0.17. That may be a real uplink of one or two resource blocks:
+  over so narrow a band the correlation has not died out at 67 us. Everything else is as it was.
 - **LoRa**: whether the 10 more questions a second of 900 MHz delay the live loop was not measured; its loop asks from the same scores.
 - **Track text, emitters, tight boxes and the live loop** keep the old words until the patch of section 5 is taken.
 - The 28 synthetic captures out of bounds, and any stored look that reaches those bands (14 of the wide ones), were not opened.
