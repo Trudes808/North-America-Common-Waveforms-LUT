@@ -1237,11 +1237,11 @@ def annotation(emitters: list[Emitter], lo: float, hi: float, limit: int = 32) -
 
 
 # ------------------------------------------------------------------------------------------------ stations and cells that boxes touch only now and then (phase 23E)
-TOUCHED = 1e-6                # --thorough: any box at all
+TOUCHED = 1e-6                # not with --quick: any box at all
 
 
 def find_rare(capiq, tracks: list, known: list[Emitter], library: dict, observed, waves: int = 1) -> tuple[list[Emitter], Spectrum | None, dict, dict]:
-    """`--thorough`, after find_emitters: stations (FM, TV, weather radio), LTE and NR carriers on the channels boxes cover for less than MIN_ON of the time (a weak one of which the detector draws
+    """Not with `--quick`, after find_emitters: stations (FM, TV, weather radio), LTE and NR carriers on the channels boxes cover for less than MIN_ON of the time (a weak one of which the detector draws
     a piece now and then). The same searches on the rest of the band; its channels (of FM and TV every channel there is), times `waves` kinds of emitter, are paid for. Nothing is searched in the bands of
     pipeline.limits. Returns them, the spectrum, {waveform: channels asked} and {waveform: channels those bands kept from being asked}."""
     obs_s = sum(b - a for a, b in observed) if observed else tracks[0].n_frames_total * tracks[0].regions[0].frame_s

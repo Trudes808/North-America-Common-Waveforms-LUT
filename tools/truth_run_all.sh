@@ -1,6 +1,8 @@
 #!/bin/bash
 # Every run of the truth run, in the order of its value, then the scores and the comparison with the pinned table. What the work folder holds already is skipped, so it can be started again at any time.
-#   PY=<python of the environment> bash tools/truth_run_all.sh <work folder> [--cpu] [--thorough]
+#   PY=<python of the environment> bash tools/truth_run_all.sh <work folder> [--cpu] [--mode default]
+#   --mode default (or --thorough)                      `nacw classify` as it is, every possibility; without it --quick, what the pinned floors were measured with. Only the parts that run file mode differ:
+#                                                       `direct` and `drone` ask the verifiers and are done once
 #   PARTS="quick scene drone direct sens detector"      what to run; default: all of them, without the detector's when --cpu is given (the detector needs the device)
 #   NACW_TRUTH_DATA                                     the folder of the data sets (default /srv/shared/Datasets)
 # One job at a time; on the device every run waits for the GPU. Hours: docs/dev/reports/2026-12-28_truth_run_on_integration.md. Exit 1 when a share fell below its floor or a false name appeared.

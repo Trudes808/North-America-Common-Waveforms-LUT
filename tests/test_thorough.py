@@ -250,8 +250,9 @@ def test_noise_in_every_band_names_nothing(tmp_path, library):
         assert all({x for _, x in b.attempts} <= {"refused", "absent"} and b.attempts for b in bs(rows) if fc != 1925e6), fc
 
 
-def test_the_command_writes_what_was_asked_and_nothing_new_without_the_option(tmp_path):
-    """run.json, the columns and the annotations of --thorough keep to the schema; without it there is no trace of them."""
+def test_the_command_writes_what_was_asked_and_quick_mode_nothing_of_it(tmp_path):
+    """Without an option every possibility is gone through: run.json, the columns and the annotations say what was asked and keep to the schema, and --thorough, the old spelling, changes nothing.
+    With --quick there is no trace of them, and every file says which mode wrote it."""
     import csv
     import json
 
@@ -264,20 +265,21 @@ def test_the_command_writes_what_was_asked_and_nothing_new_without_the_option(tm
                              "core:label": "signal"}]}
     m = p.with_suffix(".sigmf-meta")
     m.write_text(json.dumps(meta))
-    for name, more in (("plain", ["--attempt-decode"]), ("all", ["--thorough"]), ("none", ["--thorough", "--time-budget", "0"])):
+    for name, more in (("plain", ["--quick", "--attempt-decode"]), ("all", []), ("old", ["--thorough"]), ("none", ["--time-budget", "0"])):
         out = tmp_path / name
         assert cli.main(["classify", str(m), "--quiet", "--report-dir", str(out), *more]) == 0
         a = out / "annotated" / "z.sigmf-meta"
         assert annotation.check_file(a) == []
         with open(out / "lut_boxes.csv", newline="") as f:
             row = next(csv.DictReader(f))
+        mode = "quick" if name == "plain" else "thorough"
+        assert json.loads(a.read_text())["global"]["nacw:run"]["options"]["mode"] == json.loads((out / "lut_summary.json").read_text())["mode"] == mode
         if name == "plain":
             assert "attempts" not in row and not (out / "run.json").exists() and '"thorough"' not in a.read_text() and '"thorough"' not in (out / "lut_summary.json").read_text()
             continue
         run = json.loads((out / "run.json").read_text())["thorough"]["captures"]["z"]
-        assert ("ieee802154_oqpsk:confirmed" in row["attempts"], "ieee802154_oqpsk" in row["unasked"], "ieee802154_oqpsk" in run["unasked"]) == ((True, False, False) if name == "all" else (False, True, True))
-    with pytest.raises(SystemExit):
-        cli.main(["classify", str(m), "--time-budget", "5"])
+        assert ("ieee802154_oqpsk:confirmed" in row["attempts"], "ieee802154_oqpsk" in row["unasked"], "ieee802154_oqpsk" in run["unasked"]) == ((True, False, False) if name != "none" else (False, True, True))
+    assert (tmp_path / "old" / "lut_boxes.csv").read_bytes() == (tmp_path / "all" / "lut_boxes.csv").read_bytes()
 
 
 # ------------------------------------------------------------------------------------------------ the bands the mode keeps out of (nacw.pipeline.limits): planned on made-up boxes, no samples
@@ -421,7 +423,7 @@ def test_the_channels_at_the_edge_that_the_emitter_search_leaves_out_are_asked(l
     assert left == [2474.5e6] and not set(left) & set(inside)
 
 
-@pytest.mark.parametrize("option", ([], ["--thorough"], ["--split-wide"], ["--no-write"]), ids=("default", "thorough", "split-wide", "no-write"))
+@pytest.mark.parametrize("option", (["--quick", "--attempt-decode"], [], ["--split-wide", "--quick", "--attempt-decode"], ["--no-write"]), ids=("quick", "default", "split-wide", "no-write"))
 def test_a_folder_run_keeps_no_recording(tmp_path, monkeypatch, option):
     """When a capture of a folder is done its samples go: none of the recordings opened is alive when the next one starts."""
     import json
@@ -439,5 +441,66 @@ def test_a_folder_run_keeps_no_recording(tmp_path, monkeypatch, option):
     init, go = CaptureIQ.__init__, cascade.let_go
     monkeypatch.setattr(CaptureIQ, "__init__", lambda s, *a, **k: (init(s, *a, **k), opened.append(weakref.ref(s)))[0])
     monkeypatch.setattr(cascade, "let_go", lambda cap: (go(cap), left.append(sum(r() is not None for r in opened)))[0])
-    assert cli.main(["classify", str(tmp_path), "--quiet", "--attempt-decode", "--report-dir", str(tmp_path / "out"), *option]) == 0
+    assert cli.main(["classify", str(tmp_path), "--quiet", "--report-dir", str(tmp_path / "out"), *option]) == 0
     assert len(opened) >= 3 and left == [0, 0, 0]
+
+
+# ------------------------------------------------------------------------------------------------ the two modes of the command (2026-12-29: thorough is what it does, --quick what it did)
+# Every option of `nacw classify` and how it stands to the two modes. A new option has to be put here, or test_every_option_... fails: decide first.
+BOTH = {"input", "library", "manifest", "masks", "cols", "select", "no_measure", "in_place", "no_write", "out_dir", "no_added_regions", "no_tighten", "tighten_level", "margin", "report_dir", "no_box_estimates",
+        "no_emitters", "no_artefacts", "receiver_profile", "measure", "stages", "ladder", "data_root", "split_wide", "quiet"}
+QUICK = {"max_tracks": ["--max-tracks", "10"], "max_decode_tracks": ["--max-decode-tracks", "10"], "band_evidence": ["--band-evidence"], "first_part_only": ["--first-part-only"]}      # an error without --quick
+DEFAULT = {"time_budget": ["--time-budget", "5"]}                  # an error with --quick
+ALWAYS_ON = {"attempt_decode"}                                      # done anyway in the default; --quick stops after stage 1 without it
+CHOOSES = {"quick", "thorough"}
+
+
+def parser():
+    import argparse
+
+    from nacw import cli
+    p = argparse.ArgumentParser()
+    cli.add_classify(p.add_subparsers(dest="command"))
+    return p
+
+
+def test_every_option_says_how_it_stands_to_the_two_modes(capsys):
+    from nacw import cli
+    p = parser()
+    groups = [BOTH, set(QUICK), set(DEFAULT), ALWAYS_ON, CHOOSES]
+    have = set(vars(p.parse_args(["classify", "x"]))) - {"command", "func", "_parser"}
+    assert have == set().union(*groups) and sum(map(len, groups)) == len(have), have ^ set().union(*groups)
+    assert set(cli.QUICK_ONLY) == set(QUICK)
+    for more, fine in [(x, ["--quick"]) for x in QUICK.values()] + [(x, []) for x in DEFAULT.values()]:
+        cli.settle_mode(p.parse_args(["classify", "x", *more, *fine]))
+        with pytest.raises(SystemExit):
+            cli.settle_mode(p.parse_args(["classify", "x", *more, *([] if fine else ["--quick"])]))
+        assert "--quick" in capsys.readouterr().err.splitlines()[-1]
+    with pytest.raises(SystemExit):
+        p.parse_args(["classify", "x", "--quick", "--thorough"])
+
+
+def test_what_the_modes_hand_on():
+    """--quick leaves the options what they were: caps of 600 and 400, stage 1 alone without --attempt-decode. A cap of 0 is a cap."""
+    from nacw import cli
+    p = parser()
+
+    def options(*more):
+        a = p.parse_args(["classify", "x", *more])
+        cli.settle_mode(a)
+        return cli.label_options(a)
+    q, d = options("--quick"), options()
+    assert (q["mode"], q["attempt_decode"], q["max_tracks"], q["max_decode_tracks"]) == ("quick", False, 600, 400) and "time_budget_s" not in q
+    assert (d["mode"], d["attempt_decode"], d["time_budget_s"]) == ("thorough", True, 0) and options("--thorough") == d == options("--attempt-decode")
+    assert options("--quick", "--attempt-decode")["attempt_decode"] and options("--quick", "--max-tracks", "0")["max_tracks"] == 0
+
+
+def test_files_written_before_the_mode_was_recorded_still_validate():
+    from nacw.core import annotation
+    old = annotation.run_info("t", {"entries": []}, {}, {"attempt_decode": True})
+    for o in ({"attempt_decode": True}, {"attempt_decode": True, "thorough": True, "time_budget_s": 0}, {"mode": "quick"}, {"mode": "thorough"}):
+        meta = {"global": {"core:datatype": "cf32_le", "core:sample_rate": 1.0, "core:version": "1.0.0", "core:extensions": [], "nacw:run": {**old, "options": o}}, "captures": [], "annotations": []}
+        said = [x for x in annotation.check_meta(meta) if "options" in x or "mode" in x]
+        assert not said, said
+    meta["global"]["nacw:run"]["options"] = {"mode": "slow"}
+    assert any("mode" in x for x in annotation.check_meta(meta))

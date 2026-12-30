@@ -317,7 +317,7 @@ def test_file_mode_names_the_transmission(fc, channels, label, tmp_path, monkeyp
     kinds = iter(("ctcss", "dcs", "none"))
     monkeypatch.setattr(wave3c_scene, "clean", lambda w, mode, seconds, rng: (tx.squelch_only(rng, FS, seconds - 0.1, next(kinds), tone_hz=123.0, lead_s=0.05), FS, 12.5e3))
     wave3c_scene.build(tmp_path / "x", 10e6, fc, 1.0, 18.0, scene=[("lmr_analog_nbfm", c, None) for c in channels], name="squelch")
-    main(["classify", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
+    main(["classify", "--quick", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
     rows = list(csv.DictReader(open(tmp_path / "r" / "lut_boxes.csv")))
     for c, level in zip(channels, ("candidate", "verified", "candidate")):
         here = [r for r in rows if abs(0.5 * (float(r["f_lo_hz"]) + float(r["f_hi_hz"])) - c) < 10e3]

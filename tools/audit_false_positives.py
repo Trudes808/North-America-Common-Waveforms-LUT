@@ -456,7 +456,7 @@ def pool(a) -> None:
         return real(stem, tracks, rows, pool, obs, *x, **k)
     cascade.add_box_labels = keep
     out = Path(a.out)
-    info = classify(look, out, "batch", "device" if os.environ.get("NACW_BACKEND") != "numpy" else "host")
+    info = classify(look, out, "batch", "device" if os.environ.get("NACW_BACKEND") != "numpy" else "host", ["--quick"])      # the audit of 2026-12-23 is of quick mode; run.json says so
     with open(out / "pool.pkl", "wb") as f:
         pickle.dump(kept, f)
     print(f"{a.look}: {info['run_seconds']} s, {len(kept.get('pool', []))} results", flush=True)

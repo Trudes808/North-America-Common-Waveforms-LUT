@@ -166,7 +166,7 @@ class BoxLabel:
     encryption: str = ""
     linked: dict = field(default_factory=dict)        # identity-linked: {"waveform", "known", "events"}
     log10_pfa: float | None = None                    # the false-alarm bound behind the level, from verified up (phase 20A)
-    attempts: list | None = None                      # --thorough: [(waveform, "confirmed" / "verified" by its events in the box, "refused": searched for, not found, "absent": nothing in it is as wide)]; None: not kept
+    attempts: list | None = None                      # not with --quick: [(waveform, "confirmed" / "verified" by its events in the box, "refused": searched for, not found, "absent": nothing in it is as wide)]; None: not kept
     unasked: list = field(default_factory=list)       # ... and the waveforms its time budget left unasked
 
     def row(self, capture: str, track_label: str, track_level: str) -> dict:

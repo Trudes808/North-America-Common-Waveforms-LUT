@@ -1,4 +1,7 @@
-"""End to end on a synthetic 100 MSps look of the 2.4 GHz band (tools/wave3j_scene.py): links of small aircraft beside Wi-Fi, Bluetooth and 802.15.4, each at its own level, none taking another's boxes."""
+"""End to end on a synthetic 100 MSps look of the 2.4 GHz band (tools/wave3j_scene.py): links of small aircraft beside Wi-Fi, Bluetooth and 802.15.4, each at its own level, none taking another's boxes.
+
+What is asserted was set down for quick mode (`nacw classify --quick`), which is what runs here.
+"""
 import csv
 
 from tools import wave3j_scene
@@ -7,7 +10,7 @@ from tools import wave3j_scene
 def test_scene_reaches_its_levels(tmp_path):
     from nacw.cli import main
     wave3j_scene.build(tmp_path / "x")
-    main(["classify", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
+    main(["classify", "--quick", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
     rows = [r for r in csv.DictReader(open(tmp_path / "r" / "lut_boxes.csv")) if r["level"] in ("verified", "confirmed")]
     es = list(csv.DictReader(open(tmp_path / "r" / "lut_emitters.csv")))
     for w, f, _ in wave3j_scene.SCENE:

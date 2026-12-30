@@ -1,4 +1,7 @@
-"""End to end on a synthetic 100 MSps look of 2.4 GHz (tools/wave3h_scene.py): the ids of wave 3H beside Wi-Fi, Bluetooth and 802.15.4, each at its own channel and nothing as anything else."""
+"""End to end on a synthetic 100 MSps look of 2.4 GHz (tools/wave3h_scene.py): the ids of wave 3H beside Wi-Fi, Bluetooth and 802.15.4, each at its own channel and nothing as anything else.
+
+What is asserted was set down for quick mode (`nacw classify --quick`), which is what runs here.
+"""
 import csv
 
 from tools import wave3h_scene
@@ -9,7 +12,7 @@ CEILING = {"microwave_oven": "verified"}
 def test_scene_reaches_its_levels(tmp_path):
     from nacw.cli import main
     wave3h_scene.build(tmp_path / "x")
-    main(["classify", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
+    main(["classify", "--quick", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
     es = list(csv.DictReader(open(tmp_path / "r" / "lut_emitters.csv")))
     rows = list(csv.DictReader(open(tmp_path / "r" / "lut_boxes.csv")))
     new = ("nordic_esb_2g4_gfsk", "bluetooth_le_ext_adv", "microwave_oven")

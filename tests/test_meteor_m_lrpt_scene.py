@@ -1,4 +1,7 @@
-"""Synthetic looks with the LRPT downlink among its neighbours, through file mode and the live loop: each emitter reaches its level at its own channel, and nothing verifies as another."""
+"""Synthetic looks with the LRPT downlink among its neighbours, through file mode and the live loop: each emitter reaches its level at its own channel, and nothing verifies as another.
+
+What is asserted was set down for quick mode (`nacw classify --quick`), which is what runs here.
+"""
 from __future__ import annotations
 
 import csv
@@ -12,7 +15,7 @@ def test_scene_reaches_its_levels(tmp_path):
     want = {"air_band_voice": 2, "vdl2_136975": 3, "meteor_m_lrpt": 3, "dmr": 3}
     rank = {"candidate": 1, "verified": 2, "confirmed": 3}
     wave3c_scene.build(tmp_path / "x", 50e6, 140e6, 1.0, 20.0, scene=scene, name="lrpt_scene")
-    main(["classify", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
+    main(["classify", "--quick", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
     got = [(r["waveform"], float(r["fc_hz"]), rank.get(r["level"], 0)) for r in csv.DictReader(open(tmp_path / "r" / "lut_emitters.csv"))]
     boxes = [(r["waveform"], 0.5 * (float(r["f_lo_hz"]) + float(r["f_hi_hz"])), rank.get(r["level"], 0), r["label"]) for r in csv.DictReader(open(tmp_path / "r" / "lut_boxes.csv"))]
     got += [b[:3] for b in boxes]

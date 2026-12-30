@@ -1,7 +1,7 @@
 """Three synthetic wide looks with the wave-3E waveforms among those that were there before, from their test transmitters.
 
     python -m tools.wave3e_scene --out <folder> [--snr 20] [--band vhf uhf lmr]
-    nacw classify <folder> --attempt-decode --no-write --report-dir <report>
+    nacw classify --quick <folder> --attempt-decode --no-write --report-dir <report>
 
 `vhf`: 127.28 to 188.72 MHz, `uhf`: 424.28 to 485.72 MHz, `lmr`: 811.28 to 872.72 MHz, all at 61.44 MSps. Built as tools/wave3c_scene.py builds its own.
 """

@@ -1,4 +1,7 @@
-"""End to end on a synthetic wide look (tools/wave3c_scene.py): the land-mobile and ISM 900 waveforms of wave 3C among their neighbours, 50 MSps off centre, from the file to the labels."""
+"""End to end on a synthetic wide look (tools/wave3c_scene.py): the land-mobile and ISM 900 waveforms of wave 3C among their neighbours, 50 MSps off centre, from the file to the labels.
+
+What is asserted was set down for quick mode (`nacw classify --quick`), which is what runs here.
+"""
 import csv
 
 from tools import wave3c_scene
@@ -13,7 +16,7 @@ def test_scene_reaches_its_levels(tmp_path):
     for fc, part in ((870.0e6, scene[:3]), (897.0e6, scene[3:])):
         d = tmp_path / f"{fc / 1e6:.0f}"
         wave3c_scene.build(d / "x", 50e6, fc, 0.4, 20.0, scene=part)
-        main(["classify", str(d / "x"), "--no-write", "--report-dir", str(d / "r"), "--quiet", "--attempt-decode"])
+        main(["classify", "--quick", str(d / "x"), "--no-write", "--report-dir", str(d / "r"), "--quiet", "--attempt-decode"])
         rows = list(csv.DictReader(open(d / "r" / "lut_boxes.csv")))
         for w, f, _ in part:
             on = [r for r in rows if float(r["f_lo_hz"]) <= f <= float(r["f_hi_hz"])]

@@ -1,7 +1,7 @@
 """Two synthetic wide looks with the aviation waveforms among those that were there before, from their test transmitters (wave 3D).
 
     python -m tools.wave3d_scene --out <folder> [--snr 20] [--band vhf | nav]
-    nacw classify <folder> --attempt-decode --no-write --report-dir <report>
+    nacw classify --quick <folder> --attempt-decode --no-write --report-dir <report>
 
 `vhf`: 109.28 to 170.72 MHz at 61.44 MSps, voice, ACARS and VDL2 beside weather radio and land-mobile carriers. `nav` and `nav_high`: 962.6 to 1085.4 and 1050.6 to
 1173.4 MHz at 122.88 MSps, DME of both kinds, interrogations, UAT, Mode S and Mode A / C replies. Built as tools/wave3c_scene.py builds its own.

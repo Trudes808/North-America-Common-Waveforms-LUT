@@ -7,6 +7,8 @@ transmitters, the report columns, the SigMF annotations and the manifest.csv lab
   * without --attempt-decode the same track stays a CANDIDATE with its confidence capped at 0.95;
   * write_labels finds the per-capture manifest.csv where preprocess_dataset.py nests it (<root>/<cap>/<cap>/) and
     writes nacw:level / confidence / waveform / payload next to the argus:* keys.
+
+The runs of the command are of quick mode (--quick, without --attempt-decode the look-up alone); the default is tested in test_thorough.py.
 """
 from __future__ import annotations
 
@@ -69,7 +71,7 @@ def _rows(report: Path) -> list[dict]:
 
 def test_ble_track_is_confirmed_and_written_bare(tmp_path):
     meta, truth = _ble_capture(tmp_path / "cap")
-    assert cli.main(["classify", str(meta), "--attempt-decode", "--no-write", "--quiet", "--report-dir", str(tmp_path / "r")]) == 0
+    assert cli.main(["classify", "--quick", str(meta), "--attempt-decode", "--no-write", "--quiet", "--report-dir", str(tmp_path / "r")]) == 0
     rows = _rows(tmp_path / "r")
     r = max(rows, key=lambda r: float(r["bw_hz"]))
     assert r["level"] == "confirmed", r
@@ -84,7 +86,7 @@ def test_ble_track_is_confirmed_and_written_bare(tmp_path):
 
 def test_without_stages_the_candidate_is_capped(tmp_path):
     meta, _ = _ble_capture(tmp_path / "cap")
-    assert cli.main(["classify", str(meta), "--no-write", "--quiet", "--report-dir", str(tmp_path / "r")]) == 0
+    assert cli.main(["classify", "--quick", str(meta), "--no-write", "--quiet", "--report-dir", str(tmp_path / "r")]) == 0
     for r in _rows(tmp_path / "r"):
         if r["estimate"] != "signal":
             assert r["level"] == "candidate" and r["estimate"].startswith("~") and float(r["confidence"]) <= 0.95
@@ -92,7 +94,7 @@ def test_without_stages_the_candidate_is_capped(tmp_path):
 
 def test_sync_only_dmr_is_verified_not_confirmed(tmp_path):
     meta = _dmr_sync_only_capture(tmp_path / "cap")
-    assert cli.main(["classify", str(meta), "--attempt-decode", "--no-write", "--quiet", "--report-dir", str(tmp_path / "r")]) == 0
+    assert cli.main(["classify", "--quick", str(meta), "--attempt-decode", "--no-write", "--quiet", "--report-dir", str(tmp_path / "r")]) == 0
     rows = [r for r in _rows(tmp_path / "r") if "dmr" in r["decode_attempts"]]
     assert rows, "the DMR stages were not tried"
     for r in rows:

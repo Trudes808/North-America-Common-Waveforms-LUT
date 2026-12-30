@@ -1,6 +1,9 @@
 """Phase 20A: the label in the detection annotation (nacw.core.annotation, core.sigmf_io.write_recording / write_labels, `nacw classify --out-dir /
 --in-place`, `nacw check-annotations`): the input stays as it is, both ways of writing give the same annotations, a second run changes nothing, masks
-and snippets get one annotation per box, every `how` has a basis, and everything written keeps to the published schema."""
+and snippets get one annotation per box, every `how` has a basis, and everything written keeps to the published schema.
+
+The runs of the command are of quick mode (--quick); what the default writes more is tested in test_thorough.py.
+"""
 from __future__ import annotations
 
 import csv
@@ -35,7 +38,7 @@ def boxes_of(path: Path) -> list[dict]:
 
 def classify(inp, report, *extra) -> int:
     """The detector's boxes as they came (`--no-tighten`): this file is about their labels; the tight ones are tests/test_tighten.py's."""
-    return cli.main(["classify", str(inp), "--attempt-decode", "--no-tighten", "--quiet", "--report-dir", str(report), *extra])
+    return cli.main(["classify", "--quick", str(inp), "--attempt-decode", "--no-tighten", "--quiet", "--report-dir", str(report), *extra])
 
 
 def load(p: Path) -> dict:

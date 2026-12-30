@@ -255,7 +255,7 @@ def test_end_to_end_in_a_recording_with_a_box_on_every_pulse(tmp_path):
     from nacw.cli import main
     from tools import wave3c_scene
     wave3c_scene.build(tmp_path / "x", 12.5e6, 437e6, 1.2, 20.0, 1, scene=[(ID, 433.92e6, None), ("dmr", 442.5e6, None)], name="s433")
-    main(["classify", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
+    main(["classify", "--quick", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
     rows = {round(float(r["fc_hz"]) / 1e6, 1): r for r in csv.DictReader(open(tmp_path / "r" / "lut_regions.csv"))}
     assert rows[433.9]["level"] == "confirmed" and rows[433.9]["variant"] == "lacrosse_tx141w" and rows[442.5]["decoded"] == "dmr"
     boxes = [r for r in csv.DictReader(open(tmp_path / "r" / "lut_boxes.csv")) if float(r["f_hi_hz"]) < 435e6]

@@ -1,4 +1,4 @@
-"""File mode without a clock (phase 23E, `nacw classify --thorough`): the comb asks every channel of every built waveform that a box could be.
+"""File mode without a clock (phase 23E; since 2026-12-29 what `nacw classify` does unless it is given `--quick`): the comb asks every channel of every built waveform that a box could be.
 
 The ladder asks the waveforms the look-up proposes for a box as the detector drew it; the emitter search asks the channels of a list of waveforms where boxes cover them. After both, `comb`
 goes through what is left: for every box nothing explains yet, every waveform of every record whose bands hold it, on every channel of that waveform the box touches. Each channel is searched once,

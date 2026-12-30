@@ -11,6 +11,8 @@ boxes, is laddered with all four records as stage-1 candidates, its own waveform
   * with --band-evidence (support=None) the same boxes take whatever is found first in their band: the failure the
     rule fixes.
 A continuous FM station keeps its label and level whether or not the detector analysed every frame.
+
+The runs of the command here are of quick mode (--quick): the ladder's own rule is under test, and --band-evidence is an option of that mode.
 """
 from __future__ import annotations
 
@@ -223,7 +225,7 @@ def test_cli_classify_own_evidence_and_the_band_evidence_switch(scene, tmp_path)
                                                              "captures": [{"core:sample_start": 0, "core:frequency": FC}], "annotations": anns}))
     rows = {}
     for mode, extra in (("own", []), ("band", ["--band-evidence"])):
-        assert cli.main(["classify", str(tmp_path / f"{stem}.sigmf-meta"), "--attempt-decode", "--no-write", "--quiet",
+        assert cli.main(["classify", "--quick", str(tmp_path / f"{stem}.sigmf-meta"), "--attempt-decode", "--no-write", "--quiet",
                          "--report-dir", str(tmp_path / mode)] + extra) == 0
         with open(tmp_path / mode / "lut_regions.csv", newline="") as f:
             rows[mode] = list(csv.DictReader(f))

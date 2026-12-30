@@ -224,7 +224,7 @@ def test_boxes_of_a_look_get_its_label(tmp_path):
     from nacw.cli import main
     from tools import wave3c_scene
     wave3c_scene.build(tmp_path / "x", 12.5e6, 908.3e6, 0.12, 22.0, seed=4, scene=[(WID, 905e6, "2"), (WID, 911e6, "4"), (WID, 913e6, "1")], name="halow")
-    main(["classify", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
+    main(["classify", "--quick", str(tmp_path / "x"), "--no-write", "--report-dir", str(tmp_path / "r"), "--quiet", "--attempt-decode"])
     rows = list(csv.DictReader(open(tmp_path / "r" / "lut_boxes.csv")))
     for f, width in ((905e6, 1.78e6), (910e6, 3.66e6), (912.5e6, 0.84e6)):
         on = [r for r in rows if abs(0.5 * (float(r["f_lo_hz"]) + float(r["f_hi_hz"])) - f) < 1e5]

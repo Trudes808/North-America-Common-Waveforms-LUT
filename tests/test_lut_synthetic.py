@@ -27,6 +27,8 @@ everything else identical, and no batch fallen back to measure_track; see the te
 
 Writes tests/results/lut_synthetic_eval.md and lut_synthetic_rows.csv (one row per synthetic capture with the
 measured SDW summary next to the truth, for the synthetic-vs-real comparison).
+
+These pins are of quick mode (`nacw classify --quick`, the command's default until 2026-12-29), and the run here is made with --quick.
 """
 from __future__ import annotations
 
@@ -60,7 +62,7 @@ def generate(out: Path, draws: int = 3, dur: float = 1.0, snr=(10.0, 30.0), seed
 
 
 def classify(out: Path, report: Path, attempt_decode: bool = True, measure: str | None = None, stages: str | None = None) -> None:
-    cli.main(["classify", str(out), "--no-write", "--report-dir", str(report), "--quiet"] + (["--attempt-decode"] if attempt_decode else [])
+    cli.main(["classify", "--quick", str(out), "--no-write", "--report-dir", str(report), "--quiet"] + (["--attempt-decode"] if attempt_decode else [])
              + (["--measure", measure] if measure else []) + (["--stages", stages] if stages else []))
 
 

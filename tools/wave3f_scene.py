@@ -1,7 +1,7 @@
 """A synthetic wide look with an ATSC 3.0 station between two ATSC 1.0 stations and beside an LTE downlink, from their test transmitters.
 
     python -m tools.wave3f_scene --out <folder> [--snr 15] [--seconds 0.5]
-    nacw classify <folder> --attempt-decode --no-write --report-dir <report>
+    nacw classify --quick <folder> --attempt-decode --no-write --report-dir <report>
 
 561.28 to 622.72 MHz at 61.44 MSps, built as tools/wave3c_scene.py builds its own.
 """
