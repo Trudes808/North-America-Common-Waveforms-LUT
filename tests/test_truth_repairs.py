@@ -91,12 +91,13 @@ def test_wifi_on_a_5_mhz_channel_is_a_drones_link_only_with_a_makers_frame(libra
 @pytest.mark.parametrize("record, waveform, text", [("wifi_5g", "wifi_he_80211ax", "WiFi_5GHz/HE_ax"), ("wifi_5g", "wifi_vht_80211ac", "WiFi_5GHz/VHT_ac"),
                                                     ("wifi_5g", "wifi_ht_80211n", "WiFi_5GHz/HT_n"), ("wifi_2g4", "wifi_ht_80211n", "WiFi_2.4GHz/HT_n"),
                                                     ("wifi_6e", "wifi_he_80211ax", "WiFi_6GHz/HE_ax"), ("wifi_6e", "wifi_eht_80211be", "WiFi_6GHz/EHT_be"),
+                                                    ("ism_900_generic", "itron_ert", "ISM_900MHz_device/ERT_meter"), ("ism_900_generic", "zwave_lr_912", "ISM_900MHz_device/Z-Wave_LR"),
                                                     ("wifi_5g", "wifi_ofdm_80211ag", "WiFi_5GHz")])
 def test_a_verified_format_of_its_own_names_itself(library, record, waveform, text):
     e = entry_by_id(library)[record]
     assert label(e, waveform) == text
     if "/" in text:
-        track = SimpleNamespace(waveform_id=waveform, entry_id=record, label=e["label"] + "/OFDM")                     # stage 1 read the non-HT part
+        track = SimpleNamespace(waveform_id=waveform, entry_id=record, label=e["label"] + ("/OFDM" if "wifi" in record else ""))      # stage 1 read the non-HT part
         assert label(e, waveform, text.split("/")[1], True) == label(e, waveform, track=track) == text
     tie = SimpleNamespace(waveform_id=waveform, entry_id=record, label="A|B")
     assert label(e, waveform, track=tie) == "A|B"

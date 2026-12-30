@@ -87,7 +87,7 @@ PARTS_SINCE_FREEZE = {("atsc3_tv", "raster", "more_offsets_hz"): ([177.0e6, 79.0
 # whole fields of a frozen record that it holds only since the freeze: (record, field) -> why
 TRUTH_REPAIRS = "truth repairs of 2026-12-29: "
 FIELDS_SINCE_FREEZE = {("lora_us915", "grid"): TRUTH_REPAIRS + "LoRa off LoRaWAN's raster is asked for",
-                       **{(r, "shown_as"): TRUTH_REPAIRS + "a verified format names itself" for r in ("wifi_2g4", "wifi_5g", "wifi_6e")},
+                       **{(r, "shown_as"): TRUTH_REPAIRS + "a verified format names itself" for r in ("wifi_2g4", "wifi_5g", "wifi_6e", "ism_900_generic")},
                        ("drone_link_ofdm", "shown_as"): TRUTH_REPAIRS + "802.11 on a 5 MHz channel is Wi-Fi"}
 PHASE2A_IDS = {"mode_s_adsb_1090", "fm_broadcast", "bluetooth_le", "lte_downlink", "pocsag", "flex", "itron_ert",
                "p25_phase1", "dmr", "dect", "ieee802154_oqpsk", "uat_978"}
